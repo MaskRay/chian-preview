@@ -1,5 +1,5 @@
 // Names of lambdas and arguments, and the order of their captures: objects of clang can have the same inline functions.
-// RUN: env CXXFLAGS=-std=c++20 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 
 namespace numbers {

@@ -1,5 +1,5 @@
 // Enumerations and structures that are declared again
-// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=c23 -fnew-frontend
+// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=c23
 void f0(void) { enum E : int; enum E; } // expected-error {{enumeration previously declared with fixed underlying type}}
 void f1(void) { enum E : int; enum E { A }; } // expected-error {{enumeration previously declared with fixed underlying type}}
 void f2(void) { enum E { A }; enum E : int; } // expected-error {{enumeration previously declared with nonfixed underlying type}}

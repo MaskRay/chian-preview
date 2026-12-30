@@ -1,5 +1,5 @@
 // The implicit operator= and operator== of a class, named without an object
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace std {
 struct strong_ordering {
   int n;

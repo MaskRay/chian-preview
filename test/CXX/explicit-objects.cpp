@@ -1,4 +1,4 @@
-// RUN: env CXXFLAGS=-std=c++23 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++23 %S/Inputs/compare.sh %s %t output
 // Operators, conversion functions, special members and lambdas with an explicit object parameter.
 extern "C" int printf(const char *, ...);
 #define SHOW(x) printf("%d: %d\n", __LINE__, int(x))

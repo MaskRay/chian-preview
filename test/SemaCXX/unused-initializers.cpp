@@ -1,6 +1,6 @@
 // Initializers and declarations of headers that nothing uses.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
-// RUN: not lamvil++ -fno-clang -fnew-frontend -w -DDEPTH -c %s -o /dev/null 2>&1 | FileCheck %s
+// RUN: %S/Inputs/verify.py %s -std=c++20
+// RUN: not lamvil++ -fno-clang -w -DDEPTH -c %s -o /dev/null 2>&1 | FileCheck %s
 // CHECK: error: recursive template instantiation exceeded maximum depth of 1024
 #ifdef DEPTH
 template <int n> struct A { static int a; };

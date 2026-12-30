@@ -1,5 +1,5 @@
 // struct N<int> and other names behind the key of a class.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct W<int> {}; // expected-error {{explicit specialization of undeclared template struct 'W'}}
 template <class T> struct A {}; template <class T> union B {}; struct S {}; union V {}; typedef int I; struct Q { struct S {}; template <class T> struct A {}; typedef int I; }; enum E {}; template <class T> using L = T; template <class T> void h(T);
 namespace n0 { template struct S<int>; } // expected-error {{explicit instantiation of non-template struct 'S'}}

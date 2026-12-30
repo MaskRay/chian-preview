@@ -1,5 +1,5 @@
 // A concept in a requires-clause and "auto" behind it are no placeholder.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> concept C = sizeof(T) == 4;
 template <class T, class U> concept Same = __is_same(T, U);
 template <class T> requires C<T> auto f(T x) { return x; }

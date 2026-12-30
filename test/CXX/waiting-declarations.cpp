@@ -1,7 +1,7 @@
 // Declarations of a header wait until something names them; the program must not notice.
 // RUN: lamvil++ -fno-clang -I %S/Inputs %s -o %t && %t | FileCheck %s
-// The new front end lets only declarations of system headers wait.
-// RUN: lamvil++ -fno-clang -fnew-frontend -isystem %S/Inputs %s -o %t && %t | FileCheck %s
+// Only declarations of system headers wait.
+// RUN: lamvil++ -fno-clang -isystem %S/Inputs %s -o %t && %t | FileCheck %s
 extern "C" int printf(const char *, ...);
 #include <waiting.h>
 namespace n {

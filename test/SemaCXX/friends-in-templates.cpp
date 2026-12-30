@@ -1,5 +1,5 @@
 // Friends that are members of instances, and friend templates in templates.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> struct A {
   struct B { int f(T &t) { return t.n; } static int s(T &t); }; // expected-error {{'n' is a private member of 'n12::X'}}
   struct N { int f(T &t) { return t.n; } }; // expected-error {{'n' is a private member of 'n2::X'}} // expected-error {{'n' is a private member of 'n21::X<int>'}} // expected-error {{'n' is a private member of 'n26::X<int>'}}

@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
 // Packs that nothing expands, and expansions without a pack.
 void w(...); template <class... T> struct V {}; template <class T> struct S { static int k; }; template <template<class> class> struct TT {};
 template <class... T> void a(T... t) { t; } // expected-error {{expression contains unexpanded parameter pack 't'}}

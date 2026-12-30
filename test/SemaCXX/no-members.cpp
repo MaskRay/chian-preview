@@ -1,5 +1,5 @@
 // Types without members in front of "::"
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> struct A {
   typename T::x a; // expected-error {{type 'char' cannot be used prior to '::' because it has no members}}
 };

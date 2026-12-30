@@ -1,5 +1,5 @@
 // The operator delete that frees if a constructor throws: a template or not, and none if several match.
-// RUN: env CXXFLAGS=-std=c++20 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 using size = decltype(sizeof 0);
 alignas(16) char memory[64];

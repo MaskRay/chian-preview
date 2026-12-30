@@ -1,7 +1,7 @@
 // C23: definitions of a structure, union or enumeration with the same members, in one scope and in several.
-// RUN: clang -std=c23 -w %s -o %t.ref && lamvil -std=c23 -w -fno-clang -fnew-frontend -verify -O2 %s -o %t.out
+// RUN: clang -std=c23 -w %s -o %t.ref && lamvil -std=c23 -w -fno-clang -verify -O2 %s -o %t.out
 // RUN: %t.ref > %t.expected; %t.out | diff %t.expected -
-// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=c23 -DINVALID -fnew-frontend
+// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=c23 -DINVALID
 #include <stdio.h>
 #define PAIR(A, B) struct pair_##A##_##B { A a; B b; }
 typedef struct List { struct List *next; int bits : 3, : 0, more : 4; union { int i; float f; }; int (*call)(struct List *); } List;

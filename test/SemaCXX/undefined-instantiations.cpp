@@ -1,5 +1,5 @@
 // An explicit instantiation needs a definition somewhere in the file.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace n0 { template <class T> void f(T); template void f<int>(int); } // expected-error {{explicit instantiation of undefined function template 'f'}}
 namespace n1 { template <class T> void f(T); template void f(int); } // expected-error {{explicit instantiation of undefined function template 'f'}}
 namespace n2 { template <class T> void f(T); template void f(int); template <class T> void f(T) {} }

@@ -1,5 +1,5 @@
 // Which constructors a class can inherit, and which of them can be called.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct L { L(int) {} }; struct R { R(int) {} }; struct NoD { ~NoD() = delete; }; struct Ok { Ok(); };
 struct P { template <class T> P(T) {} }; struct LC { constexpr LC(int) {} }; struct NC { NC(); };
 template <class T> concept C = requires { T(1); };

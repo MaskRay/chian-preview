@@ -1,6 +1,6 @@
 // Operands of sizeof and typeof that are evaluated, alignments of typedefs, and sizes of objects, against clang.
-// RUN: clang -w -std=gnu17 %s -o %t.ref && lamvil -w -std=gnu17 -fno-clang -fnew-frontend -verify %s -o %t.O0
-// RUN: lamvil -w -std=gnu17 -fno-clang -fnew-frontend -verify -O2 %s -o %t.O2
+// RUN: clang -w -std=gnu17 %s -o %t.ref && lamvil -w -std=gnu17 -fno-clang -verify %s -o %t.O0
+// RUN: lamvil -w -std=gnu17 -fno-clang -verify -O2 %s -o %t.O2
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 int printf(const char *, ...);
 static int used(void) { return 1; }

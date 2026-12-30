@@ -1,5 +1,5 @@
 // Friends that name a template of a namespace or class
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <int> void a(const void * = nullptr);
 template <class T> void b();
 template <class T> void c(T);

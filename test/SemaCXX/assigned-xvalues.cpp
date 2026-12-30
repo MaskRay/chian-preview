@@ -1,5 +1,5 @@
 // What an rvalue reference refers to is assigned only through its name.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct M {
   int &&operator*() const;
   M &&move();

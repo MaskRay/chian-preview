@@ -1,5 +1,5 @@
 // An error about a class does not hide those about another one with its name.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace n0 { template <class T> int f(T &t) { return t.n; } namespace a { class X { int n; }; int a = f(*new X); } namespace b { class X { zz m; }; } } // expected-error {{'n' is a private member of 'n0::a::X'}} // expected-error {{unknown type name 'zz'}}
 namespace n1 { template <class T> int f(T &t) { return t.n; } namespace a { class X { int n; }; int a = f(*new X); } namespace b { class X { int m; void f() { zz; } }; } } // expected-error {{'n' is a private member of 'n1::a::X'}} // expected-error {{use of undeclared identifier 'zz'}}
 namespace n2 { template <class T> int f(T &t) { return t.n; } namespace a { class X { int n; }; int a = f(*new X); } namespace b { struct X { int m; void f() { zz; } int n; }; int b = f(*new X); } } // expected-error {{'n' is a private member of 'n2::a::X'}} // expected-error {{use of undeclared identifier 'zz'}}

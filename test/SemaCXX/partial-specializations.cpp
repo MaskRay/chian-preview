@@ -1,5 +1,5 @@
 // Partial and explicit specializations.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace own_arguments {
 template <class T, class U> struct A {};
 template <class T, class U> struct A<T, U> {}; // expected-error {{class template partial specialization does not specialize any template argument; to define the primary template, remove the template argument list}} // expected-error {{redefinition of 'A'}}

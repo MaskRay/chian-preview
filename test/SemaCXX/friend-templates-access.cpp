@@ -1,5 +1,5 @@
 // The template that a friend declaration names has access, and no other of its name
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> int a(T);
 template <class T> int a(T *);
 template <class T> int b();

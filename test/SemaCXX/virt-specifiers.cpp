@@ -1,5 +1,5 @@
 // override and final where they cannot be, and static_assert as a condition.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct A { virtual void foo(); virtual void foo(char); virtual void bar(); int m; }; struct A1 { virtual void one(int); }; template <class T> struct D { virtual void d(T); };
 namespace n0 { struct B : A { void foo() override; }; void B::foo() override {} } // expected-error {{'override' specifier is not allowed outside a class definition}}
 namespace n1 { struct B : A { void foo() override; }; void B::foo() final {} } // expected-error {{'final' specifier is not allowed outside a class definition}}

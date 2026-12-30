@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
 // Deduction needs the exact type of a value, constraints name concepts of types, members of templates are declared in them.
 int a;
 int &&&r1 = a; // expected-error {{'r1' declared as a reference to a reference}}

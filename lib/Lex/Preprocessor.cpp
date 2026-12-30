@@ -160,7 +160,7 @@ void Preprocessor::matchBrackets() {
     while (open_brackets.size() > num_left) {
       const uint32_t open = open_brackets.pop();
       uint32_t last = end;
-      if (options.ends_at_semicolon && !tokens[open].is(Tok::LBrace))
+      if (!tokens[open].is(Tok::LBrace))
         for (last = open + 1; last < end && !tokens[last].is(Tok::Semi); ++last)
           if (tokens[last].kind >= Tok::LParen && tokens[last].kind <= Tok::LBrace)
             last = tokens[last].match;
@@ -172,8 +172,7 @@ void Preprocessor::matchBrackets() {
   for (uint32_t i = 0; i != tokens.size(); ++i) {
     Token &t = tokens[i];
     num_semicolons.resize(open_brackets.size());
-    while (options.ends_at_semicolon && t.is(Tok::Semi) && !open_brackets.empty() &&
-           !tokens[open_brackets.back()].is(Tok::LBrace)) {
+    while (t.is(Tok::Semi) && !open_brackets.empty() && !tokens[open_brackets.back()].is(Tok::LBrace)) {
       const uint32_t open = open_brackets.back();
       const Tok before = open ? tokens[open - 1].kind : Tok::Semi;
       const bool is_condition = before == Tok::If || before == Tok::Switch || before == Tok::Constexpr;

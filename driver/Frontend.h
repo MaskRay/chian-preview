@@ -29,8 +29,6 @@ struct FrontendOptions {
   Triple target;
   PreprocessorOptions preprocessor;
   hir::ParserOptions parser;
-  // lib/Front reads the file instead of lib/Parse.
-  bool uses_new_frontend = false;
   // The first option that the front end cannot do, or empty.
   std::string unsupported;
   hir::WarningOptions warnings;

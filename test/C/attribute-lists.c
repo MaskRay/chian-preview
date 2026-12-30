@@ -1,5 +1,5 @@
 // Places where an attribute list can be in C, and where it cannot
-// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=c23 -fnew-frontend
+// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=c23
 [[]] _Static_assert(1); // expected-error {{an attribute list cannot appear here}}
 [[]] struct S1; // expected-error {{misplaced attributes; expected attributes here}}
 struct [[]] S1;

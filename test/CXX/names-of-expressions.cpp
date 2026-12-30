@@ -1,8 +1,8 @@
-// Names that lib/Parse does not have like clang.
-// RUN: lamvil++ -fno-clang -fnew-frontend -std=c++17 -w -c %s -o %t && nm %t | FileCheck %s
+// Names of expressions, lambdas and unnamed classes.
+// RUN: lamvil++ -fno-clang -std=c++17 -w -c %s -o %t && nm %t | FileCheck %s
 // Names of expressions without an encoding do not depend on what is in front of the file.
 // RUN: printf 'struct Before {};\n#include "%s"\n' > %t.cpp
-// RUN: lamvil++ -fno-clang -fnew-frontend -std=c++17 -w -c %t.cpp -o %t.o
+// RUN: lamvil++ -fno-clang -std=c++17 -w -c %t.cpp -o %t.o
 // RUN: nm %t | grep unknown | cut -c18- > %t.names
 // RUN: nm %t.o | grep unknown | cut -c18- | diff %t.names -
 template <class T> T &&make();

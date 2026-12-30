@@ -1,5 +1,5 @@
 // Attributes behind a comma, values of bit-fields without a name, and specializations without template<>.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct CB {
   int : 2 = 1; // expected-error {{anonymous bit-field cannot have a default member initializer}}
   int b, [[]] : 0; // expected-error {{an attribute list cannot appear here}}

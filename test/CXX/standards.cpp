@@ -1,7 +1,7 @@
-// RUN: env CXXFLAGS=-std=c++98 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
-// RUN: env CXXFLAGS=-std=c++11 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
-// RUN: env CXXFLAGS=-std=c++14 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
-// RUN: env CXXFLAGS=-std=c++23 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++98 %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++11 %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++14 %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++23 %S/Inputs/compare.sh %s %t output
 // What depends on the standard, and what no standard has.
 extern "C" int printf(const char *, ...);
 #define SHOW(x) printf("%s: %d\n", #x, int(x))

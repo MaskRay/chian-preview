@@ -1,5 +1,5 @@
 // RUN: env CXXFLAGS=-std=c++14 %S/Inputs/compare.sh %s %t
-// RUN: env CXXFLAGS="-std=c++14 -DDYNAMIC" LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS="-std=c++14 -DDYNAMIC" %S/Inputs/compare.sh %s %t
 // noexcept is not a part of the type before C++17, nor of the mangled name.
 extern "C" int printf(const char *, ...);
 template <class A, class B> struct Same {

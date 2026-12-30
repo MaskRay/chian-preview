@@ -1,5 +1,5 @@
 // Before C++17 a copy that is left out needs its constructor.
-// RUN: %S/Inputs/verify.py %s -std=c++11 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++11
 struct Deleted {
   Deleted(int);
   Deleted(const Deleted &) = delete;

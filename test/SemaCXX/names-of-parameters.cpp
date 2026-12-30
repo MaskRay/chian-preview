@@ -1,5 +1,5 @@
 // Declarations that name parameters of the same function, or give several of them one name.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T, class U> constexpr bool same = false;
 template <class T> constexpr bool same<T, T> = true;
 template <class T, class U> auto add(T a, U b) -> decltype(a + b);

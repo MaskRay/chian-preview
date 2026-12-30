@@ -1,5 +1,5 @@
 // A member of a class hides those of its bases, but not of another object of such a base.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct V { int f(); int x; };
 struct W { int g(); int y; static int s; enum { e }; typedef int T; };
 struct B : public virtual V, public W { int f(); int x; int g(); int y; int s; int e; typedef int T; };

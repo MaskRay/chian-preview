@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++17
-// RUN: %S/Inputs/verify.py %s -std=c++17 -fnew-frontend
 // Names in classes of templates that depend on the base
 template <class T> struct X {
   struct A {

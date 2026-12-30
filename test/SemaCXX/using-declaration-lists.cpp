@@ -1,5 +1,5 @@
 // An error in one name of a using-declaration, and names that conflict
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct X {
   int x1, x2, y, z;
   void f(int);

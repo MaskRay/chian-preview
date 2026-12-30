@@ -1,5 +1,5 @@
 // Symbols and __PRETTY_FUNCTION__ of functions whose types have expressions or aliases that ignore their arguments.
-// RUN: env LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: %S/Inputs/compare.sh %s %t
 extern "C" int puts(const char *);
 #define SHOW { puts(__PRETTY_FUNCTION__); return {}; }
 

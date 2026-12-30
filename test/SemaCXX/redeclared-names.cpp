@@ -1,5 +1,5 @@
 // Two declarations of one name in a scope.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace M {}
 namespace MV { int N; }
 namespace MF { void N(); }

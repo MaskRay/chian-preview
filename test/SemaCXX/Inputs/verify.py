@@ -20,13 +20,12 @@ def run(*command):
 
 
 path, flags = Path(sys.argv[1]), sys.argv[2:]
-own_flags = {"-fnew-frontend"}
 cxx = "" if path.suffix == ".c" else "++"
 # The file and what it includes, by name.
 texts = {p.name: p.read_text() for p in [path, *path.parent.glob("Inputs/*.h")]}
 included = set(re.findall(r'#include "(?:Inputs/)?(\S+)"', texts[path.name])) | {path.name}
 code, err = run("clang" + cxx, "-fsyntax-only", "-ferror-limit=0", "-Xclang", "-verify", "-Xclang",
-                "-verify-ignore-unexpected=note,warning", *(f for f in flags if f not in own_flags), path)
+                "-verify-ignore-unexpected=note,warning", *flags, path)
 wrong = [f"clang: {err}"] if code else []
 code, err = run("lamvil" + cxx, "-fno-clang", "-ferror-limit=0", "-w", "-c", "-o", "/dev/null", *flags, path)
 came = collections.defaultdict(list)

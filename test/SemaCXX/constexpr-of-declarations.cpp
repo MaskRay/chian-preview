@@ -1,5 +1,5 @@
 // Which declarations have to say constexpr, and what a function defaulted behind its class is.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace constexpr_again {
 template <class T> struct A { ~A(); constexpr A(); A(int); };
 struct FC { friend constexpr A<int>::A(int); friend A<int>::A(); friend constexpr A<int>::~A(); }; // expected-error {{constexpr declaration of 'A' follows non-constexpr declaration}} // expected-error {{constexpr declaration of '~A' follows non-constexpr declaration}} // expected-error {{non-constexpr declaration of 'A' follows constexpr declaration}}

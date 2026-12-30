@@ -1,5 +1,5 @@
 // Enumerators, bounds and other constants with an error, and what uses them
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 int n;
 enum A {
   a = n, // expected-error {{expression is not an integral constant expression}}

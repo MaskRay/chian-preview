@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -fnew-frontend -std=c++20
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // Types of value parameters that need no use of the template, and of members, constructors and ranges.
 template <template <void> class> struct A1; // expected-error {{non-type template parameter has incomplete type 'void'}}
 template <void[]> struct A2;                // expected-error {{array has incomplete element type 'void'}}

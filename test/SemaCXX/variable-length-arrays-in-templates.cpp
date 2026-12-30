@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // expected-no-diagnostics
 // The type of the element depends on a parameter: nobody knows its size yet.
 template <class T> int f(int n) {

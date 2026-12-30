@@ -1,4 +1,4 @@
-// RUN: lamvil++ -fno-clang -fnew-frontend -std=c++17 -w -c %s -o %t && nm %t | FileCheck %s
+// RUN: lamvil++ -fno-clang -std=c++17 -w -c %s -o %t && nm %t | FileCheck %s
 int before(), over(int), over(char);
 extern int variable;
 template <class T> int pattern(T) { return 1; }

@@ -1,6 +1,5 @@
 // Rules for declarations of templates.
 // RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
 namespace parameters {
 template <class T = int, class U> struct Missing; // expected-error {{template parameter missing a default argument}}
 template <class... T, class U> struct Behind; // expected-error {{template parameter pack must be the last template parameter}}

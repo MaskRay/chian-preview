@@ -1,7 +1,7 @@
 // Before C++11 a template argument converts to the type of its parameter even if that changes the value.
 // RUN: clang++ -w -std=c++98 -c %s -o %t.o && nm %t.o | cut -c18- | sort > %t.names
-// RUN: lamvil++ -fno-clang -fnew-frontend -w -std=c++98 -c %s -o %t.o && nm %t.o | cut -c18- | sort | diff %t.names -
-// RUN: not lamvil++ -fno-clang -fnew-frontend -w -std=c++11 -ferror-limit=0 -c %s -o %t.o 2>&1 | FileCheck %s
+// RUN: lamvil++ -fno-clang -w -std=c++98 -c %s -o %t.o && nm %t.o | cut -c18- | sort | diff %t.names -
+// RUN: not lamvil++ -fno-clang -w -std=c++11 -ferror-limit=0 -c %s -o %t.o 2>&1 | FileCheck %s
 template <bool> struct Bool {};
 template <unsigned char> struct Char {};
 template <int> struct Int {};

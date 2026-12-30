@@ -1,5 +1,5 @@
 // Names that two namespaces have, wherever a name can be
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace A {
 struct X {};
 typedef int T;

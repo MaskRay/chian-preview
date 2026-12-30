@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -fnew-frontend -std=c++20
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // Names that several namespaces have, and other declarations of a name.
 namespace a {
 typedef int T;

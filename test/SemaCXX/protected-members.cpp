@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // A derived class can use protected members only of objects of its own, and protected constructors only for its base.
 struct M {
 protected:

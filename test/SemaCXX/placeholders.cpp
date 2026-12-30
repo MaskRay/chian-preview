@@ -1,5 +1,5 @@
 // Where auto can stand, and what it is for all declarators of a declaration.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace trailing {
 template <class T> concept C = true;
 struct S {

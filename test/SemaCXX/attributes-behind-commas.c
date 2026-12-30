@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -std=c23 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c23
 // Attributes of C23 are behind a declarator or in front of the declaration.
 struct S {
   int a, [[]] b; // expected-error {{an attribute list cannot appear here}}

@@ -1,5 +1,5 @@
 // Names that two bases have
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct A1 {
   int m;
   void f();

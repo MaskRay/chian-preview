@@ -1,5 +1,5 @@
-// An explicit specialization of what has an instance already: lib/Parse accepts it.
-// RUN: not lamvil++ -fno-clang -fnew-frontend -fsyntax-only %s 2>&1 | FileCheck %s
+// An explicit specialization of what has an instance already.
+// RUN: not lamvil++ -fno-clang -fsyntax-only %s 2>&1 | FileCheck %s
 template <class T> int before(T) { return 1; }
 template <> int before(int) { return 2; }
 template <class T> struct List {

@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
 // Packs that an initializer of a capture declares.
 template <class T> int k(T t) {
   T a[3] = {t, t, t};

@@ -1,5 +1,5 @@
 // CWG1227: arguments are substituted in the order of the text, up to the first that fails
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // expected-no-diagnostics
 template <class T> struct trap { typedef typename T::none type; };
 template <bool, class T = void> struct enable_if { typedef T type; };

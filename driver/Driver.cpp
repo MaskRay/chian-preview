@@ -77,7 +77,7 @@ class Driver {
   // Clang is the front end for all files.
   bool uses_clang = false;
   bool compile_only = false, emit_ir = false, verbose = false, stats = false, time = false;
-  bool skips_unused = false, uses_new_frontend = false;
+  bool skips_unused = false;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
   char opt_level = '0';
   bool is_small = false, vectorize = true;
@@ -245,8 +245,6 @@ bool Driver::parseOwnOption(std::string_view arg) {
     bridge_args.emplace_back(arg);
   } else if (arg == "-fskip-unused-declarations") {
     skips_unused = true;
-  } else if (arg == "-fnew-frontend") {
-    uses_new_frontend = true;
   } else if (arg == "-emit-llvm") {
     emit_ir = backend.emits_ir = true;
     bridge_args.push_back("-emit=ll");
@@ -375,7 +373,6 @@ int Driver::compileSource(size_t n, const std::string &object) {
   if (!options.unsupported.empty())
     return give_up(options.unsupported);
   options.parser.reads_all = !skips_unused;
-  options.uses_new_frontend = options.preprocessor.ends_at_semicolon = uses_new_frontend;
   options.default_dep_target = object;
   if (options.dep_file.empty())
     options.dep_file = replaceExtension(object, ".d");

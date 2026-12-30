@@ -1,5 +1,5 @@
 // Where a declaration in a template takes the name of a parameter of it, and where it does not.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> void statements(int (&r)[1]) {
   for (int T : r) // expected-error {{declaration of 'T' shadows template parameter}}
     ;

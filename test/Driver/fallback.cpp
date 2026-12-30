@@ -8,7 +8,7 @@
 // A coroutine sends the whole file to clang.
 // RUN: lamvil++ -std=c++20 -DCORO -O2 -stats %s -o %t3 2>&1 | FileCheck %s --check-prefix=CORO && %t3
 // RUN: not lamvil++ -std=c++20 -DCORO -emit-llvm %s -o %t.ll 2>&1 | FileCheck %s --check-prefix=ERROR
-// RUN: not lamvil++ -std=c++20 -DCORO -fno-clang -fnew-frontend -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NAMED
+// RUN: not lamvil++ -std=c++20 -DCORO -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NAMED
 // CORO: stats	file: coroutine	1
 // NAMED: coroutine is not supported yet
 // ERROR: error: the file needs a feature that is not supported yet

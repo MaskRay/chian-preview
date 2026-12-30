@@ -1,5 +1,5 @@
-// RUN: env LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
-// RUN: lamvil++ -fno-clang -fnew-frontend -w -c %s -o %t.o && readelf -sW %t.o | FileCheck %s
+// RUN: %S/Inputs/compare.sh %s %t
+// RUN: lamvil++ -fno-clang -w -c %s -o %t.o && readelf -sW %t.o | FileCheck %s
 extern "C" int printf(const char *, ...);
 // As libc++ does it: all functions between these have the attributes.
 #define PUSH                                                                                                           \

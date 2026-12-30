@@ -1,5 +1,5 @@
 // The copies in a closure are const if its explicit object parameter is, which each instance decides.
-// RUN: env CXXFLAGS=-std=c++23 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++23 %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 struct S {
   int s;

@@ -1,5 +1,5 @@
 // Enumerators behind decltype
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 enum class E { a, b };
 enum F { f1 };
 E x;

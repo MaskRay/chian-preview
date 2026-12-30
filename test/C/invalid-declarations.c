@@ -1,5 +1,5 @@
 // Declarations that are wrong only in C, or that nothing uses. K&R definitions against prototypes.
-// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=gnu17 -fnew-frontend
+// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=gnu17
 int g(void);
 
 // The last declaration counts, also one in a block.

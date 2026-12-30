@@ -1,5 +1,5 @@
 // An explicit instantiation makes the members that have a definition by then. The others can still be specialized.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <int N> struct A {
   int undefined() const;
   int later() const;

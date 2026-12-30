@@ -1,5 +1,5 @@
-// The new front end goes on behind an error, and what follows from one has no message of its own.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// The parser goes on behind an error, and what follows from one has no message of its own.
+// RUN: %S/Inputs/verify.py %s -std=c++20
 Unknown a; // expected-error {{unknown type name 'Unknown'}}
 int use_a = a + a.b + f(a);
 int f(int, Unknown u) { return u.x; } // expected-error {{unknown type name 'Unknown'}}

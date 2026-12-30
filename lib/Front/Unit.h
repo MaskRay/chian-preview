@@ -1151,7 +1151,7 @@ private:
 };
 } // namespace lamvil::front
 
-// The parts whose rules are those of lib/Parse: the functions have the names of there, with a Cx in front.
+// The parts of the unit.
 #include "Front/Classes.h"
 #include "Front/Initialization.h"
 #include "Front/Nodes.h"

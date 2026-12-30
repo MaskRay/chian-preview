@@ -1,5 +1,5 @@
 // alignas where a declaration has no object or class
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 typedef int T4 alignas(4); // expected-error {{'alignas' attribute only applies to variables, data members and tag types}}
 alignas(8) void falign(); // expected-error {{'alignas' attribute only applies to variables, data members and tag types}}
 alignas(8) void falign2() {} // expected-error {{'alignas' attribute only applies to variables, data members and tag types}}

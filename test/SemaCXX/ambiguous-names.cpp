@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++14
-// RUN: %S/Inputs/verify.py %s -std=c++14 -fnew-frontend
 // Names from several namespaces and bases, friends of local classes, anonymous members, alignas
 namespace A {
 class X {};

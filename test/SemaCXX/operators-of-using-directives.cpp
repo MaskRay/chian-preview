@@ -1,5 +1,5 @@
 // Operators that using-directives name
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace M {
 class X {};
 inline X operator-(int, X);

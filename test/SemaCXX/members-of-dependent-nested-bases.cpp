@@ -1,5 +1,5 @@
 // Another member of the template around is a base that depends on its parameters: only an instance finds its members
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> struct X {
   struct A {
     int m;

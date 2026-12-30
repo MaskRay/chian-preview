@@ -1,5 +1,5 @@
 // A defaulted comparison returns bool, or auto for <=>. Outside of its class it must not turn out to be deleted.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace std {
 struct strong_ordering {
   int n;

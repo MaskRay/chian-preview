@@ -56,8 +56,6 @@ struct PreprocessorOptions {
   std::vector<std::string> includes, quote_directories;
   std::vector<IncludeDirectory> directories;
   bool exceptions = true, rtti = true;
-  // A parenthesis or square bracket that is not closed ends at a semicolon, for a parser that goes on behind it.
-  bool ends_at_semicolon = false;
 };
 
 class Preprocessor {

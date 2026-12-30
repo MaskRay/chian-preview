@@ -1,5 +1,5 @@
 // Only an instance of a constructor says whether an initializer that depends on parameters is for a base, and what has none.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct X {
   struct Y {
     template <class T> Y(T x) : X(x) {} // expected-error {{type 'X' is not a direct or virtual base of 'X::Y'}}

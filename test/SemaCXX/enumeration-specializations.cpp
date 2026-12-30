@@ -1,5 +1,5 @@
 // Explicit specializations of member enumerations of class templates
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> struct V {
   enum E : int;
   static constexpr int c = sizeof(T);

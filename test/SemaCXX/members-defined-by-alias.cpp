@@ -1,5 +1,5 @@
 // Members of class templates that are defined with an alias of the class, and scopes that name no class
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace valid {
 template <typename T> struct A {
   void f();

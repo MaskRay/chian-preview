@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // "auto" as an argument of a template, also in parameters, whose types are read twice, and in the type of a value.
 template <class T> struct A {};
 template <class T, class U> struct Pair {};

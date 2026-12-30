@@ -1,4 +1,4 @@
-// RUN: env CXXFLAGS=-std=c++98 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++98 %S/Inputs/compare.sh %s %t output
 // auto is a storage class in front of a type and else a type, also in parameters. clang takes this in C++98.
 extern "C" int printf(const char *, ...);
 typedef int T;

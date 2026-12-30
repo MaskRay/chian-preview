@@ -1,5 +1,5 @@
 // What a static member function declares behind its parameters names no object.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct T1 {
   int m; void nf(); static int sm; static void sf();
   static auto f() -> decltype(m); // expected-error {{'this' cannot be implicitly used in a static member function declaration}}

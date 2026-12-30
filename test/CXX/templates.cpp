@@ -1,7 +1,5 @@
 // Templates of functions and classes: deduction, partial specializations, packs, members.
 // RUN: %S/Inputs/compare.sh %s %t
-// The new front end gives the same object.
-// RUN: lamvil -fnew-frontend -fno-clang -w -O0 -c %s -o %t.new.o && cmp %t-O0.o %t.new.o
 extern "C" int printf(const char *, ...);
 namespace a1 {
 template <class T> struct Box {

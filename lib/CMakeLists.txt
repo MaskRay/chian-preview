@@ -66,39 +66,6 @@ add_library(lamvil-parse STATIC
   HIR/Mangle.cpp
   HIR/Type.cpp
   HIR/VTable.cpp
-  Parse/Attributes.cpp
-  Parse/BuiltinCalls.cpp
-  Parse/CXXDeclarations.cpp
-  Parse/CXXDeclarators.cpp
-  Parse/CXXExpressions.cpp
-  Parse/CXXPrimary.cpp
-  Parse/CXXStatements.cpp
-  Parse/ClassDeduction.cpp
-  Parse/Classes.cpp
-  Parse/Comparisons.cpp
-  Parse/ConstantEvaluation.cpp
-  Parse/Constraints.cpp
-  Parse/DeclarationChecks.cpp
-  Parse/Declarations.cpp
-  Parse/Encoding.cpp
-  Parse/Deduction.cpp
-  Parse/Expressions.cpp
-  Parse/Initialization.cpp
-  Parse/Initializer.cpp
-  Parse/Lambda.cpp
-  Parse/Names.cpp
-  Parse/Overload.cpp
-  Parse/Packs.cpp
-  Parse/Parser.cpp
-  Parse/PrettyFunction.cpp
-  Parse/Semantics.cpp
-  Parse/Statements.cpp
-  Parse/TemplateBodies.cpp
-  Parse/TemplateChecks.cpp
-  Parse/Templates.cpp
-  Parse/UnexpandedPacks.cpp
-  Parse/UnreadBodies.cpp
-  Parse/TypeTraits.cpp
   Warn/Warnings.cpp)
 target_link_libraries(lamvil-parse PUBLIC lamvil-lex)
 add_library(lamvil-ir STATIC

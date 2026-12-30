@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // Each element of a pack in a lambda that is expanded.
 // expected-no-diagnostics
 template <class T, class U> constexpr bool same = false; template <class T> constexpr bool same<T, T> = true;

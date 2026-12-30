@@ -1,7 +1,6 @@
 //===- Frontend.cpp - From a source file to tokens ------------------------===//
 #include "Frontend.h"
 #include "Front/Unit.h"
-#include "Parse/Parser.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -526,13 +525,9 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   BodyClient client(lowering, warning_options, sources);
   hir::TranslationUnit unit;
   unit.name = source;
-  // The client calls them until the end.
-  std::optional<front::Unit> front;
-  std::optional<hir::Parser> parser;
-  if (options.uses_new_frontend)
-    front.emplace(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit).run();
-  else
-    parser.emplace(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit).run();
+  // The client calls it until the end.
+  front::Unit front(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
+  front.run();
   if (pp.unmatched && !diags.has_failed && !diags.num_earlier)
     diags.error(pp.unmatched->loc, std::string("no match for '") + spelling(pp.unmatched->kind) + "'");
   const bool has_failed = diags.has_failed || diags.num_earlier;

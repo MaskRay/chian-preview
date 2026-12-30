@@ -1,5 +1,5 @@
 // Templates that are declared again, and what else has the name of one.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> concept A = true; template <class T> struct A; // expected-error {{redefinition of 'A' as different kind of symbol}}
 template <class T> void f(); template <class T> struct f; // expected-error {{redefinition of 'f' as different kind of symbol}}
 template <class T> int v; template <class T> struct v; // expected-error {{redefinition of 'v' as different kind of symbol}}

@@ -1,9 +1,9 @@
 // All uses of a default argument or member initializer have the same lambda, with the name of clang if other files can
 // have it, too.
-// RUN: env CXXFLAGS=-std=c++20 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
 // The numbers of the lambdas in both() differ in the two files.
-// RUN: lamvil -std=c++20 -fno-clang -fnew-frontend -O2 -c %s -o %t.a.o
-// RUN: lamvil -std=c++20 -fno-clang -fnew-frontend -O2 -DOTHER -c %s -o %t.b.o
+// RUN: lamvil -std=c++20 -fno-clang -O2 -c %s -o %t.a.o
+// RUN: lamvil -std=c++20 -fno-clang -O2 -DOTHER -c %s -o %t.b.o
 // RUN: clang++ -std=c++20 -O2 -DOTHER -c %s -o %t.c.o
 // RUN: clang++ %t.a.o %t.b.o -o %t.ab && %t.ab | diff %t.expected -
 // RUN: clang++ %t.b.o %t.a.o -o %t.ba && %t.ba | diff %t.expected -

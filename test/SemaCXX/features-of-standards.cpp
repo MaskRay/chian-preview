@@ -5,7 +5,6 @@
 // RUN: %S/Inputs/verify.py %s -std=c++17
 // RUN: %S/Inputs/verify.py %s -std=c++20
 // RUN: %S/Inputs/verify.py %s -std=c++23
-// RUN: %S/Inputs/verify.py %s -std=c++11 -fnew-frontend
 // expected-no-diagnostics
 #if __has_feature(cxx_access_control_sfinae) != (__cplusplus >= 201103L)
 #error C++11

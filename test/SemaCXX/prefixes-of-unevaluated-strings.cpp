@@ -1,5 +1,5 @@
 // Strings that only the compiler reads.
-// RUN: %S/Inputs/verify.py %s -std=c++26 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++26
 extern R"(C)" int f();
 extern L"C" int g(); // expected-error {{an unevaluated string literal cannot have an encoding prefix}}
 void h() = delete("h");

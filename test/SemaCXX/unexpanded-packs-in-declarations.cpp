@@ -1,5 +1,5 @@
 // Packs that nothing expands in further places: parameters of templates, captures, requirements, statements.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 void w(...); template <class... T> struct V {}; template <class T> struct S {}; template <class T, class U> concept C = true;
 template <class... T, class... U> void q(T, U...); // expected-error {{declaration type contains unexpanded parameter pack 'T'}}
 template <class... T> struct A { template <template <T> class... X> struct B2; template <T N> struct B3;  }; // expected-error {{non-type template parameter type contains unexpanded parameter pack 'T'}}

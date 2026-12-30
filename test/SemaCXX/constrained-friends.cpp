@@ -1,5 +1,5 @@
 // Friends with constraints that a class defines twice, or two instances of it.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> concept C = true;
 namespace n0 { template <class T> struct A { friend void f() requires true {} }; A<int> a; A<char> b; }
 namespace n1 { template <class T> struct A { friend void f() requires true {} }; A<int> a; }

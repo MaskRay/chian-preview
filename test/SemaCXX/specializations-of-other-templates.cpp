@@ -1,5 +1,5 @@
 // The name of a specialization stands for a template of another kind
-// RUN: %S/Inputs/verify.py %s -std=c++17 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++17
 template <class T> struct C { void h(); };
 template <class T> int C<T *> = 1; // expected-error {{no variable template matches partial specialization}}
 template <class T> int C<T> = 1; // expected-error {{no variable template matches partial specialization}}

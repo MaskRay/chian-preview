@@ -1,5 +1,5 @@
 // Classes and enumerations with the name of something else, and enumerations that are declared again
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace n0 { struct S { enum E : int; }; enum S::E : int; } // expected-error {{forward declaration of enum cannot have a nested name specifier}}
 namespace n1 { struct S { enum E : int; }; enum S::E : int {}; }
 namespace n2 { struct S { enum class E; }; enum class S::E; } // expected-error {{forward declaration of enum cannot have a nested name specifier}}

@@ -1,5 +1,5 @@
 // The default arguments of a template template parameter are its own, not those of the template it stands for
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // expected-no-diagnostics
 template <class A, class B> constexpr bool same = false;
 template <class A> constexpr bool same<A, A> = true;

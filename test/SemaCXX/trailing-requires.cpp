@@ -1,5 +1,5 @@
 // Where a function can have a requires-clause behind its declarator.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> concept C = true;
 namespace n0 { void f() requires true; } // expected-error {{non-templated function cannot have a requires clause}}
 namespace n1 { void f() requires true {} } // expected-error {{non-templated function cannot have a requires clause}}

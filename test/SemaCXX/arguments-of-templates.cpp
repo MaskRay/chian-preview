@@ -1,5 +1,5 @@
 // The number and the kinds of the arguments of templates.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T, class U> struct A { static const int v = 1; };
 template <int N, int M = 1> struct B { static const int v = N; };
 template <template <class> class X> struct C {};

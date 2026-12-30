@@ -1,5 +1,5 @@
 // Where attributes can stand in C, with how many arguments, and with which others.
-// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=gnu17 -fnew-frontend
+// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=gnu17
 __attribute__((noreturn)) int a;
 __attribute__((noreturn)) void f(void);
 _Noreturn void g(void);

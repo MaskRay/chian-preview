@@ -62,8 +62,6 @@ struct Decl {
 // The names that a namespace, a class, an enumeration or the parameters of a template declare.
 struct DeclScope {
   enum Kind : uint8_t { Namespace, Class, Enum, Template } kind = Namespace;
-  // Parameters that a definition outside of its class templates gives new names: the old ones are not visible.
-  bool replaces_parameters = false;
   // The nesting of the blocks around it.
   uint16_t depth = 0;
   DeclScope *parent = nullptr;
@@ -108,8 +106,6 @@ struct NamespaceDecl : Decl {
 
 struct UsingDecl : Decl {
   Decl *target = nullptr;
-  // Not a using-declaration, but one of a function or external variable in a block.
-  bool is_block_external = false;
   // Not of the overloads that follow the target.
   bool is_single = false;
 };
@@ -193,8 +189,6 @@ struct Capture {
 
 struct Record : Decl {
   bool is_union = false, is_complete = false, is_being_defined = false;
-  // Its bases and members are known, but not its layout and implicit members: it is not complete yet.
-  bool has_names = false;
   bool is_transparent_union = false, may_alias = false, has_flexible_array = false, has_const_field = false;
   uint64_t size = 0;
   uint32_t align = 1;
@@ -217,8 +211,6 @@ struct Record : Decl {
   // Of C++03, for the layout.
   bool is_pod = true, is_aggregate = true, is_standard_layout = true;
   bool has_reference_field = false, has_mutable_field = false, has_field_initializer = false;
-  // A template of constructors was not read yet.
-  bool has_waiting_constructor = false;
   bool has_user_constructor = false, has_constexpr_constructor = false;
   // Copies are bytes; and values of it are passed in registers.
   bool is_trivially_copyable = true, is_passed_as_bytes = true;
@@ -249,15 +241,11 @@ struct Record : Decl {
   uint8_t visibility = 0;
   // What an attribute of its own says, or 0.
   uint8_t own_visibility = 0;
-  // The declaration that is not defined yet begins at this token, for an instantiation or a member of one.
-  uint32_t definition_token = 0;
   // The function that it is local to, and its number among those with the same name there. Lambdas: the number + 1.
   const Function *function = nullptr;
   uint32_t local_number = 0;
   // A lambda in a function that no other file has: its number is not that among those of the function.
   bool is_private_lambda = false;
-  // A lambda in the initializer of a field or a default argument of a member: other files have it as well.
-  bool is_lambda_of_class = false;
   // Classes without a name in it, so far.
   uint32_t num_unnamed = 0;
   // Of a lambda.
@@ -273,8 +261,6 @@ struct Record : Decl {
   bool is_not_instantiated = false;
   // Conversion functions, also of bases, or other reasons to look for them.
   bool has_conversions = false;
-  // Of the special members that are not declared by the user.
-  bool has_implicit_members = false;
   // The variable whose initializer it is in, for its name.
   const Decl *context = nullptr;
   // For lowering.
@@ -400,8 +386,6 @@ struct Variable : Entity {
   bool is_parameter = false, is_local = false;
   // A parameter that is an element of a pack.
   bool is_pack_element = false;
-  // A structured binding for an element of a tuple whose type is no reference: this reference does not show.
-  bool is_tuple_element = false;
   TLSKind tls = TLSKind::None;
   // A definition without an initializer at file scope.
   bool is_tentative = false;
@@ -445,7 +429,6 @@ struct Variable : Entity {
   uint32_t temporary_number = 0, num_temporaries = 0;
   // For lowering: the slot or address in the function.
   mutable uint32_t slot = ~0u;
-  DeclScope *init_scope = nullptr;
   const Body *body = nullptr;
   // The end of the elements that the initializer gives to a flexible array, or 0.
   uint64_t flexible_end = 0;
@@ -536,16 +519,12 @@ struct Function : Entity {
   Record *parent = nullptr;
   // Its body in the array of tokens, if that was not parsed yet: the opening brace, or 0.
   uint32_t body_token = 0;
-  // The parentheses after noexcept or the = of a default, to be read when it is needed.
-  uint32_t noexcept_token = 0;
   // The constraint after the parameters, or 0.
   uint32_t requires_token = 0;
   // The parameter that every call must have; more have default arguments.
   uint32_t num_required = 0;
   // Bytes from the address point of the virtual table of its class.
   int32_t vtable_index = -1;
-  // The enclosing function of a lambda or local class is reached over the parent.
-  uint32_t num_lambdas = 0;
   // The place of its name in the declaration, for the instantiation of its definition.
   uint32_t declarator_token = 0;
   SourceLoc first_loc = 0, body_loc = 0, end_loc = 0;
@@ -573,9 +552,7 @@ struct TemplateParam {
   Identifier *name = nullptr;
   // Value: the first token of its declaration, or that of the constraint of a type, or "requires" of a template.
   uint32_t declaration = 0;
-  // The default argument, or 0; and the parameters whose names it uses, which another declaration may have.
   uint32_t default_token = 0;
-  std::span<const TemplateParam> default_names;
   // Value: its type, which may depend on other parameters.
   QualType type;
   // Template: its own parameters.
@@ -614,8 +591,6 @@ struct Template : Decl {
   DeclScope *outer = nullptr;
   // The first token after the parameters; "requires" if they have a clause.
   uint32_t first_token = 0, requires_token = 0;
-  // Alias: first_token is that of its attributes instead of its type.
-  bool has_type_attributes = false;
   // Class: the token after the name, if this is the definition. Function: that of the body.
   uint32_t body_token = 0;
   bool is_defined = false, is_union = false;
@@ -641,8 +616,6 @@ struct Template : Decl {
   // Param: T::template U, as the name of a type.
   QualType dependent;
   uint8_t visibility = 0, own_visibility = 0;
-  // The partial specializations outside of the class have been looked for.
-  bool has_outer_partials = false;
   // "template <> template <class U> struct A<int>::B": it replaces that of the class template around it.
   bool is_member_specialization = false;
   // One of the parameters has a constraint.

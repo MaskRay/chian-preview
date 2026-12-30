@@ -1,5 +1,5 @@
 // Concepts in front of parameters, references to references, sizes of arrays, scopes of declarations
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 int a;
 int &&&r1 = a; // expected-error {{'r1' declared as a reference to a reference}}
 int &(&r2) = a;

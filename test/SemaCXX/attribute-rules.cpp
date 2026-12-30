@@ -1,5 +1,5 @@
 // Where attributes can stand, with how many arguments, and with which others, also in other declarations.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 [[clang::no_outline]] int a; // expected-error {{'clang::no_outline' attribute only applies to functions, Objective-C methods, and blocks}}
 [[clang::no_outline]] void t1(void);
 [[clang::likely]] int g;

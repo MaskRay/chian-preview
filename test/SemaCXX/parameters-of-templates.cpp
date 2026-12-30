@@ -1,5 +1,5 @@
 // Packs, default arguments and types of values in the parameters of templates.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T = int, class U> struct A1; // expected-error {{template parameter missing a default argument}}
 template <class... T, class U> struct A2; // expected-error {{template parameter pack must be the last template parameter}}
 template <class... T, class U> void a3(U);

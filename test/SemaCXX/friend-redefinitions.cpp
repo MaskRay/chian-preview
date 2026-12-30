@@ -1,5 +1,5 @@
 // Friends that are private members, constrained friends, friends that two instances define, and what a block declares.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace n0 { class X { void f(); }; class Y { friend void X::f(); }; } // expected-error {{friend function 'f' is a private member of 'n0::X'}}
 namespace n1 { class X { void f(); public: void f(int); }; class Y { friend void X::f(int); }; }
 namespace n2 { class X { void f(); friend class Y; }; class Y { friend void X::f(); }; }

@@ -1,5 +1,5 @@
 // Specializations and instantiations are in a namespace around the template.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace a {
 template <class T> struct A { void f(); static int s; struct In {}; enum E : int; };
 template <class T> void A<T>::f() {}

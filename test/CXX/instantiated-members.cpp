@@ -1,7 +1,7 @@
 // An explicit instantiation of a class makes the members that have a definition by then, and no others. What
 // is defaulted in the class is made only where something uses it.
 // RUN: clang++ -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort > %t.names
-// RUN: lamvil++ -fno-clang -fnew-frontend -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort | diff %t.names -
+// RUN: lamvil++ -fno-clang -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort | diff %t.names -
 template <int N> struct A {
   int undefined() const;
   int later() const;

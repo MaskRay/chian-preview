@@ -1,5 +1,5 @@
-// RUN: env CXXFLAGS=-std=c++20 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
-// Names, operators and conversions that the new front end refused or resolved wrongly. Each t() returns 0.
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t output
+// Names, operators and conversions. Each t() returns 0.
 #include <typeinfo>
 extern "C" int printf(const char *, ...);
 namespace operators_in_partial_specializations {

@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -fnew-frontend
+// RUN: %S/Inputs/verify.py %s
 // An explicit instantiation needs a definition somewhere in the file.
 template <class T> void f(T);
 template void f(int); // expected-error {{explicit instantiation of undefined function template 'f'}}

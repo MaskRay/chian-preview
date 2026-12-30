@@ -1,5 +1,5 @@
 // Arguments of templates that are addresses: those of functions have a conversion to the type of the parameter.
-// RUN: env CXXFLAGS=-std=c++20 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
 struct S {
   int a = 0;
   const int b = 1;

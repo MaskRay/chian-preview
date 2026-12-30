@@ -1,6 +1,6 @@
 // Which variables made from templates are defined here, and which another file has.
 // RUN: clang++ -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort > %t.nm
-// RUN: lamvil++ -fno-clang -fnew-frontend -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort | diff %t.nm -
+// RUN: lamvil++ -fno-clang -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort | diff %t.nm -
 template <class T> extern int v; int *p = &v<int>;
 template <class T> struct S { static int w; template <class U> static int x; template <class U> static int x2; template <class U> static inline int x3 = 1; template <class U> static const int x4 = 4; template <class U> static constexpr int x5 = 5; }; int *q = &S<int>::w, *r = &S<int>::x<int>;
 template <class T> template <class U> int S<T>::x2 = 2; int *r2 = &S<int>::x2<int>, *r3 = &S<int>::x3<int>; const int *r4 = &S<int>::x4<int>, *r5 = &S<int>::x5<int>;

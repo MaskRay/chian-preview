@@ -1,4 +1,4 @@
-// RUN: env CXXFLAGS=-std=c++17 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++17 %S/Inputs/compare.sh %s %t output
 // The first new-expression declares std::align_val_t, <new> defines it later.
 struct alignas(64) Wide {
   int n = 5;

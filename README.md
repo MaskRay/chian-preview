@@ -68,13 +68,13 @@ Options that only lamvil has:
 ## Structure
 
 ```
-source -> Lex -> Parse -> HIR -> Lower -> IR -> Passes -> Target -> Object
+source -> Lex -> Front -> HIR -> Lower -> IR -> Passes -> Target -> Object
 ```
 
 | Directory | Contents |
 |---|---|
 | `lib/Lex` | Lexer, preprocessor |
-| `lib/Parse`, `lib/HIR` | Parser and semantic analysis; types, layouts, constant evaluation, names |
+| `lib/Front`, `lib/HIR` | Parser and semantic analysis; types, layouts, constant evaluation, names |
 | `lib/Lower` | HIR to IR |
 | `lib/IR`, `lib/Passes` | SSA IR and its optimizations |
 | `lib/CodeGen`, `lib/Target` | Direct code generation for `-O0` and `-O1`; instruction selection for `-O2` |

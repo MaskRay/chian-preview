@@ -1,5 +1,5 @@
 // What a using-declaration can name, and what can stand beside it.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct B { B(int); void f(); int m; static int s; enum E { e }; struct N {}; typedef int T; enum class K { k }; };
 struct B2 { B2(char); };
 template <class T> struct A { A(int); void f(); int m; typedef int I; };

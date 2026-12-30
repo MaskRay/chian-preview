@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++17
-// RUN: %S/Inputs/verify.py %s -std=c++17 -fnew-frontend
 // The name of a class after itself is its constructor
 template <typename T> struct X {
   X<T *> *ptr;

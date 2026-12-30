@@ -1,6 +1,6 @@
 // What later declarations of a function say about exceptions: destructors, members of templates, specializations,
 // friends and declarations in blocks
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct May { ~May() noexcept(false); };
 
 template <class T> void other(T t) noexcept(noexcept(t.f()));

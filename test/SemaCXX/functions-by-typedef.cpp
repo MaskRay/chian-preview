@@ -1,5 +1,5 @@
 // Functions that a typedef of their type declares
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 typedef int fn(int, int);
 typedef int const_fn(int) const;
 template <class T> using of = int(T, T);

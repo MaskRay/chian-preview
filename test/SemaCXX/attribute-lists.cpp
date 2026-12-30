@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // Lists of attributes in odd places, and arguments that nothing else reads
 [[deprecated]] struct Alone {}; // expected-error {{misplaced attributes; expected attributes here}}
 alignas(8) struct Aligned {}; // expected-error {{misplaced attributes; expected attributes here}}

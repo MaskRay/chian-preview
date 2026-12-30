@@ -1,6 +1,6 @@
 // The body of a template in a header is read once for the template and once for an instance, with trees at the same
 // addresses.
-// RUN: %S/Inputs/verify.py %s -fnew-frontend
+// RUN: %S/Inputs/verify.py %s
 // expected-no-diagnostics
 #ifndef HEADER
 #define HEADER

@@ -1,5 +1,5 @@
-// RUN: env CXXFLAGS=-std=c++20 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
-// Valid code of GCC's tests that the new front end refused.
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t output
+// Valid code of GCC's tests and of libraries.
 #include <compare>
 #include <initializer_list>
 #include <tuple>

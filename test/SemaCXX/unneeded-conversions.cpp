@@ -1,6 +1,6 @@
 // A conversion by a function is only looked for if no other candidate is better whatever it is.
-// RUN: %S/Inputs/verify.py %s -fnew-frontend
-// RUN: lamvil++ -fno-clang -fnew-frontend -fsyntax-only -DFITS -c %s
+// RUN: %S/Inputs/verify.py %s
+// RUN: lamvil++ -fno-clang -fsyntax-only -DFITS -c %s
 template <class T> struct Broken {
   typename T::type x; // expected-error {{'long'}}
   Broken(const T &);

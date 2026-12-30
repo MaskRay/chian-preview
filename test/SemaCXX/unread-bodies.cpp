@@ -1,6 +1,5 @@
 // Bodies, default arguments and initializers that nothing uses, and the instances that only they use.
 // RUN: %S/Inputs/verify.py %s
-// RUN: %S/Inputs/verify.py %s -fnew-frontend
 inline int inlined() { return undeclared; } // expected-error {{use of undeclared identifier 'undeclared'}}
 static int internal() { return undeclared; } // expected-error {{use of undeclared identifier 'undeclared'}}
 constexpr int constant() { undeclared; return 1; } // expected-error {{use of undeclared identifier 'undeclared'}}

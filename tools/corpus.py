@@ -118,7 +118,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=("baseline", "check"))
     p.add_argument("binary")
-    p.add_argument("-x", "--flag", action="append", default=[], help="another option for BIN, as -x=-fnew-frontend")
+    p.add_argument("-x", "--flag", action="append", default=[], help="another option for BIN, as -x=-O2")
     p.add_argument("-f", "--filter", default="", help="only files whose name has the expression")
     p.add_argument("-v", "--verbose", action="store_true", help="one line for each file that is not identical")
     p.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 4) - 4))

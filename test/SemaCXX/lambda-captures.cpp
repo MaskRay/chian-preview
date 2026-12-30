@@ -1,5 +1,5 @@
 // What the brackets of a lambda have, and the names and specifiers behind them.
-// RUN: %S/Inputs/verify.py %s -std=c++23 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++23
 struct A { virtual void foo(); virtual void bar(); int m; }; int gl; static int sg;
 int gl; // expected-error {{redefinition of 'gl'}}
 namespace n0 { void f() { int x = 0; auto g = [x](int x) { return 0; }; } } // expected-error {{a lambda parameter cannot shadow an explicitly captured entity}}

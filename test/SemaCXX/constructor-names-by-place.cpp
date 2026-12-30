@@ -1,5 +1,5 @@
 // Where the name of a class behind the class itself is no type
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct Y {
   struct Z {};
   Y();

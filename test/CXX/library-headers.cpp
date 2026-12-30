@@ -1,5 +1,5 @@
-// RUN: lamvil++ -std=c++20 -w -fno-clang -fnew-frontend -c %s -o %t.o
-// What the headers of libstdc++ and LLVM need from the front end that makes instances from trees.
+// RUN: lamvil++ -std=c++20 -w -fno-clang -c %s -o %t.o
+// What the headers of libstdc++ and LLVM need.
 
 // A using-declaration in a template names a template; what it names does not depend on the call.
 namespace n {

@@ -1,5 +1,5 @@
 // What can be a template, and where.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct S {
   template <class T> ~S(); // expected-error {{destructor cannot be declared as a template}}
   template <class T> int a, b; // expected-error {{a template declaration can only declare a single entity}} // expected-error {{non-static data member 'a' cannot be declared as a template}} // expected-error {{non-static data member 'b' cannot be declared as a template}}

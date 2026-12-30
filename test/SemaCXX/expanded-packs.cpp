@@ -1,5 +1,5 @@
 // Packs that something around them expands. All of it is valid.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 // expected-no-diagnostics
 typedef decltype(sizeof(0)) size_t;
 void w(...);

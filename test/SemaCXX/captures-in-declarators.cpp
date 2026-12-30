@@ -1,5 +1,5 @@
 // The type of a variable in the declarator of a lambda: that of the copy, but not in the parameters
-// RUN: %S/Inputs/verify.py %s -std=c++23 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++23
 // expected-no-diagnostics
 template <class A, class B> constexpr bool is_same = false;
 template <class A> constexpr bool is_same<A, A> = true;

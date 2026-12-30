@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
 // Placeholders with constraints, constexpr in declarations, handlers of functions, ambiguous names, static members
 extern inline int n;
 int use_n() { return n; }

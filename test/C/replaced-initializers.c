@@ -1,6 +1,6 @@
 // Designators that replace a part of a value: the rest of it stays, against clang. GCC keeps it only in static objects.
-// RUN: clang -w %s -o %t.ref && lamvil -w -fno-clang -fnew-frontend -verify -DBITS %s -o %t.O0
-// RUN: lamvil -w -fno-clang -fnew-frontend -verify -O2 -DBITS %s -o %t.O2
+// RUN: clang -w %s -o %t.ref && lamvil -w -fno-clang -verify -DBITS %s -o %t.O0
+// RUN: lamvil -w -fno-clang -verify -O2 -DBITS %s -o %t.O2
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 // RUN: %t.O0 > %t.out && %t.O2 > %t.out
 int printf(const char *, ...);

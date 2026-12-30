@@ -1,5 +1,5 @@
 // Constructors that a class inherits, also for a virtual base.
-// RUN: env LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
+// RUN: %S/Inputs/compare.sh %s %t output
 extern "C" int printf(const char *, ...);
 struct L { int v; L() : v(-1) {} L(int x) : v(x) {} };
 struct M { int v; M(int x) : v(x) {} };

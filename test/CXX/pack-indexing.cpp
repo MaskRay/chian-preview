@@ -1,4 +1,4 @@
-// RUN: env CXXFLAGS=-std=c++2c LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++2c %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 template <class T> struct Name;
 template <> struct Name<int> {

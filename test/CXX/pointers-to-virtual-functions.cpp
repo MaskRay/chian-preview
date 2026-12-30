@@ -1,4 +1,4 @@
-// RUN: env CXXFLAGS=-std=c++20 LAMVILFLAGS=-fnew-frontend %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t output
 // Pointers to virtual functions of classes that nothing else completes.
 extern "C" int printf(const char *, ...);
 template <class T> struct Base {

@@ -1,5 +1,5 @@
 // The lists of template parameters in front of a declaration belong to the classes in its name
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 #define DECLS \
   template <class T> struct S { void f(); template <class U> void g(); static int v; template <class U> static U w; struct N { void f(); template <class U> void g(); static int v; enum E : int; struct M; }; template <class U> struct K { void f(); template <class V> void g(); static int v; struct M; }; enum E : int; struct O; }; \
   template <> struct S<char> { void f(); template <class U> void g(); static int v; struct N { void f(); struct M; static int v; }; template <class U> struct K { void f(); static int v; }; enum E : int; struct O; }; \

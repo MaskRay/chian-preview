@@ -22,11 +22,9 @@ symbols "$2-O0.o" > "$2.own"
 # - Whether C1 and D1 call C2 and D2 or have the same code, also in inherited constructors.
 # - clang has thunks that no table needs, lamvil the tables of bases that only have code with a VTT.
 # - Functions with always_inline are only inlined at -O2.
-# - Lambdas in default arguments and member initializers are internal, but not with -fnew-frontend. Those in constants
-#   need no code.
+# - Lambdas in constants need no code.
 # - Constants of the file that only functions use as values.
 # - The number of functions that initialize variables.
 only_clang='[CD]2E[^ ]* W$\|CI[12][^ ]* W$\|_ZTv0_.* W$\|_GLOBAL__sub_I'
-case $LAMVILFLAGS in *-fnew-frontend*) ;; *) only_clang="$only_clang\\|MUl.* W\$\\|Ed_NKUl.* W\$" ;; esac
 only_lamvil='[CD]2E[^ ]* W$\|CI2[^ ]* W$\|is_constant_evaluatedv W$\|_ZT[TV][^ ]* V$\|U[lt][^ ]*_cl[EI][^ ]* [tW]$\|7VirtualC1Ei\|_ZN*[^ ]*L[0-9][^ ]* [dr]$\|_GLOBAL__sub_I\|__tls_init\.\|__array_destructor'
 ! diff -a "$2.names" "$2.own" | grep -a '^[<>]' | grep -av "^< .*\($only_clang\)" | grep -av "^> .*\($only_lamvil\)"

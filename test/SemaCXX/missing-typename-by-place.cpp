@@ -1,5 +1,5 @@
 // Where a dependent name needs "typename" in C++20
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 template <class T> struct V {
   using type = T;
 };

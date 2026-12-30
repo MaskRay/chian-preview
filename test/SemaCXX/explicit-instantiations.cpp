@@ -1,5 +1,5 @@
 // What can be instantiated explicitly, and where.
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace a {
 template <class T> struct A { void f(); };
 template <class T> void A<T>::f() {}

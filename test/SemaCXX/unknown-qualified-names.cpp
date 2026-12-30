@@ -1,5 +1,5 @@
 // Names, most of them qualified, that nothing declares
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace n {
 int v;
 struct M {

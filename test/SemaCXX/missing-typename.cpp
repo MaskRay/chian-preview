@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
 // Names that are no types without typename.
 template <class C> void a1(C &c) { C::iterator i = c.begin(); } // expected-error {{missing 'typename' prior to dependent type name 'C::iterator}}
 template <class C> void a2(C &c) {

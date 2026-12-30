@@ -1,5 +1,4 @@
 // RUN: %S/Inputs/verify.py %s -std=c++17
-// RUN: %S/Inputs/verify.py %s -std=c++17 -fnew-frontend
 // Names of templates that do not exist
 template <class T> void Foo<T>::Bar(void *aRawPtr) { (void)(aRawPtr); } // expected-error {{no template named 'Foo}}
 template <class T> int Foo2<T>::x = 3; // expected-error {{no template named 'Foo2}}

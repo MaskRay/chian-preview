@@ -1,5 +1,5 @@
 // Places where an attribute list can be, and where it cannot
-// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+// RUN: %S/Inputs/verify.py %s -std=c++20
 namespace __attribute__(()) A { struct f; }
 namespace A __attribute__(()) [[]] {} // expected-error {{an attribute list cannot appear here}}
 namespace A [[]] __attribute__(()) {} // expected-error {{an attribute list cannot appear here}}
