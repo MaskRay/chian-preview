@@ -1,0 +1,69 @@
+//===- Client.h - What a front end gets and gives ---------------*- C++ -*-===//
+#pragma once
+
+#include "HIR/HIR.h"
+#include <functional>
+#include <string>
+
+namespace lamvil::hir {
+struct ParserOptions {
+  Triple target;
+  LangOptions lang;
+  bool unsigned_char = false, common = false, gnu89_inline = false;
+  // Calls of library functions may be treated as builtin ones.
+  bool builtin = true;
+  // A call without a declaration, and a declaration without a type, is no error although the standard has none.
+  bool implicit_functions = false, implicit_int = false;
+  // C: pointers convert to those of other types, or only those to functions, and to integers and back.
+  bool incompatible_pointers = false, incompatible_functions = false, int_conversions = false;
+  // Narrowing is an error only in templates, where it decides what fits.
+  bool narrowing = false;
+  // The client gets the used functions that another file defines too.
+  bool inline_definitions = false;
+  // C++14: operator delete gets the size.
+  bool sized_deallocation = true;
+  bool rtti = true;
+  // Signed arithmetic that overflows is no error.
+  bool wrapv = false;
+  // In the end, reads for errors what nothing used: declarations that wait and bodies of inline functions.
+  bool reads_all = true;
+};
+
+// Everything at file scope, in the order of the source.
+struct TranslationUnit {
+  std::vector<Entity *> definitions;
+  // The nodes of the initializers at file scope.
+  Body globals;
+  // Assembler outside of functions.
+  std::vector<std::string_view> assembler;
+  // Of the main file, for the function that initializes variables.
+  std::string name;
+};
+
+// What becomes of the definitions. A body is only valid during the call unless Function::body has it.
+class Client {
+public:
+  // What something emitted refers to for the first time; the parser takes it from here.
+  std::vector<const Entity *> first_uses;
+  // C++: reads the declaration outside of the class that defines a member of an instance; the linkage depends on it.
+  std::function<void(const Function &)> find_definition;
+  // To be called before a class that is not complete decides something: its definition may not have been read yet.
+  std::function<void(const Record &)> define_class;
+  // To be called before an entity gets its name: what the templates in it demand is part of it.
+  std::function<void(const Entity &)> prepare_name;
+  virtual ~Client() = default;
+  // Declarations there are only read when something uses them.
+  virtual bool isInHeader(SourceLoc) const { return false; }
+  // Each body, also of functions that are never used.
+  virtual void check(const Function &, const Body &) {}
+  virtual void define(const Function &f, const Body &body) = 0;
+  // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
+  virtual void disableContraction() {}
+  // Something in what was defined is not supported: another compiler takes the file.
+  virtual bool hasRefused() const { return false; }
+  // An explicit instantiation has the virtual table even if nothing here uses it.
+  virtual void defineVirtualTable(const Record &) {}
+  // At the end of the file: the variables that are needed. Called until it finds no new ones.
+  virtual bool defineVariables(TranslationUnit &unit) = 0;
+};
+} // namespace lamvil::hir

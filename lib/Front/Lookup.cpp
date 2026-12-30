@@ -1,0 +1,852 @@
+//===- Lookup.cpp - From names to entities --------------------------------===//
+#include "Front/Unit.h"
+
+namespace lamvil::front {
+Identifier *Lookup::special(std::string_view name) { return &u.identifiers.get(name); }
+
+static ClassTree *definitionOf(const Class &c) { return c.tree && c.tree->definition ? c.tree->definition : c.tree; }
+
+static bool isOf(const Class &c, const DeclTree *tree) {
+  return c.tree == tree || (c.tree && c.tree->definition == tree);
+}
+
+static bool isParam(const Symbol &s) {
+  return s.kind == SymbolKind::TypeParam || s.kind == SymbolKind::ValueParam || s.kind == SymbolKind::TemplateParam;
+}
+
+static bool isFunctionLike(const Symbol &s) {
+  if (s.kind != SymbolKind::Template)
+    return s.kind == SymbolKind::Function;
+  // Builtin templates have no tree.
+  const DeclTree *pattern = s.tree ? as<TemplateTree>(s.tree)->pattern : nullptr;
+  return pattern && pattern->kind == DeclTreeKind::Function;
+}
+
+static bool isTag(const Symbol &s) { return s.kind == SymbolKind::Class || s.kind == SymbolKind::Enum; }
+
+// Of a declaration that names a type or a template of types.
+static bool isTypeDecl(Decl *d) {
+  d = targetOf(d);
+  if (d->kind != DeclKind::Template)
+    return isTypeLikeDecl(d);
+  const auto kind = static_cast<Template *>(d)->template_kind;
+  return kind == Template::Class || kind == Template::Alias || kind == Template::Param;
+}
+
+//===----------------------------------------------------------------------===//
+// Symbols
+//===----------------------------------------------------------------------===//
+
+const Env *Lookup::envOf(const Env *env, const Symbol &s) {
+  if (isParam(s)) {
+    while (env && !(env->kind == Env::Args && env->depth == s.depth))
+      env = env->outer;
+    return env;
+  }
+  if (s.is_local && !s.is_injected) {
+    while (env && !(env->kind == Env::OfFrame && env->frame->tree == s.function()))
+      env = env->outer;
+    return env;
+  }
+  if (!s.scope || s.scope->kind != Scope::Class)
+    return nullptr;
+  while (env && !(env->kind == Env::OfClass && isOf(*env->cls, s.scope->owner)))
+    env = env->outer;
+  return env;
+}
+
+// The class that has the symbol of a member.
+Class *Lookup::classOfMember(const Cx &cx, const Symbol &s, Class *in) {
+  if (in)
+    return in;
+  if (const Env *env = envOf(cx.env, s))
+    return env->kind == Env::OfClass ? env->cls : nullptr;
+  return classOfTree(cx, *as<ClassTree>(s.scope->owner));
+}
+
+DeclScope *Lookup::scopeOf(const Scope *s) {
+  while (s->kind != Scope::Namespace)
+    s = s->parent;
+  if (s->real)
+    s = s->real;
+  return s->entity ? &s->entity->members : &u.global_names;
+}
+
+Class *Lookup::classOfTree(const Cx &cx, const ClassTree &tree) {
+  if (TemplateTree *t = tree.tmpl; t && t->is_specialization) {
+    if (t->params.empty()) {
+      if (!tree.specialized && !t->is_templated) {
+        Cx own;
+        own.errors = &u.loud, own.base = &u.tokens[t->base];
+        u.templates.declareSpecialization(own, *t, scopeOf(t->scope));
+      }
+      return tree.specialized;
+    }
+    Decl *primary = targetOf(entityOf(cx, *t->primary));
+    if (!primary || primary->kind != DeclKind::Template)
+      return nullptr;
+    auto &p = static_cast<Tmpl &>(*primary);
+    u.templates.addPartials(p);
+    const auto it =
+        std::ranges::find_if(p.partials, [&](const Tmpl *p) { return p->tree == t || p->tree->definition == t; });
+    return it != p.partials.end() ? &u.templates.openClass(**it) : nullptr;
+  }
+  Decl *d = tree.symbol ? entityOf(cx, *tree.symbol) : nullptr;
+  if (d && d->kind == DeclKind::Template)
+    return &u.templates.openClass(static_cast<Tmpl &>(*d));
+  return d && d->kind == DeclKind::Record ? static_cast<Class *>(d) : nullptr;
+}
+
+// using A::operator int; All conversion functions have one name.
+bool Lookup::selectConversions(const Cx &cx, const NameTree &n, Found &found) {
+  const QualType type = u.type_trees.of(cx, *n.type());
+  if (!type || type->is_dependent || found.empty())
+    return bool(type);
+  const Decl *const owner = found[0]->scope ? found[0]->scope->owner : nullptr;
+  const auto last = std::remove_if(found.begin(), found.end(), [&](Decl *d) {
+    d = targetOf(d);
+    return d->kind == DeclKind::Function && u.decls.typed(static_cast<Fn &>(*d)) &&
+           !u.overloading.isSame(d->type.element(), type);
+  });
+  found.resize(last - found.begin());
+  return !found.empty() || cx.failTo(cx.loc(n.extent), "no member named 'operator " + u.print(type) + "'" +
+                                                           (owner ? " in '" + u.print(owner->type) + "'" : ""));
+}
+
+Decl *Lookup::create(const Cx &outer, Symbol &s, const Env *env, DeclScope *scope) {
+  Cx cx;
+  cx.errors = &u.loud, cx.env = env, cx.instance_depth = outer.instance_depth;
+  cx.is_instance = s.is_templated;
+  cx.access_class = Templates::classAround(scope);
+  cx.base = s.tree ? &u.tokens[s.tree->base] : outer.base;
+  Decl *d = nullptr;
+  if (s.kind == SymbolKind::Using) {
+    auto *i = u.create<Import>(DeclKind::Using, s.tree ? cx.loc(s.tree->extent) : 0, s.name, {});
+    i->tree = s.tree ? as<UsingTree>(s.tree) : nullptr;
+    Found found;
+    // Of a base that is only known in an instance.
+    if (QualType of; env && env->open && i->tree && !s.target() && scopeType(cx, *i->tree->target, of) && of &&
+                     of->is_dependent && !openClassIn(cx, of)) {
+      Identifier *const id = const_cast<Identifier *>(i->tree->target->id);
+      Decl *open = nullptr;
+      if (i->tree->is_typename) {
+        auto *a = u.create<Alias>(DeclKind::Typedef, i->loc, s.name, u.types.dependentName(of, id, {}));
+        a->typed = State::Known, open = a;
+      } else {
+        open = u.init.createLocal(cx, u.types.get(TypeKind::Dependent), s.name, i->loc);
+      }
+      found.push_back(open);
+    } else if (s.target()) {
+      add(cx, s.target(), s.target_class(), found);
+      if (i->tree && i->tree->target->function_kind == FunctionKind::Conversion &&
+          !selectConversions(cx, *i->tree->target, found))
+        return nullptr;
+    } else if (i->tree) {
+      auto find_one = [&](const Cx &c) {
+        const NameTree &n = *i->tree->target;
+        Found own;
+        if (!find(c, n, own) || (n.function_kind == FunctionKind::Conversion && !selectConversions(c, n, own)))
+          return false;
+        addNew(found, own);
+        return true;
+      };
+      if (i->tree->is_expansion ? !u.exprs.expand(cx, *i->tree->target, find_one) : !find_one(cx))
+        return nullptr;
+    }
+    // All conversion functions have one name.
+    if (const NameTree *n = i->tree ? i->tree->target : nullptr;
+        n && n->function_kind == FunctionKind::Conversion && n->type() && !i->tree->is_expansion) {
+      const QualType to = u.type_trees.of(cx, *n->type());
+      erase_if(found, [&](Decl *f) {
+        f = targetOf(f);
+        return to && f->kind == DeclKind::Function && u.decls.typed(static_cast<Fn &>(*f)) &&
+               !u.overloading.isSame(f->type.element(), to);
+      });
+    }
+    if (found.empty())
+      return nullptr;
+    i->found = u.arena.copy(std::span<Decl *const>(found));
+    i->target = found[0];
+    d = i;
+  } else if (s.tree) {
+    d = u.decls.create(cx, *s.tree, env, scope);
+  }
+  if (d)
+    d->access = s.access, d->order = s.order, d->scope = scope, d->is_hidden = s.is_hidden;
+  return d;
+}
+
+Decl *Lookup::memberAt(Class &c, Symbol &s) {
+  // Before something can make instances.
+  if (s.kind == SymbolKind::Template)
+    u.decls.declareSpecializations(c);
+  if (s.slot >= c.slots.size()) {
+    // The parser is still in the class.
+    const ClassTree *tree = definitionOf(c);
+    const std::span<Decl *> slots = u.arena.array<Decl *>(std::max(tree ? tree->num_slots : 0, s.slot + 1));
+    std::ranges::copy(c.slots, slots.begin());
+    c.slots = slots;
+  }
+  if (!c.slots[s.slot]) {
+    if (c.completed == State::Unknown && c.instance && c.type->record == &c && !c.is_open && !c.is_named_in && c.tree &&
+        u.options.reads_all && !u.diags.sources.isSystem(c.loc)) {
+      c.is_named_in = true;
+      u.instances.push_back(&c);
+    }
+    // "using typename B::T;" in B, and "int x[sizeof(((S *)0)->x)];" in S.
+    const std::pair<const Class *, const Symbol *> own(&c, &s);
+    const bool can_repeat = s.kind == SymbolKind::Using || s.kind == SymbolKind::Field;
+    if (can_repeat && std::ranges::find(u.members_in_progress, own) != u.members_in_progress.end())
+      return nullptr;
+    if (can_repeat)
+      u.members_in_progress.push_back(own);
+    Decl *const d = create({}, s, c.inner, &c.members);
+    if (!d && u.hasErrors())
+      u.setBroken(s.name);
+    if (can_repeat)
+      u.members_in_progress.pop_back();
+    // To make it can have needed it.
+    if (!c.slots[s.slot])
+      c.slots[s.slot] = d;
+  }
+  return c.slots[s.slot];
+}
+
+Decl *Lookup::entityOf(const Cx &cx, Symbol &s, Class *in) {
+  if (s.entity)
+    return s.entity;
+  if (s.kind == SymbolKind::Namespace)
+    return s.members()->entity;
+  if (s.kind == SymbolKind::Set)
+    return entityOf(cx, *s.set()[0], in);
+  if (isParam(s)) {
+    TemplateArg a;
+    return u.templates.argOfParam(cx, s, a) ? u.templates.declarationOf(s.name, a) : nullptr;
+  }
+  if (s.is_injected)
+    return classOfMember(cx, s, in);
+  if (s.kind == SymbolKind::Enumerator) {
+    const auto &tree = *as<EnumeratorTree>(s.tree);
+    Symbol &of = *tree.of->symbol;
+    Decl *d = in && of.scope && of.scope->kind == Scope::Class ? memberAt(*in, of) : entityOf(cx, of);
+    if (!d || d->kind != DeclKind::Enum)
+      return nullptr;
+    auto &e = static_cast<EnumDecl &>(*d);
+    u.decls.complete(e);
+    // An explicit specialization has others.
+    if (e.tree->definition != tree.of && !u.special_enums.empty()) {
+      const auto own = std::ranges::find_if(e.slots, [&](const Decl *k) { return k && k->name == s.name; });
+      return own != e.slots.end() ? *own : nullptr;
+    }
+    return tree.index < e.slots.size() ? e.slots[tree.index] : nullptr;
+  }
+  if (s.is_local) {
+    const Env *env = envOf(cx.env, s);
+    // The parser asks for the types that it names.
+    if (!env && s.kind == SymbolKind::Using && s.target())
+      return entityOf(cx, *s.target(), s.target_class());
+    if (!env && cx.env && cx.env->kind == Env::OfFrame && cx.env->frame->is_outline)
+      return cx.failTo(0, "unknown type"), nullptr;
+    if (!env)
+      return nullptr;
+    if (s.slot >= env->frame->slots.size())
+      return nullptr;
+    Decl *&slot = env->frame->slots[s.slot];
+    if (env->frame->is_outline) {
+      if (!slot && !env->frame->is_hidden)
+        u.decls.outlined(cx, s, slot);
+      if (!slot)
+        cx.failTo(0, "unknown type");
+      return slot;
+    }
+    // Nothing but its first use declares a class that is only named.
+    const bool is_elaborated = s.kind == SymbolKind::Class && as<ClassTree>(s.tree)->is_elaborated;
+    if (!slot && (s.kind == SymbolKind::Using || is_elaborated))
+      slot = create(cx, s, cx.env, nullptr);
+    if (!slot && s.kind == SymbolKind::Variable && env->frame->function)
+      u.decls.makeParameters(*env->frame->function);
+    // C: a tag in a structure or in the parameters of a function belongs to the scope around it.
+    if (!slot && !u.options.lang.isCXX() && (s.kind == SymbolKind::Class || s.kind == SymbolKind::Enum))
+      slot = u.decls.create(cx, *s.tree, cx.env, nullptr);
+    if (!slot || slot->kind != DeclKind::Pack)
+      return slot;
+    const auto &elements = static_cast<const PackDecl &>(*slot).elements;
+    const bool is_single = cx.pack_index < 0 && elements.size() == 1 && elements[0]->type &&
+                           elements[0]->type->kind == TypeKind::PackExpansion;
+    if (is_single)
+      return elements[0];
+    if (cx.pack_index < 0 || size_t(cx.pack_index) >= elements.size())
+      return nullptr;
+    return elements[cx.pack_index];
+  }
+  if (s.scope && s.scope->kind == Scope::Class) {
+    Class *c = classOfMember(cx, s, in);
+    if (!c)
+      return nullptr;
+    if (c->made_by_guide && !in) {
+      Found found;
+      ownMembers(*c->made_by_guide, s.name, found);
+      return found.empty() ? nullptr : found[0];
+    }
+    if (!s.through())
+      return memberAt(*c, s);
+    Decl *inner = memberAt(*c, *s.through()->symbol);
+    return inner ? entityOf(cx, *s.target(), static_cast<Class *>(inner)) : nullptr;
+  }
+  Space *space = s.scope ? static_cast<Space *>(s.scope->entity) : nullptr;
+  DeclScope *scope = space ? &space->members : &u.global_names;
+  // A friend of a class template is another one for each instance.
+  if (s.is_templated)
+    return create(cx, s, cx.env, scope);
+  Decl *const d = create(cx, s, nullptr, scope);
+  if (!d && u.hasErrors())
+    u.setBroken(s.name);
+  if (!s.entity)
+    s.entity = d;
+  if (auto waiting = u.waiting.extract(&s))
+    for (DeclTree *t : waiting.mapped())
+      u.decls.declare(*t);
+  return s.entity;
+}
+
+//===----------------------------------------------------------------------===//
+// Sets of declarations
+//===----------------------------------------------------------------------===//
+
+static void addOnce(Lookup::Found &out, Decl *d) {
+  if (d && std::ranges::find(out, d) == out.end())
+    out.push_back(d);
+}
+
+void Lookup::addNew(Found &out, std::span<Decl *const> decls) {
+  out.reserve(out.size() + decls.size());
+  for (Decl *d : out)
+    d->is_listed = true;
+  for (Decl *d : decls)
+    if (d && !std::exchange(d->is_listed, true))
+      out.push_back(d);
+  for (Decl *d : out)
+    d->is_listed = false;
+}
+
+// Each function has a declaration of its own here: its access is that of the using-declaration.
+void Lookup::addImport(const Cx &cx, Symbol &s, Class *in, Found &out) {
+  Decl *d = entityOf(cx, s, in);
+  if (!d)
+    return;
+  if (d->kind != DeclKind::Using)
+    return addOnce(out, d);
+  auto &i = static_cast<Import &>(*d);
+  if (i.found.size() <= 1)
+    return addOnce(out, &i);
+  if (i.each.empty()) {
+    SmallVector<Decl *> each;
+    for (Decl *f : i.found) {
+      auto *one = u.create<UsingDecl>(DeclKind::Using, i.loc, i.name, {});
+      one->target = f, one->access = i.access, one->scope = i.scope, one->order = i.order;
+      each.push_back(one);
+    }
+    i.each = u.arena.copy(std::span<Decl *const>(each));
+  }
+  for (Decl *one : i.each)
+    addOnce(out, one);
+}
+
+void Lookup::add(const Cx &cx, Symbol *newest, Class *in, Found &out, bool with_hidden) {
+  if (newest && !newest->prev && !newest->is_hidden && newest->kind != SymbolKind::Set &&
+      newest->kind != SymbolKind::Using)
+    return addOnce(out, entityOf(cx, *newest, in));
+  // A class or enumeration with the name of a function or an object is hidden by that.
+  bool has_function = false, has_object = false;
+  for (const Symbol *s = newest; s && !has_function; s = s->prev)
+    if (with_hidden || !s->is_hidden) {
+      has_function = isFunctionLike(*s);
+      has_object |=
+          s->kind == SymbolKind::Field || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Enumerator;
+    }
+  Found own;
+  const bool is_constructor = newest && newest->name == id_ctor;
+  for (Symbol *s = newest; s; s = s->prev) {
+    // The constructors that a using-declaration names are among the implicit members.
+    if (is_constructor && s->kind == SymbolKind::Using)
+      continue;
+    // The friends of a class template are found through its instances.
+    if (s->is_hidden && (!with_hidden || s->is_templated))
+      continue;
+    if (s->kind == SymbolKind::Set) {
+      for (Symbol *e : s->set())
+        add(cx, e, in, out, with_hidden);
+      return;
+    }
+    if (isFunctionLike(*s)) {
+      Decl *const d = entityOf(cx, *s, in);
+      // The newest declaration in a block knows the default arguments of those before it.
+      auto is_same = [&](const Decl *o) {
+        return o->kind == DeclKind::Function && d->kind == DeclKind::Function &&
+               &static_cast<const Fn *>(o)->entity() == &static_cast<const Fn *>(d)->entity();
+      };
+      if (d && (!s->is_local || std::ranges::none_of(own, is_same)))
+        own.push_back(d);
+      continue;
+    }
+    if (s->kind == SymbolKind::Using) {
+      Found named;
+      addImport(cx, *s, in, named);
+      const bool is_other = !named.empty() && !hir::isFunctionLike(named[0]);
+      if (is_other && (has_function || !own.empty()))
+        continue;
+      own.insert(own.end(), named.rbegin(), named.rend());
+      if (is_other)
+        break;
+      continue;
+    }
+    if (isTag(*s) && (has_function || has_object))
+      continue;
+    if (own.empty())
+      addOnce(own, entityOf(cx, *s, in));
+    break;
+  }
+  // Redeclarations have one entity.
+  Found each;
+  addNew(each, own);
+  std::ranges::reverse(each);
+  if (out.empty())
+    out = std::move(each);
+  else
+    addNew(out, each);
+}
+
+//===----------------------------------------------------------------------===//
+// Members
+//===----------------------------------------------------------------------===//
+
+bool Lookup::hasImplicit(const Class &c, const Identifier *id) const {
+  return (c.waiting_members && (id == id_ctor || id == id_assign)) ||
+         std::ranges::any_of(c.implicit, [&](const Function *f) { return f->name == id && f->parent; });
+}
+
+void Lookup::ownMembers(Class &c, const Identifier *id, Found &out) {
+  u.templates.chooseDefinition(c);
+  const ClassTree *tree = definitionOf(c);
+  Symbol *newest = u.findEnumerator(c, id);
+  if (!newest && tree && tree->inner)
+    newest = tree->inner->find(id);
+  if (newest) {
+    Cx cx;
+    cx.errors = &u.loud, cx.env = c.inner;
+    add(cx, newest, &c, out);
+  }
+  if (c.waiting_members && (id == id_ctor || id == id_assign))
+    u.classes.declareWaiting(c);
+  for (Function *f : c.implicit)
+    if (f->name == id && f->parent)
+      addOnce(out, f);
+}
+
+void Lookup::constructorsOf(Class &c, Found &out) {
+  ownMembers(c, id_ctor, out);
+  for (Tmpl *t : c.inherited_templates)
+    addOnce(out, t);
+}
+
+void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Place> &found,
+                    const Class *virtual_base) {
+  if (!u.templates.chooseDefinition(c))
+    return;
+  const ClassTree *tree = definitionOf(c);
+  Symbol *s = is_type ? nullptr : u.findEnumerator(c, id);
+  if (!s && tree && tree->inner)
+    s = tree->inner->find(id);
+  while (s && s->is_hidden)
+    s = s->prev;
+  if (is_type)
+    for (; s; s = s->prev) {
+      if (s->kind != SymbolKind::Using) {
+        // In "using A = typename X::A;" the second A is that of a base.
+        const Decl *const known =
+            s->kind == SymbolKind::Typedef && s->slot < c.slots.size() ? c.slots[s->slot] : nullptr;
+        if (known && static_cast<const Alias *>(known)->typed == State::InProgress)
+          continue;
+        if (isTag(*s) || s->kind == SymbolKind::Typedef || (s->kind == SymbolKind::Template && !isFunctionLike(*s)))
+          break;
+      } else if (Decl *d = memberAt(c, *s); !s->through() && d && isTypeDecl(d)) {
+        break;
+      }
+    }
+  if (s || (!is_type && hasImplicit(c, id))) {
+    const auto known = std::ranges::find(found, &c, &Place::owner);
+    if (known == found.end())
+      found.push_back({&c, s, virtual_base});
+    else if (!virtual_base)
+      known->virtual_base = nullptr;
+    return;
+  }
+  if (u.decls.completeBases(c))
+    for (const BaseClass &b : c.bases)
+      search(static_cast<Class &>(*b.record), id, is_type, found,
+             b.is_virtual ? static_cast<const Class *>(b.record) : virtual_base);
+}
+
+static bool hasVirtualBase(const Record &c, const Class &base) {
+  return std::ranges::any_of(c.bases, [&](const BaseClass &b) {
+    return (b.is_virtual && b.record == &base) || hasVirtualBase(*b.record, base);
+  });
+}
+
+Lookup::Place Lookup::placeOf(const Cx &cx, Class &c, const Identifier *id, bool is_type, SourceLoc loc) {
+  SmallVector<Place> found;
+  search(c, id, is_type, found);
+  if (found.size() > 1) {
+    // One of a class hides those of its bases. The way to one of a base that is not virtual does not lead past it.
+    const SmallVector<Place> all = found;
+    erase_if(found, [&](const Place &p) {
+      return p.virtual_base && std::ranges::any_of(all, [&](const Place &q) {
+               return q.owner != p.owner && hasVirtualBase(*q.owner, *p.virtual_base);
+             });
+    });
+  }
+  if (found.empty())
+    return {};
+  for (const Place &p : std::span(found).subspan(1)) {
+    Decl *const a = found[0].symbol ? targetOf(entityOf(cx, *found[0].symbol, found[0].owner)) : nullptr;
+    Decl *const b = p.symbol ? targetOf(entityOf(cx, *p.symbol, p.owner)) : nullptr;
+    // One with an error, or whose declaration is just read.
+    if ((found[0].symbol && !a) || (p.symbol && !b))
+      continue;
+    if (a && b &&
+        (a == b || (isTypeLikeDecl(a) && isTypeLikeDecl(b) &&
+                    u.overloading.isSame(u.type_trees.ofDecl(cx, a), u.type_trees.ofDecl(cx, b)))))
+      continue;
+    cx.fail(loc, "member '" + std::string(id->name) + "' found in multiple base classes of different types");
+    return {};
+  }
+  return found[0];
+}
+
+bool Lookup::findMembers(const Cx &cx, Class &c, const Identifier *id, Found &out, SourceLoc loc, Class **owner) {
+  const Place p = placeOf(cx, c, id, false, loc);
+  if (!p.owner)
+    return !cx.failed();
+  if (owner)
+    *owner = p.owner;
+  if (p.symbol)
+    add(cx, p.symbol, p.owner, out);
+  if (p.owner->waiting_members && (id == id_ctor || id == id_assign))
+    u.classes.declareWaiting(*p.owner);
+  for (Function *f : p.owner->implicit)
+    if (f->name == id && f->parent)
+      addOnce(out, f);
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// Names
+//===----------------------------------------------------------------------===//
+
+Class *Lookup::localClass(const Cx &cx, const NameTree &n) {
+  if (!n.local_class())
+    return nullptr;
+  for (const Env *env = cx.env; env; env = env->outer)
+    if (env->kind == Env::OfClass && isOf(*env->cls, n.local_class())) {
+      SmallVector<Place> found;
+      search(*env->cls, n.id, false, found);
+      return found.empty() ? nullptr : env->cls;
+    }
+  return nullptr;
+}
+
+bool Lookup::isBound(const Cx &cx, const NameTree &n) {
+  if (localClass(cx, n))
+    return false;
+  const Symbol *s = n.symbol;
+  if (!s)
+    return false;
+  if (n.in() || !s->is_templated || !n.isQualified() || s->is_local || isParam(*s))
+    return true;
+  if (s->kind == SymbolKind::Enumerator)
+    s = as<EnumeratorTree>(s->tree)->of->symbol;
+  // A member of a template that the code is not in: what is before "::" says of which instance.
+  return !s->scope || s->scope->kind != Scope::Class || s->is_local || envOf(cx.env, *s);
+}
+
+// A name in an instance completes it, which matters if that defines friends.
+void Lookup::defineFriends(Class &c) {
+  if (c.is_complete || c.completed != State::Unknown || !c.tree || !u.templates.chooseDefinition(c))
+    return;
+  const ClassTree *const t = c.tree->definition;
+  if (t && t->defines_friends)
+    u.decls.complete(c);
+  else if (t && !t->bases.empty() && u.decls.completeBases(c))
+    for (const BaseClass &b : c.bases)
+      defineFriends(static_cast<Class &>(*b.record));
+}
+
+bool Lookup::scopeType(const Cx &cx, const NameTree &n, QualType &type) {
+  type = {};
+  if (const Class *c = localClass(cx, n))
+    return bool(type = c->type);
+  auto complete = [&] {
+    if (type && type->isRecord())
+      defineFriends(static_cast<Class &>(*type->record));
+    return bool(type);
+  };
+  if (n.scope_type())
+    return type = u.type_trees.of(cx, *n.scope_type()), complete();
+  if (!n.scope() || !n.scope()->id)
+    return true;
+  const Symbol *s = n.scope()->symbol;
+  while (s && s->kind == SymbolKind::Using && s->target())
+    s = s->target();
+  if (s && s->kind == SymbolKind::Namespace)
+    return true;
+  return type = u.type_trees.ofName(cx, *n.scope()), complete();
+}
+
+Class *Lookup::openClassIn(const Cx &cx, QualType type) {
+  for (const Env *env = cx.env; env; env = env->outer)
+    if (env->kind == Env::OfClass && env->cls->is_open && env->cls->type->canonical == type->canonical)
+      return env->cls;
+  return nullptr;
+}
+
+bool Lookup::isType(const Cx &cx, const NameTree &n) {
+  Attempt attempt(cx);
+  Decl *const d = findType(attempt.cx, n);
+  return d && isTypeDecl(d);
+}
+
+// Whether an instance of the class can have members that nobody knows now.
+bool Lookup::hasOpenBase(const Class &c) {
+  const ClassTree *const t = c.tree ? c.tree->definition : nullptr;
+  return t && std::ranges::any_of(t->bases, [](const BaseTree &b) { return b.type->mask & ~UsesFrame; });
+}
+
+Decl *Lookup::findType(const Cx &cx, const NameTree &n) {
+  Decl *d = nullptr;
+  if (isBound(cx, n)) {
+    d = entityOf(cx, *n.symbol, n.in());
+  } else {
+    QualType type;
+    if (!scopeType(cx, n, type) || !type)
+      return nullptr;
+    Class *c = type->isRecord() ? static_cast<Class *>(type->record) : openClassIn(cx, type);
+    if (!c)
+      return nullptr;
+    const Place p = placeOf(cx, *c, n.id, true, cx.loc(n.extent));
+    d = p.symbol ? entityOf(cx, *p.symbol, p.owner) : nullptr;
+  }
+  if (d && d->kind == DeclKind::Using && static_cast<UsingDecl *>(d)->target)
+    if (auto &i = static_cast<Import &>(*d); n.symbol || !isTypeDecl(d))
+      for (Decl *f : i.found)
+        if (isTypeDecl(f))
+          return f;
+  return d;
+}
+
+bool Lookup::hasNoMembers(QualType scope) { return !scope->isRecord() && !scope->isEnum() && !scope->is_dependent; }
+
+bool Lookup::failScope(const Cx &cx, const NameTree &n, QualType scope) {
+  return cx.failTo(cx.loc(n.scope()        ? n.scope()->extent
+                          : n.scope_type() ? n.scope_type()->extent
+                                           : n.extent),
+                   "type '" + u.print(scope) + "' cannot be used prior to '::' because it has no members");
+}
+
+bool Lookup::find(const Cx &cx, const NameTree &n, Found &out, bool may_be_missing, Class **naming) {
+  const SourceLoc loc = cx.loc(n.extent);
+  const size_t before = out.size();
+  QualType scope;
+  const bool is_bound = isBound(cx, n);
+  // An enumeration around it may be private.
+  const bool is_member =
+      !is_bound || n.in() ||
+      (n.symbol->scope && (n.symbol->scope->kind == Scope::Class || n.symbol->scope->kind == Scope::Enum));
+  if ((n.isQualified() || (!is_bound && n.local_class())) && is_member && !scopeType(cx, n, scope))
+    return false;
+  Class *c = !scope ? nullptr : scope->isRecord() ? static_cast<Class *>(scope->record) : openClassIn(cx, scope);
+  if (naming)
+    *naming = c;
+  if (is_bound) {
+    add(cx, n.symbol, n.in(), out);
+  } else if (c) {
+    findMembers(cx, *c, n.id, out, loc);
+  } else if (scope && scope->isEnum()) {
+    auto &e = static_cast<EnumDecl &>(*scope->enumeration);
+    u.decls.complete(e);
+    for (Decl *d : e.slots)
+      if (d && d->name == n.id)
+        addOnce(out, d);
+  }
+  if (cx.failed())
+    return false;
+  if (n.has_template_keyword && n.has_args && out.size() != before &&
+      std::all_of(out.begin() + before, out.end(), [](Decl *d) {
+        d = targetOf(d);
+        return d->kind == DeclKind::Function || d->kind == DeclKind::Variable || d->kind == DeclKind::Field;
+      }))
+    return cx.failTo(loc,
+                     "'" + std::string(n.id->name) + "' following the 'template' keyword does not refer to a template");
+  if (out.size() != before || may_be_missing)
+    return true;
+  if (u.isBroken(n.id))
+    return cx.followTo(loc, {});
+  const std::string word = "'" + std::string(n.id ? n.id->name : "") + "'";
+  if (scope && hasNoMembers(scope))
+    return failScope(cx, n, scope);
+  return cx.failTo(loc, scope         ? "no member named " + word + " in '" + u.print(scope) + "'"
+                        : n.is_global ? "no member named " + word + " in the global namespace"
+                                      : "use of undeclared identifier " + word);
+}
+
+Decl *Lookup::inStd(std::string_view name) {
+  Symbol *std = u.global.find(special("std"));
+  while (std && std->kind != SymbolKind::Namespace)
+    std = std->prev;
+  if (!std)
+    return nullptr;
+  const Identifier *id = special(name);
+  auto find_in = [&](auto &self, const Scope &s) -> Symbol * {
+    Symbol *found = s.find(id);
+    while (found && found->is_hidden)
+      found = found->prev;
+    for (const Nominated &n : s.nominated)
+      if (!found && !n.order)
+        found = self(self, *n.scope);
+    return found;
+  };
+  Symbol *found = find_in(find_in, *std->members());
+  Cx cx;
+  cx.errors = &u.loud;
+  return found ? entityOf(cx, *found) : nullptr;
+}
+
+//===----------------------------------------------------------------------===//
+// Lookup by the types of arguments
+//===----------------------------------------------------------------------===//
+
+namespace {
+struct Associated {
+  Unit &u;
+  std::vector<Scope *> scopes = {};
+  std::vector<Class *> classes = {};
+  // Compound types and instances of templates that were examined.
+  std::vector<const Type *> types = {};
+
+  template <class T> static bool addOnce(std::vector<T> &list, T value) {
+    if (std::ranges::find(list, value) != list.end())
+      return false;
+    list.push_back(value);
+    return true;
+  }
+  void add(const DeclScope *s) {
+    while (s && s->kind != DeclScope::Namespace)
+      s = s->parent;
+    // An inline namespace and the one around it belong together.
+    while (s && s->owner && static_cast<NamespaceDecl *>(s->owner)->is_inline && s->parent)
+      s = s->parent;
+    if (s)
+      addOnce(scopes, s->owner ? static_cast<Space *>(s->owner)->names : &u.global);
+  }
+  void addAround(const DeclScope *s) {
+    if (s && s->kind == DeclScope::Class && s->owner)
+      classes.push_back(static_cast<Class *>(s->owner));
+  }
+  void add(std::span<const TemplateArg> args) {
+    for (const TemplateArg &a : args) {
+      if (a.kind == TemplateArg::Type)
+        add(a.type);
+      else if (a.kind == TemplateArg::Pack)
+        add(a.elements());
+      else if (a.kind == TemplateArg::Template)
+        add(a.decl->scope);
+    }
+  }
+  // An instance that is only an argument of a template need not be complete; without these it would change nothing.
+  bool hasBasesOrFriends(Class &c) {
+    if (c.is_complete || !u.templates.chooseDefinition(c) || !c.tree || !c.tree->definition)
+      return false;
+    const ClassTree &t = *c.tree->definition;
+    return !t.bases.empty() ||
+           std::ranges::any_of(t.members, [](const DeclTree *m) { return m->kind == DeclTreeKind::Friend; });
+  }
+  // A class and its bases, without the arguments of templates.
+  void add(Class &c) {
+    if (!addOnce(classes, &c))
+      return;
+    if (!c.instance || hasBasesOrFriends(c))
+      u.decls.complete(c);
+    add(scopeOf(c));
+    for (const BaseClass &b : c.bases)
+      add(static_cast<Class &>(*b.record));
+    addAround(c.scope);
+  }
+  // Of a local class: that of its function.
+  static const DeclScope *scopeOf(const Class &c) { return c.scope || !c.function ? c.scope : c.function->scope; }
+  void add(QualType t) {
+    if (!t)
+      return;
+    if (t->isEnum()) {
+      addAround(t->enumeration->scope);
+      return add(t->enumeration->scope);
+    }
+    if (t->isRecord()) {
+      auto &c = static_cast<Class &>(*t->record);
+      if (const Instance *i = c.instance; i && !i->args.empty() && addOnce(types, t.operator->()))
+        add(i->args);
+      return add(c);
+    }
+    if ((!t.element() && t->params.empty()) || !addOnce(types, t.operator->()))
+      return;
+    for (QualType p : t->params)
+      add(p);
+    if (t->isPointer() || t->isReference() || t->isArray() || t->isFunction() || t->isMemberPointer())
+      add(t.element());
+  }
+};
+} // namespace
+
+void Lookup::byArguments(const Cx &cx, const Identifier *id, std::span<const NodeId> args, uint32_t order, Found &out) {
+  Associated a{u};
+  for (NodeId n : args) {
+    if (n == Bad)
+      return;
+    const Node &e = cx.node(n);
+    if (e.type && e.type->isRecord())
+      u.decls.complete(static_cast<Class &>(*e.type->record));
+    if (!e.is(NodeKind::OverloadSet)) {
+      a.add(e.type);
+      continue;
+    }
+    for (Decl *d : u.overloads[uint32_t(e.b)].decls)
+      if (Decl *f = targetOf(d); f->kind == DeclKind::Function && u.decls.typed(static_cast<Fn &>(*f)))
+        a.add(f->type);
+  }
+  auto find_in = [&](auto &self, const Scope &s) -> void {
+    Symbol *newest = s.find(id);
+    while (newest && newest->order > order)
+      newest = newest->prev;
+    Found found;
+    if (newest)
+      add(cx, newest, nullptr, found);
+    for (Decl *d : found)
+      if (hir::isFunctionLike(d))
+        addOnce(out, d);
+    for (const Nominated &n : s.nominated)
+      if (!n.order && n.scope->is_inline)
+        self(self, *n.scope);
+  };
+  for (const Scope *s : a.scopes)
+    find_in(find_in, *s);
+  for (const Class *c : a.classes)
+    for (Decl *f : c->friend_functions)
+      if (f->name == id)
+        addOnce(out, f);
+}
+
+void Lookup::byArguments(const Cx &cx, const NameTree &name, std::span<const NodeId> args, Found &out) {
+  byArguments(cx, name.id, args, cx.is_instance && !name.has_known_operands ? ~0u : name.order, out);
+}
+void Lookup::byArguments(const Cx &cx, const Identifier *id, std::span<const NodeId> args, Found &out) {
+  byArguments(cx, id, args, cx.is_instance ? ~0u : cx.order, out);
+}
+} // namespace lamvil::front

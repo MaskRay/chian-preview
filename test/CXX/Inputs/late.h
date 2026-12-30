@@ -1,0 +1,25 @@
+#pragma GCC system_header
+int pick(long);
+int later(int, int = pick(1));
+inline int late() { return pick(1) * 10 + later(0); }
+int pick(int);
+struct later_tag { int x; };
+// Defined without a use.
+template <class T> int specialized(T) { return 1; }
+template <> int specialized(long) { return 2; }
+template <class T> int specialized_variable = 1;
+template <> int specialized_variable<long> = 2;
+template <class T> struct Specialized { static int variable; int function(); };
+template <> int Specialized<long>::variable = 3;
+template <> int Specialized<long>::function() { return 4; }
+extern const int constant = 5;
+// Nothing names the class behind the definition of its destructor, which makes that inline.
+struct Pointer {
+  int *p = nullptr;
+  ~Pointer();
+};
+struct Holder {
+  Pointer p;
+  virtual ~Holder();
+};
+inline Pointer::~Pointer() { delete p; }

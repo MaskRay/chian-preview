@@ -1,0 +1,4 @@
+RUN: encoder-test %t.s %t.expected
+RUN: llvm-mc -triple=x86_64 -show-encoding %t.s -o %t.out
+RUN: sed -n 's/.*encoding: //p' %t.out > %t.enc
+RUN: cmp %t.expected %t.enc

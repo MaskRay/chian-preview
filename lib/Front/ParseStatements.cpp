@@ -1,0 +1,846 @@
+//===- ParseStatements.cpp - Statements and bodies of functions -----------===//
+#include "Front/Parser.h"
+
+namespace lamvil::front {
+StmtTree *Parser::stmtTree(StmtKind kind, const Token *first) {
+  StmtTree *s = arena.create<StmtTree>();
+  s->kind = kind;
+  s->extent = extent(first);
+  return s;
+}
+
+// Whether a specifier of a declaration is at t.
+bool Parser::startsDeclaration() {
+  switch (t->kind) {
+  case Tok::Typedef:
+  case Tok::Extern:
+  case Tok::Static:
+  case Tok::Register:
+  case Tok::Thread:
+  case Tok::ThreadLocal:
+  case Tok::Inline:
+  case Tok::Noreturn:
+  case Tok::Constexpr:
+  case Tok::Constinit:
+  case Tok::Consteval:
+  case Tok::Mutable:
+  case Tok::Virtual:
+  case Tok::Explicit:
+  case Tok::Friend:
+  case Tok::Namespace:
+    return true;
+  default:
+    return startsType(/*is_typename_implied=*/false);
+  }
+}
+
+// Whether a declaration, and not an expression, begins at t.
+bool Parser::isDeclaration(bool is_condition) {
+  switch (t->kind) {
+  case Tok::Auto:
+    // auto(x) can be a value.
+    if (peek().is(Tok::LParen) && lang.standard >= LangOptions::CXX23)
+      break;
+    return !peek().is(Tok::LBrace);
+  case Tok::Typedef:
+  case Tok::Extern:
+  case Tok::Static:
+  case Tok::Register:
+  case Tok::Thread:
+  case Tok::ThreadLocal:
+  case Tok::Inline:
+  case Tok::Noreturn:
+  case Tok::Alignas:
+  case Tok::Constexpr:
+  case Tok::Constinit:
+  case Tok::Consteval:
+  case Tok::Mutable:
+  case Tok::Virtual:
+  case Tok::Explicit:
+  case Tok::Friend:
+  case Tok::Const:
+  case Tok::Volatile:
+  case Tok::Restrict:
+  case Tok::Nullability:
+  case Tok::Using:
+  case Tok::Namespace:
+  case Tok::Class:
+  case Tok::Struct:
+  case Tok::Union:
+  case Tok::Enum:
+    return true;
+  case Tok::StaticAssert:
+    // C permits it in the head of a loop.
+    return !is_condition || !lang.isCXX();
+  case Tok::LBracket:
+  case Tok::Attribute: {
+    if (at(Tok::LBracket) && !peek().is(Tok::LBracket))
+      return false;
+    const Token *p = t;
+    while (p->is(Tok::Attribute) || (p->is(Tok::LBracket) && p[1].is(Tok::LBracket)))
+      p = after(p->is(Tok::Attribute) ? p + 1 : p);
+    const Restore<const Token *> here(t, p);
+    return isDeclaration(is_condition);
+  }
+  case Tok::Extension: {
+    const Restore<const Token *> here(t, t + 1);
+    return isDeclaration(is_condition);
+  }
+  default:
+    break;
+  }
+  if (at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
+    // The most frequent statements.
+    switch (peek().kind) {
+    case Tok::Equal:
+    case Tok::Dot:
+    case Tok::Arrow:
+    case Tok::PlusPlus:
+    case Tok::MinusMinus:
+    case Tok::PlusEqual:
+    case Tok::LBrace:
+      return false;
+    default:
+      break;
+    }
+  }
+  if (!startsType(/*is_typename_implied=*/false))
+    // As for clang, the lack of "typename" makes "A<T>::x y;" an expression.
+    return !is_failed &&
+           (names_dependent ? lacks_typename && (is_condition || !peek().is(Tok::Less)) : isUnknownDeclaration());
+  if (!lang.isCXX())
+    return !at(Tok::Identifier) || !peek().is(Tok::Colon);
+  // "T(x) = 1;" declares x, "T(x)->y;" is an expression.
+  Trial trial(*this);
+  const Token *const first = t;
+  Specifiers s;
+  if (!parseSpecifiers(s))
+    return first->is(Tok::Typename) || (t = first, isUnknownDeclaration());
+  switch (t->kind) {
+  case Tok::Identifier:
+  case Tok::Semi:
+  case Tok::Operator:
+  case Tok::ColonColon:
+    return true;
+  case Tok::LBracket:
+    return peek().is(Tok::Identifier) || peek().is(Tok::LBracket);
+  case Tok::Amp:
+  case Tok::AmpAmp:
+    if (peek().is(Tok::LBracket))
+      return true;
+    break;
+  case Tok::Star:
+  case Tok::LParen:
+  case Tok::Decltype:
+  case Tok::Attribute:
+    break;
+  default:
+    return false;
+  }
+  if (!at(Tok::LParen))
+    return true;
+  Declarator d;
+  // "T(x)()->y;" is an expression, too, unless T is auto. So is "T(A<int>());".
+  if (!parseDeclarator(s.type, d) || (d.id && d.id->has_args) ||
+      (d.type->kind == TypeTreeKind::Function && d.type->function->has_trailing_result && !isAutoType(s.type)))
+    return false;
+  switch (t->kind) {
+  case Tok::Semi:
+  case Tok::Equal:
+  case Tok::Comma:
+  case Tok::LBrace:
+  case Tok::Colon:
+  case Tok::RParen:
+  case Tok::Attribute:
+    return true;
+  case Tok::LParen: {
+    // "T(x)(1)(2);" is an expression.
+    const Token *const end = after(t);
+    return end->is(Tok::Semi) || end->is(Tok::Comma);
+  }
+  default:
+    return false;
+  }
+}
+
+StmtTree *Parser::parseDeclarationStatement() {
+  const Token *const first = t;
+  std::vector<DeclTree *> decls;
+  while (at(Tok::Extension))
+    next();
+  const Token *const behind = t;
+  if (atAttribute())
+    refuseInFront();
+  switch (t->kind) {
+  case Tok::Using:
+    parseUsing(&decls, /*has_attributes=*/t != behind);
+    break;
+  case Tok::StaticAssert:
+    decls.push_back(parseStaticAssert());
+    break;
+  case Tok::Namespace:
+    parseNamespace();
+    break;
+  default:
+    parseSimple(&decls, {}, first);
+  }
+  if (is_failed)
+    return nullptr;
+  StmtTree *s = stmtTree(StmtKind::Declaration, first);
+  s->decls = save(decls);
+  return s;
+}
+
+// A statement with its own scope. `has_condition`: the scope around it is that of its condition.
+StmtTree *Parser::parseControlled(bool has_condition) {
+  const Restore<Scope *> outer(scope, scope);
+  enter(Scope::Block)->is_body = has_condition;
+  is_incomplete = false;
+  if (!lang.isCXX() && !at(Tok::LBracket) && !at(Tok::Attribute) && isDeclaration())
+    return expected("expression");
+  return at(Tok::LBrace) ? parseBlock(/*has_scope=*/true) : parseStatement();
+}
+
+// `has_scope`: the caller entered it.
+StmtTree *Parser::parseBlock(bool has_scope) {
+  const Token *const first = t;
+  if (!expect(Tok::LBrace))
+    return nullptr;
+  const Restore<Scope *> outer(scope, scope);
+  const InBrackets brackets(*this);
+  if (!has_scope)
+    enter(Scope::Block);
+  std::vector<Identifier *> labels;
+  while (at(Tok::Label)) {
+    next();
+    do {
+      if (!at(Tok::Identifier))
+        return expected("an identifier");
+      labels.push_back(t->ident);
+      next();
+    } while (accept(Tok::Comma));
+    if (!expectSemicolon(Ending::Stays))
+      return nullptr;
+  }
+  SmallVector<StmtTree *, 16> list;
+  while (!is_failed && !at(Tok::RBrace)) {
+    if (at(Tok::Eof))
+      break;
+    if (at(Tok::PragmaBegin)) {
+      parsePragma();
+      continue;
+    }
+    Recovery recovery(*this);
+    if (StmtTree *s = parseStatement(); s && !is_failed)
+      list.push_back(s);
+    if (!recovery.goOn())
+      return nullptr;
+  }
+  if (!expect(Tok::RBrace))
+    return nullptr;
+  StmtTree *s = stmtTree(StmtKind::Block, first);
+  s->list = save(list), s->labels = save(labels);
+  return s;
+}
+
+// An expression, or a declaration of a variable with its value. `may_init`: a statement can be in front of it.
+// "if (T(x[0]))" and "if (T{x})" have expressions: a declaration has an initializer behind a name.
+bool Parser::hasInitializer() const {
+  for (const Token *p = t; !p->is(Tok::RParen) && !p->is(Tok::Semi) && !p->is(Tok::Eof); p = after(p))
+    if (p->is(Tok::Equal) || (p->is(Tok::LBrace) && p > t + 1 && p[-1].is(Tok::Identifier) &&
+                              !p[-2].is(Tok::ColonColon) && !p[-2].is(Tok::Typename)))
+      return true;
+  return false;
+}
+
+bool Parser::parseCondition(StmtTree &s, bool may_init) {
+  const InBrackets brackets(*this);
+  if (may_init) {
+    // Up to the semicolon, if there is one before the end.
+    const Token *p = t;
+    while (!p->is(Tok::RParen) && !p->is(Tok::Semi) && !p->is(Tok::Eof))
+      p = after(p);
+    if (p->is(Tok::Semi) && p < after(t - 1)) {
+      if (at(Tok::Semi)) {
+        next();
+      } else if (isDeclaration(/*is_condition=*/true)) {
+        s.init = parseDeclarationStatement();
+      } else {
+        const Token *const first = t;
+        refuseLists();
+        ExprTree *e = parseExpression();
+        if (!e || !expect(Tok::Semi))
+          return false;
+        checkPacks(e);
+        s.init = stmtTree(StmtKind::Expression, first);
+        s.init->value = e;
+      }
+      if (is_failed)
+        return false;
+    }
+  }
+  if (hasInitializer() && isDeclaration(/*is_condition=*/true)) {
+    std::vector<DeclTree *> decls;
+    place_of_type = "a condition";
+    parseSimple(&decls, {}, t, /*is_condition=*/true);
+    if (is_failed || decls.empty())
+      return false;
+    s.condition.variable = decls.back();
+    return true;
+  }
+  refuseLists();
+  s.condition.value = parseExpression();
+  checkPacks(s.condition.value);
+  return s.condition.value;
+}
+
+StmtTree *Parser::parseIf() {
+  const Token *const first = t;
+  next();
+  StmtTree *s = stmtTree(StmtKind::If, first);
+  const Restore<Scope *> outer(scope, scope);
+  enter(Scope::Block);
+  s->is_negated = at(Tok::Exclaim) && peek().is(Tok::Consteval);
+  if (s->is_negated)
+    next();
+  if (accept(Tok::Consteval)) {
+    s->is_consteval = true;
+  } else {
+    s->is_constexpr = accept(Tok::Constexpr);
+    if (!expect(Tok::LParen) || !parseCondition(*s, true) || !expect(Tok::RParen))
+      return nullptr;
+  }
+  if (!(s->body = parseControlled()))
+    return nullptr;
+  if (accept(Tok::Else) && !(s->other = parseControlled()))
+    return nullptr;
+  s->extent = extent(first);
+  return s;
+}
+
+StmtTree *Parser::parseFor() {
+  const Token *const first = t;
+  next();
+  if (!expect(Tok::LParen))
+    return nullptr;
+  const Restore<Scope *> outer(scope, scope);
+  enter(Scope::Block);
+  StmtTree *s = stmtTree(StmtKind::For, first);
+  {
+    const InBrackets brackets(*this);
+    // A colon outside of brackets, and not of ?:, is that of a range.
+    const Token *colon = nullptr, *semi = nullptr;
+    unsigned num_questions = 0;
+    for (const Token *p = t; !p->is(Tok::RParen) && !p->is(Tok::Eof) && !colon; p = after(p)) {
+      if (p->is(Tok::Semi)) {
+        if (semi)
+          break;
+        semi = p;
+      }
+      num_questions += p->is(Tok::Question);
+      if (p->is(Tok::Colon) && !num_questions)
+        colon = p;
+      else if (p->is(Tok::Colon))
+        --num_questions;
+    }
+    auto parse_init = [&]() -> StmtTree * {
+      const Token *const start = t;
+      if (accept(Tok::Semi))
+        return stmtTree(StmtKind::Null, start);
+      if (lang.isCXX() && at(Tok::StaticAssert))
+        return expected("expression");
+      if (isDeclaration(/*is_condition=*/true))
+        return parseDeclarationStatement();
+      ExprTree *e = parseExpression();
+      if (!e || !expect(Tok::Semi))
+        return nullptr;
+      checkPacks(e);
+      StmtTree *init = stmtTree(StmtKind::Expression, start);
+      init->value = e;
+      return init;
+    };
+    auto parseRange = [&] { return at(Tok::LBrace) ? parseBracedList() : parseExpression(); };
+    if (colon) {
+      s->kind = StmtKind::RangeFor;
+      if (semi && !(s->init = parse_init()))
+        return nullptr;
+      const Token *const start = t;
+      std::vector<AttributeTree> attributes;
+      parseAttributes(attributes);
+      auto *specifiers = arena.create<Specifiers>();
+      if (!parseSpecifiers(*specifiers) ||
+          (definesType(specifiers->type) && !complain(start, "types may not be defined in a for range declaration")))
+        return nullptr;
+      DeclTree *decl;
+      Scope *const block = scope;
+      if (at(Tok::LBracket) || ((at(Tok::Amp) || at(Tok::AmpAmp)) && peek().is(Tok::LBracket))) {
+        // Its names are not visible in the range.
+        const Restore<Scope *> inner(scope, scope);
+        const Token *p = t;
+        if (!p->is(Tok::LBracket))
+          ++p;
+        t = colon;
+        next();
+        if (!(s->value = parseRange()))
+          return nullptr;
+        const Token *const end = t;
+        t = p == start ? start : p->is(Tok::LBracket) && p != start && p[-1].is(Tok::Amp) ? p - 1 : p;
+        if (p[-1].is(Tok::AmpAmp))
+          t = p - 1;
+        decl = parseBindings(*specifiers, start);
+        if (!decl)
+          return nullptr;
+        if (t != colon)
+          return expected("':'");
+        t = end;
+      } else {
+        Declarator d;
+        if (!parseDeclarator(specifiers->type, d) || !expect(Tok::Colon) || !(s->value = parseRange()))
+          return nullptr;
+        auto *v = declTree<VariableTree>(start, d.at, d.name);
+        v->specifiers = specifiers, v->type = d.type;
+        checkPacks(d.type, d.at, "declaration type");
+        attributes.insert(attributes.end(), specifiers->attributes.begin(), specifiers->attributes.end());
+        attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
+        v->attributes = save(attributes);
+        declare(SymbolKind::Variable, d.name, v, block);
+        decl = v;
+      }
+      s->decls = save(std::vector<DeclTree *>{decl});
+    } else {
+      if (!(s->init = parse_init()))
+        return nullptr;
+      if (!at(Tok::Semi) && !parseCondition(*s, false))
+        return nullptr;
+      if (!expect(Tok::Semi) || (!at(Tok::RParen) && !(s->value = parseExpression())))
+        return nullptr;
+    }
+  }
+  checkPacks(s->value);
+  if (!expect(Tok::RParen) || !(s->body = parseControlled()))
+    return nullptr;
+  s->extent = extent(first);
+  return s;
+}
+
+// Behind the block that is tried.
+bool Parser::parseHandlers(StmtTree &s) {
+  std::vector<HandlerTree> handlers;
+  refuseLists();
+  if (!at(Tok::Catch))
+    return expected("'catch'"), false;
+  while (accept(Tok::Catch)) {
+    HandlerTree h;
+    const Token *const first = t - 1;
+    const Restore<Scope *> outer(scope, scope);
+    // Parameters of the function whose body is tried.
+    enter(Scope::Block)->is_body = scope->kind == Scope::Params;
+    if (!expect(Tok::LParen))
+      return false;
+    if (!accept(Tok::Ellipsis)) {
+      const InBrackets brackets(*this);
+      const Token *const start = t;
+      auto *specifiers = arena.create<Specifiers>();
+      std::vector<AttributeTree> attributes;
+      parseAttributes(attributes);
+      place_of_type = "a type specifier";
+      if (!parseSpecifiers(*specifiers, /*is_type_only=*/false, /*may_lack_type=*/false, Typename::Implied))
+        return false;
+      Declarator d;
+      if (!parseDeclarator(specifiers->type, d, /*is_abstract_allowed=*/true))
+        return false;
+      auto *v = declTree<VariableTree>(start, d.at, d.name);
+      v->specifiers = specifiers, v->type = d.type;
+      checkPacks(d.type, d.at, "exception type");
+      attributes.insert(attributes.end(), specifiers->attributes.begin(), specifiers->attributes.end());
+      attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
+      checkPlaces(attributes, AttributePlaces::OnLocal | AttributePlaces::OnFnPtr);
+      checkAlignas(std::span(attributes), "a 'catch' variable");
+      declare(SymbolKind::Variable, d.name, v);
+      h.variable = v;
+    }
+    if (!expect(Tok::RParen))
+      return false;
+    enter(Scope::Block)->is_body = true;
+    if (!(h.body = parseBlock(/*has_scope=*/true)))
+      return false;
+    h.extent = extent(first);
+    handlers.push_back(h);
+  }
+  s.handlers = save(handlers);
+  return !is_failed;
+}
+
+StmtTree *Parser::parseTry(bool) {
+  const Token *const first = t;
+  next();
+  StmtTree *body = parseBlock();
+  if (!body)
+    return nullptr;
+  StmtTree *s = stmtTree(StmtKind::Try, first);
+  s->body = body;
+  if (!parseHandlers(*s))
+    return nullptr;
+  s->extent = extent(first);
+  return s;
+}
+
+std::string_view Parser::parseText() {
+  if (!at(Tok::String))
+    return expected("a string"), "";
+  TextLiteral literal;
+  for (; at(Tok::String); next()) {
+    if (lang.standard >= LangOptions::CXX26 && encodingOf(textOf(*t)) != lamvil::Encoding::None)
+      return fail(t, "an unevaluated string literal cannot have an encoding prefix"), "";
+    decodeLiteral(textOf(*t), literal);
+    if (literal.error)
+      return fail(t, literal.error), "";
+  }
+  return u.arena.save(std::string_view(std::string(literal.units.begin(), literal.units.end())));
+}
+
+StmtTree *Parser::parseAsmStatement() {
+  const Token *const first = t;
+  next();
+  auto *a = arena.create<AsmStmtTree>();
+  for (;; next()) {
+    if (at(Tok::Volatile))
+      a->is_volatile = true;
+    else if (at(Tok::Goto))
+      a->is_goto = true;
+    else if (!at(Tok::Inline))
+      break;
+  }
+  if (!expect(Tok::LParen))
+    return nullptr;
+  const InBrackets brackets(*this);
+  a->text = parseText();
+  std::vector<AsmOperandTree> operands[2];
+  std::vector<std::string_view> clobbers;
+  std::vector<Identifier *> labels;
+  unsigned section = 0;
+  while (!is_failed && (at(Tok::Colon) || at(Tok::ColonColon))) {
+    section += at(Tok::ColonColon) ? 2 : 1;
+    next();
+    while (!is_failed && !at(Tok::Colon) && !at(Tok::ColonColon) && !at(Tok::RParen)) {
+      if (section <= 2) {
+        AsmOperandTree o{};
+        if (accept(Tok::LBracket)) {
+          if (!at(Tok::Identifier))
+            return expected("the name of an operand");
+          o.name = t->ident->name;
+          next();
+          if (!expect(Tok::RBracket))
+            return nullptr;
+        }
+        o.constraint = parseText();
+        if (is_failed || !expect(Tok::LParen) || !(o.value = parseExpression()) || !expect(Tok::RParen))
+          return nullptr;
+        operands[section - 1].push_back(o);
+      } else if (section == 3) {
+        clobbers.push_back(parseText());
+      } else {
+        if (!at(Tok::Identifier))
+          return expected("a label");
+        labels.push_back(t->ident);
+        next();
+      }
+      if (!accept(Tok::Comma))
+        break;
+    }
+  }
+  if (is_failed || !expect(Tok::RParen) || !expectSemicolon(Ending::Stays))
+    return nullptr;
+  a->is_basic = !section;
+  a->outputs = save(operands[0]), a->inputs = save(operands[1]);
+  a->clobbers = save(clobbers), a->labels = save(labels);
+  StmtTree *s = stmtTree(StmtKind::Asm, first);
+  s->assembly = a;
+  return s;
+}
+
+static bool isFallthrough(const AttributeTree &a) {
+  return a.name->name == "fallthrough" && (!a.scope || a.scope->name == "gnu" || a.scope->name == "clang");
+}
+
+StmtTree *Parser::parseStatement() {
+  const Token *first = t;
+  std::vector<AttributeTree> attributes;
+  if (at(Tok::LBracket) && peek().is(Tok::LBracket)) {
+    if (isDeclaration())
+      return parseDeclarationStatement();
+    parseAttributes(attributes);
+  } else if (at(Tok::Attribute) && !isDeclaration()) {
+    parseAttributes(attributes);
+  }
+  const bool is_label = at(Tok::Identifier) && peek().is(Tok::Colon);
+  if (is_failed)
+    return nullptr;
+  if (!at(Tok::Asm))
+    checkPlaces(attributes, is_label ? AttributePlaces::OnLabel : AttributePlaces::OnStmt);
+  uint32_t exclusive = 0;
+  for (const AttributeTree &a : attributes) {
+    if (const std::string error = a.rule ? a.written().addTo(exclusive, *a.rule) : ""; !error.empty())
+      find(first, error);
+    if (a.name && a.name->name == "musttail")
+      u.unsupported(first->loc, "attribute 'musttail'");
+    if (isFallthrough(a) && !at(Tok::Semi) &&
+        !complain(first, "'fallthrough' attribute only applies to empty statements"))
+      return nullptr;
+  }
+  if (!at(Tok::Semi))
+    first = t;
+  auto finish = [&](StmtTree *s) {
+    if (s) {
+      s->attributes = save(attributes);
+      s->extent = extent(first);
+    }
+    return is_failed ? nullptr : s;
+  };
+  auto sub_statement = [&](StmtTree &s) {
+    // C++23: a label can be at the end of a block.
+    if (at(Tok::RBrace))
+      s.body = stmtTree(StmtKind::Null, t);
+    else
+      s.body = parseStatement();
+    return s.body != nullptr;
+  };
+  switch (t->kind) {
+  case Tok::LBrace:
+    return finish(parseBlock());
+  case Tok::Semi: {
+    next();
+    StmtTree *s = stmtTree(StmtKind::Null, first);
+    for (const AttributeTree &a : attributes)
+      s->is_fallthrough |= isFallthrough(a);
+    return finish(s);
+  }
+  case Tok::If:
+    return finish(parseIf());
+  case Tok::For:
+    return finish(parseFor());
+  case Tok::Switch:
+  case Tok::While: {
+    StmtTree *s = stmtTree(at(Tok::Switch) ? StmtKind::Switch : StmtKind::While, first);
+    const bool is_switch = at(Tok::Switch);
+    next();
+    const Restore<Scope *> outer(scope, scope);
+    enter(Scope::Block);
+    if (!expect(Tok::LParen) || !parseCondition(*s, is_switch) || !expect(Tok::RParen) ||
+        !(s->body = parseControlled()))
+      return nullptr;
+    return finish(s);
+  }
+  case Tok::Do: {
+    next();
+    StmtTree *s = stmtTree(StmtKind::Do, first);
+    if (!(s->body = parseControlled(/*has_condition=*/false)) || !expect(Tok::While) || !expect(Tok::LParen))
+      return nullptr;
+    refuseLists();
+    if (!(s->value = parseExpression()) || !expect(Tok::RParen) || !expectSemicolon(Ending::Skips))
+      return nullptr;
+    checkPacks(s->value);
+    return finish(s);
+  }
+  case Tok::Case: {
+    next();
+    StmtTree *s = stmtTree(StmtKind::Case, first);
+    if (!(s->value = parseConstant()) || (accept(Tok::Ellipsis) && !(s->value_end = parseConstant())) ||
+        !expect(Tok::Colon))
+      return nullptr;
+    checkPacks(s->value), checkPacks(s->value_end);
+    if (!sub_statement(*s))
+      return nullptr;
+    return finish(s);
+  }
+  case Tok::Default: {
+    next();
+    StmtTree *s = stmtTree(StmtKind::Default, first);
+    if (!expect(Tok::Colon) || !sub_statement(*s))
+      return nullptr;
+    return finish(s);
+  }
+  case Tok::Goto: {
+    next();
+    if (accept(Tok::Star)) {
+      StmtTree *s = stmtTree(StmtKind::IndirectGoto, first);
+      if (!(s->value = parseExpression()) || !expectSemicolon(Ending::Skips))
+        return nullptr;
+      checkPacks(s->value);
+      return finish(s);
+    }
+    if (!at(Tok::Identifier))
+      return expected("identifier");
+    StmtTree *s = stmtTree(StmtKind::Goto, first);
+    s->word = t->ident;
+    next();
+    if (!expectSemicolon(Ending::Skips))
+      return nullptr;
+    return finish(s);
+  }
+  case Tok::Break:
+  case Tok::Continue: {
+    StmtTree *s = stmtTree(at(Tok::Break) ? StmtKind::Break : StmtKind::Continue, first);
+    next();
+    if (!expectSemicolon(Ending::Skips))
+      return nullptr;
+    return finish(s);
+  }
+  case Tok::Return: {
+    next();
+    StmtTree *s = stmtTree(StmtKind::Return, first);
+    if (!at(Tok::Semi) && !(s->value = at(Tok::LBrace) ? parseBracedList() : parseExpression()))
+      return nullptr;
+    if (!expectSemicolon(Ending::Skips))
+      return nullptr;
+    checkPacks(s->value);
+    return finish(s);
+  }
+  case Tok::CoReturn:
+    return unsupported(t, "coroutine");
+  case Tok::Try:
+    return finish(parseTry(false));
+  case Tok::Asm:
+    return finish(parseAsmStatement());
+  case Tok::Template:
+    if (peek().is(Tok::Less)) {
+      // The body of a function, or the end of anything else.
+      const Token *p = t;
+      bool is_class = false;
+      while (p && p->is(Tok::Template) && p[1].is(Tok::Less))
+        p = afterArgs(p + 1);
+      if (p && (p->is(Tok::Concept) || (p->is(Tok::Identifier) && p->ident->name == "concept"))) {
+        fail(p + 1, "concept declarations may only appear in global or namespace scope");
+        failed_at = nullptr;
+        return nullptr;
+      }
+      for (p = p ? p : t; !p->is(Tok::Semi) && !p->is(Tok::LBrace) && !p->is(Tok::Equal) && !p->is(Tok::Eof);
+           p = after(p))
+        is_class |= p->is(Tok::Class) || p->is(Tok::Struct) || p->is(Tok::Union);
+      const bool is_function = p->is(Tok::LBrace) && !is_class;
+      fail(is_function ? p : first, is_function ? "function definition is not allowed here"
+                                                : "templates can only be declared in namespace or class scope");
+      failed_at = nullptr;
+      return nullptr;
+    }
+    break;
+  case Tok::Identifier:
+    if (peek().is(Tok::Colon)) {
+      StmtTree *s = stmtTree(StmtKind::Label, first);
+      s->word = t->ident;
+      next(), next();
+      if (at(Tok::Attribute))
+        parseAttributes(attributes);
+      if (is_failed || !sub_statement(*s))
+        return nullptr;
+      return finish(s);
+    }
+    break;
+  default:
+    break;
+  }
+  if (isDeclaration())
+    return finish(parseDeclarationStatement());
+  if (is_failed)
+    return nullptr;
+  ExprTree *e = parseExpression();
+  if (!e || !expectSemicolon(Ending::Expression))
+    return nullptr;
+  checkPacks(e);
+  StmtTree *s = stmtTree(StmtKind::Expression, first);
+  s->value = e;
+  return finish(s);
+}
+
+// From the colon, "try" or brace on.
+void Parser::parseFunctionBody(FunctionTree &f) {
+  const Restore<Scope *> outer(scope, f.params_scope);
+  const Restore<FunctionTree *> outer_function(function, &f);
+  const Restore<bool> outer_operators(has_local_operators, has_local_operators);
+  const Restore<ClassTree *> outer_class(cls, f.owner);
+  const Restore<decltype(delayed)> outer_delayed(delayed, nullptr);
+  const Restore<decltype(invented)> outer_auto(invented, nullptr);
+  const Restore<const std::vector<TemplateList> *> no_lists(pending_lists, nullptr);
+  const Restore<uint32_t> lists(num_param_lists, 0);
+  const Restore<unsigned> outer_depth(depth, f.depth);
+  const Restore<Access> outer_access(access, Access::Public);
+  const InBrackets brackets(*this);
+  const Token *const first = t;
+  createSymbolsOfParams();
+  f.order = u.num_orders;
+  Unit::BodyTrees trees = u.startBody(f);
+  const unsigned num_errors = u.diags.num_earlier;
+  f.has_function_try = accept(Tok::Try);
+  if (accept(Tok::Colon)) {
+    std::vector<MemberInitTree> inits;
+    do {
+      MemberInitTree m;
+      const Token *const start = t;
+      Part part(*this);
+      if (atDecltype()) {
+        if (TypeTree *of = parseDecltype()) {
+          m.name = make<NameTree>(start);
+          m.name->ownRare(arena).scope_type = of, m.name->mask = of->mask;
+        }
+      } else {
+        m.name = parseName(NameUse::Type);
+      }
+      if (!m.name) {
+        const Token *p = start;
+        while (!p->is(Tok::LParen) && !p->is(Tok::LBrace) && !p->is(Tok::Semi) && !p->is(Tok::Eof))
+          ++p;
+        if (!part.skip(p->is(Tok::Semi) || p->is(Tok::Eof) ? nullptr : after(p)))
+          return;
+        accept(Tok::Ellipsis);
+        continue;
+      }
+      const Token *const values = t;
+      if (at(Tok::LBrace)) {
+        m.is_list = true;
+        ExprTree *list = parseBracedList();
+        if (!list)
+          return;
+        m.args = save(std::vector<ExprTree *>{list});
+      } else {
+        SmallVector<ExprTree *> args;
+        if (!expect(Tok::LParen) || !parseList(args, Tok::RParen))
+          return;
+        m.args = save(args);
+      }
+      // A member can have the name of a parameter.
+      const Symbol *const s = m.name->symbol;
+      if (s && s->is_local && !m.name->isQualified())
+        m.name->mask &= ~HasPack;
+      DepthMask packs = m.name->mask;
+      for (const ExprTree *e : m.args)
+        packs |= e->mask;
+      m.is_expansion = expands(packs);
+      if (!m.is_expansion && m.name->mask & HasPack)
+        checkPacks(m.name, start, "initializer");
+      else if (!m.is_expansion)
+        for (ExprTree *e : m.args)
+          checkPacks(e, values, "initializer");
+      m.extent = extent(start);
+      inits.push_back(m);
+    } while (accept(Tok::Comma));
+    f.inits = save(inits);
+  }
+  f.body_scope = enter(Scope::Block);
+  f.body_scope->is_body = true;
+  StmtTree *body = parseBlock(/*has_scope=*/true);
+  if (body && f.has_function_try) {
+    // Handlers see the parameters, but not what the body declares.
+    const Restore<Scope *> params(scope, f.params_scope);
+    StmtTree *s = stmtTree(StmtKind::Try, first);
+    s->body = body;
+    if (!parseHandlers(*s))
+      return;
+    s->extent = extent(first);
+    body = s;
+  }
+  f.body = body;
+  f.has_error |= errorsSince(num_errors);
+  if (!trial_depth && !is_reader)
+    trees.end = u.trees.mark(), u.last_body = trees;
+}
+} // namespace lamvil::front

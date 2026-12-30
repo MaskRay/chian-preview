@@ -1,0 +1,778 @@
+//===- Module.cpp - Symbols, variables and their contents -----------------===//
+#include "Lower/Lower.h"
+
+namespace lamvil::hir {
+using Int = unsigned __int128;
+
+bool isConstObject(QualType t) {
+  while (t->isArray() && !t.isConst())
+    t = t.element();
+  return t.isConst();
+}
+
+// Whether nothing writes to it after the start of the program.
+static bool isConstantStorage(const Variable &v) {
+  QualType t = v.type;
+  while (t->isArray())
+    t = t.element();
+  return isConstObject(v.type) && !v.has_dynamic_init &&
+         !(t->isRecord() && (t->record->has_mutable_field || !t->record->has_trivial_destructor));
+}
+
+static const Variable *asVariable(const Entity *e) {
+  return e && e->kind == DeclKind::Variable ? static_cast<const Variable *>(e) : nullptr;
+}
+
+//===----------------------------------------------------------------------===//
+// Symbols
+//===----------------------------------------------------------------------===//
+
+uint32_t Lowering::addSymbol(const Entity *e, GlobalKind kind) {
+  entities.push_back(e);
+  Global g;
+  g.kind = kind;
+  globals.push(g);
+  return m.symbols.push({});
+}
+
+uint32_t Lowering::symbolOf(const Entity &e) {
+  e.is_used = true;
+  if (e.symbol)
+    return e.symbol - 1;
+  if (options.is_cxx)
+    first_uses.push_back(&e);
+  if (e.linkage == hir::Linkage::External) {
+    if (nameOf(e).starts_with("__builtin_"))
+      fail("'" + std::string(nameOf(e)) + "'");
+    // A builtin function can have two declarations.
+    auto [it, is_new] = externals.try_emplace(nameOf(e));
+    if (is_new) {
+      it->second = addSymbol(&e, GlobalKind::Declaration);
+      globals[it->second].name = arena.save(it->first);
+    } else if (const Entity *&known = entities[it->second]; !known || (e.is_defined && !known->is_defined)) {
+      known = &e;
+    }
+    e.symbol = it->second + 1;
+    return it->second;
+  }
+  const uint32_t symbol = addSymbol(&e, GlobalKind::Declaration);
+  e.symbol = symbol + 1;
+  if (options.is_cxx)
+    globals[symbol].name = arena.save(nameOf(e));
+  if (e.linkage == hir::Linkage::None)
+    pending_statics.push_back(static_cast<const Variable *>(&e));
+  return symbol;
+}
+
+uint32_t Lowering::librarySymbol(std::string_view name) {
+  auto it = externals.find(name);
+  if (it == externals.end()) {
+    it = externals.emplace(arena.save(name), 0).first;
+    const uint32_t symbol = it->second = addSymbol(nullptr, GlobalKind::Declaration);
+    globals[symbol].name = it->first;
+    globals[symbol].binding = Binding::Global;
+    globals[symbol].is_function = true;
+    m.symbols[symbol].is_object = m.symbols[symbol].is_non_null = true;
+    m.symbols[symbol].is_dso_local = !options.pic_level;
+  }
+  return it->second;
+}
+
+// A constant that has no name in the object file.
+static void addPrivate(ModuleInfo &m, Global &g, uint32_t symbol, const uint8_t *bytes, uint64_t size, uint32_t align,
+                       bool is_zero) {
+  g.kind = GlobalKind::Variable;
+  g.is_private = g.is_constant = g.can_merge = true;
+  g.is_zero = is_zero;
+  g.align = std::countr_zero(align);
+  g.size = size;
+  g.bytes = bytes;
+  SymbolInfo &s = m.symbols[symbol];
+  s.is_object = s.is_non_null = s.is_constant = s.is_dso_local = true;
+  s.align = g.align;
+  s.size = size;
+}
+
+uint8_t *Lowering::zeroBytes(uint64_t size) {
+  uint8_t *bytes = static_cast<uint8_t *>(arena.allocate(size, 16));
+  if (size)
+    memset(bytes, 0, size);
+  return bytes;
+}
+
+// Returns the number of the first.
+uint32_t Lowering::addRelocs(std::span<const DataReloc> relocs) {
+  const uint32_t first = m.data_relocs.size();
+  for (const DataReloc &r : relocs)
+    m.data_relocs.push(r);
+  return first;
+}
+
+uint32_t Lowering::stringSymbol(const StringLiteral &s, uint32_t align) {
+  align = std::max<uint32_t>(align, s.char_size);
+  const uint32_t size = s.bytes.size(), new_symbol = m.symbols.size();
+  const uint64_t hash = std::hash<std::string_view>()({reinterpret_cast<const char *>(s.bytes.data()), size});
+  const uint32_t symbol = strings.findOrAdd(hash, new_symbol, [&](uint32_t i) {
+    const Global &g = globals[i];
+    return g.size == size && g.align == std::countr_zero(align) && std::equal(g.bytes, g.bytes + size, s.bytes.data());
+  });
+  if (symbol != new_symbol)
+    return symbol;
+  addSymbol(nullptr, GlobalKind::Variable);
+  const uint8_t *bytes = arena.copy(std::span<const uint8_t>(s.bytes.data(), size)).data();
+  const bool is_zero = std::all_of(s.bytes.begin(), s.bytes.end(), [](uint8_t c) { return !c; });
+  addPrivate(m, globals[symbol], symbol, bytes, size, align, is_zero);
+  globals[symbol].name = arena.save(".L.str." + std::to_string(symbol));
+  defined_symbols.push(symbol);
+  m.symbols[symbol].data = bytes;
+  // The linker merges strings that end with their only 0.
+  if (!is_zero && size) {
+    uint32_t first_zero = 0;
+    auto is_character_zero = [&](uint32_t at) {
+      return std::all_of(&s.bytes[at], &s.bytes[at] + s.char_size, [](uint8_t c) { return !c; });
+    };
+    while (first_zero != size && !is_character_zero(first_zero))
+      first_zero += s.char_size;
+    if (first_zero + s.char_size == size)
+      globals[symbol].char_size = s.char_size;
+  }
+  return symbol;
+}
+
+uint32_t Lowering::opaqueConstant(Int bits) {
+  const uint64_t hash = uint64_t(bits) * 0xbf58476d1ce4e5b9 ^ uint64_t(bits >> 64);
+  const uint32_t new_symbol = m.symbols.size(), symbol = opaque_constants.findOrAdd(hash, new_symbol, [&](uint32_t i) {
+    return !memcmp(m.symbols[i].data, &bits, sizeof(bits));
+  });
+  if (symbol == new_symbol) {
+    addSymbol(nullptr, GlobalKind::None);
+    SymbolInfo &s = m.symbols[symbol];
+    s.is_constant = s.is_dso_local = true;
+    s.align = 4, s.size = 16;
+    s.data = arena.copy(std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(&bits), 16)).data();
+  }
+  return symbol;
+}
+
+//===----------------------------------------------------------------------===//
+// Contents
+//===----------------------------------------------------------------------===//
+
+void Lowering::writeInteger(uint64_t at, Int v, unsigned size, Image &out) {
+  // A later initializer replaces an address.
+  if (!out.relocs.empty())
+    std::erase_if(out.relocs, [&](const DataReloc &r) { return r.offset < at + size && r.offset + 8 > at; });
+  memcpy(out.bytes + at, &v, size);
+  out.is_zero &= !v;
+}
+
+// Before other contents: null pointers to data members, which are -1.
+void Lowering::writeMemberPointers(QualType type, uint64_t at, Image &out) {
+  if (options.is_cxx)
+    forEachMemberPointer(type, at, [&](uint64_t place) { writeInteger(place, -1, 8, out); });
+}
+
+bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t at, const Field *bit_field, Image &out) {
+  const Node &n = body[id];
+  if (n.type->isVoid())
+    return false;
+  switch (n.kind) {
+  case NodeKind::InitList:
+    writeMemberPointers(n.type, at, out);
+    for (const Init &i : body.initsOf(n))
+      if (!writeImage(body, i.value, body[i.value].type, at + i.offset, i.bit_field, out))
+        return false;
+    return true;
+  case NodeKind::String: {
+    std::span<const uint8_t> bytes = body.strings[uint32_t(n.a)].bytes;
+    if (bytes.empty())
+      return true;
+    writeInteger(at, 0, 0, out);
+    memcpy(out.bytes + at, bytes.data(), bytes.size());
+    out.is_zero &= std::all_of(bytes.begin(), bytes.end(), [](uint8_t c) { return !c; });
+    return true;
+  }
+  case NodeKind::FullExpr:
+    return writeImage(body, n.a, type, at, bit_field, out);
+  case NodeKind::Fill:
+    if (n.b != NodeId::None || !n.type->isArray())
+      return false;
+    for (uint64_t i = 0, size = sizeOf(n.type.element()); i != n.type->count; ++i)
+      if (!writeImage(body, n.a, n.type.element(), at + i * size, nullptr, out))
+        return false;
+    return true;
+  case NodeKind::MemberConstant: {
+    const Decl *member = targetOf(const_cast<Decl *>(n.decl));
+    const int64_t adjustment = int32_t(uint32_t(n.b));
+    if (!isMethodPointer(n.type)) {
+      writeInteger(at, member ? int64_t(static_cast<const Field *>(member)->offset) + adjustment : -1, 8, out);
+      return true;
+    }
+    const auto *f = static_cast<const Function *>(member);
+    const auto words = methodWords(f, adjustment);
+    writeInteger(at, words.first, 8, out);
+    writeInteger(at + 8, words.second, 8, out);
+    if (f && !f->is_virtual) {
+      out.relocs.push_back({uint32_t(at), symbolOf(static_cast<const Entity &>(*f)), 0});
+      out.is_zero = false;
+    }
+    return true;
+  }
+  case NodeKind::VTableAddress: {
+    const auto &r = static_cast<const Record &>(*n.decl);
+    writeInteger(at, 0, 8, out);
+    const uint32_t slot = groupOf(r).addressPoint(vtablePointers(r)[uint32_t(n.a)].base);
+    out.relocs.push_back({uint32_t(at), tableSymbol(r), 8 * int64_t(slot)});
+    out.is_zero = false;
+    return true;
+  }
+  case NodeKind::CompoundLiteral:
+    return n.type->isAggregate() && writeImage(body, n.a, type, at, nullptr, out);
+  case NodeKind::ToUnion:
+    return writeImage(body, n.a, body[n.a].type, at, nullptr, out);
+  case NodeKind::BitCast:
+    return writeImage(body, n.a, body[n.a].type, at, nullptr, out);
+  case NodeKind::Splat:
+    for (uint64_t i = 0, size = sizeOf(n.type.element()); i != n.type->count; ++i)
+      if (!writeImage(body, n.a, n.type.element(), at + i * size, nullptr, out))
+        return false;
+    return true;
+  case NodeKind::Load:
+    if (n.type->isAggregate() || n.type->isVector()) {
+      const Node &object = body[n.a];
+      if (object.is(NodeKind::CompoundLiteral))
+        return writeImage(body, object.a, type, at, nullptr, out);
+      if (object.is(NodeKind::DeclRef) && object.decl->kind == DeclKind::Variable)
+        if (auto *v = static_cast<const Variable *>(object.decl); v->is_constexpr && v->init != NodeId::None)
+          return writeImage(*v->body, v->init, type, at, nullptr, out);
+      return false;
+    }
+    break;
+  default:
+    break;
+  }
+  if (isInMemory(n.type) || n.type->isVector())
+    return false;
+  ConstantValue v;
+  if (!Evaluator(body).evaluate(id, v))
+    return false;
+  if (bit_field) {
+    if (v.kind != ConstantValue::Int)
+      return false;
+    const uint64_t begin = 8 * at + bit_field->bit_offset;
+    for (uint32_t b = 0; b != bit_field->bit_width; ++b) {
+      uint8_t &byte = out.bytes[(begin + b) / 8], mask = 1u << (begin + b) % 8;
+      byte = v.bits >> b & 1 ? byte | mask : byte & ~mask;
+      out.is_zero &= !(v.bits >> b & 1);
+    }
+    return true;
+  }
+  const unsigned size = n.type->kind == TypeKind::LongDouble ? 10 : sizeOf(n.type);
+  if (n.type->kind == TypeKind::Float128)
+    fail("type " + print(n.type, options.is_cxx));
+  if (v.kind == ConstantValue::Complex) {
+    const unsigned part = sizeOf(n.type.element()), used = n.type.element()->kind == TypeKind::LongDouble ? 10 : part;
+    writeInteger(at, v.bits, used, out), writeInteger(at + part, v.imaginary, used, out);
+    return true;
+  }
+  if (v.kind != ConstantValue::Address) {
+    writeInteger(at, v.bits, size, out);
+    return true;
+  }
+  if (!v.isBase()) {
+    writeInteger(at, v.bits, size, out);
+    return true;
+  }
+  if (v.decl && v.decl->kind == DeclKind::Label) {
+    writeInteger(at, static_cast<const Label *>(v.decl)->number - (v.minus ? v.minus->number : 0) + v.bits, size, out);
+    return true;
+  }
+  if (size != 8)
+    return false;
+  writeInteger(at, 0, size, out);
+  DataReloc reloc{uint32_t(at), ~0u, int64_t(v.bits)};
+  if (v.literal != NodeId::None) {
+    const Node &literal = body[v.literal];
+    reloc.symbol = literal.is(NodeKind::String)       ? stringSymbol(body.strings[uint32_t(literal.a)])
+                   : literal.is(NodeKind::TypeInfoOf) ? typeInfoSymbol(body[literal.b].type)
+                                                      : symbolOf(*static_cast<const Variable *>(literal.decl));
+  } else {
+    reloc.symbol = symbolOf(*static_cast<const Entity *>(v.decl));
+  }
+  out.relocs.push_back(reloc);
+  out.is_zero = false;
+  return true;
+}
+
+bool Lowering::makeImage(const Body &body, NodeId n, QualType type, uint64_t size, Image &out) {
+  // No bytes for what is only 0.
+  if (n == NodeId::None || (body[n].is(NodeKind::InitList) && body.initsOf(body[n]).empty()))
+    if (!options.is_cxx || !hasMemberPointer(type))
+      return true;
+  if (size > UINT32_MAX) {
+    fail("size of a variable");
+    return true;
+  }
+  out.bytes = zeroBytes(size);
+  if (n == NodeId::None)
+    writeMemberPointers(type, 0, out);
+  else if (!writeImage(body, n, type, 0, nullptr, out))
+    return false;
+  std::sort(out.relocs.begin(), out.relocs.end(),
+            [](const DataReloc &a, const DataReloc &b) { return a.offset < b.offset; });
+  return true;
+}
+
+uint32_t Lowering::constantSymbol(const Body &body, std::span<const Init> inits, QualType type, uint64_t size,
+                                  uint32_t align, std::vector<Init> &rest) {
+  Image image;
+  image.bytes = zeroBytes(size);
+  writeMemberPointers(type, 0, image);
+  for (const Init &i : inits)
+    if (!writeImage(body, i.value, body[i.value].type, i.offset, i.bit_field, image))
+      rest.push_back(i);
+  const uint32_t symbol = addSymbol(nullptr, GlobalKind::Variable);
+  Global &g = globals[symbol];
+  addPrivate(m, g, symbol, image.bytes, size, align, image.is_zero);
+  g.name = arena.save(".L__const." + std::to_string(symbol));
+  std::sort(image.relocs.begin(), image.relocs.end(),
+            [](const DataReloc &a, const DataReloc &b) { return a.offset < b.offset; });
+  g.first_reloc = addRelocs(image.relocs), g.num_relocs = image.relocs.size();
+  defined_symbols.push(symbol);
+  return symbol;
+}
+
+//===----------------------------------------------------------------------===//
+// Variables
+//===----------------------------------------------------------------------===//
+
+uint32_t Lowering::variableAlign(const Variable &v) const {
+  uint32_t align = std::max(isComplete(v.type) ? alignOf(v.type) : 1, v.attrs.align);
+  // The psABI of x86-64 aligns arrays from 16 bytes on.
+  if (!m.target.isAArch64() && v.type->isArray() && !v.attrs.align && sizeOf(v.type) >= 16)
+    align = std::max(align, 16u);
+  return align;
+}
+
+void Lowering::lowerVariable(const Variable &v, const Function *function) {
+  if (!lowered.insert(&v).second)
+    return;
+  const uint32_t symbol = symbolOf(v);
+  // On macOS other files expect the wrapper here.
+  if (m.target.isMacOS() && v.thread_wrapper && v.linkage == hir::Linkage::External)
+    threadWrapperSymbol(v);
+  Image image;
+  const uint64_t size = std::max(sizeOf(v.type), v.flexible_end);
+  if (!makeImage(v.body ? *v.body : empty_body, v.has_dynamic_init ? NodeId::None : v.init, v.type, size, image))
+    fail("initializer that is not constant");
+  if (size > UINT32_MAX)
+    fail("size of a variable");
+  Global &g = globals[symbol];
+  g.kind = GlobalKind::Variable;
+  if (v.is_tentative && v.linkage == hir::Linkage::External && (options.common || v.attrs.common) &&
+      !v.attrs.no_common && !v.attrs.weak && v.attrs.rare->section.empty() && v.tls == TLSKind::None)
+    g.kind = GlobalKind::Common;
+  g.size = size;
+  g.align = std::countr_zero(variableAlign(v));
+  g.is_constant = isConstantStorage(v);
+  g.is_zero = image.is_zero;
+  g.bytes = image.bytes;
+  g.section = arena.save(v.attrs.rare->section);
+  g.is_retained = v.attrs.retain;
+  g.first_reloc = addRelocs(image.relocs), g.num_relocs = image.relocs.size();
+  if (function && !options.is_cxx)
+    g.name = arena.save(std::string(nameOf(*function)) + "." + std::string(nameOf(v)));
+  defined_symbols.push(symbol);
+}
+
+// Returns false if it is not known what it stands for.
+bool Lowering::lowerAlias(const Entity &e, const TranslationUnit &unit) {
+  for (const Entity *target : unit.definitions) {
+    if (nameOf(*target) != e.attrs.rare->alias || target == &e)
+      continue;
+    const uint32_t symbol = symbolOf(e), target_symbol = symbolOf(*target);
+    Global &g = globals[symbol];
+    g.kind = GlobalKind::Alias;
+    g.is_ifunc = e.attrs.rare->is_ifunc;
+    g.first_reloc = m.data_relocs.push({0, target_symbol, 0}), g.num_relocs = 1;
+    defined_symbols.push(symbol);
+    return true;
+  }
+  return false;
+}
+
+bool Lowering::defineVariables(TranslationUnit &unit) {
+  bool has_changed = false;
+  for (const Entity *e : unit.definitions) {
+    if (lowered.contains(e))
+      continue;
+    if (!e->attrs.rare->alias.empty()) {
+      lowered.insert(e);
+      if (!lowerAlias(*e, unit))
+        fail("alias of something that is not defined");
+      has_changed = true;
+    } else if (const Variable *v = asVariable(e);
+               v && ((v->linkage == hir::Linkage::External && !v->is_linkonce) || v->is_used || v->attrs.used ||
+                     v->attrs.retain || v->is_init_emitted)) {
+      lowerVariable(*v, nullptr);
+      has_changed = true;
+    }
+  }
+  while (!pending_statics.empty()) {
+    const Variable *v = pending_statics.back();
+    pending_statics.pop_back();
+    lowerVariable(*v, v->function);
+    has_changed = true;
+  }
+  return defineTables() || has_changed;
+}
+
+// Constructors and destructors: the base variant, and more if others can call them.
+void Lowering::defineStructor(const Function &f, const Body &body) {
+  const bool is_strong = linkageOf(f) == DataLinkage::Strong;
+  const uint32_t base = symbolOf(static_cast<const Entity &>(f));
+  defineBody(f, body, Variant::Base, base);
+  if (hasTwoBodies(f)) {
+    if (f.parent->is_abstract && f.function_kind == FunctionKind::Constructor)
+      return;
+    // The slots and labels are those of the first.
+    for (Variable *p : f.params)
+      p->slot = ~0u;
+    if (f.this_param)
+      f.this_param->slot = ~0u;
+    for (const Node &n : body.nodes) {
+      if (n.is(NodeKind::DeclRef) || n.is(NodeKind::CompoundLiteral) || n.is(NodeKind::Declare)) {
+        if (n.decl->kind == DeclKind::Variable)
+          static_cast<const Variable *>(n.decl)->slot = ~0u;
+      } else if (n.is(NodeKind::LabelStatement) || n.is(NodeKind::Goto)) {
+        static_cast<const Label *>(n.decl)->target = ~0u;
+      }
+    }
+    for (const HandlerInfo &h : body.handlers)
+      if (h.variable)
+        h.variable->slot = ~0u;
+    defineBody(f, body, Variant::Complete, symbolOf(f, Variant::Complete));
+  } else if (is_strong) {
+    const uint32_t symbol = symbolOf(f, Variant::Complete);
+    Global &g = globals[symbol];
+    g.kind = GlobalKind::Alias;
+    g.first_reloc = m.data_relocs.push({0, base, 0}), g.num_relocs = 1;
+    defined_symbols.push(symbol);
+  }
+  if (f.is_virtual && (is_strong || hasTwoBodies(f)))
+    symbolOf(f, Variant::Deleting);
+}
+
+void Lowering::define(const Function &f, const Body &body) {
+  if (!unsupported.empty())
+    return;
+  if (isStructor(f))
+    defineStructor(f, body);
+  else
+    defineBody(f, body, Variant::Complete, symbolOf(static_cast<const Entity &>(f)));
+  if (!f.is_virtual || !unsupported.empty())
+    return;
+  if (f.parent->key_function == &f)
+    tableSymbol(*f.parent);
+  // Other files expect the thunks here.
+  if (linkageOf(f) == DataLinkage::Strong)
+    for (const VTableGroup &group = groupOf(*f.parent); const auto *list : {&group.slots, &group.derived_thunks})
+      for (const VTableSlot &slot : *list)
+        if (slot.kind == VTableSlot::Function && slot.function == &f && (slot.object || slot.result))
+          thunkSymbol(f, slot.variant, slot.object, slot.result);
+}
+
+void Lowering::defineBody(const Function &f, const Body &body, Variant variant, uint32_t symbol) {
+  Global &g = globals[symbol];
+  if (!f.is_available_externally) {
+    g.kind = GlobalKind::Function;
+    defined_symbols.push(symbol);
+  }
+  g.is_retained = f.attrs.retain;
+  g.section = arena.save(f.attrs.rare->section);
+  g.align = f.attrs.align ? std::countr_zero(f.attrs.align) : 0;
+  FunctionInfo info{};
+  info.subprogram = subprogramOf(f, symbol);
+  const DataLinkage linkage = linkageOf(f);
+  // What only this file declares is not in others, unless they include it.
+  info.is_local = linkage == DataLinkage::Internal ||
+                  (options.is_cxx && linkage == DataLinkage::LinkOnce && !f.is_available_externally &&
+                   !sources.includedAt(f.first_loc ? f.first_loc : f.loc));
+  info.always_inline = f.attrs.always_inline;
+  info.no_inline = f.attrs.no_inline || f.attrs.weak || (!options.opt_level && !info.always_inline);
+  info.is_exact = linkage != DataLinkage::LinkOnce && !f.attrs.weak && !f.is_available_externally;
+  info.inline_hint = f.has_inline_keyword;
+  info.is_cold = f.attrs.cold;
+  info.has_unwind_table = true;
+  info.is_discardable =
+      f.is_available_externally ||
+      ((info.is_local || linkage == DataLinkage::LinkOnce) && !f.attrs.used && !f.attrs.is_constructor &&
+       !f.attrs.is_destructor && !(f.instance && f.instance->is_explicit_instantiation));
+  if (f.attrs.is_constructor)
+    m.structors.push({symbol, f.attrs.rare->constructor_priority, ~0u, false});
+  // What an initializer uses was found after it, but runs before.
+  if (f.is_initializer) {
+    first_initializer = std::min(first_initializer, m.structors.size() - 1);
+    std::rotate(m.structors.begin() + first_initializer, m.structors.end() - 1, m.structors.end());
+  }
+  if (f.attrs.is_destructor && m.target.isMacOS()) {
+    // dyld runs only constructors.
+    const uint32_t registration = namedSymbol("__register_dtor." + std::string(f.name->name), true);
+    m.structors.push({registration, f.attrs.rare->destructor_priority, ~0u, false});
+    pending_helpers.push_back([this, &f, registration] {
+      defineHelper(registration, f, [&](FunctionInfo &info, Func &out) { lowerExitRegistration(*this, f, info, out); });
+      setLinkage(registration, DataLinkage::Internal);
+    });
+  } else if (f.attrs.is_destructor) {
+    m.structors.push({symbol, f.attrs.rare->destructor_priority, ~0u, true});
+  }
+  funcs.emplace_back().setArena(arena);
+  lowerFunction(*this, f, body, variant, info, funcs.back());
+  funcs.back().index = m.symbols[symbol].function = m.functions.push(info);
+  while (!pending_statics.empty()) {
+    const Variable *v = pending_statics.back();
+    pending_statics.pop_back();
+    lowerVariable(*v, v->function);
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Lines
+//===----------------------------------------------------------------------===//
+
+uint32_t Lowering::fileId(std::string_view path) {
+  const uint32_t new_id = m.files.size(), id = file_ids.findOrAdd(std::hash<std::string_view>()(path), new_id,
+                                                                  [&](uint32_t i) { return m.files[i].name == path; });
+  if (id == new_id)
+    m.files.push({m.files[0].dir, arena.save(path), {}, false});
+  return id;
+}
+
+void Lowering::describeSource(std::string_view path, std::string_view directory, uint32_t language) {
+  has_debug_info = true;
+  m.locations.push({});
+  m.files.push({directory, arena.save(path), {}, false});
+  file_ids.findOrAdd(std::hash<std::string_view>()(path), 0, [](uint32_t) { return false; });
+  m.unit = {"lamvil", 0, uint16_t(language), 5};
+}
+
+uint32_t Lowering::locationId(SourceLoc loc) {
+  auto [it, is_new] = location_ids.try_emplace(loc, m.locations.size());
+  if (is_new) {
+    const PresumedLoc p = sources.presumed(loc);
+    m.locations.push({fileId(p.file), p.line, p.column});
+  }
+  return it->second;
+}
+
+uint32_t Lowering::subprogramOf(const Function &f, uint32_t symbol) {
+  if (!has_debug_info)
+    return ~0u;
+  const PresumedLoc at = sources.presumed(f.loc), body = sources.presumed(f.body_loc);
+  Subprogram p{};
+  // Conversion functions and members of unnamed classes have none.
+  p.name = f.name ? arena.save(f.name->name) : globals[symbol].name;
+  if (isStructor(f) && f.parent->name) {
+    p.name = arena.save(f.parent->name->name);
+    if (f.function_kind == FunctionKind::Destructor)
+      p.name = arena.save("~" + std::string(p.name));
+  }
+  if (options.is_cxx || !f.attrs.rare->asm_name.empty())
+    p.linkage_name = globals[symbol].name;
+  p.file = fileId(at.file), p.line = at.line, p.scope_line = body.line;
+  p.is_external = linkageOf(f) != DataLinkage::Internal;
+  return m.subprograms.push(p);
+}
+
+//===----------------------------------------------------------------------===//
+// The whole file
+//===----------------------------------------------------------------------===//
+
+void Lowering::describe(uint32_t symbol, const Entity &e) {
+  Global &g = globals[symbol];
+  SymbolInfo &s = m.symbols[symbol];
+  const Variable *v = asVariable(&e);
+  const bool is_definition = g.kind != GlobalKind::Declaration;
+  if (g.name.empty())
+    g.name = arena.save(nameOf(e).empty() ? ".compoundliteral" : nameOf(e));
+  const DataLinkage linkage = linkageOf(e);
+  const bool is_external = linkage != DataLinkage::Internal,
+             is_shared_copy = linkage == DataLinkage::LinkOnce && is_definition;
+  g.binding = !is_external ? Binding::Local : e.attrs.weak || is_shared_copy ? Binding::Weak : Binding::Global;
+  if (is_shared_copy)
+    g.comdat = comdatOf(symbol);
+  if (is_external && (e.attrs.visibility || is_definition))
+    g.visibility = e.attrs.visibility ? Visibility(e.attrs.visibility - 1) : options.visibility;
+  g.is_function = !v;
+  g.is_tls = v && v->tls != TLSKind::None;
+
+  const bool is_weak_reference = e.attrs.weak && !is_definition;
+  s.is_object = g.kind != GlobalKind::Alias;
+  s.is_non_null = !is_weak_reference;
+  if (v) {
+    s.is_constant = isConstantStorage(*v);
+    s.align = is_definition && g.kind != GlobalKind::Alias ? g.align
+              : isComplete(v->type) ? std::countr_zero(std::max(alignOf(v->type), v->attrs.align))
+                                    : 0;
+    s.size = is_weak_reference || !isComplete(v->type) ? 0 : std::max(g.size, sizeOf(v->type));
+  }
+  const bool is_shared = options.pic_level && !options.is_pie;
+  // Without a definition the address is 0, which is too far away from code in a PIE.
+  s.is_dso_local = (!options.pic_level && !is_weak_reference) || !is_external ||
+                   (g.visibility != Visibility::Default && !is_weak_reference) ||
+                   (is_definition && !is_shared && !isCoalesced(linkage));
+  if (g.is_tls) {
+    s.tls = is_shared || m.target.isMacOS() ? TLSModel::GeneralDynamic
+            : s.is_dso_local                ? TLSModel::LocalExec
+                                            : TLSModel::InitialExec;
+    if (!is_definition && !is_shared && g.visibility == Visibility::Default)
+      s.tls = TLSModel::InitialExec;
+    if (e.attrs.tls_model == TLSKind::LocalExec)
+      s.tls = TLSModel::LocalExec;
+    else if (e.attrs.tls_model == TLSKind::InitialExec)
+      s.tls = std::min(s.tls, TLSModel::InitialExec);
+  }
+}
+
+// The calls whose callee is a function of the file; and whether functions are used in another way.
+void Lowering::findDirectCalls() {
+  auto keep = [&](uint32_t symbol) {
+    if (symbol != ~0u && m.symbols[symbol].function != ~0u)
+      m.functions[m.symbols[symbol].function].is_discardable = false;
+  };
+  for (const DataReloc &r : m.data_relocs)
+    keep(r.symbol);
+  for (Func &f : funcs) {
+    for (uint32_t i = f.num_args; i != f.numOps(); ++i) {
+      const OpId id = OpId(i);
+      const Op &def = f[id];
+      if (isConstant(def.opc) || def.opc == Opcode::Dead)
+        continue;
+      OperandRange operands = f.operands(id);
+      if (def.opc == Opcode::Call || def.opc == Opcode::Invoke) {
+        if (uint32_t callee = calleeOf(f, m, id); callee != ~0u) {
+          f.addImportedCallee(callee);
+          operands = operands.first(operands.size() - 1);
+        }
+      }
+      for (OpId v : operands)
+        if (f[v].opc == Opcode::ConstSymbol)
+          keep(f.constBits(v) >> 32);
+    }
+  }
+}
+
+void Lowering::finish(const TranslationUnit &unit) {
+  for (std::string_view text : unit.assembler) {
+    // ".globl name": libstdc++ requires a symbol this way.
+    text.remove_prefix(std::min(text.find_first_not_of(" \t\n"), text.size()));
+    text = text.substr(0, text.find_last_not_of(" \t\n") + 1);
+    const size_t space = text.find(' ');
+    const std::string_view directive = text.substr(0, space);
+    if ((directive == ".globl" || directive == ".global") && text.find_first_of(" \t\n,;#\"", space + 1) == text.npos)
+      m.required_symbols.push(librarySymbol(text.substr(space + 1)));
+    else if (!text.empty())
+      fail("assembler outside of functions");
+  }
+  defineThreadWrappers();
+  for (uint32_t s = 0; s != entities.size(); ++s)
+    if (entities[s])
+      describe(s, *entities[s]);
+  for (uint32_t s = 0; s != globals.size(); ++s) {
+    const Global &g = globals[s];
+    SymbolInfo &info = m.symbols[s];
+    if (g.kind == GlobalKind::None)
+      continue;
+    const bool is_weak = g.binding == Binding::Weak;
+    info.name = g.name;
+    info.visibility = g.visibility;
+    info.linkage = g.is_private                   ? lamvil::Linkage::Private
+                   : g.kind == GlobalKind::Common ? lamvil::Linkage::Common
+                   : g.kind == GlobalKind::Declaration
+                       ? is_weak ? lamvil::Linkage::UndefinedWeak : lamvil::Linkage::Undefined
+                   : g.binding == Binding::Local ? lamvil::Linkage::Internal
+                   : is_weak                     ? lamvil::Linkage::Weak
+                                                 : lamvil::Linkage::External;
+  }
+  for (uint32_t s : defined_symbols)
+    addDefinition(s);
+  findDirectCalls();
+  findCaptures();
+}
+
+void Lowering::addDefinition(uint32_t symbol) {
+  const Global &g = globals[symbol];
+  const Entity *e = entities[symbol];
+  SymbolInfo &s = m.symbols[symbol];
+  Definition d{Definition::Variable, symbol};
+  if (g.comdat)
+    d.comdat = g.comdat - 1;
+  d.section = g.section;
+  d.align = g.align;
+  d.is_retained = g.is_retained;
+  d.first_reloc = g.first_reloc, d.num_relocs = g.num_relocs;
+  if (g.kind == GlobalKind::Function) {
+    d.kind = Definition::Function;
+    d.function = s.function;
+    // Pointers to members use bit 0 for virtual functions.
+    if (e && isMethod(static_cast<const Function &>(*e)))
+      d.align = std::max<uint8_t>(d.align, 1);
+    d.preferred_align = 4;
+  } else if (g.kind == GlobalKind::Alias) {
+    d.kind = g.is_ifunc ? Definition::IFunc : Definition::Alias;
+    s.is_object = false;
+    // Calls of a constructor name the alias.
+    if (!g.is_ifunc && g.binding != Binding::Weak && g.num_relocs)
+      s.function = m.symbols[m.data_relocs[g.first_reloc].symbol].function;
+  } else {
+    d.is_constant = g.is_constant, d.is_mergeable = g.can_merge;
+    d.char_size = g.char_size;
+    d.size = g.size;
+    d.data = g.is_zero ? nullptr : g.bytes;
+    if (d.section.empty() && d.size >= 32 && !g.is_private && e)
+      d.align = std::max<uint8_t>(d.align, 4);
+    // The copies of what is weak because it is in several files are equal.
+    if (s.is_constant && !(e && e->attrs.weak))
+      s.data = g.bytes, s.first_reloc = g.first_reloc, s.num_relocs = g.num_relocs;
+    s.is_uncaptured = s.linkage == lamvil::Linkage::Internal && e && !e->attrs.used;
+  }
+  m.definitions.push(d);
+}
+
+// Whether operand u.n of `u.user`, an address, is used for more than accesses.
+static bool captures(const Func &f, const ModuleInfo &m, UseRef u) {
+  const Op &def = f[u.user];
+  switch (def.opc) {
+  case Opcode::Load:
+    return false;
+  case Opcode::Store:
+    return u.n != 1;
+  case Opcode::Call: {
+    Intrinsic k = m.calls[def.extra].kind;
+    return k != Intrinsic::Memset && k != Intrinsic::Memcpy && k != Intrinsic::Memmove;
+  }
+  case Opcode::GEP:
+    for (UseRef v : f.uses(u.user))
+      if (captures(f, m, v))
+        return true;
+    return u.n != 0;
+  default:
+    // Also a comparison: GVN replaces equal values.
+    return true;
+  }
+}
+
+// Clears SymbolInfo::is_uncaptured of the variables whose address goes anywhere.
+void Lowering::findCaptures() {
+  for (const DataReloc &r : m.data_relocs)
+    m.symbols[r.symbol].is_uncaptured = false;
+  for (const Func &f : funcs)
+    for (uint32_t b = 0; b != f.numBlocks(); ++b)
+      for (OpId op : f.ops(BlockId(b))) {
+        OperandRange operands = f.operands(op);
+        for (uint32_t i = 0; i != operands.size(); ++i)
+          if (const Op &v = f[operands[i]]; v.opc == Opcode::ConstSymbol && m.symbols[v.extra].is_uncaptured)
+            m.symbols[v.extra].is_uncaptured = !captures(f, m, {op, i});
+      }
+}
+} // namespace lamvil::hir

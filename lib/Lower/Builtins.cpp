@@ -1,0 +1,682 @@
+//===- Builtins.cpp - Operations that look like calls ---------------------===//
+#include "Lower/FunctionLowering.h"
+
+using namespace lamvil;
+using namespace lamvil::hir;
+using Int = unsigned __int128;
+using HK = hir::TypeKind;
+
+//===----------------------------------------------------------------------===//
+// Floating-point numbers
+//===----------------------------------------------------------------------===//
+
+OpId FunctionLowering::signBit(OpId v, QualType type) {
+  if (type->kind != HK::LongDouble) {
+    const TypeId bits = type->kind == HK::Float ? l.i32 : l.i64;
+    return compare(8, bitCast(v, bits), integer(bits, 0));
+  }
+  OpId slot = newSlot(l.x87, 16);
+  storeValue(v, slot, 16);
+  return compare(8, loadValue(l.i16, pointerOffset(slot, 8), 8), integer(l.i16, 0));
+}
+
+// Exchanges ever larger groups of bits, then the bytes.
+OpId FunctionLowering::reverseBits(OpId v) {
+  const TypeId type = f[v].type;
+  static constexpr uint64_t masks[] = {0x5555555555555555, 0x3333333333333333, 0x0f0f0f0f0f0f0f0f};
+  for (unsigned i = 0; i != 3; ++i) {
+    const OpId mask = integer(type, masks[i]), n = integer(type, 1 << i);
+    const OpId high = arithmetic(Opcode::Shl, arithmetic(Opcode::And, v, mask), n);
+    v = arithmetic(Opcode::Or, high, arithmetic(Opcode::And, arithmetic(Opcode::LShr, v, n), mask));
+  }
+  return type == l.i8 ? v : intrinsic(Intrinsic::Bswap, type, {v});
+}
+
+// `classes`: as LLVM's FPClassTest.
+OpId FunctionLowering::isFPClass(OpId v, QualType type, unsigned classes) {
+  constexpr unsigned nan = 3, infinity = 0x204, normal = 0x108, subnormal = 0x90, zero = 0x60;
+  auto magnitude = [&] { return intrinsic(Intrinsic::FAbs, f[v].type, {v}); };
+  const FloatFormat format = formatOf(type);
+  const Int least_normal = type->kind == HK::Float    ? Int(1) << 23
+                           : type->kind == HK::Double ? Int(1) << 52
+                                                      : Int(1) << 64 | Int(1) << 63;
+  OpId infinite = constant(SoftFloat(format).infinity(), type);
+  switch (classes) {
+  case nan:
+    return compareFloat(8, v, v);
+  case infinity:
+    return compareFloat(1, magnitude(), infinite);
+  case normal | subnormal | zero:
+    return compareFloat(4, magnitude(), infinite);
+  case zero:
+    return compareFloat(1, v, constant(0, type));
+  case normal: {
+    OpId x = magnitude(), is_finite = compareFloat(4, x, infinite);
+    return append(Opcode::And, l.i1, 0, {is_finite, compareFloat(3, x, constant(least_normal, type))});
+  }
+  case subnormal: {
+    OpId x = magnitude(), is_small = compareFloat(4, x, constant(least_normal, type));
+    return append(Opcode::And, l.i1, 0, {is_small, compareFloat(2, x, constant(0, type))});
+  }
+  default:
+    return fail("class of a floating-point value", l.i1);
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Vectors
+//===----------------------------------------------------------------------===//
+
+OpId FunctionLowering::elementwiseBuiltin(const Node &n, std::span<const NodeId> args) {
+  const Builtin id = Builtin(n.extra);
+  const QualType type = n.type->isVector() ? n.type.element() : n.type;
+  const TypeId element = l.valueType(type);
+  const bool is_signed = type->isInteger() && isSigned(type), is_float = type->isFloat();
+  OpId a = scalar(args[0]), b = args.size() == 2 ? scalar(args[1]) : OpId::None;
+  auto compute = [&](OpId x, OpId y) {
+    switch (id) {
+    case Builtin::elementwise_abs:
+      return is_float    ? intrinsic(Intrinsic::FAbs, element, {x})
+             : is_signed ? intrinsic(Intrinsic::Abs, element, {x, integer(l.i1, 0)})
+                         : x;
+    case Builtin::elementwise_sqrt:
+      return intrinsic(Intrinsic::Sqrt, element, {x});
+    case Builtin::elementwise_max:
+      return intrinsic(is_float ? Intrinsic::MaxNum : is_signed ? Intrinsic::SMax : Intrinsic::UMax, element, {x, y});
+    case Builtin::elementwise_min:
+      return intrinsic(is_float ? Intrinsic::MinNum : is_signed ? Intrinsic::SMin : Intrinsic::UMin, element, {x, y});
+    default: {
+      const bool is_add = id == Builtin::elementwise_add_sat;
+      const Intrinsic kind = is_add      ? is_signed ? Intrinsic::SAddOverflow : Intrinsic::UAddOverflow
+                             : is_signed ? Intrinsic::SSubOverflow
+                                         : Intrinsic::USubOverflow;
+      OpId both = intrinsic(kind, l.pairType(element, l.i1), {x, y}), limit;
+      if (is_signed) {
+        // The opposite sign of the wrapped result, and all other bits its complement.
+        const unsigned bits = widthOf(type);
+        OpId sign = arithmetic(Opcode::AShr, extract(both, 0, element), integer(element, bits - 1));
+        limit = arithmetic(Opcode::Xor, sign, arithmetic(Opcode::Shl, integer(element, 1), integer(element, bits - 1)));
+      } else {
+        limit = arithmetic(Opcode::Sub, integer(element, 0), integer(element, is_add));
+      }
+      return append(Opcode::Select, element, 0, {extract(both, 1, l.i1), limit, extract(both, 0, element)});
+    }
+    }
+  };
+  if (!n.type->isVector())
+    return compute(a, b);
+  return makeVector(n.type, [&](uint64_t i) {
+    const OpId x = vectorElement(a, n.type, i);
+    return compute(x, b != OpId::None ? vectorElement(b, n.type, i) : b);
+  });
+}
+
+//===----------------------------------------------------------------------===//
+// Arithmetic with overflow
+//===----------------------------------------------------------------------===//
+
+// Whether the product of two i128 needs more bits, from products of the halves.
+OpId FunctionLowering::productOverflow(OpId a, OpId b, TypeId type, bool is_signed) {
+  const OpId zero = integer(type, 0), half = integer(type, 64), mask = constant(~uint64_t(0), {});
+  const OpId is_negative = is_signed ? compare(8, arithmetic(Opcode::Xor, a, b), zero) : integer(l.i1, 0);
+  auto magnitude = [&](OpId v) {
+    if (!is_signed)
+      return v;
+    const OpId sign = arithmetic(Opcode::AShr, v, integer(type, 127));
+    return arithmetic(Opcode::Sub, arithmetic(Opcode::Xor, v, sign), sign);
+  };
+  auto low = [&](OpId v) { return arithmetic(Opcode::And, v, mask); };
+  auto high = [&](OpId v) { return arithmetic(Opcode::LShr, v, half); };
+  a = magnitude(a), b = magnitude(b);
+  const OpId a0 = low(a), a1 = high(a), b0 = low(b), b1 = high(b);
+  const OpId p0 = arithmetic(Opcode::Mul, a0, b0), p1 = arithmetic(Opcode::Mul, a1, b0),
+             p2 = arithmetic(Opcode::Mul, a0, b1);
+  const OpId middle = arithmetic(Opcode::Add, arithmetic(Opcode::Add, high(p0), low(p1)), low(p2));
+  OpId overflow = arithmetic(Opcode::And, compare(1, a1, zero), compare(1, b1, zero));
+  for (OpId v : {p1, p2, middle})
+    overflow = arithmetic(Opcode::Or, overflow, compare(1, high(v), zero));
+  if (!is_signed)
+    return overflow;
+  // The magnitude is at most 2^127 - 1, or 2^127 of a negative number.
+  const OpId product = arithmetic(Opcode::Or, arithmetic(Opcode::Shl, middle, half), low(p0));
+  const OpId largest =
+      arithmetic(Opcode::Sub, arithmetic(Opcode::Shl, integer(type, 1), integer(type, 127)),
+                 append(Opcode::ZExt, type, 0, {append(Opcode::Xor, l.i1, 0, {is_negative, integer(l.i1, 1)})}));
+  return arithmetic(Opcode::Or, overflow, compare(2, product, largest));
+}
+
+// Operands or results of 128 bits, some with a sign and some without: arithmetic on signs and magnitudes.
+OpId FunctionLowering::mixedOverflow(Builtin id, std::span<const NodeId> args, QualType to) {
+  const TypeId type = l.integerType(128);
+  const OpId zero = integer(type, 0);
+  auto wide = [&](OpId bit) { return append(Opcode::ZExt, type, 0, {bit}); };
+  auto negateIf = [&](OpId bit, OpId v) {
+    const OpId mask = arithmetic(Opcode::Sub, zero, wide(bit));
+    return arithmetic(Opcode::Sub, arithmetic(Opcode::Xor, v, mask), mask);
+  };
+  OpId sign[2], magnitude[2];
+  for (unsigned i = 0; i != 2; ++i) {
+    const QualType from = body[args[i]].type;
+    OpId v = scalar(args[i]);
+    if (widthOf(from) != 128)
+      v = append(isSigned(from) ? Opcode::SExt : Opcode::ZExt, type, 0, {v});
+    sign[i] = isSigned(from) ? compare(8, v, zero) : integer(l.i1, 0);
+    magnitude[i] = isSigned(from) ? negateIf(sign[i], v) : v;
+  }
+  const Place place{pointer(args[2]), to, alignOf(to), to.isVolatile()};
+  OpId result, is_negative, overflow;
+  if (id == Builtin::MulWithOverflow) {
+    result = arithmetic(Opcode::Mul, magnitude[0], magnitude[1]);
+    is_negative = append(Opcode::Xor, l.i1, 0, {sign[0], sign[1]});
+    overflow = productOverflow(magnitude[0], magnitude[1], type, false);
+  } else {
+    // With different signs it is a difference, which has the sign of the larger one.
+    if (id == Builtin::SubWithOverflow)
+      sign[1] = append(Opcode::Xor, l.i1, 0, {sign[1], integer(l.i1, 1)});
+    const OpId differ = append(Opcode::Xor, l.i1, 0, {sign[0], sign[1]});
+    const OpId sum = arithmetic(Opcode::Add, magnitude[0], negateIf(differ, magnitude[1]));
+    const OpId is_less = append(Opcode::And, l.i1, 0, {differ, compare(4, magnitude[0], magnitude[1])});
+    result = negateIf(is_less, sum);
+    is_negative = append(Opcode::Xor, l.i1, 0, {sign[0], is_less});
+    overflow = append(Opcode::And, l.i1, 0,
+                      {append(Opcode::Xor, l.i1, 0, {differ, integer(l.i1, 1)}), compare(4, sum, magnitude[0])});
+  }
+  // The largest magnitude of the type is one more for a negative number, or 0 without a sign.
+  const unsigned width = widthOf(to);
+  const OpId positive = append(Opcode::Xor, l.i1, 0, {is_negative, integer(l.i1, 1)});
+  OpId largest;
+  if (isSigned(to))
+    largest =
+        arithmetic(Opcode::Sub, arithmetic(Opcode::Shl, integer(type, 1), integer(type, width - 1)), wide(positive));
+  else
+    largest = arithmetic(
+        Opcode::And, arithmetic(Opcode::Sub, zero, wide(positive)),
+        arithmetic(Opcode::LShr, arithmetic(Opcode::Sub, zero, integer(type, 1)), integer(type, 128 - width)));
+  overflow = arithmetic(Opcode::Or, overflow, compare(2, result, largest));
+  result = negateIf(is_negative, result);
+  store(place, width == 128 ? result : append(Opcode::Trunc, l.integerType(width), 0, {result}));
+  return overflow;
+}
+
+OpId FunctionLowering::overflowBuiltin(const Node &n, std::span<const NodeId> args) {
+  const Builtin id = Builtin(n.extra);
+  const bool is_mul = id == Builtin::MulWithOverflow;
+  const QualType types[] = {body[args[0]].type, body[args[1]].type, body[args[2]].type.element()};
+  // The exact result of the operands as numbers of this type is right, or the intrinsic says that it is not.
+  bool is_signed = false;
+  unsigned width = 0;
+  for (QualType t : types)
+    is_signed |= isSigned(t);
+  for (QualType t : types)
+    width = std::max(width, widthOf(t) + (is_signed && !isSigned(t)));
+  width = std::max(8u, std::bit_ceil(width));
+  if (width > 128)
+    return mixedOverflow(id, args, types[2]);
+  const TypeId wide = l.integerType(width);
+  OpId v[2];
+  for (unsigned i = 0; i != 2; ++i) {
+    v[i] = scalar(args[i]);
+    if (widthOf(types[i]) != width)
+      v[i] = append(isSigned(types[i]) ? Opcode::SExt : Opcode::ZExt, wide, 0, {v[i]});
+  }
+  const Place to{pointer(args[2]), types[2], alignOf(types[2]), types[2].isVolatile()};
+  const unsigned width_a = widthOf(types[0]), width_b = widthOf(types[1]);
+  OpId result, overflow = integer(l.i1, 0);
+  if (is_mul ? width_a + width_b <= width
+             : (is_signed || id != Builtin::SubWithOverflow) && std::max(width_a, width_b) < width) {
+    result = append(is_mul                           ? Opcode::Mul
+                    : id == Builtin::AddWithOverflow ? Opcode::Add
+                                                     : Opcode::Sub,
+                    wide, 0, {v[0], v[1]});
+  } else if (is_mul && width == 128) {
+    result = arithmetic(Opcode::Mul, v[0], v[1]);
+    overflow = productOverflow(v[0], v[1], wide, is_signed);
+  } else {
+    const Intrinsic kind = is_mul ? (is_signed ? Intrinsic::SMulOverflow : Intrinsic::UMulOverflow)
+                           : id == Builtin::AddWithOverflow
+                               ? (is_signed ? Intrinsic::SAddOverflow : Intrinsic::UAddOverflow)
+                               : (is_signed ? Intrinsic::SSubOverflow : Intrinsic::USubOverflow);
+    OpId both = intrinsic(kind, l.pairType(wide, l.i1), {v[0], v[1]});
+    result = extract(both, 0, wide), overflow = extract(both, 1, l.i1);
+  }
+  const unsigned to_width = widthOf(types[2]);
+  OpId stored = result;
+  if (to_width != width || isSigned(types[2]) != is_signed) {
+    if (to_width != width)
+      stored = append(Opcode::Trunc, l.integerType(to_width), 0, {result});
+    // Does the number survive?
+    OpId is_lost;
+    if (to_width != width) {
+      OpId back = append(isSigned(types[2]) ? Opcode::SExt : Opcode::ZExt, wide, 0, {stored});
+      is_lost = compare(1, back, result);
+    } else {
+      is_lost = compare(8, result, integer(wide, 0));
+    }
+    overflow = arithmetic(Opcode::Or, is_lost, overflow);
+  }
+  store(to, stored);
+  return overflow;
+}
+
+//===----------------------------------------------------------------------===//
+// Atomic operations
+//===----------------------------------------------------------------------===//
+
+// `order`: as __ATOMIC_RELAXED and its like. Only the strongest needs other instructions.
+static AtomicInfo orderOf(uint32_t order) { return {AtomicOp::Other, order >= 5}; }
+
+OpId FunctionLowering::atomicLoad(TypeId type, OpId address, uint32_t order) {
+  const uint64_t size = m.types[type].size;
+  if (size > 8)
+    return fail("atomic object of more than 8 bytes", type);
+  return intrinsic(Intrinsic::AtomicLoad, type, {address}, true, orderOf(order));
+}
+
+void FunctionLowering::atomicStore(OpId v, OpId address, uint32_t order) {
+  const uint64_t size = m.types[f[v].type].size;
+  if (size > 8)
+    return l.fail("atomic object of more than 8 bytes");
+  intrinsic(Intrinsic::AtomicStore, l.void_type, {v, address}, true, orderOf(order));
+}
+
+// Returns what was there. The values are integers.
+OpId FunctionLowering::compareExchange(OpId address, OpId expected, OpId desired, OpId &is_equal) {
+  const TypeId type = f[expected].type;
+  OpId v = intrinsic(Intrinsic::CmpXchg, l.pairType(type, l.i1), {address, expected, desired}, true, orderOf(5));
+  is_equal = extract(v, 1, l.i1);
+  return extract(v, 0, type);
+}
+
+OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args) {
+  if (Builtin(n.extra) == Builtin::AtomicLibraryCall) {
+    std::vector<OpId> operands;
+    for (NodeId a : args.subspan(1))
+      operands.push_back(scalar(a));
+    const bool has_result = !n.type->isVoid();
+    OpId v = libraryCall(builtinInfo(uint16_t(body[args[0]].int_value)).name, has_result ? l.i8 : l.void_type, operands,
+                         /*is_pure=*/false);
+    return has_result ? append(Opcode::Trunc, l.i1, 0, {v}) : v;
+  }
+  QualType type = body[args[0]].type.element();
+  if (alignOf(type) < sizeOf(type))
+    return fail("atomic object that is not aligned", l.valueType(n.type));
+  if (type->kind == HK::Atomic)
+    type = type.element();
+  type = type.unqualified();
+  const uint32_t order = uint32_t(body[args[1]].int_value);
+  OpId address = scalar(args[0]);
+  const TypeId memory_type = l.memoryType(type), bits = l.integerType(8 * sizeOf(type));
+  auto to_bits = [&](OpId v) { return bitCast(toMemoryType(v, type), bits); };
+  auto from_bits = [&](OpId v) { return fromMemoryType(bitCast(v, memory_type), type); };
+  switch (Builtin(n.extra)) {
+  case Builtin::AtomicLoad:
+    return fromMemoryType(atomicLoad(memory_type, address, order), type);
+  case Builtin::AtomicStore:
+    atomicStore(toMemoryType(scalar(args[2]), type), address, order);
+    return OpId::None;
+  case Builtin::AtomicRMW: {
+    static constexpr AtomicOp operations[] = {AtomicOp::Xchg, AtomicOp::Add, AtomicOp::Sub, AtomicOp::And,
+                                              AtomicOp::Nand, AtomicOp::Or,  AtomicOp::Xor};
+    const AtomicOp op = operations[uint32_t(body[args[2]].int_value)];
+    OpId operand = scalar(args[4]);
+    if (type->isFloat() && op != AtomicOp::Xchg) {
+      auto update = [&](OpId old) {
+        return append(op == AtomicOp::Add ? Opcode::FAdd : Opcode::FSub, f[operand].type, 0, {old, operand});
+      };
+      const auto [old, now] = atomicLoop(type, address, update);
+      return body[args[3]].int_value ? now : old;
+    }
+    // The operand of an addition to a pointer is an integer.
+    operand = f[operand].type == bits ? operand : to_bits(operand);
+    OpId old = intrinsic(Intrinsic::AtomicRMW, bits, {address, operand}, true, {op, true});
+    if (!body[args[3]].int_value)
+      return from_bits(old);
+    switch (op) {
+    case AtomicOp::Add:
+      return from_bits(append(Opcode::Add, bits, 0, {old, operand}));
+    case AtomicOp::Sub:
+      return from_bits(append(Opcode::Sub, bits, 0, {old, operand}));
+    case AtomicOp::Or:
+      return from_bits(append(Opcode::Or, bits, 0, {old, operand}));
+    case AtomicOp::Xor:
+      return from_bits(append(Opcode::Xor, bits, 0, {old, operand}));
+    default: {
+      OpId v = append(Opcode::And, bits, 0, {old, operand});
+      return from_bits(op == AtomicOp::Nand ? append(Opcode::Xor, bits, 0, {v, integer(bits, ~0ull)}) : v);
+    }
+    }
+  }
+  case Builtin::AtomicCompareExchange: {
+    OpId expected = scalar(args[2]), desired = to_bits(scalar(args[3])), is_equal;
+    const uint32_t align = alignOf(body[args[2]].type.element());
+    OpId old = compareExchange(address, loadValue(bits, expected, align), desired, is_equal);
+    const LabelId differs = newLabel(), end = newLabel();
+    branch(is_equal, end, differs);
+    place(differs);
+    storeValue(old, expected, align);
+    place(end);
+    return is_equal;
+  }
+  default: {
+    OpId expected = to_bits(scalar(args[2])), desired = to_bits(scalar(args[3])), is_equal;
+    OpId old = compareExchange(address, expected, desired, is_equal);
+    return Builtin(n.extra) == Builtin::SyncCompareAndSwap ? is_equal : from_bits(old);
+  }
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// The others
+//===----------------------------------------------------------------------===//
+
+OpId FunctionLowering::builtin(const Node &n) {
+  const std::span<const NodeId> args = body.list(n);
+  const Builtin id = Builtin(n.extra);
+  if (id >= Builtin::AtomicLoad)
+    return atomicBuiltin(n, args);
+  auto arg = [&](unsigned i) { return scalar(args[i]); };
+  auto type_of = [&](unsigned i) { return body[args[i]].type; };
+  auto to_int = [&](OpId v) {
+    const uint32_t bits = m.types[f[v].type].bits;
+    return bits == 32 ? v : append(bits > 32 ? Opcode::Trunc : Opcode::ZExt, l.i32, 0, {v});
+  };
+  // An __int128 is counted in two parts.
+  auto halves = [&](OpId v) {
+    return std::pair{append(Opcode::Trunc, l.i64, 0, {v}),
+                     append(Opcode::Trunc, l.i64, 0, {arithmetic(Opcode::LShr, v, integer(l.i128, 64))})};
+  };
+  auto count_zeros = [&](Intrinsic kind, OpId v, bool is_zero_undefined) {
+    if (f[v].type != l.i128)
+      return intrinsic(kind, f[v].type, {v, integer(l.i1, is_zero_undefined)});
+    auto [first, second] = halves(v);
+    if (kind == Intrinsic::Ctlz)
+      std::swap(first, second);
+    first = intrinsic(kind, l.i64, {first, integer(l.i1, 0)}),
+    second = intrinsic(kind, l.i64, {second, integer(l.i1, 0)});
+    second = arithmetic(Opcode::Add, second, longInteger(64));
+    return select(compare(0, first, longInteger(64)), second, first);
+  };
+  auto library_name = [&](const char *f32, const char *f64, const char *x87) {
+    return n.type->kind == HK::Float ? f32 : n.type->kind == HK::LongDouble ? x87 : f64;
+  };
+  switch (id) {
+  case Builtin::expect:
+  case Builtin::expect_with_probability:
+    if (!l.options.opt_level)
+      return arg(0);
+    return intrinsic(Intrinsic::Expect, l.valueType(n.type), {arg(0), arg(1)});
+  case Builtin::is_constant_evaluated:
+    return integer(l.i1, 0);
+  case Builtin::constant_p:
+    if (!l.options.opt_level || !isPure(body, args[0]))
+      return integer(l.i32, 0);
+    return append(Opcode::ZExt, l.i32, 0, {intrinsic(Intrinsic::IsConstant, l.i1, {arg(0)})});
+  case Builtin::AddWithOverflow:
+  case Builtin::SubWithOverflow:
+  case Builtin::MulWithOverflow:
+    return overflowBuiltin(n, args);
+
+  case Builtin::memcpy:
+  case Builtin::memmove:
+  case Builtin::memcpy_inline: {
+    OpId to = arg(0), from = arg(1);
+    moveMemory(id == Builtin::memmove ? Intrinsic::Memmove : Intrinsic::Memcpy, to, from, arg(2), 1, 1);
+    return to;
+  }
+  case Builtin::memset: {
+    OpId to = arg(0), byte = arg(1);
+    byte = f[byte].opc == Opcode::ConstInt ? integer(l.i8, f.constBits(byte)) : append(Opcode::Trunc, l.i8, 0, {byte});
+    setMemory(to, byte, arg(2), 1);
+    return to;
+  }
+  case Builtin::alloca:
+  case Builtin::alloca_with_align: {
+    const uint32_t align = args.size() > 1 ? std::max(16u, uint32_t(body[args[1]].int_value / 8)) : 16;
+    return append(Opcode::Alloca, l.ptr, std::countr_zero(align), {arg(0)}, uint32_t(l.i8));
+  }
+
+  case Builtin::abs:
+  case Builtin::labs:
+  case Builtin::llabs: {
+    OpId v = arg(0), negative = negate(v, n.type);
+    return select(compare(8, v, integer(f[v].type, 0)), negative, v);
+  }
+  case Builtin::ffs:
+  case Builtin::ffsl:
+  case Builtin::ffsll: {
+    OpId v = arg(0);
+    OpId place_of_one = arithmetic(Opcode::Add, to_int(count_zeros(Intrinsic::Cttz, v, false)), integer(l.i32, 1));
+    return select(compare(0, v, integer(f[v].type, 0)), integer(l.i32, 0), place_of_one);
+  }
+  case Builtin::clz:
+  case Builtin::clzl:
+  case Builtin::clzll:
+  case Builtin::clzs:
+    return to_int(count_zeros(Intrinsic::Ctlz, arg(0), true));
+  case Builtin::ctz:
+  case Builtin::ctzl:
+  case Builtin::ctzll:
+  case Builtin::ctzs:
+    return to_int(count_zeros(Intrinsic::Cttz, arg(0), true));
+  case Builtin::clzg:
+  case Builtin::ctzg: {
+    // The second argument is the result for 0.
+    OpId v = arg(0), other = arg(1);
+    OpId zeros = to_int(count_zeros(id == Builtin::clzg ? Intrinsic::Ctlz : Intrinsic::Cttz, v, false));
+    return select(compare(0, v, integer(f[v].type, 0)), other, zeros);
+  }
+  case Builtin::clrsb:
+  case Builtin::clrsbl:
+  case Builtin::clrsbll: {
+    OpId v = arg(0), sign = arithmetic(Opcode::AShr, v, integer(f[v].type, widthOf(type_of(0)) - 1));
+    OpId zeros = to_int(count_zeros(Intrinsic::Ctlz, append(Opcode::Xor, f[v].type, 0, {v, sign}), false));
+    return arithmetic(Opcode::Sub, zeros, integer(l.i32, 1));
+  }
+  case Builtin::popcount:
+  case Builtin::popcountl:
+  case Builtin::popcountll:
+  case Builtin::parity:
+  case Builtin::parityl:
+  case Builtin::parityll: {
+    OpId v = arg(0);
+    if (f[v].type == l.i128) {
+      auto [low, high] = halves(v);
+      v = arithmetic(Opcode::Add, intrinsic(Intrinsic::Ctpop, l.i64, {low}),
+                     intrinsic(Intrinsic::Ctpop, l.i64, {high}));
+    } else {
+      v = intrinsic(Intrinsic::Ctpop, f[v].type, {v});
+    }
+    v = to_int(v);
+    return id >= Builtin::parity ? arithmetic(Opcode::And, v, integer(l.i32, 1)) : v;
+  }
+  case Builtin::bswap16:
+  case Builtin::bswap32:
+  case Builtin::bswap64:
+    return intrinsic(Intrinsic::Bswap, l.valueType(n.type), {arg(0)});
+  case Builtin::bitreverse8:
+  case Builtin::bitreverse16:
+  case Builtin::bitreverse32:
+  case Builtin::bitreverse64:
+    return reverseBits(arg(0));
+  case Builtin::rotateleft8:
+  case Builtin::rotateleft16:
+  case Builtin::rotateleft32:
+  case Builtin::rotateleft64:
+  case Builtin::rotateright8:
+  case Builtin::rotateright16:
+  case Builtin::rotateright32:
+  case Builtin::rotateright64: {
+    OpId v = arg(0);
+    return intrinsic(id >= Builtin::rotateright8 ? Intrinsic::Fshr : Intrinsic::Fshl, f[v].type, {v, v, arg(1)});
+  }
+
+  case Builtin::fabs:
+  case Builtin::fabsf:
+  case Builtin::fabsl:
+    return intrinsic(Intrinsic::FAbs, l.valueType(n.type), {arg(0)});
+  case Builtin::copysign:
+  case Builtin::copysignf:
+  case Builtin::copysignl: {
+    OpId v = arg(0);
+    return intrinsic(Intrinsic::CopySign, f[v].type, {v, arg(1)});
+  }
+  case Builtin::powi:
+  case Builtin::powif:
+  case Builtin::powil: {
+    OpId v = arg(0);
+    const OpId operands[] = {v, arg(1)};
+    return libraryCall(library_name("__powisf2", "__powidf2", "__powixf2"), f[v].type, operands);
+  }
+  case Builtin::IsFPClass:
+    return to_int(isFPClass(arg(0), type_of(0), body[args[1]].int_value));
+  case Builtin::signbit:
+    return to_int(signBit(arg(0), type_of(0)));
+  case Builtin::isinf_sign: {
+    OpId v = arg(0), sign = select(signBit(v, type_of(0)), integer(l.i32, ~0ull), integer(l.i32, 1));
+    return select(isFPClass(v, type_of(0), 0x204), sign, integer(l.i32, 0));
+  }
+  case Builtin::fpclassify: {
+    // NaN, infinite, normal, subnormal, zero.
+    static constexpr unsigned classes[] = {3, 0x204, 0x108};
+    OpId numbers[5];
+    for (unsigned i = 0; i != 5; ++i)
+      numbers[i] = arg(i);
+    OpId v = arg(5), result = select(isFPClass(v, type_of(5), 0x60), numbers[4], numbers[3]);
+    for (unsigned i = 0; i != 3; ++i)
+      result = select(isFPClass(v, type_of(5), classes[i]), numbers[i], result);
+    return result;
+  }
+  case Builtin::islessgreater:
+  case Builtin::isunordered: {
+    OpId a = arg(0);
+    return to_int(compareFloat(id == Builtin::isunordered ? 8 : 6, a, arg(1)));
+  }
+
+  case Builtin::ShuffleVector: {
+    OpId a = arg(0), b = arg(1);
+    const QualType type = type_of(0);
+    return makeVector(n.type, [&](uint64_t i) {
+      const int64_t from = int64_t(body[args[2 + i]].int_value);
+      if (from < 0)
+        return undefined(l.valueType(type.element()));
+      return vectorElement(uint64_t(from) < type->count ? a : b, type, from % type->count);
+    });
+  }
+  case Builtin::elementwise_abs:
+  case Builtin::elementwise_max:
+  case Builtin::elementwise_min:
+  case Builtin::elementwise_add_sat:
+  case Builtin::elementwise_sub_sat:
+  case Builtin::elementwise_sqrt:
+    return elementwiseBuiltin(n, args);
+  case Builtin::reduce_add:
+  case Builtin::reduce_mul:
+  case Builtin::reduce_and:
+  case Builtin::reduce_or:
+  case Builtin::reduce_xor: {
+    const Opcode opc = id == Builtin::reduce_add   ? Opcode::Add
+                       : id == Builtin::reduce_mul ? Opcode::Mul
+                       : id == Builtin::reduce_and ? Opcode::And
+                       : id == Builtin::reduce_or  ? Opcode::Or
+                                                   : Opcode::Xor;
+    const OpId v = arg(0);
+    OpId result = vectorElement(v, type_of(0), 0);
+    for (uint64_t i = 1; i != type_of(0)->count; ++i)
+      result = arithmetic(opc, result, vectorElement(v, type_of(0), i));
+    return result;
+  }
+  case Builtin::ConvertVector: {
+    OpId v = arg(0);
+    return makeVector(n.type, [&](uint64_t i) {
+      return cast(vectorElement(v, type_of(0), i), type_of(0).element(), n.type.element());
+    });
+  }
+  case Builtin::va_start:
+    return intrinsic(Intrinsic::VaStart, l.void_type, {arg(0)}, true);
+  case Builtin::va_copy: {
+    OpId to = arg(0);
+    return intrinsic(Intrinsic::VaCopy, l.void_type, {to, arg(1)}, true);
+  }
+  case Builtin::va_end:
+    discard(args[0]);
+    return OpId::None;
+
+  case Builtin::prefetch: {
+    for (NodeId a : args.subspan(1))
+      if (!body[a].is(NodeKind::IntConst))
+        return fail("prefetch");
+    OpId address = arg(0);
+    return intrinsic(Intrinsic::Prefetch, l.void_type,
+                     {address, args.size() > 1 ? arg(1) : integer(l.i32, 0),
+                      args.size() > 2 ? arg(2) : integer(l.i32, 3), integer(l.i32, 1)},
+                     true);
+  }
+  case Builtin::trap:
+    intrinsic(Intrinsic::Trap, l.void_type, {}, true);
+    [[fallthrough]];
+  case Builtin::unreachable:
+    unreachable();
+    requireBlock();
+    return OpId::None;
+  case Builtin::debugtrap:
+    return intrinsic(Intrinsic::DebugTrap, l.void_type, {}, true);
+  case Builtin::__builtin_ia32_addcarryx_u32:
+  case Builtin::__builtin_ia32_addcarryx_u64:
+  case Builtin::__builtin_ia32_subborrow_u32:
+  case Builtin::__builtin_ia32_subborrow_u64: {
+    const bool is_sub = id == Builtin::__builtin_ia32_subborrow_u32 || id == Builtin::__builtin_ia32_subborrow_u64;
+    const Opcode opc = is_sub ? Opcode::Sub : Opcode::Add;
+    OpId c = arg(0), a = arg(1), b = arg(2), p = arg(3);
+    const TypeId type = f[a].type;
+    c = append(Opcode::ZExt, type, 0, {compare(1, c, integer(l.i8, 0))});
+    OpId part = arithmetic(opc, a, b), result = arithmetic(opc, part, c);
+    // 2: greater, 4: less.
+    OpId first = is_sub ? compare(4, a, b) : compare(4, part, a);
+    OpId second = is_sub ? compare(4, part, c) : compare(4, result, part);
+    storeValue(result, p, type == l.i64 ? 8 : 4);
+    return append(Opcode::ZExt, l.i8, 0, {arithmetic(Opcode::Or, first, second)});
+  }
+  case Builtin::__builtin_ia32_undef128:
+    return makeVector(n.type, [&](uint64_t) { return constant(0, n.type.element()); });
+  case Builtin::__builtin_ia32_vec_ext_v2di:
+  case Builtin::__builtin_ia32_vec_ext_v4si:
+  case Builtin::__builtin_ia32_vec_ext_v4sf:
+  case Builtin::__builtin_ia32_vec_ext_v8hi:
+  case Builtin::__builtin_ia32_vec_ext_v4hi:
+  case Builtin::__builtin_ia32_vec_ext_v16qi: {
+    const QualType type = type_of(0);
+    return vectorElement(arg(0), type, body[args[1]].int_value & (type->count - 1));
+  }
+  case Builtin::__builtin_ia32_vec_set_v2di:
+  case Builtin::__builtin_ia32_vec_set_v4si:
+  case Builtin::__builtin_ia32_vec_set_v8hi:
+  case Builtin::__builtin_ia32_vec_set_v4hi:
+  case Builtin::__builtin_ia32_vec_set_v16qi: {
+    const uint64_t at = body[args[2]].int_value & (n.type->count - 1);
+    OpId v = arg(0), x = arg(1);
+    return makeVector(n.type, [&](uint64_t i) { return i == at ? x : vectorElement(v, n.type, i); });
+  }
+  case Builtin::__builtin_ia32_pause:
+  case Builtin::_mm_pause:
+    return intrinsic(Intrinsic::Pause, l.void_type, {}, true);
+  case Builtin::return_address:
+  case Builtin::frame_address:
+    if (!body[args[0]].is(NodeKind::IntConst) || body[args[0]].int_value)
+      return fail("frames of callers", l.ptr);
+    return intrinsic(id == Builtin::return_address ? Intrinsic::ReturnAddress : Intrinsic::FrameAddress, l.ptr,
+                     {arg(0)}, true);
+  case Builtin::__atomic_thread_fence:
+  case Builtin::__c11_atomic_thread_fence:
+    return intrinsic(Intrinsic::Fence, l.void_type, {}, true,
+                     orderOf(body[args[0]].is(NodeKind::IntConst) ? uint32_t(body[args[0]].int_value) : 5));
+  case Builtin::__atomic_signal_fence:
+  case Builtin::__c11_atomic_signal_fence:
+    return intrinsic(Intrinsic::Fence, l.void_type, {}, true);
+  case Builtin::__sync_synchronize:
+    return intrinsic(Intrinsic::Fence, l.void_type, {}, true, orderOf(5));
+  default:
+    return fail(n.extra < unsigned(Builtin::AddWithOverflow) ? "'" + std::string(builtinInfo(n.extra).name) + "'"
+                                                             : "kind of builtin",
+                n.type->isAggregate() || n.type->isComplex() ? l.ptr : l.valueType(n.type));
+  }
+}

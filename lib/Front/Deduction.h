@@ -1,0 +1,66 @@
+//===- Deduction.h - Parameters of a template from arguments ----*- C++ -*-===//
+#pragma once
+
+#include "Front/Unit.h"
+#include <functional>
+
+namespace lamvil::front {
+// What is known of the parameters of one template. A copy is for something that may not fit. The functions return
+// false if the arguments fit no parameters.
+class Deducer {
+public:
+  struct Slot {
+    TemplateArg arg;
+    // Of a parameter that is a pack.
+    std::vector<TemplateArg> pack = {};
+    // Of the arguments that are written.
+    size_t num_explicit = 0;
+    bool is_pack_known = false;
+    // A type that only bounds gave: any other type counts more.
+    bool is_from_bound = false;
+  };
+  TemplateParams params;
+  SmallVector<Slot, 4> slots;
+  // The element of the packs in the expansion that is matched, or -1.
+  int64_t element = -1;
+  // Of the class in front of those of its constructor.
+  uint32_t num_class_params = 0;
+  // Two templates are compared; the type is that of a conversion function; or of a specialization.
+  bool is_ordering = false, is_conversion = false, is_specialization = false;
+  // A value may have another type than the parameter.
+  bool converts_values = false;
+  // t<T> took X<A, B>, where B has a default argument, or a value the address of an object: whether it is that one is
+  // still to be checked.
+  bool has_dropped_args = false;
+
+  Deducer(Unit &u, const Cx &cx, TemplateParams params) : params(params), slots(params.size()), u(&u), cx(&cx) {}
+
+  bool addExplicitArgs(std::span<const TemplateArg> args);
+  // `of`: the template that they are arguments of, or null.
+  bool matchList(std::span<const TemplateArg> pattern, std::span<const TemplateArg> args, const Template *of = nullptr);
+  bool matchTypes(std::span<const QualType> p, std::span<const QualType> a);
+  // `is_exact`: false where the argument may be converted by adding qualifiers.
+  bool match(QualType p, QualType a, bool is_exact = true);
+  // Calls `fn` for `count` elements of the expansion of `pattern`.
+  bool matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn);
+  // The parameters of the function and the arguments of a call.
+  bool matchOperand(QualType p, NodeId e);
+  bool matchCall(const Function &f, std::span<const NodeId> args);
+  // Each element of the pack is known.
+  bool isComplete(size_t param) const;
+  // The arguments that were found; None where there is none.
+  std::vector<TemplateArg> found(size_t first, size_t count) const;
+
+private:
+  Unit *u;
+  const Cx *cx;
+
+  bool hasDeducible(QualType t, bool is_in_expansion = false) const;
+  bool set(unsigned index, const TemplateArg &a);
+  bool hasTypeOfParam(unsigned index, const TemplateArg &a) const;
+  bool matchTypeOfValue(unsigned index, const TemplateArg &a);
+  bool matchArg(const TemplateArg &p, const TemplateArg &a);
+  bool matchBound(const TemplateArg &p, const TemplateArg &a);
+  bool matchBases(QualType p, const Record &r);
+};
+} // namespace lamvil::front

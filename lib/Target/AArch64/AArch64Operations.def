@@ -1,0 +1,323 @@
+//===- AArch64Operations.def - AArch64 operations of the machine IR -*- C++ -*-===//
+// A64OP(Name, Form, Word, Fields): the operands are those that the function
+// Form of AArch64Operations.h gives. Word is the instruction without its
+// operands, and Fields says where the immediates go. The names are LLVM's where
+// it has the instruction. That for 32 bits comes first, then that for 64.
+
+#ifndef A64OP
+#define A64OP(Name, Form, Word, Fields)
+#endif
+#define WX(Name, Suffix, Form, Word, Fields)                                                                           \
+  A64OP(Name##W##Suffix, Form(GR32), Word, Fields) A64OP(Name##X##Suffix, Form(GR64), (Word) | 1u << 31, Fields)
+// Bit 22 repeats the size.
+#define WXN(Name, Suffix, Form, Word, Fields)                                                                          \
+  A64OP(Name##W##Suffix, Form(GR32), Word, Fields) A64OP(Name##X##Suffix, Form(GR64), (Word) | 0x80400000, Fields)
+#define SD(Name, Suffix, Form, Word, Fields)                                                                           \
+  A64OP(Name##S##Suffix, Form(FR32), Word, Fields) A64OP(Name##D##Suffix, Form(FR64), (Word) | 1u << 22, Fields)
+
+// For elements of 8, 16 and 32 bits, and of 64.
+#define V3(Name, Form, Word, Fields)                                                                                   \
+  A64OP(Name##v16i8, Form(VR128), Word, Fields)                                                                        \
+  A64OP(Name##v8i16, Form(VR128), (Word) | 1u << 22, Fields)                                                           \
+  A64OP(Name##v4i32, Form(VR128), (Word) | 2u << 22, Fields)
+// Of the low halves of vectors, then of the high halves.
+#define V3L(Name, Form, Word, Fields)                                                                                  \
+  A64OP(Name##v8i8, Form(VR128), Word, Fields)                                                                         \
+  A64OP(Name##2v16i8, Form(VR128), (Word) | 1u << 30, Fields)                                                          \
+  A64OP(Name##v4i16, Form(VR128), (Word) | 1u << 22, Fields)                                                           \
+  A64OP(Name##2v8i16, Form(VR128), (Word) | 1u << 30 | 1u << 22, Fields)                                               \
+  A64OP(Name##v2i32, Form(VR128), (Word) | 2u << 22, Fields)                                                           \
+  A64OP(Name##2v4i32, Form(VR128), (Word) | 1u << 30 | 2u << 22, Fields)
+#define V4(Name, Form, Word, Fields)                                                                                   \
+  V3(Name, Form, Word, Fields) A64OP(Name##v2i64, Form(VR128), (Word) | 3u << 22, Fields)
+#define VF(Name, Form, Word, Fields)                                                                                   \
+  A64OP(Name##v4f32, Form(VR128), Word, Fields) A64OP(Name##v2f64, Form(VR128), (Word) | 1u << 22, Fields)
+
+// With the second source shifted: kind << 6 | count, where the kind is lsl, lsr
+// or asr.
+WX(ADD, rs, binaryImm, 0x0b000000, Shift)
+WX(SUB, rs, binaryImm, 0x4b000000, Shift)
+WX(AND, rs, binaryImm, 0x0a000000, Shift)
+WX(BIC, rs, binaryImm, 0x0a200000, Shift)
+WX(ORR, rs, binaryImm, 0x2a000000, Shift)
+WX(ORN, rs, binaryImm, 0x2a200000, Shift)
+WX(EOR, rs, binaryImm, 0x4a000000, Shift)
+WX(EON, rs, binaryImm, 0x4a200000, Shift)
+WX(ADD, ri, unaryImm, 0x11000000, Arithmetic)
+WX(SUB, ri, unaryImm, 0x51000000, Arithmetic)
+WX(AND, ri, unaryImm, 0x12000000, Logical)
+WX(ORR, ri, unaryImm, 0x32000000, Logical)
+WX(EOR, ri, unaryImm, 0x52000000, Logical)
+// 0 - rn, ~rn, shifted.
+WX(NEG, s, unaryImm, 0x4b0003e0, ShiftOne)
+WX(MVN, s, unaryImm, 0x2a2003e0, ShiftOne)
+// The second source has 32 bits: extension << 3 | shift, where the extension is log2 of the bytes, + 4 if it is signed.
+A64OP(ADDWrx, binaryImm(GR32), 0x0b200000, Extend)
+A64OP(ADDXrx, extended(), 0x8b200000, Extend)
+A64OP(SUBWrx, binaryImm(GR32), 0x4b200000, Extend)
+A64OP(SUBXrx, extended(), 0xcb200000, Extend)
+// Setting the flags.
+WX(ADDS, rr, binaryFlags, 0x2b000000, None)
+WX(SUBS, rr, binaryFlags, 0x6b000000, None)
+WX(ADDS, ri, unaryImmFlags, 0x31000000, Arithmetic)
+WX(SUBS, ri, unaryImmFlags, 0x71000000, Arithmetic)
+WX(NEGS, s, unaryImmFlags, 0x6b0003e0, ShiftOne)
+WX(ADCS, rr, binaryCarry, 0x3a000000, None)
+WX(SBCS, rr, binaryCarry, 0x7a000000, None)
+WX(CMP, rs, compareImm, 0x6b00001f, Shift)
+A64OP(CMPWrx, compareImm(GR32), 0x6b20001f, Extend)
+A64OP(CMPXrx, compareExtended(), 0xeb20001f, Extend)
+WX(CMP, ri, compareWithImm, 0x7100001f, Arithmetic)
+WX(TST, rs, compareImm, 0x6a00001f, Shift)
+WX(TST, ri, compareWithImm, 0x7200001f, Logical)
+// If the condition holds, the flags of a compare, or else those given.
+WX(CCMP, rr, conditionalCompare, 0x7a400000, ConditionalCompare)
+WX(CCMP, ri, conditionalCompareImm, 0x7a400800, ConditionalCompare)
+WX(CCMN, ri, conditionalCompareImm, 0x3a400800, ConditionalCompare)
+
+WX(UDIV, rr, binary, 0x1ac00800, None)
+WX(SDIV, rr, binary, 0x1ac00c00, None)
+WX(LSLV, rr, binary, 0x1ac02000, None)
+WX(LSRV, rr, binary, 0x1ac02400, None)
+WX(ASRV, rr, binary, 0x1ac02800, None)
+WX(RORV, rr, binary, 0x1ac02c00, None)
+WX(MUL, rr, binary, 0x1b007c00, None)
+WX(MNEG, rr, binary, 0x1b00fc00, None)
+WX(MADD, rrr, ternary, 0x1b000000, None)
+WX(MSUB, rrr, ternary, 0x1b008000, None)
+A64OP(SMULLrr, operation(GR64, {GR32, GR32}), 0x9b207c00, None)
+A64OP(UMULLrr, operation(GR64, {GR32, GR32}), 0x9ba07c00, None)
+A64OP(SMADDLrrr, operation(GR64, {GR32, GR32, GR64}), 0x9b200000, None)
+A64OP(UMADDLrrr, operation(GR64, {GR32, GR32, GR64}), 0x9ba00000, None)
+A64OP(SMULHrr, binary(GR64), 0x9b407c00, None)
+A64OP(UMULHrr, binary(GR64), 0x9bc07c00, None)
+WX(RBIT, r, unary, 0x5ac00000, None)
+WX(CLZ, r, unary, 0x5ac01000, None)
+A64OP(REVWr, unary(GR32), 0x5ac00800, None)
+A64OP(REVXr, unary(GR64), 0xdac00c00, None)
+// immr << 6 | imms
+WXN(UBFM, ri, unaryImm, 0x53000000, Bitfield)
+WXN(SBFM, ri, unaryImm, 0x13000000, Bitfield)
+WXN(EXTR, rri, binaryImm, 0x13800000, Bitfield)
+WX(CSEL, r, select, 0x1a800000, Condition)
+// Or 0.
+WX(CSEL, z, selectOrZero, 0x1a9f0000, Condition)
+WX(CSINC, r, select, 0x1a800400, Condition)
+WX(CSINV, r, select, 0x5a800000, Condition)
+WX(CSNEG, r, select, 0x5a800400, Condition)
+// 1 or 0, and all bits or none. The condition in the instruction is the
+// opposite one.
+WX(CSET, r, set, 0x1a9f07e0, InvertedCondition)
+WX(CSETM, r, set, 0x5a9f03e0, InvertedCondition)
+
+// Of all of a register, and of 32 bits, clearing the others.
+A64OP(MOVWrr, unary(GR32), 0x2a0003e0, Copy)
+A64OP(MOVXrr, unary(GR64_SP), 0xaa0003e0, Copy)
+// In one instruction or several.
+WX(MOVi, mm, constant, 0, Special)
+SD(FMOVi, mm, constant, 0, Special)
+A64OP(MOVXaddr, address(), 0, Special)
+A64OP(LDRBBui, load(GR32), 1, Load)
+A64OP(LDRHHui, load(GR32), 2, Load)
+A64OP(LDRWui, load(GR32), 4, Load)
+A64OP(LDRXui, load(GR64), 8, Load)
+A64OP(LDRSui, load(FR32), 4, Load)
+A64OP(LDRDui, load(FR64), 8, Load)
+// The first one is for spills. A vector must not be in v8 to v15 during a call.
+A64OP(LDRQui, load(FR), 16, Load)
+A64OP(LDRQvui, load(VR128), 16, Load)
+A64OP(LDRSBWui, load(GR32), 1, LoadSigned32)
+A64OP(LDRSHWui, load(GR32), 2, LoadSigned32)
+A64OP(LDRSBXui, load(GR64), 1, LoadSigned)
+A64OP(LDRSHXui, load(GR64), 2, LoadSigned)
+A64OP(LDRSWui, load(GR64), 4, LoadSigned)
+A64OP(STRBBui, store(GR32), 1, Store)
+A64OP(STRHHui, store(GR32), 2, Store)
+A64OP(STRWui, store(GR32), 4, Store)
+A64OP(STRXui, store(GR64), 8, Store)
+A64OP(STRSui, store(FR32), 4, Store)
+A64OP(STRDui, store(FR64), 8, Store)
+A64OP(STRQui, store(FR), 16, Store)
+A64OP(STRBBzero, storeZero(), 1, StoreZero)
+A64OP(STRHHzero, storeZero(), 2, StoreZero)
+A64OP(STRWzero, storeZero(), 4, StoreZero)
+A64OP(STRXzero, storeZero(), 8, StoreZero)
+
+SD(FADD, rr, binary, 0x1e202800, None)
+SD(FSUB, rr, binary, 0x1e203800, None)
+SD(FMUL, rr, binary, 0x1e200800, None)
+SD(FNMUL, rr, binary, 0x1e208800, None)
+SD(FDIV, rr, binary, 0x1e201800, None)
+SD(FMAXNM, rr, binary, 0x1e206800, None)
+SD(FMINNM, rr, binary, 0x1e207800, None)
+SD(FMADD, rrr, ternary, 0x1f000000, None)
+SD(FMSUB, rrr, ternary, 0x1f008000, None)
+SD(FNMSUB, rrr, ternary, 0x1f208000, None)
+SD(FABS, r, unary, 0x1e20c000, None)
+SD(FNEG, r, unary, 0x1e214000, None)
+SD(FSQRT, r, unary, 0x1e21c000, None)
+SD(FRINTN, r, unary, 0x1e244000, None)
+SD(FRINTP, r, unary, 0x1e24c000, None)
+SD(FRINTM, r, unary, 0x1e254000, None)
+SD(FRINTZ, r, unary, 0x1e25c000, None)
+SD(FRINTA, r, unary, 0x1e264000, None)
+SD(FRINTX, r, unary, 0x1e274000, None)
+SD(FCMP, rr, compare, 0x1e202000, None)
+SD(FCMP, zero, compareWithZero, 0x1e202008, None)
+SD(FCCMP, rr, conditionalCompare, 0x1e200400, ConditionalCompare)
+SD(FCSEL, r, select, 0x1e200c00, Condition)
+A64OP(FCVTDSr, operation(FR64, {FR32}), 0x1e22c000, None)
+A64OP(FCVTSDr, operation(FR32, {FR64}), 0x1e624000, None)
+// From W and X to S, and to D.
+A64OP(SCVTFWS, operation(FR32, {GR32}), 0x1e220000, None)
+A64OP(SCVTFXS, operation(FR32, {GR64}), 0x9e220000, None)
+A64OP(SCVTFWD, operation(FR64, {GR32}), 0x1e620000, None)
+A64OP(SCVTFXD, operation(FR64, {GR64}), 0x9e620000, None)
+A64OP(UCVTFWS, operation(FR32, {GR32}), 0x1e230000, None)
+A64OP(UCVTFXS, operation(FR32, {GR64}), 0x9e230000, None)
+A64OP(UCVTFWD, operation(FR64, {GR32}), 0x1e630000, None)
+A64OP(UCVTFXD, operation(FR64, {GR64}), 0x9e630000, None)
+// From S to W and X, and from D.
+A64OP(FCVTZSSW, operation(GR32, {FR32}), 0x1e380000, None)
+A64OP(FCVTZSSX, operation(GR64, {FR32}), 0x9e380000, None)
+A64OP(FCVTZSDW, operation(GR32, {FR64}), 0x1e780000, None)
+A64OP(FCVTZSDX, operation(GR64, {FR64}), 0x9e780000, None)
+A64OP(FCVTZUSW, operation(GR32, {FR32}), 0x1e390000, None)
+A64OP(FCVTZUSX, operation(GR64, {FR32}), 0x9e390000, None)
+A64OP(FCVTZUDW, operation(GR32, {FR64}), 0x1e790000, None)
+A64OP(FCVTZUDX, operation(GR64, {FR64}), 0x9e790000, None)
+A64OP(FMOVSWr, operation(GR32, {FR32}), 0x1e260000, None)
+A64OP(FMOVDXr, operation(GR64, {FR64}), 0x9e660000, None)
+A64OP(FMOVWSr, operation(FR32, {GR32}), 0x1e270000, None)
+A64OP(FMOVXDr, operation(FR64, {GR64}), 0x9e670000, None)
+// Of scalars, and of whole registers. The latter and LDRQui and STRQui also save scalars.
+A64OP(FMOVDr, unary(FR64), 0x1e604000, None)
+A64OP(ORRv16i8, unary(FR), 0x4ea01c00, CopyVector)
+// Of the 8 bytes of a double.
+A64OP(CNTv8i8, unary(FR64), 0x0e205800, None)
+A64OP(ADDVv8i8, operation(FR32, {FR64}), 0x0e31b800, None)
+
+// Vectors of 128 bits. The immediate operand is a part of the instruction.
+A64OP(MOVIv, constant(VR128), 0, InPlace)
+V4(ADD, binary, 0x4e208400, None)
+V4(SUB, binary, 0x6e208400, None)
+V3(MUL, binary, 0x4e209c00, None)
+V3(MLA, tied, 0x4e209400, Tied)
+V3(MLS, tied, 0x6e209400, Tied)
+V4(NEG, unary, 0x6e20b800, None)
+A64OP(ANDv, binary(VR128), 0x4e201c00, None)
+A64OP(BICv, binary(VR128), 0x4e601c00, None)
+A64OP(ORRv, binary(VR128), 0x4ea01c00, None)
+A64OP(ORNv, binary(VR128), 0x4ee01c00, None)
+A64OP(EORv, binary(VR128), 0x6e201c00, None)
+A64OP(NOTv, unary(VR128), 0x6e205800, None)
+// The first source is the mask.
+A64OP(BSLv, tied(VR128), 0x6e601c00, Tied)
+V4(CMEQ, binary, 0x6e208c00, None)
+V4(CMGT, binary, 0x4e203400, None)
+V4(CMGE, binary, 0x4e203c00, None)
+V4(CMHI, binary, 0x6e203400, None)
+V4(CMHS, binary, 0x6e203c00, None)
+// With 0.
+V4(CMEQz, unary, 0x4e209800, None)
+V4(CMGTz, unary, 0x4e208800, None)
+V4(CMGEz, unary, 0x6e208800, None)
+V4(CMLEz, unary, 0x6e209800, None)
+V4(CMLTz, unary, 0x4e20a800, None)
+V3(SMIN, binary, 0x4e206c00, None)
+V3(SMAX, binary, 0x4e206400, None)
+V3(UMIN, binary, 0x6e206c00, None)
+V3(UMAX, binary, 0x6e206400, None)
+// By the elements of the second source, to the right if they are negative.
+V4(SSHL, binary, 0x4e204400, None)
+V4(USHL, binary, 0x6e204400, None)
+A64OP(SHLvi, unaryImm(VR128), 0x4f005400, InPlace)
+A64OP(SSHRvi, unaryImm(VR128), 0x4f000400, InPlace)
+A64OP(USHRvi, unaryImm(VR128), 0x6f000400, InPlace)
+A64OP(SSRAvi, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0x4f001400, Tied)
+A64OP(USRAvi, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0x6f001400, Tied)
+// The low half of the source extended, and the high one.
+A64OP(SSHLLvi, unaryImm(VR128), 0x0f00a400, InPlace)
+A64OP(SSHLL2vi, unaryImm(VR128), 0x4f00a400, InPlace)
+A64OP(USHLLvi, unaryImm(VR128), 0x2f00a400, InPlace)
+A64OP(USHLL2vi, unaryImm(VR128), 0x6f00a400, InPlace)
+// For products of 64 bits.
+A64OP(XTNv2i32, unary(VR128), 0x0ea12800, None)
+A64OP(UADDLPv4i32, unary(VR128), 0x6ea02800, None)
+V3L(SMULL, binary, 0x0e20c000, None)
+V3L(UMULL, binary, 0x2e20c000, None)
+V3L(SMLAL, tied, 0x0e208000, Tied)
+V3L(UMLAL, tied, 0x2e208000, Tied)
+V4(ZIP1, binary, 0x4e003800, None)
+V4(ZIP2, binary, 0x4e007800, None)
+V4(UZP1, binary, 0x4e001800, None)
+V4(UZP2, binary, 0x4e005800, None)
+V4(TRN1, binary, 0x4e002800, None)
+V4(TRN2, binary, 0x4e006800, None)
+V3(REV64, unary, 0x4e200800, None)
+A64OP(EXTv, binaryImm(VR128), 0x6e000000, InPlace)
+A64OP(TBLv, binary(VR128), 0x4e000000, None)
+// Copies of an element or of a number, and one element.
+A64OP(DUPvlane, unaryImm(VR128), 0x4e000400, InPlace)
+A64OP(DUPvW, withResult().read(GR32).imm().write(VR128), 0x4e000c00, InPlace)
+A64OP(DUPvX, withResult().read(GR64).imm().write(VR128), 0x4e000c00, InPlace)
+A64OP(INSvW, withResult().read(VR128).read(GR32).imm().write(VR128, 0, 0), 0x4e001c00, Tied)
+A64OP(INSvX, withResult().read(VR128).read(GR64).imm().write(VR128, 0, 0), 0x4e001c00, Tied)
+A64OP(INSvlane, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0x6e000400, Tied)
+A64OP(UMOVWv, withResult().read(VR128).imm().write(GR32), 0x0e003c00, InPlace)
+A64OP(UMOVXv, withResult().read(VR128).imm().write(GR64), 0x4e003c00, InPlace)
+VF(FADD, binary, 0x4e20d400, None)
+VF(FSUB, binary, 0x4ea0d400, None)
+VF(FMUL, binary, 0x6e20dc00, None)
+VF(FDIV, binary, 0x6e20fc00, None)
+VF(FNEG, unary, 0x6ea0f800, None)
+VF(FCMEQ, binary, 0x4e20e400, None)
+VF(FCMGE, binary, 0x6e20e400, None)
+VF(FCMGT, binary, 0x6ea0e400, None)
+VF(SCVTF, unary, 0x4e21d800, None)
+VF(UCVTF, unary, 0x6e21d800, None)
+VF(FCVTZS, unary, 0x4ea1b800, None)
+VF(FCVTZU, unary, 0x6ea1b800, None)
+A64OP(FCVTLv, unary(VR128), 0x0e617800, None)
+A64OP(FCVTL2v, unary(VR128), 0x4e617800, None)
+A64OP(FCVTNv, unary(VR128), 0x0e616800, None)
+A64OP(FCVTN2v, withResult().read(VR128).read(VR128).write(VR128, 0, 0), 0x4e616800, Tied)
+
+// Of the size with the log2 that the immediate gives, on [rn].
+A64OP(LDARW, atomicLoad(GR32), 0x08dffc00, Atomic)
+A64OP(LDARX, atomicLoad(GR64), 0x08dffc00, Atomic)
+A64OP(STLRW, atomicStore(GR32), 0x089ffc00, Atomic)
+A64OP(STLRX, atomicStore(GR64), 0x089ffc00, Atomic)
+WX(SWPAL, , atomicUpdate, 0x38e08000, AtomicUpdate)
+WX(LDADDAL, , atomicUpdate, 0x38e00000, AtomicUpdate)
+WX(LDCLRAL, , atomicUpdate, 0x38e01000, AtomicUpdate)
+WX(LDEORAL, , atomicUpdate, 0x38e02000, AtomicUpdate)
+WX(LDSETAL, , atomicUpdate, 0x38e03000, AtomicUpdate)
+WX(LDSMAXAL, , atomicUpdate, 0x38e04000, AtomicUpdate)
+WX(LDSMINAL, , atomicUpdate, 0x38e05000, AtomicUpdate)
+WX(LDUMAXAL, , atomicUpdate, 0x38e06000, AtomicUpdate)
+WX(LDUMINAL, , atomicUpdate, 0x38e07000, AtomicUpdate)
+WX(CASAL, , compareAndSwap, 0x08e0fc00, CompareAndSwap)
+A64OP(DMB, effect(), 0xd5033bbf, None)
+A64OP(YIELD, effect(), 0xd503203f, None)
+A64OP(BRKtrap, trap(), 0xd4200020, None)
+A64OP(BRKdebug, effect(), 0xd43e0000, None)
+A64OP(PRFM, prefetch(), 0xf9800000, Prefetch)
+
+A64OP(Bcc, conditionalBranch(), 0x54000000, Special)
+A64OP(BR, indirectBranch(), 0xd61f0000, None)
+A64OP(BL, call(ControlFlow::None), 0x94000000, Special)
+A64OP(BLR, callRegister(ControlFlow::None), 0xd63f0000, None)
+A64OP(BL_INVOKE, call(ControlFlow::Invoke), 0x94000000, Special)
+A64OP(BLR_INVOKE, callRegister(ControlFlow::Invoke), 0xd63f0000, None)
+A64OP(TCRETURNdi, tailCall(), 0x14000000, Special)
+A64OP(TCRETURNri, tailCallRegister(), 0xd61f0000, None)
+
+#undef A64OP
+#undef WX
+#undef WXN
+#undef SD
+#undef V3
+#undef V3L
+#undef V4
+#undef VF

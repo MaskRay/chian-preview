@@ -1,0 +1,768 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Register allocation: copies, spill slots, what an eviction costs and whom
+// it turns out, preservation of a value across a clobber, and the exchange
+// of a caller's value for one that lives across calls.
+//
+//===----------------------------------------------------------------------===//
+
+#include "Machine/RegAllocImpl.h"
+
+using namespace lamvil;
+using namespace lamvil::mir;
+
+constexpr int64_t no_next_use = int64_t(1) << 30;
+
+Value *Allocator::copyValue(RegAllocState &s, Value *v, Operation &before, unsigned reg_class) {
+  Value *copy = duplicateValue(before, v, reg_class);
+  s.instructions_inserted = true;
+  return copy;
+}
+
+// The slot v spills to, created the first time it is asked for. The store
+// that fills it is placed once the function is allocated.
+StackObject *Allocator::stackObject(Value *v) {
+  if (StackObject *slot = spill_infos.lookup(v))
+    return slot;
+  Value *leader = leaderOf(v);
+  StackObject *slot = spill_infos.lookup(leader);
+  if (!slot) {
+    // As large as the largest of the values that share it.
+    auto group = spill_groups.find(leader);
+    auto consider = [&](Value *member) {
+      StackObject &made = target.makeSpillSlot(*member);
+      if (!slot || made.size > slot->size)
+        slot = &made;
+    };
+    if (group == spill_groups.end())
+      consider(v);
+    else
+      for (Value *member : group->second)
+        consider(member);
+    spill_infos[leader] = slot;
+  }
+  spill_infos[v] = slot;
+  return slot;
+}
+
+// Give up the register of original, noting that its slot has to be filled.
+// Before records where the value left its register, not where the store
+// goes. Only an eviction that finds the slot empty is recorded, and a
+// rematerializable value needs no slot.
+void Allocator::spillValue(RegAllocState &s, Value *original, Operation &before) {
+  Value *v = s.current.find(original)->second;
+  unsigned reg = s.reg_of.find(original)->second;
+  if (!isRematerializable(original)) {
+    if (waitsForReturn(original))
+      noteCallerValueSpill(s.b, original);
+    else if (!caller_values.empty())
+      noteFrameUse(s.b);
+    if (!s.in_memory.contains(original)) {
+      stackObject(original);
+      auto point = s.preservation_points.find(original);
+      Block *b = before.parent;
+      unsigned index = indexOf(before);
+      spill_points[original].push_back(point != s.preservation_points.end()
+                                           ? point->second
+                                           : SpillPoint{b, index ? b->operations[index - 1] : nullptr, v});
+    }
+    s.in_memory.insert(original);
+  }
+  freeRegister(s, v, reg);
+}
+
+// Restore original into reg as a new value.
+Value *Allocator::restoreValue(RegAllocState &s, Value *original, Operation &before, unsigned reg) {
+  Value *reloaded;
+  if (isRematerializable(original)) {
+    reloaded = &target.rematerialize(before, *original);
+  } else {
+    StackObject *slot = spill_infos.find(original)->second;
+    reloaded = &target.reload(before, *slot);
+    local_reloads[reloaded] = slot;
+  }
+  standIn(reloaded, original);
+  assignRegister(s, reloaded, reg);
+  s.instructions_inserted = true;
+  return reloaded;
+}
+
+// The one value whose eviction frees Reg: the only value on any of its
+// units, which may hold the whole register, a part of it or more.
+Value *Allocator::registerOccupant(RegAllocState &s, unsigned reg) {
+  Value *occupant = nullptr;
+  bool several = false;
+  forEachUnit(units(reg), [&](unsigned unit) {
+    Value *v = s.reg_unit2_value[unit];
+    if (!v)
+      return;
+    if (!occupant)
+      occupant = v;
+    else if (occupant != v)
+      several = true;
+  });
+  return several ? nullptr : occupant;
+}
+
+// The values on any unit of reg.
+SmallVector<Value *, 2> Allocator::registerOccupants(RegAllocState &s, unsigned reg) {
+  SmallVector<Value *, 2> occupants;
+  forEachUnit(units(reg), [&](unsigned unit) {
+    Value *v = s.reg_unit2_value[unit];
+    if (v && !is_contained(occupants, v))
+      occupants.push_back(v);
+  });
+  return occupants;
+}
+
+int64_t Allocator::nextUseDistance(const FlowCursor &next_uses, Value *v) {
+  return next_uses.lookahead(*v).getDistance();
+}
+
+// Whether a clobber in this block takes the register of v before its next
+// use.
+bool Allocator::doomed(RegAllocState &s, Value *v) {
+  FlowSummary ahead = s.next_uses.lookahead(*v);
+  return clobbered(ahead.local_before_use, s.reg_of.find(v)->second);
+}
+
+BlockReads::BlockReads(unsigned num_values, ArrayRef<std::pair<const Value *, unsigned>> reads) {
+  begin.assign(num_values + 1, 0);
+  for (auto &[v, position] : reads)
+    ++begin[v->id + 1];
+  for (unsigned i = 0; i != num_values; ++i)
+    begin[i + 1] += begin[i];
+  positions.resize(reads.size());
+  std::vector<unsigned> next(begin.begin(), begin.end() - 1);
+  for (auto &[v, position] : reads)
+    positions[next[v->id]++] = position;
+}
+
+bool BlockReads::isReadIn(const Value &v, const Loop &l) const {
+  if (v.id + 1 >= begin.size())
+    return false;
+  auto last = positions.begin() + begin[v.id + 1];
+  auto first = std::lower_bound(positions.begin() + begin[v.id], last, l.begin);
+  return first != last && *first < l.end;
+}
+
+void Allocator::collectReads() {
+  std::vector<std::pair<const Value *, unsigned>> reads;
+  ArrayRef<Block *> blocks = loops.getBlocks(loops.getRoot());
+  for (unsigned i = 0, e = blocks.size(); i != e; ++i) {
+    for (Operation *op : blocks[i]->operations)
+      for (Operand *o : op->operands)
+        reads.push_back({o->get(), i});
+    for (BlockEdge *edge : blocks[i]->outs)
+      for (Operand *o : edge->operands)
+        reads.push_back({o->get(), i});
+  }
+  reads_before = BlockReads(f.getNumValueIds(), reads);
+}
+
+// Find out what the blocks of each loop read and clobber, their peak demand
+// per bank and the cost of rebuilding an invariant at the entry of a
+// loop: a spilled invariant that is expected in a register at the header is
+// recreated on every back edge, if the loop reads it where it could use the
+// register as it is.
+void Allocator::prepareLoopCosts(const RegisterPressure *pressure) {
+  loop_clobbers.assign(loops.getNumLoops(), RegUnits());
+  loop_pressure.assign(loops.getNumLoops(), {});
+  block_clobbers.assign(f.getNumBlockNumbers(), {});
+  // Inner loops first.
+  for (unsigned number = loops.getNumLoops(); number--;) {
+    const Loop *l = &loops.getLoop(number);
+    RegUnits &clobbers = loop_clobbers[l->number];
+    auto &peak = loop_pressure[l->number];
+    if (l->depth && pressure)
+      peak.assign(target.pressure_banks.size(), 0);
+    for (Loop::Member m : l->members) {
+      if (Loop *child = m.l) {
+        clobbers |= loopClobbers(*child);
+        for (unsigned bank = 0, e = peak.size(); bank != e; ++bank)
+          peak[bank] = std::max(peak[bank], loop_pressure[child->number][bank]);
+        continue;
+      }
+      Block *b = m.b;
+      RegUnits &in_block = block_clobbers[b->number];
+      for (Operation *op : b->operations)
+        in_block |= operationClobbers(*op);
+      clobbers |= in_block;
+      if (peak.empty())
+        continue;
+      ArrayRef<unsigned> demand = pressure->blocks[b->number];
+      for (unsigned bank = 0, e = peak.size(); bank != e; ++bank)
+        peak[bank] = std::max(peak[bank], demand[bank]);
+    }
+  }
+  if (loops.getNumLoops() == 1)
+    return;
+  collectReads();
+  // Again, so the first loop of a value is the innermost around it.
+  for (unsigned number = loops.getNumLoops(); --number;) {
+    const Loop *l = &loops.getLoop(number);
+    Block *header = l->getHeader();
+    for (Value *v : live->getLiveIn(*header)) {
+      if (!isRematerializable(v) || loops.contains(*l, *v->getBlock()))
+        continue;
+      if (readsInPlace(v, l))
+        loop_rematerialization[v][l] = weight(*header);
+    }
+  }
+}
+
+// Whether swapping operands of the reader of Use, which is tied, ties a value
+// computed in l instead.
+bool Allocator::tiesOtherOperand(const Operand &use, const Loop *l) {
+  Operation &reader = *use.getOperation();
+  SmallVector<Commutation, 2> swaps;
+  target.getCommutations(reader, swaps);
+  return any_of(swaps, [&](const Commutation &swap) {
+    if (swap.index0 != use.number && swap.index1 != use.number)
+      return false;
+    unsigned other = swap.index0 == use.number ? swap.index1 : swap.index0;
+    Value *v = reader.operands[other]->get();
+    return v != use.get() && !isRematerializable(v) && loops.contains(*l, *v->getBlock());
+  });
+}
+
+// Whether l reads v where a register that holds it saves something. A read in
+// a fixed register, a tied one and an edge operand need a copy anyway, but for
+// a tied read that can swap with a value of the loop. A copy still saves
+// something where it is cheaper than the recreation and the peak demand of the
+// loop leaves the bank of v a register.
+bool Allocator::readsInPlace(Value *v, const Loop *l) {
+  bool cheaper = target.getRecreationCost(*v) > 1.0 && hasRoom(v, l);
+  for (Operand &use : v->uses()) {
+    Operation *reader = use.getOperation();
+    if (!reader || !loops.contains(*l, *reader->parent))
+      continue;
+    if (use.c.kind == Constraint::RegClass ? use.c.tied_to < 0 || cheaper || tiesOtherOperand(use, l)
+                                           : use.c.kind == Constraint::FixedReg && cheaper)
+      return true;
+  }
+  return false;
+}
+
+// Whether the registers of the bank of v hold the peak demand of l but for
+// the values that live through the outermost loop around it unread.
+bool Allocator::hasRoom(Value *v, const Loop *l) {
+  ArrayRef<unsigned> peak = loop_pressure[l->number];
+  if (peak.empty())
+    return false;
+  const Loop *outermost = l;
+  while (outermost->parent && outermost->parent->depth > 0)
+    outermost = outermost->parent;
+  SmallVector<Value *, 16> passing;
+  for (Value *live_in : live->getLiveIn(*l->getHeader()))
+    if (!reads_before.isReadIn(*live_in, *outermost))
+      passing.push_back(live_in);
+  for (unsigned bank = 0, e = target.pressure_banks.size(); bank != e; ++bank) {
+    const PressureBank &pb = target.pressure_banks[bank];
+    if (!pb.domain(v->type))
+      continue;
+    int64_t unread = count_if(passing, [&](Value *live_in) { return pb.domain(live_in->type) != 0; });
+    if (int64_t(peak[bank]) - unread > int64_t(pb.getCapacity()))
+      return false;
+  }
+  return true;
+}
+
+double Allocator::rematerializationCost(RegAllocState &s, Value *v) {
+  double cost = s.next_uses.lookahead(*v).use_weight;
+  auto it = loop_rematerialization.find(v);
+  if (it != loop_rematerialization.end())
+    for (auto &[l, weight] : it->second)
+      if (&s.b == v->getBlock() || loops.contains(*l, s.b))
+        cost = std::max(cost, weight);
+  return cost * target.getRecreationCost(*v);
+}
+
+// The weighted store that spilling v adds: none with a valid stack copy,
+// else one at its definition or here, whichever is colder.
+double Allocator::spillStoreCost(RegAllocState &s, Value *v) {
+  if (s.in_memory.contains(v))
+    return 0.0;
+  return std::min(weight(*v->getBlock()), weight(s.b));
+}
+
+// Free a register of Class by spilling who holds it. An eviction that a
+// clobber makes inevitable comes first, then values defined outside the loop
+// and unused in it; the rest rank by their store plus their restores per
+// instruction of distance to their next use. With farther_than, only values
+// used further away than that go, and only for a work of max_cost at most.
+unsigned Allocator::evictRegister(RegAllocState &s, unsigned reg_class, Operation &before, const SortedValueSet &keep,
+                                  const RegUnits &avoid_units, int64_t farther_than, const Loop *l, double max_cost) {
+  Value *victim = nullptr, *waiting = nullptr;
+  unsigned victim_reg = 0, waiting_reg = 0;
+  double waiting_cost = 0.0;
+  std::tuple<bool, bool, double, int64_t> victim_key;
+  if (!l)
+    l = getLoop(s.b);
+  for (PhysReg reg : getMembers(reg_class)) {
+    if (clobbered(avoid_units, reg))
+      continue;
+    Value *occupant = registerOccupant(s, reg);
+    if (!occupant || keep.contains(occupant))
+      continue;
+    int64_t distance = nextUseDistance(s.next_uses, occupant);
+    bool is_doomed = doomed(s, occupant);
+    if (!is_doomed && distance <= farther_than)
+      continue;
+    bool waits = waitsForReturn(occupant);
+    double save_cost = waits ? callerValueCost(s, occupant) : 0.0;
+    if (waits && (!waiting || save_cost < waiting_cost)) {
+      waiting = occupant;
+      waiting_reg = reg;
+      waiting_cost = save_cost;
+    }
+    bool dormant = l && l->depth > 0 && !reads_before.isReadIn(*occupant, *l) &&
+                   !is_contained(demoted_arguments, occupant) && !loops.contains(*l, *occupant->getBlock());
+    double cost = is_doomed ? 0.0 : waits ? save_cost : twoPartCost(s, occupant, distance);
+    std::tuple<bool, bool, double, int64_t> key(is_doomed, dormant, -cost, distance);
+    if (!victim || key > victim_key) {
+      victim = occupant;
+      victim_reg = reg;
+      victim_key = key;
+    }
+  }
+  if (!victim || (!std::get<0>(victim_key) && spillRestoreCost(s, victim) > max_cost))
+    return 0;
+  if (waiting && victim != waiting && !std::get<0>(victim_key) &&
+      paysForCallerValue(s, waiting, spillRestoreCost(s, victim) / 2.0)) {
+    victim = waiting;
+    victim_reg = waiting_reg;
+  }
+  // A free register that the victim can stay in is cheaper than its slot.
+  unsigned bank = target.getCopyClass(*s.current.find(victim)->second);
+  RegUnits avoid = loopLocalClobbers(s, avoidUnits(s, victim));
+  auto is_refuge = [&](PhysReg reg) { return available(s.assigned_units, reg) && !clobbered(avoid, reg); };
+  if (bank == no_class || none_of(getMembers(bank), is_refuge) ||
+      !tryPreserve(s, victim, before, /*preferred=*/0, bank))
+    spillValue(s, victim, before);
+  return victim_reg;
+}
+
+// What an eviction costs: the store in full, since it is paid once whatever
+// comes next, and the restores per instruction of distance to the next use.
+// The recreation of a constant is divided like a restore. A value that only
+// waits for the return pays for the place where the function saves those. The
+// distance divides without its loop exit penalties.
+double Allocator::twoPartCost(RegAllocState &s, Value *v, int64_t distance) {
+  if (distance < no_next_use)
+    distance %= FlowInfo::loop_exit_penalty;
+  double divisor = double(std::max<int64_t>(distance, 1));
+  if (isRematerializable(v))
+    return rematerializationCost(s, v) / divisor;
+  if (waitsForReturn(v))
+    return callerValueCost(s, v);
+  FlowSummary ahead = s.next_uses.lookahead(*v);
+  return 2.0 * (spillStoreCost(s, v) + ahead.use_weight / divisor);
+}
+
+// Whether the function has to have set up its frame before op.
+static bool usesFrame(const Operation &op) {
+  if (op.hasTrait(Trait::Call))
+    return !op.hasTrait(Trait::Terminator);
+  ArrayRef<Property> props(op.props, op.name->fields.size());
+  return any_of(props, [](const Property &p) { return p.address.has_address && p.address.address.object; });
+}
+
+// Find the arguments of the entry that nothing reads but the edges into the
+// exit: the caller's values in callee-saved registers. Before allocation, which
+// makes the reads of other arguments read their copies.
+void Allocator::findCallerValues() {
+  for (Value *v : f.getEntry().arguments)
+    if (v->hasUses() &&
+        all_of(v->uses(), [](Operand &use) { return use.getEdge() && use.getEdge()->dest->outs.empty(); }))
+      caller_values.insert(v);
+  if (caller_values.empty())
+    return;
+  for (Block *b : f.blocks)
+    if (any_of(b->operations, [](const Operation *op) { return usesFrame(*op); }))
+      noteFrameUse(*b);
+}
+
+// Whether to turn out waiting, a caller's value, rather than a value for which
+// that costs cost. Each time the other value may be the cheaper one, but its
+// register is free only until its next use, and the caller's for good. So
+// once the function has spent as much on others as the store and the reload
+// of the caller's value cost, that one goes.
+bool Allocator::paysForCallerValue(RegAllocState &s, Value *waiting, double cost) {
+  spent_beside_caller += cost;
+  if (spent_beside_caller < callerValueCost(s, waiting))
+    return false;
+  spent_beside_caller = 0.0;
+  return true;
+}
+
+// How often the hottest block that writes reg while v lives runs: there v has
+// to leave the register. Infinite if there is none.
+double Allocator::clobberWeight(RegAllocState &s, Value *v, unsigned reg) {
+  auto clobbers = [&](unsigned number) { return clobbered(block_clobbers[number], reg); };
+  if (clobbers(s.b.number))
+    return weight(s.b);
+  double heaviest = 0.0;
+  live->forEachLiveIn(*v, [&](unsigned number) {
+    if (clobbers(number))
+      heaviest = std::max(heaviest, weight(number));
+  });
+  // Otherwise a value that v is passed on to meets the write.
+  return heaviest ? heaviest : HUGE_VAL;
+}
+
+// A register of Class, spilling someone out of one if needed. Distance is
+// how far the next use of placed, which takes it, is.
+unsigned Allocator::takeRegister(RegAllocState &s, unsigned reg_class, Operation &before, const SortedValueSet &keep,
+                                 const RegUnits &avoid_units, int64_t distance, const Loop *l, Value *placed) {
+  unsigned available = availableFromClass(s.assigned_units, reg_class, avoid_units);
+  if (available && !clobbered(avoid_units, available))
+    return available;
+  if (avoid_units.any()) {
+    // Only registers that are clobbered later are free. Evicting a value that
+    // is needed later out of one it may keep pays for itself once and leaves
+    // this value in a register throughout, unless saving this one where it is
+    // clobbered is colder.
+    double max_cost = available && placed ? 4.0 * clobberWeight(s, placed, available) : HUGE_VAL;
+    if (unsigned reg = evictRegister(s, reg_class, before, keep, avoid_units, distance, l, max_cost))
+      return reg;
+  }
+  if (available)
+    return available;
+  unsigned reg = evictRegister(s, reg_class, before, keep, avoid_units);
+  if (!reg && avoid_units.any())
+    reg = evictRegister(s, reg_class, before, keep);
+  if (!reg)
+    unreachable("no register can be freed");
+  return reg;
+}
+
+// Additional work until the next restore, in weighted instructions: a stack
+// copy removes the store, a constant needs only its recreation.
+double Allocator::spillRestoreCost(RegAllocState &s, Value *v) {
+  FlowSummary ahead = s.next_uses.lookahead(*v);
+  if (isRematerializable(v))
+    return rematerializationCost(s, v);
+  return 2.0 * (spillStoreCost(s, v) + ahead.use_weight);
+}
+
+// Move a live value to a register that survives a conflict at before. Only
+// free registers are candidates, those of its class or of Class. The operands
+// of before keep their locations; later uses find the copy through the current
+// value.
+bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before, unsigned preferred,
+                            unsigned reg_class) {
+  // The function saves the caller's values in memory.
+  if (isRematerializable(original) || waitsForReturn(original))
+    return false;
+  Value *current = s.current.find(original)->second;
+  if (reg_class == no_class)
+    reg_class = target.getCopyClass(*current);
+  if (reg_class == no_class || weight(s.b) >= spillRestoreCost(s, original))
+    return false;
+  // A reload may be in any register, also in one that does not keep all of a vector during a call.
+  reg_class = reloadClass(original, reg_class);
+  // Dead inputs and unused outputs may have been freed already.
+  RegUnits forbidden = unallocatable_units | operationClobbers(before);
+  for (Operand *o : before.operands)
+    if (unsigned reg = o->get()->type.assignedReg())
+      forbidden |= units(reg);
+  for (Value *result : before.results)
+    if (unsigned reg = result->type.assignedReg())
+      forbidden |= units(reg);
+  unsigned reg;
+  if (preferred) {
+    reg = preferred;
+    if (!contains(reg_class, reg) || !available(forbidden | s.assigned_units, reg))
+      return false;
+  } else {
+    RegUnits avoid_units = avoidUnits(s, original);
+    reg = availableFromClass(forbidden | s.assigned_units, reg_class, avoid_units);
+    // A register that a call ahead overwrites would take another copy.
+    if (reg ? clobbered(avoid_units, reg) && calls_ahead.contains(&s.b) : before.hasTrait(Trait::Call))
+      if (unsigned saved =
+              exchangeEntryValue(s, before, reg_class, forbidden | (reg ? avoid_units : RegUnits()),
+                                 spillStoreCost(s, original) + laterReloads(s, original, before) - weight(s.b)))
+        reg = saved;
+  }
+  if (!reg)
+    return false;
+  // A later store must not read the original register after it was reused:
+  // remember the point in front of the copy.
+  if (!s.in_memory.contains(original)) {
+    unsigned index = indexOf(before);
+    s.preservation_points.try_emplace(
+        original, SpillPoint{before.parent, index ? before.parent->operations[index - 1] : nullptr, current});
+  }
+  Value *saved = copyValue(s, current, before);
+  standIn(saved, original);
+  freeRegister(s, current, s.reg_of.find(original)->second);
+  assignRegister(s, saved, reg);
+  return true;
+}
+
+// A register of Class that calls preserve, made by spilling the caller's value
+// that waits in it for the return, if the store of that and its restore on the
+// way out cost no more than benefit, what a value saves that lives there: its
+// own store and a reload after each call that it is read after. The cheapest
+// register goes.
+unsigned Allocator::exchangeEntryValue(RegAllocState &s, Operation &before, unsigned reg_class,
+                                       const RegUnits &forbidden, double benefit) {
+  Value *cheapest = nullptr;
+  unsigned result = 0;
+  for (PhysReg reg : getMembers(reg_class)) {
+    if (clobbered(forbidden, reg))
+      continue;
+    Value *victim = registerOccupant(s, reg);
+    if (!victim || !waitsForReturn(victim))
+      continue;
+    if (!available(s.assigned_units & ~units(s.reg_of.find(victim)->second), reg))
+      continue;
+    double cost = callerValueCost(s, victim);
+    if (cost < benefit || (!cheapest && cost == benefit)) {
+      benefit = cost;
+      cheapest = victim;
+      result = reg;
+    }
+  }
+  if (cheapest)
+    spillValue(s, cheapest, before);
+  return result;
+}
+
+// Where code that is to run once for b goes: in front of every loop.
+Block &Allocator::aboveLoops(Block &b) {
+  const Loop *l = getLoop(b);
+  if (l->depth == 0)
+    return b;
+  while (l->parent && l->parent->depth > 0)
+    l = l->parent;
+  Block *header = l->getHeader();
+  auto *above = dominators.getNode(header)->getIDom();
+  return above ? *above->getBlock() : *header;
+}
+
+void Allocator::noteCallerValueSpill(Block &b, Value *v) {
+  saves |= saveOf(v);
+  noteFrameUse(b);
+}
+
+// The function saves the caller's values where it sets up its frame.
+void Allocator::noteFrameUse(Block &b) {
+  save_region = &aboveLoops(save_region ? *dominators.findNearestCommonDominator(save_region, &b) : b);
+}
+
+// What turning out the caller's value v here costs: its store and its reload.
+// The function saves all of them in one place, so if that
+// has to move up for this one, the others cost more as well.
+// A push and a pop count less than two accesses to a slot: they are shorter.
+double Allocator::callerValueCost(RegAllocState &s, Value *v) {
+  Block &region = aboveLoops(save_region ? *dominators.findNearestCommonDominator(save_region, &s.b) : s.b);
+  double cost = 0.0;
+  if (save_region)
+    cost = std::popcount(saves) * (weight(region) - weight(*save_region));
+  if (!isSavedForFree(v))
+    cost += weight(region);
+  return 1.4 * std::max(0.0, cost);
+}
+
+// What reloads of v cost from op on, which is a call or defines v, if v is only
+// in memory behind each call: one serves the reads up to the next call.
+double Allocator::laterReloads(RegAllocState &s, Value *v, Operation &op) {
+  v = origin(v);
+  int position = positions.lookup(&op);
+  if (position < 0)
+    return 0.0;
+  ArrayRef<unsigned> calls = calls_of[s.b.number];
+  const DenseMap<unsigned, FutureReloads> &entries = entryReloads(v);
+  return calls.empty() || calls.back() < unsigned(position) ? successorReloads(s.b, /*in_register=*/true, entries)
+                                                            : reloadsBehindCalls(s.b, v, position, entries);
+}
+
+// What the reloads of v cost behind the calls of b at position or later, of
+// which there is at least one, and from there on.
+double Allocator::reloadsBehindCalls(Block &b, Value *v, unsigned position,
+                                     const DenseMap<unsigned, FutureReloads> &entries) {
+  ArrayRef<unsigned> calls = calls_of[b.number];
+  ArrayRef<Read> reads_of_v = reads.lookup(v);
+  double total = 0.0;
+  // An operand of the next call is read in front of it.
+  for (unsigned i = calls.size(); i-- != 0 && calls[i] >= position;) {
+    bool is_last = i + 1 == calls.size();
+    double cost = 0.0;
+    for (const Read &r : reads_of_v)
+      if (r.b == &b && r.position > calls[i] && (is_last || r.position <= calls[i + 1]))
+        cost += r.reload_cost;
+    total += std::min(cost, 1.0) * weight(b);
+    if (is_last)
+      total += successorReloads(b, /*in_register=*/cost != 0.0, entries);
+  }
+  return total;
+}
+
+// What the reloads behind b cost, where the value is in a register at the end
+// of b or in memory only.
+double Allocator::successorReloads(Block &b, bool in_register, const DenseMap<unsigned, FutureReloads> &entries) {
+  double result = 0.0;
+  for (BlockEdge *edge : b.outs) {
+    FutureReloads behind = entries.lookup(edge->dest->number);
+    double reloads = in_register ? behind.in_register : behind.in_memory;
+    double dest_weight = weight(*edge->dest);
+    if (reloads != 0 && dest_weight > 0)
+      result += reloads * (edgeWeight(*edge) / dest_weight);
+  }
+  return result;
+}
+
+// What the reloads of v cost from the entry of each block on that it is live
+// into. Edges read it in its slot.
+const DenseMap<unsigned, Allocator::FutureReloads> &Allocator::entryReloads(Value *v) {
+  auto [it, fresh] = entry_reloads.try_emplace(v);
+  DenseMap<unsigned, FutureReloads> &entries = it->second;
+  if (!fresh)
+    return entries;
+  SmallVector<unsigned, 16> order;
+  live->forEachLiveIn(*v, [&](unsigned number) {
+    if (postorder_of[number] != ~0u)
+      order.push_back(postorder_of[number]);
+  });
+  sort(order);
+  // Of the reads in front of any call.
+  DenseMap<Block *, double> first;
+  for (const Read &r : reads.lookup(v)) {
+    ArrayRef<unsigned> calls = calls_of[r.b->number];
+    if (calls.empty() || r.position <= calls.front())
+      first[r.b] += r.reload_cost;
+  }
+  // The costs converge only in the limit around a loop; a few rounds are close.
+  constexpr unsigned rounds = 4;
+  for (unsigned round = 0; round != rounds; ++round) {
+    bool changed = false;
+    for (unsigned index : order) {
+      Block &b = *postorder[index];
+      double cost = std::min(first.lookup(&b), 1.0) * weight(b);
+      FutureReloads fresh;
+      if (!calls_of[b.number].empty())
+        fresh.in_memory = fresh.in_register = reloadsBehindCalls(b, v, 0, entries);
+      else
+        fresh = {successorReloads(b, /*in_register=*/cost != 0.0, entries),
+                 successorReloads(b, /*in_register=*/true, entries)};
+      fresh.in_memory += cost;
+      FutureReloads &old = entries[b.number];
+      changed |= fresh.in_memory - old.in_memory > 1e-2 * fresh.in_memory ||
+                 fresh.in_register - old.in_register > 1e-2 * fresh.in_register;
+      old = fresh;
+    }
+    if (!changed)
+      break;
+  }
+  return entries;
+}
+
+// For the exchange at calls: find the calls, what a reload for each read costs
+// and the blocks that a call follows.
+void Allocator::findCalls() {
+  positions = IdMap<int>(f.getNumOperationIds(), -1);
+  calls_of.resize(f.getNumBlockNumbers());
+  std::vector<Block *> pending;
+  for (Block *b : f.blocks) {
+    for (unsigned i = 0, e = b->operations.size(); i != e; ++i) {
+      positions[b->operations[i]] = i;
+      if (b->operations[i]->hasTrait(Trait::Call))
+        calls_of[b->number].push_back(i);
+    }
+    if (!calls_of[b->number].empty()) {
+      calls_ahead.insert(b);
+      pending.push_back(b);
+    }
+  }
+  if (pending.empty())
+    return;
+  while (!pending.empty()) {
+    Block *b = pending.back();
+    pending.pop_back();
+    for (BlockEdge *edge : b->ins)
+      if (calls_ahead.insert(edge->source).second)
+        pending.push_back(edge->source);
+  }
+  reads.reset(f.getNumValueIds());
+  for (Block *b : f.blocks)
+    for (unsigned i = 0, e = b->operations.size(); i != e; ++i) {
+      Operation *op = b->operations[i];
+      for (Operand *o : op->operands) {
+        if (!o->get()->type.isRegister())
+          continue;
+        // The reload for any other read takes the place of a copy or becomes
+        // part of the operation, but it is a load all the same.
+        bool needs_register =
+            o->c.kind == Constraint::RegClass && o->c.tied_to < 0 && !target.foldsReload(*op, o->number);
+        reads[o->get()].push_back({b, i, needs_register ? 1.0 : 0.5});
+      }
+    }
+  postorder.assign(std::make_reverse_iterator(reverse_post_order.end()),
+                   std::make_reverse_iterator(reverse_post_order.begin()));
+  postorder_of.assign(f.getNumBlockNumbers(), ~0u);
+  for (unsigned i = 0, e = postorder.size(); i != e; ++i)
+    postorder_of[postorder[i]->number] = i;
+}
+
+// Empty reg, whatever is in it, because something needs exactly it.
+void Allocator::displaceRegister(RegAllocState &s, unsigned reg, Operation &before) {
+  forEachUnit(units(reg), [&](unsigned unit) {
+    Value *v = s.reg_unit2_value[unit];
+    if (v && !tryPreserve(s, v, before))
+      spillValue(s, v, before);
+  });
+}
+
+void Allocator::maybeFreeUnusedValue(RegAllocState &s, Value *v) {
+  // Without uses the value may still have to reach a successor: the operand
+  // that fed a block argument goes when the argument goes to memory.
+  if (v->hasUses() || live->isLiveOut(s.b, *v))
+    return;
+  const Constraint &type = v->type;
+  if (!type.isRegister() || (type.kind == Constraint::FixedReg && isModeled(type.reg)))
+    return;
+  freeRegister(s, v, type.reg);
+}
+
+// Get everything that outlives a call out of the registers it overwrites.
+void Allocator::spillAcrossCall(RegAllocState &s, Operation &op) {
+  RegUnits clobbers = getClobberedUnits(op);
+  SmallVector<Value *, 16> at_risk;
+  for (auto &entry : s.reg_of) {
+    Value *v = entry.first;
+    if (clobbered(clobbers, entry.second) && none_of(op.results, [&](Value *result) { return origin(result) == v; }))
+      at_risk.push_back(v);
+  }
+  // The store goes in front of the call, so that an operand of the call
+  // still reads the register it was put in.
+  for (Value *v : at_risk)
+    if (!tryPreserve(s, v, op))
+      spillValue(s, v, op);
+}
+
+// Point o at the value that holds it in a register right now. The register
+// is 0 for a value without one and for one that is only in its slot or has
+// to be recreated.
+std::pair<Value *, unsigned> Allocator::remapOperand(RegAllocState &s, Operand &o) {
+  Value *v = o.get();
+  const Constraint &type = v->type;
+  if (!type.isRegister())
+    return {v, 0};
+  // Never allocated, so never moved.
+  if (type.kind == Constraint::FixedReg && isModeled(type.reg))
+    return {v, type.reg};
+  Value *current = currentValue(s, v);
+  if (!current)
+    return {v, 0};
+  if (current != v)
+    o.set(current);
+  return {current, current->type.reg};
+}

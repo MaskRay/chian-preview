@@ -1,0 +1,255 @@
+// The new front end goes on behind an error, and what follows from one has no message of its own.
+// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+Unknown a; // expected-error {{unknown type name 'Unknown'}}
+int use_a = a + a.b + f(a);
+int f(int, Unknown u) { return u.x; } // expected-error {{unknown type name 'Unknown'}}
+int second = undeclared; // expected-error {{use of undeclared identifier 'undeclared'}}
+int third = second;
+
+int statements(int n) {
+  int x = first(n); // expected-error {{use of undeclared identifier 'first'}}
+  x += n;
+  auto y = missing; // expected-error {{use of undeclared identifier 'missing'}}
+  y.z();
+  for (auto e : y)
+    e.f();
+  if (y > 1)
+    return gone; // expected-error {{use of undeclared identifier 'gone'}}
+  x = n + // the operand is behind this
+      absent; // expected-error {{use of undeclared identifier 'absent'}}
+  n = 1 // expected-error {{expected ';'}}
+  return x
+} // expected-error@-1 {{expected ';'}}
+
+struct NoSemicolon {
+  int m;
+} // expected-error {{expected ';' after struct}}
+static int behind;
+enum Colors { red } // expected-error {{expected ';' after enum}}
+Colors color = red;
+struct Declares {} static no_error;
+struct NewLine {}
+typedef Named;
+Named named;
+
+struct Members {
+  Unknown m; // expected-error {{unknown type name 'Unknown'}}
+  int Members(int); // expected-error {{constructor cannot have a return type}}
+  volatile Members(long); // expected-error {{constructor cannot have a return type}}
+  int ~Members(); // expected-error {{destructor cannot have a return type}}
+  *&Members(char); // expected-error {{invalid constructor declaration}}
+  void g() { nothing(); } // expected-error {{use of undeclared identifier 'nothing'}}
+  int h() { return m + k; }
+  int k = never; // expected-error {{use of undeclared identifier 'never'}}
+};
+int use_members(Members &s) { return s.m + s.k; }
+int use_missing(Members &s) { return s.other; } // expected-error {{no member named 'other' in 'Members'}}
+
+struct Own : Own {}; // expected-error {{base class has incomplete type}}
+template <class T> struct Bases {
+  struct B : B {};          // expected-error {{base class has incomplete type}}
+  template <class U> struct C : C<U> {}; // expected-error {{base class has incomplete type}}
+  struct D : Bases {};      // expected-error {{base class has incomplete type}}
+  struct E;
+  struct F : E {};
+  struct E : F {};
+};
+
+template <class T> int in_template(T t) {
+  auto x = lost; // expected-error {{use of undeclared identifier 'lost'}}
+  t.f(x);
+  T::g(x + t);
+  return wrong; // expected-error {{use of undeclared identifier 'wrong'}}
+}
+template <class... T> void no_pack(T... t) {
+  (1 + ...); // expected-error {{pack expansion does not contain any unexpanded parameter packs}}
+  ([] {}(), ...); // expected-error {{pack expansion does not contain any unexpanded parameter packs}}
+}
+int instances = in_template(1) + in_template(second);
+
+void nested() {
+  namespace n { int i; } // expected-error {{namespaces can only be defined in global or namespace scope}}
+  behind = 1;
+  behind = last; // expected-error {{use of undeclared identifier 'last'}}
+}
+
+void take(void (*)(int));
+Unknown overloaded(int); // expected-error {{unknown type name 'Unknown'}}
+void overloaded(int);
+void take_overloaded() { take(overloaded); }
+
+struct NotPure {
+  virtual void f() = ]; // expected-error {{expected expression}}
+  virtual void g() = ; // expected-error {{expected expression}}
+  virtual void h() = 1; // expected-error {{initializer on function does not look like a pure-specifier}}
+};
+
+// What a declaration with an error declares, and where the next one begins.
+void in_block() {
+  int inner() { return 1; } // expected-error {{function definition is not allowed here}}
+  inner(); // expected-error {{use of undeclared identifier 'inner'}}
+  template <class T> struct Q {}; // expected-error {{templates can only be declared in namespace or class scope}}
+  Q<int> q; // expected-error {{no template named 'Q'}}
+  Unknown u; // expected-error {{unknown type name 'Unknown'}}
+  Unknown<int> w = 1; // expected-error {{no template named 'Unknown'}}
+  u.x(), w, q;
+  static i = 4; // expected-error {{a type specifier is required for all declarations}}
+  i++;
+}
+auto no_body() // expected-error@+1 {{expected function body after function declarator}}
+  return 1;
+int no_semicolon(int) // expected-error {{expected ';'}}
+int behind_it;
+static no_type = 3; // expected-error {{a type specifier is required for all declarations}}
+no_result(int x) { return x; } // expected-error {{a type specifier is required for all declarations}}
+int uses = behind_it + no_type + no_result(1);
+
+struct Semicolons {
+  int a{} // expected-error {{expected ';'}}
+  int b[2]{};
+  int m() // expected-error {{expected ';'}}
+    return 1;
+  public int c; // expected-error {{expected ':'}}
+};
+int members = Semicolons().b[0] + Semicolons().m() + Semicolons().c;
+
+int not_closed(int a; // expected-error {{expected ')'}}
+void brackets(int x) {
+  int i = not_closed(x; // expected-error {{expected ')'}}
+  int j = not_closed(x y); // expected-error {{expected ')'}}
+  if (x { i = j; } // expected-error {{expected ')'}}
+    i = 2;
+  int q[3; // expected-error {{expected ']'}}
+  q[1] = not_closed(i));  // expected-error {{extraneous ')' before ';'}}
+  i = (x + 1; // expected-error {{expected ')'}}
+  i = not_closed(i + ), missing; // expected-error {{expected expression}} expected-error {{use of undeclared identifier 'missing'}}
+}
+
+template <typename int, class U> struct Params1 { U u; }; // expected-error {{expected a qualified name after 'typename'}} expected-error {{expected ',' or '>' in template-parameter-list}} expected-error {{expected unqualified-id}}
+Params1<int, int> params1; // expected-error {{no template named 'Params1'}}
+template <typename T,, typename U> struct Params2 { T t; U u; }; // expected-error {{expected template parameter}}
+Params2<int, int> params2;
+template <typename T typename U> struct Params3 { T t; }; // expected-error {{expected ',' or '>' in template-parameter-list}}
+Params3<int> params3;
+template <class T, int 3> struct Params4 { // expected-error {{expected ',' or '>' in template-parameter-list}}
+  T t[P]; // expected-error {{use of undeclared identifier 'P'}}
+};
+
+using NoTemplate = typename Unknown<int>::type; // expected-error {{no template named 'Unknown'}}
+int v __attribute__((("x", 1))) = 2; // expected-error {{expected ')'}}
+struct [[gnu::aligned(unknown)]] Aligned { int i; }; // expected-error {{use of undeclared identifier 'unknown'}}
+int attributes = v + Aligned().i;
+
+namespace cut {
+struct A { // expected-error {{missing '}' at end of definition of '}}
+  int i;
+  void f() {}
+namespace {
+struct C { int k; };
+}
+int u = A().i + C().k;
+} // namespace cut
+} // expected-error {{extraneous closing brace ('}')}}
+int last_one = never_declared; // expected-error {{use of undeclared identifier 'never_declared'}}
+
+enum Values {
+  value1 = none1, // expected-error {{use of undeclared identifier 'none1'}}
+  value2
+  value3, // expected-error@-1 {{missing ',' between enumerators}}
+  value4
+};
+int values[value4 + value3 + value2];
+int by_keyword(int *int, int k) { // expected-error {{invalid parameter name: 'int' is a keyword}}
+  return k + none2;                // expected-error {{use of undeclared identifier 'none2'}}
+}
+struct NoBody // expected-error {{expected ';' after struct}}
+extern int behind_no_body;
+int use_behind = behind_no_body;
+template <> struct Undeclared<int> { // expected-error {{explicit specialization of undeclared template struct 'Undeclared'}}
+  none3 m;                           // expected-error {{unknown type name 'none3'}}
+};
+template <class T> struct Pair3 { T t; };
+Pair3<none4> pair3; // expected-error {{use of undeclared identifier 'none4'}}
+int use_pair3 = Pair3<int>().t + none6; // expected-error {{use of undeclared identifier 'none6'}}
+
+struct WithMember { int m; };
+// What a function with an error uses is checked, too.
+template <class T> int instance(T t) {
+  typename T::type x = t.m; // expected-error {{no type named 'type' in 'WithMember'}}
+  x.f();
+  return x + t.k;
+}
+template <class T> int other_instance(T t) {
+  t.f(); // expected-error {{member reference base type 'int' is not a structure or union}}
+  return t.g(); // expected-error {{member reference base type 'int' is not a structure or union}}
+}
+int use_instances() {
+  instance(WithMember()); // expected-note {{in instantiation}}
+  other_instance(1); // expected-note {{in instantiation}}
+  return none7;      // expected-error {{use of undeclared identifier 'none7'}}
+}
+
+// A class with an error in a member can be used wrongly, too.
+struct OneBad {
+  none8 m; // expected-error {{unknown type name 'none8'}}
+  int k;
+};
+int use_one_bad(OneBad b, OneBad *p) {
+  b + 1;       // expected-error {{invalid operands to binary expression ('OneBad' and 'int')}}
+  b[0] = 1;    // expected-error {{type 'OneBad' does not provide a subscript operator}}
+  int i = p;   // expected-error {{cannot initialize a variable of type 'int' with an}}
+  p->no = 1;   // expected-error {{no member named 'no' in 'OneBad'}}
+  return p->m + b.k;
+}
+
+// Each member of a constructor can have an error, and then the body.
+struct NeedsInt { NeedsInt(int); };
+struct Deleted { Deleted() = delete; }; // expected-note {{explicitly marked deleted here}}
+struct ManyMembers : NeedsInt, Deleted {
+  int *p, *q;
+  const int c;
+  ManyMembers() // expected-error {{call to deleted constructor of 'Deleted'}} expected-error {{must explicitly initialize the const member 'c'}}
+      : NeedsInt(1), p(1.5), // expected-error {{'int *' with an rvalue of type 'double'}}
+        q(2.5) { // expected-error {{'int *' with an rvalue of type 'double'}}
+    int *t = 3.5; // expected-error {{cannot initialize a variable of type 'int *'}}
+  }
+  // What else has no initializer is not known.
+  ManyMembers(int)
+      : none9(1), // expected-error {{member initializer 'none9' does not name a non-static data member or base class}}
+        q(1.5) {} // expected-error {{'int *' with an rvalue of type 'double'}}
+  ManyMembers(char)
+      : p(none10) {} // expected-error {{use of undeclared identifier 'none10'}}
+};
+int value_of_statements(int f) {
+  if (({ f = 0; if (f) break; })) // expected-error {{'break' statement not in loop or switch statement}}
+    return 2;
+  return 1;
+}
+
+// A function template can have the name of a class, but a concept cannot.
+struct Shared {
+  static int i;
+};
+template <class T> int Shared() { return Shared::i; }
+template <class T> concept Shared = true; // expected-error {{redefinition of 'Shared'}}
+
+// Calls in templates that nothing instantiates. The type of an argument can have a friend with the name.
+struct WithFriend {
+  friend void hidden(WithFriend);
+};
+template <class T> struct Calls {
+  int in_base();
+  void f(T t, int n, WithFriend w) {
+    none11(); // expected-error {{use of undeclared identifier 'none11'}}
+    none12(1, -n, nullptr, sizeof(T)); // expected-error {{use of undeclared identifier 'none12'}}
+    unknown(t);
+    unknown(T());
+    hidden(w);
+    later();
+  }
+  void later();
+};
+template <class T> struct DerivedCalls : Calls<T> {
+  int f() { return in_base(); } // expected-error {{use of undeclared identifier 'in_base'}}
+  int g() { return this->in_base(); }
+};

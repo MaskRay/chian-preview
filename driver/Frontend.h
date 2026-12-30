@@ -1,0 +1,72 @@
+//===- Frontend.h - From a source file to tokens ----------------*- C++ -*-===//
+#pragma once
+
+#include "HIR/Client.h"
+#include "Lex/Preprocessor.h"
+#include "Lower/Lower.h"
+#include "Support/Report.h"
+#include "Warn/Warnings.h"
+#include <algorithm>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace lamvil {
+inline bool isOneOf(std::string_view s, std::initializer_list<std::string_view> list) {
+  return std::find(list.begin(), list.end(), s) != list.end();
+}
+
+inline bool startsWithOneOf(std::string_view s, std::initializer_list<std::string_view> list) {
+  return std::any_of(list.begin(), list.end(), [&](std::string_view prefix) { return s.starts_with(prefix); });
+}
+
+// Sets `target` and returns true if lamvil has code for `triple`, which is also a name for -arch.
+bool parseTriple(std::string_view triple, Triple &target);
+void setMacOSVersion(std::string_view version, Triple &target);
+
+// The options for the front end, for one source file.
+struct FrontendOptions {
+  Triple target;
+  PreprocessorOptions preprocessor;
+  hir::ParserOptions parser;
+  // lib/Front reads the file instead of lib/Parse.
+  bool uses_new_frontend = false;
+  // The first option that the front end cannot do, or empty.
+  std::string unsupported;
+  hir::WarningOptions warnings;
+  bool warnings_are_errors = false;
+  hir::LowerOptions lowering;
+  bool has_debug_info = false;
+  // How many errors are shown; 0: all.
+  unsigned error_limit = 1;
+  // -P: no line markers in the output of -E.
+  bool is_plain = false;
+  // -MD and -MMD.
+  bool has_dep_output = false, omits_system_deps = false, has_phony_deps = false;
+  std::string dep_file, dep_targets;
+  // Used if there is no -MT or -MQ.
+  std::string default_dep_target;
+
+  // `args`: those of the command, without the name.
+  FrontendOptions(std::span<const std::string> args, std::string_view source, bool is_cxx_driver, Triple target);
+};
+
+struct FrontendResult {
+  // The program is wrong.
+  bool has_errors = false;
+  // What lamvil cannot do yet, or empty.
+  std::string unsupported;
+  // To be printed unless unsupported is set.
+  std::string messages;
+  uint32_t num_tokens = 0;
+};
+
+// Writes `source` after preprocessing to `output`; "" and "-" are the
+// standard output. Without `has_output` the tokens are only counted.
+FrontendResult preprocess(const std::string &source, const std::string &output, bool has_output,
+                          const FrontendOptions &options);
+
+// Fills `m` and `functions`, which refer to `arena`, from `source`.
+FrontendResult parseSource(Arena &arena, const std::string &source, const FrontendOptions &options, ModuleInfo &m,
+                           std::vector<Func> &functions, Report *times);
+} // namespace lamvil

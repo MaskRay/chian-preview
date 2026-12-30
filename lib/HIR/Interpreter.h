@@ -1,0 +1,246 @@
+//===- Interpreter.h - Runs a program in the compiler -----------*- C++ -*-===//
+#pragma once
+
+#include "HIR/Evaluate.h"
+#include "HIR/VTable.h"
+#include "Support/DenseMap.h"
+#include <map>
+#include <memory>
+
+namespace lamvil::hir {
+// Memory of the program, with the bytes that the target has.
+struct ConstantObject {
+  // Foreign: what "this" or a reference denotes if its value is not known; only the address can be used.
+  enum Kind : uint8_t { Variable, Temporary, Heap, String, Function, VTable, TypeInfo, Foreign } kind = Temporary;
+  // Of a variable that the evaluation did not create: what is known of its initializer.
+  enum State : uint8_t { Unknown, Evaluating, Known, Failed } state = Known;
+  bool is_alive = true;
+  // The program that runs now created it, so that it can change it.
+  bool is_own = true;
+  // Its initialization or destruction runs: objects of classes in it are not const.
+  bool is_in_transition = false;
+  // Heap: from new[], and from std::allocator.
+  bool is_array = false, is_raw = false;
+  uint64_t size = 0;
+  uint8_t *bytes = nullptr;
+  // 1 for each byte that has a value.
+  uint8_t *is_set = nullptr;
+  // Where pointers are; their bytes are the offset in what they point to. Sorted.
+  struct Relocation {
+    uint64_t offset;
+    ConstantObject *base;
+  };
+  std::vector<Relocation> relocations;
+  // The active members of unions, as far as they are known: any member can be read of a union that is not here. Sorted.
+  struct ActiveMember {
+    uint64_t offset;
+    const Record *record;
+    const Field *field;
+  };
+  std::vector<ActiveMember> active_members;
+  // Of the unions in active_members.
+  uint64_t max_union_size = 0;
+  // Variable, Temporary, Function.
+  const Decl *decl = nullptr;
+  StringLiteral literal = {};
+  Subobject table = {};
+  // As it was declared, if that is known. Heap: of an element.
+  QualType type;
+  std::unique_ptr<uint8_t[]> storage;
+
+  explicit ConstantObject(Kind kind, uint64_t size = 0);
+  // The first relocation at or after the offset.
+  std::vector<Relocation>::iterator firstFrom(uint64_t offset);
+  std::vector<ActiveMember>::iterator firstActiveFrom(uint64_t offset);
+  // Null if it is not known.
+  const Field *activeMember(uint64_t offset, const Record &r);
+  void setActive(uint64_t offset, const Record &r, const Field &field);
+  // For the unions that overlap these bytes.
+  void forgetActive(uint64_t offset, uint64_t size);
+};
+
+// What the interpreter needs of the parser.
+class InterpreterHost {
+public:
+  virtual ~InterpreterHost() = default;
+  // Null if the function has no definition; it is read now if that was not done.
+  virtual const Body *bodyOf(const Function &f) = 0;
+  // Reads the initializer of a variable if that was not done.
+  virtual bool readInitializer(const Variable &v) = 0;
+  // The variable whose capture is the member of the lambda that is read now, or null.
+  virtual const Variable *capturedVariable(const Field &f) = 0;
+};
+
+// Evaluates calls of constexpr functions and everything they need.
+class Interpreter {
+public:
+  // An object or a part of it.
+  struct Place {
+    ConstantObject *object = nullptr;
+    int64_t offset = 0;
+    const Field *bit_field = nullptr;
+    // In a member of a union that is not active: it can be assigned, but not read.
+    bool is_inactive = false;
+  };
+
+private:
+  enum class Flow : uint8_t { Normal, Break, Continue, Return, Fail };
+  struct Local {
+    const Variable *variable;
+    Place place;
+  };
+  struct Cleanup {
+    // Null: only the end of the object.
+    QualType type;
+    Place place;
+    // It outlives the full-expression.
+    bool is_extended = false, is_part = false;
+  };
+  struct Frame {
+    const Body &body;
+    const Function *function = nullptr;
+    Frame *caller = nullptr;
+    std::vector<Local> locals = {};
+    std::vector<Cleanup> cleanups = {};
+    std::vector<std::pair<NodeId, ConstantValue>> opaques = {};
+    // The place of a result in memory, and other results.
+    Place result = {};
+    ConstantValue value = {};
+    bool has_value = false;
+    // Statements before this Case are skipped.
+    NodeId target = NodeId::None;
+  };
+  class Evaluation;
+
+  InterpreterHost &host;
+  Frame *frame = nullptr;
+  std::vector<std::unique_ptr<ConstantObject>> own;
+  DenseMap<const void *, std::unique_ptr<ConstantObject>> shared;
+  std::map<std::pair<const Record *, uint64_t>, std::unique_ptr<ConstantObject>> tables;
+  DenseMap<const Variable *, std::unique_ptr<ConstantObject>> foreign;
+  static constexpr uint32_t max_steps = 1 << 22;
+  uint32_t num_steps = 0, depth = 0, num_heap = 0;
+
+  bool fail(SourceLoc loc, std::string message);
+  bool step(SourceLoc loc);
+  NodeId argument(const Node &n, uint32_t i) const { return frame->body.lists[uint32_t(n.b) + i]; }
+  const Node &node(NodeId n) const { return frame->body[n]; }
+  QualType typeOf(NodeId n) const { return frame->body[n].type; }
+
+  // Memory
+  ConstantObject *create(ConstantObject::Kind kind, uint64_t size);
+  ConstantObject &functionObject(const Function &f);
+  ConstantObject &stringObject(const StringLiteral &s);
+  ConstantObject &typeInfoObject(QualType type);
+  ConstantObject &tableObject(const Record &r, Subobject base);
+  ConstantObject *foreignObject(const Place &p, SourceLoc loc);
+  bool isUsable(const Variable &v) const;
+  bool evaluateVariable(ConstantObject &o, SourceLoc loc);
+  bool access(const Place &p, uint64_t size, bool is_write, SourceLoc loc);
+  bool load(const Place &p, QualType type, ConstantValue &out, SourceLoc loc);
+  bool store(const Place &p, QualType type, const ConstantValue &v, SourceLoc loc);
+  bool copyBytes(const Place &to, const Place &from, uint64_t size, SourceLoc loc);
+  bool copyObject(const Place &to, const Place &from, QualType type, SourceLoc loc);
+  void activate(NodeId id, Place &p);
+  // Before a value of the type is given to an object that has one, or a new object takes its place.
+  bool modify(const Place &p, QualType type, SourceLoc loc);
+  bool isConst(const Place &p, QualType type) const;
+  bool setZero(const Place &to, uint64_t size, QualType type, SourceLoc loc);
+  static ConstantValue pointerTo(const Place &p);
+  bool pointee(const ConstantValue &v, Place &out, SourceLoc loc);
+  // The class and the part of it whose table the object points to.
+  bool dynamicType(const Place &p, Subobject &out, SourceLoc loc);
+
+  // Expressions
+  bool scalar(NodeId id, ConstantValue &out);
+  const Variable *capturedBy(NodeId member) const;
+  bool capturedPlace(const Variable &v, Place &out, SourceLoc loc);
+  bool place(NodeId id, Place &out);
+  bool aggregate(NodeId id, Place &out);
+  // The initialization of a whole object, or of one that new creates.
+  bool initializeObject(const Place &to, NodeId id);
+  bool initialize(const Place &to, NodeId id);
+  bool initializeList(const Place &to, const Node &n);
+  bool initializeFill(const Place &to, const Node &n);
+  bool discard(NodeId id);
+  bool condition(NodeId id, bool &out);
+  bool isTrue(const ConstantValue &v, QualType type, bool &out, SourceLoc loc);
+  bool cast(const Node &n, ConstantValue &out);
+  bool binary(const Node &n, ConstantValue &out);
+  bool arithmetic(const Node &n, QualType type, QualType result, const ConstantValue &a, const ConstantValue &b,
+                  ConstantValue &out);
+  bool negate(const Node &n, QualType type, ConstantValue &v);
+  bool vectorOperation(const Place &to, const Node &n);
+  bool vectorBuiltin(const Place &to, const Node &n);
+  bool updateVector(const Node &n, Place *object, ConstantValue &out);
+  bool comparePointers(NodeKind op, const ConstantValue &a, const ConstantValue &b, ConstantValue &out, SourceLoc loc);
+  bool compareMethods(const Node &n, ConstantValue &out);
+  bool pointerAdd(const ConstantValue &p, __int128 count, QualType pointee, ConstantValue &out, SourceLoc loc);
+  bool assign(const Node &n, Place *object, ConstantValue &out);
+  bool update(const Node &n, Place *object, ConstantValue &out);
+  bool temporaryObject(const Node &n, Place &out);
+  bool threeWay(const Node &n, const Place &to);
+  bool dynamicCast(const Node &n, ConstantValue &out);
+  bool convertResult(const Function &f, const Function &overridden, ConstantValue &v, SourceLoc loc);
+  bool overflowing(const Node &n, Builtin id, ConstantValue &out);
+  bool builtin(const Node &n, ConstantValue &out);
+  bool libraryCall(Builtin id, const Node &n, ConstantValue &out);
+  bool newObject(const Node &n, ConstantValue &out);
+  bool deleteObject(const Node &n);
+  template <class Fn> bool fullExpression(const Node &n, Fn fn);
+  template <class Fn> bool statementExpression(const Node &n, Fn fn);
+
+  // Calls
+  bool construct(const Node &n, const Place &to);
+  bool call(const Node &n, const Place *to, ConstantValue *out);
+  bool passArguments(const Node &n, uint32_t first, uint32_t count, bool is_construct, const Function &f,
+                     std::vector<ConstantObject *> &out);
+  bool invoke(const Function &f, const ConstantValue *self, std::span<ConstantObject *const> args, const Place *to,
+              ConstantValue *out, SourceLoc loc);
+  bool destroy(QualType type, const Place &p, SourceLoc loc);
+  bool destroyObject(const Function &destructor, const Place &p, bool is_virtual, SourceLoc loc);
+  bool leave(size_t num_kept, SourceLoc loc);
+
+  // Statements
+  Flow statement(NodeId id);
+  Flow block(const Node &n);
+  Flow loop(const Node &n);
+  Flow forLoop(const Node &n);
+  Flow loopBody(const Node &n);
+  Flow switchOn(const Node &n);
+  Flow returnValue(const Node &n);
+  bool declare(const Node &n);
+  bool setTablePointers(SourceLoc loc);
+
+public:
+  explicit Interpreter(InterpreterHost &host) : host(host) {}
+  // Why the last evaluation failed.
+  std::string reason;
+  SourceLoc reason_loc = 0;
+  // Constants of floating point and what is undefined for them, too, though the language does not say so.
+  bool is_folding = false;
+  bool wraps = false;
+  // C++: const integers are constants without constexpr, too.
+  bool reads_const = true;
+  // C++23: references without a known target can be used, see Foreign.
+  bool has_foreign = false;
+  // In the call of a consteval function, "this" of the constructor around it can be used in the same way.
+  bool has_foreign_this = false;
+
+  // Of a scalar type. The object of an address is one that lives as long as the program.
+  bool evaluate(const Body &body, NodeId n, ConstantValue &out);
+  // The value of a class or an array; null if it is not constant.
+  std::unique_ptr<ConstantObject> evaluateObject(const Body &body, NodeId n);
+  // Whether its destructor can run at compile time; type: that of the object.
+  bool hasConstantDestruction(const ConstantObject &object, QualType type, SourceLoc loc);
+  // Runs the initializer of a variable; what it is must not matter. Null if it is not constant.
+  ConstantObject *evaluateVariable(const Variable &v);
+  // The value of a variable that is a constant, or null.
+  ConstantObject *constantVariable(const Variable &v);
+  ConstantObject &variableObject(const Variable &v);
+  // The value at a place that has one. For what uses the results.
+  bool read(ConstantObject &o, uint64_t offset, QualType type, ConstantValue &out);
+  bool readObject(const Place &p, QualType type, ConstantValue &out);
+  bool readField(ConstantObject &o, uint64_t offset, const Field &field, ConstantValue &out);
+};
+} // namespace lamvil::hir

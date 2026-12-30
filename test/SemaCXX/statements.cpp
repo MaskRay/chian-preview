@@ -1,0 +1,170 @@
+// Statements.
+// RUN: %S/Inputs/verify.py %s -std=c++20
+struct S {
+  int x;
+  static int si;
+  static void sm() {
+    this->x; // expected-error {{invalid use of 'this' outside of a non-static member function}}
+  }
+};
+struct NC {
+  NC();
+  NC(const NC &) = delete;
+};
+void v() { return 1; } // expected-error {{void function 'v' should not return a value}}
+int i0() { return; } // expected-error {{non-void function 'i0' should return a value}}
+void v2() { return v(); }
+struct Ctor {
+  Ctor() { return 1; } // expected-error {{constructor 'Ctor' should not return a value}}
+  ~Ctor() { return 1; } // expected-error {{destructor '~Ctor' should not return a value}}
+};
+void sw(int i, long l, S s, double d, bool b) {
+  switch (i) {
+  case 1:
+  case 1: // expected-error {{duplicate case value '1}}
+    break;
+  }
+  switch (i) {
+  default:
+  default: // expected-error {{multiple default labels in one switch}}
+    break;
+  }
+  switch (i) {
+  case 1 ... 5: // expected-error {{duplicate case value '3}}
+  case 3:
+    break;
+  }
+
+  switch (d) {} // expected-error {{statement requires expression of integer type ('double' invalid)}}
+  switch (i) {
+  case i: // expected-error {{case value is not a constant expression}}
+    break;
+  }
+  switch (i) {
+  case 1.5: // expected-error {{conversion from 'double' to 'int' is not allowed in a converted constant expression}}
+    break;
+  }
+  switch ((char)i) {
+  case 1000:
+    break;
+  }
+case 3:; // expected-error {{'case' statement not in switch statement}}
+default:; // expected-error {{'default' statement not in switch statement}}
+  break; // expected-error {{'break' statement not in loop or switch statement}}
+  continue; // expected-error {{'continue' statement not in loop statement}}
+  while (s) { // expected-error {{value of type 'S' is not contextually convertible to 'bool}}
+  }
+  for (; s;) { // expected-error {{value of type 'S' is not contextually convertible to 'bool}}
+  }
+  if (s) { // expected-error {{value of type 'S' is not contextually convertible to 'bool}}
+  }
+  if (int k = i; s) { // expected-error {{value of type 'S' is not contextually convertible to 'bool}}
+  }
+  do {
+  } while (s); // expected-error {{value of type 'S' is not contextually convertible to 'bool}}
+  goto nowhere; // expected-error {{use of undeclared label 'nowhere}}
+lab:;
+lab:; // expected-error {{redefinition of label 'lab}}
+  switch (i) {
+    int j = 2;
+  case 1: // expected-error {{cannot jump from switch statement to this case label}}
+    break;
+  }
+  switch (i) {
+  case 0:
+    S s2;
+    break;
+  case 1:
+    int k = 3;
+  case 2: // expected-error {{cannot jump from switch statement to this case label}}
+    break;
+  }
+  goto over; // expected-error {{cannot jump from this goto statement to its label}}
+  int z = 3;
+over:;
+  goto over2; // expected-error {{cannot jump from this goto statement to its label}}
+  NC nc;
+over2:;
+  goto in; // expected-error {{cannot jump from this goto statement to its label}}
+  try {
+  in:;
+  } catch (...) {
+  }
+  try {
+    goto out;
+  } catch (int) {
+  out2:;
+  }
+  goto out2; // expected-error {{cannot jump from this goto statement to its label}}
+out:;
+  for (int q : i); // expected-error {{invalid range expression of type 'int'; no viable 'begin' function available}}
+
+  int arr[3];
+  for (double *q : arr); // expected-error {{cannot initialize a variable of type 'double *' with an lvalue of type 'int}}
+  for (int &q : {1, 2}); // expected-error {{cannot deduce type of initializer list because std::initializer_list was not found; include <initializer_list>}}
+  try {
+  } catch (int) {
+  } catch (int &) {
+  }
+  try {
+  } catch (...) { // expected-error {{catch-all handler must come last}}
+  } catch (int) {
+  }
+  try {
+  } catch (int &&) { // expected-error {{cannot catch exceptions by rvalue reference}}
+  }
+  try {
+  } catch (struct Inc) { // expected-error {{cannot catch incomplete type 'struct Inc}}
+  }
+  static_assert(false, "msg"); // expected-error {{static assertion failed: msg}}
+  static_assert(i); // expected-error {{static assertion expression is not an integral constant expression}}
+  return i; // expected-error {{void function 'sw' should not return a value}}
+}
+int dup(int a, int a); // expected-error {{redefinition of parameter 'a}}
+void redecl() {
+  int x;
+  long x; // expected-error {{redefinition of 'x}}
+  extern int si;
+}
+int g = v(); // expected-error {{cannot initialize a variable of type 'int' with an rvalue of type 'void}}
+int noret() {
+  if (int a = 1) {
+    int a; // expected-error {{redefinition of 'a}}
+  } else {
+    int a; // expected-error {{redefinition of 'a}}
+  }
+  for (int b = 0;;) {
+    int b; // expected-error {{redefinition of 'b}}
+  }
+  while (int c = 1) {
+    int c; // expected-error {{redefinition of 'c}}
+  }
+}
+  static int s;
+constexpr int cv = g; // expected-error {{constexpr variable 'cv' must be initialized by a constant expression}}
+const int cc; // expected-error {{default initialization of an object of const type 'const int}}
+constexpr int cx; // expected-error {{constexpr variable 'cx' must be initialized by a constant expression}}
+extern int ex = 3;
+void loc() {
+  extern int ex2 = 3; // expected-error {{declaration of block scope identifier with linkage cannot have an initializer}}
+  static_assert(sizeof(int) == 3); // expected-error {{static assertion failed}}
+  thread_local int t;
+  register int r; // expected-error {{ISO C++17 does not allow 'register' storage class specifier}}
+  constexpr int q; // expected-error {{constexpr variable 'q' must be initialized by a constant expression}}
+  const int w; // expected-error {{default initialization of an object of const type 'const int}}
+  int &ref; // expected-error {{declaration of reference variable 'ref' requires an initializer}}
+  auto a; // expected-error {{declaration of variable 'a' with deduced type 'auto' requires an initializer}}
+  inline int in; // expected-error {{inline declaration of 'in' not allowed in block scope}}
+  virtual int vi; // expected-error {{'virtual' can only appear on non-static member functions}}
+  friend int fi; // expected-error {{'friend' used outside of class}}
+  mutable int mu; // expected-error {{'mutable' can only be applied to member variables}}
+  explicit int e; // expected-error {{'explicit' can only appear on non-static member functions}}
+}
+// Classes that a block only names.
+void names() {
+  struct Later *p;
+  static_assert(sizeof(struct Never *) == 8);
+  struct Later { int x; } l;
+  p = &l;
+  p->x = 1;
+}

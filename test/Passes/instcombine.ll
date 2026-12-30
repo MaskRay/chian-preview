@@ -1,0 +1,1289 @@
+; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=instcombine -emit=ll %t.bc -o - | FileCheck %s
+
+@g = global [4 x i32] zeroinitializer
+
+declare void @use(i32)
+declare void @use1(i1)
+declare void @usef(double)
+declare void @usep(ptr)
+
+; CHECK-LABEL: @arithmetic
+; CHECK-NEXT:  %2 = add i32 %0, 7
+; CHECK-NEXT:  call void @use(i32 %2)
+; CHECK-NEXT:  %3 = add nsw i32 %0, -3
+; CHECK-NEXT:  call void @use(i32 %3)
+; CHECK-NEXT:  %4 = add nuw nsw i32 %0, 3
+; CHECK-NEXT:  call void @use(i32 %4)
+; CHECK-NEXT:  %5 = add i32 %0, -2147483647
+; CHECK-NEXT:  call void @use(i32 %5)
+; CHECK-NEXT:  %6 = add i32 %0, -2147483648
+; CHECK-NEXT:  call void @use(i32 %6)
+; CHECK-NEXT:  %7 = shl nsw i32 %0, 1
+; CHECK-NEXT:  call void @use(i32 %7)
+; CHECK-NEXT:  %8 = shl nuw nsw i32 %0, 3
+; CHECK-NEXT:  call void @use(i32 %8)
+; CHECK-NEXT:  %9 = shl nuw i32 %0, 31
+; CHECK-NEXT:  call void @use(i32 %9)
+; CHECK-NEXT:  %10 = lshr exact i32 %0, 3
+; CHECK-NEXT:  call void @use(i32 %10)
+; CHECK-NEXT:  %11 = and i32 %0, 7
+; CHECK-NEXT:  call void @use(i32 %11)
+; CHECK-NEXT:  %12 = sdiv i32 %0, 8
+; CHECK-NEXT:  call void @use(i32 %12)
+; CHECK-NEXT:  ret void
+define void @arithmetic(i32 %0) {
+  %a1 = add i32 %0, 3
+  %a = add i32 4, %a1
+  call void @use(i32 %a)
+  %b = sub nuw nsw i32 %0, 3
+  call void @use(i32 %b)
+  %c1 = add nuw nsw i32 %0, 1
+  %c = add nuw nsw i32 %c1, 2
+  call void @use(i32 %c)
+  %d1 = add nuw nsw i32 %0, 2147483647
+  %d = add nsw i32 %d1, 2
+  call void @use(i32 %d)
+  %e = sub nsw i32 %0, -2147483648
+  call void @use(i32 %e)
+  %f = add nsw i32 %0, %0
+  call void @use(i32 %f)
+  %g = mul nuw nsw i32 %0, 8
+  call void @use(i32 %g)
+  %h = mul nuw nsw i32 %0, -2147483648
+  call void @use(i32 %h)
+  %i = udiv exact i32 %0, 8
+  call void @use(i32 %i)
+  %j = urem i32 %0, 8
+  call void @use(i32 %j)
+  %k = sdiv i32 %0, 8
+  call void @use(i32 %k)
+  ret void
+}
+
+; CHECK-LABEL: @shifts
+; CHECK-NEXT:  %2 = lshr i8 %0, 5
+; CHECK-NEXT:  %3 = ashr i8 %0, 7
+; CHECK-NEXT:  %4 = and i8 %0, 31
+; CHECK-NEXT:  %5 = and i8 %0, -8
+; CHECK-NEXT:  %6 = shl i8 %0, 6
+; CHECK-NEXT:  %7 = shl i8 %6, 6
+define i8 @shifts(i8 %0) {
+  %a1 = lshr exact i8 %0, 2
+  %a = lshr i8 %a1, 3
+  %b1 = ashr i8 %0, 6
+  %b = ashr i8 %b1, 6
+  %c1 = shl i8 %0, 3
+  %c = lshr i8 %c1, 3
+  %d1 = ashr i8 %0, 3
+  %d = shl i8 %d1, 3
+  %e1 = shl i8 %0, 6
+  %e = shl i8 %e1, 6
+  %f = mul i8 %a, %b
+  %g = mul i8 %f, %c
+  %h = mul i8 %g, %d
+  %i = mul i8 %h, %e
+  ret i8 %i
+}
+
+; CHECK-LABEL: @casts
+; CHECK-NEXT:  %3 = zext i8 %0 to i64
+; CHECK-NEXT:  %4 = zext i8 %0 to i64
+; CHECK-NEXT:  %5 = sext i8 %0 to i64
+; CHECK-NEXT:  %6 = zext i8 %0 to i64
+; CHECK-NEXT:  %7 = trunc i8 %0 to i4
+; CHECK-NEXT:  %8 = zext i4 %7 to i64
+; CHECK-NEXT:  %9 = and i64 %1, 65535
+define i64 @casts(i8 %0, i64 %1) {
+  %a1 = zext i8 %0 to i32
+  %a = zext i32 %a1 to i64
+  %b = sext i32 %a1 to i64
+  %c1 = sext i8 %0 to i32
+  %c = sext i32 %c1 to i64
+  %d1 = and i32 %a1, 511
+  %d = zext i32 %d1 to i64
+  %f1 = trunc i32 %c1 to i4
+  %f = zext i4 %f1 to i64
+  %g1 = trunc i64 %1 to i16
+  %g = zext i16 %g1 to i64
+  %m = mul i64 %a, %b
+  %n = mul i64 %m, %c
+  %o = mul i64 %n, %d
+  %q = mul i64 %o, %f
+  %r = mul i64 %q, %g
+  ret i64 %r
+}
+
+; CHECK-LABEL: @compare
+; CHECK-NEXT:  icmp slt i32 %0, 6
+; CHECK:       icmp ugt i32 %0, 4
+; CHECK:       icmp eq i32 %0, 0
+; CHECK:       icmp ne i32 %0, 0
+; CHECK:       icmp sgt i32 %0, 5
+; CHECK:       icmp eq i32 %0, 4
+; CHECK:       icmp eq i32 %0, 6
+; CHECK:       icmp eq i32 %0, 2
+; CHECK:       icmp slt i32 %0, 3
+; CHECK:       icmp ult i32 {{.*}}, 5
+; CHECK:       icmp ult i32 {{.*}}, 3
+; CHECK:       icmp eq i32 %0, %1
+; CHECK:       icmp ult i8 %2, %3
+; CHECK:       icmp ult i8 %2, %3
+; CHECK:       icmp slt i8 %2, %3
+; CHECK:       icmp ult i8 %2, -56
+; CHECK:       icmp sgt i8 %2, -3
+; CHECK:       icmp sgt i32 {{.*}}, 200
+define void @compare(i32 %0, i32 %1, i8 %2, i8 %3) {
+  %a = icmp sle i32 %0, 5
+  call void @use1(i1 %a)
+  %b = icmp uge i32 %0, 5
+  call void @use1(i1 %b)
+  %c = icmp ult i32 %0, 1
+  call void @use1(i1 %c)
+  %d = icmp ugt i32 %0, 0
+  call void @use1(i1 %d)
+  %e = icmp slt i32 5, %0
+  call void @use1(i1 %e)
+  %f1 = add i32 %0, 3
+  %f = icmp eq i32 %f1, 7
+  call void @use1(i1 %f)
+  %g1 = xor i32 %0, 3
+  %g = icmp eq i32 %g1, 5
+  call void @use1(i1 %g)
+  %h1 = sub i32 9, %0
+  %h = icmp eq i32 %h1, 7
+  call void @use1(i1 %h)
+  %i1 = add nsw i32 %0, 2
+  %i = icmp slt i32 %i1, 5
+  call void @use1(i1 %i)
+  ; The flag is about signed numbers; then the difference would wrap.
+  %j = icmp ult i32 %i1, 5
+  call void @use1(i1 %j)
+  %k1 = add nuw i32 %0, 5
+  %k = icmp ult i32 %k1, 3
+  call void @use1(i1 %k)
+  %l1 = sub i32 %0, %1
+  %l = icmp eq i32 %l1, 0
+  call void @use1(i1 %l)
+  %x = zext i8 %2 to i32
+  %y = zext i8 %3 to i32
+  %m = icmp slt i32 %x, %y
+  call void @use1(i1 %m)
+  %v = sext i8 %2 to i32
+  %w = sext i8 %3 to i32
+  %n = icmp ult i32 %v, %w
+  call void @use1(i1 %n)
+  %o = icmp slt i32 %v, %w
+  call void @use1(i1 %o)
+  %p = icmp slt i32 %x, 200
+  call void @use1(i1 %p)
+  %q = icmp sgt i32 %v, -3
+  call void @use1(i1 %q)
+  %r = icmp sgt i32 %v, 200
+  call void @use1(i1 %r)
+  ret void
+}
+
+; Constants that do not fit, flags that are missing.
+; CHECK-LABEL: @mismatch
+; CHECK:       lshr i32 {{.*}}, 2
+; CHECK:       or i32 {{.*}}, 256
+; CHECK:       icmp slt i32 {{.*}}, 5
+; CHECK:       icmp eq ptr
+; CHECK:       fsub double +inf, +inf
+define void @mismatch(i32 %0, i8 %1, ptr %2, i64 %3, i64 %4) {
+  %a1 = shl i32 %0, 3
+  %a = lshr i32 %a1, 2
+  call void @use(i32 %a)
+  %b1 = zext i8 %1 to i32
+  %b = or i32 %b1, 256
+  call void @use(i32 %b)
+  %c1 = add i32 %0, 2
+  %c = icmp slt i32 %c1, 5
+  call void @use1(i1 %c)
+  %d1 = getelementptr inbounds i32, ptr %2, i64 %3
+  %d2 = getelementptr inbounds i64, ptr %2, i64 %4
+  %d = icmp eq ptr %d1, %d2
+  call void @use1(i1 %d)
+  %e = fsub double 0x7FF0000000000000, 0x7FF0000000000000
+  call void @usef(double %e)
+  ret void
+}
+
+; Phis, selects and conditions of one bit.
+; CHECK-LABEL: @bool
+; CHECK:       phi i1 [ true, {{.*}} ], [ false, {{.*}} ]
+; CHECK:       %[[S:.*]] = xor i1 %0, true
+; CHECK-NEXT:  call void @use1(i1 %[[S]])
+; CHECK-NEXT:  %[[N:.*]] = icmp sge i32 %1, %2
+; CHECK-NEXT:  call void @use1(i1 %[[N]])
+; CHECK-NEXT:  %[[O:.*]] = fcmp uge double %3, %4
+; CHECK-NEXT:  call void @use1(i1 %[[O]])
+; CHECK-NEXT:  zext i1 %0 to i32
+; CHECK-NEXT:  call
+; CHECK-NEXT:  sext i1 %0 to i32
+; CHECK-NEXT:  call
+; CHECK-NEXT:  %[[T:.*]] = xor i1 %0, true
+; CHECK-NEXT:  zext i1 %[[T]] to i32
+; CHECK-NEXT:  call
+; CHECK-NEXT:  select i1 %0, i32 %2, i32 %1
+; CHECK-NEXT:  call
+; CHECK-NEXT:  br i1 %0, label %[[F:.*]], label %[[E:.*]]
+; CHECK:       [[E]]:
+; CHECK-NEXT:  call void @use(i32 1)
+define void @bool(i1 %0, i32 %1, i32 %2, double %3, double %4) {
+  br i1 %0, label %a, label %b
+a:
+  call void @use(i32 0)
+  br label %b
+b:
+  %p = phi i32 [ 5, %a ], [ 9, %5 ]
+  %c = icmp slt i32 %p, 7
+  call void @use1(i1 %c)
+  %s = select i1 %0, i32 3, i32 4
+  %d = icmp eq i32 %s, 4
+  call void @use1(i1 %d)
+  %l = icmp slt i32 %1, %2
+  %n = xor i1 %l, true
+  call void @use1(i1 %n)
+  %m = fcmp olt double %3, %4
+  %o = icmp eq i1 %m, false
+  call void @use1(i1 %o)
+  %z = select i1 %0, i32 1, i32 0
+  call void @use(i32 %z)
+  %y = select i1 %0, i32 -1, i32 0
+  call void @use(i32 %y)
+  %x = select i1 %0, i32 0, i32 1
+  call void @use(i32 %x)
+  %not = xor i1 %0, true
+  %w = select i1 %not, i32 %1, i32 %2
+  call void @use(i32 %w)
+  br i1 %not, label %e, label %f
+e:
+  call void @use(i32 1)
+  ret void
+f:
+  ret void
+}
+
+; The comparison has another use; the branch weights would have to move.
+; CHECK-LABEL: @keep
+; CHECK:       [[C:%.*]] = icmp slt i32 %0, %1
+; CHECK:       [[N:%.*]] = xor i1 [[C]], true
+; CHECK:       br i1 [[N]]
+define void @keep(i32 %0, i32 %1) {
+  %c = icmp slt i32 %0, %1
+  call void @use1(i1 %c)
+  %n = xor i1 %c, true
+  br i1 %n, label %e, label %f, !prof !0
+e:
+  call void @use(i32 1)
+  ret void
+f:
+  ret void
+}
+
+; CHECK-LABEL: @pointers
+; CHECK-NEXT:  %4 = getelementptr inbounds i8, ptr %0, i64 12
+; CHECK-NEXT:  call void @usep(ptr %4)
+; CHECK-NEXT:  %5 = getelementptr i8, ptr %0, i64 12
+; CHECK-NEXT:  call void @usep(ptr %5)
+; CHECK-NEXT:  call void @usep(ptr getelementptr {{.*}}(i8, ptr @g, i64 8))
+; CHECK-NEXT:  icmp eq i64 %1, 0
+; CHECK-NEXT:  call
+; CHECK-NEXT:  icmp ne i64 %1, %2
+; CHECK-NEXT:  call
+; CHECK:       icmp eq ptr
+; CHECK:       getelementptr i8, ptr %0, i64 4
+define void @pointers(ptr %0, i64 %1, i64 %2) {
+  %a1 = getelementptr inbounds i32, ptr %0, i64 1
+  %a = getelementptr inbounds i64, ptr %a1, i64 1
+  call void @usep(ptr %a)
+  %b1 = getelementptr nusw i32, ptr %0, i64 1
+  %b = getelementptr inbounds i64, ptr %b1, i64 1
+  call void @usep(ptr %b)
+  %c1 = getelementptr inbounds i32, ptr @g, i64 1
+  %c = getelementptr inbounds i32, ptr %c1, i64 1
+  call void @usep(ptr %c)
+  %x = getelementptr inbounds i32, ptr %0, i64 %1
+  %y = getelementptr nusw i32, ptr %0, i64 %2
+  %d = icmp eq ptr %0, %x
+  call void @use1(i1 %d)
+  %e = icmp ne ptr %x, %y
+  call void @use1(i1 %e)
+  %z = getelementptr i32, ptr %0, i64 %1
+  %f = icmp eq ptr %z, %0
+  call void @use1(i1 %f)
+  ; 2^64 + 4 bytes.
+  %h = getelementptr i32, ptr %0, i64 4611686018427387905
+  call void @usep(ptr %h)
+  ret void
+}
+
+; CHECK-LABEL: @memory
+; CHECK-NEXT:  [[V:%.*]] = load i64, ptr %1, align 4
+; CHECK-NEXT:  store i64 [[V]], ptr %0, align 8
+; CHECK-NEXT:  call void @llvm.memcpy{{.*}}, i64 3, i1 false)
+; CHECK-NEXT:  call void @llvm.memcpy{{.*}}, i64 4, i1 true)
+; CHECK-NEXT:  store volatile i32 undef
+; CHECK-NEXT:  ret void
+define void @memory(ptr %0, ptr %1) {
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %0, ptr align 4 %1, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %0, ptr %1, i64 0, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %0, ptr %1, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %0, ptr %1, i64 4, i1 true)
+  store i32 undef, ptr %0
+  store volatile i32 undef, ptr %0
+  ret void
+}
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+; -1 as an unsigned number; 0/0 stays, its bits are not fixed; X + 0.0 is not X.
+; CHECK-LABEL: @float
+; CHECK-NEXT:  call void @usef(double 5.000000e-01)
+; CHECK-NEXT:  uitofp i64 -1 to double
+; CHECK-NEXT:  call
+; CHECK-NEXT:  fdiv double 0.000000e+00, 0.000000e+00
+; CHECK-NEXT:  call
+; CHECK-NEXT:  fadd double %0, 0.000000e+00
+; CHECK-NEXT:  call
+; CHECK-NEXT:  call void @usef(double %0)
+; CHECK-NEXT:  call void @use1(i1 true)
+; CHECK-NEXT:  call void @use1(i1 false)
+; CHECK-NEXT:  store volatile i8 -128, ptr %1
+; CHECK-NEXT:  fptosi double 1.280000e+02 to i8
+; CHECK-NEXT:  store
+; CHECK-NEXT:  store volatile i8 -1, ptr %1
+; CHECK-NEXT:  fptoui double -1.000000e+00 to i8
+define void @float(double %0, ptr %1) {
+  %a1 = sitofp i32 -1 to double
+  %a = fadd double %a1, 1.5
+  call void @usef(double %a)
+  %b = uitofp i64 -1 to double
+  call void @usef(double %b)
+  %c = fdiv double 0.0, 0.0
+  call void @usef(double %c)
+  %d = fadd double %0, 0.0
+  call void @usef(double %d)
+  %e1 = fadd double %0, -0.0
+  %e2 = fsub double %e1, 0.0
+  %e = fmul double 1.0, %e2
+  call void @usef(double %e)
+  %f = fcmp ult double 1.0, 2.0
+  call void @use1(i1 %f)
+  %g = fcmp ogt double 1.0, 1.0
+  call void @use1(i1 %g)
+  %h = fptosi double -128.5 to i8
+  store volatile i8 %h, ptr %1
+  %i = fptosi double 128.0 to i8
+  store volatile i8 %i, ptr %1
+  %j = fptoui double 255.5 to i8
+  store volatile i8 %j, ptr %1
+  %k = fptoui double -1.0 to i8
+  store volatile i8 %k, ptr %1
+  ret void
+}
+
+!0 = !{!"branch_weights", i32 1, i32 9}
+
+; pow (X, 2) may set errno.
+; CHECK-LABEL: @power
+; CHECK-NEXT:  [[S:%.*]] = fmul double %0, %0
+; CHECK-NEXT:  [[E:%.*]] = call double @pow(double %0, double 2.000000e+00)
+; CHECK-NEXT:  [[C:%.*]] = call double @pow(double %0, double 3.000000e+00)
+; CHECK-NEXT:  [[N:%.*]] = call double @pow(double 1.000000e+00, double %0) #
+; CHECK-NEXT:  [[F:%.*]] = call float @powf(float 1.000000e+00, float 2.000000e+00)
+; CHECK-NEXT:  call void @seven(double [[S]], double [[E]], double [[C]], double [[N]], double 1.000000e+00, double 1.000000e+00, double %0)
+define void @power(double %0) {
+  %s = call double @pow(double %0, double 2.0) memory(none)
+  %e = call double @pow(double %0, double 2.0)
+  %c = call double @pow(double %0, double 3.0)
+  %n = call double @pow(double 1.0, double %0) nobuiltin
+  %f = call float @powf(float 1.0, float 2.0)
+  %a = call double @pow(double 1.0, double %0)
+  %b = call double @pow(double %0, double -0.0)
+  %d = call double @pow(double %0, double 1.0)
+  call void @seven(double %s, double %e, double %c, double %n, double %a, double %b, double %d)
+  ret void
+}
+declare double @pow(double, double)
+declare float @powf(float, float)
+declare void @seven(double, double, double, double, double, double, double)
+
+; The function may flush the denormal to 0.
+; CHECK-LABEL: @denormal
+; CHECK-NEXT:  fmul float
+; CHECK-NEXT:  fcmp oeq float
+; CHECK-NEXT:  fpext float
+define float @denormal(ptr %0) denormal_fpenv(float: preservesign) {
+  %2 = fmul float 0x36A0000000000000, 2.0e30
+  %3 = fcmp oeq float 0x36A0000000000000, 0.0
+  %4 = fpext float 0x36A0000000000000 to double
+  store i1 %3, ptr %0
+  store double %4, ptr %0
+  ret float %2
+}
+
+; The last use of %2 goes with %3, an operand of %4 like %2.
+; CHECK-LABEL: @dead_chain
+; CHECK-NEXT:  ret i32 %0
+define i32 @dead_chain(i32 %0) {
+  %2 = add i32 %0, 1
+  %3 = mul i32 %2, %2
+  %4 = add i32 %3, %2
+  ret i32 %0
+}
+
+; Logic moves into the small type if no other op needs the wide one.
+; CHECK-LABEL: @narrow_logic
+; CHECK-NEXT:  [[A:%.*]] = xor i8 %0, %1
+; CHECK-NEXT:  [[B:%.*]] = zext i8 [[A]] to i32
+; CHECK-NEXT:  call void @use(i32 [[B]])
+; CHECK-NEXT:  [[C:%.*]] = and i8 %0, -16
+; CHECK-NEXT:  [[D:%.*]] = zext i8 [[C]] to i32
+; CHECK-NEXT:  call void @use(i32 [[D]])
+; CHECK-NEXT:  [[E:%.*]] = zext i8 %0 to i32
+; CHECK-NEXT:  call void @use(i32 [[E]])
+; CHECK-NEXT:  or i32 [[E]], 1
+define void @narrow_logic(i8 %0, i8 %1) {
+  %a1 = zext i8 %0 to i32
+  %a2 = zext i8 %1 to i32
+  %a = xor i32 %a1, %a2
+  call void @use(i32 %a)
+  %b1 = zext i8 %0 to i32
+  %b = and i32 %b1, 240
+  call void @use(i32 %b)
+  %c1 = zext i8 %0 to i32
+  call void @use(i32 %c1)
+  %c = or i32 %c1, 1
+  call void @use(i32 %c)
+  ret void
+}
+
+; The constant leaves the index if the sum does not wrap. The part before it
+; stays in bounds if both go up.
+; CHECK-LABEL: @split_offset
+; CHECK-NEXT:  [[A:%.*]] = and i32 %1, 255
+; CHECK-NEXT:  [[B:%.*]] = zext i32 [[A]] to i64
+; CHECK-NEXT:  [[C:%.*]] = getelementptr inbounds nuw [4 x i8], ptr %0, i64 [[B]]
+; CHECK-NEXT:  [[D:%.*]] = getelementptr inbounds nuw i8, ptr [[C]], i64 1024
+; CHECK-NEXT:  call void @usep(ptr [[D]])
+; CHECK-NEXT:  [[E:%.*]] = add i32 %1, 256
+; CHECK-NEXT:  [[F:%.*]] = zext i32 [[E]] to i64
+; CHECK-NEXT:  getelementptr inbounds [4 x i8], ptr %0, i64 [[F]]
+; CHECK-NEXT:  call
+; CHECK-NEXT:  [[G:%.*]] = sext i32 %1 to i64
+; CHECK-NEXT:  [[H:%.*]] = getelementptr [4 x i8], ptr %0, i64 [[G]]
+; CHECK-NEXT:  [[I:%.*]] = getelementptr i8, ptr [[H]], i64 -4
+; CHECK-NEXT:  call void @usep(ptr [[I]])
+; CHECK-NEXT:  [[J:%.*]] = add i32 %1, -1
+; CHECK-NEXT:  [[K:%.*]] = sext i32 [[J]] to i64
+; CHECK-NEXT:  getelementptr inbounds [4 x i8], ptr %0, i64 [[K]]
+; CHECK-NEXT:  call
+; CHECK-NEXT:  [[L:%.*]] = getelementptr [4 x i8], ptr %0, i64 %2
+; CHECK-NEXT:  [[M:%.*]] = getelementptr i8, ptr [[L]], i64 8
+; CHECK-NEXT:  call void @usep(ptr [[M]])
+; CHECK-NEXT:  [[N:%.*]] = lshr i64 %2, 3
+; CHECK-NEXT:  [[O:%.*]] = getelementptr inbounds [4 x i8], ptr %0, i64 [[N]]
+; CHECK-NEXT:  [[P:%.*]] = getelementptr inbounds i8, ptr [[O]], i64 8
+; CHECK-NEXT:  call void @usep(ptr [[P]])
+; CHECK-NEXT:  [[Q:%.*]] = zext i8 %3 to i32
+; CHECK-NEXT:  add i32 [[Q]], -96
+; CHECK-NEXT:  zext
+; CHECK-NEXT:  getelementptr
+; CHECK-NEXT:  call
+; CHECK-NEXT:  [[R:%.*]] = and i32 %1, 7
+; CHECK-NEXT:  [[S:%.*]] = sext i32 [[R]] to i64
+; CHECK-NEXT:  [[T:%.*]] = getelementptr [4 x i8], ptr %0, i64 [[S]]
+; CHECK-NEXT:  getelementptr i8, ptr [[T]], i64 -4
+; CHECK-NEXT:  call
+; CHECK-NEXT:  [[U:%.*]] = lshr i64 %2, 1
+; CHECK-NEXT:  [[V:%.*]] = getelementptr [4 x i8], ptr %0, i64 [[U]]
+; CHECK-NEXT:  getelementptr i8, ptr [[V]], i64 8
+; CHECK-NEXT:  call
+; CHECK-NEXT:  [[W:%.*]] = add nsw i32 %1, 9
+; CHECK-NEXT:  call void @use(i32 [[W]])
+; CHECK-NEXT:  [[X:%.*]] = sext i32 [[W]] to i64
+; CHECK-NEXT:  getelementptr inbounds [4 x i8], ptr %0, i64 [[X]]
+; CHECK-NEXT:  call
+; CHECK-NEXT:  [[Z:%.*]] = add nsw i32 %1, 5
+; CHECK-NEXT:  [[Y:%.*]] = sext i32 [[Z]] to i64
+; CHECK-NEXT:  getelementptr inbounds [4 x i8], ptr %0, i64 [[Y]]
+; CHECK-NEXT:  call
+; CHECK-NEXT:  getelementptr inbounds [2 x i8], ptr %0, i64 [[Y]]
+define void @split_offset(ptr %0, i32 %1, i64 %2, i8 %3) {
+  %a1 = and i32 %1, 255
+  %a2 = add i32 %a1, 256
+  %a3 = zext i32 %a2 to i64
+  %a = getelementptr inbounds nuw [4 x i8], ptr %0, i64 %a3
+  call void @usep(ptr %a)
+  %b1 = add i32 %1, 256
+  %b2 = zext i32 %b1 to i64
+  %b = getelementptr inbounds [4 x i8], ptr %0, i64 %b2
+  call void @usep(ptr %b)
+  %c1 = add nsw i32 %1, -1
+  %c2 = sext i32 %c1 to i64
+  %c = getelementptr inbounds [4 x i8], ptr %0, i64 %c2
+  call void @usep(ptr %c)
+  %d1 = add i32 %1, -1
+  %d2 = sext i32 %d1 to i64
+  %d = getelementptr inbounds [4 x i8], ptr %0, i64 %d2
+  call void @usep(ptr %d)
+  %e1 = add nsw i64 %2, 2
+  %e = getelementptr inbounds [4 x i8], ptr %0, i64 %e1
+  call void @usep(ptr %e)
+  %f1 = lshr i64 %2, 3
+  %f2 = add nsw i64 %f1, 2
+  %f = getelementptr inbounds [4 x i8], ptr %0, i64 %f2
+  call void @usep(ptr %f)
+  %g1 = zext i8 %3 to i32
+  %g2 = add i32 %g1, -96
+  %g3 = zext i32 %g2 to i64
+  %g = getelementptr inbounds [4 x i8], ptr %0, i64 %g3
+  call void @usep(ptr %g)
+  %h1 = and i32 %1, 7
+  %h2 = add nsw i32 %h1, -1
+  %h3 = sext i32 %h2 to i64
+  %h = getelementptr inbounds [4 x i8], ptr %0, i64 %h3
+  call void @usep(ptr %h)
+  %i1 = lshr i64 %2, 1
+  %i2 = add i64 %i1, 2
+  %i = getelementptr inbounds [4 x i8], ptr %0, i64 %i2
+  call void @usep(ptr %i)
+  %j1 = add nsw i32 %1, 9
+  call void @use(i32 %j1)
+  %j2 = sext i32 %j1 to i64
+  %j = getelementptr inbounds [4 x i8], ptr %0, i64 %j2
+  call void @usep(ptr %j)
+  %k1 = add nsw i32 %1, 5
+  %k2 = sext i32 %k1 to i64
+  %k = getelementptr inbounds [4 x i8], ptr %0, i64 %k2
+  call void @usep(ptr %k)
+  %l = getelementptr inbounds [2 x i8], ptr %0, i64 %k2
+  call void @usep(ptr %l)
+  ret void
+}
+
+; A common op moves below the phi, which must not take over a constant, a second
+; operand, an operand of another type, or an op with other users, flags or scale.
+; CHECK-LABEL: @sink
+; CHECK-NEXT:  br i1 %0, label %[[A:.*]], label %[[B:.*]]
+; CHECK:       [[X:%.*]] = phi i32 [ %1, %[[A]] ], [ %2, %[[B]] ]
+; CHECK-NEXT:  phi i32 [ [[C1:%.*]], %[[A]] ], [ [[C2:%.*]], %[[B]] ]
+; CHECK-NEXT:  phi i32 [ [[T1:%.*]], %[[A]] ], [ [[T2:%.*]], %[[B]] ]
+; CHECK-NEXT:  phi i32 [ [[U1:%.*]], %[[A]] ], [ [[U2:%.*]], %[[B]] ]
+; CHECK-NEXT:  phi i32 [ [[F1:%.*]], %[[A]] ], [ [[F2:%.*]], %[[B]] ]
+; CHECK-NEXT:  phi i64 [ [[G1:%.*]], %[[A]] ], [ [[G2:%.*]], %[[B]] ]
+; CHECK-NEXT:  phi ptr [ [[H1:%.*]], %[[A]] ], [ [[H2:%.*]], %[[B]] ]
+; CHECK-NEXT:  [[S:%.*]] = shl nsw i32 [[X]], %3
+; CHECK-NEXT:  call void @use(i32 [[S]])
+define void @sink(i1 %0, i32 %1, i32 %2, i32 %3, i16 %4, ptr %5, i64 %6) {
+  br i1 %0, label %a, label %b
+a:
+  %s1 = shl nsw i32 %1, %3
+  %c1 = add i32 %3, 1
+  %t1 = sub i32 %1, %2
+  %u1 = sub i32 %1, %3
+  call void @use(i32 %u1)
+  %f1 = add nsw i32 %1, %3
+  %g1 = zext i32 %1 to i64
+  %h1 = getelementptr i32, ptr %5, i64 %6
+  br label %c
+b:
+  %s2 = shl nsw i32 %2, %3
+  %c2 = add i32 %3, 2
+  %t2 = sub i32 %2, %1
+  %u2 = sub i32 %2, %3
+  %f2 = add i32 %2, %3
+  %g2 = zext i16 %4 to i64
+  %h2 = getelementptr i64, ptr %5, i64 %6
+  br label %c
+c:
+  %s = phi i32 [ %s1, %a ], [ %s2, %b ]
+  %p = phi i32 [ %c1, %a ], [ %c2, %b ]
+  %t = phi i32 [ %t1, %a ], [ %t2, %b ]
+  %u = phi i32 [ %u1, %a ], [ %u2, %b ]
+  %f = phi i32 [ %f1, %a ], [ %f2, %b ]
+  %g = phi i64 [ %g1, %a ], [ %g2, %b ]
+  %h = phi ptr [ %h1, %a ], [ %h2, %b ]
+  call void @use(i32 %s)
+  call void @use(i32 %p)
+  call void @use(i32 %t)
+  call void @use(i32 %u)
+  call void @use(i32 %f)
+  %gep = getelementptr i8, ptr %h, i64 %g
+  call void @usep(ptr %gep)
+  ret void
+}
+
+; Nothing comes before a landing pad.
+; CHECK-LABEL: @sink_landingpad
+; CHECK:       phi i32
+; CHECK-NEXT:  landingpad
+define void @sink_landingpad(i32 %0, i32 %1, i32 %2) personality ptr null {
+  %a = add i32 %0, %2
+  invoke void @use(i32 1) to label %n unwind label %u
+n:
+  %b = add i32 %1, %2
+  invoke void @use(i32 2) to label %r unwind label %u
+u:
+  %p = phi i32 [ %a, %3 ], [ %b, %n ]
+  %l = landingpad { ptr, i32 } cleanup
+  call void @use(i32 %p)
+  resume { ptr, i32 } %l
+r:
+  ret void
+}
+
+; Offsets from the same pointer or symbol; less than says nothing without a flag.
+; CHECK-LABEL: @compare_offsets
+; CHECK-NEXT:  [[A:%.*]] = getelementptr i8, ptr %0, i64 8
+; CHECK-NEXT:  [[B:%.*]] = getelementptr i8, ptr %0, i64 4
+; CHECK-NEXT:  [[L:%.*]] = icmp ult ptr [[B]], [[A]]
+; CHECK-NEXT:  [[C:%.*]] = getelementptr i8, ptr %1, i64 8
+; CHECK-NEXT:  [[E:%.*]] = icmp eq ptr [[A]], [[C]]
+; CHECK-NEXT:  call void @tests(i1 true, i1 false, i1 true, i1 false, i1 true, i1 [[L]], i1 [[E]])
+@two = external global [2 x i32]
+define void @compare_offsets(ptr %0, ptr %1) {
+  %a = getelementptr i8, ptr %0, i64 8
+  %a2 = getelementptr i32, ptr %0, i64 2
+  %b = getelementptr i8, ptr %0, i64 4
+  %t = icmp eq ptr %a, %a2
+  %u = icmp eq ptr %a, %b
+  %v = icmp ne ptr %b, %0
+  %w = icmp ne ptr getelementptr (i8, ptr @two, i64 4), getelementptr (i32, ptr @two, i64 1)
+  %x = icmp ne ptr getelementptr (i8, ptr @two, i64 8), @two
+  %l = icmp ult ptr %b, %a
+  %c = getelementptr i8, ptr %1, i64 8
+  %e = icmp eq ptr %a, %c
+  call void @tests(i1 %t, i1 %u, i1 %v, i1 %w, i1 %x, i1 %l, i1 %e)
+  ret void
+}
+declare void @tests(i1, i1, i1, i1, i1, i1, i1)
+
+; X > Y - 1 is X >= Y if Y - 1 does not wrap.
+; CHECK-LABEL: @compare_next
+; CHECK:       icmp sge i32 %0, %1
+; CHECK-NEXT:  icmp slt i32 %0, %1
+; CHECK-NEXT:  icmp sgt i32 %0, %1
+; CHECK-NEXT:  icmp ule i32 %0, %1
+; CHECK-NEXT:  icmp sgt i32 %1, %0
+; CHECK-NEXT:  icmp sgt i32 %0, %{{[2-9]}}
+; CHECK-NEXT:  icmp sge i32 %0, %{{[2-9]}}
+; CHECK-NEXT:  icmp slt i32 %0, %{{[2-9]}}
+; CHECK-NEXT:  icmp eq i32 %0, %{{[2-9]}}
+; CHECK-NEXT:  icmp ugt i32 %0, %{{[2-9]}}
+; CHECK-NEXT:  icmp slt i1 %2, %{{[4-9]|10}}
+; CHECK:       [[Z:%.*]] = shl nsw i32 %1, 1
+; CHECK-NEXT:  icmp sge i32 %0, [[Z]]
+define void @compare_next(i32 %0, i32 %1, i1 %2, i1 %3) {
+  %d = add nsw i32 %1, -1
+  %u = add nsw i32 %1, 1
+  %v = add nuw i32 %1, 1
+  %w = add nuw i32 %1, -1
+  %x = add i32 %1, -1
+  %y = add i1 %3, true
+  %y2 = add nsw i1 %3, true
+  %a = icmp sgt i32 %0, %d
+  %b = icmp sle i32 %0, %d
+  %c = icmp sge i32 %0, %u
+  %e = icmp ult i32 %0, %v
+  %f = icmp sle i32 %1, %d
+  %f2 = icmp sge i32 %d, %0
+  %g = icmp sgt i32 %0, %x
+  %h = icmp sge i32 %0, %d
+  %i = icmp slt i32 %0, %v
+  %j = icmp eq i32 %0, %u
+  %k = icmp ugt i32 %0, %w
+  %l = icmp slt i1 %2, %y2
+  %z = shl nsw i32 %1, 1
+  %m = icmp sge i32 %0, %z
+  call void @tests(i1 %a, i1 %b, i1 %c, i1 %e, i1 %f2, i1 %g, i1 %h)
+  call void @tests(i1 %i, i1 %j, i1 %k, i1 %l, i1 %m, i1 0, i1 0)
+  ret void
+}
+
+; Only the constant data that the program cannot replace, up to its end.
+; CHECK-LABEL: @strlen_of_constant
+; CHECK-NEXT:  [[C:%.*]] = call i64 @strlen(ptr @no_nul)
+; CHECK-NEXT:  [[D:%.*]] = call i64 @strlen(ptr @variable)
+; CHECK-NEXT:  [[E:%.*]] = call i64 @strlen(ptr @replaceable)
+; CHECK-NEXT:  [[F:%.*]] = call i64 @strlen(ptr getelementptr (i8, ptr @string, i64 6))
+; CHECK-NEXT:  [[G:%.*]] = call i64 @strlen(ptr @string) #
+; CHECK-NEXT:  call void @lengths(i64 3, i64 1, i64 [[C]], i64 [[D]], i64 [[E]], i64 [[F]], i64 [[G]])
+@string = constant [6 x i8] c"abc\00d\00"
+@no_nul = constant [2 x i8] c"ab"
+@variable = global [2 x i8] c"a\00"
+@replaceable = weak constant [2 x i8] c"a\00"
+define void @strlen_of_constant() {
+  %a = call i64 @strlen(ptr @string)
+  %b = call i64 @strlen(ptr getelementptr (i8, ptr @string, i64 4))
+  %c = call i64 @strlen(ptr @no_nul)
+  %d = call i64 @strlen(ptr @variable)
+  %e = call i64 @strlen(ptr @replaceable)
+  %f = call i64 @strlen(ptr getelementptr (i8, ptr @string, i64 6))
+  %g = call i64 @strlen(ptr @string) nobuiltin
+  call void @lengths(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g)
+  ret void
+}
+declare i64 @strlen(ptr)
+declare void @lengths(i64, i64, i64, i64, i64, i64, i64)
+
+; The program may define these functions.
+; CHECK-LABEL: @no_builtins
+; CHECK-NEXT:  call i64 @strlen(ptr @string)
+; CHECK-NEXT:  call double @pow(double %0, double 1.000000e+00)
+define i64 @no_builtins(double %0) "no-builtins" {
+  %a = call i64 @strlen(ptr @string)
+  %b = call double @pow(double %0, double 1.0)
+  call void @usef(double %b)
+  ret i64 %a
+}
+
+; %e reaches over the end, and %h is behind it; %g has no constant in bytes.
+; CHECK-LABEL: @load_of_constant
+; CHECK-NEXT:  [[E:%.*]] = load i32, ptr getelementptr (i8, ptr @ints, i64 5)
+; CHECK-NEXT:  [[F:%.*]] = load volatile i32, ptr @ints
+; CHECK-NEXT:  [[G:%.*]] = load ptr, ptr @ints
+; CHECK-NEXT:  [[H:%.*]] = load i8, ptr getelementptr (i8, ptr @ints, i64 9)
+; CHECK-NEXT:  call void @loads(i32 1, i32 -2, i16 -512, double 2.500000e+00, i32 [[E]], i32 [[F]], ptr [[G]], i8 [[H]])
+@ints = constant [2 x i32] [i32 1, i32 -2]
+@doubles = constant [2 x double] [double 1.0, double 2.5]
+define void @load_of_constant() {
+  %a = load i32, ptr @ints
+  %b = load i32, ptr getelementptr (i8, ptr @ints, i64 4)
+  %c = load i16, ptr getelementptr (i8, ptr @ints, i64 3)
+  %d = load double, ptr getelementptr (i8, ptr @doubles, i64 8)
+  %e = load i32, ptr getelementptr (i8, ptr @ints, i64 5)
+  %f = load volatile i32, ptr @ints
+  %g = load ptr, ptr @ints
+  %h = load i8, ptr getelementptr (i8, ptr @ints, i64 9)
+  call void @loads(i32 %a, i32 %b, i16 %c, double %d, i32 %e, i32 %f, ptr %g, i8 %h)
+  ret void
+}
+declare void @loads(i32, i32, i16, double, i32, i32, ptr, i8)
+
+declare i32 @no_effect(i32) nounwind willreturn memory(none)
+declare i32 @effect(i32)
+
+; Neither callee has the type of its call, yet each has its own attributes.
+; CHECK-LABEL: @wrong_type
+; CHECK-NEXT:    call void @effect()
+; CHECK-NEXT:    ret void
+define void @wrong_type() {
+  call void @no_effect()
+  call void @effect()
+  ret void
+}
+
+; Ops that only change bits which the last one drops go, and so do flags.
+; CHECK-LABEL: @unread_bits
+; CHECK-NEXT:    [[A:%.*]] = or i32 %0, 128
+; CHECK-NEXT:    [[A8:%.*]] = trunc i32 [[A]] to i8
+; CHECK-NEXT:    call void @use8(i8 [[A8]])
+; CHECK-NEXT:    [[B:%.*]] = add i32 %0, %1
+; CHECK-NEXT:    [[B8:%.*]] = trunc i32 [[B]] to i8
+; CHECK-NEXT:    call void @use8(i8 [[B8]])
+; CHECK-NEXT:    [[C:%.*]] = shl i32 %0, 24
+; CHECK-NEXT:    call void @use(i32 [[C]])
+; CHECK-NEXT:    [[D:%.*]] = lshr i32 %0, 8
+; CHECK-NEXT:    call void @use(i32 [[D]])
+; CHECK-NEXT:    ret void
+define void @unread_bits(i32 %0, i32 %1) {
+  %a1 = and i32 %0, 127
+  %a2 = or i32 %a1, 128
+  %a = trunc i32 %a2 to i8
+  call void @use8(i8 %a)
+  %b1 = and i32 %0, 255
+  %b2 = or i32 %1, 256
+  %b3 = add nuw i32 %b1, %b2
+  %b = trunc nuw i32 %b3 to i8
+  call void @use8(i8 %b)
+  %c1 = trunc i32 %0 to i8
+  %c2 = sext i8 %c1 to i32
+  %c = shl nsw i32 %c2, 24
+  call void @use(i32 %c)
+  %d1 = xor i32 %0, 255
+  %d = lshr exact i32 %d1, 8
+  call void @use(i32 %d)
+  ret void
+}
+declare void @use8(i8)
+
+; Each mask has a bit that is read: a carry, a sign, the lowest that a shift
+; keeps. The first value has another user.
+; CHECK-LABEL: @read_bits
+; CHECK-COUNT-4: and i32
+; CHECK:         ret void
+define void @read_bits(i32 %0, i32 %1) {
+  %a1 = and i32 %0, 127
+  %a2 = or i32 %a1, 128
+  %a = trunc i32 %a2 to i8
+  call void @use8(i8 %a)
+  call void @use(i32 %a2)
+  %b1 = and i32 %0, -2
+  %b2 = add i32 %b1, %1
+  %b = and i32 %b2, 128
+  call void @use(i32 %b)
+  %c1 = and i32 %0, 65535
+  %c2 = ashr i32 %c1, 4
+  %c = trunc i32 %c2 to i16
+  call void @use16(i16 %c)
+  ret void
+}
+declare void @use16(i16)
+
+; An op without overflow takes what its operands were extended from; one of
+; which only the low bits are read, the narrow operands. Others stay.
+; CHECK-LABEL: @extend_before
+; CHECK-NEXT:  [[X:%.*]] = zext i16 %0 to i64
+; CHECK-NEXT:  [[Y:%.*]] = zext i16 %1 to i64
+; CHECK-NEXT:  sub nsw i64 [[X]], [[Y]]
+define i64 @extend_before(i16 %0, i16 %1) {
+  %x = zext i16 %0 to i32
+  %y = zext i16 %1 to i32
+  %d = sub nsw i32 %x, %y
+  %r = sext i32 %d to i64
+  ret i64 %r
+}
+
+; CHECK-LABEL: @narrow_op
+; CHECK-NEXT:  [[X:%.*]] = load i16
+; CHECK-NEXT:  add i16 [[X]], -1
+define void @narrow_op(ptr %0) {
+  %x = load i16, ptr %0
+  %y = zext i16 %x to i32
+  %d = add nsw i32 %y, -1
+  %r = trunc i32 %d to i16
+  store i16 %r, ptr %0
+  ret void
+}
+
+; CHECK-LABEL: @may_wrap
+; CHECK:         sub i32
+; CHECK-NEXT:    sext i32
+define i64 @may_wrap(i32 %0, i16 %1) {
+  %y = zext i16 %1 to i32
+  %d = sub i32 %0, %y
+  %r = sext i32 %d to i64
+  ret i64 %r
+}
+
+; x == null ? null : x is x, also the other way round; with another constant it
+; stays.
+; CHECK-LABEL: @select_equal
+; CHECK-NEXT:    call void @usep(ptr %0)
+; CHECK-NEXT:    call void @use(i32 %1)
+; CHECK:         [[Z:%.*]] = select i1 {{.*}}, i32 8, i32 %1
+; CHECK-NEXT:    call void @use(i32 [[Z]])
+define void @select_equal(ptr %0, i32 %1) {
+  %a = icmp eq ptr %0, null
+  %x = select i1 %a, ptr null, ptr %0
+  call void @usep(ptr %x)
+  %b = icmp ne i32 %1, 7
+  %y = select i1 %b, i32 %1, i32 7
+  call void @use(i32 %y)
+  %c = icmp eq i32 %1, 7
+  %z = select i1 %c, i32 8, i32 %1
+  call void @use(i32 %z)
+  ret void
+}
+
+; CHECK-LABEL: @bitcast_back
+; CHECK-NEXT:  ret double %0
+define double @bitcast_back(double %0) {
+  %x = bitcast double %0 to i64
+  %y = bitcast i64 %x to double
+  ret double %y
+}
+
+@sevens = private constant [7 x i8] c"sevens\00"
+declare i32 @memcmp(ptr, ptr, i64)
+declare ptr @strcpy(ptr, ptr)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @strncmp(ptr, ptr, i64)
+
+; Loads that overlap, if only equality matters.
+; CHECK-LABEL: @compare_memory
+; CHECK-NEXT:  [[A:%.*]] = load i32, ptr %0
+; CHECK-NEXT:  [[B:%.*]] = load i32, ptr %1
+; CHECK-NEXT:  xor i32 [[A]], [[B]]
+; CHECK-COUNT-2: i64 3
+; CHECK:       [[O:%.*]] = or i32
+; CHECK-NEXT:  icmp eq i32 [[O]], 0
+; CHECK:       call i32 @memcmp(ptr %0, ptr %1, i64 17)
+; CHECK:       call i32 @memcmp(ptr %0, ptr %1, i64 4)
+define i1 @compare_memory(ptr %0, ptr %1, ptr %2) {
+  %a = call i32 @memcmp(ptr %0, ptr %1, i64 7)
+  %x = icmp eq i32 %a, 0
+  %b = call i32 @memcmp(ptr %0, ptr %1, i64 17)
+  %y = icmp eq i32 %b, 0
+  store i1 %y, ptr %2
+  %c = call i32 @memcmp(ptr %0, ptr %1, i64 4)
+  store i32 %c, ptr %2
+  ret i1 %x
+}
+
+; CHECK-LABEL: @copy_string
+; CHECK-NEXT:  call void @llvm.memcpy{{.*}}(ptr align 1 %0, ptr align 1 @sevens, i64 7, i1 false)
+; CHECK-NEXT:  ret ptr %0
+define ptr @copy_string(ptr %0) {
+  %x = call ptr @strcpy(ptr %0, ptr @sevens)
+  ret ptr %x
+}
+
+; CHECK-LABEL: @compare_strings
+; CHECK-NEXT:  ret i32 -1
+define i32 @compare_strings() {
+  %p = getelementptr i8, ptr @sevens, i64 1
+  %x = call i32 @strcmp(ptr %p, ptr @sevens)
+  ret i32 %x
+}
+
+; Strings end at the first null byte, memory does not. The memory of the last call is not constant.
+; CHECK-LABEL: @compare_bytes
+; CHECK:       store volatile i32 0, ptr %0
+; CHECK-NEXT:  store volatile i32 0, ptr %0
+; CHECK-NEXT:  store volatile i32 -1, ptr %0
+; CHECK-NEXT:  call i32 @memcmp(ptr @b, ptr %0, i64 4)
+@b = private constant [4 x i8] c"b\00\01\02"
+@c = private constant [4 x i8] c"b\00\01\03"
+define void @compare_bytes(ptr %0) {
+  %x = call i32 @strncmp(ptr @b, ptr @c, i64 4)
+  store volatile i32 %x, ptr %0
+  %y = call i32 @memcmp(ptr @b, ptr @c, i64 3)
+  store volatile i32 %y, ptr %0
+  %z = call i32 @memcmp(ptr @b, ptr @c, i64 4)
+  store volatile i32 %z, ptr %0
+  %more = call i32 @memcmp(ptr @b, ptr %0, i64 4)
+  store volatile i32 %more, ptr %0
+  ret void
+}
+
+; Copies and sets some bits.
+; CHECK-LABEL: @bits_in_place
+; CHECK-NEXT:  and i32 %0, 4064
+; CHECK-NEXT:  or i32 {{%.*}}, 4096
+; CHECK-NEXT:  ret i32
+define i32 @bits_in_place(i32 %0) {
+  %x = lshr i32 %0, 5
+  %y = and i32 %x, 127
+  %z = shl i32 %y, 5
+  %a = and i32 %z, -4097
+  %b = or i32 %a, 4096
+  ret i32 %b
+}
+
+; CHECK-LABEL: @float_signs
+; CHECK-NEXT:  [[A:%.*]] = fsub double %1, %0
+; CHECK-NEXT:  [[B:%.*]] = fadd double [[A]], %1
+; CHECK-NEXT:  [[C:%.*]] = fmul double [[B]], %0
+; CHECK-NEXT:  ret double [[C]]
+define double @float_signs(double %0, double %1) {
+  %x = fneg double %0
+  %a = fadd double %x, %1
+  %y = fneg double %1
+  %b = fsub double %a, %y
+  %z = fneg double %b
+  %c = fmul double %z, %x
+  %d = fneg double %c
+  %e = fneg double %d
+  ret double %e
+}
+
+; 3 has no exact reciprocal, and that of 2^127 is denormal.
+; CHECK-LABEL: @float_powers
+; CHECK-NEXT:  fmul float %0, -1.250000e-01
+; CHECK-NEXT:  fadd float [[X:%.*]], [[X]]
+; CHECK-NEXT:  fdiv float {{.*}}, 3.000000e+00
+; CHECK-NEXT:  fdiv float {{.*}}, f0x7F000000
+; CHECK-NEXT:  fmul float {{.*}}, f0x00800000
+define float @float_powers(float %0) {
+  %a = fdiv float %0, -8.0
+  %b = fmul float %a, 2.0
+  %c = fdiv float %b, 3.0
+  %d = fdiv float %c, 0x47E0000000000000
+  %e = fdiv float %d, 0x47D0000000000000
+  ret float %e
+}
+
+; CHECK-LABEL: @bytes(
+; CHECK-NEXT:  [[X:%.*]] = call i32 @llvm.bswap.i32(i32 %0)
+; CHECK-NEXT:  ret i32 [[X]]
+define i32 @bytes(i32 %0) {
+  %a = lshr i32 %0, 8
+  %b = and i32 %a, 16711935
+  %c = and i32 %0, 16711935
+  %d = shl i32 %c, 8
+  %x = or i32 %b, %d
+  %e = shl i32 %x, 16
+  %f = lshr i32 %x, 16
+  %y = or i32 %e, %f
+  ret i32 %y
+}
+
+; One bit is missing.
+; CHECK-LABEL: @most_bytes(
+; CHECK-NOT:     bswap
+; CHECK:       }
+define i32 @most_bytes(i32 %0) {
+  %a = lshr i32 %0, 8
+  %b = and i32 %a, 16711935
+  %c = and i32 %0, 16711934
+  %d = shl i32 %c, 8
+  %x = or i32 %b, %d
+  %e = shl i32 %x, 16
+  %f = lshr i32 %x, 16
+  %y = or i32 %e, %f
+  ret i32 %y
+}
+
+; The mask is useless in 16 bits.
+; CHECK-LABEL: @narrowed_mask(
+; CHECK-NOT:     and
+; CHECK:       }
+define i16 @narrowed_mask(i32 %0) {
+  %a = and i32 %0, 255
+  %b = shl i32 %a, 8
+  %c = trunc i32 %b to i16
+  ret i16 %c
+}
+
+; The second counter starts below 0, the third one may wrap.
+; CHECK-LABEL: @signs(
+; CHECK:         lshr i32 %{{.*}}, 1
+; CHECK-NEXT:    mul nsw i32
+; CHECK-NEXT:    and i32 {{.*}}, 65535
+; CHECK-NEXT:    sdiv i32 {{.*}}, 2
+; CHECK-NEXT:    sdiv i32 {{.*}}, 2
+define void @signs(i32 %0) {
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %1 ], [ %i1, %loop ]
+  %s = phi i32 [ 1325, %1 ], [ %s1, %loop ]
+  %j = phi i32 [ -5, %1 ], [ %j1, %loop ]
+  %k = phi i32 [ 0, %1 ], [ %k1, %loop ]
+  %a = sdiv i32 %i, 2
+  %m = mul nsw i32 %s, 3125
+  %s1 = srem i32 %m, 65536
+  %b = sdiv i32 %j, 2
+  %c = sdiv i32 %k, 2
+  call void (...) @use4(i32 %a, i32 %s1, i32 %b, i32 %c)
+  %i1 = add nsw i32 %i, 1
+  %j1 = add nsw i32 %j, 1
+  %k1 = add i32 %k, 1
+  %d = icmp slt i32 %i, %0
+  br i1 %d, label %loop, label %exit
+exit:
+  ret void
+}
+declare void @use4(...)
+
+; Only %j is needed after the comparison. The bound %b is no counter.
+; CHECK-LABEL: @next_counter(
+; CHECK:         icmp sgt i64 %0, 0
+; CHECK:         [[I:%.*]] = phi i64
+; CHECK:         [[J:%.*]] = add nsw i64 [[I]], 1
+; CHECK-NEXT:    icmp sle i64 [[J]], %0
+; CHECK:         [[K:%.*]] = phi i64
+; CHECK:         [[N:%.*]] = add nsw i64 [[K]], -1
+; CHECK-NEXT:    icmp ne i64 [[N]], 0
+define i64 @next_counter(i64 %0) {
+  %b = add nsw i64 %0, 1
+  %c = icmp sgt i64 %b, 1
+  br i1 %c, label %up, label %exit
+up:
+  %i = phi i64 [ 1, %1 ], [ %j, %up ]
+  call void @use64(i64 %i)
+  %j = add nsw i64 %i, 1
+  %d = icmp sle i64 %j, %0
+  br i1 %d, label %up, label %down
+down:
+  %k = phi i64 [ %0, %up ], [ %n, %down ]
+  call void @use64(i64 %k)
+  %n = add nsw i64 %k, -1
+  %e = icmp ne i64 %n, 0
+  br i1 %e, label %down, label %exit
+exit:
+  ret i64 %b
+}
+declare void @use64(i64)
+
+; The mask has all bits from bit 7 on. The sign and other masks stay.
+; CHECK-LABEL: @high_bits(
+; CHECK-NEXT:    icmp ult i32 %0, 128
+; CHECK-NEXT:    icmp ugt i32 %0, 127
+; CHECK-NEXT:    and i32 %0, -2147483648
+; CHECK:         and i32 %0, 384
+define i4 @high_bits(i32 %0) {
+  %a = and i32 %0, -128
+  %b = icmp eq i32 %a, 0
+  %c = icmp ne i32 %a, 0
+  %d = and i32 %0, -2147483648
+  %e = icmp eq i32 %d, 0
+  %f = and i32 %0, 384
+  %g = icmp eq i32 %f, 0
+  %v = insertelement <4 x i1> poison, i1 %b, i32 0
+  %w = insertelement <4 x i1> %v, i1 %c, i32 1
+  %x = insertelement <4 x i1> %w, i1 %e, i32 2
+  %y = insertelement <4 x i1> %x, i1 %g, i32 3
+  %z = bitcast <4 x i1> %y to i4
+  ret i4 %z
+}
+
+; The other operand may be poison where it is not selected.
+; CHECK-LABEL: @select_or_null
+; CHECK-NEXT:  [[A:%.*]] = icmp ne ptr %2, null
+; CHECK-NEXT:  [[B:%.*]] = select i1 %0, i1 [[A]], i1 false
+; CHECK-NEXT:  [[C:%.*]] = icmp eq ptr %2, null
+; CHECK-NEXT:  [[D:%.*]] = select i1 %0, i1 true, i1 [[C]]
+; CHECK-NEXT:  [[E:%.*]] = icmp eq ptr %2, null
+; CHECK-NEXT:  [[F:%.*]] = select i1 %0, i1 [[E]], i1 true
+; CHECK-NEXT:  [[G:%.*]] = select i1 %1, i1 [[F]], i1 true
+; CHECK-NEXT:  [[H:%.*]] = select i1 %0, ptr %2, ptr @g
+; CHECK-NEXT:  [[I:%.*]] = icmp eq ptr [[H]], null
+; CHECK-NEXT:  call void @tests(i1 [[B]], i1 [[D]], i1 [[G]], i1 [[I]], i1 %0, i1 false, i1 false)
+define void @select_or_null(i1 %0, i1 %1, ptr %2) {
+  %a = select i1 %0, ptr %2, ptr null
+  %b = icmp ne ptr %a, null
+  %c = select i1 %0, ptr null, ptr %2
+  %d = icmp eq ptr %c, null
+  %e = select i1 %1, ptr %a, ptr null
+  %f = icmp eq ptr %e, null
+  %h = select i1 %0, ptr %2, ptr @g
+  %i = icmp eq ptr %h, null
+  %j = select i1 %0, ptr @g, ptr null
+  %k = icmp ne ptr %j, null
+  call void @tests(i1 %b, i1 %d, i1 %f, i1 %i, i1 %k, i1 false, i1 false)
+  ret void
+}
+
+; Two tests of one value are one if a range of values passes both, or either.
+; CHECK-LABEL: @range_tests
+; CHECK-NEXT:  [[A:%.*]] = add i32 %0, -470
+; CHECK-NEXT:  [[B:%.*]] = icmp ult i32 [[A]], 6
+; CHECK-NEXT:  [[C:%.*]] = add i32 %0, -5
+; CHECK-NEXT:  [[D:%.*]] = icmp ult i32 [[C]], -9
+; CHECK-NEXT:  [[E:%.*]] = icmp eq i32 %0, 5
+; CHECK-NEXT:  [[F:%.*]] = icmp ne i32 %0, 5
+; CHECK-NEXT:  [[G:%.*]] = icmp ugt i32 %0, 6
+; CHECK-NEXT:  [[H:%.*]] = icmp slt i32 %0, -3
+; CHECK-NEXT:  [[I:%.*]] = icmp ult i32 %0, 3
+; CHECK-NEXT:  [[J:%.*]] = icmp sgt i32 %0, 7
+; CHECK-NEXT:  call void @ranges(i1 [[B]], i1 [[D]], i1 [[E]], i1 [[F]], i1 [[G]], i1 [[H]], i1 [[I]], i1 [[J]], i1 true, i1 false)
+define void @range_tests(i32 %0) {
+  %a1 = icmp sgt i32 %0, 469
+  %a2 = icmp slt i32 %0, 476
+  %a = select i1 %a1, i1 %a2, i1 false
+  %b1 = icmp slt i32 %0, -4
+  %b2 = icmp sgt i32 %0, 4
+  %b3 = or i1 %b1, %b2
+  %c1 = icmp ugt i32 %0, 4
+  %c2 = icmp ult i32 %0, 6
+  %c = and i1 %c1, %c2
+  %d1 = icmp ult i32 %0, 5
+  %d2 = icmp ugt i32 %0, 5
+  %d = select i1 %d1, i1 true, i1 %d2
+  %e1 = icmp eq i32 %0, 7
+  %e2 = icmp ugt i32 %0, 7
+  %e = or i1 %e1, %e2
+  %f1 = icmp slt i32 %0, 9
+  %f2 = icmp slt i32 %0, -3
+  %f = and i1 %f1, %f2
+  %g1 = add i32 %0, -1
+  %g2 = icmp ult i32 %g1, 2
+  %g3 = icmp eq i32 %0, 0
+  %g = or i1 %g2, %g3
+  %h1 = icmp sgt i32 %0, 7
+  %h2 = icmp ne i32 %0, 3
+  %h = and i1 %h1, %h2
+  %i1 = icmp slt i32 %0, 9
+  %i2 = icmp sgt i32 %0, 2
+  %i = or i1 %i1, %i2
+  %j1 = icmp slt i32 %0, 2
+  %j2 = icmp sgt i32 %0, 9
+  %j = and i1 %j1, %j2
+  call void @ranges(i1 %a, i1 %b3, i1 %c, i1 %d, i1 %e, i1 %f, i1 %g, i1 %h, i1 %i, i1 %j)
+  ret void
+}
+declare void @ranges(i1, i1, i1, i1, i1, i1, i1, i1, i1, i1)
+
+; Two ranges with a gap; an add would be more if both comparisons stay; two values.
+; CHECK-LABEL: @no_range
+; CHECK:       or i1
+; CHECK:       select i1 %{{.*}}, i1 %{{.*}}, i1 false
+; CHECK:       and i1
+define void @no_range(i32 %0, i32 %1) {
+  %a1 = icmp eq i32 %0, 5
+  %a2 = icmp eq i32 %0, 3
+  %a = or i1 %a1, %a2
+  %b1 = icmp sgt i32 %0, 3
+  %b2 = icmp slt i32 %0, 9
+  %b = select i1 %b1, i1 %b2, i1 false
+  %c1 = icmp sgt i32 %1, 3
+  %c = and i1 %c1, %b2
+  call void @tests(i1 %a, i1 %b, i1 %c, i1 %b1, i1 %b2, i1 false, i1 false)
+  ret void
+}
+
+; The other operation gives the same for the constant. Not one that gives another number, or overflows.
+; CHECK-LABEL: @select_equal_result(
+; CHECK-NEXT:    [[A:%.*]] = mul nsw i32 %0, 5
+; CHECK-NEXT:    [[B:%.*]] = xor i32 %0, 3
+; CHECK-NEXT:    call void @use2(i32 [[A]], i32 [[B]])
+; CHECK-NEXT:    [[C:%.*]] = icmp eq i32 %0, 0
+; CHECK-NEXT:    [[D:%.*]] = xor i32 %0, 6
+; CHECK-NEXT:    [[E:%.*]] = select i1 [[C]], i32 5, i32 [[D]]
+; CHECK-NEXT:    [[F:%.*]] = icmp eq i32 %0, 2147483647
+; CHECK-NEXT:    [[G:%.*]] = add nsw i32 %0, 1
+; CHECK-NEXT:    [[H:%.*]] = select i1 [[F]], i32 -2147483648, i32 [[G]]
+; CHECK-NEXT:    call void @use2(i32 [[E]], i32 [[H]])
+define void @select_equal_result(i32 %0) {
+  %a = icmp ne i32 %0, 0
+  %b = mul nsw i32 %0, 5
+  %c = select i1 %a, i32 %b, i32 %0
+  %d = icmp eq i32 %0, 7
+  %e = xor i32 %0, 3
+  %f = select i1 %d, i32 4, i32 %e
+  call void @use2(i32 %c, i32 %f)
+  %g = icmp eq i32 %0, 0
+  %h = xor i32 %0, 6
+  %i = select i1 %g, i32 5, i32 %h
+  %j = icmp eq i32 %0, 2147483647
+  %k = add nsw i32 %0, 1
+  %l = select i1 %j, i32 -2147483648, i32 %k
+  call void @use2(i32 %i, i32 %l)
+  ret void
+}
+declare void @use2(i32, i32)
+
+; Float is enough if the operands are floats and the result is rounded to float.
+; CHECK-LABEL: @narrow_float
+; CHECK:       [[M:%.*]] = fmul float %0, 3.000000e+00
+; CHECK-NEXT:  [[S:%.*]] = call float @llvm.sqrt.f32(float %1)
+; CHECK-NEXT:  [[A:%.*]] = call float @llvm.fabs.f32(float %0)
+; CHECK-NEXT:  [[N:%.*]] = fneg float [[A]]
+; CHECK-NEXT:  fcmp olt float [[N]], %1
+; CHECK:       fmul double {{%.*}}, 1.000000e-01
+; CHECK:       fcmp olt double {{%.*}}, 1.000000e-01
+declare double @llvm.fabs.f64(double)
+declare double @llvm.sqrt.f64(double)
+define float @narrow_float(float %0, float %1, ptr %2) {
+  %x = fpext float %0 to double
+  %y = fpext float %1 to double
+  %a = fmul double %x, 3.0
+  %a1 = fptrunc double %a to float
+  %b = call double @llvm.sqrt.f64(double %y)
+  %b1 = fptrunc double %b to float
+  %c = call double @llvm.fabs.f64(double %x)
+  %d = fneg double %c
+  %e = fcmp olt double %d, %y
+  store i1 %e, ptr %2
+  ; Float has no 0.1.
+  %g = fmul double %x, 1.000000e-01
+  %h = fptrunc double %g to float
+  store float %h, ptr %2
+  %i = fcmp olt double %x, 1.000000e-01
+  store i1 %i, ptr %2
+  %r = fsub float %a1, %b1
+  ret float %r
+}

@@ -1,0 +1,594 @@
+//===- Frontend.cpp - From a source file to tokens ------------------------===//
+#include "Frontend.h"
+#include "Front/Unit.h"
+#include "Parse/Parser.h"
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <optional>
+#include <unistd.h>
+
+namespace lamvil {
+// Returns whether `name` is a standard.
+static bool parseStandard(std::string_view name, LangOptions &lang) {
+  static constexpr struct {
+    std::string_view name;
+    LangOptions::Standard standard;
+  } names[] = {
+      {"c99", LangOptions::C99},     {"c9x", LangOptions::C99},     {"c11", LangOptions::C11},
+      {"c1x", LangOptions::C11},     {"c17", LangOptions::C17},     {"c18", LangOptions::C17},
+      {"c23", LangOptions::C23},     {"c2x", LangOptions::C23},     {"c++98", LangOptions::CXX98},
+      {"c++03", LangOptions::CXX98}, {"c++11", LangOptions::CXX11}, {"c++0x", LangOptions::CXX11},
+      {"c++14", LangOptions::CXX14}, {"c++1y", LangOptions::CXX14}, {"c++17", LangOptions::CXX17},
+      {"c++1z", LangOptions::CXX17}, {"c++20", LangOptions::CXX20}, {"c++2a", LangOptions::CXX20},
+      {"c++23", LangOptions::CXX23}, {"c++2b", LangOptions::CXX23}, {"c++26", LangOptions::CXX26},
+      {"c++2c", LangOptions::CXX26},
+  };
+  lang.gnu = name.starts_with("gnu");
+  std::string plain = lang.gnu ? "c" + std::string(name.substr(3)) : std::string(name);
+  for (auto [n, standard] : names)
+    if (n == plain) {
+      lang.standard = standard;
+      return true;
+    }
+  return false;
+}
+
+// All mean a line table in DWARF 5.
+static constexpr std::string_view debug_options[] = {"-g",    "-g1",     "-g2",       "-g3",
+                                                     "-ggdb", "-gdwarf", "-gdwarf-5", "-gline-tables-only"};
+
+// Only for the linker. The value of one may be the next argument.
+static bool isLinkerOption(std::string_view arg) {
+  return startsWithOneOf(arg, {"-l", "-L", "-B", "-T",
+                               "--ld-path=", "-fuse-ld=", "-rtlib=", "--rtlib=", "-unwindlib=", "--unwindlib="}) ||
+         isOneOf(arg, {"-Xlinker",
+                       "-z",
+                       "-u",
+                       "-e",
+                       "-rpath",
+                       "-r",
+                       "-s",
+                       "-static",
+                       "-shared",
+                       "-rdynamic",
+                       "-pie",
+                       "-no-pie",
+                       "-nopie",
+                       "-static-pie",
+                       "-static-libgcc",
+                       "-shared-libgcc",
+                       "-static-libstdc++",
+                       "-nostdlib",
+                       "-nostdlib++",
+                       "-nodefaultlibs",
+                       "-nostartfiles",
+                       "-nolibc",
+                       "-stdlib=libstdc++",
+                       "-fuse-linker-plugin",
+                       "-fno-use-linker-plugin"});
+}
+
+// Changes nothing that the front end does.
+static bool isIgnored(std::string_view arg) {
+  if (startsWithOneOf(arg, {"-W", "-g", "-R", "-Qunused", "-fdiagnostics", "-fcolor", "-fno-color", "-mtune=",
+                            "--target=", "-mmacosx-version-min=", "-mmacos-version-min=", "-pedantic", "-O", "-M"}))
+    return true;
+  static constexpr std::string_view names[] = {
+      "-c",
+      "-fsyntax-only",
+      "-E",
+      "-P",
+      "-v",
+      "-w",
+      "-m64",
+      "-march=x86-64",
+      "-pipe",
+      "-fPIC",
+      "-fpic",
+      "-fPIE",
+      "-fpie",
+      "-fno-PIC",
+      "-fno-pic",
+      "-fno-PIE",
+      "-fno-pie",
+      "-fexceptions",
+      "-fno-exceptions",
+      "-frtti",
+      "-fno-rtti",
+      "-funsigned-char",
+      "-fsigned-char",
+      "-pthread",
+      "-ffunction-sections",
+      "-fno-function-sections",
+      "-fdata-sections",
+      "-fno-data-sections",
+      "-fomit-frame-pointer",
+      "-fno-omit-frame-pointer",
+      "-fno-strict-aliasing",
+      "-fstrict-aliasing",
+      "-fdefine-target-os-macros",
+      "-fno-define-target-os-macros",
+      "-fno-builtin",
+      "-fbuiltin",
+      "-fcommon",
+      "-fno-common",
+      "-fno-stack-protector",
+      "-fno-ident",
+      "-fexpensive-optimizations",
+      "-fno-ipa-cp",
+      "-fno-trapping-math",
+      "-fno-math-errno",
+      "-fwrapv",
+      "-fno-wrapv",
+      "-fmath-errno",
+      "-fno-semantic-interposition",
+      "-fsemantic-interposition",
+      "-fno-lto",
+      "-fno-unroll-loops",
+      "-funroll-loops",
+      "-fno-inline",
+      "-fno-vectorize",
+      "-fvectorize",
+      "-fno-slp-vectorize",
+      "-fintegrated-as",
+      "-fgnu89-inline",
+      "-ffp-contract=off",
+      "-ffp-contract=on",
+      "-nostdinc",
+      "-nostdinc++",
+  };
+  return std::find(std::begin(names), std::end(names), arg) != std::end(names);
+}
+
+static void addDirectories(const char *list, std::vector<IncludeDirectory> &dirs) {
+  std::string_view s = list;
+  while (!s.empty()) {
+    size_t n = std::min(s.find(':'), s.size());
+    dirs.push_back({std::string(s.substr(0, n)), true});
+    s.remove_prefix(std::min(n + 1, s.size()));
+  }
+}
+
+void setMacOSVersion(std::string_view version, Triple &target) {
+  unsigned numbers[2] = {};
+  const char *p = version.data(), *const end = p + version.size();
+  for (unsigned &n : numbers)
+    if (p = std::from_chars(p, end, n).ptr; p == end || *p++ != '.')
+      break;
+  if (numbers[0])
+    target.macos_version = numbers[0] << 8 | (numbers[1] & 255);
+}
+
+bool parseTriple(std::string_view triple, Triple &target) {
+  const std::string_view arch = triple.substr(0, triple.find('-'));
+  if (triple == "arm64" || ((arch == "arm64" || arch == "aarch64") && triple.find("-apple-") != triple.npos &&
+                            (triple.find("macos") != triple.npos || triple.find("darwin") != triple.npos))) {
+    target.arch = Arch::AArch64, target.os = OS::MacOS;
+    if (const size_t version = triple.find("macosx"); version != triple.npos)
+      setMacOSVersion(triple.substr(version + strlen("macosx")), target);
+    return true;
+  }
+  if (arch == "x86_64" && triple.find("linux") != triple.npos) {
+    target = {};
+    return true;
+  }
+  return false;
+}
+
+// Where the headers of macOS are: those of the SDK, and those of clang between them.
+static std::vector<IncludeDirectory> macOSDirectories(std::string sdk, bool has_cxx_dirs, bool is_cxx) {
+  if (const char *root = getenv("SDKROOT"); sdk.empty() && root)
+    sdk = root;
+  if (sdk.empty())
+    sdk = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
+  std::vector<IncludeDirectory> dirs, clang;
+  if (is_cxx && has_cxx_dirs)
+    dirs.push_back({sdk + "/usr/include/c++/v1", true});
+  addDirectories(LAMVIL_C_INCLUDE_DIRS, clang);
+  for (IncludeDirectory &d : clang)
+    if (d.path.find("/clang/") != std::string::npos)
+      dirs.push_back(std::move(d));
+  dirs.push_back({sdk + "/usr/local/include", true});
+  dirs.push_back({sdk + "/usr/include", true});
+  return dirs;
+}
+
+FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_view source, bool is_cxx_driver,
+                                 Triple target)
+    : target(target) {
+  auto reject = [&](std::string_view what) {
+    if (unsupported.empty())
+      unsupported = what;
+  };
+  LangOptions &lang = preprocessor.lang;
+  PredefineOptions predefine;
+  predefine.pic_level = 2, predefine.is_pie = !target.isMacOS();
+  std::string_view standard, language;
+  std::string sdk;
+  std::vector<IncludeDirectory> system, after;
+  bool has_standard_dirs = true, has_cxx_dirs = true;
+  bool has_target = false;
+  auto add_target = [&](std::string_view target, bool quoted) {
+    if (has_target)
+      dep_targets += ' ';
+    has_target = true;
+    for (char ch : target) {
+      if (quoted && (ch == ' ' || ch == '#'))
+        dep_targets += '\\';
+      if (quoted && ch == '$')
+        dep_targets += '$';
+      dep_targets += ch;
+    }
+  };
+  auto define = [&](std::string_view d) {
+    const size_t equal = d.find('=');
+    preprocessor.command_line += "#define " + std::string(d.substr(0, equal)) + " " +
+                                 (equal == d.npos ? "1" : std::string(d.substr(equal + 1))) + "\n";
+  };
+  for (size_t i = 0; i < args.size(); ++i) {
+    std::string_view arg = args[i];
+    if (!arg.starts_with('-') || arg == "-")
+      continue;
+    // The value of an option that has one, joined or as the next argument.
+    std::string_view value;
+    auto is = [&](std::string_view option) {
+      if (!arg.starts_with(option))
+        return false;
+      value = arg.substr(option.size());
+      if (value.empty() && i + 1 != args.size())
+        value = args[++i];
+      return true;
+    };
+    auto flag = [&](std::string_view on, bool &variable) {
+      if (arg == on)
+        variable = true;
+      else if (arg.starts_with("-fno-") && arg.substr(5) == on.substr(2))
+        variable = false;
+    };
+    if (arg.starts_with("-ferror-limit=")) {
+      error_limit = strtoul(arg.data() + strlen("-ferror-limit="), nullptr, 10);
+    } else if (arg.starts_with("-std=")) {
+      standard = arg.substr(5);
+    } else if (arg == "-MD" || arg == "-MMD") {
+      has_dep_output = true;
+      omits_system_deps = arg == "-MMD";
+    } else if (arg == "-MP") {
+      has_phony_deps = true;
+    } else if (is("-MF")) {
+      dep_file = value;
+    } else if (is("-MT")) {
+      add_target(value, false);
+    } else if (is("-MQ")) {
+      add_target(value, true);
+    } else if (is("-D")) {
+      define(value);
+    } else if (is("-U")) {
+      preprocessor.command_line += "#undef " + std::string(value) + "\n";
+    } else if (is("-isystem")) {
+      system.push_back({std::string(value), true});
+    } else if (is("-isysroot")) {
+      sdk = value;
+    } else if (is("-target") || is("-arch")) {
+      // The driver has read it.
+    } else if (is("-iquote")) {
+      preprocessor.quote_directories.push_back(std::string(value));
+    } else if (is("-idirafter")) {
+      after.push_back({std::string(value), true});
+    } else if (is("-include")) {
+      preprocessor.includes.push_back(std::string(value));
+    } else if (is("-I")) {
+      preprocessor.directories.push_back({std::string(value), false});
+    } else if (is("-x")) {
+      language = value;
+    } else if (is("-o")) {
+    } else if (isLinkerOption(arg)) {
+      i += arg == "-Xlinker";
+    } else if (isIgnored(arg)) {
+      is_plain |= arg == "-P";
+      if (arg == "-w")
+        warnings = {.return_type = false};
+      if (arg == "-Werror" || arg == "-Wno-error")
+        warnings_are_errors = arg == "-Werror";
+      if (arg.starts_with("-W")) {
+        const bool is_on = !arg.starts_with("-Wno-");
+        const std::string_view name = arg.substr(is_on ? 2 : 5);
+        if (name == "return-type")
+          warnings.return_type = is_on;
+        else if (name == "all" || name == "most" || name == "uninitialized")
+          warnings.uninitialized = is_on;
+        else if (name == "implicit-fallthrough")
+          warnings.implicit_fallthrough = is_on;
+      }
+      has_standard_dirs &= arg != "-nostdinc";
+      has_cxx_dirs &= arg != "-nostdinc++";
+      if (arg.starts_with("-O"))
+        lowering.opt_level = predefine.opt_level = arg == "-O0"                     ? 0
+                                                   : arg == "-O"                    ? 1
+                                                   : arg[2] >= '1' && arg[2] <= '9' ? arg[2] - '0'
+                                                                                    : 2;
+      predefine.pthread |= arg == "-pthread";
+      if (arg == "-Wno-implicit-function-declaration" || arg == "-Wno-error=implicit-function-declaration" ||
+          arg == "-Wno-implicit")
+        parser.implicit_functions = true;
+      if (isOneOf(arg, {"-Wno-implicit-int", "-Wno-error=implicit-int", "-Wno-implicit"}))
+        parser.implicit_int = true;
+      if (arg == "-Wno-incompatible-pointer-types" || arg == "-Wno-error=incompatible-pointer-types")
+        parser.incompatible_pointers = true;
+      if (arg == "-Wno-incompatible-function-pointer-types" || arg == "-Wno-error=incompatible-function-pointer-types")
+        parser.incompatible_functions = true;
+      if (arg == "-Wno-int-conversion" || arg == "-Wno-error=int-conversion")
+        parser.int_conversions = true;
+      if (arg == "-Wno-narrowing" || arg == "-Wno-c++11-narrowing" || arg == "-Wno-error=narrowing" ||
+          arg == "-Wno-error=c++11-narrowing")
+        parser.narrowing = true;
+      flag("-fexceptions", preprocessor.exceptions);
+      flag("-frtti", preprocessor.rtti);
+      flag("-fgnu89-inline", parser.gnu89_inline);
+      flag("-fcommon", parser.common);
+      flag("-fstrict-aliasing", lowering.strict_aliasing);
+      flag("-fwrapv", parser.wrapv);
+      if (arg.starts_with("-ffp-contract="))
+        lowering.contracts = arg == "-ffp-contract=on";
+      flag("-fbuiltin", parser.builtin);
+      flag("-fdefine-target-os-macros", predefine.target_os);
+      if (arg == "-g0")
+        has_debug_info = false;
+      else if (std::find(std::begin(debug_options), std::end(debug_options), arg) != std::end(debug_options))
+        has_debug_info = true;
+      else if (arg.starts_with("-gdwarf") || arg.starts_with("-ggdb"))
+        reject(arg);
+      if (arg.ends_with("signed-char"))
+        parser.unsigned_char = arg == "-funsigned-char";
+      std::string_view f = arg.substr(std::min<size_t>(2, arg.size()));
+      bool is_off = f.starts_with("no-");
+      f.remove_prefix(is_off ? 3 : 0);
+      if (!target.isMacOS() && arg.starts_with("-f") && (f == "PIC" || f == "pic" || f == "PIE" || f == "pie")) {
+        uint8_t level = is_off ? 0 : f[0] == 'P' ? 2 : 1;
+        predefine.pic_level = level;
+        predefine.is_pie = level && (f[2] == 'E' || f[2] == 'e');
+      }
+    } else if (arg.starts_with("-fvisibility=")) {
+      value = arg.substr(strlen("-fvisibility="));
+      lowering.visibility = value == "hidden"      ? Visibility::Hidden
+                            : value == "protected" ? Visibility::Protected
+                                                   : Visibility::Default;
+      if (value == "internal")
+        reject(arg);
+    } else {
+      reject(arg.substr(0, arg.find('=')));
+      // Its value is no option.
+      if (arg == "-Xclang" || arg == "-mllvm" || arg == "-imacros")
+        ++i;
+    }
+  }
+  std::string_view extension = source.substr(std::min(source.rfind('.'), source.size()));
+  bool is_cxx = language.empty() || language == "none" ? is_cxx_driver || (extension != ".c" && extension != ".i")
+                                                       : language == "c++";
+  if (extension == ".i" || extension == ".ii" || language.ends_with("cpp-output"))
+    reject("preprocessed input");
+  if (getenv("CPATH") || getenv(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH"))
+    reject("CPATH");
+  lang.standard = is_cxx ? LangOptions::CXX17 : LangOptions::C17;
+  if (!standard.empty() && (!parseStandard(standard, lang) || lang.isCXX() != is_cxx))
+    reject("-std=" + std::string(standard));
+
+  predefine.lang = parser.lang = lang;
+  predefine.target = parser.target = target;
+  predefine.exceptions = preprocessor.exceptions, predefine.rtti = preprocessor.rtti, parser.rtti = preprocessor.rtti;
+  predefine.unsigned_char = parser.unsigned_char, predefine.gnu89_inline = parser.gnu89_inline;
+  preprocessor.predefines = predefinedMacros(predefine);
+  if (is_cxx && !target.isMacOS())
+    preprocessor.predefines += "#define _GNU_SOURCE 1\n";
+  for (bool *option : {&parser.implicit_functions, &parser.implicit_int})
+    *option &= !is_cxx && lang.standard != LangOptions::C23;
+  parser.inline_definitions = lowering.opt_level > 0;
+  lowering.is_cxx = is_cxx;
+  lowering.pic_level = predefine.pic_level, lowering.is_pie = predefine.is_pie || target.isMacOS();
+  lowering.common = parser.common, lowering.wrapv = parser.wrapv;
+  lowering.exceptions = is_cxx && preprocessor.exceptions, lowering.rtti = preprocessor.rtti;
+
+  std::vector<IncludeDirectory> &dirs = preprocessor.directories;
+  if (has_standard_dirs && target.isMacOS()) {
+    const std::vector<IncludeDirectory> standard_dirs = macOSDirectories(sdk, has_cxx_dirs, is_cxx);
+    system.insert(system.end(), standard_dirs.begin(), standard_dirs.end());
+  } else if (has_standard_dirs && !(is_cxx && !has_cxx_dirs)) {
+    addDirectories(is_cxx ? LAMVIL_CXX_INCLUDE_DIRS : LAMVIL_C_INCLUDE_DIRS, system);
+  } else if (has_standard_dirs) {
+    addDirectories(LAMVIL_C_INCLUDE_DIRS, system);
+  }
+  system.insert(system.end(), after.begin(), after.end());
+  // A directory that is also a system one is only there.
+  std::erase_if(dirs, [&](const auto &d) {
+    return std::any_of(system.begin(), system.end(), [&](const auto &s) { return s.path == d.path; });
+  });
+  dirs.insert(dirs.end(), system.begin(), system.end());
+  for (size_t i = 0; i < dirs.size();) {
+    auto same = [&](const auto &d) { return d.path == dirs[i].path; };
+    if (std::any_of(dirs.begin(), dirs.begin() + i, same))
+      dirs.erase(dirs.begin() + i);
+    else
+      ++i;
+  }
+}
+
+// The rule for make.
+static bool writeDependencies(const SourceManager &sources, const FrontendOptions &options) {
+  std::vector<std::string_view> files;
+  // What is first read is the main file, although others of the command line are entered before.
+  for (const SourceText *file : sources.entered())
+    if (!(options.omits_system_deps && file->is_system))
+      files.push_back(file->path);
+  std::string out = options.dep_targets + ":";
+  auto add = [&](std::string_view file) {
+    for (char ch : file) {
+      if (ch == ' ' || ch == '#')
+        out += '\\';
+      if (ch == '$')
+        out += '$';
+      out += ch;
+    }
+  };
+  if (options.dep_targets.empty())
+    out.insert(0, options.default_dep_target);
+  for (std::string_view file : files)
+    out += out.back() == ':' ? " " : " \\\n  ", add(file);
+  out += '\n';
+  if (options.has_phony_deps)
+    for (std::string_view file : files)
+      if (file != files[0])
+        add(file), out += ":\n";
+  FILE *f = options.dep_file == "-" ? stdout : fopen(options.dep_file.c_str(), "w");
+  bool ok = f && fwrite(out.data(), 1, out.size(), f) == out.size();
+  return f && (f == stdout || !fclose(f)) && ok;
+}
+
+namespace {
+// The warnings, and then the lowering.
+class BodyClient final : public hir::Client {
+  hir::Lowering &lowering;
+  const hir::WarningOptions &options;
+  const SourceManager &sources;
+
+  void takeUses() {
+    first_uses.insert(first_uses.end(), lowering.first_uses.begin(), lowering.first_uses.end());
+    lowering.first_uses.clear();
+  }
+
+public:
+  std::vector<hir::Warning> warnings;
+
+  BodyClient(hir::Lowering &lowering, const hir::WarningOptions &options, const SourceManager &sources)
+      : lowering(lowering), options(options), sources(sources) {
+    lowering.find_definition = [this](const hir::Function &f) { find_definition(f); };
+    lowering.define_class = [this](const hir::Record &r) { define_class(r); };
+    lowering.prepare_name = [this](const hir::Entity &e) { prepare_name(e); };
+  }
+  bool isInHeader(SourceLoc loc) const override { return sources.includedAt(loc); }
+  void check(const hir::Function &f, const hir::Body &body) override {
+    if (options.any() && !sources.isSystem(f.loc))
+      hir::findWarnings(f, body, options, warnings);
+  }
+  void define(const hir::Function &f, const hir::Body &body) override {
+    lowering.define(f, body);
+    takeUses();
+  }
+  void disableContraction() override { lowering.disableContraction(); }
+  bool hasRefused() const override { return !lowering.unsupported.empty(); }
+  void defineVirtualTable(const hir::Record &r) override { lowering.defineVirtualTable(r); }
+  bool defineVariables(hir::TranslationUnit &unit) override {
+    const bool has_changed = lowering.defineVariables(unit);
+    takeUses();
+    return has_changed;
+  }
+};
+} // namespace
+
+static FrontendResult resultOf(const Diagnostics &diags) {
+  if (diags.num_earlier)
+    return {true, "", diags.earlier + (diags.unsupported_reason.empty() ? diags.text : ""), 0};
+  return {diags.has_failed && diags.unsupported_reason.empty(), diags.unsupported_reason, diags.text, 0};
+}
+
+FrontendResult parseSource(Arena &arena, const std::string &source, const FrontendOptions &options, ModuleInfo &m,
+                           std::vector<Func> &functions, Report *times) {
+  double last_time = cpuTimeMs();
+  auto end_phase = [&](std::string_view name) {
+    double now = cpuTimeMs();
+    if (times)
+      times->addTime(name, now - last_time);
+    last_time = now;
+  };
+  // Tokens, types and declarations; nothing in `m` refers to it.
+  Arena parser_arena;
+  SourceManager sources;
+  Diagnostics diags(sources);
+  diags.limit = options.error_limit;
+  Preprocessor pp(options.preprocessor, diags, sources, parser_arena);
+  SourceText *file = sources.open(source);
+  if (!file)
+    return {true, "", "cannot read '" + source + "'\n", 0};
+  pp.run(file);
+  end_phase("preprocessor");
+  if (diags.has_failed)
+    return resultOf(diags);
+
+  m.target = options.target;
+  hir::Lowering lowering(arena, m, functions, options.lowering, sources);
+  char directory[4096];
+  if (options.has_debug_info && getcwd(directory, sizeof(directory))) {
+    constexpr uint32_t lang_c11 = 0x1d;
+    lowering.describeSource(source, arena.save(directory), lang_c11);
+  }
+  // The regions of the pragmas are not known.
+  const hir::WarningOptions warning_options =
+      pp.has_diagnostic_pragma ? hir::WarningOptions{.return_type = false} : options.warnings;
+  BodyClient client(lowering, warning_options, sources);
+  hir::TranslationUnit unit;
+  unit.name = source;
+  // The client calls them until the end.
+  std::optional<front::Unit> front;
+  std::optional<hir::Parser> parser;
+  if (options.uses_new_frontend)
+    front.emplace(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit).run();
+  else
+    parser.emplace(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit).run();
+  if (pp.unmatched && !diags.has_failed && !diags.num_earlier)
+    diags.error(pp.unmatched->loc, std::string("no match for '") + spelling(pp.unmatched->kind) + "'");
+  const bool has_failed = diags.has_failed || diags.num_earlier;
+  if (!has_failed && lowering.unsupported.empty())
+    lowering.finish(unit);
+  end_phase("parser and lowering");
+  FrontendResult result = resultOf(diags);
+  if (!has_failed)
+    result.unsupported = lowering.unsupported;
+  if (has_failed || !result.unsupported.empty())
+    return result;
+  std::vector<hir::Warning> &warnings = client.warnings;
+  std::stable_sort(warnings.begin(), warnings.end(), [](auto &a, auto &b) { return a.loc < b.loc; });
+  for (const hir::Warning &w : warnings) {
+    const PresumedLoc p = sources.presumed(w.loc);
+    result.messages += std::string(p.file) + ":" + std::to_string(p.line) + ":" + std::to_string(p.column) + ": " +
+                       (options.warnings_are_errors ? "error: " : "warning: ") + w.text +
+                       (options.warnings_are_errors ? " [-Werror,-W" : " [-W") + w.name + "]\n";
+  }
+  result.has_errors = options.warnings_are_errors && !warnings.empty();
+  if (!result.has_errors && options.has_dep_output && !writeDependencies(sources, options)) {
+    result.messages += "cannot write '" + options.dep_file + "'\n";
+    result.has_errors = true;
+  }
+  return result;
+}
+
+FrontendResult preprocess(const std::string &source, const std::string &output, bool has_output,
+                          const FrontendOptions &options) {
+  if (!options.unsupported.empty())
+    return {false, options.unsupported, "", 0};
+  Arena arena;
+  SourceManager sources;
+  Diagnostics diags(sources);
+  Preprocessor pp(options.preprocessor, diags, sources, arena);
+  pp.keep_pragmas = has_output;
+  SourceText *file = sources.open(source);
+  if (!file)
+    return {true, "", "cannot read '" + source + "'\n", 0};
+  pp.run(file);
+  FrontendResult result = resultOf(diags);
+  result.num_tokens = pp.tokens.size();
+  if (diags.has_failed || !has_output)
+    return result;
+  std::string text = printTokens(sources, pp.tokens, options.is_plain);
+  bool is_stdout = output.empty() || output == "-";
+  FILE *f = is_stdout ? stdout : fopen(output.c_str(), "w");
+  bool ok = f && fwrite(text.data(), 1, text.size(), f) == text.size();
+  if ((f && !is_stdout && fclose(f)) || !ok) {
+    result.messages += "lamvil: error: cannot write '" + output + "'\n";
+    result.has_errors = true;
+  }
+  if (options.has_dep_output && !writeDependencies(sources, options)) {
+    result.messages += "lamvil: error: cannot write '" + options.dep_file + "'\n";
+    result.has_errors = true;
+  }
+  return result;
+}
+} // namespace lamvil

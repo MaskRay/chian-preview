@@ -1,0 +1,1591 @@
+//===- ParseTypes.cpp - Specifiers, declarators, attributes ---------------===//
+#include "Front/Parser.h"
+
+namespace lamvil::front {
+TypeTree *Parser::typeTree(TypeTreeKind kind, const Token *first, TypeTree *element) {
+  TypeTree *type = arena.create<TypeTree>();
+  type->kind = kind, type->element = element;
+  type->mask = element ? element->mask : 0;
+  type->extent = extent(first);
+  return type;
+}
+
+TypeTree *Parser::qualified(TypeTree *type, unsigned quals, const Token *first) {
+  if (!type || !quals)
+    return type;
+  TypeTree *q = typeTree(TypeTreeKind::Qualified, first, type);
+  q->quals = quals;
+  return q;
+}
+
+//===----------------------------------------------------------------------===//
+// Attributes
+//===----------------------------------------------------------------------===//
+
+bool Parser::atAttributeName() const {
+  if (at(Tok::Identifier) || isKeyword(t->kind))
+    return true;
+  // [[and]]. Brackets have no text.
+  static constexpr Tok brackets[] = {Tok::LParen, Tok::RParen, Tok::LBracket, Tok::RBracket, Tok::LBrace, Tok::RBrace};
+  return isPunctuator(t->kind) && std::ranges::find(brackets, t->kind) == std::end(brackets) &&
+         isIdentifierBody(textOf(*t)[0]);
+}
+
+// Behind the name. Arguments are only read where the analysis uses them.
+bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *space, bool in_brackets,
+                            uint32_t place) {
+  const Token *const first = in_brackets && t[-1].is(Tok::ColonColon) ? t - 2 : t;
+  if (!atAttributeName())
+    return expected("identifier"), false;
+  AttributeTree a;
+  a.scope = space, a.in_brackets = in_brackets;
+  a.name = at(Tok::Identifier) ? t->ident : &u.identifiers.get(textOf(*t));
+  next();
+  const std::span<const Token> list = at(Tok::LParen) ? std::span(t, after(t)) : std::span<const Token>();
+  const WrittenAttribute w = a.written();
+  // "int *__attribute__((a)) x" is about x.
+  if (!in_brackets && (place == AttributePlaces::OnType || place == AttributePlaces::OnChunk))
+    place = 0;
+  a.rule = w.rule(lang.isCXX()), a.is_placed = place;
+  std::string error = a.rule ? w.checkArguments(*a.rule, list) : "";
+  if (a.rule && error.empty())
+    error = w.checkPlace(*a.rule, place);
+  if (!error.empty() || (in_brackets && !a.rule && (!space || !w.spelling()))) {
+    t += list.size();
+    if (!error.empty())
+      find(first, error);
+    return true;
+  }
+  if (at(Tok::LParen)) {
+    const Token *const end = after(t);
+    const std::string_view name = plainAttribute(a.name->name);
+    static constexpr std::string_view with_values[] = {"aligned",    "vector_size",   "ext_vector_type", "constructor",
+                                                       "destructor", "init_priority", "enable_if",       "visibility",
+                                                       "section",    "alias",         "ifunc",           "tls_model",
+                                                       "abi_tag",    "target",        "cleanup"};
+    if (peek().is(Tok::Identifier))
+      a.word = t[1].ident;
+    if (std::find(std::begin(with_values), std::end(with_values), name) != std::end(with_values)) {
+      next();
+      const InBrackets brackets(*this);
+      SmallVector<ExprTree *> args;
+      if (name == "aligned" && startsType() && !peek().is(Tok::LParen)) {
+        a.type = parseTypeName();
+        if (a.type)
+          a.mask |= a.type->mask;
+      } else if (!parseList(args, Tok::RParen)) {
+        return false;
+      }
+      for (const ExprTree *e : args)
+        a.mask |= e->mask;
+      a.args = save(args);
+    }
+    if (is_failed)
+      return false;
+    t = end, is_half_read = false;
+  }
+  a.extent = extent(first);
+  out.push_back(a);
+  return true;
+}
+
+void Parser::checkPlaces(std::span<AttributeTree> attributes, uint32_t place) {
+  for (AttributeTree &a : attributes)
+    if (a.rule && !std::exchange(a.is_placed, true))
+      if (const std::string error = a.written().checkPlace(*a.rule, place); !error.empty())
+        find(&tokens[base + a.extent.first], error);
+}
+
+const Token *Parser::afterAttributes(const Token *p) const {
+  for (;;)
+    if ((p->is(Tok::Attribute) || p->is(Tok::Alignas)) && p[1].is(Tok::LParen))
+      p = after(p + 1);
+    else if (p->is(Tok::LBracket) && p[1].is(Tok::LBracket))
+      p = after(p);
+    else
+      return p;
+}
+
+void Parser::refuseLists() {
+  const Token *const first = t;
+  while (atList())
+    t = after(at(Tok::Alignas) ? t + 1 : t);
+  if (t != first)
+    find(first, "an attribute list cannot appear here");
+}
+
+void Parser::refuseInFront() {
+  const Token *const first = t, *const p = afterAttributes(t);
+  const bool is_gnu = at(Tok::Attribute);
+  if (p->is(Tok::Using) || p->is(Tok::Namespace) || p->is(Tok::Template) || p->is(Tok::StaticAssert) ||
+      (p->is(Tok::Asm) && !is_gnu) || (p->is(Tok::Inline) && p[1].is(Tok::Namespace)) ||
+      (p->is(Tok::Extern) && (p[1].is(Tok::Template) || (p[1].is(Tok::String) && !is_gnu))))
+    t = p;
+  if (t != first && !at(Tok::Using))
+    find(first, "an attribute list cannot appear here");
+  else if (t != first && first->is(Tok::Alignas))
+    find(first, "'alignas' attribute only applies to variables, data members and tag types");
+}
+
+// All that follow, alignas as well.
+void Parser::readAttributes(std::vector<AttributeTree> &out, uint32_t place, bool takes_lists) {
+  while (atAttribute() && !is_failed) {
+    if (!takes_lists && atList()) {
+      refuseLists();
+      continue;
+    }
+    const Token *const first = t;
+    if (accept(Tok::Alignas)) {
+      AttributeTree a;
+      a.is_alignas = true, a.name = &u.identifiers.get("alignas");
+      if (!expect(Tok::LParen))
+        return;
+      const InBrackets brackets(*this);
+      if (startsType(/*is_typename_implied=*/false)) {
+        Trial trial(*this);
+        a.type = parseTypeName();
+        if (!a.type || !(at(Tok::RParen) || at(Tok::Ellipsis)) || !trial.keep())
+          a.type = nullptr;
+      }
+      if (!a.type) {
+        ExprTree *e = parseAssignment();
+        if (!e)
+          return;
+        a.args = save(std::vector<ExprTree *>{e});
+      }
+      DepthMask &own = a.type ? a.type->mask : a.args[0]->mask;
+      if (!expands(own)) {
+        checkPacks(a.type, &tokens[base + (a.type ? a.type->extent.first : 0)], "expression");
+        if (!a.type)
+          checkPacks(a.args[0]);
+      } else {
+        a.is_expansion = a.type;
+        if (!a.type)
+          a.args = save(std::vector<ExprTree *>{exprTree(ExprKind::Expansion, first, first, a.args[0])});
+      }
+      a.mask = own;
+      expect(Tok::RParen);
+      a.extent = extent(first);
+      out.push_back(a);
+      continue;
+    }
+    if (accept(Tok::Attribute)) {
+      const Token *const end = after(t);
+      if (!expect(Tok::LParen) || !expect(Tok::LParen))
+        return;
+      while (!is_failed && !at(Tok::RParen)) {
+        if (accept(Tok::Comma))
+          continue;
+        if (!atAttributeName()) {
+          if (!note(t, "expected ')'"))
+            return;
+          t = end;
+          break;
+        }
+        Part part(*this);
+        if (!parseAttribute(out, nullptr, false, place) && !part.skip(Tok::RParen))
+          return;
+      }
+      if (t != end && (!expect(Tok::RParen) || !expect(Tok::RParen)))
+        return;
+      continue;
+    }
+    const Token *const end = after(t);
+    next(), next();
+    const Identifier *common = nullptr;
+    if (at(Tok::Using) && peek().is(Tok::Identifier)) {
+      common = t[1].ident;
+      next(), next();
+      if (!expect(Tok::Colon))
+        return;
+    }
+    while (!is_failed && !at(Tok::RBracket)) {
+      if (accept(Tok::Comma))
+        continue;
+      if (!atAttributeName()) {
+        if (!note(t, "expected ']'"))
+          return;
+        break;
+      }
+      const Identifier *space = common;
+      if (peek().is(Tok::ColonColon)) {
+        space = at(Tok::Identifier) ? t->ident : nullptr;
+        next(), next();
+      }
+      Part part(*this);
+      const Token *const word = t;
+      if (!parseAttribute(out, space, true, place) && !part.skip(end))
+        return;
+      if (t == end)
+        break;
+      if (at(Tok::Ellipsis))
+        find(t, "attribute '" + std::string(textOf(*word)) + "' cannot be used as an attribute pack"), next();
+    }
+    if (!is_failed)
+      t = end;
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Specifiers
+//===----------------------------------------------------------------------===//
+
+TypeTree *Parser::invalidType(const Token *first) {
+  TypeTree *type = typeTree(TypeTreeKind::Builtin, first);
+  type->builtin = TypeKind::Int, type->mask = HasError;
+  return type;
+}
+
+TypeTree *Parser::builtinType(TypeKind kind, const Token *first) {
+  TypeTree *type = typeTree(TypeTreeKind::Builtin, first);
+  type->builtin = kind;
+  return type;
+}
+
+bool Parser::atHalfVector(const Specifiers &s) const {
+  if (s.storage != Storage::Typedef || !atWord("__fp16"))
+    return false;
+  const Token *p = t;
+  while (!p->is(Tok::Semi) && !p->is(Tok::Eof) &&
+         !(p->is(Tok::Identifier) && plainAttribute(p->ident->name) == "vector_size"))
+    ++p;
+  return p->is(Tok::Identifier);
+}
+
+// "T x" and the like, where T names no type.
+bool Parser::isUnknownTypeAhead() {
+  const Token *p = t;
+  if (p->is(Tok::ColonColon))
+    ++p;
+  while (p->is(Tok::Identifier)) {
+    ++p;
+    if (p->is(Tok::Less) && !(p = afterArgs(p)))
+      return false;
+    if (!p->is(Tok::ColonColon) || !p[1].is(Tok::Identifier))
+      break;
+    ++p;
+  }
+  if (p == t)
+    return false;
+  while (p->is(Tok::Star) || p->is(Tok::Amp) || p->is(Tok::AmpAmp) || p->isQualifier())
+    ++p;
+  return p->is(Tok::Identifier) || p->is(Tok::Operator);
+}
+
+// The same at the beginning of a statement: "T x" and "T<...> x".
+bool Parser::isUnknownDeclaration() {
+  if (!at(Tok::Identifier) || !(peek().is(Tok::Identifier) || peek().is(Tok::Less)))
+    return false;
+  const Token *p = peek().is(Tok::Less) ? afterArgs(t + 1) : t + 1;
+  // Unknown<int>::type *x
+  while (p && p != t + 1 &&
+         ((p->is(Tok::ColonColon) && p[1].is(Tok::Identifier)) || p->is(Tok::Star) || p->is(Tok::Amp) ||
+          p->is(Tok::AmpAmp)))
+    p += p->is(Tok::ColonColon) ? 2 : 1;
+  Class *in;
+  const Symbol *s = p && p->is(Tok::Identifier) ? lookup(t->ident, Want::Any, in) : nullptr;
+  return p && p->is(Tok::Identifier) && (!s || s->kind == SymbolKind::Invalid || s->kind == SymbolKind::Template);
+}
+
+TypeTree *Parser::parseUnknownType(NameUse use) {
+  const Token *const first = t;
+  NameTree *outer = nullptr;
+  ScopeRef r;
+  if (accept(Tok::ColonColon)) {
+    outer = make<NameTree>(first);
+    outer->is_global = true;
+    r = {ScopeRef::Namespace, &u.global};
+  }
+  // Of A::B<int>::C, the first that nothing declares.
+  std::string message;
+  const Token *at_name = t;
+  bool is_known = false;
+  while (at(Tok::Identifier)) {
+    NameTree *n = make<NameTree>(first, t);
+    n->id = t->ident, n->is_global = outer && !outer->id;
+    if (outer && !n->is_global)
+      n->ownRare(arena).scope = outer;
+    const Token *const word = t;
+    next();
+    if (message.empty()) {
+      at_name = word;
+      Class *in = nullptr;
+      n->symbol = outer ? lookupIn(r, n->id, Want::Any, in) : lookup(n->id, Want::Any, in);
+      n->setIn(in, arena);
+      n->mask = outer ? outer->mask : 0;
+      if (n->symbol && !n->in())
+        n->mask |= maskOf(n->symbol);
+      if (is_ambiguous)
+        message = ambiguity(*n->id);
+    }
+    if (at(Tok::Less) && message.empty() && n->symbol && namesTemplate(n->symbol)) {
+      // A template with an error in its arguments.
+      if (!parseTemplateArgs(*n))
+        return nullptr;
+      is_known |= (n->mask & HasError) != 0;
+    } else if (at(Tok::Less)) {
+      if (message.empty() && !n->symbol && r.kind == ScopeRef::Dependent)
+        message = "use 'template' keyword to treat " + quoted(n->id) + " as a dependent template name";
+      else if (message.empty() && !n->symbol)
+        message =
+            use == NameUse::Base && outer ? "unknown template name " + quoted(n->id) : missingName(*n, "template");
+      const Token *const end = afterArgs(t);
+      if (!end)
+        break;
+      t = end;
+    }
+    const bool is_scope = at(Tok::ColonColon);
+    if (is_scope && message.empty() && !(n->symbol && visible(n->symbol, Want::Scope)))
+      message = missingScope(*n, r);
+    else if (message.empty() && !is_scope)
+      message = outer ? missingName(*n, "type") : "unknown type name " + quoted(n->id);
+    if (!is_scope)
+      break;
+    next();
+    if (message.empty())
+      r = scopeOf(*n);
+    outer = n;
+  }
+  is_known |= at_name->is(Tok::Identifier) && u.isBroken(at_name->ident);
+  has_noted |= is_known;
+  return is_known || note(at_name, std::move(message)) ? invalidType(first) : nullptr;
+}
+
+// `may_lack_type`: constructors, conversions and destructors have none.
+bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_type, Typename rule) {
+  const Token *const first = t;
+  const char *const place = std::exchange(place_of_type, nullptr);
+  unsigned quals = 0, num_long = 0;
+  bool is_signed = false, is_unsigned = false, is_short = false, is_complex = false, is_atomic = false;
+  TypeTree *type = nullptr;
+  Tok basic = Tok::Eof;
+  std::vector<AttributeTree> attributes;
+  auto has_type = [&] {
+    return type || basic != Tok::Eof || is_signed || is_unsigned || is_short || num_long || is_complex;
+  };
+  auto set_type = [&](TypeTree *q) {
+    if (type || basic != Tok::Eof)
+      note(t, "cannot combine with previous type specifier");
+    else
+      type = q;
+  };
+  auto set_storage = [&](Storage storage) {
+    if (s.is_mutable && storage != Storage::Typedef)
+      complain(t, "cannot combine with previous 'mutable' declaration specifier");
+    if (is_type_only)
+      fail(t, "type name does not allow a storage class");
+    if (s.storage != Storage::None && s.storage != storage)
+      fail(t, "cannot combine with previous declaration specifier");
+    s.storage = storage;
+  };
+  // [[ ]] behind something belongs to the type and can only be at the end.
+  const Token *list = nullptr;
+  size_t num_before = 0, num_behind = 0;
+  auto refuse_list = [&] {
+    if (list)
+      find(std::exchange(list, nullptr), "an attribute list cannot appear here");
+  };
+  for (bool goes_on = true; goes_on && !is_failed;) {
+    switch (t->kind) {
+    case Tok::Typedef:
+      set_storage(Storage::Typedef);
+      break;
+    case Tok::Extern:
+      set_storage(Storage::Extern);
+      if (textOf(*t) == "__private_extern__") {
+        AttributeTree a;
+        a.name = &u.identifiers.get("private_extern"), a.extent = extent(t);
+        attributes.push_back(a);
+      }
+      break;
+    case Tok::Static:
+      set_storage(Storage::Static);
+      break;
+    case Tok::Register:
+      set_storage(Storage::Register);
+      break;
+    case Tok::Auto:
+      if (lang.standard < LangOptions::CXX11) {
+        const Token *behind = t + 1;
+        while (behind->is(Tok::Const) || behind->is(Tok::Volatile))
+          ++behind;
+        if (const Restore<const Token *> here(t, behind);
+            lang.standard < LangOptions::C23 || has_type() || startsType()) {
+          set_storage(Storage::Auto);
+          break;
+        }
+      }
+      if (has_type()) {
+        fail(t, "cannot combine with previous type specifier");
+        break;
+      }
+      type = parseAuto(nullptr);
+      continue;
+    case Tok::Thread:
+    case Tok::ThreadLocal:
+      s.is_thread = true, s.may_run_code = at(Tok::ThreadLocal) && textOf(*t) != "_Thread_local";
+      break;
+    case Tok::Constexpr:
+      s.is_constexpr = true;
+      break;
+    case Tok::Consteval:
+      s.is_consteval = true;
+      break;
+    case Tok::Constinit:
+      s.is_constinit = true;
+      break;
+    case Tok::Virtual:
+      s.is_virtual = true;
+      break;
+    case Tok::Friend:
+      s.is_friend = true;
+      break;
+    case Tok::Mutable:
+      s.is_mutable = true;
+      break;
+    case Tok::Explicit:
+      s.is_explicit = true;
+      if (peek().is(Tok::LParen)) {
+        next(), next();
+        const InBrackets brackets(*this);
+        s.explicit_value = parseConstant();
+        if (!s.explicit_value || !expect(Tok::RParen))
+          return false;
+        continue;
+      }
+      break;
+    case Tok::Inline:
+      s.is_inline = true;
+      break;
+    case Tok::Noreturn: {
+      AttributeTree a;
+      a.name = &u.identifiers.get("noreturn"), a.extent = extent(t);
+      attributes.push_back(a);
+      break;
+    }
+    case Tok::Extension:
+    case Tok::Nullability:
+      break;
+    case Tok::Const:
+      quals |= QualType::Const;
+      break;
+    case Tok::Volatile:
+      quals |= QualType::Volatile;
+      break;
+    case Tok::Restrict:
+      quals |= QualType::Restrict;
+      break;
+    case Tok::LBracket:
+      if (!peek().is(Tok::LBracket)) {
+        goes_on = false;
+        continue;
+      }
+      if (t != first + first->is(Tok::Extension))
+        refuse_list(), list = t, num_before = attributes.size();
+      parseAttributes(attributes);
+      num_behind = attributes.size();
+      continue;
+    case Tok::Attribute:
+    case Tok::Alignas:
+      parseAttributes(attributes);
+      continue;
+    case Tok::Atomic:
+      if (peek().is(Tok::LParen)) {
+        const Token *const start = t;
+        next(), next();
+        const InBrackets brackets(*this);
+        TypeTree *q = parseTypeName();
+        if (!q || !expect(Tok::RParen))
+          return false;
+        set_type(typeTree(TypeTreeKind::Atomic, start, q));
+        continue;
+      }
+      is_atomic = true;
+      break;
+    case Tok::Signed:
+      is_signed = true;
+      break;
+    case Tok::Unsigned:
+      is_unsigned = true;
+      break;
+    case Tok::Short:
+      is_short = true;
+      break;
+    case Tok::Long:
+      ++num_long;
+      break;
+    case Tok::Complex:
+      is_complex = true;
+      break;
+    case Tok::Void:
+    case Tok::Bool:
+    case Tok::BoolCXX:
+    case Tok::CharType:
+    case Tok::Int:
+    case Tok::Float:
+    case Tok::Double:
+    case Tok::Float16:
+    case Tok::BFloat16:
+    case Tok::Float128:
+    case Tok::Int128:
+    case Tok::WChar:
+    case Tok::Char8:
+    case Tok::Char16:
+    case Tok::Char32:
+      if (type || basic != Tok::Eof)
+        note(t, "cannot combine with previous type specifier");
+      else
+        basic = t->kind;
+      break;
+    case Tok::Class:
+    case Tok::Struct:
+    case Tok::Union:
+      set_type(parseClass(s, is_type_only, place));
+      while (at(Tok::PragmaBegin) && !is_failed)
+        parsePragma();
+      goes_on = t != cut_at && !isSemicolonMissing();
+      continue;
+    case Tok::Enum:
+      set_type(parseEnum(s, is_type_only, place));
+      goes_on = !isSemicolonMissing();
+      continue;
+    case Tok::Typename:
+      next();
+      set_type(parseTypeOfName(true));
+      continue;
+    case Tok::Decltype:
+      if (has_type()) {
+        goes_on = false;
+        continue;
+      }
+      type = after(t + 1)->is(Tok::ColonColon) ? parseTypeOfName(true) : parseDecltype();
+      continue;
+    case Tok::Typeof:
+    case Tok::TypeofUnqual:
+      set_type(parseTypeof());
+      continue;
+    case Tok::AutoType: {
+      TypeTree *q = typeTree(TypeTreeKind::Auto, t);
+      q->builtin = TypeKind::Auto;
+      next();
+      set_type(q);
+      continue;
+    }
+    case Tok::ColonColon:
+    case Tok::Identifier: {
+      if (has_type() || (may_lack_type && isConstructorAhead())) {
+        goes_on = false;
+        continue;
+      }
+      if (atDecltype() && startsType()) {
+        type = parseDecltype();
+        continue;
+      }
+      if (at(Tok::Identifier) && peek().is(Tok::LParen) && Traits::transformNamed(t->ident->name) >= 0) {
+        const Token *const start = t;
+        const std::string_view name = t->ident->name;
+        next(), next();
+        const InBrackets brackets(*this);
+        TypeTree *q = parseTypeName();
+        if (!q || !expect(Tok::RParen))
+          return false;
+        type = typeTree(TypeTreeKind::Transform, start, q);
+        type->transform = Traits::transformNamed(name);
+        continue;
+      }
+      if (atHalfVector(s)) {
+        next();
+        type = builtinType(TypeKind::Float16, t - 1);
+        continue;
+      }
+      if (atConcept()) {
+        NameTree *constraint = parseConcept();
+        type = parseAuto(constraint);
+        continue;
+      }
+      const bool is_implied =
+          is_type_only || (rule == Typename::ByScope ? num_param_lists || !isLocalScope() : rule == Typename::Implied);
+      const bool is_type = startsType(is_implied);
+      if (!is_type && !(names_dependent && (lacks_typename || t != first || rule == Typename::Needed))) {
+        goes_on = false;
+        continue;
+      }
+      const Token *const name = t;
+      type = parseTypeOfName(false);
+      if (type && !is_type)
+        find(name, "missing 'typename' prior to dependent type name '" + wordsOf(*type) + "'");
+      continue;
+    }
+    default:
+      goes_on = false;
+      continue;
+    }
+    if (!is_failed)
+      next(), refuse_list();
+  }
+  if (is_failed)
+    return false;
+  const bool has_modifier = is_signed || is_unsigned || is_short || num_long;
+  if (type) {
+    if (has_modifier || is_complex)
+      return fail(first, "invalid combination of type specifiers"), false;
+  } else if (basic == Tok::Eof && !has_modifier && !is_complex && u.options.implicit_int && !is_type_only &&
+             !lang.isCXX() && declarationScope()->kind != Scope::Class &&
+             (trial_depth || !(at(Tok::Identifier) && isUnknownTypeAhead()))) {
+    type = builtinType(TypeKind::Int, first);
+  } else if (basic == Tok::Eof && !has_modifier && !is_complex) {
+    if (!trial_depth && (at(Tok::Identifier) || at(Tok::ColonColon)) && (!may_lack_type || !isConstructorAhead()) &&
+        isUnknownTypeAhead()) {
+      type = parseUnknownType();
+      while (!is_failed && t->isQualifier())
+        next();
+    } else if (may_lack_type && !trial_depth && at(Tok::Identifier) &&
+               (peek().is(Tok::Equal) || peek().is(Tok::Semi) || peek().is(Tok::Comma) || peek().is(Tok::LBracket))) {
+      if (!note(t, "a type specifier is required for all declarations"))
+        return false;
+      type = invalidType(t);
+    } else if (!may_lack_type) {
+      if (Class *in; at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
+        lookup(t->ident, Want::Any, in);
+        return fail(t, is_ambiguous ? ambiguity(*t->ident) : "unknown type name " + quoted(t->ident)), false;
+      }
+      if (!trial_depth && (at(Tok::Identifier) || at(Tok::ColonColon)))
+        return parseUnknownType(), failSilently(), false;
+      return expected("a type"), false;
+    }
+  } else {
+    TypeKind kind = TypeKind::Int;
+    bool is_valid = !(is_signed && is_unsigned) && num_long <= 2 && !(is_short && num_long);
+    switch (basic) {
+    case Tok::Eof:
+      if (is_complex && !has_modifier) {
+        kind = TypeKind::Double;
+        break;
+      }
+      [[fallthrough]];
+    case Tok::Int:
+      kind = is_short        ? TypeKind::Short
+             : num_long == 1 ? TypeKind::Long
+             : num_long == 2 ? TypeKind::LongLong
+                             : TypeKind::Int;
+      kind = TypeKind(unsigned(kind) + is_unsigned);
+      break;
+    case Tok::CharType:
+      is_valid &= !is_short && !num_long;
+      kind = is_signed ? TypeKind::SChar : is_unsigned ? TypeKind::UChar : TypeKind::Char;
+      if (u.options.unsigned_char && kind == TypeKind::Char)
+        kind = TypeKind::UChar;
+      break;
+    case Tok::Int128:
+      is_valid &= !is_short && !num_long;
+      kind = is_unsigned ? TypeKind::UInt128 : TypeKind::Int128;
+      break;
+    case Tok::Double:
+      is_valid &= !is_signed && !is_unsigned && !is_short && num_long <= 1;
+      kind = num_long ? TypeKind::LongDouble : TypeKind::Double;
+      break;
+    default:
+      is_valid &= !has_modifier;
+      kind = basic == Tok::Void       ? TypeKind::Void
+             : basic == Tok::Float    ? TypeKind::Float
+             : basic == Tok::Float16  ? TypeKind::Float16
+             : basic == Tok::BFloat16 ? TypeKind::BFloat16
+             : basic == Tok::Float128 ? TypeKind::Float128
+             : basic == Tok::WChar    ? TypeKind::WChar
+             : basic == Tok::Char8    ? TypeKind::Char8
+             : basic == Tok::Char16   ? TypeKind::Char16
+             : basic == Tok::Char32   ? TypeKind::Char32
+                                      : TypeKind::Bool;
+      break;
+    }
+    if (!is_valid)
+      return fail(first, "invalid combination of type specifiers"), false;
+    type = typeTree(TypeTreeKind::Builtin, first);
+    type->builtin = kind;
+    if (is_complex)
+      type = typeTree(TypeTreeKind::Complex, first, type);
+  }
+  if (type && is_atomic)
+    type = typeTree(TypeTreeKind::Atomic, first, type);
+  if (may_lack_type && (type || quals) && !trial_depth && !s.is_friend) {
+    // What has no type can have none in front of it.
+    const bool is_named = at(Tok::Identifier) && cls && cls->name == t->ident && peek().is(Tok::LParen);
+    const char *const what = at(Tok::Tilde) ? "destructor" : is_named && isConstructorAhead() ? "constructor" : nullptr;
+    if (what && !note(first, std::string(what) + " cannot have a return type"))
+      return false;
+    if (!type && !what && isConstructorOutside() && !note(first, "constructor cannot have a return type"))
+      return false;
+    if (what || !type)
+      type = nullptr, quals = 0;
+  }
+  if (list)
+    checkPlaces(std::span(attributes).subspan(num_before, num_behind - num_before), AttributePlaces::OnType);
+  type = qualified(type, quals, first);
+  s.attributes = save(attributes);
+  DepthMask mask = 0;
+  for (const AttributeTree &a : attributes)
+    mask |= a.mask;
+  // Those that change the type, such as vector_size, are applied to it with the declaration.
+  s.extent = extent(first);
+  s.type = type;
+  if (type && mask & ~type->mask) {
+    TypeTree *q = typeTree(TypeTreeKind::Qualified, first, type);
+    q->mask |= mask;
+    s.type = q;
+  }
+  return true;
+}
+
+// "auto", or decltype(auto), with the concept in front of it.
+TypeTree *Parser::parseAuto(NameTree *constraint) {
+  const Token *const first = t;
+  if (at(Tok::Decltype)) {
+    TypeTree *type = parseDecltype();
+    if (type)
+      type->name = constraint;
+    return type;
+  }
+  next();
+  TypeTree *type = typeTree(TypeTreeKind::Auto, first);
+  type->builtin = TypeKind::Auto, type->name = constraint;
+  type->mask = constraint ? constraint->mask : 0;
+  if (!invented)
+    return type;
+  // In a parameter: a parameter of a template that nobody has written. "auto (*)() -> int" is none.
+  for (const Token *p = t; !p->is(Tok::Eof) && !p->is(Tok::Comma) && !p->is(Tok::RParen) && !p->is(Tok::Equal);
+       p = after(p))
+    if (p->is(Tok::Arrow))
+      return type;
+  auto *param = declTree<TemplateParamTree>(first, first, nullptr);
+  param->is_invented = true, param->constraint = constraint;
+  Symbol *s = arena.create<Symbol>();
+  s->kind = SymbolKind::TypeParam, s->tree = param, s->depth = depth - 1, s->is_templated = true;
+  s->slot = invented->size(), s->order = ++u.num_orders, s->name = &u.identifiers.get("auto");
+  param->symbol = s;
+  invented->push_back(param);
+  type->slot = s->slot + 1;
+  type->mask |= listAt(depth - 1);
+  type->kind = TypeTreeKind::Name;
+  type->name = nameOf(*s, first);
+  return type;
+}
+
+// T...[index]
+NameTree *Parser::parsePackElement(ExprTree *&index) {
+  Class *in;
+  Symbol *const s = lookup(t->ident, Want::Any, in);
+  if (!s || !s->is_pack)
+    return fail(t, quoted(t->ident) + " does not refer to the name of a parameter pack");
+  NameTree *const n = nameOf(*s, t);
+  next(), next(), next();
+  const InBrackets brackets(*this);
+  index = parseConstant();
+  return index && expect(Tok::RBracket) ? n : nullptr;
+}
+
+TypeTree *Parser::parseDecltype() {
+  const Token *const first = t;
+  if (isPackElement(t)) {
+    ExprTree *index = nullptr;
+    NameTree *const n = parsePackElement(index);
+    if (!n)
+      return nullptr;
+    if (!namesType(n->symbol))
+      return fail(first, quoted(n->id) + " does not name a type");
+    TypeTree *const element = typeTree(TypeTreeKind::Name, first);
+    element->name = n, element->mask = n->mask;
+    TypeTree *const type = typeTree(TypeTreeKind::PackElement, first, element);
+    type->value = index, type->mask = (n->mask & ~HasPack) | index->mask;
+    return type;
+  }
+  next();
+  if (!expect(Tok::LParen))
+    return nullptr;
+  const InBrackets brackets(*this);
+  if (at(Tok::Auto) && peek().is(Tok::RParen)) {
+    next(), next();
+    TypeTree *type = typeTree(TypeTreeKind::Auto, first);
+    type->builtin = TypeKind::DecltypeAuto;
+    return type;
+  }
+  ExprTree *e = parseExpression();
+  if (!e || !expect(Tok::RParen))
+    return nullptr;
+  TypeTree *type = typeTree(TypeTreeKind::Decltype, first);
+  type->value = e, type->mask = e->mask;
+  return type;
+}
+
+TypeTree *Parser::parseTypeof() {
+  const Token *const first = t;
+  const bool is_unqualified = at(Tok::TypeofUnqual);
+  next();
+  if (!at(Tok::LParen)) {
+    // GNU: typeof x
+    ExprTree *const e = parseUnary();
+    if (!e)
+      return nullptr;
+    TypeTree *type = typeTree(TypeTreeKind::Typeof, first);
+    type->value = e, type->mask = e->mask, type->is_unqualified = is_unqualified;
+    return type;
+  }
+  next();
+  const InBrackets brackets(*this);
+  TypeTree *type = nullptr;
+  if (startsType() && !lang.isCXX()) {
+    if (TypeTree *element = parseTypeName())
+      type = typeTree(TypeTreeKind::TypeofType, first, element);
+    else
+      return nullptr;
+  } else if (startsType()) {
+    Trial trial(*this);
+    TypeTree *element = parseTypeName();
+    if (element && at(Tok::RParen) && trial.keep())
+      type = typeTree(TypeTreeKind::TypeofType, first, element);
+  }
+  if (!type) {
+    ExprTree *e = parseExpression();
+    if (!e)
+      return nullptr;
+    type = typeTree(TypeTreeKind::Typeof, first);
+    type->value = e, type->mask = e->mask;
+  }
+  if (!expect(Tok::RParen))
+    return nullptr;
+  type->is_unqualified = is_unqualified;
+  return type;
+}
+
+TypeTree *Parser::parseTypeName(bool is_new, const char *place) {
+  const Token *const first = t;
+  Specifiers s;
+  refuseLists();
+  place_of_type = is_new ? "" : place;
+  if (!parseSpecifiers(s, /*is_type_only=*/true))
+    return nullptr;
+  Declarator d;
+  d.is_type_only = true;
+  if (is_new)
+    return withAttributes(parsePointers(s.type, d), s, d, first);
+  if (!parseDeclarator(s.type, d, /*is_abstract_allowed=*/true))
+    return nullptr;
+  if (d.id)
+    return fail(d.at, "a type has no name here");
+  // It expands what the type is an argument of.
+  if (d.is_pack && t[-1].is(Tok::Ellipsis))
+    --t;
+  return withAttributes(d.type, s, d, first);
+}
+
+// A type without a declaration, which would have the attributes.
+TypeTree *Parser::withAttributes(TypeTree *of, const Specifiers &s, const Declarator &d, const Token *first) {
+  std::vector<AttributeTree> attributes(s.attributes.begin(), s.attributes.end());
+  attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
+  if (attributes.empty() || !of)
+    return of;
+  TypeTree *type = typeTree(TypeTreeKind::Qualified, first, of);
+  type->attributes = save(attributes);
+  for (const AttributeTree &a : attributes)
+    for (const ExprTree *e : a.args)
+      type->mask |= e->mask;
+  return type;
+}
+
+//===----------------------------------------------------------------------===//
+// Declarators
+//===----------------------------------------------------------------------===//
+
+unsigned Parser::parseQualifiers(std::vector<AttributeTree> *attributes, bool *is_atomic) {
+  unsigned quals = 0;
+  for (;;) {
+    if (t->isQualifier()) {
+      quals |= at(Tok::Const)      ? QualType::Const
+               : at(Tok::Volatile) ? QualType::Volatile
+               : at(Tok::Restrict) ? QualType::Restrict
+                                   : 0;
+      next();
+    } else if (attributes && at(Tok::Attribute)) {
+      parseAttributes(*attributes);
+    } else if (at(Tok::Atomic) && !peek().is(Tok::LParen)) {
+      if (is_atomic)
+        *is_atomic = true;
+      next();
+    } else {
+      return quals;
+    }
+  }
+}
+
+// A::A( in front of a definition outside of the class.
+bool Parser::isConstructorOutside() const {
+  const Token *p = t;
+  while (p->is(Tok::Identifier) && p[1].is(Tok::ColonColon) && p[2].is(Tok::Identifier)) {
+    if (p[2].ident == p->ident && p[3].is(Tok::LParen))
+      return true;
+    p += 2;
+  }
+  return false;
+}
+
+// Whether `type` is a name of a function type, or decltype or typeof of a function.
+bool Parser::namesFunctionType(const TypeTree &type) const {
+  if (type.kind == TypeTreeKind::TypeofType || type.kind == TypeTreeKind::Qualified)
+    return type.element->kind == TypeTreeKind::Function || namesFunctionType(*type.element);
+  const ExprTree *e = type.value;
+  while (e && type.kind == TypeTreeKind::Typeof && e->kind == ExprKind::Paren)
+    e = e->a;
+  const bool is_of_value = type.kind == TypeTreeKind::Decltype || type.kind == TypeTreeKind::Typeof;
+  const NameTree *const n = type.kind == TypeTreeKind::Name                 ? type.name
+                            : is_of_value && e && e->kind == ExprKind::Name ? e->name
+                                                                            : nullptr;
+  const Symbol *const s = n ? targetOf(n->symbol) : nullptr;
+  if (!s || !s->tree)
+    return false;
+  // decltype(f), where f is no member that needs an object.
+  if (is_of_value)
+    return s->kind == SymbolKind::Function &&
+           (s->scope->kind != Scope::Class || as<FunctionTree>(s->tree)->specifiers->storage == Storage::Static);
+  const DeclTree *const pattern = s->kind == SymbolKind::Template ? as<TemplateTree>(s->tree)->pattern : s->tree;
+  if (!pattern || pattern->kind != DeclTreeKind::Typedef || (s->kind == SymbolKind::Template && !n->has_args))
+    return false;
+  // __builtin_va_list has none.
+  const TypeTree *const own = as<TypedefTree>(pattern)->type;
+  return own && (own->kind == TypeTreeKind::Function || namesFunctionType(*own));
+}
+
+// Whether A::* is at `p`.
+bool Parser::isMemberPointer(const Token *p) {
+  if (p->is(Tok::Decltype))
+    p = after(p + 1);
+  if (p->is(Tok::ColonColon)) {
+    ++p;
+    if (p->is(Tok::Star))
+      return true;
+  }
+  while (p->is(Tok::Identifier)) {
+    ++p;
+    if (p->is(Tok::Less) && !(p = afterArgs(p)))
+      return false;
+    if (!p->is(Tok::ColonColon))
+      return false;
+    ++p;
+    if (p->is(Tok::Star))
+      return true;
+    if (p->is(Tok::Template))
+      ++p;
+  }
+  return false;
+}
+
+TypeTree *Parser::parsePointers(TypeTree *type, Declarator &d) {
+  // * [[a]] const
+  auto skip_attributes = [&] {
+    std::vector<AttributeTree> ignored;
+    if (at(Tok::LBracket) && peek().is(Tok::LBracket))
+      parseAttributes(ignored, AttributePlaces::OnChunk);
+  };
+  while (!is_failed) {
+    const Token *const first = t;
+    if (at(Tok::Star)) {
+      next();
+      skip_attributes();
+      type = typeTree(TypeTreeKind::Pointer, first, type);
+      bool is_atomic = false;
+      const unsigned quals = parseQualifiers(&d.attributes, &is_atomic);
+      type = qualified(is_atomic && !lang.isCXX() ? typeTree(TypeTreeKind::Atomic, first, type) : type, quals, first);
+    } else if (at(Tok::Amp) || at(Tok::AmpAmp)) {
+      const bool is_rvalue = at(Tok::AmpAmp);
+      next();
+      skip_attributes();
+      parseQualifiers(&d.attributes);
+      // Not that of a typedef.
+      if (type == d.reference)
+        d.second_reference = first;
+      type = typeTree(is_rvalue ? TypeTreeKind::RValueReference : TypeTreeKind::LValueReference, first, type);
+      d.reference = type;
+    } else if (at(Tok::Attribute)) {
+      parseAttributes(d.attributes);
+    } else if ((at(Tok::Identifier) || at(Tok::ColonColon) || at(Tok::Decltype)) && isMemberPointer(t)) {
+      TypeTree *element = type;
+      if (at(Tok::Decltype)) {
+        TypeTree *of = parseDecltype();
+        if (!of)
+          return nullptr;
+        type = typeTree(TypeTreeKind::MemberPointer, first, element);
+        NameTree *n = make<NameTree>(first);
+        n->ownRare(arena).scope_type = of, n->mask = of->mask;
+        type->name = n;
+      } else {
+        const NameTree *of = parseName(NameUse::Type);
+        if (!of)
+          return nullptr;
+        type = typeTree(TypeTreeKind::MemberPointer, first, element);
+        type->name = const_cast<NameTree *>(of);
+      }
+      type->mask |= type->name->mask;
+      if (!expect(Tok::ColonColon) || !expect(Tok::Star))
+        return nullptr;
+      skip_attributes();
+      type = qualified(type, parseQualifiers(&d.attributes), first);
+    } else {
+      break;
+    }
+  }
+  if (accept(Tok::Ellipsis))
+    d.is_pack = true;
+  return is_failed ? nullptr : type;
+}
+
+bool Parser::isNestedDeclarator(const Token *p, bool is_abstract_allowed) {
+  switch (p->kind) {
+  case Tok::Star:
+  case Tok::Amp:
+  case Tok::AmpAmp:
+  case Tok::Operator:
+  case Tok::Tilde:
+    return true;
+  case Tok::Attribute:
+    return isNestedDeclarator(after(p + 1), is_abstract_allowed);
+  case Tok::Identifier: {
+    if (isMemberPointer(p))
+      return true;
+    if (!is_abstract_allowed)
+      return true;
+    // "int (x)" names x; "int (T)" has a parameter.
+    const Restore<const Token *> here(t, p);
+    return !startsType(true);
+  }
+  case Tok::Decltype:
+    return isMemberPointer(p);
+  case Tok::ColonColon:
+    return isMemberPointer(p) || !is_abstract_allowed;
+  case Tok::LParen:
+    return !is_abstract_allowed || isNestedDeclarator(p + 1, true);
+  case Tok::LBracket:
+    return !lang.isCXX();
+  case Tok::Ellipsis:
+    return p[1].is(Tok::Identifier);
+  default:
+    return false;
+  }
+}
+
+bool Parser::parseDeclarator(TypeTree *type, Declarator &d, bool is_abstract_allowed) {
+  type = parsePointers(type, d);
+  if (is_failed)
+    return false;
+  d.type = parseDirect(type, d, is_abstract_allowed);
+  if (d.second_reference && !is_failed)
+    find(std::exchange(d.second_reference, nullptr),
+         (d.name ? quoted(d.name) : "type name") + " declared as a reference to a reference");
+  return !is_failed;
+}
+
+TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_allowed) {
+  if (at(Tok::LParen) && isNestedDeclarator(t + 1, is_abstract_allowed) &&
+      !(is_abstract_allowed && isParameterClause(t, Typename::ByScope))) {
+    // The suffixes behind the parentheses belong to the type inside.
+    const Token *const open = t;
+    t = after(open);
+    Declarator outer;
+    outer.is_param = d.is_param, outer.is_type_only = d.is_type_only, outer.rule = d.rule;
+    if (!is_abstract_allowed && declarationScope()->kind != Scope::Class &&
+        std::none_of(open, t, [](const Token &x) { return x.is(Tok::ColonColon); }))
+      outer.rule = Typename::Needed;
+    TypeTree *element = parseSuffixes(type, outer, false);
+    if (is_failed)
+      return nullptr;
+    const Token *const end = t;
+    t = open + 1;
+    const InBrackets brackets(*this);
+    parseAttributes(d.attributes);
+    // As clang does, int &(&r) is taken.
+    d.reference = nullptr;
+    // A name in parentheses only: the parameters are its own.
+    if (!parseDeclarator(element, d, is_abstract_allowed) || !expect(Tok::RParen))
+      return nullptr;
+    if (!d.function && d.type == element)
+      d.function = outer.function;
+    moveRequires(outer.function, d.function);
+    if (outer.function && outer.function != d.function && !checkNoDefaultArguments(*outer.function))
+      return nullptr;
+    t = end;
+    return d.type;
+  }
+  d.at = t;
+  const bool has_no_name = d.is_type_only && (atWord("override") || atWord("final"));
+  if ((at(Tok::Identifier) && !has_no_name) || at(Tok::ColonColon) || at(Tok::Operator) || at(Tok::Tilde) ||
+      at(Tok::Decltype)) {
+    {
+      const Restore<bool> own(is_own_name, declarationScope()->kind == Scope::Namespace);
+      const Arena::Mark mark = arena.mark();
+      const uint32_t num_kept = u.num_kept;
+      d.id = parseName(NameUse::Declarator);
+      if (d.id && !d.id->isQualified() && !d.id->has_args && arena.isLast(d.id) && num_kept == u.num_kept) {
+        d.plain_id = *d.id, d.id = &d.plain_id;
+        arena.rewind(mark);
+      }
+    }
+    if (!d.id)
+      return nullptr;
+    d.name = d.id->id;
+    d.at = &tokens[base + d.id->extent.at];
+    if (d.id->isQualified())
+      enterDeclaratorScope(*d.id), d.has_scope = true;
+  } else if (!is_abstract_allowed) {
+    return expected("unqualified-id");
+  }
+  parseAttributesBehind(d.attributes);
+  return parseSuffixes(type, d, d.id != nullptr || is_abstract_allowed);
+}
+
+TypeTree *Parser::parseSuffixes(TypeTree *type, Declarator &d, bool is_direct) {
+  if (is_failed)
+    return nullptr;
+  if (at(Tok::LBracket) && !peek().is(Tok::LBracket))
+    return parseArray(type, d.id && d.id->id ? d.id->extent.at + 1 : 0);
+  // Members and parameters have no value in parentheses.
+  const bool is_member = (declarationScope()->kind == Scope::Class && !d.has_scope) || d.is_param;
+  // int A<T>::x(B<T>::y); where x is known to be a variable.
+  const Symbol *const known = d.has_scope ? targetOf(d.id->symbol) : nullptr;
+  // A x(x); refers to x itself.
+  const bool is_itself = d.name && !d.has_scope && peek().is(Tok::Identifier) && peek().ident == d.name;
+  const Typename rule = !d.id || isLocalScope() || is_itself || (known && known->kind == SymbolKind::Variable)
+                            ? Typename::ByScope
+                        : d.id->isQualified() ? Typename::Implied
+                                              : Typename::Needed;
+  if (at(Tok::LParen) && (is_member || !lang.isCXX() || isParameterClause(t, rule)))
+    return parseFunction(type, d, is_direct || !d.function);
+  return type;
+}
+
+TypeTree *Parser::parseArray(TypeTree *element, uint32_t declared) {
+  const Token *const first = t;
+  next();
+  ExprTree *bound = nullptr;
+  bool is_star = false;
+  unsigned quals = 0;
+  {
+    const InBrackets brackets(*this);
+    quals = parseQualifiers();
+    if (accept(Tok::Static))
+      parseQualifiers();
+    if (at(Tok::Star) && peek().is(Tok::RBracket) && !lang.isCXX())
+      next(), is_star = true;
+    else if (!at(Tok::RBracket) && !(bound = lang.isCXX() ? parseConditional() : parseAssignment()))
+      return nullptr;
+  }
+  if (!expect(Tok::RBracket))
+    return nullptr;
+  std::vector<AttributeTree> ignored;
+  if (at(Tok::LBracket) && peek().is(Tok::LBracket))
+    parseAttributes(ignored, AttributePlaces::OnChunk);
+  if (at(Tok::LBracket))
+    element = parseArray(element, declared);
+  if (is_failed)
+    return nullptr;
+  TypeTree *type = typeTree(TypeTreeKind::Array, first, element);
+  type->value = bound, type->is_star = is_star, type->bracket_quals = quals, type->slot = declared;
+  if (bound)
+    type->mask |= bound->mask;
+  return type;
+}
+
+// Whether the parentheses have parameters, not the value of a variable. `may_be_value`: something in front of `open`
+// is a type only if it lacks its "typename".
+bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_value) {
+  const Token *const p = open + 1;
+  if (p->is(Tok::RParen) || p->is(Tok::Ellipsis))
+    return true;
+  if (p->isQualifier() || p->is(Tok::Register) || p->is(Tok::Alignas))
+    return true;
+  const Restore<const Token *> here(t, p + p->is(Tok::This));
+  std::vector<AttributeTree> ignored;
+  if (at(Tok::LBracket) && peek().is(Tok::LBracket))
+    return true;
+  const bool is_type = startsType(rule == Typename::Implied);
+  if (lacks_typename)
+    return true;
+  if (!is_type && !names_dependent) {
+    // What is said about an unknown type is better if the clause is read.
+    Class *in;
+    const bool is_name = rule != Typename::ByScope && at(Tok::Identifier);
+    const Symbol *s = is_name ? lookup(t->ident, Want::Any, in) : nullptr;
+    return is_name && (!s || s->kind == SymbolKind::Invalid);
+  }
+  // "T(x)" and "T{}" can be values, "T x" can not.
+  const Token &second = peek();
+  if (is_type && !at(Tok::Typename) && !at(Tok::ColonColon) && !second.is(Tok::LParen) && !second.is(Tok::LBrace) &&
+      !second.is(Tok::Less) && !second.is(Tok::ColonColon))
+    return true;
+  Trial trial(*this);
+  const Restore<FunctionTree *> around(function, function ? function : arena.create<FunctionTree>());
+  enter(Scope::Params);
+  const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
+  std::vector<TemplateParamTree *> autos;
+  const Restore<decltype(invented)> own(invented, &autos);
+  Specifiers specifiers;
+  if (!parseSpecifiers(specifiers, /*is_type_only=*/false, /*may_lack_type=*/false, Typename::Needed))
+    return p->is(Tok::Typename);
+  Declarator d;
+  d.is_param = true, d.rule = Typename::Needed;
+  if (!parseDeclarator(specifiers.type, d, /*is_abstract_allowed=*/true) || (d.id && d.id->isQualified()))
+    return false;
+  const bool has_parens = std::any_of(p, t, [](const Token &x) { return x.is(Tok::LParen); });
+  may_be_value |= !is_type;
+  if (may_be_value && at(Tok::Equal))
+    while (!at(Tok::Comma) && !at(Tok::RParen))
+      t = after(t);
+  if (at(Tok::Comma) && (has_parens || !is_type))
+    return isParameterClause(t, rule, may_be_value);
+  if (may_be_value && (has_parens || !is_type)) {
+    // What only functions have behind their parameters.
+    const Token &behind = peek();
+    return at(Tok::RParen) &&
+           (behind.is(Tok::Amp) || behind.is(Tok::AmpAmp) || behind.is(Tok::Const) || behind.is(Tok::Volatile) ||
+            behind.is(Tok::Throw) || behind.is(Tok::Noexcept) || behind.is(Tok::LBracket) || behind.is(Tok::LBrace) ||
+            behind.is(Tok::Try) || behind.is(Tok::Equal) || behind.is(Tok::Arrow));
+  }
+  return at(Tok::Comma) || at(Tok::RParen) || at(Tok::Equal) || at(Tok::Ellipsis) || (d.id && !has_parens) ||
+         isKeywordAsName();
+}
+
+ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
+  const Token *const first = t;
+  auto *p = arena.create<ParamTree>();
+  std::vector<AttributeTree> attributes;
+  parseAttributes(attributes);
+  p->is_object = accept(Tok::This);
+  if (p->is_object && lang.standard < LangOptions::CXX23 &&
+      !complain(first, "explicit object parameters are incompatible with C++ standards before C++2b"))
+    return nullptr;
+  const size_t num_invented = invented ? invented->size() : 0;
+  Specifiers specifiers;
+  place_of_type = "a parameter type";
+  if (is_failed || !parseSpecifiers(specifiers, /*is_type_only=*/false, /*may_lack_type=*/false, rule))
+    return nullptr;
+  Declarator d;
+  d.is_param = true, d.rule = rule;
+  if (!parseDeclarator(specifiers.type, d, /*is_abstract_allowed=*/true))
+    return nullptr;
+  if (d.id && d.id->isQualified())
+    return fail(d.at, "a parameter has no scope");
+  if (d.id && d.id->function_kind != FunctionKind::Plain)
+    return fail(d.at, "'" + std::string(d.id->id->name) + "' cannot be the name of a parameter");
+  if (d.function && !checkNoDefaultArguments(*d.function))
+    return nullptr;
+  refuseRequires(d.function);
+  p->type = d.type;
+  // An ellipsis in front of the closing parenthesis can be that of the function.
+  // "int..." has the ellipsis of the function.
+  if (d.is_pack && !d.id && num_invented == (invented ? invented->size() : 0) && !(d.type->mask & HasPack) &&
+      at(Tok::RParen))
+    --t, d.is_pack = false;
+  p->is_pack = d.is_pack;
+  if (d.is_pack)
+    d.type->mask &= ~HasPack;
+  for (size_t i = num_invented; invented && i != invented->size(); ++i) {
+    TemplateParamTree &q = *(*invented)[i];
+    if (d.is_pack)
+      q.is_pack = q.symbol->is_pack = true;
+    checkPacks(q);
+  }
+  p->name = d.name;
+  attributes.insert(attributes.end(), specifiers.attributes.begin(), specifiers.attributes.end());
+  attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
+  parseAttributes(attributes);
+  checkPlaces(attributes, AttributePlaces::OnParam | AttributePlaces::OnFnPtr);
+  p->attributes = save(attributes);
+  checkAlignas(p->attributes, "a function parameter");
+  if (d.id)
+    checkShadow(p->name, d.at);
+  const bool is_repeated =
+      p->name && (scope->find(p->name) || (scope->has_waiting_params && createSymbolOf(*scope, p->name)));
+  declareParam(*p, f, params);
+  if (is_repeated && !complain(d.at, "redefinition of parameter '" + std::string(d.name->name) + "'"))
+    return nullptr;
+  if (p->is_pack && at(Tok::Equal) && !complain(d.at, "parameter pack cannot have a default argument"))
+    return nullptr;
+  if (!lang.isCXX()) {
+    if (at(Tok::Equal))
+      return fail(t, "expected ')'");
+    if (specifiers.is_constexpr && !note(first, "function parameter cannot be constexpr"))
+      return nullptr;
+    if (specifiers.is_inline && !note(first, "'inline' can only appear on functions"))
+      return nullptr;
+  }
+  if (at(Tok::Equal)) {
+    // It says whether the argument has an error.
+    if (!p->symbol)
+      createSymbol(*p);
+    next();
+    if (delayed && !trial_depth) {
+      createSymbolsOfParams();
+      delayed->push_back({Delayed::Default, t, scope, function, cls, depth, p});
+      p->style = InitStyle::Copy;
+      while (!is_failed && !at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof)) {
+        if (at(Tok::Identifier) && peek().is(Tok::Less)) {
+          Class *in;
+          Symbol *of = lookup(t->ident, Want::Any, in);
+          // Members can be declared later.
+          const Token *const end = !of || namesTemplate(of) ? afterArgs(t + 1) : nullptr;
+          t = end ? end : t + 1;
+          is_half_read = false;
+          continue;
+        }
+        t = after(t);
+      }
+    } else {
+      const Restore<bool> greater(is_greater_end, false);
+      const Restore<decltype(invented)> no_auto(invented, nullptr);
+      ExprTree *e = parseClause();
+      if (!e)
+        return nullptr;
+      checkPacks(e, "default argument");
+      p->style = InitStyle::Copy;
+      p->init = save(std::vector<ExprTree *>{e});
+    }
+  }
+  if (p->style != InitStyle::None && p->type->kind == TypeTreeKind::Builtin && p->type->builtin == TypeKind::Void &&
+      !complain(first, "'void' must be the first and only parameter if specified"))
+    return nullptr;
+  p->extent = extent(first, d.id ? d.at : first);
+  return p;
+}
+
+void Parser::declareParam(ParamTree &p, FunctionTree &f, Params &params) {
+  p.depth = depth, p.base = base, p.is_templated = depth, p.scope = scope;
+  p.index = params.size(), p.list_depth = num_param_lists;
+  p.order = ++u.num_orders;
+  params.push_back(&p);
+  f.params = std::span<ParamTree *const>(params);
+  if (p.name && params.size() > max_waiting_params)
+    createSymbol(p);
+  else if (p.name)
+    scope->has_waiting_params = true;
+}
+
+void Parser::createSymbol(ParamTree &p) {
+  u.createSymbol(p);
+  // The trial does not take it back.
+  if (trial_depth)
+    ++u.num_lasting;
+}
+
+void Parser::createSymbolsOfParams() {
+  for (Scope *s = scope; s->kind != Scope::Namespace; s = s->parent)
+    if (std::exchange(s->has_waiting_params, false))
+      for (ParamTree *p : waitingParams(*as<FunctionTree>(s->owner)))
+        if (p->name && !p->symbol)
+          createSymbol(*p);
+}
+
+ParamTree *Parser::invalidParam(FunctionTree &f, Params &params, const Token *name) {
+  auto *p = arena.create<ParamTree>();
+  p->type = invalidType(t), p->name = name ? name->ident : nullptr;
+  declareParam(*p, f, params);
+  return p;
+}
+
+// Behind the parenthesis.
+bool Parser::parseParams(FunctionTree &f, FunctionTypeTree &type, Typename rule) {
+  Params params;
+  const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
+  const InBrackets brackets(*this);
+  if (!lang.isCXX()) {
+    type.has_prototype = !at(Tok::RParen) || lang.standard == LangOptions::C23;
+    if (at(Tok::Identifier) && (peek().is(Tok::Comma) || peek().is(Tok::RParen)) && !startsType()) {
+      type.has_prototype = false;
+      do {
+        if (!at(Tok::Identifier))
+          return expected("the name of a parameter"), false;
+        auto *p = arena.create<ParamTree>();
+        p->type = builtinType(TypeKind::Int, t);
+        p->name = t->ident, p->extent = extent(t, t);
+        declareParam(*p, f, params);
+        next();
+      } while (accept(Tok::Comma));
+      f.params = type.params = save(params);
+      return expect(Tok::RParen);
+    }
+  }
+  while (!is_failed && !at(Tok::RParen)) {
+    if (accept(Tok::Ellipsis)) {
+      type.is_variadic = true;
+      break;
+    }
+    if (at(Tok::Void) && peek().is(Tok::RParen) && params.empty()) {
+      next();
+      break;
+    }
+    Part part(*this);
+    const size_t num_params = params.size();
+    if (!parseParam(f, params, rule)) {
+      params.resize(num_params);
+      f.params = {};
+      if (!part.skip(Tok::RParen))
+        return false;
+      invalidParam(f, params, part.lastName());
+    }
+    if (isKeywordAsName()) {
+      if (!trial_depth && !note(t, std::string("invalid parameter name: '") + spelling(t->kind) + "' is a keyword"))
+        return false;
+      next();
+    }
+    if (accept(Tok::Ellipsis)) {
+      type.is_variadic = true;
+      break;
+    }
+    if (!accept(Tok::Comma))
+      break;
+  }
+  f.params = type.params = save(params);
+  const bool is_read = !is_failed && expect(Tok::RParen);
+  is_incomplete = false;
+  return is_read;
+}
+
+// The declarations between the names of the parameters and the body.
+bool Parser::parseOldStyleParams(FunctionTree &f) {
+  const Restore<Scope *> params_scope(scope, f.params_scope);
+  const Restore<FunctionTree *> own_function(function, &f);
+  std::vector<const ParamTree *> declared;
+  while (!is_failed && !at(Tok::LBrace)) {
+    const Token *const first = t;
+    Specifiers &s = *arena.create<Specifiers>();
+    if (at(Tok::Eof) || !parseSpecifiers(s))
+      return is_failed ? false : (expected("the body of a function"), false);
+    do {
+      Declarator d;
+      if (!parseDeclarator(s.type, d))
+        return false;
+      const auto it = std::ranges::find_if(f.params, [&](const ParamTree *p) { return p->name == d.name; });
+      if (it == f.params.end() || std::ranges::find(declared, *it) != declared.end())
+        return fail(d.at, "'" + std::string(d.name->name) + "' is not a parameter"), false;
+      ParamTree &p = **it;
+      declared.push_back(&p);
+      std::vector<AttributeTree> attributes(s.attributes.begin(), s.attributes.end());
+      attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
+      parseAttributes(attributes);
+      checkPlaces(attributes, AttributePlaces::OnParam | AttributePlaces::OnFnPtr);
+      p.specifiers = &s, p.type = d.type, p.attributes = save(attributes);
+      checkAlignas(p.attributes, "a function parameter");
+      p.extent = extent(first, d.at);
+      if (p.symbol)
+        p.symbol->is_broken = p.type->mask & HasError;
+    } while (accept(Tok::Comma));
+    if (!expect(Tok::Semi))
+      return false;
+  }
+  for (const ParamTree *p : f.params)
+    if (!u.options.implicit_int && std::ranges::find(declared, p) == declared.end() &&
+        !note(&tokens[base + p->extent.at],
+              "parameter '" + std::string(p->name->name) + "' was not declared, defaults to 'int'"))
+      return false;
+  return !is_failed;
+}
+
+bool Parser::parseNoexcept(FunctionTypeTree &type) {
+  if (accept(Tok::Noexcept)) {
+    type.has_noexcept = true;
+    if (!at(Tok::LParen))
+      return true;
+    if (delayed) {
+      type.is_noexcept_waiting = true;
+      createSymbolsOfParams();
+      delayed->push_back({Delayed::Noexcept, t + 1, scope, function, cls, depth, nullptr, &type});
+      t = after(t);
+      return true;
+    }
+    next();
+    const InBrackets brackets(*this);
+    type.noexcept_value = parseConstant();
+    checkPacks(type.noexcept_value);
+    return type.noexcept_value && expect(Tok::RParen);
+  }
+  if (at(Tok::Throw)) {
+    next();
+    if (!at(Tok::LParen))
+      return expect(Tok::LParen);
+    type.has_noexcept = peek().is(Tok::RParen);
+    type.may_throw = !type.has_noexcept;
+    if (type.may_throw && lang.standard >= LangOptions::CXX17 && !u.diags.sources.isSystem(t->loc))
+      complain(t, "ISO C++17 does not allow dynamic exception specifications");
+    t = after(t);
+  }
+  return true;
+}
+
+// At the parenthesis.
+TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct) {
+  const Token *const first = t;
+  next();
+  auto *f = arena.create<FunctionTree>();
+  auto *type = arena.create<FunctionTypeTree>();
+  type->tree = f;
+  f->depth = depth, f->base = base, f->is_templated = depth, f->scope = scope, f->owner = cls;
+  // C++20 needs no typename in the parameters of members and of functions with a qualified name.
+  const bool is_free = result && (d.rule == Typename::Needed || (!d.is_param && d.id && !d.id->isQualified() &&
+                                                                 declarationScope()->kind != Scope::Class));
+  const Restore<Scope *> outer(scope, scope);
+  const Restore<FunctionTree *> outer_function(function, f);
+  enter(Scope::Params, f);
+  f->params_scope = scope;
+  if (!parseParams(*f, *type, is_free ? Typename::Needed : Typename::ByScope))
+    return nullptr;
+  // The type says what is wrong with the function: int f()(), int f()[3].
+  if (is_direct && d.id && result && !trial_depth &&
+      (at(Tok::LParen) || (at(Tok::LBracket) && !peek().is(Tok::LBracket))))
+    result = at(Tok::LBracket) ? parseArray(result) : parseFunction(result, d, /*is_direct=*/false);
+  if (is_failed)
+    return nullptr;
+  // In C they begin the declarations of a K&R function.
+  if (lang.isCXX())
+    type->quals = parseQualifiers();
+  if (at(Tok::Amp) || at(Tok::AmpAmp)) {
+    type->ref_qualifier = at(Tok::Amp) ? 1 : 2;
+    next();
+  }
+  std::vector<AttributeTree> attributes;
+  if (!parseNoexcept(*type))
+    return nullptr;
+  parseAttributesBehind(attributes, AttributePlaces::OnChunk);
+  if (accept(Tok::Arrow)) {
+    type->has_trailing_result = true;
+    const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
+    // That of a function in a parameter is a parameter of the template, too: void f(auto (*)() -> auto).
+    const Restore<decltype(invented)> own_auto(invented, d.is_param ? invented : nullptr);
+    const TypeTree *const written = result;
+    const Token *const trailing = t;
+    result = parseTypeName(/*is_new=*/false, /*place=*/"");
+    if (!result)
+      return nullptr;
+    if (!checkTrailing(written, d, trailing) && !written)
+      result = nullptr, type->has_trailing_result = false;
+  }
+  // Functions that return functions are written in parentheses; arrays, too.
+  if (is_direct && at(Tok::Requires) && !d.is_type_only) {
+    next();
+    type->requires_clause = parseConstraint();
+    if (!type->requires_clause)
+      return nullptr;
+    checkPacks(type->requires_clause, "requires clause");
+  }
+  if (is_failed)
+    return nullptr;
+  d.attributes.insert(d.attributes.end(), attributes.begin(), attributes.end());
+  if (is_direct && !d.function)
+    d.function = f;
+  TypeTree *tree = typeTree(TypeTreeKind::Function, first, result);
+  tree->function = type;
+  for (const ParamTree *p : type->params)
+    tree->mask |= p->type->mask;
+  if (type->noexcept_value)
+    tree->mask |= type->noexcept_value->mask;
+  // The conditions that are read later can depend on everything around.
+  else if (type->has_noexcept && delayed)
+    tree->mask |= listsBelow(depth);
+  f->type = tree;
+  return tree;
+}
+} // namespace lamvil::front

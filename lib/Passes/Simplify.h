@@ -1,0 +1,56 @@
+//===- Simplify.h - Folds that create no instruction -----------*- C++ -*-===//
+#pragma once
+
+#include "IR/IR.h"
+#include <optional>
+
+namespace lamvil {
+bool evaluate(Pred p, uint64_t a, uint64_t b, unsigned bits);
+
+inline bool isCommutative(Opcode opc) {
+  return opc == Opcode::Add || opc == Opcode::Mul || opc == Opcode::And || opc == Opcode::Or || opc == Opcode::Xor ||
+         opc == Opcode::FAdd || opc == Opcode::FMul;
+}
+
+// Flags of a GEP that adds the constant offsets of two.
+inline unsigned mergeOffsetFlags(unsigned a, unsigned b) {
+  unsigned both = a & b;
+  return both & InBounds ? both : both & ~unsigned(NSW);
+}
+
+// The values for which a comparison with a constant is true: `size` of them
+// from `begin` on, modulo a power of two. 0: none or all.
+struct ValueRange {
+  uint64_t begin, size, mask;
+
+  ValueRange(Pred p, uint64_t c, unsigned bits) : mask(lowBits(bits)) {
+    uint64_t min = isSigned(p) ? 1ull << (bits - 1) : 0, distance = (c - min) & mask;
+    p = toUnsigned(p);
+    bool is_above = p == Pred::UGT || p == Pred::UGE;
+    bool is_next = p == Pred::NE || p == Pred::UGT;
+    begin = p == Pred::ULT || p == Pred::ULE ? min : (c + is_next) & mask;
+    size = p == Pred::EQ   ? 1
+           : p == Pred::NE ? mask
+           : is_above      ? mask - distance + (p == Pred::UGE)
+                           : distance + (p == Pred::ULE);
+    size &= mask;
+  }
+  bool contains(const ValueRange &r) const {
+    uint64_t distance = (r.begin - begin) & mask;
+    return distance < size && r.size <= size - distance;
+  }
+};
+
+// An existing value or a constant that equals the result of `op`, or None.
+// The operands of `op` are not replaced by other values already.
+OpId simplify(Func &f, const ModuleInfo &m, OpId op);
+
+// The constant data from `ptr` on, up to the next address in it.
+std::span<const uint8_t> constantData(const Func &f, const ModuleInfo &m, OpId ptr);
+// The length of the constant string at `ptr`.
+std::optional<uint64_t> stringLength(const Func &f, const ModuleInfo &m, OpId ptr);
+// Whether all uses of the integer `v` are comparisons with 0 by == or !=.
+bool isTestedForZero(const Func &f, OpId v);
+// Inserts a call that reverses the bytes of the integer `v`.
+OpId swapBytes(Func &f, ModuleInfo &m, OpId before, OpId v);
+} // namespace lamvil

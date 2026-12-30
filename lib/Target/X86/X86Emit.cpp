@@ -1,0 +1,627 @@
+//===- X86Emit.cpp - From allocated MIR to bytes for x86-64 ---------------===//
+#include "CodeGen/ABI.h"
+#include "Machine/Emit.h"
+#include "Target/X86/X86.h"
+#include "Target/X86/X86ABI.h"
+#include "Target/X86/X86InlineAsm.h"
+
+namespace lamvil::mir {
+namespace {
+class X86Emitter final : public Emitter {
+public:
+  X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out);
+
+private:
+  uint32_t chooseSaved(const RegUnits &used) override;
+  void emitPrologue() override;
+  void emitEpilogue(bool returns) override;
+  void setCFA(bool in_frame) override;
+  void moveStackPointer(int64_t size) override {
+    e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RSP, .disp = size});
+  }
+  void emit(const Operation &op) override;
+  void emitNext(const Operation &op, const Operation &next) override {
+    if (!foldCopy(op, next))
+      emit(op);
+  }
+  void emitReturn() override { e.imm(0xc3, 1); }
+  void emitExit(const Operation &op) override;
+  void emitConditional(Operation &op, Block &taken, Block &other, Block *next) override;
+  uint32_t branchSize(const Branch &b) const override { return !b.is_long ? 2 : b.condition == always ? 5 : 6; }
+  bool reaches(const Branch &, int32_t distance) const override { return distance == int8_t(distance); }
+  void writeBranch(const Branch &b, int32_t distance) override;
+  void appendNops(uint32_t size) override;
+
+  Mem memOf(const Operation &op, const AddressMode &mode);
+  void encode(const Operation &op, const Encoding &enc);
+  bool areFlagsLive();
+  bool foldCopy(const Operation &copy, const Operation &op);
+  bool shrinkLea(const Operation &op);
+  void emitCall(const Operation &op);
+  void saveVarargs(const Operation &op);
+  // An undefined value has no register, and any will do.
+  static lamvil::Reg regOf(const Value &v) {
+    return v.type.reg ? encodingOf(v.type.reg) : v.type.reg_class == X86::VR128 ? lamvil::XMM0 : lamvil::RAX;
+  }
+
+  X86Encoder e;
+  // In the order of the pushes, without rbp if it is the frame pointer.
+  SmallVector<lamvil::Reg, 6> saved;
+  bool are_saves_known = false, cfa_in_frame = false;
+  // Where areFlagsLive() stopped in the block `flags_block`, and what it found.
+  const Block *flags_block = nullptr;
+  size_t next_flags = 0;
+  bool are_next_flags_read = false;
+};
+} // namespace
+
+static uint8_t dwarfNumber(lamvil::Reg r) {
+  static constexpr uint8_t numbers[] = {0, 2, 1, 3, 7, 6, 4, 5};
+  return r < 8 ? numbers[r] : r;
+}
+// The order of the pushes.
+constexpr lamvil::Reg callee_saved[] = {lamvil::RBP, lamvil::R15, lamvil::R14, lamvil::R13, lamvil::R12, lamvil::RBX};
+
+void X86Emitter::emitPrologue() {
+  auto offset = [&](unsigned n) { return -16 - 8 * int(n); };
+  uint32_t cfa = 8;
+  if (has_frame_pointer) {
+    e.push(lamvil::RBP);
+    event(CodeEvent::DefCfaOffset, 16);
+    event(CodeEvent::Offset, offset(0), dwarf_rbp);
+    e.inst(x86::MOVmr, 8, lamvil::RSP, lamvil::RBP);
+    event(CodeEvent::DefCfaRegister, 0, dwarf_rbp);
+  }
+  for (lamvil::Reg r : saved) {
+    e.push(r);
+    if (!has_frame_pointer)
+      event(CodeEvent::DefCfaOffset, cfa += 8);
+  }
+  if (uint32_t size = has_red_zone ? 0 : frame_size + outgoing_size) {
+    if (size == 8)
+      e.push(lamvil::RAX);
+    else if (flags_live_across_blocks)
+      e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RSP, .disp = -int64_t(size)});
+    else
+      e.aluImm(AluOp::SUB, 8, lamvil::RSP, size);
+    if (!has_frame_pointer)
+      event(CodeEvent::DefCfaOffset, cfa + size);
+  }
+  if (has_frame_pointer && frame_align > 16)
+    e.aluImm(AluOp::AND, 8, lamvil::RSP, -int64_t(frame_align));
+  if (!are_saves_known)
+    for (unsigned i = 0; i != saved.size(); ++i)
+      event(CodeEvent::Offset, offset(i + has_frame_pointer), dwarfNumber(saved[i]));
+  are_saves_known = cfa_in_frame = true;
+}
+
+// `returns`: the function returns behind it.
+void X86Emitter::emitEpilogue(bool returns) {
+  uint32_t cfa = 8 + 8 * saved.size();
+  uint32_t size = has_red_zone ? 0 : frame_size + outgoing_size;
+  if (has_frame_pointer) {
+    if (size || in.has_dynamic_stack)
+      e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RBP, .disp = -8 * int64_t(saved.size())});
+  } else if (size) {
+    if (size == 8 && returns)
+      e.pop(lamvil::RCX);
+    else if (flags_live_across_blocks)
+      e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RSP, .disp = size});
+    else
+      e.aluImm(AluOp::ADD, 8, lamvil::RSP, size);
+    event(CodeEvent::DefCfaOffset, cfa);
+  }
+  for (unsigned i = saved.size(); i--;) {
+    e.pop(saved[i]);
+    if (!has_frame_pointer)
+      event(CodeEvent::DefCfaOffset, cfa -= 8);
+  }
+  if (has_frame_pointer) {
+    e.pop(lamvil::RBP);
+    event(CodeEvent::DefCfa, 8, dwarf_rsp);
+  }
+  cfa_in_frame = false;
+}
+
+// The code from here on is reached with or without the frame, whatever the
+// code in front has.
+void X86Emitter::setCFA(bool in_frame) {
+  if (in_frame && !are_saves_known) {
+    for (unsigned i = 0; i != saved.size(); ++i)
+      event(CodeEvent::Offset, -16 - 8 * int(i + has_frame_pointer), dwarfNumber(saved[i]));
+    are_saves_known = true;
+  }
+  if (in_frame == cfa_in_frame)
+    return;
+  cfa_in_frame = in_frame;
+  if (in_frame && has_frame_pointer)
+    event(CodeEvent::DefCfa, 16, dwarf_rbp);
+  else
+    event(CodeEvent::DefCfa, !in_frame ? 8 : 8 + 8 * saved.size() + (has_red_zone ? 0 : frame_size + outgoing_size),
+          dwarf_rsp);
+}
+
+//===----------------------------------------------------------------------===//
+// Instructions
+//===----------------------------------------------------------------------===//
+
+Mem X86Emitter::memOf(const Operation &op, const AddressMode &mode) {
+  const ConstantAddress &a = mode.address;
+  Mem m{.is_fs = mode.is_fs, .reloc = a.relocation, .symbol = a.symbol, .disp = a.offset};
+  if (mode.base >= 0)
+    m.base = regOf(*op.operands[mode.base]->get());
+  if (mode.index >= 0) {
+    m.index = regOf(*op.operands[mode.index]->get());
+    m.scale = 1 << mode.scale;
+  }
+  switch (a.symbol_kind) {
+  case ConstantAddress::NoSymbol:
+    m.reloc = Reloc::None;
+    if (m.base == NoReg && m.scale == 1)
+      std::swap(m.base, m.index);
+    if (m.base == NoReg && m.scale == 2)
+      m.base = m.index, m.scale = 1;
+    if (m.index == lamvil::RSP)
+      std::swap(m.base, m.index);
+    return m;
+  case ConstantAddress::Global:
+    if (a.relocation != Reloc::TPOFF32)
+      m.base = RIP;
+    return m;
+  case ConstantAddress::Constant:
+    m.base = RIP;
+    m.symbol += first_constant_symbol;
+    return m;
+  case ConstantAddress::JumpTable:
+    m.base = RIP;
+    m.symbol = tableSymbol(*a.table_block);
+    return m;
+  case ConstantAddress::Slot:
+    break;
+  }
+  m.reloc = Reloc::None;
+  assert(m.base == NoReg && "register besides the base of the frame");
+  const StackObject &x = *a.object;
+  uint32_t pushed = 8 * saved.size(), size = has_red_zone ? 0 : frame_size + outgoing_size;
+  m.base = lamvil::RSP;
+  if (x.has_incoming_offset) {
+    m.disp += x.incoming_offset;
+    if (in_frame && has_frame_pointer)
+      m.base = lamvil::RBP, m.disp += 8;
+    else if (in_frame)
+      m.disp += size + pushed;
+  } else if (!x.has_outgoing_offset) {
+    m.disp += object_offsets[x.id];
+    if (in.has_dynamic_stack)
+      m.base = lamvil::RBP, m.disp -= frame_size + pushed;
+    else
+      m.disp += has_red_zone ? -int64_t(frame_size) : outgoing_size;
+  }
+  return m;
+}
+
+// Relocations of loads from the GOT that the linker may replace.
+static Reloc gotRelocation(const Encoding &enc) {
+  bool is_load = enc.byte == 0x8b, is_alu = enc.byte < 0x40 && (enc.byte & 7) == 3, is_jump = enc.byte == 0xff;
+  if (enc.map || enc.prefix || !(is_load || is_alu || is_jump || enc.byte == 0x85))
+    return Reloc::GOTPCREL;
+  return enc.wide ? Reloc::REX_GOTPCRELX : Reloc::GOTPCRELX;
+}
+
+// The operands follow from the form and the order of those that the
+// description has.
+void X86Emitter::encode(const Operation &op, const Encoding &enc) {
+  lamvil::Reg regs[2] = {NoReg, NoReg};
+  bool is_byte[2] = {};
+  unsigned num_regs = 0, condition = 0;
+  const Property *address = nullptr, *immediate = nullptr;
+  auto add = [&](const OperandSpec &spec, const Value &v) {
+    if (spec.is_fixed_reg)
+      return;
+    assert(num_regs != 2);
+    regs[num_regs] = regOf(v);
+    is_byte[num_regs++] = spec.reg_or_class == X86::GR8;
+  };
+  for (const OperandSpec &spec : op.name->specs)
+    if (spec.kind == OperandSpec::WriteRegister)
+      add(spec, *op.results[spec.index]);
+  for (const OperandSpec &spec : op.name->specs) {
+    if (spec.kind == OperandSpec::ReadRegister && op.operands[spec.index]->c.tied_to < 0)
+      add(spec, *op.operands[spec.index]->get());
+    else if (spec.kind == OperandSpec::Immediate)
+      immediate = &op.props[spec.field];
+    else if (spec.kind == OperandSpec::Address)
+      address = &op.props[spec.field];
+    else if (spec.kind == OperandSpec::ConditionCode)
+      condition = op.props[spec.field].condition_code & 15;
+  }
+
+  X86Inst i{X86Form::NONE, enc.prefix, enc.map, uint8_t(enc.byte + condition), 0};
+  unsigned rex = enc.wide ? 8 : 0, imm_bytes = enc.imm_bytes;
+  int64_t imm = immediate ? immediate->integer : 0;
+  assert(!immediate || !immediate->is_address);
+  for (unsigned j = 0; j != num_regs; ++j)
+    if (is_byte[j] && regs[j] >= lamvil::RSP && regs[j] <= lamvil::RDI)
+      rex |= 0x40;
+  if (enc.form == Encoding::Raw || enc.form == Encoding::AddReg) {
+    // The register extends the opcode.
+    unsigned r = num_regs ? regs[0] : 0;
+    if (enc.prefix)
+      e.imm(enc.prefix, 1);
+    if (rex | r >> 3)
+      e.imm(0x40 | rex | r >> 3, 1);
+    if (enc.map)
+      e.imm(0x0f, 1);
+    e.imm(i.byte + (r & 7), 1);
+    return e.imm(imm, imm_bytes);
+  }
+
+  // Shorter forms for small immediates, and those for rax.
+  bool is_digit = enc.form == Encoding::Digit || enc.form == Encoding::DigitMem;
+  if (immediate && !enc.map) {
+    unsigned bytes = enc.prefix == 0x66 ? 2 : 4;
+    bool is_small = bytes == 2 ? int16_t(imm) == int8_t(imm)
+                    : enc.wide ? imm == int8_t(imm)
+                               : int32_t(imm) == int8_t(imm);
+    if ((i.byte == 0x81 || i.byte == 0x69) && is_small) {
+      i.byte += 2;
+      imm_bytes = 1;
+    } else if (enc.form == Encoding::Digit && regs[0] == lamvil::RAX &&
+               (i.byte == 0x80 || i.byte == 0x81 || (i.byte >> 1 == 0x7b && !enc.digit_value))) {
+      if (enc.prefix)
+        e.imm(enc.prefix, 1);
+      if (rex)
+        e.imm(0x40 | rex, 1);
+      e.imm(i.byte >> 1 == 0x7b ? 0xa8 + (i.byte & 1) : enc.digit_value * 8 + 4 + (i.byte & 1), 1);
+      return e.imm(imm, imm_bytes);
+    } else if (is_digit && i.byte >> 1 == 0x60 && imm == 1) {
+      i.byte += 0x10;
+      imm_bytes = 0;
+    }
+  }
+
+  auto number = [](lamvil::Reg r) { return isXMM(r) ? unsigned(r - lamvil::XMM0) : r; };
+  bool is_mem = enc.form == Encoding::DestMem || enc.form == Encoding::SrcMem || enc.form == Encoding::DigitMem;
+  if (is_mem) {
+    Mem m = memOf(op, address->address);
+    if (m.reloc == Reloc::GOTPCREL)
+      m.reloc = gotRelocation(enc);
+    e.raw(i, rex, is_digit ? enc.digit_value : number(regs[0]), m, imm_bytes, enc.lock);
+  } else if (is_digit) {
+    // Fences have no operand, and a zero in its place.
+    e.raw(i, rex, enc.digit_value, num_regs ? regs[0] : lamvil::RAX);
+  } else if (enc.form == Encoding::SrcReg) {
+    e.raw(i, rex, number(regs[0]), regs[1]);
+  } else {
+    e.raw(i, rex, number(regs[1]), regs[0]);
+  }
+  if (imm_bytes)
+    e.imm(imm, imm_bytes);
+}
+
+// Whether `opc` writes only the low part of an XMM register, and so waits for
+// what the rest of it holds.
+static bool mergesIntoRegister(MOpcode opc) {
+  switch (opc) {
+  case MOpcode::CVTSI2SSrr:
+  case MOpcode::CVTSI2SDrr:
+  case MOpcode::CVTSI642SSrr:
+  case MOpcode::CVTSI642SDrr:
+  case MOpcode::CVTSI2SSrm:
+  case MOpcode::CVTSI2SDrm:
+  case MOpcode::CVTSI642SSrm:
+  case MOpcode::CVTSI642SDrm:
+  case MOpcode::CVTSS2SDrr:
+  case MOpcode::CVTSS2SDrm:
+  case MOpcode::CVTSD2SSrr:
+  case MOpcode::CVTSD2SSrm:
+  case MOpcode::SQRTSSr:
+  case MOpcode::SQRTSDr:
+  case MOpcode::SQRTSSm:
+  case MOpcode::SQRTSDm:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Whether something behind the current operation reads the flags.
+bool X86Emitter::areFlagsLive() {
+  const auto &ops = current->operations;
+  if (flags_block != current)
+    flags_block = current, next_flags = 0;
+  // Else what the last search found is still ahead.
+  if (next_flags < next_op) {
+    auto is_flags = [](const Value *v) { return v->type.isRegister() && v->type.reg == X86::EFLAGS; };
+    RegUnits flags = getUnits(X86::EFLAGS);
+    for (next_flags = next_op; next_flags != ops.size(); ++next_flags) {
+      are_next_flags_read = std::any_of(ops[next_flags]->operands.begin(), ops[next_flags]->operands.end(),
+                                        [&](Operand *o) { return is_flags(o->get()); });
+      if (are_next_flags_read || getClobberedUnits(*ops[next_flags]).intersects(flags))
+        break;
+    }
+    if (next_flags == ops.size())
+      are_next_flags_read = flags_live_across_blocks;
+  }
+  return are_next_flags_read;
+}
+
+// Writes a copy and the addition or shift `op` in place of it, the operation
+// behind it, as one lea.
+bool X86Emitter::foldCopy(const Operation &copy, const Operation &op) {
+  if (copy.name->opcode != MOpcode::MOV32rr && copy.name->opcode != MOpcode::MOV64rr)
+    return false;
+  lamvil::Reg to = regOf(*copy.results[0]), from = regOf(*copy.operands[0]->get());
+  Mem m{.base = from};
+  bool is_wide = op.name->enc.wide;
+  int64_t imm = 0;
+  if (const OperandSpec *spec = op.name->findSpec(OperandSpec::Immediate)) {
+    if (op.props[spec->field].is_address)
+      return false;
+    imm = op.props[spec->field].integer;
+  }
+  switch (op.name->opcode) {
+  case MOpcode::ADD32rr:
+  case MOpcode::ADD64rr:
+    m.index = regOf(*op.operands[1]->get());
+    if (m.index == to)
+      m.index = from;
+    // These need a displacement as a base.
+    if (m.index == lamvil::RSP || (m.base & 7) == lamvil::RBP)
+      std::swap(m.base, m.index);
+    break;
+  case MOpcode::ADD32ri:
+  case MOpcode::ADD64ri32:
+    m.disp = int32_t(imm);
+    break;
+  case MOpcode::SUB32ri:
+  case MOpcode::SUB64ri32:
+    m.disp = -int64_t(int32_t(imm));
+    break;
+  case MOpcode::INC32r:
+  case MOpcode::INC64r:
+    m.disp = 1;
+    break;
+  case MOpcode::DEC32r:
+  case MOpcode::DEC64r:
+    m.disp = -1;
+    break;
+  case MOpcode::SHL32ri:
+  case MOpcode::SHL64ri:
+    if (imm < 1 || imm > 3)
+      return false;
+    m.index = from;
+    if (imm != 1)
+      m.base = NoReg, m.scale = 1 << imm;
+    break;
+  default:
+    return false;
+  }
+  if ((is_wide && copy.name->opcode != MOpcode::MOV64rr) || regOf(*op.operands[0]->get()) != to ||
+      m.disp != int32_t(m.disp) || m.index == lamvil::RSP)
+    return false;
+  ++next_op;
+  if (areFlagsLive()) {
+    --next_op;
+    return false;
+  }
+  setLoc(op);
+  e.inst(x86::LEA, is_wide ? 8 : 4, to, m);
+  return true;
+}
+
+// Writes a lea into one of its registers as an addition.
+bool X86Emitter::shrinkLea(const Operation &op) {
+  Mem m = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
+  lamvil::Reg to = regOf(*op.results[0]);
+  unsigned size = op.name->enc.wide ? 8 : 4;
+  if (m.index == to)
+    std::swap(m.base, m.index);
+  if (m.reloc != Reloc::None || m.base != to || m.scale != 1 || (m.index == NoReg) == !m.disp || areFlagsLive())
+    return false;
+  if (m.disp)
+    e.aluImm(AluOp::ADD, size, to, m.disp);
+  else
+    e.alu(AluOp::ADD, size, to, m.index);
+  return true;
+}
+
+void X86Emitter::emit(const Operation &op) {
+  MOpcode opc = op.name->opcode;
+  if (opc == MOpcode::NONE || op.hasTrait(Trait::NoCode))
+    return;
+  setLoc(op);
+  if (op.hasTrait(Trait::Call))
+    return emitCall(op);
+  makeOutgoing(op);
+  auto clear = [&](lamvil::Reg r) { e.inst(x86::XORPS, 4, r, r); };
+  switch (opc) {
+  case MOpcode::MOV32r0:
+    return e.alu(AluOp::XOR, 4, regOf(*op.results[0]), regOf(*op.results[0]));
+  case MOpcode::V_SETALLONES:
+    return e.inst(x86::PCMPEQD, 4, regOf(*op.results[0]), regOf(*op.results[0]));
+  case MOpcode::V_SET0:
+  case MOpcode::FsFLD0SS:
+  case MOpcode::FsFLD0SD:
+    return clear(regOf(*op.results[0]));
+  case MOpcode::MOV32ri:
+    if (const Property &v = op.props[op.name->findSpec(OperandSpec::Immediate)->field];
+        !v.integer && !v.is_address && !areFlagsLive())
+      return e.alu(AluOp::XOR, 4, regOf(*op.results[0]), regOf(*op.results[0]));
+    break;
+  case MOpcode::LEA64_32r:
+  case MOpcode::LEA64r:
+    if (shrinkLea(op))
+      return;
+    break;
+  case MOpcode::SETCC32r:
+    return e.setcc(CC(op.props[0].condition_code & 15), regOf(*op.results[0]));
+  case MOpcode::VASTART_SAVE_XMM_REGS:
+    return saveVarargs(op);
+  default:
+    break;
+  }
+  if (mergesIntoRegister(opc)) {
+    lamvil::Reg to = NoReg;
+    for (Value *v : op.results)
+      if (v->type.isRegister() && v->type.reg != X86::EFLAGS)
+        to = regOf(*v);
+    bool reads = false;
+    for (Operand *o : op.operands)
+      reads |= o->get()->type.isRegister() && o->get()->type.reg == registerOf(to);
+    if (!reads)
+      clear(to);
+  }
+  assert(op.name->enc.form != Encoding::Special && "opcode without an encoding");
+  encode(op, op.name->enc);
+}
+
+void X86Emitter::emitCall(const Operation &op) {
+  // TODO: calls that do not throw need no entry.
+  bool is_invoke = op.name->shape == ControlFlow::Invoke;
+  if (is_invoke)
+    event(CodeEvent::Invoke, padFor(*op.parent->outs[1]->dest));
+  switch (op.name->opcode) {
+  case MOpcode::TLS_addr64: {
+    // The linker replaces exactly these bytes.
+    static constexpr uint8_t prefix[] = {0x66, 0x66, 0x48};
+    Mem m = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
+    m.reloc = Reloc::TLSGD;
+    e.bytes(std::span(prefix, 1));
+    e.inst(x86::LEA, 8, lamvil::RDI, m);
+    e.bytes(prefix);
+    return e.branch(true, in.tls_get_addr);
+  }
+  case MOpcode::INLINE_ASM: {
+    const Mem block = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
+    const InlineAsm &a = in.module->assembly[op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer];
+    if (std::string error = encodeInlineAsm(*in.module, e, a, block); !error.empty())
+      failure = "inline asm: " + error;
+    return;
+  }
+  case MOpcode::CALL64pcrel32:
+  case MOpcode::CALL64pcrel32_INVOKE:
+    if (!is_invoke)
+      event(CodeEvent::Throw);
+    e.branch(true, op.props[op.name->findSpec(OperandSpec::CallTarget)->field].address.address.symbol);
+    break;
+  case MOpcode::CALL64r_INVOKE:
+    encode(op, getOperation(MOpcode::CALL64r).enc);
+    break;
+  case MOpcode::CALL64m_INVOKE:
+    encode(op, getOperation(MOpcode::CALL64m).enc);
+    break;
+  default:
+    event(CodeEvent::Throw);
+    encode(op, op.name->enc);
+    break;
+  }
+  if (is_invoke)
+    event(CodeEvent::InvokeEnd);
+  else if (outgoing)
+    moveStackPointer(outgoing);
+  outgoing = 0;
+}
+
+// Stores the registers with floating-point arguments if al says that there are
+// any.
+void X86Emitter::saveVarargs(const Operation &op) {
+  e.inst(x86::TESTmr, 1, lamvil::RAX, lamvil::RAX);
+  uint32_t jump = e.offset();
+  e.imm(0x74, 2);
+  Mem m = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
+  for (Operand *o : op.operands)
+    if (Value *v = o->get(); v->type.isRegister() && v->type.reg >= X86::XMM0 && v->type.reg <= X86::XMM15) {
+      e.inst(x86::MOVAPSmr, 4, regOf(*v), m);
+      m.disp += 16;
+    }
+  e.code[jump + 1] = e.offset() - jump - 2;
+}
+
+//===----------------------------------------------------------------------===//
+// Branches
+//===----------------------------------------------------------------------===//
+
+void X86Emitter::emitConditional(Operation &op, Block &taken, Block &other, Block *next) {
+  unsigned condition = *getTestedCondition(op);
+  if (condition & X86Cond::FloatParity) {
+    // Not equal or unordered.
+    branch(X86Cond::NotEqual, taken);
+    if (&taken == next)
+      return branch(X86Cond::NotParity, other);
+    branch(X86Cond::Parity, taken);
+    return jump(other, next);
+  }
+  if (&taken == next)
+    return branch((condition & 15) ^ 1, other);
+  branch(condition & 15, taken);
+  return jump(other, next);
+}
+
+void X86Emitter::emitExit(const Operation &op) {
+  switch (op.name->opcode) {
+  case MOpcode::RET:
+    return e.imm(0xc3, 1);
+  case MOpcode::TCRETURNdi64:
+    return e.branch(false, op.props[op.name->findSpec(OperandSpec::CallTarget)->field].address.address.symbol);
+  case MOpcode::TCRETURNri64:
+    return encode(op, {.form = Encoding::Digit, .byte = 0xff, .digit_value = 4});
+  default:
+    return encode(op, {.form = Encoding::DigitMem, .byte = 0xff, .digit_value = 4});
+  }
+}
+
+void X86Emitter::writeBranch(const Branch &b, int32_t distance) {
+  uint8_t bytes[6];
+  unsigned size = 0;
+  if (b.is_long && b.condition != always)
+    bytes[size++] = 0x0f;
+  bytes[size++] = b.condition == always ? (b.is_long ? 0xe9 : 0xeb) : (b.is_long ? 0x80 : 0x70) + b.condition;
+  memcpy(bytes + size, &distance, b.is_long ? 4 : 1);
+  size += b.is_long ? 4 : 1;
+  out.bytes.append(std::span<const uint8_t>(bytes, size));
+}
+
+void X86Emitter::appendNops(uint32_t size) {
+  static constexpr uint8_t nops[][9] = {{0x90},
+                                        {0x66, 0x90},
+                                        {0x0f, 0x1f, 0x00},
+                                        {0x0f, 0x1f, 0x40, 0x00},
+                                        {0x0f, 0x1f, 0x44, 0x00, 0x00},
+                                        {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00},
+                                        {0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00},
+                                        {0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
+                                        {0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}};
+  for (uint32_t i; size; size -= i) {
+    i = std::min(size, 9u);
+    out.bytes.append(std::span(nops[i - 1], i));
+  }
+}
+
+// Those of the c calling convention.
+static RegUnits calleeSaved() {
+  RegUnits units;
+  for (PhysReg r : {X86::RBX, X86::RBP, X86::R12, X86::R13, X86::R14, X86::R15})
+    units |= getUnits(r);
+  return units;
+}
+
+X86Emitter::X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
+                       FunctionCode &out)
+    : Emitter(in, f, cfg, info, out, e,
+              {.callee_saved = calleeSaved(), .flags = X86::EFLAGS, .frame_align = 8, .aligns_loops = true}) {}
+
+uint32_t X86Emitter::chooseSaved(const RegUnits &used) {
+  for (lamvil::Reg r : callee_saved)
+    if (used.test(registerOf(r)) && !(r == lamvil::RBP && has_frame_pointer))
+      saved.push_back(r);
+  saves_registers = !saved.empty();
+  // The return address is above.
+  return 8 + 8 * (saved.size() + has_frame_pointer);
+}
+
+std::string X86Generator::emit(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
+                               FunctionCode &out) const {
+  return X86Emitter(in, f, cfg, info, out).run();
+}
+} // namespace lamvil::mir

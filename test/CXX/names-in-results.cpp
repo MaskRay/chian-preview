@@ -1,0 +1,116 @@
+// Mangled names of functions whose types have expressions: what is known is named as the entity that it is.
+// RUN: env CXXFLAGS=-std=c++17 %S/Inputs/compare.sh %s %t
+template <class T> T &&make();
+template <class T> T min(T, T);
+template <class T> constexpr T number = T(1);
+template <class T> struct Yes {
+  static constexpr bool value = true;
+  static int get(T);
+};
+template <class A, class B> struct Same {
+  static constexpr bool value = true;
+};
+template <bool> struct If {
+  using type = void;
+};
+int one(int);
+int two(int);
+int two(long);
+namespace n {
+struct N {};
+int by_argument(N);
+int qualified(int);
+} // namespace n
+// Those with the parameters of a class whose arguments are given.
+struct Callee {
+  template <class... T> void operator()(T...) const;
+};
+template <class R, class... P> struct Call {
+  template <class C>
+  Call(C &&, typename If<Yes<R>::value || Same<decltype(make<C>()(make<P>()...)), R>::value>::type * = nullptr) {}
+  template <class C> void variable(C, typename If<number<R> || sizeof(C)>::type * = nullptr) {}
+  template <class C> auto deduced(C c) -> decltype(c + min(R(), 2)) { return c; }
+  template <class C> auto size(C c) -> decltype(c + sizeof(make<R>())) { return c; }
+};
+#define FUNCTION(name, expression)                                                                                     \
+  template <class C> auto name(C c) -> decltype(c + (expression)) { return c; }
+FUNCTION(f1, one(1))
+FUNCTION(f2, two(1))
+FUNCTION(f3, two(c))
+FUNCTION(f4, one(c))
+FUNCTION(f5, min(1, 2))
+FUNCTION(f6, min<C>(1, 2))
+FUNCTION(f7, number<int>)
+FUNCTION(f8, number<C>)
+FUNCTION(f9, (*one)(1))
+FUNCTION(f10, ::one(1))
+FUNCTION(f11, by_argument(n::N()))
+FUNCTION(f12, n::qualified(c))
+FUNCTION(f13, Yes<int>::get(c))
+FUNCTION(f14, Yes<C>::get(1))
+FUNCTION(f15, __builtin_popcount(3))
+struct Base {
+  int m;
+  Base *next;
+  int f();
+  int g(int);
+  int o(int);
+  int o(long);
+  static int s(int);
+  static int s2(int);
+  static int data;
+  struct Inner {
+    int x;
+    int f(int) const;
+  } inner;
+  union {
+    int in_union;
+  };
+};
+template <class T> struct Members : Base {
+  T own;
+  static T &reference;
+  using Base::s2;
+  static int s2(char *);
+  int h(T);
+  static int t(T);
+  template <class U> int of(U);
+  FUNCTION(m1, m)
+  FUNCTION(m2, this->m)
+  FUNCTION(m3, next->m)
+  FUNCTION(m4, inner.x)
+  FUNCTION(m5, f())
+  FUNCTION(m6, g(c))
+  FUNCTION(m7, o(1))
+  FUNCTION(m8, o(c))
+  FUNCTION(m9, s(1))
+  FUNCTION(m10, data)
+  FUNCTION(m11, inner.f(c))
+  FUNCTION(m12, in_union)
+  FUNCTION(m13, sizeof(Base::m))
+  FUNCTION(m14, own)
+  FUNCTION(m15, h(c))
+  FUNCTION(m16, t(c))
+  FUNCTION(m17, of(c))
+  FUNCTION(m18, of<C>(c))
+  FUNCTION(m19, reference)
+  FUNCTION(m20, s2(c))
+  template <class C> decltype(C() + own) m21(C c) { return c; }
+  template <class C> void m22(C, C (*)[sizeof(C) + sizeof(own)] = nullptr) {}
+};
+// The type of a member function has no number that others can use.
+template <class T> struct Pointer;
+template <class R, class C> struct Pointer<R C::*> {
+  void f(R, C, C *) {}
+  void g(R C::*, R C::*, C) {}
+};
+int main() {
+  Call<int, int &> call{Callee()};
+  call.variable(1), call.deduced(1), call.size(1);
+  f1(1), f2(1), f3(1), f4(1), f5(1), f6(1), f7(1), f8(1), f9(1), f10(1), f11(1), f12(1), f13(1), f14(1), f15(1);
+  Members<int> m{};
+  m.m1(1), m.m2(1), m.m3(1), m.m4(1), m.m5(1), m.m6(1), m.m7(1), m.m8(1), m.m9(1), m.m10(1), m.m11(1), m.m12(1);
+  m.m13(1), m.m14(1), m.m15(1), m.m16(1), m.m17(1), m.m18(1), m.m19(1), m.m20(1), m.m21(1), m.m22(1);
+  Pointer<int (Base::*)(int)> p;
+  p.f(nullptr, m, nullptr), p.g(nullptr, nullptr, m);
+}

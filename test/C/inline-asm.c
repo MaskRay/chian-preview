@@ -1,0 +1,90 @@
+// Inline assembly against clang. One text pushes a register, which needs a function without red zone.
+// RUN: clang -w -mno-red-zone %s -o %t.ref
+// RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && lamvil -w -fno-clang -verify -O2 %s -o %t.O2
+// RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
+// RUN: not lamvil -w -fno-clang -c -DSIZE %s -o %t.o 2>&1 | grep "instruction 'movq'"
+// RUN: not lamvil -w -fno-clang -c -DLABEL %s -o %t.o 2>&1 | grep "jump to 'main'"
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+typedef unsigned long u64;
+#define NOINLINE __attribute__((noinline))
+
+// Fixed registers, ties by number and by register, variables in registers.
+NOINLINE bool cpuid(void) { unsigned a, b, c, d; __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "0"(0), "2"(0)); return a > 0 && b; }
+NOINLINE long write_(int fd, const void *p, size_t n) {
+  long r; register long r10 __asm__("r10") = 0;
+  __asm__ volatile("syscall" : "=a"(r) : "a"(1L), "D"((long)fd), "S"(p), "d"(n), "r"(r10) : "rcx", "%r11", "memory", "cc");
+  return r;
+}
+NOINLINE u64 mul(u64 a, u64 b, u64 *hi) { u64 lo; __asm__("mulq %3" : "=a"(lo), "=d"(*hi) : "%0"(a), "rm"(b) : "cc"); return lo; }
+// Prefixes, memory, names, flags, modifiers, alternatives of the syntax.
+NOINLINE int xadd(int *p, int v) { __asm__ volatile("lock; xaddl %0,%1" : "+r"(v), "+m"(*p) : : "memory"); return v; }
+NOINLINE bool cas(u64 *p, u64 o, u64 n) { bool ok; __asm__("lock cmpxchgq %[n], %[p]" : "=@cce"(ok), [p] "+m"(*p), "+a"(o) : [n] "r"(n)); return ok; }
+NOINLINE unsigned short swap(unsigned short x) { __asm__("xchgb %b0,%h0" : "+Q"(x)); return x; }
+NOINLINE unsigned char high(int x) { unsigned char r; __asm__("movb %h1, %0; {addb $1, %0|add %0, 1}" : "=r"(r) : "Q"(x)); return r; }
+NOINLINE void copy(void *d, const void *s, size_t n) { __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory"); }
+NOINLINE long address(long *p, long i) { long r; __asm__("leaq 8(%1,%2,8), %0; movq (%0), %0" : "=&r"(r) : "r"(p), "r"(i), "m"(*(long(*)[4])p)); return r; }
+// Labels, comments, constants.
+NOINLINE long loop(long n) { long s = 0; __asm__("1:\n\taddq %1, %0 # sum\n\tdecq %1\n\tjnz 1b\n" : "+r"(s), "+r"(n)); return s; }
+NOINLINE int absolute(int x) { __asm__("testl %0,%0\n jns 2f\n negl %0\n2:" : "+r"(x)); return x; }
+enum { shift = 2 };
+NOINLINE int constant(int x) { __asm__("addl %1, %0; shll %2, %0; subl $%c1+(1), %0" : "+r"(x) : "i"(sizeof(long) * 4), "ri"(shift)); return x; }
+NOINLINE long wide(void) { long r; __asm__("movabsq $0x123456789abcdef, %0" : "=r"(r)); return r; }
+NOINLINE long nops(long x) { __asm__(".byte 0x90, 0x48; .byte 0x0f, 0xc8" : "+a"(x)); return x; }
+// Vectors.
+NOINLINE double root(double x, float *y) { double r; __asm__("sqrtsd %2, %0; mulss %1, %1" : "=x"(r), "+x"(*y) : "xm"(x)); return r; }
+// All registers, with values that live across the text.
+NOINLINE u64 clobbers(u64 a, u64 b, u64 c, u64 d, double e) {
+  u64 f = a * 3, g = b * 5, h = c * 7, i = d * 9;
+  for (int k = 0; k < 3; ++k) {
+    __asm__ volatile("addq %1, %0; movq %0, %%rbx; movq %0, %%r12; movq %0, %%r13; movq %0, %%r14; movq %0, %%r15; movq %0, %%rsi; xorps %%xmm0, %%xmm0; pushq %0; popq %%r8"
+                     : "+&r"(f) : "r"(g) : "rbx", "r12", "r13", "r14", "r15", "rsi", "r8", "xmm0", "cc", "cc");
+    a += b ^ h, i += a;
+  }
+  return a + b * 3 + c * 5 + d * 7 + f + g + h + i + (u64)e;
+}
+NOINLINE long pushes(long x) {
+  __asm__ volatile("movq %0, %%rbx; movq %0, %%r12; movq %0, %%r13; movq %0, %%r14; movq %0, %%r15; pushq %0; pushq %0; pushq %0; pushq %0; pushq %0; addq $40, %%rsp"
+                   : "+r"(x) : : "rbx", "r12", "r13", "r14", "r15", "cc");
+  return x;
+}
+// The loop makes it worth to have these in the registers that a function must not change.
+NOINLINE long across(long a, long b, long c, long d) {
+  long r = 0;
+  for (int i = 0; i < 9; ++i)
+    r = (((r ^ a) * 3 ^ b) * 3 ^ c) * 3 ^ pushes(i) ^ d;
+  return r;
+}
+NOINLINE int many(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j) {
+  __asm__("addl %1,%0; addl %2,%0; addl %3,%0; addl %4,%0; addl %5,%0; addl %6,%0; addl %7,%0; addl %8,%0; addl %9,%0" : "+r"(a) : "r"(b), "r"(c), "r"(d), "r"(e), "r"(f), "r"(g), "r"(h), "r"(i), "r"(j));
+  return a;
+}
+// Nothing but a barrier: the values are not known after it.
+struct S { int a, b, c; };
+NOINLINE int hide(void) { struct S s = {1, 2, 3}; int x = 4, y[2] = {5, 6}; __asm__ volatile("" : "+m,m"(s), "+r,r"(x), "+m,r"(y)); __asm__ volatile("" : : "r,m"(s) : "memory"); return s.a + s.b + s.c + x + y[1]; }
+
+#ifdef SIZE
+void size(int x) { __asm__("movq %0, %%rax" : : "r"(x) : "rax"); }
+#elif defined LABEL
+void label(void) { __asm__("jmp main"); }
+#endif
+
+int main(void) {
+  printf("%d\n", cpuid());
+  fflush(stdout);
+  write_(1, "syscall\n", 8);
+  u64 hi, lo = mul(0x123456789abcdefUL, 0xfedcba9876543210UL, &hi);
+  int x = 5, old = xadd(&x, 7);
+  u64 y = 9;
+  int k1 = cas(&y, 8, 1), k2 = cas(&y, 9, 77);
+  printf("%lx %lx %d %d %d %d %lu %x %x\n", hi, lo, old, x, k1, k2, y, swap(0x1234), high(0x5678));
+  char buffer[20];
+  copy(buffer, "hello, world", 13);
+  long l[4] = {1, 2, 3, 4};
+  printf("%s %ld\n", buffer, address(l, 1));
+  float z = 1.5;
+  double r = root(2.25, &z);
+  printf("%ld %d %d %lx %lx %g %g\n", loop(100), absolute(-42), constant(3), wide(), nops(0x1122334455667788), r, z);
+  printf("%lx %ld %d %d\n", clobbers(1, 2, 3, 4, 5.5), across(1, 2, 3, 4), many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), hide());
+}

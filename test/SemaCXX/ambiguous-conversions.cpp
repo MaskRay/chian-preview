@@ -1,0 +1,146 @@
+// RUN: %S/Inputs/verify.py %s -std=c++20
+// Ambiguous conversions of operands, conversion functions of bases.
+struct I {
+  operator int();
+  operator long();
+};
+int a1(I i) { return i + 1; } // expected-error {{use of overloaded operator '+' is ambiguous}}
+bool a2(I i) { return i == 1; } // expected-error {{use of overloaded operator '==' is ambiguous}}
+int a3(I i) { return -i; } // expected-error {{use of overloaded operator '-' is ambiguous}}
+bool a5(I i, I j) { return i < j; } // expected-error {{use of overloaded operator '<' is ambiguous}}
+struct J {
+  operator int();
+  operator char();
+};
+int b1(J i) { return i + 1; } // expected-error {{use of overloaded operator '+' is ambiguous}}
+int b2(J i) { return -i; } // expected-error {{use of overloaded operator '-' is ambiguous}}
+int b4(J j) {
+  default: // expected-error {{'default' statement not in switch statement}}
+    return 1;
+  }
+struct K {
+  operator int *();
+  operator const int *();
+};
+int c1(K k) { return *k; } // expected-error {{use of overloaded operator '*' is ambiguous}}
+int c2(K k) { return k[1]; } // expected-error {{use of overloaded operator '[}}
+bool c3(K k) { return k == nullptr; } // expected-error {{use of overloaded operator '==' is ambiguous}}
+bool c4(K k) { return k == 0; } // expected-error {{use of overloaded operator '==' is ambiguous}}
+auto c5(K k) { return k + 1; } // expected-error {{use of overloaded operator '+' is ambiguous}}
+auto c6(K k) { return k - k; } // expected-error {{use of overloaded operator '-' is ambiguous}}
+bool c7(K k, int *p) { return k == p; }
+bool c8(K k, const int *p) { return k < p; }
+struct L {
+  operator double();
+};
+double d1(L l) { return l + 1; }
+double d2(L l) { return l * l; }
+bool d3(L l) { return l < 2; }
+struct M {
+  template <class T> operator T();
+};
+bool e2(M m, int *p) { return m == p; }
+struct N {
+  operator bool() const;
+};
+bool f1(N n) { return n == true; }
+int f2(N n) { return n + n; }
+int f3(N n) { return n << 2; }
+enum U { u };
+struct O {
+  operator U();
+};
+bool g1(O o) { return o == u; }
+int g2(O o) { return o + 1; }
+bool g3(O o) { return o == o; }
+struct PR {
+  operator int &();
+  operator const int &() const;
+};
+void h1(PR p) {
+  p += 1;
+  ++p;
+  p++;
+  int x = p;
+}
+void h2(const PR p) { int x = p + 1; }
+void f(int *);
+void f(const int *);
+void t1() { f(nullptr); } // expected-error {{call to 'f' is ambiguous}}
+void t2() { f(0); } // expected-error {{call to 'f' is ambiguous}}
+void t3(int *p) { f(p); }
+struct A {
+  int m;
+};
+void g(int A::*);
+void g(const int A::*);
+void t4() { g(nullptr); } // expected-error {{call to 'g' is ambiguous}}
+void t5() { g(&A::m); }
+void h(int *&&);
+void h(const int *&&);
+void t6(int *p) { h(nullptr); } // expected-error {{call to 'h' is ambiguous}}
+void t7(int *p) { h((int *)p); }
+struct B {
+  operator int *();
+  operator const int *();
+};
+void t8(B b) {
+  const int *p = b;
+  int *q = b;
+}
+void k(void *);
+void k(const void *);
+void t9(int *p) { k(p); }
+void t10() { k(nullptr); } // expected-error {{call to 'k' is ambiguous}}
+struct A {}; // expected-error {{redefinition of 'A}}
+struct R {
+  operator const A *();
+};
+struct B : R { // expected-error {{redefinition of 'B}}
+  operator A *();
+};
+struct C : B {};
+struct R2 {
+  operator const A *();
+  operator A *();
+};
+void f3(R2 c, int A::*pmf) { int i = c->*pmf; } // expected-error {{use of overloaded operator '->*' is ambiguous}}
+void f4(C c) { bool b = c == nullptr; } // expected-error {{use of overloaded operator '==' is ambiguous}}
+void f5(C c) { const A &b = *c; } // expected-error {{use of overloaded operator '*' is ambiguous}}
+struct V1 {
+  operator int() const;
+};
+struct V2 : V1 {
+  operator int();
+  operator long() const;
+};
+void g1(V2 v, const V2 w) {
+  int a = v;
+  int b = w;
+  long c = w;
+  long d = v;
+}
+struct W1 {
+  operator int();
+};
+struct W2 : W1 {
+  operator char();
+};
+void g2(W2 w) {
+  int a = w;
+  char b = w;
+  long c = w; // expected-error {{conversion from 'W2' to 'long' is ambiguous}}
+}
+struct X1 {
+  operator const int &() const;
+};
+struct X2 : X1 {
+  operator int &();
+};
+void g3(X2 x, const X2 y) {
+  int &a = x;
+  const int &b = x;
+  const int &c = y;
+  int d = x;
+  int e = y;
+}

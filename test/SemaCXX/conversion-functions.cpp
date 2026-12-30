@@ -1,0 +1,130 @@
+// RUN: %S/Inputs/verify.py %s -std=c++20
+// Conversion functions: access, using-declarations, explicit calls.
+namespace access {
+struct P0 {
+  operator char *();
+  operator int();
+};
+struct P1 : private P0 {};
+struct P2 : P0 {
+private:
+  operator int();
+};
+char *p1(P1 p) { return p; } // expected-error {{'operator char *' is a private member of 'access::P0}}
+int p2(P2 p) { return p; } // expected-error {{'operator int' is a private member of 'access::P2}}
+int p3(P2 p) {
+  P0 &q = p;
+  return q;
+}
+int p4(P1 p) {
+  int i(p); // expected-error {{'operator int' is a private member of 'access::P0}}
+  if (p) // expected-error {{'operator int' is a private member of 'access::P0}}
+    return 1;
+  return p + 1; // expected-error {{'operator int' is a private member of 'access::P0}}
+}
+struct P3 {
+protected:
+  operator int();
+};
+int p5(P3 p) { return p; } // expected-error {{'operator int' is a protected member of 'access::P3}}
+struct P4 : P3 {
+  int m() { return *this; }
+  using P3::operator int;
+};
+int p6(P4 p) { return p; }
+struct F0 {
+  int a;
+  void f();
+  static int s;
+};
+struct F1 : private F0 {};
+struct F2 : F0 {
+private:
+  using F0::a;
+};
+struct F3 : protected F0 {};
+void p7(F1 a, F2 b, F3 c) {
+  a.a = 1; // expected-error {{'a' is a private member of 'access::F0}}
+  a.f(); // expected-error {{'f' is a private member of 'access::F0}}
+  a.s = 1; // expected-error {{'s' is a private member of 'access::F0}}
+  c.a = 1; // expected-error {{'a' is a protected member of 'access::F0}}
+  F1::s; // expected-error {{'s' is a private member of 'access::F0}}
+}
+struct G {
+private:
+  G(int);
+  ~G();
+  G();
+};
+G *p9() { return new G; } // expected-error {{calling a private constructor of class 'access::G}}
+} // namespace access
+namespace packs {
+struct X {
+  operator X *();
+  operator int();
+};
+struct Y {
+  operator Y *();
+};
+template <class... T> struct A : T... {
+  using T::operator T *...;
+};
+struct Z {
+  template <class U> operator U() const;
+  operator long();
+};
+template <class... T> struct B : Z, T... {
+  using Z::operator long;
+};
+void f(A<X, Y> a) {
+  X *x = a;
+  Y *y = a;
+  x = a.operator X *();
+  y = a.operator Y *();
+}
+struct D : X {
+  using X::operator X *;
+};
+X *q = D().operator X *();
+struct P0 {
+  operator int();
+  operator char *();
+  operator int() const;
+};
+struct P1 : private P0 {
+  using P0::operator int;
+};
+int p1(P1 p, const P1 &c) { return p + c; }
+char *p2(P1 p) { return p; } // expected-error {{'operator char *' is a private member of 'packs::P0}}
+} // namespace packs
+namespace bases {
+struct X {
+  operator X *();
+};
+struct Y {
+  operator Y *();
+};
+template <class... T> struct A : T... {
+  using T::operator T *...;
+};
+template <class... T> struct B : T... {};
+template <class... T> struct C : T... {
+  using T::T...;
+};
+void f(A<X, Y> a, B<X, Y> b, C<X, Y> c) {
+  X *x;
+  x = b.operator X *();
+  x = c.operator X *();
+}
+namespace N {
+struct V {
+  operator V *();
+};
+void g(A<V> a, B<V> b, C<V> c) {
+  V *v;
+  v = a.operator V *();
+  v = b.operator V *();
+  v = c.operator V *();
+}
+} // namespace N
+} // namespace bases

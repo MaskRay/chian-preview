@@ -1,0 +1,609 @@
+//===- Driver.cpp - The lamvil command ------------------------------------===//
+// Takes the options of GCC and Clang and compiles in this process. For what
+// lamvil cannot compile yet, clang is the front end, and lamvil-bridge turns its
+// bitcode into lamvil's IR or, at -O2, into an object file. Clang also links.
+#include "Backend.h"
+#include "Frontend.h"
+#include "Support/Report.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <fstream>
+#include <map>
+#include <span>
+#include <spawn.h>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+extern char **environ;
+
+using Args = std::vector<std::string>;
+using lamvil::isOneOf, lamvil::startsWithOneOf;
+
+// Of lamvil-bridge for a file that it cannot compile.
+static constexpr int exit_unsupported = 3;
+
+namespace {
+// A directory that is removed with its files.
+struct TempDir {
+  std::string path;
+  Args files;
+  ~TempDir() {
+    for (const std::string &file : files)
+      unlink(file.c_str());
+    if (!path.empty())
+      rmdir(path.c_str());
+  }
+  std::string add(std::string_view name) { return files.emplace_back(path + "/" + std::string(name)); }
+};
+
+class Driver {
+  std::string clang = LAMVIL_CLANG, bridge;
+  bool is_cxx = false;
+  // All arguments but those that only lamvil has.
+  Args clang_args;
+  // For lamvil-bridge.
+  Args bridge_args;
+  // Leave the functions after the first N to LLVM's code generator.
+  bool has_codegen_limit = false;
+  lamvil::BackendOptions backend;
+  std::string report_file;
+  Args sources;
+  // The indices of sources in clang_args.
+  std::vector<size_t> source_indices;
+  std::string output;
+  // The first argument that only clang can do.
+  std::string clang_only;
+#if defined(__APPLE__) && defined(__aarch64__)
+  lamvil::Triple target{lamvil::Arch::AArch64, lamvil::OS::MacOS};
+#else
+  lamvil::Triple target;
+#endif
+  // Options after which clang is no compiler, such as -E and --version.
+  bool is_other_action = false;
+  // -E and -count-tokens.
+  bool is_preprocessing = false, only_counts_tokens = false;
+  bool only_checks = false;
+  // An error instead of anything that clang would do.
+  bool no_clang = false;
+  // Clang is the front end for all files.
+  bool uses_clang = false;
+  bool compile_only = false, emit_ir = false, verbose = false, stats = false, time = false;
+  bool skips_unused = false, uses_new_frontend = false;
+  bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
+  char opt_level = '0';
+  bool is_small = false, vectorize = true;
+  TempDir temp;
+
+  int fail(const std::string &message) const {
+    fprintf(stderr, "lamvil: error: %s\n", message.c_str());
+    return 1;
+  }
+  // `messages`: a file for its stderr.
+  int runProcess(const Args &args, double *ms = nullptr, const char *messages = nullptr) const;
+  int runClang() const { return runProcess(clang_args); }
+  bool parseOwnOption(std::string_view arg);
+  void parseOption(std::string_view arg, std::string_view value);
+  int preprocess();
+  int compile(size_t i, const std::string &object);
+  // Compiles in this process. Returns exit_unsupported if that is not possible.
+  int compileSource(size_t n, const std::string &object);
+  // The common end of both ways.
+  int generateCode(lamvil::Arena &arena, lamvil::ModuleInfo &m, std::vector<lamvil::Func> &functions,
+                   const std::string &object, lamvil::Report &report);
+  // Compiles without LLVM. Returns exit_unsupported if that is not possible.
+  int compileDirectly(const std::string &source, const std::string &bitcode, const std::string &object);
+  void reportFallbacks(const std::string &source, const std::string &messages) const;
+
+public:
+  Driver(std::span<char *> argv);
+  int run();
+};
+} // namespace
+
+// Options whose value is the next argument.
+static bool takesValue(std::string_view arg) {
+  return isOneOf(arg, {"-o",
+                       "-I",
+                       "-B",
+                       "-L",
+                       "-l",
+                       "-D",
+                       "-U",
+                       "-x",
+                       "-T",
+                       "-u",
+                       "-z",
+                       "-e",
+                       "-h",
+                       "-MF",
+                       "-MT",
+                       "-MQ",
+                       "-include",
+                       "-imacros",
+                       "-isystem",
+                       "-iquote",
+                       "-idirafter",
+                       "-isysroot",
+                       "-iprefix",
+                       "-iwithprefix",
+                       "-iwithprefixbefore",
+                       "-include-pch",
+                       "-Xclang",
+                       "-Xlinker",
+                       "-Xassembler",
+                       "-Xpreprocessor",
+                       "-mllvm",
+                       "-target",
+                       "-arch",
+                       "-rpath",
+                       "-soname",
+                       "--param",
+                       "-aux-info",
+                       "--sysroot",
+                       "-gcc-toolchain",
+                       "-dumpdir"});
+}
+
+static bool isSource(std::string_view file) {
+  size_t dot = file.rfind('.');
+  return dot != std::string_view::npos &&
+         isOneOf(file.substr(dot), {".c", ".i", ".cc", ".cp", ".cpp", ".cxx", ".CPP", ".c++", ".C", ".ii"});
+}
+
+// Whether the chain would drop or ignore what `arg` asks for.
+static bool isClangOnly(std::string_view arg) {
+  return startsWithOneOf(arg, {"-fsanitize",
+                               "-flto",
+                               "-fprofile",
+                               "-fcoverage",
+                               "-ftest-coverage",
+                               "--coverage",
+                               "-fcs-profile",
+                               "-gsplit-dwarf",
+                               "-gz",
+                               "-mcmodel=",
+                               "-Wa,",
+                               "-Xassembler",
+                               "-save-temps",
+                               "--save-temps",
+                               "-fxray",
+                               "-fsplit-machine-functions",
+                               "-fbasic-block",
+                               "-femulated-tls",
+                               "-fno-integrated-as",
+                               "-fplugin",
+                               "-fpass-plugin",
+                               "-fopenmp-targets",
+                               "-fmodule",
+                               "-foffload",
+                               "-fveclib",
+                               "-ftrap-function",
+                               "-fenable-matrix"}) ||
+         isOneOf(arg, {"-m32", "-mllvm", "-mx32", "-m16", "-S", "-pg", "-fno-use-init-array", "-fdebug-types-section"});
+}
+
+// Returns the exit code; a signal gives 128 + its number.
+int Driver::runProcess(const Args &args, double *ms, const char *messages) const {
+  std::vector<char *> argv;
+  for (const std::string &arg : args) {
+    argv.push_back(const_cast<char *>(arg.c_str()));
+    if (verbose)
+      fprintf(stderr, " \"%s\"", arg.c_str());
+  }
+  if (verbose)
+    fputc('\n', stderr);
+  argv.push_back(nullptr);
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  if (messages)
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, messages, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  pid_t pid;
+  int error = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  if (error)
+    return fail("cannot run " + args[0] + ": " + strerror(error));
+  int status;
+  rusage usage;
+  while (wait4(pid, &status, 0, &usage) < 0)
+    if (errno != EINTR)
+      return fail(std::string("wait4: ") + strerror(errno));
+  if (ms) {
+    auto to_ms = [](timeval t) { return t.tv_sec * 1e3 + t.tv_usec / 1e3; };
+    *ms = to_ms(usage.ru_utime) + to_ms(usage.ru_stime);
+  }
+  if (WIFSIGNALED(status)) {
+    fail(args[0] + ": " + strsignal(WTERMSIG(status)));
+    return 128 + WTERMSIG(status);
+  }
+  return WEXITSTATUS(status);
+}
+
+// Options that clang does not get.
+bool Driver::parseOwnOption(std::string_view arg) {
+  if (arg == "-stats") {
+    stats = true;
+    bridge_args.push_back("-report-stats");
+  } else if (arg == "-count-tokens") {
+    is_preprocessing = only_counts_tokens = true;
+  } else if (arg == "-fno-clang" || arg == "-fclang") {
+    no_clang = arg == "-fno-clang";
+    uses_clang = !no_clang;
+  } else if (arg == "-time") {
+    time = true;
+    bridge_args.push_back("-report-time");
+  } else if (arg.starts_with("-report=")) {
+    report_file = arg.substr(strlen("-report="));
+    bridge_args.emplace_back(arg);
+  } else if (arg == "-fskip-unused-declarations") {
+    skips_unused = true;
+  } else if (arg == "-fnew-frontend") {
+    uses_new_frontend = true;
+  } else if (arg == "-emit-llvm") {
+    emit_ir = backend.emits_ir = true;
+    bridge_args.push_back("-emit=ll");
+  } else if (startsWithOneOf(arg, {"-bisect-limit=", "-codegen-limit=", "-passes="}) || arg == "-print-bisect" ||
+             arg == "-verify") {
+    bridge_args.emplace_back(arg);
+    std::string value(arg.substr(std::min(arg.find('=') + 1, arg.size())));
+    if (arg.starts_with("-bisect-limit=")) {
+      backend.pipeline.bisect_limit = strtoul(value.c_str(), nullptr, 10);
+    } else if (arg.starts_with("-passes=")) {
+      backend.has_passes = true;
+      std::stringstream list(value);
+      for (std::string pass; std::getline(list, pass, ',');)
+        backend.pipeline.passes.push_back(pass);
+    } else if (arg == "-print-bisect") {
+      backend.pipeline.print_bisect = true;
+    } else if (arg == "-verify") {
+      backend.pipeline.verify = true;
+    } else {
+      has_codegen_limit = true;
+    }
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// `value`: that of an option for which takesValue() is true.
+void Driver::parseOption(std::string_view arg, std::string_view value) {
+  if (arg.starts_with("-o") && !startsWithOneOf(arg, {"-object"})) {
+    output = arg == "-o" ? value : arg.substr(2);
+  } else if (arg == "-c") {
+    compile_only = true;
+  } else if (arg == "-v") {
+    verbose = true;
+  } else if (arg.starts_with("-O")) {
+    char level = arg.size() == 2 ? '1' : arg[2];
+    opt_level = level == '0' ? '0' : level == '1' || level == 'g' ? '1' : '2';
+    is_small = level == 's' || level == 'z';
+  } else if (isOneOf(arg, {"-fvectorize", "-fno-vectorize"})) {
+    vectorize = arg == "-fvectorize";
+  } else if (isOneOf(arg, {"-ffunction-sections", "-fno-function-sections"})) {
+    backend.object.function_sections = arg == "-ffunction-sections";
+  } else if (isOneOf(arg, {"-fdata-sections", "-fno-data-sections"})) {
+    backend.object.data_sections = arg == "-fdata-sections";
+  } else if (isOneOf(arg, {"-MD", "-MMD"})) {
+    has_dep_output = true;
+  } else if (arg.starts_with("-MF")) {
+    has_dep_file = true;
+  } else if (startsWithOneOf(arg, {"-MT", "-MQ"})) {
+    has_dep_target = true;
+  } else if (arg == "-E") {
+    is_preprocessing = true;
+  } else if (arg == "-fsyntax-only") {
+    only_checks = true;
+  } else if (isOneOf(arg, {"-C", "-CC", "-dM", "-dD", "-dI", "-dN", "-dU"}) ||
+             startsWithOneOf(arg, {"-dump", "-print-", "--print-", "--help"}) ||
+             isOneOf(arg, {"-M", "-MM", "--version", "-###", "--precompile"})) {
+    is_other_action = true;
+  } else if (arg.starts_with("-x")) {
+    std::string_view language = arg == "-x" ? value : arg.substr(2);
+    if (!isOneOf(language, {"c", "c++", "cpp-output", "c++-cpp-output", "none"}))
+      is_other_action = true;
+  }
+}
+
+Driver::Driver(std::span<char *> argv) {
+  std::string_view name = argv[0];
+  is_cxx = name.ends_with("++");
+  if (is_cxx)
+    clang += "++";
+  clang_args.push_back(clang);
+#ifdef __linux__
+  char exe[4096];
+  ssize_t size = readlink("/proc/self/exe", exe, sizeof(exe));
+  std::string_view path(exe, std::max<ssize_t>(size, 0));
+  bridge = std::string(path.substr(0, path.rfind('/') + 1)) + "lamvil-bridge";
+#endif
+
+  bool has_language = false;
+  for (size_t i = 1; i != argv.size(); ++i) {
+    std::string_view arg = argv[i];
+    if (parseOwnOption(arg))
+      continue;
+    bool is_input = arg == "-" || !arg.starts_with('-');
+    if (is_input && (has_language || isSource(arg))) {
+      sources.emplace_back(arg);
+      source_indices.push_back(clang_args.size());
+    }
+    clang_args.emplace_back(arg);
+    if (is_input)
+      continue;
+    std::string_view value;
+    if (takesValue(arg) && i + 1 != argv.size())
+      value = clang_args.emplace_back(argv[++i]);
+    if (arg.starts_with("-x"))
+      has_language = value != "none" && arg != "-xnone";
+    if (arg.starts_with("--target="))
+      value = arg.substr(strlen("--target="));
+    const bool has_target = arg.starts_with("--target=") || arg == "-target" || arg == "-arch";
+    if (clang_only.empty() && (isClangOnly(arg) || (has_target && !lamvil::parseTriple(value, target))))
+      clang_only = arg.substr(0, arg.find('='));
+    if (startsWithOneOf(arg, {"-mmacosx-version-min=", "-mmacos-version-min="}))
+      lamvil::setMacOSVersion(std::string_view(arg).substr(arg.find('=') + 1), target);
+    parseOption(arg, value);
+  }
+}
+
+static std::string replaceExtension(std::string_view file, std::string_view extension) {
+  size_t dot = file.rfind('.'), slash = file.rfind('/');
+  if (dot != std::string_view::npos && (slash == std::string_view::npos || dot > slash))
+    file = file.substr(0, dot);
+  return std::string(file) + std::string(extension);
+}
+
+int Driver::compileSource(size_t n, const std::string &object) {
+  lamvil::Report report(sources[n], report_file);
+  auto give_up = [&](const std::string &reason) {
+    if (no_clang)
+      return fail(sources[n] + ": " + reason + " is not supported yet");
+    if (stats)
+      report.add("stats", "front end: " + reason, "1");
+    return exit_unsupported;
+  };
+  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[n], is_cxx, target);
+  if (!options.unsupported.empty())
+    return give_up(options.unsupported);
+  options.parser.reads_all = !skips_unused;
+  options.uses_new_frontend = options.preprocessor.ends_at_semicolon = uses_new_frontend;
+  options.default_dep_target = object;
+  if (options.dep_file.empty())
+    options.dep_file = replaceExtension(object, ".d");
+  lamvil::Arena arena;
+  lamvil::ModuleInfo m;
+  std::vector<lamvil::Func> functions;
+  lamvil::FrontendResult result =
+      lamvil::parseSource(arena, sources[n], options, m, functions, time ? &report : nullptr);
+  if (!result.unsupported.empty())
+    return give_up(result.unsupported);
+  if (result.has_errors && !no_clang) {
+    // Clang explains it better, or knows more.
+    if (verbose)
+      fputs(result.messages.c_str(), stderr);
+    return give_up("error");
+  }
+  fputs(result.messages.c_str(), stderr);
+  if (result.has_errors || only_checks)
+    return result.has_errors;
+  const bool had_vectors = vectorize;
+  int code = generateCode(arena, m, functions, object, report);
+  if (code == exit_unsupported && vectorize != had_vectors) {
+    code = compileSource(n, object);
+    vectorize = had_vectors;
+    return code;
+  }
+  return code == exit_unsupported && no_clang ? 1 : code;
+}
+
+int Driver::generateCode(lamvil::Arena &arena, lamvil::ModuleInfo &m, std::vector<lamvil::Func> &functions,
+                         const std::string &object, lamvil::Report &report) {
+  backend.opt_level = opt_level - '0';
+  backend.pipeline.vectorize = vectorize && !is_small;
+  lamvil::BackendResult result = lamvil::compileModule(arena, m, functions, object, backend, time ? &report : nullptr);
+  if (!result.error.empty())
+    return fail(result.error);
+  if (result.unsupported.empty()) {
+    if (stats) {
+      report.add("stats", "functions", std::to_string(result.num_functions));
+      for (auto &[reason, count] : result.not_optimized)
+        report.add("stats", reason, std::to_string(count));
+    }
+    return 0;
+  }
+  if (result.has_vectors)
+    // The function has no vectors at the next attempt.
+    vectorize = false;
+  else if (no_clang)
+    fail(result.unsupported + " is not supported yet");
+  else if (stats)
+    report.add("stats", "object: " + result.unsupported, "1");
+  return exit_unsupported;
+}
+
+int Driver::compile(size_t i, const std::string &object) {
+  if (!has_codegen_limit && !uses_clang)
+    if (int code = compileSource(i, object); code != exit_unsupported)
+      return code;
+  // The bridge is only for x86-64.
+  if (target.isAArch64())
+    return exit_unsupported;
+  Args args;
+  for (size_t j = 0; j != clang_args.size(); ++j) {
+    if (clang_args[j] == "-o") {
+      ++j;
+      continue;
+    }
+    // The other inputs. Those that are no sources are for the linker.
+    bool is_option = clang_args[j].starts_with("-") && clang_args[j] != "-";
+    if (j && !is_option && j != source_indices[i])
+      continue;
+    if (clang_args[j].starts_with("-o") && !clang_args[j].starts_with("-object"))
+      continue;
+    args.push_back(clang_args[j]);
+    if (is_option && takesValue(clang_args[j]) && j + 1 != clang_args.size())
+      args.push_back(clang_args[++j]);
+  }
+  std::string bitcode = temp.add(std::to_string(i) + ".bc");
+  if (!compile_only)
+    args.insert(args.end(), {"-c", "-Qunused-arguments"});
+  args.insert(args.end(), {"-emit-llvm", "-Xclang", "-disable-llvm-passes", "-o", bitcode});
+  // clang derives these from the output, which is not the one of the user.
+  if (has_dep_output && !has_dep_file)
+    args.insert(args.end(), {"-MF", replaceExtension(object, ".d")});
+  if (has_dep_output && !has_dep_target)
+    args.insert(args.end(), {"-MQ", object});
+  double ms;
+  if (int code = runProcess(args, &ms))
+    return code;
+  if (time)
+    lamvil::Report(sources[i], report_file).addTime("front end", ms);
+
+  if (!emit_ir && !has_codegen_limit)
+    if (int code = compileDirectly(sources[i], bitcode, object); code != exit_unsupported)
+      return code;
+  args = {bridge, std::string("-O") + opt_level, bitcode, "-o", object, "-report-name=" + sources[i]};
+  args.insert(args.end(), bridge_args.begin(), bridge_args.end());
+  if (backend.object.function_sections)
+    args.push_back("-function-sections");
+  if (backend.object.data_sections)
+    args.push_back("-data-sections");
+  if (!stats)
+    return runProcess(args);
+  std::string messages = temp.add("messages");
+  int code = runProcess(args, nullptr, messages.c_str());
+  reportFallbacks(sources[i], messages);
+  return code;
+}
+
+int Driver::compileDirectly(const std::string &source, const std::string &bitcode, const std::string &object) {
+  std::string module = temp.add("module");
+  Args args = {bridge, std::string("-O") + opt_level, bitcode, "-emit=lamvil", "-o", module, "-report-name=" + source};
+  for (const std::string &arg : bridge_args)
+    if (arg.starts_with("-report"))
+      args.push_back(arg);
+  if (int code = runProcess(args))
+    return code;
+  std::vector<uint8_t> bytes;
+  lamvil::Arena arena;
+  lamvil::ModuleInfo m;
+  std::vector<lamvil::Func> functions;
+  double start = lamvil::cpuTimeMs();
+  if (std::string error = lamvil::readModuleFile(module, bytes, arena, m, functions); !error.empty())
+    return fail(error);
+  lamvil::Report report(source, report_file);
+  if (time)
+    report.addTime("read", lamvil::cpuTimeMs() - start);
+  return generateCode(arena, m, functions, object, report);
+}
+
+// Counts the reports of LLVM's code generators about functions that they leave
+// to the older path, "<generator>: <function>: <reason>", and prints the rest.
+void Driver::reportFallbacks(const std::string &source, const std::string &messages) const {
+  std::map<std::string, unsigned> counts;
+  std::ifstream in(messages);
+  for (std::string line; std::getline(in, line);) {
+    size_t function = line.find(": "), reason = line.find(": ", function + 2);
+    std::string generator = line.substr(0, function);
+    if ((generator == "direct-codegen" || generator == "lindwurm") && reason != std::string::npos)
+      ++counts[generator + line.substr(reason)];
+    else
+      fprintf(stderr, "%s\n", line.c_str());
+  }
+  lamvil::Report report(source, report_file);
+  for (auto &[name, count] : counts)
+    report.add("stats", name, std::to_string(count));
+}
+
+int Driver::preprocess() {
+  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[0], is_cxx, target);
+  lamvil::FrontendResult result = lamvil::preprocess(sources[0], output, !only_counts_tokens, options);
+  if (!result.unsupported.empty()) {
+    if (no_clang || only_counts_tokens)
+      return fail(result.unsupported + " is not supported yet");
+    if (stats)
+      lamvil::Report(sources[0], report_file).add("stats", "front end: " + result.unsupported, "1");
+    return runClang();
+  }
+  fputs(result.messages.c_str(), stderr);
+  if (only_counts_tokens)
+    printf("%u\n", result.num_tokens);
+  return result.has_errors;
+}
+
+int Driver::run() {
+  if (sources.empty() || is_other_action)
+    return runClang();
+  if (is_preprocessing)
+    return sources.size() == 1 ? preprocess() : runClang();
+  // Without a fallback there is no output that is silently not lamvil's.
+  auto fall_back = [&](const std::string &reason) {
+    if (emit_ir || no_clang)
+      return fail(reason + " is not supported yet");
+    if (stats)
+      lamvil::Report(sources[0], report_file).add("stats", "file: " + reason, "1");
+    return runClang();
+  };
+  if (!clang_only.empty())
+    return fall_back(clang_only);
+  if (only_checks) {
+    if (sources.size() != 1 || has_dep_output)
+      return fall_back("-fsyntax-only with several files or -MD");
+    const int code = uses_clang ? exit_unsupported : compileSource(0, "");
+    return code == exit_unsupported ? runClang() : code;
+  }
+  if ((compile_only || emit_ir) && sources.size() > 1 && !output.empty())
+    return fail("cannot specify -o when generating multiple output files");
+
+  const char *dir = getenv("TMPDIR");
+  temp.path = std::string(dir && *dir ? dir : "/tmp") + "/lamvil-XXXXXX";
+  if (!mkdtemp(temp.path.data())) {
+    temp.path.clear();
+    return fail(std::string("cannot create a temporary directory: ") + strerror(errno));
+  }
+  Args link_args = clang_args;
+  for (size_t i = 0; i != sources.size(); ++i) {
+    std::string object = output;
+    if (!compile_only && !emit_ir)
+      object = temp.add(std::to_string(i) + ".o");
+    else if (output.empty())
+      object = replaceExtension(std::string_view(sources[i]).substr(sources[i].rfind('/') + 1), emit_ir ? ".ll" : ".o");
+    int code = compile(i, object);
+    // The bridge has counted this file and does not support it.
+    if (code == exit_unsupported)
+      return emit_ir ? fail("the file needs a feature that is not supported yet") : runClang();
+    if (code)
+      return code;
+    link_args[source_indices[i]] = object;
+  }
+  if (compile_only || emit_ir)
+    return 0;
+  // The inputs have no language of their own any more.
+  for (size_t i = 0; i != link_args.size(); ++i)
+    if (link_args[i] == "-x")
+      link_args[i + 1] = "none";
+    else if (link_args[i].starts_with("-x"))
+      link_args[i] = "-xnone";
+  link_args.push_back("-Qunused-arguments");
+  return runProcess(link_args);
+}
+
+int main(int argc, char **argv) {
+  // The parser recurses for nested code. The kernel looks at the limit when the stack grows.
+  rlimit stack;
+  constexpr rlim_t wanted = 64 << 20;
+  if (!getrlimit(RLIMIT_STACK, &stack) && stack.rlim_cur < wanted) {
+    stack.rlim_cur = std::min(wanted, stack.rlim_max);
+    setrlimit(RLIMIT_STACK, &stack);
+  }
+  return Driver({argv, size_t(argc)}).run();
+}

@@ -1,0 +1,58 @@
+// What clang has and libc++ uses.
+// RUN: env CXXFLAGS="-std=c++20 -Wno-error=narrowing" %S/Inputs/compare.sh %s %t output
+extern "C" int printf(const char *, ...);
+
+// A number of elements that a parameter says; those of bool are bits.
+template <class T, unsigned long N> using V __attribute__((ext_vector_type(N))) = T;
+template <class T, unsigned long N> int count(V<T, N>) { return N; }
+template <class T, unsigned long N> bool any(V<T, N> v) {
+  return __builtin_reduce_or(__builtin_convertvector(v, V<bool, N>));
+}
+template <class T> int mask(T v) { return __builtin_bit_cast(unsigned char, __builtin_convertvector(v, V<bool, 8>)); }
+static_assert(sizeof(V<bool, 4>) == 1 && sizeof(V<bool, 17>) == 4 && sizeof(V<const int, 4>) == 16);
+static_assert(__is_same(decltype(V<const int, 4>{}), V<const int, 4>));
+
+// Functions that differ in enable_if are overloads, and one with a condition that holds is better.
+extern "C" void *pick(const void *, int);
+__attribute__((enable_if(true, ""))) inline const void *pick(const void *p, int) { return p; }
+__attribute__((enable_if(true, ""))) inline void *pick(void *p, int) { return p; }
+static_assert(__is_same(decltype(pick((const char *)0, 1)), const void *));
+static_assert(__is_same(decltype(pick((char *)0, 1)), void *));
+
+// Attributes before a deduction guide, with a common prefix, and between the parameters and noexcept.
+template <class T> struct Box { Box(...) {} };
+template <class... T> [[maybe_unused]] Box(T...) -> Box<char[sizeof...(T)]>;
+[[maybe_unused]] Box(int, int) -> Box<int>;
+static_assert(__is_same(decltype(Box(1, 2)), Box<int>) && __is_same(decltype(Box(1, 2, 3)), Box<char[3]>));
+[[using gnu: noinline, returns_nonnull]] int *same(int *p) { return p; }
+auto twice = [](int x) __attribute__((always_inline)) noexcept { return 2 * x; };
+static_assert(noexcept(twice(1)));
+
+#define ADD __builtin_elementwise_add_sat
+#define SUB __builtin_elementwise_sub_sat
+constexpr int max = 0x7fffffff, min = -max - 1;
+static_assert(ADD(max, 1) == max && ADD(-max, -5) == min && ADD(5, -7) == -2 && ADD(3, 0) == 3);
+static_assert(SUB(-max, 5) == min && SUB(max, -5) == max && SUB(5, 7) == -2 && SUB(-3, 0) == -3);
+static_assert(ADD(~0u, 1u) == ~0u && ADD(3u, 4u) == 7 && SUB(3u, 4u) == 0 && SUB(4u, 3u) == 1);
+static_assert(ADD((signed char)100, (signed char)100) == 127);
+static_assert(ADD(~(unsigned __int128)0, (unsigned __int128)2) == ~(unsigned __int128)0);
+static_assert(__builtin_elementwise_max(-1, 1) == 1 && __builtin_elementwise_min(-1, 1) == -1);
+static_assert(__builtin_elementwise_max(~0u, 1u) == ~0u && __builtin_elementwise_abs(-5) == 5);
+
+int narrow(unsigned x) {
+  unsigned char c{x};
+  switch (x) { case (int)0x80004001L: return c; }
+  return 0;
+}
+
+int main() {
+  V<short, 8> a, b;
+  int first = 0;
+  for (int i = 0; i < 8; ++i)
+    a[i] = i, b[i] = i % 3 ? i : -1;
+  printf("%d %d %d %#x %#x\n", count(a), any(a == b), any(a - a), mask(a == b), mask(a - a));
+  auto c = static_cast<V<short, 4>>(7);
+  printf("%d %d %g %d\n", __builtin_reduce_add(c), __builtin_reduce_xor(V<int, 4>{1, 2, 4, 8}),
+         ::__builtin_copysignf(2.5f, 1.f), *same(&first) + twice(4));
+  printf("%d\n", narrow(0x80004001));
+}

@@ -1,0 +1,268 @@
+//===- Initialization.h - Conversions, candidates, initial values -*- C++ -*-===//
+// Included by Unit.h.
+#pragma once
+
+namespace lamvil::front {
+// Overloading.cpp: implicit conversions and overload resolution
+struct Overloading : Part {
+  using Part::Part;
+  // The set that a node of the kind OverloadSet stands for.
+  const Overloads &overloadsOf(const Cx &cx, NodeId e);
+  // The function, or what a template of functions declares, with its type; null after an error.
+  Function *signatureOf(const Decl &d);
+
+  bool isSame(QualType a, QualType b);
+  bool isSameUnqualified(QualType a, QualType b);
+  // Whether they differ only in qualifiers, at any level.
+  bool isSimilar(QualType a, QualType b);
+  // Whether a pointer to `from` converts to one to `to` by adding qualifiers. Both are similar.
+  bool addsQualifiers(QualType from, QualType to);
+  bool isBaseOf(QualType base, QualType derived);
+
+  NodeId toBase(const Cx &cx, NodeId object, const Record &base, SourceLoc loc);
+  NodeId followPath(const Cx &cx, NodeId object, std::span<const uint32_t> path, SourceLoc loc);
+  // A direct base or the virtual one, even if a conversion to the class is ambiguous.
+  NodeId toPart(const Cx &cx, NodeId object, const Record &base, bool is_virtual, SourceLoc loc);
+  NodeId toDerived(const Cx &cx, NodeId object, const Record &derived, SourceLoc loc);
+  NodeId pointerToBase(const Cx &cx, NodeId pointer, QualType type, SourceLoc loc);
+  NodeId pointerToDerived(const Cx &cx, NodeId pointer, QualType type, SourceLoc loc);
+
+  // The function of an overloaded name that has the type, for its address, or null.
+  // `is_any_class`: the class of a pointer to member does not matter, a cast changes it.
+  Function *functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class = false);
+  // Whether `f` is better than all others of its type that the name `e` stands for.
+  bool checkAddress(const Cx &cx, const Function &f, NodeId e, SourceLoc loc);
+  // The only function of an overloaded name, or null.
+  Function *onlyFunction(const Cx &cx, NodeId e);
+  StandardConversion standardConversion(const Cx &cx, NodeId e, QualType to);
+  bool isReferenceRelated(QualType to, QualType from);
+  bool isReferenceCompatible(QualType to, QualType from);
+  // Conversion functions of the class and its bases, and templates of them, without hidden ones.
+  void collectConversions(const Cx &cx, const Record &r, SmallVector<Decl *> &found);
+  // What "operator T" names in a class: functions, or if there are none instances of templates.
+  void findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found);
+  // `to`: without a reference, or a reference that can bind to the result directly.
+  Conversion userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit);
+  // Of the object that a member function is called on.
+  Conversion objectConversion(const Cx &cx, NodeId object, const Function &f);
+  bool isStringForArray(const Cx &cx, QualType type, NodeId e);
+  Conversion listConversion(const Cx &cx, NodeId list, QualType to);
+  // The implicit conversion of an argument to the type of a parameter. `may_be_open`: a user-defined one is only noted.
+  Conversion conversionTo(const Cx &cx, NodeId e, QualType to, bool may_be_open = false);
+
+  // Return 1 if `a` is better, -1 if `b` is, otherwise 0.
+  int compareStandard(const StandardConversion &a, const StandardConversion &b);
+  int compareConversions(const Conversion &a, const Conversion &b);
+  int compareCandidates(const Candidate &a, const Candidate &b);
+  const Candidate *bestCandidate(const SmallVector<Candidate> &candidates, bool &is_ambiguous);
+
+  // Whether a member hides one of a base that a using-declaration names: both functions, or both templates.
+  bool hidesInherited(const Decl &own, const Decl &other);
+  // The functions and templates of functions in `found`, each once, without those that others hide.
+  void collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out);
+  bool isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args);
+  // Whether the arguments fit; `object` is None for functions that are no members.
+  bool makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
+                     bool may_be_open = false);
+  // `explicit_args`: its data is not null if there is a list, also an empty one.
+  void addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
+                     std::span<const TemplateArg> explicit_args, bool with_explicit,
+                     SmallVector<Candidate> &candidates);
+  std::string describeArguments(const Cx &cx, std::span<const NodeId> args);
+  // Null after an error. `constructed`: the class if these are constructors.
+  Function *resolve(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
+                    std::span<const TemplateArg> explicit_args, bool with_explicit, std::string_view name,
+                    SourceLoc loc, QualType constructed = {});
+
+  // The types that a builtin operator can get from an operand.
+  void operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, std::vector<QualType> &out);
+  // Whether a function is better than all builtin operators.
+  bool beatsBuiltin(const Cx &cx, std::span<const NodeId> args, const Candidate &c);
+  void addBuiltinCandidates(const Cx &cx, Tok op, std::span<const NodeId> args, SmallVector<Candidate> &candidates);
+  static bool isAssignment(Tok op);
+  // The operands of the call that an assignment is.
+  void evaluateFromRight(const Cx &cx, NodeId e);
+  void collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args, bool is_member_only,
+                        SmallVector<Decl *> &members, SmallVector<Decl *> &others);
+  // None if the operator is a builtin one, after converting the operands to its types.
+  NodeId overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix = false);
+  // Whether the scope of the operator == has a != with the same parameters.
+  bool hasMatchingNotEqual(const Cx &cx, Decl *equal);
+
+private:
+  // The address of the object that `convert` makes of what the pointer points to; null stays null.
+  template <class F> NodeId adjustPointer(const Cx &cx, NodeId pointer, QualType type, SourceLoc loc, F convert);
+  // What the namespaces around the expression have.
+  void findOperators(const Cx &cx, const Identifier *name, SmallVector<Decl *> &out);
+};
+
+// Initialization.cpp: initialization, conversion of values, auto
+struct Initialization : Part {
+  using Part::Part;
+  // Node::extra of a Designator: it has the name of a member, the elements [b, c] of an array, or the member in decl.
+  enum DesignatorKind : uint16_t { OfName, OfElements, OfField };
+  // The entries for an aggregate and what they are for.
+  struct AggregateState {
+    QualType type;
+    std::vector<Init> entries = {};
+    uint64_t num_elements = 0;
+    // Opaque for its address, if a default initializer uses it.
+    NodeId object = NodeId::None;
+    bool uses_object = false;
+    // Or its elements are in parentheses: no braces of parts can be left out.
+    bool is_braced = true;
+    bool checks_narrowing = true;
+  };
+
+  // A list in braces from its elements.
+  NodeId bracedList(const Cx &cx, std::span<const NodeId> items, SourceLoc loc);
+  // .name = value, in such a list; and [first ... last] = value.
+  NodeId designator(const Cx &cx, Identifier *name, NodeId value, SourceLoc loc);
+  NodeId designator(const Cx &cx, uint32_t first, uint32_t last, NodeId value, SourceLoc loc);
+  SmallVector<NodeId> listOf(const Cx &cx, NodeId list);
+  // T of a std::initializer_list<T>, or null.
+  QualType initializerListElement(QualType t);
+  // A std::initializer_list whose element depends on parameters.
+  bool isDependentInitializerList(QualType t);
+
+  // A variable of the function without a declaration, or with the declaration that the caller adds.
+  Var *createLocal(const Cx &cx, QualType type, Identifier *name, SourceLoc loc);
+  bool needsDestructor(QualType t);
+  // An object that has the value.
+  NodeId materialize(const Cx &cx, NodeId value, SourceLoc loc);
+  // The object that a class value or a glvalue is.
+  NodeId objectOf(const Cx &cx, NodeId e, SourceLoc loc);
+  // Of a compound literal: an array outside of functions stays if its value is constant.
+  NodeId literalObject(const Cx &cx, QualType type, NodeId e, SourceLoc loc);
+  // Ends the full-expression: its temporaries are destroyed.
+  NodeId fullExpression(const Cx &cx, NodeId e);
+  NodeId toXValue(const Cx &cx, NodeId e, SourceLoc loc);
+  // `value`: a reference as an object. The result is what it refers to.
+  NodeId referTo(const Cx &cx, NodeId value, SourceLoc loc);
+  NodeId addressOfObject(const Cx &cx, NodeId e, SourceLoc loc);
+  // Also an element of a vector, which has no address either.
+  bool isBitField(const Cx &cx, NodeId e);
+  // The temporaries that a reference or an initializer list refers to live as long as cx.initialized_variable.
+  void extendTemporaries(const Cx &cx, NodeId e, bool is_static);
+  // Whether the value of a reference is the address of a temporary or a part of one.
+  bool refersToTemporary(const Cx &cx, NodeId e);
+
+  NodeId constantMemberPointer(const Cx &cx, QualType type, SourceLoc loc);
+  // `e`: the null pointer that becomes one of `type`.
+  NodeId nullMemberPointer(const Cx &cx, NodeId e, QualType type, SourceLoc loc);
+  // `to`: a scalar type that the standard conversions reach.
+  NodeId applyStandard(const Cx &cx, NodeId e, QualType to, SourceLoc loc);
+  // The function of the class of `e` whose result is a value of the class: the object itself, without a copy.
+  Conversion conversionToValue(const Cx &cx, NodeId e, QualType type);
+  // Calls the constructor or conversion function that the conversion found.
+  NodeId convertByFunction(const Cx &cx, NodeId e, const Conversion &c, QualType type, SourceLoc loc);
+  std::string conversionProblem(const Cx &cx, const char *what, QualType type, NodeId e);
+  NodeId noConversion(const Cx &cx, NodeId e, QualType type, const char *what, SourceLoc loc);
+  // The value of an object that is initialized with "= e", or a parameter or result.
+  NodeId convertCopy(const Cx &cx, QualType type, NodeId e, const char *what, SourceLoc loc);
+  // A new object of the class from one of it or of a derived class.
+  NodeId copyClass(const Cx &cx, QualType type, NodeId e, SourceLoc loc, bool with_explicit = false);
+  bool checkDroppedCopy(const Cx &cx, const Record &r, bool is_const, SourceLoc loc);
+  NodeId failToBind(const Cx &cx, QualType type, NodeId e, SourceLoc loc);
+  // `type`: a reference. Returns its value, which is an address with that type.
+  NodeId bindReference(const Cx &cx, QualType type, NodeId e, SourceLoc loc, bool with_explicit = false);
+  // As a condition: explicit conversions to bool count.
+  NodeId contextualBool(const Cx &cx, NodeId e);
+
+  // Converts the arguments to the types of the parameters and adds those that are not written. False after an error.
+  bool convertArguments(const Cx &cx, Function &f, std::span<const NodeId> args, SmallVector<NodeId> &out,
+                        SourceLoc loc);
+  // The function's own object is a temporary of the call.
+  void noteTemporary(const Cx &cx, QualType type, SourceLoc loc);
+  NodeId passedArgument(const Cx &cx, QualType type, NodeId e);
+  NodeId variadicArgument(const Cx &cx, NodeId e);
+  NodeId constructWith(const Cx &cx, Function &f, QualType type, std::span<const NodeId> args, SourceLoc loc);
+  void constructorsOf(const Record &r, SmallVector<Decl *> &out);
+  NodeId constructFrom(const Cx &cx, QualType type, std::span<const NodeId> args, bool with_explicit, SourceLoc loc);
+  // The constructor for a list in braces, or null. `takes_list`: it gets the whole list as its first argument.
+  Function *listConstructor(const Cx &cx, Record &r, NodeId list, bool with_explicit, bool &is_ambiguous,
+                            bool *takes_list = nullptr);
+
+  // Whether default initialization gives an object of a const type a value.
+  bool hasDefaultValue(const Cx &cx, QualType type);
+  // Without an initializer: None if nothing happens.
+  NodeId initializeDefault(const Cx &cx, QualType type, SourceLoc loc);
+  NodeId zeroValue(const Cx &cx, QualType type, SourceLoc loc);
+  // Whether an object with the value 0 does not consist of bytes that are 0.
+  bool hasMemberPointer(QualType type);
+  NodeId zeroWithMemberPointers(const Cx &cx, QualType type, SourceLoc loc);
+  NodeId initList(const Cx &cx, QualType type, std::span<const Init> entries, SourceLoc loc,
+                  NodeId object = NodeId::None);
+  // With empty parentheses or braces.
+  NodeId initializeValue(const Cx &cx, QualType type, SourceLoc loc);
+
+  // `e`: an expression or a list, after "=" or as the only list of a direct initialization. An array without a size
+  // gets it. None: nothing has to be done.
+  NodeId initialize(const Cx &cx, QualType &type, NodeId e, InitKind kind, SourceLoc loc);
+  NodeId initializeArray(const Cx &cx, QualType &type, NodeId e, SourceLoc loc, bool is_braced = true);
+  // The string with elements of the type that the array has.
+  NodeId retypeString(const Cx &cx, NodeId e, QualType element);
+  // An array from a string literal; one without a size gets it.
+  NodeId stringInitializer(const Cx &cx, QualType &type, NodeId string);
+  void addEntry(const Cx &cx, AggregateState &s, uint64_t offset, const Field *bit_field, NodeId value);
+  // One element or member from the next items; it may take several without braces of its own.
+  // Whether the item is the value of a whole part of the type, not of its first member.
+  bool isWhole(const Cx &cx, QualType type, NodeId item);
+  // GNU: brings items with designators into the order of the parts. Each part has at most one, of the kind OfElements
+  // or OfField, and items of the parts of it are in a list of their own.
+  bool sortDesignators(const Cx &cx, QualType type, std::span<const NodeId> &items, std::vector<NodeId> &sorted);
+  void aggregatePart(const Cx &cx, AggregateState &s, QualType type, uint64_t offset, const Field *bit_field,
+                     std::span<const NodeId> items, size_t &index, SourceLoc loc);
+  void aggregateElements(const Cx &cx, AggregateState &s, QualType type, uint64_t offset, std::span<const NodeId> items,
+                         size_t &index, bool has_braces, SourceLoc loc);
+  // The default initializer may use other members of the object that is made.
+  NodeId memberOfAggregate(const Cx &cx, AggregateState &s, const Field &f, SourceLoc loc);
+  // As with {}: also for an aggregate without a value in the list.
+  NodeId initializeEmpty(const Cx &cx, QualType type, SourceLoc loc, InitKind kind);
+  NodeId aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc, bool is_braced,
+                       bool checks_narrowing);
+  // Whether a list may initialize an aggregate, for overload resolution.
+  bool canInitializeAggregate(const Cx &cx, QualType type, std::span<const NodeId> items);
+  // The object of a std::initializer_list, which refers to an array.
+  NodeId makeInitializerList(const Cx &cx, QualType type, QualType element, NodeId list, SourceLoc loc);
+  NodeId initializeList(const Cx &cx, QualType type, NodeId list, InitKind kind, SourceLoc loc);
+  // Values in lists have to fit. False after an error.
+  bool checkNarrowing(const Cx &cx, NodeId e, QualType type);
+  enum class Narrowing { None, Type, Value };
+  // Whether a number loses something as the type `type`. `v`: the value of `e` if that decides.
+  Narrowing narrowing(const Cx &cx, NodeId e, QualType type, ConstantValue &v);
+  // With parentheses: all constructors and conversions count.
+  // `is_base`: a base, or the object of a delegating constructor. It always gets a constructor: a function that returns
+  // the class makes a whole object, with virtual bases at other places.
+  NodeId initializeDirect(const Cx &cx, QualType type, std::span<const NodeId> args, SourceLoc loc,
+                          bool is_base = false);
+
+  bool containsAuto(QualType t);
+  QualType replaceAuto(QualType t, QualType with);
+  // Of a template parameter with a value of the `type`: const int * for const auto * and int *. Null if it does not
+  // fit.
+  QualType typeOfParameter(QualType pattern, QualType type);
+  // The type of a variable or result that is declared with "auto" and gets the value `e`; null after an error.
+  // `declared`: as the source has it, for a concept in front of auto.
+  QualType deduceAuto(const Cx &cx, QualType type, NodeId e, SourceLoc loc, const TypeTree *declared = nullptr);
+  // Whether what auto stands for satisfies the concept in front of it.
+  bool checkDeduced(const Cx &cx, const TypeTree *declared, QualType with);
+  // Whether the type satisfies a concept with its other arguments: C or C<args>.
+  bool checkTypeConstraint(const Cx &cx, const NameTree &constraint, QualType type);
+  // The name of a template without arguments, where a type is.
+  static bool isDeducedClass(QualType type) {
+    if (type->kind != TypeKind::TemplateId || !type->args.empty())
+      return false;
+    const auto kind = static_cast<const Template *>(type->decl)->template_kind;
+    return kind == Template::Class || kind == Template::Alias;
+  }
+  // The declarators of one declaration have to agree about auto.
+  bool checkSameAuto(const Cx &cx, DeducedAuto &first, QualType declared, const VariableTree &t, QualType type);
+  // Replaces auto, or the name of a template without arguments, by what the initializer says. `is_list`: args is one
+  // BracedList. False after an error. `declared`: as for deduceAuto.
+  bool deduceInitialized(const Cx &cx, QualType &type, std::span<const NodeId> args, bool is_list, InitKind kind,
+                         SourceLoc loc, const TypeTree *declared = nullptr);
+  // decltype(e), where names mean what they are declared as; null after an error.
+  QualType decltypeOf(const Cx &cx, NodeId e);
+};
+} // namespace lamvil::front

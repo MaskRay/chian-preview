@@ -1,0 +1,158 @@
+// Names that two bases have
+// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+struct A1 {
+  int m;
+  void f();
+  static int s;
+  typedef int T;
+  enum { e };
+  struct N {};
+  int x;
+};
+struct A2 {
+  int m;
+  void f(int);
+  static int s;
+  typedef int T;
+  enum { e2 };
+  struct N {};
+  void x();
+};
+struct B : A1, A2 {
+  T t;
+  int g() {
+    return e + e2;
+  }
+  int h() {
+    return m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  }
+  int i() {
+    return this->m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  }
+  void j() {
+    s = 1; // expected-error {{member 's' found in multiple base classes of different types}}
+    A1::m = 1;
+    (void)B::m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  }
+  N n; // expected-error {{member 'N' found in multiple base classes of different types}}
+  int k = m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  using A1::x;
+  int l() {
+    return x;
+  }
+  B() : N() { // expected-error {{member 'N' found in multiple base classes of different types}}
+  }
+};
+void out(B b) {
+  b.m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  b.x;
+  b.A1::m;
+  &B::m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  &B::x;
+  &B::f; // expected-error {{member 'f' found in multiple base classes of different types}}
+  B::T t;
+  B::N n; // expected-error {{member 'N' found in multiple base classes of different types}}
+  (void)B::s; // expected-error {{member 's' found in multiple base classes of different types}}
+  b.f(); // expected-error {{member 'f' found in multiple base classes of different types}}
+}
+struct V {
+  virtual void v();
+  int i;
+  static int st;
+};
+struct V1 : virtual V {
+  void v();
+};
+struct V2 : virtual V {};
+struct V3 : V1, V2 {
+  void t() {
+    v();
+    i = 1;
+    st = 1;
+  }
+};
+struct W1 : V {};
+struct W2 : V {};
+struct W3 : W1, W2 {
+  void t() {
+    st = 1;
+  }
+};
+template <class T> struct P1 {
+  int m;
+  void f(T);
+  T q;
+};
+template <class T> struct P2 {
+  int m;
+  void f(T);
+};
+struct C : P1<int>, P2<int> {
+  int t() {
+    return m + q; // expected-error {{member 'm' found in multiple base classes of different types}}
+  }
+  void u() {
+    f(1); // expected-error {{member 'f' found in multiple base classes of different types}}
+  }
+};
+template <class T> struct D : A1, A2 {
+  int t() {
+    return m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  }
+  int u() {
+  }
+  T v() {
+    return e;
+  }
+};
+template <class T> struct E : P1<T>, A1, A2 {
+  int t() {
+    return m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  }
+  int u() {
+    return s; // expected-error {{member 's' found in multiple base classes of different types}}
+  }
+};
+template <class T> struct F : A1, P1<T> {
+  int t() {
+    return m;
+  }
+};
+D<int> d;
+F<int> ff;
+int xx = ff.t();
+struct G : A1 {
+  int m;
+};
+struct H : G, A2 {
+  using G::m;
+  int t() {
+    return m;
+  }
+};
+struct I {
+  struct J : A1, A2 {
+    int t() {
+      return m; // expected-error {{member 'm' found in multiple base classes of different types}}
+    }
+  };
+};
+void loc() {
+  struct K : A1, A2 {
+    int t() {
+    }
+  };
+}
+struct Q1 {
+  static constexpr int value = 1;
+  using type = int;
+};
+struct Q2 {
+  static constexpr int value = 2;
+  using type = int;
+};
+struct Q3 : Q1, Q2 {
+  type t;
+};
+int q = Q3::value; // expected-error {{member 'value' found in multiple base classes of different types}}
+Q3::type qt;

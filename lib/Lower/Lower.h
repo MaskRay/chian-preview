@@ -1,0 +1,310 @@
+//===- Lower.h - From HIR to the IR -----------------------------*- C++ -*-===//
+#pragma once
+
+#include "HIR/Client.h"
+#include "HIR/Evaluate.h"
+#include "HIR/Layout.h"
+#include "HIR/VTable.h"
+#include "Lex/Diagnostics.h"
+#include "Lower/Globals.h"
+#include "Support/DenseMap.h"
+#include "Support/IdTable.h"
+#include <deque>
+#include <functional>
+#include <map>
+#include <unordered_map>
+
+namespace lamvil::hir {
+struct LowerOptions {
+  unsigned opt_level = 0;
+  // 0: the code is not position-independent.
+  unsigned pic_level = 2;
+  // The program is an executable: its definitions are not replaced.
+  bool is_pie = true;
+  // Tentative definitions become common symbols.
+  bool common = false;
+  bool wrapv = false;
+  // A product and the sum in the same expression may be rounded once if the target has an instruction for it.
+  bool contracts = true;
+  bool strict_aliasing = true;
+  // Calls may throw exceptions.
+  bool exceptions = false;
+  bool is_cxx = false, rtti = true;
+  // Of definitions without an attribute.
+  Visibility visibility = Visibility::Default;
+};
+
+// The registers for arguments that are left.
+struct ArgRegs {
+  unsigned num_gp = 6, num_fp = 8;
+};
+
+// How the ABI passes a value.
+struct PassInfo {
+  enum Kind : uint8_t {
+    // It has no bytes.
+    Ignore,
+    // As one value of the type parts[0].
+    Direct,
+    // Its bytes in registers of the types in parts: at most two on x86-64, four on AArch64.
+    Parts,
+    // An argument: a copy on the stack. A result: where the caller says.
+    Memory,
+    // The address of an object that the caller makes: a class with a copy constructor of its own.
+    Reference,
+  } kind = Ignore;
+  Extension ext = Extension::None;
+  uint8_t num_parts = 0;
+  // The first part is the second half of the value; the other is padding.
+  bool is_high_only = false;
+  // Bytes from one part to the next in the value.
+  uint8_t stride = 8;
+  TypeId parts[4] = {};
+  uint64_t offsetOf(unsigned i) const { return stride * uint64_t(i + is_high_only); }
+};
+
+// Calls of it have an object.
+inline bool isMethod(const Function &f) { return f.parent && !f.is_static_member; }
+inline bool isStructor(const Function &f) {
+  return f.function_kind == FunctionKind::Constructor || f.function_kind == FunctionKind::Destructor;
+}
+
+// The contents of a variable: numbers, and places of addresses.
+struct Image {
+  uint8_t *bytes = nullptr;
+  std::vector<DataReloc> relocs;
+  bool is_zero = true;
+};
+
+// Who has a definition: this file, each file that needs it, or this file under a name that no other sees.
+enum class DataLinkage : uint8_t { Strong, LinkOnce, Internal };
+
+// Eight bytes of a table: the address of a symbol + value, or the value.
+struct TableWord {
+  int64_t value = 0;
+  uint32_t symbol = ~0u;
+};
+
+// Fills a ModuleInfo, and a Func for each function that the parser defines.
+class Lowering final : public Client {
+  Arena &arena;
+  // Parallel to ModuleInfo::symbols.
+  OwnedVec<Global> globals;
+  // Symbols in the order of the object.
+  OwnedVec<uint32_t> defined_symbols;
+  std::unordered_map<std::string_view, uint32_t> externals;
+  // By symbol; null for literals and constants.
+  std::vector<const Entity *> entities;
+  // Numbers of symbols.
+  IdTable strings, opaque_constants;
+  // Numbers of ModuleInfo::abis, calls and files.
+  IdTable signature_ids, call_ids, file_ids;
+  // The result and the parameters of each signature.
+  OwnedVec<Param> signature_params;
+  DenseMap<uint64_t, TypeId> vector_types, pair_types, float_struct_types;
+  DenseMap<const Type *, PassInfo> record_classes;
+  // Static variables in functions, whose initializers are lowered before the body is freed.
+  std::vector<const Variable *> pending_statics;
+  std::vector<const Function *> defined_functions;
+  DenseSet<const Entity *> lowered;
+
+  // C++
+  std::deque<std::string> names;
+  const Body empty_body;
+  // By symbol: the numbers + 1.
+  DenseMap<uint32_t, uint32_t> comdats;
+  DenseMap<const Type *, uint32_t> array_destructors;
+  // Types of functions without their noexcept, and of arrays without the qualifiers of their elements.
+  std::deque<Type> plain_types;
+  // Those of constructors and destructors that are not in Entity::symbol.
+  std::map<std::pair<const Function *, Variant>, uint32_t> variants;
+  // Whose definitions are decided at the end of the file. defined_names has their symbols, and those of helpers.
+  std::vector<const Record *> pending_tables, pending_table_tables;
+  std::unordered_map<const Record *, VTableGroup> groups;
+  std::vector<QualType> pending_types;
+  // Functions without a body in the source.
+  std::vector<std::function<void()>> pending_helpers;
+  // The thread_local variables that functions ask for by a call, and those that have an initializer here.
+  std::vector<const Variable *> wrapped_variables;
+  DenseSet<const Variable *> thread_initialized;
+  DenseSet<uint32_t> defined_names;
+  std::string_view nameOf(const Entity &e);
+  uint32_t comdatOf(uint32_t symbol);
+  void setLinkage(uint32_t symbol, DataLinkage linkage);
+  void setVisibility(uint32_t symbol, QualType type);
+  void defineBytes(uint32_t symbol, const uint8_t *bytes, uint64_t size, uint32_t align, DataLinkage linkage);
+  bool hasTwoBodies(const Function &f);
+  void defineTable(const Record &r);
+  void defineTableOfTables(const Record &r);
+  void defineTypeInfo(QualType t);
+  std::vector<TableWord> tableWords(const Record &r, const VTableGroup &group);
+  uint32_t constructionTable(const Record &complete, const VTTEntry &e, const VTableGroup &group);
+  void defineBody(const Function &f, const Body &body, Variant variant, uint32_t symbol);
+  void defineStructor(const Function &f, const Body &body);
+  void defineHelper(uint32_t symbol, const Function &f, const std::function<void(FunctionInfo &, Func &)> &lower);
+  bool isDefinedElsewhere(const Record &r) const;
+  bool defineTables();
+
+  // Locations have the numbers of ModuleInfo::locations.
+  DenseMap<SourceLoc, uint32_t> location_ids;
+  uint32_t fileId(std::string_view path);
+  uint32_t addSymbol(const Entity *e, GlobalKind kind);
+  uint32_t variableAlign(const Variable &v) const;
+  void lowerVariable(const Variable &v, const Function *function);
+  bool lowerAlias(const Entity &e, const TranslationUnit &unit);
+  void describe(uint32_t symbol, const Entity &e);
+  bool writeImage(const Body &body, NodeId n, QualType type, uint64_t at, const Field *bit_field, Image &out);
+  void writeMemberPointers(QualType type, uint64_t at, Image &out);
+  void writeInteger(uint64_t at, unsigned __int128 v, unsigned size, Image &out);
+  uint32_t addRelocs(std::span<const DataReloc> relocs);
+  uint8_t *zeroBytes(uint64_t size);
+  void addDefinition(uint32_t symbol);
+  void findDirectCalls();
+  void findCaptures();
+  // TBAA: numbers in ModuleInfo::tbaa_types and tbaa_tags.
+  uint32_t builtin_alias_types[unsigned(TypeKind::Float128) + 1] = {};
+  DenseMap<const Enum *, uint32_t> enum_alias_types;
+  // By depth - 1: any pointer of that depth.
+  std::vector<uint32_t> any_pointers;
+  // By what is at the end, and the depth.
+  std::map<std::pair<uint64_t, unsigned>, uint32_t> pointer_alias_types;
+  // C: by the name and the parts.
+  std::map<std::pair<const Identifier *, std::vector<std::pair<uint64_t, uint32_t>>>, uint32_t> struct_alias_types;
+  DenseMap<uint32_t, uint32_t> plain_tags;
+  std::map<std::tuple<const Record *, uint64_t, uint32_t>, uint32_t> part_tags;
+  void initAliasTypes();
+  uint32_t newAliasType(uint32_t parent);
+  uint32_t plainTag(uint32_t type);
+  uint32_t builtinAliasType(TypeKind kind);
+  uint32_t pointerAliasType(QualType t);
+  uint32_t aliasType(QualType t);
+  uint32_t recordAliasType(const Record &r);
+
+  bool classifyRecord(QualType t, uint64_t offset, uint8_t classes[3]) const;
+  PassInfo classifyAggregate(QualType t, bool is_result);
+  bool addFloats(QualType t, QualType &element, uint64_t &count) const;
+  PassInfo classifyAAPCS64(QualType t, bool is_result);
+
+public:
+  ModuleInfo &m;
+  std::vector<Func> &funcs;
+  const LowerOptions &options;
+  const SourceManager &sources;
+  bool has_debug_info = false;
+  bool contracts = options.contracts;
+  // Where the functions that initialize variables begin in ModuleInfo::structors.
+  uint32_t first_initializer = ~0u;
+  // What has to take the older path, or empty.
+  std::string unsupported;
+  // Of pointers to virtual tables; 0 if types say nothing about aliasing.
+  uint32_t vtable_tag = 0;
+  TypeId void_type, i1, i8, i16, i32, i64, ptr, f16, f32, f64, i128, x87;
+
+  Lowering(Arena &arena, ModuleInfo &m, std::vector<Func> &funcs, const LowerOptions &options,
+           const SourceManager &sources);
+  void define(const Function &f, const Body &body) override;
+  void defineVirtualTable(const Record &r) override { tableSymbol(r); }
+  bool defineVariables(TranslationUnit &unit) override;
+  void disableContraction() override { contracts = false; }
+  // After the parser: what the whole file says about each symbol.
+  void finish(const TranslationUnit &unit);
+
+  // Before the first function.
+  void describeSource(std::string_view path, std::string_view directory, uint32_t language);
+  uint32_t locationId(SourceLoc loc);
+  // Index in ModuleInfo::subprograms, or ~0 without -g.
+  uint32_t subprogramOf(const Function &f, uint32_t symbol);
+
+  void fail(std::string_view reason) {
+    if (unsupported.empty())
+      unsupported = reason;
+  }
+  static int64_t tableOffset(const Function &f) {
+    assert(f.vtable_index >= 0 && "a virtual function of a class that is not complete");
+    return f.vtable_index;
+  }
+  // A pointer to the member function: the first word unless it is an address, and the second.
+  // Itanium: a virtual one is its offset in the table + 1. Arm: the offset, and the lowest bit of the adjustment is
+  // set, which is doubled.
+  std::pair<int64_t, int64_t> methodWords(const Function *f, int64_t adjustment) const {
+    const bool is_virtual = f && f->is_virtual;
+    if (m.target.isMacOS())
+      return {is_virtual ? tableOffset(*f) : 0, 2 * adjustment + is_virtual};
+    return {is_virtual ? tableOffset(*f) + 1 : 0, adjustment};
+  }
+  // The type of a scalar or vector as a value.
+  TypeId valueType(QualType t);
+  // The same in memory: _Bool has 8 bits.
+  TypeId memoryType(QualType t) {
+    return t->isBool()     ? i8
+           : t->isVector() ? vectorType(valueType(t.element()), std::bit_ceil(t->count))
+                           : valueType(t);
+  }
+  TypeId integerType(unsigned bits);
+  TypeId vectorType(TypeId element, uint64_t count);
+  TypeId pairType(TypeId a, TypeId b);
+  // Of a result: a struct if there is more than one part.
+  TypeId typeOfParts(const PassInfo &pass);
+  // Param::num_grouped of the part.
+  uint8_t groupedParts(const PassInfo &pass, unsigned i) const {
+    return m.target.isAArch64() && !i && pass.num_parts > 1 ? pass.num_parts : 0;
+  }
+  // Whether the dynamic linker may take the definition of another image.
+  bool isCoalesced(DataLinkage linkage) const { return m.target.isMacOS() && linkage == DataLinkage::LinkOnce; }
+  // Constructors and destructors return the object in the ABI of Arm.
+  TypeId structorResult(Variant v) const { return m.target.isMacOS() && v != Variant::Deleting ? ptr : void_type; }
+
+  uint32_t aliasTag(QualType t, const Record *outer, uint64_t offset);
+  PassInfo classifyArgument(QualType t, ArgRegs &regs);
+  PassInfo classifyResult(QualType t);
+  uint32_t signatureId(std::span<const Param> params, const Param &result, bool is_vararg);
+  uint32_t callId(const CallInfo &call);
+  // Of the calls that mark lifetimes, or ~0 at -O0.
+  uint32_t lifetime_start = ~0u, lifetime_end = ~0u;
+
+  uint32_t symbolOf(const Entity &e);
+  uint32_t symbolOf(const Function &f, Variant variant);
+  // Under a name that is made up for it.
+  uint32_t namedSymbol(const std::string &name, bool is_function = false);
+  // __dso_handle
+  uint32_t handleSymbol();
+  void defineData(uint32_t symbol, std::span<const TableWord> words, DataLinkage linkage);
+  // Whether other files share the entity or may refer to it.
+  DataLinkage linkageOf(const Entity &e);
+  uint32_t tableSymbol(const Record &r);
+  uint32_t tableOfTablesSymbol(const Record &r);
+  uint32_t typeInfoSymbol(QualType t);
+  const VTableGroup &groupOf(const Record &r);
+  uint32_t guardSymbol(const Variable &v);
+  uint32_t thunkSymbol(const Function &f, Variant variant, Adjustment object, Adjustment result);
+  // A function that destroys an array at a constant address.
+  uint32_t threadWrapperSymbol(const Variable &v);
+  void addThreadInitializer(const Variable &v, uint32_t function);
+  void defineThreadWrappers();
+  uint32_t arrayDestructorSymbol(QualType array);
+  // A function of the runtime library.
+  uint32_t librarySymbol(std::string_view name);
+  uint32_t stringSymbol(const StringLiteral &s, uint32_t align = 1);
+  // A constant of 16 bytes that has no other form.
+  uint32_t opaqueConstant(unsigned __int128 bits);
+  // Of `size` bytes. False if `n` is not constant.
+  bool makeImage(const Body &body, NodeId n, QualType type, uint64_t size, Image &out);
+  // Constants of an initializer: what is not constant is left 0 and appended to `rest`.
+  uint32_t constantSymbol(const Body &body, std::span<const Init> inits, QualType type, uint64_t size, uint32_t align,
+                          std::vector<Init> &rest);
+};
+
+bool isConstObject(QualType t);
+// Whether accesses of the type may alias all others: it, or a typedef that names it, has the attribute.
+bool hasMayAlias(QualType t);
+// Fills `out`, and what `info` says about the parameters and labels.
+void lowerFunction(Lowering &l, const Function &f, const Body &body, Variant variant, FunctionInfo &info, Func &out);
+// The same function for another object of a class derived from its own.
+void lowerThunk(Lowering &l, const Function &f, Variant variant, Adjustment object, Adjustment result,
+                FunctionInfo &info, Func &out);
+void lowerDeletingDestructor(Lowering &l, const Function &f, FunctionInfo &info, Func &out);
+void lowerThreadWrapper(Lowering &l, const Variable &v, uint32_t initializer, bool is_known, FunctionInfo &info,
+                        Func &out);
+void lowerArrayDestructor(Lowering &l, const Function &f, QualType array, FunctionInfo &info, Func &out);
+void lowerExitRegistration(Lowering &l, const Function &f, FunctionInfo &info, Func &out);
+} // namespace lamvil::hir

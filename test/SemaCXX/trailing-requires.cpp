@@ -1,0 +1,76 @@
+// Where a function can have a requires-clause behind its declarator.
+// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+template <class T> concept C = true;
+namespace n0 { void f() requires true; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n1 { void f() requires true {} } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n2 { void f(int) requires C<int>; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n3 { struct S { void f() requires true; }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n4 { struct S { void f() requires true {} }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n5 { struct S { friend void f() requires true; }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n6 { struct S { friend void f() requires true {} }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n7 { struct S { S() requires true; ~S() requires true; operator int() requires true; }; } // expected-error 3 {{non-templated function cannot have a requires clause}}
+namespace n8 { template <class T> void f() requires true; }
+namespace n9 { template <class T> struct S { void f() requires true; }; }
+namespace n10 { template <class T> struct S { friend void f() requires true; }; } // expected-error {{non-template friend declaration with a requires clause must be a definition}}
+namespace n11 { template <class T> struct S { friend void f() requires true {} }; }
+namespace n12 { template <class T> struct S { struct U { void f() requires true; }; }; }
+namespace n13 { template <class T> struct S { void f() requires true; }; template <class T> void S<T>::f() requires true {} }
+namespace n14 { void f(auto) requires true; }
+namespace n15 { void f(C auto) requires true {} }
+namespace n16 { template <> void f<int>() requires true; } // expected-error {{explicit specialization cannot have a trailing requires clause unless it declares a function template}} // expected-error {{no function template matches function template specialization 'f'}}
+namespace n17 { template <class T> void f(T) requires true; template <> void f<int>(int) requires true; } // expected-error {{explicit specialization cannot have a trailing requires clause unless it declares a function template}}
+namespace n18 { template <class T> void f(T) requires true; template <> void f(int) requires true {} } // expected-error {{explicit specialization cannot have a trailing requires clause unless it declares a function template}}
+namespace n20 { void f() { void g() requires true; } } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n21 { template <class T> void f() { void g() requires true; } } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n22 { template <class T> void f() { struct L { void g() requires true {} }; } }
+namespace n23 { void f() { struct L { void g() requires true {} }; } } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n24 { void f() { struct L { void g(auto) requires true {} }; } } // expected-error {{templates cannot be declared inside of a local class}}
+namespace n26 { void f() { auto g = []() requires true {}; } } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n27 { void f() { auto g = [](auto) requires true {}; } }
+namespace n28 { void f() { auto g = []<class T> requires true () {}; } }
+namespace n29 { void f() { auto g = []<class T>() requires true {}; } }
+namespace n30 { template <class T> void f() { auto g = []() requires true {}; } }
+namespace n31 { void f() { auto g = [](auto) { auto h = []() requires true {}; }; } }
+namespace n32 { auto x = []() requires true {}; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n33 { int x requires true; } // expected-error {{trailing requires clause can only be used when declaring a function}}
+namespace n34 { typedef void F() requires true; }
+namespace n35 { using F = void() requires true; } // expected-error {{expected ';'}}
+namespace n36 { void (*p)() requires true; } // expected-error {{trailing requires clause can only be used when declaring a function}}
+namespace n37 { void f(void (*p)() requires true); } // expected-error {{trailing requires clause can only be used when declaring a function}}
+namespace n38 { void f(void p() requires true); } // expected-error {{trailing requires clause can only be used when declaring a function}}
+namespace n40 { auto f() -> int requires true; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n41 { auto f() -> int requires true { return 1; } } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n42 { struct S { int a requires true; }; } // expected-error {{trailing requires clause can only be used when declaring a function}}
+namespace n43 { struct S { static void f() requires true; }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n44 { template <class T> struct S { static void f() requires true; int x requires true; }; } // expected-error {{trailing requires clause can only be used when declaring a function}}
+namespace n45 { template <class T> struct S { template <class U> void f() requires true; }; }
+namespace n46 { template <class T> struct S { void f() requires true, g() requires C<T>; }; }
+namespace n47 { template <class T> int v requires true = 1; } // expected-error {{trailing requires clause can only be used when declaring a function}}
+namespace n48 { template <class T> struct S { void f() requires true; }; template <> void S<int>::f() requires true; } // expected-error {{explicit specialization cannot have a trailing requires clause unless it declares a function template}}
+namespace n49 { template <class T> struct S { void f() requires true; }; template <> void S<int>::f() {} }
+namespace n50 { template <class T> struct S {}; template <> struct S<int> { void f() requires true; }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n51 { template <class T> struct S { virtual void f() requires true; }; } // expected-error {{virtual function cannot have a requires clause}}
+namespace n52 { template <class T> struct S { S() requires true = default; S(const S &) requires C<T> = delete; }; }
+namespace n53 { struct S { S() requires true = default; }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n54 { struct S { bool operator==(const S &) const requires true = default; }; } // expected-error {{non-templated function cannot have a requires clause}}
+namespace n55 { S(int) requires true -> S<int>; } // expected-error {{expected function body after function declarator}}
+namespace n56 { template <class T> struct S { S(T); }; S(int) requires true -> S<int>; } // expected-error {{expected}}
+namespace n58 { template <class T> struct S { S(T); }; template <class T> S(T) -> S<T> requires true; }
+namespace n59 { template <class T> void (*f(T))(int) requires true; }
+namespace n60 { template <class T> void (*f(T) requires true)(int); } // expected-error {{trailing requires clause should be placed outside parentheses}}
+namespace n61 { template <class T> auto f(T) -> void (*)(int) requires true; }
+namespace n62 { template <class T> auto f(T) -> void (*)(int) requires true { return nullptr; } }
+namespace n63 { template <class T> struct S { void (*f())(int) requires true; int g() const & noexcept requires true; }; }
+namespace n64 { template <class T> struct S { friend bool operator==(S, S) requires true = default; }; }
+namespace n65 { template <class T> struct S { friend bool operator==(S, S) requires true { return true; } }; }
+namespace n66 { template <class T> struct S { template <class U> friend void f(U) requires true; }; }
+namespace n67 { template <class T> void f(T); struct S { friend void f<int>(int) requires true; }; } // expected-error {{friend specialization cannot have a trailing requires clause unless it declares a function template}}
+namespace n68 { template <class T> struct S { static S make() requires true; }; template <class T> S<T> S<T>::make() requires true { return {}; } }
+namespace n69 { template <class T> struct S { template <class U> struct I { void f() requires true; }; }; template <> template <class U> struct S<int>::I { void f() requires true; }; }
+namespace n70 { template <class T> struct S { template <class U> void f(U) requires true; }; template <> template <class U> void S<int>::f(U) requires true {} }
+namespace n74 { namespace N { template <class T> struct S { void f() requires true; }; } template <class T> void N::S<T>::f() requires true {} }
+template <class T> constexpr int (*f(T))() requires (sizeof(T) == 1) { return [] { return 1; }; }
+template <class T> constexpr int (*f(T))() requires (sizeof(T) == 4) { return [] { return 4; }; }
+template <class T> constexpr auto g(T) -> int (*)() requires (sizeof(T) == 1) { return [] { return 1; }; }
+template <class T> constexpr auto g(T) -> int (*)() requires (sizeof(T) == 4) { return [] { return 4; }; }
+static_assert(f('a')() == 1 && f(1)() == 4 && g('a')() == 1 && g(1)() == 4);

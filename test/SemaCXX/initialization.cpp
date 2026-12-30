@@ -1,0 +1,174 @@
+// Initialization.
+// RUN: %S/Inputs/verify.py %s -std=c++20
+struct A {
+  int a, b;
+};
+struct V {
+  virtual void f() = 0;
+};
+struct P {
+  P(int);
+
+private:
+  int p;
+
+protected:
+  int q;
+};
+struct R {
+  int &r;
+  const int c;
+};
+struct E1 {
+  explicit E1(int);
+  explicit E1(int, int);
+};
+void take(E1);
+struct Agg {
+  A a;
+  int c[2];
+};
+struct M1 {
+  int &r;
+  M1() {} // expected-error {{constructor for 'M1' must explicitly initialize the reference member 'r}}
+};
+struct M2 {
+  const int c;
+  M2() {} // expected-error {{constructor for 'M2' must explicitly initialize the const member 'c}}
+};
+struct M3 {
+  P p;
+};
+struct M4 {
+  int x;
+};
+struct M5 : A {
+  M5() : A(), A() {} // expected-error {{multiple initializations given for base 'A}}
+  M5(int) : P(1) {} // expected-error {{type 'P' is not a direct or virtual base of 'M5}}
+  M5(char) : M5(1), A() {} // expected-error {{an initializer for a delegating constructor must appear alone}}
+};
+struct M6 {
+  int &r = 3; // expected-error {{non-const lvalue reference to type 'int' cannot bind to a temporary of type 'int}}
+  const int &cr;
+};
+struct M7 {
+};
+struct D1 {
+  D1() : D1() {} // expected-error {{constructor for 'D1' creates a delegation cycle}}
+};
+void f() {
+  A a1 = {1, 2, 3}; // expected-error {{excess elements in struct initializer}}
+  A a4 = {.z = 1}; // expected-error {{field designator 'z' does not refer to a}}
+  A a5(1, 2, 3); // expected-error {{excess elements in struct initializer}}
+  A a6 = 1; // expected-error {{no viable conversion from 'int' to 'A}}
+  new V; // expected-error {{allocating an object of abstract class type 'V}}
+  V *pv = new V[2]; // expected-error {{allocating an object of abstract class type 'V}}
+  P p2 = {1, 2}; // expected-error {{no matching constructor for initialization of 'P}}
+  p3.p = 1; // expected-error {{use of undeclared identifier 'p3}}
+  p3.q = 2; // expected-error {{use of undeclared identifier 'p3}}
+  R r; // expected-error {{call to implicitly-deleted default constructor of 'R}}
+  R r2 = {}; // expected-error {{reference member of type 'int &' uninitialized}}
+  R r3{1, 2}; // expected-error {{non-const lvalue reference to type 'int' cannot bind to a temporary of type 'int}}
+  E1 e = 1; // expected-error {{no viable conversion from 'int' to 'E1}}
+  E1 e2 = {1, 2}; // expected-error {{chosen constructor is explicit in copy-initialization}}
+  E1 e3(1);
+  E1 e4 = {1}; // expected-error {{chosen constructor is explicit in copy-initialization}}
+  take({1}); // expected-error {{no matching function for call to 'take'}}
+  Agg g = {1, 2, 3, 4, 5}; // expected-error {{excess elements in struct initializer}}
+  Agg g2 = {{1, 2}, {3, 4, 5}}; // expected-error {{excess elements in array initializer}}
+  int x = {};
+  int y{};
+  int z{1, 2}; // expected-error {{excess elements in scalar initializer}}
+  int *q = {1}; // expected-error {{cannot initialize a variable of type 'int *' with an rvalue of type 'int}}
+  int w(1, 2); // expected-error {{excess elements in scalar initializer}}
+  int arr2[2]{1, 2, 3}; // expected-error {{excess elements in array initializer}}
+  int arr3[2](1, 2, 3); // expected-error {{excess elements in array initializer}}
+  char s2[3] = {'a', 'b', 'c', 'd'}; // expected-error {{excess elements in array initializer}}
+  int arr4[2] = arr2; // expected-error {{array initializer must be an initializer list}}
+  int arr5[] = arr2; // expected-error {{array initializer must be an initializer list}}
+  const int &cr = {1};
+  int &rr = {1}; // expected-error {{non-const lvalue reference to type 'int' cannot bind to a}}
+  int &&rv = {1};
+  const int &cr2 = {1, 2}; // expected-error {{excess elements in scalar initializer}}
+  A &ra = {1, 2}; // expected-error {{non-const lvalue reference to type 'A' cannot bind to an initializer list temporary}}
+  bool b = {1};
+  char c = {300}; // expected-error {{constant expression evaluates to}}
+  unsigned u = {-1}; // expected-error {{constant expression evaluates to}}
+  float fl = {1.0};
+  float fl2 = {1e50}; // expected-error {{constant expression evaluates to}}
+  long l = {1ul};
+  int en = {x};
+  char cx = {x}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'char' in initializer list}}
+  short sh{x}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'short' in initializer list}}
+  enum class K { a };
+  K k = 1; // expected-error {{cannot initialize a variable of type}}
+  K k2{1};
+  K k3 = {1}; // expected-error {{cannot initialize a variable of type}}
+  K k4 = K(1);
+  enum U { ua };
+  U u1{1}; // expected-error {{cannot initialize a variable of type}}
+  U u2 = 1; // expected-error {{cannot initialize a variable of type}}
+  bool bn = nullptr; // expected-error {{cannot initialize a variable of type 'bool' with an rvalue of type 'std::nullptr_t}}
+  bool bn2(nullptr);
+  int in = nullptr; // expected-error {{cannot initialize a variable of type 'int' with an rvalue of type 'std::nullptr_t}}
+  int *pn = 0;
+  int *pn2 = 1; // expected-error {{cannot initialize a variable of type 'int *' with an rvalue of type 'int}}
+  int *pn3 = false; // expected-error {{cannot initialize a variable of type 'int *' with an rvalue of type 'bool}}
+  void *vp = &x;
+  int *ip = vp; // expected-error {{cannot initialize a variable of type 'int *' with an lvalue of type 'void *}}
+  auto [m, n] = a1;
+  auto [i1] = x; // expected-error {{cannot bind non-class, non-array type 'int}}
+  A *pa = new A{1, 2, 3}; // expected-error {{excess elements in struct initializer}}
+  int *pi = new int[2]{1, 2, 3}; // expected-error {{excess elements in array initializer}}
+  new int[x][x]; // expected-error {{array size is not a constant expression}}
+  new auto; // expected-error {{new expression for type 'auto' requires a constructor argument}}
+  new A(1.5);
+  new void; // expected-error {{allocation of incomplete type 'void}}
+  new int &; // expected-error {{cannot allocate reference type 'int &' with new}}
+  new (3) int; // expected-error {{no matching function for call to 'operator new}}
+  unsigned char uc[2] = "a";
+  wchar_t wc[] = "a"; // expected-error {{initializing wide char array with non-wide string literal}}
+  char ch[] = L"a"; // expected-error {{initializing char array with wide string literal}}
+  char16_t c16[] = u8"a"; // expected-error {{initializing wide char array with non-wide string literal}}
+  const char *cc = u"a"; // expected-error {{cannot initialize a variable of type 'const char *' with an lvalue of type 'const char16_t[2]}}
+  char8_t c8[] = "a"; // expected-error {{initializing 'char8_t' array with plain string literal}}
+}
+// A copy of one of these needs another copy first.
+struct ViaCopy;
+struct NotConst {
+  NotConst(ViaCopy const &);
+  NotConst(NotConst &);
+};
+struct ViaCopy {
+  ViaCopy(NotConst);
+};
+NotConst copy(NotConst const &from) {
+  return from; // expected-error {{no matching constructor for initialization of 'NotConst'}}
+}
+// Constructors that only give some members a value do not make a const object possible. Anonymous unions need none.
+struct Half {
+  int a = 1, b;
+};
+struct Whole {
+  int a = 1, b = 2;
+};
+struct HalfInUnion {
+  union {
+    struct {
+      int a = 1, b;
+    };
+  };
+};
+struct Mutable {
+  int a = 1;
+  mutable int b;
+};
+static const union { int unnamed; };
+void constObjects() {
+  const Whole whole;
+  const Mutable with_mutable;
+  static const union { int c; };
+  const union { int d; };
+  const Half half; // expected-error {{default initialization of an object of const type 'const Half' without a user-provided default constructor}}
+}
+const HalfInUnion in_union; // expected-error {{default initialization of an object of const type 'const HalfInUnion' without a user-provided default constructor}}

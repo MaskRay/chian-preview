@@ -1,0 +1,52 @@
+// An explicit instantiation of a class makes the members that have a definition by then, and no others. What
+// is defaulted in the class is made only where something uses it.
+// RUN: clang++ -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort > %t.names
+// RUN: lamvil++ -fno-clang -fnew-frontend -w -std=c++20 -c %s -o %t.o && nm %t.o | cut -c18- | sort | diff %t.names -
+template <int N> struct A {
+  int undefined() const;
+  int later() const;
+  int defined() const { return 1; }
+  int before() const;
+  static int data, data2;
+  static const int in_class = 3;
+  static inline int here = 4;
+  struct M {
+    int m() const;
+    int n() const;
+  };
+};
+template <int N> int A<N>::data2 = 1;
+template <int N> int A<N>::before() const { return 6; }
+template <int N> int A<N>::M::m() const { return 7; }
+template struct A<3>;
+template <int N> int A<N>::later() const { return 3; }
+template <int N> int A<N>::M::n() const { return 7; }
+template <int N> int A<N>::data = 6;
+template struct A<4>;
+int g() { return A<5>().later(); }
+template struct A<5>;
+template struct A<6>;
+int h() { return A<6>().later() + A<7>::data; }
+
+struct Part {
+  Part();
+  Part(const Part &);
+  ~Part();
+  Part &operator=(const Part &);
+  bool operator==(const Part &) const;
+};
+template <class T> struct Implicit {
+  T t;
+  Implicit() = default;
+  Implicit(const Implicit &) = default;
+  ~Implicit() = default;
+  Implicit &operator=(const Implicit &) = default;
+  bool operator==(const Implicit &) const = default;
+};
+template struct Implicit<Part>;
+template <class T> struct Assigned {
+  T t;
+  Assigned &operator=(const Assigned &);
+};
+template <class T> Assigned<T> &Assigned<T>::operator=(const Assigned &) = default;
+template struct Assigned<Part>;

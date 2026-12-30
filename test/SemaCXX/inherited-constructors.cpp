@@ -1,0 +1,47 @@
+// Which constructors a class can inherit, and which of them can be called.
+// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+struct L { L(int) {} }; struct R { R(int) {} }; struct NoD { ~NoD() = delete; }; struct Ok { Ok(); };
+struct P { template <class T> P(T) {} }; struct LC { constexpr LC(int) {} }; struct NC { NC(); };
+template <class T> concept C = requires { T(1); };
+namespace n0 { struct D : L, R { using L::L; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n1 { struct D : L, Ok { using L::L; }; static_assert(C<D>); D d(1); }
+namespace n2 { struct D : L { using L::L; const int x; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n3 { struct D : L { using L::L; const int x = 1; }; static_assert(C<D>); D d(1); }
+namespace n4 { struct D : L { using L::L; int &x; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n5 { struct D : L { using L::L; R r; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n6 { struct D : L { using L::L; R r = 1; }; static_assert(C<D>); D d(1); }
+namespace n7 { struct D : L { using L::L; R r[2]; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n8 { struct D : L { using L::L; NoD r; }; static_assert(!C<D>); }
+namespace n9 { struct D : L { using L::L; union { int x; R r; }; }; static_assert(!C<D>); }
+namespace n10 { struct D : L { using L::L; union { int x; int y; }; }; static_assert(C<D>); }
+namespace n11 { struct D : P { using P::P; R r; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n12 { struct D : P { using P::P; int r; }; static_assert(C<D>); D d(1); }
+namespace n13 { struct D : P, R { using P::P; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n14 { struct D : virtual L { using L::L; }; static_assert(C<D>); D d(1); }
+namespace n15 { struct D : virtual L { using L::L; }; struct E : D { using D::D; }; static_assert(!C<E>); E d(1); } // expected-error {{static assertion failed}}
+namespace n16 { struct D : virtual L { using L::L; virtual void f() = 0; }; struct E : D { E() : L(1), D(1) {} void f(); }; E e; }
+namespace n17 { struct D : virtual R, L { using L::L; }; static_assert(!C<D>); }
+namespace n18 { struct D : virtual R, L { using L::L; virtual void f() = 0; }; struct E : D { E() : R(1), D(1) {} void f(); }; E e; }
+namespace n19 { struct D : L, R { using L::L; using R::R; }; static_assert(!C<D>); }
+namespace n20 { struct L2 { L2(char *); }; struct D : L2, Ok { using L2::L2; using Ok::Ok; D(int); }; static_assert(C<D>); D d((char *)0); }
+namespace n21 { struct D : L { using L::L; D(int, int); R r; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
+namespace n22 { struct D : L { using L::L; D(int); R r; }; static_assert(C<D>); D d(1); }
+namespace n23 { struct X { X(int) = delete; }; struct D : X { using X::X; }; static_assert(!C<D>); D d(1); } // expected-error {{call to deleted constructor of '}}
+namespace n24 { struct D : L { using L::L; R r; }; void f(D); void f(...); void g() { f(1); } } // expected-error {{constructor inherited by '}}
+namespace n25 { struct D : L { using L::L; R r; }; void f(D); void g() { f(1); } } // expected-error {{constructor inherited by '}}
+namespace n26 { struct D : LC { using LC::LC; }; constexpr D d(1); }
+namespace n27 { struct D : LC { using LC::LC; NC n; }; constexpr D d(1); } // expected-error {{constexpr variable}}
+namespace n28 { struct D : LC { using LC::LC; NC n; }; D d(1); }
+namespace n30 { struct D : LC { using LC::LC; int x = 1; }; constexpr D d(1); static_assert(d.x == 1); }
+namespace n31 { struct D : LC { using LC::LC; Ok x = Ok(); }; constinit D d(1); } // expected-error {{variable does not have a constant initializer}}
+namespace n32 { template <class T> struct D : L { using L::L; T r; }; static_assert(!C<D<R>>); static_assert(C<D<int>>); D<Ok> d(1); D<R> e(1); } // expected-error {{constructor inherited by '}}
+namespace n33 { template <class T> struct D : T { using T::T; T r; }; static_assert(!C<D<R>>); static_assert(!C<D<P>>); }
+namespace n34 { template <class T> struct D : T { using T::T; T r = 1; }; static_assert(C<D<R>>); static_assert(C<D<P>>); }
+namespace n35 { struct Q { private: ~Q(); }; struct D : L { using L::L; Q q; }; static_assert(!C<D>); }
+namespace n36 { struct Q { protected: Q(int); }; struct D : Q { using Q::Q; }; static_assert(!C<D>); D d(1); } // expected-error {{calling a protected constructor of class 'n36::Q'}}
+namespace n37 { struct Q { protected: Q(int); friend struct D; }; struct D : Q { using Q::Q; }; static_assert(!C<D>); }
+namespace n38 { struct Q { Q(int = 1); }; struct D : Q { using Q::Q; }; static_assert(C<D>); D d; }
+namespace n39 { struct Q { Q(int = 1); }; struct D : Q, R { using Q::Q; }; static_assert(!C<D>); D d; } // expected-error {{call to implicitly-deleted default constructor of '}}
+namespace n40 { struct A { A(int, char * = 0); A(int, int = 0); }; A a(1); static_assert(!C<A>); A b = 1; A c{1}; A d = {1}; } // expected-error 3 {{call to constructor of '}} // expected-error {{conversion from 'int' to '}}
+namespace n41 { struct V { V(int); }; struct V1 : virtual V { using V::V; }; struct V2 : virtual V { using V::V; }; struct D : V1, V2 { using V1::V1; using V2::V2; }; D d(1); }
+namespace n43 { struct V { template <class T> V(T); }; struct W { template <class T> W(T); }; struct D : V, W { using V::V; using W::W; }; D d(1); } // expected-error {{call to constructor of '}}

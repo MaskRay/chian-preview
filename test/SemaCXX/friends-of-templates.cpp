@@ -1,0 +1,63 @@
+// RUN: %S/Inputs/verify.py %s -std=c++20
+// Friends that are members of class templates.
+template <class T> struct A {
+  void f();
+  struct B {
+    void g();
+    template <class U> struct C {
+      void h();
+    };
+  };
+  template <class U> void m(U);
+};
+struct N {
+  template <class U> struct D {
+    void i();
+  };
+};
+class X1 {
+  template <class T> friend void A<T>::f();
+};
+class X2 {
+  template <class T> friend void A<T>::B::g(); // expected-error {{'A<T>::B' does not name a class template}}
+};
+class X3 {
+  template <class T> template <class U> friend void A<T>::B::template C<U>::h(); // expected-error {{template parameter of friend declaration cannot be deduced from 'A<T>::B::template C<U>}}
+};
+class X4 {
+  template <class T> friend void N::D<T>::i();
+};
+class X5 {
+  template <class T> template <class U> friend void A<T>::m(U);
+};
+class X6 {
+  template <class T> friend void A<T *>::f();
+};
+class X7 {
+  template <class T> friend struct A<T>::B;
+};
+class X8 {
+  template <class T> friend class A;
+};
+class X9 {
+  template <class T> friend void T::f(); // expected-error {{friend declaration does not name a member of a class template specialization}}
+};
+class Xa {
+  template <class T, class U> friend void A<T>::f(); // expected-error {{template parameter of friend declaration cannot be deduced from 'A<T>}}
+};
+class Xb {
+};
+struct M {
+  template <class T> struct O {
+    template <class U> struct I {
+      void f();
+      int d;
+    };
+  };
+};
+class Xc {
+  int v;
+};
+class Xd {
+  template <class T> friend int A<T>::B::*pick(T);
+};

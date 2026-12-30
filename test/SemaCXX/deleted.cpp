@@ -1,0 +1,74 @@
+// Uses of deleted functions.
+// RUN: %S/Inputs/verify.py %s -std=c++20
+struct R {
+  int &r;
+};
+struct A {
+  A() = delete;
+  A(int);
+  A(const A &) = delete;
+  A &operator=(const A &) = delete;
+  ~A() = delete;
+  void f() = delete;
+  static void g() = delete;
+  int operator+(int) = delete;
+  operator int() = delete;
+  void operator()() = delete;
+  int operator[](int) = delete;
+};
+struct M {
+  A a;
+};
+struct C {
+  C(const C &) = delete;
+  C();
+  C &operator=(C &&);
+};
+struct D : C {};
+struct U {
+  union {
+    C c;
+  };
+};
+struct N {
+  N(int);
+};
+struct O : N {};
+void f() = delete;
+void f(int) = delete;
+void h(C);
+void f(A &a, M &m, C &c, D &d, R &r, U &u) {
+  f(); // expected-error {{call to deleted function 'f'}}
+  f(1); // expected-error {{call to deleted function 'f'}}
+  void (*p)() = f; // expected-error {{attempt to use a deleted function}}
+  a + 1; // expected-error {{overload resolution selected deleted operator '+'}}
+  int i = a; // expected-error {{conversion function from 'A' to 'int' invokes a deleted function}}
+  a[1]; // expected-error {{overload resolution selected deleted operator '[]'}}
+  A a1; // expected-error {{call to deleted constructor of 'A'}}
+  a = a; // expected-error {{overload resolution selected deleted operator '='}}
+  new A; // expected-error {{call to deleted constructor of 'A'}}
+  new A(1);
+  C c1(c); // expected-error {{call to deleted constructor of 'C'}}
+  C c2 = c; // expected-error {{call to deleted constructor of 'C'}}
+  h(c); // expected-error {{call to deleted constructor of 'C'}}
+  c = c; // expected-error {{object of type 'C' cannot be assigned because its copy assignment operator is implicitly deleted}}
+  D d1(d); // expected-error {{call to implicitly-deleted copy constructor of 'D'}}
+  d = d; // expected-error {{object of type 'D' cannot be assigned because its copy assignment operator is implicitly deleted}}
+  m = m; // expected-error {{object of type 'M' cannot be assigned because its copy assignment operator is implicitly deleted}}
+  M *m1 = new M(m); // expected-error {{call to implicitly-deleted copy constructor of 'M'}}
+  delete &a; // expected-error {{attempt to use a deleted function}}
+  delete &m; // expected-error {{attempt to use a deleted function}}
+  O o; // expected-error {{call to implicitly-deleted default constructor of 'O'}}
+  R r1; // expected-error {{call to implicitly-deleted default constructor of 'R'}}
+  r = r; // expected-error {{object of type 'R' cannot be assigned because its copy assignment operator is implicitly deleted}}
+  U u1; // expected-error {{call to implicitly-deleted default constructor of 'U'}}
+  U u2(u); // expected-error {{call to implicitly-deleted copy constructor of 'U'}}
+  u = u; // expected-error {{object of type 'U' cannot be assigned because its copy assignment operator is implicitly deleted}}
+  throw c; // expected-error {{call to deleted constructor of 'C'}}
+}
+C ff(C &c) { return c; } // expected-error {{call to deleted constructor of 'C'}}
+struct T {
+  A a;
+  T() {} // expected-error {{call to deleted constructor of 'A'}}
+};
+

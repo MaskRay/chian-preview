@@ -1,0 +1,1004 @@
+//===- Types.cpp - From trees to types ------------------------------------===//
+#include "Front/Unit.h"
+
+namespace lamvil::front {
+// Expressions need a body, also where a type is read outside of one.
+static Cx withState(const Cx &cx, Scratch &scratch) {
+  Cx c = cx;
+  if (!c.state)
+    c.state = &scratch.state;
+  return c;
+}
+
+QualType Types::adjustParameter(QualType t) {
+  if (t->isArray())
+    return u.types.pointerTo(u.types.qualified(t.element(), t.quals()));
+  return t->isFunction() ? u.types.pointerTo(t) : t;
+}
+
+QualType Types::ofClass(Class &c) { return c.type; }
+
+Class *Types::classOf(QualType t) {
+  if (t->isRecord())
+    return static_cast<Class *>(t->record);
+  if (t->kind == TypeKind::TemplateId && t->decl->kind == DeclKind::Template) {
+    Tmpl &tmpl = u.templates.templateOf(*t->decl);
+    if (tmpl.template_kind == Template::Class)
+      return &u.templates.openClass(tmpl);
+  }
+  return nullptr;
+}
+
+QualType Types::ofDecl(const Cx &cx, Decl *d) {
+  d = targetOf(d);
+  if (!d)
+    return {};
+  switch (d->kind) {
+  case DeclKind::Record:
+  case DeclKind::Enum:
+    return d->type;
+  case DeclKind::Typedef:
+    // Only one that a tree declares can have no type yet.
+    if (d->type || u.decls.typed(static_cast<Alias &>(*d)) || cx.failed())
+      return d->type;
+    cx.follow(d->loc, "the type of '" + std::string(d->name ? d->name->name : "") + "' has an error");
+    return d->type;
+  default:
+    return {};
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Names
+//===----------------------------------------------------------------------===//
+
+// What messages call a typedef or template.
+const char *Types::kindOf(const DeclTree &d) const {
+  const DeclTree *const pattern = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d)->pattern : nullptr;
+  if (d.kind == DeclTreeKind::Template)
+    return pattern && pattern->kind == DeclTreeKind::Typedef ? "alias template" : "template";
+  return u.tokens[d.base + d.extent.first].is(Tok::Using) ? "type alias" : "typedef";
+}
+
+// Why `key` in struct A a; does not fit to the declaration `d` of A, or "". `has_args`: a template is named with them.
+std::string Types::tagError(const DeclTree *d, Tok key, bool has_args) const {
+  const DeclTree *const of = d && d->kind == DeclTreeKind::Template ? as<TemplateTree>(d)->pattern : d;
+  if (!of || !of->name)
+    return {};
+  const std::string name = "'" + std::string(of->name->name) + "'";
+  if (of->kind == DeclTreeKind::Typedef || (of->kind == DeclTreeKind::Class && of != d && !has_args))
+    return kindOf(*d) + (" " + name) + " cannot be referenced with the '" + spelling(key) + "' specifier";
+  auto kind = [](Tok k) { return k == Tok::Union || k == Tok::Enum ? k : Tok::Class; };
+  const bool fits = of->kind == DeclTreeKind::Class  ? kind(as<ClassTree>(of)->key) == kind(key)
+                    : of->kind == DeclTreeKind::Enum ? key == Tok::Enum
+                                                     : true;
+  return fits ? "" : "use of " + name + wrong_tag;
+}
+
+QualType Types::ofName(const Cx &cx, const NameTree &n) {
+  if (!n.id)
+    return n.scope_type() ? of(cx, *n.scope_type()) : n.scope() ? ofName(cx, *n.scope()) : QualType();
+  const SourceLoc loc = cx.loc(n.extent);
+  auto word = [&] { return "'" + std::string(n.id->name) + "'"; };
+  Decl *d = nullptr;
+  if (n.symbol && (n.symbol->kind == SymbolKind::TypeParam || n.symbol->kind == SymbolKind::TemplateParam)) {
+    TemplateArg a;
+    if (!u.templates.argOfParam(cx, *n.symbol, a))
+      return cx.fail(loc, "the template parameter " + word() + " stands for no type here"), QualType();
+    if (a.kind == TemplateArg::Type)
+      return a.type;
+    if (a.kind != TemplateArg::Template)
+      return cx.fail(loc, word() + " does not name a type"), QualType();
+    d = const_cast<Decl *>(a.decl);
+  } else {
+    QualType scope;
+    if (!u.lookup.isBound(cx, n) && !u.lookup.scopeType(cx, n, scope))
+      return {};
+    const Class *const open = scope && scope->is_dependent ? u.lookup.openClassIn(cx, scope) : nullptr;
+    auto of_instance = [&] {
+      std::vector<TemplateArg> args;
+      return n.has_args && !u.templates.argsOf(cx, n.args(), args) ? QualType()
+                                                                   : u.types.dependentName(scope, n.id, args);
+    };
+    if (scope && scope->is_dependent && !open)
+      return of_instance();
+    // The type around it may be private, or name something private.
+    if (const NameTree *o = n.scope(); o && !scope && o->symbol) {
+      const bool is_member = o->symbol->scope && o->symbol->scope->kind == Scope::Class;
+      if (QualType around; (is_member || o->has_args) && !u.lookup.scopeType(cx, n, around))
+        return {};
+    }
+    d = u.lookup.findType(cx, n);
+    if (!d && !cx.failed() && open && Lookup::hasOpenBase(*open))
+      return of_instance();
+    if (!d && u.isBroken(n.id))
+      return cx.follow(loc, {}), QualType();
+    if (!d && !cx.failed() && scope && Lookup::hasNoMembers(scope))
+      return u.lookup.failScope(cx, n, scope), QualType();
+    if (!d)
+      return cx.failed() ? QualType()
+                         : (cx.fail(loc, std::string("no ") + (n.op == Tok::Eof ? "type" : spelling(n.op)) + " named " +
+                                             word() + (scope ? " in '" + u.print(scope) + "'" : "")),
+                            QualType());
+    const bool is_injected = n.symbol && n.symbol->is_injected && d->kind == DeclKind::Record;
+    const Class *const of = is_injected ? static_cast<const Class *>(d) : Templates::classAround(d->scope);
+    // What is public in a private base is private.
+    if (d->access != Access::Public || (of && of->is_hidden_base)) {
+      QualType owner = scope;
+      if (n.isQualified() && !owner && !u.lookup.scopeType(cx, n, owner))
+        return {};
+      if (!u.operators.checkNamedType(cx, *d, loc, owner && owner->isRecord() ? owner->record : nullptr, is_injected))
+        return {};
+    }
+  }
+  Decl *const target = targetOf(d);
+  // struct T::A
+  if (n.op != Tok::Eof)
+    if (const std::string message = tagError(treeOf(*target), n.op, n.has_args); !message.empty())
+      return cx.fail(message.starts_with("use of") ? cx.base[n.extent.first - 1].loc : loc, message), QualType();
+  // Inside of itself the name of a class is that of its template, too.
+  Tmpl *t = target->kind == DeclKind::Template ? static_cast<Tmpl *>(target) : nullptr;
+  if (!t && n.has_args && target->kind == DeclKind::Record)
+    t = static_cast<Class *>(target)->tmpl;
+  if (t && t->primary)
+    t = &u.templates.templateOf(*t->primary);
+  if (!t) {
+    const QualType type = ofDecl(cx, target);
+    if (!type && !cx.failed())
+      cx.fail(loc, word() + " does not name a type");
+    return type;
+  }
+  if (!n.has_args)
+    return u.types.templateId(t, {});
+  std::vector<TemplateArg> args;
+  if (!u.templates.argsOf(cx, n.args(), args, t) ||
+      (n.symbol && n.symbol->kind == SymbolKind::TemplateParam && !u.templates.addDefaults(cx, *n.symbol, args)))
+    return {};
+  return u.templates.typeOf(cx, *t, args, loc);
+}
+
+//===----------------------------------------------------------------------===//
+// Trees
+//===----------------------------------------------------------------------===//
+
+QualType Types::of(const Cx &cx, const TypeTree &t) {
+  if (t.known)
+    return t.known;
+  if (t.mask & HasError)
+    return cx.errors->silence(), QualType();
+  const QualType type = make(cx, t);
+  // The bound of a variable array is another value each time.
+  if (type && !t.mask && !isVariablyModified(type) && !cx.ignores_access)
+    t.known = type;
+  return type;
+}
+
+QualType Types::make(const Cx &cx, const TypeTree &t) {
+  const SourceLoc loc = cx.loc(t.extent);
+  auto fail = [&](std::string message) { return cx.fail(loc, std::move(message)), QualType(); };
+  switch (t.kind) {
+  case TypeTreeKind::Builtin:
+  case TypeTreeKind::Auto:
+    return u.types.get(t.builtin);
+  case TypeTreeKind::Name:
+  case TypeTreeKind::Deduced:
+    return ofName(cx, *t.name);
+  case TypeTreeKind::Tag: {
+    const DeclTree *tree = t.decl;
+    Decl *d = tree->symbol ? u.lookup.entityOf(cx, *tree->symbol) : nullptr;
+    if (d && d->kind == DeclKind::Template)
+      return u.templates.openClass(static_cast<Tmpl &>(*d)).type;
+    // In C nothing else looks at a structure in a parameter or cast.
+    if (d && !u.options.lang.isCXX()) {
+      const bool is_enum = tree->kind == DeclTreeKind::Enum;
+      const bool is_definition = is_enum ? as<EnumTree>(tree)->is_definition : as<ClassTree>(tree)->is_definition;
+      if (is_definition &&
+          !(is_enum ? u.decls.complete(static_cast<EnumDecl &>(*d)) : u.decls.complete(static_cast<Class &>(*d))))
+        return {};
+      if (Symbol *first = is_enum ? as<EnumTree>(tree)->repeated : as<ClassTree>(tree)->repeated)
+        d = u.lookup.entityOf(cx, *first);
+    }
+    return ofDecl(cx, d);
+  }
+  case TypeTreeKind::Decltype:
+  case TypeTreeKind::Typeof: {
+    if (Expressions::isDependent(cx, t.mask))
+      return u.encoding.typeOf(cx, t);
+    Scratch scratch;
+    const QualType type = u.exprs.typeOf(withState(cx, scratch), *t.value, t.kind == TypeTreeKind::Decltype);
+    return type && t.is_unqualified ? u.types.unqualified(type) : type;
+  }
+  case TypeTreeKind::PackElement: {
+    if (Expressions::isDependent(cx, t.mask))
+      return u.encoding.typeOf(cx, t);
+    Scratch scratch;
+    Cx element = withState(cx, scratch);
+    return u.exprs.enterElement(element, *t.element->name, *t.value, loc) ? of(element, *t.element) : QualType();
+  }
+  case TypeTreeKind::Array:
+    return arrayOf(cx, t);
+  case TypeTreeKind::Function: {
+    std::vector<Variable *> params;
+    std::vector<PackDecl *> packs;
+    Frame frame{t.function->tree, cx.state ? cx.function() : nullptr,
+                u.arena.array<Decl *>(t.function->tree->num_slots)};
+    return ofFunction(cx, t, *u.arena.create<Frame>(frame), /*is_declaration=*/false, params, packs);
+  }
+  default:
+    break;
+  }
+
+  const QualType element = of(cx, *t.element);
+  if (!element)
+    return {};
+  // f() const is no type of an object.
+  const bool is_method = element->isFunction() && (element->method_quals || element->ref_qualifier);
+  if (Initialization::isDeducedClass(element) && t.kind != TypeTreeKind::Qualified)
+    return fail(std::string("cannot form ") + (t.kind == TypeTreeKind::Pointer ? "pointer" : "reference") +
+                " to deduced class template specialization type");
+  switch (t.kind) {
+  case TypeTreeKind::Pointer:
+    if (element->isReference())
+      return fail("'" + u.print(element) + "' declared as a pointer to a reference");
+    if (is_method)
+      return fail("cannot form a pointer to the function type '" + u.print(element) + "'");
+    return u.types.pointerTo(element);
+  case TypeTreeKind::LValueReference:
+  case TypeTreeKind::RValueReference:
+    if (element->isVoid())
+      return fail("cannot form a reference to 'void'");
+    if (is_method)
+      return fail("cannot form a reference to the function type '" + u.print(element) + "'");
+    return u.types.referenceTo(element, t.kind == TypeTreeKind::RValueReference);
+  case TypeTreeKind::MemberPointer: {
+    const QualType of_class = ofName(cx, *t.name);
+    if (!of_class)
+      return {};
+    if (!of_class->isRecord() && !of_class->is_dependent)
+      return fail("member pointer refers into non-class type '" + u.print(of_class) + "'");
+    if (element->isReference())
+      return fail("member pointer declared as a pointer to a reference of type '" + u.print(element) + "'");
+    if (element->isVoid())
+      return fail("member pointer of a member of type 'void'");
+    return u.types.memberPointerTo(element, of_class.unqualified());
+  }
+  case TypeTreeKind::Qualified: {
+    if (t.quals & QualType::Restrict) {
+      const QualType pointer = elementOf(element);
+      const bool may_have_it = pointer->isPointer() || pointer->isReference() || pointer->isMemberPointer() ||
+                               pointer->isFunction() || pointer->is_dependent || u.init.containsAuto(pointer);
+      if (!may_have_it || (!pointer->isPointer() && !u.options.lang.isCXX()))
+        return fail("restrict requires a pointer or reference ('" + u.print(element) + "' is invalid)");
+      if (pointer->isPointer() && !u.options.lang.isCXX() && pointer.element()->isFunction())
+        return fail("pointer to function type '" + u.print(pointer.element()) + "' may not be 'restrict' qualified");
+    }
+    // Those that an alias or a parameter of a template brings to a reference or function mean nothing.
+    const QualType type =
+        element->isReference() || element->isFunction() ? element : u.types.qualified(element, t.quals);
+    Attributes attrs;
+    return t.attributes.empty() ? type : withAttributes(cx, type, t.attributes, attrs);
+  }
+  case TypeTreeKind::Atomic:
+    return element->is_dependent ? u.encoding.typeOf(cx, t) : u.types.atomicOf(element);
+  case TypeTreeKind::Complex:
+    return u.types.complexOf(element);
+  case TypeTreeKind::TypeofType: {
+    const QualType type = element->isReference() ? element.element() : element;
+    return t.is_unqualified ? u.types.unqualified(type) : type;
+  }
+  case TypeTreeKind::Transform:
+    return element->is_dependent ? u.encoding.typeOf(cx, t) : u.traits.transform(cx, t.transform, element, loc);
+  default:
+    return fail("unknown type");
+  }
+}
+
+// The elements of an array follow each other without space, whatever a typedef says about their alignment.
+bool Types::checkElement(const Cx &cx, QualType element, SourceLoc loc) {
+  if (element->is_dependent || !isComplete(element) || element->isFunction() || element->isVoid() || !sizeOf(element) ||
+      !(sizeOf(element) % alignOf(element)))
+    return true;
+  auto bytes = [](uint64_t n) { return std::to_string(n) + (n == 1 ? " byte" : " bytes"); };
+  return cx.failTo(loc, "size of array element of type '" + u.print(element) + "' (" + bytes(sizeOf(element)) +
+                            ") isn't a multiple of its alignment (" + bytes(alignOf(element)) + ")");
+}
+
+QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
+  Scratch scratch;
+  Cx cx = withState(outer, scratch);
+  cx.is_discarded |= is_parameter;
+  const SourceLoc loc = cx.loc(t.extent);
+  auto fail = [&](std::string message) { return cx.fail(loc, std::move(message)), QualType(); };
+  const QualType element = of(cx, *t.element);
+  if (!element)
+    return {};
+  if (element->isReference())
+    return fail("array of references of type '" + u.print(element) + "'");
+  QualType scalar = element;
+  while (scalar->isArray() && !scalar->is_unbounded)
+    scalar = scalar.element();
+  if (element->isFunction() || element->isVoid() ||
+      (!element->is_dependent && (!scalar->isRecord() || !u.options.lang.isCXX()) && !u.init.containsAuto(element) &&
+       !u.nodes.tryComplete(element) && !isVariable(element)))
+    return fail("array has incomplete element type '" + u.print(element) + "'");
+  if (!checkElement(cx, element, loc))
+    return {};
+  if (t.is_star && outer.bounds != Bounds::OfParameter)
+    return fail("star modifier used outside of function prototype");
+  if (!t.value)
+    return t.is_star ? u.types.variableArrayOf(element, nullptr) : u.types.unboundedArrayOf(element);
+  if (Expressions::isDependent(cx, t.value->mask)) {
+    const TemplateArg bound = u.encoding.of(cx, *t.value);
+    if (bound.kind == TemplateArg::Integer && bound.value >= 0)
+      return u.types.arrayOf(element, bound.value);
+    return bound.kind == TemplateArg::None ? QualType() : u.types.dependentArrayOf(element, bound);
+  }
+  const bool is_cxx = u.options.lang.isCXX();
+  Cx inner = cx;
+  if (outer.bounds != Bounds::OfParameter)
+    inner.bounds = Bounds::Plain;
+  const NodeId size = is_cxx ? u.operators.contextualInteger(cx, u.exprs.check(cx, *t.value))
+                             : u.nodes.rvalue(cx, u.exprs.check(inner, *t.value));
+  if (size == Bad)
+    return {};
+  if (!cx.typeOf(size)->isInteger())
+    return fail("size of array has non-integer type '" + u.print(cx.typeOf(size)) + "'");
+  // Extensions make no overload viable.
+  const bool is_quiet_instance = cx.is_instance && cx.errors->isQuiet();
+  __int128 count = 0;
+  const bool is_in_function = outer.state && outer.function();
+  auto is_constant_in_c = [&] {
+    ConstantValue v;
+    if (u.nodes.isIntConst(cx, size))
+      return count = cx.node(size).int_value, true;
+    return outer.bounds != Bounds::OfParameter && (!is_in_function || outer.bounds == Bounds::Folded) &&
+           u.constants.foldInteger(cx, size, v) && (count = v.bits, true);
+  };
+  if (is_cxx ? u.constants.constantInteger(cx, size, count) : is_constant_in_c()) {
+    const bool has_size = !element->is_dependent && !isVariable(element) && isComplete(element);
+    if (count < 0)
+      return cx.fail(cx.base[t.value->extent.first].loc, t.slot ? "'" + std::string(textOf(cx.base[t.slot - 1])) +
+                                                                      "' declared as an array with a negative size"
+                                                                : "array size is negative"),
+             QualType();
+    if (!count && is_quiet_instance)
+      return fail("zero-length arrays are not permitted in C++");
+    if (count > INT64_MAX / std::max<__int128>(1, has_size ? sizeOf(element) : 1))
+      return fail("the array is too large");
+    return u.types.arrayOf(element, count);
+  }
+  if (cx.failed())
+    return {};
+  // Statements::functionBody evaluates the bound.
+  if (is_parameter)
+    return is_quiet_instance ? fail("variable length array cannot be formed during template argument deduction")
+                             : u.types.unboundedArrayOf(element);
+  // That of a prototype has no value.
+  if (!is_cxx && !is_in_function && outer.bounds == Bounds::OfParameter)
+    return u.types.variableArrayOf(element, nullptr);
+  if (!is_in_function && !is_cxx)
+    return fail("variable length array declaration not allowed at file scope");
+  if (!is_in_function)
+    return u.constants.failTo(cx, t.slot ? cx.base[t.slot - 1].loc : loc,
+                              cx.access_class ? "fields must have a constant size: 'variable length array in "
+                                                "structure' extension will never be supported"
+                                              : "variable length array declaration not allowed at file scope"),
+           QualType();
+  Var *v = u.init.createLocal(cx, u.types.sizeType(), nullptr, loc);
+  cx.state->pending_sizes.push_back(u.stmts.declareNode(cx, v, u.nodes.cast(cx, size, u.types.sizeType()), loc));
+  return u.types.variableArrayOf(element, v);
+}
+
+//===----------------------------------------------------------------------===//
+// Functions
+//===----------------------------------------------------------------------===//
+
+Var *Types::parameter(const Cx &cx, const ParamTree &p, QualType type, uint32_t index) {
+  Var *v = u.create<Var>(DeclKind::Variable, cx.loc(p.extent), p.name, type);
+  v->env = cx.env, v->typed = State::Known;
+  v->is_local = v->is_parameter = true;
+  v->is_object = p.is_object;
+  v->storage = p.specifiers ? p.specifiers->storage : Storage::None;
+  v->local_number = index, v->list_depth = p.list_depth - 1;
+  if (Attributes attrs; !p.attributes.empty()) {
+    attributesOf(cx, p.attributes, attrs);
+    v->attrs.assign(attrs, u.arena);
+  }
+  return v;
+}
+
+// Whether something in front of the body needs the parameters, or they have more than a type and a name.
+static bool needsVariables(const TypeTree &t) {
+  return (t.element && (t.element->mask & UsesFrame)) ||
+         std::any_of(t.function->params.begin(), t.function->params.end(), [](const ParamTree *p) {
+           return p->is_pack || p->is_object || !p->attributes.empty() || (p->type->mask & UsesFrame);
+         });
+}
+
+// Whether only an instance knows the type: f(T) is no f(void).
+static bool isDependentName(const TypeTree &t) {
+  const NameTree *const n = t.kind == TypeTreeKind::Name ? t.name : nullptr;
+  return n && !n->has_args && (n->symbol ? n->symbol->kind == SymbolKind::TypeParam : (n->mask & ~UsesFrame) != 0);
+}
+
+bool Types::parameters(const Cx &cx, const FunctionTypeTree &f, Frame &frame, bool may_wait,
+                       std::vector<Variable *> &params, std::vector<PackDecl *> &packs,
+                       SmallVectorImpl<QualType> &types) {
+  if (!may_wait)
+    params.reserve(f.params.size());
+  types.reserve(f.params.size());
+  for (const ParamTree *p : f.params) {
+    const SourceLoc loc = cx.loc(p->extent);
+    QualType known;
+    // Returns null after an error, or void for f(V) where V stands for that.
+    auto add = [&](const Cx &c, bool is_expansion) -> Var * {
+      const bool is_array = p->type->kind == TypeTreeKind::Array && u.options.lang.isCXX();
+      QualType type = is_array ? arrayOf(c, *p->type, /*is_parameter=*/true) : known ? known : of(c, *p->type);
+      if (!type)
+        return nullptr;
+      Attributes attrs;
+      if (!p->attributes.empty()) {
+        attributesOf(c, p->attributes, attrs);
+        type = applyAttributes(c, type, attrs, loc);
+      }
+      if (c.failed())
+        return nullptr;
+      type = adjustParameter(type);
+      if (p->type->kind == TypeTreeKind::Array)
+        type = type.with(type.quals() | p->type->bracket_quals);
+      if (type->isVoid())
+        return cx.fail(loc, p->name || isDependentName(*p->type) ? "argument may not have 'void' type"
+                            : f.params.size() == 1 && type.quals()
+                                ? "'void' as parameter must not have type qualifiers"
+                                : "'void' must be the first and only parameter if specified"),
+               nullptr;
+      if (is_expansion)
+        type = u.types.packExpansion(type);
+      if (may_wait)
+        return types.push_back(type), nullptr;
+      Var *v = parameter(c, *p, type, params.size());
+      v->is_pack_element = p->is_pack;
+      v->function = frame.function;
+      params.push_back(v), types.push_back(type.unqualified());
+      return v;
+    };
+    Decl *unnamed = nullptr;
+    // A symbol without a slot is newer than the frame: another instance has read the body meanwhile.
+    Decl *&slot = p->symbol && p->symbol->slot < frame.slots.size() ? frame.slots[p->symbol->slot] : unnamed;
+    if (!p->is_pack) {
+      if (f.params.size() == 1 && !p->name && !p->is_object && p->type->kind != TypeTreeKind::Array) {
+        known = of(cx, *p->type);
+        if (known && known->isVoid() && !known.quals() && !isDependentName(*p->type))
+          return true;
+      }
+      const size_t num_types = types.size();
+      if (!(slot = add(cx, false)) && types.size() == num_types)
+        return false;
+      continue;
+    }
+    Templates::PackShape shape;
+    if (!u.templates.shapeOf(cx, {.type = p->type}, shape, loc))
+      return false;
+    SmallVector<Decl *> elements;
+    if (shape.is_open)
+      shape.expansions.assign(1, true);
+    for (size_t i = 0; i != shape.expansions.size(); ++i) {
+      Var *v = add(cx.withPack(shape.is_open ? -1 : int32_t(i)), shape.expansions[i]);
+      if (!v)
+        return false;
+      elements.push_back(v);
+    }
+    auto *pack = u.create<PackDecl>(DeclKind::Pack, loc, p->name, {});
+    pack->is_variable = true;
+    pack->elements = u.arena.copy(std::span<Decl *const>(elements));
+    slot = pack;
+    packs.push_back(pack);
+  }
+  // const can come from a typedef or an argument, which the type of the function does not keep.
+  const bool has_all = may_wait && std::equal(types.begin(), types.end(), f.params.begin(),
+                                              [](QualType t, const ParamTree *p) { return t.quals() == qualsOf(*p); });
+  for (size_t i = 0; may_wait && i != types.size(); ++i) {
+    if (!has_all) {
+      const ParamTree &p = *f.params[i];
+      params.push_back(parameter(cx, p, types[i], i));
+      params[i]->function = frame.function;
+      if (p.symbol && p.symbol->slot < frame.slots.size())
+        frame.slots[p.symbol->slot] = params[i];
+    }
+    types[i] = types[i].unqualified();
+  }
+  return true;
+}
+
+QualType Types::ofFunction(const Cx &outer, const TypeTree &t, Frame &frame, bool is_declaration,
+                           std::vector<Variable *> &params, std::vector<PackDecl *> &packs) {
+  const FunctionTypeTree &f = *t.function;
+  const SourceLoc loc = outer.loc(t.extent);
+  if (f.named) {
+    const QualType type = of(outer, *f.named);
+    if (!type || !type->isFunction())
+      return {};
+    for (const QualType p : type->params) {
+      Var *v = u.create<Var>(DeclKind::Variable, loc, nullptr, p);
+      v->is_parameter = v->is_local = true;
+      v->typed = v->initialized = State::Known;
+      v->function = frame.function;
+      params.push_back(v);
+    }
+    return type;
+  }
+  Cx cx = outer;
+  cx.bounds = Bounds::OfParameter;
+  Env env{Env::OfFrame};
+  env.outer = outer.env, env.frame = &frame, env.open = outer.env ? outer.env->open : 0;
+  cx.env = &u.envs.emplace_back(env);
+  SmallVector<QualType> types;
+  // C: a definition has its own, with the types that it gives them.
+  const bool may_wait = is_declaration && !needsVariables(t) &&
+                        (u.options.lang.isCXX() || (f.has_prototype && !frame.tree->is_definition));
+  // CWG1227: arguments are substituted in the order of the text, up to the first that fails.
+  QualType result;
+  if (const bool is_first = outer.is_instance && outer.errors->isQuiet() && t.element && !f.has_trailing_result;
+      is_first && !(result = of(outer, *t.element)))
+    return {};
+  if (!parameters(cx, f, frame, may_wait, params, packs, types))
+    return {};
+  if (!u.options.lang.isCXX()) {
+    if (!t.element)
+      return outer.fail(loc, "a type specifier is required for all declarations"), QualType();
+    const QualType result = of(outer, *t.element);
+    if (!result)
+      return {};
+    if (result->isFunction() || result->isArray())
+      return outer.fail(loc, std::string("function cannot return ") + (result->isArray() ? "array" : "function") +
+                                 " type '" + u.print(result) + "'"),
+             QualType();
+    if (!f.has_prototype)
+      types.clear();
+    return u.types.function(result.unqualified(), types, f.has_prototype, f.is_variadic);
+  }
+  // What follows is behind the parameters: see typeInSignature.
+  cx.bounds = outer.bounds;
+  const Fn *own = is_declaration ? frame.function : nullptr;
+  if (own && own->parent && !own->is_static_member && !own->parent->is_lambda)
+    cx.this_type = u.types.pointerTo(own->parent->type.with(f.quals & ~unsigned(QualType::Restrict)))
+                       .with(f.quals & QualType::Restrict);
+  // Constructors and destructors have none.
+  if (!result)
+    result = !t.element ? u.types.voidType() : of(f.has_trailing_result ? cx : outer, *t.element);
+  if (!result)
+    return {};
+  if (result->isFunction() || result->isArray())
+    return outer.fail(loc, std::string("function cannot return ") + (result->isArray() ? "array" : "function") +
+                               " type '" + u.print(result) + "'"),
+           QualType();
+  bool is_noexcept = f.isNoexcept();
+  QualType type = u.types.function(result, types, true, f.is_variadic);
+  // The condition of a declaration is only read when it matters.
+  if (f.noexcept_value && !is_declaration) {
+    if (Expressions::isDependent(cx, f.noexcept_value->mask)) {
+      const TemplateArg condition = u.encoding.of(cx, *f.noexcept_value);
+      if (condition.kind == TemplateArg::None)
+        return {};
+      if (condition.kind == TemplateArg::Integer)
+        is_noexcept = condition.value;
+      else
+        type = u.types.dependentNoexcept(type, condition);
+    } else {
+      Scratch scratch;
+      const std::optional<bool> value = u.exprs.condition(withState(cx, scratch), *f.noexcept_value);
+      if (!value)
+        return {};
+      is_noexcept = *value;
+    }
+  }
+  return u.types.method(type, f.quals, f.ref_qualifier, is_noexcept);
+}
+
+//===----------------------------------------------------------------------===//
+// Attributes
+//===----------------------------------------------------------------------===//
+
+std::string_view spellingOf(const Token &t) {
+  return isPunctuator(t.kind) || isKeyword(t.kind) ? std::string_view(spelling(t.kind)) : textOf(t);
+}
+
+std::string textOf(const Token *base, const Extent &e) {
+  std::string text;
+  auto is_word = [](const Token &t) { return t.is(Tok::Identifier) || isKeyword(t.kind); };
+  for (uint32_t i = e.first; base && i <= e.last; ++i) {
+    const bool has_space = base[i].flags & (Token::LeadingSpace | Token::StartOfLine);
+    if (i != e.first && (has_space || base[i - 1].is(Tok::Comma) || (is_word(base[i - 1]) && is_word(base[i]))))
+      text += ' ';
+    text += spellingOf(base[i]);
+  }
+  return text;
+}
+
+// Whether code for the processor that is compiled for does the same as with all instructions of attribute target.
+static bool isPlainTarget(std::string_view features) {
+  // Not fma: expressions would be contracted. Not avx: vectors would be passed in other registers.
+  static constexpr std::string_view plain_ones[] = {"mmx",   "sse",    "sse2",   "sse3",  "ssse3",  "sse4.1", "sse4.2",
+                                                    "crc32", "popcnt", "bmi",    "bmi2",  "lzcnt",  "adx",    "aes",
+                                                    "movbe", "pclmul", "prfchw", "rdrnd", "rdseed", "sha",    "cx16"};
+  while (!features.empty()) {
+    const size_t end = std::min(features.find(','), features.size());
+    if (std::ranges::find(plain_ones, features.substr(0, end)) == std::end(plain_ones))
+      return false;
+    features.remove_prefix(std::min(end + 1, features.size()));
+  }
+  return true;
+}
+
+// alignas(4), alignas(T), alignas(T...).
+void Types::alignmentOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
+  const SourceLoc loc = cx.loc(t.extent);
+  if (!a.alignas_token)
+    a.alignas_token = uint32_t(cx.base - u.tokens.begin()) + t.extent.at + 1;
+  // The instances have the number.
+  if (Expressions::isDependent(cx, t.mask))
+    return;
+  uint64_t align = 0;
+  if (t.type) {
+    auto add = [&](const Cx &c) {
+      const QualType type = of(c, *t.type);
+      if (!type || !u.nodes.requireComplete(c, type, loc))
+        return false;
+      align = std::max<uint64_t>(align, alignOf(type));
+      return true;
+    };
+    if (t.is_expansion ? !u.exprs.expand(cx, *t.type, add) : !add(cx))
+      return;
+  } else {
+    auto add = [&](const Cx &c, const ExprTree &e) {
+      __int128 value = 0;
+      if (!u.exprs.constant(c, e, value, "the argument of alignas"))
+        return false;
+      align = std::max(align, uint64_t(value));
+      return true;
+    };
+    const ExprTree &e = *t.args[0];
+    if (e.kind == ExprKind::Expansion ? !u.exprs.expand(cx, *e.a, [&](const Cx &c) { return add(c, *e.a); })
+                                      : !add(cx, e))
+      return;
+  }
+  if (align && !std::has_single_bit(align))
+    cx.fail(loc, "the alignment is not a power of 2");
+  else
+    a.align = std::max<uint64_t>(a.align, align);
+}
+
+void Types::attributesOf(const Cx &outer, AttributeTrees attributes, Attributes &a) {
+  if (attributes.empty())
+    return;
+  Scratch scratch;
+  const Cx cx = withState(outer, scratch);
+  for (const AttributeTree &t : attributes) {
+    if (cx.failed())
+      return;
+    if (t.is_alignas) {
+      alignmentOf(cx, t, a);
+    } else if (t.base) {
+      Cx there = cx;
+      there.base = t.base;
+      attributeOf(there, t, a);
+    } else {
+      attributeOf(cx, t, a);
+    }
+  }
+}
+
+bool Types::checkPlaces(const Cx &cx, AttributeTrees attributes, uint32_t place) {
+  for (const AttributeTree &t : attributes)
+    if (t.rule && !t.is_placed)
+      if (const std::string error = t.written().checkPlace(*t.rule, place); !error.empty())
+        return cx.failTo(cx.loc(t.extent), error);
+  return true;
+}
+
+void Types::tagsOf(const Cx &cx, AttributeTrees attributes, Attributes &a) {
+  for (const AttributeTree &t : attributes)
+    if (!t.is_alignas && !t.mask)
+      attributesOf(cx, {&t, 1}, a);
+}
+
+void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
+  const std::string_view name = plainAttribute(t.name->name);
+  const SourceLoc loc = cx.loc(t.extent);
+  if (t.rule)
+    if (const std::string error = t.written().addTo(a.exclusive, *t.rule); !error.empty())
+      return void(cx.fail(loc, error));
+  auto number = [&]() -> uint64_t {
+    // The instances have the number.
+    if (Expressions::isDependent(cx, t.mask))
+      return 1;
+    __int128 value = 0;
+    return !t.args.empty() && u.exprs.constant(cx, *t.args[0], value, "the argument of an attribute") ? value : 0;
+  };
+  auto text = [&](size_t i = 0) -> std::string_view {
+    std::string s;
+    if (i >= t.args.size() || !u.exprs.text(cx, *t.args[i], s))
+      return cx.failed() ? "" : (cx.fail(loc, "expected a string literal as argument of the attribute"), "");
+    return u.arena.save(std::string_view(s));
+  };
+  const bool has_args = !t.args.empty() || t.type || t.word;
+  // Those without arguments that matter.
+  static constexpr std::pair<std::string_view, bool Attributes::*> flags[] = {
+      {"packed", &Attributes::packed},
+      {"may_alias", &Attributes::may_alias},
+      {"transparent_union", &Attributes::transparent_union},
+      {"weak", &Attributes::weak},
+      {"used", &Attributes::used},
+      {"retain", &Attributes::retain},
+      {"unused", &Attributes::unused},
+      {"maybe_unused", &Attributes::unused},
+      {"nocommon", &Attributes::no_common},
+      {"always_inline", &Attributes::always_inline},
+      {"noinline", &Attributes::no_inline},
+      {"optnone", &Attributes::no_inline},
+      {"gnu_inline", &Attributes::gnu_inline},
+      {"noreturn", &Attributes::is_noreturn},
+      {"_Noreturn", &Attributes::is_noreturn},
+      {"cold", &Attributes::cold},
+      {"const", &Attributes::is_const},
+      {"pure", &Attributes::is_pure},
+      {"returns_twice", &Attributes::returns_twice},
+      {"nothrow", &Attributes::nothrow},
+      {"fallthrough", &Attributes::fallthrough},
+      {"no_unique_address", &Attributes::no_unique_address},
+      {"trivial_abi", &Attributes::trivial_abi},
+      {"exclude_from_explicit_instantiation", &Attributes::is_not_instantiated},
+      {"no_destroy", &Attributes::no_destroy},
+  };
+  if (const auto *f = std::ranges::find(flags, name, [](const auto &p) { return p.first; }); f != std::end(flags)) {
+    a.*f->second = true;
+  } else if (name == "malloc") {
+    // With arguments it only names the function that frees.
+    a.is_malloc |= !has_args;
+  } else if (name == "aligned") {
+    uint64_t align = 16;
+    if (t.type) {
+      const QualType type = of(cx, *t.type);
+      align = type && u.nodes.requireComplete(cx, type, loc) ? alignOf(type) : 0;
+    } else if (!t.args.empty()) {
+      align = number();
+    }
+    if (!cx.failed() && (!std::has_single_bit(align) || align > 1u << 28))
+      cx.fail(loc, "the alignment is not a power of 2");
+    a.align = std::max<uint32_t>(a.align, align);
+  } else if (name == "vector_size" || name == "ext_vector_type") {
+    const TemplateArg *&size = name == "vector_size" ? a.vector_size : a.vector_count;
+    if (Expressions::isDependent(cx, t.mask) && !t.args.empty())
+      size = u.arena.create<TemplateArg>(u.encoding.of(cx, *t.args[0]));
+    else if (const uint64_t value = number())
+      size = u.arena.create<TemplateArg>(TemplateArg::ofInteger(u.types.intType(), value));
+    else if (!cx.failed())
+      cx.fail(loc, "zero vector size");
+  } else if (name == "mode") {
+    a.mode = t.word ? plainAttribute(t.word->name) : "";
+  } else if (name == "section") {
+    a.section = text();
+  } else if (name == "alias" || name == "ifunc") {
+    a.is_ifunc |= name == "ifunc";
+    a.alias = text();
+  } else if (name == "abi_tag") {
+    a.is_abi_tag |= t.args.empty();
+    std::vector<std::string_view> tags(a.abi_tags.begin(), a.abi_tags.end());
+    for (size_t i = 0; i != t.args.size(); ++i)
+      tags.push_back(text(i));
+    a.abi_tags = u.arena.copy(std::span<const std::string_view>(tags));
+  } else if (name == "constructor" || name == "destructor") {
+    const bool is_constructor = name == "constructor";
+    (is_constructor ? a.is_constructor : a.is_destructor) = true;
+    if (!t.args.empty())
+      (is_constructor ? a.constructor_priority : a.destructor_priority) = number();
+  } else if (name == "init_priority") {
+    a.init_priority = number();
+    if (a.init_priority > 65535)
+      cx.fail(loc, "the priority is not between 0 and 65535");
+  } else if (name == "visibility") {
+    const std::string_view v = text();
+    a.visibility = v == "default" ? 1 : v == "internal" || v == "hidden" ? 3 : v == "protected" ? 4 : 0;
+    a.own_visibility = a.visibility;
+    if (!a.visibility && !cx.failed())
+      cx.fail(loc, "unknown visibility");
+  } else if (name == "tls_model") {
+    const std::string_view v = text();
+    a.tls_model = v == "global-dynamic"  ? TLSKind::GeneralDynamic
+                  : v == "local-dynamic" ? TLSKind::LocalDynamic
+                  : v == "initial-exec"  ? TLSKind::InitialExec
+                  : v == "local-exec"    ? TLSKind::LocalExec
+                                         : TLSKind::None;
+    if (a.tls_model == TLSKind::None && !cx.failed())
+      cx.fail(loc, "unknown tls_model");
+  } else if (name == "target") {
+    a.is_target = true;
+    if (const std::string_view target = text(); target == "default")
+      cx.unsupported(loc, "several versions of a function");
+    else
+      a.needs_extension |= !isPlainTarget(target);
+  } else if (name == "enable_if") {
+    enableIf(cx, t, a);
+  } else if (name == "cleanup") {
+    const NodeId e = t.args.empty() ? Bad : u.exprs.check(cx.unevaluated(), *t.args[0]);
+    const NodeId f = e == Bad ? Bad : u.operators.resolveName(cx.unevaluated(), e);
+    if (f != Bad && Nodes::isOpen(cx, f))
+      return cx.errors->silence();
+    const Decl *d = f == Bad ? nullptr : cx.node(f).decl;
+    if (d && d->kind == DeclKind::Function)
+      a.cleanup = const_cast<Function *>(static_cast<const Function *>(d));
+    else if (!cx.failed())
+      cx.fail(loc, "the argument of 'cleanup' is not a function");
+  } else if (name == "private_extern") {
+    a.visibility = a.own_visibility = 3;
+  } else if (name == "common" && !u.options.lang.isCXX()) {
+    a.common = true;
+  } else if (name == "common") {
+    cx.fail(loc, "'common' attribute is not supported in C++");
+  } else if (name == "optimize") {
+    a.no_strict_aliasing |=
+        std::ranges::any_of(std::span(cx.base + t.extent.first, cx.base + t.extent.last + 1), [&](const Token &x) {
+          return x.is(Tok::String) && textOf(x).find("no-strict-aliasing") != std::string_view::npos;
+        });
+  } else {
+    static constexpr std::string_view unsupported[] = {"address_space",
+                                                       "cpu_dispatch",
+                                                       "cpu_specific",
+                                                       "force_align_arg_pointer",
+                                                       "interrupt",
+                                                       "loader_uninitialized",
+                                                       "matrix_type",
+                                                       "ms_abi",
+                                                       "ms_struct",
+                                                       "musttail",
+                                                       "naked",
+                                                       "no_caller_saved_registers",
+                                                       "overloadable",
+                                                       "overflow_behavior",
+                                                       "pass_dynamic_object_size",
+                                                       "pass_object_size",
+                                                       "patchable_function_entry",
+                                                       "personality",
+                                                       "preserve_all",
+                                                       "preserve_most",
+                                                       "preserve_none",
+                                                       "regcall",
+                                                       "selectany",
+                                                       "strict_flex_arrays",
+                                                       "swiftasynccall",
+                                                       "swiftcall",
+                                                       "target_clones",
+                                                       "target_version",
+                                                       "trivial_auto_var_init",
+                                                       "type_visibility",
+                                                       "using_if_exists",
+                                                       "vectorcall",
+                                                       "weakref",
+                                                       "zero_call_used_regs"};
+    if (std::ranges::find(unsupported, name) != std::end(unsupported))
+      cx.unsupported(loc, "attribute '" + std::string(name) + "'");
+  }
+}
+
+// The condition is checked for each call; declarations and symbols see its text.
+void Types::enableIf(const Cx &cx, const AttributeTree &t, Attributes &a) {
+  if (t.args.empty() || a.enable_if_token) {
+    cx.unsupported(cx.loc(t.extent), "attribute 'enable_if'");
+    return;
+  }
+  const Token *open = cx.base + t.extent.first;
+  while (!open->is(Tok::LParen))
+    ++open;
+  a.enable_if_token = uint32_t(open - u.tokens.begin()) + 1;
+  a.enable_if_hash = 2166136261;
+  for (const Token *p = open; p <= &u.tokens[open->match]; ++p)
+    for (const char c : std::string(spellingOf(*p)) + ' ')
+      a.enable_if_hash = (a.enable_if_hash ^ uint8_t(c)) * 16777619;
+}
+
+bool Types::checkAlignas(const Cx &cx, const Attributes &a, QualType type) {
+  return !a.alignas_token || !a.align || type->is_dependent || type->kind == TypeKind::TemplateId ||
+         u.init.containsAuto(type) || !u.nodes.tryComplete(type) || a.align >= alignOf(type) ||
+         cx.failTo(u.tokens[a.alignas_token - 1].loc, "requested alignment is less than minimum alignment of " +
+                                                          std::to_string(alignOf(type)) + " for type '" +
+                                                          u.print(type) + "'");
+}
+
+bool Types::checkAlignas(const Cx &cx, const VariableTree &t, QualType type) {
+  Attributes a;
+  attributesOf(cx, t.specifiers->attributes, a);
+  attributesOf(cx, t.attributes, a);
+  return checkAlignas(cx, a, type);
+}
+
+QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, SourceLoc loc) {
+  if (!a.mode.empty()) {
+    static constexpr std::pair<std::string_view, unsigned> integers[] = {
+        {"QI", 1},  {"byte", 1}, {"HI", 2},      {"SI", 4},         {"DI", 8},
+        {"TI", 16}, {"word", 8}, {"pointer", 8}, {"unwind_word", 8}};
+    static constexpr std::pair<std::string_view, TypeKind> floats[] = {{"HF", TypeKind::Float16},
+                                                                       {"SF", TypeKind::Float},
+                                                                       {"DF", TypeKind::Double},
+                                                                       {"XF", TypeKind::LongDouble},
+                                                                       {"TF", TypeKind::Float128}};
+    QualType result;
+    const std::string_view mode = std::exchange(a.mode, {});
+    if (type->isInteger())
+      for (auto [name, size] : integers)
+        if (mode == name)
+          result = u.types.integer(size, isSigned(type));
+    if (type->isFloat())
+      for (auto [name, kind] : floats)
+        if (mode == name)
+          result = u.types.get(kind);
+    if (type->isComplex() && mode.size() == 2 && mode[1] == 'C')
+      result = u.types.complexOf(u.types.get(mode[0] == 'S'   ? TypeKind::Float
+                                             : mode[0] == 'D' ? TypeKind::Double
+                                             : mode[0] == 'X' ? TypeKind::LongDouble
+                                                              : TypeKind::Float128));
+    if (!result) {
+      cx.unsupported(loc, "mode '" + std::string(mode) + "'");
+      return type;
+    }
+    type = result.with(type.quals());
+  }
+  if (const TemplateArg *size = std::exchange(a.vector_size, nullptr)) {
+    // It applies to the innermost type.
+    if (type->isPointer() || type->isReference() || type->isMemberPointer()) {
+      a.vector_size = size;
+      const QualType element = applyAttributes(cx, type.element(), a, loc);
+      const QualType r = type->isPointer()     ? u.types.pointerTo(element)
+                         : type->isReference() ? u.types.referenceTo(element, type->kind == TypeKind::RValueReference)
+                                               : u.types.memberPointerTo(element, type->params[0]);
+      return r.with(type.quals());
+    }
+    if (type->isArray() || type->isFunction()) {
+      a.vector_size = size;
+      const QualType element = applyAttributes(cx, type.element(), a, loc);
+      if (type->isFunction())
+        return u.types.method(
+            u.types.function(element, type.raw()->params, type->has_prototype, type->is_variadic, type->is_noreturn),
+            type->method_quals, type->ref_qualifier, type.isNoexcept());
+      if (!type->is_dependent)
+        return type->is_variable    ? u.types.variableArrayOf(element, type->size_variable)
+               : type->is_unbounded ? u.types.unboundedArrayOf(element)
+                                    : u.types.arrayOf(element, type->count);
+      cx.unsupported(loc, "attribute 'vector_size' on this type");
+      return type;
+    }
+    if (type->is_dependent || (size->isDependent() && type->isReal()))
+      return u.types.dependentVectorOf(type, *size, /*is_ext=*/false).with(type.quals());
+    if (!(type->isReal() || type->kind == TypeKind::BFloat16) || type->isBool() || size->value % sizeOf(type)) {
+      cx.fail(loc, "invalid vector element type '" + u.print(type) + "'");
+      return type;
+    }
+    type = u.types.vectorOf(type, size->value / sizeOf(type)).with(type.quals());
+  }
+  if (const TemplateArg *count = std::exchange(a.vector_count, nullptr)) {
+    if (type->isPointer()) {
+      a.vector_count = count;
+      return u.types.pointerTo(applyAttributes(cx, type.element(), a, loc)).with(type.quals());
+    }
+    if (!type->is_dependent && !type->isReal()) {
+      cx.fail(loc, "invalid vector element type '" + u.print(type) + "'");
+      return type;
+    }
+    // Qualifiers would be those of the elements.
+    type = count->isDependent() ? u.types.dependentVectorOf(type, *count, /*is_ext=*/true)
+                                : u.types.vectorOf(type, count->value, /*is_ext=*/true);
+  }
+  return type;
+}
+
+QualType Types::withAttributes(const Cx &cx, QualType t, AttributeTrees attributes, Attributes &a) {
+  attributesOf(cx, attributes, a);
+  t = applyAttributes(cx, t, a, attributes.empty() ? 0 : cx.loc(attributes[0].extent));
+  if (cx.failed() || (t && !checkAlignas(cx, a, t)))
+    return {};
+  if (a.align || a.may_alias)
+    t = u.types.attributed(t, a.align, a.may_alias);
+  if (a.transparent_union && t->isRecord() && t->record->is_union)
+    t->record->is_transparent_union = true;
+  return t;
+}
+} // namespace lamvil::front

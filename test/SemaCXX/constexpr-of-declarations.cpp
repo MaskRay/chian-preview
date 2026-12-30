@@ -1,0 +1,66 @@
+// Which declarations have to say constexpr, and what a function defaulted behind its class is.
+// RUN: %S/Inputs/verify.py %s -std=c++20 -fnew-frontend
+namespace constexpr_again {
+template <class T> struct A { ~A(); constexpr A(); A(int); };
+struct FC { friend constexpr A<int>::A(int); friend A<int>::A(); friend constexpr A<int>::~A(); }; // expected-error {{constexpr declaration of 'A' follows non-constexpr declaration}} // expected-error {{constexpr declaration of '~A' follows non-constexpr declaration}} // expected-error {{non-constexpr declaration of 'A' follows constexpr declaration}}
+struct VC { VC(); constexpr VC(int); int f(); constexpr int g() const; static int s(); template<class T> void t(); template<class T> constexpr void t2(); };
+struct FD { friend constexpr VC::VC(); friend VC::VC(int); // expected-error {{constexpr declaration of 'VC' follows non-constexpr declaration}} // expected-error {{non-constexpr declaration of 'VC' follows constexpr declaration}}
+ friend constexpr int VC::f(); friend int VC::g() const; friend consteval int VC::s(); // expected-error {{consteval declaration of 's' follows non-constexpr declaration}} // expected-error {{constexpr declaration of 'f' follows non-constexpr declaration}} // expected-error {{non-constexpr declaration of 'g' follows constexpr declaration}}
+};
+constexpr int gg(); int hh();
+struct FE {
+ friend int gg(); // expected-error {{non-constexpr declaration of 'gg' follows constexpr declaration}}
+ friend constexpr int hh(); }; // expected-error {{constexpr declaration of 'hh' follows non-constexpr declaration}}
+template <class T> int t1();
+template <class T> constexpr int t1(); // expected-error {{constexpr declaration of 't1' follows non-constexpr declaration}}
+template <class T> constexpr int t2();
+template <class T> int t2(); // expected-error {{non-constexpr declaration of 't2' follows constexpr declaration}}
+template <> constexpr int t1<int>() { return 1; }
+template <> int t2<int>() { return 1; }
+template <class T> consteval int t3();
+template <class T> constexpr int t3() { return 1; } // expected-error {{constexpr declaration of 't3' follows consteval declaration}}
+template <class T> struct M { template <class U> void f(); template <class U> constexpr void g(); };
+template <class T> template <class U> constexpr void M<T>::f() {} // expected-error {{constexpr declaration of 'f' follows non-constexpr declaration}}
+template <class T> template <class U> void M<T>::g() {} // expected-error {{non-constexpr declaration of 'g' follows constexpr declaration}}
+auto operator+(VC, auto);
+constexpr auto operator+(VC, auto) { return 1; } // expected-error {{constexpr declaration of 'operator+' follows non-constexpr declaration}}
+}
+namespace again {
+struct B { constexpr ~B(); ~B() = default; }; // expected-error {{destructor cannot be redeclared}}
+struct B1 { ~B1(); ~B1(); }; // expected-error {{destructor cannot be redeclared}}
+struct B3 { B3(); B3(); }; // expected-error {{constructor cannot be redeclared}}
+struct B4 { virtual ~B4() {} ~B4(); int x; }; // expected-error {{destructor cannot be redeclared}}
+struct B5 { ~B5() = default; ~B5() = delete; }; // expected-error {{destructor cannot be redeclared}}
+struct B6 { ~B6() noexcept; ~B6(); }; // expected-error {{destructor cannot be redeclared}}
+struct B7 { operator int(); operator int(); }; // expected-error {{conversion function cannot be redeclared}}
+template <class T> struct B8 { ~B8(); ~B8() requires (sizeof(T) > 1); };
+struct NC { constexpr NC() = default; NC(const NC &); constexpr NC(NC &&) = default; int n = 42; };
+NC::NC(const NC &) = default;
+constexpr NC nc1 = NC(NC());
+constexpr NC nc2 = nc1; // expected-error {{constexpr variable 'nc2' must be initialized by a constant expression}}
+struct ND { constexpr ND() = default; ND(const ND &) = default; int n = 42; };
+constexpr ND nd1; constexpr ND nd2 = nd1;
+struct NE { constexpr NE(int); NE(); ~NE(); };
+NE::~NE() = default;
+constexpr NE::NE(int) {}
+constexpr NE ne(1); // expected-error {{constexpr variable}}
+}
+namespace defaulted_later {
+struct X { constexpr X() {} ~X() {} };
+constexpr X x; // expected-error {{constexpr variable}}
+struct Y { constexpr Y() {} constexpr ~Y() {} };
+constexpr Y y;
+struct Z { constexpr Z() {} ~Z(); };
+Z::~Z() = default;
+constexpr Z z; // expected-error {{constexpr variable}}
+struct W { X x; constexpr W() {} };
+constexpr W w; // expected-error {{constexpr variable}}
+struct V { constexpr V() = default; V(const V &); V &operator=(const V &); int n = 1; };
+inline V::V(const V &) = default;
+inline V &V::operator=(const V &) = default;
+constexpr V v1; constexpr V v2 = v1; constexpr V v3{v1}; // expected-error {{constexpr variable 'v2' must be initialized by a constant expression}} // expected-error {{constexpr variable 'v3' must be initialized by a constant expression}}
+constexpr int k() { V a, b; a = b; return a.n; }
+constexpr int k1 = k(); // expected-error {{constexpr variable 'k1' must be initialized by a constant expression}}
+struct U { V v; };
+constexpr U u1; constexpr U u2 = u1; // expected-error {{constexpr variable 'u2' must be initialized by a constant expression}}
+}

@@ -1,0 +1,539 @@
+//===- Statements.cpp - Statements and scopes -----------------------------===//
+#include "Lower/FunctionLowering.h"
+#include "Lower/X86AsmConstraints.h"
+
+using namespace lamvil;
+using namespace lamvil::hir;
+using Int = unsigned __int128;
+
+//===----------------------------------------------------------------------===//
+// Scopes
+//===----------------------------------------------------------------------===//
+
+// Runs the cleanups after the first `num_kept`, which stay for other ways out. `keeps_result`: not the
+// destructor of the variable in the place of the result.
+void FunctionLowering::leaveScopes(size_t num_kept, bool is_return, bool keeps_result) {
+  const size_t outer_limit = unwind_limit;
+  for (size_t i = cleanups.size(); i-- > num_kept && block != BlockId::None;) {
+    const Cleanup c = cleanups[i];
+    if (!c.is_normal || (is_return && c.kind == Cleanup::RestoreStack) ||
+        (keeps_result && c.kind == Cleanup::Destroy && c.variable && c.variable->is_result))
+      continue;
+    unwind_limit = std::min(outer_limit, i);
+    runCleanup(c);
+  }
+  unwind_limit = outer_limit;
+}
+
+FunctionLowering::OuterBlock FunctionLowering::enterBlock(const Node &n, bool is_label_around) {
+  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels};
+  has_labels = is_label_around || n.flags & Node::HasLabel;
+  scope = uint32_t(n.a);
+  for (NodeId s : body.list(n))
+    statement(s);
+  return outer;
+}
+
+void FunctionLowering::leaveBlock(OuterBlock outer) {
+  popCleanups(outer.num_cleanups);
+  scope = outer.scope, has_labels = outer.has_labels;
+}
+
+void FunctionLowering::jump(Target t) {
+  leaveScopes(t.num_cleanups);
+  branch(t.label);
+}
+
+FunctionLowering::LabelId FunctionLowering::labelOf(const Label &label) {
+  if (label.target == ~0u)
+    label.target = uint32_t(newLabel());
+  return LabelId(label.target);
+}
+
+void FunctionLowering::gotoLabel(const Label &label) {
+  uint32_t num_kept = 0;
+  if (auto it = label_cleanups.find(&label); it != label_cleanups.end()) {
+    num_kept = it->second;
+  } else {
+    // It comes later: what was declared in the scopes around it stays.
+    auto is_around = [&](uint32_t outer) {
+      uint32_t s = label.scope;
+      while (body.scopes[s].depth > body.scopes[outer].depth)
+        s = body.scopes[s].parent;
+      return s == outer;
+    };
+    while (num_kept != cleanups.size() && is_around(cleanups[num_kept].scope))
+      ++num_kept;
+  }
+  jump({labelOf(label), num_kept});
+}
+
+// The address of a label is a number.
+void FunctionLowering::indirectGoto(const Node &n) {
+  if (!cleanups.empty())
+    return l.fail("computed goto out of a scope with cleanups");
+  std::vector<OpId> operands{scalar(n.a)};
+  const LabelId none = newLabel();
+  std::vector<LabelId> targets{none};
+  for (const Label *label : body.taken_labels)
+    operands.push_back(f.getConst(Opcode::ConstInt, l.ptr, label->number)), targets.push_back(labelOf(*label));
+  append(Opcode::Switch, l.void_type, 0, operands);
+  setSuccessors(targets);
+  place(none);
+  unreachable();
+}
+
+void FunctionLowering::declare(const Node &n) {
+  const Variable &v = *static_cast<const Variable *>(n.decl);
+  if (!v.is_local) {
+    // A function of a local class may use it when this body is gone.
+    l.symbolOf(v);
+    return;
+  }
+  if (isVariable(v.type)) {
+    OpId size = scalar(n.b);
+    Cleanup c{.kind = Cleanup::RestoreStack, .scope = scope};
+    c.value = intrinsic(Intrinsic::StackSave, l.ptr, {}, true);
+    pushCleanup(std::move(c));
+    const uint32_t align = std::max({16u, alignOf(v.type), v.attrs.align});
+    v.slot = uint32_t(append(Opcode::Alloca, l.ptr, std::countr_zero(align), {size}, uint32_t(l.i8)));
+    if (n.a != NodeId::None)
+      setMemory(OpId(v.slot), integer(l.i8, 0), size, 16);
+  } else if (n.a != NodeId::None) {
+    // A jump into the scope passes the declaration in C, but in C++ only one that does nothing.
+    if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && (l.options.is_cxx || !has_labels))
+      beginLifetime(slotOf(v));
+    initialize({{slotOf(v), 0}, v.type, alignOfSlot(v), v.type.isVolatile()}, n.a);
+  } else if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !has_labels) {
+    beginLifetime(slotOf(v));
+  }
+  requireBlock();
+  if (l.options.is_cxx && needsDestructor(v.type))
+    pushDestroy(v.type, {slotOf(v), 0}, true, &v);
+  if (v.attrs.rare->cleanup) {
+    Cleanup c{.kind = Cleanup::CallFunction, .scope = scope};
+    c.is_unwinding = true, c.variable = &v;
+    pushCleanup(std::move(c));
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Loops and branches
+//===----------------------------------------------------------------------===//
+
+// While and Do.
+void FunctionLowering::loop(const Node &n) {
+  const LabelId start = newLabel(), next = newLabel(), end = newLabel();
+  const Target outer_break = std::exchange(break_target, {end, uint32_t(cleanups.size())});
+  const Target outer_continue = std::exchange(continue_target, {next, uint32_t(cleanups.size())});
+  if (n.is(NodeKind::While)) {
+    place(next, true);
+    branchOn(n.a, start, end);
+    place(start);
+    if (block != BlockId::None || body[n.b].flags & Node::HasLabel)
+      statement(n.b);
+    branch(next);
+  } else {
+    place(start, true);
+    statement(n.a);
+    place(next);
+    if (block != BlockId::None)
+      branchOn(n.b, start, end);
+  }
+  place(end);
+  break_target = outer_break, continue_target = outer_continue;
+}
+
+void FunctionLowering::loopBody(const Node &n) {
+  const LabelId next = newLabel();
+  const Target outer_continue = std::exchange(continue_target, {next, uint32_t(cleanups.size())});
+  statement(n.a);
+  place(next);
+  if (block != BlockId::None)
+    statement(n.b);
+  continue_target = outer_continue;
+}
+
+void FunctionLowering::forLoop(NodeId id) {
+  const Node &n = body[id];
+  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels};
+  has_labels = n.flags & Node::HasLabel;
+  scope = uint32_t(body[NodeId(uint32_t(id) + 1)].a);
+  // Several declarations are a block, but live as long as the loop.
+  if (n.a != NodeId::None && body[n.a].is(NodeKind::Block))
+    enterBlock(body[n.a], has_labels);
+  else if (n.a != NodeId::None)
+    statement(n.a);
+  const LabelId head = newLabel(), start = newLabel(), next = newLabel(), end = newLabel();
+  const Target outer_break = std::exchange(break_target, {end, uint32_t(cleanups.size())});
+  const Target outer_continue = std::exchange(continue_target, {next, uint32_t(cleanups.size())});
+  place(head, true);
+  if (n.b != NodeId::None) {
+    branchOn(n.b, start, end);
+    place(start);
+  }
+  if (block != BlockId::None || body[n.d].flags & Node::HasLabel)
+    statement(n.d);
+  place(next);
+  if (block != BlockId::None && n.c != NodeId::None)
+    statement(n.c);
+  branch(head);
+  place(end);
+  break_target = outer_break, continue_target = outer_continue;
+  leaveBlock(outer);
+}
+
+void FunctionLowering::switchOn(const Node &n) {
+  const LabelId end = newLabel();
+  LabelId other = end;
+  SwitchState state;
+  std::vector<uint64_t> values;
+  std::vector<LabelId> targets{LabelId::None};
+  struct Range {
+    Int low, distance;
+    LabelId label;
+  };
+  std::vector<Range> ranges;
+  OpId v = block == BlockId::None ? OpId::None : scalar(n.a);
+  requireBlock();
+  const QualType type = body[n.a].type;
+  NodeId last = NodeId::None;
+  for (NodeId c = n.c; c != NodeId::None; last = c, c = body[c].d) {
+    const Node &node = body[c];
+    // "case 1: case 2:" is one place.
+    const LabelId label = last != NodeId::None && body[last].a == c ? state.labels.back() : newLabel();
+    state.cases.push_back(c), state.labels.push_back(label);
+    if (node.b == NodeId::None) {
+      other = label;
+      continue;
+    }
+    const Int low = body[node.b].int_value, high = node.c == NodeId::None ? low : body[node.c].int_value;
+    if (isSigned(type) ? __int128(low) > __int128(high) : low > high)
+      continue;
+    if (high - low >= 64 || widthOf(type) > 64) {
+      ranges.push_back({low, high - low, label});
+      continue;
+    }
+    for (Int x = low;; ++x) {
+      values.push_back(uint64_t(x)), targets.push_back(label);
+      if (x == high)
+        break;
+    }
+  }
+  targets[0] = other;
+  std::vector<uint64_t> sorted = values;
+  std::sort(sorted.begin(), sorted.end());
+  if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
+    l.fail("duplicate case value");
+  if (v == OpId::None)
+    unreachable();
+  for (const Range &r : ranges)
+    if (block != BlockId::None) {
+      OpId distance = arithmetic(Opcode::Sub, v, constant(r.low, type));
+      const LabelId next = newLabel();
+      branch(compare(5, distance, constant(wrap(r.distance, type), type)), r.label, next);
+      place(next);
+    }
+  if (block != BlockId::None) {
+    if (f[v].opc == Opcode::ConstInt) {
+      const uint64_t mask = ~0ull >> (64 - std::min(64u, widthOf(type)));
+      size_t i = 0;
+      while (i != values.size() && (values[i] & mask) != f.constBits(v))
+        ++i;
+      branch(i == values.size() ? other : targets[i + 1]);
+    } else if (values.empty()) {
+      branch(other);
+    } else {
+      std::vector<OpId> operands{v};
+      for (uint64_t x : values)
+        operands.push_back(integer(f[v].type, x));
+      append(Opcode::Switch, l.void_type, 0, operands);
+      setSuccessors(targets);
+    }
+  }
+  const Target outer_break = std::exchange(break_target, {end, uint32_t(cleanups.size())});
+  switches.push_back(std::move(state));
+  statement(n.b);
+  switches.pop_back();
+  break_target = outer_break;
+  place(end);
+}
+
+void FunctionLowering::returnValue(const Node &n) {
+  ++num_returns;
+  return_loc = loc;
+  if (n.extra) {
+    // The result is there already.
+    leaveScopes(0, true, true);
+  } else if (n.a != NodeId::None) {
+    if (result_info.kind == PassInfo::Ignore) {
+      discard(n.a);
+      requireBlock();
+    } else if (result_info.kind == PassInfo::Direct) {
+      ComplexValue v = value(n.a);
+      if (result_type->isComplex()) {
+        const TypeId type = result_info.parts[0];
+        OpId x = append(Opcode::InsertElement, type, 0, {undefined(type), v.real, longInteger(0)});
+        v.real = append(Opcode::InsertElement, type, 0, {x, v.imaginary, longInteger(1)});
+      } else if (result_type->isVector()) {
+        v.real = loadValue(result_info.parts[0], v.real, alignOf(result_type));
+      }
+      leaveScopes(0, true);
+      returned.push({OpId::None, block, v.real});
+    } else {
+      initialize(resultPlace(), n.a);
+      requireBlock();
+    }
+  } else if (result_info.kind == PassInfo::Direct) {
+    leaveScopes(0, true);
+    returned.push({OpId::None, block, undefined(result_info.parts[0])});
+  }
+  if (result_info.kind != PassInfo::Direct && !n.extra)
+    leaveScopes(0, true);
+  if (return_label == LabelId::None)
+    return_label = newLabel();
+  branch(return_label);
+}
+
+// x86: of {AT&T|Intel} only the first is left, and names of operands become their numbers. False: there is no such
+// name.
+static bool expandAsmText(const AsmStatement &s, std::string &text) {
+  bool is_skipped = false;
+  for (size_t i = 0; i != s.text.size(); ++i) {
+    const char c = s.text[i];
+    if (c == '{' || c == '|' || c == '}') {
+      is_skipped = c == '|';
+      continue;
+    }
+    if (is_skipped)
+      continue;
+    text += c;
+    if (c != '%' || i + 1 == s.text.size())
+      continue;
+    text += s.text[++i];
+    if (isalpha(uint8_t(s.text[i])) && i + 1 < s.text.size() && s.text[i + 1] == '[')
+      ++i;
+    else if (s.text[i] == '[')
+      text.pop_back();
+    else
+      continue;
+    const size_t end = s.text.find(']', i);
+    const int number = end == s.text.npos ? -1 : s.operandNamed(s.text.substr(i + 1, end - i - 1));
+    if (number < 0)
+      return false;
+    text += std::to_string(number);
+    i = end;
+  }
+  return true;
+}
+
+void FunctionLowering::assembly(const AsmStatement &s) {
+  using Operand = InlineAsm::Operand;
+  struct Output {
+    Place to, from;
+  };
+  InlineAsm a;
+  std::vector<Output> outputs;
+  const bool is_empty = s.text.find_first_not_of(" \t\n") == s.text.npos;
+  auto refuse = [&](std::string_view what) { l.fail("inline asm: " + std::string(what)); };
+  if (s.is_goto && !is_empty)
+    return refuse("goto");
+  // Of `register long x asm("r10")`.
+  auto register_of = [&](NodeId e) -> std::string_view {
+    const Node &n = body[body[e].is(NodeKind::Load) ? body[e].a : e];
+    if (!n.is(NodeKind::DeclRef) || n.decl->kind != DeclKind::Variable)
+      return {};
+    const Variable &v = *static_cast<const Variable *>(n.decl);
+    const std::string_view name = v.storage == Storage::Register ? v.attrs.rare->asm_name : std::string_view();
+    return name.substr(name.starts_with('%'));
+  };
+  const OpId block =
+      newSlot(m.getBytesType(16 * (s.outputs.size() + s.inputs.size()) + (is_empty ? 0 : asm_save_size)), 16);
+  std::vector<OpId> args{block};
+  auto place_of = [&](size_t i, QualType type) { return Place{{block, int64_t(16 * i)}, type, 16}; };
+  auto add = [&](Operand o, QualType type) {
+    o.size = sizeOf(type);
+    a.operands.push_back(std::move(o));
+    return place_of(a.operands.size() - 1, type);
+  };
+  auto add_memory = [&](const Place &p) {
+    const Place pointer = add({.kind = Operand::Memory}, p.type.unqualified());
+    const OpId address = materialize(p.address);
+    is_empty ? args.push_back(address) : storeValue(address, materialize(pointer.address), 8);
+  };
+
+  for (const AsmOperand &o : s.outputs) {
+    const Place to = lvalue(o.value);
+    const QualType type = to.type.unqualified();
+    const bool is_flag = o.constraint.starts_with("=@cc");
+    std::optional<Operand> kind = is_flag ? Operand{.kind = Operand::Flag, .name = std::string(o.constraint.substr(4))}
+                                          : asmOperand(o.constraint, type, false, register_of(o.value));
+    if (!kind || (kind->kind == Operand::Memory ? to.bit_field != nullptr : to.isAtomic()))
+      return refuse("constraint '" + std::string(o.constraint) + "'");
+    if (kind->kind == Operand::Memory) {
+      add_memory(to);
+      continue;
+    }
+    kind->is_written = true;
+    kind->is_read = o.constraint.starts_with('+');
+    const Place slot = add(*kind, type);
+    if (kind->is_read)
+      store(slot, load(to));
+    // The instruction writes the lowest byte.
+    if (is_flag)
+      store(slot, constant(0, type));
+    outputs.push_back({to, slot});
+  }
+  for (const AsmOperand &i : s.inputs) {
+    const Node &n = body[i.value];
+    const QualType type = n.type.unqualified();
+    const std::string_view c = i.constraint.substr(std::min(i.constraint.find_first_not_of("%&"), i.constraint.size()));
+    int tied = c.starts_with('[')                         ? s.operandNamed(c.substr(1, c.find(']') - 1))
+               : !c.empty() && c[0] >= '0' && c[0] <= '9' ? atoi(std::string(c).c_str())
+                                                          : -1;
+    std::optional<Operand> kind;
+    if (tied < 0)
+      kind = asmOperand(c, type, n.is(NodeKind::IntConst), register_of(i.value));
+    // One register for an output and an input is a tie, too.
+    for (size_t j = 0; j != s.outputs.size() && kind && kind->kind == Operand::Fixed; ++j)
+      if (a.operands[j].kind == Operand::Fixed && a.operands[j].name == kind->name && !a.operands[j].is_read)
+        tied = j, kind.reset();
+    if (tied >= 0) {
+      const bool is_known = size_t(tied) < s.outputs.size() && a.operands[tied].kind < Operand::Memory;
+      if (!is_known || type->isAggregate() || type->isComplex() ||
+          sizeOf(type) > std::max<uint64_t>(8, a.operands[tied].size))
+        return refuse("constraint '" + std::string(c) + "'");
+      a.operands[tied].is_read = true;
+      store(place_of(tied, type), scalar(i.value));
+      a.operands.push_back({.kind = Operand::Tied, .size = uint32_t(sizeOf(type)), .value = tied});
+      continue;
+    }
+    if (!kind)
+      return refuse("constraint '" + std::string(c) + "'");
+    if (kind->kind == Operand::Immediate) {
+      kind->value = int64_t(n.int_value);
+      a.operands.push_back(*kind);
+      continue;
+    }
+    kind->is_read = true;
+    if (kind->kind == Operand::Memory && (n.isLValue() || n.is(NodeKind::Load))) {
+      add_memory(lvalue(n.isLValue() ? i.value : n.a));
+    } else if (kind->kind == Operand::Memory) {
+      const Place p{{newSlot(type), 0}, type, alignOf(type)};
+      initialize(p, i.value);
+      add_memory(p);
+    } else {
+      store(add(*kind, type), scalar(i.value));
+    }
+  }
+  for (std::string_view c : s.clobbers)
+    if (c != "cc" && c != "memory")
+      a.clobbers.emplace_back(c.substr(c.starts_with('%')));
+
+  a.has_operands = !s.is_basic;
+  a.save_size = asm_save_size;
+  if (s.is_basic && !is_empty)
+    a.text = s.text;
+  else if (!is_empty && !expandAsmText(s, a.text))
+    return refuse("name of an operand");
+  intrinsic(Intrinsic::InlineAsm, l.void_type, std::move(args), true, {}, m.assembly.size());
+  m.assembly.push_back(std::move(a));
+  for (const Output &o : outputs)
+    store(o.to, load(o.from));
+}
+
+//===----------------------------------------------------------------------===//
+// Statements
+//===----------------------------------------------------------------------===//
+
+void FunctionLowering::statement(NodeId id) {
+  const AtNode at(*this, 0);
+  for (;;) {
+    const Node &n = body[id];
+    moveTo(n.loc);
+    // Nothing gets here, except to a label inside.
+    if (block == BlockId::None && !(n.flags & Node::HasLabel) && !n.is(NodeKind::Block))
+      return;
+    if (isExpression(n.kind)) {
+      const size_t count = cleanups.size();
+      discard(id);
+      popCleanups(count);
+      return leaveDeadBlock();
+    }
+    switch (n.kind) {
+    case NodeKind::Block:
+      return leaveBlock(enterBlock(n));
+    case NodeKind::If: {
+      const LabelId if_true = newLabel(), if_false = newLabel(), end = newLabel();
+      if (block != BlockId::None)
+        branchOn(n.a, if_true, if_false);
+      place(if_true);
+      statement(n.b);
+      if (n.c != NodeId::None) {
+        branch(end);
+        place(if_false);
+        statement(n.c);
+        place(end);
+      } else {
+        place(if_false);
+      }
+      return;
+    }
+    case NodeKind::While:
+    case NodeKind::Do:
+      return loop(n);
+    case NodeKind::For:
+      return forLoop(id);
+    case NodeKind::LoopBody:
+      return loopBody(n);
+    case NodeKind::Switch:
+      return switchOn(n);
+    case NodeKind::Case: {
+      SwitchState &s = switches.back();
+      while (s.cases[s.next] != id)
+        ++s.next;
+      const LabelId label = s.labels[s.next];
+      if (s.next + 1 == s.labels.size() || s.labels[s.next + 1] != label)
+        place(label);
+      id = n.a;
+      continue;
+    }
+    case NodeKind::LabelStatement: {
+      const Label &label = *static_cast<const Label *>(n.decl);
+      label_cleanups[&label] = cleanups.size();
+      place(labelOf(label), true);
+      id = n.a;
+      continue;
+    }
+    case NodeKind::Goto:
+      return gotoLabel(*static_cast<const Label *>(n.decl));
+    case NodeKind::IndirectGoto:
+      return indirectGoto(n);
+    case NodeKind::Break:
+      return jump(break_target);
+    case NodeKind::Continue:
+      return jump(continue_target);
+    case NodeKind::Return:
+      return returnValue(n);
+    case NodeKind::Declare:
+      declare(n);
+      return leaveDeadBlock();
+    case NodeKind::Asm:
+      return assembly(body.assembly[uint32_t(n.a)]);
+    case NodeKind::Unreachable:
+      return unreachable();
+    case NodeKind::Initialize:
+      return initializePart(n);
+    case NodeKind::SetVPtrs:
+      return setTablePointers();
+    case NodeKind::DestroyLater:
+      return destroyPartLater(n);
+    case NodeKind::Try:
+      return tryBlock(id);
+    case NodeKind::GuardedInit:
+      return guardedInit(n);
+    default:
+      return;
+    }
+  }
+}

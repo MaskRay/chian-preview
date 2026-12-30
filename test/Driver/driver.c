@@ -1,0 +1,94 @@
+// Compile, link and run at each level, in one command and in two.
+// RUN: rm -rf %t && mkdir %t && cd %t && cp %s a.c && echo 'int sub(int x) { return x - 1; }' > b.c
+// RUN: lamvil -O0 -verify a.c b.c -o a0 && ./a0 | FileCheck %s
+// RUN: lamvil -O1 -verify a.c -x c b.c -o a1 && ./a1 | FileCheck %s
+// RUN: lamvil -Werror -c b.c && lamvil -O2 -verify a.c b.o -o a2 && ./a2 | FileCheck %s
+// CHECK: 41 7
+
+// The dependency file names the output of the user.
+// RUN: lamvil -c -MD a.c -o x.o && FileCheck %s --check-prefix=DEP < x.d
+// DEP: x.o: a.c
+
+// RUN: lamvil -O2 -bisect-limit=1 -print-bisect -c a.c 2>&1 | FileCheck %s --check-prefix=BISECT
+// BISECT:     bisect 1: inline on get
+// BISECT-NOT: bisect
+
+// Options of the linker do not matter to the front end.
+// RUN: lamvil -fno-clang -c a.c --ld-path=ld -fuse-ld=lld -B . -T x.ld -Xlinker -S -z now -u main -e main -rpath . \
+// RUN:   -rtlib=libgcc --rtlib=libgcc -unwindlib=libgcc --unwindlib=libgcc -stdlib=libstdc++ -r -s -static -shared \
+// RUN:   -rdynamic -pie -no-pie -nopie -static-pie -static-libgcc -shared-libgcc -static-libstdc++ -nostdlib \
+// RUN:   -nostdlib++ -nodefaultlibs -nostartfiles -nolibc -fuse-linker-plugin -fno-use-linker-plugin -L . -l m
+// RUN: not lamvil -fno-clang -c a.c -stdlib=libc++ 2>&1 | FileCheck %s --check-prefix=LIBCXX
+// LIBCXX: lamvil: error: a.c: -stdlib is not supported yet
+// RUN: lamvil -fno-clang -c a.c -Xlinker
+
+// -fsyntax-only writes no object.
+// RUN: rm -f a.o && lamvil -fno-clang -fsyntax-only a.c && not ls a.o
+// RUN: not lamvil -fno-clang -fsyntax-only -Dsub=1 a.c 2>&1 | FileCheck %s --check-prefix=SYNTAX
+// SYNTAX: a.c:[[#]]:[[#]]: error: expected
+// RUN: not lamvil -fno-clang -fsyntax-only a.c b.c 2>&1 | FileCheck %s --check-prefix=SEVERAL
+// SEVERAL: lamvil: error: -fsyntax-only with several files or -MD is not supported yet
+
+// Nothing here falls back to LLVM or clang. clang does -S and all
+// that has LLVM options.
+// RUN: lamvil -O0 -stats -time -c a.c 2>&1 | FileCheck %s --check-prefix=DIRECT
+// RUN: lamvil -O2 -stats -time -c a.c 2>&1 | FileCheck %s --check-prefix=DIRECT
+// RUN: lamvil -O0 -fclang -stats -time -c a.c 2>&1 | FileCheck %s --check-prefixes=REPORT,BRIDGE
+// RUN: lamvil -O2 -codegen-limit=9 -stats -time -report=report -c a.c && FileCheck %s --check-prefixes=REPORT,LLVM < report
+// RUN: lamvil -stats -S a.c 2>&1 | FileCheck %s --check-prefix=CLANG && FileCheck %s --check-prefix=ASM < a.s
+// DIRECT:      a.c	time	preprocessor	{{[0-9.]+$}}
+// DIRECT-NEXT: a.c	time	parser and lowering	{{[0-9.]+$}}
+// DIRECT-NEXT: a.c	time	passes	{{[0-9.]+$}}
+// DIRECT-NEXT: a.c	time	code generation	{{[0-9.]+$}}
+// DIRECT-NEXT: a.c	time	object	{{[0-9.]+$}}
+// DIRECT-NEXT: a.c	stats	functions	2
+// DIRECT-NOT:  {{.}}
+// REPORT:      a.c	time	front end	{{[0-9.]+$}}
+// REPORT-NEXT: a.c	time	read	{{[0-9.]+$}}
+// REPORT-NEXT: a.c	time	import	{{[0-9.]+$}}
+// BRIDGE-NEXT: a.c	time	write	{{[0-9.]+$}}
+// BRIDGE-NEXT: a.c	time	read	{{[0-9.]+$}}
+// REPORT-NEXT: a.c	time	passes	{{[0-9.]+$}}
+// BRIDGE-NEXT: a.c	time	code generation	{{[0-9.]+$}}
+// BRIDGE-NEXT: a.c	time	object	{{[0-9.]+$}}
+// LLVM-NEXT:   a.c	time	instruction selection	{{[0-9.]+$}}
+// LLVM-NEXT:   a.c	time	export	{{[0-9.]+$}}
+// REPORT-NEXT: a.c	stats	functions	2
+// LLVM-NEXT:   a.c	time	code generation	{{[0-9.]+$}}
+// REPORT-NOT:  {{.}}
+// RUN: lamvil -O2 -stats -mllvm -enable-vplan-native-path -c a.c 2>&1 | FileCheck %s --check-prefix=MLLVM
+// CLANG: a.c	stats	file: -S	1
+// MLLVM: a.c	stats	file: -mllvm	1
+// ASM: main:
+
+// RUN: lamvil -O2 -emit-llvm a.c -o - | FileCheck %s --check-prefix=IR
+// RUN: lamvil -O1 -emit-llvm a.c -o - | FileCheck %s --check-prefix=IR
+// RUN: not lamvil -emit-llvm -flto a.c 2>&1 | FileCheck %s --check-prefix=NOTYET
+// IR: define {{.*}}i32 @main
+// NOTYET: lamvil: error: -flto is not supported yet
+
+// Diagnostics and exit codes of clang.
+// RUN: not lamvil -c a.c -DBAD 2>&1 | FileCheck %s --check-prefix=ERROR
+// RUN: not lamvil -stats -c a.c -DBADASM 2>&1 | FileCheck %s --check-prefix=ASMERROR
+// ASMERROR: error: invalid instruction mnemonic 'bogus'
+// ERROR: a.c:[[#]]:{{.*}} error: use of undeclared identifier 'undeclared'
+
+int printf(const char *, ...);
+int sub(int);
+#ifdef BAD
+int bad = undeclared;
+#elif defined(BADASM)
+__asm__("bogus");
+#endif
+
+__attribute__((noinline)) int get(const int *p, int n) {
+  int sum = 0;
+  for (int i = 0; i < n; ++i)
+    sum += p[i];
+  return sum;
+}
+
+int main(void) {
+  int a[] = {1, 2, 4};
+  printf("%d %d\n", sub(42), get(a, 3));
+}

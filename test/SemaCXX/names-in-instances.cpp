@@ -1,0 +1,179 @@
+// RUN: %S/Inputs/verify.py %s -fnew-frontend -std=c++20
+// Names that only an instance can look up, and the functions that friends name.
+struct A1 {
+  operator int();
+  int x;
+};
+template <class T, class U> struct A : T {
+  using T::x;           // expected-error {{no member named 'x' in 'A2'}}
+  using T::operator U;  // expected-error {{no member named 'operator}}
+};
+struct A2 {
+  operator int();
+};
+template struct A<A1, int>;
+template struct A<A2, int>;
+template struct A<A1, float>;
+struct A3 : A1 {
+  using A1::operator char; // expected-error {{no member named 'operator char' in 'A1'}}
+};
+
+struct B1 {
+  struct S {};
+  union U {};
+  enum E {};
+  typedef S T;
+};
+template <class T> void b1() {
+  class T::S s;
+  union T::U u;
+  enum T::E e;
+}
+template void b1<B1>();
+template <class T> void b2() {
+  enum T::T t; // expected-error {{typedef 'T' cannot be referenced with the 'enum' specifier}}
+}
+template void b2<B1>();
+template <class T> void b3() {
+  union T::S s; // expected-error {{use of 'S' with tag type that does not match previous declaration}}
+}
+template void b3<B1>();
+
+template <class T> struct C {
+  T __restrict x; // expected-error {{restrict requires a pointer or reference ('int' is invalid)}}
+};
+template struct C<int *>;
+template struct C<int &>;
+template struct C<int>;
+int *__restrict c1[2];
+int __restrict c2; // expected-error {{restrict requires a pointer or reference ('int' is invalid)}}
+
+template <template <class> class> struct D {};
+template <class T> struct D1 {
+  D<T::template B> x; // expected-error {{'B' is a private member of 'D2'}}
+};
+class D2 {
+  template <class T> struct B {};
+};
+class D3 {
+  template <class T> struct B {};
+  friend D1<D3>;
+};
+D1<D2> d1;
+D1<D3> d2;
+
+struct E1 {
+  static int (*v)(int);
+  template <class T> static int f(T);
+};
+template <class T> int e() {
+  T::template f<int>(1);
+  return T::template v<int>(1); // expected-error {{'v' following the 'template' keyword does not refer to a template}}
+}
+int e1 = e<E1>();
+
+template <class T> class F1 {
+  void f();
+  friend T;
+};
+template <class T> class F2 {
+  friend void F1<T>::f(); // expected-error {{'f' is a private member of 'F1<int>'}}
+};
+template struct F2<int>;
+class F3 {
+  friend void F1<F3>::f();
+};
+
+namespace n {
+struct G;
+namespace m {
+struct H;
+}
+void g(G);
+void h(m::H);
+struct G {
+  friend void n::g(G);
+};
+namespace m {
+struct H {
+  friend void n::h(H);
+};
+} // namespace m
+} // namespace n
+void g1(n::G a, n::m::H b) {
+  g(a);
+  h(b); // expected-error {{use of undeclared identifier 'h'}}
+}
+
+// A partial specialization that is only declared: nothing comes from the primary template.
+namespace declared_only {
+template <class T> struct A {
+  int v;
+  typedef int type;
+};
+template <class T> struct A<T *>;
+template <class T> void f(T, typename A<T>::type);
+int f(...);
+int in_f = f((int *)nullptr, 1);
+A<int *> *pointer;
+int value(A<char> &a) { return a.v; }
+int value(A<char *> &a) { return a.v; } // expected-error {{'declared_only::A<char *>'}}
+template <class T> struct Later {};
+template <class T> struct Later<T *>;
+template <class T> constexpr int size() { return sizeof(Later<T *>); }
+template <class T> struct Later<T *> {
+  char v[7];
+};
+static_assert(size<int>() == 7);
+} // namespace declared_only
+
+// The body of a lambda is no part of a substitution.
+namespace lambdas {
+struct HasX {
+  static const int in_lambda = 1;
+};
+template <class T> auto f(T) -> decltype([] { return T::in_lambda; }()); // expected-error {{type 'int' cannot be used prior to '::' because it has no members}}
+void f(...);
+template <class T> auto g(T) -> decltype([] { return T::in_lambda; }());
+void h() {
+  f(1); // expected-note 0-9 {{}}
+  g(HasX());
+}
+template <class T> concept C = requires { [] { T::in_concept; }; }; // expected-error {{type 'char' cannot be used prior to '::' because it has no members}}
+static_assert(!C<char>); // expected-note 0-9 {{}}
+template <class T> auto k(T t) -> decltype([](T u) { return u; }(t).x);
+int k(...);
+int in_k = k(1);
+} // namespace lambdas
+
+// An instance of a class has the initializers of its constants that are not inline.
+namespace constants {
+template <class T> struct A {
+  static const int v = T::in_constant; // expected-error {{type 'long' cannot be used prior to '::' because it has no members}}
+  static inline const int unused = T::in_unused;
+};
+struct HasConstant {
+  static const int in_constant = 1;
+};
+A<char> *a;
+A<HasConstant> b;
+A<long> c; // expected-note 0-9 {{}}
+template <class T> struct Special {
+  static const int v = sizeof(T);
+};
+template <> const int Special<int>::v;
+Special<int> d;
+} // namespace constants
+
+namespace explicit_instantiations {
+template <class T> struct A {
+  enum class E { e = T::in_enum }; // expected-error {{type 'bool' cannot be used prior to '::' because it has no members}}
+  template <class U> void f(typename U::type);
+};
+A<char> a;
+template struct A<bool>; // expected-note 0-9 {{}}
+template <class T> struct B {
+  template <class U> typename T::in_result f(U); // expected-error {{type 'bool' cannot be used prior to '::' because it has no members}}
+};
+template struct B<bool>; // expected-note 0-9 {{}}
+} // namespace explicit_instantiations

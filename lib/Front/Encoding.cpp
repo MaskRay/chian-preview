@@ -1,0 +1,903 @@
+//===- Encoding.cpp - Expressions that depend on template parameters ------===//
+// Names of functions contain them in the form of the Itanium C++ ABI, section 5.1.6.
+#include "Front/Unit.h"
+#include "Front/Walk.h"
+#include "HIR/Mangle.h"
+
+namespace lamvil::front {
+namespace {
+// Writes an expression as in names: the same for each declaration of a template.
+class Encoder {
+  using Parts = std::vector<EncodedPart>;
+  Unit &u;
+  Cx cx;
+  // Of a requires clause before the parameters of the function.
+  const bool is_clause;
+  // The requires expressions around, and the number of those that have a list of parameters.
+  std::vector<const RequiresTree *> requirement_lists{};
+  uint32_t num_lists = 0;
+
+  static void add(Parts &to, const Parts &more) { to.insert(to.end(), more.begin(), more.end()); }
+  static EncodedPart part(const TemplateArg &a) { return {{}, a}; }
+  EncodedPart part(std::string_view text) {
+    return {u.arena.save(text), {}};
+  }
+  EncodedPart name(const Identifier *id) { return part(std::to_string(id->name.size()) + std::string(id->name)); }
+  Parts fail() {
+    has_failed = true;
+    return {};
+  }
+  Parts operation(std::string_view code, const Parts &a, const Parts &b = {}) {
+    Parts all{part(code)};
+    add(all, a), add(all, b);
+    return all;
+  }
+  // Calls `fn` for each element of the packs in the pattern, and whether that stands for more of them.
+  template <class F> void forEachElement(const ArgTree &pattern, F fn);
+
+  Parts type(const TypeTree &t);
+  Parts constant(const ExprTree &e);
+  void list(Parts &to, std::span<ExprTree *const> elements);
+  void arguments(Parts &to, std::span<const ArgTree> args);
+  Parts construct(const ExprTree &e, std::span<ExprTree *const> elements, bool is_list);
+  Parts query(const ExprTree &e);
+  Parts packSize(const NameTree &n);
+  Parts functionParam(const Variable &v, unsigned quals);
+  Parts requirements(const RequiresTree &r);
+  Parts requirement(const Requirement &r);
+  Parts fold(const ExprTree &e);
+  Parts trait(const ExprTree &e);
+  Parts lastName(const NameTree &n);
+  Parts castType(const TypeTree &t);
+  Parts scopeName(const TemplateArg &a);
+  bool isDependent(const ExprTree &e);
+  const Decl *resolve(const ExprTree &e);
+  const Decl *declOf(const NameTree &n, bool &is_overloaded);
+  Parts plainName(const NameTree &n);
+  Parts named(const ExprTree &e);
+  Parts allocation(const Allocation &a);
+  bool isParenthesized(const ExprTree &callee, const Parts &encoded);
+
+public:
+  // Something has no encoding.
+  bool has_failed = false;
+
+  Encoder(Unit &u, const Cx &cx, bool is_clause) : u(u), cx(cx), is_clause(is_clause) {}
+  Parts expression(const ExprTree &e);
+  void argument(Parts &to, const TemplateArg &a);
+  Parts typeConstraint(const NameTree &n);
+};
+} // namespace
+
+std::vector<EncodedPart> Encoder::type(const TypeTree &t) {
+  const QualType type = u.type_trees.of(cx, t);
+  return type ? Parts{part(TemplateArg::ofType(type))} : fail();
+}
+
+// The type of a cast. clang leaves references out; empty parts keep the types apart.
+std::vector<EncodedPart> Encoder::castType(const TypeTree &t) {
+  const QualType type = u.type_trees.of(cx, t);
+  if (!type)
+    return fail();
+  if (!type->isReference())
+    return {part(TemplateArg::ofType(type))};
+  Parts all(type->isLValueReference() ? 1 : 2, part(""));
+  all.push_back(part(TemplateArg::ofType(type.element())));
+  return all;
+}
+
+template <class F> void Encoder::forEachElement(const ArgTree &pattern, F fn) {
+  Templates::PackShape shape;
+  // With some elements known and others not, there is nothing that says which belong together.
+  if (!u.templates.shapeOf(cx, pattern, shape, 0) ||
+      (shape.is_open && shape.has_known && !(shape.expansions.size() == 1 && shape.expansions[0]))) {
+    fail();
+    return;
+  }
+  const int32_t outer = cx.pack_index;
+  const size_t count = shape.is_open ? 1 : shape.expansions.size();
+  for (size_t i = 0; i != count && !has_failed; ++i) {
+    cx.pack_index = shape.is_open ? -1 : int32_t(i);
+    fn(shape.is_open || shape.expansions[i]);
+  }
+  cx.pack_index = outer;
+}
+
+static ArgTree patternOf(ExprTree *e) {
+  ArgTree a;
+  a.value = e;
+  return a;
+}
+
+// A literal.
+std::vector<EncodedPart> Encoder::constant(const ExprTree &e) {
+  const NodeId value = u.exprs.check(cx, e);
+  if (value == Bad)
+    return fail();
+  const Node &n = cx.node(value);
+  if (n.is(NodeKind::String))
+    return {part("L"), part(TemplateArg::ofType(n.type)), part("E")};
+  if (n.type->kind == TypeKind::NullPtr)
+    return {part("LDnE")};
+  if (!n.is(NodeKind::IntConst) && !n.is(NodeKind::FloatConst))
+    return fail();
+  return {part(TemplateArg::ofInteger(n.type, __int128(n.int_value)))};
+}
+
+void Encoder::list(Parts &to, std::span<ExprTree *const> elements) {
+  for (const ExprTree *e : elements)
+    if (e->kind == ExprKind::Expansion)
+      forEachElement(patternOf(e->a), [&](bool is_pack) {
+        if (is_pack)
+          to.push_back(part("sp"));
+        add(to, expression(*e->a));
+      });
+    else
+      add(to, expression(*e));
+}
+
+void Encoder::argument(Parts &to, const TemplateArg &a) {
+  const bool is_value = a.kind == TemplateArg::Tokens;
+  if (is_value)
+    to.push_back(part(a.is_expansion ? "Xsp" : "X"));
+  to.push_back(part(a));
+  if (is_value)
+    to.push_back(part("E"));
+}
+
+void Encoder::arguments(Parts &to, std::span<const ArgTree> trees) {
+  std::vector<TemplateArg> args;
+  if (!u.templates.argsOf(cx, trees, args)) {
+    fail();
+    return;
+  }
+  to.push_back(part("I"));
+  for (const TemplateArg &a : args)
+    argument(to, a);
+  to.push_back(part("E"));
+}
+
+// T(...) or T{...}
+std::vector<EncodedPart> Encoder::construct(const ExprTree &e, std::span<ExprTree *const> elements, bool is_list) {
+  const bool is_single = !is_list && elements.size() == 1 && elements[0]->kind != ExprKind::Expansion;
+  Parts all = operation(is_list ? "tl" : "cv", is_single ? castType(*e.type) : type(*e.type));
+  if (!is_list && !is_single)
+    all.push_back(part("_"));
+  list(all, elements);
+  if (!is_single)
+    all.push_back(part("E"));
+  return all;
+}
+
+// sizeof, alignof, typeid and noexcept
+std::vector<EncodedPart> Encoder::query(const ExprTree &e) {
+  const bool is_sizeof = e.op == Tok::Sizeof, is_typeid = e.op == Tok::Typeid;
+  if (!e.type && (is_sizeof || e.op == Tok::Alignof) && !Expressions::isDependent(cx, e.mask))
+    return constant(e);
+  if (!e.type)
+    return operation(is_sizeof ? "sz" : is_typeid ? "te" : e.op == Tok::Alignof ? "az" : "nx", expression(*e.a));
+  QualType t = u.type_trees.of(cx, *e.type);
+  if (!t)
+    return fail();
+  if (t->is_dependent || is_typeid)
+    return {part(is_sizeof ? "st" : is_typeid ? "ti" : "at"), part(TemplateArg::ofType(t))};
+  t = t->isReference() ? t.element() : t;
+  if (!u.nodes.requireComplete(cx, t, 0))
+    return fail();
+  return {part(TemplateArg::ofInteger(u.types.sizeType(), is_sizeof ? sizeOf(t) : alignOf(t)))};
+}
+
+static std::string indexText(uint32_t index) { return (index ? std::to_string(index - 1) : "") + '_'; }
+
+// sizeof...(n)
+std::vector<EncodedPart> Encoder::packSize(const NameTree &n) {
+  ArgTree pattern;
+  pattern.tmpl = const_cast<NameTree *>(&n);
+  Templates::PackShape shape;
+  if (!n.symbol || !u.templates.shapeOf(cx, pattern, shape, 0))
+    return fail();
+  const bool is_known = !shape.is_open && std::ranges::none_of(shape.expansions, [](bool b) { return b; });
+  // The arguments of an alias or of the class around a member template.
+  if (const Env *const env = u.lookup.envOf(cx.env, *n.symbol); env && env->kind == Env::Args && !env->is_open &&
+                                                                n.symbol->slot < env->args.size() &&
+                                                                env->args[n.symbol->slot].kind == TemplateArg::Pack) {
+    const std::span<const TemplateArg> elements = env->args[n.symbol->slot].elements();
+    Parts all{part(is_known ? "sZT" + indexText(n.symbol->slot) : "sP")};
+    // clang leaves a known size out; empty parts keep the expressions apart.
+    if (is_known)
+      return all.insert(all.end(), elements.size(), part("")), all;
+    for (const TemplateArg &a : elements)
+      argument(all, a);
+    all.push_back(part("E"));
+    return all;
+  }
+  if (is_known)
+    return {part(TemplateArg::ofInteger(u.types.sizeType(), shape.expansions.size()))};
+  if (!shape.is_open && shape.expansions.size() != 1)
+    return fail();
+  if (n.symbol->kind == SymbolKind::Variable) {
+    bool is_overloaded = false;
+    const Decl *d = declOf(n, is_overloaded);
+    return d && d->kind == DeclKind::Variable ? operation("sZ", functionParam(*static_cast<const Variable *>(d), 0))
+                                              : fail();
+  }
+  TemplateArg a;
+  Cx any = cx.withPack(-1);
+  if (!u.templates.argOfParam(any, *n.symbol, a))
+    return fail();
+  if (a.kind == TemplateArg::Tokens && a.param)
+    return {part("sZ"), part(a)};
+  // The name of the parameter, which nothing refers to later.
+  if (a.kind == TemplateArg::Type && a.type->kind == TypeKind::TemplateParam)
+    return {part("sZT" + indexText(a.type->count))};
+  return fail();
+}
+
+std::vector<EncodedPart> Encoder::functionParam(const Variable &v, unsigned quals) {
+  std::string text = quals & QualType::Volatile ? "V" : "";
+  text += quals & QualType::Const ? "K" : "";
+  EncodedPart e = part(text + indexText(v.local_number));
+  e.is_param = true, e.list_depth = int(v.list_depth) - int(num_lists);
+  return {e};
+}
+
+// requires (parameters) { ... }
+std::vector<EncodedPart> Encoder::requirements(const RequiresTree &r) {
+  std::vector<const Var *> params;
+  const Cx outer = cx;
+  Cx inner;
+  if (!u.templates.enterRequires(outer, r, 0, inner, params))
+    return fail();
+  cx = inner;
+  Parts all{part(r.has_params ? "rQ" : "rq")};
+  requirement_lists.push_back(&r), num_lists += r.has_params;
+  for (const Var *p : params)
+    all.push_back(part(TemplateArg::ofType(p->type.unqualified())));
+  if (r.has_params)
+    all.push_back(part(params.empty() ? "v_" : "_"));
+  for (const Requirement &q : r.requirements)
+    if (!has_failed)
+      add(all, requirement(q));
+  requirement_lists.pop_back(), num_lists -= r.has_params;
+  cx = outer;
+  all.push_back(part("E"));
+  return all;
+}
+
+std::vector<EncodedPart> Encoder::requirement(const Requirement &r) {
+  if (r.kind == Requirement::Type)
+    return operation("T", type(*r.type));
+  Parts all = operation(r.kind == Requirement::Nested ? "Q" : "X", expression(*r.value));
+  if (r.is_noexcept)
+    all.push_back(part("N"));
+  if (r.constraint)
+    all.push_back(part("R")), add(all, typeConstraint(*r.constraint));
+  return all;
+}
+
+// The name of a concept, perhaps with arguments.
+std::vector<EncodedPart> Encoder::typeConstraint(const NameTree &n) {
+  std::vector<TemplateArg> args;
+  const Tmpl *t = u.templates.conceptOf(cx, n, args);
+  if (!t)
+    return fail();
+  return {part(n.has_args ? TemplateArg::ofType(u.types.templateId(t, args)) : TemplateArg::ofTemplate(t))};
+}
+
+// Elements that are known are written out. What is not remains a fold expression, whose initial value is the result so
+// far.
+std::vector<EncodedPart> Encoder::fold(const ExprTree &e) {
+  Parts result = e.b ? expression(*e.b) : Parts();
+  std::vector<std::pair<Parts, bool>> elements;
+  forEachElement(patternOf(e.a), [&](bool is_pack) { elements.push_back({expression(*e.a), is_pack}); });
+  if (!e.is_left)
+    std::ranges::reverse(elements);
+  for (const auto &[element, is_pack] : elements) {
+    Parts all;
+    if (is_pack)
+      all.push_back(part(result.empty() ? (e.is_left ? "fl" : "fr") : e.is_left ? "fL" : "fR"));
+    if (is_pack || !result.empty())
+      all.push_back(part(operatorCode(e.op, false)));
+    add(all, e.is_left ? result : element), add(all, e.is_left ? element : result);
+    result = std::move(all);
+  }
+  if (!result.empty() || has_failed)
+    return result;
+  if (e.op != Tok::AmpAmp && e.op != Tok::PipePipe && e.op != Tok::Comma)
+    return fail();
+  return {part(e.op == Tok::Comma ? "cvv_E" : e.op == Tok::AmpAmp ? "Lb1E" : "Lb0E")};
+}
+
+// __is_same(T, U)
+std::vector<EncodedPart> Encoder::trait(const ExprTree &e) {
+  Parts all{part("u"), name(cx.base[e.extent.first].ident)};
+  for (const ArgTree &a : e.types) {
+    auto add_type = [&](bool is_pack) {
+      const QualType t = a.type ? u.type_trees.of(cx, *a.type) : QualType();
+      if (!t)
+        fail();
+      else
+        all.push_back(part(TemplateArg::ofType(is_pack ? u.types.packExpansion(t) : t)));
+    };
+    if (a.is_expansion)
+      forEachElement(a, add_type);
+    else
+      add_type(false);
+  }
+  all.push_back(part("E"));
+  return all;
+}
+
+// Without what is before it.
+std::vector<EncodedPart> Encoder::lastName(const NameTree &n) {
+  Parts all;
+  if (n.function_kind == FunctionKind::Operator)
+    all = {part("on"), part(operatorCode(n.op, false, n.is_array_operator))};
+  else if (n.function_kind == FunctionKind::Plain && n.id)
+    all = {name(n.id)};
+  else
+    return fail();
+  if (n.has_args)
+    arguments(all, n.args());
+  return all;
+}
+
+// The type that the argument for an alias template puts in front of "::". It has the arguments that are written.
+std::vector<EncodedPart> Encoder::scopeName(const TemplateArg &a) {
+  const TypeKind kind = a.kind == TemplateArg::Type ? a.type->kind : TypeKind::Void;
+  if (kind != TypeKind::TemplateId && kind != TypeKind::DependentName)
+    return {part(a)};
+  const Identifier *id = kind == TypeKind::TemplateId ? a.type->decl->name : a.type->name;
+  if (!id)
+    return {part(a)};
+  Parts all{name(id)};
+  if (kind == TypeKind::DependentName && a.type->args.empty())
+    return all;
+  all.push_back(part("I"));
+  for (const TemplateArg &e : a.type->args)
+    if (!e.is_defaulted)
+      argument(all, e);
+  all.push_back(part("E"));
+  return all;
+}
+
+// Of a list with known and unknown arguments, as those of an alias template, the expression may use only known ones.
+bool Encoder::isDependent(const ExprTree &e) {
+  if (!Expressions::isDependent(cx, e.mask))
+    return false;
+  bool is_dependent = e.mask & UsesFrame;
+  NameWalker walker;
+  walker.name = [&](const NameTree &n) {
+    const Symbol *const s = n.symbol;
+    if (!s || !Expressions::isDependent(cx, n.mask))
+      return;
+    TemplateArg a;
+    if (s->kind == SymbolKind::TypeParam || s->kind == SymbolKind::ValueParam)
+      is_dependent |=
+          !u.templates.argOfParam(cx, *s, a) || a.kind == TemplateArg::Tokens || (a.type && a.type->is_dependent);
+    else
+      is_dependent |= !n.has_args || u.lookup.envOf(cx.env, *s);
+  };
+  walker.walk(&e);
+  return is_dependent;
+}
+
+// The function that a call calls, or the variable that has the name; null if that depends on parameters.
+const Decl *Encoder::resolve(const ExprTree &e) {
+  if (isDependent(e))
+    return nullptr;
+  const Attempt attempt(cx);
+  Cx known = attempt.cx;
+  if (cx.env) {
+    Env *env = u.arena.create<Env>(*cx.env);
+    env->open = 0, known.env = env;
+  }
+  const NodeId value = u.exprs.check(known, e);
+  if (value == Bad)
+    return nullptr;
+  Node n = cx.node(value);
+  while (n.is(NodeKind::Deref) || n.is(NodeKind::Load) || n.is(NodeKind::Decay) || n.is(NodeKind::Call))
+    n = cx.node(n.a);
+  return n.is(NodeKind::DeclRef) || n.is(NodeKind::VirtualCallee) ? n.decl : nullptr;
+}
+
+// What a name finds in a scope that depends on nothing, or a parameter of a function.
+const Decl *Encoder::declOf(const NameTree &n, bool &is_overloaded) {
+  if (n.symbol && n.symbol->is_local) {
+    const Decl *d = targetOf(u.lookup.entityOf(cx, *n.symbol));
+    // The only element stands for those that are not known yet.
+    if (d && d->kind == DeclKind::Pack && static_cast<const PackDecl *>(d)->elements.size() == 1)
+      d = static_cast<const PackDecl *>(d)->elements[0];
+    return d;
+  }
+  Lookup::Found found;
+  if ((!n.symbol && !n.isQualified()) || !u.lookup.find(cx, n, found, /*may_be_missing=*/true) || found.empty())
+    return nullptr;
+  is_overloaded = found.size() > 1;
+  return targetOf(found[0]);
+}
+
+// A parameter, or nothing if the name is that of something else.
+std::vector<EncodedPart> Encoder::plainName(const NameTree &n) {
+  const Symbol *const s = n.isQualified() ? nullptr : n.symbol;
+  if (!s)
+    return {};
+  if (s->kind == SymbolKind::ValueParam) {
+    TemplateArg a;
+    return u.templates.argOfParam(cx, *s, a) ? Parts{part(a)} : fail();
+  }
+  if (s->kind != SymbolKind::Variable || !s->is_local)
+    return {};
+  for (const RequiresTree *r : requirement_lists)
+    if (r->tree == s->function())
+      for (uint32_t i = 0; i != r->params.size(); ++i)
+        if (r->params[i]->symbol == s) {
+          const uint32_t depth = num_lists - !is_clause;
+          return {part((depth ? "fL" + std::to_string(depth - 1) + 'p' : "fp") + indexText(i))};
+        }
+  bool is_overloaded = false;
+  const Decl *d = declOf(n, is_overloaded);
+  if (!d || d->kind == DeclKind::Pack)
+    return fail();
+  if (d->kind == DeclKind::Variable && static_cast<const Variable *>(d)->is_parameter)
+    return functionParam(*static_cast<const Variable *>(d), d->type.quals());
+  return {};
+}
+
+// The name `e`, or that of what the call `e` calls, with what is before it.
+std::vector<EncodedPart> Encoder::named(const ExprTree &e) {
+  const bool is_call = e.kind == ExprKind::Call;
+  const NameTree &n = is_call ? *e.a->name : *e.name;
+  if (Parts known = plainName(n); !known.empty() || has_failed)
+    return known;
+  // using B<T>::x;
+  const Symbol *const import = !n.isQualified() && n.symbol && n.symbol->kind == SymbolKind::Using ? n.symbol : nullptr;
+  const bool is_dependent = (n.scope() && Expressions::isDependent(cx, n.scope()->mask)) ||
+                            (n.scope_type() && Expressions::isDependent(cx, n.scope_type()->mask)) ||
+                            (import && !import->target() && import->tree &&
+                             Expressions::isDependent(cx, as<UsingTree>(import->tree)->target->mask));
+  bool is_overloaded = false;
+  Decl *d = is_dependent ? nullptr : const_cast<Decl *>(declOf(n, is_overloaded));
+  // The types of arguments can find other functions.
+  if (!is_dependent &&
+      (n.has_args || is_overloaded ||
+       (is_call && (d ? d->kind != DeclKind::Function || (!n.isQualified() && !static_cast<const Function *>(d)->parent)
+                      : !n.isQualified()))))
+    d = const_cast<Decl *>(resolve(e));
+  // Something that depends on nothing: the declaration itself.
+  if (d) {
+    if (d->kind == DeclKind::Value)
+      return {part(static_cast<const ValueDecl *>(d)->arg)};
+    if (d->kind == DeclKind::EnumConstant)
+      return {part(TemplateArg::ofInteger(d->type, static_cast<const EnumConstant *>(d)->value))};
+    const bool is_function = d->kind == DeclKind::Function && u.decls.typed(static_cast<Fn &>(*d));
+    const bool is_method = is_function && static_cast<Fn &>(*d).parent && !static_cast<Fn &>(*d).is_static_member;
+    if ((is_method || d->kind == DeclKind::Field) && u.operators.thisTypeIn(cx)) {
+      Parts member{part("dtdefpT")};
+      add(member, lastName(n));
+      return member;
+    }
+    if (is_function || d->kind == DeclKind::Field ||
+        (d->kind == DeclKind::Variable && u.decls.typed(static_cast<Var &>(*d)))) {
+      TemplateArg a;
+      a.kind = TemplateArg::Address, a.type = u.types.referenceTo(d->type, false), a.decl = d;
+      return {part(a)};
+    }
+  }
+  if (!is_dependent && n.id && n.id->name == "__null")
+    return {part(TemplateArg::ofInteger(u.types.get(TypeKind::Long), 0))};
+  if (is_call && !is_dependent && n.id && n.id->name.starts_with("__builtin_"))
+    return {part("L_Z"), name(n.id), part("E")};
+  std::vector<const NameTree *> scopes;
+  for (const NameTree *s = n.scope(); s; s = s->scope())
+    scopes.push_back(s);
+  std::ranges::reverse(scopes);
+  const NameTree &first = scopes.empty() ? n : *scopes[0];
+  Parts all, own_type, qualifiers;
+  if (first.scope_type())
+    own_type = type(*first.scope_type());
+  for (const NameTree *s : scopes) {
+    // The first one can be a parameter.
+    if (TemplateArg a; s == &first && !s->isQualified() && s->symbol && s->symbol->kind == SymbolKind::TypeParam) {
+      if (!u.templates.argOfParam(cx, *s->symbol, a))
+        return fail();
+      // clang ends the name of a template's specialization twice, as if it was in a scope.
+      const Parts scope = scopeName(a);
+      add(scope[0].arg.kind == TemplateArg::None ? qualifiers : own_type, scope);
+      continue;
+    }
+    add(qualifiers, lastName(*s));
+  }
+  if (first.is_global)
+    all.push_back(part("gs"));
+  if (!qualifiers.empty() || !own_type.empty())
+    all.push_back(part(!own_type.empty() && !qualifiers.empty() ? "srN" : "sr"));
+  add(all, own_type), add(all, qualifiers);
+  if (!qualifiers.empty())
+    all.push_back(part("E"));
+  add(all, lastName(n));
+  return all;
+}
+
+// new T(...)
+std::vector<EncodedPart> Encoder::allocation(const Allocation &a) {
+  if (a.is_array)
+    return fail();
+  Parts all{part(a.is_global ? "gsnw" : "nw")};
+  list(all, a.placement);
+  all.push_back(part("_"));
+  add(all, type(*a.type));
+  if (a.has_init) {
+    all.push_back(part(a.is_list ? "il" : "pi"));
+    list(all, a.is_list ? a.init[0]->list : ShortSpan<ExprTree *const>(a.init));
+  }
+  all.push_back(part("E"));
+  return all;
+}
+
+// (f)(x), where f is an overloaded function or a template, but no member: the types of arguments find no other one.
+bool Encoder::isParenthesized(const ExprTree &callee, const Parts &encoded) {
+  const ExprTree *e = &callee;
+  while (e->kind == ExprKind::Paren)
+    e = e->a;
+  if (e == &callee || e->kind != ExprKind::Name || e->name->isQualified() || encoded.empty() ||
+      encoded[0].arg.kind != TemplateArg::None)
+    return false;
+  bool is_overloaded = false;
+  const Decl *const d = declOf(*e->name, is_overloaded);
+  return d && (d->kind == DeclKind::Function || d->kind == DeclKind::Template) &&
+         !(d->scope && d->scope->kind == DeclScope::Class);
+}
+
+std::vector<EncodedPart> Encoder::expression(const ExprTree &e) {
+  if (has_failed)
+    return {};
+  switch (e.kind) {
+  case ExprKind::Number:
+  case ExprKind::Character:
+  case ExprKind::String:
+  case ExprKind::Bool:
+  case ExprKind::Nullptr:
+    return constant(e);
+  case ExprKind::This:
+    return {part("fpT")};
+  case ExprKind::Name:
+    return named(e);
+  case ExprKind::Paren:
+    return expression(*e.a);
+  case ExprKind::Unary:
+    if (e.op == Tok::Real || e.op == Tok::Imag)
+      return fail();
+    // clang does not tell ++x from x++ in names, but they are not the same.
+    return operation(operatorCode(e.op, true), e.op == Tok::PlusPlus || e.op == Tok::MinusMinus
+                                                   ? operation("", expression(*e.a))
+                                                   : expression(*e.a));
+  case ExprKind::Postfix:
+    return operation(e.op == Tok::PlusPlus ? "pp" : "mm", expression(*e.a));
+  case ExprKind::Binary:
+    return operation(e.op == Tok::DotStar ? "ds" : operatorCode(e.op, false), expression(*e.a), expression(*e.b));
+  case ExprKind::Conditional: {
+    if (!e.b)
+      return fail();
+    Parts all = operation("qu", expression(*e.a), expression(*e.b));
+    add(all, expression(*e.c));
+    return all;
+  }
+  case ExprKind::Call: {
+    const Parts callee = e.a->kind == ExprKind::Name ? named(e) : expression(*e.a);
+    Parts all = operation(isParenthesized(*e.a, callee) ? "cp" : "cl", callee);
+    list(all, e.list);
+    all.push_back(part("E"));
+    return all;
+  }
+  case ExprKind::Subscript:
+    return e.list.size() == 1 && e.list[0]->kind != ExprKind::Expansion
+               ? operation("ix", expression(*e.a), expression(*e.list[0]))
+               : fail();
+  case ExprKind::Member:
+    if (e.name->isQualified())
+      return fail();
+    return operation(e.op == Tok::Dot ? "dt" : "pt", expression(*e.a), lastName(*e.name));
+  case ExprKind::Cast:
+    return operation("cv", castType(*e.type), expression(*e.a));
+  case ExprKind::NamedCast:
+    return operation(e.op == Tok::StaticCast    ? "sc"
+                     : e.op == Tok::DynamicCast ? "dc"
+                     : e.op == Tok::ConstCast   ? "cc"
+                                                : "rc",
+                     castType(*e.type), expression(*e.a));
+  case ExprKind::Construct:
+    return construct(e, e.is_list ? e.list[0]->list : e.list, e.is_list);
+  case ExprKind::CompoundLiteral:
+    return construct(e, e.a->list, true);
+  case ExprKind::BracedList: {
+    Parts all{part("il")};
+    list(all, e.list);
+    all.push_back(part("E"));
+    return all;
+  }
+  case ExprKind::Designated: {
+    Parts all = e.word ? operation("di", {name(e.word)})
+                       : operation(e.c ? "dX" : "dx", expression(*e.b), e.c ? expression(*e.c) : Parts());
+    add(all, expression(*e.a));
+    return all;
+  }
+  case ExprKind::Query:
+    return query(e);
+  case ExprKind::PackSize:
+    return packSize(*e.name);
+  case ExprKind::PackElement: {
+    const int32_t outer = std::exchange(cx.pack_index, -1);
+    const Parts pack = expression(*e.a);
+    cx.pack_index = outer;
+    return operation("sy", pack, expression(*e.b));
+  }
+  case ExprKind::New:
+    return allocation(*e.allocation);
+  case ExprKind::Delete:
+    return operation(std::string(e.is_global ? "gs" : "") + (e.is_array ? "da" : "dl"), expression(*e.a));
+  case ExprKind::Throw:
+    return e.a ? operation("tw", expression(*e.a)) : Parts{part("tr")};
+  case ExprKind::Fold:
+    return fold(e);
+  case ExprKind::Requires:
+    return requirements(*e.requirements);
+  case ExprKind::Trait:
+    return trait(e);
+  default:
+    // Lambdas, statement expressions, and what only C has.
+    return fail();
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Canonical texts
+//===----------------------------------------------------------------------===//
+
+// Different arguments give different texts. The numbers of pointers never get into a name.
+static void write(std::string &to, const void *p) { to += std::to_string(reinterpret_cast<uintptr_t>(p)) + ' '; }
+
+static void write(std::string &to, const TemplateArg &a) {
+  to += char('a' + a.kind);
+  to += a.is_expansion ? '+' : ' ';
+  if (a.type)
+    write(to, a.type.raw()->canonical), to += std::to_string(a.type.quals()) + ' ';
+  if (a.kind == TemplateArg::Pack) {
+    for (const TemplateArg &e : a.elements())
+      write(to, e);
+    to += ')';
+  } else if (a.kind == TemplateArg::Tokens) {
+    write(to, a.text);
+  } else {
+    write(to, a.decl);
+    to += std::to_string(uint64_t(a.value)) + ' ' + std::to_string(int64_t(a.value >> 64)) + ' ';
+  }
+}
+
+// The identifier for the parts. `kind` tells expressions from the types that they give.
+static Identifier *textOf(Unit &u, std::string_view kind, const std::vector<EncodedPart> &parts) {
+  std::string text(kind);
+  for (const EncodedPart &p : parts)
+    if (p.arg.kind != TemplateArg::None)
+      write(text, p.arg);
+    else
+      text += (p.is_param ? "p" + std::to_string(p.list_depth) + ':' : "") + '"' + std::string(p.text) + '"';
+  Identifier *id = u.lookup.special(text);
+  if (!id->tag) {
+    auto *e = u.arena.create<EncodedText>();
+    e->parts = u.arena.copy(std::span<const EncodedPart>(parts));
+    id->tag = e;
+  }
+  return id;
+}
+
+TemplateArg Encoding::unknown(const Cx &cx, const Extent &extent, DepthMask mask) {
+  // Its name has the place in the file, which is the same whatever includes that, and the arguments.
+  const SourceLoc loc = cx.base ? cx.base[extent.first].loc : 0;
+  const PresumedLoc place = u.diags.sources.presumed(loc);
+  uint64_t hash = 0xcbf29ce484222325;
+  for (char c : place.file.substr(place.file.rfind('/') + 1))
+    hash = (hash ^ uint8_t(c)) * 0x100000001b3;
+  const std::string name = "unknown_" + std::to_string(hash) + '_' + std::to_string(place.line) + '_' +
+                           std::to_string(place.column) +
+                           (cx.pack_index < 0 ? "" : '_' + std::to_string(cx.pack_index));
+  Encoder encoder(u, cx, /*is_clause=*/false);
+  std::vector<EncodedPart> parts{{u.arena.save("u" + std::to_string(name.size()) + name), {}}};
+  for (const Env *env = cx.env; env; env = env->outer)
+    if (env->kind == Env::Args && (mask & listAt(env->depth)))
+      for (const TemplateArg &a : env->args)
+        encoder.argument(parts, a);
+  parts.push_back({"E", {}});
+  TemplateArg a;
+  a.kind = TemplateArg::Tokens;
+  a.text = textOf(u, "?" + std::to_string(loc), parts);
+  a.param = 0;
+  return a;
+}
+
+// Encodes an expression in a Cx for operands that are not evaluated. False if something has no encoding.
+static bool encode(Unit &u, const Cx &outer, const ExprTree &e, bool is_clause, std::vector<EncodedPart> &out) {
+  Errors quiet;
+  Scratch scratch;
+  Cx cx = outer.unevaluated();
+  cx.errors = &quiet, cx.state = &scratch.state;
+  // The parameters of the function around keep their numbers.
+  scratch.state.function = outer.state ? outer.function() : nullptr;
+  Encoder encoder(u, cx, is_clause);
+  const size_t num_instances = u.instances.size();
+  out = encoder.expression(e);
+  // To write a name down is no reason to complete an instance.
+  for (; u.instances.size() > num_instances; u.instances.pop_back())
+    u.instances.back()->is_named_in = false;
+  return !encoder.has_failed && !quiet.has_failed;
+}
+
+TemplateArg Encoding::of(const Cx &cx, const ExprTree &tree) {
+  const ExprTree *e = &tree;
+  while (e->kind == ExprKind::Paren)
+    e = e->a;
+  TemplateArg a;
+  // Only the name of a parameter.
+  if (const NameTree *n = e->kind == ExprKind::Name && !e->name->isQualified() ? e->name : nullptr;
+      n && n->symbol && n->symbol->kind == SymbolKind::ValueParam && u.templates.argOfParam(cx, *n->symbol, a))
+    return a;
+  std::vector<EncodedPart> parts;
+  if (!encode(u, cx, *e, /*is_clause=*/false, parts))
+    return unknown(cx, e->extent, e->mask);
+  a = {};
+  a.kind = TemplateArg::Tokens;
+  a.text = textOf(u, "=", parts);
+  a.param = 0;
+  return a;
+}
+
+QualType Encoding::typeOf(const Cx &cx, const TypeTree &t) {
+  std::vector<EncodedPart> parts;
+  std::string kind = "t" + std::to_string(int(t.kind)) + (t.is_unqualified ? "u" : "");
+  auto opaque = [&](const Extent &extent, DepthMask mask) {
+    const Identifier *const value = unknown(cx, extent, mask).text;
+    Identifier *const text = u.lookup.special(kind + std::string(value->name));
+    text->tag = value->tag;
+    return u.types.dependentTokens(text);
+  };
+  if (t.kind == TypeTreeKind::Transform || t.kind == TypeTreeKind::TypeofType || t.kind == TypeTreeKind::Atomic) {
+    const QualType element = u.type_trees.of(cx, *t.element);
+    if (!element)
+      return {};
+    // typeof(T) is T.
+    if (t.kind == TypeTreeKind::TypeofType && !t.is_unqualified)
+      return element;
+    const std::string_view name = textOf(cx.base[t.extent.first]);
+    parts = {{u.arena.save("u" + std::to_string(name.size()) + std::string(name) + "I"), {}},
+             {{}, TemplateArg::ofType(element)},
+             {"E", {}}};
+    if (t.kind == TypeTreeKind::Atomic)
+      parts = {{"U7_Atomic", {}}, {{}, TemplateArg::ofType(element)}};
+  } else if (t.kind == TypeTreeKind::PackElement) {
+    Errors quiet;
+    Cx pattern = cx.withPack(-1);
+    pattern.errors = &quiet;
+    const QualType element = u.type_trees.of(pattern, *t.element);
+    if (!element || !encode(u, cx, *t.value, /*is_clause=*/false, parts))
+      return opaque(t.extent, t.mask);
+    parts.insert(parts.begin(), {{"Dy", {}}, {{}, TemplateArg::ofType(element)}});
+  } else {
+    const bool is_parenthesized = t.value->kind == ExprKind::Paren;
+    kind += is_parenthesized ? "(" : "";
+    if (!encode(u, cx, *t.value, /*is_clause=*/false, parts))
+      return opaque(t.value->extent, t.value->mask);
+    // The mangler does not see that decltype((x)) is no decltype(x).
+    if (is_parenthesized && t.kind == TypeTreeKind::Decltype)
+      parts.insert(parts.begin(), {"DT", {}}), parts.push_back({"E", {}});
+  }
+  return u.types.dependentTokens(textOf(u, kind, parts));
+}
+
+//===----------------------------------------------------------------------===//
+// Constraints in names
+//===----------------------------------------------------------------------===//
+
+Class *Encoding::openOf(Class &c) {
+  if (c.is_open)
+    return &c;
+  if (c.is_local || !c.tree || (c.instance && c.instance->is_explicit_specialization))
+    return nullptr;
+  Class *const around = Templates::classAround(c.scope), *const open = around ? openOf(*around) : nullptr;
+  if (!c.instance || !c.instance->from) {
+    Decl *d = open && c.tree->symbol ? u.lookup.memberAt(*open, *c.tree->symbol) : nullptr;
+    return d && d->kind == DeclKind::Record ? static_cast<Class *>(d) : nullptr;
+  }
+  const Instance &i = *c.instance;
+  Tmpl &pattern = u.templates.templateOf(i.pattern ? *i.pattern : *i.from);
+  if (!open)
+    return &u.templates.openClass(pattern);
+  // The same template in the open class.
+  Decl *d = u.lookup.memberAt(*open, *u.templates.templateOf(*i.from).tree->symbol);
+  if (!d || d->kind != DeclKind::Template)
+    return nullptr;
+  auto *t = static_cast<Tmpl *>(d);
+  if (&pattern == i.from)
+    return &u.templates.openClass(*t);
+  u.templates.addPartials(*t);
+  for (Tmpl *p : t->partials)
+    if (p->tree == pattern.tree)
+      return &u.templates.openClass(*p);
+  return nullptr;
+}
+
+// `f`: of the template `t` if that is not null.
+void Encoding::encodeConstraints(Fn &f, Tmpl *t) {
+  auto *c = u.arena.create<EncodedConstraints>();
+  f.constraints = c;
+  // The same declaration where all parameters stand for themselves.
+  Fn *own = &f;
+  Class *const around = Templates::classAround(f.scope);
+  if (Class *open = around ? openOf(*around) : nullptr) {
+    for (const Class *o = open; o && o->is_open; o = Templates::classAround(o->scope))
+      c->around = o->tmpl ? o->tmpl : c->around;
+    const Symbol *s = t ? t->tree->symbol : f.tree->symbol;
+    Decl *d = s ? u.lookup.memberAt(*open, const_cast<Symbol &>(*s)) : nullptr;
+    if (!d || d->kind != (t ? DeclKind::Template : DeclKind::Function))
+      return;
+    if (t) {
+      t = static_cast<Tmpl *>(d);
+      if (!u.decls.typed(*t) || !t->function)
+        return;
+      own = static_cast<Fn *>(t->function);
+    } else {
+      own = static_cast<Fn *>(d);
+    }
+  }
+  if (!u.decls.typed(*own))
+    return;
+  auto encoded = [&](const Cx &cx, const ExprTree &e, bool is_clause) {
+    std::vector<EncodedPart> parts;
+    if (!encode(u, cx, e, is_clause, parts))
+      parts.clear();
+    return EncodedText{u.arena.copy(std::span<const EncodedPart>(parts))};
+  };
+  Errors quiet;
+  if (t) {
+    Cx start, cx;
+    start.errors = &quiet;
+    if (!u.templates.enter(start, *t, t->own, cx))
+      return;
+    std::vector<EncodedText> params(t->params.size());
+    for (size_t i = 0; i != params.size(); ++i)
+      if (const NameTree *constraint = Templates::constraintOf(*t->tree->params[i])) {
+        Scratch scratch;
+        Cx unevaluated = cx.unevaluated();
+        unevaluated.state = &scratch.state;
+        Encoder encoder(u, unevaluated, false);
+        const std::vector<EncodedPart> parts = encoder.typeConstraint(*constraint);
+        if (!encoder.has_failed)
+          params[i].parts = u.arena.copy(std::span<const EncodedPart>(parts));
+      }
+    c->params = u.arena.copy(std::span<const EncodedText>(params));
+    if (const ExprTree *clause = t->tree->requires_clause)
+      c->clause = encoded(cx, *clause, true);
+  }
+  if (const ExprTree *clause = Templates::clauseOf(*own)) {
+    Scratch scratch;
+    c->trailing_clause = encoded(u.decls.contextOf(*own, scratch.state, quiet), *clause, false);
+  }
+}
+
+void Encoding::constraintsOf(const Entity &entity) {
+  for (const Decl *d = &entity; d; d = functionAround(*d)) {
+    if (d->kind != DeclKind::Function)
+      continue;
+    auto *f = const_cast<Fn *>(static_cast<const Fn *>(d));
+    Tmpl *t = f->instance && f->instance->from ? &u.templates.templateOf(*f->instance->from) : nullptr;
+    // The name of a specialized member does not have the constraint that chose it.
+    if (!t && f->instance && f->instance->is_explicit_specialization)
+      continue;
+    if (t && (t->is_lambda || !t->tree))
+      t = nullptr;
+    else if (t)
+      f = static_cast<Fn *>(t->function);
+    if (f && f->tree && !f->constraints && (Templates::clauseOf(*f) || (t && (t->requires_token || t->has_constraint))))
+      encodeConstraints(*f, t);
+  }
+}
+} // namespace lamvil::front
