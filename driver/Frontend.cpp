@@ -524,12 +524,15 @@ public:
     if (d.declared != d.loc)
       printf(" -> %s", placeOf(d.declared).c_str());
     printf(" from %s to %s", placeOf(d.first).c_str(), placeOf(d.last).c_str());
-    printf("%s\n", d.parent ? (" in " + placeOf(d.parent)).c_str() : "");
+    if (d.parent)
+      printf(" in %s", placeOf(d.parent).c_str());
+    printf("%s\n", d.type ? (" of " + placeOf(d.type)).c_str() : "");
   }
   void refer(const hir::Reference &r) override {
     if (sources.isSystem(r.loc))
       return;
-    static constexpr std::string_view names[] = {"call", "read", "write", "address", "base", "dynamic", "implicit"};
+    static constexpr std::string_view names[] = {"call", "read",    "write",    "address",
+                                                 "base", "dynamic", "implicit", "override"};
     std::string roles;
     for (size_t i = 0; i != std::size(names); ++i)
       if (r.roles & 1u << i)

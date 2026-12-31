@@ -203,14 +203,29 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
       d.kind == DeclKind::Variable ? !as<Variable>(d).is_static_member : isFunctionLike(&d) && cx.errors->isQuiet();
   if (!c.declared || (c.is_guess && !is_guess)) {
     const auto *f = d.kind == DeclKind::Function ? &static_cast<const Function &>(d) : nullptr;
-    const Identifier *unspelled = nullptr;
-    if (f && !f->is_implicit && f->function_kind == FunctionKind::Constructor)
-      unspelled = f->parent->name;
-    else if (f && f->function_kind == FunctionKind::Conversion)
-      // All conversion functions have one name in the class.
-      unspelled = &u.identifiers.get("operator " + u.print(f->type->element));
+    const bool is_unspelled = f && ((!f->is_implicit && f->function_kind == FunctionKind::Constructor) ||
+                                    f->function_kind == FunctionKind::Conversion);
+    const Identifier *const unspelled = is_unspelled ? writtenName(*f) : nullptr;
     c = {locOf(d), is_guess, isFunctionLike(&d), f && f->is_virtual, unspelled};
   }
+}
+
+const Identifier *References::writtenName(const Function &f) {
+  switch (f.function_kind) {
+  case FunctionKind::Constructor:
+    return f.parent->name;
+  case FunctionKind::Destructor:
+    return f.parent->name ? &u.identifiers.get("~" + std::string(f.parent->name->name)) : f.name;
+  case FunctionKind::Conversion:
+    return &u.identifiers.get("operator " + u.print(f.type->element));
+  default:
+    return f.name;
+  }
+}
+
+void References::addOverride(const Function &f, const Function &overridden) {
+  if (!f.is_implicit)
+    add(f.loc, writtenName(f), locOf(overridden), Reference::Override);
 }
 
 void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles) {
@@ -322,10 +337,31 @@ SourceLoc References::parentOf(const Scope *s) const {
   return c ? declaredBy(*c) : 0;
 }
 
+SourceLoc References::typeNamed(const TypeTree *t) {
+  while (const TypeTree *const element = elementOf(t))
+    t = element;
+  t = withoutReference(t);
+  if (!t)
+    return 0;
+  if (t->kind == TypeTreeKind::Tag)
+    return locOf(*t->decl);
+  if (t->kind != TypeTreeKind::Name)
+    return 0;
+  num_steps = max_steps;
+  const Symbol *const s = symbolOf(*t->name);
+  if (!s)
+    return 0;
+  const SymbolKind kind = firstOf(*s).kind;
+  return kind == SymbolKind::Class || kind == SymbolKind::Enum || kind == SymbolKind::Typedef ||
+                 kind == SymbolKind::Template
+             ? declarationOf(*s)
+             : 0;
+}
+
 void References::declareNamespace(SourceLoc loc, SourceLoc first, SourceLoc last, const Scope &around,
                                   const Identifier *name, SourceLoc declared, Declaration::Kind kind) {
   // clang has no definitions of namespaces.
-  declarations.push({loc, first, last, declared, parentOf(&around), name, kind, kind != Declaration::Namespace});
+  declarations.push({loc, first, last, declared, parentOf(&around), 0, name, kind, kind != Declaration::Namespace});
 }
 
 void References::declare(const DeclTree &d, bool is_lambda) {
@@ -350,7 +386,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   auto loc = [&](uint32_t token) { return u.tokens[d.base + token].loc; };
   const Symbol *const symbol = of.symbol ? of.symbol : d.symbol;
   const Scope *const scope = symbol ? symbol->scope : of.scope;
-  Declaration out = {loc(of.extent.at), loc(d.extent.first), loc(d.extent.last), 0, parentOf(scope), of.name};
+  Declaration out = {loc(of.extent.at), loc(d.extent.first), loc(d.extent.last), 0, parentOf(scope), 0, of.name};
   out.declared = specializations.contains(&of) || !symbol ? locOf(of) : declarationOf(*symbol);
   out.is_definition = true;
   const bool is_member = scope && scope->kind == Scope::Class;
@@ -361,6 +397,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   switch (of.kind) {
   case DeclTreeKind::Variable: {
     const auto &v = *as<VariableTree>(&of);
+    out.type = typeNamed(v.type);
     out.kind = is_member ? Declaration::StaticMember : Declaration::Variable;
     const Specifiers *const s = v.specifiers;
     // A static member is only declared in its class, unless it is inline.
@@ -376,6 +413,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     if (!of.name)
       return;
     out.kind = Declaration::Field;
+    out.type = typeNamed(as<VariableTree>(&of)->type);
     break;
   case DeclTreeKind::Binding: {
     const auto &b = *as<BindingTree>(&of);
@@ -427,7 +465,8 @@ void References::declare(const DeclTree &d, bool is_lambda) {
       for (const ParamTree *p : f.params)
         if (p->name)
           declarations.push({loc(p->extent.at), loc(p->extent.first), loc(p->extent.last), loc(p->extent.at),
-                             is_lambda ? parentOf(nullptr) : out.declared, p->name, Declaration::Parameter, true});
+                             is_lambda ? parentOf(nullptr) : out.declared, typeNamed(p->type), p->name,
+                             Declaration::Parameter, true});
     return;
   }
   case DeclTreeKind::Class: {
@@ -444,7 +483,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     declarations.push(out);
     for (const EnumeratorTree *x : e.enumerators)
       declarations.push({loc(x->extent.at), loc(x->extent.first), loc(x->extent.last), loc(x->extent.at), out.declared,
-                         x->name, Declaration::Enumerator, true});
+                         0, x->name, Declaration::Enumerator, true});
     return;
   }
   case DeclTreeKind::Typedef:
@@ -535,7 +574,7 @@ void References::declareUndefined() {
                                    : c->key == Tok::Class ? Declaration::Class
                                                           : Declaration::Struct;
     declarations.push({at, loc(c->extent.first), loc(c->extent.last), at,
-                       parentOf(c->symbol ? c->symbol->scope : c->scope), c->name, kind, false});
+                       parentOf(c->symbol ? c->symbol->scope : c->scope), 0, c->name, kind, false});
   }
 }
 

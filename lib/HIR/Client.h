@@ -50,7 +50,17 @@ struct TranslationUnit {
 struct Reference {
   // What the name does there, as clang's index has it.
   // Implicit: a call of a constructor or conversion function, which no name spells.
-  enum Role : uint8_t { Call = 1, Read = 2, Write = 4, Address = 8, Base = 16, Dynamic = 32, Implicit = 64 };
+  // Override: at the name of a function that overrides the one declared, if the analysis completes its class.
+  enum Role : uint8_t {
+    Call = 1,
+    Read = 2,
+    Write = 4,
+    Address = 8,
+    Base = 16,
+    Dynamic = 32,
+    Implicit = 64,
+    Override = 128
+  };
   // The name, and the first declaration of what it means or the definition of a class.
   SourceLoc loc = 0, declared = 0;
   // The function or else the class that the name is in, by the place that references to it have; 0 at file scope.
@@ -90,6 +100,9 @@ struct Declaration {
   // The namespace, class, enumeration or function that has it, by `declared`; 0 at file scope. Unlike
   // Reference::container also namespaces, and the class of a definition outside of it.
   SourceLoc parent = 0;
+  // Of a variable, field or parameter: the class, enumeration or alias that its type names, also behind pointers,
+  // references and arrays; else 0.
+  SourceLoc type = 0;
   // Null for classes and enumerations without one.
   const Identifier *name = nullptr;
   Kind kind = Namespace;

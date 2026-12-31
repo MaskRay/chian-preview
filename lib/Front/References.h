@@ -68,6 +68,9 @@ class References {
   // Those of `undefined_classes` that no declaration has.
   void declareUndefined();
   SourceLoc parentOf(const Scope *s) const;
+  SourceLoc typeNamed(const TypeTree *t);
+  // What a reference calls it: a class has one name for its constructors, destructor and conversion functions.
+  const Identifier *writtenName(const Function &f);
   // `is_lambda`: it is the operator() of one.
   void declare(const DeclTree &d, bool is_lambda);
   void addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles);
@@ -88,6 +91,7 @@ public:
   explicit References(Unit &u) : u(u) {}
   void add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles = 0);
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
+  void addOverride(const Function &f, const Function &overridden);
   // `t` declares the explicit specialization `d`.
   void specialize(const DeclTree &t, const Decl &d);
   // Of "namespace N { }", which has no tree, or of an alias of a namespace.

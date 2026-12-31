@@ -1,5 +1,6 @@
-// -print-references also prints each declaration: its kind, extent and parent.
-// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*declarations.cpp://g' | grep ' from ' | FileCheck %s --match-full-lines
+// -print-references also prints each declaration: its kind, extent and parent, the class, enumeration or alias
+// that its type names, and what virtual functions override.
+// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*declarations.cpp://g' | grep -E ' from |\[override\]' | FileCheck %s --match-full-lines
 
 namespace A::B {
 inline namespace v {
@@ -69,6 +70,23 @@ extern "C" {
 void c_function(void);
 }
 
+
+struct Polymorphic {
+  virtual ~Polymorphic();
+  virtual Polymorphic *clone() const;
+  virtual operator int();
+};
+struct Derived : Polymorphic {
+  ~Derived();
+  Derived *clone() const override;
+  operator int() override;
+};
+void types(const Named &by_reference, E es[2]) {
+  Alias<int> **pointer;
+  S (*function)();
+  auto deduced = Two{};
+}
+
 // An explicit or partial specialization is apart from its primary template.
 template <class T> struct Primary { int member(T); };
 template <> struct Primary<int>;
@@ -90,88 +108,105 @@ void lambdas() {
   __type_pack_element<0, int> builtin;
 }
 
-// CHECK: 4:11: A: namespace from 4:1 to 10:1
-// CHECK-NEXT: 4:14: B: namespace from 4:1 to 10:1 in 4:11
-// CHECK-NEXT: 5:18: v: namespace from 5:1 to 9:1 in 4:14
-// CHECK-NEXT: 6:11: : namespace from 6:1 to 8:1 in 5:18
-// CHECK-NEXT: 7:5: in_unnamed: variable definition from 7:1 to 7:5 in 6:11
-// CHECK-NEXT: 7:17: second: variable definition from 7:1 to 7:17 in 6:11
-// CHECK-NEXT: 11:11: C: namespace-alias definition from 11:1 to 11:18
-// CHECK-NEXT: 13:8: S: struct -> 14:8 from 13:1 to 13:8
-// CHECK-NEXT: 14:8: S: struct definition from 14:1 to 22:1
-// CHECK-NEXT: 15:3: : struct definition from 15:3 to 17:3 in 14:8
-// CHECK-NEXT: 16:9: in_struct: field definition from 16:5 to 16:9 in 15:3
-// CHECK-NEXT: 17:5: member: field definition from 15:3 to 17:5 in 14:8
-// CHECK-NEXT: 18:3: : union definition from 18:3 to 20:3 in 14:8
-// CHECK-NEXT: 19:11: in_union: field definition from 19:5 to 19:11 in 18:3
-// CHECK-NEXT: 23:12: E: enum definition from 23:1 to 23:25
-// CHECK-NEXT: 23:16: X: enumerator definition from 23:16 to 23:20 in 23:12
-// CHECK-NEXT: 23:23: Y: enumerator definition from 23:23 to 23:23 in 23:12
-// CHECK-NEXT: 24:9: : struct definition from 24:9 to 25:1
-// CHECK-NEXT: 25:3: Named: type-alias definition from 24:1 to 25:3
-// CHECK-NEXT: 27:8: Base: struct definition from 27:1 to 30:1
-// CHECK-NEXT: 28:3: Base: constructor from 28:3 to 28:11 in 27:8
-// CHECK-NEXT: 29:7: inherited: field definition from 29:3 to 29:7 in 27:8
-// CHECK-NEXT: 31:7: K: class definition from 31:1 to 47:1
-// CHECK-NEXT: 33:3: K: constructor from 33:3 to 33:5 in 31:7
-// CHECK-NEXT: 34:3: ~K: destructor from 34:3 to 34:6 in 31:7
-// CHECK-NEXT: 35:3: operator const char*: conversion-func from 35:3 to 35:27 in 31:7
-// CHECK-NEXT: 36:22: operator T*: conversion-func from 36:3 to 36:35 in 31:7
-// CHECK-NEXT: 37:15: s: static-method from 37:3 to 37:45 in 31:7
-// CHECK-NEXT: 38:8: m: instance-method from 38:3 to 38:21 in 31:7
-// CHECK-NEXT: 39:14: count: static-property from 39:3 to 39:14 in 31:7
-// CHECK-NEXT: 40:24: limit: static-property definition from 40:3 to 40:32 in 31:7
-// CHECK-NEXT: 41:15: Base: using from 41:3 to 41:15 in 31:7
-// CHECK-NEXT: 42:15: inherited: using from 42:3 to 42:15 in 31:7
-// CHECK-NEXT: 43:15: friendly: function definition from 43:3 to 43:28
-// CHECK-NEXT: 44:15: declared_friend: function from 44:3 to 44:32
-// CHECK-NEXT: 45:16: Later: class from 45:10 to 45:16
-// CHECK-NEXT: 48:8: Two: struct definition from 48:1 to 48:24
-// CHECK-NEXT: 48:18: a: field definition from 48:14 to 48:18 in 48:8
-// CHECK-NEXT: 48:21: b: field definition from 48:14 to 48:21 in 48:8
-// CHECK-NEXT: 49:9: s: static-method definition -> 37:15 from 49:1 to 55:1 in 31:7
-// CHECK-NEXT: 49:15: n: param definition from 49:11 to 49:15 in 37:15
-// CHECK-NEXT: 50:14: kept: variable definition from 50:3 to 50:14 in 37:15
-// CHECK-NEXT: 51:14: external: variable from 51:3 to 51:14
-// CHECK-NEXT: 52:8: function: function from 52:3 to 52:20
-// CHECK-NEXT: 53:9: first: variable definition from 53:9 to 53:9 in 37:15
-// CHECK-NEXT: 53:16: other: variable definition from 53:16 to 53:16 in 37:15
-// CHECK-NEXT: 54:8: lambda: variable definition from 54:3 to 54:60 in 37:15
-// CHECK-NEXT: 54:19: operator(): instance-method definition from 54:19 to 54:60 in 37:15
-// CHECK-NEXT: 54:24: in_lambda: param definition from 54:20 to 54:24 in 37:15
-// CHECK-NEXT: 54:41: local: variable definition from 54:37 to 54:49 in 37:15
-// CHECK-NEXT: 56:8: count: static-property definition -> 39:14 from 56:1 to 56:16 in 31:7
-// CHECK-NEXT: 58:28: Small: concept definition from 58:1 to 58:48
-// CHECK-NEXT: 59:27: Vector: struct definition from 59:1 to 62:1
-// CHECK-NEXT: 60:9: value_type: type-alias definition from 60:3 to 60:22 in 59:27
-// CHECK-NEXT: 61:5: data: field definition from 61:3 to 61:5 in 59:27
-// CHECK-NEXT: 63:20: Vector: struct definition from 63:1 to 63:34
-// CHECK-NEXT: 64:26: Alias: type-alias definition from 64:1 to 64:42
-// CHECK-NEXT: 65:22: zero: variable definition from 65:1 to 65:31
-// CHECK-NEXT: 69:6: c_function: function from 69:1 to 69:21
-// CHECK-NEXT: 73:27: Primary: struct definition from 73:1 to 73:52
-// CHECK-NEXT: 73:41: member: instance-method from 73:37 to 73:49 in 73:27
-// CHECK-NEXT: 74:20: Primary: struct -> 75:20 from 74:1 to 74:31
-// CHECK-NEXT: 75:20: Primary: struct definition from 75:1 to 75:89
-// CHECK-NEXT: 75:44: self: field definition from 75:35 to 75:44 in 75:20
-// CHECK-NEXT: 75:65: other: field definition from 75:50 to 75:65 in 75:20
-// CHECK-NEXT: 75:76: member: instance-method from 75:72 to 75:86 in 75:20
-// CHECK-NEXT: 76:27: Primary: struct definition from 76:1 to 76:64
-// CHECK-NEXT: 76:46: member: instance-method from 76:42 to 76:61 in 76:27
-// CHECK-NEXT: 77:32: member: instance-method definition from 77:1 to 77:59 in 73:27
-// CHECK-NEXT: 77:44: c: param definition from 77:39 to 77:44 in 77:32
-// CHECK-NEXT: 78:22: twice: function from 78:1 to 78:29
-// CHECK-NEXT: 79:17: twice: function from 79:1 to 79:26
-// CHECK-NEXT: 80:5: use_twice: variable definition from 80:1 to 80:24
-// CHECK-NEXT: 81:17: twice: function definition -> 79:17 from 81:1 to 81:60
-// CHECK-NEXT: 81:27: redeclared: param definition from 81:23 to 81:27 in 79:17
-// CHECK-NEXT: 85:8: Holder: struct definition from 85:1 to 85:44
-// CHECK-NEXT: 85:24: Elsewhere: struct from 85:17 to 85:24
-// CHECK-NEXT: 85:35: pointer: field definition from 85:17 to 85:35 in 85:8
-// CHECK-NEXT: 86:6: lambdas: function definition from 86:1 to 91:1
-// CHECK-NEXT: 87:8: bare: variable definition from 87:3 to 87:19 in 86:6
-// CHECK-NEXT: 87:18: operator(): instance-method definition from 87:18 to 87:19 in 86:6
-// CHECK-NEXT: 88:10: converted: variable definition from 88:3 to 88:25 in 86:6
-// CHECK-NEXT: 89:14: later: variable definition from 89:3 to 89:14 in 86:6
-// CHECK-NEXT: 90:31: builtin: variable definition from 90:3 to 90:31 in 86:6
+// CHECK: 5:11: A: namespace from 5:1 to 11:1
+// CHECK-NEXT: 5:14: B: namespace from 5:1 to 11:1 in 5:11
+// CHECK-NEXT: 6:18: v: namespace from 6:1 to 10:1 in 5:14
+// CHECK-NEXT: 7:11: : namespace from 7:1 to 9:1 in 6:18
+// CHECK-NEXT: 8:5: in_unnamed: variable definition from 8:1 to 8:5 in 7:11
+// CHECK-NEXT: 8:17: second: variable definition from 8:1 to 8:17 in 7:11
+// CHECK-NEXT: 12:11: C: namespace-alias definition from 12:1 to 12:18
+// CHECK-NEXT: 14:8: S: struct -> 15:8 from 14:1 to 14:8
+// CHECK-NEXT: 15:8: S: struct definition from 15:1 to 23:1
+// CHECK-NEXT: 16:3: : struct definition from 16:3 to 18:3 in 15:8
+// CHECK-NEXT: 17:9: in_struct: field definition from 17:5 to 17:9 in 16:3
+// CHECK-NEXT: 18:5: member: field definition from 16:3 to 18:5 in 15:8 of 16:3
+// CHECK-NEXT: 19:3: : union definition from 19:3 to 21:3 in 15:8
+// CHECK-NEXT: 20:11: in_union: field definition from 20:5 to 20:11 in 19:3
+// CHECK-NEXT: 24:12: E: enum definition from 24:1 to 24:25
+// CHECK-NEXT: 24:16: X: enumerator definition from 24:16 to 24:20 in 24:12
+// CHECK-NEXT: 24:23: Y: enumerator definition from 24:23 to 24:23 in 24:12
+// CHECK-NEXT: 25:9: : struct definition from 25:9 to 26:1
+// CHECK-NEXT: 26:3: Named: type-alias definition from 25:1 to 26:3
+// CHECK-NEXT: 28:8: Base: struct definition from 28:1 to 31:1
+// CHECK-NEXT: 29:3: Base: constructor from 29:3 to 29:11 in 28:8
+// CHECK-NEXT: 30:7: inherited: field definition from 30:3 to 30:7 in 28:8
+// CHECK-NEXT: 32:7: K: class definition from 32:1 to 48:1
+// CHECK-NEXT: 34:3: K: constructor from 34:3 to 34:5 in 32:7
+// CHECK-NEXT: 35:3: ~K: destructor from 35:3 to 35:6 in 32:7
+// CHECK-NEXT: 36:3: operator const char*: conversion-func from 36:3 to 36:27 in 32:7
+// CHECK-NEXT: 37:22: operator T*: conversion-func from 37:3 to 37:35 in 32:7
+// CHECK-NEXT: 38:15: s: static-method from 38:3 to 38:45 in 32:7
+// CHECK-NEXT: 39:8: m: instance-method from 39:3 to 39:21 in 32:7
+// CHECK-NEXT: 40:14: count: static-property from 40:3 to 40:14 in 32:7
+// CHECK-NEXT: 41:24: limit: static-property definition from 41:3 to 41:32 in 32:7
+// CHECK-NEXT: 42:15: Base: using from 42:3 to 42:15 in 32:7
+// CHECK-NEXT: 43:15: inherited: using from 43:3 to 43:15 in 32:7
+// CHECK-NEXT: 44:15: friendly: function definition from 44:3 to 44:28
+// CHECK-NEXT: 45:15: declared_friend: function from 45:3 to 45:32
+// CHECK-NEXT: 46:16: Later: class from 46:10 to 46:16
+// CHECK-NEXT: 49:8: Two: struct definition from 49:1 to 49:24
+// CHECK-NEXT: 49:18: a: field definition from 49:14 to 49:18 in 49:8
+// CHECK-NEXT: 49:21: b: field definition from 49:14 to 49:21 in 49:8
+// CHECK-NEXT: 50:9: s: static-method definition -> 38:15 from 50:1 to 56:1 in 32:7
+// CHECK-NEXT: 50:15: n: param definition from 50:11 to 50:15 in 38:15
+// CHECK-NEXT: 51:14: kept: variable definition from 51:3 to 51:14 in 38:15
+// CHECK-NEXT: 52:14: external: variable from 52:3 to 52:14
+// CHECK-NEXT: 53:8: function: function from 53:3 to 53:20
+// CHECK-NEXT: 54:9: first: variable definition from 54:9 to 54:9 in 38:15
+// CHECK-NEXT: 54:16: other: variable definition from 54:16 to 54:16 in 38:15
+// CHECK-NEXT: 55:8: lambda: variable definition from 55:3 to 55:60 in 38:15
+// CHECK-NEXT: 55:19: operator(): instance-method definition from 55:19 to 55:60 in 38:15
+// CHECK-NEXT: 55:24: in_lambda: param definition from 55:20 to 55:24 in 38:15
+// CHECK-NEXT: 55:41: local: variable definition from 55:37 to 55:49 in 38:15
+// CHECK-NEXT: 57:8: count: static-property definition -> 40:14 from 57:1 to 57:16 in 32:7
+// CHECK-NEXT: 59:28: Small: concept definition from 59:1 to 59:48
+// CHECK-NEXT: 60:27: Vector: struct definition from 60:1 to 63:1
+// CHECK-NEXT: 61:9: value_type: type-alias definition from 61:3 to 61:22 in 60:27
+// CHECK-NEXT: 62:5: data: field definition from 62:3 to 62:5 in 60:27
+// CHECK-NEXT: 64:20: Vector: struct definition from 64:1 to 64:34
+// CHECK-NEXT: 65:26: Alias: type-alias definition from 65:1 to 65:42
+// CHECK-NEXT: 66:22: zero: variable definition from 66:1 to 66:31
+// CHECK-NEXT: 70:6: c_function: function from 70:1 to 70:21
+// CHECK-NEXT: 74:8: Polymorphic: struct definition from 74:1 to 78:1
+// CHECK-NEXT: 75:11: ~Polymorphic: destructor from 75:3 to 75:24 in 74:8
+// CHECK-NEXT: 76:24: clone: instance-method from 76:3 to 76:32 in 74:8
+// CHECK-NEXT: 77:11: operator int: conversion-func from 77:3 to 77:24 in 74:8
+// CHECK-NEXT: 79:8: Derived: struct definition from 79:1 to 83:1
+// CHECK-NEXT: 80:3: ~Derived: destructor from 80:3 to 80:12 in 79:8
+// CHECK-NEXT: 80:3: ~Derived -> 75:11 [override]
+// CHECK-NEXT: 81:12: clone: instance-method from 81:3 to 81:26 in 79:8
+// CHECK-NEXT: 81:12: clone -> 76:24 [override]
+// CHECK-NEXT: 82:3: operator int: conversion-func from 82:3 to 82:18 in 79:8
+// CHECK-NEXT: 82:3: operator int -> 77:11 [override]
+// CHECK-NEXT: 84:6: types: function definition from 84:1 to 88:1
+// CHECK-NEXT: 84:25: by_reference: param definition from 84:12 to 84:25 in 84:6 of 26:3
+// CHECK-NEXT: 84:41: es: param definition from 84:39 to 84:45 in 84:6 of 24:12
+// CHECK-NEXT: 85:16: pointer: variable definition from 85:3 to 85:16 in 84:6 of 65:26
+// CHECK-NEXT: 86:7: function: variable definition from 86:3 to 86:17 in 84:6
+// CHECK-NEXT: 87:8: deduced: variable definition from 87:3 to 87:22 in 84:6
+// CHECK-NEXT: 91:27: Primary: struct definition from 91:1 to 91:52
+// CHECK-NEXT: 91:41: member: instance-method from 91:37 to 91:49 in 91:27
+// CHECK-NEXT: 92:20: Primary: struct -> 93:20 from 92:1 to 92:31
+// CHECK-NEXT: 93:20: Primary: struct definition from 93:1 to 93:89
+// CHECK-NEXT: 93:44: self: field definition from 93:35 to 93:44 in 93:20 of 93:20
+// CHECK-NEXT: 93:65: other: field definition from 93:50 to 93:65 in 93:20 of 91:27
+// CHECK-NEXT: 93:76: member: instance-method from 93:72 to 93:86 in 93:20
+// CHECK-NEXT: 94:27: Primary: struct definition from 94:1 to 94:64
+// CHECK-NEXT: 94:46: member: instance-method from 94:42 to 94:61 in 94:27
+// CHECK-NEXT: 95:32: member: instance-method definition from 95:1 to 95:59 in 91:27
+// CHECK-NEXT: 95:44: c: param definition from 95:39 to 95:44 in 95:32
+// CHECK-NEXT: 96:22: twice: function from 96:1 to 96:29
+// CHECK-NEXT: 97:17: twice: function from 97:1 to 97:26
+// CHECK-NEXT: 98:5: use_twice: variable definition from 98:1 to 98:24
+// CHECK-NEXT: 99:17: twice: function definition -> 97:17 from 99:1 to 99:60
+// CHECK-NEXT: 99:27: redeclared: param definition from 99:23 to 99:27 in 97:17
+// CHECK-NEXT: 103:8: Holder: struct definition from 103:1 to 103:44
+// CHECK-NEXT: 103:24: Elsewhere: struct from 103:17 to 103:24
+// CHECK-NEXT: 103:35: pointer: field definition from 103:17 to 103:35 in 103:8 of 103:24
+// CHECK-NEXT: 104:6: lambdas: function definition from 104:1 to 109:1
+// CHECK-NEXT: 105:8: bare: variable definition from 105:3 to 105:19 in 104:6
+// CHECK-NEXT: 105:18: operator(): instance-method definition from 105:18 to 105:19 in 104:6
+// CHECK-NEXT: 106:10: converted: variable definition from 106:3 to 106:25 in 104:6
+// CHECK-NEXT: 107:14: later: variable definition from 107:3 to 107:14 in 104:6 of 103:24
+// CHECK-NEXT: 108:31: builtin: variable definition from 108:3 to 108:31 in 104:6
 // CHECK-NOT: {{.}}

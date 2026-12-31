@@ -1,4 +1,5 @@
 //===- Classes.cpp - Complete classes and their implicit members ----------===//
+#include "Front/References.h"
 #include "Front/Unit.h"
 
 namespace lamvil::front {
@@ -608,6 +609,8 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
           if (g->parent == b.record && isSameSignature(f, *g))
             found = g;
       overrides |= found != nullptr;
+      if (found && u.references)
+        u.references->addOverride(f, *found);
       if (found ? !check(*found) : !self(self, *b.record))
         return false;
     }
