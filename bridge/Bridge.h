@@ -45,7 +45,11 @@ public:
 
   // The entries of its tables and of ours have the same indices.
   ModuleInfo info;
-  uint32_t symbolId(llvm::Value *v);
+  // Whether `v` is a variable that the passes left without a use.
+  bool isDead(const llvm::Value &v) const {
+    const auto it = symbol_ids.find(&v);
+    return it != symbol_ids.end() && info.symbols[it->second].is_dead;
+  }
 
 private:
   struct CallInfo {
@@ -97,6 +101,8 @@ private:
   std::vector<llvm::unique_value> atomics;
 
   TypeId typeId(llvm::Type *t);
+  // Not after a code generator, which adds symbols to `info` only.
+  uint32_t symbolId(llvm::Value *v);
   void setLinkage(lamvil::SymbolInfo &s, const llvm::GlobalValue &gv);
   // Index of the group that `go` is in, or ~0.
   uint32_t comdatId(const llvm::GlobalObject &go);

@@ -230,6 +230,7 @@ uint32_t Bridge::symbolId(Value *v) {
   }
   auto [it, is_new] = symbol_ids.try_emplace(v, symbols.size());
   if (is_new) {
+    assert(symbols.size() == info.symbols.size());
     symbols.push_back(v);
     if (auto *gv = dyn_cast<GlobalValue>(v); gv && tm) {
       s.is_dso_local = tm->shouldAssumeDSOLocal(gv);

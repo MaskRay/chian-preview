@@ -207,7 +207,7 @@ std::string Compiler::optimize() {
     if (result.is_dead[i])
       f->eraseFromParent();
   for (GlobalVariable &v : make_early_inc_range(m->globals()))
-    if (b.info.symbols[b.symbolId(&v)].is_dead) {
+    if (b.isDead(v)) {
       v.replaceAllUsesWith(PoisonValue::get(v.getType()));
       v.eraseFromParent();
     }
