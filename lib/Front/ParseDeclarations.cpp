@@ -2369,7 +2369,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
       DeclTree *const outer = tt ? static_cast<DeclTree *>(tt) : c;
       c->symbol = outer->symbol = existing;
       ClassTree *old;
-      if (existing->kind == SymbolKind::Template) {
+      if (existing->kind == SymbolKind::Template && patternOf(*existing) &&
+          patternOf(*existing)->kind == DeclTreeKind::Class) {
         auto *old_template = as<TemplateTree>(existing->tree);
         // Only a friend declaration in another template has named it: its parameters have the wrong depth.
         if (tt && !s.is_friend && existing->is_hidden && old_template->depth != tt->depth && !trial_depth) {

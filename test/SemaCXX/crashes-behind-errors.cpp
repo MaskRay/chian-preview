@@ -148,3 +148,5 @@ void f() { printf("", c); }
 // RUN: printf 'namespace { int twice; }\nint twice;\nvoid f() { g<twice>(1); }\n' > %t.ambiguous.cpp && not lamvil++ -fno-clang -fsyntax-only %t.ambiguous.cpp 2>/dev/null
 // A using-declaration that names a namespace has no members that could be reopened.
 // RUN: printf 'namespace N { namespace M { using N::M; namespace M {} } }\n' > %t.used.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.used.cpp 2>/dev/null
+// The template that a qualified class name finds can be that of a function.
+// RUN: printf 'struct O { void operator+(auto) { class O::operator+; } };\n' > %t.operator.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 -std=c++20 %t.operator.cpp 2>/dev/null
