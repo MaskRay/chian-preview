@@ -789,7 +789,7 @@ NodeId Operators::deleteObject(const Cx &cx, NodeId e, bool is_array, bool is_gl
   return r;
 }
 
-NodeId Operators::contextualInteger(const Cx &cx, NodeId e) {
+NodeId Operators::contextualInteger(const Cx &cx, NodeId e, bool is_switch) {
   if (e == Bad || !cx.typeOf(e)->isRecord())
     return u.nodes.rvalue(cx, e);
   std::vector<QualType> to;
@@ -797,6 +797,9 @@ NodeId Operators::contextualInteger(const Cx &cx, NodeId e) {
   std::erase_if(to, [](QualType x) { return !x->isInteger(); });
   if (to.size() == 1)
     return u.init.convertCopy(cx, to[0], e, "converting to", cx.locOf(e));
+  if (is_switch && to.empty())
+    return cx.fail(cx.locOf(e),
+                   "statement requires expression of integer type ('" + u.print(cx.typeOf(e)) + "' invalid)");
   return cx.fail(cx.locOf(e), "value of type '" + u.print(cx.typeOf(e)) + "' does not convert to one integer type");
 }
 

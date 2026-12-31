@@ -398,6 +398,7 @@ private:
   ScopeRef scopeOf(const TypeTree &type, uint32_t type_base);
   ScopeRef scopeOf(QualType known);
   DepthMask maskOf(const Symbol *s) const;
+  bool isInBody(const Symbol &member) const;
   DepthMask maskOfThis(const Symbol *named) const;
   // For #pragma weak and redefine_extname: the variable or function that is not internal, or null.
   Entity *externalOf(Symbol &symbol);

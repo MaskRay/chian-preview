@@ -152,7 +152,7 @@ struct Operators : Part {
   NodeId allocate(const Cx &cx, const Allocated &a, SourceLoc loc);
   NodeId deleteObject(const Cx &cx, NodeId e, bool is_array, bool is_global, SourceLoc loc);
   // The value of a class that converts to one integer type.
-  NodeId contextualInteger(const Cx &cx, NodeId e);
+  NodeId contextualInteger(const Cx &cx, NodeId e, bool is_switch = false);
 
   // Calls.cpp: exceptions, types at run time, operands that are not evaluated
   // `e`: None to throw again.

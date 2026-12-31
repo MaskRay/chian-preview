@@ -29,3 +29,59 @@ template <class T> int value() {
   return A{1}.*p + a[2];
 }
 int instance = value<int>();
+
+// Members of the class that the function is in.
+struct B {
+  int k;
+  void f();
+  void c() const;
+  template <class U> U get();
+};
+struct Converts { operator int() const; };
+template <class T> struct Members {
+  B b, *pb, &rb;
+  const int constant;
+  mutable int changes;
+  int n, array[3], bits : 3, (*function)(int), B::*pointer;
+  Converts converts;
+  T t, *pt;
+  void wrong() {
+    b.none; // expected-error {{no member named 'none' in 'B'}}
+  }
+  void wrong_reference() { rb.none; } // expected-error {{no member named 'none' in 'B'}}
+  void wrong_conversion() { pb = 1.0; } // expected-error {{assigning to 'B *' from incompatible type 'double'}}
+  void wrong_operand() { b + 1; } // expected-error {{invalid operands to binary expression}}
+  void wrong_switch() { switch (b) {} } // expected-error {{statement requires expression of integer type ('B' invalid)}}
+  void wrong_constant() { constant = 1; } // expected-error {{cannot assign}}
+  void wrong_in_const() const { n = 1; } // expected-error {{cannot assign}}
+  B wrong_result() { return n; } // expected-error {{no viable conversion}}
+  void wrong_outside();
+  static void wrong_static() { n = 1; } // expected-error {{invalid use of member 'n' in static member function}}
+  struct Nested {
+    B own;
+    void wrong() { own.none; } // expected-error {{no member named 'none' in 'B'}}
+  };
+  Members(B &r) : b(), pb(&b), rb(r), constant(n), n(1) {}
+  void right() const {
+    static_assert(__is_same(decltype((n)), const int &) && __is_same(decltype((changes)), int &));
+    changes = 1, pb->k = 2, rb.f(), b.c(), pb->get<T>();
+  }
+  int right() {
+    static_assert(__is_same(decltype((n)), int &) && __is_same(decltype(b), B));
+    b.f(), b.get<int>(), n = t, t = n, pt = &t, bits = n, function(array[1]);
+    switch (converts) { case 1:; }
+    [this] { b.f(), n++; }();
+    [*this]() mutable { b.f(), n++; }();
+    [&](auto x) { n += x; }(1);
+    b.*pointer = constant;
+    int n = this->n;
+    return n;
+  }
+  friend int other(Members &x) { return x.n + x.b.k; }
+};
+template <class T> void Members<T>::wrong_outside() { b.none; } // expected-error {{no member named 'none' in 'B'}}
+int use(B &b) {
+  Members<int> m(b);
+  static_cast<const Members<int> &>(m).right();
+  return m.right() + other(m);
+}

@@ -993,19 +993,23 @@ static bool isKnownConstant(const Symbol &s) {
 
 // It has the same type in all instances, and its value matters for no other type.
 static bool isKnownVariable(const Symbol &s) {
-  if (!s.is_local || s.kind != SymbolKind::Variable || s.is_pack || !s.tree ||
-      (s.tree->kind != DeclTreeKind::Variable && s.tree->kind != DeclTreeKind::Param))
+  if (s.is_pack || !s.tree ||
+      !(s.kind == SymbolKind::Field ||
+        (s.is_local && s.kind == SymbolKind::Variable &&
+         (s.tree->kind == DeclTreeKind::Variable || s.tree->kind == DeclTreeKind::Param))))
     return false;
   const auto &v = *as<ValueTree>(s.tree);
-  if (!v.type || v.type->mask || (v.type->quals & QualType::Const) || (v.specifiers && v.specifiers->is_constexpr))
+  // Only a variable can be a constant.
+  const bool is_param = s.tree->kind == DeclTreeKind::Param, is_field = s.kind == SymbolKind::Field;
+  if (!v.type || v.type->mask ||
+      (!is_field && ((v.type->quals & QualType::Const) || (v.specifiers && v.specifiers->is_constexpr))))
     return false;
-  const bool is_param = s.tree->kind == DeclTreeKind::Param;
   const TypeTree *type = v.type;
-  if (type->kind == TypeTreeKind::Qualified && !is_param)
+  if (type->kind == TypeTreeKind::Qualified && !is_param && !is_field)
     return false;
   // Another reference can be constant.
   const bool is_reference = type->kind == TypeTreeKind::LValueReference || type->kind == TypeTreeKind::RValueReference;
-  if (is_reference && (is_param || (v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame))))
+  if (is_reference && (is_param || is_field || (v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame))))
     type = type->element;
   // The mask of the type has those of the class, the parameters and the bound.
   while (type->kind == TypeTreeKind::Pointer || type->kind == TypeTreeKind::Qualified ||
@@ -1016,6 +1020,17 @@ static bool isKnownVariable(const Symbol &s) {
   if (type->kind == TypeTreeKind::Auto)
     return type->builtin == TypeKind::Auto && v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame);
   return type->kind == TypeTreeKind::Builtin || type->kind == TypeTreeKind::Name;
+}
+
+// Whether a function of the class that has the member is being read.
+bool Parser::isInBody(const Symbol &member) const {
+  bool has_block = false;
+  for (const Scope *c = scope; c && c->kind != Scope::Namespace; c = c->parent) {
+    has_block |= c->kind == Scope::Block;
+    if ((c->real() ? c->real() : c) == member.scope)
+      return has_block;
+  }
+  return false;
 }
 
 // What `this` depends on, if the name of a member of another class can need it: that of a base.
@@ -1035,7 +1050,7 @@ DepthMask Parser::maskOfThis(const Symbol *named) const {
     if (owner.is_lambda || (function && function->owner == &owner && function->type && function->type->function->quals))
       mask = UsesFrame;
     if (!owner.is_lambda)
-      return c == s->scope ? mask : mask | listsBelow(owner.depth);
+      return (c->real() ? c->real() : c) == s->scope ? mask : mask | listsBelow(owner.depth);
   }
   return mask;
 }
@@ -1059,13 +1074,15 @@ DepthMask Parser::maskOf(const Symbol *declared) const {
     // A block that names something of a namespace changes nothing about it.
     if (s->kind == SymbolKind::Using && s->is_local && s->target())
       return maskOf(s->target());
-    DepthMask mask = (s->is_templated && !isKnownConstant(*s) && !isKnownVariable(*s) ? listsBelow(s->depth) : 0) |
+    DepthMask mask = (s->is_templated && !isKnownConstant(*s) && !(isKnownVariable(*s) && (s->is_local || isInBody(*s)))
+                          ? listsBelow(s->depth)
+                          : 0) |
                      (s->is_broken ? HasError : 0);
     // Parameters with a type of the last list need no other list than the type does.
     if (mask && s->tree && s->tree->kind == DeclTreeKind::Param)
       if (const DepthMask of_type = as<ParamTree>(s->tree)->type->mask; of_type & listAt(s->depth - 1))
         mask = (mask & HasError) | (of_type & ~HasPack);
-    if (s->is_local)
+    if (s->is_local || (!mask && s->is_templated))
       mask |= UsesFrame | (s->is_pack ? HasPack : 0);
     // Members of a local class need the frame that has it, and so do those of closures.
     for (const Scope *c = s->scope; c && !(mask & UsesFrame); c = c->parent)

@@ -1417,7 +1417,8 @@ std::string Nodes::whyConst(const Cx &cx, NodeId e) const {
       at = n.a;
     } else if (n.is(NodeKind::Member)) {
       const auto &f = *as<Field>(n.decl);
-      const Record &r = *cx.typeOf(n.a)->record;
+      // In a template that is no instance, the object has no record.
+      const Record &r = cx.typeOf(n.a)->isRecord() ? *cx.typeOf(n.a)->record : *as<Record>(f.scope->owner);
       if (r.is_lambda) {
         // It stands for a variable or for "this".
         if (is_const(f.type))

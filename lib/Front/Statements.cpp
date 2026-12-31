@@ -523,7 +523,8 @@ bool Statements::initStatement(const Cx &cx, const StmtTree *s, SmallVector<Node
 NodeId Statements::conditionOf(const Cx &cx, NodeId e, bool is_switch) {
   if (e == Bad || isOpen(cx, e))
     return e;
-  return u.init.fullExpression(cx, is_switch ? u.operators.contextualInteger(cx, e) : u.init.contextualBool(cx, e));
+  return u.init.fullExpression(cx, is_switch ? u.operators.contextualInteger(cx, e, /*is_switch=*/true)
+                                             : u.init.contextualBool(cx, e));
 }
 
 // The value; a declaration goes to `out`.

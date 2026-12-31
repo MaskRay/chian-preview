@@ -815,23 +815,36 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     const Field &f = as<Field>(*target);
     if (!checkAccess(cx, f, loc, naming, has_object || is_member_address ? naming : nullptr))
       return Bad;
+    // In a template that is no instance, the object has no record.
+    const Record &owner = *ownerOf(f);
+    const bool is_open = as<Class>(owner).is_open;
+    auto access = [&](NodeId whole) {
+      if (!is_open)
+        return accessField(cx, to_named(whole, f), f, loc);
+      return whole == Bad ? Bad : memberOf(cx, whole, f, loc);
+    };
     if (has_object)
-      return accessField(cx, to_named(object, f), f, loc);
+      return access(object);
     if (is_member_address)
       return memberConstant(cx, f, loc);
     const QualType this_type = thisTypeIn(cx);
+    if (is_open && this_type && this_type.element()->canonical == owner.type->canonical)
+      return access(u.classes.thisObject(cx, loc));
     const Record *own = this_type && this_type.element()->isRecord() ? this_type.element()->record : nullptr;
     const Record *named = namedOwnerOf(f, own);
     if (own && (own == named || isDerivedFrom(*own, *named)))
-      return accessField(cx, to_named(u.classes.thisObject(cx, loc), f), f, loc);
+      return access(u.classes.thisObject(cx, loc));
     if (cx.is_unevaluated || cx.member_without_object) {
       if (!cx.is_unevaluated)
         *cx.member_without_object = loc;
       // sizeof(S::x)
       const NodeId any = u.nodes.opaque(cx, u.types.pointerTo(named->type), loc);
-      return accessField(cx, u.nodes.dereference(cx, any, loc), f, loc);
+      return access(u.nodes.dereference(cx, any, loc));
     }
-    return cx.fail(loc, "invalid use of non-static data member '" + nameOf(f) + "'");
+    const Fn *const in = cx.function();
+    const bool is_in_static = in && in->is_static_member && in->parent && !in->parent->is_lambda;
+    return cx.fail(loc, is_in_static ? "invalid use of member '" + nameOf(f) + "' in static member function"
+                                     : "invalid use of non-static data member '" + nameOf(f) + "'");
   }
   case DeclKind::Template: {
     auto &tmpl = as<Tmpl>(*target);
