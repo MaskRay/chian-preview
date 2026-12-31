@@ -25,3 +25,13 @@ struct D : C {
   int operator<=>(int) const;
 };
 bool valid(C a, C b, D d) { return a < b && d < 1 && 1 >= d; }
+
+namespace several_candidates {
+// The == with the operands turned around is better than !=, but not than the == itself.
+struct A { template <class T> bool operator==(const T &) const; };
+char operator!=(A &&, const A &); // expected-note 0+{{}}
+struct B : A {};
+B b;
+bool turned = B() != b; // expected-error {{use of overloaded operator '!=' is ambiguous}}
+bool plain = B() == b;
+} // namespace several_candidates

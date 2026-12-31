@@ -1182,7 +1182,8 @@ const Candidate *Overloading::bestCandidate(const SmallVector<Candidate> &candid
       best = &c;
   is_ambiguous = false;
   for (const Candidate &c : candidates)
-    if (&c != best && (!c.function || c.function != best->function) && compareCandidates(*best, c) <= 0) {
+    if (&c != best && (!c.function || c.function != best->function || c.is_reversed != best->is_reversed) &&
+        compareCandidates(*best, c) <= 0) {
       is_ambiguous = true;
       return nullptr;
     }
