@@ -53,6 +53,35 @@ private:
 int t() { return A<int>().f() + A<char>().h(1) + S<char>().foo(); }
 } // namespace friends
 
+// The definition spells the dependent expression with a leading "::". That finds another namespace for "twin", so there
+// are two templates.
+namespace twin {
+template <class T> struct Wide {
+  static const bool value = sizeof(T) > 100;
+};
+} // namespace twin
+namespace global_scope_in_signatures {
+namespace twin {
+template <class T> struct Wide {
+  static const bool value = true;
+};
+} // namespace twin
+namespace d {
+template <class T> struct Wide {
+  static const bool value = sizeof(T) > 1;
+};
+} // namespace d
+template <bool> struct When {
+  typedef int type;
+};
+template <class T> typename When<d::Wide<T>::value>::type size(T);
+template <bool> struct Flag {};
+template <class T> int pick(Flag<twin::Wide<T>::value> *) { return 1; }
+template <class T> int pick(Flag< ::twin::Wide<T>::value> *) { return 2; }
+int t() { return size(2) + 10 * pick<int>((Flag<true> *)0) + 100 * pick<int>((Flag<false> *)0); }
+template <class T> typename When< ::global_scope_in_signatures::d::Wide<T>::value>::type size(T) { return sizeof(T); }
+} // namespace global_scope_in_signatures
+
 namespace function_types {
 typedef int F(int);
 template <class T> using Fn = T(T);
@@ -1610,5 +1639,6 @@ int main() {
   CHECK(prefetch_operands::t() == 5);
   addresses_in_names::addresses();
   CHECK(unused_constraint::f<int>() == 10);
+  CHECK(global_scope_in_signatures::t() == 214);
   return fails;
 }

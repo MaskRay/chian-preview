@@ -742,7 +742,12 @@ static void write(std::string &to, const TemplateArg &a) {
 static Identifier *textOf(Unit &u, std::string_view kind, const std::vector<EncodedPart> &parts) {
   std::string text(kind);
   const void *last = nullptr;
-  for (const EncodedPart &p : parts)
+  for (size_t i = 0; i != parts.size(); ++i) {
+    const EncodedPart &p = parts[i];
+    // `::a::X<T>::v` is equivalent to `a::X<T>::v`, where the template identifies the qualifier. Both are mangled as the
+    // first one is spelled.
+    if (p.text == "gs" && i + 2 < parts.size() && parts[i + 1].text.starts_with("sr") && parts[i + 2].means)
+      continue;
     if (const void *before = std::exchange(last, p.means); last) {
       if (last != before)
         write(text, last);
@@ -750,6 +755,7 @@ static Identifier *textOf(Unit &u, std::string_view kind, const std::vector<Enco
       write(text, p.arg);
     else
       text += (p.is_param ? "p" + std::to_string(p.list_depth) + ':' : "") + '"' + std::string(p.text) + '"';
+  }
   Identifier *id = u.lookup.special(text);
   if (!id->tag) {
     auto *e = u.arena.create<EncodedText>();
