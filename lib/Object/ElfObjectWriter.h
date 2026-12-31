@@ -74,6 +74,7 @@ private:
   // By index in Func::inlined_calls of the last function: Row::call, or 0 if it is not known yet.
   OwnedVec<uint32_t> call_numbers;
   OwnedVec<LineSequence> sequences;
+  // VariableInstance::loc is as Row::call.
   OwnedVec<VariablePlace> variables;
   // By index in ModuleInfo::files: the number in the line table.
   OwnedVec<uint32_t> file_number;

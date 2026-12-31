@@ -77,6 +77,7 @@ enum : uint16_t {
   at_linkage_name = 0x6e,
   at_addr_base = 0x73,
   at_rnglists_base = 0x74,
+  at_loclists_base = 0x8c,
   at_export_symbols = 0x89,
   at_gnu_vector = 0x2107,
 };
@@ -92,11 +93,15 @@ enum : uint8_t {
   form_exprloc = 0x18,
   form_flag_present = 0x19,
   form_addrx = 0x1b,
+  form_loclistx = 0x22,
   form_rnglistx = 0x23,
   rle_end_of_list = 0,
   rle_base_addressx = 1,
   rle_startx_length = 3,
   rle_offset_pair = 4,
+  lle_end_of_list = 0,
+  lle_base_addressx = 1,
+  lle_offset_pair = 4,
   op_deref = 0x06,
   op_const8u = 0x0e,
   op_constu = 0x10,
@@ -105,7 +110,13 @@ enum : uint8_t {
   op_plus = 0x22,
   op_plus_uconst = 0x23,
   op_reg0 = 0x50,
+  op_breg0 = 0x70,
+  op_regx = 0x90,
   op_fbreg = 0x91,
+  op_bregx = 0x92,
+  op_piece = 0x93,
+  op_implicit_value = 0x9e,
+  op_stack_value = 0x9f,
   op_addrx = 0xa1,
   op_gnu_push_tls_address = 0xe0,
   ut_compile = 1,
@@ -114,8 +125,8 @@ enum : uint8_t {
   cc_pass_by_reference = 4,
   cc_pass_by_value = 5,
 };
-// The size of the headers of .debug_addr and .debug_rnglists, and of the unit.
-constexpr uint32_t address_header = 8, range_header = 12;
+// The size of the headers of .debug_addr, and of .debug_rnglists and .debug_loclists.
+constexpr uint32_t address_header = 8, list_header = 12;
 
 using Entry = DebugEntry;
 
@@ -216,8 +227,10 @@ class DebugInfoWriter {
   OwnedVec<uint32_t> offsets;
   // Offsets in .debug_info, and the entries whose offsets belong there.
   std::vector<std::pair<uint32_t, uint32_t>> references;
-  // Index + 1 of a function in `sequences`, and of a variable in `variables`.
-  OwnedVec<uint32_t> sequence_of, place_of;
+  // Index + 1 of a function in `sequences`.
+  OwnedVec<uint32_t> sequence_of;
+  // The elements of `variables` for a variable, sorted, by Row::call << 32 | entry.
+  DenseMap<uint64_t, Slice> places;
   // By symbol: whether this file has the variable.
   OwnedVec<bool> is_defined;
 
@@ -239,9 +252,9 @@ class DebugInfoWriter {
     uint32_t begin, end, next;
   };
   OwnedVec<Range> ranges;
-  // What is in .debug_rnglists behind the header and the offsets of the lists.
-  ByteWriter range_lists;
-  OwnedVec<uint32_t> range_offsets;
+  // What is in .debug_rnglists and .debug_loclists behind the header and the offsets of the lists.
+  ByteWriter range_lists, place_lists;
+  OwnedVec<uint32_t> range_offsets, place_offsets;
   uint32_t num_addresses = 0;
 
   uint32_t addAddress(uint32_t symbol, int64_t addend) {
@@ -258,7 +271,8 @@ class DebugInfoWriter {
   void findNeeded();
   bool isPart(uint32_t entry) const;
   bool declares(uint32_t block) const;
-  void writeUnit(uint32_t line_section, uint32_t range_section);
+  void findPlaces();
+  void writeUnit(uint32_t line_section, uint32_t range_section, uint32_t place_section);
   void describeFunction(const Subprogram &p, uint32_t entry);
   void describeCode(uint32_t sequence);
   void describeRanges(uint32_t scope, uint32_t sequence);
@@ -269,10 +283,18 @@ class DebugInfoWriter {
   void writeScope(uint32_t scope, uint32_t sequence, bool has_origin);
   // The function around a variable, or 0.
   uint32_t functionOf(uint32_t entry) const;
-  void writePlace(uint32_t entry);
+  std::span<const VariablePlace> placesOf(uint32_t call, uint32_t entry) const {
+    const auto it = places.find(uint64_t(call) << 32 | entry);
+    return it != places.end() ? object.variables.slice(it->second.begin, it->second.size)
+                              : std::span<const VariablePlace>();
+  }
+  void writePlace(uint32_t call, uint32_t entry, uint32_t sequence);
   void writeConstant(const Entry &e);
   void writeVariable(uint32_t entry);
-  void writeLocation(uint32_t entry);
+  void writeLocation(uint32_t call, uint32_t entry, uint32_t sequence);
+  void describePlace(ByteWriter &out, const VariablePlace &p);
+  void describePlaces(ByteWriter &out, std::span<const VariablePlace *const> pieces);
+  void writePlaces(std::span<const VariablePlace> all, uint32_t sequence);
   void writeEntry(uint32_t entry);
   void writeChildren(uint32_t entry);
 
@@ -281,7 +303,7 @@ public:
       : object(object), m(object.m), abbrev_section(abbrev_section), address_section(address_section),
         info(object.section(info_section)), addresses(object.section(address_section)),
         abbrevs(object.section(abbrev_section).content) {}
-  void run(uint32_t line_section, uint32_t range_section);
+  void run(uint32_t line_section, uint32_t range_section, uint32_t place_section);
 };
 
 void DebugInfoWriter::end() {
@@ -368,7 +390,6 @@ void DebugInfoWriter::findNeeded() {
   is_needed.assign(num_entries, false);
   offsets.assign(num_entries, 0);
   sequence_of.assign(num_entries, 0);
-  place_of.assign(num_entries, 0);
   is_defined.assign(m.symbols.size(), false);
   for (const Definition &d : m.definitions)
     is_defined[d.symbol] = d.kind == Definition::Variable;
@@ -379,8 +400,6 @@ void DebugInfoWriter::findNeeded() {
     const uint32_t entry = m.subprograms[s.subprogram].entry;
     if (entry)
       sequence_of[entry] = i + 1, need(entry);
-    for (uint32_t j = s.first_variable; j != s.first_variable + s.num_variables; ++j)
-      place_of[object.variables[j].variable] = j + 1;
   }
   for (uint32_t i = 0; i != num_entries; ++i) {
     const Entry &e = m.debug_entries[i];
@@ -428,7 +447,21 @@ bool DebugInfoWriter::isPart(uint32_t entry) const {
   }
 }
 
-void DebugInfoWriter::writeUnit(uint32_t line_section, uint32_t range_section) {
+void DebugInfoWriter::findPlaces() {
+  auto key = [](const VariablePlace &p) { return uint64_t(p.variable.loc) << 32 | p.variable.variable; };
+  for (const auto &s : object.sequences) {
+    VariablePlace *begin = object.variables.begin() + s.first_variable, *end = begin + s.num_variables;
+    std::sort(begin, end, [&](const VariablePlace &a, const VariablePlace &b) {
+      return std::tuple(key(a), a.begin, a.fragment_begin) < std::tuple(key(b), b.begin, b.fragment_begin);
+    });
+    for (VariablePlace *p = begin, *next; p != end; p = next) {
+      next = std::find_if(p, end, [&](const VariablePlace &x) { return key(x) != key(*p); });
+      places[key(*p)] = {uint32_t(p - object.variables.begin()), uint32_t(next - p)};
+    }
+  }
+}
+
+void DebugInfoWriter::writeUnit(uint32_t line_section, uint32_t range_section, uint32_t place_section) {
   const SourceFile &file = m.files[m.unit.file];
   begin(tag_compile_unit, /*has_children=*/true);
   string(at_producer, m.unit.producer);
@@ -439,7 +472,9 @@ void DebugInfoWriter::writeUnit(uint32_t line_section, uint32_t range_section) {
   // The bases come before the first attribute that is an index.
   sectionOffset(at_addr_base, address_section, address_header);
   if (!object.sequences.empty()) {
-    sectionOffset(at_rnglists_base, range_section, range_header);
+    sectionOffset(at_rnglists_base, range_section, list_header);
+    if (place_section)
+      sectionOffset(at_loclists_base, place_section, list_header);
     add(at_low_pc, form_addr).u64(0);
     add(at_ranges, form_rnglistx).uleb(0);
     range_offsets.push(range_lists.size());
@@ -550,10 +585,10 @@ void DebugInfoWriter::writeInlinedCall(uint32_t scope, uint32_t sequence) {
 }
 
 // A variable that has its description elsewhere.
-void DebugInfoWriter::writePlace(uint32_t entry) {
+void DebugInfoWriter::writePlace(uint32_t call, uint32_t entry, uint32_t sequence) {
   begin(tags[m.debug_entries[entry].kind], /*has_children=*/false);
   reference(at_abstract_origin, entry);
-  writeLocation(entry);
+  writeLocation(call, entry, sequence);
   end();
 }
 
@@ -564,8 +599,8 @@ void DebugInfoWriter::writeScope(uint32_t scope, uint32_t sequence, bool has_ori
       continue;
     if (!has_origin)
       writeEntry(c);
-    else if (!s.call && place_of[c])
-      writePlace(c);
+    else if (!placesOf(s.call, c).empty())
+      writePlace(s.call, c, sequence);
   }
   for (uint32_t c = s.first_child; c; c = scopes[c].next_sibling) {
     if (m.debug_entries[scopes[c].entry].kind == Entry::Function) {
@@ -605,11 +640,127 @@ void DebugInfoWriter::writeVariable(uint32_t entry) {
   if (e.flags & Entry::HasValue)
     return writeConstant(e);
   // That of a function that is inlined somewhere has places where there is code.
-  if (e.value || !is_inlined[functionOf(entry)])
-    writeLocation(entry);
+  if (const uint32_t function = functionOf(entry); e.value || !is_inlined[function])
+    writeLocation(0, entry, sequence_of[function] - 1);
 }
 
-void DebugInfoWriter::writeLocation(uint32_t entry) {
+// Without what makes it a value.
+static void describeAddress(ByteWriter &out, const VariablePlace &p, uint8_t reg) {
+  switch (p.kind) {
+  case VariablePlace::FrameAddress:
+    out.u8(op_fbreg), out.sleb(p.place + p.offset);
+    return;
+  case VariablePlace::FrameWord:
+    out.u8(op_fbreg), out.sleb(p.place), out.u8(op_deref);
+    break;
+  case VariablePlace::Register:
+    if (reg < 32)
+      out.u8(op_breg0 + reg);
+    else
+      out.u8(op_bregx), out.uleb(reg);
+    out.sleb(p.offset);
+    return;
+  case VariablePlace::Constant:
+  case VariablePlace::Symbol:
+    break;
+  }
+  if (p.offset)
+    out.u8(op_plus_uconst), out.uleb(p.offset);
+}
+
+void DebugInfoWriter::describePlace(ByteWriter &out, const VariablePlace &p) {
+  const uint8_t reg = p.kind == VariablePlace::Register ? dwarfNumber(p.place, m.target.isAArch64()) : 0;
+  const uint32_t size = p.fragment_size ? p.fragment_size : m.debug_entries[p.variable.variable].extra;
+  if (p.kind == VariablePlace::Constant) {
+    if (p.is_address)
+      out.u8(op_constu), out.uleb(p.offset);
+    else
+      out.u8(op_implicit_value), out.uleb(size), out.append(&p.offset, size);
+    return;
+  }
+  if (p.kind == VariablePlace::Symbol) {
+    // Only that of a variable that is here for certain.
+    if (!is_defined[p.place])
+      return;
+    out.u8(op_addrx), out.uleb(addAddress(p.place, p.offset));
+  } else if (!p.is_address && !p.offset && p.kind != VariablePlace::FrameAddress) {
+    if (p.kind == VariablePlace::FrameWord)
+      out.u8(op_fbreg), out.sleb(p.place);
+    else if (reg < 32)
+      out.u8(op_reg0 + reg);
+    else
+      out.u8(op_regx), out.uleb(reg);
+    return;
+  } else {
+    describeAddress(out, p, reg);
+  }
+  if (!p.is_address)
+    out.u8(op_stack_value);
+}
+
+// `pieces` are sorted and do not overlap.
+void DebugInfoWriter::describePlaces(ByteWriter &out, std::span<const VariablePlace *const> pieces) {
+  if (!pieces[0]->fragment_size)
+    return describePlace(out, *pieces[0]);
+  uint32_t offset = 0;
+  auto skip = [&](uint32_t to) {
+    if (offset < to)
+      out.u8(op_piece), out.uleb(to - offset);
+  };
+  for (const VariablePlace *p : pieces) {
+    skip(p->fragment_begin);
+    describePlace(out, *p);
+    out.u8(op_piece), out.uleb(p->fragment_size);
+    offset = p->fragment_begin + p->fragment_size;
+  }
+  skip(m.debug_entries[pieces[0]->variable.variable].extra);
+}
+
+void DebugInfoWriter::writePlaces(std::span<const VariablePlace> all, uint32_t sequence) {
+  ByteWriter location;
+  // The places at the offset where a range begins.
+  OwnedVec<const VariablePlace *> pieces;
+  if (std::ranges::all_of(all, [](const VariablePlace &p) { return p.end == VariablePlace::whole_function; }) &&
+      std::ranges::all_of(all, [](const VariablePlace &p) { return !p.begin; })) {
+    for (const VariablePlace &p : all)
+      pieces.push(&p);
+    describePlaces(location, {pieces.begin(), pieces.size()});
+    if (location.size())
+      expression(at_location, location);
+    return;
+  }
+  const uint32_t code_size = object.sequences[sequence].size, first = place_lists.size();
+  bool has_place = false;
+  uint32_t i = 0;
+  for (uint32_t begin = all[0].begin; begin < code_size;) {
+    pieces.shrink(std::ranges::remove_if(pieces, [&](const VariablePlace *p) { return p->end <= begin; }).begin() -
+                  pieces.begin());
+    for (; i != all.size() && all[i].begin == begin; ++i)
+      pieces.push(&all[i]);
+    uint32_t end = i != all.size() ? all[i].begin : code_size;
+    for (const VariablePlace *p : pieces)
+      end = std::min(end, p->end);
+    location.bytes.clear();
+    if (!pieces.empty()) {
+      std::ranges::sort(pieces, {}, &VariablePlace::fragment_begin);
+      describePlaces(location, {pieces.begin(), pieces.size()});
+    }
+    if (location.size()) {
+      if (!std::exchange(has_place, true))
+        place_lists.u8(lle_base_addressx), place_lists.uleb(sequence);
+      place_lists.u8(lle_offset_pair), place_lists.uleb(begin), place_lists.uleb(end);
+      place_lists.uleb(location.size()), place_lists.append(location.bytes.begin(), location.size());
+    }
+    begin = end;
+  }
+  if (!has_place)
+    return;
+  place_lists.u8(lle_end_of_list);
+  add(at_location, form_loclistx).uleb(place_offsets.size());
+  place_offsets.push(first);
+}
+
+void DebugInfoWriter::writeLocation(uint32_t call, uint32_t entry, uint32_t sequence) {
   const Entry &e = m.debug_entries[entry];
   ByteWriter location;
   const uint32_t symbol = e.value - 1;
@@ -619,13 +770,8 @@ void DebugInfoWriter::writeLocation(uint32_t entry) {
     location.u8(op_const8u), location.u64(0), location.u8(op_gnu_push_tls_address);
   } else if (has_address) {
     location.u8(op_addrx), location.uleb(addAddress(symbol, 0));
-  } else if (place_of[entry]) {
-    const VariablePlace &p = object.variables[place_of[entry] - 1];
-    location.u8(op_fbreg), location.sleb(p.offset);
-    if (p.is_indirect)
-      location.u8(op_deref);
-    if (p.pointee_offset)
-      location.u8(op_plus_uconst), location.uleb(p.pointee_offset);
+  } else if (const std::span<const VariablePlace> all = placesOf(call, entry); !all.empty()) {
+    return writePlaces(all, sequence);
   }
   if (location.size())
     expression(at_location, location);
@@ -734,8 +880,9 @@ void DebugInfoWriter::writeChildren(uint32_t entry) {
   info.content.u8(0);
 }
 
-void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section) {
+void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section, uint32_t place_section) {
   findScopes();
+  findPlaces();
   findNeeded();
 
   ByteWriter &a = addresses.content;
@@ -748,7 +895,7 @@ void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section) {
   d.u32(0), d.u16(5), d.u8(ut_compile), d.u8(8);
   info.relocate(d.size(), ElfWriter::first_section_symbol + abbrev_section, 0, Reloc::Abs32);
   d.u32(0);
-  writeUnit(line_section, range_section);
+  writeUnit(line_section, range_section, place_section);
   for (uint32_t i = 0; i != object.sequences.size(); ++i)
     if (const uint32_t entry = m.subprograms[object.sequences[i].subprogram].entry; !entry || is_inlined[entry])
       writeCode(i);
@@ -762,12 +909,17 @@ void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section) {
   abbrevs.u8(0);
   a.set32(0, a.size() - 4);
 
-  ByteWriter &r = object.section(range_section).content;
-  const uint32_t num_lists = range_offsets.size();
-  r.u32(4 * num_lists + range_lists.size() + range_header - 4), r.u16(5), r.u8(8), r.u8(0), r.u32(num_lists);
-  for (uint32_t offset : range_offsets)
-    r.u32(4 * num_lists + offset);
-  r.append(range_lists.bytes.begin(), range_lists.size());
+  auto write_lists = [&](uint32_t section, const OwnedVec<uint32_t> &offsets, const ByteWriter &lists) {
+    ByteWriter &out = object.section(section).content;
+    const uint32_t num_lists = offsets.size();
+    out.u32(4 * num_lists + lists.size() + list_header - 4), out.u16(5), out.u8(8), out.u8(0), out.u32(num_lists);
+    for (uint32_t offset : offsets)
+      out.u32(4 * num_lists + offset);
+    out.append(lists.bytes.begin(), lists.size());
+  };
+  write_lists(range_section, range_offsets, range_lists);
+  if (place_section)
+    write_lists(place_section, place_offsets, place_lists);
 }
 
 void ElfObjectWriter::writeDebugInfo() {
@@ -776,9 +928,12 @@ void ElfObjectWriter::writeDebugInfo() {
   const uint32_t lines = elf.getSection(".debug_line", SHT_PROGBITS, 0);
   const uint32_t abbrevs = elf.getSection(".debug_abbrev", SHT_PROGBITS, 0);
   const uint32_t ranges = elf.getSection(".debug_rnglists", SHT_PROGBITS, 0);
+  const bool has_lists = std::ranges::any_of(
+      variables, [](const VariablePlace &p) { return p.begin || p.end != VariablePlace::whole_function; });
+  const uint32_t places = has_lists ? elf.getSection(".debug_loclists", SHT_PROGBITS, 0) : 0;
   const uint32_t addresses = elf.getSection(".debug_addr", SHT_PROGBITS, 0);
   const uint32_t info = elf.getSection(".debug_info", SHT_PROGBITS, 0);
   writeLineTable(lines, line_strings);
-  DebugInfoWriter(*this, info, abbrevs, addresses).run(lines, ranges);
+  DebugInfoWriter(*this, info, abbrevs, addresses).run(lines, ranges, places);
 }
 } // namespace lamvil

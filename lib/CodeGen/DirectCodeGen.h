@@ -22,7 +22,7 @@
 #pragma once
 
 #include "CodeGen/ABI.h"
-#include "CodeGen/MachineCode.h"
+#include "CodeGen/VariablePlaces.h"
 
 #include <optional>
 #include <string>
@@ -233,6 +233,22 @@ protected:
   uint32_t offset() const { return buffer.offset(); }
   void event(CodeEvent::KindTy kind, int32_t value = 0, uint8_t reg = 0) { events->push({offset(), kind, reg, value}); }
 
+  // For VariablePlaces.h, if the function has records that need it.
+  void valueEvent(ValueEvent::KindTy kind, int32_t place = 0, OpId v = OpId::None) {
+    if (logs_values)
+      value_events.push({offset(), kind, v, place});
+  }
+  // Part `part` of `v` is in the register or word.
+  void holds(ValueEvent::KindTy kind, int32_t place, OpId v, unsigned part = 0) {
+    if (logs_values)
+      valueEvent(kind, place, part || !typeOf(v).isScalar() ? OpId::None : v);
+  }
+  static int32_t blockLabel(BlockId b) { return 3 * int32_t(b); }
+  static int32_t branchLabel(uint32_t i) { return 3 * int32_t(i) + 1; }
+  static int32_t padLabel(uint32_t pad) { return 3 * int32_t(pad) + 2; }
+  OwnedVec<ValueEvent> value_events;
+  bool logs_values = false;
+
   // A branch at `pos` whose distance is not known yet, to a block or an offset.
   struct Branch {
     uint32_t pos, target;
@@ -240,6 +256,8 @@ protected:
     bool is_conditional;
   };
   OwnedVec<Branch> branches;
+  // Of the instruction that comes next. Returns its index.
+  uint32_t addBranch(BlockId b, bool is_conditional);
   // A condition in the flags: cc, or a combination of cc and cc2. These are the
   // numbers in instructions. The lowest bit inverts one.
   struct Cond {
@@ -304,6 +322,8 @@ protected:
   void assignArguments();
   void compileBlock(BlockId b);
   void compileOp(OpId op);
+  void logRecords(uint32_t list);
+  void findPlaces();
   void edge(BlockId pred, BlockId succ);
   void reserveForEdges();
 

@@ -350,6 +350,7 @@ uint32_t DebugInfo::addLocal(const Variable &v, uint32_t scope, uint32_t file, u
   e.type = typeEntry(v.type, written.of(v));
   e.file = file, e.line = line;
   e.name = nameOf(v);
+  e.extra = v.type->isReference() ? 8 : sizeOf(v.type);
   const uint32_t entry = add(e);
   // The front end puts names that the source does not have in angle brackets. The object of a structured binding has
   // that of its symbol.

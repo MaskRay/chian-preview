@@ -8,7 +8,9 @@
 // Values, registers, control flow and calls. The instructions are in the
 // subclasses of the targets.
 #include "CodeGen/DirectCodeGen.h"
-namespace lamvil { //===----------------------------------------------------------------------===//
+
+namespace lamvil {
+//===----------------------------------------------------------------------===//
 // Types
 //===----------------------------------------------------------------------===//
 
@@ -35,6 +37,7 @@ DirectCodeGen::RegLock DirectCodeGen::take(Reg r) {
   assert(!(used & bit(r)) && "register in use");
   used |= bit(r);
   zero_extended &= ~bit(r);
+  valueEvent(ValueEvent::Register, r);
   return RegLock(*this, r);
 }
 
@@ -95,6 +98,7 @@ void DirectCodeGen::bind(OpId v, unsigned part, Reg r) {
   owner[r] = uint32_t(v) * 2 + part;
   value.reg[part] = r;
   used |= bit(r);
+  holds(ValueEvent::Register, r, v, part);
   if (value.stored >> part & 1)
     clean |= bit(r);
   else
@@ -113,6 +117,7 @@ void DirectCodeGen::evict(Reg r) {
     OpId v = OpId(owner[r] / 2);
     unsigned part = owner[r] % 2;
     store(r, isFP(r) ? f64 : i64, frame(slotFor(v, part)).mem);
+    holds(ValueEvent::Frame, slotFor(v, part), v, part);
     values[v].stored |= 1 << part;
   }
   detach(r);
@@ -234,6 +239,7 @@ DirectCodeGen::RegLock DirectCodeGen::useMut(OpId v, unsigned part, Reg hint) {
     if (r != NoReg && values[v].uses == 1 && !on_edge && !locks[r]) {
       RegLock l(*this, r);
       detach(r);
+      valueEvent(ValueEvent::Register, r);
       return l;
     }
   }
@@ -247,6 +253,7 @@ DirectCodeGen::RegLock DirectCodeGen::useIn(OpId v, unsigned part, Reg r) {
   if (is_last && values[v].reg[part] == r && !locks[r]) {
     RegLock l(*this, r);
     detach(r);
+    valueEvent(ValueEvent::Register, r);
     return l;
   }
   RegLock l = claim(r);
@@ -292,11 +299,15 @@ void DirectCodeGen::define(OpId op, RegLock r, bool is_zext, unsigned part) {
     zero_extended |= bit(r);
   else
     zero_extended &= ~bit(r);
+  if (!part)
+    valueEvent(ValueEvent::Define, 0, op);
   // The uses of a global value may come earlier in the layout.
   if (!value.uses && !value.is_global)
-    return;
-  if (value.is_global)
+    return holds(ValueEvent::Register, r, op, part);
+  if (value.is_global) {
     store(r, isFP(r) ? f64 : i64, frame(slotFor(op, part)).mem);
+    holds(ValueEvent::Frame, slotFor(op, part), op, part);
+  }
   bind(op, part, r);
 }
 
@@ -488,6 +499,12 @@ DirectCodeGen::Cond DirectCodeGen::invert(Cond c) {
   return c;
 }
 
+uint32_t DirectCodeGen::addBranch(BlockId b, bool is_conditional) {
+  const uint32_t i = branches.push({offset(), 0, b, is_conditional});
+  valueEvent(ValueEvent::Jump, b == BlockId::None ? branchLabel(i) : blockLabel(b));
+  return i;
+}
+
 uint32_t DirectCodeGen::jumpIf(Cond c, BlockId b) {
   if (c.combine == Cond::And) {
     uint32_t skip = jumpOn(c.cc ^ 1, BlockId::None);
@@ -502,8 +519,10 @@ uint32_t DirectCodeGen::jumpIf(Cond c, BlockId b) {
 }
 
 void DirectCodeGen::bindBranches(uint32_t first, uint32_t last) {
-  for (; first != last; ++first)
+  for (; first != last; ++first) {
     branches[first].target = offset();
+    valueEvent(ValueEvent::Label, branchLabel(first));
+  }
 }
 
 void DirectCodeGen::jumpTo(BlockId b, bool force) {
@@ -583,12 +602,11 @@ void DirectCodeGen::edge(BlockId pred, BlockId succ) {
         RegLock r = alloc(word.is_fp);
         load(r, word, frame(copy + 8 * p).mem);
         store(r, word, slot.mem);
-        continue;
+      } else if ((*f)[in].opc != Opcode::ConstInt || !storeImm(p ? 0 : f->constBits(in), i64, slot.mem)) {
+        RegLock r = use(in, p);
+        store(r, word, slot.mem);
       }
-      if ((*f)[in].opc == Opcode::ConstInt && storeImm(p ? 0 : f->constBits(in), i64, slot.mem))
-        continue;
-      RegLock r = use(in, p);
-      store(r, word, slot.mem);
+      holds(ValueEvent::Frame, slotFor(phi, p), in, p);
     }
   }
 }
@@ -769,8 +787,9 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
     return epilogue(target);
   has_calls = true;
   max_call_frame = std::max(max_call_frame, s.stack_size);
+  valueEvent(ValueEvent::Clobber);
   if (pad != no_pad)
-    event(CodeEvent::Invoke, pad);
+    event(CodeEvent::Invoke, pad), valueEvent(ValueEvent::Jump, padLabel(pad));
   else if (may_throw)
     event(CodeEvent::Throw);
   call(target, library);
@@ -870,6 +889,7 @@ void DirectCodeGen::compileInvokeEdges(OpId op, uint32_t pad) {
     return;
   dropRegisters();
   event(CodeEvent::LandingPad, pad);
+  valueEvent(ValueEvent::Label, padLabel(pad));
   RegLock pointer = take(regs.exception), selector = take(regs.selector);
   // The next block is not reached from here, so do not cache values for it.
   on_edge = true;
@@ -883,8 +903,8 @@ void DirectCodeGen::compileLandingPad(OpId op) {
   if (ty.num_parts != 2 || ty.parts[0].is_fp || ty.parts[1].is_fp)
     return fail("landing pad type");
   // No invoke compiled so far may unwind to it, but a later one can.
-  if (!hasPhis((*f)[op].block))
-    event(CodeEvent::LandingPad, padFor((*f)[op].block));
+  if (const BlockId b = (*f)[op].block; !hasPhis(b))
+    event(CodeEvent::LandingPad, padFor(b)), valueEvent(ValueEvent::Label, padLabel(padFor(b)));
   RegLock pointer = take(regs.exception), selector = take(regs.selector);
   define(op, std::move(pointer), false, 0);
   define(op, std::move(selector), false, 1);
@@ -1147,6 +1167,9 @@ void DirectCodeGen::assignArguments() {
       value.slot = incoming(p);
     else if (value.uses && p.reg != NoReg)
       used |= bit(p.reg);
+    if (!p.is_byval)
+      p.reg != NoReg ? holds(ValueEvent::Register, p.reg, OpId(p.value))
+                     : holds(ValueEvent::Frame, incoming(p), OpId(p.value));
   }
   for (const ABIPart &p : argsOf(sig)) {
     OpId a = OpId(p.value);
@@ -1175,11 +1198,23 @@ void DirectCodeGen::assignArguments() {
 
 void DirectCodeGen::compileBlock(BlockId b) {
   block_offsets[b] = offset();
+  valueEvent(ValueEvent::Label, blockLabel(b));
+  if (logs_values)
+    for (OpId phi : f->phis(b)) {
+      valueEvent(ValueEvent::Define, 0, phi);
+      if (values[phi].slot != no_slot)
+        holds(ValueEvent::Frame, values[phi].slot, phi);
+    }
+  logRecords(f->recordsAt(b));
   for (OpId op : f->ops(b)) {
     const Op &def = (*f)[op];
     Value::KindTy kind = values[op].kind;
-    if (def.opc == Opcode::Phi || (kind != Value::Normal && kind != Value::Memory) || isDead(op))
+    if (def.opc == Opcode::Phi)
       continue;
+    if ((kind != Value::Normal && kind != Value::Memory) || isDead(op)) {
+      logRecords(f->recordsAfter(op));
+      continue;
+    }
     if (uint32_t loc = f->attachments[op].loc; loc != last_loc) {
       event(CodeEvent::Loc, loc);
       last_loc = loc;
@@ -1190,7 +1225,10 @@ void DirectCodeGen::compileBlock(BlockId b) {
       return;
     if (!operands_consumed && !isTerminator(def.opc))
       consumeOperands(op);
+    logRecords(f->recordsAfter(op));
   }
+  if (f->succs(b).empty())
+    valueEvent(ValueEvent::End);
   // Phis have used the others on the edges.
   for (OpId v : block_spills)
     if (values[v].uses)
@@ -1312,6 +1350,23 @@ void DirectCodeGen::shareSlots() {
     }
 }
 
+void DirectCodeGen::logRecords(uint32_t list) {
+  if (logs_values)
+    f->forEachRecord(list, [&](const DebugRecord &r) { valueEvent(ValueEvent::Record, &r - f->allRecords().data()); });
+}
+
+void DirectCodeGen::findPlaces() {
+  auto frame_address = [&](OpId v) -> std::optional<int64_t> {
+    int64_t offset = 0;
+    for (; isDeferred(v, Value::Address) && (*f)[f->operand(v, 1)].opc == Opcode::ConstInt; v = f->operand(v, 0))
+      offset += f->constBits(f->operand(v, 1)) * (*f)[v].extra;
+    if (isDeferred(v, Value::FrameObject))
+      return values[v].slot + offset;
+    return {};
+  };
+  findVariablePlaces(*f, m, value_events, buffer.offset(), frame_address, *out);
+}
+
 std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &code) {
   f = &func;
   info = &m.functions[i];
@@ -1332,6 +1387,8 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   copy_slots.clear();
   free_slots.clear();
   block_spills.clear();
+  value_events.clear();
+  logs_values = needsValueEvents(func);
   block_offsets.assign(f->numBlocks(), 0);
   pad_index.assign(f->numBlocks(), no_pad);
 
@@ -1361,11 +1418,8 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   }
   if (!failed())
     finish();
-  for (const DebugRecord &r : f->allRecords())
-    if (const VariableInstance &i = f->instance(r.instance); r.is_address && !r.is_erased && r.value != OpId::None &&
-                                                             i.loc < Func::first_inlined_loc &&
-                                                             isDeferred(r.value, Value::FrameObject))
-      code.variables.push({i.variable, int32_t(values[r.value].slot + r.offset), r.is_indirect, r.pointee_offset});
+  if (!failed() && f->hasRecords())
+    findPlaces();
   std::swap(buffer.code, code.bytes);
   std::swap(buffer.fixups, code.fixups);
   // Those of variadic calls are gone, those of others are in the cache.

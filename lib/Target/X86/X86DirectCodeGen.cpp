@@ -57,16 +57,17 @@ X86DirectCodeGen::Addr X86DirectCodeGen::symbolAddress(uint32_t symbol, int64_t 
 
 uint32_t X86DirectCodeGen::jump(BlockId b) {
   static constexpr uint8_t jmp[] = {0xe9, 0, 0, 0, 0};
-  branches.push({offset(), 0, b, /*is_conditional=*/false});
+  const uint32_t i = addBranch(b, /*is_conditional=*/false);
   e.bytes(jmp);
-  return branches.size() - 1;
+  valueEvent(ValueEvent::End);
+  return i;
 }
 
 uint32_t X86DirectCodeGen::jumpOn(uint8_t cc, BlockId b) {
   const uint8_t jcc[] = {0x0f, uint8_t(0x80 | cc), 0, 0, 0, 0};
-  branches.push({offset(), 0, b, /*is_conditional=*/true});
+  const uint32_t i = addBranch(b, /*is_conditional=*/true);
   e.bytes(jcc);
-  return branches.size() - 1;
+  return i;
 }
 
 void X86DirectCodeGen::call(Reg callee, uint32_t symbol) {
@@ -254,6 +255,9 @@ void X86DirectCodeGen::relax(std::span<const CodeRange> drops) {
     return offset - removed[cur];
   };
   for (CodeEvent &x : *events)
+    x.offset = new_offset(x.offset);
+  cur = 0;
+  for (ValueEvent &x : value_events)
     x.offset = new_offset(x.offset);
   cur = 0;
   for (Fixup &x : e.fixups)

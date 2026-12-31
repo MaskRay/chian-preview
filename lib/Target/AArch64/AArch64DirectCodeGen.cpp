@@ -146,19 +146,18 @@ void AArch64DirectCodeGen::lea(Reg dst, const Mem &a) {
 //===----------------------------------------------------------------------===//
 
 uint32_t AArch64DirectCodeGen::jump(BlockId b) {
-  branches.push({offset(), 0, b, /*is_conditional=*/false});
+  const uint32_t i = addBranch(b, /*is_conditional=*/false);
   e.word(B);
-  return branches.size() - 1;
+  valueEvent(ValueEvent::End);
+  return i;
 }
 
 uint32_t AArch64DirectCodeGen::jumpOn(uint8_t cc, BlockId b) {
-  if (has_far_branches) {
+  if (has_far_branches)
     e.word(Bcond | 2 << 5 | (cc ^ 1));
-    return jump(b);
-  }
-  branches.push({offset(), 0, b, /*is_conditional=*/true});
-  e.word(Bcond | cc);
-  return branches.size() - 1;
+  const uint32_t i = addBranch(b, /*is_conditional=*/!has_far_branches);
+  e.word(has_far_branches ? B : Bcond | cc);
+  return i;
 }
 
 void AArch64DirectCodeGen::call(Reg callee, uint32_t symbol) {
@@ -251,6 +250,8 @@ void AArch64DirectCodeGen::finish() {
     events->shrink(kept);
   }
   for (CodeEvent &x : *events)
+    x.offset = new_offset(x.offset);
+  for (ValueEvent &x : value_events)
     x.offset = new_offset(x.offset);
   for (Fixup &x : e.fixups)
     x.offset = new_offset(x.offset);

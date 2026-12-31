@@ -131,7 +131,8 @@ struct DebugEntry {
     Function,
     // A block with declarations of its own.
     Block,
-    // value: the number of the symbol + 1, or 0 for a local one. With HasValue as for ValueArgument.
+    // value: the number of the symbol + 1, or 0 for a local one; extra: the size of a local one, or 0 if it is not
+    // constant. With HasValue as for ValueArgument.
     Parameter,
     Variable,
   } kind;

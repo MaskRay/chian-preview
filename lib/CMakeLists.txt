@@ -147,6 +147,7 @@ add_library(lamvil-codegen STATIC
   CodeGen/MachineCode.cpp
   CodeGen/MachineIR.cpp
   CodeGen/StackColoring.cpp
+  CodeGen/VariablePlaces.cpp
   Target/AArch64/AArch64ABI.cpp
   Target/AArch64/AArch64DirectCodeGen.cpp
   Target/AArch64/AArch64Encoder.cpp

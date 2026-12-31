@@ -1134,6 +1134,7 @@ void X86DirectCodeGen::compileThreadLocalAddress(OpId op, OpId v) {
     for (uint64_t regs = used; regs; regs &= regs - 1)
       if (Reg r = std::countr_zero(regs); owner[r] != no_owner)
         evict(r);
+    valueEvent(ValueEvent::Clobber);
     e.bytes(before);
     e.inst(x86::LEA, 8, RDI, Mem{.base = RIP, .reloc = Reloc::TLSGD, .symbol = symbol});
     e.bytes(after);

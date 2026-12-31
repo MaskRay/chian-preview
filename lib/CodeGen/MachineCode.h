@@ -30,6 +30,12 @@ struct CodeEvent {
   int32_t value = 0;
 };
 constexpr uint8_t dwarf_rbp = 6, dwarf_rsp = 7;
+inline uint8_t dwarfNumber(Reg r, bool is_aarch64) {
+  constexpr uint8_t numbers[] = {0, 2, 1, 3, 7, 6, 4, 5};
+  if (is_aarch64)
+    return isFP(r) ? r - first_fp_reg + 64 : r;
+  return isFP(r) ? r - first_fp_reg + 17 : r < 8 ? numbers[r] : r;
+}
 
 // A slice of FunctionCode::actions.
 struct LandingPadInfo {
@@ -67,14 +73,29 @@ struct MJumpTable {
 // of the function.
 enum : uint32_t { first_constant_symbol = 1u << 29, first_table_symbol = 2u << 29 };
 
-// A variable of ModuleInfo::debug_entries that is in the frame for the whole function.
+// Where a variable, or a part of it, is in a part of the code.
 struct VariablePlace {
-  uint32_t variable;
-  // From the frame pointer.
-  int32_t offset;
-  // A pointer is there, and the variable `pointee_offset` behind it.
-  bool is_indirect;
-  uint32_t pointee_offset;
+  enum KindTy : uint8_t {
+    // The address at offset `place` from the frame pointer, and what is there.
+    FrameAddress,
+    FrameWord,
+    // Number `place`.
+    Register,
+    Constant,
+    // The address of symbol `place`.
+    Symbol,
+  };
+  VariableInstance variable;
+  uint32_t begin, end;
+  // In bytes; size 0: all of the variable.
+  uint32_t fragment_begin, fragment_size;
+  KindTy kind;
+  // What `kind` says plus `offset` is the address of the variable, not its value.
+  bool is_address;
+  int32_t place;
+  int64_t offset;
+
+  static constexpr uint32_t whole_function = ~0u;
 };
 
 struct FunctionCode : EHTables {

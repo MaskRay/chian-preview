@@ -285,8 +285,8 @@ void FunctionLowering::prologue() {
 
 void FunctionLowering::recordVariable(const Variable &v) {
   const uint32_t entry = function_entry ? l.addDebugVariable(v, scope) : 0;
-  // Passes do not keep records right yet: optimized code only has the names.
-  if (l.options.opt_level || block == BlockId::None)
+  // The code generator of -O2 does not say where values are yet: its code only has the names.
+  if (l.options.opt_level >= 2 || block == BlockId::None)
     return;
   OpId slot = slotOf(v);
   const Op &def = f[slot];
@@ -299,15 +299,17 @@ void FunctionLowering::recordVariable(const Variable &v) {
   }
   if (!entry)
     return;
+  // Parameters come before the first statement. Their copies in other functions need a location, too.
+  const uint32_t at = loc ? loc : l.locationId(v.loc, scopeEntry(scope));
   DebugRecord r{};
-  r.value = slot, r.instance = f.addInstance({entry, loc});
+  r.value = slot, r.instance = f.addInstance({entry, at});
   r.is_address = true, r.is_indirect = !is_object;
   f.addRecord(r, f.last(block), block);
   // The names of a structured binding are in the object, or in the one that it refers to. Those of a tuple have no
   // alias: they are variables of their own.
   for (const Variable *b : l.debug->bindingsOf(v))
     if (const std::optional<uint64_t> offset = offsetInVariable(v, b->alias())) {
-      r.instance = f.addInstance({l.addDebugVariable(*b, scope), loc});
+      r.instance = f.addInstance({l.addDebugVariable(*b, scope), at});
       r.is_indirect = !is_object || v.type->isReference();
       r.offset = r.is_indirect ? 0 : *offset, r.pointee_offset = r.is_indirect ? *offset : 0;
       f.addRecord(r, f.last(block), block);

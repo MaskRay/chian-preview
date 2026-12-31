@@ -55,10 +55,6 @@ private:
 };
 } // namespace
 
-static uint8_t dwarfNumber(lamvil::Reg r) {
-  static constexpr uint8_t numbers[] = {0, 2, 1, 3, 7, 6, 4, 5};
-  return r < 8 ? numbers[r] : r;
-}
 // The order of the pushes.
 constexpr lamvil::Reg callee_saved[] = {lamvil::RBP, lamvil::R15, lamvil::R14, lamvil::R13, lamvil::R12, lamvil::RBX};
 
@@ -91,7 +87,7 @@ void X86Emitter::emitPrologue() {
     e.aluImm(AluOp::AND, 8, lamvil::RSP, -int64_t(frame_align));
   if (!are_saves_known)
     for (unsigned i = 0; i != saved.size(); ++i)
-      event(CodeEvent::Offset, offset(i + has_frame_pointer), dwarfNumber(saved[i]));
+      event(CodeEvent::Offset, offset(i + has_frame_pointer), dwarfNumber(saved[i], /*is_aarch64=*/false));
   are_saves_known = cfa_in_frame = true;
 }
 
@@ -128,7 +124,7 @@ void X86Emitter::emitEpilogue(bool returns) {
 void X86Emitter::setCFA(bool in_frame) {
   if (in_frame && !are_saves_known) {
     for (unsigned i = 0; i != saved.size(); ++i)
-      event(CodeEvent::Offset, -16 - 8 * int(i + has_frame_pointer), dwarfNumber(saved[i]));
+      event(CodeEvent::Offset, -16 - 8 * int(i + has_frame_pointer), dwarfNumber(saved[i], /*is_aarch64=*/false));
     are_saves_known = true;
   }
   if (in_frame == cfa_in_frame)

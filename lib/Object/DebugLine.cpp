@@ -43,9 +43,12 @@ void ElfObjectWriter::addLines(const FunctionInfo &info, uint32_t text, uint64_t
     return;
   LineSequence s{
       text, code.bytes.size(), offset, info.subprogram, rows.size(), 0, 0, variables.size(), code.variables.size()};
-  for (const VariablePlace &v : code.variables)
-    variables.push(v);
   call_numbers.assign(f.inlined_calls.size(), 0);
+  for (VariablePlace v : code.variables) {
+    uint32_t &loc = v.variable.loc;
+    loc = loc < Func::first_inlined_loc ? 0 : addInlinedCall(f, f.inlined_locs[loc - Func::first_inlined_loc].call);
+    variables.push(v);
+  }
   bool has_body = false;
   for (const CodeEvent &x : code.events) {
     if (x.kind != CodeEvent::Loc)
