@@ -392,6 +392,8 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
   if (v.initialized == State::Unknown && v.is_static_member && !v.is_noted && !cx.is_unevaluated && !cx.is_discarded &&
       !cx.errors->isQuiet())
     v.is_noted = true, u.unchecked.push(&v);
+  if (!v.is_constexpr && !v.is_used && !cx.is_unevaluated && !cx.is_discarded && !cx.errors->isQuiet())
+    u.emission.noteName(v);
   const NodeId e = u.nodes.reference(cx, &v, loc);
   if (is_named_constant)
     cx.state->named_constants.push_back(e);

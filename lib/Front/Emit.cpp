@@ -183,7 +183,12 @@ static void variablesOfTemplates(const Body &b, NodeId id, std::vector<Var *> &l
   forEachOperand(b, n, [&](NodeId operand) { variablesOfTemplates(b, operand, list); });
 }
 
-void Emission::noteConstantExpression(const Body &b, NodeId e) { variablesOfTemplates(b, e, named_in_constants); }
+void Emission::noteName(Var &v) {
+  if (!v.is_named && isOfTemplate(v))
+    v.is_named = true, named_variables.push_back(&v);
+}
+
+void Emission::noteConstantExpression(const Body &b, NodeId e) { variablesOfTemplates(b, e, named_variables); }
 
 void Emission::findDynamicInitializers(size_t &num_done) {
   for (; num_done != u.unit.definitions.size() && !u.loud.has_failed; ++num_done)
@@ -205,9 +210,9 @@ void Emission::findDynamicInitializers(size_t &num_done) {
             (!w->type.isConst() || u.constants.needsDynamicInitialization(*w)))
           w->is_used = true, u.client.first_uses.push_back(w);
     }
-  while (!named_in_constants.empty() && !u.loud.has_failed) {
-    Var &v = *named_in_constants.back();
-    named_in_constants.pop_back();
+  while (!named_variables.empty() && !u.loud.has_failed) {
+    Var &v = *named_variables.back();
+    named_variables.pop_back();
     if (!v.is_used && !v.is_defined && hasDefinition(v) && u.decls.initialize(v) &&
         (u.constants.needsDynamicInitialization(v) || needsInitializer(v)))
       v.is_used = true, u.client.first_uses.push_back(&v);

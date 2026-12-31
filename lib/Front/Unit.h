@@ -155,6 +155,8 @@ struct Var : Variable {
   const Env *env = nullptr;
   State typed = State::Unknown, initialized = State::Unknown;
   bool ignores_access = false, is_noted = false;
+  // It is in Emission::named_variables, or was.
+  bool is_named = false;
   Tmpl *tmpl = nullptr;
   const VariableTree *merged = nullptr;
 };

@@ -189,12 +189,14 @@ struct Emission : Part {
   void freeBody(Function &f);
   // A constant expression is not emitted, but the variables that it names are initialized.
   void noteConstantExpression(const Body &b, NodeId e);
+  // `v` is initialized if it is of a template, even if nothing reads it: "(void)is_registered;".
+  void noteName(Var &v);
 
 private:
   friend class Unit;
   void findDynamicInitializers(size_t &num_done);
-  // The variables of templates in constant expressions.
-  std::vector<Var *> named_in_constants;
+  // The variables of templates that expressions name.
+  std::vector<Var *> named_variables;
   bool emitInitializers();
   void defineInitializer(const Cx &cx, const SmallVector<NodeId> &statements, uint32_t priority);
   void defineThreadInitializer(const Cx &cx, const SmallVector<NodeId> &variables, bool has_guard = true);
