@@ -120,4 +120,16 @@ enum { eu = int(u.b) }; // expected-error {{expression is not an integral consta
 int runtime();
 const double dyn[] = {1, double(runtime())};
 enum { ed = int(dyn[0]) }; // expected-error {{expression is not an integral constant expression}}
+const double d2 = 2;
+auto new_inner = new int[3][int(d2)]; // expected-error {{array size is not a constant expression}}
+auto new_paren = new (int[3][int(d2)]); // expected-error {{array size is not a constant expression}}
+auto new_outer = new (int[int(d2)]);
+template <class T> struct DepElem {
+  T a[int(d2)]; // expected-error {{fields must have a constant size: 'variable length array in structure' extension will never be supported}}
+};
+template <class T> struct NonDepElem {
+  int a[int(d2)];
+};
+NonDepElem<int> non_dep_elem;
+void param_vla(int (&r)[int(d2)]);
 } // namespace folded_const_objects

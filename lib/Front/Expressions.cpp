@@ -474,15 +474,21 @@ NodeId Expressions::query(const Cx &cx, const ExprTree &e, SourceLoc loc) {
 NodeId Expressions::allocation(const Cx &cx, const Allocation &a, SourceLoc loc) {
   SmallVector<NodeId> placement, init;
   Allocated result;
-  if (!checkList(cx, a.placement, placement) || !(result.type = u.type_trees.of(cx, *a.type)))
+  const bool is_paren_array = !a.is_array && a.type->kind == TypeTreeKind::Array;
+  Cx own = cx;
+  if (a.is_array || is_paren_array)
+    own.bounds = Bounds::Constant;
+  const ExprTree *count = is_paren_array ? a.type->value : a.count;
+  if (!checkList(cx, a.placement, placement) ||
+      !(result.type = u.type_trees.of(own, is_paren_array ? *a.type->element : *a.type)))
     return Bad;
-  if (a.count && (result.count = check(cx, *a.count)) == Bad)
+  if (count && (result.count = check(cx, *count)) == Bad)
     return Bad;
   Cx inner = cx;
   inner.initialized_variable = nullptr;
   if (!checkList(inner, a.init, init))
     return Bad;
-  result.is_global = a.is_global, result.is_array = a.is_array;
+  result.is_global = a.is_global, result.is_array = a.is_array || is_paren_array;
   result.has_init = a.has_init, result.is_list = a.is_list;
   result.placement = placement, result.init = init;
   return u.operators.allocate(cx, result, loc);

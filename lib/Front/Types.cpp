@@ -351,7 +351,7 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
   Cx inner = cx;
   if (outer.bounds != Bounds::OfParameter)
     inner.bounds = Bounds::Plain;
-  const NodeId size = is_cxx ? u.operators.contextualInteger(cx, u.exprs.check(cx, *t.value))
+  const NodeId size = is_cxx ? u.operators.contextualInteger(cx, u.exprs.check(inner, *t.value))
                              : u.nodes.rvalue(cx, u.exprs.check(inner, *t.value));
   if (size == Bad)
     return {};
@@ -368,7 +368,8 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
     return outer.bounds != Bounds::OfParameter && (!is_in_function || outer.bounds == Bounds::Folded) &&
            u.constants.foldInteger(cx, size, v) && (count = v.bits, true);
   };
-  const bool may_fold = !is_quiet_instance && !is_parameter && outer.bounds != Bounds::OfParameter &&
+  const bool may_fold = !is_quiet_instance && !is_parameter && !element->is_dependent &&
+                        outer.bounds != Bounds::OfParameter && outer.bounds != Bounds::Constant &&
                         (!is_in_function || outer.bounds == Bounds::Folded);
   if (is_cxx ? (may_fold ? u.constants.foldedInteger(cx, size, count) : u.constants.constantInteger(cx, size, count))
              : is_constant_in_c()) {
@@ -386,13 +387,16 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
   }
   if (cx.failed())
     return {};
+  if (outer.bounds == Bounds::Constant)
+    return u.constants.failTo(cx, loc, "array size is not a constant expression"), QualType();
   // Statements::functionBody evaluates the bound.
   if (is_parameter)
     return is_quiet_instance ? fail("variable length array cannot be formed during template argument deduction")
                              : u.types.unboundedArrayOf(element);
   // That of a prototype has no value.
-  if (!is_cxx && !is_in_function && outer.bounds == Bounds::OfParameter)
-    return u.types.variableArrayOf(element, nullptr);
+  if (!is_in_function && outer.bounds == Bounds::OfParameter)
+    return is_quiet_instance ? fail("variable length array cannot be formed during template argument deduction")
+                             : u.types.variableArrayOf(element, nullptr);
   if (!is_in_function && !is_cxx)
     return fail("variable length array declaration not allowed at file scope");
   if (!is_in_function)

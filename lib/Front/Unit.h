@@ -396,7 +396,7 @@ struct BodyState {
 
 // What the analysis of a tree depends on. It is passed down; whoever needs another one makes a copy and changes that.
 // C: which bounds of arrays have to be constant. Folded: also those that only the compiler can evaluate.
-enum class Bounds : uint8_t { Plain, Folded, OfParameter };
+enum class Bounds : uint8_t { Plain, Folded, OfParameter, Constant };
 
 struct Cx {
   // Copied often: the pointers first, then what has 4 bytes, so that there are no holes.
