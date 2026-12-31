@@ -349,6 +349,7 @@ struct BodyState {
   OwnedVec<Region> regions = {};
   uint32_t region = 0;
   struct Jump {
+    // Null: a computed goto, to every label whose address is taken.
     const Label *label;
     uint32_t region;
     SourceLoc loc;
@@ -357,6 +358,8 @@ struct BodyState {
   uint32_t num_labels = 0;
   // Temporaries in the expression that have to be destroyed.
   unsigned num_temporaries = 0;
+  // One of them lives as long as the variable that the expression initializes.
+  bool extends_destroyed = false;
   struct Returned {
     NodeId statement;
     uint32_t scope;
@@ -1205,7 +1208,7 @@ private:
   // The names of the parameters stand for `params`.
   void nameParameters(const Cx &cx, const Fn &f, const FunctionTree &tree, std::span<Variable *const> params);
   void protect(BodyState &s, bool has_exit = false);
-  bool checkJumps(const Cx &cx);
+  bool checkJumps(const Cx &cx, bool has_error);
   // The attribute musttail: `n` returns what `s` has as the value, which was `e` before its conversion.
   NodeId tailCall(const Cx &cx, const StmtTree &s, NodeId e, NodeId n, SourceLoc loc);
   bool checkTailCall(const Cx &cx, const Node &call, SourceLoc loc);

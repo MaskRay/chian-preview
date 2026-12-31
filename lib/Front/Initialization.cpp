@@ -257,6 +257,7 @@ void Initialization::extendTemporaries(const Cx &cx, NodeId e, bool is_static) {
     if (!v->is_temporary)
       return;
     v->is_extended = true;
+    cx.state->extends_destroyed |= !is_static && needsDestructor(v->type);
     if (is_static) {
       if (!v->extended_by()) {
         auto *by = const_cast<Variable *>(as<Variable>(cx.initialized_variable));

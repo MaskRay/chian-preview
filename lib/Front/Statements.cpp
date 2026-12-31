@@ -38,9 +38,32 @@ void Statements::protect(BodyState &s, bool has_exit) {
   s.region = s.regions.size() - 1;
 }
 
-bool Statements::checkJumps(const Cx &cx) {
+// A computed goto runs no destructors, as nobody knows where it leads.
+static bool reachesLabels(const Cx &cx, const BodyState::Jump &j) {
+  const auto &regions = cx.state->regions;
+  return !cx.body().taken_labels.empty() && std::ranges::all_of(cx.body().taken_labels, [&](const Label *label) {
+    uint32_t r = j.region;
+    while (r > label->region && !regions[r].has_exit)
+      r = regions[r].outer;
+    return !label->is_defined || r == label->region;
+  });
+}
+
+bool Statements::checkJumps(const Cx &cx, bool has_error) {
   bool is_valid = true;
   for (const BodyState::Jump &j : cx.state->jumps) {
+    if (!j.label) {
+      // What has an error may take the address of others.
+      if (has_error || reachesLabels(cx, j))
+        continue;
+      cx.fail(j.loc, cx.body().taken_labels.empty()
+                         ? "indirect goto in function with no address-of-label expressions"
+                         : "cannot jump from this indirect goto statement to one of its possible targets");
+      is_valid = false;
+      if (!cx.errors->goOn())
+        break;
+      continue;
+    }
     uint32_t r = j.region;
     while (r > j.label->region)
       r = cx.state->regions[r].outer;
@@ -71,7 +94,7 @@ bool Statements::checkLabels(const Cx &cx, const StmtTree &body, bool has_error)
       if (!cx.errors->goOn())
         return false;
     }
-  return checkJumps(cx) && is_valid;
+  return checkJumps(cx, has_error) && is_valid;
 }
 
 void Statements::flushSizes(const Cx &cx, SmallVector<NodeId> &out) {
@@ -846,14 +869,27 @@ NodeId Statements::labelAddress(const Cx &cx, Identifier *name, SourceLoc loc) {
 }
 
 NodeId Statements::gotoStatement(const Cx &cx, const StmtTree &s, SourceLoc loc) {
-  if (s.kind == StmtKind::IndirectGoto) {
+  Label *label = s.kind == StmtKind::Goto ? labelNamed(cx, s.word, loc) : nullptr;
+  if (!label) {
+    auto &taken = cx.body().taken_labels;
+    const size_t num_taken = taken.size();
     NodeId e = u.nodes.rvalue(cx, u.exprs.check(cx, *s.value));
-    if (e != Bad && !isOpen(cx, e))
-      e = u.nodes.convert(cx, e, u.types.pointerTo(u.types.voidType().with(QualType::Const)), "a computed goto needs");
-    cx.body().has_computed_goto = true;
-    return e == Bad ? Bad : u.classes.statement(cx, NodeKind::IndirectGoto, loc, e);
+    if (e != Bad && cx.node(e).is(NodeKind::LabelAddress)) {
+      // "goto *&&l;" is "goto l;".
+      label = const_cast<Label *>(as<Label>(cx.node(e).decl));
+      label->is_used = true;
+      if (taken.size() != num_taken)
+        label->is_address_taken = false, taken.shrink(num_taken);
+    } else {
+      if (e != Bad && !isOpen(cx, e))
+        e = u.init.fullExpression(cx,
+                                  u.nodes.convert(cx, e, u.types.pointerTo(u.types.voidType().with(QualType::Const)),
+                                                  "a computed goto needs"));
+      cx.body().has_computed_goto = true;
+      cx.state->jumps.push({nullptr, cx.state->region, loc});
+      return e == Bad ? Bad : u.classes.statement(cx, NodeKind::IndirectGoto, loc, e);
+    }
   }
-  Label *label = labelNamed(cx, s.word, loc);
   cx.state->jumps.push({label, cx.state->region, loc});
   const NodeId n = u.classes.statement(cx, NodeKind::Goto, loc);
   cx.node(n).decl = label;
@@ -2059,7 +2095,8 @@ NodeId Statements::declareNode(const Cx &cx, Variable *v, NodeId init, SourceLoc
     const NodeId size = u.nodes.sizeOfNode(cx, v->type, loc);
     cx.node(n).b = size;
   }
-  const bool has_exit = u.init.needsDestructor(v->type) || v->attrs.rare->cleanup;
+  const bool has_exit =
+      std::exchange(cx.state->extends_destroyed, false) || u.init.needsDestructor(v->type) || v->attrs.rare->cleanup;
   if (isVariable(v->type) || has_exit || (u.options.lang.isCXX() && init != NodeId::None))
     protect(*cx.state, has_exit);
   return n;
