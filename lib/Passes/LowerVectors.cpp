@@ -576,6 +576,10 @@ void LowerVectors::lowerBinary(OpId op) {
   const Op def = (*f)[op];
   if (isMask(def.type))
     return lowerMaskLogic(op);
+  // The mask of a shift by a builtin, if the count turned out to be a constant.
+  if (const OpId mask = f->operand(op, 1); is_source && def.opc == Opcode::And && (*f)[mask].opc == Opcode::ConstSplat)
+    if (const uint64_t c = f->constBits(mask); !c || c == lowBits(elementBits(def.type)))
+      return f->replaceAllUses(op, c ? f->operand(op, 0) : mask);
   if (def.opc == Opcode::Shl || def.opc == Opcode::LShr || def.opc == Opcode::AShr)
     return lowerShift(op);
   Parts x = partsOf(f->operand(op, 0));
@@ -944,7 +948,13 @@ void LowerVectors::lowerShuffle(OpId op) {
   if (OpId x = splatOf(op); x != OpId::None) {
     if (isMask(type))
       return define(op, operandMask(x, 32, count), 32);
-    const OpId v = splat(x);
+    // Shifts take the number itself.
+    bool only_shifts = bits > 8 && !isConstant((*f)[x].opc);
+    for (UseRef u : f->uses(op)) {
+      const Opcode opc = (*f)[u.user].opc;
+      only_shifts &= u.n == 1 && (opc == Opcode::Shl || opc == Opcode::LShr || opc == Opcode::AShr);
+    }
+    const OpId v = only_shifts ? splatElements(x) : splat(x);
     Parts parts;
     for (uint32_t i = 0; i != std::max(1u, count / n); ++i)
       parts.push(temp, v);
@@ -1009,6 +1019,35 @@ void LowerVectors::lowerShuffle(OpId op) {
                          : shuffle(parts[2 * i], parts[2 * i + 1], n, [](uint32_t j, uint32_t) { return 2 * j; }));
       }
       return define(op, results);
+    }
+  }
+  if (is_source && !has_neon && bits < 32) {
+    const OpId y = partsOf(f->operand(op, 1))[0];
+    const uint32_t words = f->addWords({mask.begin(), mask.size()});
+    // PSHUFLW and PSHUFHW: each half within itself.
+    bool stays_in_half = bits == 16, is_row = bits == 8 && mask[0] <= n;
+    for (uint32_t i = 0; i != count; ++i) {
+      stays_in_half &= mask[i] < n && mask[i] / 4 == i / 4;
+      is_row &= mask[i] == mask[0] + i;
+    }
+    Parts result;
+    if (stays_in_half) {
+      result.push(temp, emit(Opcode::ShuffleVector, type, {x[0], y}, n, words));
+      return define(op, result);
+    }
+    // PSRLDQ and PSLLDQ, which shift zeros in.
+    if (is_row) {
+      const OpId zero = f->getConst(Opcode::ConstNull, type, 0);
+      auto is_zero = [&](OpId v) {
+        return (*f)[v].opc == Opcode::ConstNull || ((*f)[v].opc == Opcode::ConstSplat && !f->constBits(v));
+      };
+      const OpId low = is_zero(x[0]) ? OpId::None : emit(Opcode::ShuffleVector, type, {x[0], zero}, n, words);
+      const OpId high = is_zero(y) ? OpId::None : emit(Opcode::ShuffleVector, type, {zero, y}, n, words);
+      result.push(temp, low != OpId::None && high != OpId::None ? emit(Opcode::Or, type, {low, high})
+                        : low != OpId::None                     ? low
+                        : high != OpId::None                    ? high
+                                                                : zero);
+      return define(op, result);
     }
   }
   if (is_source && !has_neon && bits >= 32)

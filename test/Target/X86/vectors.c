@@ -75,6 +75,42 @@ typedef double real;
 #endif
 N real sum(i4 a, real x) { i4 b = a * 3 + (a > 1); return x + b[0] + b[1] + b[2] + b[3]; }
 
+// Shifts have a function for a count that is not constant.
+// CHECK-LABEL: <by_five>:
+// CHECK-NEXT:    psllw $5, %xmm0
+// CHECK-NEXT:    ret
+// CHECK-LABEL: <by_word>:
+// CHECK-NOT:     pextrw
+// CHECK:         psllw %xmm1, %xmm0
+// CHECK-LABEL: <halves>:
+// CHECK-NEXT:    pshuflw $177, %xmm0, %xmm0
+// CHECK-NEXT:    pshufhw $27, %xmm0, %xmm0
+// CHECK-NEXT:    ret
+// CHECK-LABEL: <bytes>:
+// CHECK-NEXT:    pslldq $3, %xmm0
+// CHECK-NEXT:    psrldq $5, %xmm0
+// CHECK-NEXT:    ret
+// CHECK-LABEL: <joined>:
+// CHECK-NEXT:    psrldq $3, %xmm0
+// CHECK-NEXT:    pslldq $13, %xmm1
+// CHECK-NEXT:    orps %xmm1, %xmm0
+// CHECK-NEXT:    ret
+typedef __m128i V;
+N V by_five(V a) { return _mm_slli_epi16(a, 5); }
+N V by_word(V a, int n) { return _mm_slli_epi16(a, n); }
+N V halves(V a) { return _mm_shufflehi_epi16(_mm_shufflelo_epi16(a, 0xb1), 0x1b); }
+N V bytes(V a) { return _mm_srli_si128(_mm_slli_si128(a, 3), 5); }
+N V joined(u8 a, u8 b) { return (V)__builtin_shufflevector(a, b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18); }
+void show(V v) { u64 a = (u64)v; printf("%lx %lx\n", a[0], a[1]); }
+N void shifts(V a, int n) {
+  show(by_word(a, n)); show(_mm_slli_epi32(a, n)); show(_mm_slli_epi64(a, n)); show(_mm_srli_epi16(a, n));
+  show(_mm_srli_epi32(a, n)); show(_mm_srli_epi64(a, n)); show(_mm_srai_epi16(a, n)); show(_mm_srai_epi32(a, n));
+}
+N void shuffles(V a, V b) {
+  show(by_five(a)); show(halves(a)); show(bytes(a)); show(joined((u8)a, (u8)b)); show(_mm_slli_si128(a, 16)); show(_mm_srli_si128(a, 16)); show(_mm_srli_epi32(a, 40)); show(_mm_srai_epi16(a, 40));
+  show(_mm_shuffle_epi32(a, 0x1b)); show((V)_mm_shuffle_ps((__m128)a, (__m128)b, 0x1b)); show((V)_mm_shuffle_pd((__m128d)a, (__m128d)b, 1)); show((V)_mm_shuffle_pd((__m128d)a, (__m128d)b, 2));
+}
+
 int main(void) {
   char text[80]; for (int i = 0; i < 80; i++) text[i] = i * 7 + 1; text[37] = '\n'; printf("%d\n", end(text));
   u8 c; for (int i = 0; i < 16; i++) c[i] = i * 17 + 3; c = letters(c); for (int i = 0; i < 16; i++) printf("%d ", c[i]);
@@ -87,5 +123,7 @@ int main(void) {
   m = row(m, 9); printf("%d %d %d %d\n", m[0], m[1], m[2], m[3]);
   printf("%g\n", count_up((d2){1, 2}, (d2){2, 2}, 9));
   printf("%d %g\n", less(_mm_set_ps(1, 2, 3, 4), _mm_set_ps(2, 2, __builtin_nanf(""), 5)), (double)sum(m, 0.5));
+  V v = _mm_set_epi32(0x8fedcba9, 0x76543210, 0xfedc8765, 0x12349abc); shuffles(v, _mm_set1_epi32(0x01020304));
+  for (int i = 0; i < 9; i++) shifts(v, (int[]){0, 5, 15, 16, 31, 32, 63, 64, -1}[i]);
   return 0;
 }

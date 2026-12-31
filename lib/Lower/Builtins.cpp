@@ -99,6 +99,50 @@ static unsigned floatPredicateOf(Builtin id) {
   }
 }
 
+// Element i is element index(i) of the vectors `a` and `b` of type `from`, and undefined for ~0.
+OpId FunctionLowering::shuffle(OpId a, OpId b, QualType from, QualType to,
+                               const std::function<uint32_t(uint64_t)> &index) {
+  const uint64_t count = from->count;
+  if (const auto part = vectorPartType(from); part && sizeOf(from) == 16 && count == to->count) {
+    std::vector<uint32_t> mask;
+    for (uint64_t i = 0; i != count; ++i)
+      mask.push_back(index(i));
+    return makeVectorOfParts(to, [&](uint64_t) {
+      const OpId x = vectorPart(a, from, 0), y = vectorPart(b, from, 0);
+      return append(Opcode::ShuffleVector, *part, count, {x, y}, f.addWords(mask));
+    });
+  }
+  return makeVector(to, [&](uint64_t i) {
+    const uint32_t j = index(i);
+    return j == ~0u ? undefined(l.valueType(from.element())) : vectorElement(j < count ? a : b, from, j % count);
+  });
+}
+
+// Shifts the elements of `v` by the i32 `n`. As in the instructions, all bits are shifted out if it is too large.
+OpId FunctionLowering::shiftElements(Opcode opc, OpId v, QualType type, OpId n) {
+  const uint64_t bits = 8 * sizeOf(type.element());
+  const TypeId element = l.integerType(bits);
+  const OpId in_range = compare(Pred::ULT, n, integer(l.i32, bits));
+  OpId keep = OpId::None;
+  if (opc == Opcode::AShr) {
+    n = select(in_range, n, integer(l.i32, bits - 1));
+  } else {
+    n = arithmetic(Opcode::And, n, integer(l.i32, bits - 1));
+    keep = append(Opcode::SExt, element, 0, {in_range});
+  }
+  if (bits != 32)
+    n = append(bits < 32 ? Opcode::Trunc : Opcode::ZExt, element, 0, {n});
+  auto shift = [&](OpId x, OpId by, OpId mask) {
+    const OpId shifted = arithmetic(opc, x, by);
+    return mask == OpId::None ? shifted : arithmetic(Opcode::And, shifted, mask);
+  };
+  if (const auto part = vectorPartType(type))
+    return makeVectorOfParts(type, [&](uint64_t offset) {
+      return shift(vectorPart(v, type, offset), splat(n, *part), keep == OpId::None ? keep : splat(keep, *part));
+    });
+  return makeVector(type, [&](uint64_t i) { return shift(vectorElement(v, type, i), n, keep); });
+}
+
 OpId FunctionLowering::elementwiseBuiltin(const Node &n, std::span<const NodeId> args) {
   const Builtin id = Builtin(n.extra);
   const QualType type = n.type->isVector() ? n.type.element() : n.type;
@@ -700,22 +744,7 @@ OpId FunctionLowering::builtin(const Node &n) {
 
   case Builtin::ShuffleVector: {
     OpId a = arg(0), b = arg(1);
-    const QualType type = type_of(0);
-    if (const auto part = vectorPartType(type); part && sizeOf(type) == 16 && type->count == n.type->count) {
-      std::vector<uint32_t> mask;
-      for (uint64_t i = 0; i != type->count; ++i)
-        mask.push_back(uint32_t(body[args[2 + i]].int_value));
-      return makeVectorOfParts(n.type, [&](uint64_t) {
-        const OpId x = vectorPart(a, type, 0), y = vectorPart(b, type, 0);
-        return append(Opcode::ShuffleVector, *part, mask.size(), {x, y}, f.addWords(mask));
-      });
-    }
-    return makeVector(n.type, [&](uint64_t i) {
-      const int64_t from = int64_t(body[args[2 + i]].int_value);
-      if (from < 0)
-        return undefined(l.valueType(type.element()));
-      return vectorElement(uint64_t(from) < type->count ? a : b, type, from % type->count);
-    });
+    return shuffle(a, b, type_of(0), n.type, [&](uint64_t i) { return uint32_t(body[args[2 + i]].int_value); });
   }
   case Builtin::elementwise_abs:
   case Builtin::elementwise_max:
@@ -810,6 +839,45 @@ OpId FunctionLowering::builtin(const Node &n) {
     const uint64_t at = body[args[2]].int_value & (n.type->count - 1);
     OpId v = arg(0), x = arg(1);
     return makeVector(n.type, [&](uint64_t i) { return i == at ? x : vectorElement(v, n.type, i); });
+  }
+  case Builtin::__builtin_ia32_pshufd:
+  case Builtin::__builtin_ia32_pshuflw:
+  case Builtin::__builtin_ia32_pshufhw: {
+    const uint64_t control = body[args[1]].int_value, first = id == Builtin::__builtin_ia32_pshufhw ? 4 : 0;
+    const OpId v = arg(0);
+    return shuffle(v, v, n.type, n.type,
+                   [&](uint64_t i) { return i - first < 4 ? first + (control >> 2 * (i - first) & 3) : i; });
+  }
+  case Builtin::__builtin_ia32_shufps:
+  case Builtin::__builtin_ia32_shufpd: {
+    const uint64_t control = body[args[2]].int_value, count = n.type->count;
+    const OpId a = arg(0), b = arg(1);
+    return shuffle(a, b, n.type, n.type, [&](uint64_t i) {
+      return (control >> i * (count / 2) & (count - 1)) + (i < count / 2 ? 0 : count);
+    });
+  }
+  case Builtin::__builtin_ia32_pslldqi128_byteshift:
+  case Builtin::__builtin_ia32_psrldqi128_byteshift: {
+    const uint64_t by = std::min<uint64_t>(body[args[1]].int_value & 0xff, 16);
+    const OpId v = arg(0), zero = makeVector(n.type, [&](uint64_t) { return constant(0, n.type.element()); });
+    if (id == Builtin::__builtin_ia32_pslldqi128_byteshift)
+      return shuffle(zero, v, n.type, n.type, [&](uint64_t i) { return 16 - by + i; });
+    return shuffle(v, zero, n.type, n.type, [&](uint64_t i) { return by + i; });
+  }
+  case Builtin::__builtin_ia32_psllwi128:
+  case Builtin::__builtin_ia32_pslldi128:
+  case Builtin::__builtin_ia32_psllqi128:
+  case Builtin::__builtin_ia32_psrlwi128:
+  case Builtin::__builtin_ia32_psrldi128:
+  case Builtin::__builtin_ia32_psrlqi128:
+  case Builtin::__builtin_ia32_psrawi128:
+  case Builtin::__builtin_ia32_psradi128: {
+    const std::string_view name = builtinInfo(n.extra).name;
+    const OpId v = arg(0);
+    return shiftElements(name.find("psll") != name.npos   ? Opcode::Shl
+                         : name.find("psrl") != name.npos ? Opcode::LShr
+                                                          : Opcode::AShr,
+                         v, n.type, arg(1));
   }
   case Builtin::__builtin_ia32_cmpeqps:
   case Builtin::__builtin_ia32_cmpeqpd:

@@ -1391,6 +1391,8 @@ const OperationName operations[] = {
     {"PSRAWrr", MOpcode::PSRAWrr, 0, ControlFlow::None, {specs + 620, 3}, {}, MOpcode::NONE, {Encoding::SrcReg, 0x66, 1, 0xe1, 0, 0, 0, 0}},
     {"PSRADri", MOpcode::PSRADri, 0, ControlFlow::None, {specs + 635, 3}, {fields + 1, 1}, MOpcode::NONE, {Encoding::Digit, 0x66, 1, 0x72, 4, 0, 0, 1}},
     {"PSRADrr", MOpcode::PSRADrr, 0, ControlFlow::None, {specs + 620, 3}, {}, MOpcode::NONE, {Encoding::SrcReg, 0x66, 1, 0xe2, 0, 0, 0, 0}},
+    {"PSLLDQri", MOpcode::PSLLDQri, 0, ControlFlow::None, {specs + 635, 3}, {fields + 1, 1}, MOpcode::NONE, {Encoding::Digit, 0x66, 1, 0x73, 7, 0, 0, 1}},
+    {"PSRLDQri", MOpcode::PSRLDQri, 0, ControlFlow::None, {specs + 635, 3}, {fields + 1, 1}, MOpcode::NONE, {Encoding::Digit, 0x66, 1, 0x73, 3, 0, 0, 1}},
     {"SHUFPSrri", MOpcode::SHUFPSrri, 0, ControlFlow::None, {specs + 638, 4}, {fields + 1, 1}, MOpcode::SHUFPSrmi, {Encoding::SrcReg, 0x00, 1, 0xc6, 0, 0, 0, 1}},
     {"SHUFPSrmi", MOpcode::SHUFPSrmi, Trait::MayLoad, ControlFlow::None, {specs + 642, 6}, {fields + 0, 2}, MOpcode::NONE, {Encoding::SrcMem, 0x00, 1, 0xc6, 0, 0, 0, 1}},
     {"SHUFPDrri", MOpcode::SHUFPDrri, 0, ControlFlow::None, {specs + 638, 4}, {fields + 1, 1}, MOpcode::SHUFPDrmi, {Encoding::SrcReg, 0x66, 1, 0xc6, 0, 0, 0, 1}},

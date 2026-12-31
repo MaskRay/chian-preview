@@ -296,6 +296,16 @@ void X86InstructionSelector::selectShuffle(OpId op) {
         return false;
     return true;
   };
+  // Bytes that move towards one end, and zeros behind them.
+  if (size == 1 && mask[0] != ~0u) {
+    const uint32_t first = mask[0];
+    if (matches([&](uint32_t i) { return first + i; })) {
+      if ((*f)[b].opc == Opcode::ConstNull)
+        return emit(MOpcode::PSRLDQri, {definition(result(op)), use(reg(a)), imm(first)});
+      if ((*f)[a].opc == Opcode::ConstNull)
+        return emit(MOpcode::PSLLDQri, {definition(result(op)), use(reg(b)), imm(16 - first)});
+    }
+  }
   for (bool high : {false, true})
     if (takes([&](uint32_t i) { return i / 2 + (high ? n / 2 : 0) + (i & 1) * n; }))
       return selectPacked(op, at(high ? MOpcode::PUNPCKHBWrr : MOpcode::PUNPCKLBWrr, 2 * log2Of(size)), a, b);
@@ -346,7 +356,10 @@ void X86InstructionSelector::selectShuffle(OpId op) {
         return fail("shuffle");
       low |= x << 2 * i, high |= (y - 4) << 2 * i;
     }
-    const MReg x = make(c, MOpcode::PSHUFLWri, {use(reg(a)), imm(low)});
+    constexpr unsigned same = 0xe4;
+    if (high == same)
+      return emit(MOpcode::PSHUFLWri, {definition(result(op)), use(reg(a)), imm(low)});
+    const MReg x = low == same ? reg(a) : make(c, MOpcode::PSHUFLWri, {use(reg(a)), imm(low)});
     return emit(MOpcode::PSHUFHWri, {definition(result(op)), use(x), imm(high)});
   }
   fail("shuffle");

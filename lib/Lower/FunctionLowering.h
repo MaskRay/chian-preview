@@ -342,6 +342,8 @@ class FunctionLowering {
   OpId vectorPart(OpId v, QualType type, uint64_t offset);
   // A vector of the type `part` with copies of `v`.
   OpId splat(OpId v, TypeId part);
+  OpId shuffle(OpId a, OpId b, QualType from, QualType to, const std::function<uint32_t(uint64_t)> &index);
+  OpId shiftElements(Opcode opc, OpId v, QualType type, OpId n);
   Place vectorPlace(OpId v, QualType type);
   OpId vectorElement(OpId v, QualType type, uint64_t i);
   ComplexValue complexBinary(const Node &n);
