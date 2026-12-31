@@ -25,6 +25,7 @@ void f(int n) {
     [[vendor::fallthrough]];
     g(4);
     [[clang::fallthrough]]; // expected-error {{fallthrough annotation does not directly precede switch label}}
+    static_assert(true);
     g(5);
   }
 }
@@ -51,3 +52,21 @@ template <bool B> int t(int n) {
   }
 }
 int u = t<true>(1) + t<false>(1);
+void f3(int n) {
+  switch (n) {
+  case 1:
+    [[__fallthrough__]];
+    static_assert(true);
+    static_assert(sizeof(n) == 4, "");
+  default:;
+  }
+}
+# 1 "system.h" 1 3
+inline void f4(int n) {
+  switch (n) {
+  case 1:
+    [[__fallthrough__]];
+    g(1);
+  default:;
+  }
+}

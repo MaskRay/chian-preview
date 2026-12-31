@@ -313,7 +313,13 @@ static bool checkFallthrough(const Cx &cx, const StmtTree &s) {
   auto &switches = cx.state->switches;
   if (switches.empty())
     return cx.failTo(cx.loc(s.extent), "fallthrough annotation is outside switch statement");
-  const Token *const next = cx.base + s.extent.last + 1, *const end = switches.back().end;
+  const Token *next = cx.base + s.extent.last + 1, *const end = switches.back().end;
+  // [[fallthrough]]; static_assert(true); default:
+  while (next->is(Tok::StaticAssert)) {
+    while (!next->is(Tok::Semi))
+      ++next;
+    ++next;
+  }
   // Before the first label it is never reached. The end of a switch may be in front of a label of the one around it.
   if (switches.back().first_case == NodeId::None || (switches.size() > 1 && next == end))
     return true;
@@ -484,7 +490,8 @@ NodeId Statements::check(const Cx &cx, const StmtTree &s) {
   const SourceLoc loc = cx.loc(s.extent);
   switch (s.kind) {
   case StmtKind::Null: {
-    if (s.is_fallthrough && !checkFallthrough(cx, s))
+    // clang does not look at it in system headers either.
+    if (s.is_fallthrough && !u.diags.sources.isSystem(loc) && !checkFallthrough(cx, s))
       return Bad;
     const NodeId n = u.classes.statement(cx, NodeKind::Null, loc);
     cx.node(n).extra = s.is_fallthrough;

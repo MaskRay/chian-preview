@@ -607,11 +607,9 @@ StmtTree *Parser::parseAsmStatement() {
   return s;
 }
 
-static bool isMustTail(const AttributeTree &a) { return a.rule && a.name && a.name->name == "musttail"; }
+static bool isMustTail(const AttributeTree &a) { return a.rule && a.rule->name == "musttail"; }
 
-static bool isFallthrough(const AttributeTree &a) {
-  return a.name->name == "fallthrough" && (!a.scope || a.scope->name == "gnu" || a.scope->name == "clang");
-}
+static bool isFallthrough(const AttributeTree &a) { return a.rule && a.rule->name == "fallthrough"; }
 
 static Likelihood likelihoodOf(std::span<const AttributeTree> attributes) {
   for (const AttributeTree &a : attributes)
