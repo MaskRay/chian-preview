@@ -12,6 +12,10 @@ struct Outer {
   struct Inner *next;
 };
 int use(struct P *p) { return p->x; }
+// 32 structs in one another: each is walked once, or this would take 2^32 steps.
+#define N(x) struct { x int a; } m;
+#define N8(x) N(N(N(N(N(N(N(N(x))))))))
+struct Deep { N8(N8(N8(N8()))) };
 
 // CHECK: 6:8: P: struct definition from 6:1 to 6:19
 // CHECK-NEXT: 6:16: x: field definition from 6:12 to 6:16 in 6:8
@@ -36,4 +40,6 @@ int use(struct P *p) { return p->x; }
 // CHECK-NEXT: 14:19: p: param definition from 14:9 to 14:19 in 14:5 of 6:8
 // CHECK-NEXT: 14:31: p -> 14:19 [read] in 14:5
 // CHECK-NEXT: 14:34: x -> 6:16 [read] in 14:5
-// CHECK-NOT: {{.}}
+// CHECK-NEXT: 16:9: N: macro definition from {{.*}}
+// CHECK-NEXT: 17:9: N8: macro definition from {{.*}}
+// CHECK-NEXT: 18:8: Deep: struct definition from 18:1 to 18:32

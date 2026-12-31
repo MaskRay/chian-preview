@@ -3,6 +3,7 @@
 #include "Front/Initialization.h"
 #include "Front/Parser.h"
 #include <tuple>
+#include <unordered_set>
 
 namespace lamvil::front {
 using hir::Declaration;
@@ -738,7 +739,11 @@ void References::send() {
     return true;
   };
   OwnedVec<Span> spans;
+  // A class that is defined in the type of a member is in the tree twice, and the walk would double with each level.
+  std::unordered_set<const DeclTree *> walked;
   walker.declaration = [&](const DeclTree &d) {
+    if (d.kind == DeclTreeKind::Class && !walked.insert(&d).second)
+      return false;
     if (const auto *t = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d) : nullptr;
         t && t->pattern && (t->is_specialization || t->is_member_specialization))
       specializations.insert(t->pattern);
@@ -760,6 +765,7 @@ void References::send() {
         if (const Symbol *const field = m.name->isQualified() || m.name->has_args ? nullptr : s->findKnown(m.name->id);
             field && field->kind == SymbolKind::Field)
           members[m.name] = {field, 0}, roles[m.name] |= Reference::Write;
+    return true;
   };
   for (const auto &[first, n] : names)
     base = first, walker.walk(n);
@@ -778,7 +784,7 @@ void References::send() {
   found.shrink(n);
   declareUndefined();
   addPreprocessing();
-  // A class that is defined in the type of a member is in the tree twice.
+  // An enumeration that is defined in the type of a member is walked twice.
   auto place = [](const Declaration &d) { return std::tuple(d.loc, d.kind, d.name); };
   std::ranges::stable_sort(declarations, {}, place);
   declarations.shrink(std::ranges::unique(declarations, {}, place).begin() - declarations.begin());

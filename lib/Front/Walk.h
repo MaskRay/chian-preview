@@ -21,8 +21,8 @@ public:
   bool with_operands = true;
   // Whether attributes, and what templates, classes and functions have in them, count although with_expansions is set.
   bool with_declarations = false;
-  // With them, if it is set: called for each declaration.
-  std::function<void(const DeclTree &)> declaration;
+  // With them, if it is set: called for each declaration; false leaves out what is in it.
+  std::function<bool(const DeclTree &)> declaration;
   // The function or class whose names are walked.
   const DeclTree *container = nullptr;
   // For `declaration`: it is the operator() of a lambda.
@@ -192,8 +192,8 @@ public:
       walk(d->attributes());
     if (with_declarations && d->qualified())
       walk(d->qualified()->scope()), walk(d->qualified()->args());
-    if (with_declarations && declaration)
-      declaration(*d);
+    if (with_declarations && declaration && !declaration(*d))
+      return;
     switch (d->kind) {
     case DeclTreeKind::Variable:
     case DeclTreeKind::Field:
