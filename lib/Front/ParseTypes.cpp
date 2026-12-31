@@ -345,6 +345,8 @@ bool Parser::isUnknownTypeAhead() {
     return false;
   while (p->is(Tok::Star) || p->is(Tok::Amp) || p->is(Tok::AmpAmp) || p->isQualifier())
     ++p;
+  if (p->is(Tok::LParen))
+    return p[1].is(Tok::Star) || (lang.isCXX() && (p[1].is(Tok::Amp) || p[1].is(Tok::AmpAmp)));
   return p->is(Tok::Identifier) || p->is(Tok::Operator);
 }
 
