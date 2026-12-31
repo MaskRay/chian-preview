@@ -581,7 +581,7 @@ struct Function : Entity {
   // Only what the attribute enable_if says about the arguments.
   bool is_condition = false;
   // What the constraint says, once that is known.
-  bool is_constraint_known = false, is_constraint_satisfied = false;
+  bool is_constraint_known = false, is_constraint_satisfied = false, is_constraint_pending = false;
   // The number of the builtin function with the same name; 0 if there is none.
   uint16_t builtin = 0;
   std::span<Variable *> params;

@@ -174,6 +174,12 @@ bool Deductions::satisfiesConstraints(const Function &cf) {
   if (!clause && !(t && t->has_constraint))
     return true;
   if (!f.is_constraint_known) {
+    // The clause looks for functions and finds the one that it constrains.
+    if (f.is_constraint_pending) {
+      u.loud.report(f.loc, "satisfaction of the constraint of '" + u.operators.nameOf(f) + "' depends on itself");
+      return false;
+    }
+    f.is_constraint_pending = true;
     // The clause sees the parameters and the object.
     Errors quiet(u);
     Scratch scratch;
@@ -186,6 +192,7 @@ bool Deductions::satisfiesConstraints(const Function &cf) {
       value = u.templates.holds(cx, *clause);
     f.is_constraint_satisfied = value.value_or(false);
     f.is_constraint_known = value.has_value();
+    f.is_constraint_pending = false;
   }
   return f.is_constraint_satisfied;
 }
