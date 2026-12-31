@@ -486,6 +486,8 @@ struct Cx {
   bool is_default_argument = false;
   // The initializer of a capture. Outside of functions, lambdas in it have no name for other files.
   bool is_in_capture = false;
+  // A name is only written down, for another file or to compare it, which completes no class.
+  bool is_encoded = false;
 
   Body &body() const { return state->body; }
   Fn *function() const { return state->function; }

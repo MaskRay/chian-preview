@@ -753,7 +753,7 @@ static bool encode(Unit &u, const Cx &outer, const ExprTree &e, std::vector<Enco
   Errors quiet(u);
   Scratch scratch;
   Cx cx = outer.unevaluated();
-  cx.errors = &quiet, cx.state = &scratch.state;
+  cx.errors = &quiet, cx.state = &scratch.state, cx.is_encoded = true;
   // The parameters of the function around keep their numbers.
   scratch.state.function = outer.state ? outer.function() : nullptr;
   Encoder encoder(u, cx);

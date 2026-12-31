@@ -1542,6 +1542,17 @@ int t() {
   return x;
 }
 } // namespace prefetch_operands
+// The constraint is only written in the name of the lambda: the value has an error.
+namespace unused_constraint {
+template <class T> struct Value {
+  friend int find(Value) { return 0; }
+  static const bool value = T::value;
+};
+template <class T> int f() {
+  return []() requires(T::value && Value<T>::value) || true { return 10; }();
+}
+} // namespace unused_constraint
+
 int main() {
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
@@ -1598,5 +1609,6 @@ int main() {
   CHECK(inherited_variadic::t() == 34123578);
   CHECK(prefetch_operands::t() == 5);
   addresses_in_names::addresses();
+  CHECK(unused_constraint::f<int>() == 10);
   return fails;
 }
