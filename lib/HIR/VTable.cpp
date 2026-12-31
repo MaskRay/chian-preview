@@ -264,7 +264,8 @@ bool numberVirtualFunctions(Record &r, std::span<Function *const> own, Arena &ar
     // It takes the place of the nearest function that it overrides, unless its result has to be adjusted.
     Function **nearest = nullptr;
     for (Function *&g : slots)
-      if (isSameSignature(*g, *f) && (!nearest || isDerivedFrom(*g->parent, *(*nearest)->parent)))
+      // Two of the class itself are an error, and each keeps a slot.
+      if (g->parent != &r && isSameSignature(*g, *f) && (!nearest || isDerivedFrom(*g->parent, *(*nearest)->parent)))
         nearest = &g;
     const Record *const result = nearest ? recordOfResult(*f) : nullptr;
     if (result && result != &r && !result->is_complete && result != recordOfResult(**nearest))

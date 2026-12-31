@@ -162,3 +162,5 @@ void f() { printf("", c); }
 // RUN: printf 'struct Loud;\nvoid f(int m) { Loud a[][m]; a[1]; }\n' > %t.vla.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.vla.cpp 2>/dev/null
 // A constraint that finds the function which it constrains cannot be answered.
 // RUN: printf 'struct A {};\ntemplate<class T> bool operator<(T a, T b) requires requires { a < b; };\nbool x = A() < A();\n' > %t.recursive.cpp && not lamvil++ -fno-clang -fsyntax-only -std=c++20 %t.recursive.cpp 2>&1 | grep -q "depends on itself"
+// Each of two virtual functions of a class with the same signature keeps a slot of the table.
+// RUN: printf 'template <class> struct S { virtual void f() {} virtual void f() {}\n  template <void (S::*M)()> static void g(S *p) { (p->*M)(); } };\nvoid h(S<int> *p) { S<int>::g<&S<int>::f>(p); }\n' > %t.slots.cpp && not lamvil++ -fno-clang -ferror-limit=0 -c -o %t.slots.o %t.slots.cpp 2>/dev/null
