@@ -436,7 +436,8 @@ NodeId Expressions::query(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     if (n.is(NodeKind::Member)) {
       const auto *f = as<Field>(n.decl);
       if (f->is_bit_field)
-        return cx.fail(loc, "invalid application of 'sizeof' to bit-field");
+        return cx.fail(loc, std::string("invalid application of '") + (is_alignof ? "alignof" : "sizeof") +
+                                "' to bit-field");
       align = f->align;
     } else if (n.is(NodeKind::DeclRef) && n.decl->kind != DeclKind::EnumConstant) {
       align = as<Entity>(n.decl)->attrs.align;
@@ -657,6 +658,9 @@ QualType Expressions::typeOf(const Cx &cx, const ExprTree &e, bool as_decltype) 
       if (n == Bad)
         return {};
       type = operand.cx.typeOf(n);
+      if (const Node &m = operand.cx.node(n);
+          !u.options.lang.isCXX() && m.is(NodeKind::Member) && as<Field>(m.decl)->is_bit_field)
+        return cx.failTo(cx.loc(e.extent), "invalid application of 'typeof' to bit-field"), QualType();
     }
     if (isVariablyModified(type) && cx.function())
       return evaluateOperand(cx, e, n, start);

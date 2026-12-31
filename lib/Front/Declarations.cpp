@@ -1171,8 +1171,8 @@ bool Declarations::typed(Var &v) {
     return fail();
   }
   if (t.style == InitStyle::None && !v.instance &&
-      (spec.storage == Storage::Extern || Templates::classAround(v.scope)) && !t.qualified() &&
-      (Nodes::isTemplateName(type) || u.init.containsAuto(type))) {
+      (!u.options.lang.isCXX() || spec.storage == Storage::Extern || Templates::classAround(v.scope)) &&
+      !t.qualified() && (Nodes::isTemplateName(type) || u.init.containsAuto(type))) {
     std::string words = u.print(type);
     if (words.ends_with("<>"))
       words.resize(words.size() - 2);
@@ -2235,11 +2235,23 @@ bool Declarations::completeC(const Cx &cx, EnumDecl &e, const EnumTree &t, const
         return e.completed = State::Failed, false;
       }
       value = v.bits;
+      // clang accepts the negative ones of the same size for an unsigned type.
+      const __int128 own = fixed ? wrap(value, fixed) : value;
+      if (own != value && !(value < 0 && value >= -(__int128(1) << (widthOf(fixed) - 1)))) {
+        cx.fail(cx.loc(k->value->extent),
+                "enumerator value is not representable in the underlying type '" + u.print(fixed) + "'");
+        return e.completed = State::Failed, false;
+      }
+      value = own;
       // Until the end the constant has the type of the expression, or int if that holds it.
       if (!fixed)
         type = value >= INT32_MIN && value <= INT32_MAX ? u.types.intType() : cx.typeOf(n);
     } else if (!fixed && __int128(wrap(value, type)) != value) {
       type = u.types.get(isSigned(type) && value <= INT64_MAX ? TypeKind::Long : TypeKind::ULong);
+    } else if (fixed && __int128(wrap(value, fixed)) != value) {
+      cx.fail(loc, "enumerator value " + std::to_string((long long)value) +
+                       " is not representable in the underlying type '" + u.print(fixed) + "'");
+      return e.completed = State::Failed, false;
     }
     min = std::min(min, value), max = std::max(max, value);
     auto *c = u.create<EnumConstant>(DeclKind::EnumConstant, loc, k->name, type);

@@ -529,7 +529,10 @@ NodeId Nodes::explicitCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc)
   bool valid = (type->isScalar() || type->isVector()) && (from->isScalar() || from->isVector()) &&
                !(type->isPointer() && (from->isFloat() || from->isComplex())) &&
                !(from->isPointer() && (type->isFloat() || type->isComplex()));
-  if (!valid || (type->kind == TypeKind::NullPtr && from->kind != TypeKind::NullPtr))
+  if ((type->kind == TypeKind::NullPtr && !isNullConstant(cx, e)) ||
+      (!isCXX() && from->kind == TypeKind::NullPtr && !type->isBool() && !type->isPointerLike()))
+    return cx.fail(loc, "cannot cast an object of type '" + u.print(from) + "' to '" + u.print(type) + "'");
+  if (!valid)
     return cx.fail(loc, "invalid cast from '" + u.print(from) + "' to '" + u.print(type) + "'");
   NodeId result = cast(cx, e, type, false);
   if (result == Bad)
@@ -1080,7 +1083,10 @@ NodeId Nodes::comparison(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLo
     usualArithmetic(cx, a, b);
     return arithmetic(cx, op, a, b, result, loc);
   }
-  if (ta->isPointerLike() && tb->isPointerLike()) {
+  // nullptr is equal to 0, too, but nothing has an order with it.
+  const bool has_nullptr = ta->kind == TypeKind::NullPtr || tb->kind == TypeKind::NullPtr;
+  auto is_pointer = [&](NodeId e) { return cx.typeOf(e)->isPointerLike() || (has_nullptr && isNullConstant(cx, e)); };
+  if (is_pointer(a) && is_pointer(b) && (is_equality || !has_nullptr)) {
     // clang only warns about different u.types.
     if (tb->canonical != ta->canonical)
       isNullConstant(cx, a) && !isNullConstant(cx, b) ? a = cast(cx, a, tb) : b = cast(cx, b, ta);

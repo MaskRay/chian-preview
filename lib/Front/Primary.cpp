@@ -57,6 +57,13 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return u.nodes.literal(cx, value, u.types.intType(), loc);
   }
   const std::string source(digits);
+  // Each separator is between two digits.
+  for (size_t i = source.find('\''); i != std::string::npos; i = source.find('\'', i + 1)) {
+    int (*const is_digit)(int) = prefixBase(source) == 16 ? isxdigit : isdigit;
+    if (const bool is_start = !is_digit(source[i - 1]); is_start || !is_digit(source[i + 1]))
+      return cx.fail(loc, std::string("digit separator cannot appear at ") + (is_start ? "start" : "end") +
+                              " of digit sequence");
+  }
   std::string text = source;
   std::erase(text, '\'');
   auto invalid = [&] { return literalOperatorOfNumber(cx, e, source, loc); };

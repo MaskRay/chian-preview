@@ -168,6 +168,11 @@ QualType Types::ofName(const Cx &cx, const NameTree &n) {
 // Trees
 //===----------------------------------------------------------------------===//
 
+// For typeof_unqual, which also takes _Atomic off, but not off elements.
+static QualType unqualifiedAtomic(TypeTable &types, QualType t) {
+  return t->kind == TypeKind::Atomic ? t.element().unqualified() : types.unqualified(t);
+}
+
 static const Variable *sizeVariableOf(QualType type) {
   for (; type; type = type.element()) {
     if (type->isArray() && type->is_variable && type->size_variable)
@@ -250,7 +255,7 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
       return u.encoding.typeOf(cx, t);
     Scratch scratch;
     const QualType type = u.exprs.typeOf(withState(cx, scratch), *t.value, t.kind == TypeTreeKind::Decltype);
-    return type && t.is_unqualified ? u.types.unqualified(type) : type;
+    return type && t.is_unqualified ? unqualifiedAtomic(u.types, type) : type;
   }
   case TypeTreeKind::PackElement: {
     if (Expressions::isDependent(cx, t.mask))
@@ -356,7 +361,7 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
     return u.types.complexOf(element);
   case TypeTreeKind::TypeofType: {
     const QualType type = element->isReference() ? element.element() : element;
-    return t.is_unqualified ? u.types.unqualified(type) : type;
+    return t.is_unqualified ? unqualifiedAtomic(u.types, type) : type;
   }
   case TypeTreeKind::Transform:
     return element->is_dependent ? u.encoding.typeOf(cx, t) : u.traits.transform(cx, t.transform, element, loc);
@@ -653,8 +658,10 @@ QualType Types::ofFunction(const Cx &outer, const TypeTree &t, Frame &frame, boo
   for (const QualType type : types) {
     if (Initialization::isDeducedClass(type))
       return failDeduced(outer, type, loc, " not allowed in function prototype");
-    if (!is_declaration && u.init.containsAuto(type))
-      return outer.fail(loc, "'auto' not allowed in function prototype that is not a function declaration"), QualType();
+    if ((!is_declaration || !u.options.lang.isCXX()) && u.init.containsAuto(type))
+      return outer.fail(loc, std::string("'auto' not allowed in function prototype") +
+                                 (is_declaration ? "" : " that is not a function declaration")),
+             QualType();
   }
   if (!u.options.lang.isCXX()) {
     if (!t.element)
