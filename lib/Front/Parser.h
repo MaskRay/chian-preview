@@ -431,7 +431,7 @@ private:
   NameTree *parseName(NameUse use);
   NameTree *readName(NameUse use);
   bool isNewName() const;
-  bool parseLastName(NameTree &n, const ScopeRef &r, NameUse use);
+  bool parseLastName(NameTree &n, const ScopeRef &r, NameUse use, bool is_member_access = false);
   bool parseOperator(NameTree &n, NameUse use);
   bool parseTemplateArgs(NameTree &n);
   bool parseArg(ArgTree &a);

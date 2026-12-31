@@ -219,7 +219,7 @@ ClassTree *Parser::classTreeOf(const ScopeRef &r) {
 }
 
 // The part behind the last "::": anything but a name that another "::" follows.
-bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use) {
+bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use, bool is_member_access) {
   const Token *const first = t;
   // Only some lookups read a class that waits, and conversion functions and destructors have none.
   if (ClassTree *c = classTreeOf(r); c && !c->inner)
@@ -237,7 +237,8 @@ bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use) {
     ClassTree *local = nullptr;
     if (r.kind != ScopeRef::None)
       n.symbol = lookupIn(r, n.id, Want::Any, in);
-    else if (use != NameUse::Declarator || !isNewName())
+    // Behind "." and "->" only "<" asks: a lookup reads the members that wait, which can need this name.
+    else if (is_member_access ? at(Tok::Less) : use != NameUse::Declarator || !isNewName())
       n.symbol = lookup(n.id, Want::Any, in), local = local_class;
     n.setIn(in, arena);
     if (local)
@@ -583,7 +584,7 @@ NameTree *Parser::parseMemberName(const ExprTree &object, bool is_arrow) {
     n->extent.at = rel(t);
   }
   if (!at(Tok::Identifier)) {
-    if (!parseLastName(*n, {}, NameUse::Expression))
+    if (!parseLastName(*n, {}, NameUse::Expression, /*is_member_access=*/true))
       return nullptr;
     // The symbol is one of the class of the object.
     n->symbol = nullptr, n->setIn(nullptr, arena);

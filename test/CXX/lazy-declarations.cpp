@@ -42,6 +42,16 @@ class Destroyed;
 class Destroyed { public: ~Destroyed(); };
 template <class T> class Of;
 template <class T> class Of { public: operator T() const; int n; };
+// "x.operator->" names no member of the class around it, which would need the alias that is being read.
+template <class T> T &&val();
+template <class U> class Arrow {
+  template <class T, class V = decltype(val<T>().operator->())> using En = V;
+public:
+  U i;
+  template <class T = U> En<T> operator->() { return i.operator->(); }
+  template <class T = U> En<const T> operator->() const { return i.operator->(); }
+};
+struct Pointer { Late *p; Late *operator->() const { return p; } };
 // Declarations that say how a definition is emitted.
 static void kept() __attribute__((used));
 static void kept() {}
@@ -85,3 +95,4 @@ int main() {
 lib::Converts::operator Int() const { return n; }
 lib::Destroyed::~Destroyed() {}
 template <class T> lib::Of<T>::operator T() const { return T(n); }
+int arrow(lib::Arrow<lib::Pointer> &a) { return a->n; }
