@@ -324,7 +324,10 @@ struct Value { int value; }; int pick(Value v) { return v.value; } const char *p
 template <class U> int unnamed(decltype([] {}) (*)[sizeof(U)]) { return sizeof(U); }
 struct Empty { struct In {} in; } empty; constexpr int take(Empty) { return 42; } constexpr int taken = take(empty);
 struct Bits { long i : 8; unsigned long u : 40; auto operator<=>(const Bits &) const = default; };
+// The closure type in the signature of a lambda is no member of its closure type.
+inline int in_signature = [](decltype([](int k) { return k + 1; }) x) { return x(0); }({});
 void t() {
+  printf("%d\n", in_signature);
   { X x(T(3), 1); printf("%d %d %d\n", x.v, x.w, x.x); }
   printf("%d %d\n", User::f(), Concrete().f());
   Counted a[3] = {{1, 2}}; Counted *p = new Counted[2]{}; printf("%d %d %d %d\n", a[0].n, a[2].n, p[1].n, pick({.value = 6}));

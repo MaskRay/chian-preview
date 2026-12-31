@@ -13,6 +13,16 @@ static bool isInParameterOfClass(const LambdaTree &l) {
   return s->kind == Scope::Class && !s->real() && !as<ClassTree>(s->owner)->is_lambda;
 }
 
+// Whether `s` is the parameter list of a lambda, or behind it.
+static bool isSignatureOfLambda(const Scope *s) {
+  while (s->kind == Scope::TemplateParams)
+    s = s->parent;
+  if (s->kind != Scope::Params || !s->owner || s->owner->kind != DeclTreeKind::Function)
+    return false;
+  const DeclTree *const c = as<FunctionTree>(s->owner)->owner;
+  return c && c->kind == DeclTreeKind::Class && as<ClassTree>(c)->is_lambda;
+}
+
 // The class of the lambda, without its captures.
 Class *Lambdas::createClass(const Cx &cx, const LambdaTree &l, const Env *env, SourceLoc loc) {
   const Decl *const owner = cx.default_of;
@@ -25,8 +35,10 @@ Class *Lambdas::createClass(const Cx &cx, const LambdaTree &l, const Env *env, S
     if (!scope)
       scope = &u.global_names;
   } else if (!f) {
+    // A closure in the signature of a lambda is no member of that one, whose operator's name has the parameter types.
+    const bool in_signature = isSignatureOfLambda(l.own ? l.record->scope->parent : l.record->scope);
     for (const Env *e = env; e && !scope; e = e->outer)
-      if (e->kind == Env::OfClass)
+      if (e->kind == Env::OfClass && !(in_signature && e->cls->is_lambda))
         scope = &e->cls->members;
     if (!scope)
       scope = cx.initialized_variable && cx.initialized_variable->scope ? cx.initialized_variable->scope
