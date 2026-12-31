@@ -715,7 +715,7 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
     const QualType target = to.element();
     if (to->isLValueReference() && topQuals(target) != QualType::Const) {
       // {x} binds as x does.
-      return items.size() == 1 ? conversionTo(cx, items[0], to) : c;
+      return items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) ? conversionTo(cx, items[0], to) : c;
     }
     if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) &&
         !cx.node(items[0]).is(NodeKind::Designator) && cx.typeOf(items[0])->kind != TypeKind::Overload &&

@@ -78,6 +78,17 @@ void test() {
   delete p;
 }
 } // namespace designators_beside_bases
+// {{i}} makes an object of a class, but does not bind a reference to i.
+namespace lists_in_lists {
+struct A { A(int &) {} };
+int f(int &) { return 1; }
+int f(A) { return 2; }
+void test() {
+  int i = 0;
+  A a({{i}});
+  printf("%d %d\n", f({i}), f({{i}}));
+}
+} // namespace lists_in_lists
 int main() {
   handlers();
   byValue({1, 2}), byValue({3}), byValue({}, {}), byValue({4}, {5}); byReference({6, 7}), byRvalue({8}); aggregate({1, 2.5}, {{3, 4.5}, {5}, {6, 7}}); aggregate({}, {.p = {.a = 1}, .rest = {1, 2}}); aggregate({1}, {{}, 3, {}});
@@ -91,4 +102,5 @@ int main() {
   copies_of_lists::test();
   direct_designators::test();
   designators_beside_bases::test();
+  lists_in_lists::test();
 }
