@@ -822,8 +822,7 @@ void Mangler::templateName(const Decl *d) {
 void Mangler::methodQualifiers(const Function &f) {
   if (f.hasExplicitObject())
     out += 'H';
-  if (f.type->method_quals & QualType::Restrict)
-    out += 'r';
+  // __restrict tells no overloads apart, but the type of a pointer to a member has it.
   if (f.type->method_quals & QualType::Volatile)
     out += 'V';
   if (f.type->method_quals & QualType::Const)

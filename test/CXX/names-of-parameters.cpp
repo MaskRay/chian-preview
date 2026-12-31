@@ -26,3 +26,12 @@ int h(int) { return 2; }
 int main() {
   second(1, 2); result(1); both(1, 2); pointer(g, h == nullptr ? nullptr : h); inner<int>(1, nullptr); trailing(1); size(1, (char (*)[4])nullptr); quiet(1); M().m(1, 2); twice(1, 2, 3);
   holds(1); head(1); behind(1); among(1, nullptr); }
+
+// The name of a member function leaves out __restrict; the type of a pointer to it does not.
+struct Restricted {
+  void f(int) const __restrict &;
+  template <class T> void g(T) volatile __restrict;
+};
+void Restricted::f(int) const __restrict & {}
+template <class T> void Restricted::g(T) volatile __restrict {}
+template void Restricted::g(void (Restricted::*)(int) __restrict) volatile __restrict;
