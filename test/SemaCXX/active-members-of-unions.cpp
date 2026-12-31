@@ -69,3 +69,14 @@ constexpr bool nested() {
 static_assert(nested());
 constexpr int inner(bool reads = true) { Outer o = {.y = 1}; o.x.b = 2; return reads ? o.x.a : 0; }
 static_assert(inner()); // expected-error {{not an integral constant expression}}
+
+// CWG2084: with an initializer for one member the others need no default constructor.
+struct NoDefault { NoDefault(int); };
+union Storage { char empty = 1; NoDefault value; };
+Storage storage;
+struct Holder { union { char empty{}; NoDefault value; }; int size = 2; };
+static_assert(Holder().empty == 0 && Holder().size == 2);
+template <class T> union Lazy { char empty{}; T value; constexpr Lazy() = default; };
+static_assert(Lazy<NoDefault>().empty == 0);
+union NoInitializer { char empty; NoDefault value; };
+NoInitializer no_initializer; // expected-error {{call to implicitly-deleted default constructor of 'NoInitializer'}}

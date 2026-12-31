@@ -336,7 +336,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
       return;
     }
     if (!g || g->is_deleted || !isAccessibleFrom(*g, r, field) || (is_variant && !g->is_trivial)) {
-      if (!(is_variant && g && kind == SpecialMember::DefaultConstructor && r.has_field_initializer))
+      if (!(is_variant && kind == SpecialMember::DefaultConstructor && r.has_field_initializer))
         is_deleted = true;
       return;
     }
