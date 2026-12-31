@@ -42,3 +42,7 @@ auto f28() -> struct New { return {}; }
 #include <sys-enum.h>
 SysEnum sys_e = sys_enum_a;
 typedef enum UserFixed : int UserFixed; // expected-error {{non-defining declaration of enumeration with a fixed underlying type is only permitted as a standalone declaration; missing list of enumerators?}}
+alignas(enum E29 {}) char n7; // expected-error {{'E29' cannot be defined in a type specifier}}
+alignas(struct S29 { int x; }) char n8; // expected-error {{'S29' cannot be defined in a type specifier}}
+alignas(struct New) char n9;
+alignas(enum Old) char n10;

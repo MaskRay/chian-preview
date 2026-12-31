@@ -1930,8 +1930,14 @@ static bool isTagOf(const Symbol &s, Tok key) {
 
 // `at`: the name, or the key without one.
 bool Parser::checkMayDefine(const Identifier *name, const char *place, const Token *at) {
-  return !place || !lang.isCXX() ||
-         complain(at, (name ? quoted(name) : "'(unnamed)'") + " cannot be defined in " + place);
+  if (!place || !lang.isCXX())
+    return true;
+  std::string message = (name ? quoted(name) : "'(unnamed)'") + " cannot be defined in " + place;
+  if (trial_depth) {
+    find(at, std::move(message));
+    return true;
+  }
+  return complain(at, std::move(message));
 }
 
 // Whether N<int> cannot be a specialization, as `s` is something else.
