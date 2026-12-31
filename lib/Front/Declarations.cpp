@@ -469,8 +469,7 @@ Decl *Declarations::findUnseen(Decl &e) {
     }
     if (e.kind == DeclKind::Variable)
       return &o;
-    if (typed(as<Fn>(e)) && sameParams(o.type, e.type) &&
-        as<Fn>(o).attrs.rare->enable_if_hash == as<Fn>(e).attrs.rare->enable_if_hash)
+    if (isSame(as<Fn>(o), as<Fn>(e)))
       return &o;
   }
   return nullptr;

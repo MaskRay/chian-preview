@@ -327,12 +327,14 @@ static_assert(Ambiguous<C<char, char>>);
 template <class T> struct D {
   friend int m(D) requires Small<D> && Small<T> { return 1; }
   friend int m(D) requires Small<D> { return 2; }
+  friend int o(D) requires Small<T> { return 1; }
+  friend int o(D) { return 2; }
 };
 void run() {
   using X = A<char, char, 3, 3>;
   X x;
   printf("%d %d %d %d %d %d\n", f(x), g(x), h(x, 'a'), h(x, 1), X::B<char *>::value, X::v<char *>);
-  printf("%d %d\n", m(D<char>()), m(D<int>()));
+  printf("%d %d %d %d\n", m(D<char>()), m(D<int>()), o(D<char>()), o(D<int>()));
 }
 } // namespace same_arguments
 int main() {
