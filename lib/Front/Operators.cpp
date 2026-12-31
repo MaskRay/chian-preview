@@ -1093,21 +1093,6 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
       e = u.overloading.toBase(cx, e, *destroyed->record, loc);
     return e == Bad ? Bad : destroyNode(cx, e, r, n.isQualified(), loc);
   }
-  if (n.function_kind == FunctionKind::Conversion && n.type()) {
-    const QualType to = u.type_trees.of(cx, *n.type());
-    if (!to)
-      return Bad;
-    SmallVector<Decl *> found;
-    u.overloading.findConversion(cx, r, to, found);
-    if (found.empty())
-      return cx.failed() ? Bad
-                         : cx.follow(loc, "no member named 'operator " + u.print(to) + "' in '" + u.print(type) + "'",
-                                     {to, type}, /*is_lookup=*/true);
-    Overloads o;
-    o.decls = u.arena.copy(std::span<Decl *const>(found));
-    o.naming = &r;
-    return overloadSet(cx, o, e, n.isQualified() ? unsigned(Qualified) : 0, loc);
-  }
   SmallVector<Decl *> found;
   Class *naming = &r;
   // What is before "::" is looked up in the class first.
@@ -1141,8 +1126,28 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
         return Bad;
     }
   } else if (n.isQualified() ? !u.lookup.find(cx, n, found, true, &naming)
-                             : !u.lookup.findMembers(cx, r, n.id, found, loc) && cx.failed()) {
+                             : n.function_kind != FunctionKind::Conversion &&
+                                   !u.lookup.findMembers(cx, r, n.id, found, loc) && cx.failed()) {
     return Bad;
+  }
+  if (n.function_kind == FunctionKind::Conversion && n.type() && naming &&
+      (naming == &r || isDerivedFrom(r, *naming))) {
+    const QualType to = u.type_trees.of(cx, *n.type());
+    if (!to)
+      return Bad;
+    found.clear();
+    u.overloading.findConversion(cx, *naming, to, found);
+    if (found.empty())
+      return cx.failed()
+                 ? Bad
+                 : cx.follow(loc, "no member named 'operator " + u.print(to) + "' in '" + u.print(naming->type) + "'",
+                             {to, naming->type}, /*is_lookup=*/true);
+    Overloads o;
+    o.decls = u.arena.copy(std::span<Decl *const>(found));
+    o.naming = naming;
+    if (naming != &r)
+      e = u.overloading.toBase(cx, e, *naming, loc);
+    return e == Bad ? Bad : overloadSet(cx, o, e, n.isQualified() ? unsigned(Qualified) : 0, loc);
   }
   auto word = [&] { return "'" + std::string(n.id ? n.id->name : "") + "'"; };
   if (found.empty() && u.isBroken(n.id))

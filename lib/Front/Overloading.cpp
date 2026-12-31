@@ -502,11 +502,30 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   for (Decl *d : all)
     if (d->kind == DeclKind::Function && isSame(d->type.element(), to))
       found.push_back(d);
-  for (Decl *d : all)
-    if (found.empty() && d->kind == DeclKind::Template)
-      if (Function *f = u.deduction.conversion(cx, u.templates.templateOf(*d), NodeId::None, to);
-          f && isSame(f->type.element(), to))
-        found.push_back(f);
+  };
+  // One of the class hides what a using-declaration names.
+  auto is_hidden = [&](const Function &f) {
+    return f.parent != &r && std::ranges::any_of(own, [&](const Decl *d) {
+      return d->kind == DeclKind::Function && isSame(d->type.element(), f.type.element()) &&
+             d->type->method_quals == f.type->method_quals && d->type->ref_qualifier == f.type->ref_qualifier;
+    });
+  };
+  const size_t num_found = found.size();
+  for (Decl *d : own)
+    if (d = targetOf(d); d->kind == DeclKind::Function && !is_hidden(*as<Function>(d)))
+      add(d);
+  if (found.size() != num_found)
+    return;
+  // A template hides what bases have, also if it does not give the type.
+  bool has_template = false;
+  for (Decl *d : own)
+    if (d = targetOf(d); d->kind == DeclKind::Template) {
+      has_template = true;
+      add(u.deduction.conversion(cx, u.templates.templateOf(*d), NodeId::None, to));
+    }
+  if (!has_template)
+    for (const BaseClass &b : r.bases)
+      findConversion(cx, *b.record, to, found);
 }
 
 Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit) {

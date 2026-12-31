@@ -121,6 +121,57 @@ void test() {
   printf("%d %d %d %d\n", static_cast<Value &&>(s).n, ((Value &&)s).n, ((Value &&)o).n, static_cast<Value &&>(3).n);
 }
 } // namespace to_references
+// The name before "::" says in which class the function is found.
+namespace qualified {
+struct A {
+  operator int() const { return 1; }
+  virtual operator long() const { return 2; }
+};
+struct B : A {
+  operator int() const { return 3; }
+  operator long() const override { return 4; }
+};
+template <class T> struct W : T {
+  operator int() const { return 5; }
+  int get() const { return this->T::operator int() * 10 + int(T::operator long()); }
+};
+struct C : A {};
+struct D : B, C {};
+struct E : A {
+  using A::operator int;
+  using A::operator long;
+  operator int() const { return 6; }
+  operator long() { return 7; }
+};
+void test() {
+  E e;
+  const E ce;
+  printf("%d %ld %ld ", e.operator int(), e.operator long(), ce.operator long());
+  B b;
+  W<B> w;
+  D d;
+  printf("%d %ld %d %d ", b.A::operator int(), b.A::operator long(), b.B::operator int(), b.operator int());
+  printf("%d %d %d\n", w.get(), w.A::operator int(), d.C::operator int());
+}
+} // namespace qualified
+// "operator T" with a template: the parameter is T itself, and a template hides the functions of bases.
+namespace named_templates {
+struct Base {
+  operator int() const { return 1; }
+};
+int seven = 7;
+template <class T> struct Give { static T get() { return 2; } };
+template <class T> struct Give<T &> { static T &get() { return seven; } };
+struct Derived : Base {
+  template <class T> operator T() const { return Give<T>::get(); }
+};
+void test() {
+  Derived d;
+  const int &r = d.operator const int &();
+  d.operator int &() = 8;
+  printf("%d %d %d\n", r, d.operator int(), d.Base::operator int());
+}
+} // namespace named_templates
 int main() {
   I i;
   const I c;
@@ -140,4 +191,6 @@ int main() {
   outside::test();
   specialized::test();
   to_references::test();
+  qualified::test();
+  named_templates::test();
 }

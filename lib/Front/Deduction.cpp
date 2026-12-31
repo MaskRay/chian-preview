@@ -758,11 +758,15 @@ Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> exp
   return f;
 }
 
-// The conversion function of the template that gives `to`.
+// The conversion function of the template that gives `to`. Without an object, the one that is named "operator To".
 Fn *Deductions::conversion(const Cx &cx, Tmpl &t, NodeId object, QualType to) {
   if (!hasSignature(u, t))
     return nullptr;
   QualType p = t.function->type.element();
+  if (object == NodeId::None) {
+    Deducer d(u, cx, t.params);
+    return d.match(p, to, false) ? finish(u, cx, d, t) : nullptr;
+  }
   const bool keeps_quals = p->isReference() && to->isReference(), decays = !to->isReference();
   auto referred = [&](QualType x) {
     x = x->isReference() ? x.element() : x;
