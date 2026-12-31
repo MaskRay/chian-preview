@@ -1,6 +1,8 @@
-// Functions in .debug_info have names, those of members and lambdas without one too.
+// Functions in .debug_info have names, those of members and lambdas without one too. Debuggers
+// demangle them if the language is C++.
 // RUN: lamvil++ -fno-clang -g -c %s -o %t.o && llvm-dwarfdump --verify %t.o
-// RUN: llvm-dwarfdump --debug-info %t.o | grep -A1 'DW_AT_name' | FileCheck %s
+// RUN: llvm-dwarfdump --debug-info %t.o | grep -A1 'DW_AT_language\|DW_AT_name' | FileCheck %s
+// CHECK-DAG: DW_AT_language (DW_LANG_C_plus_plus_14)
 struct A {
   A();
   ~A();

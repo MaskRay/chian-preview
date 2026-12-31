@@ -602,8 +602,14 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   hir::Lowering lowering(arena, m, functions, options.lowering, sources);
   char directory[4096];
   if (options.has_debug_info && getcwd(directory, sizeof(directory))) {
-    constexpr uint32_t lang_c11 = 0x1d;
-    lowering.describeSource(source, arena.save(directory), lang_c11);
+    // As clang, which has no numbers for later standards.
+    enum : uint32_t { c99 = 0x0c, cxx11 = 0x1a, c11 = 0x1d, cxx14 = 0x21 };
+    const auto standard = options.parser.lang.standard;
+    lowering.describeSource(source, arena.save(directory),
+                            standard == LangOptions::C99     ? c99
+                            : standard < LangOptions::CXX11  ? c11
+                            : standard == LangOptions::CXX11 ? cxx11
+                                                             : cxx14);
   }
   // The regions of the pragmas are not known.
   const hir::WarningOptions warning_options =
