@@ -528,7 +528,9 @@ void Lowering::defineTypeInfo(QualType t) {
   std::string kind;
   std::vector<TableWord> words{{}, {0, name_symbol}};
   // The highest bit tells the library of Apple to compare the names, as other images may have the type, too.
-  if (m.target.isMacOS() && linkage == DataLinkage::LinkOnce)
+  const bool compares_names = m.target.isMacOS() && linkage == DataLinkage::LinkOnce &&
+                              visibilityWith(hir::visibilityLimits(t), /*is_definition=*/true) == Visibility::Default;
+  if (compares_names)
     words[1].value = INT64_MIN;
   auto qualified = [&](QualType to) {
     if (to->isArray())
@@ -601,6 +603,9 @@ void Lowering::defineTypeInfo(QualType t) {
   const uint32_t symbol = typeInfoSymbol(t);
   defineData(symbol, words, linkage);
   setVisibility(symbol, t), setVisibility(name_symbol, t);
+  // Then no other image needs the symbols, except those of an explicit instantiation.
+  if (compares_names && !(r && r->is_dynamic && r->instance && r->instance->is_explicit_instantiation))
+    globals[symbol].visibility = globals[name_symbol].visibility = Visibility::Hidden;
 }
 
 // What was referred to since the last call. Returns false if there was nothing.

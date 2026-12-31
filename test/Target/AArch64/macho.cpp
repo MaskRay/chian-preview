@@ -35,6 +35,9 @@ void cleans() { T t; may_throw(); puts("text"); }
 struct __attribute__((trivial_abi)) Owned { long a[3]; Owned(const Owned &); ~Owned(); };
 void takes(Owned) noexcept;
 void passes(Owned &o) { takes(o); }
+template <class> struct Dynamic { virtual int f() { return 1; } };
+template struct Dynamic<int>;
+const std::type_info &plain() { return typeid(Owned); }
 __attribute__((destructor)) static void at_exit() { puts("exit"); }
 
 // HEADER-DAG: sectname __text
@@ -54,6 +57,10 @@ __attribute__((destructor)) static void at_exit() { puts("exit"); }
 // CHECK-DAG: TLVLDPOF{{.*}} _counter
 // CHECK-DAG: GOTLDP {{.*}} _shared
 // CHECK-DAG: BR26 {{.*}} ___cxa_atexit
+
+// Other images have their own type information of a class, but may use that of an explicit instantiation.
+// CHECK-DAG: w     O __DATA,__const .hidden __ZTI5Owned
+// CHECK-DAG: w     O __DATA,__const __ZTI7DynamicIiE
 
 // CHECK-DAG: g     O __DATA,__thread_vars _counter
 // CHECK-DAG: l     O __DATA,__thread_data _counter$tlv$init
