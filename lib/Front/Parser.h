@@ -145,7 +145,16 @@ private:
   ClassTree *local_class = nullptr;
   std::vector<std::pair<std::string_view, uint32_t>> pack_stack;
   uint32_t pack = 0;
-  OwnedVec<uint8_t> visibility_stack;
+  // #pragma GCC visibility push, or a namespace with the attribute, where `pragma` is null. The first one stands for
+  // the file. None is removed: a trial goes back to the one that was open.
+  struct OpenVisibility {
+    uint32_t outer;
+    uint8_t visibility;
+    const Token *pragma;
+  };
+  OwnedVec<OpenVisibility> visibilities;
+  uint32_t open_visibility = 0;
+  // That of the open one.
   uint8_t visibility = 0;
   // The open groups of #pragma clang attribute, and the number of the list of all that they have.
   struct AttributeGroup {
@@ -216,7 +225,7 @@ private:
     std::vector<TemplateParamTree *> *const invented;
     const size_t num_invented;
     const Arena::Mark trees;
-    const uint32_t num_kept, num_lasting;
+    const uint32_t num_kept, num_lasting, open_visibility;
     bool is_over = false;
 
   public:
@@ -413,6 +422,7 @@ private:
   void chain(TemplateTree &first, TemplateTree &later);
   ClassTree *ownTree(Symbol &tmpl, std::span<const ArgTree> args);
   ClassTree *ownTreeIn(Class &in, Symbol &tmpl, std::span<const ArgTree> args);
+  void pushVisibility(uint8_t value, const Token *pragma);
   void parsePragma();
   bool parseAttributePragma();
   void saveAttributes(FunctionTree &f, std::span<const AttributeTree> own);

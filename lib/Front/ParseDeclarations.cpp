@@ -157,8 +157,7 @@ void Parser::parseNamespace() {
     if (attribute && what)
       find(attribute, std::string("attributes cannot be specified on ") + what);
   };
-  const size_t num_visibilities = visibility_stack.size();
-  const uint8_t outer_visibility = visibility;
+  const uint32_t outer_visibility = open_visibility;
   bool has_visibility = false;
   // Behind the names.
   const Token *behind = t + at(Tok::Identifier), *colons = nullptr;
@@ -277,7 +276,7 @@ void Parser::parseNamespace() {
       else if (!a.abi_tags.empty())
         s->members()->entity()->abi_tags = a.abi_tags;
       if (a.visibility)
-        visibility_stack.push(visibility), visibility = a.visibility, has_visibility = true;
+        pushVisibility(a.visibility, nullptr), has_visibility = true;
     }
     scope = s->members();
     is_last_inline = false;
@@ -292,8 +291,11 @@ void Parser::parseNamespace() {
     if (!recovery.goOn())
       return;
   }
-  if (has_visibility)
-    visibility_stack.shrink(num_visibilities), visibility = outer_visibility;
+  if (has_visibility) {
+    if (const Token *const push = visibilities[open_visibility].pragma)
+      find(push, "#pragma visibility push with no matching #pragma visibility pop");
+    open_visibility = outer_visibility, visibility = visibilities[open_visibility].visibility;
+  }
   expect(Tok::RBrace);
 }
 

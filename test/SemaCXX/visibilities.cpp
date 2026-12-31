@@ -23,3 +23,24 @@ void f2();
 #pragma GCC visibility pop
 void f1();
 void V(hidden) f1(); // expected-error {{visibility does not match previous declaration}}
+// The pragmas in a namespace with the attribute are pairs.
+#pragma GCC visibility pop // expected-error {{#pragma visibility pop with no matching #pragma visibility push}}
+#pragma GCC visibility push(protected)
+namespace N1 V(hidden) {
+#pragma GCC visibility pop // expected-error {{#pragma visibility pop with no matching #pragma visibility push}}
+#pragma GCC visibility push(default)
+#pragma GCC visibility pop
+} // namespace N1 V(hidden)
+#pragma GCC visibility pop
+namespace N2 V(hidden) {
+#pragma GCC visibility push(protected) // expected-error {{#pragma visibility push with no matching #pragma visibility pop}}
+} // namespace N2 V(hidden)
+namespace N3 {
+#pragma GCC visibility push(protected)
+}
+#pragma GCC visibility pop
+int in_trial = [] {
+#pragma GCC visibility push(hidden)
+  return 1;
+#pragma GCC visibility pop
+}() < 2;

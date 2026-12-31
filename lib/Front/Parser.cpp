@@ -49,6 +49,7 @@ Parser::Parser(Unit &u)
       id_conversion(&u.identifiers.get("operator type")), id_assign(&u.identifiers.get("operator=")),
       id_equal(&u.identifiers.get("operator==")), id_spaceship(&u.identifiers.get("operator<=>")) {
   is_extern_c = !lang.isCXX();
+  pushVisibility(0, nullptr);
 }
 
 //===----------------------------------------------------------------------===//
@@ -354,7 +355,7 @@ Parser::Trial::Trial(Parser &p)
       function(p.function), slots(p.function ? p.function->num_slots : 0), cls(p.cls), depth(p.depth),
       delayed(p.delayed), num_delayed(delayed ? delayed->size() : 0), num_findings(p.findings.size()),
       invented(p.invented), num_invented(invented ? invented->size() : 0), trees(p.arena.mark()),
-      num_kept(p.u.num_kept), num_lasting(p.u.num_lasting) {
+      num_kept(p.u.num_kept), num_lasting(p.u.num_lasting), open_visibility(p.open_visibility) {
   ++p.trial_depth;
 }
 
@@ -375,6 +376,7 @@ Parser::Trial::~Trial() {
   p.t = start, p.is_half_read = half, p.is_failed = failed, p.is_greater_end = outer_greater;
   p.scope = scope, p.function = function, p.cls = cls, p.depth = depth;
   p.findings.resize(num_findings);
+  p.open_visibility = open_visibility, p.visibility = p.visibilities[open_visibility].visibility;
   // A class that the trial was the first to name keeps its slot.
   if (function && p.u.num_lasting == num_lasting)
     function->num_slots = slots;
@@ -1359,6 +1361,10 @@ Parser::ScopeRef Parser::scopeOf(const TypeTree &type, uint32_t type_base) {
 // Pragmas
 //===----------------------------------------------------------------------===//
 
+void Parser::pushVisibility(uint8_t value, const Token *pragma) {
+  open_visibility = visibilities.push({open_visibility, visibility = value, pragma});
+}
+
 void Parser::parsePragma() {
   const Token *const first = t;
   next();
@@ -1414,13 +1420,18 @@ void Parser::parsePragma() {
     next();
     if (word() == "push") {
       next();
-      if (!accept(Tok::LParen) || (!at(Tok::Identifier) && !at(Tok::Default)) || !peek().is(Tok::RParen))
+      if (!accept(Tok::LParen) || (!at(Tok::Identifier) && !at(Tok::Default) && !at(Tok::Protected)) ||
+          !peek().is(Tok::RParen))
         return skip_line();
-      visibility_stack.push(visibility);
-      visibility = word() == "hidden" || word() == "internal" ? 3 : word() == "protected" ? 4 : 1;
-    } else if (word() == "pop" && !visibility_stack.empty()) {
-      visibility = visibility_stack.back();
-      visibility_stack.pop();
+      pushVisibility(word() == "hidden" || word() == "internal"    ? 3
+                     : word() == "protected" || at(Tok::Protected) ? 4
+                                                                   : 1,
+                     first);
+    } else if (word() == "pop") {
+      if (const OpenVisibility &open = visibilities[open_visibility]; open.pragma)
+        open_visibility = open.outer, visibility = visibilities[open_visibility].visibility;
+      else
+        find(first, "#pragma visibility pop with no matching #pragma visibility push");
     }
   } else if (kind == "weak" && !peek().is(Tok::Equal)) {
     if (at(Tok::Identifier)) {
