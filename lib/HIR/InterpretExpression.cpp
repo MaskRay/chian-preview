@@ -158,6 +158,13 @@ bool Interpreter::place(NodeId id, Place &out) {
       }
     if (v->tls != TLSKind::None)
       return fail(n.loc, "use of a variable of a thread");
+    // That of a ?: b has no declaration.
+    if (v->is_temporary && v->is_local) {
+      out = {create(ConstantObject::Temporary, sizeOf(v->type)), 0};
+      out.object->decl = v, out.object->type = v->type;
+      frame->locals.push_back({v, out});
+      return true;
+    }
     out = {&variableObject(*v), 0};
     return true;
   }

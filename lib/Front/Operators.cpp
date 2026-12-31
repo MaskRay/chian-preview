@@ -1615,6 +1615,7 @@ NodeId Operators::conditionalOrObject(const Cx &cx, NodeId a, NodeId b, SourceLo
     return Bad;
   Var *v = u.init.createLocal(cx, cx.typeOf(address), u.lookup.special("{condition}"), loc);
   v->function = cx.function();
+  v->is_temporary = true;
   const NodeId store = u.nodes.add(cx, NodeKind::Assign, v->type, loc, u.nodes.reference(cx, v, loc), address);
   auto object = [&] {
     const NodeId o = u.nodes.dereference(cx, u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc)), loc);

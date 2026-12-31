@@ -66,4 +66,7 @@ static void objects() {
 struct Order { int v; constexpr Order &operator=(int i) { v = v * 10 + i; return *this; } }; constexpr Order &get(Order &o, int &n) { o.v = ++n; return o; }
 constexpr int assign() { Order o{0}; int n = 0; get(o, n) = ++n; return o.v; } static_assert(assign() == 21, "");
 struct Copied { int v; constexpr Copied(int v) : v(v) {} constexpr Copied(const Copied &o) : v(o.v + 100) {} }; constexpr Copied loop(int k) { for (int i = 0;; ++i) { Copied c(i); if (i == k) return c; } } static_assert(loop(3).v == 103, "");
+// a ?: b of two objects names one of them.
+constexpr int either() { int h = 0; for (int i = 0; i < 4; ++i) { int k = 9; (i ?: k) += 2; h = h * 10 + k; } return h; } constexpr int none = 0, four = 4; constexpr int first = none ?: four;
+constexpr int nested(int n) { int k = n / 2; return (n ?: k) + (n > 0 ? nested(n - 1) : 0); } static_assert(either() == 119, ""); static_assert(nested(4) == 10 && first == 4, "");
 int main() { values(); objects(); }
