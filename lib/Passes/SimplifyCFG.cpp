@@ -161,6 +161,7 @@ bool SimplifyCFG::skipEmptyBlock(Func &f, BlockId b) {
       if (BlockRange succs = f.succs(p); contains(succs, s))
         return false;
 
+  f.forgetRecords(b, s);
   f.bypassPred(s, k);
   f.eraseBlock(b);
   return true;
@@ -231,6 +232,7 @@ bool SimplifyCFG::skipBranchOnPhi(Func &f, BlockId b) {
     if (differ)
       continue;
 
+    f.forgetRecords(b, s, /*is_erased=*/false);
     f.addPred(s, f.predEdge(b, i), of_b, value_from_p);
     f.removePred(b, i);
     changed = true;
@@ -247,6 +249,7 @@ bool SimplifyCFG::skipBranchOnPhi(Func &f, BlockId b) {
     f.setSuccs(p, succs);
     for (uint32_t j = 0; j != 2; ++j) {
       read_through_phis(succs[j]);
+      f.forgetRecords(b, succs[j], /*is_erased=*/false);
       f.addPred(succs[j], {p, j}, f.predIndex(b, j), [&](OpId v) { return f.valueFrom(v, b, i); });
     }
     f.removePred(b, i);
@@ -331,6 +334,9 @@ bool SimplifyCFG::foldToSelect(Func &f, BlockId b) {
     index[i] = runs[i] ? f.predIndex(way[i], 0) : f.predIndex(b, i);
   }
 
+  for (uint32_t i = 0; i != 2; ++i)
+    if (runs[i])
+      f.forgetRecords(way[i], s);
   bool is_store_true = cond_store != OpId::None && f[cond_store].block == way[0];
   for (uint32_t i = 0; i != 2; ++i)
     while (runs[i] && f.first(way[i]) != f.last(way[i]))
