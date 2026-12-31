@@ -1102,7 +1102,8 @@ inline bool mayHaveSameParams(const FunctionTree &a, const FunctionTree &b) {
 struct UsingTree : DeclTree {
   static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Using; }
   NameTree *target = nullptr;
-  bool is_typename = false, is_expansion = false;
+  // may_be_missing: [[clang::using_if_exists]].
+  bool is_typename = false, is_expansion = false, may_be_missing = false;
   UsingTree(DeclTreeKind kind = DeclTreeKind::Using) : DeclTree(kind) {}
 };
 

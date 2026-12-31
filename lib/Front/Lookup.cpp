@@ -149,7 +149,8 @@ Decl *Lookup::create(const Cx &outer, Symbol &s, const Env *env, DeclScope *scop
       auto find_one = [&](const Cx &c) {
         const NameTree &n = *i->tree->target;
         Found own;
-        if (!find(c, n, own) || (n.function_kind == FunctionKind::Conversion && !selectConversions(c, n, own)))
+        if (!find(c, n, own, i->tree->may_be_missing) ||
+            (n.function_kind == FunctionKind::Conversion && !selectConversions(c, n, own)))
           return false;
         addNew(found, own);
         return true;

@@ -263,7 +263,7 @@ bool Declarations::checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualTy
   Lookup::Found found;
   if (t.target->function_kind == FunctionKind::Conversion && t.symbol && !u.lookup.memberAt(c, *t.symbol))
     return false;
-  return u.lookup.find(cx, *t.target, found) &&
+  return u.lookup.find(cx, *t.target, found, t.may_be_missing) &&
          std::ranges::all_of(found, [&](const Decl *d) { return u.operators.checkAccess(cx, *d, loc, type->record); });
 }
 
@@ -272,7 +272,7 @@ bool Declarations::checkUsingInInstance(const Cx &cx, Class &c, const UsingTree 
   if (!t.symbol)
     return true;
   if (!t.is_expansion && !t.symbol->prev)
-    return u.lookup.memberAt(c, *t.symbol) || !u.hasErrors();
+    return u.lookup.memberAt(c, *t.symbol) || t.may_be_missing || !u.hasErrors();
   const Decl *first = nullptr;
   for (Symbol *s = t.symbol; s; s = s->prev) {
     if (s->kind != SymbolKind::Using || !s->tree || s->through())

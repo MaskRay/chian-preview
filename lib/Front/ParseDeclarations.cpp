@@ -491,9 +491,11 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
   checkPacks(n, &tokens[base + (n->scope() && n->scope()->mask & HasPack ? n->extent.first : n->extent.at)],
              "using declaration");
   d->extent.first = rel(start);
+  d->may_be_missing = std::ranges::any_of(
+      attributes, [](const AttributeTree &a) { return a.rule && a.rule->name == "using_if_exists"; });
   // Only the analysis knows the instances for local classes.
   if (!n->symbol && !n->mask && n->function_kind == FunctionKind::Plain) {
-    if (std::ranges::any_of(attributes, [](const AttributeTree &a) { return a.rule && a.rule->name == "using_if_exists"; }))
+    if (d->may_be_missing)
       return true;
     return isBroken(*n) ? failSilently() : fail(word, missingName(*n)), false;
   }

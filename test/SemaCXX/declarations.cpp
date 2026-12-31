@@ -136,4 +136,14 @@ using U::missing2 [[clang::using_if_exists]];
 using U::present __attribute__((__using_if_exists__));
 using U::missing3; // expected-error {{no member named 'missing3' in namespace}}
 int ok = present();
+template <class T> struct D : T {
+  using T::m [[clang::using_if_exists]];
+  using typename T::type __attribute__((using_if_exists));
+};
+struct Without {};
+struct With { int m(); using type = int; };
+D<Without> without;
+D<With>::type with = D<With>().m();
+template <class T> concept HasM = requires(T t) { t.m(); };
+static_assert(HasM<D<With>> && !HasM<D<Without>>);
 } // namespace using_if_exists_test
