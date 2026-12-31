@@ -33,7 +33,7 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
   Mem save = memory(a.operands.size());
   for (Reg r : registers.saved)
     e.inst(x86::MOVmr, 8, r, save), save.disp += 8;
-  std::vector<AsmArgument> arguments;
+  OwnedVec<AsmArgument> arguments;
   for (size_t i = 0; i != a.operands.size(); ++i) {
     const Operand &o = a.operands[i];
     const Reg r = registers.regs[i];
@@ -56,7 +56,7 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
         e.inst(size == 1 ? x86::MOVZX8 : size == 2 ? x86::MOVZX16 : x86::MOVrm, std::max(size, 4u), r, memory(i));
     }
     argument.size = o.size;
-    arguments.push_back(argument);
+    arguments.push(argument);
   }
   if (std::string error = Assembler(m, e, a.text, arguments, a.has_operands).run(); !error.empty())
     return error;

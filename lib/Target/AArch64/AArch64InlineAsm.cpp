@@ -144,7 +144,7 @@ class AArch64Assembler final : public AsmReader {
   AArch64Encoder &e;
   std::span<const Argument> operands;
   bool has_operands;
-  std::vector<Argument> args;
+  OwnedVec<Argument> args;
 
   using K = Argument::KindTy;
 
@@ -330,7 +330,7 @@ Argument AArch64Assembler::argument() {
 void AArch64Assembler::readArguments() {
   args.clear();
   while (error.empty() && !atEnd()) {
-    args.push_back(argument());
+    args.push(argument());
     skipSpace();
     if (!accept(','))
       break;
@@ -550,16 +550,19 @@ bool AArch64Assembler::encodeSelect(std::string_view name) {
 }
 
 bool AArch64Assembler::encodeInteger(std::string_view name) {
-  auto zero = [&] { return registerNamed(args[0].size == 8 ? "xzr" : "wzr"); };
+  auto insert_zero = [&](uint32_t i) {
+    args.push(registerNamed(args[0].size == 8 ? "xzr" : "wzr"));
+    std::rotate(args.begin() + i, args.end() - 1, args.end());
+  };
   // Names for one with the zero register.
   if (!args.empty() && args[0].isGeneral()) {
     if (name == "cmp" || name == "cmn" || name == "tst") {
-      args.insert(args.begin(), zero());
+      insert_zero(0);
       name = name == "cmp" ? "subs" : name == "cmn" ? "adds" : "ands";
     } else if (name == "neg" || name == "negs" || name == "mvn" || name == "ngc" || name == "ngcs") {
       if (args.size() < 2 || args[1].kind != K::Register || args[1].is_sp || args[0].is_sp)
         return false;
-      args.insert(args.begin() + 1, zero());
+      insert_zero(1);
       name = name == "neg" ? "sub" : name == "negs" ? "subs" : name == "mvn" ? "orn" : name == "ngc" ? "sbc" : "sbcs";
     }
   }
@@ -582,8 +585,9 @@ bool AArch64Assembler::encodeInteger(std::string_view name) {
     return args.size() == 3 && areGeneral(3) && args[0].size == 8 &&
            put((name == "umulh" ? UMULH : SMULH) | 1u << 31 | registers(3));
   if (name == "smull" || name == "umull") {
-    args.resize(std::max<size_t>(args.size(), 3));
-    args.push_back(registerNamed("xzr"));
+    while (args.size() < 3)
+      args.push({});
+    args.push(registerNamed("xzr"));
     name = name == "smull" ? "smaddl" : "umaddl";
   }
   auto is_general = [&](size_t i, unsigned size) {
@@ -918,7 +922,7 @@ bool AArch64Assembler::encodeBranch(std::string_view name) {
   } else if (name == "cbz" || name == "cbnz" || name == "tbz" || name == "tbnz") {
     const bool is_test = name[0] == 't';
     for (int n = 0; n != 1 + is_test; ++n) {
-      args.push_back(argument());
+      args.push(argument());
       skipSpace();
       if (!accept(','))
         return false;
@@ -1003,7 +1007,7 @@ std::string encodeInlineAsm(const ModuleInfo &m, AArch64Encoder &e, const Inline
   const int64_t save = 16 * a.operands.size();
   for (size_t i = 0; i != registers.saved.size(); ++i)
     access(Access::Store, registers.saved[i], 8, save + 8 * i);
-  std::vector<Argument> arguments;
+  OwnedVec<Argument> arguments;
   for (size_t i = 0; i != a.operands.size(); ++i) {
     const Operand &o = a.operands[i];
     const Reg r = registers.regs[i];
@@ -1020,7 +1024,7 @@ std::string encodeInlineAsm(const ModuleInfo &m, AArch64Encoder &e, const Inline
       if (o.is_read)
         access(Access::Load, r, asmOperandSize(a, i), 16 * i);
     }
-    arguments.push_back(argument);
+    arguments.push(argument);
   }
   if (std::string error = AArch64Assembler(m, e, a.text, arguments, a.has_operands).run(); !error.empty())
     return error;

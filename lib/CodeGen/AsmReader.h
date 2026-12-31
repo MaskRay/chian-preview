@@ -3,11 +3,11 @@
 
 #include "CodeGen/CodeBuffer.h"
 #include "IR/IR.h"
+#include "Support/Vec.h"
 
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace lamvil {
 // Reads statements: labels that are numbers, data directives, and instructions, which the target encodes.
@@ -18,9 +18,9 @@ class AsmReader {
     unsigned number;
     uint32_t offset;
   };
-  std::vector<Label> labels;
+  OwnedVec<Label> labels;
   // Jumps to labels that come later.
-  std::vector<Label> jumps;
+  OwnedVec<Label> jumps;
 
   void defineLabel(unsigned number);
   void directive(std::string_view name);
@@ -68,11 +68,11 @@ public:
 // Where the operands of an inline asm are.
 struct AsmRegisters {
   // Of each operand, or of its address if it is in memory; NoReg without one.
-  std::vector<Reg> regs;
+  OwnedVec<Reg> regs;
   // One bit for each register that the code uses and that it does not save.
   uint64_t clobbered = 0;
   // Those that a function must not change.
-  std::vector<Reg> saved;
+  OwnedVec<Reg> saved;
   // Why there are none, or empty.
   std::string error;
 };

@@ -1,5 +1,6 @@
 //===- X86Assembler.cpp - The text of inline assembly ---------------------===//
 #include "Target/X86/X86Assembler.h"
+#include "Support/Containers.h"
 
 namespace lamvil {
 namespace {
@@ -401,7 +402,7 @@ void Assembler::instruction(std::string_view name) {
   if (name[0] == 'j' && peek() != '*')
     if (const int cc = name == "jmp" ? -1 : conditionNamed(name.substr(1)); cc >= 0 || name == "jmp")
       return jump(cc, word());
-  std::vector<AsmArgument> args;
+  SmallVector<AsmArgument, 4> args;
   while (error.empty() && !atEnd()) {
     args.push_back(argument());
     skipSpace();

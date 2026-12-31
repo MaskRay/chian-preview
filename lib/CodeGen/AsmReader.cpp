@@ -76,9 +76,9 @@ void AsmReader::defineLabel(unsigned number) {
     }
     resolve(jumps[i].offset, out.offset());
     jumps[i] = jumps.back();
-    jumps.pop_back();
+    jumps.pop();
   }
-  labels.push_back({number, out.offset()});
+  labels.push({number, out.offset()});
 }
 
 std::optional<uint32_t> AsmReader::target(std::string_view label, uint32_t jump) {
@@ -89,7 +89,7 @@ std::optional<uint32_t> AsmReader::target(std::string_view label, uint32_t jump)
   }
   const unsigned number = atoi(std::string(label).c_str());
   if (direction == 'f') {
-    jumps.push_back({number, jump});
+    jumps.push({number, jump});
     return std::nullopt;
   }
   for (size_t i = labels.size(); i--;)
@@ -159,7 +159,7 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info)
   result.regs.assign(a.operands.size(), NoReg);
   auto refuse = [&](std::string what) {
     result.error = std::move(what);
-    return result;
+    return std::move(result);
   };
   auto bit = [](Reg r) { return uint64_t(1) << r; };
   uint64_t reserved = 0;
@@ -199,7 +199,7 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info)
     if (const auto k = a.operands[i].kind; k == Operand::General || k == Operand::Vector || k == Operand::Memory)
       assign(i);
   for (uint64_t r = reserved & info.callee_saved; r; r &= r - 1)
-    result.saved.push_back(std::countr_zero(r));
+    result.saved.push(std::countr_zero(r));
   if (8 * result.saved.size() > a.save_size)
     result.error = "more registers to save than places";
   result.clobbered = reserved & ~info.callee_saved;
