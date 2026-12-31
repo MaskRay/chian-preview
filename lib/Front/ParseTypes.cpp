@@ -1325,6 +1325,8 @@ TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_al
     // A name in parentheses only: the parameters are its own.
     if (!parseDeclarator(element, d, is_abstract_allowed) || !expect(Tok::RParen))
       return nullptr;
+    // Those behind the parameter lists out here are about what is declared, too.
+    d.attributes.insert(d.attributes.end(), outer.attributes.begin(), outer.attributes.end());
     if (!d.function && d.type == element)
       d.function = outer.function;
     moveRequires(outer.function, d.function);
