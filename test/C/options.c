@@ -12,7 +12,7 @@
 // RUN: lamvil -fno-clang -E -dM -fno-math-errno %s | grep '__NO_MATH_ERRNO__ 1'
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -fno-builtin-malloc -fno-builtin-abs -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ABS --implicit-check-not=sqrt
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -ffreestanding -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefixes=ABS,SQRT
-// RUN: lamvil -fno-clang -fdeclspec -ggdb3 -c %s -o /dev/null && not lamvil -fno-clang -fdeclspec -DDECLSPEC -c %s -o /dev/null 2>&1 | grep '__declspec is not supported'
+// RUN: lamvil -fno-clang -fdeclspec -ggdb3 -fexcess-precision=standard -c %s -o /dev/null && not lamvil -fno-clang -fdeclspec -DDECLSPEC -c %s -o /dev/null 2>&1 | grep '__declspec is not supported'
 // RUN: lamvil -fno-clang -E -dM -ffreestanding %s | grep '__STDC_HOSTED__ 0'
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL

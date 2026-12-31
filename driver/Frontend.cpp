@@ -79,7 +79,7 @@ static bool isLinkerOption(std::string_view arg) {
 static bool isIgnored(std::string_view arg) {
   if (startsWithOneOf(arg, {"-W", "-g", "-R", "-Qunused", "-fdiagnostics", "-fno-diagnostics", "-fcolor", "-fno-color",
                             "-mtune=", "--target=", "-mmacosx-version-min=", "-mmacos-version-min=", "-pedantic", "-O",
-                            "-M", "-fno-sanitize"}))
+                            "-M", "-fno-sanitize", "-fexcess-precision="}))
     return true;
   static constexpr std::string_view names[] = {
       "-c",
