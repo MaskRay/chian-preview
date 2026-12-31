@@ -921,6 +921,8 @@ class Importer {
   SmallVector<BasicBlock *> rpo;
   SmallVector<std::pair<PHINode *, OpId>> phis;
   SmallVector<OpId> operands;
+  // Indices in Func::instances, by variable or label and inlined call.
+  DenseMap<std::pair<const MDNode *, const DILocation *>, uint32_t> instances;
 
   BlockId &blockId(const BasicBlock *bb) { return block_ids[bb->getNumber()]; }
   void createBlocks();
@@ -930,6 +932,7 @@ class Importer {
   OpId createWithWords(Opcode opc, Instruction &i, ArrayRef<unsigned> words);
   OpId importGEP(GetElementPtrInst &gep);
   OpId importInst(Instruction &i);
+  uint32_t instanceOf(const MDNode *variable, const DILocation *loc);
   void importRecord(const DbgRecord &dr, BlockId bb);
 
 public:
@@ -1159,23 +1162,31 @@ OpId Importer::importInst(Instruction &i) {
   }
 }
 
+uint32_t Importer::instanceOf(const MDNode *variable, const DILocation *loc) {
+  auto [it, is_new] = instances.try_emplace({variable, loc->getInlinedAt()});
+  if (is_new)
+    it->second = out.addInstance({b.nodeId(const_cast<MDNode *>(variable)), b.nodeId(const_cast<DILocation *>(loc))});
+  return it->second;
+}
+
 // A location that is not understood becomes an unknown one.
 void Importer::importRecord(const DbgRecord &dr, BlockId bb) {
   DebugRecord r{};
   r.value = OpId::None;
-  r.loc = b.nodeId(dr.getDebugLoc().getAsMDNode());
   if (auto *label = dyn_cast<DbgLabelRecord>(&dr)) {
-    r.variable = b.nodeId(label->getLabel());
+    r.instance = instanceOf(label->getLabel(), dr.getDebugLoc());
     out.addRecord(r, out.last(bb), bb);
     return;
   }
   auto &dvr = cast<DbgVariableRecord>(dr);
-  r.variable = b.nodeId(dvr.getVariable());
+  r.instance = instanceOf(dvr.getVariable(), dr.getDebugLoc());
   r.is_address = dvr.isDbgDeclare();
   bool is_known = (dvr.isDbgDeclare() || dvr.isDbgValue()) && !dvr.hasArgList() && !dvr.isKillLocation();
   for (auto op : dvr.getExpression()->expr_ops())
     if (op.getOp() == dwarf::DW_OP_plus_uconst && !r.is_indirect)
       r.offset += op.getArg(0);
+    else if (op.getOp() == dwarf::DW_OP_plus_uconst && r.is_address && op.getArg(0) <= UINT32_MAX - r.pointee_offset)
+      r.pointee_offset += op.getArg(0);
     else if (op.getOp() == dwarf::DW_OP_deref && !r.is_indirect)
       r.is_indirect = true;
     else if (op.getOp() != dwarf::DW_OP_stack_value && op.getOp() != dwarf::DW_OP_LLVM_fragment)
@@ -1558,10 +1569,11 @@ MDNode *Exporter::loopId(MDNode *id, DILocation *branch) {
 // Returns null if there is nothing to say. The ops before the record have
 // their values.
 DbgRecord *Exporter::createRecord(const DebugRecord &r, BlockId at) {
-  DebugLoc loc(locations.get(r.loc));
-  if (auto *label = dyn_cast<DILabel>(b.nodes[r.variable]))
+  const VariableInstance &instance = in.instance(r.instance);
+  DebugLoc loc(locations.get(instance.loc));
+  if (auto *label = dyn_cast<DILabel>(b.nodes[instance.variable]))
     return new DbgLabelRecord(label, loc);
-  auto *variable = cast<DILocalVariable>(b.nodes[r.variable]);
+  auto *variable = cast<DILocalVariable>(b.nodes[instance.variable]);
   Value *v = nullptr;
   if (r.value != OpId::None && in[r.value].opc != Opcode::Dead) {
     // The passes keep the records of a value that no longer dominates them.
@@ -1579,10 +1591,13 @@ DbgRecord *Exporter::createRecord(const DebugRecord &r, BlockId at) {
     v = nullptr;
   }
   if (v) {
-    DIExpression::appendOffset(ops, r.offset);
-    if (r.is_indirect)
+    // Without a slot, the pointer is `v` itself, and the last deref only says that the variable is in memory.
+    DIExpression::appendOffset(ops, r.is_address ? r.offset : r.offset + r.pointee_offset);
+    if (r.is_indirect) {
       ops.push_back(dwarf::DW_OP_deref);
-    else if (r.offset && !r.is_address)
+      if (r.is_address)
+        DIExpression::appendOffset(ops, r.pointee_offset);
+    } else if (r.offset && !r.is_address)
       ops.push_back(dwarf::DW_OP_stack_value);
   } else {
     v = PoisonValue::get(Type::getInt32Ty(f.getContext()));

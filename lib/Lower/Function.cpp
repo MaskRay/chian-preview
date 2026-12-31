@@ -300,14 +300,14 @@ void FunctionLowering::recordVariable(const Variable &v) {
   if (!entry)
     return;
   DebugRecord r{};
-  r.value = slot, r.variable = entry, r.loc = loc;
+  r.value = slot, r.instance = f.addInstance({entry, loc});
   r.is_address = true, r.is_indirect = !is_object;
   f.addRecord(r, f.last(block), block);
   // The names of a structured binding are in the object, or in the one that it refers to. Those of a tuple have no
   // alias: they are variables of their own.
   for (const Variable *b : l.debug->bindingsOf(v))
     if (const std::optional<uint64_t> offset = offsetInVariable(v, b->alias())) {
-      r.variable = l.addDebugVariable(*b, scope);
+      r.instance = f.addInstance({l.addDebugVariable(*b, scope), loc});
       r.is_indirect = !is_object || v.type->isReference();
       r.offset = r.is_indirect ? 0 : *offset, r.pointee_offset = r.is_indirect ? *offset : 0;
       f.addRecord(r, f.last(block), block);
