@@ -94,20 +94,32 @@ void SpillSlots::collect(function_ref<unsigned(const Operation &)> get_stored_by
 
 // Which slots are live into each block: something may read what they hold.
 void SpillSlots::solve() {
+  const unsigned num_words = live_in.num_words;
+  // Whether a successor has changed since the last visit.
+  Vec<bool> is_pending;
+  is_pending.assign(temp, f.getNumBlockNumbers(), true);
+  Vec<Word> live;
   bool changed;
   do {
     changed = false;
     for (Block *b : reverse(f.blocks)) {
-      Word *in = live_in[b->number];
+      if (!std::exchange(is_pending[b->number], false))
+        continue;
+      live.assign(temp, num_words, 0);
+      for (BlockEdge *edge : b->outs)
+        unite(live.begin(), live_in[edge->dest->number], num_words);
+      Word *in = live_in[b->number], difference = 0;
       const Word *read = reads[b->number], *filled = fills[b->number];
-      for (unsigned i = 0; i != live_in.num_words; ++i) {
-        Word live = in[i];
-        for (BlockEdge *edge : b->outs)
-          live |= live_in[edge->dest->number][i];
-        live = (live & ~filled[i]) | read[i];
-        changed |= live != in[i];
-        in[i] = live;
+      for (unsigned i = 0; i != num_words; ++i) {
+        const Word word = (live[i] & ~filled[i]) | read[i];
+        difference |= word ^ in[i];
+        in[i] = word;
       }
+      if (!difference)
+        continue;
+      changed = true;
+      for (BlockEdge *edge : b->ins)
+        is_pending[edge->source->number] = true;
     }
   } while (changed);
 }
