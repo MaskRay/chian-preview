@@ -27,7 +27,11 @@ void renamed(double d, int i, size_t n) {
   printf("%s %s %d %d %d %d %g %g %g %g\n", s, t, abs(-4), abs(i), __builtin_abs(-4), __builtin_abs(i), floor(1.5), floor(d), __builtin_floor(1.5), __builtin_floor(d));
   printf("%zu %zu %zu %zu %zu %zu\n", in_front(s), strlen("ab"), strlen(s), __builtin_strlen("ab"), __builtin_strlen(s), __builtin_strlen(t + 1));
 }
+// The left side comes first for a structure, the right one for a number.
+S24 there; S24 *left(void) { printf("left "); return &there; } S24 right(void) { printf("right "); return (S24){1, 2, 3}; }
+long *place(void) { printf("place "); return &there.a; } long number(void) { printf("number\n"); return 4; }
 int main(void) {
+  *left() = right(); *place() = number();
   S1 a = {'a'}; a = f1(a); S3 b = f3((S3){5, 6}); S12 c = f12((S12){1, 2, 3}); Sdi d = fdi((Sdi){1.5, 3}); Sf3 e = ff3((Sf3){1, 2, 9}); S24 f = f24((S24){1, 2, 3}, 4); Sl g = fl((Sl){1.25L}); S7 h = f7((S7){"abcdef"});
   Sfid i = ffid((Sfid){1.5f, 2}); Ufi j = fu((Ufi){41}); S16 k = f16(3, (S16){(__int128)1 << 64});
   printf("%c %d %d %d %g %g %g %ld %Lg %s %g %d %ld %ld\n", a.c, b.a, b.b, c.c, d.d, e.z, e.x, f.c, g.l, h.c, i.d, j.i, (long)(k.v >> 64), (long)k.v);

@@ -959,7 +959,12 @@ Place FunctionLowering::aggregate(NodeId id) {
     requireBlock();
     return aggregate(n.b);
   case NodeKind::Assign: {
-    const Place from = aggregate(n.b), to = lvalue(n.a);
+    // C leaves the order open; gcc and clang begin on the left if it is a structure.
+    Place to, from;
+    if (l.options.is_cxx)
+      from = aggregate(n.b), to = lvalue(n.a);
+    else
+      to = lvalue(n.a), from = aggregate(n.b);
     if (to.isAtomic())
       l.fail("atomic record");
     copyObject(to, from);
