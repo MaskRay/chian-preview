@@ -243,6 +243,8 @@ public:
   Preprocessor(const PreprocessorOptions &options, Diagnostics &diags, SourceManager &sources, Arena &arena);
   // The tokens are complete only if diags has no error afterwards.
   void run(SourceText *main);
+  // The output of -E -dM: the macros at the end, by name, without those that the preprocessor computes.
+  std::string printMacros();
 };
 
 // The output of -E. `is_plain`: without line markers.

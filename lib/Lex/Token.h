@@ -213,6 +213,11 @@ public:
         return *slot.id;
     }
   }
+  template <class Fn> void forEach(Fn fn) const {
+    for (const Slot &slot : slots)
+      if (slot.size)
+        fn(*slot.id);
+  }
   Identifier &get(std::string_view name) {
     char buffer[40] = {};
     std::string padded;

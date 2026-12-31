@@ -47,6 +47,8 @@ struct FrontendOptions {
   unsigned error_limit = 1;
   // -P: no line markers in the output of -E.
   bool is_plain = false;
+  // -dM: the macros instead of the output of -E.
+  bool prints_macros = false;
   // -MD and -MMD.
   bool has_dep_output = false, omits_system_deps = false, has_phony_deps = false;
   std::string dep_file, dep_targets;

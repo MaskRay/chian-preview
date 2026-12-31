@@ -11,8 +11,9 @@
 // RUN: %t.O2 8 | FileCheck %s --check-prefix=OUTPUT
 // RUN: not --crash %t.O0 40 2>&1 | FileCheck %s --check-prefix=SMASHED
 // RUN: not --crash %t.O2 40 2>&1 | FileCheck %s --check-prefix=SMASHED
-// RUN: echo __SSP_STRONG__ | lamvil++ -fno-clang -E -P -fstack-protector-strong -x c++ - | grep -x 2
+// RUN: lamvil++ -fno-clang -E -dM -fstack-protector-strong -x c++ /dev/null | FileCheck %s --check-prefix=MACRO
 // NONE: escapes
+// MACRO: #define __SSP_STRONG__ 2
 // OUTPUT: 120
 // SMASHED: stack smashing detected
 

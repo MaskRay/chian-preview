@@ -371,7 +371,7 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     is_preprocessing = true;
   } else if (arg == "-fsyntax-only") {
     only_checks = true;
-  } else if (isOneOf(arg, {"-C", "-CC", "-dM", "-dD", "-dI", "-dN", "-dU"}) ||
+  } else if (isOneOf(arg, {"-C", "-CC", "-dD", "-dI", "-dN", "-dU"}) ||
              startsWithOneOf(arg, {"-dump", "-print-", "--print-", "--help"}) ||
              isOneOf(arg, {"-M", "-MM", "--version", "-###", "--precompile"})) {
     is_other_action = true;

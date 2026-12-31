@@ -87,6 +87,7 @@ static bool isIgnored(std::string_view arg) {
       "-fsyntax-only",
       "-E",
       "-P",
+      "-dM",
       "-v",
       "-w",
       "-m64",
@@ -391,6 +392,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       i += arg == "-Xlinker";
     } else if (isIgnored(arg)) {
       is_plain |= arg == "-P";
+      prints_macros |= arg == "-dM";
       is_silent |= arg == "-w";
       if (arg == "-Werror" || arg == "-Wno-error")
         warnings_are_errors = arg == "-Werror";
@@ -843,7 +845,8 @@ FrontendResult preprocess(const std::string &source, const std::string &output, 
   if (diags.has_failed || !has_output)
     return result;
   addWarnings(result, {}, pp, sources, options);
-  std::string text = printTokens(sources, pp.tokens, options.is_plain);
+  const std::string text =
+      options.prints_macros ? pp.printMacros() : printTokens(sources, pp.tokens, options.is_plain);
   bool is_stdout = output.empty() || output == "-";
   FILE *f = is_stdout ? stdout : fopen(output.c_str(), "w");
   bool ok = f && fwrite(text.data(), 1, text.size(), f) == text.size();

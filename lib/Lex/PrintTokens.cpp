@@ -111,4 +111,38 @@ std::string printTokens(const SourceManager &sources, const OwnedVec<Token> &tok
   newline();
   return out;
 }
+
+std::string Preprocessor::printMacros() {
+  std::vector<const Identifier *> names;
+  identifiers.forEach([&](const Identifier &id) {
+    if (id.macro && id.macro->builtin == BuiltinMacro::None)
+      names.push_back(&id);
+  });
+  std::ranges::sort(names, {}, &Identifier::name);
+  std::string out;
+  for (const Identifier *name : names) {
+    const Macro &m = *name->macro;
+    out += "#define ";
+    out += name->name;
+    Lexer l(state, m.text, m.text_end, 0);
+    l.in_directive = true;
+    l.is_line_start = false;
+    Token t;
+    if (m.is_function)
+      do {
+        l.lex(t);
+        out += spellingOf(t);
+      } while (!t.is(Tok::RParen) && !t.is(Tok::Eof));
+    out += ' ';
+    bool is_first = true;
+    for (l.lex(t); !t.is(Tok::Eof); l.lex(t)) {
+      if (t.has(Token::LeadingSpace) && !is_first)
+        out += ' ';
+      out += spellingOf(t);
+      is_first = false;
+    }
+    out += '\n';
+  }
+  return out;
+}
 } // namespace lamvil

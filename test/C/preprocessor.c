@@ -7,6 +7,15 @@
 // RUN: lamvil -E -P -fno-clang -DOPT='a b' -Id -Ie a.c | FileCheck %s
 // RUN: seq 8 | xargs -I{} sh -c 'lamvil -E -fno-clang -DERRORS={} -Id -Ie a.c 2>&1 >/dev/null | grep error:' | FileCheck %s --check-prefix=ERR
 // RUN: lamvil -E -fno-clang -Id -Ie a.c | FileCheck %s --check-prefix=MARK
+// -dM prints the macros at the end, as they are written but for the spaces.
+// RUN: printf '#define M_C( x,y ,... )x##y /* */ +  #x\\\n "a  b"\n#define M_B(a...) (a)\n#define M_A\n#define M_D 1\n#undef M_D\n' > m.h
+// RUN: lamvil -E -dM -fno-clang -DM_E=2 m.h | FileCheck %s --check-prefix=MACROS --implicit-check-not="e M_"
+// MACROS:      {{^}}#define M_A {{$}}
+// MACROS-NEXT: {{^}}#define M_B(a...) (a){{$}}
+// MACROS-NEXT: {{^}}#define M_C(x,y,...) x##y + #x "a  b"{{$}}
+// MACROS-NEXT: {{^}}#define M_E 2{{$}}
+// MACROS-NOT:  __FILE__
+// MACROS:      {{^}}#define __STDC__ 1{{$}}
 // With a space wherever two tokens would become one.
 // RUN: lamvil -E -P -fno-clang -Id -Ie a.c -o b.c && lamvil -count-tokens a.c -Id -Ie > a.n && lamvil -count-tokens b.c > b.n && cmp a.n b.n
 
