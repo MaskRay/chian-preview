@@ -735,8 +735,13 @@ bool Operators::checkNamedType(const Cx &cx, const Decl &d, SourceLoc loc, const
   }
   // The type of a friend may name it, but only the type tells which function that is.
   if (const auto *own = as<Fn>(f); f && own->typed == State::InProgress) {
-    if ((own->tree && own->tree->specifiers && own->tree->specifiers->is_friend) ||
-        std::ranges::any_of(owner->friends, [&](const Decl *e) { return e->name == f->name; }))
+    if (own->tree && own->tree->specifiers && own->tree->specifiers->is_friend)
+      return true;
+    // A class that is read lazily does not know its friends before it is complete. A member can be of a class in
+    // `owner`, which has to be complete first.
+    if (d.access != Access::Public && !f->parent)
+      u.decls.complete(classOf(*owner));
+    if (std::ranges::any_of(owner->friends, [&](const Decl *e) { return e->name == f->name; }))
       return true;
   }
   return checkAccess(cx, d, loc, naming, nullptr, is_injected);

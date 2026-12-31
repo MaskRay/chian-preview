@@ -100,5 +100,6 @@ int main() {
 }
 lib::Converts::operator Int() const { return n; }
 lib::Destroyed::~Destroyed() {}
+bool befriended::Hints::Hint::valid(unsigned k) { return k == kind; }
 template <class T> lib::Of<T>::operator T() const { return T(n); }
 int arrow(lib::Arrow<lib::Pointer> &a) { return a->n; }
