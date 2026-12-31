@@ -1,6 +1,9 @@
 //===- Macros.cpp - Replacement of macros ---------------------------------===//
 #include "Lex/Preprocessor.h"
+#include <charconv>
+#include <cstring>
 #include <ctime>
+#include <sys/stat.h>
 
 using namespace lamvil;
 
@@ -373,20 +376,36 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
     number(counter++);
     return false;
   case Date:
-  case Time: {
-    // For builds that give the same output each time.
-    const char *const epoch = getenv("SOURCE_DATE_EPOCH");
-    const time_t now = epoch ? strtoll(epoch, nullptr, 10) : time(nullptr);
-    struct tm local;
-    epoch ? gmtime_r(&now, &local) : localtime_r(&now, &local);
+  case Time:
+  case Timestamp: {
+    time_t when = 0;
+    struct tm date;
+    // For builds that give the same bytes every time.
+    if (const char *epoch = getenv("SOURCE_DATE_EPOCH")) {
+      const char *const end = epoch + strlen(epoch);
+      if (const auto [last, error] = std::from_chars(epoch, end, when);
+          error != std::errc() || last != end || when < 0 || when > 253402300799) {
+        diags.unsupported(t.loc, "value of SOURCE_DATE_EPOCH");
+        return true;
+      }
+      gmtime_r(&when, &date);
+    } else {
+      // __TIMESTAMP__ is the time of the file in which it is; that of the standard input is 0.
+      if (struct stat st; kind != Timestamp)
+        when = time(nullptr);
+      else if (!stat(frames.back().file->path.c_str(), &st))
+        when = st.st_mtime;
+      localtime_r(&when, &date);
+    }
     char text[32];
-    strftime(text, sizeof(text), kind == Date ? "\"%b %e %Y\"" : "\"%H:%M:%S\"", &local);
+    strftime(text, sizeof(text),
+             kind == Date   ? "\"%b %e %Y\""
+             : kind == Time ? "\"%H:%M:%S\""
+                            : "\"%a %b %e %H:%M:%S %Y\"",
+             &date);
     t = literal(Tok::String, text, at);
     return false;
   }
-  case Timestamp:
-    diags.unsupported(t.loc, "__TIMESTAMP__");
-    return true;
   case IncludeLevel:
     number(frames.size() - 1);
     return false;
