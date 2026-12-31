@@ -28,6 +28,76 @@ void SROA::addSlice(OpId op, OpId ptr, uint64_t size, bool is_struct) {
     addSlice({p.alloca, p.offset, uint32_t(p.offset + size), op}, is_struct);
 }
 
+// If the only write to `slot` copies a constant of at least its size, whoever
+// reads the slot can read the constant.
+bool SROA::replaceByConstant(Func &f, OpId slot) {
+  // The bytes that the copy leaves are undefined, and so is what comes before it.
+  auto is_copy = [&](UseRef u) {
+    const Op &def = f[u.user];
+    if (def.opc != Opcode::Call || u.n)
+      return false;
+    Intrinsic k = m.calls[def.extra].kind;
+    return k == Intrinsic::Strcpy || (isMemIntrinsic(k) && !f.constBits(f.operand(u.user, 3)));
+  };
+  OpId source = OpId::None;
+  for (UseRef u : f.uses(slot))
+    if (is_copy(u)) {
+      if (source != OpId::None)
+        return false;
+      source = f.operand(u.user, 1);
+    }
+  if (source == OpId::None || f[source].opc != Opcode::ConstSymbol)
+    return false;
+  const SymbolInfo &symbol = m.symbols[f[source].extra];
+  const uint64_t offset = f.symbolOffset(source), size = m.types[TypeId(f[slot].extra)].size;
+  if (!symbol.is_constant || !size || offset > symbol.size || symbol.size - offset < size)
+    return false;
+  const unsigned align = alignAt(symbol.align, offset);
+  const bool is_aligned = align >= (f[slot].flags & AlignMask);
+
+  Vec<OpId> addresses, loads, copies, erased;
+  addresses.push(temp, slot);
+  while (!addresses.empty()) {
+    OpId ptr = addresses.pop();
+    for (UseRef u : f.uses(ptr)) {
+      const Op &def = f[u.user];
+      if (def.opc == Opcode::GEP) {
+        addresses.push(temp, u.user);
+      } else if (def.opc == Opcode::Load && !(def.flags & Volatile)) {
+        loads.push(temp, u.user);
+      } else if (def.opc == Opcode::Call) {
+        const CallInfo &info = m.calls[def.extra];
+        if (isLifetimeMarker(info.kind)) {
+          erased.push(temp, u.user);
+        } else if (ptr == slot && is_copy(u)) {
+          erased.push(temp, u.user);
+          if (f.hasUses(u.user)) // The slot, from strcpy.
+            addresses.push(temp, u.user);
+        } else if (u.n && isMemIntrinsic(info.kind) && !f.constBits(f.operand(u.user, 3))) {
+          copies.push(temp, u.user);
+        } else if (info.mayCapture(u.n) || (info.writes && !(u.n && info.kind == Intrinsic::Strcpy)) ||
+                   !(is_aligned || isStringFunction(info.kind))) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+  }
+  for (OpId op : loads)
+    f[op].flags = (f[op].flags & ~AlignMask) | std::min(f[op].flags & AlignMask, align);
+  for (OpId op : copies)
+    if (const CallInfo info = m.calls[f[op].extra]; info.src_align > align)
+      f[op].extra = m.getMemIntrinsic(info.kind, info.dst_align, align);
+  for (OpId op : erased) {
+    if (f.hasUses(op))
+      f.replaceAllUses(op, slot);
+    f.erase(op);
+  }
+  f.replaceAllUses(slot, source);
+  return true;
+}
+
 // `u` is a use of a pointer into a slot.
 void SROA::visit(Func &f, UseRef u) {
   const OpId op = u.user;
@@ -79,7 +149,6 @@ void SROA::collect(Func &f) {
   slices.clear();
   structs.clear();
   has_selects = false;
-  worklist.clear();
   for (OpId slot : mem2reg.slots) {
     uint64_t size = m.types[TypeId(f[slot].extra)].size;
     if (!size || size >= 1u << 31)
@@ -129,7 +198,7 @@ bool SROA::splitStructs(Func &f) {
         value = f.insert(op, Opcode::InsertValue, t, 1, {value, access}, index);
       } else {
         OpId field = f.insert(op, Opcode::ExtractValue, x.type, 1, {value}, index);
-        access = f.insert(op, Opcode::Store, void_type, alignAt(align, x.offset), {field, field_ptr});
+        access = f.insert(op, Opcode::Store, f.void_type, alignAt(align, x.offset), {field, field_ptr});
       }
       uint32_t begin = s.begin + x.offset;
       addSlice({s.alloca, begin, uint32_t(begin + type.size), access}, type.kind == TypeKind::Struct);
@@ -209,7 +278,7 @@ bool SROA::canPromote(Func &f, Partition &p, std::span<const Slice> s) {
           return false;
         p.has_elements = true;
       } else if (t.kind != TypeKind::Vector || accessed != t.element || (x.begin - p.begin) % m.types[accessed].size ||
-                 (def.opc == Opcode::Store && t.kind == TypeKind::Vector && m.types[t.element].kind == TypeKind::Int &&
+                 (def.opc == Opcode::Store && m.types[t.element].kind == TypeKind::Int &&
                   m.types[t.element].size < 4)) {
         return false; // The code generators insert no small integers.
       } else {
@@ -277,7 +346,7 @@ void SROA::rewriteMemIntrinsic(Func &f, const Slice &s) {
       OpId part = offsetPointer(f, op, p.new_alloca, begin - p.begin);
       OpId far = is_memset ? other : offsetPointer(f, op, other, other_offset);
       OpId size = getInt(f, f[length].type, end - begin);
-      f.insert(op, Opcode::Call, void_type, 0, {is_dst ? part : far, is_dst ? far : part, size, is_volatile, callee},
+      f.insert(op, Opcode::Call, f.void_type, 0, {is_dst ? part : far, is_dst ? far : part, size, is_volatile, callee},
                m.getMemIntrinsic(info.kind, is_dst ? part_align : o_align, is_dst ? o_align : part_align));
       continue;
     }
@@ -297,7 +366,7 @@ void SROA::rewriteMemIntrinsic(Func &f, const Slice &s) {
       OpId from = is_dst ? offsetPointer(f, op, other, other_offset) : p.new_alloca;
       value = f.insert(op, Opcode::Load, p.type, is_dst ? alignAt(other_align, other_offset) : part_align, {from});
     }
-    f.insert(op, Opcode::Store, void_type, is_dst ? part_align : alignAt(other_align, other_offset),
+    f.insert(op, Opcode::Store, f.void_type, is_dst ? part_align : alignAt(other_align, other_offset),
              {value, is_dst ? p.new_alloca : offsetPointer(f, op, other, other_offset)});
   }
   f.erase(op);
@@ -329,7 +398,7 @@ void SROA::rewriteElement(Func &f, const Slice &s, const Partition &p) {
         whole = f.insert(op, Opcode::Freeze, p.type, 0, {whole});
         v = f.insert(op, Opcode::Or, p.type, 0, {binary(Opcode::And, whole, rest), v});
       }
-      f.insert(op, Opcode::Store, void_type, align, {v, p.new_alloca});
+      f.insert(op, Opcode::Store, f.void_type, align, {v, p.new_alloca});
     }
     f.erase(op);
     return;
@@ -339,7 +408,7 @@ void SROA::rewriteElement(Func &f, const Slice &s, const Partition &p) {
     f.replaceAllUses(op, f.insert(op, Opcode::ExtractElement, element, 0, {whole, index}));
   } else {
     whole = f.insert(op, Opcode::InsertElement, p.type, 0, {whole, f.operand(op, 0), index});
-    f.insert(op, Opcode::Store, void_type, align, {whole, p.new_alloca});
+    f.insert(op, Opcode::Store, f.void_type, align, {whole, p.new_alloca});
   }
   f.erase(op);
 }
@@ -462,81 +531,6 @@ bool SROA::splitAll(Func &f, bool &again) {
   return changed;
 }
 
-// If the only write to `slot` copies a constant of at least its size, whoever reads the slot can read the constant.
-bool SROA::replaceByConstant(Func &f, OpId slot) {
-  // The bytes that the copy leaves are undefined, and so is what comes before it.
-  auto is_copy = [&](UseRef u) {
-    const Op &def = f[u.user];
-    if (def.opc != Opcode::Call || u.n)
-      return false;
-    const Intrinsic k = m.calls[def.extra].kind;
-    return k == Intrinsic::Strcpy || (isMemIntrinsic(k) && !f.constBits(f.operand(u.user, 3)));
-  };
-  OpId source = OpId::None;
-  for (UseRef u : f.uses(slot))
-    if (is_copy(u)) {
-      if (source != OpId::None)
-        return false;
-      source = f.operand(u.user, 1);
-    }
-  if (source == OpId::None || f[source].opc != Opcode::ConstSymbol)
-    return false;
-  const SymbolInfo &symbol = m.symbols[f[source].extra];
-  const uint64_t offset = f.symbolOffset(source), size = m.types[TypeId(f[slot].extra)].size;
-  if (!symbol.is_constant || !size || offset > symbol.size || symbol.size - offset < size)
-    return false;
-  const unsigned align = alignAt(symbol.align, offset);
-  const bool is_aligned = align >= (f[slot].flags & AlignMask);
-
-  readers.clear(), erased.clear(), worklist.clear();
-  worklist.push(temp, slot);
-  while (!worklist.empty()) {
-    const OpId ptr = worklist.pop();
-    for (UseRef u : f.uses(ptr)) {
-      const Op &def = f[u.user];
-      if (def.opc == Opcode::GEP) {
-        worklist.push(temp, u.user);
-      } else if (def.opc == Opcode::Load && !(def.flags & Volatile)) {
-        readers.push(temp, u.user);
-      } else if (def.opc == Opcode::Call) {
-        const CallInfo &info = m.calls[def.extra];
-        if (isLifetimeMarker(info.kind)) {
-          erased.push(temp, u.user);
-        } else if (ptr == slot && is_copy(u)) {
-          erased.push(temp, u.user);
-          if (f.hasUses(u.user)) // The slot, from strcpy.
-            worklist.push(temp, u.user);
-        } else if (u.n && isMemIntrinsic(info.kind) && !f.constBits(f.operand(u.user, 3))) {
-          readers.push(temp, u.user);
-        } else if (info.mayCapture(u.n) || (info.writes && !(u.n && info.kind == Intrinsic::Strcpy)) ||
-                   !(is_aligned || isLibraryFunction(info.kind))) {
-          return false;
-        }
-      } else {
-        return false;
-      }
-    }
-  }
-  for (OpId op : readers) {
-    if (f[op].opc == Opcode::Load) {
-      f[op].flags = (f[op].flags & ~unsigned(AlignMask)) | std::min<unsigned>(f[op].flags & AlignMask, align);
-    } else if (const CallInfo info = m.calls[f[op].extra]; info.src_align > align) {
-      f[op].extra = m.getMemIntrinsic(info.kind, info.dst_align, align);
-    }
-  }
-  for (OpId op : erased) {
-    if (f.hasUses(op))
-      f.replaceAllUses(op, slot);
-    f.erase(op);
-  }
-  debug_records.clear();
-  if (f.hasRecords())
-    f.takeAddressRecords(slot, debug_records);
-  f.replaceAllUses(slot, source);
-  f.erase(slot);
-  return true;
-}
-
 bool SROA::run(Func &f) {
   if (!f.numAllocas())
     return false;
@@ -548,13 +542,8 @@ bool SROA::run(Func &f) {
     changed |= again;
     if (mem2reg.slots.empty())
       break;
-    bool reads_constants = false;
     for (OpId slot : mem2reg.slots)
-      reads_constants |= replaceByConstant(f, slot);
-    if (reads_constants) {
-      changed = again = true;
-      continue;
-    }
+      changed |= replaceByConstant(f, slot);
     // A slot that held the address of another one no longer lets it escape.
     if (splitAll(f, again)) {
       changed = again = true;

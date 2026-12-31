@@ -40,6 +40,7 @@ FOLD(StoreUndef)
 FOLD(EmptyCopy)       // memory intrinsic of length 0
 FOLD(Power)           // pow (1, X) -> 1, pow (X, 2) -> X * X
 FOLD(SmallCopy)       // memcpy of 1, 2, 4 or 8 bytes -> load, store
+FOLD(CompareEmpty)    // strcmp(x, "") -> x[0]
 FOLD(CopyString)      // strcpy of a constant -> memcpy
 FOLD(CompareMemory)   // memcmp(X, Y, C) == 0 -> loads
 FOLD(SinkBelowPhi)    // phi (X op Z, Y op Z) -> phi (X, Y) op Z

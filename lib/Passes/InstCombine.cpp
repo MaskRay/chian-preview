@@ -2,7 +2,6 @@
 #include "Passes/Passes.h"
 #include "Passes/Simplify.h"
 #include <bit>
-#include <cmath>
 
 namespace lamvil {
 // Whether the signed `v` is a value of `bits` bits.
@@ -163,114 +162,6 @@ bool InstCombine::isNonNegative(const Func &f, OpId v, const Assumed *assumed, u
   }
 }
 
-// A value from which `v` is computed that has the same bits in `mask`.
-OpId InstCombine::skipUnread(const Func &f, OpId v, uint64_t mask) const {
-  while (true) {
-    const Op &def = f[v];
-    if (def.opc == Opcode::ZExt || def.opc == Opcode::SExt) {
-      OpId x = f.operand(v, 0);
-      if (f[x].opc != Opcode::Trunc || f[f.operand(x, 0)].type != def.type || mask & ~lowBits(width(f, x)))
-        return v;
-      v = f.operand(x, 0);
-      continue;
-    }
-    if (def.opc == Opcode::And) {
-      if (f[f.operand(v, 1)].opc != Opcode::ConstInt || mask & ~f.constBits(f.operand(v, 1)))
-        return v;
-      v = f.operand(v, 0);
-      continue;
-    }
-    if (def.opc != Opcode::Or && def.opc != Opcode::Xor && def.opc != Opcode::Add)
-      return v;
-    // The lower bits of a sum carry into those in `mask`.
-    const uint64_t read = def.opc == Opcode::Add ? lowBits(std::bit_width(mask)) : mask;
-    auto is_unread = [&](uint32_t i) { return !(possibleBits(f, f.operand(v, i), max_depth - 1) & read); };
-    if (is_unread(1))
-      v = f.operand(v, 0);
-    else if (is_unread(0))
-      v = f.operand(v, 1);
-    else
-      return v;
-  }
-}
-
-// Of the result of `op`, only the bits in `mask` are read. Removes ops before
-// it that only change others.
-bool InstCombine::dropUnread(Func &f, OpId op, uint64_t mask, unsigned depth) {
-  const Op def = f[op];
-  if (depth == 4 || !isInt(def.type) || width(f, op) > 64)
-    return false;
-  uint64_t all = lowBits(width(f, op)), c = 0;
-  mask &= all;
-  uint64_t masks[3] = {mask, mask, mask};
-  bool has_const = def.numOperands() == 2 && f[f.operand(op, 1)].opc == Opcode::ConstInt;
-  if (has_const)
-    c = f.constBits(f.operand(op, 1));
-  switch (def.opc) {
-  case Opcode::And:
-    if (has_const)
-      masks[0] &= c;
-    break;
-  case Opcode::Or:
-    masks[0] &= ~c;
-    break;
-  case Opcode::Xor:
-  case Opcode::Trunc:
-    break;
-  case Opcode::Select:
-    masks[0] = 1;
-    break;
-  case Opcode::Add:
-  case Opcode::Sub:
-  case Opcode::Mul:
-    masks[0] = masks[1] = lowBits(std::bit_width(mask));
-    break;
-  case Opcode::Shl:
-  case Opcode::LShr:
-  case Opcode::AShr:
-    if (!has_const || c >= width(f, op))
-      return false;
-    masks[0] = def.opc == Opcode::Shl ? mask >> c : mask << c & all;
-    // The sign fills the upper bits.
-    if (def.opc == Opcode::AShr && mask & ~(all >> c))
-      masks[0] |= all & ~(all >> 1);
-    break;
-  case Opcode::ZExt:
-  case Opcode::SExt: {
-    uint64_t small = lowBits(width(f, f.operand(op, 0)));
-    masks[0] = mask & small;
-    if (def.opc == Opcode::SExt && mask & ~small)
-      masks[0] |= small & ~(small >> 1);
-    break;
-  }
-  default:
-    return false;
-  }
-  bool changed = false;
-  for (uint32_t i = 0; i != def.numOperands(); ++i) {
-    OpId v = f.operand(op, i);
-    if (isConstant(f[v].opc) || !isInt(f[v].type) || width(f, v) > 64)
-      continue;
-    if (OpId x = skipUnread(f, v, masks[i]); x != v) {
-      f.setOperand(op, i, x);
-      eraseIfDead(f, v);
-      changed = true, v = x;
-    }
-    if (f.hasOneUse(v))
-      changed |= dropUnread(f, v, masks[i], depth + 1);
-  }
-  // What they say about the other bits may no longer hold.
-  if (changed)
-    f[op].flags = 0;
-  if (changed && depth) {
-    // Nor what records say about variables.
-    f.changeRecordsOf(op, [](uint32_t) { return OpId::None; });
-    // An operand may fold with its new operands: (X >> C) >> C.
-    visit(f, op);
-  }
-  return changed;
-}
-
 // Whether `v` in `bits` bits can be computed from narrow operands, without
 // ops that stay beside new ones.
 bool InstCombine::canNarrow(const Func &f, OpId v, unsigned bits, unsigned depth) const {
@@ -326,53 +217,6 @@ OpId InstCombine::narrow(Func &f, OpId before, OpId v, TypeId t) {
   return op;
 }
 
-// Whether the bytes of `v` in `mask`, moved up by `by` bits, are bytes that
-// swapping all bytes of `x` puts there. `found`: the bytes that others give.
-bool InstCombine::givesSwappedBytes(const Func &f, OpId v, uint64_t mask, int by, OpId &x, uint32_t &found,
-                                    unsigned depth) const {
-  if (!mask)
-    return true;
-  if (depth == 10)
-    return false;
-  const Opcode opc = f[v].opc;
-  if (opc == Opcode::Or)
-    return givesSwappedBytes(f, f.operand(v, 0), mask, by, x, found, depth + 1) &&
-           givesSwappedBytes(f, f.operand(v, 1), mask, by, x, found, depth + 1);
-  const int bits = width(f, v);
-  if ((opc == Opcode::And || opc == Opcode::Shl || opc == Opcode::LShr) && f[f.operand(v, 1)].opc == Opcode::ConstInt) {
-    const uint64_t c = f.constBits(f.operand(v, 1));
-    if (opc != Opcode::And && c >= uint64_t(bits))
-      return false;
-    mask = opc == Opcode::And ? mask & c : opc == Opcode::Shl ? mask >> c : mask << c & lowBits(bits);
-    by += opc == Opcode::And ? 0 : opc == Opcode::Shl ? int(c) : -int(c);
-    return givesSwappedBytes(f, f.operand(v, 0), mask, by, x, found, depth + 1);
-  }
-  if (x == OpId::None)
-    x = v;
-  if (x != v)
-    return false;
-  for (int i = 0; i != bits; i += 8) {
-    const uint64_t byte = mask >> i & 0xff;
-    if (!byte)
-      continue;
-    if (byte != 0xff || i + by != bits - 8 - i || found >> i / 8 & 1)
-      return false;
-    found |= 1u << i / 8;
-  }
-  return true;
-}
-
-bool InstCombine::foldByteSwap(Func &f, OpId op) {
-  const TypeId type = f[op].type;
-  const unsigned bits = m.types[type].kind == TypeKind::Int ? m.types[type].bits : 0;
-  OpId x = OpId::None;
-  uint32_t found = 0;
-  if ((bits != 32 && bits != 64) || !givesSwappedBytes(f, op, lowBits(bits), 0, x, found, 0) ||
-      found != lowBits(bits / 8))
-    return false;
-  return replace(f, op, ByteSwap, swapBytes(f, m, op, x));
-}
-
 // Computes the operand of a trunc in fewer bits.
 bool InstCombine::foldTrunc(Func &f, OpId op) {
   const Op def = f[op];
@@ -393,37 +237,6 @@ bool InstCombine::foldTrunc(Func &f, OpId op) {
                 {f.insert(op, Opcode::LShr, int32, 0, {y, getInt(f, int32, f.constBits(f.operand(x, 1)))})});
 }
 
-// The results are the same in each rounding mode.
-bool InstCombine::foldFloat(Func &f, OpId op) {
-  const Op def = f[op];
-  if (m.types[def.type].kind != TypeKind::Float)
-    return false;
-  const OpId x = f.operand(op, 0), y = f.operand(op, 1);
-  const OpId minus_x = f[x].opc == Opcode::FNeg ? f.operand(x, 0) : OpId::None;
-  const OpId minus_y = f[y].opc == Opcode::FNeg ? f.operand(y, 0) : OpId::None;
-  if (def.opc == Opcode::FAdd && minus_y != OpId::None)
-    return change(f, op, FloatNegation, Opcode::FSub, def.flags, {x, minus_y});
-  if (def.opc == Opcode::FAdd && minus_x != OpId::None)
-    return change(f, op, FloatNegation, Opcode::FSub, def.flags, {y, minus_x});
-  if (def.opc == Opcode::FSub && minus_y != OpId::None)
-    return change(f, op, FloatNegation, Opcode::FAdd, def.flags, {x, minus_y});
-  if ((def.opc == Opcode::FMul || def.opc == Opcode::FDiv) && minus_x != OpId::None && minus_y != OpId::None)
-    return change(f, op, FloatNegation, def.opc, def.flags, {minus_x, minus_y});
-  if (f[y].opc != Opcode::ConstFP)
-    return false;
-  const bool is_double = m.types[def.type].bits == 64;
-  const unsigned fraction = is_double ? 52 : 23, bias = is_double ? 1023 : 127;
-  const uint64_t c = f.constBits(y), exponent = c >> fraction & (2 * bias + 1);
-  if (def.opc == Opcode::FMul && c == uint64_t(bias + 1) << fraction)
-    return change(f, op, FloatPowerOfTwo, Opcode::FAdd, def.flags, {x, x});
-  // Neither C nor 1 / C may be 0, denormal or infinite.
-  if (def.opc != Opcode::FDiv || c & lowBits(fraction) || !exponent || exponent >= 2 * bias)
-    return false;
-  const uint64_t sign = c & 1ull << (is_double ? 63 : 31);
-  const OpId reciprocal = f.getConst(Opcode::ConstFP, def.type, sign | (2 * bias - exponent) << fraction);
-  return change(f, op, FloatPowerOfTwo, Opcode::FMul, def.flags, {x, reciprocal});
-}
-
 bool InstCombine::foldBinary(Func &f, OpId op) {
   const Op def = f[op];
   TypeId t = def.type;
@@ -435,7 +248,7 @@ bool InstCombine::foldBinary(Func &f, OpId op) {
     return true;
   }
   if (!isInt(t))
-    return foldFloat(f, op);
+    return false;
   unsigned bits = m.types[t].bits;
   if (def.opc == Opcode::Add && x == y && bits > 1)
     return change(f, op, Double, Opcode::Shl, def.flags & (NUW | NSW), {x, getInt(f, t, 1)});
@@ -512,9 +325,6 @@ bool InstCombine::foldBinary(Func &f, OpId op) {
     return false;
   OpId z = f.operand(x, 0);
   uint64_t c1 = f.constBits(f.operand(x, 1));
-  if (def.opc == Opcode::Shl && inner.opc == Opcode::And && f[z].opc == Opcode::LShr && f.operand(z, 1) == y &&
-      c < bits && f.hasOneUse(x))
-    return change(f, op, MaskInPlace, Opcode::And, 0, {f.operand(z, 0), getInt(f, t, c1 << c)});
   int64_t sc1 = signExtend(c1, bits);
   if (inner.opc == def.opc) {
     unsigned both = def.flags & inner.flags;
@@ -564,24 +374,6 @@ bool InstCombine::foldCast(Func &f, OpId op) {
     return false;
   if (def.opc == Opcode::Trunc && foldTrunc(f, op))
     return true;
-  if (def.opc == Opcode::SExt && (inner.flags & NSW) && f.hasOneUse(x) &&
-      (inner.opc == Opcode::Add || inner.opc == Opcode::Sub || inner.opc == Opcode::Mul)) {
-    // The op takes what its operands were extended from.
-    OpId wide[2];
-    for (uint32_t i = 0; i != 2; ++i) {
-      const OpId v = f.operand(x, i);
-      if (f[v].opc != Opcode::ConstInt && !(isExt(f[v].opc) && f.hasOneUse(v) && isInt(f[f.operand(v, 0)].type)))
-        return false;
-    }
-    for (uint32_t i = 0; i != 2; ++i) {
-      const OpId v = f.operand(x, i);
-      if (f[v].opc == Opcode::ConstInt)
-        wide[i] = getInt(f, def.type, signExtend(f.constBits(v), width(f, x)));
-      else
-        wide[i] = f.insert(op, f[v].opc, def.type, f[v].flags, {f.operand(v, 0)});
-    }
-    return change(f, op, ExtendBefore, inner.opc, NSW, {wide[0], wide[1]});
-  }
   if (inner.opc != Opcode::Trunc && !isExt(inner.opc))
     return false;
   OpId y = f.operand(x, 0);
@@ -644,10 +436,6 @@ bool InstCombine::foldICmpConstant(Func &f, OpId op) {
       return false;
     if (def.opc == Opcode::ZExt ? c <= lowBits(small) : fitsSigned(sc, small))
       return compare(CompareExtended, def.opc == Opcode::ZExt ? toUnsigned(p) : p, z, c);
-    // No value of the small type is as large.
-    if (def.opc == Opcode::ZExt && isEquality(p)) {
-      return replace(f, op, CompareExtended, getInt(f, f[op].type, p == Pred::NE));
-    }
     return false;
   }
 
@@ -718,13 +506,6 @@ bool InstCombine::foldICmpConstant(Func &f, OpId op) {
     return compare(CompareOffset, p, a, c ^ d);
   if (def.opc == Opcode::SRem && has_const && !c && std::has_single_bit(d) && f.hasOneUse(x))
     return compare(CompareMasked, p, f.insert(op, Opcode::And, t, 0, {a, getInt(f, t, d - 1)}), 0);
-  // GVN learns a range from the comparison. The sign alone is easier to test, and
-  // so are the high bits if the limit does not fit in an instruction.
-  const uint64_t limit = -d & lowBits(bits);
-  if (def.opc == Opcode::And && has_const && !c && std::has_single_bit(limit) && limit != d && limit != 1 &&
-      limit <= INT32_MAX)
-    return p == Pred::EQ ? compare(CompareMasked, Pred::ULT, a, limit)
-                         : compare(CompareMasked, Pred::UGT, a, limit - 1);
   if (def.opc == Opcode::And && has_const && f[a].opc == Opcode::LShr && f.hasOneUse(x) &&
       f[f.operand(a, 1)].opc == Opcode::ConstInt)
     if (uint64_t by = f.constBits(f.operand(a, 1)); by < bits)
@@ -982,47 +763,31 @@ bool InstCombine::foldPow(Func &f, OpId op) {
                  is_const(y, 0) ? f.getConst(Opcode::ConstFP, f[op].type, std::bit_cast<uint64_t>(1.0)) : x);
 }
 
-// Two loads that may overlap cover up to 16 bytes.
-bool InstCombine::foldMemcmp(Func &f, OpId op) {
-  const OpId length = f.operand(op, 2);
-  const uint64_t size = f[length].opc == Opcode::ConstInt ? f.constBits(length) : ~0ull;
-  if (!size || size > 16 || !isTestedForZero(f, op))
-    return false;
-  const uint64_t part = std::min<uint64_t>(std::bit_floor(size), 8);
-  const TypeId type = m.getIntType(8 * part), ptr = f[f.operand(op, 0)].type;
-  auto load = [&](uint32_t i, uint64_t offset) {
-    OpId from = f.operand(op, i);
-    if (offset)
-      from = f.insert(op, Opcode::GEP, ptr, InBounds, {from, getInt(f, m.getIntType(64), offset)}, 1);
-    return f.insert(op, Opcode::Load, type, 0, {from});
-  };
-  OpId a = load(0, 0), b = load(1, 0);
-  if (size != part) {
-    const OpId first = f.insert(op, Opcode::Xor, type, 0, {a, b});
-    const OpId last = f.insert(op, Opcode::Xor, type, 0, {load(0, size - part), load(1, size - part)});
-    a = f.insert(op, Opcode::Or, type, 0, {first, last}), b = getInt(f, type, 0);
+// strcmp(x, "") -> x[0], and strcmp("", x) -> -x[0]. strncmp may read no byte.
+bool InstCombine::foldStrcmp(Func &f, OpId op) {
+  for (uint32_t i = 0; i != 2; ++i) {
+    OpId empty = f.operand(op, i), other = f.operand(op, !i);
+    if (f[empty].opc != Opcode::ConstSymbol)
+      continue;
+    const SymbolInfo &symbol = m.symbols[f[empty].extra];
+    const uint64_t offset = f.symbolOffset(empty);
+    if (!symbol.data || offset >= symbol.size || symbol.data[offset])
+      continue;
+    OpId byte = f.insert(op, Opcode::Load, m.getIntType(8), 0, {other});
+    if (i)
+      return change(f, op, CompareEmpty, Opcode::ZExt, 0, {byte});
+    byte = f.insert(op, Opcode::ZExt, f[op].type, 0, {byte});
+    return change(f, op, CompareEmpty, Opcode::Sub, NSW, {getInt(f, f[op].type, 0), byte});
   }
-  const OpId differs = f.insert(op, Opcode::ICmp, m.getIntType(1), predFlags(Pred::NE), {a, b});
-  return change(f, op, CompareMemory, Opcode::ZExt, 0, {differs});
+  return false;
 }
 
 bool InstCombine::foldCall(Func &f, OpId op) {
   const CallInfo info = m.calls[f[op].extra];
   if (info.kind == Intrinsic::Pow)
     return foldPow(f, op);
-  if (info.kind == Intrinsic::Memcmp)
-    return foldMemcmp(f, op);
-  if (info.kind == Intrinsic::Strcpy) {
-    const OpId to = f.operand(op, 0), from = f.operand(op, 1);
-    const std::optional<uint64_t> n = stringLength(f, m, from);
-    if (!n)
-      return false;
-    f.insert(op, Opcode::Call, void_type, 0,
-             {to, from, getInt(f, m.getIntType(64), *n + 1), getInt(f, m.getIntType(1), 0),
-              f.getConst(Opcode::ConstPoison, f[to].type, 0)},
-             m.getMemIntrinsic(Intrinsic::Memcpy, 0, 0));
-    return replace(f, op, CopyString, to);
-  }
+  if (info.kind == Intrinsic::Strcmp)
+    return foldStrcmp(f, op);
   if (!isMemIntrinsic(info.kind))
     return false;
   OpId length = f.operand(op, 2), is_volatile = f.operand(op, 3);
@@ -1048,7 +813,7 @@ bool InstCombine::foldBranch(Func &f, OpId op) {
     return false;
   const uint32_t swapped[] = {1, 0};
   f.keepSuccs(f[op].block, swapped);
-  unsigned flags = f[op].flags;
+  const unsigned flags = f[op].flags;
   return change(f, op, BranchNot, Opcode::CondBr,
                 (flags & LikelyTrue ? LikelyFalse : 0) | (flags & LikelyFalse ? LikelyTrue : 0), {x});
 }
@@ -1056,29 +821,21 @@ bool InstCombine::foldBranch(Func &f, OpId op) {
 // Returns whether `op` is another op now, or is gone.
 bool InstCombine::fold(Func &f, OpId op) {
   Opcode opc = f[op].opc;
-  if (isBinary(opc) && foldBinary(f, op))
-    return true;
-  if (isCast(opc) && foldCast(f, op))
-    return true;
-  if (opc == Opcode::Or && foldByteSwap(f, op))
-    return true;
-  if (opc == Opcode::Trunc || opc == Opcode::And || opc == Opcode::Shl || opc == Opcode::LShr ||
-      (opc == Opcode::Or && f[f.operand(op, 1)].opc == Opcode::ConstInt)) {
-    bool changed = dropUnread(f, op, ~0ull);
-    stats.folds[DemandedBits] += changed;
-    return changed;
-  }
+  if (isBinary(opc))
+    return foldBinary(f, op) || foldMore(f, op);
+  if (isCast(opc))
+    return foldCast(f, op) || foldMore(f, op);
   switch (opc) {
   case Opcode::Phi:
     return foldPhi(f, op);
   case Opcode::ICmp:
-    return foldICmp(f, op);
+    return foldICmp(f, op) || foldMore(f, op);
   case Opcode::Select:
     return foldSelect(f, op);
   case Opcode::GEP:
     return foldGEP(f, op);
   case Opcode::Call:
-    return foldCall(f, op);
+    return foldCall(f, op) || foldMore(f, op);
   case Opcode::CondBr:
     return foldBranch(f, op);
   case Opcode::Load:

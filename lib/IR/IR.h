@@ -158,6 +158,7 @@ enum class Intrinsic : uint8_t {
 inline bool isLifetimeMarker(Intrinsic k) { return k == Intrinsic::LifetimeStart || k == Intrinsic::LifetimeEnd; }
 inline bool isMemIntrinsic(Intrinsic k) { return k >= Intrinsic::Memcpy && k <= Intrinsic::Memset; }
 inline bool isLibraryFunction(Intrinsic k) { return k >= Intrinsic::Pow; }
+inline bool isStringFunction(Intrinsic k) { return k > Intrinsic::Pow; }
 
 // In LLVM's order.
 enum class AtomicOp : uint8_t { Xchg, Add, Sub, And, Nand, Or, Xor, Max, Min, UMax, UMin, Other };

@@ -153,8 +153,6 @@ class SROA : Pass {
   Vec<Partition> partitions;
   // Those of the slot that is split.
   Vec<DebugRecord> debug_records;
-  // The ops that use the slot in replaceByConstant().
-  Vec<OpId> readers, erased;
 
   Pointer pointer(OpId v) const { return uint32_t(v) < pointers.size() ? pointers[v] : Pointer(); }
   void keep(OpId v) {
@@ -174,8 +172,8 @@ class SROA : Pass {
   void rewriteMemIntrinsic(Func &f, const Slice &s);
   void rewriteElement(Func &f, const Slice &s, const Partition &p);
   bool split(Func &f, uint32_t a, std::span<const Slice> s);
-  bool splitAll(Func &f, bool &again);
   bool replaceByConstant(Func &f, OpId slot);
+  bool splitAll(Func &f, bool &again);
 
 public:
   using Pass::Pass;
@@ -335,13 +333,8 @@ private:
   bool isNonNegative(const Func &f, OpId v, const Assumed *assumed = nullptr, unsigned depth = 0) const;
   bool canNarrow(const Func &f, OpId v, unsigned bits, unsigned depth) const;
   OpId narrow(Func &f, OpId before, OpId v, TypeId t);
-  bool givesSwappedBytes(const Func &f, OpId v, uint64_t mask, int by, OpId &x, uint32_t &found, unsigned depth) const;
-  bool foldByteSwap(Func &f, OpId op);
   bool foldTrunc(Func &f, OpId op);
-  OpId skipUnread(const Func &f, OpId v, uint64_t mask) const;
-  bool dropUnread(Func &f, OpId op, uint64_t mask, unsigned depth = 0);
   bool foldBinary(Func &f, OpId op);
-  bool foldFloat(Func &f, OpId op);
   bool foldCast(Func &f, OpId op);
   bool foldICmp(Func &f, OpId op);
   bool foldICmpConstant(Func &f, OpId op);
@@ -351,11 +344,22 @@ private:
   bool splitOffset(Func &f, OpId op);
   bool foldPhi(Func &f, OpId op);
   bool foldPow(Func &f, OpId op);
-  bool foldMemcmp(Func &f, OpId op);
+  bool foldStrcmp(Func &f, OpId op);
   bool foldCall(Func &f, OpId op);
   bool foldBranch(Func &f, OpId op);
   bool fold(Func &f, OpId op);
   bool visit(Func &f, OpId op);
+
+  // OwnFolds.cpp
+  OpId skipUnread(const Func &f, OpId v, uint64_t mask) const;
+  bool dropUnread(Func &f, OpId op, uint64_t mask, unsigned depth = 0);
+  bool givesSwappedBytes(const Func &f, OpId v, uint64_t mask, int by, OpId &x, uint32_t &found, unsigned depth) const;
+  bool foldByteSwap(Func &f, OpId op);
+  bool foldFloat(Func &f, OpId op);
+  bool foldMemcmp(Func &f, OpId op);
+  bool foldMoreICmp(Func &f, OpId op, uint64_t c);
+  bool extendBefore(Func &f, OpId op);
+  bool foldMore(Func &f, OpId op);
 };
 
 // Copies the header of a loop that tests at the top to the preheader. The test

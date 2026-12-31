@@ -27,39 +27,6 @@ bool evaluate(Pred p, uint64_t a, uint64_t b, unsigned bits) {
   }
 }
 
-std::span<const uint8_t> constantData(const Func &f, const ModuleInfo &m, OpId ptr) {
-  if (f[ptr].opc != Opcode::ConstSymbol)
-    return {};
-  const SymbolInfo &symbol = m.symbols[f[ptr].extra];
-  uint64_t offset = f.symbolOffset(ptr);
-  if (!symbol.data || offset >= symbol.size)
-    return {};
-  uint64_t end = symbol.size;
-  for (const DataReloc &r : m.data_relocs.slice(symbol.first_reloc, symbol.num_relocs))
-    if (r.offset + 8 > offset)
-      end = std::min<uint64_t>(end, r.offset);
-  return {symbol.data + offset, end > offset ? end - offset : 0};
-}
-
-std::optional<uint64_t> stringLength(const Func &f, const ModuleInfo &m, OpId ptr) {
-  const std::span<const uint8_t> data = constantData(f, m, ptr);
-  const auto nul = std::find(data.begin(), data.end(), 0);
-  return nul == data.end() ? std::nullopt : std::optional<uint64_t>(nul - data.begin());
-}
-
-bool isTestedForZero(const Func &f, OpId v) {
-  for (UseRef u : f.uses(v)) {
-    if (f[u.user].opc != Opcode::ICmp || u.n)
-      return false;
-    const OpId other = f.operand(u.user, 1);
-    if (const Pred p = getPred(f[u.user]); p != Pred::EQ && p != Pred::NE)
-      return false;
-    if (f[other].opc != Opcode::ConstInt || f.constBits(other))
-      return false;
-  }
-  return true;
-}
-
 namespace {
 struct Simplifier {
   Func &f;
@@ -85,6 +52,7 @@ struct Simplifier {
   OpId simplifyPhi(OpId op);
   OpId simplifyLoad(OpId op);
   OpId simplifyCall(OpId op);
+  std::span<const uint8_t> getData(OpId ptr) const { return constantData(f, m, ptr); }
 
   double getFloat(OpId v) const {
     uint64_t bits = f.constBits(v);
@@ -270,20 +238,10 @@ OpId Simplifier::simplifyCast(OpId op) {
       return f.getConst(Opcode::ConstFP, t, f.constBits(x));
     if (f[x].opc == Opcode::ConstFP && to.kind == TypeKind::Int)
       return f.getConst(Opcode::ConstInt, t, f.constBits(x));
-    if (f[x].opc == Opcode::BitCast && f[f.operand(x, 0)].type == t)
-      return f.operand(x, 0);
   }
   if (f[x].opc == Opcode::ConstFP && to.kind == TypeKind::Float &&
       (def.opc == Opcode::FPExt || def.opc == Opcode::FPTrunc))
     return classify(from, getFloat(x)) == FP_SUBNORMAL ? OpId::None : getFloatConst(t, getFloat(x));
-  if (f[x].opc == Opcode::ConstFP && (def.opc == Opcode::FPToSI || def.opc == Opcode::FPToUI) &&
-      to.kind == TypeKind::Int) {
-    // Other values than those of the type give poison.
-    bool is_signed = def.opc == Opcode::FPToSI;
-    double c = std::trunc(getFloat(x)), limit = std::ldexp(1.0, to.bits - is_signed);
-    if (c < limit && c >= (is_signed ? -limit : 0))
-      return getInt(t, is_signed ? uint64_t(int64_t(c)) : uint64_t(c));
-  }
   if (isInt(x) && to.kind == TypeKind::Float) {
     // Only values that a double holds, so that one rounding is left.
     int64_t c = def.opc == Opcode::SIToFP ? signExtend(f.constBits(x), m.types[from].bits) : int64_t(f.constBits(x));
@@ -294,8 +252,6 @@ OpId Simplifier::simplifyCast(OpId op) {
   // trunc (ext y) back to the type of y.
   if (def.opc == Opcode::Trunc && (f[x].opc == Opcode::ZExt || f[x].opc == Opcode::SExt) &&
       f[f.operand(x, 0)].type == t)
-    return f.operand(x, 0);
-  if (def.opc == Opcode::FPTrunc && f[x].opc == Opcode::FPExt && f[f.operand(x, 0)].type == t)
     return f.operand(x, 0);
   return OpId::None;
 }
@@ -486,7 +442,7 @@ OpId Simplifier::simplifySelect(OpId op) {
   // select c, true, false
   if (isInt(x) && isInt(y) && f[op].type == f[c].type && f.constBits(x) && !f.constBits(y))
     return c;
-  // select (v == k), k, v, also with v op constant if that gives the first value for k.
+  // select (v == k), k, v -> v, and select (v == k), k op C, v op C -> v op C
   if (f[c].opc == Opcode::ICmp && isEquality(getPred(f[c]))) {
     const bool is_eq = getPred(f[c]) == Pred::EQ;
     const OpId v = f.operand(c, 0), k = f.operand(c, 1), other = is_eq ? y : x;
@@ -496,6 +452,7 @@ OpId Simplifier::simplifySelect(OpId op) {
     if (other == v && equal == k && (isInt(k) || f[k].opc == Opcode::ConstNull))
       return other;
     const Op def = f[other];
+    // Its flags must not make it poison if v is k.
     if (isInt(k) && isInt(equal) && isBinary(def.opc) && f.operand(other, 0) == v && isInt(f.operand(other, 1)) &&
         (!def.flags || (!f.constBits(k) && def.opc != Opcode::Sub)) &&
         foldBinary(def.opc, def.type, f.constBits(k), f.constBits(f.operand(other, 1))) == equal)
@@ -506,17 +463,8 @@ OpId Simplifier::simplifySelect(OpId op) {
 
 OpId Simplifier::simplifyLoad(OpId op) {
   const TypeInfo &t = m.types[f[op].type];
-  const OpId ptr = f.operand(op, 0);
-  if (f[op].flags & Volatile)
-    return OpId::None;
-  if (t.kind == TypeKind::Ptr && f[ptr].opc == Opcode::ConstSymbol && m.symbols[f[ptr].extra].data) {
-    const SymbolInfo &symbol = m.symbols[f[ptr].extra];
-    for (const DataReloc &r : m.data_relocs.slice(symbol.first_reloc, symbol.num_relocs))
-      if (int64_t(r.offset) == f.symbolOffset(ptr) && int32_t(r.addend) == r.addend)
-        return f.getConst(Opcode::ConstSymbol, f[op].type, uint64_t(r.symbol) << 32 | uint32_t(r.addend));
-  }
-  std::span<const uint8_t> data = constantData(f, m, ptr);
-  if (data.size() < t.size || t.bits != 8 * t.size || t.size > 8 ||
+  std::span<const uint8_t> data = getData(f.operand(op, 0));
+  if (f[op].flags & Volatile || data.size() < t.size || t.bits != 8 * t.size || t.size > 8 ||
       (t.kind != TypeKind::Int && t.kind != TypeKind::Float))
     return OpId::None;
   uint64_t v = 0;
@@ -525,30 +473,25 @@ OpId Simplifier::simplifyLoad(OpId op) {
   return f.getConst(t.kind == TypeKind::Int ? Opcode::ConstInt : Opcode::ConstFP, f[op].type, v);
 }
 
-// Functions of the C library that read constant data, and whether a constant is one.
+// Functions of the C library that read constant data.
 OpId Simplifier::simplifyCall(OpId op) {
   Intrinsic kind = m.calls[f[op].extra].kind;
-  if (kind == Intrinsic::IsConstant) {
-    Opcode opc = f[f.operand(op, 0)].opc;
-    bool is_known = opc == Opcode::ConstInt || opc == Opcode::ConstFP || opc == Opcode::ConstNull;
-    return is_known ? getInt(f[op].type, 1) : OpId::None;
-  }
   if (kind == Intrinsic::Strlen) {
-    const std::optional<uint64_t> length = stringLength(f, m, f.operand(op, 0));
-    return length ? getInt(f[op].type, *length) : OpId::None;
+    std::span<const uint8_t> data = getData(f.operand(op, 0));
+    auto nul = std::ranges::find(data, 0);
+    return nul == data.end() ? OpId::None : getInt(f[op].type, nul - data.begin());
   }
   if (kind != Intrinsic::Strcmp && kind != Intrinsic::Strncmp && kind != Intrinsic::Memcmp)
     return OpId::None;
   uint64_t size = ~0ull;
   if (kind != Intrinsic::Strcmp) {
-    if (f[f.operand(op, 2)].opc != Opcode::ConstInt)
+    if (!isInt(f.operand(op, 2)))
       return OpId::None;
     size = f.constBits(f.operand(op, 2));
   }
-  const OpId x = f.operand(op, 0), y = f.operand(op, 1);
-  if (x == y)
+  if (f.operand(op, 0) == f.operand(op, 1))
     return getInt(f[op].type, 0);
-  const std::span<const uint8_t> a = constantData(f, m, x), b = constantData(f, m, y);
+  std::span<const uint8_t> a = getData(f.operand(op, 0)), b = getData(f.operand(op, 1));
   for (uint64_t i = 0; i != size; ++i) {
     if (i >= a.size() || i >= b.size())
       return OpId::None;
@@ -563,10 +506,11 @@ OpId Simplifier::simplifyCall(OpId op) {
 OpId simplify(Func &f, const ModuleInfo &m, OpId op) {
   Simplifier s{f, m};
   Opcode opc = f[op].opc;
+  auto or_more = [&](OpId v) { return v != OpId::None ? v : simplifyMore(f, m, op); };
   if (isBinary(opc))
     return s.simplifyBinary(op);
   if (isCast(opc))
-    return s.simplifyCast(op);
+    return or_more(s.simplifyCast(op));
   switch (opc) {
   case Opcode::ICmp:
     return s.simplifyICmp(op);
@@ -574,14 +518,6 @@ OpId simplify(Func &f, const ModuleInfo &m, OpId op) {
     return s.simplifySelect(op);
   case Opcode::FCmp:
     return s.simplifyFCmp(op);
-  case Opcode::FNeg: {
-    const OpId x = f.operand(op, 0);
-    if (f[x].opc == Opcode::FNeg)
-      return f.operand(x, 0);
-    if (f[x].opc != Opcode::ConstFP)
-      return OpId::None;
-    return f.getConst(Opcode::ConstFP, f[x].type, f.constBits(x) ^ 1ull << (m.types[f[x].type].bits - 1));
-  }
   case Opcode::GEP:
     return s.simplifyGEP(op);
   case Opcode::ExtractElement:
@@ -591,32 +527,16 @@ OpId simplify(Func &f, const ModuleInfo &m, OpId op) {
   case Opcode::Phi:
     return s.simplifyPhi(op);
   case Opcode::Load:
-    return s.simplifyLoad(op);
+    return or_more(s.simplifyLoad(op));
   case Opcode::Call:
-    return s.simplifyCall(op);
+    return or_more(s.simplifyCall(op));
+  case Opcode::FNeg:
+    return simplifyMore(f, m, op);
   case Opcode::Freeze:
     return isConstant(f[f.operand(op, 0)].opc) && f[f.operand(op, 0)].opc <= Opcode::ConstNull ? f.operand(op, 0)
                                                                                                : OpId::None;
   default:
     return OpId::None;
   }
-}
-
-OpId swapBytes(Func &f, ModuleInfo &m, OpId before, OpId v) {
-  const TypeId type = f[v].type;
-  // An intrinsic has no callee.
-  const OpId poison = f.getConst(Opcode::ConstPoison, type, 0), eight = f.getConst(Opcode::ConstInt, type, 8);
-  CallInfo info;
-  info.kind = m.types[type].bits == 16 ? Intrinsic::Fshl : Intrinsic::Bswap;
-  info.reads = info.writes = info.writes_hidden = info.may_not_return = info.may_unwind = info.may_free = false;
-  info.speculatable = info.is_intrinsic = true;
-  const uint32_t call = m.getCreatedCall(info);
-  const OpId rotated[] = {v, v, eight, poison}, swapped[] = {v, poison};
-  const OpId op =
-      f.create(Opcode::Call, type, 0,
-               info.kind == Intrinsic::Fshl ? std::span<const OpId>(rotated) : std::span<const OpId>(swapped), call);
-  f.attachments[op].loc = f.attachments[before].loc;
-  f.insertBefore(before, op);
-  return op;
 }
 } // namespace lamvil

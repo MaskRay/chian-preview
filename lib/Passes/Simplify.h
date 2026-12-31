@@ -45,6 +45,8 @@ struct ValueRange {
 // The operands of `op` are not replaced by other values already.
 OpId simplify(Func &f, const ModuleInfo &m, OpId op);
 
+// OwnFolds.cpp: what miniopt's simplify() does not know about casts, loads and calls.
+OpId simplifyMore(Func &f, const ModuleInfo &m, OpId op);
 // The constant data from `ptr` on, up to the next address in it.
 std::span<const uint8_t> constantData(const Func &f, const ModuleInfo &m, OpId ptr);
 // The length of the constant string at `ptr`.
