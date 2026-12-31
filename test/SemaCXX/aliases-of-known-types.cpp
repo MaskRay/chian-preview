@@ -1,0 +1,29 @@
+// An alias template that has the same type for all arguments: its members are known without typename.
+// RUN: %S/Inputs/verify.py %s -std=c++17
+struct A { using type = int; static int v; static int f(); enum E { e }; template <class U> struct In { using type = U; }; };
+template <class T, class U> struct Pair { using type = U; };
+template <class T> using Same = A;
+template <class T> using Deep = Same<T *>;
+template <class T> using Known = Pair<int, long>;
+template <class T> using Second = Pair<T, T>;
+
+template <class T> void of_call(decltype(Same<T *>::type(), 1)) {}
+template void of_call<int>(int);
+template <class T> int body(T x) {
+  Same<T>::type(), Deep<T>::type(), Known<T>::type();
+  typename Same<T>::type a = Same<T>::v;
+  Deep<T>::f();
+  return Same<T>::e + a + typename Second<T>::type(x);
+}
+template int body<int>(int);
+template <class T> int fails_in_body(T x) { return Same<T>::none; } // expected-error {{no member named 'none' in 'A'}}
+template int fails_in_body<int>(int);
+
+// The arguments count for substitution all the same.
+template <class T> char fails(decltype(Same<typename T::none>::type(), 1));
+template <class T> int fails(...);
+static_assert(sizeof(fails<int>(1)) == sizeof(int) && sizeof(fails<A>(1)) == sizeof(int));
+template <class T> using Checked = Same<typename T::type>;
+template <class T> char passes(decltype(Checked<T>::type(), 1));
+template <class T> int passes(...);
+static_assert(sizeof(passes<A>(1)) == 1 && sizeof(passes<int>(1)) == sizeof(int));

@@ -1302,6 +1302,20 @@ Parser::ScopeRef Parser::scopeOf(const NameTree &n) {
       return r;
     }
     if (n.mask & ~UsesFrame) {
+      // template <class T> using B = A; B<T> has the names of A for each T.
+      const NameTree *name = &n;
+      for (const Symbol *a = s; a && a->kind == SymbolKind::Template && name->has_args && !name->in();) {
+        const DeclTree *aliased = patternOf(*a);
+        const TypeTree *type =
+            aliased && aliased->kind == DeclTreeKind::Typedef ? as<TypedefTree>(aliased)->type : nullptr;
+        if (!type)
+          break;
+        if (!(type->mask & ~UsesFrame))
+          return scopeOf(*type, a->tree->base);
+        if (type->kind != TypeTreeKind::Name)
+          break;
+        name = type->name, a = targetOf(name->symbol);
+      }
       r.kind = ScopeRef::Dependent;
       return r;
     }
