@@ -268,3 +268,11 @@ Variadic designated = {.x = 1}; // expected-error {{initialization of non-aggreg
 struct Self { double x; int y; };
 void takeSelf(const Self &);
 void notSelf(Self s) { takeSelf({.y = s}); } // expected-error {{no matching function for call to 'takeSelf'}}
+// Elements without a value are initialized from {}, for which an explicit constructor cannot be used.
+struct ExplicitDefault { explicit ExplicitDefault(); };
+struct WithElements { int n; ExplicitDefault e[2]; };
+WithElements omitted = {1}; // expected-error {{chosen constructor is explicit in copy-initialization}}
+template <class T> auto listed(int) -> decltype(T{1}, 1);
+template <class T> char listed(...);
+static_assert(sizeof(listed<WithElements>(0)) == 1);
+ExplicitDefault without_list[2];

@@ -243,6 +243,7 @@ struct Initialization : Part {
                          size_t &index, bool has_braces, SourceLoc loc);
   // The default initializer may use other members of the object that is made.
   NodeId memberOfAggregate(const Cx &cx, AggregateState &s, const Field &f, SourceLoc loc);
+  NodeId failExplicit(const Cx &cx, QualType type, SourceLoc loc);
   // As with {}: also for an aggregate without a value in the list.
   NodeId initializeEmpty(const Cx &cx, QualType type, SourceLoc loc, InitKind kind);
   NodeId aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc, bool is_braced,

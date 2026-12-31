@@ -931,6 +931,10 @@ NodeId Initialization::initList(const Cx &cx, QualType type, std::span<const Ini
                      NodeId(entries.size()));
 }
 
+NodeId Initialization::failExplicit(const Cx &cx, QualType type, SourceLoc loc) {
+  return cx.fail(loc, "chosen constructor is explicit in copy-initialization of '" + u.print(type) + "'");
+}
+
 NodeId Initialization::initializeValue(const Cx &cx, QualType type, SourceLoc loc) {
   if (type->isReference())
     return cx.fail(loc, "reference to type '" + u.print(type.element()) + "' requires an initializer");
@@ -1450,14 +1454,17 @@ NodeId Initialization::memberOfAggregate(const Cx &cx, AggregateState &s, const 
 }
 
 NodeId Initialization::initializeEmpty(const Cx &cx, QualType type, SourceLoc loc, InitKind kind) {
-  // The {} of an array of arrays: the elements need no default constructor if they are aggregates.
   if (const QualType element = type->isArray() ? elementOf(type) : QualType();
-      element && element->isRecord() && u.nodes.requireComplete(cx, element, loc) && element->record->is_aggregate) {
+      element && element->isRecord() && u.nodes.requireComplete(cx, element, loc)) {
     const Function *f = u.classes.selectSpecial(cx, *element->record, SpecialMember::DefaultConstructor, false);
-    // A reference in them can keep a temporary only without a constructor.
-    if (!f || f->is_deleted || std::ranges::any_of(element->record->fields, [](const Field *f) {
+    if (f && f->is_explicit && kind == InitKind::Copy)
+      return failExplicit(cx, element, loc);
+    // The {} of an array of arrays: the elements need no default constructor if they are aggregates. A reference in
+    // them can keep a temporary only without a constructor.
+    if (element->record->is_aggregate &&
+        (!f || f->is_deleted || std::ranges::any_of(element->record->fields, [](const Field *f) {
           return f->type->isReference() && Classes::hasInitializer(*f);
-        })) {
+        }))) {
       const NodeId value = initializeEmpty(cx, type.element(), loc, kind);
       return value == Bad ? Bad : u.nodes.add(cx, NodeKind::Fill, u.types.unqualified(type), loc, value);
     }
@@ -1585,7 +1592,7 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     if (const Function *f =
             items.empty() ? u.classes.selectSpecial(cx, r, SpecialMember::DefaultConstructor, false) : nullptr) {
       if (f->is_explicit && kind == InitKind::Copy)
-        return cx.fail(loc, "chosen constructor is explicit in copy-initialization of '" + u.print(type) + "'");
+        return failExplicit(cx, type, loc);
       return initializeValue(cx, type, loc);
     }
     bool is_ambiguous = false, takes_list = false;
@@ -1611,7 +1618,7 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
                            " with a list " + u.overloading.describeArguments(cx, items),
                        {type});
     if (f->is_explicit && kind == InitKind::Copy)
-      return cx.fail(loc, "chosen constructor is explicit in copy-initialization of '" + u.print(type) + "'");
+      return failExplicit(cx, type, loc);
     if (takes_list)
       return constructWith(cx, *f, type, {&list, 1}, loc);
     if (is_single && cx.typeOf(items[0])->isRecord() && cx.typeOf(items[0])->record == &r)
