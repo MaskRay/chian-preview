@@ -1712,27 +1712,10 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
   // Bit-fields and arrays of one type.
   if (ta->isRecord() || tb->isRecord()) {
     if (!u.overloading.isSameUnqualified(ta, tb)) {
-      // A builtin conversion of both.
-      std::vector<QualType> xa, xb;
-      u.overloading.operandTypes(cx, a, false, xa), u.overloading.operandTypes(cx, b, false, xb);
-      if (xa.size() == 1 && xb.size() == 1 && xa[0]->isScalar() && xb[0]->isScalar()) {
-        a = u.init.convertCopy(cx, xa[0], a, "converting to", loc);
-        b = u.init.convertCopy(cx, xb[0], b, "converting to", loc);
+      if (u.overloading.convertConditional(cx, a, b, loc))
         return conditionalCXX(cx, c, a, b, loc);
-      }
-      // One may only have a template of conversions: a pointer that the other one converts to.
-      QualType pointer;
-      size_t num_viable = 0;
-      xa.insert(xa.end(), xb.begin(), xb.end());
-      for (QualType t : xa)
-        if ((t->isPointer() || t->isMemberPointer()) && (!pointer || !u.overloading.isSame(pointer, t)) &&
-            u.overloading.conversionTo(cx, a, t) && u.overloading.conversionTo(cx, b, t))
-          pointer = t, ++num_viable;
-      if (num_viable == 1) {
-        a = u.init.convertCopy(cx, pointer, a, "converting to", loc);
-        b = u.init.convertCopy(cx, pointer, b, "converting to", loc);
-        return finish(pointer, 0);
-      }
+      if (cx.failed())
+        return Bad;
       return cx.fail(loc, "incompatible operand types ('" + u.print(ta) + "' and '" + u.print(tb) + "')");
     }
     const QualType type = ta.with(tb.quals());

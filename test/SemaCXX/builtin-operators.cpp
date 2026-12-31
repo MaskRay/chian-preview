@@ -57,3 +57,20 @@ extern int t5;
 extern decltype(one + 1) t5; // expected-error {{redeclaration of 't5' with a different type:}}
 extern S t6;
 extern decltype(EC::a + 1) t6;
+namespace several_conversions {
+struct Number { operator int() const; operator long() const; };
+struct Pointer { operator int *() const; explicit operator int() const; };
+struct Null { operator decltype(nullptr)() const; };
+struct Float { operator float() const; operator int *() const; };
+void f(Number n, Pointer p, Null z, Float x, int i) {
+  (void)-n; // expected-error {{ambiguous}}
+  (void)(n - 1); // expected-error {{ambiguous}}
+  (void)(1 ? n : 1);
+  (void)-p; // expected-error {{invalid argument type}}
+  (void)*z; // expected-error {{}}
+  (void)~x; // expected-error {{}}
+  (void)(x % 2); // expected-error {{}}
+  (void)(1 << x); // expected-error {{}}
+  i -= p; // expected-error {{}}
+}
+} // namespace several_conversions

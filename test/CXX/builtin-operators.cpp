@@ -94,6 +94,42 @@ struct Handle {
 template <class T> struct Typed : Handle {
   operator T *() const { return static_cast<T *>(p); }
 };
+// Only operators that exist take part, with the functions that the object can call.
+namespace several_conversions {
+int last;
+template <class T> T from(int number, T value) { last = number; return value; }
+int array[] = {1, 2, 3};
+struct ToPointer { operator int() const { return from(1, 5); } operator int *() const { return from(2, array); } };
+using Array = int[3];
+struct ToReference { operator Array &() { last = 4; return array; } operator char() { return from(5, 'a'); } };
+struct ByObject { operator double() const { return from(6, 1.5); } operator int() && { return from(7, 2); } };
+struct Better { operator bool() const { return from(8, true); } operator float() { return from(9, 2.5f); } };
+struct ToNull { operator decltype(nullptr)() const { return from(10, nullptr); } operator short() const { return from(11, 3); } };
+struct ToEnum { enum E { e = 4 }; operator E() const { return from(12, e); } operator bool() const { return from(13, true); } };
+struct Template { template <class T> operator T() const { return from(sizeof(T) == 8 ? 14 : 15, T(1)); } struct Z {}; operator Z() const { return {}; } };
+void show(double value) { printf("%d:%g ", last, value); }
+void run() {
+  ToPointer p;
+  show(-p), show(~p), show(*p), show(p % 3), show(array[1] << p);
+  ToReference r;
+  int i = 1;
+  show(-r), show(i += r), show(r[1]);
+  const ByObject c;
+  show(1 << ByObject()), show(-c);
+  Better b;
+  show(-b), show(i += b), show(b * 2);
+  ToNull n;
+  show(n + 1L), show(n < 5);
+  show(ToEnum() == ToEnum::e);
+  Template t;
+  show(array[t]), show(*(array + t));
+  show(true ? b : ToEnum::e), show(false ? 1 : n), show(*(true ? p : array));
+  delete[] new int[t];
+  show(0);
+  printf("\n");
+}
+} // namespace several_conversions
+
 int main() {
   V v = {{1, 2, 3, 4}};
   const V cv = {{5, 6, 7, 8}};
@@ -153,4 +189,5 @@ int main() {
   Typed<Derived> typed = {{derived + 1}};
   printf("%d %d %d %d %d\n", typed == second, second == typed, typed != derived, typed < second,
          typed == static_cast<const Base *>(second));
+  several_conversions::run();
 }

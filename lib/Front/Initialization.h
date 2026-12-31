@@ -82,8 +82,12 @@ struct Overloading : Part {
                     std::span<const TemplateArg> explicit_args, bool with_explicit, std::string_view name,
                     SourceLoc loc, QualType constructed = {}, bool is_address = false);
 
-  // The types that a builtin operator can get from an operand.
-  void operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, std::vector<QualType> &out);
+  // The operands of "?:" become what the best builtin candidate takes. False if there is none.
+  bool convertConditional(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc);
+  bool convertOperands(const Cx &cx, std::span<NodeId> args, const Candidate &c, SourceLoc loc);
+  // The types that a builtin operator can get from an operand. Whether it can also become others: with a
+  // template, or as the name of functions.
+  bool operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, std::vector<QualType> &out);
   // Whether a function is better than all builtin operators.
   bool beatsBuiltin(const Cx &cx, std::span<const NodeId> args, const Candidate &c);
   void addBuiltinCandidates(const Cx &cx, Tok op, std::span<const NodeId> args, SmallVector<Candidate> &candidates);

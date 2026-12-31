@@ -1391,7 +1391,7 @@ Function *Overloading::resolve(const Cx &cx, std::span<Decl *const> found, NodeI
 // Operators
 //===----------------------------------------------------------------------===//
 
-void Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, std::vector<QualType> &out) {
+bool Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, std::vector<QualType> &out) {
   const QualType type = cx.typeOf(e);
   auto add_type = [&](QualType t) {
     if (t->isReference())
@@ -1405,17 +1405,19 @@ void Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, 
       out.push_back(t);
   };
   if (type->kind == TypeKind::Overload)
-    return;
+    return true;
   if (!type->isRecord())
-    return add_type(type);
+    return add_type(type), false;
   if (!u.decls.complete(as<Class>(*type->record)))
-    return;
+    return false;
+  // A generic lambda converts to pointers to functions.
+  bool has_template = type->record->is_lambda && type->record->call_template && type->record->has_conversions;
   SmallVector<Decl *> functions;
   collectConversions(cx, *type->record, functions);
   for (Decl *d : functions)
     if (d->kind == DeclKind::Function) {
       auto *f = as<Function>(d);
-      if ((!f->is_explicit || (with_explicit_bool && f->type.element()->isBool())) &&
+      if ((!f->is_explicit || (with_explicit_bool && f->type.element()->isBool())) && objectConversion(cx, e, *f) &&
           u.deduction.satisfiesConstraints(*f) && u.decls.result(as<Fn>(*f), cx, cx.locOf(e)))
         add_type(f->type.element());
     } else if (const QualType result = as<Template>(d)->function->type.element();
@@ -1425,7 +1427,10 @@ void Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, 
                             : u.deduction.conversion(cx, u.templates.templateOf(*d), e, result);
           f && !f->is_explicit && u.deduction.satisfiesConstraints(*f))
         add_type(result);
+    } else {
+      has_template |= !as<Template>(d)->function->is_explicit;
     }
+  return has_template;
 }
 
 bool Overloading::beatsBuiltin(const Cx &cx, std::span<const NodeId> args, const Candidate &c) {
@@ -1461,7 +1466,7 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
           a.standard = {.rank = StandardConversion::Conversion, .from = from, .to = params[i]};
         a.kind = a.standard ? Conversion::Standard : Conversion::None;
       }
-      if (!a || a.is_ambiguous)
+      if (!a)
         return false;
       c.conversions.push_back(a);
       c.builtin[i] = params[i];
@@ -1478,63 +1483,72 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
     add_candidate(std::span(b).first(args.size()));
     return;
   }
+  const bool is_assignment = isAssignment(op);
+  const bool is_integral = op == Tok::Tilde || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe ||
+                           op == Tok::Caret || op == Tok::LessLess || op == Tok::GreaterGreater ||
+                           op == Tok::PercentEqual || op == Tok::AmpEqual || op == Tok::PipeEqual ||
+                           op == Tok::CaretEqual || op == Tok::LessLessEqual || op == Tok::GreaterGreaterEqual;
   std::vector<QualType> a, b;
-  operandTypes(cx, args[0], false, a);
-  if (args.size() == 2)
-    operandTypes(cx, args[1], false, b);
-  // What a template converts to may be the pointer that the other operand is.
-  auto add_pointers = [](std::vector<QualType> &to, const std::vector<QualType> &from) {
-    std::copy_if(from.begin(), from.end(), std::back_inserter(to),
-                 [](QualType x) { return x->isPointerLike() || x->isMemberPointer(); });
+  const bool a_has_template = operandTypes(cx, args[0], false, a);
+  const bool b_has_template = args.size() == 2 && operandTypes(cx, args[1], false, b);
+  // There are operators for all types of numbers. What a template converts to may be each of them, or the pointer that
+  // the other operand is, and several conversions can be equally good for one.
+  auto add_numbers = [&](size_t i, std::vector<QualType> &to, bool has_template, const std::vector<QualType> &other) {
+    if (has_template)
+      std::copy_if(other.begin(), other.end(), std::back_inserter(to),
+                   [](QualType x) { return x->isPointerLike() || x->isMemberPointer(); });
+    const bool is_changed = !i && (is_assignment || op == Tok::PlusPlus || op == Tok::MinusMinus);
+    if (!has_template && (is_changed || !cx.typeOf(args[i])->isRecord() ||
+                          std::ranges::count_if(to, [](QualType t) { return t->isArithmetic(); }) < 2))
+      return;
+    for (TypeKind k : {TypeKind::Int, TypeKind::UInt, TypeKind::Long, TypeKind::ULong, TypeKind::LongLong,
+                       TypeKind::ULongLong, TypeKind::Float, TypeKind::Double, TypeKind::LongDouble})
+      if (const QualType type = u.types.get(k); !(is_integral && type->isFloat()))
+        to.push_back(type);
   };
-  if (a.empty())
-    add_pointers(a, b);
-  else if (b.empty())
-    add_pointers(b, a);
+  const std::vector<QualType> a_types = a;
+  add_numbers(0, a, a_has_template, b);
+  if (args.size() == 2)
+    add_numbers(1, b, b_has_template, a_types);
   auto promoted = [&](QualType t) {
     if (t->isEnum() && t->enumeration->is_scoped)
       return t;
     return t->isInteger() ? u.nodes.promotedType(cx, u.nodes.opaque(cx, t, 0)) : t;
   };
-  const bool is_assignment = isAssignment(op);
   // What changes is an lvalue; "=" does not convert to one.
   auto changed = [&](QualType x) {
     return cx.typeOf(args[0])->isRecord() ? u.types.referenceTo(x, /*is_rvalue=*/false) : x;
   };
   if (op == Tok::Equal && cx.typeOf(args[0])->isRecord())
     return;
-  // With several conversions to numbers there are always types that they are equally good for. Next to a pointer there
-  // is only ptrdiff_t.
-  auto add_ambiguous = [&] {
-    for (size_t i = 0; i != args.size(); ++i) {
-      if (!cx.typeOf(args[i])->isRecord() ||
-          std::ranges::count_if(i ? b : a, [](QualType t) { return t->isArithmetic(); }) < 2)
-        continue;
-      const auto same = std::ranges::find_if(candidates, [&](const Candidate &c) {
-        return !c.function && !c.conversions[i].is_ambiguous && c.builtin[0]->isArithmetic() &&
-               (args.size() == 1 || c.builtin[1]->isArithmetic());
-      });
-      if (same == candidates.end())
-        continue;
-      Candidate c = *same;
-      c.conversions[i].is_ambiguous = true, c.conversions[i].function = nullptr;
-      candidates.push_back(std::move(c));
-    }
+  // Whether there is such an operator for one operand of the type.
+  auto has_unary = [&](QualType x) {
+    const bool is_pointer = x->isPointer(), is_other = x->isPointerLike() || x->isMemberPointer();
+    return op == Tok::Star    ? is_pointer && !x.element()->isVoid()
+           : op == Tok::Tilde ? !is_other && !x->isFloat()
+           : op == Tok::Minus ? !is_other
+                              : is_pointer || !is_other;
   };
   if (args.size() == 1) {
     for (QualType x : a)
-      if (!x->isRecord() && !(x->isEnum() && x->enumeration->is_scoped)) {
+      if (!x->isRecord() && !(x->isEnum() && x->enumeration->is_scoped) && has_unary(x)) {
         const QualType p[] = {op == Tok::PlusPlus || op == Tok::MinusMinus ? changed(x) : promoted(x)};
         add_candidate(p);
       }
-    return add_ambiguous();
+    return;
   }
   const bool is_equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
-  const bool is_comparison = is_equality || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual ||
-                             op == Tok::GreaterEqual || op == Tok::Spaceship;
+  // "?:" gives what both become, as a comparison compares it.
+  const bool is_comparison = is_equality || op == Tok::Question || op == Tok::Less || op == Tok::Greater ||
+                             op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::Spaceship;
+  // Only pointers to objects are for arithmetic.
+  auto is_operand = [&](NodeId e, QualType t) {
+    return is_comparison || op == Tok::ArrowStar || !cx.typeOf(e)->isRecord() || t->isArithmetic() || t->isVector() ||
+           (t->isPointer() && !t.element()->isVoid() && !t.element()->isFunction());
+  };
   for (QualType x : a)
     for (QualType y : b) {
-      if (x->isRecord() || y->isRecord())
+      if (x->isRecord() || y->isRecord() || !is_operand(args[0], x) || !is_operand(args[1], y))
         continue;
       auto is_unordered = [](QualType t) {
         return t->isMemberPointer() || (t->isPointer() && t.element()->isFunction());
@@ -1544,10 +1558,11 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
       if (x->isArithmetic() && y->isArithmetic()) {
         const bool has_scoped =
             (x->isEnum() && x->enumeration->is_scoped) || (y->isEnum() && y->enumeration->is_scoped);
-        if (op == Tok::LBracket || (has_scoped && (!is_comparison || x->canonical != y->canonical)))
+        if (op == Tok::LBracket || (is_integral && (x->isFloat() || y->isFloat())) ||
+            (has_scoped && (!is_comparison || x->canonical != y->canonical)))
           continue;
         const QualType p[] = {is_assignment ? changed(x) : promoted(x), promoted(y)}, same[] = {x, y};
-        if (is_comparison && x->isEnum() && x->canonical == y->canonical)
+        if (is_comparison && x->isEnum() && x->canonical == y->canonical && (has_scoped || op != Tok::Question))
           add_candidate(same);
         add_candidate(p);
       } else if (x->isPointerLike() || y->isPointerLike() || x->isMemberPointer() || y->isMemberPointer()) {
@@ -1562,12 +1577,12 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
                 (isSameUnqualified(y->params[0], x.element()) || isBaseOf(y->params[0], x.element())))
               add_candidate(own);
           } else if (is_comparison) {
-            if (!add_candidate(first) && !add_candidate(second) && x->isPointer() && y->isPointer() &&
-                x.element()->isFunction() == y.element()->isFunction())
+            if (!add_candidate(first) && !add_candidate(second) && op != Tok::Question && x->isPointer() &&
+                y->isPointer() && x.element()->isFunction() == y.element()->isFunction())
               add_candidate(own);
           }
-        } else if (op == Tok::Plus || op == Tok::Minus || op == Tok::LBracket || op == Tok::PlusEqual ||
-                   op == Tok::MinusEqual ||
+        } else if (op == Tok::Plus || op == Tok::LBracket ||
+                   (px && (op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual)) ||
                    (is_comparison &&
                     (px ? u.nodes.isNullConstant(cx, args[1]) : u.nodes.isNullConstant(cx, args[0])))) {
           const QualType index = u.types.get(TypeKind::Long);
@@ -1592,7 +1607,6 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
         add_candidate(p);
       }
     }
-  add_ambiguous();
 }
 
 void Overloading::evaluateFromRight(const Cx &cx, NodeId e) {
@@ -1702,6 +1716,31 @@ void Overloading::findOperators(const Cx &cx, const Identifier *name, SmallVecto
   }
 }
 
+bool Overloading::convertOperands(const Cx &cx, std::span<NodeId> args, const Candidate &c, SourceLoc loc) {
+  for (size_t i = 0; i != args.size(); ++i) {
+    if (cx.typeOf(args[i])->isRecord())
+      args[i] = u.init.convertByFunction(cx, args[i], c.conversions[i], c.builtin[i], loc);
+    else if (cx.node(args[i]).is(NodeKind::OverloadSet))
+      args[i] = u.init.applyStandard(cx, args[i], c.builtin[i], loc);
+    if (args[i] == Bad)
+      return false;
+  }
+  return true;
+}
+
+bool Overloading::convertConditional(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc) {
+  NodeId args[] = {a, b};
+  SmallVector<Candidate> candidates;
+  addBuiltinCandidates(cx, Tok::Question, args, candidates);
+  bool is_ambiguous;
+  const Candidate *const best = cx.failed() ? nullptr : bestCandidate(candidates, is_ambiguous);
+  if (!best || std::ranges::any_of(best->conversions, &Conversion::is_ambiguous) ||
+      !convertOperands(cx, args, *best, loc))
+    return false;
+  a = args[0], b = args[1];
+  return true;
+}
+
 NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix,
                                        bool may_rewrite) {
   if (std::ranges::find(args, Bad) != args.end())
@@ -1808,20 +1847,11 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
                                          compareConversions(c.conversions[1], best->conversions[1]) > 0);
       }))
     best = nullptr;
-  if (!best)
+  if (!best || (!best->function && std::ranges::any_of(best->conversions, &Conversion::is_ambiguous)))
     return cx.fail(loc, std::string("use of overloaded operator '") + spelling(op) + "' is ambiguous with operands " +
                             describeArguments(cx, args));
-  if (!best->function) {
-    for (size_t i = 0; i != args.size(); ++i) {
-      if (cx.typeOf(args[i])->isRecord())
-        args[i] = u.init.convertByFunction(cx, args[i], best->conversions[i], best->builtin[i], loc);
-      else if (cx.node(args[i]).is(NodeKind::OverloadSet))
-        args[i] = u.init.applyStandard(cx, args[i], best->builtin[i], loc);
-      if (args[i] == Bad)
-        return Bad;
-    }
-    return NodeId::None;
-  }
+  if (!best->function)
+    return convertOperands(cx, args, *best, loc) ? NodeId::None : Bad;
   Function &f = *best->function;
   if (best->is_reversed)
     std::swap(operands[0], operands[1]);
