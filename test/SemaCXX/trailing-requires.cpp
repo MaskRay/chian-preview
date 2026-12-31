@@ -74,3 +74,14 @@ template <class T> constexpr int (*f(T))() requires (sizeof(T) == 4) { return []
 template <class T> constexpr auto g(T) -> int (*)() requires (sizeof(T) == 1) { return [] { return 1; }; }
 template <class T> constexpr auto g(T) -> int (*)() requires (sizeof(T) == 4) { return [] { return 4; }; }
 static_assert(f('a')() == 1 && f(1)() == 4 && g('a')() == 1 && g(1)() == 4);
+namespace requires_expr {
+bool ok1 = requires (int a) { a; (requires { 1; }); requires requires { 1; }; };
+template <class... T> bool ok2 = requires (T... ts) { requires true; };
+bool e1 = requires () {}; // expected-error {{a requires expression must contain at least one requirement}}
+bool e2 = requires (int a, ...) { a; }; // expected-error {{varargs not allowed in requires expression}}
+bool e3 = requires (int a = 1) { a; }; // expected-error {{default arguments not allowed for parameters of a requires expression}}
+bool e4 = requires (auto a) { a; }; // expected-error {{'auto' not allowed in requires expression parameter}}
+bool e5 = requires (decltype(auto) a) { a; }; // expected-error {{'decltype(auto)' not allowed in requires expression parameter}}
+bool e6 = requires { requires { 1; }; }; // expected-error {{requires expression in requirement body}}
+bool e7 = requires { requires (int i) { i; }; }; // expected-error {{requires expression in requirement body}}
+} // namespace requires_expr

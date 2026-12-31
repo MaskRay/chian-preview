@@ -1341,10 +1341,16 @@ ExprTree *Parser::parseRequires() {
     if (!parseParams(*f, type))
       return nullptr;
     r->params = type.params;
-    if (const auto p = std::ranges::find_if(type.params, &ParamTree::is_object); p != type.params.end())
-      find(&tokens[base + (*p)->extent.first], "a requires expression cannot have an explicit object parameter");
-    for (const ParamTree *p : type.params)
+    if (type.is_variadic)
+      find(t - 2, "varargs not allowed in requires expression");
+    for (const ParamTree *p : type.params) {
+      if (p->is_object)
+        find(&tokens[base + p->extent.first], "a requires expression cannot have an explicit object parameter");
+      if (!p->init.empty())
+        find(&tokens[base + p->extent.at], "default arguments not allowed for parameters of a requires expression");
+      refuseAuto(p->type, "requires expression parameter");
       mask |= p->type->mask;
+    }
   }
   if (!expect(Tok::LBrace))
     return nullptr;
@@ -1361,10 +1367,15 @@ ExprTree *Parser::parseRequires() {
         q.kind = Requirement::Type, q.type = type, mask |= type->mask;
     }
     if (q.type) {
-    } else if (at(Tok::Requires) && !peek().is(Tok::LBrace) &&
-               !(peek().is(Tok::LParen) && after(t + 1)->is(Tok::LBrace))) {
-      next();
-      q.kind = Requirement::Nested, q.value = parseConditional();
+    } else if (at(Tok::Requires)) {
+      if (peek().is(Tok::LBrace) || (peek().is(Tok::LParen) && after(t + 1)->is(Tok::LBrace))) {
+        find(t, "requires expression in requirement body; did you intend to place it in a nested requirement? (add "
+                "another 'requires' before the expression)");
+        q.value = parseExpression();
+      } else {
+        next();
+        q.kind = Requirement::Nested, q.value = parseConditional();
+      }
     } else if (at(Tok::LBrace)) {
       next();
       q.kind = Requirement::Compound, q.value = parseExpression();
@@ -1388,6 +1399,8 @@ ExprTree *Parser::parseRequires() {
       return nullptr;
     requirements.push_back(q);
   }
+  if (!is_failed && requirements.empty())
+    find(t, "a requires expression must contain at least one requirement");
   if (!expect(Tok::RBrace))
     return nullptr;
   r->requirements = save(requirements);
