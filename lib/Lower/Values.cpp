@@ -433,6 +433,14 @@ uint64_t FunctionLowering::dataSizeOf(QualType type) const {
 void FunctionLowering::copyObject(const Place &to, const Place &from) {
   const uint64_t size = dataSizeOf(to.type);
   const bool is_volatile = to.is_volatile || from.is_volatile;
+  if (const auto part = to.type->isVector() && !is_volatile ? vectorPartType(to.type) : std::nullopt) {
+    // SROA cannot tell from a memcpy that the slot holds vectors.
+    const OpId dst = materialize(to.address), src = materialize(from.address);
+    for (uint64_t offset = 0; offset != size; offset += 16)
+      storeValue(loadValue(*part, pointerOffset(src, offset), std::min(from.align, 16u)), pointerOffset(dst, offset),
+                 std::min(to.align, 16u));
+    return;
+  }
   if (size == 8 && l.hasPointerAt(to.type, 0))
     storeValue(loadValue(l.ptr, materialize(from.address), from.align, is_volatile), materialize(to.address), to.align,
                is_volatile);

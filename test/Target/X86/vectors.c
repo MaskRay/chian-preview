@@ -58,6 +58,15 @@ PRODUCTS(signed16, short, short) PRODUCTS(by_byte, unsigned char, short) PRODUCT
 // One element is replaced after the other, and the vector is used in between.
 N i4 row(i4 a, int x) { a[0] = x; i4 b = a * a; a[1] = 7; return a + b; }
 
+// A variable whose elements are read through a pointer stays in a register, also in a loop.
+// CHECK-LABEL: <count_up>:
+// CHECK-NOT:     rsp
+// CHECK:         divpd
+// CHECK-NOT:     rsp
+// CHECK-LABEL: <sum>:
+typedef double d2 __attribute__((vector_size(16)));
+N double count_up(d2 from, d2 step, double end) { d2 s = {0, 0}; for (d2 i = from; *(double *)&i <= end; i += step) s += step / i; return s[0] + s[1]; }
+
 // The direct code generator compiles functions with x87 values, and has no vectors.
 #ifdef X87
 typedef long double real;
@@ -76,6 +85,7 @@ int main(void) {
   i8 w = {1, -2, 3, -4, 5, -6, 7, -8}; w = wide(w, w * w); for (int i = 0; i < 8; i++) printf("%d ", w[i]);
   i4 m = mixed((i4){1, 2, 3, 4}, (i4){5, 6, 7, 8}); printf("\n%d %d %d %d\n", m[0], m[1], m[2], m[3]);
   m = row(m, 9); printf("%d %d %d %d\n", m[0], m[1], m[2], m[3]);
+  printf("%g\n", count_up((d2){1, 2}, (d2){2, 2}, 9));
   printf("%d %g\n", less(_mm_set_ps(1, 2, 3, 4), _mm_set_ps(2, 2, __builtin_nanf(""), 5)), (double)sum(m, 0.5));
   return 0;
 }
