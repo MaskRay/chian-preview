@@ -740,8 +740,13 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
     c.standard = {.rank = StandardConversion::Exact, .from = to, .to = to};
     return c;
   }
-  if (items.empty())
-    return standard(StandardConversion::Exact);
+  if (items.empty()) {
+    c = standard(StandardConversion::Exact);
+    // {} is no pointer whose qualifiers could change.
+    if (to->isPointer() || to->isMemberPointer())
+      c.standard.from = u.types.get(TypeKind::NullPtr);
+    return c;
+  }
   if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList))
     return conversionTo(cx, items[0], to);
   return c;
@@ -916,13 +921,14 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
         return is_member ? 1 : -1;
     }
   }
+  auto is_null = [](QualType t) { return t->kind == TypeKind::NullPtr || t->isInteger(); };
   // They differ only in qualifiers: fewer are better.
   if (a.is_reference && b.is_reference) {
     if (isSameUnqualified(a.to, b.to) || isSimilar(a.to, b.to)) {
       const unsigned qa = topQuals(a.to), qb = topQuals(b.to);
       if (qa != qb)
         return !(qa & ~qb) ? 1 : !(qb & ~qa) ? -1 : 0;
-      if (!isSame(u.types.unqualified(a.to), u.types.unqualified(b.to))) {
+      if (!isSame(u.types.unqualified(a.to), u.types.unqualified(b.to)) && !is_null(a.from)) {
         const bool ab = addsQualifiers(a.to, b.to), ba = addsQualifiers(b.to, a.to);
         return ab == ba ? 0 : ab ? 1 : -1;
       }
@@ -930,10 +936,9 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
     return 0;
   }
   auto to_function = [](QualType t) { return (t->isPointer() || t->isMemberPointer()) && t.element()->isFunction(); };
-  if (u.types.has_noexcept_types && a.rank == StandardConversion::Exact && to_function(a.to) && to_function(b.to) &&
-      a.to.element().isNoexcept() != b.to.element().isNoexcept())
+  if (u.types.has_noexcept_types && a.rank == StandardConversion::Exact && !is_null(a.from) && to_function(a.to) &&
+      to_function(b.to) && a.to.element().isNoexcept() != b.to.element().isNoexcept())
     return a.to.element().isNoexcept() ? 1 : -1;
-  auto is_null = [](QualType t) { return t->kind == TypeKind::NullPtr || t->isInteger(); };
   if (((a.to->isPointer() && b.to->isPointer()) || (a.to->isMemberPointer() && b.to->isMemberPointer())) &&
       !is_null(a.from) && !is_null(b.from) && !isSameUnqualified(a.to, b.to) && isSimilar(a.to, b.to)) {
     const bool ab = addsQualifiers(a.to.element(), b.to.element()), ba = addsQualifiers(b.to.element(), a.to.element());
