@@ -140,8 +140,10 @@ void FunctionLowering::construct(const Node &n, const Place &to) {
   call(callee, args, f.type.element(), nullptr);
 }
 
-// `to`: the first element. Gives those from `first` on the value; void for what is done to each.
-void FunctionLowering::fillArray(const Place &to, OpId first, OpId count, NodeId value, NodeId index) {
+// `to`: the first element. Gives those from `first` on the value; void for what is done to each. `done`: the slot of
+// the cleanup of an array around them, which has `num_before` innermost elements in front of `to`.
+void FunctionLowering::fillArray(const Place &to, OpId first, OpId count, NodeId value, NodeId index, OpId done,
+                                 uint64_t num_before) {
   if (f[first].opc == Opcode::ConstInt && f[count].opc == Opcode::ConstInt && f.constBits(first) >= f.constBits(count))
     return;
   const bool is_effect = body[value].type->isVoid();
@@ -150,15 +152,14 @@ void FunctionLowering::fillArray(const Place &to, OpId first, OpId count, NodeId
   OpId base = is_effect ? OpId::None : materialize(to.address);
   const LabelId head = newLabel(), start = newLabel(), end = newLabel();
   const size_t outer = cleanups.size();
-  OpId done = OpId::None;
-  if (!is_effect && canLeaveExpressions() && needsDestructor(element)) {
-    done = newSlot(l.i64, 8);
-    storeValue(first, done, 8);
-    Cleanup c{.kind = Cleanup::DestroyElements, .scope = scope};
-    c.is_normal = false, c.is_unwinding = true, c.is_jumping = true;
-    c.type = element, c.address = {base, 0}, c.value = done;
-    pushCleanup(std::move(c));
-  }
+  const uint64_t num_inner = countOf(element);
+  auto inner_elements = [&](OpId n) {
+    if (num_inner != 1)
+      n = arithmetic(Opcode::Mul, n, longInteger(num_inner));
+    return num_before ? arithmetic(Opcode::Add, n, longInteger(num_before)) : n;
+  };
+  if (done == OpId::None && !is_effect && canLeaveExpressions() && needsDestructor(element))
+    done = pushDestroyElements(element, base, inner_elements(first));
   const size_t inner = cleanups.size();
   const BlockId outer_conditional = std::exchange(conditional_block, BlockId::None);
   const BlockId before = block;
@@ -184,7 +185,7 @@ void FunctionLowering::fillArray(const Place &to, OpId first, OpId count, NodeId
   requireBlock();
   OpId next = arithmetic(Opcode::Add, op, longInteger(1));
   if (done != OpId::None)
-    storeValue(next, done, 8);
+    storeValue(inner_elements(next), done, 8);
   incoming.push({op, block, next});
   branch(head);
   place(end);
@@ -540,8 +541,16 @@ OpId FunctionLowering::newObject(const Node &n) {
     if (info.init != NodeId::None)
       initialize({{object, 0}, info.type, align}, info.init);
   } else {
-    if (info.init != NodeId::None)
+    const size_t elements = cleanups.size();
+    OpId done = OpId::None;
+    if (info.init != NodeId::None) {
+      if (info.filler != NodeId::None && canLeaveExpressions() && needsDestructor(info.type))
+        done = pushDestroyElements(info.type, object, longInteger(0));
       initialize({{object, 0}, body[info.init].type, align}, info.init);
+      requireBlock();
+      if (done != OpId::None)
+        storeValue(longInteger(info.num_inits * countOf(info.type)), done, 8);
+    }
     if (info.filler != NodeId::None) {
       const Node &filler = body[info.filler];
       const bool is_zero = ((filler.is(NodeKind::IntConst) || filler.is(NodeKind::FloatConst)) && !filler.int_value) ||
@@ -551,9 +560,11 @@ OpId FunctionLowering::newObject(const Node &n) {
             arithmetic(Opcode::Mul, arithmetic(Opcode::Sub, count, longInteger(info.num_inits)), longInteger(size));
         setMemory(pointerOffset(object, info.num_inits * size), integer(l.i8, 0), rest, 1);
       } else {
-        fillArray({{object, 0}, info.type, align}, longInteger(info.num_inits), count, info.filler, NodeId::None);
+        fillArray({{object, 0}, info.type, align}, longInteger(info.num_inits), count, info.filler, NodeId::None, done);
       }
     }
+    if (done != OpId::None)
+      deactivate(elements);
   }
   requireBlock();
   if (is_freed)

@@ -431,6 +431,7 @@ class FunctionLowering {
   // The object in the slot lives from here to the end of the scope or full-expression.
   void beginLifetime(OpId slot);
   void pushDestroy(QualType type, Address address, bool is_normal, const Variable *variable = nullptr);
+  OpId pushDestroyElements(QualType element, OpId begin, OpId count);
   // Its object is complete, or belongs to something else now.
   void deactivate(size_t index);
   // Runs those from `num_kept` on and removes them.
@@ -472,7 +473,8 @@ class FunctionLowering {
   void setTablePointers();
   void construct(const Node &n, const Place &to);
   void nullMemberPointers(const Place &to, QualType type);
-  void fillArray(const Place &to, OpId first, OpId count, NodeId value, NodeId index);
+  void fillArray(const Place &to, OpId first, OpId count, NodeId value, NodeId index, OpId done = OpId::None,
+                 uint64_t num_before = 0);
   void fill(const Node &n, const Place &to);
   void callDestructor(const Record &r, OpId object, Variant variant, Subobject part = {});
   void destroy(QualType type, Address address, Variant variant, Subobject part = {});

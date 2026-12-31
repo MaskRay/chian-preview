@@ -239,6 +239,17 @@ void FunctionLowering::pushDestroy(QualType type, Address address, bool is_norma
     pushCleanup(std::move(c));
 }
 
+// For exceptions and jumps until the array belongs to someone. Returns the slot for how many innermost elements exist.
+OpId FunctionLowering::pushDestroyElements(QualType element, OpId begin, OpId count) {
+  const OpId done = newSlot(l.i64, 8);
+  storeValue(count, done, 8);
+  Cleanup c{.kind = Cleanup::DestroyElements, .scope = scope};
+  c.is_normal = false, c.is_unwinding = true, c.is_jumping = true;
+  c.type = elementOf(element), c.address = {begin, 0}, c.value = done;
+  pushCleanup(std::move(c));
+  return done;
+}
+
 // The temporaries that the full-expression leaves belong to the scope now.
 void FunctionLowering::keepExtended() {
   for (Cleanup &c : extended) {

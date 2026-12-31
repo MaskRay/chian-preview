@@ -1191,13 +1191,8 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
   // How many elements of the array exist. They have one cleanup, which runs after those of all temporaries.
   OpId num_done = OpId::None;
   if (may_leave && list.type->isArray() && needsDestructor(element)) {
-    num_done = newSlot(l.i64, 8);
-    storeValue(longInteger(0), num_done, 8);
-    Cleanup c{.kind = Cleanup::DestroyElements, .scope = scope};
-    c.is_normal = false, c.is_unwinding = true, c.is_jumping = true;
-    c.type = element, c.address = {materialize(to.address), 0}, c.value = num_done;
     parts.push_back(cleanups.size());
-    pushCleanup(std::move(c));
+    num_done = pushDestroyElements(element, materialize(to.address), longInteger(0));
   }
   for (const Init &i : inits) {
     const Node &v = body[i.value];
@@ -1211,6 +1206,12 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
       continue;
     Place p = part(to, i.bit_field ? i.bit_field->type : v.type, i.offset);
     p.bit_field = i.bit_field;
+    if (num_done != OpId::None && v.is(NodeKind::Fill)) {
+      p.type = v.type.element();
+      fillArray(p, longInteger(0), longInteger(v.type->count), v.a, v.b, num_done, i.offset / sizeOf(element));
+      requireBlock();
+      continue;
+    }
     initialize(p, i.value);
     requireBlock();
     // Until the whole object belongs to someone.
