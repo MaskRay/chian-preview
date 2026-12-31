@@ -1050,7 +1050,8 @@ bool Declarations::typed(Fn &f) {
   // An instance whose declaration makes no sense is none.
   Errors quiet(u);
   const auto *const cls = as<Class>(f.parent);
-  Errors &errors = (f.instance && f.instance->from) || (cls && cls->made_by_guide) ? quiet : u.loud;
+  Errors &errors =
+      (f.instance && f.instance->from) || (cls && cls->made_by_guide) || f.is_typed_quietly ? quiet : u.loud;
   const FunctionTree &t = *f.tree;
   Cx cx = contextIn(u, t, f.env, nullptr, errors);
   cx.ignores_access |= f.ignores_access;

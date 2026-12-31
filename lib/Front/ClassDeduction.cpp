@@ -424,7 +424,8 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
       made->isRecord() && made->record->instance ? made->record->instance->args : made->args;
   Deducer given(u, cx, guide.params);
   given.is_ordering = true;
-  matchEach(given, made_args, pattern->args);
+  // Stops at the first argument that does not fit, like clang and g++: B<long, T> does not give T for B<U, int>.
+  given.matchList(made_args, pattern->args);
   // Of A<const T...>, the last element of a pack is an expansion again.
   std::span<const TemplateArg> last = pattern->args;
   while (!last.empty() && last.back().kind == TemplateArg::Pack)
@@ -465,6 +466,10 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
     }
     // A parameter of the guide stands for that of the alias only if the first is known as the second.
     const size_t place = std::ranges::find(guide.own->args, arg) - guide.own->args.begin();
+    if (place < known.size() && known[place].kind != TemplateArg::None && !known[place].isDependent()) {
+      d.slots[i].arg = known[place];
+      continue;
+    }
     if (place >= known.size() || !(known[place] == t.own->args[i]))
       return false;
     if (!u.templates.hasDefault(t, i))

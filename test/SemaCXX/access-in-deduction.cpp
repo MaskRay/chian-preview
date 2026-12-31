@@ -95,3 +95,39 @@ static_assert(is_same<decltype(AliasOfPointer('a')), Pointer<char *>>);
 static_assert(is_same<decltype(Swapped('a')), Two<char, char>>);
 WithoutDefault unknown('a'); // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'WithoutDefault'}}
 } // namespace guides_and_default_arguments
+
+// A guide that names no valid class for the arguments of an alias is not viable.
+namespace guides_and_constraints {
+template <class T> concept Big = sizeof(T) > 4;
+template <class T, class U = int> requires Big<T> struct Constrained {
+  Constrained(T);
+};
+template <class T> Constrained(T &&) -> Constrained<int, T>;
+template <class T = int> using AliasOfConstrained = Constrained<T>;
+template <class T, class U> constexpr bool is_same = false;
+template <class T> constexpr bool is_same<T, T> = true;
+static_assert(is_same<decltype(AliasOfConstrained(1.5)), Constrained<double, int>>);
+AliasOfConstrained small('a'); // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'AliasOfConstrained'}}
+} // namespace guides_and_constraints
+
+// The arguments of the guide's result behind one that differs from that of the alias are not known.
+namespace guides_and_mismatches {
+template <class T, class U> struct Pair {
+  T first;
+  U second;
+};
+template <class T> Pair(T) -> Pair<long, T>;
+template <class T> using WithInt = Pair<T, int>;
+template <class T, class U> constexpr bool is_same = false;
+template <class T> constexpr bool is_same<T, T> = true;
+static_assert(is_same<decltype(WithInt(1)), Pair<long, int>>);
+template <class T, class U, class V> struct Triple {
+  T first;
+  U second;
+  V third;
+};
+template <class T> Triple(T) -> Triple<T, long, T>;
+template <class U, class V> using FromInt = Triple<int, U, V>;
+static_assert(is_same<decltype(FromInt(1.5)), Triple<int, long, int>>);
+WithInt other(1.5); // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'WithInt'}}
+} // namespace guides_and_mismatches

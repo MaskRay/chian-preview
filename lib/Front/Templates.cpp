@@ -547,7 +547,10 @@ Fn *Templates::flatFunction(const Cx &outer, Tmpl &t, std::vector<TemplateParam>
     env.args = u.arena.copy(std::span<const TemplateArg>(args));
   }
   auto *f = as<Fn>(u.decls.create(cx, *t.tree->pattern, &env, t.scope));
-  return f && u.decls.typed(*f) ? f : nullptr;
+  if (!f)
+    return nullptr;
+  f->is_typed_quietly = true;
+  return u.decls.typed(*f) ? f : nullptr;
 }
 
 // The arguments of a partial specialization, for a message. The names of parameters are not part of types.

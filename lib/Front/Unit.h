@@ -157,6 +157,8 @@ struct Fn : Function {
   // A declaration in a block, whose default arguments are not visible in other scopes. entity() returns the function
   // that it declares.
   bool is_in_block = false;
+  // Set by Templates::flatFunction: a type that makes no sense with the known arguments fails without a message.
+  bool is_typed_quietly = false;
   Frame *frame = nullptr;
   Tmpl *tmpl = nullptr;
   // The last redeclaration that has been merged into this function.
