@@ -562,8 +562,9 @@ void Templates::addPartial(Tmpl &t, TemplateTree &tree) {
       q.tree->definition = &tree, q.is_defined = true;
       if (tree.pattern->kind == DeclTreeKind::Class)
         as<ClassTree>(q.tree->pattern)->definition = as<ClassTree>(tree.pattern);
-      else if (auto *v = as<VariableTree>(q.tree->pattern); tree.pattern->kind == DeclTreeKind::Variable)
-        v->ownRare(u.arena).next_declaration = v->definition = as<VariableTree>(tree.pattern);
+      else if (tree.pattern->kind == DeclTreeKind::Variable && q.tree->pattern->kind == DeclTreeKind::Variable)
+        as<VariableTree>(q.tree->pattern)->ownRare(u.arena).next_declaration =
+            as<VariableTree>(q.tree->pattern)->definition = as<VariableTree>(tree.pattern);
     }
     p.typed = State::Failed;
     break;

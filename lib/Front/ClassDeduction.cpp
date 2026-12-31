@@ -171,8 +171,8 @@ static void addInheritedGuides(Unit &u, const Cx &outer, Tmpl &t, const Tmpl &of
   Lookup::Found found;
   u.lookup.constructorsOf(as<Class>(*base->record), found);
   for (Decl *d : found)
-    if (auto *f = as<Fn>(d); d->kind == DeclKind::Function && u.decls.typed(*f) && f->special == SpecialMember::None)
-      addGuide(u, t, t.params, *f, false);
+    if (d->kind == DeclKind::Function && u.decls.typed(as<Fn>(*d)) && as<Fn>(d)->special == SpecialMember::None)
+      addGuide(u, t, t.params, as<Fn>(*d), false);
 }
 
 // What an alias template stands for, in terms of its parameters; for a class template its own type. Null if that is no

@@ -19,3 +19,12 @@ extern B(char) -> B<int>; // expected-error {{deduction guide cannot be declared
 template <class T> B(T &) -> B<T> {} // expected-error {{deduction guide cannot have a function definition}}
 B(long) -> B<int> = delete; // expected-error {{deduction guide cannot have a function definition}}
 B(short) -> B<int>;
+
+struct InheritedBase {
+  InheritedBase(int);
+  template <class T> InheritedBase(T);
+};
+template <class T = int> struct InheritedDerived : InheritedBase {
+  using InheritedBase::InheritedBase;
+};
+InheritedDerived inherited_d(1);
