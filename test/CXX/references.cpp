@@ -170,6 +170,18 @@ template <class T> void picks(Picked<T> &p, const Picked<T> &c, const Picked<T> 
   p.get(), p.get(1), p.get(1, 2), p.back(), c.back(), q->back(), p.size();
 }
 
+// The operator* of a range-for is at the ':'.
+struct Walker {
+  int &operator*() const;
+  Walker &operator++();
+  bool operator!=(const Walker &) const;
+};
+struct Walked { Walker begin(), end(); };
+void walks(Walked w) {
+  for (int x : w)
+    ;
+}
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -418,4 +430,10 @@ template <class T> void picks(Picked<T> &p, const Picked<T> &c, const Picked<T> 
 // CHECK-NEXT: 170:58: back -> 167:12 [call] in 169:25
 // CHECK-NEXT: 170:66: p -> 169:42 in 169:25
 // CHECK-NEXT: 170:68: size -> 159:39 [call] in 169:25
+// CHECK-NEXT: 176:3: Walker -> 174:8 in 176:11
+// CHECK-NEXT: 177:25: Walker -> 174:8 in 177:8
+// CHECK-NEXT: 179:17: Walker -> 174:8 in 179:24
+// CHECK-NEXT: 180:12: Walked -> 179:8 in 180:6
+// CHECK-NEXT: 181:14: operator* -> 175:8 [call implicit] in 180:6
+// CHECK-NEXT: 181:16: w -> 180:19 in 180:6
 // CHECK-NOT: {{.}}

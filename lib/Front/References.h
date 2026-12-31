@@ -154,6 +154,8 @@ public:
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
   // What was chosen at `loc` to convert an expression implicitly is at that one, `at`.
   void placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at);
+  // The operator that a range-for at `loc` calls for an element is at its ':', `at`.
+  void placeElement(const Cx &cx, SourceLoc loc, SourceLoc at);
   void addOverride(const Function &f, const Function &overridden);
   // `t` declares the explicit specialization `d`.
   void specialize(const DeclTree &t, const Decl &d);

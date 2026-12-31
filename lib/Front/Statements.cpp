@@ -1215,6 +1215,8 @@ NodeId Statements::rangeFor(const Cx &cx, const StmtTree &s, SourceLoc loc) {
     ++state.num_loops;
     const NodeId body = scoped(cx, loc, [&](SmallVector<NodeId> &statements) {
       const NodeId element = u.operators.unaryCXX(cx, Tok::Star, u.operators.nameVariable(cx, *first, loc), loc);
+      if (u.references && s.value->extent.first)
+        u.references->placeElement(cx, loc, cx.loc({.at = s.value->extent.first - 1}));
       if (!loopVariable(cx, *s.decls[0], element, statements))
         return false;
       statements.push_back(controlled(cx, *s.body));

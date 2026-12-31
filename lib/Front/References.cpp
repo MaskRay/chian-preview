@@ -295,6 +295,16 @@ void References::placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at) {
     }
 }
 
+void References::placeElement(const Cx &cx, SourceLoc loc, SourceLoc at) {
+  const Identifier *const name = u.lookup.special("operator*");
+  if (const auto it = choices.find({cx.errors->written(loc), name}); it != choices.end()) {
+    Choice c = it->second;
+    c.unspelled = name;
+    choices.erase(it);
+    choices.try_emplace({cx.errors->written(at), name}, c);
+  }
+}
+
 const Identifier *References::writtenName(const Function &f) {
   switch (f.function_kind) {
   case FunctionKind::Constructor:
