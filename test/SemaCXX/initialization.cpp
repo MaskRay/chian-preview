@@ -355,3 +355,17 @@ template <class T> concept Cast = requires { static_cast<T>(1); };
 template <class T> concept Decltype = requires { typename Type<decltype(make<T>())>; };
 static_assert(!Call<S> && !List<S> && !Copy<S> && !Cast<S> && Decltype<S>);
 } // namespace unevaluated_temporaries
+
+// A braced list in a list can choose a constructor without parameters, though it cannot be passed to "...".
+namespace variadic_constructors {
+struct Variadic {
+  Variadic(...);
+};
+struct Better {
+  Better(...);
+  Better(int = 0);
+};
+template <class T> concept FromNestedBraces = requires { T{{}}; };
+static_assert(!FromNestedBraces<Variadic> && FromNestedBraces<Better>);
+Better better{{}}, copied = {{}};
+} // namespace variadic_constructors

@@ -857,6 +857,9 @@ Function *Initialization::listConstructor(const Cx &cx, Record &r, NodeId list, 
   // {{...}} does not make an object of the class to copy it.
   if (items.size() == 1 && cx.node(items[0]).is(NodeKind::BracedList))
     erase_if(candidates, [&](const Candidate &c) {
+      // A(...) takes the item as a variadic argument.
+      if (c.function->type->params.empty())
+        return false;
       QualType p = c.function->type->params[0];
       if (p->isReference())
         p = p.element();
