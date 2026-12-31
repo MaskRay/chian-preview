@@ -359,7 +359,14 @@ bool Parser::isUnknownDeclaration() {
     p += p->is(Tok::ColonColon) ? 2 : 1;
   Class *in;
   const Symbol *s = p && p->is(Tok::Identifier) ? lookup(t->ident, Want::Any, in) : nullptr;
-  return p && p->is(Tok::Identifier) && (!s || s->kind == SymbolKind::Invalid || s->kind == SymbolKind::Template);
+  if (!p || !p->is(Tok::Identifier) || (s && s->kind != SymbolKind::Invalid && s->kind != SymbolKind::Template))
+    return false;
+  if (!s || p == t + 1 || !(p[-1].is(Tok::Star) || p[-1].is(Tok::Amp) || p[-1].is(Tok::AmpAmp)))
+    return true;
+  // is_known<T> && x
+  Trial trial(*this);
+  const NameTree *n = parseName(NameUse::Type);
+  return !n || !n->symbol || namesType(n->symbol) || namesTemplate(n->symbol) != n->has_args;
 }
 
 TypeTree *Parser::parseUnknownType(NameUse use) {
