@@ -1,6 +1,32 @@
 // The operators of the language for classes that convert to numbers and pointers.
 // RUN: %S/Inputs/compare.sh %s %t output
 extern "C" int printf(const char *, ...);
+// Templates and pointers: the other types say which operators there are.
+namespace templates_and_pointers {
+int last;
+int array[] = {1, 2, 3};
+struct Text {
+  operator const char *() { last = 1; return "text"; }
+  template <class T> operator T &() & { last = 2; static T value; return value; }
+};
+struct Index {
+  template <class T> operator T() const { last = 3; return T(1); }
+  explicit operator bool() const { return true; }
+};
+enum Color { red, green };
+struct Null {
+  operator decltype(nullptr)() const { last = 4; return nullptr; }
+  operator float() const { last = 5; return 2.5f; }
+};
+void test() {
+  Text t;
+  printf("%d ", t == t), printf("%d ", last);
+  Index i;
+  printf("%d ", array[i]), printf("%d ", *(array + i)), printf("%d ", i == green), printf("%d ", last);
+  Null n;
+  printf("%d ", n < n), printf("%d\n", last);
+}
+} // namespace templates_and_pointers
 struct V {
   float d[4];
   operator float *() {
@@ -190,4 +216,5 @@ int main() {
   printf("%d %d %d %d %d\n", typed == second, second == typed, typed != derived, typed < second,
          typed == static_cast<const Base *>(second));
   several_conversions::run();
+  templates_and_pointers::test();
 }
