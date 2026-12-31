@@ -87,7 +87,12 @@ struct DebugEntry {
     Unit,
     // value: the size; extra: an EncodingTy.
     Base,
+    Unspecified,
     Pointer,
+    LValueReference,
+    RValueReference,
+    // extra: the class.
+    MemberPointer,
     Const,
     Volatile,
     Restrict,
@@ -102,6 +107,7 @@ struct DebugEntry {
     Ellipsis,
     // value: the size.
     Struct,
+    Class,
     Union,
     Enum,
     // value: the constant; extra: whether it has no sign.
@@ -110,7 +116,17 @@ struct DebugEntry {
     Field,
     // value: the offset in bits; extra: their number.
     BitField,
-    // Name and place are those of the Subprogram that refers to it. type: the result.
+    // value: the offset in bytes.
+    BaseClass,
+    // value: how many bytes in front of the address point the virtual table has its offset.
+    VirtualBase,
+    Namespace,
+    // Of a template.
+    TypeArgument,
+    // value: the constant; extra: whether it has no sign.
+    ValueArgument,
+    // type: the result; value: the number of its Subprogram + 1, which has the name and place, or 0; extra: with
+    // Virtual its number in the virtual table.
     Function,
     // A block with declarations of its own.
     Block,
@@ -118,9 +134,25 @@ struct DebugEntry {
     Parameter,
     Variable,
   } kind;
-  enum EncodingTy : uint8_t { Signed, Unsigned, SignedChar, UnsignedChar, Bool, Float, Complex, ComplexInt };
-  enum FlagTy : uint8_t { Artificial = 1, Declaration = 2, External = 4, HasPrototype = 8, HasValue = 16 };
-  uint8_t flags = 0;
+  enum EncodingTy : uint8_t { Signed, Unsigned, SignedChar, UnsignedChar, Bool, Float, Complex, ComplexInt, Character };
+  enum FlagTy : uint16_t {
+    Artificial = 1,
+    Declaration = 2,
+    External = 4,
+    HasPrototype = 8,
+    HasValue = 16,
+    Virtual = 32,
+    // A namespace.
+    IsInline = 64,
+    // An enumeration.
+    IsScoped = 128,
+    // How functions get an object of the class.
+    PassedAsBytes = 256,
+    PassedByAddress = 512,
+    // Of a Function or Variable whose declaration in a class is `type`.
+    Definition = 1024,
+  };
+  uint16_t flags = 0;
   uint32_t parent = 0, type = 0, extra = 0;
   // Of variables and parameters; line 0: not known.
   uint32_t file = 0, line = 0;

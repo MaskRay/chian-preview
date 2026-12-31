@@ -351,12 +351,13 @@ inline QualType elementOf(QualType t) {
 QualType underlying(QualType t);
 // As it is written in the source, for messages.
 // As messages and __PRETTY_FUNCTION__ name it: in C++ "bool" and "int ()" instead of "_Bool" and "int (void)".
-std::string print(QualType t, bool is_cxx);
+// `has_types`: as demanglers do, with the types of integers among the arguments of templates.
+std::string print(QualType t, bool is_cxx, bool has_types = false);
 // What it prints for a type that is not known.
 inline constexpr const char unknown_type[] = "<dependent type>";
-std::string print(std::span<const TemplateArg> args);
+std::string print(std::span<const TemplateArg> args, bool has_types = false);
 // With the names of the scopes around it.
-std::string qualifiedName(const Decl &d);
+std::string qualifiedName(const Decl &d, bool has_types = false);
 // "namespace 'N'" or the like.
 std::string print(const struct DeclScope &scope);
 // Cuts `v` to the width of the type and extends it as its sign says.

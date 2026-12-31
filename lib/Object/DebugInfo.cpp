@@ -6,24 +6,33 @@ namespace lamvil {
 // Names and numbers of DWARF 5.
 enum : uint8_t {
   tag_array_type = 0x01,
+  tag_class_type = 0x02,
   tag_enumeration_type = 0x04,
   tag_formal_parameter = 0x05,
   tag_lexical_block = 0x0b,
   tag_member = 0x0d,
   tag_pointer_type = 0x0f,
+  tag_reference_type = 0x10,
   tag_compile_unit = 0x11,
   tag_structure_type = 0x13,
   tag_subroutine_type = 0x15,
   tag_union_type = 0x17,
   tag_unspecified_parameters = 0x18,
+  tag_inheritance = 0x1c,
+  tag_ptr_to_member_type = 0x1f,
   tag_subrange_type = 0x21,
   tag_base_type = 0x24,
   tag_const_type = 0x26,
   tag_enumerator = 0x28,
   tag_subprogram = 0x2e,
+  tag_template_type_parameter = 0x2f,
+  tag_template_value_parameter = 0x30,
   tag_variable = 0x34,
   tag_volatile_type = 0x35,
   tag_restrict_type = 0x37,
+  tag_namespace = 0x39,
+  tag_unspecified_type = 0x3b,
+  tag_rvalue_reference_type = 0x42,
   tag_atomic_type = 0x47,
 };
 enum : uint16_t {
@@ -37,9 +46,11 @@ enum : uint16_t {
   at_language = 0x13,
   at_comp_dir = 0x1b,
   at_const_value = 0x1c,
+  at_containing_type = 0x1d,
   at_producer = 0x25,
   at_prototyped = 0x27,
   at_artificial = 0x34,
+  at_calling_convention = 0x36,
   at_count = 0x37,
   at_data_member_location = 0x38,
   at_decl_file = 0x3a,
@@ -48,12 +59,17 @@ enum : uint16_t {
   at_encoding = 0x3e,
   at_external = 0x3f,
   at_frame_base = 0x40,
+  at_specification = 0x47,
   at_type = 0x49,
+  at_virtuality = 0x4c,
+  at_vtable_elem_location = 0x4d,
   at_ranges = 0x55,
   at_data_bit_offset = 0x6b,
+  at_enum_class = 0x6d,
   at_linkage_name = 0x6e,
   at_addr_base = 0x73,
   at_rnglists_base = 0x74,
+  at_export_symbols = 0x89,
   at_gnu_vector = 0x2107,
 };
 enum : uint8_t {
@@ -75,11 +91,18 @@ enum : uint8_t {
   rle_offset_pair = 4,
   op_deref = 0x06,
   op_const8u = 0x0e,
+  op_constu = 0x10,
+  op_dup = 0x12,
+  op_minus = 0x1c,
+  op_plus = 0x22,
   op_reg0 = 0x50,
   op_fbreg = 0x91,
   op_addrx = 0xa1,
   op_gnu_push_tls_address = 0xe0,
   ut_compile = 1,
+  virtuality_virtual = 1,
+  cc_pass_by_reference = 4,
+  cc_pass_by_value = 5,
 };
 // The size of the headers of .debug_addr and .debug_rnglists, and of the unit.
 constexpr uint32_t address_header = 8, range_header = 12;
@@ -88,17 +111,43 @@ using Entry = DebugEntry;
 
 // By kind.
 static constexpr uint8_t tags[] = {
-    tag_compile_unit,     tag_base_type,     tag_pointer_type,     tag_const_type,
-    tag_volatile_type,    tag_restrict_type, tag_atomic_type,      tag_array_type,
-    tag_array_type,       tag_subrange_type, tag_subroutine_type,  tag_unspecified_parameters,
-    tag_structure_type,   tag_union_type,    tag_enumeration_type, tag_enumerator,
-    tag_member,           tag_member,        tag_subprogram,       tag_lexical_block,
-    tag_formal_parameter, tag_variable,
+    tag_compile_unit,
+    tag_base_type,
+    tag_unspecified_type,
+    tag_pointer_type,
+    tag_reference_type,
+    tag_rvalue_reference_type,
+    tag_ptr_to_member_type,
+    tag_const_type,
+    tag_volatile_type,
+    tag_restrict_type,
+    tag_atomic_type,
+    tag_array_type,
+    tag_array_type,
+    tag_subrange_type,
+    tag_subroutine_type,
+    tag_unspecified_parameters,
+    tag_structure_type,
+    tag_class_type,
+    tag_union_type,
+    tag_enumeration_type,
+    tag_enumerator,
+    tag_member,
+    tag_member,
+    tag_inheritance,
+    tag_inheritance,
+    tag_namespace,
+    tag_template_type_parameter,
+    tag_template_value_parameter,
+    tag_subprogram,
+    tag_lexical_block,
+    tag_formal_parameter,
+    tag_variable,
 };
 static_assert(std::size(tags) == Entry::Variable + 1);
 // By EncodingTy. DWARF has no complex integers.
-static constexpr uint8_t encodings[] = {0x05, 0x07, 0x06, 0x08, 0x02, 0x04, 0x03, 0x80};
-static_assert(std::size(encodings) == Entry::ComplexInt + 1);
+static constexpr uint8_t encodings[] = {0x05, 0x07, 0x06, 0x08, 0x02, 0x04, 0x03, 0x80, 0x10};
+static_assert(std::size(encodings) == Entry::Character + 1);
 
 // Entries with the same attributes and forms share an abbreviation.
 class DebugInfoWriter {
@@ -183,6 +232,7 @@ class DebugInfoWriter {
       worklist.push(entry);
   }
   void findNeeded();
+  bool isPart(uint32_t entry) const;
   bool declares(uint32_t block) const;
   void writeUnit(uint32_t line_section, uint32_t range_section);
   void writeFunction(uint32_t sequence);
@@ -264,19 +314,46 @@ void DebugInfoWriter::findNeeded() {
     for (uint32_t j = s.first_variable; j != s.first_variable + s.num_variables; ++j)
       place_of[object.variables[j].variable] = j + 1;
   }
-  if (num_entries)
-    for (uint32_t i = first_child[0]; i; i = next_sibling[i])
-      if (const Entry &e = m.debug_entries[i]; e.kind == Entry::Variable && is_defined[e.value - 1])
-        need(i);
+  for (uint32_t i = 0; i != num_entries; ++i) {
+    const Entry &e = m.debug_entries[i];
+    const Entry::KindTy scope = m.debug_entries[e.parent].kind;
+    if (e.kind == Entry::Variable && e.value && is_defined[e.value - 1] && scope != Entry::Function &&
+        scope != Entry::Block)
+      need(i);
+  }
   while (!worklist.empty()) {
     const uint32_t i = worklist.pop();
     const Entry &e = m.debug_entries[i];
+    need(e.parent);
     need(e.type);
-    if (e.kind == Entry::Range && !(e.flags & Entry::HasValue))
+    if (e.kind == Entry::MemberPointer || (e.kind == Entry::Range && !(e.flags & Entry::HasValue)))
       need(e.extra);
-    for (uint32_t c = first_child[i]; c; c = next_sibling[c])
-      if (m.debug_entries[c].kind != Entry::Block || last_range[c])
-        need(c);
+    // A function without code is only the scope of a type.
+    if (e.kind != Entry::Namespace && (e.kind != Entry::Function || e.flags & Entry::Declaration || sequence_of[i]))
+      for (uint32_t c = first_child[i]; c; c = next_sibling[c])
+        if (isPart(c))
+          need(c);
+  }
+}
+
+// Whether what the entry is in is not complete without it.
+bool DebugInfoWriter::isPart(uint32_t entry) const {
+  const Entry &e = m.debug_entries[entry];
+  switch (e.kind) {
+  case Entry::Struct:
+  case Entry::Class:
+  case Entry::Union:
+  case Entry::Enum:
+    return false;
+  case Entry::Function:
+    return e.flags & Entry::Declaration;
+  case Entry::Variable:
+    // The number of elements of an array has no name.
+    return !e.name.empty();
+  case Entry::Block:
+    return last_range[entry];
+  default:
+    return true;
   }
 }
 
@@ -307,13 +384,17 @@ void DebugInfoWriter::writeFunction(uint32_t sequence) {
   const Subprogram &p = m.subprograms[s.subprogram];
   const Entry *e = p.entry ? &m.debug_entries[p.entry] : nullptr;
   const bool has_children = e && first_child[p.entry];
+  const bool has_declaration = e && e->flags & Entry::Definition;
   begin(tag_subprogram, has_children);
-  string(at_name, p.name);
+  if (has_declaration)
+    reference(at_specification, e->type);
+  else
+    string(at_name, p.name);
   if (!p.linkage_name.empty())
     string(at_linkage_name, p.linkage_name);
   number(at_decl_file, object.file_number[p.file]);
   number(at_decl_line, p.line);
-  if (e && e->type)
+  if (e && e->type && !has_declaration)
     reference(at_type, e->type);
   if (e && e->flags & Entry::HasPrototype)
     flag(at_prototyped);
@@ -324,8 +405,10 @@ void DebugInfoWriter::writeFunction(uint32_t sequence) {
     base.u8(op_reg0 + (m.target.isAArch64() ? 29 : dwarf_rbp));
     expression(at_frame_base, base);
   }
-  if (p.is_external)
+  if (p.is_external && !has_declaration)
     flag(at_external);
+  if (e && e->flags & Entry::Artificial)
+    flag(at_artificial);
   end();
   if (has_children)
     writeChildren(p.entry, sequence);
@@ -386,7 +469,7 @@ void DebugInfoWriter::writeEntry(uint32_t entry) {
   if (!e.name.empty())
     string(at_name, e.name);
   if (e.type)
-    reference(at_type, e.type);
+    reference(e.flags & Entry::Definition ? at_specification : at_type, e.type);
   switch (e.kind) {
   case Entry::Base:
     number(at_byte_size, e.value);
@@ -401,24 +484,47 @@ void DebugInfoWriter::writeEntry(uint32_t entry) {
     else if (e.extra)
       reference(at_count, e.extra);
     break;
+  case Entry::MemberPointer:
+    reference(at_containing_type, e.extra);
+    break;
   case Entry::Struct:
+  case Entry::Class:
   case Entry::Union:
   case Entry::Enum:
     if (!(e.flags & Entry::Declaration))
       number(at_byte_size, e.value);
     break;
   case Entry::Enumerator:
+  case Entry::ValueArgument:
     if (e.extra)
       number(at_const_value, e.value);
     else
       add(at_const_value, form_sdata).sleb(e.value);
     break;
   case Entry::Field:
+  case Entry::BaseClass:
     number(at_data_member_location, e.value);
     break;
   case Entry::BitField:
     number(at_data_bit_offset, e.value);
     number(at_bit_size, e.extra);
+    break;
+  case Entry::VirtualBase: {
+    // The address of the object is on the stack.
+    ByteWriter base;
+    base.u8(op_dup), base.u8(op_deref), base.u8(op_constu), base.uleb(e.value), base.u8(op_minus);
+    base.u8(op_deref), base.u8(op_plus);
+    expression(at_data_member_location, base);
+    break;
+  }
+  case Entry::Function:
+    if (e.value)
+      string(at_name, m.subprograms[e.value - 1].name), flag(at_declaration);
+    if (e.flags & Entry::Virtual) {
+      ByteWriter index;
+      index.u8(op_constu), index.uleb(e.extra);
+      expression(at_vtable_elem_location, index);
+    }
     break;
   case Entry::Parameter:
   case Entry::Variable:
@@ -427,13 +533,16 @@ void DebugInfoWriter::writeEntry(uint32_t entry) {
   default:
     break;
   }
-  constexpr std::pair<Entry::FlagTy, uint16_t> flags[] = {{Entry::Artificial, at_artificial},
-                                                          {Entry::Declaration, at_declaration},
-                                                          {Entry::External, at_external},
-                                                          {Entry::HasPrototype, at_prototyped}};
+  constexpr std::pair<Entry::FlagTy, uint16_t> flags[] = {
+      {Entry::Artificial, at_artificial},   {Entry::Declaration, at_declaration}, {Entry::External, at_external},
+      {Entry::HasPrototype, at_prototyped}, {Entry::IsInline, at_export_symbols}, {Entry::IsScoped, at_enum_class}};
   for (const auto &[bit, attribute] : flags)
     if (e.flags & bit)
       flag(attribute);
+  if (e.flags & Entry::Virtual)
+    add(at_virtuality, form_data1).u8(virtuality_virtual);
+  if (e.flags & (Entry::PassedAsBytes | Entry::PassedByAddress))
+    add(at_calling_convention, form_data1).u8(e.flags & Entry::PassedAsBytes ? cc_pass_by_value : cc_pass_by_reference);
   end();
   if (first_child[entry])
     writeChildren(entry, 0);
@@ -446,7 +555,7 @@ void DebugInfoWriter::writeChildren(uint32_t entry, uint32_t sequence) {
       if (!is_needed[c])
         continue;
       const Entry::KindTy kind = m.debug_entries[c].kind;
-      if (kind == Entry::Function)
+      if (kind == Entry::Function && sequence_of[c])
         writeFunction(sequence_of[c] - 1);
       else if (kind != Entry::Block)
         writeEntry(c);

@@ -242,7 +242,7 @@ class FunctionLowering {
   OpId fail(std::string_view reason) { return fail(reason, l.i32); }
 
   void moveTo(SourceLoc to) {
-    if (l.has_debug_info && to)
+    if (l.debug && to)
       loc = l.locationId(to, scopeEntry(scope));
   }
   // The number of a scope in ModuleInfo::debug_entries, or 0 without debug info.

@@ -264,7 +264,7 @@ void FunctionLowering::prologue() {
                                body.coroutine || (p->type->isRecord() && p->type->record->isDestroyedByCallee()));
     if (!is_used) {
       if (p && function_entry)
-        l.addDebugVariable(*p, function_entry, ~0u);
+        l.addDebugVariable(*p, scope);
       continue;
     }
     const Variable &v = *p;
@@ -284,7 +284,7 @@ void FunctionLowering::prologue() {
 }
 
 void FunctionLowering::recordVariable(const Variable &v) {
-  const uint32_t entry = function_entry ? l.addDebugVariable(v, scopeEntry(scope), ~0u) : 0;
+  const uint32_t entry = function_entry ? l.addDebugVariable(v, scope) : 0;
   // Passes do not keep records right yet: optimized code only has the names.
   if (l.options.opt_level || block == BlockId::None)
     return;

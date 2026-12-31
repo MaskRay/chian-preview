@@ -395,8 +395,10 @@ void Lowering::lowerVariable(const Variable &v, const Function *function) {
   if (function && !options.is_cxx)
     g.name = arena.save(std::string(nameOf(*function)) + "." + std::string(nameOf(v)));
   defined_symbols.push(symbol);
-  if (debug && (!function || debug->isOpen(function)))
-    addDebugVariable(v, function ? debug->scopeEntry(v.local_scope) : 0, symbol);
+  if (debug) {
+    const PresumedLoc at = sources.presumed(v.loc);
+    debug->addGlobal(v, function, symbol, fileId(at.file), at.line);
+  }
 }
 
 // Returns false if it is not known what it stands for.
@@ -576,17 +578,13 @@ uint32_t Lowering::fileId(std::string_view path) {
 }
 
 void Lowering::describeSource(std::string_view path, std::string_view directory, uint32_t language) {
-  has_debug_info = true;
   m.locations.push({});
   m.files.push({directory, arena.save(path), {}, false});
   last_path = m.files[0].name;
   file_ids.findOrAdd(std::hash<std::string_view>()(path), 0, [](uint32_t) { return false; });
   m.unit = {"lamvil", 0, uint16_t(language), 5};
-  // C++ has only lines and names of functions.
-  if (!options.is_cxx) {
-    m.debug_entries.push({.kind = DebugEntry::Unit});
-    debug = std::make_unique<DebugInfo>(m, arena);
-  }
+  m.debug_entries.push({.kind = DebugEntry::Unit});
+  debug = std::make_unique<DebugInfo>(m, arena, options.is_cxx);
 }
 
 uint32_t Lowering::locationId(SourceLoc loc, uint32_t scope) {
@@ -605,29 +603,24 @@ uint32_t Lowering::locationId(SourceLoc loc, uint32_t scope) {
 }
 
 uint32_t Lowering::subprogramOf(const Function &f, uint32_t symbol, const Body &body) {
-  if (!has_debug_info)
+  if (!debug)
     return ~0u;
   const PresumedLoc at = sources.presumed(f.loc), start = sources.presumed(f.body_loc);
   Subprogram p{};
-  // Conversion functions and members of unnamed classes have none.
-  p.name = f.name ? arena.save(f.name->name) : globals[symbol].name;
-  if (isStructor(f) && f.parent->name) {
-    p.name = arena.save(f.parent->name->name);
-    if (f.function_kind == FunctionKind::Destructor)
-      p.name = arena.save("~" + std::string(p.name));
-  }
+  p.name = debug->functionName(f);
+  if (p.name.empty())
+    p.name = globals[symbol].name;
   if (options.is_cxx || !f.attrs.rare->asm_name.empty())
     p.linkage_name = globals[symbol].name;
   p.file = fileId(at.file), p.line = at.line, p.scope_line = start.line;
   p.is_external = linkageOf(f) != DataLinkage::Internal;
-  if (debug)
-    p.entry = debug->addFunction(f, body);
+  p.entry = debug->addFunction(f, body, m.subprograms.size());
   return m.subprograms.push(p);
 }
 
-uint32_t Lowering::addDebugVariable(const Variable &v, uint32_t scope, uint32_t symbol) {
+uint32_t Lowering::addDebugVariable(const Variable &v, uint32_t scope) {
   const PresumedLoc at = sources.presumed(v.loc);
-  return debug->addVariable(v, scope, symbol, fileId(at.file), at.line);
+  return debug->addLocal(v, scope, fileId(at.file), at.line);
 }
 
 //===----------------------------------------------------------------------===//

@@ -507,6 +507,7 @@ void FunctionLowering::beginHandler(const Node &n) {
   } else {
     store(slot, load({{object, 0}, v->type, alignOf(v->type)}));
   }
+  recordVariable(*v);
 }
 
 void FunctionLowering::throwException(const Node &n) {

@@ -659,7 +659,7 @@ static std::string qualifiers(unsigned quals) {
 }
 
 // `inner` is what stands in place of the name.
-static std::string print(QualType t, std::string inner, bool is_cxx) {
+static std::string print(QualType t, std::string inner, bool is_cxx, bool has_types) {
   static constexpr const char *names[] = {"void",
                                           "_Bool",
                                           "char8_t",
@@ -706,13 +706,13 @@ static std::string print(QualType t, std::string inner, bool is_cxx) {
     if (!quals.empty() && inner.empty())
       quals.pop_back();
     inner = (t->isPointer()           ? "*"
-             : t->isMemberPointer()   ? print(t->params[0], "", is_cxx) + "::*"
+             : t->isMemberPointer()   ? print(t->params[0], "", is_cxx, has_types) + "::*"
              : t->isLValueReference() ? "&"
                                       : "&&") +
             quals + inner;
     if (to->isArray() || to->isFunction())
       inner = "(" + inner + ")";
-    return print(to, inner, is_cxx);
+    return print(to, inner, is_cxx, has_types);
   }
   case TypeKind::Array:
     return print(t.element(),
@@ -721,11 +721,11 @@ static std::string print(QualType t, std::string inner, bool is_cxx) {
                       : t->is_variable ? "*"
                                        : std::to_string(t->count)) +
                      "]",
-                 is_cxx);
+                 is_cxx, has_types);
   case TypeKind::Function: {
     inner += "(";
     for (size_t i = 0; i != t->params.size(); ++i)
-      inner += (i ? ", " : "") + print(t->params[i], "", is_cxx);
+      inner += (i ? ", " : "") + print(t->params[i], "", is_cxx, has_types);
     if (t->is_variadic)
       inner += t->params.empty() ? "..." : ", ...";
     else if (t->has_prototype && t->params.empty() && !is_cxx)
@@ -739,26 +739,26 @@ static std::string print(QualType t, std::string inner, bool is_cxx) {
       inner += " noexcept";
     if (t->is_noreturn && !is_cxx)
       inner += " __attribute__((noreturn))";
-    return print(t.element(), inner, is_cxx);
+    return print(t.element(), inner, is_cxx, has_types);
   }
   case TypeKind::Record:
   case TypeKind::Enum: {
     const Decl *d = t->isEnum() ? static_cast<const Decl *>(t->enumeration) : t->record;
     if (d->scope && is_cxx)
-      return with_name(qualifiedName(*d));
+      return with_name(qualifiedName(*d, has_types));
     std::string name = t->isEnum() ? "enum " : t->record->is_union ? "union " : "struct ";
     return with_name(name + (d->name ? std::string(d->name->name) : "(unnamed)"));
   }
   case TypeKind::Atomic:
-    return with_name("_Atomic(" + print(t.element(), "", is_cxx) + ")");
+    return with_name("_Atomic(" + print(t.element(), "", is_cxx, has_types) + ")");
   case TypeKind::Complex:
-    return with_name("_Complex " + print(t.element(), "", is_cxx));
+    return with_name("_Complex " + print(t.element(), "", is_cxx, has_types));
   case TypeKind::Vector:
     if (t->is_ext)
       return with_name("__attribute__((ext_vector_type(" + (t->args.empty() ? std::to_string(t->count) : "?") + "))) " +
-                       print(t.element(), "", is_cxx));
+                       print(t.element(), "", is_cxx, has_types));
     return with_name("__attribute__((vector_size(" + (t->args.empty() ? std::to_string(sizeOf(t)) : "?") + "))) " +
-                     print(t.element(), "", is_cxx));
+                     print(t.element(), "", is_cxx, has_types));
   case TypeKind::Attributed:
     return "?";
   case TypeKind::TemplateParam:
@@ -766,20 +766,41 @@ static std::string print(QualType t, std::string inner, bool is_cxx) {
   case TypeKind::TemplateId:
     return with_name(std::string(t->decl->name->name) + print(t->args));
   case TypeKind::DependentName:
-    return with_name("typename " + print(t.element(), "", is_cxx) + "::" + std::string(t->name->name));
+    return with_name("typename " + print(t.element(), "", is_cxx, has_types) + "::" + std::string(t->name->name));
   case TypeKind::DependentTokens:
     // lib/Front encodes the type, with its strings in quotes.
     return with_name(t->name->name.find('"') == std::string_view::npos ? std::string(t->name->name) : unknown_type);
   case TypeKind::PackExpansion:
-    return print(t.element(), inner, is_cxx) + "...";
+    return print(t.element(), inner, is_cxx, has_types) + "...";
   default:
     return with_name(is_cxx && t->kind == TypeKind::Bool ? "bool" : names[unsigned(t->kind)]);
   }
 }
 
-std::string print(QualType t, bool is_cxx) { return print(t, "", is_cxx); }
+std::string print(QualType t, bool is_cxx, bool has_types) { return print(t, "", is_cxx, has_types); }
 
-std::string print(std::span<const TemplateArg> args) {
+// With its type, as demanglers write it.
+static std::string typedInteger(const TemplateArg &a) {
+  std::string value = std::to_string((long long)a.value);
+  switch (a.type->kind) {
+  case TypeKind::Int:
+    return value;
+  case TypeKind::UInt:
+    return value + "u";
+  case TypeKind::Long:
+    return value + "l";
+  case TypeKind::ULong:
+    return std::to_string((unsigned long long)a.value) + "ul";
+  case TypeKind::LongLong:
+    return value + "ll";
+  case TypeKind::ULongLong:
+    return std::to_string((unsigned long long)a.value) + "ull";
+  default:
+    return "(" + print(a.type, /*is_cxx=*/true, /*has_types=*/true) + ")" + value;
+  }
+}
+
+std::string print(std::span<const TemplateArg> args, bool has_types) {
   std::string s;
   // For messages. That of P<P<T, T>, P<T, T>> can be exponentially longer than the time that it takes to make the type.
   constexpr size_t limit = 4000;
@@ -794,12 +815,12 @@ std::string print(std::span<const TemplateArg> args) {
     if (!s.empty())
       s += ", ";
     if (a.kind == TemplateArg::Type) {
-      s += print(a.type, /*is_cxx=*/true);
+      s += print(a.type, /*is_cxx=*/true, has_types);
     } else if (a.kind == TemplateArg::Integer) {
       if (a.type->isBool())
         s += a.value ? "true" : "false";
       else
-        s += std::to_string((long long)a.value);
+        s += has_types ? typedInteger(a) : std::to_string((long long)a.value);
     } else if (a.kind == TemplateArg::Tokens) {
       // An encoded expression.
       s += a.text->name.starts_with('=') ? "..." : a.text->name;
@@ -814,13 +835,13 @@ std::string print(std::span<const TemplateArg> args) {
   return "<" + s + (s.size() > limit ? "...>" : ">");
 }
 
-std::string qualifiedName(const Decl &d) {
+std::string qualifiedName(const Decl &d, bool has_types) {
   std::string s;
   if (d.scope && d.scope->owner)
-    s = qualifiedName(*d.scope->owner) + "::";
+    s = qualifiedName(*d.scope->owner, has_types) + "::";
   s += d.name ? d.name->name : d.kind == DeclKind::Namespace ? "(anonymous namespace)" : "(unnamed)";
   if (d.kind == DeclKind::Record && as<Record>(d).instance)
-    s += print(as<Record>(d).instance->args);
+    s += print(as<Record>(d).instance->args, has_types);
   return s;
 }
 } // namespace lamvil::hir

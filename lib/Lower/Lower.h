@@ -209,8 +209,7 @@ public:
   std::vector<Func> &funcs;
   const LowerOptions &options;
   const SourceManager &sources;
-  bool has_debug_info = false;
-  // Null without types and variables.
+  // Null without -g.
   std::unique_ptr<DebugInfo> debug;
   bool contracts = options.contracts;
   // Where the functions that initialize variables begin in ModuleInfo::structors.
@@ -236,7 +235,7 @@ public:
   uint32_t locationId(SourceLoc loc, uint32_t scope);
   // Index in ModuleInfo::subprograms, or ~0 without -g.
   uint32_t subprogramOf(const Function &f, uint32_t symbol, const Body &body);
-  uint32_t addDebugVariable(const Variable &v, uint32_t scope, uint32_t symbol);
+  uint32_t addDebugVariable(const Variable &v, uint32_t scope);
 
   void fail(std::string_view reason) {
     if (unsupported.empty())
