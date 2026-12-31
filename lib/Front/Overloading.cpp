@@ -919,13 +919,19 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
   if (a.is_reference && b.is_reference && !a.is_plain_object && !b.is_plain_object) {
     if (a.rank == StandardConversion::Exact && is_qualified(a) != is_qualified(b))
       return is_qualified(b) ? 1 : -1;
-    if (a.binds_function && b.binds_function && a.is_rvalue_reference != b.is_rvalue_reference)
-      return a.is_rvalue_reference ? -1 : 1;
-    if (a.binds_rvalue && b.binds_rvalue && a.is_rvalue_reference != b.is_rvalue_reference)
-      return a.is_rvalue_reference ? 1 : -1;
   }
-  if (!a.to || !b.to || !a.from || !b.from)
+  // [over.ics.rank]: only where the types are equally good.
+  auto compare_values = [&] {
+    const bool are_bound = a.is_reference && b.is_reference && !a.is_plain_object && !b.is_plain_object &&
+                           a.is_rvalue_reference != b.is_rvalue_reference;
+    if (are_bound && a.binds_function && b.binds_function)
+      return a.is_rvalue_reference ? -1 : 1;
+    if (are_bound && a.binds_rvalue && b.binds_rvalue)
+      return a.is_rvalue_reference ? 1 : -1;
     return 0;
+  };
+  if (!a.to || !b.to || !a.from || !b.from)
+    return compare_values();
   if (a.rank == StandardConversion::Conversion && (a.is_derived_to_base || a.is_to_void) &&
       (b.is_derived_to_base || b.is_to_void)) {
     if (a.is_to_void != b.is_to_void)
@@ -946,6 +952,8 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
         return is_member ? 1 : -1;
     }
   }
+  if (const int c = compare_values())
+    return c;
   auto is_null = [](QualType t) { return t->kind == TypeKind::NullPtr || t->isInteger(); };
   // They differ only in qualifiers: fewer are better.
   if (a.is_reference && b.is_reference) {

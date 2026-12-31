@@ -46,7 +46,23 @@ void test() {
 }
 } // namespace declared_later
 
+// The base that is nearer counts more than the kind of the reference.
+namespace nearer_base {
+struct A { operator int() const { return 1; } };
+struct B : A { friend bool operator==(const B &, const B &) { printf("B== "); return true; } };
+struct D : B {};
+void f(A &&) { printf("A&& "); }
+void f(const B &) { printf("const B& "); }
+void test() {
+  const D d{};
+  printf("%d %d %d\n", d == D(), D() == D(), D() != D());
+  f(D());
+  printf("\n");
+}
+} // namespace nearer_base
+
 int main() {
   named_members::test();
   declared_later::test();
+  nearer_base::test();
 }
