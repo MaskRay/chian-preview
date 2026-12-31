@@ -158,3 +158,13 @@ static_assert(S() + 'a' == 2 && S() + 1 == 1);
 static_assert(S() - 'a' == 2);
 static_assert(S() * 'a' == 1 && S() * 1 == 2);
 } // namespace member_and_nonmember
+
+// Constraints do not prefer a reversed template to one that is not rewritten.
+namespace reversed_template {
+struct S {};
+struct Marker {};
+template <class T> requires(sizeof(T) == 1) constexpr bool operator==(const S &, const T &) { return false; }
+template <class T> constexpr bool operator==(const T &, const S &) { return true; }
+static_assert(!(S() == Marker()));
+static_assert(Marker() == S());
+} // namespace reversed_template

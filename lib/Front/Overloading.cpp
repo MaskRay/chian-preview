@@ -1155,7 +1155,8 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   const Function &f = x ? *x->function : *a.function, &g = y ? *y->function : *b.function;
   std::vector<QualType> p = u.deduction.comparedParams(f, g), q = u.deduction.comparedParams(g, f);
   const bool are_templates = x && y;
-  if (is_reversed)
+  // [temp.func.order]: the parameters of templates correspond by position, also if one candidate is reversed.
+  if (is_reversed && !are_templates)
     std::reverse(q.begin(), q.end());
   // The types of the objects are in `p` and `q` unless both are members.
   const bool has_same_object = is_reversed || f.is_static_member || g.is_static_member || !f.parent || !g.parent ||
