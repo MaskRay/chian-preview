@@ -219,8 +219,8 @@ StmtTree *Parser::parseBlock(bool has_scope) {
   while (!is_failed && !at(Tok::RBrace)) {
     if (at(Tok::Eof))
       break;
-    if (at(Tok::PragmaBegin)) {
-      parsePragma();
+    if (at(Tok::PragmaBegin) && !atLoopPragma()) {
+      parsePragma(list.empty() ? PragmaPlace::BlockStart : PragmaPlace::Block);
       continue;
     }
     Recovery recovery(*this);
@@ -590,6 +590,10 @@ static bool isFallthrough(const AttributeTree &a) {
 }
 
 StmtTree *Parser::parseStatement() {
+  while (at(Tok::PragmaBegin) && !atLoopPragma())
+    parsePragma(PragmaPlace::Block);
+  if (atLoopPragma())
+    return parseLoopPragmas();
   const Token *first = t;
   std::vector<AttributeTree> attributes;
   if (at(Tok::LBracket) && peek().is(Tok::LBracket)) {

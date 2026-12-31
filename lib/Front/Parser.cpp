@@ -1365,15 +1365,49 @@ void Parser::pushVisibility(uint8_t value, const Token *pragma) {
   open_visibility = visibilities.push({open_visibility, visibility = value, pragma});
 }
 
-void Parser::parsePragma() {
+static const LoopHintRule *findLoopHintRule(std::string_view name, bool is_bare) {
+  using enum LoopHintRule::Flag;
+  static constexpr LoopHintRule loop_hint_rules[] = {
+      {"unroll", 0, Enable | Disable | Full},
+      {"unroll_count", 0, Number},
+      {"#pragma unroll", 0, Bare | Number},
+      {"#pragma nounroll", 0, Bare | No},
+      {"#pragma unroll_and_jam", 1, Bare | Number},
+      {"#pragma nounroll_and_jam", 1, Bare | No},
+      {"vectorize", 2, Enable | Disable | Safety},
+      {"vectorize_width", 2, Width},
+      {"interleave", 3, Enable | Disable | Safety},
+      {"interleave_count", 3, Number},
+      {"pipeline", 4, Disable},
+      {"pipeline_initiation_interval", 4, Number},
+      {"distribute", 5, Enable | Disable},
+      {"vectorize_predicate", 6, Enable | Disable | Safety},
+      {"licm", 7, Disable},
+  };
+  for (const LoopHintRule &rule : loop_hint_rules)
+    if (bool(rule.flags & Bare) == is_bare && rule.name.substr(is_bare ? 8 : 0) == name)
+      return &rule;
+  return nullptr;
+}
+
+bool Parser::atLoopPragma() const {
+  const std::string_view first = at(Tok::PragmaBegin) && t[1].is(Tok::Identifier) ? t[1].ident->name : "";
+  const std::string_view second = !first.empty() && t[2].is(Tok::Identifier) ? t[2].ident->name : "";
+  return findLoopHintRule(first, true) || (first == "clang" && second == "loop") ||
+         (first == "GCC" && findLoopHintRule(second, true));
+}
+
+void Parser::parsePragma(PragmaPlace place) {
   const Token *const first = t;
-  next();
   auto word = [&]() -> std::string_view { return at(Tok::Identifier) ? t->ident->name : ""; };
   auto skip_line = [&] {
     while (!at(Tok::PragmaEnd) && !at(Tok::Eof))
       next();
     accept(Tok::PragmaEnd);
   };
+  if (atLoopPragma())
+    return find(first, "expected unqualified-id"), skip_line();
+  next();
   const std::string_view kind = word();
   next();
   if (kind == "pack") {
@@ -1451,11 +1485,26 @@ void Parser::parsePragma() {
     next();
     if (!parseAttributePragma())
       return;
+  } else if (kind == "clang" && word() == "optimize") {
+    next();
+    const std::string_view arg = at(Tok::PragmaEnd) ? "" : spellingOf(*t);
+    if (arg != "on" && arg != "off")
+      find(arg.empty() ? first : t,
+           (arg.empty() ? "missing argument" : "unexpected argument '" + std::string(arg) + "'") +
+               std::string(" to '#pragma clang optimize'; expected 'on' or 'off'"));
+    else if (next(); !at(Tok::PragmaEnd))
+      find(t, "unexpected extra argument '" + std::string(spellingOf(*t)) + "' to '#pragma clang optimize'");
   } else if (kind == "STDC") {
     const std::string_view name = word();
     next();
-    if (name == "FP_CONTRACT" && word() == "OFF")
-      u.client.disableContraction();
+    if (name == "FP_CONTRACT") {
+      if (place == PragmaPlace::Class && cls)
+        find(first, "this pragma cannot appear in " + std::string(spelling(cls->key)) + " declaration");
+      else if (place != PragmaPlace::File && place != PragmaPlace::BlockStart)
+        find(first, "'#pragma fp_contract' can only appear at file scope or at the start of a compound statement");
+      else if (word() == "OFF")
+        u.client.disableContraction();
+    }
     if (word() == "ON" && name != "FP_CONTRACT" && !lang.isCXX())
       u.unsupported(first->loc, "#pragma STDC " + std::string(name));
   } else if (!trial_depth) {
@@ -1463,6 +1512,91 @@ void Parser::parsePragma() {
     return void(stop(first));
   }
   skip_line();
+}
+
+StmtTree *Parser::parseLoopPragmas() {
+  using enum LoopHintRule::Flag;
+  const Token *const first_pragma = t;
+  std::vector<LoopHintTree> hints;
+  auto word = [&] { return at(Tok::Identifier) ? t->ident->name : std::string_view{}; };
+  auto scan_rparen = [](const Token *p) -> const Token * {
+    for (unsigned depth = 1; !p->is(Tok::PragmaEnd) && !p->is(Tok::Eof); ++p)
+      if (depth += p->is(Tok::LParen) - p->is(Tok::RParen); !depth)
+        return p;
+    return nullptr;
+  };
+  static constexpr const char *all_options =
+      "expected vectorize, vectorize_width, interleave, interleave_count, unroll, unroll_count, pipeline, "
+      "pipeline_initiation_interval, vectorize_predicate, or distribute";
+  while (atLoopPragma()) {
+    const Token *end = ++t;
+    while (!end->is(Tok::PragmaEnd) && !end->is(Tok::Eof))
+      ++end;
+    [&] {
+      if (word() == "GCC")
+        next();
+      const bool is_bare = word() != "clang";
+      if (!is_bare) {
+        const Token *p = t += 2;
+        while (p->is(Tok::Identifier) && p[1].is(Tok::LParen) && (p = scan_rparen(p + 2)))
+          ++p;
+        if (!at(Tok::Identifier) || (p && p != t && p != end && !p->is(Tok::Identifier)))
+          return at(Tok::Identifier) ? void() : find(t, std::string("missing option; ") + all_options);
+      }
+      while (at(Tok::Identifier)) {
+        const SourceLoc loc = t->loc;
+        const LoopHintRule *const rule = findLoopHintRule(word(), is_bare);
+        if (!rule)
+          return find(t, "invalid option '" + std::string(word()) + "'; " + all_options);
+        next();
+        if (is_bare && (t == end || (rule->flags & No)))
+          return t == end ? hints.push_back({loc, rule, rule->name}) : void();
+        const bool parens = accept(Tok::LParen);
+        if (!is_bare && !parens)
+          return find(t, "expected '('");
+        const Token *const arg_end = parens ? scan_rparen(t) : end;
+        if (!arg_end || (is_bare && parens && arg_end + 1 != end))
+          return arg_end ? void() : find(end, "expected ')'");
+        const std::string_view arg = word();
+        const uint8_t bit = (arg == "enable") * Enable | (arg == "disable") * Disable | (arg == "full") * Full |
+                            (arg == "assume_safety") * Safety | (arg == "fixed" || arg == "scalable") * Width;
+        if (t != arg_end && (rule->flags & bit)) {
+          if (t + 1 == arg_end)
+            hints.push_back({loc, rule, u.arena.save(std::string(rule->name) + '(' + std::string(arg) + ')')});
+        } else if (t == arg_end || !(rule->flags & (Number | Width))) {
+          const char *want = rule->flags & (Number | Width) ? "an integer value"
+                             : rule->flags & Safety         ? "'enable', 'assume_safety' or 'disable'"
+                             : rule->flags & Full           ? "'enable', 'full' or 'disable'"
+                             : rule->flags & Enable         ? "'enable' or 'disable'"
+                                                            : "'disable'";
+          find(t, std::string(t == arg_end ? "missing" : "invalid") + " argument; expected " + want);
+        } else {
+          ExprTree *expr = (has_noted = false, parseConstant());
+          expr = std::exchange(is_failed, false) ? nullptr : expr;
+          failed_at = nullptr, has_noted = false, u.loud.goOn();
+          if (expr && (rule->flags & Width) && t < arg_end && accept(Tok::Comma) &&
+              !(t < arg_end && (word() == "fixed" || word() == "scalable") && (next(), true)))
+            find(t, "vectorize_width loop hint malformed"), expr = nullptr;
+          if (expr && t == arg_end)
+            checkPacks(expr), hints.push_back({loc, rule, rule->name, expr});
+        }
+        t = arg_end != end ? arg_end + 1 : end;
+      }
+    }();
+    t = end + end->is(Tok::PragmaEnd), is_failed = false, failed_at = nullptr, has_noted = false, u.loud.goOn();
+  }
+  if (at(Tok::RBrace) || at(Tok::Eof))
+    return hints.empty() ? nullptr : expected("statement");
+  StmtTree *body = parseStatement();
+  if (hints.empty() || !body)
+    return body;
+  const std::string_view last = hints.back().rule->flags & Bare ? hints.back().rule->name : "#pragma clang loop";
+  if (body->kind < StmtKind::While || body->kind > StmtKind::Expansion)
+    return find(&tokens[base + body->extent.first],
+                "expected a for, while, or do-while loop to follow '" + std::string(last) + "'"),
+           body;
+  StmtTree *s = stmtTree(StmtKind::LoopHint, first_pragma);
+  return s->hints = save(hints), s->body = body, s;
 }
 
 // #pragma clang attribute [group.]push[(attributes, apply_to = function)], [group.]pop, or only [group.](attributes,

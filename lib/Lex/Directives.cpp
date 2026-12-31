@@ -835,7 +835,7 @@ void Preprocessor::lineDirective(const Token &first) {
 void Preprocessor::emitPragma(SourceLoc loc, std::initializer_list<Token> words, bool expands) {
   if (keep_pragmas)
     return;
-  const uint32_t start = tokens.size();
+  OwnedVec<uint32_t> saved = std::move(open_brackets);
   tokens.push({Tok::PragmaBegin, 0, 0, loc, {}});
   for (Token t : words)
     emit(t);
@@ -843,8 +843,9 @@ void Preprocessor::emitPragma(SourceLoc loc, std::initializer_list<Token> words,
   for (expands ? nextExpanded(t) : next(t); !t.is(Tok::Eof); expands ? nextExpanded(t) : next(t))
     emit(t);
   // A bracket in the line has nothing to do with those behind it.
-  while (!open_brackets.empty() && open_brackets.back() > start)
+  while (!open_brackets.empty())
     tokens[open_brackets.back()].match = tokens.size() - 1, open_brackets.pop();
+  open_brackets = std::move(saved);
   tokens.push({Tok::PragmaEnd, 0, 0, loc, {}});
 }
 
@@ -866,6 +867,9 @@ void Preprocessor::pragma(SourceLoc loc) {
     return;
   first.loc = loc;
   std::string_view word = first.ident->name;
+  auto is_unroll = [](std::string_view name) {
+    return name == "unroll" || name == "nounroll" || name == "unroll_and_jam" || name == "nounroll_and_jam";
+  };
   if (word == "once") {
     frames.back().file->is_once = true;
   } else if (word == "push_macro" || word == "pop_macro") {
@@ -883,7 +887,7 @@ void Preprocessor::pragma(SourceLoc loc) {
       id.macro = stack.back();
       stack.pop_back();
     }
-  } else if (word == "pack" || word == "redefine_extname") {
+  } else if (word == "pack" || word == "redefine_extname" || is_unroll(word)) {
     emitPragma(loc, {first}, true);
   } else if (word == "weak" || word == "STDC" || word == "float_control" || word == "ms_struct") {
     emitPragma(loc, {first}, false);
@@ -901,9 +905,10 @@ void Preprocessor::pragma(SourceLoc loc) {
           std::ranges::any_of(std::initializer_list<std::string_view>{"-Wall", "-Wextra", "-Wmost", "-Weverything",
                                                                       "return-type", "uninitialized", "fallthrough"},
                               [&](std::string_view name) { return option.find(name) != option.npos; });
-    } else if ((word == "GCC" && second == "visibility") ||
-               (word == "clang" && (second == "attribute" || second == "fp" || second == "section")))
-      emitPragma(loc, {first, t}, second == "attribute");
+    } else if ((word == "GCC" && (second == "visibility" || is_unroll(second))) ||
+               (word == "clang" && (second == "attribute" || second == "fp" || second == "section" ||
+                                    second == "optimize" || second == "loop")))
+      emitPragma(loc, {first, t}, second != "visibility" && second != "fp" && second != "section");
   }
 }
 

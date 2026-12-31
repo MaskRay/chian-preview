@@ -1157,6 +1157,7 @@ struct Statements : Part {
   // ({ ... })
   NodeId statementExpression(const Cx &cx, const StmtTree &block, SourceLoc loc);
   bool staticAssert(const Cx &cx, const StaticAssertTree &t);
+  void loopHints(const Cx &cx, const StmtTree &s);
   // &&name
   NodeId labelAddress(const Cx &cx, Identifier *name, SourceLoc loc);
   // What a condition says with the object of structured bindings.

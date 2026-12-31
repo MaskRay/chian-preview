@@ -1199,6 +1199,18 @@ enum class StmtKind : uint8_t {
   Try,
   // assembly
   Asm,
+  LoopHint,
+};
+struct LoopHintRule {
+  enum Flag : uint8_t { Enable = 1, Disable = 2, Full = 4, Safety = 8, Number = 16, Width = 32, Bare = 64, No = 128 };
+  std::string_view name;
+  uint8_t category, flags;
+};
+struct LoopHintTree {
+  SourceLoc loc;
+  const LoopHintRule *rule;
+  std::string_view text;
+  ExprTree *value = nullptr;
 };
 
 struct HandlerTree {
@@ -1249,6 +1261,8 @@ struct StmtTree {
     ShortSpan<DeclTree *const> decls;
     // Try.
     ShortSpan<const HandlerTree> handlers;
+    // LoopHint.
+    ShortSpan<const LoopHintTree> hints;
   };
   // __label__ names of a block.
   ShortSpan<Identifier *const> labels = {};

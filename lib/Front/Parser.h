@@ -423,8 +423,11 @@ private:
   ClassTree *ownTree(Symbol &tmpl, std::span<const ArgTree> args);
   ClassTree *ownTreeIn(Class &in, Symbol &tmpl, std::span<const ArgTree> args);
   void pushVisibility(uint8_t value, const Token *pragma);
-  void parsePragma();
+  enum class PragmaPlace : uint8_t { File, BlockStart, Block, Class };
+  void parsePragma(PragmaPlace place = PragmaPlace::Block);
   bool parseAttributePragma();
+  bool atLoopPragma() const;
+  StmtTree *parseLoopPragmas();
   void saveAttributes(FunctionTree &f, std::span<const AttributeTree> own);
 
   // ParseNames.cpp

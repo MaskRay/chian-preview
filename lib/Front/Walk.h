@@ -272,6 +272,9 @@ public:
       for (const auto &operands : {s->assembly->outputs, s->assembly->inputs})
         for (const AsmOperandTree &o : operands)
           walk(o.value);
+    if (s->kind == StmtKind::LoopHint)
+      for (const LoopHintTree &h : s->hints)
+        walk(h.value);
     walk(s->body), walk(s->other);
     is_in_expression = is_outer_expression;
   }

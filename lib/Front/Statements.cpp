@@ -499,6 +499,8 @@ NodeId Statements::check(const Cx &cx, const StmtTree &s) {
     return tryStatement(cx, s, loc);
   case StmtKind::Asm:
     return asmStatement(cx, *s.assembly, loc);
+  case StmtKind::LoopHint:
+    return loopHints(cx, s), check(cx, *s.body);
   }
   return cx.unsupported(loc, "statement");
 }
@@ -1836,6 +1838,48 @@ bool Statements::staticAssert(const Cx &cx, const StaticAssertTree &t) {
   if (t.message && is_plain_message && !u.exprs.text(cx, *t.message, message))
     return false;
   return cx.failTo(cx.loc(t.extent), "static assertion failed" + (message.empty() ? "" : ": " + message));
+}
+
+void Statements::loopHints(const Cx &cx, const StmtTree &s) {
+  if (cx.env && cx.env->open)
+    return;
+  std::pair<std::string, std::string> seen[8];
+  for (const LoopHintTree &hint : s.hints) {
+    if (!cx.errors->goOn())
+      return;
+    const LoopHintRule &rule = *hint.rule;
+    bool is_state = !hint.value && !(rule.flags & LoopHintRule::Width);
+    std::string text(hint.text);
+    if (hint.value) {
+      const NodeId expr = u.exprs.check(cx, *hint.value);
+      if (expr == Bad || isOpen(cx, expr))
+        continue;
+      const QualType type = cx.typeOf(expr);
+      const SourceLoc loc = cx.loc(hint.value->extent);
+      __int128 value = 0;
+      if (!type->isInteger() || type->isBool() || type->kind == TypeKind::Char)
+        cx.fail(loc, "invalid argument of type '" + u.print(type) + "'; expected an integer type");
+      else if (!u.constants.constantInteger(cx, u.nodes.rvalue(cx, expr), value))
+        u.constants.failTo(cx, loc, "expression is not an integral constant expression");
+      else if (rule.flags & LoopHintRule::Bare ? value < 0 : value <= 0)
+        cx.fail(loc, "invalid value '" + std::to_string(int64_t(value)) + "'; must be positive");
+      else if (value > 0x7fffffff)
+        cx.fail(loc, "value '" + std::to_string(int64_t(value)) + "' is too large");
+      else
+        text += '(' + std::to_string(int64_t(value)) + ')',
+            is_state = (rule.flags & LoopHintRule::Bare) && !rule.category && value <= 1;
+      if (cx.errors->has_failed)
+        continue;
+    }
+    auto &[state, numeric] = seen[rule.category];
+    std::string &slot = is_state ? state : numeric;
+    if (!slot.empty())
+      cx.fail(hint.loc, "duplicate directives '" + slot + "' and '" + text + "'"), cx.errors->goOn();
+    slot = std::move(text);
+    if (!state.empty() && !numeric.empty() && (rule.category < 2 || state.ends_with("(disable)")))
+      cx.fail(hint.loc, "incompatible directives '" + state + "' and '" + numeric + "'");
+  }
+  cx.errors->goOn();
 }
 
 Var *Statements::createInBlock(const Cx &cx, const Specifiers &spec, QualType type, Identifier *name, SourceLoc loc) {

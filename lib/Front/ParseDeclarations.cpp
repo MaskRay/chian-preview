@@ -55,7 +55,7 @@ void Parser::parseTopLevel() {
     next();
     return;
   case Tok::PragmaBegin:
-    return parsePragma();
+    return parsePragma(PragmaPlace::File);
   case Tok::Namespace:
     return parseNamespace();
   case Tok::Inline:
@@ -2616,7 +2616,7 @@ void Parser::parseMember(std::vector<DeclTree *> &out) {
     next();
     return;
   case Tok::PragmaBegin:
-    return parsePragma();
+    return parsePragma(PragmaPlace::Class);
   case Tok::Extension:
     next();
     return parseMember(out);
