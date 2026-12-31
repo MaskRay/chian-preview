@@ -6,6 +6,8 @@ FOLD(DemandedBits)    // trunc (X & C) -> trunc X, if C has the bits that are ke
 FOLD(ConstantRight)   // C op X -> X op C, also comparisons
 FOLD(Reassociate)     // (X op C) op C -> X op C
 FOLD(SubConstant)     // X - C -> X + -C
+FOLD(SubOfSum)        // C1 - (X + C2) -> (C1 - C2) - X
+FOLD(SubOfMasked)     // C1 - ((X + C2) & C1) -> (~C2 - X) & C1
 FOLD(Double)          // X + X -> X << 1
 FOLD(PowerOfTwo)      // *, /, % -> <<, >>, &
 FOLD(ShiftOfShift)    // two shifts by constants
