@@ -32,8 +32,14 @@ typedef int Fn(int); struct ToFn { operator Fn &() const { return n; } }; void g
 struct T; struct FromT { explicit FromT(Raw) {} FromT(const T &) { n(10); } }; struct T { operator const FromT() { n(11); return FromT(Raw()); } operator const FromT &&() const { n(12); return moved(one<FromT>()); } }; void h(FromT &&) { n(13); }
 void run() { P(f(Moves())); P(f(Value())); P(f(Refers())); P(g(ToFn())); T t; const T ct; P(h(t)); P(h(ct)); FromT &&r = t; P(static_cast<FromT &&>(t)); }
 } // namespace results
+namespace by_value {
+struct A { explicit A(Raw) {} template <class U> A(U &) { n(1); } template <class U> A(U) { n(2); } }; struct FromA { FromA(A) { n(3); } }; void f(FromA) {}
+struct B { explicit B(Raw) {} template <class U> B(U, int = 0) { n(4); } }; struct DB : B { DB() : B(Raw()) {} };
+void run() { A a{Raw()}; const A c{Raw()}; B b{Raw()}; DB db; P(take<A>(a)); P(take<A>(c)); P(f(a)); P(A(moved(a))); P(B(b)); P(B(db)); P(B(1)); }
+} // namespace by_value
 int main() {
   conditional::run();
   lists::run();
   results::run();
+  by_value::run();
 }

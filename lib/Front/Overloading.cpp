@@ -1468,6 +1468,12 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
       return;
     if (!f || (f->is_explicit && !with_explicit) || (object == NodeId::None && f->hasExplicitObject() && !is_address))
       continue;
+    // No template makes a constructor that copies by value.
+    if (d->kind == DeclKind::Template && f->function_kind == FunctionKind::Constructor && operands.size() == 1 &&
+        !f->type->params.empty() && f->type->params[0]->isRecord() && f->type->params[0]->record == f->parent &&
+        cx.typeOf(operands[0])->isRecord() &&
+        (cx.typeOf(operands[0])->record == f->parent || isDerivedFrom(*cx.typeOf(operands[0])->record, *f->parent)))
+      continue;
     const bool fits = makeCandidate(cx, *f, self, operands, c, /*may_be_open=*/targets.size() > 1 && !has_object);
     if (fits && has_object)
       c.conversions.insert(c.conversions.begin(), without_object);
