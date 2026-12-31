@@ -2514,9 +2514,11 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     return false;
   // As clang does, a static data member can have another type.
   if (const auto &t = *as<VariableTree>(d); t.type && v->instance && v->instance->from) {
-    const QualType type = u.type_trees.of(cx, *t.type);
+    QualType type = u.type_trees.of(cx, *t.type);
     if (!type)
       return false;
+    if (t.specifiers && t.specifiers->is_constexpr)
+      type = u.types.qualified(type, QualType::Const);
     // The initializer tells what auto is.
     const bool is_known = !u.init.containsAuto(v->type) || (u.decls.initialize(*v) && !u.init.containsAuto(v->type));
     if (is_known && !u.init.containsAuto(type) && !type->isArray() && !type->is_dependent &&

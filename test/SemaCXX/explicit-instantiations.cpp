@@ -101,3 +101,15 @@ namespace n { template <class T> void other(T) {} using ::other; template void o
 template struct m::X<long>;
 template <> struct m::X<char> {};
 namespace n { namespace q { using namespace n; template struct X<short>; template struct n::X<unsigned>; } } // expected-error {{explicit instantiation of 'X' not in a namespace enclosing 'n'}} // expected-error {{explicit instantiation of 'n::X' must occur in namespace 'n'}}
+
+namespace constexpr_variables {
+template <class T, class U> constexpr bool is_same = false;
+template <class T> constexpr bool is_same<T, T> = true;
+template constexpr bool is_same<int, int>;
+template const bool is_same<int, char>;
+extern template constexpr bool is_same<char, char>;
+template <class T> struct A { static constexpr int size = sizeof(T); };
+template constexpr int A<int>::size;
+template constexpr int is_same<long, long>; // expected-error {{type 'const int' of explicit instantiation of 'is_same' does not match expected type 'const bool'}}
+template bool is_same<char, int>; // expected-error {{type 'bool' of explicit instantiation of 'is_same' does not match expected type 'const bool'}}
+} // namespace constexpr_variables
