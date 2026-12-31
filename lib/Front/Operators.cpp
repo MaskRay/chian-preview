@@ -842,6 +842,11 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
       return access(u.nodes.dereference(cx, any, loc));
     }
     const Fn *const in = cx.function();
+    for (const Record *r = in ? in->parent : nullptr; r && !r->is_lambda; r = Templates::classAround(r->scope))
+      if (const Record *around = Templates::classAround(r->scope); around == named)
+        return cx.fail(loc, "use of non-static data member '" + nameOf(f) + "' of '" + std::string(named->name->name) +
+                                "' from nested type '" + std::string(in->parent->name ? in->parent->name->name : "") +
+                                "'");
     const bool is_in_static = in && in->is_static_member && in->parent && !in->parent->is_lambda;
     return cx.fail(loc, is_in_static ? "invalid use of member '" + nameOf(f) + "' in static member function"
                                      : "invalid use of non-static data member '" + nameOf(f) + "'");

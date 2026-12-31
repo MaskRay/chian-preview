@@ -321,17 +321,23 @@ std::string Parser::wordsOf(const TypeTree &type, uint32_t base) const {
 // "T *p; -p" is wrong for each T. The analysis checks what depends on no parameter.
 void Parser::checkNoPointer(const ExprTree &operand, const Token *at) {
   const ExprTree *e = &operand;
-  while (e->kind == ExprKind::Paren)
-    e = e->a();
+  unsigned num_stars = 0;
+  for (; e->kind == ExprKind::Paren || (e->kind == ExprKind::Unary && e->op == Tok::Star); e = e->a())
+    num_stars += e->kind == ExprKind::Unary;
   const Symbol *const s = e->kind == ExprKind::Name ? e->name->symbol : nullptr;
   if (!s || !s->is_local || s->kind != SymbolKind::Variable || !s->tree ||
       (s->tree->kind != DeclTreeKind::Variable && s->tree->kind != DeclTreeKind::Param))
     return;
   const TypeTree *type = as<ValueTree>(s->tree)->type;
-  while (type && (type->kind == TypeTreeKind::Qualified || type->kind == TypeTreeKind::LValueReference ||
-                  type->kind == TypeTreeKind::RValueReference))
-    type = type->element;
-  if (!type || !type->element ||
+  for (;; type = type->element)
+    if (!type)
+      return;
+    else if (num_stars && (type->kind == TypeTreeKind::Pointer || type->kind == TypeTreeKind::Array))
+      --num_stars;
+    else if (type->kind != TypeTreeKind::Qualified && type->kind != TypeTreeKind::LValueReference &&
+             type->kind != TypeTreeKind::RValueReference)
+      break;
+  if (num_stars || !type->element ||
       (type->kind != TypeTreeKind::Pointer && type->kind != TypeTreeKind::MemberPointer &&
        type->kind != TypeTreeKind::Array))
     return;

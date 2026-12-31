@@ -80,3 +80,11 @@ struct Bound {
   static int g() { return sizeof(m) + sizeof(char[sizeof(m)]) + sizeof(char[c]); }
 };
 int bound = sizeof(char[Bound::m]); // expected-error {{invalid use of non-static data member 'm'}}
+struct Around {
+  int m;
+  static int s;
+  struct Nested {
+    int f() { return m; } // expected-error {{use of non-static data member 'm' of 'Around' from nested type 'Nested'}}
+    int g() { return s + sizeof(m); }
+  };
+};

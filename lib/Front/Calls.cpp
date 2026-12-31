@@ -800,6 +800,9 @@ NodeId Operators::contextualInteger(const Cx &cx, NodeId e, bool is_switch) {
   if (is_switch && to.empty())
     return cx.fail(cx.locOf(e),
                    "statement requires expression of integer type ('" + u.print(cx.typeOf(e)) + "' invalid)");
+  if (is_switch)
+    return cx.fail(cx.locOf(e), "multiple conversions from switch condition type '" + u.print(cx.typeOf(e)) +
+                                    "' to an integral or enumeration type");
   return cx.fail(cx.locOf(e), "value of type '" + u.print(cx.typeOf(e)) + "' does not convert to one integer type");
 }
 

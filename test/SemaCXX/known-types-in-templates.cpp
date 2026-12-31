@@ -94,9 +94,17 @@ template <class T> void unary(T *p, T **pp, T &r, T a[3], T *&rp, int T::*m, T (
   -rp; // expected-error {{invalid argument type 'T *' to unary expression}}
   -m; // expected-error {{invalid argument type 'int T::*' to unary expression}}
   -f; // expected-error {{invalid argument type 'T (*)(int)' to unary expression}}
+  -*pp; // expected-error {{invalid argument type 'T *' to unary expression}}
   -*p, ~**pp, -r, -a[1], +p, !p, -(p - p), -(long)p, -t, ~t, -f(1), -(t.*m);
 }
 template <class T> concept Negates = requires(T *p) { -p; }; // expected-error {{invalid argument type 'T *' to unary expression}}
 template <class T> void unary_in_lambda() {
   [](auto *p) { ~p; }; // expected-error {{invalid argument type 'auto *' to unary expression}}
+}
+struct TwoIntegers {
+  operator int();
+  operator long();
+};
+void two_integers(TwoIntegers x) {
+  switch (x) {} // expected-error {{multiple conversions from switch condition type 'TwoIntegers' to an integral or enumeration type}}
 }
