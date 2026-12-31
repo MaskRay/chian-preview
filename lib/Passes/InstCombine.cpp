@@ -959,6 +959,7 @@ bool InstCombine::foldPhi(Func &f, OpId op) {
   OpId new_op = f.create(def.opc, def.type, def.flags, {operands, num}, def.extra);
   f.attachments[new_op].loc = f.attachments[first].loc;
   f.insertBefore(at, new_op);
+  f.moveRecordsBehind(new_op);
   return replace(f, op, SinkBelowPhi, new_op);
 }
 
