@@ -97,9 +97,13 @@ class References {
   // `base`: what its extents count from. True if `e` calls an operator().
   bool addOperator(const ExprTree &e, uint32_t base);
 
+  // The definitions of macros, and the inclusions and skipped ranges to the client.
+  void addPreprocessing();
+
   // Identity.cpp: the keys that Declaration::id is a hash of. `base` is what the extents count from.
   void identify(const hir::Declaration &line, const DeclTree &d);
   void identifyNamespace(const hir::Declaration &line, const Scope &around);
+  uint64_t identifyMacro(const PreprocessingRecord::Definition &macro) const;
   std::string keyOf(const hir::Declaration &line, const DeclTree &d);
   void placeKey(SourceLoc loc, std::string &out) const;
   void fileKey(SourceLoc loc, std::string &out) const;

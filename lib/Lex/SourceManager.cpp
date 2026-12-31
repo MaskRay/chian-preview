@@ -125,6 +125,11 @@ bool SourceManager::hasSystemPart(SourceLoc begin) const {
   return e.file->is_system || std::ranges::any_of(e.changes, &LineChange::is_system);
 }
 
+std::string_view SourceManager::textFrom(SourceLoc loc) const {
+  const Entry &e = entryOf(loc);
+  return {e.file->begin + (loc - e.begin), e.file->end};
+}
+
 PresumedLoc SourceManager::presumed(SourceLoc loc) const {
   if (!loc || entries.empty())
     return {};

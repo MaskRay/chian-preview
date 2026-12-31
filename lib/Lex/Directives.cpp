@@ -21,11 +21,15 @@ void Preprocessor::directive(const Token &hash) {
   lexer->lex(t);
   std::string_view name = t.is(Tok::Identifier) ? t.ident->name : "";
   Frame &f = frames.back();
-  auto macro_name = [&] {
+  // Inline also with the call of noteUse, which costs nothing without a record.
+  auto macro_name = [&]() __attribute__((always_inline)) {
     Token n;
     lexer->lex(n);
-    if (n.is(Tok::Identifier))
+    if (n.is(Tok::Identifier)) {
+      if (record && n.ident->macro)
+        noteUse(*n.ident, n.loc);
       return n.ident;
+    }
     fail(n.loc, "expected the name of a macro");
     return id_defined;
   };
@@ -65,7 +69,7 @@ void Preprocessor::directive(const Token &hash) {
       f.guard = nullptr;
     conditionals.back().has_else = name == "else";
     finishDirective();
-    skipGroups();
+    skipGroups(hash.loc);
   } else if (name == "endif") {
     if (conditionals.size() == f.num_conditionals)
       return fail(hash.loc, "#endif without #if");
@@ -99,6 +103,26 @@ void Preprocessor::directive(const Token &hash) {
 // Definitions
 //===----------------------------------------------------------------------===//
 
+void Preprocessor::recordDefinition(const Identifier &name, const Macro &m, SourceLoc loc) {
+  // Not those of the command line and of the compiler.
+  if (const std::string &path = frames.back().file->path; path == "<built-in>" || path == "<command line>")
+    return;
+  Lexer l(state, m.text, m.text_end, 0);
+  l.in_directive = true;
+  l.is_line_start = false;
+  SourceLoc last = loc;
+  Token t;
+  for (;;) {
+    const char *start = l.skipSpace(l.pos);
+    l.lex(t);
+    if (t.is(Tok::Eof))
+      break;
+    last = lexer->loc(start);
+  }
+  record->definitions.push({&name, loc, last});
+  record->places.try_emplace(&m, loc);
+}
+
 void Preprocessor::define() {
   Token name;
   lexer->lex(name);
@@ -109,6 +133,8 @@ void Preprocessor::define() {
   m->text = lexer->pos;
   m->text_end = lexer->endOfLine(lexer->pos);
   name.ident->macro = m;
+  if (record)
+    recordDefinition(*name.ident, *m, name.loc);
   // Errors in the macros of the system do not matter unless they are used.
   if (!frames.back().file->is_system)
     lexBody(*name.ident, *m);
@@ -243,7 +269,7 @@ void Preprocessor::beginConditional(SourceLoc loc, bool value) {
   conditionals.push_back({loc, value, false});
   finishDirective();
   if (!value)
-    skipGroups();
+    skipGroups(loc);
 }
 
 void Preprocessor::endConditional(SourceLoc) {
@@ -256,8 +282,12 @@ void Preprocessor::endConditional(SourceLoc) {
   f.num_directives = num_directives;
 }
 
-void Preprocessor::skipGroups() {
+void Preprocessor::skipGroups(SourceLoc from) {
   uint32_t depth = 0;
+  auto end_at = [&](SourceLoc loc) {
+    if (record)
+      record->skipped.push({from, loc});
+  };
   const char *p = lexer->pos;
   for (;;) {
     // p is at the end of a line.
@@ -281,6 +311,7 @@ void Preprocessor::skipGroups() {
     } else if (name == "endif") {
       if (!depth) {
         lexer->pos = lexer->endOfLine(p);
+        end_at(loc);
         return endConditional(loc);
       }
       --depth;
@@ -294,7 +325,7 @@ void Preprocessor::skipGroups() {
         if (!c.was_taken) {
           c.was_taken = true;
           lexer->pos = lexer->endOfLine(p);
-          return;
+          return end_at(loc);
         }
       } else if (!c.was_taken && (name == "elif" || name == "elifdef" || name == "elifndef")) {
         lexer->pos = p;
@@ -306,6 +337,8 @@ void Preprocessor::skipGroups() {
           Token t;
           lexer->lex(t);
           value = t.is(Tok::Identifier) && bool(t.ident->macro) == (name == "elifdef");
+          if (record && t.is(Tok::Identifier) && t.ident->macro)
+            noteUse(*t.ident, t.loc);
         }
         replacements.clear();
         finishDirective();
@@ -313,7 +346,7 @@ void Preprocessor::skipGroups() {
           return;
         if (value) {
           conditionals.back().was_taken = true;
-          return;
+          return end_at(loc);
         }
         p = lexer->pos;
         continue;
@@ -559,6 +592,8 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
         return {};
       }
       v = {t.ident->macro != nullptr};
+      if (record && t.ident->macro)
+        noteUse(*t.ident, t.loc);
       if (is_open)
         next(t);
       if (is_open && !t.is(Tok::RParen))
@@ -647,8 +682,10 @@ SourceText *Preprocessor::findHeader(const std::string &name, bool is_angled, bo
 void Preprocessor::include(SourceLoc loc, bool is_next) {
   std::string name;
   bool is_angled = false;
+  const SourceLoc first = record ? lexer->loc(lexer->skipSpace(lexer->pos)) : 0;
   if (!headerName(name, is_angled))
     return fail(loc, "expected \"FILENAME\" or <FILENAME>");
+  const SourceLoc last = record ? lexer->loc(lexer->pos - 1) : 0;
   finishDirective();
   if (is_collecting_arguments)
     return diags.unsupported(loc, "#include in the arguments of a macro");
@@ -657,6 +694,9 @@ void Preprocessor::include(SourceLoc loc, bool is_next) {
     return fail(loc, "'" + name + "' file not found");
   if (records_inclusions)
     inclusions[frames.back().inclusion].includes.push_back(file);
+  // Not what -include brings in.
+  if (record && frames.back().file->path != "<command line>")
+    record->includes.push({first, last, file});
   if ((file->is_once && file->was_included) || (file->guard && file->guard->macro))
     return;
   if (frames.size() > 200)

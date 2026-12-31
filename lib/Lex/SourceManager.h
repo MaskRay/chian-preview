@@ -89,6 +89,8 @@ public:
   SourceLoc includedAt(SourceLoc loc) const { return entryOf(loc).included_at; }
   // As #line says.
   PresumedLoc presumed(SourceLoc loc) const;
+  // The text from `loc` to the end of its file.
+  std::string_view textFrom(SourceLoc loc) const;
   // The line without its end.
   std::string_view lineText(SourceLoc loc) const;
   // Whether #embed is there: the location of the numbers that it stands for.

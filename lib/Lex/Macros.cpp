@@ -252,6 +252,8 @@ bool Preprocessor::expand(Token &t) {
     return expandBuiltin(t, m.builtin);
   if (!m.is_lexed)
     lexBody(*t.ident, m);
+  if (record && !m.is_function)
+    noteUse(*t.ident, t.loc);
   uint8_t flags = t.flags & (Token::LeadingSpace | Token::StartOfLine);
   if (!m.is_function) {
     if (m.body.empty())
@@ -305,6 +307,8 @@ bool Preprocessor::expandWith(Token &t, Macro &m, Arguments &args) {
     if (!collectArguments(m, t, args))
       return true;
     end = arguments_end;
+    if (record)
+      noteUse(*t.ident, t.loc);
     size_t wanted = m.params.size(), got = args.num;
     if (!wanted && got == 1 && args.tokens[0].empty()) {
       args.num = 0;

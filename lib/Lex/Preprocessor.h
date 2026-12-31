@@ -3,6 +3,7 @@
 
 #include "Lex/Diagnostics.h"
 #include "Lex/Lexer.h"
+#include "Lex/PreprocessingRecord.h"
 #include "Support/DenseMap.h"
 #include "Support/Triple.h"
 #include <memory>
@@ -159,9 +160,13 @@ private:
   void emit(Token t);
   void fail(SourceLoc loc, std::string message) { diags.error(loc, std::move(message)); }
 
+  // With `record`: `name` means a macro at `loc`.
+  void noteUse(const Identifier &name, SourceLoc loc);
+
   // Directives.cpp
   void directive(const Token &hash);
   void define();
+  void recordDefinition(const Identifier &name, const Macro &m, SourceLoc loc);
   void lexBody(Identifier &name, Macro &m);
   void include(SourceLoc loc, bool is_next);
   // Returns false if there is no header name. `loc` is for errors.
@@ -173,8 +178,8 @@ private:
   void embed(SourceLoc loc);
   void beginConditional(SourceLoc loc, bool value);
   void endConditional(SourceLoc loc);
-  // Skips to the branch that is used or the end.
-  void skipGroups();
+  // Skips to the branch that is used or the end. `from`: the directive that starts it.
+  void skipGroups(SourceLoc from);
   void lineDirective(const Token &first);
   void pragma(SourceLoc loc);
   void emitPragma(SourceLoc loc, std::initializer_list<Token> words, bool expands);
@@ -220,6 +225,8 @@ public:
   bool keep_pragmas = false;
   // For the keys of known headers.
   bool records_inclusions = false;
+  // Set for an index, before run().
+  PreprocessingRecord *record = nullptr;
   std::vector<Inclusion> inclusions;
 
   Preprocessor(const PreprocessorOptions &options, Diagnostics &diags, SourceManager &sources, Arena &arena);

@@ -12,6 +12,7 @@
 #include "Lex/Diagnostics.h"
 #include "Lex/Lexer.h"
 #include "Lex/Literal.h"
+#include "Lex/PreprocessingRecord.h"
 #include "Support/Containers.h"
 #include "Support/DenseMap.h"
 #include <deque>
@@ -1371,6 +1372,8 @@ public:
   Errors loud;
   // Null if nobody wants them.
   std::unique_ptr<References> references;
+  // What `references` reports of the preprocessor, if it has recorded that.
+  const PreprocessingRecord *preprocessing = nullptr;
 
   // Trees, scopes and symbols. A trial that fails frees its own up to `kept`, where something was read that stays.
   Arena trees;

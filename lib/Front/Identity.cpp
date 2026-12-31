@@ -41,6 +41,13 @@ static bool isNamespaceScope(const Scope *s) {
   return s && s->kind == Scope::Namespace;
 }
 
+uint64_t References::identifyMacro(const PreprocessingRecord::Definition &macro) const {
+  std::string key = "#define ";
+  fileKey(macro.loc, key);
+  key += macro.name->name;
+  return hashOf(key);
+}
+
 void References::placeKey(SourceLoc loc, std::string &out) const {
   const PresumedLoc p = u.diags.sources.presumed(loc);
   out += p.file;

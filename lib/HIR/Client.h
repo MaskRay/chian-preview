@@ -94,7 +94,9 @@ struct Declaration {
     Parameter,
     TypeAlias,
     Concept,
-    Using
+    Using,
+    // By a #define; `declared` is its own place, also if the name is defined again.
+    Macro
   };
   // The name, the first and the last token, and the place that references to it have.
   SourceLoc loc = 0, first = 0, last = 0, declared = 0;
@@ -134,6 +136,10 @@ public:
   // In the end, with ParserOptions::has_references: both in the order of the source.
   virtual void declare(const Declaration &) {}
   virtual void refer(const Reference &) {}
+  // Before those: each #include with the name as written and the file that it means, and what conditionals leave
+  // out, from the directive in front to the one behind.
+  virtual void include(SourceLoc, SourceLoc, const std::string &) {}
+  virtual void skipped(SourceLoc, SourceLoc) {}
   // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
   virtual void disableContraction() {}
   // Something in what was defined is not supported: another compiler takes the file.

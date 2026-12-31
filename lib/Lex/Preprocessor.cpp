@@ -108,6 +108,17 @@ inline void Preprocessor::emitToken(Token &t) {
 
 void Preprocessor::emit(Token t) { emitToken(t); }
 
+void Preprocessor::noteUse(const Identifier &name, SourceLoc loc) {
+  const auto it = record->places.find(name.macro);
+  if (it == record->places.end())
+    return;
+  // What the body of a macro names is not written at the place that it has here.
+  const std::string_view text = sources.textFrom(loc);
+  auto continues = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$'; };
+  if (text.starts_with(name.name) && (text.size() == name.name.size() || !continues(text[name.name.size()])))
+    record->uses.push({&name, loc, it->second});
+}
+
 void Preprocessor::run(SourceText *main) {
   main_file = main;
   // Memory that is not used costs nothing, but growing copies.

@@ -578,6 +578,25 @@ void References::notePlaces(const ExprTree &e, uint32_t base) {
       places.try_emplace(before.loc, start);
 }
 
+void References::addPreprocessing() {
+  if (!u.preprocessing)
+    return;
+  for (const PreprocessingRecord::Include &i : u.preprocessing->includes)
+    u.client.include(i.first, i.last, i.file->path);
+  for (const PreprocessingRecord::Skipped &s : u.preprocessing->skipped)
+    u.client.skipped(s.first, s.last);
+  for (const PreprocessingRecord::Definition &m : u.preprocessing->definitions) {
+    Declaration d;
+    d.loc = d.first = d.declared = m.loc;
+    d.last = m.last;
+    d.name = m.name;
+    d.kind = Declaration::Macro;
+    d.is_definition = true;
+    d.id = identifyMacro(m);
+    declarations.push(d);
+  }
+}
+
 // The constructors and conversions that were chosen, each in the innermost span around it.
 void References::addUnspelled(OwnedVec<Span> &spans) {
   OwnedVec<hir::Reference> calls;
@@ -590,6 +609,10 @@ void References::addUnspelled(OwnedVec<Span> &spans) {
     if (c.declared != loc)
       calls.push({loc, c.declared, 0, c.unspelled, Reference::Call | Reference::Implicit});
   }
+  // The uses of macros get their containers here as well.
+  if (u.preprocessing)
+    for (const PreprocessingRecord::Use &use : u.preprocessing->uses)
+      calls.push({use.loc, use.definition, 0, use.name, 0});
   std::ranges::sort(calls, {}, &Reference::loc);
   std::ranges::sort(spans, {}, &Span::first);
   OwnedVec<Span> open;
@@ -720,6 +743,7 @@ void References::send() {
       found[n++] = r;
   found.shrink(n);
   declareUndefined();
+  addPreprocessing();
   // A class that is defined in the type of a member is in the tree twice.
   auto place = [](const Declaration &d) { return std::tuple(d.loc, d.kind, d.name); };
   std::ranges::stable_sort(declarations, {}, place);

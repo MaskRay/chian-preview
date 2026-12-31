@@ -505,20 +505,25 @@ public:
     const PresumedLoc p = sources.presumed(loc);
     return std::string(p.file) + ':' + std::to_string(p.line) + ':' + std::to_string(p.column);
   }
+  void include(SourceLoc first, SourceLoc last, const std::string &path) override {
+    if (!sources.isSystem(first))
+      printf("%s: include to %s of %s\n", placeOf(first).c_str(), placeOf(last).c_str(), path.c_str());
+  }
+  void skipped(SourceLoc first, SourceLoc last) override {
+    if (!sources.isSystem(first))
+      printf("%s: skipped to %s\n", placeOf(first).c_str(), placeOf(last).c_str());
+  }
   void declare(const hir::Declaration &d) override {
     if (sources.isSystem(d.loc))
       return;
     // The names of clang's index.
-    static constexpr std::string_view kinds[] = {"namespace",       "namespace-alias",
-                                                 "struct",          "class",
-                                                 "union",           "enum",
-                                                 "enumerator",      "field",
-                                                 "static-property", "function",
-                                                 "instance-method", "static-method",
-                                                 "constructor",     "destructor",
-                                                 "conversion-func", "variable",
-                                                 "param",           "type-alias",
-                                                 "concept",         "using"};
+    static constexpr std::string_view kinds[] = {"namespace",   "namespace-alias", "struct",
+                                                 "class",       "union",           "enum",
+                                                 "enumerator",  "field",           "static-property",
+                                                 "function",    "instance-method", "static-method",
+                                                 "constructor", "destructor",      "conversion-func",
+                                                 "variable",    "param",           "type-alias",
+                                                 "concept",     "using",           "macro"};
     printf("%s: %s: %s%s", placeOf(d.loc).c_str(), d.name ? std::string(d.name->name).c_str() : "",
            std::string(kinds[d.kind]).c_str(), d.is_definition ? " definition" : "");
     if (d.declared != d.loc)
@@ -584,6 +589,9 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   if (!file)
     return {true, "", "cannot read '" + source + "'\n", 0};
   pp.records_inclusions = options.known_headers;
+  PreprocessingRecord preprocessing;
+  if (options.parser.has_references)
+    pp.record = &preprocessing;
   pp.run(file);
   end_phase("preprocessor");
   if (diags.has_failed)
@@ -619,6 +627,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   unit.name = source;
   // The client calls it until the end.
   front::Unit front(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
+  front.preprocessing = pp.record;
   front.run();
   if (pp.unmatched && !diags.has_failed && !diags.num_earlier)
     diags.error(pp.unmatched->loc, std::string("no match for '") + spelling(pp.unmatched->kind) + "'");
