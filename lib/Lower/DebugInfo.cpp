@@ -206,18 +206,21 @@ void DebugInfo::addTemplateArguments(const Instance &instance, uint32_t parent) 
   if (!instance.from)
     return;
   const TemplateParams params = instance.from->params;
-  for (size_t i = 0; i != std::min(params.size(), instance.args.size()); ++i) {
-    const TemplateArg &a = instance.args[i];
+  auto add_argument = [&](auto &self, const TemplateArg &a, std::string_view name) -> void {
+    // LLDB tells instances apart by these entries. It takes the elements of a pack without a DIE around them.
+    if (a.kind == TemplateArg::Pack)
+      for (const TemplateArg &element : std::span(a.pack, a.count))
+        self(self, element, name);
     if (a.kind != TemplateArg::Type && a.kind != TemplateArg::Integer)
-      continue;
+      return;
     Entry e{.kind = a.kind == TemplateArg::Type ? Entry::TypeArgument : Entry::ValueArgument};
-    e.parent = parent, e.type = typeEntry(a.type);
-    if (params[i].name)
-      e.name = arena.save(params[i].name->name);
+    e.parent = parent, e.type = typeEntry(a.type), e.name = name;
     if (a.kind == TemplateArg::Integer)
       e.value = uint64_t(a.value), e.extra = !isSigned(a.type);
     add(e);
-  }
+  };
+  for (size_t i = 0; i != std::min(params.size(), instance.args.size()); ++i)
+    add_argument(add_argument, instance.args[i], params[i].name ? arena.save(params[i].name->name) : std::string_view());
 }
 
 void DebugInfo::describeBases(const Record &r, uint32_t entry) {

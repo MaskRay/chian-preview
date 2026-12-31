@@ -42,6 +42,11 @@ namespace {
 outer::Box<short, 1, outer::Mode::A> hidden;
 }
 double g() { return hidden.as(1.5) + hidden.count; }
+template <int, class... T> struct List {};
+template <class T, class... U> struct List<0, T, U...> : List<1, U...> {
+  T first;
+};
+List<0, int, char> list;
 
 // CHECK:      0x[[DERIVED:[0-9a-f]*]]: DW_TAG_class_type
 // CHECK-NEXT: DW_AT_name ("Derived")
@@ -99,6 +104,16 @@ double g() { return hidden.as(1.5) + hidden.count; }
 // CHECK:      0x[[COUNT:[0-9a-f]*]]: DW_TAG_variable
 // CHECK-NEXT: DW_AT_name ("count")
 // CHECK:      DW_AT_enum_class
+// The elements of a pack, which LLDB needs to tell List<1, char> from List<1>.
+// CHECK:      DW_AT_name ("List<0, int, char>")
+// CHECK:      DW_TAG_template_value_parameter
+// CHECK:      DW_TAG_template_type_parameter
+// CHECK-NEXT: DW_AT_name ("T")
+// CHECK-NEXT: DW_AT_type ({{.*}} "int")
+// CHECK:      DW_TAG_template_type_parameter
+// CHECK-NEXT: DW_AT_name ("T")
+// CHECK-NEXT: DW_AT_type ({{.*}} "char")
+// CHECK:      DW_TAG_inheritance
 // CHECK:      DW_AT_specification (0x[[ID]] "id")
 // CHECK-NEXT: DW_AT_linkage_name ("_ZNK7Derived2idEl")
 // CHECK:      DW_AT_name ("decltype(nullptr)")
