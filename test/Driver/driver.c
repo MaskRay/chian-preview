@@ -50,6 +50,8 @@
 // RUN: not lamvil -fno-clang -Werror -c w.c 2>&1 | FileCheck %s --check-prefix=WERROR
 // WERROR: w.c:1:1: error: hey 1 [-Werror,-W#warnings]
 // RUN: lamvil -fno-clang -Werror -Wno-cpp -c w.c 2>&1 | count 0 && lamvil -fno-clang -w -c w.c 2>&1 | count 0
+// -MMD counts in front of -MD, too.
+// RUN: printf '#include <stddef.h>\n' > h.c && lamvil -fno-clang -MMD -MD -c h.c && not grep stddef h.d
 
 // RUN: lamvil -O2 -bisect-limit=1 -print-bisect -c a.c 2>&1 | FileCheck %s --check-prefix=BISECT
 // BISECT:     bisect 1: inline on get

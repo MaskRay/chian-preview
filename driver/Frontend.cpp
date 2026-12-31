@@ -308,7 +308,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       standard = arg.substr(5);
     } else if (arg == "-MD" || arg == "-MMD") {
       has_dep_output = true;
-      omits_system_deps = arg == "-MMD";
+      omits_system_deps |= arg == "-MMD";
     } else if (arg == "-MP") {
       has_phony_deps = true;
     } else if (is("-MF")) {
