@@ -29,6 +29,14 @@ template <class T> auto select(int) -> decltype(T{.p = 1}, 1);
 template <class T> char *select(...);
 static_assert(__is_same(decltype(select<Nested>(0)), char *));
 
+struct Base {
+  virtual ~Base();
+};
+struct Derived : Base {};
+template <class T> concept CastsToLValue = requires(T (&f)()) { dynamic_cast<Derived &>(f()); };
+static_assert(CastsToLValue<Base &> && !CastsToLValue<Base> && !CastsToLValue<Base &&>);
+template <class T> concept CastsToRValue = requires(T (&f)()) { dynamic_cast<Derived &&>(f()); };
+static_assert(CastsToRValue<Base &> && CastsToRValue<Base> && CastsToRValue<Base &&>);
 template <class T> concept ComparesToVoid = requires(T *f, void *p) { f == p; };
 static_assert(ComparesToVoid<int> && !ComparesToVoid<int()>);
 template <class T> concept HasEmptyArray = requires { sizeof(int[T(0)]); };

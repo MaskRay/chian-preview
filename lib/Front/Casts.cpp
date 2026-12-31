@@ -358,6 +358,8 @@ NodeId Operators::dynamicCast(const Cx &cx, NodeId e, QualType type, SourceLoc l
     return cx.fail(loc, "invalid target type '" + u.print(type) + "' for dynamic_cast");
   if (target->isRecord() && !u.nodes.requireComplete(cx, target, loc))
     return Bad;
+  if (type->isLValueReference() && (!cx.node(e).isLValue() || cx.node(e).isXValue()))
+    return cx.fail(loc, "dynamic_cast from rvalue to reference type '" + u.print(type) + "'");
   if (is_reference)
     e = u.init.objectOf(cx, e, loc);
   if (e == Bad)
