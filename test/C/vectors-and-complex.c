@@ -49,8 +49,16 @@ static void complexConditions(int c, _Complex double z, _Complex float f, double
   printf("%zu %zu\n", sizeof(c ? f : d), sizeof(c ? 1 : f));
 }
 
+// These have type int, also in C++.
+static void comparisons(double a, float b) {
+  printf("%zu %zu %zu\n", sizeof __builtin_isless(a, b), sizeof __builtin_isgreaterequal(b, b),
+         sizeof __builtin_islessgreater(a, a));
+  printf("%d %d\n", __builtin_isless(a, b) + 1, __builtin_isgreater(a, __builtin_nan("")));
+}
+
 int main() {
   statementExpressions(3);
+  comparisons(1, 2);
   lists(5);
   conditions(0, (l2){-1, 2}, (u2){3, 4}, (f2){5, 6});
   conditions(1, (l2){-1, 2}, (u2){3, 4}, (f2){5, 6});

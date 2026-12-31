@@ -493,7 +493,9 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
   auto compare = [&](NodeKind op) {
     if (!need(2))
       return Bad;
-    return u.nodes.comparison(cx, op, args[0], args[1], loc);
+    // int also in C++.
+    const NodeId n = u.nodes.comparison(cx, op, args[0], args[1], loc);
+    return n == Bad ? Bad : u.nodes.cast(cx, n, int_type);
   };
   switch (id) {
   case Builtin::isnan:
