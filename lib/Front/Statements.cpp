@@ -1896,6 +1896,25 @@ Var *Statements::declareVariable(const Cx &cx, VariableTree &t) {
   return v;
 }
 
+// The function gets the address of `v`; qualifiers of `v` do not matter.
+static bool checkCleanup(Unit &u, const Cx &cx, const Variable &v, SourceLoc loc) {
+  const Function &f = *v.attrs.rare->cleanup;
+  const std::string name = "'cleanup' function '" + u.operators.nameOf(f) + "' ";
+  if (f.type->params.size() != 1)
+    return cx.failTo(loc, name + "must take 1 parameter");
+  const QualType type = v.type->isReference() ? v.type.element() : v.type, to = f.type->params[0];
+  if (type->is_dependent || to->is_dependent)
+    return true;
+  if (to->isBool())
+    return cx.unsupported(loc, "'cleanup' function with a parameter of type bool"), false;
+  if (to->isPointer() &&
+      (to.element()->isVoid() || (u.options.lang.isCXX() ? u.overloading.isSameUnqualified(to.element(), type)
+                                                         : u.types.areCompatible(to.element(), type))))
+    return true;
+  return cx.failTo(loc, name + "parameter has type '" + u.print(to) + "' which is incompatible with type '" +
+                            u.print(u.types.pointerTo(type)) + "'");
+}
+
 bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t, NodeId value,
                                     SmallVector<NodeId> &out) {
   BodyState &state = *cx.state;
@@ -1937,6 +1956,8 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
     return v.type = type, true;
   v.type = type;
   if (is_deduced && !u.type_trees.checkAlignas(cx, t, type))
+    return false;
+  if (v.attrs.rare->cleanup && v.is_local && v.storage != Storage::Static && !checkCleanup(u, cx, v, loc))
     return false;
   if (!u.options.lang.isCXX()) {
     v.setFlexibleEnd(std::exchange(state.flexible_end, 0), u.arena);

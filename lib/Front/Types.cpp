@@ -880,7 +880,8 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     if (d && d->kind == DeclKind::Function)
       a.cleanup = const_cast<Function *>(as<Function>(d));
     else if (!cx.failed())
-      cx.fail(loc, "the argument of 'cleanup' is not a function");
+      cx.fail(loc, d && d->name ? "'cleanup' argument '" + std::string(d->name->name) + "' is not a function"
+                                : "'cleanup' argument is not a function");
   } else if (name == "private_extern") {
     a.visibility = a.own_visibility = 3;
   } else if (name == "common" && !u.options.lang.isCXX()) {

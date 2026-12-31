@@ -84,6 +84,17 @@ int with_cleanup(int x) {
 end:
   [[clang::musttail]] return one(x); // expected-error {{cannot perform a tail call from this return statement}}
 }
+void clean_any(void *), clean_unsigned(unsigned *), clean_two(int *, int), clean_value(int), clean_array(int (*)[]);
+int clean_const(const int *, ...);
+void cleanups(int n) {
+#define CLEANUP(f) __attribute__((cleanup(f)))
+  int a CLEANUP(clean), b CLEANUP(clean_any), c[2] CLEANUP(clean_array), d[n] CLEANUP(clean_array);
+  const int e CLEANUP(clean) = 1;
+  int f CLEANUP(clean_const), g CLEANUP(clean_unsigned), h CLEANUP(clean); // expected-error {{'cleanup' function 'clean_unsigned' parameter has type 'unsigned int *' which is incompatible with type 'int *'}}
+  int i CLEANUP(clean_two); // expected-error {{'cleanup' function 'clean_two' must take 1 parameter}}
+  int j CLEANUP(clean_value); // expected-error {{'cleanup' function 'clean_value' parameter has type 'int' which is incompatible with type 'int *'}}
+  int k CLEANUP(n); // expected-error {{'cleanup' argument 'n' is not a function}}
+}
 [[_Noreturn]] int r1; // expected-error {{'_Noreturn' attribute only applies to functions}}
 [[clang::likely]] int r2; // expected-error {{'clang::likely' attribute cannot be applied to a declaration}}
 // Only C++ has these.
