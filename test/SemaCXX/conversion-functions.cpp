@@ -429,3 +429,16 @@ constexpr Both both;
 static_assert(both.operator char() == 3);
 char (Both::*address)() const = &Both::operator char;
 } // namespace named_conversion_templates
+
+// `int *` => `void *` is worse than `nullptr_t` => `void *`.
+namespace null_or_pointer {
+int object;
+struct S {
+  constexpr operator int *() const { return &object; }
+  constexpr operator decltype(nullptr)() const { return nullptr; }
+};
+constexpr const void *to_void = S();
+static_assert(to_void == nullptr);
+constexpr const int *to_int = S();
+static_assert(to_int == &object);
+} // namespace null_or_pointer

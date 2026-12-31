@@ -1026,10 +1026,11 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
   };
   if (!a.to || !b.to || !a.from || !b.from)
     return compare_values();
+  // Like clang, `int *` => `void *` is worse than any other conversion, also than `nullptr_t` => `void *`.
+  if (a.rank == StandardConversion::Conversion && a.is_to_void != b.is_to_void)
+    return b.is_to_void ? 1 : -1;
   if (a.rank == StandardConversion::Conversion && (a.is_derived_to_base || a.is_to_void) &&
       (b.is_derived_to_base || b.is_to_void)) {
-    if (a.is_to_void != b.is_to_void)
-      return b.is_to_void ? 1 : -1;
     auto record = [](QualType t) { return t->isMemberPointer() ? t->params[0] : t->isPointer() ? t.element() : t; };
     const QualType ta = record(a.to), tb = record(b.to), fa = record(a.from), fb = record(b.from);
     const bool is_member = a.to->isMemberPointer() && b.to->isMemberPointer();
