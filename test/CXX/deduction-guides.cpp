@@ -221,9 +221,31 @@ int run() {
 }
 } // namespace inherited
 
+// Also the variable of a range-for.
+namespace loop {
+template <class T> struct Box {
+  T v;
+  Box(T v) : v(v) {}
+};
+template <class T> int digits(T (&q)[2]) {
+  int n = 0;
+  for (Box x : q)
+    n = n * 10 + x.v;
+  return n;
+}
+int run() {
+  int q[] = {1, 2};
+  char c[] = {3, 4};
+  for (Box x : q)
+    x.v++;
+  return digits(q) * 100 + digits(c);
+}
+} // namespace loop
+
 int main() {
   printf("inherited %d\n", inherited::run());
   printf("kinds %d\n", kinds::run());
   printf("order %d\n", order::run());
   printf("designators %d\n", designators::run());
+  printf("loop %d\n", loop::run());
 }

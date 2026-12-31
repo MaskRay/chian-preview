@@ -2198,8 +2198,7 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
   if (value == NodeId::None) {
     value = u.exprs.initializer(inner, type, t.style, t.init, loc, t.type);
   } else {
-    if (u.init.containsAuto(type) &&
-        !u.init.deduceInitialized(inner, type, {&value, 1}, false, InitKind::Copy, loc, t.type))
+    if (is_deduced && !u.init.deduceInitialized(inner, type, {&value, 1}, false, InitKind::Copy, loc, t.type))
       value = Bad;
     value = value == Bad ? Bad : u.init.initialize(inner, type, value, InitKind::Copy, loc);
   }
