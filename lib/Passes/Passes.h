@@ -844,6 +844,21 @@ public:
   bool run(Func &f);
 };
 
+// Merges blocks with the same ops that end in unreachable, such as failed asserts that were inlined.
+class MergeNoReturn : Pass {
+  // The index of an op in its block.
+  Vec<uint32_t, OpId> place;
+
+  uint32_t key(const Func &f, OpId v, BlockId b) const;
+  uint64_t hash(const Func &f, BlockId b);
+  bool isEqual(const Func &f, BlockId x, BlockId y) const;
+
+public:
+  using Pass::Pass;
+  // Returns whether a branch has only one target now.
+  bool run(Func &f);
+};
+
 // Accesses to neighbours in memory that are one number become one access: loads
 // of its bytes, and stores of constants, of its parts or of what was loaded
 // from neighbours. After inlining, so that SROA sees the parts of an object.

@@ -93,6 +93,11 @@ constexpr NamedPass all_passes[] = {
      }},
     {"reassociate", run<Reassociate>},
     {"merge-accesses", run<MergeAccesses>},
+    {"merge-noreturn",
+     [](PassContext &c, Func &f) {
+       if (MergeNoReturn(c).run(f))
+         SimplifyCFG(c).run(f);
+     }},
 };
 
 // Returns false if there is no such pass.
@@ -175,7 +180,11 @@ std::string Pipeline::lowerCalls(uint32_t function) {
   context.dt.of = nullptr;
   if (changed)
     runPass("simplifycfg", funcs[function]);
-  return check(function, "lower-calls");
+  if (std::string error = check(function, "lower-calls"); !error.empty())
+    return error;
+  if (startRun("merge-noreturn", function))
+    runPass("merge-noreturn", funcs[function]);
+  return check(function, "merge-noreturn");
 }
 
 PipelineResult Pipeline::run() {
