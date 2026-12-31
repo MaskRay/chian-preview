@@ -590,7 +590,7 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
 }
 
 Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values,
-                                       bool is_for_const) {
+                                       bool is_for_const, bool is_ranking) {
   Conversion result;
   const Node n = cx.node(e);
   SmallVector<Candidate> candidates;
@@ -692,7 +692,7 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
   if (candidates.empty() && !is_left_out)
     return result;
   // They also compete with functions for the temporary that a reference binds to.
-  if (to->kind == TypeKind::RValueReference)
+  if (to->kind == TypeKind::RValueReference && !is_ranking)
     add_constructors(/*is_direct=*/false);
   if (candidates.empty())
     return result;
@@ -954,10 +954,11 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
   if (!is_related && from->isRecord() && !cx.is_nested_conversion) {
     if (may_be_open)
       return {.kind = Conversion::User, .is_open = true};
-    c = userConversion(cx, e, to, cx.is_copied_directly);
+    c = userConversion(cx, e, to, cx.is_copied_directly, /*only_values=*/false, /*is_for_const=*/false,
+                       /*is_ranking=*/true);
     if (!c && is_lvalue_reference && topQuals(target) == QualType::Const) {
       c = userConversion(cx, e, u.types.referenceTo(target, true), cx.is_copied_directly, /*only_values=*/false,
-                         /*is_for_const=*/true);
+                         /*is_for_const=*/true, /*is_ranking=*/true);
       c.standard.is_rvalue_reference = false, c.standard.binds_rvalue = true;
     }
     // [over.ics.ref]: here only what the reference binds to itself counts, a value for a temporary does not.

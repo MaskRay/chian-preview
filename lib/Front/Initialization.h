@@ -50,8 +50,9 @@ struct Overloading : Part {
   // `to`: without a reference, or a reference that can bind to the result directly.
   // `only_values`: of the conversion functions, only those that return the type itself.
   // `is_for_const`: a const lvalue reference is initialized, and `to` is the rvalue reference that stands for it.
+  // `is_ranking`: for the rank of an argument that a reference binds to directly, where constructors do not count.
   Conversion userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values = false,
-                            bool is_for_const = false);
+                            bool is_for_const = false, bool is_ranking = false);
   // Of the object that a member function is called on.
   Conversion objectConversion(const Cx &cx, NodeId object, const Function &f);
   bool isStringForArray(const Cx &cx, QualType type, NodeId e);

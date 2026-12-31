@@ -1729,15 +1729,18 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       const Node x = cx.node(from), y = cx.node(to);
       if (y.isLValue()) {
         const QualType reference = u.types.referenceTo(y.type, y.isXValue());
-        const Conversion k = u.overloading.conversionTo(cx, from, reference);
+        const bool is_related = u.overloading.isReferenceRelated(y.type, x.type);
+        // As in an initialization, constructors compete with the functions.
+        const Conversion k = is_related || !x.type->isRecord()
+                                 ? u.overloading.conversionTo(cx, from, reference)
+                                 : u.overloading.userConversion(cx, from, reference, /*with_explicit=*/false);
         // [expr.cond]/4.1: the reference must bind directly.
         if (is_usable(k) &&
-            (u.overloading.isReferenceRelated(y.type, x.type)
-                 ? x.isLValue()
-                 : k.function && k.function->function_kind == FunctionKind::Conversion &&
-                       (y.isXValue() ? k.function->type.element()->isReference()
-                                     : k.function->type.element()->isLValueReference()) &&
-                       u.overloading.isReferenceCompatible(y.type, k.function->type.element().element())))
+            (is_related ? x.isLValue()
+                        : k.function && k.function->function_kind == FunctionKind::Conversion &&
+                              (y.isXValue() ? k.function->type.element()->isReference()
+                                            : k.function->type.element()->isLValueReference()) &&
+                              u.overloading.isReferenceCompatible(y.type, k.function->type.element().element())))
           return reference;
       }
       const QualType value =

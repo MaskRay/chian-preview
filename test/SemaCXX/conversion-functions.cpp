@@ -518,3 +518,23 @@ static_assert(First<const int Derived::*, const int Base::*, int Base::*>);
 static_assert(First<const volatile int Derived::*, const volatile int Derived::*, int Derived::*>);
 static_assert(!First<const void *, const char *, const int *> && !First<const volatile void *, const char *, int *>);
 } // namespace pointer_conversions_with_qualifiers
+
+// [over.ics.ref]: constructors do not count for an argument that a reference can bind to by a conversion function.
+namespace constructors_and_bindings {
+struct FromAny {
+  template <class T> FromAny(T &&);
+};
+struct ToBoth {
+  operator FromAny &();
+  operator FromAny() const;
+};
+struct ToLValue {
+  operator FromAny &();
+};
+void take(FromAny &&);
+void test(ToBoth both, ToLValue one) {
+  take(both);
+  take(static_cast<ToBoth &&>(both));
+  take(one); // expected-error {{no matching function for call to 'take'}}
+}
+} // namespace constructors_and_bindings
