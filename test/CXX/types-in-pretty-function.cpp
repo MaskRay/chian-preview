@@ -9,6 +9,10 @@ typedef int Array[3];
 typedef int Function(int);
 typedef int *Pointer;
 template <class T> struct Id { using type = T; };
+// Takes the place of C in templates() first, without a name.
+template <template <class> class> constexpr bool is_tagged = false;
+template <class> struct Tagged {};
+template <> constexpr bool is_tagged<Tagged> = true;
 
 namespace plain {
 struct S {

@@ -135,6 +135,9 @@ Tmpl &Templates::paramTemplate(uint64_t index, Identifier *name) {
     p->template_kind = Template::Param;
     p->index = index, p->typed = State::Known;
   }
+  // One stands for all parameters in a place, and only a named one is written with arguments.
+  if (!p->name)
+    p->name = name;
   return *p;
 }
 
