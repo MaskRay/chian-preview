@@ -126,3 +126,5 @@ void redeclares() { extern int held; } // expected-error {{of 'held'}}
 // RUN: printf 'struct s { operator enum E(); };\nvoid f() { s().operator int(); }\n' > %t.conversion.cpp && not lamvil++ -fno-clang -fsyntax-only %t.conversion.cpp 2>/dev/null
 // An unnamed class behind "template<>" in a system header has no name to look up.
 // RUN: printf '# 1 "s.h" 1 3\nenum E {}; template<> class {};\n' > %t.unnamed.cpp && not lamvil++ -fno-clang -fsyntax-only %t.unnamed.cpp 2>/dev/null
+// Nor with a named parameter in what fails, whose number made every read of the names around it a new one.
+// RUN: printf 'template <int> struct V { V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V (char *p' > %t.nested.cpp && not lamvil++ -fno-clang -fsyntax-only %t.nested.cpp 2>/dev/null

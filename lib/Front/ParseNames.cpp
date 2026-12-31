@@ -342,13 +342,15 @@ NameTree *Parser::parseName(NameUse use) {
   }
   const size_t num_findings = findings.size();
   NameTree *n = readName(use);
-  // Not with a lambda in it, whose declarations are of one tree.
-  if (!trial_depth || u.num_orders != order)
+  if (!trial_depth)
     return n;
   if (is_failed) {
-    r.first = first, r.scope = scope, r.own_lists = own_lists, r.base = base, r.order = order, r.use = use;
+    // What it has declared goes with it, so the numbers that it has taken change no lookup: it is filed under the last
+    // one, which the next read here has.
+    r.first = first, r.scope = scope, r.own_lists = own_lists, r.base = base, r.order = u.num_orders, r.use = use;
     r.is_own_name = is_own_name, r.failed_at = failed_at;
-  } else if (n) {
+  } else if (n && u.num_orders == order) {
+    // Not with a lambda in it, whose declarations are of one tree.
     std::vector<Finding> found(findings.begin() + num_findings, findings.end());
     r = {first, t, scope, own_lists, base, order, use, is_own_name, is_half_read, nullptr, std::move(found), *n};
     if (n->rare != &NameTree::no_rare)
