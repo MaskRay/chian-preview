@@ -44,7 +44,8 @@ struct Overloading : Part {
   // Returns whether `d` is a using-declaration for a conversion function that a function in `members`, declared in the
   // same class, hides.
   bool isHiddenConversion(Decl &d, std::span<Decl *const> members);
-  // What "operator T" names in a class: functions, or if there are none instances of templates.
+  // Adds what `operator T` names in a class to `found`: functions and instances of templates that return `to`, or if
+  // there are none, those of the bases.
   void findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found);
   // `to`: without a reference, or a reference that can bind to the result directly.
   // `only_values`: of the conversion functions, only those that return the type itself.

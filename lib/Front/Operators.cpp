@@ -1000,6 +1000,10 @@ NodeId Operators::name(const Cx &cx, const NameTree &n, SourceLoc loc) {
     SmallVector<Decl *> conversions;
     if (r)
       u.overloading.findConversion(cx, *r, type, conversions);
+    // [over.over]: a function eliminates instances of templates.
+    auto is_instance = [](const Decl *d) { return bool(as<Function>(d)->instance); };
+    if (cx.is_address_operand && !std::ranges::all_of(conversions, is_instance))
+      erase_if(conversions, is_instance);
     if (cx.is_address_operand && n.isQualified() && conversions.size() == 1)
       return addressOfFunction(cx, as<Function>(*targetOf(conversions[0])), AddressTaken | Qualified, loc, r);
     if (!conversions.empty())

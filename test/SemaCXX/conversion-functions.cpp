@@ -406,3 +406,26 @@ struct D : B {
 static_assert(int(C()) == 2 && C().operator int() == 2);
 static_assert(long(D()) == 2 && D().operator long() == 2);
 } // namespace using_hidden_conversion
+
+// `operator T` names functions and instances of templates, or those of the bases if the class has none for `T`.
+namespace named_conversion_templates {
+struct Base {
+  constexpr operator char() const { return 1; }
+};
+struct ToPointer : Base {
+  template <class T> constexpr operator T *() const { return nullptr; }
+};
+struct ToLarge : Base {
+  template <class T> constexpr operator T() const requires(sizeof(T) > 1) { return 2; }
+};
+struct Both {
+  constexpr operator char() const { return 3; }
+  template <class T> constexpr operator T() { return 4; }
+};
+static_assert(ToPointer().operator char() == 1 && ToPointer().operator int *() == nullptr);
+static_assert(ToLarge().operator char() == 1 && ToLarge().operator int() == 2);
+static_assert(Both().operator char() == 4);
+constexpr Both both;
+static_assert(both.operator char() == 3);
+char (Both::*address)() const = &Both::operator char;
+} // namespace named_conversion_templates

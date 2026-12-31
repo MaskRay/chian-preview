@@ -572,23 +572,19 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   auto add = [&](Decl *d) {
     // Null if its type has an error.
     const Function *const f = d ? signatureOf(*d) : nullptr;
-    if (f && isSame(f->type.element(), to) && std::ranges::find(found, d) == found.end())
+    if (f && isSame(f->type.element(), to) && (!f->instance || u.deduction.satisfiesConstraints(*f)) &&
+        std::ranges::find(found, d) == found.end())
       found.push_back(d);
   };
   const size_t num_found = found.size();
-  for (Decl *d : own)
-    if (targetOf(d)->kind == DeclKind::Function && !isHiddenConversion(*d, own))
-      add(targetOf(d));
-  if (found.size() != num_found)
-    return;
-  // A template hides what bases have, also if it does not give the type.
-  bool has_template = false;
-  for (Decl *d : own)
-    if (d = targetOf(d); d->kind == DeclKind::Template) {
-      has_template = true;
-      add(u.deduction.conversion(cx, u.templates.templateOf(*d), NodeId::None, to));
-    }
-  if (!has_template)
+  for (Decl *d : own) {
+    Decl *const target = targetOf(d);
+    if (target->kind == DeclKind::Template)
+      add(u.deduction.conversion(cx, u.templates.templateOf(*target), NodeId::None, to));
+    else if (target->kind == DeclKind::Function && !isHiddenConversion(*d, own))
+      add(target);
+  }
+  if (found.size() == num_found)
     for (const BaseClass &b : r.bases)
       findConversion(cx, *b.record, to, found);
 }
