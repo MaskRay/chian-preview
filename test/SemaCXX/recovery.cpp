@@ -325,4 +325,20 @@ int ok(int x) {
     return -1;
   }
 }
+void broken_conditions() {
+  switch (1 + ) // expected-error {{expected expression}}
+    case bad_case: ; // expected-error {{use of undeclared identifier 'bad_case'}}
+  if (1 + ) // expected-error {{expected expression}}
+    bad_if(); // expected-error {{use of undeclared identifier 'bad_if'}}
+  while (1 + ) // expected-error {{expected expression}}
+    bad_while(); // expected-error {{use of undeclared identifier 'bad_while'}}
+  switch (int x = 1) {
+  case 1:
+    break;
+  }
+  if (int x = 1)
+    (void)x;
+  while (int x = 0)
+    (void)x;
+}
 } // namespace switch_colons

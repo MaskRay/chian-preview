@@ -290,6 +290,22 @@ bool Parser::parseCondition(StmtTree &s, bool may_init) {
   return s.condition.value;
 }
 
+bool Parser::parseConditionInParens(StmtTree &s, bool may_init) {
+  const Token *const open = t;
+  if (!expect(Tok::LParen))
+    return false;
+  const Token *const first = t;
+  Part part(*this);
+  if (!parseCondition(s, may_init)) {
+    const Token *const close = after(open) - 1;
+    if (!close->is(Tok::RParen) || !part.skip(close))
+      return false;
+    s.init = nullptr, s.condition = {};
+    s.condition.value = invalidTree(first);
+  }
+  return expect(Tok::RParen);
+}
+
 StmtTree *Parser::parseIf() {
   const Token *const first = t;
   next();
@@ -303,7 +319,7 @@ StmtTree *Parser::parseIf() {
     s->is_consteval = true;
   } else {
     s->is_constexpr = accept(Tok::Constexpr);
-    if (!expect(Tok::LParen) || !parseCondition(*s, true) || !expect(Tok::RParen))
+    if (!parseConditionInParens(*s, true))
       return nullptr;
   }
   if (!(s->body = parseControlled()))
@@ -655,8 +671,7 @@ StmtTree *Parser::parseStatement() {
     next();
     const Restore<Scope *> outer(scope, scope);
     enter(Scope::Block);
-    if (!expect(Tok::LParen) || !parseCondition(*s, is_switch) || !expect(Tok::RParen) ||
-        !(s->body = parseControlled()))
+    if (!parseConditionInParens(*s, is_switch) || !(s->body = parseControlled()))
       return nullptr;
     return finish(s);
   }

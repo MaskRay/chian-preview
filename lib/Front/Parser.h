@@ -621,6 +621,7 @@ private:
   StmtTree *parseAsmStatement();
   bool hasInitializer() const;
   bool parseCondition(StmtTree &s, bool may_init);
+  bool parseConditionInParens(StmtTree &s, bool may_init);
   // `is_condition`: or the first part of a for.
   bool isDeclaration(bool is_condition = false);
   StmtTree *parseDeclarationStatement(bool is_init = false);
