@@ -671,21 +671,25 @@ StmtTree *Parser::parseStatement() {
     checkPacks(s->value);
     return finish(s);
   }
-  case Tok::Case: {
-    next();
-    StmtTree *s = stmtTree(StmtKind::Case, first);
-    if (!(s->value = parseConstant()) || (accept(Tok::Ellipsis) && !(s->value_end = parseConstant())) ||
-        !expect(Tok::Colon))
-      return nullptr;
-    checkPacks(s->value), checkPacks(s->value_end);
-    if (!sub_statement(*s))
-      return nullptr;
-    return finish(s);
-  }
+  case Tok::Case:
   case Tok::Default: {
+    const bool is_case = at(Tok::Case);
     next();
-    StmtTree *s = stmtTree(StmtKind::Default, first);
-    if (!expect(Tok::Colon) || !sub_statement(*s))
+    StmtTree *s = stmtTree(is_case ? StmtKind::Case : StmtKind::Default, first);
+    if (is_case) {
+      if (!(s->value = parseConstant()) || (accept(Tok::Ellipsis) && !(s->value_end = parseConstant())))
+        return nullptr;
+      checkPacks(s->value), checkPacks(s->value_end);
+    }
+    if (!accept(Tok::Colon)) {
+      const bool is_semi = at(Tok::Semi);
+      const Token *const at_tok = is_semi || !t->has(Token::StartOfLine) ? t : t - 1;
+      if (!note(at_tok, is_case ? "expected ':' after 'case'" : "expected ':' after 'default'"))
+        return nullptr;
+      if (is_semi)
+        next();
+    }
+    if (!sub_statement(*s))
       return nullptr;
     return finish(s);
   }

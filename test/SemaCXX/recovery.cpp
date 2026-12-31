@@ -300,3 +300,29 @@ int use(E a, E b) {
   return a(1, 2) + (a - b);
 }
 } // namespace variadic_operators
+namespace switch_colons {
+int f(int x) {
+  switch (x) {
+  case 0:
+    return 0;
+  case 1 // expected-error {{expected ':' after 'case'}}
+    return 1;
+  case 2; // expected-error {{expected ':' after 'case'}}
+    return 2;
+  case 3 // expected-error {{expected ':' after 'case'}}
+  case 3: // expected-error {{duplicate case value '3'}}
+    return 3;
+  default // expected-error {{expected ':' after 'default'}}
+    return 4;
+  }
+}
+int ok(int x) {
+  switch (x) {
+  case 0:
+  case 1:
+    return x;
+  default:
+    return -1;
+  }
+}
+} // namespace switch_colons
