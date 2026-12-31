@@ -460,6 +460,8 @@ struct TypeTree {
   uint8_t quals = 0;
   // Of Typeof and TypeofType: without qualifiers.
   bool is_unqualified : 1 = false;
+  // Atomic: _Atomic(T) type specifier, not the _Atomic qualifier.
+  bool is_atomic_specifier : 1 = false;
   // Array: [*], and the qualifiers in [const n], which are those of the pointer.
   bool is_star : 1 = false;
   uint8_t bracket_quals : 3 = 0;

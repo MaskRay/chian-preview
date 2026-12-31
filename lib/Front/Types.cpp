@@ -322,8 +322,36 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
     Attributes attrs;
     return t.attributes().empty() ? type : withAttributes(cx, type, t.attributes(), attrs);
   }
-  case TypeTreeKind::Atomic:
-    return element->is_dependent ? u.encoding.typeOf(cx, t) : u.types.atomicOf(element);
+  case TypeTreeKind::Atomic: {
+    if (element->is_dependent)
+      return u.encoding.typeOf(cx, t);
+    if (element->isAuto()) {
+      if (t.is_atomic_specifier)
+        return fail(u.options.lang.isCXX() ? "'auto' not allowed here" : "'__auto_type' not allowed here");
+      return u.types.atomicOf(element);
+    }
+    if (element->isFunction())
+      return fail("_Atomic cannot be applied to function type '" + u.print(element) + "'");
+    if (element->isArray())
+      return fail("_Atomic cannot be applied to array type '" + u.print(element) + "'");
+    if (element->isReference())
+      return fail("_Atomic cannot be applied to reference type '" + u.print(element) + "'");
+    if (t.is_atomic_specifier) {
+      if (element.quals())
+        return fail("_Atomic cannot be applied to qualified type '" + u.print(element) + "'");
+      if (element->kind == TypeKind::Atomic)
+        return fail("_Atomic cannot be applied to atomic type '" + u.print(element) + "'");
+    }
+    if (element->isRecord() && !element->record->is_complete)
+      u.decls.complete(as<Class>(*element->record));
+    else if (element->isEnum() && !element->enumeration->is_complete)
+      u.decls.complete(as<EnumDecl>(*element->enumeration));
+    if (!isComplete(element))
+      return fail("_Atomic cannot be applied to incomplete type '" + u.print(element) + "'");
+    if (element->kind == TypeKind::Atomic)
+      return element;
+    return u.types.qualified(u.types.atomicOf(element.unqualified()), element.quals());
+  }
   case TypeTreeKind::Complex:
     return u.types.complexOf(element);
   case TypeTreeKind::TypeofType: {

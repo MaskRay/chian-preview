@@ -636,7 +636,9 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
         TypeTree *q = parseTypeName();
         if (!q || !expect(Tok::RParen))
           return false;
-        set_type(start, typeTree(TypeTreeKind::Atomic, start, q));
+        TypeTree *atomic = typeTree(TypeTreeKind::Atomic, start, q);
+        atomic->is_atomic_specifier = true;
+        set_type(start, atomic);
         continue;
       }
       is_atomic = true;

@@ -18,3 +18,21 @@ __private_extern__ int hidden;
 #pragma pack(
 struct A8 { char a; long b; };
 _Static_assert(sizeof(struct A8) == 16, "");
+
+struct IncAtomic;
+typedef const int const_int_t;
+typedef int int_arr_t[3];
+_Atomic(int(void)) at1; // expected-error {{_Atomic cannot be applied to function type}}
+_Atomic(struct IncAtomic) at2; // expected-error {{_Atomic cannot be applied to incomplete type}}
+_Atomic(int[10]) at3; // expected-error {{_Atomic cannot be applied to array type}}
+_Atomic(const int) at4; // expected-error {{_Atomic cannot be applied to qualified type}}
+_Atomic(_Atomic(int)) at5; // expected-error {{_Atomic cannot be applied to atomic type}}
+_Atomic(void) at6; // expected-error {{_Atomic cannot be applied to incomplete type}}
+_Atomic f at7; // expected-error {{_Atomic cannot be applied to function type}}
+_Atomic int_arr_t at8; // expected-error {{_Atomic cannot be applied to array type}}
+_Atomic struct IncAtomic at9; // expected-error {{_Atomic cannot be applied to incomplete type}}
+typedef _Atomic _Atomic _Atomic(int) at_ok1;
+typedef _Atomic(int) at_ok1;
+typedef _Atomic const_int_t at_ok2;
+typedef const _Atomic(int) at_ok2;
+_Atomic __auto_type at_ok3 = 1;
