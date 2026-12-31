@@ -152,3 +152,5 @@ void f() { printf("", c); }
 // RUN: printf 'struct O { void operator+(auto) { class O::operator+; } };\n' > %t.operator.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 -std=c++20 %t.operator.cpp 2>/dev/null
 // A typedef without a type is not compared with the member of another base that has its name.
 // RUN: printf 'struct A { typedef T; };\nstruct B { typedef T; };\nstruct C : A, B { T t; };\n' > %t.untyped.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.untyped.cpp 2>/dev/null
+// A friend template that is truncated finds its class, which is no template.
+// RUN: printf 'struct A{template<>friend void A()' > %t.friend.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.friend.cpp 2>/dev/null

@@ -1714,7 +1714,8 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
   if (d.kind == DeclTreeKind::Template && (!is_member || is_open)) {
     if (!s->is_templated || s->tree != &d) {
       Decl *e = u.lookup.entityOf(cx, *s);
-      if (!e)
+      // With errors the name can be that of a class.
+      if (!e || e->kind != DeclKind::Template)
         return false;
       if (!check_again(*e))
         return true;
