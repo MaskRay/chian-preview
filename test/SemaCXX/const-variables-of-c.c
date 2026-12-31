@@ -27,3 +27,11 @@ void f(int x) {
 int par(int a[A][A]);
 extern const int X; int l[X]; // expected-error {{variable length array declaration not allowed at file scope}}
 const volatile int V = 3; int m[V]; // expected-error {{variable length array declaration not allowed at file scope}}
+
+_Static_assert((2 + 3i) * (4 + 5i) == -7 + 22i, "");
+_Static_assert((8 + 30i) / (4 + 5i) == 4 + 1i, "");
+_Static_assert((2 + 4i) * 3 == 6 + 12i, "");
+_Static_assert((2 + 4i) / 2 == 1 + 2i, "");
+_Static_assert(3 * (2 + 4i) == 6 + 12i, "");
+_Static_assert(20 / (2 + 4i) == 2 - 4i, "");
+_Static_assert((1 + 1i) / (0 + 0i) == 0, ""); // expected-error {{constant expression}}

@@ -258,8 +258,34 @@ bool foldBinary(NodeKind op, const ConstantValue &a, const ConstantValue &b, Qua
       // Infinite operands need more.
       return !f.isNaN(out.bits) && !f.isNaN(out.imaginary);
     }
+    if (op == NodeKind::Mul && !element->isFloat()) {
+      const Int ai = a.kind == ConstantValue::Complex ? a.imaginary : Int(0),
+                bi = b.kind == ConstantValue::Complex ? b.imaginary : Int(0);
+      out = {.kind = ConstantValue::Complex,
+             .bits = wrap(a.bits * b.bits - ai * bi, element),
+             .imaginary = wrap(a.bits * bi + ai * b.bits, element)};
+      return true;
+    }
     if (op == NodeKind::Div && element->isFloat())
       return divideComplex(a, b, formatOf(element), out);
+    if (op == NodeKind::Div && !element->isFloat()) {
+      const Int ai = a.kind == ConstantValue::Complex ? a.imaginary : Int(0),
+                bi = b.kind == ConstantValue::Complex ? b.imaginary : Int(0);
+      const bool is_signed = isSigned(element);
+      auto div = [&](Int x, Int y, Int &q) {
+        const __int128 sx = x, sy = y;
+        if (!y || (is_signed && sy == -1 && x && wrap(-x, element) == x))
+          return false;
+        q = wrap(is_signed ? Int(sx / sy) : x / y, element);
+        return true;
+      };
+      out = {.kind = ConstantValue::Complex};
+      if (b.kind != ConstantValue::Complex)
+        return div(a.bits, b.bits, out.bits) && div(ai, b.bits, out.imaginary);
+      const Int denom = wrap(b.bits * b.bits + bi * bi, element);
+      return div(wrap(a.bits * b.bits + ai * bi, element), denom, out.bits) &&
+             div(wrap(ai * b.bits - a.bits * bi, element), denom, out.imaginary);
+    }
     if (op != NodeKind::Add && op != NodeKind::Sub)
       return false;
     out = {.kind = ConstantValue::Complex};
