@@ -476,6 +476,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                    : Visibility::Default;
       if (value == "internal")
         skip(arg);
+    } else if (arg.starts_with("-fno-builtin-")) {
+      (parser.not_builtin += " ").append(arg.substr(strlen("-fno-builtin-"))) += " ";
+    } else if (arg == "-ffreestanding") {
+      parser.builtin = predefine.hosted = false;
     } else if (arg.starts_with("-ftls-model=")) {
       lowering.tls_model = hir::tlsKindOf(arg.substr(strlen("-ftls-model=")));
       if (lowering.tls_model == hir::TLSKind::None)
@@ -513,6 +517,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       skip("-std=" + std::string(standard));
   }
 
+  // main is an ordinary function then, with a mangled name.
+  if (is_cxx && !predefine.hosted)
+    skip("-ffreestanding");
   predefine.no_inline |= !predefine.opt_level;
   lowering.no_inline = predefine.no_inline, lowering.math_errno = predefine.math_errno;
   predefine.lang = parser.lang = lang;

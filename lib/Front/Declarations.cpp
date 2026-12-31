@@ -1115,9 +1115,10 @@ bool Declarations::typed(Fn &f) {
     return fail();
   }
   if (f.name)
-    if (const uint16_t id = f.name->builtin; id && u.options.builtin && f.is_extern_c &&
-                                             builtinInfo(id).name == f.name->name && *builtinInfo(id).type &&
-                                             u.builtins.isCompatibleBuiltin(f.type, id)) {
+    if (const uint16_t id = f.name->builtin;
+        id && u.options.builtin && f.is_extern_c && builtinInfo(id).name == f.name->name && *builtinInfo(id).type &&
+        u.options.not_builtin.find(" " + std::string(f.name->name) + " ") == std::string::npos &&
+        u.builtins.isCompatibleBuiltin(f.type, id)) {
       f.builtin = id;
       f.attrs.is_noreturn |= isNoReturn(Builtin(id));
       if (!u.options.lang.isCXX() && isNoReturn(Builtin(id)))

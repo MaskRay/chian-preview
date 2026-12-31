@@ -10,6 +10,9 @@
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
 // RUN: lamvil -fno-clang -O2 --target=arm64-apple-macosx15 -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
 // RUN: lamvil -fno-clang -E -dM -fno-math-errno %s | grep '__NO_MATH_ERRNO__ 1'
+// RUN: lamvil -fno-clang -O2 -fno-math-errno -fno-builtin-malloc -fno-builtin-abs -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ABS --implicit-check-not=sqrt
+// RUN: lamvil -fno-clang -O2 -fno-math-errno -ffreestanding -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefixes=ABS,SQRT
+// RUN: lamvil -fno-clang -E -dM -ffreestanding %s | grep '__STDC_HOSTED__ 0'
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL
 // RUN: not lamvil -fno-clang -fsemantic-interposition -c %s -o /dev/null
@@ -59,6 +62,10 @@ int caller(int x) { return local(x) + always(x); }
 // ERRNO: root
 double sqrt(double);
 double root(double x) { return sqrt(x); }
+// ABS: U abs
+// SQRT: U sqrt
+int abs(int);
+int magnitude(int x) { return abs(x); }
 // CHECK-LABEL: @step(
 // NSW:  add nsw i32
 // WRAP: add i32

@@ -14,6 +14,8 @@ struct ParserOptions {
   bool unsigned_char = false, common = false, gnu89_inline = false;
   // Calls of library functions may be treated as builtin ones.
   bool builtin = true;
+  // The names of -fno-builtin-NAME, each with a space on both sides.
+  std::string not_builtin;
   // A call without a declaration, and a declaration without a type, is no error although the standard has none.
   bool implicit_functions = false, implicit_int = false;
   // C: pointers convert to those of other types, or only those to functions, and to integers and back.

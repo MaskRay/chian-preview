@@ -241,7 +241,6 @@ __SIZE_WIDTH__ 64
 __STDC_EMBED_EMPTY__ 2
 __STDC_EMBED_FOUND__ 1
 __STDC_EMBED_NOT_FOUND__ 0
-__STDC_HOSTED__ 1
 __STDC_UTF_16__ 1
 __STDC_UTF_32__ 1
 __STDC__ 1
@@ -747,6 +746,7 @@ std::string predefinedMacros(const PredefineOptions &o) {
   define(o.fast_math ? "__FINITE_MATH_ONLY__ 1" : "__FINITE_MATH_ONLY__ 0");
   if (o.fast_math)
     define("__FAST_MATH__ 1");
+  define(o.hosted ? "__STDC_HOSTED__ 1" : "__STDC_HOSTED__ 0");
   if (!o.math_errno)
     define("__NO_MATH_ERRNO__ 1");
   bool gnu_inline = is_cxx || o.gnu89_inline;
