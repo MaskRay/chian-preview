@@ -1422,7 +1422,7 @@ public:
   std::unordered_set<const Identifier *> emitted_names;
   // In C: names of "extern inline" gnu_inline definitions that waited. A use in front of one, in code that waited too,
   // does not read it.
-  std::vector<Identifier *> inline_only_names;
+  OwnedVec<Identifier *> inline_only_names;
   std::deque<Waiting> waiting_names;
   size_t num_read = 0;
   // Calls `fn` with a parser that sees what is declared up to `order`.
@@ -1531,7 +1531,7 @@ public:
   std::vector<std::pair<Identifier *, std::string_view>> new_names;
   void redefineName(Entity &e);
   // Key functions that are defined "inline". Emitted in the order of the file, not in that in which they were read.
-  std::vector<Fn *> key_functions;
+  OwnedVec<Fn *> key_functions;
   // What has a body or an initializer that nothing may use, and what only those use.
   OwnedVec<Decl *> unchecked;
   // Functions that override another one where an operand of noexcept decides whether they may.

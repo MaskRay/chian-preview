@@ -2676,7 +2676,7 @@ void Declarations::noteInline(Fn &f) {
       (f.is_virtual || f.is_override || f.is_final || !c->tree->bases.empty()))
     completeUnlessTyping(*c);
   if (may_be_seen && c->key_function == &f)
-    u.key_functions.push_back(&f);
+    u.key_functions.push(&f);
   else if (f.attrs.used && !(c && c->instance))
     u.client.first_uses.push_back(&f);
 }

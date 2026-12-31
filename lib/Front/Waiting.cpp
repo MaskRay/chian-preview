@@ -174,7 +174,7 @@ bool Parser::wait() {
   u.num_orders += ordersOfAll(e.end - e.token);
   w.outline.wait(key);
   if (is_inline_only && !lang.isCXX())
-    u.inline_only_names.push_back(e.name);
+    u.inline_only_names.push(e.name);
   for (const std::vector<Identifier *> &list : {others, mentioned})
     for (const Identifier *id : list)
       w.outline.wait(id);
