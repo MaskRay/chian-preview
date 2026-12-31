@@ -45,3 +45,11 @@ _Static_assert(_Alignof(_Atomic(aligned_int1)) == 4, "");
 _Static_assert(_Alignof(enum aligned_enum8) == 8, "");
 _Static_assert(_Alignof(_Atomic(enum aligned_enum8)) == 8, "");
 _Static_assert(sizeof(_Atomic(enum aligned_enum8)) == sizeof(enum aligned_enum8), "");
+
+int arr_s1(int[static]); // expected-error {{'static' may not be used without an array size}}
+int arr_s2(int[static *]); // expected-error {{'static' may not be used with an unspecified variable length array size}}
+int arr_s3(int[const static]); // expected-error {{'static' may not be used without an array size}}
+int arr_s4(int[static const]); // expected-error {{'static' may not be used without an array size}}
+int arr_s5(int[static 5]);
+int arr_s6(int[static const 5]);
+int arr_s7(int[const static 5]);

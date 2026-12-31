@@ -1403,12 +1403,18 @@ TypeTree *Parser::parseArray(TypeTree *element, uint32_t declared) {
   {
     const InBrackets brackets(*this);
     quals = parseQualifiers();
-    if (accept(Tok::Static))
-      parseQualifiers();
+    const Token *const static_at = at(Tok::Static) ? t : nullptr;
+    if (static_at) {
+      next();
+      quals |= parseQualifiers();
+    }
     if (at(Tok::Star) && peek().is(Tok::RBracket) && !lang.isCXX())
       next(), is_star = true;
     else if (!at(Tok::RBracket) && !(bound = lang.isCXX() ? parseConditional() : parseAssignment()))
       return nullptr;
+    if (static_at && !bound)
+      find(static_at, is_star ? "'static' may not be used with an unspecified variable length array size"
+                              : "'static' may not be used without an array size");
   }
   if (!expect(Tok::RBracket))
     return nullptr;
