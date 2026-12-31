@@ -193,3 +193,24 @@ template <template <Any> class X, class T> requires Big<T> int inner(X<T>);
 template <template <class> class X, class T> char *inner(X<T>);
 int f = inner(Holder<double>());
 } // namespace constraints_and_parameters
+
+// Default arguments of a template behind the arguments of a template template parameter.
+namespace template_template_parameters {
+template <class T, class U = int> struct WithDefault {};
+template <template <class> class C, class T> char *one(C<T>);
+template <class T> int one(WithDefault<T>);
+template <template <class> class C, class T> char *any(C<T>);
+template <class T, class U> int any(WithDefault<T, U>);
+template <template <class...> class C, class T> char *pack(C<T>);
+template <class T> int pack(WithDefault<T>);
+template <template <class...> class C, class T> char *other(C<T>);
+template <class T, class U> int other(WithDefault<T, U>);
+int a = one(WithDefault<long>());
+int b = any(WithDefault<long>());
+int c = pack(WithDefault<long>());
+int d = other(WithDefault<long>()); // expected-error {{call to 'other' is ambiguous}}
+template <class T> constexpr int which = 0;
+template <template <class...> class C, class T> constexpr int which<C<T>> = 1;
+template <class T, class U> constexpr int which<WithDefault<T, U>> = 2;
+int e = which<WithDefault<long>>; // expected-error {{ambiguous partial specializations of 'which}}
+} // namespace template_template_parameters

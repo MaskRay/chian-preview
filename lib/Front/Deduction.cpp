@@ -426,9 +426,24 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
     ArgList own_storage, other_storage;
     const std::span<const TemplateArg> own = flattened(p->args, own_storage);
     std::span<const TemplateArg> given = flattened(args, other_storage);
-    if (!own.empty() && !own.back().is_expansion && given.size() > own.size() &&
-        (is_ordering ||
-         (a->isRecord() && other.params.size() == given.size() && u->templates.hasDefault(other, own.size()))))
+    auto are_defaults = [&] {
+      Errors quiet(*u);
+      Cx own_cx = *cx;
+      own_cx.errors = &quiet;
+      ArgList all, storage;
+      return u->templates.complete(own_cx, other, given.first(own.size()), all, other.loc) &&
+             std::ranges::equal(flattened(all, storage), given);
+    };
+    // As in clang, an ordering only compares them for a parameter with a pack: D<T, U> fits C<T> with
+    // "template <class> class C", but with "template <class...> class C" only D<T, int> does, if int is the default.
+    auto may_drop = [&] {
+      if (is_ordering || !a->isRecord())
+        return (tmpl.index < params.size() &&
+                std::ranges::none_of(params[tmpl.index].params, &TemplateParam::is_pack)) ||
+               are_defaults();
+      return other.params.size() == given.size() && u->templates.hasDefault(other, own.size());
+    };
+    if (!own.empty() && !own.back().is_expansion && given.size() > own.size() && may_drop())
       given = given.first(own.size()), has_dropped_args = true;
     return matchList(own, given);
   }
