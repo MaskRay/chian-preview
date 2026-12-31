@@ -1147,20 +1147,20 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   const Template *const x = template_of(a), *const y = template_of(b);
   if (!x != !y)
     return y ? 1 : -1;
-  if (x && x != y) {
-    const bool is_reversed = a.is_reversed != b.is_reversed;
+  const bool is_reversed = a.is_reversed != b.is_reversed;
+  if (x && x != y)
     if (const int c = compareTemplates(*x, *y, is_reversed, count))
       return c;
-  }
   // Constraints only tell apart what has the same parameters.
   const Function &f = x ? *x->function : *a.function, &g = y ? *y->function : *b.function;
   std::vector<QualType> p = u.deduction.comparedParams(f, g), q = u.deduction.comparedParams(g, f);
-  if (a.is_reversed != b.is_reversed)
-    std::reverse(q.begin(), q.end());
-  // Those that are not made from templates have to be members of the same class.
   const bool are_templates = x && y;
-  const bool has_same_object = a.is_reversed != b.is_reversed || f.is_static_member || g.is_static_member ||
+  if (is_reversed)
+    std::reverse(q.begin(), q.end());
+  // The types of the objects are in `p` and `q` unless both are members.
+  const bool has_same_object = is_reversed || f.is_static_member || g.is_static_member || !f.parent || !g.parent ||
                                (are_templates ? haveCorrespondingObjects(f, g) : hasSameObject(f, g));
+  // Functions that are not made from templates have to be members of the same class.
   if (has_same_object && (are_templates || f.parent == g.parent) &&
       std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); }))
     if (const int c = u.deduction.compareConstraints(*a.function, *b.function))

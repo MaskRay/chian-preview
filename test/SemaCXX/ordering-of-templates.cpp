@@ -142,3 +142,19 @@ template <class T> struct B { B(T, int); };
 B(int, int) -> B<long>;
 static_assert(__is_same(decltype(B(1, 2)), B<long>));
 }
+
+// [temp.func.order]: the object of a member is compared with the first parameter of a function that is not a member.
+namespace member_and_nonmember {
+template <class T> concept Small = sizeof(T) == 1;
+struct S {
+  template <class T> constexpr int operator+(const T &) const { return 1; }
+  template <class T> constexpr int operator-(const T &) { return 1; }
+  template <Small T> constexpr int operator*(const T &) const { return 1; }
+};
+template <class T> requires Small<T> constexpr int operator+(const S &, const T &) { return 2; }
+template <class T> requires Small<T> constexpr int operator-(S &&, const T &) { return 2; }
+template <class T> constexpr int operator*(const S &, const T &) { return 2; }
+static_assert(S() + 'a' == 2 && S() + 1 == 1);
+static_assert(S() - 'a' == 2);
+static_assert(S() * 'a' == 1 && S() * 1 == 2);
+} // namespace member_and_nonmember

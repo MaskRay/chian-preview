@@ -1125,8 +1125,12 @@ std::vector<QualType> Deductions::comparedParams(const Function &f, const Functi
   std::vector<QualType> list;
   const bool has_object = f.parent && f.function_kind != FunctionKind::Constructor, is_explicit = f.hasExplicitObject();
   // The object of a member function has no part in the comparison with a static one.
-  if (has_object && !f.is_static_member && (!g.parent || g.hasExplicitObject()))
-    list.push_back(u.types.referenceTo(Classes::objectOf(f), f.type->ref_qualifier == 2));
+  // [temp.func.order]: without a ref-qualifier it is `C &&` if the other function starts with an rvalue reference.
+  if (has_object && !f.is_static_member && (!g.parent || g.hasExplicitObject())) {
+    const bool is_rvalue = !g.type->params.empty() && g.type->params[0]->kind == TypeKind::RValueReference;
+    list.push_back(
+        u.types.referenceTo(Classes::objectOf(f), f.type->ref_qualifier ? f.type->ref_qualifier == 2 : is_rvalue));
+  }
   const bool drops_object = is_explicit && g.parent && g.is_static_member && !g.hasExplicitObject();
   // Parameters that have no argument in the call do not count.
   const size_t end = num_args - (num_args && has_object && !is_explicit);
