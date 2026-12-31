@@ -1572,7 +1572,9 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
       createSymbolsOfParams();
       delayed->push({Delayed::Default, t, scope, function, cls, depth, p});
       p->style = InitStyle::Copy;
-      while (!is_failed && !at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof)) {
+      // (int n = 0...) has an ellipsis behind the argument.
+      while (!is_failed && !at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof) &&
+             !(at(Tok::Ellipsis) && peek().is(Tok::RParen))) {
         if (at(Tok::Identifier) && peek().is(Tok::Less)) {
           Class *in;
           Symbol *of = lookup(t->ident, Want::Any, in);

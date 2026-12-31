@@ -128,3 +128,13 @@ void par(int _) {
     int _ = x;
   }
 }
+
+// An ellipsis without a comma behind a default argument that waits for the end of the class.
+namespace default_and_ellipsis {
+struct S {
+  void braces(int = {}...);
+  template <class... T> int size(int = sizeof...(T)...);
+};
+void S::braces(int, ...) {}
+void use(S s) { s.braces(), s.braces(1, 2.0), s.size<int>(1, 2); }
+} // namespace default_and_ellipsis
