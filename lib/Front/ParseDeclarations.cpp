@@ -1039,6 +1039,9 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       result = a;
     } else if (d.function && d.type->kind == TypeTreeKind::Function &&
                !(d.id && d.id->function_kind == FunctionKind::Plain && !s->type)) {
+      // int f(), g() {}
+      if (num_declarators > 1 && (at(Tok::LBrace) || at(Tok::Try)))
+        return void(expectSemicolon(ending));
       if (is_condition)
         return void(fail(d.at, "a function type is not allowed here"));
       result = declareFunction(*s, d, own, first);

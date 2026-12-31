@@ -77,3 +77,8 @@ struct StandaloneDefault {
   StandaloneDefault &operator=(const StandaloneDefault &) = default, *p; // expected-error {{'= default' is a function definition and must occur in a standalone declaration}}
 };
 
+
+// Only the function that is declared alone can have a body.
+int in_list(int), with_auto(auto) { return 1; } // expected-error 1+ {{expected}}
+int in_list(), with_handler() try { return 1; } catch (...) { return 2; } // expected-error 1+ {{expected}}
+int only_declared(), other_declared(), *a_variable = nullptr;
