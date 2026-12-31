@@ -778,6 +778,13 @@ NodeId Initialization::constructFrom(const Cx &cx, QualType type, std::span<cons
   constructorsOf(*type->record, constructors);
   Function *f =
       u.overloading.resolve(cx, constructors, NodeId::None, args, {}, with_explicit, "", loc, type.unqualified());
+  // As in other compilers, T({x, y}) does not copy the object that the list makes. That of T({x}) can be x itself.
+  if (f && !cx.failed() && !is_base && !args.empty() && cx.node(args[0]).is(NodeKind::BracedList) &&
+      (f->special == SpecialMember::CopyConstructor || f->special == SpecialMember::MoveConstructor)) {
+    const SmallVector<NodeId> items = listOf(cx, args[0]);
+    if (items.size() != 1 || !u.overloading.isReferenceRelated(type, cx.typeOf(items[0])))
+      return initializeList(cx, type, args[0], InitKind::Copy, loc);
+  }
   return f && !cx.failed() ? constructWith(cx, *f, type, args, loc, is_base) : Bad;
 }
 

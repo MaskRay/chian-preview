@@ -31,6 +31,30 @@ void test() {
   printf("%d %d %d\n", f({i}), g({i, i}), h({i}));
 }
 } // namespace numbers_and_lists
+// T({x, y}) does not copy what the list makes, but the copy of a base can.
+namespace copies_of_lists {
+struct A {
+  int x;
+  A(int x, int y = 0) : x(x + y) {}
+  A(const A &a, int = 0) : x(a.x + 100) {}
+};
+struct Moved {
+  int x;
+  Moved(int, int) : x(1) {}
+  Moved(const Moved &) : x(2) {}
+  Moved(Moved &&) : x(3) {}
+};
+struct B : A {
+  A member;
+  B() : A({1, 2}), member({3, 4}) {}
+};
+void test() {
+  A a({1, 2}), *p = new A({3, 4}), b({a});
+  B c;
+  printf("%d %d %d %d %d %d\n", a.x, p->x, b.x, Moved({1, 2}).x, c.x, c.member.x);
+  delete p;
+}
+} // namespace copies_of_lists
 int main() {
   handlers();
   byValue({1, 2}), byValue({3}), byValue({}, {}), byValue({4}, {5}); byReference({6, 7}), byRvalue({8}); aggregate({1, 2.5}, {{3, 4.5}, {5}, {6, 7}}); aggregate({}, {.p = {.a = 1}, .rest = {1, 2}}); aggregate({1}, {{}, 3, {}});
@@ -41,4 +65,5 @@ int main() {
   printf("%d %d %d %d %d\n", sized({1}), sized({1, 2, 3}), moved({1, 2}), under(small), refs({{1}, {2}})); decltype(nullptr) null = 0; char *pointer = 0; printf("%d %d %d\n", Byte{1}, int(Scoped{7}), pointer == null);
   Outside x1; Three three; three.first = 6; printf("%d %d %d %d %d\n", x1.f(), Outside::second, *&Outside::value, outer::f(2), static_cast<Two &&>(three).first); printf("%d %d\n", (Call())(), (Call())++); if ([[maybe_unused]] auto [a, b] = pair(1); a) printf("%d\n", a);
   numbers_and_lists::test();
+  copies_of_lists::test();
 }
