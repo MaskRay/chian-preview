@@ -1562,6 +1562,14 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
                    (is_comparison &&
                     (px ? u.nodes.isNullConstant(cx, args[1]) : u.nodes.isNullConstant(cx, args[0])))) {
           const QualType index = u.types.get(TypeKind::Long);
+          // [over.match.oper]: what the class gives is not converted again, so it has to be an integer.
+          const NodeId number = args[px];
+          if (!is_comparison && cx.typeOf(number)->isRecord()) {
+            const Conversion c = userConversion(cx, number, index, false);
+            const QualType given = c.function && !c.is_ambiguous ? c.function->type.element() : QualType();
+            if (given && !(given->isReference() ? given.element() : given)->isInteger())
+              continue;
+          }
           const QualType p[] = {px              ? (is_assignment ? changed(x) : x)
                                 : is_comparison ? y
                                                 : index,

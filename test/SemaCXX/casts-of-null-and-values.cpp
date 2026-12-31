@@ -25,3 +25,14 @@ void accepted(int *p, int i, E e, C c, Null n, V v) {
   (void)reinterpret_cast<int *>(p), (void)(Null)0, (void)static_cast<Null>(0), (void)(V)1L, (void)reinterpret_cast<V>(v);
   (void)const_cast<S &&>(S()), (void)const_cast<int &&>(i), (void)(const int &&)1;
 }
+struct Double {
+  operator double() const;
+};
+void vectors(V v, double d, int *p, Double x) {
+  (void)(double)v; // expected-error {{to}}
+  (void)(int *)v;  // expected-error {{to}}
+  (void)(V)d;      // expected-error {{to}}
+  (void)(long)v;
+  (void)p[x];      // expected-error {{}}
+  (void)(p + x);   // expected-error {{invalid operands}}
+}

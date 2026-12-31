@@ -299,8 +299,10 @@ NodeId Operators::castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc) 
       return u.overloading.isBaseOf(type.element(), from.element())
                  ? u.overloading.pointerToBase(cx, value, type, loc)
                  : u.overloading.pointerToDerived(cx, value, type, loc);
-    // Only integers take an address.
-    if (from->isPointerLike() && (type->isEnum() || type->isFloat() || type->isComplex() || type->isVector()))
+    // Only integers take an address or the bits of a vector.
+    const bool is_not_vector = from->isVector() ? !type->isVector() && !type->isInteger()
+                                                : type->isVector() && !type->is_ext && !from->isInteger();
+    if (is_not_vector || (from->isPointerLike() && (type->isEnum() || type->isFloat() || type->isComplex())))
       return cx.fail(loc, "cannot cast from type '" + u.print(from) + "' to type '" + u.print(type) + "'");
     if (from->isPointerLike() && type->isInteger() && !type->isBool() && sizeOf(type) < 8)
       return failSmaller(u, cx, type, loc);
