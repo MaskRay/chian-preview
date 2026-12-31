@@ -1,4 +1,5 @@
 ; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=merge-noreturn -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=merge-noreturn -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=DEBUG
 declare void @fail(ptr, i32) noreturn
 declare void @other(ptr, i32) noreturn
 declare void @use(i32)
@@ -141,3 +142,50 @@ p2:
   call void @fail(ptr @a, i32 %e2)
   unreachable
 }
+
+; What a variable has in one of the blocks is not known in the merged one.
+; DEBUG-LABEL: define void @variables(
+; DEBUG-NEXT:    #dbg_value(i32 0, ![[X:[0-9]+]],
+; DEBUG:         #dbg_label(
+; DEBUG-NEXT:    #dbg_value(i32 poison, ![[X]],
+; DEBUG-NEXT:    #dbg_value(i32 poison, ![[Y:[0-9]+]],
+; DEBUG-NEXT:    #dbg_value(i32 poison, ![[Z:[0-9]+]],
+; DEBUG-NEXT:    call void @use(i32 1)
+; DEBUG-NEXT:    call void @fail(ptr @a, i32 1)
+; DEBUG-NEXT:    unreachable
+; DEBUG:         !DILocalVariable(name: "x"
+define void @variables(i1 %0, i1 %1) !dbg !7 {
+    #dbg_value(i32 0, !9, !DIExpression(), !8)
+  br i1 %0, label %f1, label %n1
+n1:
+  br i1 %1, label %f2, label %n2
+n2:
+  ret void
+f1:
+    #dbg_value(i32 1, !9, !DIExpression(), !8)
+    #dbg_label(!12, !8)
+  call void @use(i32 1)
+    #dbg_value(i32 3, !10, !DIExpression(), !8)
+  call void @fail(ptr @a, i32 1)
+  unreachable
+f2:
+  call void @use(i32 1)
+    #dbg_value(i32 2, !11, !DIExpression(), !8)
+  call void @fail(ptr @a, i32 1)
+  unreachable
+}
+
+!llvm.dbg.cu = !{!5}
+!llvm.module.flags = !{!0}
+!0 = !{i32 2, !"Debug Info Version", i32 3}
+!1 = !DIFile(filename: "a.c", directory: "/")
+!2 = !DIBasicType(name: "int", size: 32, encoding: DW_ATE_signed)
+!3 = !DISubroutineType(types: !4)
+!4 = !{null}
+!5 = distinct !DICompileUnit(language: DW_LANG_C11, file: !1, emissionKind: FullDebug)
+!7 = distinct !DISubprogram(name: "variables", file: !1, line: 1, type: !3, unit: !5, spFlags: DISPFlagDefinition)
+!8 = !DILocation(line: 1, scope: !7)
+!9 = !DILocalVariable(name: "x", scope: !7, file: !1, line: 1, type: !2)
+!10 = !DILocalVariable(name: "y", scope: !7, file: !1, line: 1, type: !2)
+!11 = !DILocalVariable(name: "z", scope: !7, file: !1, line: 1, type: !2)
+!12 = !DILabel(scope: !7, name: "stop", file: !1, line: 1)

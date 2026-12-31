@@ -40,6 +40,26 @@ bool MergeNoReturn::isEqual(const Func &f, BlockId x, BlockId y) const {
   return a == b;
 }
 
+// What variables of `b` have depends on the way to `kept`, the block of both.
+void MergeNoReturn::forgetVariables(Func &f, BlockId b, BlockId kept) {
+  Vec<DebugRecord> records;
+  auto collect = [&](uint32_t list) {
+    f.forEachRecord(list, [&](const DebugRecord &r) {
+      if (r.is_address || f.instance(r.instance).is_label)
+        return;
+      records.push(temp, r);
+      f.record(&r - f.allRecords().data()).is_erased = true;
+    });
+  };
+  collect(f.recordsAt(b));
+  for (OpId op : f.ops(b))
+    collect(f.recordsAfter(op));
+  for (DebugRecord &r : records) {
+    r.value = OpId::None, r.offset = r.pointee_offset = 0, r.is_indirect = r.is_home = false;
+    f.addRecord(r, OpId::None, kept);
+  }
+}
+
 bool MergeNoReturn::run(Func &f) {
   struct Entry {
     uint64_t hash;
@@ -64,6 +84,9 @@ bool MergeNoReturn::run(Func &f) {
       kept = &e;
       continue;
     }
+    if (f.hasRecords())
+      for (BlockId b : {kept->block, e.block})
+        forgetVariables(f, b, kept->block);
     while (uint32_t n = f.numPreds(e.block)) {
       const Edge edge = f.predEdge(e.block, n - 1);
       f.addPred(kept->block, edge, 0);

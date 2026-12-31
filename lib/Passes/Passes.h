@@ -893,6 +893,7 @@ class MergeNoReturn : Pass {
   uint32_t key(const Func &f, OpId v, BlockId b) const;
   uint64_t hash(const Func &f, BlockId b);
   bool isEqual(const Func &f, BlockId x, BlockId y) const;
+  void forgetVariables(Func &f, BlockId b, BlockId kept);
 
 public:
   using Pass::Pass;
