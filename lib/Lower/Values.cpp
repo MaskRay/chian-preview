@@ -45,7 +45,8 @@ OpId FunctionLowering::symbolAddress(uint32_t symbol, int64_t offset) {
 OpId FunctionLowering::entityAddress(const Entity &e, bool is_direct) {
   const Variable *v = e.kind == DeclKind::Variable ? as<Variable>(&e) : nullptr;
   if (v && v->thread_wrapper() && !is_direct &&
-      (!v->is_defined || v->has_dynamic_init || (needsDestructor(v->type) && !v->attrs.no_destroy))) {
+      (!v->is_defined || v->has_dynamic_init ||
+       (needsDestructor(v->type) && !v->attrs.no_destroy && !v->has_constant_destruction))) {
     CallInfo call;
     call.abi = call.signature = l.signatureId({}, {l.ptr, Extension::None, false, 0, 0}, false);
     return append(Opcode::Call, l.ptr, 0, {symbolAddress(l.threadWrapperSymbol(*v))}, l.callId(call));

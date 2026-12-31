@@ -1,5 +1,6 @@
 // Objects with static storage: what is computed at run time, when, and their ends.
 // RUN: %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t.20
 extern "C" int printf(const char *, ...);
 struct T { const char *name; int i; T(const char *n, int i = 0) : name(n), i(i) { printf("+%s ", n); } T(const T &o) : name(o.name), i(o.i + 1) { printf("copy %s ", name); } ~T() { printf("-%s ", name); } };
 int g(int i) { printf("g%d ", i); return i; }
@@ -35,7 +36,22 @@ template struct Late<int>;
 template struct Late<long>;
 // An address in a bit-field is only known at run time.
 long object; struct Fields { long low : 8, high : 56; } fields = {(long)&object, 5}, field_array[2] = {{1}, {2, (long)&object}};
+#if __cplusplus >= 202002L
+// No destructor is registered if a constant expression can do the destruction, as in clang: there it may only read or
+// write the object if that is const.
+struct Quiet { int v; constexpr ~Quiet() { if (v) printf("~Quiet%d ", v); } };
+struct AtRunTime { int v; constexpr ~AtRunTime() { v = 0; if (!__builtin_is_constant_evaluated()) printf("~AtRunTime "); } };
+Quiet quiet{0}, loud{1}, computed{g(0)}; const Quiet const_quiet{0}; AtRunTime mutable_one{0}, in_array[2] = {{0}, {0}}; const AtRunTime const_one{0};
+// Nor may it read or write a mutable member.
+struct Counts { mutable int n = 0; constexpr Counts() {} constexpr ~Counts() { if (n) printf("~Counts%d ", n); } };
+struct Holds { Counts c; int i = 0; };
+const Counts counts, counts_array[2]; const Holds holds;
+void quiet_locals() { static Quiet a{0}, b{2}; static AtRunTime c{0}; static const AtRunTime d{0}; thread_local Quiet e{0}; thread_local AtRunTime f{0}; static const Counts g; g.n = 6; }
+#endif
 int main() {
+#if __cplusplus >= 202002L
+  quiet_locals(); counts.n = 3; counts_array[1].n = 4; holds.c.n = 5;
+#endif
   static Fields local_fields = {6, (long)&object}; printf("%d %d %d %d\n", fields.low == (signed char)(long)&object, int(fields.high), field_array[1].high == (long)&object, local_fields.high == (long)&object);
   printf("%d %d %d %d %d\n", chain<3>, Chain<2>::i, chain<4>, of_fixed<3>, from_chain);
   printf("%d %d %d %d %d %d %d %d\n", q.i, converted_q.i, in_member.q.i, in_both.q.i, in_function(), in_function(), Y::X::z.i, Y::many[1].i + Y::zero);

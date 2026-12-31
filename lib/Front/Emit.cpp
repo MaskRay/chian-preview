@@ -78,7 +78,13 @@ void Declarations::emit(Fn &f) {
 uint32_t Emission::nextLocalNumber(const Function *f, const Identifier *name) { return u.local_numbers[{f, name}]++; }
 
 bool Emission::needsInitializer(const Variable &v) {
-  return v.has_dynamic_init || (u.init.needsDestructor(v.type) && !v.attrs.no_destroy);
+  return v.has_dynamic_init ||
+         (u.init.needsDestructor(v.type) && !v.attrs.no_destroy && !v.has_constant_destruction);
+}
+
+void Emission::noteDestruction(Variable &v) {
+  v.has_constant_destruction = u.since(LangOptions::CXX20) && !v.has_dynamic_init && u.init.needsDestructor(v.type) &&
+                               u.constants.hasConstantDestruction(v);
 }
 
 bool Emission::hasDefinition(const Var &v) {
@@ -115,8 +121,10 @@ void Emission::defineStatic(const Cx &cx, Variable &v, SourceLoc loc, SmallVecto
   }
   const bool is_local = v.linkage == Linkage::None;
   // How functions reach it depends on that.
-  if (v.tls != TLSKind::None || (is_local && out))
+  if (v.tls != TLSKind::None || (is_local && out)) {
     v.has_dynamic_init = u.constants.needsDynamicInitialization(v);
+    noteDestruction(v);
+  }
   if (!is_local) {
     u.unit.definitions.push_back(&v);
   } else if (out) {
@@ -193,6 +201,7 @@ void Emission::findDynamicInitializers(size_t &num_done) {
     if (Entity *e = u.unit.definitions[num_done]; e->kind == DeclKind::Variable) {
       Variable &v = as<Variable>(*e);
       v.has_dynamic_init = u.constants.needsDynamicInitialization(v);
+      noteDestruction(v);
       if (v.init == NodeId::None)
         continue;
       if (!v.has_dynamic_init) {

@@ -448,6 +448,8 @@ struct Variable : Entity {
   bool is_extended = false;
   // The initializer has to run before main or, in a function, once.
   bool has_dynamic_init = false;
+  // Its destructor need not run: a constant expression can do the destruction.
+  bool has_constant_destruction = false;
   // The function that does it is there.
   bool is_init_emitted = false;
   // It is in the place of the result.

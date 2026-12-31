@@ -73,6 +73,14 @@ struct D8 {
 };
 constexpr D8 good{0, true};
 constexpr D8 bad{0, false}; // expected-error {{constexpr variable 'bad' must have constant destruction}}
+// The destruction may not access a mutable member, however it gets there.
+struct M8 { mutable int n : 3 = 0; mutable int a[2] = {}; };
+struct N8 : M8 { int i = 0; constexpr ~N8() { i = 1; } };
+constexpr N8 other_member{};
+struct O8 : M8 { constexpr ~O8() { n = 1; } };
+constexpr O8 by_name{}; // expected-error {{constexpr variable 'by_name' must have constant destruction}}
+struct P8 : M8 { constexpr ~P8() { const int *p = &a[1]; if (*p) throw 1; } };
+constexpr P8 by_pointer[2]{}; // expected-error {{constexpr variable 'by_pointer' must have constant destruction}}
 template <D8 d> void f8() {}
 void u() {
   f8<D8{0, true}>();

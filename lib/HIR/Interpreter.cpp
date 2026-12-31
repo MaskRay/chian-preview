@@ -213,6 +213,32 @@ bool Interpreter::isInObject(const Place &p, QualType type) {
          !sizeOf(type);
 }
 
+// Whether the bytes [begin, end) of an object of the type, or of an array of them, have some of a mutable member.
+static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end) {
+  while (t->isArray())
+    t = t.element();
+  if (!t->isRecord() || !t->record->has_mutable_field)
+    return false;
+  if (const uint64_t size = sizeOf(t); end - begin < size)
+    end -= begin - begin % size, begin %= size;
+  else
+    begin = 0, end = size;
+  auto has_it = [&](uint64_t first, uint64_t last, QualType part, bool is_mutable) {
+    const uint64_t from = std::max(begin, first), to = std::min(end, last);
+    return from < to && (is_mutable || overlapsMutable(part, from - first, to - first));
+  };
+  const Record &r = *t->record;
+  return std::ranges::any_of(r.bases,
+                             [&](const BaseClass &b) {
+                               return has_it(b.offset, b.offset + b.record->data_size, b.record->type, false);
+                             }) ||
+         std::ranges::any_of(r.fields, [&](const Field *f) {
+           return f->is_bit_field
+                      ? has_it(f->bit_offset / 8, (f->bit_offset + f->bit_width + 7) / 8, f->type, f->is_mutable)
+                      : has_it(f->offset, f->offset + sizeOf(f->type), f->type, f->is_mutable);
+         });
+}
+
 // The object may be read or written if it returns true.
 bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc loc) {
   ConstantObject &o = *p.object;
@@ -238,6 +264,8 @@ bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc
   }
   if (p.offset < 0 || uint64_t(p.offset) > o.size || size > o.size - uint64_t(p.offset))
     return fail(loc, "access outside of the bounds of an object");
+  if (o.mutable_in && overlapsMutable(o.mutable_in, uint64_t(p.offset), uint64_t(p.offset) + size))
+    return fail(loc, "access to a mutable member");
   return true;
 }
 
@@ -990,14 +1018,23 @@ bool Interpreter::destroy(QualType type, const Place &p, SourceLoc loc) {
   return destroyObject(*type->record->destructor, p, false, loc);
 }
 
-bool Interpreter::hasConstantDestruction(const ConstantObject &object, QualType type, SourceLoc loc) {
+bool Interpreter::hasConstantDestruction(const ConstantObject &object, QualType type, SourceLoc loc,
+                                         const Variable *variable) {
   if (!needsDestructor(type))
     return true;
   reason.clear();
   const Body body;
   Frame f{body};
   const Evaluation evaluation(*this, f);
-  ConstantObject copy(ConstantObject::Temporary, object.size);
+  ConstantObject copy(variable ? ConstantObject::Variable : ConstantObject::Temporary, object.size);
+  if (variable) {
+    copy.decl = variable, copy.mutable_in = type;
+    QualType element = type;
+    while (element->isArray())
+      element = element.element();
+    if (!variable->is_constexpr && (!element.isConst() || element.isVolatile()))
+      copy.is_own = false, copy.state = ConstantObject::Known;
+  }
   std::copy_n(object.bytes, object.size, copy.bytes);
   std::copy_n(object.is_set, object.size, copy.is_set);
   copy.relocations = object.relocations;

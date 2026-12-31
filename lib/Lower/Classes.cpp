@@ -349,7 +349,7 @@ void FunctionLowering::destroyPartLater(const Node &n) {
 //===----------------------------------------------------------------------===//
 
 void FunctionLowering::registerDestructor(const Variable &v) {
-  if (!needsDestructor(v.type) || v.attrs.no_destroy)
+  if (!needsDestructor(v.type) || v.attrs.no_destroy || v.has_constant_destruction)
     return;
   const uint32_t destructor =
       v.type->isArray() ? l.arrayDestructorSymbol(v.type) : l.symbolOf(*v.type->record->destructor, Variant::Complete);

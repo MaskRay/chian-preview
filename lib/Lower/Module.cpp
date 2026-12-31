@@ -16,7 +16,8 @@ static bool isConstantStorage(const Variable &v) {
   while (t->isArray())
     t = t.element();
   return isConstObject(v.type) && !v.has_dynamic_init &&
-         !(t->isRecord() && (t->record->has_mutable_field || !t->record->has_trivial_destructor));
+         !(t->isRecord() && (t->record->has_mutable_field ||
+                             (!t->record->has_trivial_destructor && !v.has_constant_destruction)));
 }
 
 static const Variable *asVariable(const Entity *e) {

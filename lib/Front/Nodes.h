@@ -207,6 +207,8 @@ struct Constants final : Part, InterpreterHost {
   // `v`: a const static data member with an initializer in its class.
   bool checkInClass(const Cx &cx, Variable &v);
   bool needsDynamicInitialization(Variable &v);
+  // For a variable whose initialization is constant: whether its destruction is, too.
+  bool hasConstantDestruction(const Variable &v);
   bool isConstantInitializer(const Body &b, NodeId id);
 };
 } // namespace lamvil::front

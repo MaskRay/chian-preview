@@ -468,7 +468,7 @@ bool Constants::checkConstant(const Cx &cx, Variable &v) {
     const ConstantObject *const o = v.is_constexpr && !v.is_static_member && u.init.needsDestructor(v.type)
                                         ? interpreter.constantVariable(v)
                                         : nullptr;
-    return !o || interpreter.hasConstantDestruction(*o, v.type, v.loc) ||
+    return !o || interpreter.hasConstantDestruction(*o, v.type, v.loc, &v) ||
            cx.failTo(v.loc, "constexpr variable '" + std::string(v.name ? v.name->name : "") +
                                 "' must have constant destruction");
   }
@@ -489,6 +489,11 @@ bool Constants::needsDynamicInitialization(Variable &v) {
   const bool is_constant = foldInitializer(v);
   interpreter.is_folding = false;
   return !is_constant;
+}
+
+bool Constants::hasConstantDestruction(const Variable &v) {
+  const ConstantObject *const o = interpreter.evaluateVariable(v);
+  return o && interpreter.hasConstantDestruction(*o, v.type, v.loc, &v);
 }
 
 bool Constants::checkInClass(const Cx &cx, Variable &v) {
