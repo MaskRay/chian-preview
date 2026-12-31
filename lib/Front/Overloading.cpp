@@ -14,6 +14,9 @@ Function *Overloading::signatureOf(const Decl &d) {
     Tmpl &t = u.templates.templateOf(d);
     return u.decls.typed(t) ? t.function : nullptr;
   }
+  // A typedef with an error can have the name of a conversion function.
+  if (!Fn::isKind(d.kind))
+    return nullptr;
   Fn &f = as<Fn>(const_cast<Decl &>(d));
   return u.decls.typed(f) ? &f : nullptr;
 }
