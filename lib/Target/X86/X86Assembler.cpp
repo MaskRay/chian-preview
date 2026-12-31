@@ -83,62 +83,11 @@ AsmArgument registerNamed(std::string_view name) {
 // Reading
 //===----------------------------------------------------------------------===//
 
-bool Assembler::accept(char c) {
-  if (at == text.size() || text[at] != c)
-    return false;
-  ++at;
-  return true;
-}
-
-void Assembler::skipSpace() {
-  while (peek() == ' ' || peek() == '\t')
-    ++at;
-}
-
-std::string_view Assembler::word() {
-  const size_t begin = at;
-  while (isalnum(uint8_t(peek())) || peek() == '_' || peek() == '.')
-    ++at;
-  return text.substr(begin, at - begin);
-}
-
-// A sum of numbers and operands.
-int64_t Assembler::expression() {
-  uint64_t sum = 0;
-  for (bool is_negative = false;;) {
-    skipSpace();
-    bool is_inverted = false;
-    for (;; ++at)
-      if (peek() == '-')
-        is_negative = !is_negative;
-      else if (peek() == '~' && !is_inverted)
-        is_inverted = true;
-      else
-        break;
-    uint64_t v = 0;
-    if (accept('(')) {
-      v = expression();
-      if (!accept(')'))
-        fail("expression");
-    } else if (peek() == '%') {
-      const AsmArgument a = reference();
-      if (a.kind != AsmArgument::Immediate)
-        fail("expression");
-      v = a.value;
-    } else {
-      const std::string digits(word());
-      char *end;
-      v = strtoull(digits.c_str(), &end, 0);
-      if (digits.empty() || *end)
-        fail("expression");
-    }
-    v = is_inverted ? ~v : v;
-    sum += is_negative ? -v : v;
-    skipSpace();
-    if ((peek() != '+' && peek() != '-') || !error.empty())
-      return sum;
-    is_negative = text[at++] == '-';
-  }
+int64_t Assembler::constantOperand() {
+  const AsmArgument a = reference();
+  if (a.kind != AsmArgument::Immediate)
+    fail("expression");
+  return a.value;
 }
 
 // A register, or % with the number of an operand and perhaps a letter that says how to write it.
@@ -179,14 +128,6 @@ AsmArgument Assembler::reference() {
   if (modifier)
     fail(std::string("modifier '") + modifier + "' of an operand");
   return a;
-}
-
-uint32_t Assembler::symbol(std::string_view name) {
-  for (uint32_t i = 0; i != m.symbols.size(); ++i)
-    if (m.symbols[i].name == name)
-      return i;
-  fail("symbol '" + std::string(name) + "'");
-  return 0;
 }
 
 AsmArgument Assembler::argument() {
@@ -439,76 +380,18 @@ bool Assembler::encodeNamed(std::string_view name, unsigned size, std::span<cons
 // Statements
 //===----------------------------------------------------------------------===//
 
-void Assembler::defineLabel(unsigned number) {
-  for (size_t i = 0; i != jumps.size();) {
-    if (jumps[i].number != number) {
-      ++i;
-      continue;
-    }
-    const uint32_t distance = e.offset() - jumps[i].offset;
-    memcpy(&e.code[jumps[i].offset - 4], &distance, 4);
-    jumps[i] = jumps.back();
-    jumps.pop_back();
-  }
-  labels.push_back({number, e.offset()});
+void Assembler::resolve(uint32_t jump, uint32_t to) {
+  const uint32_t distance = to - jump;
+  memcpy(&e.code[jump - 4], &distance, 4);
 }
 
 void Assembler::jump(int cc, std::string_view label) {
-  const char direction = label.empty() ? '\0' : label.back();
-  if ((direction != 'f' && direction != 'b') || label.size() > 8 ||
-      label.find_first_not_of("0123456789") != label.size() - 1)
-    return fail("jump to '" + std::string(label) + "'");
-  const unsigned number = atoi(std::string(label).c_str());
   cc >= 0 ? e.imm(0x800f | cc << 8, 2) : e.imm(0xe9, 1);
   const uint32_t end = e.offset() + 4;
-  if (direction == 'f') {
-    e.imm(0, 4);
-    return jumps.push_back({number, end});
-  }
-  for (size_t i = labels.size(); i--;)
-    if (labels[i].number == number)
-      return e.imm(int64_t(labels[i].offset) - end, 4);
-  fail("label");
+  e.imm(int64_t(target(label, end)) - end, 4);
 }
 
-void Assembler::directive(std::string_view name) {
-  // Alignment is only for speed.
-  if (name == ".align" || name == ".p2align" || name == ".balign") {
-    while (at < text.size() && peek() != '\n' && peek() != ';')
-      ++at;
-    return;
-  }
-  const unsigned size = name == ".byte"                                           ? 1
-                        : name == ".word" || name == ".short" || name == ".value" ? 2
-                        : name == ".long" || name == ".int"                       ? 4
-                        : name == ".quad"                                         ? 8
-                                                                                  : 0;
-  if (!size)
-    return fail("directive '" + std::string(name) + "'");
-  do
-    e.imm(expression(), size);
-  while (accept(','));
-}
-
-void Assembler::statement() {
-  skipSpace();
-  if (peek() == '#') {
-    while (at < text.size() && peek() != '\n')
-      ++at;
-    return;
-  }
-  const std::string_view name = word();
-  if (name.empty())
-    return;
-  if (accept(':')) {
-    if (name.size() > 8 || name.find_first_not_of("0123456789") != name.npos)
-      return fail("label '" + std::string(name) + "'");
-    defineLabel(atoi(std::string(name).c_str()));
-    return statement();
-  }
-  skipSpace();
-  if (name[0] == '.')
-    return directive(name);
+void Assembler::instruction(std::string_view name) {
   // With or without a separator before the instruction.
   for (const Prefix &p : prefixes)
     if (name == p.name)
@@ -519,7 +402,7 @@ void Assembler::statement() {
     if (const int cc = name == "jmp" ? -1 : conditionNamed(name.substr(1)); cc >= 0 || name == "jmp")
       return jump(cc, word());
   std::vector<AsmArgument> args;
-  while (error.empty() && at < text.size() && std::string_view("\n;#").find(peek()) == std::string_view::npos) {
+  while (error.empty() && !atEnd()) {
     args.push_back(argument());
     skipSpace();
     if (!accept(','))
@@ -533,19 +416,5 @@ void Assembler::statement() {
   // Between a general and an xmm register, movq has the name of movd.
   if (name != "movq" || !encodeNamed("movd", 8, args))
     fail("instruction '" + std::string(name) + "'");
-}
-
-std::string Assembler::run() {
-  while (error.empty() && at < text.size()) {
-    statement();
-    skipSpace();
-    if (peek() == '#')
-      statement();
-    if (at < text.size() && !accept('\n') && !accept(';'))
-      fail("text");
-  }
-  if (!jumps.empty())
-    fail("label");
-  return error;
 }
 } // namespace lamvil

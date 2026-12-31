@@ -144,6 +144,7 @@ add_library(lamvil-passes STATIC
 target_link_libraries(lamvil-passes PUBLIC lamvil-ir)
 add_library(lamvil-codegen STATIC
   CodeGen/ABI.cpp
+  CodeGen/AsmReader.cpp
   CodeGen/BranchWeights.cpp
   CodeGen/DirectCodeGen.cpp
   CodeGen/IfConversion.cpp
