@@ -45,8 +45,10 @@ TypeId Lowering::integerType(unsigned bits) {
     return i32;
   case 64:
     return i64;
-  default:
+  case 128:
     return i128;
+  default:
+    return m.getIntType(bits); // 3, 5, 6 or 7 bytes of an object in a register.
   }
 }
 
@@ -303,7 +305,7 @@ PassInfo Lowering::classifyAggregate(QualType t, bool is_result) {
     else if (classes[i] == SSE)
       p.parts[i] = rest == 2 ? f16 : rest == 4 ? f32 : f64;
     else
-      p.parts[i] = rest < 8 && std::has_single_bit(rest) ? integerType(8 * rest) : hasPointerAt(t, 8 * i) ? ptr : i64;
+      p.parts[i] = rest < 8 ? integerType(8 * rest) : hasPointerAt(t, 8 * i) ? ptr : i64;
   }
   return p;
 }

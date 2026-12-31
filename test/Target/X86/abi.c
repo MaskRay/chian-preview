@@ -15,6 +15,8 @@ typedef double V16 __attribute__((vector_size(16)));
 typedef __int128 I128;
 typedef struct { char c; } S1;
 typedef struct { char c[3]; } S3;
+typedef struct { char c[6]; } S6;
+typedef struct { char c[13]; } S13;
 typedef struct { int a; float b; } SIF;
 typedef struct { float x, y, z; } F3;
 typedef struct { double d; long l; } DL;
@@ -39,6 +41,8 @@ typedef struct __attribute__((packed)) { int a; char c; long b : 40; } Packed;
 #endif
 DEFINE(S1, s1, (S1 a, int k), { a.c += k; return a; })
 DEFINE(S3, s3, (S3 a, int k), { a.c[2] += k; return a; })
+DEFINE(S6, s6, (S6 a, int k), { a.c[5] += k; return a; })
+DEFINE(S13, s13, (S13 a, S6 b), { a.c[12] += b.c[5]; return a; })
 DEFINE(SIF, sif, (SIF a, float k), { a.a += k; a.b *= k; return a; })
 DEFINE(F3, f3, (F3 a, F3 b), { a.x += b.x; a.y -= b.y; a.z *= b.z; return a; })
 DEFINE(DL, dl, (DL a, LD b), { a.d += b.d; a.l += b.l; return a; })
@@ -87,6 +91,8 @@ DEFINE(signed char, narrow, (signed char a, unsigned short b, _Bool c), { return
 int main(void) {
   S1 a = s1((S1){5}, 300);
   S3 b = s3((S3){{1, 2, 3}}, 4);
+  S6 b6 = s6((S6){{1, 2, 3, 4, 5, 6}}, 4);
+  S13 b13 = s13((S13){{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}}, b6);
   SIF c = sif((SIF){1, 2.5f}, 3);
   F3 d = f3((F3){1, 2, 3}, (F3){4, 5, 6});
   DL e = dl((DL){1.5, 2}, (LD){3, 4.5});
@@ -102,6 +108,7 @@ int main(void) {
   S12 l = s12((S12){1, 2, 3}, (S12){4, 5, 6});
   V16 m = v16((V16){1, 2}, (V16){3, 4});
   I128 o = i128(1, (I128)3 << 70, 5, 6, (I128)7 << 65, -8);
+  printf("%d %d %d %d %d\n", b6.c[0], b6.c[4], b6.c[5], b13.c[8], b13.c[12]);
   printf("%d %d %d %g %g %g %g\n", a.c, b.c[2], c.a, c.b, d.x, d.y, d.z);
   printf("%g %ld %ld %g %g %g %g %g\n", e.d, e.l, f.l, f.d, g.lo[0], g.lo[1], g.hi[0], g.hi[1]);
   printf("%d %ld %ld %Lg %d %d %d %g %g\n", h.c[16], i.a[0], i.a[39], k.x, n, l.a, l.c, m[0], m[1]);

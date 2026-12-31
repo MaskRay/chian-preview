@@ -9,13 +9,13 @@ using HK = hir::TypeKind;
 // The type of part `i` in an object of `size` bytes. The register can be wider.
 TypeId FunctionLowering::partInMemory(const PassInfo &pass, unsigned i, uint64_t size) {
   const uint64_t rest = size - pass.offsetOf(i);
-  return pass.parts[i] == l.i64 && rest < 8 && std::has_single_bit(rest) ? l.integerType(8 * rest) : pass.parts[i];
+  return pass.parts[i] == l.i64 && rest < 8 ? l.integerType(8 * rest) : pass.parts[i];
 }
 
 // Whether the last part has more bytes than are left of an object of `size` bytes.
 bool FunctionLowering::isLargerThan(const PassInfo &pass, uint64_t size) {
   const unsigned last = pass.num_parts - 1;
-  return pass.offsetOf(last) + m.types[partInMemory(pass, last, size)].size > size;
+  return m.types[partInMemory(pass, last, size)].bits > 8 * (size - pass.offsetOf(last));
 }
 
 OpId FunctionLowering::loadPart(const Place &from, const PassInfo &pass, unsigned i) {
