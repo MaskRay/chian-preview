@@ -9,7 +9,7 @@
 // RUN: echo __NO_INLINE__ | lamvil -fno-clang -E -P -O2 -fno-inline -finline -x c - | grep -x __NO_INLINE__
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
 // RUN: lamvil -fno-clang -O2 --target=arm64-apple-macosx15 -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
-// RUN: lamvil -E -dM -fno-math-errno %s | grep '__NO_MATH_ERRNO__ 1'
+// RUN: echo __NO_MATH_ERRNO__ | lamvil -fno-clang -E -P -fno-math-errno -x c - | grep -x 1
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL
 // RUN: not lamvil -fno-clang -fsemantic-interposition -c %s -o /dev/null
