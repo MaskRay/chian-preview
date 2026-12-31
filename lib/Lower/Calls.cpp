@@ -495,20 +495,22 @@ OpId FunctionLowering::vaArg(const Node &n) {
     auto place_of = [&](OpId offset) {
       return append(Opcode::GEP, l.ptr, 0, {area, append(Opcode::ZExt, l.i64, 0, {offset})}, 1);
     };
-    if (!num_fp || (num_fp == 1 && !num_gp)) {
+    // Slots of numbers have 8 bytes and that alignment, those of floats 16.
+    if (!pass.is_high_only && (num_fp ? num_fp == 1 && !num_gp : align <= 8)) {
       address = place_of(num_fp ? fp_offset : gp_offset);
     } else {
-      // Its parts are not next to each other.
+      // Its parts are not where the object has them.
       const Place copy = temporary(type);
       address = copy.address.base;
-      OpId gp = num_gp ? place_of(gp_offset) : OpId::None, fp = place_of(fp_offset);
+      OpId gp = num_gp ? place_of(gp_offset) : OpId::None, fp = num_fp ? place_of(fp_offset) : OpId::None;
       int64_t gp_at = 0, fp_at = 0;
       for (unsigned i = 0; i != pass.num_parts; ++i) {
         const TypeId part_type = pass.parts[i];
-        const bool is_gp = m.types[part_type].kind == IK::Int;
+        const IK kind = m.types[part_type].kind;
+        const bool is_gp = kind == IK::Int || kind == IK::Ptr || kind == IK::WideInt;
         OpId from = is_gp ? pointerOffset(gp, gp_at) : pointerOffset(fp, fp_at);
         (is_gp ? gp_at : fp_at) += is_gp ? 8 : 16;
-        storeValue(loadValue(part_type, from, 8), pointerOffset(address, 8 * i), 8);
+        storeValue(loadValue(part_type, from, 8), pointerOffset(address, pass.offsetOf(i)), 8);
       }
     }
     if (num_gp)

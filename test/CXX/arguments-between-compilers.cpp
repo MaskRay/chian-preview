@@ -4,6 +4,7 @@
 // RUN: clang++ %t.ref.o %t.ref-f.o -o %t.ref && %t.ref > %t.expected
 // RUN: clang++ %t.ref.o %t.f.o -o %t.out && %t.out | diff %t.expected -
 // RUN: clang++ %t.o %t.ref-f.o -o %t.out && %t.out | diff %t.expected -
+#include <stdarg.h>
 extern "C" int printf(const char *, ...);
 struct Empty {};
 // The second half is only padding, but needs its place on the stack.
@@ -15,16 +16,49 @@ struct HighHalf {
   alignas(8) Empty e;
   long n;
 };
+struct HighFloat {
+  alignas(8) Empty e;
+  double d;
+};
+struct PointerAndDouble {
+  void *p;
+  double d;
+};
+struct Aligned {
+  alignas(16) long a;
+  long b;
+};
 struct Large {
   long a[3];
 };
 void onStack(int, int, int, int, int, int, Large l, LowHalf a, int i, HighHalf b, LowHalf c);
+void variable(int n, ...);
 #ifndef CALLER
 void onStack(int, int, int, int, int, int, Large l, LowHalf a, int i, HighHalf b, LowHalf c) {
   printf("%ld, %g %d, %d, %ld, %g %d\n", l.a[2], a.f, a.s, i, b.n, c.f, c.s);
 }
+void variable(int n, ...) {
+  va_list l;
+  va_start(l, n);
+  // Four of the six registers for numbers in the first round. Later ones are on the stack.
+  while (n--) {
+    auto a = va_arg(l, PointerAndDouble);
+    auto b = va_arg(l, HighHalf);
+    auto c = va_arg(l, HighFloat);
+    auto d = va_arg(l, LowHalf);
+    auto e = va_arg(l, Aligned);
+    printf("%ld %g, %ld, %g, %g %d, %ld %ld\n", (long)a.p, a.d, b.n, c.d, d.f, d.s, e.a, e.b);
+  }
+  va_end(l);
+}
 #else
 int main() {
   onStack(1, 2, 3, 4, 5, 6, {1, 2, 3}, {4.5, 5}, 6, {{}, 7}, {8.5, 9});
+  PointerAndDouble a{(void *)1, 2.5};
+  HighHalf b{{}, 3};
+  HighFloat c{{}, 4.5};
+  LowHalf d{5.5, 6};
+  Aligned e{7, 8};
+  variable(3, a, b, c, d, e, a, b, c, d, e, a, b, c, d, e);
 }
 #endif
