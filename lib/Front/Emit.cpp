@@ -369,9 +369,9 @@ void Unit::useCDefinition(const Fn &f) {
 void Unit::redefineName(Entity &e) {
   if (e.linkage != Linkage::External || (options.lang.isCXX() && !e.is_extern_c) || !e.attrs.rare->asm_name.empty())
     return;
-  const auto it = std::ranges::find(new_names, e.name, &std::pair<Identifier *, std::string_view>::first);
+  const auto it = std::ranges::find(new_names, e.name, &NewName::name);
   if (it != new_names.end())
-    e.attrs.ownRare(arena).asm_name = it->second;
+    e.attrs.ownRare(arena).asm_name = it->asm_name;
 }
 
 void Unit::finishC() {

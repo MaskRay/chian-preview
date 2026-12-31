@@ -2493,7 +2493,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     if (!f->is_deleted)
       noteExplicitInstantiation(*f, tree.is_extern);
     if (!f->is_deleted && !tree.is_extern)
-      u.instantiated.push_back({f, loc});
+      u.instantiated.push({f, loc});
     return true;
   }
   Lookup::Found found;
@@ -2533,7 +2533,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     return false;
   noteExplicitInstantiation(*v, tree.is_extern);
   if (!tree.is_extern)
-    u.instantiated.push_back({v, loc});
+    u.instantiated.push({v, loc});
   return true;
 }
 

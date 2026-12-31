@@ -554,7 +554,7 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
     // The class has to be complete for that.
     if (!f.type.isNoexcept() && !f.is_implicit && !f.is_defaulted && !f.is_deleted &&
         (has_condition(f) || has_condition(g)))
-      u.overriders.push_back({as<Fn>(&f), as<Fn>(&g)});
+      u.overriders.push({as<Fn>(&f), as<Fn>(&g)});
     const QualType to = g.type.element(), from = f.type.element();
     if (f.function_kind == FunctionKind::Destructor || u.overloading.isSame(from, to) || f.has_deduced_result)
       return true;

@@ -1476,7 +1476,7 @@ void Parser::parsePragma(PragmaPlace place) {
     }
   } else if (kind == "redefine_extname") {
     if (at(Tok::Identifier) && peek().is(Tok::Identifier)) {
-      u.new_names.emplace_back(t->ident, asmName(peek().ident->name));
+      u.new_names.push({t->ident, asmName(peek().ident->name)});
       if (Symbol *s = u.global.find(t->ident))
         if (Entity *e = externalOf(*s))
           u.redefineName(*e);

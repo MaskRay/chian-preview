@@ -1403,9 +1403,18 @@ public:
   // C: arrays with the last bounds that blocks gave them, which are not visible outside.
   std::unordered_map<const Var *, QualType> inner_types;
   // C23: structures that are being compared.
-  std::vector<std::pair<const Class *, const Class *>> compared_tags;
+  struct ComparedTags {
+    const Class *a, *b;
+    bool operator==(const ComparedTags &) const = default;
+  };
+  OwnedVec<ComparedTags> compared_tags;
   // Fields and using-declarations that are being made.
-  std::vector<std::pair<const Class *, const Symbol *>> members_in_progress;
+  struct MemberInProgress {
+    const Class *parent;
+    const Symbol *symbol;
+    bool operator==(const MemberInProgress &) const = default;
+  };
+  OwnedVec<MemberInProgress> members_in_progress;
   // Declarations of headers that wait until a lookup finds the symbol.
   std::unordered_map<const Symbol *, std::vector<DeclTree *>> waiting;
   uint32_t num_unnamed = 0;
@@ -1528,14 +1537,21 @@ public:
   // Of #pragma weak. In C++ this concerns later declarations in "C".
   OwnedVec<Identifier *> weak_names;
   // Of #pragma redefine_extname: names in C and those of their symbols.
-  std::vector<std::pair<Identifier *, std::string_view>> new_names;
+  struct NewName {
+    Identifier *name;
+    std::string_view asm_name;
+  };
+  OwnedVec<NewName> new_names;
   void redefineName(Entity &e);
   // Key functions that are defined "inline". Emitted in the order of the file, not in that in which they were read.
   OwnedVec<Fn *> key_functions;
   // What has a body or an initializer that nothing may use, and what only those use.
   OwnedVec<Decl *> unchecked;
   // Functions that override another one where an operand of noexcept decides whether they may.
-  std::vector<std::pair<const Fn *, const Fn *>> overriders;
+  struct Overrider {
+    const Fn *function, *overridden;
+  };
+  OwnedVec<Overrider> overriders;
   // Not of the system: declarations of headers that waited, and templates with classes as types of parameters.
   OwnedVec<DeclTree *> unnamed;
   // Definitions of functions in templates.
@@ -1543,7 +1559,11 @@ public:
   // Definitions of classes in templates.
   OwnedVec<ClassTree *> class_patterns;
   // Functions and variables with an explicit instantiation, which need a definition in the end.
-  std::vector<std::pair<const Entity *, SourceLoc>> instantiated;
+  struct Instantiated {
+    const Entity *entity;
+    SourceLoc loc;
+  };
+  OwnedVec<Instantiated> instantiated;
   // Instances of templates that are not of the system. Those of which a program only names a member are completed
   // behind the outermost declaration, for their errors, but not while a declaration that waited is read.
   OwnedVec<Class *> instances;

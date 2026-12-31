@@ -196,17 +196,17 @@ Decl *Lookup::memberAt(Class &c, Symbol &s) {
       u.instances.push(&c);
     }
     // "using typename B::T;" in B, and "int x[sizeof(((S *)0)->x)];" in S.
-    const std::pair<const Class *, const Symbol *> own(&c, &s);
+    const Unit::MemberInProgress own{&c, &s};
     const bool can_repeat = s.kind == SymbolKind::Using || s.kind == SymbolKind::Field;
     if (can_repeat && std::ranges::find(u.members_in_progress, own) != u.members_in_progress.end())
       return nullptr;
     if (can_repeat)
-      u.members_in_progress.push_back(own);
+      u.members_in_progress.push(own);
     Decl *const d = create({}, s, c.inner, &c.members);
     if (!d && u.hasErrors())
       u.setBroken(s.name);
     if (can_repeat)
-      u.members_in_progress.pop_back();
+      u.members_in_progress.pop();
     // To make it can have needed it.
     if (!c.slots[s.slot])
       c.slots[s.slot] = d;

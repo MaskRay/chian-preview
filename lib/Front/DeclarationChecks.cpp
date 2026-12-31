@@ -647,21 +647,21 @@ bool Declarations::isSameTag(QualType a, QualType b, bool is_anonymous) {
   if (x.is_union != y.is_union || x.name != y.name || (!x.name && !is_anonymous))
     return false;
   // struct S { struct S *next; }; in two scopes.
-  const std::pair<const Class *, const Class *> pair{&x, &y};
-  if (std::ranges::find(u.compared_tags, pair) != u.compared_tags.end())
+  const Unit::ComparedTags tags{&x, &y};
+  if (std::ranges::find(u.compared_tags, tags) != u.compared_tags.end())
     return true;
   const bool is_x_complete = complete(x), is_y_complete = complete(y);
   if (!is_x_complete || !is_y_complete)
     return (x.is_complete || x.is_being_defined) && (y.is_complete || y.is_being_defined);
   if (x.size != y.size || x.align != y.align)
     return false;
-  u.compared_tags.push_back(pair);
+  u.compared_tags.push(tags);
   const bool is_same = std::ranges::equal(x.fields, y.fields, [&](const Field *f, const Field *g) {
     return f->name == g->name && f->is_bit_field == g->is_bit_field && f->bit_width == g->bit_width &&
            f->align == g->align && f->is_packed == g->is_packed && f->is_anonymous == g->is_anonymous &&
            (f->is_anonymous ? isSameTag(f->type, g->type, true) : isSameInC(f->type, g->type));
   });
-  u.compared_tags.pop_back();
+  u.compared_tags.pop();
   return is_same;
 }
 
