@@ -147,3 +147,10 @@ void cleanups(int a) {
   int h CLEANUP([](int *) {}); // expected-error {{'cleanup' argument is not a function}}
   int &g CLEANUP(clean) = a; // expected-error {{'cleanup' function 'clean' parameter has type 'int *' which is incompatible with type 'int &*'}}
 }
+
+// Only alignas takes a type.
+template <class T> struct AlignedAsType {
+  int gnu __attribute__((aligned(T))); // expected-error {{'T'}}
+  int standard [[gnu::aligned(int)]]; // expected-error {{expected '('}}
+  alignas(T) int keyword;
+};

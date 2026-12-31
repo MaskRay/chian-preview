@@ -156,13 +156,8 @@ bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *s
       next();
       const InBrackets brackets(*this);
       SmallVector<ExprTree *> args;
-      if (name == "aligned" && startsType() && !peek().is(Tok::LParen)) {
-        a.type = parseTypeName();
-        if (a.type)
-          a.mask |= a.type->mask;
-      } else if (!parseList(args, Tok::RParen)) {
+      if (!parseList(args, Tok::RParen))
         return false;
-      }
       for (const ExprTree *e : args)
         a.mask |= e->mask;
       a.args = save(args);
