@@ -25,8 +25,6 @@ void Mem2Reg::access(uint32_t v, TypeId type, bool is_store, uint32_t n) {
     x.type = type;
   } else if (!canConvert(type, x.type) || !canConvert(x.type, type)) {
     x.promotable = false;
-  } else if (m.types[type].kind == TypeKind::Float) {
-    x.type = type; // The integers are copies.
   }
   if (is_store) {
     if (x.last_def != n)

@@ -458,27 +458,6 @@ define <2 x i32> @part_of_vector(<4 x i16> %0, i32 %1) {
   ret <2 x i32> %v
 }
 
-; Copies as integers do not make an integer of a floating-point variable.
-; CHECK-LABEL: @copied_double
-; CHECK:       [[S:%.*]] = phi double
-; CHECK-NEXT:  fadd double [[S]], %0
-define double @copied_double(double %0, i1 %1) {
-  %s = alloca double
-  %t = alloca double
-  store i64 0, ptr %s
-  br label %a
-a:
-  %x = load double, ptr %s
-  %y = fadd double %x, %0
-  store double %y, ptr %t
-  %c = load i64, ptr %t
-  store i64 %c, ptr %s
-  br i1 %1, label %a, label %b
-b:
-  %r = load double, ptr %s
-  ret double %r
-}
-
 ; The readers of an unchanged copy read the constant, whose alignment is less.
 @table = internal constant [8 x i32] [i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8], align 4
 @variable = internal global [8 x i32] zeroinitializer, align 4
@@ -553,4 +532,22 @@ define void @keep_copy(i64 %0) {
   call void @llvm.memcpy.p0.p0.i64(ptr %g, ptr @table, i64 32, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr @variable, ptr %g, i64 32, i1 true)
   ret void
+}
+
+; A slot of integers that has a pointer on one way and a double on another.
+; CHECK-LABEL: @pointer_or_double
+; CHECK:         [[I:%.*]] = ptrtoint ptr %1 to i64
+; CHECK:         [[P:%.*]] = phi i64 [ %2, {{.*}} ], [ [[I]], {{.*}} ]
+; CHECK-NEXT:    [[D:%.*]] = bitcast i64 [[P]] to double
+; CHECK-NEXT:    ret double [[D]]
+define double @pointer_or_double(i1 %0, ptr %1, i64 %2) {
+  %x = alloca i64
+  store i64 %2, ptr %x
+  br i1 %0, label %a, label %b
+a:
+  store ptr %1, ptr %x
+  br label %b
+b:
+  %d = load double, ptr %x
+  ret double %d
 }
