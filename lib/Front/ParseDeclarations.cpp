@@ -2543,8 +2543,13 @@ void Parser::parseBases(ClassTree &c) {
       return;
     if (!b.type)
       continue;
-    if (c.is_templated && b.type->kind == TypeTreeKind::Deduced)
-      complain(&tokens[base + b.type->extent.at], "expected class name");
+    // A template without arguments. Nothing may be inherited from it: its injected-class-name would name the template
+    // itself, whose members nobody can know.
+    if (b.type->kind == TypeTreeKind::Deduced) {
+      if (!complain(&tokens[base + b.type->extent.at], "expected class name"))
+        return;
+      continue;
+    }
     b.is_expansion = expands(b.type->mask);
     checkPacks(b.type, first, "base type");
     b.extent = extent(first);
