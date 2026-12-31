@@ -79,3 +79,24 @@ extern constexpr int ec2 = 1;
 extern "C" constexpr int ec3; // expected-error {{constexpr variable declaration must be a definition}}
 template <class T> extern constexpr T ec4; // expected-error {{constexpr variable declaration must be a definition}}
 void ec5() { extern constexpr int x; } // expected-error {{constexpr variable declaration must be a definition}}
+
+namespace literal_types {
+struct NL { ~NL(); };
+constexpr NL decl_only();
+constexpr NL deleted() = delete;
+constexpr void ok_void() {}
+constexpr NL &ok_ref(NL &x) { return x; }
+constexpr NL *ok_ptr(NL *x) { return x; }
+constexpr NL bad_ret() { return {}; } // expected-error {{constexpr function's return type}}
+constexpr auto bad_deduced() { return NL{}; } // expected-error {{constexpr function's return type}}
+constexpr int bad_param(NL) { return 0; } // expected-error {{constexpr function's 1st parameter type}}
+consteval NL bad_ce_ret() { return {}; } // expected-error {{consteval function's return type}}
+consteval int bad_ce_param(int, NL) { return 0; } // expected-error {{consteval function's 2nd parameter type}}
+struct S {
+  ~S();
+  constexpr int ok_mem() { return 1; }
+  constexpr S(NL) {} // expected-error {{constexpr constructor's 1st parameter type}}
+};
+template <class T> constexpr T dep(T x) { return x; }
+void use_dep() { (void)dep(NL{}); }
+} // namespace literal_types

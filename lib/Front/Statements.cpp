@@ -173,6 +173,13 @@ void Statements::nameParameters(const Cx &cx, const Fn &f, const FunctionTree &t
   }
 }
 
+static std::string ordinal(size_t n) {
+  const char *s = "th";
+  if (n % 100 < 11 || n % 100 > 13)
+    s = n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
+  return std::to_string(n) + s;
+}
+
 NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
   BodyState &state = *cx.state;
   const StmtTree &body = *tree.body;
@@ -183,9 +190,30 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
   nameParameters(cx, f, tree, f.params);
   if (!limitExceptions(cx, *tree.type->function))
     return Bad;
-  for (Variable *p : f.params) {
+  const bool check_literal =
+      u.options.lang.isCXX() && !u.since(LangOptions::CXX23) && !cx.is_instance && !f.is_condition &&
+      (f.is_consteval ||
+       (f.is_constexpr && (!(f.parent && f.parent->is_lambda) || (tree.specifiers && tree.specifiers->is_constexpr))));
+  auto is_non_literal = [&](QualType type) {
+    if (type->isReference() || type->is_dependent || type->kind == TypeKind::Dependent)
+      return false;
+    if (type->isVoid())
+      return !u.since(LangOptions::CXX14);
+    const QualType element = elementOf(type);
+    return element->isRecord() && element->record->is_complete && !element->record->is_literal;
+  };
+  const char *const kind_word = f.is_consteval ? "consteval" : "constexpr";
+  for (size_t i = 0; i != f.params.size(); ++i) {
+    Variable *const p = f.params[i];
     p->function = &f;
     if ((p->type->isRecord() || !u.options.lang.isCXX()) && !u.nodes.requireComplete(cx, p->type, p->loc)) {
+      is_valid = false;
+      if (!cx.errors->goOn())
+        return Bad;
+    } else if (check_literal && is_non_literal(p->type)) {
+      cx.fail(p->loc, std::string(kind_word) +
+                          (f.function_kind == FunctionKind::Constructor ? " constructor's " : " function's ") +
+                          ordinal(i + 1) + " parameter type '" + u.print(p->type) + "' is not a literal type");
       is_valid = false;
       if (!cx.errors->goOn())
         return Bad;
@@ -197,6 +225,13 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
   const bool is_deduced = u.init.containsAuto(result);
   if (!result->isVoid() && !is_deduced && !result->isReference() && !u.nodes.requireComplete(cx, result, f.loc))
     return Bad;
+  if (!is_deduced && check_literal && f.function_kind != FunctionKind::Constructor &&
+      f.function_kind != FunctionKind::Destructor && is_non_literal(result)) {
+    cx.fail(f.loc, std::string(kind_word) + " function's return type '" + u.print(result) + "' is not a literal type");
+    is_valid = false;
+    if (!cx.errors->goOn())
+      return Bad;
+  }
 
   if (state.body.scopes.empty())
     state.body.scopes.push({0, 0});
@@ -242,6 +277,11 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
     protect(state, /*has_exit=*/true);
   NodeId root = blockItems(cx, is_try ? *body.body : body, 0, nullptr);
   state.is_function_tried = false;
+  if (is_deduced && check_literal && !u.init.containsAuto(f.type.element()) && is_non_literal(f.type.element())) {
+    cx.fail(f.loc,
+            std::string(kind_word) + " function's return type '" + u.print(f.type.element()) + "' is not a literal type");
+    is_valid = false;
+  }
   if (root == Bad || !is_valid) {
     if (cx.errors->goOn())
       checkLabels(cx, body, /*has_error=*/true);
