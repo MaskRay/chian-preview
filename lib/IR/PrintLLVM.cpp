@@ -78,8 +78,6 @@ std::string Printer::str(TypeId id) const {
   case TypeKind::Other:
     if (t.bits)
       return "<" + std::to_string(t.bits) + " x i1>";
-    [[fallthrough]];
-  default:
     return "opaque";
   }
 }

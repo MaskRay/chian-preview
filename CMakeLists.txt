@@ -11,6 +11,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 # Without relocations at startup.
 add_compile_options(-Wall -Wextra -Wmissing-prototypes -fno-exceptions -fno-rtti -fno-pie)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Werror=date-time -Wimplicit-fallthrough -Wsuggest-override -Wnon-virtual-dtor
+    -Wstring-conversion -Wcast-qual -Wc++98-compat-extra-semi -Wcovered-switch-default)
+endif()
 # Fused multiply-adds, as on arm64, would change block frequencies, and with them the output.
 add_compile_options(-ffp-contract=off)
 add_link_options(-no-pie)

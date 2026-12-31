@@ -14,7 +14,7 @@ struct WrittenType {
   // What a pointer, reference, array or pointer to member has as QualType::element, and the result of a function.
   const WrittenType *element = nullptr;
   // Of a function; empty if none names a typedef.
-  std::span<const WrittenType *const> params;
+  std::span<const WrittenType *const> params = {};
 };
 
 // What only debug information needs of the source, by declaration.

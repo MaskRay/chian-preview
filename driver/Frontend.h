@@ -77,7 +77,7 @@ struct FrontendResult {
   std::string messages;
   uint32_t num_tokens = 0;
   // The keys of the headers that this compilation has checked and that are not in the table.
-  std::vector<uint64_t> checked_headers;
+  std::vector<uint64_t> checked_headers = {};
 };
 
 // Writes `source` after preprocessing to `output`; "" and "-" are the
