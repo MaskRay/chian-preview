@@ -760,6 +760,12 @@ OpId FunctionLowering::builtin(const Node &n) {
     const OpId operands[] = {v, arg(1)};
     return libraryCall(library_name("__powisf2", "__powidf2", "__powixf2"), f[v].type, operands);
   }
+  case Builtin::nan:
+  case Builtin::nanf:
+  case Builtin::nanl: {
+    const OpId operands[] = {arg(0)};
+    return libraryCall(library_name("nanf", "nan", "nanl"), l.valueType(n.type), operands);
+  }
   case Builtin::available: {
     const uint32_t version = body[args[0]].int_value;
     // The first one: macOS.

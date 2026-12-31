@@ -942,6 +942,11 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
         return u.nodes.add(cx, NodeKind::Comma, result, loc, u.nodes.toVoid(cx, args[0]),
                            builtinNode(cx, id, result, args, loc));
       break;
+    // Here the string is not a literal: the lowering calls nan(), nanf() or nanl().
+    case Builtin::nan:
+    case Builtin::nanf:
+    case Builtin::nanl:
+      return builtinNode(cx, id, result, args, loc);
     // Whether to write and the locality are constants: literals for the lowering.
     case Builtin::prefetch:
       if (args.size() > 3)

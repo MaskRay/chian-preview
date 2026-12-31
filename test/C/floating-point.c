@@ -41,4 +41,6 @@ int main(void) {
   float x = 0.1f; x += 0.2; x++; x *= 3; printf("%.9g %.17g %La\n", x, 0.1 + 0.2, 0.1L); int i = 7; i *= 1.5; i -= 0.5; printf("%d\n", i); printf("%d %d\n", isgreater(1.0, nan), isunordered(1.0, nan));
   long double l = LDBL_MAX; l = l * 2; printf("%Lg %d\n", l, l > DBL_MAX); __real__ a = 7; printf("%g %g\n", creal(a), __imag__ a); printf("%d\n", !z && !nz && one); float ff = 16777217; printf("%f %f\n", ff, (double)0x1.8p3f); 
  integers();
+  // The string of a NaN is not a literal.
+  const char *volatile payload = "42"; float fn = __builtin_nanf(payload); double dn = __builtin_nan(payload); long double ln = __builtin_nanl(payload); unsigned long bits[3] = {0}; __builtin_memcpy(&bits[0], &fn, 4); __builtin_memcpy(&bits[1], &dn, 8); __builtin_memcpy(&bits[2], &ln, 8); printf("%lx %lx %lx\n", bits[0], bits[1], bits[2]);
 }
