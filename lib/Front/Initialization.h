@@ -94,8 +94,9 @@ struct Overloading : Part {
   static bool isAssignment(Tok op);
   // The operands of the call that an assignment is.
   void evaluateFromRight(const Cx &cx, NodeId e);
-  void collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args, bool is_member_only,
-                        SmallVector<Decl *> &members, SmallVector<Decl *> &others);
+  void countAsMembers(const Cx &cx, std::span<Candidate> candidates, NodeId object, const Record *derived);
+  const Record *collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args, bool is_member_only,
+                                 SmallVector<Decl *> &members, SmallVector<Decl *> &others);
   // None if the operator is a builtin one, after converting the operands to its types.
   // `may_rewrite`: not where a comparison was already rewritten.
   NodeId overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix = false,

@@ -1361,15 +1361,19 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
         std::remove_if(candidates.begin() + first, candidates.end(), [](const Candidate &o) { return !o.function; }),
         candidates.end());
   }
-  if (object == NodeId::None || candidates.size() < 2)
+  if (object == NodeId::None || candidates.size() - first < 2)
     return;
-  // What a using-declaration names counts as a member of the class that has it.
   const Record *derived = nullptr;
-  for (const Candidate &c : candidates)
-    if (const Record *r = c.function ? c.function->parent : nullptr; r && (!derived || isDerivedFrom(*r, *derived)))
+  for (size_t i = first; i != candidates.size(); ++i)
+    if (const Record *r = candidates[i].function->parent; r && (!derived || isDerivedFrom(*r, *derived)))
       derived = r;
+  countAsMembers(cx, std::span(candidates.data(), candidates.size()).subspan(first), object, derived);
+}
+
+// What a using-declaration in the class names counts as a member of it.
+void Overloading::countAsMembers(const Cx &cx, std::span<Candidate> candidates, NodeId object, const Record *derived) {
   for (Candidate &c : candidates)
-    if (c.function && c.function->parent && c.function->parent != derived && !c.function->hasExplicitObject() &&
+    if (derived && c.function->parent && c.function->parent != derived && !c.function->hasExplicitObject() &&
         c.conversions[0].standard.is_derived_to_base && isDerivedFrom(*derived, *c.function->parent)) {
       StandardConversion &s = c.conversions[0].standard;
       s.is_derived_to_base = cx.typeOf(object)->record != derived;
@@ -1670,8 +1674,11 @@ bool Overloading::isAssignment(Tok op) {
   }
 }
 
-void Overloading::collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args,
-                                   bool is_member_only, SmallVector<Decl *> &members, SmallVector<Decl *> &others) {
+// Returns the class with using-declarations for some of the members, or null.
+const Record *Overloading::collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args,
+                                            bool is_member_only, SmallVector<Decl *> &members,
+                                            SmallVector<Decl *> &others) {
+  const Record *named_in = nullptr;
   std::string text = op == Tok::LParen     ? "operator()"
                      : op == Tok::LBracket ? "operator[]"
                      : op == Tok::CoAwait  ? "operator co_await"
@@ -1682,9 +1689,12 @@ void Overloading::collectOperators(const Cx &cx, Tok op, NodeId object, std::spa
     Class &c = as<Class>(*cx.typeOf(object)->record);
     if (u.decls.complete(c) && u.lookup.findMembers(cx, c, name, found, cx.locOf(object)))
       collectOverloads(found, members);
+    for (const Decl *d : found)
+      if (targetOf(const_cast<Decl *>(d)) != d && d->scope && d->scope->kind == DeclScope::Class)
+        named_in = as<Record>(d->scope->owner);
   }
   if (is_member_only || cx.failed())
-    return;
+    return named_in;
   // Members of the class around the expression are not found.
   SmallVector<Decl *> found;
   findOperators(cx, name, found);
@@ -1693,6 +1703,7 @@ void Overloading::collectOperators(const Cx &cx, Tok op, NodeId object, std::spa
   else
     u.lookup.byArguments(cx, name, args, found);
   collectOverloads(found, others);
+  return named_in;
 }
 
 void Overloading::findOperators(const Cx &cx, const Identifier *name, SmallVector<Decl *> &out) {
@@ -1790,13 +1801,19 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       return NodeId::None;
   const bool is_member_only = op == Tok::Equal || op == Tok::LBracket || op == Tok::LParen || op == Tok::Arrow;
   SmallVector<Decl *> members, others;
-  collectOperators(cx, op, args[0], args, is_member_only, members, others);
+  const Record *named_in = collectOperators(cx, op, args[0], args, is_member_only, members, others);
   SmallVector<NodeId> operands(args.begin(), args.end());
   if (is_postfix)
     operands.push_back(u.nodes.literal(cx, 0, u.types.intType(), loc));
   SmallVector<Candidate> candidates;
   const std::span<const NodeId> all(operands);
-  addCandidates(cx, members, operands[0], all.subspan(1), {}, false, candidates);
+  auto add_members = [&](std::span<Decl *const> list, NodeId object, std::span<const NodeId> values) {
+    const size_t first = candidates.size();
+    addCandidates(cx, list, object, values, {}, false, candidates);
+    if (named_in)
+      countAsMembers(cx, std::span(candidates.data(), candidates.size()).subspan(first), object, named_in);
+  };
+  add_members(members, operands[0], all.subspan(1));
   auto add_others = [&](std::span<Decl *const> list, std::span<const NodeId> values) {
     const size_t first = candidates.size();
     addCandidates(cx, list, NodeId::None, values, {}, false, candidates);
@@ -1826,22 +1843,22 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       size_t first = candidates.size();
       if (base != op) {
         m.clear(), o.clear();
-        collectOperators(cx, base, args[0], args, false, m, o);
+        named_in = collectOperators(cx, base, args[0], args, false, m, o);
         if (base == Tok::EqualEqual)
           erase_if(m, [&](Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_deleted; });
-        addCandidates(cx, m, args[0], all.subspan(1), {}, false, candidates);
+        add_members(m, args[0], all.subspan(1));
         add_others(o, all);
       }
       for (size_t i = first; i != candidates.size(); ++i)
         candidates[i].is_rewritten = true;
       first = candidates.size();
-      collectOperators(cx, base, args[1], reversed, false, rm, ro);
+      named_in = collectOperators(cx, base, args[1], reversed, false, rm, ro);
       // With a matching != the == is not turned around.
       if (base == Tok::EqualEqual)
         erase_if(rm, [&](Decl *d) { return hasMatchingNotEqual(cx, d); });
       if (base == Tok::EqualEqual)
         erase_if(ro, [&](Decl *d) { return hasMatchingNotEqual(cx, d); });
-      addCandidates(cx, rm, args[1], std::span(reversed).subspan(1), {}, false, candidates);
+      add_members(rm, args[1], std::span(reversed).subspan(1));
       add_others(ro, reversed);
       for (size_t i = first; i != candidates.size(); ++i) {
         candidates[i].is_rewritten = candidates[i].is_reversed = true;
