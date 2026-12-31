@@ -149,3 +149,27 @@ void f(int *q, volatile int *v, int **qq) {
   static_cast<P &&>(static_cast<int *&&>(q)); // expected-error {{int *}}
 }
 } // namespace related
+namespace arrays {
+using X = int[3];
+using F = int(int);
+struct A {
+  template <class T> operator T() const;
+  operator X() const; // expected-error {{conversion function cannot convert to an array type}}
+};
+struct B {
+  operator F() const; // expected-error {{conversion function cannot convert to a function type}}
+};
+template <class T> struct C {
+  operator T() const; // expected-error {{array type}}
+};
+C<X> c;
+struct Any {
+  template <class T> operator T() const;
+};
+char f(const X &);
+char f(F &);
+long f(F *);
+static_assert(sizeof(f(Any())) == 8);
+void g(const X &);
+void h() { g(Any()); } // expected-error {{no matching function for call to 'g'}}
+} // namespace arrays

@@ -1055,6 +1055,10 @@ bool Declarations::typed(Fn &f) {
                       : typeInC(cx, t, *f.frame, params);
   if (type && t.converted()) {
     const QualType result = u.type_trees.of(cx, *t.converted());
+    if (result && (result->isArray() || result->isFunction()))
+      return cx.fail(f.loc, std::string("conversion function cannot convert to ") +
+                                (result->isArray() ? "an array type" : "a function type")),
+             fail();
     type = result ? u.types.method(u.types.function(result, type.raw()->params, true, false), type->method_quals,
                                    type->ref_qualifier, type.isNoexcept())
                   : QualType();
