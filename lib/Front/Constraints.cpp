@@ -164,6 +164,9 @@ const ExprTree *Templates::clauseOf(const Function &f) {
 
 bool Deductions::satisfiesConstraints(const Function &cf) {
   auto &f = const_cast<Fn &>(as<Fn>(cf));
+  // The conversion of a closure to a pointer has the constraints of operator().
+  if (const Record *r = f.parent; r && r->is_lambda && !r->call_template && f.function_kind == FunctionKind::Conversion)
+    return satisfiesConstraints(*r->call_operator);
   const ExprTree *clause = Templates::clauseOf(f);
   Tmpl *const t = f.instance && f.instance->from ? &u.templates.templateOf(*f.instance->from) : nullptr;
   if (!clause && !(t && t->has_constraint))

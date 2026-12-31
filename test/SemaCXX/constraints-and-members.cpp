@@ -181,3 +181,20 @@ template <class T> struct S {
 int i = S<int>::f<1>(); // expected-error {{call to 'f' is ambiguous}}
 int j = S<int>::g<1>();
 } // namespace constraints_of_values
+// The conversion of a closure to a pointer has the constraints of its operator().
+namespace conversions_of_closures {
+int takes_pointer(void (*)(int));
+char takes_pointer(...);
+template <class T> constexpr int size() {
+  auto l = [](int) requires(sizeof(T) == 4) {};
+  return sizeof(takes_pointer(l));
+}
+static_assert(size<int>() == sizeof(int) && size<char>() == 1);
+template <class T> void use() {
+  auto l = [](int) requires(sizeof(T) == 4) {};
+  l(1);                 // expected-error {{no matching function for call to object of type}}
+  void (*p)(int) = l;   // expected-error {{no viable conversion from}}
+}
+template void use<int>();
+template void use<char>(); // expected-note {{in instantiation of}}
+} // namespace conversions_of_closures
