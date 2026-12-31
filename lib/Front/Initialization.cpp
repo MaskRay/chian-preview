@@ -1174,8 +1174,19 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       list.push_back(value);
       value = bracedList(cx, list, cx.locOf(item));
     }
-    if (type->isRecord() && type->record->is_union)
+    if (type->isRecord() && type->record->is_union) {
+      if (u.options.lang.isCXX() && !runs.empty() && runs.begin()->first != first && first < num_parts(type)) {
+        // Nothing would destroy the member that was initialized first.
+        const QualType old = type_of(type, runs.begin()->first);
+        return cx.failTo(cx.locOf(item),
+                         u.init.needsDestructor(old)
+                             ? "initializer would partially override prior initialization of object of "
+                               "type '" +
+                                   u.print(old) + "' with non-trivial destruction"
+                             : "initializer partially overrides prior initialization of this subobject");
+      }
       runs.clear();
+    }
     // What it replaces.
     auto next = runs.lower_bound(first);
     if (next != runs.begin())

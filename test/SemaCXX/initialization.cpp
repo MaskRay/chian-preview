@@ -185,3 +185,34 @@ A d = {1, 2}; // expected-error {{initializer for aggregate with no elements req
 B f = {1}; // expected-error {{initializer for aggregate with no elements requires explicit braces}}
 U u = {0}; // expected-error {{initializer for aggregate with no elements requires explicit braces}}
 } // namespace members_without_elements
+namespace two_members_of_a_union {
+struct N {
+  N();
+  ~N();
+};
+union U {
+  ~U();
+  N x;
+  float y;
+  struct {
+    int a, b;
+  } z;
+};
+struct S {
+  union {
+    int a;
+    float b;
+  };
+  int c;
+};
+U u1{.x = N{}}, u2[] = {{.y = 1}, {.z = {.a = 1, .b = 2}}};
+U u3{.x = N{}, .y = 1}; // expected-error {{initializer would partially override prior initialization of object of type}}
+S s1{.a = 1, .c = 2};
+S s2{.a = 1, .b = 2}; // expected-error {{initializer partially overrides prior initialization of this subobject}}
+void f(S);
+int f(struct T);
+struct T {
+  int a, b;
+};
+int i = f({.a = 1, .b = 2});
+} // namespace two_members_of_a_union
