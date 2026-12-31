@@ -358,7 +358,8 @@ Parser::Trial::Trial(Parser &p)
       function(p.function), slots(p.function ? p.function->num_slots : 0), cls(p.cls), depth(p.depth),
       delayed(p.delayed), num_delayed(delayed ? delayed->size() : 0), num_findings(p.findings.size()),
       invented(p.invented), num_invented(invented ? invented->size() : 0), trees(p.arena.mark()),
-      num_kept(p.u.num_kept), num_lasting(p.u.num_lasting), open_visibility(p.open_visibility) {
+      num_kept(p.u.num_kept), num_lasting(p.u.num_lasting), open_visibility(p.open_visibility),
+      visibility(p.visibility) {
   ++p.trial_depth;
 }
 
@@ -379,7 +380,7 @@ Parser::Trial::~Trial() {
   p.t = start, p.is_half_read = half, p.is_failed = failed, p.is_greater_end = outer_greater;
   p.scope = scope, p.function = function, p.cls = cls, p.depth = depth;
   p.findings.resize(num_findings);
-  p.open_visibility = open_visibility, p.visibility = p.visibilities[open_visibility].visibility;
+  p.open_visibility = open_visibility, p.visibility = visibility;
   // A class that the trial was the first to name keeps its slot.
   if (function && p.u.num_lasting == num_lasting)
     function->num_slots = slots;

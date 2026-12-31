@@ -172,3 +172,6 @@ namespace inner TV(protected) { struct S BODY; void S::f() {} int S::s; }
 }
 namespace both V(protected) TV(hidden) { struct S BODY; void S::f() {} int S::s; }
 namespace both { struct Again BODY; void Again::f() {} int Again::s; }
+
+#include "Inputs/visibility.h"
+void use_header() { in_header::V<int>().f(); }

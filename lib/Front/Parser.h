@@ -226,6 +226,8 @@ private:
     const size_t num_invented;
     const Arena::Mark trees;
     const uint32_t num_kept, num_lasting, open_visibility;
+    // A lazy read sets this without opening it.
+    const hir::Visibilities visibility;
     bool is_over = false;
 
   public:
