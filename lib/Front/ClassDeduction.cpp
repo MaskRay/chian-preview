@@ -281,44 +281,52 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
 }
 
 // [over.match.class.deduct]: the parameters of the guide of an aggregate for a list. A member whose braces are left out
-// has one for each element, and a string is taken as an array.
-static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<const NodeId> values, bool is_list) {
+// has one for each element, and a string is taken as an array. `originals`: for an alias, the parameters of the guide
+// of its class template, or empty. They decide, as in A<T, 3> an array of M elements still has a dependent bound.
+static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<const NodeId> values, bool is_list,
+                        std::span<const GuideParam> originals = {}) {
   GuideParams result;
-  auto add = [&](auto &self, QualType type, Identifier *name) -> void {
+  auto add = [&](auto &self, QualType type, QualType original, Identifier *name) -> void {
     const size_t i = result.size();
-    const QualType part = type->kind == TypeKind::RValueReference && type.element()->isArray() ? type.element() : type;
+    auto without_reference = [](QualType t) {
+      return t->kind == TypeKind::RValueReference && t.element()->isArray() ? t.element() : t;
+    };
+    const QualType part = without_reference(type), form = without_reference(original);
     if (i >= values.size() || cx.node(values[i]).is(NodeKind::BracedList)) {
       // It stays as it is.
-    } else if (part->isArray()) {
+    } else if (part->isArray() && form->isArray()) {
       // For T a[2], a string is the first element.
-      if (u.overloading.isStringForArray(cx, part, values[i]) ||
-          (!part->args.empty() && cx.node(values[i]).is(NodeKind::String) && !part.element()->isArray())) {
+      if (u.overloading.isStringForArray(cx, form, values[i]) ||
+          (!form->args.empty() && cx.node(values[i]).is(NodeKind::String) && !form.element()->isArray())) {
         type = u.types.referenceTo(u.types.qualified(part, QualType::Const), false);
-      } else if (is_list && part->args.empty() && !part->is_unbounded) {
+      } else if (is_list && form->args.empty() && !part->is_unbounded) {
         for (uint64_t n = 0; n != part->count && result.size() < values.size(); ++n)
-          self(self, part.element(), name);
+          self(self, part.element(), form.element(), name);
         return;
       }
-    } else if (is_list && !type->is_dependent && type->isRecord() && u.decls.complete(as<Class>(*type->record)) &&
+    } else if (is_list && !form->is_dependent && type->isRecord() && u.decls.complete(as<Class>(*type->record)) &&
                type->record->is_aggregate && !u.overloading.conversionTo(cx, values[i], type)) {
       for (const BaseClass &b : type->record->bases)
-        self(self, b.record->type, name);
+        self(self, b.record->type, b.record->type, name);
       for (const Field *f : type->record->fields)
         if (f->name && result.size() < values.size())
-          self(self, f->type, name);
+          self(self, f->type, f->type, name);
       return;
     }
+    // The parameter for a member of type T is a pointer if the alias has an array for T.
+    if (part->isArray() && !form->isArray())
+      type = u.types.pointerTo(part.element());
     result.push_back({type, name});
   };
-  for (const GuideParam &p : params)
-    add(add, p.type, p.name);
+  for (size_t i = 0; i != params.size(); ++i)
+    add(add, params[i].type, originals.empty() ? params[i].type : originals[i].type, params[i].name);
   params = std::move(result);
 }
 
 // The guide of an aggregate for these values, or null if the names are not all in order.
-static Tmpl *guideFor(Unit &u, const Cx &cx, Tmpl &guide, std::span<const NodeId> values, bool is_list,
+static Tmpl *guideFor(Unit &u, const Cx &cx, const Tmpl &of, Tmpl &guide, std::span<const NodeId> values, bool is_list,
                       std::span<Identifier *const> designated) {
-  GuideParams params;
+  GuideParams params, originals;
   size_t num_required = guide.function->num_required, next = 0;
   for (const Variable *p : guide.function->params)
     // For E{.a = x} only the members that are named have a parameter.
@@ -332,8 +340,13 @@ static Tmpl *guideFor(Unit &u, const Cx &cx, Tmpl &guide, std::span<const NodeId
   // A pack of base classes that has no initializers is no parameter.
   if (params.size() > 1 && values.size() < params.size() && params.back().type->kind == TypeKind::PackExpansion)
     params.pop_back();
-  if (designated.empty())
-    elideBraces(u, cx, params, values, is_list);
+  if (designated.empty()) {
+    for (const Template *g = of.guides; g; g = g->next_guide)
+      if (g != &guide && g->is_aggregate_guide && g->function->params.size() == guide.function->params.size())
+        for (size_t i = 0; i != params.size(); ++i)
+          originals.push_back({g->function->params[i]->type, nullptr});
+    elideBraces(u, cx, params, values, is_list, originals);
+  }
   Tmpl *own = u.create<Tmpl>(DeclKind::Template, guide.loc, guide.name, {});
   as<Template>(*own) = guide;
   own->env = guide.env, own->own = guide.own, own->typed = State::Known;
@@ -569,7 +582,7 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
       // As in clang and g++, the aggregate gives none next to those of the program.
       if (g->is_aggregate_guide && !guides[0]->is_implicit_guide)
         continue;
-      if (g->is_aggregate_guide && !(g = guideFor(u, cx, *g, values, is_list, designated)))
+      if (g->is_aggregate_guide && !(g = guideFor(u, cx, of, *g, values, is_list, designated)))
         continue;
       if (QualType type = classOfGuide(u, cx, t, pattern, *g, values, candidates, is_list, with_explicit, loc))
         results.push_back(type), candidates.back().guide_rank = !g->is_implicit_guide ? Candidate::OfProgram
