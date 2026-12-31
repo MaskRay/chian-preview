@@ -526,8 +526,9 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
     const SmallVector<NodeId> items = listOf(cx, e);
     if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) &&
         !cx.node(items[0]).is(NodeKind::Designator) &&
-        (cx.typeOf(items[0])->kind == TypeKind::Overload ||
-         u.overloading.isReferenceRelated(target, cx.typeOf(items[0]))))
+        (cx.typeOf(items[0])->kind == TypeKind::Overload
+             ? target->isFunction()
+             : u.overloading.isReferenceRelated(target, cx.typeOf(items[0]))))
       return bindReference(cx, type, items[0], loc);
     if (type->isLValueReference() && !Classes::isTopConst(target))
       return cx.fail(loc, "non-const lvalue reference to type '" + u.print(target) +

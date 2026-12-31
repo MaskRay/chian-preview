@@ -10,7 +10,14 @@ struct Derived : Base { using Base::Base; int d = b * 2; T u{d}; Derived(const c
 int sized(const int (&)[2]) { return 2; } int sized(const int (&)[3]) { return 3; } int moved(const Pair &) { return 1; } int moved(Pair &&) { return 2; } enum Byte : unsigned char { low, high }; enum class Scoped : long; int under(char) { return 1; } int under(int) { return 2; } enum Small : char { small }; struct Refs { const T &t; const int &i; }; int refs(const Refs &r) { return r.t.i + r.i; }
 struct Defaulted { int i; Defaulted() = default; }; struct Outside { enum E : int; int f(); static const int value = 5; }; enum Outside::E : int { first = 3, second }; int Outside::f() { return second; } constexpr int Outside::value; namespace outer { inline namespace inner { int f(int); } int g(); } int outer::f(int i) { return i + g(); } int outer::g() { return 1; }
 struct Two { int first; }; struct Three : Pair, Two {}; struct Call { int operator()() { return 3; } int operator++(int) { return 4; } };
+// A list of one function makes a temporary for a reference to a class, and binds a reference to a function to it.
+struct Handler { void (*f)(int); int tag; };
+void shout(int i) { printf("shout%d ", i); }
+void take(Handler &&h) { h.f(h.tag + 1); }
+void keep(const Handler &h) { h.f(h.tag + 2); }
+void handlers() { Handler h{}; h = {shout}; h.f(1); take({shout}); keep({&shout}); const Handler &r = {shout}; r.f(4); void (&direct)(int) = {shout}; direct(5); printf("\n"); }
 int main() {
+  handlers();
   byValue({1, 2}), byValue({3}), byValue({}, {}), byValue({4}, {5}); byReference({6, 7}), byRvalue({8}); aggregate({1, 2.5}, {{3, 4.5}, {5}, {6, 7}}); aggregate({}, {.p = {.a = 1}, .rest = {1, 2}}); aggregate({1}, {{}, 3, {}});
   printf("%d %d %d %d %d %d\n", which({1}), which({1, 2}), which({}, {1}), array({1, 2, 3}), scalar({}, {4}), one({1.0, 5})); T t; t = {5, 6}; printf("%d %d %d\n", t.i, t.j, t[{4}]); T u = defaults(); printf("%d %d\n", u.i, u.j); printf("%d %g %d\n", pair(3).a, pair(4).b, &same(t) == &t); Move m(T(7)); const int (&r)[2] = {3, 4}; const T &x{8}; int &&y = {9}; printf("%d %d %d\n", r[1], x.i, y);
   int *p = new int[3]{1, 2}; Pair *q = new Pair[2]{{1, 2}, {3}}; printf("%d %d %d\n", p[1], p[2], q[1].a); delete[] p, delete[] q; T *o = new T[3]{{1, 2}, 3}; delete[] o; printf("\n");
