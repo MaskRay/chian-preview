@@ -72,6 +72,33 @@ template <class S, class... T> auto deduced(T... t) -> decltype(A{t...}, 1);
 template <class S> long deduced(...);
 static_assert(!FromOne<B> && FromList<B> && same<decltype(deduced<int>(1)), long> && same<decltype(A{{1}, 2}), A<int>>);
 } // namespace lists_and_packs
+// The guide for copies competes with those of the program, and takes a list and an object of a derived class.
+namespace copies {
+template <class... T> struct Empty { Empty(); };
+template <class T = int> struct Defaulted { Defaulted(int, int); };
+template <class T> struct List { List(std::initializer_list<T>); List(); };
+struct Derived : List<int> {};
+template <class T> struct Guided { Guided(T); template <class U> Guided(Guided<U>); };
+Guided(Guided<int>) -> Guided<long>;
+template <class T> struct Pointer { Pointer(T); };
+struct FromInt : Pointer<int> {};
+template <class T> using ToPointer = Pointer<T *>;
+template <class T> concept HasPointer = requires(T t) { ToPointer(t); };
+static_assert(same<decltype(Empty({})), Empty<>> && same<decltype(Empty{{Empty{}}}), Empty<>>);
+static_assert(same<decltype(Defaulted({1, 2})), Defaulted<int>>);
+static_assert(same<decltype(List{Derived()}), List<int>> && same<decltype(List{Derived(), Derived()}), List<Derived>>);
+static_assert(same<decltype(Guided(Guided<int>(1))), Guided<long>> && same<decltype(Guided(Guided<char>('a'))), Guided<char>>);
+static_assert(!HasPointer<FromInt> && HasPointer<int *>);
+} // namespace copies
+// Only a class without constructors has a guide without parameters, also if it is just declared.
+namespace without_constructor {
+template <class T = int> struct Declared;
+template <> struct Declared<int> {};
+template <class... T> struct Packed { Packed(int); };
+template <class... T> auto make(T... t) -> decltype(Packed{t...}, 1);
+long make(...);
+static_assert(same<decltype(Declared()), Declared<int>> && same<decltype(make()), long> && same<decltype(make(1)), int>);
+} // namespace without_constructor
 int main() {
   elided::t();
   R r;

@@ -222,9 +222,20 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
       guide.next_guide = t.guides;
       t.guides = &guide;
     }
-  if (t.has_constructor_guides || !u.decls.typed(of) || !u.templates.definitionOf(of))
+  if (t.has_constructor_guides || !u.decls.typed(of))
     return;
-  t.has_constructor_guides = true;
+  t.has_constructor_guides = u.templates.definitionOf(of);
+  // Drop those that it had while it was only declared.
+  for (Template **g = &t.guides; *g;)
+    if ((*g)->is_implicit_guide)
+      *g = (*g)->next_guide;
+    else
+      g = &(*g)->next_guide;
+  // The copy deduction candidate, and one as from a constructor without parameters if there is no constructor.
+  addGuide(u, t, t.params, *functionWith(u, {{type, nullptr}}, 1, t.loc), false);
+  auto add_empty = [&] { addGuide(u, t, t.params, *functionWith(u, {}, 0, t.loc), false); };
+  if (!t.has_constructor_guides)
+    return add_empty();
   Class &c = &of == &t
                  ? u.templates.openClass(t)
                  : u.templates.patternClass(of, u.templates.bind(of.env, Templates::depthOf(of), type->args), type);
@@ -250,6 +261,8 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
     if (f)
       addGuide(u, t, params, *f, false);
   }
+  if (!has_constructor)
+    add_empty();
   GuideParams parts;
   if (!has_constructor && u.since(LangOptions::CXX20) && addParts(u, cx, of, c, parts)) {
     const bool has_plain = std::any_of(parts.begin(), parts.end(),
@@ -343,6 +356,18 @@ static Fn *aggregateFunction(Unit &u, const Cx &cx, const Tmpl &guide, Class &r,
 // The choice
 //===----------------------------------------------------------------------===//
 
+static bool isCopyGuide(const Tmpl &t) {
+  return t.is_implicit_guide && !t.is_aggregate_guide && !t.function->parent && !t.function->params.empty();
+}
+
+// Whether the class or a base of it is an instance of the template.
+static bool hasInstance(Unit &u, Record &r, const Tmpl &t) {
+  if (r.instance && r.instance->from == &t)
+    return true;
+  return u.decls.complete(as<Class>(r)) &&
+         std::ranges::any_of(r.bases, [&](const BaseClass &b) { return hasInstance(u, *b.record, t); });
+}
+
 // Whether `t`, a class template or an alias that stands for `pattern`, gives the class for some arguments.
 static bool isInstanceOf(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, QualType type, SourceLoc loc) {
   if (t.template_kind != Template::Alias)
@@ -388,7 +413,11 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
     if (!r.instance || (guide.is_aggregate_guide && !u.decls.complete(r)))
       return {};
     r.is_named_in = true;
-    if (guide.is_aggregate_guide) {
+    if (isCopyGuide(guide)) {
+      f = functionWith(u, {{result, nullptr}}, 1, guide.loc);
+    } else if (!guide.is_aggregate_guide && !guide.function->parent) {
+      f = as<Fn>(guide.function);
+    } else if (guide.is_aggregate_guide) {
       f = aggregateFunction(u, cx, guide, r, args);
     } else if (const Record *base = guide.function->parent; base && !base->type->is_dependent) {
       // Inherited: with the parameters that it has in the class.
@@ -443,44 +472,12 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
   for (NodeId &e : items)
     if (cx.node(e).is(NodeKind::Designator))
       designated.push_back(cx.node(e).name), e = cx.node(e).a;
-  // A copy keeps the type, unless a guide of the program is for the class itself.
-  if (items.size() == 1 && designated.empty() && cx.typeOf(items[0])->isRecord()) {
-    const Record &r = *cx.typeOf(items[0])->record;
-    if (r.instance && r.instance->from == &of && isInstanceOf(u, cx, t, pattern, r.type, loc)) {
-      for (Template *g = of.guides; g; g = g->next_guide) {
-        const std::span<const QualType> params = g->function->type->params;
-        const QualType p = params.empty() ? QualType() : params[0]->isReference() ? params[0].element() : params[0];
-        SmallVector<Candidate> found;
-        if (!g->is_implicit_guide && p && p->kind == TypeKind::TemplateId && p->decl == &of)
-          if (const QualType type = classOfGuide(u, cx, t, pattern, as<Tmpl>(*g), items, found, with_explicit, loc))
-            return type;
-      }
-      return r.type;
-    }
-  }
-  if (is_list && !items.empty() && &of == targetOf(u.lookup.inStd("initializer_list"))) {
-    // The guide for copies takes the list itself.
-    Attempt attempt(cx);
-    QualType element;
-    const bool is_same = std::all_of(items.begin(), items.end(), [&](NodeId e) {
-      // Nothing is deduced from a list in the list.
-      if (cx.node(e).is(NodeKind::BracedList))
-        return true;
-      const NodeId value = u.nodes.rvalue(attempt.cx, e);
-      const QualType type = value == Bad ? QualType() : attempt.cx.typeOf(value).unqualified();
-      element = element ? element : type;
-      return type && type->canonical == element->canonical;
-    });
-    auto fits = [&](NodeId e) {
-      return !cx.node(e).is(NodeKind::BracedList) || u.overloading.conversionTo(cx, e, element);
-    };
-    if (is_same && element && std::ranges::all_of(items, fits))
-      return u.templates.initializerListOf(cx, element, loc);
-  }
-  bool is_ambiguous = false;
   auto choose = [&](std::span<const NodeId> values, bool only_lists) -> QualType {
     SmallVector<Candidate> candidates;
     std::vector<QualType> results;
+    // Of two guides that are as good, the one with the higher rank is taken.
+    enum Rank { OfConstructorTemplate, OfConstructor, OfCopy, OfProgram };
+    std::vector<Rank> ranks;
     std::vector<Tmpl *> guides;
     // First those of the program.
     for (Template *g = of.guides; g; g = g->next_guide)
@@ -500,58 +497,45 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
       if (g->is_aggregate_guide && !(g = guideFor(u, cx, *g, values, is_list, designated)))
         continue;
       if (QualType type = classOfGuide(u, cx, t, pattern, *g, values, candidates, with_explicit, loc))
-        results.push_back(type);
+        results.push_back(type), ranks.push_back(!g->is_implicit_guide                 ? OfProgram
+                                                 : isCopyGuide(*g)                     ? OfCopy
+                                                 : g->params.size() == t.params.size() ? OfConstructor
+                                                                                       : OfConstructorTemplate);
     }
     if (candidates.empty())
       return {};
     size_t best = 0;
-    auto is_guide = [&](size_t i) { return !candidates[i].function->parent; };
     auto is_better = [&](size_t a, size_t b) {
       const int c = u.overloading.compareCandidates(candidates[a], candidates[b]);
-      return c > 0 || (!c && is_guide(a) && !is_guide(b));
+      return c > 0 || (!c && ranks[a] > ranks[b]);
     };
     for (size_t i = 1; i != candidates.size(); ++i)
       if (is_better(i, best))
         best = i;
     for (size_t i = 0; i != candidates.size(); ++i)
-      if (i != best && !is_better(best, i) && results[i]->canonical != results[best]->canonical) {
-        is_ambiguous = true;
+      if (i != best && !is_better(best, i)) {
         cx.fail(loc, "ambiguous deduction for template arguments of '" + name + "'");
         return {};
       }
     if (kind != InitKind::Direct && candidates[best].function->is_explicit) {
       cx.fail(loc, "class template argument deduction for '" + name + "' selected an explicit " +
-                       (is_guide(best) ? "deduction guide" : "constructor") + " for copy-list-initialization");
+                       (ranks[best] == OfProgram ? "deduction guide" : "constructor") +
+                       " for copy-list-initialization");
       return {};
     }
     return results[best];
   };
   QualType result;
-  if (is_list && !items.empty() && designated.empty())
+  // The value of a class made from the template is copied; it is no element.
+  auto takes_list = [&] {
+    if (items.empty())
+      return false;
+    return items.size() != 1 || !cx.typeOf(items[0])->isRecord() || !hasInstance(u, *cx.typeOf(items[0])->record, of);
+  };
+  if (is_list && designated.empty() && takes_list())
     result = choose(args.first(1), /*only_lists=*/true);
   if (!result && !cx.failed())
     result = choose(items, false);
-  if (!result && !cx.failed() && items.empty()) {
-    // All parameters may have default arguments.
-    Attempt attempt(cx);
-    result = u.templates.typeOf(attempt.cx, t, {}, loc);
-    if (attempt.failed())
-      result = {};
-  }
-  if (!result && !cx.failed() && items.size() == 1 && designated.empty() && cx.typeOf(items[0])->isRecord()) {
-    // A copy of a base.
-    auto visit = [&](auto &self, const Record &r) -> void {
-      for (const BaseClass &b : r.bases)
-        if (const Record &base = *b.record; base.instance && base.instance->from == &of)
-          is_ambiguous |= result && result != base.type, result = base.type;
-        else
-          self(self, base);
-    };
-    if (auto &r = as<Class>(*cx.typeOf(items[0])->record); u.decls.complete(r))
-      visit(visit, r);
-    if (is_ambiguous)
-      result = {};
-  }
   if (!result && !cx.failed())
     cx.fail(loc, "no viable constructor or deduction guide for deduction of template arguments of '" + name + "'");
   return result;
