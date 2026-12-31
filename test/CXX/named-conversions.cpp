@@ -204,6 +204,21 @@ void test() {
   printf("%d %d\n", (int &)c, (int &)s);
 }
 } // namespace constant_objects
+// Braces take the object that an explicit function refers to, as parentheses do.
+namespace explicit_in_braces {
+struct Value {
+  int n;
+  Value(int n) : n(n) {}
+  Value(const Value &o) : n(o.n + 1) {}
+};
+Value value = 10;
+struct Exact { explicit operator const Value &() const { return value; } };
+struct Any { template <class T> explicit operator const T &() const { return value; } };
+void test() {
+  Value a{Exact()}, b{Any()}, c((Exact()));
+  printf("%d %d %d\n", a.n, b.n, c.n);
+}
+} // namespace explicit_in_braces
 int main() {
   I i;
   const I c;
@@ -227,4 +242,5 @@ int main() {
   named_templates::test();
   references_to_numbers::test();
   constant_objects::test();
+  explicit_in_braces::test();
 }

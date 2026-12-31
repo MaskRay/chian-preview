@@ -1588,6 +1588,10 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
       if (const Conversion c = conversionToValue(cx, items[0], type);
           c && (kind == InitKind::Direct || !c.function->is_explicit))
         return copyClass(cx, type, convertByFunction(cx, items[0], c, type, loc), loc);
+    // An explicit conversion function gives what the constructor copies.
+    if (!f && !is_ambiguous && !cx.failed() && kind == InitKind::Direct && is_single &&
+        u.overloading.userConversion(cx, items[0], type, /*with_explicit=*/true))
+      return initializeDirect(cx, type, items, loc);
     if (cx.failed())
       return Bad;
     if (!f)
