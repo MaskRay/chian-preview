@@ -1072,7 +1072,7 @@ struct Expressions : Part {
   // Calls `fn` with a Cx for each element of the packs in the tree, until it returns false. False after an error.
   template <class Tree, class F> bool expand(const Cx &cx, const Tree &t, F fn, bool from_last = false);
   // An integer constant expression.
-  bool constant(const Cx &cx, const ExprTree &e, __int128 &value, const char *what);
+  bool constant(const Cx &cx, const ExprTree &e, __int128 &value, const char *what, bool may_fold = false);
   std::optional<bool> condition(const Cx &cx, const ExprTree &e, const char *what, bool is_converted = false);
   std::optional<bool> noexceptValue(const Cx &cx, const ExprTree &e);
   std::optional<bool> explicitValue(const Cx &cx, const ExprTree &e);

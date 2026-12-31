@@ -80,3 +80,44 @@ unsigned e{-1}; // expected-error {{constant expression evaluates to -1 which ca
 char f{300}; // expected-error {{constant expression evaluates to 300 which cannot be narrowed to type 'char'}}
 char g{a}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'char' in initializer list}}
 } // namespace narrowing
+
+namespace folded_const_objects {
+const double d[] = {1, 2};
+const double x = 3.5;
+struct A {
+  int v;
+};
+const A ca = {4};
+enum { e1 = int(d[1]), e2 = int(x), e3 = ca.v };
+static_assert(e1 == 2 && e2 == 3 && e3 == 4);
+int a1[int(d[1])];
+int a2[int(x)];
+int a3[ca.v];
+static_assert(sizeof(a1) == 2 * sizeof(int) && sizeof(a2) == 3 * sizeof(int) && sizeof(a3) == 4 * sizeof(int));
+struct S {
+  int bf1 : int(d[1]);
+  int bf2 : int(x);
+  int bf3 : ca.v;
+  int m[int(d[1])];
+};
+static_assert(sizeof(S::m) == 2 * sizeof(int));
+void in_function() {
+  static int sa[int(d[1])];
+  int local[int(d[1])] = {};
+  static_assert(sizeof(sa) == 2 * sizeof(int) && sizeof(local) == 2 * sizeof(int));
+}
+enum Fixed : int { ef = int(d[1]) }; // expected-error {{enumerator value is not a constant expression}}
+static_assert(int(d[1]) == 2); // expected-error {{static assertion expression is not an integral constant expression}}
+constexpr int cx = int(d[1]); // expected-error {{constexpr variable 'cx' must be initialized by a constant expression}}
+template <int N> struct T {};
+T<int(d[1])> t; // expected-error {{non-type template argument is not a constant expression}}
+union U {
+  int a;
+  float b;
+};
+constexpr U u = {1};
+enum { eu = int(u.b) }; // expected-error {{expression is not an integral constant expression}}
+int runtime();
+const double dyn[] = {1, double(runtime())};
+enum { ed = int(dyn[0]) }; // expected-error {{expression is not an integral constant expression}}
+} // namespace folded_const_objects

@@ -233,6 +233,8 @@ public:
   SourceLoc reason_loc = 0;
   // Constants of floating point and what is undefined for them, too, though the language does not say so.
   bool is_folding = false;
+  // GNU constant folding in C++: reads non-constexpr const objects with constant initializers.
+  bool is_gnu_folding = false;
   // The objects of classes that are initialized or destroyed now, from the innermost.
   struct Transition {
     Place place;

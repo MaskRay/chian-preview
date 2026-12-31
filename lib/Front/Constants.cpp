@@ -144,6 +144,23 @@ bool Constants::constantInteger(const Cx &cx, NodeId e, __int128 &value) {
   return true;
 }
 
+bool Constants::foldedInteger(const Cx &cx, NodeId e, __int128 &value) {
+  if (constantInteger(cx, e, value))
+    return true;
+  if (!u.options.lang.isCXX())
+    return false;
+  e = u.nodes.rvalue(cx, e);
+  if (e == Bad || !cx.typeOf(e)->isInteger())
+    return false;
+  ConstantValue v;
+  interpreter.is_gnu_folding = true;
+  const bool ok = evaluate(cx, cx.body(), e, v) && v.kind == ConstantValue::Int && !v.isBase();
+  interpreter.is_gnu_folding = false;
+  if (ok)
+    value = v.bits;
+  return ok;
+}
+
 std::string Constants::evaluationNote() const {
   return interpreter.reason.empty() ? "" : " (" + interpreter.reason + ")";
 }

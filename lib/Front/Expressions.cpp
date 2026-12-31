@@ -540,7 +540,7 @@ NodeId Expressions::generic(const Cx &cx, const ExprTree &e, SourceLoc loc) {
 // Constants, types, initializers
 //===----------------------------------------------------------------------===//
 
-bool Expressions::constant(const Cx &cx, const ExprTree &e, __int128 &value, const char *what) {
+bool Expressions::constant(const Cx &cx, const ExprTree &e, __int128 &value, const char *what, bool may_fold) {
   const NodeId whole = check(cx, e);
   if (whole != Bad && u.nodes.isOpen(cx, whole))
     return cx.errors->silence(), false;
@@ -560,7 +560,7 @@ bool Expressions::constant(const Cx &cx, const ExprTree &e, __int128 &value, con
     return cx.failTo(cx.loc(e.extent), "integral constant expression must have integral or unscoped enumeration type, "
                                        "not '" +
                                            u.print(cx.typeOf(n)) + "'");
-  return u.constants.constantInteger(cx, n, value) ||
+  return (may_fold ? u.constants.foldedInteger(cx, n, value) : u.constants.constantInteger(cx, n, value)) ||
          u.constants.failTo(cx, cx.loc(e.extent), std::string(what) + " is not a constant expression");
 }
 

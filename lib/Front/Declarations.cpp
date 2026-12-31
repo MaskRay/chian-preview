@@ -248,7 +248,7 @@ static FieldDecl *createField(Unit &u, const Cx &outer, VariableTree &t, const E
   if (t.bit_width && !Expressions::isDependent(cx, t.bit_width->mask)) {
     const std::string what = t.name ? "bit-field '" + std::string(t.name->name) + "'" : "anonymous bit-field";
     __int128 width = 0;
-    if (!u.exprs.constant(cx, *t.bit_width, width, "the width of a bit-field"))
+    if (!u.exprs.constant(cx, *t.bit_width, width, "the width of a bit-field", /*may_fold=*/true))
       return nullptr;
     if (!type->isInteger() && !type->is_dependent)
       return fail(what + " has non-integral type '" + u.print(type) + "'");
@@ -2071,7 +2071,8 @@ bool Declarations::complete(EnumDecl &e) {
                             "' is not allowed in a converted constant expression");
       else if (n != Bad)
         n = fixed ? u.init.convertCopy(cx, fixed, n, "converting to", at) : u.operators.contextualInteger(cx, n);
-      if (__int128 known = 0, given = 0; n != Bad && u.constants.constantInteger(cx, n, known)) {
+      if (__int128 known = 0, given = 0;
+          n != Bad && (fixed ? u.constants.constantInteger(cx, n, known) : u.constants.foldedInteger(cx, n, known))) {
         value = known;
         if (fixed && from->isInteger() && u.options.lang.isCXX() && !u.options.narrowing &&
             u.constants.constantInteger(cx, whole, given) && given != known)

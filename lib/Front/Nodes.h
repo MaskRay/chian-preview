@@ -176,6 +176,8 @@ struct Constants final : Part, InterpreterHost {
   // C: what the initializer of a static variable reads from const variables and strings becomes its value.
   bool foldStatic(const Cx &cx, NodeId &id);
   bool constantInteger(const Cx &cx, NodeId e, __int128 &value);
+  // As constantInteger, also folding reads of const objects in C++ as clang does with a warning.
+  bool foldedInteger(const Cx &cx, NodeId e, __int128 &value);
   // Why the last evaluation failed, for messages.
   std::string evaluationNote() const;
   // Reports that it did, unless it met something with an error that was reported.

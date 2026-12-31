@@ -368,7 +368,10 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
     return outer.bounds != Bounds::OfParameter && (!is_in_function || outer.bounds == Bounds::Folded) &&
            u.constants.foldInteger(cx, size, v) && (count = v.bits, true);
   };
-  if (is_cxx ? u.constants.constantInteger(cx, size, count) : is_constant_in_c()) {
+  const bool may_fold = !is_quiet_instance && !is_parameter && outer.bounds != Bounds::OfParameter &&
+                        (!is_in_function || outer.bounds == Bounds::Folded);
+  if (is_cxx ? (may_fold ? u.constants.foldedInteger(cx, size, count) : u.constants.constantInteger(cx, size, count))
+             : is_constant_in_c()) {
     const bool has_size = !element->is_dependent && !isVariable(element) && isComplete(element);
     if (count < 0)
       return cx.fail(cx.base[t.value->extent.first].loc, t.slot ? "'" + std::string(textOf(cx.base[t.slot - 1])) +

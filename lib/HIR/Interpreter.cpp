@@ -193,7 +193,7 @@ bool Interpreter::isUsable(const Variable &v) const {
     element = element.element();
   if (!element.isConst() || element.isVolatile() || v.attrs.weak)
     return false;
-  return reads_const ? v.type->isInteger() || (is_folding && element->isScalar()) : is_folding;
+  return is_folding || is_gnu_folding || (reads_const && v.type->isInteger());
 }
 
 // The object may be read or written if it returns true.
