@@ -784,7 +784,8 @@ void Initialization::constructorsOf(const Record &r, SmallVector<Decl *> &out) {
 }
 
 Conversion Initialization::conversionToValue(const Cx &cx, NodeId e, QualType type) {
-  if (e == Bad || !cx.typeOf(e)->isRecord() || u.overloading.isBaseOf(type, cx.typeOf(e)) ||
+  // No class is converted to itself or a base by a function.
+  if (e == Bad || !cx.typeOf(e)->isRecord() || u.overloading.isReferenceRelated(type, cx.typeOf(e)) ||
       !u.decls.complete(as<Class>(*cx.typeOf(e)->record)) || cx.failed())
     return {};
   SmallVector<Decl *> functions;

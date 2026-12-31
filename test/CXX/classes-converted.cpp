@@ -37,9 +37,15 @@ struct A { explicit A(Raw) {} template <class U> A(U &) { n(1); } template <clas
 struct B { explicit B(Raw) {} template <class U> B(U, int = 0) { n(4); } }; struct DB : B { DB() : B(Raw()) {} };
 void run() { A a{Raw()}; const A c{Raw()}; B b{Raw()}; DB db; P(take<A>(a)); P(take<A>(c)); P(f(a)); P(A(moved(a))); P(B(b)); P(B(db)); P(B(1)); }
 } // namespace by_value
+namespace itself {
+struct B { explicit B(Raw) {} template <class U> operator U() { n(1); return U(Raw()); } }; struct FromB { FromB(B) { n(2); } }; void f(B) { n(3); }
+struct D : B { D() : B(Raw()) {} };
+void run() { B x{Raw()}; D d; P(f({x})); P(FromB({x})); P(B{x}); P(B(x)); P(f({d})); P(B{d}); B a{x}, b = {x}, c = x; }
+} // namespace itself
 int main() {
   conditional::run();
   lists::run();
   results::run();
   by_value::run();
+  itself::run();
 }
