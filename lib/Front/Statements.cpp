@@ -1902,17 +1902,18 @@ static bool checkCleanup(Unit &u, const Cx &cx, const Variable &v, SourceLoc loc
   const std::string name = "'cleanup' function '" + u.operators.nameOf(f) + "' ";
   if (f.type->params.size() != 1)
     return cx.failTo(loc, name + "must take 1 parameter");
-  const QualType type = v.type->isReference() ? v.type.element() : v.type, to = f.type->params[0];
+  const QualType type = v.type, to = f.type->params[0];
   if (type->is_dependent || to->is_dependent)
     return true;
   if (to->isBool())
     return cx.unsupported(loc, "'cleanup' function with a parameter of type bool"), false;
-  if (to->isPointer() &&
-      (to.element()->isVoid() || (u.options.lang.isCXX() ? u.overloading.isSameUnqualified(to.element(), type)
-                                                         : u.types.areCompatible(to.element(), type))))
+  auto has_type = [&](QualType x) {
+    return u.options.lang.isCXX() ? u.overloading.isSameUnqualified(x, type) : u.types.areCompatible(x, type);
+  };
+  if (to->isPointer() && (to.element()->isVoid() || (!type->isReference() && has_type(to.element()))))
     return true;
   return cx.failTo(loc, name + "parameter has type '" + u.print(to) + "' which is incompatible with type '" +
-                            u.print(u.types.pointerTo(type)) + "'");
+                            (type->isReference() ? u.print(type) + "*" : u.print(u.types.pointerTo(type))) + "'");
 }
 
 bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t, NodeId value,

@@ -134,3 +134,15 @@ template <class T> [[clang::internal_linkage]] void with_attribute(T) {}
 extern template void with_attribute(int);
 void external();
 __attribute__((internal_linkage)) void external(); // expected-error {{'internal_linkage' attribute does not appear on the first declaration}}
+// Functions of cleanup
+void clean(int *), clean_any(void *);
+void overloaded(int *);
+void overloaded(float *);
+template <class T> void clean_template(T *);
+void cleanups(int a) {
+#define CLEANUP(...) __attribute__((cleanup(__VA_ARGS__)))
+  int b CLEANUP(clean), c CLEANUP(clean_template<int>), &d CLEANUP(clean_any) = a;
+  int e CLEANUP(overloaded); // expected-error {{'cleanup' argument 'overloaded' is not a single function}}
+  int f CLEANUP(clean_template); // expected-error {{'cleanup' argument 'clean_template' is not a single function}}
+  int &g CLEANUP(clean) = a; // expected-error {{'cleanup' function 'clean' parameter has type 'int *' which is incompatible with type 'int &*'}}
+}

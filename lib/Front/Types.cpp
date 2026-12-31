@@ -888,7 +888,13 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     enableIf(cx, t, a);
   } else if (name == "cleanup") {
     const NodeId e = t.args.empty() ? Bad : u.exprs.check(cx.unevaluated(), *t.args[0]);
-    const NodeId f = e == Bad ? Bad : u.operators.resolveName(cx.unevaluated(), e);
+    Errors quiet(u);
+    Cx there = cx.unevaluated();
+    there.errors = &quiet;
+    const NodeId f = e == Bad ? Bad : u.operators.resolveName(there, e);
+    if (f == Bad && e != Bad && t.args[0]->kind == ExprKind::Name)
+      return void(
+          cx.fail(loc, "'cleanup' argument '" + std::string(t.args[0]->name->id->name) + "' is not a single function"));
     if (f != Bad && Nodes::isOpen(cx, f))
       return cx.errors->silence();
     const Decl *d = f == Bad ? nullptr : cx.node(f).decl;
