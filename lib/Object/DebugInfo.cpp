@@ -115,6 +115,7 @@ enum : uint8_t {
   op_fbreg = 0x91,
   op_bregx = 0x92,
   op_piece = 0x93,
+  op_form_tls_address = 0x9b,
   op_call_frame_cfa = 0x9c,
   op_implicit_value = 0x9e,
   op_stack_value = 0x9f,
@@ -678,13 +679,15 @@ void DebugInfoWriter::describePlace(ByteWriter &out, const VariablePlace &p) {
   if (p.kind == VariablePlace::Constant) {
     if (p.is_address)
       out.u8(op_constu), out.uleb(p.offset);
+    else if (p.fragment_size && size <= 8) // LLDB does not know the other one in a piece.
+      out.u8(op_constu), out.uleb(p.offset), out.u8(op_stack_value);
     else
       out.u8(op_implicit_value), out.uleb(size), out.append(&p.offset, size);
     return;
   }
   if (p.kind == VariablePlace::Symbol) {
-    // Only that of a variable that is here for certain.
-    if (!is_defined[p.place])
+    // Only that of a variable that is here for certain. dsymutil moves the address as far as the function.
+    if (!is_defined[p.place] || m.target.isMacOS())
       return;
     out.u8(op_addrx), out.uleb(addAddress(p.place, p.offset));
   } else if (!p.is_address && !p.offset && p.kind != VariablePlace::FrameAddress) {
@@ -784,7 +787,9 @@ void DebugInfoWriter::writeLocation(uint32_t call, uint32_t entry, uint32_t sequ
   const bool has_address = e.value && is_defined[symbol],
              is_tls = has_address && m.symbols[symbol].tls != TLSModel::None;
   if (is_tls) {
-    location.u8(op_const8u), location.u64(0), location.u8(op_gnu_push_tls_address);
+    // The address of the descriptor, or the offset in the block of the module.
+    location.u8(op_const8u), location.u64(0);
+    location.u8(m.target.isMacOS() ? op_form_tls_address : op_gnu_push_tls_address);
   } else if (has_address) {
     location.u8(op_addrx), location.uleb(addAddress(symbol, 0));
   } else if (const std::span<const VariablePlace> all = placesOf(call, entry); !all.empty()) {
@@ -793,7 +798,8 @@ void DebugInfoWriter::writeLocation(uint32_t call, uint32_t entry, uint32_t sequ
   if (location.size())
     expression(at_location, location);
   if (is_tls)
-    value_relocs.push_back({values.size() - location.size() + 1, symbol, 0, Reloc::DTPOFF64});
+    value_relocs.push_back(
+        {values.size() - location.size() + 1, symbol, 0, m.target.isMacOS() ? Reloc::Abs64 : Reloc::DTPOFF64});
 }
 
 void DebugInfoWriter::writeEntry(uint32_t entry) {

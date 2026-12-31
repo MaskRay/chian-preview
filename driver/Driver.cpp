@@ -671,7 +671,13 @@ int Driver::run() {
     else if (link_args[i].starts_with("-x"))
       link_args[i] = "-xnone";
   link_args.push_back("-Qunused-arguments");
-  return runProcess(link_args);
+  const int code = runProcess(link_args);
+  if (code || !target.isMacOS() ||
+      !lamvil::FrontendOptions(std::span(clang_args).subspan(1), sources[0], target).has_debug_info)
+    return code;
+  // Debuggers look into the objects, which are temporary.
+  const std::string program = output.empty() ? "a.out" : output;
+  return runProcess({"dsymutil", program, "-o", program + ".dSYM"});
 }
 
 int main(int argc, char **argv) {

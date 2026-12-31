@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Compares the variables that gdb shows with those of clang -O0.
+"""Compares the variables that gdb, or on macOS lldb, shows with those of clang -O0.
 
 check-debug-info.py [options] --compiler 'lamvil -fno-clang' FILE...
 
-Each statement gets a marker in front of it, a call or a volatile store. gdb stops at each marker and reads the
+Each statement gets a marker in front of it, a call or a volatile store. The debugger stops at each marker and reads the
 variables of all frames and of the file. Calls hide that stores to memory which others see are missing or come later.
 With --kind store this shows, but variables of the file are left out: they have one place for the whole program. A
 value that the tested program shows must be that of the reference; "not known" is counted, not an error, and so is
@@ -13,6 +13,7 @@ reference is built twice, with variables set to zeros and to a pattern: what dif
 import argparse, collections, concurrent.futures, itertools, json, os, shutil, subprocess, sys, tempfile
 
 MARKER = "check_marker"
+IS_MAC = sys.platform == "darwin"
 OLD_C = ["-Wno-" + w for w in ("implicit-int", "implicit-function-declaration", "int-conversion",
                                "incompatible-pointer-types", "return-mismatch")]
 
@@ -142,6 +143,132 @@ if gdb.selected_inferior().pid:
     gdb.execute("kill", to_string=True)
 '''
 
+# Runs in lldb: the same.
+LLDB = r'''
+import json, os, lldb
+LIMIT = int(os.environ["CHECK_STOPS"])
+FLOATS = {getattr(lldb, "eBasicType" + n) for n in ("Half", "Float", "Double", "LongDouble", "FloatComplex",
+                                                    "DoubleComplex", "LongDoubleComplex")}
+
+# GetValueAsSigned() returns all 64 bits of a register, also for smaller types.
+def number_of(v, is_signed):
+    error = lldb.SBError()
+    data = v.GetData()
+    if not data.GetByteSize():
+        return None
+    raw = data.ReadRawData(error, 0, data.GetByteSize())
+    return None if error.Fail() else int.from_bytes(raw, "little", signed=is_signed)
+
+def show(v, depth=0):
+    if not v.IsValid() or v.GetError().Fail():
+        return None
+    v = v.GetNonSyntheticValue()
+    t = v.GetType().GetCanonicalType()
+    c = t.GetTypeClass()
+    if c == lldb.eTypeClassReference:
+        return show(v.Dereference(), depth + 1) if depth < 4 else "&"
+    if c == lldb.eTypeClassPointer:
+        address = number_of(v, False)
+        if address is None:
+            return None
+        if not address:
+            return "0"
+        place = v.GetTarget().ResolveLoadAddress(address)
+        symbol = place.GetSymbol()
+        offset = address - symbol.GetStartAddress().GetLoadAddress(v.GetTarget()) if symbol.IsValid() else 0
+        name = symbol.GetName() if symbol.IsValid() else ""
+        if offset and symbol.GetType() != lldb.eSymbolTypeData:
+            name = ""
+        return "%s + %d" % (name, offset) if name and not name.startswith((".", "_", "l_", "GCC_except")) else "pointer"
+    if c in (lldb.eTypeClassStruct, lldb.eTypeClassClass, lldb.eTypeClassUnion) and depth < 4:
+        r = {}
+        for i in range(v.GetNumChildren()):
+            x = v.GetChildAtIndex(i, lldb.eNoDynamicValues, False)
+            if not (x.GetName() or "").startswith("_vptr"):
+                r[x.GetName() or "#%d" % len(r)] = show(x, depth + 1)
+        return r
+    if c == lldb.eTypeClassArray and depth < 4:
+        return [show(v.GetChildAtIndex(i), depth + 1) for i in range(min(v.GetNumChildren(), 8))]
+    if t.GetBasicType() in FLOATS:
+        return v.GetValue()
+    if c in (lldb.eTypeClassBuiltin, lldb.eTypeClassEnumeration):
+        i = number_of(v, True)
+        if i is None:
+            return None
+        # An address, as the address space has it without randomization.
+        return "pointer" if 0x100000000 <= i < 0x800000000000 else str(i)
+    return "?"
+
+def variables(frame):
+    r, file = [], {}
+    seen = {}
+    line = frame.GetLineEntry().GetLine()
+    for v in frame.GetVariables(True, True, True, True, lldb.eNoDynamicValues):
+        name = v.GetName()
+        if not name or name.startswith("check_marker"):
+            continue
+        if v.GetValueType() in (lldb.eValueTypeVariableGlobal, lldb.eValueTypeVariableStatic):
+            file.setdefault(name, v)
+            continue
+        is_argument = v.GetValueType() == lldb.eValueTypeVariableArgument
+        declared = v.GetDeclaration().GetLine()
+        name = "&" * (v.GetType().GetCanonicalType().GetTypeClass() == lldb.eTypeClassReference) + name
+        if not is_argument:
+            name += ":%d" % declared
+        n = seen[name] = seen.get(name, 0) + 1
+        if is_argument or declared < line:
+            r.append(["%s/%d" % (name, n), show(v)])
+    return r, file
+
+def frames(thread, first):
+    r = []
+    file = {}
+    for f in list(thread)[first:first + 6]:
+        name = (f.GetFunctionName() or "").split("(")[0]
+        if not name:
+            break
+        values, statics = variables(f)
+        r.append([name, values])
+        file = file or statics
+        if name == "main":
+            break
+    if r:
+        r.append(["globals", [[n, show(file[n])] for n in sorted(file)[:200]]])
+    return r
+
+def check(debugger):
+    debugger.SetAsync(False)
+    target = debugger.GetSelectedTarget()
+    is_call = os.environ["CHECK_KIND"] == "call"
+    target.BreakpointCreateByName("check_marker" if is_call else "main")
+    info = lldb.SBLaunchInfo([])
+    info.AddOpenFileAction(0, "/dev/null", True, False)
+    info.AddOpenFileAction(1, "/dev/null", False, True)
+    info.AddOpenFileAction(2, "/dev/null", False, True)
+    process = target.Launch(info, lldb.SBError())
+    marker = target.FindFirstGlobalVariable("check_marker_value")
+    if not is_call:
+        target.DeleteAllBreakpoints()
+        target.WatchAddress(marker.GetLoadAddress(), 4, False, True, lldb.SBError())
+        process.Continue()
+    with open(os.environ["CHECK_OUTPUT"], "w") as out:
+        for stop in range(LIMIT if is_call else 2 * LIMIT):
+            if process.GetState() != lldb.eStateStopped:
+                break
+            thread = process.GetSelectedThread()
+            if thread.GetStopReason() not in (lldb.eStopReasonBreakpoint, lldb.eStopReasonWatchpoint):
+                break
+            value = thread.GetFrameAtIndex(0).FindVariable("number") if is_call else marker
+            number = value.GetValueAsSigned()
+            if number != -1:
+                out.write(json.dumps([number, frames(thread, is_call)]) + "\n")
+            process.Continue()
+    process.Kill()
+
+def __lldb_init_module(debugger, names):
+    check(debugger)
+'''
+
 
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, errors="replace", **kw)
@@ -167,7 +294,8 @@ def places(node, out):
 def instrument(args, path, work, is_cxx):
     clang = args.clang + ("++" if is_cxx else "")
     std = ["-std=" + args.std_cxx] if is_cxx else ["-std=" + args.std, *OLD_C]
-    text = run([clang, *std, "-w", "-E", "-P", "-I", os.path.dirname(path), path])
+    # The headers of macOS have blocks, which only clang knows.
+    text = run([clang, *std, "-w", "-E", "-P", "-fno-blocks", "-I", os.path.dirname(path), path])
     if text.returncode:
         return None
     source = os.path.join(work, "t.cpp" if is_cxx else "t.c")
@@ -207,9 +335,12 @@ def record(args, work, name, compiler, source, is_cxx):
     if r.returncode:
         return None
     env = dict(os.environ, CHECK_OUTPUT=exe + ".out", CHECK_STOPS=str(args.stops), CHECK_KIND=args.kind)
+    debugger = ["gdb", "-nx", "-batch", "-iex", "set debuginfod enabled off", "-iex", "set auto-load off", "-x",
+                args.script, exe]
+    if IS_MAC:
+        debugger = ["lldb", "-x", "-b", "-o", "command script import " + args.script, exe]
     try:
-        r = run(["gdb", "-nx", "-batch", "-iex", "set debuginfod enabled off", "-iex", "set auto-load off", "-x",
-                 args.script, exe], env=env, cwd=work, timeout=args.timeout)
+        r = run(debugger, env=env, cwd=work, timeout=args.timeout)
     except subprocess.TimeoutExpired:
         pass
     if not os.path.exists(exe + ".out"):
@@ -230,13 +361,13 @@ class Result:
         self.missing = set()
 
 
-def compare(zero, pattern, value, where, result):
+def compare(zero, pattern, value, where, result, is_part=False):
     if isinstance(zero, dict) and isinstance(pattern, dict) and isinstance(value, dict):
         for k in zero:
-            compare(zero[k], pattern.get(k), value.get(k), where + "." + k, result)
+            compare(zero[k], pattern.get(k), value.get(k), where + "." + k, result, True)
     elif isinstance(zero, list) and isinstance(pattern, list) and isinstance(value, list):
         for i, (a, b, c) in enumerate(zip(zero, pattern, value)):
-            compare(a, b, c, "%s[%d]" % (where, i), result)
+            compare(a, b, c, "%s[%d]" % (where, i), result, True)
     elif zero != pattern or zero is None:
         result.counts["unset"] += 1
     elif value is None:
@@ -245,6 +376,9 @@ def compare(zero, pattern, value, where, result):
         result.counts["right"] += 1
     elif ": &" in where:
         result.counts["old behind a reference"] += 1
+    elif IS_MAC and is_part and value in ("0", "0.0"):
+        # What is not known of an object is 0 in lldb, also in programs of clang.
+        result.counts["0 in an object"] += 1
     else:
         result.counts["wrong"] += 1
         result.wrong.append((where, zero, value))
@@ -268,7 +402,7 @@ def check(args, path):
     work = tempfile.mkdtemp(dir=args.work)
     try:
         source = instrument(args, path, work, is_cxx)
-        reference = args.clang + " -O0 -fno-math-errno -ftrivial-auto-var-init="
+        reference = args.clang + " -O0 -fno-math-errno -ffp-contract=off -ftrivial-auto-var-init="
         compilers = {"zero": reference + "zero", "pattern": reference + "pattern", "tested": args.compiler}
         runs = []
         for name, compiler in compilers.items():
@@ -321,9 +455,11 @@ def main():
     p.add_argument("--keep", action="store_true", help="keep the programs")
     p.add_argument("files", nargs="+")
     args = p.parse_args()
+    # The python3 of macOS sets it, and lamvil does not support it.
+    os.environ.pop("CPATH", None)
     args.work = tempfile.mkdtemp(prefix="check-debug-info.")
     args.script = os.path.join(args.work, "script.py")
-    open(args.script, "w").write(GDB)
+    open(args.script, "w").write(LLDB if IS_MAC else GDB)
     marker = os.path.join(args.work, "marker.c")
     open(marker, "w").write("volatile int check_marker_value;\nvoid check_marker(int number) {}\n")
     run([args.clang, "-g", "-c", marker, "-o", os.path.join(args.work, "marker.o")])

@@ -109,7 +109,7 @@ void MachObjectWriter::addJumpTables(const Definition &d, const FunctionCode &co
   }
 }
 
-void MachObjectWriter::addFunction(const Definition &d, const Func &, const FunctionCode &code) {
+void MachObjectWriter::addFunction(const Definition &d, const Func &f, const FunctionCode &code) {
   OwnedVec<uint32_t> constant_symbols;
   for (const MConstant &c : code.constants)
     constant_symbols.push(constantSymbol(c));
@@ -132,6 +132,7 @@ void MachObjectWriter::addFunction(const Definition &d, const Func &, const Func
   symbol(d.symbol) = {.section = n, .value = offset, .is_retained = d.is_retained};
 
   const FunctionInfo &info = m.functions[d.function];
+  debug.addFunction(info, d.symbol, 0, f, code);
   if (!info.has_unwind_table && code.pads.empty())
     return;
   uint32_t table = 0;
@@ -288,6 +289,23 @@ void MachObjectWriter::addStructors() {
   }
 }
 
+void MachObjectWriter::addDebugSections() {
+  debug.write();
+  for (uint32_t i = 0; i != DebugWriter::num_sections; ++i) {
+    DebugWriter::Section &from = debug.sections[i];
+    if (!from.content.size())
+      continue;
+    Section &s = section(getSection("__DWARF", "__debug_" + std::string(DebugWriter::names[i]), S_ATTR_DEBUG));
+    s.content = std::move(from.content);
+    // The linker does not merge these sections, so an offset in one is a number.
+    for (const Fixup &x : from.relocs)
+      if (x.type == Reloc::Abs32)
+        s.content.set32(x.offset, x.addend);
+      else
+        s.relocs.push(x);
+  }
+}
+
 // The linker removes names that begin with l.
 std::string MachObjectWriter::nameOf(uint32_t n) const {
   if (n >= first_local_symbol)
@@ -310,6 +328,7 @@ ByteWriter MachObjectWriter::finish(std::string &message) {
   for (const Definition &d : m.definitions)
     if (d.kind == Definition::Alias || d.kind == Definition::IFunc)
       addAlias(d);
+  addDebugSections();
   if (!error.empty()) {
     message = error;
     return {};
@@ -409,6 +428,14 @@ ByteWriter MachObjectWriter::write() {
     for (const Fixup &x : s.relocs) {
       const uint32_t number =
           x.symbol >= first_local_symbol ? local_numbers[x.symbol - first_local_symbol] : numbers[x.symbol];
+      // LLDB reads these sections from the object file and does not apply relocations.
+      if (s.segment == "__DWARF" && symbols[x.symbol].section < common) {
+        const Section &to = sections[symbols[x.symbol].section];
+        const uint64_t address = to.address + symbols[x.symbol].value + x.addend;
+        memcpy(&s.content.bytes[x.offset], &address, 8);
+        add_reloc(x.offset, to.number, false, 3, /*is_extern=*/false, ARM64_RELOC_UNSIGNED);
+        continue;
+      }
       if (x.type == Reloc::Abs64) {
         memcpy(&s.content.bytes[x.offset], &x.addend, 8);
         add_reloc(x.offset, number, false, 3, true, ARM64_RELOC_UNSIGNED);

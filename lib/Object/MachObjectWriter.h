@@ -63,6 +63,7 @@ private:
   void addAlias(const Definition &d);
   void addConstants();
   void addStructors();
+  void addDebugSections();
   std::string nameOf(uint32_t symbol) const;
   ByteWriter write();
 
