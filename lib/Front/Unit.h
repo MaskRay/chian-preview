@@ -789,7 +789,7 @@ private:
   // C23. The types of members have to be the same, not only compatible.
   bool isSameInC(QualType a, QualType b);
   bool checkRepeated(const Cx &cx, const Decl &d, Symbol *first);
-  void defineC(Fn &f);
+  void defineC(Fn &f, const FunctionTree &t);
   void defineC(Var &v, const VariableTree &t);
   void declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScope *scope);
 

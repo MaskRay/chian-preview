@@ -2681,7 +2681,7 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
   if (definesAlias(u, f, t))
     return;
   if (!u.options.lang.isCXX())
-    return defineC(f);
+    return defineC(f, t);
   if (!f.is_inline || !f.attrs.rare->asm_name.empty())
     u.unit.definitions.push_back(&f);
   // Arm: one that turns out to be inline does not decide where the virtual table goes.
@@ -2702,11 +2702,15 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
     u.unchecked.push(&f);
 }
 
-void Declarations::defineC(Fn &f) {
-  if ((f.checked != State::Unknown || f.is_deferred) && !f.is_available_externally)
+void Declarations::defineC(Fn &f, const FunctionTree &t) {
+  // GNU: a definition replaces an "extern inline" one of gnu_inline, and no other.
+  const bool replaces = f.is_available_externally && (u.options.gnu89_inline || f.attrs.gnu_inline);
+  if ((f.checked != State::Unknown || f.is_deferred) && !replaces)
     return u.loud.report(f.loc, "redefinition of '" + std::string(f.name->name) + "'");
-  // GNU: the definition replaces an inline one.
-  if (std::exchange(f.is_available_externally, false)) {
+  if (replaces) {
+    // Unless the new one is "extern inline", too, it is external: the old "inline" does not count.
+    f.is_gnu_external |= !(t.specifiers && t.specifiers->is_inline && t.specifiers->storage == Storage::Extern);
+    f.is_available_externally = false;
     u.deferred.shrink(uint32_t(std::remove(u.deferred.begin(), u.deferred.end(), &f) - u.deferred.begin()));
     delete std::exchange(f.body, nullptr);
     f.checked = State::Unknown;

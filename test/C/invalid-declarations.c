@@ -75,3 +75,7 @@ void repeated(int n) {
   typedef int V[n]; // expected-error {{redefinition of typedef for variably-modified type}}
   { typedef int V[n], W[n]; }
 }
+
+// Only a "gnu_inline" definition can be replaced.
+inline int twice(void) { return 1; }
+int twice(void) { return 2; } // expected-error {{redefinition of 'twice'}}

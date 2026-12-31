@@ -2,6 +2,8 @@
 // RUN: clang -w -std=gnu99 -Wno-implicit-int -Wno-implicit-function-declaration %s -o %t.ref
 // RUN: lamvil -w -std=gnu99 -Wno-implicit-int -Wno-implicit-function-declaration -fno-clang -verify %s -o %t.O0 && lamvil -w -std=gnu99 -Wno-implicit-int -Wno-implicit-function-declaration -fno-clang -verify -O2 %s -o %t.O2
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
+// RUN: llvm-nm %t.O0 | FileCheck %s --check-prefix=NM
+// NM-NOT: inline_only
 #include <stdio.h>
 #pragma weak missing
 extern int missing(void);
@@ -19,6 +21,12 @@ old(list, c, f) const char *const list; char c; float f; { return list[1] + c + 
 volatile_first(n) volatile int n; { return n * 2; }
 int after(); int after(int); int after(n) int n; { return n + 1; }
 int bounds(int n, int a[*]); int bounds(int n, int a[n]) { return sizeof(int[n]) + a[n - 1]; }
+
+// GNU: a definition replaces an inline one and is external, unless it is "extern inline", too.
+extern inline __attribute__((gnu_inline)) int replaced(void) { return 1; }
+int replaced(void) { return 2; }
+extern inline __attribute__((gnu_inline)) int inline_only(void) { return 1; }
+extern inline int inline_only(void) { return 2; }
 
 // Tags have names of their own, and those in parameters belong to the function.
 struct x { char c[7]; }; enum y { x = 3 }; typedef struct x y;
@@ -59,6 +67,6 @@ int main() {
   printf("%d %d %d %d\n", old("abc", 'c', 2.5), volatile_first(4), after(1), bounds(3, three));
   printf("%d %d %d\n", tags(&s, 0), in_member(), x);
   { int h = hidden(); printf("%d %d %d %d %d %d\n", h, composite[2], known(), twice(4), undeclared(), declared_now()); }
-  printf("%d %d %d\n", scopes(1), variable(2), deduced());
+  printf("%d %d %d %d\n", scopes(1), variable(2), deduced(), replaced());
   return 0;
 }
