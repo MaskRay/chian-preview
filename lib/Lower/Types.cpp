@@ -337,6 +337,9 @@ static PassInfo classify(Lowering &l, QualType t, bool is_result, auto aggregate
     return p;
   }
   if (t->isVector()) {
+    // clang passes the elements in registers of the x87.
+    if (t.element()->kind == HK::LongDouble)
+      l.fail("vector of long double as an argument or result");
     const uint64_t size = sizeOf(t);
     if (size > 16 || (size == 8 && t.element()->kind == HK::Double && !is_aapcs64)) {
       p.kind = PassInfo::Memory, p.num_parts = 0;

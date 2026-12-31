@@ -11,6 +11,8 @@ typedef float f2 __attribute__((vector_size(8)));
 typedef float f8 __attribute__((vector_size(32)));
 typedef long l2 __attribute__((vector_size(16)));
 typedef unsigned long u2 __attribute__((vector_size(16)));
+typedef long double L2 __attribute__((vector_size(32)));
+typedef __int128 Q2 __attribute__((vector_size(32)));
 struct Large { double d[9]; };
 #define COMPLEX(c) printf("%g %g\n", (double)__real(c), (double)__imag(c))
 
@@ -56,8 +58,18 @@ static void comparisons(double a, float b) {
   printf("%d %d\n", __builtin_isless(a, b) + 1, __builtin_isgreater(a, __builtin_nan("")));
 }
 
+// Elements for which the IR has no vectors, also of variables that nothing reads.
+static void largeElements(int c, long double a) {
+  L2 unused, v = {a, 2}, w = c ? v + v : -v;
+  Q2 q = {c, 9}, r = ({ Q2 x = q; x[0] = x[1] * 3; x; }) - q;
+  w[0] /= 4;
+  printf("%zu %Lg %Lg %d %d\n", sizeof unused, w[0], w[1], (int)r[0], (int)r[1]);
+}
+
 int main() {
   statementExpressions(3);
+  largeElements(0, 1.5L);
+  largeElements(1, 1.5L);
   comparisons(1, 2);
   lists(5);
   conditions(0, (l2){-1, 2}, (u2){3, 4}, (f2){5, 6});

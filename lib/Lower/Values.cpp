@@ -86,11 +86,15 @@ OpId FunctionLowering::newStackSlot(TypeId type, uint32_t align) {
   return id;
 }
 
-OpId FunctionLowering::newSlot(QualType type) {
-  const bool is_value = !isInMemory(type) && !type->isComplex() && type->kind != HK::Atomic;
-  const uint64_t size = isComplete(type) ? sizeOf(type) : 0;
-  return newSlot(is_value ? l.memoryType(type) : m.getBytesType(size), alignOf(type));
+TypeId FunctionLowering::slotType(QualType type) {
+  // The IR has no vectors of bool, long double and __int128.
+  const bool has_type = !type->isVector() || (!type.element()->isBool() && sizeOf(type.element()) <= 8);
+  if (has_type && !isInMemory(type) && !type->isComplex() && type->kind != HK::Atomic)
+    return l.memoryType(type);
+  return m.getBytesType(isComplete(type) ? sizeOf(type) : 0);
 }
+
+OpId FunctionLowering::newSlot(QualType type) { return newSlot(slotType(type), alignOf(type)); }
 
 uint32_t FunctionLowering::alignOfSlot(const Variable &v) const {
   uint32_t align = std::max(alignOf(v.type), v.attrs.align);
@@ -110,8 +114,7 @@ OpId FunctionLowering::slotOf(const Variable &v) {
       v.slot = uint32_t(resultPlace().address.base);
       return OpId(v.slot);
     }
-    const bool is_value = !isInMemory(v.type) && !v.type->isComplex() && v.type->kind != HK::Atomic;
-    v.slot = uint32_t(newSlot(is_value ? l.memoryType(v.type) : m.getBytesType(sizeOf(v.type)), alignOfSlot(v)));
+    v.slot = uint32_t(newSlot(slotType(v.type), alignOfSlot(v)));
   }
   return OpId(v.slot);
 }

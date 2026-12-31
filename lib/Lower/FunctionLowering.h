@@ -272,6 +272,7 @@ class FunctionLowering {
   OpId newSlot(TypeId type, uint32_t align);
   // Never in the frame of a coroutine: it has no value after a suspension.
   OpId newStackSlot(TypeId type, uint32_t align);
+  TypeId slotType(QualType type);
   OpId newSlot(QualType type);
   OpId slotOf(const Variable &v);
   uint32_t alignOfSlot(const Variable &v) const;
