@@ -1850,6 +1850,8 @@ bool Declarations::complete(Class &c) {
   const bool is_in_template = Classes::isInTemplate(c);
   std::vector<Field *> fields;
   std::vector<Fn *> functions;
+  // [temp.inst]/3 leaves the members of a class for a use, but those of a local class are made with the function.
+  const bool checks_members = !is_in_template || (c.is_local && !c.is_open && !c.instance && !c.is_lambda);
   SmallVector<const Decl *> friends;
   auto fail = [&] {
     c.is_being_defined = false, c.completed = State::Failed;
@@ -1933,7 +1935,7 @@ bool Declarations::complete(Class &c) {
           c.fields = u.arena.copy(std::span<Field *const>(fields));
       } else
         cx.errors->silence();
-      if (!is_in_template && as<FieldDecl>(d)->tree->style != InitStyle::None)
+      if (checks_members && as<FieldDecl>(d)->tree->style != InitStyle::None)
         u.unchecked.push(d);
       break;
     case DeclKind::Function: {
@@ -1952,7 +1954,7 @@ bool Declarations::complete(Class &c) {
           u.unit.definitions.push_back(&f);
         if (f.attrs.used && !c.instance)
           u.client.first_uses.push_back(&f);
-        if (!is_in_template)
+        if (checks_members)
           u.unchecked.push(&f);
       } else if (!is_in_template && hasLateOperand(*as<FunctionTree>(m))) {
         u.unchecked.push(&f);
@@ -1972,7 +1974,7 @@ bool Declarations::complete(Class &c) {
       break;
     }
     case DeclKind::Record:
-      if (!is_in_template && as<ClassTree>(m)->is_definition)
+      if (checks_members && as<ClassTree>(m)->is_definition)
         complete(as<Class>(*d));
       break;
     case DeclKind::Enum:
@@ -2539,7 +2541,7 @@ void Declarations::checkUnused(Decl &d) {
           return;
       }
     if (f.checked == State::Unknown && f.tree && f.tree->definition && (f.is_noted || !f.is_defaulted) &&
-        !(f.instance && f.instance->is_extern && !f.is_inline))
+        !(f.instance && f.instance->is_extern && !f.is_inline) && u.deduction.satisfiesConstraints(f))
       checkBody(f);
     u.emission.freeBody(f);
     return;
