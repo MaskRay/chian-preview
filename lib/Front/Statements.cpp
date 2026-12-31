@@ -810,8 +810,7 @@ bool Statements::checkCases(const Cx &cx) {
 // A converted constant expression.
 NodeId Statements::caseValue(const Cx &cx, const ExprTree &tree) {
   const SourceLoc loc = cx.loc(tree.extent);
-  const QualType type = cx.state->switches.back().type;
-  QualType to = cx.state->switches.back().condition_type;
+  const QualType type = cx.state->switches.back().type, to = cx.state->switches.back().condition_type;
   if (!u.options.lang.isCXX()) {
     __int128 value = 0;
     return u.exprs.constant(cx, tree, value, "case value") ? u.nodes.constant(cx, value, type, loc) : Bad;
@@ -819,14 +818,12 @@ NodeId Statements::caseValue(const Cx &cx, const ExprTree &tree) {
   NodeId e = u.exprs.check(cx, tree);
   if (e == Bad || isOpen(cx, e))
     return e;
+  // The value is read even so, and a lambda need not capture the constant.
+  if (to->kind == TypeKind::Dependent)
+    return u.nodes.rvalue(cx, e) == Bad ? Bad : u.nodes.open(cx, loc);
   if (cx.typeOf(e)->isRecord() && (e = u.operators.contextualInteger(cx, e)) == Bad)
     return Bad;
   const QualType from = cx.typeOf(e);
-  if (to->kind == TypeKind::Dependent) {
-    if (from->isEnum())
-      return u.nodes.open(cx, loc);
-    to = type;
-  }
   const bool is_scoped = (from->isEnum() && from->enumeration->is_scoped) || to->isEnum();
   __int128 value = 0;
   if (from->isReal() && !from->isInteger())

@@ -108,3 +108,14 @@ struct TwoIntegers {
 void two_integers(TwoIntegers x) {
   switch (x) {} // expected-error {{multiple conversions from switch condition type 'TwoIntegers' to an integral or enumeration type}}
 }
+
+// The type of the condition is not known here, so nothing is converted to it.
+template <class T> void unknownCondition(T x) {
+  switch (x.f()) { case -1ul: case 1ul << 40: case 2.5: ; }
+  switch (*x) { case -1ul: ; }
+}
+template <class T> void knownCondition(T x) {
+  switch (x) { case -1ul: ; } // expected-error {{which cannot be narrowed to type 'int'}}
+}
+template void knownCondition(unsigned long);
+template void knownCondition(int); // expected-note {{}}
