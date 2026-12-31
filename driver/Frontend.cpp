@@ -181,11 +181,11 @@ static bool isIgnored(std::string_view arg) {
   return std::find(std::begin(names), std::end(names), arg) != std::end(names);
 }
 
-static void addDirectories(const char *list, std::vector<IncludeDirectory> &dirs) {
+static void addDirectories(const char *list, std::vector<IncludeDirectory> &dirs, bool is_system = true) {
   std::string_view s = list;
   while (!s.empty()) {
     size_t n = std::min(s.find(':'), s.size());
-    dirs.push_back({std::string(s.substr(0, n)), true});
+    dirs.push_back({n ? std::string(s.substr(0, n)) : ".", is_system});
     s.remove_prefix(std::min(n + 1, s.size()));
   }
 }
@@ -514,8 +514,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   bool is_cxx = language.empty() || language == "none" ? extension != ".c" && extension != ".i" : language == "c++";
   if (extension == ".i" || extension == ".ii" || language.ends_with("cpp-output"))
     reject("preprocessed input");
-  if (getenv("CPATH") || getenv(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH"))
-    reject("CPATH");
+  if (getenv(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH"))
+    reject(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH");
   lang.standard = is_cxx ? LangOptions::CXX17 : LangOptions::C17;
   if (LangOptions with = lang; !standard.empty()) {
     if (parseStandard(standard, with) && with.isCXX() == is_cxx)
@@ -553,6 +553,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   lowering.exceptions = preprocessor.exceptions, lowering.rtti = preprocessor.rtti;
 
   std::vector<IncludeDirectory> &dirs = preprocessor.directories;
+  // Behind those of -I. Apple's python3 sets it for what it starts.
+  if (const char *const list = getenv("CPATH"); list && *list)
+    addDirectories(list, dirs, false);
   if (has_standard_dirs && target.isMacOS()) {
     const std::vector<IncludeDirectory> standard_dirs = macOSDirectories(sdk, has_cxx_dirs, is_cxx);
     system.insert(system.end(), standard_dirs.begin(), standard_dirs.end());

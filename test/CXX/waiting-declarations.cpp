@@ -2,7 +2,7 @@
 // RUN: lamvil++ -fno-clang -I %S/Inputs %s -o %t && %t | FileCheck %s
 // Only declarations of system headers wait.
 // RUN: lamvil++ -fno-clang -isystem %S/Inputs %s -o %t && %t | FileCheck %s
-// RUN: lamvil++ -fno-clang -DTEMPLATE -isystem %S/Inputs -c %s -o /dev/null
+// RUN: env CPATH=/none:%S/Inputs lamvil++ -fno-clang -DTEMPLATE -c %s -o /dev/null
 extern "C" int printf(const char *, ...);
 #include <waiting.h>
 namespace n {
