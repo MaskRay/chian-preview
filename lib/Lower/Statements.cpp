@@ -373,11 +373,13 @@ void FunctionLowering::returnCall(const Node &call) {
   const bool has_cleanup = std::ranges::any_of(cleanups, [](const Cleanup &c) {
     return (c.is_normal || c.is_jumping) && c.kind != Cleanup::RestoreStack && c.kind != Cleanup::EndLifetime;
   });
-  if (has_cleanup || result_adjustment || result_info.kind == PassInfo::Memory) {
+  if (has_cleanup || result_adjustment) {
     l.fail("'musttail' in this function");
     return unreachable();
   }
-  const OpId v = this->call(call, nullptr, /*must_tail=*/true);
+  const bool in_memory = result_info.kind == PassInfo::Memory;
+  const Place result = in_memory ? resultPlace() : Place();
+  const OpId v = this->call(call, in_memory ? &result : nullptr, /*must_tail=*/true);
   if (f[v].opc != Opcode::Call)
     l.fail("'musttail' for this function");
   if (info.result == l.void_type)

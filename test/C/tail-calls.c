@@ -16,6 +16,16 @@ int shared(int x) {
   return r;
 }
 
+// The callee writes the result in memory and returns its address.
+// CHECK-LABEL: <in_memory>:
+// CHECK-NOT:     call
+// CHECK:         jmp {{.*}} <
+// CHECK-LABEL: <discarded>:
+// CHECK:         call
+struct Large { long a[4]; } large(int);
+struct Large in_memory(int x) { return large(x + 1); }
+void discarded(int x) { large(x); }
+
 // The object is in the frame until keep(&a) returns; an early way out leaves
 // before anything has its address.
 // CHECK-LABEL: <early>:

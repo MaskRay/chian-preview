@@ -1177,8 +1177,7 @@ void InstructionSelector::selectCall(OpId op) {
 // Whether `call` can be a jump in place of the return `ret`.
 bool InstructionSelector::isTailCall(OpId op, OpId ret) {
   const Op &def = (*f)[op];
-  if (def.opc != Opcode::Call || info->no_tail_calls || sret_arg != OpId::None || out->is_vararg ||
-      out->has_dynamic_stack)
+  if (def.opc != Opcode::Call || info->no_tail_calls || out->is_vararg || out->has_dynamic_stack)
     return false;
   const CallInfo &call = m.calls[def.extra];
   if (call.kind != Intrinsic::None && !isLibraryFunction(call.kind))
@@ -1189,9 +1188,17 @@ bool InstructionSelector::isTailCall(OpId op, OpId ret) {
   const ABIInfo &abi = m.abis[call.abi], &own = m.abis[info->abi];
   if (abi.result != own.result || abi.unsupported)
     return false;
-  for (const ParamInfo &p : m.params.slice(abi.first_param, abi.num_params))
-    if (p.is_byval || p.is_sret)
+  // A result in memory goes where the caller of this function wants its own.
+  OpId sret = OpId::None;
+  for (uint32_t i = 0; i != abi.num_params; ++i) {
+    const ParamInfo &p = m.params[abi.first_param + i];
+    if (p.is_byval)
       return false;
+    if (p.is_sret)
+      sret = opOf(f->operand(op, i));
+  }
+  if (sret != sret_arg)
+    return false;
   if ((*f)[ret].numOperands()) {
     OpId v = f->operand(ret, 0);
     const ValueTy &ty = typeOf(v);

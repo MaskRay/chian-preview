@@ -852,7 +852,7 @@ void DirectCodeGen::compileCall(OpId op) {
   }
   // Nothing may be on the stack, and what it returns is where the caller returns it.
   if (call.must_tail && (def.opc != Opcode::Call || (*f)[f->next(op)].opc != Opcode::Ret || s.stack_size ||
-                         sret_arg != OpId::None || abi.result != m.abis[info->abi].result))
+                         abi.result != m.abis[info->abi].result))
     return fail("tail call");
   uint32_t pad = def.opc == Opcode::Invoke ? padFor(f->succs(def.block)[1]) : no_pad;
   lowerCall(s, args, callee, 0, op, abi.is_vararg, call.may_unwind, pad, call.must_tail);

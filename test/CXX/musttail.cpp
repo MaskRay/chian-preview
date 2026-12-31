@@ -130,6 +130,33 @@ template <class X> X t(X x, int n) {
     return x;
   TAIL return t(X(x + 1), n - 1);
 }
+// Results in memory.
+struct Big {
+  long a[5];
+};
+struct Copied {
+  int x = 0;
+  Copied() = default;
+  Copied(const Copied &o) : x(o.x + 1) {}
+};
+Big big(int n, long x) {
+  if (!n)
+    return {{x, 1, 2, 3, x}};
+  TAIL return big(n - 1, x + 1);
+}
+Copied copied(int n) {
+  if (!n)
+    return Copied();
+  TAIL return copied(n - 1);
+}
+struct T {
+  long k;
+  Big m(int n) {
+    if (!n)
+      return big(3, k);
+    TAIL return m(n - 1);
+  }
+};
 int main() {
   const int M = 3000000;
   V o;
@@ -147,4 +174,5 @@ int main() {
   printf("%d %d %d\n", add(code, 0, &count), five(M, 1, 2, 3, 4, 5), ne(M));
   W w;
   printf("%d %d %g %d\n", w.go(M), c(), t(1.5, M), t<char>(1, 20));
+  printf("%ld %d %ld\n", big(M, 1).a[4], copied(M).x, T{9}.m(M).a[0]);
 }
