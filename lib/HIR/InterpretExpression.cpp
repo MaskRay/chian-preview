@@ -421,6 +421,43 @@ static const Field *initializedMember(const Record &r, const Init &init, QualTyp
   return found;
 }
 
+// `init` is a value for the part of an object at `offset` in `type`: sets the active members of the unions around it.
+static void setActiveIn(ConstantObject &o, uint64_t base, QualType type, uint64_t offset, const Init &init,
+                        QualType value_type) {
+  while (type->isArray()) {
+    if (type->is_unbounded || type->is_variable)
+      return;
+    const uint64_t step = sizeOf(type.element());
+    if (!step)
+      return;
+    const uint64_t index = offset / step;
+    if (index >= type->count)
+      return;
+    base += index * step;
+    offset %= step;
+    type = type.element();
+  }
+  if (!type->isRecord())
+    return;
+  const Record &r = *type->record;
+  if (r.is_union) {
+    if (!offset)
+      if (const Field *f = initializedMember(r, init, value_type)) {
+        o.setActive(base, r, *f);
+        if (!f->is_bit_field && f->type->canonical != value_type->canonical)
+          setActiveIn(o, base, f->type, 0, init, value_type);
+      }
+    return;
+  }
+  for (const BaseClass &b : r.bases)
+    if (!b.is_virtual && offset >= b.offset && offset < b.offset + b.record->data_size)
+      setActiveIn(o, base + b.offset, b.record->type, offset - b.offset, init, value_type);
+  for (const Field *f : r.fields)
+    if ((f->type->isRecord() || (f->type->isArray() && !f->type->is_unbounded && !f->type->is_variable)) &&
+        offset >= f->offset && offset < f->offset + sizeOf(f->type))
+      setActiveIn(o, base + f->offset, f->type, offset - f->offset, init, value_type);
+}
+
 bool Interpreter::initializeList(const Place &to, const Node &n) {
   uint64_t size = sizeOf(n.type);
   if (n.type->isRecord())
@@ -443,11 +480,8 @@ bool Interpreter::initializeList(const Place &to, const Node &n) {
     const Init init = frame->body.inits[uint32_t(n.b) + i];
     if (!initialize({to.object, to.offset + int64_t(init.offset), init.bit_field}, init.value))
       return false;
-  }
-  if (n.type->isRecord() && n.type->record->is_union && uint32_t(n.c) == 1) {
-    const Init init = frame->body.inits[uint32_t(n.b)];
-    if (const Field *f = initializedMember(*n.type->record, init, typeOf(init.value)))
-      to.object->setActive(uint64_t(to.offset), *n.type->record, *f);
+    if (!(n.type->isRecord() && n.type->record->is_union && uint32_t(n.c) != 1))
+      setActiveIn(o, uint64_t(to.offset), n.type, init.offset, init, typeOf(init.value));
   }
   frame->opaques.resize(num_opaque);
   return true;

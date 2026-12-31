@@ -131,3 +131,28 @@ constexpr int k_bad = (&d)[1].f(); // expected-error {{must be initialized by a 
 constexpr const int &deref_past(const int *q) { return q[0]; }
 constexpr int deref_past_ok = (deref_past(&d.m + 1), 0);
 } // namespace past_the_end_and_null
+
+namespace nested_union_active {
+struct A {
+  int n;
+  union {
+    char c;
+    double d = 4.0;
+  };
+};
+constexpr A a1 { 1, { 3 } };
+constexpr A a2 { 1 };
+static_assert(a1.c == 3);
+static_assert(a2.d == 4.0);
+static_assert(a1.d == 4.0); // expected-error {{static assertion expression is not an integral constant expression}}
+constexpr double bad = a1.d; // expected-error {{must be initialized by a constant expression}}
+struct B {
+  union U {
+    char c;
+    double d;
+  } u;
+};
+constexpr B b1 { { 5 } };
+static_assert(b1.u.c == 5);
+constexpr double bad_b = b1.u.d; // expected-error {{must be initialized by a constant expression}}
+} // namespace nested_union_active
