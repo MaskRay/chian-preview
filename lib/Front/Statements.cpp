@@ -823,8 +823,19 @@ NodeId Statements::caseValue(const Cx &cx, const ExprTree &tree) {
   // The value is read even so, and a lambda need not capture the constant.
   if (to->kind == TypeKind::Dependent)
     return u.nodes.rvalue(cx, e) == Bad ? Bad : u.nodes.open(cx, loc);
-  if (cx.typeOf(e)->isRecord() && (e = u.operators.contextualInteger(cx, e)) == Bad)
-    return Bad;
+  if (cx.typeOf(e)->isRecord()) {
+    const Conversion c = u.overloading.userConversion(cx, e, to, /*with_explicit=*/false);
+    if (cx.failed())
+      return Bad;
+    if (!c.function || c.is_ambiguous)
+      return u.init.convertCopy(cx, to, e, "converting to", loc), Bad;
+    const QualType result = c.function->type.element();
+    if (!(result->isReference() ? result.element() : result)->isInteger())
+      return cx.fail(loc, "conversion from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(to) +
+                              "' is not allowed in a converted constant expression");
+    if ((e = u.operators.buildCall(cx, *c.function, e, {}, loc)) == Bad)
+      return Bad;
+  }
   const QualType from = cx.typeOf(e);
   const bool is_scoped = (from->isEnum() && from->enumeration->is_scoped) || to->isEnum();
   __int128 value = 0;

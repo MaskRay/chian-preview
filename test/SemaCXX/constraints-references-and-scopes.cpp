@@ -116,6 +116,50 @@ template <class T> void switches(T t, int i) {
   case 3:;
   }
 }
+namespace dependent_switch {
+enum class E { A };
+struct ToE { constexpr operator E() const { return E::A; } };
+struct ToBoth {
+  constexpr operator int() const { return 1; }
+  constexpr operator long() const { return 2; }
+};
+struct ToDouble {
+  constexpr operator double() const { return 1.0; }
+};
+struct ToWide {
+  constexpr operator long long() const { return 0x100000000LL; }
+};
+struct ExplInt {
+  constexpr explicit operator int() const { return 1; }
+};
+template <class T> void wide(T t) {
+  switch (t) {
+  case 0x100000000ULL: // expected-error {{cannot be narrowed to type 'int'}}
+  case 0x80000000u: // expected-error {{cannot be narrowed to type 'int'}}
+    break;
+  }
+}
+template <class T> void conv(T t) {
+  switch (t) {
+  case ToE{}:
+  case ToBoth{}:
+    break;
+  }
+}
+void conv_known(int i, long l, unsigned u, E e) {
+  switch (e) { case ToE{}: break; }
+  switch (l) { case ToBoth{}: break; }
+  switch (i) { case ToBoth{}: break; }
+  switch (u) { case ToBoth{}: break; } // expected-error {{ambiguous}}
+  switch (i) { case ToDouble{}: break; } // expected-error {{not allowed in a converted constant expression}}
+  switch (i) { case ToWide{}: break; } // expected-error {{cannot be narrowed to type 'int'}}
+  switch (i) { case ExplInt{}: break; } // expected-error {{}}
+}
+void inst() {
+  wide(0ULL);
+  wide(0); // expected-note {{in instantiation}}
+}
+} // namespace dependent_switch
 namespace M {
 void known();
 template <class T> void tknown(T);
