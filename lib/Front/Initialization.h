@@ -63,7 +63,9 @@ struct Overloading : Part {
   bool hidesInherited(const Decl &own, const Decl &other);
   // The functions and templates of functions in `found`, each once, without those that others hide.
   void collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out);
-  bool isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args);
+  // What enable_if says about a call or, without `is_call`, about the address, for which it has to hold for all
+  // arguments.
+  bool isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args, bool is_call = true);
   // Whether the arguments fit; `object` is None for functions that are no members.
   bool makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                      bool may_be_open = false);

@@ -24,6 +24,19 @@ char digit(int);
 short digit(int n) ENABLE(n >= 0);
 int digit(int n) ENABLE(n >= 0) ENABLE(n < 10);
 static_assert(sizeof(digit(5)) == sizeof(int) && sizeof(digit(-1)) == 1 && sizeof(digit(10)) == sizeof(short));
+// A condition that does not need an argument holds whatever that is, and only such a function has an address.
+int sized(int n) ENABLE(sizeof(n) == 4);
+int variable;
+static_assert(sizeof(sized(variable)) == 4);
+char addressed(int);
+template <class T> char addressed(T) ENABLE(true);
+template <class T> char addressed(T n) ENABLE(true) ENABLE(n > 0);
+template <auto *> constexpr int is_plain = 0;
+template <> constexpr int is_plain<static_cast<char (*)(int)>(addressed)> = 1;
+static_assert(is_plain<&addressed<int>> == 1);
+char only(int);
+long only(char n) ENABLE(n);
+static_assert(__is_same(decltype(&only), char (*)(int)));
 
 // Attributes before a deduction guide, with a common prefix, and between the parameters and noexcept.
 template <class T> struct Box {

@@ -203,6 +203,26 @@ int Overloading::compareInstances(const Function &f, const Function &g) {
              : 0;
 }
 
+// The conditions of the attributes enable_if, which are all in one declaration.
+static SmallVector<ExprTree *> enableIf(const FunctionTree *t, const FunctionTree **of = nullptr) {
+  SmallVector<ExprTree *> conditions;
+  for (; t && conditions.empty(); t = t->next_declaration())
+    for (const AttributeTrees list : {t->attributes(), t->specifiers ? t->specifiers->attributes : AttributeTrees(),
+                                      t->type ? t->type->attributes() : AttributeTrees()})
+      for (const AttributeTree &a : list)
+        if (a.name && !a.args.empty() && (a.name->name == "enable_if" || a.name->name == "__enable_if__")) {
+          if (of)
+            *of = t;
+          conditions.push_back(a.args[0]);
+        }
+  return conditions;
+}
+
+// > 0 if `f` has more of them, which is better.
+static int compareEnableIf(const Function &f, const Function &g) {
+  return int(enableIf(as<Fn>(f).tree).size()) - int(enableIf(as<Fn>(g).tree).size());
+}
+
 Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class) {
   // &f is a pointer: no reference binds to it.
   if ((type->isReference() || type->isFunction()) && cx.node(e).extra & AddressTaken)
@@ -226,6 +246,11 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
   const QualType wanted = u.types.withoutNoexcept(type);
   const bool is_noexcept = type.isNoexcept() && u.types.has_noexcept_types;
   Function *match = nullptr;
+  auto compare = [&](const Function &f, const Function &g) {
+    if (const int c = compareEnableIf(f, g))
+      return c;
+    return f.instance ? compareInstances(f, g) : u.deduction.compareConstraints(f, g);
+  };
   for (Decl *d : found)
     if (d->kind == DeclKind::Function && o.args.empty()) {
       Function *f = signatureOf(*d);
@@ -233,22 +258,29 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
         continue;
       if (u.types.withoutNoexcept(f->type)->canonical == wanted->canonical &&
           (!is_noexcept || u.decls.isNoexcept(*f)) && u.deduction.satisfiesConstraints(*f) &&
-          (!match || u.deduction.compareConstraints(*f, *match) > 0))
+          isEnabled(cx, *f, {}, /*is_call=*/false) && (!match || compare(*f, *match) > 0))
         match = f;
     }
-  if (match)
+  // A template is only better if it has more conditions.
+  if (match && std::ranges::none_of(found, [&](const Decl *d) {
+        return d->kind == DeclKind::Template &&
+               !enableIf(as<FunctionTree>(u.templates.templateOf(*d).tree->pattern)).empty();
+      }))
     return match;
   SmallVector<Function *> instances;
   for (Decl *d : found)
     if (d->kind == DeclKind::Template)
-      if (Function *f = u.deduction.fromType(cx, u.templates.templateOf(*d), o.args, wanted); f && fits(*f))
+      if (Function *f = u.deduction.fromType(cx, u.templates.templateOf(*d), o.args, wanted);
+          f && fits(*f) && isEnabled(cx, *f, {}, /*is_call=*/false))
         instances.push_back(f);
   if (instances.empty())
-    return nullptr;
+    return match;
   Function *best = instances[0];
   for (Function *f : instances)
-    if (f != best && compareInstances(*f, *best) > 0)
+    if (f != best && compare(*f, *best) > 0)
       best = f;
+  if (match && compareEnableIf(*best, *match) <= 0)
+    return match;
   return is_noexcept && !u.decls.isNoexcept(*best) ? nullptr : best;
 }
 
@@ -264,6 +296,7 @@ bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, Source
   };
   SmallVector<Decl *> found;
   collectOverloads(o.decls, found);
+  auto is_worse = [&](Function &g) { return compareEnableIf(f, g) > 0 || !isEnabled(cx, g, {}, /*is_call=*/false); };
   // clang does not compare the operator of a lambda with other templates if its object is explicit.
   auto is_of_lambda = [](const Function &g) { return g.parent && g.parent->is_lambda && g.hasExplicitObject(); };
   if (is_from_template) {
@@ -272,18 +305,17 @@ bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, Source
                                   if (d == f.instance->from || d->kind != DeclKind::Template)
                                     return false;
                                   Tmpl &other = u.templates.templateOf(*d);
-                                  const Fn *g =
-                                      u.deduction.fromType(cx, other, o.args, u.types.withoutNoexcept(f.type));
+                                  Fn *g = u.deduction.fromType(cx, other, o.args, u.types.withoutNoexcept(f.type));
                                   return g && g->is_static_member == f.is_static_member && !is_of_lambda(f) &&
-                                         !is_of_lambda(*g) && compareInstances(f, *g) <= 0;
+                                         !is_of_lambda(*g) && !is_worse(*g) && compareInstances(f, *g) <= 0;
                                 }) ||
            fail();
   }
   for (const Decl *d : found)
     if (d != &f && d->kind == DeclKind::Function && signatureOf(*d) &&
         isSame(u.types.withoutNoexcept(d->type), u.types.withoutNoexcept(f.type)))
-      if (const auto &g = as<Function>(*d);
-          !g.instance && !Classes::isConstrained(g) && !Classes::isConstrained(f) && !(g.is_extern_c && f.is_extern_c))
+      if (const auto &g = as<Function>(*d); !g.instance && !Classes::isConstrained(g) && !Classes::isConstrained(f) &&
+                                            !(g.is_extern_c && f.is_extern_c) && !is_worse(const_cast<Function &>(g)))
         return fail();
   return true;
 }
@@ -303,7 +335,8 @@ Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
     else if (d->kind == DeclKind::Template)
       f = u.deduction.specialize(cx, u.templates.templateOf(*d), o.args);
     // Only a call can pass the sizes.
-    if (!f || as<Fn>(f)->numSizes() || (f != only && !u.deduction.satisfiesConstraints(*f)))
+    if (!f || as<Fn>(f)->numSizes() || (f != only && !u.deduction.satisfiesConstraints(*f)) ||
+        !isEnabled(cx, *f, {}, /*is_call=*/false))
       continue;
     const int order = only ? u.deduction.compareConstraints(*f, *only) : 1;
     if (!order)
@@ -929,21 +962,6 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
 // Comparisons
 //===----------------------------------------------------------------------===//
 
-// The conditions of the attributes enable_if, which are all in one declaration.
-static SmallVector<ExprTree *> enableIf(const Function &f, const FunctionTree **of = nullptr) {
-  SmallVector<ExprTree *> conditions;
-  for (const FunctionTree *t = as<Fn>(f).tree; t && conditions.empty(); t = t->next_declaration())
-    for (const AttributeTrees list : {t->attributes(), t->specifiers ? t->specifiers->attributes : AttributeTrees(),
-                                      t->type ? t->type->attributes() : AttributeTrees()})
-      for (const AttributeTree &a : list)
-        if (a.name && !a.args.empty() && (a.name->name == "enable_if" || a.name->name == "__enable_if__")) {
-          if (of)
-            *of = t;
-          conditions.push_back(a.args[0]);
-        }
-  return conditions;
-}
-
 int Overloading::compareStandard(const StandardConversion &a, const StandardConversion &b) {
   if (a.rank != b.rank)
     return a.rank < b.rank ? 1 : -1;
@@ -1130,8 +1148,8 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   }
   if (a.guide_rank != b.guide_rank)
     return a.guide_rank > b.guide_rank ? 1 : -1;
-  if (const int order = int(enableIf(*a.function).size()) - int(enableIf(*b.function).size()))
-    return order;
+  if (const int c = compareEnableIf(*a.function, *b.function))
+    return c;
   return int(as<Fn>(a.function)->numSizes() != 0) - int(as<Fn>(b.function)->numSizes() != 0);
 }
 
@@ -1311,9 +1329,9 @@ bool Overloading::addSurrogates(const Cx &cx, NodeId object, std::span<const Nod
   return has_surrogate;
 }
 
-bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args) {
+bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args, bool is_call) {
   const FunctionTree *with = nullptr;
-  const SmallVector<ExprTree *> values = enableIf(f, &with);
+  const SmallVector<ExprTree *> values = enableIf(as<Fn>(f).tree, &with);
   if (std::ranges::all_of(values, [](const ExprTree *e) { return e->kind == ExprKind::Bool && e->is_true; }))
     return true;
   Fn *&condition = u.enable_conditions[&f];
@@ -1355,7 +1373,14 @@ bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> a
   Attempt attempt(cx);
   const Cx inner = attempt.cx.unevaluated();
   ConstantValue v;
-  const NodeId call = u.operators.buildCall(inner, *condition, NodeId::None, args, f.loc);
+  NodeId call;
+  if (is_call)
+    call = u.operators.buildCall(inner, *condition, NodeId::None, args, f.loc);
+  else
+    call = u.operators.finishCall(inner,
+                                  u.nodes.add(inner, NodeKind::Decay, u.types.pointerTo(condition->type), f.loc,
+                                              u.nodes.reference(inner, condition, f.loc)),
+                                  condition->type, {}, f.loc);
   return call != Bad && !attempt.failed() && u.constants.evaluate(inner, inner.body(), call, v) && v.bits;
 }
 

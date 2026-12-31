@@ -727,18 +727,21 @@ bool Interpreter::passArguments(const Node &n, uint32_t first, uint32_t count, b
   for (uint32_t i = 0; i != count; ++i) {
     const NodeId a = frame->body.lists[begin + (is_reversed ? 1 - i : i)];
     const QualType type = typeOf(a);
-    if (const Node &arg = frame->body[a]; arg.is(NodeKind::Load) && arg.extra) {
-      Place p;
-      if (!place(arg.a, p))
-        return false;
+    const Node &arg = frame->body[a];
+    const bool is_in_place = arg.is(NodeKind::Load) && arg.extra;
+    if (Place p; is_in_place && place(arg.a, p)) {
       out.push_back(p.object);
       continue;
     }
     ConstantObject *o = create(ConstantObject::Variable, type->isVoid() ? 0 : sizeOf(type));
     if (const uint32_t param = is_reversed ? 1 - i : i; param < f.type->params.size())
       o->type = f.type->params[param];
-    if (!initialize({o, 0}, a))
-      return false;
+    if (is_in_place || !initialize({o, 0}, a)) {
+      // The condition of enable_if may not need this parameter.
+      if (!f.is_condition)
+        return false;
+      std::fill_n(o->is_set, o->size, 0), o->relocations.clear();
+    }
     out.push_back(o);
   }
   if (is_reversed)
