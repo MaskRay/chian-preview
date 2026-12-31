@@ -598,6 +598,31 @@ NodeId Nodes::convert(const Cx &cx, NodeId e, QualType type, const char *what) {
   return cx.fail(loc, u.init.conversionProblem(cx, what, type, e));
 }
 
+// [expr.context]/2: whether a volatile object is read when the expression is discarded.
+static bool isReadIfDiscarded(const Cx &cx, NodeId e) {
+  const Node &n = cx.node(e);
+  if (!n.isLValue() || !cx.typeOf(e).isVolatile())
+    return false;
+  switch (n.kind) {
+  case NodeKind::DeclRef:
+  case NodeKind::Member:
+  case NodeKind::Element:
+  case NodeKind::MemberAccess:
+    return true;
+  case NodeKind::Deref:
+    // A reference that has no name is from a call or cast.
+    return !cx.typeOf(n.a)->isReference() || cx.node(n.a).is(NodeKind::Load);
+  case NodeKind::Comma:
+    return isReadIfDiscarded(cx, n.b);
+  case NodeKind::Conditional:
+    return isReadIfDiscarded(cx, n.b) && isReadIfDiscarded(cx, n.c);
+  case NodeKind::ConditionalOrValue:
+    return isReadIfDiscarded(cx, n.a) && isReadIfDiscarded(cx, n.b);
+  default:
+    return false;
+  }
+}
+
 NodeId Nodes::toVoid(const Cx &cx, NodeId e) {
   if (e == Bad)
     return Bad;
@@ -613,7 +638,7 @@ NodeId Nodes::toVoid(const Cx &cx, NodeId e) {
   if (e == Bad)
     return Bad;
   // An object is not read, unless it is volatile.
-  if (cx.node(e).isLValue() && cx.typeOf(e).isVolatile())
+  if (isCXX() ? isReadIfDiscarded(cx, e) : cx.node(e).isLValue() && cx.typeOf(e).isVolatile())
     e = rvalue(cx, e);
   if (e == Bad)
     return Bad;
