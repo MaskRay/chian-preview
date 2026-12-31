@@ -257,14 +257,14 @@ bool Declarations::checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualTy
   if (is_constructor && std::ranges::none_of(c.bases, [&](const BaseClass &b) { return b.record == type->record; }))
     return cx.failTo(cx.base[t.extent.first - 1].loc, "'" + u.print(type) + "' is not a direct base of '" +
                                                           u.print(c.type) + "', cannot inherit constructors");
-  if (is_constructor || Classes::isInTemplate(c))
+  if (is_constructor || c.is_open)
     return true;
   const SourceLoc loc = cx.loc(t.extent);
   Lookup::Found found;
   if (t.target->function_kind == FunctionKind::Conversion && t.symbol && !u.lookup.memberAt(c, *t.symbol))
     return false;
   return u.lookup.find(cx, *t.target, found) &&
-         std::ranges::all_of(found, [&](const Decl *d) { return u.operators.checkAccess(cx, *d, loc); });
+         std::ranges::all_of(found, [&](const Decl *d) { return u.operators.checkAccess(cx, *d, loc, type->record); });
 }
 
 // The same in an instance, where two of the declarations can name different things.

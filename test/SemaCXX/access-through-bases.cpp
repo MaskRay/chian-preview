@@ -111,3 +111,25 @@ int c = U().c + V().d;
 int U::*p = &U::a; // expected-error {{'a' is a private member of 'U'}}
 template <class T> concept HasA = requires(T t) { t.a; };
 static_assert(!HasA<U>);
+
+// A using-declaration names a member through the class in front of "::".
+namespace using_declarations {
+struct A { int m; void f(); void f(int); using type = int; };
+struct B : private A { using A::f; };
+struct C : B {
+  using B::f;
+  using B::m; // expected-error {{'m' is a private member of 'using_declarations::A'}}
+};
+template <class T> struct D : T { using T::m; };           // expected-error {{'m' is a private member of 'using_declarations::A'}}
+template <class T> struct E : T { using T::f; };           // expected-error {{'f' is a private member of 'using_declarations::Q'}}
+template <class T> struct F : T { using typename T::type; }; // expected-error {{'type' is a private member of 'using_declarations::A'}}
+class P { void f(); friend struct E<P>; };
+class Q : P { void f(int); public: void f(long); };
+struct R : private A { friend struct D<R>; };
+D<B> d; // expected-note {{requested here}}
+D<R> ok1;
+E<B> ok2;
+E<P> ok3;
+E<Q> e; // expected-note {{requested here}}
+F<B> f; // expected-note {{requested here}}
+} // namespace using_declarations
