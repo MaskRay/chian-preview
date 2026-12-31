@@ -29,3 +29,23 @@ template <class T> void g() {
   typename X<T>::template X<int> b;
 }
 template void g<int>();
+
+// The name of a destructor is that of the class.
+namespace destructor_names {
+struct Other {};
+struct A {
+  ~A();
+  struct Nested { ~A(); }; // expected-error {{expected the class name after '~' to name the enclosing class}}
+};
+struct B : A { ~A(); };    // expected-error {{expected the class name after '~' to name the enclosing class}}
+struct C { ~Other() {} };  // expected-error {{expected the class name after '~' to name the enclosing class}}
+struct D { ~Missing(); };  // expected-error {{undeclared identifier 'Missing' in destructor name}}
+struct { ~Missing(); } x;  // expected-error {{undeclared identifier 'Missing' in destructor name}}
+A::~Other() {}             // expected-error {{expected the class name after '~' to name the enclosing class}}
+template <class T> struct E { ~E<T>(); };
+template <class T> struct E<T *> { ~E(); };
+template <> struct E<int> { ~T(); }; // expected-error {{undeclared identifier 'T' in destructor name}}
+template <class T> E<T>::~E() {}
+template <class T> E<T *>::~E<T *>() {}
+struct F { friend A::~A(); };
+} // namespace destructor_names

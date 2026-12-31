@@ -971,6 +971,17 @@ bool Parser::checkFunction(FunctionTree &f, const Declarator &d) {
   }
   if (kind == FunctionKind::Destructor && hasParams(type))
     return fail(d.at, "destructor cannot have any parameters"), false;
+  if (kind == FunctionKind::Destructor && place.kind == Scope::Class && place.owner) {
+    const TypeTree *const type_name = d.id->type();
+    const NameTree *const name = type_name && type_name->kind == TypeTreeKind::Name ? type_name->name : nullptr;
+    if (!name || name->id != place.owner->name) {
+      f.has_error = true;
+      if (!complain(d.at, name && !name->symbol
+                              ? "undeclared identifier '" + std::string(name->id->name) + "' in destructor name"
+                              : "expected the class name after '~' to name the enclosing class"))
+        return false;
+    }
+  }
   if (kind == FunctionKind::Conversion) {
     if (f.specifiers->type && !complain(d.at, "conversion function cannot have a return type"))
       return false;
