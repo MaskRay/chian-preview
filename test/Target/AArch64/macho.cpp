@@ -3,6 +3,7 @@
 // RUN: lamvil++ -fno-clang --target=arm64-apple-macosx15.2 -fno-define-target-os-macros -DNO_TARGET_OS -c %s -o /dev/null
 // RUN: llvm-objdump --macho --private-headers %t.o | FileCheck %s --check-prefix=HEADER
 // RUN: llvm-objdump --macho --syms -r --unwind-info %t.o | FileCheck %s
+// RUN: llvm-objdump -s --section=__cfstring --section=__ustring %t.o | FileCheck %s --check-prefix=WIDE
 // Only libstdc++ knows names of types with a star.
 // RUN: grep -qa 'Z5localvE4Type' %t.o
 // RUN: not grep -qa '\*Z' %t.o
@@ -18,6 +19,8 @@ namespace std { struct type_info; }
 // <os/log.h> wants to see the first one.
 static_assert(__has_builtin(__builtin_os_log_format) && __has_builtin(__builtin___CFStringMakeConstantString));
 extern const void *const cf_string = __builtin___CFStringMakeConstantString("constant" " string");
+// As UTF-16, up to what is not UTF-8.
+extern const void *const cf_wide = __builtin___CFStringMakeConstantString("a\0\u00e9\U0001F600\xff" "b");
 const std::type_info &local() { struct Type {}; return typeid(Type); }
 static_assert(sizeof(long double) == 8 && !__is_same(long double, double) && char(-1) < 0);
 static_assert(__is_same(__builtin_va_list, char *));
@@ -43,6 +46,10 @@ template struct Dynamic<int>;
 const std::type_info &plain() { return typeid(Owned); }
 __attribute__((destructor)) static void at_exit() { puts("exit"); }
 
+// WIDE: d0070000 00000000 {{.*}}
+// WIDE-NEXT: 00000000 00000000 05000000
+// WIDE: 61000000 e9003dd8 00de0000
+
 // HEADER-DAG: sectname __text
 // HEADER-DAG: sectname __cstring
 // HEADER-DAG: sectname __thread_vars
@@ -59,7 +66,7 @@ __attribute__((destructor)) static void at_exit() { puts("exit"); }
 // CHECK-DAG: TLVLDP {{.*}} _counter
 // CHECK-DAG: TLVLDPOF{{.*}} _counter
 // CHECK-DAG: GOTLDP {{.*}} _shared
-// CHECK-DAG: Relocation information (__DATA,__cfstring) 2 entries
+// CHECK-DAG: Relocation information (__DATA,__cfstring) 4 entries
 // CHECK-DAG: UNSIGND {{.*}} ___CFConstantStringClassReference
 // CHECK-DAG: BR26 {{.*}} ___cxa_atexit
 

@@ -715,38 +715,75 @@ NodeId Builtins::sourceLocation(const Cx &cx, SourceLoc loc) {
 }
 
 // CFSTR of macOS, the address of a constant CFString: its class, flags, characters and length, a word each.
+// The UTF-16 units of `text`, up to the first byte that is not UTF-8, and a zero.
+static SmallVector<uint16_t> unitsOf(std::string_view text) {
+  SmallVector<uint16_t> units;
+  while (!text.empty()) {
+    const uint8_t first = text[0];
+    const unsigned size = first < 0x80 ? 1 : std::countl_one(first);
+    if ((first >= 0x80 && size < 2) || size > 4 || size > text.size())
+      break;
+    uint32_t c = size == 1 ? first : first & (0x7f >> size);
+    bool is_valid = true;
+    for (unsigned i = 1; i != size; ++i)
+      is_valid &= (text[i] & 0xc0) == 0x80, c = c << 6 | (text[i] & 63);
+    static constexpr uint32_t least[] = {0, 0x80, 0x800, 0x10000};
+    if (!is_valid || c < least[size - 1] || c > 0x10ffff || (c >= 0xd800 && c < 0xe000))
+      break;
+    if (c >= 0x10000)
+      units.push_back(0xd7c0 + (c >> 10)), c = 0xdc00 | (c & 0x3ff);
+    units.push_back(c);
+    text.remove_prefix(size);
+  }
+  units.push_back(0);
+  return units;
+}
+
 NodeId Builtins::constantCFString(const Cx &cx, NodeId literal, SourceLoc loc) {
   std::string text;
   if (!literalText(cx.body(), literal, text))
     return cx.fail(loc, "CFString literal is not a string constant");
   text.pop_back();
-  if (!u.options.target.isMacOS() || std::ranges::any_of(text, [](char c) { return c <= 0; }))
-    return cx.unsupported(loc, "a CFString that is not of ASCII characters or for macOS");
+  if (!u.options.target.isMacOS())
+    return cx.unsupported(loc, "a CFString that is not for macOS");
   const QualType word = u.types.pointerTo(u.types.voidType().with(QualType::Const));
   if (cx.is_unevaluated)
     return u.nodes.constant(cx, 0, word, loc);
   BodyState globals{u.unit.globals};
   Cx outside = cx;
   outside.state = &globals;
+  auto constant = [&](QualType type, std::string_view section, NodeId init) {
+    Var *const v = u.init.createLocal(outside, type, nullptr, loc);
+    v->is_local = false, v->is_defined = v->is_temporary = v->is_extended = true;
+    v->attrs.ownRare(u.arena).section = section;
+    v->init = init, v->body = &u.unit.globals;
+    return v;
+  };
   Var *const cls = u.create<Var>(DeclKind::Variable, loc, &u.identifiers.get("__CFConstantStringClassReference"), word);
   cls->typed = cls->initialized = State::Known, cls->linkage = Linkage::External, cls->is_extern_c = true;
-  const NodeId characters =
-      u.nodes.stringNode(outside, {reinterpret_cast<const uint8_t *>(text.c_str()), text.size() + 1},
-                         u.types.charType().with(QualType::Const), loc);
-  const NodeId values[] = {
-      u.nodes.add(outside, NodeKind::AddressOf, word, loc, u.nodes.reference(outside, cls, loc)),
-      u.nodes.constant(outside, 0x7c8, word, loc),
-      u.nodes.rvalue(outside, characters),
-      u.nodes.constant(outside, text.size(), word, loc)};
+  const bool is_wide = std::ranges::any_of(text, [](char c) { return c <= 0; });
+  size_t length = text.size();
+  NodeId characters;
+  if (is_wide) {
+    const SmallVector<uint16_t> units = unitsOf(text);
+    length = units.size() - 1;
+    const NodeId string =
+        u.nodes.stringNode(outside, {reinterpret_cast<const uint8_t *>(units.data()), 2 * units.size()},
+                           u.types.get(TypeKind::UShort).with(QualType::Const), loc);
+    characters = u.nodes.reference(outside, constant(outside.typeOf(string), "__TEXT,__ustring", string), loc);
+  } else {
+    characters = u.nodes.stringNode(outside, {reinterpret_cast<const uint8_t *>(text.c_str()), length + 1},
+                                    u.types.charType().with(QualType::Const), loc);
+  }
+  const NodeId values[] = {u.nodes.add(outside, NodeKind::AddressOf, word, loc, u.nodes.reference(outside, cls, loc)),
+                           u.nodes.constant(outside, is_wide ? 0x7d0 : 0x7c8, word, loc),
+                           u.nodes.rvalue(outside, characters), u.nodes.constant(outside, length, word, loc)};
   const uint32_t first = u.unit.globals.inits.extend(4);
   for (uint32_t i = 0; i != 4; ++i)
     u.unit.globals.inits[first + i] = {i * sizeOf(word), values[i], nullptr};
   const QualType type = u.types.arrayOf(word, 4);
-  Var *const v = u.init.createLocal(outside, type, nullptr, loc);
-  v->is_local = false, v->is_defined = v->is_temporary = v->is_extended = true;
-  v->attrs.ownRare(u.arena).section = "__DATA,__cfstring";
-  v->init = u.nodes.add(outside, NodeKind::InitList, type, loc, NodeId::None, NodeId(first), NodeId(4));
-  v->body = &u.unit.globals;
+  Var *const v = constant(type, "__DATA,__cfstring",
+                          u.nodes.add(outside, NodeKind::InitList, type, loc, NodeId::None, NodeId(first), NodeId(4)));
   return u.nodes.add(cx, NodeKind::AddressOf, word, loc, u.nodes.reference(cx, v, loc));
 }
 
