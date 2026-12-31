@@ -1657,8 +1657,10 @@ NodeId Nodes::callNode(const Cx &cx, NodeId callee, QualType result, std::span<c
 NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, SourceLoc loc) {
   if (callee == Bad || std::ranges::find(args, Bad) != args.end())
     return Bad;
+  const Fn *sized = nullptr;
   if (cx.node(callee).is(NodeKind::DeclRef) && cx.node(callee).decl->kind == DeclKind::Function) {
     auto *f = as<Function>(cx.node(callee).decl);
+    sized = as<Fn>(f)->numSizes() ? as<Fn>(f) : nullptr;
     if (u.builtins.isKnown(*f)) {
       NodeId r = u.builtins.builtinCall(cx, f->builtin, args, loc);
       if (r != NodeId::None)
@@ -1673,12 +1675,13 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
   if (!type->isPointer() || !type.element()->isFunction())
     return cx.fail(loc, "called object type '" + u.print(type) + "' is not a function or function pointer");
   QualType f = type.element();
-  if (f->has_prototype && (args.size() < f->params.size() || (args.size() > f->params.size() && !f->is_variadic)))
-    return cx.fail(loc, "wrong number of arguments: expected " + std::to_string(f->params.size()) + ", have " +
+  const size_t num_params = f->params.size() - (sized ? sized->numSizes() : 0);
+  if (f->has_prototype && (args.size() < num_params || (args.size() > num_params && !f->is_variadic)))
+    return cx.fail(loc, "wrong number of arguments: expected " + std::to_string(num_params) + ", have " +
                             std::to_string(args.size()));
   for (size_t i = 0; i != args.size(); ++i) {
     // With the attributes of the parameter types: they may align a copy.
-    if (i < f->params.size()) {
+    if (i < num_params) {
       args[i] =
           convert(cx, args[i], type.element().raw()->params.size() > i ? type.element().raw()->params[i] : f->params[i],
                   "passing to a parameter of type");
@@ -1696,6 +1699,13 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
     else if (cx.typeOf(a)->isVoid() || !requireComplete(cx, cx.typeOf(a), cx.locOf(a)))
       return cx.fail(cx.locOf(a), "argument type '" + u.print(cx.typeOf(a)) + "' is incomplete");
     args[i] = a;
+  }
+  if (sized) {
+    const SmallVector<NodeId> variadic(args.begin() + num_params, args.end());
+    args.resize(num_params);
+    if (!u.builtins.addObjectSizes(cx, *sized, args, 0, loc))
+      return Bad;
+    args.insert(args.end(), variadic.begin(), variadic.end());
   }
   QualType result = f.element();
   if (!result->isVoid() && !requireComplete(cx, result, loc))

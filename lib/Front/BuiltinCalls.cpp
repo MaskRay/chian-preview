@@ -327,6 +327,53 @@ struct Place {
 
 static bool pointsTo(const Body &body, NodeId id, Place &p);
 
+// The argument of the attribute of a parameter of `f`.
+static bool sizeMode(Unit &u, const Fn &f, const ParamTree &p, unsigned &mode) {
+  Scratch scratch;
+  __int128 value;
+  if (!u.exprs.constant(u.decls.contextOf(f, scratch.state, u.loud), *sizeAttribute(p)->args[0], value,
+                        "the argument of pass_object_size"))
+    return false;
+  mode = unsigned(value) & 3;
+  return true;
+}
+
+bool Builtins::addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &args, size_t begin, SourceLoc loc) {
+  const unsigned num_sizes = f.numSizes();
+  if (!num_sizes)
+    return true;
+  const std::span<ParamTree *const> params = f.tree->type->function->params;
+  for (const ParamTree *size : params.last(num_sizes)) {
+    unsigned mode;
+    if (!sizeMode(u, f, *size->sized, mode))
+      return false;
+    const size_t i = std::ranges::find(params, size->sized) - params.begin();
+    SmallVector<NodeId> own = {args[begin + i], u.nodes.constant(cx, mode, u.types.intType(), loc)};
+    const NodeId value = builtinCall(cx, uint16_t(Builtin::object_size), own, loc);
+    if (value == Bad)
+      return false;
+    args.push_back(value);
+  }
+  return true;
+}
+
+Variable *Builtins::sizeParameter(const Cx &cx, NodeId pointer, unsigned mode) {
+  const Fn *f = as<Fn>(cx.function());
+  if (!f || !f->numSizes())
+    return nullptr;
+  while (cx.node(pointer).is(NodeKind::Cast) || cx.node(pointer).is(NodeKind::Load))
+    pointer = cx.node(pointer).a;
+  const Node &n = cx.node(pointer);
+  const auto v = n.is(NodeKind::DeclRef) ? std::ranges::find(f->params, n.decl) : f->params.end();
+  if (v == f->params.end() || !(*v)->type.isConst())
+    return nullptr;
+  const std::span<ParamTree *const> params = f->tree->type->function->params;
+  for (size_t i = params.size() - f->numSizes(); i != params.size(); ++i)
+    if (unsigned own; params[i]->sized == params[v - f->params.begin()] && sizeMode(u, *f, *params[i]->sized, own))
+      return own == mode ? f->params[i] : nullptr;
+  return nullptr;
+}
+
 static bool placeOf(const Body &body, NodeId id, Place &p) {
   const Node &n = body[id];
   switch (n.kind) {
@@ -778,6 +825,8 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       if (!u.nodes.isIntConst(cx, args[1]))
         return cx.fail(loc, "the second argument of __builtin_object_size is not constant");
       const unsigned mode = cx.node(args[1]).int_value;
+      if (Variable *v = sizeParameter(cx, args[0], mode & 3))
+        return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
       if (std::optional<uint64_t> size = objectSize(cx.body(), args[0], mode & 3))
         return u.nodes.constant(cx, *size, result, loc);
       return u.nodes.constant(cx, mode & 2 ? 0 : ~Int(0), result, loc);

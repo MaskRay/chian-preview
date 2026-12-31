@@ -1261,7 +1261,7 @@ bool Parser::checkDefaultArguments(const FunctionTree &f) {
     const Token *const at = &tokens[base + p.extent.at];
     if (is_known && is_given && !complain(at, "redefinition of default argument"))
       return false;
-    if (is_behind && !is_known && !is_given && !p.is_pack &&
+    if (is_behind && !is_known && !is_given && !p.is_pack && !p.sized &&
         !complain(at, "missing default argument on parameter" + (p.name ? " " + quoted(p.name) : "")))
       return false;
     is_behind |= is_known || is_given;

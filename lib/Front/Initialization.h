@@ -67,7 +67,7 @@ struct Overloading : Part {
   bool makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                      bool may_be_open = false);
   // Of the arguments to the parameters of the type of a function. False if there is none.
-  bool addConversions(const Cx &cx, QualType function, std::span<const NodeId> args, Candidate &c,
+  bool addConversions(const Cx &cx, std::span<const QualType> params, std::span<const NodeId> args, Candidate &c,
                       bool may_be_open = false);
   // [over.call.object]: the functions that an object converts to. False if it converts to none.
   bool addSurrogates(const Cx &cx, NodeId object, std::span<const NodeId> args, SmallVector<Candidate> &candidates);

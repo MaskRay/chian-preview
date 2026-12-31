@@ -1489,11 +1489,22 @@ Scope *Parser::inlineScopeOf(Scope &s, DeclTree &function) {
 }
 
 void Parser::addCDefinition(const FunctionTree &f, Symbol &s) {
-  if (f.is_definition && f.specifiers->is_extern_c && !trial_depth)
+  if (f.is_definition && f.specifiers->is_extern_c && !f.is_overloadable && !trial_depth)
     u.c_definitions.emplace(f.name, &s);
 }
 
 void Parser::addFunction(FunctionTree &f, DeclTree &outer, Scope *in, SymbolKind kind) {
+  auto has = [&](std::string_view name) {
+    auto is_in = [&](const AttributeTrees &list) {
+      return std::ranges::any_of(
+          list, [&](const AttributeTree &a) { return a.name && plainAttribute(a.name->name) == name; });
+    };
+    return is_in(f.attributes()) || is_in(f.specifiers->attributes) || is_in(f.type->attributes());
+  };
+  f.is_overloadable = has("overloadable");
+  // Callers in other files would pass the sizes elsewhere.
+  if (f.type->function->num_sizes && !f.is_static && !has("always_inline"))
+    u.unsupported(tokens[f.base + f.extent.at].loc, "pass_object_size of a function for other files");
   Symbol *s = u.decls.previous(*in, outer);
   if (kind == SymbolKind::Template)
     checkParams(as<TemplateTree>(&outer)->params, s ? as<TemplateTree>(s->tree) : nullptr,

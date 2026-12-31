@@ -279,7 +279,7 @@ static Fn *createFunction(Unit &u, const Cx &cx, FunctionTree &t, const Env *env
     f->is_static_member = t.isStaticMember();
     return f;
   }
-  const bool is_extern_c = t.specifiers && t.specifiers->is_extern_c;
+  const bool is_extern_c = t.specifiers && t.specifiers->is_extern_c && !t.is_overloadable;
   const bool is_internal = t.is_static || (Classes::isInternalScope(scope) && !is_extern_c);
   f->linkage = is_internal ? Linkage::Internal : Linkage::External;
   f->attrs.visibility = is_internal ? 0 : t.visibility;
@@ -1086,7 +1086,8 @@ bool Declarations::typed(Fn &f) {
   f.params = u.arena.copy(std::span<Variable *const>(params));
   f.setPacks(u.arena.copy(std::span<PackDecl *const>(packs)), u.arena);
   f.has_no_variables = params.empty() && !type->params.empty();
-  while (f.num_required != type->params.size() && type->params[f.num_required]->kind != TypeKind::PackExpansion)
+  while (f.num_required != type->params.size() - f.numSizes() &&
+         type->params[f.num_required]->kind != TypeKind::PackExpansion)
     ++f.num_required;
   f.has_requires_clause = t.type->function->requires_clause;
   f.is_exception_known = t.type->function->may_throw;
@@ -1095,6 +1096,8 @@ bool Declarations::typed(Fn &f) {
   if (!merge(f, t, f.env, errors) ||
       (u.options.lang.isCXX() && !(f.instance && f.instance->from ? checkInstance(cx, f) : checkFunction(cx, f))))
     return fail();
+  if (t.is_overloadable && !u.options.lang.isCXX())
+    f.attrs.ownRare(u.arena).asm_name = u.identifiers.get(mangle(f)).name;
   f.special = Classes::specialMember(f);
   if (f.function_kind == FunctionKind::Constructor && f.num_required <= 1 && !type->params.empty() &&
       type->params[0]->isRecord() && type->params[0]->record == f.parent && !(f.instance && f.instance->from)) {
@@ -1320,7 +1323,7 @@ bool Declarations::typed(Tmpl &t) { return u.templates.typed(t); }
 //===----------------------------------------------------------------------===//
 
 bool Declarations::isSame(Fn &a, Fn &b) {
-  if (!typed(a) || !typed(b) || !sameParams(a.type, b.type) ||
+  if (!typed(a) || !typed(b) || !sameParams(a.type, b.type) || a.numSizes() != b.numSizes() ||
       a.attrs.rare->enable_if_hash != b.attrs.rare->enable_if_hash)
     return false;
   if (a.parent && (a.type->method_quals != b.type->method_quals || a.type->ref_qualifier != b.type->ref_qualifier))
@@ -1373,8 +1376,25 @@ static bool mayBeSame(const FunctionTree &a, const FunctionTree &b) {
 Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
   const FunctionTree &t = *patternOf(&later);
   if (!u.options.lang.isCXX()) {
-    Symbol *const s = in.find(t.name);
-    return s && s->kind == SymbolKind::Function ? s : nullptr;
+    Symbol *s = in.find(t.name);
+    if (s && s->kind == SymbolKind::Function && !s->prev && !t.is_overloadable &&
+        !as<FunctionTree>(s->tree)->is_overloadable)
+      return s;
+    Scratch scratch;
+    Fn *made = nullptr;
+    for (; s && s->kind == SymbolKind::Function; s = s->prev) {
+      if (as<FunctionTree>(s->tree)->is_overloadable != t.is_overloadable)
+        continue;
+      if (!t.is_overloadable)
+        return s;
+      Cx cx = contextIn(u, later, nullptr, nullptr, u.loud);
+      cx.state = &scratch.state;
+      if (!made)
+        made = createFunction(u, cx, const_cast<FunctionTree &>(t), nullptr, &u.global_names);
+      if (Decl *d = u.lookup.entityOf(cx, *s); d && d->kind == DeclKind::Function && isSame(as<Fn>(*d), *made))
+        return s;
+    }
+    return nullptr;
   }
   Decl *made = nullptr;
   Cx cx;
@@ -2301,6 +2321,17 @@ void Declarations::completeUnlessTyping(Class &c) {
     complete(c);
 }
 
+// A parameter that can change does not keep the size of its object.
+static bool hasConstSized(const Cx &cx, const Fn &f, const FunctionTree &t) {
+  if (!t.type->function->num_sizes || f.params.size() != t.params.size())
+    return true;
+  for (size_t i = 0; i != f.params.size(); ++i)
+    if (sizeAttribute(*t.params[i]) && !(f.params[i]->type->isPointer() && f.params[i]->type.isConst()))
+      return cx.failTo(cx.loc(t.params[i]->extent),
+                       "pass_object_size attribute only applies to constant pointer arguments");
+  return true;
+}
+
 bool Declarations::checkBody(Fn &f, bool is_pattern) {
   if (f.checked == State::Known)
     return true;
@@ -2353,7 +2384,7 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
   const bool is_ready = cx.instance_depth > Templates::max_depth
                             ? (u.templates.failDepth(u.loud, f.loc), false)
                             : u.options.lang.isCXX() || parametersInC(cx, f, *t, *frame);
-  const NodeId root = is_ready ? u.stmts.functionBody(cx, f, *t) : Bad;
+  const NodeId root = is_ready && hasConstSized(cx, f, *t) ? u.stmts.functionBody(cx, f, *t) : Bad;
   for (const auto &[v, type] : std::views::reverse(state.outside_bounds))
     v->type = type;
   f.is_body_pending = false;

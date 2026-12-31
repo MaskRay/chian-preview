@@ -143,6 +143,8 @@ struct Fn : Function {
   const FunctionTree *merged = nullptr;
 
   const Fn *primary() const { return as<Fn>(rare->primary); }
+  // How many of the last parameters are sizes of objects, which callers do not write.
+  unsigned numSizes() const { return tree && tree->type->function ? tree->type->function->num_sizes : 0; }
   const Fn &entity() const {
     const Fn *f = this;
     while (f->is_in_block)
@@ -1126,7 +1128,7 @@ private:
 
   // CExpressions.cpp
   NodeId checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc);
-  NodeId nameInC(const Cx &cx, const NameTree &n, SourceLoc loc, bool is_callee);
+  NodeId nameInC(const Cx &cx, NameTree &n, SourceLoc loc, bool is_callee);
   NodeId increment(const Cx &cx, Tok op, NodeId e, SourceLoc loc, bool is_postfix);
   NodeId combineInC(const Cx &cx, Tok op, NodeId a, NodeId b, SourceLoc loc);
   NodeId offsetInC(const Cx &cx, const ExprTree &e, QualType &type, SourceLoc loc);

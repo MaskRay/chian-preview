@@ -636,19 +636,20 @@ NodeId Initialization::contextualBool(const Cx &cx, NodeId e) {
 
 bool Initialization::convertArguments(const Cx &cx, Function &f, std::span<const NodeId> args, SmallVector<NodeId> &out,
                                       SourceLoc loc) {
-  const size_t num_params = f.type->params.size();
-  for (size_t i = 0; i != args.size(); ++i) {
-    out.push_back(i < num_params ? passedArgument(cx, f.type.raw()->params[i], args[i])
-                                 : variadicArgument(cx, args[i]));
+  const size_t num_params = f.type->params.size() - as<Fn>(f).numSizes(), begin = out.size();
+  for (size_t i = 0; i != std::max(args.size(), num_params); ++i) {
+    if (i == num_params && !u.builtins.addObjectSizes(cx, as<Fn>(f), out, begin, loc))
+      return false;
+    out.push_back(i >= args.size() ? u.decls.defaultArgument(cx, as<Fn>(f), i, loc)
+                  : i < num_params ? passedArgument(cx, f.type.raw()->params[i], args[i])
+                                   : variadicArgument(cx, args[i]));
     if (out.back() == Bad)
       return false;
+    if (i >= args.size())
+      noteTemporary(cx, f.type.raw()->params[i], loc);
   }
-  for (size_t i = args.size(); i < num_params; ++i) {
-    out.push_back(u.decls.defaultArgument(cx, as<Fn>(f), i, loc));
-    if (out.back() == Bad)
-      return false;
-    noteTemporary(cx, f.type.raw()->params[i], loc);
-  }
+  if (args.size() <= num_params && !u.builtins.addObjectSizes(cx, as<Fn>(f), out, begin, loc))
+    return false;
   return !cx.failed();
 }
 

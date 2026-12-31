@@ -142,6 +142,10 @@ struct Builtins : Part {
   NodeId overflowBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);
   // None if it is another one.
   NodeId classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);
+  // For the parameters with pass_object_size of `f`, whose first argument is args[begin]: adds what they pass.
+  bool addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &args, size_t begin, SourceLoc loc);
+  // The parameter of the function around that has __builtin_object_size of its parameter `pointer`, or null.
+  Variable *sizeParameter(const Cx &cx, NodeId pointer, unsigned mode);
   NodeId shuffleVector(const Cx &cx, SmallVector<NodeId> &args, SourceLoc loc);
   NodeId placeText(const Cx &cx, Builtin id, SourceLoc loc);
   NodeId sourceLocation(const Cx &cx, SourceLoc loc);

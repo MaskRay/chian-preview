@@ -428,6 +428,8 @@ using AttributeTrees = ShortSpan<const AttributeTree>;
 struct FunctionTypeTree {
   ShortSpan<ParamTree *const> params = {};
   bool is_variadic = false;
+  // The last ones of `params` that have ParamTree::sized.
+  uint8_t num_sizes = 0;
   // C: f(), and f(a, b) with the types of the parameters behind it.
   bool has_prototype = true;
   uint8_t quals = 0, ref_qualifier = 0;
@@ -869,8 +871,12 @@ struct ParamTree : ValueTree {
   uint32_t list_depth = 0;
   // Of its symbol, which is created only if something names it.
   uint32_t order = 0;
+  // Not written: it has the size of the object that this parameter with pass_object_size points to.
+  const ParamTree *sized = nullptr;
   ParamTree() : ValueTree(DeclTreeKind::Param) {}
 };
+// pass_object_size or pass_dynamic_object_size of a parameter, or null.
+const AttributeTree *sizeAttribute(const ParamTree &p);
 // Those that are written at a parameter; an array has them at the elements.
 inline unsigned qualsOf(const ParamTree &p) { return p.type->kind == TypeTreeKind::Array ? 0 : p.type->quals; }
 
@@ -919,6 +925,8 @@ struct FunctionTree : DeclTree {
   Tok op = Tok::Eof;
   bool is_array_operator = false;
   bool is_static = false, is_override = false, is_final = false, is_pure = false;
+  // It has the attribute overloadable, and so no plain name.
+  bool is_overloadable = false;
   bool is_deleted = false, is_defaulted = false;
   bool is_definition = false, has_function_try = false;
   // There is one in the declaration or the body, which was reported.

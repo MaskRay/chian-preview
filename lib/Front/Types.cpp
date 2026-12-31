@@ -589,6 +589,8 @@ QualType Types::ofFunction(const Cx &outer, const TypeTree &t, Frame &frame, boo
                            std::vector<Variable *> &params, std::vector<PackDecl *> &packs) {
   const FunctionTypeTree &f = *t.function;
   const SourceLoc loc = outer.loc(t.extent);
+  if (f.num_sizes && !is_declaration)
+    return outer.unsupported(loc, "pass_object_size in the type of a function"), QualType();
   if (f.named) {
     const QualType type = of(outer, *f.named);
     if (!type || !type->isFunction())
@@ -976,10 +978,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
                                                        "ms_struct",
                                                        "naked",
                                                        "no_caller_saved_registers",
-                                                       "overloadable",
                                                        "overflow_behavior",
-                                                       "pass_dynamic_object_size",
-                                                       "pass_object_size",
                                                        "patchable_function_entry",
                                                        "personality",
                                                        "preserve_all",

@@ -15,7 +15,39 @@ NodeId Expressions::withSizes(const Cx &cx, NodeId e, size_t first) {
   return value;
 }
 
-NodeId Expressions::nameInC(const Cx &cx, const NameTree &n, SourceLoc loc, bool is_callee) {
+// Whether the attribute overloadable gives the name of `s` to several functions.
+static bool isOverloaded(const Symbol *s) { return s && s->kind == SymbolKind::Function && s->prev && !s->is_local; }
+
+// The one for `args`, or for the address if that is null. Null if this cannot tell.
+static Symbol *chooseOverload(Symbol &s, const SmallVector<NodeId> *args) {
+  Symbol *best = nullptr;
+  std::tuple<size_t, bool, bool> best_order;
+  bool is_ambiguous = false;
+  for (Symbol *o = &s; o && o->kind == SymbolKind::Function; o = o->prev) {
+    const auto &t = *as<FunctionTree>(o->tree);
+    const FunctionTypeTree &f = *t.type->function;
+    const size_t num_params = f.params.size() - f.num_sizes;
+    if (args ? f.has_prototype && (args->size() < num_params || (args->size() > num_params && !f.is_variadic))
+             : f.num_sizes != 0)
+      continue;
+    // An argument for "..." is the worst conversion. glibc has no two with other types for as many parameters.
+    const std::tuple order(args ? num_params : 0, f.num_sizes != 0, t.is_overloadable && args);
+    is_ambiguous = best && order == best_order;
+    if (!best || order > best_order)
+      best = o, best_order = order;
+    else if (order < best_order)
+      is_ambiguous = false;
+  }
+  return is_ambiguous ? nullptr : best;
+}
+
+NodeId Expressions::nameInC(const Cx &cx, NameTree &n, SourceLoc loc, bool is_callee) {
+  if (!is_callee && isOverloaded(n.symbol)) {
+    Symbol *const s = chooseOverload(*n.symbol, nullptr);
+    if (!s)
+      return cx.unsupported(loc, "the address of an overloaded function");
+    n.symbol = s;
+  }
   auto word = [&] { return "'" + std::string(n.id->name) + "'"; };
   if (!n.symbol) {
     const bool is_reserved = n.id->name.starts_with("__"), is_allowed = u.options.implicit_functions;
@@ -58,6 +90,8 @@ NodeId Expressions::nameInC(const Cx &cx, const NameTree &n, SourceLoc loc, bool
   case DeclKind::Function:
     if (auto &f = as<Fn>(*d); !u.decls.typed(f) || !u.decls.update(f))
       return cx.follow(loc, "the declaration of " + word() + " is invalid");
+    else if (f.numSizes() && !is_callee)
+      return cx.fail(loc, "cannot take address of function " + word() + " with a pass_object_size attribute");
     return u.nodes.reference(cx, d, loc);
   default:
     return cx.follow(loc, "unexpected type name " + word(), {n.id});
@@ -90,10 +124,24 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return a == Bad ? Bad : nodes.conditional(cx, c, a, check(cx, *e.c), loc);
   }
   case ExprKind::Call: {
-    const NodeId callee = e.a()->kind == ExprKind::Name && !isDependent(cx, e.a()->mask)
-                              ? nameInC(cx, *e.a()->name, cx.loc(e.a()->extent), /*is_callee=*/true)
-                              : check(cx, *e.a());
+    const ExprTree *named = e.a();
+    while (named->kind == ExprKind::Paren)
+      named = named->a();
+    // (f)(x) does not declare f.
+    const bool is_named =
+        named->kind == ExprKind::Name && !isDependent(cx, named->mask) && (named == e.a() || named->name->symbol);
+    const SourceLoc named_loc = cx.loc(named->extent);
     SmallVector<NodeId> args;
+    if (is_named && isOverloaded(named->name->symbol)) {
+      if (!checkList(cx, e.list(), args))
+        return Bad;
+      Symbol *const s = chooseOverload(*named->name->symbol, &args);
+      if (!s)
+        return cx.unsupported(named_loc, "a call of a function with the attribute overloadable");
+      named->name->symbol = s;
+      return nodes.call(cx, nameInC(cx, *named->name, named_loc, /*is_callee=*/true), args, named_loc);
+    }
+    const NodeId callee = is_named ? nameInC(cx, *named->name, named_loc, /*is_callee=*/true) : check(cx, *e.a());
     if (callee == Bad || !checkList(cx, e.list(), args))
       return Bad;
     const SourceLoc callee_loc = cx.locOf(callee);

@@ -229,7 +229,7 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
   for (Decl *d : found)
     if (d->kind == DeclKind::Function && o.args.empty()) {
       Function *f = signatureOf(*d);
-      if (!f || !fits(*f) || !u.decls.result(as<Fn>(*f), cx, cx.locOf(e)))
+      if (!f || as<Fn>(f)->numSizes() || !fits(*f) || !u.decls.result(as<Fn>(*f), cx, cx.locOf(e)))
         continue;
       if (u.types.withoutNoexcept(f->type)->canonical == wanted->canonical &&
           (!is_noexcept || u.decls.isNoexcept(*f)) && u.deduction.satisfiesConstraints(*f) &&
@@ -302,7 +302,8 @@ Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
       f = signatureOf(*d);
     else if (d->kind == DeclKind::Template)
       f = u.deduction.specialize(cx, u.templates.templateOf(*d), o.args);
-    if (!f || (f != only && !u.deduction.satisfiesConstraints(*f)))
+    // Only a call can pass the sizes.
+    if (!f || as<Fn>(f)->numSizes() || (f != only && !u.deduction.satisfiesConstraints(*f)))
       continue;
     const int order = only ? u.deduction.compareConstraints(*f, *only) : 1;
     if (!order)
@@ -1042,7 +1043,9 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
     if (isDerivedFrom(*b.function->parent, *a.function->parent))
       return -1;
   }
-  return int(enableIf(*a.function) != nullptr) - int(enableIf(*b.function) != nullptr);
+  if (const int order = int(enableIf(*a.function) != nullptr) - int(enableIf(*b.function) != nullptr))
+    return order;
+  return int(as<Fn>(a.function)->numSizes() != 0) - int(as<Fn>(b.function)->numSizes() != 0);
 }
 
 const Candidate *Overloading::bestCandidate(const SmallVector<Candidate> &candidates, bool &is_ambiguous) {
@@ -1126,7 +1129,7 @@ static constexpr Conversion without_object = {.kind = Conversion::Standard,
 
 bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                                 bool may_be_open) {
-  const size_t num_params = f.type->params.size();
+  const size_t num_params = f.type->params.size() - as<Fn>(f).numSizes();
   SmallVector<NodeId> all;
   const bool has_explicit_object = object != NodeId::None && f.hasExplicitObject();
   if (has_explicit_object) {
@@ -1168,12 +1171,11 @@ bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::s
       c.conversions.push_back(o);
     }
   }
-  return addConversions(cx, f.type, args, c, may_be_open);
+  return addConversions(cx, f.type.raw()->params.first(num_params), args, c, may_be_open);
 }
 
-bool Overloading::addConversions(const Cx &cx, QualType function, std::span<const NodeId> args, Candidate &c,
-                                 bool may_be_open) {
-  const std::span<const QualType> params = function.raw()->params;
+bool Overloading::addConversions(const Cx &cx, std::span<const QualType> params, std::span<const NodeId> args,
+                                 Candidate &c, bool may_be_open) {
   for (size_t i = 0; i != args.size(); ++i) {
     Conversion a;
     if (i < params.size())
@@ -1216,7 +1218,7 @@ bool Overloading::addSurrogates(const Cx &cx, NodeId object, std::span<const Nod
     if (!c.conversions[0])
       continue;
     c.conversions[0].kind = Conversion::User, c.conversions[0].function = &f;
-    if (addConversions(cx, to, args, c))
+    if (addConversions(cx, to.raw()->params, args, c))
       candidates.push_back(std::move(c));
   }
   return has_surrogate;

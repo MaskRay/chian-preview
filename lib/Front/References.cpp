@@ -488,7 +488,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     declarations.push(out);
     if (f.is_definition)
       for (const ParamTree *p : f.params)
-        if (p->name) {
+        if (p->name && !p->sized) {
           const Declaration param = {loc(p->extent.at),
                                      loc(p->extent.first),
                                      loc(p->extent.last),

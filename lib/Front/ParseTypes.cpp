@@ -129,9 +129,10 @@ bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *s
   if (at(Tok::LParen)) {
     const Token *const end = after(t);
     static constexpr std::string_view with_values[] = {
-        "aligned",   "vector_size", "ext_vector_type", "constructor", "destructor", "init_priority",
-        "enable_if", "visibility",  "section",         "alias",       "ifunc",      "tls_model",
-        "abi_tag",   "target",      "cleanup",         "weakref",     "unavailable"};
+        "aligned",   "vector_size", "ext_vector_type",  "constructor", "destructor", "init_priority",
+        "enable_if", "visibility",  "section",          "alias",       "ifunc",      "tls_model",
+        "abi_tag",   "target",      "cleanup",          "weakref",     "unavailable",
+        "pass_object_size",         "pass_dynamic_object_size"};
     if (peek().is(Tok::Identifier))
       a.word = t[1].ident;
     if (std::find(std::begin(with_values), std::end(with_values), name) != std::end(with_values)) {
@@ -1475,6 +1476,16 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
          isKeywordAsName();
 }
 
+const AttributeTree *sizeAttribute(const ParamTree &p) {
+  for (const AttributeTree &a : p.attributes())
+    if (a.name && !a.args.empty()) {
+      const std::string_view name = plainAttribute(a.name->name);
+      if (name == "pass_object_size" || name == "pass_dynamic_object_size")
+        return &a;
+    }
+  return nullptr;
+}
+
 ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
   const Token *const first = t;
   auto *p = arena.create<ParamTree>();
@@ -1660,6 +1671,15 @@ bool Parser::parseParams(FunctionTree &f, FunctionTypeTree &type, Typename rule)
     if (!accept(Tok::Comma))
       break;
   }
+  for (size_t i = 0, n = params.size(); i != n; ++i)
+    if (sizeAttribute(*params[i])) {
+      auto *size = arena.create<ParamTree>();
+      size->type = builtinType(TypeKind::ULong, t), size->extent = params[i]->extent, size->sized = params[i];
+      declareParam(*size, f, params);
+      // One without a name is not stored.
+      size->name = &u.identifiers.get("<object size>");
+      ++type.num_sizes;
+    }
   f.params = type.params = save(params);
   const bool is_read = !is_failed && expect(Tok::RParen);
   is_incomplete = false;
