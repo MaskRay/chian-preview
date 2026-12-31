@@ -315,9 +315,9 @@ bool Declarations::checkInstance(Class &c) {
         !(is_alias || (tt && !tt->is_specialization) || (m->kind == DeclTreeKind::Enum && !as<EnumTree>(m)->is_scoped)))
       continue;
     Decl *const d = u.lookup.memberAt(c, *m->symbol);
-    if (d && !(is_alias ? typed(as<Alias>(*d))
+    if (d && !(is_alias ? d->kind != DeclKind::Typedef || typed(as<Alias>(*d))
                : tt     ? d->kind != DeclKind::Template || u.templates.checkMember(as<Tmpl>(*d))
-                        : complete(as<EnumDecl>(*d))))
+                        : d->kind != DeclKind::Enum || complete(as<EnumDecl>(*d))))
       return false;
   }
   return true;

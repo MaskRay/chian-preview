@@ -376,3 +376,12 @@ struct AnonBitFieldTail {
 } // namespace unknown_type_declarator
 void *operator new(unsigned long) noexcept(false);
 void operator delete(void *) noexcept(noexcept(missing_del_noexcept)); // expected-error {{use of undeclared identifier 'missing_del_noexcept'}}
+namespace member_kind_mismatch {
+template <class T> struct U {
+  struct M {
+    enum E : int;
+    struct E {}; // expected-error {{use of 'E' with tag type that does not match previous declaration}}
+  };
+};
+template struct U<int>::M;
+} // namespace member_kind_mismatch
