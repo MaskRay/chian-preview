@@ -1539,10 +1539,20 @@ NodeId Nodes::compoundAssign(const Cx &cx, NodeKind op, NodeId a, NodeId b, Sour
   return r;
 }
 
-QualType Nodes::conditionalType(const Cx &cx, NodeId &a, NodeId &b) {
+QualType Nodes::conditionalType(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc) {
   if (anyBad(a, b))
     return {};
   QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
+  if (ta->isVector() || tb->isVector()) {
+    if (!matchVectors(cx, a, b, loc))
+      return a = Bad, QualType();
+    ta = cx.typeOf(a).unqualified(), tb = cx.typeOf(b);
+    if (sizeOf(ta) != sizeOf(tb))
+      return {};
+    if (ta->canonical != tb->canonical)
+      b = add(cx, NodeKind::BitCast, ta, loc, b);
+    return ta;
+  }
   if (ta->isArithmetic() && tb->isArithmetic()) {
     if (ta->canonical == tb->canonical && !ta->isInteger())
       return ta.unqualified();
@@ -1557,7 +1567,7 @@ QualType Nodes::conditionalType(const Cx &cx, NodeId &a, NodeId &b) {
     a = toVoid(cx, a), b = toVoid(cx, b);
     return u.types.voidType();
   }
-  if (ta->isRecord() || ta->isVector())
+  if (ta->isRecord())
     return u.types.areCompatible(ta, tb) ? ta.unqualified() : QualType();
   QualType type;
   if (ta->isPointerLike() && isNullConstant(cx, b) && !(isNullConstant(cx, a) && tb->isPointer())) {
@@ -1593,7 +1603,7 @@ NodeId Nodes::conditional(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc 
   if (cx.typeOf(c)->isVector() && cx.typeOf(c)->is_ext)
     return vectorConditional(cx, c, a, b, loc);
   c = condition(cx, c);
-  QualType type = conditionalType(cx, a, b);
+  QualType type = conditionalType(cx, a, b, loc);
   if (anyBad(c, a, b))
     return Bad;
   if (!type)
@@ -1619,7 +1629,7 @@ NodeId Nodes::conditionalOrValue(const Cx &cx, NodeId a, NodeId b, SourceLoc loc
   if (isIntConst(cx, a))
     value = a;
   NodeId test = value;
-  QualType type = conditionalType(cx, value, b);
+  QualType type = conditionalType(cx, value, b, loc);
   if (anyBad(value, b))
     return Bad;
   if (!type)

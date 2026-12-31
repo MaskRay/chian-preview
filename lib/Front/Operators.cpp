@@ -1733,6 +1733,11 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     const QualType type = u.nodes.usualArithmetic(cx, a, b);
     return type ? finish(type, 0) : Bad;
   }
+  if (ta->isVector() || tb->isVector()) {
+    const QualType type = u.nodes.conditionalType(cx, a, b, loc);
+    if (type || cx.failed())
+      return type ? finish(type, 0) : Bad;
+  }
   const bool pa = ta->isPointerLike() || ta->isMemberPointer(), pb = tb->isPointerLike() || tb->isMemberPointer();
   if ((pa || pb) && (pa || u.nodes.isNullConstant(cx, a)) && (pb || u.nodes.isNullConstant(cx, b)) &&
       compositePointer(cx, a, b, loc))

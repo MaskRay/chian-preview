@@ -88,7 +88,7 @@ struct Nodes : Part {
   NodeId conditional(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc);
   NodeId conditionalOrValue(const Cx &cx, NodeId a, NodeId b, SourceLoc loc);
   // Converts both to one type and returns that; null if there is none.
-  QualType conditionalType(const Cx &cx, NodeId &a, NodeId &b);
+  QualType conditionalType(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc);
   // Of C, and of builtin functions: Builtins::builtinCall is tried first.
   NodeId call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, SourceLoc loc);
   NodeId callNode(const Cx &cx, NodeId callee, QualType result, std::span<const NodeId> args, SourceLoc loc);

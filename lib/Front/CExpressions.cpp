@@ -529,6 +529,20 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
       items.next();
       if (type->isAggregate() || type->isVector())
         return replace(type, offset, nullptr) && list(type, offset, e);
+      if (type->isComplex() && e.list().size() == 2) {
+        // As an extension of clang: the real and the imaginary part.
+        NodeId parts[2];
+        for (int i = 0; i != 2; ++i) {
+          const ExprTree *part = e.list()[i];
+          while (part->kind == ExprKind::BracedList && part->list().size() == 1)
+            part = part->list()[0];
+          if ((parts[i] = convert(u.exprs.check(cx, *part), type.element())) == Bad)
+            return false;
+        }
+        return replace(type, offset, nullptr) &&
+               add(type, offset, nullptr,
+                   u.nodes.add(cx, NodeKind::MakeComplex, type.unqualified(), cx.loc(e.extent), parts[0], parts[1]));
+      }
       // A scalar in braces.
       Items own(e.list());
       if (own.here && !object(type, offset, bit_field, own))
