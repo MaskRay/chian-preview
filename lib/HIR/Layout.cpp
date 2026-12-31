@@ -547,17 +547,19 @@ const Field *fieldAt(QualType pointer, int64_t offset) {
   return fieldIn(*pointer->params[0]->record, offset, pointer.element()->canonical);
 }
 
+const Field *anonymousMember(const Record &r) {
+  if (r.name || !r.scope || r.scope->kind != DeclScope::Class)
+    return nullptr;
+  const std::span<Field *const> fields = as<Record>(r.scope->owner)->fields;
+  const auto it = std::ranges::find_if(fields, [&](const Field *f) { return f->is_anonymous && f->type->record == &r; });
+  return it == fields.end() ? nullptr : *it;
+}
+
 std::pair<const Record *, uint64_t> memberClass(const Field &f) {
   const Record *r = as<Record>(f.scope->owner);
   uint64_t offset = f.offset;
-  while (!r->name && r->scope->kind == DeclScope::Class) {
-    const Record &around = *as<Record>(r->scope->owner);
-    const auto it =
-        std::ranges::find_if(around.fields, [&](const Field *m) { return m->is_anonymous && m->type->record == r; });
-    if (it == around.fields.end())
-      break;
-    offset += (*it)->offset, r = &around;
-  }
+  while (const Field *const m = anonymousMember(*r))
+    offset += m->offset, r = as<Record>(m->scope->owner);
   return {r, offset};
 }
 

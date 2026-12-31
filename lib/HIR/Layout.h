@@ -22,6 +22,8 @@ void markValueBits(QualType t, uint64_t at, std::span<uint8_t> bits, bool is_bas
 // The field that a pointer to a data member with this value means, the first one of a union, or null.
 const Field *fieldAt(QualType pointer, int64_t offset);
 
+// The member of the class around `r` that `r` is the type of, if that is an anonymous union or structure, or null.
+const Field *anonymousMember(const Record &r);
 // The class that a pointer to `f` is a member of, which is the one around the anonymous unions and structures that
 // have `f`, and the offset of `f` in it. Their members are known once that class is complete.
 std::pair<const Record *, uint64_t> memberClass(const Field &f);

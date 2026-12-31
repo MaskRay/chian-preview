@@ -13,6 +13,14 @@ static const Record *namedOwnerOf(const Decl &d, const Record *stop = nullptr) {
     r = ownerOf(*r);
   return r;
 }
+// The one whose access `d` has: a member of an anonymous union has that of the union.
+static const Decl &memberWithAccess(const Decl &d) {
+  const Decl *member = &d;
+  if (d.kind == DeclKind::Field)
+    while (const Field *const f = anonymousMember(*ownerOf(*member)))
+      member = f;
+  return *member;
+}
 // The members with the name of an operator. False after an error.
 static bool findOperator(Unit &u, const Cx &cx, Record &r, std::string_view name, SmallVector<Decl *> &found,
                          SourceLoc loc) {
@@ -586,7 +594,7 @@ bool Operators::mayUseMember(const Cx &cx, const Record &r, const Decl &d, const
   }
   if (access || &r == &owner) {
     // The class itself: its injected name is public.
-    access = access.value_or(&d == &owner ? Access::Public : d.access);
+    access = access.value_or(&d == &owner ? Access::Public : memberWithAccess(d).access);
     return *access == Access::Public || mayAccess(cx, r, *access, object);
   }
   for (const BaseClass &b : r.bases) {
@@ -653,8 +661,9 @@ bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Re
   if (cx.ignores_access)
     return true;
   checkAvailable(cx, d, loc);
-  const Record *owner = is_injected ? as<Record>(&d) : ownerOf(d);
-  const Access own = is_injected ? Access::Public : d.access;
+  const Decl &member = memberWithAccess(d);
+  const Record *owner = is_injected ? as<Record>(&d) : ownerOf(member);
+  const Access own = is_injected ? Access::Public : member.access;
   // An inherited constructor has the access of that of the base.
   if (d.kind == DeclKind::Function && as<Function>(d).inherited()) {
     const Function &from = *as<Function>(d).inherited();
@@ -702,7 +711,7 @@ bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Re
 
 // The class around code that has the member `d` of a base without a qualifier; null if that is of no base.
 static const Record *namingClassOf(const Cx &cx, const Decl &d) {
-  const Record *const owner = ownerOf(d);
+  const Record *const owner = ownerOf(memberWithAccess(d));
   const Function *const f = owner ? accessFunction(cx) : nullptr;
   for (const Record *r = cx.access_class ? cx.access_class
                          : f             ? f->parent

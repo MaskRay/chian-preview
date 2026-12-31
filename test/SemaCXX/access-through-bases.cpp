@@ -76,3 +76,38 @@ struct E : D {
   }
 };
 void isFriend() { auto p = &D::m; }
+
+// A member of an anonymous union has the access of the union.
+class U {
+  union {
+    int a;
+    struct {
+      int b;
+    };
+  };
+  friend int ofFriend(U);
+
+public:
+  int own() { return a + this->b; }
+  union {
+    int c;
+  };
+
+protected:
+  union {
+    int d;
+  };
+};
+int ofFriend(U u) { return u.a + u.b; }
+struct V : U {
+  using U::d;
+  int get() { return d + this->d; }
+  int other(U u) { return u.d; } // expected-error {{'d' is a protected member of 'U'}}
+  int hidden() { return b; }     // expected-error {{'b' is a private member of 'U'}}
+};
+int a = U().a; // expected-error {{'a' is a private member of 'U'}}
+int b = U().b; // expected-error {{'b' is a private member of 'U'}}
+int c = U().c + V().d;
+int U::*p = &U::a; // expected-error {{'a' is a private member of 'U'}}
+template <class T> concept HasA = requires(T t) { t.a; };
+static_assert(!HasA<U>);
