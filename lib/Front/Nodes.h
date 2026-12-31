@@ -136,6 +136,7 @@ struct Builtins : Part {
   static bool isKnown(const Function &f);
   // None if it is an ordinary call.
   NodeId builtinCall(const Cx &cx, uint16_t id, SmallVector<NodeId> &args, SourceLoc loc);
+  NodeId invoke(const Cx &cx, std::span<const NodeId> args, SourceLoc loc);
   NodeId builtinNode(const Cx &cx, Builtin id, QualType type, std::span<const NodeId> args, SourceLoc loc);
   // None if the value is not known.
   NodeId foldBuiltin(const Cx &cx, Builtin id, std::span<const NodeId> args, QualType type, SourceLoc loc);

@@ -812,6 +812,41 @@ bool Builtins::isKnown(const Function &f) {
   return f.builtin && (f.attrs.rare->asm_name.empty() || Builtin(f.builtin) == Builtin::strlen);
 }
 
+// std::invoke.
+NodeId Builtins::invoke(const Cx &cx, std::span<const NodeId> args, SourceLoc loc) {
+  // &A::f is a name until something needs its type.
+  const NodeId callee = args.empty() ? NodeId::None : u.operators.resolveName(cx, args[0]);
+  if (callee == Bad)
+    return Bad;
+  const QualType type = args.empty() ? QualType() : cx.typeOf(callee);
+  const bool is_member = type && type->isMemberPointer();
+  const bool is_data = is_member && !type.element()->isFunction();
+  if (args.size() < 1 + is_member || (is_data && args.size() > 2))
+    return cx.fail(loc, std::string("too ") + (is_data && args.size() > 2 ? "many" : "few") +
+                            " arguments to function call, expected " + (is_data ? "" : "at least ") +
+                            (is_member ? "2" : "1") + ", have " + std::to_string(args.size()));
+  SmallVector<NodeId> rest;
+  for (NodeId e : args.subspan(1 + is_member))
+    rest.push_back(e);
+  if (!is_member)
+    return u.operators.callCXX(cx, callee, rest, loc);
+  NodeId object = args[1];
+  const QualType t = u.types.unqualified(cx.typeOf(object)), owner = type->params[0];
+  // Of its own class it can be incomplete.
+  const bool is_same = t->canonical == owner->canonical;
+  if (!is_same && t->isRecord() && !u.nodes.requireComplete(cx, t, loc))
+    return Bad;
+  if (!is_same && !(t->isRecord() && u.overloading.isBaseOf(owner, t))) {
+    if (t->isRecord() && t->record->instance && t->record->instance->from &&
+        t->record->instance->from == targetOf(u.lookup.inStd("reference_wrapper")))
+      object = u.operators.callNamed(cx, t, object, "get", {}, loc);
+    else
+      object = u.operators.unaryCXX(cx, Tok::Star, object, loc);
+  }
+  const NodeId member = u.operators.binaryOperator(cx, Tok::DotStar, object, callee, loc);
+  return member == Bad || is_data ? member : u.operators.callCXX(cx, member, rest, loc);
+}
+
 NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> &args, SourceLoc loc) {
   if (isAnyBad(args))
     return Bad;
@@ -978,6 +1013,8 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     return r;
   }
   switch (id) {
+  case Builtin::invoke:
+    return invoke(cx, args, loc);
   case Builtin::launder: {
     if (!need(1))
       return Bad;
