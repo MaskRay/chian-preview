@@ -1778,10 +1778,16 @@ void Overloading::findOperators(const Cx &cx, const Identifier *name, SmallVecto
   }
 }
 
-bool Overloading::convertOperands(const Cx &cx, std::span<NodeId> args, const Candidate &c, SourceLoc loc) {
+bool Overloading::convertOperands(const Cx &cx, Tok op, std::span<NodeId> args, const Candidate &c, SourceLoc loc) {
   for (size_t i = 0; i != args.size(); ++i) {
+    // <=> does not take a bool that is promoted, nor a number that gets narrower.
+    QualType to = c.builtin[i];
+    if (const QualType given =
+            op == Tok::Spaceship && c.conversions[i].function ? c.conversions[i].function->type.element() : QualType();
+        given && (given->isReference() ? given.element() : given)->isArithmetic())
+      to = (given->isReference() ? given.element() : given).unqualified();
     if (cx.typeOf(args[i])->isRecord())
-      args[i] = u.init.convertByFunction(cx, args[i], c.conversions[i], c.builtin[i], loc);
+      args[i] = u.init.convertByFunction(cx, args[i], c.conversions[i], to, loc);
     else if (cx.node(args[i]).is(NodeKind::OverloadSet))
       args[i] = u.init.applyStandard(cx, args[i], c.builtin[i], loc);
     if (args[i] == Bad)
@@ -1797,7 +1803,7 @@ bool Overloading::convertConditional(const Cx &cx, NodeId &a, NodeId &b, SourceL
   bool is_ambiguous;
   const Candidate *const best = cx.failed() ? nullptr : bestCandidate(candidates, is_ambiguous);
   if (!best || std::ranges::any_of(best->conversions, &Conversion::is_ambiguous) ||
-      !convertOperands(cx, args, *best, loc))
+      !convertOperands(cx, Tok::Question, args, *best, loc))
     return false;
   a = args[0], b = args[1];
   return true;
@@ -1925,7 +1931,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
         return cx.fail(loc, std::string("invalid operand of type '") + u.print(c.function->type.element()) + "' for '" +
                                 spelling(op) + "'");
   if (!best->function)
-    return convertOperands(cx, args, *best, loc) ? NodeId::None : Bad;
+    return convertOperands(cx, op, args, *best, loc) ? NodeId::None : Bad;
   Function &f = *best->function;
   if (best->is_reversed)
     std::swap(operands[0], operands[1]);

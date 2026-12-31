@@ -48,3 +48,7 @@ template <class T> struct D : N<T> {
   operator typename N<T>::M *();
 };
 auto s = *D<int>();
+// <=> takes the value of a conversion function before it is promoted.
+struct Bool { operator bool() const; };
+auto both_bool = Bool() <=> Bool();
+auto one_bool = Bool() <=> 1; // expected-error {{invalid operands to binary expression}}

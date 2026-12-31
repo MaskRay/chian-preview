@@ -84,7 +84,7 @@ struct Overloading : Part {
 
   // The operands of "?:" become what the best builtin candidate takes. False if there is none.
   bool convertConditional(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc);
-  bool convertOperands(const Cx &cx, std::span<NodeId> args, const Candidate &c, SourceLoc loc);
+  bool convertOperands(const Cx &cx, Tok op, std::span<NodeId> args, const Candidate &c, SourceLoc loc);
   // The types that a builtin operator can get from an operand. Whether it can also become others: with a
   // template, or as the name of functions.
   bool operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, std::vector<QualType> &out);
