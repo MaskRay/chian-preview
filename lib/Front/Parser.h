@@ -579,6 +579,7 @@ private:
   ExprTree *exprTree(ExprKind kind, const Token *first, const Token *at = nullptr, ExprTree *a = nullptr,
                      ExprTree *b = nullptr, ExprTree *c = nullptr);
   bool hasKnownType(const ExprTree &e) const;
+  bool hasKnownType(const ValueTree &v) const;
   void noteOperator(ExprTree &e, const Token *at);
   void noteCoroutine(const Token *first);
   // co_await or co_yield at `first`; null without an operand.

@@ -21,18 +21,76 @@ ExprTree *Parser::exprTree(ExprKind kind, const Token *first, const Token *at, E
   return e;
 }
 
-// Whether its type is the same in all instances, for the operands that are easy to tell.
+static bool isPlaceholder(const TypeTree *type) {
+  while (type->element)
+    type = type->element;
+  return type->kind == TypeTreeKind::Auto || type->kind == TypeTreeKind::Deduced;
+}
+
+// Whether it is the same in all instances and what is written says it all.
+static bool isKnownType(const TypeTree *type) { return type && !type->mask && !isPlaceholder(type); }
+
+bool Parser::hasKnownType(const ValueTree &v) const {
+  if (!v.type || v.type->mask)
+    return false;
+  // The initializer completes both. A parameter is a pointer.
+  const bool has_no_bound = v.type->kind == TypeTreeKind::Array && !v.type->value && v.kind != DeclTreeKind::Param;
+  if (!has_no_bound && !isPlaceholder(v.type))
+    return true;
+  // Asked once: the initializers can name other such variables.
+  if (!v.is_type_examined) {
+    v.is_type_examined = true;
+    v.has_known_type =
+        !v.init.empty() && std::ranges::all_of(v.init, [&](const ExprTree *e) { return hasKnownType(*e); });
+  }
+  return v.has_known_type;
+}
+
+// [temp.dep.expr]: whether its type is the same in all instances, for the operands that are easy to tell.
 bool Parser::hasKnownType(const ExprTree &e) const {
   if (!e.mask)
     return true;
-  if (e.kind == ExprKind::Paren)
-    return hasKnownType(*e.a());
-  const Symbol *const s = e.kind == ExprKind::Name ? e.name->symbol : nullptr;
-  if (!s || !s->is_local || s->kind != SymbolKind::Variable || !s->tree ||
-      (s->tree->kind != DeclTreeKind::Variable && s->tree->kind != DeclTreeKind::Param))
+  auto is_known = [&](const ExprTree *operand) { return !operand || hasKnownType(*operand); };
+  switch (e.kind) {
+  case ExprKind::Name: {
+    const Symbol *const s = e.name->symbol;
+    if (!s || !s->tree || s->is_pack)
+      return false;
+    if (s->tree->kind == DeclTreeKind::TemplateParam)
+      return s->kind == SymbolKind::ValueParam && isKnownType(as<TemplateParamTree>(s->tree)->type);
+    return (s->kind == SymbolKind::Variable || s->kind == SymbolKind::Field) &&
+           s->tree->kind != DeclTreeKind::Binding && hasKnownType(*as<ValueTree>(s->tree));
+  }
+  case ExprKind::Cast:
+  case ExprKind::NamedCast:
+  case ExprKind::Construct:
+    return isKnownType(e.type);
+  case ExprKind::New:
+    return isKnownType(e.allocation->type);
+  case ExprKind::Query:
+  case ExprKind::PackSize:
+  case ExprKind::Trait:
+    return true;
+  case ExprKind::Paren:
+    return is_known(e.a());
+  case ExprKind::Unary:
+  case ExprKind::Postfix:
+  case ExprKind::Binary:
+    // noteOperator() has asked.
+    return e.name && e.name->has_known_operands;
+  case ExprKind::Conditional:
+    return is_known(e.a()) && is_known(e.b()) && is_known(e.c);
+  case ExprKind::Call:
+    if (e.a()->kind == ExprKind::Name)
+      return e.a()->name->has_known_operands && is_known(e.a());
+    [[fallthrough]];
+  case ExprKind::Subscript:
+    return is_known(e.a()) && std::ranges::all_of(e.list(), is_known);
+  case ExprKind::BracedList:
+    return std::ranges::all_of(e.list(), is_known);
+  default:
     return false;
-  const TypeTree *const type = as<ValueTree>(s->tree)->type;
-  return type && !type->mask && type->kind == TypeTreeKind::Name;
+  }
 }
 
 // Nothing has the name, whatever the arguments of templates are. In a call the types of the arguments may know it.

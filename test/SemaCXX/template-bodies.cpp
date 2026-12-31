@@ -258,3 +258,13 @@ template <class T> void references(Plain &p, const Plain &c, Plain &&r, const Pl
   auto &a = p.a;
   a.b; // expected-error {{member reference base type 'int' is not a structure or union}}
 }
+namespace known_operands {
+struct B {
+  template <class T> B(T);
+};
+template <class T> void g(T x) {
+  later(B(x)); // expected-error {{use of undeclared identifier 'later'}}
+}
+void later(B);
+template void g(int); // expected-note 0+{{in instantiation of}}
+} // namespace known_operands

@@ -849,6 +849,8 @@ struct ValueTree : DeclTree {
   // One, or those in parentheses. A list in braces is a BracedList.
   ShortSpan<ExprTree *const> init = {};
   InitStyle style = InitStyle::None;
+  // Parser::hasKnownType, for a placeholder.
+  mutable bool is_type_examined : 1 = false, has_known_type : 1 = false;
   explicit ValueTree(DeclTreeKind kind) : DeclTree(kind) {}
 };
 
