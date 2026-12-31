@@ -115,6 +115,7 @@ static bool foldFloat(Builtin id, std::span<const ConstantValue> args, FloatForm
   case Builtin::fabs:
   case Builtin::fabsf:
   case Builtin::fabsl:
+  case Builtin::fabsf128:
     out = {.kind = ConstantValue::Float, .bits = f.absolute(v)};
     return true;
   case Builtin::copysign:
