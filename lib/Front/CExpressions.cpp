@@ -656,8 +656,13 @@ bool InitializerReader::list(QualType type, uint64_t offset, const ExprTree &e) 
     num_elements = type->count;
     return add(type, offset, nullptr, string);
   }
-  if (!elements(type, offset, /*has_braces=*/true, items, NodeId::None))
+  // {v} with a vector v is v.
+  const bool is_value = type->isVector() && items.here->kind != ExprKind::BracedList && !items.atDesignator();
+  if (!(is_value ? object(type, offset, nullptr, items)
+                 : elements(type, offset, /*has_braces=*/true, items, NodeId::None)))
     return false;
+  if (is_value && items.atDesignator())
+    return fail(cx.loc(items.here->extent), "initialization of a vector with a designated initializer list");
   // clang only warns about elements that are too many.
   for (; items.here; items.next())
     if (items.here->kind != ExprKind::BracedList && !items.atDesignator() && u.exprs.check(cx, *items.here) == Bad)

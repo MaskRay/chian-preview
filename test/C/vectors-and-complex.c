@@ -45,7 +45,11 @@ static void numbers(unsigned char c, char d, float f) {
 static _Complex double from_two = {1, 2};
 static struct { int a; _Complex double c; int b; } in_struct = {1, {2, 3}, 4};
 static _Complex int in_array[2] = {{1, 2}, {3}};
+static l2 vector_in_braces = {(l2){1, 2}};
+static struct { l2 v; } deeper = {{(l2){3, 4}}};
 static void lists(double d) {
+  l2 v = {5, 6}, w = {v}, x = (l2){(l2){7, 8}};
+  printf("%ld %ld %ld %ld\n", vector_in_braces[1], deeper.v[1], w[1], x[1]);
   _Complex double a = {d, 2}, b = {{d}, 3};
   COMPLEX(from_two); COMPLEX(in_struct.c); COMPLEX(in_array[0]); COMPLEX(in_array[1]); COMPLEX(a); COMPLEX(b);
   COMPLEX(((_Complex float){6, 7}));
