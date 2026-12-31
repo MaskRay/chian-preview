@@ -113,10 +113,10 @@ std::string printTokens(const SourceManager &sources, const OwnedVec<Token> &tok
 }
 
 std::string Preprocessor::printMacros() {
-  std::vector<const Identifier *> names;
+  OwnedVec<const Identifier *> names;
   identifiers.forEach([&](const Identifier &id) {
     if (id.macro && id.macro->builtin == BuiltinMacro::None)
-      names.push_back(&id);
+      names.push(&id);
   });
   std::ranges::sort(names, {}, &Identifier::name);
   std::string out;
