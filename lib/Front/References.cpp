@@ -8,8 +8,6 @@ namespace lamvil::front {
 using hir::Declaration;
 using hir::Reference;
 
-constexpr unsigned max_steps = 64;
-
 static const TypeTree *withoutReference(const TypeTree *t) {
   while (t && (t->kind == TypeTreeKind::LValueReference || t->kind == TypeTreeKind::RValueReference ||
                t->kind == TypeTreeKind::Qualified))
@@ -361,7 +359,10 @@ SourceLoc References::typeNamed(const TypeTree *t) {
 void References::declareNamespace(SourceLoc loc, SourceLoc first, SourceLoc last, const Scope &around,
                                   const Identifier *name, SourceLoc declared, Declaration::Kind kind) {
   // clang has no definitions of namespaces.
-  declarations.push({loc, first, last, declared, parentOf(&around), 0, name, kind, kind != Declaration::Namespace});
+  const Declaration line = {
+      loc, first, last, declared, parentOf(&around), 0, name, kind, kind != Declaration::Namespace};
+  identifyNamespace(line, around);
+  declarations.push(line);
 }
 
 void References::declare(const DeclTree &d, bool is_lambda) {
@@ -420,6 +421,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     out.kind = Declaration::Variable;
     for (size_t i = 0; i != b.names.size(); ++i) {
       out.loc = out.declared = out.first = out.last = loc(b.places[i]), out.name = b.names[i]->name;
+      identify(out, d);
       declarations.push(out);
     }
     return;
@@ -460,13 +462,23 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     // The class of a lambda is not declared.
     if (is_lambda)
       out.parent = parentOf(nullptr);
+    identify(out, d);
     declarations.push(out);
     if (f.is_definition)
       for (const ParamTree *p : f.params)
-        if (p->name)
-          declarations.push({loc(p->extent.at), loc(p->extent.first), loc(p->extent.last), loc(p->extent.at),
-                             is_lambda ? parentOf(nullptr) : out.declared, typeNamed(p->type), p->name,
-                             Declaration::Parameter, true});
+        if (p->name) {
+          const Declaration param = {loc(p->extent.at),
+                                     loc(p->extent.first),
+                                     loc(p->extent.last),
+                                     loc(p->extent.at),
+                                     is_lambda ? parentOf(nullptr) : out.declared,
+                                     typeNamed(p->type),
+                                     p->name,
+                                     Declaration::Parameter,
+                                     true};
+          identify(param, *p);
+          declarations.push(param);
+        }
     return;
   }
   case DeclTreeKind::Class: {
@@ -480,10 +492,21 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   case DeclTreeKind::Enum: {
     const auto &e = *as<EnumTree>(&of);
     out.kind = Declaration::Enum, out.is_definition = e.is_definition;
+    identify(out, d);
     declarations.push(out);
-    for (const EnumeratorTree *x : e.enumerators)
-      declarations.push({loc(x->extent.at), loc(x->extent.first), loc(x->extent.last), loc(x->extent.at), out.declared,
-                         0, x->name, Declaration::Enumerator, true});
+    for (const EnumeratorTree *x : e.enumerators) {
+      const Declaration value = {loc(x->extent.at),
+                                 loc(x->extent.first),
+                                 loc(x->extent.last),
+                                 loc(x->extent.at),
+                                 out.declared,
+                                 0,
+                                 x->name,
+                                 Declaration::Enumerator,
+                                 true};
+      identify(value, *x);
+      declarations.push(value);
+    }
     return;
   }
   case DeclTreeKind::Typedef:
@@ -514,6 +537,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   // The extent of an alias or a variable ends in front of the semicolon.
   if (of.kind != DeclTreeKind::Class && of.kind != DeclTreeKind::Enum && u.tokens[d.base + d.extent.last].is(Tok::Semi))
     out.last = loc(d.extent.last - 1);
+  identify(out, d);
   declarations.push(out);
 }
 
@@ -562,19 +586,28 @@ void References::addUnspelled(OwnedVec<Span> &spans) {
 }
 
 void References::declareUndefined() {
-  std::unordered_set<SourceLoc> declared;
+  std::unordered_set<SourceLoc> at_names;
   for (const Declaration &d : declarations)
-    declared.insert(d.declared);
+    at_names.insert(d.loc);
   for (const ClassTree *c : undefined_classes) {
     auto loc = [&](uint32_t token) { return u.tokens[c->base + token].loc; };
     const SourceLoc at = loc(c->extent.at);
-    if (declared.contains(at))
+    if (at_names.contains(at))
       continue;
     const Declaration::Kind kind = c->key == Tok::Union   ? Declaration::Union
                                    : c->key == Tok::Class ? Declaration::Class
                                                           : Declaration::Struct;
-    declarations.push({at, loc(c->extent.first), loc(c->extent.last), at,
-                       parentOf(c->symbol ? c->symbol->scope : c->scope), 0, c->name, kind, false});
+    const Declaration line = {at,
+                              loc(c->extent.first),
+                              loc(c->extent.last),
+                              at,
+                              parentOf(c->symbol ? c->symbol->scope : c->scope),
+                              0,
+                              c->name,
+                              kind,
+                              false};
+    identify(line, *c);
+    declarations.push(line);
   }
 }
 
@@ -669,6 +702,9 @@ void References::send() {
   auto place = [](const Declaration &d) { return std::tuple(d.loc, d.kind, d.name); };
   std::ranges::stable_sort(declarations, {}, place);
   declarations.shrink(std::ranges::unique(declarations, {}, place).begin() - declarations.begin());
+  for (Declaration &d : declarations)
+    if (const auto it = ids.find(d.declared); it != ids.end())
+      d.id = it->second;
   size_t next = 0;
   auto declareUpTo = [&](SourceLoc last) {
     for (; next != declarations.size() && declarations[next].loc <= last; ++next)

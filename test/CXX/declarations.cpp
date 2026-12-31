@@ -1,6 +1,6 @@
 // -print-references also prints each declaration: its kind, extent and parent, the class, enumeration or alias
 // that its type names, and what virtual functions override.
-// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*declarations.cpp://g' | grep -E ' from |\[override\]' | FileCheck %s --match-full-lines
+// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*declarations.cpp://g; s/ id [0-9a-f]*$//' | grep -E ' from |\[override\]' | FileCheck %s --match-full-lines
 
 namespace A::B {
 inline namespace v {

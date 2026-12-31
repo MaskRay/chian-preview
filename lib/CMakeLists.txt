@@ -34,6 +34,7 @@ add_library(lamvil-front STATIC
   Front/Emit.cpp
   Front/Encoding.cpp
   Front/Expressions.cpp
+  Front/Identity.cpp
   Front/Initialization.cpp
   Front/Lambdas.cpp
   Front/Lookup.cpp

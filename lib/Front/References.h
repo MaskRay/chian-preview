@@ -42,10 +42,26 @@ class References {
   const DeclTree *declared_pattern = nullptr;
   // The class of the last friend declaration, and what the last explicit instantiation has.
   const DeclTree *befriended = nullptr, *instantiated = nullptr;
+  // Declaration::id by `declared`.
+  std::unordered_map<SourceLoc, uint64_t> ids;
+  // The names that typedefs give to classes and enumerations without one.
+  std::unordered_map<const DeclTree *, const Identifier *> typedef_names;
+  // Of the key that is being made: the template parameters that its tokens can name, and the aliases looked through.
+  std::unordered_map<const Identifier *, std::string> param_names;
+  unsigned key_depth = 0;
+  std::unordered_map<const TypeTree *, std::string> alias_keys;
+  struct Underlying {
+    const TypeTree *type;
+    uint32_t base;
+    unsigned quals;
+    // Of the last alias on the way; null without one.
+    const Scope *alias_scope;
+  };
   // Of the walk in send(): the function or class that it is in.
   const DeclTree *const *container = nullptr;
 
   // What is left of the steps to find one name: the types of templates can go in circles.
+  static constexpr unsigned max_steps = 64;
   unsigned num_steps = 0;
 
   // What names in templates most likely mean, by the types that declarations have in the source: the primary template
@@ -80,6 +96,31 @@ class References {
   // `base`: what its extents count from. True if `e` calls an operator().
   bool addOperator(const ExprTree &e, uint32_t base);
 
+  // Identity.cpp: the keys that Declaration::id is a hash of. `base` is what the extents count from.
+  void identify(const hir::Declaration &line, const DeclTree &d);
+  void identifyNamespace(const hir::Declaration &line, const Scope &around);
+  std::string keyOf(const hir::Declaration &line, const DeclTree &d);
+  void placeKey(SourceLoc loc, std::string &out) const;
+  void fileKey(SourceLoc loc, std::string &out) const;
+  void paramKey(const Symbol &param, std::string &out) const;
+  void tokenKey(uint32_t first, uint32_t last, std::string &out) const;
+  void noteParams(const TemplateTree *t);
+  void noteParams(const Scope *s);
+  void scopeKey(const Scope *s, SourceLoc loc, std::string &out);
+  bool specializedScopeKey(const DeclTree &t, uint32_t base, std::string &out);
+  void classKey(const ClassTree &c, std::string &out);
+  void enumKey(const EnumTree &e, std::string &out);
+  void argKey(const ArgTree &a, uint32_t base, std::string &out);
+  void argsKey(std::span<const ArgTree> args, uint32_t base, std::string &out, const TemplateTree *of = nullptr);
+  Underlying underlyingOf(const TypeTree *t, uint32_t base);
+  const std::string &aliasedKey(const Underlying &u);
+  void nameKey(const NameTree &n, uint32_t base, std::string &out);
+  void typeKey(const TypeTree *t, uint32_t base, std::string &out, unsigned quals = 0, bool is_param = false);
+  void bareKey(const TypeTree &t, uint32_t base, std::string &out);
+  void paramsKey(const FunctionTypeTree &f, uint32_t base, std::string &out);
+  void noexceptKey(const FunctionTypeTree &f, uint32_t base, std::string &out);
+  void headKey(const TemplateTree &t, std::string &out);
+
 public:
   // Everything that is declared in a namespace.
   OwnedVec<const DeclTree *> trees;
@@ -94,6 +135,8 @@ public:
   void addOverride(const Function &f, const Function &overridden);
   // `t` declares the explicit specialization `d`.
   void specialize(const DeclTree &t, const Decl &d);
+  // A typedef or alias is the name of an unnamed class or enumeration for linkage.
+  void nameForLinkage(const DeclTree &tag, const Identifier &name) { typedef_names.try_emplace(&tag, &name); }
   // Of "namespace N { }", which has no tree, or of an alias of a namespace.
   void declareNamespace(SourceLoc loc, SourceLoc first, SourceLoc last, const Scope &around, const Identifier *name,
                         SourceLoc declared, hir::Declaration::Kind kind);

@@ -46,7 +46,8 @@ struct TranslationUnit {
   std::string name;
 };
 
-// A name in the source that means a declaration.
+// A name in the source that means a declaration. `declared` is the `declared` of a Declaration that the client gets,
+// except for template parameters.
 struct Reference {
   // What the name does there, as clang's index has it.
   // Implicit: a call of a constructor or conversion function, which no name spells.
@@ -107,6 +108,10 @@ struct Declaration {
   const Identifier *name = nullptr;
   Kind kind = Namespace;
   bool is_definition = false;
+  // A hash of the name, the scope and the types, equal in all files that declare the entity and in all Declarations
+  // with one `declared`. What is internal, local or unnamed has presumed file names in it. Files disagree where they
+  // first write a constant expression, deducible template arguments or a default that names a parameter differently.
+  uint64_t id = 0;
 };
 
 // What becomes of the definitions. A body is only valid during the call unless Function::body has it.

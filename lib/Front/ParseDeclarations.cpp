@@ -415,8 +415,11 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool 
     checkAlignas(d->attributes(), nullptr);
     if (s.type->kind == TypeTreeKind::Tag) {
       finishDecl(s.type->decl, out);
-      if (s.type == d->type && !s.type->decl->name)
+      if (s.type == d->type && !s.type->decl->name) {
         d->unnamed = s.type->decl;
+        if (u.references)
+          u.references->nameForLinkage(*s.type->decl, *word->ident);
+      }
     }
     declare(SymbolKind::Typedef, word->ident, d);
     if (expectSemicolon(Ending::Skips)) {
@@ -976,8 +979,11 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       checkPlaces(attributes, AttributePlaces::OnTypedef);
       a->setAttributes(save(attributes), arena);
       checkAlignas(a->attributes(), nullptr);
-      if (tag && !tag->name && d.type == s->type && first)
+      if (tag && !tag->name && d.type == s->type && first) {
         a->unnamed = tag;
+        if (u.references)
+          u.references->nameForLinkage(*tag, *d.name);
+      }
       declare(SymbolKind::Typedef, d.name, a);
       a->extent = extent(first, d.at);
       result = a;

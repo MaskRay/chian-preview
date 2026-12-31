@@ -526,7 +526,9 @@ public:
     printf(" from %s to %s", placeOf(d.first).c_str(), placeOf(d.last).c_str());
     if (d.parent)
       printf(" in %s", placeOf(d.parent).c_str());
-    printf("%s\n", d.type ? (" of " + placeOf(d.type)).c_str() : "");
+    if (d.type)
+      printf(" of %s", placeOf(d.type).c_str());
+    printf(" id %016llx\n", static_cast<unsigned long long>(d.id));
   }
   void refer(const hir::Reference &r) override {
     if (sources.isSystem(r.loc))
