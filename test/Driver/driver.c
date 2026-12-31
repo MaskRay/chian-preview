@@ -31,6 +31,7 @@
 // HASH: b\#.o: b\#.c
 // RUN: lamvil -c -MJ y.json b.c && FileCheck %s --check-prefix=JSON < y.json
 // JSON: "file": "b.c"
+// RUN: cp b.c ./-b.c && lamvil -fno-clang -c -o x.o -- -b.c
 // Kbuild and distributions pass options of the preprocessor so.
 // RUN: lamvil -fno-clang -c -Wp,-MMD,y.d a.c -o x.o && FileCheck %s --check-prefix=DEP < y.d
 // RUN: lamvil -fno-clang -E -Wp,-Dsub=macro,-Dx=y b.c | FileCheck %s --check-prefix=MACROS

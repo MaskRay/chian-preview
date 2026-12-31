@@ -383,9 +383,19 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
 }
 
 // The arguments with -Wp,-MD,FILE as -MD -MF FILE and the macros of -Wp, on their own, as clang rewrites them.
+// Behind "--" are only files.
 static Args expandArgs(std::span<char *> argv) {
   Args args;
+  bool has_only_files = false;
   for (const std::string_view arg : argv) {
+    if (has_only_files) {
+      args.push_back((arg.starts_with('-') && arg != "-" ? "./" : "") + std::string(arg));
+      continue;
+    }
+    if (arg == "--") {
+      has_only_files = true;
+      continue;
+    }
     if (!arg.starts_with("-Wp,")) {
       args.emplace_back(arg);
       continue;
