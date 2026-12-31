@@ -192,4 +192,14 @@ struct Duplicate {
   operator Any auto() const { return 2; } // expected-error {{conversion function cannot be redeclared}}
 };
 int *use(const Distinct &d) { return d; }
+struct TmplConv {
+  template <class T> operator auto() const { return 1; } // expected-error {{'auto' not allowed in declaration of conversion function template}}
+  template <class T> operator decltype(auto)() const { return 1; } // expected-error {{'decltype(auto)' not allowed in declaration of conversion function template}}
+  template <class T> operator Any auto() const { return 1; } // expected-error {{'auto' not allowed in declaration of conversion function template}}
+};
+template <class T> struct OutOfLine {
+  operator auto() const;
+};
+template <class T> OutOfLine<T>::operator auto() const { return T(); }
+int use_out(OutOfLine<int> o) { return o; }
 } // namespace deduced_targets
