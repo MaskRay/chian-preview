@@ -16,3 +16,22 @@ int n = noexcept(h<int>()); // expected-error {{attempt to use a deleted functio
 using Ta = decltype(static_cast<const A<int>&>(h<int>())); // expected-error {{attempt to use a deleted function}}
 using Tb = decltype(new A<int>);
 using Tc = decltype(true ? h<int>() : h<int>()); // expected-error {{attempt to use a deleted function}}
+
+// A reference bound to a temporary by a default member initializer is an error only where the constructor is defined.
+namespace short_lived_references {
+struct Text {
+  Text(const char *);
+};
+struct Quiet {
+  Quiet(const char *) noexcept;
+};
+struct Throwing {
+  const Text &text = "x";
+};
+struct Silent {
+  const Quiet &quiet = "x";
+  int own = 1, &number = own;
+};
+static_assert(__is_constructible(Throwing) && !__is_nothrow_constructible(Throwing));
+static_assert(__is_constructible(Silent) && __is_nothrow_constructible(Silent));
+} // namespace short_lived_references

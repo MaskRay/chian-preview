@@ -442,16 +442,28 @@ bool Classes::isImplicitNoexcept(Fn &f) {
   const bool is_copy = kind == SpecialMember::CopyConstructor || kind == SpecialMember::CopyAssignment;
   const bool is_const = is_copy && sourceType(f)->isReference() && sourceType(f).element().isConst();
   bool throws = false;
-  // The default initializers decide.
-  if (is_default && f.parent->has_field_initializer) {
-    if (!u.decls.checkBody(f) || !f.body)
-      return false;
-    throws = std::ranges::any_of(f.body->nodes, [&](const Node &n) { return canThrow(*f.body, n); });
-  }
   Body body;
   BodyState state{body};
   Errors errors(u);
-  const Cx cx = u.decls.contextOf(as<Class>(*f.parent), state, errors);
+  Cx cx = u.decls.contextOf(as<Class>(*f.parent), state, errors);
+  // The default initializers decide.
+  if (is_default && f.parent->has_field_initializer) {
+    const Body *initializers = &body;
+    if (std::ranges::any_of(f.parent->fields,
+                            [](const Field *m) { return m->type->isReference() && hasInitializer(*m); })) {
+      // A reference to a temporary is an error in the body, but not if only a trait asks for the constructor.
+      cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(f.parent->type), f.loc);
+      for (const Field *m : f.parent->fields)
+        if (hasInitializer(*m))
+          u.decls.fieldInitializer(cx, as<FieldDecl>(const_cast<Field &>(*m)), f.loc);
+      cx.initialized_object = NodeId::None;
+    } else {
+      if (!u.decls.checkBody(f) || !f.body)
+        return false;
+      initializers = f.body;
+    }
+    throws = std::ranges::any_of(initializers->nodes, [&](const Node &n) { return canThrow(*initializers, n); });
+  }
   visitSubobjects(*f.parent, kind, [&](const Record &m, const Field *field, bool is_mutable) {
     if (is_default && field && hasInitializer(*field))
       return;
