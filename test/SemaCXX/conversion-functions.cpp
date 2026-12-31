@@ -252,3 +252,12 @@ void f(Explicit e, ExplicitBool b) {
   (void)static_cast<bool>(e); // expected-error {{}}
 }
 } // namespace explicit_in_conditions
+namespace constraints_of_conversions {
+template <class T>
+concept Small = sizeof(T) <= 2;
+template <class T> struct Several {
+  operator T() && requires Small<T>;
+  operator int();
+};
+short f() { return Several<char>(); } // expected-error {{ambiguous}}
+} // namespace constraints_of_conversions

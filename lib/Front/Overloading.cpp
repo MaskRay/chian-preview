@@ -1047,7 +1047,11 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   // Constraints only tell apart what has the same parameters.
   const Function &f = x ? *x->function : *a.function, &g = y ? *y->function : *b.function;
   const std::vector<QualType> p = u.deduction.comparedParams(f, g), q = u.deduction.comparedParams(g, f);
-  if (a.is_reversed != b.is_reversed || std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); }))
+  const bool has_same_object =
+      f.is_static_member || g.is_static_member ||
+      (f.type->method_quals == g.type->method_quals && f.type->ref_qualifier == g.type->ref_qualifier);
+  if (a.is_reversed != b.is_reversed ||
+      (has_same_object && std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); })))
     if (const int c = u.deduction.compareConstraints(*a.function, *b.function))
       return c;
   if (a.is_rewritten != b.is_rewritten)
