@@ -1081,6 +1081,12 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
     return !a.function && !b.function ? 0 : (a.function ? beats_builtin(a) : !beats_builtin(b)) ? 1 : -1;
   if (a.is_direct != b.is_direct)
     return a.is_direct ? 1 : -1;
+  auto uses_pack = [](const Candidate &c) {
+    const Instance *i = c.function->instance;
+    return i && i->from && Templates::usesPackForOne(i->from->params, i->args);
+  };
+  if (const bool is_worse = uses_pack(a); is_worse != uses_pack(b))
+    return is_worse ? -1 : 1;
   auto template_of = [](const Candidate &c) {
     const Template *t = c.guide ? c.guide : c.function->instance ? c.function->instance->from : nullptr;
     // A guide in a class is one of an empty list.

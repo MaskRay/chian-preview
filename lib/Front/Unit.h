@@ -1001,6 +1001,9 @@ struct Templates : Part {
 
   QualType typeOfValueParam(const Cx &cx, const Tmpl &t, size_t param, std::span<const TemplateArg> args,
                             int32_t element = -1);
+  // Whether the pack of a template that is an argument stands for a parameter that is none: template <class...> for
+  // template <class> class. As in clang, what needs this is worse than what does not.
+  static bool usesPackForOne(std::span<const TemplateParam> params, std::span<const TemplateArg> args);
   // Whether the template `a` can be the argument for the parameter `p` of `t`.
   bool checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc);
 

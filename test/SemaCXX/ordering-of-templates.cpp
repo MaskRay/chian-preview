@@ -70,3 +70,24 @@ struct Both : O, O2 { using O::n; using O2::n; };
 struct WithLambda : decltype(lambda), O { using decltype(lambda)::operator(); using O::operator(); };
 void (*n1)(int) = &Both::n; // expected-error {{address of overloaded function 'n' is ambiguous}}
 void (*n2)(int) = &WithLambda::operator();
+
+// A template whose pack stands for a single parameter, as in Pack<int> for A<T>, is a worse match than any other.
+namespace packs_for_one {
+template <class...> struct Pack {};
+template <class> struct One {};
+template <template <class> class A, class T> char f(A<T>);
+template <class T> int f(T);
+static_assert(sizeof(f(One<int>())) == 1 && sizeof(f(Pack<int>())) == sizeof(int), "");
+template <template <class> class A, class T> char alone(A<T>);
+static_assert(sizeof(alone(Pack<int>())) == 1, "");
+template <class T> struct X { static const int v = 1; };
+template <template <class> class A, class T> struct X<A<T>> { static const int v = 2; };
+static_assert(X<One<int>>::v == 2 && X<Pack<int>>::v == 1, "");
+// The primary template needs it, too.
+template <template <class> class A, class T> struct Y { static const int v = 1; };
+template <template <class> class A, class T> struct Y<A, T *> { static const int v = 2; };
+static_assert(Y<Pack, int *>::v == 2, "");
+template <class T> const int variable = 1;
+template <template <class> class A, class T> const int variable<A<T>> = 2;
+static_assert(variable<Pack<int>> == 2, "");
+}

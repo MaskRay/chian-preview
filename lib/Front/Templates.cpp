@@ -1481,6 +1481,22 @@ static bool failNumber(const Cx &cx, const Tmpl &t, bool is_few, SourceLoc loc) 
   return is_few ? cx.followTo(loc, std::move(message), {t.name}) : cx.failTo(loc, std::move(message));
 }
 
+bool Templates::usesPackForOne(std::span<const TemplateParam> params, std::span<const TemplateArg> args) {
+  for (size_t i = 0; i != std::min(params.size(), args.size()); ++i) {
+    if (params[i].kind != TemplateParam::Template || args[i].kind != TemplateArg::Template)
+      continue;
+    const std::span<const TemplateParam> given = as<Template>(args[i].decl)->params;
+    size_t next = 0;
+    for (const TemplateParam &p : params[i].params) {
+      if (p.is_pack || next == given.size())
+        break;
+      if (given[next++].is_pack)
+        return true;
+    }
+  }
+  return false;
+}
+
 bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc) {
   if (a.template_kind == Template::Param || !u.decls.typed(a) || a.params.empty() || p.params.empty())
     return true;
@@ -1889,11 +1905,14 @@ bool Templates::chooseDefinition(Class &c) {
 Tmpl *Templates::choosePattern(Tmpl &t, std::span<const TemplateArg> args, uint32_t depth,
                                ArgList &pattern_args, SourceLoc loc, const Record *self) {
   addPartials(t);
-  std::vector<std::pair<Tmpl *, ArgList>> matches;
+  std::vector<std::pair<Tmpl *, ArgList>> matches, worse;
   // By index: matching can make other instances, and these find more of them.
   for (size_t i = t.partials.size(); i--;)
     if (ArgList own; u.deduction.pattern(*t.partials[i], args, own, depth, self))
-      matches.push_back({t.partials[i], std::move(own)});
+      (t.template_kind == Template::Class && usesPackForOne(t.partials[i]->params, own) ? worse : matches)
+          .push_back({t.partials[i], std::move(own)});
+  if (matches.empty() && !worse.empty() && usesPackForOne(t.params, args))
+    matches = std::move(worse);
   if (matches.empty()) {
     pattern_args.assign(args.begin(), args.end());
     return &t;
