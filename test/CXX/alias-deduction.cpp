@@ -88,6 +88,21 @@ template <class T> int f(...);
 static_assert(sizeof(f<int>(1)) == sizeof(int));
 }
 
+// Nor is it an error if the members of an aggregate make no sense for the arguments.
+namespace senseless_members {
+template <class T> struct Identity { using type = T; };
+template <class T> using Id = typename Identity<T>::type;
+template <class T> struct A { T a; typename T::type b; };
+template <class T> concept Deduces = requires(T t) { A{t, 2}; };
+static_assert(!Deduces<int>);
+template <class T> struct F { T *a; Id<T> b; };
+template <class T> concept DeducesF = requires(T t) { F{t, 2}; };
+static_assert(!DeducesF<int (*)(int)> && DeducesF<int *>);
+// These need the other members.
+template <class T> struct Own { enum { n = 2 }; T a; decltype(a) b[n]; };
+static_assert(__is_same(decltype(Own{1, {2, 3}}), Own<int>));
+}
+
 int main() {
   WithInt a(1.5, 2.9), b = a;
   auto *p = new WithInt{'x', 7L == 7};

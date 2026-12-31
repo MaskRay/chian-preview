@@ -138,9 +138,15 @@ static bool addParts(Unit &u, const Cx &outer, const Tmpl &t, Class &c, GuidePar
   if (!u.templates.enter(outer, t, c.inner, cx))
     return false;
   auto add_one = [&](const TypeTree &tree, Identifier *name, bool is_expansion) {
+    // In an instance, the bases of a pack are looked at with the class.
+    if (is_expansion && !c.type->is_dependent)
+      return true;
     QualType type = u.type_trees.of(cx, tree);
     if (type && type->isArray())
       type = u.types.referenceTo(type, true);
+    // It has no members of such a type.
+    if (type && type->isFunction())
+      return false;
     if (type)
       params.push_back({is_expansion ? u.types.packExpansion(type) : type, name});
     return bool(type);
@@ -156,7 +162,7 @@ static bool addParts(Unit &u, const Cx &outer, const Tmpl &t, Class &c, GuidePar
     if (m->access != Access::Public || !add_one(*as<VariableTree>(m)->type, m->name, false))
       return false;
   }
-  return !params.empty();
+  return !params.empty() || !c.type->is_dependent;
 }
 
 // The constructors that `c` inherits have guides, too, if the base does not depend on the parameters.
@@ -416,7 +422,23 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
     if (!result || !result->isRecord())
       return {};
     auto &r = as<Class>(*result->record);
-    if (!r.instance || (guide.is_aggregate_guide && !u.decls.complete(r)))
+    if (!r.instance)
+      return {};
+    // The class as made from the primary template, whose errors are not reported.
+    auto make_copy = [&]() -> Class & {
+      Tmpl &of = u.templates.templateOf(*pattern->decl);
+      return u.templates.patternClass(of, u.templates.bind(of.env, Templates::depthOf(of), r.instance->args), result);
+    };
+    if (guide.is_aggregate_guide && !r.is_complete) {
+      // A member whose type makes no sense is no error before the class is chosen.
+      GuideParams parts;
+      Attempt attempt(cx);
+      Class &own = make_copy();
+      own.made_by_guide = &own, own.type = u.types.record(&own);
+      if (!addParts(u, attempt.cx, *own.tmpl, own, parts) || attempt.failed())
+        return {};
+    }
+    if (guide.is_aggregate_guide && !u.decls.complete(r))
       return {};
     r.is_named_in = true;
     if (isCopyGuide(guide)) {
@@ -431,12 +453,9 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
     } else {
       // The same constructor of that class. What is wrong in a class that is not chosen is no error, and a
       // specialization does not have it: a copy of the primary template is asked instead.
-      Tmpl &of = u.templates.templateOf(*pattern->decl);
-      Class &own = r.is_complete && r.instance->pattern == &of
-                       ? r
-                       : u.templates.patternClass(
-                             of, u.templates.bind(of.env, Templates::depthOf(of), r.instance->args), result);
-      if (&own != &r)
+      const bool is_same = r.is_complete && r.instance->pattern == &u.templates.templateOf(*pattern->decl);
+      Class &own = is_same ? r : make_copy();
+      if (!is_same)
         own.made_by_guide = &r;
       Decl *member = u.lookup.memberAt(own, *as<Fn>(guide.function)->tree->symbol);
       if (member && member->kind == DeclKind::Function)
