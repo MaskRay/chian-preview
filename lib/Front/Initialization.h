@@ -72,6 +72,7 @@ struct Overloading : Part {
                       bool may_be_open = false);
   // [over.call.object]: the functions that an object converts to. False if it converts to none.
   bool addSurrogates(const Cx &cx, NodeId object, std::span<const NodeId> args, SmallVector<Candidate> &candidates);
+  bool isPerfect(const Cx &cx, const Candidate &c, std::span<const NodeId> args);
   // `explicit_args`: its data is not null if there is a list, also an empty one. `is_address`: for (&C::f)(args), where
   // the first argument is the object of a function that is not static.
   void addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,

@@ -1349,6 +1349,25 @@ bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> a
   return call != Bad && !attempt.failed() && u.constants.evaluate(inner, inner.body(), call, v) && v.bits;
 }
 
+// Whether each argument is used as it is, so that no template is better. As in clang, a list only counts for a
+// reference or an aggregate.
+bool Overloading::isPerfect(const Cx &cx, const Candidate &c, std::span<const NodeId> args) {
+  for (size_t i = 0, first = c.conversions.size() - args.size(); i != c.conversions.size(); ++i) {
+    const Conversion &a = c.conversions[i];
+    const StandardConversion &s = a.standard;
+    if (a.kind != Conversion::Standard || a.is_initializer_list || a.array || s.rank != StandardConversion::Exact ||
+        !s.from || !s.to)
+      return false;
+    if (s.is_reference ? !isSame(s.from, s.to) || (s.binds_rvalue && !s.is_rvalue_reference)
+                       : !isSameUnqualified(s.from, s.to))
+      return false;
+    if (i >= first && cx.node(args[i - first]).is(NodeKind::BracedList) && !s.is_reference &&
+        !(s.to->isRecord() && s.to->record->is_aggregate))
+      return false;
+  }
+  return true;
+}
+
 void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                                 std::span<const TemplateArg> explicit_args, bool with_explicit,
                                 SmallVector<Candidate> &candidates, bool is_address) {
@@ -1359,12 +1378,17 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
       targets.push_back(d);
   for (Decl *d : targets)
     d->is_listed = false;
+  // The templates come last: with a perfect match they are not looked at, and nothing in them can be an error.
+  std::ranges::stable_partition(targets, [](const Decl *d) { return d->kind != DeclKind::Template; });
+  bool has_perfect = false;
   candidates.reserve(candidates.size() + targets.size());
   const size_t first = candidates.size();
   auto is_open = [](const Candidate &c) { return std::ranges::any_of(c.conversions, &Conversion::is_open); };
   bool has_open = false;
   Candidate c;
   for (Decl *d : targets) {
+    if (has_perfect && d->kind == DeclKind::Template)
+      break;
     Function *f;
     const Function *const signature = signatureOf(*d);
     if (!signature) {
@@ -1392,8 +1416,11 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
     if (fits && has_object)
       c.conversions.insert(c.conversions.begin(), without_object);
     has_open |= fits && is_open(c);
-    if (fits && (is_open(c) || isEnabled(cx, *f, operands)))
+    if (fits && (is_open(c) || isEnabled(cx, *f, operands))) {
+      has_perfect |=
+          d->kind != DeclKind::Template && targets.back()->kind == DeclKind::Template && isPerfect(cx, c, operands);
       candidates.push_back(std::move(c));
+    }
     if (cx.failed())
       return;
   }

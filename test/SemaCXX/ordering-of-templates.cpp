@@ -104,3 +104,31 @@ static_assert(__is_same(X<int(int, long)>::type, Types<int, long>), "");
 template <class... T> struct S { void f(const T...); };
 template <class... T> void S<T...>::f(T...) {} // expected-error {{does not match any declaration in 'constant_packs::S<T...>'}}
 }
+
+// A template is not looked at if a function takes the arguments as they are.
+#include <initializer_list>
+namespace perfect_matches {
+template <class T> struct Never { static_assert(sizeof(T) == 0); }; // expected-error {{static assertion failed}}
+template <class T> typename Never<T>::type f(T);
+int f(int);
+int f1 = f(1);
+struct S { template <class T> typename Never<T>::type m(T); int m(int); } s;
+int m = s.m(1);
+struct O {};
+template <class T> typename Never<T>::type operator+(T, O);
+int operator+(int, O);
+int o = 1 + O();
+// This one needs a conversion.
+int f2 = f('c');
+// Not even one that takes a list.
+template <class T> char list(std::initializer_list<T>);
+int list(O);
+template <class T> char list_of_int(std::initializer_list<T>);
+int list_of_int(int);
+struct NoAggregate { NoAggregate(); };
+template <class T> char list_of_class(std::initializer_list<T>);
+int list_of_class(NoAggregate);
+static_assert(sizeof(list({O()})) == sizeof(int));
+static_assert(sizeof(list_of_int({1})) == 1);
+static_assert(sizeof(list_of_class({NoAggregate()})) == 1);
+}
