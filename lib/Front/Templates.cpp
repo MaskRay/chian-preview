@@ -2182,8 +2182,9 @@ bool Templates::enterOwner(const Cx &cx, const FunctionTree &f, const Env *&env,
   return true;
 }
 
-static std::string nameOf(const Fn &f) {
-  return std::string(f.name->name) + (f.instance && f.instance->from ? print(f.instance->args) : "");
+static std::string nameOf(Unit &u, const Fn &f) {
+  return u.operators.nameOf(f) +
+         (f.function_kind != FunctionKind::Conversion && f.instance && f.instance->from ? print(f.instance->args) : "");
 }
 
 Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, DeclScope *scope) {
@@ -2283,7 +2284,7 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
       if (!u.decls.checkExceptions(*f, *own, *cx.errors))
         return nullptr;
     } else if (f->is_defined && f->tree != own->tree) {
-      return own->is_defined ? fail("redefinition of '" + nameOf(*f) + "'") : f;
+      return own->is_defined ? fail("redefinition of '" + nameOf(u, *f) + "'") : f;
     }
     if (!u.decls.specializeAttributes(cx, *f, *own, g.attributes(), loc))
       return nullptr;
@@ -2536,7 +2537,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     if (tree.is_extern && is_internal && !u.diags.sources.isSystem(loc))
       return cx.failTo(loc,
                        "explicit instantiation declaration of '" + u.operators.nameOf(*f) + "' with internal linkage");
-    if (!checkAgain(cx, f->instance, nameOf(*f), tree.is_extern, loc))
+    if (!checkAgain(cx, f->instance, nameOf(u, *f), tree.is_extern, loc))
       return false;
     if (!f->is_deleted)
       noteExplicitInstantiation(*f, tree.is_extern);

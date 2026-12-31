@@ -206,3 +206,10 @@ template <class T> struct OutOfLine {
 template <class T> OutOfLine<T>::operator auto() const { return T(); }
 int use_out(OutOfLine<int> o) { return o; }
 } // namespace deduced_targets
+
+// A specialization names the type that is converted to.
+namespace redefined {
+template <class T> struct A { operator char(); operator T(); };
+template <> A<int>::operator int() { return 1; }
+template <> A<int>::operator int() { return 1; } // expected-error {{redefinition of 'operator int'}}
+} // namespace redefined

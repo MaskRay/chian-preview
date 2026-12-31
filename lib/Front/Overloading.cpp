@@ -1367,10 +1367,14 @@ Function *Overloading::resolve(const Cx &cx, std::span<Decl *const> found, NodeI
   addCandidates(cx, found, object, args, explicit_args, with_explicit, candidates, is_address);
   if (cx.failed())
     return nullptr;
+  const Decl *const first = found.empty() ? nullptr : targetOf(found[0]);
+  const bool is_conversion =
+      first && first->kind == DeclKind::Function && as<Function>(first)->function_kind == FunctionKind::Conversion;
   auto fail = [&](const char *for_constructor, const char *for_function, const char *behind) {
     cx.follow(loc,
-              (constructed ? for_constructor + u.print(constructed) : for_function + std::string(name)) + behind +
-                  " (arguments: " + describeArguments(cx, args) + ")",
+              (constructed ? for_constructor + u.print(constructed)
+                           : for_function + (is_conversion ? u.operators.nameOf(*first) : std::string(name))) +
+                  behind + " (arguments: " + describeArguments(cx, args) + ")",
               {constructed ? Subject(constructed) : Subject(name)});
     return nullptr;
   };
