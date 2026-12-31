@@ -12,7 +12,20 @@ Assigned &at(int expected) { static Assigned *objects = new Assigned[2]; return 
 // The temporaries of references to const types are const, those of the others are not.
 struct Bound { const int &a; int &&b; const T &c; const int (&d)[2]; };
 Bound bound = {1, 2, 3, {4, 5}};
+// Folding a literal or a temporary adds nodes and lists to the body that has it. ASan shows references to the old ones.
+extern int unknown;
+#define K !__builtin_constant_p(unknown)
+struct LiteralMember { const int *p = (const int[14]){K, K, K, K, K, K, K, K, K, K, K, K, K, K}; };
+struct Element { int n; constexpr Element(int n) : n(n) {} };
+struct Refs { const Element &a, &b, &c, &d; };
+void growing_bodies() {
+  LiteralMember literal;
+  printf("%d\n", literal.p[13]);
+  static Refs refs[] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}, {13, 14, 15, 16}, {17, 18, 19, 20}};
+  printf("%d %d %d\n", refs[0].a.n, refs[2].b.n, refs[4].d.n);
+}
 int main() {
+  growing_bodies();
   print(global); print(Outer{2, 3}); Outer o[2] = {{1}, {2, 4, {5}}}; print(o[0]), print(o[1]); auto *p = new Outer{6}; print(*p); delete p; printf("%ld %d %d %d %d\n", number.l, given.c, constants[0], constants[1], Unnamed{}.after); { Held h{1}; printf("%d %d\n", h.n, h.b.i); } printf("\n");
   static_assert(noexcept(Late().f()) && noexcept(Late().g(1)) && __is_same(decltype(Late().h()), const int *)); Late l{}; printf("%d\n", l.p() + (l.m() == &l));
   { const int &r = Derived().i[1]; printf("part%d ", r); T &&t = static_cast<Derived &&>(Derived()).t; const T &own = Derived().own; printf("%d\n", own.i); } printf("\n"); { static const int &r = Derived().t.i; printf("%d\n", r); }

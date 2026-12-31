@@ -107,10 +107,9 @@ NodeId Initialization::literalObject(const Cx &cx, QualType type, NodeId e, Sour
   if (object == Bad || (cx.function() && (!cx.default_loc || Operators::isInLambda(cx))) || cx.is_unevaluated ||
       !cx.node(object).is(NodeKind::CompoundLiteral) || !type->isArray())
     return object;
-  Node &n = cx.node(object);
-  auto &v = const_cast<Variable &>(as<Variable>(*n.decl));
+  auto &v = const_cast<Variable &>(as<Variable>(*cx.node(object).decl));
   v.is_temporary = v.is_local = false;
-  v.init = n.a, v.body = &cx.body();
+  v.init = cx.node(object).a, v.body = &cx.body();
   if (u.constants.needsDynamicInitialization(v)) {
     v.is_temporary = v.is_local = true, v.init = NodeId::None, v.body = nullptr;
     return object;
@@ -118,6 +117,7 @@ NodeId Initialization::literalObject(const Cx &cx, QualType type, NodeId e, Sour
   // Not one of an inline function, which other files share by its name.
   v.function = nullptr;
   v.is_constexpr = elementOf(type).isConst();
+  Node &n = cx.node(object);
   n.type = v.type = u.types.qualified(v.type, elementOf(type).quals());
   n.flags &= ~Node::XValue;
   return object;
@@ -262,10 +262,12 @@ void Initialization::extendTemporaries(const Cx &cx, NodeId e, bool is_static) {
       extendTemporaries(cx, n.b, is_static), extendTemporaries(cx, n.c, is_static);
     return;
   case NodeKind::InitList:
-    for (const Init &i : cx.body().initsOf(n))
-      if (cx.typeOf(i.value)->isReference() || cx.node(i.value).is(NodeKind::InitList) ||
-          cx.node(i.value).is(NodeKind::Decay))
-        extendTemporaries(cx, i.value, is_static);
+    // The initializer of a temporary is folded, which adds lists to the body.
+    for (uint32_t i = 0; i != uint32_t(n.c); ++i)
+      if (const NodeId value = cx.body().initsOf(n)[i].value; cx.typeOf(value)->isReference() ||
+                                                              cx.node(value).is(NodeKind::InitList) ||
+                                                              cx.node(value).is(NodeKind::Decay))
+        extendTemporaries(cx, value, is_static);
     return;
   case NodeKind::CompoundLiteral: {
     auto *v = const_cast<Variable *>(as<Variable>(n.decl));
