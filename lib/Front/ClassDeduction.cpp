@@ -273,7 +273,7 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
 
 // [over.match.class.deduct]: the parameters of the guide of an aggregate for a list. A member whose braces are left out
 // has one for each element, and a string is taken as an array.
-static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<const NodeId> values) {
+static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<const NodeId> values, bool is_list) {
   GuideParams result;
   auto add = [&](auto &self, QualType type, Identifier *name) -> void {
     const size_t i = result.size();
@@ -281,14 +281,16 @@ static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<co
     if (i >= values.size() || cx.node(values[i]).is(NodeKind::BracedList)) {
       // It stays as it is.
     } else if (part->isArray()) {
-      if (cx.node(values[i]).is(NodeKind::String) && !part.element()->isArray()) {
+      // For T a[2], a string is the first element.
+      if (u.overloading.isStringForArray(cx, part, values[i]) ||
+          (!part->args.empty() && cx.node(values[i]).is(NodeKind::String) && !part.element()->isArray())) {
         type = u.types.referenceTo(u.types.qualified(part, QualType::Const), false);
-      } else if (part->args.empty() && !part->is_unbounded) {
+      } else if (is_list && part->args.empty() && !part->is_unbounded) {
         for (uint64_t n = 0; n != part->count && result.size() < values.size(); ++n)
           self(self, part.element(), name);
         return;
       }
-    } else if (!type->is_dependent && type->isRecord() && u.decls.complete(as<Class>(*type->record)) &&
+    } else if (is_list && !type->is_dependent && type->isRecord() && u.decls.complete(as<Class>(*type->record)) &&
                type->record->is_aggregate && !u.overloading.conversionTo(cx, values[i], type)) {
       for (const BaseClass &b : type->record->bases)
         self(self, b.record->type, name);
@@ -321,8 +323,8 @@ static Tmpl *guideFor(Unit &u, const Cx &cx, Tmpl &guide, std::span<const NodeId
   // A pack of base classes that has no initializers is no parameter.
   if (params.size() > 1 && values.size() < params.size() && params.back().type->kind == TypeKind::PackExpansion)
     params.pop_back();
-  if (is_list && designated.empty())
-    elideBraces(u, cx, params, values);
+  if (designated.empty())
+    elideBraces(u, cx, params, values, is_list);
   Tmpl *own = u.create<Tmpl>(DeclKind::Template, guide.loc, guide.name, {});
   as<Template>(*own) = guide;
   own->env = guide.env, own->own = guide.own, own->typed = State::Known;
@@ -331,7 +333,8 @@ static Tmpl *guideFor(Unit &u, const Cx &cx, Tmpl &guide, std::span<const NodeId
 }
 
 // The values of an aggregate, for the comparison with other guides.
-static Fn *aggregateFunction(Unit &u, const Cx &cx, const Tmpl &guide, Class &r, std::span<const NodeId> values) {
+static Fn *aggregateFunction(Unit &u, const Cx &cx, const Tmpl &guide, Class &r, std::span<const NodeId> values,
+                             bool is_list) {
   if (!r.is_aggregate)
     return nullptr;
   // Those of a designated list are all named.
@@ -346,7 +349,7 @@ static Fn *aggregateFunction(Unit &u, const Cx &cx, const Tmpl &guide, Class &r,
   for (const Field *f : r.fields)
     if ((f->name || !f->is_bit_field) && has_param(f->name))
       params.push_back({f->type->isArray() ? u.types.referenceTo(f->type, true) : f->type, f->name});
-  elideBraces(u, cx, params, values);
+  elideBraces(u, cx, params, values, is_list);
   Fn *f = functionWith(u, params, 0, guide.loc);
   f->function_kind = FunctionKind::Constructor, f->parent = &r;
   return f;
@@ -383,8 +386,8 @@ static bool isInstanceOf(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, QualT
 // The class that a guide gives for the arguments; adds the function that would be called. `pattern`: what `t` stands
 // for.
 static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern, Tmpl &guide,
-                             std::span<const NodeId> args, SmallVector<Candidate> &candidates, bool with_explicit,
-                             SourceLoc loc) {
+                             std::span<const NodeId> args, SmallVector<Candidate> &candidates, bool is_list,
+                             bool with_explicit, SourceLoc loc) {
   Errors quiet(u);
   Cx cx = outer;
   cx.errors = &quiet;
@@ -418,7 +421,7 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
     } else if (!guide.is_aggregate_guide && !guide.function->parent) {
       f = as<Fn>(guide.function);
     } else if (guide.is_aggregate_guide) {
-      f = aggregateFunction(u, cx, guide, r, args);
+      f = aggregateFunction(u, cx, guide, r, args, is_list);
     } else if (const Record *base = guide.function->parent; base && !base->type->is_dependent) {
       // Inherited: with the parameters that it has in the class.
       f = as<Fn>(guide.function);
@@ -496,7 +499,7 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
         continue;
       if (g->is_aggregate_guide && !(g = guideFor(u, cx, *g, values, is_list, designated)))
         continue;
-      if (QualType type = classOfGuide(u, cx, t, pattern, *g, values, candidates, with_explicit, loc))
+      if (QualType type = classOfGuide(u, cx, t, pattern, *g, values, candidates, is_list, with_explicit, loc))
         results.push_back(type), ranks.push_back(!g->is_implicit_guide                 ? OfProgram
                                                  : isCopyGuide(*g)                     ? OfCopy
                                                  : g->params.size() == t.params.size() ? OfConstructor
