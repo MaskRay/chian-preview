@@ -262,9 +262,12 @@ bool InstCombine::dropUnread(Func &f, OpId op, uint64_t mask, unsigned depth) {
   // What they say about the other bits may no longer hold.
   if (changed)
     f[op].flags = 0;
-  // An operand may fold with its new operands: (X >> C) >> C.
-  if (changed && depth)
+  if (changed && depth) {
+    // Nor what records say about variables.
+    f.changeRecordsOf(op, [](uint32_t) { return OpId::None; });
+    // An operand may fold with its new operands: (X >> C) >> C.
     visit(f, op);
+  }
   return changed;
 }
 

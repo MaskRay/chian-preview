@@ -38,6 +38,11 @@ void behind(struct pair *p, int n) {
   add(p, n);
   p->x = 1;
 }
+int masked(unsigned x) {
+  unsigned sum = (x | 0x100) + 1;
+  g(5);
+  return sum & 0xff;
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -74,6 +79,11 @@ void behind(struct pair *p, int n) {
 // CHECK-NEXT: DW_AT_location (indexed
 // CHECK-NEXT:   DW_OP_reg0 RAX
 // CHECK-NEXT:   , 0x[[#END]]): DW_OP_fbreg -{{[0-9]+}})
+// Only the low bits are computed.
+// CHECK:      DW_AT_name ("masked")
+// CHECK:      DW_AT_name ("sum")
+// CHECK:      DW_AT_decl_line
+// CHECK-EMPTY:
 // Nothing reads the variable, so its stores and its bytes are gone.
 // CHECK:      DW_AT_name ("unread")
 // CHECK-NOT:  DW_AT_location
