@@ -186,7 +186,7 @@ struct Record : Decl {
   // A base, direct or not, that is not public.
   bool has_hidden_base = false;
   // Of C++03, for the layout.
-  bool is_pod = true, is_aggregate = true, is_standard_layout = true;
+  bool is_pod = true, is_aggregate = true, is_standard_layout = true, is_cxx11_standard_layout = true;
   bool has_reference_field = false, has_mutable_field = false, has_field_initializer = false;
   bool has_user_constructor = false, has_constexpr_constructor = false;
   // Copies are bytes; and values of it are passed in registers.

@@ -437,8 +437,7 @@ bool LayoutBuilder::run(bool is_cxx) {
   r.size = alignTo((std::max(size, padded_size) + 7) / 8, align);
   if (is_cxx && !r.size && r.is_empty)
     r.size = align;
-  const bool is_pod = target.isMacOS() ? isTrivial(r) && r.is_standard_layout : r.is_pod;
-  if (!is_cxx || is_pod)
+  if (!is_cxx || (!target.isMacOS() && r.is_pod))
     r.data_size = r.nonvirtual_size = r.size;
   if (r.is_empty)
     r.largest_empty = r.size;

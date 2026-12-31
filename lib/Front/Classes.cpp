@@ -1270,8 +1270,10 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     c.has_reference_field |= b.record->has_reference_field;
     c.has_mutable_field |= b.record->has_mutable_field;
     c.is_standard_layout &= b.record->is_standard_layout && !b.is_virtual;
+    c.is_cxx11_standard_layout &= b.record->is_cxx11_standard_layout && !b.is_virtual;
     if (!b.record->is_empty || hasFields(*b.record)) {
       c.is_standard_layout &= !first_with_fields;
+      c.is_cxx11_standard_layout &= !first_with_fields;
       first_with_fields = b.record;
     }
   }
@@ -1297,23 +1299,29 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       c.is_empty = false;
     has_nonpublic |= f->access != Access::Public;
     c.is_standard_layout &= f->access == c.fields[0]->access;
+    c.is_cxx11_standard_layout &= f->access == c.fields[0]->access;
     c.has_mutable_field |= f->is_mutable;
     c.has_reference_field |= type->isReference();
     c.has_const_field |= isTopConst(f->type);
     if (type->isReference())
-      c.is_pod = c.is_standard_layout = false;
+      c.is_pod = c.is_standard_layout = c.is_cxx11_standard_layout = false;
     if (type->isRecord()) {
       c.is_pod &= type->record->is_pod;
       c.is_standard_layout &= type->record->is_standard_layout;
+      c.is_cxx11_standard_layout &= type->record->is_cxx11_standard_layout;
       if (c.is_standard_layout && !c.bases.empty() && (c.is_union || f == *first_member || has_no_size))
         c.is_standard_layout = !isBaseAtBeginning(c, *type->record);
+      if (c.is_cxx11_standard_layout && !c.bases.empty() && f == *first_member && f->type->isRecord() &&
+          std::ranges::any_of(c.bases, [&](const BaseClass &b) { return b.record == type->record; }))
+        c.is_cxx11_standard_layout = false;
       c.has_mutable_field |= type->record->has_mutable_field;
       c.has_reference_field |= type->record->has_reference_field && f->is_anonymous;
     }
   }
   if (first_with_fields && !c.fields.empty())
-    c.is_standard_layout = false;
+    c.is_standard_layout = c.is_cxx11_standard_layout = false;
   c.is_standard_layout &= !c.is_dynamic;
+  c.is_cxx11_standard_layout &= !c.is_dynamic;
 
   // Without the user's constructors a list initializes the members.
   bool has_user_provided_constructor = false,
@@ -1443,6 +1451,9 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       is_trivial(SpecialMember::Destructor) &&
       !(c.nontrivial_members & (bitOf(SpecialMember::CopyConstructor) | bitOf(SpecialMember::MoveConstructor) |
                                 bitOf(SpecialMember::CopyAssignment) | bitOf(SpecialMember::MoveAssignment)));
+  // On macOS, POD for the purpose of layout uses C++11 triviality and C++11 standard-layout, which are known here.
+  if (u.options.target.isMacOS() && isTrivial(c) && c.is_cxx11_standard_layout)
+    c.data_size = c.nonvirtual_size = c.size;
   if (destructor.is_virtual && !destructor.is_deleted) {
     unsigned flags = 0;
     // [class.dtor]: without a function that frees it an implicit one is deleted; for another its definition is wrong.
