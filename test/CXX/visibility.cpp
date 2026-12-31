@@ -97,3 +97,10 @@ void says_hidden() {}
 void pushed_hidden();
 #pragma GCC visibility pop
 void pushed_hidden() {}
+// Attributes in front of extern "C" are about one simple declaration behind it, and about nothing else.
+V(hidden) extern "C" void c_hidden() {}
+V(hidden) extern "C" extern "C" int c_first = 1, c_second = 2;
+V(hidden) extern "C" __attribute__((weak)) void c_weak() {}
+V(hidden) extern "C" { void c_braced() {} }
+V(hidden) extern "C++" template <class T> int linked(T) { return 1; }
+template int linked(int);

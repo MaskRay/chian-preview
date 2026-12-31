@@ -96,6 +96,9 @@ void Parser::parseTopLevel() {
       return parseUsing(nullptr, /*has_attributes=*/true);
     if (t != first)
       return parseTopLevel();
+    if (const Token *const linkage = afterAttributes(t);
+        lang.isCXX() && linkage->is(Tok::Extern) && linkage[1].is(Tok::String))
+      return parseLinkageWithAttributes(first);
     break;
   case Tok::Using:
     return parseUsing(nullptr);
@@ -332,6 +335,28 @@ void Parser::parseLinkage() {
   }
   (void)first;
   parseTopLevel();
+}
+
+// As in clang, attributes in front of extern "C" are about one simple declaration behind it, and about nothing else.
+void Parser::parseLinkageWithAttributes(const Token *first) {
+  t = afterAttributes(t);
+  const Token *p = t;
+  while (p->is(Tok::Extern) && p[1].is(Tok::String))
+    p += 2;
+  if (p->is(Tok::LBrace) || p->is(Tok::Template) || p->is(Tok::Namespace) || p->is(Tok::Using) ||
+      p->is(Tok::StaticAssert) || p->is(Tok::Asm) || p->is(Tok::Semi) ||
+      (p->is(Tok::Extern) && p[1].is(Tok::Template)) || (p->is(Tok::Inline) && p[1].is(Tok::Namespace)))
+    return parseLinkage();
+  const Token *const linkage = std::exchange(t, first);
+  std::vector<AttributeTree> attributes;
+  parseAttributes(attributes);
+  t = linkage;
+  const Restore<bool> language(is_extern_c, is_extern_c), single(is_single_linkage, true);
+  while (at(Tok::Extern) && peek().is(Tok::String)) {
+    next();
+    is_extern_c = parseText() == "C";
+  }
+  parseSimple(nullptr, {}, first, /*is_condition=*/false, std::move(attributes));
 }
 
 //===----------------------------------------------------------------------===//
@@ -703,10 +728,9 @@ void Parser::parseFriendTypes(Specifiers &s, const Token *first, std::vector<Dec
 
 // `lists`: the lists of template parameters in front of it.
 void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<TemplateList> &lists, const Token *first,
-                         bool is_condition) {
+                         bool is_condition, std::vector<AttributeTree> attributes) {
   // Not of what a class in it declares.
   const bool is_linked = std::exchange(is_single_linkage, false);
-  std::vector<AttributeTree> attributes;
   const Token *const list = atList() ? t : nullptr;
   parseAttributes(attributes);
   if (at(Tok::Semi)) {

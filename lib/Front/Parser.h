@@ -727,6 +727,7 @@ private:
   void parseNamespace();
   NameTree *parseNamespaceName();
   void parseLinkage();
+  void parseLinkageWithAttributes(const Token *first);
   void parseUsing(std::vector<DeclTree *> *out, bool has_attributes = false, bool is_alias_only = false);
   bool parseUsingName(const Token *first, std::vector<DeclTree *> *out);
   DeclTree *parseStaticAssert();
@@ -734,7 +735,7 @@ private:
   void finishDecl(DeclTree *d, std::vector<DeclTree *> *out);
   void parseFriendTypes(Specifiers &s, const Token *first, std::vector<DeclTree *> *out);
   void parseSimple(std::vector<DeclTree *> *out, const std::vector<TemplateList> &lists, const Token *first,
-                   bool is_condition = false);
+                   bool is_condition = false, std::vector<AttributeTree> attributes = {});
   bool parseInitializer(ValueTree &v);
   bool parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init);
   DeclTree *declareFunction(Specifiers &s, Declarator &d, const std::vector<TemplateList> &lists, const Token *first);
