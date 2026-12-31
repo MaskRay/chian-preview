@@ -50,6 +50,7 @@ constexpr RegisterMoves::Access x86_accesses[] = {
 constexpr RegisterMoves x86_moves = {
     .general_class = X86::GR64,
     .vector_class = X86::VR128,
+    .whole_vector_class = X86::VR128,
     .scalar_classes = {X86::FR32, X86::FR64},
     .move32 = MOpcode::MOV32rr,
     .move64 = MOpcode::MOV64rr,

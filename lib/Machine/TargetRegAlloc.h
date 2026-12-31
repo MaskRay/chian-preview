@@ -17,6 +17,9 @@ struct RegisterMoves {
     MOpcode store_constant = MOpcode::NONE;
   };
   uint8_t general_class, vector_class;
+  // The vector registers of which a call keeps all 128 bits or none. On AArch64, a call keeps the lower halves of v8 to
+  // v15.
+  uint8_t whole_vector_class;
   // What instructions declare for scalars of 32 and 64 bits in a vector register.
   uint8_t scalar_classes[2];
   // The one of 32 bits clears those above.

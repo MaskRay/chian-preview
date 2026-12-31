@@ -98,6 +98,7 @@ constexpr RegisterMoves::Access a64_accesses[] = {
 constexpr RegisterMoves a64_moves = {
     .general_class = A64::GR64,
     .vector_class = A64::FR,
+    .whole_vector_class = A64::VR128,
     .scalar_classes = {A64::FR32, A64::FR64},
     .move32 = MOpcode::MOVWrr,
     .move64 = MOpcode::MOVXrr,

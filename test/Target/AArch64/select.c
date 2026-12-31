@@ -652,3 +652,19 @@ end:
 // CHECK-NEXT:  fmul d0, d0, d1
 // CHECK-NEXT:  fadd d0, d0, d2
 double not_contracted(double a, double b, double c) { return a * b + c; }
+
+// A call keeps only the lower halves of v8 to v15, so an argument of 128 bits goes to memory.
+// CHECK-LABEL: _vector_across_calls:
+// CHECK-NOT:     v8
+// CHECK:         str q0, [sp
+// CHECK:         bl _leaf
+// CHECK:         ldr q0, [sp
+// CHECK:         str q0, [x
+// CHECK:         ret
+typedef float V4f __attribute__((vector_size(16)));
+void vector_across_calls(V4f v, int n, V4f *p) {
+  for (int i = 0; i < n; ++i) {
+    leaf(i);
+    p[i] = v;
+  }
+}

@@ -152,6 +152,8 @@ public:
   // The position in the owner's arguments or results.
   unsigned number;
   Constraint type;
+  // 32 or 64 if MIRBuilder knows that a value in a fixed vector register is a scalar of that width, or else 0.
+  uint8_t scalar_bits = 0;
 
   Value(unsigned id, ValueProducer *owner, unsigned number, Constraint type)
       : id(id), owner(owner), number(number), type(type) {}

@@ -342,6 +342,10 @@ void MIRBuilder::buildCopy(std::span<const MOperand> operands) {
     return copyStackPointer(operands);
   Value *v = valueOf(from);
   assert(v && "copy of a register without a value");
+  // The class of the virtual register tells a scalar argument or result from a vector.
+  if (from.index < first_virtual && to.index >= first_virtual)
+    if (const RegClass c = in.vregs[to.index - first_virtual]; c == RegClass::FR32 || c == RegClass::FR64)
+      v->scalar_bits = c == RegClass::FR32 ? 32 : 64;
   define(to, *v);
 }
 

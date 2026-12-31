@@ -111,7 +111,7 @@ static DenseMap<const Value *, unsigned> findScalars(const RegisterMoves &moves,
     if (b == &f.getEntry() || b->ins.empty())
       for (const Value *arg : b->arguments)
         if (is_vector(*arg))
-          grow(written, *arg, all);
+          grow(written, *arg, arg->scalar_bits ? arg->scalar_bits : all);
     for (const Operation *op : b->operations) {
       SmallVector<unsigned, 4> results(op->results.size(), all);
       for (const OperandSpec &spec : op->name->specs)
@@ -120,7 +120,7 @@ static DenseMap<const Value *, unsigned> findScalars(const RegisterMoves &moves,
             results[spec.index] = bits;
       for (const Value *r : op->results)
         if (is_vector(*r) && !isArbitrary(r))
-          grow(written, *r, results[r->number]);
+          grow(written, *r, r->scalar_bits ? r->scalar_bits : results[r->number]);
     }
   }
   if (pending.empty())
@@ -252,7 +252,12 @@ Value &TargetRegAlloc::makeCopy(Operation &before, Value &v, unsigned reg_class)
   return *op.results[0];
 }
 
-unsigned TargetRegAlloc::getCopyClass(const Value &v) { return mir::getCopyClass(moves, v); }
+unsigned TargetRegAlloc::getCopyClass(const Value &v) {
+  // An argument or the result of a call can have 128 bits. The caller's value of v8 to v15 on AArch64 has 64.
+  if (v.type.kind == Constraint::FixedReg && contains(moves.whole_vector_class, v.type.reg) && !scalars.lookup(&v))
+    return moves.whole_vector_class;
+  return mir::getCopyClass(moves, v);
+}
 
 Value &TargetRegAlloc::rematerialize(Operation &before, Value &v) {
   Operation &clone = f.cloneOperation(*v.getDefiningOperation());
