@@ -81,3 +81,25 @@ template <class T> struct Inside {
 template <> enum Inside<int>::E { b }; // expected-error {{explicit specialization of 'E' after instantiation}}
 template <> enum class Inside<int>::F { b };
 static_assert(int(Inside<int>::F::b) + Inside<int>::a == 0);
+
+// The value of an enumerator is known before the underlying type is.
+namespace dependent_underlying_types {
+template <int> struct Value {};
+template <class T> struct Scoped {
+  enum class E : T { e = 4 };
+  int array[(int)E::e];
+};
+template <class T> struct Unscoped {
+  enum E : T { e = 4, f = e + 1, g };
+  int array[g];
+  Value<e> value(Value<f>);
+};
+template <class T> Value<Unscoped<T>::e> Unscoped<T>::value(Value<f>) { return {}; }
+static_assert(sizeof(Scoped<int>) == 16 && sizeof(Unscoped<char>) == 24);
+Value<4> value = Unscoped<short>().value(Value<5>());
+template <class T> struct Narrowed {
+  enum E : T { e = 300 }; // expected-error {{enumerator value evaluates to 300, which cannot be narrowed to type 'unsigned char'}}
+};
+Narrowed<short> fits;
+Narrowed<unsigned char> narrowed;
+} // namespace dependent_underlying_types

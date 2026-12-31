@@ -2142,7 +2142,9 @@ bool Declarations::complete(EnumDecl &e) {
         n = cx.fail(at, "conversion from '" + u.print(from) + "' to '" + u.print(fixed) +
                             "' is not allowed in a converted constant expression");
       else if (n != Bad)
-        n = fixed ? u.init.convertCopy(cx, fixed, n, "converting to", at) : u.operators.contextualInteger(cx, n);
+        // enum E : T: the conversion to any T keeps the value, as it must not narrow.
+        n = fixed && !fixed->is_dependent ? u.init.convertCopy(cx, fixed, n, "converting to", at)
+                                          : u.operators.contextualInteger(cx, n);
       if (__int128 known = 0, given = 0;
           n != Bad && (fixed ? u.constants.constantInteger(cx, n, known) : u.constants.foldedInteger(cx, n, known))) {
         value = known;
