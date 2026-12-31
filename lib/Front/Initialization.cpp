@@ -1802,11 +1802,15 @@ Initialization::Narrowing Initialization::narrowing(const Cx &cx, NodeId e, Qual
     if (width + (is_signed || isSigned(target)) <= b && (!is_signed || isSigned(target)))
       return Narrowing::None;
   }
-  if (isBitField(cx, e)) {
-    const Field *f = as<Field>(cx.node(e).decl);
+  // The width of a bit-field also bounds what an assignment to it gives, or a comma that ends with it.
+  NodeId named = e;
+  while (cx.node(named).isLValue() && (cx.node(named).is(NodeKind::Comma) || cx.node(named).is(NodeKind::Assign) ||
+                                       cx.node(named).is(NodeKind::Update)))
+    named = cx.node(named).is(NodeKind::Comma) ? cx.node(named).b : cx.node(named).a;
+  if (cx.node(named).is(NodeKind::Member) && isBitField(cx, named)) {
+    const Field *f = as<Field>(cx.node(named).decl);
     const unsigned bits = target->isBool() ? 1 : b;
-    if (cx.node(e).is(NodeKind::Member) && (!isSigned(source) || isSigned(target)) &&
-        f->bit_width + (!isSigned(source) && isSigned(target)) <= bits)
+    if ((!isSigned(source) || isSigned(target)) && f->bit_width + (!isSigned(source) && isSigned(target)) <= bits)
       return Narrowing::None;
   }
   NodeId value = u.nodes.rvalue(cx, e);

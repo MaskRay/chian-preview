@@ -236,6 +236,14 @@ void check(BF bf) {
   signed char a8{bf.u7};
   signed char a9{bf.s8};
 }
+// An assignment, pre-increment or comma that gives the bit-field has its width; a conditional or a vector element not.
+using V = __attribute__((vector_size(16))) int;
+void results(BF bf, int x, V v) {
+  bool b1{bf.u1 = 5}, b2{bf.u1 += 1}, b3{++bf.u1}, b4{(x, bf.u1)}, b5{(bf.u1 = 1) = 0}, b6{++(x, bf.u1)};
+  bool b7{bf.u1++}; // expected-error {{non-constant-expression cannot be narrowed from type 'unsigned int' to 'bool'}}
+  bool b8{x ? bf.u1 : bf.u1}; // expected-error {{non-constant-expression cannot be narrowed from type 'unsigned int' to 'bool'}}
+  bool b9{v[0]}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'bool'}}
+}
 } // namespace bitfield_narrowing
 
 // A cast to T of a value of the type const T has the type T.
