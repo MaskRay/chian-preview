@@ -850,6 +850,8 @@ void Parser::parseFunctionBody(FunctionTree &f) {
       }
       if (!m.name) {
         const Token *p = start;
+        if (p->is(Tok::Decltype) && p[1].is(Tok::LParen))
+          p = after(p + 1);
         while (!p->is(Tok::LParen) && !p->is(Tok::LBrace) && !p->is(Tok::Semi) && !p->is(Tok::Eof))
           ++p;
         if (!part.skip(p->is(Tok::Semi) || p->is(Tok::Eof) ? nullptr : after(p)))

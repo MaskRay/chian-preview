@@ -734,7 +734,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
         goes_on = false;
         continue;
       }
-      type = after(t + 1)->is(Tok::ColonColon) ? parseTypeOfName(true) : parseDecltype();
+      type = !isDecltypeAuto(t) && after(t + 1)->is(Tok::ColonColon) ? parseTypeOfName(true) : parseDecltype(true);
       continue;
     case Tok::Typeof:
     case Tok::TypeofUnqual: {
@@ -955,7 +955,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
 TypeTree *Parser::parseAuto(NameTree *constraint) {
   const Token *const first = t;
   if (at(Tok::Decltype)) {
-    TypeTree *type = parseDecltype();
+    TypeTree *type = parseDecltype(true);
     if (type && type->kind != TypeTreeKind::Auto)
       return find(t, "expected 'auto' or 'decltype(auto)' after concept name"), invalidType(first);
     if (type)
@@ -1000,7 +1000,7 @@ NameTree *Parser::parsePackElement(ExprTree *&index) {
   return index && expect(Tok::RBracket) ? n : nullptr;
 }
 
-TypeTree *Parser::parseDecltype() {
+TypeTree *Parser::parseDecltype(bool allow_auto) {
   const Restore<bool> operand(is_unevaluated, true);
   const Token *const first = t;
   if (isPackElement(t)) {
@@ -1022,6 +1022,8 @@ TypeTree *Parser::parseDecltype() {
   const InBrackets brackets(*this);
   if (at(Tok::Auto) && peek().is(Tok::RParen)) {
     next(), next();
+    if (!allow_auto)
+      return fail(first, "'decltype(auto)' not allowed here");
     TypeTree *type = typeTree(TypeTreeKind::Auto, first);
     type->builtin = TypeKind::DecltypeAuto;
     return type;
@@ -1175,8 +1177,11 @@ bool Parser::namesFunctionType(const TypeTree &type) const {
 
 // Whether A::* is at `p`.
 bool Parser::isMemberPointer(const Token *p) {
-  if (p->is(Tok::Decltype))
+  if (p->is(Tok::Decltype)) {
+    if (isDecltypeAuto(p))
+      return false;
     p = after(p + 1);
+  }
   if (p->is(Tok::ColonColon)) {
     ++p;
     if (p->is(Tok::Star))
@@ -1338,7 +1343,7 @@ TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_al
   d.at = t;
   const bool has_no_name = d.is_type_only && (atWord("override") || atWord("final"));
   if ((at(Tok::Identifier) && !has_no_name) || at(Tok::ColonColon) || at(Tok::Operator) || at(Tok::Tilde) ||
-      (at(Tok::Decltype) && peek().is(Tok::LParen) && after(t + 1)->is(Tok::ColonColon))) {
+      (at(Tok::Decltype) && !isDecltypeAuto(t) && peek().is(Tok::LParen) && after(t + 1)->is(Tok::ColonColon))) {
     {
       const Restore<bool> own(is_own_name, declarationScope()->kind == Scope::Namespace);
       const Arena::Mark mark = arena.mark();

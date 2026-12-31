@@ -480,7 +480,10 @@ private:
   TypeTree *withAttributes(TypeTree *of, const Specifiers &s, const Declarator &d, const Token *first);
   TypeTree *parseAuto(NameTree *constraint);
   // decltype(e), or T...[e].
-  TypeTree *parseDecltype();
+  TypeTree *parseDecltype(bool allow_auto = false);
+  static bool isDecltypeAuto(const Token *p) {
+    return p->is(Tok::Decltype) && p[1].is(Tok::LParen) && p[2].is(Tok::Auto) && p[3].is(Tok::RParen);
+  }
   // "T...[" of a type or an expression.
   static bool isPackElement(const Token *p) {
     return p->is(Tok::Identifier) && p[1].is(Tok::Ellipsis) && p[2].is(Tok::LBracket) && !p[3].is(Tok::LBracket);

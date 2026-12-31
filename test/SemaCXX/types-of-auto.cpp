@@ -110,3 +110,24 @@ template <> auto *B<char[1]>::q() { return (int *)0; }
 template <> auto B<char[2]>::q() { return (int *)0; } // expected-error {{return type of out-of-line definition of 'redecl_auto::B<char[2]>::q' differs from that in the declaration}}
 template <> int B<char[3]>::q() { return 0; }         // expected-error {{return type of out-of-line definition of 'redecl_auto::B<char[3]>::q' differs from that in the declaration}}
 } // namespace redecl_auto
+
+namespace decltype_auto_not_specifier {
+namespace N {
+decltype(auto) f() { return 1; }
+struct A {
+  using T = int;
+};
+struct X {
+  friend decltype(auto) ::decltype_auto_not_specifier::N::f();
+};
+decltype(A())::T ok = 0;
+} // namespace N
+void dtor(N::A a, int i) {
+  a.~decltype(auto)(); // expected-error {{'decltype(auto)' not allowed here}}
+  i.~decltype(auto)(); // expected-error {{'decltype(auto)' not allowed here}}
+}
+struct B : decltype(auto) {}; // expected-error {{'decltype(auto)' not allowed here}}
+struct C {
+  C() : decltype(auto)() {} // expected-error {{'decltype(auto)' not allowed here}}
+};
+} // namespace decltype_auto_not_specifier
