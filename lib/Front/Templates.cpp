@@ -2061,6 +2061,8 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
     return nullptr;
   if (!name)
     u.lookup.add(cx, primary, nullptr, names, /*with_hidden=*/true);
+  // Not what a using-declaration in the class names.
+  erase_if(names, [](Decl *d) { return targetOf(d) != d && d->scope && d->scope->kind == DeclScope::Class; });
   SmallVector<Decl *> found;
   u.overloading.collectOverloads(names, found);
   Fn *best = nullptr;

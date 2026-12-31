@@ -317,6 +317,20 @@ void test() {
   printf("%d %d %d\n", copied, static_cast<const int &>(e), static_cast<int &&>(e));
 }
 } // namespace temporaries
+// A specialization is that of the function of the class, not of the one that a using-declaration names.
+namespace specialized_beside_using {
+struct A { operator unsigned() { return 1; } };
+template <class T> struct B : A {
+  using A::operator unsigned;
+  operator unsigned() { return 2; }
+};
+template <> B<int>::operator unsigned() { return 3; }
+void test() {
+  B<int> b;
+  B<char> c;
+  printf("%u %u\n", static_cast<unsigned>(b), static_cast<unsigned>(c));
+}
+} // namespace specialized_beside_using
 int main() {
   I i;
   const I c;
@@ -346,4 +360,5 @@ int main() {
   named_type::test();
   corresponding::test();
   temporaries::test();
+  specialized_beside_using::test();
 }
