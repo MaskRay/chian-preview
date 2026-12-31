@@ -152,4 +152,12 @@ void *operator new(decltype(sizeof(0)), int) throw(int); // expected-error {{exc
 namespace members_of_instances {
 template <int N> struct B { void f(); };
 template <> inline void B<1>::f() { undeclared(); } // expected-error {{use of undeclared identifier 'undeclared'}}
+// A specialized class is no instance either.
+template <class T> struct S {
+  struct I { void f(); };
+};
+template <> struct S<int> { void f(); };
+inline void S<int>::f() { undeclared(); } // expected-error {{use of undeclared identifier 'undeclared'}}
+template <> struct S<char>::I { void f(); };
+inline void S<char>::I::f() { undeclared(); } // expected-error {{use of undeclared identifier 'undeclared'}}
 } // namespace members_of_instances
