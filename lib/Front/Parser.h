@@ -505,6 +505,8 @@ private:
   TypeTree *parseFunction(TypeTree *result, Declarator &d, bool is_direct);
   bool checkTrailing(const TypeTree *result, const Declarator &d, const Token *trailing);
   static bool isAutoType(const TypeTree *type);
+  // `type` is that of a typedef or an alias.
+  void refuseAuto(const TypeTree *type, const char *place);
   // As clang prints the type, if that needs no analysis.
   // `base`: of the declaration that has it.
   std::string wordsOf(const TypeTree &type, uint32_t base) const;

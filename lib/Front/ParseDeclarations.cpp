@@ -408,6 +408,7 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool 
         (declarator.id && !complain(declarator.at, "type-id cannot have a name")))
       return;
     d->type = declarator.type;
+    refuseAuto(d->type, "type alias");
     checkPacks(d->type, word, "declaration type");
     attributes.insert(attributes.end(), s.attributes.begin(), s.attributes.end());
     attributes.insert(attributes.end(), declarator.attributes.begin(), declarator.attributes.end());
@@ -637,6 +638,8 @@ bool Parser::parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init
 bool Parser::parseInitializer(ValueTree &v) {
   const Token *const first = t;
   const Restore<bool> own_object(has_object, v.kind == DeclTreeKind::Field);
+  if (at(Tok::LParen) && peek().is(Tok::RParen) && !complain(t, "function cannot return function type"))
+    return false;
   if (!parseInitializer(v.style, v.init))
     return false;
   for (ExprTree *e : v.init)
@@ -657,6 +660,23 @@ bool Parser::isAutoType(const TypeTree *type) {
   while (type->kind == TypeTreeKind::Qualified)
     type = type->element;
   return type->kind == TypeTreeKind::Auto;
+}
+
+// The part of `type` that has to be deduced, or null.
+static const TypeTree *autoIn(const TypeTree *type) {
+  while (type && type->kind != TypeTreeKind::Auto)
+    type = type->element;
+  return type;
+}
+
+void Parser::refuseAuto(const TypeTree *type, const char *place) {
+  if (!(type = autoIn(type)))
+    return;
+  const Token *const at = &tokens[base + type->extent.at];
+  complain(at, (at->is(Tok::Decltype)   ? "'decltype(auto)'"
+                : at->is(Tok::AutoType) ? "'__auto_type'"
+                                        : "'auto'") +
+                   std::string(" not allowed in ") + place);
 }
 
 // C++26: friend A, T...; `s` has the first type.
@@ -972,6 +992,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
         return;
       if (d.function && !checkNoDefaultArguments(*d.function))
         return;
+      refuseAuto(d.type, "typedef");
       auto *a = declTree<TypedefTree>(first, d.at, d.name);
       a->type = d.type;
       attributes.assign(s->attributes.begin(), s->attributes.end());
@@ -1648,6 +1669,9 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
                                   : "illegal initializer (only variables can be initialized)");
     }
   }
+  if (at(Tok::LBrace) && f.type->function->named)
+    return fail(d.at, is_member ? "initializer on function does not look like a pure-specifier"
+                                : "illegal initializer (only variables can be initialized)");
   const bool has_body = at(Tok::LBrace) || (at(Tok::Colon) && !is_failed) || at(Tok::Try);
   f.is_definition |= has_body;
 
@@ -1670,6 +1694,9 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     if (d.id->has_args && !tt->is_specialization && f.function_kind == FunctionKind::Plain && !trial_depth)
       return reject(d.at, "function template partial specialization is not allowed"), nullptr;
   }
+  if (lang.isCXX() && isLocalScope() &&
+      std::ranges::any_of(f.params, [](const ParamTree *p) { return autoIn(p->type); }))
+    complain(d.at, "templates can only be declared in namespace or class scope");
   if (f.type->function->requires_clause)
     checkRequires(f, d, tt, is_member || d.has_scope, first);
   if (tt && s.is_friend)
@@ -3274,6 +3301,7 @@ void Parser::parseTemplate(std::vector<DeclTree *> *out) {
     d->type = parseTypeName(/*is_new=*/false, "a type alias template");
     if (!d->type)
       return;
+    refuseAuto(d->type, "type alias");
     checkPacks(d->type, word, "declaration type");
     d->setAttributes(save(attributes), arena);
     checkAlignas(d->attributes(), nullptr);
