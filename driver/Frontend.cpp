@@ -71,7 +71,8 @@ static bool isLinkerOption(std::string_view arg) {
 // Changes nothing that the front end does.
 static bool isIgnored(std::string_view arg) {
   if (startsWithOneOf(arg, {"-W", "-g", "-R", "-Qunused", "-fdiagnostics", "-fcolor", "-fno-color", "-mtune=",
-                            "--target=", "-mmacosx-version-min=", "-mmacos-version-min=", "-pedantic", "-O", "-M"}))
+                            "--target=", "-mmacosx-version-min=", "-mmacos-version-min=", "-pedantic", "-O", "-M",
+                            "-fno-sanitize"}))
     return true;
   static constexpr std::string_view names[] = {
       "-c",
