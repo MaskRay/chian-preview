@@ -2385,7 +2385,6 @@ bool Parser::isBehindType() {
   case Tok::LBracket:
   case Tok::Comma:
   case Tok::Colon:
-  case Tok::ColonColon:
   case Tok::Ellipsis:
   case Tok::Greater:
   case Tok::Operator:
@@ -2397,10 +2396,13 @@ bool Parser::isBehindType() {
   case Tok::Asm:
   case Tok::PragmaBegin:
     return false;
+  case Tok::ColonColon:
+    return startsType(/*is_typename_implied=*/false);
   case Tok::Identifier:
     return t[1].is(Tok::Identifier) ||
-           (t->has(Token::StartOfLine) && (t[1].is(Tok::Less) || t[1].is(Tok::Star) || t[1].is(Tok::Amp) ||
-                                           (t[1].is(Tok::ColonColon) && !t[2].is(Tok::Star))));
+           (t->has(Token::StartOfLine) &&
+            (t[1].is(Tok::Less) || t[1].is(Tok::Star) || t[1].is(Tok::Amp) ||
+             (t[1].is(Tok::ColonColon) && !t[2].is(Tok::Star) && startsType(/*is_typename_implied=*/false))));
   case Tok::Typedef:
   case Tok::Extern:
   case Tok::Static:
@@ -2418,8 +2420,12 @@ bool Parser::isBehindType() {
   case Tok::Restrict: {
     // struct S {} const s; but not struct S {} static int i;
     const Restore<const Token *> here(t, t + 1);
-    return !at(Tok::Identifier) && !at(Tok::ColonColon) && !at(Tok::Attribute) && !t->isQualifier() &&
-           !isStorageWord(t->kind) && startsType(/*is_typename_implied=*/false);
+    if (at(Tok::Identifier) || at(Tok::ColonColon))
+      return startsType(/*is_typename_implied=*/false) &&
+             (at(Tok::ColonColon) || t[1].is(Tok::Identifier) || t[1].is(Tok::Star) || t[1].is(Tok::Amp) ||
+              t[1].is(Tok::AmpAmp) || t[1].is(Tok::Less) || (t[1].is(Tok::ColonColon) && !t[2].is(Tok::Star)));
+    return !at(Tok::Attribute) && !t->isQualifier() && !isStorageWord(t->kind) &&
+           startsType(/*is_typename_implied=*/false);
   }
   default:
     return true;

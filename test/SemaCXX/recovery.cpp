@@ -31,6 +31,30 @@ struct Declares {} static no_error;
 struct NewLine {}
 typedef Named;
 Named named;
+namespace qualified_after_tag {
+struct Tag {
+  Tag(int);
+};
+struct ValidQualified;
+namespace inner {
+extern ValidQualified val;
+}
+int arg;
+enum MissingBeforeGlobal {} // expected-error {{expected ';' after enum}}
+::NoSemicolon after_enum;
+struct ValidQualified {
+  ValidQualified(int);
+}
+inner::val(arg);
+struct InClass {
+  struct Inner1 {} // expected-error {{expected ';' after struct}}
+  static Tag ms1;
+  struct Inner2 {}
+  static Inner1;
+  struct Inner3 {} // expected-error {{expected ';' after struct}}
+  static Tag *p;
+};
+} // namespace qualified_after_tag
 
 struct Members {
   Unknown m; // expected-error {{unknown type name 'Unknown'}}
