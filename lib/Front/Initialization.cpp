@@ -1423,8 +1423,15 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
   Record &r = *type->record;
   if (!u.nodes.requireComplete(cx, type, loc))
     return;
+  // [dcl.init.aggr]: the destructor of each element is potentially invoked. As in clang, not for a list in parentheses.
+  auto check_destructor = [&](QualType part) {
+    part = elementOf(part);
+    return !part->isRecord() || !s.is_braced || cx.is_ranking_list || u.classes.useDestructor(cx, *part->record, loc);
+  };
   if (!r.is_union)
     for (const BaseClass &b : r.bases) {
+      if (!check_destructor(b.record->type))
+        return;
       const Node item = index != items.size() ? cx.node(items[index]) : Node();
       if (index != items.size() && !item.is(NodeKind::Designator) && !item.isLValue() && item.type->isRecord() &&
           item.type->record == b.record)
@@ -1455,6 +1462,8 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       return;
     if (!f->name && !f->is_anonymous)
       continue;
+    if (!check_destructor(f->type))
+      return;
     const Field *bits = f->is_bit_field ? f : nullptr;
     const uint64_t at_offset = offset + (bits ? 0 : f->offset);
     if (index != items.size() && !(r.is_union && has_value)) {
@@ -1566,6 +1575,7 @@ NodeId Initialization::aggregateList(const Cx &cx, QualType type, std::span<cons
 bool Initialization::canInitializeAggregate(const Cx &cx, QualType type, std::span<const NodeId> items) {
   Attempt attempt(cx);
   attempt.cx.initialized_variable = nullptr;
+  attempt.cx.is_ranking_list = true;
   return aggregateList(attempt.cx, type, items, 0, /*is_braced=*/true, /*checks_narrowing=*/false) != Bad &&
          !attempt.failed();
 }

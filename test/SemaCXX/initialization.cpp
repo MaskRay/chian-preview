@@ -389,4 +389,26 @@ union InitializedVariant {
 };
 static_assert(DefaultInitialized<D> && !DefaultInitialized<Initialized>);
 static_assert(!DefaultInitialized<Variant> && DefaultInitialized<InitializedVariant>);
+
+// Aggregate initialization potentially invokes the destructor of each element.
+template <class T, class... Args> concept ListInitialized = requires(Args... args) { new T{args...}; };
+struct Holder {
+  int i;
+  D d;
+};
+struct Derived : D {};
+struct Outer {
+  Holder h;
+};
+static_assert(ListInitialized<D> && !ListInitialized<Holder> && !ListInitialized<Holder, int>);
+static_assert(!ListInitialized<Derived> && !ListInitialized<Outer> && !ListInitialized<Variant, int>);
+Holder *holder = new Holder{1}; // expected-error {{attempt to use a deleted function}}
+// Overload resolution does not look at the destructors, so the call is ambiguous.
+struct Number {
+  int i;
+};
+void take(Holder);
+void take(Number);
+template <class T> concept Takes = requires(T i) { take({i}); };
+static_assert(!Takes<int>);
 } // namespace parts_without_destructor

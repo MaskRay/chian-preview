@@ -504,6 +504,8 @@ struct Cx {
   bool is_nested_conversion = false;
   // The argument of a constructor that copies it in a direct initialization: explicit conversion functions count, too.
   bool is_copied_directly = false;
+  // Set while overload resolution asks whether a list can initialize an aggregate: destructors are not checked.
+  bool is_ranking_list = false;
   // In a C-style cast, which can convert to an inaccessible base.
   bool ignores_base_access = false;
   // An implicit assignment copies a base: only its own part, and no virtual call.
