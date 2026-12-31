@@ -2179,6 +2179,7 @@ Var *Statements::createBinding(const Cx &cx, const BindingTree &t, QualType type
   v->linkage = is_internal ? Linkage::Internal : Linkage::External;
   v->attrs.visibility = is_internal ? 0 : t.visibility;
   v->scope = scope;
+  v->definition = t.base + t.extent.last + 1;
   u.emission.setThread(*v, spec);
   return v;
 }

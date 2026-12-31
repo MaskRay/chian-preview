@@ -35,6 +35,9 @@ template <> struct tuple_element<1, P> {
 std::tuple<int, std::string> make() { return {7, "seven"}; }
 auto [ga, gb] = make();
 static auto &[ha, hb] = ga == 7 ? *new P{1, 2} : *new P{3, 4};
+// The inline variable in front of them is initialized first.
+inline int before = printf("before\n");
+static auto [ia, ib] = P{printf("bindings\n"), 2};
 // What get() returns by value lives as long as the names.
 struct Traced {
   int n;
