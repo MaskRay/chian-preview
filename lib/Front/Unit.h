@@ -29,7 +29,7 @@ using namespace hir;
 using hir::DeclKind;
 using hir::Field;
 
-// Arguments of a template while they are found. Few templates have more.
+// Template arguments under construction. Few templates have more than 4.
 using ArgList = SmallVector<TemplateArg, 4>;
 
 class Parser;
@@ -39,24 +39,27 @@ struct Fn;
 struct Frame;
 struct Tmpl;
 
-// An expression or statement with an error; Cx::errors has the reason. What gets one returns it.
+// An expression or statement with an error, which Cx::errors has recorded. A function that gets Bad as an operand
+// returns Bad.
 constexpr NodeId Bad = NodeId(~1u);
 
-// What is known of a declaration. InProgress: whoever asks now is part of a cycle.
+// How far a property of a declaration has been computed. A request while it is InProgress is part of a cycle.
 enum class State : uint8_t { Unknown, InProgress, Known, Failed };
 
 //===----------------------------------------------------------------------===//
 // Environments
 //===----------------------------------------------------------------------===//
 
-// What the names of a tree stand for: a list from the inside out. A tree with an Env is an instance.
+// What the names in a tree stand for: a linked list from the innermost scope outwards. The same tree with another Env
+// is another instance. A template parameter is "open" if it has no argument and stands for itself, as in the pattern of
+// a template.
 struct Env {
   enum Kind : uint8_t { Args, OfClass, OfFrame } kind;
-  // Args: the parameters stand for themselves.
+  // Args: the parameters are open.
   bool is_open = false;
-  // Args: of the list of parameters.
+  // Args: the depth of the template parameter list.
   uint16_t depth = 0;
-  // The lists here and outside that are open, or have an argument that depends on parameters.
+  // The template parameter lists, here and in `outer`, that are open or have a dependent argument.
   DepthMask open = 0;
   const Env *outer = nullptr;
   union {
@@ -67,59 +70,62 @@ struct Env {
   explicit Env(Kind kind = Args) : kind(kind) {}
 };
 
-// The parameters and local declarations of one instance of a function, by Symbol::slot. Those that are packs are a
-// PackDecl. An element of an expansion statement has a Frame with what the statement declares, from `first_slot` on.
+// The parameters and local declarations of one instance of a function, indexed by Symbol::slot. A pack is a PackDecl.
+// Each element of an expansion statement has a Frame of its own for the declarations in the statement, whose slots
+// begin with `first_slot`.
 struct Frame {
   const FunctionTree *tree;
   Fn *function;
   std::span<Decl *> slots;
   uint32_t first_slot = 0;
   bool is_element = false;
-  // For the parser, which is still in the function: Declarations::outlined makes what a name asks for.
-  // is_hidden: it does not know them.
+  // is_outline: for the parser while it is in the function. Declarations::outlined() creates a declaration when a name
+  // needs it. is_hidden: the declarations are not available, as a lambda that captures by copy can make them const.
   bool is_outline = false, is_hidden = false;
   bool has(const Symbol &s) const { return s.slot - first_slot < slots.size(); }
   Decl *&operator[](const Symbol &s) { return slots[s.slot - first_slot]; }
 };
 
 //===----------------------------------------------------------------------===//
-// Entities: those of HIR with their tree and Env
+// Entities: the declarations of HIR with their tree and Env
 //===----------------------------------------------------------------------===//
 
 struct Class : Record {
   ClassTree *tree = nullptr;
   const Env *env = nullptr;
-  // The Env of its members: OfClass and then env.
+  // The Env of the members: OfClass for this class, then `env`.
   const Env *inner = nullptr;
   State bases_known = State::Unknown, completed = State::Unknown;
-  // By Symbol::slot, made when something asks for them.
+  // The members, indexed by Symbol::slot. Each is created on the first request and null before that.
   std::span<Decl *> slots;
   // How many of ClassTree::specializations are declared.
   uint32_t num_specializations = 0;
-  // The template that it is an instance of, or the pattern of.
+  // The template that this class is an instance or the pattern of, or null.
   Tmpl *tmpl = nullptr;
-  // A copy that only a deduction guide looks at, or the name of a lambda, whose errors are not reported: the class that
-  // the guide makes, or itself.
+  // Set for a copy of a class that only class template argument deduction or the mangled name of a lambda looks at, and
+  // whose errors are not reported: the class that the deduction guide makes, or the copy itself. Otherwise null.
   Class *made_by_guide = nullptr;
-  // Of a template without arguments: its parameters stand for themselves, and type is a TemplateId or DependentName.
+  // The pattern of a template: the parameters are open, and `type` is a TemplateId or DependentName.
   bool is_open = false;
-  // Its partial specialization is being chosen, and can name members of the class only if there is no end.
+  // Templates::chooseDefinition() is choosing a partial specialization. If that needs a member of the class, the
+  // recursion would not end.
   bool is_choosing = false;
-  // A class has it as a base, direct or not, that is not public.
+  // Some class has this one as a direct or indirect non-public base, so its public members can be inaccessible.
   bool is_hidden_base = false;
-  // It was in Unit::instances, or need not be: a deduction guide would make it.
+  // Has been added to Unit::instances, or need not be, as only class template argument deduction considers the class.
   bool is_named_in = false;
-  // What has no symbol: implicit members, and constructors that are inherited.
+  // Members without a symbol: implicit ones, and inherited constructors.
   ArenaList<Function *> implicit;
-  // The same for templates of constructors that are inherited.
+  // Inherited constructor templates, which have no symbol either.
   ArenaList<Tmpl *> inherited_templates;
   bool inherits_default_constructor = false;
-  // Sets of SpecialMember without the destructor. Plain: implicit, not deleted, and the same is true of all parts, so
-  // that nothing needs to look at them. Waiting: not in `implicit` yet, see Classes::declareWaiting.
+  // Sets of SpecialMember, without the destructor. plain_members: implicit and not deleted, and the same is true for
+  // all bases and members, so that nothing needs to look at those. waiting_members: not in `implicit` yet, see
+  // Classes::declareWaiting().
   uint8_t plain_members = 0, waiting_members = 0;
-  // Functions, and templates of them, that friend declarations name: arguments of the class find them.
+  // Functions and function templates that friend declarations in the class name. Argument-dependent lookup finds them.
   ArenaList<Decl *> friend_functions;
-  // A lambda in an expansion: the element that it is for, see Cx::pack_index.
+  // For the closure type of a lambda in a pack expansion: the index of the element, see Cx::pack_index. Otherwise -1.
   int32_t pack_index = -1;
 };
 
@@ -130,23 +136,24 @@ struct Fn : Function {
   FunctionTree *tree = nullptr;
   const Env *env = nullptr;
   State typed = State::Unknown, checked = State::Unknown, exception_known = State::Unknown;
-  // An explicit specialization or instantiation: its declaration may name what is private.
+  // An explicit specialization or instantiation: names in the declaration are not checked for access.
   bool ignores_access = false;
   // `params` is empty until Declarations::makeParameters, as most functions are only declared.
   bool has_no_variables = false;
-  // Something names it that nothing may use, and it is in Unit::unchecked.
+  // Has been added to Unit::unchecked, because code that may never be used names it.
   bool is_noted = false;
-  // It is only a declaration, whose default arguments no other scope knows.
+  // A declaration in a block, whose default arguments are not visible in other scopes. entity() returns the function
+  // that it declares.
   bool is_in_block = false;
   Frame *frame = nullptr;
   Tmpl *tmpl = nullptr;
-  // The last declaration that says something about it already.
+  // The last redeclaration that has been merged into this function.
   const FunctionTree *merged = nullptr;
   // The return type as written when it contains a placeholder, before deduction replaces it.
   QualType declared_result;
 
   const Fn *primary() const { return as<Fn>(rare->primary); }
-  // How many of the last parameters are sizes of objects, which callers do not write.
+  // Returns the number of implicit parameters at the end that have the sizes of objects, see ParamTree::sized.
   unsigned numSizes() const { return tree && tree->type->function ? tree->type->function->num_sizes : 0; }
   const Fn &entity() const {
     const Fn *f = this;
@@ -161,19 +168,20 @@ struct Var : Variable {
   const Env *env = nullptr;
   State typed = State::Unknown, initialized = State::Unknown;
   bool ignores_access = false, is_noted = false;
-  // It is in Emission::named_variables, or was.
+  // Has been added to Emission::named_variables.
   bool is_named = false;
   Tmpl *tmpl = nullptr;
   const VariableTree *merged = nullptr;
 };
 
 struct FieldDecl : Field {
-  // Its initializer.
+  // The state of the default member initializer.
   bool is_evaluating = false, is_checked = false, has_error = false;
   VariableTree *tree = nullptr;
-  // Of a lambda.
+  // For a member of a closure type: the captured variable.
   const Variable *captured = nullptr;
-  // The member for [*this] is const as *this was in a const lambda around it. Inside, *this is not const for that.
+  // The member for [*this] is const only because *this is const in the lambda around it. In the body, *this is not
+  // const for that reason.
   bool is_const_copy = false;
 };
 
@@ -195,7 +203,7 @@ struct Alias : Decl {
 struct Import : UsingDecl {
   UsingTree *tree = nullptr;
   std::span<Decl *const> found;
-  // For each of several functions a declaration that only names that.
+  // If `found` has several functions: for each, a declaration that only names it.
   std::span<Decl *const> each;
 };
 
@@ -213,33 +221,35 @@ struct ArgsHash {
 
 struct Tmpl : Template {
   TemplateTree *tree = nullptr;
-  // Around the parameters.
+  // The Env around the template parameter list.
   const Env *env = nullptr;
-  // Its own parameters, and those around it that env leaves open, stand for themselves.
+  // The Env in which the parameters are open, in addition to those that are open in `env`.
   const Env *own = nullptr;
   State typed = State::Unknown;
-  // Those of TemplateTree::partials that are in `partials`.
+  // The number of elements of TemplateTree::partials that are in `partials`.
   uint32_t num_partials = 0;
-  // Null: the arguments do not fit.
+  // The instances by template arguments. Null if the arguments do not fit.
   std::unordered_map<ArgsKey, Decl *, ArgsHash> instances;
-  // Alias, concept: its value for some arguments.
+  // Alias, concept: the types or values by template arguments.
   std::unordered_map<ArgsKey, TemplateArg, ArgsHash> values;
   ArenaList<Tmpl *> partials;
-  // Its class with open parameters, for members of it that something names.
+  // The class with open parameters, for members of it that something names. Null until Templates::openClass() creates
+  // it.
   front::Class *open_class = nullptr;
 };
 
-// Behind "use of 'A'".
+// Appended to "use of 'A'".
 constexpr const char *wrong_tag = " with tag type that does not match previous declaration";
 constexpr const char *more_lax = "exception specification of overriding function is more lax than base version";
-// The first declaration in the source, or null for what is implicit.
+// Returns the first declaration in the source, or null for an implicit entity.
 const DeclTree *treeOf(const Decl &d);
 
 //===----------------------------------------------------------------------===//
 // Contexts
 //===----------------------------------------------------------------------===//
 
-// What a message is about: a name or a type. An earlier error in one of them can be the reason for the message.
+// A name or a type that a diagnostic is about. If there was an error in it before, the diagnostic may only be a
+// consequence, see Errors::follow().
 struct Subject {
   std::string_view name;
   QualType type;
@@ -250,46 +260,48 @@ struct Subject {
 };
 using Subjects = std::initializer_list<Subject>;
 
-// Where errors go. A quiet one is for what may fail: SFINAE, overload resolution, traits.
+// The destination of errors. A quiet Errors only records that there was one, for analysis that may fail: SFINAE,
+// overload resolution, type traits.
 class Errors {
   Unit *const u;
   const bool is_quiet = true;
-  // Unit::num_doubts at the beginning of the statement or declaration.
+  // Unit::num_doubts at the beginning of the current statement or declaration.
   unsigned num_doubts = 0;
-  // An initializer that is written somewhere else than it is used.
+  // Set while a default argument or default member initializer is analyzed: where it is used, and where it is written.
   SourceLoc used_at = 0, written_at = 0;
 
 public:
-  // Something was reported here since it was made.
+  // An error was reported, also to a quiet Errors. Reset by goOn().
   bool has_failed = false;
-  // Something failed without a message.
+  // An error was not printed, because it may be a consequence of an earlier one.
   bool is_silent = false;
 
-  // `loc`, or where the default initializer is written that is analyzed for a use there.
+  // Returns `loc`, or if a default initializer is analyzed for a use at `loc`, where the initializer is written.
   SourceLoc written(SourceLoc loc) const { return loc && loc == used_at ? written_at : loc; }
 
   explicit Errors(Unit *u) : u(u), is_quiet(false) {}
-  // Quiet ones.
+  // Creates a quiet Errors.
   explicit Errors(Unit &u) : u(&u) {}
   explicit Errors(const Errors *outer) : u(outer->u) {}
   Errors(const Errors &) = delete;
   bool isQuiet() const { return is_quiet; }
   void report(SourceLoc loc, std::string message);
-  // An error that keeps nothing else from going on.
+  // Reports an error after which the analysis can continue as if there was none.
   void note(SourceLoc loc, std::string message);
   void unsupported(SourceLoc loc, std::string feature);
-  // The reason for a failure was reported before: what follows from it is not.
+  // Fails without a message, because the reason for the failure was reported before.
   void silence();
-  // What can only follow from an error that was reported before, if there was one.
+  // Reports an error, but only if there was no earlier one, of which this one would be a consequence.
   void follow(SourceLoc loc, std::string message);
-  // What follows from an error in one of `about`. `is_lookup`: that one has no member of a name. That others in it
-  // have errors is no reason for this.
+  // Reports an error, but only if no name in `about` had an earlier one, of which this one may be a consequence.
+  // `is_lookup`: the error is that a class has no member of some name. Errors in other members of the class do not
+  // matter then.
   void follow(SourceLoc loc, std::string message, Subjects about, bool is_lookup = false);
-  // Behind a declaration or statement with an error: whether to look for others.
+  // Called after a declaration or statement with an error. Returns whether to look for more errors.
   bool goOn();
-  // At the beginning of a statement or declaration.
+  // Called at the beginning of a statement or declaration.
   void begin();
-  // One in another.
+  // The lifetime of a statement or declaration inside another one.
   class Inner {
     Errors &errors;
     const unsigned old;
@@ -299,7 +311,8 @@ public:
     Inner(const Inner &) = delete;
     ~Inner() { errors.num_doubts = old; }
   };
-  // Analyzes a default argument or a default member initializer: its errors are where it is written.
+  // The lifetime of the analysis of a default argument or default member initializer, whose errors are reported where
+  // it is written.
   class Default {
     Errors &errors;
     const SourceLoc used_at, written_at;
@@ -320,14 +333,14 @@ std::string_view spellingOf(const Token &t);
 // `base`: the token that the extent counts from.
 std::string textOf(const Token *base, const Extent &e);
 
-// The function, or the initializer of a variable, whose nodes are made. Only the statements and expressions in it
-// change this, in the order of the source.
+// The state of the function body or variable initializer whose nodes are being created. Only its statements and
+// expressions change the state, in source order.
 struct BodyState {
   Body &body;
   Fn *function = nullptr;
   // The body has the initializers of other variables, too.
   bool is_shared = false;
-  // An instance left out a branch of "if constexpr".
+  // An instance has a discarded statement of "if constexpr".
   bool has_discarded = false;
   // The last expression of a statement expression, behind labels: its value is used.
   const ExprTree *last_value = nullptr;
@@ -366,7 +379,7 @@ struct BodyState {
   uint32_t num_labels = 0;
   // Temporaries in the expression that have to be destroyed.
   unsigned num_temporaries = 0;
-  // One of them lives as long as the variable that the expression initializes.
+  // A temporary with a destructor lives as long as the variable that the expression initializes.
   bool extends_destroyed = false;
   struct Returned {
     NodeId statement;
@@ -374,13 +387,14 @@ struct BodyState {
     const Variable *variable;
   };
   OwnedVec<Returned> returned = {};
-  // The first scope in the innermost try block around: a throw moves only variables of it.
+  // The first scope in the innermost try block around the current code. A throw expression implicitly moves only
+  // variables that are declared in the block.
   uint32_t try_scope = 0;
   bool is_function_tried = false;
   bool is_in_handler = false;
   // A return statement in a coroutine was reported.
   bool has_wrong_return = false;
-  // The type of the result with "auto" in it.
+  // The declared return type with its placeholder, e.g. "auto *".
   QualType result_pattern = {};
   // Assignments to the sizes of variable arrays that the next declaration or expression needs.
   SmallVector<NodeId> pending_sizes = {};
@@ -389,42 +403,44 @@ struct BodyState {
     size_t num_sizes, num_labels, num_jumps;
   };
   Mark mark() const { return {pending_sizes.size(), labels.size(), jumps.size()}; }
-  // C: the types that arrays have outside of the blocks that declare them with a bound.
+  // C: arrays that a declaration in a block gives a bound, with the type to restore at the end of the block.
   std::vector<std::pair<Var *, QualType>> outside_bounds = {};
-  // In an instance: a variable has no type, and what is behind it in the block is not looked at.
+  // In an instance: the type of a variable has an error, so the rest of the block is not analyzed.
   bool is_cut = false;
   uint64_t flexible_end = 0;
-  // A lambda whose body this is: what it captures, and the body around it.
+  // If this is the body of a lambda: the captures, and the body around the lambda.
   struct Lambda {
     Class *record;
     BodyState *outer;
     const struct Cx *outer_cx;
     bool captures_by_copy = false, captures_by_reference = false;
-    // Its body is only read to know what it captures: the parameters of a generic one are open.
+    // The body is only analyzed to find the captures. The parameters of a generic lambda are open.
     bool is_open = false;
     std::vector<Capture> captures = {};
-    // The values of the captures, in the body around it.
+    // The values of the captures, which are nodes of the body around the lambda.
     SmallVector<NodeId> inits = {};
   } *lambda = nullptr;
-  // References in the expression to constants of an enclosing function whose value was not read yet.
+  // References in the expression to constants of an enclosing function. Reading the value removes a reference. The
+  // constants of those that remain are captured, see Operators::captureConstants().
   SmallVector<NodeId> named_constants = {};
 };
 
-// What the analysis of a tree depends on. It is passed down; whoever needs another one makes a copy and changes that.
 // C: which bounds of arrays have to be constant. Folded: also those that only the compiler can evaluate.
 enum class Bounds : uint8_t { Plain, Folded, OfParameter, Constant };
 
+// The context of the analysis of a tree. It is passed down as a const reference; a function that needs another context
+// changes a copy.
 struct Cx {
-  // Copied often: the pointers first, then what has 4 bytes, so that there are no holes.
+  // A Cx is copied often. To avoid padding, pointers are first, then members of 4 bytes.
   const Env *env = nullptr;
   BodyState *state = nullptr;
   Errors *errors = nullptr;
-  // Token 0 of the extents, see DeclTree::base.
+  // The token that extents are relative to, see DeclTree::base.
   const Token *base = nullptr;
-  // Where members can be named by their access: the innermost class around, and the function.
+  // The class and function whose access rights apply: the innermost ones around the code.
   const Record *access_class = nullptr;
   const Function *access_function = nullptr;
-  // The class that uses an alias template.
+  // The class that uses an alias template. Its access rights apply in the template, too.
   const Record *alias_class = nullptr;
   // The type of "this" in a declaration, where there is no function.
   QualType this_type = {};
@@ -432,40 +448,43 @@ struct Cx {
   const ExprTree *decltype_operand = nullptr;
   // The parameter or field whose default argument or initializer is read.
   const Decl *default_of = nullptr;
-  // Set if `initialized_object` is used.
+  // Points to a flag that is set if `initialized_object` is used.
   bool *uses_initialized_object = nullptr;
-  // The base whose value is read; it may be abstract.
+  // The class of the base that is being initialized; it may be abstract.
   const Record *initialized_base = nullptr;
-  // The variable whose initializer is read.
+  // The variable whose initializer is analyzed.
   const Decl *initialized_variable = nullptr;
-  // In the operand of typeid: where a member is named without an object, valid if it is not evaluated.
+  // In the operand of typeid: is set to the location of a member that is named without an object, which is only valid
+  // if the operand is not evaluated.
   SourceLoc *member_without_object = nullptr;
-  // The class that a constructor copies an object of. If its argument needs such a copy first, there is no end.
+  // The class that a constructor copies an object of. If the argument of the constructor needs such a copy first, the
+  // recursion would not end.
   const Record *copied_class = nullptr;
-  // Where the operator that is checked is looked up, if not only in the namespaces around the function.
+  // The name of the operator to look up as the parser has seen it, or null to look only in the namespaces around the
+  // function.
   const NameTree *operators = nullptr;
-  // The element of packs that names stand for, or -1.
+  // The index of the element that the name of a pack stands for, or -1 outside of expansions.
   int32_t pack_index = -1;
-  // A default argument or the initializer of a member is read: the place that uses it.
+  // Where the default argument or default member initializer that is analyzed is used. Otherwise 0.
   SourceLoc default_loc = 0;
   // The object whose members get their default initializers: Opaque, or None.
   NodeId initialized_object = NodeId::None;
-  // What Object stands for in the operand of offsetof.
+  // The node that Object stands for in the operand of offsetof.
   NodeId offsetof_object = NodeId::None;
-  // How many instances led to this one.
+  // The nesting depth of template instantiations.
   uint32_t instance_depth = 0;
   // Declarations with a larger Symbol::order are not visible, unless an instance is made.
   uint32_t order = ~0u;
-  // In a defaulted comparison: `order` where it is used, up to which lookup by the types of arguments sees.
+  // In a defaulted comparison: `order` where it is used. Argument-dependent lookup sees declarations up to it.
   uint32_t order_of_use = 0;
   Bounds bounds = Bounds::Plain;
-  // The operand of sizeof, decltype and the like.
+  // In an unevaluated operand, e.g. of sizeof or decltype.
   bool is_unevaluated = false;
-  // The value of `decltype_operand` is that of this expression: then a call may return an incomplete class.
+  // The expression has the same value as `decltype_operand`, so a call may return an incomplete class.
   bool is_decltype_operand = false;
-  // The statement of "if constexpr" that is not taken.
+  // In a discarded statement of "if constexpr", or in code that is only checked for errors.
   bool is_discarded = false;
-  // The first statement of "if consteval", or in a consteval function.
+  // In an immediate function context: the first statement of "if consteval", or a consteval function.
   bool is_immediate = false;
   // The operand of &, which names a member instead of using it.
   bool is_address_operand = false;
@@ -473,18 +492,18 @@ struct Cx {
   bool is_nested_conversion = false;
   // The argument of a constructor that copies it in a direct initialization: explicit conversion functions count, too.
   bool is_copied_directly = false;
-  // In a cast of C.
+  // In a C-style cast, which can convert to an inaccessible base.
   bool ignores_base_access = false;
   // An implicit assignment copies a base: only its own part, and no virtual call.
   bool is_base_assignment = false;
-  // An instance is made: names see everything that was declared so far.
+  // In an instance of a template: names see everything that was declared so far.
   bool is_instance = false;
-  // The parser asks what a name is, and the declaration that it is in checks the access; or none does. What has the
-  // attribute unavailable may use everything.
+  // Access is not checked. The parser sets this when it asks what a name is, as the enclosing declaration checks the
+  // access later. Code with the attribute unavailable may use everything.
   bool ignores_access = false;
   // `default_loc` is that of a default argument.
   bool is_default_argument = false;
-  // The initializer of a capture. Outside of functions, lambdas in it have no name for other files.
+  // In the initializer of a capture. Outside of functions, a lambda in it has no name that other files can refer to.
   bool is_in_capture = false;
   // A name is only written down, for another file or to compare it, which completes no class.
   bool is_encoded = false;
@@ -495,7 +514,7 @@ struct Cx {
   QualType typeOf(NodeId n) const { return state->body[n].type; }
   SourceLoc locOf(NodeId n) const { return state->body[n].loc; }
   SourceLoc loc(const Extent &e) const { return base ? base[e.at].loc : 0; }
-  // Of the type that the declaration `t` begins with, behind its qualifiers.
+  // Returns the location of the type at the beginning of the declaration `t`, after qualifiers.
   SourceLoc locOfType(const TypeTree &t) const;
   bool failed() const { return errors->has_failed; }
   NodeId fail(SourceLoc loc, std::string message) const {
@@ -532,7 +551,8 @@ struct Cx {
   }
 };
 
-// Something that may fail without an error. Unless it is kept, the nodes that it made are gone at the end.
+// An analysis that may fail without a message. The destructor removes the nodes that it created unless keep()
+// succeeded.
 class Attempt {
   BodyState *const state;
   uint32_t num_nodes = 0, num_lists = 0, num_inits = 0;
@@ -550,21 +570,22 @@ public:
   bool keep() { return is_kept = !failed(); }
 };
 
-// Nodes that are read for their type or value only.
+// A temporary Body for nodes of which only the type or value is needed.
 struct Scratch {
   Body body;
   BodyState state{body};
 };
 
-// The declarations that a name finds, the newest first. They are expressions of the kind OverloadSet until a call or a
-// type chooses one: Node::b is the number in Unit::overloads, Node::a the object or None, extra: OverloadFlags.
+// The declarations that a name finds, the newest first. An expression of the kind OverloadSet stands for them until a
+// call or a target type chooses one: Node::b is the index in Unit::overloads, Node::a the object or None, extra:
+// OverloadFlags.
 struct Overloads {
   std::span<Decl *const> decls;
   bool has_args = false;
   std::span<const TemplateArg> args;
   // The class in which the name was looked up, for access.
   const Record *naming = nullptr;
-  // For functions that the types of the arguments find; null after a scope.
+  // The name for argument-dependent lookup, or null if it is qualified.
   const NameTree *name = nullptr;
 };
 
@@ -582,66 +603,70 @@ struct Part {
 struct Lookup : Part {
   using Part::Part;
   using Found = SmallVector<Decl *>;
-  // The Env that has the slots of the symbol: OfClass, OfFrame or Args; null if it is not templated or local.
+  // Returns the Env that has the slot of the symbol: OfClass, OfFrame or Args. Null if the symbol is neither templated
+  // nor local.
   const Env *envOf(const Env *env, const Symbol &s);
-  // What the symbol stands for in the Env, made if nobody has asked before; elements of packs as cx says. Null after an
-  // error. `in`: the class that has it, if that is not one of the Env.
+  // Returns the entity of the symbol in the Env, which is created on the first request. Of a pack, `cx` selects the
+  // element. `in`: the class that has the symbol, if it is none of the Env. Null after an error.
   Decl *entityOf(const Cx &cx, Symbol &s, Class *in = nullptr);
   Decl *memberAt(Class &c, Symbol &s);
   void defineFriends(Class &c);
   void completeWithoutMember(Class &c);
-  // All declarations from the newest one on, without what is hidden: functions, templates of them, and what
-  // using-declarations name; or one other entity.
-  // Appends those that `out` does not have.
+  // Appends the declarations that `out` does not have.
   static void addNew(Found &out, std::span<Decl *const> decls);
+  // Appends all declarations of a name from `newest` on, without hidden ones unless `with_hidden`: functions, function
+  // templates and what using-declarations name; or one other entity.
   void add(const Cx &cx, Symbol *newest, Class *in, Found &out, bool with_hidden = false);
   bool isType(const Cx &cx, const NameTree &n);
-  // NameTree::local_class, if it has the name.
+  // Returns the class for NameTree::local_class if it, or a base, has the name. Otherwise null.
   Class *localClass(const Cx &cx, const NameTree &n);
-  // Members of the class and its bases; with implicit ones. False for an error, not if there are none.
+  // Finds the members of a name in the class and its bases, including implicit ones. False after an error; to find none
+  // is not an error.
   bool findMembers(const Cx &cx, Class &c, const Identifier *id, Found &out, SourceLoc loc, Class **owner = nullptr);
-  // Only of the class itself.
+  // Finds the members of a name in the class itself, not in its bases.
   void ownMembers(Class &c, const Identifier *id, Found &out);
   bool hasImplicit(const Class &c, const Identifier *id) const;
   void constructorsOf(Class &c, Found &out);
   static bool hasNoMembers(QualType scope);
   bool failScope(const Cx &cx, const NameTree &name, QualType scope);
-  // Whatever the name finds. False after an error; nothing is one unless `may_be_missing`.
+  // Finds the declarations of a name. False after an error; to find none is an error unless `may_be_missing`.
   bool find(const Cx &cx, const NameTree &name, Found &out, bool may_be_missing = false, Class **naming = nullptr);
   void byArguments(const Cx &cx, const NameTree &name, std::span<const NodeId> args, Found &out);
   void byArguments(const Cx &cx, const Identifier *id, std::span<const NodeId> args, Found &out);
   void byArguments(const Cx &cx, const Identifier *id, std::span<const NodeId> args, uint32_t order, Found &out);
-  // In a namespace such as std, or null.
+  // Finds a declaration in the namespace std, or in an inline namespace in it. Null if there is none.
   Decl *inStd(std::string_view name);
   Identifier *special(std::string_view name);
   Identifier *const id_ctor = special("{ctor}"), *const id_assign = special("operator="),
                     *const id_conversion = special("operator type");
 
   // For Types::ofName
-  // The symbol of the name has an entity in the Env, or it is the same everywhere.
+  // Whether the symbol of the name has an entity in the Env or is the same everywhere.
   bool isBound(const Cx &cx, const NameTree &n);
-  // The type before the last "::"; null for a namespace. False after an error.
+  // Sets `type` to the type before the last "::", or to null for a namespace. False after an error.
   bool scopeType(const Cx &cx, const NameTree &n, QualType &type);
-  // The class around the code that the type, which depends on parameters, is; or null.
+  // Returns the open class around the code that the dependent type `type` names (the current instantiation), or null.
   Class *openClassIn(const Cx &cx, QualType type);
   static bool hasOpenBase(const Class &c);
-  // The class that a definition is of; that of a template or partial specialization is open.
+  // Returns the class that `tree` declares. For a template or partial specialization, it is the open class.
   Class *classOfTree(const Cx &cx, const ClassTree &tree);
-  // Of the namespace around.
+  // Returns the DeclScope of the namespace around `s`.
   DeclScope *scopeOf(const Scope *s);
-  // The type or template of types that the name stands for. Null if there is none or after an error.
+  // Returns the type, or the class or alias template, that the name stands for. Null if there is none or after an
+  // error.
   Decl *findType(const Cx &cx, const NameTree &n);
-  // The one that `s` is a member of.
+  // Returns the class that `s` is a member of.
   Class *classOfMember(const Cx &cx, const Symbol &s, Class *in);
-  // The class that has the name, and its symbol; that is null for an implicit member.
+  // The class that has a member of some name, and the symbol of the member, which is null for an implicit one.
   struct Place {
     Class *owner = nullptr;
     Symbol *symbol = nullptr;
-    // The last virtual base on the way to it.
+    // The last virtual base on the path to `owner`, or null.
     const Class *virtual_base = nullptr;
   };
-  // Has no owner if there is none or after an error. `has_args`: instances of one template in several bases are the
-  // template.
+  // Finds the class that has a member of the name. The result has no owner if there is none or after an error.
+  // `has_args`: template arguments follow the name, so instances of one template in several bases are not ambiguous but
+  // name the template.
   Place placeOf(const Cx &cx, Class &c, const Identifier *id, bool is_type, SourceLoc loc, bool has_args = false);
 
 private:
@@ -657,14 +682,14 @@ uint32_t parseMacOSVersion(std::string_view text);
 
 struct Types : Part {
   using Part::Part;
-  // Null after an error. Auto stays as it is.
+  // Returns the type of a tree, or null after an error. "auto" is not deduced.
   QualType of(const Cx &cx, const TypeTree &t);
   QualType ofName(const Cx &cx, const NameTree &n);
   const char *kindOf(const DeclTree &d) const;
   std::string tagError(const DeclTree *d, Tok key, bool has_args) const;
-  // Of a declaration that names a type, or null.
+  // Returns the type that a declaration names, or null if it names none.
   QualType ofDecl(const Cx &cx, Decl *d);
-  // The class that a type is or, if it depends on parameters, that of its template; or null.
+  // Returns the class of a class type, or the open class of the template for a dependent TemplateId. Otherwise null.
   Class *classOf(QualType t);
   QualType adjustParameter(QualType t);
   // WrittenTypes.cpp: tells TranslationUnit::written how `d` writes its type, or that of a function.
@@ -672,7 +697,7 @@ struct Types : Part {
   const WrittenType *written(const Cx &cx, const TypeTree &t, QualType type);
   // Whether `only`, the only parameter and without a name, is that of f(V), where V stands for void.
   static bool meansNoParameters(const ParamTree &only, QualType type);
-  // What attributes make of the type itself: mode, vector_size, aligned.
+  // Returns the type changed by the attributes that apply to the type itself: mode, vector_size, aligned.
   QualType withAttributes(const Cx &cx, QualType t, AttributeTrees attributes, Attributes &a);
   void attributesOf(const Cx &cx, AttributeTrees attributes, Attributes &a);
   // `place`: a set of AttributePlaces.
@@ -686,8 +711,8 @@ struct Types : Part {
   bool checkAlignas(const Cx &cx, const VariableTree &t, QualType type);
   bool checkLocalVLA(const Cx &cx, QualType type, SourceLoc loc);
   QualType failDeduced(const Cx &cx, QualType type, SourceLoc loc, const char *place);
-  // The parameters are put into the frame. `is_declaration`: of the function of the frame; `params` stays empty if
-  // Declarations::makeParameters can make them later.
+  // Returns the type of a function, and puts the parameters into `frame`. `is_declaration`: `t` is the type of the
+  // function of the frame. `params` then stays empty if Declarations::makeParameters() can create them later.
   QualType ofFunction(const Cx &cx, const TypeTree &t, Frame &frame, bool is_declaration,
                       std::vector<Variable *> &params, std::vector<PackDecl *> &packs);
 
@@ -704,7 +729,7 @@ private:
   void enableIf(const Cx &cx, const AttributeTree &t, Attributes &a);
 };
 
-// What auto is in the first declarator of a declaration.
+// The type that is deduced for "auto" in the first declarator of a declaration.
 struct DeducedAuto {
   QualType type;
   const Identifier *name = nullptr;
@@ -714,79 +739,82 @@ struct DeducedAuto {
 struct Declarations : Part {
   using Part::Part;
   std::string underlyingError(QualType given, QualType old);
-  // Of a declaration in an Env; `scope`: what it is a member of. Not yet typed.
+  // Creates the entity of a declaration in an Env. It is not typed yet. `scope`: the scope that it is a member of.
   Decl *create(const Cx &cx, DeclTree &t, const Env *env, DeclScope *scope);
-  // The parser has read a declaration at namespace scope that is not templated.
+  // Called after the parser has read a declaration at namespace scope.
   void declare(DeclTree &t);
   bool completeBases(Class &c);
-  // The variables of the parameters, which the type does not need. Bodies, default arguments and names do.
+  // Creates the variables of the parameters. Bodies, default arguments and mangled names need them, the type does not.
   void makeParameters(Fn &f);
   // Lets `cx` see the variables around the parser in `t`. False if a local class is in the way.
   bool enterOutline(Cx &cx, const FunctionTree &t);
-  // Sets `slot` to a local variable or typedef with its type, and a value if it is constant. Not what has an address
-  // that types can name, nor what declares classes: the analysis makes others.
+  // Sets `slot` to a local variable or typedef with its type, and a value if it is constant. `slot` stays null for a
+  // variable whose address a type can name and for a declaration of a class, as the analysis of the body creates
+  // different ones.
   void outlined(const Cx &cx, Symbol &s, Decl *&slot);
-  // Whether the class is complete now.
+  // Completes the class if it is not complete. Returns whether it is complete now.
   bool complete(Class &c);
-  // For what needs the class later, but not to know its own type.
+  // Completes the class unless the type of a member is being computed, as the rest of the class may need that type.
   void completeUnlessTyping(Class &c);
   bool complete(EnumDecl &e);
   // C23.
   bool isSameTag(QualType a, QualType b, bool is_anonymous);
-  // The type and the parameters. A deduced result needs result().
+  // Computes the type and the parameters. A deduced return type needs result().
   bool typed(Fn &f);
   bool typed(Var &v);
   bool typed(Alias &a);
   bool typed(Tmpl &t);
-  // Makes the body; also of an implicit function. False if there is no definition or an error in it.
-  // `is_pattern`: only for its errors, the parameters of the templates around it stand for themselves.
+  // Creates the body, also of an implicit function. False if there is no definition or it has an error. `is_pattern`:
+  // only looks for errors; the parameters of the templates around the function are open.
   bool checkBody(Fn &f, bool is_pattern = false);
-  // At the end of the file: looks for errors in the body and the initializers of something in Unit::unchecked.
+  // Looks for errors in the body or the initializer of an entity in Unit::unchecked. Called at the end of the file.
   void checkUnused(Decl &d);
-  // Looks for errors in the body that no arguments of the templates around it can avoid.
+  // Looks for errors in a definition in a template that occur with any template arguments.
   void checkPattern(FunctionTree &t);
   void checkPattern(ClassTree &t);
-  // The type of the result is known: reads the body if it is "auto".
+  // Deduces the return type from the body if it has a placeholder. False after an error.
   bool result(Fn &f, const Cx &cx, SourceLoc loc);
-  // For the parser. False if they name different types, which no arguments change.
+  // For the parser: false if the symbols name types that are different with any template arguments.
   bool nameSameType(Symbol &a, Symbol &b);
   // Whether the typedef agrees with others of the name in its scope.
   bool checkTypedef(const Cx &cx, Alias &a);
   bool isNoexcept(const Function &f);
-  // The type, to which the value of noexcept(...) belongs since C++17.
+  // Returns the type of a function. Since C++17, it includes the value of noexcept(...).
   QualType typeOf(const Function &f);
-  // Reads the initializer.
+  // Analyzes the initializer.
   bool initialize(Var &v);
   NodeId defaultArgument(const Cx &cx, Fn &f, size_t param, SourceLoc loc);
-  // Those of a function in a block that name what the block has may be wrong even if no call needs them.
+  // Checks the default arguments of a function declared in a block that name local declarations. They can have errors
+  // even if no call needs them.
   bool checkDefaultArguments(const Cx &cx, Fn &f);
   NodeId fieldInitializer(const Cx &cx, FieldDecl &f, SourceLoc loc);
-  // For a body of `f` or a declaration of it.
+  // Returns the context for the body or a declaration of `f`.
   Cx contextOf(const Fn &f, BodyState &s, Errors &errors);
   Cx contextOf(const Class &c, BodyState &s, Errors &errors);
   bool isSame(Tmpl &a, Tmpl &b);
-  // Whether they have the same constraints behind their parameters.
+  // Whether the functions have the same trailing requires-clause.
   bool isSameClause(Fn &a, Fn &b);
   bool isSameFunction(const FunctionTree &a, const Env *a_env, const FunctionTree &b, const Env *b_env);
-  // `t`, or the tree of `later`: a later declaration of `f`. Both say the same about exceptions.
+  // Checks that a later declaration of `f` has the same exception specification: `t`, or the tree of `later`.
   bool checkExceptions(const Cx &cx, const Fn &f, const FunctionTree &t);
   bool checkExceptions(const Fn &f, const Fn &later, Errors &errors);
   bool hasSameResult(const Decl &old, const Decl &d);
-  // For the parser: the symbol in the scope that `later`, a function or a template of one, declares again; or null.
+  // For the parser: returns the symbol in the scope that `later`, a function or function template, redeclares, or null.
   Symbol *previous(const Scope &in, DeclTree &later);
-  // Reads the declarations that have been added since the last time. False after an error.
+  // Merges the redeclarations that have been parsed since the last call. False after an error.
   bool update(Fn &f);
   bool update(Var &v);
   void emit(Fn &f);
   void emit(Var &v);
-  // Those in the class.
+  // Declares the explicit specializations in the class.
   void declareSpecializations(Class &c);
   void readInstantiation(Entity &e, const DeclTree *tree);
-  // Of an explicit specialization, declared with `trees`; `own` is that declaration alone.
+  // Sets the attributes of the explicit specialization `to`, whose declaration has the attributes `trees`. `own` is an
+  // entity for that declaration alone.
   bool specializeAttributes(const Cx &cx, Entity &to, const Entity &own, AttributeTrees trees, SourceLoc loc);
 
 private:
-  // Of the declaration whose variables initialize() has read last.
+  // The type of "auto" in the declaration whose variables initialize() has analyzed last.
   DeducedAuto deduced;
   std::pair<const Specifiers *, const Env *> deduced_in;
 
@@ -805,13 +833,13 @@ private:
   void noteInline(Fn &f);
   void define(Var &v, const VariableTree &t);
   void specialize(const Cx &cx, TemplateTree &tree, DeclScope *scope);
-  // C: one more declaration of an entity that is known.
+  // C: merges the type of a redeclaration into that of the entity.
   bool mergeType(Fn &f, const FunctionTree &t, const Env *env, Errors &errors);
   bool mergeType(Var &v, const VariableTree &t, const Env *env, Errors &errors);
   QualType typeInC(const Cx &cx, const FunctionTree &t, Frame &frame, std::vector<Variable *> &params);
   // Puts the parameters of the definition into the frame.
   bool parametersInC(const Cx &cx, Fn &f, const FunctionTree &t, Frame &frame);
-  // C: what a block declares is the function or variable of the file.
+  // C: returns the function or variable at file scope that a declaration with linkage in a block refers to.
   Decl *createExternalC(const Cx &cx, DeclTree &t);
   // C: a name for the assembler has to come before the first use and agree with others.
   void checkAsmName(const Cx &cx, const Entity &e, const Attributes &a, SourceLoc loc);
@@ -826,7 +854,7 @@ private:
 
   // DeclarationChecks.cpp
   bool checkFunction(const Cx &cx, const Fn &f);
-  // What the arguments of a function template decide.
+  // Checks an instance of a function template for errors that depend on the template arguments.
   bool checkInstance(const Cx &cx, const Fn &f);
   bool checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualType type);
   bool checkUsingInInstance(const Cx &cx, Class &c, const UsingTree &t);
@@ -839,7 +867,7 @@ private:
 
 public:
   static bool sameParams(QualType a, QualType b);
-  // The instance `c` and those of its members that nothing names, for their errors.
+  // Looks for errors in the instance `c` and in those of its members that nothing names.
   bool checkInstance(Class &c);
 };
 
@@ -849,108 +877,120 @@ struct Templates : Part {
   Tmpl &templateOf(const Decl &d) { return const_cast<Tmpl &>(as<Tmpl>(d)); }
   const Env *bind(const Env *outer, uint32_t depth, std::span<const TemplateArg> args);
   const Env *open(const Env *outer, uint32_t depth);
-  // Of a declaration in an Env. Not yet typed.
+  // Creates the template of a declaration in an Env. It is not typed yet.
   Tmpl &templateFor(const Cx &cx, TemplateTree &tree, const Env *env, DeclScope *scope);
-  // The parameters, the arguments of a partial specialization and the signature of a function: for Declarations::typed.
+  // Computes the parameters, the arguments of a partial specialization and the signature of a function. Called by
+  // Declarations::typed().
   bool typed(Tmpl &t);
   // __make_integer_seq and its like.
   void addBuiltinTemplates();
-  // The list of the parameters.
+  // Returns the depth of the template parameter list.
   static uint32_t depthOf(const Tmpl &t) { return t.tree ? t.tree->depth : 0; }
-  // For trees of the template. False if there are too many instances in each other.
+  // Sets `out` to the context for trees of the template with the arguments in `env`. False if instantiations are nested
+  // too deeply.
   bool enter(const Cx &cx, const Tmpl &t, const Env *env, Cx &out);
-  // With the parameters standing for themselves; the constraints of a function can name its parameters.
+  // Like enter(), but the template parameters are open. The function parameters are available, as constraints can name
+  // them.
   bool enterPattern(const Tmpl &t, BodyState &state, Errors &errors, Cx &out);
-  // The template with the body, or null.
+  // Returns the declaration of the template that is a definition, or null.
   TemplateTree *definitionOf(const Tmpl &t);
   static Class *classAround(const DeclScope *s);
-  // How many instances needed the one that `s` is in.
+  // Returns the instantiation depth of the instance that `s` is in.
   static uint32_t depthIn(const DeclScope *s);
-  // The parameters as arguments for a type: packs are expansions.
+  // Returns the template parameters as arguments. A pack becomes an expansion.
   ArgList ownArgs(const Tmpl &t);
-  // The function of a template whose parameters follow `params` in one list. Null after an error.
+  // Returns the function of a template. Appends the template parameters to `params`, and numbers them accordingly. Null
+  // after an error.
   Fn *flatFunction(const Cx &cx, Tmpl &t, std::vector<TemplateParam> &params, std::span<const TemplateArg> known = {});
-  // The parameter in the declaration that has its default argument, or null.
+  // Returns the parameter `param` in the declaration of the template that has its default argument, or null.
   static const TemplateParamTree *defaultOf(const Tmpl &t, size_t param);
   bool hasDefault(const Tmpl &t, size_t param);
 
-  // What the packs in a pattern have. Open: some stand for themselves.
+  // The elements of the packs in a pattern. is_open: some pack is open, so the number of elements is unknown.
   struct PackShape {
     bool is_open = false, has_known = false;
-    // Of each element: it is itself an expansion.
+    // For each element, whether it is itself an expansion.
     std::vector<bool> expansions = {};
   };
-  // False after an error: there is no pack, or they have different lengths.
+  // Sets `s` for the packs in a pattern. False after an error: there is no pack, or packs have different lengths.
   bool shapeOf(const Cx &cx, const ArgTree &pattern, PackShape &s, SourceLoc loc);
-  // What a parameter stands for, of a pack the element that cx says. False if there is none.
+  // Sets `a` to the argument for a template parameter, for a pack to the element that `cx` selects. False if there is
+  // none.
   bool argOfParam(const Cx &cx, const Symbol &s, TemplateArg &a);
-  // The parameter of the list as an argument. `level`: how many open lists are around it.
+  // Returns a template parameter as a dependent argument. `level`: the number of open lists around its list.
   TemplateArg dependentArg(const TemplateParam &p, unsigned level, unsigned index);
   // The parameters that have `args`, for a list in `outer`.
   std::span<const TemplateArg> openArgs(std::span<const TemplateArg> args, const Env *outer);
-  // `env` in terms of the parameters of the templates around it: C<N> is not C<M> in A<0, 0>.
+  // Returns `env` with the instances around it replaced by their open classes, so that C<N> and C<M> stay different in
+  // A<0, 0>.
   const Env *inPattern(const Env *env);
-  // T::template U.
+  // Returns the template for a dependent name, T::template U.
   Tmpl &dependentTemplate(QualType name);
   TemplateArg packOf(std::span<const TemplateArg> elements);
   Decl *declarationOf(Identifier *name, const TemplateArg &a);
 
-  // The arguments as they are written; packs are expanded. `t`: the template that they are for, if that is known.
-  // The argument with the value of an expression.
+  // Sets `a` to an argument with the value of an expression.
   bool valueArg(const Cx &cx, NodeId e, const TemplateParam *p, TemplateArg &a, SourceLoc loc);
+  // Appends the arguments as they are written, with packs expanded. `t`: the template that they are for, or null if it
+  // is unknown.
   bool argsOf(const Cx &cx, std::span<const ArgTree> args, ArgList &out, Tmpl *t = nullptr);
   // Adds the default arguments of a template template parameter, and makes those for its pack one if `t` is a
   // parameter.
   bool completeForParam(const Cx &cx, const Symbol &param, const Tmpl &t, ArgList &args);
   bool convertArgument(const Cx &cx, const TemplateParam &p, QualType type, TemplateArg &a);
   bool isStructural(QualType type);
-  // The type of a parameter that is a value.
+  // Checks that a template parameter can have the type.
   bool checkValueParam(const Cx &cx, QualType type, SourceLoc loc);
-  // Converts them to the parameters and adds defaults; packs are one argument.
+  // Converts the arguments to the types of the parameters and adds default arguments. A pack becomes one argument.
   bool complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, ArgList &out,
                 SourceLoc loc);
-  // A class, what an alias stands for, or a type that depends on parameters.
+  // Returns a class, the type that an alias template gives, or a dependent type. Null after an error.
   QualType typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, SourceLoc loc);
   Class *classOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
   Class &openClass(Tmpl &t);
   Fn *functionOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
-  // The declaration with arguments that can depend on the parameters of another template, to compare the two. It is no
-  // instance that others find. Null if there is none.
+  // Returns the function for arguments that can depend on the parameters of another template, to compare the two
+  // templates. It is not added to Tmpl::instances. Null if there is none.
   Fn *patternWith(Tmpl &t, std::span<const TemplateArg> args);
   Var *variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
   bool isSatisfied(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
   NodeId valueOf(const Cx &cx, const TemplateArg &a, SourceLoc loc);
   bool checkOuterParams(const Cx &cx, TemplateParamTrees params);
-  // Whether e, of the type or converted to it, can be an argument.
+  // Sets `a` to the value of `e`, which has the type or is converted to it. False if it cannot be a template argument.
   bool argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a);
-  // The definition that an instance uses, and its arguments.
+  // The maximum nesting depth of instantiations.
   static constexpr uint32_t max_depth = 1024;
   bool failDepth(Errors &errors, SourceLoc loc);
-  // Before the type of a member of an instance: it can need the same member of the next one.
+  // Called before the type of a member of an instance is computed, as it can need the same member of another instance.
   bool checkDepth(const Cx &cx, SourceLoc loc);
+  // Returns the primary template or the partial specialization that an instance uses, and sets its arguments. Null
+  // after an error.
   Tmpl *choosePattern(Tmpl &t, std::span<const TemplateArg> args, uint32_t depth,
                       ArgList &pattern_args, SourceLoc loc, const Record *self = nullptr);
-  // The class gets the tree and Env of its definition, unless that was done. False after an error.
+  // Sets the tree and Env of an instance to those of the chosen definition, unless that has been done. False after an
+  // error.
   bool chooseDefinition(Class &c);
-  // The primary template as a class with these arguments, which can have a specialization: for its constructors.
+  // Creates a class from the primary template with the arguments in `env`, even if there is a specialization for them.
+  // Used for the constructors in class template argument deduction.
   Class &patternClass(Tmpl &t, const Env *env, QualType type);
   QualType initializerListOf(const Cx &cx, QualType element, SourceLoc loc);
 
-  // template <> for an instance or a member of one. Null after an error.
+  // For a declaration with a qualified name in a class: sets `env` and `scope` to those of the class. False after an
+  // error.
   bool enterOwner(const Cx &cx, const FunctionTree &f, const Env *&env, DeclScope *&scope);
   bool explicitArgs(const Cx &cx, std::span<Decl *const> found, std::span<const ArgTree> trees,
                     ArgList &out);
   bool expandArgs(const Cx &cx, Tmpl &t, std::span<const TemplateArg> &args, ArgList &own);
   Decl *declareSpecialization(const Cx &cx, TemplateTree &tree, DeclScope *scope);
-  // A member template of an instance.
+  // Declares an explicit specialization of a member template of an instance.
   void specializeMember(const Cx &cx, TemplateTree &tree);
-  // What an attribute of the declaration says, or 0.
+  // Returns the visibility that an attribute of the declaration gives, or 0.
   uint8_t visibilityIn(const Cx &cx, const DeclTree &d);
   // `is_explicit`: the attributes are those of an explicit instantiation or specialization.
   void setVisibility(Class &c, const Attributes &attrs, bool is_explicit);
   bool instantiate(const Cx &cx, InstantiationTree &tree);
   bool checkAgain(const Cx &cx, const Instance *i, const std::string &name, bool is_extern, SourceLoc loc);
-  // The declaration of the function that has its body, or null, and the Env of that.
+  // The declaration of a function that has the body, or null, and the Env of the declaration.
   struct Definition {
     FunctionTree *tree = nullptr;
     const Env *env = nullptr;
@@ -960,15 +1000,15 @@ struct Templates : Part {
   void noteExplicitInstantiation(Entity &e, bool is_extern, uint8_t visibility = 0);
   static bool defines(const VariableTree &t, const Var &v);
   bool checkInstantiated();
-  // "extern template" can name a class around the function or variable.
+  // Marks the function or variable as defined in another file if "extern template" names a class around it.
   void noteOtherFile(Entity &e);
   bool instantiateMembers(Class &c);
-  // A using-declaration names constructors of a base.
+  // Creates the constructor template that `c` inherits from a base with a using-declaration.
   Tmpl &inheritTemplate(Class &c, Tmpl &from);
   void setTree(Class &c, ClassTree &tree, const Env *env);
   void addPartials(Tmpl &t);
   void addPartial(Tmpl &t, TemplateTree &tree);
-  // The first declaration that is no friend of a class template.
+  // Replaces the tree of a template that only friend declarations have declared so far by `tree`.
   void replaceTree(Tmpl &t, TemplateTree &tree);
   // For the parser: the partial specialization of the class template with these parameters and arguments, its
   // definition if there is one, or null.
@@ -976,44 +1016,45 @@ struct Templates : Part {
                             std::span<const ArgTree> args);
 
   // Constraints.cpp
-  // Null after an error, else the value of the constraint.
+  // Returns the value of a constraint, or null after an error.
   std::optional<bool> holds(const Cx &cx, const ExprTree &e);
   // `self`: the class that a partial specialization is for.
   bool satisfiesParams(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, const Record *self = nullptr);
-  // The constraints of single parameters. `names_params`: only those that name parameters of the function.
+  // Whether the arguments satisfy the type-constraints of the parameters. `names_params`: checks those of "auto"
+  // parameters that name function parameters, otherwise all others.
   bool satisfiesEach(const Cx &inner, const Tmpl &t, std::span<const TemplateArg> args, bool names_params);
   NodeId requires_(const Cx &cx, const RequiresTree &tree, SourceLoc loc);
   // `c` sees the parameters of a requires-expression. False after an error.
   bool enterRequires(const Cx &cx, const RequiresTree &tree, SourceLoc loc, Cx &c, std::vector<const Var *> &params);
-  // The concept in front of a parameter, also in "C auto N", or null.
+  // Returns the type-constraint of a parameter, also for "C auto N", or null.
   static const NameTree *constraintOf(const TemplateParamTree &p);
-  // The one behind the parameters of a function, or null.
+  // Returns the trailing requires-clause of a function, or null.
   static const ExprTree *clauseOf(const Function &f);
-  // The template that a constraint names, and its arguments, which are added. `allows_invalid`: as
-  // TemplateArg::Invalid.
+  // Returns the concept that a type-constraint names, and appends its arguments to `args`. `allows_invalid`: an
+  // argument with an error becomes TemplateArg::Invalid.
   Tmpl *conceptOf(const Cx &cx, const NameTree &name, ArgList &args, bool allows_invalid = false);
   Tmpl *conceptOf(const Cx &cx, const NameTree &name);
-  // Whether two declarations demand the same; null stands for nothing.
+  // Whether two constraints are equivalent. Null stands for no constraint.
   bool isSameConstraint(const Cx &a_cx, const ExprTree *a, const Cx &b_cx, const ExprTree *b);
   bool isSameNoexcept(const Cx &a_cx, const FunctionTree &a, const Cx &b_cx, const FunctionTree &b);
   static bool isSameParam(const TemplateParam &a, const TemplateParam &b);
   bool isSameParams(Tmpl &a, Tmpl &b);
   static DepthMask maskOfConstraints(const TemplateTree *tt, const FunctionTree &f);
-  // The message about another number of parameters or other kinds of them. `at`: the first token of `later`, set to the
-  // one that it is about. Empty: they are the same.
+  // Returns the message for lists that differ in the number or the kinds of parameters, or an empty string. `at`: the
+  // first token of `later`; is set to the token that the message is about.
   std::string differenceOf(TemplateParamTrees old, TemplateParamTrees later, const Token *&at, bool is_inner = false);
-  // The message about the first difference of `later` to the template `s`, whose parameters have the same kinds, and
-  // which token that is about. Empty: they are the same.
-  // `env`: of `later`, if it is a friend.
+  // Returns the message for the first difference between `later` and the template `s`, whose parameters have the same
+  // kinds, or an empty string. `at`: is set to the token that the message is about. `env`: the Env of `later` if it is
+  // a friend.
   std::string differenceOf(Symbol &s, TemplateTree &later, const Token *&at, const Env *env = nullptr);
   static bool hasConstraints(const TemplateTree &t);
-  // `t`: a member template of an instance, whose arguments can make its declaration wrong.
+  // Checks the declaration of a member template of an instance, which the arguments of the instance can make invalid.
   bool checkMember(Tmpl &t);
 
   QualType typeOfValueParam(const Cx &cx, const Tmpl &t, size_t param, std::span<const TemplateArg> args,
                             int32_t element = -1);
-  // Whether the pack of a template that is an argument stands for a parameter that is none: template <class...> for
-  // template <class> class. As in clang, what needs this is worse than what does not.
+  // Whether a template with a parameter pack is the argument for a template template parameter without one, e.g.
+  // template <class...> class for template <class> class. As in clang, a match that needs this is worse.
   static bool usesPackForOne(std::span<const TemplateParam> params, std::span<const TemplateArg> args);
   // Whether the template `a` can be the argument for the parameter `p` of `t`.
   bool checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc);
@@ -1028,10 +1069,11 @@ private:
   bool defaultArg(const Cx &cx, const Tmpl &t, size_t param, QualType type, std::span<const TemplateArg> before,
                   TemplateArg &a);
   QualType typeOfBuiltinTemplate(const Cx &cx, const Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
-  // What std::common_type has for the types, or null. `base`: std::common_type_t, for which there are specializations.
+  // Returns the type that std::common_type has for the types, or null. `base`: std::common_type_t, for which there are
+  // specializations.
   QualType commonType(const Cx &cx, Tmpl &base, std::span<const TemplateArg> types, SourceLoc loc);
   Instance *createInstance(const Cx &cx, const Tmpl *from, std::span<const TemplateArg> args);
-  // `outer`: whoever needs it.
+  // `outer`: the context that needs the instance.
   Fn *declareInstance(const Cx &cx, Tmpl &t, const Env *env, const Cx &outer);
   Fn *findSpecialized(const Cx &cx, const NameTree *name, Symbol *primary, Fn &wanted, SourceLoc loc);
 };
@@ -1051,7 +1093,8 @@ struct Deductions : Part {
   // `depth`: that of the instance. `self`: the class, which can be a friend of one in its arguments.
   bool pattern(Tmpl &partial, std::span<const TemplateArg> args, ArgList &out, uint32_t depth = 0,
                const Record *self = nullptr);
-  // The types of the parameters of `f` that count beside `g`. `num_args`: of the call, with the object.
+  // Returns the parameter types of `f` that partial ordering compares with those of `g`. `num_args`: the number of
+  // arguments of the call, including the object.
   std::vector<QualType> comparedParams(const Function &f, const Function &g, size_t num_args = ~size_t(0));
   bool isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed = false, size_t num_args = ~size_t(0));
   bool isMoreSpecializedPattern(Tmpl &a, Tmpl &b);
@@ -1059,16 +1102,17 @@ struct Deductions : Part {
   bool checkValues(Tmpl &primary, Tmpl &partial);
   bool checkPartial(Tmpl &primary, Tmpl &partial);
   int compareConstraints(const Function &a, const Function &b);
-  // 1 if `a` demands what `b` does and more, -1 for the opposite, otherwise 0.
+  // Returns 1 if `a` is more constrained than `b`, -1 if `b` is more constrained than `a`, otherwise 0.
   int compareTemplateConstraints(Tmpl &a, Tmpl &b);
-  // Whether `given` as the argument demands nothing that the parameter does not. `own`: of the parameter's own list.
+  // Whether the template template parameter is at least as constrained as its argument `given`. `own`: the Env of the
+  // parameter's own list.
   bool isAtLeastAsConstrained(const TemplateParamTree &parameter, const Env *own, Tmpl &given);
   bool satisfiesConstraints(const Function &f);
   QualType deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> args, bool is_list, InitKind kind, SourceLoc loc);
   // Structured bindings: how many elements std::tuple_size gives the type, or -1 if it is no tuple. Null after an
   // error.
   std::optional<int64_t> tupleSize(const Cx &cx, QualType type, SourceLoc loc);
-  // The value that get gives for one of them, and its type. Bad after an error.
+  // Returns the value that get<index> gives, and sets `element` to its type. Bad after an error.
   NodeId tupleElement(const Cx &cx, const Var &object, uint64_t index, QualType &element, SourceLoc loc);
 
 private:
@@ -1078,29 +1122,30 @@ private:
 // Encoding.cpp: expressions that depend on parameters, in types and names
 struct Encoding : Part {
   using Part::Part;
-  // Equal expressions give the same argument.
+  // Returns a dependent argument for an expression. Equivalent expressions give the same argument.
   TemplateArg of(const Cx &cx, const ExprTree &e);
   // decltype(e), __remove_cv(T) and the like.
   QualType typeOf(const Cx &cx, const TypeTree &t);
-  // Another one for each place and arguments: for what has no encoding.
+  // Returns an argument for an expression that has no encoding. It is different for each place in the source and each
+  // set of template arguments.
   TemplateArg unknown(const Cx &cx, const Extent &extent, DepthMask mask);
   void constraintsOf(const Entity &e);
   void encodeConstraints(Fn &f, Tmpl *t);
-  // A declaration where the parameters of all templates around stand for themselves.
+  // The declaration of a function in which the parameters of all templates around it are open.
   struct OpenFunction {
     // Null after an error.
     Fn *function = nullptr;
-    // What it is the pattern of, or null.
+    // The template that the function is the pattern of, or null.
     Tmpl *tmpl = nullptr;
-    // The class that it is in or a friend of, or null.
+    // The class that the function is a member or a friend of, or null.
     Class *around = nullptr;
     bool is_friend = false;
   };
-  // `f`: of the template `t` if that is not null.
+  // `t`: the template that `f` is the function of, or null.
   OpenFunction openOf(Fn &f, Tmpl *t);
 
 private:
-  // The class in which the parameters of all templates around stand for themselves; null if there are none.
+  // Returns the class for `c` in which the parameters of all templates around it are open. Null if there are none.
   Class *openOf(Class &c);
   Class *openClosure(const Class &c);
   const Env *openOf(const Env *env);
@@ -1111,38 +1156,41 @@ struct Expressions : Part {
   using Part::Part;
   // Whether the value or type depends on parameters that the Env leaves open.
   static bool isDependent(const Cx &cx, DepthMask mask) { return ((cx.env ? cx.env->open : 0) | HasError) & mask; }
-  // Bad after an error. Names of functions are an OverloadSet, lists a BracedList.
+  // Returns the node for an expression, or Bad after an error. The name of a function gives an OverloadSet, a list in
+  // braces a BracedList.
   NodeId check(const Cx &cx, const ExprTree &e);
-  // Those that do not depend on open parameters, of an expression that does. False after an error.
+  // Checks those operands of a dependent expression that are not dependent. False after an error.
   bool checkOperands(const Cx &cx, const ExprTree &e);
-  // Elements of expansions are several.
+  // Checks each expression of a list and appends it to `out`. An expansion gives one node for each element.
   bool checkList(const Cx &cx, std::span<ExprTree *const> list, SmallVector<NodeId> &out);
   // Calls `fn` with a Cx for each element of the packs in the tree, until it returns false. False after an error.
   template <class Tree, class F> bool expand(const Cx &cx, const Tree &t, F fn, bool from_last = false);
-  // An integer constant expression.
+  // Evaluates an integer constant expression. False after an error.
   bool constant(const Cx &cx, const ExprTree &e, __int128 &value, const char *what, bool may_fold = false);
   std::optional<bool> condition(const Cx &cx, const ExprTree &e, const char *what, bool is_converted = false);
   std::optional<bool> noexceptValue(const Cx &cx, const ExprTree &e);
   std::optional<bool> explicitValue(const Cx &cx, const ExprTree &e);
   // Whether `e` can be a converted constant of type bool.
   bool checkConvertedBool(const Cx &cx, NodeId e, SourceLoc loc, const char *what);
-  // Null after an error.
-  // Makes `cx` that for the element pack...[index].
+  // Changes `cx` to the context for the element pack...[index]. False after an error.
   bool enterElement(Cx &cx, const NameTree &pack, const ExprTree &index, SourceLoc loc);
+  // Returns the type of an expression, or null after an error.
   QualType typeOf(const Cx &cx, const ExprTree &e, bool as_decltype);
-  // The value of an object of the type from its initializer, or None if it stays uninitialized. Sets a type with auto,
-  // of a class without its arguments, or of an array without a bound. `declared`: as for Initialization::deduceAuto.
+  // Returns the value of an object of the type from its initializer, or None if it stays uninitialized. Completes
+  // `type` if it has "auto", a class template without arguments, or an array without a bound. `declared`: as for
+  // Initialization::deduceAuto().
   NodeId initializer(const Cx &cx, QualType &type, InitStyle style, std::span<ExprTree *const> init, SourceLoc loc,
                      const TypeTree *declared = nullptr);
 
   // CExpressions.cpp
-  // The expression behind the assignments to the sizes that its types need, from `first` on.
+  // Returns `e` preceded by the assignments to the array sizes that its types need: BodyState::pending_sizes from the
+  // index `first` on, which are removed.
   NodeId withSizes(const Cx &cx, NodeId e, size_t first);
 
   // Primary.cpp
-  // Of a number: what is behind the digits as an operator for literals sees it.
+  // Returns the suffix of a number that a literal operator can have.
   static std::string_view suffixOf(std::string_view number);
-  // The characters of a string literal.
+  // Sets `out` to the characters of a string literal.
   bool text(const Cx &cx, const ExprTree &e, std::string &out);
 
 private:
@@ -1166,7 +1214,8 @@ private:
   NodeId increment(const Cx &cx, Tok op, NodeId e, SourceLoc loc, bool is_postfix);
   NodeId combineInC(const Cx &cx, Tok op, NodeId a, NodeId b, SourceLoc loc);
   NodeId offsetInC(const Cx &cx, const ExprTree &e, QualType &type, SourceLoc loc);
-  // Gives an array its size. `is_exact`: of a constexpr variable.
+  // Returns the value of an initializer, and gives an array type without a bound its size. `is_exact`: the initializer
+  // is that of a constexpr variable.
   NodeId initializerInC(const Cx &cx, QualType &type, const ExprTree &e, SourceLoc loc, bool is_exact);
   NodeId compoundLiteral(const Cx &cx, const ExprTree &e, SourceLoc loc);
 
@@ -1191,16 +1240,18 @@ private:
 struct Statements : Part {
   using Part::Part;
   NodeId check(const Cx &cx, const StmtTree &s);
-  // Everything that the function does; also Body::root. `cx`: of its definition, with an empty body.
+  // Returns the node for everything that the function does, which is also Body::root. `cx`: the context of the
+  // definition, with an empty body.
   NodeId functionBody(const Cx &cx, Fn &f, const FunctionTree &tree);
-  // The body lets no exceptions out but those of throw(X).
+  // A type in throw(X), and its location.
   struct Thrown {
     QualType type;
     SourceLoc loc;
   };
   bool addThrown(const Cx &cx, const FunctionTypeTree &type, std::vector<Thrown> &out);
+  // Lets only the exceptions of throw(X) leave the body.
   bool limitExceptions(const Cx &cx, const FunctionTypeTree &type);
-  // return e; `e`: None without a value.
+  // Returns the node for "return e;". `e`: None without a value.
   NodeId returnValue(const Cx &cx, NodeId e, SourceLoc loc);
   // ({ ... })
   NodeId statementExpression(const Cx &cx, const StmtTree &block, SourceLoc loc);
@@ -1208,7 +1259,7 @@ struct Statements : Part {
   void loopHints(const Cx &cx, const StmtTree &s);
   // &&name
   NodeId labelAddress(const Cx &cx, Identifier *name, SourceLoc loc);
-  // What a condition says with the object of structured bindings.
+  // The value of a condition that declares structured bindings, which is that of the bound object.
   struct Decision {
     const StmtTree &statement;
     bool is_switch;
@@ -1218,22 +1269,23 @@ struct Statements : Part {
   // block, or null for one of the namespace `scope`.
   bool bind(const Cx &cx, const BindingTree &t, NodeId value, SmallVector<NodeId> *out, DeclScope *scope = nullptr,
             Decision *decision = nullptr);
-  // What a structured binding makes of a type.
+  // The parts of a type that structured bindings name.
   struct BoundParts {
     uint64_t count = 0;
     bool is_tuple = false;
-    // Those of a class that is no tuple, and the class or base that has them.
+    // For a class that is no tuple: the fields, and the class or base that has them.
     const Record *owner = nullptr;
     std::vector<const Field *> fields = {};
   };
-  // Null after an error.
+  // Returns the parts of a type, or null after an error.
   std::optional<BoundParts> partsOf(const Cx &cx, QualType type, SourceLoc loc);
   // Whether the fields have names and are accessible; otherwise an error.
   bool mayBind(const Cx &cx, QualType type, const BoundParts &parts, SourceLoc loc);
   bool bindObject(const Cx &cx, const BindingTree &t, NodeId value, SmallVector<NodeId> *out, DeclScope *scope,
                   Decision *decision);
   bool decide(const Cx &cx, const Var &object, Decision &d, SmallVector<NodeId> &out);
-  // The entity in the frame of the function that is read, or that of the symbol itself.
+  // Sets the entity of a symbol, in the Frame of the current function or, if that does not have the symbol, in the
+  // symbol itself.
   void setEntity(const Cx &cx, Symbol &s, Decl *d);
   Decl *declareLocal(const Cx &cx, DeclTree &t);
 
@@ -1243,14 +1295,14 @@ struct Statements : Part {
                      const char *constant_name = nullptr);
 
 private:
-  // The names of the parameters stand for `params`.
+  // Makes the names of the parameters stand for `params`.
   void nameParameters(const Cx &cx, const Fn &f, const FunctionTree &tree, std::span<Variable *const> params);
   void protect(BodyState &s, bool has_exit = false);
   bool checkJumps(const Cx &cx, bool has_error);
   // The attribute musttail: `n` returns what `s` has as the value, which was `e` before its conversion.
   NodeId tailCall(const Cx &cx, const StmtTree &s, NodeId e, NodeId n, SourceLoc loc);
   bool checkTailCall(const Cx &cx, const Node &call, SourceLoc loc);
-  // Behind the body of a function: its labels and the jumps to them.
+  // Checks the labels of a function and the jumps to them. Called after the body has been analyzed.
   bool checkLabels(const Cx &cx, const StmtTree &body, bool has_error);
   void flushSizes(const Cx &cx, SmallVector<NodeId> &out);
   Label *labelNamed(const Cx &cx, Identifier *name, SourceLoc loc, bool is_use = true);
@@ -1259,7 +1311,7 @@ private:
   NodeId blockItems(const Cx &cx, const StmtTree &b, uint32_t scope, NodeId *value);
   // Adds the statement, or what it declares.
   bool item(const Cx &cx, const StmtTree &s, SmallVector<NodeId> &out);
-  // A statement that is the body of another one.
+  // Analyzes a statement that is the body of another one.
   NodeId controlled(const Cx &cx, const StmtTree &s);
   template <class F> NodeId scoped(const Cx &cx, SourceLoc loc, F fn);
   bool initStatement(const Cx &cx, const StmtTree *s, SmallVector<NodeId> &out);
@@ -1283,12 +1335,12 @@ private:
   bool loopVariable(const Cx &cx, DeclTree &d, NodeId value, SmallVector<NodeId> &out);
   // Whether the class has members with these names.
   bool hasMembers(const Cx &cx, QualType type, std::string_view first, std::string_view second, SourceLoc loc);
-  // begin and end of the object. One is Bad after an error.
+  // Returns the begin and end expressions of a range. One of them is Bad after an error.
   std::pair<NodeId, NodeId> rangeEnds(const Cx &cx, const Var &range, SourceLoc loc);
   bool isIterable(const Cx &cx, NodeId range, SourceLoc loc);
-  // The number of steps from begin to end, which has to be a constant.
+  // Sets `size` to the number of steps from begin to end, which has to be a constant. False after an error.
   bool rangeSize(const Cx &cx, const Var &range, size_t &size, SourceLoc loc);
-  // What an expansion statement has a copy of its body for: one of `values`, one of `parts`, or begin + i.
+  // The elements for each of which an expansion statement has a copy of its body: `values`, `parts`, or begin + i.
   struct Elements {
     size_t size = 0;
     bool is_open = false;
@@ -1298,7 +1350,7 @@ private:
     // Whether the range is an lvalue, so that the parts are, too.
     bool is_lvalue = false;
     const Var *begin = nullptr;
-    // Of the loop variable, and so of what its value is taken from.
+    // The loop variable is constexpr, so the object that its value is taken from has to be constexpr, too.
     bool is_constexpr = false;
   };
   bool listElements(const Cx &cx, const StmtTree &s, Elements &elements);
@@ -1363,11 +1415,11 @@ private:
 struct Lambdas : Part {
   using Part::Part;
   NodeId check(const Cx &cx, const LambdaTree &l, SourceLoc loc);
-  // The bodies of the conversion to a pointer and of the function that this points to.
+  // Creates the body of the conversion to a function pointer, or of the static invoker that the pointer points to.
   void synthesize(const Cx &cx, Fn &f, SmallVector<NodeId> &statements);
-  // Of a generic lambda without captures to a pointer to a function, or null.
+  // Returns the conversion of a generic lambda without captures to the function pointer type `to`, or null.
   Function *conversionOf(const Cx &cx, Class &r, QualType to);
-  // Sets lambda_link of the operator, the conversion to a pointer and the function that this points to.
+  // Sets lambda_link of the operator(), the conversion to a function pointer and the static invoker.
   void link(Function &op, Function &conversion, Function &invoke);
 
 private:
@@ -1404,41 +1456,43 @@ public:
   const OwnedVec<Token> &tokens;
   TypeTable types;
   TranslationUnit &unit;
-  // Errors that nobody expects.
+  // The Errors that prints messages, unlike a quiet one.
   Errors loud;
-  // Null if nobody wants them.
+  // Null unless the client wants references.
   std::unique_ptr<References> references;
-  // What `references` reports of the preprocessor, if it has recorded that.
+  // The record of the preprocessor that `references` reports from, or null if there is none.
   const PreprocessingRecord *preprocessing = nullptr;
 
-  // Trees, scopes and symbols. A trial that fails frees its own up to `kept`, where something was read that stays.
+  // The memory of trees, scopes and symbols. A trial parse that fails frees what it has allocated, but nothing before
+  // `kept`: keepTrees() is called after something was read that has to stay.
   Arena trees;
   Arena::Mark kept = {};
   uint32_t num_kept = 0;
   void keepTrees() { kept = trees.mark(), ++num_kept; }
-  // How many trees were read that entities can refer to once their declaration or body was checked: of classes,
-  // functions, static variables and lambdas.
+  // The number of trees read so far that entities can refer to after their declaration or body has been checked: trees
+  // of classes, functions, static variables and lambdas. BodyReader keeps the trees of a body that has any.
   uint32_t num_lasting = 0;
 
   Scope global;
   DeclScope global_names;
   std::deque<Env> envs;
   std::deque<Overloads> overloads;
-  // Those that the arena cannot have: they have destructors.
+  // Templates, which cannot be in `arena` as they have destructors.
   std::deque<Tmpl> owned;
   std::unordered_multimap<const Decl *, const Record *> friend_owners;
   // Constructors that a class inherits through one more of its bases.
   std::unordered_multimap<const Function *, Function *> also_inherited;
   // The copies that Classes::passingOn made of inherited constructors.
   std::unordered_multimap<const Function *, Function *> variadic_copies;
-  // The friend of an instance that defines a function or template that something else has declared: it has its own Env.
+  // Maps a function or template to the friend declaration in an instance that defines it and has an Env of its own, if
+  // another declaration was first.
   std::unordered_map<const Decl *, const Decl *> friend_definitions;
-  // What template template parameters stand for in signatures, by Template::index.
+  // The templates that stand for template template parameters in signatures, by Template::index.
   std::unordered_map<uint64_t, Tmpl *> param_templates;
   std::map<std::pair<const Type *, std::string>, Variable *> argument_objects;
-  // What the attribute enable_if says, as functions with the same parameters.
+  // The conditions of the attribute enable_if, as functions with the same parameters.
   std::unordered_map<const Function *, Fn *> enable_conditions;
-  // For each of these the declaration with the attribute, which has the parameters.
+  // For each function in `enable_conditions`, the declaration with the attribute, which has the parameters.
   std::unordered_map<const Function *, const FunctionTree *> condition_trees;
   std::map<std::pair<const Decl *, const Identifier *>, uint32_t> local_numbers;
   // The classes of lambdas by Cx::default_of and Cx::pack_index: all uses of a default argument have the same.
@@ -1447,17 +1501,17 @@ public:
   std::unordered_map<const Identifier *, Entity *> block_externals;
   // Definitions of extern "C" functions: a declaration in another namespace is the same function.
   std::unordered_multimap<const Identifier *, Symbol *> c_definitions;
-  // Those of namespaces that only blocks, or friend declarations in instances, have declared so far.
+  // Members of namespaces that only declarations in blocks, or friend declarations in instances, have declared so far.
   std::unordered_multimap<const Identifier *, Decl *> unseen;
   // C: arrays with the last bounds that blocks gave them, which are not visible outside.
   std::unordered_map<const Var *, QualType> inner_types;
-  // C23: structures that are being compared.
+  // C23: pairs of structures that are being compared, to end the recursion for structures that refer to themselves.
   struct ComparedTags {
     const Class *a, *b;
     bool operator==(const ComparedTags &) const = default;
   };
   OwnedVec<ComparedTags> compared_tags;
-  // Fields and using-declarations that are being made.
+  // Fields and using-declarations that are being created, to detect a cycle.
   struct MemberInProgress {
     const Class *parent;
     const Symbol *symbol;
@@ -1489,35 +1543,37 @@ public:
     return t && !c.instance && !c.is_local &&
            (has_bases ? t->begin_order : t->end_order) > (seen_order == at_reader ? num_orders : seen_order);
   }
-  // Names of members that are templates: only behind these "<" can open arguments after "x.".
+  // Names of member templates. In "x.name <", only these names can begin a list of template arguments.
   std::unordered_set<const Identifier *> member_templates;
-  // Of members that are not public: the answer depends on who asks.
+  // The number of access checks for members that are not public. Types::of() does not cache a type that needed one, as
+  // the result depends on the context.
   uint64_t num_access_checks = 0;
-  // Names of class templates, which classes derived from them have as members, too: x.A<int>::f.
+  // Names of class templates. A class derived from an instance has the name as a member, too: x.A<int>::f.
   std::unordered_set<const Identifier *> class_templates;
-  // Functions that an attribute says to emit: what declares them again does not wait.
+  // Names of functions that have to be emitted because of an attribute. A redeclaration of one does not wait.
   std::unordered_set<const Identifier *> emitted_names;
-  // In C: names of "extern inline" gnu_inline definitions that waited. A use in front of one, in code that waited too,
-  // does not read it.
+  // C: names of "extern inline" gnu_inline definitions that wait. A use before such a definition, in code that waited
+  // too, does not cause it to be read, so finishC() does that.
   OwnedVec<Identifier *> inline_only_names;
   std::deque<Waiting> waiting_names;
   size_t num_read = 0;
   // Calls `fn` with a parser that sees what is declared up to `order`.
   template <class F> void withReader(uint32_t order, F fn);
-  // One in another.
+  // The parsers for nested calls of withReader(), which are reused.
   std::vector<std::unique_ptr<Parser>> readers;
-  // The members of local classes, which are checked later, can name their variables.
+  // Bodies with an error. They are kept, as members of local classes are checked later and can name their variables.
   std::vector<std::unique_ptr<hir::Body>> failed_bodies;
-  // Functions that got a body. The Unit frees those that nothing else did.
+  // Functions that got a body. The destructor of Unit frees the bodies that have not been freed before.
   OwnedVec<Function *> with_bodies;
   void setBody(Function &f, std::unique_ptr<hir::Body> body) {
     f.body = body.release();
     with_bodies.push(&f);
   }
   size_t num_readers = 0;
-  // Constructors to those that they delegate to.
+  // Maps a delegating constructor to its target constructor.
   std::unordered_map<const Function *, const Function *> delegates;
-  // Instances with explicit specializations of member enumerations, and the enumerators that only they have.
+  // Maps an instance with explicit specializations of member enumerations to a scope with the enumerators that only the
+  // specializations have.
   std::unordered_map<const Class *, Scope *> special_enums;
   Symbol *findEnumerator(const Class &c, const Identifier *id) const {
     const auto it = special_enums.empty() ? special_enums.end() : special_enums.find(&c);
@@ -1550,23 +1606,23 @@ public:
   ~Unit();
   void run();
   bool waitsAt(SourceLoc loc) const;
-  // Reads the declaration as if the parser was there.
+  // Parses a waiting declaration as if the parser was at its place in the source.
   void read(Waiting &w, uint32_t number);
-  // Where the trees are that a body consists of.
+  // The part of `trees` that the trees of a function body are in.
   struct BodyTrees {
     const FunctionTree *function = nullptr;
     Arena::Mark start = {}, end = {}, kept = {};
     uint32_t num_kept = 0, num_lasting = 0;
   };
-  // Of a parameter that has none yet.
+  // Creates the symbol of a parameter that has none yet.
   void createSymbol(ParamTree &p);
   BodyTrees startBody(const FunctionTree &f) const { return {&f, trees.mark(), {}, kept, num_kept, num_lasting}; }
-  // The last one that was read.
+  // The trees of the last body that was read.
   BodyTrees last_body;
-  // Reads the body before its check, which needs it.
+  // Reads a body that is needed before it is checked.
   void readBody(FunctionTree &f);
-  // Reads the body for a check, and frees its trees behind that. That of a template stays for its instances, unless
-  // only the template itself is checked.
+  // Reads a body for a check, and frees its trees after the check. The body of a template stays for the instances,
+  // unless `is_pattern`: only the template itself is checked.
   class BodyReader {
     Unit &u;
     FunctionTree &f;
@@ -1577,19 +1633,20 @@ public:
     BodyReader(Unit &u, FunctionTree &f, bool is_pattern);
     ~BodyReader();
   };
-  // All members, in order.
+  // Reads all members of a class, in order.
   void readMembers(ClassTree &c);
-  // Puts those that were read late into ClassTree::members.
+  // Adds the members that were read late to ClassTree::members.
   void joinMembers(ClassTree &c);
-  // Reads the definitions and specializations that wait and can be of `t`. Whether there were any. Not for something
-  // that only needs the name or the type: a class may be in progress that they need.
+  // Reads the waiting definitions and specializations that may belong to `t`, and returns whether there were any. Must
+  // not be called if only the name or the type is needed, as the definitions may need a class that is in progress.
   bool readDefinitions(const DeclTree *t);
-  // Reports it unless it has the type of an expression with an error.
+  // Reports an error, unless the message contains the type of an expression with an earlier error.
   void error(SourceLoc loc, std::string message);
   void unsupported(SourceLoc loc, std::string feature);
   // How often something failed without a message because of an earlier error.
   unsigned num_doubts = 0;
-  // Names of what an error keeps from being declared, and of functions and classes that have one but can be found.
+  // Names of entities that are not declared because of an error, and of functions and classes that are declared but
+  // have an error.
   std::unordered_set<std::string_view> broken, broken_classes;
   void setBroken(const Identifier *name) {
     if (name)
@@ -1602,25 +1659,28 @@ public:
   OwnedVec<Fn *> deferred;
   // The lists that #pragma clang attribute made. The first one is empty.
   OwnedVec<AttributeTrees> pushed_attributes;
-  // Of #pragma weak. In C++ this concerns later declarations in "C".
+  // Names in #pragma weak. In C++, the pragma applies to later extern "C" declarations.
   OwnedVec<Identifier *> weak_names;
-  // Of #pragma redefine_extname: names in C and those of their symbols.
+  // #pragma redefine_extname: names in the source, and the names of their symbols in the object file.
   struct NewName {
     Identifier *name;
     std::string_view asm_name;
   };
   OwnedVec<NewName> new_names;
   void redefineName(Entity &e);
-  // Key functions that are defined "inline". Emitted in the order of the file, not in that in which they were read.
+  // Key functions that are defined "inline". They are emitted in source order, not in the order in which they were
+  // read.
   OwnedVec<Fn *> key_functions;
-  // What has a body or an initializer that nothing may use, and what only those use.
+  // Functions and variables with a body or an initializer that may be unused, and those that only these use. They are
+  // checked at the end of the file.
   OwnedVec<Decl *> unchecked;
   // Functions that override another one where an operand of noexcept decides whether they may.
   struct Overrider {
     const Fn *function, *overridden;
   };
   OwnedVec<Overrider> overriders;
-  // Not of the system: declarations of headers that waited, and templates with classes as types of parameters.
+  // Declarations to check for errors at the end of the file even if nothing names them: waiting declarations, and
+  // templates whose errors checkPattern() does not find. Declarations of system headers are not included.
   OwnedVec<DeclTree *> unnamed;
   // Definitions of functions in templates.
   OwnedVec<FunctionTree *> patterns;
@@ -1632,11 +1692,12 @@ public:
     SourceLoc loc;
   };
   OwnedVec<Instantiated> instantiated;
-  // Instances of templates that are not of the system. Those of which a program only names a member are completed
-  // behind the outermost declaration, for their errors, but not while a declaration that waited is read.
+  // Instances of templates that are not in system headers. If the program only names a member of an instance, the
+  // instance is completed after the outermost declaration to find its errors, but not while a waiting declaration is
+  // read.
   OwnedVec<Class *> instances;
   void completeInstances();
-  // Looks for more errors in a body that nothing may use.
+  // Lets the client look for more errors in a body, which may be unused.
   void checkUnused(Fn &f) {
     if (!hasErrors())
       client.check(f, *f.body);
@@ -1647,14 +1708,16 @@ public:
   bool isStackLow() const {
     return size_t(stack_begin - static_cast<const char *>(__builtin_frame_address(0))) > stack_size;
   }
-  // Nothing is generated then.
+  // Whether there was an error, so that no code is generated.
   bool hasErrors() const { return diags.has_failed || diags.num_earlier || loud.is_silent; }
-  // Gives the client what was used, and the functions that initialize variables. Everything is declared.
+  // Passes the used functions and variables, and the functions that initialize variables, to the client. Called after
+  // the whole file has been parsed.
   void finish();
   void finishC();
-  // False after an error behind which there is nothing more to say.
+  // Checks that a used function or variable is defined if no other file can define it. False after an error that ends
+  // the analysis.
   bool checkDefined(const Entity &e);
-  // Uses the definition that another namespace has.
+  // Uses the definition of an extern "C" function in another namespace.
   void useCDefinition(const Fn &f);
   bool since(LangOptions::Standard s) const { return options.lang.standard >= s; }
   std::string print(QualType t) const { return hir::print(t, options.lang.isCXX()); }

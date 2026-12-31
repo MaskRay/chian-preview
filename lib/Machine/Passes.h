@@ -17,15 +17,16 @@
 #include <optional>
 
 namespace lamvil::mir {
-// The values live at the boundaries of each block: SSA liveness, which looks
-// at neither physical registers nor frame slots. An edge operand is read
-// behind the terminator of its source. An arbitrary value is never live.
+// The SSA values that are live into and out of each block. Physical registers
+// and frame slots are not tracked. An edge operand is read after the terminator
+// of the source block. An arbitrary value is never live.
 class Liveness {
   // The live-ins of the block numbered N are values[begin[2N]..begin[2N+1]],
   // and the live-outs follow up to begin[2N+2].
   std::vector<Value *> values;
   std::vector<unsigned> begin;
-  // Per value, the boundaries it is live at, numbered as the lists above, in no order.
+  // For each value, the lists above that contain it, as 2N (live-in of block N)
+  // or 2N+1 (live-out), unordered.
   std::vector<unsigned> blocks_of;
   std::vector<unsigned> blocks_begin;
 
@@ -43,7 +44,8 @@ public:
   ArrayRef<Value *> getLiveOut(const Block &b) const { return get(2 * b.number + 1); }
   bool isLiveIn(const Block &b, const Value &v) const { return isLive(b, v, /*out=*/false); }
   bool isLiveOut(const Block &b, const Value &v) const { return isLive(b, v, /*out=*/true); }
-  // The numbers of the blocks v is live into, in no order.
+  // Call `visit` with the number of each block that `v` is live into, in no
+  // particular order.
   template <typename Fn> void forEachLiveIn(const Value &v, Fn visit) const {
     if (v.id + 1 < blocks_begin.size())
       for (unsigned at : getBoundaries(v))
@@ -52,8 +54,8 @@ public:
   }
 };
 
-// What makes operations equal for common subexpression elimination: those
-// with the same words are candidates for merging.
+// The key of an operation for common subexpression elimination. Operations with
+// equal keys are candidates for merging.
 class CSEKey {
   SmallVector<uint64_t, 32> words;
 
@@ -61,7 +63,7 @@ public:
   void add(uint64_t v) { words.push_back(v); }
   void addPointer(const void *p) { add(uint64_t(uintptr_t(p))); }
   void addProperties(const Operation &op);
-  // The opcode, the properties and the constraints of the operands.
+  // Add the opcode, the properties and the constraints of the operands.
   void addOpcodeAndProperties(const Operation &op);
   void clear() { words.clear(); }
   ArrayRef<uint64_t> get() const { return words; }
@@ -71,27 +73,28 @@ public:
 class CSEPolicy {
 public:
   virtual ~CSEPolicy();
-  // Put into Key what op is equal by; false keeps op out.
+  // Set `key` to the key of `op`. Return false if `op` must not be merged.
   virtual bool getKey(const Operation &op, CSEKey &key) const = 0;
-  // Make one operation stand for both, redirecting the uses of the other and
-  // removing it; the survivor, or null to decline. Existing was seen first
-  // and is in a block that dominates that of New, or in the same one; New may
-  // survive only in the same one.
+  // Merge two operations with equal keys: redirect the uses of one to the other
+  // and remove it. Return the survivor, or null to decline. The block of
+  // `existing` dominates that of `fresh` or is the same; `fresh` may survive
+  // only if it is the same.
   virtual Operation *merge(Operation &existing, Operation &fresh) = 0;
-  // The value of which v holds the same bits because a move defines v, as far
-  // as the types of both say; null for any other v.
+  // If a move defines `v`, return the source of the move, which has the same
+  // bits within the types of both. Otherwise return null.
   virtual Value *getMoved(const Value &) const { return nullptr; }
 };
 
-// Equal opcodes, operand values and properties make equal operations; the one
-// seen first stays. Terminators, kept and distinct operations stay out.
+// Merge operations with equal opcodes, operand values and properties into the
+// first one. Terminators, kept and distinct operations are not merged.
 class StructuralCSE : public CSEPolicy {
 public:
   bool getKey(const Operation &op, CSEKey &key) const override;
   Operation *merge(Operation &existing, Operation &fresh) override;
 };
 
-// For a target on which `move32` moves 32 bits and clears those above.
+// A policy for targets with an instruction `move32` that moves 32 bits and
+// clears the upper bits.
 class MoveCSE : public StructuralCSE {
   const MOpcode move32;
 
@@ -104,38 +107,38 @@ public:
   Value *getMoved(const Value &v) const override;
 };
 
-// The import clears the upper half of what need not have it clear, such as a
-// block argument. Where that turned out to be the result of an instruction
-// that does so itself, drop the move.
+// Remove each move32 whose operand is known to have a clear upper half. The
+// import adds a move32 for any value that may have upper bits set, such as a
+// block argument, before it is known which instruction defines the value.
 void removeUpperHalfClears(MIFunction &f, MOpcode move32);
 
-// Let every use of a result of op read that result of replacement instead,
-// and remove op.
+// Redirect the uses of each result of `op` to the corresponding result of
+// `replacement`, and remove `op`.
 void replaceOperation(Operation &op, Operation &replacement);
 
-// Merge the operations that policy finds equal. Blocks are visited in
-// preorder, that of the dominator tree, and an operation merges only with an
-// earlier one whose block dominates its own.
+// Merge the operations that `policy` finds equal. `preorder` is a preorder of
+// the dominator tree. An operation is merged only with an earlier one whose
+// block dominates its own.
 void eliminateCommonSubexpressions(const DomTree &dt, ArrayRef<Block *> preorder, CSEPolicy &policy);
 
-// Put every operation that is free to move into the block that suits it:
-// hoist each to the deepest definition among its operands, merge common
-// subexpressions with policy and the block arguments that then hold what
-// another value holds, and sink each to the least frequent block that still
-// dominates its uses. A constant gets a definition for each group of its uses
-// that one definition above would not serve on every path. Operations that
-// nothing reads are removed.
+// Move each operation that is free to move to the best block:
+//   1. Hoist it to the block of the deepest definition among its operands.
+//   2. Merge common subexpressions with `policy`, and block arguments that are then equal.
+//   3. Sink it to the least frequent block that still dominates its uses.
+// A constant gets several definitions if a single one above all uses would also
+// run on paths without a use. Operations whose results are unused are removed.
 //
-// values in the registers of unspillable cannot cross a block boundary.
+// A value in a register of `unspillable` never crosses a block boundary.
 void placeOperations(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspillable, CSEPolicy &policy);
 
-// Disjoint whole registers that the same values compete for.
+// A set of registers that the same values compete for. Banks are disjoint and
+// contain whole registers.
 struct PressureBank {
   RegUnits registers;
 
   unsigned getCapacity() const { return std::popcount(registers.bits); }
-  // The registers a value of this type, or an operand with this constraint,
-  // may be in.
+  // Return the registers of the bank that a value or operand with the
+  // constraint `c` may be in.
   uint64_t domain(const Constraint &c) const {
     switch (c.kind) {
     case Constraint::FixedReg:
@@ -149,128 +152,146 @@ struct PressureBank {
 };
 
 struct ScheduleOptions {
-  // Registers the allocator cannot save, such as a flags register: no value
-  // of one may be live across a write of it, nor into another block than one
-  // whose only predecessor defines it.
+  // Registers that the allocator cannot save, such as a flags register. A value
+  // in one must not be live across a write of the register. It may be live into
+  // a block only if the only predecessor of the block defines it.
   ArrayRef<PhysReg> unspillable;
-  // Registers the allocator does not assign, such as the stack pointer: their
-  // values pass between blocks, but every read of one comes before the next
-  // definition.
+  // Registers that the allocator does not assign, such as the stack pointer. A
+  // value in one may be live into any block, but must be read before the next
+  // definition of the register.
   ArrayRef<PhysReg> single_registers;
-  // Insert in front of before a cheaper, repeatable computation of the
-  // unspillable result of original; null, with nothing changed, if there is
-  // none. What it reads of such a register is computed right in front of it.
+  // Insert a cheaper computation of the unspillable result of `original`
+  // directly before `before`. It must be repeatable, and an unspillable
+  // register that it reads must be computed directly before it. Return null,
+  // with nothing changed, if there is none.
   function_ref<Operation *(Operation &original, Operation &before)> recompute;
-  // Turn the producer of result into one that can be repeated, in its place,
-  // and redirect the uses of the old results; the new value of result, or
-  // null with nothing changed.
+  // Replace the producer of `result` with an operation that can be repeated,
+  // and redirect the uses of the old results. Return the value that replaces
+  // `result`, or null with nothing changed.
   function_ref<Value *(Value &result)> prepare;
 };
 
-// Order the operations of each block of the placed f so that register
-// pressure stays low, with unscheduled operations first and the terminator
-// last, and repair the lifetimes of the unspillable registers. Return why
-// one could not be repaired, where the target has no way to compute its value
-// again; f is of no use then.
+// Schedule each block of `f`, after placeOperations(), for low register
+// pressure. Unscheduled operations go first and the terminator last. If a value
+// in an unspillable register would be live across a write of the register,
+// compute it again. Return an empty string, or an error message if the target
+// cannot compute the value again; `f` is then invalid.
 [[nodiscard]] std::string scheduleFunction(MIFunction &f, const DomTree &dt, const ScheduleOptions &options);
 
-// Whether the target wants second, which reads a result of first in its
-// block, right behind First: a pair such as a comparison and a branch that
-// the processor fuses.
+// Whether `second`, which reads a result of `first` in the same block, should
+// directly follow `first`, e.g. a comparison and a branch that the processor
+// fuses.
 using ShouldScheduleAdjacent = function_ref<bool(const Operation &first, const Operation &second)>;
-// The pairs of operands of an operation that register allocation may swap.
+// Add the pairs of operands of `op` that register allocation may swap to
+// `swaps`.
 using CanCommute = function_ref<void(const Operation &op, SmallVectorImpl<std::pair<unsigned, unsigned>> &swaps)>;
-// Whether an operation with a tied operand needs no copy of it, because the
-// target has a form with a separate result.
+// Whether the target has a form of `op`, which has a tied operand, with a
+// separate result, so that the operand needs no copy.
 using HasSeparateResult = function_ref<bool(const Operation &op)>;
 
-// Reorder the blocks of the scheduled, unallocated f where a bounded search
-// finds an order that needs fewer spills, copies or saved registers without
-// raising the peak demand of a bank above that of the given order and its
-// capacity.
+// Reorder the operations in each block of `f`, after scheduling and before
+// register allocation, if a bounded search finds an order with fewer spills,
+// copies or saved registers. The new order does not raise the peak demand of a
+// bank above both the previous peak and the capacity of the bank.
 void schedulePressure(MIFunction &f, const Liveness &live, ArrayRef<PressureBank> banks, ArrayRef<PhysReg> unspillable,
                       ShouldScheduleAdjacent policy, CanCommute commute, HasSeparateResult is_separate);
 
-// Move an operation in front of a call where fewer values live across the call
-// then, or as many and one of them is the result of an earlier call, which
-// needs a copy to do so. Banks says which registers can stand in for others.
+// Hoist an operation above a call if fewer values are then live across the
+// call:
+//   x = ...; call; y = op x  =>  x = ...; y = op x; call
+// Also hoist it if the number stays the same but x is the result of an earlier
+// call, which would need a copy to survive the call. Values are counted
+// separately for each bank.
 void hoistCallReaders(MIFunction &f, const Liveness &live, ArrayRef<PressureBank> banks);
 
-// Where the reader of the flags of a producer waits for a chain of operations
-// that the producer does not depend on, the producer would issue behind the
-// chain. Move each producer of one of registers that has no other result in
-// use and touches neither the flags nor memory up past what its first reader
-// in the block depends on, with the operations right in front of it that only
-// feed it. Pairs that policy wants adjacent stay.
+// Hoist an operation that defines a flags register above the operations that
+// its first reader in the block depends on:
+//   chain; cmp; cmov  =>  cmp; chain; cmov
+// Otherwise the cmp issues after a chain that it does not depend on. Operations
+// directly before the producer that only feed it move along. A producer stays
+// if another of its results is used, if it accesses memory or reads the flags,
+// or if `policy` wants it adjacent to the reader. `registers`: the flags
+// registers.
 void hoistFlagProducers(MIFunction &f, ArrayRef<PhysReg> registers, ShouldScheduleAdjacent policy);
 
-// Let spill slots of the allocated f share memory where they are not live at
-// the same time. get_stored_bytes says how many bytes an operation that does
-// nothing but store to the start of a slot writes, 0 for any other.
+// After register allocation, let spill slots that are not live at the same time
+// share memory. `get_stored_bytes` returns the number of bytes written by an
+// operation that only stores to the start of a slot, and 0 for any other
+// operation.
 void shareSpillSlots(MIFunction &f, function_ref<unsigned(const Operation &)> get_stored_bytes);
 
-// How a target copies a value from one register to another, and reloads one.
+// Target hooks to recognize and create register copies, and to recognize
+// reloads.
 struct RegisterCopies {
   // Whether an operation does nothing but copy its operand to its result.
   function_ref<bool(const Operation &)> is;
-  // Copy a value into reg in front of before.
+  // Insert a copy of `v` into `reg` directly before `before`.
   function_ref<Value &(Operation &before, Value &v, unsigned reg)> make;
   // Whether an operation does nothing but load a spill slot into a register.
   function_ref<bool(const Operation &)> is_reload;
 };
 
-// After allocation, move the instructions of each block that a conditional
-// branch alone enters and that ends in a jump in front of that branch, where
-// they read and write registers only, write none that the branch or the other
-// successor needs, and the block runs at least a third as often as the other
-// successor. Moves that cannot precede the producer of the flags stay out of
-// its pair with the branch, if policy wants them adjacent. A block stays where
-// another one has the same moves, or where they would widen what
-// shrink-wrapping saves of callee_saved.
+// After register allocation, remove jumps from blocks that only have the moves
+// of an edge.
 //
-// Then, where the copies that a back edge makes stay in a block with a jump,
-// have the loop take the values in the registers they are copied from and copy
-// them at its top, if the other edges into the loop run less often.
+// If the only predecessor of block B ends in a conditional branch, hoist the
+// instructions of B above the branch:
+//   jcc B; ...; B: mov; jmp C  =>  mov; jcc C; ...
+// The instructions must only access registers (EdgeMoves.cpp has an exception
+// for reloads) and must not write a register that the branch or the other
+// successor needs. B must run at least a third as often as the other successor.
+// If `policy` wants the producer of the flags adjacent to the branch, no move
+// is placed between them. B is left alone if another block has the same moves,
+// which the emitter merges, or if shrink-wrapping would then have to save more
+// of `callee_saved`.
+//
+// If a back edge still needs a block with copies and a jump, let the loop take
+// the values in the source registers of the copies, and copy them at the top of
+// the loop. This is done if the other edges into the loop run less often than
+// the back edge.
 void hoistEdgeMoves(MIFunction &f, const CFGInfo &cfg, ShouldScheduleAdjacent policy, const RegUnits &callee_saved,
                     const RegisterCopies &copying);
 
-// Check the invariants of MIR that hold at every stage. Returns the first
-// violation, or an empty string.
+// Check the invariants of MIR that hold at every stage. Return a message for
+// the first violation, or an empty string.
 std::string verifyFunction(const MIFunction &f);
 
-// Whether op stays whoever reads its results: a terminator, a kept, unscheduled
-// or clobbering operation, one without results, and whatever takes part in the
-// state chain.
+// Whether `op` must stay even if its results are unused: a terminator, a kept,
+// unscheduled or clobbering operation, an operation without results, or one in
+// the state chain.
 bool hasEffect(const Operation &op);
 
-// Remove the operations and block arguments that nothing with an effect
-// needs, on scheduled or unscheduled MIR, before or after allocation; whether
-// any went.
+// Remove the operations and block arguments that no operation with an effect
+// (see hasEffect()) depends on. Return whether any was removed. Works on
+// scheduled and unscheduled MIR, before and after register allocation.
 bool removeDeadCode(MIFunction &f);
 
-// The block arguments that hold what another value holds wherever they are
-// read, each with that value, its leader. The arguments of a block that skip
-// names keep to themselves. An edge that passes a value that get_moved, as
-// CSEPolicy::getMoved(), traces to another counts as passing that one. With
-// any_bits, those of different subregisters may be equal as well, in the bits
-// that all of the equal ones and the values passed to them have.
+// Return pairs (block argument, leader): the argument always holds the same
+// value as its leader, because every edge passes the leader or because both are
+// arguments of one block and receive equal values. Moves are looked through
+// with `get_moved`, see CSEPolicy::getMoved(). Arguments of a block for which
+// `skip` returns true are ignored. If `any_bits` is set, values of different
+// subregisters may be equal, too. They then agree only in the bits that all of
+// them, and the values passed to them, have.
 std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_ref<Value *(const Value &)> get_moved,
                                                         function_ref<bool(const Block &)> skip = nullptr,
                                                         bool any_bits = false);
 
-// A copy of v in front of before for a register of Class, or of the class of
-// v with NoClass.
+// Insert a copy of `v` directly before `before`. The copy has register class
+// `reg_class`, or that of `v` if it is no_class.
 using MakeCopy = function_ref<Value &(Operation &before, Value &v, unsigned reg_class)>;
-// The class whose registers a copy of v may be in; NoClass if it has none.
+// Return the register class that a copy of `v` may be in, or no_class if `v`
+// cannot be copied.
 using CopyRegisterClass = function_ref<unsigned(const Value &v)>;
 
-// Before allocation, give each value that an operand reads in a smaller class
-// than its own that class, or the operand a copy in it: the allocator keeps a
-// value in its own class and has no copy for an operand. Only classes within
-// the one a value is copied in count. Narrowing needs min_registers allocatable
-// registers in the class; an entry argument, a value that lives beyond its
-// block and one during whose life the narrowed values of the block fill the
-// class take the copy.
+// Before register allocation, satisfy each operand whose register class is
+// smaller than that of its value, as the allocator does not do so. Either
+// narrow the value to the class of the operand, or insert a copy:
+//   use v:small  =>  c:small = copy v; use c
+// The value is copied if it is an entry argument or live in more than one
+// block, if the class has fewer than `min_registers` allocatable registers, or
+// if values narrowed before already occupy all of them. Operand classes that
+// are not within `copy_class(v)` are ignored.
 void constrainOperandClasses(MIFunction &f, MakeCopy copy, CopyRegisterClass copy_class, const RegUnits &unallocatable,
                              unsigned min_registers);
 } // namespace lamvil::mir
