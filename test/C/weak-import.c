@@ -19,9 +19,18 @@ A(macos, introduced = 10.4, deprecated = 13.0) int old2(void);
 // MACHO: (undefined) external _old2
 A(ios, introduced = 17.0) int other(void);
 // MACHO: (undefined) external _other
+#pragma clang attribute push(__attribute__((availability(macos, introduced = 14))), apply_to = any(record, function, enum))
+int pushed(void);
+struct S { int a; };
+// MACHO: (undefined) weak external _pushed
+#pragma clang attribute pop
+#pragma clang attribute push(__attribute__((availability(macos, introduced = 14))), apply_to = record)
+int record(void);
+// MACHO: (undefined) external _record
+#pragma clang attribute pop
 // ELF: T defined
 // ELF: w import
 // ELF: U new1
 int test(void) {
-  return defined() + (import ? import() : 0) + new1() + new2() + new3 + old1() + old2() + other();
+  return defined() + (import ? import() : 0) + new1() + new2() + new3 + old1() + old2() + other() + pushed() + record();
 }

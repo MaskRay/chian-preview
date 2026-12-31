@@ -1646,8 +1646,14 @@ bool Parser::parseAttributePragma() {
     next();
     if (!expect(Tok::Equal))
       return false;
-    std::erase_if(attributes, [](const AttributeTree &a) { return plainAttribute(a.name->name) == "availability"; });
-    if (!attributes.empty() && !(atWord("function") && peek().is(Tok::RParen)))
+    // Only functions get it here: a variable or an enumerator that a library may lack is rare.
+    auto is_availability = [](const AttributeTree &a) { return plainAttribute(a.name->name) == "availability"; };
+    const Token *subject = t;
+    while (!subject->is(Tok::PragmaEnd) && !subject->is(Tok::Eof) && textOf(*subject) != "function")
+      ++subject;
+    if (!u.options.target.isMacOS() || !subject->is(Tok::Identifier))
+      std::erase_if(attributes, is_availability);
+    if (!std::ranges::all_of(attributes, is_availability) && !(atWord("function") && peek().is(Tok::RParen)))
       return u.unsupported(t->loc, "#pragma clang attribute for others than functions"), stop(t), false;
     for (AttributeTree &a : attributes)
       a.base = &tokens[base], a.is_placed = true;
