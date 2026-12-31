@@ -847,7 +847,7 @@ struct Templates : Part {
   Tmpl &templateFor(const Cx &cx, TemplateTree &tree, const Env *env, DeclScope *scope);
   // The parameters, the arguments of a partial specialization and the signature of a function: for Declarations::typed.
   bool typed(Tmpl &t);
-  // __make_integer_seq and __type_pack_element.
+  // __make_integer_seq and its like.
   void addBuiltinTemplates();
   // The list of the parameters.
   static uint32_t depthOf(const Tmpl &t) { return t.tree ? t.tree->depth : 0; }
@@ -1020,6 +1020,8 @@ private:
   bool defaultArg(const Cx &cx, const Tmpl &t, size_t param, QualType type, std::span<const TemplateArg> before,
                   TemplateArg &a);
   QualType typeOfBuiltinTemplate(const Cx &cx, const Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
+  // What std::common_type has for the types, or null. `base`: std::common_type_t, for which there are specializations.
+  QualType commonType(const Cx &cx, Tmpl &base, std::span<const TemplateArg> types, SourceLoc loc);
   Instance *createInstance(const Cx &cx, const Tmpl *from, std::span<const TemplateArg> args);
   // `outer`: whoever needs it.
   Fn *declareInstance(const Cx &cx, Tmpl &t, const Env *env, const Cx &outer);

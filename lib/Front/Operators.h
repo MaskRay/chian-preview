@@ -264,6 +264,8 @@ struct Traits : Part {
   static int transformNamed(std::string_view name);
   // Null after an error.
   QualType transform(const Cx &cx, uint16_t transform, QualType type, SourceLoc loc);
+  // As std::decay does it.
+  QualType decay(QualType type);
   // `types`: with the elements of expansions. `index`: the second operand of __array_extent, or null.
   NodeId check(const Cx &cx, uint16_t trait, std::span<const QualType> types, const ExprTree *index, SourceLoc loc);
 

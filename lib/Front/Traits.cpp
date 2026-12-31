@@ -53,11 +53,23 @@ int Traits::transformNamed(std::string_view name) {
   return i == std::end(transform_names) ? -1 : int(i - transform_names);
 }
 
+static bool isReferable(QualType type) {
+  return !type->isVoid() && !(type->isFunction() && (type->method_quals || type->ref_qualifier));
+}
+
+QualType Traits::decay(QualType type) {
+  if (type->isReference())
+    type = type.element();
+  if (type->isArray())
+    return u.types.pointerTo(u.types.qualified(type.element(), type.quals()));
+  return type->isFunction() ? (isReferable(type) ? u.types.pointerTo(type) : type) : type.unqualified();
+}
+
 QualType Traits::transform(const Cx &cx, uint16_t transform, QualType type, SourceLoc loc) {
   if (!type)
     return {};
   const std::string_view name = transform_names[transform];
-  const bool is_referable = !type->isVoid() && !(type->isFunction() && (type->method_quals || type->ref_qualifier));
+  const bool is_referable = isReferable(type);
   auto without_reference = [&] { return type->isReference() ? type.element() : type; };
   if (name == "__add_lvalue_reference" || name == "__add_rvalue_reference")
     return is_referable ? u.types.referenceTo(type, name == "__add_rvalue_reference") : type;
@@ -86,12 +98,8 @@ QualType Traits::transform(const Cx &cx, uint16_t transform, QualType type, Sour
       type = u.types.qualified(type.element(), type.quals());
     return type;
   }
-  if (name == "__decay") {
-    type = without_reference();
-    if (type->isArray())
-      return u.types.pointerTo(u.types.qualified(type.element(), type.quals()));
-    return type->isFunction() ? (is_referable ? u.types.pointerTo(type) : type) : type.unqualified();
-  }
+  if (name == "__decay")
+    return decay(type);
   if (name == "__underlying_type") {
     if (type->isEnum() && u.nodes.tryComplete(type))
       return underlying(type);

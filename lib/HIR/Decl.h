@@ -674,7 +674,7 @@ struct Template : Decl {
   bool is_guide = false, is_implicit_guide = false, is_aggregate_guide = false;
   // Class: the constructors are among the guides.
   bool has_constructor_guides = false;
-  enum Builtin : uint8_t { None, MakeIntegerSequence, TypePackElement } builtin = None;
+  enum Builtin : uint8_t { None, MakeIntegerSequence, TypePackElement, CommonType } builtin = None;
   std::span<const std::string_view> abi_tags;
   // The constructor template of a base that it stands for.
   Template *inherited = nullptr;

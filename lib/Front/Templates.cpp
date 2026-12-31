@@ -666,6 +666,7 @@ void Templates::addBuiltinTemplates() {
   auto_value.type = u.types.get(TypeKind::Auto);
   add_one("__make_integer_seq", Template::MakeIntegerSequence, {tmpl, type, auto_value});
   add_one("__type_pack_element", Template::TypePackElement, {value, pack});
+  add_one("__builtin_common_type", Template::CommonType, {tmpl, tmpl, type, pack});
 }
 
 //===----------------------------------------------------------------------===//
@@ -1846,12 +1847,65 @@ QualType Templates::typeOfBuiltinTemplate(const Cx &cx, const Tmpl &t, std::span
       return args[1].pack[uint64_t(args[0].value)].type;
     return cx.fail(loc, "a parameter pack may not be accessed at an out of bounds index"), QualType();
   }
+  if (t.builtin == Template::CommonType) {
+    const QualType type = commonType(cx, templateOf(*args[0].decl), {args[3].pack, args[3].count}, loc);
+    if (!type)
+      return cx.failed() ? QualType() : args[2].type;
+    const TemplateArg arg = TemplateArg::ofType(type);
+    return typeOf(cx, templateOf(*args[1].decl), {&arg, 1}, loc);
+  }
   if (args[2].value < 0 || args[2].value > 1 << 20)
     return cx.fail(loc, "invalid length of an integer sequence"), QualType();
   ArgList all{args[1]};
   for (int64_t i = 0; i != args[2].value; ++i)
     all.push_back(TemplateArg::ofInteger(args[1].type, i));
   return typeOf(cx, templateOf(*args[0].decl), all, loc);
+}
+
+QualType Templates::commonType(const Cx &outer, Tmpl &base, std::span<const TemplateArg> types, SourceLoc loc) {
+  Scratch scratch;
+  Cx global;
+  global.state = &scratch.state, global.errors = outer.errors, global.base = outer.base;
+  global.instance_depth = outer.instance_depth;
+  auto of_two = [&](QualType a, QualType b) {
+    const TemplateArg both[] = {TemplateArg::ofType(a), TemplateArg::ofType(b)};
+    // There can be no specializations for these.
+    auto is_fundamental = [](QualType t) {
+      return (t->isArithmetic() && !t->isEnum()) || t->isVoid() || t->isNullPtr();
+    };
+    if (is_fundamental(a) && is_fundamental(b))
+      return commonType(outer, base, both, loc);
+    Attempt attempt(global);
+    const QualType type = typeOf(attempt.cx, base, both, loc);
+    return attempt.failed() ? QualType() : type;
+  };
+  if (types.empty())
+    return {};
+  if (types.size() != 2) {
+    QualType type = types[0].type;
+    for (const TemplateArg &next : types.subspan(types.size() > 1))
+      if (type = of_two(type, next.type); !type)
+        break;
+    return type;
+  }
+  QualType a = u.traits.decay(types[0].type), b = u.traits.decay(types[1].type);
+  if (a != types[0].type || b != types[1].type)
+    return of_two(a, b);
+  auto of_conditional = [&]() -> QualType {
+    Attempt attempt(global);
+    const UnevaluatedOperand operand(u.operators, attempt.cx);
+    const Cx &cx = operand.cx;
+    const NodeId e =
+        u.operators.conditionalCXX(cx, u.nodes.opaque(cx, u.types.get(TypeKind::Bool), loc),
+                                   u.traits.valueOfType(cx, a, loc), u.traits.valueOfType(cx, b, loc), loc);
+    return e == Bad || cx.failed() ? QualType() : u.traits.decay(cx.typeOf(e));
+  };
+  QualType type = of_conditional();
+  if (!type && u.since(LangOptions::CXX20) && !a->isVoid() && !b->isVoid()) {
+    a = u.types.referenceTo(a.with(QualType::Const), false), b = u.types.referenceTo(b.with(QualType::Const), false);
+    type = of_conditional();
+  }
+  return type;
 }
 
 QualType Templates::initializerListOf(const Cx &cx, QualType element, SourceLoc loc) {
