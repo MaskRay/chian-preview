@@ -236,3 +236,11 @@ template <class T> struct Deduced { Deduced(T); };
 Deduced ds[2] = {1, 2}; // expected-error {{cannot form array of deduced class template specialization type}}
 Deduced (*dp)[2] = 0; // expected-error {{cannot form array of deduced class template specialization type}}
 } // namespace more
+namespace anon_union_recovery {
+union { int gx; }; // expected-error {{anonymous unions at namespace or global scope must be declared 'static'}}
+int gy = gx;
+void f() {
+  union { int a = nope; char b; }; // expected-error {{use of undeclared identifier 'nope'}}
+  int c = a + b;
+}
+} // namespace anon_union_recovery

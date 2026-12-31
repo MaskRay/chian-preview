@@ -2086,14 +2086,15 @@ bool Statements::anonymousUnion(const Cx &cx, VariableTree &t, SmallVector<NodeI
   if (t.anonymous_members.empty())
     return true;
   Var *v = createInBlock(cx, *t.specifiers, type.unqualified(), t.anonymous_members[0]->name, loc);
-  if (!initializeVariable(cx, *v, t, NodeId::None, out))
-    return false;
+  bool is_valid = initializeVariable(cx, *v, t, NodeId::None, out);
   // A constant one needs no initializer.
   v->type = type;
   for (Symbol *s : t.anonymous_members) {
     const NodeId part = u.nodes.member(cx, u.nodes.reference(cx, v, loc), s->name, false, loc);
-    if (part == Bad)
-      return false;
+    if (part == Bad) {
+      is_valid = false;
+      continue;
+    }
     Var *alias = u.create<Var>(DeclKind::Variable, loc, s->name, cx.typeOf(part));
     alias->typed = alias->initialized = State::Known;
     alias->is_local = true;
@@ -2102,7 +2103,7 @@ bool Statements::anonymousUnion(const Cx &cx, VariableTree &t, SmallVector<NodeI
     alias->body = &cx.body();
     setEntity(cx, *s, alias);
   }
-  return true;
+  return is_valid;
 }
 
 //===----------------------------------------------------------------------===//

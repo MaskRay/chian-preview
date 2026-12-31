@@ -2827,9 +2827,10 @@ void Declarations::declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScop
     cx.fail(loc, "anonymous structs and classes must be class members");
     return;
   }
+  bool is_valid = true;
   if (t.specifiers->storage != Storage::Static && !Classes::isInternalScope(scope)) {
     cx.fail(loc, "anonymous unions at namespace or global scope must be declared 'static'");
-    return;
+    is_valid = false;
   }
   if (t.anonymous_members.empty())
     return;
@@ -2837,14 +2838,18 @@ void Declarations::declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScop
   v->typed = State::Known, v->initialized = State::Known;
   v->scope = scope, v->linkage = Linkage::Internal;
   const NodeId value = u.init.initializeDefault(cx, type, loc);
-  if (value == Bad)
-    return;
-  v->init = value, v->body = &cx.body();
-  u.emission.defineStatic(cx, *v, loc, nullptr);
+  if (value == Bad) {
+    v->initialized = State::Failed;
+    is_valid = false;
+  } else {
+    v->init = value, v->body = &cx.body();
+    if (is_valid)
+      u.emission.defineStatic(cx, *v, loc, nullptr);
+  }
   for (Symbol *s : t.anonymous_members) {
     const NodeId part = u.nodes.member(cx, u.nodes.reference(cx, v, loc), s->name, false, loc);
     if (part == Bad)
-      return;
+      continue;
     Var *alias = u.create<Var>(DeclKind::Variable, loc, s->name, cx.typeOf(part));
     alias->typed = alias->initialized = State::Known;
     alias->ownRare(u.arena).alias = part, alias->body = &cx.body(), alias->scope = scope;
