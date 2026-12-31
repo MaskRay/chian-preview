@@ -462,8 +462,8 @@ PassInfo Lowering::classifyArgument(QualType t, ArgRegs &regs) {
   }
   if (num_gp <= regs.num_gp && num_fp <= regs.num_fp) {
     regs.num_gp -= num_gp, regs.num_fp -= num_fp;
-  } else if (p.num_parts == 2) {
-    // All of it is on the stack.
+  } else if (p.num_parts == 2 || (p.kind == PassInfo::Parts && sizeOf(t) > 8)) {
+    // All of it is on the stack, also a second half that has only padding.
     p = {};
     p.kind = PassInfo::Memory;
   }
