@@ -98,7 +98,8 @@ struct Class : Record {
   uint32_t num_specializations = 0;
   // The template that it is an instance of, or the pattern of.
   Tmpl *tmpl = nullptr;
-  // A copy that only a deduction guide looks at, whose errors are not reported: the class that the guide makes.
+  // A copy that only a deduction guide looks at, whose errors are not reported: the class that the guide makes, or
+  // itself.
   Class *made_by_guide = nullptr;
   // Of a template without arguments: its parameters stand for themselves, and type is a TemplateId or DependentName.
   bool is_open = false;

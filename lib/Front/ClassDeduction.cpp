@@ -239,6 +239,9 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
   Class &c = &of == &t
                  ? u.templates.openClass(t)
                  : u.templates.patternClass(of, u.templates.bind(of.env, Templates::depthOf(of), type->args), type);
+  // A constructor that makes no sense for the arguments in an alias gives no guide.
+  if (&of != &t)
+    c.made_by_guide = &c;
   bool has_constructor = false;
   for (DeclTree *m : c.tree->members) {
     if (m->kind == DeclTreeKind::Using && as<UsingTree>(m)->target->function_kind == FunctionKind::Constructor)

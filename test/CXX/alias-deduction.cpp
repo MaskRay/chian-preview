@@ -73,6 +73,21 @@ template <class T> struct Nested {
 template <class T> Nested(Nested<T>) -> Nested<Nested<T>>;
 static_assert(same<decltype(Nested(Nested<int>(1))), Nested<Nested<int>>>);
 
+// A constructor that makes no sense for the arguments in the alias gives no guide, and is no error.
+namespace senseless_constructors {
+template <class T, class U = int> struct B {
+  B(T, typename U::type);
+  template <class V> B(V, V, typename U::type);
+  B(T);
+};
+template <class T> using L = B<T *>;
+template <class T> concept Deduces = requires(T t) { L(t); };
+static_assert(!Deduces<int>);
+template <class T> char f(T t, decltype(L(t)) * = 0);
+template <class T> int f(...);
+static_assert(sizeof(f<int>(1)) == sizeof(int));
+}
+
 int main() {
   WithInt a(1.5, 2.9), b = a;
   auto *p = new WithInt{'x', 7L == 7};

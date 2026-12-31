@@ -277,7 +277,7 @@ Decl *Lookup::entityOf(const Cx &cx, Symbol &s, Class *in) {
     Class *c = classOfMember(cx, s, in);
     if (!c)
       return nullptr;
-    if (c->made_by_guide && !in) {
+    if (c->made_by_guide && c->made_by_guide != c && !in) {
       Found found;
       ownMembers(*c->made_by_guide, s.name, found);
       return found.empty() ? nullptr : found[0];
