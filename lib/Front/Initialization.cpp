@@ -1743,10 +1743,18 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
 bool Initialization::checkNarrowing(const Cx &cx, NodeId e, QualType type, bool with_explicit) {
   if (e == Bad)
     return false;
-  if (cx.node(e).is(NodeKind::BracedList) || cx.node(e).is(NodeKind::OverloadSet))
+  if (cx.node(e).is(NodeKind::BracedList))
     return true;
   if (type->isReference())
     type = type.element();
+  if (cx.node(e).is(NodeKind::OverloadSet)) {
+    Function *f = type->isBool() ? u.overloading.onlyFunction(cx, e) : nullptr;
+    if (!f)
+      return !cx.failed();
+    e = u.operators.addressOfFunction(cx, *f, cx.node(e).extra, cx.locOf(e), u.overloading.overloadsOf(cx, e).naming);
+    if (e == Bad)
+      return false;
+  }
   if (cx.typeOf(e)->isRecord() && type->isReal()) {
     // What the conversion function gives is what may not fit.
     const Conversion c = u.overloading.userConversion(cx, e, type, with_explicit);

@@ -412,3 +412,21 @@ void take(Number);
 template <class T> concept Takes = requires(T i) { take({i}); };
 static_assert(!Takes<int>);
 } // namespace parts_without_destructor
+
+// The conversion of a function or a pointer to member to bool is narrowing, as is that of a pointer.
+namespace functions_to_bool {
+int function(int);
+template <class T> void functionTemplate(T);
+struct Member {
+  void f();
+};
+template <class T> struct TwoValues {
+  TwoValues(T, T);
+};
+template <auto F> concept Fits = requires { bool{F}; };
+template <class T> concept NamesFit = requires { T{function}; } || requires { T{&functionTemplate<int>}; };
+static_assert(!Fits<&function> && !Fits<&Member::f> && !NamesFit<bool> && NamesFit<int (*)(int)>);
+bool from_function{&function}; // expected-error {{type 'int (*)(int)' cannot be narrowed to 'bool' in initializer list}}
+TwoValues<const bool> argument{true, &function}; // expected-error {{type 'int (*)(int)' cannot be narrowed to 'bool' in initializer list}}
+bool converted(&function), copied = function;
+} // namespace functions_to_bool
