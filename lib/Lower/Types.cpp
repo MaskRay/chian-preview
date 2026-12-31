@@ -245,8 +245,8 @@ bool Lowering::classifyRecord(QualType t, uint64_t offset, uint8_t classes[3]) c
   return classes[0] != InMemory && classes[1] != InMemory;
 }
 
-// Whether the eight bytes of `t` at `offset` are a pointer, such as those of an iterator. As an integer it would hide
-// from the passes what it points to.
+// Whether `t` has a pointer at `offset`, such as an iterator. Passes do not see what an integer points to. An empty
+// base class or another member of a union can be at the same offset.
 bool Lowering::hasPointerAt(QualType t, uint64_t offset) const {
   if (t->kind == HK::Atomic)
     t = t.element();
@@ -255,11 +255,11 @@ bool Lowering::hasPointerAt(QualType t, uint64_t offset) const {
   if (!t->isRecord())
     return !offset && t->isPointerLike();
   for (const BaseClass &b : t->record->bases)
-    if (!b.is_virtual && offset - b.offset < b.record->size)
-      return hasPointerAt(b.record->type, offset - b.offset);
+    if (!b.is_virtual && offset - b.offset < b.record->size && hasPointerAt(b.record->type, offset - b.offset))
+      return true;
   for (const Field *f : t->record->fields)
-    if (offset - f->offset < sizeOf(f->type))
-      return !f->is_bit_field && hasPointerAt(f->type, offset - f->offset);
+    if (!f->is_bit_field && offset - f->offset < sizeOf(f->type) && hasPointerAt(f->type, offset - f->offset))
+      return true;
   return false;
 }
 
