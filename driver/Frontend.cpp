@@ -132,7 +132,6 @@ static bool isIgnored(std::string_view arg) {
       "-fvisibility-inlines-hidden",
       "-fno-visibility-inlines-hidden",
       "-fno-semantic-interposition",
-      "-fsemantic-interposition",
       "-fno-lto",
       "-fno-unroll-loops",
       "-funroll-loops",

@@ -8,6 +8,7 @@
 // RUN: lamvil -E -dM -fno-math-errno %s | grep '__NO_MATH_ERRNO__ 1'
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL
+// RUN: not lamvil -fno-clang -fsemantic-interposition -c %s -o /dev/null
 // RUN: not lamvil -fno-clang -m32 -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=M32
 // RUN: not lamvil -fno-clang -DCONVERT -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CONVERT
 // RUN: lamvil -fno-clang -DCONVERT -DFUNCTION -Wno-incompatible-pointer-types -Wno-error=int-conversion -c %s -o /dev/null
