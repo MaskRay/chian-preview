@@ -1,6 +1,6 @@
 ; Calls that cannot reach an object of the frame can be jumps, also if the
 ; return is shared.
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=simplifycfg -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=simplifycfg -emit=ll %s -o - | FileCheck %s
 
 declare void @f()
 declare i32 @g(i32)

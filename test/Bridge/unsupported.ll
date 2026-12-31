@@ -1,6 +1,6 @@
 ; Unsupported functions pass through; unreachable blocks and the phi entries for
 ; them disappear; phis whose entries are in another order keep their values.
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -report-stats -bisect-limit=0 -emit=ll %t.bc -o - 2> %t.err | FileCheck %s
+; RUN: lamvil-bridge -verify -report-stats -bisect-limit=0 -emit=ll %s -o - 2> %t.err | FileCheck %s
 ; RUN: FileCheck --check-prefix=REPORT %s < %t.err
 
 ; REPORT:      {{.*}}	stats	passes: address of a block	1

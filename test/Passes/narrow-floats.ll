@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=narrow-floats -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=narrow-floats -emit=ll %s -o - | FileCheck %s
 
 ; Float is enough if the operands are floats and the result is rounded to float.
 ; CHECK-LABEL: @narrow_float

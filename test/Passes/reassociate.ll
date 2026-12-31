@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=reassociate -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=reassociate -emit=ll %s -o - | FileCheck %s
 
 ; What is ready last is added last.
 ; CHECK-LABEL: @late

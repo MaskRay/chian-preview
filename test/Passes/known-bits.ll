@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=instcombine -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=instcombine -emit=ll %s -o - | FileCheck %s
 
 ; Arithmetic that is truncated is done in the narrow type, without flags.
 ; CHECK-LABEL: @narrow_ops(

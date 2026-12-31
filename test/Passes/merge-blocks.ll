@@ -1,5 +1,5 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=merge-blocks -emit=ll %t.bc -o - | FileCheck %s
-; RUN: lamvil-bridge -verify -passes=merge-blocks -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=DEBUG
+; RUN: lamvil-bridge -verify -passes=merge-blocks -emit=ll %s -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=merge-blocks -emit=bc %s -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=DEBUG
 declare void @fail(ptr, i32) noreturn
 declare void @other(ptr, i32) noreturn
 declare void @use(i32)

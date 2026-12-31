@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=tail-recursion -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=tail-recursion -emit=ll %s -o - | FileCheck %s
 
 declare void @use(ptr nocapture)
 declare void @keep(ptr)

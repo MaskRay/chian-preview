@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=strength-reduction -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=strength-reduction -emit=ll %s -o - | FileCheck %s
 
 declare void @use(i32)
 

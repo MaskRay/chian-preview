@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=loop-rotate -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=loop-rotate -emit=ll %s -o - | FileCheck %s
 
 declare void @use(i32)
 declare i1 @test(i32)

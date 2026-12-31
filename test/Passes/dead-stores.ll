@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=dead-stores -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=dead-stores -emit=ll %s -o - | FileCheck %s
 
 declare void @may_exit()
 declare i32 @reads_argument(ptr) nounwind willreturn memory(argmem: read)

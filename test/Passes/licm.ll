@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=licm -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=licm -emit=ll %s -o - | FileCheck %s
 
 @g = global [2 x i32] zeroinitializer, align 4
 

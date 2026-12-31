@@ -1,6 +1,6 @@
 ; An internal variable goes with the stores to it if no function that stays reads it, but not at -O0, which only inlines.
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=inline,licm -emit=ll %t.bc -o - | FileCheck %s
-; RUN: lamvil-bridge -verify -passes=inline -emit=ll %t.bc -o - | FileCheck %s --check-prefix=O0
+; RUN: lamvil-bridge -verify -passes=inline,licm -emit=ll %s -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=inline -emit=ll %s -o - | FileCheck %s --check-prefix=O0
 
 ; CHECK-NOT:   @{{unread|read_by_dead}}
 ; CHECK:       @read =

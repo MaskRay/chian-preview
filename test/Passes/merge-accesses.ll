@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=merge-accesses -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=merge-accesses -emit=ll %s -o - | FileCheck %s
 
 ; Constants, also from the highest address to the lowest; zeros can be more than
 ; 8 bytes.

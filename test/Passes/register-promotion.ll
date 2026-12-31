@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=register-promotion -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=register-promotion -emit=ll %s -o - | FileCheck %s
 
 declare i1 @reads(ptr nocapture) nounwind willreturn memory(argmem: read)
 declare i1 @writes(ptr nocapture) nounwind willreturn memory(argmem: readwrite)

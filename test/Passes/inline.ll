@@ -1,6 +1,6 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=inline -emit=bc %t.bc -o %t.out.bc
+; RUN: lamvil-bridge -verify -passes=inline -emit=bc %s -o %t.out.bc
 ; RUN: opt -passes=verify -S %t.out.bc | FileCheck %s --implicit-check-not='define internal'
-; RUN: lamvil-bridge -passes=inline,gvn -emit=ll %t.bc -o - | FileCheck %s --check-prefix=GVN
+; RUN: lamvil-bridge -passes=inline,gvn -emit=ll %s -o - | FileCheck %s --check-prefix=GVN
 
 declare void @g()
 declare void @use(ptr)

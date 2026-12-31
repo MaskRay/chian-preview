@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=indvar-widen -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=indvar-widen -emit=ll %s -o - | FileCheck %s
 
 declare void @use(i32)
 declare void @use64(i64)

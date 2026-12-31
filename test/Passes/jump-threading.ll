@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=jump-threading,simplifycfg -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=jump-threading,simplifycfg -emit=ll %s -o - | FileCheck %s
 
 declare void @use(i32)
 declare i32 @get()

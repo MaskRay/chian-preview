@@ -1,5 +1,5 @@
 ; A GEP becomes byte offsets and scaled indices, in the order of its indices.
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -bisect-limit=0 -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -bisect-limit=0 -emit=ll %s -o - | FileCheck %s
 
 target datalayout = "e-i64:64"
 %s = type { i32, [3 x { i16, i64 }] }

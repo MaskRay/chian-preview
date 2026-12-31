@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=expand-strcmp -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=expand-strcmp -emit=ll %s -o - | FileCheck %s
 
 @ab = private constant [3 x i8] c"ab\00"
 @long = private constant [5 x i8] c"long\00"

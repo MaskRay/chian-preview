@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=inline,gvn,licm -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=inline,gvn,licm -emit=ll %s -o - | FileCheck %s
 
 target datalayout = "e-i64:64-n8:16:32:64"
 

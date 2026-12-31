@@ -1,4 +1,4 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=lower-expect -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=lower-expect -emit=ll %s -o - | FileCheck %s
 
 declare void @use(i32)
 declare i64 @llvm.expect.i64(i64, i64)
