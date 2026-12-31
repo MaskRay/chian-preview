@@ -1677,11 +1677,12 @@ NodeId Nodes::conditional(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc 
 NodeId Nodes::conditionalOrValue(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
   if (anyBad(a, b))
     return Bad;
+  // In C++, this is only for vectors: Operators::conditionalOrObject.
   if (cx.typeOf(a)->isVector() && (isCXX() || cx.typeOf(a)->is_ext)) {
     a = rvalue(cx, a);
     return vectorConditional(cx, a, a, b, loc);
   }
-  a = isCXX() ? rvalue(cx, a) : condition(cx, a), b = rvalue(cx, b);
+  a = condition(cx, a), b = rvalue(cx, b);
   if (anyBad(a, b))
     return Bad;
   // The value is evaluated once and used twice.

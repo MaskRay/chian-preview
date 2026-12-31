@@ -69,4 +69,16 @@ struct Copied { int v; constexpr Copied(int v) : v(v) {} constexpr Copied(const 
 // a ?: b of two objects names one of them.
 constexpr int either() { int h = 0; for (int i = 0; i < 4; ++i) { int k = 9; (i ?: k) += 2; h = h * 10 + k; } return h; } constexpr int none = 0, four = 4; constexpr int first = none ?: four;
 constexpr int nested(int n) { int k = n / 2; return (n ?: k) + (n > 0 ? nested(n - 1) : 0); } static_assert(either() == 119, ""); static_assert(nested(4) == 10 && first == 4, "");
-int main() { values(); objects(); }
+// The types of a ?: b are those of a ? a : b, but a small number is promoted before.
+struct Left { int l = 1; }; struct Right { int r = 2; int get() const { return r; } }; struct Both : Left, Right {}; struct Small { unsigned u : 3; }; template <class T> T value();
+#define TYPE(e, ...) static_assert(__is_same(decltype(e), __VA_ARGS__), #e);
+TYPE(value<Right *>() ?: value<Both *>(), Right *) TYPE(value<int Both::*>() ?: value<int Right::*>(), int Both::*) TYPE(value<int Left::*>() ?: nullptr, int Left::*) TYPE(value<short>() ?: throw 1, int)
+TYPE(value<char>() ?: value<char>(), int) TYPE(value<short &>() ?: value<short &>(), short &) TYPE(value<Small &>().u ?: 1, int) TYPE(value<unsigned>() ?: 1, unsigned)
+template <class T, class U, class = decltype(value<T>() ?: value<U>())> constexpr bool are_either(int) { return true; } template <class T, class U> constexpr bool are_either(...) { return false; }
+static_assert(are_either<int, long>(0) && !are_either<int, int *>(0) && !are_either<Left *, Right *>(0) && !are_either<void, int>(0), "");
+int num_evaluated; template <class T> T once(T v) { ++num_evaluated; return v; }
+void either_type() {
+  Both both; Right right; short three = 3; Small small{5}; printf("%ld %g %d\n", three ?: 5L, three ?: 1.5, small.u ?: -1); int (Right::*none)() const = nullptr; int (Both::*get)() const = &Both::get;
+  printf("%d %d ", (once((Both *)nullptr) ?: &right)->r, (once(&both) ?: &right)->r); printf("%d %d ", (once((Right *)nullptr) ?: &both)->r, (both.*(once(none) ?: get))()); printf("%d\n", num_evaluated);
+}
+int main() { values(); objects(); either_type(); }

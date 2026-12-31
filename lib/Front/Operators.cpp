@@ -1605,8 +1605,25 @@ NodeId Operators::conditionalOrObject(const Cx &cx, NodeId a, NodeId b, SourceLo
     return Bad;
   const bool are_objects =
       cx.node(a).isLValue() && cx.node(b).isLValue() && u.overloading.isSame(cx.typeOf(a), cx.typeOf(b));
-  if (u.init.isBitField(cx, a) || !(are_objects || cx.typeOf(a)->isRecord() || cx.typeOf(b)->isRecord()))
+  if (cx.typeOf(a)->isVector())
     return u.nodes.conditionalOrValue(cx, a, b, loc);
+  // The value is promoted before the types are compared, as in clang.
+  if (const QualType t = cx.typeOf(a); !are_objects && t->isInteger() && !(t->isEnum() && t->enumeration->is_scoped))
+    a = u.nodes.cast(cx, u.nodes.rvalue(cx, a), u.nodes.promotedType(cx, a));
+  if (a == Bad)
+    return Bad;
+  const QualType type = cx.typeOf(a);
+  if (u.init.isBitField(cx, a) || type->isVoid() ||
+      !(are_objects || type->isRecord() || isMethodPointer(type) || cx.typeOf(b)->isRecord())) {
+    a = u.nodes.rvalue(cx, a);
+    if (a == Bad || u.nodes.isIntConst(cx, a))
+      return conditionalCXX(cx, a, a, b, loc);
+    const NodeId value = u.nodes.opaque(cx, type, loc), r = conditionalCXX(cx, value, value, b, loc);
+    if (r == Bad)
+      return Bad;
+    const Node n = cx.node(r);
+    return u.nodes.add(cx, NodeKind::ConditionalOrValue, n.type, loc, a, n.c, n.b, value);
+  }
   const bool is_lvalue = cx.node(a).isLValue() && !cx.node(a).isXValue();
   if (!cx.node(a).isLValue())
     a = u.init.materialize(cx, a, loc);
