@@ -132,6 +132,10 @@ const Variable *Interpreter::capturedBy(NodeId member) const {
 
 bool Interpreter::capturedPlace(const Variable &v, Place &out, SourceLoc loc) {
   out = {&variableObject(v), 0};
+  if (ConstantObject *o = v.type->isReference() ? foreignObject(out, loc) : nullptr) {
+    out = {o, 0};
+    return true;
+  }
   ConstantValue address;
   return !v.type->isReference() || (load(out, v.type, address, loc) && pointee(address, out, loc));
 }
@@ -877,7 +881,11 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
         out = frame->opaques[i].second;
         return true;
       }
-    return fail(n.loc, "a value that is not known");
+    if (!n.extra)
+      return fail(n.loc, "a value that is not known");
+    out = foreignAddress(n.type);
+    frame->opaques.push_back({id, out});
+    return true;
   case NodeKind::Load: {
     // Copied: the evaluation can add nodes.
     const Node object = node(n.a);
@@ -889,11 +897,16 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
     const bool is_volatile = object.type.isVolatile();
     if (!place(n.a, p))
       return false;
-    if (object.is(NodeKind::DeclRef))
-      if (ConstantObject *o = foreignObject(p, n.loc)) {
-        out = {.kind = ConstantValue::Address, .object = o};
-        return true;
-      }
+    if (ConstantObject *o = foreignObject(p, n.loc)) {
+      out = {.kind = ConstantValue::Address, .object = o};
+      return true;
+    }
+    if (has_foreign && p.object->kind == ConstantObject::Foreign && n.type->isPointer() &&
+        object.is(NodeKind::Member) && object.decl->name && object.decl->name->name == "this") {
+      // Captured by a lambda.
+      out = foreignAddress(n.type);
+      return true;
+    }
     return load(p, is_volatile ? typeOf(n.a) : n.type, out, n.loc);
   }
   case NodeKind::Member:

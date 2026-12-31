@@ -146,6 +146,8 @@ private:
   ConstantObject &stringObject(const StringLiteral &s);
   ConstantObject &typeInfoObject(QualType type);
   ConstantObject &tableObject(const Record &r, Subobject base);
+  uint64_t sizeOfForeign(QualType type) const;
+  ConstantValue foreignAddress(QualType pointer);
   ConstantObject *foreignObject(const Place &p, SourceLoc loc);
   bool isUsable(const Variable &v) const;
   bool evaluateVariable(ConstantObject &o, SourceLoc loc);
@@ -250,9 +252,9 @@ public:
   bool wraps = false;
   // C++: const integers are constants without constexpr, too.
   bool reads_const = true;
-  // C++23: references without a known target can be used, see Foreign.
+  // C++23: references without a known target and "this" can be used, see Foreign.
   bool has_foreign = false;
-  // In the call of a consteval function, "this" of the constructor around it can be used in the same way.
+  // In the call of a consteval function, "this" of the constructor around it can be used in the same way before C++23.
   bool has_foreign_this = false;
 
   // Of a scalar type. The object of an address is one that lives as long as the program.

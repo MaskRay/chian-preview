@@ -130,13 +130,25 @@ ConstantObject &Interpreter::variableObject(const Variable &v) {
   return *o;
 }
 
+uint64_t Interpreter::sizeOfForeign(QualType type) const {
+  return !type->isFunction() && isComplete(type) && !isVariable(type) ? sizeOf(type) : 0;
+}
+
+// Of another object each time.
+ConstantValue Interpreter::foreignAddress(QualType pointer) {
+  ConstantObject *const o = create(ConstantObject::Foreign, 0);
+  o->size = sizeOfForeign(pointer.element());
+  return {.kind = ConstantValue::Address, .object = o};
+}
+
 // What the variable at `p` denotes, if it is a reference or "this" of code that does not run now. Otherwise null.
 ConstantObject *Interpreter::foreignObject(const Place &p, SourceLoc loc) {
   ConstantObject &o = *p.object;
   if (o.kind != ConstantObject::Variable || o.is_own || o.state == ConstantObject::Known || p.offset)
     return nullptr;
   const auto &v = as<Variable>(*o.decl);
-  if (v.is_constexpr || !(v.type->isReference() ? has_foreign : has_foreign_this && v.name && v.name->name == "this"))
+  if (v.is_constexpr || !(has_foreign || has_foreign_this) ||
+      !(v.type->isReference() ? has_foreign : v.name && v.name->name == "this"))
     return nullptr;
   if (o.state == ConstantObject::Evaluating || (o.state == ConstantObject::Unknown && evaluateVariable(o, loc)))
     return nullptr;
@@ -144,8 +156,7 @@ ConstantObject *Interpreter::foreignObject(const Place &p, SourceLoc loc) {
   std::unique_ptr<ConstantObject> &object = foreign[&v];
   if (!object) {
     object = std::make_unique<ConstantObject>(ConstantObject::Foreign);
-    const QualType type = v.type.element();
-    object->size = !type->isFunction() && isComplete(type) && !isVariable(type) ? sizeOf(type) : 0;
+    object->size = sizeOfForeign(v.type.element());
   }
   return object.get();
 }

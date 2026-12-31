@@ -14,7 +14,8 @@ enum class NodeKind : uint8_t {
   String,
   // decl: a Variable or Function.
   DeclRef,
-  // a: the value, which has the type; it is evaluated by the node that owns it.
+  // a: the value, which has the type; it is evaluated by the node that owns it. extra: 1 if it is known to be the
+  // address of an object.
   Opaque,
   // Reads the object a. extra: 1 for a parameter that the function hands on as an argument.
   Load,

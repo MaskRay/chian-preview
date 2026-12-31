@@ -120,6 +120,7 @@ NodeId Coroutines::awaitObject(const Cx &cx, NodeId e, const NameTree *operators
   if (info.awaiter == Bad)
     return Bad;
   info.object = u.nodes.opaque(cx, cx.typeOf(info.awaiter), loc);
+  cx.node(info.object).extra = 1;
   auto object = [&] { return u.nodes.dereference(cx, info.object, loc); };
   // Temporaries of the first two calls do not live until the coroutine is resumed.
   BodyState &state = *cx.state;

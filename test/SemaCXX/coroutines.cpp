@@ -191,6 +191,13 @@ struct Moves : Give<int> {
   std::coroutine_handle<Void> await_suspend(std::coroutine_handle<Void>) noexcept;
 };
 Task<Void> f8() { co_await Moves(); }
+// Constant although the awaiter is not known, as they do not read it.
+struct ReadyAtCompileTime {
+  void await_suspend(std::coroutine_handle<>);
+  consteval bool await_ready() const { return true; }
+  consteval int await_resume() const { return 9; }
+};
+Task<Void> f11() { int n = co_await ReadyAtCompileTime(); }
 struct Takes : Void {
   Takes(int &, S<int> &);
   Task<Takes> get_return_object();
