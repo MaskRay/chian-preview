@@ -10,11 +10,12 @@ NodeId Classes::statement(const Cx &cx, NodeKind kind, SourceLoc loc, NodeId a, 
   return u.nodes.add(cx, kind, u.types.voidType(), loc, a, b, c, d);
 }
 
-NodeId Classes::block(const Cx &cx, std::span<const NodeId> statements, uint32_t scope, SourceLoc loc) {
+NodeId Classes::block(const Cx &cx, std::span<const NodeId> statements, uint32_t scope, SourceLoc loc,
+                      SourceLoc end_loc) {
   Body &body = cx.body();
   const uint32_t first = body.lists.extend(statements.size());
   std::ranges::copy(statements, body.lists.begin() + first);
-  return statement(cx, NodeKind::Block, loc, NodeId(scope), NodeId(first), NodeId(statements.size()));
+  return statement(cx, NodeKind::Block, loc, NodeId(scope), NodeId(first), NodeId(statements.size()), NodeId(end_loc));
 }
 
 void Classes::createThis(Function &f) {

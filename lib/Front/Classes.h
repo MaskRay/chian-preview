@@ -144,7 +144,7 @@ struct Classes : Part {
   static bool goOn(const Cx &cx);
   NodeId statement(const Cx &cx, NodeKind kind, SourceLoc loc, NodeId a = NodeId::None, NodeId b = NodeId::None,
                    NodeId c = NodeId::None, NodeId d = NodeId::None);
-  NodeId block(const Cx &cx, std::span<const NodeId> statements, uint32_t scope, SourceLoc loc);
+  NodeId block(const Cx &cx, std::span<const NodeId> statements, uint32_t scope, SourceLoc loc, SourceLoc end_loc = 0);
 
 private:
   // `kinds`: the members that are implicit and not deleted by others. Also says which are trivial.

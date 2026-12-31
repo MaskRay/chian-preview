@@ -418,7 +418,9 @@ NodeId Statements::blockItems(const Cx &cx, const StmtTree &b, uint32_t scope, N
   for (size_t i = num_outer_labels; i != state.local_labels.size(); ++i)
     state.labels.push_back({nullptr, state.local_labels[i].second});
   state.local_labels.resize(num_outer_labels);
-  return is_valid ? labelled(cx, u.classes.block(cx, statements, scope, loc), first_label) : Bad;
+  if (!is_valid)
+    return Bad;
+  return labelled(cx, u.classes.block(cx, statements, scope, loc, cx.base[b.extent.last].loc), first_label);
 }
 
 template <class F> NodeId Statements::scoped(const Cx &cx, SourceLoc loc, F fn) {

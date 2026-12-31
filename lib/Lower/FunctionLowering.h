@@ -531,6 +531,8 @@ class FunctionLowering {
   struct OuterBlock {
     uint32_t scope, num_cleanups;
     bool has_labels;
+    // Of the block inside.
+    SourceLoc end_loc;
   };
   OuterBlock enterBlock(const Node &n, bool has_labels = false);
   void leaveBlock(OuterBlock outer);

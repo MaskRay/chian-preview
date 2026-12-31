@@ -143,7 +143,7 @@ enum class NodeKind : uint8_t {
   // Statements. An expression is one, too.
   // extra: 1 for [[fallthrough]].
   Null,
-  // b, c: the statements in Body::lists, a: its scope.
+  // b, c: the statements in Body::lists, a: its scope, d: the SourceLoc of its closing brace or 0.
   Block,
   // a: condition, b: then, c: else or None.
   If,

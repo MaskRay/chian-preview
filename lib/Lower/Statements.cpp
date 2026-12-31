@@ -27,7 +27,7 @@ void FunctionLowering::leaveScopes(size_t num_kept, bool is_return, bool keeps_r
 }
 
 FunctionLowering::OuterBlock FunctionLowering::enterBlock(const Node &n, bool is_label_around) {
-  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels};
+  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels, SourceLoc(n.d)};
   has_labels = is_label_around || n.flags & Node::HasLabel;
   scope = uint32_t(n.a);
   for (NodeId s : body.list(n))
@@ -36,6 +36,7 @@ FunctionLowering::OuterBlock FunctionLowering::enterBlock(const Node &n, bool is
 }
 
 void FunctionLowering::leaveBlock(OuterBlock outer) {
+  const AtNode at(*this, outer.end_loc);
   popCleanups(outer.num_cleanups);
   scope = outer.scope, has_labels = outer.has_labels;
 }
@@ -234,7 +235,7 @@ void FunctionLowering::loopBody(const Node &n) {
 
 void FunctionLowering::forLoop(NodeId id) {
   const Node &n = body[id];
-  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels};
+  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels, 0};
   has_labels = n.flags & Node::HasLabel;
   scope = uint32_t(body[NodeId(uint32_t(id) + 1)].a);
   // Several declarations are a block, but live as long as the loop.

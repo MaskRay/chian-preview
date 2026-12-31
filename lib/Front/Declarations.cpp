@@ -775,7 +775,7 @@ static bool isInClass(const FunctionTree &t) {
   return t.specifiers && t.owner && !(t.qualified() && t.qualified()->isQualified()) && t.is_definition;
 }
 
-// The names of the definition count: a parameter without one is not stored.
+// The names and places of the definition count: a parameter without one is not stored.
 void Declarations::nameParameters(Fn &f, const FunctionTree &t) {
   size_t at = 0, num_packs = 0;
   for (size_t i = 0; i != t.params.size(); ++i) {
@@ -788,6 +788,7 @@ void Declarations::nameParameters(Fn &f, const FunctionTree &t) {
     for (; count-- && at < f.params.size(); ++at) {
       Variable &v = *f.params[at];
       v.name = p->name;
+      v.loc = u.tokens[t.base + p->extent.at].loc;
       if (quals != old_quals)
         v.type = u.types.qualified(v.type.unqualified(), (v.type.quals() & ~old_quals) | quals);
     }

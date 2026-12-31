@@ -418,8 +418,8 @@ void FunctionLowering::run(const CoroutineFrame *coroutine) {
     startCoroutine(*coroutine);
   else if (body.root != NodeId::None)
     statement(body.root);
-  popCleanups(0);
   moveTo(fn.end_loc);
+  popCleanups(0);
   if (num_returns == 1 && block == BlockId::None)
     loc = return_loc;
   epilogue();
