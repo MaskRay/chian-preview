@@ -21,3 +21,6 @@ template <class T> extern int l; template int l<int>; template <class T> int l =
 struct M { int a, b; }; struct Ms { int M::*p[2]; int n; }; union Mu { int M::*p; int n; }; struct Mw { int n; Mu u; };
 template <Ms> int m; int *m1 = &m<Ms{}>, *m2 = &m<Ms{&M::a}>, *m3 = &m<Ms{{nullptr, &M::b}}>, *m4 = &m<Ms{{}, 1}>;
 template <Mu> int n; int *n1 = &n<Mu{nullptr}>, *n2 = &n<Mu{&M::b}>, *n3 = &n<Mu{.n = 0}>; template <Mw> int o; int *o1 = &o<Mw{1, {nullptr}}>;
+// Pointers to the first member there, whose offset is 0.
+union Mv { int n; int M::*p; }; union Mx { Ms s; char c; }; int *n4 = &n<Mu{&M::a}>, *n5 = &n<Mu{}>, *o2 = &o<Mw{}>, *o3 = &o<Mw{0, {&M::a}}>, *o4 = &o<Mw{0, {.n = 0}}>;
+template <Mv> int q1; int *q2 = &q1<Mv{.p = &M::a}>, *q3 = &q1<Mv{.p = nullptr}>, *q4 = &q1<Mv{}>; template <Mx> int r1; int *r6 = &r1<Mx{}>, *r7 = &r1<Mx{{{nullptr, &M::a}}}>, *r8 = &r1<Mx{.c = 0}>;

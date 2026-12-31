@@ -241,7 +241,8 @@ NodeId Constants::constantNode(const Cx &cx, const ConstantValue &value, QualTyp
   return u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, p);
 }
 
-// Adds the parts of an object of the type at `at` that are not 0. Returns false if one cannot be a constant.
+// Adds the parts of an object of the type at `at` that are not 0, and pointers to members also if they are. Returns
+// false if one cannot be a constant.
 bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uint64_t at, std::vector<Init> &out,
                              SourceLoc loc) {
   if (type->kind == TypeKind::Atomic)
@@ -252,7 +253,7 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
     return r != o.relocations.end() && r->offset < at + size;
   }();
   const bool is_zero = !has_address && std::all_of(o.bytes + at, o.bytes + at + size, [](uint8_t c) { return !c; });
-  if (is_zero && !u.init.hasMemberPointer(type))
+  if (is_zero && !hasMemberPointer(type))
     return true;
   auto address = [&](const ConstantObject::Relocation &r, QualType pointer) {
     int64_t offset;

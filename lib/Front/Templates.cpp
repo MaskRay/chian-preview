@@ -786,9 +786,13 @@ static bool collectActive(ConstantObject &o, QualType t, uint64_t at, std::vecto
   // Zero-initialized: the first one.
   if (const auto first = std::ranges::find_if(r.fields, [](const Field *f) { return f->name || f->is_anonymous; });
       !f && first != r.fields.end() && !memchr(o.is_set + at, 0, sizeOf(t))) {
-    if (std::any_of(o.bytes + at, o.bytes + at + sizeOf(t), [](uint8_t c) { return c; }))
+    OwnedVec<uint8_t> zero;
+    zero.assign(sizeOf(t), 0);
+    forEachMemberPointer(t, 0, [&](uint64_t i) { std::fill_n(zero.begin() + i, 8, 0xff); });
+    if (memcmp(o.bytes + at, zero.begin(), zero.size()))
       return false;
     f = *first;
+    o.setActive(at, r, *f);
   }
   out.push_back({at, &r, f});
   return !f || f->is_bit_field || collectActive(o, f->type, at, out);

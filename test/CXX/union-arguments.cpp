@@ -59,10 +59,17 @@ static_assert(second(A<I4{1, 2}>()) == 2 && same<A<I4{1, 2}>, A<I4{1, 2, 0, 0}>>
 template <F4 v> float last() { return v[3]; }
 template <CI c> int complex() { return __real__ c * 10 + __imag__ c; }
 
+// Pointers to members: one to the first member is not null.
+struct M { int a, b; };
+union Q { int M::*p; int i; };
+struct Outer { int n; Q q; };
+template <Outer o> int which() { return (o.q.p == nullptr) + 2 * (o.q.p == &M::a); }
+
 int main() {
   printf("%d %g %c\n", read<V{.s = {1, 2}}, 0>(), read<id<V{.d = 4.5}>(), 1>(), read<V{.p = text}, 2>());
   constexpr W a = {1, {2}, {3}}, b = {1, {.j = 2}, {3}};
   printf("%d %d %d\n", g<a>() == g<W{1, {2}, {3}}>(), g<a>() == g<b>(), g<W{1, {.j = 2}, {.r = 'x'}}>()->r);
   printf("%g %g\n", sum<X{}>(), sum<X{{1, 2}, {{}, {0, 0, 7}}, {0, 5}}>());
   printf("%g %d %d\n", last<F4{1, 2, 3, 4}>(), complex<CI{4, 2}>(), complex<CI{0, 5}>());
+  printf("%d %d %d %d\n", which<Outer{}>(), which<Outer{0, {nullptr}}>(), which<Outer{0, {&M::a}}>(), which<Outer{0, {&M::b}}>());
 }
