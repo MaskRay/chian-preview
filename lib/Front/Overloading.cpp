@@ -938,9 +938,9 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
   if (!is_related && from->isRecord() && !cx.is_nested_conversion) {
     if (may_be_open)
       return {.kind = Conversion::User, .is_open = true};
-    c = userConversion(cx, e, to, false);
+    c = userConversion(cx, e, to, cx.is_copied_directly);
     if (!c && is_lvalue_reference && topQuals(target) == QualType::Const) {
-      c = userConversion(cx, e, u.types.referenceTo(target, true), false);
+      c = userConversion(cx, e, u.types.referenceTo(target, true), cx.is_copied_directly);
       c.standard.is_rvalue_reference = false, c.standard.binds_rvalue = true;
     }
     // [over.ics.ref]: here only what the reference binds to itself counts, a value for a temporary does not.
@@ -1419,9 +1419,23 @@ bool Overloading::isPerfect(const Cx &cx, const Candidate &c, std::span<const No
   return true;
 }
 
+const Cx &Overloading::argumentsOf(const Cx &cx, const Function &f, std::span<const NodeId> args, bool is_direct,
+                                   std::optional<Cx> &changed) {
+  bool is_copied = false;
+  if (is_direct && args.size() == 1 && f.function_kind == FunctionKind::Constructor && !f.type->params.empty() &&
+      f.type->params[0]->isReference() && cx.typeOf(args[0])->isRecord()) {
+    const QualType object = f.type->params[0].element();
+    is_copied = object->isRecord() && object->record == f.parent;
+  }
+  if (is_copied == cx.is_copied_directly)
+    return cx;
+  changed.emplace(cx).is_copied_directly = is_copied;
+  return *changed;
+}
+
 void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                                 std::span<const TemplateArg> explicit_args, bool with_explicit,
-                                SmallVector<Candidate> &candidates, bool is_address) {
+                                SmallVector<Candidate> &candidates, bool is_address, bool is_copy_list) {
   SmallVector<Decl *> targets;
   targets.reserve(found.size());
   for (Decl *named : found)
@@ -1474,7 +1488,10 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
         cx.typeOf(operands[0])->isRecord() &&
         (cx.typeOf(operands[0])->record == f->parent || isDerivedFrom(*cx.typeOf(operands[0])->record, *f->parent)))
       continue;
-    const bool fits = makeCandidate(cx, *f, self, operands, c, /*may_be_open=*/targets.size() > 1 && !has_object);
+    std::optional<Cx> changed;
+    const bool fits =
+        makeCandidate(argumentsOf(cx, *f, operands, with_explicit && !is_copy_list, changed), *f, self, operands, c,
+                      /*may_be_open=*/targets.size() > 1 && !has_object);
     if (fits && has_object)
       c.conversions.insert(c.conversions.begin(), without_object);
     has_open |= fits && is_open(c);
@@ -1500,7 +1517,9 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
     }
     for (Candidate *o : needed) {
       Function &f = *o->function;
-      if (!makeCandidate(cx, f, object, args, *o) || !isEnabled(cx, f, args))
+      std::optional<Cx> changed;
+      if (!makeCandidate(argumentsOf(cx, f, args, with_explicit && !is_copy_list, changed), f, object, args, *o) ||
+          !isEnabled(cx, f, args))
         o->function = nullptr;
       if (cx.failed())
         return;

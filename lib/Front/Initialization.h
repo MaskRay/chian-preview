@@ -79,7 +79,11 @@ struct Overloading : Part {
   // the first argument is the object of a function that is not static.
   void addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                      std::span<const TemplateArg> explicit_args, bool with_explicit, SmallVector<Candidate> &candidates,
-                     bool is_address = false);
+                     bool is_address = false, bool is_copy_list = false);
+  // The context for the conversion of `args`: whether `f` copies the only one in a direct initialization. `changed`:
+  // where it is if it is not `cx`.
+  static const Cx &argumentsOf(const Cx &cx, const Function &f, std::span<const NodeId> args, bool is_direct,
+                               std::optional<Cx> &changed);
   std::string describeArguments(const Cx &cx, std::span<const NodeId> args);
   // Null after an error. `constructed`: the class if these are constructors.
   Function *resolve(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
@@ -212,7 +216,7 @@ struct Initialization : Part {
                        bool is_base = false);
   // The constructor for a list in braces, or null. `takes_list`: it gets the whole list as its first argument.
   Function *listConstructor(const Cx &cx, Record &r, NodeId list, bool with_explicit, bool &is_ambiguous,
-                            bool *takes_list = nullptr);
+                            bool *takes_list = nullptr, InitKind kind = InitKind::Copy);
 
   // Whether default initialization gives an object of a const type a value.
   bool hasDefaultValue(const Cx &cx, QualType type);

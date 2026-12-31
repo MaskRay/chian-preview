@@ -469,6 +469,8 @@ struct Cx {
   bool is_address_operand = false;
   // A user-defined conversion is in progress: the arguments of the constructor take no other one.
   bool is_nested_conversion = false;
+  // The argument of a constructor that copies it in a direct initialization: explicit conversion functions count, too.
+  bool is_copied_directly = false;
   // In a cast of C.
   bool ignores_base_access = false;
   // An implicit assignment copies a base: only its own part, and no virtual call.

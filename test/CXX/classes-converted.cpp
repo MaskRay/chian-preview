@@ -42,10 +42,24 @@ struct B { explicit B(Raw) {} template <class U> operator U() { n(1); return U(R
 struct D : B { D() : B(Raw()) {} };
 void run() { B x{Raw()}; D d; P(f({x})); P(FromB({x})); P(B{x}); P(B(x)); P(f({d})); P(B{d}); B a{x}, b = {x}, c = x; }
 } // namespace itself
+namespace explicit_functions {
+struct B { explicit B(Raw) {} B(const B &) { n(1); } }; struct M { explicit M(Raw) {} M(const M &) { n(2); } M(M &&) { n(3); } }; struct X { explicit X(Raw) {} explicit X(const X &, int = 0) { n(4); } };
+template <class T> struct Both { explicit operator T &() const { n(5); return one<T>(); } explicit operator T &&() const { n(6); return moved(one<T>()); } };
+template <class T> struct Mixed { explicit operator const T &() const { n(7); return one<T>(); } operator T &&() const { n(8); return moved(one<T>()); } };
+template <class T> struct Value { explicit operator T() const { n(9); return T(Raw()); } }; template <class T> struct Moves { operator T &&() const { n(10); return moved(one<T>()); } };
+template <class T> struct Explicit { explicit operator T &&() const { n(11); return moved(one<T>()); } }; struct Base : B { Base() : B(Both<B>()) {} }; struct Holds { X x; }; void f(Holds) { n(12); }
+Value<B> v; B g() { return {v}; } void h(const B &) { n(13); }
+void run() {
+  P(B(Both<B>())); P(B{Both<B>()}); P(new B(Both<B>())); P(static_cast<B>(Both<B>())); P(Base()); P(B(Mixed<B>())); P(take<B>(Mixed<B>())); P(take<B>({Mixed<B>()}));
+  P(M(Explicit<M>())); P(M{Explicit<M>()}); P(M(Value<M>())); P(take<X>(Moves<X>())); P(f({Moves<X>()})); X x = Moves<X>(); Holds o{Moves<X>()}; printf("\n");
+  B b = {v}; const B &r = {v}; P(g()); P(B{v}); P(h(B(v)));
+}
+} // namespace explicit_functions
 int main() {
   conditional::run();
   lists::run();
   results::run();
   by_value::run();
   itself::run();
+  explicit_functions::run();
 }

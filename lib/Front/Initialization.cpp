@@ -376,7 +376,7 @@ NodeId Initialization::convertByFunction(const Cx &cx, NodeId e, const Conversio
   if (value == Bad || type->isReference())
     return value;
   if (type->isRecord())
-    return convertCopy(cx, type, value, "converting to", loc);
+    return initializeDirect(cx, type, {&value, 1}, loc);
   return applyStandard(cx, value, type, loc);
 }
 
@@ -562,6 +562,7 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
       value = u.nodes.add(cx, NodeKind::InitList, object_type, loc, NodeId::None, NodeId(0), NodeId(0));
     return address(materialize(cx, value, loc));
   }
+  with_explicit |= cx.is_copied_directly;
   Conversion c;
   // Also functions for a temporary compete, unlike in the choice of an overload.
   if ((with_explicit || !cx.is_nested_conversion) && cx.typeOf(e)->isRecord() &&
@@ -813,11 +814,14 @@ NodeId Initialization::constructFrom(const Cx &cx, QualType type, std::span<cons
     if (items.size() != 1 || !u.overloading.isReferenceRelated(type, cx.typeOf(items[0])))
       return initializeList(cx, type, args[0], InitKind::Copy, loc);
   }
-  return f && !cx.failed() ? constructWith(cx, *f, type, args, loc, is_base) : Bad;
+  if (!f || cx.failed())
+    return Bad;
+  std::optional<Cx> changed;
+  return constructWith(u.overloading.argumentsOf(cx, *f, args, with_explicit, changed), *f, type, args, loc, is_base);
 }
 
 Function *Initialization::listConstructor(const Cx &cx, Record &r, NodeId list, bool with_explicit, bool &is_ambiguous,
-                                          bool *takes_list) {
+                                          bool *takes_list, InitKind kind) {
   SmallVector<Decl *> all, for_lists;
   constructorsOf(r, all);
   for (Decl *d : all) {
@@ -839,7 +843,8 @@ Function *Initialization::listConstructor(const Cx &cx, Record &r, NodeId list, 
   if (takes_list)
     *takes_list = false;
   const SmallVector<NodeId> items = listOf(cx, list);
-  u.overloading.addCandidates(cx, all, NodeId::None, items, {}, with_explicit, candidates);
+  u.overloading.addCandidates(cx, all, NodeId::None, items, {}, with_explicit, candidates, /*is_address=*/false,
+                              /*is_copy_list=*/kind == InitKind::Copy);
   // {{...}} does not make an object of the class to copy it.
   if (items.size() == 1 && cx.node(items[0]).is(NodeKind::BracedList))
     erase_if(candidates, [&](const Candidate &c) {
@@ -1624,19 +1629,15 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
       return value;
     }
     bool is_ambiguous = false, takes_list = false;
-    Function *f = listConstructor(cx, r, list, /*with_explicit=*/true, is_ambiguous, &takes_list);
+    Function *f = listConstructor(cx, r, list, /*with_explicit=*/true, is_ambiguous, &takes_list, kind);
     // CWG2311: a value of the class is the object, though no constructor takes it.
     if (is_single && !takes_list && u.since(LangOptions::CXX17) && cx.typeOf(items[0])->isRecord() &&
         cx.typeOf(items[0])->record == &r && !cx.node(items[0]).isLValue())
       return copyClass(cx, type, items[0], loc, kind == InitKind::Direct);
     if (!cx.failed() && is_single && !takes_list && (u.since(LangOptions::CXX17) || (!f && !is_ambiguous)))
       if (const Conversion c = conversionToValue(cx, items[0], type);
-          c && (kind == InitKind::Direct || !c.function->is_explicit))
+          c && (kind == InitKind::Direct || u.since(LangOptions::CXX17) || !c.function->is_explicit))
         return copyClass(cx, type, convertByFunction(cx, items[0], c, type, loc), loc);
-    // An explicit conversion function gives what the constructor copies.
-    if (!f && !is_ambiguous && !cx.failed() && kind == InitKind::Direct && is_single &&
-        u.overloading.userConversion(cx, items[0], type, /*with_explicit=*/true))
-      return initializeDirect(cx, type, items, loc);
     if (cx.failed())
       return Bad;
     if (!f)
@@ -1655,7 +1656,9 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     if (cx.failed())
       return Bad;
     const std::span<const NodeId> args = takes_list ? std::span<const NodeId>(&list, 1) : items;
-    const NodeId value = constructWith(cx, *f, type, args, loc);
+    std::optional<Cx> changed;
+    const NodeId value =
+        constructWith(u.overloading.argumentsOf(cx, *f, args, kind == InitKind::Direct, changed), *f, type, args, loc);
     if (kind == InitKind::Copy)
       placeConversion(cx, loc, list);
     return value;
@@ -1826,26 +1829,6 @@ NodeId Initialization::initializeDirect(const Cx &cx, QualType type, std::span<c
     if (args.size() == 1 && u.since(LangOptions::CXX17) && !is_base)
       if (const Conversion c = conversionToValue(cx, args[0], type); c || cx.failed())
         return convert(c);
-    if (args.size() == 1 && cx.typeOf(args[0])->isRecord()) {
-      // An explicit conversion function may give what the copy constructor takes.
-      SmallVector<Decl *> constructors;
-      SmallVector<Candidate> candidates;
-      constructorsOf(*type->record, constructors);
-      u.overloading.addCandidates(cx, constructors, NodeId::None, args, {}, true, candidates);
-      const bool is_copy = std::all_of(candidates.begin(), candidates.end(), [](const Candidate &c) {
-        return c.function->special != SpecialMember::None && c.conversions[0].kind == Conversion::User;
-      });
-      if (is_copy && !cx.failed()) {
-        const Conversion c = u.overloading.userConversion(cx, args[0], type, /*with_explicit=*/true);
-        if (c.is_ambiguous)
-          return cx.fail(loc, "conversion from '" + u.print(cx.typeOf(args[0])) + "' to '" + u.print(type) +
-                                  "' is ambiguous");
-        if (cx.failed())
-          return Bad;
-        if (c && (candidates.empty() || is_base))
-          return convert(c);
-      }
-    }
     if (type->record->is_aggregate && u.since(LangOptions::CXX20)) {
       // C++20: parentheses initialize members if no constructor fits.
       SmallVector<Decl *> constructors;
