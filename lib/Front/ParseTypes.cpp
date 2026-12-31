@@ -1604,7 +1604,8 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
 void Parser::declareParam(ParamTree &p, FunctionTree &f, Params &params) {
   p.depth = depth, p.base = base, p.is_templated = depth, p.scope = scope;
   p.list_depth = num_param_lists;
-  p.order = ++u.num_orders;
+  // No lookup finds one without a name, and a new number would keep the names around it from being cached.
+  p.order = p.name ? ++u.num_orders : u.num_orders;
   params.push_back(&p);
   f.params = std::span<ParamTree *const>(params);
   if (p.name && params.size() > max_waiting_params)

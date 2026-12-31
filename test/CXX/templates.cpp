@@ -163,6 +163,8 @@ Many<int, char> joined = Join<Many<int>, Many<char>>::type();
 // To read each argument twice would need 2^24 times as long.
 template <class> struct Nest {};
 Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<int>>>>>>>>>>>>>>>>>>>>>>>> nested;
+// Function types, which would be read a dozen times each.
+Nest<void(Nest<void(Nest<void(Nest<void(Nest<void(Nest<void(Nest<void(Nest<void(Nest<void(Nest<void(int)>)>)>)>)>)>)>)>)>)> *functions;
 // The same for one that is read as a type and as an expression in turns.
 template <int N> struct Value { static constexpr int v = N; };
 static_assert(Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<0>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v == 0);
