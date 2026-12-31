@@ -678,7 +678,12 @@ bool Classes::comparesMembers(Function &f) {
 }
 
 // The body of a comparison with "= default".
-bool Classes::compareMembers(const Cx &cx, Fn &f, SmallVector<NodeId> &statements) {
+bool Classes::compareMembers(const Cx &outer, Fn &f, SmallVector<NodeId> &statements) {
+  // Operators that are declared later are not found.
+  Cx cx = outer;
+  const FunctionTree *const t = f.tree && f.tree->definition ? f.tree->definition : f.tree;
+  if (const uint32_t order = t ? t->order : f.order)
+    cx.order = order;
   const SourceLoc loc = f.loc;
   const Record *r = f.parent;
   if (!r) {

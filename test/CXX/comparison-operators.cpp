@@ -31,6 +31,22 @@ void test() {
 }
 } // namespace named_members
 
+// A defaulted comparison finds the operators that are declared before it.
+namespace declared_later {
+struct M { int k; };
+struct Early { M m; bool operator==(const Early &) const; };
+struct S { int k; auto operator<=>(const S &) const = default; };
+template <class T, class U> bool operator!=(const T &, const U &) { printf("!= "); return true; }
+bool operator==(M a, M b) { printf("M== "); return a.k == b.k; }
+bool Early::operator==(const Early &) const = default;
+struct Late { int k; auto operator<=>(const Late &) const = default; };
+void test() {
+  printf("%d %d\n", S{1} >= S{2}, Early{1} == Early{1});
+  printf("%d\n", Late{1} >= Late{2});
+}
+} // namespace declared_later
+
 int main() {
   named_members::test();
+  declared_later::test();
 }

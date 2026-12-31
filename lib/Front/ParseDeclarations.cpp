@@ -1690,6 +1690,7 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
           !(is_member && depth == cls->depth))
         return fail(d.at, "comparison operator template cannot be defaulted");
       f.is_defaulted = f.is_definition = true;
+      f.order = u.num_orders;
       next(), next();
     } else if (peek().is(Tok::Delete)) {
       f.is_deleted = f.is_definition = true;
