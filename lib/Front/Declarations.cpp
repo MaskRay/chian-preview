@@ -2,7 +2,6 @@
 #include "Front/References.h"
 #include "Front/Unit.h"
 #include "Front/Walk.h"
-#include <llvm/Support/SaveAndRestore.h>
 
 namespace lamvil::front {
 //===----------------------------------------------------------------------===//
@@ -2570,7 +2569,7 @@ NodeId Declarations::defaultArgument(const Cx &outer, Fn &f, size_t param, Sourc
     return outer.fail(loc, "recursive evaluation of a default argument");
   p.is_evaluating = true;
   const uint32_t place = u.placeOf(*t, /*sees_class=*/true);
-  const llvm::SaveAndRestore seen(u.seen_order, place);
+  const Restore seen(u.seen_order, place);
   Cx cx = contextOf(f, t, f.env, frameFor(f, *t), *outer.state, *outer.errors);
   cx.order = place;
   cx.is_unevaluated = outer.is_unevaluated, cx.is_immediate = outer.is_immediate;
@@ -2620,7 +2619,7 @@ NodeId Declarations::fieldInitializer(const Cx &outer, FieldDecl &f, SourceLoc l
   cx.default_loc = outer.default_loc ? outer.default_loc : loc;
   cx.is_default_argument = false, cx.default_of = &f;
   const uint32_t place = u.placeOf(t, /*sees_class=*/true);
-  const llvm::SaveAndRestore seen(u.seen_order, place);
+  const Restore seen(u.seen_order, place);
   cx.order = place;
   QualType type = f.type;
   const Errors::Default written(*cx.errors, loc, cx.loc(t.init[0]->extent));
@@ -2714,7 +2713,7 @@ bool Declarations::initialize(Var &v) {
   }
   v.initialized = State::InProgress;
   const uint32_t place = u.placeOf(*t, /*sees_class=*/false);
-  const llvm::SaveAndRestore seen(u.seen_order, place);
+  const Restore seen(u.seen_order, place);
   Body &globals = u.unit.globals;
   if (globals.scopes.empty())
     globals.scopes.push({0, 0});

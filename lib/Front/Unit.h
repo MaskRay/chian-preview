@@ -46,6 +46,18 @@ constexpr NodeId Bad = NodeId(~1u);
 // How far a property of a declaration has been computed. A request while it is InProgress is part of a cycle.
 enum class State : uint8_t { Unknown, InProgress, Known, Failed };
 
+// Assigns `value` to `variable` until the end of the scope.
+template <class T> class Restore {
+  T &variable;
+  const T old;
+
+public:
+  Restore(T &variable, T value) : variable(variable), old(std::exchange(variable, value)) {}
+  Restore(const Restore &) = delete;
+  ~Restore() { variable = old; }
+  const T &value() const { return old; }
+};
+
 //===----------------------------------------------------------------------===//
 // Environments
 //===----------------------------------------------------------------------===//

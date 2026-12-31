@@ -243,16 +243,6 @@ private:
     ~Trial();
     bool keep();
   };
-  template <class T> class Restore {
-    T &variable;
-    const T old;
-
-  public:
-    Restore(T &variable, T value) : variable(variable), old(std::exchange(variable, value)) {}
-    Restore(const Restore &) = delete;
-    ~Restore() { variable = old; }
-    const T &value() const { return old; }
-  };
   // Behind a name that nothing declares: that the tokens after it make no sense follows from it.
   bool has_noted = false;
   // A bracket was not closed: the operand around it has no value.
