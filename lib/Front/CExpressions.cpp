@@ -286,6 +286,8 @@ class InitializerReader {
   OwnedVec<Change> *changes = nullptr;
   // By the place and the type of the union.
   std::map<std::pair<uint64_t, const Record *>, const Field *> active_members;
+  // The structures whose value from one expression is in parts now, without those that are inside another one.
+  SmallVector<Change, 1> split_values;
   // The number of elements of the outermost array, for one without a size.
   uint64_t num_elements = 0;
   // The temporaries for values of ranges, which go ahead of all entries: there no later designator removes them.
@@ -317,7 +319,7 @@ class InitializerReader {
   }
   bool replaceValue(QualType type, uint64_t offset, const Field *bit_field);
   // Before items without braces for the parts of a structure: a value from one expression goes as a whole.
-  void removeWhole(QualType type, uint64_t offset);
+  bool removeWhole(QualType type, uint64_t offset);
   // Before a member of a union gets a value: removes that of another member.
   bool activate(QualType type, uint64_t offset, const Field &member);
   // Initializes the object from `first`, or the next item, or as many as its parts take.
@@ -489,13 +491,17 @@ static bool containsAtStart(QualType outer, const Record &r) {
                                }));
 }
 
-void InitializerReader::removeWhole(QualType type, uint64_t offset) {
+bool InitializerReader::removeWhole(QualType type, uint64_t offset) {
   if (changes)
     changes->push({offset, type, nullptr, nullptr, true});
+  if (std::ranges::any_of(split_values,
+                          [&](const Change &c) { return c.offset == offset && c.type->record == type->record; }))
+    return replaceValue(type, offset, nullptr);
   const auto at = std::ranges::lower_bound(entries, offset, {}, beginOf);
   if (at != entries.end() && at->offset == offset && !at->bit_field)
     if (const QualType own = cx.typeOf(at->value); own->isRecord() && own->record == type->record)
       entries.erase(at);
+  return true;
 }
 
 bool InitializerReader::replaceValue(QualType type, uint64_t offset, const Field *bit_field) {
@@ -504,6 +510,8 @@ bool InitializerReader::replaceValue(QualType type, uint64_t offset, const Field
   if (changes)
     changes->push({offset, type, bit_field, nullptr, false});
   const uint64_t size = bit_field ? 1 : sizeOf(type);
+  if (!bit_field)
+    erase_if(split_values, [&](const Change &c) { return c.offset >= offset && c.offset < offset + size; });
   // Not for the unions around it, which can start at the same place.
   if (type->isAggregate())
     for (auto i = active_members.lower_bound({offset, nullptr});
@@ -570,6 +578,10 @@ bool InitializerReader::split(size_t entry) {
           load(f->is_bit_field ? 0 : f->offset, u.nodes.member(cx, from, f, loc), f->is_bit_field ? f : nullptr);
     }
   }
+  if (n.type->isRecord() && std::ranges::none_of(split_values, [&](const Change &c) {
+        return whole.offset >= c.offset && whole.offset < c.offset + sizeOf(c.type);
+      }))
+    split_values.push_back({whole.offset, n.type, nullptr, nullptr, false});
   for (Init &i : parts)
     i.offset += whole.offset;
   entries.erase(entries.begin() + entry);
@@ -624,8 +636,8 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
         type.element()->isInteger())
       return replace(type, offset, nullptr) && add(type, offset, nullptr, stringInitializer(type, first));
     if (!type->isRecord() || !from->isRecord() || !u.types.areCompatible(type.unqualified(), from.unqualified())) {
-      if (has_designator && type->isRecord())
-        removeWhole(type, offset);
+      if (has_designator && type->isRecord() && !removeWhole(type, offset))
+        return false;
       return elements(type, offset, /*has_braces=*/false, items, first);
     }
   }
@@ -882,9 +894,9 @@ bool InitializerReader::designation(QualType type, uint64_t offset, const Field 
     for (uint64_t k = 0; k <= num_more; ++k) {
       for (const Change &c : own_changes) {
         const uint64_t at = c.offset + k * stride;
-        if (c.is_for_parts)
-          removeWhole(c.type, at);
-        else if (!(c.active ? activate(c.type, at, *c.active) : replace(c.type, at, c.bit_field)))
+        if (!(c.is_for_parts ? removeWhole(c.type, at)
+              : c.active     ? activate(c.type, at, *c.active)
+                             : replace(c.type, at, c.bit_field)))
           return false;
       }
       for (const Init &i : own)

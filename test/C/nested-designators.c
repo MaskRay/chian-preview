@@ -59,6 +59,11 @@ int main(void) {
   LOCAL(struct { struct Q q[2]; int z; }, {.q[0] = q, q, 5, .q[0].w = 1, 2});
   LOCAL(Q2, {[1] = q, [0 ... 1] = 4, 5});
   LOCAL(struct { struct Q q[2]; int z; }, {.q[0] = q, .q[0].v = 4, 5, 6});
+  // Also if a designator has replaced a part of the value before.
+  LOCAL(struct { struct Q q[2]; int z; }, {.q[0] = q, .q[0].v = 4, .q = 5});
+  LOCAL(struct { struct Q q[2]; int z; }, {.q[0] = (struct Q){1, 2, 3}, .q[0].v = 4, .q[0] = 5});
+  LOCAL(Q2, {[0 ... 1] = q, [1].v = 4, [0 ... 1] = 5});
+  LOCAL(struct { Q2 q; }, {.q[0] = q, .q[0].v = 4, .q[0] = q, .q[0].u = 5, 6});
   // The value of an object around the union: no member of the union is known to be active.
   struct { union U u; } u = {{.b = {5, 6, 7}}};
   LOCAL(struct { __typeof__(u) u; int e; }, {.u.u.i = 1, .u = u, .u.u.b[1] = 9, 8});
