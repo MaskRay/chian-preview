@@ -205,7 +205,9 @@ bool InstructionSelector::isZeroExtended(OpId v) {
           return p.extension == Extension::Zero;
       return false;
     case Opcode::Call:
-      return m.calls[def.extra].kind == Intrinsic::None && m.abis[m.calls[def.extra].abi].result == Extension::Zero;
+      // On x86-64, the functions of gcc leave the upper bits of a result undefined.
+      return m.target.isAArch64() && m.calls[def.extra].kind == Intrinsic::None &&
+             m.abis[m.calls[def.extra].abi].result == Extension::Zero;
     default:
       return false;
     }

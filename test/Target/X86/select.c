@@ -158,8 +158,13 @@ static inline void fence(int order) { __atomic_thread_fence(order); }
 N void publish(long *p, long x) { fence(__ATOMIC_RELEASE); store_atomic(p, x, __ATOMIC_RELEASE); }
 N void put(long *p, long x) { store_atomic(p, x, __ATOMIC_SEQ_CST); fence(__ATOMIC_SEQ_CST); }
 
+// The upper bits of a narrow result are undefined, as gcc leaves them.
+N unsigned wide_result(void) { return 0x10100; }
+unsigned char (*volatile result8)(void) = (unsigned char (*)(void))wide_result; unsigned short (*volatile result16)(void) = (unsigned short (*)(void))wide_result;
+
 int main(void) {
   __builtin_ia32_pause();
+  unsigned narrow8 = result8(), narrow16 = result16(); printf("%u %u\n", narrow8, narrow16);
   const int row[] = {1, 5, 9}; printf("%d %d\n", *after(row, 1, 6), *after(row, 1, 5));
   long shared[2]; publish(shared, 3); put(shared + 1, 4); printf("%ld %ld\n", shared[0], shared[1]);
   const int list[] = {36, 2, 42, 3, 0, 88, 2, 37, 0}; printf("%d %d %d\n", walk(list), walk(list + 5), walk(list + 7));
