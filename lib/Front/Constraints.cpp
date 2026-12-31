@@ -287,7 +287,7 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
         e = u.operators.resolveName(c, e);
       value = e != Bad && u.operators.checkTemporaries(c, first_node);
       if (value && r.is_noexcept)
-        value = !u.operators.throwsSince(c, first_node) && u.operators.isDestroyedQuietly(c, e);
+        value = !u.classes.canAnyThrow(c.body(), first_node) && u.operators.isDestroyedQuietly(c, e);
       if (value && r.constraint) {
         const Node n = c.node(e);
         const QualType type = n.isXValue()                           ? u.types.referenceTo(n.type, true)

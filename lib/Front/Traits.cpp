@@ -222,7 +222,7 @@ bool Traits::isConstructible(const Cx &outer, QualType type, std::span<const Qua
     u.init.initializeDirect(cx, type, args, loc);
   }
   if (!cx.failed()) {
-    is_noexcept = !throws && !u.operators.throwsSince(cx, start) &&
+    is_noexcept = !throws && !u.classes.canAnyThrow(cx.body(), start) &&
                   (type->isReference() || !element->isRecord() || is_conversion ||
                    u.decls.isNoexcept(*element->record->destructor));
     if (!element->isRecord() || type->isReference())
@@ -265,7 +265,7 @@ bool Traits::isAssignable(const Cx &outer, QualType to, QualType from, bool &is_
     for (uint32_t i = first; i != cx.body().nodes.size(); ++i)
       is_trivial &= !cx.node(NodeId(i)).is(NodeKind::Call);
   }
-  is_noexcept = !cx.failed() && !u.operators.throwsSince(cx, start);
+  is_noexcept = !cx.failed() && !u.classes.canAnyThrow(cx.body(), start);
   return !trial.failed();
 }
 

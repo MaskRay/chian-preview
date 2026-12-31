@@ -35,3 +35,27 @@ struct Silent {
 static_assert(__is_constructible(Throwing) && !__is_nothrow_constructible(Throwing));
 static_assert(__is_constructible(Silent) && __is_nothrow_constructible(Silent));
 } // namespace short_lived_references
+
+// The destructors of temporaries and of arguments can throw, too.
+namespace throwing_destructors {
+struct Loud {
+  Loud(int = 0) noexcept;
+  ~Loud() noexcept(false);
+  int i;
+};
+void byValue(Loud) noexcept;
+void byReference(const Loud &) noexcept;
+static_assert(!noexcept(byValue(1)) && !noexcept(byReference(1)));
+void function() { static_assert(!noexcept((Loud[2]){})); }
+struct FromMember {
+  int i = Loud(1).i;
+};
+struct FromCall {
+  int i = (byValue(1), 2);
+};
+struct FromOperand {
+  int i = sizeof(Loud(1));
+};
+static_assert(!__is_nothrow_constructible(FromMember) && !__is_nothrow_constructible(FromCall));
+static_assert(__is_nothrow_constructible(FromOperand));
+} // namespace throwing_destructors

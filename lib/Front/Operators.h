@@ -169,8 +169,6 @@ struct Operators : Part {
   // One of the operands is null.
   NodeId typeidOf(const Cx &cx, const TypeTree *type, const ExprTree *operand, SourceLoc loc);
   NodeId noexceptOf(const Cx &cx, const ExprTree &operand, SourceLoc loc);
-  // Whether one of the nodes from `start` on can throw.
-  bool throwsSince(const Cx &cx, uint32_t start);
   // The nodes from `start` on are in an operand that is not evaluated.
   void markUnevaluated(const Cx &cx, uint32_t start);
   // Classes that calls return in such an operand, from the node `start` on, could be destroyed. False after an error.

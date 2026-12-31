@@ -970,19 +970,6 @@ bool Operators::checkTemporaries(const Cx &cx, uint32_t start, NodeId top) {
   return true;
 }
 
-bool Operators::throwsSince(const Cx &cx, uint32_t start) {
-  bool throws = false;
-  for (uint32_t i = start; i != cx.body().nodes.size() && !throws; ++i) {
-    const Node n = cx.node(NodeId(i));
-    throws = u.classes.canThrow(cx.body(), n);
-    // So do the destructors of temporaries.
-    if (n.is(NodeKind::CompoundLiteral) && !(n.flags & Node::Unevaluated) && n.type->isRecord() &&
-        n.type->record->destructor)
-      throws |= !u.decls.isNoexcept(*n.type->record->destructor);
-  }
-  return throws;
-}
-
 bool Operators::isDestroyedQuietly(const Cx &cx, NodeId e) {
   if (e == Bad || cx.node(e).isLValue() || !cx.typeOf(e)->isRecord())
     return true;
@@ -997,7 +984,7 @@ NodeId Operators::noexceptOf(const Cx &cx, const ExprTree &tree, SourceLoc loc) 
     const NodeId e = resolveName(operand.cx, u.exprs.check(operand.cx, tree));
     if (e == Bad)
       return Bad;
-    throws = throwsSince(operand.cx, operand.first_node) || !isDestroyedQuietly(operand.cx, e);
+    throws = u.classes.canAnyThrow(operand.cx.body(), operand.first_node) || !isDestroyedQuietly(operand.cx, e);
     if (!checkTemporaries(operand.cx, operand.first_node))
       return Bad;
   }

@@ -427,8 +427,7 @@ bool Classes::isImplicitNoexcept(Fn &f) {
   if (f.is_defaulted && f.special == SpecialMember::None) {
     // A comparison is as its parts are.
     f.is_exception_known = true;
-    if (!comparesMembers(f) || !f.body ||
-        std::ranges::any_of(f.body->nodes, [&](const Node &n) { return canThrow(*f.body, n); }))
+    if (!comparesMembers(f) || !f.body || canAnyThrow(*f.body))
       return false;
     setNoexcept(u, f, true);
     return true;
@@ -462,7 +461,7 @@ bool Classes::isImplicitNoexcept(Fn &f) {
         return false;
       initializers = f.body;
     }
-    throws = std::ranges::any_of(initializers->nodes, [&](const Node &n) { return canThrow(*initializers, n); });
+    throws = canAnyThrow(*initializers);
   }
   visitSubobjects(*f.parent, kind, [&](const Record &m, const Field *field, bool is_mutable) {
     if (is_default && field && hasInitializer(*field))
@@ -515,6 +514,25 @@ bool Classes::canThrow(const Body &b, const Node &n) {
   default:
     return false;
   }
+}
+
+bool Classes::canAnyThrow(const Body &b, uint32_t start) {
+  auto is_destroyed_quietly = [&](QualType type) {
+    type = elementOf(type);
+    return !type->isRecord() || !type->record->destructor || u.decls.isNoexcept(*type->record->destructor);
+  };
+  for (uint32_t i = start; i != b.nodes.size(); ++i) {
+    const Node n = b[NodeId(i)];
+    if (n.flags & Node::Unevaluated)
+      continue;
+    if (canThrow(b, n) || (n.is(NodeKind::CompoundLiteral) && !is_destroyed_quietly(n.type)))
+      return true;
+    if (n.is(NodeKind::Call) || n.is(NodeKind::Construct))
+      for (NodeId arg : n.is(NodeKind::Call) ? b.list(n) : b.argsOf(n))
+        if (!b[arg].isLValue() && !is_destroyed_quietly(b[arg].type))
+          return true;
+  }
+  return false;
 }
 
 //===----------------------------------------------------------------------===//

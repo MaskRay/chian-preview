@@ -104,8 +104,11 @@ struct Classes : Part {
   bool isImplicitNoexcept(Fn &f);
   // Whether the destructors of the bases and fields throw nothing.
   bool destroysNoexcept(const Record &r);
-  // Whether the node itself can end with an exception.
+  // Returns whether the node itself can end with an exception, without its operands and the destructors of temporaries.
   bool canThrow(const Body &b, const Node &n);
+  // Returns whether one of the evaluated nodes from `start` on, or the destructor of a temporary or an argument that
+  // one of them creates, can end with an exception.
+  bool canAnyThrow(const Body &b, uint32_t start = 0);
   // using Base::Base; makes a constructor for each one of the base: those that are no templates are in Class::implicit.
   bool inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc loc);
   Fn *inheritConstructor(Class &c, Function &g, SourceLoc loc);
