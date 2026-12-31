@@ -91,6 +91,11 @@ struct Loc {
   int operator()(const char *_Nonnull f = __builtin_FILE()) const;
 };
 int f(int *_Nullable p, int *_Null_unspecified q) { return *p; }
+// Of a class, between its attributes too.
+template <class S> class _Nullable Owner;
+template <class S> class [[deprecated]] _Nullable __attribute__((unused)) Owner {};
+struct _Nullable Handle { int fd; };
+int g(Handle h) { return h.fd; }
 } // namespace nullability
 
 namespace restrict_methods {

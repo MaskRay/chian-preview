@@ -1970,6 +1970,11 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
   next();
   std::vector<AttributeTree> attributes;
   parseAttributes(attributes, AttributePlaces::OnClass);
+  // "class _Nullable unique_ptr" says what the objects of the class can be.
+  while (at(Tok::Nullability) && t->ident->name == "_Nullable") {
+    next();
+    parseAttributes(attributes, AttributePlaces::OnClass);
+  }
   if (is_failed)
     return nullptr;
   std::vector<TemplateList> lists;
