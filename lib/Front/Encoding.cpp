@@ -429,13 +429,13 @@ const Decl *Encoder::declOf(const NameTree &n, bool &is_overloaded) {
   return targetOf(found[0]);
 }
 
-// What a name behind the open class around it finds, if all instances have that: a member of the class or of its bases
-// that depend on nothing. Null for overloaded functions and members of objects.
+// Returns the static member or enumerator that `n`, e.g. S::ok, names in the current instantiation S: a member of S or
+// of a base that is not dependent. Returns null for overloaded functions, and if a dependent base can have the member.
 const Decl *Encoder::currentMember(const NameTree &n) {
   const NameTree *const s = n.scope();
   if (n.has_args || !s || !s->symbol || s->isQualified())
     return nullptr;
-  // Most names are those of other templates. An alias of the class is a member of it.
+  // Skip the lookup for names of other templates. A class member can be an alias of the class.
   bool may_be_current = s->symbol->is_injected || (s->symbol->scope && s->symbol->scope->kind == Scope::Class);
   for (const Env *env = cx.env; env && !may_be_current; env = env->outer)
     may_be_current = env->kind == Env::OfClass && env->cls->is_open && env->cls->tmpl && env->cls->tmpl->tree &&
@@ -865,8 +865,8 @@ QualType Encoding::typeOf(const Cx &cx, const TypeTree &t) {
 // Constraints in names
 //===----------------------------------------------------------------------===//
 
-// `env`, with parameters that stand for themselves in place of all arguments. Locals of instances stay, but the
-// parameters of a function are those of its template.
+// Returns `env` with all template parameters open. In a Frame, the function parameters are replaced by those of the
+// function template; other local declarations are still those of the instance.
 const Env *Encoding::openOf(const Env *env) {
   if (!env)
     return nullptr;
@@ -893,7 +893,8 @@ const Env *Encoding::openOf(const Env *env) {
   return &u.envs.emplace_back(own);
 }
 
-// The class of a lambda in an instance once more, in the template.
+// Creates the closure type `c` of an instance once more with all template parameters around it open. Returns null if
+// the lambda is not in an instance.
 Class *Encoding::openClosure(const Class &c) {
   bool has_args = false;
   for (const Env *env = c.inner->outer; env; env = env->outer)
@@ -1000,7 +1001,7 @@ void Encoding::encodeConstraints(Fn &f, Tmpl *t) {
   if (open.is_friend)
     cx.access_class = open.around;
   if (t) {
-    // Of a lambda in an instance, only the constraints are written as in the template.
+    // The mangled name of a lambda in an instance has the arguments in the parameter types, but not in the constraints.
     const TemplateParams written = is_closure ? given->params : t->params;
     const std::span<TemplateParam> params = u.arena.copy(written);
     for (size_t i = 0; i != params.size(); ++i)
@@ -1023,7 +1024,7 @@ void Encoding::constraintsOf(const Entity &entity) {
     if (d->kind != DeclKind::Function)
       continue;
     auto *f = const_cast<Fn *>(as<Fn>(d));
-    // The conversion of a lambda to a pointer has the clause of the operator.
+    // The mangled name of the conversion function to a pointer has the requires-clause of the operator().
     if (f->function_kind == FunctionKind::Conversion && f->lambda_link() && !f->instance && !f->constraints())
       if (Function *const op = f->lambda_link()->lambda_link(); op && !op->instance) {
         constraintsOf(*op);

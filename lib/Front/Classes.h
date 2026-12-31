@@ -173,7 +173,7 @@ struct Emission : Part {
   bool hasDefinition(const Var &v);
   // Whether code must run for a static variable: its initialization, or what registers its destructor.
   bool needsInitializer(const Variable &v);
-  // Sets `v.has_constant_destruction`, after `v.has_dynamic_init`.
+  // Sets `v.has_constant_destruction`. `v.has_dynamic_init` must be set before.
   void noteDestruction(Variable &v);
   // The variable has its value. `out`: the statements of the block that it is in, or null.
   void defineStatic(const Cx &cx, Variable &v, SourceLoc loc, SmallVector<NodeId> *out);

@@ -59,7 +59,7 @@ void Types::noteWritten(const Cx &cx, const Decl &d, const TypeTree &t, QualType
   own.errors = &quiet, own.ignores_access = true;
   if (!own.state)
     own.state = &scratch.state;
-  // By now "typedef typename D::N N;" of the class D can find itself.
+  // In a class D, "typedef typename D::N N;" can find itself, as N is a member of D by now.
   if (const WrittenType *const w = written(own, t, type); w && w->alias != &d)
     u.unit.written->types[&d] = w;
   if (d.kind == DeclKind::Typedef && member_of)

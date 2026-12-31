@@ -84,8 +84,8 @@ enum class NodeKind : uint8_t {
   VAArg,
   // decl: the variable that it initializes, a: InitList or its value.
   CompoundLiteral,
-  // b, c: the entries in Body::inits. What none of them sets is 0. extra: ZeroFirst if it has none and only clears the
-  // space for the entries after it.
+  // b, c: the entries in Body::inits. Bytes without an entry are 0. extra: ZeroFirst for a list without entries that
+  // sets its space to 0 before the entries that follow it in the enclosing list.
   InitList,
   // a: a Block, b: the value, or None.
   StatementExpr,
@@ -199,7 +199,7 @@ enum class NodeKind : uint8_t {
 
 inline bool isExpression(NodeKind k) { return k < NodeKind::Null; }
 
-// What [[likely]] and [[unlikely]] say.
+// The attribute [[likely]] or [[unlikely]] of a substatement, or Unknown if there is none.
 enum class Likelihood : uint8_t { Unknown, Likely, Unlikely };
 inline Likelihood opposite(Likelihood x) {
   return x == Likelihood::Unknown ? x : x == Likelihood::Likely ? Likelihood::Unlikely : Likelihood::Likely;

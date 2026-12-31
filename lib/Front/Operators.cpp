@@ -75,7 +75,8 @@ static bool isClosureConst(const Function &f) {
   return (self->isReference() ? self.element() : f.params[0]->type).isConst();
 }
 
-// A function is captured by reference, so it does not become const.
+// Returns the type of the copy that a lambda has of an entity of type `type`. `is_const`: the lambda is not mutable. A
+// function type gets no const, as functions are captured by reference.
 static QualType copiedType(Unit &u, QualType type, bool is_const) {
   return is_const && !type->isFunction() ? u.types.qualified(type, QualType::Const) : type;
 }
@@ -1697,7 +1698,8 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       return cx.fail(loc, "left operand to ? is '" + u.print(ta) + "', but right operand is '" + u.print(tb) + "'");
     return finish(u.types.voidType(), 0);
   }
-  // Objects that only differ in qualifiers: the one with fewer becomes like the other.
+  // [expr.cond]/4: operands whose types only differ in cv-qualifiers. Convert the less qualified one to the type of the
+  // other.
   if (!u.overloading.isSame(ta, tb) && u.overloading.isSameUnqualified(ta, tb) && category(a) &&
       category(a) == category(b)) {
     const bool is_b = u.overloading.isReferenceCompatible(ta, tb);
@@ -1725,7 +1727,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       if (y.isLValue()) {
         const QualType reference = u.types.referenceTo(y.type, y.isXValue());
         const Conversion k = u.overloading.conversionTo(cx, from, reference);
-        // It has to bind directly.
+        // [expr.cond]/4.1: the reference must bind directly.
         if (is_usable(k) &&
             (u.overloading.isReferenceRelated(y.type, x.type)
                  ? x.isLValue()
@@ -1759,7 +1761,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     if (ab || ba) {
       NodeId &value = ab ? a : b;
       const QualType to = ab ? ab : ba;
-      // As in clang, an object that only gets more qualifiers keeps its value category.
+      // An xvalue that is only converted to a more qualified type stays an xvalue, as in clang.
       const bool stays_xvalue = cx.node(value).isXValue() && u.overloading.isSameUnqualified(ta, tb);
       value = to->isReference() ? u.init.referTo(cx, u.init.bindReference(cx, to, value, loc), loc)
                                 : u.init.convertCopy(cx, to, value, "converting to", loc);

@@ -241,8 +241,8 @@ NodeId Constants::constantNode(const Cx &cx, const ConstantValue &value, QualTyp
   return u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, p);
 }
 
-// Adds the parts of an object of the type at `at` that are not 0, and pointers to members also if they are. Returns
-// false if one cannot be a constant.
+// Appends the subobjects of the `type` object at offset `at` in `o` whose value is not 0, and all pointers to members.
+// Returns false if a value cannot be a constant.
 bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uint64_t at, std::vector<Init> &out,
                              SourceLoc loc) {
   if (type->kind == TypeKind::Atomic)

@@ -40,7 +40,8 @@ struct ConstantObject {
   // As it was declared, if that is known. Heap: of an element.
   QualType type;
   std::unique_ptr<uint8_t[]> storage;
-  // Of a variable: its type. Its mutable members may only be accessed while the evaluation that creates them runs.
+  // For a variable, its type, otherwise null. A constant expression may access the mutable members of a variable only
+  // if their lifetime began within it.
   QualType mutable_in;
 
   explicit ConstantObject(Kind kind, uint64_t size = 0);
@@ -259,8 +260,8 @@ public:
   // The value of a class or an array; null if it is not constant.
   std::unique_ptr<ConstantObject> evaluateObject(const Body &body, NodeId n);
   // Whether its destructor can run at compile time; type: that of the object.
-  // As in clang, the destruction may not read or write the mutable members of a `variable`, and nothing of it if it is
-  // neither const nor constexpr.
+  // `variable`: the variable that is the object, or null. As in clang, the destructor may not access the mutable
+  // members of a variable, nor any member if the variable is neither const nor constexpr.
   bool hasConstantDestruction(const ConstantObject &object, QualType type, SourceLoc loc,
                               const Variable *variable = nullptr);
   // Runs the initializer of a variable; what it is must not matter. Null if it is not constant.

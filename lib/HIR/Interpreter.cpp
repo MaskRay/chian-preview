@@ -213,7 +213,8 @@ bool Interpreter::isInObject(const Place &p, QualType type) {
          !sizeOf(type);
 }
 
-// Whether the bytes [begin, end) of an object of the type, or of an array of them, have some of a mutable member.
+// Whether the bytes [begin, end) of an object of type `t` overlap a mutable member. For an array, the bytes can be in
+// several elements.
 static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end) {
   while (t->isArray())
     t = t.element();

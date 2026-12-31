@@ -623,7 +623,7 @@ bool Lookup::scopeType(const Cx &cx, const NameTree &n, QualType &type) {
   if (const Class *c = localClass(cx, n))
     return bool(type = c->type);
   auto complete = [&] {
-    // Not the class that the name is in: to complete it may need the type that is asked for.
+    // Do not complete a class that the name is in: that can need the type of this name.
     if (type && type->isRecord() && !cx.is_encoded && !isInside(cx, *type->record))
       defineFriends(as<Class>(*type->record));
     return bool(type);

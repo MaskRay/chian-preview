@@ -2628,7 +2628,7 @@ void Parser::parseClassBody(ClassTree &c) {
   std::vector<DeclTree *> members;
   const size_t first_open = open_classes.size();
   const bool is_whole = parseMembers(c, members);
-  // Before endClasses() reserves the numbers of the bodies, which see the whole class.
+  // Set end_order before endClasses() reserves the orders of the member function bodies, where the class is complete.
   c.end_order = u.num_orders;
   OwnedVec<Delayed> late_ones;
   if (is_outermost)

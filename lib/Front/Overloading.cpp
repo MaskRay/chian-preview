@@ -71,7 +71,7 @@ bool Overloading::addsQualifiers(QualType from, QualType to) {
 bool Overloading::isBaseOf(QualType base, QualType derived) {
   if (!base->isRecord() || !derived->isRecord() || base->canonical == derived->canonical)
     return false;
-  // Between its braces a class has its bases already.
+  // The bases of a class are known from its opening brace on, before the class is complete.
   if (auto &c = as<Class>(*derived->record); !u.decls.complete(c))
     u.decls.completeBases(c);
   return isDerivedFrom(*derived->record, *base->record) && !u.endsLater(derived, /*has_bases=*/true);
@@ -644,7 +644,8 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       const bool is_bound = to->isReference() && isReferenceCompatible(target, value);
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        // [dcl.init.ref]/5: no object is read for an rvalue reference, but an array can become a pointer.
+        // [dcl.init.ref]/5: a reference that the function returns must bind directly to an rvalue reference, without an
+        // lvalue-to-rvalue conversion. Array-to-pointer and function-to-pointer conversions are allowed.
         const bool is_read = !is_bound && type->isReference() && !is_for_const;
         const bool is_pointer = value->isFunction() || (value->isArray() && target->isPointer());
         if (to->isLValueReference() ? !gives_lvalue : (gives_lvalue || is_read) && !is_pointer) {
@@ -1619,7 +1620,7 @@ bool Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, 
       out.push_back(t);
   };
   if (type->kind == TypeKind::Overload) {
-    // A template on the other side can convert to the type of the only function.
+    // In "x == f", a conversion function template of x can convert to the type of f if f is not overloaded.
     if (const Function *f = onlyFunction(cx, e); f && (!f->parent || f->is_static_member))
       add_type(f->type);
     return true;

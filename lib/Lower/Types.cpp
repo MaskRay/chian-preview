@@ -48,7 +48,8 @@ TypeId Lowering::integerType(unsigned bits) {
   case 128:
     return i128;
   default:
-    return m.getIntType(bits); // 3, 5, 6 or 7 bytes of an object in a register.
+    // An argument or result of 3, 5, 6 or 7 bytes that is passed in a register.
+    return m.getIntType(bits);
   }
 }
 

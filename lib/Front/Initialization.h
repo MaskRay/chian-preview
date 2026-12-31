@@ -45,7 +45,7 @@ struct Overloading : Part {
   void findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found);
   // `to`: without a reference, or a reference that can bind to the result directly.
   // `only_values`: of the conversion functions, only those that return the type itself.
-  // `is_for_const`: `to` is an rvalue reference in place of a const lvalue reference.
+  // `is_for_const`: a const lvalue reference is initialized, and `to` is the rvalue reference that stands for it.
   Conversion userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values = false,
                             bool is_for_const = false);
   // Of the object that a member function is called on.
@@ -228,9 +228,11 @@ struct Initialization : Part {
   NodeId zeroValue(const Cx &cx, QualType type, SourceLoc loc);
   // Whether an object with the value 0 does not consist of bytes that are 0.
   bool hasMemberPointer(QualType type);
-  // Whether null pointers in the first member of the union are to be cleared before `f` gets its parts.
+  // Whether the space of the union member `f` must be set to 0 first, because the zero value of the union has a null
+  // pointer to a member, which is -1.
   static bool needsClearing(const Record &r, const Field &f);
-  // A list for the space of a union's member, whose parts follow.
+  // Returns an InitList with ZeroFirst that sets the space of the union member `f` to 0. The entries for the subobjects
+  // of `f` follow it.
   NodeId clearedMember(const Cx &cx, const Field &f, SourceLoc loc);
   NodeId zeroWithMemberPointers(const Cx &cx, QualType type, SourceLoc loc);
   NodeId initList(const Cx &cx, QualType type, std::span<const Init> entries, SourceLoc loc,

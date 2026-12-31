@@ -1054,7 +1054,7 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
           !c.function->type.element()->isInteger() && !c.function->type.element()->isReference())
         return cx.failTo(loc, "conversion from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(known) +
                                   "' is not allowed in a converted constant expression");
-    // The name of a function has no class before the conversion.
+    // Overloaded functions, e.g. &S::f, are no member pointer before the conversion chooses one of them.
     const bool has_class = cx.typeOf(e)->isMemberPointer();
     e = u.init.convertCopy(cx, known, e, "converting a template argument to", loc);
     if (e == Bad)

@@ -37,7 +37,7 @@ void FunctionLowering::branch(OpId condition, LabelId if_true, LabelId if_false,
     return;
   if (f[condition].opc == Opcode::ConstInt)
     return branch(f.constBits(condition) ? if_true : if_false);
-  // As from __builtin_expect.
+  // clang gives [[likely]] the branch weights of __builtin_expect, 2000 to 1.
   const uint32_t p = likelihood == Likelihood::Unknown ? 0 : toProbability(2000, 1);
   append(Opcode::CondBr, l.void_type, 0, {condition}, likelihood == Likelihood::Unlikely ? invertProbability(p) : p);
   setSuccessors(std::array{if_true, if_false});

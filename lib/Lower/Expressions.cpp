@@ -208,7 +208,7 @@ void FunctionLowering::branchOn(NodeId id, LabelId if_true, LabelId if_false, Li
   case NodeKind::LogicalOr: {
     const LabelId second = newLabel();
     const BlockId before = block, outer_conditional = conditional_block;
-    // Both parts of a && that is likely are, but either can be why it is not.
+    // If "a && b" is likely, so are a and b. If it is unlikely, nothing is known about a.
     const bool is_and = n.is(NodeKind::LogicalAnd);
     const Likelihood first =
         likelihood == (is_and ? Likelihood::Likely : Likelihood::Unlikely) ? likelihood : Likelihood::Unknown;
@@ -1183,7 +1183,7 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
   }
 
   std::vector<Init> rest;
-  // Whether parts that are 0 are done: not on top of null pointers to members, which are -1.
+  // The object has been set to 0, so entries with the value 0 need no store. Null pointers to members are -1.
   bool is_zero = false;
   // Few parts are stored one by one if one is not known: a copy of the object would wait for a store on top of others.
   const size_t num_unknown = inits.size() - num_constants;

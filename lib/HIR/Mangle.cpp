@@ -1038,7 +1038,7 @@ static bool isConverted(const TemplateArg &a) {
 
 void Mangler::address(const TemplateArg &a) {
   const bool is_whole = isWhole(a);
-  // Of a pointer to a member of a base or a derived class.
+  // The class that has the member. It can be a base or a derived class of the class in the pointer type.
   const Record *const own = !a.type->isMemberPointer()         ? nullptr
                             : a.decl->kind == DeclKind::Field ? memberClass(as<Field>(*a.decl)).first
                                                               : as<Function>(a.decl)->parent;
@@ -1107,7 +1107,8 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
   auto in_range = [&](uint64_t begin, uint64_t size, const Field *f) {
     return std::find_if(all.begin(), all.end(), [&](const Init &i) {
       const Node &n = body[i.value];
-      // A null pointer to a member is written as if it had no part. A list only clears the space for others.
+      // Ignore null pointers to members (-1), which are mangled like other zero values, and an InitList with ZeroFirst,
+      // which has no value.
       if (n.is(NodeKind::String) || n.is(NodeKind::InitList) ||
           (n.is(NodeKind::IntConst) && n.type->isMemberPointer() && int64_t(n.int_value) == -1))
         return false;

@@ -505,7 +505,7 @@ struct Cx {
   bool is_default_argument = false;
   // In the initializer of a capture. Outside of functions, a lambda in it has no name that other files can refer to.
   bool is_in_capture = false;
-  // A name is only written down, for another file or to compare it, which completes no class.
+  // A type is only encoded for debug information, an index or a comparison. Lookup must not complete classes for that.
   bool is_encoded = false;
 
   Body &body() const { return state->body; }
@@ -919,7 +919,7 @@ struct Templates : Part {
   bool argOfParam(const Cx &cx, const Symbol &s, TemplateArg &a);
   // Returns a template parameter as a dependent argument. `level`: the number of open lists around its list.
   TemplateArg dependentArg(const TemplateParam &p, unsigned level, unsigned index);
-  // The parameters that have `args`, for a list in `outer`.
+  // Returns the open parameters that `args` are the arguments for. `outer`: the Env around their list.
   std::span<const TemplateArg> openArgs(std::span<const TemplateArg> args, const Env *outer);
   // Returns `env` with the instances around it replaced by their open classes, so that C<N> and C<M> stay different in
   // A<0, 0>.
@@ -1524,13 +1524,14 @@ public:
   QualType va_list_type;
   Function *operator_new[2] = {}, *operator_delete[2] = {};
   uint32_t num_orders = 0;
-  // The order of the code that is analyzed, which can be long after it was read. at_reader: num_orders, while the parser
-  // reads something that waited. sees_all: in instances and at the end of the file.
+  // The order (see Symbol::order) of the function body that is being analyzed, which can be long after it was parsed.
+  // Set by checkBody() and withReader(). at_reader: use num_orders, as the parser is reading a waiting declaration.
+  // sees_all: in instances and outside of bodies, where all declarations count.
   static constexpr uint32_t sees_all = ~0u, at_reader = ~0u - 1;
   uint32_t seen_order = sees_all;
-  // Whether the class `type`, or that of the elements of an array, ends behind the code that is analyzed, where it is
-  // incomplete. Only for questions that both answers are valid for, not for errors: classes are sometimes completed
-  // earlier than in clang. `has_bases`: it is enough that the bases are known, as they are between the braces.
+  // Whether `type`, a class or an array of a class, is still incomplete at seen_order, although the class has been
+  // completed since. `has_bases`: compare with the opening brace, from which on the bases are known. Do not report an
+  // error for this result: classes are sometimes completed earlier than in clang.
   bool endsLater(QualType type, bool has_bases = false) const {
     if (seen_order == sees_all)
       return false;

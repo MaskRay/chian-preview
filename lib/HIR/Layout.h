@@ -19,7 +19,8 @@ bool hasMemberPointer(QualType t);
 void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint64_t)> &fn);
 // Sets the bits in `bits`, the first of each byte being the lowest, that an object of the type at `at` has values in.
 void markValueBits(QualType t, uint64_t at, std::span<uint8_t> bits, bool is_base = false);
-// The field, also of a base, that a pointer to a data member with this value means, the first one of a union, or null.
+// Returns the field at `offset` that a pointer to a data member of the type `pointer` can point to, possibly in a base.
+// In a union, returns the first such member. Returns null if there is none.
 const Field *fieldAt(QualType pointer, int64_t offset);
 
 // The member of the class around `r` that `r` is the type of, if that is an anonymous union or structure, or null.
