@@ -563,9 +563,7 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
     v = number(t);
     break;
   case Tok::Char: {
-    TextLiteral c;
-    c.encoding = encodingOf(textOf(t));
-    decodeLiteral(textOf(t), c);
+    const TextLiteral c = decodeCharacter(textOf(t));
     if (c.error)
       fail(t.loc, c.error);
     v = {uint64_t(characterValue(c)), c.encoding == Encoding::UTF16 || c.encoding == Encoding::UTF32};

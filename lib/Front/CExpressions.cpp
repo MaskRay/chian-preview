@@ -171,10 +171,7 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return type && nodes.requireComplete(cx, type, loc) ? offsetInC(cx, *e.a(), type, loc) : Bad;
   }
   case ExprKind::Character: {
-    const std::string_view source = textOf(cx.base[e.extent.at]);
-    TextLiteral literal;
-    literal.encoding = encodingOf(source);
-    decodeLiteral(source, literal);
+    const TextLiteral literal = decodeCharacter(textOf(cx.base[e.extent.at]));
     if (literal.error)
       return cx.fail(loc, literal.error);
     int64_t value = characterValue(literal);

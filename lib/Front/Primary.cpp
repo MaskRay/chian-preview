@@ -184,10 +184,7 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
 //===----------------------------------------------------------------------===//
 
 NodeId Expressions::character(const Cx &cx, const ExprTree &e, SourceLoc loc) {
-  const std::string_view source = textOf(cx.base[e.extent.at]);
-  TextLiteral literal;
-  literal.encoding = encodingOf(source);
-  decodeLiteral(source, literal);
+  const TextLiteral literal = decodeCharacter(textOf(cx.base[e.extent.at]));
   if (literal.error)
     return cx.fail(loc, literal.error);
   const bool is_plain = literal.encoding == lamvil::Encoding::None;

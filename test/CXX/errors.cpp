@@ -1,5 +1,5 @@
 // Wrong programs, and names that could mean a skipped template.
-// RUN: seq 81 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
+// RUN: seq 83 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
 namespace a { int x; int f(int); }
 namespace b { int x; int f(int); }
 template <class T> T twice(T x) { return x + x; }
@@ -215,4 +215,11 @@ union U { int a, b; }; constexpr int U::*p[] = {&U::b}; template <int U::*> int 
 #elif N == 81
 struct P { int P::*p; int a, b; }; template <P> int f() { return 1; } int i = f<P{&P::a}>() + f<P{&P::b}>(); int j = k;
 // CHECK: 81: use of undeclared identifier 'k'
+#elif N == 82
+int i = '';
+// CHECK: 82: empty character constant
+#elif N == 83
+#if u'ab'
+#endif
+// CHECK: 83: Unicode character literals may not contain multiple characters
 #endif

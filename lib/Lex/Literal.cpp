@@ -24,12 +24,14 @@ static void appendCodePoint(uint32_t c, TextLiteral &out) {
     u.push_back(c);
     return;
   case 2:
+    out.has_sequence |= c >= 0x10000;
     if (c >= 0x10000)
       u.insert(u.end(), {0xd800 + ((c - 0x10000) >> 10), 0xdc00 + ((c - 0x10000) & 0x3ff)});
     else
       u.push_back(c);
     return;
   default:
+    out.has_sequence |= c >= 0x80;
     if (c < 0x80)
       u.push_back(c);
     else if (c < 0x800)
@@ -165,6 +167,8 @@ void decodeLiteral(std::string_view text, TextLiteral &out) {
     if (c == '\\' && !is_raw) {
       p = decodeEscape(p, end, out);
     } else if (c < 0x80 || out.unitSize() == 1) {
+      // A byte alone is a character of another encoding, as Latin-1.
+      out.has_sequence |= c >= 0xc0 && p < end && (*p & 0xc0) == 0x80;
       if (!(is_raw && c == '\r'))
         out.units.push_back(c);
     } else {
@@ -179,6 +183,23 @@ void decodeLiteral(std::string_view text, TextLiteral &out) {
       appendCodePoint(value, out);
     }
   }
+}
+
+TextLiteral decodeCharacter(std::string_view text) {
+  TextLiteral literal;
+  literal.encoding = encodingOf(text);
+  decodeLiteral(text, literal);
+  if (literal.error)
+    return literal;
+  if (literal.units.empty())
+    literal.error = "empty character constant";
+  else if (literal.has_sequence)
+    literal.error = "character too large for enclosing character literal type";
+  else if (literal.units.size() > 1 && literal.encoding == Encoding::Wide)
+    literal.error = "wide character literals may not contain multiple characters";
+  else if (literal.units.size() > 1 && literal.encoding != Encoding::None)
+    literal.error = "Unicode character literals may not contain multiple characters";
+  return literal;
 }
 
 int64_t characterValue(const TextLiteral &literal) {

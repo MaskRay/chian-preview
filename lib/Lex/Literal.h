@@ -12,6 +12,8 @@ struct TextLiteral {
   // Bytes, or units of 2 or 4 bytes for the wide encodings.
   std::vector<uint32_t> units;
   std::string_view suffix;
+  // Whether a character takes more than one unit.
+  bool has_sequence = false;
   // Null if the literal is valid.
   const char *error = nullptr;
   unsigned unitSize() const {
@@ -23,6 +25,8 @@ struct TextLiteral {
 Encoding encodingOf(std::string_view text);
 // Appends the units of a character or string literal in `out.encoding`.
 void decodeLiteral(std::string_view text, TextLiteral &out);
+// Those of the character constant `text`.
+TextLiteral decodeCharacter(std::string_view text);
 // The value of a character constant as an int, or as its type for the wide ones.
 int64_t characterValue(const TextLiteral &literal);
 } // namespace lamvil
