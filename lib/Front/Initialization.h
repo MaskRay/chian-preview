@@ -280,7 +280,7 @@ struct Initialization : Part {
   NodeId initializeList(const Cx &cx, QualType type, NodeId list, InitKind kind, SourceLoc loc,
                         bool is_whole_variable = false);
   // Values in lists have to fit. False after an error.
-  bool checkNarrowing(const Cx &cx, NodeId e, QualType type);
+  bool checkNarrowing(const Cx &cx, NodeId e, QualType type, bool with_explicit = false);
   enum class Narrowing { None, Type, Value };
   // Whether a number loses something as the type `type`. `v`: the value of `e` if that decides.
   Narrowing narrowing(const Cx &cx, NodeId e, QualType type, ConstantValue &v);

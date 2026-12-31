@@ -478,3 +478,27 @@ struct S : To<Array &> {
 };
 static_assert(static_cast<int *&&>(S()) == nullptr);
 } // namespace types_of_explicit_conversions
+
+// A list with one element initializes a scalar or a reference directly in T{x}, so explicit functions count.
+namespace explicit_functions_in_lists {
+struct Number {
+  explicit operator int() const;
+  operator double() const;
+};
+struct FromInt {
+  explicit FromInt(int);
+};
+Number number;
+int scalar{number};
+const int &variable{number};
+const FromInt &from_int{1};
+struct Member {
+  const int &reference;
+  Member() : reference{number} {} // expected-error {{reference member 'reference' binds to a temporary object whose lifetime would be shorter than the lifetime of the constructed object}}
+};
+template <class T, class U> concept Braces = requires(U x) { T{x}; };
+static_assert(Braces<const int &, Number> && Braces<int &&, Number> && !Braces<int &, Number>);
+static_assert(Braces<const FromInt &, int> && !Braces<const long &, types_of_explicit_conversions::To<int>>);
+const int &copied = {number}; // expected-error {{type 'double' cannot be narrowed to 'int' in initializer list}}
+const FromInt &also_copied = {1}; // expected-error {{chosen constructor is explicit in copy-initialization}}
+} // namespace explicit_functions_in_lists

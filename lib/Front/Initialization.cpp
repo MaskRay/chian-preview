@@ -561,7 +561,7 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
       return cx.fail(loc, "non-const lvalue reference to type '" + u.print(target) +
                               "' cannot bind to an initializer list temporary");
     QualType object_type = u.types.unqualified(target);
-    NodeId value = initializeList(cx, object_type, e, InitKind::Copy, loc);
+    NodeId value = initializeList(cx, object_type, e, with_explicit ? InitKind::Direct : InitKind::Copy, loc);
     if (cx.failed())
       return Bad;
     if (value == NodeId::None)
@@ -1028,7 +1028,7 @@ NodeId Initialization::initialize(const Cx &cx, QualType &type, NodeId e, InitKi
     return u.nodes.open(cx, loc);
   NodeId value;
   if (type->isReference())
-    value = bindReference(cx, type, e, loc);
+    value = bindReference(cx, type, e, loc, /*with_explicit=*/kind == InitKind::Direct);
   else if (type->isArray())
     value = initializeArray(cx, type, e, loc);
   else if (cx.node(e).is(NodeKind::BracedList))
@@ -1628,7 +1628,7 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
   if (list == Bad)
     return Bad;
   if (type->isReference())
-    return bindReference(cx, type, list, loc);
+    return bindReference(cx, type, list, loc, /*with_explicit=*/kind == InitKind::Direct);
   if (type->isArray()) {
     QualType array = type;
     return initializeArray(cx, array, list, loc);
@@ -1733,14 +1733,14 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     checkNarrowing(cx, items[0], type->enumeration->underlying);
     return cx.failed() ? Bad : u.nodes.cast(cx, u.nodes.rvalue(cx, items[0]), type);
   }
-  checkNarrowing(cx, items[0], type);
+  checkNarrowing(cx, items[0], type, /*with_explicit=*/kind == InitKind::Direct);
   if (cx.failed())
     return Bad;
   return kind == InitKind::Direct ? initializeDirect(cx, type, items, loc)
                                   : convertCopy(cx, type, items[0], "initializing", loc);
 }
 
-bool Initialization::checkNarrowing(const Cx &cx, NodeId e, QualType type) {
+bool Initialization::checkNarrowing(const Cx &cx, NodeId e, QualType type, bool with_explicit) {
   if (e == Bad)
     return false;
   if (cx.node(e).is(NodeKind::BracedList) || cx.node(e).is(NodeKind::OverloadSet))
@@ -1749,7 +1749,7 @@ bool Initialization::checkNarrowing(const Cx &cx, NodeId e, QualType type) {
     type = type.element();
   if (cx.typeOf(e)->isRecord() && type->isReal()) {
     // What the conversion function gives is what may not fit.
-    const Conversion c = u.overloading.userConversion(cx, e, type, /*with_explicit=*/false);
+    const Conversion c = u.overloading.userConversion(cx, e, type, with_explicit);
     if (!c.function || c.is_ambiguous || c.function->function_kind != FunctionKind::Conversion ||
         u.overloading.isSame(c.function->type.element().unqualified(), type.unqualified()))
       return !cx.failed();
