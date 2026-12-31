@@ -73,7 +73,7 @@ Operation *Allocator::foldOperandReload(RegAllocState &s, Operation &op, unsigne
   if (isArbitrary(v))
     return nullptr;
   Value *original = origin(v);
-  if (s.reg_of.contains(original) || !s.in_memory.contains(original) || !spill_infos.contains(original) ||
+  if (s.current.contains(original) || !s.in_memory.contains(original) || !spill_infos.contains(original) ||
       isRematerializable(original))
     return nullptr;
   // Repeated inputs must die here: folding would otherwise only move their
@@ -124,9 +124,9 @@ SmallVector<unsigned, 16> Allocator::registersLivingOn(RegAllocState &s, Operati
     if (o->last_use)
       dying.insert(origin(o->get()));
   SmallVector<unsigned, 16> living_on;
-  for (auto &[v, reg] : s.reg_of)
+  for (auto &[v, current] : s.current)
     if (!dying.contains(v))
-      living_on.push_back(reg);
+      living_on.push_back(current->type.reg);
   return living_on;
 }
 
@@ -138,9 +138,8 @@ void Allocator::allocateBlock(RegAllocState &s, Block &b) {
   // An argument nothing reads would hold its register to the end of the
   // block and be spilled across calls on the way.
   for (Value *argument : b.arguments) {
-    unsigned reg = s.getRegister(argument);
-    if (reg && !argument->hasUses() && !live->isLiveOut(b, *argument))
-      freeRegister(s, argument, reg);
+    if (!argument->hasUses() && s.current.contains(argument) && !live->isLiveOut(b, *argument))
+      freeRegister(s, argument, s.getRegister(argument));
   }
 
   for (unsigned index = 0; index < b.operations.size(); ++index) {
@@ -159,28 +158,44 @@ void Allocator::allocateBlock(RegAllocState &s, Block &b) {
       s.instructions_inserted = false;
     }
   }
-  assert(all_of(s.reg_of, [&](const auto &e) { return live->isLiveOut(b, *e.first); }) &&
+  assert(all_of(s.current, [&](const auto &e) { return live->isLiveOut(b, *e.first); }) &&
          "a register holds a value that dies in the block");
 }
 
+// The argument that names v at the entry of b. Its operands and its register are still to be set.
+Value &Allocator::addBoundaryParameter(Block &b, Value *v) {
+  const unsigned reg_class = v->type.kind == Constraint::RegClass ? v->type.reg_class : target.getCopyClass(*v);
+  Value &parameter = b.addArgument(reg_class != no_class ? target.getStandInType(*v, reg_class) : v->type);
+  for (BlockEdge *edge : b.ins)
+    edge->addOperand();
+  standIn(&parameter, v);
+  boundary_parameters[b.number][v] = &parameter;
+  return parameter;
+}
+
 // Start the allocation of a block from the state its edges agreed on. A
-// value that lives in gets an argument of the block that names it there.
-void Allocator::seedState(RegAllocState &s, AllocState &entry) {
+// value that lives in keeps its name if all edges bring the same one in the
+// same register, or gets an argument of the block that names it there.
+void Allocator::seedState(RegAllocState &s, const EntryLocations &entry) {
   Block &b = s.b;
   s.in_memory = entry.in_memory;
-  auto &parameters = boundary_parameters[b.number];
-  for (auto &[v, reg] : entry.reg_of) {
-    Value *current = v;
-    if (v->getBlock() != &b) {
-      unsigned reg_class = v->type.kind == Constraint::RegClass ? v->type.reg_class : target.getCopyClass(*v);
-      Constraint type = reg_class != no_class ? target.getStandInType(*v, reg_class) : v->type;
-      current = &b.addArgument(type);
-      for (BlockEdge *edge : b.ins)
-        edge->addOperand();
-      standIn(current, v);
-      parameters[v] = current;
+  // The value that all edges bring for v in reg, or null.
+  SmallVector<unsigned, 4> next(b.ins.size(), 0);
+  auto common_value = [&](Value *v, unsigned reg) -> Value * {
+    Value *common = nullptr;
+    for (unsigned i = 0, e = b.ins.size(); i != e; ++i) {
+      const AllocState *before = exitState(*b.ins[i]->source);
+      Value *incoming = before ? before->current.lookupInOrder(v, next[i]) : nullptr;
+      if (!incoming || incoming->type.reg != reg || (common && incoming != common))
+        return nullptr;
+      common = incoming;
     }
-    entry.current[v] = current;
+    return common;
+  };
+  for (auto &[v, reg] : entry.reg_of) {
+    Value *current = v->getBlock() == &b ? v : common_value(v, reg);
+    if (!current)
+      current = &addBoundaryParameter(b, v);
     assignRegister(s, current, reg);
   }
 }
@@ -212,8 +227,8 @@ std::optional<Allocator::StorePlace> Allocator::dominatingTop(Value *v, ArrayRef
     b = dominators.findNearestCommonDominator(b, need.b);
   std::optional<StorePlace> best;
   while (b != definition) {
-    AllocState *state = entryState(*b);
-    if (state && state->reg_of.contains(v) && !state->in_memory.contains(v) && (!best || weight(*b) < best->weight))
+    const AllocState *state = entryState(*b);
+    if (state && state->current.contains(v) && !state->isInMemory(v) && (!best || weight(*b) < best->weight))
       best = StorePlace{&topOf(*b), weight(*b), state->representative(v)};
     auto *parent = dominators.getNode(b)->getIDom();
     if (!parent)
@@ -225,10 +240,25 @@ std::optional<Allocator::StorePlace> Allocator::dominatingTop(Value *v, ArrayRef
 
 // The needs whose block the block of no other need strictly dominates.
 std::vector<SpillPoint> Allocator::firstNeeds(ArrayRef<SpillPoint> needs) {
-  std::vector<SpillPoint> first;
+  // In the preorder of the tree, what a block dominates follows it.
+  SmallVector<Block *, 8> blocks;
   for (const SpillPoint &need : needs)
-    if (none_of(needs, [&](const SpillPoint &other) { return dominators.properlyDominates(other.b, need.b); }))
+    blocks.push_back(need.b);
+  sort(blocks,
+       [&](Block *l, Block *r) { return dominators.getNode(l)->getPosition() < dominators.getNode(r)->getPosition(); });
+  unsigned num_first = 0;
+  for (Block *b : blocks)
+    if (!num_first || !dominators.dominates(blocks[num_first - 1], b))
+      blocks[num_first++] = b;
+  blocks.truncate(num_first);
+  std::vector<SpillPoint> first;
+  for (const SpillPoint &need : needs) {
+    const unsigned position = dominators.getNode(need.b)->getPosition();
+    Block *const *it =
+        partition_point(blocks, [&](Block *b) { return dominators.getNode(b)->getPosition() < position; });
+    if (it != blocks.end() && *it == need.b)
       first.push_back(need);
+  }
   return first;
 }
 
@@ -341,15 +371,13 @@ void Allocator::emitDeferredSpills() {
 bool Allocator::pointAvailable(Value *v, const SpillPoint &point) {
   Value *representative = point.v;
   auto *b = dyn_cast<Block>(representative->owner);
-  return !origins.lookup(representative) || !b || entryState(*b)->reg_of.contains(v);
+  return !origins.lookup(representative) || !b || entryState(*b)->current.contains(v);
 }
 
-AllocState Allocator::snapshot(const RegAllocState &s) {
-  AllocState result;
-  result.reg_of = s.reg_of;
-  result.in_memory = s.in_memory;
-  result.current = s.current;
-  return result;
+const AllocState *Allocator::snapshot(const RegAllocState &s) {
+  auto current = s.current.view();
+  current.entries = f.copyArray(current.entries);
+  return f.alloc.create<AllocState>(current, f.copyArray(ArrayRef<Value *>(s.in_memory)));
 }
 
 // The inputs other than skip whose register a result of op takes: they
@@ -604,7 +632,7 @@ void Allocator::simplifyBoundaryParameters() {
   IdSet added(f.getNumValueIds());
   for (Block *b : reverse_post_order)
     for (auto &[v, parameter] : boundary_parameters[b->number])
-      if (entryState(*b)->reg_of.contains(v)) {
+      if (entryState(*b)->current.contains(v)) {
         pending.push_back(parameter);
         added.insert(parameter);
       }

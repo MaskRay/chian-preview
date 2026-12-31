@@ -50,3 +50,31 @@ template <class T> struct Assigned {
 };
 template <class T> Assigned<T> &Assigned<T>::operator=(const Assigned &) = default;
 template struct Assigned<Part>;
+
+// A use of a defaulted member does not make it a part of the instantiation that is declared.
+struct Member {
+  Member() {}
+};
+template <class T> struct Defaulted {
+  Defaulted() = default;
+  Member m;
+};
+extern template struct Defaulted<int>;
+struct Derived : Defaulted<int> {};
+void derived() { Derived d; }
+inline void unused() { Defaulted<int> d; }
+template struct Defaulted<int>;
+
+// In a system header, nothing has to name what is defined outside of its class.
+# 1 "system.h" 1 3
+template <class T> struct Outside {
+  void f();
+  struct In { void g(); };
+};
+template <class T> void Outside<T>::f() {}
+template <class T> void Outside<T>::In::g() {}
+template <class T> struct Count { static int n; };
+template <class T> int Count<T>::n = 8;
+# 1 "user.h" 1
+template struct Outside<int>;
+template int Count<int>::n;

@@ -218,3 +218,58 @@ h:
 e:
   ret void
 }
+
+; A row of 164 bytes needs a multiplication and one of 16 a shift, but addresses can have a factor of 8.
+; CHECK-LABEL: @row
+; CHECK:       [[P:%.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ [[P1:%.*]], %{{.*}} ]
+; CHECK:       [[Q:%.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ [[Q1:%.*]], %{{.*}} ]
+; CHECK:       load volatile i32, ptr [[P]]
+; CHECK:       store volatile i32 %{{.*}}, ptr [[Q]]
+; CHECK:       getelementptr inbounds [8 x i8], ptr %1, i64 %{{.*}}
+; CHECK-DAG:   [[P1]] = getelementptr i8, ptr [[P]], i64 164
+; CHECK-DAG:   [[Q1]] = getelementptr i8, ptr [[Q]], i64 16
+define void @row(ptr %0, ptr %1, i64 %2, i64 %3) {
+  br label %h
+h:
+  %i = phi i64 [ 1, %4 ], [ %n, %h ]
+  %r = getelementptr inbounds [41 x i32], ptr %0, i64 %i
+  %p = getelementptr inbounds i32, ptr %r, i64 %2
+  %v = load volatile i32, ptr %p
+  %q = getelementptr inbounds [4 x i32], ptr %1, i64 %i
+  store volatile i32 %v, ptr %q
+  %s = getelementptr inbounds [2 x i32], ptr %1, i64 %i
+  store volatile i32 %v, ptr %s
+  %n = add nuw nsw i64 %i, 1
+  %c = icmp slt i64 %n, %3
+  br i1 %c, label %h, label %e
+e:
+  ret void
+}
+
+; %j is %i plus the difference of their starts, which goes into the address. %k has another step.
+; CHECK-LABEL: @counters
+; CHECK:         [[D:%.*]] = sub i64 %1, %2
+; CHECK-NEXT:    [[B:%.*]] = getelementptr i8, ptr %0, i64 [[D]]
+; CHECK:         [[I:%.*]] = phi i64 [ %2,
+; CHECK-NEXT:    [[K:%.*]] = phi i64 [ 0,
+; CHECK-NEXT:    [[P:%.*]] = getelementptr i8, ptr [[B]], i64 [[I]]
+; CHECK-NEXT:    store volatile i8 1, ptr [[P]]
+; CHECK-NEXT:    [[Q:%.*]] = getelementptr i8, ptr %0, i64 [[K]]
+define void @counters(ptr %0, i64 %1, i64 %2, i64 %3) {
+  br label %h
+h:
+  %i = phi i64 [ %2, %4 ], [ %in, %h ]
+  %j = phi i64 [ %1, %4 ], [ %jn, %h ]
+  %k = phi i64 [ 0, %4 ], [ %kn, %h ]
+  %p = getelementptr i8, ptr %0, i64 %j
+  store volatile i8 1, ptr %p
+  %q = getelementptr i8, ptr %0, i64 %k
+  store volatile i8 2, ptr %q
+  %in = add i64 %i, 1
+  %jn = add i64 %j, 1
+  %kn = add i64 %k, 2
+  %c = icmp ult i64 %in, %3
+  br i1 %c, label %h, label %e
+e:
+  ret void
+}

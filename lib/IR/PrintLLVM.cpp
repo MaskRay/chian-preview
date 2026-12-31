@@ -171,7 +171,14 @@ std::string Printer::value(const Func &f, OpId op) const {
   case Opcode::ConstSymbol:
     return address(f.constBits(op) >> 32, f.symbolOffset(op));
   case Opcode::ConstOpaque: {
-    const uint8_t *bytes = m.symbols[f.constBits(op) >> 32].data;
+    const SymbolInfo &s = m.symbols[f.constBits(op) >> 32];
+    const uint8_t *bytes = s.data;
+    if (m.types[def.type].kind == TypeKind::Array) {
+      std::string r;
+      for (const DataReloc &reloc : m.data_relocs.slice(s.first_reloc, s.num_relocs))
+        r += (r.empty() ? "ptr " : ", ptr ") + address(reloc.symbol, reloc.addend);
+      return r.empty() ? "zeroinitializer" : "[" + r + "]";
+    }
     if (!bytes)
       return "undef";
     uint64_t low, high = 0;
@@ -284,6 +291,7 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
   case Intrinsic::Assume:
     break;
   case Intrinsic::StackSave:
+  case Intrinsic::ThreadPointer:
     name += ".p0";
     break;
   case Intrinsic::VaStart:
@@ -467,7 +475,7 @@ void Printer::printOp(const Func &f, OpId op) {
     case Opcode::LandingPad:
       s += "landingpad " + str(def.type) + (def.flags & Cleanup ? " cleanup" : "");
       for (uint32_t i = 0; i != def.numOperands(); ++i)
-        s += " catch " + typed_operand(i);
+        s += (m.types[f[f.operand(op, i)].type].kind == TypeKind::Array ? " filter " : " catch ") + typed_operand(i);
       break;
     case Opcode::Resume:
       s += "resume " + typed_operand(0);

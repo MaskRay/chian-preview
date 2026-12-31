@@ -1265,6 +1265,8 @@ declare void @use2(i32, i32)
 ; CHECK-NEXT:  fcmp olt float [[N]], %1
 ; CHECK:       fmul double {{%.*}}, 1.000000e-01
 ; CHECK:       fcmp olt double {{%.*}}, 1.000000e-01
+; The flag ninf of a double does not hold for a float.
+; CHECK:       fmul nnan float %0, %0
 declare double @llvm.fabs.f64(double)
 declare double @llvm.sqrt.f64(double)
 define float @narrow_float(float %0, float %1, ptr %2) {
@@ -1284,6 +1286,9 @@ define float @narrow_float(float %0, float %1, ptr %2) {
   store float %h, ptr %2
   %i = fcmp olt double %x, 1.000000e-01
   store i1 %i, ptr %2
+  %j = fmul nnan ninf double %x, %x
+  %k = fptrunc nnan double %j to float
+  store float %k, ptr %2
   %r = fsub float %a1, %b1
   ret float %r
 }

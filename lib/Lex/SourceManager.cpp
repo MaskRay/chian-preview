@@ -13,9 +13,16 @@ SourceText *SourceManager::open(const std::string &path) {
   auto [it, is_new] = files_by_path.try_emplace(path, nullptr);
   if (!is_new)
     return it->second;
-  int fd = path == "-" ? 0 : ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-  if (fd < 0)
+  const std::string directory = path.substr(0, path.rfind('/') + 1);
+  const auto known = directories.find(directory);
+  if (known != directories.end() && !known->second)
     return nullptr;
+  int fd = path == "-" ? 0 : ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    if (known == directories.end() && !directory.empty())
+      directories[directory] = !access(directory.c_str(), F_OK);
+    return nullptr;
+  }
   struct stat st;
   std::string pipe;
   if (fstat(fd, &st) || S_ISDIR(st.st_mode)) {
@@ -120,6 +127,11 @@ PresumedLoc SourceManager::presumed(SourceLoc loc) const {
     result.line = c.line + line - lineOf(*e.file, c.loc - e.begin) - 1;
   }
   return result;
+}
+
+bool SourceManager::isEmbed(SourceLoc loc) const {
+  const Entry &e = entryOf(loc);
+  return e.file->begin[loc - e.begin] == '#';
 }
 
 std::string_view SourceManager::lineText(SourceLoc loc) const {

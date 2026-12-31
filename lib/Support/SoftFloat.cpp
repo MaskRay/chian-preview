@@ -231,6 +231,23 @@ bool SoftFloat::parse(std::string_view text, Bits &out) const {
       digits.multiplyAdd(10, 0);
     n.mantissa = digits.top(sticky);
     n.exponent = int(digits.bitLength()) - 1;
+  } else if (exponent >= -19 && digits.words.size() <= 2) {
+    // The divisor fits in 64 bits, too, as in most numbers of a program. The quotient of the scaled ones is in [1, 2).
+    uint64_t divisor = 1;
+    for (int64_t e = 0; e != -exponent; ++e)
+      divisor *= 10;
+    const uint64_t dividend = digits.words[0] | (digits.words.size() == 2 ? uint64_t(digits.words[1]) << 32 : 0);
+    n.exponent = std::countl_zero(divisor) - std::countl_zero(dividend);
+    divisor <<= std::countl_zero(divisor);
+    Bits rest = dividend << std::countl_zero(dividend);
+    if (rest < divisor)
+      rest <<= 1, --n.exponent;
+    rest = (rest - divisor) << 64;
+    const Bits high = rest / divisor;
+    rest = rest % divisor << 64;
+    const Bits low = rest / divisor;
+    n.mantissa = (Bits)1 << 127 | high << 63 | low >> 1;
+    sticky = rest % divisor;
   } else {
     Natural divisor{{1}};
     for (int64_t e = 0; e != -exponent; ++e)

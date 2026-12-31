@@ -37,7 +37,7 @@ def files():
             f"-I{ROOT}/third-party/siphash/include"]
     zip_dir = f"{ROOT}/ts/7zip"
     options = {
-        "ts/Bullet": ["-std=gnu++98", f"-I{ROOT}/ts/Bullet/include", "-DNO_TIME"],
+        "ts/Bullet": ["-std=gnu++17", "-Wno-narrowing", f"-I{ROOT}/ts/Bullet/include", "-DNO_TIME"],
         "ts/tramp3d-v4": ["-std=gnu++14", "-fno-exceptions"],
         "ts/kimwitu++": ["-std=gnu++14", f"-I{ROOT}/ts/kimwitu++", "-DYYDEBUG=1"],
         "ts/7zip": SEVEN_ZIP + [f"-I{zip_dir}/{d}" for d in ("C", "CPP/myWindows", "CPP/include_windows", "CPP")],

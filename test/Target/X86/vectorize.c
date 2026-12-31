@@ -181,7 +181,8 @@ int main() {
 // The sign of a zero needs the scalar loop, unless there are no other zeros than that at the start.
 // CHECK-LABEL: define {{.*}}@greatest(
 // CHECK: fcmp ogt <4 x float>
-// CHECK: fcmp oeq float
+// CHECK: [[ZERO:%.*]] = fcmp oeq float
+// CHECK-NEXT: freeze i1 [[ZERO]]
 // CHECK-LABEL: define {{.*}}@max_positive(
 // CHECK: fcmp ogt <2 x double>
 // CHECK-NOT: fcmp oeq

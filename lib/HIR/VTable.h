@@ -62,8 +62,9 @@ bool isSameSignature(const Function &a, const Function &b);
 bool isDerivedFrom(const Record &r, const Record &base);
 const VirtualBase *findVirtualBase(const Record &r, const Record *base);
 // Collects the functions of the table of `r`, whose bases are complete: sets virtual_functions, the indices of its
-// own functions and the offsets of the virtual bases.
-void numberVirtualFunctions(Record &r, std::span<Function *const> own, Arena &arena);
+// own functions and the offsets of the virtual bases. False if one returns a pointer to a class that is not complete
+// yet, such as the one around `r`: to be repeated when that is.
+bool numberVirtualFunctions(Record &r, std::span<Function *const> own, Arena &arena);
 // The function that a call for `f` on the base `base` of an object of the class `r` runs, and its object.
 struct Overrider {
   const Function *function = nullptr;

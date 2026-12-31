@@ -44,7 +44,7 @@ private:
 
   bool foldsLoad(OpId user, OpId load) override;
   void prologue() override;
-  void epilogue() override;
+  void epilogue(Reg callee) override;
   void finish() override;
 
   void compileDynamicAlloca(OpId op) override;

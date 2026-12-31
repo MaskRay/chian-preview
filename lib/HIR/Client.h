@@ -18,15 +18,21 @@ struct ParserOptions {
   bool incompatible_pointers = false, incompatible_functions = false, int_conversions = false;
   // Narrowing is an error only in templates, where it decides what fits.
   bool narrowing = false;
+  // a < b < c is no error.
+  bool chained_comparisons = false;
   // The client gets the used functions that another file defines too.
   bool inline_definitions = false;
   // C++14: operator delete gets the size.
   bool sized_deallocation = true;
-  bool rtti = true;
+  bool rtti = true, exceptions = true;
   // Signed arithmetic that overflows is no error.
   bool wrapv = false;
   // In the end, reads for errors what nothing used: declarations that wait and bodies of inline functions.
   bool reads_all = true;
+  // The client gets the references.
+  bool has_references = false;
+  // Declarations and bodies in headers are read when something uses them. An index wants all of them where they are.
+  bool lazy_declarations = true;
 };
 
 // Everything at file scope, in the order of the source.
@@ -57,6 +63,9 @@ public:
   // Each body, also of functions that are never used.
   virtual void check(const Function &, const Body &) {}
   virtual void define(const Function &f, const Body &body) = 0;
+  // A name in the source, and where the first declaration of what it means is, or the definition of a class. In the
+  // end, in the order of the source.
+  virtual void refer(SourceLoc /*loc*/, const Identifier & /*name*/, SourceLoc /*declared*/) {}
   // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
   virtual void disableContraction() {}
   // Something in what was defined is not supported: another compiler takes the file.

@@ -20,3 +20,7 @@ template <class T> constexpr int f = 1;
 template <> constexpr int f<char> = 2;
 template <> inline int f<short> = 3;
 template <> const int f<long> = 4;
+
+// The evaluation adds the node of what the reference is bound to.
+struct Referring { static constexpr const int &number = 7; };
+int referred = Referring::number;

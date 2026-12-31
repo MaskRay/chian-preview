@@ -82,6 +82,18 @@ struct Deleted {
 struct NP {
   operator decltype(nullptr)() const { return nullptr; }
 };
+// Two pointers to convert to: the one of the other operand's type is better.
+struct Base {
+  int i;
+};
+struct Derived : Base {};
+struct Handle {
+  Base *p;
+  operator Base *() const { return p; }
+};
+template <class T> struct Typed : Handle {
+  operator T *() const { return static_cast<T *>(p); }
+};
 int main() {
   V v = {{1, 2, 3, 4}};
   const V cv = {{5, 6, 7, 8}};
@@ -136,4 +148,9 @@ int main() {
   float *fp = v.d;
   printf("%d %d\n", fp == v, v.d + 1 > v);
   printf("%d\n", i ? 1 : 2);
+  Derived derived[2];
+  const Derived *const second = derived + 1;
+  Typed<Derived> typed = {{derived + 1}};
+  printf("%d %d %d %d %d\n", typed == second, second == typed, typed != derived, typed < second,
+         typed == static_cast<const Base *>(second));
 }

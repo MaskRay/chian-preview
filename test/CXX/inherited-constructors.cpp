@@ -1,5 +1,5 @@
-// Constructors that a class inherits, also for a virtual base.
-// RUN: %S/Inputs/compare.sh %s %t output
+// Constructors that a class inherits, also for a virtual base. Their names contain the class that declares them.
+// RUN: %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 struct L { int v; L() : v(-1) {} L(int x) : v(x) {} };
 struct M { int v; M(int x) : v(x) {} };
@@ -11,7 +11,35 @@ struct H : L { using L::L; M m = 5; };
 struct V1 : virtual L { using L::L; int a = 1; };
 struct V2 : virtual L { using L::L; int b = 2; };
 struct J : V1, V2 { using V1::V1; using V2::V2; };
+struct Many {
+  int v;
+  template <class T> Many(T *p, T x) : v(x + !p) {}
+  template <class... T> explicit Many(int x, T &&...) : v(x + sizeof...(T)) {}
+};
+struct N : Many { using Many::Many; int n = 3; };
+struct O : virtual Many { using Many::Many; O() : Many(0) {} int o = 4; };
+namespace scope {
+template <class T> struct B {
+  T t;
+  B(T t) : t(t) {}
+  B(B<T *> *, int x) : t(x) {}
+  struct In { T in; In(T t) : in(t) {} };
+};
+template <class T> struct C : B<T> { using B<T>::B; T u = 6; };
+struct I : B<char>::In { using B<char>::In::In; int i = 7; };
+struct J : C<long> { using C<long>::C; int j = 8; };
+} // namespace scope
+int more() {
+  int i = 0;
+  N a(&i, 1), b(2, 'a', 2L);
+  scope::C<int> c(3), d((scope::B<int *> *)0, 4);
+  scope::I e('a');
+  scope::J f(5L);
+  O g(&i, 6), h(7, 1, 2, 3);
+  return a.v + a.n + b.v * 10 + c.t * 100 + d.t * 1000 + d.u * 10000 + e.in + e.i + f.t + f.u + f.j + g.v + h.v * h.o;
+}
 int main() {
+  printf("%d\n", more());
   J j(5);
   printf("%d %d %d\n", j.v, j.a, j.b);
   D d(1); E e(2); F f(3); G g(4); H h(6);

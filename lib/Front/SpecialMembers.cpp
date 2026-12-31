@@ -64,7 +64,7 @@ bool Classes::findTargets(const Cx &cx, Record &r, std::span<const MemberInitTre
     const Decl *field = nullptr;
     if (!name.isQualified() && !name.has_args && !tree.is_expansion) {
       Lookup::Found found;
-      u.lookup.ownMembers(static_cast<Class &>(r), name.id, found);
+      u.lookup.ownMembers(as<Class>(r), name.id, found);
       for (const Decl *d : found)
         if (d->kind == DeclKind::Field)
           field = d;
@@ -226,7 +226,7 @@ bool Classes::isAddressOfTemporary(const Cx &cx, NodeId e) {
   while (cx.node(e).is(NodeKind::FullExpr) || cx.node(e).is(NodeKind::Cast) || cx.node(e).is(NodeKind::AddressOf) ||
          cx.node(e).is(NodeKind::Member) || cx.node(e).is(NodeKind::ToBase))
     e = cx.node(e).a;
-  return cx.node(e).is(NodeKind::CompoundLiteral) && static_cast<const Variable *>(cx.node(e).decl)->is_temporary;
+  return cx.node(e).is(NodeKind::CompoundLiteral) && as<Variable>(cx.node(e).decl)->is_temporary;
 }
 
 static bool containsGiven(const Record &r, const MemberInits &inits) {
@@ -272,7 +272,7 @@ bool Classes::initializeFields(const Cx &cx, const Record &r, NodeId object, con
       value = copyOfPart(cx, type, from, is_move, loc);
     } else if (hasInitializer(*f)) {
       const unsigned outer_temporaries = std::exchange(cx.state->num_temporaries, 0);
-      value = u.decls.fieldInitializer(cx, static_cast<FieldDecl &>(const_cast<Field &>(*f)), loc);
+      value = u.decls.fieldInitializer(cx, as<FieldDecl>(const_cast<Field &>(*f)), loc);
       if (value != Bad && value != NodeId::None)
         value = u.init.fullExpression(cx, value);
       cx.state->num_temporaries = outer_temporaries;
@@ -293,9 +293,11 @@ bool Classes::initializeFields(const Cx &cx, const Record &r, NodeId object, con
                                    "the constructed object");
     if (value != NodeId::None)
       out.push_back(initializeStatement(cx, part, value, 0, at_loc));
-    if (u.init.needsDestructor(type) && !r.is_union)
+    // An array without elements destroys nothing.
+    const bool is_destroyed = !r.is_union && sizeOf(type);
+    if (is_destroyed && u.init.needsDestructor(type))
       out.push_back(destroyLater(cx, u.nodes.member(cx, object, f, loc), 0, at_loc));
-    else if (!r.is_union && elementOf(type)->isRecord())
+    else if (is_destroyed && elementOf(type)->isRecord())
       useDestructor(cx, *elementOf(type)->record, at_loc, "field of type");
     return !cx.failed();
   };
@@ -315,7 +317,7 @@ bool Classes::initializeMembers(const Cx &cx, Fn &f, std::span<const MemberInitT
                                 NodeId other, bool is_move) {
   Record &r = *f.parent;
   const SourceLoc loc = f.loc;
-  if (static_cast<Class &>(r).is_open) {
+  if (as<Class>(r).is_open) {
     // It has no list of members and bases.
     SmallVector<NodeId> args;
     return std::ranges::all_of(trees, [&](const MemberInitTree &t) { return u.exprs.checkList(cx, t.args, args); });
@@ -333,7 +335,7 @@ bool Classes::initializeMembers(const Cx &cx, Fn &f, std::span<const MemberInitT
     if (value == Bad)
       return false;
     if (value != NodeId::None && cx.node(value).is(NodeKind::Construct)) {
-      const auto *next = static_cast<const Function *>(cx.node(value).decl);
+      const auto *next = as<Function>(cx.node(value).decl);
       u.delegates[&f] = next;
       // Another cycle that this one leads to was reported before.
       for (size_t i = 0; i != u.delegates.size() && next != &f; ++i) {
@@ -448,7 +450,7 @@ NodeId Classes::forwardToInherited(const Cx &cx, Function &f, Function &g, Sourc
 bool Classes::isDestructorEmpty(const Record &r, bool is_field) const {
   if (r.has_trivial_destructor)
     return true;
-  const auto &d = static_cast<const Fn &>(*r.destructor);
+  const auto &d = as<Fn>(*r.destructor);
   if (!d.is_defaulted) {
     u.readDefinitions(d.tree);
     const FunctionTree *tree = d.tree && d.tree->definition ? d.tree->definition : d.tree;
@@ -476,12 +478,12 @@ bool Classes::isDestructorEmpty(const Record &r, bool is_field) const {
 bool Classes::destroyMembers(const Cx &cx, Fn &f, SmallVector<NodeId> &out) {
   const Record &r = *f.parent;
   const SourceLoc loc = f.loc;
-  if (static_cast<const Class &>(r).is_open)
+  if (as<Class>(r).is_open)
     return true;
-  if (f.is_virtual && !f.deallocate) {
+  if (f.is_virtual && !f.deallocate()) {
     unsigned flags = 0;
-    f.deallocate = u.operators.findDelete(cx, r.type, false, false, flags, loc);
-    f.deallocate_flags = flags;
+    Function *const deallocate = u.operators.findDelete(cx, r.type, false, false, flags, loc);
+    f.setDeallocate(deallocate, flags, u.arena);
     if (cx.failed())
       return false;
   }
@@ -499,7 +501,8 @@ bool Classes::destroyMembers(const Cx &cx, Fn &f, SmallVector<NodeId> &out) {
           destroyLater(cx, u.overloading.toPart(cx, thisObject(cx, loc), *b.record, false, loc), OfBase, loc));
   if (!r.is_union)
     for (const Field *field : r.fields)
-      if (u.init.needsDestructor(field->type) && !(field->is_anonymous && field->type->record->is_union))
+      if (sizeOf(field->type) && u.init.needsDestructor(field->type) &&
+          !(field->is_anonymous && field->type->record->is_union))
         out.push_back(destroyLater(cx, u.nodes.member(cx, thisObject(cx, loc), field, loc), 0, loc));
   return !cx.failed();
 }
@@ -618,8 +621,8 @@ void Classes::checkDefaultedComparison(const Cx &cx, const Function &f, SourceLo
     return object->isRecord() ? object->record : nullptr;
   };
   // A friend that is defaulted in its class.
-  const FunctionTree *const tree = static_cast<const Fn &>(f).tree;
-  const bool is_friend = tree && tree->specifiers && tree->specifiers->is_friend && !tree->qualified;
+  const FunctionTree *const tree = as<Fn>(f).tree;
+  const bool is_friend = tree && tree->specifiers && tree->specifiers->is_friend && !tree->qualified();
   const Record *const own = f.parent                       ? f.parent
                             : is_friend && cx.access_class ? cx.access_class
                             : is_friend && tree->owner     ? u.lookup.classOfTree(cx, *tree->owner)
@@ -632,7 +635,7 @@ void Classes::checkDefaultedComparison(const Cx &cx, const Function &f, SourceLo
            " must be '" + (f.op == Tok::Spaceship ? "auto" : "bool") + "', not '" + u.print(result) + "'");
   };
   // The instances are checked.
-  if ((own && static_cast<const Class *>(own)->is_open) || params[0]->is_dependent || params.back()->is_dependent)
+  if ((own && as<Class>(own)->is_open) || params[0]->is_dependent || params.back()->is_dependent)
     return result->is_dependent ? void() : check_result();
   auto is_valid = [&](QualType p) {
     if (!own || class_of(p) != own)
@@ -657,7 +660,7 @@ void Classes::checkDefaultedComparison(const Cx &cx, const Function &f, SourceLo
     if (!(f.type->method_quals & QualType::Const))
       return fail("defaulted member " + kind + " must be const-qualified");
   } else if (!f.parent && !is_friend) {
-    u.decls.complete(static_cast<Class &>(const_cast<Record &>(*own)));
+    u.decls.complete(as<Class>(const_cast<Record &>(*own)));
     const auto [first, last] = u.friend_owners.equal_range(&f);
     if (std::none_of(first, last, [&](const auto &p) { return p.second == own; }))
       return fail(kind + " is not a friend of '" + u.print(own->type) + "'");
@@ -669,7 +672,7 @@ bool Classes::comparesMembers(Function &f) {
   if (f.is_body_parsed || f.function_kind != FunctionKind::Operator)
     return true;
   Errors errors(u);
-  if (!synthesizeBody(static_cast<Fn &>(f), &errors))
+  if (!synthesizeBody(as<Fn>(f), &errors))
     f.is_deleted = true;
   return !f.is_deleted;
 }
@@ -774,8 +777,8 @@ bool Classes::compareMembers(const Cx &cx, Fn &f, SmallVector<NodeId> &statement
   auto constant_of = [&](QualType type, std::string_view name) -> Variable * {
     Lookup::Found found;
     if (type->isRecord())
-      u.lookup.ownMembers(static_cast<Class &>(*type->record), u.lookup.special(name), found);
-    return !found.empty() && found[0]->kind == DeclKind::Variable ? static_cast<Variable *>(found[0]) : nullptr;
+      u.lookup.ownMembers(as<Class>(*type->record), u.lookup.special(name), found);
+    return !found.empty() && found[0]->kind == DeclKind::Variable ? as<Variable>(found[0]) : nullptr;
   };
   auto return_variable = [&](const Variable &v) {
     const NodeId value = u.init.convertCopy(cx, result, u.operators.nameVariable(cx, v, loc), "returning", loc);
@@ -851,7 +854,7 @@ bool Classes::compareMembers(const Cx &cx, Fn &f, SmallVector<NodeId> &statement
 //===----------------------------------------------------------------------===//
 
 bool Classes::synthesizeBody(Fn &f, Errors *errors) {
-  if (f.parent && !u.decls.complete(static_cast<Class &>(*f.parent)))
+  if (f.parent && !u.decls.complete(as<Class>(*f.parent)))
     return false;
   f.is_body_parsed = f.is_body_pending = true;
   f.checked = State::InProgress;
@@ -865,8 +868,10 @@ bool Classes::synthesizeBody(Fn &f, Errors *errors) {
     body->scopes.push({0, 0});
   f.end_loc = f.body_loc = f.loc;
   const bool is_move = f.special == SpecialMember::MoveConstructor;
-  const bool is_copy = (is_move || f.special == SpecialMember::CopyConstructor) && !f.inherited;
+  const bool is_copy = (is_move || f.special == SpecialMember::CopyConstructor) && !f.inherited();
   SmallVector<NodeId> statements;
+  if (f.tree && f.tree->type)
+    u.stmts.limitExceptions(cx, *f.tree->type->function);
   if (f.is_deleted)
     cx.fail(f.loc, "attempt to use a deleted function");
   else if (f.function_kind == FunctionKind::Destructor)
@@ -885,13 +890,13 @@ bool Classes::synthesizeBody(Fn &f, Errors *errors) {
   if (cx.failed())
     return false;
   body->root = block(cx, statements, 0, f.loc);
-  f.body = body.release();
+  u.setBody(f, std::move(body));
   return true;
 }
 
 void Classes::finishFunction(const Cx &cx, Function &f) {
   if (u.init.containsAuto(f.type.element())) {
-    const FunctionTree *const tree = static_cast<Fn &>(f).tree;
+    const FunctionTree *const tree = as<Fn>(f).tree;
     const bool has_error = tree && (tree->definition ? tree->definition : tree)->has_error;
     setResultType(f, u.types.get(has_error ? TypeKind::Dependent : TypeKind::Void));
     if (!has_error && tree && tree->type)
@@ -911,7 +916,7 @@ void Classes::finishFunction(const Cx &cx, Function &f) {
                  !is_inside(other.scope, v->local_scope);
         })) {
       const_cast<Variable *>(v)->is_result = true;
-      cx.node(r.statement).extra = 1;
+      cx.node(r.statement).extra = ReturnInPlace;
     }
   }
 }

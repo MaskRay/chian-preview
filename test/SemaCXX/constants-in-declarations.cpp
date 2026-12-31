@@ -1,0 +1,82 @@
+// Constants that a declaration needs, also if nothing uses it.
+// RUN: %S/Inputs/verify.py %s -std=c++20
+
+namespace static_members {
+int g();
+int n;
+constexpr int f(int i) { return i; }
+struct S {
+  static const int a = g(); // expected-error {{in-class initializer for static data member is not a constant expression}}
+  static const int b = n; // expected-error {{in-class initializer for static data member is not a constant expression}}
+  static const int c = 1 / 0; // expected-error {{in-class initializer for static data member is not a constant expression}}
+  static const int d = f(3), e = d + sizeof(S *), h = (int)1.5, i = {}, j{3};
+  static const bool k = &n != nullptr, l = d > e;
+  static const int m = true ? 1 : throw 1;
+};
+template <int N> struct T {
+  static const int v = 1 << N; // expected-error {{in-class initializer for static data member is not a constant expression}}
+};
+T<31> t31;
+T<32> t32; // expected-note {{in instantiation of}}
+} // namespace static_members
+
+namespace of_noexcept {
+int x;
+constexpr int one() { return 1; }
+struct B {
+  constexpr explicit operator bool() const { return true; }
+};
+enum E { e0, e1, e2 };
+enum class Scoped { a };
+void use();
+void a() noexcept(2); // expected-error {{noexcept specifier argument evaluates to 2, which cannot be narrowed to type 'bool'}}
+void b() noexcept(1.0); // expected-error {{conversion from 'double' to 'bool' is not allowed in a converted constant expression}}
+void c() noexcept(&x); // expected-error {{conversion from 'int *' to 'bool' is not allowed in a converted constant expression}}
+void d() noexcept(x); // expected-error {{noexcept specifier argument is not a constant expression}}
+void e() noexcept(Scoped::a); // expected-error {{value of type 'of_noexcept::Scoped' is not implicitly convertible to 'bool'}}
+void f() noexcept(use); // expected-error {{conversion from 'void ()' to 'bool' is not allowed in a converted constant expression}}
+void valid() noexcept(1), valid() noexcept(e1), valid() noexcept(B()), valid() noexcept(one());
+struct S {
+  static int n();
+  void a() noexcept(n()); // expected-error {{noexcept specifier argument is not a constant expression}}
+  void b() noexcept(sizeof(S)) {}
+  void c() noexcept(noexcept(d())), d() noexcept;
+  friend void of_noexcept_e() noexcept(e2) {} // expected-error {{noexcept specifier argument evaluates to 2, which cannot be narrowed to type 'bool'}}
+};
+template <class T> void size(T) noexcept(sizeof(T)) {} // expected-error {{noexcept specifier argument evaluates to 4, which cannot be narrowed to type 'bool'}}
+void use() {
+  size('a');
+  size(1); // expected-note {{in instantiation of}}
+  auto l = []() noexcept(1.5) {}; // expected-error {{conversion from 'double' to 'bool' is not allowed in a converted constant expression}}
+}
+} // namespace of_noexcept
+
+namespace of_explicit {
+struct S {
+  explicit(2) S(int); // expected-error {{explicit specifier argument evaluates to 2, which cannot be narrowed to type 'bool'}}
+  explicit(1) S(char);
+  explicit(nullptr) S(long); // expected-error {{conversion from 'std::nullptr_t' to 'bool' is not allowed in a converted constant expression}}
+};
+} // namespace of_explicit
+
+namespace of_templates {
+struct D {
+  constexpr operator double() const { return 1; }
+};
+struct I {
+  constexpr operator long() const { return 1; }
+};
+template <int> struct A {};
+A<D{}> d; // expected-error {{' to 'int' is not allowed in a converted constant expression}}
+A<I{}> i;
+} // namespace of_templates
+
+namespace narrowing {
+double d;
+int a{d}; // expected-error {{type 'double' cannot be narrowed to 'int' in initializer list}}
+int b{1.5f}; // expected-error {{type 'float' cannot be narrowed to 'int' in initializer list}}
+bool c{&d}; // expected-error {{type 'double *' cannot be narrowed to 'bool' in initializer list}}
+unsigned e{-1}; // expected-error {{constant expression evaluates to -1 which cannot be narrowed to type 'unsigned int'}}
+char f{300}; // expected-error {{constant expression evaluates to 300 which cannot be narrowed to type 'char'}}
+char g{a}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'char' in initializer list}}
+} // namespace narrowing

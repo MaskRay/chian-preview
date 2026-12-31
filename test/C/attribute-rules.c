@@ -30,3 +30,62 @@ lab: __attribute__((noreturn));
 __attribute__((cold("x"))) void co(void); // expected-error {{'cold' attribute takes no arguments}}
 __attribute__((alias)) void al(void); // expected-error {{'alias' attribute takes one argument}}
 __attribute__((section("a", "b"))) int se; // expected-error {{'section' attribute takes one argument}}
+// unavailable
+#define NO __attribute__((unavailable))
+struct NO Old {
+  int i;
+};
+struct Members {
+  int a NO, b;
+  union {
+    int c NO;
+  };
+};
+enum { X1 NO, X2 };
+enum NO Numbers { N1 };
+int old_function() NO, old_variable NO;
+int uses(struct Old *o, struct Members *m) { // expected-error {{'Old' is unavailable}}
+  struct {
+    struct Members m;
+  } nested = {.m.a = 1}; // expected-error {{'a' is unavailable}}
+  struct Members made = {.b = 1, .a = 2}; // expected-error {{'a' is unavailable}}
+  struct Members list = {1}; // expected-error {{'a' is unavailable}}
+  m->b = m->a; // expected-error {{'a' is unavailable}}
+  m->c = X2 + N1; // expected-error {{'c' is unavailable}} expected-error {{'N1' is unavailable}}
+  enum Numbers n = X1; // expected-error {{'Numbers' is unavailable}} expected-error {{'X1' is unavailable}}
+  old_variable = 1; // expected-error {{'old_variable' is unavailable}}
+  return old_function(); // expected-error {{'old_function' is unavailable}}
+}
+NO int may_use(struct Old *o) { return o->i + old_function(); }
+
+// musttail
+int no_prototype(), one(int), of_pointer(const int *);
+int tail(int x) {
+  if (x == 1)
+    __attribute__((musttail)) return one(x);
+  __attribute__((musttail)) return no_prototype(); // expected-error {{requires that both caller and callee functions have a prototype}}
+}
+int label(int x) {
+begin:
+  __attribute__((musttail)) return one(x); // expected-error {{attribute cannot be applied to a declaration}}
+}
+int old_tail() {
+  __attribute__((musttail)) return one(1); // expected-error {{requires that both caller and callee functions have a prototype}}
+}
+int similar(int p[]) { [[clang::musttail]] return of_pointer(p); }
+int size(int n) {
+  int a[n];
+  __attribute__((musttail)) return one(n);
+}
+void clean(int *);
+int with_cleanup(int x) {
+  goto end; // expected-error {{cannot jump from this goto statement to its label}}
+  __attribute__((cleanup(clean))) int v;
+end:
+  [[clang::musttail]] return one(x); // expected-error {{cannot perform a tail call from this return statement}}
+}
+[[_Noreturn]] int r1; // expected-error {{'_Noreturn' attribute only applies to functions}}
+[[clang::likely]] int r2; // expected-error {{'clang::likely' attribute cannot be applied to a declaration}}
+// Only C++ has these.
+[[likely]] int r3;
+struct R { [[no_unique_address]] int bits : 3; };

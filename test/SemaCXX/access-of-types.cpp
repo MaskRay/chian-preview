@@ -48,3 +48,26 @@ A::Priv bad19(); // expected-error {{'Priv' is a private member of 'A}}
 template <class T> struct D {
   T x;
 };
+
+// A local alias, whose type the parser asks for first.
+template <class T> struct SizeOf { static int f(); };
+class HasPrivate { using Private = int; };
+int uses_alias() { using P = HasPrivate::Private; return SizeOf<P>::f(); } // expected-error {{'Private' is a private member of 'HasPrivate'}}
+// Local classes: only those that are open are incomplete.
+struct Around {
+  template <class C> static void f(C) { struct P : Around { struct Q : Around {}; struct R : P {}; }; } // expected-error {{base class has incomplete type}}
+};
+
+// All instances share the tree of the type, but not the right to name it.
+namespace friends_among_instances {
+template <class T> struct B;
+class A {
+  using Private = int;
+  friend struct B<int>;
+};
+template <class T> struct B {
+  A::Private x; // expected-error {{'Private' is a private member of 'friends_among_instances::A'}}
+};
+B<int> is_friend;
+B<char> is_none; // expected-note {{in instantiation of}}
+} // namespace friends_among_instances

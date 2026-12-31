@@ -112,9 +112,62 @@ template <class T> auto g3(T) -> decltype((plain)(T())) { return 1; }
 template <class T, int... A> using Offset = Value<__builtin_offsetof(T, c) + sizeof...(A)>;
 template <class T, int... A> void h1(Offset<T, (A + 1)...>) {}
 
+// Variable and class templates are the same by each path, and all names have the first one; functions are not.
+template <bool> struct Bool {};
+namespace origin {
+template <class T> constexpr bool variable = true;
+template <class T> struct Member {
+  static constexpr bool value = true;
+};
+template <class T> constexpr bool function(T) { return true; }
+} // namespace origin
+namespace import {
+using origin::function;
+using origin::Member;
+using origin::variable;
+} // namespace import
+using origin::variable;
+// CHECK-DAG: _Z2i1IiEv4BoolIXsr6importE8variableIT_EEE
+template <class T> void i1(Bool<import::variable<T>>) {}
+// CHECK-DAG: _Z2i2IiEv4BoolIXsr6importE8variableIT_EEE
+template <class T> void i2(Bool<origin::variable<T>>) {}
+// CHECK-DAG: _Z2i3IiEv4BoolIXsr6importE8variableIT_EEE
+template <class T> void i3(Bool<variable<T>>) {}
+// CHECK-DAG: _Z2i4IiEv4BoolIXsr6import6MemberIT_EE5valueEE
+template <class T> void i4(Bool<import::Member<T>::value>) {}
+// CHECK-DAG: _Z2i5IiEv4BoolIXsr6import6MemberIT_EE5valueEE
+template <class T> void i5(Bool<origin::Member<T>::value>) {}
+// CHECK-DAG: _Z2i6IiEv4BoolIXclsr6importE8functioncvT__EEEE
+template <class T> void i6(Bool<import::function(T())>) {}
+// CHECK-DAG: _Z2i7IiEv4BoolIXclsr6originE8functioncvT__EEEE
+template <class T> void i7(Bool<origin::function(T())>) {}
+
+// An object that is called is known whatever the arguments are.
+struct Call {
+  template <class T> int operator()(T) const { return 0; }
+};
+namespace call {
+const Call object{};
+int (*pointer)(int);
+template <class> const Call templ{};
+} // namespace call
+struct Caller {
+  Call field;
+  // CHECK-DAG: _ZN6Caller2j1IiEEDTcldtdefpT5fieldfp_EET_
+  template <class T> auto j1(T t) -> decltype(field(t)) { return 0; }
+};
+// CHECK-DAG: _Z2j2IiEDTclL_ZN4callL6objectEEfp_EET_
+template <class T> auto j2(T t) -> decltype(call::object(t)) { return 0; }
+// CHECK-DAG: _Z2j3IiEDTclL_ZN4call7pointerEEfp_EET_
+template <class T> auto j3(T t) -> decltype(call::pointer(t)) { return 0; }
+// CHECK-DAG: _Z2j4IiEDTclL_ZN4call5templIiEEEfp_EET_
+template <class T> auto j4(T t) -> decltype(call::templ<int>(t)) { return 0; }
+
 void use(int i, Function<int> &f) {
   a1(1), a2(1), a3(1), b1(1), b2(1), c1(1), c2(i), d1(M::f), d2(&M::g), f(1);
   int five[5];
   e1<1, 2>(five), e2<int, char>({}), e3<int, char>({}), e4<int, char>({}), Packs<int, char>::f<long>({});
   f1<Nested>({}), f2<Nested>({}), f3(&i), Static::g1(short(1)), g2(short(1)), g3(short(1)), h1<Array, 1>({});
+  i1<int>({}), i2<int>({}), i3<int>({}), i4<int>({}), i5<int>({}), i6<int>({}), i7<int>({});
+  Caller().j1(1), j2(1), j3(1), j4(1);
 }

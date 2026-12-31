@@ -25,7 +25,7 @@ static bool callsItself(const Function &f, const Body &b) {
     }
     // A function that calls itself by its own name is an ordinary recursive one.
     return n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Function && n.decl != &f &&
-           symbol(static_cast<const Function &>(*n.decl)) == name;
+           symbol(as<Function>(*n.decl)) == name;
   });
 }
 
@@ -89,7 +89,7 @@ bool Emission::hasDefinition(const Var &v) {
     u.readDefinitions(v.tree);
     const VariableTree *t = v.tree;
     while (t && !Templates::defines(*t, v))
-      t = t->next_declaration;
+      t = t->next_declaration();
     return t;
   }
   if (!v.tree || (v.instance && v.instance->is_extern))
@@ -102,7 +102,7 @@ bool Emission::hasDefinition(const Var &v) {
     if (v.is_inline || (other && other != v.tree))
       return true;
     // "template <> int F<char>::n;" only declares.
-    return v.tree->qualified && v.tree->style != InitStyle::None;
+    return v.tree->qualified() && v.tree->style != InitStyle::None;
   }
   const VariableTree &tree = other ? *other : *v.tree;
   return tree.style != InitStyle::None || !tree.specifiers || tree.specifiers->storage != Storage::Extern;
@@ -110,7 +110,7 @@ bool Emission::hasDefinition(const Var &v) {
 
 void Emission::defineStatic(const Cx &cx, Variable &v, SourceLoc loc, SmallVector<NodeId> *out) {
   v.is_defined = true;
-  if (const VariableTree *tree = static_cast<const Var &>(v).tree) {
+  if (const VariableTree *tree = as<Var>(v).tree) {
     tree = tree->definition ? tree->definition : tree;
     v.definition = tree->base + tree->extent.last + 1;
   }
@@ -156,7 +156,7 @@ void Emission::setThread(Variable &v, const Specifiers &spec) {
     f->attrs.visibility = f->is_linkonce ? 3 : 0; // hidden
   }
   f->is_defined = f->is_emitted = f->is_inline = true;
-  v.thread_wrapper = f;
+  v.ownRare(u.arena).thread_wrapper = f;
 }
 
 bool Emission::checkThread(const Cx &cx, Variable &v, const Specifiers &spec) {
@@ -171,15 +171,14 @@ bool Emission::checkThread(const Cx &cx, Variable &v, const Specifiers &spec) {
 static bool isOfTemplate(const Variable &v) {
   if (v.instance)
     return !v.instance->is_explicit_specialization;
-  return v.scope && v.scope->kind == DeclScope::Class &&
-         Classes::isInTemplate(*static_cast<const Record *>(v.scope->owner));
+  return v.scope && v.scope->kind == DeclScope::Class && Classes::isInTemplate(*as<Record>(v.scope->owner));
 }
 
 // Those that an expression names.
 static void variablesOfTemplates(const Body &b, NodeId id, std::vector<Var *> &list) {
   const Node &n = b[id];
   if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable)
-    if (auto &v = const_cast<Var &>(static_cast<const Var &>(*n.decl)); isOfTemplate(v))
+    if (auto &v = const_cast<Var &>(as<Var>(*n.decl)); isOfTemplate(v))
       list.push_back(&v);
   forEachOperand(b, n, [&](NodeId operand) { variablesOfTemplates(b, operand, list); });
 }
@@ -187,7 +186,7 @@ static void variablesOfTemplates(const Body &b, NodeId id, std::vector<Var *> &l
 void Emission::findDynamicInitializers(size_t &num_done) {
   for (; num_done != u.unit.definitions.size() && !u.loud.has_failed; ++num_done)
     if (Entity *e = u.unit.definitions[num_done]; e->kind == DeclKind::Variable) {
-      Variable &v = static_cast<Variable &>(*e);
+      Variable &v = as<Variable>(*e);
       v.has_dynamic_init = u.constants.needsDynamicInitialization(v);
       if (!v.has_dynamic_init || v.init == NodeId::None)
         continue;
@@ -278,7 +277,7 @@ bool Emission::emitInitializers() {
   for (Entity *e : u.unit.definitions) {
     if (e->kind != DeclKind::Variable)
       continue;
-    auto &v = static_cast<Variable &>(*e);
+    auto &v = as<Variable>(*e);
     const bool is_in_template = isOfTemplate(v);
     if (v.is_init_emitted || (is_in_template && !v.is_used) || !needsInitializer(v))
       continue;
@@ -294,7 +293,7 @@ bool Emission::emitInitializers() {
         .push_back(n);
   }
   // They were found by their first use, but run in the order of the source.
-  auto variable_of = [&](NodeId n) -> const Variable & { return static_cast<const Variable &>(*cx.node(n).decl); };
+  auto variable_of = [&](NodeId n) -> const Variable & { return as<Variable>(*cx.node(n).decl); };
   auto comes_before = [&](NodeId a, NodeId b) {
     const Variable &v = variable_of(a), &w = variable_of(b);
     return (v.definition ? v.definition : v.order) < (w.definition ? w.definition : w.order);
@@ -349,8 +348,16 @@ void Unit::useCDefinition(const Fn &f) {
   cx.errors = &loud;
   for (auto it = first; it != last; ++it)
     if (Decl *d = lookup.entityOf(cx, *it->second); d && d != &f && d->kind == DeclKind::Function)
-      if (auto &g = static_cast<Fn &>(*d); g.is_extern_c && !std::exchange(g.is_used, true))
+      if (auto &g = as<Fn>(*d); g.is_extern_c && !std::exchange(g.is_used, true))
         client.first_uses.push_back(&g);
+}
+
+void Unit::redefineName(Entity &e) {
+  if (e.linkage != Linkage::External || (options.lang.isCXX() && !e.is_extern_c) || !e.attrs.rare->asm_name.empty())
+    return;
+  const auto it = std::ranges::find(new_names, e.name, &std::pair<Identifier *, std::string_view>::first);
+  if (it != new_names.end())
+    e.attrs.ownRare(arena).asm_name = it->second;
 }
 
 void Unit::finishC() {
@@ -359,7 +366,7 @@ void Unit::finishC() {
     const auto it = s ? unseen.end() : unseen.find(name);
     Decl *d = s ? s->entity : it != unseen.end() ? it->second : nullptr;
     if (d && (d->kind == DeclKind::Variable || d->kind == DeclKind::Function))
-      static_cast<Entity *>(d)->attrs.weak = true;
+      as<Entity>(d)->attrs.weak = true;
   }
   // Tentative definitions of arrays without a size have one element.
   for (Entity *e : unit.definitions)
@@ -396,7 +403,7 @@ static bool hasNoLinkage(QualType t) {
   if (t->isRecord() || t->isEnum()) {
     const Decl &d = t->isRecord() ? static_cast<const Decl &>(*t->record) : *t->enumeration;
     for (const DeclScope *s = d.scope; s; s = s->parent)
-      if (s->kind == DeclScope::Class && static_cast<const Record *>(s->owner)->instance)
+      if (s->kind == DeclScope::Class && as<Record>(s->owner)->instance)
         return false;
     return !(t->isRecord() && t->record->instance) && !hasExternalName(d);
   }
@@ -405,10 +412,15 @@ static bool hasNoLinkage(QualType t) {
 
 // [basic.link]/8: what is used has to be defined in this file if no other one can do it.
 bool Unit::checkDefined(const Entity &e) {
-  const auto *v = e.kind == DeclKind::Variable ? static_cast<const Var *>(&e) : nullptr;
+  const auto *v = e.kind == DeclKind::Variable ? as<Var>(&e) : nullptr;
+  // [dcl.inline]/6.
+  if (v && v->is_inline && e.linkage == Linkage::External && !e.instance && !Templates::classAround(e.scope)) {
+    loud.report(e.loc, "inline variable '" + qualifiedName(e) + "' is not defined");
+    return loud.goOn();
+  }
   const Record *const r = Templates::classAround(e.scope);
   if (!e.loc || !e.type || e.is_extern_c || diags.sources.isSystem(e.loc) ||
-      (e.scope && Classes::isInternalScope(e.scope)) ||
+      (e.scope && Classes::isInternalScope(e.scope)) || (r && !r->instance && !hasExternalName(*r)) ||
       !(e.linkage == Linkage::External || e.instance || (r && r->instance)) || !hasNoLinkage(e.type))
     return true;
   const std::string name = v ? std::string(v->name->name) : operators.nameOf(e);
@@ -427,7 +439,7 @@ bool Unit::checkDefined(const Entity &e) {
 void Unit::completeInstances() {
   while (!num_readers && !instances.empty() && (!loud.has_failed || loud.goOn())) {
     Class &c = *instances.back();
-    instances.pop_back();
+    instances.pop();
     decls.checkInstance(c);
   }
 }
@@ -451,11 +463,11 @@ void Unit::finish() {
       client.first_uses.pop_back();
       has_changed = true;
       if (e->kind == DeclKind::Variable) {
-        decls.emit(static_cast<Var &>(*e));
+        decls.emit(as<Var>(*e));
         if (!e->is_defined)
           undefined.push_back(e);
       } else if (e->kind == DeclKind::Function) {
-        auto &f = static_cast<Fn &>(*e);
+        auto &f = as<Fn>(*e);
         if (f.is_deleted)
           loud.report(f.loc, "attempt to use a deleted function");
         decls.emit(f);
@@ -488,18 +500,29 @@ void Unit::finish() {
     cx.state = &scratch.state, cx.errors = &loud;
     Decl *const d = lookup.entityOf(cx, *t->symbol);
     if (d && t->kind == DeclTreeKind::Class && as<ClassTree>(t)->is_definition)
-      decls.complete(static_cast<Class &>(*d));
-    else if (d && d->kind == DeclKind::Template && templates.typed(static_cast<Tmpl &>(*d)))
-      templates.addPartials(static_cast<Tmpl &>(*d));
+      decls.complete(as<Class>(*d));
+    else if (d && d->kind == DeclKind::Template && templates.typed(as<Tmpl>(*d)))
+      templates.addPartials(as<Tmpl>(*d));
     if (loud.has_failed && !loud.goOn())
       return;
   }
   unnamed.clear();
+  for (ClassTree *t : std::exchange(class_patterns, {})) {
+    decls.checkPattern(*t);
+    if (loud.has_failed && !loud.goOn())
+      return;
+  }
   for (FunctionTree *t : std::exchange(patterns, {})) {
     decls.checkPattern(*t);
     if (loud.has_failed && !loud.goOn())
       return;
   }
+  for (size_t i = 0; i != overriders.size(); ++i)
+    if (const auto [f, g] = overriders[i]; decls.isNoexcept(*g) && !decls.isNoexcept(*f)) {
+      loud.report(f->loc, more_lax);
+      if (!loud.goOn())
+        return;
+    }
   // Each may add others. Nobody can fix errors in headers of the system.
   for (size_t i = 0; i != unchecked.size(); ++i) {
     decls.checkUnused(*unchecked[i]);

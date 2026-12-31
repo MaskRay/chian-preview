@@ -83,7 +83,7 @@ bool Parser::parseTemplateArgs(NameTree &n) {
 }
 
 bool Parser::parseArg(ArgTree &a) {
-  auto is_end = [&] { return at(Tok::Comma) || at(Tok::Greater) || at(Tok::GreaterGreater) || at(Tok::Ellipsis); };
+  auto is_end = [&] { return at(Tok::Comma) || at(Tok::Greater) || at(Tok::Ellipsis) || at(Tok::GreaterGreater); };
   const Token *const first = t;
   if (at(Tok::Identifier) || at(Tok::ColonColon)) {
     // The name of a template, without arguments.
@@ -100,7 +100,7 @@ bool Parser::parseArg(ArgTree &a) {
   }
   if (!a.tmpl && startsType(/*is_typename_implied=*/false)) {
     Trial trial(*this);
-    TypeTree *type = parseTypeName();
+    TypeTree *type = parseTypeName(/*is_new=*/false, "a type specifier", Typename::Needed);
     if (type && is_end() && trial.keep())
       a.type = type;
   }
@@ -175,8 +175,9 @@ bool Parser::parseOperator(NameTree &n, NameUse use) {
     return true;
   }
   if (at(Tok::CoAwait)) {
-    unsupported(t, "coroutine");
-    return false;
+    n.id = &u.identifiers.get("operator co_await");
+    next();
+    return true;
   }
   n.function_kind = FunctionKind::Conversion;
   n.op = Tok::Eof;
@@ -220,6 +221,8 @@ ClassTree *Parser::classTreeOf(const ScopeRef &r) {
 // The part behind the last "::": anything but a name that another "::" follows.
 bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use) {
   const Token *const first = t;
+  if (n.has_template_keyword && at(Tok::Tilde))
+    find(t - 1, "'template' keyword not permitted in destructor name");
   if (at(Tok::Operator)) {
     if (!parseOperator(n, use))
       return false;
@@ -321,9 +324,9 @@ NameTree *Parser::parseName(NameUse use) {
     return n;
   }
   const uint32_t order = u.num_orders;
-  ReadName &r = read_names[(first - tokens.begin()) % read_names.size()];
-  if (r.first == first && r.scope == scope && r.own_lists == own_lists && r.order == order && r.use == use &&
-      r.is_own_name == is_own_name) {
+  ReadName &r = read_names[((first - tokens.begin()) * 2 + (use == NameUse::Expression)) % read_names.size()];
+  if (r.first == first && r.scope == scope && r.own_lists == own_lists && r.base == base && r.order == order &&
+      r.use == use && r.is_own_name == is_own_name) {
     t = r.end, is_half_read = r.is_half_read;
     return arena.create<NameTree>(r.name);
   }
@@ -331,7 +334,7 @@ NameTree *Parser::parseName(NameUse use) {
   NameTree *n = readName(use);
   // Not with a lambda in it, whose declarations are of one tree.
   if (n && trial_depth && !is_failed && u.num_orders == order && findings.size() == num_findings) {
-    r = {first, t, scope, own_lists, order, use, is_own_name, is_half_read, *n};
+    r = {first, t, scope, own_lists, base, order, use, is_own_name, is_half_read, *n};
     if (n->rare != &NameTree::no_rare)
       u.keepTrees();
   }
@@ -448,7 +451,7 @@ NameTree *Parser::readName(NameUse use) {
         checkArgs(*n);
     } else if (at(Tok::Less) && !n->symbol && !is_open && (use == NameUse::Declarator || use == NameUse::Expression)) {
       if (const Token *const behind = afterArgs(t); behind && behind->is(Tok::ColonColon))
-        return is_qualified ? failFor(*n, missingName(*n)) : fail(word, missingName(*n, "template"), false);
+        return is_qualified ? failFor(*n, missingName(*n)) : fail(word, missingName(*n, "template"));
     }
     n->extent = extent(first, word);
     const bool is_scope = at(Tok::ColonColon) && !peek().is(Tok::Star);
@@ -456,7 +459,7 @@ NameTree *Parser::readName(NameUse use) {
       return n;
     // "A ::b" where A is no scope: the end of a declaration such as "friend A ::b();" is rare; clang takes "A::b".
     if (!n->symbol && !is_open)
-      return is_qualified ? failFor(*n, missingScope(*n, r)) : fail(start, missingScope(*n, r), false);
+      return is_qualified ? failFor(*n, missingScope(*n, r)) : fail(start, missingScope(*n, r));
     if (n->symbol && targetOf(n->symbol)->kind == SymbolKind::Variable)
       return n;
     next();
@@ -478,16 +481,66 @@ NameTree *Parser::nameOf(Symbol &s, const Token *at) {
 }
 
 // The last part of `n` for messages.
-std::string Parser::wordsOf(const NameTree &n) {
+std::string Parser::wordsOf(const NameTree &n) const {
   if (n.function_kind == FunctionKind::Constructor && n.scope())
     return wordsOf(*n.scope());
   if (n.function_kind == FunctionKind::Destructor && n.type())
     return "~" + (n.type()->kind == TypeTreeKind::Name ? wordsOf(*n.type()->name) : "");
+  if (n.function_kind == FunctionKind::Conversion && n.type())
+    return "operator " + wordsOf(*n.type(), base);
   return n.id ? std::string(n.id->name) : "";
 }
 
+// "&&" can also be the end of a type.
+bool Parser::hasLogicalOperator(const Token *p, const Token *end) const {
+  for (; p < end; p = after(p))
+    if (p->is(Tok::PipePipe) || (p->is(Tok::AmpAmp) && !p[1].is(Tok::Greater) && !p[1].is(Tok::GreaterGreater) &&
+                                 !p[1].is(Tok::Comma) && !p[1].is(Tok::Ellipsis)))
+      return true;
+  return false;
+}
+
+bool Parser::mayBeginArgs(const ExprTree &object, bool is_arrow, NameTree &n) {
+  Class *in;
+  if (!u.member_templates.contains(n.id) &&
+      !(object.mask && namesTemplate(lookup(n.id, Want::Type, in), /*only_types=*/true)))
+    return false;
+  // The type of the object tells it, but takes time.
+  const Token *const end = afterArgs(t);
+  const bool is_logical = end && hasLogicalOperator(t + 1, end);
+  bool is_ambiguous = is_logical || (end && (precedenceOf(end->kind) || end->is(Tok::Exclaim) || end->is(Tok::Tilde)));
+  for (const Token *p = t + 1; end && p < end && !is_ambiguous; p = after(p))
+    is_ambiguous = p->is(Tok::Comma);
+  if (!is_ambiguous)
+    return true;
+  bool has_lambda = false;
+  NameWalker walker;
+  walker.name = [](const NameTree &) {};
+  walker.expression = [&](const ExprTree &e) {
+    return !(has_lambda |= e.kind == ExprKind::Lambda || e.kind == ExprKind::Statement);
+  };
+  walker.walk(&object);
+  if (has_lambda)
+    return !is_logical;
+  // Only what is no template has a type without arguments. Functions can have templates next to them.
+  ExprTree *const member = exprTree(ExprKind::Member, t, t, const_cast<ExprTree *>(&object));
+  member->op = is_arrow ? Tok::Arrow : Tok::Dot, member->name = &n;
+  TypeTree type;
+  type.kind = TypeTreeKind::Decltype, type.value = member, type.mask = object.mask, type.extent = member->extent;
+  if (const QualType known = knownType(type))
+    return known->isFunction();
+  type.value = const_cast<ExprTree *>(&object);
+  QualType of = knownType(type);
+  while (of && (of->isReference() || of->isPointer()))
+    of = of.element();
+  if (Class *const c = of ? u.type_trees.classOf(of) : nullptr)
+    if (Symbol *const s = findInClass(*c, n.id, Want::Any, in))
+      return namesTemplate(s);
+  return !is_logical || namesTemplate(lookup(n.id, Want::Any, in));
+}
+
 // Behind "." or "->".
-NameTree *Parser::parseMemberName(const ExprTree &object, bool) {
+NameTree *Parser::parseMemberName(const ExprTree &object, bool is_arrow) {
   const Token *const first = t;
   const bool has_keyword = accept(Tok::Template);
   // x.A::f and x.A<int>::f
@@ -497,8 +550,9 @@ NameTree *Parser::parseMemberName(const ExprTree &object, bool) {
       p = afterArgs(p);
     if (p && p->is(Tok::ColonColon)) {
       Trial trial(*this);
+      const size_t num_findings = findings.size();
       NameTree *n = parseName(NameUse::Expression);
-      if (n && trial.keep()) {
+      if (n && (findings.size() == num_findings || !hasLogicalOperator(first, p)) && trial.keep()) {
         n->has_template_keyword |= has_keyword;
         return n;
       }
@@ -507,11 +561,21 @@ NameTree *Parser::parseMemberName(const ExprTree &object, bool) {
   NameTree *n = make<NameTree>(first, t);
   n->from = scope, n->order = u.num_orders;
   n->has_template_keyword = has_keyword;
-  if (at(Tok::Identifier) && peek().is(Tok::ColonColon)) {
+  const Token *end = at(Tok::Identifier) ? t + 1 : nullptr;
+  if (end && end->is(Tok::Less) && u.class_templates.contains(t->ident)) {
+    end = afterArgs(t + 1);
+    // x.y < 0 || x.y > ::z
+    if (end && hasLogicalOperator(t + 2, end))
+      end = nullptr;
+  }
+  if (end && end->is(Tok::ColonColon)) {
     // The class has a name that is only known in the class of the object.
     NameTree *outer = make<NameTree>(t);
     outer->id = t->ident, outer->from = scope, outer->mask = object.mask;
-    next(), next();
+    next();
+    if (at(Tok::Less) && !parseTemplateArgs(*outer))
+      return nullptr;
+    next();
     n->ownRare(arena).scope = outer;
     n->extent.at = rel(t);
   }
@@ -528,31 +592,26 @@ NameTree *Parser::parseMemberName(const ExprTree &object, bool) {
   const Token *const word = t;
   n->id = t->ident;
   next();
+  if (has_keyword && !n->scope() && !at(Tok::Less) &&
+      !complain(word, "a template argument list is expected after a name prefixed by the template keyword"))
+    return nullptr;
   if (at(Tok::Less)) {
     if (has_keyword) {
       if (!parseTemplateArgs(*n))
         return nullptr;
-    } else {
-      Class *in;
-      // Whether a member with this name is a template. The type of the object would tell; what follows does, too.
-      const bool may_be = u.member_templates.contains(n->id) ||
-                          (object.mask && namesTemplate(lookup(n->id, Want::Type, in), /*only_types=*/true));
-      if (may_be) {
-        Trial trial(*this);
-        NameTree probe = *n;
-        if (parseTemplateArgs(probe) && !at(Tok::Identifier) && !at(Tok::Number) && trial.keep())
-          *n = probe;
-      }
+    } else if (mayBeginArgs(object, is_arrow, *n)) {
+      Trial trial(*this);
+      NameTree probe = *n;
+      if (parseTemplateArgs(probe) && !at(Tok::Identifier) && !at(Tok::Number) && !at(Tok::ColonColon) && trial.keep())
+        *n = probe;
     }
   }
   n->extent = extent(first, word);
   return n;
 }
 
-// Whether a type begins at t. `is_typename_implied`: a dependent name is one, too.
-bool Parser::startsType(bool is_typename_implied) {
-  names_dependent = lacks_typename = false;
-  switch (t->kind) {
+bool isTypeWord(Tok k) {
+  switch (k) {
   case Tok::Void:
   case Tok::Bool:
   case Tok::BoolCXX:
@@ -577,11 +636,46 @@ bool Parser::startsType(bool is_typename_implied) {
   case Tok::Int128:
   case Tok::Typeof:
   case Tok::TypeofUnqual:
-  case Tok::AutoType:
   case Tok::WChar:
   case Tok::Char8:
   case Tok::Char16:
   case Tok::Char32:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool isStorageWord(Tok k) {
+  switch (k) {
+  case Tok::Typedef:
+  case Tok::Extern:
+  case Tok::Static:
+  case Tok::Register:
+  case Tok::Thread:
+  case Tok::ThreadLocal:
+  case Tok::Inline:
+  case Tok::Noreturn:
+  case Tok::Constexpr:
+  case Tok::Constinit:
+  case Tok::Consteval:
+  case Tok::Mutable:
+  case Tok::Virtual:
+  case Tok::Explicit:
+  case Tok::Friend:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Whether a type begins at t. `is_typename_implied`: a dependent name is one, too.
+bool Parser::startsType(bool is_typename_implied) {
+  names_dependent = lacks_typename = false;
+  if (isTypeWord(t->kind))
+    return true;
+  switch (t->kind) {
+  case Tok::AutoType:
   case Tok::Typename:
   case Tok::Const:
   case Tok::Volatile:
@@ -613,7 +707,8 @@ bool Parser::startsType(bool is_typename_implied) {
       return false;
     break;
   default:
-    return false;
+    // C++ takes a storage class for the beginning of a type that has no use for it.
+    return lang.isCXX() && isStorageWord(t->kind);
   }
   if (atConcept())
     return true;
@@ -701,9 +796,12 @@ TypeTree *Parser::parseTypeOfName(bool is_typename, NameUse use) {
   const Symbol *s = targetOf(n->symbol);
   // The type of a local variable of a template is known only in an instance, but a name alone does not depend on it.
   const DepthMask mask = n->isQualified() ? n->mask : n->mask & ~UsesFrame;
+  // An instance can have the type, but a namespace has what was declared.
+  const bool may_be_type =
+      is_typename && !n->is_global && !(n->scope() && !s && scopeOf(*n->scope()).kind == ScopeRef::Namespace);
   if (s ? !namesType(n->symbol)
         : (at(Tok::Less) && !mask && !n->is_type_of_pattern) ||
-              !(is_typename || n->is_type_of_pattern || (n->isQualified() && mask))) {
+              !(may_be_type || n->is_type_of_pattern || (n->isQualified() && mask))) {
     std::string name(n->id ? n->id->name : "");
     if (!s && !trial_depth && (first->is(Tok::Identifier) || first->is(Tok::ColonColon))) {
       t = first, is_half_read = false;

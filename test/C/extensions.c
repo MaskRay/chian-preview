@@ -27,6 +27,17 @@ __attribute__((noinline)) l2 exchange(struct Packed *p, int n, l2 *x) { l2 old =
   __atomic_exchange(&x, &z, &y, 4); printf("%d %d ", x.c[1], y.c[1]); printf("%d %d ", __atomic_compare_exchange(&x, &y, &z, 0, 5, 5), y.c[2]); \
   printf("%d %d\n", __atomic_compare_exchange(&x, &y, &z, 1, 5, 0), x.c[3]); }
 static void objects(void) { OBJECT(struct { char c[6]; }) OBJECT(struct { _Alignas(16) char c[16]; }) OBJECT(struct { char c[512]; }) }
+// Values that are not in one register, in objects over memory that is not 0.
+#define VALUES(T, ...) { _Atomic(T) x; T v[3] = {__VA_ARGS__}, old; memset(&x, 9, sizeof x); atomic_init(&x, v[0]); old = atomic_load(&x); printf("%d ", !memcmp(&old, v, BYTES(T))); \
+  atomic_store_explicit(&x, v[1], memory_order_release); old = atomic_exchange(&x, v[2]); printf("%d ", !memcmp(&old, &v[1], BYTES(T))); \
+  old = v[0]; printf("%d ", atomic_compare_exchange_strong(&x, &old, v[1])); printf("%d ", !memcmp(&old, &v[2], BYTES(T))); \
+  printf("%d ", atomic_compare_exchange_strong_explicit(&x, &old, v[0], memory_order_acq_rel, memory_order_relaxed)); old = atomic_load_explicit(&x, 0); printf("%d %d\n", !memcmp(&old, v, BYTES(T)), (int)sizeof x); }
+#define BYTES(T) (_Generic((T *)0, long double *: 10, default: sizeof(T)))
+typedef struct { char c[3]; } S3; typedef struct { int i[3]; } S12; typedef struct { char c[512]; } S512; typedef int v2 __attribute__((vector_size(8)));
+static void values(void) {
+  VALUES(S3, {1, 2, 3}, {4, 5, 6}, {7}) VALUES(S12, {1, 2, 3}, {4, 5, 6}, {7}) VALUES(S512, "abc", "defg", {7}) VALUES(v2, {1, 2}, {3}, {5, 6}) VALUES(__int128, 1, (__int128)5 << 70, -3)
+  VALUES(float, 1, 2.5f, -3) VALUES(long double, 1, 2.5L, -3) VALUES(_Complex float, 1, 2.5f + 1.0if, -3) VALUES(_Complex double, 1, 2.5 + 1.0i, -3)
+}
 // Statement expressions in types that a function declares, attributes behind "*", and the type of _Atomic auto.
 static int in_types(int n) {
   struct { int a[({ 3; })]; __typeof__(({ int m = n; m; })) i; } x = {{1, 2}, n}; enum { Size = sizeof(({ 5L; })) };
@@ -36,7 +47,7 @@ static int in_types(int n) {
 
 int main(void) {
   __extension__ _Static_assert(sizeof(v4) == 16, "");
-  objects(); printf("%d\n", in_types(7));
+  objects(); values(); printf("%d\n", in_types(7));
   l2 one = {1, 2}; exchange(&packed, 1, &one); one = exchange(&packed, 1, &one); replace(&packed, 0, &one); replace(&packed, 1, &one); printf("%lld %lld\n", one[0], one[1]);
   printf("%d\n", unused_until(4));
   int n = 4, m = 3; int a[n][m]; for (int i = 0; i < n * m; i++) (&a[0][0])[i] = i; printf("%d %d %d\n", vsum(n, m, a), (int)sizeof a, (int)sizeof(int[n + 1])); printf("%d\n", f(10)); tl += 3; stl++; printf("%d %ld\n", tl, stl);

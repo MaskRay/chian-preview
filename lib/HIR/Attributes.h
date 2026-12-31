@@ -28,8 +28,9 @@ enum : uint32_t {
   // Behind a pointer or the parameters of a function.
   OnChunk = 1 << 17,
   OnAll = 1 << 18,
-  // An attribute that C++ does not have.
+  // Not a place: only one language has the attribute with these spellings.
   OnOnlyC = 1 << 19,
+  OnOnlyCXX = 1 << 20,
 };
 } // namespace AttributePlaces
 

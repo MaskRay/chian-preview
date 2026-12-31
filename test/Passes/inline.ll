@@ -490,6 +490,70 @@ define void @cycle_b() {
   ret void
 }
 
+; A function on a cycle of calls, of one or more, gets no callee with more than
+; 1024 bytes of slots, unless it is always_inline, which LLVM inlines here
+; because of @unsupported.
+; CHECK-LABEL: define void @calls_itself(
+; CHECK-NEXT:    alloca [1024 x i8]
+; CHECK-NEXT:    alloca [1020 x i8]
+; CHECK-NEXT:    alloca i64
+; CHECK-NEXT:    call void @large_slots()
+; CHECK-NOT:     large_slots
+; CHECK:         call void @calls_itself()
+define void @calls_itself() {
+  call void @large_slots()
+  call void @small_slot()
+  call void @large_slots() alwaysinline
+  call void @calls_itself()
+  ret void
+}
+; CHECK-LABEL: define void @cycle_of_3(
+; CHECK:         call void @large_slots()
+; CHECK-LABEL: define void @cycle_of_3_b(
+; CHECK:         call void @large_slots()
+; CHECK-LABEL: define void @cycle_of_3_c(
+; CHECK:         call void @large_slots()
+define void @cycle_of_3() {
+  call void @cycle_of_3_b() noinline
+  call void @large_slots()
+  ret void
+}
+define void @cycle_of_3_b() {
+  call void @cycle_of_3_c() noinline
+  call void @large_slots()
+  ret void
+}
+define void @cycle_of_3_c() {
+  call void @cycle_of_3() noinline
+  call void @large_slots()
+  ret void
+}
+define void @above_cycles() {
+  call void @calls_cycles() noinline
+  ret void
+}
+; CHECK-LABEL: define void @calls_cycles(
+; CHECK-NOT:     large_slots
+; CHECK:         ret void
+define void @calls_cycles() {
+  call void @cycle_of_3_b() noinline
+  call void @calls_itself() noinline
+  call void @large_slots()
+  ret void
+}
+define void @small_slot() {
+  %p = alloca [1024 x i8]
+  call void @use(ptr %p)
+  ret void
+}
+define void @large_slots() {
+  %p = alloca [1020 x i8]
+  %q = alloca i64
+  call void @use(ptr %p)
+  call void @use(ptr %q)
+  ret void
+}
+
 ; A cycle that nothing calls goes. A function whose address is taken stays, and
 ; so does one whose group has another member.
 define internal void @dead_a() {

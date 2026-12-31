@@ -20,7 +20,7 @@ static bool isConstantStorage(const Variable &v) {
 }
 
 static const Variable *asVariable(const Entity *e) {
-  return e && e->kind == DeclKind::Variable ? static_cast<const Variable *>(e) : nullptr;
+  return e && e->kind == DeclKind::Variable ? as<Variable>(e) : nullptr;
 }
 
 //===----------------------------------------------------------------------===//
@@ -41,15 +41,17 @@ uint32_t Lowering::symbolOf(const Entity &e) {
     return e.symbol - 1;
   if (options.is_cxx)
     first_uses.push_back(&e);
-  if (e.linkage == hir::Linkage::External) {
+  if (e.linkage == hir::Linkage::External || e.attrs.rare->is_weakref) {
     if (nameOf(e).starts_with("__builtin_"))
       fail("'" + std::string(nameOf(e)) + "'");
-    // A builtin function can have two declarations.
+    // A builtin function can have two declarations; and only if all are weak, the symbol is.
     auto [it, is_new] = externals.try_emplace(nameOf(e));
     if (is_new) {
       it->second = addSymbol(&e, GlobalKind::Declaration);
       globals[it->second].name = arena.save(it->first);
-    } else if (const Entity *&known = entities[it->second]; !known || (e.is_defined && !known->is_defined)) {
+    } else if (const Entity *&known = entities[it->second];
+               known ? !known->is_defined && (e.is_defined || (known->attrs.weak && !e.attrs.weak))
+                     : !e.attrs.rare->is_weakref) {
       known = &e;
     }
     e.symbol = it->second + 1;
@@ -60,7 +62,7 @@ uint32_t Lowering::symbolOf(const Entity &e) {
   if (options.is_cxx)
     globals[symbol].name = arena.save(nameOf(e));
   if (e.linkage == hir::Linkage::None)
-    pending_statics.push_back(static_cast<const Variable *>(&e));
+    pending_statics.push_back(as<Variable>(&e));
   return symbol;
 }
 
@@ -71,7 +73,6 @@ uint32_t Lowering::librarySymbol(std::string_view name) {
     const uint32_t symbol = it->second = addSymbol(nullptr, GlobalKind::Declaration);
     globals[symbol].name = it->first;
     globals[symbol].binding = Binding::Global;
-    globals[symbol].is_function = true;
     m.symbols[symbol].is_object = m.symbols[symbol].is_non_null = true;
     m.symbols[symbol].is_dso_local = !options.pic_level;
   }
@@ -154,6 +155,15 @@ uint32_t Lowering::opaqueConstant(Int bits) {
   return symbol;
 }
 
+uint32_t Lowering::typeInfoList(std::span<const QualType> types) {
+  std::vector<DataReloc> relocs;
+  for (uint32_t i = 0; i != types.size(); ++i)
+    relocs.push_back({8 * i, typeInfoSymbol(types[i]), 0});
+  const uint32_t symbol = addSymbol(nullptr, GlobalKind::None);
+  m.symbols[symbol].first_reloc = addRelocs(relocs), m.symbols[symbol].num_relocs = relocs.size();
+  return symbol;
+}
+
 //===----------------------------------------------------------------------===//
 // Contents
 //===----------------------------------------------------------------------===//
@@ -205,21 +215,21 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
     const Decl *member = targetOf(const_cast<Decl *>(n.decl));
     const int64_t adjustment = int32_t(uint32_t(n.b));
     if (!isMethodPointer(n.type)) {
-      writeInteger(at, member ? int64_t(static_cast<const Field *>(member)->offset) + adjustment : -1, 8, out);
+      writeInteger(at, member ? int64_t(as<Field>(member)->offset) + adjustment : -1, 8, out);
       return true;
     }
-    const auto *f = static_cast<const Function *>(member);
+    const auto *f = as<Function>(member);
     const auto words = methodWords(f, adjustment);
     writeInteger(at, words.first, 8, out);
     writeInteger(at + 8, words.second, 8, out);
     if (f && !f->is_virtual) {
-      out.relocs.push_back({uint32_t(at), symbolOf(static_cast<const Entity &>(*f)), 0});
+      out.relocs.push_back({uint32_t(at), symbolOf(as<Entity>(*f)), 0});
       out.is_zero = false;
     }
     return true;
   }
   case NodeKind::VTableAddress: {
-    const auto &r = static_cast<const Record &>(*n.decl);
+    const auto &r = as<Record>(*n.decl);
     writeInteger(at, 0, 8, out);
     const uint32_t slot = groupOf(r).addressPoint(vtablePointers(r)[uint32_t(n.a)].base);
     out.relocs.push_back({uint32_t(at), tableSymbol(r), 8 * int64_t(slot)});
@@ -243,7 +253,7 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
       if (object.is(NodeKind::CompoundLiteral))
         return writeImage(body, object.a, type, at, nullptr, out);
       if (object.is(NodeKind::DeclRef) && object.decl->kind == DeclKind::Variable)
-        if (auto *v = static_cast<const Variable *>(object.decl); v->is_constexpr && v->init != NodeId::None)
+        if (auto *v = as<Variable>(object.decl); v->is_constexpr && v->init != NodeId::None)
           return writeImage(*v->body, v->init, type, at, nullptr, out);
       return false;
     }
@@ -284,7 +294,7 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
     return true;
   }
   if (v.decl && v.decl->kind == DeclKind::Label) {
-    writeInteger(at, static_cast<const Label *>(v.decl)->number - (v.minus ? v.minus->number : 0) + v.bits, size, out);
+    writeInteger(at, as<Label>(v.decl)->number - (v.minus ? v.minus->number : 0) + v.bits, size, out);
     return true;
   }
   if (size != 8)
@@ -295,9 +305,9 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
     const Node &literal = body[v.literal];
     reloc.symbol = literal.is(NodeKind::String)       ? stringSymbol(body.strings[uint32_t(literal.a)])
                    : literal.is(NodeKind::TypeInfoOf) ? typeInfoSymbol(body[literal.b].type)
-                                                      : symbolOf(*static_cast<const Variable *>(literal.decl));
+                                                      : symbolOf(*as<Variable>(literal.decl));
   } else {
-    reloc.symbol = symbolOf(*static_cast<const Entity *>(v.decl));
+    reloc.symbol = symbolOf(*as<Entity>(v.decl));
   }
   out.relocs.push_back(reloc);
   out.is_zero = false;
@@ -359,15 +369,17 @@ void Lowering::lowerVariable(const Variable &v, const Function *function) {
     return;
   const uint32_t symbol = symbolOf(v);
   // On macOS other files expect the wrapper here.
-  if (m.target.isMacOS() && v.thread_wrapper && v.linkage == hir::Linkage::External)
+  if (m.target.isMacOS() && v.thread_wrapper() && v.linkage == hir::Linkage::External)
     threadWrapperSymbol(v);
   Image image;
-  const uint64_t size = std::max(sizeOf(v.type), v.flexible_end);
+  const uint64_t size = std::max(sizeOf(v.type), v.flexible_end());
   if (!makeImage(v.body ? *v.body : empty_body, v.has_dynamic_init ? NodeId::None : v.init, v.type, size, image))
     fail("initializer that is not constant");
   if (size > UINT32_MAX)
     fail("size of a variable");
   Global &g = globals[symbol];
+  if (g.kind != GlobalKind::Declaration)
+    fail("definition with the same name as another one: '" + std::string(g.name) + "'");
   g.kind = GlobalKind::Variable;
   if (v.is_tentative && v.linkage == hir::Linkage::External && (options.common || v.attrs.common) &&
       !v.attrs.no_common && !v.attrs.weak && v.attrs.rare->section.empty() && v.tls == TLSKind::None)
@@ -404,7 +416,7 @@ bool Lowering::lowerAlias(const Entity &e, const TranslationUnit &unit) {
 bool Lowering::defineVariables(TranslationUnit &unit) {
   bool has_changed = false;
   for (const Entity *e : unit.definitions) {
-    if (lowered.contains(e))
+    if (lowered.contains(e) || e->attrs.rare->is_weakref)
       continue;
     if (!e->attrs.rare->alias.empty()) {
       lowered.insert(e);
@@ -427,30 +439,33 @@ bool Lowering::defineVariables(TranslationUnit &unit) {
   return defineTables() || has_changed;
 }
 
+void forgetSlots(const Function &f, const Body &body) {
+  for (Variable *p : f.params)
+    p->slot = ~0u;
+  if (f.this_param)
+    f.this_param->slot = ~0u;
+  for (const Node &n : body.nodes) {
+    if (n.is(NodeKind::DeclRef) || n.is(NodeKind::CompoundLiteral) || n.is(NodeKind::Declare)) {
+      if (n.decl->kind == DeclKind::Variable)
+        as<Variable>(n.decl)->slot = ~0u;
+    } else if (n.is(NodeKind::LabelStatement) || n.is(NodeKind::Goto)) {
+      as<Label>(n.decl)->target = ~0u;
+    }
+  }
+  for (const HandlerInfo &h : body.handlers)
+    if (h.variable)
+      h.variable->slot = ~0u;
+}
+
 // Constructors and destructors: the base variant, and more if others can call them.
 void Lowering::defineStructor(const Function &f, const Body &body) {
   const bool is_strong = linkageOf(f) == DataLinkage::Strong;
-  const uint32_t base = symbolOf(static_cast<const Entity &>(f));
+  const uint32_t base = symbolOf(as<Entity>(f));
   defineBody(f, body, Variant::Base, base);
   if (hasTwoBodies(f)) {
     if (f.parent->is_abstract && f.function_kind == FunctionKind::Constructor)
       return;
-    // The slots and labels are those of the first.
-    for (Variable *p : f.params)
-      p->slot = ~0u;
-    if (f.this_param)
-      f.this_param->slot = ~0u;
-    for (const Node &n : body.nodes) {
-      if (n.is(NodeKind::DeclRef) || n.is(NodeKind::CompoundLiteral) || n.is(NodeKind::Declare)) {
-        if (n.decl->kind == DeclKind::Variable)
-          static_cast<const Variable *>(n.decl)->slot = ~0u;
-      } else if (n.is(NodeKind::LabelStatement) || n.is(NodeKind::Goto)) {
-        static_cast<const Label *>(n.decl)->target = ~0u;
-      }
-    }
-    for (const HandlerInfo &h : body.handlers)
-      if (h.variable)
-        h.variable->slot = ~0u;
+    forgetSlots(f, body);
     defineBody(f, body, Variant::Complete, symbolOf(f, Variant::Complete));
   } else if (is_strong) {
     const uint32_t symbol = symbolOf(f, Variant::Complete);
@@ -469,22 +484,24 @@ void Lowering::define(const Function &f, const Body &body) {
   if (isStructor(f))
     defineStructor(f, body);
   else
-    defineBody(f, body, Variant::Complete, symbolOf(static_cast<const Entity &>(f)));
+    defineBody(f, body, Variant::Complete, symbolOf(as<Entity>(f)));
   if (!f.is_virtual || !unsupported.empty())
     return;
   if (f.parent->key_function == &f)
     tableSymbol(*f.parent);
-  // Other files expect the thunks here.
-  if (linkageOf(f) == DataLinkage::Strong)
+  // Other files expect the thunks here. Those with a variable number of arguments are made from the body.
+  if (linkageOf(f) == DataLinkage::Strong || f.type->is_variadic)
     for (const VTableGroup &group = groupOf(*f.parent); const auto *list : {&group.slots, &group.derived_thunks})
       for (const VTableSlot &slot : *list)
         if (slot.kind == VTableSlot::Function && slot.function == &f && (slot.object || slot.result))
-          thunkSymbol(f, slot.variant, slot.object, slot.result);
+          thunkSymbol(f, slot.variant, slot.object, slot.result, &body);
 }
 
 void Lowering::defineBody(const Function &f, const Body &body, Variant variant, uint32_t symbol) {
   Global &g = globals[symbol];
   if (!f.is_available_externally) {
+    if (g.kind != GlobalKind::Declaration)
+      fail("definition with the same name as another one: '" + std::string(g.name) + "'");
     g.kind = GlobalKind::Function;
     defined_symbols.push(symbol);
   }
@@ -517,7 +534,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   }
   if (f.attrs.is_destructor && m.target.isMacOS()) {
     // dyld runs only constructors.
-    const uint32_t registration = namedSymbol("__register_dtor." + std::string(f.name->name), true);
+    const uint32_t registration = namedSymbol("__register_dtor." + std::string(f.name->name));
     m.structors.push({registration, f.attrs.rare->destructor_priority, ~0u, false});
     pending_helpers.push_back([this, &f, registration] {
       defineHelper(registration, f, [&](FunctionInfo &info, Func &out) { lowerExitRegistration(*this, f, info, out); });
@@ -526,8 +543,11 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   } else if (f.attrs.is_destructor) {
     m.structors.push({symbol, f.attrs.rare->destructor_priority, ~0u, true});
   }
+  CoroutineFrame frame;
+  if (body.coroutine)
+    defineCoroutine(f, body, symbol, frame);
   funcs.emplace_back().setArena(arena);
-  lowerFunction(*this, f, body, variant, info, funcs.back());
+  lowerFunction(*this, f, body, variant, info, funcs.back(), body.coroutine ? &frame : nullptr);
   funcs.back().index = m.symbols[symbol].function = m.functions.push(info);
   while (!pending_statics.empty()) {
     const Variable *v = pending_statics.back();
@@ -602,8 +622,7 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
   if (is_shared_copy)
     g.comdat = comdatOf(symbol);
   if (is_external && (e.attrs.visibility || is_definition))
-    g.visibility = e.attrs.visibility ? Visibility(e.attrs.visibility - 1) : options.visibility;
-  g.is_function = !v;
+    g.visibility = visibilityOf(e);
   g.is_tls = v && v->tls != TLSKind::None;
 
   const bool is_weak_reference = e.attrs.weak && !is_definition;
@@ -631,34 +650,6 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
       s.tls = TLSModel::LocalExec;
     else if (e.attrs.tls_model == TLSKind::InitialExec)
       s.tls = std::min(s.tls, TLSModel::InitialExec);
-  }
-}
-
-// The calls whose callee is a function of the file; and whether functions are used in another way.
-void Lowering::findDirectCalls() {
-  auto keep = [&](uint32_t symbol) {
-    if (symbol != ~0u && m.symbols[symbol].function != ~0u)
-      m.functions[m.symbols[symbol].function].is_discardable = false;
-  };
-  for (const DataReloc &r : m.data_relocs)
-    keep(r.symbol);
-  for (Func &f : funcs) {
-    for (uint32_t i = f.num_args; i != f.numOps(); ++i) {
-      const OpId id = OpId(i);
-      const Op &def = f[id];
-      if (isConstant(def.opc) || def.opc == Opcode::Dead)
-        continue;
-      OperandRange operands = f.operands(id);
-      if (def.opc == Opcode::Call || def.opc == Opcode::Invoke) {
-        if (uint32_t callee = calleeOf(f, m, id); callee != ~0u) {
-          f.addImportedCallee(callee);
-          operands = operands.first(operands.size() - 1);
-        }
-      }
-      for (OpId v : operands)
-        if (f[v].opc == Opcode::ConstSymbol)
-          keep(f.constBits(v) >> 32);
-    }
   }
 }
 
@@ -696,8 +687,7 @@ void Lowering::finish(const TranslationUnit &unit) {
   }
   for (uint32_t s : defined_symbols)
     addDefinition(s);
-  findDirectCalls();
-  findCaptures();
+  findUses();
 }
 
 void Lowering::addDefinition(uint32_t symbol) {
@@ -715,7 +705,7 @@ void Lowering::addDefinition(uint32_t symbol) {
     d.kind = Definition::Function;
     d.function = s.function;
     // Pointers to members use bit 0 for virtual functions.
-    if (e && isMethod(static_cast<const Function &>(*e)))
+    if (e && isMethod(as<Function>(*e)))
       d.align = std::max<uint8_t>(d.align, 1);
     d.preferred_align = 4;
   } else if (g.kind == GlobalKind::Alias) {
@@ -762,17 +752,35 @@ static bool captures(const Func &f, const ModuleInfo &m, UseRef u) {
   }
 }
 
-// Clears SymbolInfo::is_uncaptured of the variables whose address goes anywhere.
-void Lowering::findCaptures() {
+// The calls whose callee is a function of the file; whether functions are used in another way, and whether the address
+// of a variable goes anywhere.
+void Lowering::findUses() {
+  auto keep = [&](uint32_t symbol) {
+    if (m.symbols[symbol].function != ~0u)
+      m.functions[m.symbols[symbol].function].is_discardable = false;
+  };
   for (const DataReloc &r : m.data_relocs)
-    m.symbols[r.symbol].is_uncaptured = false;
-  for (const Func &f : funcs)
-    for (uint32_t b = 0; b != f.numBlocks(); ++b)
-      for (OpId op : f.ops(BlockId(b))) {
-        OperandRange operands = f.operands(op);
-        for (uint32_t i = 0; i != operands.size(); ++i)
-          if (const Op &v = f[operands[i]]; v.opc == Opcode::ConstSymbol && m.symbols[v.extra].is_uncaptured)
-            m.symbols[v.extra].is_uncaptured = !captures(f, m, {op, i});
+    keep(r.symbol), m.symbols[r.symbol].is_uncaptured = false;
+  for (Func &f : funcs) {
+    for (uint32_t id = f.num_args; id != f.numOps(); ++id) {
+      const OpId op = OpId(id);
+      const Opcode opc = f[op].opc;
+      if (isConstant(opc) || opc == Opcode::Dead)
+        continue;
+      const OperandRange operands = f.operands(op);
+      const uint32_t callee = opc == Opcode::Call || opc == Opcode::Invoke ? calleeOf(f, m, op) : ~0u;
+      if (callee != ~0u)
+        f.addImportedCallee(callee);
+      for (uint32_t i = 0; i != operands.size(); ++i) {
+        const Op &v = f[operands[i]];
+        if (v.opc != Opcode::ConstSymbol)
+          continue;
+        if (callee == ~0u || i + 1 != operands.size())
+          keep(v.extra);
+        if (SymbolInfo &symbol = m.symbols[v.extra]; symbol.is_uncaptured)
+          symbol.is_uncaptured = !captures(f, m, {op, i});
       }
+    }
+  }
 }
 } // namespace lamvil::hir

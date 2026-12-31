@@ -221,9 +221,31 @@ void run() {
 }
 } // namespace own_names
 
+// Members of a base that a using-declaration names.
+namespace using_declarations {
+struct B {
+  int n = 5;
+  int member(int x) { return x + n; }
+  template <class T> int of_template(T x) { return x * n; }
+  static int none(int x) { return -x; }
+  void mixed(int);
+  static int mixed(char) { return 7; }
+};
+template <class T> struct D : B {
+  using B::n, B::member, B::of_template, B::none, B::mixed;
+  void run(int a) {
+    auto with_this = [&](auto x) { return member(x) + of_template(x) + a; };
+    auto field = [=](auto x) { return n + x; };
+    auto without = [&](auto x) { return none(x) + mixed('a'); };
+    printf("%d %d %d %zu\n", with_this(2), field(2), without(2), sizeof without);
+  }
+};
+} // namespace using_declarations
+
 int main() {
   printf("kinds %d\n", kinds::run());
   printf("bodies %d %d\n", bodies::run(), bodies::qualified<bodies::One>());
   pointers::run();
   own_names::run();
+  using_declarations::D<int>().run(3);
 }

@@ -256,3 +256,14 @@ template <> constexpr int v<int> = 1; // expected-error {{redefinition of 'v<int
 static_assert(v<long> == 0);
 template <> constexpr int v<long> = 1; // expected-error {{explicit specialization of 'v' after instantiation}}
 } // namespace explicit_ones
+
+namespace packs_for_one_parameter {
+template <class> struct A;
+template <class... T> struct A<T...> {}; // expected-error {{class template partial specialization is not more specialized than the primary template}}
+template <class T, class... U> struct B;
+template <class... U> struct B<U...> {}; // expected-error {{class template partial specialization is not more specialized than the primary template}}
+template <class... U> struct B<int, U...> {};
+template <class... T> struct C;
+template <class T> struct C<T> {};
+template <class T, class... U> struct C<T, U...> {};
+} // namespace packs_for_one_parameter

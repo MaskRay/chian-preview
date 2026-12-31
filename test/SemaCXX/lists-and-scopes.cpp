@@ -268,3 +268,64 @@ template <int> void with_args();
 struct TypedefWithArgs {
   typedef void with_args<0>(); // expected-error {{typedef name must be an identifier}}
 };
+namespace flexible_arrays {
+struct S {
+  int n;
+  int a[];
+};
+struct T {
+  S s;
+} t = {{1, {2}}}, empty = {{1, {}}}; // expected-error {{initialization of flexible array member is not allowed}}
+S ok = {1, {2}}, parenthesized(1, {2}); // expected-error {{initialization of flexible array member is not allowed}}
+S temporary = S{1, {2}}; // expected-error {{initialization of flexible array member is not allowed}}
+S allocated = *new S{1, {2}}; // expected-error {{initialization of flexible array member is not allowed}}
+const S &reference = {1, {2}}; // expected-error {{initialization of flexible array member is not allowed}}
+void f() {
+  S local = {1, {2}}; // expected-error {{initialization of flexible array member is not allowed}}
+}
+struct Destroyed {
+  ~Destroyed();
+};
+struct U {
+  int i;
+  Destroyed d[]; // expected-error {{with non-trivial destruction}}
+};
+template <class T> struct Elements {
+  int n;
+  T a[];
+};
+union Either {
+  int i;
+  Elements<int> e;
+};
+struct Inside {
+  Either e;
+  int i;
+};
+void clear(Inside *inside, T *t) {
+  __builtin_clear_padding(inside); // expected-error {{Inside' has flexible array member}}
+  __builtin_clear_padding(t);      // expected-error {{T' has flexible array member}}
+}
+struct Empty {};
+struct Virtual : virtual Empty {};
+struct Behind : Virtual {
+  int n;
+  int a[]; // expected-error {{flexible array member 'a' not allowed in struct which has a virtual base class}}
+};
+struct Derived : S {}; // expected-error {{S' has a flexible array member}}
+template <class X> struct Of : X {}; // expected-error {{T' has a flexible array member}}
+Of<Empty> of_empty;
+Of<T> of_flexible;
+struct Default {
+  int n;
+  int a[] = {1, 2}; // expected-error {{array bound cannot be deduced from a default member initializer}}
+};
+template <class X> struct DefaultOf {
+  X x = {};
+  X a[]{}; // expected-error {{array bound cannot be deduced from a default member initializer}}
+};
+struct Static {
+  static constexpr int a[] = {1, 2};
+};
+static_assert(sizeof(Static::a) == 2 * sizeof(int), "");
+} // namespace flexible_arrays

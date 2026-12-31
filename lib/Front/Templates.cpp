@@ -36,9 +36,14 @@ static unsigned levelOf(const Env *env) {
 }
 
 Class *Templates::classAround(const DeclScope *s) {
-  while (s && s->kind == DeclScope::Template)
-    s = s->parent;
-  return s && s->kind == DeclScope::Class ? static_cast<Class *>(s->owner) : nullptr;
+  return s && s->kind == DeclScope::Class ? as<Class>(s->owner) : nullptr;
+}
+
+uint32_t Templates::depthIn(const DeclScope *s) {
+  for (const Class *c = classAround(s); c; c = classAround(c->scope))
+    if (c->instance)
+      return c->instance->depth;
+  return 0;
 }
 
 bool Templates::failDepth(Errors &errors, SourceLoc loc) {
@@ -49,6 +54,10 @@ bool Templates::failDepth(Errors &errors, SourceLoc loc) {
   // What the others say would follow from it.
   u.diags.limit = u.diags.num_earlier + 1;
   return false;
+}
+
+bool Templates::checkDepth(const Cx &cx, SourceLoc loc) {
+  return (cx.instance_depth <= max_depth && !u.isStackLow()) || failDepth(u.loud, loc);
 }
 
 bool Templates::enter(const Cx &cx, const Tmpl &t, const Env *env, Cx &out) {
@@ -62,7 +71,7 @@ bool Templates::enter(const Cx &cx, const Tmpl &t, const Env *env, Cx &out) {
   // The names of a friend and of an inherited constructor have the access of the class that declares it.
   if ((!out.access_class || t.inherited) && t.env && t.env->kind == Env::OfClass)
     out.access_class = t.env->cls;
-  if (const auto *c = static_cast<const Class *>(out.access_class)) {
+  if (const auto *c = as<Class>(out.access_class)) {
     // Of a lambda in an expansion.
     out.pack_index = c->pack_index;
     // The parameters of a lambda can name the object around it.
@@ -78,7 +87,7 @@ bool Templates::argOfParam(const Cx &cx, const Symbol &s, TemplateArg &a) {
     return false;
   a = env->args[s.slot];
   if (a.kind != TemplateArg::Pack)
-    return a.kind != TemplateArg::None;
+    return a.kind != TemplateArg::None && a.kind != TemplateArg::Invalid;
   // Without an index: the only element, if that stands for more of them.
   const bool is_single = cx.pack_index < 0 && a.count == 1 && a.pack[0].is_expansion;
   if (!is_single && (cx.pack_index < 0 || uint32_t(cx.pack_index) >= a.count))
@@ -87,7 +96,7 @@ bool Templates::argOfParam(const Cx &cx, const Symbol &s, TemplateArg &a) {
   a.is_expansion = false;
   if (a.kind == TemplateArg::Type && a.type->kind == TypeKind::PackExpansion)
     a.type = a.type.element();
-  return true;
+  return a.kind != TemplateArg::Invalid;
 }
 
 Decl *Templates::declarationOf(Identifier *name, const TemplateArg &a) {
@@ -204,17 +213,17 @@ Templates::Definition Templates::definitionOf(const Fn &f) {
     const auto it = u.friend_definitions.find(d);
     return it != u.friend_definitions.end() ? it->second : nullptr;
   };
-  if (const auto *own = static_cast<const Fn *>(friend_of(&f)))
+  if (const auto *own = as<Fn>(friend_of(&f)))
     return {own->tree, own->env};
   if (!f.instance || !f.instance->from || f.instance->is_explicit_specialization)
     return {};
   // The friend that the instance was made of has no body. One in the namespace joins it with its entity.
-  const auto &from = static_cast<const Tmpl &>(*f.instance->from);
+  const auto &from = as<Tmpl>(*f.instance->from);
   if (from.is_hidden)
     for (Symbol *s = from.tree->symbol->scope->find(from.name); s; s = s->prev)
       if (s->kind == SymbolKind::Template && !s->is_templated)
         u.lookup.entityOf({}, *s);
-  const auto *own = static_cast<const Tmpl *>(friend_of(&from));
+  const auto *own = as<Tmpl>(friend_of(&from));
   const Tmpl &t = own ? *own : from;
   const TemplateTree *const tree = definitionOf(t);
   if (!tree)
@@ -228,7 +237,9 @@ const TemplateParamTree *Templates::defaultOf(const Tmpl &t, size_t param) {
   });
 }
 
-bool Templates::hasDefault(const Tmpl &t, size_t param) { return defaultOf(t, param); }
+bool Templates::hasDefault(const Tmpl &t, size_t param) {
+  return defaultOf(t, param) || (u.readDefinitions(t.tree) && defaultOf(t, param));
+}
 
 Tmpl &Templates::templateFor(const Cx &cx, TemplateTree &tree, const Env *env, DeclScope *scope) {
   DeclTree *pattern = tree.pattern;
@@ -237,7 +248,7 @@ Tmpl &Templates::templateFor(const Cx &cx, TemplateTree &tree, const Env *env, D
   t.tree = &tree, t.env = env, t.scope = scope;
   t.access = tree.symbol ? tree.symbol->access : tree.access;
   t.order = tree.symbol ? tree.symbol->order : 0;
-  t.requires_token = tree.requires_clause != nullptr;
+  t.has_requires_clause = tree.requires_clause;
   if (!pattern) {
     t.template_kind = Template::Concept;
     return t;
@@ -257,13 +268,10 @@ Tmpl &Templates::templateFor(const Cx &cx, TemplateTree &tree, const Env *env, D
   default:
     t.template_kind = Template::Variable;
   }
-  if (const Class *c = classAround(scope))
-    t.is_lambda = c->is_lambda;
   Attributes attrs;
-  u.type_trees.tagsOf(cx, pattern->attributes, attrs);
+  u.type_trees.tagsOf(cx, pattern->attributes(), attrs);
   t.abi_tags = attrs.abi_tags;
   t.visibility = attrs.visibility ? attrs.visibility : pattern->visibility;
-  t.own_visibility = attrs.own_visibility;
   return t;
 }
 
@@ -299,13 +307,15 @@ bool Templates::addParams(const Cx &cx, TemplateParamTrees trees, Env &own, unsi
     p.is_pack = tree.is_pack, p.is_invented = tree.is_invented;
     p.name = tree.name, p.loc = cx.loc(tree.extent);
     if (const NameTree *constraint = constraintOf(tree)) {
-      std::vector<TemplateArg> args;
-      p.concept_decl = conceptOf(c, *constraint, args);
+      ArgList args;
+      // The parameters of the function are not known yet: Encoding::encodeConstraints reads arguments that name them.
+      const bool names_params = tree.is_invented && (constraint->mask & UsesFrame);
+      // Arguments of a member template are not read before they are checked.
+      p.concept_decl =
+          names_params ? conceptOf(c, *constraint) : conceptOf(c, *constraint, args, /*allows_invalid=*/c.is_instance);
       if (!p.concept_decl)
         return false;
-      p.has_constraint = true;
-      if (p.kind != TemplateParam::Type)
-        p.concept_decl = nullptr;
+      p.concept_args = u.arena.copy(std::span<const TemplateArg>(args));
     }
     if (p.kind == TemplateParam::Value) {
       const QualType type = u.type_trees.of(c, *tree.type);
@@ -322,7 +332,7 @@ bool Templates::addParams(const Cx &cx, TemplateParamTrees trees, Env &own, unsi
       if (!addParams(nested, tree.params, *inner, level + 1, 0, params))
         return false;
       p.params = u.arena.copy(std::span<const TemplateParam>(params));
-      p.declaration = tree.requires_clause != nullptr;
+      p.has_requires_clause = tree.requires_clause;
     }
     return true;
   };
@@ -350,7 +360,6 @@ bool Templates::addParams(const Cx &cx, TemplateParamTrees trees, Env &own, unsi
     } else if (!add_one(tree, cx, p)) {
       return false;
     }
-    p.default_token = tree.has_default;
     storage[i] = dependentArg(p, level, first + i);
     own.args = storage.first(i + 1);
     out.push_back(p);
@@ -382,7 +391,7 @@ static bool isPattern(const TemplateArg &a) {
   case TemplateArg::Tokens:
     return a.param;
   case TemplateArg::Template:
-    return !static_cast<const Template *>(a.decl)->dependent;
+    return !as<Template>(a.decl)->dependent;
   default:
     return true;
   }
@@ -392,7 +401,7 @@ static bool isPattern(QualType t) {
   if (!t->is_dependent)
     return true;
   if (t->kind == TypeKind::DependentName || t->kind == TypeKind::DependentTokens ||
-      (t->kind == TypeKind::TemplateId && static_cast<const Template *>(t->decl)->template_kind == Template::Alias))
+      (t->kind == TypeKind::TemplateId && as<Template>(t->decl)->template_kind == Template::Alias))
     return false;
   return (!t.element() || isPattern(t.element())) &&
          std::all_of(t->params.begin(), t->params.end(), [](QualType p) { return isPattern(p); }) &&
@@ -421,10 +430,10 @@ bool Templates::typed(Tmpl &t) {
   if (!addParams(cx, t.tree->params, *own, levelOf(t.env), 0, params))
     return fail();
   t.params = u.arena.copy(std::span<const TemplateParam>(params));
-  t.has_constraint = std::any_of(params.begin(), params.end(), [](const TemplateParam &p) { return p.has_constraint; });
+  t.has_constraint = std::ranges::any_of(params, std::identity(), &TemplateParam::concept_decl);
   t.is_defined = knownDefinition(t) != nullptr;
   if (t.primary) {
-    std::vector<TemplateArg> given, all;
+    ArgList given, all;
     Tmpl &primary = templateOf(*t.primary);
     // The arguments may name what is private.
     Cx own = cx;
@@ -446,7 +455,7 @@ bool Templates::typed(Tmpl &t) {
           return fail();
       }
   if (t.template_kind == Template::Function) {
-    auto *f = static_cast<Fn *>(u.decls.create(cx, *t.tree->pattern, own, t.scope));
+    auto *f = as<Fn>(u.decls.create(cx, *t.tree->pattern, own, t.scope));
     if (!f)
       return fail();
     f->tmpl = &t;
@@ -458,8 +467,8 @@ bool Templates::typed(Tmpl &t) {
   return true;
 }
 
-std::vector<TemplateArg> Templates::ownArgs(const Tmpl &t) {
-  std::vector<TemplateArg> args(t.own->args.begin(), t.own->args.end());
+ArgList Templates::ownArgs(const Tmpl &t) {
+  ArgList args(t.own->args.begin(), t.own->args.end());
   // While the parameters are read there are fewer of them.
   for (size_t i = 0; i != std::min(args.size(), t.params.size()); ++i)
     if (TemplateArg &a = args[i]; t.params[i].is_pack) {
@@ -479,13 +488,13 @@ Fn *Templates::flatFunction(const Cx &outer, Tmpl &t, std::vector<TemplateParam>
   Cx cx;
   if (!enter(outer, t, &env, cx) || !addParams(cx, t.tree->params, env, 0, params.size(), params))
     return nullptr;
-  auto *f = static_cast<Fn *>(u.decls.create(cx, *t.tree->pattern, &env, t.scope));
+  auto *f = as<Fn>(u.decls.create(cx, *t.tree->pattern, &env, t.scope));
   return f && u.decls.typed(*f) ? f : nullptr;
 }
 
 // The arguments of a partial specialization, for a message. The names of parameters are not part of types.
-static std::vector<TemplateArg> withNames(const Tmpl &partial) {
-  std::vector<TemplateArg> args(partial.pattern.begin(), partial.pattern.end());
+static ArgList withNames(const Tmpl &partial) {
+  ArgList args(partial.pattern.begin(), partial.pattern.end());
   for (TemplateArg &a : args)
     for (size_t i = 0; i != partial.params.size(); ++i)
       if (const TemplateArg &own = partial.own->args[i]; partial.params[i].name && a == own && !a.is_expansion)
@@ -504,7 +513,7 @@ void Templates::addPartial(Tmpl &t, TemplateTree &tree) {
   cx.errors = &u.loud, cx.base = &u.tokens[tree.base];
   Tmpl &p = templateFor(cx, tree, t.env, t.scope);
   p.primary = &t, p.name = t.name, p.access = t.access;
-  t.partials.push_back(&p);
+  t.partials.push_back(&p, u.arena);
   if (const bool had_failed = u.loud.has_failed; !u.decls.typed(p) || p.typed != State::Known) {
     // The next one is no worse for that.
     if (!had_failed && u.loud.has_failed)
@@ -536,7 +545,7 @@ void Templates::addPartial(Tmpl &t, TemplateTree &tree) {
       if (tree.pattern->kind == DeclTreeKind::Class)
         as<ClassTree>(q.tree->pattern)->definition = as<ClassTree>(tree.pattern);
       else if (auto *v = as<VariableTree>(q.tree->pattern); tree.pattern->kind == DeclTreeKind::Variable)
-        v->next_declaration = v->definition = as<VariableTree>(tree.pattern);
+        v->ownRare(u.arena).next_declaration = v->definition = as<VariableTree>(tree.pattern);
     }
     p.typed = State::Failed;
     break;
@@ -544,19 +553,19 @@ void Templates::addPartial(Tmpl &t, TemplateTree &tree) {
 }
 
 void Templates::replaceTree(Tmpl &t, TemplateTree &tree) {
-  t.tree = &tree, t.env = nullptr, t.own = nullptr, t.partials.clear(), t.num_partials = 0;
+  t.tree = &tree, t.env = nullptr, t.own = nullptr, t.partials = {}, t.num_partials = 0;
   t.params = {}, t.typed = State::Unknown;
 }
 
 TemplateTree *Templates::findPartial(Symbol &primary, Class *in, TemplateParamTrees params, ExprTree *requires_clause,
                                      std::span<const ArgTree> args) {
   Cx cx;
-  Errors quiet;
+  Errors quiet(u);
   cx.errors = &quiet, cx.base = &u.tokens[params[0]->base];
   Decl *d = targetOf(u.lookup.entityOf(cx, primary, in));
   if (!d || d->kind != DeclKind::Template)
     return nullptr;
-  auto &t = static_cast<Tmpl &>(*d);
+  auto &t = as<Tmpl>(*d);
   addPartials(t);
   TemplateTree &tree = *u.arena.create<TemplateTree>(*t.tree);
   tree.params = params, tree.args = args, tree.is_specialization = true;
@@ -630,14 +639,13 @@ bool Templates::shapeOf(const Cx &cx, const ArgTree &pattern, PackShape &s, Sour
       return;
     if (env->kind == Env::Args)
       return add_args(env, symbol.slot);
-    const Decl *d =
-        env->kind == Env::OfFrame && symbol.slot < env->frame->slots.size() ? env->frame->slots[symbol.slot] : nullptr;
+    const Decl *d = env->kind == Env::OfFrame && env->frame->has(symbol) ? (*env->frame)[symbol] : nullptr;
     if (!d || d->kind != DeclKind::Pack) {
       s.is_open = true;
       return;
     }
     std::vector<bool> expansions;
-    for (const Decl *e : static_cast<const PackDecl *>(d)->elements)
+    for (const Decl *e : as<PackDecl>(d)->elements)
       expansions.push_back(e->type && e->type->kind == TypeKind::PackExpansion);
     add(std::move(expansions));
   };
@@ -667,8 +675,8 @@ bool Templates::isStructural(QualType type) {
   while (type->isArray())
     type = type.element();
   if (!type->isRecord())
-    return type->isScalar() || type->isLValueReference();
-  if (!u.decls.complete(static_cast<Class &>(*type->record)))
+    return type->isScalar() || type->isLValueReference() || type->isVector();
+  if (!u.decls.complete(as<Class>(*type->record)))
     return false;
   const Record &r = *type->record;
   if (r.is_lambda)
@@ -681,13 +689,18 @@ bool Templates::isStructural(QualType type) {
          });
 }
 
-static bool hasUnion(QualType t) {
+// Also a pointer to a data member of one: its value, the offset, does not tell which member.
+static bool hasUnionOrVector(QualType t) {
   t = elementOf(t);
+  if (t->isVector())
+    return true;
+  if (t->isMemberPointer())
+    return !t.element()->isFunction() && t->params[0]->isRecord() && t->params[0]->record->is_union;
   return t->isRecord() && (t->record->is_union ||
                            std::any_of(t->record->fields.begin(), t->record->fields.end(),
-                                       [](const Field *f) { return hasUnion(f->type); }) ||
+                                       [](const Field *f) { return hasUnionOrVector(f->type); }) ||
                            std::any_of(t->record->bases.begin(), t->record->bases.end(),
-                                       [](const BaseClass &b) { return hasUnion(b.record->type); }));
+                                       [](const BaseClass &b) { return hasUnionOrVector(b.record->type); }));
 }
 
 // The object with the value `e` of a class: arguments with equal values are the same variable. Returns false if the
@@ -695,8 +708,8 @@ static bool hasUnion(QualType t) {
 bool Templates::objectArgument(const Cx &cx, NodeId e, TemplateArg &a) {
   const QualType type = cx.typeOf(e).unqualified();
   const SourceLoc loc = cx.locOf(e);
-  if (hasUnion(type)) {
-    cx.unsupported(loc, "template argument with a union");
+  if (hasUnionOrVector(type)) {
+    cx.unsupported(loc, "template argument with a union or vector");
     return false;
   }
   const std::unique_ptr<ConstantObject> object = u.constants.interpreter.evaluateObject(cx.body(), e);
@@ -741,8 +754,10 @@ bool Templates::checkValueParam(const Cx &cx, QualType type, SourceLoc loc) {
     return u.since(LangOptions::CXX17) || cx.failTo(loc, "'auto' not allowed in template parameter until C++17");
   if (type->kind == TypeKind::RValueReference)
     return cx.failTo(loc, what + "has rvalue reference type " + name);
-  if (type->isVoid() || (type->isRecord() && !u.decls.complete(static_cast<Class &>(*type->record))))
+  if (type->isVoid() || (type->isRecord() && !u.decls.complete(as<Class>(*type->record))))
     return cx.failTo(loc, what + "has incomplete type " + name);
+  if (type->isVector() || type->isComplex())
+    return cx.unsupported(loc, "non-type template parameter with a vector or complex type"), false;
   if (!type->isRecord() && !type->isFloat())
     return cx.failTo(loc, "a " + what + "cannot have type " + name);
   if (!u.since(LangOptions::CXX20))
@@ -777,23 +792,24 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
   a.type = type.unqualified();
   const Body &body = cx.body();
   ConstantValue v;
-  // No cast makes another function of it.
-  auto is_own_type = [&](const Decl &d) {
+  // Not a temporary; and no cast makes another function of one.
+  auto can_be_argument = [&](const Decl &d) {
+    if (d.kind == DeclKind::Variable)
+      return !as<Variable>(d).is_extended && !as<Variable>(d).is_temporary;
     const QualType own = d.type, wanted = type.element();
     return !(own && own->isFunction()) || !wanted->isFunction() ||
            u.overloading.isSame(u.types.withoutNoexcept(own), u.types.withoutNoexcept(wanted));
   };
   // The instance can read the constant after its function.
   auto keep_function = [&] {
-    if (!v.decl || v.decl->kind != DeclKind::Variable ||
-        static_cast<const Variable *>(v.decl)->linkage != Linkage::None)
+    if (!v.decl || v.decl->kind != DeclKind::Variable || as<Variable>(v.decl)->linkage != Linkage::None)
       return;
     for (const Function *f = cx.state ? cx.function() : nullptr; f; f = f->parent ? f->parent->function : nullptr)
       const_cast<Function *>(f)->keeps_body = true;
   };
   if (type->isReference()) {
     // The value of the reference is the address of the object.
-    if (!u.constants.evaluate(cx, body, e, v) || !v.decl || !is_own_type(*v.decl))
+    if (!u.constants.evaluate(cx, body, e, v) || !v.decl || !can_be_argument(*v.decl))
       return false;
     keep_function();
     a.kind = TemplateArg::Address, a.decl = v.decl, a.value = v.bits;
@@ -825,9 +841,9 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
       }
       // The value of a constant.
       const Decl *d = n->is(NodeKind::Load) && (*b)[n->a].is(NodeKind::DeclRef) ? (*b)[n->a].decl : nullptr;
-      if (!d || d->kind != DeclKind::Variable || !static_cast<const Variable *>(d)->is_constexpr)
+      if (!d || d->kind != DeclKind::Variable || !as<Variable>(d)->is_constexpr)
         break;
-      auto &constant = const_cast<Variable &>(static_cast<const Variable &>(*d));
+      auto &constant = const_cast<Variable &>(as<Variable>(*d));
       u.constants.findInitializer(constant);
       if (constant.init == NodeId::None || constant.init == Bad || !constant.body)
         return false;
@@ -836,7 +852,7 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
     if (n->is(NodeKind::MemberConstant) && n->decl) {
       // The name of a function gets its class only now.
       if (b == &body && n->decl->kind == DeclKind::Function && type->params[0]->isRecord() &&
-          static_cast<const Function *>(n->decl)->parent != type->params[0]->record)
+          as<Function>(n->decl)->parent != type->params[0]->record)
         return false;
       a.kind = TemplateArg::Address, a.decl = n->decl, a.value = int32_t(n->b);
       return true;
@@ -859,12 +875,16 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
       return false;
     if (int64_t(v.bits) == -1)
       return true;
+    if (type->params[0]->record->is_union) {
+      cx.unsupported(cx.locOf(e), "template argument with a union");
+      return false;
+    }
     a.kind = TemplateArg::Address, a.decl = fieldAt(type, int64_t(v.bits)), a.value = 0;
     return a.decl;
   }
   if (type->isPointer()) {
     if (!u.constants.evaluate(cx, body, e, v) || v.literal != NodeId::None || v.minus ||
-        (v.decl && !is_own_type(*v.decl)))
+        (v.decl && !can_be_argument(*v.decl)))
       return false;
     keep_function();
     a.kind = v.decl ? TemplateArg::Address : TemplateArg::Integer;
@@ -909,6 +929,22 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
     if (known->isMemberPointer() && cx.typeOf(e)->isMemberPointer() &&
         cx.typeOf(e)->params[0]->canonical != known->params[0]->canonical)
       return fail_constant();
+    // Nor one to void * or to a base class.
+    if (known->isPointer() || known->isReference()) {
+      const QualType from = cx.typeOf(e), to = known.element();
+      const QualType object = known->isReference() ? from
+                              : from->isPointer() || from->isArray() ? from.element()
+                                                                     : QualType();
+      if (object && ((to->isVoid() && !object->isVoid()) || u.overloading.isBaseOf(to, object)))
+        return cx.failTo(loc, "conversion from '" + u.print(from) + "' to '" + u.print(known) +
+                                  "' is not allowed in a converted constant expression");
+    }
+    if (known->isInteger() && cx.typeOf(e)->isRecord())
+      if (const Conversion c = u.overloading.userConversion(cx, e, known, /*with_explicit=*/false);
+          c.function && !c.is_ambiguous && c.function->function_kind == FunctionKind::Conversion &&
+          !c.function->type.element()->isInteger() && !c.function->type.element()->isReference())
+        return cx.failTo(loc, "conversion from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(known) +
+                                  "' is not allowed in a converted constant expression");
     e = u.init.convertCopy(cx, known, e, "converting a template argument to", loc);
     if (e == Bad)
       return false;
@@ -925,7 +961,6 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
   if (e == Bad)
     return false;
   QualType type = cx.typeOf(e);
-  // An object that is no constant can only be meant by a reference to it.
   bool is_for_reference = is_value && p->type->isReference();
   if (is_value && p->type->kind == TypeKind::DecltypeAuto && cx.node(e).isLValue()) {
     const QualType declared = u.init.decltypeOf(cx, e);
@@ -963,8 +998,7 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
   if (!type->isRecord() && !(cx.node(e).isLValue() && is_for_reference) && is_constant()) {
     // f<x>(): the parameter can be a reference to x.
     if (const Node &n = cx.node(e); !is_value && a.kind == TemplateArg::Integer && n.is(NodeKind::DeclRef) &&
-                                    n.decl->kind == DeclKind::Variable &&
-                                    !static_cast<const Variable *>(n.decl)->is_local) {
+                                    n.decl->kind == DeclKind::Variable && !as<Variable>(n.decl)->is_local) {
       TemplateArg object;
       const QualType reference = u.types.referenceTo(type, false);
       if (argumentOf(cx, u.init.bindReference(cx, reference, e, loc), reference, object))
@@ -974,7 +1008,14 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
   }
   if (cx.failed())
     return false;
-  if (!cx.node(e).isLValue())
+  // Only a reference can mean an object that is no constant.
+  const bool is_for_value =
+      is_value && !is_for_reference && u.init.containsAuto(p->type) && u.init.typeOfParameter(p->type, type);
+  if ((is_for_value || !cx.node(e).isLValue()) && isStructural(type) && (hasUnionOrVector(type) || type->isComplex()))
+    return cx.unsupported(loc, type->isComplex() ? "complex template argument"
+                                                 : "template argument with a union or vector"),
+           false;
+  if (is_for_value || !cx.node(e).isLValue())
     return type->isRecord() ? cx.failTo(loc, "a value of type '" + u.print(type) + "' is no template argument" +
                                                  u.constants.evaluationNote())
                             : fail_constant();
@@ -994,7 +1035,7 @@ static SourceLoc locOf(const Cx &cx, const ArgTree &a) {
 bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p, TemplateArg &a) {
   a = {};
   auto of_template = [&](const Template &t) {
-    a = TemplateArg::ofTemplate(t.target ? t.target : &t);
+    a = TemplateArg::ofTemplate(&t);
     a.value = t.template_kind == Template::Param;
     return true;
   };
@@ -1004,8 +1045,8 @@ bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p,
                                                                                    : nullptr;
   if (p && p->kind == TemplateParam::Template && own && !own->has_args && own->symbol && own->symbol->is_injected)
     if (Decl *d = targetOf(u.lookup.entityOf(cx, *own->symbol, own->in())); d && d->kind == DeclKind::Record)
-      if (const Tmpl *t = static_cast<Class *>(d)->tmpl)
-        return of_template(t->primary ? *t->primary : static_cast<const Template &>(*t));
+      if (const Tmpl *t = as<Class>(d)->tmpl)
+        return of_template(t->primary ? *t->primary : as<Template>(*t));
   if (tree.tmpl) {
     const NameTree &n = *tree.tmpl;
     if (!n.isQualified() && n.symbol && n.symbol->kind != SymbolKind::Template && argOfParam(cx, *n.symbol, a))
@@ -1036,7 +1077,7 @@ bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p,
       return false;
     Decl *d = targetOf(found[0]);
     if (d->kind == DeclKind::Template)
-      return of_template(static_cast<Template &>(*d));
+      return of_template(as<Template>(*d));
     const QualType type = u.type_trees.ofDecl(cx, d);
     if (!type)
       return cx.failTo(locOf(cx, tree), "expected the name of a template");
@@ -1052,7 +1093,7 @@ bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p,
     if (type->kind == TypeKind::TemplateId && type->args.empty() &&
         (tree.type->kind == TypeTreeKind::Name || tree.type->kind == TypeTreeKind::Deduced) &&
         !tree.type->name->has_args)
-      return of_template(static_cast<const Template &>(*type->decl));
+      return of_template(as<Template>(*type->decl));
     a = TemplateArg::ofType(type);
     a.is_injected_name = own && !own->has_args && own->symbol && own->symbol->is_injected;
     return true;
@@ -1070,8 +1111,8 @@ bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p,
   }
   // template <class T, int (*)(T, T)>: with an open T the function cannot be selected yet.
   const ExprTree &value = *tree.value;
-  const bool is_address = value.kind == ExprKind::Unary && value.op == Tok::Amp && value.a->kind == ExprKind::Name;
-  const Symbol *named = is_address ? value.a->name->symbol : n ? n->symbol : nullptr;
+  const bool is_address = value.kind == ExprKind::Unary && value.op == Tok::Amp && value.a()->kind == ExprKind::Name;
+  const Symbol *named = is_address ? value.a()->name->symbol : n ? n->symbol : nullptr;
   while (named && named->kind == SymbolKind::Using && named->target())
     named = named->target();
   if (p && p->kind == TemplateParam::Value && p->type->is_dependent && !u.init.containsAuto(p->type) &&
@@ -1091,7 +1132,7 @@ static bool namesPack(QualType type) {
   return type->kind == TypeKind::TemplateParam && type->is_variadic;
 }
 
-bool Templates::argsOf(const Cx &cx, std::span<const ArgTree> args, std::vector<TemplateArg> &out, Tmpl *t) {
+bool Templates::argsOf(const Cx &cx, std::span<const ArgTree> args, ArgList &out, Tmpl *t) {
   if (t && !u.decls.typed(*t))
     return false;
   TemplateParam known;
@@ -1170,16 +1211,46 @@ bool Templates::argsOf(const Cx &cx, std::span<const ArgTree> args, std::vector<
   return true;
 }
 
-// The parameters that explicit arguments are for: only their types say what an overloaded function or {} is.
-Tmpl *Templates::onlyTemplate(std::span<Decl *const> found) {
-  Decl *const d = found.size() == 1 ? targetOf(found[0]) : nullptr;
-  if (!d || d->kind != DeclKind::Template || !u.decls.typed(static_cast<Tmpl &>(*d)))
-    return nullptr;
-  auto &t = static_cast<Tmpl &>(*d);
-  return std::ranges::any_of(
-             t.params, [](const TemplateParam &p) { return p.kind == TemplateParam::Value && !p.type->isInteger(); })
-             ? &t
-             : nullptr;
+// The explicit arguments for one of `found`. Only the types of parameters say what an overloaded function or {} is, or
+// that a value makes an object: then each of several templates takes the arguments from the trees, see expandArgs.
+bool Templates::explicitArgs(const Cx &cx, std::span<Decl *const> found, std::span<const ArgTree> trees,
+                             ArgList &out) {
+  if (found.size() > 1 && std::ranges::none_of(trees, [](const ArgTree &a) { return a.value; }))
+    return argsOf(cx, trees, out);
+  Tmpl *only = nullptr;
+  bool needs_type = false;
+  for (Decl *d : found) {
+    d = targetOf(d);
+    if (d->kind != DeclKind::Template || !u.decls.typed(as<Tmpl>(*d)))
+      continue;
+    for (const TemplateParam &p : as<Tmpl>(*d).params)
+      if (p.kind == TemplateParam::Value) {
+        only = as<Tmpl>(d);
+        needs_type |= p.type->is_dependent || p.type->isRecord() || Initialization::isDeducedClass(p.type);
+      }
+  }
+  if (found.size() < 2 || !only)
+    return argsOf(cx, trees, out, found.size() < 2 ? only : nullptr);
+  if (!needs_type) {
+    Attempt attempt(cx);
+    if (argsOf(attempt.cx, trees, out) && attempt.keep())
+      return true;
+    out.clear();
+  }
+  TemplateArg &a = out.emplace_back();
+  a.kind = TemplateArg::Trees, a.trees = trees.data(), a.count = trees.size();
+  return true;
+}
+
+// `args` of explicitArgs() as those for `t`. False if they do not fit.
+bool Templates::expandArgs(const Cx &cx, Tmpl &t, std::span<const TemplateArg> &args, ArgList &own) {
+  if (args.empty() || args[0].kind != TemplateArg::Trees)
+    return true;
+  Attempt attempt(cx);
+  if (!argsOf(attempt.cx, {static_cast<const ArgTree *>(args[0].trees), args[0].count}, own, &t) || attempt.failed())
+    return false;
+  args = own;
+  return true;
 }
 
 // `element`: the index if its type names a pack, or -1.
@@ -1201,7 +1272,7 @@ QualType Templates::typeOfValueParam(const Cx &outer, const Tmpl &t, size_t para
 
 // Makes `a` an argument for the parameter, whose type is `type` if it is a value. Returns false if it cannot be one.
 bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualType type, TemplateArg &a) {
-  if (a.kind == TemplateArg::Tokens && a.is_expansion)
+  if ((a.kind == TemplateArg::Tokens && a.is_expansion) || a.kind == TemplateArg::Invalid)
     return true;
   const bool is_injected_name = std::exchange(a.is_injected_name, false);
   if (p.kind == TemplateParam::Type)
@@ -1231,11 +1302,14 @@ bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualTyp
       a.type = u.types.pointerTo(object);
     else if (object->isArray())
       a.type = u.types.pointerTo(object.element());
+    else if (u.init.containsAuto(type))
+      // An object that is no constant.
+      return false;
   }
   if (u.init.containsAuto(type)) {
     const QualType own = type->isAuto() ? a.type : u.init.typeOfParameter(type, a.type);
     a.type = own ? own : a.type;
-    return bool(own);
+    return own && (u.since(LangOptions::CXX20) || !(own->isRecord() || own->isFloat()));
   }
   if (a.kind == TemplateArg::Object && !type->isRecord() && type->kind != TypeKind::TemplateId) {
     // A constant of a class whose conversion function gives the value.
@@ -1256,7 +1330,7 @@ bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualTyp
   if (a.kind == TemplateArg::Object)
     return a.type->canonical == type->canonical ||
            (Initialization::isDeducedClass(type) &&
-            (static_cast<const Template *>(type->decl)->template_kind == Template::Alias ||
+            (as<Template>(type->decl)->template_kind == Template::Alias ||
              (a.type->record->instance && a.type->record->instance->from == type->decl)));
   if (a.kind == TemplateArg::Address) {
     if (type->isReference()
@@ -1279,9 +1353,8 @@ bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualTyp
   if (!type->isInteger() || !a.type->isInteger() || type->isEnum() ||
       (a.type->isEnum() && a.type->enumeration->is_scoped))
     return false;
-  // C++98 has no narrowing conversions.
   const __int128 value = type->isBool() ? a.value != 0 : __int128(wrap(a.value, type));
-  if (value != a.value && u.since(LangOptions::CXX11))
+  if (value != a.value)
     return false;
   a.value = value, a.type = type.unqualified();
   return true;
@@ -1301,11 +1374,13 @@ bool Templates::defaultArg(const Cx &outer, const Tmpl &t, size_t param, QualTyp
 }
 
 // template <template <class T, class = T *> class A> ... A<int> has the default arguments of A, not of what it stands
-// for.
-bool Templates::addDefaults(const Cx &outer, const Symbol &param, std::vector<TemplateArg> &args) {
+// for. If that is not known, the arguments for the pack of A become one, as those of a class template.
+bool Templates::completeForParam(const Cx &outer, const Symbol &param, const Tmpl &t, ArgList &args) {
   const TemplateParamTrees params = as<TemplateParamTree>(param.tree)->params;
+  const bool has_pack = !params.empty() && params.back()->is_pack;
+  const size_t num_single = params.size() - has_pack;
   const Env *const env = u.lookup.envOf(outer.env, param);
-  if (!env || std::ranges::any_of(args, &TemplateArg::is_expansion))
+  if (!env || std::ranges::any_of(args | std::views::take(num_single), &TemplateArg::is_expansion))
     return true;
   Cx cx = outer;
   for (size_t i = args.size(); i < params.size() && params[i]->has_default; ++i) {
@@ -1328,6 +1403,11 @@ bool Templates::addDefaults(const Cx &outer, const Symbol &param, std::vector<Te
       return cx.failed() ? false : cx.failTo(cx.loc(tree.extent), "the default argument does not fit the parameter");
     args.push_back(a);
   }
+  if (has_pack && t.template_kind == Template::Param && args.size() >= num_single) {
+    const TemplateArg pack = packOf(std::span(args).subspan(num_single));
+    args.resize(num_single);
+    args.push_back(pack);
+  }
   return true;
 }
 
@@ -1337,13 +1417,16 @@ static std::string kindOf(const Template &t) {
   return names[t.template_kind];
 }
 
+// Those with errors are missing in the parameters.
+static bool failNumber(const Cx &cx, const Tmpl &t, bool is_few, SourceLoc loc) {
+  std::string message = std::string(is_few ? "too few" : "too many") + " template arguments for " + kindOf(t) + " '" +
+                        std::string(t.name->name) + "'";
+  return is_few ? cx.followTo(loc, std::move(message), {t.name}) : cx.failTo(loc, std::move(message));
+}
+
 bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc) {
   if (a.template_kind == Template::Param || !u.decls.typed(a) || a.params.empty() || p.params.empty())
     return true;
-  auto wrong_number = [&](const char *what) {
-    return cx.failTo(loc, std::string("too ") + what + " template arguments for " + kindOf(a) + " '" +
-                              std::string(a.name->name) + "'");
-  };
   auto check_value = [&](const TemplateParam &given, QualType to) {
     const QualType from = given.type;
     if (from->is_dependent || to->is_dependent || u.init.containsAuto(from) || u.init.containsAuto(to) ||
@@ -1394,7 +1477,7 @@ bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const Templat
   size_t next = 0;
   for (const TemplateParam &given : p.params) {
     if (next == a.params.size() && !given.is_pack)
-      return wrong_number("many");
+      return failNumber(cx, a, /*is_few=*/false, loc);
     // A pack can be for any number of them.
     do {
       if (next < a.params.size() && !check_one(given, a.params[next]))
@@ -1406,15 +1489,15 @@ bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const Templat
     next = std::min(next, a.params.size());
   }
   if (next < a.params.size() && !a.params[next].is_pack && !hasDefault(a, next))
-    return wrong_number("few");
+    return failNumber(cx, a, /*is_few=*/true, loc);
   // Nothing is demanded of the argument if the parameter has no constraints.
-  const bool is_constrained = p.declaration || std::any_of(p.params.begin(), p.params.end(),
-                                                           [](const TemplateParam &q) { return q.has_constraint; });
+  const bool is_constrained =
+      p.has_requires_clause || std::ranges::any_of(p.params, std::identity(), &TemplateParam::concept_decl);
   const size_t index = &p - t.params.data();
-  if (!is_constrained || (!a.has_constraint && !a.requires_token) || !t.tree || index >= t.params.size())
+  if (!is_constrained || (!a.has_constraint && !a.has_requires_clause) || !t.tree || index >= t.params.size())
     return true;
   Env *own = const_cast<Env *>(open(t.own, depthOf(t) + 1));
-  std::vector<TemplateArg> self;
+  ArgList self;
   for (const TemplateParam &q : p.params)
     self.push_back(dependentArg(q, 0, self.size()));
   own->args = u.arena.copy(std::span<const TemplateArg>(self));
@@ -1426,7 +1509,7 @@ bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const Templat
 }
 
 // One argument for each parameter, with those that are not given. None in `given`: not known.
-bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, std::vector<TemplateArg> &out,
+bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, ArgList &out,
                          SourceLoc loc) {
   if (!u.decls.typed(t))
     return cx.failed() ? false : cx.failTo(loc, "the parameters of the template have an error");
@@ -1445,10 +1528,6 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
                                 ", which cannot be narrowed to type '" + u.print(type) + "'");
     return cx.failTo(loc, "value of type '" + u.print(a.type) + "' is not implicitly convertible to '" + u.print(type) +
                               "'");
-  };
-  auto wrong_number = [&](const char *what) {
-    return cx.failTo(loc, std::string("too ") + what + " template arguments for " + kindOf(t) + " '" +
-                              std::string(t.name->name) + "'");
   };
   auto is_match = [&](const TemplateParam &p, const TemplateArg &a) {
     return p.kind != TemplateParam::Template || a.kind != TemplateArg::Template ||
@@ -1473,7 +1552,7 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
         return false;
     }
     if (p.is_pack) {
-      std::vector<TemplateArg> elements;
+      ArgList elements;
       if (next_given < given.size() && given[next_given].kind == TemplateArg::Pack) {
         const auto known = given[next_given++].elements();
         elements.assign(known.begin(), known.end());
@@ -1485,7 +1564,7 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
       const bool is_open = elements.size() < p.elements.size() &&
                            std::ranges::any_of(elements, [](const TemplateArg &e) { return e.is_expansion; });
       if (p.is_fixed && elements.size() != p.elements.size() && !is_open)
-        return wrong_number(elements.size() < p.elements.size() ? "few" : "many");
+        return failNumber(cx, t, elements.size() < p.elements.size(), loc);
       for (size_t k = 0; k != elements.size(); ++k) {
         TemplateArg &e = elements[k];
         const TemplateParam &own = p.is_fixed ? p.elements[k] : p;
@@ -1511,7 +1590,7 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
     if (is_given)
       a = given[index];
     else if (!hasDefault(t, i))
-      return wrong_number("few");
+      return failNumber(cx, t, /*is_few=*/true, loc);
     else if (!defaultArg(cx, t, i, type, out, a))
       return false;
     if (!convertArgument(cx, p, type, a))
@@ -1522,7 +1601,7 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
     a.is_defaulted = !is_given;
     out.push_back(a);
   }
-  return next_given >= given.size() || wrong_number("many");
+  return next_given >= given.size() || failNumber(cx, t, /*is_few=*/false, loc);
 }
 
 NodeId Templates::valueOf(const Cx &cx, const TemplateArg &a, SourceLoc loc) {
@@ -1542,7 +1621,7 @@ NodeId Templates::valueOf(const Cx &cx, const TemplateArg &a, SourceLoc loc) {
     return u.nodes.memberConstant(cx, a.type, d, int32_t(a.value), loc);
   if (d->kind == DeclKind::Function) {
     // Whoever wrote the argument had access.
-    Fn &f = static_cast<Fn &>(*d);
+    Fn &f = as<Fn>(*d);
     if (!u.decls.result(f, cx, loc))
       return Bad;
     if (!cx.is_unevaluated)
@@ -1550,7 +1629,7 @@ NodeId Templates::valueOf(const Cx &cx, const TemplateArg &a, SourceLoc loc) {
     const NodeId e = u.nodes.reference(cx, &f, loc);
     return a.type->isReference() ? e : u.nodes.rvalue(cx, e);
   }
-  const NodeId object = u.operators.nameVariable(cx, static_cast<Variable &>(*d), loc);
+  const NodeId object = u.operators.nameVariable(cx, as<Variable>(*d), loc);
   if (object == Bad)
     return Bad;
   if (const QualType to = a.type->isReference() ? a.type.element() : QualType(), from = cx.typeOf(object);
@@ -1589,17 +1668,19 @@ QualType Templates::typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> g
   // An expansion for a parameter that is no pack: it is not known which one has what.
   const bool has_last_pack = !t.params.empty() && t.params.back().is_pack;
   for (size_t i = 0; i != given.size(); ++i)
-    if (given[i].is_expansion && (i < t.params.size() ? !t.params[i].is_pack : !has_last_pack))
+    if (given[i].is_expansion && (i < t.params.size() ? !t.params[i].is_pack : !has_last_pack)) {
+      // CWG1430: the target cannot show it.
+      if (t.template_kind == Template::Alias && i < t.params.size())
+        return cx.fail(loc, "pack expansion used as argument for non-pack parameter of alias template"), QualType();
       return u.types.templateId(&t, given);
-  std::vector<TemplateArg> all;
+    }
+  ArgList all;
   if (!complete(cx, t, given, all, loc))
     return {};
-  if (t.target)
-    return typeOf(cx, templateOf(*t.target), all, loc);
   const bool is_dependent = isAnyDependent(all);
   if (t.builtin)
     return is_dependent ? u.types.templateId(&t, all) : typeOfBuiltinTemplate(cx, t, all, loc);
-  if (!is_dependent && (t.requires_token || t.has_constraint) && !satisfiesParams(cx, t, all)) {
+  if (!is_dependent && (t.has_requires_clause || t.has_constraint) && !satisfiesParams(cx, t, all)) {
     if (!cx.failed())
       cx.fail(loc, unsatisfied(t, all));
     return {};
@@ -1621,9 +1702,9 @@ QualType Templates::typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> g
   own.alias_class = cx.access_class ? cx.access_class : cx.alias_class;
   const auto &tree = *as<TypedefTree>(t.tree->pattern);
   QualType type = u.type_trees.of(own, *tree.type);
-  if (type && !tree.attributes.empty()) {
+  if (type && !tree.attributes().empty()) {
     Attributes attrs;
-    type = u.type_trees.withAttributes(own, type, tree.attributes, attrs);
+    type = u.type_trees.withAttributes(own, type, tree.attributes(), attrs);
   }
   if (!type)
     return {};
@@ -1644,7 +1725,7 @@ QualType Templates::typeOfBuiltinTemplate(const Cx &cx, const Tmpl &t, std::span
   }
   if (args[2].value < 0 || args[2].value > 1 << 20)
     return cx.fail(loc, "invalid length of an integer sequence"), QualType();
-  std::vector<TemplateArg> all{args[1]};
+  ArgList all{args[1]};
   for (int64_t i = 0; i != args[2].value; ++i)
     all.push_back(TemplateArg::ofInteger(args[1].type, i));
   return typeOf(cx, templateOf(*args[0].decl), all, loc);
@@ -1673,12 +1754,12 @@ void Templates::setTree(Class &c, ClassTree &tree, const Env *env) {
 
 Class *Templates::classOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc) {
   if (auto it = t.instances.find({args}); it != t.instances.end())
-    return static_cast<Class *>(it->second);
+    return as<Class>(it->second);
   Cx cx;
   cx.instance_depth = outer.instance_depth;
   cx.errors = &u.loud, cx.base = &u.tokens[t.tree->base];
   const Env *env = bind(t.env, depthOf(t), args);
-  auto *c = static_cast<Class *>(u.decls.create(cx, *t.tree->pattern, env, t.scope));
+  auto *c = as<Class>(u.decls.create(cx, *t.tree->pattern, env, t.scope));
   if (!c)
     return nullptr;
   // The definition is chosen when somebody needs more than the name.
@@ -1698,7 +1779,7 @@ Class *Templates::classOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
 Class &Templates::patternClass(Tmpl &t, const Env *env, QualType type) {
   Cx cx;
   cx.errors = &u.loud, cx.base = &u.tokens[t.tree->base], cx.env = env;
-  auto &c = static_cast<Class &>(*u.decls.create(cx, *t.tree->pattern, env, t.scope));
+  auto &c = as<Class>(*u.decls.create(cx, *t.tree->pattern, env, t.scope));
   TemplateTree *definition = definitionOf(t);
   setTree(c, *as<ClassTree>((definition ? definition : t.tree)->pattern), env);
   c.tmpl = &t, c.name = t.name, c.type = type;
@@ -1727,7 +1808,7 @@ bool Templates::chooseDefinition(Class &c) {
   if (c.is_open || !i || !i->from || i->is_explicit_specialization || i->pattern)
     return true;
   Tmpl &t = templateOf(*i->from);
-  std::vector<TemplateArg> own;
+  ArgList own;
   if (c.is_choosing)
     return false;
   c.is_choosing = true;
@@ -1743,18 +1824,18 @@ bool Templates::chooseDefinition(Class &c) {
     return true;
   }
   const Env *env = bind(p->env, depthOf(*p), own);
-  i->pattern = p, i->pattern_args = env->args;
+  i->pattern = p;
   setTree(c, *as<ClassTree>(definition->pattern), env);
   return true;
 }
 
 Tmpl *Templates::choosePattern(Tmpl &t, std::span<const TemplateArg> args, uint32_t depth,
-                               std::vector<TemplateArg> &pattern_args, SourceLoc loc, const Record *self) {
+                               ArgList &pattern_args, SourceLoc loc, const Record *self) {
   addPartials(t);
-  std::vector<std::pair<Tmpl *, std::vector<TemplateArg>>> matches;
+  std::vector<std::pair<Tmpl *, ArgList>> matches;
   // By index: matching can make other instances, and these find more of them.
   for (size_t i = t.partials.size(); i--;)
-    if (std::vector<TemplateArg> own; u.deduction.pattern(*t.partials[i], args, own, depth, self))
+    if (ArgList own; u.deduction.pattern(*t.partials[i], args, own, depth, self))
       matches.push_back({t.partials[i], std::move(own)});
   if (matches.empty()) {
     pattern_args.assign(args.begin(), args.end());
@@ -1775,9 +1856,29 @@ Tmpl *Templates::choosePattern(Tmpl &t, std::span<const TemplateArg> args, uint3
   return best;
 }
 
+Fn *Templates::declareInstance(const Cx &cx, Tmpl &t, const Env *env, const Cx &outer) {
+  Fn *f = as<Fn>(u.decls.create(cx, *t.tree->pattern, env, t.scope));
+  if (!f)
+    return nullptr;
+  f->instance = createInstance(outer, &t, env->args);
+  f->tmpl = &t;
+  f->access = t.access, f->order = t.order;
+  return u.decls.typed(*f) && !cx.failed() && f->type->isFunction() ? f : nullptr;
+}
+
+Fn *Templates::patternWith(Tmpl &t, std::span<const TemplateArg> args) {
+  if (!t.tree || t.inherited)
+    return nullptr;
+  Errors quiet(u);
+  Cx start, cx;
+  start.errors = &quiet;
+  const Env *env = bind(t.env, depthOf(t), args);
+  return enter(start, t, env, cx) ? declareInstance(cx, t, env, start) : nullptr;
+}
+
 Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc) {
   if (auto it = t.instances.find({args}); it != t.instances.end())
-    return static_cast<Fn *>(it->second);
+    return as<Fn>(it->second);
   if (u.readDefinitions(t.tree))
     return functionOf(outer, t, args, loc);
   const Env *env = bind(t.env, depthOf(t), args);
@@ -1802,27 +1903,22 @@ Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
       f->instance = createInstance(outer, &t, own);
     if (f && f->parent->is_complete)
       u.classes.finishDefaulted(outer, *f);
-    return static_cast<Fn *>(t.instances[{own}] = f);
+    return as<Fn>(t.instances[{own}] = f);
   }
   Errors quiet(u);
   Cx start = outer, cx;
   start.errors = &quiet;
-  if (!enter(start, t, env, cx) || ((t.requires_token || t.has_constraint) && !satisfiesParams(start, t, own)))
+  if (!enter(start, t, env, cx) || ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(start, t, own)))
     return nullptr;
-  f = static_cast<Fn *>(u.decls.create(cx, *t.tree->pattern, env, t.scope));
+  f = declareInstance(cx, t, env, outer);
   if (!f)
-    return nullptr;
-  f->instance = createInstance(outer, &t, own);
-  f->tmpl = &t;
-  f->access = t.access, f->order = t.order;
-  if (!u.decls.typed(*f) || quiet.has_failed || !f->type->isFunction())
     return nullptr;
   f->special = SpecialMember::None;
   f->is_extern_c = false;
   if (const Specifiers *s = f->tree->specifiers; s && s->explicit_value) {
     Scratch scratch;
     cx.state = &scratch.state;
-    const std::optional<bool> value = u.exprs.condition(cx, *s->explicit_value);
+    const std::optional<bool> value = u.exprs.explicitValue(cx, *s->explicit_value);
     if (!value)
       return nullptr;
     f->is_explicit = *value;
@@ -1835,13 +1931,13 @@ Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
 }
 
 Var *Templates::variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc) {
-  std::vector<TemplateArg> all, own;
+  ArgList all, own;
   if (!complete(cx, t, args, all, loc))
     return nullptr;
   u.readDefinitions(t.tree);
   if (auto it = t.instances.find({all}); it != t.instances.end())
-    return static_cast<Var *>(it->second);
-  if ((t.requires_token || t.has_constraint) && !satisfiesParams(cx, t, all)) {
+    return as<Var>(it->second);
+  if ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(cx, t, all)) {
     if (!cx.failed())
       cx.fail(loc, unsatisfied(t, all));
     return nullptr;
@@ -1853,12 +1949,12 @@ Var *Templates::variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
   const Env *env = bind(p->env, depthOf(*p), own);
   if (!enter(cx, *p, env, inner))
     return nullptr;
-  auto *v = static_cast<Var *>(u.decls.create(inner, *p->tree->pattern, env, t.scope));
+  auto *v = as<Var>(u.decls.create(inner, *p->tree->pattern, env, t.scope));
   if (!v)
     return nullptr;
   const std::span<const TemplateArg> known = u.arena.copy(std::span<const TemplateArg>(all));
   Instance *i = createInstance(cx, &t, known);
-  i->pattern = p, i->pattern_args = env->args;
+  i->pattern = p;
   v->instance = i, v->tmpl = &t;
   v->name = t.name, v->loc = t.loc, v->access = t.access;
   // Its initializer can name it.
@@ -1881,8 +1977,8 @@ Var *Templates::variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
 Tmpl &Templates::inheritTemplate(Class &c, Tmpl &from) {
   u.decls.typed(from);
   Tmpl &t = *u.create<Tmpl>(DeclKind::Template, from.loc, from.name, {});
-  static_cast<Template &>(t) = from;
-  t.next = nullptr, t.scope = &c.members, t.inherited = &from;
+  as<Template>(t) = from;
+  t.scope = &c.members, t.inherited = &from;
   t.tree = from.tree, t.env = from.env, t.own = from.own, t.typed = from.typed;
   return t;
 }
@@ -1896,7 +1992,7 @@ Tmpl &Templates::inheritTemplate(Class &c, Tmpl &from) {
 bool Templates::defines(const VariableTree &t, const Var &v) {
   const bool has_init = t.style != InitStyle::None;
   const bool is_enough = v.is_static_member && !v.is_inline
-                             ? (v.instance->is_explicit_specialization ? has_init : t.qualified != nullptr)
+                             ? (v.instance->is_explicit_specialization ? has_init : t.qualified() != nullptr)
                              : true;
   return is_enough && (has_init || t.specifiers->storage != Storage::Extern);
 }
@@ -1915,9 +2011,9 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
   if (!has_args) {
     // A member of an instance: the one that a call would take.
     for (Decl *d : found)
-      if (auto *f = static_cast<Fn *>(d);
-          d->kind == DeclKind::Function && f->tree && u.decls.typed(*f) && f->parent &&
-          f->type->method_quals == wanted.type->method_quals && f->type->ref_qualifier == wanted.type->ref_qualifier &&
+      if (auto *f = d->kind == DeclKind::Function ? as<Fn>(d) : nullptr;
+          f && f->tree && u.decls.typed(*f) && f->parent && f->type->method_quals == wanted.type->method_quals &&
+          f->type->ref_qualifier == wanted.type->ref_qualifier &&
           std::ranges::equal(f->type->params, wanted.type->params,
                              [&](QualType a, QualType b) { return a->canonical == b->canonical; }) &&
           u.deduction.satisfiesConstraints(*f) && (!best || u.deduction.compareConstraints(*f, *best) > 0))
@@ -1925,19 +2021,31 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
     if (best)
       return best;
   }
-  std::vector<TemplateArg> args;
-  if (has_args && !argsOf(cx, name->args(), args, onlyTemplate(found)))
+  ArgList args;
+  if (has_args && !explicitArgs(cx, found, name->args(), args))
     return nullptr;
   std::vector<Fn *> fitting;
-  for (Decl *d : found) {
-    if (d->kind != DeclKind::Template)
-      continue;
-    Fn *f = u.deduction.fromType(cx, templateOf(*d), args, wanted.type);
-    if (!f)
-      continue;
-    fitting.push_back(f);
-    if (!best || u.deduction.isMoreSpecialized(templateOf(*f->instance->from), templateOf(*best->instance->from)))
-      best = f;
+  auto find_fitting = [&] {
+    for (Decl *d : found) {
+      if (d->kind != DeclKind::Template)
+        continue;
+      Fn *f = u.deduction.fromType(cx, templateOf(*d), args, wanted.type);
+      if (!f)
+        continue;
+      fitting.push_back(f);
+      if (!best || u.deduction.isMoreSpecialized(templateOf(*f->instance->from), templateOf(*best->instance->from)))
+        best = f;
+    }
+  };
+  find_fitting();
+  if (!best) {
+    // What failed before can name a class that is specialized since.
+    size_t num_failed = 0;
+    for (Decl *d : found)
+      if (d->kind == DeclKind::Template)
+        num_failed += std::erase_if(templateOf(*d).instances, [](const auto &i) { return !i.second; });
+    if (num_failed)
+      find_fitting();
   }
   for (Fn *f : fitting)
     if (f != best &&
@@ -1951,29 +2059,30 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
 }
 
 // Of a member of an instance that is declared outside of it.
-static std::string noMember(const TemplateTree &tree, const Record &in) {
+static bool failMember(const Cx &cx, const TemplateTree &tree, const Record &in, SourceLoc loc) {
   const auto *const f = tree.pattern->kind == DeclTreeKind::Function ? as<FunctionTree>(tree.pattern) : nullptr;
-  return std::string("out-of-line ") + (f && !f->is_definition ? "declaration" : "definition") + " of '" +
-         std::string(tree.pattern->name->name) + "' does not match any declaration in '" +
-         print(in.type, /*is_cxx=*/true) + "'";
+  return cx.followTo(loc,
+                     std::string("out-of-line ") + (f && !f->is_definition ? "declaration" : "definition") + " of '" +
+                         std::string(tree.pattern->name->name) + "' does not match any declaration in '" +
+                         print(in.type, /*is_cxx=*/true) + "'",
+                     {tree.pattern->name, in.type});
 }
 
 void Templates::specializeMember(const Cx &cx, TemplateTree &tree) {
-  const NameTree *name = tree.pattern->kind == DeclTreeKind::Class      ? as<ClassTree>(tree.pattern)->qualified
-                         : tree.pattern->kind == DeclTreeKind::Function ? as<FunctionTree>(tree.pattern)->qualified
-                         : tree.pattern->kind == DeclTreeKind::Variable ? as<VariableTree>(tree.pattern)->qualified
+  const NameTree *name = tree.pattern->kind == DeclTreeKind::Class      ? as<ClassTree>(tree.pattern)->qualified()
+                         : tree.pattern->kind == DeclTreeKind::Function ? as<FunctionTree>(tree.pattern)->qualified()
+                         : tree.pattern->kind == DeclTreeKind::Variable ? as<VariableTree>(tree.pattern)->qualified()
                                                                         : nullptr;
   QualType owner;
   if (!name || !u.lookup.scopeType(cx, *name, owner))
     return;
   Lookup::Found found;
-  if (!owner || !owner->isRecord() || !chooseDefinition(static_cast<Class &>(*owner->record)) ||
-      !u.lookup.find(cx, *name, found))
+  if (!owner || !owner->isRecord() || !chooseDefinition(as<Class>(*owner->record)) || !u.lookup.find(cx, *name, found))
     return;
-  auto &c = static_cast<Class &>(*owner->record);
+  auto &c = as<Class>(*owner->record);
   if (tree.pattern->kind == DeclTreeKind::Function)
     for (Decl *d : found)
-      if (auto *t = d->kind == DeclKind::Template ? static_cast<Tmpl *>(d) : nullptr;
+      if (auto *t = d->kind == DeclKind::Template ? as<Tmpl>(d) : nullptr;
           t && u.decls.typed(*t) && t->function && t->function->is_static_member)
         as<FunctionTree>(tree.pattern)->is_static = true;
   Tmpl &own = templateFor(cx, tree, c.inner, &c.members);
@@ -1981,14 +2090,14 @@ void Templates::specializeMember(const Cx &cx, TemplateTree &tree) {
     d = targetOf(d);
     if (d->kind != DeclKind::Template)
       continue;
-    auto &t = static_cast<Tmpl &>(*d);
+    auto &t = as<Tmpl>(*d);
     if (t.template_kind != own.template_kind || (own.template_kind == Template::Function && !u.decls.isSame(t, own)))
       continue;
     // The first condition can name the parameters of the class, for which there are arguments here.
-    if (const auto *f = static_cast<const Fn *>(t.function))
+    if (const auto *f = as<Fn>(t.function))
       if (const ExprTree *const value = f->tree->type->function->noexcept_value;
           !(value && value->mask & listsBelow(t.tree->depth)) &&
-          !u.decls.checkExceptions(*f, static_cast<Fn &>(*own.function), *cx.errors))
+          !u.decls.checkExceptions(*f, as<Fn>(*own.function), *cx.errors))
         return;
     if (tree.is_specialization) {
       addPartials(t);
@@ -2000,17 +2109,17 @@ void Templates::specializeMember(const Cx &cx, TemplateTree &tree) {
     tree.symbol->entity = tree.pattern->kind == DeclTreeKind::Class ? &t : tree.symbol->entity;
     return;
   }
-  cx.fail(cx.loc(tree.extent), noMember(tree, c));
+  failMember(cx, tree, c, cx.loc(tree.extent));
 }
 
 // A member of an instance is read in its class.
 bool Templates::enterOwner(const Cx &cx, const FunctionTree &f, const Env *&env, DeclScope *&scope) {
   QualType owner;
-  if (f.owner && f.qualified && f.qualified->isQualified() && !u.lookup.scopeType(cx, *f.qualified, owner))
+  if (f.owner && f.qualified() && f.qualified()->isQualified() && !u.lookup.scopeType(cx, *f.qualified(), owner))
     return false;
   if (!owner || !owner->isRecord())
     return true;
-  auto &c = static_cast<Class &>(*owner->record);
+  auto &c = as<Class>(*owner->record);
   if (!chooseDefinition(c))
     return false;
   env = c.inner, scope = &c.members;
@@ -2050,16 +2159,16 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
   }
   if (tree.pattern->kind == DeclTreeKind::Class) {
     ClassTree &c = *as<ClassTree>(tree.pattern);
-    Decl *d = find(c.qualified);
+    Decl *d = find(c.qualified());
     Class *r = nullptr;
-    if (d && d->kind == DeclKind::Template && static_cast<Tmpl *>(d)->template_kind == Template::Class) {
-      Tmpl &t = static_cast<Tmpl &>(*d);
-      std::vector<TemplateArg> given, all;
+    if (d && d->kind == DeclKind::Template && as<Tmpl>(d)->template_kind == Template::Class) {
+      Tmpl &t = as<Tmpl>(*d);
+      ArgList given, all;
       if (!argsOf(cx, tree.args, given, &t) || !complete(cx, t, given, all, loc))
         return nullptr;
       r = classOf(cx, t, all, loc);
     } else if (d && d->kind == DeclKind::Record) {
-      r = static_cast<Class *>(d);
+      r = as<Class>(d);
     }
     if (!r)
       return fail("expected the name of a class template");
@@ -2088,26 +2197,29 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     const Env *env = cx.env;
     if (!enterOwner(cx, g, env, scope))
       return nullptr;
-    auto *own = static_cast<Fn *>(u.decls.create(cx, g, env, scope));
+    auto *own = as<Fn>(u.decls.create(cx, g, env, scope));
     if (own)
       own->ignores_access = true;
     if (!own || !u.decls.typed(*own))
       return nullptr;
-    Fn *f = findSpecialized(cx, g.qualified, tree.primary, *own, loc);
+    Fn *f = findSpecialized(cx, g.qualified(), tree.primary, *own, loc);
     if (!f || (tree.is_member && f->instance && f->instance->from))
-      return fail(tree.is_member && scope && scope->kind == DeclScope::Class
-                      ? noMember(tree, *static_cast<const Record *>(scope->owner))
-                      : "no function template matches function template specialization '" +
-                            std::string(g.name ? g.name->name : "") + "'");
+      return tree.is_member && scope && scope->kind == DeclScope::Class
+                 ? (failMember(cx, tree, *as<Record>(scope->owner), loc), nullptr)
+                 : fail("no function template matches function template specialization '" +
+                        std::string(g.name ? g.name->name : "") + "'");
     if (f->instance && f->instance->is_explicit_specialization && own->is_deleted && !f->is_deleted)
       return fail("deleted definition must be first declaration");
     if (!f->instance || !f->instance->is_explicit_specialization) {
-      if (f->is_used || f->checked != State::Unknown || (f->instance && f->instance->is_explicit_instantiation))
+      // One that waited was declared before the use.
+      if ((f->is_used && !u.num_readers) || f->checked != State::Unknown ||
+          (f->instance && f->instance->is_explicit_instantiation))
         return fail("explicit specialization of '" + u.operators.nameOf(*f) + "' after instantiation");
       f->first_loc = own->loc;
       if (!u.decls.typed(*f) || !u.decls.update(*f))
         return nullptr;
-      f->primary = u.arena.create<Fn>(*f);
+      const Fn *const before = u.arena.create<Fn>(*f);
+      f->ownRare(u.arena).primary = before;
       if (!u.decls.checkExceptions(*f, *own, *cx.errors))
         return nullptr;
     } else if (f->is_defined && f->tree != own->tree) {
@@ -2117,9 +2229,10 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     f->tree = own->tree, f->merged = own->merged, f->env = own->env, f->frame = own->frame;
     if (f->frame)
       f->frame->function = f;
-    f->params = own->params, f->packs = own->packs, f->has_no_variables = own->has_no_variables;
+    f->setPacks(own->packs(), u.arena);
+    f->params = own->params, f->has_no_variables = own->has_no_variables;
     // The default arguments are those of the template.
-    f->num_required = f->primary->num_required;
+    f->num_required = f->primary()->num_required;
     const bool is_noexcept = own->type.isNoexcept() || (f->function_kind == FunctionKind::Destructor &&
                                                         !own->is_exception_known && u.decls.isNoexcept(*f));
     f->type = u.types.method(own->type, own->type->method_quals, own->type->ref_qualifier, is_noexcept);
@@ -2137,15 +2250,15 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
   if (tree.pattern->kind != DeclTreeKind::Variable && tree.pattern->kind != DeclTreeKind::Field)
     return fail("an explicit specialization of something that is no template");
   VariableTree &g = *as<VariableTree>(tree.pattern);
-  Decl *d = find(g.qualified);
-  auto *own = static_cast<Var *>(u.decls.create(cx, g, cx.env, scope));
+  Decl *d = find(g.qualified());
+  auto *own = as<Var>(u.decls.create(cx, g, cx.env, scope));
   if (own)
     own->ignores_access = true;
   if (!d || !own || !u.decls.typed(*own))
     return fail("expected the name of a variable template");
   if (d->kind == DeclKind::Variable) {
     // A static member of an instance.
-    auto *v = static_cast<Var *>(d);
+    auto *v = as<Var>(d);
     if (v->instance && v->instance->is_explicit_specialization && v->tree != &g && v->tree->style != InitStyle::None &&
         g.style != InitStyle::None)
       return fail("redefinition of '" + std::string(v->name->name) + "'");
@@ -2161,14 +2274,14 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     v->typed = State::Known, v->initialized = State::Unknown;
     return v;
   }
-  if (d->kind != DeclKind::Template || static_cast<Tmpl *>(d)->template_kind != Template::Variable)
+  if (d->kind != DeclKind::Template || as<Tmpl>(d)->template_kind != Template::Variable)
     return fail("expected the name of a variable template");
-  Tmpl &t = static_cast<Tmpl &>(*d);
-  std::vector<TemplateArg> given, all;
+  Tmpl &t = as<Tmpl>(*d);
+  ArgList given, all;
   if (!argsOf(cx, tree.args, given, &t) || !complete(cx, t, given, all, loc))
     return nullptr;
   if (const auto it = t.instances.find({all}); it != t.instances.end()) {
-    auto *v = static_cast<Var *>(it->second);
+    auto *v = as<Var>(it->second);
     if (!v || !v->instance->is_explicit_specialization)
       return fail("explicit specialization of '" + std::string(t.name->name) + "' after instantiation");
     if (!defines(g, *v))
@@ -2216,10 +2329,10 @@ void Templates::noteOtherFile(Entity &e) {
   const Class *c = classAround(e.scope);
   while (c && !c->function && !c->is_lambda && !c->instance && !c->is_not_instantiated)
     c = classAround(c->scope);
-  // What is implicit is made where it is needed.
-  const bool is_excluded = e.kind == DeclKind::Function
-                               ? static_cast<Fn &>(e).attrs.is_not_instantiated || !static_cast<Fn &>(e).tree
-                               : static_cast<Var &>(e).attrs.is_not_instantiated;
+  // What is implicit or defaulted in the class is made where it is needed.
+  const auto *f = e.kind == DeclKind::Function ? as<Fn>(&e) : nullptr;
+  const bool is_excluded = f ? f->attrs.is_not_instantiated || !f->tree || (f->is_defaulted && !f->is_defaulted_later)
+                             : as<Var>(e).attrs.is_not_instantiated;
   if (c && c->instance && c->instance->is_extern && !c->is_not_instantiated && !is_excluded)
     noteExplicitInstantiation(e, /*is_extern=*/true);
 }
@@ -2244,28 +2357,30 @@ bool Templates::instantiateMembers(Class &c) {
       continue;
     Decl *const d = u.lookup.memberAt(c, *m->symbol);
     const bool is_valid = !d                              ? true
-                          : d->kind == DeclKind::Enum     ? u.decls.complete(static_cast<EnumDecl &>(*d))
-                          : d->kind == DeclKind::Template ? u.decls.typed(static_cast<Tmpl &>(*d))
+                          : d->kind == DeclKind::Enum     ? u.decls.complete(as<EnumDecl>(*d))
+                          : d->kind == DeclKind::Template ? u.decls.typed(as<Tmpl>(*d))
                                                           : true;
     if (!is_valid && u.hasErrors())
       return false;
   }
   for (Decl *d : members) {
     if (d->kind == DeclKind::Function) {
-      auto &f = static_cast<Fn &>(*d);
+      auto &f = as<Fn>(*d);
       if (!u.decls.typed(f))
         return false;
+      // Nothing has to name a member that has its definition outside of the class.
+      u.readDefinitions(f.tree);
       // One that is defaulted in the class is made where something uses it.
       if (!f.is_deleted && (!f.is_defaulted || f.is_defaulted_later) && !f.attrs.is_not_instantiated &&
           definitionOf(f).tree && u.deduction.satisfiesConstraints(f))
         noteExplicitInstantiation(f, /*is_extern=*/false);
     } else if (d->kind == DeclKind::Variable) {
-      auto &v = static_cast<Var &>(*d);
+      auto &v = as<Var>(*d);
       u.readDefinitions(v.tree);
       if (!v.attrs.is_not_instantiated && (v.is_inline || (v.tree->definition && v.tree->definition != v.tree)))
         noteExplicitInstantiation(v, /*is_extern=*/false);
     } else if (d->kind == DeclKind::Record && d != &c) {
-      auto &inner = static_cast<Class &>(*d);
+      auto &inner = as<Class>(*d);
       if (!(inner.instance && inner.instance->is_explicit_specialization) && u.decls.complete(inner) &&
           !inner.is_not_instantiated && !instantiateMembers(inner))
         return false;
@@ -2294,7 +2409,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
       return false;
     if (!type->isRecord())
       return cx.failTo(loc, "explicit instantiation of something that is no class made from a template");
-    Class &c = static_cast<Class &>(*type->record);
+    Class &c = as<Class>(*type->record);
     if (!c.instance)
       c.instance = createInstance(cx, nullptr, {});
     auto &i = const_cast<Instance &>(*c.instance);
@@ -2318,13 +2433,13 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
   }
   DeclTree *d = tree.decl;
   const NameTree *name =
-      d->kind == DeclTreeKind::Function ? as<FunctionTree>(d)->qualified : as<VariableTree>(d)->qualified;
+      d->kind == DeclTreeKind::Function ? as<FunctionTree>(d)->qualified() : as<VariableTree>(d)->qualified();
   if (d->kind == DeclTreeKind::Function) {
     const Env *env = cx.env;
     DeclScope *scope = &u.global_names;
     if (!enterOwner(cx, *as<FunctionTree>(d), env, scope))
       return false;
-    auto *own = static_cast<Fn *>(u.decls.create(cx, *d, env, scope));
+    auto *own = as<Fn>(u.decls.create(cx, *d, env, scope));
     if (own)
       own->ignores_access = true;
     if (!own || !u.decls.typed(*own))
@@ -2336,9 +2451,11 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     Fn *f = findSpecialized(cx, name, symbol, *own, loc);
     if (!f)
       return cx.failed() ? false
-                         : cx.failTo(loc, "explicit instantiation of '" + std::string(d->name->name) +
-                                              "' does not refer to a function template, variable template, member "
-                                              "function, member class, or static data member");
+                         : cx.followTo(loc,
+                                       "explicit instantiation of '" + std::string(d->name->name) +
+                                           "' does not refer to a function template, variable template, member "
+                                           "function, member class, or static data member",
+                                       {d->name});
     if (!checkAgain(cx, f->instance, nameOf(*f), tree.is_extern, loc))
       return false;
     if (!f->is_deleted)
@@ -2351,16 +2468,31 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
   Var *v = nullptr;
   if (name && u.lookup.find(cx, *name, found) && !found.empty()) {
     Decl *first = targetOf(found[0]);
-    std::vector<TemplateArg> args;
+    ArgList args;
     if (first->kind == DeclKind::Variable)
-      v = static_cast<Var *>(first);
-    else if (first->kind == DeclKind::Template && static_cast<Tmpl *>(first)->template_kind == Template::Variable &&
-             argsOf(cx, name->args(), args, static_cast<Tmpl *>(first)))
-      v = variableOf(cx, static_cast<Tmpl &>(*first), args, loc);
+      v = as<Var>(first);
+    else if (first->kind == DeclKind::Template && as<Tmpl>(first)->template_kind == Template::Variable &&
+             argsOf(cx, name->args(), args, as<Tmpl>(first)))
+      v = variableOf(cx, as<Tmpl>(*first), args, loc);
   }
   if (!v)
     return cx.failed() ? false
                        : cx.failTo(loc, "explicit instantiation of something that is no variable of a template");
+  // Its linkage and its instance are needed below, and nothing may have asked for them.
+  if (!u.decls.typed(*v))
+    return false;
+  // As clang does, a static data member can have another type.
+  if (const auto &t = *as<VariableTree>(d); t.type && v->instance && v->instance->from) {
+    const QualType type = u.type_trees.of(cx, *t.type);
+    if (!type)
+      return false;
+    // The initializer tells what auto is.
+    const bool is_known = !u.init.containsAuto(v->type) || (u.decls.initialize(*v) && !u.init.containsAuto(v->type));
+    if (is_known && !u.init.containsAuto(type) && !type->isArray() && !type->is_dependent &&
+        !u.overloading.isSame(type, v->type))
+      return cx.failTo(loc, "type '" + u.print(type) + "' of explicit instantiation of '" + std::string(v->name->name) +
+                                "' does not match expected type '" + u.print(v->type) + "'");
+  }
   if (!checkAgain(cx, v->instance,
                   std::string(v->name->name) + (v->instance && v->instance->from ? print(v->instance->args) : ""),
                   tree.is_extern, loc))
@@ -2374,8 +2506,8 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
 // False if there is no more to look for after an error.
 bool Templates::checkInstantiated() {
   for (const auto &[e, loc] : u.instantiated) {
-    const auto *f = e->kind == DeclKind::Function ? static_cast<const Fn *>(e) : nullptr;
-    const auto *v = static_cast<const Var *>(e);
+    const auto *f = e->kind == DeclKind::Function ? as<Fn>(e) : nullptr;
+    const auto *v = f ? nullptr : as<Var>(e);
     if ((e->instance && e->instance->is_explicit_specialization) ||
         (f ? f->is_defined || f->is_defaulted || f->is_deleted || f->is_implicit || definitionOf(*f).tree
            : u.emission.hasDefinition(*v)))

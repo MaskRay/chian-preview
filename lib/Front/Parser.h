@@ -93,6 +93,10 @@ private:
   uint32_t base = 0;
   Scope *scope;
   FunctionTree *function = nullptr;
+  // The function whose body this is; `function` can be one that is being declared in it.
+  const FunctionTree *body = nullptr;
+  // Constructor whose function-try handler is being parsed.
+  FunctionTree *ctor_catch = nullptr;
   ClassTree *cls = nullptr;
   // The lists of template parameters around.
   unsigned depth = 0;
@@ -109,17 +113,19 @@ private:
   bool is_extern_c = false, is_single_linkage = false;
   // In the initializer of a field.
   bool has_object = false;
+  // In the operand of sizeof, decltype, ... or in a requires-expression.
+  bool is_unevaluated = false;
   // A block of the function has using-directives or names operators.
   bool has_local_operators = false;
   Access access = Access::Public;
   uint32_t num_param_lists = 0;
   // "auto" in parameters: where the parameters of the template that it makes go.
   std::vector<TemplateParamTree *> *invented = nullptr;
-  std::vector<Delayed> *delayed = nullptr;
+  OwnedVec<Delayed> *delayed = nullptr;
   // Classes with members that wait, in the outermost one, and what is delayed of those that something needs before its
   // end: a trial may go back in the other list.
-  std::vector<Waiting *> open_classes;
-  std::vector<Delayed> late;
+  OwnedVec<Waiting *> open_classes;
+  OwnedVec<Delayed> late;
   // Where the specifiers are that are read next, if they define no type in C++: "a condition". In an empty place "{" is
   // not part of the type.
   const char *place_of_type = nullptr;
@@ -139,7 +145,7 @@ private:
   ClassTree *local_class = nullptr;
   std::vector<std::pair<std::string_view, uint32_t>> pack_stack;
   uint32_t pack = 0;
-  std::vector<uint8_t> visibility_stack;
+  OwnedVec<uint8_t> visibility_stack;
   uint8_t visibility = 0;
   // The open groups of #pragma clang attribute, and the number of the list of all that they have.
   struct AttributeGroup {
@@ -157,11 +163,14 @@ private:
     const Token *first = nullptr, *end;
     const Scope *scope;
     const std::vector<TemplateList> *own_lists;
+    // What its tokens are counted from: a declaration without its ";" looks at the next one.
+    uint32_t base;
     uint32_t order;
     NameUse use;
     bool is_own_name, is_half_read;
     NameTree name;
   };
+  // Arguments are read as types and as expressions in turns.
   std::array<ReadName, 64> read_names;
   // What the last lookupWord has found.
   struct FoundWord {
@@ -202,7 +211,7 @@ private:
     const uint32_t slots;
     ClassTree *const cls;
     const unsigned depth;
-    std::vector<Delayed> *const delayed;
+    OwnedVec<Delayed> *const delayed;
     const size_t num_delayed, num_findings;
     std::vector<TemplateParamTree *> *const invented;
     const size_t num_invented;
@@ -280,11 +289,12 @@ private:
   };
 
   // Parser.cpp: tokens, scopes, lookup
-  std::nullptr_t fail(const Token *at, std::string message, bool may_follow = true);
+  std::nullptr_t fail(const Token *at, std::string message);
   std::nullptr_t unsupported(const Token *at, std::string feature);
   std::nullptr_t expected(const char *what);
   // Nothing is as `n` says: silent if there is an error in it or in a declaration of its name.
-  std::nullptr_t failFor(const NameTree &n, std::string message);
+  // `is_tag`: there is no class or enumeration of the name, which does not follow from an error in another declaration.
+  std::nullptr_t failFor(const NameTree &n, std::string message, bool is_tag = false);
   // Reads nothing more.
   std::nullptr_t stop(const Token *at);
   // Reports an error that does not end the parser. False if it was the last one to look for.
@@ -313,6 +323,8 @@ private:
   ParamTree *invalidParam(FunctionTree &f, Params &params, const Token *name);
   // The same for a type, with a name that nothing declares or whose declaration has an error.
   TypeTree *invalidType(const Token *first);
+  // Refuses *x; and *f(), whose type is `innermost` below, and gives them one. A constructor has none.
+  bool checkHasType(const Specifiers &s, Declarator &d, const Token *first);
   TypeTree *parseUnknownType(NameUse use = NameUse::Type);
   bool isUnknownTypeAhead();
   bool isUnknownDeclaration();
@@ -328,7 +340,8 @@ private:
   const Token *afterError(const Token *p) const;
   bool at(Tok k) const { return t->kind == k; }
   const Token &peek(unsigned n = 1) const { return t + n < tokens.end() - 1 ? t[n] : tokens.end()[-1]; }
-  void next() { ++t, is_half_read = false; }
+  // An error goes to the end of the file, where what reads on stays.
+  void next() { t += !at(Tok::Eof), is_half_read = false; }
   bool accept(Tok k);
   bool expect(Tok k);
   // Where clang goes on behind a declaration or statement without its semicolon: at the next token (Expression: behind
@@ -341,7 +354,7 @@ private:
   bool isBehindFunction();
   const Token *after(const Token *open) const;
   bool atWord(std::string_view word) const { return at(Tok::Identifier) && t->ident->name == word; }
-  bool atGreater() const;
+  bool atBracedList() const { return at(Tok::LBrace) && lang.isCXX(); }
   bool expectGreater();
   uint32_t rel(const Token *p) const { return uint32_t(p - tokens.begin()) - base; }
   Extent extent(const Token *first, const Token *at = nullptr) const {
@@ -372,11 +385,11 @@ private:
   Symbol *findInTree(ClassTree &c, const Identifier *id, Want want, Class *&in, bool &is_unknown,
                      bool with_members = false);
   Symbol *lookup(const Identifier *id, Want want, Class *&in);
+  Symbol *findInLists(const Scope &s, const Identifier *id, Want want);
   // Whether a name is a type is often asked before it is read.
   Symbol *lookupWord(const Token *word, Class *&in);
   bool hasDefaultedOrder(ClassTree &c);
   Symbol *lookupIn(const ScopeRef &r, const Identifier *id, Want want, Class *&in);
-  static Symbol *targetOf(Symbol *s);
   bool namesTemplate(Symbol *s, bool only_types = false);
   bool namesType(Symbol *s);
   Symbol *behindAlias(Symbol *s);
@@ -386,8 +399,10 @@ private:
   ScopeRef scopeOf(QualType known);
   DepthMask maskOf(const Symbol *s) const;
   DepthMask maskOfThis(const Symbol *named) const;
-  // #pragma weak.
-  void makeWeak(Symbol &symbol);
+  // For #pragma weak and redefine_extname: the variable or function that is not internal, or null.
+  Entity *externalOf(Symbol &symbol);
+  // The name of a symbol as asm("...") gives it.
+  std::string_view asmName(std::string_view name);
   // `in`: the function that has the variables, or null for the one around the parser.
   QualType knownType(const TypeTree &type, const FunctionTree *in = nullptr);
   QualType knownType(const NameTree &name);
@@ -411,14 +426,19 @@ private:
   bool parseArg(ArgTree &a);
   void checkArgs(NameTree &n, unsigned num_in_front = 0);
   const Token *afterArgs(const Token *open);
+  const Token *afterAccessDeclaration();
   const Token *lastOf(const Token *name);
   bool isTemplateIdAhead(const NameTree &n, const ScopeRef &r);
   NameTree *parseMemberName(const ExprTree &object, bool is_arrow);
+  // Between `p` and `end`, outside of brackets.
+  bool hasLogicalOperator(const Token *p, const Token *end) const;
+  // For "<" at t behind the member `n`: whether it can begin the arguments of a template.
+  bool mayBeginArgs(const ExprTree &object, bool is_arrow, NameTree &n);
   bool checkOwnMember(const NameTree &n);
   NameTree *nameOf(Symbol &s, const Token *at);
-  static std::string wordsOf(const NameTree &n);
+  std::string wordsOf(const NameTree &n) const;
   // The scope of the declarator `n`, which was entered, has nothing as `message` says.
-  std::nullptr_t failInScope(const NameTree &n, std::string message);
+  std::nullptr_t failInScope(const NameTree &n, std::string message, bool is_tag = false);
   bool startsType(bool is_typename_implied = false);
   // What startsType() has seen last: a dependent name that is no type without "typename", and behind it something that
   // only a declaration has there.
@@ -433,9 +453,12 @@ private:
 
   // ParseTypes.cpp
   TypeTree *typeTree(TypeTreeKind kind, const Token *first, TypeTree *element = nullptr);
+  std::string specifierOf(const TypeTree *type, Tok basic) const;
   bool parseSpecifiers(Specifiers &s, bool is_type_only = false, bool may_lack_type = false,
-                       Typename rule = Typename::ByScope);
-  TypeTree *parseTypeName(bool is_new = false, const char *place = "a type specifier");
+                       Typename rule = Typename::ByScope, bool is_single = false);
+  // `rule`: for the parameters of a function type.
+  TypeTree *parseTypeName(bool is_new = false, const char *place = "a type specifier",
+                          Typename rule = Typename::ByScope);
   TypeTree *withAttributes(TypeTree *of, const Specifiers &s, const Declarator &d, const Token *first);
   TypeTree *parseAuto(NameTree *constraint);
   // decltype(e), or T...[e].
@@ -478,6 +501,8 @@ private:
   bool parseParams(FunctionTree &f, FunctionTypeTree &type, Typename rule = Typename::ByScope);
   ParamTree *parseParam(FunctionTree &f, Params &params, Typename rule);
   bool parseNoexcept(FunctionTypeTree &type);
+  // The types of throw(X, Y).
+  bool parseThrown(FunctionTypeTree &type);
   bool isMemberPointer(const Token *p);
   bool namesFunctionType(const TypeTree &type) const;
   // `is_typename_implied`: a dependent name in it is a type.
@@ -510,7 +535,7 @@ private:
   // An identifier, a keyword or a word such as "and".
   bool atAttributeName() const;
   bool parseAttribute(std::vector<AttributeTree> &out, const Identifier *scope, bool in_brackets, uint32_t place);
-  std::string_view parseText();
+  std::string_view parseText(bool is_asm = false);
   bool checkMayDefine(const Identifier *name, const char *place, const Token *at);
   const char *otherTemplate(const Identifier *name);
   TypeTree *parseClass(Specifiers &s, bool is_type_only, const char *place);
@@ -520,13 +545,16 @@ private:
   void parseMember(std::vector<DeclTree *> &out);
   bool parseMembers(ClassTree &c, std::vector<DeclTree *> &members);
   void parseBases(ClassTree &c);
-  void readDelayed(std::vector<Delayed> &list);
+  void readDelayed(OwnedVec<Delayed> &list);
 
   // ParseExpressions.cpp
   ExprTree *exprTree(ExprKind kind, const Token *first, const Token *at = nullptr, ExprTree *a = nullptr,
                      ExprTree *b = nullptr, ExprTree *c = nullptr);
   bool hasKnownType(const ExprTree &e) const;
   void noteOperator(ExprTree &e, const Token *at);
+  void noteCoroutine(const Token *first);
+  // co_await or co_yield at `first`; null without an operand.
+  ExprTree *awaitTree(const Token *first, ExprTree *operand);
   ExprTree *parseExpression();
   ExprTree *parseAssignment();
   ExprTree *parseBinary(ExprTree *left, unsigned min_precedence);
@@ -537,6 +565,7 @@ private:
   ExprTree *parseUnary();
   ExprTree *parsePostfix(ExprTree *e);
   ExprTree *parsePrimary();
+  ExprTree *parseKnownName();
   ExprTree *parseParenthesized();
   ExprTree *parseFold(const Token *open);
   bool isCast(const Token *open);
@@ -544,7 +573,7 @@ private:
   ExprTree *parseNamedCast();
   ExprTree *parseConstruct(TypeTree *type, const Token *first);
   ExprTree *parseBracedList();
-  ExprTree *parseClause();
+  ExprTree *parseClause(bool is_initializer = false);
   bool parseList(SmallVectorImpl<ExprTree *> &out, Tok close);
   ExprTree *parseNew(const Token *first, bool is_global);
   ExprTree *parseDelete(const Token *first, bool is_global);
@@ -556,7 +585,6 @@ private:
   ExprTree *parseTrait();
   bool isTrait(const Token *p);
   ExprTree *parseGeneric();
-  ExprTree *parseTypeOrExpression(ExprTree *e);
 
   // ParseStatements.cpp
   StmtTree *stmtTree(StmtKind kind, const Token *first);
@@ -564,7 +592,7 @@ private:
   StmtTree *parseControlled(bool has_condition = true);
   StmtTree *parseBlock(bool has_scope = false);
   StmtTree *parseIf();
-  StmtTree *parseFor();
+  StmtTree *parseFor(bool is_expansion = false);
   StmtTree *parseTry(bool is_function);
   bool parseHandlers(StmtTree &s);
   StmtTree *parseAsmStatement();
@@ -572,7 +600,7 @@ private:
   bool parseCondition(StmtTree &s, bool may_init);
   // `is_condition`: or the first part of a for.
   bool isDeclaration(bool is_condition = false);
-  StmtTree *parseDeclarationStatement();
+  StmtTree *parseDeclarationStatement(bool is_init = false);
   void parseFunctionBody(FunctionTree &f);
 
   // ParseChecks.cpp
@@ -584,6 +612,7 @@ private:
   Symbol *findTag(const NameTree *n, Identifier *name, bool is_friend, Class *&in);
   Scope *scopeOfTag(bool is_friend) const;
   bool checkEnumAgain(const EnumTree *old, const EnumDecl *of, const EnumTree &e, const Token *word);
+  bool checkSameAccess(const DeclTree &old, const Token *word);
   bool conflicts(Symbol &a, Symbol &b);
   void checkAnonymous(const ClassTree &c);
   std::string aliasError(const Symbol *s, const Scope &members, const Token *word);
@@ -596,8 +625,19 @@ private:
   // The message for a name that finds nothing, and for a qualified one.
   std::string missing(const NameTree &n);
   std::string missingName(const NameTree &n, const char *what = "member");
+  // " in 'A'" for A::b.
+  std::string placeOf(const NameTree &n);
+  // Whether an error keeps the name, or one in the scope in front of it, from being declared.
+  bool isBroken(const NameTree &n) const;
+  const char *missingType() const {
+    return !lang.isCXX() && lang.standard < LangOptions::C23
+               ? "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
+               : "a type specifier is required for all declarations";
+  }
   // The same for `n`, which "::" follows. `r` is what is in front of it.
   std::string missingScope(const NameTree &n, const ScopeRef &r);
+  bool checkObjectIsFirst(std::span<ParamTree *const> params, const char *whole);
+  bool checkGuide(const FunctionTree &f, const Declarator &d);
   bool checkFunction(FunctionTree &f, const Declarator &d);
   // Of lambdas.
   bool checkCaptureInit(const VariableTree &v, const Token *first);
@@ -634,7 +674,19 @@ private:
   bool checkDefaultArguments(const FunctionTree &f);
   bool checkNoDefaultArguments(const FunctionTree &f);
   bool checkEmptyDeclaration(const Specifiers &s, const DeclTree *tag);
+  bool checkQualifiedTag(const Scope &place, const NameTree &n, const Specifiers &s, const Token *word,
+                         bool is_special = false);
   // `home`: the scope that the declaration is in; that of the name was entered.
+  const Token *wordOf(const Specifiers &s, std::initializer_list<Tok> kinds) const;
+  const Token *storageOf(const Specifiers &s) const;
+  std::string noFunction(Tok specifier) const;
+  enum class SpecifierPlace { TypeName, Condition, Param, OldParam };
+  void refuseSpecifiers(Specifiers &s, SpecifierPlace place);
+  void refuseInFriend(Specifiers &s);
+  void refuseRegister(const Specifiers &s);
+  void checkStorage(Specifiers &s, const Declarator &d, const Scope &home);
+  // `what`: "loop" or "expansion".
+  void checkLoopVariable(Specifiers &s, const Declarator &d, const char *what);
   bool checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &home, bool is_template);
 
   // ParseDeclarations.cpp
@@ -651,7 +703,7 @@ private:
   void parseNamespace();
   NameTree *parseNamespaceName();
   void parseLinkage();
-  void parseUsing(std::vector<DeclTree *> *out, bool has_attributes = false);
+  void parseUsing(std::vector<DeclTree *> *out, bool has_attributes = false, bool is_alias_only = false);
   bool parseUsingName(const Token *first, std::vector<DeclTree *> *out);
   DeclTree *parseStaticAssert();
   // What goes to the block, the class or the unit.
@@ -664,7 +716,10 @@ private:
   DeclTree *declareFunction(Specifiers &s, Declarator &d, const std::vector<TemplateList> &lists, const Token *first);
   DeclTree *declareVariable(Specifiers &s, Declarator &d, const std::vector<TemplateList> &lists, const Token *first);
   void declareAnonymous(Specifiers &s, ClassTree &c, const Token *first, std::vector<DeclTree *> *out);
-  DeclTree *parseBindings(Specifiers &s, const Token *first);
+  // The "[" of auto &[a, b], where a declarator begins, or null. int [a] is one with a wrong type.
+  const Token *bracketOfBindings(bool is_auto) const;
+  // `attributes` stand in front of it.
+  DeclTree *parseBindings(Specifiers &s, const Token *first, std::vector<AttributeTree> &attributes);
   bool isConstructorAhead();
   bool isMemberSpecialization(const std::vector<TemplateList> &lists, const NameTree *name);
   void enterDeclaratorScope(NameTree &n);
@@ -690,6 +745,7 @@ private:
   bool checkKind(Symbol &s, const Token *at);
   bool reject(const Token *at, std::string message);
   bool checkSameParams(TemplateParamTrees old, TemplateParamTrees later, const Token *first);
+  bool checkConstrained(const TemplateTree &old, const TemplateTree &later, const Token *at);
   bool checkAgain(Symbol &s, TemplateTree &later);
   bool checkVisibility(const ClassTree &old, const ClassTree &later, const Token *at);
   bool matchLists(const NameTree *n, std::vector<TemplateList> &lists, bool is_friend, const Token *word,
@@ -697,11 +753,16 @@ private:
   bool matchLists(Declarator &d, std::vector<TemplateList> &lists, bool is_friend, const Token *first);
   bool checkMemberScope(const NameTree &n, const std::vector<TemplateList> &lists, const Token *friend_at);
   bool checkPlace(const Symbol &s, const TemplateList &list, const NameTree *n, const char *what, const Token *at);
+  bool checkEnclosed(const NameTree &n, const std::string &name, const Scope &here, const Token *at);
   bool checkInstantiation(const Symbol &s, const Scope *here, const NameTree &n, const Token *at);
   void checkConcept(const TemplateTree &tt, const Token *word, size_t num_lists);
   bool isConstructorOutside() const;
 };
 
+// A keyword that begins a type specifier, also one in front of which "auto" is a storage class.
+bool isTypeWord(Tok k);
+// One that only declarations have.
+bool isStorageWord(Tok k);
 // struct A { } in front of a declarator.
 bool definesType(const TypeTree *type);
 } // namespace lamvil::front

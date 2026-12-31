@@ -1,10 +1,15 @@
 //===- Directives.cpp - The lines that start with # -----------------------===//
 #include "Lex/Literal.h"
 #include "Lex/Preprocessor.h"
+#include <sys/stat.h>
 
 using namespace lamvil;
 
 void Preprocessor::finishDirective() {
+  for (const Replacement &r : replacements)
+    if (r.macro)
+      r.macro->is_disabled = false;
+  replacements.clear();
   lexer->pos = lexer->endOfLine(lexer->pos);
   lexer->in_directive = false;
 }
@@ -68,6 +73,8 @@ void Preprocessor::directive(const Token &hash) {
     endConditional(hash.loc);
   } else if (name == "include" || name == "include_next" || name == "import") {
     return include(hash.loc, name == "include_next");
+  } else if (name == "embed") {
+    return embed(hash.loc);
   } else if (name == "undef") {
     macro_name()->macro = nullptr;
   } else if (name == "pragma") {
@@ -80,12 +87,11 @@ void Preprocessor::directive(const Token &hash) {
   } else if (name == "error") {
     const char *p = lexer->skipSpace(lexer->pos);
     fail(hash.loc, "#error " + std::string(p, lexer->endOfLine(p)));
-  } else if (name == "embed" || name == "assert" || name == "unassert") {
+  } else if (name == "assert" || name == "unassert") {
     diags.unsupported(hash.loc, "#" + std::string(name));
   } else if (!t.is(Tok::Eof) && name != "warning" && name != "ident" && name != "sccs") {
     fail(hash.loc, "invalid preprocessing directive");
   }
-  replacements.clear();
   finishDirective();
 }
 
@@ -512,8 +518,10 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
     break;
   }
   case Tok::LParen:
-    nextExpanded(t);
-    v = conditional(t, is_evaluated);
+    do {
+      nextExpanded(t);
+      v = conditional(t, is_evaluated);
+    } while (t.is(Tok::Comma));
     if (!t.is(Tok::RParen))
       fail(t.loc, "expected ')' in a preprocessor condition");
     break;
@@ -540,6 +548,8 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
       return {};
     }
     if (t.ident == id_defined) {
+      if (!allows_defined)
+        fail(t.loc, "'defined' cannot appear within this context");
       next(t);
       bool is_open = t.is(Tok::LParen);
       if (is_open)
@@ -639,7 +649,6 @@ void Preprocessor::include(SourceLoc loc, bool is_next) {
   bool is_angled = false;
   if (!headerName(name, is_angled))
     return fail(loc, "expected \"FILENAME\" or <FILENAME>");
-  replacements.clear();
   finishDirective();
   if (is_collecting_arguments)
     return diags.unsupported(loc, "#include in the arguments of a macro");
@@ -651,6 +660,145 @@ void Preprocessor::include(SourceLoc loc, bool is_next) {
   if (frames.size() > 200)
     return fail(loc, "#include nested too deeply");
   enterFile(file, loc);
+}
+
+SourceText *Preprocessor::findEmbedded(SourceLoc loc, const std::string &name, bool is_angled) {
+  auto open = [&](const std::string &path) -> SourceText * {
+    struct stat st;
+    if (stat(path.c_str(), &st) || S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))
+      return sources.open(path);
+    // Reading it may not end.
+    diags.unsupported(loc, "#embed of a device");
+    return nullptr;
+  };
+  if (name.empty() || name[0] == '/')
+    return open(name);
+  if (!is_angled) {
+    const std::string &current = frames.back().file->path;
+    if (SourceText *f = open(current.substr(0, current.rfind('/') + 1) + name))
+      return f;
+    if (SourceText *f = open(name))
+      return f;
+  }
+  for (const std::string &d : options.embed_directories)
+    if (SourceText *f = open(d + "/" + name))
+      return f;
+  return nullptr;
+}
+
+bool Preprocessor::embedOperands(SourceLoc loc, Tok end, Embed &e) {
+  bool is_angled = false;
+  if (!headerName(e.name, is_angled)) {
+    fail(loc, "expected \"FILENAME\" or <FILENAME>");
+    return false;
+  }
+  Token t;
+  auto expect = [&](Tok k) {
+    if (!t.is(k))
+      fail(t.loc, k == Tok::Identifier ? "expected identifier" : std::string("expected '") + spelling(k) + "'");
+    return t.is(k);
+  };
+  auto value = [&](uint64_t &result) {
+    nextExpanded(t);
+    const bool allowed_defined = std::exchange(allows_defined, false);
+    const Value v = conditional(t, true);
+    allows_defined = allowed_defined;
+    if (!v.is_unsigned && int64_t(v.bits) < 0)
+      fail(t.loc, "invalid value '" + std::to_string(int64_t(v.bits)) + "'; must be positive");
+    result = v.bits;
+  };
+  // Macros in them are expanded when the tokens are read again.
+  auto balanced = [&](Tokens &result) {
+    constexpr unsigned distance = unsigned(Tok::RParen) - unsigned(Tok::LParen);
+    std::vector<Tok> open{Tok::RParen};
+    for (next(t);; next(t)) {
+      if (t.kind >= Tok::LParen && t.kind <= Tok::LBrace)
+        open.push_back(Tok(unsigned(t.kind) + distance));
+      else if ((t.is(Tok::Eof) || (t.kind >= Tok::RParen && t.kind <= Tok::RBrace)) && !expect(open.back()))
+        return;
+      else if (t.is(open.back()))
+        open.pop_back();
+      if (open.empty())
+        return;
+      result.push(t);
+    }
+  };
+  uint64_t limit = ~uint64_t(0), offset = 0;
+  std::vector<std::string> seen;
+  for (nextExpanded(t); !t.is(end) && !diags.has_failed;) {
+    if (!expect(Tok::Identifier))
+      return false;
+    std::string parameter(withoutUnderscores(t.ident->name));
+    nextExpanded(t);
+    if (t.is(Tok::ColonColon)) {
+      nextExpanded(t);
+      if (!expect(Tok::Identifier))
+        return false;
+      parameter += "::" + std::string(withoutUnderscores(t.ident->name));
+      nextExpanded(t);
+    }
+    Tokens ignored;
+    Tokens *list = parameter == "prefix"     ? &e.prefix
+                   : parameter == "suffix"   ? &e.suffix
+                   : parameter == "if_empty" ? &e.if_empty
+                                             : &ignored;
+    const bool is_limit = parameter == "limit", is_value = is_limit || parameter == "clang::offset";
+    if (is_value || list != &ignored) {
+      if (std::find(seen.begin(), seen.end(), parameter) != seen.end())
+        fail(t.loc, "cannot specify parameter '" + parameter + "' twice in the same '#embed' directive");
+      seen.push_back(parameter);
+      if (!expect(Tok::LParen))
+        return false;
+    } else if (e.unknown.empty()) {
+      e.unknown = parameter;
+    }
+    if (!t.is(Tok::LParen))
+      continue;
+    is_value ? value(is_limit ? limit : offset) : balanced(*list);
+    if (!expect(Tok::RParen))
+      return false;
+    nextExpanded(t);
+  }
+  if (diags.has_failed)
+    return false;
+  e.file = findEmbedded(loc, e.name, is_angled);
+  if (e.file) {
+    // It becomes a dependency.
+    sources.enter(e.file, loc);
+    e.data = {e.file->begin, e.file->end};
+    e.data = e.data.substr(std::min<uint64_t>(offset, e.data.size()), limit);
+  }
+  return !diags.has_failed;
+}
+
+void Preprocessor::embed(SourceLoc loc) {
+  Embed e{};
+  if (!embedOperands(loc, Tok::Eof, e))
+    return;
+  if (!e.unknown.empty())
+    return fail(loc, "unknown embed preprocessor parameter '" + e.unknown + "'");
+  if (!e.file)
+    return fail(loc, "'" + e.name + "' file not found");
+  finishDirective();
+  if (e.data.empty())
+    e.prefix = std::move(e.if_empty), e.suffix.clear();
+  const size_t num_bytes = e.data.size(), size = e.prefix.size() + 2 * num_bytes - !!num_bytes + e.suffix.size();
+  if (!size)
+    return;
+  Token *const begin = static_cast<Token *>(replacements_arena.allocate(size * sizeof(Token)));
+  Token *p = std::copy(e.prefix.begin(), e.prefix.end(), begin);
+  Token numbers[256];
+  for (unsigned i = 0; num_bytes && i != 256; ++i)
+    numbers[i] = literal(Tok::Number, std::to_string(i), {Tok::Number, 0, 0, loc, {}});
+  for (size_t i = 0; i != num_bytes; ++i) {
+    if (i)
+      *p++ = {Tok::Comma, 0, 1, loc, {.text = ","}};
+    *p++ = numbers[uint8_t(e.data[i])];
+  }
+  std::copy(e.suffix.begin(), e.suffix.end(), p);
+  replacements.push_back({begin, begin + size, loc, nullptr, false});
+  if (!is_collecting_arguments)
+    expansion_loc = loc;
 }
 
 void Preprocessor::lineDirective(const Token &first) {
@@ -733,10 +881,9 @@ void Preprocessor::pragma(SourceLoc loc) {
       id.macro = stack.back();
       stack.pop_back();
     }
-  } else if (word == "pack") {
+  } else if (word == "pack" || word == "redefine_extname") {
     emitPragma(loc, {first}, true);
-  } else if (word == "weak" || word == "redefine_extname" || word == "STDC" || word == "float_control" ||
-             word == "ms_struct") {
+  } else if (word == "weak" || word == "STDC" || word == "float_control" || word == "ms_struct") {
     emitPragma(loc, {first}, false);
   } else if (word == "GCC" || word == "clang") {
     lexer->lex(t);

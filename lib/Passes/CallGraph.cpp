@@ -12,7 +12,13 @@ CallGraph::CallGraph(ModuleInfo &m, std::span<const Func> funcs)
   OwnedVec<Frame> stack;
   OwnedVec<uint32_t> callees;
   OwnedVec<Call> all_calls;
+  // Tarjan's algorithm for the cycles: the functions whose cycles may not be
+  // complete, and the first of them that each function reaches, or none.
+  OwnedVec<uint32_t> open, lowest;
+  lowest.assign(funcs.size(), none);
+  is_recursive.assign(funcs.size(), false);
   auto enter = [&](uint32_t function) {
+    lowest[function] = open.push(function);
     uint32_t begin = callees.size();
     const Func &f = funcs[function];
     for (uint32_t callee : f.imported_callees) {
@@ -31,13 +37,26 @@ CallGraph::CallGraph(ModuleInfo &m, std::span<const Func> funcs)
     while (!stack.empty()) {
       Frame &top = stack.back();
       if (top.next == top.end) {
-        position[top.function] = order.push(top.function);
+        const uint32_t function = top.function, first = lowest[function];
+        position[function] = order.push(function);
         stack.pop();
+        if (open[first] != function) {
+          lowest[stack.back().function] = std::min(lowest[stack.back().function], first);
+          continue;
+        }
+        for (uint32_t i = first; i != open.size(); ++i) {
+          is_recursive[open[i]] |= open.size() - first > 1;
+          lowest[open[i]] = none;
+        }
+        open.shrink(first);
         continue;
       }
       uint32_t callee = callees[top.next++];
-      if (position[callee] != none)
+      if (position[callee] != none) {
+        lowest[top.function] = std::min(lowest[top.function], lowest[callee]);
+        is_recursive[callee] |= callee == top.function;
         continue;
+      }
       position[callee] = none - 1;
       enter(callee);
     }

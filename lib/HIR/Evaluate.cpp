@@ -25,7 +25,7 @@ bool Evaluator::lvalue(NodeId id, ConstantValue &out) {
   case NodeKind::DeclRef:
     // The address of a variable on the stack or of a thread is not constant.
     if (n.decl->kind == DeclKind::Variable)
-      if (auto *v = static_cast<const Variable *>(n.decl); v->is_local || v->tls != TLSKind::None)
+      if (auto *v = as<Variable>(n.decl); v->is_local || v->tls != TLSKind::None)
         return false;
     out = {.kind = ConstantValue::Address, .decl = n.decl};
     return true;
@@ -36,8 +36,7 @@ bool Evaluator::lvalue(NodeId id, ConstantValue &out) {
     out = {.kind = ConstantValue::Address, .literal = id};
     return true;
   case NodeKind::CompoundLiteral:
-    if (auto *v = static_cast<const Variable *>(n.decl);
-        v && (v->is_local || v->has_dynamic_init || v->tls != TLSKind::None))
+    if (auto *v = as<Variable>(n.decl); v && (v->is_local || v->has_dynamic_init || v->tls != TLSKind::None))
       return false;
     out = {.kind = ConstantValue::Address, .literal = id};
     return true;
@@ -46,7 +45,7 @@ bool Evaluator::lvalue(NodeId id, ConstantValue &out) {
   case NodeKind::Member:
     if (!lvalue(n.a, out))
       return false;
-    out.bits += static_cast<const Field *>(n.decl)->offset;
+    out.bits += as<Field>(n.decl)->offset;
     return true;
   case NodeKind::Real:
   case NodeKind::Imag:
@@ -64,7 +63,7 @@ bool castValue(const ConstantValue &from, QualType from_type, QualType to, Const
   if (from.kind == ConstantValue::Address) {
     if (to->isBool()) {
       // The address of an object; that of a weak symbol may be 0.
-      if (from.decl && static_cast<const Entity *>(from.decl)->attrs.weak)
+      if (from.decl && as<Entity>(from.decl)->attrs.weak)
         return false;
       out = {.bits = 1};
       return true;
@@ -144,7 +143,7 @@ bool Evaluator::binary(const Node &n, ConstantValue &out) {
     if (n.is(NodeKind::Sub) && a.decl && b.decl && a.decl->kind == DeclKind::Label && b.decl->kind == DeclKind::Label) {
       out = a;
       out.bits -= b.bits;
-      out.minus = static_cast<const Label *>(b.decl);
+      out.minus = as<Label>(b.decl);
       return true;
     }
     if (n.is(NodeKind::Add) && (a.kind == ConstantValue::Int || b.kind == ConstantValue::Int)) {
@@ -162,7 +161,7 @@ bool Evaluator::binary(const Node &n, ConstantValue &out) {
       const ConstantValue &x = a.kind == ConstantValue::Address ? a : b, &y = &x == &a ? b : a;
       if (x.literal != NodeId::None && y.literal != NodeId::None)
         return false;
-      if (x.decl && x.decl->kind != DeclKind::Label && static_cast<const Entity *>(x.decl)->attrs.weak)
+      if (x.decl && x.decl->kind != DeclKind::Label && as<Entity>(x.decl)->attrs.weak)
         return false;
       if (y.kind == ConstantValue::Int && y.bits)
         return false;
@@ -179,6 +178,8 @@ bool Evaluator::binary(const Node &n, ConstantValue &out) {
     return true;
   if (out.kind == ConstantValue::Float)
     return !isUndefined(n.kind, b, out, type);
+  if (n.is(NodeKind::Shl) && losesBits(n, a, b, type))
+    return false;
   return a.kind != ConstantValue::Int || !n.type->isInteger() || !isSigned(n.type) || !overflows(n.kind, a, b, out);
 }
 
@@ -195,6 +196,11 @@ bool overflows(NodeKind op, const ConstantValue &a, const ConstantValue &b, cons
                           : op == NodeKind::Mul ? __builtin_mul_overflow(x, y, &exact)
                                                 : false;
   return is_too_big || exact != __int128(out.bits);
+}
+
+bool losesBits(const Node &shift, const ConstantValue &a, const ConstantValue &b, QualType type) {
+  return shift.extra && b.bits < widthOf(type) &&
+         (__int128(a.bits) < 0 || (b.bits && a.bits >> (widthOf(type) - unsigned(b.bits))));
 }
 
 // As the functions of the runtime do it: the divisor is scaled by a power of two. Returns false if they would look at
@@ -374,7 +380,7 @@ std::optional<bool> Evaluator::asCondition(NodeId id) {
   if (!evaluate(id, v))
     return std::nullopt;
   if (v.kind == ConstantValue::Address) {
-    if (v.decl && v.decl->kind != DeclKind::Label && static_cast<const Entity *>(v.decl)->attrs.weak)
+    if (v.decl && v.decl->kind != DeclKind::Label && as<Entity>(v.decl)->attrs.weak)
       return std::nullopt;
     return true;
   }
@@ -389,12 +395,21 @@ Evaluator::Evaluator(const Variable &v, const Evaluator &outer)
     : body(*v.body), checks_overflow(outer.checks_overflow), is_final(false), reads_const(outer.reads_const),
       variable(&v), outer(&outer) {}
 
+// Whether an address is in an object or at its end, as far as the size of that is known.
+static bool isInBounds(const Body &body, const ConstantValue &v) {
+  const QualType type = v.literal != NodeId::None                      ? body[v.literal].type
+                        : v.decl && v.decl->kind == DeclKind::Variable ? v.decl->type
+                                                                       : QualType();
+  return !type || !isComplete(type) || isVariable(type) || uint64_t(v.bits) <= sizeOf(type) ||
+         (type->isRecord() && type->record->has_flexible_array);
+}
+
 bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
   const Node &n = body[id];
   switch (n.kind) {
   case NodeKind::IntConst:
     out = {.bits = n.int_value};
-    return true;
+    return !checks_overflow || !n.type->isPointer() || !n.int_value;
   case NodeKind::FloatConst:
     out = {.kind = ConstantValue::Float, .bits = n.int_value};
     return true;
@@ -408,13 +423,14 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
     // The value of a constexpr object, or of a compound literal at file scope.
     const Node &object = body[n.a];
     if (object.is(NodeKind::DeclRef) && object.decl->kind == DeclKind::Variable)
-      if (auto *v = static_cast<const Variable *>(object.decl);
-          v->init != NodeId::None && v->body &&
-          (v->is_constexpr || (reads_const && v->type->isArithmetic() && v->type.isConst() && !v->type.isVolatile()))) {
+      if (auto *v = as<Variable>(object.decl);
+          v->init != NodeId::None && v->body && !v->type.isVolatile() &&
+          (v->is_constexpr || (reads_const && v->type->isArithmetic() && v->type.isConst()))) {
         for (const Evaluator *e = this; e; e = e->outer)
           if (e->variable == v)
             return false;
-        return Evaluator(*v, *this).evaluate(v->init, out);
+        // A literal is a node of the other body.
+        return Evaluator(*v, *this).evaluate(v->init, out) && out.literal == NodeId::None;
       }
     if (object.is(NodeKind::CompoundLiteral) && !object.type->isAggregate())
       return evaluate(object.a, out);
@@ -422,7 +438,7 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
   }
   case NodeKind::Cast: {
     ConstantValue v;
-    if (n.type->isVoid() || !evaluate(n.a, v))
+    if (n.type->isVoid() || (checks_overflow && n.extra) || !evaluate(n.a, v))
       return false;
     return castValue(v, body[n.a].type, n.type, out);
   }
@@ -492,7 +508,7 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
       return false;
     QualType pointee = n.type.element();
     out.bits += index.bits * (pointee->isVoid() ? 1 : sizeOf(pointee));
-    return true;
+    return !checks_overflow || !index.bits || isInBounds(body, out);
   }
   case NodeKind::PointerDiff: {
     ConstantValue a, b;
@@ -501,7 +517,7 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
     if (a.decl && b.decl && a.decl->kind == DeclKind::Label && b.decl->kind == DeclKind::Label && a.decl != b.decl) {
       out = a;
       out.bits -= b.bits;
-      out.minus = static_cast<const Label *>(b.decl);
+      out.minus = as<Label>(b.decl);
       return true;
     }
     if (a.decl != b.decl || a.literal != b.literal)

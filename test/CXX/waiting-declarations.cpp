@@ -2,12 +2,20 @@
 // RUN: lamvil++ -fno-clang -I %S/Inputs %s -o %t && %t | FileCheck %s
 // Only declarations of system headers wait.
 // RUN: lamvil++ -fno-clang -isystem %S/Inputs %s -o %t && %t | FileCheck %s
+// RUN: lamvil++ -fno-clang -DTEMPLATE -isystem %S/Inputs -c %s -o /dev/null
 extern "C" int printf(const char *, ...);
 #include <waiting.h>
 namespace n {
 using namespace nominated_later;
 }
 static_assert(sizeof(n::WithKind) == 2);
+#ifdef TEMPLATE
+template <template <class> class A> struct OfInt {
+  A<int> a;
+};
+static_assert(sizeof(OfInt<n::Array>) == 16);
+#endif
+static_assert(sizeof(n::Array<int>) == 16);
 using ::doubled;
 int useDoubled(int n) {
   int sum = 0;
@@ -81,13 +89,15 @@ Symbol Manager::find(int a, int b) { return Symbol(10 * a + b + first); }
 Symbol Manager::findOther(int a, int b) { return Symbol(a - b + first); }
 int mangled(int) __asm__("_Z7unknowni");
 int mangled(int a) { return a + 13; }
-extern "C" int startC(int a) { return a; }
+int number_of_c __asm__("read_last") = 3;
 int start();
 struct Final {
   ~Final() {
     Manager m;
     // CHECK: 35 1 313 12
     printf("%ld %d %d %ld\n", use(m), caught(), start(), callWith(3, 4, 5));
+    // CHECK-NEXT: 45
+    printf("%d%d\n", named<&operator+<int>>(), named<&operator> <int>>());
   }
 } last;
-int start() { return callUnknown() + startC(3) * 100; }
+int start() { return callUnknownFrom(1) + read_last * 100; }

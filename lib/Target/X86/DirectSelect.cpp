@@ -1381,6 +1381,11 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
     return e.inst(x86::PAUSE);
   case Intrinsic::ThreadLocalAddress:
     return compileThreadLocalAddress(op, args[0]);
+  case Intrinsic::ThreadPointer: {
+    RegLock r = allocGP(hint(op));
+    e.inst(x86::MOVrm, 8, r, Mem{.is_fs = true});
+    return define(op, std::move(r));
+  }
   case Intrinsic::Prefetch: {
     if (!f->constBits(args[3]))
       return fail("instruction prefetch");

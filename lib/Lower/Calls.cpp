@@ -56,6 +56,13 @@ void FunctionLowering::storeParts(OpId v, const PassInfo &pass, const Place &to)
     copyObject(to, p);
 }
 
+// The callee destroys the object, unless an exception or a jump comes before the call.
+void FunctionLowering::pushUntilCall(QualType type, const Address &address, PassedArgs &out) {
+  if (canLeaveExpressions())
+    out.cleanups.push_back(cleanups.size());
+  pushDestroy(type, address, /*is_normal=*/false);
+}
+
 void FunctionLowering::passArgument(NodeId id, ArgRegs &regs, PassedArgs &out) {
   const QualType type = body[id].type;
   const PassInfo pass = l.classifyArgument(type, regs);
@@ -67,9 +74,12 @@ void FunctionLowering::passArgument(NodeId id, ArgRegs &regs, PassedArgs &out) {
   }
   if (pass.kind == PassInfo::Reference) {
     const Place p = temporary(type);
+    out.has_object = true;
     initialize(p, id);
     requireBlock();
-    if (needsDestructor(type))
+    if (type->isRecord() && type->record->isDestroyedByCallee())
+      pushUntilCall(type, p.address, out);
+    else if (needsDestructor(type))
       pushDestroy(type, p.address, true);
     out.values.push_back(materialize(p.address));
     out.params.push_back({l.ptr, Extension::None, false, 0, 0});
@@ -77,7 +87,12 @@ void FunctionLowering::passArgument(NodeId id, ArgRegs &regs, PassedArgs &out) {
   }
   if (isInMemory(type) || type->isComplex() || type->isVector()) {
     Place p;
-    if (isInMemory(type)) {
+    if (type->isRecord() && type->record->isDestroyedByCallee() && !body[id].is(NodeKind::Load)) {
+      p = temporary(type);
+      initialize(p, id);
+      requireBlock();
+      pushUntilCall(type, p.address, out);
+    } else if (isInMemory(type)) {
       p = aggregate(id);
     } else if (type->isVector()) {
       p = vectorPlace(scalar(id), type);
@@ -101,6 +116,7 @@ void FunctionLowering::passArgument(NodeId id, ArgRegs &regs, PassedArgs &out) {
       return passParts(p, pass, out);
     if (pass.kind == PassInfo::Memory) {
       const uint8_t align = std::countr_zero(std::max(8u, alignOf(type)));
+      out.has_object = true;
       out.values.push_back(materialize(p.address));
       out.params.push_back({l.ptr, Extension::None, false, uint32_t(sizeOf(type)), align});
     }
@@ -125,14 +141,14 @@ void FunctionLowering::setObject(const Node &call, Callee &callee) {
     callee.address = methodAddress(pointer.a, callee.object);
 }
 
-OpId FunctionLowering::call(const Node &n, const Place *to) {
+OpId FunctionLowering::call(const Node &n, const Place *to, bool must_tail) {
   const Node &pointer = body[n.a];
   std::span<const NodeId> args = body.list(n);
-  Callee callee{.type = pointer.type.element()};
+  Callee callee{.type = pointer.type.element(), .must_tail = must_tail};
   if (pointer.is(NodeKind::Decay) && body[pointer.a].is(NodeKind::DeclRef))
-    callee.function = static_cast<const Function *>(body[pointer.a].decl);
+    callee.function = as<Function>(body[pointer.a].decl);
   else if (pointer.is(NodeKind::VirtualCallee))
-    callee.function = static_cast<const Function *>(pointer.decl);
+    callee.function = as<Function>(pointer.decl);
   if (pointer.is(NodeKind::MemberCallee) || (callee.function && isMethod(*callee.function))) {
     if (n.extra)
       callee.object = undefined(l.ptr);
@@ -306,7 +322,9 @@ static std::optional<Intrinsic> intrinsicOf(Builtin id) {
 }
 
 static Builtin libraryFunction(const Function *f) {
-  return Builtin(f && !f->is_defined && f->linkage == hir::Linkage::External ? f->builtin : 0);
+  const bool is_library =
+      f && !f->is_defined && f->linkage == hir::Linkage::External && f->attrs.rare->asm_name.empty();
+  return Builtin(is_library ? f->builtin : 0);
 }
 
 // `to`: where a result in memory goes.
@@ -349,8 +367,12 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
       num_fixed = args.params.size();
     requireBlock();
   }
-  args.values.insert(args.values.end(), last.values.begin(), last.values.end());
-  args.params.insert(args.params.end(), last.params.begin(), last.params.end());
+  args.values.append(last.values.begin(), last.values.end());
+  args.params.append(last.params.begin(), last.params.end());
+  // Those of `last` are in front.
+  for (SmallVector<size_t, 2> *own : {&args.cleanups, &last.cleanups})
+    for (size_t i = own->size(); i--;)
+      deactivate((*own)[i]);
   if (callee.assignment && callee.object != OpId::None) {
     setObject(*callee.assignment, callee);
     args.values[pass.kind == PassInfo::Memory] = callee.object;
@@ -388,6 +410,10 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
       info.kind = *known;
   }
   args.values.push_back(callee.address);
+  // In a function that it is inlined into, it is no tail call.
+  info.must_tail = callee.must_tail, info.is_pinned |= callee.must_tail;
+  if (callee.must_tail && (args.has_object || last.has_object || (info.may_unwind && unwindLabel() != LabelId::None)))
+    l.fail("'musttail' for this call");
   OpId v = callOrInvoke(result.type, args.values, info);
   if (is_noreturn) {
     unreachable();

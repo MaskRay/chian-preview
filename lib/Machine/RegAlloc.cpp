@@ -71,27 +71,13 @@ unsigned indexOf(const Operation &op) {
 // Whether an operation behind op in its block reads original or a value that
 // stands in for it.
 bool Allocator::readLater(Value *original, Operation &op) {
-  Block *b = op.parent;
-  DenseSet<Operation *> readers;
-  auto add = [&](Value *v) {
-    if (origin(v) != original)
-      return;
-    for (Operand &use : v->uses())
-      if (Operation *reader = use.getOperation())
-        if (reader != &op && reader->parent == b)
-          readers.insert(reader);
-  };
-  add(original);
-  auto it = stand_ins.find(original);
-  if (it != stand_ins.end())
-    for (Value *v : it->second)
-      add(v);
-  if (readers.empty())
-    return false;
-  for (Operation *later : ArrayRef<Operation *>(b->operations).drop_front(indexOf(op) + 1))
-    if (readers.contains(later))
+  for (Operation *later : reverse(op.parent->operations)) {
+    if (later == &op)
+      return false;
+    if (any_of(later->operands, [&](const Operand *o) { return origin(o->get()) == original; }))
       return true;
-  return false;
+  }
+  unreachable("operation is not in its block");
 }
 
 // Whether op reads a slot that values are spilled to: by the time op would be
@@ -136,8 +122,7 @@ void Allocator::assignRegister(RegAllocState &s, Value *v, unsigned reg) {
     s.reg_unit2_value[unit] = original;
   });
   s.assigned_units |= reg_units;
-  s.reg_of[original] = reg;
-  s.current[original] = v;
+  s.current.add(original, v);
   Constraint &type = v->type;
   if (type.kind == Constraint::RegClass) {
     // A value keeps one register for its whole life.
@@ -165,7 +150,7 @@ unsigned Allocator::reloadClass(Value *original, unsigned reg_class) {
 std::pair<Value *, unsigned> Allocator::copyIntoClass(RegAllocState &s, Operation &op, ArrayRef<Operand *> operands,
                                                       Operand &o, Value *v, unsigned reg, unsigned reg_class,
                                                       SortedValueSet &pinned,
-                                                      std::vector<std::pair<Value *, unsigned>> &dying) {
+                                                      SmallVector<std::pair<Value *, unsigned>, 4> &dying) {
   unsigned target_reg = takeRegister(s, reg_class, op, pinned);
   Value *copy = copyValue(s, v, op, reg_class);
   if (o.last_use) {
@@ -200,10 +185,9 @@ void Allocator::freeRegister(RegAllocState &s, Value *v, unsigned reg) {
     s.reg_unit2_value[unit] = nullptr;
   });
   s.assigned_units &= ~reg_units;
-  if (s.getRegister(original) == reg) {
-    s.reg_of.erase(original);
-    s.current.erase(original);
-  }
+  auto it = s.current.find(original);
+  if (it != s.current.end() && it->second->type.reg == reg)
+    s.current.erase(it);
 }
 
 // Move the mark of each last use to a tied operand that reads the value too.
@@ -261,7 +245,7 @@ std::pair<unsigned, double> Allocator::desire(RegAllocState &s, Value *result) {
     BlockEdge *edge = use.getEdge();
     if (!edge)
       continue;
-    AllocState *boundary = entryState(*edge->dest);
+    const AllocState *boundary = entryState(*edge->dest);
     Value *target_value = edge->dest->arguments[use.number];
     unsigned target_reg = boundary ? boundary->getRegister(target_value) : 0;
     if (target_reg && contains(c.reg_class, target_reg)) {

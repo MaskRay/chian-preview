@@ -45,8 +45,9 @@ bool ABITable::flatten(TypeId t, uint64_t offset, ValueTy &ty) {
 }
 
 const ValueTy &ABITable::typeOf(TypeId t) {
-  while (value_types.size() <= uint32_t(t))
-    value_types.push({});
+  // All at once, as the callers keep references.
+  if (value_types.empty())
+    value_types.assign(m.types.size(), {});
   if (value_types[t].is_known)
     return value_types[t];
   const TypeInfo &type = m.types[t];

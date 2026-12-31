@@ -1,5 +1,6 @@
 //===- ParseDeclarations.cpp - Declarations and classes -------------------===//
 #include "Front/Parser.h"
+#include "Front/References.h"
 
 namespace lamvil::front {
 // `at`: the name. The declaration is not in a scope yet.
@@ -7,7 +8,7 @@ template <class T> T *Parser::declTree(const Token *first, const Token *at, Iden
   T *d = arena.create<T>();
   d->extent = extent(first, at);
   d->name = name, d->base = base, d->depth = depth, d->is_templated = depth;
-  d->scope = scope, d->access = access, d->pack = pack, d->visibility = visibility;
+  d->scope = scope, d->access = access, d->setPack(pack, arena), d->visibility = visibility;
   u.num_lasting += d->kind == DeclTreeKind::Class || d->kind == DeclTreeKind::Enum;
   return d;
 }
@@ -33,6 +34,8 @@ void Parser::finishDecl(DeclTree *d, std::vector<DeclTree *> *out) {
   if (is_failed || trial_depth)
     return;
   if (!out) {
+    if (u.references)
+      u.references->trees.push(d);
     u.decls.declare(*d);
     return u.completeInstances();
   }
@@ -56,9 +59,18 @@ void Parser::parseTopLevel() {
   case Tok::Namespace:
     return parseNamespace();
   case Tok::Inline:
-    if (peek().is(Tok::Namespace))
+  case Tok::Static:
+  case Tok::Export:
+    if (at(Tok::Inline) && peek().is(Tok::Namespace))
       return parseNamespace();
-    break;
+    if (!peek().is(Tok::Template))
+      break;
+    // Like clang, without any effect.
+    if (at(Tok::Export) && u.since(LangOptions::CXX20) &&
+        !note(t, "export declaration can only be used within a module interface"))
+      return;
+    next();
+    return parseTopLevel();
   case Tok::Extension:
     next();
     return parseTopLevel();
@@ -98,7 +110,7 @@ void Parser::parseTopLevel() {
     if (!expect(Tok::LParen))
       return;
     auto *d = declTree<AsmTree>(first, first, nullptr);
-    d->text = parseText();
+    d->text = parseText(/*is_asm=*/true);
     if (!is_failed && expect(Tok::RParen) && expectSemicolon(Ending::Stays))
       finishDecl(d, nullptr);
     return;
@@ -121,7 +133,12 @@ NameTree *Parser::parseNamespaceName() {
   // An error before has declared the name.
   Class *in;
   const Symbol *const s = at(Tok::Identifier) ? lookup(t->ident, Want::Any, in) : nullptr;
-  return s && s->kind == SymbolKind::Invalid ? expected("namespace name") : parseName(NameUse::Namespace);
+  if (s && s->kind == SymbolKind::Invalid)
+    return expected("namespace name");
+  NameTree *const n = parseName(NameUse::Namespace);
+  if (n && u.references && !trial_depth)
+    u.references->names.push_back({base, n});
+  return n;
 }
 
 void Parser::parseNamespace() {
@@ -140,6 +157,9 @@ void Parser::parseNamespace() {
     if (attribute && what)
       find(attribute, std::string("attributes cannot be specified on ") + what);
   };
+  const size_t num_visibilities = visibility_stack.size();
+  const uint8_t outer_visibility = visibility;
+  bool has_visibility = false;
   // Behind the names.
   const Token *behind = t + at(Tok::Identifier), *colons = nullptr;
   for (; at(Tok::Identifier) && behind->is(Tok::ColonColon); behind += behind[1].is(Tok::Inline) ? 3 : 2) {
@@ -214,7 +234,7 @@ void Parser::parseNamespace() {
         !complain(word, "cannot declare the namespace 'std' to be inline"))
       return;
     // One with an alias in front of it is another one.
-    s = s && s->members()->symbol == s ? s : nullptr;
+    s = s && s->members()->symbol() == s ? s : nullptr;
     const Symbol *const other = s ? nullptr : scope->find(key);
     const bool is_refused = other && other->kind != SymbolKind::Invalid &&
                             (other->kind != SymbolKind::Template || !declaresFunction(*other));
@@ -225,7 +245,8 @@ void Parser::parseNamespace() {
       members->kind = Scope::Namespace, members->parent = scope, members->is_inline = is_last_inline;
       s = arena.create<Symbol>();
       s->kind = SymbolKind::Namespace, s->name = key, s->order = ++u.num_orders, s->setMembers(members);
-      members->symbol = s;
+      Scope::Rare &rare = members->ownRare(arena);
+      rare.symbol = s;
       if (!is_refused)
         scope->add(*s, arena);
       auto *d = arena.create<Space>();
@@ -233,31 +254,34 @@ void Parser::parseNamespace() {
       d->kind = DeclKind::Namespace, d->loc = word->loc, d->name = name, d->is_inline = is_last_inline;
       d->members.kind = DeclScope::Namespace, d->members.owner = d;
       const Scope *around = scope;
-      d->members.parent = around->entity ? &around->entity->members : &u.global_names;
+      d->members.parent = around->entity() ? &around->entity()->members : &u.global_names;
       d->scope = d->members.parent;
-      d->is_internal = !name || (around->entity && around->entity->is_internal);
-      members->entity = d;
+      d->is_internal = !name || (around->entity() && around->entity()->is_internal);
+      rare.entity = d;
       if (is_last_inline || !name)
-        scope->nominated.push_back({members, 0}, arena);
+        scope->ownRare(arena).nominated.push_back({members, 0}, arena);
     }
+    // The compiler has declared std.
+    if (NamespaceDecl &d = *s->members()->entity(); !d.loc)
+      d.loc = word->loc;
+    if (u.references)
+      u.references->add(word->loc, key, s->members()->entity()->loc);
     if (!attributes.empty()) {
       Attributes a;
-      Errors errors;
+      Errors errors(u);
       Cx cx;
       cx.errors = &errors, cx.base = &tokens[base];
       u.type_trees.attributesOf(cx, save(attributes), a);
       if (a.is_abi_tag && a.abi_tags.empty() && name)
-        s->members()->entity->abi_tags = save(std::vector<std::string_view>{name->name});
+        s->members()->entity()->abi_tags = save(std::vector<std::string_view>{name->name});
       else if (!a.abi_tags.empty())
-        s->members()->entity->abi_tags = a.abi_tags;
+        s->members()->entity()->abi_tags = a.abi_tags;
       if (a.visibility)
-        visibility_stack.push_back(visibility), visibility = a.visibility;
+        visibility_stack.push(visibility), visibility = a.visibility, has_visibility = true;
     }
     scope = s->members();
     is_last_inline = false;
   } while (accept(Tok::ColonColon));
-  const size_t num_visibilities = visibility_stack.size();
-  const uint8_t outer_visibility = visibility;
   if (!expect(Tok::LBrace))
     return;
   while (!at(Tok::RBrace) && !is_failed) {
@@ -268,7 +292,8 @@ void Parser::parseNamespace() {
     if (!recovery.goOn())
       return;
   }
-  (void)num_visibilities, (void)outer_visibility, (void)first;
+  if (has_visibility)
+    visibility_stack.shrink(num_visibilities), visibility = outer_visibility;
   expect(Tok::RBrace);
 }
 
@@ -300,10 +325,10 @@ void Parser::parseLinkage() {
 // using, static_assert
 //===----------------------------------------------------------------------===//
 
-void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes) {
+void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool is_alias_only) {
   const Token *const first = t;
   next();
-  if (accept(Tok::Namespace)) {
+  if (!is_alias_only && accept(Tok::Namespace)) {
     NameTree *n = parseNamespaceName();
     if (!n)
       return;
@@ -314,7 +339,7 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes) {
     if (!s || s->kind != SymbolKind::Namespace)
       return void(expected("namespace name"));
     if (!trial_depth)
-      declarationScope()->nominated.push_back({s->members(), ++u.num_orders}, arena);
+      declarationScope()->ownRare(arena).nominated.push_back({s->members(), ++u.num_orders}, arena);
     has_local_operators |= declarationScope()->kind == Scope::Block;
     std::vector<AttributeTree> ignored;
     if (at(Tok::Attribute))
@@ -322,11 +347,13 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes) {
     expectSemicolon(Ending::Skips);
     return;
   }
-  if (at(Tok::Enum)) {
+  if (!is_alias_only && at(Tok::Enum)) {
     next();
     TypeTree *type = parseTypeOfName(false);
     if (!type)
       return;
+    if (u.references)
+      u.references->names.push_back({base, type->name});
     const ScopeRef r = scopeOf(*type, base);
     if (r.kind != ScopeRef::Enum) {
       if (r.kind == ScopeRef::Dependent)
@@ -344,10 +371,12 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes) {
     expectSemicolon(Ending::Skips);
     return;
   }
-  if (at(Tok::Identifier) &&
-      (peek().is(Tok::Equal) || peek().is(Tok::Attribute) || peek().is(Tok::LBracket) || peek().is(Tok::Alignas))) {
+  if (is_alias_only || (at(Tok::Identifier) && (peek().is(Tok::Equal) || peek().is(Tok::Attribute) ||
+                                                peek().is(Tok::LBracket) || peek().is(Tok::Alignas)))) {
     // using X = T;
     const Token *const word = t;
+    if (!at(Tok::Identifier))
+      return void(expected("'='"));
     next();
     std::vector<AttributeTree> attributes;
     parseAttributes(attributes, AttributePlaces::OnTypedef);
@@ -362,14 +391,15 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes) {
     Declarator declarator;
     declarator.is_type_only = true;
     if (!parseDeclarator(s.type, declarator, /*is_abstract_allowed=*/true) ||
-        (declarator.function && !checkNoDefaultArguments(*declarator.function)))
+        (declarator.function && !checkNoDefaultArguments(*declarator.function)) ||
+        (declarator.id && !complain(declarator.at, "type-id cannot have a name")))
       return;
     d->type = declarator.type;
     checkPacks(d->type, word, "declaration type");
     attributes.insert(attributes.end(), s.attributes.begin(), s.attributes.end());
     attributes.insert(attributes.end(), declarator.attributes.begin(), declarator.attributes.end());
-    d->attributes = save(attributes);
-    checkAlignas(d->attributes, nullptr);
+    d->setAttributes(save(attributes), arena);
+    checkAlignas(d->attributes(), nullptr);
     if (s.type->kind == TypeTreeKind::Tag) {
       finishDecl(s.type->decl, out);
       if (s.type == d->type && !s.type->decl->name)
@@ -387,6 +417,8 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes) {
     // The names behind one with an error are declared.
     if (!parseUsingName(first, out) && !name.skip(Tok::Semi))
       return;
+    std::vector<AttributeTree> ignored;
+    parseAttributes(ignored);
   } while (accept(Tok::Comma));
   expectSemicolon(Ending::Skips);
 }
@@ -397,12 +429,20 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
   NameTree *n = parseName(NameUse::Declarator);
   if (!n)
     return false;
+  if (afterAttributes(t)->is(Tok::Equal))
+    return fail(start, "name defined in alias declaration must be an identifier"), false;
   // using A::A;
-  if (n->function_kind == FunctionKind::Plain && n->scope() && n->scope()->id == n->id) {
+  if (n->function_kind == FunctionKind::Plain && n->scope() && n->scope()->id == n->id &&
+      (!n->scope()->symbol || targetOf(n->scope()->symbol)->kind != SymbolKind::Namespace)) {
     n->function_kind = FunctionKind::Constructor;
     n->id = id_ctor, n->symbol = nullptr;
   }
   const Token *const word = &tokens[base + n->extent.at];
+  if (is_typename && (n->function_kind != FunctionKind::Plain || n->has_args) &&
+      !complain(word, "typename is allowed for identifiers only"))
+    return false;
+  if (n->function_kind == FunctionKind::Destructor)
+    return fail(word, "using declaration cannot refer to a destructor"), false;
   auto *d = declTree<UsingTree>(first, word, n->id);
   d->target = n, d->is_typename = is_typename, d->is_expansion = expands(n->mask);
   checkPacks(n, &tokens[base + (n->scope() && n->scope()->mask & HasPack ? n->extent.first : n->extent.at)],
@@ -410,7 +450,7 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
   d->extent.first = rel(start);
   // Only the analysis knows the instances for local classes.
   if (!n->symbol && !n->mask && n->function_kind == FunctionKind::Plain)
-    return fail(word, missingName(*n)), false;
+    return isBroken(*n) ? failSilently() : fail(word, missingName(*n)), false;
   if (!checkUsing(*n, start, word, is_typename))
     return false;
   if (n->function_kind == FunctionKind::Plain)
@@ -475,22 +515,23 @@ void Parser::enterDeclaratorScope(NameTree &n) {
     return;
   // Those between it and the namespace around the declaration.
   const Scope *here = namespaceAround(scope);
-  if (here->real)
-    here = here->real;
+  if (here->real())
+    here = here->real();
   for (Scope *s = path[0] ? path[0]->parent : nullptr; s && s != here; s = s->parent)
     if (s->kind == Scope::Class || s->kind == Scope::Namespace)
-      path.push_back(s->real ? s->real : s);
+      path.push_back(s->real() ? s->real() : s);
   if (path.back() == &u.global)
     path.pop_back();
   for (size_t i = path.size(); i--;) {
     if (!path[i])
       continue;
     Scope *s = enter(path[i]->kind, path[i]->owner);
-    s->real = path[i], s->entity = path[i]->entity;
+    Scope::Rare &rare = s->ownRare(arena);
+    rare.real = path[i], rare.entity = path[i]->entity();
     if (r.kind == ScopeRef::Instance && s->kind == Scope::Class) {
-      s->instance = r.cls;
+      rare.instance = r.cls;
       for (size_t k = i; k--;)
-        s->instance = s->instance ? Templates::classAround(s->instance->scope) : nullptr;
+        rare.instance = rare.instance ? Templates::classAround(rare.instance->scope) : nullptr;
     }
   }
   if (r.kind != ScopeRef::Namespace)
@@ -556,12 +597,12 @@ bool Parser::parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init
   const Restore<const std::vector<TemplateList> *> no_lists(pending_lists, nullptr);
   if (accept(Tok::Equal)) {
     const bool is_list = at(Tok::LBrace);
-    ExprTree *e = parseClause();
+    ExprTree *e = parseClause(/*is_initializer=*/true);
     if (!e)
       return false;
     style = is_list ? InitStyle::CopyList : InitStyle::Copy;
     init = save(std::vector<ExprTree *>{e});
-  } else if (at(Tok::LBrace)) {
+  } else if (atBracedList()) {
     ExprTree *e = parseBracedList();
     if (!e)
       return false;
@@ -645,8 +686,13 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     if (!parseSpecifiers(*s, /*is_type_only=*/false, /*may_lack_type=*/true))
       return;
   }
-  if (is_linked && s->storage == Storage::None)
+  if (is_condition || (!lang.isCXX() && declarationScope()->kind == Scope::Class))
+    refuseSpecifiers(*s, is_condition ? SpecifierPlace::Condition : SpecifierPlace::TypeName);
+  if (is_linked && s->storage != Storage::Typedef) {
+    if (s->storage != Storage::None && s->storage != Storage::Extern)
+      find(storageOf(*s), "cannot combine with previous 'extern' declaration specifier");
     s->storage = Storage::Extern;
+  }
   DeclTree *const tag = tagOf(s->type);
   if (tag) {
     DeclTree *outer = tag;
@@ -657,6 +703,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     const bool is_definition =
         tag->kind == DeclTreeKind::Class ? as<ClassTree>(tag)->is_definition : as<EnumTree>(tag)->is_definition;
     if (s->is_friend && is_definition && lists.empty() && declarationScope()->kind == Scope::Class &&
+        wordOf(*s, {Tok::Friend}) < &tokens[base + tag->extent.first] &&
         !complain(&tokens[base + s->extent.first], "cannot define a type in a friend declaration"))
       return;
     const bool is_anonymous = at(Tok::Semi) && !s->is_friend && !tag->name && tag->kind == DeclTreeKind::Class;
@@ -684,6 +731,8 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
   if (is_missing || accept(Tok::Semi)) {
     if (s->is_friend && !tag && !checkEmptyDeclaration(*s, nullptr))
       return;
+    if (s->is_friend && !s->type && declarationScope()->kind == Scope::Class)
+      return find(&tokens[base + s->extent.first], "a type specifier is required for all declarations");
     if (const Tok key = s->type ? tokens[base + s->type->extent.first].kind : Tok::Eof;
         s->is_friend && !tag && !lists.empty() && key != Tok::Struct && key != Tok::Class && key != Tok::Union &&
         key != Tok::Enum && !(s->type && s->type->mask & HasError))
@@ -709,11 +758,16 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     }
     return;
   }
-  if (s->type && isAutoType(s->type) &&
-      (at(Tok::LBracket) || ((at(Tok::Amp) || at(Tok::AmpAmp)) && peek().is(Tok::LBracket)))) {
+  const char *const alone_in_group = "structured binding declaration must be the only declaration in its group";
+  if (const Token *bracket = s->type && lang.isCXX() ? bracketOfBindings(isAutoType(s->type)) : nullptr) {
+    if (declarationScope()->kind == Scope::Class)
+      return void(reject(bracket, s->is_friend ? "friends can only be classes or functions"
+                                               : "structured binding declaration not permitted in this context"));
     if (!lists.empty())
       return void(reject(first, "structured binding declaration cannot be a template"));
-    DeclTree *d = parseBindings(*s, first);
+    DeclTree *d = parseBindings(*s, first, attributes);
+    if (d && at(Tok::Comma) && !is_condition)
+      return finishDecl(d, out), void(reject(bracket, alone_in_group));
     if (d && (is_condition || expectSemicolon(Ending::Declaration)))
       finishDecl(d, out);
     return;
@@ -732,11 +786,17 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
   // The first function whose declaration has auto: it is the only declarator.
   const Token *alone = nullptr;
   for (size_t num_declarators = 1;; ++num_declarators) {
+    if (const Token *bracket = num_declarators > 1 && lang.isCXX() ? bracketOfBindings(false) : nullptr)
+      return void(reject(bracket, alone_in_group));
     Declarator d;
     std::vector<TemplateList> own = lists;
     std::vector<TemplateParamTree *> params;
     // int : 3;
     if (at(Tok::Colon) && declarationScope()->kind == Scope::Class) {
+      if ((s->storage != Storage::None && s->storage != Storage::Extern) || s->is_thread || !lists.empty())
+        return void(reject(&tokens[base + s->extent.first], "declarator requires an identifier"));
+      if (lang.isCXX() && s->type && s->type->quals && !s->is_constexpr)
+        find(t, "anonymous bit-field cannot have qualifiers");
       d.type = s->type, d.at = t;
     } else {
       // "auto" in the parameters makes a template, or adds to the parameters of one.
@@ -745,7 +805,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
         for (const Token *p = t; !p->is(Tok::Semi) && !p->is(Tok::LBrace) && !p->is(Tok::Equal) && !p->is(Tok::Comma) &&
                                  !p->is(Tok::Eof) && !p->is(Tok::RParen) && !p->is(Tok::RBrace) && !p->is(Tok::Colon);
              p = after(p))
-          if (p->is(Tok::LParen) && !p[-1].is(Tok::Decltype) && !p[-1].is(Tok::Noexcept))
+          if (p->is(Tok::LParen) && (p == t || (!p[-1].is(Tok::Decltype) && !p[-1].is(Tok::Noexcept))))
             for (const Token *q = p + 1; !q->is(Tok::RParen) && !q->is(Tok::Eof); q = after(q))
               has_auto |= q->is(Tok::Auto);
       // The lists of a member that is defined outside of its class can all be those of classes.
@@ -780,21 +840,20 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       if (!d.type && !parseDeclarator(s->type, d))
         return;
     }
-    if (is_failed)
+    if (is_failed || !checkHasType(*s, d, first))
       return;
     if (at(Tok::Asm)) {
       next();
       if (!expect(Tok::LParen))
         return;
-      d.asm_name = parseText();
+      d.asm_name = parseText(/*is_asm=*/true);
       if (is_failed || !expect(Tok::RParen))
         return;
-      // Elsewhere symbols are named without the underscore that they have in Mach-O.
-      if (u.options.target.isMacOS() && s->storage != Storage::Register)
-        d.asm_name = d.asm_name.starts_with('_') ? d.asm_name.substr(1) : u.arena.save("\1" + std::string(d.asm_name));
+      if (s->storage != Storage::Register)
+        d.asm_name = asmName(d.asm_name);
     }
     parseAttributesBehind(d.attributes);
-    if (at(Tok::Requires) && d.type->kind == TypeTreeKind::Function) {
+    if (at(Tok::Requires) && d.type && d.type->kind == TypeTreeKind::Function) {
       next();
       const Restore<Scope *> params_scope(scope, d.function->params_scope);
       const Restore<FunctionTree *> own_function(function, d.function);
@@ -820,6 +879,15 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
         return;
       }
     }
+    // int A::n; in a function, unless A is a class of that.
+    if (place == Scope::Block && d.has_scope && !trial_depth && !(scope->kind == Scope::Class && cls->function)) {
+      const bool is_global = d.id->is_global && !d.id->scope();
+      if (!complain(d.at, "definition or redeclaration of '" + wordsOf(*d.id) + "' " +
+                              (is_global ? "cannot name the global scope" : "not allowed inside a function")))
+        return;
+      d.id = nullptr, d.name = nullptr, d.function = nullptr, d.type = invalidType(d.at), d.has_scope = false;
+      leave();
+    }
     // Without a value: a variable cannot have one of this type.
     if (!d.function && d.id && d.id->id && d.type && s->storage != Storage::Typedef && !is_condition &&
         namesFunctionType(*d.type)) {
@@ -832,6 +900,12 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       d.type = own;
     }
     d.has_own_list = !own.empty();
+    if (d.id && d.id->isQualified() && place == Scope::Class && !s->is_friend && !(d.id->mask & (HasError | HasPack))) {
+      const std::string name = "'" + wordsOf(*d.id) + "'";
+      const bool is_own = d.id->scope() && classTreeOf(scopeOf(*d.id->scope())) == home.owner;
+      return void(fail(d.at, is_own ? "extra qualification on member " + name
+                                    : "non-friend class member " + name + " cannot have a qualified name"));
+    }
     if (d.id && d.id->has_args && own.empty() && place == Scope::Class && !d.function && s->type && !s->is_friend &&
         !(d.id->mask & HasError)) {
       if (!complain(d.at, "member '" + std::string(d.name->name) + "' cannot have template arguments"))
@@ -846,6 +920,11 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
         return;
       own.pop_back();
     }
+    if (d.has_scope && !s->is_friend && !d.id->has_args && (own.empty() || !own.front().params.empty()) &&
+        !checkEnclosed(*d.id, wordsOf(*d.id), home, d.at))
+      return;
+    if (d.type)
+      checkStorage(*s, d, home);
     if (lang.isCXX() && d.type && !checkSpecifiers(*s, d, home, !own.empty() && !own.back().params.empty()))
       return;
     if (!lang.isCXX() && !checkSpecifiersInC(*s, &d, first))
@@ -866,13 +945,14 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     DeclTree *result;
     if (s->storage == Storage::Typedef) {
       if (!d.type)
-        return void(fail(d.at, "a type specifier is required for all declarations"));
+        return void(fail(d.at, missingType()));
       if (at(Tok::Colon) && place == Scope::Class)
         return void(
             fail(d.at, "typedef member '" + std::string(d.name ? d.name->name : "") + "' cannot be a bit-field"));
       if (!lists.empty())
         return void(fail(d.at, "a typedef cannot be a template"));
-      if (d.id && d.id->has_args && !note(d.at, "typedef name must be an identifier"))
+      if (d.id && (d.id->has_args || d.id->function_kind != FunctionKind::Plain) &&
+          !note(d.at, "typedef name must be an identifier"))
         return;
       if (d.function && !checkNoDefaultArguments(*d.function))
         return;
@@ -881,8 +961,8 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       attributes.assign(s->attributes.begin(), s->attributes.end());
       attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
       checkPlaces(attributes, AttributePlaces::OnTypedef);
-      a->attributes = save(attributes);
-      checkAlignas(a->attributes, nullptr);
+      a->setAttributes(save(attributes), arena);
+      checkAlignas(a->attributes(), nullptr);
       if (tag && !tag->name && d.type == s->type && first)
         a->unnamed = tag;
       declare(SymbolKind::Typedef, d.name, a);
@@ -890,6 +970,8 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       result = a;
     } else if (d.function && d.type->kind == TypeTreeKind::Function &&
                !(d.id && d.id->function_kind == FunctionKind::Plain && !s->type)) {
+      if (is_condition)
+        return void(fail(d.at, "a function type is not allowed here"));
       result = declareFunction(*s, d, own, first);
       if (!result)
         return;
@@ -902,29 +984,37 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       if (list && s->is_friend && !f.is_definition)
         find(list, "an attribute list cannot appear here");
     } else {
-      if (!s->type) {
-        if (d.function && d.type && d.id) {
-          // A constructor, or a deduction guide: A(T) -> A<T>;
-          result = declareFunction(*s, d, own, first);
-          if (!result)
-            return;
-          leave();
-          finishDecl(result, out);
-          if (const FunctionTree &f = *d.function; !f.is_definition || f.is_deleted || f.is_defaulted)
-            expectSemicolon(ending);
+      if (!s->type && d.function && d.type && d.id) {
+        // A constructor, or a deduction guide: A(T) -> A<T>;
+        result = declareFunction(*s, d, own, first);
+        if (!result)
           return;
-        }
-        fail(d.at, "a type specifier is required for all declarations");
+        leave();
+        finishDecl(result, out);
+        if (const FunctionTree &f = *d.function; !f.is_definition || f.is_deleted || f.is_defaulted)
+          expectSemicolon(ending);
         return;
       }
+      // F operator+; can be a function, but only an instance may know the type.
+      if (const FunctionKind kind = d.id ? d.id->function_kind : FunctionKind::Plain;
+          kind != FunctionKind::Plain && !s->is_friend &&
+          (!s->type || !d.type || d.type->kind != TypeTreeKind::Name || !d.type->name->isQualified())) {
+        const std::string message = "'" + wordsOf(*d.id) + "' cannot be the name of a variable or data member";
+        if (!own.empty())
+          return void(reject(d.at, message));
+        if (!note(d.at, message))
+          return;
+        d.id = nullptr, d.name = nullptr, d.type = invalidType(d.at), d.has_scope = false;
+        leave();
+      }
+      if (!s->type && !(d.type && d.type->mask & HasError))
+        return void(fail(d.at, missingType()));
       if (s->is_friend)
         return void(fail(d.at, "friends can only be classes or functions"));
       result = declareVariable(*s, d, own, first);
       if (!result)
         return;
       if (is_condition) {
-        if (result->kind == DeclTreeKind::Variable)
-          as<VariableTree>(result)->is_condition = true;
         leave();
         finishDecl(result, out);
         return;
@@ -937,6 +1027,11 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
         !complain(alone = d.at, (d.type->function->has_trailing_result ? "declaration with trailing return type"
                                                                        : "function with deduced return type") +
                                     std::string(" must be the only declaration in its group")))
+      return;
+    if (d.function && (d.function->is_deleted || d.function->is_defaulted) && !alone &&
+        (num_declarators > 1 || at(Tok::Comma)) &&
+        !complain(alone = d.at, std::string(d.function->is_deleted ? "'= delete'" : "'= default'") +
+                                    " is a function definition and must occur in a standalone declaration"))
       return;
     if (is_failed || !at(Tok::Comma))
       break;
@@ -974,9 +1069,11 @@ bool Parser::isBehindFunction() {
 void Parser::declareAnonymous(Specifiers &s, ClassTree &c, const Token *first, std::vector<DeclTree *> *out) {
   Scope *const place = declarationScope();
   const bool is_field = place->kind == Scope::Class;
+  if (is_field && c.key == Tok::Union && s.storage != Storage::None)
+    find(storageOf(s), "anonymous union at class scope must not have a storage specifier"), s.storage = Storage::None;
   auto *v = arena.create<VariableTree>(is_field ? DeclTreeKind::Field : DeclTreeKind::Variable);
   v->extent = extent(first), v->base = base, v->depth = depth, v->is_templated = depth, v->scope = scope;
-  v->pack = pack, v->visibility = visibility;
+  v->setPack(pack, arena), v->visibility = visibility;
   v->specifiers = &s, v->type = s.type;
   declare(is_field ? SymbolKind::Field : SymbolKind::Variable, nullptr, v);
   std::vector<Symbol *> members;
@@ -995,49 +1092,134 @@ void Parser::declareAnonymous(Specifiers &s, ClassTree &c, const Token *first, s
     rare.target = inner, rare.through = &c, member->is_templated = depth;
     if (!is_field)
       member->tree = v;
+    const Token *const at = &tokens[base + targetOf(inner)->tree->extent.at];
     if (member->prev && !trial_depth)
-      checkRedeclared(*member, &tokens[base + targetOf(inner)->tree->extent.at]);
+      checkRedeclared(*member, at);
+    if (function && place == function->body_scope && function->params_scope->find(inner->name))
+      complain(at, "member of anonymous union redeclares " + quoted(inner->name));
   }
   if (!is_field)
     v->anonymous_members = save(members);
   finishDecl(v, out);
 }
 
-DeclTree *Parser::parseBindings(Specifiers &s, const Token *first) {
+bool Parser::checkHasType(const Specifiers &s, Declarator &d, const Token *first) {
+  if (s.type || !d.type)
+    return true;
+  TypeTree *innermost = d.type;
+  while (innermost->element)
+    innermost = innermost->element;
+  const bool is_function = d.type->kind == TypeTreeKind::Function;
+  if (innermost->kind < TypeTreeKind::Pointer || innermost->kind > TypeTreeKind::Complex ||
+      (is_function && innermost == d.type))
+    return true;
+  const FunctionKind kind = d.id ? d.id->function_kind : FunctionKind::Plain;
+  // That the name is wrong for a variable says enough.
+  const bool is_named_wrong = !is_function && (kind == FunctionKind::Conversion || kind == FunctionKind::Destructor);
+  const NameTree *const outer = d.id ? d.id->scope() : nullptr;
+  const Scope &home = *declarationScope();
+  const Identifier *const name_of_class = outer ? outer->id : home.kind == Scope::Class ? home.owner->name : nullptr;
+  if (is_function && (kind == FunctionKind::Plain ? d.name == name_of_class
+                                                  : kind != FunctionKind::Operator && kind != FunctionKind::Literal))
+    return true;
+  if (!is_named_wrong && !note(d.at, missingType()))
+    return false;
+  innermost->element = invalidType(first ? first : d.at);
+  for (TypeTree *type = d.type; type; type = type->element)
+    type->mask |= HasError;
+  return true;
+}
+
+const Token *Parser::bracketOfBindings(bool is_auto) const {
+  const Token *p = t;
+  while (p->is(Tok::Star) || p->is(Tok::Amp) || p->is(Tok::AmpAmp) || p->isQualifier())
+    ++p;
+  // [[ ]] belongs to the pointer or reference.
+  if (!p->is(Tok::LBracket) || p[1].is(Tok::LBracket))
+    return nullptr;
+  const bool has_name =
+      p[1].is(Tok::Identifier) && (p[2].is(Tok::Comma) || p[2].is(Tok::RBracket) || p[2].is(Tok::Alignas) ||
+                                   p[2].is(Tok::Identifier) || p[2].is(Tok::LBracket));
+  return is_auto || has_name || (p[1].is(Tok::RBracket) && (p[2].is(Tok::Equal) || p[2].is(Tok::LBrace))) ? p : nullptr;
+}
+
+DeclTree *Parser::parseBindings(Specifiers &s, const Token *first, std::vector<AttributeTree> &attributes) {
   auto *d = declTree<BindingTree>(first, t, nullptr);
-  d->specifiers = &s, d->type = s.type;
-  if (at(Tok::Amp) || at(Tok::AmpAmp)) {
-    const bool is_rvalue = at(Tok::AmpAmp);
-    next();
-    d->type = typeTree(is_rvalue ? TypeTreeKind::RValueReference : TypeTreeKind::LValueReference, first, s.type);
-  }
+  Declarator declarator;
+  d->specifiers = &s, d->type = parsePointers(s.type, declarator);
+  const Token *const bracket = t;
+  const bool may_be_constant = lang.standard >= LangOptions::CXX26;
+  for (const Token *p = &tokens[base + s.extent.first]; p < bracket; p = after(p))
+    if (p->is(Tok::Extern) || p->is(Tok::Register) || p->is(Tok::Typedef) || p->is(Tok::Mutable) ||
+        p->is(Tok::Consteval) || p->is(Tok::Inline) ||
+        (!may_be_constant && (p->is(Tok::Constexpr) || p->is(Tok::Constinit))))
+      if (!complain(p, "structured binding declaration cannot be declared '" + std::string(spelling(p->kind)) + "'"))
+        return nullptr;
+  if (s.storage == Storage::Extern || s.storage == Storage::Register)
+    s.storage = Storage::None;
+  const TypeTree *written = s.type;
+  while (written->kind == TypeTreeKind::Qualified)
+    written = written->element;
+  if (written->kind == TypeTreeKind::Auto && written->name)
+    find(&tokens[base + written->name->extent.at],
+         "structured binding declaration cannot be declared with constrained 'auto'");
   if (!expect(Tok::LBracket))
     return nullptr;
   std::vector<const Token *> words;
+  const Token *pack = nullptr;
   std::vector<AttributeTree> ignored;
-  do {
+  // Behind an error whatever names them fails without a message.
+  auto give_up = [&]() -> DeclTree * {
+    for (const Token *word : words) {
+      Symbol *const s = arena.create<Symbol>();
+      s->kind = SymbolKind::Invalid, s->name = word->ident, s->order = ++u.num_orders;
+      declarationScope()->add(*s, arena);
+    }
+    return nullptr;
+  };
+  while (!at(Tok::RBracket) || !words.empty()) {
+    const Token *const dots = at(Tok::Ellipsis) ? t++ : nullptr;
     if (!at(Tok::Identifier))
-      return expected("identifier");
+      return expected("identifier"), give_up();
+    if (dots && pack)
+      return fail(t, "multiple packs in structured binding declaration"), give_up();
+    pack = dots ? t : pack;
     words.push_back(t);
     next();
-    parseAttributes(ignored);
-  } while (accept(Tok::Comma));
+    if (!at(Tok::Attribute))
+      parseAttributes(ignored, AttributePlaces::OnBinding);
+    if (!accept(Tok::Comma))
+      break;
+  }
+  checkAlignas(save(ignored), nullptr);
   if (!expect(Tok::RBracket))
-    return nullptr;
+    return give_up();
+  if (pack && !depth)
+    return fail(pack, "pack declaration outside of template"), give_up();
+  attributes.insert(attributes.end(), s.attributes.begin(), s.attributes.end());
+  parseAttributesBehind(attributes);
+  d->setAttributes(save(attributes), arena);
+  if (!is_failed && !at(Tok::Colon) && !at(Tok::Equal) && !at(Tok::LBrace) && !at(Tok::LParen)) {
+    std::string list;
+    for (const Token *word : words)
+      list += (list.empty() ? "" : ", ") + std::string(word->ident->name);
+    fail(t, "structured binding declaration '[" + list +
+                "]' requires an initializer; expected '=' or braced initializer list");
+  }
   // The names are not visible in the initializer.
-  if (!at(Tok::Colon) && !parseInitializer(d->style, d->init))
-    return nullptr;
+  if (is_failed || (!at(Tok::Colon) && !parseInitializer(d->style, d->init)))
+    return give_up();
   for (ExprTree *e : d->init)
     checkPacks(e, "initializer");
-  if (isLocalScope())
-    d->slot = function->num_slots++;
   std::vector<Symbol *> names;
+  std::vector<uint32_t> places;
   for (const Token *word : words) {
-    d->extent.at = rel(word);
+    places.push_back(d->extent.at = rel(word));
     names.push_back(declare(SymbolKind::Variable, word->ident, d));
+    names.back()->is_pack = word == pack;
   }
-  d->names = save(names);
-  d->extent = extent(first, words[0]);
+  d->names = save(names), d->places = save(places);
+  d->extent = extent(first, bracket);
   return d;
 }
 
@@ -1054,8 +1236,10 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
   auto *v = arena.create<VariableTree>(is_field ? DeclTreeKind::Field : DeclTreeKind::Variable);
   v->extent = extent(first, d.at);
   v->name = d.name, v->base = base, v->depth = depth, v->is_templated = depth, v->scope = scope;
-  v->pack = pack, v->visibility = visibility;
-  v->specifiers = &s, v->type = d.type, v->asm_name = d.asm_name;
+  v->setPack(pack, arena), v->visibility = visibility;
+  v->specifiers = &s, v->type = d.type;
+  if (!d.asm_name.empty())
+    v->ownRare(arena).asm_name = d.asm_name;
   // That of a local variable only matters to asm statements, so it can not be one with a use of its own.
   if (s.storage == Storage::Register && !d.asm_name.empty() &&
       (!isLocalScope() || d.asm_name.ends_with("sp") || d.asm_name.ends_with("bp")))
@@ -1075,11 +1259,11 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
                                                           : at(Tok::Colon) ? AttributePlaces::OnBitField
                                                                            : AttributePlaces::OnField));
   }
-  v->attributes = save(attributes);
+  v->setAttributes(save(attributes), arena);
   if (s.storage == Storage::Register)
-    checkAlignas(v->attributes, "a variable with 'register' storage class");
+    checkAlignas(v->attributes(), "a variable with 'register' storage class");
   if (d.id && (d.id->isQualified() || d.id->has_args))
-    v->qualified = d.id;
+    v->ownRare(arena).qualified = d.id;
   DeclTree *outer = v;
   // Of a template: a variable template, a static member of a class template, or a specialization of one of them.
   const unsigned class_depth = d.has_scope && cls ? cls->depth : 0;
@@ -1112,7 +1296,11 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
   Symbol *existing = nullptr;
   if (d.has_scope) {
     existing = targetOf(d.id->symbol);
-    if (!existing)
+    // One of a base class is none of this class.
+    const Scope *const of = scope->real() ? scope->real() : scope;
+    const bool is_of_base = existing && lists.empty() && of->kind == Scope::Class && existing->scope != of &&
+                            existing->scope && existing->scope->kind == Scope::Class;
+    if (!existing || is_of_base)
       return failInScope(*d.id, "no member named '" + std::string(d.name->name) + "'");
   } else if (d.name && !is_member && !isLocalScope()) {
     existing = visible(declarationScope()->find(d.name), Want::Any);
@@ -1155,10 +1343,10 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
       return nullptr;
     if (!trial_depth) {
       VariableTree *last = old_variable;
-      while (last->next_declaration)
-        last = last->next_declaration;
+      while (last->next_declaration())
+        last = last->next_declaration();
       if (last != v)
-        last->next_declaration = v;
+        last->ownRare(arena).next_declaration = v;
       if (old->kind == DeclTreeKind::Template && outer->kind == DeclTreeKind::Template)
         chain(*as<TemplateTree>(old), *as<TemplateTree>(outer));
       if (d.has_scope || s.storage != Storage::Extern || at(Tok::Equal)) {
@@ -1170,10 +1358,20 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
   } else {
     if (is_member && !is_field && at(Tok::Colon))
       return fail(d.at, "static member '" + std::string(d.name ? d.name->name : "") + "' cannot be a bit-field");
-    if (is_member && !is_field && cls->function && d.name && cls->name && lists.empty() &&
-        !complain(d.at, "static data member '" + std::string(d.name->name) + "' not allowed in local " +
-                            spelling(cls->key) + " '" + std::string(cls->name->name) + "'"))
-      return nullptr;
+    if (is_member && !is_field && d.name) {
+      const ClassTree *unnamed = nullptr;
+      for (const Scope *s = cls->inner; s && !unnamed; s = s->parent)
+        if (s->kind == Scope::Class && !s->owner->name)
+          unnamed = as<ClassTree>(s->owner);
+        else if (s->kind != Scope::Class && s->kind != Scope::TemplateParams)
+          break;
+      if ((unnamed || (cls->function && lists.empty())) &&
+          !complain(d.at, "static data member '" + std::string(d.name->name) + "' not allowed in " +
+                              (unnamed ? std::string("anonymous ") + spelling(unnamed->key)
+                                       : std::string("local ") + spelling(cls->key) + " '" +
+                                             std::string(cls->name->name) + "'")))
+        return nullptr;
+    }
     // In front of the declaration: "int x : sizeof x" names another x. "int x : 3 = 1": the constant is no assignment.
     if (is_field && accept(Tok::Colon)) {
       if (!(v->bit_width = parseConstant()))
@@ -1183,8 +1381,8 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
       refuseLists();
       parseAttributesBehind(attributes);
       if (attributes.size() != num_before)
-        v->attributes = save(attributes);
-      checkAlignas(v->attributes, "a bit-field");
+        v->setAttributes(save(attributes), arena);
+      checkAlignas(v->attributes(), "a bit-field");
       if (!d.name && lang.isCXX() && (at(Tok::Equal) || at(Tok::LBrace)) &&
           !complain(t, "anonymous bit-field cannot have a default member initializer"))
         return nullptr;
@@ -1198,11 +1396,13 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
     if (s.storage == Storage::Extern && isLocalScope())
       checkLocalExtern(*symbol, d.at);
   }
-  const bool is_init =
-      lang.isCXX() ? at(Tok::Equal) || at(Tok::LBrace) || at(Tok::LParen) : at(Tok::Equal) && !is_field;
+  const bool is_init = lang.isCXX() ? at(Tok::Equal) || atBracedList() || at(Tok::LParen) : at(Tok::Equal) && !is_field;
+  if (is_init && is_field && lang.isCXX() && v->type->kind == TypeTreeKind::Array && !v->type->value &&
+      !complain(d.at, "array bound cannot be deduced from a default member initializer"))
+    return nullptr;
   if (is_init && is_member && delayed && !trial_depth && is_field) {
     v->style = at(Tok::Equal) ? peek().is(Tok::LBrace) ? InitStyle::CopyList : InitStyle::Copy : InitStyle::List;
-    delayed->push_back({Delayed::Field, t, scope, function, cls, depth, v});
+    delayed->push({Delayed::Field, t, scope, function, cls, depth, v});
     // Up to the comma or semicolon behind it.
     const bool is_list = at(Tok::LBrace);
     if (is_list)
@@ -1220,6 +1420,9 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
   } else if (is_init) {
     if (!parseInitializer(*v))
       return nullptr;
+  } else if (lang.isCXX() && s.is_constexpr && s.storage == Storage::Extern && !is_member && !d.has_scope &&
+             !complain(d.at, "constexpr variable declaration must be a definition")) {
+    return nullptr;
   }
   v->extent = extent(first, d.at);
   outer->extent = outer == v ? v->extent : extent(lists.back().first, d.at);
@@ -1238,7 +1441,7 @@ void Parser::chain(TemplateTree &first, TemplateTree &later) {
 Scope *Parser::inlineScopeOf(Scope &s, DeclTree &function) {
   if (u.decls.previous(s, function))
     return &s;
-  for (const Nominated &n : s.nominated)
+  for (const Nominated &n : s.nominated())
     if (!n.order && n.scope->is_inline)
       if (Scope *found = inlineScopeOf(*n.scope, function); u.decls.previous(*found, function))
         return found;
@@ -1254,9 +1457,9 @@ void Parser::addFunction(FunctionTree &f, DeclTree &outer, Scope *in, SymbolKind
   Symbol *s = u.decls.previous(*in, outer);
   if (kind == SymbolKind::Template)
     checkParams(as<TemplateTree>(&outer)->params, s ? as<TemplateTree>(s->tree) : nullptr,
-                f.specifiers->is_friend && !f.is_definition                   ? ParamsOf::Friend
-                : f.qualified && in->kind == Scope::Class && in->owner->depth ? ParamsOf::Member
-                                                                              : ParamsOf::Function);
+                f.specifiers->is_friend && !f.is_definition                     ? ParamsOf::Friend
+                : f.qualified() && in->kind == Scope::Class && in->owner->depth ? ParamsOf::Member
+                                                                                : ParamsOf::Function);
   if (s) {
     auto *const old = as<FunctionTree>(kind == SymbolKind::Template ? as<TemplateTree>(s->tree)->pattern : s->tree);
     outer.symbol = f.symbol = s;
@@ -1266,7 +1469,7 @@ void Parser::addFunction(FunctionTree &f, DeclTree &outer, Scope *in, SymbolKind
         (f.is_deleted && !note(&tokens[f.base + f.extent.at], "deleted definition must be first declaration")))
       return;
     const auto has_target = [](const FunctionTree &f) {
-      return std::ranges::any_of(f.attributes,
+      return std::ranges::any_of(f.attributes(),
                                  [](const AttributeTree &a) { return a.name && a.name->name == "target"; });
     };
     if (f.is_definition && old->definition && has_target(f)) {
@@ -1277,9 +1480,9 @@ void Parser::addFunction(FunctionTree &f, DeclTree &outer, Scope *in, SymbolKind
         !note(&tokens[f.base + f.extent.at], "redefinition of '" + std::string(f.name->name) + "'"))
       return;
     FunctionTree *last = old;
-    while (last->next_declaration)
-      last = last->next_declaration;
-    last->next_declaration = &f;
+    while (last->next_declaration())
+      last = last->next_declaration();
+    last->ownRare(arena).next_declaration = &f;
     if (f.is_definition)
       old->definition = &f;
     if (kind == SymbolKind::Template) {
@@ -1306,26 +1509,42 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
                                   const Token *first) {
   FunctionTree &f = *d.function;
   f.extent = extent(first, d.at);
-  f.specifiers = &s, f.type = d.type, f.name = d.name, f.asm_name = d.asm_name;
+  f.specifiers = &s, f.type = d.type, f.name = d.name;
+  if (!d.asm_name.empty())
+    f.ownRare(arena).asm_name = d.asm_name;
   f.function_kind = d.id->function_kind, f.op = d.id->op, f.is_array_operator = d.id->is_array_operator;
-  f.depth = depth, f.is_templated = depth, f.base = base, f.pack = pack, f.visibility = visibility;
+  f.depth = depth, f.is_templated = depth, f.base = base, f.setPack(pack, arena), f.visibility = visibility;
   f.owner = cls;
   Scope *const place = declarationScope();
   const bool is_member = place->kind == Scope::Class && !s.is_friend;
   f.is_static = s.storage == Storage::Static;
   if (f.function_kind == FunctionKind::Conversion)
-    f.converted = d.id->type();
+    f.ownRare(arena).converted = d.id->type();
+  auto refuse_missing = [&] {
+    if (!note(d.at, missingType()))
+      return false;
+    d.type->element = invalidType(first), d.type->mask |= HasError;
+    return true;
+  };
+  const bool has_type = s.type || d.type->mask & HasError;
+  if (!has_type && (f.function_kind == FunctionKind::Operator || f.function_kind == FunctionKind::Literal) &&
+      !refuse_missing())
+    return nullptr;
   // *A();
-  const TypeTree *innermost = s.type ? nullptr : d.type->element;
+  const TypeTree *innermost = has_type ? nullptr : d.type->element;
   while (innermost && innermost->element)
     innermost = innermost->element;
   if (innermost && innermost->kind >= TypeTreeKind::Pointer && innermost->kind <= TypeTreeKind::Complex) {
-    if (!note(first, "invalid constructor declaration"))
+    if (!note(first, f.function_kind == FunctionKind::Conversion
+                         ? "cannot specify any part of a return type in the declaration of a conversion function; put "
+                           "the complete type after 'operator'"
+                     : f.function_kind == FunctionKind::Destructor ? "invalid destructor declaration"
+                                                                   : "invalid constructor declaration"))
       return nullptr;
     d.type->element = nullptr;
   }
   // A name without a type: the constructor, or a guide.
-  if (!s.type && f.function_kind == FunctionKind::Plain) {
+  if (!has_type && f.function_kind == FunctionKind::Plain) {
     if (is_member && place->owner->name == d.name) {
       f.function_kind = FunctionKind::Constructor;
       f.name = id_ctor;
@@ -1335,15 +1554,12 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
       Class *in;
       const Symbol *of = targetOf(lookup(d.name, Want::Type, in));
       f.is_guide = trial_depth || d.type->element || (of && of->kind == SymbolKind::Template);
-      if (!f.is_guide) {
-        if (!note(d.at, "a type specifier is required for all declarations"))
-          return nullptr;
-        d.type->element = invalidType(first), d.type->mask |= HasError;
-      }
+      if (!f.is_guide && !refuse_missing())
+        return nullptr;
     }
   }
   if (d.id->isQualified() || d.id->has_args)
-    f.qualified = d.id;
+    f.ownRare(arena).qualified = d.id;
   if (!checkFunction(f, d))
     return nullptr;
   // C++11: constexpr makes a member const.
@@ -1372,7 +1588,7 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
                                 ? AttributePlaces::OnMethod
                                 : AttributePlaces::OnFn);
   saveAttributes(f, attributes);
-  checkAlignas(f.attributes, nullptr);
+  checkAlignas(f.attributes(), nullptr);
   if (at(Tok::Equal) && !lang.isCXX())
     return fail(d.at, "illegal initializer (only variables can be initialized)");
   if (at(Tok::Equal)) {
@@ -1401,6 +1617,10 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
       }
     } else if (peek().is(Tok::Number) && textOf(peek()) == "0") {
       f.is_pure = true;
+      const bool is_own_template = !lists.empty() && !lists.back().params.empty() && (!cls || depth > cls->depth);
+      if ((!is_member || d.has_scope || is_own_template) &&
+          !complain(d.at, "illegal initializer (only variables can be initialized)"))
+        return nullptr;
       next(), next();
     } else if (peek().is(Tok::Semi) || (peek().kind > Tok::LBrace && peek().kind <= Tok::RBrace)) {
       return fail(&peek(), "expected expression");
@@ -1444,6 +1664,8 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
       return fail(d.at, "deduction guide for something that is no class template");
     outer->symbol = f.symbol = of;
     if (!trial_depth) {
+      if (!checkGuide(f, d))
+        return nullptr;
       if (!tt) {
         tt = wrap(&f, {{}, scope, nullptr, first}, depth, first);
         tt->symbol = of;
@@ -1489,8 +1711,8 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     Scope *in = nullptr;
     if (cls && scope->kind != Scope::Namespace)
       in = cls->inner;
-    else if (scope->real)
-      in = scope->real;
+    else if (scope->real())
+      in = scope->real();
     else
       in = &u.global;
     auto no_match = [&] {
@@ -1515,8 +1737,8 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
   } else if (s.is_friend) {
     bool is_known = true;
     Scope *in = namespaceAround(scope);
-    if (in->real)
-      in = in->real;
+    if (in->real())
+      in = in->real();
     // In a local class it is one of the block around, if that has it.
     if (d.id->has_args) {
       outer->symbol = f.symbol = targetOf(d.id->symbol);
@@ -1565,9 +1787,9 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     checkStatic(f);
   if (has_body) {
     if (f.is_templated && !function && !trial_depth)
-      u.patterns.push_back(&f);
+      u.patterns.push(&f);
     if (delayed && !trial_depth) {
-      delayed->push_back({Delayed::Body, t, f.params_scope, &f, cls, depth, nullptr, nullptr, &f});
+      delayed->push({Delayed::Body, t, f.params_scope, &f, cls, depth, nullptr, nullptr, &f});
       f.body_token = rel(t);
       if (!skipBody())
         return nullptr;
@@ -1697,11 +1919,11 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
         return failSilently();
       if (at(Tok::Less) && !trial_depth && !(n->mask & ~UsesFrame) &&
           (!n->symbol || targetOf(n->symbol)->kind == SymbolKind::Class)) {
-        std::string missing = missingName(*n, spelling(key));
-        if (!lists.empty() && !lists.back().params.empty())
-          missing = "out-of-line definition of " + quoted(name) + " does not match any declaration" +
-                    missing.substr(missing.find("' in ") + 1);
-        if ((n->symbol || note(word, std::move(missing))) &&
+        const bool is_template = !lists.empty() && !lists.back().params.empty();
+        const std::string missing =
+            is_template ? "out-of-line definition of " + quoted(name) + " does not match any declaration" + placeOf(*n)
+                        : missingName(*n, spelling(key));
+        if ((n->symbol || (is_template && isBroken(*n)) || note(word, missing)) &&
             note(word, std::string("explicit specialization of non-template ") + spelling(key) + " " + quoted(name)))
           failSilently();
         return nullptr;
@@ -1808,7 +2030,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     if (lang.isCXX() && !checkNamesake(place->find(key_name), key, first, word, /*is_use=*/true))
       return is_failed ? nullptr : invalidType(first);
     auto *c = declTree<ClassTree>(first, word, name);
-    c->key = key, c->is_elaborated = true, c->attributes = save(attributes);
+    c->key = key, c->is_elaborated = true, c->setAttributes(save(attributes), arena);
     const Restore<Access> all(access, Access::Public);
     // In the parameters of a function or lambda, it is of the function around that.
     const Restore<FunctionTree *> own(function, function);
@@ -1829,7 +2051,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
   }
 
   auto *c = declTree<ClassTree>(first, word, name);
-  c->key = key, c->is_final = is_final, c->is_definition = is_definition, c->attributes = save(attributes);
+  c->key = key, c->is_final = is_final, c->is_definition = is_definition, c->setAttributes(save(attributes), arena);
   Scope *place = declarationScope();
   while (!lang.isCXX() && (place->kind == Scope::Class || place->kind == Scope::Enum))
     place = place->parent;
@@ -1838,7 +2060,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
   else if (place->kind == Scope::Class)
     c->function = as<ClassTree>(place->owner)->function;
   if (n && (n->isQualified() || n->has_args))
-    c->qualified = n;
+    c->ownRare(arena).qualified = n;
 
   // Whether the last list is of the class itself, not of those that its name has in front.
   unsigned class_depth = 0;
@@ -1861,7 +2083,9 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
         existing = existing->prev;
     if (!existing) {
       enterDeclaratorScope(*n);
-      return failInScope(*n, std::string("no ") + spelling(key) + " named '" + std::string(name->name) + "'");
+      if (!checkQualifiedTag(*place, *n, s, word, is_special))
+        return nullptr;
+      return failInScope(*n, std::string("no ") + spelling(key) + " named " + quoted(name), /*is_tag=*/true);
     }
     for (Symbol *o = existing->kind == SymbolKind::Typedef ? existing : nullptr; o; o = o->prev)
       if (o->kind == SymbolKind::Class)
@@ -1869,6 +2093,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     if (existing->is_injected)
       existing = as<ClassTree>(existing->tree)->symbol;
     enterDeclaratorScope(*n);
+    if (!checkQualifiedTag(*place, *n, s, word, is_special))
+      return nullptr;
     if (has_own_list && !n->has_args && lists.back().params.empty() && !trial_depth) {
       if (!complain(lists.back().keyword,
                     std::string("extraneous 'template<>' in declaration of ") + spelling(key) + " " + quoted(name)) ||
@@ -1876,8 +2102,11 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
                                                     "' does not specialize an instantiated member")))
         return nullptr;
       lists.pop_back();
-    } else if (!trial_depth &&
-               (has_own_list ? !lists.back().params.empty() && existing->kind == SymbolKind::Class
+    } else if (const DeclTree *const pattern = existing->kind == SymbolKind::Template ? patternOf(*existing) : nullptr;
+               !trial_depth &&
+               (has_own_list ? !lists.back().params.empty() &&
+                                   (existing->kind == SymbolKind::Class ||
+                                    (!n->has_args && (!pattern || pattern->kind != DeclTreeKind::Class)))
                              : is_definition && !n->has_args && existing->kind == SymbolKind::Template)) {
       return reject(word, "redefinition of " + quoted(name) + " as different kind of symbol"), nullptr;
     }
@@ -1903,6 +2132,9 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     tt->is_templated &= !tt->is_member_specialization;
   }
   if (tt && tt->is_member_specialization) {
+    if (existing && existing->kind == SymbolKind::Template && !tt->is_specialization && !trial_depth &&
+        !checkConstrained(*as<TemplateTree>(existing->tree), *tt, word))
+      return nullptr;
     // Its members know the template by a name that nothing finds.
     auto *symbol = arena.create<Symbol>();
     symbol->kind = SymbolKind::Template, symbol->name = name, symbol->tree = tt, symbol->order = ++u.num_orders;
@@ -1961,7 +2193,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
       if (s.is_friend) {
         // A class around that declares it; otherwise that of a local class is one of the block.
         const auto declares = [&](Scope &around) {
-          Symbol *e = around.kind == Scope::Class ? (around.real ? around.real : &around)->find(name) : nullptr;
+          Symbol *e = around.kind == Scope::Class ? (around.real() ? around.real() : &around)->find(name) : nullptr;
           while (e && (e->kind != (tt ? SymbolKind::Template : SymbolKind::Class) || e->is_injected || e->is_hidden))
             e = e->prev;
           return e && (!tt || (as<TemplateTree>(e->tree)->pattern &&
@@ -1969,8 +2201,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
         };
         while (place->kind != Scope::Namespace && place->kind != Scope::Block && !declares(*place))
           place = place->parent;
-        if (place->real)
-          place = place->real;
+        if (place->real())
+          place = place->real();
       }
       existing = place->find(key_name);
       if (!lang.isCXX() && existing && !isTagOf(*existing, key))
@@ -2014,7 +2246,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
         if (tt && !s.is_friend && existing->is_hidden && old_template->depth != tt->depth && !trial_depth) {
           existing->tree = old_template = tt;
           if (existing->entity)
-            u.templates.replaceTree(static_cast<Tmpl &>(*existing->entity), *tt);
+            u.templates.replaceTree(as<Tmpl>(*existing->entity), *tt);
         }
         old = as<ClassTree>(old_template->pattern);
         if (tt && old_template != tt)
@@ -2026,7 +2258,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
       } else {
         return fail(word, "redefinition of '" + std::string(name->name) + "' as different kind of symbol");
       }
-      if (!checkTag(*existing, key, first) || !checkVisibility(*old, *c, first))
+      if (!checkTag(*existing, key, first) || !checkVisibility(*old, *c, first) ||
+          (!s.is_friend && !(n && n->isQualified()) && !checkSameAccess(*old, word)))
         return nullptr;
       if (is_definition) {
         if (!old->definition || !old->definition->is_definition || trial_depth) {
@@ -2061,9 +2294,11 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     parseClassBody(*c);
   if (is_failed)
     return nullptr;
+  if (is_definition && c->is_templated && !function && !trial_depth)
+    u.class_patterns.push(c);
   if (at(Tok::Attribute))
     parseAttributes(attributes, AttributePlaces::OnClass);
-  c->attributes = save(attributes);
+  c->setAttributes(save(attributes), arena);
   c->extent = extent(first, word);
   if (tt)
     tt->extent = extent(lists.back().first, word);
@@ -2078,7 +2313,7 @@ bool Parser::isSemicolonMissing() {
     return false;
   if (at(Tok::RBrace))
     return true;
-  return t[-1].is(Tok::RBrace) && isBehindType();
+  return t[-1].is(Tok::RBrace) && (isBehindType() || (at(Tok::Identifier) && peek().is(Tok::Less)));
 }
 
 bool Parser::isBehindType() {
@@ -2127,7 +2362,7 @@ bool Parser::isBehindType() {
     // struct S {} const s; but not struct S {} static int i;
     const Restore<const Token *> here(t, t + 1);
     return !at(Tok::Identifier) && !at(Tok::ColonColon) && !at(Tok::Attribute) && !t->isQualifier() &&
-           startsType(/*is_typename_implied=*/false);
+           !isStorageWord(t->kind) && startsType(/*is_typename_implied=*/false);
   }
   default:
     return true;
@@ -2164,6 +2399,8 @@ void Parser::parseBases(ClassTree &c) {
       next();
     }
     refuseLists();
+    if (at(Tok::Typename))
+      find(t, "'typename' is redundant; base classes are implicitly types");
     b.type = atDecltype()        ? parseDecltype()
              : at(Tok::Typename) ? (next(), parseTypeOfName(true))
                                  : parseTypeOfName(false, NameUse::Base);
@@ -2177,16 +2414,18 @@ void Parser::parseBases(ClassTree &c) {
     // Its brace is still to come. For what is no template, the analysis finds it.
     if (c.is_templated) {
       const Scope *around = scope;
-      while (around && (around->kind != Scope::Class || around->real))
-        around = around->parent;
+      bool is_in_function = false;
+      for (; around && (around->kind != Scope::Class || around->real()); around = around->parent)
+        is_in_function |= around->kind == Scope::Block;
       // One that is in no class can only name itself.
       const ScopeRef r = around || !c.tmpl ? scopeOf(*b.type, base) : ScopeRef();
       const NameTree *const n = b.type->kind == TypeTreeKind::Name ? b.type->name : nullptr;
       bool is_open = r.tree == &c && r.kind == ScopeRef::Tree;
       if (n && c.tmpl && n->symbol && targetOf(n->symbol) == c.tmpl->symbol && n->has_args)
         is_open = !c.tmpl->is_specialization && isOwnArgs(n->args(), c.tmpl->params);
-      for (const Scope *s = around; s && !is_open; s = s->parent)
-        is_open = r.kind == ScopeRef::Tree && s->kind == Scope::Class && s->owner == r.tree && !s->real;
+      // In the body of a function the classes around it are complete.
+      for (const Scope *s = is_in_function ? nullptr : around; s && s->kind != Scope::Block && !is_open; s = s->parent)
+        is_open = r.kind == ScopeRef::Tree && s->kind == Scope::Class && s->owner == r.tree && !s->real();
       if (is_open) {
         if (!note(first, "base class has incomplete type"))
           return;
@@ -2227,18 +2466,20 @@ void Parser::parseClassBody(ClassTree &c) {
   if (c.name && lang.isCXX()) {
     Symbol *s = arena.create<Symbol>();
     s->kind = SymbolKind::Class, s->name = c.name, s->tree = &c, s->is_injected = true;
+    if (c.tmpl)
+      u.class_templates.insert(c.name);
     s->depth = c.depth, s->is_templated = c.depth, s->order = ++u.num_orders;
     s->is_local = c.function;
     s->setFunction(function);
     c.inner->add(*s, arena);
   }
-  std::vector<Delayed> list;
+  OwnedVec<Delayed> list;
   const bool is_outermost = !delayed;
   const Restore<decltype(delayed)> outer_delayed(delayed, is_outermost ? &list : delayed);
   std::vector<DeclTree *> members;
   const size_t first_open = open_classes.size();
   const bool is_whole = parseMembers(c, members);
-  std::vector<Delayed> late_ones;
+  OwnedVec<Delayed> late_ones;
   if (is_outermost)
     endClasses(first_open), late_ones.swap(late);
   if (!is_whole)
@@ -2283,7 +2524,7 @@ bool Parser::parseMembers(ClassTree &c, std::vector<DeclTree *> &members) {
 
 // Goes behind the body of a function, with the initializers in front of it.
 bool Parser::skipBody() {
-  accept(Tok::Try);
+  const bool is_try = accept(Tok::Try);
   if (accept(Tok::Colon)) {
     for (;;) {
       if (at(Tok::Decltype))
@@ -2301,14 +2542,14 @@ bool Parser::skipBody() {
   if (!at(Tok::LBrace))
     return expected("'{'"), false;
   t = after(t);
-  while (at(Tok::Catch))
+  while (is_try && at(Tok::Catch))
     t = after(after(t + 1));
   is_half_read = false;
   return true;
 }
 
 // What sees the whole class.
-void Parser::readDelayed(std::vector<Delayed> &list) {
+void Parser::readDelayed(OwnedVec<Delayed> &list) {
   const Token *const end = t;
   for (const Delayed &d : list) {
     const Restore<Scope *> outer_scope(scope, d.scope);
@@ -2336,6 +2577,10 @@ void Parser::readDelayed(std::vector<Delayed> &list) {
         noteSemicolon();
       break;
     case Delayed::Noexcept:
+      if (d.type->may_throw) {
+        parseThrown(*d.type);
+        break;
+      }
       d.type->noexcept_value = parseConstant();
       checkPacks(d.type->noexcept_value);
       d.type->is_noexcept_waiting = false;
@@ -2387,9 +2632,30 @@ void Parser::parseMember(std::vector<DeclTree *> &out) {
     return;
   case Tok::Template:
     return parseTemplate(&out);
+  case Tok::Identifier:
+    if (const Token *const end = peek().is(Tok::ColonColon) ? afterAccessDeclaration() : nullptr) {
+      if (note(t, "ISO C++11 does not allow access declarations; use using declarations instead"))
+        t = end;
+      return;
+    }
+    [[fallthrough]];
   default:
     return parseSimple(&out, {}, first);
   }
+}
+
+// Behind "A::f;", or null if something else is here.
+const Token *Parser::afterAccessDeclaration() {
+  const Token *p = t;
+  while (p && p->is(Tok::Identifier)) {
+    ++p;
+    if (p->is(Tok::Less))
+      p = afterArgs(p);
+    if (!p || !p->is(Tok::ColonColon))
+      return p && p[-1].is(Tok::Identifier) && p->is(Tok::Semi) ? p + 1 : nullptr;
+    ++p;
+  }
+  return nullptr;
 }
 
 //===----------------------------------------------------------------------===//
@@ -2398,13 +2664,13 @@ void Parser::parseMember(std::vector<DeclTree *> &out) {
 
 // The enumeration `s` of `in`, for the specialization `e`.
 EnumDecl *Parser::specializedEnum(Symbol &s, Class &in, EnumTree &e, const Token *at) {
-  Errors errors;
+  Errors errors(u);
   Cx cx;
   cx.errors = &errors, cx.base = &tokens[base], cx.ignores_access = true;
   Decl *const d = u.lookup.entityOf(cx, s, &in);
   if (!d || d->kind != DeclKind::Enum)
     return nullptr;
-  auto &of = static_cast<EnumDecl &>(*d);
+  auto &of = as<EnumDecl>(*d);
   Scope *&names = u.special_enums[&in];
   if (!names) {
     names = arena.create<Scope>(*s.scope);
@@ -2418,7 +2684,7 @@ EnumDecl *Parser::specializedEnum(Symbol &s, Class &in, EnumTree &e, const Token
   if (!checkEnumAgain(nullptr, &of, e, at))
     return nullptr;
   of.tree = &e, of.completed = State::Unknown;
-  of.is_complete = of.is_fixed, of.is_defined = false;
+  of.is_complete = of.is_fixed;
   of.slots = {}, of.constants = {};
   return &of;
 }
@@ -2453,6 +2719,23 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   }
   TypeTree *underlying = nullptr;
   const bool may_define = !(place_of && !*place_of);
+  // The type of a bit-field has no such word in it, and a definition is an error.
+  auto has_tag = [&] {
+    const Token *p = t + 1;
+    while (p->is(Tok::Identifier) || p->is(Tok::ColonColon) || isKeyword(p->kind))
+      if (const Tok k = (p++)->kind; k == Tok::Enum || k == Tok::Class || k == Tok::Struct || k == Tok::Union)
+        return true;
+    return false;
+  };
+  if (at(Tok::Colon) && may_define && lang.isCXX() && !trial_depth && has_tag()) {
+    const unsigned num_errors = u.diags.num_earlier;
+    next();
+    Specifiers type;
+    place_of_type = "a type specifier";
+    if (!parseSpecifiers(type, /*is_type_only=*/true))
+      return nullptr;
+    underlying = errorsSince(num_errors) ? invalidType(first) : type.type;
+  }
   // "enum E : int" and not a bit-field.
   if (at(Tok::Colon) && may_define) {
     Trial trial(*this);
@@ -2542,14 +2825,16 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
     e->function = as<ClassTree>(place->owner)->function;
   Symbol *existing = nullptr;
   if (n) {
-    e->qualified = n;
+    e->ownRare(arena).qualified = n;
     existing = targetOf(findTag(n, name, /*is_friend=*/false, in));
     enterDeclaratorScope(*n);
+    if (!checkQualifiedTag(*place, *n, s, word))
+      return nullptr;
     if (existing && existing->kind != SymbolKind::Enum &&
         !checkNamesake(existing, Tok::Enum, first, word, /*is_use=*/false))
       return failSilently();
     if (!existing || existing->kind != SymbolKind::Enum)
-      return failInScope(*n, "no enum named '" + std::string(name->name) + "'");
+      return failInScope(*n, "no enum named " + quoted(name), /*is_tag=*/true);
     std::vector<TemplateList> lists;
     if (own_lists)
       lists = *own_lists;
@@ -2584,9 +2869,11 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   }
   // std::align_val_t if a new-expression in front of <new> has declared it.
   if (existing && !existing->tree)
-    existing->tree = static_cast<EnumDecl *>(existing->entity)->tree = e;
+    existing->tree = as<EnumDecl>(existing->entity)->tree = e;
   if (existing) {
     auto *old = of ? of->tree : as<EnumTree>(existing->tree);
+    if (old != e && !n && !checkSameAccess(*old, word))
+      return nullptr;
     if (old != e && !trial_depth && !checkEnumAgain(old, nullptr, *e, word)) {
       if (is_failed)
         return nullptr;
@@ -2616,6 +2903,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
     Scope *const inner = enter(Scope::Enum, e);
     e->inner = inner;
     std::vector<EnumeratorTree *> enumerators;
+    const unsigned before_body = u.diags.num_earlier;
     while (!is_failed && !at(Tok::RBrace)) {
       if (at(Tok::PragmaBegin)) {
         parsePragma();
@@ -2635,7 +2923,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
       next();
       std::vector<AttributeTree> own;
       parseAttributes(own, AttributePlaces::OnEnumerator);
-      c->attributes = save(own);
+      c->setAttributes(save(own), arena);
       c->index = enumerators.size(), c->of = e;
       if (accept(Tok::Equal) && !(c->value = parseConstant())) {
         if (!part.skip(Tok::RBrace))
@@ -2655,6 +2943,8 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
       checkShadow(c->name, start);
       if (!trial_depth)
         inner->add(*symbol, arena);
+      else
+        symbol->scope = inner;
       // Those of a second definition are the ones of the first.
       if (!is_scoped && !e->repeated) {
         symbol = arena.create<Symbol>(*symbol);
@@ -2673,15 +2963,18 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
       if (!accept(Tok::Comma))
         break;
     }
+    if (!lang.isCXX() && enumerators.empty() && !is_failed && !errorsSince(before_body) &&
+        !complain(t, "use of empty enum"))
+      return nullptr;
     e->enumerators = save(enumerators);
     if (is_failed || !expect(Tok::RBrace))
       return nullptr;
   }
   if (is_definition && at(Tok::Attribute))
     parseAttributes(attributes, AttributePlaces::OnEnum);
-  e->attributes = save(attributes);
+  e->setAttributes(save(attributes), arena);
   if (lang.isCXX())
-    checkAlignas(e->attributes, "an enumeration");
+    checkAlignas(e->attributes(), "an enumeration");
   e->extent = extent(first, word);
   TypeTree *type = typeTree(TypeTreeKind::Tag, first);
   type->decl = e, type->mask = listsBelow(e->depth) | (e->function ? UsesFrame : 0);
@@ -2708,7 +3001,7 @@ TemplateTree *Parser::wrap(DeclTree *pattern, const TemplateList &list, unsigned
               (type->builtin == TypeKind::Void ||
                (lang.standard < LangOptions::CXX20 && type->builtin >= TypeKind::Float16 &&
                 type->builtin < TypeKind::Auto))) ||
-             (type->kind == TypeTreeKind::Name &&
+             (type->kind == TypeTreeKind::Name && type->name->symbol &&
               (targetOf(type->name->symbol)->kind == SymbolKind::Class ||
                (!is_alias && type->name->symbol->scope && type->name->symbol->scope->kind == Scope::Class)))));
   };
@@ -2781,6 +3074,12 @@ TemplateParamTree *Parser::parseTemplateParam(uint32_t index) {
     const Restore<decltype(invented)> no_auto(invented, nullptr);
     place_of_type = "a type specifier";
     if (!parseSpecifiers(s))
+      return nullptr;
+    if (s.is_friend && !complain(first, "'friend' used outside of class"))
+      return nullptr;
+    if ((s.storage != Storage::None || s.is_thread || s.is_inline || s.is_noreturn || s.is_constexpr ||
+         s.is_consteval || s.is_constinit || s.is_virtual || s.is_explicit || s.is_mutable) &&
+        !note(first, "invalid declaration specifier in template non-type parameter"))
       return nullptr;
     Declarator d;
     if (!parseDeclarator(s.type, d, /*is_abstract_allowed=*/true))
@@ -2924,7 +3223,7 @@ void Parser::parseTemplate(std::vector<DeclTree *> *out) {
   depth = last_depth;
   if (at(Tok::Extension))
     next();
-  if (atWord("concept") || at(Tok::Concept))
+  if (at(Tok::Concept))
     return parseConceptDefinition(lists, first);
   if (at(Tok::StaticAssert)) {
     if (note(t, "a static_assert declaration cannot be a template"))
@@ -2957,8 +3256,8 @@ void Parser::parseTemplate(std::vector<DeclTree *> *out) {
     if (!d->type)
       return;
     checkPacks(d->type, word, "declaration type");
-    d->attributes = save(attributes);
-    checkAlignas(d->attributes, nullptr);
+    d->setAttributes(save(attributes), arena);
+    checkAlignas(d->attributes(), nullptr);
     d->extent = extent(first, word);
     checkTemplatePlace(lists.back());
     TemplateTree *tt = wrap(d, lists.back(), depth - 1, first);
@@ -3018,6 +3317,9 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
   auto *d = declTree<InstantiationTree>(first, t, nullptr);
   d->is_extern = is_extern;
   refuseLists();
+  std::vector<AttributeTree> ignored;
+  if (at(Tok::Attribute))
+    parseAttributes(ignored);
   if (at(Tok::Using))
     return void(reject(first, "explicit instantiation of alias templates is not permitted"));
   if (at(Tok::Enum))
@@ -3047,7 +3349,7 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
       if ((pattern && !checkTag(*of, key, start)) || (of && !checkInstantiation(*of, scope, *n, word)))
         return;
       next();
-      d->class_name = n, d->attributes = save(attributes);
+      d->class_name = n, d->setAttributes(save(attributes), arena);
       d->extent = extent(first, &tokens[base + n->extent.at]);
       finishDecl(d, nullptr);
       return;
@@ -3064,7 +3366,7 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
     return;
   const Token *const behind = t;
   Declarator declarator;
-  if (!parseDeclarator(s->type, declarator))
+  if (!parseDeclarator(s->type, declarator) || !checkHasType(*s, declarator, first))
     return;
   NameTree *const id = declarator.id == &declarator.plain_id ? arena.create<NameTree>(*declarator.id) : declarator.id;
   const bool is_function = declarator.function && declarator.type->kind == TypeTreeKind::Function;
@@ -3089,11 +3391,11 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
     return;
   if (is_function) {
     FunctionTree *f = declarator.function;
-    f->specifiers = s, f->type = declarator.type, f->name = declarator.name, f->qualified = id;
+    f->specifiers = s, f->type = declarator.type, f->name = declarator.name, f->ownRare(arena).qualified = id;
     f->function_kind = declarator.id->function_kind, f->op = declarator.id->op;
     if (f->function_kind == FunctionKind::Conversion)
-      f->converted = declarator.id->type();
-    f->extent = extent(first, declarator.at), f->attributes = save(declarator.attributes);
+      f->ownRare(arena).converted = declarator.id->type();
+    f->extent = extent(first, declarator.at), f->setAttributes(save(declarator.attributes), arena);
     f->owner = cls;
     f->symbol = targetOf(declarator.id->symbol);
     if (!f->symbol && cls && cls->inner)
@@ -3103,8 +3405,8 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
     d->decl = f;
   } else {
     auto *v = declTree<VariableTree>(first, declarator.at, declarator.name);
-    v->specifiers = s, v->type = declarator.type, v->qualified = id;
-    v->attributes = save(declarator.attributes);
+    v->specifiers = s, v->type = declarator.type, v->ownRare(arena).qualified = id;
+    v->setAttributes(save(declarator.attributes), arena);
     v->symbol = targetOf(declarator.id->symbol);
     if (v->symbol && !checkInstantiation(*v->symbol, here, *declarator.id, declarator.at))
       return;

@@ -248,3 +248,13 @@ template <class T> int branch(T t) {
 }
 int four = branch(4);
 } // namespace open
+// Parameters that are references have the same type in all instances.
+template <class T> void references(Plain &p, const Plain &c, Plain &&r, const Plain *q, T t) {
+  p.b; // expected-error {{no member named 'b' in '}}
+  c.b; // expected-error {{no member named 'b' in '}}
+  r.b; // expected-error {{no member named 'b' in '}}
+  q->b; // expected-error {{no member named 'b' in '}}
+  p.a + c.a + t;
+  auto &a = p.a;
+  a.b; // expected-error {{member reference base type 'int' is not a structure or union}}
+}

@@ -30,13 +30,13 @@ static void findParamPacks(const TemplateArg &a, TemplateParams params, std::vec
         findParamPacks(type->kind == TypeKind::PackExpansion ? type.element() : type, out);
     }
   } else if (a.kind == TemplateArg::Template && a.value) {
-    const auto index = static_cast<const Template *>(a.decl)->index;
+    const auto index = as<Template>(a.decl)->index;
     if (index < params.size() && params[index].is_pack)
       out.push_back(index);
   }
 }
 
-static void flatten(std::span<const TemplateArg> args, std::vector<TemplateArg> &out) {
+static void flatten(std::span<const TemplateArg> args, ArgList &out) {
   for (const TemplateArg &a : args)
     if (a.kind == TemplateArg::Pack)
       flatten(a.elements(), out);
@@ -45,7 +45,7 @@ static void flatten(std::span<const TemplateArg> args, std::vector<TemplateArg> 
 }
 
 // The arguments with those in packs, in `storage` if there are packs.
-static std::span<const TemplateArg> flattened(std::span<const TemplateArg> args, std::vector<TemplateArg> &storage) {
+static std::span<const TemplateArg> flattened(std::span<const TemplateArg> args, ArgList &storage) {
   if (std::none_of(args.begin(), args.end(), [](const TemplateArg &a) { return a.kind == TemplateArg::Pack; }))
     return args;
   flatten(args, storage);
@@ -64,21 +64,21 @@ bool Deducer::hasDeducible(QualType t, bool is_in_expansion) const {
   if (t->kind == TypeKind::TemplateParam)
     return !is_given(t->count);
   // F<int> for a parameter F.
-  if (const auto *tmpl = t->kind == TypeKind::TemplateId ? static_cast<const Template *>(t->decl) : nullptr;
+  if (const auto *tmpl = t->kind == TypeKind::TemplateId ? as<Template>(t->decl) : nullptr;
       tmpl && tmpl->template_kind == Template::Param && !(tmpl->index >> 32) && !is_given(tmpl->index))
     return true;
   if (t.element() && hasDeducible(t.element(), is_in_expansion))
     return true;
   if (std::any_of(t->params.begin(), t->params.end(), [&](QualType p) { return hasDeducible(p, is_in_expansion); }))
     return true;
-  std::vector<TemplateArg> storage;
+  ArgList storage;
   const std::span<const TemplateArg> args = flattened(t->args, storage);
   return std::any_of(args.begin(), args.end(), [&](const TemplateArg &a) {
     if (a.kind == TemplateArg::Type)
       return hasDeducible(a.type, is_in_expansion || a.is_expansion);
     if (a.kind == TemplateArg::Tokens)
       return a.param && (a.is_expansion || !is_given(a.param - 1));
-    const auto *of = a.kind == TemplateArg::Template && a.value ? static_cast<const Template *>(a.decl) : nullptr;
+    const auto *of = a.kind == TemplateArg::Template && a.value ? as<Template>(a.decl) : nullptr;
     return of && !of->dependent && !is_given(of->index);
   });
 }
@@ -89,12 +89,24 @@ static bool mentions(QualType t, unsigned index) {
     return false;
   if (t->kind == TypeKind::TemplateParam)
     return t->count == index;
-  std::vector<TemplateArg> storage;
+  ArgList storage;
   return (t.element() && mentions(t.element(), index)) ||
          std::ranges::any_of(t->params, [&](QualType p) { return mentions(p, index); }) ||
          std::ranges::any_of(flattened(t->args, storage), [&](const TemplateArg &a) {
            return a.kind == TemplateArg::Type ? mentions(a.type, index)
                                               : a.kind == TemplateArg::Tokens && a.param == index + 1;
+         });
+}
+
+// Whether a part of the type depends on parameters that are not deduced from it.
+static bool hasNonDeduced(QualType t) {
+  if (!t->is_dependent || t->kind == TypeKind::TemplateParam)
+    return false;
+  ArgList storage;
+  return t->kind == TypeKind::DependentName || t->kind == TypeKind::DependentTokens ||
+         (t.element() && hasNonDeduced(t.element())) || std::ranges::any_of(t->params, hasNonDeduced) ||
+         std::ranges::any_of(flattened(t->args, storage), [](const TemplateArg &a) {
+           return a.kind == TemplateArg::Type ? hasNonDeduced(a.type) : a.kind == TemplateArg::Tokens && !a.param;
          });
 }
 
@@ -125,30 +137,34 @@ bool Deducer::set(unsigned index, const TemplateArg &a) {
   return *slot == a;
 }
 
-bool Deducer::matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn) {
+// All packs of `params` that an expansion of the pattern goes through, also those in arguments of templates.
+static std::vector<unsigned> packsOf(const TemplateArg &pattern, TemplateParams params) {
   std::vector<unsigned> packs;
   findParamPacks(pattern, params, packs);
-  if (pattern.kind == TemplateArg::Type) {
-    // The packs in arguments of templates, and in bounds.
-    auto visit = [&](auto &self, QualType t) -> void {
-      if (!t->is_dependent || t->kind == TypeKind::PackExpansion || t->kind == TypeKind::DependentName)
-        return;
-      if (t.element())
-        self(self, t.element());
-      for (QualType p : t->params)
-        self(self, p);
-      std::vector<TemplateArg> flat;
-      for (const TemplateArg &a : flattened(t->args, flat)) {
-        if (a.is_expansion)
-          continue;
-        findParamPacks(a, params, packs);
-        if (a.kind == TemplateArg::Type)
-          self(self, a.type);
-      }
-    };
+  auto visit = [&](auto &self, QualType t) -> void {
+    if (!t->is_dependent || t->kind == TypeKind::PackExpansion || t->kind == TypeKind::DependentName)
+      return;
+    if (t.element())
+      self(self, t.element());
+    for (QualType p : t->params)
+      self(self, p);
+    ArgList flat;
+    for (const TemplateArg &a : flattened(t->args, flat)) {
+      if (a.is_expansion)
+        continue;
+      findParamPacks(a, params, packs);
+      if (a.kind == TemplateArg::Type)
+        self(self, a.type);
+    }
+  };
+  if (pattern.kind == TemplateArg::Type)
     visit(visit, pattern.type->kind == TypeKind::PackExpansion ? pattern.type.element() : pattern.type);
-  }
   std::erase_if(packs, [&](unsigned i) { return i >= params.size(); });
+  return packs;
+}
+
+bool Deducer::matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn) {
+  const std::vector<unsigned> packs = packsOf(pattern, params);
   for (unsigned i : packs)
     if ((slots[i].is_pack_known && slots[i].pack.size() != count) || slots[i].num_explicit > count)
       return false;
@@ -186,20 +202,22 @@ bool Deducer::matchTypeOfValue(unsigned index, const TemplateArg &a) {
   if (!p.type || !a.type || slots[index].num_explicit > size_t(p.is_pack ? element : 0))
     return true;
   QualType type = p.type->kind == TypeKind::PackExpansion ? p.type.element() : p.type;
-  // "auto" is more general than a type, but not than any type T.
   if (a.kind == TemplateArg::Tokens && (!is_ordering || p.is_pack))
     return true;
+  // For the name of a class template convertArgument looks whether the class is one of it.
+  if (Initialization::isDeducedClass(type))
+    return true;
+  if (a.kind == TemplateArg::Tokens) {
+    const bool outer = std::exchange(matches_auto, u->init.containsAuto(type));
+    const bool result = match(type.unqualified(), a.type.unqualified());
+    matches_auto = outer;
+    return result;
+  }
   if (u->init.containsAuto(type)) {
     type = u->init.typeOfParameter(type, a.type);
     if (!type || !type->is_dependent)
       return bool(type);
-  } else if (a.kind == TemplateArg::Tokens && u->init.containsAuto(a.type)) {
-    return type->kind == TypeKind::TemplateParam && a.type->kind == TypeKind::Auto &&
-           set(type->count, TemplateArg::ofType(a.type));
   }
-  // For the name of a class template convertArgument looks whether the class is one of it.
-  if (Initialization::isDeducedClass(type))
-    return true;
   // Before C++17 the type of a value deduces nothing.
   return !type->is_dependent || !u->since(LangOptions::CXX17) || match(type.unqualified(), a.type.unqualified());
 }
@@ -215,9 +233,9 @@ bool Deducer::matchArg(const TemplateArg &p, const TemplateArg &a) {
     if (a.kind != TemplateArg::Template)
       return false;
     // T::template U is not deduced.
-    if (static_cast<const Template *>(p.decl)->dependent && !is_ordering)
+    if (as<Template>(p.decl)->dependent && !is_ordering)
       return true;
-    return p.value ? set(static_cast<const Template *>(p.decl)->index, a) : a.decl == p.decl;
+    return p.value ? set(as<Template>(p.decl)->index, a) : a.decl == p.decl;
   case TemplateArg::Tokens:
     if (!p.param)
       return true;
@@ -260,7 +278,7 @@ bool Deducer::matchList(std::span<const TemplateArg> pattern, std::span<const Te
     has_dropped_args |= a.kind == TemplateArg::Address;
     return a.kind == TemplateArg::Address || (a.kind == TemplateArg::Integer && p.value == a.value);
   };
-  std::vector<TemplateArg> own, other;
+  ArgList own, other;
   const std::span<const TemplateArg> p = flattened(pattern, own), a = flattened(args, other);
   // An expansion that is not the last one: nothing is deduced.
   for (size_t i = 0; i + 1 < p.size(); ++i)
@@ -308,16 +326,18 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
   TypeTable &types = u->types;
   p = {p.raw()->canonical, p.quals()}, a = {a.raw()->canonical, a.quals()};
   // void_t<...> is void, but it has something to check.
-  const bool is_checked = is_ordering && a->kind == TypeKind::TemplateId &&
-                          static_cast<const Template *>(a->decl)->template_kind == Template::Alias;
+  const bool is_checked =
+      is_ordering && a->kind == TypeKind::TemplateId && as<Template>(a->decl)->template_kind == Template::Alias;
   // No conversion changes a function type but for its exception specification.
   if (!p->is_dependent && !is_exact && p->isFunction() && a->isFunction() && !u->init.containsAuto(a.element()))
     return u->overloading.isSame(p, a) || (is_conversion ? u->overloading.isSame(types.withoutNoexcept(p), a)
                                                          : u->overloading.isSame(p, types.withoutNoexcept(a)));
-  if (!p->is_dependent)
+  if (!p->is_dependent && !(matches_auto && u->init.containsAuto(p)))
     return !is_exact || u->overloading.isSame(p, a) || (is_checked && p->isVoid());
   if (a->kind == TypeKind::Overload || a->kind == TypeKind::BracedList || a->kind == TypeKind::Dependent)
     return false;
+  if (matches_auto && p->isAuto())
+    return true;
   if (p->kind == TypeKind::TemplateParam) {
     const unsigned quals = a.quals() | (a->isArray() ? elementOf(a).quals() : 0);
     if (is_exact && (p.quals() & ~quals))
@@ -329,11 +349,11 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
         a->isFunction() || a->isReference() ? a : types.qualified(types.unqualified(a), quals & ~p.quals());
     return set(p->count, TemplateArg::ofType(type));
   }
-  const bool may_be_deduced = p->kind == TypeKind::TemplateId
-                                  ? !static_cast<const Template *>(p->decl)->dependent &&
-                                        static_cast<const Template *>(p->decl)->template_kind != Template::Alias
-                                  : p->kind != TypeKind::DependentName && p->kind != TypeKind::DependentTokens &&
-                                        p->kind != TypeKind::Dependent;
+  const bool may_be_deduced =
+      p->kind == TypeKind::TemplateId
+          ? !as<Template>(p->decl)->dependent && as<Template>(p->decl)->template_kind != Template::Alias
+          : p->kind != TypeKind::DependentName && p->kind != TypeKind::DependentTokens &&
+                p->kind != TypeKind::Dependent;
   if (is_exact && p.quals() != a.quals() && !p->isArray() && may_be_deduced)
     return false;
   auto match_count = [&] {
@@ -382,7 +402,7 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
   case TypeKind::Atomic:
     return a->kind == TypeKind::Atomic && match(p.element(), a.element());
   case TypeKind::TemplateId: {
-    const auto &tmpl = static_cast<const Template &>(*p->decl);
+    const auto &tmpl = as<Template>(*p->decl);
     if (tmpl.template_kind == Template::Alias || tmpl.dependent)
       return !is_ordering || is_checked;
     const Decl *from = nullptr;
@@ -401,7 +421,7 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
     if (tmpl.index >> 32 ? from != p->decl : !set(tmpl.index, t))
       return false;
     // Default arguments of the template that are not in the pattern do not matter.
-    std::vector<TemplateArg> own_storage, other_storage;
+    ArgList own_storage, other_storage;
     const std::span<const TemplateArg> own = flattened(p->args, own_storage);
     std::span<const TemplateArg> given = flattened(args, other_storage);
     if (!own.empty() && !own.back().is_expansion && given.size() > own.size() &&
@@ -447,14 +467,13 @@ bool Deducer::addExplicitArgs(std::span<const TemplateArg> args) {
 
 // A class can be the argument for a parameter that is one of its bases.
 bool Deducer::matchBases(QualType p, const Record &r) {
-  if (!u->decls.complete(static_cast<Class &>(const_cast<Record &>(r))))
+  if (!u->decls.complete(as<Class>(const_cast<Record &>(r))))
     return false;
   // Null if a base can be an instance of any template.
-  const auto *tmpl = static_cast<const Template *>(p->decl);
+  const auto *tmpl = as<Template>(p->decl);
   if (tmpl->template_kind != Template::Class || tmpl->dependent)
     tmpl = nullptr;
-  std::vector<const Record *> seen;
-  SmallVector<const Record *> matches;
+  SmallVector<const Record *> seen, matches;
   auto visit = [&](auto &self, const Record &x) -> void {
     for (const BaseClass &b : x.bases) {
       if (std::find(seen.begin(), seen.end(), b.record) != seen.end())
@@ -526,7 +545,7 @@ bool Deducer::matchOperand(QualType p, NodeId e) {
     const bool takes_function =
         (target->isPointer() || target->isMemberPointer() ? target.element() : target)->isFunction();
     if (Function *f = o.has_args && takes_function ? nullptr : u->overloading.onlyFunction(*cx, e))
-      return u->decls.result(static_cast<Fn &>(*f), *cx, n.loc) && match_from(*this, type_of(*f), !is_address);
+      return u->decls.result(as<Fn>(*f), *cx, n.loc) && match_from(*this, type_of(*f), !is_address);
     // One of them may fit.
     SmallVector<Decl *> decls;
     u->overloading.collectOverloads(o.decls, decls);
@@ -539,7 +558,7 @@ bool Deducer::matchOperand(QualType p, NodeId e) {
         return true;
       if (is_template != o.has_args)
         continue;
-      Fn *f = is_template ? u->deduction.specialize(*cx, u->templates.templateOf(*d), o.args) : static_cast<Fn *>(d);
+      Fn *f = is_template ? u->deduction.specialize(*cx, u->templates.templateOf(*d), o.args) : as<Fn>(d);
       is_open |= !f;
       Deducer own = *this;
       if (!f || !u->decls.typed(*f) || (is_template && !u->deduction.satisfiesConstraints(*f)) ||
@@ -586,9 +605,8 @@ bool Deducer::matchCall(const Function &f, std::span<const NodeId> args) {
     }
     if (i + 1 != types.size()) {
       // Such a pack only has the elements that are written.
-      std::vector<unsigned> packs;
-      findParamPacks(p.element(), packs);
-      num_done += packs.empty() || packs[0] >= slots.size() ? 0 : slots[packs[0]].num_explicit;
+      const std::vector<unsigned> packs = packsOf(TemplateArg::ofType(p), params);
+      num_done += packs.empty() ? 0 : slots[packs[0]].num_explicit;
       continue;
     }
     if (!matchExpansion(TemplateArg::ofType(p), args.size() - std::min(num_done, args.size()),
@@ -603,15 +621,16 @@ bool Deducer::isComplete(size_t param) const {
                       [](const TemplateArg &a) { return a.kind == TemplateArg::None; });
 }
 
-std::vector<TemplateArg> Deducer::found(size_t first, size_t count) const {
-  std::vector<TemplateArg> args;
+ArgList Deducer::found(size_t first, size_t count) const {
+  ArgList args;
   for (size_t i = first; i != first + count; ++i)
     args.push_back(params[i].is_pack ? u->templates.packOf(slots[i].pack) : slots[i].arg);
   return args;
 }
 
 // The function with what was deduced and the default arguments, or null.
-static Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t) {
+// `args`: of a call, if they have to fit the parameters that depend on nothing after the constraints are checked.
+static Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const NodeId> args = {}) {
   for (size_t i = 0; i != d.params.size(); ++i)
     if (!d.isComplete(i) ||
         (!d.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None && !u.templates.hasDefault(t, i)))
@@ -619,10 +638,12 @@ static Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t) {
   Errors quiet(u);
   Cx own = cx;
   own.errors = &quiet;
-  std::vector<TemplateArg> all;
-  return u.templates.complete(own, t, d.found(0, d.params.size()), all, t.loc)
-             ? u.templates.functionOf(own, t, all, t.loc)
-             : nullptr;
+  ArgList all;
+  if (!u.templates.complete(own, t, d.found(0, d.params.size()), all, t.loc) ||
+      (!args.empty() &&
+       !(u.templates.satisfiesParams(own, t, all) && u.deduction.fitsPlainParams(cx, *t.function, args))))
+    return nullptr;
+  return u.templates.functionOf(own, t, all, t.loc);
 }
 
 // It is not known while the signature is read, which can name the template.
@@ -630,17 +651,45 @@ static bool hasSignature(Unit &u, Tmpl &t) {
   return t.template_kind == Template::Function && u.decls.typed(t) && t.function;
 }
 
-bool Deductions::fitsPlainParams(const Cx &cx, const Function &f, std::span<const NodeId> args) {
+// Whether a constructor or a conversion function can take part in the conversion, by the same rule as in clang.
+static bool mayNeedClass(Unit &u, const Cx &cx, QualType from, QualType to) {
+  if (to->isReference())
+    to = to.element();
+  if (from->isPointer() && to->isPointer())
+    from = from.element(), to = to.element();
+  SmallVector<Decl *> found;
+  if (from->isRecord() && from->record->is_complete)
+    u.overloading.collectConversions(cx, *from->record, found);
+  if (!found.empty() || !to->isRecord() || !to->record->is_complete)
+    return !found.empty();
+  u.init.constructorsOf(*to->record, found);
+  return std::ranges::any_of(found, [&](const Decl *d) {
+    const Function *f = u.overloading.signatureOf(*d);
+    if (!f || f->num_required > 1)
+      return false;
+    if (f->type->params.empty())
+      return f->type->is_variadic;
+    // One that copies or moves does not count.
+    const QualType p = f->type->params[0];
+    return d->kind == DeclKind::Template || !p->isReference() || p.element()->record != to->record;
+  });
+}
+
+bool Deductions::fitsPlainParams(const Cx &cx, const Function &f, std::span<const NodeId> args, bool *needs_class) {
   const std::span<const QualType> types = f.type.raw()->params;
   // A conversion of a class may look for these constructors again.
   auto may_ask = [&](size_t i) {
     return f.function_kind != FunctionKind::Constructor || (types[i]->isScalar() && cx.typeOf(args[i])->isScalar());
   };
   Attempt attempt(cx);
-  for (size_t i = 0; i != std::min(args.size(), types.size()) && types[i]->kind != TypeKind::PackExpansion; ++i)
-    if (!types[i]->is_dependent && may_ask(i) && types[i]->canonical != cx.typeOf(args[i])->canonical &&
-        !u.overloading.conversionTo(attempt.cx, args[i], types[i]))
+  for (size_t i = 0; i != std::min(args.size(), types.size()) && types[i]->kind != TypeKind::PackExpansion; ++i) {
+    if (types[i]->is_dependent || !may_ask(i) || types[i]->canonical == cx.typeOf(args[i])->canonical)
+      continue;
+    if (needs_class && mayNeedClass(u, cx, cx.typeOf(args[i]), types[i]))
+      *needs_class = true;
+    else if (!u.overloading.conversionTo(attempt.cx, args[i], types[i]))
       return false;
+  }
   return true;
 }
 
@@ -655,18 +704,24 @@ Fn *Deductions::call(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explici
     args = all;
   }
   Deducer d(u, cx, t.params);
-  if (!d.addExplicitArgs(explicit_args) || !d.matchCall(*t.function, args))
+  ArgList own;
+  if (!u.templates.expandArgs(cx, t, explicit_args, own) || !d.addExplicitArgs(explicit_args) ||
+      !d.matchCall(*t.function, args))
     return nullptr;
-  if (!fitsPlainParams(cx, *t.function, args))
+  // Constraints come before the conversions that classes have, which can instantiate something.
+  bool needs_class = false;
+  const bool is_constrained = t.has_requires_clause || t.has_constraint;
+  if (!fitsPlainParams(cx, *t.function, args, is_constrained ? &needs_class : nullptr))
     return nullptr;
-  return finish(u, cx, d, t);
+  return finish(u, cx, d, t, needs_class ? args : std::span<const NodeId>());
 }
 
 Fn *Deductions::specialize(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args) {
   if (!hasSignature(u, t))
     return nullptr;
   Deducer d(u, cx, t.params);
-  return d.addExplicitArgs(args) ? finish(u, cx, d, t) : nullptr;
+  ArgList own;
+  return u.templates.expandArgs(cx, t, args, own) && d.addExplicitArgs(args) ? finish(u, cx, d, t) : nullptr;
 }
 
 // The function of the template with the type.
@@ -677,7 +732,9 @@ Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> exp
   Deducer d(u, cx, t.params);
   d.is_specialization = true;
   const bool has_result = !u.init.containsAuto(own.element()) && !u.init.containsAuto(type.element());
-  if (own->is_variadic != type->is_variadic || !d.addExplicitArgs(explicit_args))
+  ArgList own_args;
+  if (own->is_variadic != type->is_variadic || !u.templates.expandArgs(cx, t, explicit_args, own_args) ||
+      !d.addExplicitArgs(explicit_args))
     return nullptr;
   // With all arguments given nothing is deduced: "const T &" with "const int" for T is "const int &".
   const bool is_complete = explicit_args.size() >= t.params.size() && !(t.params.size() && t.params.back().is_pack);
@@ -748,11 +805,11 @@ Fn *Deductions::conversion(const Cx &cx, Tmpl &t, NodeId object, QualType to) {
 // Whether the arguments behind the name exist with `own` for its parameters, and are `args`.
 static bool givesArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg> own, std::span<const TemplateArg> args,
                            uint32_t depth, const Record *self = nullptr) {
-  Errors quiet;
+  Errors quiet(u);
   Cx start, cx;
   start.errors = &quiet, start.instance_depth = depth;
   Tmpl &primary = u.templates.templateOf(*partial.primary);
-  std::vector<TemplateArg> given, all;
+  ArgList given, all;
   return u.templates.enter(start, partial, u.templates.bind(partial.env, Templates::depthOf(partial), own), cx) &&
          (cx.access_class = self ? self : cx.access_class, true) &&
          u.templates.argsOf(cx, partial.tree->args, given, &primary) &&
@@ -761,11 +818,11 @@ static bool givesArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg> 
 }
 
 // `out`: the arguments of its own parameters.
-bool Deductions::pattern(Tmpl &partial, std::span<const TemplateArg> args, std::vector<TemplateArg> &out,
-                         uint32_t depth, const Record *self) {
+bool Deductions::pattern(Tmpl &partial, std::span<const TemplateArg> args, ArgList &out, uint32_t depth,
+                         const Record *self) {
   if (!u.decls.typed(partial) || partial.typed != State::Known)
     return false;
-  Errors quiet;
+  Errors quiet(u);
   Cx cx;
   cx.errors = &quiet, cx.instance_depth = depth, cx.access_class = self;
   Deducer d(u, cx, partial.params);
@@ -783,12 +840,13 @@ bool Deductions::pattern(Tmpl &partial, std::span<const TemplateArg> args, std::
   }
   if ((!partial.is_simple || d.has_dropped_args) && !givesArguments(u, partial, out, args, depth, self))
     return false;
-  return (!partial.requires_token && !partial.has_constraint) || u.templates.satisfiesParams(cx, partial, out);
+  return (!partial.has_requires_clause && !partial.has_constraint) ||
+         u.templates.satisfiesParams(cx, partial, out, self);
 }
 
 // Whether `b` fits everything that `a` does.
 bool Deductions::isMoreSpecializedPattern(Tmpl &a, Tmpl &b) {
-  Errors quiet;
+  Errors quiet(u);
   Cx cx;
   cx.errors = &quiet;
   Deducer d(u, cx, b.params), e(u, cx, a.params);
@@ -818,19 +876,20 @@ bool Deductions::isMoreSpecializedThanPrimary(Tmpl &primary, Tmpl &partial) {
   // Values of another type, or templates with other parameters: nobody has looked at whether they fit.
   for (size_t i = 0; i != std::min(partial.params.size(), primary.params.size()); ++i)
     if (const TemplateParam &p = partial.params[i], &q = primary.params[i];
-        (p.is_pack || p.kind == TemplateParam::Template) && q.kind == p.kind && !Templates::isSameParam(p, q))
+        ((p.is_pack && p.kind != TemplateParam::Type) || p.kind == TemplateParam::Template) && q.kind == p.kind &&
+        !Templates::isSameParam(p, q))
       return true;
   // template <class... T, T... V>: the types of the values come from them.
   if (std::ranges::any_of(partial.params, [](const TemplateParam &p) {
         return p.is_pack && p.kind == TemplateParam::Value && p.type && p.type->is_dependent;
       }))
     return true;
-  Errors quiet;
+  Errors quiet(u);
   Cx cx;
   cx.errors = &quiet;
   Deducer d(u, cx, partial.params);
   d.converts_values = d.is_ordering = true;
-  const std::vector<TemplateArg> own = u.templates.ownArgs(primary);
+  const ArgList own = u.templates.ownArgs(primary);
   if (!d.matchList(partial.pattern, own))
     return true;
   for (size_t i = 0; i != d.params.size(); ++i)
@@ -858,7 +917,7 @@ struct DeducibleParams {
       if (own[i].kind == TemplateArg::Type && own[i].type->count == t->count)
         found[i] = true;
     if (t->kind == TypeKind::TemplateId) {
-      const auto &of = *static_cast<const Template *>(t->decl);
+      const auto &of = *as<Template>(t->decl);
       // The arguments of an alias only have to exist if its type does not show them.
       if (of.template_kind == Template::Alias)
         return !of.builtin && std::ranges::none_of(t->args, &TemplateArg::is_expansion);
@@ -874,7 +933,7 @@ struct DeducibleParams {
   }
 
   bool find(std::span<const TemplateArg> args) {
-    std::vector<TemplateArg> storage;
+    ArgList storage;
     args = flattened(args, storage);
     if (!args.empty() && std::ranges::any_of(args.first(args.size() - 1), &TemplateArg::is_expansion))
       return true;
@@ -882,7 +941,7 @@ struct DeducibleParams {
       if (a.kind == TemplateArg::Type)
         return find(a.type);
       if (a.kind == TemplateArg::Template)
-        markTemplate(*static_cast<const Template *>(a.decl));
+        markTemplate(*as<Template>(a.decl));
       for (size_t i = 0; a.kind == TemplateArg::Tokens && a.param && i != own.size(); ++i)
         if (own[i].kind == TemplateArg::Tokens && own[i].text == a.text) {
           found[i] = true;
@@ -906,9 +965,9 @@ static bool hasOpenType(const ExprTree &e, DepthMask own) {
   switch (e.kind) {
   case ExprKind::Paren:
   case ExprKind::Unary:
-    return hasOpenType(*e.a, own);
+    return hasOpenType(*e.a(), own);
   case ExprKind::Binary:
-    return hasOpenType(*e.a, own) || hasOpenType(*e.b, own);
+    return hasOpenType(*e.a(), own) || hasOpenType(*e.b(), own);
   case ExprKind::Name:
     return e.mask & own && !e.name->symbol && e.name->scope();
   default:
@@ -929,8 +988,7 @@ bool Deductions::checkValues(Tmpl &primary, Tmpl &partial) {
       return false;
     // An alias whose arguments only have to exist is no other type for others.
     if (p.kind != TemplateParam::Value || !p.type || !p.type->is_dependent || u.init.containsAuto(p.type) ||
-        (p.type->kind == TypeKind::TemplateId &&
-         static_cast<const Template *>(p.type->decl)->template_kind == Template::Alias))
+        (p.type->kind == TypeKind::TemplateId && as<Template>(p.type->decl)->template_kind == Template::Alias))
       return false;
     if (p.is_pack || index >= partial.pattern.size() || partial.pattern[index].kind == TemplateArg::Tokens)
       return true;
@@ -955,7 +1013,7 @@ bool Deductions::checkValues(Tmpl &primary, Tmpl &partial) {
   for (size_t i = 0; i != tree.args.size() && !params.empty(); ++i) {
     const ExprTree *e = tree.args[i].value;
     while (e && e->kind == ExprKind::Paren)
-      e = e->a;
+      e = e->a();
     const size_t index = std::min(i, params.size() - 1);
     if (e && !(e->kind == ExprKind::Name && e->name->symbol && e->name->symbol->kind == SymbolKind::ValueParam)) {
       const Token *const first = &u.tokens[tree.base + e->extent.first], *at = first;
@@ -1003,7 +1061,7 @@ bool Deductions::checkPartial(Tmpl &primary, Tmpl &partial) {
     return true;
   const bool is_open = partial.env && partial.env->open, is_instance = tree.depth && !is_open,
              is_class = primary.template_kind == Template::Class,
-             is_constrained = partial.requires_token || partial.has_constraint;
+             is_constrained = partial.has_requires_clause || partial.has_constraint;
   const std::string kind = is_class ? "class" : "variable", name = "'" + std::string(primary.name->name) + "'";
   if (!is_open && !checkValues(primary, partial))
     return false;
@@ -1051,38 +1109,49 @@ bool Deductions::checkPartial(Tmpl &primary, Tmpl &partial) {
 // Which template is more specialized
 //===----------------------------------------------------------------------===//
 
+std::vector<QualType> Deductions::comparedParams(const Function &f, const Function &g, size_t num_args) {
+  std::vector<QualType> list;
+  const bool has_object = f.parent && f.function_kind != FunctionKind::Constructor, is_explicit = f.hasExplicitObject();
+  // The object of a member function has no part in the comparison with a static one.
+  if (has_object && !f.is_static_member && (!g.parent || g.hasExplicitObject()))
+    list.push_back(u.types.referenceTo(Classes::objectOf(f), f.type->ref_qualifier == 2));
+  const bool drops_object = is_explicit && g.parent && g.is_static_member && !g.hasExplicitObject();
+  // Parameters that have no argument in the call do not count.
+  const size_t end = num_args - (num_args && has_object && !is_explicit);
+  for (size_t i = drops_object; i < f.type->params.size() && i < end; ++i)
+    list.push_back(f.type->params[i]);
+  return list;
+}
+
 // Whether `b` takes all the arguments that `a` does. `num_args`: of the call.
 bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t num_args) {
   if (!a.function || !b.function)
     return false;
-  auto types_of = [&](const Tmpl &x, const Tmpl &other) {
-    const Function &f = *x.function, &g = *other.function;
-    std::vector<QualType> list;
-    if (f.function_kind == FunctionKind::Conversion) {
-      list.push_back(f.type.element());
-      return list;
-    }
-    auto has_object = [](const Function &h) {
-      return h.parent && !h.is_static_member && h.function_kind != FunctionKind::Constructor;
-    };
-    // The object of a member function has no part in the comparison with a static one.
-    if (has_object(f) && !g.parent)
-      list.push_back(u.types.referenceTo(Classes::objectOf(f), f.type->ref_qualifier == 2));
-    // Parameters that have no argument in the call do not count.
-    for (size_t i = 0; i != f.type->params.size() && i < num_args; ++i)
-      list.push_back(f.type->params[i]);
+  // The arguments of a call do not show the result.
+  const bool is_call = num_args != ~size_t(0);
+  auto types_of = [&](const Function &x, const Function &other, bool swaps) {
+    const QualType result = x.type.element();
+    if (x.function_kind == FunctionKind::Conversion)
+      return std::vector<QualType>{result};
+    std::vector<QualType> list = comparedParams(x, other, num_args);
+    if (!is_call && !u.init.containsAuto(result) && !u.init.containsAuto(other.type.element()))
+      list.insert(list.begin(), result);
+    if (swaps && list.size() == 2)
+      std::swap(list[0], list[1]);
     return list;
   };
-  std::vector<QualType> from = types_of(a, b), to = types_of(b, a);
-  if (is_reversed && from.size() == 2)
-    std::swap(from[0], from[1]);
+  const std::vector<QualType> from = types_of(*a.function, *b.function, is_reversed),
+                              to = types_of(*b.function, *a.function, false);
   auto value_of = [](QualType t) { return (t->isReference() ? t.element() : t).unqualified(); };
-  Errors quiet;
+  Errors quiet(u);
   Cx cx;
   cx.errors = &quiet;
   // Whether the parameters `p` take arguments of the types `x`.
-  auto fits = [&](const Tmpl &t, const std::vector<QualType> &p, const std::vector<QualType> &x) {
+  auto fits = [&](Tmpl &t, const std::vector<QualType> &p, const std::vector<QualType> &x) {
     Deducer d(u, cx, t.params);
+    auto is_partly_deduced = [&](QualType q) {
+      return q->kind != TypeKind::PackExpansion && hasNonDeduced(q) && d.hasDeducible(q);
+    };
     for (size_t i = 0; i != p.size(); ++i) {
       if (p[i]->kind == TypeKind::PackExpansion) {
         if (i + 1 != p.size())
@@ -1102,7 +1171,21 @@ bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t nu
       if (!t.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None &&
           std::ranges::any_of(p, [&](QualType q) { return mentions(q, i); }))
         return false;
-    return x.size() <= p.size() || x[p.size()]->kind != TypeKind::PackExpansion;
+    if (x.size() > p.size() && x[p.size()]->kind == TypeKind::PackExpansion)
+      return false;
+    if (std::ranges::none_of(p, is_partly_deduced))
+      return true;
+    // [temp.deduct.partial]: what was deduced has to give the types, as in clang.
+    for (size_t i = 0; i != t.params.size(); ++i)
+      if (!d.isComplete(i) || (!t.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None))
+        return true;
+    const Fn *f = u.templates.patternWith(t, d.found(0, t.params.size()));
+    const std::vector<QualType> made =
+        f ? &t == &a ? types_of(*f, *b.function, is_reversed) : types_of(*f, *a.function, false) : p;
+    for (size_t i = 0; f && i != p.size() && made.size() == p.size(); ++i)
+      if (is_partly_deduced(p[i]) && !u.overloading.isSame(value_of(made[i]), value_of(x[i])))
+        return false;
+    return true;
   };
   if (!fits(b, to, from))
     return false;

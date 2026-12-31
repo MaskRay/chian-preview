@@ -1,5 +1,5 @@
 //===- Initialization.cpp - How objects of C++ get their values -----------===//
-#include "Front/Unit.h"
+#include "Front/References.h"
 
 namespace lamvil::front {
 //===----------------------------------------------------------------------===//
@@ -100,7 +100,7 @@ NodeId Initialization::literalObject(const Cx &cx, QualType type, NodeId e, Sour
       !cx.node(object).is(NodeKind::CompoundLiteral) || !type->isArray())
     return object;
   Node &n = cx.node(object);
-  auto &v = const_cast<Variable &>(static_cast<const Variable &>(*n.decl));
+  auto &v = const_cast<Variable &>(as<Variable>(*n.decl));
   v.is_temporary = v.is_local = false;
   v.init = n.a, v.body = &cx.body();
   if (u.constants.needsDynamicInitialization(v)) {
@@ -183,7 +183,7 @@ bool Initialization::isBitField(const Cx &cx, NodeId e) {
   if (n.is(NodeKind::Element))
     return n.isLValue();
   if (n.is(NodeKind::Member))
-    return static_cast<const Field *>(n.decl)->is_bit_field;
+    return as<Field>(n.decl)->is_bit_field;
   if (n.is(NodeKind::Comma))
     return n.isLValue() && isBitField(cx, n.b);
   if (n.is(NodeKind::Assign) || n.is(NodeKind::Update))
@@ -209,7 +209,7 @@ bool Initialization::refersToTemporary(const Cx &cx, NodeId e) {
   case NodeKind::Comma:
     return refersToTemporary(cx, n.b);
   case NodeKind::CompoundLiteral:
-    return static_cast<const Variable *>(n.decl)->is_temporary;
+    return as<Variable>(n.decl)->is_temporary;
   default:
     return false;
   }
@@ -253,21 +253,22 @@ void Initialization::extendTemporaries(const Cx &cx, NodeId e, bool is_static) {
         extendTemporaries(cx, i.value, is_static);
     return;
   case NodeKind::CompoundLiteral: {
-    auto *v = const_cast<Variable *>(static_cast<const Variable *>(n.decl));
+    auto *v = const_cast<Variable *>(as<Variable>(n.decl));
     if (!v->is_temporary)
       return;
     v->is_extended = true;
     if (is_static) {
-      if (!v->extended_by) {
-        v->extended_by = const_cast<Variable *>(static_cast<const Variable *>(cx.initialized_variable));
-        v->temporary_number = v->extended_by->num_temporaries++;
+      if (!v->extended_by()) {
+        auto *by = const_cast<Variable *>(as<Variable>(cx.initialized_variable));
+        Variable::Rare &rare = v->ownRare(u.arena);
+        rare.extended_by = by, rare.temporary_number = by->ownRare(u.arena).num_temporaries++;
         // That of "const int &r = 1" is constant, too.
-        if (const QualType t = v->extended_by->type; t->isReference() && t.element().unqualified() == v->type)
+        if (const QualType t = v->extended_by()->type; t->isReference() && t.element().unqualified() == v->type)
           v->type = t.element();
       }
       v->is_local = false;
       v->linkage = Linkage::None;
-      v->tls = v->extended_by->tls;
+      v->tls = v->extended_by()->tls;
       v->is_defined = v->is_used = true;
       v->init = n.a;
       v->body = &cx.body();
@@ -383,6 +384,23 @@ std::string Initialization::conversionProblem(const Cx &cx, const char *what, Qu
     return w.starts_with("converting to")
                ? "value of type " + from_type + " is not implicitly convertible to " + to_type
                : std::string(what) + " " + to_type + " with an expression of type " + from_type;
+  const bool to_pointer = type->isPointer(), from_pointer = from->isPointer();
+  const char *problem = nullptr;
+  if (to_pointer && from_pointer && !type.element()->isVoid() && !from.element()->isVoid())
+    problem = type.element()->isFunction() && from.element()->isFunction() ? "incompatible function pointer types "
+                                                                           : "incompatible pointer types ";
+  else if (to_pointer && from->isInteger())
+    problem = "incompatible integer to pointer conversion ";
+  else if (from_pointer && type->isInteger())
+    problem = "incompatible pointer to integer conversion ";
+  const std::string start = problem ? problem : "", kind = problem ? "" : "incompatible ";
+  const bool is_c = !u.options.lang.isCXX();
+  if (is_c && use == Initialize)
+    return start + "initializing " + to_type + " with an expression of " + kind + "type " + from_type;
+  if (is_c && use == Pass)
+    return start + "passing " + from_type + " to parameter of " + kind + "type " + to_type;
+  if (is_c && use == Return)
+    return start + "returning " + from_type + " from a function with " + kind + "result type " + to_type;
   if (use != Assign) {
     if (type->isRecord() || from->isRecord())
       return use == Return ? "no viable conversion from returned value of type " + from_type +
@@ -392,16 +410,9 @@ std::string Initialization::conversionProblem(const Cx &cx, const char *what, Qu
     return std::string("cannot initialize ") + object + " of type " + to_type + " with an " +
            (cx.node(e).isLValue() ? "lvalue" : "rvalue") + " of type " + from_type;
   }
-  if (type->isPointer() && from->isPointer() && u.overloading.isSameUnqualified(type.element(), from.element()))
+  if (to_pointer && from_pointer && u.overloading.isSameUnqualified(type.element(), from.element()))
     return "assigning to " + to_type + " from " + from_type + " discards qualifiers";
-  const bool to_pointer = type->isPointer(), from_pointer = from->isPointer();
-  const char *const problem = to_pointer && from_pointer && !type.element()->isVoid() && !from.element()->isVoid()
-                                  ? "incompatible pointer types"
-                              : to_pointer && from->isInteger()   ? "incompatible integer to pointer conversion"
-                              : from_pointer && type->isInteger() ? "incompatible pointer to integer conversion"
-                                                                  : nullptr;
-  return (problem ? std::string(problem) + " " : "") + "assigning to " + to_type +
-         (problem ? " from " : " from incompatible type ") + from_type;
+  return start + "assigning to " + to_type + " from " + kind + (problem ? "" : "type ") + from_type;
 }
 
 NodeId Initialization::noConversion(const Cx &cx, NodeId e, QualType type, const char *what, SourceLoc loc) {
@@ -470,7 +481,7 @@ NodeId Initialization::copyClass(const Cx &cx, QualType type, NodeId e, SourceLo
     }
   }
   if (cx.copied_class == &r)
-    return cx.fail(loc, "no matching constructor for initialization of '" + u.print(type) + "'");
+    return cx.follow(loc, "no matching constructor for initialization of '" + u.print(type) + "'", {type});
   Cx inner = cx;
   inner.copied_class = &r;
   return constructFrom(inner, type, {&e, 1}, with_explicit, loc);
@@ -558,12 +569,12 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
       return Bad;
     if (target->isFunction() && cx.node(value).isLValue())
       return u.nodes.cast(cx, u.nodes.rvalue(cx, value), type);
-    if (!u.overloading.isReferenceRelated(target, cx.typeOf(value)))
+    if (!u.overloading.isReferenceCompatible(target, cx.typeOf(value)))
       value = convertCopy(cx, u.types.unqualified(target), value, "converting to", loc);
     if (value == Bad)
       return Bad;
     e = value;
-  } else if (!u.overloading.isReferenceRelated(target, from) || isBitField(cx, e)) {
+  } else if (!u.overloading.isReferenceCompatible(target, from) || isBitField(cx, e)) {
     // A temporary with the converted value.
     NodeId value = convertCopy(cx, u.types.unqualified(target), e, "converting to", loc);
     return address(materialize(cx, value, loc));
@@ -631,7 +642,7 @@ bool Initialization::convertArguments(const Cx &cx, Function &f, std::span<const
       return false;
   }
   for (size_t i = args.size(); i < num_params; ++i) {
-    out.push_back(u.decls.defaultArgument(cx, static_cast<Fn &>(f), i, loc));
+    out.push_back(u.decls.defaultArgument(cx, as<Fn>(f), i, loc));
     if (out.back() == Bad)
       return false;
     noteTemporary(cx, f.type.raw()->params[i], loc);
@@ -662,7 +673,7 @@ NodeId Initialization::variadicArgument(const Cx &cx, NodeId e) {
     const Record &r = *cx.typeOf(e)->record;
     if (cx.is_unevaluated)
       return e;
-    if (r.is_passed_as_bytes)
+    if (r.is_passed_as_bytes && !r.has_trivial_abi)
       return copyClass(cx, cx.typeOf(e).unqualified(), e, loc);
     return cx.fail(loc,
                    "cannot pass object of non-trivial type '" + u.print(cx.typeOf(e)) + "' through variadic function");
@@ -719,12 +730,13 @@ NodeId Initialization::constructWith(const Cx &cx, Function &f, QualType type, s
   const uint32_t first = cx.body().lists.extend(converted.size());
   std::copy(converted.begin(), converted.end(), cx.body().lists.begin() + first);
   NodeId r = u.nodes.add(cx, NodeKind::Construct, type.unqualified(), loc, NodeId(first), NodeId(converted.size()));
-  cx.node(r).decl = &f;
+  cx.node(r).decl =
+      f.inherited() && converted.size() > f.type->params.size() ? &u.classes.passingOn(cx, f, converted) : &f;
   return u.operators.isImmediateCall(cx, f) ? u.constants.evaluateImmediate(cx, r, loc) : r;
 }
 
 void Initialization::constructorsOf(const Record &r, SmallVector<Decl *> &out) {
-  Class &c = static_cast<Class &>(const_cast<Record &>(r));
+  Class &c = as<Class>(const_cast<Record &>(r));
   u.decls.complete(c);
   SmallVector<Decl *> all;
   u.lookup.constructorsOf(c, all);
@@ -733,7 +745,7 @@ void Initialization::constructorsOf(const Record &r, SmallVector<Decl *> &out) {
 
 Conversion Initialization::conversionToValue(const Cx &cx, NodeId e, QualType type) {
   if (e == Bad || !cx.typeOf(e)->isRecord() || u.overloading.isBaseOf(type, cx.typeOf(e)) ||
-      !u.decls.complete(static_cast<Class &>(*cx.typeOf(e)->record)) || cx.failed())
+      !u.decls.complete(as<Class>(*cx.typeOf(e)->record)) || cx.failed())
     return {};
   SmallVector<Decl *> functions;
   u.overloading.collectConversions(cx, *cx.typeOf(e)->record, functions);
@@ -808,7 +820,7 @@ Function *Initialization::listConstructor(const Cx &cx, Record &r, NodeId list, 
 
 bool Initialization::hasDefaultValue(const Cx &cx, QualType type) {
   type = elementOf(type);
-  if (!type->isRecord() || !u.decls.complete(static_cast<Class &>(*type->record)))
+  if (!type->isRecord() || !u.decls.complete(as<Class>(*type->record)))
     return false;
   const Record &r = *type->record;
   const Function *f = u.classes.selectSpecial(cx, r, SpecialMember::DefaultConstructor, false);
@@ -828,8 +840,6 @@ bool Initialization::hasDefaultValue(const Cx &cx, QualType type) {
 
 NodeId Initialization::initializeDefault(const Cx &cx, QualType type, SourceLoc loc) {
   if (type->isArray()) {
-    if (type->is_variable && elementOf(type)->isRecord() && !elementOf(type)->record->has_trivial_default_constructor)
-      return cx.unsupported(loc, "variable array of a class");
     NodeId value = initializeDefault(cx, type.element(), loc);
     if (value == NodeId::None || value == Bad)
       return value;
@@ -844,8 +854,7 @@ NodeId Initialization::initializeDefault(const Cx &cx, QualType type, SourceLoc 
   if (type->record->has_trivial_default_constructor && !type->record->has_user_constructor)
     return NodeId::None;
   NodeId value = constructFrom(cx, u.types.unqualified(type), {}, /*with_explicit=*/true, loc);
-  if (value != Bad && cx.node(value).is(NodeKind::Construct) &&
-      static_cast<const Function *>(cx.node(value).decl)->is_trivial)
+  if (value != Bad && cx.node(value).is(NodeKind::Construct) && as<Function>(cx.node(value).decl)->is_trivial)
     return NodeId::None;
   return value;
 }
@@ -952,18 +961,21 @@ NodeId Initialization::initialize(const Cx &cx, QualType &type, NodeId e, InitKi
   else if (type->isArray())
     value = initializeArray(cx, type, e, loc);
   else if (cx.node(e).is(NodeKind::BracedList))
-    value = initializeList(cx, type, e, kind, loc);
+    value = initializeList(cx, type, e, kind, loc, /*is_whole_variable=*/true);
   else
     value = convertCopy(cx, type, e, "initializing", loc);
   // A pointer to a part of a temporary does not extend its life.
   if (value != Bad && cx.initialized_variable && value != NodeId::None && !type->isPointer())
-    extendTemporaries(cx, value, !static_cast<const Variable *>(cx.initialized_variable)->is_local);
+    extendTemporaries(cx, value, !as<Variable>(cx.initialized_variable)->is_local);
   return value;
 }
 
 NodeId Initialization::initializeArray(const Cx &cx, QualType &type, NodeId e, SourceLoc loc, bool is_braced) {
   if (e == Bad)
     return Bad;
+  const bool is_variable = isVariable(type);
+  if (is_variable && (u.options.lang.isCXX() || !cx.node(e).is(NodeKind::BracedList) || !listOf(cx, e).empty()))
+    return cx.fail(loc, "variable-sized object may not be initialized");
   if (u.overloading.isStringForArray(cx, type, e))
     return stringInitializer(cx, type, retypeString(cx, e, type.element()));
   if (!cx.node(e).is(NodeKind::BracedList)) {
@@ -987,12 +999,9 @@ NodeId Initialization::initializeArray(const Cx &cx, QualType &type, NodeId e, S
   const SmallVector<NodeId> items = listOf(cx, e);
   if (items.size() == 1 && u.overloading.isStringForArray(cx, type, items[0]))
     return stringInitializer(cx, type, retypeString(cx, items[0], type.element()));
-  if (isVariable(type)) {
-    if (!items.empty())
-      return cx.fail(loc, "a variable array may not be initialized");
+  if (is_variable)
     return u.nodes.add(cx, NodeKind::InitList, type.unqualified(), loc, NodeId::None, NodeId(cx.body().inits.size()),
                        NodeId(0));
-  }
   AggregateState s;
   s.is_braced = s.checks_narrowing = is_braced;
   size_t index = 0;
@@ -1050,6 +1059,10 @@ void Initialization::addEntry(const Cx &cx, AggregateState &s, uint64_t offset, 
 }
 
 bool Initialization::isWhole(const Cx &cx, QualType type, NodeId item) {
+  // A number converts to every element of an ext_vector_type.
+  if (type->isVector())
+    return type->is_ext || cx.node(item).is(NodeKind::BracedList) || cx.typeOf(item)->isVector() ||
+           (cx.typeOf(item)->isRecord() && u.overloading.conversionTo(cx, item, type));
   return !type->isAggregate() || cx.node(item).is(NodeKind::BracedList) ||
          u.overloading.isStringForArray(cx, type, item) ||
          (type->isRecord() && (!type->record->is_aggregate || u.overloading.conversionTo(cx, item, type))) ||
@@ -1093,6 +1106,9 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
     if (!u.nodes.findField(*t->record, n.name, path))
       return cx.failTo(n.loc, "field designator '" + std::string(n.name->name) + "' does not refer to a field in '" +
                                   u.print(t) + "'");
+    if (u.references)
+      u.references->choose(cx, n.loc, *path.back());
+    u.operators.checkAvailable(cx, *path.back(), n.loc);
     first = last = num_bases(t) + path[0]->index;
     if (path.size() > 1)
       value = item;
@@ -1195,6 +1211,17 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
   return true;
 }
 
+NodeId Initialization::vectorOf(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc) {
+  std::vector<Init> entries;
+  for (size_t i = 0; i != items.size(); ++i) {
+    const NodeId value = convertCopy(cx, type.element(), items[i], "initializing", loc);
+    if (value == Bad)
+      return Bad;
+    entries.push_back({i * sizeOf(type.element()), value, nullptr});
+  }
+  return initList(cx, type, entries, loc);
+}
+
 void Initialization::aggregatePart(const Cx &cx, AggregateState &s, QualType type, uint64_t offset,
                                    const Field *bit_field, std::span<const NodeId> items, size_t &index,
                                    SourceLoc loc) {
@@ -1215,6 +1242,12 @@ void Initialization::aggregatePart(const Cx &cx, AggregateState &s, QualType typ
     const size_t before = index;
     if (type->isArray()) {
       aggregateElements(cx, s, type, offset, items, index, /*has_braces=*/false, loc);
+    } else if (type->isVector()) {
+      size_t end = index;
+      while (end != items.size() && end - index != type->count && !cx.node(items[end]).is(NodeKind::Designator))
+        ++end;
+      addEntry(cx, s, offset, nullptr, vectorOf(cx, type, items.subspan(index, end - index), loc));
+      index = end;
     } else {
       // A list of its own: the whole object is destroyed if a later part throws.
       AggregateState part{.type = u.types.unqualified(type), .checks_narrowing = s.checks_narrowing};
@@ -1223,19 +1256,28 @@ void Initialization::aggregatePart(const Cx &cx, AggregateState &s, QualType typ
         addEntry(cx, s, offset, nullptr,
                  initList(cx, type, part.entries, loc, part.uses_object ? part.object : NodeId::None));
     }
-    if (index == before && !cx.failed() && cx.typeOf(item)->isRecord())
-      cx.fail(cx.locOf(item),
-              "no viable conversion from '" + u.print(cx.typeOf(item)) + "' to '" + u.print(type) + "'");
+    if (index == before && !cx.failed()) {
+      if (cx.typeOf(item)->isRecord())
+        cx.fail(cx.locOf(item),
+                "no viable conversion from '" + u.print(cx.typeOf(item)) + "' to '" + u.print(type) + "'");
+      else if (u.options.lang.isCXX() && type->isRecord())
+        cx.fail(cx.locOf(item), "initializer for aggregate with no elements requires explicit braces");
+    }
     return;
   }
   ++index;
   if (type->isArray()) {
     QualType array = type;
-    return addEntry(cx, s, offset, nullptr, initializeArray(cx, array, item, loc));
+    const NodeId value = initializeArray(cx, array, item, loc);
+    s.num_elements = array->count;
+    return addEntry(cx, s, offset, nullptr, value);
   }
   NodeId value = cx.node(item).is(NodeKind::BracedList) ? initializeList(cx, type, item, InitKind::Copy, loc)
                                                         : convertCopy(cx, type, item, "initializing", cx.locOf(item));
-  if (!cx.failed() && !cx.node(item).is(NodeKind::BracedList) && s.checks_narrowing)
+  // clang takes the bytes of #embed for arrays of char and signed char.
+  const bool is_byte = s.is_in_array && type->isInteger() && sizeOf(type) == 1 && !type->isBool() &&
+                       cx.node(item).is(NodeKind::IntConst) && u.diags.sources.isEmbed(cx.locOf(item));
+  if (!cx.failed() && !cx.node(item).is(NodeKind::BracedList) && s.checks_narrowing && !is_byte)
     checkNarrowing(cx, item, type);
   addEntry(cx, s, offset, bit_field, value);
 }
@@ -1269,7 +1311,9 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       if (is_designated)
         fill(uint32_t(item.b)), i = uint32_t(item.b);
       const size_t first_entry = s.entries.size();
+      s.is_in_array = true;
       aggregatePart(cx, s, element, offset + i * size, nullptr, items, index, loc);
+      s.is_in_array = false;
       if (!is_designated || item.b == item.c)
         continue;
       const uint64_t num_more = uint32_t(item.c) - uint32_t(item.b);
@@ -1318,12 +1362,22 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
     if (index != items.size() && !(r.is_union && has_value)) {
       const Node item = cx.node(items[index]);
       if (!item.is(NodeKind::Designator) || item.decl == f) {
-        if (f->type->isArray() && f->type->is_unbounded) {
-          cx.unsupported(loc, "flexible array in an initializer");
-          return;
-        }
-        aggregatePart(cx, s, f->type, at_offset, bits, items, index, loc);
         has_value = true;
+        if (s.is_braced && !item.is(NodeKind::Designator))
+          u.operators.checkAvailable(cx, *f, cx.locOf(items[index]));
+        if (!f->type->isArray() || !f->type->is_unbounded) {
+          aggregatePart(cx, s, f->type, at_offset, bits, items, index, loc);
+          continue;
+        }
+        const Node value = item.is(NodeKind::Designator) ? cx.node(item.a) : item;
+        if (value.is(NodeKind::BracedList) && cx.body().list(value).empty()) {
+          ++index;
+          continue;
+        }
+        if (!s.is_static_variable || type->record != s.type->record)
+          return void(cx.fail(cx.locOf(items[index]), "initialization of flexible array member is not allowed"));
+        aggregatePart(cx, s, f->type, at_offset, bits, items, index, loc);
+        cx.state->flexible_end = at_offset + s.num_elements * sizeOf(f->type.element());
         continue;
       }
     }
@@ -1355,12 +1409,11 @@ NodeId Initialization::memberOfAggregate(const Cx &cx, AggregateState &s, const 
   if (s.object == NodeId::None && !is_inner)
     s.object = u.nodes.opaque(cx, u.types.pointerTo(s.type), loc);
   const NodeId object =
-      is_inner ? u.nodes.opaque(cx, u.types.pointerTo(static_cast<const Record *>(f.scope->owner)->type), loc)
-               : s.object;
+      is_inner ? u.nodes.opaque(cx, u.types.pointerTo(as<Record>(f.scope->owner)->type), loc) : s.object;
   bool is_used = false;
   Cx inner = cx;
   inner.initialized_object = object, inner.uses_initialized_object = &is_used;
-  const NodeId value = u.decls.fieldInitializer(inner, static_cast<FieldDecl &>(const_cast<Field &>(f)), loc);
+  const NodeId value = u.decls.fieldInitializer(inner, as<FieldDecl>(const_cast<Field &>(f)), loc);
   if (is_used && is_inner && value != Bad)
     return cx.unsupported(loc, "default member initializer that uses the object without braces of its own");
   s.uses_object |= is_used;
@@ -1380,23 +1433,21 @@ NodeId Initialization::initializeEmpty(const Cx &cx, QualType type, SourceLoc lo
       return value == Bad ? Bad : u.nodes.add(cx, NodeKind::Fill, u.types.unqualified(type), loc, value);
     }
   }
-  // C++98 initializes the value, for which any constructor will do.
-  if (!u.since(LangOptions::CXX11))
-    kind = InitKind::Direct;
   return type->isRecord() ? initializeList(cx, type, bracedList(cx, {}, loc), kind, loc)
                           : initializeValue(cx, type, loc);
 }
 
 NodeId Initialization::aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc,
-                                     bool is_braced, bool checks_narrowing) {
+                                     bool is_braced, bool checks_narrowing, bool is_static_variable) {
   AggregateState s;
+  s.is_static_variable = is_static_variable;
   s.type = u.types.unqualified(type);
   s.is_braced = is_braced, s.checks_narrowing = checks_narrowing;
   size_t index = 0;
   std::vector<NodeId> sorted;
   if (!u.nodes.requireComplete(cx, type, loc) || !sortDesignators(cx, type, items, sorted))
     return Bad;
-  if (type->isRecord() && static_cast<const Class &>(*type->record).tree->has_broken_member)
+  if (type->isRecord() && as<Class>(*type->record).tree->has_broken_member)
     return cx.errors->silence(), Bad;
   aggregateElements(cx, s, type, 0, items, index, /*has_braces=*/true, loc);
   if (cx.failed())
@@ -1408,8 +1459,6 @@ NodeId Initialization::aggregateList(const Cx &cx, QualType type, std::span<cons
                                    : type->isRecord() ? (type->record->is_union ? "union" : "struct")
                                                       : "scalar") +
                        " initializer");
-  if (type->record->has_flexible_array)
-    cx.state->flexible_end = 0;
   return initList(cx, type, s.entries, loc, s.uses_object ? s.object : NodeId::None);
 }
 
@@ -1424,7 +1473,7 @@ NodeId Initialization::makeInitializerList(const Cx &cx, QualType type, QualType
   const SmallVector<NodeId> items = listOf(cx, list);
   if (!u.nodes.requireComplete(cx, element, loc))
     return Bad;
-  if (!u.decls.complete(static_cast<Class &>(*type->record)) || type->record->fields.size() != 2)
+  if (!u.decls.complete(as<Class>(*type->record)) || type->record->fields.size() != 2)
     return cx.failed() ? Bad : cx.unsupported(loc, "std::initializer_list of another library");
   NodeId pointer;
   const QualType const_element = u.types.qualified(element, QualType::Const);
@@ -1432,6 +1481,7 @@ NodeId Initialization::makeInitializerList(const Cx &cx, QualType type, QualType
     pointer = zeroValue(cx, u.types.pointerTo(const_element), loc);
   } else {
     AggregateState s;
+    s.is_in_array = true;
     const uint64_t size = sizeOf(element);
     for (size_t i = 0; i != items.size() && !cx.failed(); ++i) {
       size_t index = 0;
@@ -1462,7 +1512,8 @@ NodeId Initialization::makeInitializerList(const Cx &cx, QualType type, QualType
   return initList(cx, type, entries, loc);
 }
 
-NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, InitKind kind, SourceLoc loc) {
+NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, InitKind kind, SourceLoc loc,
+                                      bool is_whole_variable) {
   if (list == Bad)
     return Bad;
   if (type->isReference())
@@ -1485,8 +1536,15 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
         (cx.typeOf(items[0])->record == &r || u.overloading.isBaseOf(type, cx.typeOf(items[0]))))
       return copyClass(cx, type, items[0], loc, kind == InitKind::Direct);
     const QualType element = initializerListElement(type);
-    if (r.is_aggregate && (!element || items.empty() || cx.node(items[0]).is(NodeKind::Designator)))
-      return aggregateList(cx, type, items, loc, /*is_braced=*/true, /*checks_narrowing=*/true);
+    if (r.is_aggregate && (!element || items.empty() || cx.node(items[0]).is(NodeKind::Designator))) {
+      const auto *v = r.has_flexible_array && is_whole_variable ? as<Variable>(cx.initialized_variable) : nullptr;
+      const NodeId value =
+          aggregateList(cx, type, items, loc, /*is_braced=*/true, /*checks_narrowing=*/true,
+                        /*is_static_variable=*/v && !v->is_local && v->type->isRecord() && v->type->record == &r);
+      if (v)
+        const_cast<Variable *>(v)->setFlexibleEnd(std::exchange(cx.state->flexible_end, 0), u.arena);
+      return value;
+    }
     if (element) {
       if (is_single && cx.typeOf(items[0])->isRecord() && cx.typeOf(items[0])->record == &r)
         return copyClass(cx, type, items[0], loc, kind == InitKind::Direct);
@@ -1511,9 +1569,11 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     if (cx.failed())
       return Bad;
     if (!f)
-      return cx.fail(loc, (is_ambiguous ? "call to constructor of '" + u.print(type) + "' is ambiguous"
-                                        : "no matching constructor for initialization of '" + u.print(type) + "'") +
-                              " with a list " + u.overloading.describeArguments(cx, items));
+      return cx.follow(loc,
+                       (is_ambiguous ? "call to constructor of '" + u.print(type) + "' is ambiguous"
+                                     : "no matching constructor for initialization of '" + u.print(type) + "'") +
+                           " with a list " + u.overloading.describeArguments(cx, items),
+                       {type});
     if (f->is_explicit && kind == InitKind::Copy)
       return cx.fail(loc, "chosen constructor is explicit in copy-initialization of '" + u.print(type) + "'");
     if (takes_list)
@@ -1525,19 +1585,11 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     return cx.failed() ? Bad : constructWith(cx, *f, type, items, loc);
   }
   if (type->isVector()) {
-    std::vector<Init> entries;
-    const uint64_t size = sizeOf(type.element());
-    if (items.size() == 1 && (cx.typeOf(items[0])->isVector() ||
-                              (cx.typeOf(items[0])->isRecord() && u.overloading.conversionTo(cx, items[0], type))))
+    if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) && isWhole(cx, type, items[0]))
       return convertCopy(cx, type, items[0], "initializing", loc);
     if (items.size() > type->count)
       return cx.fail(loc, "excess elements in vector initializer");
-    for (size_t i = 0; i != items.size(); ++i) {
-      entries.push_back({i * size, convertCopy(cx, type.element(), items[i], "initializing", loc), nullptr});
-      if (entries.back().value == Bad)
-        return Bad;
-    }
-    return initList(cx, type, entries, loc);
+    return vectorOf(cx, type, items, loc);
   }
   if (items.empty())
     return zeroValue(cx, type, loc);
@@ -1585,23 +1637,29 @@ bool Initialization::checkNarrowing(const Cx &cx, NodeId e, QualType type) {
       type->isBool() && (from->isPointer() || from->isMemberPointer() || from->isArray() || from->isFunction());
   if (!is_pointer && (!type->isReal() || !from->isReal() || from->canonical == type->canonical))
     return true;
-  if (!u.since(LangOptions::CXX11))
+  if (!u.options.lang.isCXX())
     return true;
   const SourceLoc loc = cx.locOf(e);
-  auto narrows = [&](bool is_constant) {
+  ConstantValue v;
+  auto narrows = [&](Narrowing n) {
     // Headers of the system may, but then a template with it does not fit either.
     if (!cx.errors->isQuiet() && (u.options.narrowing || u.diags.sources.isSystem(loc)))
       return true;
-    return cx.failTo(loc, is_constant ? "constant expression evaluates to a value that cannot be narrowed to type '" +
-                                            u.print(type) + "'"
-                                      : "non-constant-expression cannot be narrowed from type '" + u.print(from) +
-                                            "' to '" + u.print(type) + "' in initializer list");
+    const std::string to = "'" + u.print(type) + "'", source = "'" + u.print(from.unqualified()) + "'";
+    if (is_pointer || (from->isFloat() && type->isInteger()))
+      return cx.failTo(loc, "type " + source + " cannot be narrowed to " + to + " in initializer list");
+    if (n != Narrowing::Value)
+      return cx.failTo(loc, "non-constant-expression cannot be narrowed from type " + source + " to " + to +
+                                " in initializer list");
+    const std::string value = !from->isInteger() ? "a value"
+                              : isSigned(from)   ? std::to_string(int64_t(wrap(v.bits, from)))
+                                                 : std::to_string(uint64_t(wrap(v.bits, from)));
+    return cx.failTo(loc, "constant expression evaluates to " + value + " which cannot be narrowed to type " + to);
   };
   if (is_pointer)
-    return narrows(false);
-  ConstantValue v;
+    return narrows(Narrowing::Type);
   const Narrowing n = narrowing(cx, e, type, v);
-  return !cx.failed() && (n == Narrowing::None || narrows(n == Narrowing::Value));
+  return !cx.failed() && (n == Narrowing::None || narrows(n));
 }
 
 Initialization::Narrowing Initialization::narrowing(const Cx &cx, NodeId e, QualType type, ConstantValue &v) {
@@ -1648,7 +1706,7 @@ Initialization::Narrowing Initialization::narrowing(const Cx &cx, NodeId e, Qual
       return Narrowing::None;
   }
   if (isBitField(cx, e)) {
-    const Field *f = static_cast<const Field *>(cx.node(e).decl);
+    const Field *f = as<Field>(cx.node(e).decl);
     if (cx.node(e).is(NodeKind::Member) && f->bit_width + !isSigned(source) <= b)
       return Narrowing::None;
   }
@@ -1671,7 +1729,7 @@ NodeId Initialization::initializeDirect(const Cx &cx, QualType type, std::span<c
   if (type->isReference() && args.size() == 1) {
     NodeId value = bindReference(cx, type, args[0], loc, /*with_explicit=*/true);
     if (value != Bad && cx.initialized_variable)
-      extendTemporaries(cx, value, !static_cast<const Variable *>(cx.initialized_variable)->is_local);
+      extendTemporaries(cx, value, !as<Variable>(cx.initialized_variable)->is_local);
     return value;
   }
   type = u.types.unqualified(type->kind == TypeKind::Atomic ? type.element() : type);
@@ -1825,19 +1883,9 @@ QualType Initialization::typeOfParameter(QualType pattern, QualType type) {
 }
 
 bool Initialization::checkTypeConstraint(const Cx &cx, const NameTree &constraint, QualType type) {
-  const SourceLoc loc = cx.loc(constraint.extent);
-  SmallVector<Decl *> found;
-  if (!u.lookup.find(cx, constraint, found))
-    return false;
-  const auto it = std::ranges::find_if(found, [](Decl *d) {
-    d = targetOf(d);
-    return d->kind == DeclKind::Template && static_cast<Template *>(d)->template_kind == Template::Concept;
-  });
-  if (it == found.end())
-    return cx.failTo(loc, "expected the name of a concept");
-  std::vector<TemplateArg> args{TemplateArg::ofType(type)};
-  return u.templates.argsOf(cx, constraint.args(), args) &&
-         u.templates.isSatisfied(cx, u.templates.templateOf(*targetOf(*it)), args, loc);
+  ArgList args{TemplateArg::ofType(type)};
+  Tmpl *t = u.templates.conceptOf(cx, constraint, args);
+  return t && u.templates.isSatisfied(cx, *t, args, cx.loc(constraint.extent));
 }
 
 bool Initialization::checkDeduced(const Cx &cx, const TypeTree *declared, QualType with) {
@@ -1940,6 +1988,8 @@ bool Initialization::deduceInitialized(const Cx &cx, QualType &type, std::span<c
     return bool(deduced);
   };
   if (type->kind == TypeKind::TemplateId) {
+    if (!u.since(LangOptions::CXX17))
+      return bool(u.type_trees.failDeduced(cx, type, loc, ""));
     const QualType own = u.deduction.deduceClass(cx, u.templates.templateOf(*type->decl), args, is_list, kind, loc);
     return own && set(own.with(type.quals()));
   }
@@ -1975,6 +2025,8 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
   if (e == Bad)
     return {};
   const Node n = cx.node(e);
+  if (n.is(NodeKind::MemberAccess) && u.operators.resolveName(cx, e) == Bad)
+    return {};
   if (!(n.flags & Node::Paren)) {
     if (n.is(NodeKind::OverloadSet)) {
       Function *f = u.overloading.onlyFunction(cx, e);
@@ -1983,7 +2035,7 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
           cx.fail(n.loc, "reference to overloaded function could not be resolved");
         return {};
       }
-      if (!u.decls.result(static_cast<Fn &>(*f), cx, n.loc))
+      if (!u.decls.result(as<Fn>(*f), cx, n.loc))
         return {};
       if (!(n.extra & AddressTaken))
         return f->type;
@@ -2004,7 +2056,7 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
     if (n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::Load) && cx.typeOf(n.a)->isReference() &&
         (cx.node(cx.node(n.a).a).is(NodeKind::DeclRef) || cx.node(cx.node(n.a).a).is(NodeKind::Member))) {
       const Decl *d = cx.node(cx.node(n.a).a).decl;
-      const QualType element = d->kind == DeclKind::Variable ? static_cast<const Var *>(d)->tuple_element : QualType();
+      const QualType element = d->kind == DeclKind::Variable ? as<Var>(d)->tuple_element() : QualType();
       return element ? element : cx.typeOf(n.a);
     }
     // An element of an array.
@@ -2015,7 +2067,7 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
     const bool is_reference = n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::Load) && cx.typeOf(n.a)->isReference();
     const Node &named = is_reference ? cx.node(cx.node(n.a).a) : n;
     if (named.is(NodeKind::DeclRef) && named.decl->kind == DeclKind::Variable) {
-      const auto &v = static_cast<const Variable &>(*named.decl);
+      const auto &v = as<Variable>(*named.decl);
       const bool is_automatic = v.function && (v.is_local || v.is_parameter);
       const bool is_in_lambda = cx.state->lambda || u.operators.isInLambda(cx);
       if (const QualType type = is_automatic && !is_in_lambda ? u.operators.typeInSignature(v, cx) : QualType())

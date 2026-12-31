@@ -26,6 +26,7 @@ static std::pair<bool, bool> operandsOf(Tok op) {
   case Tok::Tilde:
   case Tok::Exclaim:
   case Tok::Arrow:
+  case Tok::CoAwait:
     return {true, false};
   case Tok::Plus:
   case Tok::Minus:
@@ -77,7 +78,7 @@ static bool checkAllocation(Unit &u, const Cx &cx, const Fn &f) {
   const bool is_known =
       params.size() == 1 || (params.size() == 2 && params[1]->isEnum() && params[1]->enumeration->name &&
                              params[1]->enumeration->name->name == "align_val_t");
-  if (is_new && !f.parent && f.tree->type->function->isNoexcept() && is_known && u.since(LangOptions::CXX11))
+  if (is_new && !f.parent && f.tree->type->function->isNoexcept() && is_known)
     return cx.failTo(f.loc, "exception specification in declaration does not match previous declaration");
   if (is_new && hasDefault(*f.tree->params[0]))
     return cx.failTo(f.loc, "parameter of " + name() + " cannot have a default argument");
@@ -262,9 +263,10 @@ bool Declarations::checkUsingInInstance(const Cx &cx, Class &c, const UsingTree 
     const Decl *const d = u.lookup.memberAt(c, *s);
     if (!d || d->kind != DeclKind::Using)
       continue;
-    for (const Decl *o : static_cast<const Import &>(*d).found) {
-      o = targetOf(const_cast<Decl *>(o));
-      if (o->kind != DeclKind::Field && o->kind != DeclKind::Variable && o->kind != DeclKind::Typedef)
+    for (Decl *o : as<Import>(*d).found) {
+      o = targetOf(o);
+      if ((o->kind != DeclKind::Field && o->kind != DeclKind::Variable && o->kind != DeclKind::Typedef) ||
+          (o->kind == DeclKind::Typedef && !typed(as<Alias>(*o))))
         return true;
       if (!first)
         first = o;
@@ -280,49 +282,90 @@ bool Declarations::checkInstance(Class &c) {
   if (!complete(c))
     return !u.hasErrors();
   const ClassTree *const t = c.tree->definition ? c.tree->definition : c.tree;
+  Cx cx;
+  cx.errors = &u.loud, cx.base = &u.tokens[t->base];
   for (DeclTree *m : t->members) {
+    if (m->kind == DeclTreeKind::Function && m->symbol && m->symbol->prev) {
+      Decl *const d = u.lookup.memberAt(c, *m->symbol);
+      if (d && d->kind == DeclKind::Function && !(typed(as<Fn>(*d)) && checkOverload(cx, c, as<Fn>(*d), *m->symbol)) &&
+          !u.loud.goOn())
+        return false;
+      continue;
+    }
     const bool is_alias = m->kind == DeclTreeKind::Typedef;
-    if (!m->symbol || !(is_alias || (m->kind == DeclTreeKind::Enum && !as<EnumTree>(m)->is_scoped)))
+    const auto *const tt = m->kind == DeclTreeKind::Template ? as<TemplateTree>(m) : nullptr;
+    if (!m->symbol ||
+        !(is_alias || (tt && !tt->is_specialization) || (m->kind == DeclTreeKind::Enum && !as<EnumTree>(m)->is_scoped)))
       continue;
     Decl *const d = u.lookup.memberAt(c, *m->symbol);
-    if (d && !(is_alias ? typed(static_cast<Alias &>(*d)) : complete(static_cast<EnumDecl &>(*d))))
+    if (d && !(is_alias ? typed(as<Alias>(*d))
+               : tt     ? d->kind != DeclKind::Template || u.templates.checkMember(as<Tmpl>(*d))
+                        : complete(as<EnumDecl>(*d))))
       return false;
   }
   return true;
 }
 
+// Whether the objects of two member functions of `c` do not tell them apart, of which `f` declares its own.
+static bool hasSameObject(const Class &c, const Fn &f, const Fn &g) {
+  const std::span<const QualType> params = f.type->params;
+  const auto is_same = [](QualType a, QualType b) { return a->canonical == b->canonical; };
+  if (f.type->is_variadic != g.type->is_variadic || !std::ranges::equal(params.subspan(1), g.type->params, is_same))
+    return false;
+  if (g.is_static_member)
+    return true;
+  const QualType object = params[0], type = c.type.with(g.type->method_quals);
+  const TypeKind kind = g.type->ref_qualifier == 2 ? TypeKind::RValueReference : TypeKind::LValueReference;
+  if (g.type->ref_qualifier && object->kind != kind)
+    return false;
+  const QualType whole = object->isReference() ? object.element() : object;
+  return whole->canonical == type->canonical && (!object->isReference() ? 0 : whole.quals()) == type.quals();
+}
+
 // `s`: the symbol of the member function `f`. Whether an earlier one of its name leaves room for it.
 bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s) {
-  if (f.requires_token || f.hasExplicitObject() || f.attrs.is_target || f.tree->has_error)
+  if (f.has_requires_clause || f.attrs.is_target || f.tree->has_error)
     return true;
+  const auto has_object = [](const FunctionTree &t) { return !t.params.empty() && t.params[0]->is_object; };
   for (Symbol *o = s.prev; o; o = o->prev) {
-    if (o->kind != SymbolKind::Function || o->is_hidden || !mayHaveSameParams(*as<FunctionTree>(o->tree), *f.tree) ||
-        as<FunctionTree>(o->tree)->has_error)
+    if (o->kind != SymbolKind::Function || o->is_hidden || as<FunctionTree>(o->tree)->has_error)
+      continue;
+    const FunctionTree &old = *as<FunctionTree>(o->tree);
+    // The template has the error.
+    if (c.instance && !c.is_open && !((old.type->mask | f.tree->type->mask) & ~UsesFrame))
+      continue;
+    if (has_object(old) == has_object(*f.tree) && !mayHaveSameParams(old, *f.tree))
       continue;
     const Decl *d = u.lookup.memberAt(c, *o);
     if (!d || d->kind != DeclKind::Function)
       continue;
-    auto &g = const_cast<Fn &>(static_cast<const Fn &>(*d));
-    if (!typed(g) || g.function_kind != f.function_kind || g.requires_token || g.hasExplicitObject() ||
-        g.attrs.rare->enable_if_hash != f.attrs.rare->enable_if_hash || !sameParams(f.type, g.type))
+    auto &g = const_cast<Fn &>(as<Fn>(*d));
+    const bool is_mixed = has_object(old) != has_object(*f.tree);
+    if (!typed(g) || g.function_kind != f.function_kind || g.has_requires_clause ||
+        g.attrs.rare->enable_if_hash != f.attrs.rare->enable_if_hash ||
+        !(is_mixed ? has_object(old) ? hasSameObject(c, g, f) : hasSameObject(c, f, g) : sameParams(f.type, g.type)))
       continue;
     const QualType is = f.type.element(), was = g.type.element();
     const bool has_same_result = u.init.containsAuto(is) || u.init.containsAuto(was) || u.overloading.isSame(is, was);
     if (f.function_kind == FunctionKind::Conversion &&
         (!has_same_result || u.init.containsAuto(is) != u.init.containsAuto(was)))
       continue;
-    const bool is_static_too = f.is_static_member != g.is_static_member;
-    if (!is_static_too &&
+    const bool is_static_too =
+        is_mixed ? f.is_static_member && g.is_static_member : f.is_static_member != g.is_static_member;
+    if (!is_static_too && !is_mixed &&
         (f.type->method_quals != g.type->method_quals ||
          (f.type->ref_qualifier != g.type->ref_qualifier && f.type->ref_qualifier && g.type->ref_qualifier)))
       continue;
-    if (!is_static_too && f.type->ref_qualifier != g.type->ref_qualifier) {
+    if (!is_static_too && !is_mixed && f.type->ref_qualifier != g.type->ref_qualifier) {
       auto with = [](const Fn &h) {
         return h.type->ref_qualifier ? std::string("with ref-qualifier '") + (h.type->ref_qualifier == 2 ? "&&'" : "&'")
                                      : std::string("without a ref-qualifier");
       };
       return cx.failTo(f.loc, "cannot overload a member function " + with(g) + " with a member function " + with(f));
     }
+    if (c.instance && !c.is_open && has_same_result && !is_static_too)
+      return cx.failTo(f.loc, "multiple overloads of '" + u.operators.nameOf(f) +
+                                  "' instantiate to the same signature '" + u.print(f.type) + "'");
     const std::string what = f.function_kind == FunctionKind::Constructor  ? "constructor"
                              : f.function_kind == FunctionKind::Destructor ? "destructor"
                              : f.function_kind == FunctionKind::Conversion ? "conversion function"
@@ -343,8 +386,8 @@ bool Declarations::checkDefaulted(const Cx &cx, Fn &f) {
   if (kind == SpecialMember::None || kind == SpecialMember::Destructor)
     return true;
   const FunctionTree *t = f.tree;
-  while (!t->is_defaulted && t->next_declaration)
-    t = t->next_declaration;
+  while (!t->is_defaulted && t->next_declaration())
+    t = t->next_declaration();
   const SourceLoc loc = cx.loc(t->extent);
   const std::string what = Operators::nameOf(kind);
   const bool is_default = kind == SpecialMember::DefaultConstructor;
@@ -373,7 +416,7 @@ bool Declarations::checkDefaulted(const Cx &cx, Fn &f) {
 bool Declarations::checkStaticMember(const Cx &cx, const Var &v) {
   const VariableTree &t = *v.tree;
   const QualType type = v.type;
-  if (t.qualified || type->is_dependent || u.init.containsAuto(type))
+  if (t.qualified() || type->is_dependent || u.init.containsAuto(type))
     return true;
   const bool has_init = t.style != InitStyle::None;
   if (t.specifiers->is_constexpr)
@@ -385,9 +428,8 @@ bool Declarations::checkStaticMember(const Cx &cx, const Var &v) {
     return cx.failTo(v.loc, "non-const static data member must be initialized out of line");
   if (type.isVolatile())
     return cx.failTo(v.loc, "static const volatile data member must be initialized out of line");
-  return type->isInteger() || (type->isFloat() && !u.since(LangOptions::CXX11)) ||
-         cx.failTo(v.loc, "in-class initializer for static data member of type '" + u.print(type) +
-                              "' requires 'constexpr' specifier");
+  return type->isInteger() || cx.failTo(v.loc, "in-class initializer for static data member of type '" + u.print(type) +
+                                                   "' requires 'constexpr' specifier");
 }
 
 //===----------------------------------------------------------------------===//
@@ -407,20 +449,40 @@ bool Declarations::checkExceptions(const Cx &cx, const Fn &f, const FunctionTree
   ExprTree *const old_value = was.noexcept_value, *const value = is.noexcept_value;
   if ((!is_defaulted && was.saysSame(is)) || was.named || is.named)
     return true;
-  if (f.attrs.nothrow || was.is_noexcept_waiting || is.is_noexcept_waiting || !u.since(LangOptions::CXX11))
+  const bool has_types = !was.thrown.empty() || !is.thrown.empty();
+  if (f.attrs.nothrow || was.is_noexcept_waiting || is.is_noexcept_waiting)
     return true;
-  const DepthMask mask = (old_value ? old_value->mask : 0) | (value ? value->mask : 0);
+  const DepthMask old_mask = old_value ? old_value->mask : 0, new_mask = value ? value->mask : 0,
+                  mask = old_mask | new_mask;
   if (mask & HasError)
     return true;
   Scratch scratch;
   Cx old_cx = contextOf(f, scratch.state, *cx.errors), new_cx = cx;
   if (f.parent && !f.is_static_member)
     old_cx.this_type = new_cx.this_type = u.types.pointerTo(f.parent->type.with(f.type->method_quals));
-  const bool is_open = Expressions::isDependent(cx, mask) || Expressions::isDependent(old_cx, mask);
+  const bool is_open = Expressions::isDependent(cx, new_mask) || Expressions::isDependent(old_cx, old_mask);
   // Outside of templates all destructors are like that.
-  const auto *const c = static_cast<const Class *>(f.parent);
+  const auto *const c = as<Class>(f.parent);
   const bool is_known_destructor = f.function_kind == FunctionKind::Destructor && !c->is_open;
-  if (is_open && old_value && value) {
+  std::vector<Statements::Thrown> old_types, new_types;
+  if (has_types) {
+    if (!u.stmts.addThrown(old_cx, was, old_types) || !u.stmts.addThrown(new_cx, is, new_types))
+      return false;
+    auto are_in = [&](const auto &types, const auto &others) {
+      return std::ranges::all_of(types, [&](const auto &t) {
+        return std::ranges::any_of(
+            others, [&](const auto &o) { return u.overloading.isSame(t.type.unqualified(), o.type.unqualified()); });
+      });
+    };
+    if (are_in(old_types, new_types) && are_in(new_types, old_types))
+      return true;
+    // C++98 declared operator new with it.
+    const bool is_only_one = !(was.has_noexcept || was.may_throw) || !(is.has_noexcept || is.may_throw);
+    if (const auto &types = old_types.empty() ? new_types : old_types;
+        f.op == Tok::New && is_only_one && types.size() == 1 && types[0].type->isRecord() &&
+        types[0].type->record == targetOf(u.lookup.inStd("bad_alloc")))
+      return true;
+  } else if (is_open && old_value && value) {
     if (u.templates.isSameNoexcept(old_cx, *f.tree, cx, t))
       return true;
   } else if (!is_open && !(mask & UsesFrame)) {
@@ -428,12 +490,12 @@ bool Declarations::checkExceptions(const Cx &cx, const Fn &f, const FunctionTree
       if (!type.has_noexcept)
         return !type.may_throw && (f.op == Tok::Delete || (is_known_destructor && u.classes.destroysNoexcept(*c)) ||
                                    (is_defaulted && &type == &was && isNoexcept(f)));
-      return !type.noexcept_value || u.exprs.condition(in.unevaluated(), *type.noexcept_value).value_or(false);
+      return !type.noexcept_value || u.exprs.noexceptValue(in.unevaluated(), *type.noexcept_value).value_or(false);
     };
     const bool is_same = holds(old_cx, was) == holds(new_cx, is);
     if (is_same || cx.failed())
       return is_same;
-  } else if (!is_open) {
+  } else if (!is_open || (mask & UsesFrame && f.tree->depth != t.depth)) {
     return true;
   }
   const bool says_nothing = !is.has_noexcept && !is.may_throw && f.op != Tok::Delete && !is_known_destructor;
@@ -442,11 +504,17 @@ bool Declarations::checkExceptions(const Cx &cx, const Fn &f, const FunctionTree
     return true;
   if (!says_nothing)
     return cx.failTo(cx.loc(t.extent), "exception specification in declaration does not match previous declaration");
-  std::string condition;
+  std::string missing = "noexcept";
   if (old_value)
-    condition = "(" + textOf(old_cx.base, old_value->extent) + ")";
-  return cx.failTo(cx.loc(t.extent), "'" + u.operators.nameOf(f) + "'" +
-                                         " is missing exception specification 'noexcept" + condition + "'");
+    missing += "(" + textOf(old_cx.base, old_value->extent) + ")";
+  if (has_types) {
+    missing = "throw(";
+    for (const Statements::Thrown &thrown : old_types)
+      missing += (missing.back() == '(' ? "" : ", ") + u.print(thrown.type);
+    missing += ")";
+  }
+  return cx.failTo(cx.loc(t.extent),
+                   "'" + u.operators.nameOf(f) + "'" + " is missing exception specification '" + missing + "'");
 }
 
 // All declarations of a function say constexpr, or consteval, or neither.
@@ -470,7 +538,7 @@ bool Declarations::nameSameType(Symbol &a, Symbol &b) {
     Cx cx;
     cx.errors = &u.loud;
     Decl *const d = u.lookup.entityOf(cx, const_cast<Symbol &>(s));
-    return d && (d->kind != DeclKind::Typedef || typed(static_cast<Alias &>(*d))) ? d->type : QualType();
+    return d && (d->kind != DeclKind::Typedef || typed(as<Alias>(*d))) ? d->type : QualType();
   };
   const Symbol &x = targetOf(a), &y = targetOf(b);
   if (&x == &y || x.kind != SymbolKind::Typedef || y.kind != SymbolKind::Typedef)
@@ -488,13 +556,15 @@ bool Declarations::checkTypedef(const Cx &cx, Alias &a) {
   const bool is_member = a.tree->scope->kind == Scope::Class;
   if (!o || (is_cxx && ((o->is_templated && !o->is_local) || a.type->is_dependent || u.diags.sources.isSystem(a.loc))))
     return true;
-  Class *const c = a.scope && a.scope->kind == DeclScope::Class ? static_cast<Class *>(a.scope->owner) : nullptr;
+  Class *const c = a.scope && a.scope->kind == DeclScope::Class ? as<Class>(a.scope->owner) : nullptr;
   const Decl *const d =
       u.lookup.entityOf(cx, const_cast<Symbol &>(targetOf(*o)), &targetOf(*o) == o ? c : o->target_class());
-  if (!d || (d->kind == DeclKind::Typedef && !typed(const_cast<Alias &>(static_cast<const Alias &>(*d)))) || !d->type ||
+  if (!d || (d->kind == DeclKind::Typedef && !typed(const_cast<Alias &>(as<Alias>(*d)))) || !d->type ||
       u.overloading.isSame(a.type, d->type) || d->type->is_dependent || isVariablyModified(a.type)) {
     if (is_member && d && d->kind == DeclKind::Typedef && d->type && !d->type->is_dependent)
       return cx.failTo(a.loc, "redefinition of " + quoted(a.name));
+    if (d && d->type && isVariablyModified(a.type))
+      return cx.failTo(a.loc, "redefinition of typedef for variably-modified type '" + u.print(a.type) + "'");
     // The strictest alignment of all declarations counts.
     if (const Type *old = d ? d->type.raw() : nullptr;
         old && old->kind == TypeKind::Attributed && old->align > alignOf(a.type))
@@ -507,11 +577,15 @@ bool Declarations::checkTypedef(const Cx &cx, Alias &a) {
                               u.print(a.type) + "' vs '" + u.print(d->type) + "')");
 }
 
-// `d` declares the function `old` again.
-bool Declarations::checkSameResult(const Cx &cx, const Decl &old, const Decl &d) {
+bool Declarations::hasSameResult(const Decl &old, const Decl &d) {
   const QualType was = old.type.element(), is = d.type.element();
   return !u.options.lang.isCXX() || was->is_dependent || is->is_dependent || u.init.containsAuto(was) ||
-         u.init.containsAuto(is) || u.overloading.isSame(was, is) ||
+         u.init.containsAuto(is) || u.overloading.isSame(was, is);
+}
+
+// `d` declares the function `old` again.
+bool Declarations::checkSameResult(const Cx &cx, const Decl &old, const Decl &d) {
+  return hasSameResult(old, d) ||
          cx.failTo(d.loc, "functions that differ only in their return type cannot be overloaded ('" + u.print(d.type) +
                               "' and '" + u.print(old.type) + "')");
 }
@@ -546,7 +620,7 @@ bool Declarations::isSameInC(QualType a, QualType b) {
 // Of two different types of the same kind. `is_anonymous`: they are members whose own members the class around has.
 bool Declarations::isSameTag(QualType a, QualType b, bool is_anonymous) {
   if (a->isEnum()) {
-    auto &x = static_cast<EnumDecl &>(*a->enumeration), &y = static_cast<EnumDecl &>(*b->enumeration);
+    auto &x = as<EnumDecl>(*a->enumeration), &y = as<EnumDecl>(*b->enumeration);
     if (!x.name || x.name != y.name || !complete(x) || !complete(y) || x.is_fixed != y.is_fixed ||
         underlying(a)->canonical != underlying(b)->canonical)
       return false;
@@ -555,7 +629,7 @@ bool Declarations::isSameTag(QualType a, QualType b, bool is_anonymous) {
                  y.constants, [&](const EnumConstant *d) { return c->name == d->name && c->value == d->value; });
            });
   }
-  auto &x = static_cast<Class &>(*a->record), &y = static_cast<Class &>(*b->record);
+  auto &x = as<Class>(*a->record), &y = as<Class>(*b->record);
   if (x.is_union != y.is_union || x.name != y.name || (!x.name && !is_anonymous))
     return false;
   // struct S { struct S *next; }; in two scopes.

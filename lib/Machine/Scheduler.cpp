@@ -522,33 +522,41 @@ namespace {
 // The order of the block looked at. Its operations go by their place in it when
 // the scheduler starts.
 class BlockScheduler {
+  Temp &temp;
   Block *b = nullptr;
   const RegisterSet &set;
   Positions &pos;
-  std::vector<Operation *> operations;
+  Vec<Operation *> operations;
   // What each operation waits for, in the order to compute it. Lists beyond
   // the operations of the block are left from others.
   std::vector<SmallVector<unsigned, 4>> before;
+  // Per operation, the registers needed to compute it.
+  Vec<unsigned> need;
+  Vec<unsigned> roots, order;
+  // The operations that a walk has met.
+  BitVector seen;
+  // The same of values, for addLoopCarriedOrder().
+  IdSet seen_values;
 
   // Whether v takes an allocatable register while it lives.
   bool holdsRegister(const Value &v) const { return !v.type.isState() && !set.holds(v.type); }
   // Whether op is null or not of the block.
   bool isOutside(const Operation *op) const { return !op || op->parent != b; }
   void findLocalDefinitions(const Operation &op, SmallVectorImpl<unsigned> &result) const;
-  unsigned registerNeed(const Operation &op, ArrayRef<unsigned> need) const;
-  void orderDefinitions(unsigned op, ArrayRef<unsigned> need);
-  BitVector reached(unsigned op) const;
+  unsigned registerNeed(const Operation &op) const;
+  void orderDefinitions(unsigned op);
+  bool reaches(unsigned op, unsigned target);
   SmallVector<unsigned, 4> readers(const Value &v) const;
-  bool readsFirst(unsigned reader, unsigned definition) const;
+  bool readsFirst(unsigned reader, unsigned definition);
   void putFirst(const Value &old, unsigned definition);
   void addTiedChainOrder(unsigned definition, const Value &argument);
   void addLoopCarriedOrder();
   Operation *flagInput(const Operation &op) const;
   void addFlagChainOrder();
-  std::vector<unsigned> postOrder(ArrayRef<unsigned> roots) const;
+  void addPostOrder(unsigned root);
 
 public:
-  BlockScheduler(const RegisterSet &set, Positions &pos) : set(set), pos(pos) {}
+  BlockScheduler(const RegisterSet &set, Positions &pos, Temp &temp) : temp(temp), set(set), pos(pos) {}
   void run(Block &current);
 };
 } // namespace
@@ -575,7 +583,7 @@ void BlockScheduler::findLocalDefinitions(const Operation &op, SmallVectorImpl<u
 // Sethi-Ullman: with the operands in descending order of their needs, the
 // i-th is computed while i earlier results wait. Operands from other blocks
 // are there already and count one. On a graph this is an estimate.
-unsigned BlockScheduler::registerNeed(const Operation &op, ArrayRef<unsigned> need) const {
+unsigned BlockScheduler::registerNeed(const Operation &op) const {
   SmallVector<unsigned, 8> costs;
   SmallVector<const Value *, 8> seen;
   for (Operand *o : op.operands) {
@@ -595,18 +603,20 @@ unsigned BlockScheduler::registerNeed(const Operation &op, ArrayRef<unsigned> ne
   return result;
 }
 
-// The operations that op has to come behind already.
-BitVector BlockScheduler::reached(unsigned op) const {
-  BitVector seen(operations.size());
+// Whether op has to come behind target already.
+bool BlockScheduler::reaches(unsigned op, unsigned target) {
+  seen.assign(operations.size());
   SmallVector<unsigned, 16> stack(before[op].begin(), before[op].end());
   while (!stack.empty()) {
     unsigned current = stack.pop_back_val();
+    if (current == target)
+      return true;
     if (!seen.test(current)) {
       seen.set(current);
       append_range(stack, before[current]);
     }
   }
-  return seen;
+  return false;
 }
 
 // The operations of the block that read v, by their place in it: a use list
@@ -622,9 +632,9 @@ SmallVector<unsigned, 4> BlockScheduler::readers(const Value &v) const {
 }
 
 // Whether reader of an old value may go in front of definition of the new.
-bool BlockScheduler::readsFirst(unsigned reader, unsigned definition) const {
+bool BlockScheduler::readsFirst(unsigned reader, unsigned definition) {
   return reader != definition && !operations[reader]->hasTrait(Trait::Terminator) &&
-         !is_contained(before[definition], reader) && !reached(reader).test(definition);
+         !is_contained(before[definition], reader) && !reaches(reader, definition);
 }
 
 // Put the readers of old in front of definition, which computes its next
@@ -689,26 +699,30 @@ void BlockScheduler::addLoopCarriedOrder() {
   // An update may reach the argument it reads through several joins: follow
   // the results along edges into arguments, at most 64 values.
   for (Operation *definition : operations) {
-    DenseSet<const Value *> arguments;
+    SmallVector<const Value *, 4> arguments;
     for (Operand *o : definition->operands)
       if (o->get() && o->get()->owner == b)
-        arguments.insert(o->get());
+        arguments.push_back(o->get());
     if (arguments.empty())
       continue;
     SmallVector<const Value *, 8> work(definition->results.begin(), definition->results.end());
-    DenseSet<const Value *> seen;
-    insert_range(seen, work);
-    while (!work.empty() && seen.size() <= 64) {
+    seen_values.clear();
+    for (const Value *v : work)
+      seen_values.insert(v);
+    unsigned num_seen = work.size();
+    while (!work.empty() && num_seen <= 64) {
       const Value *v = work.pop_back_val();
       for (Operand &use : v->uses()) {
         BlockEdge *edge = use.getEdge();
         if (!edge)
           continue;
         const Value *argument = edge->dest->arguments[use.number];
-        if (arguments.count(argument))
+        if (is_contained(arguments, argument))
           putFirst(*argument, pos[*definition]);
-        if (seen.insert(argument).second)
+        if (seen_values.insert(argument)) {
+          ++num_seen;
           work.push_back(argument);
+        }
       }
     }
   }
@@ -771,7 +785,7 @@ void BlockScheduler::addFlagChainOrder() {
             continue;
           for (Operation *end : ends) {
             SmallVector<unsigned, 4> &list = before[pos[*reader]];
-            if (!is_contained(list, pos[*end]) && !reached(pos[*end]).test(pos[*reader]))
+            if (!is_contained(list, pos[*end]) && !reaches(pos[*end], pos[*reader]))
               list.insert(list.begin(), pos[*end]);
           }
         }
@@ -779,37 +793,30 @@ void BlockScheduler::addFlagChainOrder() {
   }
 }
 
-// The operations that roots lead to, each behind what it waits for.
-std::vector<unsigned> BlockScheduler::postOrder(ArrayRef<unsigned> roots) const {
-  std::vector<unsigned> order;
-  order.reserve(operations.size());
-  BitVector seen(operations.size());
-  SmallVector<std::pair<unsigned, unsigned>, 16> stack;
-  for (unsigned root : roots) {
-    if (seen.test(root))
+// Add root and what it waits for to order, each behind what it waits for.
+void BlockScheduler::addPostOrder(unsigned root) {
+  if (seen.test(root))
+    return;
+  seen.set(root);
+  SmallVector<std::pair<unsigned, unsigned>, 16> stack = {{root, 0}};
+  while (!stack.empty()) {
+    auto &[op, next] = stack.back();
+    if (next == before[op].size()) {
+      order.push(temp, op);
+      stack.pop_back();
       continue;
-    seen.set(root);
-    stack.push_back({root, 0});
-    while (!stack.empty()) {
-      auto &[op, next] = stack.back();
-      if (next == before[op].size()) {
-        order.push_back(op);
-        stack.pop_back();
-        continue;
-      }
-      unsigned found = before[op][next++];
-      if (!seen.test(found)) {
-        seen.set(found);
-        stack.push_back({found, 0});
-      }
+    }
+    unsigned found = before[op][next++];
+    if (!seen.test(found)) {
+      seen.set(found);
+      stack.push_back({found, 0});
     }
   }
-  return order;
 }
 
 // Put what the operation at index reads into the order to compute it in: what
 // needs the most registers first.
-void BlockScheduler::orderDefinitions(unsigned index, ArrayRef<unsigned> need) {
+void BlockScheduler::orderDefinitions(unsigned index) {
   SmallVector<unsigned, 4> &definitions = before[index];
   if (definitions.size() < 2)
     return;
@@ -851,49 +858,66 @@ void BlockScheduler::run(Block &current) {
     return;
   if (any_of(b->outs, [](const BlockEdge *e) { return !e->operands.empty(); }))
     terminator(*b);
-  operations.assign(b->operations.begin(), b->operations.end());
+  operations.clear();
+  operations.append(temp, std::span<Operation *const>(b->operations.begin(), b->operations.size()));
   pos.setBlock(*b);
-  unsigned size = operations.size();
+  const unsigned size = operations.size();
   if (before.size() < size)
     before.resize(size);
   for (unsigned i = 0; i != size; ++i)
     findLocalDefinitions(*operations[i], before[i]);
-  std::vector<unsigned> all(size), need(size);
-  std::iota(all.begin(), all.end(), 0);
-  for (unsigned op : postOrder(all))
-    need[op] = registerNeed(*operations[op], need);
-  for (unsigned op : all)
-    orderDefinitions(op, need);
+  seen.assign(size);
+  order.clear();
+  for (unsigned i = 0; i != size; ++i)
+    addPostOrder(i);
+  need.assign(temp, size, 0);
+  for (unsigned op : order)
+    need[op] = registerNeed(*operations[op]);
+  for (unsigned i = 0; i != size; ++i)
+    orderDefinitions(i);
   addLoopCarriedOrder();
   if (!set.empty())
     addFlagChainOrder();
 
   // The roots are the operations nothing waits for: the terminator last, and
   // those whose results leave the block behind those without any.
-  BitVector used(size);
+  seen.assign(size);
   for (ArrayRef<unsigned> list : ArrayRef(before).take_front(size))
     for (unsigned op : list)
-      used.set(op);
-  std::vector<unsigned> roots;
-  for (unsigned op : all)
-    if (!used.test(op))
-      roots.push_back(op);
+      seen.set(op);
+  roots.clear();
+  for (unsigned i = 0; i != size; ++i)
+    if (!seen.test(i))
+      roots.push(temp, i);
   auto root_rank = [&](unsigned op) {
     return (operations[op]->hasTrait(Trait::Terminator) ? 2 : 0) +
            any_of(operations[op]->results, [&](const Value *r) { return holdsRegister(*r); });
   };
-  stable_sort(roots, [&](unsigned a, unsigned c) { return root_rank(a) < root_rank(c); });
-  append_range(roots, all);
-  std::vector<unsigned> schedule = postOrder(roots);
-  stable_partition(schedule.begin(), schedule.end(),
-                   [&](unsigned op) { return operations[op]->hasTrait(Trait::Unscheduled); });
-  // Values that live through the block need not lead to the terminator.
-  auto terminator = find_if(schedule, [&](unsigned op) { return operations[op]->hasTrait(Trait::Terminator); });
-  if (terminator != schedule.end())
-    std::rotate(terminator, terminator + 1, schedule.end());
-  assert(schedule.size() == size);
+  sort(roots, [&](unsigned a, unsigned c) { return std::pair(root_rank(a), a) < std::pair(root_rank(c), c); });
+  seen.assign(size);
+  order.clear();
+  for (unsigned op : roots)
+    addPostOrder(op);
+  // What is on a cycle has no root.
   for (unsigned i = 0; i != size; ++i)
-    b->operations[i] = operations[schedule[i]];
+    addPostOrder(i);
+  assert(order.size() == size);
+
+  // Values that live through the block need not lead to the terminator.
+  Operation *last = nullptr;
+  unsigned next = 0;
+  for (bool is_unscheduled : {true, false})
+    for (unsigned i : order) {
+      Operation *op = operations[i];
+      if (op->hasTrait(Trait::Unscheduled) != is_unscheduled)
+        continue;
+      if (!last && op->hasTrait(Trait::Terminator))
+        last = op;
+      else
+        b->operations[next++] = op;
+    }
+  if (last)
+    b->operations[next] = last;
 }
 
 std::string scheduleFunction(MIFunction &f, const DomTree &dt, const ScheduleOptions &options) {
@@ -903,12 +927,13 @@ std::string scheduleFunction(MIFunction &f, const DomTree &dt, const ScheduleOpt
   // pass left an operation in its block says nothing.
   sortIntoDefinitionOrder(f);
   Positions pos(f);
-  BlockScheduler scheduler(unspillable, pos);
+  BlockScheduler scheduler(unspillable, pos, f.alloc.temp);
   for (Block *b : f.blocks) {
     scheduler.run(*b);
     fixRanges(*b, unspillable, pos);
     fixRanges(*b, single, pos);
   }
+  f.alloc.temp.reset();
   if (!unspillable.empty() && !f.blocks.empty()) {
     if (std::string problem = FlagRepair(f, dt, unspillable, options, pos).run(); !problem.empty())
       return problem;

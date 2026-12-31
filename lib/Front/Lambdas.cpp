@@ -10,13 +10,13 @@ static bool isInParameterOfClass(const LambdaTree &l) {
   const Scope *s = l.own ? l.record->scope->parent : l.record->scope;
   while (s->kind == Scope::Params || s->kind == Scope::TemplateParams)
     s = s->parent;
-  return s->kind == Scope::Class && !s->real && !as<ClassTree>(s->owner)->is_lambda;
+  return s->kind == Scope::Class && !s->real() && !as<ClassTree>(s->owner)->is_lambda;
 }
 
 // The class of the lambda, without its captures.
 Class *Lambdas::createClass(const Cx &cx, const LambdaTree &l, const Env *env, SourceLoc loc) {
   const Decl *const owner = cx.default_of;
-  const auto *param = owner && owner->kind == DeclKind::Variable ? static_cast<const Variable *>(owner) : nullptr;
+  const auto *param = owner && owner->kind == DeclKind::Variable ? as<Variable>(owner) : nullptr;
   Fn *const f = owner ? nullptr : cx.function();
   DeclScope *scope = nullptr;
   if (owner) {
@@ -29,10 +29,10 @@ Class *Lambdas::createClass(const Cx &cx, const LambdaTree &l, const Env *env, S
       if (e->kind == Env::OfClass)
         scope = &e->cls->members;
     if (!scope)
-      scope =
-          cx.initialized_variable && cx.initialized_variable->scope ? cx.initialized_variable->scope : &u.global_names;
+      scope = cx.initialized_variable && cx.initialized_variable->scope ? cx.initialized_variable->scope
+                                                                        : u.lookup.scopeOf(l.record->scope);
   }
-  auto *r = static_cast<Class *>(u.decls.create(cx, *l.record, env, scope));
+  auto *r = as<Class>(u.decls.create(cx, *l.record, env, scope));
   if (!r)
     return nullptr;
   r->loc = loc;
@@ -51,8 +51,7 @@ Class *Lambdas::createClass(const Cx &cx, const LambdaTree &l, const Env *env, S
         f->linkage == Linkage::External && (f->is_inline || f->is_linkonce) ? Linkage::External : Linkage::Internal;
   } else if (!r->is_local) {
     r->linkage = Linkage::Internal;
-    if (const auto *v = static_cast<const Variable *>(cx.initialized_variable);
-        v && v->is_linkonce && !cx.is_in_capture)
+    if (const auto *v = as<Variable>(cx.initialized_variable); v && v->is_linkonce && !cx.is_in_capture)
       r->context = v, r->linkage = v->linkage;
   }
   return r;
@@ -75,7 +74,7 @@ bool Lambdas::capture(const Cx &cx, const Cx &own, const Cx &inside, const Captu
   BodyState::Lambda &l = *inside.state->lambda;
   const SourceLoc loc = cx.loc(c.extent);
   if (c.is_this) {
-    const QualType type = u.operators.thisTypeIn(cx);
+    const QualType type = u.operators.thisTypeIn(cx, c.is_star_this);
     if (!type)
       return cx.failTo(loc, "'this' cannot be captured in this context");
     return u.operators.addCapture(inside, nullptr, c.is_star_this ? type.element() : type, loc);
@@ -90,7 +89,6 @@ bool Lambdas::capture(const Cx &cx, const Cx &own, const Cx &inside, const Captu
       Var *v = u.init.createLocal(cx, type, t.name, loc);
       v->tree = &t, v->env = own.env;
       v->function = cx.function();
-      v->is_pack_element = c.is_expansion;
       const unsigned outer_temporaries = std::exchange(cx.state->num_temporaries, 0);
       Cx init = element;
       init.is_in_capture = true;
@@ -128,8 +126,8 @@ bool Lambdas::capture(const Cx &cx, const Cx &own, const Cx &inside, const Captu
       return false;
     if (!d || d->kind != DeclKind::Variable)
       return cx.failTo(loc, name + " in capture list does not name a variable");
-    const auto &v = static_cast<const Variable &>(*d);
-    if (!v.is_local && !v.is_parameter && v.alias == NodeId::None)
+    const auto &v = as<Variable>(*d);
+    if (!v.is_local && !v.is_parameter && v.alias() == NodeId::None)
       return cx.failTo(loc, name + " cannot be captured because it does not have automatic storage duration");
     QualType type = c.by_reference          ? u.operators.typeInContext(v, cx)
                     : v.type->isReference() ? v.type.element()
@@ -193,7 +191,8 @@ static bool isInside(const Symbol &s, const Scope &scope) {
 // Of a class, as a name without an object that needs "this".
 static bool needsThis(Unit &u, std::span<Decl *const> found) {
   return std::ranges::any_of(found, [&](Decl *d) {
-    if (!d->scope || d->scope->kind != DeclScope::Class)
+    d = targetOf(d);
+    if (!d || !d->scope || d->scope->kind != DeclScope::Class)
       return false;
     const Function *f = isFunctionLike(d) ? u.overloading.signatureOf(*d) : nullptr;
     return d->kind == DeclKind::Field || (f && (!f->is_static_member || f->hasExplicitObject()));
@@ -213,15 +212,41 @@ bool Lambdas::callsStatic(const Cx &cx, const ExprTree &call, const LambdaTree &
   if (!is_known)
     return false;
   Attempt attempt(cx.unevaluated());
-  const NodeId callee = u.exprs.check(attempt.cx, *call.a);
+  const NodeId callee = u.exprs.check(attempt.cx, *call.a());
   SmallVector<NodeId> args;
-  if (callee == Bad || !cx.node(callee).is(NodeKind::OverloadSet) || !u.exprs.checkList(attempt.cx, call.list, args))
+  if (callee == Bad || !cx.node(callee).is(NodeKind::OverloadSet) || !u.exprs.checkList(attempt.cx, call.list(), args))
     return false;
   const Overloads o = u.overloads[uint32_t(cx.node(callee).b)];
   SmallVector<Decl *> found;
   u.overloading.collectOverloads(o.decls, found);
   const Function *f = u.overloading.resolve(attempt.cx, found, cx.node(callee).a, args, o.args, o.has_args, "", loc);
   return f && f->is_static_member && !f->hasExplicitObject();
+}
+
+// What the operator of a generic lambda captures where it does not depend on its parameters: in its body, or in
+// `expressions` of lambdas in it, whose bodies the check of this one leaves out. False if that is not known.
+static bool checkOpen(Unit &u, const Cx &inside, const LambdaTree &l, std::span<const ExprTree *const> expressions,
+                      std::vector<Capture> &captures) {
+  Fn &f = *inside.function();
+  const Fn before = f;
+  Errors quiet(u);
+  Body body;
+  BodyState state{body, &f};
+  BodyState::Lambda lambda = *inside.state->lambda;
+  lambda.is_open = true;
+  state.lambda = &lambda;
+  Cx cx = u.decls.contextOf(f, state, quiet);
+  cx.pack_index = inside.pack_index, cx.instance_depth = inside.instance_depth;
+  cx.is_instance = inside.is_instance, cx.is_discarded = true;
+  bool is_valid = true;
+  if (expressions.empty())
+    is_valid = u.stmts.functionBody(cx, f, *l.call) != Bad;
+  for (const ExprTree *e : expressions)
+    is_valid &= u.init.fullExpression(cx, u.exprs.check(cx, *e)) != Bad;
+  is_valid &= !quiet.has_failed;
+  f = before;
+  captures = std::move(lambda.captures);
+  return is_valid;
 }
 
 // What an instance of a generic lambda may need of the objects around has to be captured before there is one. `inside`:
@@ -238,46 +263,97 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
     bool is_from_last = false;
     // Whose function it is.
     const ExprTree *call = nullptr;
+    // The full-expression depends on parameters of the lambda.
+    bool is_dependent = false;
+    // In a lambda in the body: the full-expression, if it can be checked by itself.
+    std::vector<const ExprTree *> alone = {};
   };
   bool is_from_last = false;
   const ExprTree *call = nullptr;
   std::vector<Named> named;
   NameWalker walker;
   walker.with_operands = false;
+  // A<c>::f(x) takes the value of c, whatever x is.
+  std::vector<Extent> constant_args;
   walker.name = [&](const NameTree &n) {
+    const DeclTree *const pattern = n.has_args && n.symbol && n.symbol->kind == SymbolKind::Template
+                                        ? as<TemplateTree>(n.symbol->tree)->pattern
+                                        : nullptr;
+    if (pattern && pattern->kind != DeclTreeKind::Function)
+      for (const ArgTree &a : n.args())
+        if (a.value && !(inside.function()->env->open & a.value->mask))
+          constant_args.push_back(a.value->extent);
+    if (std::ranges::any_of(constant_args,
+                            [&](const Extent &e) { return e.first <= n.extent.at && n.extent.at <= e.last; }))
+      return;
     if (!n.symbol || (!isInside(*n.symbol, *l.record->inner) && !(l.own && n.symbol->function() == l.own)))
-      named.push_back({&n, n.extent.at, 0, is_from_last, call && call->a->name == &n ? call : nullptr});
+      named.push_back({&n, n.extent.at, 0, is_from_last, call && call->a()->name == &n ? call : nullptr});
   };
-  walker.full_expression = [&](uint32_t first, uint32_t last) {
+  const Env *const env = inside.function()->env;
+  // Those around, and those of this lambda and of generic ones in it.
+  const DepthMask parameters = env->open | (~listsBelow(l.call_template->depth) & ~UsesFrame);
+  // Whether the check of an expression of a nested lambda needs nothing that this lambda declares.
+  auto stands_alone = [&](const ExprTree &e) {
+    bool is_known = true;
+    NameWalker names;
+    names.name = [&](const NameTree &n) { is_known &= !n.symbol || !isInside(*n.symbol, *l.record->inner); };
+    names.expression = [&](const ExprTree &part) {
+      return is_known &= part.kind != ExprKind::Lambda && part.kind != ExprKind::Statement;
+    };
+    names.walk(&e);
+    return is_known;
+  };
+  unsigned nesting = 0;
+  walker.full_expression = [&](std::span<const ExprTree *const> list, DepthMask mask) {
+    const uint32_t first = list.front()->extent.first, last = list.back()->extent.last;
     for (size_t i = named.size(); i-- && named[i].at >= first;)
-      if (!named[i].last)
-        named[i].last = last;
+      if (!named[i].last) {
+        named[i].last = last, named[i].is_dependent = mask & parameters;
+        if (nesting && !named[i].is_dependent &&
+            std::ranges::all_of(list, [&](const ExprTree *e) { return stands_alone(*e); }))
+          named[i].alone.assign(list.begin(), list.end());
+        else
+          named[i].is_dependent |= nesting > 0;
+      }
   };
   walker.expression = [&](const ExprTree &e) {
     switch (e.kind) {
     case ExprKind::This:
       named.push_back({nullptr, e.extent.at});
       return true;
-    case ExprKind::Lambda:
+    case ExprKind::Lambda: {
+      const size_t first = named.size();
       for (const CaptureTree &c : e.lambda->captures)
         if (c.is_this)
           named.push_back({nullptr, c.extent.at});
         else if (c.name)
-          walker.name(*c.name), walker.full_expression(c.extent.first, c.extent.first);
-      return true;
+          walker.name(*c.name);
+      // The closure has what it captures by name.
+      for (size_t i = first; i != named.size(); ++i)
+        named[i].last = named[i].at, named[i].is_dependent = true;
+      const size_t first_of_body = named.size();
+      ++nesting;
+      walker.walk(*e.lambda);
+      --nesting;
+      // What no full-expression is around.
+      for (size_t i = first_of_body; i != named.size(); ++i)
+        if (!named[i].last)
+          named[i].is_dependent = true;
+      return false;
+    }
     case ExprKind::Fold: {
-      walker.walk(e.b);
+      walker.walk(e.b());
       const bool outer = std::exchange(is_from_last, !e.is_left);
-      walker.walk(e.a);
+      walker.walk(e.a());
       is_from_last = outer;
       return false;
     }
     case ExprKind::Call:
-      call = e.a->kind == ExprKind::Name ? &e : nullptr;
+      call = e.a()->kind == ExprKind::Name ? &e : nullptr;
       return true;
     case ExprKind::Member:
       // The member itself is no name of a variable.
-      walker.walk(e.a), walker.walk(e.name->args());
+      walker.walk(e.a()), walker.walk(e.name->args());
       return false;
     case ExprKind::Query:
       return !((e.op == Tok::Sizeof || e.op == Tok::Noexcept) && cx.base[e.extent.first + 1].is(Tok::LParen));
@@ -304,10 +380,30 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
   // The members are in the order of clang: "this" (null) counts where it is named, a variable behind the
   // full-expression.
   std::vector<std::pair<uint32_t, const Variable *>> used;
+  // Reading a constant needs no object. In an expression that depends on the parameters each name counts.
+  State open_body = State::Unknown;
+  std::vector<Capture> in_open_body;
+  auto needs_object = [&](Variable &v, std::span<const ExprTree *const> alone) {
+    ConstantValue value;
+    if (!u.constants.constantOf(v, value) && !(v.is_constexpr && v.type->isAggregate()))
+      return true;
+    auto captures_it = [&](const std::vector<Capture> &captures) {
+      return std::ranges::any_of(captures, [&](const Capture &c) { return c.variable == &v; });
+    };
+    if (!alone.empty()) {
+      std::vector<Capture> captures;
+      return !checkOpen(u, inside, l, alone, captures) || captures_it(captures);
+    }
+    if (open_body == State::Unknown)
+      open_body = checkOpen(u, inside, l, {}, in_open_body) ? State::Known : State::Failed;
+    return open_body == State::Failed || captures_it(in_open_body);
+  };
   auto use_variable = [&](const Decl &d, const Named &n) {
-    const auto &v = static_cast<const Variable &>(d);
-    if (d.kind == DeclKind::Variable && (v.is_local || v.is_parameter || v.alias != NodeId::None) &&
-        !u.init.containsAuto(v.type))
+    if (d.kind != DeclKind::Variable)
+      return;
+    auto &v = const_cast<Variable &>(as<Variable>(d));
+    if ((v.is_local || v.is_parameter || v.alias() != NodeId::None) && !u.init.containsAuto(v.type) &&
+        (n.is_dependent || needs_object(v, n.alone)))
       used.push_back({std::max(n.at, n.last) * 2 + 1, &v});
   };
   for (const Named &x : named) {
@@ -322,7 +418,7 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
         // A::f may be a member of the object.
         Attempt attempt(cx);
         if (const Fn *f = cx.function(); f && f->parent && n->id)
-          u.lookup.findMembers(attempt.cx, static_cast<Class &>(*f->parent), n->id, found, loc);
+          u.lookup.findMembers(attempt.cx, as<Class>(*f->parent), n->id, found, loc);
         is_member = needsThis(u, found);
       } else if (n->symbol && n->symbol->is_local) {
         const bool is_whole =
@@ -342,8 +438,8 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
       }
       if (!is_member)
         for (const Decl *d : found) {
-          if (d->kind == DeclKind::Pack && static_cast<const PackDecl *>(d)->is_variable) {
-            for (const Decl *e : static_cast<const PackDecl *>(d)->elements)
+          if (d->kind == DeclKind::Pack && as<PackDecl>(d)->is_variable) {
+            for (const Decl *e : as<PackDecl>(d)->elements)
               use_variable(*e, x);
           } else if (!(d->scope && d->scope->kind == DeclScope::Class)) {
             use_variable(*d, x);
@@ -401,15 +497,17 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
   Decl *const member = u.lookup.memberAt(r, *l.call->symbol);
   if (!member)
     return Bad;
-  Tmpl *const tmpl = l.call_template ? static_cast<Tmpl *>(member) : nullptr;
-  if (tmpl ? !u.decls.typed(*tmpl) : !u.decls.typed(static_cast<Fn &>(*member)))
+  Tmpl *const tmpl = l.call_template ? as<Tmpl>(member) : nullptr;
+  if (tmpl ? !u.decls.typed(*tmpl) : !u.decls.typed(as<Fn>(*member)))
     return cx.failed() ? Bad : cx.follow(loc, "invalid declaration of a lambda expression");
-  Fn &f = static_cast<Fn &>(tmpl ? *tmpl->function : *member);
+  Fn &f = as<Fn>(tmpl ? *tmpl->function : *member);
   f.is_inline = f.has_inline_keyword = f.is_defined = true;
   f.access = member->access = Access::Public;
   r.call_operator = &f, r.call_template = tmpl;
   if (tmpl) {
-    tmpl->is_lambda = true;
+    // The names of the lambda and of its conversion to a pointer show the clauses.
+    if (tmpl->has_requires_clause || f.has_requires_clause)
+      u.encoding.encodeConstraints(f, tmpl);
   } else {
     f.linkage = r.linkage;
     f.is_linkonce = f.linkage == Linkage::External;
@@ -420,7 +518,7 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
   if (tmpl) {
     u.classes.createThis(f);
     Cx inside = cx;
-    inside.state = &state;
+    inside.state = &state, inside.is_unevaluated = false;
     if (!captureNamed(cx, inside, l, loc))
       return Bad;
     // Constants and bindings that an instance uses are nodes of the body around it.
@@ -445,8 +543,10 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
         cx.errors->silence();
       return Bad;
     }
-    f.body = body.release();
+    u.setBody(f, std::move(body));
     u.checkUnused(f);
+    if (l.call->type->function->noexcept_value)
+      u.unchecked.push(&f);
   }
 
   // The class is complete now, and has its object.
@@ -490,7 +590,7 @@ static Fn &createConversion(Unit &u, Class &c, Function &op) {
       u.types.method(u.types.function(op.type.element(), op.type.raw()->params, true, op.type->is_variadic), 0, 0,
                      op.type.isNoexcept());
   Fn *invoke = create(FunctionKind::Plain, "__invoke", type);
-  u.decls.makeParameters(static_cast<Fn &>(op));
+  u.decls.makeParameters(as<Fn>(op));
   std::vector<Variable *> params;
   for (const Variable *p : op.params) {
     Var *v = u.create<Var>(DeclKind::Variable, p->loc, u.lookup.special("{argument}"), p->type);
@@ -504,8 +604,14 @@ static Fn &createConversion(Unit &u, Class &c, Function &op) {
   invoke->is_static_member = true;
   const QualType pointer = u.types.function(u.types.pointerTo(type), {}, true, false);
   Fn *conversion = create(FunctionKind::Conversion, "operator type", u.types.method(pointer, QualType::Const, 0, true));
-  op.lambda_link = conversion, conversion->lambda_link = invoke, invoke->lambda_link = &op;
+  u.lambdas.link(op, *conversion, *invoke);
   return *conversion;
+}
+
+void Lambdas::link(Function &op, Function &conversion, Function &invoke) {
+  op.ownRare(u.arena).lambda_link = &conversion;
+  conversion.ownRare(u.arena).lambda_link = &invoke;
+  invoke.ownRare(u.arena).lambda_link = &op;
 }
 
 Function *Lambdas::conversionOf(const Cx &cx, Class &r, QualType to) {
@@ -514,10 +620,10 @@ Function *Lambdas::conversionOf(const Cx &cx, Class &r, QualType to) {
   const QualType type = to.element(), own = r.call_operator->type;
   const QualType wanted = u.types.method(u.types.function(type.element(), type->params, true, type->is_variadic),
                                          own->method_quals, 0, false);
-  Fn *op = u.deduction.fromType(cx, static_cast<Tmpl &>(*r.call_template), {}, wanted);
+  Fn *op = u.deduction.fromType(cx, as<Tmpl>(*r.call_template), {}, wanted);
   if (!op)
     return nullptr;
-  return op->lambda_link ? op->lambda_link : &createConversion(u, r, *op);
+  return op->lambda_link() ? op->lambda_link() : &createConversion(u, r, *op);
 }
 
 void Lambdas::synthesize(const Cx &cx, Fn &f, SmallVector<NodeId> &statements) {
@@ -526,10 +632,10 @@ void Lambdas::synthesize(const Cx &cx, Fn &f, SmallVector<NodeId> &statements) {
       statements.push_back(s);
   };
   if (f.function_kind == FunctionKind::Conversion) {
-    const NodeId pointer = u.operators.addressOfFunction(cx, *f.lambda_link, 0, f.loc);
+    const NodeId pointer = u.operators.addressOfFunction(cx, *f.lambda_link(), 0, f.loc);
     return add(pointer == Bad ? Bad : u.classes.statement(cx, NodeKind::Return, f.loc, pointer));
   }
-  Function &op = *f.lambda_link;
+  Function &op = *f.lambda_link();
   SmallVector<NodeId> args;
   for (Variable *p : f.params) {
     args.push_back(u.classes.forwardParameter(cx, *p, f.loc));

@@ -43,7 +43,7 @@ template <class Fn> bool Interpreter::statementExpression(const Node &n, Fn fn) 
 // Whether the address of the object may be null.
 static bool isWeak(const ConstantObject &o) {
   return o.decl && o.kind != ConstantObject::Temporary && o.decl->kind != DeclKind::Label &&
-         static_cast<const Entity *>(o.decl)->attrs.weak;
+         as<Entity>(o.decl)->attrs.weak;
 }
 
 bool Interpreter::isTrue(const ConstantValue &v, QualType type, bool &out, SourceLoc loc) {
@@ -91,7 +91,7 @@ bool Interpreter::condition(NodeId id, bool &out) {
 
 // The object of a CompoundLiteral.
 bool Interpreter::temporaryObject(const Node &n, Place &out) {
-  const Variable &v = *static_cast<const Variable *>(n.decl);
+  const Variable &v = *as<Variable>(n.decl);
   if (!v.is_local) {
     if (v.has_dynamic_init && is_folding)
       return fail(n.loc, "a temporary that is set at run time");
@@ -101,13 +101,13 @@ bool Interpreter::temporaryObject(const Node &n, Place &out) {
     if (o.state != ConstantObject::Unknown)
       return o.state != ConstantObject::Failed || fail(n.loc, "a temporary that is no constant");
     o.state = ConstantObject::Evaluating;
-    const bool is_known = initializeObject(out, n.a);
+    const bool is_known = initialize(out, n.a);
     o.state = is_known ? ConstantObject::Known : ConstantObject::Failed;
     return is_known;
   }
   out = {create(ConstantObject::Temporary, sizeOf(n.type)), 0};
   out.object->decl = &v, out.object->type = v.type;
-  if (!initializeObject(out, n.a))
+  if (!initialize(out, n.a))
     return false;
   QualType element = v.type;
   while (element->isArray())
@@ -127,7 +127,7 @@ const Variable *Interpreter::capturedBy(NodeId member) const {
   if (!closure.is(NodeKind::DeclRef) || std::any_of(frame->locals.begin(), frame->locals.end(),
                                                     [&](const Local &l) { return l.variable == closure.decl; }))
     return nullptr;
-  return host.capturedVariable(static_cast<const Field &>(*n.decl));
+  return host.capturedVariable(as<Field>(*n.decl));
 }
 
 bool Interpreter::capturedPlace(const Variable &v, Place &out, SourceLoc loc) {
@@ -141,12 +141,12 @@ bool Interpreter::place(NodeId id, Place &out) {
   switch (n.kind) {
   case NodeKind::DeclRef: {
     if (n.decl->kind == DeclKind::Function) {
-      out = {&functionObject(static_cast<const Function &>(*n.decl)), 0};
+      out = {&functionObject(as<Function>(*n.decl)), 0};
       return true;
     }
     if (n.decl->kind != DeclKind::Variable)
       return fail(n.loc, "use of this name");
-    const auto *v = static_cast<const Variable *>(n.decl);
+    const auto *v = as<Variable>(n.decl);
     for (size_t i = frame->locals.size(); i--;)
       if (frame->locals[i].variable == v) {
         out = frame->locals[i].place;
@@ -186,7 +186,8 @@ bool Interpreter::place(NodeId id, Place &out) {
       return capturedPlace(*v, out, n.loc);
     if (!(node(n.a).isLValue() ? place(n.a, out) : aggregate(n.a, out)))
       return false;
-    const auto &field = static_cast<const Field &>(*n.decl);
+    const auto &field = as<Field>(*n.decl);
+    out.is_mutable |= field.is_mutable && !out.object->is_own && out.object->state != ConstantObject::Evaluating;
     if (const Record *r = typeOf(n.a)->record; r->is_union)
       if (const Field *active = out.object->activeMember(uint64_t(out.offset), *r))
         out.is_inactive |= active != &field;
@@ -229,6 +230,11 @@ bool Interpreter::place(NodeId id, Place &out) {
     if (!place(n.a, out))
       return false;
     out.offset -= int64_t(n.type->record->bases[uint32_t(n.b)].offset);
+    if (const ConstantObject &o = *out.object; o.kind != ConstantObject::Foreign && o.type)
+      if (const uint64_t size = o.is_array ? sizeOf(o.type) : 0;
+          out.offset < 0 ||
+          !mayHaveObject(o.type, size ? uint64_t(out.offset) % size : uint64_t(out.offset), *n.type->record))
+        return fail(n.loc, "a conversion to a class that the object does not have");
     return true;
   case NodeKind::MemberAccess: {
     ConstantValue v;
@@ -301,13 +307,6 @@ bool Interpreter::aggregate(NodeId id, Place &out) {
   }
 }
 
-bool Interpreter::initializeObject(const Place &to, NodeId id) {
-  const bool was_in_transition = std::exchange(to.object->is_in_transition, true);
-  const bool is_done = initialize(to, id);
-  to.object->is_in_transition = was_in_transition;
-  return is_done;
-}
-
 // Nothing else refers to `to` yet.
 bool Interpreter::initialize(const Place &to, NodeId id) {
   const Node n = node(id);
@@ -318,7 +317,9 @@ bool Interpreter::initialize(const Place &to, NodeId id) {
     return initializeList(to, n);
   case NodeKind::String: {
     const StringLiteral s = frame->body.strings[uint32_t(n.a)];
-    return copyBytes(to, {&stringObject(s), 0}, s.bytes.size(), n.loc);
+    const uint64_t size = s.bytes.size(), whole = sizeOf(n.type);
+    return copyBytes(to, {&stringObject(s), 0}, size, n.loc) &&
+           (whole <= size || setZero({to.object, to.offset + int64_t(size)}, whole - size, n.type, n.loc));
   }
   case NodeKind::Construct:
     return construct(n, to);
@@ -345,7 +346,7 @@ bool Interpreter::initialize(const Place &to, NodeId id) {
       return false;
     ConstantObject &o = *to.object;
     if (n.decl) {
-      const auto &f = static_cast<const Function &>(*targetOf(const_cast<Decl *>(n.decl)));
+      const auto &f = as<Function>(*targetOf(const_cast<Decl *>(n.decl)));
       o.relocations.insert(o.firstFrom(to.offset), {uint64_t(to.offset), &functionObject(f)});
     }
     const int64_t adjustment = int32_t(uint32_t(n.b));
@@ -403,7 +404,8 @@ static const Field *initializedMember(const Record &r, const Init &init, QualTyp
   const Field *found = nullptr;
   for (const Field *f : r.fields) {
     const bool is_same = init.bit_field ? f == init.bit_field : f->type->canonical == type->canonical;
-    if (is_same ? found != nullptr : f->type->isAggregate())
+    const bool may_have_it = f->type->isAggregate() && (!type->isScalar() || mayHaveNumber(f->type, 0, type));
+    if (is_same ? found != nullptr : may_have_it)
       return nullptr;
     if (is_same)
       found = f;
@@ -420,7 +422,15 @@ bool Interpreter::initializeList(const Place &to, const Node &n) {
     frame->opaques.push_back({n.a, pointerTo(to)});
   if (!setZero(to, size, n.type, n.loc))
     return false;
-  // The object is the only one that a list can fill: later parts do not see those before as set.
+  std::optional<Transition> transition;
+  if (n.type->isRecord())
+    transition.emplace(*this, to, *n.type->record);
+  // Until it is initialized, a part has no value for those before it.
+  ConstantObject &o = *to.object;
+  for (const Init &init : std::span(frame->body.inits.begin() + uint32_t(n.b), uint32_t(n.c)))
+    if (const QualType type = typeOf(init.value); !init.bit_field && isComplete(type) && !type->isVoid())
+      if (const uint64_t at = uint64_t(to.offset) + init.offset; at < o.size)
+        std::fill_n(o.is_set + at, std::min(copiedSize(type), o.size - at), 0);
   for (uint32_t i = 0; i != uint32_t(n.c); ++i) {
     const Init init = frame->body.inits[uint32_t(n.b) + i];
     if (!initialize({to.object, to.offset + int64_t(init.offset), init.bit_field}, init.value))
@@ -505,6 +515,14 @@ bool Interpreter::pointerAdd(const ConstantValue &p, __int128 count, QualType po
   return true;
 }
 
+// Whether two literals can share their bytes so that both addresses are the same.
+static bool canOverlap(const ConstantObject &x, const ConstantObject &y, int64_t distance) {
+  for (int64_t i = std::max<int64_t>(distance, 0), end = std::min<int64_t>(x.size, y.size + distance); i < end; ++i)
+    if (x.bytes[i] != y.bytes[i - distance])
+      return false;
+  return true;
+}
+
 bool Interpreter::comparePointers(NodeKind op, const ConstantValue &a, const ConstantValue &b, ConstantValue &out,
                                   SourceLoc loc) {
   const bool is_equality = op == NodeKind::Equal || op == NodeKind::NotEqual;
@@ -518,8 +536,9 @@ bool Interpreter::comparePointers(NodeKind op, const ConstantValue &a, const Con
       return fail(loc, "comparison with the address of an object that is not known");
     if (isWeak(*x.object))
       return fail(loc, "comparison of the address of a weak symbol");
-    // One may be behind the other; and literals may share their bytes.
-    if (y.object && ((x.object->kind == ConstantObject::String && y.object->kind == ConstantObject::String) ||
+    // One may be behind the other.
+    if (y.object && ((x.object->kind == ConstantObject::String && y.object->kind == ConstantObject::String &&
+                      canOverlap(*x.object, *y.object, int64_t(x.bits) - int64_t(y.bits))) ||
                      (x.object->size && x.bits == x.object->size && !y.bits) ||
                      (y.object->size && y.bits == y.object->size && !x.bits)))
       return fail(loc, "comparison of addresses that is not specified");
@@ -586,6 +605,8 @@ bool Interpreter::arithmetic(const Node &n, QualType type, QualType result, cons
     return fail(n.loc, n.is(NodeKind::Div) && !SoftFloat(formatOf(type)).isNaN(b.bits)
                            ? "division by zero"
                            : "arithmetic with the result NaN");
+  if (n.is(NodeKind::Shl) && losesBits(n, a, b, type) && !failIfStrict(n.loc, "a shift of a signed number"))
+    return false;
   if (wraps || is_comparison || a.kind != ConstantValue::Int || !result->isInteger() || !isSigned(result))
     return true;
   return !overflows(n.kind, a, b, out) || fail(n.loc, "overflow of a signed number");
@@ -668,6 +689,36 @@ bool Interpreter::vectorBuiltin(const Place &to, const Node &n) {
   return true;
 }
 
+// Whether constant expressions can use __builtin_bit_cast from and to the type.
+static bool hasOnlyBits(QualType type) {
+  type = elementOf(type);
+  if (!type->isRecord())
+    return !type->isPointer() && !type->isMemberPointer() && !type->isReference();
+  const Record &r = *type->record;
+  return !r.is_union && std::ranges::all_of(r.bases, [](const BaseClass &b) { return hasOnlyBits(b.record->type); }) &&
+         std::ranges::all_of(r.fields, [](const Field *f) { return hasOnlyBits(f->type) && !f->type.isVolatile(); });
+}
+
+bool Interpreter::checkRule(const Node &n) {
+  switch (CastRule(n.extra)) {
+  case AnyCast:
+    return true;
+  case ReinterpretCast:
+    return failIfStrict(n.loc, "a reinterpret_cast");
+  case CastOfBits:
+    return (hasOnlyBits(typeOf(n.a).element()) && hasOnlyBits(n.type.element())) ||
+           failIfStrict(n.loc, "a bit_cast of a pointer or union");
+  case CastFromVoid:
+    for (const Frame *f = frame; f; f = f->caller)
+      if (f->function && f->function->parent && f->function->parent->name)
+        if (const std::string_view name = f->function->parent->name->name;
+            name == "allocator" || name == "source_location")
+          return true;
+    return failIfStrict(n.loc, "a cast from 'void *'");
+  }
+  return true;
+}
+
 bool Interpreter::cast(const Node &n, ConstantValue &out) {
   const QualType from = typeOf(n.a);
   if (n.type->isBool()) {
@@ -682,8 +733,12 @@ bool Interpreter::cast(const Node &n, ConstantValue &out) {
     return false;
   if (from->isMemberPointer() || v.kind == ConstantValue::Address) {
     out = v;
+    if (!checkRule(n))
+      return false;
     return (n.type->isPointerLike() || n.type->isMemberPointer()) || fail(n.loc, "an address as a number");
   }
+  if (!checkRule(n))
+    return false;
   return castValue(v, from, n.type, out) || fail(n.loc, "a conversion whose result is not defined");
 }
 
@@ -812,7 +867,7 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
   switch (n.kind) {
   case NodeKind::IntConst:
     out = {.bits = n.int_value};
-    return true;
+    return !n.type->isPointer() || !n.int_value || failIfStrict(n.loc, "a number as an address");
   case NodeKind::FloatConst:
     out = {.kind = ConstantValue::Float, .bits = n.int_value};
     return true;
@@ -824,10 +879,13 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
       }
     return fail(n.loc, "a value that is not known");
   case NodeKind::Load: {
-    const Node &object = node(n.a);
+    // Copied: the evaluation can add nodes.
+    const Node object = node(n.a);
     if (object.is(NodeKind::Assign) && !isEvaluatedInMemory(object.type))
       return assign(object, nullptr, out);
     Place p;
+    if (const Variable *v = object.type->isReference() ? capturedBy(n.a) : nullptr)
+      return capturedPlace(*v, p, n.loc) && (out = pointerTo(p), true);
     const bool is_volatile = object.type.isVolatile();
     if (!place(n.a, p))
       return false;
@@ -856,7 +914,7 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
     return true;
   }
   case NodeKind::VTableAddress: {
-    const auto &r = static_cast<const Record &>(*n.decl);
+    const auto &r = as<Record>(*n.decl);
     out = pointerTo({&tableObject(r, vtablePointers(r)[uint32_t(n.a)].base), 0});
     return true;
   }
@@ -900,7 +958,7 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
     out = {.bits = ~Int(0)};
     if (!n.decl)
       return true;
-    const auto &field = static_cast<const Field &>(*targetOf(const_cast<Decl *>(n.decl)));
+    const auto &field = as<Field>(*targetOf(const_cast<Decl *>(n.decl)));
     out.bits = Int(__int128(int64_t(field.offset) + int32_t(uint32_t(n.b))));
     return true;
   }
@@ -1033,7 +1091,7 @@ bool Interpreter::discard(NodeId id) {
   case NodeKind::FullExpr:
     return fullExpression(n, [&](NodeId e) { return discard(e); });
   case NodeKind::Destroy: {
-    const auto &destructor = static_cast<const Function &>(*n.decl);
+    const auto &destructor = as<Function>(*n.decl);
     return place(n.a, p) && destroyObject(destructor, p, n.extra, n.loc);
   }
   case NodeKind::Delete:
@@ -1111,11 +1169,11 @@ bool Interpreter::newObject(const Node &n, ConstantValue &out) {
     p.object->is_array = info.count != NodeId::None, p.object->type = info.type;
     ++num_heap;
   }
-  if (info.init != NodeId::None && !initializeObject(p, info.init))
+  if (info.init != NodeId::None && !initialize(p, info.init))
     return false;
   if (info.filler != NodeId::None)
     for (uint64_t i = info.num_inits; i < count; ++i)
-      if (!step(n.loc) || !initializeObject({p.object, p.offset + int64_t(i * size)}, info.filler))
+      if (!step(n.loc) || !initialize({p.object, p.offset + int64_t(i * size)}, info.filler))
         return false;
   out = pointerTo(p);
   return true;
@@ -1135,6 +1193,9 @@ bool Interpreter::deleteObject(const Node &n) {
   ConstantObject &o = *p.object;
   if (o.kind != ConstantObject::Heap || !o.is_alive || o.is_raw || o.is_array != bool(n.extra & DeleteArray))
     return fail(n.loc, "delete of something that is not from new");
+  if (type->isRecord() && o.type && o.type->isRecord() && o.type->record != type->record &&
+      (n.extra & DeleteArray || !type->record->destructor || !type->record->destructor->is_virtual))
+    return fail(n.loc, "delete of an object of another class");
   if (n.extra & DeleteArray) {
     const uint64_t size = sizeOf(type);
     for (uint64_t i = size ? o.size / size : 0; i--;)
@@ -1212,6 +1273,7 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
   case Builtin::memcpy:
   case Builtin::memmove:
   case Builtin::memcpy_inline:
+  case Builtin::strchr:
     return libraryCall(id, n, out);
   default:
     break;

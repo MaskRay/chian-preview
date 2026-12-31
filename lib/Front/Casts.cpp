@@ -8,6 +8,12 @@ static NodeId asXValue(const Cx &cx, NodeId object) {
   return object;
 }
 
+static NodeId withRule(const Cx &cx, NodeId r, CastRule rule) {
+  if (r != Bad && cx.node(r).is(NodeKind::Cast))
+    cx.node(r).extra = rule;
+  return r;
+}
+
 static NodeId failSmaller(Unit &u, const Cx &cx, QualType type, SourceLoc loc) {
   return cx.fail(loc, "cast from pointer to smaller type '" + u.print(type) + "' loses information");
 }
@@ -24,7 +30,8 @@ NodeId Operators::staticCastBack(const Cx &cx, NodeId e, QualType type, SourceLo
     if (a.quals() & ~b.quals() & ~unsigned(QualType::Restrict))
       return NodeId::None;
     if (a->isVoid() && !b->isFunction())
-      return u.nodes.cast(cx, value, type, false);
+      return withRule(cx, u.nodes.cast(cx, value, type, false),
+                      b->isVoid() || u.since(LangOptions::CXX26) ? AnyCast : CastFromVoid);
     if (a->isRecord() && b->isRecord() && u.overloading.isBaseOf(a, b))
       return checkBaseAccess(cx, *b->record, *a->record, loc) ? u.overloading.pointerToDerived(cx, value, type, loc)
                                                               : Bad;
@@ -108,7 +115,7 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
       }
       if (from->isRecord() && target->isRecord() && u.overloading.isBaseOf(from, target) &&
           !(from.quals() & ~target.quals()) && (type->kind == TypeKind::RValueReference || !cx.node(e).isXValue())) {
-        if (!u.decls.complete(static_cast<Class &>(*target->record)) && cx.failed())
+        if (!u.decls.complete(as<Class>(*target->record)) && cx.failed())
           return Bad;
         if (!checkBaseAccess(cx, *target->record, *from->record, loc))
           return Bad;
@@ -119,7 +126,10 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
         return type->isLValueReference() ? object : u.init.toXValue(cx, object, loc);
       }
     }
-    if (!u.overloading.conversionTo(cx, e, type)) {
+    // An object that is there gives no temporary with other qualifiers inside.
+    const bool is_object = type->kind == TypeKind::RValueReference && cx.node(e).isLValue() && !target->isRecord() &&
+                           !target->isFunction() && u.overloading.isReferenceRelated(target, from);
+    if (is_object || !u.overloading.conversionTo(cx, e, type)) {
       // T &(x) may use explicit conversions.
       if (cx.failed())
         return Bad;
@@ -230,7 +240,7 @@ NodeId Operators::reinterpretCast(const Cx &cx, NodeId e, QualType type, SourceL
     if (!cx.node(e).isLValue() && !cx.typeOf(e)->isFunction())
       return NodeId::None;
     const NodeId address = cx.typeOf(e)->isFunction() ? u.nodes.rvalue(cx, e) : u.init.addressOfObject(cx, e, loc);
-    const NodeId r = u.init.referTo(cx, u.nodes.cast(cx, address, type, false), loc);
+    const NodeId r = u.init.referTo(cx, withRule(cx, u.nodes.cast(cx, address, type, false), ReinterpretCast), loc);
     return type->kind == TypeKind::RValueReference && !type.element()->isFunction() ? asXValue(cx, r) : r;
   }
   e = u.nodes.rvalue(cx, e);
@@ -243,10 +253,13 @@ NodeId Operators::reinterpretCast(const Cx &cx, NodeId e, QualType type, SourceL
   if ((type->isPointer() && (from->isPointer() || from->isInteger())) ||
       (is_integer && from->isPointerLike() && sizeOf(type) >= 8) ||
       (from->canonical == type->canonical && type->isScalar()))
-    return u.nodes.cast(cx, e, type, false);
+    return withRule(cx,
+                    type->isPointer() && from->isInteger() ? u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, e)
+                                                           : u.nodes.cast(cx, e, type, false),
+                    ReinterpretCast);
   if (type->isMemberPointer() && from->isMemberPointer() &&
       type.element()->isFunction() == from.element()->isFunction())
-    return u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, e);
+    return withRule(cx, u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, e), ReinterpretCast);
   if (type->isVector() || from->isVector())
     return sizeOf(type) == sizeOf(from) ? u.nodes.cast(cx, e, type, false) : NodeId::None;
   return NodeId::None;
@@ -283,8 +296,14 @@ NodeId Operators::castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc) 
                  : u.overloading.pointerToDerived(cx, value, type, loc);
     if (from->isPointer() && (type->isInteger() || type->isEnum()) && !type->isBool() && sizeOf(type) < 8)
       return failSmaller(u, cx, type, loc);
-    if (!type->isMemberPointer() && !from->isMemberPointer())
-      return u.nodes.explicitCast(cx, value, type, loc);
+    if (!type->isMemberPointer() && !from->isMemberPointer()) {
+      const NodeId r = u.nodes.explicitCast(cx, value, type, loc);
+      if (!type->isPointer() || type.element()->isVoid())
+        return r;
+      if (from->isPointer() && from.element()->isVoid())
+        return withRule(cx, r, u.since(LangOptions::CXX26) ? AnyCast : CastFromVoid);
+      return from->isPointer() && u.overloading.isSimilar(type, from) ? r : withRule(cx, r, ReinterpretCast);
+    }
   }
   if (!n.is(NodeKind::OverloadSet)) {
     if (type->isReference() || type->isPointer() || type->isMemberPointer()) {

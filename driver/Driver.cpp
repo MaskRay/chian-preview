@@ -46,8 +46,9 @@ struct TempDir {
 };
 
 class Driver {
-  std::string clang = LAMVIL_CLANG, bridge;
-  bool is_cxx = false;
+  // clang++ as lamvil++, for the libraries. It would compile .c files as C++.
+  std::string linker = LAMVIL_CLANG;
+  std::string bridge;
   // All arguments but those that only lamvil has.
   Args clang_args;
   // For lamvil-bridge.
@@ -77,7 +78,7 @@ class Driver {
   // Clang is the front end for all files.
   bool uses_clang = false;
   bool compile_only = false, emit_ir = false, verbose = false, stats = false, time = false;
-  bool skips_unused = false;
+  bool skips_unused = false, prints_references = false, lazy_declarations = true;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
   char opt_level = '0';
   bool is_small = false, vectorize = true;
@@ -89,7 +90,8 @@ class Driver {
   }
   // `messages`: a file for its stderr.
   int runProcess(const Args &args, double *ms = nullptr, const char *messages = nullptr) const;
-  int runClang() const { return runProcess(clang_args); }
+  // Has clang do what the whole command says.
+  int runClang() const;
   bool parseOwnOption(std::string_view arg);
   void parseOption(std::string_view arg, std::string_view value);
   int preprocess();
@@ -245,6 +247,10 @@ bool Driver::parseOwnOption(std::string_view arg) {
     bridge_args.emplace_back(arg);
   } else if (arg == "-fskip-unused-declarations") {
     skips_unused = true;
+  } else if (arg == "-print-references") {
+    prints_references = true;
+  } else if (arg == "-fno-lazy-declarations") {
+    lazy_declarations = false;
   } else if (arg == "-emit-llvm") {
     emit_ir = backend.emits_ir = true;
     bridge_args.push_back("-emit=ll");
@@ -276,7 +282,7 @@ bool Driver::parseOwnOption(std::string_view arg) {
 void Driver::parseOption(std::string_view arg, std::string_view value) {
   if (arg.starts_with("-o") && !startsWithOneOf(arg, {"-object"})) {
     output = arg == "-o" ? value : arg.substr(2);
-  } else if (arg == "-c") {
+  } else if (isOneOf(arg, {"-c", "-S"})) {
     compile_only = true;
   } else if (arg == "-v") {
     verbose = true;
@@ -313,10 +319,9 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
 
 Driver::Driver(std::span<char *> argv) {
   std::string_view name = argv[0];
-  is_cxx = name.ends_with("++");
-  if (is_cxx)
-    clang += "++";
-  clang_args.push_back(clang);
+  if (name.ends_with("++"))
+    linker += "++";
+  clang_args.push_back(LAMVIL_CLANG);
 #ifdef __linux__
   char exe[4096];
   ssize_t size = readlink("/proc/self/exe", exe, sizeof(exe));
@@ -369,10 +374,12 @@ int Driver::compileSource(size_t n, const std::string &object) {
       report.add("stats", "front end: " + reason, "1");
     return exit_unsupported;
   };
-  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[n], is_cxx, target);
+  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[n], target);
   if (!options.unsupported.empty())
     return give_up(options.unsupported);
   options.parser.reads_all = !skips_unused;
+  options.parser.has_references = prints_references;
+  options.parser.lazy_declarations = lazy_declarations;
   options.default_dep_target = object;
   if (options.dep_file.empty())
     options.dep_file = replaceExtension(object, ".d");
@@ -522,7 +529,7 @@ void Driver::reportFallbacks(const std::string &source, const std::string &messa
 }
 
 int Driver::preprocess() {
-  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[0], is_cxx, target);
+  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[0], target);
   lamvil::FrontendResult result = lamvil::preprocess(sources[0], output, !only_counts_tokens, options);
   if (!result.unsupported.empty()) {
     if (no_clang || only_counts_tokens)
@@ -535,6 +542,13 @@ int Driver::preprocess() {
   if (only_counts_tokens)
     printf("%u\n", result.num_tokens);
   return result.has_errors;
+}
+
+int Driver::runClang() const {
+  Args args = clang_args;
+  if (!compile_only && !is_preprocessing && !only_checks)
+    args[0] = linker;
+  return runProcess(args);
 }
 
 int Driver::run() {
@@ -568,6 +582,7 @@ int Driver::run() {
     return fail(std::string("cannot create a temporary directory: ") + strerror(errno));
   }
   Args link_args = clang_args;
+  link_args[0] = linker;
   for (size_t i = 0; i != sources.size(); ++i) {
     std::string object = output;
     if (!compile_only && !emit_ir)

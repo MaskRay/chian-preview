@@ -28,11 +28,7 @@ unsigned FlowInfo::UnitSets::get(const RegUnits &units) {
   return it->second;
 }
 
-unsigned FlowInfo::UnitSets::unite(unsigned a, unsigned b) {
-  if (a == b || !b)
-    return a;
-  if (!a)
-    return b;
+unsigned FlowInfo::UnitSets::findUnion(unsigned a, unsigned b) {
   auto [it, fresh] = unions.try_emplace(std::minmax(a, b), 0);
   if (fresh)
     it->second = get(sets[a] | sets[b]);
@@ -223,19 +219,24 @@ void FlowInfo::Collector::run(const Block &b, const Liveness &live) {
         flow.slots[slot].defined = true;
         flow.events.push_back({slot, position + 3, Event::Define, 0, 0, -1});
       }
-    clobber(position + 2, getClobberedUnits(*op));
+    const RegUnits &clobbers = getClobberedUnits(*op);
+    clobber(position + 2, clobbers);
     SmallVector<std::pair<const Value *, unsigned>, 4> fixed_reads;
     for (const Operand *o : op->operands) {
       const Value *v = o->get();
       if (!flow.domains.lookup(v).any() || isArbitrary(v))
         continue;
-      read(v);
       unsigned slot = getSlot(v);
+      const bool lives_on = places[slot - first_slot].bank >= 0;
+      read(v);
       unsigned fixed = 0;
       int tied = -1;
       if (o->c.kind == Constraint::FixedReg) {
         fixed = o->c.reg;
         fixed_reads.push_back({v, fixed});
+        // The value needs another register or its slot anyway then.
+        if (lives_on && getUnits(fixed).intersects(clobbers))
+          fixed = 0;
       } else if (o->c.kind == Constraint::RegClass && o->c.tied_to >= 0) {
         const Value *result = op->results[o->c.tied_to];
         if (flow.domains.lookup(result).any()) {
@@ -297,14 +298,34 @@ int64_t FlowInfo::getPenalty(const Block &source, const Block &target) const {
 }
 
 int FlowInfo::findSlot(const Block &b, const Value &v) const {
-  if (v.id + 1 >= slot_refs_begin.size())
+  if (v.id >= refs_of.size())
     return -1;
-  ArrayRef<SlotRef> refs(slot_refs.data() + slot_refs_begin[v.id], slot_refs_begin[v.id + 1] - slot_refs_begin[v.id]);
+  ArrayRef<SlotRef> refs(slot_refs.data() + refs_of[v.id].begin, refs_of[v.id].size);
   // By the order in which the blocks were collected.
   unsigned order = blocks[b.number].slots_begin;
   const SlotRef *it =
       refs.size() == 1 ? refs.begin() : partition_point(refs, [&](SlotRef r) { return r.slot < order; });
   return it != refs.end() && it->block == b.number ? int(it->slot) : -1;
+}
+
+struct FlowInfo::EdgeIn {
+  const BlockEdge *edge;
+  // How many blocks were collected from the block to the source.
+  unsigned order;
+  int64_t end;
+  // What the edge adds to a position in the block.
+  int64_t shift;
+};
+
+// The slot in the source of the edge for the value of s, a slot of the block.
+int FlowInfo::findSlotNear(const Slot &s, const EdgeIn &in) const {
+  const Block &source = *in.edge->source;
+  // There, if the value lives in each block between the two.
+  unsigned at = s.ref + in.order;
+  const Slice refs = refs_of[s.v->id];
+  if (at - refs.begin < refs.size && slot_refs[at].block == source.number)
+    return slot_refs[at].slot;
+  return findSlot(source, *s.v);
 }
 
 // Merge A, a path on from the end of the block, into what lies ahead there;
@@ -313,17 +334,19 @@ int FlowInfo::findSlot(const Block &b, const Value &v) const {
 // clobber on one path only is one the value cannot avoid.
 bool FlowInfo::mergeExit(Slot &s, const Ahead &a) {
   Ahead &exit = s.exit;
-  Ahead old = exit;
-  exit.next_use = std::min(exit.next_use, a.next_use);
-  exit.transfer = std::min(exit.transfer, a.transfer);
-  exit.use_weight = std::max(exit.use_weight, a.use_weight);
-  exit.may_clobber = sets.unite(exit.may_clobber, a.may_clobber);
-  exit.affinity = sets.unite(exit.affinity, a.affinity);
-  exit.hints = mergeHints(exit.hints, a.hints);
-  bool first = !s.reached;
-  s.reached = true;
-  return first || exit.next_use != old.next_use || exit.transfer != old.transfer || exit.use_weight != old.use_weight ||
-         exit.may_clobber != old.may_clobber || exit.affinity != old.affinity || !(exit.hints == old.hints);
+  bool has_changed = !std::exchange(s.reached, true);
+  auto set = [&](auto &to, auto x) {
+    has_changed |= !(to == x);
+    to = x;
+  };
+  set(exit.next_use, std::min(exit.next_use, a.next_use));
+  set(exit.transfer, std::min(exit.transfer, a.transfer));
+  set(exit.use_weight, std::max(exit.use_weight, a.use_weight));
+  set(exit.may_clobber, sets.unite(exit.may_clobber, a.may_clobber));
+  set(exit.affinity, sets.unite(exit.affinity, a.affinity));
+  if (!a.hints.empty())
+    set(exit.hints, mergeHints(exit.hints, a.hints));
+  return has_changed;
 }
 
 // What lies ahead of the value of s in front of its first event. Source gets
@@ -363,34 +386,33 @@ FlowInfo::Ahead FlowInfo::front(Slot &s, double weight, int &source) {
 
 // Take what lies ahead of v at the start of b to the ends of the blocks in
 // front of b, in whose positions it is further away.
-void FlowInfo::propagate(const Block &b, const Value &v, const Ahead &front,
-                         function_ref<void(unsigned block, unsigned slot)> changed) {
+template <class Fn>
+void FlowInfo::propagate(const Block &b, ArrayRef<EdgeIn> edges, const Slot &s, const Ahead &front, Fn changed) {
+  const Value &v = *s.v;
   bool is_argument = v.owner == &b;
-  for (const BlockEdge *edge : b.ins) {
-    const Value *incoming = is_argument ? edge->operands[v.number]->get() : &v;
+  for (const EdgeIn &in : edges) {
+    const Value *incoming = is_argument ? in.edge->operands[v.number]->get() : &v;
     if (isArbitrary(incoming))
       continue;
-    const Block &source = *edge->source;
-    int index = findSlot(source, *incoming);
-    if (index < 0)
+    const Block &source = *in.edge->source;
+    int index = is_argument ? findSlot(source, *incoming) : findSlotNear(s, in);
+    if (index < 0 || (is_argument && slots[index].v != incoming))
       continue;
-    int64_t end = blocks[source.number].end;
-    int64_t shift = end + getPenalty(source, b);
     Ahead a = front;
     if (a.next_use < FlowSummary::never)
-      a.next_use += shift;
+      a.next_use += in.shift;
     if (a.transfer < FlowSummary::never)
-      a.transfer += shift;
-    a.hints = a.hints.shifted(shift);
+      a.transfer += in.shift;
+    a.hints = a.hints.shifted(in.shift);
     if (is_argument) {
       // The register may change at the edge, so a clobber in the life of
       // the argument does not bind the register of what feeds it.
-      a.transfer = end;
+      a.transfer = in.end;
       a.may_clobber = 0;
       if (v.type.kind == Constraint::FixedReg) {
-        a.next_use = end;
+        a.next_use = in.end;
         a.use_weight = getWeight(source);
-        a.hints = mergeHint(a.hints, {v.type.reg, end, a.use_weight});
+        a.hints = mergeHint(a.hints, {v.type.reg, in.end, a.use_weight});
       }
     }
     if (mergeExit(slots[index], a))
@@ -431,10 +453,17 @@ void FlowInfo::solve(ArrayRef<Block *> reverse_post_order) {
     for (unsigned index = blocks[number].slots_begin; index != blocks[number].slots_end; ++index)
       changed(number, index);
   }
+  SmallVector<EdgeIn, 8> edges;
   while (!worklist.empty()) {
     const Block &b = *reverse_post_order[worklist.top()];
     worklist.pop();
     double weight = getWeight(b);
+    edges.clear();
+    for (const BlockEdge *edge : b.ins) {
+      const BlockInfo &source = blocks[edge->source->number];
+      edges.push_back(
+          {edge, source.order - blocks[b.number].order, source.end, source.end + getPenalty(*edge->source, b)});
+    }
     // It may grow by values tied to those in it, and by a loop of one block.
     Queue &q = pending[b.number];
     while (q.first >= 0) {
@@ -445,7 +474,7 @@ void FlowInfo::solve(ArrayRef<Block *> reverse_post_order) {
       if (source >= 0)
         push(q, source);
       if (!s.defined)
-        propagate(b, *s.v, ahead, changed);
+        propagate(b, edges, s, ahead, changed);
     }
   }
 }
@@ -511,27 +540,74 @@ FlowInfo::FlowInfo(const MIFunction &f, const Liveness &live, const CFGInfo &cfg
       for (Value *r : op->results)
         add_domain(r);
   }
+  // The caller's values of one class differ only in the register that the exit
+  // wants them in, unless the function uses one of these registers itself: the
+  // first one has slots for all of them.
+  RegUnits fixed;
+  for (const Block *b : f.blocks)
+    for (const Operation *op : b->operations) {
+      if (op->hasTrait(Trait::Clobbers))
+        fixed |= getClobberMask(*op);
+      for (const Value *r : op->results)
+        if (r->type.kind == Constraint::FixedReg)
+          fixed |= getUnits(r->type.reg);
+      for (const Operand *o : op->operands)
+        if (o->c.kind == Constraint::FixedReg)
+          fixed |= getUnits(o->c.reg);
+    }
+  const Block &exit = f.getExit();
+  auto is_callers = [&](const Value &v) {
+    return v.type.kind == Constraint::FixedReg && !getUnits(v.type.reg).intersects(fixed) &&
+           v.getNumUses() == exit.ins.size() && all_of(v.uses(), [&](Operand &use) {
+             const BlockEdge *edge = use.getEdge();
+             if (!edge || edge->dest != &exit)
+               return false;
+             const Constraint &wanted = exit.arguments[use.number]->type;
+             return wanted.kind == Constraint::FixedReg && wanted.reg == v.type.reg;
+           });
+  };
+  SmallVector<const Value *, 2> leaders;
+  SmallVector<std::pair<const Value *, const Value *>, 16> followers;
+  for (const Value *v : f.getEntry().arguments) {
+    if (!is_callers(*v))
+      continue;
+    auto it = find_if(leaders, [&](const Value *l) { return domains[l] == domains[v]; });
+    if (it == leaders.end()) {
+      leaders.push_back(v);
+    } else {
+      followers.push_back({v, *it});
+      domains[v] = RegUnits();
+    }
+  }
   // Most values that live into a block live out of it or of one in front.
   size_t num_slots = f.getNumValueIds();
   for (Block *b : f.blocks)
     num_slots += live.getLiveIn(*b).size() + live.getLiveOut(*b).size();
   slots.reserve(num_slots);
   Collector events(*this, f.getNumValueIds());
-  for (Block *b : f.blocks)
+  for (unsigned order = 0; Block *b : f.blocks) {
+    blocks[b->number].order = order++;
     events.run(*b, live);
+  }
 
-  slot_refs_begin.assign(f.getNumValueIds() + 1, 0);
+  refs_of.resize(f.getNumValueIds());
   for (const Slot &s : slots)
-    ++slot_refs_begin[s.v->id + 1];
-  for (unsigned i = 0, e = f.getNumValueIds(); i != e; ++i)
-    slot_refs_begin[i + 1] += slot_refs_begin[i];
+    ++refs_of[s.v->id].size;
+  for (unsigned next = 0; Slice &refs : refs_of) {
+    refs.begin = next;
+    next += std::exchange(refs.size, 0);
+  }
   slot_refs.resize(slots.size());
-  std::vector<unsigned> next(slot_refs_begin.begin(), slot_refs_begin.end() - 1);
   for (Block *b : f.blocks) {
     const BlockInfo &info = blocks[b->number];
-    for (unsigned i = info.slots_begin; i != info.slots_end; ++i)
-      slot_refs[next[slots[i].v->id]++] = {b->number, i};
+    for (unsigned i = info.slots_begin; i != info.slots_end; ++i) {
+      Slice &refs = refs_of[slots[i].v->id];
+      slots[i].ref = refs.begin + refs.size++;
+      slot_refs[slots[i].ref] = {b->number, i};
+    }
   }
+  for (auto [v, leader] : followers)
+    refs_of[v->id] = refs_of[leader->id];
 
   solve(cfg.reverse_post_order);
   records.reserve(this->events.size());
@@ -556,5 +632,8 @@ FlowSummary FlowInfo::lookahead(const Block &b, int64_t position, const Value &v
   const Slot &s = slots[index];
   ArrayRef<Record> list(records.data() + s.records_begin, s.records_end - s.records_begin);
   const Record *at = partition_point(list, [&](const Record &r) { return r.position < position; });
-  return summarize(at != list.end() ? at->a : s.exit, position);
+  FlowSummary result = summarize(at != list.end() ? at->a : s.exit, position);
+  if (s.v != &v)
+    result.hints = result.hints.forRegister(v.type.reg);
+  return result;
 }

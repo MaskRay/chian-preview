@@ -172,3 +172,16 @@ void constObjects() {
   const Half half; // expected-error {{default initialization of an object of const type 'const Half' without a user-provided default constructor}}
 }
 const HalfInUnion in_union; // expected-error {{default initialization of an object of const type 'const HalfInUnion' without a user-provided default constructor}}
+namespace variable_arrays { struct S { S(); }; void f(int n) { S a[n] = {}; S b[n]{}; int c[n] = {}; } } // expected-error 3 {{variable-sized object may not be initialized}}
+
+namespace members_without_elements {
+struct Empty {};
+struct A { Empty e; int i; };
+struct B : Empty { int i; };
+union U { Empty e; float f; };
+Empty e;
+A a = {{}, 1}, b = {e, 1}, c = {Empty(), 1};
+A d = {1, 2}; // expected-error {{initializer for aggregate with no elements requires explicit braces}}
+B f = {1}; // expected-error {{initializer for aggregate with no elements requires explicit braces}}
+U u = {0}; // expected-error {{initializer for aggregate with no elements requires explicit braces}}
+} // namespace members_without_elements

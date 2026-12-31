@@ -188,13 +188,13 @@ void AArch64DirectCodeGen::prologue() {
   e.word(0xd1000000 | SP << 5 | SP);
 }
 
-// The return registers are locked.
-void AArch64DirectCodeGen::epilogue() {
+// The registers of what it returns or passes are locked.
+void AArch64DirectCodeGen::epilogue(Reg callee) {
   returns.push(offset());
   e.word(0x91000000 | X29 << 5 | SP);
   e.pair(0xa8c00000, X29, X30, SP, 16);
   event(CodeEvent::DefCfa, 0, SP);
-  e.word(RET);
+  e.word(callee == NoReg ? RET : 0xd61f0000 | callee << 5);
   if (next_block != BlockId::None)
     event(CodeEvent::DefCfa, 16, X29);
 }

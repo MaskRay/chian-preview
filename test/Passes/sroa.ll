@@ -454,13 +454,14 @@ b:
 @table = internal constant [8 x i32] [i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8], align 4
 @variable = internal global [8 x i32] zeroinitializer, align 4
 declare i32 @reads(ptr captures(none)) nounwind willreturn memory(argmem: read)
+declare i64 @strlen(ptr captures(none)) nounwind willreturn memory(argmem: read)
 declare i32 @keeps(ptr) nounwind willreturn memory(argmem: read)
 ; CHECK-LABEL: @read_constant(
 ; CHECK-NEXT:    [[P:%.*]] = getelementptr inbounds [4 x i8], ptr @table, i64 %0
 ; CHECK-NEXT:    [[X:%.*]] = load <4 x i32>, ptr [[P]], align 4
 ; CHECK-NEXT:    call void @llvm.memcpy{{.*}}(ptr align 16 %1, ptr align 4 @table, i64 32, i1 false)
-; CHECK-NEXT:    [[Y:%.*]] = call i32 @reads(ptr @table)
-; CHECK-NEXT:    store i32 [[Y]], ptr %1
+; CHECK-NEXT:    [[Y:%.*]] = call i64 @strlen(ptr @table)
+; CHECK-NEXT:    store i64 [[Y]], ptr %1
 ; CHECK-NEXT:    ret <4 x i32> [[X]]
 define <4 x i32> @read_constant(i64 %0, ptr %1) {
   %a = alloca [8 x i32], align 16
@@ -469,16 +470,33 @@ define <4 x i32> @read_constant(i64 %0, ptr %1) {
   %p = getelementptr inbounds [4 x i8], ptr %a, i64 %0
   %x = load <4 x i32>, ptr %p, align 16
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %1, ptr align 16 %a, i64 32, i1 false)
-  %y = call i32 @reads(ptr %a)
-  store i32 %y, ptr %1
+  %y = call i64 @strlen(ptr %a)
+  store i64 %y, ptr %1
   call void @llvm.lifetime.end.p0(ptr %a)
   ret <4 x i32> %x
 }
 
-; A store, a pointer that is kept, two copies, a source that changes, and one that is too small.
+; The result of strcpy is the slot.
+@text = private constant [8 x i8] c"strings\00"
+declare ptr @strcpy(ptr, ptr)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
+; CHECK-LABEL: @read_string(
+; CHECK-NEXT:    call void @llvm.memmove.p0.p0.i64(ptr align 2 %0, ptr align 1 @text, i64 8, i1 false)
+; CHECK-NEXT:    [[X:%.*]] = call i64 @strlen(ptr @text)
+; CHECK-NEXT:    ret i64 [[X]]
+define i64 @read_string(ptr %0) {
+  %a = alloca [8 x i8], align 2
+  %b = call ptr @strcpy(ptr %a, ptr @text)
+  call void @llvm.memmove.p0.p0.i64(ptr align 2 %0, ptr align 2 %a, i64 8, i1 false)
+  %x = call i64 @strlen(ptr %b)
+  ret i64 %x
+}
+
+; A store, a pointer that is kept, two copies, a source that changes, one that is too small, a callee that may need the
+; alignment, and a volatile copy.
 ; CHECK-LABEL: @keep_copy(
-; CHECK-COUNT-5: alloca
-; CHECK-COUNT-6: call void @llvm.memcpy
+; CHECK-COUNT-7: alloca
+; CHECK-COUNT-9: call void @llvm.memcpy
 ; CHECK:         ret void
 define void @keep_copy(i64 %0) {
   %a = alloca [8 x i32]
@@ -486,11 +504,14 @@ define void @keep_copy(i64 %0) {
   %c = alloca [8 x i32]
   %d = alloca [8 x i32]
   %e = alloca [9 x i32]
+  %f = alloca [8 x i32], align 16
+  %g = alloca [8 x i32]
   call void @llvm.memcpy.p0.p0.i64(ptr %a, ptr @table, i64 32, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr %b, ptr @table, i64 32, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr %c, ptr @table, i64 32, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr @variable, i64 32, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr %e, ptr @table, i64 32, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %f, ptr @table, i64 32, i1 false)
   %p = getelementptr inbounds [4 x i8], ptr %a, i64 %0
   store i32 0, ptr %p
   call void @llvm.memcpy.p0.p0.i64(ptr %c, ptr @table, i64 16, i1 false)
@@ -499,5 +520,8 @@ define void @keep_copy(i64 %0) {
   %w = call i32 @reads(ptr %c)
   %x = call i32 @reads(ptr %d)
   %y = call i32 @reads(ptr %e)
+  %z = call i32 @reads(ptr %f)
+  call void @llvm.memcpy.p0.p0.i64(ptr %g, ptr @table, i64 32, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr @variable, ptr %g, i64 32, i1 true)
   ret void
 }

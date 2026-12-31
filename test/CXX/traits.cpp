@@ -30,3 +30,8 @@ using Size = decltype(__array_rank(int)); SAME(Size, unsigned long) void use() {
 void captures() { const Plain p{}; Fixed f{}; Assigns a{}; const Assigns b{}; auto l = [=] { return p.i; }; auto m = [=] { return f.p.i; }; auto n = [=] { return a.i; }; auto o = [=] { return b.i; }; YES(__is_trivially_copyable(decltype(l))) YES(__is_trivially_copyable(decltype(m))) NO(__is_trivially_copyable(decltype(n))) NO(__is_trivially_copyable(decltype(o))) }
 // The size without the padding at the end.
 struct Padded { Padded(); int i; char c; }; struct Longer : Padded { char d; }; YES(__datasizeof(Padded) == 5) YES(__datasizeof(Longer) == 6) YES(__datasizeof(int[3]) == 12) SAME(decltype(__datasizeof(Padded)), unsigned long)
+// How many names a structured binding needs. A tuple may be incomplete and needs no tuple_element.
+namespace std { template <class T> struct tuple_size; } struct Three; template <> struct std::tuple_size<Three> { enum { value = 3 }; };
+#define SIZE __builtin_structured_binding_size
+YES(SIZE(Tight) == 2) YES(SIZE(const Derived) == 2) YES(SIZE(Empty) == 0) YES(SIZE(int[7][2]) == 7) YES(SIZE(_Complex float) == 2) YES(SIZE(Three) == 3) YES(SIZE(const Three) == 3) SAME(decltype(SIZE(Tight)), unsigned long)
+template <class T> concept CanBind = requires { SIZE(T); }; NO(CanBind<Tight &>) NO(CanBind<int>) NO(CanBind<int[]>) NO(CanBind<U>) NO(CanBind<Private>) NO(CanBind<Both>) NO(CanBind<Incomplete>) NO(CanBind<void>)

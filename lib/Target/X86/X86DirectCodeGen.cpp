@@ -162,14 +162,17 @@ void X86DirectCodeGen::prologue() {
   }
 }
 
-// The return registers are locked.
-void X86DirectCodeGen::epilogue() {
+// The registers of what it returns or passes are locked.
+void X86DirectCodeGen::epilogue(Reg callee) {
   restore_rsp.push(offset());
   // leave is slower.
   move(RSP, RBP);
   e.pop(RBP);
   event(CodeEvent::DefCfa, 8, dwarf_rsp);
-  e.inst(x86::RET);
+  if (callee != NoReg)
+    e.inst(x86::JMP, 8, callee);
+  else
+    e.inst(x86::RET);
   if (next_block != BlockId::None)
     event(CodeEvent::DefCfa, 16, dwarf_rbp);
 }

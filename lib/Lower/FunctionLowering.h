@@ -66,14 +66,20 @@ class FunctionLowering {
       Try,
       // Nothing leaves a function that is noexcept.
       Terminate,
+      // Only the types of Body::thrown do.
+      Filter,
       // The memory of the object in the slot `value` has no use anymore. Exceptions that run another cleanup inside
       // of
       // it do this, too.
       EndLifetime,
+      // An exception leaves f.resume: the coroutine is done.
+      LeaveCoroutine,
     } kind;
     uint32_t scope;
     // For the normal way out, and for exceptions.
     bool is_normal = true, is_unwinding = false;
+    // For jumps out of the expression although not for its end, where something else owns the object.
+    bool is_jumping = false;
     OpId value = OpId::None;
     const Variable *variable = nullptr;
     // Destroy: of the object, which is at the address.
@@ -88,7 +94,7 @@ class FunctionLowering {
     std::vector<Param> params = {};
     // Try: the statement.
     NodeId node = NodeId::None;
-    // EndCatch: the destructor of the exception may throw.
+    // EndCatch: the destructor of the exception may throw. Free: what a destroying operator delete calls.
     bool may_unwind = false;
     // value, args and the base of address are slots with the values.
     bool is_spilled = false;
@@ -141,6 +147,14 @@ class FunctionLowering {
   OpId exception_slot = OpId::None, selector_slot = OpId::None;
   // The end of the block before the outermost conditional operator of the full-expression.
   BlockId conditional_block = BlockId::None;
+  // The number of cleanups before the outermost full-expression that is not finished, in the statement expression.
+  uint32_t num_before_expression = ~0u;
+  // The statement expressions around this place: their scopes, and the cleanups before each and before the
+  // full-expression that it is in.
+  struct OpenExpression {
+    uint32_t scope, num_cleanups, num_before_expression;
+  };
+  std::vector<OpenExpression> open_expressions;
   // Destructors of temporaries of the full-expression that live on.
   std::vector<Cleanup> extended;
   // Of constructors and destructors of bases: the table of tables.
@@ -160,6 +174,8 @@ class FunctionLowering {
 
   PassInfo result_info;
   QualType result_type;
+  // Of a thunk that is a copy of the function.
+  Adjustment object_adjustment = {}, result_adjustment = {};
   // The object for a result that is not one value.
   OpId result_slot = OpId::None;
   LabelId return_label = LabelId::None;
@@ -169,6 +185,21 @@ class FunctionLowering {
   uint32_t return_loc = 0;
   // Attachment::loc of new ops.
   uint32_t loc = 0;
+
+  // Of f.resume: its slots are there if they outlive a suspension.
+  CoroutineFrame *frame = nullptr;
+  OpId frame_pointer = OpId::None;
+  // A flag of the function that calls f.resume first and waits for a suspension, or null.
+  OpId owner = OpId::None;
+  // Where the coroutine goes on, by the number that is in the frame: resumed if that is even, destroyed if it is odd.
+  std::vector<LabelId> suspensions;
+  // By the same number without the last bit: the block that returns from f.resume, or None.
+  std::vector<BlockId> suspending_blocks;
+  // Slots on the stack that moveSlotsToFrame() may move.
+  std::vector<OpId> movable_slots;
+  bool is_initial_suspend = false, is_final_suspend = false;
+  // Before co_await promise.final_suspend().
+  Target body_end{};
 
   // Function.cpp
   struct Passed {
@@ -182,6 +213,7 @@ class FunctionLowering {
   void enterFirstBlock();
   void finishBlocks();
   void prologue();
+  void limitExceptions();
   void addParameter(const Variable &v, QualType type, const PassInfo &pass, uint32_t first_arg);
   void epilogue();
   void connectBlocks();
@@ -227,6 +259,8 @@ class FunctionLowering {
   OpId symbolAddress(uint32_t symbol, int64_t offset = 0);
   OpId entityAddress(const Entity &e, bool is_direct = false);
   OpId newSlot(TypeId type, uint32_t align);
+  // Never in the frame of a coroutine: it has no value after a suspension.
+  OpId newStackSlot(TypeId type, uint32_t align);
   OpId newSlot(QualType type);
   OpId slotOf(const Variable &v);
   uint32_t alignOfSlot(const Variable &v) const;
@@ -259,6 +293,7 @@ class FunctionLowering {
                   bool is_volatile = false);
   void copyMemory(OpId to, OpId from, uint64_t size, uint32_t to_align, uint32_t from_align, bool is_volatile = false);
   void setMemory(OpId to, OpId byte, OpId size, uint32_t align, bool is_volatile = false);
+  uint64_t dataSizeOf(QualType type) const;
   void copyObject(const Place &to, const Place &from);
   OpId intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> args, bool has_effect = false, AtomicInfo atomic = {},
                  uint32_t assembly = ~0u);
@@ -303,7 +338,6 @@ class FunctionLowering {
   std::pair<OpId, OpId> atomicLoop(QualType type, OpId address, const std::function<OpId(OpId)> &update);
   ComplexValue atomicUpdate(const Node &n, const Place &p);
   ComplexValue value(NodeId n);
-  void storeResult(const Place &p, ComplexValue v);
   void initialize(const Place &to, NodeId init);
   void initializeTemporary(const Node &n, const Place &to);
   void initializeList(const Place &to, const Node &list);
@@ -315,9 +349,14 @@ class FunctionLowering {
 
   // Calls.cpp
   struct PassedArgs {
-    std::vector<OpId> values;
-    std::vector<Param> params;
+    SmallVector<OpId, 8> values;
+    SmallVector<Param, 8> params;
+    // Of the objects that the callee destroys: the cleanups up to the call.
+    SmallVector<size_t, 2> cleanups;
+    // One is an object in the frame of the caller.
+    bool has_object = false;
   };
+  void pushUntilCall(QualType type, const Address &address, PassedArgs &out);
   void passArgument(NodeId n, ArgRegs &regs, PassedArgs &out);
   void passParts(const Place &from, const PassInfo &pass, PassedArgs &out);
   TypeId partInMemory(const PassInfo &pass, unsigned i, uint64_t size);
@@ -335,11 +374,13 @@ class FunctionLowering {
     OpId object = OpId::None, vtt = OpId::None;
     // An assignment: the arguments are evaluated from the last to the first, and the object after them.
     const Node *assignment = nullptr;
+    // The attribute musttail.
+    bool must_tail = false;
   };
   void setObject(const Node &call, Callee &callee);
   // Returns the result as a value, or stores it to `to`.
   OpId call(Callee callee, std::span<const NodeId> args, QualType result, const Place *to);
-  OpId call(const Node &n, const Place *to);
+  OpId call(const Node &n, const Place *to, bool must_tail = false);
   Place callForObject(const Node &n, const Place *to);
   OpId vaArg(const Node &n);
   OpId nextArgument(OpId list, QualType type, const PassInfo &pass);
@@ -350,7 +391,10 @@ class FunctionLowering {
   // A call that goes to the cleanups if an exception comes back.
   OpId callOrInvoke(TypeId type, std::span<const OpId> operands, CallInfo info);
   // Of a function of the runtime library or one with only pointers and integers.
-  OpId simpleCall(uint32_t symbol, TypeId result, std::initializer_list<OpId> args, bool may_unwind);
+  OpId simpleCall(OpId callee, TypeId result, std::initializer_list<OpId> args, bool may_unwind);
+  OpId simpleCall(uint32_t symbol, TypeId result, std::initializer_list<OpId> args, bool may_unwind) {
+    return simpleCall(symbolAddress(symbol), result, args, may_unwind);
+  }
   OpId runtimeCall(std::string_view name, TypeId result, std::initializer_list<OpId> args, bool may_unwind = false) {
     return simpleCall(l.librarySymbol(name), result, args, may_unwind);
   }
@@ -362,6 +406,8 @@ class FunctionLowering {
   void landingPad(LabelId label, size_t count, bool catches_all = false);
   void emitUnwinding(Cleanup c);
   void terminate();
+  // The clause of a landing pad for Body::thrown.
+  OpId filterClause();
   void runCleanup(const Cleanup &c);
   Cleanup &pushCleanup(Cleanup c);
   // The object in the slot lives from here to the end of the scope or full-expression.
@@ -372,13 +418,17 @@ class FunctionLowering {
   // Runs those from `num_kept` on and removes them.
   void popCleanups(size_t num_kept);
   OpId activeFlag(bool is_active);
+  bool enterHandlers(Cleanup c);
   void tryBlock(NodeId n);
-  void beginCatch(const Node &handler);
+  OpId beginCatch(OpId exception, bool may_unwind);
+  void beginHandler(const Node &handler);
   void throwException(const Node &n);
   // Calls `fn` for the expression and destroys its temporaries.
   template <class Fn> void fullExpression(const Node &n, Fn fn) {
     const BlockId outer_block = std::exchange(conditional_block, BlockId::None);
     const size_t count = cleanups.size();
+    const uint32_t outer_before =
+        std::exchange(num_before_expression, std::min(num_before_expression, uint32_t(count)));
     std::vector<Cleanup> outer_extended = std::exchange(extended, {});
     fn(n.a);
     leaveDeadBlock();
@@ -387,8 +437,11 @@ class FunctionLowering {
     keepExtended();
     extended = std::move(outer_extended);
     conditional_block = outer_block;
+    num_before_expression = outer_before;
   }
   void keepExtended();
+  // Whether something can leave an expression before its end.
+  bool canLeaveExpressions() const { return l.options.exceptions || body.has_statement_expression || frame; }
 
   // Classes.cpp
   static bool needsDestructor(QualType t);
@@ -412,9 +465,13 @@ class FunctionLowering {
   void guardedInit(const Node &n);
   void registerDestructor(const Variable &v);
   void destroyNode(const Node &n);
+  OpId allocate(const Function &function, OpId bytes, uint32_t align, std::span<const NodeId> placement,
+                PassedArgs &out);
   OpId newObject(const Node &n);
   void deleteObject(const Node &n);
   Cleanup freeing(const Function &function, unsigned flags, OpId pointer, OpId size, uint32_t align);
+  // Calls a destroying operator delete for the object of class `r`, which may be derived from that of the function.
+  void callDestroyingDelete(const Function &function, unsigned flags, OpId object, const Record &r);
   OpId dynamicCast(const Node &n);
   Place typeInfoOf(const Node &n);
   OpId methodAddress(NodeId pointer, OpId &object);
@@ -422,6 +479,7 @@ class FunctionLowering {
   OpId adjustPointer(const Node &n);
   void threeWay(const Node &n, const Place &to);
   Address adjusted(Address pointer, Adjustment a, bool is_result);
+  OpId adjustResult(OpId v, Adjustment a);
 
   // Builtins.cpp
   OpId builtin(const Node &n);
@@ -429,6 +487,8 @@ class FunctionLowering {
   OpId mixedOverflow(Builtin id, std::span<const NodeId> args, QualType to);
   OpId overflowBuiltin(const Node &n, std::span<const NodeId> args);
   OpId atomicBuiltin(const Node &n, std::span<const NodeId> args);
+  OpId atomicFunction(Builtin function, std::span<const OpId> args);
+  OpId atomicInMemory(const Node &n, std::span<const NodeId> args);
   OpId atomicLoad(TypeId type, OpId address, uint32_t order);
   void atomicStore(OpId v, OpId address, uint32_t order);
   OpId compareExchange(OpId address, OpId expected, OpId desired, OpId &is_equal);
@@ -446,6 +506,7 @@ class FunctionLowering {
   };
   OuterBlock enterBlock(const Node &n, bool has_labels = false);
   void leaveBlock(OuterBlock outer);
+  void declareObjects(const Variable &v, OpId size, NodeId value);
   void declare(const Node &n);
   void loop(const Node &n);
   void forLoop(NodeId id);
@@ -455,18 +516,45 @@ class FunctionLowering {
   void gotoLabel(const Label &label);
   LabelId labelOf(const Label &label);
   void indirectGoto(const Node &n);
+  OpId evaluateResult(NodeId n);
+  void leaveFunction(OpId result, bool keeps_result = false);
   void returnValue(const Node &n);
+  void returnCall(const Node &call);
   void leaveScopes(size_t num_kept, bool is_return = false, bool keeps_result = false);
   void assembly(const AsmStatement &s);
+
+  // Coroutines.cpp
+  OpId slotInFrame(CoroutineFrame::Slot slot);
+  OpId addressInFrame(CoroutineFrame::Slot slot);
+  OpId newFrameSlot(uint64_t bytes, uint32_t align);
+  void moveSlotsToFrame();
+  void enterWithFrame();
+  void returnNothing();
+  void resumeInstead(OpId next);
+  void suspend(const AwaitInfo &a);
+  void returnToOwner(LabelId end);
+  template <class Fn> void await(const Node &n, Fn fn);
+  OpId awaitScalar(const Node &n);
+  ComplexValue awaitComplex(const Node &n);
+  Place awaitPlace(const Node &n);
+  void awaitInto(const Node &n, const Place &to);
+  void awaitNothing(const Node &n);
+  void spillAcrossSuspensions();
+  template <class Fn> void catchUnhandled(Fn fn);
+  void startCoroutine(const CoroutineFrame &in);
 
 public:
   FunctionLowering(Lowering &l, const Function &fn, const Body &body, Variant variant, FunctionInfo &info, Func &f)
       : l(l), m(l.m), fn(fn), body(body), info(info), f(f), variant(variant) {}
-  void run();
+  void run(const CoroutineFrame *coroutine = nullptr);
+  void runResume(CoroutineFrame &out);
+  void runDestroy(const CoroutineFrame &in);
   void runThunk(Adjustment object, Adjustment result);
+  void runCopy(Adjustment object, Adjustment result);
   void runDeletingDestructor();
   void runArrayDestructor(QualType array);
   void runExitRegistration();
+  void runNoopCoroutine();
   void runThreadWrapper(const Variable &v, uint32_t initializer, bool is_known);
 };
 } // namespace lamvil::hir

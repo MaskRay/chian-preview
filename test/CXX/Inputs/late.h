@@ -23,3 +23,16 @@ struct Holder {
   virtual ~Holder();
 };
 inline Pointer::~Pointer() { delete p; }
+// Emitting g reads the specialization of f, which the virtual table has used by then.
+struct Interface {
+  virtual int f() const = 0;
+};
+template <class T> struct Special : Interface {
+  int f() const { return 5; }
+  virtual int g() const { return 6; }
+};
+template <> inline int Special<char>::g() const { return 7; }
+template <class T> struct Named : Special<T> {
+  Named(int) {}
+};
+template <> inline int Special<char>::f() const { return 8; }

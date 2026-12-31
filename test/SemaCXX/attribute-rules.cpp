@@ -3,6 +3,9 @@
 [[clang::no_outline]] int a; // expected-error {{'clang::no_outline' attribute only applies to functions, Objective-C methods, and blocks}}
 [[clang::no_outline]] void t1(void);
 [[clang::likely]] int g;
+[[likely]] int g1; // expected-error {{'likely' attribute cannot be applied to a declaration}}
+// Only C has these.
+[[_Noreturn]] int g2;
 __attribute__((hot)) void f1();
 __attribute__((cold)) void f1(); // expected-error {{'cold' and 'hot' attributes are not compatible}}
 __attribute__((cold, hot)) void f2(); // expected-error {{'hot' and 'cold' attributes are not compatible}}
@@ -74,3 +77,18 @@ struct Lb {
   int &operator[](int) & [[clang::lifetimebound]] { static int i; return i; }
 };
 auto lam = [](int &x [[clang::lifetimebound]]) mutable [[clang::lifetimebound]] -> int & { return x; };
+int wr1() __attribute__((weakref("t"))); // expected-error {{weakref declaration must have internal linkage}}
+static int wr2() __attribute__((weakref)); // expected-error {{weakref declaration of 'wr2' must also have an alias attribute}}
+void in_block() {
+  static int wr3 __attribute__((weakref("t"))); // expected-error {{weakref declaration of 'wr3' must be in a global context}}
+}
+struct WR {
+  static int wr4() __attribute__((weakref("t"))); // expected-error {{weakref declaration of 'wr4' must be in a global context}}
+};
+static int wr5() __attribute__((weakref("t")));
+static int wr5() { return 1; } // expected-error {{redefinition of 'wr5'}}
+static int wr6 __attribute__((weakref("t"))) = 3; // expected-error {{definition 'wr6' cannot also be an alias}}
+extern "C" int al0() { return 1; }
+extern "C" int al1() __attribute__((alias("al0"))) { return 2; } // expected-error {{definition 'al1' cannot also be an alias}}
+extern "C" int al2() { return 2; }
+extern "C" int al2() __attribute__((alias("al0"))); // expected-error {{redefinition of 'al2'}}

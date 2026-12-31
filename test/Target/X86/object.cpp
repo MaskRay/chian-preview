@@ -44,6 +44,8 @@
 // SYM-DAG: IFUNC GLOBAL DEFAULT {{.*}} chosen
 // SYM-DAG: NOTYPE WEAK DEFAULT UND missing
 // SYM-DAG: NOTYPE GLOBAL DEFAULT UND puts
+// SYM-DAG: NOTYPE WEAK DEFAULT UND not_there
+// SYM-DAG: NOTYPE GLOBAL DEFAULT UND printf
 
 // REL-DAG: R_X86_64_64 {{.*}} _Z6squareIiET_S0_ + 0
 // REL-DAG: R_X86_64_REX_GOTPCRELX {{.*}} missing - 4
@@ -51,8 +53,8 @@
 // REL-DAG: R_X86_64_PC32 {{.*}} .data.rel.ro +
 
 // The brace of main, then its first statement.
-// LINE:      [[#@LINE+65]] 0 {{.*}} is_stmt
-// LINE-NEXT: [[#@LINE+65]] {{[0-9]+}} {{.*}} prologue_end
+// LINE:      [[#@LINE+69]] 0 {{.*}} is_stmt
+// LINE-NEXT: [[#@LINE+69]] {{[0-9]+}} {{.*}} prologue_end
 
 // SPLIT-DAG: .text.main PROGBITS
 // SPLIT-DAG: .bss.zeros NOBITS
@@ -107,9 +109,13 @@ static int (*resolve())(int) { return impl; }
 __attribute__((ifunc("_ZL7resolvev"))) int chosen(int);
 __attribute__((weak)) void missing();
 }
+// Weak references, unless others name the symbol.
+static int absent() __attribute__((weakref("not_there"))), of_impl(int) __attribute__((weakref, alias("impl"))),
+    print(const char *, ...) __attribute__((weakref("printf")));
 
 // OUT:      init early
 // OUT-NEXT: init late
+// OUT-NEXT: 5 0
 // OUT-NEXT: 49 0 5 9 2 3 4
 // OUT-NEXT: caught 4
 // OUT-NEXT: zero
@@ -118,6 +124,7 @@ __attribute__((weak)) void missing();
 // OUT-NEXT: 1.875 5 12 0 6.25
 int main() {
   int values[] = {1, 2, 3, 4};
+  print("%d %d\n", of_impl(4), absent ? absent() : 0);
   printf("%d %d %d %d %d %d %d\n", table[0](counter), seed + zeros[99], in_section, square(3), other_name(1), chosen(2),
          values[3]);
   if (missing)

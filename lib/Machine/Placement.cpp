@@ -680,12 +680,12 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
                     : sameRegisterKind(a, b);
   };
   std::vector<Block *> order = reversePostOrder(f);
-  std::vector<std::pair<Block *, std::vector<Value *>>> joined;
+  std::vector<std::pair<Block *, SmallVector<Value *, 4>>> joined;
   IdSet tracked(f.getNumValueIds());
   for (Block *b : order) {
     if (b->ins.empty() || (skip && skip(*b)))
       continue;
-    std::vector<Value *> arguments;
+    SmallVector<Value *, 4> arguments;
     for (Value *argument : b->arguments)
       if (argument->type.kind == Constraint::RegClass &&
           none_of(b->ins, [&](BlockEdge *edge) { return isArbitrary(edge->operands[argument->number]->get()); }))
@@ -697,6 +697,7 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
   }
   // The leader of each argument so far, in the order they were first numbered.
   MapVector<Value *, Value *> numbers;
+  std::vector<Value *> incoming;
   // A numbering that does not settle in this many walks proves nothing.
   for (unsigned walk = 0, e = f.blocks.size() + 16; walk != e; ++walk) {
     bool changed = false;
@@ -705,7 +706,7 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
       // edge whose source no walk has numbered yet.
       std::map<std::vector<Value *>, std::vector<Value *>> joins;
       for (Value *argument : arguments) {
-        std::vector<Value *> incoming;
+        incoming.clear();
         Value *first = nullptr;
         bool agree = true;
         for (BlockEdge *edge : b->ins) {
@@ -724,7 +725,7 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
         Value *leader = argument;
         if (first && agree && same_kind(*first, *argument)) {
           leader = first;
-        } else {
+        } else if (arguments.size() != 1) {
           std::vector<Value *> &same = joins[incoming];
           auto it = find_if(same, [&](Value *other) { return same_kind(*other, *argument); });
           if (it != same.end())

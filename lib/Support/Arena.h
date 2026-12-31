@@ -14,6 +14,10 @@
 #include <type_traits>
 #include <utility>
 
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
+
 #ifndef __has_feature // GCC before 14
 #define __has_feature(x) 0
 #endif
@@ -28,6 +32,18 @@ inline void *checkedMalloc(size_t size) {
     abort();
   return p;
 }
+
+// Tells ASan that the first `n` of the `size` bytes at `p` are in use, not the first `old_n`.
+// __asan_poison_memory_region would do nothing: LLVM, which is not instrumented, needs allow_user_poisoning=0.
+#if __has_feature(address_sanitizer)
+inline void setUsedBytes(const void *p, size_t size, size_t old_n, size_t n) {
+  const char *begin = static_cast<const char *>(p);
+  if (p)
+    __sanitizer_annotate_contiguous_container(begin, begin + size, begin + old_n, begin + n);
+}
+#else
+inline void setUsedBytes(const void *, size_t, size_t, size_t) {}
+#endif
 
 // Allocators have grow(p, old_size, size), which returns a block of `size` bytes
 // that starts with the `old_size` bytes of `p`, and release(p, size). Sizes are
@@ -56,7 +72,7 @@ protected:
   };
 
 private:
-  static constexpr size_t first_size = 1 << 16;
+  static constexpr size_t first_size = 1 << 16, step = 1 << 16;
 
   void freeAfter(Chunk *&first) {
     while (Chunk *chunk = first) {
@@ -67,17 +83,38 @@ private:
 
 protected:
   Chunk *chunks = nullptr;
+  // `end` is that of the pages that were asked for.
   char *cur = nullptr, *end = nullptr;
 
+  // Whether the chunk has room for `size` bytes, whose pages it asks for. Together they cost half of the time of a
+  // fault for each.
+  bool extend(size_t size) {
+    if (size <= size_t(end - cur))
+      return true;
+    char *const limit = chunks ? reinterpret_cast<char *>(chunks + 1) + chunks->size : nullptr;
+    if (size > size_t(limit - cur))
+      return false;
+    end = size_t(limit - cur) > size + step ? cur + size + step : limit;
+#ifdef MADV_POPULATE_WRITE
+    const uintptr_t first = reinterpret_cast<uintptr_t>(cur) + 4095 & -4096, last = uintptr_t(end) & -4096;
+    if (first < last)
+      madvise(reinterpret_cast<void *>(first), last - first, MADV_POPULATE_WRITE);
+#endif
+    return true;
+  }
   void addChunk(size_t size) {
     Chunk *chunk = static_cast<Chunk *>(checkedMalloc(sizeof(Chunk) + size));
     *chunk = {chunks, size};
     chunks = chunk;
-    cur = reinterpret_cast<char *>(chunk + 1);
-    end = cur + size;
+    cur = end = reinterpret_cast<char *>(chunk + 1);
   }
-  // Each chunk is larger than the ones before.
-  void addLargerChunk(size_t min) { addChunk(std::max(min, chunks ? chunks->size * 2 : first_size)); }
+  void makeRoom(size_t size) {
+    if (extend(size))
+      return;
+    // Each chunk is larger than the ones before.
+    addChunk(std::max(size, chunks ? chunks->size * 2 : first_size));
+    extend(size);
+  }
 
   Chunks() = default;
   Chunks(const Chunks &) = delete;
@@ -114,17 +151,18 @@ public:
 #if __has_feature(address_sanitizer)
     addChunk(size);
     void *new_block = cur;
+    end = cur + size;
 #else
-    if (old_size && static_cast<char *>(p) + old_size == cur && size - old_size <= size_t(end - cur)) {
+    if (old_size && static_cast<char *>(p) + old_size == cur && extend(size - old_size)) {
       cur += size - old_size;
       return p;
     }
-    if (size > size_t(end - cur))
-      addLargerChunk(size);
+    makeRoom(size);
     void *new_block = std::exchange(cur, cur + size);
 #endif
     if (old_size)
       memcpy(new_block, p, old_size);
+    setUsedBytes(p, old_size, old_size, 0);
     return new_block;
   }
 };
@@ -157,17 +195,20 @@ class Arena : public Chunks {
     }
     return allocate(size, min_size);
   }
+  [[gnu::noinline]] void *allocateInNewRoom(size_t size, size_t align) {
+    makeRoom(size + align);
+    return allocate(size, align);
+  }
 
 public:
   // For the thread that uses this arena.
   Temp temp;
 
   void *allocate(size_t size, size_t align = 8) {
-    size_t padding = -reinterpret_cast<uintptr_t>(cur) & (align - 1);
-    if (size + padding > size_t(end - cur)) {
-      addLargerChunk(size);
-      padding = 0;
-    }
+    const size_t padding = -reinterpret_cast<uintptr_t>(cur) & (align - 1);
+    // As a tail call, so that the usual path saves no registers.
+    if (size + padding > size_t(end - cur)) [[unlikely]]
+      return allocateInNewRoom(size, align);
     char *p = cur + padding;
     cur = p + size;
     return p;

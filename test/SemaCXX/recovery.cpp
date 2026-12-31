@@ -98,14 +98,14 @@ void in_block() {
 }
 auto no_body() // expected-error@+1 {{expected function body after function declarator}}
   return 1;
-int no_semicolon(int) // expected-error {{expected ';'}}
+int no_semicolon(int) // expected-error {{expected ';' after top level declarator}}
 int behind_it;
 static no_type = 3; // expected-error {{a type specifier is required for all declarations}}
 no_result(int x) { return x; } // expected-error {{a type specifier is required for all declarations}}
 int uses = behind_it + no_type + no_result(1);
 
 struct Semicolons {
-  int a{} // expected-error {{expected ';'}}
+  int a{} // expected-error {{expected ';' at end of declaration list}}
   int b[2]{};
   int m() // expected-error {{expected ';'}}
     return 1;

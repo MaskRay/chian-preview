@@ -125,3 +125,26 @@ template <class T> struct VT3 {
   };
   template <class U> void ok(U);
 };
+// The types in throw() are the same in every declaration, in any order.
+namespace throws {
+void s() throw(int, char *), s() throw(char *, const int, int), t() throw(int), u() throw(int), v();
+void t() throw(char); // expected-error {{exception specification in declaration does not match previous declaration}}
+void u();             // expected-error {{'u' is missing exception specification 'throw(int)'}}
+void v() throw(int);  // expected-error {{exception specification in declaration does not match previous declaration}}
+template <class T> struct I {
+  void f() throw(T);
+  void g() throw(T);
+};
+template <class T> void I<T>::f() throw(T) {}
+template <> void I<int>::f() throw(int) {}
+template <> void I<int>::g() throw(float) {} // expected-error {{exception specification in declaration does not match previous declaration}}
+} // namespace throws
+// Old programs say what operator new throws.
+namespace std {
+class bad_alloc {};
+} // namespace std
+void *operator new(decltype(sizeof(0))) throw(std::bad_alloc);
+void *operator new[](decltype(sizeof(0)));
+void *operator new[](decltype(sizeof(0))) throw(std::bad_alloc);
+void *operator new(decltype(sizeof(0)), int);
+void *operator new(decltype(sizeof(0)), int) throw(int); // expected-error {{exception specification in declaration does not match previous declaration}}

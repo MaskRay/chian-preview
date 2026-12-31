@@ -48,7 +48,7 @@ bool Outliner::mayWait(const OutlineEntry &e) const {
     return true;
   case OutlineEntry::MemberDefinition:
     // "template <> int A<char>::n;" only declares.
-    return is_template || (reads_qualified && (e.is_inline || (is_specialization && !e.has_body)));
+    return is_template || e.is_inline || (is_specialization && !e.has_body);
   case OutlineEntry::Other:
     return e.is_template;
   default:
@@ -58,7 +58,7 @@ bool Outliner::mayWait(const OutlineEntry &e) const {
 
 void Outline::addName(const Identifier *name) {
   if (2 * (num_names + 1) > table.size()) {
-    const std::vector<uint32_t> old = std::move(table), old_last = std::move(last);
+    const OwnedVec<uint32_t> old = std::move(table), old_last = std::move(last);
     table.assign(old.empty() ? 16 : 2 * old.size(), 0);
     last.assign(table.size(), 0);
     for (size_t k = 0; k != old.size(); ++k)
@@ -69,7 +69,7 @@ void Outline::addName(const Identifier *name) {
         table[i] = old[k], last[i] = old_last[k];
       }
   }
-  links.push_back({name, uint32_t(entries.size() - 1), 0});
+  links.push({name, uint32_t(entries.size() - 1), 0});
   const uint32_t number = links.size();
   uint32_t i = slotOf(name);
   while (table[i] && links[table[i] - 1].name != name)
@@ -102,6 +102,12 @@ const Token *Outliner::afterAngles(const Token *open) const {
       level -= 2;
       if (level <= 0)
         return level ? nullptr : p + 1;
+      break;
+    case Tok::Operator:
+      // Behind the name of the operator, which can be < or >, a list of arguments can begin.
+      p += p[1].is(Tok::LParen) || p[1].is(Tok::LBracket) ? 2 : 1;
+      if (p[1].is(Tok::Less))
+        ++p, ++level;
       break;
     case Tok::LParen:
     case Tok::LBracket:
@@ -218,45 +224,10 @@ const Token *Outliner::readOperator(const Token *p, OutlineEntry &e) const {
   return p;
 }
 
-void Outliner::countParameters(const Token *open, OutlineEntry &e) const {
-  const Token *p = open + 1, *const close = afterBracket(open) - 1;
-  if (p == close || (p->is(Tok::Void) && p + 1 == close)) {
-    e.max_args = 0;
-    return;
-  }
-  unsigned num_required = 0, num = 0;
-  bool is_optional = false, is_any = p->is(Tok::This);
-  for (;;) {
-    if (p == close || p->is(Tok::Comma)) {
-      ++num, num_required += !is_optional;
-      if (p == close)
-        break;
-      is_optional = false;
-      ++p;
-    } else if (p->is(Tok::Less) && p[-1].is(Tok::Identifier)) {
-      p = afterAngles(p);
-      if (!p)
-        return;
-    } else if (p->is(Tok::LParen) || p->is(Tok::LBracket) || p->is(Tok::LBrace)) {
-      p = afterBracket(p);
-    } else {
-      is_optional |= p->is(Tok::Equal) || p->is(Tok::Ellipsis);
-      is_any |= p->is(Tok::Ellipsis);
-      ++p;
-    }
-  }
-  if (num >= OutlineEntry::any_number || open[1].is(Tok::This))
-    return;
-  e.min_args = num_required;
-  if (!is_any)
-    e.max_args = num;
-}
-
 // From the parameters on.
 const Token *Outliner::readFunction(const Token *p, OutlineEntry &e) const {
   e.shape = OutlineEntry::Function;
   e.params = uint32_t(p - tokens.begin());
-  countParameters(p, e);
   p = afterBracket(p);
   while (p)
     switch (p->kind) {
@@ -338,7 +309,7 @@ const Token *Outliner::readClass(const Token *p, OutlineEntry &e) const {
   if (!p->is(Tok::Identifier))
     return nullptr;
   e.name = p->ident;
-  while (reads_qualified && p[1].is(Tok::ColonColon) && p[2].is(Tok::Identifier))
+  while (p[1].is(Tok::ColonColon) && p[2].is(Tok::Identifier))
     p += 2;
   ++p;
   // A partial or explicit specialization.
@@ -572,7 +543,7 @@ const Token *Outliner::readDeclaration(const Token *p, const Identifier *own, Ou
           return readFunction(p + 1, e);
         }
         // A constructor, destructor or conversion of a template.
-        for (const Token *q = p; (e.is_template || reads_qualified) && q->is(Tok::Identifier);) {
+        for (const Token *q = p; q->is(Tok::Identifier);) {
           const Token *const behind = q[1].is(Tok::Less) ? afterAngles(q + 1) : q + 1;
           if (!behind || !behind->is(Tok::ColonColon))
             break;
@@ -595,13 +566,13 @@ const Token *Outliner::readDeclaration(const Token *p, const Identifier *own, Ou
       if (p->is(Tok::ColonColon))
         return nullptr;
       e.name = p->ident;
-      if (const Token *q = p[1].is(Tok::Less) ? afterAngles(p + 1) : p + 1;
-          q && q->is(Tok::ColonColon) && (e.is_template || reads_qualified))
+      if (const Token *q = p[1].is(Tok::Less) ? afterAngles(p + 1) : p + 1; q && q->is(Tok::ColonColon))
         return readMember(q, e);
       // template <> int f<int>();
-      if (p[1].is(Tok::Less) && e.is_template && !(p = afterAngles(p + 1) - 1))
+      ++p;
+      if (p->is(Tok::Less) && e.is_template && !(p = afterAngles(p)))
         return nullptr;
-      p = afterAttributes(p + 1);
+      p = afterAttributes(p);
       if (p->is(Tok::LParen))
         return readFunction(p, e);
       if (p->is(Tok::Semi) || p->is(Tok::Equal) || p->is(Tok::LBrace) || p->is(Tok::LBracket))
@@ -735,6 +706,29 @@ void Outliner::findNames(const OutlineEntry &e, std::vector<Identifier *> &names
         !p[2].is(Tok::LBrace) && !p[2].is(Tok::Colon) && !p[2].is(Tok::Semi) && !p[2].is(Tok::Less) &&
         !p[2].is(Tok::ColonColon))
       mentioned.push_back(p[1].ident);
+  }
+}
+
+void Outliner::findNamesInC(const OutlineEntry &e, std::vector<Identifier *> &names, std::vector<Identifier *> &tags,
+                            std::vector<Identifier *> &mentioned) const {
+  for (const Token *p = &tokens[e.token], *const end = &tokens[e.end]; p < end; ++p) {
+    if (!p->is(Tok::Struct) && !p->is(Tok::Union) && !p->is(Tok::Enum))
+      continue;
+    const bool is_enum = p->is(Tok::Enum);
+    const Token *q = afterAttributes(p + 1);
+    if (q->is(Tok::Identifier)) {
+      (q[1].is(Tok::LBrace) ? tags : mentioned).push_back(q->ident);
+      ++q;
+    }
+    if (!is_enum || !q->is(Tok::LBrace))
+      continue;
+    for (const Token *const close = afterBracket(q) - 1; q != close;) {
+      ++q;
+      if (q->is(Tok::Identifier))
+        names.push_back(q->ident);
+      while (q != close && !q->is(Tok::Comma))
+        q = q->is(Tok::LParen) || q->is(Tok::LBrace) ? afterBracket(q) : q + 1;
+    }
   }
 }
 

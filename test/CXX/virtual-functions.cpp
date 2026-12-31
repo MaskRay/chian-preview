@@ -94,6 +94,33 @@ struct Between : AssignsDerived {};
 struct Assigned : Between {
   int i = 0;
 };
+// The thunk of a function with a variable number of arguments is a copy of it.
+struct Sums {
+  int one = 1;
+  virtual int sum(int n, ...) = 0;
+  virtual Sums *self(...) { return this; }
+};
+struct SumsHere : M1, Sums {
+  int here = 10;
+  int sum(int n, ...) override {
+    static int calls = 0;
+    __builtin_va_list l;
+    __builtin_va_start(l, n);
+    int r = here + one + ++calls * 1000;
+  next:
+    if (n--) {
+      r += n % 2 ? int(__builtin_va_arg(l, double)) : __builtin_va_arg(l, int);
+      goto next;
+    }
+    __builtin_va_end(l);
+    return r;
+  }
+  SumsHere *self(...) override;
+};
+SumsHere *SumsHere::self(...) { return here ? this : nullptr; }
+struct SumsVirtual : M2, virtual SumsHere {
+  SumsVirtual *self(...) override { return M2::m2 = 7, this; }
+};
 int main() {
   Sq sq(3);
   call(sq);
@@ -107,6 +134,13 @@ int main() {
   delete p;
   Named *q = new Both;
   delete q;
+  SumsVirtual v;
+  SumsHere h;
+  Sums *sums[] = {&v, &h};
+  for (Sums *s : sums)
+    printf("%d %d\n", s->sum(12, 1.0, 2, 3.0, 4, 5.0, 6, 7.0, 8, 9.0, 10, 11.0, 12), s->self(1) == s);
+  h.here = 0;
+  printf("%d %d\n", v.m2, static_cast<Sums &>(h).self() == nullptr);
   Key k;
   k.f();
   Key *kp = &k;

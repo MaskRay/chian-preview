@@ -48,6 +48,7 @@ bool TemplateArg::operator==(const TemplateArg &other) const {
     return false;
   switch (kind) {
   case None:
+  case Invalid:
     return true;
   case Type:
     return type == other.type || (type->canonical == other.type->canonical && type.quals() == other.type.quals());
@@ -147,10 +148,6 @@ const Type *TypeTable::unique(const Type &t) {
     result->canonical = t.element.raw()->canonical;
     return result;
   }
-  if (result->isAuto()) {
-    result->canonical = &builtins[unsigned(result->kind)];
-    return result;
-  }
   // The canonical type has canonical parts.
   auto is_canonical = [](QualType q) { return q.raw()->canonical == q.raw(); };
   const bool has_name = t.kind == TypeKind::TemplateParam && t.name;
@@ -172,13 +169,6 @@ const Type *TypeTable::unique(const Type &t) {
     c.is_noexcept = false, c.args = {};
   result->canonical = unique(c);
   return result;
-}
-
-QualType TypeTable::constrainedAuto(TypeKind kind, uint32_t token) {
-  Type p;
-  p.kind = kind;
-  p.count = token;
-  return unique(p);
 }
 
 QualType TypeTable::pointerTo(QualType t) {
@@ -642,13 +632,15 @@ bool isSigned(QualType t) {
 QualType underlying(QualType t) { return t->isEnum() ? t->enumeration->underlying : t; }
 
 unsigned __int128 wrap(unsigned __int128 v, QualType t) {
+  t = underlying(t);
   if (t->isBool())
     return v != 0;
-  unsigned width = t->isInteger() ? widthOf(t) : 64;
+  const unsigned width = t->isInteger() ? 8 * builtin_sizes[unsigned(t->kind)] : 64;
   if (width == 128)
     return v;
-  unsigned shift = 128 - width;
-  return isSigned(t) ? (unsigned __int128)((__int128)(v << shift) >> shift) : v << shift >> shift;
+  const unsigned shift = 64 - width;
+  const uint64_t high = uint64_t(v) << shift;
+  return isSigned(t) ? (unsigned __int128)(int64_t(high) >> shift) : high >> shift;
 }
 
 //===----------------------------------------------------------------------===//
@@ -699,7 +691,7 @@ static std::string print(QualType t, std::string inner, bool is_cxx) {
                                           "decltype(auto)",
                                           "<overloaded function type>",
                                           "<braced list>",
-                                          "<dependent type>"};
+                                          unknown_type};
   auto with_name = [&](std::string base) {
     base = qualifiers(t.quals()) + base;
     return inner.empty() ? base : base + (inner[0] == '[' ? "" : " ") + inner;
@@ -745,6 +737,8 @@ static std::string print(QualType t, std::string inner, bool is_cxx) {
       inner += t->ref_qualifier == 1 ? " &" : " &&";
     if (t.isNoexcept())
       inner += " noexcept";
+    if (t->is_noreturn && !is_cxx)
+      inner += " __attribute__((noreturn))";
     return print(t.element(), inner, is_cxx);
   }
   case TypeKind::Record:
@@ -775,8 +769,7 @@ static std::string print(QualType t, std::string inner, bool is_cxx) {
     return with_name("typename " + print(t.element(), "", is_cxx) + "::" + std::string(t->name->name));
   case TypeKind::DependentTokens:
     // lib/Front encodes the type, with its strings in quotes.
-    return with_name(t->name->name.find('"') == std::string_view::npos ? std::string(t->name->name)
-                                                                       : "<dependent type>");
+    return with_name(t->name->name.find('"') == std::string_view::npos ? std::string(t->name->name) : unknown_type);
   case TypeKind::PackExpansion:
     return print(t.element(), inner, is_cxx) + "...";
   default:
@@ -788,7 +781,11 @@ std::string print(QualType t, bool is_cxx) { return print(t, "", is_cxx); }
 
 std::string print(std::span<const TemplateArg> args) {
   std::string s;
+  // For messages. That of P<P<T, T>, P<T, T>> can be exponentially longer than the time that it takes to make the type.
+  constexpr size_t limit = 4000;
   auto add = [&](auto &self, const TemplateArg &a) -> void {
+    if (s.size() > limit)
+      return;
     if (a.kind == TemplateArg::Pack) {
       for (const TemplateArg &e : a.elements())
         self(self, e);
@@ -814,24 +811,16 @@ std::string print(std::span<const TemplateArg> args) {
   };
   for (const TemplateArg &a : args)
     add(add, a);
-  return "<" + s + ">";
-}
-
-std::string print(const DeclScope &s) {
-  if (!s.owner)
-    return s.kind == DeclScope::Template && s.parent ? print(*s.parent) : "the global namespace";
-  return (s.kind == DeclScope::Namespace ? "namespace '" : "'") + qualifiedName(*s.owner) + "'";
+  return "<" + s + (s.size() > limit ? "...>" : ">");
 }
 
 std::string qualifiedName(const Decl &d) {
   std::string s;
-  if (d.scope && d.scope->owner && d.scope->kind != DeclScope::Template)
+  if (d.scope && d.scope->owner)
     s = qualifiedName(*d.scope->owner) + "::";
-  else if (d.scope && d.scope->kind == DeclScope::Template && d.scope->parent && d.scope->parent->owner)
-    s = qualifiedName(*d.scope->parent->owner) + "::";
   s += d.name ? d.name->name : d.kind == DeclKind::Namespace ? "(anonymous namespace)" : "(unnamed)";
-  if (d.kind == DeclKind::Record && static_cast<const Record &>(d).instance)
-    s += print(static_cast<const Record &>(d).instance->args);
+  if (d.kind == DeclKind::Record && as<Record>(d).instance)
+    s += print(as<Record>(d).instance->args);
   return s;
 }
 } // namespace lamvil::hir

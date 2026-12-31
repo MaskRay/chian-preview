@@ -453,6 +453,8 @@ bool layOut(Record &r, uint32_t align, bool is_packed, uint32_t pack, bool is_cx
 
 bool hasMemberPointer(QualType t) {
   t = elementOf(t);
+  if (t->kind == TypeKind::Atomic)
+    return hasMemberPointer(t.element());
   if (t->isMemberPointer())
     return !isMethodPointer(t);
   if (!t->isRecord())
@@ -463,10 +465,54 @@ bool hasMemberPointer(QualType t) {
                      [](const BaseClass &b) { return hasMemberPointer(b.record->type); });
 }
 
+void markValueBits(QualType t, uint64_t at, std::span<uint8_t> bits, bool is_base) {
+  auto mark = [&](uint64_t size) { std::fill_n(bits.begin() + at, size, 0xff); };
+  auto mark_bits = [&](uint64_t begin, uint64_t n) {
+    for (uint64_t i = begin; i != begin + n; ++i)
+      bits[at + i / 8] |= 1 << i % 8;
+  };
+  switch (t->kind) {
+  case TypeKind::Atomic:
+    return markValueBits(t.element(), at, bits);
+  case TypeKind::LongDouble:
+    return mark(10);
+  case TypeKind::Vector:
+    return t.element()->isBool() ? mark_bits(0, t->count) : mark(t->count * sizeOf(t.element()));
+  case TypeKind::Complex:
+  case TypeKind::Array: {
+    const uint64_t size = sizeOf(t.element());
+    for (uint64_t i = 0, count = t->isArray() ? t->count : 2; i != count; ++i)
+      markValueBits(t.element(), at + i * size, bits);
+    return;
+  }
+  case TypeKind::Record: {
+    const Record &r = *t->record;
+    if (r.is_dynamic)
+      mark(8);
+    for (const BaseClass &b : r.bases)
+      if (!b.is_virtual)
+        markValueBits(b.record->type, at + b.offset, bits, true);
+    if (!is_base)
+      for (const VirtualBase &b : r.virtual_bases)
+        markValueBits(b.record->type, at + b.offset, bits, true);
+    for (const hir::Field *f : r.fields)
+      if (!f->is_bit_field)
+        markValueBits(f->type, at + f->offset, bits);
+      else if (f->name)
+        mark_bits(f->bit_offset, std::min<uint64_t>(f->bit_width, 8 * sizeOf(f->type)));
+    return;
+  }
+  default:
+    return mark(sizeOf(t));
+  }
+}
+
 void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint64_t)> &fn) {
   if (!hasMemberPointer(t))
     return;
-  if (t->isArray()) {
+  if (t->kind == TypeKind::Atomic) {
+    forEachMemberPointer(t.element(), at, fn);
+  } else if (t->isArray()) {
     const uint64_t size = sizeOf(t.element());
     for (uint64_t i = 0; i != t->count; ++i)
       forEachMemberPointer(t.element(), at + i * size, fn);

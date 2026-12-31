@@ -183,8 +183,10 @@ void Inliner::summarize(Func &g) {
       cost += costOf(g, op);
       ++num_ops;
       num_vectors += def.opc == Opcode::ExtractElement || m.types[def.type].kind == TypeKind::Vector;
-      if (def.opc == Opcode::Alloca)
+      if (def.opc == Opcode::Alloca) {
         s.is_fixed |= def.numOperands() || b != BlockId(0);
+        s.stack_size += m.types[TypeId(def.extra)].size;
+      }
       if (!isCall(def.opc))
         continue;
       const CallInfo &info = m.calls[def.extra];
@@ -642,7 +644,9 @@ bool Inliner::run(Func &f) {
     const InlineSummary &s = graph.summaries[callee];
     bool always = info.always_inline || call.always_inline;
     if (s.is_fixed || (info.personality && caller_info.personality && info.personality != caller_info.personality) ||
-        (!always && (info.features != caller_info.features || !isWorthwhile(f, site, callee, s))))
+        (!always &&
+         (info.features != caller_info.features || (graph.is_recursive[caller] && s.stack_size > max_recursive_stack) ||
+          !isWorthwhile(f, site, callee, s))))
       continue;
 
     inlineCall(f, site, callee, s);

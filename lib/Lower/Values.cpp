@@ -43,8 +43,8 @@ OpId FunctionLowering::symbolAddress(uint32_t symbol, int64_t offset) {
 
 // `is_direct`: of a thread_local variable, without its initialization.
 OpId FunctionLowering::entityAddress(const Entity &e, bool is_direct) {
-  const Variable *v = e.kind == DeclKind::Variable ? static_cast<const Variable *>(&e) : nullptr;
-  if (v && v->thread_wrapper && !is_direct &&
+  const Variable *v = e.kind == DeclKind::Variable ? as<Variable>(&e) : nullptr;
+  if (v && v->thread_wrapper() && !is_direct &&
       (!v->is_defined || v->has_dynamic_init || (needsDestructor(v->type) && !v->attrs.no_destroy))) {
     CallInfo call;
     call.abi = call.signature = l.signatureId({}, {l.ptr, Extension::None, false, 0, 0}, false);
@@ -69,8 +69,18 @@ OpId FunctionLowering::materialize(Address a) {
   return append(Opcode::GEP, l.ptr, l.options.wrapv ? 0 : InBounds | NSW, {a.base, longInteger(a.offset)}, 1);
 }
 
-// A slot in the frame, in the first block.
 OpId FunctionLowering::newSlot(TypeId type, uint32_t align) {
+  // The parameters come before the first suspension.
+  if (frame && (l.lifetime_start == ~0u || suspensions.empty()))
+    return newFrameSlot(m.types[type].size, align);
+  const OpId slot = newStackSlot(type, align);
+  if (frame)
+    movable_slots.push_back(slot);
+  return slot;
+}
+
+// In the first block.
+OpId FunctionLowering::newStackSlot(TypeId type, uint32_t align) {
   OpId id = f.create(Opcode::Alloca, l.ptr, std::countr_zero(align), {}, uint32_t(type));
   f.insertBefore(f.last(BlockId(0)), id);
   return id;
@@ -209,7 +219,7 @@ uint32_t FunctionLowering::alignOfMember(NodeId id) const {
   const Node &n = body[id];
   switch (n.kind) {
   case NodeKind::Member: {
-    const uint64_t offset = static_cast<const Field *>(n.decl)->offset;
+    const uint64_t offset = as<Field>(n.decl)->offset;
     const uint32_t align = std::min(alignOf(body[n.a].type), alignOfMember(n.a));
     return std::min<uint64_t>(align, offset ? offset & -offset : ~0u);
   }
@@ -369,11 +379,15 @@ void FunctionLowering::setMemory(OpId to, OpId byte, OpId size, uint32_t align, 
          {to, byte, size, integer(l.i1, is_volatile), f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.callId(call));
 }
 
+// Without the padding at the end, where a base can have something else.
+uint64_t FunctionLowering::dataSizeOf(QualType type) const {
+  if (l.options.is_cxx && type->isRecord())
+    return type->record->is_empty ? 0 : type->record->data_size;
+  return sizeOf(type);
+}
+
 void FunctionLowering::copyObject(const Place &to, const Place &from) {
-  // A base can have something else in the padding at the end.
-  uint64_t size = sizeOf(to.type);
-  if (l.options.is_cxx && to.type->isRecord())
-    size = to.type->record->is_empty ? 0 : to.type->record->data_size;
+  const uint64_t size = dataSizeOf(to.type);
   if (size)
     copyMemory(materialize(to.address), materialize(from.address), size, to.align, from.align,
                to.is_volatile || from.is_volatile);

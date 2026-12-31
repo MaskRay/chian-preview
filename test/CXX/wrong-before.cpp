@@ -92,6 +92,37 @@ struct Variables {
   template <int N> static inline auto times = [](int m) { return m * N; };
 };
 
+// Constant objects behind _Atomic.
+namespace constant_atomics {
+struct Value {
+  int i;
+  short s[2];
+  constexpr explicit Value(int i) : i(i), s{1, 2} {}
+};
+struct Member {
+  void f() {}
+  int before, i;
+};
+struct Atomics {
+  _Atomic(Value) a[2];
+  _Atomic(void (Member::*)()) f;
+  _Atomic(int Member::*) m, null;
+};
+constexpr Atomics all{{Value(5), Value(6)}, &Member::f, &Member::i, nullptr}, zero{{Value(0), Value(0)}};
+constinit _Atomic(Value) alone = Value(7);
+template <class T, class U> const T &plain(const U &x) { return reinterpret_cast<const T &>(x); }
+bool t() {
+  const Value *a = &plain<Value>(all.a);
+  return a[0].i == 5 && a[1].i == 6 && a[1].s[1] == 2 && plain<Value>(alone).i == 7 &&
+         plain<void (Member::*)()>(all.f) == &Member::f && plain<int Member::*>(all.m) == &Member::i &&
+         !plain<int Member::*>(all.null) && !plain<int Member::*>(zero.m);
+}
+} // namespace constant_atomics
+
+// Nothing needs the class or its alignment.
+template <class T> struct Undefined { int a; };
+void clear(Undefined<int> (*p)[2]) { __builtin_memset(*p, 0, 2); }
+
 int main() {
   volatile int one = 1, two = 2;
   volatile double x = 1, nan = 0 / (x - 1);
@@ -140,5 +171,6 @@ int main() {
   __builtin_memset(&null, 1, sizeof(null));
   const void *p = null;
   CHECK(!p);
+  CHECK(constant_atomics::t());
   return fails;
 }

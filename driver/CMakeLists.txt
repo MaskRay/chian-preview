@@ -1,7 +1,11 @@
 set(LAMVIL_CLANG "clang" CACHE STRING "clang, which is the front end and the linker driver")
 # lamvil uses the headers that clang does.
 function(lamvil_include_dirs language variable)
-  execute_process(COMMAND ${LAMVIL_CLANG} -E -v -x ${language} /dev/null OUTPUT_QUIET ERROR_VARIABLE log)
+  execute_process(COMMAND ${LAMVIL_CLANG} -E -v -x ${language} /dev/null OUTPUT_QUIET ERROR_VARIABLE log
+    RESULT_VARIABLE result)
+  if(result)
+    message(FATAL_ERROR "LAMVIL_CLANG, \"${LAMVIL_CLANG}\", does not work: ${result}\n${log}")
+  endif()
   string(REGEX MATCH "<\\.\\.\\.> search starts here:.*End of search" log "${log}")
   string(REGEX MATCHALL "\n /[^\n]*" dirs "${log}")
   string(REPLACE ";" "" dirs "${dirs}")
@@ -15,5 +19,12 @@ add_executable(lamvil Driver.cpp Backend.cpp Frontend.cpp)
 target_compile_definitions(lamvil PRIVATE LAMVIL_CLANG="${LAMVIL_CLANG}"
   LAMVIL_C_INCLUDE_DIRS="${LAMVIL_C_INCLUDE_DIRS}" LAMVIL_CXX_INCLUDE_DIRS="${LAMVIL_CXX_INCLUDE_DIRS}")
 target_link_libraries(lamvil PRIVATE lamvil-lower lamvil-passes lamvil-machine lamvil-object)
+# Finding the symbols of libstdc++ at startup takes a third of the time of an empty file.
+include(CheckLinkerFlag)
+set(static_libstdcxx -static-libstdc++ -static-libgcc -Wl,--gc-sections)
+check_linker_flag(CXX "${static_libstdcxx}" LAMVIL_HAS_STATIC_LIBSTDCXX)
+if(LAMVIL_HAS_STATIC_LIBSTDCXX)
+  target_link_options(lamvil PRIVATE ${static_libstdcxx})
+endif()
 add_custom_command(TARGET lamvil POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E create_symlink lamvil ${CMAKE_BINARY_DIR}/bin/lamvil++)

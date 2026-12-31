@@ -57,7 +57,7 @@ namespace {
 // Pending transfers by the register they end in, in the order they were
 // first entered.
 class RegTransfers {
-  SmallVector<std::pair<unsigned, Transfer>, 8> entries;
+  SmallVector<std::pair<unsigned, Transfer>, 24> entries;
 
 public:
   auto begin() const { return entries.begin(); }
@@ -99,8 +99,9 @@ public:
 // read the preserved sources.
 struct EdgeReconciler {
   Allocator &a;
-  AllocState &source;
-  AllocState &target;
+  BlockEdge &edge;
+  const AllocState &source;
+  const AllocState &target;
   Operation &at;
   RegUnits reserved_units;
 
@@ -119,8 +120,9 @@ struct EdgeReconciler {
   DenseMap<StackObject *, StackObject *> saved_slots;
   DenseMap<Value *, StackObject *> parked;
 
-  EdgeReconciler(Allocator &a, AllocState &source, AllocState &target, Operation &at, const RegUnits &reserved_units)
-      : a(a), source(source), target(target), at(at), reserved_units(reserved_units) {}
+  EdgeReconciler(Allocator &a, BlockEdge &edge, Operation &at, const RegUnits &reserved_units)
+      : a(a), edge(edge), source(*a.exitState(*edge.source)), target(*a.entryState(*edge.dest)), at(at),
+        reserved_units(reserved_units) {}
 
   Value *leader(Value *v) const { return a.leaderOf(v); }
   SpillPoint pointInFront() const {
@@ -137,17 +139,21 @@ struct EdgeReconciler {
   // a join can inherit both copies from one predecessor where another has
   // only the register.
   void transferMemory(const Transfer &t, unsigned source_reg) {
+    const bool in_memory = a.source_locations.isInMemory(t.source);
+    if (t.source == t.target && in_memory) {
+      assert(isRematerializable(t.source) || a.spill_infos.contains(t.source));
+      return;
+    }
     bool same_slot = leader(t.source) == leader(t.target);
-    if (source.in_memory.contains(t.source) && same_slot) {
+    if (in_memory && same_slot) {
       a.stackObject(t.target);
       return;
     }
     bool rematerializable = isRematerializable(t.source);
-    if (t.source == t.target &&
-        (source.in_memory.contains(t.source) || a.displaced.contains(t.source) || rematerializable)) {
+    if (t.source == t.target && (a.displaced.contains(t.source) || rematerializable)) {
       // The slot is filled, by this point or from the definition for a value
       // some boundary displaced, or the successor can recreate the value.
-      if (a.displaced.contains(t.source) && source_reg && !source.in_memory.contains(t.source) && !rematerializable) {
+      if (a.displaced.contains(t.source) && source_reg && !rematerializable) {
         // The edge needs a valid stack copy here, whether or not it keeps
         // the register.
         SpillPoint point = pointInFront();
@@ -198,6 +204,8 @@ struct EdgeReconciler {
     Value *loaded = restore(t.source, reg);
     if (t.edge_operand)
       t.edge_operand->set(loaded);
+    else
+      a.restored.push_back({&edge, t.source, loaded});
   }
 
   // Preserve a register source without overwriting another value of the
@@ -205,7 +213,7 @@ struct EdgeReconciler {
   void park(Value *v) {
     if (parked.contains(v) || isRematerializable(v))
       return;
-    if (source.in_memory.contains(v)) {
+    if (source.isInMemory(v)) {
       StackObject *slot = a.spill_infos.find(v)->second;
       if (!written_slots.contains(slot)) {
         parked[v] = slot;
@@ -364,9 +372,11 @@ struct EdgeReconciler {
   }
 
   void run(ArrayRef<Transfer> transfers) {
+    a.source_locations.load(source);
+    a.target_locations.load(target);
     for (const Transfer &t : transfers) {
-      unsigned source_reg = source.getRegister(t.source);
-      unsigned target_reg = target.getRegister(t.target);
+      unsigned source_reg = a.source_locations.getRegister(t.source);
+      unsigned target_reg = a.target_locations.getRegister(t.target);
       if (t.source->owner == &at) {
         // Defined by the terminator itself, behind all edge moves: the
         // registers must agree already.
@@ -375,7 +385,7 @@ struct EdgeReconciler {
           t.edge_operand->set(source.representative(t.source));
         continue;
       }
-      if (!target_reg || target.in_memory.contains(t.target))
+      if (!target_reg || a.target_locations.isInMemory(t.target))
         transferMemory(t, source_reg);
       if (!target_reg)
         continue;
@@ -507,14 +517,6 @@ struct EdgeReconciler {
 };
 } // namespace
 
-// Emit what turns Source into target_state along one edge, in front of at,
-// the terminator of the source block. Reserved names the registers that the
-// terminator still reads or another successor needs.
-void Allocator::reconcileEdge(AllocState &source, AllocState &target_state, ArrayRef<Transfer> transfers, Operation &at,
-                              const RegUnits &reserved) {
-  EdgeReconciler(*this, source, target_state, at, reserved).run(transfers);
-}
-
 // Whether allocation places v at all: not a state, and not a value in a
 // register that is modeled but never handed out.
 bool Allocator::tracked(const Value *v) {
@@ -537,18 +539,19 @@ SmallVector<Value *, 8> Allocator::blockArguments(Block &b) {
 // value that lives straight through transfers to itself; a block argument is
 // a rename from the operand that feeds it. An argument that went to memory
 // kept its transfer when its operand was removed.
-SmallVector<Transfer, 16> Allocator::edgeTransfers(BlockEdge &edge) {
+SmallVector<Transfer, 32> Allocator::edgeTransfers(BlockEdge &edge) {
   Block &b = *edge.dest;
-  SmallVector<Transfer, 16> transfers;
+  SmallVector<Transfer, 32> transfers;
   auto pending = pending_transfers.find(&edge);
   if (pending != pending_transfers.end())
     append_range(transfers, pending->second);
   auto &parameters = boundary_parameters[b.number];
+  unsigned next = 0;
   for (Value *v : live->getLiveIn(b)) {
     if (!tracked(v))
       continue;
     Operand *o = nullptr;
-    if (Value *parameter = parameters.lookup(v))
+    if (Value *parameter = parameters.lookupInOrder(v, next))
       o = edge.operands[parameter->number];
     transfers.push_back({v, v, o});
   }
@@ -567,6 +570,16 @@ SmallVector<Transfer, 16> Allocator::edgeTransfers(BlockEdge &edge) {
 // with the locations the branch leaves.
 void Allocator::reconcileFrom(BlockEdge &edge) {
   Block &predecessor = *edge.source;
+  // A block with one way in starts with what its predecessor leaves. Only
+  // arguments can differ.
+  if (edge.dest->ins.size() == 1 && edge.dest->arguments.empty() && !pending_transfers.contains(&edge)) {
+    assert(all_of(edgeTransfers(edge), [&](const Transfer &t) {
+      const AllocState &source = *exitState(predecessor), &target_state = *entryState(*edge.dest);
+      return source.getRegister(t.source) == target_state.getRegister(t.source) &&
+             source.isInMemory(t.source) == target_state.isInMemory(t.source);
+    }));
+    return;
+  }
   Operation &terminator = *predecessor.getTerminator();
   // Edge moves run in front of the terminator and may not touch its inputs.
   RegUnits reserved;
@@ -574,9 +587,53 @@ void Allocator::reconcileFrom(BlockEdge &edge) {
     if (o->get()->type.isRegister() && !isArbitrary(o->get()))
       reserved |= units(o->get()->type.reg);
   [[maybe_unused]] unsigned num_operations = predecessor.operations.size();
-  reconcileEdge(*exitState(predecessor), *entryState(*edge.dest), edgeTransfers(edge), terminator, reserved);
+  EdgeReconciler(*this, edge, terminator, reserved).run(edgeTransfers(edge));
   assert((predecessor.outs.size() == 1 || predecessor.operations.size() == num_operations) &&
          "critical edge was not split");
+}
+
+// The moves of an edge may borrow the register of a value that lives through it, which then arrives under a new name.
+// Where the block has no argument for it, give it one at each join that it enters under the old name. A reader gets the
+// closest name above it.
+void Allocator::nameRestoredValues() {
+  while (!restored.empty()) {
+    Value *v = restored.back().v;
+    Value *old = entryState(*restored.back().edge->dest)->representative(v);
+    auto is_same = [&](const RestoredValue &r) {
+      return r.v == v && entryState(*r.edge->dest)->representative(v) == old;
+    };
+    DenseMap<Block *, Value *> names;
+    SmallVector<Value *, 8> added;
+    for (Block *b : reverse_post_order)
+      if (b != old->getBlock() && entryState(*b)->current.lookup(v) == old &&
+          (b->ins.size() > 1 ||
+           any_of(restored, [&](const RestoredValue &r) { return is_same(r) && r.edge->dest == b; }))) {
+        Value &parameter = addBoundaryParameter(*b, v);
+        setRegister(&parameter, old->type.reg);
+        names[b] = &parameter;
+        added.push_back(&parameter);
+      }
+    names[old->getBlock()] = old;
+    auto name_in = [&](Block *b) {
+      while (!names.contains(b))
+        b = dominators.getNode(b)->getIDom()->getBlock();
+      return names.lookup(b);
+    };
+    SmallVector<Operand *, 8> reads;
+    for (Operand &o : old->uses())
+      reads.push_back(&o);
+    for (Operand *o : reads)
+      o->set(name_in(o->getReaderBlock()));
+    for (Value *parameter : added)
+      for (BlockEdge *edge : cast<Block>(parameter->owner)->ins)
+        edge->operands[parameter->number]->set(name_in(edge->source));
+    erase_if(restored, [&](const RestoredValue &r) {
+      if (!is_same(r))
+        return false;
+      r.edge->operands[names.lookup(r.edge->dest)->number]->set(r.name);
+      return true;
+    });
+  }
 }
 
 // Decide that a block argument lives in memory. A value in memory needs no
@@ -623,10 +680,11 @@ BlockEdge &Allocator::joinModelEdge(Block &b, ArrayRef<Value *> live_ins) {
   };
   std::vector<Bundle> bundles;
   for (BlockEdge *edge : edges) {
-    AllocState &incoming = *exitState(*edge->source);
+    const AllocState &incoming = *exitState(*edge->source);
     SmallVector<std::pair<unsigned, bool>, 16> locations;
+    source_locations.load(incoming);
     for (Value *v : live_ins)
-      locations.push_back({incoming.getRegister(v), incoming.in_memory.contains(v)});
+      locations.push_back({source_locations.getRegister(v), source_locations.isInMemory(v)});
     auto it = find_if(bundles, [&](const Bundle &candidate) { return candidate.locations == locations; });
     if (it == bundles.end()) {
       bundles.push_back({std::move(locations), 0.0, edge});

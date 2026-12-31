@@ -31,3 +31,4 @@ void g() {
   take(1);          // expected-error {{deleted constructor}}
 }
 auto deduced() { return 1; } // expected-error {{'auto' return without trailing return type; deduced return types are a C++14 extension}}
+auto generic = [](int, auto x) { return x; }; // expected-error {{'auto' not allowed in lambda parameter before C++14}}

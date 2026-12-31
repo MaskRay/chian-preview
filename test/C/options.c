@@ -13,7 +13,7 @@
 // RUN: lamvil -fno-clang -fno-pie -c %s -o %t.o && readelf -rW %t.o | FileCheck %s --check-prefix=NOPIE
 // PIE:   R_X86_64_REX_GOTPCRELX {{.*}} elsewhere
 // NOPIE: R_X86_64_PC32 {{.*}} elsewhere
-// OLD: error: a type specifier is required for all declarations
+// OLD: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int
 // Only the first error is printed: with -DFUNCTION, the conversion of the function is none.
 // CONVERT: error: incompatible pointer types assigning to 'int *' from 'float *'
 // FAST: stats	front end: -ffast-math	1

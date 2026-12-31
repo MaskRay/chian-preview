@@ -31,10 +31,10 @@ static bool isOpen(const Cx &cx, NodeId e) { return Nodes::isOpen(cx, e); }
 static std::string decimal(__int128 v) { return v > 0 ? std::to_string(uint64_t(v)) : std::to_string(int64_t(v)); }
 
 // From here to the end of the scope no jump may lead in from outside.
-void Statements::protect(BodyState &s) {
+void Statements::protect(BodyState &s, bool has_exit) {
   if (s.regions.empty())
-    s.regions.push_back(0);
-  s.regions.push_back(s.region);
+    s.regions.push({0, false});
+  s.regions.push({s.region, has_exit});
   s.region = s.regions.size() - 1;
 }
 
@@ -43,7 +43,7 @@ bool Statements::checkJumps(const Cx &cx) {
   for (const BodyState::Jump &j : cx.state->jumps) {
     uint32_t r = j.region;
     while (r > j.label->region)
-      r = cx.state->regions[r];
+      r = cx.state->regions[r].outer;
     if (j.label->is_defined && r != j.label->region) {
       cx.fail(j.loc, "cannot jump from this goto statement to its label");
       is_valid = false;
@@ -90,29 +90,75 @@ NodeId Statements::labelled(const Cx &cx, NodeId s, uint32_t first_label) {
 // Functions and blocks
 //===----------------------------------------------------------------------===//
 
-NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
-  BodyState &state = *cx.state;
-  const StmtTree &body = *tree.body;
-  const SourceLoc loc = cx.loc(body.extent);
-  // The body would have to call std::unexpected for other exceptions.
-  if (tree.type->function->may_throw)
-    return cx.unsupported(loc, "dynamic exception specifications"), Bad;
-  u.classes.createThis(f);
-  u.decls.makeParameters(f);
+// Adds the types in throw(X, Y).
+bool Statements::addThrown(const Cx &cx, const FunctionTypeTree &type, std::vector<Thrown> &out) {
+  for (const ArgTree &a : type.thrown) {
+    auto add = [&](const Cx &c) {
+      QualType t = u.type_trees.of(c, *a.type);
+      if (!t)
+        return false;
+      t = u.type_trees.adjustParameter(t);
+      const SourceLoc loc = cx.base[a.first].loc;
+      if (t->kind == TypeKind::RValueReference)
+        return cx.failTo(loc, "rvalue reference type '" + u.print(t) + "' is not allowed in exception specification");
+      out.push_back({t, loc});
+      return true;
+    };
+    if (!(a.is_expansion ? u.exprs.expand(cx, *a.type, add) : add(cx)))
+      return false;
+  }
+  return true;
+}
+
+bool Statements::limitExceptions(const Cx &cx, const FunctionTypeTree &type) {
+  Body &body = cx.body();
+  std::vector<Thrown> thrown;
+  if (!addThrown(cx, type, thrown))
+    return false;
+  for (const auto &[t, loc] : thrown) {
+    const std::string to = t->isReference() ? "reference to " : t->isPointer() ? "pointer to " : "";
+    const QualType object = to.empty() ? t : t.element();
+    if (!u.nodes.tryComplete(object) && !(t->isPointer() && object->isVoid()))
+      return cx.failTo(loc, to + "incomplete type '" + u.print(object) + "' is not allowed in exception specification");
+    body.thrown.push((t->isReference() ? object : t).unqualified());
+  }
+  // Since C++17 throw() is noexcept.
+  body.limits_exceptions = !type.thrown.empty() || (type.is_empty_throw && !u.since(LangOptions::CXX17));
+  return true;
+}
+
+void Statements::nameParameters(const Cx &cx, const Fn &f, const FunctionTree &tree,
+                                std::span<Variable *const> params) {
   size_t num_params = 0, num_packs = 0;
-  bool is_valid = true;
   for (const ParamTree *p : tree.params) {
-    if (p->is_pack && num_packs < f.packs.size()) {
-      PackDecl *pack = f.packs[num_packs++];
-      num_params += pack->elements.size();
+    if (p->is_pack && num_packs < f.packs().size()) {
+      PackDecl *pack = f.packs()[num_packs++];
+      const size_t first = std::exchange(num_params, num_params + pack->elements.size());
+      if (params.data() != f.params.data()) {
+        pack = u.arena.create<PackDecl>(*pack);
+        pack->elements = u.arena.array<Decl *>(num_params - first);
+        std::ranges::copy(params.subspan(first, num_params - first), pack->elements.begin());
+      }
       if (p->symbol)
         setEntity(cx, *p->symbol, pack);
-    } else if (num_params < f.params.size()) {
-      Variable *v = f.params[num_params++];
+    } else if (num_params < params.size()) {
+      Variable *v = params[num_params++];
       if (p->symbol)
         setEntity(cx, *p->symbol, v);
     }
   }
+}
+
+NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
+  BodyState &state = *cx.state;
+  const StmtTree &body = *tree.body;
+  const SourceLoc loc = cx.loc(body.extent);
+  u.classes.createThis(f);
+  u.decls.makeParameters(f);
+  bool is_valid = true;
+  nameParameters(cx, f, tree, f.params);
+  if (!limitExceptions(cx, *tree.type->function))
+    return Bad;
   for (Variable *p : f.params) {
     p->function = &f;
     if ((p->type->isRecord() || !u.options.lang.isCXX()) && !u.nodes.requireComplete(cx, p->type, p->loc)) {
@@ -120,6 +166,8 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
       if (!cx.errors->goOn())
         return Bad;
     }
+    if (p->type->isRecord() && p->type->record->isDestroyedByCallee())
+      u.classes.useDestructor(cx, *p->type->record, p->loc);
   }
   const QualType result = f.type.element();
   const bool is_deduced = u.init.containsAuto(result);
@@ -152,10 +200,22 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
     if (!cx.errors->goOn())
       return Bad;
   }
+  if (tree.coroutine_token) {
+    std::vector<Variable *> copies;
+    if (!u.coroutines.begin(cx, f, u.tokens[tree.coroutine_token].loc, copies)) {
+      is_valid = false;
+      if (!cx.errors->goOn())
+        return Bad;
+    }
+    if (copies.size() == f.params.size())
+      nameParameters(cx, f, tree, copies);
+  }
   f.end_loc = cx.base[body.extent.last].loc;
   const bool is_try = body.kind == StmtKind::Try;
   state.is_function_tried = is_try;
   const uint32_t outer_region = state.region;
+  if (is_try)
+    protect(state, /*has_exit=*/true);
   NodeId root = blockItems(cx, is_try ? *body.body : body, 0, nullptr);
   state.is_function_tried = false;
   if (root == Bad || !is_valid) {
@@ -171,6 +231,8 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
     state.region = outer_region;
     root = handlers(cx, body, root, is_structor, loc);
   }
+  if (root != Bad && state.body.coroutine)
+    root = u.coroutines.finish(cx, f, root);
   if (root == Bad || !u.operators.captureConstants(cx))
     return Bad;
   if (!checkLabels(cx, body, /*has_error=*/false))
@@ -182,7 +244,7 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
 
 // Behind [[fallthrough]]; there has to be a label of the same switch. Not all ways out of a block are looked at.
 static bool checkFallthrough(const Cx &cx, const StmtTree &s) {
-  const auto &switches = cx.state->switches;
+  auto &switches = cx.state->switches;
   if (switches.empty())
     return cx.failTo(cx.loc(s.extent), "fallthrough annotation is outside switch statement");
   const Token *const next = cx.base + s.extent.last + 1, *const end = switches.back().end;
@@ -338,6 +400,7 @@ NodeId Statements::statementExpression(const Cx &cx, const StmtTree &block, Sour
         return u.nodes.open(cx, loc);
   }
   const QualType type = value == NodeId::None ? u.types.voidType() : cx.typeOf(value).unqualified();
+  cx.body().has_statement_expression = true;
   return u.nodes.add(cx, NodeKind::StatementExpr, type, loc, statements, value);
 }
 
@@ -384,11 +447,16 @@ NodeId Statements::check(const Cx &cx, const StmtTree &s) {
     return forStatement(cx, s, loc);
   case StmtKind::RangeFor:
     return rangeFor(cx, s, loc);
+  case StmtKind::Expansion:
+    return expansion(cx, s, loc);
   case StmtKind::Case:
   case StmtKind::Default:
     return caseStatement(cx, s, loc);
   case StmtKind::Label: {
     Label *label = labelNamed(cx, s.word, loc, /*is_use=*/false);
+    if (state.expansion && std::none_of(state.local_labels.begin() + state.expansion->num_labels,
+                                        state.local_labels.end(), [&](const auto &l) { return l.second == label; }))
+      return cx.fail(loc, "labels are not allowed in expansion statements");
     if (label->is_defined)
       return cx.fail(loc, "redefinition of label '" + std::string(s.word->name) + "'");
     label->is_defined = true;
@@ -415,9 +483,17 @@ NodeId Statements::check(const Cx &cx, const StmtTree &s) {
                                    : "'continue' statement not in loop statement");
     return u.classes.statement(cx, is_break ? NodeKind::Break : NodeKind::Continue, loc);
   }
+  case StmtKind::CoReturn:
+    return u.coroutines.coReturn(cx, s.value, loc);
   case StmtKind::Return: {
+    if (cx.body().coroutine && !std::exchange(cx.state->has_wrong_return, true)) {
+      cx.fail(loc, "return statement not allowed in coroutine; did you mean 'co_return'?");
+      if (!cx.errors->goOn())
+        return Bad;
+    }
     const NodeId e = s.value ? u.exprs.check(cx, *s.value) : NodeId::None;
-    return e == Bad ? Bad : returnValue(cx, e, loc);
+    const NodeId n = e == Bad ? Bad : returnValue(cx, e, loc);
+    return s.is_must_tail && n != Bad ? tailCall(cx, s, e, n, loc) : n;
   }
   case StmtKind::Try:
     return tryStatement(cx, s, loc);
@@ -444,6 +520,12 @@ bool Statements::initStatement(const Cx &cx, const StmtTree *s, SmallVector<Node
   return item(cx, *s, out);
 }
 
+NodeId Statements::conditionOf(const Cx &cx, NodeId e, bool is_switch) {
+  if (e == Bad || isOpen(cx, e))
+    return e;
+  return u.init.fullExpression(cx, is_switch ? u.operators.contextualInteger(cx, e) : u.init.contextualBool(cx, e));
+}
+
 // The value; a declaration goes to `out`.
 NodeId Statements::condition(const Cx &cx, const StmtTree &s, bool is_switch, SmallVector<NodeId> &out) {
   if (!u.options.lang.isCXX()) {
@@ -455,21 +537,30 @@ NodeId Statements::condition(const Cx &cx, const StmtTree &s, bool is_switch, Sm
   NodeId e;
   if (DeclTree *d = s.condition.variable) {
     const SourceLoc loc = cx.loc(d->extent);
-    if (d->kind != DeclTreeKind::Variable)
-      return cx.unsupported(loc, "structured binding in a condition");
+    if (d->kind == DeclTreeKind::Binding) {
+      Decision decision{s, is_switch};
+      return u.nodes.orOpen(
+          cx, bind(cx, *as<BindingTree>(d), NodeId::None, &out, nullptr, &decision) ? decision.value : Bad, loc);
+    }
     auto &t = *as<VariableTree>(d);
     if (t.style == InitStyle::None || t.style == InitStyle::Direct)
-      return cx.fail(loc, "variable declaration in condition must have an initializer");
+      return cx.fail(loc, t.style == InitStyle::Direct
+                              ? "variable declaration in condition cannot have a parenthesized initializer"
+                              : "variable declaration in condition must have an initializer");
     Var *v = declareVariable(cx, t);
-    if (!v || !initializeVariable(cx, *v, t, NodeId::None, out))
+    if (!v)
+      return u.nodes.orOpen(cx, Bad, loc);
+    if (v->type->isArray())
+      return cx.fail(loc, "an array type is not allowed here");
+    if (v->type->isFunction())
+      return cx.fail(loc, "a function type is not allowed here");
+    if (!initializeVariable(cx, *v, t, NodeId::None, out))
       return u.nodes.orOpen(cx, Bad, loc);
     e = u.operators.nameVariable(cx, *v, loc);
   } else {
     e = u.operators.resolveName(cx, u.exprs.check(cx, *s.condition.value));
   }
-  if (e != Bad && !isOpen(cx, e))
-    e = u.init.fullExpression(cx, is_switch ? u.operators.contextualInteger(cx, e) : u.init.contextualBool(cx, e));
-  return u.nodes.orOpen(cx, e, cx.loc(s.extent));
+  return u.nodes.orOpen(cx, conditionOf(cx, e, is_switch), cx.loc(s.extent));
 }
 
 // That of "do".
@@ -532,20 +623,25 @@ NodeId Statements::ifStatement(const Cx &cx, const StmtTree &s, SourceLoc loc) {
   });
 }
 
-// The statement that "if constexpr" does not take is only looked at for its errors, and not at all in an instance.
-bool Statements::discarded(const Cx &cx, const StmtTree &s) {
-  cx.state->has_discarded = true;
+// Reads code that is not used, for its errors.
+template <class F> bool Statements::unused(const Cx &cx, SourceLoc loc, F read) {
   if (!u.options.reads_all || !cx.function() || cx.is_instance || Classes::isInTemplate(*cx.function()) ||
-      u.diags.sources.isSystem(cx.loc(s.extent)))
+      u.diags.sources.isSystem(loc))
     return true;
   Cx inner = cx;
   inner.is_discarded = true;
   const uint32_t first_node = cx.body().nodes.size();
-  const size_t num_returned = cx.state->returned.size();
-  const NodeId n = controlled(inner, s);
+  const uint32_t num_returned = cx.state->returned.size();
+  const bool is_valid = read(inner);
   u.operators.markUnevaluated(cx, first_node);
-  cx.state->returned.resize(std::min(cx.state->returned.size(), num_returned));
-  return n != Bad;
+  cx.state->returned.shrink(std::min(cx.state->returned.size(), num_returned));
+  return is_valid;
+}
+
+// The statement that "if constexpr" does not take is only looked at for its errors, and not at all in an instance.
+bool Statements::discarded(const Cx &cx, const StmtTree &s) {
+  cx.state->has_discarded = true;
+  return unused(cx, cx.loc(s.extent), [&](const Cx &inner) { return controlled(inner, s) != Bad; });
 }
 
 //===----------------------------------------------------------------------===//
@@ -573,7 +669,7 @@ NodeId Statements::switchStatement(const Cx &cx, const StmtTree &s, SourceLoc lo
     if (c == Bad)
       return false;
     const QualType promoted = isOpen(cx, c) ? type : cx.typeOf(c);
-    state.switches.push_back({promoted,
+    state.switches.push({promoted,
                               isOpen(cx, c) ? cx.typeOf(c)
                               : is_scoped   ? type
                                             : promoted,
@@ -581,7 +677,7 @@ NodeId Statements::switchStatement(const Cx &cx, const StmtTree &s, SourceLoc lo
     const NodeId b = controlled(cx, *s.body);
     const bool is_valid = b != Bad && (isOpen(cx, c) || checkCases(cx));
     const NodeId first = state.switches.back().first_case;
-    state.switches.pop_back();
+    state.switches.pop();
     if (!is_valid)
       return false;
     out.push_back(labelled(cx, u.classes.statement(cx, NodeKind::Switch, loc, c, b, first), first_label));
@@ -657,7 +753,7 @@ NodeId Statements::caseValue(const Cx &cx, const ExprTree &tree) {
     return u.constants.failTo(cx, loc, "case value is not a constant expression"), Bad;
   const NodeId result = u.nodes.constant(cx, value, type, loc);
   __int128 converted = 0;
-  if (u.since(LangOptions::CXX11) && !u.options.narrowing && u.constants.constantInteger(cx, result, converted) &&
+  if (u.options.lang.isCXX() && !u.options.narrowing && u.constants.constantInteger(cx, result, converted) &&
       converted != value) {
     cx.fail(loc,
             "case value evaluates to " + decimal(value) + ", which cannot be narrowed to type '" + u.print(to) + "'");
@@ -672,6 +768,9 @@ NodeId Statements::caseStatement(const Cx &cx, const StmtTree &s, SourceLoc loc)
   if (state.switches.empty())
     return cx.fail(loc, is_default ? "'default' statement not in switch statement"
                                    : "'case' statement not in switch statement");
+  if (state.expansion && state.expansion->num_switches == state.switches.size())
+    return cx.fail(loc, std::string(is_default ? "'default'" : "'case'") +
+                            " belongs to 'switch' outside enclosing expansion statement");
   if (state.region != state.switches.back().region)
     return cx.fail(loc, "cannot jump from switch statement to this case label");
   NodeId low = NodeId::None, high = NodeId::None;
@@ -728,6 +827,8 @@ Label *Statements::labelNamed(const Cx &cx, Identifier *name, SourceLoc loc, boo
 NodeId Statements::labelAddress(const Cx &cx, Identifier *name, SourceLoc loc) {
   if (!cx.function())
     return cx.fail(loc, "expected a label");
+  if (cx.body().coroutine)
+    return cx.fail(loc, "the GNU address of label extension is not allowed in coroutines");
   Label *label = labelNamed(cx, name, loc, /*is_use=*/false);
   if (!std::exchange(label->is_address_taken, true)) {
     cx.body().taken_labels.push(label);
@@ -747,7 +848,7 @@ NodeId Statements::gotoStatement(const Cx &cx, const StmtTree &s, SourceLoc loc)
     return e == Bad ? Bad : u.classes.statement(cx, NodeKind::IndirectGoto, loc, e);
   }
   Label *label = labelNamed(cx, s.word, loc);
-  cx.state->jumps.push_back({label, cx.state->region, loc});
+  cx.state->jumps.push({label, cx.state->region, loc});
   const NodeId n = u.classes.statement(cx, NodeKind::Goto, loc);
   cx.node(n).decl = label;
   return n;
@@ -842,11 +943,15 @@ NodeId Statements::forStatement(const Cx &cx, const StmtTree &s, SourceLoc loc) 
 }
 
 // A variable that the source does not name. `type` may be deduced. Null after an error.
-Var *Statements::declareHidden(const Cx &cx, QualType type, NodeId value, SourceLoc loc, SmallVector<NodeId> &out) {
+Var *Statements::declareHidden(const Cx &cx, QualType type, NodeId value, SourceLoc loc, SmallVector<NodeId> &out,
+                               const char *constant_name) {
   if (value == Bad)
     return nullptr;
-  Var *v = u.init.createLocal(cx, type, nullptr, loc);
-  v->function = cx.function();
+  Specifiers specifiers;
+  if (constant_name)
+    specifiers.storage = Storage::Static, specifiers.is_constexpr = true;
+  Var *v = createInBlock(cx, specifiers, constant_name ? u.types.qualified(type, QualType::Const) : type,
+                         constant_name ? u.lookup.special(constant_name) : nullptr, loc);
   Cx inner = cx;
   inner.initialized_variable = v;
   if (u.init.containsAuto(type) &&
@@ -858,8 +963,25 @@ Var *Statements::declareHidden(const Cx &cx, QualType type, NodeId value, Source
   if (value == Bad)
     return nullptr;
   v->type = type;
-  out.push_back(declareNode(cx, v, value, loc));
+  // A reference can be a constant, too.
+  if (constant_name || type->isReference())
+    v->init = value, v->body = &cx.body();
+  if (constant_name) {
+    if (!u.constants.checkConstant(cx, *v))
+      return nullptr;
+    u.emission.defineStatic(cx, *v, loc, &out);
+  } else {
+    out.push_back(declareNode(cx, v, value, loc));
+  }
   return v;
+}
+
+bool Statements::hasMemberEnds(const Cx &cx, QualType type, SourceLoc loc) {
+  auto has_member = [&](std::string_view name) {
+    SmallVector<Decl *> found;
+    return u.lookup.findMembers(cx, as<Class>(*type->record), u.lookup.special(name), found, loc) && !found.empty();
+  };
+  return type->isRecord() && has_member("begin") && has_member("end");
 }
 
 // begin or end of the object of a class: a member, or a function that its namespaces have.
@@ -867,25 +989,71 @@ NodeId Statements::rangeEnd(const Cx &cx, const Var &range, std::string_view nam
   const NodeId object = u.operators.nameVariable(cx, range, loc);
   if (object == Bad)
     return Bad;
-  Identifier *const id = u.lookup.special(name);
-  SmallVector<Decl *> found;
-  if (is_member) {
-    auto &c = static_cast<Class &>(*cx.typeOf(object)->record);
-    if (!u.lookup.findMembers(cx, c, id, found, loc))
-      return Bad;
-    Overloads o;
-    o.decls = u.arena.copy(std::span<Decl *const>(found)), o.naming = &c;
-    SmallVector<NodeId> none;
-    return u.operators.callCXX(cx, u.operators.nameDecl(cx, o, object, false, loc), none, loc);
-  }
-  SmallVector<Decl *> functions;
-  u.lookup.byArguments(cx, id, {&object, 1}, found);
+  if (is_member)
+    return u.operators.callNamed(cx, cx.typeOf(object), object, name, {}, loc);
+  SmallVector<Decl *> found, functions;
+  u.lookup.byArguments(cx, u.lookup.special(name), {&object, 1}, found);
   u.overloading.collectOverloads(found, functions);
   if (functions.empty())
     return cx.fail(loc, "invalid range expression of type '" + u.print(cx.typeOf(object)) + "'; no viable '" +
                             std::string(name) + "' function available");
   Function *f = u.overloading.resolve(cx, functions, NodeId::None, {&object, 1}, {}, false, name, loc);
   return f ? u.operators.buildCall(cx, *f, NodeId::None, {&object, 1}, loc) : Bad;
+}
+
+// Reads the loop only for its errors: its range is not known, or is empty.
+bool Statements::openLoop(const Cx &cx, const StmtTree &s) {
+  if (s.decls[0]->kind != DeclTreeKind::Variable)
+    return true;
+  const BlockScope scope(*cx.state);
+  Var *const v = declareVariable(cx, *as<VariableTree>(s.decls[0]));
+  if (!v)
+    return false;
+  if (u.init.containsAuto(v->type))
+    v->type = u.types.get(TypeKind::Dependent);
+  ++cx.state->num_loops;
+  const NodeId body = controlled(cx, *s.body);
+  --cx.state->num_loops;
+  return body != Bad;
+}
+
+// `value`: an element of the range, or None if the declaration has it as its initializer.
+bool Statements::loopVariable(const Cx &cx, DeclTree &d, NodeId value, SmallVector<NodeId> &out) {
+  if (value == Bad)
+    return false;
+  if (d.kind == DeclTreeKind::Binding)
+    return bind(cx, *as<BindingTree>(&d), value, &out);
+  auto &t = *as<VariableTree>(&d);
+  Var *const v = declareVariable(cx, t);
+  return v && initializeVariable(cx, *v, t, value, out);
+}
+
+// C++23: all temporaries of the range live as long as the loop.
+static void extendTemporaries(const Cx &cx, uint32_t first_node) {
+  for (uint32_t i = first_node; i != cx.body().nodes.size(); ++i)
+    if (const Node &n = cx.node(NodeId(i)); n.is(NodeKind::CompoundLiteral) && !(n.flags & Node::Unevaluated))
+      if (auto *v = const_cast<Variable *>(as<Variable>(n.decl)); v->is_temporary && v->is_local)
+        v->is_extended = true;
+}
+
+std::pair<NodeId, NodeId> Statements::rangeEnds(const Cx &cx, const Var &range, SourceLoc loc) {
+  const QualType type = range.type->isReference() ? range.type.element() : range.type;
+  if (type->isArray()) {
+    if (type->is_unbounded)
+      return {cx.unsupported(loc, "range-based for over an array of unknown size"), Bad};
+    const NodeId begin = u.nodes.rvalue(cx, u.operators.nameVariable(cx, range, loc));
+    const NodeId first = u.nodes.rvalue(cx, u.operators.nameVariable(cx, range, loc));
+    return {begin, u.nodes.pointerAdd(cx, first, u.nodes.countOf(cx, type, loc), false, loc)};
+  }
+  if (!u.nodes.requireComplete(cx, type, loc))
+    return {Bad, Bad};
+  if (type->isArithmetic() && !type->isEnum())
+    return {
+        cx.fail(loc, "invalid range expression of type '" + u.print(type) + "'; no viable 'begin' function available"),
+        Bad};
+  const bool is_member = hasMemberEnds(cx, type, loc);
+  const NodeId begin = rangeEnd(cx, range, "begin", is_member, loc);
+  return {begin, begin == Bad ? Bad : rangeEnd(cx, range, "end", is_member, loc)};
 }
 
 NodeId Statements::rangeFor(const Cx &cx, const StmtTree &s, SourceLoc loc) {
@@ -901,51 +1069,17 @@ NodeId Statements::rangeFor(const Cx &cx, const StmtTree &s, SourceLoc loc) {
       return false;
     if (isOpen(cx, range)) {
       // The body can have errors, too.
-      if ((u.hasErrors() || cx.is_discarded) && s.decls[0]->kind == DeclTreeKind::Variable) {
-        const BlockScope scope(state);
-        if (Var *v = declareVariable(cx, *as<VariableTree>(s.decls[0]))) {
-          if (u.init.containsAuto(v->type))
-            v->type = u.types.get(TypeKind::Dependent);
-          ++state.num_loops;
-          controlled(cx, *s.body);
-          --state.num_loops;
-        }
-      }
+      if (u.hasErrors() || cx.is_discarded)
+        openLoop(cx, s);
       out.push_back(range);
       return true;
     }
     const Var *object = declareHidden(cx, u.types.referenceTo(u.types.get(TypeKind::Auto), true), range, loc, out);
     if (!object)
       return false;
-    // C++23: all temporaries of the range live as long as the loop.
     if (u.since(LangOptions::CXX23))
-      for (uint32_t i = first_node; i != cx.body().nodes.size(); ++i)
-        if (const Node &n = cx.node(NodeId(i)); n.is(NodeKind::CompoundLiteral) && !(n.flags & Node::Unevaluated))
-          if (auto *v = const_cast<Variable *>(static_cast<const Variable *>(n.decl)); v->is_temporary && v->is_local)
-            v->is_extended = true;
-    const QualType type = object->type.element();
-    NodeId begin, end;
-    if (type->isArray()) {
-      if (type->is_unbounded || isVariable(type))
-        return cx.unsupported(loc, "range-based for over an array of unknown size"), false;
-      begin = u.nodes.rvalue(cx, u.operators.nameVariable(cx, *object, loc));
-      const NodeId first = u.nodes.rvalue(cx, u.operators.nameVariable(cx, *object, loc));
-      end = u.nodes.pointerAdd(cx, first, u.nodes.constant(cx, type->count, u.types.sizeType(), loc), false, loc);
-    } else {
-      if (!u.nodes.requireComplete(cx, type, loc))
-        return false;
-      if (type->isArithmetic() && !type->isEnum())
-        return cx.failTo(loc, "invalid range expression of type '" + u.print(type) +
-                                  "'; no viable 'begin' function available");
-      auto has_member = [&](std::string_view name) {
-        SmallVector<Decl *> found;
-        return u.lookup.findMembers(cx, static_cast<Class &>(*type->record), u.lookup.special(name), found, loc) &&
-               !found.empty();
-      };
-      const bool is_member = type->isRecord() && has_member("begin") && has_member("end");
-      begin = rangeEnd(cx, *object, "begin", is_member, loc);
-      end = begin == Bad ? Bad : rangeEnd(cx, *object, "end", is_member, loc);
-    }
+      extendTemporaries(cx, first_node);
+    const auto [begin, end] = rangeEnds(cx, *object, loc);
     const QualType automatic = u.types.get(TypeKind::Auto);
     const Var *first = anyBad(begin, end) ? nullptr : declareHidden(cx, automatic, begin, loc, out);
     const Var *last = first ? declareHidden(cx, automatic, end, loc, out) : nullptr;
@@ -964,19 +1098,9 @@ NodeId Statements::rangeFor(const Cx &cx, const StmtTree &s, SourceLoc loc) {
     state.scope = scope;
     ++state.num_loops;
     const NodeId body = scoped(cx, loc, [&](SmallVector<NodeId> &statements) {
-      DeclTree *d = s.decls[0];
       const NodeId element = u.operators.unaryCXX(cx, Tok::Star, u.operators.nameVariable(cx, *first, loc), loc);
-      if (element == Bad)
+      if (!loopVariable(cx, *s.decls[0], element, statements))
         return false;
-      if (d->kind == DeclTreeKind::Binding) {
-        if (!bind(cx, *as<BindingTree>(d), element, &statements))
-          return false;
-      } else {
-        auto &t = *as<VariableTree>(d);
-        Var *v = declareVariable(cx, t);
-        if (!v || !initializeVariable(cx, *v, t, element, statements))
-          return false;
-      }
       statements.push_back(controlled(cx, *s.body));
       return statements.back() != Bad;
     });
@@ -991,6 +1115,252 @@ NodeId Statements::rangeFor(const Cx &cx, const StmtTree &s, SourceLoc loc) {
 }
 
 //===----------------------------------------------------------------------===//
+// Expansion statements
+//===----------------------------------------------------------------------===//
+
+// Whether the elements are those between begin and end. Otherwise they are what a structured binding would name.
+bool Statements::isIterable(const Cx &cx, NodeId range, SourceLoc loc) {
+  const QualType type = cx.typeOf(range);
+  if (!type->isRecord() && !type->isEnum())
+    return false;
+  if (hasMemberEnds(cx, type, loc))
+    return true;
+  Errors quiet(u);
+  Cx attempt = cx;
+  attempt.errors = &quiet;
+  const NodeId object = u.nodes.opaque(cx, type, loc);
+  cx.node(object).flags |= Node::LValue;
+  // CWG3123: one that the object can be the argument of.
+  auto is_found = [&](std::string_view name) {
+    SmallVector<Decl *> found, functions;
+    SmallVector<Candidate> candidates;
+    u.lookup.byArguments(attempt, u.lookup.special(name), {&object, 1}, found);
+    u.overloading.collectOverloads(found, functions);
+    u.overloading.addCandidates(attempt, functions, NodeId::None, {&object, 1}, {}, /*with_explicit=*/true, candidates);
+    return !candidates.empty();
+  };
+  return is_found("begin") && is_found("end");
+}
+
+bool Statements::rangeSize(const Cx &cx, const Var &range, size_t &size, SourceLoc loc) {
+  const uint32_t first_node = cx.body().nodes.size();
+  const QualType automatic = u.types.get(TypeKind::Auto);
+  NodeId block, value;
+  {
+    const BlockScope scope(*cx.state);
+    SmallVector<NodeId> statements;
+    const auto [begin, end] = rangeEnds(cx, range, loc);
+    const Var *first = anyBad(begin, end) ? nullptr : declareHidden(cx, automatic, begin, loc, statements);
+    const Var *last = first ? declareHidden(cx, automatic, end, loc, statements) : nullptr;
+    if (!last)
+      return false;
+    const QualType type = u.types.get(TypeKind::Long);
+    const Var *count = declareHidden(cx, type, u.nodes.constant(cx, 0, type, loc), loc, statements);
+    auto name = [&](const Var *v) { return u.operators.nameVariable(cx, *v, loc); };
+    auto next = [&](const Var *v) {
+      return u.init.fullExpression(cx,
+                                   u.nodes.toVoid(cx, u.operators.updateCXX(cx, Tok::PlusPlus, name(v), loc, false)));
+    };
+    const NodeId differs = u.operators.binaryOperator(cx, Tok::ExclaimEqual, name(first), name(last), loc);
+    const NodeId c = u.init.fullExpression(cx, u.init.contextualBool(cx, differs));
+    const NodeId steps[] = {next(first), next(count)};
+    if (c == Bad || anyBad(steps[0], steps[1]))
+      return false;
+    const NodeId body = u.classes.block(cx, steps, scope.number, loc);
+    statements.push_back(u.classes.statement(cx, NodeKind::While, loc, c, body));
+    block = u.classes.block(cx, statements, scope.number, loc);
+    value = u.nodes.rvalue(cx, name(count));
+  }
+  const NodeId whole = u.nodes.add(cx, NodeKind::StatementExpr, cx.typeOf(value), loc, block, value);
+  __int128 number = 0;
+  const bool is_known = u.constants.constantInteger(cx, whole, number);
+  size = number;
+  u.operators.markUnevaluated(cx, first_node);
+  return is_known || u.constants.failTo(cx, loc, "expansion size is not a constant expression");
+}
+
+// The elements of a list in braces, each with the declaration that it is the initializer of.
+bool Statements::listElements(const Cx &cx, const StmtTree &s, Elements &elements) {
+  auto add = [&](ExprTree *e, int32_t pack_index) {
+    auto with_value = [&](const auto &t) -> DeclTree * {
+      auto *const own = u.arena.create<std::remove_cvref_t<decltype(t)>>(t);
+      own->style = InitStyle::Copy, own->init = u.arena.copy(std::span<ExprTree *const>(&e, 1));
+      return own;
+    };
+    DeclTree *const d = s.decls[0];
+    elements.values.push_back(
+        {d->kind == DeclTreeKind::Binding ? with_value(*as<BindingTree>(d)) : with_value(*as<VariableTree>(d)),
+         pack_index});
+  };
+  for (ExprTree *e : s.value->list()) {
+    if (e->kind != ExprKind::Expansion) {
+      add(e, cx.pack_index);
+      continue;
+    }
+    Templates::PackShape shape;
+    if (!u.templates.shapeOf(cx, {.value = e->a()}, shape, cx.loc(e->extent)))
+      return false;
+    elements.is_open |= shape.is_open || std::ranges::any_of(shape.expansions, std::identity());
+    for (size_t i = 0; i != shape.expansions.size(); ++i)
+      add(e->a(), int32_t(i));
+  }
+  elements.size = elements.values.size();
+  return true;
+}
+
+// The elements between begin and end, or those that a structured binding would name.
+bool Statements::rangeElements(const Cx &cx, const StmtTree &s, Elements &elements, SmallVector<NodeId> &out) {
+  const SourceLoc loc = cx.loc(s.value->extent);
+  const uint32_t first_node = cx.body().nodes.size();
+  const NodeId range = u.nodes.orOpen(cx, u.operators.resolveName(cx, u.exprs.check(cx, *s.value)), loc);
+  if (range == Bad)
+    return false;
+  if (isOpen(cx, range)) {
+    out.push_back(range);
+    return elements.is_open = true;
+  }
+  const Node value = cx.node(range);
+  elements.is_lvalue = value.isLValue() && !value.isXValue();
+  const DeclTree &d = *s.decls[0];
+  elements.is_constexpr =
+      (d.kind == DeclTreeKind::Binding ? as<BindingTree>(&d)->specifiers : as<VariableTree>(&d)->specifiers)
+          ->is_constexpr;
+  if (isIterable(cx, range, loc)) {
+    const QualType type = value.isLValue() ? u.types.referenceTo(value.type, value.isXValue()) : value.type;
+    const Var *const object = declareHidden(cx, type, range, loc, out, elements.is_constexpr ? "__range" : nullptr);
+    extendTemporaries(cx, first_node);
+    const NodeId begin = object ? rangeEnds(cx, *object, loc).first : Bad;
+    elements.begin =
+        declareHidden(cx, u.types.get(TypeKind::Auto), begin, loc, out, elements.is_constexpr ? "__begin" : nullptr);
+    return elements.begin && rangeSize(cx, *object, elements.size, loc);
+  }
+  if (value.type->isRecord() && value.type->record->is_lambda)
+    return cx.failTo(loc, "cannot expand lambda closure type");
+  // auto &&[...parts] = range;
+  auto type = [&](TypeTreeKind kind, TypeTree *element) {
+    auto *t = u.arena.create<TypeTree>();
+    t->kind = kind, t->extent = s.value->extent, t->element = element, t->builtin = TypeKind::Auto;
+    return t;
+  };
+  auto *const parts = u.arena.create<Symbol>();
+  parts->kind = SymbolKind::Variable, parts->name = u.lookup.special("__part"), parts->is_pack = true;
+  auto *const specifiers = u.arena.create<Specifiers>();
+  specifiers->is_constexpr = elements.is_constexpr;
+  auto *const binding = u.arena.create<BindingTree>();
+  binding->extent = s.value->extent, binding->base = d.base;
+  binding->specifiers = specifiers;
+  binding->type = type(TypeTreeKind::RValueReference, type(TypeTreeKind::Auto, nullptr));
+  binding->names = u.arena.copy(std::span<Symbol *const>(&parts, 1));
+  binding->places = u.arena.copy(std::span<const uint32_t>(&s.value->extent.at, 1));
+  if (!bind(cx, *binding, range, &out))
+    return false;
+  extendTemporaries(cx, first_node);
+  elements.parts = as<PackDecl>(*parts->entity).elements;
+  elements.size = elements.parts.size();
+  return true;
+}
+
+// The value of the loop variable for one element, or None if its declaration has it.
+NodeId Statements::elementValue(const Cx &cx, const Elements &elements, size_t i, SourceLoc loc,
+                                SmallVector<NodeId> &out) {
+  if (!elements.values.empty())
+    return NodeId::None;
+  if (!elements.begin) {
+    const auto &part = as<Var>(*elements.parts[i]);
+    const NodeId e = u.operators.nameVariable(cx, part, loc);
+    const QualType type = part.rare->tuple_element ? part.rare->tuple_element : part.type;
+    if (e == Bad || elements.is_lvalue || type->isLValueReference())
+      return e;
+    if (u.init.isBitField(cx, e))
+      return u.nodes.rvalue(cx, e);
+    return u.operators.castCXX(cx, e, u.types.referenceTo(type->isReference() ? type.element() : type, true), loc);
+  }
+  // auto it = begin + decltype(begin - begin){i};
+  auto begin = [&](const Cx &c) { return u.operators.nameVariable(c, *elements.begin, loc); };
+  const Cx unevaluated = cx.unevaluated();
+  const NodeId distance =
+      u.operators.binaryOperator(unevaluated, Tok::Minus, begin(unevaluated), begin(unevaluated), loc);
+  if (distance == Bad)
+    return Bad;
+  const NodeId number = u.nodes.constant(cx, i, u.types.get(TypeKind::Long), loc);
+  const NodeId index = u.operators.castCXX(cx, number, cx.typeOf(distance).unqualified(), loc);
+  const NodeId sum = index == Bad ? Bad : u.operators.binaryOperator(cx, Tok::Plus, begin(cx), index, loc);
+  const Var *const it =
+      declareHidden(cx, u.types.get(TypeKind::Auto), sum, loc, out, elements.is_constexpr ? "__iter" : nullptr);
+  return it ? u.operators.unaryCXX(cx, Tok::Star, u.operators.nameVariable(cx, *it, loc), loc) : Bad;
+}
+
+// A copy of the body for each element, in a loop that never repeats: a break leaves that.
+NodeId Statements::expansion(const Cx &cx, const StmtTree &s, SourceLoc loc) {
+  BodyState &state = *cx.state;
+  const ExpansionTree &tree = *s.expansion;
+  auto enter = [&](const Cx &cx, const Env *args) {
+    Env &env = u.envs.emplace_back(Env::OfFrame);
+    env.outer = args, env.open = args->open;
+    env.frame = u.arena.create<Frame>(Frame{tree.function, cx.function(), u.arena.array<Decl *>(tree.num_slots),
+                                            tree.first_slot, /*is_element=*/true});
+    Cx inner = cx;
+    inner.env = &env;
+    return inner;
+  };
+  return scoped(cx, loc, [&](SmallVector<NodeId> &out) {
+    const uint32_t first_label = state.num_labels;
+    if (!initStatement(cx, s.init, out))
+      return false;
+    Elements elements;
+    if (!(s.value->kind == ExprKind::BracedList ? listElements(cx, s, elements) : rangeElements(cx, s, elements, out)))
+      return false;
+
+    const BodyState::Expansion own{state.switches.size(), state.local_labels.size()};
+    const auto *const outer = std::exchange(state.expansion, &own);
+    auto read_open = [&](const Cx &cx) { return openLoop(enter(cx, u.templates.open(cx.env, tree.depth)), s); };
+    bool is_valid = true;
+    SmallVector<NodeId> copies;
+    if (elements.is_open) {
+      if (u.hasErrors() || cx.is_discarded)
+        read_open(cx);
+      out.push_back(u.nodes.open(cx, loc));
+    } else if (!elements.size) {
+      is_valid = unused(cx, loc, read_open);
+    }
+    for (size_t i = 0; i != elements.size && !elements.is_open; ++i) {
+      TemplateArg index;
+      index.kind = TemplateArg::Integer, index.type = u.types.sizeType(), index.value = i;
+      Cx inner = enter(cx, u.templates.bind(cx.env, tree.depth, {&index, 1}));
+      inner.is_instance = true;
+      const uint32_t first_label = state.num_labels;
+      ++state.num_loops;
+      cx.errors->begin();
+      const NodeId body = scoped(inner, loc, [&](SmallVector<NodeId> &statements) {
+        const NodeId value = elementValue(inner, elements, i, loc, statements);
+        const auto &[d, pack_index] =
+            elements.values.empty() ? std::pair(s.decls[0], cx.pack_index) : elements.values[i];
+        if (!loopVariable(inner.withPack(pack_index), *d, value, statements))
+          return false;
+        statements.push_back(controlled(inner, *s.body));
+        return statements.back() != Bad;
+      });
+      --state.num_loops;
+      if (body == Bad) {
+        is_valid = false;
+        if (!Classes::goOn(cx))
+          break;
+        continue;
+      }
+      const NodeId end = u.classes.statement(cx, NodeKind::Null, loc);
+      copies.push_back(labelled(cx, u.classes.statement(cx, NodeKind::LoopBody, loc, body, end), first_label));
+    }
+    state.expansion = outer;
+    if (!is_valid || copies.empty())
+      return is_valid;
+    const NodeId never = u.nodes.constant(cx, 0, u.types.get(TypeKind::Bool), loc);
+    const NodeId all = u.classes.block(cx, copies, state.scope, loc);
+    out.push_back(labelled(cx, u.classes.statement(cx, NodeKind::Do, loc, all, never), first_label));
+    return true;
+  });
+}
+
+//===----------------------------------------------------------------------===//
 // Exceptions and return
 //===----------------------------------------------------------------------===//
 
@@ -998,7 +1368,7 @@ NodeId Statements::tryStatement(const Cx &cx, const StmtTree &s, SourceLoc loc) 
   BodyState &state = *cx.state;
   const uint32_t first_label = state.num_labels, outer_region = state.region;
   const uint32_t outer_scope = std::exchange(state.try_scope, state.body.scopes.size());
-  protect(state);
+  protect(state, /*has_exit=*/true);
   const NodeId b = check(cx, *s.body);
   state.region = outer_region;
   state.try_scope = outer_scope;
@@ -1014,7 +1384,7 @@ NodeId Statements::handlers(const Cx &cx, const StmtTree &s, NodeId tried, bool 
     if (!h.variable && &h != &s.handlers.back())
       return cx.fail(handler_loc, "catch-all handler must come last");
     const BlockScope scope(state);
-    protect(state);
+    protect(state, /*has_exit=*/true);
     HandlerInfo info{NodeId::None, nullptr, NodeId::None, NodeId::None};
     QualType type = u.types.voidType();
     if (VariableTree *t = h.variable) {
@@ -1047,7 +1417,9 @@ NodeId Statements::handlers(const Cx &cx, const StmtTree &s, NodeId tried, bool 
       if (t->symbol)
         setEntity(cx, *t->symbol, v);
     }
+    const bool outer_handler = std::exchange(state.is_in_handler, true);
     info.block = check(cx, *h.body);
+    state.is_in_handler = outer_handler;
     if (info.block == Bad)
       return Bad;
     list.push_back(u.nodes.add(cx, NodeKind::Handler, type, handler_loc, NodeId(state.body.handlers.push(info))));
@@ -1090,7 +1462,7 @@ NodeId Statements::returnValue(const Cx &cx, NodeId e, SourceLoc loc) {
   if (is_xvalue)
     e = u.init.toXValue(cx, e, loc);
   if (u.init.containsAuto(state.result_pattern)) {
-    const FunctionTree *const tree = static_cast<Fn &>(f).tree;
+    const FunctionTree *const tree = as<Fn>(f).tree;
     const bool is_first = u.init.containsAuto(f.type.element());
     const TypeTree *const declared = is_first && tree && tree->type ? tree->type->element : nullptr;
     if (cx.is_discarded)
@@ -1128,6 +1500,9 @@ NodeId Statements::returnValue(const Cx &cx, NodeId e, SourceLoc loc) {
       return cx.fail(loc, "non-void function '" + u.operators.nameOf(f) + "' should return a value");
     return u.classes.statement(cx, NodeKind::Return, loc);
   }
+  if (f.function_kind == FunctionKind::Constructor || f.function_kind == FunctionKind::Destructor)
+    return cx.fail(loc, (f.function_kind == FunctionKind::Constructor ? "constructor '" : "destructor '~") +
+                            std::string(f.parent->name->name) + "' must not return void expression");
   if (type->isVoid())
     return u.classes.statement(cx, NodeKind::Return, loc, u.init.fullExpression(cx, e));
   if (!type->isReference() && !u.nodes.requireComplete(cx, type, loc))
@@ -1148,8 +1523,91 @@ NodeId Statements::returnValue(const Cx &cx, NodeId e, SourceLoc loc) {
     return Bad;
   const NodeId s = u.classes.statement(cx, NodeKind::Return, loc, u.init.fullExpression(cx, e));
   if (s != Bad)
-    state.returned.push_back({s, state.scope, is_result ? v : nullptr});
+    state.returned.push({s, state.scope, is_result ? v : nullptr});
   return s;
+}
+
+NodeId Statements::tailCall(const Cx &cx, const StmtTree &s, NodeId e, NodeId n, SourceLoc loc) {
+  // Templates are checked when they are instantiated.
+  if ((cx.env && cx.env->open) || !cx.node(n).is(NodeKind::Return) || (e != NodeId::None && isOpen(cx, e)))
+    return n;
+  const ExprTree *written = s.value;
+  while (written && written->kind == ExprKind::Paren)
+    written = written->a();
+  if (e != NodeId::None && cx.node(e).is(NodeKind::Deref) && cx.typeOf(cx.node(e).a)->isReference())
+    e = cx.node(e).a;
+  const bool is_conversion = written && (written->kind == ExprKind::Cast || written->kind == ExprKind::NamedCast ||
+                                         written->kind == ExprKind::Construct);
+  if (e == NodeId::None || is_conversion || !cx.node(e).is(NodeKind::Call)) {
+    if (e != NodeId::None && !is_conversion && cx.node(e).is(NodeKind::Destroy))
+      return cx.fail(loc, "cannot perform a tail call to a destructor");
+    if (e != NodeId::None && written->kind == ExprKind::Call && !cx.node(e).is(NodeKind::Construct))
+      return cx.unsupported(loc, "'musttail' for this call");
+    return cx.fail(loc, "'musttail' attribute requires that the return value is the result of a function call");
+  }
+  NodeId value = cx.node(n).a;
+  if (cx.node(value).is(NodeKind::FullExpr) || u.init.needsDestructor(cx.typeOf(e)))
+    return cx.fail(loc, "tail call requires that the return value, all parameters, and any temporaries created by the "
+                        "expression are trivially destructible");
+  if (!checkTailCall(cx, cx.node(e), loc))
+    return Bad;
+  const BodyState &state = *cx.state;
+  for (uint32_t r = state.region; r; r = state.regions[r].outer)
+    if (state.regions[r].has_exit)
+      return cx.fail(loc, "cannot perform a tail call from this return statement");
+  while (value != e && (cx.node(value).is(NodeKind::Cast) || cx.node(value).is(NodeKind::AddressOf) ||
+                        cx.node(value).is(NodeKind::Deref)))
+    value = cx.node(value).a;
+  if (value != e)
+    return cx.unsupported(loc, "'musttail' for this conversion");
+  cx.node(n).a = e;
+  cx.node(n).extra = ReturnTailCall;
+  return n;
+}
+
+// Whether the callee can use the place of the function: it has the same class, parameters and result.
+bool Statements::checkTailCall(const Cx &cx, const Node &call, SourceLoc loc) {
+  const Function &f = *cx.function();
+  const Node &pointer = cx.node(call.a);
+  const Function *callee = nullptr;
+  if (pointer.is(NodeKind::VirtualCallee))
+    callee = as<Function>(pointer.decl);
+  else if (pointer.is(NodeKind::Decay) && cx.node(pointer.a).is(NodeKind::DeclRef))
+    callee = as<Function>(cx.node(pointer.a).decl);
+  auto structor = [](const Function &g) -> const char * {
+    return g.function_kind == FunctionKind::Constructor  ? "constructor"
+           : g.function_kind == FunctionKind::Destructor ? "destructor"
+                                                         : nullptr;
+  };
+  if (const char *const kind = structor(f))
+    return cx.failTo(loc, std::string("cannot perform a tail call from a ") + kind);
+  if (const char *const kind = callee ? structor(*callee) : nullptr)
+    return cx.failTo(loc, std::string("cannot perform a tail call to a ") + kind);
+  const QualType own = f.type, type = pointer.type.element();
+  if (!own->has_prototype || !type->has_prototype)
+    return cx.failTo(loc, "'musttail' attribute requires that both caller and callee functions have a prototype");
+  if (own->is_variadic || type->is_variadic)
+    return cx.failTo(loc, "'musttail' attribute may not be used with variadic functions");
+  // clang refuses [[noreturn]], but not the attribute of GNU.
+  if (type->is_noreturn || (callee && callee->attrs.is_noreturn))
+    return cx.unsupported(loc, "'musttail' for a function that does not return"), false;
+  // The class of the object, or null.
+  auto class_of = [](const Function &g) { return g.is_static_member && !g.hasExplicitObject() ? nullptr : g.parent; };
+  const Record *const from = class_of(f);
+  const Record *const to = pointer.is(NodeKind::MemberCallee) ? cx.typeOf(pointer.a)->params[0]->record
+                           : callee                           ? class_of(*callee)
+                                                              : nullptr;
+  const std::string name = callee ? " function '" + u.operators.nameOf(*callee) + "'" : " function";
+  if (!from != !to)
+    return cx.failTo(loc, std::string(from ? "non-static member" : "non-member") +
+                              " function cannot perform a tail call to " + (to ? "non-static member" : "non-member") +
+                              name);
+  if (from != to || !u.overloading.isSimilar(own.element(), type.element()) ||
+      !std::ranges::equal(own->params, type->params,
+                          [&](QualType a, QualType b) { return u.overloading.isSimilar(a, b); }))
+    return cx.failTo(loc, "cannot perform a tail call to" + name +
+                              " because its signature is incompatible with the calling function");
+  return true;
 }
 
 //===----------------------------------------------------------------------===//
@@ -1176,6 +1634,9 @@ bool Statements::asmOperands(const Cx &cx, std::span<const AsmOperandTree> trees
       e = u.nodes.constant(cx, value, cx.typeOf(e), cx.locOf(e));
     } else if (!is_memory || !cx.node(e).isLValue()) {
       e = u.nodes.rvalue(cx, e);
+    } else if (!cx.typeOf(e)->isFunction() &&
+               !u.nodes.requireComplete(cx, cx.typeOf(e), cx.locOf(e), "dereference of pointer to incomplete type")) {
+      return false;
     }
     if (e == Bad)
       return false;
@@ -1192,8 +1653,6 @@ NodeId Statements::asmStatement(const Cx &cx, const AsmStmtTree &a, SourceLoc lo
     labelNamed(cx, name, loc);
   AsmStatement s{};
   s.text = a.text;
-  // Without outputs it is there for its effects.
-  s.is_volatile = a.is_volatile || outputs.empty();
   s.is_goto = a.is_goto, s.is_basic = a.is_basic;
   s.outputs = u.arena.copy(std::span<const AsmOperand>(outputs));
   s.inputs = u.arena.copy(std::span<const AsmOperand>(inputs));
@@ -1210,8 +1669,8 @@ static Decl **slotOf(const Cx &cx, const Symbol *s) {
   if (!s || !s->is_local)
     return nullptr;
   for (const Env *env = cx.env; env; env = env->outer)
-    if (env->kind == Env::OfFrame)
-      return s->slot < env->frame->slots.size() ? &env->frame->slots[s->slot] : nullptr;
+    if (env->kind == Env::OfFrame && (!env->frame->is_element || env->frame->has(*s)))
+      return env->frame->has(*s) ? &(*env->frame)[*s] : nullptr;
   return nullptr;
 }
 
@@ -1235,11 +1694,17 @@ Decl *Statements::declareLocal(const Cx &cx, DeclTree &t) {
 
 bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, SmallVector<NodeId> &out) {
   DeducedAuto first_auto;
+  bool is_valid = true;
   for (DeclTree *d : decls) {
     const SourceLoc loc = cx.loc(d->extent);
     switch (d->kind) {
     case DeclTreeKind::Variable: {
       auto &t = *as<VariableTree>(d);
+      // int A::n, i; declares only the second one.
+      if (!t.name && t.type->mask & HasError) {
+        is_valid = false;
+        break;
+      }
       if (!t.name) {
         if (!anonymousUnion(cx, t, out))
           return false;
@@ -1250,7 +1715,7 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
         if (t.style != InitStyle::None)
           return cx.failTo(loc, "declaration of block scope identifier with linkage cannot have an initializer");
         Decl *v = declareLocal(cx, t);
-        if (!v || !u.decls.typed(static_cast<Var &>(*v)))
+        if (!v || !u.decls.typed(as<Var>(*v)))
           return false;
         break;
       }
@@ -1271,7 +1736,7 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
     case DeclTreeKind::Function: {
       cx.state->pending_sizes.clear();
       Decl *f = declareLocal(cx, *d);
-      if (!f || !u.decls.typed(static_cast<Fn &>(*f)) || !u.decls.checkDefaultArguments(cx, static_cast<Fn &>(*f)))
+      if (!f || !u.decls.typed(as<Fn>(*f)) || !u.decls.checkDefaultArguments(cx, as<Fn>(*f)))
         return false;
       break;
     }
@@ -1281,7 +1746,7 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
         break;
       // The definition of a member of a local class: class A::B {};
       const bool is_member = t.symbol && t.symbol->scope && t.symbol->scope->kind == Scope::Class;
-      auto *c = static_cast<Class *>(is_member ? u.lookup.entityOf(cx, *t.symbol) : declareLocal(cx, t));
+      auto *c = as<Class>(is_member ? u.lookup.entityOf(cx, *t.symbol) : declareLocal(cx, t));
       if (!c || (t.is_definition && !c->is_open && !u.decls.complete(*c)))
         return false;
       flushSizes(cx, out);
@@ -1291,14 +1756,14 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
       auto &t = *as<EnumTree>(d);
       if (t.is_elaborated)
         break;
-      auto *e = static_cast<EnumDecl *>(declareLocal(cx, t));
+      auto *e = as<EnumDecl>(declareLocal(cx, t));
       if (!e || (t.is_definition && !u.decls.complete(*e)))
         return false;
       break;
     }
     case DeclTreeKind::Typedef: {
       auto &t = *as<TypedefTree>(d);
-      auto *a = static_cast<Alias *>(declareLocal(cx, t));
+      auto *a = as<Alias>(declareLocal(cx, t));
       const QualType type = a ? u.type_trees.of(cx, *t.type) : QualType();
       if (!type)
         return false;
@@ -1306,13 +1771,16 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
       // The sizes are values of this body.
       if (!u.options.lang.isCXX()) {
         Attributes attrs;
-        a->type = u.type_trees.withAttributes(cx, type, t.attributes, attrs), a->typed = State::Known;
+        a->type = u.type_trees.withAttributes(cx, type, t.attributes(), attrs), a->typed = State::Known;
         if (!a->type || !u.decls.checkTypedef(cx, *a))
           return false;
-      } else if (isVariablyModified(type))
+      } else if (isVariablyModified(type)) {
         a->type = type, a->typed = State::Known;
-      else if (!u.decls.typed(*a))
+        if (!u.decls.checkTypedef(cx, *a))
+          return false;
+      } else if (!u.decls.typed(*a)) {
         return false;
+      }
       break;
     }
     case DeclTreeKind::StaticAssert:
@@ -1320,19 +1788,43 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
         return false;
       break;
     case DeclTreeKind::Using:
-    case DeclTreeKind::UsingEnum:
-    case DeclTreeKind::UsingDirective:
-    case DeclTreeKind::NamespaceAlias:
       // Only names.
       break;
     default:
       return cx.unsupported(loc, "declaration in a block"), false;
     }
   }
-  return true;
+  if (!is_valid)
+    cx.errors->silence();
+  return is_valid;
 }
 
 bool Statements::staticAssert(const Cx &cx, const StaticAssertTree &t) {
+  auto is_plain_string = [&](const ExprTree &e) {
+    if (e.kind != ExprKind::String)
+      return false;
+    for (const Token &tok : std::span(cx.base + e.extent.first, cx.base + e.extent.last + 1))
+      if (tok.is(Tok::String) && textOf(tok).back() != '"')
+        return false;
+    return true;
+  };
+  const bool is_plain_message = !t.message || is_plain_string(*t.message);
+  if (!is_plain_message) {
+    if (!u.options.lang.isCXX())
+      return cx.failTo(cx.loc(t.message->extent), "expected string literal for diagnostic message in static_assert");
+    if (!Expressions::isDependent(cx, t.message->mask)) {
+      Scratch scratch;
+      Cx own = cx;
+      own.state = &scratch.state;
+      const NodeId msg = u.exprs.check(own, *t.message);
+      if (msg == Bad)
+        return false;
+      if (!Nodes::isOpen(own, msg) && !own.typeOf(msg)->isRecord())
+        return cx.failTo(cx.loc(t.message->extent),
+                         "the message in a static assertion must be a string literal or an object with 'data()' and "
+                         "'size()' member functions");
+    }
+  }
   if (Expressions::isDependent(cx, t.condition->mask))
     return true;
   const std::optional<bool> value = u.exprs.condition(cx, *t.condition, "static assertion expression");
@@ -1340,7 +1832,7 @@ bool Statements::staticAssert(const Cx &cx, const StaticAssertTree &t) {
   if (!value || *value || (cx.env && cx.env->open))
     return value.has_value();
   std::string message;
-  if (t.message && !u.exprs.text(cx, *t.message, message))
+  if (t.message && is_plain_message && !u.exprs.text(cx, *t.message, message))
     return false;
   return cx.failTo(cx.loc(t.extent), "static assertion failed" + (message.empty() ? "" : ": " + message));
 }
@@ -1365,10 +1857,11 @@ Var *Statements::declareVariable(const Cx &cx, VariableTree &t) {
   const Specifiers &spec = *t.specifiers;
   Attributes attrs;
   u.type_trees.attributesOf(cx, spec.attributes, attrs);
-  u.type_trees.attributesOf(cx, t.attributes, attrs);
+  u.type_trees.attributesOf(cx, t.attributes(), attrs);
   Cx own = cx;
   if (spec.storage == Storage::Static || t.style != InitStyle::None)
     own.bounds = Bounds::Folded;
+  own.ignores_access |= bool(attrs.unavailable);
   QualType type = u.type_trees.of(own, *t.type);
   // The alignment is that of the variable, not of its type.
   if (type)
@@ -1386,10 +1879,14 @@ Var *Statements::declareVariable(const Cx &cx, VariableTree &t) {
   Var *v = createInBlock(cx, spec, type, t.name, loc);
   v->tree = &t, v->env = cx.env;
   v->attrs.assign(attrs, u.arena);
-  if (!u.type_trees.checkPlaces(cx, t.attributes, placeOf(*v)))
+  u.operators.noteUnavailable(*v, attrs);
+  if (!u.type_trees.checkPlaces(cx, t.attributes(), placeOf(*v)))
     return nullptr;
-  if (!t.asm_name.empty())
-    v->attrs.ownRare(u.arena).asm_name = t.asm_name;
+  if (attrs.is_weakref)
+    return cx.fail(loc, "weakref declaration of '" + std::string(t.name->name) + "' must be in a global context"),
+           nullptr;
+  if (!t.asm_name().empty())
+    v->attrs.ownRare(u.arena).asm_name = t.asm_name();
   // Several "_" in a block have no name that is of use.
   const Symbol *before = t.symbol ? t.symbol->prev : nullptr;
   v->is_repeated = !is_static && before && before->kind == SymbolKind::Variable && t.name && t.name->name == "_";
@@ -1412,7 +1909,8 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
   if (!lacks_value && (Expressions::isDependent(cx, t.type->mask) || std::ranges::any_of(t.init, is_open))) {
     if (u.init.containsAuto(v.type))
       v.type = u.types.get(TypeKind::Dependent);
-    return true;
+    return !cx.is_discarded ||
+           std::ranges::all_of(t.init, [&](const ExprTree *e) { return u.exprs.check(cx, *e) != Bad; });
   }
   v.initialized = State::InProgress;
   const unsigned outer_temporaries = std::exchange(state.num_temporaries, 0);
@@ -1440,10 +1938,10 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
   if (is_deduced && !u.type_trees.checkAlignas(cx, t, type))
     return false;
   if (!u.options.lang.isCXX()) {
-    v.flexible_end = std::exchange(state.flexible_end, 0);
+    v.setFlexibleEnd(std::exchange(state.flexible_end, 0), u.arena);
     if (!isVariable(type) && !u.nodes.requireComplete(cx, type, loc, "variable has incomplete type"))
       return false;
-    if (v.is_local && v.flexible_end)
+    if (v.is_local && v.flexible_end())
       return cx.failTo(loc, "initialization of a flexible array member of a local variable");
     if (!v.is_local && !v.is_constexpr && value != NodeId::None && !u.constants.foldStatic(cx, value))
       return false;
@@ -1486,8 +1984,9 @@ NodeId Statements::declareNode(const Cx &cx, Variable *v, NodeId init, SourceLoc
     const NodeId size = u.nodes.sizeOfNode(cx, v->type, loc);
     cx.node(n).b = size;
   }
-  if (isVariable(v->type) || (u.options.lang.isCXX() && (init != NodeId::None || u.init.needsDestructor(v->type))))
-    protect(*cx.state);
+  const bool has_exit = u.init.needsDestructor(v->type) || v->attrs.rare->cleanup;
+  if (isVariable(v->type) || has_exit || (u.options.lang.isCXX() && init != NodeId::None))
+    protect(*cx.state, has_exit);
   return n;
 }
 
@@ -1501,7 +2000,7 @@ void Statements::setOpen(const Cx &cx, std::span<Symbol *const> names, SourceLoc
 bool Statements::anonymousUnion(const Cx &cx, VariableTree &t, SmallVector<NodeId> &out) {
   const SourceLoc loc = cx.loc(t.extent);
   const QualType type = u.type_trees.of(cx, *t.type);
-  if (type && type->isRecord() && static_cast<Class *>(type->record)->is_open) {
+  if (type && type->isRecord() && as<Class>(type->record)->is_open) {
     setOpen(cx, t.anonymous_members, loc);
     return true;
   }
@@ -1524,7 +2023,7 @@ bool Statements::anonymousUnion(const Cx &cx, VariableTree &t, SmallVector<NodeI
     alias->typed = alias->initialized = State::Known;
     alias->is_local = true;
     alias->function = cx.function();
-    alias->alias = part;
+    alias->ownRare(u.arena).alias = part;
     alias->body = &cx.body();
     setEntity(cx, *s, alias);
   }
@@ -1536,6 +2035,13 @@ bool Statements::anonymousUnion(const Cx &cx, VariableTree &t, SmallVector<NodeI
 //===----------------------------------------------------------------------===//
 
 // The object that is bound, or the reference to an element of a tuple.
+static std::string namesOf(const BindingTree &t) {
+  std::string s;
+  for (const Symbol *name : t.names)
+    s += (s.empty() ? "[" : ", ") + std::string(name->name->name);
+  return s + "]";
+}
+
 Var *Statements::createBinding(const Cx &cx, const BindingTree &t, QualType type, Identifier *name, SourceLoc loc,
                                bool is_block, DeclScope *scope) {
   const Specifiers &spec = *t.specifiers;
@@ -1565,10 +2071,19 @@ Var *Statements::createBinding(const Cx &cx, const BindingTree &t, QualType type
 }
 
 // Declares or defines what createBinding made.
-bool Statements::initializeBinding(const Cx &cx, Var &v, NodeId value, SmallVector<NodeId> *out) {
+bool Statements::initializeBinding(const Cx &cx, const BindingTree &t, Var &v, NodeId value, SmallVector<NodeId> *out) {
   if (value == Bad)
     return false;
   v.init = value, v.body = &cx.body();
+  v.is_constexpr = t.specifiers->is_constexpr;
+  if (v.is_constexpr || t.specifiers->is_constinit) {
+    // Messages have the names, not that of the object.
+    Identifier *const own = std::exchange(v.name, v.is_binding ? u.lookup.special(namesOf(t)) : v.name);
+    const bool is_constant = u.constants.checkConstant(cx, v);
+    v.name = own;
+    if (!is_constant)
+      return false;
+  }
   if (v.is_local) {
     out->push_back(declareNode(cx, &v, value, v.loc));
     return true;
@@ -1577,17 +2092,71 @@ bool Statements::initializeBinding(const Cx &cx, Var &v, NodeId value, SmallVect
   return true;
 }
 
-bool Statements::bind(const Cx &cx, const BindingTree &t, NodeId value, SmallVector<NodeId> *out, DeclScope *scope) {
+std::span<Decl *> Statements::createPack(const Cx &cx, Symbol &s, size_t count, SourceLoc loc) {
+  auto *pack = u.create<PackDecl>(DeclKind::Pack, loc, s.name, {});
+  pack->elements = u.arena.copy(std::span<Decl *const>(std::vector<Decl *>(count)));
+  pack->is_variable = true;
+  setEntity(cx, s, pack);
+  return pack->elements;
+}
+
+bool Statements::bind(const Cx &cx, const BindingTree &t, NodeId value, SmallVector<NodeId> *out, DeclScope *scope,
+                      Decision *decision) {
+  if (bindObject(cx, t, value, out, scope, decision))
+    return true;
+  // What uses the names has no error of its own.
+  for (Symbol *s : t.names) {
+    Var *v = u.init.createLocal(cx, u.types.get(TypeKind::Auto), s->name, cx.loc(t.extent));
+    v->initialized = State::Failed;
+    if (s->is_pack)
+      createPack(cx, *s, 1, v->loc)[0] = v;
+    else
+      setEntity(cx, *s, v);
+  }
+  return false;
+}
+
+// The value is known before the names get theirs from the elements of a tuple.
+bool Statements::decide(const Cx &cx, const Var &object, Decision &d, SmallVector<NodeId> &out) {
+  if (object.type->isArray())
+    return cx.failTo(object.loc, "an array type is not allowed here");
+  d.value = conditionOf(cx, u.operators.nameVariable(cx, object, object.loc), d.is_switch);
+  if (d.value == Bad || isOpen(cx, d.value) || d.statement.is_constexpr)
+    return d.value != Bad;
+  const Var *const v = declareHidden(cx, cx.typeOf(d.value), d.value, object.loc, out);
+  d.value = v ? u.nodes.rvalue(cx, u.operators.nameVariable(cx, *v, object.loc)) : Bad;
+  return d.value != Bad;
+}
+
+bool Statements::bindObject(const Cx &cx, const BindingTree &t, NodeId value, SmallVector<NodeId> *out,
+                            DeclScope *scope, Decision *decision) {
   const SourceLoc loc = cx.loc(t.extent);
-  const QualType declared = u.type_trees.of(cx, *t.type);
-  if (!declared)
+  QualType declared = u.type_trees.of(cx, *t.type);
+  Attributes attrs;
+  u.type_trees.attributesOf(cx, t.attributes(), attrs);
+  if (declared)
+    declared = u.type_trees.applyAttributes(cx, declared, attrs, loc);
+  if (!declared || cx.failed())
     return false;
+  const TypeTree *written = t.type;
+  while (written->element && written->kind != TypeTreeKind::Pointer)
+    written = written->element;
+  if (written->kind != TypeTreeKind::Auto || written->builtin != TypeKind::Auto)
+    return cx.failTo(loc, "structured binding declaration cannot be declared with type '" + u.print(declared) +
+                              "'; declared type must be 'auto' or reference to 'auto'");
+  if (t.specifiers->is_constexpr && !declared->isReference())
+    declared = declared.with(QualType::Const);
   std::string name = "DC";
   for (const Symbol *s : t.names)
     name += std::to_string(s->name->name.size()) + std::string(s->name->name);
   Var *object = createBinding(cx, t, declared, u.lookup.special(name + "E"), loc, out, scope);
   object->is_binding = true;
   object->env = cx.env;
+  if (!attrs.visibility || object->linkage != Linkage::External)
+    attrs.visibility = object->attrs.visibility;
+  object->attrs.assign(attrs, u.arena);
+  if (!u.type_trees.checkPlaces(cx, t.attributes(), placeOf(*object)))
+    return false;
   Cx inner = cx;
   inner.initialized_variable = object;
   bool is_direct = false;
@@ -1595,16 +2164,19 @@ bool Statements::bind(const Cx &cx, const BindingTree &t, NodeId value, SmallVec
     // auto [a, b](x) and {x}, too.
     is_direct = t.style == InitStyle::Direct || t.style == InitStyle::List;
     if (t.init.size() != 1)
-      return cx.failTo(loc, "decomposition declaration requires one initializer");
+      return cx.failTo(loc, "initializer for variable '" + namesOf(t) + "' with type '" + u.print(declared) +
+                                "' contains multiple expressions");
     const ExprTree *e = t.init[0];
-    if (t.style == InitStyle::List && e->kind == ExprKind::BracedList && e->list.size() == 1)
-      e = e->list[0];
+    if (t.style == InitStyle::List && e->kind == ExprKind::BracedList && e->list().size() == 1)
+      e = e->list()[0];
     value = u.operators.resolveName(cx, u.exprs.check(inner, *e));
   }
   if (value == Bad)
     return false;
   if (isOpen(cx, value) || declared->is_dependent) {
     setOpen(cx, t.names, loc);
+    if (decision)
+      decision->value = u.nodes.open(cx, loc);
     return true;
   }
   QualType type = declared;
@@ -1623,99 +2195,187 @@ bool Statements::bind(const Cx &cx, const BindingTree &t, NodeId value, SmallVec
   if (value == Bad)
     return false;
   object->type = type;
-  return initializeBinding(cx, *object, value, out) && bindParts(cx, t, *object, out, scope);
+  return u.type_trees.checkAlignas(cx, attrs, type) && initializeBinding(cx, t, *object, value, out) &&
+         (!decision || decide(cx, *object, *decision, *out)) && bindParts(cx, t, *object, out, scope);
 }
 
 // Not unnamed bit-fields.
 static bool hasOwnMembers(const Record &r) {
   return std::ranges::any_of(r.fields, [](const Field *f) { return f->name || f->is_anonymous; });
 }
-static bool hasMembers(const Record &r) {
-  return hasOwnMembers(r) || std::ranges::any_of(r.bases, [](const BaseClass &b) { return hasMembers(*b.record); });
+
+// The nearest bases of `r` that have members, once for each way to them.
+static void basesWithMembers(const Record &r, SmallVector<const Record *> &found) {
+  for (const BaseClass &b : r.bases)
+    if (hasOwnMembers(*b.record))
+      found.push_back(b.record);
+    else
+      basesWithMembers(*b.record, found);
+}
+
+std::optional<Statements::BoundParts> Statements::partsOf(const Cx &cx, QualType type, SourceLoc loc) {
+  auto fail = [&](const std::string &what) {
+    cx.fail(loc, what);
+    return std::nullopt;
+  };
+  const std::string name = "'" + u.print(type) + "'";
+  if (type->isComplex())
+    return BoundParts{.count = 2};
+  if (type->isVector() || (type->isArray() && !type->is_unbounded && !type->is_variable))
+    return BoundParts{.count = type->count};
+  if (!type->isRecord())
+    return fail("cannot bind non-class, non-array type " + name);
+  const std::optional<int64_t> tuple_size = u.deduction.tupleSize(cx, type, loc);
+  if (!tuple_size)
+    return {};
+  if (*tuple_size >= 0)
+    return BoundParts{.count = uint64_t(*tuple_size), .is_tuple = true};
+  if (!u.nodes.requireComplete(cx, type, loc))
+    return {};
+  if (type->record->is_union)
+    return fail("cannot bind union type " + name);
+  // All members are in the class or in one base.
+  const Record *owner = type->record;
+  auto both_have = [&](const Record &a, const Record &b) {
+    return fail("cannot bind class type " + name + ": " +
+                (&a == type->record ? "both it and its base class '"
+                                    : "its base classes '" + u.print(a.type) + "' and '") +
+                u.print(b.type) + "' have non-static data members");
+  };
+  SmallVector<const Record *> bases;
+  basesWithMembers(*owner, bases);
+  if (!hasOwnMembers(*owner) && !bases.empty()) {
+    owner = bases[0];
+    for (const Record *other : bases)
+      if (other != owner)
+        return both_have(*owner, *other);
+    SmallVector<uint32_t> path;
+    const bool is_ambiguous = findBasePath(*type->record, *owner, path) != 1;
+    if (is_ambiguous || !u.operators.mayUseBase(cx, *type->record, *owner))
+      return fail(std::string("cannot bind members of ") + (is_ambiguous ? "ambiguous" : "inaccessible") +
+                  " base class '" + u.print(owner->type) + "' of " + name);
+    bases.clear();
+    basesWithMembers(*owner, bases);
+  }
+  if (!bases.empty())
+    return both_have(*owner, *bases[0]);
+  BoundParts parts{.owner = owner};
+  for (const Field *f : owner->fields)
+    if (f->name || f->is_anonymous)
+      parts.fields.push_back(f);
+  parts.count = parts.fields.size();
+  return parts;
+}
+
+bool Statements::mayBind(const Cx &cx, QualType type, const BoundParts &parts, SourceLoc loc) {
+  if (parts.fields.empty())
+    return true;
+  const std::string name = "'" + u.print(type) + "'";
+  if (parts.owner->is_lambda)
+    return cx.failTo(loc, "cannot bind lambda closure type");
+  Errors quiet(u);
+  Cx attempt = cx;
+  attempt.errors = &quiet;
+  bool may_use = true;
+  for (const Field *f : parts.fields) {
+    if (f->is_anonymous)
+      return cx.failTo(loc, "cannot bind class type " + name + " because it has an anonymous " +
+                                (f->type->record->is_union ? "union" : "struct") + " member");
+    if (!u.operators.checkAccess(attempt, *f, loc, type->record, type->record))
+      may_use = quiet.is_silent ? (cx.errors->silence(), false)
+                                : cx.failTo(loc, std::string("cannot bind ") +
+                                                     (f->access == Access::Private ? "private" : "protected") +
+                                                     " member '" + std::string(f->name->name) + "' of " + name);
+  }
+  return may_use;
 }
 
 bool Statements::bindParts(const Cx &cx, const BindingTree &t, Var &object, SmallVector<NodeId> *out,
                            DeclScope *scope) {
   const SourceLoc loc = object.loc;
   const QualType type = object.type->isReference() ? object.type.element() : object.type;
-  auto declare = [&](Symbol &s, Var *v) {
+  const std::optional<BoundParts> parts = partsOf(cx, type, loc);
+  if (!parts)
+    return false;
+  const uint64_t count = parts->count;
+  const size_t pack = std::ranges::find_if(t.names, [](const Symbol *s) { return s->is_pack; }) - t.names.begin();
+  const bool has_pack = pack != t.names.size();
+  if (has_pack ? count + 1 < t.names.size() : count != t.names.size())
+    return cx.failTo(loc, "type '" + u.print(type) + "' binds to " + std::to_string(count) +
+                              (count == 1 ? " element, but " : " elements, but ") +
+                              (t.names.empty()          ? "no"
+                               : t.names.size() < count ? "only " + std::to_string(t.names.size())
+                                                        : std::to_string(t.names.size())) +
+                              (t.names.size() == 1 ? " name was provided" : " names were provided"));
+  const size_t pack_size = has_pack ? count + 1 - t.names.size() : 0;
+  const std::span<Decl *> elements =
+      has_pack ? createPack(cx, *t.names[pack], pack_size, cx.loc(t.extent)) : std::span<Decl *>();
+  if (has_pack) {
+    Variable::Rare &rare = object.ownRare(u.arena);
+    rare.first_in_pack = pack, rare.pack_size = pack_size;
+  }
+  auto number_of = [&](size_t i) { return object.rare->nameOfPart(i); };
+  auto place_of = [&](size_t i) { return cx.base ? cx.base[t.places[number_of(i)]].loc : loc; };
+  auto declare = [&](size_t i, Var *v) {
+    Symbol &s = *t.names[number_of(i)];
     v->is_repeated = out && s.name->name == "_" && s.prev && s.prev->kind == SymbolKind::Variable;
-    setEntity(cx, s, v);
+    if (s.is_pack)
+      elements[i - pack] = v;
+    else
+      setEntity(cx, s, v);
   };
   auto bind_part = [&](size_t i, NodeId alias) {
     if (alias == Bad)
       return false;
-    Var *v = u.init.createLocal(cx, cx.typeOf(alias), t.names[i]->name, loc);
+    Var *v = u.init.createLocal(cx, cx.typeOf(alias), t.names[number_of(i)]->name, place_of(i));
     v->function = object.is_local ? cx.function() : nullptr;
-    v->alias = alias;
+    v->ownRare(u.arena).alias = alias;
     v->is_binding = true;
     v->body = &cx.body();
-    declare(*t.names[i], v);
+    declare(i, v);
     return true;
   };
-  auto check_count = [&](uint64_t count) {
-    return count == t.names.size() ||
-           cx.failTo(loc, "type '" + u.print(type) + "' decomposes into " + std::to_string(count) + " elements, but " +
-                              std::to_string(t.names.size()) + " names were provided");
-  };
-  if (type->isArray()) {
-    if (!check_count(type->count))
-      return false;
-    for (size_t i = 0; i != t.names.size(); ++i) {
-      const NodeId array = u.operators.nameVariable(cx, object, loc);
-      if (!bind_part(i, u.nodes.subscript(cx, array, u.nodes.constant(cx, i, u.types.sizeType(), loc), loc)))
+  if (type->isArray() || type->isVector() || type->isComplex()) {
+    for (size_t i = 0; i != count; ++i) {
+      const NodeId all = u.operators.nameVariable(cx, object, loc);
+      const NodeId part = type->isComplex()
+                              ? u.nodes.unary(cx, i ? Tok::Imag : Tok::Real, all, loc)
+                              : u.nodes.subscript(cx, all, u.nodes.constant(cx, i, u.types.sizeType(), loc), loc);
+      if (part != Bad && type->isComplex())
+        cx.node(part).type = u.types.qualified(type.element(), type.quals());
+      if (!bind_part(i, part))
         return false;
     }
     return true;
   }
-  if (!type->isRecord())
-    return cx.failTo(loc, "cannot bind non-class, non-array type '" + u.print(type) + "'");
-  if (!u.nodes.requireComplete(cx, type, loc))
-    return false;
-  const std::optional<int64_t> tuple_size = u.deduction.tupleSize(cx, type, loc);
-  if (!tuple_size)
-    return false;
-  if (*tuple_size >= 0) {
-    if (!check_count(*tuple_size))
-      return false;
-    for (size_t i = 0; i != t.names.size(); ++i) {
+  if (parts->is_tuple) {
+    for (size_t i = 0; i != count; ++i) {
+      const SourceLoc loc = place_of(i);
       QualType element;
       NodeId init = u.deduction.tupleElement(cx, object, i, element, loc);
       if (init == Bad)
         return false;
       const Node n = cx.node(init);
-      Var *v = createBinding(cx, t, u.types.referenceTo(element, !n.isLValue() || n.isXValue()), t.names[i]->name, loc,
-                             out, scope);
-      v->tuple_element = element;
-      init = u.init.bindReference(cx, v->type, init, loc);
+      // CWG3135: a prvalue needs no reference.
+      QualType type = n.isLValue() ? u.types.referenceTo(element, n.isXValue()) : element;
+      Var *v = createBinding(cx, t, type, t.names[number_of(i)]->name, loc, out, scope);
+      v->ownRare(u.arena).tuple_element = element;
+      Cx of_name = cx;
+      of_name.initialized_variable = v;
+      init = u.init.initialize(of_name, type, init, InitKind::Copy, loc);
       if (init == Bad)
         return false;
-      u.init.extendTemporaries(cx, init, false);
-      if (!initializeBinding(cx, *v, u.init.fullExpression(cx, init), out))
+      if (!initializeBinding(cx, t, *v, u.init.fullExpression(cx, init), out))
         return false;
-      declare(*t.names[i], v);
+      declare(i, v);
     }
     return true;
   }
-  // All members are in the class or in one base.
-  const Record *owner = type->record;
-  for (const Record *next = owner; next;) {
-    owner = std::exchange(next, nullptr);
-    if (!hasOwnMembers(*owner))
-      for (const BaseClass &b : owner->bases)
-        if (hasMembers(*b.record))
-          next = b.record;
-  }
-  std::vector<const Field *> fields;
-  for (const Field *f : owner->fields)
-    if (f->name)
-      fields.push_back(f);
-  if (!check_count(fields.size()))
+  if (!mayBind(cx, type, *parts, loc))
     return false;
-  for (size_t i = 0; i != fields.size(); ++i) {
-    const NodeId base = u.overloading.toBase(cx, u.operators.nameVariable(cx, object, loc), *owner, loc);
-    if (base == Bad || !u.operators.checkAccess(cx, *fields[i], loc) ||
-        !bind_part(i, u.operators.memberOf(cx, base, *fields[i], loc)))
+  for (size_t i = 0; i != parts->fields.size(); ++i) {
+    const NodeId base = u.overloading.toBase(cx, u.operators.nameVariable(cx, object, loc), *parts->owner, loc);
+    if (base == Bad || !bind_part(i, u.operators.memberOf(cx, base, *parts->fields[i], loc)))
       return false;
   }
   return true;

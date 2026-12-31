@@ -1,0 +1,58 @@
+//===- References.h - What each name in the source means --------*- C++ -*-===//
+#pragma once
+
+#include "Front/Unit.h"
+
+namespace lamvil::front {
+// For ParserOptions::has_references. The names are read from the trees in the end, which all stay for that. A template
+// is one tree with its instances, so names in it need no instance.
+class References {
+  struct Choice {
+    SourceLoc declared = 0;
+    // Overload resolution or an instance can still say something else.
+    bool is_guess = true;
+  };
+  struct Reference {
+    SourceLoc loc, declared;
+    const Identifier *name;
+    auto operator<=>(const Reference &) const = default;
+  };
+  Unit &u;
+  // What the analysis finds: members of objects, and one of several functions. Calls that nobody wrote are at the
+  // place of another name.
+  std::map<std::pair<SourceLoc, const Identifier *>, Choice> choices;
+  OwnedVec<Reference> found;
+
+  // What is left of the steps to find one name: the types of templates can go in circles.
+  unsigned num_steps = 0;
+
+  // What names in templates most likely mean, by the types that declarations have in the source: the primary template
+  // is taken for each of its instances, and the default argument for a parameter.
+  const Symbol *symbolOf(const NameTree &n);
+  const Symbol *memberOf(const ClassTree *c, const Identifier *id);
+  const Symbol *memberOf(const ExprTree &member);
+  const ClassTree *classOf(const Symbol *s);
+  const ClassTree *classOf(const TypeTree *t);
+  const TypeTree *typeOf(const Symbol *s);
+  const TypeTree *typeOf(const ExprTree &e);
+
+  SourceLoc locOf(const DeclTree &t) const;
+  SourceLoc locOf(const Decl &d) const;
+  SourceLoc declarationOf(const Symbol &s) const;
+  void addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask);
+  void addDeclaration(const DeclTree &d);
+  // `base`: what its extents count from.
+  void addOperator(const ExprTree &e, uint32_t base);
+
+public:
+  // Everything that is declared in a namespace.
+  OwnedVec<const DeclTree *> trees;
+  // Those in no declaration, as of using-directives, with the token that their extents count from.
+  std::vector<std::pair<uint32_t, const NameTree *>> names;
+
+  explicit References(Unit &u) : u(u) {}
+  void add(SourceLoc loc, const Identifier *name, SourceLoc declared);
+  void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
+  void send();
+};
+} // namespace lamvil::front

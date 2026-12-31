@@ -48,14 +48,16 @@ public:
   bool matchCall(const Function &f, std::span<const NodeId> args);
   // Each element of the pack is known.
   bool isComplete(size_t param) const;
+  // Whether something can be deduced from the type that was not given.
+  bool hasDeducible(QualType t, bool is_in_expansion = false) const;
   // The arguments that were found; None where there is none.
-  std::vector<TemplateArg> found(size_t first, size_t count) const;
+  ArgList found(size_t first, size_t count) const;
 
 private:
   Unit *u;
   const Cx *cx;
+  bool matches_auto = false;
 
-  bool hasDeducible(QualType t, bool is_in_expansion = false) const;
   bool set(unsigned index, const TemplateArg &a);
   bool hasTypeOfParam(unsigned index, const TemplateArg &a) const;
   bool matchTypeOfValue(unsigned index, const TemplateArg &a);

@@ -2,6 +2,7 @@
 // Valid code of the tests of clang and GCC that was refused.
 #include <compare>
 #include <initializer_list>
+#include <new>
 extern "C" int printf(const char *, ...);
 int fails;
 #define CHECK(x) ((x) ? 0 : (++fails, printf("%d: %s\n", __LINE__, #x)))
@@ -15,6 +16,23 @@ _Atomic(X) a = X(1);
 _Atomic(X) b(X(2));
 _Atomic(int) i(3);
 _Atomic(int) j = 4;
+// The byte behind it is compared, too.
+struct Bytes {
+  char c[3];
+  explicit Bytes(char v) : c{v, v, v} {}
+};
+struct Cell {
+  _Atomic(Bytes) v;
+  Cell(Bytes b) : v(b) {}
+};
+bool t() {
+  alignas(Cell) char memory[sizeof(Cell)];
+  __builtin_memset(memory, 9, sizeof(memory));
+  Cell &cell = *new (memory) Cell(Bytes(1));
+  Bytes seen(2);
+  return !__c11_atomic_compare_exchange_strong(&cell.v, &seen, Bytes(3), 5, 5) && seen.c[2] == 1 &&
+         __c11_atomic_compare_exchange_strong(&cell.v, &seen, Bytes(3), 5, 5) && __c11_atomic_load(&cell.v, 5).c[1] == 3;
+}
 } // namespace atomics
 namespace abstract_destructor {
 template <typename T> struct Never {
@@ -432,7 +450,7 @@ void function() {
 
 int main() {
   CHECK(itself::t() == 27);
-  CHECK(atomics::i == 3 && atomics::j == 4);
+  CHECK(atomics::i == 3 && atomics::j == 4 && atomics::t());
   CHECK(deduced_member::t() == 1);
   CHECK(overloads::t() == 15);
   CHECK(overloads::has_f && overloads::has_d && overloads::has_g);

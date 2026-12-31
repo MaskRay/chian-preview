@@ -35,6 +35,7 @@ namespace lamvil {
 // Vectors
 //===----------------------------------------------------------------------===//
 
+template <class T, class Id> class Vec;
 template <class T> class SmallVectorImpl;
 
 template <class T> class ArrayRef {
@@ -57,6 +58,9 @@ public:
   template <class U>
     requires std::is_same_v<const U, const T> || (std::is_pointer_v<T> && std::is_convertible_v<U const *, T const *>)
   ArrayRef(const SmallVectorImpl<U> &x) : first(x.data()), count(x.size()) {}
+  template <class U>
+    requires std::is_same_v<U, T>
+  ArrayRef(const Vec<U, uint32_t> &x) : first(x.begin()), count(x.size()) {}
 
   const T *begin() const { return first; }
   const T *end() const { return first + count; }

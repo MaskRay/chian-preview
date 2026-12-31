@@ -12,9 +12,11 @@ constexpr BuiltinInfo infos[] = {
 
 const BuiltinInfo &builtinInfo(uint16_t id) { return infos[id]; }
 
-void addBuiltins(IdentifierTable &identifiers) {
+void addBuiltins(IdentifierTable &identifiers, const LangOptions &lang) {
   for (uint16_t id = 1; id != std::size(infos); ++id) {
     std::string_view name = infos[id].name;
+    if (name.starts_with("__builtin_coro_") && lang.standard < LangOptions::CXX20)
+      continue;
     identifiers.get(name).builtin = id;
     if (infos[id].is_library || name.ends_with("_chk")) {
       std::string prefixed = "__builtin_";

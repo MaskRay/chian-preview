@@ -1,6 +1,7 @@
 //===- TargetRegAlloc.h - Copies, spills and reloads of a target -*- C++ -*-===//
 #pragma once
 
+#include "Machine/IdMap.h"
 #include "Machine/RegAlloc.h"
 #include <span>
 
@@ -45,10 +46,10 @@ protected:
   const RegisterMoves &moves;
   // The results that are read only as 32 bits or fewer although their
   // instruction writes a whole register.
-  DenseSet<const Value *> narrow;
+  IdSet narrow;
   // The narrow values that an instruction reads as a whole register, which
   // it could read from their slot instead: the slot keeps 8 bytes.
-  DenseSet<const Value *> whole;
+  IdSet whole;
   // The slots of vector registers.
   DenseSet<const StackObject *> vector_slots;
   // The vector values that are scalars, with their bits.

@@ -130,3 +130,59 @@ int v4 = (int)V::Sc::a; // expected-error {{'Sc' is a private member of 'V}}
 V::TP<int> v5;
 template <template <class> class> struct TTP {};
 TTP<V::TT> v6; // expected-error {{'TT' is a private member of 'V}}
+namespace through_bases {
+struct M {
+  int a;
+  static int b;
+  enum { c };
+};
+class P : M {};
+struct N : P {
+  int f() { return a; } // expected-error {{'a' is a private member of 'through_bases::M}}
+  int g() { return b; } // expected-error {{'b' is a private member of 'through_bases::M}}
+  int h() { return c; } // expected-error {{'c' is a private member of 'through_bases::M}}
+};
+struct O : protected M {
+  struct In {
+    int f() { return b + c; }
+  };
+};
+struct Q : O {
+  int f() { return a + b + c; }
+};
+enum class E { v, w };
+struct R {
+  enum { e };
+  int m;
+};
+class S : R {
+  using E::v;
+  using enum E;
+  int x = int(v) + int(w);
+
+public:
+  using R::e;
+};
+E y = S::v; // expected-error {{'v' is a private member of 'through_bases::S}}
+E z = S::w; // expected-error {{'w' is a private member of 'through_bases::S}}
+int u = S::e;
+} // namespace through_bases
+class Again {
+public:
+  enum A : int;
+  enum class B;
+  struct C;
+  template <class> struct D;
+  enum F : int;
+
+private:
+  enum A : int {}; // expected-error {{'A' redeclared with 'private' access}}
+  enum class B {}; // expected-error {{'B' redeclared with 'private' access}}
+  struct C {}; // expected-error {{'C' redeclared with 'private' access}}
+  template <class> struct D {}; // expected-error {{'D' redeclared with 'private' access}}
+  friend struct C;
+  struct C *p;
+
+public:
+  enum F : int {};
+};

@@ -20,8 +20,17 @@ CSEPolicy::~CSEPolicy() = default;
 // The operations of b, each in front of its readers in B: the reverse of a
 // depth-first postorder along them, in the order of the list.
 static std::vector<Operation *> blockReversePostOrder(const Block &b, IdSet &seen) {
-  auto readers = [&b](Operation &op) {
-    SmallVector<Operation *, 8> result;
+  std::vector<Operation *> order;
+  struct Frame {
+    Operation *op;
+    // Its readers that are still to be visited.
+    unsigned next, end;
+  };
+  SmallVector<Frame, 16> stack;
+  // The readers of the operations on the stack.
+  SmallVector<Operation *, 32> readers;
+  auto push = [&](Operation &op) {
+    const unsigned first = readers.size();
     for (Value *r : op.results)
       for (Operand &use : r->uses()) {
         // An edge is read by the terminator of its source.
@@ -29,35 +38,30 @@ static std::vector<Operation *> blockReversePostOrder(const Block &b, IdSet &see
         if (!reader)
           reader = use.getEdge()->source->getTerminator();
         if (reader != &op && reader->parent == &b)
-          result.push_back(reader);
+          readers.push_back(reader);
       }
-    return result;
+    stack.push_back({&op, first, unsigned(readers.size())});
   };
-  std::vector<Operation *> order;
-  struct Frame {
-    Operation *op;
-    SmallVector<Operation *, 8> readers;
-    unsigned next = 0;
-  };
-  SmallVector<Frame, 16> stack;
+  order.reserve(b.operations.size());
   for (Operation *root : b.operations) {
     if (!seen.insert(root))
       continue;
-    stack.push_back({root, readers(*root)});
+    push(*root);
     while (!stack.empty()) {
       Frame &top = stack.back();
       Operation *found = nullptr;
-      while (top.next != top.readers.size() && !found) {
-        Operation *reader = top.readers[top.next++];
+      while (top.next != top.end && !found) {
+        Operation *reader = readers[top.next++];
         if (seen.insert(reader))
           found = reader;
       }
       if (found) {
-        stack.push_back({found, readers(*found)});
+        push(*found);
         continue;
       }
       order.push_back(top.op);
       stack.pop_back();
+      readers.truncate(stack.empty() ? 0 : stack.back().end);
     }
   }
   std::reverse(order.begin(), order.end());

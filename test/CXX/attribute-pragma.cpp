@@ -5,6 +5,13 @@ extern "C" int printf(const char *, ...);
 #define PUSH                                                                                                           \
   _Pragma("clang attribute Lib.push(__attribute__((__exclude_from_explicit_instantiation__, __visibility__(\"hidden\"), __abi_tag__(\"v1\"))), apply_to = function)")
 #define POP _Pragma("clang attribute Lib.pop")
+// The visibility of a namespace ends with it.
+// CHECK-DAG: HIDDEN {{.*}} _ZN6hidden6insideEv
+// CHECK-DAG: DEFAULT {{.*}} _Z6behindv
+namespace __attribute__((visibility("hidden"))) hidden {
+int inside() { return 1; }
+} // namespace hidden
+int behind() { return 2; }
 PUSH
 // CHECK-DAG: HIDDEN {{.*}} _Z10inline_oneB2v1v
 inline int inline_one() { return 1; }

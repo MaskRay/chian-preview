@@ -11,12 +11,20 @@ namespace lamvil::front {
 static bool isConjunction(const ExprTree &e) { return e.kind == ExprKind::Binary && e.op == Tok::AmpAmp; }
 static bool isDisjunction(const ExprTree &e) { return e.kind == ExprKind::Binary && e.op == Tok::PipePipe; }
 
+// "C<A>", or null.
+static const NameTree *conceptIn(const ExprTree &e) {
+  const Symbol *s = e.kind == ExprKind::Name && e.name->has_args ? e.name->symbol : nullptr;
+  while (s && s->kind == SymbolKind::Using)
+    s = s->target();
+  return s && s->kind == SymbolKind::Template && s->tree && as<TemplateTree>(s->tree)->value ? e.name : nullptr;
+}
+
 std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
   if (e.kind == ExprKind::Paren)
-    return holds(cx, *e.a);
+    return holds(cx, *e.a());
   if (isConjunction(e) || isDisjunction(e)) {
-    const std::optional<bool> a = holds(cx, *e.a);
-    return !a || *a == isDisjunction(e) ? a : holds(cx, *e.b);
+    const std::optional<bool> a = holds(cx, *e.a());
+    return !a || *a == isDisjunction(e) ? a : holds(cx, *e.b());
   }
   Scratch scratch;
   Cx own = cx.unevaluated();
@@ -24,6 +32,11 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
     own.state = &scratch.state;
   Attempt attempt(own);
   const Cx &x = attempt.cx;
+  if (const NameTree *name = conceptIn(e)) {
+    ArgList args;
+    Tmpl *t = conceptOf(x, *name, args, /*allows_invalid=*/true);
+    return t && isSatisfied(x, *t, args, cx.loc(e.extent)) && !attempt.failed();
+  }
   NodeId value = u.exprs.check(x, e);
   if (value != Bad)
     value = u.operators.resolveName(x, value);
@@ -45,7 +58,17 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
   return {};
 }
 
-Tmpl *Templates::conceptOf(const Cx &cx, const NameTree &name, std::vector<TemplateArg> &args) {
+bool Templates::enterPattern(const Tmpl &t, BodyState &state, Errors &errors, Cx &out) {
+  if (t.template_kind == Template::Function) {
+    out = u.decls.contextOf(as<Fn>(*t.function), state, errors);
+    return true;
+  }
+  Cx start;
+  start.errors = &errors;
+  return enter(start, t, t.own, out);
+}
+
+Tmpl *Templates::conceptOf(const Cx &cx, const NameTree &name) {
   Lookup::Found found;
   // The arguments lack the first one: only the template is looked up.
   NameTree plain = name;
@@ -55,15 +78,35 @@ Tmpl *Templates::conceptOf(const Cx &cx, const NameTree &name, std::vector<Templ
   if (!u.lookup.find(cx, plain, found))
     return nullptr;
   Decl *d = found.empty() ? nullptr : targetOf(found[0]);
-  if (!d || d->kind != DeclKind::Template || static_cast<Tmpl *>(d)->template_kind != Template::Concept) {
+  if (!d || d->kind != DeclKind::Template || as<Tmpl>(d)->template_kind != Template::Concept) {
     cx.fail(cx.loc(name.extent), "expected the name of a concept");
     return nullptr;
   }
-  return argsOf(cx, name.args(), args) ? static_cast<Tmpl *>(d) : nullptr;
+  return as<Tmpl>(d);
+}
+
+Tmpl *Templates::conceptOf(const Cx &cx, const NameTree &name, ArgList &args, bool allows_invalid) {
+  Tmpl *const t = conceptOf(cx, name);
+  if (!t)
+    return nullptr;
+  for (const ArgTree &tree : name.args()) {
+    const size_t size = args.size();
+    Errors quiet(u);
+    Cx c = cx;
+    if (allows_invalid && !tree.is_expansion)
+      c.errors = &quiet;
+    if (argsOf(c, {&tree, 1}, args) && !quiet.has_failed)
+      continue;
+    if (c.errors != &quiet)
+      return nullptr;
+    args.resize(size);
+    args.emplace_back().kind = TemplateArg::Invalid;
+  }
+  return t;
 }
 
 bool Templates::isSatisfied(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc) {
-  std::vector<TemplateArg> all;
+  ArgList all;
   if (!complete(cx, t, args, all, loc))
     return false;
   if (auto it = t.values.find({all}); it != t.values.end())
@@ -81,26 +124,29 @@ bool Templates::isSatisfied(const Cx &cx, Tmpl &t, std::span<const TemplateArg> 
 }
 
 // Whether the arguments fulfil what the list of parameters demands.
-bool Templates::satisfiesParams(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args) {
+bool Templates::satisfiesParams(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, const Record *self) {
   Cx cx;
-  return enter(outer, t, bind(t.env, depthOf(t), args), cx) && satisfiesEach(cx, t, args, false) &&
+  return enter(outer, t, bind(t.env, depthOf(t), args), cx) &&
+         (cx.access_class = self ? self : cx.access_class, true) && satisfiesEach(cx, t, args, false) &&
          (!t.tree->requires_clause || holds(cx, *t.tree->requires_clause).value_or(false));
 }
 
 bool Templates::satisfiesEach(const Cx &cx, const Tmpl &t, std::span<const TemplateArg> args, bool names_params) {
   for (size_t i = 0; i != t.params.size() && t.has_constraint; ++i) {
     const TemplateParam &p = t.params[i];
-    if (!p.has_constraint)
+    if (!p.concept_decl)
       continue;
     const NameTree &constraint = *constraintOf(*t.tree->params[i]);
     if ((t.tree->params[i]->is_invented && (constraint.mask & UsesFrame)) != names_params)
       continue;
     const std::span<const TemplateArg> list = p.is_pack ? args[i].elements() : args.subspan(i, 1);
     for (size_t k = 0; k != list.size(); ++k) {
-      Errors quiet;
+      Errors quiet(u);
       Cx c = p.is_pack ? cx.withPack(k) : cx;
       c.errors = &quiet;
-      if (!list[k].type || !u.init.checkTypeConstraint(c, constraint, list[k].type) || quiet.has_failed)
+      ArgList all{TemplateArg::ofType(list[k].type)};
+      Tmpl *of = list[k].type ? conceptOf(c, constraint, all, /*allows_invalid=*/true) : nullptr;
+      if (!of || !isSatisfied(c, *of, all, c.loc(constraint.extent)) || quiet.has_failed)
         return false;
     }
   }
@@ -109,7 +155,7 @@ bool Templates::satisfiesEach(const Cx &cx, const Tmpl &t, std::span<const Templ
 
 // The clause behind the parameters.
 const ExprTree *Templates::clauseOf(const Function &f) {
-  const FunctionTree *tree = static_cast<const Fn &>(f).tree;
+  const FunctionTree *tree = as<Fn>(f).tree;
   const TypeTree *t = tree ? tree->type : nullptr;
   while (t && t->kind != TypeTreeKind::Function)
     t = t->element;
@@ -117,14 +163,14 @@ const ExprTree *Templates::clauseOf(const Function &f) {
 }
 
 bool Deductions::satisfiesConstraints(const Function &cf) {
-  auto &f = const_cast<Fn &>(static_cast<const Fn &>(cf));
+  auto &f = const_cast<Fn &>(as<Fn>(cf));
   const ExprTree *clause = Templates::clauseOf(f);
   Tmpl *const t = f.instance && f.instance->from ? &u.templates.templateOf(*f.instance->from) : nullptr;
   if (!clause && !(t && t->has_constraint))
     return true;
   if (!f.is_constraint_known) {
     // The clause sees the parameters and the object.
-    Errors quiet;
+    Errors quiet(u);
     Scratch scratch;
     // Names what a lambda has captured.
     if (f.parent && f.parent->is_lambda)
@@ -158,8 +204,10 @@ bool Templates::enterRequires(const Cx &outer, const RequiresTree &tree, SourceL
     if (!type)
       return nullptr;
     type = u.type_trees.adjustParameter(type);
+    if (type->isVoid())
+      return with.failTo(c.loc(p.extent), "argument may not have 'void' type"), nullptr;
     auto *v = u.create<Var>(DeclKind::Variable, c.loc(p.extent), p.name, is_open ? u.types.packExpansion(type) : type);
-    v->is_parameter = v->is_local = true, v->is_pack_element = p.is_pack;
+    v->is_parameter = v->is_local = true;
     v->list_depth = p.list_depth, v->local_number = params.size();
     v->function = frame->function;
     v->typed = v->initialized = State::Known;
@@ -167,6 +215,11 @@ bool Templates::enterRequires(const Cx &outer, const RequiresTree &tree, SourceL
     return v;
   };
   for (const ParamTree *p : tree.params) {
+    if (tree.params.size() == 1 && !p->name && !p->is_pack) {
+      const QualType type = u.type_trees.of(c, *p->type);
+      if (!type || Types::meansNoParameters(*p, type))
+        return bool(type);
+    }
     Decl *d;
     if (p->is_pack) {
       PackShape shape;
@@ -263,7 +316,7 @@ class Normalizer {
   // An expression and the arguments that it names.
   struct Atom {
     const ExprTree *tree;
-    std::vector<TemplateArg> args;
+    ArgList args;
     bool operator==(const Atom &) const = default;
   };
   std::vector<Atom> atoms;
@@ -293,7 +346,7 @@ class Normalizer {
 
   // `given`: all arguments, also the one that a type constraint does not write.
   bool ofConcept(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, NormalForm &out) {
-    std::vector<TemplateArg> all;
+    ArgList all;
     Cx own;
     if (!u.templates.complete(cx, t, given, all, t.loc) ||
         !u.templates.enter(cx, t, u.templates.bind(t.env, Templates::depthOf(t), all), own))
@@ -307,43 +360,40 @@ public:
 
   NormalForm of(const Cx &cx, const ExprTree &e) {
     if (e.kind == ExprKind::Paren)
-      return of(cx, *e.a);
+      return of(cx, *e.a());
     if (isConjunction(e) || isDisjunction(e)) {
       NormalForm form{isConjunction(e) ? NormalForm::And : NormalForm::Or};
-      form.parts.push_back(of(cx, *e.a));
-      form.parts.push_back(of(cx, *e.b));
+      form.parts.push_back(of(cx, *e.a()));
+      form.parts.push_back(of(cx, *e.b()));
       return form;
     }
-    const Symbol *s = e.kind == ExprKind::Name && e.name->has_args ? e.name->symbol : nullptr;
-    while (s && s->kind == SymbolKind::Using)
-      s = s->target();
-    if (s && s->kind == SymbolKind::Template && s->tree && as<TemplateTree>(s->tree)->value) {
-      Errors quiet;
+    if (const NameTree *name = conceptIn(e)) {
+      Errors quiet(u);
       Cx c = cx;
       c.errors = &quiet;
-      std::vector<TemplateArg> args;
+      ArgList args;
       NormalForm form;
-      if (Tmpl *t = u.templates.conceptOf(c, *e.name, args); t && ofConcept(c, *t, args, form))
+      if (Tmpl *t = u.templates.conceptOf(c, *name, args); t && ofConcept(c, *t, args, form))
         return form;
     }
     return atom(cx, e);
   }
 
-  // Of a list of parameters, which cx.env has, and the clause behind it.
-  void add(const Cx &cx, TemplateParamTrees params, const ExprTree *clause, NormalForm &out) {
+  // Of a list of parameters, which `own` has, and the clause behind it.
+  void add(const Cx &cx, const Env &own, TemplateParamTrees params, const ExprTree *clause, NormalForm &out) {
     for (size_t i = 0; i != params.size(); ++i) {
       const NameTree *constraint = Templates::constraintOf(*params[i]);
-      if (!constraint || i >= cx.env->args.size())
+      if (!constraint || i >= own.args.size())
         continue;
-      Errors quiet;
+      Errors quiet(u);
       Cx c = cx;
       c.errors = &quiet;
-      std::vector<TemplateArg> args;
+      ArgList args;
       Tmpl *t = u.templates.conceptOf(c, *constraint, args);
       // "C auto N" is about the type of N, which has no name: that of a type parameter with this number.
-      TemplateArg self = cx.env->args[i];
+      TemplateArg self = own.args[i];
       if (self.kind != TemplateArg::Type)
-        self = TemplateArg::ofType(u.types.templateParam(0, i, params[i]->is_pack, params[i]->name));
+        self = TemplateArg::ofType(u.types.templateParam(own.depth, i, params[i]->is_pack, params[i]->name));
       args.insert(args.begin(), self);
       if (NormalForm form; t && ofConcept(c, *t, args, form))
         out.parts.push_back(std::move(form));
@@ -353,11 +403,10 @@ public:
   }
 
   void add(Tmpl &t, NormalForm &out) {
-    Errors quiet;
-    Cx start, cx;
-    start.errors = &quiet;
-    if (t.tree && u.decls.typed(t) && u.templates.enter(start, t, t.own, cx))
-      add(cx, t.tree->params, t.tree->requires_clause, out);
+    Errors quiet(u);
+    Scratch scratch;
+    if (Cx cx; t.tree && u.decls.typed(t) && u.templates.enterPattern(t, scratch.state, quiet, cx))
+      add(cx, *t.own, t.tree->params, t.tree->requires_clause, out);
   }
 
   // A member of an instance in terms of the parameters of the templates around it: C<N> is not C<M> in A<0, 0>.
@@ -377,11 +426,10 @@ public:
     if (t)
       add(*t, form);
     if (const ExprTree *clause = Templates::clauseOf(f)) {
-      Errors quiet;
+      Errors quiet(u);
       Scratch scratch;
       // In terms of the parameters of the template, not of the arguments.
-      Fn &g =
-          t && t->function ? static_cast<Fn &>(*t->function) : inPattern(const_cast<Fn &>(static_cast<const Fn &>(f)));
+      Fn &g = t && t->function ? as<Fn>(*t->function) : inPattern(const_cast<Fn &>(as<Fn>(f)));
       form.parts.push_back(of(u.decls.contextOf(g, scratch.state, quiet), *clause));
     }
     return form;
@@ -423,7 +471,7 @@ static int compareForms(const NormalForm &a, const NormalForm &b) {
 }
 
 int Deductions::compareTemplateConstraints(Tmpl &a, Tmpl &b) {
-  if (!a.requires_token && !a.has_constraint && !b.requires_token && !b.has_constraint)
+  if (!a.has_requires_clause && !a.has_constraint && !b.has_requires_clause && !b.has_constraint)
     return 0;
   Normalizer normalizer(u);
   NormalForm x, y;
@@ -433,13 +481,13 @@ int Deductions::compareTemplateConstraints(Tmpl &a, Tmpl &b) {
 
 int Deductions::compareConstraints(const Function &a, const Function &b) {
   auto declared = [](const Function &x) -> const Function & {
-    const Fn *const primary = static_cast<const Fn &>(x).primary;
+    const Fn *const primary = as<Fn>(x).primary();
     return primary ? *primary : x;
   };
   const Function &f = declared(a), &g = declared(b);
   auto is_constrained = [](const Function &x) {
     const Template *const from = x.instance ? x.instance->from : nullptr;
-    return Templates::clauseOf(x) || (from && (from->has_constraint || from->requires_token));
+    return Templates::clauseOf(x) || (from && (from->has_constraint || from->has_requires_clause));
   };
   if (!is_constrained(f) && !is_constrained(g))
     return 0;
@@ -451,10 +499,10 @@ int Deductions::compareConstraints(const Function &a, const Function &b) {
 bool Deductions::isAtLeastAsConstrained(const TemplateParamTree &parameter, const Env *own, Tmpl &given) {
   Normalizer normalizer(u);
   NormalForm have, wanted;
-  Errors quiet;
+  Errors quiet(u);
   Cx cx;
   cx.env = own, cx.errors = &quiet, cx.base = &u.tokens[parameter.base];
-  normalizer.add(cx, parameter.params, parameter.requires_clause, have);
+  normalizer.add(cx, *own, parameter.params, parameter.requires_clause, have);
   normalizer.add(given, wanted);
   return subsumes({&have}, {}, wanted);
 }
@@ -469,8 +517,7 @@ bool Templates::isSameConstraint(const Cx &a_cx, const ExprTree *a, const Cx &b_
 }
 
 bool Templates::isSameParam(const TemplateParam &a, const TemplateParam &b) {
-  return a.kind == b.kind && a.is_pack == b.is_pack && a.has_constraint == b.has_constraint &&
-         a.concept_decl == b.concept_decl &&
+  return a.kind == b.kind && a.is_pack == b.is_pack && a.concept_decl == b.concept_decl &&
          (a.kind != TemplateParam::Value || a.type->canonical == b.type->canonical) &&
          (a.kind != TemplateParam::Template || std::ranges::equal(a.params, b.params, isSameParam));
 }
@@ -480,17 +527,17 @@ bool Templates::isSameParams(Tmpl &a, Tmpl &b) {
     return false;
   if (!a.tree || !b.tree)
     return a.tree == b.tree;
-  Errors quiet;
-  Cx start, x, y;
-  start.errors = &quiet;
-  if (!enter(start, a, a.own, x) || !enter(start, b, b.own, y))
+  Errors quiet(u);
+  Scratch scratch;
+  Cx x, y;
+  if (!enterPattern(a, scratch.state, quiet, x) || !enterPattern(b, scratch.state, quiet, y))
     return false;
   for (size_t i = 0; i != a.params.size(); ++i) {
     const NameTree *p = constraintOf(*a.tree->params[i]), *q = constraintOf(*b.tree->params[i]);
     if (!p != !q)
       return false;
     // C auto and D auto are the same type.
-    std::vector<TemplateArg> p_args, q_args;
+    ArgList p_args, q_args;
     if (p && (conceptOf(x, *p, p_args) != conceptOf(y, *q, q_args) || quiet.has_failed || p_args != q_args))
       return false;
   }
@@ -601,14 +648,32 @@ std::string Templates::differenceOf(TemplateParamTrees old, TemplateParamTrees l
   return message;
 }
 
-std::string Templates::differenceOf(Symbol &s, TemplateTree &later, const Token *&at) {
+bool Templates::checkMember(Tmpl &t) {
+  if (!typed(t))
+    return false;
+  const DeclTree *const pattern = t.tree->pattern;
+  const TypeTree *const type = !pattern                                  ? nullptr
+                               : pattern->kind == DeclTreeKind::Typedef  ? as<TypedefTree>(pattern)->type
+                               : pattern->kind == DeclTreeKind::Variable ? as<VariableTree>(pattern)->type
+                                                                         : nullptr;
+  Cx cx, own;
+  cx.errors = &u.loud, cx.instance_depth = depthIn(t.scope);
+  return !type || (enter(cx, t, t.own, own) && u.type_trees.of(own, *type));
+}
+
+bool Templates::hasConstraints(const TemplateTree &t) {
+  return t.requires_clause ||
+         std::ranges::any_of(t.params, [](const TemplateParamTree *p) { return constraintOf(*p); });
+}
+
+std::string Templates::differenceOf(Symbol &s, TemplateTree &later, const Token *&at, const Env *env) {
   Cx cx, x, y;
-  Errors quiet;
+  Errors quiet(u);
   cx.errors = &quiet, cx.base = &u.tokens[later.base];
-  const auto *known = static_cast<Tmpl *>(u.lookup.entityOf(cx, s));
+  const auto *known = as<Tmpl>(u.lookup.entityOf(cx, s));
   // Without a message, as one could be about the access to a type of which the template is a friend.
   auto read = [&](TemplateTree &tree, Cx &own) -> Tmpl * {
-    Tmpl &t = templateFor(cx, tree, known->env, known->scope);
+    Tmpl &t = templateFor(cx, tree, &tree == &later && env ? env : known->env, known->scope);
     Env *const env = const_cast<Env *>(open(t.env, tree.depth));
     std::vector<TemplateParam> params;
     if (!enter(cx, t, env, own) || !addParams(own, tree.params, *env, tree.depth, 0, params))
@@ -634,7 +699,7 @@ std::string Templates::differenceOf(Symbol &s, TemplateTree &later, const Token 
       return "template non-type parameter has a different type '" + u.print(q.type) + "' in template redeclaration";
     }
     const NameTree *c = constraintOf(*a->tree->params[i]), *d = constraintOf(tree);
-    std::vector<TemplateArg> c_args, d_args;
+    ArgList c_args, d_args;
     if (!c != !d || p.concept_decl != q.concept_decl ||
         (c && argsOf(x, c->args(), c_args) && argsOf(y, d->args(), d_args) && c_args != d_args &&
          !looksSame(u, *a->tree, c->extent, later, d->extent))) {

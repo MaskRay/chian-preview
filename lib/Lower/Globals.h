@@ -24,7 +24,7 @@ struct Global {
   Visibility visibility = Visibility::Default;
   // The name is not for the object file.
   bool is_private = false;
-  bool is_function = false, is_tls = false;
+  bool is_tls = false;
   bool is_retained = false, is_ifunc = false;
   // Of variables. can_merge: the address does not matter.
   bool is_constant = false, is_zero = false, can_merge = false;

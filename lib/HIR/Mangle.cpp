@@ -8,23 +8,31 @@
 #include <set>
 
 namespace lamvil::hir {
+// The class whose member the function seems to be in names although it is a friend, or null.
+static const Record *friendOf(const Decl &d) {
+  if (d.kind == DeclKind::Template)
+    return as<Template>(d).friend_of;
+  if (d.kind != DeclKind::Function)
+    return nullptr;
+  const Function &f = as<Function>(d);
+  return f.instance && f.instance->from ? f.instance->from->friend_of : f.rare->friend_of;
+}
+
 // The namespace, class or enumeration that `d` is a member of; null: the global namespace.
 static const Decl *scopeOf(const Decl &d) {
-  const DeclScope *s = d.scope;
-  while (s && s->kind == DeclScope::Template)
-    s = s->parent;
-  return s ? s->owner : nullptr;
+  if (const Record *r = friendOf(d))
+    return r;
+  return d.scope ? d.scope->owner : nullptr;
 }
 
 const Function *functionAround(const Decl &d) {
   switch (d.kind) {
   case DeclKind::Record:
-    return static_cast<const Record &>(d).function;
+    return as<Record>(d).function;
   case DeclKind::Enum:
-    return static_cast<const Enum &>(d).function;
+    return as<Enum>(d).function;
   case DeclKind::Variable:
-    return static_cast<const Variable &>(d).linkage == Linkage::None ? static_cast<const Variable &>(d).function
-                                                                     : nullptr;
+    return as<Variable>(d).linkage == Linkage::None ? as<Variable>(d).function : nullptr;
   default:
     return nullptr;
   }
@@ -32,16 +40,16 @@ const Function *functionAround(const Decl &d) {
 
 // The variable or field whose initializer has the lambda.
 static const Decl *initializedBy(const Decl &d) {
-  if (d.kind != DeclKind::Record || !static_cast<const Record &>(d).is_lambda || functionAround(d))
+  if (d.kind != DeclKind::Record || !as<Record>(d).is_lambda || functionAround(d))
     return nullptr;
-  return static_cast<const Record &>(d).context;
+  return as<Record>(d).context;
 }
 
 // The parameter whose default argument has the lambda.
 static const Variable *defaultArgumentWith(const Decl &d) {
-  if (d.kind != DeclKind::Record || !static_cast<const Record &>(d).is_lambda || !functionAround(d))
+  if (d.kind != DeclKind::Record || !as<Record>(d).is_lambda || !functionAround(d))
     return nullptr;
-  return static_cast<const Variable *>(static_cast<const Record &>(d).context);
+  return as<Variable>(as<Record>(d).context);
 }
 
 static bool isStd(const Decl *d) {
@@ -53,16 +61,16 @@ bool isStdByte(const Enum &e) { return e.name && e.name->name == "byte" && isStd
 static const Instance *instanceOf(const Decl &d) {
   switch (d.kind) {
   case DeclKind::Record:
-    return static_cast<const Record &>(d).instance;
+    return as<Record>(d).instance;
   case DeclKind::Function:
     // __invoke and the conversion of a generic lambda have the arguments of its operator.
-    if (const Function *link = static_cast<const Function &>(d).lambda_link)
-      for (const Function *f : {link, static_cast<const Function *>(link->lambda_link)})
+    if (const Function *link = as<Function>(d).lambda_link())
+      for (const Function *f : {link, static_cast<const Function *>(link->lambda_link())})
         if (f->instance)
           return f->instance;
     [[fallthrough]];
   case DeclKind::Variable:
-    return static_cast<const Entity &>(d).instance;
+    return as<Entity>(d).instance;
   default:
     return nullptr;
   }
@@ -91,16 +99,16 @@ static bool isExternalArg(const TemplateArg &a) {
   if (a.kind == TemplateArg::Address && a.decl)
     return hasExternalName(*a.decl);
   if (a.kind == TemplateArg::Object)
-    return static_cast<const Variable *>(a.decl)->linkage == Linkage::External;
+    return as<Variable>(a.decl)->linkage == Linkage::External;
   // The type of an integer does not count.
   return a.kind == TemplateArg::Integer || !a.type || a.type->is_dependent || hasExternalName(a.type);
 }
 
 static bool findExternalName(const Decl &d, bool checks_type = true) {
-  if (d.kind == DeclKind::Namespace && static_cast<const NamespaceDecl &>(d).is_internal)
+  if (d.kind == DeclKind::Namespace && as<NamespaceDecl>(d).is_internal)
     return false;
   if (d.kind == DeclKind::Function || d.kind == DeclKind::Variable)
-    if (static_cast<const Entity &>(d).linkage == Linkage::Internal)
+    if (as<Entity>(d).linkage == Linkage::Internal)
       return false;
   if (const Instance *i = instanceOf(d))
     for (const TemplateArg &a : i->args)
@@ -108,16 +116,16 @@ static bool findExternalName(const Decl &d, bool checks_type = true) {
         return false;
   // Another file cannot name the type. One that is deduced does not count.
   if (checks_type && (d.kind == DeclKind::Variable ? !functionAround(d) : d.kind == DeclKind::Function) &&
-      !static_cast<const Entity &>(d).is_extern_c) {
-    const QualType t = static_cast<const Entity &>(d).type;
-    if (d.kind == DeclKind::Function && static_cast<const Function &>(d).has_deduced_result
+      !as<Entity>(d).is_extern_c) {
+    const QualType t = as<Entity>(d).type;
+    if (d.kind == DeclKind::Function && as<Function>(d).has_deduced_result
             ? !std::ranges::all_of(t->params, [](QualType p) { return hasExternalName(p); })
             : !hasExternalName(t))
       return false;
   }
   if (const Function *f = functionAround(d))
     return hasExternalName(*f) && (f->is_linkonce || f->is_inline || defaultArgumentWith(d));
-  if (d.kind == DeclKind::Record && static_cast<const Record &>(d).is_lambda) {
+  if (d.kind == DeclKind::Record && as<Record>(d).is_lambda) {
     const Decl *context = initializedBy(d);
     // The variable can have the type of the lambda itself.
     return context && findExternalName(*context, /*checks_type=*/false);
@@ -132,9 +140,9 @@ static bool findExternalName(const Decl &d, bool checks_type = true) {
 
 // Classes from templates know it: the arguments of one can be a very long way.
 bool hasExternalName(const Decl &d) {
-  if (d.kind != DeclKind::Record || !static_cast<const Record &>(d).instance)
+  if (d.kind != DeclKind::Record || !as<Record>(d).instance)
     return findExternalName(d);
-  const Record &r = static_cast<const Record &>(d);
+  const Record &r = as<Record>(d);
   if (r.name_reach == NameReach::Unknown)
     r.name_reach = findExternalName(d) ? NameReach::Program : NameReach::File;
   return r.name_reach == NameReach::Program;
@@ -146,6 +154,8 @@ std::string_view operatorCode(Tok op, bool is_unary, bool is_array) {
     return is_array ? "na" : "nw";
   case Tok::Delete:
     return is_array ? "da" : "dl";
+  case Tok::CoAwait:
+    return "aw";
   case Tok::Plus:
     return is_unary ? "ps" : "pl";
   case Tok::Minus:
@@ -241,7 +251,12 @@ class Mangler {
   std::vector<Key> substitutions;
   // The tags that the name has.
   std::set<std::string_view> tags;
-  bool is_in_clause = false;
+  // Whether parameters show which list they are in.
+  bool shows_lists = false;
+  // The number of lists around the one that is written.
+  uint32_t num_outer_lists = 0;
+  // The next type is that of an array in the argument of a template, whose elements have no qualifiers.
+  bool drops_quals = false;
   // The function types around what is written, and whether it is in the result of the innermost one.
   int function_depth = 0;
   bool is_in_result = false;
@@ -287,7 +302,6 @@ class Mangler {
   void expression(const TemplateArg &a);
   void encodedText(const EncodedText &e);
   void clause(const EncodedConstraints &c, const EncodedText &e);
-  void constraint(const EncodedConstraints &c, const EncodedText &e);
   const Decl *memberOf(QualType t) const;
   void templateParam(uint64_t n);
   void typeConstraint(const Decl &d, std::span<const TemplateArg> args);
@@ -300,11 +314,16 @@ public:
 
   void object(const Variable &v);
 
-  Mangler() { substitutions.reserve(16), out.reserve(256); }
+  Mangler(uint32_t num_outer_lists = 0) : num_outer_lists(num_outer_lists) {
+    substitutions.reserve(16), out.reserve(256);
+  }
 
   void name(const Decl &d);
   void nameWithTags(const Entity &e);
   void encoding(const Entity &e);
+  void declaration(const TemplateParam &p);
+  void declarations(TemplateParams params);
+  void constraint(const TemplateParam &p);
   void lambdaName(const Record &r);
   void type(QualType t);
 };
@@ -366,9 +385,9 @@ public:
     for (; d; d = scopeOf(*d)) {
       std::span<const std::string_view> own;
       if (d->kind == DeclKind::Namespace)
-        own = static_cast<const NamespaceDecl *>(d)->abi_tags;
+        own = as<NamespaceDecl>(d)->abi_tags;
       else if (d->kind == DeclKind::Record)
-        own = static_cast<const Record *>(d)->abi_tags;
+        own = as<Record>(d)->abi_tags;
       tags.insert(own.begin(), own.end());
       const Instance *i = instanceOf(*d);
       if (!i || i->args.empty())
@@ -406,20 +425,67 @@ void Mangler::operatorName(const Function &f) {
   out += operatorCode(f.op, f.type->params.size() + (f.parent && !f.is_static_member) == 1, f.is_array_operator);
 }
 
+// Of a template.
+void Mangler::declarations(TemplateParams params) {
+  out += "Tt";
+  const bool outer = std::exchange(shows_lists, true);
+  for (const TemplateParam &p : params)
+    declaration(p);
+  shows_lists = outer;
+  out += 'E';
+}
+
+void Mangler::declaration(const TemplateParam &p) {
+  if (p.is_fixed) {
+    for (TemplateParam e : p.elements)
+      e.is_pack = false, declaration(e);
+    return;
+  }
+  out += p.is_pack ? "Tp" : "";
+  switch (p.kind) {
+  case TemplateParam::Type:
+    out += p.concept_decl ? "Tk" : "Ty";
+    if (p.concept_decl)
+      constraint(p);
+    break;
+  case TemplateParam::Value: {
+    out += "Tn";
+    const QualType t = p.type->kind == TypeKind::PackExpansion ? p.type.element() : p.type;
+    if (p.concept_decl)
+      out += "Dk", constraint(p);
+    else if (t->kind == TypeKind::TemplateId && t->args.empty())
+      templateName(t->decl);
+    else
+      type(t);
+    break;
+  }
+  case TemplateParam::Template:
+    declarations(p.params);
+  }
+}
+
+void Mangler::constraint(const TemplateParam &p) {
+  const bool outer = std::exchange(shows_lists, true);
+  // It is inside of the function that it names parameters of.
+  ++function_depth;
+  if (p.concept_args.empty())
+    name(*p.concept_decl);
+  else
+    typeConstraint(*p.concept_decl, p.concept_args);
+  --function_depth;
+  shows_lists = outer;
+}
+
 void Mangler::lambdaName(const Record &r) {
   if (r.is_private_lambda)
     return sourceName("$_" + std::to_string(r.local_number));
   out += "Ul";
   if (r.call_template)
-    for (const TemplateParam &p : r.call_template->params) {
-      if (p.is_invented)
-        continue;
-      out += p.is_pack ? "Tp" : "";
-      if (p.kind == TemplateParam::Value)
-        out += "Tn", type(p.type);
-      else
-        out += "Ty";
-    }
+    for (const TemplateParam &p : r.call_template->params)
+      if (!p.is_invented)
+        declaration(p);
+  if (const EncodedConstraints *c = r.call_template ? r.call_operator->constraints() : nullptr)
+    clause(*c, c->clause);
   if (r.call_operator)
     parameters(r.call_operator->type);
   out += 'E';
@@ -430,32 +496,46 @@ void Mangler::lambdaName(const Record &r) {
 static bool isStatic(const Decl &d) {
   if (d.kind != DeclKind::Function && d.kind != DeclKind::Variable)
     return false;
-  if (static_cast<const Entity &>(d).linkage != Linkage::Internal || functionAround(d))
+  if (as<Entity>(d).linkage != Linkage::Internal || functionAround(d))
     return false;
   // Not in unnamed namespaces, whose own part of the name says it.
   for (const Decl *scope = scopeOf(d); scope; scope = scopeOf(*scope))
-    if (scope->kind != DeclKind::Namespace || static_cast<const NamespaceDecl *>(scope)->is_internal)
+    if (scope->kind != DeclKind::Namespace || as<NamespaceDecl>(scope)->is_internal)
       return false;
   return true;
 }
 
-static bool isBoundObject(const Decl &d) {
-  return d.kind == DeclKind::Variable && static_cast<const Variable &>(d).is_binding;
+// The constructor that a class inherits with this one, maybe through others.
+static const Function *inheritedWith(const Function &f) {
+  const Function *g = f.inherited();
+  while (g && g->inherited())
+    g = g->inherited();
+  return g;
 }
+
+static bool isBoundObject(const Decl &d) { return d.kind == DeclKind::Variable && as<Variable>(d).is_binding; }
 
 void Mangler::unqualifiedName(const Decl &d) {
   if (d.kind == DeclKind::Function) {
-    const Function &f = static_cast<const Function &>(d);
+    const Function &f = as<Function>(d);
+    out += friendOf(f) ? "F" : "";
     switch (f.function_kind) {
-    case FunctionKind::Constructor:
-      out += variant == Variant::Base ? "C2" : "C1";
+    case FunctionKind::Constructor: {
+      const Function *const from = inheritedWith(f);
+      out += from ? "CI" : "C";
+      out += variant == Variant::Base ? '2' : '1';
+      if (from)
+        name(*from->parent);
+      if (const Instance *i = from ? instanceOf(*from) : nullptr; i && i->from)
+        templateArgs(i->args, i->from);
       return addTags(f.attrs.rare->abi_tags);
+    }
     case FunctionKind::Destructor:
       out += variant == Variant::Base ? "D2" : variant == Variant::Complete ? "D1" : "D0";
       return addTags(f.attrs.rare->abi_tags);
     case FunctionKind::Conversion:
       out += "cv";
-      if (const Instance *i = instanceOf(d); i && f.lambda_link) {
+      if (const Instance *i = instanceOf(d); i && f.lambda_link()) {
         out += f.type.element().element().isNoexcept() ? "PDoF" : "PF";
         result(i->from->function->type), parameters(i->from->function->type);
         out += 'E';
@@ -476,12 +556,12 @@ void Mangler::unqualifiedName(const Decl &d) {
   }
   if (d.kind == DeclKind::Namespace) {
     sourceName(d.name ? d.name->name : "_GLOBAL__N_1");
-    for (std::string_view t : static_cast<const NamespaceDecl &>(d).abi_tags)
+    for (std::string_view t : as<NamespaceDecl>(d).abi_tags)
       tags.insert(t);
     return;
   }
   if (d.kind == DeclKind::Record) {
-    const Record &r = static_cast<const Record &>(d);
+    const Record &r = as<Record>(d);
     if (r.is_lambda)
       return lambdaName(r);
     if (!r.name && (r.function || scopeOf(r))) {
@@ -494,7 +574,7 @@ void Mangler::unqualifiedName(const Decl &d) {
     return addTags(r.abi_tags);
   }
   if (d.kind == DeclKind::Enum && !d.name) {
-    const Enum &e = static_cast<const Enum &>(d);
+    const Enum &e = as<Enum>(d);
     if (!e.function && !scopeOf(e))
       return sourceName("$_e" + std::to_string(e.local_number));
     out += "Ut";
@@ -507,7 +587,7 @@ void Mangler::unqualifiedName(const Decl &d) {
   // The object of a structured binding is named as the names together are encoded.
   isBoundObject(d) ? void(out += d.name->name) : sourceName(d.name->name);
   if (d.kind == DeclKind::Function || d.kind == DeclKind::Variable)
-    addTags(static_cast<const Entity &>(d).attrs.rare->abi_tags);
+    addTags(as<Entity>(d).attrs.rare->abi_tags);
 }
 
 static bool isCharTraits(QualType t, std::string_view name) {
@@ -528,7 +608,7 @@ bool Mangler::standardName(const Decl &d) {
     out += name == "allocator" ? "Sa" : "Sb";
     return true;
   }
-  const Instance *i = static_cast<const Record &>(d).instance;
+  const Instance *i = as<Record>(d).instance;
   if (!i || i->args.size() < 2 || i->args[0].kind != TemplateArg::Type || i->args[0].type->kind != TypeKind::Char ||
       i->args[1].kind != TemplateArg::Type || !isCharTraits(i->args[1].type, "char_traits"))
     return false;
@@ -603,6 +683,7 @@ void Mangler::templatePrefix(const Template &t) {
     index(uint32_t(t.index));
   } else {
     prefix(scopeOf(primary));
+    out += friendOf(primary) ? "F" : "";
     sourceName(primary.name->name);
     templateTags(primary);
   }
@@ -611,7 +692,7 @@ void Mangler::templatePrefix(const Template &t) {
 
 // As an argument or before arguments.
 void Mangler::templateName(const Decl *d) {
-  const Template &t = static_cast<const Template &>(*d);
+  const Template &t = as<Template>(*d);
   const Decl *scope = scopeOf(t);
   if (t.dependent) {
     // Written as in an expression.
@@ -645,12 +726,12 @@ void Mangler::methodQualifiers(const Function &f) {
 
 void Mangler::nestedName(const Decl &d) {
   out += 'N';
-  if (d.kind == DeclKind::Function)
-    methodQualifiers(static_cast<const Function &>(d));
-  const Instance *i = instanceOf(d);
+  const Function *const f = d.kind == DeclKind::Function ? as<Function>(&d) : nullptr;
+  if (f)
+    methodQualifiers(*f);
+  const Instance *i = f && f->inherited() ? nullptr : instanceOf(d);
   if (i && i->from) {
-    if (const Function *f = d.kind == DeclKind::Function ? static_cast<const Function *>(&d) : nullptr;
-        f && (f->function_kind != FunctionKind::Plain || f->lambda_link)) {
+    if (f && (f->function_kind != FunctionKind::Plain || f->lambda_link())) {
       const Template *t = i->from;
       if (!substitute({t, 0})) {
         prefix(scopeOf(*t));
@@ -685,14 +766,14 @@ void Mangler::localName(const Function &f, const Decl &d) {
   variant = own;
   out += 'E';
   parameterWith(d);
-  if (d.kind == DeclKind::Record && static_cast<const Record &>(d).is_lambda)
-    return lambdaName(static_cast<const Record &>(d));
+  if (d.kind == DeclKind::Record && as<Record>(d).is_lambda)
+    return lambdaName(as<Record>(d));
   unqualifiedName(d);
   if (const Instance *i = instanceOf(d); i && i->from)
     templateArgs(i->args, i->from);
-  const uint32_t n = d.kind == DeclKind::Record     ? (d.name ? static_cast<const Record &>(d).local_number : 0)
-                     : d.kind == DeclKind::Variable ? static_cast<const Variable &>(d).local_number
-                     : d.kind == DeclKind::Enum     ? static_cast<const Enum &>(d).local_number
+  const uint32_t n = d.kind == DeclKind::Record     ? (d.name ? as<Record>(d).local_number : 0)
+                     : d.kind == DeclKind::Variable ? as<Variable>(d).local_number
+                     : d.kind == DeclKind::Enum     ? as<Enum>(d).local_number
                                                     : 0;
   discriminator(n);
 }
@@ -716,7 +797,7 @@ void Mangler::name(const Decl &d) {
       parameterWith(*outer);
       out += 'N';
       if (d.kind == DeclKind::Function)
-        methodQualifiers(static_cast<const Function &>(d));
+        methodQualifiers(as<Function>(d));
       auto add = [&](auto &self, const Decl *e) -> void {
         if (e != outer)
           self(self, scopeOf(*e));
@@ -740,8 +821,8 @@ void Mangler::name(const Decl &d) {
       };
       add(add, &d);
       out += 'E';
-      if (outer->name && !static_cast<const Record *>(outer)->is_lambda)
-        discriminator(static_cast<const Record *>(outer)->local_number);
+      if (outer->name && !as<Record>(outer)->is_lambda)
+        discriminator(as<Record>(outer)->local_number);
       return;
     }
   }
@@ -750,7 +831,7 @@ void Mangler::name(const Decl &d) {
   if (standardName(d))
     return;
   if (const Instance *i = instanceOf(d); i && i->from) {
-    if (d.kind == DeclKind::Function && static_cast<const Function &>(d).function_kind != FunctionKind::Plain) {
+    if (d.kind == DeclKind::Function && as<Function>(d).function_kind != FunctionKind::Plain) {
       if (scope)
         out += "St";
       unqualifiedName(d);
@@ -780,39 +861,38 @@ void Mangler::templateArgs(std::span<const TemplateArg> args, const Template *of
       parameter(*of, i, args[i]);
     templateArg(args[i], has_params);
   }
-  if (has_params && of->function->constraints)
-    clause(*of->function->constraints, of->function->constraints->clause);
+  if (has_params && of->function->constraints())
+    clause(*of->function->constraints(), of->function->constraints()->clause);
   out += 'E';
 }
 
 // The declaration of a parameter if the argument does not show it.
 void Mangler::parameter(const Template &of, size_t i, const TemplateArg &a) {
   const TemplateParam &p = of.params[i];
-  if (p.kind == TemplateParam::Template)
+  if (p.kind == TemplateParam::Template) {
+    const TemplateArg *const first = a.kind != TemplateArg::Pack ? &a : a.count ? a.pack : nullptr;
+    Mangler own, given(1);
+    own.declarations(p.params);
+    if (first)
+      given.declarations(as<Template>(first->decl)->params);
+    if (p.is_fixed || own.out != given.out)
+      declaration(p);
     return;
+  }
   if (p.kind == TemplateParam::Type) {
     if (p.concept_decl) {
-      out += p.is_pack ? "TpTk" : "Tk";
-      if (const EncodedConstraints *c = of.function->constraints; c && !c->params[i].parts.empty())
-        constraint(*c, c->params[i]);
-      else
-        name(*p.concept_decl);
+      const EncodedConstraints *c = of.function->constraints();
+      const Template *const outer = std::exchange(around, c ? c->around : nullptr);
+      declaration(c && !c->params.empty() ? c->params[i] : p);
+      around = outer;
     }
     return;
   }
   const QualType t = p.type->kind == TypeKind::PackExpansion ? p.type.element() : p.type;
   const bool is_deduced = t->is_dependent || t->isAuto() ||
                           ((t->isPointer() || t->isReference() || t->isMemberPointer()) && t.element()->isAuto());
-  if (!is_deduced && !(a.kind == TemplateArg::Pack && !a.count))
-    return;
-  out += p.is_pack ? "TpTn" : "Tn";
-  if (const EncodedConstraints *c = of.function->constraints; c && t->isAuto() && !c->params[i].parts.empty()) {
-    out += "Dk";
-    return constraint(*c, c->params[i]);
-  }
-  if (t->kind == TypeKind::TemplateId && t->args.empty())
-    return templateName(t->decl);
-  type(t);
+  if (is_deduced || p.is_fixed || (a.kind == TemplateArg::Pack && !a.count))
+    declaration(p);
 }
 
 // Of what an address names.
@@ -848,13 +928,15 @@ void Mangler::address(const TemplateArg &a) {
   if (a.decl->kind == DeclKind::Field)
     name(*a.decl);
   else if (a.decl->kind == DeclKind::Variable && !a.decl->name)
-    object(static_cast<const Variable &>(*a.decl));
+    object(as<Variable>(*a.decl));
   else
-    encoding(static_cast<const Entity &>(*a.decl));
+    encoding(as<Entity>(*a.decl));
   out += 'E';
   if (!is_whole) {
     if (a.value)
       number(int64_t(a.value));
+    if (a.decl->kind == DeclKind::Variable && a.value == sizeOf(objectType(a)))
+      out += 'p';
     out += 'E';
   }
 }
@@ -895,7 +977,7 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
   };
   if (t->isRecord()) {
     const Record &r = *t->record;
-    out += "tl", type(t);
+    out += "tl", type(t.unqualified());
     size_t num_fields = r.fields.size(), num_bases = r.bases.size();
     auto field_is_zero = [&](const Field &f) {
       return (f.is_bit_field && !f.name) ||
@@ -917,12 +999,29 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
   if (t->isArray()) {
     const QualType element = t.element();
     const uint64_t size = sizeOf(element);
-    out += "tl", type(t);
+    out += "tl", drops_quals = true, type(t), drops_quals = false;
     uint64_t count = t->count;
     while (count && is_zero(element, at + (count - 1) * size, nullptr))
       --count;
     for (uint64_t i = 0; i != count; ++i)
       part(v, element, at + i * size, nullptr);
+    out += 'E';
+    return;
+  }
+  auto number_of = [](QualType type, unsigned __int128 bits) {
+    const unsigned unused = 128 - 8 * sizeOf(type);
+    const bool is_signed = type->isInteger() && isSigned(type);
+    return TemplateArg::ofInteger(type.unqualified(), is_signed ? __int128(bits << unused) >> unused : __int128(bits));
+  };
+  if (t->isComplex()) {
+    ConstantValue value;
+    if (auto i = in_range(at, sizeOf(t), bit_field); i != all.end())
+      Evaluator(body).evaluate(i->value, value);
+    out += "tl", type(t.unqualified());
+    if (value.bits || value.imaginary)
+      templateArg(number_of(t.element(), value.bits));
+    if (value.imaginary)
+      templateArg(number_of(t.element(), value.imaginary));
     out += 'E';
     return;
   }
@@ -936,8 +1035,7 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
       if (n.decl)
         a.kind = TemplateArg::Address;
     } else if (Evaluator(body).evaluate(i->value, value)) {
-      a.value = t->isInteger() && isSigned(t) ? __int128(value.bits << (128 - 8 * sizeOf(t))) >> (128 - 8 * sizeOf(t))
-                                              : __int128(value.bits);
+      a.value = number_of(t, value.bits).value;
       a.decl = value.decl;
       if (value.decl)
         a.kind = TemplateArg::Address;
@@ -972,7 +1070,10 @@ void Mangler::templateArg(const TemplateArg &a, bool with_type) {
   if (a.is_expansion && a.kind != TemplateArg::Type && a.kind != TemplateArg::Tokens)
     out += "Dp";
   switch (a.kind) {
+  // The last two are gone before anything has a name.
   case TemplateArg::None:
+  case TemplateArg::Invalid:
+  case TemplateArg::Trees:
     return;
   case TemplateArg::Type:
     return type(a.type);
@@ -1005,7 +1106,7 @@ void Mangler::templateArg(const TemplateArg &a, bool with_type) {
   }
   case TemplateArg::Object:
     out += 'X';
-    part(static_cast<const Variable &>(*a.decl), a.type.unqualified(), 0, nullptr);
+    part(as<Variable>(*a.decl), a.type.unqualified(), 0, nullptr);
     out += 'E';
     return;
   case TemplateArg::Template:
@@ -1084,7 +1185,7 @@ void Mangler::typeConstraint(const Decl &d, std::span<const TemplateArg> args) {
   const Decl *scope = scopeOf(d);
   const bool is_nested = scope && !isStd(scope);
   out += is_nested ? "N" : "";
-  templatePrefix(static_cast<const Template &>(d));
+  templatePrefix(as<Template>(d));
   templateArgs(args);
   out += is_nested ? "E" : "";
 }
@@ -1093,20 +1194,16 @@ void Mangler::clause(const EncodedConstraints &c, const EncodedText &e) {
   if (e.parts.empty())
     return;
   out += 'Q';
-  constraint(c, e);
-}
-
-// Here the parameters of the classes around a member are not replaced by their arguments.
-void Mangler::constraint(const EncodedConstraints &c, const EncodedText &e) {
-  const bool outer = std::exchange(is_in_clause, true);
+  // Here the parameters of the classes around a member are not replaced by their arguments.
+  const bool outer = std::exchange(shows_lists, true);
   const Template *const outer_around = std::exchange(around, c.around);
   encodedText(e);
-  is_in_clause = outer, around = outer_around;
+  shows_lists = outer, around = outer_around;
 }
 
 // `n`: the number of its list, if there is more than one, and its number in the list.
 void Mangler::templateParam(uint64_t n) {
-  if (const uint32_t level = is_in_clause ? n >> 32 : 0)
+  if (const uint32_t level = shows_lists ? (n >> 32) + num_outer_lists : 0)
     out += "TL" + std::to_string(level - 1) + "_";
   else
     out += 'T';
@@ -1120,7 +1217,7 @@ void Mangler::encodedText(const EncodedText &e) {
     else if (p.arg.kind == TemplateArg::Template)
       name(*p.arg.decl);
     else if (p.arg.kind == TemplateArg::Type && p.arg.type->kind == TypeKind::TemplateId &&
-             static_cast<const Template *>(p.arg.type->decl)->template_kind == Template::Concept)
+             as<Template>(p.arg.type->decl)->template_kind == Template::Concept)
       typeConstraint(*p.arg.type->decl, p.arg.type->args);
     else if (p.arg.kind != TemplateArg::None)
       templateArg(p.arg);
@@ -1175,7 +1272,7 @@ void Mangler::dependentScope(QualType t) {
   if (t->kind == TypeKind::TemplateId) {
     if (substitute({t.raw()->canonical, 0}))
       return;
-    templatePrefix(static_cast<const Template &>(*t->decl));
+    templatePrefix(as<Template>(*t->decl));
     templateArgs(t->args);
     return remember({t.raw()->canonical, 0});
   }
@@ -1279,7 +1376,7 @@ void Mangler::type(QualType t) {
     else if (!t->is_unbounded && !t->is_variable)
       number(t->count);
     out += '_';
-    type(t.element());
+    type(std::exchange(drops_quals, drops_quals && t.element()->isArray()) ? t.element().unqualified() : t.element());
     break;
   case TypeKind::Function:
     functionType(t);
@@ -1292,7 +1389,7 @@ void Mangler::type(QualType t) {
     templateParam(t->count);
     break;
   case TypeKind::TemplateId: {
-    if (const QualType name = static_cast<const Template *>(t->decl)->dependent) {
+    if (const QualType name = as<Template>(t->decl)->dependent) {
       out += 'N';
       dependentScope(name);
       templateArgs(t->args);
@@ -1300,10 +1397,9 @@ void Mangler::type(QualType t) {
       break;
     }
     const Decl *scope = scopeOf(*t->decl);
-    const bool is_nested =
-        static_cast<const Template *>(t->decl)->template_kind != Template::Param && scope && !isStd(scope);
+    const bool is_nested = as<Template>(t->decl)->template_kind != Template::Param && scope && !isStd(scope);
     out += is_nested ? "N" : "";
-    templatePrefix(static_cast<const Template &>(*t->decl));
+    templatePrefix(as<Template>(*t->decl));
     templateArgs(t->args);
     out += is_nested ? "E" : "";
     break;
@@ -1332,7 +1428,7 @@ void Mangler::type(QualType t) {
 
 // Its name in the object is the one in the source.
 static bool hasPlainName(const Entity &e) {
-  if (e.kind == DeclKind::Function && static_cast<const Function &>(e).function_kind != FunctionKind::Plain)
+  if (e.kind == DeclKind::Function && as<Function>(e).function_kind != FunctionKind::Plain)
     return false;
   return e.is_extern_c && e.linkage != Linkage::Internal;
 }
@@ -1366,7 +1462,7 @@ void Mangler::encoding(const Entity &e) {
     return;
   }
   const bool is_function = e.kind == DeclKind::Function;
-  const Function *f = is_function ? static_cast<const Function *>(&e) : nullptr;
+  const Function *f = is_function ? as<Function>(&e) : nullptr;
   const Instance *const instance = is_function ? instanceOf(e) : nullptr;
   const bool is_template = instance && instance->from;
   if (is_template || (is_function && f->function_kind == FunctionKind::Conversion))
@@ -1381,13 +1477,15 @@ void Mangler::encoding(const Entity &e) {
     out += "Ua" + std::to_string(qualifier.size()) + qualifier;
   }
   const bool is_pattern =
-      is_template && instance->from->function && !(f->lambda_link && f->function_kind == FunctionKind::Conversion);
+      is_template && instance->from->function && !(f->lambda_link() && f->function_kind == FunctionKind::Conversion);
   const QualType signature = is_pattern ? instance->from->function->type : e.type;
   if (is_template && f->function_kind != FunctionKind::Constructor && f->function_kind != FunctionKind::Destructor &&
       f->function_kind != FunctionKind::Conversion)
     result(signature);
   parameters(signature);
-  if (const EncodedConstraints *c = (is_template ? instance->from->function : f)->constraints)
+  // What a pointer to a lambda leads to has no clause.
+  const bool is_invoker = f->lambda_link() && f->function_kind == FunctionKind::Plain;
+  if (const EncodedConstraints *c = (is_template ? instance->from->function : f)->constraints(); c && !is_invoker)
     clause(*c, c->trailing_clause);
 }
 

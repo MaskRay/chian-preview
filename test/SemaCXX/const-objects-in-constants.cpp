@@ -82,3 +82,11 @@ struct PointsInside {
   }
 };
 constexpr PointsInside points_inside;
+
+// Literals that cannot share their bytes have different addresses.
+constexpr const char *abc = "abc", *abd = "abd", *bc = "bc", *ab = "ab";
+static_assert(abc != abd && abc != bc && abc != ab && abc + 1 != abd + 1 && abc + 3 != bc);
+static_assert(abc + 3 != ab + 2);
+static_assert(abc + 1 != bc); // expected-error {{not an integral constant expression}}
+static_assert(abc + 3 != ""); // expected-error {{not an integral constant expression}}
+static_assert(L"a" != L"b");

@@ -164,7 +164,17 @@ template <class... T> struct Derived : Base {
   template <int... I> int sum() { return (v + ... + I); }
 };
 
+// The arguments of a pack that is not the last one are those that are written, also if the pattern has them inside.
+namespace written_packs {
+template <class T> struct Box { T value; };
+template <class... T> int boxes(Box<T>... b, T... x) { return (0 + ... + b.value) * 100 + (0 + ... + x); }
+template <class... T> int three(T... x, Box<T>... b, T *...p) { return (0 + ... + x) + (0 + ... + b.value) + (0 + ... + !p); }
+template <class... T, class U> int behind(Box<T>..., U u) { return u * 10 + sizeof...(T); }
+int run() { return boxes<int, long>({1}, {2}, 3, 4) + three<int, long>(1, 2, {}, {4}, 0, 0) * 1000 + behind<int, char>({}, {}, 7) * 100000; }
+} // namespace written_packs
+
 int main() {
+  printf("written %d\n", written_packs::run());
   printf("lists %d\n", lists::run());
   printf("types %d\n", types::run());
   printf("folds %d\n", folds::run());

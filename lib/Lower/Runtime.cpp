@@ -12,36 +12,46 @@ using HK = hir::TypeKind;
 //===----------------------------------------------------------------------===//
 
 std::string_view Lowering::nameOf(const Entity &e) {
+  if (e.attrs.rare->is_weakref)
+    return e.attrs.rare->alias;
   if (!e.attrs.rare->asm_name.empty())
     return e.attrs.rare->asm_name;
   if (!options.is_cxx)
     return e.name ? e.name->name : std::string_view();
-  if (e.symbol_name.empty()) {
-    if (e.kind == DeclKind::Variable && static_cast<const Variable &>(e).is_temporary) {
-      const auto &v = static_cast<const Variable &>(e);
-      e.symbol_name = ".temporary";
-      if (v.extended_by)
-        e.symbol_name = names.emplace_back(mangleTemporary(*v.extended_by, v.temporary_number));
+  if (!e.name_number) {
+    std::string_view name = ".temporary";
+    if (e.kind == DeclKind::Variable && as<Variable>(e).is_temporary) {
+      const auto &v = as<Variable>(e);
+      if (v.extended_by())
+        name = names.emplace_back(mangleTemporary(*v.extended_by(), v.temporary_number()));
     } else {
       prepare_name(e);
-      const bool is_structor = e.kind == DeclKind::Function && isStructor(static_cast<const Function &>(e));
-      e.symbol_name = names.emplace_back(mangle(e, is_structor ? Variant::Base : Variant::Complete));
+      const bool is_structor = e.kind == DeclKind::Function && isStructor(as<Function>(e));
+      name = names.emplace_back(mangle(e, is_structor ? Variant::Base : Variant::Complete));
     }
+    setName(e, name);
   }
-  return e.symbol_name;
+  return symbol_names[e.name_number - 1];
+}
+
+void Lowering::setName(const Entity &e, std::string_view name) {
+  symbol_names.push_back(name);
+  e.name_number = uint32_t(symbol_names.size());
 }
 
 // "extern template": the definitions that are not inline are in another file.
 static bool isInOtherFile(const Instance *i) { return i && i->is_extern; }
 
 DataLinkage Lowering::linkageOf(const Entity &e) {
+  if (e.attrs.rare->is_weakref)
+    return DataLinkage::Strong;
   if (e.linkage == hir::Linkage::Internal)
     return DataLinkage::Internal;
   if (e.linkage == hir::Linkage::None) {
     // A static variable of a function.
-    const auto &v = static_cast<const Variable &>(e);
-    if (v.extended_by)
-      return linkageOf(*v.extended_by) == DataLinkage::LinkOnce ? DataLinkage::LinkOnce : DataLinkage::Internal;
+    const auto &v = as<Variable>(e);
+    if (v.extended_by())
+      return linkageOf(*v.extended_by()) == DataLinkage::LinkOnce ? DataLinkage::LinkOnce : DataLinkage::Internal;
     if (v.is_temporary || !v.function || !options.is_cxx || linkageOf(*v.function) != DataLinkage::LinkOnce)
       return DataLinkage::Internal;
     return DataLinkage::LinkOnce;
@@ -51,10 +61,22 @@ DataLinkage Lowering::linkageOf(const Entity &e) {
   return e.is_linkonce ? DataLinkage::LinkOnce : DataLinkage::Strong;
 }
 
+Visibility Lowering::visibilityOf(const Entity &e) const {
+  const Function *const f = options.hides_inlines && e.kind == DeclKind::Function ? as<Function>(&e) : nullptr;
+  // An attribute of the class does not matter to its inline functions.
+  if (f && f->is_inline && !f->attrs.gnu_inline && !(f->instance && f->instance->is_explicit_instantiation) &&
+      !(f->parent ? f->attrs.own_visibility : f->attrs.visibility))
+    return Visibility::Hidden;
+  return e.attrs.visibility ? Visibility(e.attrs.visibility - 1) : options.visibility;
+}
+
 // The classes whose tables another file has, or that have none.
 bool Lowering::isDefinedElsewhere(const Record &r) const {
   if (isInOtherFile(r.instance))
     return true;
+  // The definition of the key function may wait; "inline" there means that no other file has to have the tables.
+  if (r.key_function && !r.key_function->is_defined)
+    find_definition(*r.key_function);
   return r.key_function && !r.key_function->is_defined;
 }
 
@@ -65,7 +87,7 @@ static DataLinkage linkageOfTables(const Record &r) {
                                                                                       : DataLinkage::LinkOnce;
 }
 
-uint32_t Lowering::namedSymbol(const std::string &name, bool is_function) {
+uint32_t Lowering::namedSymbol(const std::string &name) {
   if (auto it = externals.find(name); it != externals.end())
     return it->second;
   const uint32_t symbol = addSymbol(nullptr, GlobalKind::Declaration);
@@ -73,7 +95,6 @@ uint32_t Lowering::namedSymbol(const std::string &name, bool is_function) {
   Global &g = globals[symbol];
   g.name = arena.save(name);
   g.binding = Binding::Global;
-  g.is_function = is_function;
   SymbolInfo &s = m.symbols[symbol];
   s.is_object = s.is_non_null = true;
   s.is_dso_local = !options.pic_level;
@@ -158,17 +179,17 @@ bool Lowering::hasTwoBodies(const Function &f) {
 
 uint32_t Lowering::symbolOf(const Function &f, Variant variant) {
   if (!isStructor(f) || variant == Variant::Base)
-    return symbolOf(static_cast<const Entity &>(f));
+    return symbolOf(as<Entity>(f));
   if (!f.is_defined && !variants.contains({&f, variant}))
     find_definition(f);
   const DataLinkage linkage = linkageOf(f);
   if (variant == Variant::Complete && linkage != DataLinkage::Strong && !hasTwoBodies(f))
-    return symbolOf(static_cast<const Entity &>(f));
+    return symbolOf(as<Entity>(f));
   auto [it, is_new] = variants.try_emplace({&f, variant});
   if (!is_new)
     return it->second;
   // The body is that of the base variant.
-  symbolOf(static_cast<const Entity &>(f));
+  symbolOf(as<Entity>(f));
   const std::string name = mangle(f, variant);
   const uint32_t symbol = addSymbol(&f, GlobalKind::Declaration);
   externals.emplace(names.emplace_back(name), symbol);
@@ -188,7 +209,6 @@ void Lowering::defineHelper(uint32_t symbol, const Function &f,
                             const std::function<void(FunctionInfo &, Func &)> &lower) {
   Global &g = globals[symbol];
   g.kind = GlobalKind::Function;
-  g.is_function = true;
   defined_symbols.push(symbol);
   FunctionInfo info{};
   info.is_local = linkageOf(f) == DataLinkage::Internal;
@@ -201,20 +221,50 @@ void Lowering::defineHelper(uint32_t symbol, const Function &f,
   funcs.back().index = m.symbols[symbol].function = m.functions.push(info);
 }
 
-uint32_t Lowering::thunkSymbol(const Function &f, Variant variant, Adjustment object, Adjustment result) {
-  const uint32_t symbol = namedSymbol(mangleThunk(f, variant, object, result), true);
+// f.resume and f.destroy
+void Lowering::defineCoroutine(const Function &f, const Body &body, uint32_t symbol, CoroutineFrame &frame) {
+  const std::string name(globals[symbol].name);
+  frame.resume = namedSymbol(name + ".resume"), frame.destroy = namedSymbol(name + ".destroy");
+  defineHelper(frame.resume, f, [&](FunctionInfo &info, Func &out) { lowerResume(*this, f, body, frame, info, out); });
+  defineHelper(frame.destroy, f, [&](FunctionInfo &info, Func &out) { lowerDestroy(*this, f, frame, info, out); });
+  for (uint32_t s : {frame.resume, frame.destroy}) {
+    // In another function, the calls that must be tail calls would not be at its end.
+    FunctionInfo &info = m.functions[m.symbols[s].function];
+    info.is_local = info.no_inline = true;
+    setLinkage(s, DataLinkage::Internal);
+  }
+  forgetSlots(f, body);
+}
+
+// `body`: set while the function is defined.
+uint32_t Lowering::thunkSymbol(const Function &f, Variant variant, Adjustment object, Adjustment result,
+                               const Body *body) {
+  const uint32_t symbol = namedSymbol(mangleThunk(f, variant, object, result));
+  // Nothing can pass a variable number of arguments on: the definition makes a copy of itself.
+  const bool is_copy = f.type->is_variadic;
+  if (is_copy && !body)
+    return symbolOf(f, variant), symbol;
   if (!defined_names.insert(symbol).second)
     return symbol;
+  // That of a member of an instance can stand behind the class.
+  if (!f.is_defined)
+    find_definition(f);
   // Functions of other files come with their thunks.
   const DataLinkage linkage = linkageOf(f);
   const bool is_here = linkage == DataLinkage::Strong ? f.is_defined : !isInOtherFile(f.parent->instance);
   symbolOf(f, variant);
-  if (is_here)
-    pending_helpers.push_back([=, this, &f] {
-      defineHelper(symbol, f,
-                   [&](FunctionInfo &info, Func &out) { lowerThunk(*this, f, variant, object, result, info, out); });
-      setLinkage(symbol, linkage);
+  auto define = [=, this, &f] {
+    defineHelper(symbol, f, [&](FunctionInfo &info, Func &out) {
+      lowerThunk(*this, f, is_copy ? body : nullptr, variant, object, result, info, out);
     });
+    setLinkage(symbol, linkage);
+    if (linkage != DataLinkage::Internal)
+      globals[symbol].visibility = visibilityOf(f);
+  };
+  if (is_here && is_copy)
+    forgetSlots(f, *body), define();
+  else if (is_here)
+    pending_helpers.push_back(define);
   return symbol;
 }
 
@@ -223,7 +273,7 @@ uint32_t Lowering::arrayDestructorSymbol(QualType array) {
   if (!is_new)
     return it->second;
   const std::string name = "__array_destructor." + std::to_string(array_destructors.size());
-  const uint32_t symbol = it->second = namedSymbol(name, true);
+  const uint32_t symbol = it->second = namedSymbol(name);
   const Function &f = *elementOf(array)->record->destructor;
   pending_helpers.push_back([=, this, &f] {
     defineHelper(symbol, f, [&](FunctionInfo &info, Func &out) { lowerArrayDestructor(*this, f, array, info, out); });
@@ -233,20 +283,37 @@ uint32_t Lowering::arrayDestructorSymbol(QualType array) {
   return symbol;
 }
 
+uint32_t Lowering::noopCoroutineSymbol(const Function &user) {
+  const uint32_t frame = namedSymbol(".LNoopCoro.Frame.Const");
+  if (!defined_names.insert(frame).second)
+    return frame;
+  const uint32_t function = namedSymbol("__NoopCoro_ResumeDestroy");
+  pending_helpers.push_back([=, this, &user] {
+    defineHelper(function, user, [&](FunctionInfo &info, Func &out) { lowerNoopCoroutine(*this, user, info, out); });
+    FunctionInfo &info = m.functions[m.symbols[function].function];
+    info.is_local = true, info.subprogram = ~0u;
+    setLinkage(function, DataLinkage::Internal);
+  });
+  const TableWord word{0, function};
+  defineData(frame, std::array{word, word}, DataLinkage::Internal);
+  globals[frame].is_private = true;
+  return frame;
+}
+
 uint32_t Lowering::threadWrapperSymbol(const Variable &v) {
-  const Function &f = *v.thread_wrapper;
-  if (f.symbol_name.empty()) {
-    f.symbol_name = names.emplace_back(mangleVariable("TW", v));
+  const Function &f = *v.thread_wrapper();
+  if (!f.name_number) {
+    setName(f, names.emplace_back(mangleVariable("TW", v)));
     wrapped_variables.push_back(&v);
     symbolOf(v);
   }
-  return symbolOf(static_cast<const Entity &>(f));
+  return symbolOf(as<Entity>(f));
 }
 
 // Other files call `function` by the name of the variable that they use.
 void Lowering::addThreadInitializer(const Variable &v, uint32_t function) {
   thread_initialized.insert(&v);
-  const uint32_t symbol = namedSymbol(mangleVariable("TH", v), true);
+  const uint32_t symbol = namedSymbol(mangleVariable("TH", v));
   Global &g = globals[symbol];
   g.kind = GlobalKind::Alias;
   g.first_reloc = m.data_relocs.push({0, function, 0}), g.num_relocs = 1;
@@ -265,13 +332,13 @@ void Lowering::defineThreadWrappers() {
     const bool is_known = thread_initialized.contains(v), is_other = !v->is_defined;
     uint32_t initializer = ~0u;
     if (is_known || is_other) {
-      initializer = namedSymbol(mangleVariable("TH", *v), true);
+      initializer = namedSymbol(mangleVariable("TH", *v));
       if (!is_known) {
         globals[initializer].binding = Binding::Weak;
         m.symbols[initializer].is_non_null = m.symbols[initializer].is_dso_local = false;
       }
     }
-    defineHelper(threadWrapperSymbol(*v), *v->thread_wrapper, [&](FunctionInfo &info, Func &out) {
+    defineHelper(threadWrapperSymbol(*v), *v->thread_wrapper(), [&](FunctionInfo &info, Func &out) {
       lowerThreadWrapper(*this, *v, initializer, is_known, info, out);
     });
   }

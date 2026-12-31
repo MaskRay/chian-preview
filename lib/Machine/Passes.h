@@ -25,12 +25,15 @@ class Liveness {
   // and the live-outs follow up to begin[2N+2].
   std::vector<Value *> values;
   std::vector<unsigned> begin;
-  // Per value, the boundaries it is live at, numbered as the lists above.
+  // Per value, the boundaries it is live at, numbered as the lists above, in no order.
   std::vector<unsigned> blocks_of;
   std::vector<unsigned> blocks_begin;
 
   ArrayRef<Value *> get(unsigned index) const {
     return ArrayRef<Value *>(values).slice(begin[index], begin[index + 1] - begin[index]);
+  }
+  ArrayRef<unsigned> getBoundaries(const Value &v) const {
+    return ArrayRef<unsigned>(blocks_of).slice(blocks_begin[v.id], blocks_begin[v.id + 1] - blocks_begin[v.id]);
   }
   bool isLive(const Block &b, const Value &v, bool out) const;
 
@@ -40,12 +43,12 @@ public:
   ArrayRef<Value *> getLiveOut(const Block &b) const { return get(2 * b.number + 1); }
   bool isLiveIn(const Block &b, const Value &v) const { return isLive(b, v, /*out=*/false); }
   bool isLiveOut(const Block &b, const Value &v) const { return isLive(b, v, /*out=*/true); }
-  // The numbers of the blocks v is live into.
+  // The numbers of the blocks v is live into, in no order.
   template <typename Fn> void forEachLiveIn(const Value &v, Fn visit) const {
     if (v.id + 1 < blocks_begin.size())
-      for (unsigned i = blocks_begin[v.id], e = blocks_begin[v.id + 1]; i != e; ++i)
-        if (blocks_of[i] % 2 == 0)
-          visit(blocks_of[i] / 2);
+      for (unsigned at : getBoundaries(v))
+        if (at % 2 == 0)
+          visit(at / 2);
   }
 };
 

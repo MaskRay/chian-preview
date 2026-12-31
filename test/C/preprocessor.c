@@ -49,6 +49,15 @@
 #define PATH DIR"it(" 'x'
 #endif
 
+// A raw string goes over lines in a directive, too.
+#define RAW R"-(a
+#error)"
+)-" b
+raw: STR(RAW) RAW
+// CHECK:      raw: "RAW" R"-(a
+// CHECK-NEXT: #error)"
+// CHECK-NEXT: )-" b
+
 6: __COUNTER__ __COUNTER__ STR(__COUNTER__) __FILE__ __FILE_NAME__ + EMPTY + -EMPTY- x EMPTY y
 // CHECK: 6: 0 1 "__COUNTER__" "a.c" "a.c" + + - - x y
 
@@ -58,8 +67,11 @@
 #include "./once.h"
 #define NEXT <next.h>
 #include NEXT
+#include NEXT
 // CHECK:      {{^}}guarded
 // CHECK-NEXT: {{^}}once
+// CHECK-NEXT: first "d/next.h"
+// CHECK-NEXT: second 2
 // CHECK-NEXT: first "d/next.h"
 // CHECK-NEXT: second 2
 // MARK: # 1 "a.c"

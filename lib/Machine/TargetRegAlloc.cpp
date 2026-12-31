@@ -265,7 +265,7 @@ StackObject &TargetRegAlloc::makeSpillSlot(const Value &v) {
   // included unless it holds a scalar; a general purpose value that is read
   // only narrow takes 4 bytes.
   bool is_vector = isVector(moves, v);
-  uint64_t size = is_vector ? 16 : isNarrowMove(v) && !whole.count(&v) ? 4 : 8;
+  uint64_t size = is_vector ? 16 : isNarrowMove(v) && !whole.contains(&v) ? 4 : 8;
   if (unsigned bits = scalars.lookup(&v))
     size = bits / 8;
   StackObject &slot = f.createStackObject(size, size);
@@ -335,7 +335,7 @@ unsigned TargetRegAlloc::getWrittenClass(const Value &v) {
 
 Constraint TargetRegAlloc::getStandInType(const Value &v, unsigned reg_class) {
   Constraint type = RegAllocTarget::getStandInType(v, reg_class);
-  if (narrow.count(&v))
+  if (narrow.contains(&v))
     type.sub_reg = sub_32bit;
   return type;
 }
@@ -355,7 +355,7 @@ unsigned TargetRegAlloc::getOperandBits(const Operation &op, unsigned index) {
   return mir::getOperandBits(moves, *op.operands[index]);
 }
 
-bool TargetRegAlloc::isNarrowMove(const Value &v) const { return narrow.count(&v) || isNarrow(v); }
+bool TargetRegAlloc::isNarrowMove(const Value &v) const { return narrow.contains(&v) || isNarrow(v); }
 
 // Copies for the operands of a smaller class.
 void TargetRegAlloc::constrainClasses(unsigned min_registers) {

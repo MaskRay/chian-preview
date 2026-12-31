@@ -50,3 +50,8 @@ void local(int x) {
   switch (x) { case b:; }
   constexpr int y = x; // expected-error {{constexpr variable 'y' must be initialized by a constant expression}}
 }
+
+void knr(knr_p) // expected-error {{unknown type name 'knr_p'}} expected-error {{expected ';' after top level declarator}}
+  int knr_p;
+void no_params();
+void no_params_def() {}

@@ -144,6 +144,7 @@ template <class T> struct Bag {
     template <Valid<Inner *> O> int u(O) { return 15; }
   };
   template <Valid<E> O> int s(O) { return 13; }
+  template <Valid<T> auto N> int v() { return N; }
 };
 struct Plain {
   using index_type = int;
@@ -155,6 +156,11 @@ struct Plain {
     return 6;
   }
 };
+template <class T> int named(T t, Valid<decltype(t)> auto) { return 17; }
+// Of a parameter whose type is known; constraints with such names are compared, too.
+int known(int x, Valid<decltype(x)> auto);
+int known(int x, Valid<decltype(x)> auto y) { return 18; }
+int known(int, auto) { return 19; }
 int main() {
   Box<int> b;
   Box<int>::Nest<char> n;
@@ -206,6 +212,11 @@ int main() {
   sum += cn.t(1);
   sum += cn.u(1l);
   sum += c.s(1);
+  sum += c.v<16>();
+  sum += named('a', 1);
+  sum += known(1, 2);
+  sum += known(1, 'a');
+  sum += [](int x, Valid<decltype(x)> auto... y) { return (x + ... + y); }(1, 2, 3l);
   sum += q.f(1);
   sum += q.k(1);
   printf("%d\n", sum);

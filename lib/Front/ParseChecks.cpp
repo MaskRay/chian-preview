@@ -216,7 +216,7 @@ Symbol *Parser::findTag(const NameTree *n, Identifier *name, bool is_friend, Cla
   if (found && !n && is_friend) {
     // Not one of a namespace further out.
     const Scope *const here = namespaceAround(scope);
-    for (const Scope *out = (here->real ? here->real : here)->parent; out; out = out->parent)
+    for (const Scope *out = (here->real() ? here->real() : here)->parent; out; out = out->parent)
       if (found->scope == out)
         return nullptr;
   }
@@ -230,7 +230,7 @@ Scope *Parser::scopeOfTag(bool is_friend) const {
          place->kind == Scope::TemplateParams ||
          (is_friend && place->kind != Scope::Namespace && place->kind != Scope::Block))
     place = place->parent;
-  return place->real ? place->real : place;
+  return place->real() ? place->real() : place;
 }
 
 // Another declaration of `old`, or of that in an instance, `of`. `word`: its name.
@@ -250,6 +250,17 @@ bool Parser::checkEnumAgain(const EnumTree *old, const EnumDecl *of, const EnumT
   const std::string message = u.decls.underlyingError(type_of(e), of ? of->underlying : type_of(*old));
   return message.empty() ||
          (complain(message[0] == 'e' ? word : &tokens[base + e.underlying->extent.first], message), false);
+}
+
+// A member class or enumeration that the class declares again.
+bool Parser::checkSameAccess(const DeclTree &old, const Token *word) {
+  if (trial_depth || old.access == access || declarationScope()->kind != Scope::Class)
+    return true;
+  return complain(word, quoted(old.name) + " redeclared with '" +
+                            (access == Access::Public      ? "public"
+                             : access == Access::Protected ? "protected"
+                                                           : "private") +
+                            "' access");
 }
 
 // The members that struct or union { ... }; brings to the scope around it.
@@ -459,24 +470,24 @@ std::string Parser::qualifiedName(const ClassTree &c, const std::string &behind)
 // Inline namespaces are not shown around something else.
 std::string Parser::qualifiedName(const Scope *s, std::string name) const {
   for (const Scope *p = s; p; p = p->parent) {
-    p = p->real ? p->real : p;
+    p = p->real() ? p->real() : p;
     const std::string behind = name.empty() ? "" : "::" + name;
     if (p->kind == Scope::Class)
       return qualifiedName(*as<ClassTree>(p->owner), behind);
     if (p->kind == Scope::Namespace && p->parent && !(p->is_inline && !name.empty()))
-      name = (p->entity && p->entity->name ? std::string(p->entity->name->name) : "(anonymous namespace)") + behind;
+      name =
+          (p->entity() && p->entity()->name ? std::string(p->entity()->name->name) : "(anonymous namespace)") + behind;
   }
   return name;
 }
 
-std::nullptr_t Parser::failInScope(const NameTree &n, std::string message) {
+std::nullptr_t Parser::failInScope(const NameTree &n, std::string message, bool is_tag) {
   // template <class T> int A<T *>::f() {} without a partial specialization.
   if (const Restore<bool> own(is_own_name, true);
       n.scope() && n.scope()->mask & ~UsesFrame && scopeOf(*n.scope()).kind == ScopeRef::Dependent) {
     if (n.mask & HasError)
       return failSilently();
-    if (message.starts_with("no ") && !message.starts_with("no member") &&
-        !(n.scope()->symbol && n.scope()->symbol->kind == SymbolKind::TypeParam))
+    if (is_tag && !(n.scope()->symbol && n.scope()->symbol->kind == SymbolKind::TypeParam))
       return fail(&tokens[base + n.scope()->extent.first],
                   "nested name specifier for a declaration cannot depend on a template parameter");
     Extent name = n.scope()->extent;
@@ -494,11 +505,11 @@ std::nullptr_t Parser::failInScope(const NameTree &n, std::string message) {
                                                                           : nullptr;
   if (!in) {
     const std::string name = qualifiedName(scope);
-    return failFor(n, message + " in " + (name.empty() ? "the global namespace" : "namespace '" + name + "'"));
+    return failFor(n, message + " in " + (name.empty() ? "the global namespace" : "namespace '" + name + "'"), is_tag);
   }
   const std::string name = "'" + qualifiedName(*in) + "'";
-  if (in->inner || (in->depth && !message.starts_with("no member") && message.starts_with("no ")))
-    return failFor(n, message + " in " + name);
+  if (in->inner || (in->depth && is_tag))
+    return failFor(n, message + " in " + name, is_tag);
   if (in->depth)
     return failFor(n, "out-of-line definition of '" + wordsOf(n) + "' from class " + name + " without definition");
   return n.mask & HasError ? failSilently()
@@ -564,14 +575,14 @@ std::string Parser::aliasError(const Symbol *s, const Scope &members, const Toke
     return {};
   return "redefinition of " + quoted(word->ident) +
          (s->kind != SymbolKind::Namespace ? " as different kind of symbol"
-          : s->members()->symbol != s      ? " as an alias for a different namespace"
+          : s->members()->symbol() != s    ? " as an alias for a different namespace"
                                            : "");
 }
 
 // `place`: what the declaration is; null if it has neither objects nor a class.
 void Parser::checkAlignas(AttributeTrees attributes, const char *place) {
   for (const AttributeTree &a : attributes)
-    if (const Token *const word = &tokens[base + a.extent.first]; a.is_alignas)
+    if (const Token *const word = a.is_alignas ? &tokens[base + a.extent.first] : nullptr)
       find(word, "'" + std::string(textOf(*word)) + "' attribute " +
                      (place          ? "cannot be applied to " + std::string(place)
                       : lang.isCXX() ? "only applies to variables, data members and tag types"
@@ -605,7 +616,7 @@ bool Parser::isAmbiguous(std::span<Symbol *const> found) {
 
 // The class `r` has bases with two members of that name. One can hide the other in a virtual base.
 bool Parser::isAmbiguousIn(const ScopeRef &r, const Identifier *id, Want want) {
-  Errors errors;
+  Errors errors(u);
   Scratch scratch;
   Cx cx;
   cx.state = &scratch.state, cx.errors = &errors, cx.base = &tokens[base], cx.ignores_access = true;
@@ -691,7 +702,7 @@ bool Parser::checkUsing(const NameTree &n, const Token *at, const Token *word, b
     return true;
   if (target->kind == SymbolKind::Namespace)
     return complain(word, "using declaration cannot refer to a namespace");
-  const Scope &home = target->scope->real ? *target->scope->real : *target->scope;
+  const Scope &home = target->scope->real() ? *target->scope->real() : *target->scope;
   const bool is_enumerator = target->kind == SymbolKind::Enumerator;
   if (is_enumerator && u.since(LangOptions::CXX20))
     return true;
@@ -704,24 +715,25 @@ bool Parser::checkUsing(const NameTree &n, const Token *at, const Token *word, b
 }
 
 std::string Parser::missingName(const NameTree &n, const char *what) {
+  return std::string("no ") + what + " named '" + wordsOf(n) + "'" + placeOf(n);
+}
+
+std::string Parser::placeOf(const NameTree &n) {
   const Restore<bool> own(is_own_name, true);
   const ScopeRef r = n.scope()     ? scopeOf(*n.scope())
                      : n.is_global ? ScopeRef{ScopeRef::Namespace, &u.global}
                                    : ScopeRef();
-  std::string message = std::string("no ") + what + " named " + quoted(n.id);
   if (r.kind == ScopeRef::Namespace)
-    message += r.space->parent ? " in namespace '" + qualifiedName(r.space) + "'" : " in the global namespace";
-  else if (r.kind == ScopeRef::Tree && r.tree->inner)
-    message += " in '" + qualifiedName(*r.tree) + "'";
-  else if (r.kind == ScopeRef::Instance)
-    message += " in '" + u.print(r.cls->type) + "'";
-  else if (const QualType known = n.scope()        ? knownType(*n.scope())
-                                  : n.scope_type() ? knownType(*n.scope_type())
-                                                   : QualType())
-    message += " in '" + u.print(known) + "'";
-  else if (n.scope() && n.scope()->id)
-    message += " in " + quoted(n.scope()->id);
-  return message;
+    return r.space->parent ? " in namespace '" + qualifiedName(r.space) + "'" : " in the global namespace";
+  if (r.kind == ScopeRef::Tree && r.tree->inner)
+    return " in '" + qualifiedName(*r.tree) + "'";
+  if (r.kind == ScopeRef::Instance)
+    return " in '" + u.print(r.cls->type) + "'";
+  if (const QualType known = n.scope()        ? knownType(*n.scope())
+                             : n.scope_type() ? knownType(*n.scope_type())
+                                              : QualType())
+    return " in '" + u.print(known) + "'";
+  return n.scope() && n.scope()->id ? " in " + quoted(n.scope()->id) : "";
 }
 
 std::string Parser::missingScope(const NameTree &n, const ScopeRef &r) {
@@ -732,7 +744,10 @@ std::string Parser::missingScope(const NameTree &n, const ScopeRef &r) {
 }
 
 std::string Parser::missing(const NameTree &n) {
-  return n.isQualified() || n.is_global ? missingName(n) : "use of undeclared identifier " + quoted(n.id);
+  return n.isQualified() || n.is_global
+             ? missingName(n)
+             : std::string("use of undeclared ") + (n.function_kind == FunctionKind::Plain ? "identifier " : "") + "'" +
+                   wordsOf(n) + "'";
 }
 
 //===----------------------------------------------------------------------===//
@@ -801,7 +816,7 @@ bool Parser::checkNoThis(const TypeTree *type, const ExprTree *value) {
   walker.expression = [&](const ExprTree &e) {
     // &A::x is no use of it.
     if (at ||
-        (e.kind == ExprKind::Unary && e.op == Tok::Amp && e.a->kind == ExprKind::Name && e.a->name->isQualified()))
+        (e.kind == ExprKind::Unary && e.op == Tok::Amp && e.a()->kind == ExprKind::Name && e.a()->name->isQualified()))
       return false;
     if (e.kind == ExprKind::This || (e.kind == ExprKind::Name && needs_object(*e.name)))
       at = &tokens[base + e.extent.at], word = e.kind == ExprKind::This ? "" : "implicitly ";
@@ -811,6 +826,28 @@ bool Parser::checkNoThis(const TypeTree *type, const ExprTree *value) {
   if (at)
     complain(at, "'this' cannot be " + std::string(word) + "used in a static member function declaration");
   return !at;
+}
+
+bool Parser::checkObjectIsFirst(std::span<ParamTree *const> params, const char *whole) {
+  for (size_t i = 1; i < params.size(); ++i)
+    if (params[i]->is_object)
+      return complain(&tokens[base + params[i]->extent.first],
+                      std::string("an explicit object parameter can only appear as the first parameter of the ") +
+                          whole);
+  return true;
+}
+
+bool Parser::checkGuide(const FunctionTree &f, const Declarator &d) {
+  const Specifiers &s = *f.specifiers;
+  const char *const word = s.storage == Storage::Static   ? "static"
+                           : s.storage == Storage::Extern ? "extern"
+                           : s.is_inline                  ? "inline"
+                           : s.is_consteval               ? "consteval"
+                           : s.is_constexpr               ? "constexpr"
+                                                          : nullptr;
+  if (word && !complain(d.at, std::string("deduction guide cannot be declared '") + word + "'"))
+    return false;
+  return !f.is_definition || complain(d.at, "deduction guide cannot have a function definition");
 }
 
 // What only the kind of the function and its scope allow. What is wrong is taken out of the declaration.
@@ -830,14 +867,36 @@ bool Parser::checkFunction(FunctionTree &f, const Declarator &d) {
         !note(d.at, "'auto' return without trailing return type; deduced return types are a C++14 extension"))
       return false;
   }
-  if (!type.quals && !type.ref_qualifier && (kind == FunctionKind::Plain || kind == FunctionKind::Operator))
+  const bool has_object = std::ranges::any_of(f.params, &ParamTree::is_object);
+  if (!type.quals && !type.ref_qualifier && (kind == FunctionKind::Plain || kind == FunctionKind::Operator) &&
+      !has_object)
     return true;
   const Scope &place = *declarationScope();
-  const bool is_friend = f.specifiers->is_friend, is_unqualified_friend = is_friend && !f.qualified;
+  const bool is_friend = f.specifiers->is_friend, is_unqualified_friend = is_friend && !f.qualified();
   // Of a scope that depends on parameters nothing is known.
   const bool is_member =
-      f.qualified ? place.kind != Scope::Namespace || !place.real : place.kind == Scope::Class && !is_friend;
+      f.qualified() ? place.kind != Scope::Namespace || !place.real() : place.kind == Scope::Class && !is_friend;
   const bool is_structor = kind == FunctionKind::Constructor || kind == FunctionKind::Destructor;
+  if (has_object && !checkObjectIsFirst(f.params, "function"))
+    return false;
+  if (has_object && f.params[0]->is_object) {
+    const ParamTree &p = *f.params[0];
+    const Token *const at = &tokens[base + p.extent.first];
+    const char *const owner = !is_member                          ? "non-member function"
+                              : kind == FunctionKind::Constructor ? "constructor"
+                              : kind == FunctionKind::Destructor  ? "destructor"
+                              : f.is_static                       ? "static function"
+                              : f.specifiers->is_virtual          ? "virtual function"
+                                                                  : nullptr;
+    if (owner && !complain(at, std::string("an explicit object parameter cannot appear in a ") + owner))
+      return false;
+    if (!owner && (type.quals || type.ref_qualifier) &&
+        !complain(at, "explicit object member function cannot have '" + qualifiersOf(type.quals, type.ref_qualifier) +
+                          "' qualifier"))
+      return false;
+    if (p.style != InitStyle::None && !complain(at, "the explicit object parameter cannot have a default argument"))
+      return false;
+  }
   const char *const what = kind == FunctionKind::Constructor  ? "constructor"
                            : kind == FunctionKind::Destructor ? "destructor"
                                                               : "conversion operator";
@@ -938,7 +997,7 @@ void Parser::checkLocalExtern(const Symbol &s, const Token *at) {
   if (!o || o->kind == s.kind || o->order > s.order)
     return;
   // An alias of a namespace does not count, as in clang.
-  if (o->kind == SymbolKind::Namespace  ? o->members()->symbol == o
+  if (o->kind == SymbolKind::Namespace  ? o->members()->symbol() == o
       : o->kind == SymbolKind::Template ? s.kind != SymbolKind::Function || !declaresFunction(*o)
                                         : o->kind == SymbolKind::Variable || o->kind == SymbolKind::Function)
     find(at, "redefinition of " + quoted(s.name) + " as different kind of symbol");
@@ -992,10 +1051,10 @@ bool Parser::checkCaptureInit(const VariableTree &v, const Token *first) {
   const ExprTree *const list = v.init.size() == 1 && v.init[0]->kind == ExprKind::BracedList ? v.init[0] : nullptr;
   const std::string capture = "lambda capture " + quoted(v.name);
   if (v.style == InitStyle::CopyList)
-    return list && list->list.empty()
+    return list && list->list().empty()
            ? fail(&tokens[base + v.extent.at], "cannot deduce type for " + capture + " from initializer list"),
            false : true;
-  const auto &values = v.style == InitStyle::List && list ? list->list : v.init;
+  const auto &values = v.style == InitStyle::List && list ? list->list() : v.init;
   if (values.empty())
     return note(first, "initializer missing for " + capture);
   if (values.size() > 1)
@@ -1040,7 +1099,7 @@ void Parser::checkCaptureNames(const LambdaTree &l, std::span<TemplateParamTree 
     if (captureOf(p->name))
       find(&tokens[base + p->extent.at], "a lambda parameter cannot shadow an explicitly captured entity");
   for (const TemplateParamTree *p : params)
-    if (const CaptureTree *c = captureOf(p->name))
+    if (const CaptureTree *c = p->is_invented ? nullptr : captureOf(p->name))
       find(&tokens[base + c->extent.at], "declaration of " + quoted(p->name) + " shadows template parameter");
 }
 
@@ -1107,13 +1166,13 @@ bool Parser::checkFriend(const FunctionTree &f, const Declarator &d, bool has_bo
                             "specialization"
                           : "no function template matches function template specialization '" + wordsOf(*d.id) + "'");
   }
-  if (has_body && f.qualified) {
+  if (has_body && f.qualified()) {
     const NameTree *const s = d.id->scope();
     return complain(d.at, "friend function definition cannot be qualified with '" +
                               (s && s->id ? std::string(s->id->name) : "::") + "'");
   }
   // In a local class it is one that the block declares. A template was reported.
-  if (cls && cls->function && depth == cls->depth && !f.qualified && !d.id->has_args) {
+  if (cls && cls->function && depth == cls->depth && !f.qualified() && !d.id->has_args) {
     const Scope *s = scope;
     while (!has_body && s->kind != Scope::Namespace && !s->findKnown(f.name))
       s = s->parent;
@@ -1159,7 +1218,7 @@ bool Parser::checkDefaultArguments(const FunctionTree &f) {
   for (size_t i = 0; i != f.params.size(); ++i) {
     const ParamTree &p = *f.params[i];
     bool is_known = is_in_block && is_known_in_block(i);
-    for (auto *g = as<FunctionTree>(first); g && g != &f; g = g->next_declaration)
+    for (auto *g = as<FunctionTree>(first); g && g != &f; g = g->next_declaration())
       is_known |= has(*g, i);
     const bool is_given = has(f, i);
     const Token *const at = &tokens[base + p.extent.at];
@@ -1187,36 +1246,168 @@ bool Parser::checkNoDefaultArguments(const FunctionTree &f) {
 // Specifiers
 //===----------------------------------------------------------------------===//
 
+// The first of the words `kinds` among the specifiers, or their beginning.
+const Token *Parser::wordOf(const Specifiers &s, std::initializer_list<Tok> kinds) const {
+  const Token *const first = &tokens[base + s.extent.first];
+  for (const Token *p = first; p <= &tokens[base + s.extent.last]; p = after(p))
+    if (std::ranges::find(kinds, p->kind) != kinds.end())
+      return p;
+  return first;
+}
+
+const Token *Parser::storageOf(const Specifiers &s) const {
+  // In the order of Storage.
+  static constexpr Tok words[] = {Tok::Mutable, Tok::Extern, Tok::Static, Tok::Auto, Tok::Register, Tok::Typedef};
+  return s.storage == Storage::None && !s.is_mutable ? wordOf(s, {Tok::Thread, Tok::ThreadLocal})
+                                                     : wordOf(s, {words[unsigned(s.storage)]});
+}
+
+// That something with "inline", "_Noreturn", "virtual" or "explicit" is no function.
+std::string Parser::noFunction(Tok specifier) const {
+  const bool may_be_variable = lang.isCXX() && lang.standard >= LangOptions::CXX17;
+  return "'" + std::string(spelling(specifier)) + "' can only appear on " +
+         (specifier == Tok::Noreturn ? "functions"
+          : specifier != Tok::Inline ? "non-static member functions"
+          : may_be_variable          ? "functions and non-local variables"
+                                     : "functions");
+}
+
+// Takes out what a type name or a parameter can not have.
+void Parser::refuseSpecifiers(Specifiers &s, SpecifierPlace place) {
+  if (s.isPlain())
+    return;
+  const bool is_type = place == SpecifierPlace::TypeName || place == SpecifierPlace::Condition;
+  const char *const message = is_type ? "type name does not allow storage class to be specified"
+                                      : "invalid storage class specifier in function declarator";
+  if (is_type || s.is_mutable || !(s.storage == Storage::Register || (lang.isCXX() && s.storage == Storage::Auto))) {
+    if (s.storage != Storage::None || s.is_mutable)
+      find(storageOf(s), message);
+    s.storage = Storage::None, s.is_mutable = false;
+  }
+  refuseRegister(s);
+  if (std::exchange(s.is_thread, false)) {
+    const Token *const word = wordOf(s, {Tok::Thread, Tok::ThreadLocal});
+    find(word, place != SpecifierPlace::Param
+                   ? message
+                   : "'" + std::string(textOf(*word)) + "' is only allowed on variable declarations");
+  }
+  const std::pair<bool *, Tok> words[] = {{&s.is_inline, Tok::Inline},       {&s.is_noreturn, Tok::Noreturn},
+                                          {&s.is_virtual, Tok::Virtual},     {&s.is_explicit, Tok::Explicit},
+                                          {&s.is_constexpr, Tok::Constexpr}, {&s.is_consteval, Tok::Consteval},
+                                          {&s.is_constinit, Tok::Constinit}};
+  for (const auto &[is_set, word] : words) {
+    const bool is_constant = word == Tok::Constexpr || word == Tok::Consteval || word == Tok::Constinit;
+    // if (constexpr int n = f())
+    if ((is_constant && place == SpecifierPlace::Condition) || !std::exchange(*is_set, false))
+      continue;
+    const std::string name = is_constant ? spelling(word) : "function";
+    find(wordOf(s, {word}), is_type       ? "type name does not allow " + name + " specifier to be specified"
+                            : is_constant ? "function parameter cannot be " + name
+                                          : noFunction(word));
+  }
+}
+
+void Parser::refuseInFriend(Specifiers &s) {
+  auto refuse = [&](const Token *word) {
+    find(word, "'" + std::string(textOf(*word)) + "' is invalid in friend declarations");
+  };
+  if (s.storage != Storage::None || s.is_mutable || s.is_thread)
+    refuse(s.is_thread ? wordOf(s, {Tok::Thread, Tok::ThreadLocal}) : storageOf(s));
+  if (s.is_virtual || s.is_explicit)
+    refuse(wordOf(s, {s.is_virtual ? Tok::Virtual : Tok::Explicit}));
+  s.storage = Storage::None;
+  s.is_mutable = s.is_thread = s.is_virtual = s.is_explicit = false;
+}
+
+void Parser::refuseRegister(const Specifiers &s) {
+  if (s.storage == Storage::Register && lang.isCXX() && lang.standard >= LangOptions::CXX17 &&
+      !u.diags.sources.isSystem(tokens[base + s.extent.first].loc))
+    find(storageOf(s), "ISO C++17 does not allow 'register' storage class specifier");
+}
+
+// The places where static, auto and register can not be.
+void Parser::checkStorage(Specifiers &s, const Declarator &d, const Scope &home) {
+  const bool is_static = s.storage == Storage::Static;
+  if ((!is_static && s.storage != Storage::Auto && s.storage != Storage::Register) ||
+      (home.kind == Scope::Class && !d.has_scope && !s.is_friend))
+    return;
+  const bool is_local = home.kind == Scope::Block && !d.has_scope;
+  if (d.function && d.type->kind == TypeTreeKind::Function) {
+    if (!is_static || is_local)
+      find(storageOf(s), is_static ? "function declared in block scope cannot have 'static' storage class"
+                                   : "illegal storage class on function");
+  } else if (d.asm_name.empty()) {
+    refuseRegister(s);
+    if (!is_static && !is_local)
+      find(d.at, "illegal storage class on file-scoped variable"), s.storage = Storage::None;
+  }
+}
+
+// Of a range-based for.
+void Parser::checkLoopVariable(Specifiers &s, const Declarator &d, const char *what) {
+  if (s.storage == Storage::Typedef)
+    return find(d.at, "for range declaration must declare a variable");
+  checkStorage(s, d, *scope);
+  if (!checkSpecifiers(s, d, *scope, /*is_template=*/false) || (s.storage == Storage::None && !s.is_thread))
+    return;
+  const Token *const word = s.is_thread ? wordOf(s, {Tok::Thread, Tok::ThreadLocal}) : storageOf(s);
+  find(&tokens[base + s.extent.first],
+       what + std::string(" variable ") + quoted(d.name) + " may not be declared '" + std::string(textOf(*word)) + "'");
+}
+
 // `tag`: the class or enumeration that the specifiers declare, or null.
 bool Parser::checkEmptyDeclaration(const Specifiers &s, const DeclTree *tag) {
-  const Token *const first = &tokens[base + s.extent.first];
-  const char *const constant = s.is_constexpr   ? "constexpr"
-                               : s.is_consteval ? "consteval"
-                               : s.is_constinit ? "constinit"
-                                                : nullptr;
-  if (s.is_friend && declarationScope()->kind != Scope::Class && !complain(first, "'friend' used outside of class"))
-    return false;
-  if (constant) {
-    const Tok key = tag && tag->kind == DeclTreeKind::Class ? as<ClassTree>(tag)->key : Tok::Enum;
-    if (!complain(first, tag ? spelling(key) + std::string(" cannot be marked ") + constant
-                             : constant + std::string(" can only be used in variable and function declarations")))
+  if (const Tok word = s.constantWord(); word != Tok::Eof) {
+    const std::string key = spelling(tag && tag->kind == DeclTreeKind::Class ? as<ClassTree>(tag)->key : Tok::Enum);
+    if (!complain(wordOf(s, {word}), tag ? key + " cannot be marked " + spelling(word)
+                                         : spelling(word) + std::string(" can only be used in variable and function "
+                                                                        "declarations")))
       return false;
   }
-  if (s.is_inline && !complain(first, "'inline' can only appear on functions and non-local variables"))
+  if (s.is_inline && !complain(wordOf(s, {Tok::Inline}), noFunction(Tok::Inline)))
     return false;
-  if ((s.is_virtual || s.is_explicit) && !complain(first, std::string(s.is_virtual ? "'virtual'" : "'explicit'") +
-                                                              " can only appear on non-static member functions"))
+  if (s.is_noreturn && !complain(wordOf(s, {Tok::Noreturn}), noFunction(Tok::Noreturn)))
     return false;
-  return !s.is_mutable || complain(first, "'mutable' can only be applied to member variables");
+  if (const Tok word = s.is_virtual ? Tok::Virtual : Tok::Explicit;
+      (s.is_virtual || s.is_explicit) && !complain(wordOf(s, {word}), noFunction(word)))
+    return false;
+  if (s.is_friend && s.type) {
+    unsigned quals = 0;
+    for (const TypeTree *p = s.type; p && p->kind == TypeTreeKind::Qualified; p = p->element)
+      quals |= p->quals;
+    for (const auto &[bit, word] : std::initializer_list<std::pair<unsigned, Tok>>{
+             {QualType::Const, Tok::Const}, {QualType::Volatile, Tok::Volatile}, {QualType::Restrict, Tok::Restrict}})
+      if (quals & bit &&
+          !complain(wordOf(s, {word}), "'" + std::string(spelling(word)) + "' is invalid in friend declarations"))
+        return false;
+  }
+  return !s.is_mutable || complain(wordOf(s, {Tok::Mutable}), "'mutable' can only be applied to member variables");
+}
+
+bool Parser::checkQualifiedTag(const Scope &place, const NameTree &n, const Specifiers &s, const Token *word,
+                               bool is_special) {
+  if (trial_depth || s.is_friend || n.mask & (HasError | HasPack))
+    return true;
+  if (place.kind == Scope::Class && !is_special) {
+    const bool is_own = n.scope() && classTreeOf(scopeOf(*n.scope())) == place.owner;
+    return complain(word, is_own ? "extra qualification on member " + quoted(n.id)
+                                 : "non-friend class member " + quoted(n.id) + " cannot have a qualified name");
+  }
+  if (place.kind == Scope::Block && !(scope->kind == Scope::Class && cls->function == function)) {
+    const bool is_global = n.is_global && !n.scope();
+    return complain(word, "definition or redeclaration of " + quoted(n.id) + " " +
+                              (is_global ? "cannot name the global scope" : "not allowed inside a function"));
+  }
+  return is_special || n.has_args || checkEnclosed(n, std::string(n.id->name), place, word);
 }
 
 // Specifiers that only functions, or only members, have. What is wrong is taken out of `s`.
 bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &home, bool is_template) {
-  const bool is_linked = s.storage == Storage::Extern || s.storage == Storage::Register;
-  if (!s.is_friend && !s.is_virtual && !s.is_explicit && !s.is_mutable && !s.is_inline && !s.is_thread &&
-      !s.is_constinit && !is_linked)
+  const bool is_linked = s.storage == Storage::Extern || s.storage == Storage::Register || s.storage == Storage::Auto;
+  if (!s.is_friend && !s.is_virtual && !s.is_explicit && !s.is_mutable && !s.is_inline && !s.is_noreturn &&
+      !s.is_thread && !s.is_constinit && !s.is_consteval && !is_linked &&
+      !(s.is_constexpr && s.storage == Storage::Typedef))
     return true;
-  const Token *const first = &tokens[base + s.extent.first];
   const bool is_function = d.function && d.type->kind == TypeTreeKind::Function;
   const bool is_in_class = home.kind == Scope::Class && !d.has_scope;
   const bool is_member = is_in_class && !s.is_friend;
@@ -1224,16 +1415,29 @@ bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &ho
   const FunctionKind kind = is_member && !s.type && d.name == home.owner->name ? FunctionKind::Constructor
                             : d.id                                             ? d.id->function_kind
                                                                                : FunctionKind::Plain;
-  auto wrong = [&](bool &flag, std::string message) {
+  auto wrong = [&](bool &flag, std::string message, std::initializer_list<Tok> words) {
     flag = false;
-    return complain(first, std::move(message));
+    return complain(wordOf(s, words), std::move(message));
   };
-  if (s.is_friend && home.kind != Scope::Class && !wrong(s.is_friend, "'friend' used outside of class"))
-    return false;
+  if (const Tok word = s.constantWord(); word != Tok::Eof) {
+    const std::string name = spelling(word);
+    const std::string message = s.storage == Storage::Typedef    ? "typedef cannot be " + name
+                                : s.is_constinit && is_function  ? name + " can only be used in variable declarations"
+                                : s.is_consteval && !is_function ? name + " can only be used in function declarations"
+                                : s.is_consteval && d.id && d.id->function_kind == FunctionKind::Destructor
+                                    ? "destructor cannot be declared " + name
+                                    : "";
+    if (!message.empty()) {
+      // Clang takes a variable for one with constexpr.
+      s.is_constexpr = s.is_consteval && !is_function && s.storage != Storage::Typedef;
+      s.is_consteval = s.is_constinit = false;
+      if (!complain(wordOf(s, {word}), message))
+        return false;
+    }
+  }
   if (s.is_virtual) {
     const char *const message =
-        s.is_friend                                      ? "'virtual' is invalid in friend declarations"
-        : is_function && d.has_scope                     ? "'virtual' can only be specified inside the class definition"
+        is_function && d.has_scope                       ? "'virtual' can only be specified inside the class definition"
         : is_member && kind == FunctionKind::Constructor ? "constructor cannot be declared 'virtual'"
         : !is_function || !is_member || s.storage == Storage::Static
             ? "'virtual' can only appear on non-static member functions"
@@ -1242,7 +1446,7 @@ bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &ho
         : s.is_constexpr && lang.standard < LangOptions::CXX20 && at(Tok::LBrace)
             ? "virtual function cannot be constexpr"
             : nullptr;
-    if (message && !wrong(s.is_virtual, message))
+    if (message && !wrong(s.is_virtual, message, {Tok::Virtual}))
       return false;
   }
   if (s.is_explicit) {
@@ -1252,50 +1456,45 @@ bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &ho
                                     ? "'explicit' can only be applied to a constructor or conversion function"
                                     : nullptr;
     if (message && !(d.id && d.id->function_kind == FunctionKind::Plain && !s.type && !is_member) &&
-        !wrong(s.is_explicit, message))
+        !wrong(s.is_explicit, message, {Tok::Explicit}))
       return false;
   }
   if (s.is_mutable) {
     const TypeTreeKind type = d.type->kind;
     const bool is_reference = type == TypeTreeKind::LValueReference || type == TypeTreeKind::RValueReference;
-    const char *const message = is_function    ? "'mutable' cannot be applied to functions"
-                                : !is_member   ? "'mutable' can only be applied to member variables"
-                                : is_reference ? "'mutable' cannot be applied to references"
-                                : type == TypeTreeKind::Qualified && d.type->quals & QualType::Const
-                                    ? "'mutable' and 'const' cannot be mixed"
-                                    : nullptr;
-    if (message && !wrong(s.is_mutable, message))
+    const char *const message =
+        is_function    ? is_member ? "'mutable' cannot be applied to functions" : "illegal storage class on function"
+        : !is_member   ? "'mutable' can only be applied to member variables"
+        : is_reference ? "'mutable' cannot be applied to references"
+        : type == TypeTreeKind::Qualified && d.type->quals & QualType::Const ? "'mutable' and 'const' cannot be mixed"
+                                                                             : nullptr;
+    if (message && !is_member && !is_function)
+      find(d.at, message), s.is_mutable = false;
+    else if (message && !wrong(s.is_mutable, message, {Tok::Mutable}))
       return false;
   }
-  if (is_linked && is_member && !complain(first, "storage class specified for a member declaration"))
-    return false;
-  if (s.is_friend && is_function && (s.storage == Storage::Static || s.storage == Storage::Extern) &&
-      !complain(first, std::string(s.storage == Storage::Static ? "'static'" : "'extern'") +
-                           " is invalid in friend declarations"))
+  if (is_linked && is_member && !complain(storageOf(s), "storage class specified for a member declaration"))
     return false;
   const bool is_static = s.storage == Storage::Static;
   if (s.is_thread && (is_function || (is_member && !is_static)) &&
-      !wrong(s.is_thread, "'thread_local' is only allowed on variable declarations"))
+      !wrong(s.is_thread, "'thread_local' is only allowed on variable declarations", {Tok::Thread, Tok::ThreadLocal}))
     return false;
   const bool is_automatic = is_local && !is_function && !is_static && s.storage != Storage::Extern;
   if (s.is_thread && !s.may_run_code && is_automatic) {
-    const Token *word = first;
-    while (!word->is(Tok::Thread) && !word->is(Tok::ThreadLocal))
-      ++word;
-    if (!wrong(s.is_thread, "'" + std::string(textOf(*word)) + "' variables must have global storage"))
+    const Token *const word = wordOf(s, {Tok::Thread, Tok::ThreadLocal});
+    if (!wrong(s.is_thread, "'" + std::string(textOf(*word)) + "' variables must have global storage", {word->kind}))
       return false;
   }
+  if (s.is_noreturn && !(is_function && s.storage != Storage::Typedef) &&
+      !wrong(s.is_noreturn, noFunction(Tok::Noreturn), {Tok::Noreturn}))
+    return false;
   if (s.is_inline && is_member && !is_function && !is_static &&
-      !wrong(s.is_inline, "'inline' can only appear on functions and non-local variables"))
+      !wrong(s.is_inline, noFunction(Tok::Inline), {Tok::Inline}))
     return false;
   if (s.is_constinit && is_automatic && !s.is_thread &&
-      !wrong(s.is_constinit, "local variable cannot be declared 'constinit'"))
-    return false;
-  if (s.storage == Storage::Register && is_automatic && d.asm_name.empty() && lang.standard >= LangOptions::CXX17 &&
-      !u.diags.sources.isSystem(first->loc) &&
-      !complain(first, "ISO C++17 does not allow 'register' storage class specifier"))
+      !wrong(s.is_constinit, "local variable cannot be declared 'constinit'", {Tok::Constinit}))
     return false;
   return !s.is_inline || !is_local ||
-         wrong(s.is_inline, "inline declaration of " + quoted(d.name) + " not allowed in block scope");
+         wrong(s.is_inline, "inline declaration of " + quoted(d.name) + " not allowed in block scope", {Tok::Inline});
 }
 } // namespace lamvil::front

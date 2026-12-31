@@ -75,3 +75,18 @@ int main() {
   Engine<int *, 2> e{};
   printf("%d %d\n", e.read(5), engine->other(1));
 }
+// The const overload does not fit get<0>() before the last specialization of Element.
+template <int, class> struct Element;
+struct Tuple {
+  int a = 3;
+  template <int I> typename Element<I, Tuple>::type &get();
+  template <int I> typename Element<I, const Tuple>::type &get() const;
+};
+template <> struct Element<0, Tuple> {
+  using type = int;
+};
+template <> Element<0, Tuple>::type &Tuple::get<0>() { return a; }
+template <> struct Element<0, const Tuple> {
+  using type = const int;
+};
+template <> Element<0, const Tuple>::type &Tuple::get<0>() const { return a; }

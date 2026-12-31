@@ -25,3 +25,31 @@ Pointer<&i> p1;
 Pointer<i> p2; // expected-error {{'const auto *'}}
 Reference<i> r1;
 Reference<3> r2; // expected-error {{value of type 'int' is not implicitly convertible to}}
+// `auto` means the value: an object that is no constant is no argument, but a reference to it is.
+namespace values {
+int x, number(), array[2];
+int *const no_constant = &x;
+constexpr int *constant = &x;
+const int late = number();
+struct S {
+  int i;
+};
+constexpr S object{1};
+template <auto> struct Value {};
+template <auto *> struct Pointer {};
+template <auto &> struct Reference {};
+template <decltype(auto)> struct Any {};
+Value<constant> v1;
+Value<array> v2;
+Pointer<constant> v3;
+Reference<no_constant> v4;
+Any<(no_constant)> v5;
+Value<no_constant> e1;   // expected-error {{non-type template argument is not a constant expression}}
+Value<late> e2;          // expected-error {{non-type template argument is not a constant expression}}
+Pointer<no_constant> e3; // expected-error {{non-type template argument is not a constant expression}}
+Any<no_constant> e4;     // expected-error {{non-type template argument is not a constant expression}}
+template <auto> char f();
+template <auto &> int f();
+static_assert(sizeof(f<no_constant>()) == sizeof(int));
+static_assert(sizeof(f<late>()) == sizeof(int));
+} // namespace values

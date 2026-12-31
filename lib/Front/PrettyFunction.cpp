@@ -5,25 +5,40 @@ namespace lamvil::front {
 // Types and names as clang prints them for programs, which look for "[T = type]" in the text.
 class PrettyPrinter {
   Unit &u;
-  // Of the template whose types are printed.
-  TemplateParams params;
-  // The source of its types and bounds that depend on parameters, by Type and by TemplateArg::text.
-  std::unordered_map<const void *, std::string> written;
+  const bool is_cxx;
+  // Of the templates whose types are printed, by depth.
+  std::vector<TemplateParams> params;
+  // What the extents of the types' trees count from.
+  const Token *tokens = nullptr;
+  // The lists of parameters that stand for themselves in the types.
+  DepthMask open_lists = 0;
 
   std::string place(const char *what, SourceLoc loc) {
     const PresumedLoc at = u.diags.sources.presumed(loc);
     return "(" + std::string(what) + " at " + std::string(at.file) + ":" + std::to_string(at.line) + ":" +
            std::to_string(at.column) + ")";
   }
+  std::string qualifiersOf(unsigned quals);
+  std::string suffixOf(const Type &t);
   std::string character(const TemplateArg &a);
   std::string scopeOf(const Decl &d);
-  std::string withParams(const Function &f, const Type &t);
+  // What the source says about the type; null if there is nothing. Sets `tokens`.
+  const TypeTree *treeOf(const Fn &f);
+  // `own`: `f`, or the function with open parameters that it is an instance of.
+  std::string withParams(const Function &f, const Fn &own);
+  std::string written(QualType t, const TypeTree &tree, std::string inner, unsigned quals = 0);
+  std::string writtenParams(const Type &t, const FunctionTypeTree &tree);
   std::string withDeclarator(QualType t, std::string inner);
-  void noteWritten(QualType t, const TypeTree *tree, const Token *base);
+  void addParams(const Tmpl &t);
+  // Null if it has none.
+  const TemplateParam *param(uint64_t depth, uint64_t index) const {
+    return depth < params.size() && index < params[depth].size() ? &params[depth][index] : nullptr;
+  }
 
 public:
-  explicit PrettyPrinter(Unit &u) : u(u) {}
+  explicit PrettyPrinter(Unit &u) : u(u), is_cxx(u.options.lang.isCXX()) {}
   std::string type(QualType t) { return withDeclarator(t, ""); }
+  std::string address(const TemplateArg &a);
   // `shows_type`: the parameter has no type of its own that says what the number is.
   std::string arg(const TemplateArg &a, bool shows_type);
   bool isDefault(const Template &tmpl, std::span<const TemplateArg> args);
@@ -32,15 +47,23 @@ public:
   std::string function(const Function &f);
 };
 
-static std::string qualifiersOf(unsigned quals) {
+std::string PrettyPrinter::qualifiersOf(unsigned quals) {
   std::string s;
   if (quals & QualType::Const)
     s += "const ";
   if (quals & QualType::Volatile)
     s += "volatile ";
   if (quals & QualType::Restrict)
-    s += "__restrict ";
+    s += is_cxx ? "__restrict " : "restrict ";
   return s;
+}
+
+// Behind the parameters of a function.
+std::string PrettyPrinter::suffixOf(const Type &t) {
+  std::string s = t.method_quals ? " " + qualifiersOf(t.method_quals) : "";
+  if (!s.empty())
+    s.pop_back();
+  return s + (t.ref_qualifier == 1 ? " &" : t.ref_qualifier ? " &&" : "");
 }
 
 std::string PrettyPrinter::character(const TemplateArg &a) {
@@ -64,6 +87,92 @@ std::string PrettyPrinter::character(const TemplateArg &a) {
   return s + digits + "'";
 }
 
+// Whether the types differ at most in qualifiers, which those of arrays have at the elements.
+static bool isSameObject(QualType a, QualType b) {
+  while (a->isArray() && b->isArray() && a->count == b->count)
+    a = a.element(), b = b.element();
+  return a->canonical == b->canonical;
+}
+
+// The field of `r` or of its bases that has the byte at `at` in it, or with `is_end` the array that ends there. Of the
+// members of a union the first one that has the type `to`. Sets the class that declares it and where it starts.
+static const Field *fieldAt(const Record &r, uint64_t at, QualType to, bool is_end, const Record *&in,
+                            uint64_t &start) {
+  const Field *found = nullptr;
+  for (const Field *f : r.fields)
+    if (!f->is_bit_field && at >= f->offset &&
+        (is_end ? f->type->isArray() && at == f->offset + sizeOf(f->type) : at < f->offset + sizeOf(f->type)) &&
+        (!found || (r.is_union && !isSameObject(found->type, to) && isSameObject(f->type, to))))
+      found = f, in = &r, start = f->offset;
+  for (size_t i = 0; !found && i != r.bases.size(); ++i)
+    if (const BaseClass &b = r.bases[i]; at >= b.offset)
+      if ((found = fieldAt(*b.record, at - b.offset, to, is_end, in, start)))
+        start += b.offset;
+  return found;
+}
+
+// Whether `r` has the base class `to` at `at`.
+static bool hasBaseAt(const Record &r, uint64_t at, QualType to) {
+  return std::ranges::any_of(r.bases, [&](const BaseClass &b) {
+    return at >= b.offset && ((at == b.offset && b.record == to->record) || hasBaseAt(*b.record, at - b.offset, to));
+  });
+}
+
+// The way from an object of type `t` to the one of type `to` that is `at` bytes behind its start, as ".a[2]". It ends
+// at an object whose base class or, as void, whose start the address is.
+static std::string designator(QualType t, uint64_t at, QualType to) {
+  std::string path;
+  while (at || !(isSameObject(t, to) || to->isVoid())) {
+    // Behind the object itself.
+    if (at == sizeOf(t) && isSameObject(t, to))
+      break;
+    if (t->isArray() && !isVariable(t) && sizeOf(t.element())) {
+      const uint64_t size = sizeOf(t.element()), i = at / size;
+      const bool is_end = i == t->count;
+      path += "[" + std::to_string(i) + "]";
+      at -= i * size, t = t.element();
+      if (is_end)
+        break;
+      continue;
+    }
+    if (!t->isRecord())
+      break;
+    if (to->isRecord() && hasBaseAt(*t->record, at, to))
+      return path;
+    const Record *in = nullptr;
+    uint64_t start = 0;
+    const Field *field = fieldAt(*t->record, at, to, false, in, start);
+    // Behind an array at its end.
+    if (!field)
+      field = fieldAt(*t->record, at, to, true, in, start);
+    if (!field)
+      break;
+    at -= start;
+    if (!field->is_anonymous)
+      path += "." + (in != t->record ? std::string(in->name->name) + "::" : "") + std::string(field->name->name);
+    t = field->type;
+  }
+  return at ? path + " + 1" : path;
+}
+
+// An address inside of a variable, or behind it. A pointer to the first element of an array has its name.
+std::string PrettyPrinter::address(const TemplateArg &a) {
+  const std::string entity = name(*a.decl);
+  const bool is_reference = a.type->isReference();
+  if (a.decl->kind != DeclKind::Variable || a.type->isMemberPointer())
+    return (is_reference ? "" : "&") + entity;
+  QualType t = a.decl->type;
+  if (t->isReference())
+    t = t.element();
+  const QualType to = a.type.element();
+  if (!is_reference && !a.value && t->isArray() && isSameObject(t.element(), to))
+    return entity;
+  const std::string path = designator(t, uint64_t(a.value), to);
+  // As clang does: with a part, also a base class, which is not shown, the variable has no qualifiers.
+  const bool is_whole = path.empty() && (to->isVoid() || isSameObject(t, to));
+  return (is_reference ? "" : "&") + (is_whole || !a.decl->name ? entity : std::string(a.decl->name->name)) + path;
+}
+
 std::string PrettyPrinter::arg(const TemplateArg &a, bool shows_type) {
   switch (a.kind) {
   case TemplateArg::Type:
@@ -71,7 +180,7 @@ std::string PrettyPrinter::arg(const TemplateArg &a, bool shows_type) {
   case TemplateArg::Integer: {
     const TypeKind kind = a.type->kind;
     if (a.type->isEnum()) {
-      u.decls.complete(static_cast<EnumDecl &>(*a.type->enumeration));
+      u.decls.complete(as<EnumDecl>(*a.type->enumeration));
       for (const EnumConstant *c : a.type->enumeration->constants)
         if (c->value == a.value)
           return name(*c);
@@ -97,7 +206,7 @@ std::string PrettyPrinter::arg(const TemplateArg &a, bool shows_type) {
                                          : "(" + type(a.type) + ")" + number;
   }
   case TemplateArg::Address:
-    return (a.type->isReference() ? "" : "&") + (a.decl ? name(*a.decl) : std::string("nullptr"));
+    return a.decl ? address(a) : "&nullptr";
   case TemplateArg::Object:
     return type(a.type.unqualified()) + "{...}";
   case TemplateArg::Template:
@@ -109,10 +218,14 @@ std::string PrettyPrinter::arg(const TemplateArg &a, bool shows_type) {
     return "<" + s + ">";
   }
   case TemplateArg::Tokens:
-    if (const auto it = written.find(a.text); it != written.end())
-      return it->second;
+    // Its text is "T1_2" for the third one of the second list.
+    if (a.param)
+      if (const TemplateParam *p = param(strtoull(a.text->name.data() + 1, nullptr, 10), a.param - 1); p && p->name)
+        return std::string(p->name->name);
     return a.param ? std::string(a.text->name) : "...";
   case TemplateArg::None:
+  case TemplateArg::Invalid:
+  case TemplateArg::Trees:
     break;
   }
   return "(no value)";
@@ -131,9 +244,9 @@ static bool isSimple(const ExprTree &e) {
   case ExprKind::Name:
     return isSimple(*e.name);
   case ExprKind::Unary:
-    return isSimple(*e.a);
+    return isSimple(*e.a());
   case ExprKind::Binary:
-    return isSimple(*e.a) && isSimple(*e.b);
+    return isSimple(*e.a()) && isSimple(*e.b());
   default:
     return false;
   }
@@ -178,7 +291,7 @@ bool PrettyPrinter::isDefault(const Template &tmpl, std::span<const TemplateArg>
   Cx outer;
   outer.env = t.env, outer.state = &scratch.state, outer.errors = &u.loud;
   Attempt attempt(outer);
-  std::vector<TemplateArg> all;
+  ArgList all;
   return u.templates.complete(attempt.cx, t, args.first(last), all, tmpl.loc) && !attempt.failed() &&
          all[last] == args.back();
 }
@@ -202,20 +315,25 @@ std::string PrettyPrinter::args(const Template &tmpl, std::span<const TemplateAr
 
 // What is in front of the name, with "::". Inline namespaces are left out.
 std::string PrettyPrinter::scopeOf(const Decl &d) {
-  const Function *f = d.kind == DeclKind::Record ? static_cast<const Record &>(d).function
-                      : d.kind == DeclKind::Enum ? static_cast<const Enum &>(d).function
+  const Function *f = d.kind == DeclKind::Record ? as<Record>(d).function
+                      : d.kind == DeclKind::Enum ? as<Enum>(d).function
                                                  : nullptr;
-  if (f)
-    return withParams(*f, *f->type.operator->()) + "::";
+  if (f) {
+    // The caller can be in the middle of another signature.
+    const DepthMask outer_lists = std::exchange(open_lists, 0);
+    const Token *const outer_tokens = tokens;
+    const std::string s = withParams(*f, as<Fn>(*f)) + "::";
+    open_lists = outer_lists, tokens = outer_tokens;
+    return s;
+  }
   const DeclScope *s = d.scope;
-  while (s && (!s->owner || s->kind == DeclScope::Template))
+  while (s && !s->owner)
     s = s->parent;
   if (!s)
     return "";
-  if (s->owner->kind == DeclKind::Namespace && s->owner->name &&
-      static_cast<const NamespaceDecl *>(s->owner)->is_inline)
+  if (s->owner->kind == DeclKind::Namespace && s->owner->name && as<NamespaceDecl>(s->owner)->is_inline)
     return scopeOf(*s->owner);
-  if (s->owner->kind == DeclKind::Enum && !static_cast<const Enum *>(s->owner)->is_scoped)
+  if (s->owner->kind == DeclKind::Enum && !as<Enum>(s->owner)->is_scoped)
     return scopeOf(*s->owner);
   return name(*s->owner) + "::";
 }
@@ -224,7 +342,7 @@ std::string PrettyPrinter::name(const Decl &d) {
   if (d.kind == DeclKind::Namespace && !d.name)
     return scopeOf(d) + "(anonymous namespace)";
   if (d.kind == DeclKind::Record) {
-    const Record &r = static_cast<const Record &>(d);
+    const Record &r = as<Record>(d);
     if (r.is_lambda)
       return place("lambda", r.loc);
     if (!r.name)
@@ -238,7 +356,7 @@ std::string PrettyPrinter::name(const Decl &d) {
   if (d.kind == DeclKind::Enum && !d.name)
     return scopeOf(d) + place("unnamed enum", d.loc);
   if (d.kind == DeclKind::Function) {
-    const Function &f = static_cast<const Function &>(d);
+    const Function &f = as<Function>(d);
     if (f.parent && f.parent->is_lambda)
       return scopeOf(*f.parent) + "(lambda)::operator()";
     const std::string scope = scopeOf(d);
@@ -259,11 +377,9 @@ std::string PrettyPrinter::withDeclarator(QualType t, std::string inner) {
     const std::string s = qualifiersOf(t.quals()) + base;
     return inner.empty() ? s : s + " " + inner;
   };
-  if (const auto it = written.find(t.raw()); it != written.end())
-    return with_name(it->second);
   switch (t->kind) {
   case TypeKind::Bool:
-    return with_name("bool");
+    return with_name(is_cxx || u.options.lang.standard >= LangOptions::C23 ? "bool" : "_Bool");
   case TypeKind::NullPtr:
     return with_name("std::nullptr_t");
   case TypeKind::Pointer:
@@ -287,13 +403,11 @@ std::string PrettyPrinter::withDeclarator(QualType t, std::string inner) {
     // The first bracket follows the element at once.
     const bool is_first = inner.empty() || inner[0] == '[';
     const bool is_dependent = !t->args.empty() && t->args[0].kind == TemplateArg::Tokens;
-    inner +=
-        "[" +
-        (is_dependent && t->args[0].param - 1 < params.size() ? std::string(params[t->args[0].param - 1].name->name)
-         : is_dependent                                       ? arg(t->args[0], false)
-         : t->is_unbounded || t->is_variable                  ? ""
-                                                              : std::to_string(t->count)) +
-        "]";
+    inner += "[" +
+             (is_dependent                        ? arg(t->args[0], false)
+              : t->is_unbounded || t->is_variable ? ""
+                                                  : std::to_string(t->count)) +
+             "]";
     const QualType element = t.element();
     return is_first && !element->isArray() && !element->isPointer() ? type(element) + inner
                                                                     : withDeclarator(element, inner);
@@ -304,11 +418,10 @@ std::string PrettyPrinter::withDeclarator(QualType t, std::string inner) {
       inner += (i ? ", " : "") + type(t->params[i]);
     if (t->is_variadic)
       inner += t->params.empty() ? "..." : ", ...";
+    else if (!is_cxx && t->has_prototype && t->params.empty())
+      inner += "void";
     inner += ")";
-    if (t->method_quals)
-      inner += " " + qualifiersOf(t->method_quals), inner.pop_back();
-    if (t->ref_qualifier)
-      inner += t->ref_qualifier == 1 ? " &" : " &&";
+    inner += suffixOf(*t.operator->());
     if (t.isNoexcept())
       inner += " noexcept";
     return withDeclarator(t.element(), inner);
@@ -316,6 +429,11 @@ std::string PrettyPrinter::withDeclarator(QualType t, std::string inner) {
   case TypeKind::Record:
   case TypeKind::Enum: {
     const Decl &d = t->isEnum() ? static_cast<const Decl &>(*t->enumeration) : *t->record;
+    if (!is_cxx)
+      return with_name((t->isEnum()           ? "enum "
+                        : t->record->is_union ? "union "
+                                              : "struct ") +
+                       (d.name ? std::string(d.name->name) : place("unnamed", d.loc)));
     // One of a function has only its name.
     const bool is_local = t->isEnum() ? t->enumeration->function != nullptr : t->record->function != nullptr;
     return with_name(is_local && d.name ? std::string(d.name->name) : name(d));
@@ -324,11 +442,13 @@ std::string PrettyPrinter::withDeclarator(QualType t, std::string inner) {
     return with_name("__attribute__((__vector_size__(" + std::to_string(t->count) + " * sizeof(" + type(t.element()) +
                      ")))) " + type(t.element()));
   case TypeKind::TemplateParam:
-    if (const uint32_t index = uint32_t(t->count); index < params.size() && params[index].name)
-      return with_name(params[index].is_invented ? "auto" : std::string(params[index].name->name));
+    if (const TemplateParam *p = param(t->count >> 32, uint32_t(t->count)); p && p->name)
+      return with_name(p->is_invented ? "auto" : std::string(p->name->name));
     return with_name("auto");
+  case TypeKind::TemplateId:
+    return with_name(std::string(t->decl->name->name) + args(as<Template>(*t->decl), t->args));
   case TypeKind::DependentTokens:
-    return with_name("<dependent type>");
+    return with_name(unknown_type);
   case TypeKind::PackExpansion:
     return withDeclarator(t.element(), inner) + "...";
   default:
@@ -338,52 +458,177 @@ std::string PrettyPrinter::withDeclarator(QualType t, std::string inner) {
   }
 }
 
-void PrettyPrinter::noteWritten(QualType t, const TypeTree *tree, const Token *base) {
-  for (; tree && t; tree = tree->element) {
-    if (tree->kind == TypeTreeKind::Name) {
-      if (t->kind == TypeKind::TemplateId || t->kind == TypeKind::DependentName)
-        written.emplace(t.raw(), (base[tree->extent.first - 1].is(Tok::Typename) ? "typename " : "") +
-                                     textOf(base, tree->extent));
-      return;
-    }
-    if (tree->kind == TypeTreeKind::Qualified)
-      continue;
-    if (tree->kind == TypeTreeKind::Array ? !t->isArray() : !t->isPointerLike())
-      return;
-    if (t->isArray() && !t->args.empty() && tree->value)
-      written.emplace(t->args[0].text, textOf(base, tree->value->extent));
-    t = t->element;
+// `inner` as in withDeclarator. The names and qualifiers are those of the source, while the type tells what is no name
+// there: a parameter with the type of an array or function is a pointer, and the name of a class template in itself
+// has arguments.
+std::string PrettyPrinter::written(QualType t, const TypeTree &tree, std::string inner, unsigned quals) {
+  quals |= tree.quals;
+  // Of an instance only the types are known.
+  if (tree.mask & listsBelow(29) & ~open_lists && tree.kind != TypeTreeKind::Auto)
+    return withDeclarator(t.with(quals), inner);
+  const TypeTree *const element = tree.element;
+  auto with_name = [&](std::string base) { return qualifiersOf(quals) + base + (inner.empty() ? "" : " " + inner); };
+  auto name_of = [&](QualType named, const Extent &extent) {
+    const std::string text = textOf(tokens, extent);
+    if (const Instance *i = named->isRecord() ? named->record->instance : nullptr;
+        i && i->from && named->record->name && text == named->record->name->name)
+      return text + args(*i->from, i->args);
+    if (named->kind == TypeKind::TemplateId && text == named->decl->name->name)
+      return type(named.unqualified());
+    return (extent.first && tokens[extent.first - 1].is(Tok::Typename) ? "typename " : "") + text;
+  };
+  auto auto_with = [&](const NameTree *constraint) {
+    return (constraint ? textOf(tokens, constraint->extent) + " " : "") + "auto";
+  };
+  const bool is_decayed = t->isPointer();
+  switch (tree.kind) {
+  case TypeTreeKind::Name:
+    if (is_decayed && tree.known && tree.known->isArray())
+      return withDeclarator(t, inner);
+    if (is_decayed && tree.known && tree.known->isFunction())
+      return textOf(tokens, tree.extent) + " *" + inner;
+    if (const DeclTree *param = tree.name->symbol ? tree.name->symbol->tree : nullptr;
+        param && param->kind == DeclTreeKind::TemplateParam && as<TemplateParamTree>(param)->is_invented)
+      return with_name(auto_with(as<TemplateParamTree>(param)->constraint));
+    return with_name(name_of(t, tree.extent));
+  case TypeTreeKind::Tag:
+    // C: the definition can be there.
+    if (!is_cxx)
+      break;
+    [[fallthrough]];
+  case TypeTreeKind::Decltype:
+  case TypeTreeKind::Transform:
+    return with_name(textOf(tokens, tree.extent));
+  case TypeTreeKind::Auto:
+    return with_name(tree.builtin == TypeKind::DecltypeAuto ? "decltype(auto)" : auto_with(tree.name));
+  case TypeTreeKind::Qualified:
+    if (tree.num_attributes)
+      break;
+    return written(t, *element, inner, quals);
+  case TypeTreeKind::Pointer:
+  case TypeTreeKind::LValueReference:
+  case TypeTreeKind::RValueReference:
+  case TypeTreeKind::MemberPointer: {
+    if (!t.element() || t->isArray() || t->isFunction())
+      break;
+    std::string own = qualifiersOf(quals);
+    if (!own.empty() && (inner.empty() || inner[0] == '(' || inner[0] == '['))
+      own.pop_back();
+    inner = (tree.kind == TypeTreeKind::Pointer           ? "*"
+             : tree.kind == TypeTreeKind::MemberPointer   ? name_of(t->params[0], tree.name->extent) + "::*"
+             : tree.kind == TypeTreeKind::LValueReference ? "&"
+                                                          : "&&") +
+            own + inner;
+    if (element->kind == TypeTreeKind::Array || element->kind == TypeTreeKind::Function)
+      inner = "(" + inner + ")";
+    return written(t.element(), *element, inner);
   }
+  case TypeTreeKind::Array:
+    if (is_decayed) {
+      const std::string own = qualifiersOf(tree.bracket_quals);
+      inner = "*" + (inner.empty() ? own.substr(0, own.size() - !own.empty()) : own) + inner;
+      if (element->kind == TypeTreeKind::Array)
+        inner = "(" + inner + ")";
+      return written(t.element(), *element, inner, quals);
+    }
+    if (!t->isArray())
+      break;
+    inner += "[" +
+             (!t->args.empty() && tree.value      ? textOf(tokens, tree.value->extent)
+              : t->is_unbounded || t->is_variable ? ""
+                                                  : std::to_string(t->count)) +
+             "]";
+    if (const TypeTreeKind of = element->kind;
+        inner[0] == '[' && of != TypeTreeKind::Array && of != TypeTreeKind::Pointer)
+      return written(t.element(), *element, "", quals) + inner;
+    return written(t.element(), *element, inner, quals);
+  case TypeTreeKind::Function: {
+    const QualType function = is_decayed ? t.element() : t;
+    if (!function->isFunction() || tree.function->named)
+      break;
+    inner = (is_decayed ? "(*" + inner + ")" : inner) + writtenParams(*function.operator->(), *tree.function) +
+            suffixOf(*function.operator->());
+    if (function.isNoexcept())
+      inner += " noexcept";
+    return written(function.element(), *element, inner);
+  }
+  default:
+    break;
+  }
+  return withDeclarator(t.with(quals), inner);
 }
 
-std::string PrettyPrinter::withParams(const Function &f, const Type &t) {
-  std::string s = name(f) + "(";
-  for (size_t i = 0; i != t.params.size(); ++i)
-    s += (i ? ", " : "") + type(t.params[i]);
+std::string PrettyPrinter::writtenParams(const Type &t, const FunctionTypeTree &tree) {
+  std::string s = "(";
+  for (size_t i = 0; i != t.params.size(); ++i) {
+    const TypeTree *const param = i < tree.params.size() ? tree.params[i]->type : nullptr;
+    const bool is_expansion = t.params[i]->kind == TypeKind::PackExpansion;
+    const QualType own = is_expansion ? t.params[i].element() : t.params[i];
+    s += (i ? ", " : "") + (param ? written(own, *param, "") : type(own)) + (is_expansion ? "..." : "");
+  }
   if (t.is_variadic)
     s += t.params.empty() ? "..." : ", ...";
+  else if (!is_cxx && t.has_prototype && t.params.empty())
+    s += "void";
   return s + ")";
 }
 
+const TypeTree *PrettyPrinter::treeOf(const Fn &f) {
+  const FunctionTree *tree = f.tree;
+  // A definition elsewhere can have other names for the parameters of the templates around it.
+  if (tree && tree->definition && !isInOpenClass(&f))
+    tree = tree->definition;
+  if (!tree || !tree->type || tree->type->kind != TypeTreeKind::Function || tree->type->function->named)
+    return nullptr;
+  tokens = &u.tokens[tree->base];
+  return tree->type;
+}
+
+std::string PrettyPrinter::withParams(const Function &f, const Fn &own) {
+  const std::string s = name(f);
+  const Type &t = *own.type.operator->();
+  const TypeTree *const tree = treeOf(own);
+  return s + writtenParams(t, tree ? *tree->function : FunctionTypeTree());
+}
+
+void PrettyPrinter::addParams(const Tmpl &t) {
+  const uint32_t depth = Templates::depthOf(t);
+  if (params.size() <= depth)
+    params.resize(depth + 1);
+  params[depth] = t.params;
+  open_lists |= listAt(depth);
+}
+
 std::string PrettyPrinter::function(const Function &f) {
-  const Template *tmpl = f.instance && f.instance->from ? f.instance->from : nullptr;
-  // The types as the template has them.
-  const Type &t = tmpl && tmpl->function ? *tmpl->function->type.operator->() : *f.type.operator->();
-  if (tmpl)
-    params = tmpl->params;
-  if (const FunctionTree *tree = tmpl && tmpl->function ? static_cast<const Fn *>(tmpl->function)->tree : nullptr;
-      tree && tree->type && tree->type->kind == TypeTreeKind::Function) {
-    noteWritten(t.element, tree->type->element, &u.tokens[tree->base]);
-    for (size_t i = 0; i != std::min(t.params.size(), tree->type->function->params.size()); ++i)
-      noteWritten(t.params[i], tree->type->function->params[i]->type, &u.tokens[tree->base]);
+  Tmpl *const tmpl = f.instance && f.instance->from ? &u.templates.templateOf(*f.instance->from) : nullptr;
+  // The types as the templates around have them.
+  Fn *own = as<Fn>(const_cast<Function *>(&f));
+  const bool is_specialized = f.instance && f.instance->is_explicit_specialization;
+  if (tmpl && tmpl->function && !is_specialized)
+    own = as<Fn>(tmpl->function);
+  if (own->tree && !is_specialized)
+    if (const Encoding::OpenFunction open = u.encoding.openOf(*own, tmpl); open.function) {
+      own = open.function;
+      if (open.tmpl)
+        addParams(*open.tmpl);
+      for (const Class *o = open.around; o && o->is_open; o = Templates::classAround(o->scope))
+        if (o->tmpl)
+          addParams(*o->tmpl);
+    }
+  const Type &t = *own->type.operator->();
+  std::string s = withParams(f, *own) + suffixOf(t);
+  if (f.function_kind != FunctionKind::Constructor && f.function_kind != FunctionKind::Destructor) {
+    const TypeTree *const tree = treeOf(*own);
+    const TypeTree *const result = !tree                                         ? nullptr
+                                   : f.function_kind == FunctionKind::Conversion ? own->tree->converted()
+                                                                                 : tree->element;
+    if (f.parent && f.parent->is_lambda)
+      s = "auto " + s;
+    else if (result && result->kind != TypeTreeKind::Decltype)
+      s = written(t.element, *result, s);
+    else
+      s = f.has_deduced_result ? "auto " + s : withDeclarator(t.element, s);
   }
-  std::string s = withParams(f, t);
-  if (t.method_quals)
-    s += " " + qualifiersOf(t.method_quals), s.pop_back();
-  if (t.ref_qualifier)
-    s += t.ref_qualifier == 1 ? " &" : " &&";
-  if (f.function_kind != FunctionKind::Constructor && f.function_kind != FunctionKind::Destructor)
-    s = f.has_deduced_result ? "auto " + s : withDeclarator(t.element, s);
   if (f.is_virtual || (f.is_static_member && !f.hasExplicitObject()))
     s = (f.is_virtual ? "virtual " : "static ") + s;
 
@@ -392,15 +637,18 @@ std::string PrettyPrinter::function(const Function &f) {
     if (!instance || !instance->from || instance->is_explicit_specialization)
       return;
     const TemplateParams params = instance->from->params;
-    // A class has the names of its definition.
-    const TemplateTree *tree = static_cast<const Tmpl *>(instance->from)->tree;
-    const TemplateTree *const definition = tree && !shows_type ? tree->definition : nullptr;
+    // Those of the definition, as treeOf() has them.
+    const TemplateTree *tree = as<Tmpl>(instance->from)->tree;
+    const TemplateTree *const definition = tree && !(shows_type && isInOpenClass(own)) ? tree->definition : nullptr;
     for (size_t i = 0; i != std::min(params.size(), instance->args.size()); ++i) {
       const Identifier *name =
           definition && i < definition->params.size() ? definition->params[i]->name : params[i].name;
-      if (name && !params[i].is_invented)
+      std::string shown(name ? name->name : std::string_view());
+      if (params[i].is_invented)
+        shown = name ? shown + ":auto" : "auto:" + std::to_string(i + 1);
+      if (!shown.empty())
         values +=
-            (values.empty() ? "" : ", ") + std::string(name->name) + " = " +
+            (values.empty() ? "" : ", ") + shown + " = " +
             arg(instance->args[i], shows_type || (params[i].kind == TemplateParam::Value && params[i].type->isAuto()));
     }
   };
@@ -409,7 +657,7 @@ std::string PrettyPrinter::function(const Function &f) {
       return;
     self(self, scope->parent);
     if (scope->kind == DeclScope::Class)
-      add(static_cast<const Record *>(scope->owner)->instance, false);
+      add(as<Record>(scope->owner)->instance, false);
   };
   if (f.parent)
     add_classes(add_classes, f.scope);

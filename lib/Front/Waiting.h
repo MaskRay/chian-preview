@@ -35,12 +35,12 @@ struct Waiting {
     uint32_t late_order = 0;
     bool is_read = false;
   };
-  std::vector<State> states;
+  OwnedVec<State> states;
   // The rest is for members. How many numbers they need behind the class, and the last one in it, or 0.
   uint32_t num_late = 0, end_order = 0;
   unsigned depth = 0;
   // Until the outermost class ends: what sees all of it.
-  std::vector<Delayed> *delayed = nullptr;
+  OwnedVec<Delayed> *delayed = nullptr;
   // Those that were read, but are not in ClassTree::members.
   std::vector<DeclTree *> members;
   // Of a namespace, for Unit::readDefinitions alone: classes that were declared before, and functions defined outside

@@ -1,0 +1,65 @@
+// Declarations and bodies in headers are read when something uses them. With -fno-lazy-declarations they are read
+// where they are, with the same object and the same errors for what is used. The object is the same, too, with
+// -fskip-unused-declarations, which reads less.
+// RUN: lamvil++ -std=c++20 -fno-clang -c %s -o %t.o && lamvil++ -std=c++20 -fno-clang -fno-lazy-declarations -c %s -o %t.all.o
+// RUN: cmp %t.o %t.all.o && lamvil++ %t.o -o %t && %t
+// RUN: lamvil++ -std=c++20 -fno-clang -fskip-unused-declarations -c %s -o %t.used.o && cmp %t.o %t.used.o
+// RUN: not lamvil++ -std=c++20 -fno-clang -DWRONG -fsyntax-only %s 2> %t.err
+// RUN: not lamvil++ -std=c++20 -fno-clang -DWRONG -fsyntax-only -fno-lazy-declarations %s 2> %t.all.err
+// RUN: cmp %t.err %t.all.err && FileCheck %s < %t.err
+
+// A declaration that nothing uses is not looked at, unless all are read where they are.
+// RUN: lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only %s
+// RUN: not lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only -fno-lazy-declarations %s 2>&1 | FileCheck %s --check-prefix=UNUSED
+
+#include "Inputs/unread.h"
+# 1 "system.h" 1 3
+namespace lib {
+enum { Unused };
+enum Color { Red, Green };
+typedef int Int;
+struct Late;
+template <class T> T twice(T x) { return x + x; }
+static inline int count(Color c) { return c + 1; }
+inline int shared = 3;
+struct Box {
+  using value_type = Int;
+  value_type v;
+  value_type get() const { return v; }
+  template <class T> T as() const { return T(v); }
+  static int zero() { return 0; }
+  int later() const;
+};
+inline int Box::later() const { return v + 1; }
+// "inline" behind the class: the virtual table is made here, too.
+struct Virtual { virtual int f() const; };
+inline int Virtual::f() const { return 6; }
+struct Late { int n; };
+#ifdef UNUSED
+void broken(Missing);
+#endif
+}
+# 1 "user.h" 1
+struct User {
+  int v;
+  int get() const { return v; }
+  int deleted() = delete;
+};
+inline int unused(int x) { return x; }
+inline int half(int x) { return x / 2; }
+# 40 "lazy-declarations.cpp" 2
+
+int main() {
+  lib::Box b{20};
+  lib::Late late{1};
+  User u{4};
+#ifdef WRONG
+  // CHECK: lazy-declarations.cpp:47:{{.*}}deleted
+  u.deleted();
+#endif
+  // UNUSED: system.h:{{.*}}Missing
+  auto same = [](int x) { return x; };
+  return !(lib::twice(b.get()) + lib::count(lib::Green) + lib::shared + b.as<long>() + lib::Box::zero() + b.later() +
+               late.n + same(half(u.get())) + lib::Virtual().f() ==
+           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6);
+}

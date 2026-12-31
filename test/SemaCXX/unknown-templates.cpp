@@ -12,3 +12,8 @@ void Foo9<int>::x() {} // expected-error {{no template named 'Foo9}}
 namespace n {
 struct K;
 }
+
+// Before C++20 "concept" is a name like others.
+int concept;
+struct Named { int concept; } named = {concept};
+template <class T> concept Always = true; // expected-error {{unknown type name 'concept'}}

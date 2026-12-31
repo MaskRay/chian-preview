@@ -64,11 +64,11 @@ std::nullptr_t Parser::stop(const Token *at) {
   return nullptr;
 }
 
-std::nullptr_t Parser::fail(const Token *at, std::string message, bool may_follow) {
+std::nullptr_t Parser::fail(const Token *at, std::string message) {
   if (!is_failed && !trial_depth && has_noted)
     u.loud.silence();
   else if (!is_failed && !trial_depth)
-    u.error(at->loc, std::move(message), may_follow);
+    u.error(at->loc, std::move(message));
   return stop(at);
 }
 
@@ -110,18 +110,21 @@ void Parser::find(const Token *at, std::string message) {
     return findings.push_back({at, std::move(message)});
   if (is_failed || !u.loud.goOn())
     return;
-  u.error(at->loc, std::move(message), /*may_follow=*/false);
+  u.error(at->loc, std::move(message));
   if (!u.loud.goOn())
     stop(at);
 }
 
-std::nullptr_t Parser::failFor(const NameTree &n, std::string message) {
+bool Parser::isBroken(const NameTree &n) const {
+  return u.isBroken(n.id) ||
+         (n.scope() && !u.broken.empty() && u.isAnyBroken({wordsOf(*n.scope())}, /*is_lookup=*/true));
+}
+
+std::nullptr_t Parser::failFor(const NameTree &n, std::string message, bool is_tag) {
   // An error in a class says nothing about its constructors, although they have its name.
-  const bool follows =
-      n.function_kind != FunctionKind::Constructor && n.function_kind != FunctionKind::Destructor && u.isBroken(n.id) &&
-      (!message.starts_with("no ") || message.starts_with("no member") || message.starts_with("no function"));
-  return n.mask & HasError || follows ? failSilently()
-                                      : fail(&tokens[base + n.extent.at], std::move(message), /*may_follow=*/false);
+  const bool follows = !is_tag && n.function_kind != FunctionKind::Constructor &&
+                       n.function_kind != FunctionKind::Destructor && u.isBroken(n.id);
+  return n.mask & HasError || follows ? failSilently() : fail(&tokens[base + n.extent.at], std::move(message));
 }
 
 std::nullptr_t Parser::expected(const char *what) {
@@ -156,7 +159,9 @@ bool Parser::expect(Tok k) {
 // At the end of the token in front of t.
 void Parser::noteSemicolon(const char *behind) {
   const SourceLoc loc = t[-1].length != Token::long_text ? t[-1].loc + t[-1].length : t->loc;
-  const std::string message = std::string("expected ';'") + (behind ? std::string(" after ") + behind : "");
+  const std::string message = std::string("expected ';'") + (!behind            ? ""
+                                                             : behind[0] == ' ' ? behind
+                                                                                : std::string(" after ") + behind);
   if (!is_failed && !(has_noted ? u.loud.goOn() : reportAt(loc, message)))
     stop(t);
 }
@@ -172,7 +177,14 @@ bool Parser::expectSemicolon(Ending ending) {
     next(), next();
     return true;
   }
-  noteSemicolon(ending == Ending::Expression ? "expression" : nullptr);
+  const Scope::Kind in = declarationScope()->kind;
+  const char *const behind = ending == Ending::Expression    ? "expression"
+                             : ending == Ending::Member      ? " at end of declaration list"
+                             : ending != Ending::Declaration ? nullptr
+                             : in == Scope::Namespace        ? "top level declarator"
+                             : in == Scope::Class            ? " at end of declaration list"
+                                                             : " at end of declaration";
+  noteSemicolon(behind);
   if (is_failed)
     return false;
   if (ending == Ending::Stays || ending == Ending::Expression ||
@@ -192,10 +204,6 @@ bool Parser::expectSemicolon(Ending ending) {
 const Token *Parser::after(const Token *open) const {
   return open->is(Tok::LParen) || open->is(Tok::LBrace) || open->is(Tok::LBracket) ? &tokens[open->match] + 1
                                                                                    : open + !open->is(Tok::Eof);
-}
-
-bool Parser::atGreater() const {
-  return at(Tok::Greater) || at(Tok::GreaterGreater) || at(Tok::GreaterEqual) || at(Tok::GreaterGreaterEqual);
 }
 
 bool Parser::expectGreater() {
@@ -333,7 +341,7 @@ bool Parser::Recovery::recover() {
   goBack();
   p.is_greater_end = p.is_single_linkage = p.is_own_name = false;
   if (p.delayed)
-    p.delayed->resize(num_delayed);
+    p.delayed->shrink(num_delayed);
   const Token *const end = p.resume_at ? p.resume_at : p.afterError(start);
   p.resume_at = nullptr;
   declareNames(end);
@@ -371,7 +379,7 @@ Parser::Trial::~Trial() {
   if (function && p.u.num_lasting == num_lasting)
     function->num_slots = slots;
   if (delayed)
-    delayed->erase(delayed->begin() + num_delayed, delayed->end());
+    delayed->shrink(num_delayed);
   if (invented)
     invented->resize(num_invented);
   if (p.u.num_lasting != num_lasting)
@@ -467,6 +475,9 @@ bool Parser::checkSpecifiersInC(const Specifiers &s, const Declarator *d, const 
   const bool is_function = d && d->function && d->type->kind == TypeTreeKind::Function;
   if (s.is_inline && !(is_function && s.storage != Storage::Typedef) && !wrong("'inline' can only appear on functions"))
     return false;
+  if (s.is_noreturn && !(is_function && s.storage != Storage::Typedef) &&
+      !note(wordOf(s, {Tok::Noreturn}), noFunction(Tok::Noreturn)))
+    return false;
   if (is_function && s.storage == Storage::Typedef && at(Tok::LBrace))
     return fail(d->at, "function definition declared 'typedef'"), false;
   if (s.is_thread && d && !is_function && isLocalScope() && s.storage != Storage::Static &&
@@ -505,7 +516,8 @@ bool Parser::checkSpecifiersInC(const Specifiers &s, const Declarator *d, const 
 static bool isLasting(SymbolKind kind, const DeclTree *tree) {
   if (kind != SymbolKind::Variable || !tree)
     return kind != SymbolKind::Typedef;
-  const Specifiers *const s = as<VariableTree>(tree)->specifiers;
+  const Specifiers *const s =
+      tree->kind == DeclTreeKind::Binding ? as<BindingTree>(tree)->specifiers : as<ValueTree>(tree)->specifiers;
   return s && (s->storage == Storage::Static || s->storage == Storage::Extern || s->is_thread);
 }
 
@@ -534,7 +546,7 @@ Symbol *Parser::declare(SymbolKind kind, Identifier *name, DeclTree *tree, Scope
   case Scope::Params:
     // The first typedef for a type of a namespace needs no frame, so the parser knows the instances for it.
     if (kind == SymbolKind::Typedef && lang.isCXX() && !s->is_templated && tree && !as<TypedefTree>(tree)->type->mask &&
-        tree->attributes.empty() && !in->find(name))
+        tree->attributes().empty() && !in->find(name))
       break;
     s->is_local = true;
     s->setFunction(function);
@@ -573,12 +585,6 @@ Symbol *Parser::declare(SymbolKind kind, Identifier *name, DeclTree *tree, Scope
 //===----------------------------------------------------------------------===//
 // Lookup
 //===----------------------------------------------------------------------===//
-
-Symbol *Parser::targetOf(Symbol *s) {
-  while (s && s->kind == SymbolKind::Using && s->target())
-    s = s->target();
-  return s;
-}
 
 bool Parser::fits(const Symbol &declared, Want want) {
   const Symbol &s = *targetOf(const_cast<Symbol *>(&declared));
@@ -645,14 +651,14 @@ void Parser::findInNamespace(Scope &s, const Identifier *id, Want want, SmallVec
   visited.push_back(&s);
   if (Symbol *own = visible(newestIn(s, id), want))
     found.push_back(own);
-  for (const Nominated &n : s.nominated)
+  for (const Nominated &n : s.nominated())
     if (!n.order)
       findInNamespace(*n.scope, id, want, found, visited, false);
   if (!with_directives || found.size() != num_found)
     return;
   // Neither it nor its inline namespaces have the name.
   for (size_t i = first, end = visited.size(); i != end; ++i)
-    for (const Nominated &n : visited[i]->nominated)
+    for (const Nominated &n : visited[i]->nominated())
       if (n.order && n.order <= u.num_orders)
         findInNamespace(*n.scope, id, want, found, visited, true);
 }
@@ -691,7 +697,7 @@ Symbol *Parser::join(std::span<Symbol *const> found) {
 Symbol *Parser::importIn(Class &c, Symbol *s) {
   if (s->kind != SymbolKind::Using || s->target() || !s->tree || as<UsingTree>(s->tree)->is_expansion)
     return s;
-  Errors errors;
+  Errors errors(u);
   Scratch scratch;
   Cx cx;
   cx.state = &scratch.state, cx.errors = &errors, cx.base = &tokens[s->tree->base], cx.ignores_access = true;
@@ -725,16 +731,16 @@ Symbol *Parser::findInClass(Class &c, const Identifier *id, Want want, Class *&i
   Symbol *found = nullptr;
   Class *in_other = nullptr;
   for (const BaseClass &b : c.bases)
-    if (Symbol *s = findInClass(static_cast<Class &>(*b.record), id, want, found ? in_other : in); !found)
+    if (Symbol *s = findInClass(as<Class>(*b.record), id, want, found ? in_other : in); !found)
       found = s;
     else if (s)
-      in_two_bases |= targetOf(s) != targetOf(found);
+      in_two_bases |= s != found;
   return found;
 }
 
 static bool isAround(const ClassTree &outer, const ClassTree &c) {
   for (const Scope *s = c.scope; s; s = s->parent) {
-    const Scope *const in = s->real ? s->real : s;
+    const Scope *const in = s->real() ? s->real() : s;
     if (in->kind == Scope::Class && (in->owner == &outer || as<ClassTree>(in->owner)->definition == outer.definition))
       return true;
   }
@@ -772,7 +778,7 @@ Symbol *Parser::findInTree(ClassTree &c, const Identifier *id, Want want, Class 
     else
       is_open = true;
     if (found && s)
-      in_two_bases |= targetOf(s) != targetOf(found);
+      in_two_bases |= s != found;
     else if (!found)
       found = s, is_unknown |= is_open;
   }
@@ -797,6 +803,16 @@ Symbol *Parser::createSymbolOf(const Scope &s, const Identifier *id) {
   return nullptr;
 }
 
+// In the template parameters of the declaration that entered the scope `s`. They hide the names of the namespaces that
+// were entered with it.
+Symbol *Parser::findInLists(const Scope &s, const Identifier *id, Want want) {
+  if (s.real())
+    for (Scope *p = s.parent; p && (p->kind != Scope::Namespace || p->real()); p = p->parent)
+      if (Symbol *own = p->kind == Scope::TemplateParams ? visible(p->find(id), want) : nullptr)
+        return own;
+  return nullptr;
+}
+
 // Of a name without a scope.
 Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
   in = nullptr, local_class = nullptr, is_ambiguous = in_two_bases = false;
@@ -805,7 +821,8 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
       Symbol *found = s->kind == Scope::Class ? nullptr : s->find(id);
       if (!found && s->has_waiting_params)
         found = createSymbolOf(*s, id);
-      if (found && (found = visible(found, want)))
+      // Tags have names of their own, so that nothing but itself can hide a declaration.
+      if (found && (found = want == Want::Any && !found->is_hidden ? found : visible(found, want)))
         return found;
     }
     return nullptr;
@@ -813,7 +830,7 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
   // Using-directives seen so far; what they name shows in the innermost namespace around both.
   SmallVector<Scope *> nominated;
   for (Scope *here = scope; here; here = here->parent) {
-    Scope *const s = here->real ? here->real : here;
+    Scope *const s = here->real() ? here->real() : here;
     switch (s->kind) {
     case Scope::Class: {
       if (!lang.isCXX())
@@ -821,10 +838,8 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
       bool is_unknown = false;
       auto &c = *as<ClassTree>(s->owner);
       // The parameters of a member template that is defined outside of its class hide the members.
-      for (Scope *p = here->real ? here->parent : nullptr; p && p->kind != Scope::Namespace; p = p->parent)
-        if (Symbol *own = p->kind == Scope::TemplateParams ? visible(p->find(id), want) : nullptr;
-            own && own->depth >= c.depth)
-          return own;
+      if (Symbol *own = findInLists(*here, id, want); own && own->depth >= c.depth)
+        return own;
       // Only the analysis knows the implicit members. Each class has an operator=, which hides those around.
       if (const Scope *const own = c.definition ? c.definition->inner : c.inner; own && !c.is_lambda) {
         if (id == id_assign)
@@ -834,8 +849,8 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
       }
       // Nothing names the operator of a lambda.
       Symbol *found = c.is_lambda ? nullptr : findInTree(c, id, want, in, is_unknown);
-      if (is_unknown && here->instance)
-        if (Symbol *const known = findInClass(*here->instance, id, want, in))
+      if (is_unknown && here->instance())
+        if (Symbol *const known = findInClass(*here->instance(), id, want, in))
           return known;
       if (found)
         return is_ambiguous = in_two_bases && isAmbiguousIn({ScopeRef::Tree, nullptr, &c}, id, want), found;
@@ -844,12 +859,20 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
       break;
     }
     case Scope::Namespace: {
+      if (Symbol *own = findInLists(*here, id, want))
+        return own;
       SmallVector<Symbol *> found;
       SmallVector<Scope *> visited;
       findInNamespace(*s, id, want, found, visited, false);
-      for (const Nominated &n : s->nominated)
-        if (n.order && n.order <= u.num_orders)
-          nominated.push_back(n.scope);
+      // Also in its unnamed and inline namespaces.
+      auto add_nominated = [&](auto &self, const Scope &in) -> void {
+        for (const Nominated &n : in.nominated())
+          if (!n.order)
+            self(self, *n.scope);
+          else if (n.order <= u.num_orders && std::ranges::find(nominated, n.scope) == nominated.end())
+            nominated.push_back(n.scope);
+      };
+      add_nominated(add_nominated, *s);
       auto encloses = [&](const Scope *inner) {
         while (inner && inner != s)
           inner = inner->parent;
@@ -857,9 +880,7 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
       };
       for (size_t i = 0; i != nominated.size(); ++i) {
         Scope &other = *nominated[i];
-        for (const Nominated &n : other.nominated)
-          if (n.order && std::find(nominated.begin(), nominated.end(), n.scope) == nominated.end())
-            nominated.push_back(n.scope);
+        add_nominated(add_nominated, other);
         if (encloses(&other))
           findInNamespace(other, id, want, found, visited, false);
       }
@@ -873,7 +894,7 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
         found = createSymbolOf(*s, id);
       if (found && (found = visible(found, want)))
         return found;
-      for (const Nominated &n : s->nominated)
+      for (const Nominated &n : s->nominated())
         nominated.push_back(n.scope);
     }
   }
@@ -943,6 +964,8 @@ bool Parser::namesTemplate(Symbol *s, bool only_types) {
 }
 
 bool Parser::namesType(Symbol *s) {
+  if (!lang.isCXX())
+    return s && (s->kind == SymbolKind::Typedef || s->kind == SymbolKind::Class || s->kind == SymbolKind::Enum);
   const Symbol *target = targetOf(s);
   if (!target)
     return false;
@@ -976,8 +999,18 @@ static bool isKnownVariable(const Symbol &s) {
   const auto &v = *as<ValueTree>(s.tree);
   if (!v.type || v.type->mask || (v.type->quals & QualType::Const) || (v.specifiers && v.specifiers->is_constexpr))
     return false;
+  const bool is_param = s.tree->kind == DeclTreeKind::Param;
   const TypeTree *type = v.type;
-  while (type->kind == TypeTreeKind::Pointer)
+  if (type->kind == TypeTreeKind::Qualified && !is_param)
+    return false;
+  // Another reference can be constant.
+  const bool is_reference = type->kind == TypeTreeKind::LValueReference || type->kind == TypeTreeKind::RValueReference;
+  if (is_reference && (is_param || (v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame))))
+    type = type->element;
+  // The mask of the type has those of the class, the parameters and the bound.
+  while (type->kind == TypeTreeKind::Pointer || type->kind == TypeTreeKind::Qualified ||
+         type->kind == TypeTreeKind::MemberPointer || (type->kind == TypeTreeKind::Function && type->element) ||
+         (type->kind == TypeTreeKind::Array && type->value))
     type = type->element;
   // auto has the type of an initializer that depends on no parameter.
   if (type->kind == TypeTreeKind::Auto)
@@ -1009,6 +1042,8 @@ DepthMask Parser::maskOfThis(const Symbol *named) const {
 
 DepthMask Parser::maskOf(const Symbol *declared) const {
   const Symbol *s = declared;
+  if (!lang.isCXX())
+    return (s->is_local ? UsesFrame : 0) | (s->is_broken ? HasError : 0);
   switch (s->kind) {
   case SymbolKind::TypeParam:
   case SymbolKind::ValueParam:
@@ -1032,8 +1067,6 @@ DepthMask Parser::maskOf(const Symbol *declared) const {
         mask = (mask & HasError) | (of_type & ~HasPack);
     if (s->is_local)
       mask |= UsesFrame | (s->is_pack ? HasPack : 0);
-    if (!lang.isCXX())
-      return mask;
     // Members of a local class need the frame that has it, and so do those of closures.
     for (const Scope *c = s->scope; c && !(mask & UsesFrame); c = c->parent)
       if (c->kind == Scope::Class && as<ClassTree>(c->owner)->function)
@@ -1049,7 +1082,7 @@ DepthMask Parser::maskOf(const Symbol *declared) const {
 QualType Parser::knownType(const TypeTree &type, const FunctionTree *in) {
   if (type.mask & ~UsesFrame)
     return QualType();
-  Errors errors;
+  Errors errors(u);
   Scratch scratch;
   Cx cx;
   cx.state = &scratch.state, cx.errors = &errors, cx.base = &tokens[base], cx.ignores_access = true;
@@ -1060,8 +1093,8 @@ QualType Parser::knownType(const TypeTree &type, const FunctionTree *in) {
   return type.mask && errors.has_failed ? QualType() : known;
 }
 
-void Parser::makeWeak(Symbol &symbol) {
-  Errors errors;
+Entity *Parser::externalOf(Symbol &symbol) {
+  Errors errors(u);
   Scratch scratch;
   Cx cx;
   cx.state = &scratch.state, cx.errors = &errors;
@@ -1069,9 +1102,16 @@ void Parser::makeWeak(Symbol &symbol) {
   u.lookup.add(cx, &symbol, nullptr, found);
   // Not one of several overloads.
   Decl *const d = found.size() == 1 ? found[0] : nullptr;
-  if (d && ((d->kind == DeclKind::Function && u.decls.typed(static_cast<Fn &>(*d))) ||
-            (d->kind == DeclKind::Variable && u.decls.typed(static_cast<Var &>(*d)))))
-    static_cast<Entity *>(d)->attrs.weak |= static_cast<Entity *>(d)->linkage != Linkage::Internal;
+  const bool is_known = d && ((d->kind == DeclKind::Function && u.decls.typed(as<Fn>(*d))) ||
+                              (d->kind == DeclKind::Variable && u.decls.typed(as<Var>(*d))));
+  return is_known && as<Entity>(d)->linkage != Linkage::Internal ? as<Entity>(d) : nullptr;
+}
+
+std::string_view Parser::asmName(std::string_view name) {
+  // Elsewhere symbols are named without the underscore that they have in Mach-O.
+  if (!u.options.target.isMacOS())
+    return name;
+  return name.starts_with('_') ? name.substr(1) : u.arena.save("\1" + std::string(name));
 }
 
 QualType Parser::knownType(const NameTree &name) {
@@ -1084,7 +1124,7 @@ QualType Parser::knownType(const NameTree &name) {
 Parser::ScopeRef Parser::scopeOf(QualType known) {
   ScopeRef r;
   if (known && known->isEnum())
-    r.kind = ScopeRef::Enum, r.enumeration = static_cast<EnumDecl *>(known->enumeration)->tree;
+    r.kind = ScopeRef::Enum, r.enumeration = as<EnumDecl>(known->enumeration)->tree;
   else if (Class *c = known ? u.type_trees.classOf(known) : nullptr)
     r.kind = ScopeRef::Instance, r.cls = c;
   return r;
@@ -1149,13 +1189,13 @@ ClassTree *Parser::ownTree(Symbol &tmpl, std::span<const ArgTree> args) {
 
 // The same for a member template that was specialized for the instance `in`.
 ClassTree *Parser::ownTreeIn(Class &in, Symbol &tmpl, std::span<const ArgTree> args) {
-  Errors errors;
+  Errors errors(u);
   Cx cx;
   cx.errors = &errors, cx.base = &tokens[base];
-  Decl *const d = front::targetOf(u.lookup.entityOf(cx, tmpl, &in));
+  Decl *const d = hir::targetOf(u.lookup.entityOf(cx, tmpl, &in));
   if (!own_lists || !d || d->kind != DeclKind::Template)
     return nullptr;
-  TemplateTree &tree = *static_cast<Tmpl &>(*d).tree;
+  TemplateTree &tree = *as<Tmpl>(*d).tree;
   for (const TemplateList &list : *own_lists) {
     if (list.params.empty())
       continue;
@@ -1170,11 +1210,12 @@ ClassTree *Parser::ownTreeIn(Class &in, Symbol &tmpl, std::span<const ArgTree> a
 // template <class T> using B = A<T>; The names of B are those of A.
 Symbol *Parser::behindAlias(Symbol *s) {
   while (s && s->kind == SymbolKind::Template && patternOf(*s) && patternOf(*s)->kind == DeclTreeKind::Typedef) {
-    const TypeTree &type = *as<TypedefTree>(patternOf(*s))->type;
-    if (type.kind != TypeTreeKind::Name || !type.name->has_args || type.name->in() ||
-        !isOwnArgs(type.name->args(), as<TemplateTree>(s->tree)->params))
+    // __make_integer_seq has none.
+    const TypeTree *type = as<TypedefTree>(patternOf(*s))->type;
+    if (!type || type->kind != TypeTreeKind::Name || !type->name->has_args || type->name->in() ||
+        !isOwnArgs(type->name->args(), as<TemplateTree>(s->tree)->params))
       break;
-    s = targetOf(type.name->symbol);
+    s = targetOf(type->name->symbol);
   }
   return s;
 }
@@ -1358,17 +1399,25 @@ void Parser::parsePragma() {
       next();
       if (!accept(Tok::LParen) || (!at(Tok::Identifier) && !at(Tok::Default)) || !peek().is(Tok::RParen))
         return skip_line();
-      visibility_stack.push_back(visibility);
+      visibility_stack.push(visibility);
       visibility = word() == "hidden" || word() == "internal" ? 3 : word() == "protected" ? 4 : 1;
     } else if (word() == "pop" && !visibility_stack.empty()) {
       visibility = visibility_stack.back();
-      visibility_stack.pop_back();
+      visibility_stack.pop();
     }
   } else if (kind == "weak" && !peek().is(Tok::Equal)) {
     if (at(Tok::Identifier)) {
-      u.weak_names.push_back(t->ident);
+      u.weak_names.push(t->ident);
       if (Symbol *s = lang.isCXX() ? u.global.find(t->ident) : nullptr)
-        makeWeak(*s);
+        if (Entity *e = externalOf(*s))
+          e->attrs.weak = true;
+    }
+  } else if (kind == "redefine_extname") {
+    if (at(Tok::Identifier) && peek().is(Tok::Identifier)) {
+      u.new_names.emplace_back(t->ident, asmName(peek().ident->name));
+      if (Symbol *s = u.global.find(t->ident))
+        if (Entity *e = externalOf(*s))
+          u.redefineName(*e);
     }
   } else if (kind == "clang" && word() == "attribute") {
     next();
@@ -1430,18 +1479,19 @@ bool Parser::parseAttributePragma() {
     all.insert(all.end(), g.attributes.begin(), g.attributes.end());
   pushed_attributes = all.empty() ? 0 : u.pushed_attributes.size();
   if (!all.empty())
-    u.pushed_attributes.push_back(save(all));
+    u.pushed_attributes.push(save(all));
   return true;
 }
 
 // What the declaration says itself wins, so it is behind the pushed ones.
 void Parser::saveAttributes(FunctionTree &f, std::span<const AttributeTree> own) {
-  f.pushed_attributes = pushed_attributes;
-  f.attributes = u.pushed_attributes[pushed_attributes];
+  const AttributeTrees pushed = u.pushed_attributes[pushed_attributes];
+  if (pushed_attributes)
+    f.ownRare(arena).pushed_attributes = pushed_attributes;
   if (own.empty())
-    return;
-  std::vector<AttributeTree> all(f.attributes.begin(), f.attributes.end());
+    return f.setAttributes(pushed, arena);
+  std::vector<AttributeTree> all(pushed.begin(), pushed.end());
   all.insert(all.end(), own.begin(), own.end());
-  f.attributes = save(all);
+  f.setAttributes(save(all), arena);
 }
 } // namespace lamvil::front

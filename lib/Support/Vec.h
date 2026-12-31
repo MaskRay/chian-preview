@@ -35,13 +35,21 @@ template <class T, class Id = uint32_t> class Vec {
 
   // Out of line, as it is rare and push() is everywhere.
   template <class A> [[gnu::noinline]] void grow(A &a, uint32_t min) {
-    assert((!allocator || allocator == a.identity()) && "grown with another allocator");
 #ifndef NDEBUG
     allocator = a.identity();
 #endif
     size_t size = std::bit_ceil(std::max(size_t(min) * sizeof(T), size_t(64)));
+    setUsedBytes(data, bytes(), count * sizeof(T), bytes());
     data = static_cast<T *>(a.grow(data, bytes(), size));
+    setUsedBytes(data, size, size, count * sizeof(T));
     capacity = size / sizeof(T);
+  }
+  template <class A> void checkAllocator([[maybe_unused]] const A &a) const {
+    assert((!allocator || allocator == a.identity()) && "not the allocator of the array");
+  }
+  void setSize(uint32_t n) {
+    setUsedBytes(data, bytes(), count * sizeof(T), n * sizeof(T));
+    count = n;
   }
 
 public:
@@ -60,6 +68,7 @@ public:
 #endif
   }
   template <class A> void release(A &a) {
+    checkAllocator(a);
     if (data)
       a.release(data, bytes());
     *this = Vec();
@@ -89,26 +98,32 @@ public:
 
   // By value: `x` may be an element of this array.
   template <class A> Id push(A &a, T x) {
+    checkAllocator(a);
     if (count == capacity)
       grow(a, count + 1);
-    data[count] = x;
-    return Id(count++);
+    uint32_t i = count;
+    setSize(i + 1);
+    data[i] = x;
+    return Id(i);
   }
   T pop() {
     assert(count);
-    return data[--count];
+    T x = data[count - 1];
+    setSize(count - 1);
+    return x;
   }
   // Appends `n` elements with indeterminate values; returns the first index.
   template <class A> uint32_t extend(A &a, uint32_t n) {
+    checkAllocator(a);
     if (n > capacity - count)
       grow(a, count + n);
     uint32_t begin = count;
-    count += n;
+    setSize(begin + n);
     return begin;
   }
-  // Makes room for `n` elements. A caller may write the next one at end()
-  // before extend(1).
+  // Makes room for `n` elements.
   template <class A> void reserve(A &a, uint32_t n) {
+    checkAllocator(a);
     if (n > capacity)
       grow(a, n);
   }
@@ -124,10 +139,10 @@ public:
     std::fill_n(data, n, x);
   }
   // Keeps the memory.
-  void clear() { count = 0; }
+  void clear() { setSize(0); }
   void shrink(uint32_t n) {
     assert(n <= count);
-    count = n;
+    setSize(n);
   }
   // The span is invalid once the array grows.
   std::span<T> slice(uint32_t begin, uint32_t n) {

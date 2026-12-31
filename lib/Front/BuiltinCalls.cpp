@@ -22,11 +22,11 @@ void Builtins::declare(SymbolKind kind, Decl &d, Scope &scope) {
   Symbol *s = u.arena.create<Symbol>();
   s->kind = kind;
   s->name = d.name, s->entity = &d;
-  d.scope = scope.entity ? &scope.entity->members : &u.global_names;
+  d.scope = scope.entity() ? &scope.entity()->members : &u.global_names;
   scope.add(*s, u.arena);
   // <new> declares it again.
   if (d.kind == DeclKind::Function)
-    u.unseen.emplace(d.name, &static_cast<Entity &>(d));
+    u.unseen.emplace(d.name, &as<Entity>(d));
 }
 
 void Builtins::addPredefined() {
@@ -113,7 +113,7 @@ void Builtins::declareAlignedAllocations(QualType alignment) {
   auto declare_one = [&](Tok op, bool is_array, std::span<const QualType> params) {
     for (const Symbol *s = u.global.find(allocationName(u, op, is_array)); s; s = s->prev) {
       Decl *const d = u.lookup.entityOf(cx, const_cast<Symbol &>(*s));
-      if (d && d->kind == DeclKind::Function && u.decls.typed(static_cast<Fn &>(*d)) &&
+      if (d && d->kind == DeclKind::Function && u.decls.typed(as<Fn>(*d)) &&
           std::ranges::equal(d->type->params, params,
                              [](QualType a, QualType b) { return a->canonical == b->canonical; }))
         return;
@@ -142,7 +142,8 @@ QualType Builtins::alignmentType() {
     declare(SymbolKind::Namespace, *ns, u.global);
     s = u.global.find(std_name);
     s->setMembers(u.arena.create<Scope>(Scope{.kind = Scope::Namespace, .parent = &u.global}));
-    s->members()->symbol = s, s->members()->entity = ns;
+    Scope::Rare &rare = s->members()->ownRare(u.arena);
+    rare.symbol = s, rare.entity = ns;
     ns->names = s->members();
   }
   if (s->kind != SymbolKind::Namespace)
@@ -250,6 +251,9 @@ Function *Builtins::builtinFunction(uint16_t id, Identifier *name, SourceLoc loc
   const BuiltinInfo &info = builtinInfo(id);
   // __builtin___memcpy_chk is __memcpy_chk.
   Identifier *own_name = std::string_view(info.name).starts_with("__builtin_") ? name : &u.identifiers.get(info.name);
+  // __builtin_memcpy is not the declared memcpy, which can still get another name for its symbol, but it calls one that
+  // this file defines.
+  const bool is_prefixed = own_name != name;
   Decl *d = nullptr;
   if (Symbol *s = u.global.find(own_name)) {
     Cx cx;
@@ -261,20 +265,27 @@ Function *Builtins::builtinFunction(uint16_t id, Identifier *name, SourceLoc loc
     d = it->second;
   }
   if (d && d->kind == DeclKind::Function) {
-    Fn &f = static_cast<Fn &>(*d);
+    Fn &f = as<Fn>(*d);
     if (f.tree)
       u.decls.typed(f);
-    if (f.builtin == id)
+    const bool is_of_file = (f.is_defined || f.linkage == Linkage::Internal) && !u.emission.isInlineOnly(f);
+    if (f.builtin == id && (!is_prefixed || (is_of_file && f.attrs.rare->asm_name.empty())))
       return &f;
   }
+  if (is_prefixed)
+    if (auto it = u.block_externals.find(name); it != u.block_externals.end())
+      return as<Function>(it->second);
   Fn *f = u.create<Fn>(DeclKind::Function, loc, own_name, builtinType(info));
   f->typed = State::Known;
   f->linkage = Linkage::External;
   f->is_extern_inline = f->is_extern_c = true;
   f->builtin = id;
   f->attrs.is_noreturn = isNoReturn(Builtin(id));
+  f->attrs.nothrow = is_prefixed;
   // In C the next declaration adds to its type.
-  if (!d && !u.options.lang.isCXX())
+  if (is_prefixed)
+    u.block_externals[name] = f;
+  else if (!d && !u.options.lang.isCXX())
     f->is_hidden = true, f->scope = &u.global_names, u.unseen.emplace(own_name, f);
   else if (!d)
     u.block_externals[own_name] = f;
@@ -326,10 +337,10 @@ static bool placeOf(const Body &body, NodeId id, Place &p) {
       return false;
     p.size = sizeOf(n.type);
     if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable)
-      p.size = std::max(*p.size, static_cast<const Variable *>(n.decl)->flexible_end);
+      p.size = std::max(*p.size, as<Variable>(n.decl)->flexible_end());
     return true;
   case NodeKind::Member: {
-    const auto *f = static_cast<const Field *>(n.decl);
+    const auto *f = as<Field>(n.decl);
     if (!placeOf(body, n.a, p))
       p = {};
     const Record &r = *body[n.a].type->record;
@@ -619,18 +630,17 @@ NodeId Builtins::placeText(const Cx &cx, Builtin id, SourceLoc loc) {
 NodeId Builtins::sourceLocation(const Cx &cx, SourceLoc loc) {
   Decl *d = u.lookup.inStd("source_location");
   if (d && d->kind == DeclKind::Record) {
-    Class &outer = static_cast<Class &>(*d);
+    Class &outer = as<Class>(*d);
     Lookup::Found found;
     u.decls.complete(outer);
     u.lookup.ownMembers(outer, u.lookup.special("__impl"), found);
     d = found.empty() ? nullptr : found[0];
   }
-  if (!d || d->kind != DeclKind::Record || !u.nodes.tryComplete(d->type) ||
-      static_cast<Record *>(d)->fields.size() != 4)
+  if (!d || d->kind != DeclKind::Record || !u.nodes.tryComplete(d->type) || as<Record>(d)->fields.size() != 4)
     return cx.fail(loc, "'std::source_location::__impl' was not found; it must be defined before "
                         "'__builtin_source_location' is called");
   const QualType type = d->type.with(QualType::Const);
-  const std::span<Field *const> fields = static_cast<Record *>(d)->fields;
+  const std::span<Field *const> fields = as<Record>(d)->fields;
   if (cx.is_unevaluated)
     return u.nodes.constant(cx, 0, u.types.pointerTo(type), loc);
   const PresumedLoc place = u.diags.sources.presumed(cx.default_loc ? cx.default_loc : loc);
@@ -670,6 +680,10 @@ NodeId Builtins::vaListAddress(const Cx &cx, NodeId list, SourceLoc loc) {
                  type == u.types.pointerTo(u.va_list_type.element().with(QualType::Const))->canonical
              ? list
              : NodeId::None;
+}
+
+bool Builtins::isKnown(const Function &f) {
+  return f.builtin && (f.attrs.rare->asm_name.empty() || Builtin(f.builtin) == Builtin::strlen);
 }
 
 NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> &args, SourceLoc loc) {
@@ -777,6 +791,21 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       return classifyBuiltin(cx, id, args, loc);
     case Builtin::extract_return_addr:
       return args[0];
+    // The strings are for debuggers.
+    case Builtin::verbose_trap: {
+      bool is_valid = true;
+      for (NodeId a : args) {
+        const SourceLoc at = cx.node(a).loc;
+        const NodeId dollar[] = {a, u.nodes.constant(cx, '$', int_type, at)};
+        const NodeId found = builtinNode(cx, Builtin::strchr, cx.typeOf(a), dollar, at);
+        ConstantValue v;
+        if (!u.constants.foldConst(cx, found, v))
+          is_valid = cx.failTo(at, "argument to __builtin_verbose_trap must be a pointer to a constant string");
+        else if (v.isBase() || v.object || v.bits)
+          is_valid = cx.failTo(at, "argument to __builtin_verbose_trap must not contain $");
+      }
+      return is_valid ? builtinNode(cx, Builtin::trap, result, {}, loc) : Bad;
+    }
     default:
       break;
     }
@@ -795,6 +824,36 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     if (p != Bad && !cx.typeOf(p)->isPointer())
       return cx.fail(loc, "non-pointer argument to '__builtin_launder' is not allowed");
     return p;
+  }
+  case Builtin::clear_padding: {
+    if (!need(1))
+      return Bad;
+    const NodeId p = u.nodes.rvalue(cx, args[0]);
+    if (p == Bad)
+      return Bad;
+    if (!cx.typeOf(p)->isPointer())
+      return cx.fail(loc, "argument of '__builtin_clear_padding' is no pointer");
+    const QualType object = cx.typeOf(p).element();
+    if (object.isConst())
+      return cx.fail(loc, "read-only variable is not assignable");
+    if (!u.nodes.requireComplete(cx, object, loc, "clearing the padding of incomplete type"))
+      return Bad;
+    // In a variable nothing else can be in the padding at the end.
+    const Node *variable = &cx.node(p);
+    while (variable->is(NodeKind::Cast))
+      variable = &cx.node(variable->a);
+    const bool is_variable = variable->is(NodeKind::AddressOf) && cx.node(variable->a).is(NodeKind::DeclRef) &&
+                             cx.typeOf(variable->a).unqualified()->canonical == object.unqualified()->canonical;
+    const QualType element = elementOf(object);
+    if (object->isFunction() || (element->isRecord() && !element->record->is_trivially_copyable && !is_variable))
+      return cx.fail(loc, "argument to __builtin_clear_padding must be a pointer to a trivially-copyable type ('" +
+                              u.print(cx.typeOf(p)) + "' invalid)");
+    if (object->isRecord() && object->record->has_flexible_array)
+      return cx.fail(loc, "'" + u.print(object) +
+                              "' has flexible array member, which is unsupported by __builtin_clear_padding");
+    if (isVariable(object))
+      return cx.unsupported(loc, "'__builtin_clear_padding' of a variable array");
+    return builtinNode(cx, id, u.types.voidType(), {&p, 1}, loc);
   }
   case Builtin::FILE:
   case Builtin::FILE_NAME:
@@ -1022,8 +1081,9 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
       return builtinNode(cx, Builtin::AtomicLibraryCall,
                          id == Builtin::__atomic_compare_exchange ? bool_type : u.types.voidType(), args, loc);
     }
-    return cx.unsupported(loc, "atomic operation on " + std::to_string(size) + " bytes");
   }
+  if (name.ends_with("_n") && !type->isInteger() && !type->isPointer() && !type->isFloat())
+    return invalid();
   auto node_of = [&](Builtin kind, QualType result, std::initializer_list<NodeId> list) {
     return builtinNode(cx, kind, result, {list.begin(), list.size()}, loc);
   };
@@ -1037,6 +1097,8 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
     if (!type->isInteger() && !type->isPointer() && !(is_c11 && op == AtomicOperation::Exchange) &&
         !(type->isFloat() && is_float_operation))
       return invalid();
+    if (size > 8 && op != AtomicOperation::Exchange)
+      return cx.unsupported(loc, "atomic arithmetic on " + std::to_string(size) + " bytes");
     if (type->isPointer() && op != AtomicOperation::Exchange) {
       operand = u.nodes.cast(cx, operand, u.types.get(TypeKind::Long));
       if (operand == Bad)
@@ -1099,21 +1161,13 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   case Builtin::__c11_atomic_compare_exchange_weak: {
     if (!need(is_c11 ? 5 : 6) || !cx.typeOf(args[1])->isPointer())
       return invalid();
-    NodeId desired;
     if (id == Builtin::__atomic_compare_exchange)
-      desired = u.nodes.rvalue(cx, u.nodes.dereference(cx, as_integer(args[2]), loc));
-    else
-      desired = u.nodes.convert(cx, args[2], type, "passing to a parameter of type");
-    if (desired == Bad)
-      return Bad;
-    // Integers and pointers can be used as they are.
-    if (id == Builtin::__atomic_compare_exchange || (!type->isInteger() && !type->isPointer())) {
-      if (cx.typeOf(desired)->canonical != integer->canonical)
-        return cx.unsupported(loc, "atomic compare and exchange of this type");
       return node_of(Builtin::AtomicCompareExchange, bool_type,
-                     {as_integer(pointer), order(is_c11 ? 3 : 4), as_integer(args[1]), desired});
-    }
-    return node_of(Builtin::AtomicCompareExchange, bool_type, {pointer, order(is_c11 ? 3 : 4), args[1], desired});
+                     {as_integer(pointer), order(4), as_integer(args[1]),
+                      u.nodes.rvalue(cx, u.nodes.dereference(cx, as_integer(args[2]), loc))});
+    return node_of(Builtin::AtomicCompareExchange, bool_type,
+                   {pointer, order(is_c11 ? 3 : 4), args[1],
+                    u.nodes.convert(cx, args[2], type, "passing to a parameter of type")});
   }
   case Builtin::__atomic_test_and_set: {
     if (!need(2))
@@ -1131,6 +1185,8 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   case Builtin::__sync_val_compare_and_swap: {
     if (!need(3) || (!type->isInteger() && !type->isPointer()))
       return invalid();
+    if (size > 8)
+      return cx.unsupported(loc, "atomic compare and exchange of " + std::to_string(size) + " bytes");
     NodeId expected = u.nodes.explicitCast(cx, args[1], type, loc),
            desired = u.nodes.explicitCast(cx, args[2], type, loc);
     bool is_bool = id == Builtin::__sync_bool_compare_and_swap;

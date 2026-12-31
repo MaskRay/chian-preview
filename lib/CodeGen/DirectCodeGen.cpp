@@ -694,7 +694,7 @@ void DirectCodeGen::compileSwitch(OpId op) {
 
 // Calls `callee`, or if it is None, the library function `library`.
 void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, OpId callee, uint32_t library, OpId op,
-                              bool is_vararg, bool may_throw, uint32_t pad) {
+                              bool is_vararg, bool may_throw, uint32_t pad, bool is_tail) {
   if (s.unsupported) {
     if (failure.empty())
       failure = std::string("call ") + s.unsupported;
@@ -733,7 +733,7 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
   LockList held;
   Reg target = NoReg;
   if (callee != OpId::None) {
-    if ((*f)[callee].opc == Opcode::ConstSymbol && !f->symbolOffset(callee)) {
+    if ((*f)[callee].opc == Opcode::ConstSymbol && !f->symbolOffset(callee) && !is_tail) {
       library = (*f)[callee].extra;
     } else {
       held.push(useIn(callee, 0, regs.callee));
@@ -765,6 +765,8 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
       evict(r);
   if (failed())
     return;
+  if (is_tail)
+    return epilogue(target);
   has_calls = true;
   max_call_frame = std::max(max_call_frame, s.stack_size);
   if (pad != no_pad)
@@ -800,7 +802,7 @@ void DirectCodeGen::callLibrary(std::string_view name, std::span<const OpId> arg
     arg_types.push((*f)[v].type);
   uint32_t size = abi_parts.size();
   lowerCall(computeSignature(result, {}), args, OpId::None, librarySymbol(name), op, /*is_vararg=*/false,
-            /*may_throw=*/false, no_pad);
+            /*may_throw=*/false, no_pad, /*is_tail=*/false);
   abi_parts.shrink(size);
 }
 
@@ -829,8 +831,12 @@ void DirectCodeGen::compileCall(OpId op) {
     if (!abi.is_vararg)
       signatureOf(def.extra) = s;
   }
+  // Nothing may be on the stack, and what it returns is where the caller returns it.
+  if (call.must_tail && (def.opc != Opcode::Call || (*f)[f->next(op)].opc != Opcode::Ret || s.stack_size ||
+                         sret_arg != OpId::None || abi.result != m.abis[info->abi].result))
+    return fail("tail call");
   uint32_t pad = def.opc == Opcode::Invoke ? padFor(f->succs(def.block)[1]) : no_pad;
-  lowerCall(s, args, callee, 0, op, abi.is_vararg, call.may_unwind, pad);
+  lowerCall(s, args, callee, 0, op, abi.is_vararg, call.may_unwind, pad, call.must_tail);
   if (abi.is_vararg)
     abi_parts.shrink(size);
   if (pad != no_pad && !failed())
@@ -1200,6 +1206,9 @@ void DirectCodeGen::compileBlock(BlockId b) {
 }
 
 void DirectCodeGen::compileRet(OpId op) {
+  if (OpId call = f->prev(op);
+      call != OpId::None && (*f)[call].opc == Opcode::Call && m.calls[(*f)[call].extra].must_tail)
+    return;
   RegLock held[4];
   if ((*f)[op].numOperands()) {
     OpId v = f->operand(op, 0);

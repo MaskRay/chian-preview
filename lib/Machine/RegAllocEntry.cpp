@@ -18,7 +18,7 @@
 using namespace lamvil;
 using namespace lamvil::mir;
 
-RegUnits Allocator::assignedUnits(const AllocState &state) {
+RegUnits Allocator::assignedUnits(const EntryLocations &state) {
   RegUnits result;
   for (auto &[v, reg] : state.reg_of)
     result |= units(reg);
@@ -36,52 +36,50 @@ namespace {
 // use of theirs prefers, which depends on what was placed before.
 struct LoopEntryOrder {
   Allocator &a;
-  const AllocState &state;
+  const EntryLocations &state;
   const FlowCursor &next_uses;
-  std::vector<std::vector<Value *>> groups;
-  unsigned group = 0;
+  struct Entry {
+    unsigned group;
+    Value *v;
+  };
+  // Those from `first` on are still to be placed.
+  std::vector<Entry> entries;
+  unsigned first = 0;
+  unsigned num_groups = 0;
 
-  LoopEntryOrder(Allocator &a, const AllocState &state, const FlowCursor &next_uses)
+  LoopEntryOrder(Allocator &a, const EntryLocations &state, const FlowCursor &next_uses)
       : a(a), state(state), next_uses(next_uses) {}
 
-  void add(std::vector<Value *> values) {
-    stable_sort(values,
-                [&](Value *l, Value *r) { return a.nextUseDistance(next_uses, l) < a.nextUseDistance(next_uses, r); });
-    int64_t last = -1;
-    for (Value *v : values) {
-      int64_t distance = a.nextUseDistance(next_uses, v);
-      if (distance != last || groups.empty() || new_group)
-        groups.emplace_back();
-      new_group = false;
-      last = distance;
-      groups.back().push_back(v);
+  void add(ArrayRef<Value *> values) {
+    SmallVector<std::pair<int64_t, Value *>, 32> by_distance;
+    for (Value *v : values)
+      by_distance.push_back({a.nextUseDistance(next_uses, v), v});
+    stable_sort(by_distance, [](const auto &l, const auto &r) { return l.first < r.first; });
+    for (unsigned i = 0, e = by_distance.size(); i != e; ++i) {
+      if (i == 0 || by_distance[i].first != by_distance[i - 1].first)
+        ++num_groups;
+      entries.push_back({num_groups, by_distance[i].second});
     }
-    new_group = true;
   }
 
   Value *next() {
-    while (group != groups.size() && groups[group].empty())
-      ++group;
-    if (group == groups.size())
+    if (first == entries.size())
       return nullptr;
-    auto &pending = groups[group];
+    if (first + 1 == entries.size() || entries[first + 1].group != entries[first].group)
+      return entries[first++].v;
     RegUnits assigned = a.assignedUnits(state) | a.unallocatable_units;
-    unsigned best = 0;
-    auto best_key = a.loopEntryPriority(next_uses, assigned, pending[0]);
-    for (unsigned i = 1, e = pending.size(); i != e; ++i) {
-      auto key = a.loopEntryPriority(next_uses, assigned, pending[i]);
+    unsigned best = first;
+    auto best_key = a.loopEntryPriority(next_uses, assigned, entries[first].v);
+    for (unsigned i = first + 1, e = entries.size(); i != e && entries[i].group == entries[first].group; ++i) {
+      auto key = a.loopEntryPriority(next_uses, assigned, entries[i].v);
       if (key < best_key) {
         best = i;
         best_key = key;
       }
     }
-    Value *v = pending[best];
-    pending.erase(pending.begin() + best);
-    return v;
+    std::rotate(entries.begin() + first, entries.begin() + best, entries.begin() + best + 1);
+    return entries[first++].v;
   }
-
-private:
-  bool new_group = false;
 };
 } // namespace
 
@@ -91,8 +89,8 @@ private:
 // loop header, a register is not kept for a rare use that would need another
 // spill or reload. With an unallocated predecessor, arguments and values
 // living through are ranked together by next use.
-AllocState Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
-  AllocState state;
+EntryLocations Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
+  EntryLocations state;
   auto place_fixed = [&] {
     for (Value *argument : blockArguments(b)) {
       assert(argument->type.kind == Constraint::FixedReg);
@@ -104,44 +102,45 @@ AllocState Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
     return state;
   }
 
-  std::vector<Value *> live_ins;
+  SmallVector<Value *, 32> live_ins;
   for (Value *v : live->getLiveIn(b))
     if (tracked(v))
       live_ins.push_back(v);
   BlockEdge &model_edge = joinModelEdge(b, live_ins);
-  AllocState &model = *exitState(*model_edge.source);
+  const AllocState &model = *exitState(*model_edge.source);
   bool loop_entry = any_of(b.ins, [&](BlockEdge *edge) { return !exitState(*edge->source); });
+  source_locations.load(model);
   for (Value *v : live_ins) {
-    assert(model.reg_of.contains(v) || model.in_memory.contains(v) || isRematerializable(v));
-    if (model.in_memory.contains(v))
+    unsigned inherited = source_locations.getRegister(v);
+    const bool in_memory = source_locations.isInMemory(v);
+    assert(inherited || in_memory || isRematerializable(v));
+    if (in_memory)
       state.in_memory.insert(v);
     if (loop_entry)
       continue;
     // Reserved before any argument is placed, so that an argument takes a
     // register that is free, or takes one deliberately below.
-    unsigned inherited = model.getRegister(v);
     if (!inherited)
       continue;
-    if (b.ins.size() > 1 && (lostBeforeUse(b, v, inherited, next_uses.lookahead(*v)) ||
-                             recreatesBehindJoin(b, v, inherited, next_uses.lookahead(*v)))) {
-      if (!state.in_memory.contains(v))
+    if (b.ins.size() > 1 &&
+        (lostBeforeUse(b, v, inherited, next_uses) || recreatesBehindJoin(b, v, inherited, next_uses))) {
+      if (!in_memory)
         yieldRegister(state, v);
     } else {
-      state.reg_of[v] = inherited;
+      state.reg_of.add(v, inherited);
     }
   }
 
   SmallVector<Value *, 8> arguments = blockArguments(b);
   RegUnits assigned_units = assignedUnits(state) | unallocatable_units;
-  std::vector<Value *> entries(arguments.begin(), arguments.end());
+  SmallVector<Value *, 32> entries(arguments.begin(), arguments.end());
   if (loop_entry)
-    entries.insert(entries.end(), live_ins.begin(), live_ins.end());
+    entries.append(live_ins.begin(), live_ins.end());
   LoopEntryBudget budgets;
   MapVector<Value *, RegUnits> pending_locations;
   MapVector<Value *, unsigned> homes;
   LoopEntryOrder order(*this, state, next_uses);
-  std::vector<Value *> sorted;
-  unsigned next_sorted = 0;
+  unsigned next_entry = 0;
   if (loop_entry) {
     budgets = loopEntryBudgets(b, entries);
     pending_locations = loopEntryLocations(b, entries, next_uses);
@@ -149,18 +148,17 @@ AllocState Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
     // what is restored from memory: restoring a loop value into the register
     // of an outer one costs a store and a restore of the outer value around
     // the loop as well. A resident value keeps its register where it can.
-    std::vector<Value *> resident, others;
+    SmallVector<Value *, 32> resident, others;
     for (Value *v : entries) {
       unsigned home = v->owner == &b ? 0 : incomingHome(b, v);
       if (home)
         homes[v] = home;
       (home ? resident : others).push_back(v);
     }
-    order.add(std::move(resident));
-    order.add(std::move(others));
+    order.add(resident);
+    order.add(others);
   } else {
-    sorted = entries;
-    stable_sort(sorted, [&](Value *l, Value *r) {
+    stable_sort(entries, [&](Value *l, Value *r) {
       return std::make_pair(nextUseDistance(next_uses, l), value_order.lookup(l)) <
              std::make_pair(nextUseDistance(next_uses, r), value_order.lookup(r));
     });
@@ -168,7 +166,7 @@ AllocState Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
   auto next = [&]() -> Value * {
     if (loop_entry)
       return order.next();
-    return next_sorted == sorted.size() ? nullptr : sorted[next_sorted++];
+    return next_entry == entries.size() ? nullptr : entries[next_entry++];
   };
   auto displace = [&](const std::pair<Value *, unsigned> &displaced) {
     state.reg_of.erase(displaced.first);
@@ -202,14 +200,14 @@ AllocState Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
     bool class_argument = argument->type.kind == Constraint::RegClass;
     // The slot it shares holds its bits already: losing the register inside
     // the loop needs no store.
-    if (carried_argument && model.in_memory.contains(carried_argument->v) &&
+    if (carried_argument && model.isInMemory(carried_argument->v) &&
         spill_leader.lookup(argument) == leaderOf(carried_argument->v))
       keep_slot(argument);
     if (!carried_argument && class_argument) {
       Value *incoming = origin(model_edge.operands[argument->number]->get());
       FlowSummary ahead = next_uses.lookahead(*argument);
       // Keep the stack copy where no register avoids a later clobber.
-      if (model.in_memory.contains(incoming) && leaderOf(argument) == leaderOf(incoming) &&
+      if (model.isInMemory(incoming) && leaderOf(argument) == leaderOf(incoming) &&
           all_of(getMembers(argument->type.reg_class),
                  [&](PhysReg reg) { return clobbered(ahead.affinity_clobbers, reg); }))
         keep_slot(argument);
@@ -272,8 +270,9 @@ AllocState Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
     if (!reg ||
         (loop_entry && carried_argument && clobbered(avoid_units, reg) &&
          (!readsInPlace(argument, carried_argument->l) ||
-          slotServesLoop(model, argument, carried_argument->v, carried_argument->l, reg))) ||
-        (b.ins.size() > 1 && !carried_argument && lostBeforeUse(b, argument, reg, next_uses.lookahead(*argument)))) {
+          slotServesLoop(model.isInMemory(carried_argument->v), argument, carried_argument->v, carried_argument->l,
+                         reg))) ||
+        (b.ins.size() > 1 && !carried_argument && lostBeforeUse(b, argument, reg, next_uses))) {
       // Every predecessor stores into the slot on its way here.
       demoteArgument(b, argument);
       state.in_memory.insert(argument);
@@ -293,10 +292,11 @@ AllocState Allocator::computeEntryState(Block &b, const FlowCursor &next_uses) {
 // a use profitably. A clobber in this block before the first read makes it
 // useless. Otherwise a register is rejected only when the next reads run
 // less than a quarter as often as the join and it may be clobbered.
-bool Allocator::lostBeforeUse(Block &b, Value *v, unsigned reg, const FlowSummary &ahead) {
+bool Allocator::lostBeforeUse(Block &b, Value *v, unsigned reg, const FlowCursor &next_uses) {
   const Loop *l = getLoop(b);
   if (l->depth == 0 || v->type.kind != Constraint::RegClass)
     return false;
+  const FlowSummary ahead = next_uses.lookahead(*v);
   if (clobbered(ahead.local_before_use, reg))
     return true;
   double use_weight = ahead.use_weight;
@@ -312,8 +312,8 @@ bool Allocator::lostBeforeUse(Block &b, Value *v, unsigned reg, const FlowSummar
 // Whether it is cheaper to recreate v where it is read behind the join b than
 // on the edges that do not bring it in a register. The calls ahead overwrite
 // reg, which it would have.
-bool Allocator::recreatesBehindJoin(Block &b, Value *v, unsigned reg, const FlowSummary &ahead) {
-  if (!isRematerializable(v) || !calls_ahead.contains(&b) || !clobbered(ahead.may_clobber, reg))
+bool Allocator::recreatesBehindJoin(Block &b, Value *v, unsigned reg, const FlowCursor &next_uses) {
+  if (!isRematerializable(v) || !calls_ahead.contains(&b) || !clobbered(next_uses.lookahead(*v).may_clobber, reg))
     return false;
   double on_edges = 0.0;
   for (BlockEdge *edge : b.ins)
@@ -321,7 +321,7 @@ bool Allocator::recreatesBehindJoin(Block &b, Value *v, unsigned reg, const Flow
       on_edges += edgeWeight(*edge);
   if (on_edges == 0.0)
     return false;
-  FutureReloads behind = entryReloads(v).lookup(b.number);
+  FutureReloads behind = lookupReloads(entryReloads(v), b);
   return behind.in_memory - behind.in_register < on_edges;
 }
 
@@ -331,16 +331,16 @@ RegUnits Allocator::loopEntryClobbers(Block &b, const RegUnits &clobbers) {
   return clobbers & loopClobbers(*getLoop(b));
 }
 
-std::tuple<int64_t, bool, unsigned> Allocator::loopEntryPriority(const FlowCursor &next_uses, const RegUnits &assigned,
-                                                                 Value *v) {
+// Among equally urgent values, those whose preferences can still be met come
+// first.
+std::pair<bool, unsigned> Allocator::loopEntryPriority(const FlowCursor &next_uses, const RegUnits &assigned,
+                                                       Value *v) {
   FlowSummary ahead = next_uses.lookahead(*v);
   RegUnits clobbers = loopEntryClobbers(const_cast<Block &>(next_uses.getBlock()), ahead.may_clobber);
   bool preferred = any_of(ahead.hints, [&](const FlowHint &hint) {
     return available(assigned, hint.reg) && !clobbered(clobbers, hint.reg);
   });
-  // Among equally urgent values, those whose preferences can still be met
-  // come first.
-  return {nextUseDistance(next_uses, v), !preferred, value_order.lookup(v)};
+  return {!preferred, value_order.lookup(v)};
 }
 
 // Soft reservations of the registers that the loop values still to be placed
@@ -355,7 +355,7 @@ MapVector<Value *, RegUnits> Allocator::loopEntryLocations(Block &b, ArrayRef<Va
       continue;
     RegUnits arrival;
     for (BlockEdge *edge : b.ins) {
-      AllocState *state = exitState(*edge->source);
+      const AllocState *state = exitState(*edge->source);
       if (!state)
         continue;
       Value *incoming = v->owner == &b ? edge->operands[v->number]->get() : v;

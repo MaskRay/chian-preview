@@ -9,21 +9,25 @@ Constants::Constants(Unit &u) : Part(u), checks_overflow(u.options.lang.isCXX() 
 }
 
 const Body *Constants::bodyOf(const Function &cf) {
-  Fn &f = const_cast<Fn &>(static_cast<const Fn &>(cf));
-  return !f.is_deleted && u.decls.checkBody(f) ? f.body : nullptr;
+  Fn &f = const_cast<Fn &>(as<Fn>(cf));
+  // What is evaluated for the body does not say why the program fails.
+  std::string reason = std::exchange(interpreter.reason, {});
+  const bool is_known = !f.is_deleted && u.decls.checkBody(f);
+  interpreter.reason = std::move(reason);
+  return is_known ? f.body : nullptr;
 }
 
 // The reason if a variable has an error. As for clang, a function with one is just not constant.
 static constexpr std::string_view unknown = "a variable whose initializer has an error";
 
 void Constants::findInitializer(Variable &v) {
-  if (Var &var = static_cast<Var &>(v); var.tree && var.initialized == State::Unknown)
+  if (Var &var = as<Var>(v); var.tree && var.initialized == State::Unknown)
     u.decls.initialize(var);
 }
 
 bool Constants::readInitializer(const Variable &v) {
   findInitializer(const_cast<Variable &>(v));
-  const auto &var = static_cast<const Var &>(v);
+  const auto &var = as<Var>(v);
   const State state = var.initialized;
   if ((state == State::Failed || (v.init == NodeId::None && var.tree && hasError(var.tree->init))) &&
       interpreter.reason.empty())
@@ -31,7 +35,7 @@ bool Constants::readInitializer(const Variable &v) {
   return state != State::Failed && (v.init != NodeId::None || (v.is_constexpr && state != State::InProgress));
 }
 
-const Variable *Constants::capturedVariable(const Field &f) { return static_cast<const FieldDecl &>(f).captured; }
+const Variable *Constants::capturedVariable(const Field &f) { return as<FieldDecl>(f).captured; }
 
 //===----------------------------------------------------------------------===//
 // Values
@@ -43,7 +47,7 @@ bool Constants::settle(Body &b, ConstantValue &value) {
     return true;
   switch (o->kind) {
   case ConstantObject::Variable:
-    if (const auto &v = static_cast<const Variable &>(*o->decl); v.is_local || v.tls != TLSKind::None)
+    if (const auto &v = as<Variable>(*o->decl); v.is_local || v.tls != TLSKind::None)
       return false;
     [[fallthrough]];
   case ConstantObject::Function:
@@ -157,7 +161,8 @@ NodeId Constants::evaluateImmediate(const Cx &cx, NodeId e, SourceLoc loc) {
       f->is_consteval = true;
       return e;
     }
-    return cx.fail(loc, "call to consteval function is not a constant expression" + evaluationNote());
+    failTo(cx, loc, "call to consteval function is not a constant expression" + evaluationNote());
+    return Bad;
   };
   if (n.is(NodeKind::Deref) && n.isLValue()) {
     const NodeId address = evaluateImmediate(cx, n.a, loc);
@@ -219,6 +224,8 @@ NodeId Constants::constantNode(const Cx &cx, const ConstantValue &value, QualTyp
 // Adds the parts of an object of the type at `at` that are not 0. Returns false if one cannot be a constant.
 bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uint64_t at, std::vector<Init> &out,
                              SourceLoc loc) {
+  if (type->kind == TypeKind::Atomic)
+    type = type.element();
   const uint64_t size = std::min(sizeOf(type), o.size - at);
   const bool has_address = [&] {
     auto r = o.firstFrom(at);
@@ -321,12 +328,12 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
     return true;
   }
   if (has_address)
-    return address(*o.firstFrom(at), type->kind == TypeKind::Atomic ? type.element() : type);
+    return address(*o.firstFrom(at), type);
   ConstantValue v;
   if (!interpreter.read(o, at, type, v))
     return true;
   if (type->isMemberPointer() ? int64_t(v.bits) != -1 : true)
-    out.push_back({at, constantNode(cx, v, type->kind == TypeKind::Atomic ? type.element() : type, loc), nullptr});
+    out.push_back({at, constantNode(cx, v, type, loc), nullptr});
   return true;
 }
 
@@ -355,10 +362,7 @@ NodeId Constants::objectNode(const Cx &cx, ConstantObject &o, QualType type, Sou
 bool Constants::isUsableInConstants(Variable &v) {
   if (v.type->isReference())
     return true;
-  if (v.is_constexpr)
-    return true;
-  return v.type.isConst() && !v.type.isVolatile() &&
-         (v.type->isInteger() || (v.type->isFloat() && v.is_static_member && !u.since(LangOptions::CXX11)));
+  return !v.type.isVolatile() && (v.is_constexpr || (v.type.isConst() && v.type->isInteger()));
 }
 
 bool Constants::constantOf(Variable &v, ConstantValue &value) {
@@ -425,6 +429,8 @@ bool Constants::checkConstant(const Cx &cx, Variable &v) {
   const bool is_cxx = u.options.lang.isCXX();
   if (!is_cxx && !checkConstexprType(cx, v.type, v.loc))
     return false;
+  if (const QualType element = elementOf(v.type); v.is_constexpr && element->isRecord() && !element->record->is_literal)
+    return cx.failTo(v.loc, "constexpr variable cannot have non-literal type '" + u.print(v.type) + "'");
   ConstantValue value;
   if (!isEvaluatedInMemory(v.type) && Evaluator(*v.body, checks_overflow || !is_cxx).evaluate(v.init, value))
     return true;
@@ -453,6 +459,13 @@ bool Constants::needsDynamicInitialization(Variable &v) {
   const bool is_constant = foldInitializer(v);
   interpreter.is_folding = false;
   return !is_constant;
+}
+
+bool Constants::checkInClass(const Cx &cx, Variable &v) {
+  interpreter.reason.clear();
+  return !needsDynamicInitialization(v) ||
+         failTo(cx, cx.locOf(v.init),
+                "in-class initializer for static data member is not a constant expression" + evaluationNote());
 }
 
 // Whether the bytes of an object are known without running anything.

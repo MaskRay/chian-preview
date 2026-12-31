@@ -6,4 +6,5 @@ int pick(long) { return 1; }
 int pick(int) { return 2; }
 int later(int, int x) { return x; }
 Holder::~Holder() = default;
-int main() { printf("%d %d %d\n", late(), later(0), pick(1)); }
+int call(const Interface &i) { return i.f(); }
+int main() { printf("%d %d %d %d\n", late(), later(0), pick(1), call(Named<char>(1))); }

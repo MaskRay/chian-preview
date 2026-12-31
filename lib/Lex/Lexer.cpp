@@ -130,6 +130,32 @@ const char *Lexer::skipSpace(const char *p) const {
   }
 }
 
+// Whether the quote belongs to a raw string, which can have many lines.
+bool Lexer::startsRawString(const char *quote) const {
+  if (*quote != '"' || quote[-1] != 'R' || !s.lang.hasRawStrings())
+    return false;
+  const char *before = quote - 2;
+  if (*before == '8' && before[-1] == 'u')
+    before -= 2;
+  else if (*before == 'u' || *before == 'U' || *before == 'L')
+    --before;
+  return !is(*before, Letter | Digit);
+}
+
+// Behind the other quote or at the end of the line: text that is not used may have a single one. Inlined, it would make
+// endOfLine save more registers.
+[[gnu::noinline]] const char *Lexer::afterQuoted(const char *p) const {
+  if (const char *behind = startsRawString(p) ? afterRawString(p) : nullptr)
+    return behind;
+  const char quote = *p++;
+  while (*p != quote && *p != '\n' && p < end)
+    if (*p == '\\')
+      p = spliceEnd(p) ? spliceEnd(p) : p + (p[1] ? 2 : 1);
+    else
+      ++p;
+  return p + (*p == quote);
+}
+
 const char *Lexer::endOfLine(const char *p) const {
   for (;;) {
     p = skipWhile(p, [](Bytes c) {
@@ -153,16 +179,8 @@ const char *Lexer::endOfLine(const char *p) const {
     case '/':
       p = p[1] == '/' || p[1] == '*' ? skipComment(p, end) : p + 1;
       break;
-    default: {
-      // Up to the other quote. Text that is not used may have a single one.
-      char quote = *p++;
-      while (*p != quote && *p != '\n' && p < end)
-        if (*p == '\\')
-          p = spliceEnd(p) ? spliceEnd(p) : p + (p[1] ? 2 : 1);
-        else
-          ++p;
-      p += *p == quote;
-    }
+    default:
+      p = afterQuoted(p);
     }
   }
 }
@@ -208,7 +226,7 @@ const char *Lexer::string(Token &t, const char *start, const char *quote) {
   }
   t.kind = *quote == '"' ? Tok::String : Tok::Char;
   ++p;
-  if (s.lang.standard >= LangOptions::CXX11 && *p == '_')
+  if (s.lang.isCXX() && *p == '_')
     while (is(*p, Letter | Digit))
       ++p;
   // Of the suffixes without _ only those of the library count: others are macros in old code.
@@ -225,26 +243,30 @@ const char *Lexer::string(Token &t, const char *start, const char *quote) {
   return p;
 }
 
-const char *Lexer::rawString(Token &t, const char *start, const char *quote) {
+// Behind the raw string with this quote, without a suffix; null if it does not end.
+const char *Lexer::afterRawString(const char *quote) const {
   const char *open = quote + 1;
   while (*open != '(' && open - quote <= 17 && !is(*open, Space) && *open != '\n' && *open != ')' && *open != '\\')
     ++open;
   std::string_view delimiter(quote + 1, open - quote - 1);
   for (const char *p = open; *open == '(' && (p = static_cast<const char *>(memchr(p, ')', end - p))); ++p) {
     if (std::string_view(p + 1, std::min<size_t>(end - p - 1, delimiter.size())) == delimiter &&
-        p[1 + delimiter.size()] == '"') {
-      p += 2 + delimiter.size();
-      if (*p == '_' || *p == 's')
-        while (is(*p, Letter | Digit))
-          ++p;
-      t.kind = Tok::String;
-      setText(t, start, p);
-      return p;
-    }
+        p[1 + delimiter.size()] == '"')
+      return p + 2 + delimiter.size();
   }
-  t.kind = Tok::Unknown;
-  setText(t, start, open);
-  return open;
+  return nullptr;
+}
+
+const char *Lexer::rawString(Token &t, const char *start, const char *quote) {
+  const char *p = afterRawString(quote);
+  t.kind = p ? Tok::String : Tok::Unknown;
+  if (!p)
+    p = quote + 1;
+  else if (*p == '_' || *p == 's')
+    while (is(*p, Letter | Digit))
+      ++p;
+  setText(t, start, p);
+  return p;
 }
 
 const char *Lexer::punctuator(Token &t, const char *p) const {
@@ -306,7 +328,7 @@ const char *Lexer::punctuator(Token &t, const char *p) const {
     if (p[1] == '=')
       return p[2] == '>' && s.lang.standard >= LangOptions::CXX20 ? token(Tok::Spaceship, 3) : token(Tok::LessEqual, 2);
     // "<::" is "<" and "::" unless ":" or ">" follows.
-    if (p[1] == ':' && !(s.lang.standard >= LangOptions::CXX11 && p[2] == ':' && p[3] != ':' && p[3] != '>'))
+    if (p[1] == ':' && !(s.lang.isCXX() && p[2] == ':' && p[3] != ':' && p[3] != '>'))
       return token(Tok::LBracket, 2);
     return p[1] == '%' ? token(Tok::LBrace, 2) : token(Tok::Less, 1);
   case '>':
@@ -415,12 +437,10 @@ void Lexer::lex(Token &t) {
       size_t size = p - start;
       if ((*p == '"' || *p == '\'') && size <= 3) {
         std::string_view prefix(start, size);
-        bool is_raw = s.lang.standard >= LangOptions::CXX11 || s.lang.gnu;
-        is_raw = is_raw && *p == '"' && prefix.back() == 'R';
+        const bool is_raw = *p == '"' && prefix.back() == 'R' && s.lang.hasRawStrings();
         if (is_raw)
           prefix.remove_suffix(1);
-        bool has_utf = s.lang.standard >= LangOptions::CXX11 ||
-                       (s.lang.standard >= LangOptions::C11 && s.lang.standard <= LangOptions::C23);
+        bool has_utf = s.lang.standard >= LangOptions::C11;
         bool has_utf8_char = s.lang.standard >= LangOptions::CXX17 || s.lang.standard == LangOptions::C23;
         if ((prefix.empty() && is_raw) || prefix == "L" ||
             (has_utf && (prefix == "u" || prefix == "U" || (prefix == "u8" && (*p == '"' || has_utf8_char))))) {

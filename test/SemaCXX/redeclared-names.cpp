@@ -254,3 +254,34 @@ namespace n245 { void g(); void g(int); template <class T> void h(T); template <
 namespace n246 { void g(); void g(int); template <class T> void h(T); template <class T> concept C = true; template <class T> int v; struct S { void g(); template <class T> void h(T); struct I; }; struct A { template <> struct h<int>; }; } // expected-error {{identifier followed by '<' indicates a class template specialization but 'h' refers to a function template}}
 namespace n249 { void g(); void g(int); template <class T> void h(T); template <class T> concept C = true; template <class T> int v; struct S { void g(); template <class T> void h(T); struct I; }; template <class T> struct Q {}; void f(int Q) { struct Q<int> x; } } // expected-error {{explicit specialization of non-template struct 'Q'}} // expected-error {{template 'Q' cannot be referenced with the 'struct' specifier}}
 namespace n250 { void g(); void g(int); template <class T> void h(T); template <class T> concept C = true; template <class T> int v; struct S { void g(); template <class T> void h(T); struct I; }; template <class T> struct Q {}; template <class T> void f(int Q) { struct Q<T> x; } template void f<int>(int); } // expected-error {{explicit specialization of non-template struct 'Q'}} // expected-error {{template 'Q' cannot be referenced with the 'struct' specifier}}
+
+// A block or a friend declares the function or variable of the namespace.
+void o1() {
+  extern int o2;
+  void o3();
+  extern int o4;
+}
+static int o2; // expected-error {{static declaration of 'o2' follows non-static declaration}}
+static void o3() {} // expected-error {{static declaration of 'o3' follows non-static declaration}}
+int o4;
+struct O { friend int o5(); friend int o6(); };
+static int o5() { return 1; } // expected-error {{static declaration of 'o5' follows non-static declaration}}
+int o6() { return 1; }
+template <class T> struct OT { friend void o7(T); friend void o8(T); };
+static void o8(int);
+OT<int> ot;
+static void o7(int) {} // expected-error {{static declaration of 'o7' follows non-static declaration}}
+static void o8(int) {}
+
+struct P1 { void f(); int g(); int h(int); };
+struct P2 {
+  friend int P1::f(); // expected-error {{return type of out-of-line definition of 'P1::f' differs from that in the declaration}}
+  friend int P1::g();
+};
+template <class T> struct P3 { friend int T::h(int); };
+P3<P1> p3;
+
+struct Q1 { static int a; struct I { static int b; }; void f(); };
+struct Q2 : Q1 {};
+int Q2::a; // expected-error {{no member named 'a' in 'Q2'}}
+int Q2::I::b;

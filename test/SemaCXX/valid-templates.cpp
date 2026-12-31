@@ -422,3 +422,43 @@ S<int> s;
 later_directive::M m;
 auto x = f(1);
 } // namespace later_directive
+
+// Partial ordering of value parameters whose types contain auto or depend on earlier parameters.
+namespace order_of_auto_specializations {
+template <class T> struct A {
+  template <auto X> struct B;
+  template <auto *P> struct B<P>;
+  template <auto **P> struct B<P> { using pointee = decltype(+**P); };
+  template <auto (*P)(T)> struct B<P> { using param = T; };
+  template <class U, auto (*P)(T, U)> struct B<P> { using param2 = U; };
+};
+int *n;
+void f(int);
+void g(int, int);
+using Int = int;
+using Int = A<int>::B<&n>::pointee;
+using Int = A<int>::B<&f>::param;
+using Int = A<int>::B<&g>::param2;
+
+double h(int, bool);
+template <int, auto &F> struct RefOrder;
+template <auto &F> struct RefOrder<0, F>;
+template <class R, class... Args, R (&F)(Args...)> struct RefOrder<0, F> { using type = R; };
+using Double = double;
+using Double = RefOrder<0, h>::type;
+
+template <auto X> struct PtrOrder;
+template <class T, T *P> struct PtrOrder<P> { static constexpr int v = 1; };
+template <auto **P> struct PtrOrder<P> { static constexpr int v = 2; };
+template <int *P> struct PtrOrder<P> { static constexpr int v = 3; };
+int x;
+static_assert(PtrOrder<&n>::v == 2);
+static_assert(PtrOrder<&x>::v == 3);
+
+template <int> struct Tag {};
+template <class T, class U, Tag V> struct DeducedOrder;
+template <class T, Tag V> struct DeducedOrder<T, T, V> { static constexpr int v = 1; };
+template <class T, Tag<0> V> struct DeducedOrder<T, T, V> { static constexpr int v = 2; };
+Tag<0> tag;
+static_assert(DeducedOrder<float, float, tag>::v == 2);
+} // namespace order_of_auto_specializations

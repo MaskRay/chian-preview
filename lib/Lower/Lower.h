@@ -32,6 +32,8 @@ struct LowerOptions {
   bool is_cxx = false, rtti = true;
   // Of definitions without an attribute.
   Visibility visibility = Visibility::Default;
+  // Inline functions without an attribute are hidden.
+  bool hides_inlines = false;
 };
 
 // The registers for arguments that are left.
@@ -86,6 +88,8 @@ struct TableWord {
 };
 
 // Fills a ModuleInfo, and a Func for each function that the parser defines.
+struct CoroutineFrame;
+
 class Lowering final : public Client {
   Arena &arena;
   // Parallel to ModuleInfo::symbols.
@@ -105,11 +109,12 @@ class Lowering final : public Client {
   DenseMap<const Type *, PassInfo> record_classes;
   // Static variables in functions, whose initializers are lowered before the body is freed.
   std::vector<const Variable *> pending_statics;
-  std::vector<const Function *> defined_functions;
   DenseSet<const Entity *> lowered;
 
   // C++
   std::deque<std::string> names;
+  // By Entity::name_number.
+  std::vector<std::string_view> symbol_names;
   const Body empty_body;
   // By symbol: the numbers + 1.
   DenseMap<uint32_t, uint32_t> comdats;
@@ -129,6 +134,8 @@ class Lowering final : public Client {
   DenseSet<const Variable *> thread_initialized;
   DenseSet<uint32_t> defined_names;
   std::string_view nameOf(const Entity &e);
+  // The name in the object file that nameOf() returns from now on.
+  void setName(const Entity &e, std::string_view name);
   uint32_t comdatOf(uint32_t symbol);
   void setLinkage(uint32_t symbol, DataLinkage linkage);
   void setVisibility(uint32_t symbol, QualType type);
@@ -141,6 +148,7 @@ class Lowering final : public Client {
   uint32_t constructionTable(const Record &complete, const VTTEntry &e, const VTableGroup &group);
   void defineBody(const Function &f, const Body &body, Variant variant, uint32_t symbol);
   void defineStructor(const Function &f, const Body &body);
+  void defineCoroutine(const Function &f, const Body &body, uint32_t symbol, CoroutineFrame &frame);
   void defineHelper(uint32_t symbol, const Function &f, const std::function<void(FunctionInfo &, Func &)> &lower);
   bool isDefinedElsewhere(const Record &r) const;
   bool defineTables();
@@ -159,8 +167,7 @@ class Lowering final : public Client {
   uint32_t addRelocs(std::span<const DataReloc> relocs);
   uint8_t *zeroBytes(uint64_t size);
   void addDefinition(uint32_t symbol);
-  void findDirectCalls();
-  void findCaptures();
+  void findUses();
   // TBAA: numbers in ModuleInfo::tbaa_types and tbaa_tags.
   uint32_t builtin_alias_types[unsigned(TypeKind::Float128) + 1] = {};
   DenseMap<const Enum *, uint32_t> enum_alias_types;
@@ -265,28 +272,35 @@ public:
   uint32_t symbolOf(const Entity &e);
   uint32_t symbolOf(const Function &f, Variant variant);
   // Under a name that is made up for it.
-  uint32_t namedSymbol(const std::string &name, bool is_function = false);
+  uint32_t namedSymbol(const std::string &name);
   // __dso_handle
   uint32_t handleSymbol();
   void defineData(uint32_t symbol, std::span<const TableWord> words, DataLinkage linkage);
   // Whether other files share the entity or may refer to it.
   DataLinkage linkageOf(const Entity &e);
+  // Of a definition.
+  Visibility visibilityOf(const Entity &e) const;
   uint32_t tableSymbol(const Record &r);
   uint32_t tableOfTablesSymbol(const Record &r);
   uint32_t typeInfoSymbol(QualType t);
   const VTableGroup &groupOf(const Record &r);
   uint32_t guardSymbol(const Variable &v);
-  uint32_t thunkSymbol(const Function &f, Variant variant, Adjustment object, Adjustment result);
+  uint32_t thunkSymbol(const Function &f, Variant variant, Adjustment object, Adjustment result,
+                       const Body *body = nullptr);
   // A function that destroys an array at a constant address.
   uint32_t threadWrapperSymbol(const Variable &v);
   void addThreadInitializer(const Variable &v, uint32_t function);
   void defineThreadWrappers();
   uint32_t arrayDestructorSymbol(QualType array);
+  // The frame of a coroutine that does nothing when it is resumed or destroyed.
+  uint32_t noopCoroutineSymbol(const Function &user);
   // A function of the runtime library.
   uint32_t librarySymbol(std::string_view name);
   uint32_t stringSymbol(const StringLiteral &s, uint32_t align = 1);
   // A constant of 16 bytes that has no other form.
   uint32_t opaqueConstant(unsigned __int128 bits);
+  // An array of the addresses of the type infos.
+  uint32_t typeInfoList(std::span<const QualType> types);
   // Of `size` bytes. False if `n` is not constant.
   bool makeImage(const Body &body, NodeId n, QualType type, uint64_t size, Image &out);
   // Constants of an initializer: what is not constant is left 0 and appended to `rest`.
@@ -297,14 +311,36 @@ public:
 bool isConstObject(QualType t);
 // Whether accesses of the type may alias all others: it, or a typedef that names it, has the attribute.
 bool hasMayAlias(QualType t);
-// Fills `out`, and what `info` says about the parameters and labels.
-void lowerFunction(Lowering &l, const Function &f, const Body &body, Variant variant, FunctionInfo &info, Func &out);
-// The same function for another object of a class derived from its own.
-void lowerThunk(Lowering &l, const Function &f, Variant variant, Adjustment object, Adjustment result,
+// Fills `out`, and what `info` says about the parameters and labels. `coroutine`: the frame if the function is one.
+void lowerFunction(Lowering &l, const Function &f, const Body &body, Variant variant, FunctionInfo &info, Func &out,
+                   const CoroutineFrame *coroutine = nullptr);
+// Before the body is lowered again: the slots and labels are those of the first time.
+void forgetSlots(const Function &f, const Body &body);
+// The same function for another object of a class derived from its own. It calls the function, or is a copy of `body`.
+void lowerThunk(Lowering &l, const Function &f, const Body *body, Variant variant, Adjustment object, Adjustment result,
                 FunctionInfo &info, Func &out);
 void lowerDeletingDestructor(Lowering &l, const Function &f, FunctionInfo &info, Func &out);
 void lowerThreadWrapper(Lowering &l, const Variable &v, uint32_t initializer, bool is_known, FunctionInfo &info,
                         Func &out);
 void lowerArrayDestructor(Lowering &l, const Function &f, QualType array, FunctionInfo &info, Func &out);
 void lowerExitRegistration(Lowering &l, const Function &f, FunctionInfo &info, Func &out);
+// What f.resume keeps in the frame. It has the two functions first, and then the promise.
+struct CoroutineFrame {
+  struct Slot {
+    uint64_t offset = 0;
+    uint32_t align = 1;
+  };
+  uint32_t resume = 0, destroy = 0;
+  uint64_t size = 0;
+  // `last`: of add().
+  Slot number, owner, last;
+  // Those that the function sets before it calls f.resume.
+  std::vector<std::pair<const Variable *, Slot>> variables;
+  Slot add(uint64_t bytes, uint32_t align);
+};
+// The parts of a coroutine; `f` is lowered after them. Fills `frame`.
+void lowerResume(Lowering &l, const Function &f, const Body &body, CoroutineFrame &frame, FunctionInfo &info,
+                 Func &out);
+void lowerDestroy(Lowering &l, const Function &f, const CoroutineFrame &frame, FunctionInfo &info, Func &out);
+void lowerNoopCoroutine(Lowering &l, const Function &user, FunctionInfo &info, Func &out);
 } // namespace lamvil::hir

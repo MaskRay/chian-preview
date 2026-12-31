@@ -163,6 +163,9 @@ Many<int, char> joined = Join<Many<int>, Many<char>>::type();
 // To read each argument twice would need 2^24 times as long.
 template <class> struct Nest {};
 Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<Nest<int>>>>>>>>>>>>>>>>>>>>>>>> nested;
+// The same for one that is read as a type and as an expression in turns.
+template <int N> struct Value { static constexpr int v = N; };
+static_assert(Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<Value<0>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v == 0);
 int run() { P4<int, char, long> p; (void)p; return 0; }
 }
 int main() { printf("%d %d %d %d %d %d %d %d %d %d\n", a1::run(), a2::run(), a3::run(), b2::run(), b3::run(), d1::run(), d2::run(), d4::run(), e1::run(), f1::run()); }

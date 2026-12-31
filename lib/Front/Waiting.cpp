@@ -13,9 +13,7 @@ static uint32_t ordersOfAll(size_t num_tokens) { return 3 * ordersOf(num_tokens)
 
 // Whether nobody wants to know of errors in what is not used there.
 bool Unit::waitsAt(SourceLoc loc) const {
-  if (!options.lang.isCXX())
-    return false;
-  return options.reads_all ? diags.sources.isSystem(loc) : client.isInHeader(loc);
+  return options.lazy_declarations && (options.reads_all ? diags.sources.isSystem(loc) : client.isInHeader(loc));
 }
 
 // In the namespace and those around it, without reading anything: whether it names a class by another name. Nobody asks
@@ -44,7 +42,7 @@ bool Parser::isKnown(const Identifier *name) const {
 // Whether "A b(c);" is no variable. Looks up as few names as possible, because that reads their declarations.
 bool Parser::isFunction(const hir::Outliner &outliner, const hir::OutlineEntry &e) {
   const Token *const open = &tokens[e.params];
-  if (e.is_template || e.has_body || !open[-1].is(Tok::Identifier) || open[-2].is(Tok::Void))
+  if (!lang.isCXX() || e.is_template || e.has_body || !open[-1].is(Tok::Identifier) || open[-2].is(Tok::Void))
     return true;
   const Token *const after = open[1].is(Tok::Identifier) ? outliner.afterTypeName(open + 1) : nullptr;
   return (after && after->is(Tok::Identifier)) || isParameterClause(open, Typename::Implied);
@@ -106,25 +104,46 @@ bool Parser::wait() {
   }
   if (is_reader || scope->kind != Scope::Namespace || !u.waitsAt(t->loc))
     return false;
-  const hir::Outliner outliner(tokens, u.identifiers, /*reads_qualified=*/true);
+  const hir::Outliner outliner(tokens, u.identifiers);
   hir::OutlineEntry e = outliner.read(t, nullptr);
   if (!outliner.mayWait(e) || (e.shape == hir::OutlineEntry::Function && !isFunction(outliner, e)))
     return false;
-  if ((e.shape == hir::OutlineEntry::MemberDefinition || e.shape == hir::OutlineEntry::Class) && isAlias(e.name))
+  if (!lang.isCXX() && e.shape == hir::OutlineEntry::Function) {
+    // int f(a) int a; {}
+    const Tok after = tokens[tokens[e.params].match + 1].kind;
+    if (after != Tok::Semi && after != Tok::LBrace && after != Tok::Attribute && after != Tok::Asm)
+      return false;
+  }
+  if (lang.isCXX() && (e.shape == hir::OutlineEntry::MemberDefinition || e.shape == hir::OutlineEntry::Class) &&
+      isAlias(e.name))
     return false;
   if (e.shape == hir::OutlineEntry::Guide)
     e.name = &u.identifiers.get(e.name->name.substr(std::string_view("{guide} ").size()));
   e.pack = pack, e.visibility = visibility, e.pushed_attributes = pushed_attributes;
   e.is_extern_c = is_extern_c, e.is_single_linkage = is_single_linkage;
   std::vector<Identifier *> others, mentioned, templates;
-  outliner.findNames(e, others, mentioned, &templates);
+  if (lang.isCXX()) {
+    outliner.findNames(e, others, mentioned, &templates);
+  } else {
+    if (e.shape == hir::OutlineEntry::Class || e.shape == hir::OutlineEntry::Enum)
+      e.name = tagName(e.name);
+    std::vector<Identifier *> tags;
+    outliner.findNamesInC(e, others, tags, mentioned);
+    for (Identifier *tag : tags)
+      if (Identifier *const key = tagName(tag); key != e.name)
+        others.push_back(key);
+    for (Identifier *&tag : mentioned)
+      tag = tagName(tag);
+  }
   u.member_templates.insert(templates.begin(), templates.end());
+  if (e.is_template && e.shape == hir::OutlineEntry::Class)
+    u.class_templates.insert(e.name);
   std::erase_if(mentioned, [&](const Identifier *id) { return isKnown(id); });
   if (!scope->waiting)
     scope->waiting = &u.waiting_names.emplace_back(u, *scope);
   Waiting **place = &scope->waiting;
   const Identifier *key = e.name;
-  if (others.empty() && mentioned.empty()) {
+  if (lang.isCXX() && others.empty() && mentioned.empty()) {
     if (const Identifier *name = nameOfLateFunction(e, tokens))
       place = &scope->waiting->functions, key = name;
     else if (isLateClass(e, tokens, *scope))
@@ -133,8 +152,8 @@ bool Parser::wait() {
   if (!*place)
     *place = &u.waiting_names.emplace_back(u, *scope);
   Waiting &w = **place;
-  w.outline.entries.push_back(e);
-  w.states.push_back({u.num_orders + 1});
+  w.outline.entries.push(e);
+  w.states.push({u.num_orders + 1});
   u.num_orders += ordersOfAll(e.end - e.token);
   w.outline.wait(key);
   for (const std::vector<Identifier *> &list : {others, mentioned})
@@ -163,7 +182,7 @@ static bool isPlainMember(const hir::Outliner &outliner, const hir::OutlineEntry
 
 // Notes the member at t instead of reading it, if that is possible.
 bool Parser::waitInClass(const ClassTree &c) {
-  const hir::Outliner outliner(tokens, u.identifiers, /*reads_qualified=*/true);
+  const hir::Outliner outliner(tokens, u.identifiers);
   hir::OutlineEntry e = outliner.read(t, c.name);
   // A body in the class makes it inline.
   e.is_inline = true;
@@ -176,12 +195,12 @@ bool Parser::waitInClass(const ClassTree &c) {
   if (!scope->waiting) {
     scope->waiting = &u.waiting_names.emplace_back(u, *scope);
     scope->waiting->depth = depth, scope->waiting->delayed = &late;
-    open_classes.push_back(scope->waiting);
+    open_classes.push(scope->waiting);
   }
   Waiting &w = *scope->waiting;
   e.pack = pack, e.visibility = visibility, e.pushed_attributes = pushed_attributes, e.access = access;
-  w.outline.entries.push_back(e);
-  w.states.push_back({u.num_orders + 1, w.num_late});
+  w.outline.entries.push(e);
+  w.states.push({u.num_orders + 1, w.num_late});
   const uint32_t orders = ordersOf(e.end - e.token);
   u.num_orders += orders, w.num_late += orders;
   w.outline.wait(e.name);
@@ -198,14 +217,15 @@ void Parser::endClasses(size_t first) {
     w.end_order = u.num_orders, w.delayed = nullptr;
     u.num_orders += w.num_late;
   }
-  open_classes.resize(first);
+  open_classes.shrink(first);
 }
 
 // Reads the body of a function in a header later. It sees what is declared so far.
 // In headers, too, whose errors somebody wants to know: read just before the analysis, a body that is no template can
 // be freed behind it.
 bool Parser::waitWithBody(FunctionTree &f) {
-  if (trial_depth || (f.owner && f.owner->function) || !lang.isCXX() || !u.client.isInHeader(t->loc))
+  if (trial_depth || (f.owner && f.owner->function) || !lang.isCXX() || !u.options.lazy_declarations ||
+      !u.client.isInHeader(t->loc))
     return false;
   const Token *const first = t;
   if (!skipBody())
@@ -222,8 +242,8 @@ void Parser::beginReading(uint32_t first) {
 
 void Parser::readBody(FunctionTree &f) {
   beginReading(f.base);
-  scope = f.params_scope, t = &tokens[f.base + f.body_token], pack = f.pack, visibility = f.visibility;
-  pushed_attributes = f.pushed_attributes, is_extern_c = f.specifiers && f.specifiers->is_extern_c;
+  scope = f.params_scope, t = &tokens[f.base + f.body_token], pack = f.pack(), visibility = f.visibility;
+  pushed_attributes = f.pushed_attributes(), is_extern_c = f.specifiers && f.specifiers->is_extern_c;
   Recovery recovery(*this);
   parseFunctionBody(f);
   recovery.goOn();
@@ -249,7 +269,7 @@ void Parser::readMember(Waiting &w, uint32_t number) {
   scope = &w.scope, cls = &c, depth = w.depth, access = e.access;
   t = &tokens[e.token], pack = e.pack, visibility = e.visibility, pushed_attributes = e.pushed_attributes;
   is_extern_c = is_single_linkage = false;
-  std::vector<Delayed> own;
+  OwnedVec<Delayed> own;
   delayed = &own;
   Recovery recovery(*this);
   parseMember(w.members);
@@ -258,7 +278,7 @@ void Parser::readMember(Waiting &w, uint32_t number) {
   recovery.goOn();
   delayed = nullptr;
   if (w.delayed) {
-    w.delayed->insert(w.delayed->end(), own.begin(), own.end());
+    w.delayed->append(own);
   } else if (!own.empty()) {
     u.num_orders = w.end_order + w.states[number].late_order;
     readDelayed(own);
@@ -372,7 +392,7 @@ Unit::BodyReader::~BodyReader() {
   if (!own.function)
     return;
   // One that stays is not to go with a body around it.
-  if (stays || u.num_lasting != own.num_lasting) {
+  if (stays || u.references || u.num_lasting != own.num_lasting) {
     ++u.num_lasting;
     return;
   }
@@ -391,15 +411,17 @@ bool Unit::readDefinitions(const DeclTree *t) {
   // The definition may name the class or namespace around first, also in that namespace.
   std::array<const Identifier *, 16> path;
   size_t num = 0;
-  if (t->name)
-    path[num++] = t->name;
+  if (const Identifier *name = t->name) {
+    const bool is_tag = t->kind == DeclTreeKind::Class || t->kind == DeclTreeKind::Enum;
+    path[num++] = is_tag && name->tag ? static_cast<const Identifier *>(name->tag) : name;
+  }
   for (const Scope *s = t->scope; s; s = s->parent) {
-    const Scope &real = s->real ? *s->real : *s;
+    const Scope &real = s->real() ? *s->real() : *s;
     const Identifier *name = nullptr;
     if (real.kind == Scope::Class)
       name = real.owner->name;
-    else if (real.kind == Scope::Namespace && real.symbol)
-      name = real.symbol->name;
+    else if (real.kind == Scope::Namespace && real.symbol())
+      name = real.symbol()->name;
     if (name && num != path.size())
       path[num++] = name;
     if (real.kind == Scope::Namespace && real.waiting)

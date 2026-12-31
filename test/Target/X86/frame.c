@@ -197,3 +197,34 @@ struct cell *before(struct cell *v, struct cell *l) {
       return l;
   return 0;
 }
+
+// The outer loop falls into the inner one, whose exits that go on are not between them.
+// CHECK-LABEL: <ring>:
+// CHECK:      movq (%rdi,%rax,8), %rcx
+// CHECK-NOT:  jmp
+// CHECK:      cmpl $0x6,
+int reset(int *p, int i);
+int ring(int **rows, int n, int m) {
+  for (int i = 0; i < n; i++) {
+    int *row = rows[i], j;
+    if (!row)
+      return i;
+    for (j = 0; j < m; j++) {
+      if (row[j] < 6) {
+        row[j]++;
+        break;
+      }
+      if (row[j] < n + i) {
+        row[j] += 3;
+        break;
+      }
+      row[j] = 0;
+    }
+    if (j == 0)
+      return i;
+    if (j < m)
+      return reset(row, i);
+    row[0] = 1;
+  }
+  return -1;
+}

@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "Machine/IdMap.h"
 #include "Machine/Passes.h"
 
 namespace lamvil::mir {
@@ -34,9 +35,9 @@ struct Range {
 
 void constrainOperandClasses(MIFunction &f, MakeCopy copy, CopyRegisterClass copy_class, const RegUnits &unallocatable,
                              unsigned min_registers) {
+  IdMap<int> positions(f.getNumOperationIds());
   for (Block *b : f.blocks) {
     std::vector<Operation *> operations(b->operations.begin(), b->operations.end());
-    DenseMap<const Operation *, int> positions;
     for (unsigned i = 0, e = operations.size(); i != e; ++i)
       positions[operations[i]] = 2 * i;
     int block_end = 2 * operations.size();

@@ -1,4 +1,5 @@
-// Names that using declarations bring into blocks, and those that arguments lead to.
+// Names that using declarations bring into blocks, those that arguments lead to, and template parameters of what is
+// defined outside of its namespace.
 // RUN: %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 
@@ -237,6 +238,34 @@ int run() {
 }
 } // namespace externs
 
+// The parameter hides the name of the namespace, but not that of the class.
+namespace outside {
+struct D { double d; };
+template <class T> struct C {
+  C();
+  int f(T);
+  template <class U> int g(U, T);
+  struct Inner { int h(T); };
+  T t;
+};
+template <class T> int free(T);
+struct S {
+  typedef char E;
+  template <class T> int own(T);
+  template <class T> struct Later;
+};
+struct E { double d; };
+inline namespace in { template <class T> int inlined(T); }
+} // namespace outside
+template <class D> outside::C<D>::C() : t(D(1.5)) {}
+template <class D> int outside::C<D>::f(D d) { return sizeof(D) + d; }
+template <class T> template <class D> int outside::C<T>::g(D d, T t) { return sizeof(D) * 10 + sizeof(T) + d + t; }
+template <class D> int outside::C<D>::Inner::h(D d) { return sizeof(D) * 100 + d; }
+template <class D> int outside::free(D d) { return sizeof(D) * 2 + d; }
+template <class D> int outside::S::own(D) { return sizeof(D) * 10 + sizeof(E); }
+template <class D> struct outside::S::Later { D d = 7; };
+template <class D> int outside::inlined(D d) { return sizeof(D) + d; }
+
 int main() {
   printf("blocks %d\n", blocks::run());
   printf("externs %d\n", externs::run());
@@ -246,4 +275,8 @@ int main() {
   printf("orders %d\n", orders::run());
   printf("first_in_parameters %d\n", first_in_parameters::run());
   printf("builtin_names %d\n", builtin_names::run());
+  outside::S s;
+  outside::C<int> c;
+  printf("outside %d %d %d %d ", c.f(1), c.g(short(2), 3), c.t, outside::C<short>::Inner().h(4));
+  printf("%d %d %d %d\n", outside::free(5L), s.own(short(6)), outside::S::Later<int>().d, outside::inlined(8));
 }

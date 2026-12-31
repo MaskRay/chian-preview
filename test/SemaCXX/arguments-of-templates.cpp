@@ -136,3 +136,41 @@ FieldOf<converted> member_pointer1;
 FieldOf<&MD::a> member_pointer2; // expected-error {{constant expression}}
 FieldOf<unconverted> member_pointer3; // expected-error {{constant expression}}
 MethodOf<&MD::f> member_pointer4; // expected-error {{constant expression}}
+
+// No typename is implied in a template argument, so that this is a cast.
+template <class> struct OfType {};
+template <class T> struct WithCast {
+  OfType<bool(T::value)> cast; // expected-error {{template argument for template type parameter must be a type}}
+  OfType<bool(int, T::value)> function; // expected-error {{missing 'typename' prior to dependent type name 'T::value'}}
+  OfType<bool(typename T::value)> type;
+};
+
+namespace converted_addresses {
+struct Base { int m; };
+struct Derived : Base {} d;
+int x, array[2];
+template <const Base *> struct ToBase {};
+template <const Base &> struct Refers {};
+template <const void *> struct ToVoid {};
+template <const int *> struct ToConst {};
+ToBase<&d> a; // expected-error {{Base *' is not allowed in a converted constant expression}}
+Refers<d> b; // expected-error {{Base &' is not allowed in a converted constant expression}}
+ToVoid<&x> c; // expected-error {{conversion from 'int *' to 'const void *' is not allowed in a converted constant expression}}
+ToVoid<array> e; // expected-error {{conversion from 'int[2]' to 'const void *' is not allowed in a converted constant expression}}
+// The value of a pointer that has the type already can be the address of a base.
+constexpr const Base *p = &d;
+constexpr const Base &r = d;
+constexpr const void *v = &x;
+struct Converts { constexpr operator const Base *() const { return p; } };
+ToBase<p> f;
+ToBase<Converts{}> g;
+ToBase<nullptr> h;
+Refers<r> i;
+ToVoid<v> j;
+ToVoid<nullptr> k;
+ToConst<array> l;
+// Without an instance, another overload is taken.
+template <const Base *> int pick();
+template <const Derived *> void pick();
+void t() { pick<&d>(); }
+} // namespace converted_addresses

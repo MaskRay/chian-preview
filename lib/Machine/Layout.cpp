@@ -4,6 +4,7 @@
 // so that the fewest branches within it are taken.
 #include "Machine/Layout.h"
 #include "Machine/Passes.h"
+#include <functional>
 #include <queue>
 
 namespace lamvil::mir {
@@ -14,6 +15,8 @@ constexpr double join_odds = 4;
 constexpr double cold = 0.2;
 // A loop with this many iterations per entry is worth falling through padding.
 constexpr double padded_iterations = 8;
+// How many blocks in front of a block are looked at, for the time of compilation.
+constexpr size_t max_run = 100;
 // What a loop of 32 bytes has room for.
 constexpr size_t small_loop_size = 8;
 
@@ -73,6 +76,7 @@ class BlockLayout {
   void link();
   Order place(size_t num_blocks);
   Order compactLoops(const Order &placed);
+  const Block *runInto(const Block &b, const std::function<bool(const Block &)> &is_pending) const;
   struct BranchCost {
     double inside = 0, outside = 0, not_taken = 0;
   };
@@ -377,6 +381,28 @@ BlockLayout::Order BlockLayout::place(size_t num_blocks) {
 // Loops
 //===----------------------------------------------------------------------===//
 
+// The first of the pending blocks that fall into each other and at last into `b`, or `b` if they form a ring with it.
+const Block *BlockLayout::runInto(const Block &b, const std::function<bool(const Block &)> &is_pending) const {
+  SmallVector<const Block *, 16> run;
+  run.push_back(&b);
+  while (run.size() != max_run) {
+    const Block *before = nullptr;
+    double best = 0;
+    for (uint32_t i = first_in[run.back()->number]; i != none; i = edges[i].next_in) {
+      const Block *from = edges[i].from, *after = next[from->number];
+      if (edges[i].frequency > best && is_pending(*from) &&
+          (after == run.back() || !after || !is_pending(*after) || fallFrequency(from, *after) < 0))
+        before = from, best = edges[i].frequency;
+    }
+    if (before == &b)
+      return &b;
+    if (!before || contains(run, before))
+      break;
+    run.push_back(before);
+  }
+  return run.back();
+}
+
 // Puts the blocks of each loop next to each other, in the order of `placed`.
 // A loop is one member of the loop around it.
 BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
@@ -419,7 +445,18 @@ BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
         ++first;
       if (first == pending.size())
         break;
-      Member &m = pending[chosen == none ? first : chosen];
+      if (chosen == none) {
+        const Block &front =
+            pending[first].block ? *pending[first].block : *orders[pending[first].loop->number].front();
+        const Block *start = &front;
+        if (order.empty() || fallFrequency(order.back(), front) < 0)
+          start = runInto(front, [&](const Block &b) {
+            const auto [scope, number] = heads[b.number];
+            return scope == i && !pending[number].is_taken && pending[number].block;
+          });
+        chosen = heads[start->number].second;
+      }
+      Member &m = pending[chosen];
       m.is_taken = true;
       if (m.block)
         order.push_back(m.block);

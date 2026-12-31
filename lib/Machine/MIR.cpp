@@ -95,7 +95,11 @@ void insertBefore(Operation &before, Operation &fresh) {
 
 static void unlink(Operation &op) {
   ArenaVector<Operation *> &ops = op.parent->operations;
-  ops.erase(find(ops, &op) - ops.begin());
+  // From the end, as what is behind it has to move anyway.
+  unsigned index = ops.size() - 1;
+  while (ops[index] != &op)
+    --index;
+  ops.erase(index);
   op.parent = nullptr;
 }
 
@@ -215,7 +219,7 @@ StackObject &MIFunction::createStackObject(uint64_t size, uint64_t alignment) {
   return *slot;
 }
 
-static bool isUncommitted(const Value &v) {
+bool isUncommitted(const Value &v) {
   if (v.type.kind == Constraint::RegClass && v.type.reg)
     return false;
   if (!v.hasUses())
@@ -261,15 +265,6 @@ Value &makeFrameState(MIFunction &f) {
   entry.operations.insert(f.alloc, position, &setup);
   setup.parent = &entry;
   return frame_state;
-}
-
-bool isArbitrary(const Value *v) {
-  if (!v)
-    return false;
-  Operation *def = v->getDefiningOperation();
-  if (!def)
-    return false;
-  return def->name == &GenericOp::arbitrary_state || (def->name == &GenericOp::arbitrary && isUncommitted(*v));
 }
 
 RegUnits getClobberedUnits(const Operation &op) {
@@ -329,11 +324,10 @@ public:
 };
 } // namespace
 
-static std::vector<std::vector<Operation *>> definitionOrder(const MIFunction &f) {
-  // By block number.
-  std::vector<std::vector<Operation *>> order(f.getNumBlockNumbers());
-  for (Block *b : f.blocks)
-    order[b->number].reserve(b->operations.size());
+void sortIntoDefinitionOrder(MIFunction &f) {
+  Temp &temp = f.alloc.temp;
+  Vec<Operation *> order;
+  order.reserve(temp, f.getNumOperationIds());
   BitVector seen(f.getNumOperationIds());
   auto is_new = [&](const Operation &op) {
     if (seen.test(op.id))
@@ -345,8 +339,8 @@ static std::vector<std::vector<Operation *>> definitionOrder(const MIFunction &f
     return op.hasTrait(Trait::Terminator) && op.parent->getTerminator() == &op;
   };
 
-  // Add root and what it reads to the lists of their blocks, each behind
-  // everything it reads. Terminators are held back for the end.
+  // Add root and what it reads, each behind everything it reads. Terminators
+  // stay at the ends of their blocks.
   SmallVector<ReadCursor, 16> stack;
   auto walk = [&](Operation *root) {
     if (!is_new(*root))
@@ -357,7 +351,7 @@ static std::vector<std::vector<Operation *>> definitionOrder(const MIFunction &f
       if (!v) {
         Operation *op = stack.pop_back_val().op;
         if (!is_last(*op))
-          order[op->parent->number].push_back(op);
+          order.push(temp, op);
         continue;
       }
       Operation *def = v->getDefiningOperation();
@@ -371,22 +365,13 @@ static std::vector<std::vector<Operation *>> definitionOrder(const MIFunction &f
   for (Block *b : f.blocks)
     for (Operation *op : b->operations)
       walk(op);
-  std::vector<std::vector<Operation *>> result;
-  result.reserve(f.blocks.size());
-  for (Block *b : f.blocks) {
-    result.push_back(std::move(order[b->number]));
-    if (!b->operations.empty() && is_last(*b->operations.back()))
-      result.back().push_back(b->operations.back());
-  }
-  return result;
-}
 
-void sortIntoDefinitionOrder(MIFunction &f) {
-  std::vector<std::vector<Operation *>> order = definitionOrder(f);
-  for (unsigned i = 0, e = f.blocks.size(); i != e; ++i) {
-    assert(order[i].size() == f.blocks[i]->operations.size());
-    std::copy(order[i].begin(), order[i].end(), f.blocks[i]->operations.begin());
-  }
+  // By block number, how many operations are in place.
+  Vec<unsigned> placed;
+  placed.assign(temp, f.getNumBlockNumbers(), 0);
+  for (Operation *op : order)
+    op->parent->operations[placed[op->parent->number]++] = op;
+  temp.reset();
 }
 
 void sortIncomingEdges(MIFunction &f) {

@@ -37,6 +37,13 @@ X<int>::type i;
 namespace undefined_template {
 template <class T> struct X { using type = int; Undefined<T> m; }; // expected-error {{implicit instantiation of undefined template 'Undefined<int>'}}
 X<int>::type i;
+Undefined<char> v; // expected-error {{implicit instantiation of undefined template 'Undefined<char>'}}
+int s = sizeof(Undefined<short>); // expected-error {{implicit instantiation of undefined template 'Undefined<short>'}}
+int f(Undefined<long> *p) { return p->x; } // expected-error {{implicit instantiation of undefined template 'Undefined<long>'}}
+struct D : Undefined<double> {}; // expected-error {{implicit instantiation of undefined template 'Undefined<double>'}}
+template <class T> struct Spec;
+template <> struct Spec<void>;
+int e = sizeof(Spec<void>); // expected-error {{invalid application of 'sizeof' to an incomplete type}}
 } // namespace undefined_template
 namespace completed_later {
 struct V;

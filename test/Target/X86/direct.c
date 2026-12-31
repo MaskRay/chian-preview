@@ -41,6 +41,6 @@ int main(void) {
   struct Big b; memset(&b, 0, sizeof b); b = big(b, 5); printf("%ld\n", b.a[7]);
   printf("%Lf\n", ld(2.5L, 4)); printf("%lld\n", (long long)m128(1000000007, 998244353));
   printf("%d %d %d %d\n", sw(1), sw(-3), sw(200), sw(6)); printf("%lu\n", u2(1.5e19));
-  tl += 4; printf("%d\n", tl); unsigned char c = 250; c += 10; printf("%d %s\n", c, c > 3 ? "gt" : "le");
+  tl += 4; printf("%d %d\n", tl, __builtin_thread_pointer() == *(void **)__builtin_thread_pointer()); unsigned char c = 250; c += 10; printf("%d %s\n", c, c > 3 ? "gt" : "le");
   int x = 5; __builtin_ia32_pause(); __atomic_fetch_add(&x, 3, __ATOMIC_SEQ_CST); __atomic_fetch_and(&x, 12, __ATOMIC_SEQ_CST); printf("%d %d\n", x, __builtin_popcount(x * 77));
 }

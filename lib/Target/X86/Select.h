@@ -39,6 +39,8 @@ private:
   MReg extend(MReg r, PartTy from, bool is_signed, unsigned bits) override;
   bool extendsForFree(OpId v, unsigned depth);
   MReg signExtend64(OpId v);
+  bool masksForFree(OpId v, unsigned bits, unsigned depth);
+  MReg lowBits(OpId v, unsigned bits);
   // The immediate that `v` is in an operation of 32 or 64 bits, if it fits.
   std::optional<int64_t> immOperand(OpId v, bool is64);
   void rematerialize(const Rematerialized &x) override;

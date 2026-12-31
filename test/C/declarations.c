@@ -26,6 +26,8 @@ int tags(struct x *x, struct inner { int i; } *p) { struct x x2; y z; return siz
 // The mode is that of the typedef and the variable, not of the enumerations, which are never defined.
 typedef enum Unknown __attribute__((mode(QI))) Byte; Byte byte; enum Undefined __attribute__((mode(HI))) half;
 _Static_assert(sizeof(byte) == 1 && sizeof(half) == 2, "");
+// Also as the first part of a for statement, unlike in C++.
+void assert_in_for(void) { for (_Static_assert(1, ""); 0;) ; }
 int any_bound(int n) { enum { align = __alignof__(short[n]) }; return align; }
 int in_member(void) { struct s { enum { A = 4, B } e; struct t { short s; } t; } s; struct t t; s.e = B; return s.e + A + sizeof t; }
 

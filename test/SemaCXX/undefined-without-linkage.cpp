@@ -40,6 +40,20 @@ W<LT> wf();
 void u8() { wf(); }
 void wp(LT *); // expected-error {{function 'wp' is used but not defined in this translation unit, and cannot be defined in any other translation unit because its type does not have linkage}}
 void u9() { wp(&lam); }
+struct {
+  template <class T> void operator()(T);
+  struct {
+    void f(LT);
+  } inner;
+} unnamed; // Clang does not ask for the members of what has no name itself
+struct {
+  void f(LT); // expected-error {{is used but not defined in this translation unit}}
+} typedef Named;
+void u13() {
+  unnamed(lam);
+  unnamed.inner.f(lam);
+  Named().f(lam);
+}
 inline auto il = [] {};
 decltype(il) itf();
 void u10() { itf(); }

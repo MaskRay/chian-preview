@@ -18,7 +18,9 @@ int main() {
   E e; e.B::m = 1, e.n = B; printf("%d %d %d\n", ::B::C::a, D::a, e.m + e.n); Q o; o.x.i = 1; printf("%d %d\n", o.X(), Self::all[1].i); Outer::Inner in; printf("%d %d\n", Outer::kind, in.b);
   Tags tags = {readLate}; printf("%d\n", tags.read(nullptr, 1)); one = 5; printf("%d\n", one); union { int u; char c[4]; }; u = 'a'; printf("%c\n", c[0]);
   Number number(3), other(T(4)); printf("%d %d\n", number.i, other.t.v); Named named, second(5); printf("%d %d %d\n", named.t.v, named.j, second.i); Uses uses; printf("%d\n", uses.get());
-  y.~T(); y.T::~T(); typedef int I; I i = 2; i.~I(); struct Local { int l = 4; } *local = new struct Local; printf("%d\n", local->l); delete local;
+  y.~T(); (y.T::~T)(); typedef int I; I i = 2; ((i.~I))(); struct Local { int l = 4; } *local = new struct Local; printf("%d\n", local->l); delete local;
   T either = T(3) ?: T(4); printf("%d\n", either.v);
+  T pair(int(x1), int(x2)); T called(int (*)(int(x3), int(x4)), int(x5)); printf("%d %d\n", pair(1, 2).v, called(nullptr, 3).v);
   int j = 0, k = 0; 1 ? j : k = 5; (void)(0 ? 1 : k = 6); printf("%d %d\n", j, k); (1 ? j : k) = 7; printf("%d %d\n", j, k);
 }
+T pair(int x, int y) { return {x, y}; } T called(int (*)(int, int), int x) { return x; }

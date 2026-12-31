@@ -60,3 +60,18 @@ void local_braces(void) { static int s {0}; } // expected-error {{expected ';'}}
 int undeclared(a, b) int b; { return a + b; } // expected-error {{parameter 'a' was not declared, defaults to 'int'}}
 int undeclared_only(a) { return a; } // expected-error {{parameter 'a' was not declared, defaults to 'int'}}
 extern "C" int linkage; // expected-error {{expected }}
+struct Flexible { int n; char a[]; };
+struct Around { struct Flexible f; int i; };
+void clear(struct Around *p) { __builtin_clear_padding(p); } // expected-error {{'struct Around' has flexible array member}}
+int names(a, b); // expected-error {{a parameter list without types is only allowed in a function definition}}
+int (*pointer_of_names)(a); // expected-error {{a parameter list without types is only allowed in a function definition}}
+int inner_names(int g(a)) { return 0; } // expected-error {{a parameter list without types is only allowed in a function definition}}
+int (*names_of_definition(a))(void) int a; { return 0; }
+
+// The sizes can differ.
+void repeated(int n) {
+  typedef int V[n], W;
+  typedef int W;
+  typedef int V[n]; // expected-error {{redefinition of typedef for variably-modified type}}
+  { typedef int V[n], W[n]; }
+}

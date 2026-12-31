@@ -175,6 +175,13 @@ public:
   }
 };
 
+// What a using-declaration names, unless that depends on parameters.
+inline Symbol *targetOf(Symbol *s) {
+  while (s && s->kind == SymbolKind::Using && s->target())
+    s = s->target();
+  return s;
+}
+
 // A growing array in an Arena, which runs no destructors.
 template <class T> class ArenaList {
   T *data = nullptr;
@@ -206,6 +213,19 @@ struct Nominated {
 struct Waiting;
 
 struct Scope {
+  // What most scopes do not have.
+  struct Rare {
+    // Namespace.
+    Symbol *symbol = nullptr;
+    hir::NamespaceDecl *entity = nullptr;
+    // Entered again by the name of a declaration, "void A::f()": the scope whose names it shows.
+    Scope *real = nullptr;
+    // Then, for an explicit specialization, "template <> void A<int>::f()": the instance, which knows its bases.
+    struct Class *instance = nullptr;
+    ArenaList<Nominated> nominated = {};
+  };
+  static const Rare no_rare;
+
   enum Kind : uint8_t { Namespace, Class, Enum, TemplateParams, Params, Block } kind;
   // Namespace.
   bool is_inline = false;
@@ -213,24 +233,27 @@ struct Scope {
   bool is_body = false;
   // Params: some of waitingParams() have a name but no symbol.
   bool has_waiting_params = false;
-  // Names to the newest declarations. Open addressing; the size is a power of two.
+  // Names to the newest declarations. Open addressing; the size is a power of two. In a namespace also templates and
+  // functions that only friend declarations have named, as hidden symbols.
   uint32_t count = 0;
   ShortSpan<Symbol *> table = {};
   Scope *parent = nullptr;
   // Class, Enum.
   DeclTree *owner = nullptr;
-  Symbol *symbol = nullptr;
-  // Namespace.
-  hir::NamespaceDecl *entity = nullptr;
-  // Entered again by the name of a declaration, "void A::f()": the scope whose names it shows.
-  Scope *real = nullptr;
-  // Then, for an explicit specialization, "template <> void A<int>::f()": the instance, which knows its bases.
-  struct Class *instance = nullptr;
-  ArenaList<Nominated> nominated = {};
-  // Namespace: templates and functions that only friend declarations have named are here, too, as hidden symbols.
-
   // Namespace: declarations that were not read yet.
   Waiting *waiting = nullptr;
+  const Rare *rare = &no_rare;
+
+  Symbol *symbol() const { return rare->symbol; }
+  hir::NamespaceDecl *entity() const { return rare->entity; }
+  Scope *real() const { return rare->real; }
+  struct Class *instance() const { return rare->instance; }
+  const ArenaList<Nominated> &nominated() const { return rare->nominated; }
+  Rare &ownRare(Arena &arena) {
+    if (rare == &no_rare)
+      rare = arena.create<Rare>();
+    return const_cast<Rare &>(*rare);
+  }
 
   Symbol *find(const Identifier *name) const {
     if (waiting && name->num_waiting)
@@ -255,6 +278,7 @@ private:
     return uint32_t((reinterpret_cast<uintptr_t>(name) >> 3) * 0x9e3779b97f4a7c15 >> 32) & (table.size() - 1);
   }
 };
+inline constexpr Scope::Rare Scope::no_rare;
 
 // An argument of a template.
 struct ArgTree {
@@ -370,6 +394,8 @@ enum class TypeTreeKind : uint8_t {
   Deduced,
   // T...[value]; element: T.
   PackElement,
+  // value: the width. Not supported, but only an error where the type is needed.
+  BitInt,
 };
 
 // What an attribute says. The arguments are read as the attribute needs them.
@@ -404,14 +430,18 @@ struct FunctionTypeTree {
   bool has_prototype = true;
   uint8_t quals = 0, ref_qualifier = 0;
   // noexcept, throw() or noexcept(value); throw(X). In a class the value is read behind it.
-  bool has_noexcept = false, may_throw = false, is_noexcept_waiting = false;
+  bool has_noexcept : 1 = false, is_empty_throw : 1 = false, may_throw : 1 = false, is_noexcept_waiting : 1 = false;
   // The result is behind the arrow.
   bool has_trailing_result = false;
+  // C: __attribute__((noreturn)) behind the parameters.
+  bool is_noreturn = false;
+  // Those of throw(X), empty for throw(...).
+  ShortSpan<const ArgTree> thrown = {};
   ExprTree *noexcept_value = nullptr;
   bool isNoexcept() const { return has_noexcept && !noexcept_value && !is_noexcept_waiting; }
   // False if only the analysis can tell.
   bool saysSame(const FunctionTypeTree &t) const {
-    return has_noexcept == t.has_noexcept && !noexcept_value && !t.noexcept_value;
+    return has_noexcept == t.has_noexcept && !noexcept_value && !t.noexcept_value && thrown.empty() && t.thrown.empty();
   }
   ExprTree *requires_clause = nullptr;
   // F f; where F stands for a function type, which only the analysis takes apart.
@@ -425,25 +455,33 @@ struct TypeTree {
   TypeKind builtin = TypeKind::Void;
   uint8_t quals = 0;
   // Of Typeof and TypeofType: without qualifiers.
-  bool is_unqualified = false;
+  bool is_unqualified : 1 = false;
   // Array: [*], and the qualifiers in [const n], which are those of the pointer.
-  bool is_star = false;
-  uint8_t bracket_quals = 0;
-  uint16_t transform = 0;
-  // Array: 1 + the token of the name that has the type, or 0.
-  uint32_t slot = 0;
+  bool is_star : 1 = false;
+  uint8_t bracket_quals : 3 = 0;
+  union {
+    // Array: 1 + the token of the name that has the type, or 0.
+    uint32_t slot = 0;
+    uint32_t transform;
+    // Qualified.
+    uint32_t num_attributes;
+  };
   DepthMask mask = 0;
   Extent extent;
-  AttributeTrees attributes = {};
   TypeTree *element = nullptr;
   union {
     NameTree *name = nullptr;
     ExprTree *value;
     DeclTree *decl;
     const FunctionTypeTree *function;
+    // Qualified.
+    const AttributeTree *first_attribute;
   };
   // The type if it depends on nothing and somebody has asked.
   mutable QualType known;
+  AttributeTrees attributes() const {
+    return kind == TypeTreeKind::Qualified ? AttributeTrees(first_attribute, num_attributes) : AttributeTrees();
+  }
 };
 
 //===----------------------------------------------------------------------===//
@@ -490,7 +528,7 @@ enum class ExprKind : uint8_t {
   CompoundLiteral,
   // { list }
   BracedList,
-  // In a BracedList: .word = a, or [b] = a, [b ... c] = a. is_nested: a is another one.
+  // In a BracedList: .word = a, or [b] = a, [b ... c] = a.
   Designated,
   // op: Sizeof, Alignof, Typeid or Noexcept; type or a.
   Query,
@@ -504,6 +542,8 @@ enum class ExprKind : uint8_t {
   Delete,
   // a or null
   Throw,
+  // op: CoAwait or CoYield; a, which can be a BracedList.
+  Await,
   // lambda
   Lambda,
   // op; a: the operand with packs, b: the other one or null; is_left: (... op a).
@@ -537,7 +577,6 @@ enum class ExprKind : uint8_t {
 struct Allocation {
   bool is_global = false;
   ShortSpan<ExprTree *const> placement = {};
-  bool has_placement = false;
   TypeTree *type = nullptr;
   // The first bound of an array, which is not in the type; null for [] with an initializer.
   bool is_array = false;
@@ -569,20 +608,47 @@ struct GenericChoice {
   ExprTree *value;
 };
 
+// Whether the kind has operands or a list: all but literals, names and those with one part of another kind.
+constexpr bool hasOperands(ExprKind k) {
+  switch (k) {
+  case ExprKind::Invalid:
+  case ExprKind::Number:
+  case ExprKind::Character:
+  case ExprKind::String:
+  case ExprKind::Bool:
+  case ExprKind::Nullptr:
+  case ExprKind::This:
+  case ExprKind::FunctionName:
+  case ExprKind::Name:
+  case ExprKind::PackSize:
+  case ExprKind::New:
+  case ExprKind::Lambda:
+  case ExprKind::Requires:
+  case ExprKind::Statement:
+  case ExprKind::Object:
+  case ExprKind::LabelAddress:
+    return false;
+  default:
+    return true;
+  }
+}
+constexpr bool hasList(ExprKind k) {
+  return k == ExprKind::Call || k == ExprKind::Subscript || k == ExprKind::Construct || k == ExprKind::BracedList ||
+         k == ExprKind::Trait || k == ExprKind::TypesCompatible || k == ExprKind::Generic;
+}
+
+struct OperationTree;
+
+// An OperationTree if hasOperands(kind): most trees are names and numbers.
 struct ExprTree {
-  ExprKind kind;
+  ExprKind kind = ExprKind::Invalid;
   Tok op = Tok::Eof;
-  bool is_true = false, is_list = false, is_array = false, is_global = false, is_left = false, is_nested = false;
-  // Conditional: written as a ?: c.
-  uint16_t trait = 0;
+  bool is_true : 1 = false, is_list : 1 = false, is_array : 1 = false, is_global : 1 = false, is_left : 1 = false;
+  uint16_t trait : 11 = 0;
   DepthMask mask = 0;
   Extent extent;
-  union {
-    ShortSpan<ExprTree *const> list = {};
-    ShortSpan<const ArgTree> types;
-    ShortSpan<const GenericChoice> choices;
-  };
-  ExprTree *a = nullptr, *b = nullptr, *c = nullptr;
+  // The length of the list.
+  uint32_t count = 0;
   union {
     NameTree *name = nullptr;
     TypeTree *type;
@@ -591,8 +657,71 @@ struct ExprTree {
     RequiresTree *requirements;
     StmtTree *block;
     Identifier *word;
+    // A Designated has a word or, if there is a b, a c.
+    ExprTree *c;
+    // Of __func__: the one whose body it is in, or null.
+    const FunctionTree *function;
   };
+
+  ExprTree() = default;
+  ExprTree(const ExprTree &) = delete;
+  inline ExprTree *&a();
+  inline ExprTree *&b();
+  ExprTree *a() const { return const_cast<ExprTree *>(this)->a(); }
+  ExprTree *b() const { return const_cast<ExprTree *>(this)->b(); }
+  inline ShortSpan<ExprTree *const> list() const;
+  inline ShortSpan<const ArgTree> types() const;
+  inline ShortSpan<const GenericChoice> choices() const;
+  inline void setList(ShortSpan<ExprTree *const> list);
+  inline void setTypes(ShortSpan<const ArgTree> types);
+  inline void setChoices(ShortSpan<const GenericChoice> choices);
 };
+
+struct OperationTree : ExprTree {
+  ExprTree *first = nullptr;
+  union {
+    ExprTree *second = nullptr;
+    ExprTree *const *items;
+    const ArgTree *types;
+    const GenericChoice *choices;
+  };
+  static OperationTree &of(ExprTree &e) {
+    assert(hasOperands(e.kind));
+    return static_cast<OperationTree &>(e);
+  }
+  static const OperationTree &of(const ExprTree &e) { return of(const_cast<ExprTree &>(e)); }
+};
+static_assert(sizeof(ExprTree) == 32 && sizeof(OperationTree) == 48);
+
+inline ExprTree *&ExprTree::a() { return OperationTree::of(*this).first; }
+inline ExprTree *&ExprTree::b() {
+  assert(!hasList(kind));
+  return OperationTree::of(*this).second;
+}
+inline ShortSpan<ExprTree *const> ExprTree::list() const {
+  assert(hasList(kind));
+  return {OperationTree::of(*this).items, count};
+}
+inline ShortSpan<const ArgTree> ExprTree::types() const {
+  assert(kind == ExprKind::Trait || kind == ExprKind::TypesCompatible);
+  return {OperationTree::of(*this).types, count};
+}
+inline ShortSpan<const GenericChoice> ExprTree::choices() const {
+  assert(kind == ExprKind::Generic);
+  return {OperationTree::of(*this).choices, count};
+}
+inline void ExprTree::setList(ShortSpan<ExprTree *const> list) {
+  assert(hasList(kind));
+  OperationTree::of(*this).items = list.data(), count = uint32_t(list.size());
+}
+inline void ExprTree::setTypes(ShortSpan<const ArgTree> types) {
+  assert(kind == ExprKind::Trait || kind == ExprKind::TypesCompatible);
+  OperationTree::of(*this).types = types.data(), count = uint32_t(types.size());
+}
+inline void ExprTree::setChoices(ShortSpan<const GenericChoice> choices) {
+  assert(kind == ExprKind::Generic);
+  OperationTree::of(*this).choices = choices.data(), count = uint32_t(choices.size());
+}
 inline bool hasError(ShortSpan<ExprTree *const> list) {
   return std::ranges::any_of(list, [](const ExprTree *e) { return e->mask & HasError; });
 }
@@ -615,9 +744,6 @@ enum class DeclTreeKind : uint8_t {
   Template,
   TemplateParam,
   Using,
-  UsingEnum,
-  UsingDirective,
-  NamespaceAlias,
   StaticAssert,
   Friend,
   Instantiation,
@@ -625,6 +751,23 @@ enum class DeclTreeKind : uint8_t {
 };
 
 struct DeclTree {
+  // What most declarations do not have.
+  struct Rare {
+    AttributeTrees attributes = {};
+    // Of a function: the number of those from #pragma clang attribute in Unit::pushed_attributes.
+    uint32_t pushed_attributes = 0;
+    // The number of the pragma pack that is valid here.
+    uint32_t pack = 0;
+    // Of functions, variables, classes and enumerations: the name if it has a scope or arguments.
+    NameTree *qualified = nullptr;
+    // Of functions and variables.
+    std::string_view asm_name;
+    DeclTree *next_declaration = nullptr;
+    // Conversion functions: the type.
+    TypeTree *converted = nullptr;
+  };
+  static const Rare no_rare;
+
   const DeclTreeKind kind;
   bool is_templated = false;
   Access access = Access::Public;
@@ -635,18 +778,36 @@ struct DeclTree {
   Extent extent;
   // The first token of the declaration at namespace scope that has it.
   uint32_t base = 0;
-  // Of a function: the number of those from #pragma clang attribute in Unit::pushed_attributes.
-  uint32_t pushed_attributes = 0;
   // Null for those without a name.
   Symbol *symbol = nullptr;
   Identifier *name = nullptr;
   // Where its names are looked up.
   Scope *scope = nullptr;
-  AttributeTrees attributes = {};
-  // The number of the pragma pack that is valid here.
-  uint32_t pack = 0;
+  // Copies of the tree share it.
+  const Rare *rare = &no_rare;
+
+  AttributeTrees attributes() const { return rare->attributes; }
+  uint32_t pushed_attributes() const { return rare->pushed_attributes; }
+  uint32_t pack() const { return rare->pack; }
+  NameTree *qualified() const { return rare->qualified; }
+  std::string_view asm_name() const { return rare->asm_name; }
+  // A copy that can be changed.
+  Rare &ownRare(Arena &arena) {
+    Rare *own = arena.create<Rare>(*rare);
+    rare = own;
+    return *own;
+  }
+  void setAttributes(AttributeTrees a, Arena &arena) {
+    if (!a.empty() || !attributes().empty())
+      ownRare(arena).attributes = a;
+  }
+  void setPack(uint32_t p, Arena &arena) {
+    if (p)
+      ownRare(arena).pack = p;
+  }
   explicit DeclTree(DeclTreeKind kind) : kind(kind) {}
 };
+inline constexpr DeclTree::Rare DeclTree::no_rare;
 
 // The words in front of a declarator.
 struct Specifiers {
@@ -654,45 +815,52 @@ struct Specifiers {
   Storage storage = Storage::None;
   // One of thread_local and __thread.
   bool is_thread = false, may_run_code = false;
-  bool is_inline = false, is_constexpr = false, is_consteval = false, is_constinit = false;
+  bool is_inline = false, is_noreturn = false, is_constexpr = false, is_consteval = false, is_constinit = false;
   bool is_virtual = false, is_explicit = false, is_friend = false, is_mutable = false, is_extern_c = false;
   AttributeTrees attributes = {};
   TypeTree *type = nullptr;
   ExprTree *explicit_value = nullptr;
+  // One of constexpr, consteval and constinit, or Eof.
+  Tok constantWord() const {
+    return is_constexpr ? Tok::Constexpr : is_consteval ? Tok::Consteval : is_constinit ? Tok::Constinit : Tok::Eof;
+  }
+  // Whether it has no storage class and nothing else that a type name can not have.
+  bool isPlain() const {
+    return storage == Storage::None && !(is_thread | is_inline | is_noreturn | is_constexpr | is_consteval |
+                                         is_constinit | is_virtual | is_explicit | is_friend | is_mutable);
+  }
 };
 
 enum class InitStyle : uint8_t { None, Copy, Direct, List, CopyList };
 
 // A variable, a parameter, a field or a static member.
 struct ValueTree : DeclTree {
+  static bool isKind(DeclTreeKind k) {
+    return k == DeclTreeKind::Variable || k == DeclTreeKind::Param || k == DeclTreeKind::Field;
+  }
   Specifiers *specifiers = nullptr;
   TypeTree *type = nullptr;
   // One, or those in parentheses. A list in braces is a BracedList.
   ShortSpan<ExprTree *const> init = {};
-  uint32_t index = 0;
   InitStyle style = InitStyle::None;
   explicit ValueTree(DeclTreeKind kind) : DeclTree(kind) {}
 };
 
 // Not a parameter.
 struct VariableTree : ValueTree {
-  // The name in the source has a scope: the definition of a static member, or of a variable of a namespace.
-  NameTree *qualified = nullptr;
-  std::string_view asm_name;
-  // The next declaration of the variable, and its definition, which can be this one.
-  VariableTree *next_declaration = nullptr, *definition = nullptr;
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Variable || k == DeclTreeKind::Field; }
+  // Its definition, which can be this one.
+  VariableTree *definition = nullptr;
   // Field.
   ExprTree *bit_width = nullptr;
   // A union without a name outside of classes: variables for its members. Their Symbol::target is the member.
   ShortSpan<Symbol *const> anonymous_members = {};
-  // Of a range-based for or a condition.
-  bool is_condition = false;
-  // Outside of the templates around it, which have these parameters.
-  Scope *params_scope = nullptr;
+  VariableTree *next_declaration() const { return static_cast<VariableTree *>(rare->next_declaration); }
   explicit VariableTree(DeclTreeKind kind = DeclTreeKind::Variable) : ValueTree(kind) {}
 };
 
 struct ParamTree : ValueTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Param; }
   bool is_pack = false;
   // "this X x".
   bool is_object = false;
@@ -705,13 +873,14 @@ struct ParamTree : ValueTree {
 inline unsigned qualsOf(const ParamTree &p) { return p.type->kind == TypeTreeKind::Array ? 0 : p.type->quals; }
 
 struct BindingTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Binding; }
   Specifiers *specifiers = nullptr;
   TypeTree *type = nullptr;
   std::span<Symbol *const> names = {};
+  // The tokens of the names.
+  std::span<const uint32_t> places = {};
   InitStyle style = InitStyle::None;
   ShortSpan<ExprTree *const> init = {};
-  // Of the object itself.
-  uint32_t slot = 0;
   BindingTree() : DeclTree(DeclTreeKind::Binding) {}
 };
 
@@ -724,6 +893,7 @@ struct MemberInitTree {
 };
 
 struct FunctionTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Function; }
   Specifiers *specifiers = nullptr;
   // Of kind Function, perhaps in others: the declarator of a typedef of a function has none.
   TypeTree *type = nullptr;
@@ -735,6 +905,8 @@ struct FunctionTree : DeclTree {
   uint32_t order = 0;
   // The body is not read yet: its first token.
   uint32_t body_token = 0;
+  // The first co_await, co_yield or co_return in the body, which make it that of a coroutine, or 0.
+  uint32_t coroutine_token = 0;
   // Nor will it be before somebody asks Unit::readBody() for it.
   bool is_body_waiting = false;
   // An instance has no error in it, and left out no part of it.
@@ -751,17 +923,15 @@ struct FunctionTree : DeclTree {
   bool has_error = false;
   // "auto" in the parameters makes it a template.
   bool is_guide = false;
-  // Conversion functions: the type.
-  TypeTree *converted = nullptr;
-  NameTree *qualified = nullptr;
-  std::string_view asm_name;
   StmtTree *body = nullptr;
   Scope *body_scope = nullptr;
   // Classes in it, and lambdas.
   ClassTree *owner = nullptr;
-  // The next declaration of the function, and the one with the body, which can be this one.
-  FunctionTree *next_declaration = nullptr, *definition = nullptr;
+  // The declaration with the body, which can be this one.
+  FunctionTree *definition = nullptr;
   Scope *params_scope = nullptr;
+  TypeTree *converted() const { return rare->converted; }
+  FunctionTree *next_declaration() const { return static_cast<FunctionTree *>(rare->next_declaration); }
   FunctionTree() : DeclTree(DeclTreeKind::Function) {}
   // Of a member: whether it has no object, or an explicit one.
   bool isStaticMember() const {
@@ -784,6 +954,7 @@ struct BaseTree {
 };
 
 struct ClassTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Class; }
   // Struct, Class or Union.
   Tok key = Tok::Struct;
   bool is_definition = false, is_final = false, is_lambda = false;
@@ -797,7 +968,6 @@ struct ClassTree : DeclTree {
   bool defines_friends = false;
   // A member with an error was reported: it can lack members and friends.
   bool has_broken_member = false;
-  NameTree *qualified = nullptr;
   std::span<const BaseTree> bases = {};
   std::span<DeclTree *const> members = {};
   Scope *inner = nullptr;
@@ -809,7 +979,6 @@ struct ClassTree : DeclTree {
   // The function that it is local to.
   FunctionTree *function = nullptr;
   LambdaTree *lambda = nullptr;
-  Scope *params_scope = nullptr;
   // Of an explicit specialization that is in no template.
   Class *specialized = nullptr;
   // The explicit specializations in it of its member templates.
@@ -820,6 +989,7 @@ struct ClassTree : DeclTree {
 };
 
 struct EnumeratorTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Enumerator; }
   ExprTree *value = nullptr;
   uint32_t index = 0;
   EnumTree *of = nullptr;
@@ -827,19 +997,20 @@ struct EnumeratorTree : DeclTree {
 };
 
 struct EnumTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Enum; }
   bool is_scoped = false, is_definition = false, is_elaborated = false;
   TypeTree *underlying = nullptr;
   std::span<EnumeratorTree *const> enumerators = {};
   Scope *inner = nullptr;
   EnumTree *definition = nullptr;
   FunctionTree *function = nullptr;
-  NameTree *qualified = nullptr;
   // C23: the symbol of the first definition, whose type it has. This one only has to be the same.
   Symbol *repeated = nullptr;
   EnumTree() : DeclTree(DeclTreeKind::Enum) {}
 };
 
 struct TypedefTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Typedef; }
   TypeTree *type = nullptr;
   // A class or enumeration without a name gets this one.
   DeclTree *unnamed = nullptr;
@@ -847,6 +1018,7 @@ struct TypedefTree : DeclTree {
 };
 
 struct TemplateParamTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::TemplateParam; }
   SymbolKind param_kind = SymbolKind::TypeParam;
   bool is_pack = false;
   // "auto" as the type of a parameter of a function.
@@ -866,6 +1038,7 @@ struct TemplateParamTree : DeclTree {
 using TemplateParamTrees = std::span<TemplateParamTree *const>;
 
 struct TemplateTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Template; }
   TemplateParamTrees params = {};
   Scope *params_scope = nullptr;
   ExprTree *requires_clause = nullptr;
@@ -913,17 +1086,20 @@ inline bool mayHaveSameParams(const FunctionTree &a, const FunctionTree &b) {
 }
 
 struct UsingTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Using; }
   NameTree *target = nullptr;
   bool is_typename = false, is_expansion = false;
   UsingTree(DeclTreeKind kind = DeclTreeKind::Using) : DeclTree(kind) {}
 };
 
 struct StaticAssertTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::StaticAssert; }
   ExprTree *condition = nullptr, *message = nullptr;
   StaticAssertTree() : DeclTree(DeclTreeKind::StaticAssert) {}
 };
 
 struct FriendTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Friend; }
   // One of them; a function or class template is a TemplateTree.
   TypeTree *type = nullptr;
   DeclTree *decl = nullptr;
@@ -934,6 +1110,7 @@ struct FriendTree : DeclTree {
 
 // template struct A<int>; and extern template.
 struct InstantiationTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Instantiation; }
   bool is_extern = false;
   // A class, or a function or variable with its declarator.
   NameTree *class_name = nullptr;
@@ -942,12 +1119,16 @@ struct InstantiationTree : DeclTree {
 };
 
 struct AsmTree : DeclTree {
+  static bool isKind(DeclTreeKind k) { return k == DeclTreeKind::Asm; }
   std::string_view text;
   AsmTree() : DeclTree(DeclTreeKind::Asm) {}
 };
 
-template <class T> T *as(DeclTree *d) { return static_cast<T *>(d); }
-template <class T> const T *as(const DeclTree *d) { return static_cast<const T *>(d); }
+template <class T> T *as(DeclTree *d) {
+  assert(!d || T::isKind(d->kind));
+  return static_cast<T *>(d);
+}
+template <class T> const T *as(const DeclTree *d) { return as<T>(const_cast<DeclTree *>(d)); }
 
 //===----------------------------------------------------------------------===//
 // Lambdas
@@ -968,8 +1149,7 @@ struct LambdaTree {
   ClassTree *record = nullptr;
   FunctionTree *call = nullptr;
   TemplateTree *call_template = nullptr;
-  bool captures_by_copy = false, captures_by_reference = false, is_mutable = false, has_params = false;
-  bool has_result = false;
+  bool captures_by_copy = false, captures_by_reference = false, is_mutable = false;
   std::span<const CaptureTree> captures = {};
   // Has the slots of the variables that captures with an initializer declare, in a frame of their own between the one
   // around the lambda and the class. Null without such.
@@ -999,6 +1179,8 @@ enum class StmtKind : uint8_t {
   For,
   // init, decls: one VariableTree or BindingTree without an initializer; value: the range; body
   RangeFor,
+  // The same, of "template for"; expansion
+  Expansion,
   // value, value_end or null, body
   Case,
   Default,
@@ -1010,6 +1192,7 @@ enum class StmtKind : uint8_t {
   Break,
   Continue,
   Return,
+  CoReturn,
   // body, handlers
   Try,
   // assembly
@@ -1032,7 +1215,17 @@ struct AsmStmtTree {
   std::span<const AsmOperandTree> outputs = {}, inputs = {};
   std::span<const std::string_view> clobbers = {};
   std::span<Identifier *const> labels = {};
-  bool is_volatile = false, is_goto = false, is_basic = false;
+  bool is_goto = false, is_basic = false;
+};
+
+// Of "template for": the loop variable and the body are in a list of template parameters of their own, which has
+// nothing but the number of the element.
+struct ExpansionTree {
+  const FunctionTree *function;
+  // Of the list.
+  uint32_t depth;
+  // Of what the statement declares.
+  uint32_t first_slot, num_slots;
 };
 
 // An expression, or a declaration of one variable.
@@ -1044,13 +1237,13 @@ struct ConditionTree {
 struct StmtTree {
   StmtKind kind;
   bool is_constexpr = false, is_consteval = false, is_negated = false;
-  bool is_fallthrough = false;
+  // A return statement with the attribute musttail.
+  bool is_fallthrough = false, is_must_tail = false;
   Extent extent;
-  AttributeTrees attributes = {};
   union {
     // Block.
     ShortSpan<StmtTree *const> list = {};
-    // Declaration, RangeFor.
+    // Declaration, RangeFor, Expansion.
     ShortSpan<DeclTree *const> decls;
     // Try.
     ShortSpan<const HandlerTree> handlers;
@@ -1067,6 +1260,7 @@ struct StmtTree {
     Identifier *word;
     // Asm.
     AsmStmtTree *assembly;
+    const ExpansionTree *expansion;
   };
   StmtTree *body = nullptr, *other = nullptr;
 };

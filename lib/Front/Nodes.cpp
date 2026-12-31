@@ -1,5 +1,5 @@
 //===- Nodes.cpp - Conversions and operators ------------------------------===//
-#include "Front/Unit.h"
+#include "Front/References.h"
 
 namespace lamvil::front {
 using Int = unsigned __int128;
@@ -138,8 +138,8 @@ NodeId Nodes::floatConstant(const Cx &cx, Int bits, QualType type, SourceLoc loc
 
 NodeId Nodes::reference(const Cx &cx, const Decl *d, SourceLoc loc) {
   if (d->kind == DeclKind::Function)
-    u.decls.typeOf(static_cast<const Function &>(*(d = &static_cast<const Fn *>(d)->entity())));
-  const bool is_old_style = d->kind == DeclKind::Function && static_cast<const Function *>(d)->is_old_style;
+    u.decls.typeOf(as<Function>(*(d = &as<Fn>(d)->entity())));
+  const bool is_old_style = d->kind == DeclKind::Function && as<Function>(d)->is_old_style;
   NodeId e =
       add(cx, NodeKind::DeclRef, is_old_style ? u.types.function(d->type.element(), {}, false, false) : d->type, loc);
   cx.node(e).decl = d;
@@ -150,7 +150,7 @@ NodeId Nodes::reference(const Cx &cx, const Decl *d, SourceLoc loc) {
 NodeId Nodes::memberConstant(const Cx &cx, QualType type, const Decl *d, int32_t adjustment, SourceLoc loc) {
   // The number of a virtual function comes with the complete class.
   if (d && d->kind == DeclKind::Function)
-    u.decls.completeUnlessTyping(static_cast<Class &>(*static_cast<const Function *>(d)->parent));
+    u.decls.completeUnlessTyping(as<Class>(*as<Function>(d)->parent));
   const NodeId n = add(cx, NodeKind::MemberConstant, type, loc, NodeId::None, NodeId(adjustment));
   cx.node(n).decl = d;
   return n;
@@ -182,15 +182,9 @@ bool Nodes::isNullConstant(const Cx &cx, NodeId n) {
   const Node &e = cx.node(n);
   if (e.type->kind == TypeKind::NullPtr)
     return true;
-  // C++98: any constant 0, also that of a variable.
-  const bool is_cxx98 = isCXX() && !u.since(LangOptions::CXX11);
-  if (is_cxx98 && e.is(NodeKind::DeclRef) && e.decl->kind == DeclKind::Variable && e.type->isInteger()) {
-    ConstantValue v;
-    return u.constants.constantOf(const_cast<Variable &>(static_cast<const Variable &>(*e.decl)), v) && !v.bits;
-  }
   if (!e.is(NodeKind::IntConst) || e.int_value)
     return false;
-  if (isCXX() && (is_cxx98 ? e.type->isEnum() : !(e.flags & Node::Literal)))
+  if (isCXX() && !(e.flags & Node::Literal))
     return false;
   return e.type->isInteger() || (e.type->isPointer() && e.type.element()->isVoid() && !e.type.element().quals());
 }
@@ -214,16 +208,22 @@ bool Nodes::tryComplete(QualType type) {
   while (element->isArray() || element->kind == TypeKind::Atomic)
     element = element.element();
   if (element->isRecord())
-    u.decls.complete(static_cast<Class &>(*element->record));
+    u.decls.complete(as<Class>(*element->record));
   // A scoped member of an instance is defined when something looks for an enumerator.
   else if (element->isEnum() && !element->enumeration->is_scoped)
-    u.decls.complete(static_cast<EnumDecl &>(*element->enumeration));
+    u.decls.complete(as<EnumDecl>(*element->enumeration));
   return isComplete(type) && !isTemplateName(element);
 }
 
 // The name of a class template without arguments, which only a declaration or a value can say.
 bool Nodes::isTemplateName(QualType type) {
   return type->kind == TypeKind::TemplateId && type->decl && type->args.empty();
+}
+
+static bool isUndefinedTemplate(QualType element) {
+  const Class *const c = element->isRecord() ? as<Class>(element->record) : nullptr;
+  return c && c->instance && c->instance->from && !c->instance->is_explicit_specialization &&
+         c->completed != State::InProgress;
 }
 
 bool Nodes::requireComplete(const Cx &cx, QualType type, SourceLoc loc, const char *problem) {
@@ -237,8 +237,10 @@ bool Nodes::requireComplete(const Cx &cx, QualType type, SourceLoc loc, const ch
   while (element->isArray())
     element = element.element();
   if ((element->is_dependent && !isTemplateName(element)) ||
-      (element->isRecord() && static_cast<Class &>(*element->record).completed == State::Failed))
+      (element->isRecord() && as<Class>(*element->record).completed == State::Failed))
     return cx.errors->silence(), false;
+  if (isUndefinedTemplate(element))
+    return cx.failTo(loc, "implicit instantiation of undefined template '" + u.print(element) + "'");
   return cx.failTo(loc, isTemplateName(element) ? "use of class template '" + std::string(element->decl->name->name) +
                                                       "' requires template arguments"
                                                 : std::string(problem) + " '" + u.print(type) + "'");
@@ -248,10 +250,10 @@ bool Nodes::requireComplete(const Cx &cx, QualType type, SourceLoc loc, const ch
 void Nodes::failIncomplete(const Cx &cx, QualType type, SourceLoc loc, const char *what) {
   while (type->isArray())
     type = type.element();
-  const Class *const c = type->isRecord() ? static_cast<Class *>(type->record) : nullptr;
+  const Class *const c = type->isRecord() ? as<Class>(type->record) : nullptr;
   if (type->is_dependent || (c && c->completed == State::Failed))
     return cx.errors->silence();
-  if (c && c->instance && c->instance->from && c->completed != State::InProgress)
+  if (isUndefinedTemplate(type))
     cx.fail(loc, "implicit instantiation of undefined template '" + u.print(type) + "'");
   else
     cx.fail(loc, std::string(what) + " has " +
@@ -263,16 +265,21 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
   if (e == Bad)
     return Bad;
   const Node n = cx.node(e);
+  if (!isCXX() && !n.isLValue() && !n.type->isArray() && !n.type->isFunction())
+    return e;
   if (isCXX()) {
     if (n.is(NodeKind::OverloadSet))
       return rvalue(cx, u.operators.resolveName(cx, e));
+    // The function of b.*f, which can only be called.
+    if (n.is(NodeKind::MemberAccess) && n.type->isFunction())
+      return u.operators.resolveName(cx, e);
     if (n.is(NodeKind::BracedList) || n.is(NodeKind::Designator))
       return cx.fail(n.loc, "expected an expression, not a list in braces");
     if (n.type->isRecord())
       return e;
   }
   if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable)
-    if (auto &v = const_cast<Variable &>(static_cast<const Variable &>(*n.decl)); isCXX() || v.is_constexpr) {
+    if (auto &v = const_cast<Variable &>(as<Variable>(*n.decl)); isCXX() || v.is_constexpr) {
       SmallVector<NodeId> &named = cx.state->named_constants;
       ConstantValue value;
       bool is_known = u.constants.constantOf(v, value) && value.kind != ConstantValue::Complex;
@@ -320,7 +327,9 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
     return add(cx, NodeKind::Comma, cx.typeOf(value), n.loc, n.a, value);
   }
   if (!tryComplete(n.type))
-    return cx.fail(n.loc, "incomplete type '" + u.print(n.type) + "' where a complete type is required");
+    return cx.fail(n.loc, isUndefinedTemplate(n.type)
+                              ? "implicit instantiation of undefined template '" + u.print(n.type) + "'"
+                              : "incomplete type '" + u.print(n.type) + "' where a complete type is required");
   QualType type = n.type->kind == TypeKind::Atomic ? n.type.element() : n.type;
   e = add(cx, NodeKind::Load, type.unqualified(), n.loc, e);
   return e == Bad || cx.state->named_constants.empty() ? e : u.operators.readConstant(cx, e);
@@ -335,7 +344,7 @@ uint32_t Nodes::bitWidthOf(const Cx &cx, NodeId e) {
   case NodeKind::Opaque:
     return n.extra;
   case NodeKind::Member: {
-    const Field *f = static_cast<const Field *>(n.decl);
+    const Field *f = as<Field>(n.decl);
     return f->is_bit_field ? f->bit_width : 0;
   }
   case NodeKind::Load:
@@ -430,6 +439,8 @@ NodeId Nodes::cast(const Cx &cx, NodeId e, QualType type, bool is_implicit) {
     return toVoid(cx, e);
   if (type->isMemberPointer() && !n.type->isMemberPointer())
     return u.init.nullMemberPointer(cx, e, type, loc);
+  if (n.type == type)
+    return e;
   const bool same = n.type->canonical == type->canonical;
   // Every other number becomes true.
   if (type->isEnum() && underlying(type)->isBool() && !same && !n.type->isBool())
@@ -454,7 +465,7 @@ NodeId Nodes::cast(const Cx &cx, NodeId e, QualType type, bool is_implicit) {
     if (type->isInteger() && f.toInteger(n.int_value, widthOf(type), isSigned(type), v))
       return constant(cx, v, type, loc);
   }
-  if (same && (n.type == type || !type->isPointer()))
+  if (same && !type->isPointer())
     return e;
   if (type->isComplex() && !n.type->isComplex()) {
     NodeId real = cast(cx, e, type.element());
@@ -526,8 +537,6 @@ static bool isAssignablePointee(TypeTable &types, QualType a, QualType b) {
            !a->isBool() && !b->isBool();
   if (a->isPointer() && b->isPointer())
     return isAssignablePointee(types, a.element(), b.element()) && !a.element()->isVoid() && !b.element()->isVoid();
-  if (a->isArray() && b->isArray())
-    return isAssignablePointee(types, a.element(), b.element());
   return false;
 }
 
@@ -557,7 +566,9 @@ NodeId Nodes::convert(const Cx &cx, NodeId e, QualType type, const char *what) {
   if (type->isPointer() && from->isPointer() &&
       (u.options.incompatible_pointers ||
        (u.options.incompatible_functions && type.element()->isFunction() && from.element()->isFunction()) ||
-       isAssignablePointee(u.types, type.element(), from.element())))
+       (isAssignablePointee(u.types, type.element(), from.element()) &&
+        // GNU: a function that returns is no function that does not.
+        (!type.element()->is_noreturn || from.element()->is_noreturn || !from.element()->isFunction()))))
     return cast(cx, e, type);
   if (u.options.int_conversions &&
       ((type->isPointer() && from->isInteger()) || (type->isInteger() && from->isPointer())))
@@ -613,6 +624,8 @@ NodeId Nodes::condition(const Cx &cx, NodeId e) {
 //===----------------------------------------------------------------------===//
 
 static bool isComparison(NodeKind op) { return op >= NodeKind::Less && op <= NodeKind::NotEqual; }
+
+bool Nodes::hasOldShifts() const { return u.options.lang.isCXX() && !u.since(LangOptions::CXX20); }
 
 NodeId Nodes::foldInteger(const Cx &cx, NodeKind op, NodeId a, NodeId b, QualType type, SourceLoc loc) {
   const Int x = cx.node(a).int_value, y = cx.node(b).int_value;
@@ -677,7 +690,9 @@ NodeId Nodes::foldInteger(const Cx &cx, NodeKind op, NodeId a, NodeId b, QualTyp
   }
   const Decl *const v = cx.initialized_variable;
   const bool is_constexpr_of_c =
-      !u.options.lang.isCXX() && v && v->kind == DeclKind::Variable && static_cast<const Variable *>(v)->is_constexpr;
+      !u.options.lang.isCXX() && v && v->kind == DeclKind::Variable && as<Variable>(v)->is_constexpr;
+  if (op == NodeKind::Shl && hasOldShifts() && is_signed && (sx < 0 || (y && x >> (widthOf(type) - unsigned(y)))))
+    return NodeId::None;
   if ((u.constants.checks_overflow || is_constexpr_of_c) && is_signed && !isComparison(op) &&
       overflows(op, {.bits = x}, {.bits = y}, {.bits = hir::wrap(r, type)}))
     return NodeId::None;
@@ -711,7 +726,10 @@ NodeId Nodes::arithmetic(const Cx &cx, NodeKind op, NodeId a, NodeId b, QualType
         !isUndefined(op, vy, r, cx.typeOf(a)))
       return floatConstant(cx, r.bits, type, loc);
   }
-  return add(cx, op, type, loc, a, b);
+  const NodeId r = add(cx, op, type, loc, a, b);
+  if (op == NodeKind::Shl && hasOldShifts() && isSigned(type) && r != Bad)
+    cx.node(r).extra = 1;
+  return r;
 }
 
 NodeId Nodes::splat(const Cx &cx, NodeId scalar, QualType vector, SourceLoc loc) {
@@ -1136,7 +1154,8 @@ NodeId Nodes::unary(const Cx &cx, Tok op, NodeId e, SourceLoc loc) {
     if (type->isComplex()) {
       if (cx.node(e).is(NodeKind::MakeComplex))
         return op == Tok::Real ? cx.node(e).a : cx.node(e).b;
-      NodeId r = add(cx, kind, u.types.qualified(type.element(), type.quals()), loc, e);
+      // Like clang, the part of a constant is none.
+      NodeId r = add(cx, kind, u.types.qualified(type.element(), type.quals() & ~QualType::Const), loc, e);
       cx.node(r).flags = cx.node(e).flags & Node::LValue;
       return r;
     }
@@ -1208,7 +1227,7 @@ NodeId Nodes::addressOf(const Cx &cx, NodeId e, SourceLoc loc) {
   if (n.is(NodeKind::Deref))
     return cx.typeOf(n.a)->isPointer() && n.type == cx.typeOf(n.a).element() ? n.a
                                                                              : cast(cx, n.a, u.types.pointerTo(n.type));
-  const Field *f = n.is(NodeKind::Member) ? static_cast<const Field *>(n.decl) : nullptr;
+  const Field *f = n.is(NodeKind::Member) ? as<Field>(n.decl) : nullptr;
   if (!n.isLValue() || n.is(NodeKind::Element) || (f && f->is_bit_field))
     return cx.fail(loc, n.is(NodeKind::Element) ? "address of vector element requested"
                         : f && f->is_bit_field  ? "address of bit-field requested"
@@ -1300,7 +1319,11 @@ NodeId Nodes::member(const Cx &cx, NodeId e, Identifier *name, bool is_arrow, So
     return Bad;
   SmallVector<const Field *> path;
   if (!findField(*type->record, name, path))
-    return cx.fail(loc, "no member named '" + std::string(name->name) + "' in '" + u.print(type) + "'");
+    return cx.follow(loc, "no member named '" + std::string(name->name) + "' in '" + u.print(type) + "'", {name, type},
+                     /*is_lookup=*/true);
+  u.operators.checkAvailable(cx, *path.back(), loc);
+  if (u.references)
+    u.references->choose(cx, loc, *path.back());
   for (const Field *f : path)
     e = member(cx, e, f, loc);
   return e;
@@ -1320,18 +1343,145 @@ bool Nodes::checkIncrement(const Cx &cx, NodeId e, Tok op, SourceLoc loc) {
                             " value of type '" + u.print(cx.typeOf(e)) + "'");
 }
 
+// The name in a structured binding whose object has the name "DC1a1bE".
+static std::string_view nameInBinding(std::string_view names, uint64_t index) {
+  names.remove_prefix(2);
+  while (true) {
+    size_t size = 0, digits = 0;
+    while (digits != names.size() && names[digits] >= '0' && names[digits] <= '9')
+      size = size * 10 + (names[digits++] - '0');
+    if (!digits || size > names.size() - digits)
+      return {};
+    if (!index--)
+      return names.substr(digits, size);
+    names.remove_prefix(digits + size);
+  }
+}
+
+// The first const member of an object of the type `r`, those of its members behind its own.
+static const Field *constMember(const Record &r, bool &is_nested) {
+  SmallVector<const Record *> records;
+  records.push_back(&r);
+  for (size_t i = 0; i != records.size(); ++i)
+    for (const Field *f : records[i]->fields) {
+      if (Classes::isTopConst(f->type))
+        return is_nested = i, f;
+      if (f->type->isRecord() && std::ranges::find(records, f->type->record) == records.end())
+        records.push_back(f->type->record);
+    }
+  return nullptr;
+}
+
+// The message for an assignment to `e`, which is const: like clang it tells what makes it so.
+std::string Nodes::whyConst(const Cx &cx, NodeId e) const {
+  auto named = [](std::string_view what, const Decl &d) {
+    return "cannot assign to " + std::string(what) + " '" + std::string(d.name ? d.name->name : "") + "' with ";
+  };
+  auto in_method = [&] {
+    const Function *f = cx.function();
+    for (const BodyState::Lambda *l = cx.state->lambda; l; l = l->outer_cx->state->lambda)
+      f = l->outer_cx->function();
+    return "cannot assign to non-static data member within const member function '" + u.operators.nameOf(*f) + "'";
+  };
+  if (const Node &n = cx.node(e); !n.type.isConst()) {
+    bool is_nested = false;
+    if (const Field *f = constMember(*n.type->record, is_nested))
+      return (n.is(NodeKind::DeclRef)  ? named("variable", *n.decl)
+              : n.is(NodeKind::Member) ? named("non-static data member", *n.decl)
+                                       : "cannot assign to lvalue with ") +
+             (is_nested ? "nested " : "") + "const-qualified data member '" +
+             std::string(f->name ? f->name->name : "") + "'";
+  }
+  // Behind "->" it is what a pointer points to that is const.
+  bool is_arrow = false;
+  auto is_const = [&](QualType type) {
+    if (type->isReference())
+      type = type.element();
+    return Classes::isTopConst(is_arrow && type->isPointer() ? type.element() : type);
+  };
+  auto with_type = [&](QualType type) { return "const-qualified type '" + u.print(type) + "'"; };
+  const std::string generic = "read-only variable is not assignable";
+  // The type and number of a name of a structured binding, whose object is still to be found.
+  QualType bound;
+  uint64_t index = 0;
+  for (NodeId at = e;;) {
+    const Node &n = cx.node(at);
+    if (n.flags & Node::Binding && (n.is(NodeKind::Member) || n.is(NodeKind::Deref) || n.is(NodeKind::Element))) {
+      if (!is_const(n.type))
+        break;
+      bound = n.type;
+    }
+    if (n.is(NodeKind::Load) || n.is(NodeKind::Decay) || n.is(NodeKind::ToBase) || n.is(NodeKind::Element) ||
+        (n.is(NodeKind::Cast) && n.flags & Node::Implicit)) {
+      index = n.is(NodeKind::Element) && cx.node(n.b).is(NodeKind::IntConst) ? uint64_t(cx.node(n.b).int_value) : index;
+      at = n.a;
+    } else if (n.is(NodeKind::Member)) {
+      const auto &f = *as<Field>(n.decl);
+      const Record &r = *cx.typeOf(n.a)->record;
+      if (r.is_lambda) {
+        // It stands for a variable or for "this".
+        if (is_const(f.type))
+          return f.name->name == "this"
+                     ? in_method()
+                     : named("variable", f) + with_type(f.type->isReference() ? f.type.element() : f.type);
+        if (at == e)
+          return "cannot assign to a variable captured by copy in a non-mutable lambda";
+        break;
+      }
+      if (f.is_mutable && !bound)
+        break;
+      if (!bound && is_const(f.type))
+        return named("non-static data member", f) + with_type(f.type);
+      index = std::count_if(r.fields.begin(), r.fields.begin() + f.index,
+                            [](const Field *other) { return other->name || other->is_anonymous; });
+      NodeId whole = n.a;
+      while (cx.node(whole).is(NodeKind::ToBase))
+        whole = cx.node(whole).a;
+      const Node &object = cx.node(whole);
+      is_arrow = object.is(NodeKind::Deref) && !cx.typeOf(object.a)->isReference() &&
+                 !cx.node(object.a).is(NodeKind::PointerAdd);
+      at = is_arrow ? object.a : whole;
+    } else if (n.is(NodeKind::Deref) && cx.typeOf(n.a)->isReference()) {
+      at = n.a;
+    } else if (n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::PointerAdd)) {
+      const Node &sum = cx.node(n.a);
+      index = cx.node(sum.b).is(NodeKind::IntConst) ? uint64_t(cx.node(sum.b).int_value) : 0;
+      at = sum.a, is_arrow = false;
+    } else if (n.is(NodeKind::Call)) {
+      const Node &callee = cx.node(n.a), &f = callee.is(NodeKind::Decay) ? cx.node(callee.a) : callee;
+      if (!f.is(NodeKind::DeclRef) || !is_const(f.decl->type.element()))
+        break;
+      return "cannot assign to return value because function '" + u.operators.nameOf(*f.decl) +
+             "' returns a const value";
+    } else if (n.is(NodeKind::Comma) && cx.node(n.b).is(NodeKind::DeclRef) &&
+               cx.node(n.b).decl->kind == DeclKind::Variable && as<Variable>(cx.node(n.b).decl)->is_static_member) {
+      // object.member
+      return named("static data member", *cx.node(n.b).decl) + with_type(cx.node(n.b).decl->type);
+    } else if (n.is(NodeKind::DeclRef)) {
+      if (const Function *const f = cx.function(); f && n.decl == f->this_param)
+        return is_const(n.decl->type) ? in_method() : generic;
+      if (bound && n.decl->name && n.decl->name->name.starts_with("DC"))
+        return "cannot assign to variable '" +
+               std::string(nameInBinding(n.decl->name->name, as<Variable>(n.decl)->rare->nameOfPart(index))) +
+               "' with " + with_type(bound);
+      if (n.decl->kind != DeclKind::Variable || !is_const(n.decl->type))
+        break;
+      return named("variable", *n.decl) + with_type(n.decl->type);
+    } else {
+      break;
+    }
+  }
+  return generic;
+}
+
 bool Nodes::checkAssignable(const Cx &cx, NodeId e, SourceLoc loc) {
   if (e == Bad)
     return false;
   const Node &n = cx.node(e);
   if (!n.isLValue() || n.isXValue() || n.type->isFunction() || n.type->isArray() || n.type->isVoid())
     return cx.failTo(loc, "expression is not assignable");
-  if (n.type.isConst() || (n.type->isRecord() && n.type->record->has_const_field)) {
-    const bool is_named = n.is(NodeKind::DeclRef) && n.decl->name;
-    return cx.failTo(loc, is_named ? "cannot assign to variable '" + std::string(n.decl->name->name) +
-                                         "' with const-qualified type '" + u.print(n.type) + "'"
-                                   : std::string("read-only variable is not assignable"));
-  }
+  if (n.type.isConst() || (n.type->isRecord() && n.type->record->has_const_field))
+    return cx.failTo(loc, whyConst(cx, e));
   return requireComplete(cx, n.type, loc);
 }
 
@@ -1363,7 +1513,7 @@ NodeId Nodes::compoundAssign(const Cx &cx, NodeKind op, NodeId a, NodeId b, Sour
   type = type.unqualified();
   NodeId old = opaque(cx, type, loc);
   if (cx.node(a).is(NodeKind::Member))
-    if (const Field *f = static_cast<const Field *>(cx.node(a).decl); f->is_bit_field)
+    if (const Field *f = as<Field>(cx.node(a).decl); f->is_bit_field)
       cx.node(old).extra = f->bit_width;
   // A constant needs no evaluation before.
   NodeId operand = NodeId::None, right = b;
@@ -1493,8 +1643,8 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
   if (callee == Bad || std::ranges::find(args, Bad) != args.end())
     return Bad;
   if (cx.node(callee).is(NodeKind::DeclRef) && cx.node(callee).decl->kind == DeclKind::Function) {
-    auto *f = static_cast<const Function *>(cx.node(callee).decl);
-    if (f->builtin) {
+    auto *f = as<Function>(cx.node(callee).decl);
+    if (u.builtins.isKnown(*f)) {
       NodeId r = u.builtins.builtinCall(cx, f->builtin, args, loc);
       if (r != NodeId::None)
         return r;
@@ -1538,6 +1688,11 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
   return callNode(cx, callee, result, args, loc);
 }
 
+NodeId Nodes::countOf(const Cx &cx, QualType array, SourceLoc loc) {
+  return array->is_variable ? rvalue(cx, u.operators.nameVariable(cx, *array->size_variable, loc))
+                            : constant(cx, array->count, u.types.sizeType(), loc);
+}
+
 NodeId Nodes::sizeOfNode(const Cx &cx, QualType type, SourceLoc loc) {
   if (!isVariable(type)) {
     if (type->isVoid() || type->isFunction())
@@ -1550,8 +1705,6 @@ NodeId Nodes::sizeOfNode(const Cx &cx, QualType type, SourceLoc loc) {
   if (type->is_variable && !type->size_variable)
     return constant(cx, 1, u.types.sizeType(), loc);
   NodeId element = sizeOfNode(cx, type.element(), loc);
-  NodeId count = type->is_variable ? rvalue(cx, reference(cx, type->size_variable, loc))
-                                   : constant(cx, type->count, u.types.sizeType(), loc);
-  return arithmetic(cx, NodeKind::Mul, count, element, u.types.sizeType(), loc);
+  return arithmetic(cx, NodeKind::Mul, countOf(cx, type, loc), element, u.types.sizeType(), loc);
 }
 } // namespace lamvil::front

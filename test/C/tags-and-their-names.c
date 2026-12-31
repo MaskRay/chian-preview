@@ -28,3 +28,6 @@ void f24(void) { typedef int T; struct T *t; }
 void f25(void) { struct S { enum E { A } e; }; enum E x; struct E; } // expected-error {{use of 'E' with tag type that does not match previous declaration}}
 void f26(void) { union U; struct U; } // expected-error {{use of 'U' with tag type that does not match previous declaration}}
 void f27(void) { union U; struct U *u; } // expected-error {{use of 'U' with tag type that does not match previous declaration}}
+void f28(void) { enum Empty {}; } // expected-error {{use of empty enum}}
+void f29(void) { enum EmptyFixed : int {}; } // expected-error {{use of empty enum}}
+void f30(void) { enum {}; } // expected-error {{use of empty enum}}

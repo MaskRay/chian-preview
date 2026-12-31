@@ -165,15 +165,15 @@ Adjustment GroupBuilder::objectAdjustment(const Function &f, uint64_t base_offse
   return result;
 }
 
+// The class of a result that can be covariant, or null.
+static const Record *recordOfResult(const Function &f) {
+  const QualType t = f.type.element();
+  return (t->isPointer() || t->isReference()) && t.element()->isRecord() ? t.element()->record : nullptr;
+}
+
 // Between covariant types of results.
 Adjustment GroupBuilder::resultAdjustment(const Function &from, const Function &to) {
-  auto record = [](const Function &f) -> const Record * {
-    QualType t = f.type.element();
-    if (!t->isPointer() && !t->isReference())
-      return nullptr;
-    return t.element()->isRecord() ? t.element()->record : nullptr;
-  };
-  const Record *derived = record(from), *base = record(to);
+  const Record *derived = recordOfResult(from), *base = recordOfResult(to);
   Adjustment result;
   if (!derived || !base || derived == base)
     return result;
@@ -252,19 +252,23 @@ void GroupBuilder::setVBaseOffsets(Record &r) {
 // Tables
 //===----------------------------------------------------------------------===//
 
-void numberVirtualFunctions(Record &r, std::span<Function *const> own, Arena &arena) {
+bool numberVirtualFunctions(Record &r, std::span<Function *const> own, Arena &arena) {
   // A function may return a pointer to the class itself.
   if (!r.virtual_bases.empty())
     GroupBuilder::setVBaseOffsets(r);
   std::vector<Function *> slots;
   if (r.primary)
     slots.assign(r.primary->virtual_functions.begin(), r.primary->virtual_functions.end());
+  bool is_known = true;
   for (Function *f : own) {
     // It takes the place of the nearest function that it overrides, unless its result has to be adjusted.
     Function **nearest = nullptr;
     for (Function *&g : slots)
       if (isSameSignature(*g, *f) && (!nearest || isDerivedFrom(*g->parent, *(*nearest)->parent)))
         nearest = &g;
+    const Record *const result = nearest ? recordOfResult(*f) : nullptr;
+    if (result && result != &r && !result->is_complete && result != recordOfResult(**nearest))
+      is_known = false, nearest = nullptr;
     if (nearest && !GroupBuilder::resultAdjustment(*f, **nearest))
       *nearest = f;
     else
@@ -277,6 +281,7 @@ void numberVirtualFunctions(Record &r, std::span<Function *const> own, Arena &ar
       f->vtable_index = offset;
     offset += f->function_kind == FunctionKind::Destructor ? 16 : 8;
   }
+  return is_known;
 }
 
 // Whether a function can be called over the table that begins with `first`. Not if it belongs to a virtual base that

@@ -1121,6 +1121,9 @@ void InstructionSelector::selectCall(OpId op) {
       return fail("invoke of an intrinsic");
     return selectIntrinsic(op, call, args);
   }
+  const bool is_tail = def.block == (*f)[root].block && root != op;
+  if (call.must_tail && !is_tail)
+    return fail("tail call");
   arg_types.clear();
   for (OpId v : args)
     arg_types.push((*f)[v].type);
@@ -1128,8 +1131,7 @@ void InstructionSelector::selectCall(OpId op) {
   uint32_t size = abi_parts.size();
   Signature s = computeCallSignature(def.type, call);
   uint32_t pad = def.opc == Opcode::Invoke ? padFor(f->succs(def.block)[1]) : ~0u;
-  lowerCall(s, args, operands.back(), 0, op, abi.is_vararg, pad,
-            /*is_tail=*/def.block == (*f)[root].block && root != op);
+  lowerCall(s, args, operands.back(), 0, op, abi.is_vararg, pad, is_tail);
   abi_parts.shrink(size);
 }
 
@@ -1143,7 +1145,7 @@ bool InstructionSelector::isTailCall(OpId op, OpId ret) {
   if (call.kind != Intrinsic::None && !isLibraryFunction(call.kind))
     return false;
   // Without objects in the frame, nothing can point into it.
-  if (!out->frame.empty() && !(def.flags & Tail))
+  if (!out->frame.empty() && !(def.flags & Tail) && !call.must_tail)
     return false;
   const ABIInfo &abi = m.abis[call.abi], &own = m.abis[info->abi];
   if (abi.result != own.result || abi.unsupported)

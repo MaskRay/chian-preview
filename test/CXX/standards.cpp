@@ -1,4 +1,3 @@
-// RUN: env CXXFLAGS=-std=c++98 %S/Inputs/compare.sh %s %t output
 // RUN: env CXXFLAGS=-std=c++11 %S/Inputs/compare.sh %s %t output
 // RUN: env CXXFLAGS=-std=c++14 %S/Inputs/compare.sh %s %t output
 // RUN: env CXXFLAGS=-std=c++23 %S/Inputs/compare.sh %s %t output
@@ -19,25 +18,11 @@ void null_pointers() {
   SHOW(pointer(1 - 1));
   SHOW(pointer(Zero::member));
   SHOW(pointer((int)0) + pointer(int(0)) + pointer(static_cast<int>(0)) + pointer(+0));
-#if __cplusplus >= 201103L
   SHOW(zero<0>());
-#endif
 }
 
-#if __cplusplus < 201103L
-int nullptr = 1, constexpr = 2;
-struct Floating {
-  static const double d = 1.5;
-};
-template <class T> struct FloatingOf {
-  static const T f = 2.5;
-};
-void words() { SHOW(nullptr + constexpr + Floating::d * 2 + FloatingOf<float>::f * 2); }
-#else
-void words() {}
-#endif
-
 #if __cplusplus < 201703L
+export template <class T> struct Exported {};
 void increments() {
   bool b = false;
   SHOW(b++);
@@ -97,7 +82,6 @@ void layouts() {
   SHOW(__is_standard_layout(Empty2) + __is_standard_layout(Unnamed));
 }
 
-#if __cplusplus >= 201103L
 struct Constant {
   int v;
   constexpr Constant(int v) : v(v) {}
@@ -141,11 +125,6 @@ struct Throws {
 };
 void takes(Throws) noexcept {}
 void left_out() { SHOW(noexcept(takes(Throws())) + 2 * noexcept(Throws(Throws()))); }
-#else
-void constant_members() {}
-void newer() {}
-void left_out() {}
-#endif
 
 #if __cplusplus >= 201402L
 struct Autos {
@@ -181,7 +160,9 @@ Moved in_parentheses() {
 decltype(auto) name(Moved &&m) { return m; }
 decltype(auto) value(Moved &&m) { return (m); }
 auto &&automatic(Moved &&m) { return m; }
-int converted(int i = auto(42), int j = auto{1}) { return i + j; }
+int converted(decltype(auto(0)) i = auto(42), int j = auto{1}) { return i + j; }
+// Only the auto of the first parameter stands for a type.
+int bounded(auto x[auto{2}], decltype(new auto(1)), int j = *new auto(3)) { return x[1] + j; }
 void newest() {
   for (int i : same(Temporary(3)).get())
     SHOW(i);
@@ -195,12 +176,14 @@ void newest() {
   Moved &&(*f)(Moved &&) = value, &&(*g)(Moved &&) = automatic, &&(*h)(Moved &&) = name;
   SHOW(f && g && h);
   SHOW(converted());
+  int two[] = {1, 2};
+  SHOW(bounded(two, two));
 }
 #else
 void newest() { SHOW(same(Temporary(1)).get()[1]); }
 #endif
 
 int main() {
-  null_pointers(), words(), increments(), calls_like_declarations(), gnu(), layouts(), constant_members(), newer();
+  null_pointers(), increments(), calls_like_declarations(), gnu(), layouts(), constant_members(), newer();
   left_out(), autos(), newest();
 }

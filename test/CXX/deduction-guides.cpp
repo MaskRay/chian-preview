@@ -192,7 +192,37 @@ int run() {
 }
 } // namespace designators
 
+// The constructors of a base that does not depend on the parameters.
+namespace inherited {
+template <class T> struct Base {
+  Base(T) : n(1) {}
+  explicit Base(char, int = 0) : n(2) {}
+  Base() : n(3) {}
+  int n;
+};
+using Ints = Base<int>;
+template <class T = void> struct A : Ints {
+  using Ints::Ints;
+  A(T *) {}
+};
+template <class T = char> struct B : A<int> {
+  using A<int>::A;
+  B(long) {}
+};
+int run() {
+  A a = 0;
+  static_assert(__is_same(decltype(a), A<void>));
+  A b('a');
+  A c = "a";
+  static_assert(__is_same(decltype(c), A<const char>));
+  B d = 0, e(&a.n);
+  static_assert(__is_same(decltype(e), B<char>));
+  return a.n + b.n * 10 + c.n * 100 + d.n * 1000 + e.n * 10000;
+}
+} // namespace inherited
+
 int main() {
+  printf("inherited %d\n", inherited::run());
   printf("kinds %d\n", kinds::run());
   printf("order %d\n", order::run());
   printf("designators %d\n", designators::run());

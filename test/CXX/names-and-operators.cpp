@@ -3743,6 +3743,147 @@ int t() {
            call<method(true)>(x) == 3 && call<method(false)>(x) == -3 && in<from_base>(d) == 5);
 }
 } // namespace constant_member_pointers_as_arguments
+namespace templates_by_other_paths {
+namespace n {
+template <class T> constexpr bool v = true;
+template <class T> struct C {
+  static constexpr bool v = true;
+};
+template <class T>
+concept Any = true;
+template <bool> struct S {};
+} // namespace n
+namespace m {
+using n::Any;
+using n::C;
+using n::v;
+} // namespace m
+using n::v;
+template <class T> int variable(n::S<m::v<T>>);
+template <class T> int variable(n::S<v<T>>);
+template <class T> int variable(n::S<n::v<T>>) { return 1; }
+template <class T> int member(n::S<m::C<T>::v>);
+template <class T> int member(n::S<n::C<T>::v>) { return 2; }
+template <class T>
+  requires m::v<T>
+int clause(T);
+template <class T>
+  requires n::v<T>
+int clause(T) {
+  return 3;
+}
+template <class T> int concept_id(n::S<m::Any<T>>);
+template <class T> int concept_id(n::S<n::Any<T>>) { return 4; }
+int t() { return variable<int>({}) * 1000 + member<int>({}) * 100 + clause(1) * 10 + concept_id<int>({}) != 1234; }
+} // namespace templates_by_other_paths
+// The name of a class means its template in the class, too.
+namespace own_name_with_arguments {
+template <int> struct X {};
+template <class T> struct Y {
+  static const int dim = 1;
+  template <class U> X<Y<T>::dim> f();
+};
+template <class T> template <class U> X<Y<T>::dim> Y<T>::f() { return {}; }
+template <class T> struct Y<T *> {
+  X<Y<T>::dim> g();
+};
+template <class T> X<Y<T>::dim> Y<T *>::g() { return {}; }
+void t() { Y<int>().f<int>(), Y<int *>().g(); }
+} // namespace own_name_with_arguments
+namespace spellings_of_bases_of_objects {
+namespace s {
+template <class A> struct v {
+  A a;
+  int size() { return sizeof(A); }
+  int f(int x) { return x + size(); }
+  template <class T> int g() { return sizeof(T) + size(); }
+};
+} // namespace s
+struct D : s::v<double>, s::v<int> {
+  int inside() { return v<int>::size() + this->v<double>::size(); }
+};
+struct One : s::v<char> {};
+template <class T> struct Of : s::v<T>, s::v<T *> {
+  int f() { return Of::template v<T>::size() + this->template v<T *>::size(); }
+};
+struct W {
+  int x;
+};
+int width = 5;
+bool less(W p) { return p.x < 0 || p.x > ::spellings_of_bases_of_objects::width; }
+// The name of the member is that of a template, too.
+template <class T> struct x {};
+bool less(W *p) { return p->x < 0 || p->x > ::spellings_of_bases_of_objects::width; }
+template <bool B> struct Flag {
+  int value() { return B; }
+};
+struct Flags : Flag<true>, Flag<false> {};
+int flags(Flags f) { return f.Flag<1 || 0>::value() * 2 + f.Flag<1 && 0>::value(); }
+int t() {
+  D d, *p = &d;
+  One o;
+  Of<char> of;
+  d.v<int>::a = 7;
+  W six{6};
+  return !(p->v<int>::size() == 4 && d.v<double>::f(1) == 9 && d.v<double>::g<int>() == 12 && p->inside() == 12 &&
+           o.v<char>::size() == 1 && of.f() == 9 && p->v<int>::a == 7 && less({6}) && !less({5}) && less(&six) &&
+           flags({}) == 2);
+}
+} // namespace spellings_of_bases_of_objects
+namespace lists_as_template_arguments {
+struct E {
+  int k;
+};
+template <int N> int integer() { return N; }
+template <long N, E e> int two() { return N * 10 + e.k; }
+int t() { return !(integer<{3}>() == 3 && integer<{}>() == 0 && two<{4}, {.k = 5}>() == 45); }
+} // namespace lists_as_template_arguments
+namespace operands_of_decltype {
+struct A;
+struct B {
+  A operator+(B);
+  A operator,(B);
+};
+A f(int);
+template <class T> int g(...) { return 1; }
+template <class T> int g(decltype((T() + T(), 1)) *) { return 2; }
+template <class T> int h(...) { return 1; }
+template <class T> int h(decltype(((T(), T()), 1)) *) { return 2; }
+template <class T> int i(...) { return 1; }
+template <class T> int i(decltype((T(), T())) *) { return 2; }
+template <class T> int j(...) { return 1; }
+template <class T> int j(decltype((f(T()), 1)) *) { return 2; }
+template <class T> int k(...) { return 1; }
+template <class T> int k(decltype(f(T()) + 1) *) { return 2; }
+template <class T> int l(...) { return 1; }
+template <class T> int l(decltype(-f(T())) *) { return 2; }
+template <class T> int m(...) { return 1; }
+template <class T> int m(decltype(T() + T()) *) { return 2; }
+template <class T> int n(...) { return 1; }
+template <class T> int n(decltype(sizeof(T() + T())) *) { return 2; }
+template <class T> void all_operands() {
+  T t;
+  typedef decltype((t, t)) *comma;
+  typedef decltype((0, (t + t))) *behind;
+  typedef decltype(((t + t))) *inside;
+}
+int t() {
+  all_operands<B>();
+  return g<B>(0) * 1000 + h<B>(0) * 100 + i<B>(0) * 10 + j<int>(0) != 1121 ||
+         k<int>(0) * 1000 + l<int>(0) * 100 + m<B>(0) * 10 + n<B>(0) != 1121;
+}
+} // namespace operands_of_decltype
+namespace literals_in_signatures {
+template <class T> constexpr int f(const T *p, const T *q) { return p[0] + q[1]; }
+template <int> struct N {};
+template <class T> int g(T, N<f((const T *)"1", (const T *)"ab")>);
+template <class T> int g(T, N<f((const T *)"2", (const T *)"ab")>) { return 2; }
+template <class T> int g(T, N<f((const T *)"1", (const T *)"ab")>) { return 1; }
+template <class T> int h(T, N<sizeof(T) + sizeof("a\0b")>);
+template <class T> int h(T, N<sizeof(T) + sizeof("a\0c") + 1>) { return 5; }
+template <class T> int h(T, N<sizeof(T) + sizeof("a\0b")>) { return 4; }
+int t() { return g('1', N<'1' + 'b'>()) != 1 || h('1', N<5>()) != 4 || h('1', N<6>()) != 5; }
+} // namespace literals_in_signatures
 int main() {
   int fails = 0;
 #define RUN(x)                                                                                                         \
@@ -3979,5 +4120,10 @@ int main() {
   RUN(const_arrays_in_calls);
   RUN(incomplete_results_in_types);
   RUN(constant_member_pointers_as_arguments);
+  RUN(templates_by_other_paths);
+  RUN(spellings_of_bases_of_objects);
+  RUN(lists_as_template_arguments);
+  RUN(operands_of_decltype);
+  RUN(literals_in_signatures);
   return fails;
 }

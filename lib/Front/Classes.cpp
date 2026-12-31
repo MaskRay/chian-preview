@@ -19,13 +19,13 @@ static bool isTopVolatile(QualType t) {
 }
 
 bool Classes::hasInitializer(const Field &f) {
-  const VariableTree *tree = static_cast<const FieldDecl &>(f).tree;
+  const VariableTree *tree = as<FieldDecl>(f).tree;
   return tree && tree->style != InitStyle::None;
 }
 
 // What the declarator says, or null.
 static const FunctionTypeTree *declaratorOf(const Function &f) {
-  const FunctionTree *tree = static_cast<const Fn &>(f).tree;
+  const FunctionTree *tree = as<Fn>(f).tree;
   const TypeTree *t = tree ? tree->type : nullptr;
   while (t && t->kind != TypeTreeKind::Function)
     t = t->element;
@@ -38,7 +38,7 @@ bool Classes::isConstrained(const Function &f) {
 }
 
 bool Classes::hasOpenNoexcept(const Function &f) {
-  if (f.inherited || f.is_implicit || f.is_exception_known || f.type.isNoexcept())
+  if (f.inherited() || f.is_implicit || f.is_exception_known || f.type.isNoexcept())
     return false;
   const FunctionTypeTree *t = declaratorOf(f);
   return t && t->noexcept_value;
@@ -47,10 +47,10 @@ bool Classes::hasOpenNoexcept(const Function &f) {
 bool Classes::isInTemplate(const Function &f) {
   if (f.instance && f.instance->is_explicit_specialization)
     return false;
-  if (f.instance || (f.parent && isInTemplate(*f.parent)))
-    return true;
+  if (f.instance || f.parent)
+    return f.instance || isInTemplate(*f.parent);
   // A friend that is defined in a class.
-  for (const Env *e = static_cast<const Fn &>(f).env; e; e = e->outer)
+  for (const Env *e = as<Fn>(f).env; e; e = e->outer)
     if (e->kind == Env::OfClass)
       return isInTemplate(*e->cls);
   return false;
@@ -59,17 +59,19 @@ bool Classes::isInTemplate(const Function &f) {
 bool Classes::isInTemplate(const Record &r) {
   if (r.instance && r.instance->is_explicit_specialization)
     return false;
-  if (r.instance || r.member_of || (r.function && isInTemplate(*r.function)))
+  if (r.instance || r.member_of)
     return true;
+  if (r.function)
+    return isInTemplate(*r.function);
   for (const DeclScope *s = r.scope; s; s = s->parent)
     if (s->kind == DeclScope::Class)
-      return isInTemplate(*static_cast<const Record *>(s->owner));
+      return isInTemplate(*as<Record>(s->owner));
   return false;
 }
 
 bool Classes::isInternalScope(const DeclScope *s) {
   for (; s; s = s->parent)
-    if (s->kind == DeclScope::Namespace && s->owner && static_cast<const NamespaceDecl *>(s->owner)->is_internal)
+    if (s->kind == DeclScope::Namespace && s->owner && as<NamespaceDecl>(s->owner)->is_internal)
       return true;
   return false;
 }
@@ -89,7 +91,7 @@ bool Classes::checkConcrete(const Cx &cx, QualType type, SourceLoc loc, const ch
 // The members of the class itself.
 static Lookup::Found membersOf(Unit &u, const Record &r, const Identifier *name) {
   Lookup::Found found;
-  auto &c = const_cast<Class &>(static_cast<const Class &>(r));
+  auto &c = const_cast<Class &>(as<Class>(r));
   if (name == u.lookup.id_ctor)
     u.lookup.constructorsOf(c, found);
   else
@@ -101,9 +103,9 @@ static Lookup::Found membersOf(Unit &u, const Record &r, const Identifier *name)
 static SmallVector<Function *> functionsOf(Unit &u, const Record &r, const Identifier *name) {
   SmallVector<Function *> functions;
   for (Decl *d : membersOf(u, r, name))
-    if (d->kind == DeclKind::Function && static_cast<Function *>(d)->parent == &r &&
-        static_cast<Fn *>(d)->typed != State::Failed)
-      functions.push_back(static_cast<Function *>(d));
+    // One with an error is no member that the class has typed.
+    if (d->kind == DeclKind::Function && as<Function>(d)->parent == &r && u.decls.typed(as<Fn>(*d)))
+      functions.push_back(as<Function>(d));
   return functions;
 }
 
@@ -164,9 +166,7 @@ static bool hasUsableDestructor(const Record &r) {
   return r.destructor && !r.destructor->is_deleted && r.destructor->access == Access::Public;
 }
 
-static bool hasPlain(const Record &r, SpecialMember kind) {
-  return static_cast<const Class &>(r).plain_members & bitOf(kind);
-}
+static bool hasPlain(const Record &r, SpecialMember kind) { return as<Class>(r).plain_members & bitOf(kind); }
 
 // The function of a class that copies or creates an object as `kind` says, without a full resolution.
 // `on_const`: what is assigned to is const.
@@ -186,14 +186,16 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
         !u.deduction.satisfiesConstraints(*f))
       continue;
     // A(const A & = a) is a default constructor, too.
-    if (kind == SpecialMember::DefaultConstructor && f->special != kind && !f->inherited && !f->type->params.empty() &&
-        !f->num_required) {
+    if (kind == SpecialMember::DefaultConstructor && f->special != kind && !f->inherited() &&
+        !f->type->params.empty() && !f->num_required) {
       copy = f;
       continue;
     }
     // Constraints make a function the better one.
     if (f->special == kind && kind != SpecialMember::CopyConstructor && kind != SpecialMember::CopyAssignment) {
-      if (!exact || exact->inherited || (isConstrained(*f) && !f->inherited))
+      if (is_const && !(quals_of(*f) & QualType::Const))
+        continue;
+      if (!exact || exact->inherited() || (isConstrained(*f) && !f->inherited()))
         exact = f;
       continue;
     }
@@ -271,10 +273,10 @@ bool Classes::isAccessibleFrom(const Function &f, const Record &r, const Field *
 // Sets what a defaulted or deleted function does and whether it can exist. An inherited constructor is a default one
 // for all but its base.
 void Classes::finishDefaulted(const Cx &cx, Function &f) {
-  if (!f.inherited && (f.special == SpecialMember::None || !(f.is_defaulted || f.is_deleted)))
+  if (!f.inherited() && (f.special == SpecialMember::None || !(f.is_defaulted || f.is_deleted)))
     return;
   Record &r = *f.parent;
-  const SpecialMember kind = f.inherited ? SpecialMember::DefaultConstructor : f.special;
+  const SpecialMember kind = f.inherited() ? SpecialMember::DefaultConstructor : f.special;
   const bool is_later = f.is_defaulted_later;
   if (is_later && kind != SpecialMember::Destructor && !hasOpenNoexcept(f))
     f.is_exception_known = true;
@@ -315,7 +317,8 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
       is_deleted |= !m.destructor || m.destructor->is_deleted || !isAccessibleFrom(*m.destructor, r, field);
       return;
     }
-    const Function *g = selectSpecial(cx, m, kind, is_const && !is_mutable, on_const);
+    const bool is_const_source = is_move ? field && isTopConst(field->type) : is_const && !is_mutable;
+    const Function *g = selectSpecial(cx, m, kind, is_const_source, on_const);
     const bool is_variant = r.is_union && field;
     is_trivial &= kind == SpecialMember::DefaultConstructor || kind == SpecialMember::Destructor
                       ? has_trivial
@@ -350,7 +353,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
         is_trivial = false;
         continue;
       }
-      is_constexpr &= !needs_values || r.is_union || type->isRecord();
+      is_constexpr &= !needs_values || r.is_union || type->isRecord() || (field->is_bit_field && !field->name);
       if (type->isReference())
         is_deleted = true;
       if (isTopConst(field->type) && !r.is_union && !u.init.hasDefaultValue(cx, type) && !field->is_anonymous)
@@ -361,7 +364,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
     if (is_copy && type->kind == TypeKind::RValueReference)
       is_deleted = true;
   }
-  if (f.inherited) {
+  if (f.inherited()) {
     f.is_deleted |= is_deleted, f.is_constexpr &= is_constexpr;
     return;
   }
@@ -411,11 +414,11 @@ bool Classes::isImplicitNoexcept(Fn &f) {
     setNoexcept(u, f, true);
     return true;
   }
-  if (!(f.inherited || f.is_defaulted) || f.is_deleted)
+  if (!(f.inherited() || f.is_defaulted) || f.is_deleted)
     return false;
   f.is_exception_known = true;
   // An inherited constructor is a default one for all but its base.
-  const SpecialMember kind = f.inherited ? SpecialMember::DefaultConstructor : f.special;
+  const SpecialMember kind = f.inherited() ? SpecialMember::DefaultConstructor : f.special;
   const bool is_default = kind == SpecialMember::DefaultConstructor;
   const bool is_copy = kind == SpecialMember::CopyConstructor || kind == SpecialMember::CopyAssignment;
   const bool is_const = is_copy && sourceType(f)->isReference() && sourceType(f).element().isConst();
@@ -429,12 +432,12 @@ bool Classes::isImplicitNoexcept(Fn &f) {
   Body body;
   BodyState state{body};
   Errors errors(u);
-  const Cx cx = u.decls.contextOf(static_cast<Class &>(*f.parent), state, errors);
+  const Cx cx = u.decls.contextOf(as<Class>(*f.parent), state, errors);
   visitSubobjects(*f.parent, kind, [&](const Record &m, const Field *field, bool is_mutable) {
     if (is_default && field && hasInitializer(*field))
       return;
-    const Function *g = f.inherited && !field && &m == f.inherited->parent
-                            ? f.inherited
+    const Function *g = f.inherited() && !field && &m == f.inherited()->parent
+                            ? f.inherited()
                             : selectSpecial(cx, m, kind, is_const && !is_mutable);
     throws |= g && !u.decls.isNoexcept(*g);
   });
@@ -446,7 +449,7 @@ bool Classes::isImplicitNoexcept(Fn &f) {
 bool Classes::canThrow(const Body &b, const Node &n) {
   if (n.flags & Node::Unevaluated)
     return false;
-  auto throws = [&](const Decl *f) { return !u.decls.isNoexcept(static_cast<const Function &>(*f)); };
+  auto throws = [&](const Decl *f) { return !u.decls.isNoexcept(as<Function>(*f)); };
   switch (n.kind) {
   case NodeKind::Call: {
     const Node &callee = b[n.a];
@@ -469,6 +472,8 @@ bool Classes::canThrow(const Body &b, const Node &n) {
   }
   case NodeKind::Throw:
     return true;
+  case NodeKind::BuiltinCall:
+    return n.extra == unsigned(hir::Builtin::coro_resume) || n.extra == unsigned(hir::Builtin::coro_destroy);
   case NodeKind::DynamicCast:
     return n.extra;
   case NodeKind::TypeInfoOf:
@@ -487,7 +492,7 @@ bool Classes::canThrow(const Body &b, const Node &n) {
 
 // Whether `f`, which overrides a function that throws nothing, may throw. A condition is not read here.
 bool Classes::throwsMore(const Fn &f) {
-  if (f.is_implicit || f.is_defaulted || f.is_deleted || f.attrs.nothrow || !f.tree || !u.since(LangOptions::CXX11))
+  if (f.is_implicit || f.is_defaulted || f.is_deleted || f.attrs.nothrow || !f.tree)
     return false;
   const FunctionTypeTree &type = *f.tree->type->function;
   if (const ExprTree *value = type.noexcept_value)
@@ -505,8 +510,8 @@ static unsigned countHidden(const Record &r, const Function &f, std::span<Decl *
       if (g->parent == b.record && g->name == f.name && g->function_kind == f.function_kind) {
         is_there = true;
         count += std::ranges::none_of(members, [&](const Decl *m) {
-          return m == g || (m->kind == DeclKind::Function && static_cast<const Function *>(m)->type &&
-                            isSameSignature(static_cast<const Function &>(*m), *g));
+          return m == g ||
+                 (m->kind == DeclKind::Function && as<Function>(m)->type && isSameSignature(as<Function>(*m), *g));
         });
       }
     if (!is_there)
@@ -521,7 +526,7 @@ bool Classes::refuseSpecifier(const Cx &cx, const Fn &f, std::string_view word) 
   while (!at->is(Tok::Eof) && !(at->is(Tok::Identifier) && at->ident->name == word))
     ++at;
   SmallVector<Decl *> members;
-  u.lookup.ownMembers(static_cast<Class &>(*f.parent), f.name, members);
+  u.lookup.ownMembers(as<Class>(*f.parent), f.name, members);
   const unsigned num_hidden = countHidden(*f.parent, f, members);
   const std::string marked = "marked '" + std::string(word) + "'";
   return cx.failTo(at->loc, num_hidden ? "non-virtual member function " + marked + " hides virtual member function" +
@@ -540,23 +545,57 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
     if (f.is_deleted != g.is_deleted && !f.is_defaulted && !g.is_defaulted && !f.is_implicit && !g.is_implicit)
       return cx.failTo(f.loc, std::string(f.is_deleted ? "deleted" : "non-deleted") + " function " + name() +
                                   " cannot override a " + (g.is_deleted ? "deleted" : "non-deleted") + " function");
-    if (g.type.isNoexcept() && !f.type.isNoexcept() && throwsMore(static_cast<const Fn &>(f)))
-      return cx.failTo(f.loc, "exception specification of overriding function is more lax than base version");
+    if (g.type.isNoexcept() && !f.type.isNoexcept() && throwsMore(as<Fn>(f)))
+      return cx.failTo(f.loc, more_lax);
+    auto has_condition = [](const Function &x) {
+      const FunctionTree *const t = as<Fn>(x).tree;
+      return t && t->type->function->noexcept_value;
+    };
+    // The class has to be complete for that.
+    if (!f.type.isNoexcept() && !f.is_implicit && !f.is_defaulted && !f.is_deleted &&
+        (has_condition(f) || has_condition(g)))
+      u.overriders.push_back({as<Fn>(&f), as<Fn>(&g)});
     const QualType to = g.type.element(), from = f.type.element();
     if (f.function_kind == FunctionKind::Destructor || u.overloading.isSame(from, to) || f.has_deduced_result)
       return true;
-    const bool is_pointer = from->kind == to->kind && (to->isPointer() || to->isReference()) &&
-                            from.element()->isRecord() && to.element()->isRecord();
-    if (is_pointer && !(from.element().quals() & ~to.element().quals()) &&
-        (from.element()->record == to.element()->record || from.element()->record == f.parent ||
-         u.overloading.isBaseOf(to.element(), from.element())))
-      return true;
-    if (is_pointer && from.element()->record != to.element()->record)
+    if (from->kind != to->kind || !(to->isPointer() || to->isReference()) || !from.element()->isRecord() ||
+        !to.element()->isRecord())
+      return cx.failTo(f.loc, "virtual function " + name() + " has a different return type ('" + u.print(from) +
+                                  "') than the function it overrides (which has return type '" + u.print(to) + "')");
+    auto fail = [&](const std::string &reason) {
       return cx.failTo(f.loc, "return type of virtual function " + name() +
-                                  " is not covariant with the return type of the function it overrides ('" +
-                                  u.print(from) + "' is not derived from '" + u.print(to) + "')");
-    return cx.failTo(f.loc, "virtual function " + name() + " has a different return type ('" + u.print(from) +
-                                "') than the function it overrides (which has return type '" + u.print(to) + "')");
+                                  " is not covariant with the return type of the function it overrides (" + reason +
+                                  ")");
+    };
+    auto &derived = as<Class>(*from.element()->record);
+    const Record &base = *to.element()->record;
+    if (derived.is_open)
+      return true;
+    if (&derived != &base) {
+      // Of this class and those around it the bases are known.
+      if (derived.completed != State::InProgress && !u.decls.complete(derived))
+        return fail("'" + u.print(from.element()) + "' is incomplete");
+      if (!isDerivedFrom(derived, base))
+        return fail("'" + u.print(from) + "' is not derived from '" + u.print(to) + "'");
+      SmallVector<uint32_t> path;
+      if (findBasePath(derived, base, path) > 1)
+        return fail("ambiguous conversion from derived class '" + u.print(derived.type) + "' to base class '" +
+                    u.print(base.type) + "'");
+      if (!u.operators.mayUseBase(cx, derived, base)) {
+        const bool is_protected = std::ranges::any_of(
+            derived.bases, [&](const BaseClass &b) { return b.record == &base && b.access == Access::Protected; });
+        return cx.failTo(f.loc, "invalid covariant return for virtual function: '" + u.print(base.type) + "' is a " +
+                                    (is_protected ? "protected" : "private") + " base class of '" +
+                                    u.print(derived.type) + "'");
+      }
+    }
+    if (from.quals() != to.quals())
+      return fail("'" + u.print(from) + "' has different qualifiers than '" + u.print(to) + "'");
+    if (from.element().quals() & ~to.element().quals())
+      return fail("class type '" + u.print(from) +
+                  "' does not have the same cv-qualification as or less cv-qualification than class type '" +
+                  u.print(to) + "'");
+    return true;
   };
   bool overrides = false;
   auto visit = [&](auto &self, const Record &r) -> bool {
@@ -586,7 +625,7 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
   if (f.is_override && f.is_virtual)
     return cx.failTo(f.loc, name() + " marked 'override' but does not override any member functions");
   if (f.is_override || (f.is_final && !f.is_virtual))
-    return refuseSpecifier(cx, static_cast<const Fn &>(f), f.is_override ? "override" : "final");
+    return refuseSpecifier(cx, as<Fn>(f), f.is_override ? "override" : "final");
   if (f.is_pure && !f.is_virtual)
     return cx.failTo(f.loc, name() + " is not virtual and cannot be declared pure");
   return true;
@@ -699,7 +738,7 @@ Fn *Classes::declareImplicit(const Cx &cx, Class &c, SpecialMember kind, bool is
   f->order = 1;
   f->num_required = params.size();
   f->has_no_variables = !params.empty();
-  c.implicit.push_back(f);
+  c.implicit.push_back(f, u.arena);
   if (is_destructor)
     c.destructor = f;
   if (is_destructor || is_assignment)
@@ -720,9 +759,17 @@ void Classes::findPlainMembers(Class &c, uint8_t kinds) const {
     kinds = 0;
   if (c.has_field_initializer)
     kinds &= ~create;
+  // A class with a plain copy that has no plain move declares no move: its copy is used.
+  auto with_moves = [](uint8_t kinds) -> uint8_t {
+    if (kinds & bitOf(SpecialMember::CopyConstructor))
+      kinds |= bitOf(SpecialMember::MoveConstructor);
+    if (kinds & bitOf(SpecialMember::CopyAssignment))
+      kinds |= bitOf(SpecialMember::MoveAssignment);
+    return kinds;
+  };
   auto add_part = [&](const Record &r) {
-    kinds &= static_cast<const Class &>(r).plain_members;
-    trivial &= r.trivial_members;
+    kinds &= with_moves(as<Class>(r).plain_members);
+    trivial &= with_moves(r.trivial_members);
     if (!hasUsableDestructor(r))
       kinds &= assignments;
   };
@@ -774,7 +821,7 @@ SmallVector<Function *> Classes::declareImplicitEqual(Class &c) {
   SmallVector<Function *> found = functionsOf(u, c, u.lookup.special("operator<=>"));
   for (const Decl *d : c.friends)
     if (d->kind == DeclKind::Function)
-      found.push_back(const_cast<Function *>(static_cast<const Function *>(d)));
+      found.push_back(const_cast<Function *>(as<Function>(d)));
   SmallVector<Function *> members;
   for (const Function *ship : found) {
     if (!ship->is_defaulted || ship->function_kind != FunctionKind::Operator || ship->op != Tok::Spaceship)
@@ -785,11 +832,11 @@ SmallVector<Function *> Classes::declareImplicitEqual(Class &c) {
     f->order = ship->order;
     f->is_implicit = true, f->has_deduced_result = false;
     setResultType(*f, u.types.get(TypeKind::Bool));
-    c.implicit.push_back(f);
+    c.implicit.push_back(f, u.arena);
     if (f->parent)
       members.push_back(f);
     else
-      c.friend_functions.push_back(f);
+      c.friend_functions.push_back(f, u.arena);
   }
   return members;
 }
@@ -818,7 +865,7 @@ bool Classes::declareImplicitMembers(const Cx &cx, Class &c, SmallVector<Functio
   uint32_t special = 0;
   for (const Identifier *name : {u.lookup.id_ctor, u.lookup.id_assign})
     for (const Function *f : functionsOf(u, c, name))
-      if (!f->inherited)
+      if (!f->inherited())
         special |= bitOf(f->special);
   const bool has_copy = special & bitOf(SpecialMember::CopyConstructor),
              has_move = special & bitOf(SpecialMember::MoveConstructor),
@@ -828,9 +875,8 @@ bool Classes::declareImplicitMembers(const Cx &cx, Class &c, SmallVector<Functio
   // Inherited constructors do not count.
   const Lookup::Found constructors = membersOf(u, c, u.lookup.id_ctor);
   const bool has_constructor = std::ranges::any_of(constructors, [&](const Decl *d) {
-    return d->scope == &c.members &&
-           !(d->kind == DeclKind::Template ? static_cast<const Template *>(d)->inherited != nullptr
-                                           : static_cast<const Function *>(d)->inherited != nullptr);
+    return d->scope == &c.members && !(d->kind == DeclKind::Template ? as<Template>(d)->inherited != nullptr
+                                                                     : as<Function>(d)->inherited() != nullptr);
   });
   // Whether each part can be copied from a const object.
   auto takes_const = [&](SpecialMember kind) {
@@ -844,7 +890,7 @@ bool Classes::declareImplicitMembers(const Cx &cx, Class &c, SmallVector<Functio
   // Since C++20 a lambda that captures nothing is like other classes.
   const bool is_plain_lambda = c.is_lambda && !c.has_capture && u.since(LangOptions::CXX20);
   const bool has_none = !has_copy && !has_move && !has_copy_assignment && !has_move_assignment,
-             has_moves = has_none && !has_destructor && u.since(LangOptions::CXX11);
+             has_moves = has_none && !has_destructor;
   auto is_template = [](const Decl *d) { return d->kind == DeclKind::Template; };
   if (has_none && !c.inherits_default_constructor && std::ranges::none_of(constructors, is_template)) {
     uint8_t kinds = bitOf(SpecialMember::CopyConstructor);
@@ -898,7 +944,7 @@ Fn &Classes::createLambdaConversion(Class &c, Function &op) {
       u.types.method(u.types.function(op.type.element(), op.type.raw()->params, true, op.type->is_variadic), 0, 0,
                      op.type.isNoexcept());
   Fn *invoke = createMember(u, c, FunctionKind::Plain, u.lookup.special("__invoke"), type, op.loc);
-  u.decls.makeParameters(static_cast<Fn &>(op));
+  u.decls.makeParameters(as<Fn>(op));
   std::vector<Variable *> params;
   for (const Variable *p : op.params)
     params.push_back(createParameter(u, *invoke, p->type, "{argument}", p->loc));
@@ -909,26 +955,26 @@ Fn &Classes::createLambdaConversion(Class &c, Function &op) {
       u, c, FunctionKind::Conversion, u.lookup.id_conversion,
       u.types.method(u.types.function(u.types.pointerTo(type), {}, true, false), QualType::Const, 0, true), op.loc);
   invoke->is_constexpr = conversion->is_constexpr = true;
-  op.lambda_link = conversion, conversion->lambda_link = invoke, invoke->lambda_link = &op;
+  u.lambdas.link(op, *conversion, *invoke);
   return *conversion;
 }
 
 Fn *Classes::cloneFunction(const Function &g, SourceLoc loc) {
-  Fn *f = u.arena.create<Fn>(static_cast<const Fn &>(g));
+  Fn *f = u.arena.create<Fn>(as<Fn>(g));
   f->loc = loc;
-  f->symbol = 0, f->symbol_name = {}, f->next = nullptr, f->order = 0, f->body = nullptr, f->this_param = nullptr;
+  f->symbol = 0, f->name_number = 0, f->order = 0, f->body = nullptr, f->this_param = nullptr;
   f->is_used = f->is_emitted = f->is_body_parsed = f->is_body_pending = false;
   f->is_defined = f->is_inline = true;
   f->typed = State::Known, f->checked = f->exception_known = State::Unknown, f->frame = nullptr;
   std::vector<Variable *> params;
   for (const Variable *p : g.params) {
-    Var *v = u.arena.create<Var>(static_cast<const Var &>(*p));
+    Var *v = u.arena.create<Var>(as<Var>(*p));
     v->slot = ~0u;
     v->function = f;
     params.push_back(v);
   }
   f->params = u.arena.copy(std::span<Variable *const>(params));
-  f->packs = {};
+  f->setPacks({}, u.arena);
   return f;
 }
 
@@ -938,7 +984,7 @@ Fn *Classes::inheritConstructor(Class &c, Function &g, SourceLoc loc) {
   f->parent = &c;
   f->scope = &c.members;
   f->access = g.access;
-  f->inherited = &g;
+  f->ownRare(u.arena).inherited = &g;
   f->instance = nullptr;
   f->is_defaulted = f->is_trivial = f->is_exception_known = false;
   setNoexcept(u, *f, false);
@@ -947,17 +993,81 @@ Fn *Classes::inheritConstructor(Class &c, Function &g, SourceLoc loc) {
   return f;
 }
 
+// Nothing can pass a variable number of arguments on. So for each list of them, an inherited constructor `f` that
+// takes them has a copy whose parameters are all of the arguments, `args`.
+Function &Classes::passingOn(const Cx &cx, Function &f, std::span<const NodeId> args) {
+  SmallVector<QualType> types;
+  for (NodeId a : args)
+    types.push_back(cx.typeOf(a).unqualified());
+  const size_t num_named = f.type->params.size();
+  const auto [first, last] = u.variadic_copies.equal_range(&f);
+  for (auto it = first; it != last; ++it)
+    if (std::ranges::equal(std::span(it->second->type->params).subspan(num_named), std::span(types).subspan(num_named),
+                           [](QualType a, QualType b) { return a->canonical == b->canonical; }))
+      return *it->second;
+  u.decls.makeParameters(as<Fn>(f));
+  Fn *copy = cloneFunction(f, f.loc);
+  std::copy(f.type->params.begin(), f.type->params.end(), types.begin());
+  copy->type = u.types.method(u.types.function(f.type.element(), types, true, false), 0, 0, f.type.isNoexcept());
+  std::vector<Variable *> params(copy->params.begin(), copy->params.end());
+  for (size_t i = num_named; i != types.size(); ++i)
+    params.push_back(createParameter(u, *copy, types[i], "{argument}", f.loc));
+  copy->params = u.arena.copy(std::span<Variable *const>(params));
+  // The name must differ from that of an inherited constructor with these parameters.
+  static constexpr std::string_view tag[] = {"va"};
+  copy->attrs.ownRare(u.arena).abi_tags = tag;
+  copy->linkage = Linkage::Internal;
+  copy->is_linkonce = false;
+  const auto [also, end] = u.also_inherited.equal_range(&f);
+  SmallVector<Function *> others;
+  for (auto it = also; it != end; ++it)
+    others.push_back(it->second);
+  for (Function *g : others)
+    u.also_inherited.emplace(copy, g);
+  u.variadic_copies.emplace(&f, copy);
+  return *copy;
+}
+
 // The constructor or template that is inherited in the end.
+static const Function *inheritedBy(const Function &f) { return f.inherited(); }
+static const Template *inheritedBy(const Template &t) { return t.inherited; }
 template <class T> static const T *originOf(const T *d) {
-  while (d->inherited)
-    d = d->inherited;
+  while (inheritedBy(*d))
+    d = inheritedBy(*d);
   return d;
+}
+
+// How many parts of the object get the constructor that `f` inherits in the end. `known`: virtual bases that count.
+size_t Classes::countInherited(const Function &f, SmallVector<const Record *> &known) const {
+  if (!f.inherited())
+    return 1;
+  auto count = [&](const Function &g) -> size_t {
+    if (std::ranges::any_of(f.parent->bases,
+                            [&](const BaseClass &b) { return b.record == g.parent && b.is_virtual; })) {
+      if (std::ranges::find(known, g.parent) != known.end())
+        return 0;
+      known.push_back(g.parent);
+    }
+    return countInherited(g, known);
+  };
+  size_t n = count(*f.inherited());
+  const auto [first, last] = u.also_inherited.equal_range(&f);
+  for (auto it = first; it != last; ++it)
+    n += count(*it->second);
+  return n;
+}
+
+bool Classes::checkInherited(const Cx &cx, const Function &f, SourceLoc loc) {
+  SmallVector<const Record *> known;
+  return !u.also_inherited.contains(&f) || countInherited(f, known) <= 1 ||
+         cx.failTo(loc, "constructor of '" + std::string(originOf(&f)->parent->name->name) +
+                            "' inherited from multiple base class subobjects");
 }
 
 // The constructor of `base` that `f`, one of a class with that base, stands for; or null.
 Function *Classes::inheritedFor(const Function &f, const Record &base) {
   // A virtual base can be behind several that inherit the constructor.
-  for (Function *g = f.inherited; g; g = g->inherited)
+  for (Function *g = f.inherited(); g; g = g->inherited())
     if (g->parent == &base)
       return g;
   const auto [first, last] = u.also_inherited.equal_range(&f);
@@ -967,16 +1077,16 @@ Function *Classes::inheritedFor(const Function &f, const Record &base) {
 
 bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc loc) {
   if (!u.decls.complete(base))
-    return cx.failTo(loc, "base class has incomplete type '" + u.print(base.type) + "'");
+    return u.nodes.failIncomplete(cx, base.type, loc, "base class"), false;
   // Those of two bases are ambiguous, unless they are the one of a virtual base.
   SmallVector<Function *> own = functionsOf(u, c, u.lookup.id_ctor);
   SmallVector<const Function *> others;
   for (const Function *f : own)
-    if (f->inherited)
+    if (f->inherited())
       others.push_back(f);
-  erase_if(own, [](const Function *f) { return f->inherited; });
+  erase_if(own, [](const Function *f) { return f->inherited(); });
   for (Function *f : own)
-    if (!u.decls.typed(static_cast<Fn &>(*f)))
+    if (!u.decls.typed(as<Fn>(*f)))
       return false;
   for (Function *g : functionsOf(u, base, u.lookup.id_ctor)) {
     if (g->special != SpecialMember::None && g->special != SpecialMember::DefaultConstructor)
@@ -996,15 +1106,15 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
     if (same != others.end())
       u.also_inherited.emplace(*same, g);
     else
-      c.implicit.push_back(inheritConstructor(c, *g, loc));
+      c.implicit.push_back(inheritConstructor(c, *g, loc), u.arena);
   }
   Lookup::Found found;
   u.lookup.constructorsOf(base, found);
   for (Decl *d : found)
     if (d->kind == DeclKind::Template && std::ranges::none_of(c.inherited_templates, [&](const Tmpl *t) {
-          return originOf<Template>(t) == originOf<Template>(static_cast<const Tmpl *>(d));
+          return originOf<Template>(t) == originOf<Template>(as<Tmpl>(d));
         }))
-      c.inherited_templates.push_back(&u.templates.inheritTemplate(c, static_cast<Tmpl &>(*d)));
+      c.inherited_templates.push_back(&u.templates.inheritTemplate(c, as<Tmpl>(*d)), u.arena);
   return true;
 }
 
@@ -1048,7 +1158,7 @@ static bool isUsers(const Function &f) { return f.is_defaulted_later || (!f.is_d
 static bool isKeyFunction(Unit &u, const Function &f, bool is_arm_abi) {
   if (f.is_pure || f.is_implicit)
     return false;
-  const FunctionTree *tree = static_cast<const Fn &>(f).tree;
+  const FunctionTree *tree = as<Fn>(f).tree;
   auto is_inline = [](const FunctionTree &t) {
     const Specifiers *s = t.specifiers;
     return s && (s->is_inline || s->is_constexpr || s->is_consteval);
@@ -1069,10 +1179,20 @@ static bool isConstexprConstructorTemplate(const DeclTree *m) {
          (as<FunctionTree>(f)->specifiers->is_constexpr || as<FunctionTree>(f)->specifiers->is_consteval);
 }
 
+// Another class is complete.
+void Classes::numberAgain() {
+  for (Class *c : std::exchange(numbered_later, {})) {
+    SmallVector<Function *> own;
+    std::ranges::copy_if(c->virtual_functions, std::back_inserter(own),
+                         [&](const Function *f) { return f->parent == c; });
+    if (!numberVirtualFunctions(*c, own, u.arena) || (c->primary && isNumberedLater(*c->primary)))
+      numbered_later.push(c);
+  }
+}
+
 bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std::span<Fn *const> members,
                      const Attributes &attrs) {
-  const bool is_cxx11 = u.since(LangOptions::CXX11), is_cxx17 = u.since(LangOptions::CXX17),
-             is_cxx20 = u.since(LangOptions::CXX20);
+  const bool is_cxx17 = u.since(LangOptions::CXX17), is_cxx20 = u.since(LangOptions::CXX20);
   SmallVector<Function *> functions(members.begin(), members.end());
   const Lookup::Found constructors = membersOf(u, c, u.lookup.id_ctor);
   for (size_t i = 0; i != fields.size(); ++i) {
@@ -1090,18 +1210,26 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     if (is_flexible && i + 1 != fields.size() && !c.is_union)
       message = "flexible array member '" + std::string(f.name->name) + "' with type '" + u.print(f.type) +
                 "' is not at the end of " + (c.is_class_keyword ? "class" : "struct");
+    else if (is_flexible && std::ranges::any_of(c.bases, [](const BaseClass &b) {
+               return b.is_virtual || !b.record->virtual_bases.empty();
+             }))
+      message = "flexible array member '" + std::string(f.name->name) + "' not allowed in " +
+                (c.is_class_keyword ? "class" : "struct") + " which has a virtual base class";
     if (!message.empty() && !(cx.fail(f.loc, std::move(message)), cx.errors->goOn()))
       return false;
     if (f.type->isReference())
       continue;
-    c.has_flexible_array |= is_flexible;
     if (const QualType type = is_flexible ? f.type.element() : f.type; !u.nodes.tryComplete(type)) {
       if (!cx.failed())
         u.nodes.failIncomplete(cx, type, f.loc, "field");
       return false;
     }
+    c.has_flexible_array |= is_flexible || (f.type->isRecord() && f.type->record->has_flexible_array);
     if (!checkConcrete(cx, f.type, f.loc, "field"))
       return false;
+    if (is_flexible && u.init.needsDestructor(f.type))
+      return cx.failTo(f.loc, "flexible array member '" + std::string(f.name->name) + "' of type '" + u.print(f.type) +
+                                  "' with non-trivial destruction");
   }
   c.fields = u.arena.copy(fields);
   bool has_virtual = false;
@@ -1180,15 +1308,15 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
        has_inherited_constructor = c.inherits_default_constructor || !c.inherited_templates.empty();
   for (const Decl *d : constructors) {
     if (d->kind == DeclKind::Template) {
-      const FunctionTree *f = as<FunctionTree>(static_cast<const Tmpl *>(d)->tree->pattern);
+      const FunctionTree *f = as<FunctionTree>(as<Tmpl>(d)->tree->pattern);
       c.has_user_constructor = true;
       has_user_provided_constructor |= !f->is_deleted || (is_cxx17 && f->specifiers && f->specifiers->is_explicit);
       c.is_pod &= f->is_deleted;
     } else if (d->kind == DeclKind::Function) {
-      const auto &f = static_cast<const Function &>(*d);
+      const auto &f = as<Function>(*d);
       has_user_provided_constructor |= isUsers(f) || (is_cxx17 && f.is_explicit);
       c.is_pod &= !isUsers(f);
-      has_inherited_constructor |= f.inherited != nullptr;
+      has_inherited_constructor |= f.inherited() != nullptr;
     }
   }
   for (const Function *f : functionsOf(u, c, u.lookup.id_assign))
@@ -1198,7 +1326,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
                    !has_nonpublic && !has_virtual && !c.is_lambda && !c.is_polymorphic;
   for (const BaseClass &b : c.bases)
     c.is_aggregate &= is_cxx17 && !b.is_virtual && b.access == Access::Public;
-  if (is_cxx11 && !u.since(LangOptions::CXX14) && c.has_field_initializer)
+  if (!u.since(LangOptions::CXX14) && c.has_field_initializer)
     c.is_aggregate = false;
 
   c.trivial_members = c.nontrivial_members = 0;
@@ -1207,7 +1335,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
   // Destructors come first: the constructors look at them.
   Function &destructor = *c.destructor;
   if (!destructor.type.isNoexcept() && !hasOpenNoexcept(destructor) && !destructor.is_exception_known &&
-      !destructor.is_defaulted && is_cxx11 && destroysNoexcept(c))
+      !destructor.is_defaulted && destroysNoexcept(c))
     destructor.type = u.types.method(destructor.type, 0, 0, true);
   finishDefaulted(cx, destructor);
   c.has_trivial_destructor = destructor.is_trivial && !destructor.is_deleted;
@@ -1218,12 +1346,13 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
   SmallVector<const Function *> special;
   if (hasPlain(c, SpecialMember::DefaultConstructor)) {
     // Before C++20 a constexpr constructor initializes everything.
-    c.has_constexpr_constructor = is_cxx20 || (!c.is_union && std::ranges::all_of(c.bases, [](const BaseClass &b) {
-                                    return b.record->has_constexpr_constructor;
-                                  }) && std::ranges::all_of(c.fields, [](const Field *f) {
-                                    const QualType type = elementOf(f->type);
-                                    return type->isRecord() && type->record->has_constexpr_constructor;
-                                  }));
+    c.has_constexpr_constructor =
+        is_cxx20 || (!c.is_union && std::ranges::all_of(c.bases, [](const BaseClass &b) {
+          return b.record->has_constexpr_constructor;
+        }) && std::ranges::all_of(c.fields, [](const Field *f) {
+          const QualType type = elementOf(f->type);
+          return (f->is_bit_field && !f->name) || (type->isRecord() && type->record->has_constexpr_constructor);
+        }));
   }
   for (const Identifier *name : {u.lookup.id_ctor, u.lookup.id_assign})
     for (Function *f : functionsOf(u, c, name)) {
@@ -1235,12 +1364,10 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
         special.push_back(f);
     }
   c.waiting_members = c.plain_members;
-  if (attrs.trivial_abi)
-    return cx.unsupported(c.loc, "attribute 'trivial_abi'"), false;
   c.is_pod &= !has_nonpublic && !c.is_lambda;
 
   const ClassTree *tree = c.tree && c.tree->definition ? c.tree->definition : c.tree;
-  if (!layOut(c, attrs.align, attrs.packed, tree ? tree->pack : 0, /*is_cxx=*/true, u.options.target))
+  if (!layOut(c, attrs.align, attrs.packed, tree ? tree->pack() : 0, /*is_cxx=*/true, u.options.target))
     return cx.failTo(c.loc, "'" + u.print(c.type) + "' is too large");
   if (attrs.alignas_token && attrs.align && attrs.align < c.align &&
       !(cx.fail(c.loc, "requested alignment is less than minimum alignment of " + std::to_string(c.align) +
@@ -1254,17 +1381,19 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
                        [](const Function *f) { return f->is_virtual && f->is_consteval; });
   c.immediate_functions = u.arena.copy(std::span<Function *const>(immediate));
   erase_if(functions, [](const Function *f) { return !f->is_virtual || f->is_consteval; });
-  if (c.is_dynamic)
-    numberVirtualFunctions(c, functions, u.arena);
+  if (c.is_dynamic && (!numberVirtualFunctions(c, functions, u.arena) || (c.primary && isNumberedLater(*c.primary))))
+    numbered_later.push(&c);
   if (c.is_dynamic && !c.virtual_bases.empty() && !checkFinalOverriders(cx, c))
     return false;
   c.has_conversions = !membersOf(u, c, u.lookup.id_conversion).empty() ||
                       std::ranges::any_of(c.bases, [](const BaseClass &b) { return b.record->has_conversions; });
   c.is_complete = true;
   c.is_being_defined = false;
+  if (!numbered_later.empty())
+    numberAgain();
   const uint8_t copies =
       c.plain_members & (bitOf(SpecialMember::CopyConstructor) | bitOf(SpecialMember::MoveConstructor));
-  bool can_copy = copies, is_copy_trivial = !(copies & ~c.trivial_members);
+  bool can_copy = copies, is_copy_trivial = !(copies & ~c.trivial_members), has_users = isUsers(destructor);
   // Constraints can need functions of the complete class.
   for (const Function *f : special) {
     // Only those count that constraints do not remove.
@@ -1276,7 +1405,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       continue;
     count(*f);
     if (f->special == SpecialMember::CopyConstructor || f->special == SpecialMember::MoveConstructor)
-      can_copy |= !f->is_deleted, is_copy_trivial &= f->is_deleted || f->is_trivial;
+      can_copy |= !f->is_deleted, is_copy_trivial &= f->is_deleted || f->is_trivial, has_users |= isUsers(*f);
   }
   auto is_trivial = [&](SpecialMember kind) {
     return (c.trivial_members & bitOf(kind)) && !(c.nontrivial_members & bitOf(kind));
@@ -1286,6 +1415,17 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
         return f->special == SpecialMember::DefaultConstructor && f->is_trivial && !f->is_deleted;
       });
   c.is_passed_as_bytes = can_copy && is_copy_trivial && (destructor.is_trivial || destructor.is_deleted);
+  if (!c.is_passed_as_bytes && can_copy && !c.is_dynamic && (attrs.trivial_abi || !has_users)) {
+    // Like clang, the attribute has no effect if a part is not passed as bytes.
+    bool has_attribute = attrs.trivial_abi, are_bytes = true;
+    auto add = [&](const Record &part) { has_attribute |= part.has_trivial_abi, are_bytes &= part.is_passed_as_bytes; };
+    for (const BaseClass &b : c.bases)
+      add(*b.record);
+    for (const Field *f : c.fields)
+      if (const QualType type = elementOf(f->type); type->isRecord())
+        add(*type->record);
+    c.is_passed_as_bytes = c.has_trivial_abi = has_attribute && are_bytes;
+  }
   c.has_trivial_copy = can_copy && is_copy_trivial;
   c.is_trivially_copyable =
       is_trivial(SpecialMember::Destructor) &&
@@ -1297,7 +1437,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     Attempt attempt(cx);
     Function *f = u.operators.findDelete(attempt.cx, c.type, false, false, flags, c.loc);
     if (!attempt.failed())
-      destructor.deallocate = f, destructor.deallocate_flags = flags;
+      destructor.setDeallocate(f, flags, u.arena);
     else if (destructor.is_defaulted)
       destructor.is_deleted = true;
   }
@@ -1311,8 +1451,8 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     SmallVector<Function *> defaulted = functionsOf(u, c, u.lookup.id_ctor);
     defaulted.insert(defaulted.begin(), &destructor);
     for (Function *f : defaulted)
-      if ((f->is_defaulted || f->inherited) && f->is_deleted)
-        f->is_deleted = f->inherited && f->inherited->is_deleted, finishDefaulted(cx, *f);
+      if ((f->is_defaulted || f->inherited()) && f->is_deleted)
+        f->is_deleted = f->inherited() && f->inherited()->is_deleted, finishDefaulted(cx, *f);
   }
   if (!isInTemplate(c))
     for (const Function *f : functions)
@@ -1327,9 +1467,11 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       });
   c.is_literal =
       is_cxx20 ? destructor.is_constexpr || is_undestroyed : c.trivial_members & bitOf(SpecialMember::Destructor);
-  c.is_literal &= c.is_aggregate || c.has_constexpr_constructor || c.is_lambda ||
-                  (c.trivial_members & bitOf(SpecialMember::DefaultConstructor)) ||
-                  (tree && std::ranges::any_of(tree->members, isConstexprConstructorTemplate));
+  c.is_literal &=
+      c.is_aggregate || c.has_constexpr_constructor || c.is_lambda ||
+      (c.trivial_members & bitOf(SpecialMember::DefaultConstructor)) ||
+      (tree && std::ranges::any_of(tree->members, isConstexprConstructorTemplate)) ||
+      std::ranges::any_of(c.inherited_templates, [](const Tmpl *t) { return isConstexprConstructorTemplate(t->tree); });
   // A union needs one literal member only.
   bool all_literal = true, one_literal = c.fields.empty();
   for (const Field *f : c.fields) {
@@ -1363,10 +1505,11 @@ bool Classes::finishC(const Cx &cx, Class &c, std::span<Field *const> fields, co
       return cx.failTo(f.loc, "field has incomplete type '" + u.print(type) + "'");
     }
     c.has_const_field |= type.isConst() || (type->isRecord() && type->record->has_const_field);
+    c.has_flexible_array |= type->isRecord() && type->record->has_flexible_array;
   }
   c.fields = u.arena.copy(fields);
   const ClassTree *const tree = c.tree->definition;
-  if (!layOut(c, attrs.align, attrs.packed, tree->pack, /*is_cxx=*/false, u.options.target))
+  if (!layOut(c, attrs.align, attrs.packed, tree->pack(), /*is_cxx=*/false, u.options.target))
     return cx.failTo(c.loc, "'" + u.print(c.type) + "' is too large");
   if (attrs.alignas_token && attrs.align && attrs.align < c.align &&
       !(cx.fail(c.loc, "requested alignment is less than minimum alignment of " + std::to_string(c.align) +
@@ -1385,10 +1528,10 @@ bool Classes::completeOwnRecord(const Cx &cx, Class &c, std::span<Field *const> 
   const bool has_pointer = c.is_lambda && !c.has_capture && !c.call_operator->hasExplicitObject();
   std::vector<Fn *> functions;
   if (c.call_operator && !c.call_template) {
-    functions.push_back(static_cast<Fn *>(c.call_operator));
+    functions.push_back(as<Fn>(c.call_operator));
     if (has_pointer) {
       Fn &conversion = createLambdaConversion(c, *c.call_operator);
-      c.implicit.push_back(&conversion), c.implicit.push_back(conversion.lambda_link);
+      c.implicit.push_back(&conversion, u.arena), c.implicit.push_back(conversion.lambda_link(), u.arena);
     }
   }
   if (!finish(cx, c, fields, functions, {}))

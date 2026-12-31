@@ -1,0 +1,108 @@
+// RUN: %S/Inputs/verify.py %s -std=c++20
+// What constant expressions may do with objects and addresses.
+struct Part { int u; constexpr Part(int) {} }; // expected-note 0+{{}}
+struct Whole { Part s; constexpr Whole() : s(1) {} };
+struct Elements { int u[3]; constexpr Elements(int) { u[0] = 1; } }; // expected-note 0+{{}}
+constexpr Part part(1); // expected-error {{must be initialized by a constant expression}}
+constexpr Whole whole; // expected-error {{must be initialized by a constant expression}}
+constexpr Part parts[2] = {1, 2}; // expected-error {{must be initialized by a constant expression}}
+constexpr Elements elements(1); // expected-error {{must be initialized by a constant expression}}
+constexpr int local() { Part s(1); return 1; } static_assert(local());
+
+constexpr unsigned other(const int *p) { return *reinterpret_cast<const unsigned *>(p); } // expected-error 0+{{never produces}}
+constexpr int four = 4;
+constexpr unsigned from_other = other(&four); // expected-error {{must be initialized by a constant expression}}
+constexpr void *number = (void *)1LL; // expected-error {{must be initialized by a constant expression}}
+constexpr int *zero = reinterpret_cast<int *>(0); // expected-error {{must be initialized by a constant expression}}
+constexpr double d = 1.0;
+constexpr unsigned char byte = (unsigned char &)d; // expected-error {{must be initialized by a constant expression}}
+constexpr const int *same = (const int *)&four, *null = (int *)0, *through = (const int *)(int *)&four;
+int variable;
+unsigned &reference = (unsigned &)variable;
+unsigned *const pointer = (unsigned *)&variable;
+
+struct A { int a; };
+struct B : A { int b; };
+struct C : A {};
+struct Holder { int first; B b[2]; };
+constexpr A a{};
+constexpr const B &no_b = static_cast<const B &>(a); // expected-error {{must be initialized by a constant expression}}
+constexpr bool down(bool is_b) { B b{}; C c{}; A *p = is_b ? static_cast<A *>(&b) : &c; return static_cast<B *>(p) == &b; }
+constexpr bool no_down = down(false); // expected-error {{must be initialized by a constant expression}}
+constexpr Holder holder{};
+constexpr const A &in_holder = holder.b[1];
+static_assert(down(true) && &static_cast<const B &>(in_holder) == &holder.b[1]);
+
+struct Mutable { mutable int m = 0; int n = 1; };
+struct HasMutable { Mutable a; };
+constexpr HasMutable mutables;
+constexpr int m = mutables.a.m; // expected-error {{must be initialized by a constant expression}}
+constexpr Mutable copy = mutables.a; // expected-error {{must be initialized by a constant expression}}
+static_assert(mutables.a.n && Mutable().m == 0);
+constexpr int in_function() { Mutable x; x.m = 3; Mutable y = x; return y.m; } static_assert(in_function() == 3);
+
+struct Changes { const A a; constexpr Changes() : a{1} { const_cast<A &>(a).a = 3; } }; // expected-error 0+{{never produces}}
+constexpr Changes changes; // expected-error {{must be initialized by a constant expression}}
+
+union Bytes { float f; unsigned char c[4]; };
+constexpr Bytes bytes = {1.0};
+constexpr unsigned char c0 = bytes.c[0]; // expected-error {{must be initialized by a constant expression}}
+constexpr int change() { Bytes u = {1.0}; u.c[0] = 2; return u.c[0]; } static_assert(change() == 2);
+union Nested { struct { int a, b; } s; int i[2]; long l; };
+constexpr Nested nested = {{1, 2}};
+static_assert(nested.s.b == 2);
+
+struct Pointers { int *d[2]; };
+struct Chars { char d[16]; };
+struct Unions { union { int a; float b; } u; };
+constexpr Chars chars = __builtin_bit_cast(Chars, Pointers{}); // expected-error {{must be initialized by a constant expression}}
+constexpr Pointers pointers = __builtin_bit_cast(Pointers, Chars{}); // expected-error {{must be initialized by a constant expression}}
+constexpr int in_union = __builtin_bit_cast(int, Unions{}); // expected-error {{must be initialized by a constant expression}}
+static_assert(__builtin_bit_cast(A, 1.0f).a == 0x3f800000);
+
+int g[3];
+extern int unknown[];
+struct Flexible { int n; int d[]; };
+extern Flexible flexible;
+constexpr int *end = g + 3, *first = unknown;
+constexpr int *beyond = g + 4; // expected-error {{must be initialized by a constant expression}}
+constexpr int *before = g - 1; // expected-error {{must be initialized by a constant expression}}
+constexpr int *behind = &variable + 2; // expected-error {{must be initialized by a constant expression}}
+int *const allowed = g + 4, *any = unknown + 9, *flex = flexible.d + 4;
+
+constexpr volatile int v = 1;
+constexpr int of_volatile = v; // expected-error {{must be initialized by a constant expression}}
+int at_run_time = v;
+
+struct Base { int i = 1; constexpr ~Base() {} };
+struct Derived : Base {};
+struct VirtualBase { constexpr virtual ~VirtualBase() {} };
+struct VirtualDerived : VirtualBase {};
+constexpr bool deletes(bool is_derived) { Base *p = is_derived ? new Derived : new Base; delete p; return true; }
+static_assert(deletes(false));
+static_assert(deletes(true)); // expected-error {{not an integral constant expression}}
+constexpr bool deletesVirtual() { VirtualBase *p = new VirtualDerived; delete p; return true; } static_assert(deletesVirtual());
+constexpr int nestedUnions() { union { union { int x{0}; char y; }; long z; }; y = 1; z = 2; return z; } static_assert(nestedUnions() == 2);
+
+template <const int *p> struct PointerArg {};
+template <const int &r> struct ReferenceArg {};
+struct Lasting { static constexpr const int &r = 43; };
+PointerArg<&Lasting::r> to_temporary; // expected-error {{template argument}}
+ReferenceArg<Lasting::r> of_temporary; // expected-error {{template argument}}
+template <A a> struct ObjectArg { PointerArg<&a.a> *p; ReferenceArg<a.a> *r; };
+template <A a> constexpr const A *address() { return &a; }
+static_assert(address<A{1}>() == address<A{1}>());
+
+constexpr void *any_object = &variable;
+constexpr int *from_void = static_cast<int *>(any_object); // expected-error {{must be initialized by a constant expression}}
+constexpr const void *still_void = static_cast<const void *>(any_object);
+int *const folded = (int *)any_object;
+constexpr int A::*other_member = reinterpret_cast<int(A::*)>(&B::b); // expected-error {{must be initialized by a constant expression}}
+
+struct NoValue : A { constexpr NoValue(int i) : A{i} {} int n; };
+constinit NoValue no_value(0); // expected-error {{variable does not have a constant initializer}}
+struct AllKinds : Base { A a[2]; int : 5; int bits : 3; union { char c; long l; }; _Complex float z; float __attribute__((ext_vector_type(3))) v; int A::*p; const A &r; long double d; char end; };
+constexpr AllKinds all_kinds{{}, {}, 1, {'c'}, {}, {}, &A::a, a, 1, 'e'};
+
+consteval int one() { return 1; }
+static_assert(one() == 1 && 1 << 31 < 0 && -1 << 1 == -2);

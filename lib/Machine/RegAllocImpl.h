@@ -24,43 +24,84 @@
 #include <optional>
 
 namespace lamvil::mir {
-using RegMap = SmallScanMap<Value *, unsigned>;
+using RegMap = SmallScanMap<Value *, unsigned, 32>;
 
 constexpr double infinity = std::numeric_limits<double>::infinity();
 // Successors from which a block counts as a dispatch.
 constexpr unsigned dispatch_successors = 8;
 
-// Where values are at a block boundary: the register of each, the value that
-// holds its bits there, and whether its stack slot is valid.
-struct AllocState {
+// Where the values are that live into a block, while that is decided: the register of each, and whether its stack slot
+// is valid.
+struct EntryLocations {
   RegMap reg_of;
   SortedValueSet in_memory;
-  SmallScanMap<Value *, Value *> current;
+};
 
+// Where values are at a block boundary: for each in a register, the value that holds its bits there, whose type has the
+// register; and those with a valid stack slot.
+struct AllocState {
+  ScanMapView<Value *, Value *> current;
+  ArrayRef<Value *> in_memory;
+
+  bool isInMemory(const Value *v) const { return SortedValueSet::contains(in_memory, v); }
   Value *representative(Value *v) const {
-    auto it = current.find(v);
-    return it == current.end() ? v : it->second;
+    Value *holder = current.lookup(v);
+    return holder ? holder : v;
   }
   unsigned getRegister(Value *v) const {
-    auto it = reg_of.find(v);
-    return it == reg_of.end() ? 0 : it->second;
+    Value *holder = current.lookup(v);
+    return holder ? holder->type.reg : 0;
+  }
+};
+
+// The locations of one AllocState by value, for many lookups.
+class LocationTable {
+  struct Location {
+    unsigned stamp = 0;
+    unsigned reg = 0;
+    bool in_memory = false;
+  };
+  IdMap<Location> locations;
+  unsigned current = 0;
+
+  Location &get(const Value *v) {
+    Location &l = locations[v];
+    if (l.stamp != current)
+      l = {current, 0, false};
+    return l;
+  }
+
+public:
+  void load(const AllocState &state) {
+    ++current;
+    for (auto &[v, holder] : state.current)
+      get(v).reg = holder->type.reg;
+    for (const Value *v : state.in_memory)
+      get(v).in_memory = true;
+  }
+  unsigned getRegister(const Value *v) const {
+    const Location &l = locations.lookup(v);
+    return l.stamp == current ? l.reg : 0;
+  }
+  bool isInMemory(const Value *v) const {
+    const Location &l = locations.lookup(v);
+    return l.stamp == current && l.in_memory;
   }
 };
 
 // The states of the blocks, by number.
 class BlockStates {
-  std::vector<std::unique_ptr<AllocState>> states;
+  std::vector<const AllocState *> states;
   unsigned count = 0;
 
 public:
+  void reset(unsigned num_blocks) { states.assign(num_blocks, nullptr); }
   // Null for a block that has none yet.
-  AllocState *get(const Block &b) const { return b.number < states.size() ? states[b.number].get() : nullptr; }
-  AllocState &set(const Block &b, AllocState state) {
-    if (b.number >= states.size())
-      states.resize(b.getFunction().getNumBlockNumbers());
-    count += !states[b.number];
-    states[b.number] = std::make_unique<AllocState>(std::move(state));
-    return *states[b.number];
+  const AllocState *get(const Block &b) const { return states[b.number]; }
+  void set(const Block &b, const AllocState *state) {
+    assert(!states[b.number]);
+    states[b.number] = state;
+    ++count;
   }
   unsigned size() const { return count; }
 };
@@ -121,8 +162,9 @@ struct RegAllocState {
   RegUnits assigned_units;
   FlowCursor next_uses;
   Value *reg_unit2_value[max_registers] = {};
-  RegMap reg_of;
-  SmallScanMap<Value *, Value *> current;
+  // For each value in a register, the one that holds its bits there now. The
+  // register is that of its type.
+  SmallScanMap<Value *, Value *, 32> current;
   SortedValueSet in_memory;
   bool instructions_inserted = false;
   DenseMap<Value *, std::pair<unsigned, double>> tied_preferences;
@@ -132,10 +174,8 @@ struct RegAllocState {
 
   RegAllocState(Allocator &ctx, Block &b, const RegUnits &assigned_units, const FlowCursor &next_uses)
       : ctx(ctx), b(b), assigned_units(assigned_units), next_uses(next_uses) {}
-  unsigned getRegister(Value *v) const {
-    auto it = reg_of.find(v);
-    return it == reg_of.end() ? 0 : it->second;
-  }
+  // `v` has to be in a register.
+  unsigned getRegister(Value *v) const { return current.find(v)->second->type.reg; }
 };
 
 struct Allocator {
@@ -170,12 +210,12 @@ struct Allocator {
   // Where each value left its register, in allocation order.
   MapVector<Value *, std::vector<SpillPoint>> spill_points;
   MapVector<Value *, StackObject *> local_reloads;
-  // The value that each value allocation made stands in for, and per value
-  // those that stand in for it.
+  // The value that each value allocation made stands in for.
   IdMap<Value *> origins;
-  DenseMap<Value *, SmallVector<Value *, 2>> stand_ins;
   BlockStates entry_states;
   BlockStates exit_states;
+  // Scratch space for the states at the two ends of an edge.
+  LocationTable source_locations, target_locations;
   // allocatedHeaderPreferences() with onward, per argument, and the number of
   // entry states it was computed from.
   DenseMap<Value *, std::pair<unsigned, SmallVector<FlowHint, 2>>> onward_preferences;
@@ -189,7 +229,13 @@ struct Allocator {
   IdMap<unsigned> value_order;
   // Per block, the arguments that name the values living through it at its
   // entry.
-  std::vector<SmallScanMap<Value *, Value *>> boundary_parameters;
+  std::vector<SmallScanMap<Value *, Value *, 4>> boundary_parameters;
+  // A value that lives through an edge into the register it was in, but under another name.
+  struct RestoredValue {
+    BlockEdge *edge;
+    Value *v, *name;
+  };
+  std::vector<RestoredValue> restored;
   // The peak demand of each loop per pressure bank, nested loops included;
   // empty where it is not known.
   std::vector<SmallVector<unsigned, 2>> loop_pressure;
@@ -207,6 +253,7 @@ struct Allocator {
     // Of a reload for this read, in instructions.
     double reload_cost;
   };
+  // Those in one block are next to each other, and the blocks are in postorder.
   IdMap<SmallVector<Read, 2>> reads;
   // The position of each operation, -1 for one that allocation added.
   IdMap<int> positions;
@@ -214,14 +261,24 @@ struct Allocator {
   // memory there or also in a register that the next call clobbers.
   struct FutureReloads {
     double in_memory = 0.0, in_register = 0.0;
+    double at(bool is_in_register) const { return is_in_register ? in_register : in_memory; }
   };
-  // Per value asked for, those from the entry of each block on.
-  DenseMap<Value *, DenseMap<unsigned, FutureReloads>> entry_reloads;
+  // Those from the entry of a block on.
+  struct EntryReloads {
+    unsigned postorder;
+    FutureReloads reloads;
+  };
+  // Per value asked for, in postorder.
+  DenseMap<Value *, std::vector<EntryReloads>> entry_reloads;
+  // Those of the value for which entryReloads() runs, by block number.
+  std::vector<FutureReloads> reloads_of_block;
   // The blocks by postorder.
   std::vector<Block *> postorder;
   std::vector<unsigned> postorder_of;
+  // Whether an edge from a block that is not later in postorder leads there, by block number.
+  std::vector<bool> is_reentered;
   // The blocks with a call, or with one in a block reachable from them.
-  DenseSet<Block *> calls_ahead;
+  IdSet calls_ahead;
 
   Allocator(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target);
 
@@ -230,10 +287,7 @@ struct Allocator {
     Value *original = v ? origins.lookup(v) : nullptr;
     return original ? original : v;
   }
-  void standIn(Value *v, Value *original) {
-    origins[v] = original;
-    stand_ins[original].push_back(v);
-  }
+  void standIn(Value *v, Value *original) { origins[v] = original; }
   bool isModeled(unsigned reg) const { return is_contained(unallocatable_modeled, reg); }
   RegUnits units(unsigned reg) const { return getUnits(reg); }
   bool clobbered(const RegUnits &units, unsigned reg) const { return units.intersects(getUnits(reg)); }
@@ -241,9 +295,9 @@ struct Allocator {
   // The innermost loop around b.
   const Loop *getLoop(Block &b) const { return loops.getLoopFor(b); }
   FlowCursor cursor(Block &b) const { return FlowCursor(*flow, b); }
-  AllocState *entryState(Block &b) { return entry_states.get(b); }
+  const AllocState *entryState(Block &b) { return entry_states.get(b); }
   // Null while b is not allocated.
-  AllocState *exitState(Block &b) { return exit_states.get(b); }
+  const AllocState *exitState(Block &b) { return exit_states.get(b); }
   const RegUnits &loopClobbers(const Loop &l) const { return loop_clobbers[l.number]; }
 
   void run();
@@ -255,7 +309,7 @@ struct Allocator {
   unsigned reloadClass(Value *original, unsigned reg_class);
   std::pair<Value *, unsigned> copyIntoClass(RegAllocState &s, Operation &op, ArrayRef<Operand *> operands, Operand &o,
                                              Value *v, unsigned reg, unsigned reg_class, SortedValueSet &pinned,
-                                             std::vector<std::pair<Value *, unsigned>> &dying);
+                                             SmallVector<std::pair<Value *, unsigned>, 4> &dying);
   void freeRegister(RegAllocState &s, Value *v, unsigned reg);
   void markLastUses(Block &b);
   // The register of a loop header argument that the block being allocated
@@ -293,7 +347,7 @@ struct Allocator {
   SmallVector<Value *, 2> registerOccupants(RegAllocState &s, unsigned reg);
   int64_t nextUseDistance(const FlowCursor &next_uses, Value *v);
   bool doomed(RegAllocState &s, Value *v);
-  double weight(unsigned number);
+  double weight(unsigned number) { return std::min(frequencies.get(number), 1000000.0); }
   double weight(const Block &b) { return weight(b.number); }
   void collectReads();
   void prepareLoopCosts(const RegisterPressure *pressure);
@@ -337,11 +391,13 @@ struct Allocator {
   bool tryPreserve(RegAllocState &s, Value *original, Operation &before, unsigned preferred = 0,
                    unsigned reg_class = no_class);
   unsigned exchangeEntryValue(RegAllocState &s, Operation &before, unsigned reg_class, const RegUnits &forbidden,
-                              double benefit);
+                              function_ref<double()> get_benefit);
   double laterReloads(RegAllocState &s, Value *v, Operation &op);
-  double reloadsBehindCalls(Block &b, Value *v, unsigned position, const DenseMap<unsigned, FutureReloads> &entries);
-  double successorReloads(Block &b, bool in_register, const DenseMap<unsigned, FutureReloads> &entries);
-  const DenseMap<unsigned, FutureReloads> &entryReloads(Value *v);
+  static ArrayRef<Read> readsIn(const Block &b, const Read *first, const Read *end);
+  template <class Entry> double reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsigned position, Entry entry);
+  template <class Entry> FutureReloads successorReloads(Block &b, Entry entry);
+  FutureReloads lookupReloads(const std::vector<EntryReloads> &entries, const Block &b) const;
+  const std::vector<EntryReloads> &entryReloads(Value *v);
   void findCalls();
   void displaceRegister(RegAllocState &s, unsigned reg, Operation &before);
   void maybeFreeUnusedValue(RegAllocState &s, Value *v);
@@ -350,11 +406,11 @@ struct Allocator {
   // RegAllocOperation.cpp
   void pinFixedAndTied(RegAllocState &s, Operation &op, unsigned num_constraints, SortedValueSet &pinned);
   void placeArbitraryTie(RegAllocState &s, Operation &op, Value *result, SortedValueSet &pinned);
-  std::vector<std::pair<Value *, unsigned>> resolveOperands(RegAllocState &s, Operation &op, unsigned num_constraints,
-                                                            SortedValueSet &pinned);
+  SmallVector<std::pair<Value *, unsigned>, 4> resolveOperands(RegAllocState &s, Operation &op,
+                                                               unsigned num_constraints, SortedValueSet &pinned);
   bool carriedBack(RegAllocState &s, Value *result, Value *dying);
   bool isReadBehind(RegAllocState &s, Value *v, Operation &op);
-  bool moveHome(RegAllocState &s, Operation &op, Value *carried, BlockEdge &edge, AllocState &boundary,
+  bool moveHome(RegAllocState &s, Operation &op, Value *carried, BlockEdge &edge, const AllocState &boundary,
                 unsigned max_depth);
   bool moveCarriedValue(RegAllocState &s, Operation &op, Value *result, unsigned reg);
   void claimDesired(RegAllocState &s, Operation &op, Value *result, unsigned reg, const SortedValueSet &pinned,
@@ -367,23 +423,21 @@ struct Allocator {
   Value *emitRestore(Operation &at, Value *source, unsigned reg);
   void setRegister(Value *v, unsigned reg);
   Value *emitMove(Operation &at, Value *v, unsigned reg);
-  void reconcileEdge(AllocState &source, AllocState &target_state, ArrayRef<Transfer> transfers, Operation &at,
-                     const RegUnits &reserved = RegUnits());
+  void nameRestoredValues();
   bool tracked(const Value *v);
   SmallVector<Value *, 8> blockArguments(Block &b);
-  SmallVector<Transfer, 16> edgeTransfers(BlockEdge &edge);
+  SmallVector<Transfer, 32> edgeTransfers(BlockEdge &edge);
   void reconcileFrom(BlockEdge &edge);
   void demoteArgument(Block &b, Value *argument);
   BlockEdge &joinModelEdge(Block &b, ArrayRef<Value *> live_ins);
   // RegAllocEntry.cpp
-  RegUnits assignedUnits(const AllocState &state);
+  RegUnits assignedUnits(const EntryLocations &state);
   Value *leaderOf(Value *v);
-  AllocState computeEntryState(Block &b, const FlowCursor &next_uses);
-  bool lostBeforeUse(Block &b, Value *v, unsigned reg, const FlowSummary &ahead);
-  bool recreatesBehindJoin(Block &b, Value *v, unsigned reg, const FlowSummary &ahead);
+  EntryLocations computeEntryState(Block &b, const FlowCursor &next_uses);
+  bool lostBeforeUse(Block &b, Value *v, unsigned reg, const FlowCursor &next_uses);
+  bool recreatesBehindJoin(Block &b, Value *v, unsigned reg, const FlowCursor &next_uses);
   RegUnits loopEntryClobbers(Block &b, const RegUnits &clobbers);
-  std::tuple<int64_t, bool, unsigned> loopEntryPriority(const FlowCursor &next_uses, const RegUnits &assigned,
-                                                        Value *v);
+  std::pair<bool, unsigned> loopEntryPriority(const FlowCursor &next_uses, const RegUnits &assigned, Value *v);
   MapVector<Value *, RegUnits> loopEntryLocations(Block &b, ArrayRef<Value *> entries, const FlowCursor &next_uses);
   LoopEntryBudget loopEntryBudgets(Block &b, ArrayRef<Value *> entries);
   // RegAllocLoops.cpp
@@ -391,23 +445,23 @@ struct Allocator {
   RegUnits incomingUnits(Block &b, Value *v);
   unsigned incomingHome(Block &b, Value *v);
   const DenseMap<Value *, double> &dispatchReads(Block &b);
-  bool rarelyReadAfterDispatch(Block &b, AllocState &state, Value *v);
-  void placeLoopLiveIn(Block &b, AllocState &state, Value *v, const FlowCursor &next_uses, LoopEntryBudget &budgets,
+  bool rarelyReadAfterDispatch(Block &b, EntryLocations &state, Value *v);
+  void placeLoopLiveIn(Block &b, EntryLocations &state, Value *v, const FlowCursor &next_uses, LoopEntryBudget &budgets,
                        const RegUnits &reserved_units, const RegUnits &reserved_homes);
-  bool slotServesLoop(AllocState &state, Value *v, Value *source, const Loop *l, unsigned reg);
+  bool slotServesLoop(bool is_stored, Value *v, Value *source, const Loop *l, unsigned reg);
   unsigned loopEntryRegister(ArrayRef<unsigned> candidates, const RegUnits &avoid_units,
                              const DenseMap<unsigned, double> &uses, const SmallScanMap<unsigned, double> &incoming,
                              const RegUnits &reserved_units);
-  std::optional<std::pair<Value *, unsigned>> displacedLiveIn(AllocState &state, const FlowCursor &next_uses,
+  std::optional<std::pair<Value *, unsigned>> displacedLiveIn(EntryLocations &state, const FlowCursor &next_uses,
                                                               unsigned reg_class, const RegUnits &assigned_units,
                                                               const RegUnits &avoid_units, int64_t distance,
                                                               const RegUnits &preferred_units = RegUnits());
   double argumentMemoryCost(Block &b, Value *argument, const FlowCursor &next_uses);
-  double dormantEvictionCost(Block &b, AllocState &state, const FlowCursor &next_uses, Value *v);
-  void exchangeLoopEntryRegisters(Block &b, AllocState &state, const FlowCursor &next_uses);
-  unsigned exchangeDormantLiveIn(Block &b, AllocState &state, const FlowCursor &next_uses, Value *argument,
+  double dormantEvictionCost(Block &b, EntryLocations &state, const FlowCursor &next_uses, Value *v);
+  void exchangeLoopEntryRegisters(Block &b, EntryLocations &state, const FlowCursor &next_uses);
+  unsigned exchangeDormantLiveIn(Block &b, EntryLocations &state, const FlowCursor &next_uses, Value *argument,
                                  unsigned reg_class, const RegUnits &assigned_units);
-  void yieldRegister(AllocState &state, Value *v);
+  void yieldRegister(EntryLocations &state, Value *v);
   std::pair<RegUnits, SmallVector<FlowHint, 4>> carriedPreferences(Block &b, Value *argument);
   double edgeWeight(BlockEdge &edge);
   bool isBackEdge(BlockEdge &edge);
@@ -422,7 +476,8 @@ struct Allocator {
   Operation *foldOperandReload(RegAllocState &s, Operation &op, unsigned index);
   SmallVector<unsigned, 16> registersLivingOn(RegAllocState &s, Operation &op);
   void allocateBlock(RegAllocState &s, Block &b);
-  void seedState(RegAllocState &s, AllocState &entry);
+  Value &addBoundaryParameter(Block &b, Value *v);
+  void seedState(RegAllocState &s, const EntryLocations &entry);
   Operation &afterDefinition(Value *v);
   struct StorePlace {
     Operation *at;
@@ -433,7 +488,7 @@ struct Allocator {
   std::vector<SpillPoint> firstNeeds(ArrayRef<SpillPoint> needs);
   void emitDeferredSpills();
   bool pointAvailable(Value *v, const SpillPoint &point);
-  AllocState snapshot(const RegAllocState &s);
+  const AllocState *snapshot(const RegAllocState &s);
   void foldAllocatedReloads();
   bool foldAllocatedConstants();
   void coalesceSpillSlots();

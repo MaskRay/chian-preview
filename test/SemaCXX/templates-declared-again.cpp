@@ -59,6 +59,7 @@ template <class T> requires C<T> struct F1; template <class U> requires C<U> str
 template <class T> requires C<T> struct F2; template <class U> requires (sizeof(U) > 1) struct F2; // expected-error {{requires clause differs in template redeclaration}}
 template <class T> requires C<T> struct F3; template <class U> struct F3; // expected-error {{requires clause differs in template redeclaration}}
 template <class T> struct F4; template <class U> requires C<U> struct F4; // expected-error {{requires clause differs in template redeclaration}}
+template <C auto N> struct E7; template <D<int> auto N> struct E7; // expected-error {{type constraint differs in template redeclaration}}
 template <C T> struct F5; template <class U> requires C<U> struct F5; // expected-error {{type constraint differs in template redeclaration}}
 template <class T> requires (sizeof(T) > 1 && sizeof(T) < 5) struct F6; template <class U> requires (sizeof(U) > 1 && sizeof(U) < 5) struct F6;
 template <class T> using G1 = T *; template <class T> using G1 = T *;
@@ -97,3 +98,28 @@ template <class T> requires requires { typename n::I<T>; } struct Same3; using n
 struct Hidden { friend struct Friend; template <class T> friend struct FriendTemplate; }; struct Friend; template <class T> struct FriendTemplate {};
 struct Both; void Both(); template <class T> void Both(T);
 class Friendly { typedef int Private; template <int> friend struct OfFriend; }; template <Friendly::Private> struct OfFriend {};
+// Friends, and members of class templates
+template <class T> requires true struct K1 {
+  template <class U> friend struct K1; // expected-error {{requires clause differs in template redeclaration}}
+};
+K1<int> k1; // expected-note {{in instantiation of}}
+template <C T> struct K2 {
+  template <class U> friend struct K2; // expected-error {{type constraint differs in template redeclaration}}
+};
+K2<int> k2; // expected-note {{in instantiation of}}
+template <class T, D<T> U> requires C<U> struct K3 {
+  template <class X, D<X> Y> requires C<Y> friend struct K3;
+};
+K3<char, int> k3;
+template <class T> struct K4 {
+  template <class U> struct A1 {};
+  template <class U> struct A2 {};
+  template <C U> struct A3;
+  template <class U> requires C<U> struct A4;
+  template <class U> requires C<U> struct A5;
+};
+template <> template <class U> requires C<U> struct K4<int>::A1 {}; // expected-error {{requires clause differs in template redeclaration}}
+template <> template <class U> requires C<U> struct K4<int>::A2<U *> {};
+template <> template <class U> struct K4<int>::A3 {}; // expected-error {{type constraint differs in template redeclaration}}
+template <class T> template <class U> struct K4<T>::A4 {}; // expected-error {{requires clause differs in template redeclaration}}
+template <class T> template <class U> requires C<U> struct K4<T>::A5 {};

@@ -211,6 +211,8 @@ bool Expressions::text(const Cx &cx, const ExprTree &e, std::string &out) {
   TextLiteral literal;
   if (!decode(cx, e, literal))
     return false;
+  if (!literal.suffix.empty())
+    return cx.failTo(cx.loc(e.extent), "string literal with user-defined suffix cannot be used here");
   out.assign(literal.units.begin(), literal.units.end());
   return true;
 }
@@ -238,21 +240,29 @@ NodeId Expressions::string(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   return literalOperator(cx, e, literal.suffix, args, loc);
 }
 
-NodeId Expressions::functionName(const Cx &cx, Tok op, SourceLoc loc) {
-  const Function *f = cx.function();
+// The function with this body among those around.
+static const Function *functionWith(const Cx &cx, const FunctionTree *body) {
+  auto find = [&](const Function *f) {
+    for (; f; f = f->parent ? f->parent->function : nullptr)
+      if (const FunctionTree *t = as<Fn>(f)->tree; t && (t == body || t->definition == body))
+        break;
+    return f;
+  };
+  // A default argument or initializer is not one of the function that uses it.
+  const Function *f = find(cx.access_function);
+  if (!f && cx.access_class)
+    f = find(cx.access_class->function);
+  return f ? f : cx.function();
+}
+
+NodeId Expressions::functionName(const Cx &cx, const ExprTree &e, SourceLoc loc) {
+  const Function *f = e.function ? functionWith(cx, e.function) : nullptr;
+  const bool is_pretty = e.op == Tok::PrettyFunction;
   std::string name;
-  if (!u.options.lang.isCXX() && f) {
-    name = f->name->name;
-    if (op == Tok::PrettyFunction) {
-      // The name goes in front of the parameters.
-      const std::string type = u.print(f->type);
-      const size_t paren = type.find('(');
-      const bool has_space = paren && type[paren - 1] != ' ' && type[paren - 1] != '*';
-      name = type.substr(0, paren) + (has_space ? " " : "") + name + type.substr(paren);
-    }
-  } else {
-    name = !f ? "" : op == Tok::PrettyFunction ? u.builtins.prettyFunction(*f) : u.builtins.plainName(*f);
-  }
+  if (f)
+    name = is_pretty ? u.builtins.prettyFunction(*f) : u.builtins.plainName(*f);
+  else if (is_pretty)
+    name = "top level";
   const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t *>(name.c_str()), name.size() + 1);
   return u.nodes.stringNode(cx, bytes, u.types.charType().with(QualType::Const), loc);
 }
@@ -285,14 +295,15 @@ NodeId Expressions::literalOperator(const Cx &cx, const ExprTree &e, std::string
   if (anyBad(args[0]) || !literalOperators(cx, e, found))
     return Bad;
   if (found.empty())
-    return cx.fail(loc, "no matching literal operator for a literal with the suffix '" + std::string(suffix) + "'");
+    return cx.follow(loc, "no matching literal operator for a literal with the suffix '" + std::string(suffix) + "'",
+                     {suffix});
   const bool is_string = args.size() == 2;
   // template <A a> auto operator""_x(), if A can be made of the string.
   if (is_string)
     for (Decl *d : found) {
       if (d->kind != DeclKind::Template || !u.overloading.signatureOf(*d))
         continue;
-      const std::span<const TemplateParam> params = static_cast<const Template *>(d)->params;
+      const std::span<const TemplateParam> params = as<Template>(d)->params;
       if (params.size() != 1 || params[0].kind != TemplateParam::Value || params[0].is_pack)
         continue;
       TemplateArg value;
@@ -320,7 +331,7 @@ NodeId Expressions::literalOperator(const Cx &cx, const ExprTree &e, std::string
   if (!templates.empty()) {
     const QualType character = object.element().unqualified();
     const StringLiteral text = cx.body().strings[uint32_t(cx.node(args[0]).a)];
-    std::vector<TemplateArg> characters{TemplateArg::ofType(character)};
+    ArgList characters{TemplateArg::ofType(character)};
     for (size_t i = 0; i + text.char_size < text.bytes.size(); i += text.char_size) {
       uint32_t c = 0;
       memcpy(&c, &text.bytes[i], text.char_size);
@@ -368,26 +379,25 @@ NodeId Expressions::literalOperatorOfNumber(const Cx &cx, const ExprTree &e, con
         return cx.fail(loc, "integer literal is too large to be represented in any integer type");
       value = u.nodes.constant(cx, n, wanted, loc);
     }
-    return u.operators.buildCall(cx, static_cast<Function &>(*d), NodeId::None, {&value, 1}, loc);
+    return u.operators.buildCall(cx, as<Function>(*d), NodeId::None, {&value, 1}, loc);
   }
   // As a string, or as the arguments of a template.
   for (Decl *d : found)
     if (const QualType p = parameter_of(d); p && p->isPointer()) {
       const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t *>(digits.c_str()), digits.size() + 1);
       const NodeId s = u.nodes.stringNode(cx, bytes, u.types.charType().with(QualType::Const), loc);
-      return u.operators.buildCall(cx, static_cast<Function &>(*d), NodeId::None, {&s, 1}, loc);
+      return u.operators.buildCall(cx, as<Function>(*d), NodeId::None, {&s, 1}, loc);
     }
   erase_if(found, [&](Decl *d) {
-    return d->kind != DeclKind::Template || !u.overloading.signatureOf(*d) ||
-           static_cast<const Template *>(d)->params.size() != 1;
+    return d->kind != DeclKind::Template || !u.overloading.signatureOf(*d) || as<Template>(d)->params.size() != 1;
   });
   if (!found.empty()) {
-    std::vector<TemplateArg> args;
+    ArgList args;
     for (char c : digits)
       args.push_back(TemplateArg::ofInteger(u.types.charType(), c));
     return callTemplates(u, cx, found, args, loc);
   }
-  return cx.fail(loc, "no matching literal operator for '" + source + "'");
+  return cx.follow(loc, "no matching literal operator for '" + source + "'", {source});
 }
 
 //===----------------------------------------------------------------------===//
@@ -401,13 +411,13 @@ NodeId Expressions::offsetOf(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   const UnevaluatedOperand operand(u.operators, cx);
   Cx inner = operand.cx;
   inner.offsetof_object = u.nodes.dereference(inner, u.nodes.opaque(inner, u.types.pointerTo(type), loc), loc);
-  const NodeId object = check(inner, *e.a);
+  const NodeId object = check(inner, *e.a());
   if (object == Bad)
     return Bad;
   int64_t offset = 0;
   if (!offsetIn(inner, object, offset))
     return cx.fail(loc, "invalid operand of offsetof");
-  return u.nodes.constant(inner, offset, u.types.sizeType(), loc);
+  return u.nodes.constant(cx, offset, u.types.sizeType(), loc);
 }
 
 // The place of an object in the one that an Opaque points to.
@@ -429,7 +439,7 @@ bool Expressions::offsetIn(const Cx &cx, NodeId object, int64_t &offset) {
     return pointer.is(NodeKind::Decay) && offsetIn(cx, pointer.a, offset);
   }
   case NodeKind::Member: {
-    const auto *f = static_cast<const Field *>(n.decl);
+    const auto *f = as<Field>(n.decl);
     if (f->is_bit_field)
       return false;
     offset += f->offset;
@@ -446,7 +456,7 @@ bool Expressions::offsetIn(const Cx &cx, NodeId object, int64_t &offset) {
 }
 
 NodeId Expressions::argumentOfVAList(const Cx &cx, const ExprTree &e, SourceLoc loc) {
-  const NodeId list = check(cx, *e.a);
+  const NodeId list = check(cx, *e.a());
   const QualType type = list == Bad ? QualType() : u.type_trees.of(cx, *e.type);
   if (!type)
     return Bad;
@@ -463,7 +473,7 @@ NodeId Expressions::argumentOfVAList(const Cx &cx, const ExprTree &e, SourceLoc 
 // __builtin_bit_cast, __builtin_convertvector
 NodeId Expressions::builtinCast(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   const QualType type = u.type_trees.of(cx, *e.type);
-  NodeId a = type ? u.operators.resolveName(cx, check(cx, *e.a)) : Bad;
+  NodeId a = type ? u.operators.resolveName(cx, check(cx, *e.a())) : Bad;
   if (a == Bad)
     return Bad;
   if (e.op == Tok::BuiltinConvertVector) {
@@ -474,7 +484,7 @@ NodeId Expressions::builtinCast(const Cx &cx, const ExprTree &e, SourceLoc loc) 
       return cx.fail(loc, "invalid operands of __builtin_convertvector");
     return u.builtins.builtinNode(cx, Builtin::ConvertVector, type.unqualified(), {&a, 1}, loc);
   }
-  if (!u.nodes.requireComplete(cx, type, loc))
+  if (!u.nodes.requireComplete(cx, type, loc) || !u.nodes.requireComplete(cx, cx.typeOf(a), loc))
     return Bad;
   if (sizeOf(type) != sizeOf(cx.typeOf(a)))
     return cx.fail(loc, "size of '__builtin_bit_cast' source type does not match destination type");
@@ -482,6 +492,8 @@ NodeId Expressions::builtinCast(const Cx &cx, const ExprTree &e, SourceLoc loc) 
   const QualType own = u.types.unqualified(type);
   a = u.init.objectOf(cx, cx.typeOf(a)->isRecord() || cx.typeOf(a)->isArray() ? a : u.nodes.rvalue(cx, a), loc);
   const NodeId address = u.nodes.cast(cx, u.init.addressOfObject(cx, a, loc), u.types.pointerTo(own), false);
+  if (address != Bad && cx.node(address).is(NodeKind::Cast))
+    cx.node(address).extra = CastOfBits;
   const NodeId r = u.nodes.add(cx, NodeKind::Load, own, loc, u.nodes.dereference(cx, address, loc));
   if (r != Bad)
     cx.node(r).extra = 1;

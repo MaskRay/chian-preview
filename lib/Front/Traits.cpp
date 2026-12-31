@@ -47,6 +47,8 @@ int Traits::traitNamed(std::string_view name) {
 }
 
 int Traits::transformNamed(std::string_view name) {
+  if (!name.starts_with("__"))
+    return -1;
   const auto *i = std::ranges::find(transform_names, name);
   return i == std::end(transform_names) ? -1 : int(i - transform_names);
 }
@@ -131,7 +133,7 @@ bool Traits::isDestructible(QualType type) {
     return false;
   if (!type->isRecord())
     return true;
-  return u.decls.complete(static_cast<Class &>(*type->record)) && type->record->destructor &&
+  return u.decls.complete(as<Class>(*type->record)) && type->record->destructor &&
          !type->record->destructor->is_deleted && type->record->destructor->access == Access::Public;
 }
 
@@ -160,8 +162,7 @@ bool Traits::isConstructible(const Cx &outer, QualType type, std::span<const Qua
   QualType element = type;
   while (element->isArray())
     element = element.element();
-  if (element->isRecord() &&
-      (!u.decls.complete(static_cast<Class &>(*element->record)) || element->record->is_abstract))
+  if (element->isRecord() && (!u.decls.complete(as<Class>(*element->record)) || element->record->is_abstract))
     return false;
   if (type->isArray() && !other.empty() && !u.since(LangOptions::CXX20))
     return false;
@@ -233,7 +234,7 @@ bool Traits::isAssignable(const Cx &outer, QualType to, QualType from, bool &is_
   const uint32_t start = cx.body().nodes.size();
   const NodeId a = valueOfType(cx, to, loc), b = valueOfType(cx, from, loc);
   if (cx.typeOf(a)->isRecord()) {
-    auto &r = static_cast<Class &>(*cx.typeOf(a)->record);
+    auto &r = as<Class>(*cx.typeOf(a)->record);
     if (u.decls.complete(r)) {
       SmallVector<Decl *> all, found;
       u.lookup.findMembers(cx, r, u.lookup.id_assign, all, loc);
@@ -299,9 +300,8 @@ bool Traits::isEqualityDefaulted(const Cx &outer, QualType type, SourceLoc loc) 
   if (e != Bad && cx.node(e).is(NodeKind::Call)) {
     const Node &pointer = cx.node(cx.node(e).a);
     const Node &callee = pointer.is(NodeKind::Decay) ? cx.node(pointer.a) : pointer;
-    const Function *f = callee.is(NodeKind::DeclRef) && callee.decl->kind == DeclKind::Function
-                            ? static_cast<const Function *>(callee.decl)
-                            : nullptr;
+    const Function *f =
+        callee.is(NodeKind::DeclRef) && callee.decl->kind == DeclKind::Function ? as<Function>(callee.decl) : nullptr;
     result = f && f->is_defaulted;
     if (result) {
       const QualType p = f->type->params[0];
@@ -335,7 +335,7 @@ bool Traits::isEqualityOfParts(const Cx &cx, QualType type, SourceLoc loc) {
 static Fn *typedFunction(Unit &u, Decl *d) {
   if (d->kind != DeclKind::Function)
     return nullptr;
-  auto &f = static_cast<Fn &>(*d);
+  auto &f = as<Fn>(*d);
   return !f.tree || u.decls.typed(f) ? &f : nullptr;
 }
 
@@ -344,7 +344,7 @@ bool Traits::isRelocatable(const Cx &cx, QualType type) {
     type = type.element();
   if (!type->isRecord())
     return type->isScalar() || type->isVector();
-  auto &r = static_cast<Class &>(*type->record);
+  auto &r = as<Class>(*type->record);
   for (const BaseClass &b : r.bases)
     if (b.is_virtual || !isRelocatable(cx, b.record->type))
       return false;
@@ -449,9 +449,7 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
   auto has_only_trivial = [](const Record &r, SpecialMember kind) {
     return (r.trivial_members & bitOf(kind)) && !(r.nontrivial_members & bitOf(kind));
   };
-  auto is_pod = [&](const Record &r) {
-    return !u.since(LangOptions::CXX11) ? r.is_pod : isTrivial(r) && r.is_standard_layout;
-  };
+  auto is_pod = [&](const Record &r) { return isTrivial(r) && r.is_standard_layout; };
   switch (info.id) {
   case Trait::Same:
     value = u.overloading.isSame(a, b);
@@ -510,6 +508,13 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
     if (!u.nodes.requireComplete(cx, a, loc))
       return Bad;
     return u.nodes.constant(cx, a->isRecord() ? a->record->data_size : sizeOf(a), u.types.sizeType(), loc);
+  case Trait::StructuredBindingSize: {
+    const QualType type = u.types.unqualified(a);
+    const auto parts = u.stmts.partsOf(cx, type, loc);
+    if (!parts || !u.stmts.mayBind(cx, type, *parts, loc))
+      return Bad;
+    return u.nodes.constant(cx, parts->count, u.types.sizeType(), loc);
+  }
   case Trait::Pointer:
     value = a->isPointer();
     break;
@@ -646,9 +651,9 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
       bool throws = false;
       SmallVector<Decl *> members;
       if (is_constructor)
-        u.lookup.constructorsOf(static_cast<Class &>(*element->record), members);
+        u.lookup.constructorsOf(as<Class>(*element->record), members);
       else
-        u.lookup.ownMembers(static_cast<Class &>(*element->record), u.lookup.id_assign, members);
+        u.lookup.ownMembers(as<Class>(*element->record), u.lookup.id_assign, members);
       for (Decl *d : members)
         if (const Fn *f = typedFunction(u, d); f && f->special == kind) {
           value = true;
@@ -750,12 +755,17 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
              (u.nodes.requireComplete(cx, b, loc) && b->record->is_standard_layout && u.overloading.isBaseOf(a, b)));
     break;
   case Trait::ImplicitLifetime:
-    if (const Record *r = a->isRecord() ? need_record() : nullptr)
-      value = r->is_aggregate
-                  ? r->destructor && r->destructor->is_defaulted
-                  : r->has_trivial_destructor && (r->has_trivial_default_constructor || r->is_trivially_copyable);
-    else
+    if (const Record *r = a->isRecord() ? need_record() : nullptr) {
+      SmallVector<Decl *> constructors;
+      u.init.constructorsOf(*r, constructors);
+      value = (r->is_aggregate && r->destructor && (r->destructor->is_defaulted || r->destructor->is_deleted)) ||
+              (r->has_trivial_destructor && std::ranges::any_of(constructors, [&](const Decl *d) {
+                 const auto *f = d->kind == DeclKind::Function ? as<Function>(d) : nullptr;
+                 return f && f->is_trivial && !f->is_deleted && u.deduction.satisfiesConstraints(*f);
+               }));
+    } else {
       value = !cx.failed() && (a->isArray() || (a->isScalar() && !a->isReference()));
+    }
     break;
   }
   if (cx.failed())

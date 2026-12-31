@@ -16,6 +16,8 @@
   }
 // CHECK-LABEL: @up(
 // CHECK: phi <4 x i32> [ splat (i32 -1),
+// A match hides a poison condition before it.
+// CHECK: freeze <4 x i32>
 SEARCH(up, int, int, -1, 0, 1)
 // CHECK-LABEL: @up_long(
 // CHECK: phi <2 x i64> [ splat (i64 3),

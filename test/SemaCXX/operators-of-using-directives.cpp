@@ -105,3 +105,42 @@ using namespace h1;
 } // namespace o
 int o::C::f(a::X x) { return x / 1 + (x + x); }
 int C::f(a::X x) { return x + x; } // expected-error {{invalid operands to binary expression ('a::X' and 'a::X')}}
+
+// Only a bool can be negated or come from an operator whose operands are turned around.
+namespace rewritten {
+struct A {};
+struct B {};
+A operator==(A, B);
+bool &operator==(B, B);
+void f(A a, B b) {
+  a == b;
+  a != b; // expected-error {{of selected 'operator==' function for rewritten '!=' comparison is not 'bool'}}
+  b == a; // expected-error {{of selected 'operator==' function for rewritten '==' comparison is not 'bool'}}
+  b != b; // expected-error {{return type 'bool &' of selected 'operator==' function for rewritten '!=' comparison is not}}
+}
+} // namespace rewritten
+namespace called_objects {
+struct A {
+  using P = int (*)(int);
+  using Q = int (*)(long);
+  operator P();
+  operator Q();
+  int operator()(char *);
+};
+struct B {
+  using P = int (*)(int);
+  operator P();
+  int operator()(long);
+};
+struct C {
+  using P = int (*)(int);
+  explicit operator P();
+};
+void f(A a, B b, C c) {
+  a(1) + a(1L) + a(nullptr);
+  a(1.5); // expected-error {{call to object of type}}
+  a(1, 2); // expected-error {{no matching function for call to object of type}}
+  b(1); // expected-error {{call to object of type}}
+  c(1); // expected-error {{does not provide a call operator}}
+}
+} // namespace called_objects

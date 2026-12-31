@@ -15,6 +15,12 @@ typedef long double _Complex C;
 N C make(long double a, long double b) { return __builtin_complex(a, b); }
 N C pick(int c, C a, C b) { return c ? a * b : a / b; }
 N int unused(C a) { for (int i = 0; i < 9; i++) make(i, 1); return make(4, 5) == a; }
+// Decimal numbers: halfway between two floats, just beside it, and with 19 and more digits behind the point.
+static void literals(void) {
+  printf("%a %a %a %a\n", 2097152.125f, 2097152.375f, 2097152.12500000001f, 2097152.37499999999f);
+  printf("%La %La %La %a\n", 0.3L, 18446744073709551.615L, .0000000000000000007L, 9007199254740.993);
+  printf("%La %a %a\n", 0.12345678901234567891L, 1e-20, 184467440737095516.16);
+}
 static void results(void) {
   C a = make(1.5L, -2), b = make(3, 0.25L), v[] = {a, pick(1, a, b), pick(0, a, b), cacosl(a), csqrtl(b) + a};
   for (int i = 0; i < 5; i++) printf("%.20Lg %.20Lg\n", creall(v[i]), cimagl(v[i]));
@@ -22,6 +28,7 @@ static void results(void) {
 }
 
 int main(void) {
+  literals();
   results();
   double nan = z / z, inf = one / z; printf("%d%d%d%d%d%d\n", nan < 1, nan > 1, nan == nan, nan != nan, !(nan >= 1), nan ? 1 : 0);
   printf("%d %d %d %d %d\n", isnan(nan), isinf(inf), isfinite(inf), signbit(nz) != 0, isnormal(one)); printf("%d %d\n", fpclassify(z) == FP_ZERO, fpclassify(nan) == FP_NAN);

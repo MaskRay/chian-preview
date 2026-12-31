@@ -45,11 +45,21 @@ constexpr unsigned max_banks = 4;
 
 static bool emitsInstruction(const Operation &op) { return !op.hasTrait(Trait::NoCode | Trait::Unscheduled); }
 
-// The most pairs of a read and a write that may share a register.
-static unsigned matchCount(ArrayRef<uint64_t> reads, ArrayRef<uint64_t> writes) {
+// The most pairs of a read and a write that may share a register. Each register in `clobbers` is a write as well.
+static unsigned matchCount(ArrayRef<uint64_t> reads, ArrayRef<uint64_t> writes, uint64_t clobbers) {
+  if (reads.empty() || (writes.empty() && !clobbers))
+    return 0;
+  // The read that each write is paired with.
   SmallVector<int, 8> owners(writes.size(), -1);
+  unsigned clobber_owners[64];
+  uint64_t free_clobbers = clobbers, seen_clobbers;
   SmallVector<bool, 8> seen;
   auto augment = [&](auto &&self, unsigned read) -> bool {
+    if (const uint64_t fitting = reads[read] & free_clobbers) {
+      clobber_owners[std::countr_zero(fitting)] = read;
+      free_clobbers &= ~(fitting & -fitting);
+      return true;
+    }
     for (unsigned write = 0, e = writes.size(); write != e; ++write) {
       if (seen[write] || !(reads[read] & writes[write]))
         continue;
@@ -59,11 +69,20 @@ static unsigned matchCount(ArrayRef<uint64_t> reads, ArrayRef<uint64_t> writes) 
         return true;
       }
     }
+    while (const uint64_t taken = reads[read] & clobbers & ~seen_clobbers) {
+      const unsigned i = std::countr_zero(taken);
+      seen_clobbers |= uint64_t(1) << i;
+      if (self(self, clobber_owners[i])) {
+        clobber_owners[i] = read;
+        return true;
+      }
+    }
     return false;
   };
   unsigned count = 0;
   for (unsigned read = 0, e = reads.size(); read != e; ++read) {
     seen.assign(writes.size(), false);
+    seen_clobbers = 0;
     count += augment(augment, read);
   }
   return count;
@@ -119,9 +138,15 @@ static unsigned footprint(const PressureBank &bank, const Operation &op, functio
     if (tied >= 0)
       same->tied_to = tied;
   }
+  // Most operations write one register, which any read can share that may be in it.
+  if (!clobbers && writes.size() <= 1) {
+    const uint64_t write = writes.empty() ? 0 : writes[0];
+    return reads.size() + (write && none_of(reads, [&](const Read &r) { return r.domain & write; }));
+  }
   // A tie forces a particular reuse, which the matching below cannot take.
   // The write still occupies a register.
-  SmallVector<uint64_t, 4> tied_writes, untied_reads, result_writes, clobber_writes;
+  SmallVector<uint64_t, 4> tied_writes, result_writes;
+  SmallVector<uint64_t, 8> untied_reads;
   for (const Read &r : reads) {
     if (r.tied_to < 0) {
       untied_reads.push_back(r.domain);
@@ -130,9 +155,6 @@ static unsigned footprint(const PressureBank &bank, const Operation &op, functio
     tied_writes.push_back(writes[r.tied_to] & r.domain);
     writes[r.tied_to] = 0;
   }
-  // Clobbers and results are one footprint of writes: fixed return registers
-  // are commonly both, and a flexible result may take a clobbered register.
-  forEachUnit(RegUnits(clobbers), [&](unsigned i) { clobber_writes.push_back(uint64_t(1) << i); });
   result_writes = tied_writes;
   SmallVector<uint64_t, 4> reuse_writes;
   for (uint64_t domain : writes)
@@ -140,24 +162,22 @@ static unsigned footprint(const PressureBank &bank, const Operation &op, functio
       result_writes.push_back(domain);
       reuse_writes.push_back(domain);
     }
-  unsigned write_count = result_writes.size() + clobber_writes.size() - matchCount(result_writes, clobber_writes);
+  // Clobbers and results are one footprint of writes: fixed return registers
+  // are commonly both, and a flexible result may take a clobbered register.
+  const unsigned num_clobbers = std::popcount(clobbers);
+  unsigned write_count = result_writes.size() + num_clobbers - matchCount(result_writes, {}, clobbers);
   // For the reuse of an input by an output, only the clobbers count that no
   // fixed result stands for.
   uint64_t fixed_results = 0;
   for (uint64_t domain : result_writes)
     if (std::has_single_bit(domain))
       fixed_results |= domain;
-  unsigned fixed_clobbers = 0;
-  for (uint64_t domain : clobber_writes) {
-    if (domain & fixed_results)
-      ++fixed_clobbers;
-    else
-      reuse_writes.push_back(domain);
-  }
-  int footprint =
-      tied_writes.size() + untied_reads.size() + reuse_writes.size() - matchCount(untied_reads, reuse_writes);
+  const uint64_t other_clobbers = clobbers & ~fixed_results;
+  const unsigned fixed_clobbers = num_clobbers - std::popcount(other_clobbers);
+  int footprint = tied_writes.size() + untied_reads.size() + reuse_writes.size() + std::popcount(other_clobbers) -
+                  matchCount(untied_reads, reuse_writes, other_clobbers);
   // Each flexible result that overlaps a clobber takes one write slot less.
-  int flexible_overlap = result_writes.size() + clobber_writes.size() - fixed_clobbers - write_count;
+  int flexible_overlap = result_writes.size() + num_clobbers - fixed_clobbers - write_count;
   return std::max({int(reads.size()), int(write_count), footprint - flexible_overlap});
 }
 
@@ -209,30 +229,12 @@ RegisterPressure computeRegisterPressure(const MIFunction &f, const Liveness &li
 // The state of a search
 //===----------------------------------------------------------------------===//
 
-// Sets of the operations or values of a block, as words.
-using Word = uint64_t;
-constexpr unsigned word_bits = 64;
-static unsigned numWords(unsigned bits) { return (bits + word_bits - 1) / word_bits; }
-static bool testBit(const Word *set, unsigned i) { return set[i / word_bits] >> (i % word_bits) & 1; }
-static void setBit(Word *set, unsigned i) { set[i / word_bits] |= Word(1) << (i % word_bits); }
-static void resetBit(Word *set, unsigned i) { set[i / word_bits] &= ~(Word(1) << (i % word_bits)); }
-static bool intersects(const Word *a, const Word *b, unsigned n) {
-  for (unsigned i = 0; i != n; ++i)
-    if (a[i] & b[i])
-      return true;
-  return false;
-}
 // The lists are a few numbers long.
 static bool containsNumber(ArrayRef<unsigned> list, unsigned n) {
   for (unsigned other : list)
     if (other == n)
       return true;
   return false;
-}
-template <typename Fn> static void forEachBit(const Word *set, unsigned n, Fn visit) {
-  for (unsigned w = 0; w != n; ++w)
-    for (Word bits = set[w]; bits; bits &= bits - 1)
-      visit(w * word_bits + std::countr_zero(bits));
 }
 
 namespace {
@@ -268,7 +270,7 @@ struct State {
 // A complete order of the block, by place in it.
 struct Schedule {
   Score s;
-  std::vector<unsigned> order;
+  Vec<unsigned> order;
 };
 
 // A value of the block that an edge passes back as the next value of an
@@ -290,14 +292,15 @@ struct Numbering {
 
 struct PressureContext {
   const MIFunction &f;
+  // Of the block looked at.
+  Temp &temp;
   ArrayRef<PressureBank> banks;
   RegUnits unspillable_units;
   Numbering numbers;
   const Liveness &live;
 
-  PressureContext(const MIFunction &f, const Liveness &live, ArrayRef<PressureBank> banks,
-                  ArrayRef<PhysReg> unspillable)
-      : f(f), banks(banks), numbers(f), live(live) {
+  PressureContext(MIFunction &f, const Liveness &live, ArrayRef<PressureBank> banks, ArrayRef<PhysReg> unspillable)
+      : f(f), temp(f.alloc.temp), banks(banks), numbers(f), live(live) {
     assert(banks.size() <= max_banks);
     for (PhysReg reg : unspillable)
       unspillable_units |= getUnits(reg);
@@ -340,21 +343,21 @@ class BlockProblem {
   std::vector<OperationInfo> infos;
   // Which banks each value takes a register of, one bit each, and what
   // unspillable units.
-  std::vector<uint8_t> value_banks;
-  std::vector<unsigned> unspillable_values;
+  Vec<uint8_t> value_banks;
+  Vec<unsigned> unspillable_values;
   unsigned value_words = 0;
   // Whether an operation clobbers registers of a bank.
   bool has_clobbers = false;
   // The footprint of an operation depends on which of its operands cross it,
   // not on the other live values. -1 until asked for.
   static constexpr unsigned max_cached_uses = 6;
-  std::vector<int16_t> footprints;
+  Vec<int16_t> footprints;
 
 public:
-  std::vector<Operation *> operations;
+  Vec<Operation *> operations;
   // The values that take a register of a bank or an unspillable one.
-  std::vector<Value *> values;
-  std::vector<CarriedUpdate> carried;
+  Vec<Value *> values;
+  Vec<CarriedUpdate> carried;
   // The pairs that the policy wants adjacent.
   SmallVector<std::pair<unsigned, unsigned>, 4> pairs;
   State initial;
@@ -438,10 +441,10 @@ int BlockProblem::valueIndex(const Value &v) {
   if (isArbitrary(&v) || !(in_banks || unspillable))
     return index;
   index = values.size();
-  values.push_back(const_cast<Value *>(&v));
-  value_banks.push_back(in_banks);
+  values.push(ctx.temp, const_cast<Value *>(&v));
+  value_banks.push(ctx.temp, in_banks);
   if (unspillable)
-    unspillable_values.push_back(index);
+    unspillable_values.push(ctx.temp, index);
   return index;
 }
 
@@ -484,7 +487,7 @@ BlockProblem::BlockProblem(PressureContext &ctx, const Block &b, ShouldScheduleA
     : ctx(ctx), b(b), banks(ctx.banks) {
   for (Operation *op : b.operations)
     if (!op->hasTrait(Trait::Unscheduled))
-      operations.push_back(op);
+      operations.push(ctx.temp, op);
   unsigned size = operations.size();
   infos.resize(size);
   SmallVector<std::pair<unsigned, unsigned>, 2> commutations;
@@ -536,7 +539,9 @@ BlockProblem::BlockProblem(PressureContext &ctx, const Block &b, ShouldScheduleA
     info.weight = !op.hasTrait(Trait::NoCode);
     if (info.uses.size() <= max_cached_uses) {
       info.footprints = footprints.size();
-      footprints.resize(footprints.size() + (banks.size() << info.uses.size()), -1);
+      const unsigned n = banks.size() << info.uses.size();
+      footprints.extend(ctx.temp, n);
+      std::fill_n(footprints.begin() + info.footprints, n, -1);
     }
   }
   // A value that only passes through costs the allocator nothing here when it
@@ -573,7 +578,7 @@ BlockProblem::BlockProblem(PressureContext &ctx, const Block &b, ShouldScheduleA
       int old = ctx.numbers.values.lookup(edge->dest->arguments[o->number]);
       if (fresh < 0 || old < 0 || is_contained(live_indices, unsigned(old)))
         continue;
-      carried.push_back({unsigned(defined_by), unsigned(fresh), unsigned(old)});
+      carried.push(ctx.temp, {unsigned(defined_by), unsigned(fresh), unsigned(old)});
       infos[defined_by].touches_carried = true;
     }
   // The numbers of the values are not asked for again.
@@ -765,11 +770,6 @@ std::optional<Score> BlockProblem::evaluate(ArrayRef<Operation *> order) {
 // Orders of a block
 //===----------------------------------------------------------------------===//
 
-static void setOperations(Block &b, ArrayRef<Operation *> order) {
-  assert(order.size() == b.operations.size());
-  std::copy(order.begin(), order.end(), b.operations.begin());
-}
-
 // A bank that fits may fill up; one beyond capacity keeps its peak.
 static SmallVector<unsigned, max_banks> getLimits(ArrayRef<PressureBank> banks, const Score &baseline) {
   SmallVector<unsigned, max_banks> limits;
@@ -810,14 +810,19 @@ class PressureSearch {
   };
 
   BlockProblem &p;
+  Temp &temp;
   ArrayRef<PressureBank> banks;
   unsigned words;
   // Per operation, those that come behind it and in front of it.
-  std::vector<Word> successor_sets, predecessor_sets;
+  Vec<Word> successor_sets, predecessor_sets;
   Node initial;
   std::vector<Node> beam, next_beam;
-  std::vector<Candidate> candidates;
-  std::vector<std::pair<int, unsigned>> trails;
+  Vec<Candidate> candidates;
+  struct Step {
+    int before;
+    unsigned index;
+  };
+  Vec<Step> trails;
 
   void order(unsigned first, unsigned second) {
     setBit(&successor_sets[first * words], second);
@@ -827,17 +832,17 @@ class PressureSearch {
   bool dominates(const Node &a, const Node &b) const;
 
 public:
-  PressureSearch(BlockProblem &p, ArrayRef<PressureBank> banks, const Score &baseline);
+  PressureSearch(BlockProblem &p, Temp &temp, ArrayRef<PressureBank> banks, const Score &baseline);
   std::optional<Schedule> search(const Score &baseline, unsigned width);
   void retry(Schedule &incumbent);
 };
 } // namespace
 
-PressureSearch::PressureSearch(BlockProblem &p, ArrayRef<PressureBank> banks, const Score &baseline)
-    : p(p), banks(banks), words(numWords(p.size())) {
+PressureSearch::PressureSearch(BlockProblem &p, Temp &temp, ArrayRef<PressureBank> banks, const Score &baseline)
+    : p(p), temp(temp), banks(banks), words(numWords(p.size())) {
   unsigned size = p.size();
-  successor_sets.resize(size * words);
-  predecessor_sets.resize(size * words);
+  successor_sets.assign(temp, size * words, 0);
+  predecessor_sets.assign(temp, size * words, 0);
   for (unsigned i = 0; i != size; ++i) {
     for (const Operand *o : p.operations[i]->operands)
       if (int def = p.definition(o->get()); def >= 0 && def != int(i))
@@ -905,7 +910,7 @@ std::optional<Schedule> PressureSearch::search(const Score &baseline, unsigned w
   trails.clear();
   beam.assign(1, initial);
   auto add_trail = [&](Node &n, unsigned index) {
-    trails.push_back({n.trail, index});
+    trails.push(temp, {n.trail, index});
     n.trail = trails.size() - 1;
   };
   unsigned evaluations = 0;
@@ -929,7 +934,7 @@ std::optional<Schedule> PressureSearch::search(const Score &baseline, unsigned w
           if (!p.score(beam[parent].s, c.index, c.s) || exceeds(c.s, bound))
             continue;
           c.k = p.key(c.s);
-          candidates.push_back(c);
+          candidates.push(temp, c);
           ++legal;
         }
     }
@@ -937,7 +942,7 @@ std::optional<Schedule> PressureSearch::search(const Score &baseline, unsigned w
       return std::nullopt;
     if (width == 1) {
       // The first of the lowest key.
-      const Candidate *best = &candidates.front();
+      const Candidate *best = &candidates[0];
       for (const Candidate &c : candidates)
         if (c.k < best->k)
           best = &c;
@@ -973,9 +978,9 @@ std::optional<Schedule> PressureSearch::search(const Score &baseline, unsigned w
     return std::nullopt;
   Schedule result;
   result.s = best.s.s;
-  result.order.reserve(p.size());
-  for (int i = best.trail; i >= 0; i = trails[i].first)
-    result.order.push_back(trails[i].second);
+  result.order.reserve(temp, p.size());
+  for (int i = best.trail; i >= 0; i = trails[i].before)
+    result.order.push(temp, trails[i].index);
   assert(result.order.size() == p.size());
   return result;
 }
@@ -1001,6 +1006,7 @@ void schedulePressure(MIFunction &f, const Liveness &live, ArrayRef<PressureBank
     unsigned size = count_if(b->operations, [](const Operation *op) { return !op->hasTrait(Trait::Unscheduled); });
     if (size < 2 || size > max_operations)
       continue;
+    ctx.temp.reset();
     BlockProblem problem(ctx, *b, policy, commute, is_separate);
     std::optional<Score> baseline = problem.evaluate(problem.operations);
     if (!baseline)
@@ -1008,7 +1014,7 @@ void schedulePressure(MIFunction &f, const Liveness &live, ArrayRef<PressureBank
     // A lower peak within capacity is no instruction less.
     if (problem.costKey(*baseline) == Key())
       continue;
-    PressureSearch search(problem, banks, *baseline);
+    PressureSearch search(problem, ctx.temp, banks, *baseline);
     // The greedy run, then a beam for a short block.
     Schedule best;
     best.s = *baseline;
@@ -1019,18 +1025,19 @@ void schedulePressure(MIFunction &f, const Liveness &live, ArrayRef<PressureBank
           fresh && problem.finalKey(fresh->s) < problem.finalKey(best.s))
         best = std::move(*fresh);
     if (best.order.empty()) {
-      best.order.resize(size);
+      best.order.extend(ctx.temp, size);
       std::iota(best.order.begin(), best.order.end(), 0);
     }
     search.retry(best);
     if (!is_sorted(best.order)) {
-      std::vector<Operation *> order;
+      Vec<Operation *> order;
       for (Operation *op : b->operations)
         if (op->hasTrait(Trait::Unscheduled))
-          order.push_back(op);
+          order.push(ctx.temp, op);
       for (unsigned index : best.order)
-        order.push_back(problem.operations[index]);
-      setOperations(*b, order);
+        order.push(ctx.temp, problem.operations[index]);
+      assert(order.size() == b->operations.size());
+      std::copy(order.begin(), order.end(), b->operations.begin());
     }
   }
 }

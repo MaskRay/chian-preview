@@ -59,12 +59,27 @@ template <class T> requires requires(T t, int i) {
   t.v + i;
 } int body(T t) { return t.f(); }
 template <class T> int late(T a) requires requires(T b) { b + a; } { return a + a; }
+// An argument of a concept that makes no sense matters only where the concept uses it.
+template <class T, class U> concept IntOr = Same<T, int> || Same<U, int>;
+template <class T, class U> requires IntOr<T, typename U::Type> int either(T, U) { return 1; }
+template <class T, IntOr<typename T::Type> U> int either(T, U) { return 2; }
+int either(...) { return 3; }
+template <class T> struct Members {
+  template <IntOr<typename T::Type> U> int f(U) { return 1; }
+  template <class U> requires IntOr<U, typename T::Type> int g(U) { return 2; }
+  static int h() requires IntOr<int, typename T::Type> { return 3; }
+  int f(...) { return 4; }
+  int g(...) { return 5; }
+};
 void run() {
   printf("%d %d %d\n", f(1L), f(1), f('a'));
   printf("%d %d\n", g(Num{}), g(1));
   printf("%d %d %d\n", h(Num{}), h('a'), h(1L));
   printf("%d %d %d\n", all(1, 2, 3), all(1, 2L), value<7>());
   printf("%d %d\n", body(Num{4}), late(21));
+  Members<int> m;
+  printf("%d %d %d ", either(1, 2.0), either(1.0, 2), either(1.0, 2.0));
+  printf("%d %d %d %d %d\n", m.f(1), m.f(1.0), m.g(1), m.g(1.0), m.h());
 }
 } // namespace functions
 

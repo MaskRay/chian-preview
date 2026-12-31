@@ -1,5 +1,5 @@
 // Wrong programs, and names that could mean a skipped template.
-// RUN: seq 76 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
+// RUN: seq 81 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
 namespace a { int x; int f(int); }
 namespace b { int x; int f(int); }
 template <class T> T twice(T x) { return x + x; }
@@ -128,7 +128,7 @@ struct A { static int f(int = g()); static int g(int = f()); }; int x() { return
 // CHECK: 45: recursive evaluation of a default argument
 #elif N == 46
 struct A { int f(); }; typedef int (*F)(A *); F f(A *a, int (A::*p)()) { return (F)(a->*p); }
-// CHECK: 46: kind 5 of an object is not supported yet
+// CHECK: 46: reference to non-static member function must be called
 #elif N == 47
 struct A { void f(int = 0); }; void g() { void (A::*p)(int) = A::f; }
 // CHECK: 47: reference to non-static member function must be called
@@ -152,7 +152,7 @@ int g; void f() { [g] {}; }
 // CHECK: 58: 'g' cannot be captured because it does not have automatic storage duration
 #elif N == 59
 void f(int a) { [a] { a = 1; }; }
-// CHECK: 59: read-only variable is not assignable
+// CHECK: 59: cannot assign to a variable captured by copy in a non-mutable lambda
 #elif N == 60
 void f(int a) { [a, &a] {}; }
 // CHECK: 60: 'a' can appear only once in a capture list
@@ -167,7 +167,7 @@ auto f() { return {1, 2}; }
 // CHECK: 63: cannot deduce return type from initializer list
 #elif N == 64
 struct P { int a, b; } p; void f() { auto [x] = p; }
-// CHECK: 64: type 'P' decomposes into 2 elements, but 1 names were provided
+// CHECK: 64: type 'P' binds to 2 elements, but only 1 name was provided
 #elif N == 66
 int f(int a) { return 0; } int x = [] { return f(this); }();
 // CHECK: 66: 'this' cannot be implicitly captured in this context
@@ -198,4 +198,21 @@ int f(); constinit int x = f();
 #elif N == 76
 consteval int f(int x) { return x; } int g(int y) { return f(y); }
 // CHECK: 76: call to consteval function is not a constant expression (read of a variable that is no constant: 'y')
+#elif N == 77
+int v asm("x") = 1, w asm("x") = 2;
+// CHECK: 77: definition with the same name as another one: 'x' is not supported yet
+#elif N == 78
+template <class T> constexpr int f(const T *p) { return p[0]; } template <int> struct A {};
+template <class T> void g(A<f((const T *)"1")>) {} template <class T> void g(A<f((const T *)"2")>) {}
+void h() { g<char>(A<'1'>()); g<char>(A<'2'>()); }
+// CHECK: 78: definition with the same name as another one: '_Z1gIcEv1AIXcl1fcvPKT_LA2_KcEEEE' is not supported yet
+#elif N == 79
+union U { int a, b; }; struct W { int U::*p; }; template <W> int f() { return 1; } int i = f<W{&U::a}>() + f<W{&U::b}>();
+// CHECK: 79: template argument with a union or vector is not supported yet
+#elif N == 80
+union U { int a, b; }; constexpr int U::*p[] = {&U::b}; template <int U::*> int f() { return 1; } int i = f<p[0]>();
+// CHECK: 80: template argument with a union is not supported yet
+#elif N == 81
+struct P { int P::*p; int a, b; }; template <P> int f() { return 1; } int i = f<P{&P::a}>() + f<P{&P::b}>(); int j = k;
+// CHECK: 81: use of undeclared identifier 'k'
 #endif

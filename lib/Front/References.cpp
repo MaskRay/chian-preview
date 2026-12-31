@@ -1,0 +1,275 @@
+//===- References.cpp - What each name in the source means ----------------===//
+#include "Front/References.h"
+#include "Front/Parser.h"
+
+namespace lamvil::front {
+constexpr unsigned max_steps = 64;
+
+static const TypeTree *withoutReference(const TypeTree *t) {
+  while (t && (t->kind == TypeTreeKind::LValueReference || t->kind == TypeTreeKind::RValueReference ||
+               t->kind == TypeTreeKind::Qualified))
+    t = t->element;
+  return t;
+}
+
+// Of a pointer or an array.
+static const TypeTree *elementOf(const TypeTree *t) {
+  t = withoutReference(t);
+  return t && (t->kind == TypeTreeKind::Pointer || t->kind == TypeTreeKind::Array) ? t->element : nullptr;
+}
+
+const Symbol *References::symbolOf(const NameTree &n) {
+  // In a specialization of A the A of A<x> is the template.
+  if (n.symbol && n.symbol->is_injected && n.has_args)
+    if (const TemplateTree *const own = as<ClassTree>(n.symbol->tree)->tmpl; own && own->primary)
+      return own->primary;
+  if (n.symbol || !n.scope())
+    return n.symbol;
+  return memberOf(classOf(symbolOf(*n.scope())), n.id);
+}
+
+const Symbol *References::memberOf(const ClassTree *c, const Identifier *id) {
+  if (!c || !c->inner || !num_steps)
+    return nullptr;
+  --num_steps;
+  if (const Symbol *const s = c->inner->findKnown(id))
+    return s;
+  for (const BaseTree &b : c->bases)
+    if (const Symbol *const s = memberOf(classOf(b.type), id))
+      return s;
+  return nullptr;
+}
+
+const Symbol *References::memberOf(const ExprTree &member) {
+  if (member.a()->kind == ExprKind::This) {
+    const Scope *s = member.name->from;
+    while (s && !(s->kind == Scope::Class && !as<ClassTree>(s->owner)->is_lambda))
+      s = s->parent;
+    return s ? memberOf(as<ClassTree>(s->owner)->definition, member.name->id) : nullptr;
+  }
+  const TypeTree *const object = typeOf(*member.a());
+  return memberOf(classOf(member.op == Tok::Arrow ? elementOf(object) : object), member.name->id);
+}
+
+const ClassTree *References::classOf(const Symbol *s) {
+  s = targetOf(const_cast<Symbol *>(s));
+  const DeclTree *const t = s ? patternOf(*s) : nullptr;
+  if (t && t->kind == DeclTreeKind::TemplateParam)
+    return classOf(as<TemplateParamTree>(t)->default_arg.type);
+  if (!t || (t->kind != DeclTreeKind::Class && t->kind != DeclTreeKind::Typedef))
+    return nullptr;
+  return t->kind == DeclTreeKind::Class ? as<ClassTree>(t)->definition : classOf(as<TypedefTree>(t)->type);
+}
+
+const ClassTree *References::classOf(const TypeTree *t) {
+  t = withoutReference(t);
+  if (!t || !num_steps)
+    return nullptr;
+  --num_steps;
+  if (t->kind == TypeTreeKind::Name || t->kind == TypeTreeKind::Deduced)
+    return classOf(symbolOf(*t->name));
+  return t->kind == TypeTreeKind::Tag && t->decl->kind == DeclTreeKind::Class ? as<ClassTree>(t->decl)->definition
+                                                                              : nullptr;
+}
+
+// Of a variable, or the result of a function.
+const TypeTree *References::typeOf(const Symbol *s) {
+  s = targetOf(const_cast<Symbol *>(s));
+  const DeclTree *const t = s ? patternOf(*s) : nullptr;
+  if (!t || !num_steps)
+    return nullptr;
+  --num_steps;
+  if (t->kind == DeclTreeKind::Function)
+    return as<FunctionTree>(t)->type->element;
+  if (!ValueTree::isKind(t->kind))
+    return nullptr;
+  const auto &v = *as<ValueTree>(t);
+  const TypeTree *const type = withoutReference(v.type);
+  return type && type->kind == TypeTreeKind::Auto && v.init.size() == 1 ? typeOf(*v.init[0]) : type;
+}
+
+const TypeTree *References::typeOf(const ExprTree &e) {
+  switch (e.kind) {
+  case ExprKind::Paren:
+    return typeOf(*e.a());
+  case ExprKind::Name:
+    return typeOf(symbolOf(*e.name));
+  case ExprKind::Member:
+    return typeOf(memberOf(e));
+  case ExprKind::Call:
+    return typeOf(*e.a());
+  case ExprKind::Unary:
+    return e.op == Tok::Star ? elementOf(typeOf(*e.a())) : nullptr;
+  case ExprKind::Subscript:
+    return elementOf(typeOf(*e.a()));
+  case ExprKind::Cast:
+  case ExprKind::NamedCast:
+  case ExprKind::Construct:
+    return e.type;
+  default:
+    return nullptr;
+  }
+}
+
+// Of the definition if it is a class or an enumeration.
+SourceLoc References::locOf(const DeclTree &tree) const {
+  const DeclTree *t = tree.kind == DeclTreeKind::Template && as<TemplateTree>(&tree)->pattern
+                          ? as<TemplateTree>(&tree)->pattern
+                          : &tree;
+  if (t->kind == DeclTreeKind::Class && as<ClassTree>(t)->definition)
+    t = as<ClassTree>(t)->definition;
+  else if (t->kind == DeclTreeKind::Enum && as<EnumTree>(t)->definition)
+    t = as<EnumTree>(t)->definition;
+  return u.tokens[t->base + t->extent.at].loc;
+}
+
+SourceLoc References::locOf(const Decl &d) const {
+  const DeclTree *const t = treeOf(d);
+  return t ? locOf(*t) : d.loc;
+}
+
+SourceLoc References::declarationOf(const Symbol &symbol) const {
+  const Symbol *s = &symbol;
+  for (;;) {
+    const TemplateTree *const own = s->is_injected ? as<ClassTree>(s->tree)->tmpl : nullptr;
+    if (s->kind == SymbolKind::Set)
+      s = s->set()[0];
+    else if (s->target())
+      s = s->target();
+    else if (own && own->primary)
+      s = own->primary;
+    else if (s->kind == SymbolKind::Typedef && s->prev && s->prev->kind == SymbolKind::Typedef)
+      s = s->prev;
+    else
+      break;
+  }
+  if (s->kind == SymbolKind::Namespace)
+    return s->members()->entity() ? s->members()->entity()->loc : 0;
+  if (const auto *b = s->tree && s->tree->kind == DeclTreeKind::Binding ? as<BindingTree>(s->tree) : nullptr)
+    for (size_t i = 0; i != b->names.size(); ++i)
+      if (b->names[i] == s)
+        return u.tokens[b->base + b->places[i]].loc;
+  return s->tree ? locOf(*s->tree) : s->entity ? s->entity->loc : 0;
+}
+
+void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
+  if (!loc || !d.name)
+    return;
+  Choice &c = choices[{loc, d.name}];
+  // The variables of parameters are those of the first declaration of the function.
+  is_guess |=
+      d.kind == DeclKind::Variable ? !as<Variable>(d).is_static_member : isFunctionLike(&d) && cx.errors->isQuiet();
+  if (!c.declared || (c.is_guess && !is_guess))
+    c = {locOf(d), is_guess};
+}
+
+void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared) {
+  if (declared && declared != loc)
+    found.push({loc, declared, name});
+}
+
+void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask) {
+  const auto it = choices.find({loc, n.id});
+  // An instance knows which function a name means, but its class can be a specialization that has other members.
+  const bool is_overloaded = !s || (s->prev && declaresFunction(*s)) || s->kind == SymbolKind::Set;
+  const bool is_open = !is_overloaded && !n.symbol && mask & ~UsesFrame;
+  const bool is_chosen = it != choices.end() && !is_open && (!it->second.is_guess || !n.symbol);
+  add(loc, n.id, is_chosen ? it->second.declared : s ? declarationOf(*s) : 0);
+}
+
+// The function that an operator calls, unless that depends on the types of an instance.
+void References::addOperator(const ExprTree &e, uint32_t base) {
+  uint32_t at = e.extent.at;
+  // Null: the one that is there.
+  const Identifier *wanted = nullptr;
+  switch (e.kind) {
+  case ExprKind::Number:
+  case ExprKind::Character:
+  case ExprKind::String:
+  case ExprKind::Unary:
+  case ExprKind::Postfix:
+  case ExprKind::Binary:
+  case ExprKind::Subscript:
+    break;
+  case ExprKind::Call:
+    // Both calls in f(1)(2) are at the place of f.
+    if (e.a()->kind == ExprKind::Call)
+      return;
+    wanted = u.lookup.special("operator()"), at = e.a()->extent.last + 1;
+    break;
+  case ExprKind::Member:
+    wanted = u.lookup.special("operator->"), at = e.a()->extent.last + 1;
+    break;
+  default:
+    return;
+  }
+  if (e.mask & ~UsesFrame)
+    return;
+  const SourceLoc loc = u.tokens[base + e.extent.at].loc;
+  for (auto it = choices.lower_bound({loc, nullptr}); it != choices.end() && it->first.first == loc; ++it)
+    // No conversion function and no operator new.
+    if (const Identifier *id = it->first.second;
+        wanted ? id == wanted : id->name.starts_with("operator") && id->name[8] != ' ')
+      add(u.tokens[base + at].loc, id, it->second.declared);
+}
+
+// Others than the first one name that, and constructors and destructors their class.
+void References::addDeclaration(const DeclTree &d) {
+  if (!d.name || !d.symbol)
+    return;
+  const SourceLoc loc = u.tokens[d.base + d.extent.at].loc;
+  add(loc, d.name, declarationOf(*d.symbol));
+  if (d.kind != DeclTreeKind::Function)
+    return;
+  const auto &f = *as<FunctionTree>(&d);
+  const bool is_destructor = f.function_kind == FunctionKind::Destructor;
+  const Scope *const s = d.symbol->scope;
+  if ((is_destructor || f.function_kind == FunctionKind::Constructor) && s && s->kind == Scope::Class)
+    add(u.tokens[d.base + d.extent.at + is_destructor].loc, s->owner->name, locOf(*s->owner));
+}
+
+void References::send() {
+  uint32_t base = 0;
+  auto loc = [&](const Extent &e) { return u.tokens[base + e.at].loc; };
+  NameWalker walker;
+  walker.with_declarations = true;
+  // Names whose place says where to look for them, with the masks of what is in front of them.
+  std::unordered_map<const NameTree *, std::pair<const Symbol *, DepthMask>> members;
+  walker.name = [&](const NameTree &n) {
+    num_steps = max_steps;
+    const auto it = members.find(&n);
+    const auto [s, mask] = it != members.end() ? it->second : std::pair(symbolOf(n), n.mask);
+    if (n.id)
+      addName(loc(n.extent), n, s, mask);
+  };
+  walker.expression = [&](const ExprTree &e) {
+    num_steps = max_steps;
+    if (e.kind == ExprKind::Designated && !e.b()) {
+      const Token &first = u.tokens[base + e.extent.at];
+      if (const auto it = choices.find({first.loc, e.word}); it != choices.end())
+        add((&first)[first.is(Tok::Dot)].loc, e.word, it->second.declared);
+    } else if (e.kind == ExprKind::Member && !e.name->symbol && !e.name->scope()) {
+      members[e.name] = {memberOf(e), e.mask};
+    }
+    addOperator(e, base);
+    return true;
+  };
+  walker.declaration = [&](const DeclTree &d) {
+    addDeclaration(d);
+    const Scope *const s = d.symbol ? d.symbol->scope : nullptr;
+    if (d.kind == DeclTreeKind::Function && s && s->kind == Scope::Class)
+      for (const MemberInitTree &m : as<FunctionTree>(&d)->inits)
+        if (const Symbol *const field = m.name->isQualified() || m.name->has_args ? nullptr : s->findKnown(m.name->id);
+            field && field->kind == SymbolKind::Field)
+          members[m.name] = {field, 0};
+  };
+  for (const auto &[first, n] : names)
+    base = first, walker.walk(n);
+  for (const DeclTree *t : trees)
+    base = t->base, walker.walk(t);
+  std::ranges::sort(found);
+  found.shrink(uint32_t(std::ranges::unique(found).begin() - found.begin()));
+  for (const Reference &r : found)
+    u.client.refer(r.loc, *r.name, r.declared);
+}
+} // namespace lamvil::front

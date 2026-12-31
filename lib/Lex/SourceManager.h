@@ -55,6 +55,8 @@ class SourceManager {
   std::deque<SourceText> files;
   std::vector<std::unique_ptr<char[]>> texts;
   std::unordered_map<std::string, SourceText *> files_by_path;
+  // Whether they exist, of those in which a file was not found.
+  std::unordered_map<std::string, bool> directories;
   // By device and number.
   std::map<std::pair<uint64_t, uint64_t>, SourceText *> files_by_inode;
   SourceLoc next = 1;
@@ -79,6 +81,8 @@ public:
   PresumedLoc presumed(SourceLoc loc) const;
   // The line without its end.
   std::string_view lineText(SourceLoc loc) const;
+  // Whether #embed is there: the location of the numbers that it stands for.
+  bool isEmbed(SourceLoc loc) const;
   // The files that were read, in the order of their beginnings, without texts that are no files.
   std::vector<const SourceText *> entered() const;
 };

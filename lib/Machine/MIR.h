@@ -595,10 +595,16 @@ public:
   }
 };
 
+// Whether v has no register and at most one reader, in its own block.
+bool isUncommitted(const Value &v);
+
 // Whether reading v needs nothing of it: the arbitrary_state, or an arbitrary
 // with at most one reader, in its own block, and no register, which is never
 // live and whose read takes any bits.
-bool isArbitrary(const Value *v);
+inline bool isArbitrary(const Value *v) {
+  const Operation *def = v ? v->getDefiningOperation() : nullptr;
+  return def && (def->name == &GenericOp::arbitrary_state || (def->name == &GenericOp::arbitrary && isUncommitted(*v)));
+}
 
 // Whether v is the state that frame_setup defines. Reading it only says that
 // the frame exists: it confines an operation to no block.

@@ -44,7 +44,7 @@ uint8_t WrittenAttribute::spelling() const {
 const AttributeRule *WrittenAttribute::rule(bool is_cxx) const {
   const uint8_t s = spelling();
   const AttributeRule *const r = s ? ruleOf(plainAttribute(name), s) : scope == "gsl" ? ruleOf(text(), S) : nullptr;
-  return r && !(is_cxx && r->places & OnOnlyC) ? r : nullptr;
+  return r && !(r->places & (is_cxx ? OnOnlyC : OnOnlyCXX)) ? r : nullptr;
 }
 
 std::string WrittenAttribute::checkArguments(const AttributeRule &r, std::span<const Token> args) const {
@@ -108,14 +108,14 @@ std::string WrittenAttribute::addTo(uint32_t &set, const AttributeRule &r) const
 
 uint32_t placeOf(const Entity &e) {
   if (e.kind == DeclKind::Variable) {
-    const auto &v = static_cast<const Variable &>(e);
+    const auto &v = as<Variable>(e);
     const bool is_pointer = e.type->isPointer() && e.type.element()->isFunction();
     return (v.is_parameter                               ? OnParam
             : v.is_local && v.storage != Storage::Static ? OnLocal
                                                          : OnGlobal) |
            (is_pointer ? OnFnPtr : 0);
   }
-  const auto &f = static_cast<const Function &>(e);
+  const auto &f = as<Function>(e);
   return f.parent && !f.is_static_member && !(f.type->method_quals & QualType::Const) ? OnMethod : OnFn;
 }
 

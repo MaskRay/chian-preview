@@ -111,6 +111,8 @@ struct Type;
 struct TemplateArg {
   enum Kind : uint8_t {
     None,
+    // Of a concept: it makes no sense. An atomic constraint that names it is not satisfied.
+    Invalid,
     Type,
     // value, of the type.
     Integer,
@@ -124,6 +126,8 @@ struct TemplateArg {
     Pack,
     // An expression that depends on parameters: its text, where they have numbers instead of names.
     Tokens,
+    // All explicit arguments of a call of several templates, trees[0] to trees[count - 1], see Templates::explicitArgs.
+    Trees,
   } kind = None;
   // Tokens or a Type that is followed by an ellipsis.
   bool is_expansion = false;
@@ -134,12 +138,11 @@ struct TemplateArg {
   // Of a pack. Tokens: 1 if it is the name of a pack.
   uint32_t count = 0;
   QualType type = {};
-  // Tokens "T::name": the same as a type.
-  QualType member = {};
   const Decl *decl = nullptr;
   union {
     __int128 value = 0;
     const TemplateArg *pack;
+    const void *trees;
     struct {
       const Identifier *text;
       // The number + 1 of the parameter if it is only that; otherwise 0.
@@ -278,8 +281,6 @@ public:
   TypeTable(Arena &arena, const Triple &target);
 
   QualType get(TypeKind builtin) const { return &builtins[unsigned(builtin)]; }
-  // "auto" that has to fulfil the constraint at a token, which is its count. The canonical type is without.
-  QualType constrainedAuto(TypeKind kind, uint32_t token);
   QualType pointerTo(QualType t);
   // Collapses references to references.
   QualType referenceTo(QualType t, bool is_rvalue);
@@ -351,6 +352,8 @@ QualType underlying(QualType t);
 // As it is written in the source, for messages.
 // As messages and __PRETTY_FUNCTION__ name it: in C++ "bool" and "int ()" instead of "_Bool" and "int (void)".
 std::string print(QualType t, bool is_cxx);
+// What it prints for a type that is not known.
+inline constexpr const char unknown_type[] = "<dependent type>";
 std::string print(std::span<const TemplateArg> args);
 // With the names of the scopes around it.
 std::string qualifiedName(const Decl &d);

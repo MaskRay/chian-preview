@@ -48,7 +48,14 @@ struct A1 {
     int a;
     void f(); // expected-error {{functions cannot be declared in an anonymous struct}}
   };
+  static union { // expected-error {{anonymous union at class scope must not have a storage specifier}}
+    int b;
+  };
 };
+static struct { int anon_s; }; // expected-error {{anonymous structs and classes must be class members}}
+namespace {
+struct { int anon_ns; }; // expected-error {{anonymous structs and classes must be class members}}
+} // namespace
 struct V {
   int def(int x = y); // expected-error {{invalid use of non-static data member 'y}}
   int def2(int x, int = x); // expected-error {{default argument references parameter 'x}}
@@ -191,3 +198,41 @@ struct S {};
 using N::S; // expected-error {{target of using declaration conflicts with declaration already in scope}}
 
 } // namespace empty
+namespace more {
+struct A {
+  template <class T> void f(T);
+  template <class T> void g(T t) {
+    this->f<typename T>(t); // expected-error {{expected a qualified name after 'typename'}}
+    this->f<typename T::type>(t);
+  }
+  template <class> void pure() = 0; // expected-error {{illegal initializer (only variables can be initialized)}}
+  virtual void pure(int) = 0;
+};
+void pure() = 0; // expected-error {{illegal initializer (only variables can be initialized)}}
+using ::~A; // expected-error {{using declaration cannot refer to a destructor}}
+using I = signed int j; // expected-error {{type-id cannot have a name}}
+int i;
+int &const r1 = i; // expected-error {{'const' qualifier may not be applied to a reference}}
+int &__restrict r2 = i;
+typedef int &R;
+const R r3 = i;
+
+struct P { int i; };
+struct Range { P *begin(), *end(); };
+void h(Range r, double x) {
+  for (auto [a] = P() : r); // expected-error 1+ {{expected}}
+  for (auto [a] : r);
+  union { int x; }; // expected-error {{member of anonymous union redeclares 'x'}}
+  { union { int x; }; }
+  (void)new (char *)[10]; // expected-error {{expression cannot be followed by a postfix '[' operator; add parentheses}}
+  (void)new (char *[10]);
+  P().~P; // expected-error {{reference to destructor must be called; did you mean to call it with no arguments?}}
+  P().~P();
+  i.~I; // expected-error {{reference to pseudo-destructor must be called; did you mean to call it with no arguments?}}
+  (&i)->~I();
+}
+
+template <class T> struct Deduced { Deduced(T); };
+Deduced ds[2] = {1, 2}; // expected-error {{cannot form array of deduced class template specialization type}}
+Deduced (*dp)[2] = 0; // expected-error {{cannot form array of deduced class template specialization type}}
+} // namespace more

@@ -67,7 +67,16 @@ void ConstantObject::setActive(uint64_t offset, const Record &r, const Field &fi
   auto m = firstActiveFrom(offset);
   for (; m != active_members.end() && m->offset == offset; ++m)
     if (m->record == &r) {
-      m->field = &field;
+      if (std::exchange(m->field, &field) != &field) {
+        // Those in the member that was active are gone, those around the union and in `field` stay.
+        const auto last = firstActiveFrom(offset + r.size);
+        active_members.erase(std::remove_if(firstActiveFrom(offset), last,
+                                            [&](const ActiveMember &m) {
+                                              return m.record != &r && !mayHaveObject(m.record->type, 0, r) &&
+                                                     !mayHaveObject(field.type, m.offset - offset, *m.record);
+                                            }),
+                             last);
+      }
       return;
     }
   active_members.insert(m, {offset, &r, &field});
@@ -113,7 +122,7 @@ ConstantObject &Interpreter::stringObject(const StringLiteral &s) {
 ConstantObject &Interpreter::variableObject(const Variable &v) {
   std::unique_ptr<ConstantObject> &o = shared[&v];
   if (!o) {
-    const uint64_t size = isComplete(v.type) && !isVariable(v.type) ? std::max(sizeOf(v.type), v.flexible_end) : 0;
+    const uint64_t size = isComplete(v.type) && !isVariable(v.type) ? std::max(sizeOf(v.type), v.flexible_end()) : 0;
     o = std::make_unique<ConstantObject>(ConstantObject::Variable, std::min(size, max_object));
     o->is_own = false, o->decl = &v, o->type = v.type;
     o->state = ConstantObject::Unknown;
@@ -126,7 +135,7 @@ ConstantObject *Interpreter::foreignObject(const Place &p, SourceLoc loc) {
   ConstantObject &o = *p.object;
   if (o.kind != ConstantObject::Variable || o.is_own || o.state == ConstantObject::Known || p.offset)
     return nullptr;
-  const auto &v = static_cast<const Variable &>(*o.decl);
+  const auto &v = as<Variable>(*o.decl);
   if (v.is_constexpr || !(v.type->isReference() ? has_foreign : has_foreign_this && v.name && v.name->name == "this"))
     return nullptr;
   if (o.state == ConstantObject::Evaluating || (o.state == ConstantObject::Unknown && evaluateVariable(o, loc)))
@@ -177,14 +186,14 @@ bool Interpreter::pointee(const ConstantValue &v, Place &out, SourceLoc loc) {
 
 // Whether constant expressions may read a variable that they do not create.
 bool Interpreter::isUsable(const Variable &v) const {
-  if (v.type->isReference() || v.is_constexpr)
+  if (v.type->isReference() || (v.is_constexpr && !v.type.isVolatile()))
     return true;
   QualType element = v.type;
   while (element->isArray())
     element = element.element();
   if (!element.isConst() || element.isVolatile() || v.attrs.weak)
     return false;
-  return reads_const ? v.type->isInteger() || (is_folding && v.type->isScalar()) : is_folding;
+  return reads_const ? v.type->isInteger() || (is_folding && element->isScalar()) : is_folding;
 }
 
 // The object may be read or written if it returns true.
@@ -202,7 +211,7 @@ bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc
     if (o.state == ConstantObject::Failed || !evaluateVariable(o, loc))
       return fail(loc, "read of a variable that is no constant");
   } else if (!o.is_own && o.kind == ConstantObject::Variable && o.state == ConstantObject::Known) {
-    const auto &v = static_cast<const Variable &>(*o.decl);
+    const auto &v = as<Variable>(*o.decl);
     if (is_write)
       return fail(loc, "modification of an object that is no part of the evaluation");
     if (!v.is_temporary && !isUsable(v))
@@ -224,9 +233,41 @@ static Int readBytes(const uint8_t *p, uint64_t size) {
   return v;
 }
 
+bool hir::mayHaveNumber(QualType whole, uint64_t at, QualType type) {
+  if (whole->isReference() || !isComplete(whole))
+    return true;
+  if (at >= sizeOf(whole))
+    return false;
+  while (whole->isArray()) {
+    whole = whole.element();
+    at %= std::max<uint64_t>(sizeOf(whole), 1);
+  }
+  if (!whole->isRecord())
+    return !whole->isScalar() || (!at && sizeOf(whole) == sizeOf(type) && whole->isFloat() == type->isFloat());
+  const Record &r = *whole->record;
+  auto has_it = [&](uint64_t offset, QualType part) { return at >= offset && mayHaveNumber(part, at - offset, type); };
+  return std::ranges::any_of(r.fields, [&](const Field *f) { return f->is_bit_field || has_it(f->offset, f->type); }) ||
+         std::ranges::any_of(r.bases, [&](const BaseClass &b) { return has_it(b.offset, b.record->type); });
+}
+
+// Whether the bytes of a number are in a member of a union, and not in the active one.
+static bool isInactive(ConstantObject &o, uint64_t offset, QualType type) {
+  if (o.active_members.empty() || !type->isScalar())
+    return false;
+  const auto end = o.firstActiveFrom(offset + 1);
+  return std::any_of(o.firstActiveFrom(offset - std::min(offset, o.max_union_size)), end, [&](const auto &m) {
+    const uint64_t at = offset - m.offset;
+    // Other objects can be in the padding at the end.
+    return at < m.record->data_size && !m.field->is_bit_field && !mayHaveNumber(m.field->type, at, type) &&
+           mayHaveNumber(m.record->type, at, type);
+  });
+}
+
 bool Interpreter::load(const Place &p, QualType type, ConstantValue &out, SourceLoc loc) {
   if (p.is_inactive)
     return fail(loc, "read of a member of a union that is not active");
+  if (p.is_mutable)
+    return fail(loc, "read of a mutable member");
   if (type->kind == TypeKind::Atomic)
     type = type.element();
   if (type->kind == TypeKind::NullPtr) {
@@ -261,6 +302,8 @@ bool Interpreter::load(const Place &p, QualType type, ConstantValue &out, Source
   const QualType element = type->isComplex() ? type.element() : type;
   const uint64_t size = sizeOf(type), part = bytesOf(element);
   if (!access(p, size, false, loc))
+    return false;
+  if (isInactive(o, uint64_t(p.offset), type) && !failIfStrict(loc, "read of a member of a union that is not active"))
     return false;
   const uint8_t *bytes = o.bytes + p.offset, *is_set = o.is_set + p.offset;
   if (std::find(is_set, is_set + part, 0) != is_set + part)
@@ -373,8 +416,7 @@ static bool hasNoValue(QualType type) {
          std::ranges::all_of(r.fields, [](const Field *f) { return hasNoValue(f->type); });
 }
 
-// A base can have something else in the padding at the end.
-static uint64_t copiedSize(QualType type) {
+uint64_t hir::copiedSize(QualType type) {
   if (type->isRecord())
     return hasNoValue(type) ? 0 : type->record->data_size;
   return sizeOf(type);
@@ -395,6 +437,9 @@ static bool beginsWith(QualType type, const Record &r) {
 bool Interpreter::copyObject(const Place &to, const Place &from, QualType type, SourceLoc loc) {
   if (from.is_inactive)
     return fail(loc, "read of a member of a union that is not active");
+  if (from.is_mutable || (!from.object->is_own && from.object->state != ConstantObject::Evaluating &&
+                          type->isRecord() && type->record->has_mutable_field))
+    return fail(loc, "read of a mutable member");
   const uint64_t size = copiedSize(type), begin = uint64_t(from.offset);
   std::vector<ConstantObject::ActiveMember> copied;
   const auto end = from.object->firstActiveFrom(begin + size);
@@ -424,7 +469,7 @@ void Interpreter::activate(NodeId id, Place &p) {
       at -= int64_t(r.bases[uint32_t(n.b)].offset);
       continue;
     }
-    const auto &field = static_cast<const Field &>(*n.decl);
+    const auto &field = as<Field>(*n.decl);
     at -= field.is_bit_field ? 0 : int64_t(field.offset);
     if (r.is_union)
       p.object->setActive(uint64_t(at), r, field);
@@ -432,6 +477,30 @@ void Interpreter::activate(NodeId id, Place &p) {
   // The array can be a member of a union, too.
   if (n.is(NodeKind::Deref) && node(n.a).is(NodeKind::PointerAdd) && node(node(n.a).a).is(NodeKind::Decay))
     p.object->forgetActive(uint64_t(p.offset), 1);
+}
+
+bool hir::mayHaveObject(QualType whole, uint64_t at, const Record &r) {
+  while (whole->isArray()) {
+    whole = whole.element();
+    at %= std::max<uint64_t>(sizeOf(whole), 1);
+  }
+  if (!whole->isRecord())
+    return false;
+  auto has_it = [&](uint64_t offset, QualType part) {
+    return at >= offset && at <= offset + sizeOf(part) && mayHaveObject(part, at - offset, r);
+  };
+  return (!at && whole->record == &r) ||
+         std::ranges::any_of(whole->record->bases, [&](auto &b) { return has_it(b.offset, b.record->type); }) ||
+         std::ranges::any_of(whole->record->fields,
+                             [&](auto *f) { return !f->is_bit_field && has_it(f->offset, f->type); });
+}
+
+bool Interpreter::isInTransition(const ConstantObject &o, uint64_t at, QualType type) const {
+  for (const Transition *t = transitions; t; t = t->outer)
+    if (t->place.object == &o && uint64_t(t->place.offset) >= at &&
+        mayHaveObject(type, uint64_t(t->place.offset) - at, t->record))
+      return true;
+  return false;
 }
 
 // Goes from the whole object to the part of the type, as far as it is clear which one it is.
@@ -449,7 +518,7 @@ bool Interpreter::isConst(const Place &p, QualType type) const {
       if (const uint64_t size = sizeOf(t))
         at += (offset - at) / size * size;
     }
-    is_const |= is_declared_const && !(o.is_in_transition && t->isRecord());
+    is_const |= is_declared_const && !(t->isRecord() && isInTransition(o, at, t));
     if (!t->isRecord() || t->record->is_union || t->canonical == type->canonical)
       return is_const;
     const Record &r = *t->record;
@@ -506,9 +575,39 @@ static bool isPermanent(const ConstantObject &o) {
   return std::none_of(o.relocations.begin(), o.relocations.end(), [](const auto &r) { return r.base->is_own; });
 }
 
+// Whether all parts of an object of the type have a value.
+static bool hasValue(ConstantObject &o, uint64_t offset, QualType type) {
+  const uint64_t size = sizeOf(type);
+  if (!size || offset + size > o.size || !memchr(o.is_set + offset, 0, size))
+    return true;
+  if (type->isArray()) {
+    const uint64_t step = sizeOf(type.element());
+    for (uint64_t at = 0; at < size; at += step)
+      if (!hasValue(o, offset + at, type.element()))
+        return false;
+    return true;
+  }
+  if (type->isVector())
+    return !memchr(o.is_set + offset, 0,
+                   type.element()->isBool() ? (type->count + 7) / 8 : type->count * sizeOf(type.element()));
+  if (!type->isRecord())
+    return !memchr(o.is_set + offset, 0, bytesOf(type->isComplex() ? type.element() : type));
+  const Record &r = *type->record;
+  if (r.is_union) {
+    const Field *const f = o.activeMember(offset, r);
+    return !f || f->is_bit_field || hasValue(o, offset, f->type);
+  }
+  return std::ranges::all_of(r.bases,
+                             [&](const BaseClass &b) { return hasValue(o, offset + b.offset, b.record->type); }) &&
+         std::ranges::all_of(r.fields, [&](const Field *f) {
+           return !f->is_bit_field ? hasValue(o, offset + f->offset, f->type) || hasNoValue(f->type)
+                                   : !f->name || o.is_set[offset + f->bit_offset / 8];
+         });
+}
+
 // `o`: of a variable whose initializer is not evaluated yet.
 bool Interpreter::evaluateVariable(ConstantObject &o, SourceLoc loc) {
-  const auto &v = static_cast<const Variable &>(*o.decl);
+  const auto &v = as<Variable>(*o.decl);
   if (o.state == ConstantObject::Unknown && !isUsable(v))
     return fail(loc, "read of a variable that is no constant: '" + std::string(v.name ? v.name->name : "") + "'");
   if (!host.readInitializer(v))
@@ -531,7 +630,7 @@ ConstantObject *Interpreter::constantVariable(const Variable &v) {
 ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
   // A type that was not complete when something named the variable.
   if (ConstantObject &o = variableObject(v); !o.size && isComplete(v.type) && !isVariable(v.type)) {
-    ConstantObject whole(ConstantObject::Variable, std::min(std::max(sizeOf(v.type), v.flexible_end), max_object));
+    ConstantObject whole(ConstantObject::Variable, std::min(std::max(sizeOf(v.type), v.flexible_end()), max_object));
     o.size = whole.size, o.bytes = whole.bytes, o.is_set = whole.is_set, o.storage = std::move(whole.storage);
   }
   ConstantObject &o = variableObject(v);
@@ -549,11 +648,13 @@ ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
   Frame f{*v.body};
   const Evaluation evaluation(*this, f);
   o.state = ConstantObject::Evaluating;
-  bool is_known = initializeObject({&o, 0}, v.init) && leave(0, v.loc);
+  bool is_known = initialize({&o, 0}, v.init) && leave(0, v.loc);
   if (is_known && num_heap)
     is_known = fail(v.loc, "allocated memory that is not freed");
   if (is_known && !isPermanent(o))
     is_known = fail(v.loc, "an address of an object that does not stay");
+  if (is_known && !hasValue(o, 0, v.type))
+    is_known = failIfStrict(v.loc, "a part of the object has no value");
   o.state = is_known ? ConstantObject::Known : ConstantObject::Failed;
   if (!is_known)
     o.relocations.clear();
@@ -577,7 +678,9 @@ std::unique_ptr<ConstantObject> Interpreter::evaluateObject(const Body &body, No
   const Evaluation evaluation(*this, f);
   auto o = std::make_unique<ConstantObject>(ConstantObject::Temporary, std::min(sizeOf(body[n].type), max_object));
   if (initialize({o.get(), 0}, n) && leave(0, body[n].loc) && !num_heap && isPermanent(*o))
-    return o;
+    return hasValue(*o, 0, body[n].type) || failIfStrict(body[n].loc, "a part of the object has no value")
+               ? std::move(o)
+               : nullptr;
   fail(body[n].loc, "the value refers to an object that does not stay");
   return nullptr;
 }
@@ -588,7 +691,7 @@ std::unique_ptr<ConstantObject> Interpreter::evaluateObject(const Body &body, No
 
 static bool isConstexpr(const Function &f) {
   return f.is_constexpr || f.is_consteval || (f.is_defaulted && !f.is_defaulted_later) || f.is_implicit ||
-         f.inherited || f.is_trivial || (f.parent && f.parent->is_lambda);
+         f.inherited() || f.is_trivial || (f.parent && f.parent->is_lambda);
 }
 
 static bool needsDestructor(QualType t) {
@@ -596,7 +699,7 @@ static bool needsDestructor(QualType t) {
   return t->isRecord() && !t->record->has_trivial_destructor;
 }
 
-// The arguments belong to the caller, who destroys them. `first`, `count`: where they are in the lists of the body.
+// `first`, `count`: where they are in the lists of the body.
 bool Interpreter::passArguments(const Node &n, uint32_t first, uint32_t count, bool is_construct, const Function &f,
                                 std::vector<ConstantObject *> &out) {
   const uint32_t begin = uint32_t(is_construct ? n.a : n.b) + first;
@@ -607,12 +710,18 @@ bool Interpreter::passArguments(const Node &n, uint32_t first, uint32_t count, b
   for (uint32_t i = 0; i != count; ++i) {
     const NodeId a = frame->body.lists[begin + (is_reversed ? 1 - i : i)];
     const QualType type = typeOf(a);
+    if (const Node &arg = frame->body[a]; arg.is(NodeKind::Load) && arg.extra) {
+      Place p;
+      if (!place(arg.a, p))
+        return false;
+      out.push_back(p.object);
+      continue;
+    }
     ConstantObject *o = create(ConstantObject::Variable, type->isVoid() ? 0 : sizeOf(type));
     if (const uint32_t param = is_reversed ? 1 - i : i; param < f.type->params.size())
       o->type = f.type->params[param];
-    if (!initializeObject({o, 0}, a))
+    if (!initialize({o, 0}, a))
       return false;
-    frame->cleanups.push_back({needsDestructor(type) ? type : QualType(), {o, 0}});
     out.push_back(o);
   }
   if (is_reversed)
@@ -645,6 +754,11 @@ bool Interpreter::invoke(const Function &f, const ConstantValue *self, std::span
   for (size_t i = 0; i != args.size() && i != f.params.size(); ++i) {
     args[i]->type = f.params[i]->type;
     callee.locals.push_back({f.params[i], {args[i], 0}});
+  }
+  // As in clang, also without trivial_abi, where at run time the caller destroys them after the full-expression.
+  for (ConstantObject *o : args) {
+    const bool is_destroyed = o->type && needsDestructor(o->type) && !f.passesParametersOn();
+    callee.cleanups.push_back({is_destroyed ? o->type : QualType(), {o, 0}});
   }
   ++depth;
   frame = &callee;
@@ -680,16 +794,16 @@ bool Interpreter::call(const Node &n, const Place *to, ConstantValue *out) {
   ConstantValue self;
   const bool is_member = pointer.is(NodeKind::MemberCallee) || pointer.is(NodeKind::VirtualCallee);
   if (pointer.is(NodeKind::Decay) && node(pointer.a).is(NodeKind::DeclRef)) {
-    f = static_cast<const Function *>(node(pointer.a).decl);
+    f = as<Function>(node(pointer.a).decl);
   } else if (pointer.is(NodeKind::VirtualCallee)) {
-    f = static_cast<const Function *>(pointer.decl);
+    f = as<Function>(pointer.decl);
   } else if (!is_member) {
     ConstantValue v;
     if (!scalar(n.a, v))
       return false;
     if (v.kind != ConstantValue::Address || !v.object || v.object->kind != ConstantObject::Function || v.bits)
       return fail(n.loc, "call of something that is no function");
-    f = static_cast<const Function *>(v.object->decl);
+    f = as<Function>(v.object->decl);
   }
   const bool has_self = is_member || (f->parent && !f->is_static_member);
   std::vector<ConstantObject *> args;
@@ -709,7 +823,7 @@ bool Interpreter::call(const Node &n, const Place *to, ConstantValue *out) {
       auto r = method.object->firstFrom(method.offset);
       if (r == method.object->relocations.end() || r->offset != uint64_t(method.offset))
         return fail(n.loc, "call through a null pointer to a member");
-      f = static_cast<const Function *>(r->base->decl);
+      f = as<Function>(r->base->decl);
       object.offset += int64_t(readBytes(method.object->bytes + method.offset + 8, 8));
     }
     if (f->is_virtual) {
@@ -784,7 +898,7 @@ bool Interpreter::convertResult(const Function &f, const Function &overridden, C
 
 // Nothing refers to `to` yet.
 bool Interpreter::construct(const Node &n, const Place &to) {
-  const Function &f = *static_cast<const Function *>(n.decl);
+  const Function &f = *as<Function>(n.decl);
   const bool is_base = n.extra & BaseVariant;
   if (n.extra & ZeroFirst)
     if (!f.parent->is_empty && !setZero(to, is_base ? f.parent->nonvirtual_size : f.parent->size, n.type, n.loc))
@@ -804,6 +918,7 @@ bool Interpreter::construct(const Node &n, const Place &to) {
   if (!passArguments(n, 0, count, true, f, args))
     return false;
   const ConstantValue self = pointerTo(to);
+  const Transition transition(*this, to, *f.parent);
   return invoke(f, &self, args, nullptr, nullptr, n.loc);
 }
 
@@ -824,10 +939,8 @@ bool Interpreter::destroyObject(const Function &destructor, const Place &p, bool
   if (!f || f->parent->has_trivial_destructor)
     return true;
   const ConstantValue self = pointerTo(object);
-  const bool was_in_transition = std::exchange(object.object->is_in_transition, true);
-  const bool is_done = invoke(*f, &self, {}, nullptr, nullptr, loc);
-  object.object->is_in_transition = was_in_transition;
-  return is_done;
+  const Transition transition(*this, object, *f->parent);
+  return invoke(*f, &self, {}, nullptr, nullptr, loc);
 }
 
 // From the last element to the first.
@@ -887,7 +1000,7 @@ Interpreter::Flow Interpreter::block(const Node &n) {
 }
 
 bool Interpreter::declare(const Node &n) {
-  const Variable &v = *static_cast<const Variable *>(n.decl);
+  const Variable &v = *as<Variable>(n.decl);
   if (isVariable(v.type) || v.attrs.rare->cleanup)
     return fail(n.loc, "a variable of this kind");
   Place p;
@@ -898,7 +1011,7 @@ bool Interpreter::declare(const Node &n) {
     frame->locals.push_back({&v, p});
   else
     it->place = p;
-  if (n.a != NodeId::None && !initializeObject(p, n.a))
+  if (n.a != NodeId::None && !initialize(p, n.a))
     return false;
   frame->cleanups.push_back({needsDestructor(v.type) ? v.type : QualType(), p});
   return true;
@@ -948,7 +1061,7 @@ Interpreter::Flow Interpreter::forLoop(const Node &n) {
   Flow flow = Flow::Normal;
   if (!is_entered && n.a != NodeId::None) {
     // Several declarations are a block, but live as long as the loop.
-    const Node &init = node(n.a);
+    const Node init = node(n.a);
     if (!init.is(NodeKind::Block))
       flow = statement(n.a);
     else
@@ -1121,7 +1234,10 @@ Interpreter::Flow Interpreter::statement(NodeId id) {
   case NodeKind::Return:
     return returnValue(n);
   case NodeKind::Declare:
-    return done(!static_cast<const Variable *>(n.decl)->is_local || declare(n));
+    if (const auto &v = as<Variable>(*n.decl); v.is_local)
+      return done(declare(n));
+    else
+      return done(v.storage == Storage::Extern || isUsable(v) || fail(n.loc, "a variable with static storage"));
   case NodeKind::Initialize: {
     Place part;
     if (n.extra & OfVirtualBase)

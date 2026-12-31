@@ -114,7 +114,7 @@ void FunctionLowering::nullMemberPointers(const Place &to, QualType type) {
 
 // Nothing refers to `to` yet.
 void FunctionLowering::construct(const Node &n, const Place &to) {
-  const Function &f = *static_cast<const Function *>(n.decl);
+  const Function &f = *as<Function>(n.decl);
   const bool is_base = n.extra & BaseVariant;
   if (n.extra & ZeroFirst) {
     if (const uint64_t size = is_base ? f.parent->nonvirtual_size : f.parent->size; size && !f.parent->is_empty)
@@ -151,11 +151,11 @@ void FunctionLowering::fillArray(const Place &to, OpId first, OpId count, NodeId
   const LabelId head = newLabel(), start = newLabel(), end = newLabel();
   const size_t outer = cleanups.size();
   OpId done = OpId::None;
-  if (!is_effect && l.options.exceptions && needsDestructor(element)) {
+  if (!is_effect && canLeaveExpressions() && needsDestructor(element)) {
     done = newSlot(l.i64, 8);
     storeValue(first, done, 8);
     Cleanup c{.kind = Cleanup::DestroyElements, .scope = scope};
-    c.is_normal = false, c.is_unwinding = true;
+    c.is_normal = false, c.is_unwinding = true, c.is_jumping = true;
     c.type = element, c.address = {base, 0}, c.value = done;
     pushCleanup(std::move(c));
   }
@@ -258,7 +258,7 @@ void FunctionLowering::destroyElements(QualType element, OpId begin, OpId count)
 
 // `n`: Destroy.
 void FunctionLowering::destroyNode(const Node &n) {
-  const Function &destructor = *static_cast<const Function *>(n.decl);
+  const Function &destructor = *as<Function>(n.decl);
   OpId object = materialize(lvalue(n.a).address);
   if (!n.extra)
     return callDestructor(*destructor.parent, object, Variant::Complete);
@@ -360,7 +360,7 @@ void FunctionLowering::registerDestructor(const Variable &v) {
 
 // Initializes a variable of the file, or one of a function when control reaches it for the first time.
 void FunctionLowering::guardedInit(const Node &n) {
-  const Variable &v = *static_cast<const Variable *>(n.decl);
+  const Variable &v = *as<Variable>(n.decl);
   const bool is_local = v.linkage == hir::Linkage::None, is_thread = v.tls != TLSKind::None;
   if (is_thread && !is_local)
     l.addThreadInitializer(v, l.symbolOf(fn));
@@ -428,10 +428,52 @@ FunctionLowering::Cleanup FunctionLowering::freeing(const Function &function, un
   return c;
 }
 
+void FunctionLowering::callDestroyingDelete(const Function &function, unsigned flags, OpId object, const Record &r) {
+  Address p{object, 0};
+  SmallVector<uint32_t> path;
+  findBasePath(r, *function.parent, path);
+  const Record *from = &r;
+  for (uint32_t i : path) {
+    const BaseClass &b = from->bases[i];
+    b.is_virtual ? void(p = virtualBaseAddress(p, *from, *b.record)) : void(p.offset += b.offset);
+    from = b.record;
+  }
+  // The tag has no bytes.
+  Cleanup c = freeing(function, flags, materialize(p), longInteger(sizeOf(r.type)), alignOf(r.type));
+  c.may_unwind = mayThrow(function);
+  runCleanup(c);
+}
+
 // The function of the library that only gives back its argument.
 static bool isPlacementNew(const Function &f) {
   return !f.parent && f.type->params.size() == 2 && f.type->params[1]->isPointer() &&
          f.type->params[1].element()->isVoid() && !f.type->params[1].element().quals();
+}
+
+// Calls operator new. `align`: 0 if it does not get that. `out`: all that it gets.
+OpId FunctionLowering::allocate(const Function &function, OpId bytes, uint32_t align, std::span<const NodeId> placement,
+                                PassedArgs &out) {
+  ArgRegs regs;
+  --regs.num_gp;
+  out.values.push_back(bytes);
+  out.params.push_back({l.i64, Extension::None, false, 0, 0});
+  if (align) {
+    --regs.num_gp;
+    out.values.push_back(longInteger(align));
+    out.params.push_back({l.i64, Extension::None, false, 0, 0});
+  }
+  for (NodeId a : placement)
+    passArgument(a, regs, out);
+  if (!out.cleanups.empty())
+    return fail("argument of operator new that it destroys", l.ptr);
+  CallInfo call;
+  const Param result{l.ptr, Extension::None, false, 0, 0};
+  call.abi = call.signature = l.signatureId(out.params, result, function.type->is_variadic);
+  call.may_unwind = l.options.exceptions && mayThrow(function);
+  call.returns_no_alias = !function.parent && placement.empty();
+  SmallVector<OpId, 8> operands = out.values;
+  operands.push_back(entityAddress(function));
+  return callOrInvoke(l.ptr, operands, call);
 }
 
 OpId FunctionLowering::newObject(const Node &n) {
@@ -455,30 +497,9 @@ OpId FunctionLowering::newObject(const Node &n) {
   }
 
   PassedArgs placement;
-  ArgRegs regs;
-  --regs.num_gp;
-  OpId pointer;
-  if (isPlacementNew(*info.allocate)) {
-    pointer = scalar(info.placement[0]);
-  } else {
-    placement.values.push_back(bytes);
-    placement.params.push_back({l.i64, Extension::None, false, 0, 0});
-    if (info.has_align) {
-      --regs.num_gp;
-      placement.values.push_back(longInteger(align));
-      placement.params.push_back({l.i64, Extension::None, false, 0, 0});
-    }
-    for (NodeId a : info.placement)
-      passArgument(a, regs, placement);
-    CallInfo call;
-    const Param result{l.ptr, Extension::None, false, 0, 0};
-    call.abi = call.signature = l.signatureId(placement.params, result, info.allocate->type->is_variadic);
-    call.may_unwind = l.options.exceptions && mayThrow(*info.allocate);
-    call.returns_no_alias = !info.allocate->parent && info.placement.empty();
-    std::vector<OpId> operands = placement.values;
-    operands.push_back(entityAddress(*info.allocate));
-    pointer = callOrInvoke(l.ptr, operands, call);
-  }
+  const OpId pointer = isPlacementNew(*info.allocate)
+                           ? scalar(info.placement[0])
+                           : allocate(*info.allocate, bytes, info.has_align ? align : 0, info.placement, placement);
 
   const bool has_value = info.init != NodeId::None || info.filler != NodeId::None;
   const bool may_be_null = info.may_return_null && (has_value || info.cookie);
@@ -545,11 +566,9 @@ OpId FunctionLowering::newObject(const Node &n) {
 }
 
 void FunctionLowering::deleteObject(const Node &n) {
-  const Function &function = *static_cast<const Function *>(n.decl);
+  const Function &function = *as<Function>(n.decl);
   const QualType type = body[n.a].type.element();
   OpId pointer = scalar(n.a);
-  if (n.extra & DeleteDestroying)
-    return l.fail("destroying operator delete");
   const LabelId start = newLabel(), end = newLabel();
   branch(compare(Pred::EQ, pointer, f.getConst(Opcode::ConstNull, l.ptr, 0)), end, start);
   place(start);
@@ -571,6 +590,8 @@ void FunctionLowering::deleteObject(const Node &n) {
     const bool is_virtual = r && r->destructor->is_virtual && !r->is_final && !r->destructor->is_final;
     if (is_virtual && !(n.extra & DeleteGlobal)) {
       callVirtualDestructor(*r->destructor, pointer, Variant::Deleting);
+    } else if (n.extra & DeleteDestroying) {
+      callDestroyingDelete(function, n.extra, pointer, *type->record);
     } else {
       OpId whole = pointer;
       if (is_virtual) {
@@ -706,7 +727,7 @@ OpId FunctionLowering::methodAddress(NodeId pointer, OpId &object) {
 
 // A pointer to a member function; those to data are numbers.
 void FunctionLowering::memberConstant(const Node &n, const Place &to) {
-  const auto *function = static_cast<const Function *>(targetOf(const_cast<Decl *>(n.decl)));
+  const auto *function = as<Function>(targetOf(const_cast<Decl *>(n.decl)));
   const auto [word, adjustment] = l.methodWords(function, int32_t(uint32_t(n.b)));
   OpId target = function && !function->is_virtual ? append(Opcode::PtrToInt, l.i64, 0, {entityAddress(*function)})
                                                   : longInteger(word);
@@ -767,10 +788,29 @@ Address FunctionLowering::adjusted(Address p, Adjustment a, bool is_result) {
   return p;
 }
 
+OpId FunctionLowering::adjustResult(OpId v, Adjustment a) {
+  if (result_type->isReference())
+    return materialize(adjusted({v, 0}, a, true));
+  const OpId null = f.getConst(Opcode::ConstNull, l.ptr, 0);
+  const LabelId start = newLabel(), end = newLabel();
+  OwnedVec<Incoming> values;
+  values.push({OpId::None, block, null});
+  branch(compare(Pred::EQ, v, null), end, start);
+  place(start);
+  v = materialize(adjusted({v, 0}, a, true));
+  values.push({OpId::None, block, v});
+  branch(end);
+  place(end);
+  return phi(l.ptr, {values.begin(), values.size()});
+}
+
+void FunctionLowering::runCopy(Adjustment object, Adjustment result) {
+  object_adjustment = object, result_adjustment = result;
+  run();
+}
+
 // Calls the function with the same arguments for another object.
 void FunctionLowering::runThunk(Adjustment object, Adjustment result) {
-  if (fn.type->is_variadic)
-    return l.fail("thunk for a function with a variable number of arguments");
   addArguments();
   enterFirstBlock();
   std::vector<OpId> operands;
@@ -784,23 +824,8 @@ void FunctionLowering::runThunk(Adjustment object, Adjustment result) {
   call.may_unwind = l.options.exceptions && mayThrow(fn);
   const TypeId type = info.result;
   OpId v = append(Opcode::Call, type, 0, operands, l.callId(call));
-  if (result) {
-    OpId null = f.getConst(Opcode::ConstNull, l.ptr, 0);
-    if (result_type->isReference()) {
-      v = materialize(adjusted({v, 0}, result, true));
-    } else {
-      const LabelId start = newLabel(), end = newLabel();
-      OwnedVec<Incoming> values;
-      values.push({OpId::None, block, null});
-      branch(compare(Pred::EQ, v, null), end, start);
-      place(start);
-      v = materialize(adjusted({v, 0}, result, true));
-      values.push({OpId::None, block, v});
-      branch(end);
-      place(end);
-      v = phi(l.ptr, {values.begin(), values.size()});
-    }
-  }
+  if (result)
+    v = adjustResult(v, result);
   if (type == l.void_type)
     append(Opcode::Ret, l.void_type, 0, {});
   else
@@ -815,12 +840,14 @@ void FunctionLowering::runDeletingDestructor() {
   enterFirstBlock();
   OpId object = OpId(0);
   const Record &r = *fn.parent;
-  if (fn.deallocate_flags & DeleteDestroying)
-    return l.fail("destroying operator delete");
-  if (fn.deallocate)
-    pushCleanup(freeing(*fn.deallocate, fn.deallocate_flags, object, longInteger(r.size), r.align));
-  callDestructor(r, object, Variant::Complete);
-  popCleanups(0);
+  if (fn.deallocate_flags() & DeleteDestroying) {
+    callDestroyingDelete(*fn.deallocate(), fn.deallocate_flags(), object, r);
+  } else {
+    if (fn.deallocate())
+      pushCleanup(freeing(*fn.deallocate(), fn.deallocate_flags(), object, longInteger(r.size), r.align));
+    callDestructor(r, object, Variant::Complete);
+    popCleanups(0);
+  }
   append(Opcode::Ret, l.void_type, 0, {});
   block = BlockId::None;
   finishBlocks();
@@ -855,6 +882,13 @@ void FunctionLowering::runArrayDestructor(QualType array) {
   destroy(array, {OpId(0), 0}, Variant::Complete);
   append(Opcode::Ret, l.void_type, 0, {});
   block = BlockId::None;
+  finishBlocks();
+}
+
+// Its type is void(void *), whatever that of `fn` is.
+void FunctionLowering::runNoopCoroutine() {
+  enterWithFrame();
+  returnNothing();
   finishBlocks();
 }
 

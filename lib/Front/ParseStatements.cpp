@@ -36,28 +36,15 @@ bool Parser::startsDeclaration() {
 
 // Whether a declaration, and not an expression, begins at t.
 bool Parser::isDeclaration(bool is_condition) {
+  if (isStorageWord(t->kind))
+    return true;
   switch (t->kind) {
   case Tok::Auto:
     // auto(x) can be a value.
     if (peek().is(Tok::LParen) && lang.standard >= LangOptions::CXX23)
       break;
     return !peek().is(Tok::LBrace);
-  case Tok::Typedef:
-  case Tok::Extern:
-  case Tok::Static:
-  case Tok::Register:
-  case Tok::Thread:
-  case Tok::ThreadLocal:
-  case Tok::Inline:
-  case Tok::Noreturn:
   case Tok::Alignas:
-  case Tok::Constexpr:
-  case Tok::Constinit:
-  case Tok::Consteval:
-  case Tok::Mutable:
-  case Tok::Virtual:
-  case Tok::Explicit:
-  case Tok::Friend:
   case Tok::Const:
   case Tok::Volatile:
   case Tok::Restrict:
@@ -163,7 +150,7 @@ bool Parser::isDeclaration(bool is_condition) {
   }
 }
 
-StmtTree *Parser::parseDeclarationStatement() {
+StmtTree *Parser::parseDeclarationStatement(bool is_init) {
   const Token *const first = t;
   std::vector<DeclTree *> decls;
   while (at(Tok::Extension))
@@ -173,12 +160,18 @@ StmtTree *Parser::parseDeclarationStatement() {
     refuseInFront();
   switch (t->kind) {
   case Tok::Using:
-    parseUsing(&decls, /*has_attributes=*/t != behind);
+    if (is_init && peek().is(Tok::Namespace))
+      return expected("expression");
+    parseUsing(&decls, /*has_attributes=*/t != behind, is_init);
     break;
   case Tok::StaticAssert:
+    if (is_init && lang.isCXX())
+      return expected("expression");
     decls.push_back(parseStaticAssert());
     break;
   case Tok::Namespace:
+    if (is_init)
+      return expected("expression");
     parseNamespace();
     break;
   default:
@@ -244,11 +237,13 @@ StmtTree *Parser::parseBlock(bool has_scope) {
 }
 
 // An expression, or a declaration of a variable with its value. `may_init`: a statement can be in front of it.
-// "if (T(x[0]))" and "if (T{x})" have expressions: a declaration has an initializer behind a name.
+// "if (T(x[0]))" and "if (T{x})" have expressions: a declaration has an initializer behind a name, or the names of
+// structured bindings.
 bool Parser::hasInitializer() const {
   for (const Token *p = t; !p->is(Tok::RParen) && !p->is(Tok::Semi) && !p->is(Tok::Eof); p = after(p))
-    if (p->is(Tok::Equal) || (p->is(Tok::LBrace) && p > t + 1 && p[-1].is(Tok::Identifier) &&
-                              !p[-2].is(Tok::ColonColon) && !p[-2].is(Tok::Typename)))
+    if (p->is(Tok::Equal) || (p->is(Tok::LBrace) && p > t + 1 &&
+                              (p[-1].is(Tok::RBracket) ||
+                               (p[-1].is(Tok::Identifier) && !p[-2].is(Tok::ColonColon) && !p[-2].is(Tok::Typename)))))
       return true;
   return false;
 }
@@ -264,7 +259,7 @@ bool Parser::parseCondition(StmtTree &s, bool may_init) {
       if (at(Tok::Semi)) {
         next();
       } else if (isDeclaration(/*is_condition=*/true)) {
-        s.init = parseDeclarationStatement();
+        s.init = parseDeclarationStatement(/*is_init=*/true);
       } else {
         const Token *const first = t;
         refuseLists();
@@ -283,7 +278,8 @@ bool Parser::parseCondition(StmtTree &s, bool may_init) {
     std::vector<DeclTree *> decls;
     place_of_type = "a condition";
     parseSimple(&decls, {}, t, /*is_condition=*/true);
-    if (is_failed || decls.empty())
+    if (is_failed || decls.empty() ||
+        (decls.back()->kind != DeclTreeKind::Variable && decls.back()->kind != DeclTreeKind::Binding))
       return false;
     s.condition.variable = decls.back();
     return true;
@@ -318,14 +314,23 @@ StmtTree *Parser::parseIf() {
   return s;
 }
 
-StmtTree *Parser::parseFor() {
+StmtTree *Parser::parseFor(bool is_expansion) {
   const Token *const first = t;
+  if (is_expansion) {
+    if (lang.standard < LangOptions::CXX26)
+      find(first, "expansion statements are only supported in C++2c");
+    next();
+  }
   next();
+  if (at(Tok::CoAwait))
+    return unsupported(first, "'for co_await'");
   if (!expect(Tok::LParen))
     return nullptr;
   const Restore<Scope *> outer(scope, scope);
   enter(Scope::Block);
   StmtTree *s = stmtTree(StmtKind::For, first);
+  const Restore<unsigned> outer_depth(depth, depth);
+  uint32_t first_slot = 0;
   {
     const InBrackets brackets(*this);
     // A colon outside of brackets, and not of ?:, is that of a range.
@@ -350,7 +355,7 @@ StmtTree *Parser::parseFor() {
       if (lang.isCXX() && at(Tok::StaticAssert))
         return expected("expression");
       if (isDeclaration(/*is_condition=*/true))
-        return parseDeclarationStatement();
+        return parseDeclarationStatement(/*is_init=*/true);
       ExprTree *e = parseExpression();
       if (!e || !expect(Tok::Semi))
         return nullptr;
@@ -359,11 +364,19 @@ StmtTree *Parser::parseFor() {
       init->value = e;
       return init;
     };
-    auto parseRange = [&] { return at(Tok::LBrace) ? parseBracedList() : parseExpression(); };
+    // The range is outside of the list of an expansion statement.
+    auto parseRange = [&] {
+      const Restore<unsigned> outer_depth(depth, depth - is_expansion);
+      return at(Tok::LBrace) ? parseBracedList() : parseExpression();
+    };
+    if (!colon && is_expansion)
+      return fail(first, "expansion statement must use the syntax of a range-based for loop");
     if (colon) {
-      s->kind = StmtKind::RangeFor;
+      s->kind = is_expansion ? StmtKind::Expansion : StmtKind::RangeFor;
       if (semi && !(s->init = parse_init()))
         return nullptr;
+      first_slot = function->num_slots;
+      depth += is_expansion;
       const Token *const start = t;
       std::vector<AttributeTree> attributes;
       parseAttributes(attributes);
@@ -373,36 +386,41 @@ StmtTree *Parser::parseFor() {
         return nullptr;
       DeclTree *decl;
       Scope *const block = scope;
-      if (at(Tok::LBracket) || ((at(Tok::Amp) || at(Tok::AmpAmp)) && peek().is(Tok::LBracket))) {
+      if (specifiers->type && bracketOfBindings(isAutoType(specifiers->type))) {
         // Its names are not visible in the range.
         const Restore<Scope *> inner(scope, scope);
-        const Token *p = t;
-        if (!p->is(Tok::LBracket))
-          ++p;
+        const Token *const declarator = t;
         t = colon;
         next();
         if (!(s->value = parseRange()))
           return nullptr;
         const Token *const end = t;
-        t = p == start ? start : p->is(Tok::LBracket) && p != start && p[-1].is(Tok::Amp) ? p - 1 : p;
-        if (p[-1].is(Tok::AmpAmp))
-          t = p - 1;
-        decl = parseBindings(*specifiers, start);
+        t = declarator;
+        decl = parseBindings(*specifiers, start, attributes);
         if (!decl)
           return nullptr;
+        if (as<BindingTree>(decl)->style != InitStyle::None)
+          return fail(start, "expected ';' in 'for' statement specifier");
         if (t != colon)
           return expected("':'");
+        if (as<BindingTree>(decl)->style != InitStyle::None)
+          return expected("';' in 'for' statement specifier");
         t = end;
       } else {
         Declarator d;
-        if (!parseDeclarator(specifiers->type, d) || !expect(Tok::Colon) || !(s->value = parseRange()))
+        if (!parseDeclarator(specifiers->type, d) ||
+            (d.has_scope &&
+             !fail(d.at, "definition or redeclaration of " + quoted(d.name) + " not allowed inside a function")) ||
+            !expect(Tok::Colon) || !(s->value = parseRange()))
           return nullptr;
+        if (!specifiers->isPlain())
+          checkLoopVariable(*specifiers, d, is_expansion ? "expansion" : "loop");
         auto *v = declTree<VariableTree>(start, d.at, d.name);
         v->specifiers = specifiers, v->type = d.type;
         checkPacks(d.type, d.at, "declaration type");
         attributes.insert(attributes.end(), specifiers->attributes.begin(), specifiers->attributes.end());
         attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
-        v->attributes = save(attributes);
+        v->setAttributes(save(attributes), arena);
         declare(SymbolKind::Variable, d.name, v, block);
         decl = v;
       }
@@ -419,6 +437,9 @@ StmtTree *Parser::parseFor() {
   checkPacks(s->value);
   if (!expect(Tok::RParen) || !(s->body = parseControlled()))
     return nullptr;
+  if (is_expansion)
+    s->expansion = arena.create<ExpansionTree>(
+        ExpansionTree{function, outer_depth.value(), first_slot, function->num_slots - first_slot});
   s->extent = extent(first);
   return s;
 }
@@ -446,8 +467,10 @@ bool Parser::parseHandlers(StmtTree &s) {
       place_of_type = "a type specifier";
       if (!parseSpecifiers(*specifiers, /*is_type_only=*/false, /*may_lack_type=*/false, Typename::Implied))
         return false;
+      refuseSpecifiers(*specifiers, SpecifierPlace::TypeName);
       Declarator d;
-      if (!parseDeclarator(specifiers->type, d, /*is_abstract_allowed=*/true))
+      if (!parseDeclarator(specifiers->type, d, /*is_abstract_allowed=*/true) ||
+          (d.has_scope && !fail(d.at, "exception declarator cannot be qualified")))
         return false;
       auto *v = declTree<VariableTree>(start, d.at, d.name);
       v->specifiers = specifiers, v->type = d.type;
@@ -485,16 +508,23 @@ StmtTree *Parser::parseTry(bool) {
   return s;
 }
 
-std::string_view Parser::parseText() {
+std::string_view Parser::parseText(bool is_asm) {
   if (!at(Tok::String))
     return expected("a string"), "";
   TextLiteral literal;
   for (; at(Tok::String); next()) {
-    if (lang.standard >= LangOptions::CXX26 && encodingOf(textOf(*t)) != lamvil::Encoding::None)
+    const lamvil::Encoding enc = encodingOf(textOf(*t));
+    if (!is_asm && lang.standard >= LangOptions::CXX26 && enc != lamvil::Encoding::None)
       return fail(t, "an unevaluated string literal cannot have an encoding prefix"), "";
     decodeLiteral(textOf(*t), literal);
     if (literal.error)
       return fail(t, literal.error), "";
+    if (!literal.suffix.empty())
+      return fail(t, "string literal with user-defined suffix cannot be used here"), "";
+    if (is_asm && enc != lamvil::Encoding::None)
+      return fail(t, enc == lamvil::Encoding::Wide ? "cannot use wide string literal in 'asm'"
+                                                   : "cannot use unicode string literal in 'asm'"),
+             "";
   }
   return u.arena.save(std::string_view(std::string(literal.units.begin(), literal.units.end())));
 }
@@ -503,18 +533,12 @@ StmtTree *Parser::parseAsmStatement() {
   const Token *const first = t;
   next();
   auto *a = arena.create<AsmStmtTree>();
-  for (;; next()) {
-    if (at(Tok::Volatile))
-      a->is_volatile = true;
-    else if (at(Tok::Goto))
-      a->is_goto = true;
-    else if (!at(Tok::Inline))
-      break;
-  }
+  for (; at(Tok::Volatile) || at(Tok::Goto) || at(Tok::Inline); next())
+    a->is_goto |= at(Tok::Goto);
   if (!expect(Tok::LParen))
     return nullptr;
   const InBrackets brackets(*this);
-  a->text = parseText();
+  a->text = parseText(/*is_asm=*/true);
   std::vector<AsmOperandTree> operands[2];
   std::vector<std::string_view> clobbers;
   std::vector<Identifier *> labels;
@@ -533,12 +557,12 @@ StmtTree *Parser::parseAsmStatement() {
           if (!expect(Tok::RBracket))
             return nullptr;
         }
-        o.constraint = parseText();
+        o.constraint = parseText(/*is_asm=*/true);
         if (is_failed || !expect(Tok::LParen) || !(o.value = parseExpression()) || !expect(Tok::RParen))
           return nullptr;
         operands[section - 1].push_back(o);
       } else if (section == 3) {
-        clobbers.push_back(parseText());
+        clobbers.push_back(parseText(/*is_asm=*/true));
       } else {
         if (!at(Tok::Identifier))
           return expected("a label");
@@ -558,6 +582,8 @@ StmtTree *Parser::parseAsmStatement() {
   s->assembly = a;
   return s;
 }
+
+static bool isMustTail(const AttributeTree &a) { return a.rule && a.name && a.name->name == "musttail"; }
 
 static bool isFallthrough(const AttributeTree &a) {
   return a.name->name == "fallthrough" && (!a.scope || a.scope->name == "gnu" || a.scope->name == "clang");
@@ -582,8 +608,8 @@ StmtTree *Parser::parseStatement() {
   for (const AttributeTree &a : attributes) {
     if (const std::string error = a.rule ? a.written().addTo(exclusive, *a.rule) : ""; !error.empty())
       find(first, error);
-    if (a.name && a.name->name == "musttail")
-      u.unsupported(first->loc, "attribute 'musttail'");
+    if (isMustTail(a) && !at(Tok::Return))
+      find(first, "'musttail' attribute only applies to return statements");
     if (isFallthrough(a) && !at(Tok::Semi) &&
         !complain(first, "'fallthrough' attribute only applies to empty statements"))
       return nullptr;
@@ -592,7 +618,6 @@ StmtTree *Parser::parseStatement() {
     first = t;
   auto finish = [&](StmtTree *s) {
     if (s) {
-      s->attributes = save(attributes);
       s->extent = extent(first);
     }
     return is_failed ? nullptr : s;
@@ -686,9 +711,16 @@ StmtTree *Parser::parseStatement() {
       return nullptr;
     return finish(s);
   }
-  case Tok::Return: {
+  case Tok::Return:
+  case Tok::CoReturn: {
+    if (at(Tok::Return) && ctor_catch && function == ctor_catch &&
+        !complain(first, "return in the catch of a function try block of a constructor is illegal"))
+      return nullptr;
+    StmtTree *s = stmtTree(at(Tok::Return) ? StmtKind::Return : StmtKind::CoReturn, first);
+    s->is_must_tail = std::ranges::any_of(attributes, isMustTail);
+    if (at(Tok::CoReturn))
+      noteCoroutine(t);
     next();
-    StmtTree *s = stmtTree(StmtKind::Return, first);
     if (!at(Tok::Semi) && !(s->value = at(Tok::LBrace) ? parseBracedList() : parseExpression()))
       return nullptr;
     if (!expectSemicolon(Ending::Skips))
@@ -696,20 +728,20 @@ StmtTree *Parser::parseStatement() {
     checkPacks(s->value);
     return finish(s);
   }
-  case Tok::CoReturn:
-    return unsupported(t, "coroutine");
   case Tok::Try:
     return finish(parseTry(false));
   case Tok::Asm:
     return finish(parseAsmStatement());
   case Tok::Template:
+    if (peek().is(Tok::For))
+      return finish(parseFor(/*is_expansion=*/true));
     if (peek().is(Tok::Less)) {
       // The body of a function, or the end of anything else.
       const Token *p = t;
       bool is_class = false;
       while (p && p->is(Tok::Template) && p[1].is(Tok::Less))
         p = afterArgs(p + 1);
-      if (p && (p->is(Tok::Concept) || (p->is(Tok::Identifier) && p->ident->name == "concept"))) {
+      if (p && p->is(Tok::Concept)) {
         fail(p + 1, "concept declarations may only appear in global or namespace scope");
         failed_at = nullptr;
         return nullptr;
@@ -729,8 +761,12 @@ StmtTree *Parser::parseStatement() {
       StmtTree *s = stmtTree(StmtKind::Label, first);
       s->word = t->ident;
       next(), next();
-      if (at(Tok::Attribute))
+      // In C++ they are those of the label only in front of a semicolon.
+      if (at(Tok::Attribute) && (!lang.isCXX() || afterAttributes(t)->is(Tok::Semi))) {
+        attributes.clear();
         parseAttributes(attributes);
+        checkPlaces(attributes, AttributePlaces::OnLabel);
+      }
       if (is_failed || !sub_statement(*s))
         return nullptr;
       return finish(s);
@@ -756,6 +792,7 @@ StmtTree *Parser::parseStatement() {
 void Parser::parseFunctionBody(FunctionTree &f) {
   const Restore<Scope *> outer(scope, f.params_scope);
   const Restore<FunctionTree *> outer_function(function, &f);
+  const Restore<const FunctionTree *> outer_body(body, &f);
   const Restore<bool> outer_operators(has_local_operators, has_local_operators);
   const Restore<ClassTree *> outer_class(cls, f.owner);
   const Restore<decltype(delayed)> outer_delayed(delayed, nullptr);
@@ -764,6 +801,7 @@ void Parser::parseFunctionBody(FunctionTree &f) {
   const Restore<uint32_t> lists(num_param_lists, 0);
   const Restore<unsigned> outer_depth(depth, f.depth);
   const Restore<Access> outer_access(access, Access::Public);
+  const Restore<bool> evaluated(is_unevaluated, false);
   const InBrackets brackets(*this);
   const Token *const first = t;
   createSymbolsOfParams();
@@ -771,6 +809,8 @@ void Parser::parseFunctionBody(FunctionTree &f) {
   Unit::BodyTrees trees = u.startBody(f);
   const unsigned num_errors = u.diags.num_earlier;
   f.has_function_try = accept(Tok::Try);
+  if (at(Tok::Colon) && f.function_kind != FunctionKind::Constructor)
+    find(t, "only constructors take base initializers");
   if (accept(Tok::Colon)) {
     std::vector<MemberInitTree> inits;
     do {
@@ -795,7 +835,7 @@ void Parser::parseFunctionBody(FunctionTree &f) {
         continue;
       }
       const Token *const values = t;
-      if (at(Tok::LBrace)) {
+      if (atBracedList()) {
         m.is_list = true;
         ExprTree *list = parseBracedList();
         if (!list)
@@ -831,6 +871,7 @@ void Parser::parseFunctionBody(FunctionTree &f) {
   if (body && f.has_function_try) {
     // Handlers see the parameters, but not what the body declares.
     const Restore<Scope *> params(scope, f.params_scope);
+    const Restore<FunctionTree *> in_catch(ctor_catch, f.function_kind == FunctionKind::Constructor ? &f : nullptr);
     StmtTree *s = stmtTree(StmtKind::Try, first);
     s->body = body;
     if (!parseHandlers(*s))

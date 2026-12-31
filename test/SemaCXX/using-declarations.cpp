@@ -175,3 +175,49 @@ template <class T> struct E : A<T> { using A<T>::operator T; using A<T>::operato
 template struct E<int>;
 }
 namespace dependent_enum { template <class T> void f() { using enum T::E; } } // expected-error {{using-enum cannot name a dependent type}}
+
+// Without "using"
+namespace access_declarations {
+struct A { int x, y; void f(); struct I {}; };
+template <class T> struct Z : A {};
+struct B : private A {
+  A::x; // expected-error {{ISO C++11 does not allow access declarations; use using declarations instead}}
+  A::f; // expected-error {{ISO C++11 does not allow access declarations; use using declarations instead}}
+  using A::y;
+  A::I i;
+};
+template <class T> struct C : private T {
+  T::x; // expected-error {{ISO C++11 does not allow access declarations; use using declarations instead}}
+};
+C<A> c;
+} // namespace access_declarations
+
+namespace bad_alias_names {
+template <class T> using A = T;
+using operator+ = int; // expected-error {{name defined in alias declaration must be an identifier}}
+using operator int = int; // expected-error {{name defined in alias declaration must be an identifier}}
+using ::T = int; // expected-error {{name defined in alias declaration must be an identifier}}
+using typename U = int; // expected-error {{name defined in alias declaration must be an identifier}}
+using A<int> = int; // expected-error {{name defined in alias declaration must be an identifier}}
+} // namespace bad_alias_names
+
+namespace typename_using {
+struct A {
+  operator int();
+  int operator+(int);
+  using X = int;
+};
+struct B : A {
+  using typename A::operator int; // expected-error {{typename is allowed for identifiers only}}
+  using typename A::operator+; // expected-error {{typename is allowed for identifiers only}}
+  using typename A::A; // expected-error {{typename is allowed for identifiers only}}
+  using typename A::~A; // expected-error {{typename is allowed for identifiers only}} expected-error {{using declaration cannot refer to a destructor}}
+  using typename A::X;
+};
+template <class T> struct C : T {
+  using typename T::operator int; // expected-error {{typename is allowed for identifiers only}}
+  using typename T::X;
+};
+namespace N { struct N {}; }
+using typename N::N;
+} // namespace typename_using

@@ -302,8 +302,9 @@ inline int callUnknown() {
   int unknown(int);
   return unknown(0);
 }
+template <class T> int callUnknownFrom(T) { return callUnknown(); }
 extern "C" {
-int startC(int);
+extern int read_last;
 }
 // The type of `n` in callWith<int> needs the body of callWith<char>.
 template <class T> struct TypeOfCall;
@@ -317,3 +318,23 @@ template <> struct TypeOfCall<char> {
 template <class T> struct TypeOfCall {
   typedef decltype(callWith('a', 1, 'b')) type;
 };
+// The names of operators in arguments: "<" and ">" in them are no brackets.
+struct Operand {};
+template <class T> int operator+(Operand, T) { return 1; }
+template <class T> int operator>(Operand, T) { return 2; }
+template <auto P> int named();
+template <> inline int named<&operator+<int>>() { return 4; }
+template <> inline int named<&operator> <int>>() { return 5; }
+
+// The name of the using-declaration does not read the definition with the default argument.
+namespace defaulted {
+template <class T, unsigned N> class Array;
+}
+namespace n {
+using defaulted::Array;
+}
+namespace defaulted {
+template <class T, unsigned N = 4> class Array {
+  T t[N];
+};
+}

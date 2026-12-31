@@ -297,8 +297,8 @@ protected:
   bool hasPhis(BlockId b) const { return (*f)[f->first(b)].opc == Opcode::Phi; }
   bool isPad(BlockId b) const { return (*f)[firstNonPhi(*f, b)].opc == Opcode::LandingPad; }
   virtual void prologue() = 0;
-  // Returns; what it returns is in place.
-  virtual void epilogue() = 0;
+  // Returns, or jumps to the callee. What it returns or passes is in place.
+  virtual void epilogue(Reg callee = NoReg) = 0;
   // Completes the frame and the branches.
   virtual void finish() = 0;
   void assignArguments();
@@ -342,7 +342,7 @@ protected:
   }
   uint32_t padFor(BlockId unwind);
   void lowerCall(const Signature &s, std::span<const OpId> args, OpId callee, uint32_t library, OpId op, bool is_vararg,
-                 bool may_throw, uint32_t pad);
+                 bool may_throw, uint32_t pad, bool is_tail);
   // Calls the address in `callee` or, if it is NoReg, `symbol`.
   virtual void call(Reg callee, uint32_t symbol) = 0;
   // Copies an argument that is on the stack itself.

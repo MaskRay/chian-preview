@@ -4,8 +4,14 @@
 namespace lamvil::front {
 // `at`: where messages point to. The mask is that of the operands.
 ExprTree *Parser::exprTree(ExprKind kind, const Token *first, const Token *at, ExprTree *a, ExprTree *b, ExprTree *c) {
-  ExprTree *e = arena.create<ExprTree>();
-  e->kind = kind, e->a = a, e->b = b, e->c = c;
+  ExprTree *e = hasOperands(kind) ? arena.create<OperationTree>() : arena.create<ExprTree>();
+  e->kind = kind;
+  if (a)
+    e->a() = a;
+  if (b)
+    e->b() = b;
+  if (c)
+    e->c = c;
   for (const ExprTree *operand : {a, b, c})
     if (operand)
       e->mask |= operand->mask;
@@ -20,7 +26,7 @@ bool Parser::hasKnownType(const ExprTree &e) const {
   if (!e.mask)
     return true;
   if (e.kind == ExprKind::Paren)
-    return hasKnownType(*e.a);
+    return hasKnownType(*e.a());
   const Symbol *const s = e.kind == ExprKind::Name ? e.name->symbol : nullptr;
   if (!s || !s->is_local || s->kind != SymbolKind::Variable || !s->tree ||
       (s->tree->kind != DeclTreeKind::Variable && s->tree->kind != DeclTreeKind::Param))
@@ -49,11 +55,11 @@ static bool isPlainValue(const ExprTree &e) {
   case ExprKind::Query:
     return e.op != Tok::Typeid;
   case ExprKind::Paren:
-    return isPlainValue(*e.a);
+    return isPlainValue(*e.a());
   case ExprKind::Unary:
-    return e.op != Tok::Amp && e.op != Tok::Star && isPlainValue(*e.a);
+    return e.op != Tok::Amp && e.op != Tok::Star && isPlainValue(*e.a());
   case ExprKind::Binary:
-    return isPlainValue(*e.a) && isPlainValue(*e.b);
+    return isPlainValue(*e.a()) && isPlainValue(*e.b());
   case ExprKind::Name: {
     const Symbol *const s = e.name->symbol;
     if (!s || !s->is_local || s->kind != SymbolKind::Variable || !s->tree ||
@@ -70,12 +76,39 @@ static bool isPlainValue(const ExprTree &e) {
 // Where the operator is looked up, if the namespace around the function does not tell: a block can have named it, and
 // what is declared behind a template is no candidate for operands that do not depend on its parameters.
 void Parser::noteOperator(ExprTree &e, const Token *at) {
-  const bool is_known = depth && lang.isCXX() && e.mask && hasKnownType(*e.a) && (!e.b || hasKnownType(*e.b));
+  const bool is_known = depth && lang.isCXX() && e.mask && hasKnownType(*e.a()) && (!e.b() || hasKnownType(*e.b()));
   // In a signature only the parser knows the namespace.
   if (!is_known && !has_local_operators && function && scope->kind != Scope::Params)
     return;
   e.name = make<NameTree>(at);
   e.name->from = scope, e.name->order = u.num_orders, e.name->has_known_operands = is_known;
+}
+
+// `first`: co_await, co_yield or co_return.
+void Parser::noteCoroutine(const Token *first) {
+  if (function && !function->coroutine_token)
+    function->coroutine_token = uint32_t(first - tokens.begin());
+}
+
+ExprTree *Parser::awaitTree(const Token *first, ExprTree *operand) {
+  if (!operand)
+    return nullptr;
+  if (is_unevaluated)
+    return note(first, std::string("'") + spelling(first->kind) + "' cannot be used in an unevaluated context")
+               ? invalidTree(first)
+               : nullptr;
+  noteCoroutine(first);
+  ExprTree *e = exprTree(ExprKind::Await, first, first, operand);
+  e->op = first->kind;
+  // The promise depends on the type of the function and that of its object.
+  e->mask |= UsesFrame;
+  if (function && function->type)
+    e->mask |= function->type->mask & ~HasPack;
+  if (function && function->owner && !function->isStaticMember())
+    e->mask |= listsBelow(function->owner->depth);
+  e->name = make<NameTree>(first);
+  e->name->from = scope, e->name->order = u.num_orders;
+  return e;
 }
 
 static DepthMask maskOfList(std::span<ExprTree *const> list) {
@@ -114,7 +147,7 @@ unsigned Parser::precedenceOf(Tok k) const {
   case Tok::Spaceship:
     return 8;
   case Tok::GreaterGreater:
-    return is_greater_end && lang.standard >= LangOptions::CXX11 ? 0 : 9;
+    return is_greater_end && lang.isCXX() ? 0 : 9;
   case Tok::LessLess:
     return 9;
   case Tok::Plus:
@@ -175,8 +208,21 @@ ExprTree *Parser::parseConditional() {
   return c ? exprTree(ExprKind::Conditional, first, question, e, b, c) : nullptr;
 }
 
+// Whether the name or number here is a whole expression.
+static bool isAlone(const Token *t) {
+  if (!t->is(Tok::Identifier) && !t->is(Tok::Number))
+    return false;
+  const Tok next = t[1].kind;
+  return next == Tok::RParen || next == Tok::Comma || next == Tok::Semi || next == Tok::RBracket;
+}
+
 ExprTree *Parser::parseAssignment() {
   const Token *const first = t;
+  if (isAlone(t)) {
+    ExprTree *e = parsePrimary();
+    assert(!e || is_failed || t == first + 1);
+    return is_failed || is_incomplete ? parsePostfix(e) : e;
+  }
   if (at(Tok::Throw)) {
     next();
     ExprTree *e = nullptr;
@@ -185,8 +231,10 @@ ExprTree *Parser::parseAssignment() {
       return nullptr;
     return exprTree(ExprKind::Throw, first, first, e);
   }
-  if (at(Tok::CoYield) || at(Tok::CoAwait))
-    return unsupported(t, "coroutine");
+  if (at(Tok::CoYield)) {
+    next();
+    return awaitTree(first, at(Tok::LBrace) ? parseBracedList() : parseAssignment());
+  }
   ExprTree *left = parseConditional();
   if (!left || !isAssignment(t->kind) || peek().is(Tok::Ellipsis))
     return left;
@@ -215,8 +263,10 @@ ExprTree *Parser::parseExpression() {
   return e;
 }
 
-// An assignment-expression or a list in braces.
-ExprTree *Parser::parseClause() { return at(Tok::LBrace) ? parseBracedList() : parseAssignment(); }
+// An assignment-expression or a list in braces, which C only has in initializers.
+ExprTree *Parser::parseClause(bool is_initializer) {
+  return (is_initializer ? at(Tok::LBrace) : atBracedList()) ? parseBracedList() : parseAssignment();
+}
 
 // Behind the opening bracket; reads the closing one.
 bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close) {
@@ -263,12 +313,12 @@ ExprTree *Parser::parseBracedList() {
           next();
         } else {
           next();
-          part->b = parseConstant();
-          if (part->b && accept(Tok::Ellipsis))
+          part->b() = parseConstant();
+          if (part->b() && accept(Tok::Ellipsis))
             part->c = parseConstant();
           if (is_failed || !expect(Tok::RBracket))
             return nullptr;
-          part->mask |= part->b->mask | (part->c ? part->c->mask : 0);
+          part->mask |= part->b()->mask | (part->c ? part->c->mask : 0);
         }
         parts.push_back(part);
       }
@@ -281,18 +331,18 @@ ExprTree *Parser::parseBracedList() {
       } else if (!accept(Tok::Equal) && !at(Tok::LBrace) && !(is_index && parts.size() == 1)) {
         return fail(t, "expected '=' or another designator");
       }
-      ExprTree *value = parseClause();
+      ExprTree *value = parseClause(/*is_initializer=*/true);
       if (!value)
         return nullptr;
       for (size_t i = parts.size(); i--;) {
-        parts[i]->a = value, parts[i]->is_nested = i + 1 != parts.size();
+        parts[i]->a() = value;
         parts[i]->mask |= value->mask;
         parts[i]->extent = extent(start);
         value = parts[i];
       }
       e = value;
     } else {
-      e = parseClause();
+      e = parseClause(/*is_initializer=*/true);
     }
     if (!e)
       return nullptr;
@@ -305,7 +355,7 @@ ExprTree *Parser::parseBracedList() {
   if (is_failed || !expect(Tok::RBrace))
     return nullptr;
   ExprTree *e = exprTree(ExprKind::BracedList, first);
-  e->list = save(list);
+  e->setList(save(list));
   e->mask = maskOfList(list);
   return e;
 }
@@ -445,8 +495,8 @@ ExprTree *Parser::parseUnary() {
     }
     break;
   case Tok::CoAwait:
-  case Tok::CoYield:
-    return unsupported(t, "coroutine");
+    next();
+    return awaitTree(first, parseCast());
   default:
     break;
   }
@@ -455,6 +505,7 @@ ExprTree *Parser::parseUnary() {
 }
 
 ExprTree *Parser::parseQuery(Tok op) {
+  const Restore<bool> operand(is_unevaluated, true);
   const Token *const first = t;
   next();
   if (op == Tok::Sizeof && accept(Tok::Ellipsis)) {
@@ -520,6 +571,7 @@ ExprTree *Parser::parseQuery(Tok op) {
 ExprTree *Parser::parseNew(const Token *first, bool is_global) {
   auto *n = arena.create<Allocation>();
   n->is_global = is_global;
+  const Restore<decltype(invented)> no_auto(invented, nullptr);
   DepthMask mask = 0;
   {
     const InBrackets brackets(*this);
@@ -534,13 +586,15 @@ ExprTree *Parser::parseNew(const Token *first, bool is_global) {
       SmallVector<ExprTree *> placement;
       if (!parseList(placement, Tok::RParen))
         return nullptr;
-      n->placement = save(placement), n->has_placement = true;
+      n->placement = save(placement);
       mask |= maskOfList(placement);
     }
     if (accept(Tok::LParen)) {
       n->type = parseTypeName();
       if (!n->type || !expect(Tok::RParen))
         return nullptr;
+      if (at(Tok::LBracket) && !peek().is(Tok::LBracket))
+        find(t, "expression cannot be followed by a postfix '[' operator; add parentheses");
     } else {
       n->type = parseTypeName(/*is_new=*/true);
       if (!n->type)
@@ -563,7 +617,7 @@ ExprTree *Parser::parseNew(const Token *first, bool is_global) {
     }
   }
   mask |= n->type->mask;
-  if (at(Tok::LBrace)) {
+  if (atBracedList()) {
     ExprTree *list = parseBracedList();
     if (!list)
       return nullptr;
@@ -611,17 +665,17 @@ ExprTree *Parser::parsePostfix(ExprTree *e) {
       const uint32_t callee_at = e->extent.at;
       e = exprTree(ExprKind::Call, first, first, e);
       e->extent.at = callee_at;
-      e->list = save(args), e->mask |= maskOfList(args);
-      if (e->a->kind == ExprKind::Name)
-        e->a->name->has_known_operands =
-            std::ranges::all_of(e->list, [&](const ExprTree *arg) { return hasKnownType(*arg); }) &&
-            !(e->a->mask & ~UsesFrame);
+      e->setList(save(args)), e->mask |= maskOfList(args);
+      if (e->a()->kind == ExprKind::Name)
+        e->a()->name->has_known_operands =
+            std::ranges::all_of(e->list(), [&](const ExprTree *arg) { return hasKnownType(*arg); }) &&
+            !(e->a()->mask & ~UsesFrame);
       // Nothing may ever make an instance that would say so.
-      if (depth && e->a->kind == ExprKind::Name && isUndeclared(*e->a->name) &&
-          std::ranges::all_of(e->list, [](const ExprTree *a) { return isPlainValue(*a); })) {
-        if (u.isBroken(e->a->name->id))
+      if (depth && e->a()->kind == ExprKind::Name && isUndeclared(*e->a()->name) &&
+          std::ranges::all_of(e->list(), [](const ExprTree *a) { return isPlainValue(*a); })) {
+        if (isBroken(*e->a()->name))
           return failSilently();
-        if (!note(&tokens[base + e->a->name->extent.at], missing(*e->a->name)))
+        if (!note(&tokens[base + e->a()->name->extent.at], missing(*e->a()->name)))
           return nullptr;
         e = invalidTree(first);
       }
@@ -650,7 +704,7 @@ ExprTree *Parser::parsePostfix(ExprTree *e) {
           return nullptr;
       }
       e = exprTree(ExprKind::Subscript, first, at_token, e);
-      e->list = save(index), e->mask |= maskOfList(index);
+      e->setList(save(index)), e->mask |= maskOfList(index);
       break;
     }
     case Tok::Dot:
@@ -835,7 +889,7 @@ ExprTree *Parser::parseTrait() {
   if (!expect(Tok::RParen))
     return nullptr;
   ExprTree *e = exprTree(ExprKind::Trait, first);
-  e->trait = trait, e->types = save(types), e->mask = mask;
+  e->trait = trait, e->setTypes(save(types)), e->mask = mask;
   return e;
 }
 
@@ -863,7 +917,7 @@ ExprTree *Parser::parseNamedCast() {
 // T(args) and T{args}
 ExprTree *Parser::parseConstruct(TypeTree *type, const Token *first) {
   SmallVector<ExprTree *> args;
-  const bool is_list = at(Tok::LBrace);
+  const bool is_list = atBracedList();
   if (is_list) {
     ExprTree *list = parseBracedList();
     if (!list)
@@ -876,7 +930,7 @@ ExprTree *Parser::parseConstruct(TypeTree *type, const Token *first) {
     return expected("'(' for function-style cast or type construction");
   }
   ExprTree *e = exprTree(ExprKind::Construct, first);
-  e->type = type, e->is_list = is_list, e->list = save(args);
+  e->type = type, e->is_list = is_list, e->setList(save(args));
   e->mask = type->mask | maskOfList(args);
   return e;
 }
@@ -940,7 +994,7 @@ ExprTree *Parser::parseBuiltin() {
         if (!index || !expect(Tok::RBracket))
           return nullptr;
         a = exprTree(ExprKind::Subscript, first, at_token, a);
-        a->list = save(std::vector<ExprTree *>{index}), a->mask |= index->mask;
+        a->setList(save(std::vector<ExprTree *>{index})), a->mask |= index->mask;
       } else {
         break;
       }
@@ -957,7 +1011,7 @@ ExprTree *Parser::parseBuiltin() {
     if (!a.type || !expect(Tok::Comma) || !(b.type = parseTypeName()))
       return nullptr;
     e = exprTree(ExprKind::TypesCompatible, first);
-    e->types = save(std::vector<ArgTree>{a, b}), e->mask = a.type->mask | b.type->mask;
+    e->setTypes(save(std::vector<ArgTree>{a, b})), e->mask = a.type->mask | b.type->mask;
     break;
   }
   case Tok::BuiltinChooseExpr: {
@@ -1015,7 +1069,7 @@ ExprTree *Parser::parseGeneric() {
   if (!expect(Tok::RParen))
     return nullptr;
   ExprTree *e = exprTree(ExprKind::Generic, first, first, a);
-  e->type = type, e->choices = save(choices), e->mask = mask;
+  e->type = type, e->setChoices(save(choices)), e->mask = mask;
   return e;
 }
 
@@ -1032,7 +1086,8 @@ bool Parser::checkOwnMember(const NameTree &n) {
   auto &owner = *as<ClassTree>(c->owner);
   Class *in = nullptr;
   bool may_be_in_base = owner.function != nullptr;
-  if (may_be_in_base || findInTree(owner, n.id, Want::Any, in, may_be_in_base) || may_be_in_base || u.isBroken(n.id))
+  if (may_be_in_base || findInTree(owner, n.id, Want::Any, in, may_be_in_base) || may_be_in_base || u.isBroken(n.id) ||
+      u.isBroken(owner.name))
     return true;
   std::string args;
   if (owner.tmpl && !owner.tmpl->is_specialization)
@@ -1055,7 +1110,27 @@ static bool namesConsteval(const Symbol &s) {
   return (f.specifiers && f.specifiers->is_consteval) || (f.definition ? f.definition : &f)->names_consteval;
 }
 
+// Most names in C are of variables and functions that are declared. Null for others, and then nothing is read.
+ExprTree *Parser::parseKnownName() {
+  const Token *const first = t;
+  Class *in;
+  Symbol *const s = lookupWord(first, in);
+  if (!s || (s->kind != SymbolKind::Variable && s->kind != SymbolKind::Function && s->kind != SymbolKind::Enumerator) ||
+      (peek().is(Tok::LParen) && first->ident->name.starts_with("__")))
+    return nullptr;
+  next();
+  NameTree *const n = arena.create<NameTree>();
+  n->id = first->ident, n->symbol = s, n->from = scope, n->order = u.num_orders;
+  n->extent = extent(first), n->mask = maskOf(s);
+  ExprTree *const e = arena.create<ExprTree>();
+  e->kind = ExprKind::Name, e->name = n, e->extent = n->extent, e->mask = n->mask;
+  return e;
+}
+
 ExprTree *Parser::parsePrimary() {
+  if (!lang.isCXX() && at(Tok::Identifier))
+    if (ExprTree *const e = parseKnownName())
+      return e;
   const Token *const first = t;
   auto leaf = [&](ExprKind kind) {
     next();
@@ -1106,7 +1181,7 @@ ExprTree *Parser::parsePrimary() {
   case Tok::FunctionName:
   case Tok::PrettyFunction: {
     ExprTree *e = leaf(ExprKind::FunctionName);
-    e->op = first->kind, e->mask = listsBelow(depth) | (function ? UsesFrame : 0);
+    e->op = first->kind, e->function = body, e->mask = body ? listsBelow(body->depth) | UsesFrame : 0;
     return e;
   }
   case Tok::LParen:
@@ -1172,7 +1247,7 @@ ExprTree *Parser::parsePrimary() {
       t = end->is(Tok::LBrace) || end->is(Tok::LParen) ? after(end) : end;
       return invalidTree(first);
     }
-    if (function && n->symbol && !function->names_consteval)
+    if (lang.isCXX() && function && n->symbol && !function->names_consteval)
       function->names_consteval = namesConsteval(*n->symbol);
     if (n->symbol && n->function_kind == FunctionKind::Plain && namesType(n->symbol)) {
       const Symbol *s = targetOf(n->symbol);
@@ -1180,13 +1255,15 @@ ExprTree *Parser::parsePrimary() {
       TypeTree *type = typeTree(is_deduced ? TypeTreeKind::Deduced : TypeTreeKind::Name, first);
       type->name = n, type->mask = n->mask, type->extent.at = n->extent.at;
       if (!at(Tok::LParen) && !at(Tok::LBrace))
-        return fail(t, "unexpected type name '" + std::string(n->id->name) + "': expected expression");
+        return u.isAnyBroken({n->id}, /*is_lookup=*/false)
+                   ? failSilently()
+                   : fail(t, "unexpected type name " + quoted(n->id) + ": expected expression");
       return parseConstruct(type, first);
     }
     // Only the types of arguments, or the compiler, can know it.
     if (!at(Tok::LParen) && isUndeclared(*n)) {
       const Token *const word = &tokens[base + n->extent.at];
-      if (u.isBroken(n->id))
+      if (isBroken(*n))
         return failSilently();
       const std::string message = !at(Tok::Identifier) ? missing(*n)
                                   : n->isQualified()   ? missingName(*n, "type")
@@ -1203,10 +1280,13 @@ ExprTree *Parser::parsePrimary() {
   default:
     break;
   }
-  if (!startsType())
+  if (!lang.isCXX() || isStorageWord(t->kind) || t->isQualifier() || at(Tok::Struct) || at(Tok::Class) ||
+      at(Tok::Union) || at(Tok::Enum) || at(Tok::Complex) || at(Tok::Atomic) || !startsType())
     return expected("expression");
+  // auto(x) and new auto(x) are no parameters of a template.
+  const Restore<decltype(invented)> no_auto(invented, nullptr);
   Specifiers s;
-  if (!parseSpecifiers(s, /*is_type_only=*/true))
+  if (!parseSpecifiers(s, /*is_type_only=*/true, /*may_lack_type=*/false, Typename::ByScope, /*is_single=*/true))
     return nullptr;
   return parseConstruct(s.type, first);
 }
@@ -1237,6 +1317,7 @@ ExprTree *Parser::parseConstraint() {
 }
 
 ExprTree *Parser::parseRequires() {
+  const Restore<bool> operand(is_unevaluated, true);
   const Token *const first = t;
   next();
   auto *r = arena.create<RequiresTree>();
@@ -1257,6 +1338,8 @@ ExprTree *Parser::parseRequires() {
     if (!parseParams(*f, type))
       return nullptr;
     r->params = type.params;
+    if (const auto p = std::ranges::find_if(type.params, &ParamTree::is_object); p != type.params.end())
+      find(&tokens[base + (*p)->extent.first], "a requires expression cannot have an explicit object parameter");
     for (const ParamTree *p : type.params)
       mask |= p->type->mask;
   }
@@ -1514,9 +1597,12 @@ ExprTree *Parser::parseLambda() {
   std::vector<AttributeTree> attributes;
   parseAttributes(attributes);
   if (accept(Tok::LParen)) {
-    l->has_params = true;
+    const size_t num_written = params.size();
     if (!parseParams(*f, *type))
       return nullptr;
+    checkObjectIsFirst(f->params, "lambda");
+    if (lang.standard < LangOptions::CXX14 && params.size() > num_written)
+      find(&tokens[base + params[num_written]->extent.first], "'auto' not allowed in lambda parameter before C++14");
   }
   invented = nullptr;
   if (at(Tok::Attribute))
@@ -1531,7 +1617,7 @@ ExprTree *Parser::parseLambda() {
   parseAttributes(attributes, AttributePlaces::OnChunk);
   TypeTree *result;
   if (accept(Tok::Arrow)) {
-    l->has_result = type->has_trailing_result = true;
+    type->has_trailing_result = true;
     if (!(result = parseTypeName(/*is_new=*/false, /*place=*/"")))
       return nullptr;
   } else {

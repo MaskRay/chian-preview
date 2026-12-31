@@ -11,6 +11,13 @@ constexpr uint32_t max_sums = 10;
 // Of the ops that compute a value from the counters.
 constexpr uint32_t max_size = 32;
 
+// Whether an index with this scale is multiplied, not shifted or added to itself. x86-64 cannot shift it by more than 3
+// bits in an address.
+static bool needsProduct(uint32_t scale, bool is_arm) {
+  const uint32_t odd = scale >> std::countr_zero(scale);
+  return (scale > 8 && !is_arm) || (odd != 1 && odd != 3 && odd != 5 && odd != 9);
+}
+
 // Whether `v` is linear in the counters of the loop, given that of its operands.
 StrengthReduction::Value StrengthReduction::classify(const Func &f, OpId op) const {
   const Op &def = f[op];
@@ -355,6 +362,38 @@ bool StrengthReduction::eliminatePointers(Func &f, BlockId header) {
   return changed;
 }
 
+// Computes a counter that only addresses use from another one with the same step. What their starts differ by can
+// become a part of the addresses.
+bool StrengthReduction::joinCounters(Func &f, BlockId header) {
+  findVariables(f, header);
+  bool changed = false;
+  for (Variable &v : counters) {
+    const OpId next = f.operand(v.phi, latch);
+    bool is_index = f.hasOneUse(next);
+    for (UseRef u : f.uses(v.phi))
+      is_index &= u.user == next || (f[u.user].opc == Opcode::GEP && isInvariant(f, f.operand(u.user, 0)));
+    if (!is_index)
+      continue;
+    for (Variable by : counters)
+      if (by.phi != v.phi && by.phi != OpId::None && by.step == v.step && f[by.phi].type == f[v.phi].type) {
+        const TypeId t = f[v.phi].type;
+        const OpId operands[] = {by.phi,
+                                 emit(f, Opcode::Sub, t, {f.operand(v.phi, !latch), f.operand(by.phi, !latch)})};
+        const OpId sum = f.create(Opcode::Add, t, 0, operands);
+        f.attachments[sum].loc = f.attachments[v.phi].loc;
+        f.insertBefore(firstNonPhi(f, header), sum);
+        f.replaceAllUses(v.phi, sum);
+        f.moveRecords(v.phi, sum);
+        f.erase(v.phi);
+        f.erase(next);
+        v.phi = OpId::None;
+        changed = true;
+        break;
+      }
+  }
+  return changed;
+}
+
 bool StrengthReduction::run(Func &f) {
   dt.require(f);
   li.require(f, dt);
@@ -379,6 +418,7 @@ bool StrengthReduction::run(Func &f) {
       continue;
     emitted.clear();
     changed |= eliminatePointers(f, header);
+    changed |= joinCounters(f, header);
     const uint32_t last = dt.number[f.preds(header)[latch]];
     while (values.size() != f.numOps())
       values.push(temp, {});
@@ -402,7 +442,9 @@ bool StrengthReduction::run(Func &f) {
         const Value &x = values[op];
         if (!x.isLinear() || !dt.dominates(i, last))
           continue;
-        if (f[op].opc == Opcode::Mul && x.has_product)
+        if (x.has_product ? f[op].opc == Opcode::Mul
+                          : f[op].opc == Opcode::GEP && values[f.operand(op, 1)].isLinear() &&
+                                needsProduct(f[op].extra, m.target.isAArch64()))
           products.push(temp, op);
         if (f[op].opc == Opcode::GEP && x.has_rest && x.counter != OpId::None && x.factor <= 8 &&
             std::has_single_bit(x.factor))

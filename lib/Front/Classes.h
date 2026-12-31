@@ -109,7 +109,11 @@ struct Classes : Part {
   // using Base::Base; makes a constructor for each one of the base: those that are no templates are in Class::implicit.
   bool inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc loc);
   Fn *inheritConstructor(Class &c, Function &g, SourceLoc loc);
+  // The constructor that a call of an inherited one with arguments for its "..." uses.
+  Function &passingOn(const Cx &cx, Function &f, std::span<const NodeId> args);
   Function *inheritedFor(const Function &f, const Record &base);
+  size_t countInherited(const Function &f, SmallVector<const Record *> &known) const;
+  bool checkInherited(const Cx &cx, const Function &f, SourceLoc loc);
   // Another function like `g`, without a body. The tree is still that of `g`, for default arguments and constraints.
   Fn *cloneFunction(const Function &g, SourceLoc loc);
 
@@ -150,6 +154,10 @@ private:
   Fn &createLambdaConversion(Class &c, Function &op);
   SmallVector<Function *> declareImplicitEqual(Class &c);
   bool checkFinalOverriders(const Cx &cx, const Record &r);
+  // In the order in which they were completed: how far a result is adjusted decides the number of its function.
+  OwnedVec<Class *> numbered_later;
+  bool isNumberedLater(const Record &r) const { return std::ranges::find(numbered_later, &r) != numbered_later.end(); }
+  void numberAgain();
   bool findTargets(const Cx &cx, Record &r, std::span<const MemberInitTree> trees, MemberInits &inits);
   NodeId memberValue(const Cx &cx, QualType type, const MemberInits::Given &given, bool is_base = false);
   bool initializeFields(const Cx &cx, const Record &r, NodeId object, const MemberInits &inits, NodeId other,

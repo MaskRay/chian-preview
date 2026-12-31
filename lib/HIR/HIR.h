@@ -20,7 +20,7 @@ enum class NodeKind : uint8_t {
   Load,
   // a: an array or function; the result points to it or its first element.
   Decay,
-  // Between scalars, or anything to void.
+  // Between scalars, or anything to void. extra: the CastRule of constant expressions.
   Cast,
   // An array of a's type to one of the same size, or a vector to another type.
   BitCast,
@@ -48,6 +48,7 @@ enum class NodeKind : uint8_t {
   Rem,
   Add,
   Sub,
+  // extra: 1 if the left operand has a sign and the standard is older than C++20.
   Shl,
   Shr,
   And,
@@ -90,8 +91,8 @@ enum class NodeKind : uint8_t {
   LabelAddress,
 
   // Expressions of C++.
-  // decl: the first declaration of the name, a: the object it is a member of, or None, b: number in
-  // Body::template_args + 1, or 0. extra: OverloadFlags.
+  // decl: the first declaration of the name, a: the object it is a member of, or None, b: the number of the
+  // set in the front end. extra: OverloadFlags.
   OverloadSet,
   // b, c: the values in Body::lists.
   BracedList,
@@ -135,6 +136,8 @@ enum class NodeKind : uint8_t {
   VTableAddress,
   // a: a comparison of three ways of scalars: b: the type of the result.
   ThreeWay,
+  // a: number in Body::awaits. The result is that of its resume.
+  Await,
 
   // Statements. An expression is one, too.
   // extra: 1 for [[fallthrough]].
@@ -165,7 +168,7 @@ enum class NodeKind : uint8_t {
   IndirectGoto,
   Break,
   Continue,
-  // a: the value or None. extra: 1 if it is a copy of the variable in the place of the result; constants need it.
+  // a: the value or None. extra: ReturnFlags.
   Return,
   // decl: a local variable, a: its initializer or None, b: its size in bytes if its type is variable.
   Declare,
@@ -186,6 +189,10 @@ enum class NodeKind : uint8_t {
   Handler,
   // decl: a variable with static storage, a: its value or None, for the initialization at run time.
   GuardedInit,
+  // a: the call of return_value or return_void, or None. The coroutine goes on with its last await.
+  CoReturn,
+  // a: what the source has as the body; the rest is in Body::coroutine.
+  CoroutineBody,
 };
 
 inline bool isExpression(NodeKind k) { return k < NodeKind::Null; }
@@ -254,8 +261,20 @@ enum ConstructFlags : uint16_t {
   ZeroFirst = 1,
   // The object is a base of another.
   BaseVariant = 2,
-  // The arguments are the elements of an initializer list, for messages.
-  ListInit = 4,
+};
+enum ReturnFlags : uint16_t {
+  // It is a copy of the variable in the place of the result; constants need it.
+  ReturnInPlace = 1,
+  // It is a Call that takes the place of the function.
+  ReturnTailCall = 2,
+};
+enum CastRule : uint16_t {
+  AnyCast,
+  ReinterpretCast,
+  // The address of what __builtin_bit_cast reads.
+  CastOfBits,
+  // Before C++26, only the standard library may do it.
+  CastFromVoid,
 };
 enum DeleteFlags : uint16_t {
   DeleteArray = 1,
@@ -316,7 +335,7 @@ struct AsmStatement {
   std::string_view text;
   std::span<AsmOperand> outputs, inputs;
   std::span<std::string_view> clobbers;
-  bool is_volatile, is_goto;
+  bool is_goto;
   // Only the text, in which % has no meaning.
   bool is_basic;
 
@@ -341,6 +360,43 @@ struct HandlerInfo {
   NodeId init, object;
 };
 
+// co_await. The nodes behind `awaiter`, which is the address of an object, use `object`, an Opaque for it.
+struct AwaitInfo {
+  NodeId awaiter, object;
+  // A bool: whether the coroutine goes on at once.
+  NodeId ready;
+  // Nothing, a bool that is false if the coroutine goes on, or the address of the frame that is resumed next.
+  NodeId suspend;
+  NodeId resume;
+};
+
+// What a coroutine does around its statements. Its parameters are copied to the frame, and the body uses the copies.
+struct Coroutine {
+  // An Opaque for the address of the frame.
+  NodeId frame = NodeId::None;
+  // Declares of the copies.
+  std::span<const NodeId> params = {};
+  const Variable *promise = nullptr;
+  // The Declare of the promise.
+  NodeId promise_declaration = NodeId::None;
+  // If the object that promise.get_return_object() gives is not the result itself: its Declare, or an expression.
+  NodeId return_object = NodeId::None;
+  // A Return. Without a return_object its value is that object. None: the function returns nothing.
+  NodeId result = NodeId::None;
+  // Awaits, as full-expressions.
+  NodeId initial_suspend = NodeId::None, final_suspend = NodeId::None;
+  // promise.unhandled_exception(), or None without exceptions.
+  NodeId unhandled_exception = NodeId::None;
+  // The CoReturn at the end of the body, or None: the program must not get there.
+  NodeId fallthrough = NodeId::None;
+  // The function that gets the size of the frame and then `placement`. If `failure`, a Return, is not None, it may
+  // return null, and then the function returns that.
+  const Function *allocate = nullptr, *deallocate = nullptr;
+  std::span<const NodeId> placement = {};
+  NodeId failure = NodeId::None;
+  bool frees_with_size = false;
+};
+
 struct Scope {
   uint32_t parent;
   uint32_t depth;
@@ -358,12 +414,19 @@ public:
   OwnedVec<Scope> scopes;
   OwnedVec<NewInfo> news;
   OwnedVec<HandlerInfo> handlers;
-  OwnedVec<std::span<const TemplateArg>> template_args;
+  OwnedVec<AwaitInfo> awaits;
   // The statement of the function, or None.
   NodeId root = NodeId::None;
   // Labels whose address is taken.
   OwnedVec<const Label *> taken_labels;
   bool has_computed_goto = false;
+  // Jumps can leave expressions.
+  bool has_statement_expression = false;
+  // Null unless it is that of a coroutine.
+  Coroutine *coroutine = nullptr;
+  // throw(X): only exceptions of the types in `thrown` get out; std::unexpected() is called for others.
+  bool limits_exceptions = false;
+  OwnedVec<QualType> thrown;
 
   Node &operator[](NodeId n) { return nodes[n]; }
   const Node &operator[](NodeId n) const { return nodes[n]; }
@@ -373,8 +436,10 @@ public:
   std::span<const Init> initsOf(const Node &n) const { return inits.slice(uint32_t(n.b), uint32_t(n.c)); }
   void clear() {
     nodes.clear(), lists.clear(), inits.clear(), strings.clear(), assembly.clear(), scopes.clear();
-    news.clear(), handlers.clear(), template_args.clear();
-    taken_labels.clear(), has_computed_goto = false;
+    news.clear(), handlers.clear(), awaits.clear();
+    coroutine = nullptr;
+    taken_labels.clear(), has_computed_goto = false, has_statement_expression = false;
+    thrown.clear(), limits_exceptions = false;
     root = NodeId::None;
   }
 };

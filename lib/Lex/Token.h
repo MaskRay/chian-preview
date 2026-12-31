@@ -47,17 +47,17 @@ using SourceLoc = uint32_t;
   X(BuiltinVaArg, "__builtin_va_arg", All) X(BuiltinOffsetof, "__builtin_offsetof", All)                              \
   X(BuiltinTypesCompatible, "__builtin_types_compatible_p", C) X(BuiltinChooseExpr, "__builtin_choose_expr", All)     \
   X(BuiltinConvertVector, "__builtin_convertvector", All) X(BuiltinBitCast, "__builtin_bit_cast", All)                \
-  X(True, "true", CXXOrC23) X(False, "false", CXXOrC23) X(Nullptr, "nullptr", CXX11OrC23)                             \
-  X(Constexpr, "constexpr", CXX11OrC23) X(BoolCXX, "bool", CXXOrC23)                                                    \
-  X(WChar, "wchar_t", CXX) X(Char8, "char8_t", CXX20) X(Char16, "char16_t", CXX11) X(Char32, "char32_t", CXX11)       \
+  X(True, "true", CXXOrC23) X(False, "false", CXXOrC23) X(Nullptr, "nullptr", CXXOrC23)                             \
+  X(Constexpr, "constexpr", CXXOrC23) X(BoolCXX, "bool", CXXOrC23)                                                    \
+  X(WChar, "wchar_t", CXX) X(Char8, "char8_t", CXX20) X(Char16, "char16_t", CXX) X(Char32, "char32_t", CXX)       \
   X(Catch, "catch", CXX) X(Class, "class", CXX) X(ConstCast, "const_cast", CXX) X(Delete, "delete", CXX)              \
   X(DynamicCast, "dynamic_cast", CXX) X(Explicit, "explicit", CXX) X(Export, "export", CXX) X(Friend, "friend", CXX)  \
   X(Mutable, "mutable", CXX) X(Namespace, "namespace", CXX) X(New, "new", CXX) X(Operator, "operator", CXX)           \
   X(Private, "private", CXX) X(Protected, "protected", CXX) X(Public, "public", CXX)                                  \
   X(ReinterpretCast, "reinterpret_cast", CXX) X(StaticCast, "static_cast", CXX) X(Template, "template", CXX)          \
   X(This, "this", CXX) X(Throw, "throw", CXX) X(Try, "try", CXX) X(Typeid, "typeid", CXX)                             \
-  X(Typename, "typename", CXX) X(Using, "using", CXX) X(Virtual, "virtual", CXX) X(Decltype, "decltype", CXX11)       \
-  X(Noexcept, "noexcept", CXX11) X(Concept, "concept", CXX20) X(Requires, "requires", CXX20)                          \
+  X(Typename, "typename", CXX) X(Using, "using", CXX) X(Virtual, "virtual", CXX) X(Decltype, "decltype", CXX)       \
+  X(Noexcept, "noexcept", CXX) X(Concept, "concept", CXX20) X(Requires, "requires", CXX20)                          \
   X(Consteval, "consteval", CXX20) X(Constinit, "constinit", CXX20) X(CoAwait, "co_await", CXX20)                     \
   X(CoReturn, "co_return", CXX20) X(CoYield, "co_yield", CXX20)
 
@@ -69,8 +69,8 @@ using SourceLoc = uint32_t;
   X(Restrict, "__restrict__", All) X(Asm, "__asm", All) X(Asm, "__asm__", All) X(Typeof, "__typeof", All)             \
   X(Typeof, "__typeof__", All) X(TypeofUnqual, "__typeof_unqual", All) X(TypeofUnqual, "__typeof_unqual__", All)      \
   X(Attribute, "__attribute", All) X(Alignof, "__alignof", All) X(Alignof, "__alignof__", All)                        \
-  X(Alignof, "alignof", CXX11OrC23) X(Alignas, "alignas", CXX11OrC23) X(StaticAssert, "static_assert", CXX11OrC23)    \
-  X(ThreadLocal, "thread_local", CXX11OrC23) X(Complex, "__complex", All) X(Complex, "__complex__", All)              \
+  X(Alignof, "alignof", CXXOrC23) X(Alignas, "alignas", CXXOrC23) X(StaticAssert, "static_assert", CXXOrC23)    \
+  X(ThreadLocal, "thread_local", CXXOrC23) X(Complex, "__complex", All) X(Complex, "__complex__", All)              \
   X(Nullability, "_Nullable", All) X(Nullability, "_Null_unspecified", All) X(Nullability, "_Nullable_result", All)      \
   X(Nullability, "__ob_wrap", All) X(Nullability, "__ob_trap", All) X(Extern, "__private_extern__", All)              \
   X(Real, "__real", All) X(Imag, "__imag", All)                                                                      \
@@ -118,9 +118,8 @@ struct Identifier {
   mutable bool names_parameter;
   // How many declarations of namespaces with the name were not read yet, for the parser.
   mutable uint32_t num_waiting;
-  // The innermost declaration, for the semantic analysis. The text of an expression that depends on template
-  // parameters has its hir::EncodedText as the tag.
-  void *decl, *tag;
+  // C: the name "struct X" of X. The text of an expression that depends on template parameters: its hir::EncodedText.
+  void *tag;
 };
 
 struct Token {
@@ -217,10 +216,11 @@ public:
 };
 
 struct LangOptions {
-  enum Standard : uint8_t { C99, C11, C17, C23, CXX98, CXX11, CXX14, CXX17, CXX20, CXX23, CXX26 };
+  enum Standard : uint8_t { C99, C11, C17, C23, CXX11, CXX14, CXX17, CXX20, CXX23, CXX26 };
   Standard standard = C17;
   bool gnu = true;
-  bool isCXX() const { return standard >= CXX98; }
+  bool isCXX() const { return standard >= CXX11; }
+  bool hasRawStrings() const { return gnu || isCXX(); }
 };
 
 // Gives the keywords of the language their kinds.

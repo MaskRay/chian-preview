@@ -42,7 +42,7 @@ bool Parser::matchLists(const NameTree *n, std::vector<TemplateList> &lists, boo
     while (c && !is_special(c->tree ? c->tree->tmpl : nullptr)) {
       if (c->tmpl)
         classes.push_back({nullptr, c, nullptr});
-      c = c->scope && c->scope->kind == DeclScope::Class ? static_cast<const Class *>(c->scope->owner) : nullptr;
+      c = c->scope && c->scope->kind == DeclScope::Class ? as<Class>(c->scope->owner) : nullptr;
     }
   };
   auto add_trees = [&](const ClassTree *c) {
@@ -198,7 +198,7 @@ void Parser::checkParams(TemplateParamTrees params, const TemplateTree *old, Par
 }
 
 static bool hasDefault(const Symbol &tmpl, const TemplateParamTree &p, size_t i) {
-  const TemplateTree *d = tmpl.kind == SymbolKind::Template ? static_cast<const TemplateTree *>(tmpl.tree) : nullptr;
+  const TemplateTree *d = tmpl.kind == SymbolKind::Template ? as<TemplateTree>(tmpl.tree) : nullptr;
   for (d = d && d->last ? d->last : d; d; d = d->previous)
     if (i < d->params.size() && d->params[i]->has_default)
       return true;
@@ -284,7 +284,9 @@ void Parser::checkArgs(NameTree &n, unsigned num_in_front) {
             "template argument for template template parameter must be a class template or type alias template");
     }
   }
-  if (next < params.size() && !params[next]->is_pack && !hasDefault(*s, *params[next], next))
+  // A using-declaration finds the template without a definition that waits.
+  if (next < params.size() && !params[next]->is_pack && !hasDefault(*s, *params[next], next) &&
+      !(s->kind == SymbolKind::Template && u.readDefinitions(s->tree) && hasDefault(*s, *params[next], next)))
     wrong_number("few");
 }
 
@@ -308,7 +310,7 @@ void Parser::addPartial(TemplateTree &tt, const Token *at) {
   as<TemplateTree>(tt.primary->tree)->partials.push_back(&tt, arena);
   // Deductions::checkPartial looks at it even if nothing uses the template.
   if (u.options.reads_all && !u.diags.sources.isSystem(at->loc))
-    u.unnamed.push_back(&tt);
+    u.unnamed.push(&tt);
 }
 
 //===----------------------------------------------------------------------===//
@@ -394,6 +396,16 @@ static bool hasSameTypes(const TemplateTree &a, const TemplateTree &b) {
   });
 }
 
+// In a class template its arguments decide whether two constraints are the same, but not whether there are any.
+bool Parser::checkConstrained(const TemplateTree &old, const TemplateTree &later, const Token *at) {
+  if (!old.requires_clause != !later.requires_clause)
+    return reject(at, "requires clause differs in template redeclaration");
+  return std::ranges::equal(
+             old.params, later.params, {}, [](const TemplateParamTree *p) { return !p->constraint; },
+             [](const TemplateParamTree *p) { return !p->constraint; }) ||
+         reject(at, "type constraint differs in template redeclaration");
+}
+
 // Whether `later` can declare the template `s` again, which has the same name and is of the same kind.
 bool Parser::checkAgain(Symbol &s, TemplateTree &later) {
   const TemplateTree &old = *as<TemplateTree>(s.tree);
@@ -401,10 +413,12 @@ bool Parser::checkAgain(Symbol &s, TemplateTree &later) {
     return true;
   if (!checkSameParams(old.params, later.params, &tokens[later.base + later.extent.first]))
     return false;
+  const Token *at = &tokens[later.base + later.extent.at];
+  if ((old.depth || later.depth) && !checkConstrained(old, later, at))
+    return false;
   const bool is_class_or_variable = later.pattern && later.pattern->kind != DeclTreeKind::Typedef;
   if (old.depth || later.depth || (is_class_or_variable && hasSameTypes(old, later)))
     return true;
-  const Token *at = &tokens[later.base + later.extent.at];
   const std::string message = u.templates.differenceOf(s, later, at);
   return message.empty() || reject(at, message);
 }
@@ -413,14 +427,14 @@ bool Parser::checkAgain(Symbol &s, TemplateTree &later) {
 bool Parser::checkVisibility(const ClassTree &old, const ClassTree &later, const Token *at) {
   auto visibility_of = [&](const ClassTree &c) -> uint8_t {
     Attributes a;
-    if (std::ranges::none_of(c.attributes, [](const AttributeTree &t) {
+    if (std::ranges::none_of(c.attributes(), [](const AttributeTree &t) {
           return t.name && (t.name->name == "visibility" || t.name->name == "__visibility__");
         }))
       return 0;
-    Errors errors;
+    Errors errors(u);
     Cx cx;
     cx.errors = &errors, cx.base = &tokens[c.base];
-    u.type_trees.attributesOf(cx, c.attributes, a);
+    u.type_trees.attributesOf(cx, c.attributes(), a);
     return a.own_visibility;
   };
   const uint8_t x = visibility_of(later), y = x ? visibility_of(old) : 0;
@@ -434,7 +448,7 @@ bool Parser::checkVisibility(const ClassTree &old, const ClassTree &later, const
 static const Scope *realOf(const Scope *s) {
   while (s->kind == Scope::TemplateParams)
     s = s->parent;
-  return s->real ? s->real : s;
+  return s->real() ? s->real() : s;
 }
 
 static bool encloses(const Scope *outer, const Scope *s) {
@@ -451,8 +465,21 @@ static bool isSetOf(const Scope *outer, const Scope *s) {
 }
 
 static std::string quotedName(const Scope &s) {
-  const Identifier *name = s.owner ? s.owner->name : s.entity ? s.entity->name : nullptr;
+  const Identifier *name = s.owner ? s.owner->name : s.entity() ? s.entity()->name : nullptr;
   return "'" + (name ? std::string(name->name) : "(anonymous namespace)") + "'";
+}
+
+static std::string notEnclosed(const std::string &name, const Scope &here, const Scope &home) {
+  return !home.parent ? "definition or redeclaration of '" + name + "' cannot name the global scope"
+                      : "cannot define or redeclare '" + name + "' here because namespace " + quotedName(here) +
+                            " does not enclose namespace " + quotedName(home);
+}
+
+// `n`: of a declarator or tag in `here`, whose scope is entered if it is not the global one.
+bool Parser::checkEnclosed(const NameTree &n, const std::string &name, const Scope &here, const Token *at) {
+  const Scope *const from = realOf(&here), *const home = n.scope() || n.type() ? realOf(scope) : &u.global;
+  return trial_depth || from->kind != Scope::Namespace || encloses(from, home) ||
+         complain(at, notEnclosed(name, *from, *home));
 }
 
 // A specialization of `s` behind `list` is in a namespace around it. `what`: of what kind it is.
@@ -472,9 +499,7 @@ bool Parser::checkPlace(const Symbol &s, const TemplateList &list, const NameTre
     return true;
   std::string message = std::string(what) + " specialization of " + name;
   if (is_qualified && !n->has_args && (is_function || s.kind == SymbolKind::Variable))
-    message = home == &u.global ? "definition or redeclaration of " + name + " cannot name the global scope"
-                                : "cannot define or redeclare " + name + " here because namespace " +
-                                      quotedName(*here) + " does not enclose namespace " + quotedName(*home);
+    message = notEnclosed(std::string(s.name->name), *here, *home);
   else if (home == &u.global)
     message += " must occur at global scope";
   else if (home->kind == Scope::Class)
@@ -499,13 +524,13 @@ bool Parser::checkInstantiation(const Symbol &s, const Scope *here, const NameTr
       return true;
   const DeclTree *of = patternOf(s);
   const bool is_variable = of && of->kind == DeclTreeKind::Variable, is_qualified = n.isQualified() || is_variable;
-  if (lang.standard < LangOptions::CXX11 || (is_qualified ? encloses(here, home) : isSetOf(here, home)))
+  if (is_qualified ? encloses(here, home) : isSetOf(here, home))
     return true;
   std::string name(s.name->name);
   Cx cx;
-  Errors quiet;
+  Errors quiet(u);
   cx.errors = &quiet, cx.base = &tokens[base];
-  if (std::vector<TemplateArg> args; is_variable && n.has_args && u.templates.argsOf(cx, n.args(), args))
+  if (ArgList args; is_variable && n.has_args && u.templates.argsOf(cx, n.args(), args))
     name += print(args);
   std::string message = "explicit instantiation of '";
   if (home == &u.global)
@@ -513,9 +538,9 @@ bool Parser::checkInstantiation(const Symbol &s, const Scope *here, const NameTr
   else if (is_qualified)
     message += name + "' not in a namespace enclosing " + quotedName(*home);
   else
-    message += (home->entity ? hir::qualifiedName(*home->entity) + "::" : "") + name + "' must occur in namespace " +
-               quotedName(*home);
-  return note(at, message);
+    message += (home->entity() ? hir::qualifiedName(*home->entity()) + "::" : "") + name +
+               "' must occur in namespace " + quotedName(*home);
+  return u.isAnyBroken({s.name}, /*is_lookup=*/false) || note(at, message);
 }
 
 // Behind the name of a concept.

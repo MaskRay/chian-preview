@@ -54,3 +54,13 @@ template <class T> struct R : T {
   }
 };
 S *s;
+// The types of typedefs that nothing has named yet.
+namespace packs {
+template <class T> struct A { typedef T t; };
+template <class... T> struct B : T... { using typename T::t...; }; // expected-error {{target of using declaration conflicts with declaration already in scope}}
+B<A<int>, A<const int>> b;
+B<A<int>> c;
+B<> d;
+template <class T, class U> struct C : T, U { using typename T::t; using typename U::t; }; // expected-error {{target of using declaration conflicts with declaration already in scope}}
+C<A<char>, A<const char>> e;
+} // namespace packs

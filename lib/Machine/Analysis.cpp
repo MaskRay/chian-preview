@@ -127,6 +127,9 @@ LoopTree::LoopTree(const MIFunction &f) {
   std::vector<bool> allowed(num_numbers);
   std::vector<Block *> post, stack;
   std::vector<std::pair<Loop *, std::vector<Block *>>> worklist;
+  // Where the members of each component begin in `members`.
+  std::vector<unsigned> begins;
+  std::vector<Block *> members;
   loops.emplace_back();
   // What the walk does not reach, the exit, is in no loop.
   block_loops.assign(num_numbers, &loops.front());
@@ -143,11 +146,13 @@ LoopTree::LoopTree(const MIFunction &f) {
     walkBlocks(remaining, [&](Block &b) { return allowed[b.number]; }, seen, nullptr, &post);
     // Kosaraju: against the edges, in reverse postorder. This finds each
     // component behind those that lead to it.
-    std::vector<std::vector<Block *>> components;
+    begins.assign(1, 0);
     for (Block *root : reverse(post)) {
       if (component[root->number] != no_component)
         continue;
-      component[root->number] = components.size();
+      const unsigned number = begins.size() - 1;
+      unsigned size = 1;
+      component[root->number] = number;
       stack.push_back(root);
       while (!stack.empty()) {
         Block *b = stack.back();
@@ -155,20 +160,24 @@ LoopTree::LoopTree(const MIFunction &f) {
         for (Block *pred : b->predecessors()) {
           if (!allowed[pred->number] || component[pred->number] != no_component)
             continue;
-          component[pred->number] = components.size();
+          component[pred->number] = number;
           stack.push_back(pred);
+          ++size;
         }
       }
-      components.emplace_back();
+      begins.push_back(begins.back() + size);
     }
+    // Behind this, begins[i] is where component i ends.
+    members.resize(remaining.size());
     for (Block *b : remaining) {
-      components[component[b->number]].push_back(b);
+      members[begins[component[b->number]]++] = b;
       allowed[b->number] = false;
       component[b->number] = no_component;
     }
-    for (std::vector<Block *> &members : components) {
-      Block *header = members.front();
-      if (members.size() == 1 && !is_contained(header->successors(), header)) {
+    for (unsigned i = 0, begin = 0; i + 1 != begins.size(); begin = begins[i++]) {
+      const auto blocks = ArrayRef<Block *>(members).slice(begin, begins[i] - begin);
+      Block *header = blocks.front();
+      if (blocks.size() == 1 && !is_contained(header->successors(), header)) {
         parent->members.push_back(header);
         block_loops[header->number] = parent;
         continue;
@@ -180,8 +189,7 @@ LoopTree::LoopTree(const MIFunction &f) {
       l.members.push_back(header);
       parent->members.push_back(&l);
       block_loops[header->number] = &l;
-      members.erase(members.begin());
-      worklist.push_back({&l, std::move(members)});
+      worklist.push_back({&l, std::vector<Block *>(blocks.begin() + 1, blocks.end())});
     }
   }
 
@@ -218,7 +226,7 @@ BranchProbabilities::BranchProbabilities(const LoopTree &lt) {
   SmallVector<uint64_t, 8> weights;
   probabilities.resize(lt.getRoot().getHeader()->getFunction().getNumBlockNumbers());
   for (Block *b : lt.getBlocks(lt.getRoot())) {
-    std::vector<double> &result = probabilities[b->number];
+    SmallVector<double, 2> &result = probabilities[b->number];
     unsigned num_outs = b->outs.size();
     if (num_outs < 2) {
       result.assign(num_outs, 1.0);

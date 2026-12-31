@@ -16,12 +16,11 @@ static bool parseStandard(std::string_view name, LangOptions &lang) {
   } names[] = {
       {"c99", LangOptions::C99},     {"c9x", LangOptions::C99},     {"c11", LangOptions::C11},
       {"c1x", LangOptions::C11},     {"c17", LangOptions::C17},     {"c18", LangOptions::C17},
-      {"c23", LangOptions::C23},     {"c2x", LangOptions::C23},     {"c++98", LangOptions::CXX98},
-      {"c++03", LangOptions::CXX98}, {"c++11", LangOptions::CXX11}, {"c++0x", LangOptions::CXX11},
-      {"c++14", LangOptions::CXX14}, {"c++1y", LangOptions::CXX14}, {"c++17", LangOptions::CXX17},
-      {"c++1z", LangOptions::CXX17}, {"c++20", LangOptions::CXX20}, {"c++2a", LangOptions::CXX20},
-      {"c++23", LangOptions::CXX23}, {"c++2b", LangOptions::CXX23}, {"c++26", LangOptions::CXX26},
-      {"c++2c", LangOptions::CXX26},
+      {"c23", LangOptions::C23},     {"c2x", LangOptions::C23},     {"c++11", LangOptions::CXX11},
+      {"c++0x", LangOptions::CXX11}, {"c++14", LangOptions::CXX14}, {"c++1y", LangOptions::CXX14},
+      {"c++17", LangOptions::CXX17}, {"c++1z", LangOptions::CXX17}, {"c++20", LangOptions::CXX20},
+      {"c++2a", LangOptions::CXX20}, {"c++23", LangOptions::CXX23}, {"c++2b", LangOptions::CXX23},
+      {"c++26", LangOptions::CXX26}, {"c++2c", LangOptions::CXX26},
   };
   lang.gnu = name.starts_with("gnu");
   std::string plain = lang.gnu ? "c" + std::string(name.substr(3)) : std::string(name);
@@ -121,6 +120,8 @@ static bool isIgnored(std::string_view arg) {
       "-fwrapv",
       "-fno-wrapv",
       "-fmath-errno",
+      "-fvisibility-inlines-hidden",
+      "-fno-visibility-inlines-hidden",
       "-fno-semantic-interposition",
       "-fsemantic-interposition",
       "-fno-lto",
@@ -193,8 +194,7 @@ static std::vector<IncludeDirectory> macOSDirectories(std::string sdk, bool has_
   return dirs;
 }
 
-FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_view source, bool is_cxx_driver,
-                                 Triple target)
+FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target)
     : target(target) {
   auto reject = [&](std::string_view what) {
     if (unsupported.empty())
@@ -272,6 +272,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       // The driver has read it.
     } else if (is("-iquote")) {
       preprocessor.quote_directories.push_back(std::string(value));
+    } else if (arg.starts_with("--embed-dir=")) {
+      preprocessor.embed_directories.push_back(std::string(arg.substr(strlen("--embed-dir="))));
     } else if (is("-idirafter")) {
       after.push_back({std::string(value), true});
     } else if (is("-include")) {
@@ -321,12 +323,15 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       if (arg == "-Wno-narrowing" || arg == "-Wno-c++11-narrowing" || arg == "-Wno-error=narrowing" ||
           arg == "-Wno-error=c++11-narrowing")
         parser.narrowing = true;
+      if (arg == "-Wno-parentheses" || arg == "-Wno-error=parentheses" || arg == "-Wparentheses")
+        parser.chained_comparisons = arg != "-Wparentheses";
       flag("-fexceptions", preprocessor.exceptions);
       flag("-frtti", preprocessor.rtti);
       flag("-fgnu89-inline", parser.gnu89_inline);
       flag("-fcommon", parser.common);
       flag("-fstrict-aliasing", lowering.strict_aliasing);
       flag("-fwrapv", parser.wrapv);
+      flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
       if (arg.starts_with("-ffp-contract="))
         lowering.contracts = arg == "-ffp-contract=on";
       flag("-fbuiltin", parser.builtin);
@@ -347,6 +352,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         predefine.pic_level = level;
         predefine.is_pie = level && (f[2] == 'E' || f[2] == 'e');
       }
+    } else if (!target.isMacOS() && (arg == "-funwind-tables" || arg == "-fasynchronous-unwind-tables")) {
+      // Every function has them.
     } else if (arg.starts_with("-fvisibility=")) {
       value = arg.substr(strlen("-fvisibility="));
       lowering.visibility = value == "hidden"      ? Visibility::Hidden
@@ -362,8 +369,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     }
   }
   std::string_view extension = source.substr(std::min(source.rfind('.'), source.size()));
-  bool is_cxx = language.empty() || language == "none" ? is_cxx_driver || (extension != ".c" && extension != ".i")
-                                                       : language == "c++";
+  bool is_cxx = language.empty() || language == "none" ? extension != ".c" && extension != ".i" : language == "c++";
   if (extension == ".i" || extension == ".ii" || language.ends_with("cpp-output"))
     reject("preprocessed input");
   if (getenv("CPATH") || getenv(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH"))
@@ -374,7 +380,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
 
   predefine.lang = parser.lang = lang;
   predefine.target = parser.target = target;
-  predefine.exceptions = preprocessor.exceptions, predefine.rtti = preprocessor.rtti, parser.rtti = preprocessor.rtti;
+  predefine.exceptions = parser.exceptions = preprocessor.exceptions;
+  predefine.rtti = parser.rtti = preprocessor.rtti;
   predefine.unsigned_char = parser.unsigned_char, predefine.gnu89_inline = parser.gnu89_inline;
   preprocessor.predefines = predefinedMacros(predefine);
   if (is_cxx && !target.isMacOS())
@@ -467,6 +474,13 @@ public:
   void check(const hir::Function &f, const hir::Body &body) override {
     if (options.any() && !sources.isSystem(f.loc))
       hir::findWarnings(f, body, options, warnings);
+  }
+  void refer(SourceLoc loc, const Identifier &name, SourceLoc declared) override {
+    if (sources.isSystem(loc))
+      return;
+    const PresumedLoc from = sources.presumed(loc), to = sources.presumed(declared);
+    printf("%s:%u:%u: %s -> %s:%u:%u\n", std::string(from.file).c_str(), from.line, from.column,
+           std::string(name.name).c_str(), std::string(to.file).c_str(), to.line, to.column);
   }
   void define(const hir::Function &f, const hir::Body &body) override {
     lowering.define(f, body);

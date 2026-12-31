@@ -29,6 +29,8 @@ struct Overloading : Part {
 
   // The function of an overloaded name that has the type, for its address, or null.
   // `is_any_class`: the class of a pointer to member does not matter, a cast changes it.
+  int compareTemplates(const Template &x, const Template &y, bool is_reversed = false, size_t num_args = ~size_t(0));
+  int compareInstances(const Function &f, const Function &g);
   Function *functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class = false);
   // Whether `f` is better than all others of its type that the name `e` stands for.
   bool checkAddress(const Cx &cx, const Function &f, NodeId e, SourceLoc loc);
@@ -64,15 +66,21 @@ struct Overloading : Part {
   // Whether the arguments fit; `object` is None for functions that are no members.
   bool makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                      bool may_be_open = false);
-  // `explicit_args`: its data is not null if there is a list, also an empty one.
+  // Of the arguments to the parameters of the type of a function. False if there is none.
+  bool addConversions(const Cx &cx, QualType function, std::span<const NodeId> args, Candidate &c,
+                      bool may_be_open = false);
+  // [over.call.object]: the functions that an object converts to. False if it converts to none.
+  bool addSurrogates(const Cx &cx, NodeId object, std::span<const NodeId> args, SmallVector<Candidate> &candidates);
+  // `explicit_args`: its data is not null if there is a list, also an empty one. `is_address`: for (&C::f)(args), where
+  // the first argument is the object of a function that is not static.
   void addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
-                     std::span<const TemplateArg> explicit_args, bool with_explicit,
-                     SmallVector<Candidate> &candidates);
+                     std::span<const TemplateArg> explicit_args, bool with_explicit, SmallVector<Candidate> &candidates,
+                     bool is_address = false);
   std::string describeArguments(const Cx &cx, std::span<const NodeId> args);
   // Null after an error. `constructed`: the class if these are constructors.
   Function *resolve(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                     std::span<const TemplateArg> explicit_args, bool with_explicit, std::string_view name,
-                    SourceLoc loc, QualType constructed = {});
+                    SourceLoc loc, QualType constructed = {}, bool is_address = false);
 
   // The types that a builtin operator can get from an operand.
   void operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, std::vector<QualType> &out);
@@ -85,7 +93,9 @@ struct Overloading : Part {
   void collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args, bool is_member_only,
                         SmallVector<Decl *> &members, SmallVector<Decl *> &others);
   // None if the operator is a builtin one, after converting the operands to its types.
-  NodeId overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix = false);
+  // `may_rewrite`: not where a comparison was already rewritten.
+  NodeId overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix = false,
+                            bool may_rewrite = true);
   // Whether the scope of the operator == has a != with the same parameters.
   bool hasMatchingNotEqual(const Cx &cx, Decl *equal);
 
@@ -112,6 +122,10 @@ struct Initialization : Part {
     // Or its elements are in parentheses: no braces of parts can be left out.
     bool is_braced = true;
     bool checks_narrowing = true;
+    // What comes next is an element of an array.
+    bool is_in_array = false;
+    // Of a variable that is not in a frame: it can give a flexible array its length.
+    bool is_static_variable = false;
   };
 
   // A list in braces from its elements.
@@ -208,6 +222,8 @@ struct Initialization : Part {
   // One element or member from the next items; it may take several without braces of its own.
   // Whether the item is the value of a whole part of the type, not of its first member.
   bool isWhole(const Cx &cx, QualType type, NodeId item);
+  // The first elements of the vector are `items`.
+  NodeId vectorOf(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc);
   // GNU: brings items with designators into the order of the parts. Each part has at most one, of the kind OfElements
   // or OfField, and items of the parts of it are in a list of their own.
   bool sortDesignators(const Cx &cx, QualType type, std::span<const NodeId> &items, std::vector<NodeId> &sorted);
@@ -220,12 +236,14 @@ struct Initialization : Part {
   // As with {}: also for an aggregate without a value in the list.
   NodeId initializeEmpty(const Cx &cx, QualType type, SourceLoc loc, InitKind kind);
   NodeId aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc, bool is_braced,
-                       bool checks_narrowing);
+                       bool checks_narrowing, bool is_static_variable = false);
   // Whether a list may initialize an aggregate, for overload resolution.
   bool canInitializeAggregate(const Cx &cx, QualType type, std::span<const NodeId> items);
   // The object of a std::initializer_list, which refers to an array.
   NodeId makeInitializerList(const Cx &cx, QualType type, QualType element, NodeId list, SourceLoc loc);
-  NodeId initializeList(const Cx &cx, QualType type, NodeId list, InitKind kind, SourceLoc loc);
+  // `is_whole_variable`: the list is that of cx.initialized_variable, if there is one.
+  NodeId initializeList(const Cx &cx, QualType type, NodeId list, InitKind kind, SourceLoc loc,
+                        bool is_whole_variable = false);
   // Values in lists have to fit. False after an error.
   bool checkNarrowing(const Cx &cx, NodeId e, QualType type);
   enum class Narrowing { None, Type, Value };
@@ -253,7 +271,7 @@ struct Initialization : Part {
   static bool isDeducedClass(QualType type) {
     if (type->kind != TypeKind::TemplateId || !type->args.empty())
       return false;
-    const auto kind = static_cast<const Template *>(type->decl)->template_kind;
+    const auto kind = as<Template>(type->decl)->template_kind;
     return kind == Template::Class || kind == Template::Alias;
   }
   // The declarators of one declaration have to agree about auto.

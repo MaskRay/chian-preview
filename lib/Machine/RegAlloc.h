@@ -39,12 +39,15 @@ struct FlowHint {
 class FlowHints {
   const FlowHint *data = nullptr;
   unsigned num_hints = 0;
+  // Read instead of the register of the hint, unless it is 0.
+  unsigned reg = 0;
   int64_t shift = 0;
 
 public:
   class iterator {
     const FlowHint *h;
     int64_t shift;
+    unsigned reg;
 
   public:
     using iterator_category = std::input_iterator_tag;
@@ -52,24 +55,31 @@ public:
     using difference_type = ptrdiff_t;
     using pointer = const FlowHint *;
     using reference = FlowHint;
-    iterator(const FlowHint *h, int64_t shift) : h(h), shift(shift) {}
+    iterator(const FlowHint *h, int64_t shift, unsigned reg) : h(h), shift(shift), reg(reg) {}
     inline FlowHint operator*() const;
     iterator &operator++() {
       ++h;
       return *this;
     }
-    iterator operator++(int) { return iterator(h++, shift); }
+    iterator operator++(int) { return iterator(h++, shift, reg); }
     bool operator==(const iterator &rhs) const { return h == rhs.h; }
     bool operator!=(const iterator &rhs) const { return h != rhs.h; }
   };
   FlowHints() = default;
   FlowHints(const FlowHint *data, unsigned num_hints, int64_t shift) : data(data), num_hints(num_hints), shift(shift) {}
-  iterator begin() const { return iterator(data, shift); }
-  iterator end() const { return iterator(data + num_hints, shift); }
+  iterator begin() const { return iterator(data, shift, reg); }
+  iterator end() const { return iterator(data + num_hints, shift, reg); }
   bool empty() const { return num_hints == 0; }
   unsigned size() const { return num_hints; }
   // The same hints from a place n positions further up.
   FlowHints shifted(int64_t n) const { return FlowHints(data, num_hints, shift + n); }
+  // At most one hint, for r.
+  FlowHints forRegister(unsigned r) const {
+    assert(num_hints <= 1);
+    FlowHints result = *this;
+    result.reg = r;
+    return result;
+  }
   bool operator==(const FlowHints &rhs) const {
     return num_hints == rhs.num_hints &&
            ((data == rhs.data && shift == rhs.shift) || std::equal(begin(), end(), rhs.begin()));
@@ -100,7 +110,7 @@ struct FlowSummary {
 };
 
 inline FlowHint FlowHints::iterator::operator*() const {
-  return {h->reg, std::min(h->distance + shift, FlowSummary::never), h->weight};
+  return {reg ? reg : h->reg, std::min(h->distance + shift, FlowSummary::never), h->weight};
 }
 
 // The lookahead of a whole function. Within a block it is kept by position
@@ -118,12 +128,13 @@ private:
     std::deque<RegUnits> sets;
     DenseMap<uint64_t, unsigned> numbers;
     DenseMap<std::pair<unsigned, unsigned>, unsigned> unions;
+    unsigned findUnion(unsigned a, unsigned b);
 
   public:
     UnitSets() : sets(1) { numbers[0] = 0; }
     const RegUnits &operator[](unsigned number) const { return sets[number]; }
     unsigned get(const RegUnits &units);
-    unsigned unite(unsigned a, unsigned b);
+    unsigned unite(unsigned a, unsigned b) { return a == b || !b ? a : !a ? b : findUnion(a, b); }
   };
 
   // What lies ahead of a value from some place in a block, by the positions of
@@ -166,6 +177,8 @@ private:
     int tied_source = -1;
     // The next slot to look at in the block, while this one is to be.
     int next_pending = not_pending;
+    // Its place in slot_refs.
+    unsigned ref = 0;
     // The hints at the definition.
     FlowHints at_definition;
     // Its events, last first, in event_lists.
@@ -179,6 +192,8 @@ private:
   };
   struct BlockInfo {
     const Block *b = nullptr;
+    // Its place among the blocks collected.
+    unsigned order = 0;
     int64_t end = 0;
     unsigned slots_begin = 0, slots_end = 0;
     unsigned events_begin = 0, events_end = 0;
@@ -204,19 +219,22 @@ private:
     unsigned slot;
   };
   std::vector<SlotRef> slot_refs;
-  std::vector<unsigned> slot_refs_begin;
+  std::vector<Slice> refs_of;
 
   class Collector;
+  // An edge into the block that the solver looks at.
+  struct EdgeIn;
   FlowHints mergeHints(FlowHints a, FlowHints b);
   FlowHints mergeHint(FlowHints hints, FlowHint fresh);
   FlowHints dropHints(FlowHints hints, unsigned units);
   void solve(ArrayRef<Block *> reverse_post_order);
   Ahead front(Slot &s, double weight, int &source);
   bool mergeExit(Slot &s, const Ahead &a);
-  void propagate(const Block &b, const Value &v, const Ahead &front,
-                 function_ref<void(unsigned block, unsigned slot)> changed);
+  template <class Fn>
+  void propagate(const Block &b, ArrayRef<EdgeIn> edges, const Slot &s, const Ahead &front, Fn changed);
   void record(const BlockInfo &info);
   int findSlot(const Block &b, const Value &v) const;
+  int findSlotNear(const Slot &s, const EdgeIn &in) const;
   int64_t getPenalty(const Block &source, const Block &target) const;
   FlowSummary summarize(const Ahead &a, int64_t position) const;
 

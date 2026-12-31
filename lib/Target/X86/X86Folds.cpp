@@ -22,6 +22,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Machine/Analysis.h"
+#include "Machine/IdMap.h"
 #include "Target/X86/X86.h"
 
 namespace lamvil::mir {
@@ -428,7 +429,7 @@ static std::pair<MOpcode, MOpcode> unfoldCommutative(MOpcode opcode) {
 
 void unfoldX86TiedReads(MIFunction &f, const Liveness &live) {
   SmallVector<Operation *, 8> unfold;
-  DenseSet<const Value *> read_later;
+  IdSet read_later(f.getNumValueIds());
   for (Block *b : f.blocks) {
     read_later.clear();
     for (Operation *op : reverse(b->operations)) {
@@ -437,7 +438,7 @@ void unfoldX86TiedReads(MIFunction &f, const Liveness &live) {
         for (const OperandSpec &spec : op->name->specs)
           if (spec.kind == OperandSpec::ReadRegister && spec.mc_operand >= 0)
             tied = op->operands[spec.index]->get();
-        if (tied && (read_later.count(tied) || live.isLiveOut(*b, *tied)))
+        if (tied && (read_later.contains(tied) || live.isLiveOut(*b, *tied)))
           unfold.push_back(op);
       }
       for (const Operand *o : op->operands)

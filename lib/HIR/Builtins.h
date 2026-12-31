@@ -46,5 +46,5 @@ struct BuiltinInfo {
 inline bool isNoReturn(Builtin b) { return b == Builtin::abort || b == Builtin::exit || b == Builtin::_exit; }
 const BuiltinInfo &builtinInfo(uint16_t id);
 // Sets Identifier::builtin of their names.
-void addBuiltins(IdentifierTable &identifiers);
+void addBuiltins(IdentifierTable &identifiers, const LangOptions &lang);
 } // namespace lamvil::hir

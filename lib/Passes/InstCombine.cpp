@@ -1023,7 +1023,9 @@ bool InstCombine::narrowFloat(Func &f, OpId op) {
   if (inner.opc != Opcode::FAdd && inner.opc != Opcode::FSub && inner.opc != Opcode::FMul && inner.opc != Opcode::FDiv)
     return false;
   const OpId a = narrow(f.operand(x, 0), def.type), b = narrow(f.operand(x, 1), def.type);
-  return a != OpId::None && b != OpId::None && change(f, op, NarrowFloat, inner.opc, inner.flags, {a, b});
+  return a != OpId::None && b != OpId::None &&
+         // More values are infinite in float.
+         change(f, op, NarrowFloat, inner.opc, inner.flags & def.flags, {a, b});
 }
 
 bool InstCombine::foldCall(Func &f, OpId op) {

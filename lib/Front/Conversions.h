@@ -2,6 +2,7 @@
 #pragma once
 
 #include "HIR/HIR.h"
+#include "Support/Containers.h"
 
 namespace lamvil::hir {
 struct StandardConversion {
@@ -42,7 +43,7 @@ struct Conversion {
 
 struct Candidate {
   Function *function = nullptr;
-  std::vector<Conversion> conversions = {};
+  SmallVector<Conversion, 2> conversions = {};
   // Of a conversion function: from its result to the type that is wanted.
   StandardConversion result = {};
   // C++20: written with another operator, or with the operands exchanged.

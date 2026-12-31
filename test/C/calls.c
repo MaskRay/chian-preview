@@ -18,6 +18,15 @@ int noproto();
 int order(long *, float);
 int order(a, b) long *a; float b; { return *a + b; }
 int apply(int (*f)(const void *, double), long n) { return f == (void *)order ? n : 0; }
+// Builtin functions with another name for the symbol. With __builtin_ they are the usual ones.
+size_t in_front(const char *s) { return __builtin_strlen(s); }
+int abs(int) __asm__("own_abs"); void *memmove(void *, const void *, size_t) __asm__("own_memmove"); size_t strlen(const char *) __asm__("own_strlen"); double floor(double) __asm__("own_floor");
+int own_abs(int a) { return a * 2; } void *own_memmove(void *a, const void *b, size_t n) { *(char *)a = 'm'; return a; } size_t own_strlen(const char *s) { return 77; } double own_floor(double d) { return d + 0.25; }
+void renamed(double d, int i, size_t n) {
+  char s[] = "abcdef", t[] = "abcdef"; memmove(s, s + 1, n); __builtin_memmove(t, t + 1, n);
+  printf("%s %s %d %d %d %d %g %g %g %g\n", s, t, abs(-4), abs(i), __builtin_abs(-4), __builtin_abs(i), floor(1.5), floor(d), __builtin_floor(1.5), __builtin_floor(d));
+  printf("%zu %zu %zu %zu %zu %zu\n", in_front(s), strlen("ab"), strlen(s), __builtin_strlen("ab"), __builtin_strlen(s), __builtin_strlen(t + 1));
+}
 int main(void) {
   S1 a = {'a'}; a = f1(a); S3 b = f3((S3){5, 6}); S12 c = f12((S12){1, 2, 3}); Sdi d = fdi((Sdi){1.5, 3}); Sf3 e = ff3((Sf3){1, 2, 9}); S24 f = f24((S24){1, 2, 3}, 4); Sl g = fl((Sl){1.25L}); S7 h = f7((S7){"abcdef"});
   Sfid i = ffid((Sfid){1.5f, 2}); Ufi j = fu((Ufi){41}); S16 k = f16(3, (S16){(__int128)1 << 64});
@@ -27,6 +36,7 @@ int main(void) {
 #define V(q) q, 2.5 * q, c, 1.25L, d, f, (__int128)q, e, &ch, h
   printf("%ld %ld\n", va(1, V(1)), va(3, V(1), V(2), V(3)));
   printf("%d %d\n", kr('a', 1.5f, 7), noproto(1, 2.5, 'c'));
+  renamed(2.5, -5, 3);
   long n = 5;
   printf("%d %d\n", apply(order, n), order(&n, 2));
 }

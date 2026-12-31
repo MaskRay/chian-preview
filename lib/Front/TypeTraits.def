@@ -83,5 +83,6 @@ TRAIT(ReferenceConstructsFromTemporary, "__reference_constructs_from_temporary",
 TRAIT(LayoutCompatible, "__is_layout_compatible", 2)
 TRAIT(InterconvertibleBaseOf, "__is_pointer_interconvertible_base_of", 2)
 TRAIT(ImplicitLifetime, "__builtin_is_implicit_lifetime", 1)
+TRAIT(StructuredBindingSize, "__builtin_structured_binding_size", 1)
 #undef TRAIT
 #undef SECOND_NAME

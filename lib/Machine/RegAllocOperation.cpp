@@ -229,10 +229,10 @@ void Allocator::placeArbitraryTie(RegAllocState &s, Operation &op, Value *result
 // operand is in place; a tied operand passes its register straight to the
 // result. Returns the dying operands with the registers they gave up, in
 // operand order, for the results to prefer.
-std::vector<std::pair<Value *, unsigned>> Allocator::resolveOperands(RegAllocState &s, Operation &op,
-                                                                     unsigned num_constraints, SortedValueSet &pinned) {
+SmallVector<std::pair<Value *, unsigned>, 4>
+Allocator::resolveOperands(RegAllocState &s, Operation &op, unsigned num_constraints, SortedValueSet &pinned) {
   ArrayRef<Operand *> operands = op.operands;
-  std::vector<std::pair<Value *, unsigned>> dying;
+  SmallVector<std::pair<Value *, unsigned>, 4> dying;
   // Values whose register a tied operand at its last use passed to the
   // result, by origin: another operand that reads the same value reads that
   // register before the operation writes it.
@@ -353,7 +353,7 @@ void Allocator::findCarriedHomes(Block &b) {
         BlockEdge *edge = use.getEdge();
         if (!edge || !isBackEdge(*edge))
           continue;
-        AllocState *header = entryState(*edge->dest);
+        const AllocState *header = entryState(*edge->dest);
         if (unsigned reg = header ? header->getRegister(edge->dest->arguments[use.number]) : 0)
           carried_homes.push_back({next, std::max<int64_t>(flow->getPosition(*op), 0), units(reg)});
       }
@@ -386,7 +386,7 @@ RegUnits Allocator::homesTakenOver(RegAllocState &s, Operation &op, Value *resul
 // boundary, the entry of the loop that Edge leads back to, expects it in. The
 // one that is there may be another such value and moves first: a loop can shift
 // several values by a place on each round.
-bool Allocator::moveHome(RegAllocState &s, Operation &op, Value *carried, BlockEdge &edge, AllocState &boundary,
+bool Allocator::moveHome(RegAllocState &s, Operation &op, Value *carried, BlockEdge &edge, const AllocState &boundary,
                          unsigned max_depth) {
   for (unsigned i = 0, e = edge.operands.size(); i != e; ++i) {
     if (origin(edge.operands[i]->get()) != carried)
@@ -423,7 +423,7 @@ bool Allocator::moveCarriedValue(RegAllocState &s, Operation &op, Value *result,
     const Loop *l = getLoop(dest);
     if (l->depth == 0 || l->getHeader() != &dest || !loops.contains(*l, *edge->source))
       continue;
-    AllocState *boundary = entryState(dest);
+    const AllocState *boundary = entryState(dest);
     if (!boundary || boundary->getRegister(dest.arguments[use.number]) != reg)
       continue;
     if (edgeWeight(*edge) < 0.5 * weight(s.b))
@@ -517,7 +517,8 @@ void Allocator::assignResults(RegAllocState &s, Operation &op, ArrayRef<Value *>
         // A copy each round costs more than to save one of the caller's
         // values.
         if (!reg)
-          reg = exchangeEntryValue(s, op, type.reg_class, unallocatable_units | avoid_units | homes, weight(s.b));
+          reg = exchangeEntryValue(s, op, type.reg_class, unallocatable_units | avoid_units | homes,
+                                   [&] { return weight(s.b); });
       }
       if (!reg)
         reg = reuse(RegUnits());
@@ -547,7 +548,7 @@ void Allocator::allocateOperation(RegAllocState &s, Operation &op) {
       pinned.insert(origin(o->get()));
 
   pinFixedAndTied(s, op, num_constraints, pinned);
-  std::vector<std::pair<Value *, unsigned>> vacated = resolveOperands(s, op, num_constraints, pinned);
+  SmallVector<std::pair<Value *, unsigned>, 4> vacated = resolveOperands(s, op, num_constraints, pinned);
   SmallVector<Value *, 4> fixed, others;
   for (Value *result : op.results) {
     (result->type.kind == Constraint::FixedReg ? fixed : others).push_back(result);

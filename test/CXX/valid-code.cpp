@@ -961,6 +961,571 @@ template <class T> int last() { return add(T(4)); }
 int t() { return first<int>() + last<int>() * 100; }
 } // namespace generic_lambdas
 
+// The constraints of a partial specialization have the access of the class, which is a friend here.
+namespace private_constraints {
+template <class T> struct Traits {
+  static constexpr int value = 1;
+};
+class Iterator {
+  template <class> friend struct Traits;
+  typedef int Parent;
+  static constexpr bool is_iterator = true;
+};
+template <class T>
+  requires(T::is_iterator && sizeof(typename T::Parent) == 4)
+struct Traits<T> {
+  static constexpr int value = 2;
+};
+int t() { return Traits<Iterator>::value * 10 + Traits<int>::value; }
+} // namespace private_constraints
+
+// A constraint is not satisfied if the operator with its operands turned around fits one of them better.
+namespace turned_operators {
+struct Pair {};
+bool operator==(const Pair &, Pair &) { return true; }
+struct Plain {
+  bool operator==(const Plain &) { return true; }
+};
+template <class T, class U> constexpr bool equal = requires(T &t, U &u) { t == u; };
+static_assert(equal<const Pair, Pair> && equal<Pair, const Pair> && !equal<Pair, Pair>);
+static_assert(!equal<Plain, Plain> && equal<Plain, const Plain>);
+struct Number {};
+int operator==(Plain, Number) { return 1; }
+static_assert(equal<const Plain, const Number> && !equal<const Number, const Plain>);
+int t() { return Plain() == Plain(); }
+} // namespace turned_operators
+
+// Functions are no objects: void * is no common type.
+template <class T, class U> constexpr bool have_common = requires(bool b, T t, U u) { b ? t : u; };
+static_assert(have_common<void *, int *> && !have_common<void *, void (*)()>);
+static_assert(have_common<decltype(nullptr), void (*)()>);
+
+// Initializers that are read meanwhile are no part of the operand of noexcept or a trait.
+namespace operands {
+constexpr int f() { return 3; }
+template <class T> struct A {
+  static constexpr int v = f() + sizeof(T);
+  A(int = v) noexcept;
+};
+template <class T> constexpr bool is_quiet = noexcept(A<T>::v);
+template <class T> constexpr bool is_nothrow = __is_nothrow_constructible(A<T>);
+static_assert(is_quiet<char> && is_nothrow<short>);
+struct Member {
+  int i;
+  bool b = noexcept(A<long>::v + this->i);
+} member{1};
+int t() { return member.b; }
+} // namespace operands
+
+// The constraints of a conversion function whose type does not fit do not count, and begin() has no type yet.
+namespace early_constraints {
+template <class T> concept has_begin = requires(T &t) { t.begin(); };
+template <class T> struct Base {
+  explicit operator bool() requires has_begin<T> { return true; }
+};
+template <class T> struct View : Base<View<T>> {
+  struct Iterator {
+    T i;
+    explicit Iterator(View &) : i(3) {}
+  };
+  auto begin() { return Iterator(*this); }
+};
+View<int> view;
+using Iterator = decltype(view.begin());
+static_assert(has_begin<View<int>>);
+int t() { return view.begin().i + bool(view); }
+} // namespace early_constraints
+
+// One trivial constructor and a trivial destructor suffice, and a deleted destructor is not provided by the user.
+namespace implicit_lifetime {
+struct Moves {
+  Moves();
+  Moves(const Moves &);
+  Moves(Moves &&) = default;
+};
+struct Assigns {
+  Assigns();
+  Assigns &operator=(const Assigns &);
+};
+struct Copies {
+  Copies();
+  Copies(const Copies &);
+};
+struct Fixed {
+  Fixed();
+  Fixed(const Fixed &) = delete;
+};
+struct Undestroyed {
+  ~Undestroyed() = delete;
+};
+#define YES(T) static_assert(__builtin_is_implicit_lifetime(T));
+#define NO(T) static_assert(!__builtin_is_implicit_lifetime(T));
+YES(Moves) YES(Assigns) YES(Undestroyed) NO(Copies) NO(Fixed)
+} // namespace implicit_lifetime
+
+// Moves of parts that have a copy but no move.
+namespace parts_without_moves {
+struct Trivial {
+  ~Trivial() = default;
+  int i;
+};
+struct Destroyed {
+  ~Destroyed() {}
+  int i;
+};
+template <class T> struct Both : T {
+  T part;
+};
+template <class T> union Either {
+  T part;
+};
+static_assert(__is_trivially_constructible(Both<Trivial>, Both<Trivial>) &&
+              __is_trivially_assignable(Both<Trivial> &, Both<Trivial>) &&
+              __is_trivially_constructible(Either<Trivial>, Either<Trivial>));
+static_assert(__is_nothrow_constructible(Both<Destroyed>, Both<Destroyed>) &&
+              !__is_trivially_constructible(Both<Destroyed>, Both<Destroyed>));
+int t() {
+  Both<Destroyed> a{{1}, {2}}, b = static_cast<Both<Destroyed> &&>(a), c{};
+  c = static_cast<Both<Destroyed> &&>(b);
+  return c.i * 10 + c.part.i;
+}
+} // namespace parts_without_moves
+// A constant part is moved as a constant object is.
+namespace constant_parts {
+struct Mutable {
+  Mutable();
+  Mutable(Mutable &&);
+};
+struct Constant {
+  Constant();
+  Constant(const Constant &&);
+};
+struct Copied {
+  Copied(const Copied &);
+  Copied(Copied &&) noexcept;
+};
+template <class T> struct Of {
+  const T part;
+};
+static_assert(!__is_constructible(Of<Mutable>, Of<Mutable>) && __is_constructible(Of<Constant>, Of<Constant>) &&
+              !__is_constructible(Of<Mutable[2]>, Of<Mutable[2]>) && __is_constructible(Of<Copied>, Of<Copied>) &&
+              !__is_nothrow_constructible(Of<Copied>, Of<Copied>));
+} // namespace constant_parts
+
+// An object that converts to several pointers to functions
+namespace surrogates {
+template <int I> struct Index {
+  static constexpr int value = I;
+};
+template <class... T> struct All {};
+template <class T, class... U> struct All<T, U...> : All<U...> {
+  using Pointer = Index<sizeof...(U)> (*)(T);
+  operator Pointer();
+};
+struct A {};
+struct B {};
+template <class T> constexpr int found = decltype(All<A, B, long>()(T()))::value;
+static_assert(found<A> == 2 && found<B> == 1 && found<long> == 0);
+int twice(int x) { return 2 * x; }
+int sum(int x, int y) { return x + y; }
+struct Both {
+  using One = int (*)(int);
+  using Two = int (*)(int, int);
+  operator One() const { return twice; }
+  operator Two() const { return sum; }
+  int operator()(const char *) const { return 7; }
+};
+template <class F, class... T> concept Callable = requires(F f, T... x) { f(x...); };
+static_assert(Callable<Both, int> && Callable<Both, int, int> && !Callable<Both> && !Callable<Both, int *>);
+// Its operator() is not const, but its conversion is
+const auto closure = [](int x) mutable { return x; };
+int t() { return Both()(3) * 100 + Both()(3, 1) * 10 + Both()("x") + closure(0); }
+} // namespace surrogates
+
+// The associated namespaces of a set of overloads include those of the parameters of its templates
+namespace associated {
+namespace inner {
+struct A {};
+void f(float) {}
+int g(void (*)(float)) { return 1; }
+} // namespace inner
+using inner::f;
+template <class T> void f(inner::A, T) {}
+int g(void (*)(int)) { return 2; }
+int t() { return g(f); }
+// That of a closure is the one that it is written in
+constexpr char h(...) = delete;
+constexpr char call_h(auto x) { return h(x); }
+namespace closures {
+constexpr char h(auto) { return 'A'; }
+template <char> struct X {};
+X<call_h([] {})> x;
+template <char P = call_h([] {})> struct S {
+  static constexpr char value = P;
+};
+} // namespace closures
+static_assert(closures::S<>::value == 'A');
+} // namespace associated
+
+// CWG2369: constraints come before conversions that need an instantiation
+namespace constraints_first {
+template <class T> struct Hard {
+  using X = typename T::x;
+};
+template <class T> concept HasA = requires { typename T::A; };
+template <HasA T> typename Hard<T>::X f(void *, T);
+template <class T> int f(int, T) { return 1; }
+struct Converts {
+  template <class T, class = typename Hard<T>::X> operator T *();
+  operator int() { return 1; }
+};
+// But those that no constructor or conversion function can do come first
+struct Incomplete;
+template <class T> struct Holds {
+  T t;
+};
+template <class T> concept Complete = sizeof(Holds<T>) > 0;
+struct Tag {
+  explicit Tag() = default;
+};
+template <Complete T> void g(Tag, T *);
+int g(int, void *) { return 2; }
+int t() { return f(Converts(), 42) + g(0, static_cast<Incomplete *>(nullptr)); }
+} // namespace constraints_first
+
+// Structured bindings of vectors and complex numbers
+namespace bound_parts {
+typedef int Vector __attribute__((vector_size(8)));
+template <class T> int first(T t) {
+  auto &[a, b] = t;
+  a = 4;
+  return t[0] * 10 + b;
+}
+int t() {
+  _Complex double z = 3.0 + 5.0i;
+  auto &[re, im] = z;
+  im = 6;
+  const auto [x, y] = z;
+  static_assert(__is_same(decltype(x), const double));
+  return first(Vector{1, 2}) * 100 + x * 10 + y;
+}
+} // namespace bound_parts
+
+// A static variable has the length that its list gives to a flexible array
+namespace flexible_arrays {
+struct S {
+  char n;
+  short a[];
+};
+struct Rows {
+  char n;
+  char a[][4];
+};
+S elided = {3, 1, 2, 3}, braced{2, {4, 5}}, designated = {.a = {[2] = 6}}, none = {1, {}};
+Rows rows = {2, {"abc", "de"}}, more = {2, "fgh", "ij"};
+template <class T> S of = {1, {2, T(7)}};
+static_assert(sizeof(elided) == 2 && __builtin_object_size(&elided, 0) == 8 &&
+              __builtin_object_size(&rows, 0) == 9);
+int t() {
+  static S local = {1, {2, 8}};
+  return elided.a[2] + braced.a[1] + designated.a[2] + of<int>.a[1] + local.a[1] + (rows.a[1][1] - 'a') +
+         (more.a[1][1] - 'a');
+}
+} // namespace flexible_arrays
+
+namespace brace_elision_of_vectors {
+typedef int V __attribute__((vector_size(16)));
+V one = {9, 9};
+V a[] = {1, 2, 3, 4, one, 5};
+struct S { V v; int after; } s = {1, 2, 3, 4, 5};
+int t() { return sizeof a / sizeof *a * 100 + a[0][3] * 10 + a[1][1] + a[2][0] + a[2][1] + s.after; }
+}
+namespace conditions_as_results {
+int count = 0, zero = 0, two = 2;
+struct X { X() { ++count; } operator int() { return 7; } };
+int from_class = X() ?: 1;
+int &reference = zero ?: two;
+int t() { return from_class * 100 + (&reference == &two) * 10 + count; }
+}
+namespace words_before_template {
+static template <class T> T f(T x) { return x; }
+inline template <class T> struct A { T v; };
+static template struct A<int>;
+template __attribute__((packed)) struct A<long>;
+inline template int f(int);
+int t() { return f(1) + A<int>{2}.v; }
+}
+namespace attributes_of_using { int x = 1, y = 2; }
+using attributes_of_using::x [[deprecated]], attributes_of_using::y __attribute__((unused));
+[[__clang__::__noinline__]] inline int scope_of_clang() { return 3; }
+namespace parts_of_constants {
+constexpr _Complex double c = 1.0;
+constexpr double *r = &__real__ c;
+int t() { return *r + x + y + scope_of_clang(); }
+}
+// The parser asks for the type of P before it knows whose function it is in.
+namespace local_alias_of_private_type {
+template <class T> struct Info { static int size() { return sizeof(T); } };
+class A {
+  using Private = short;
+  struct Inner { char c[3]; };
+public:
+  static int t() { using P = Private; typedef Inner Q; return Info<P>::size() * 10 + Info<Q>::size(); }
+};
+}
+// In the body of a function the classes around it are complete.
+namespace local_class_from_class_around {
+struct Base {
+  virtual int f(int) = 0;
+  template <class C> static Base *from(C c) {
+    struct Local : Base { C c; Local(C c) : c(c) {} int f(int i) override { return c(i); } };
+    return new Local(c);
+  }
+};
+template <class T> struct A {
+  T v = 4;
+  int f() { struct B : A { T w = 3; }; struct C : A<T> {}; return B().w * 10 + C().v; }
+};
+int t() { return Base::from([](int i) { return i * 2; })->f(3) * 100 + A<int>().f(); }
+}
+// Arguments in constants end with the call; an inherited constructor and the function of a lambda only pass them on.
+namespace arguments_in_constants {
+struct A {
+  int *p;
+  A *self = this;
+  constexpr A(int *p) : p(p) {}
+  constexpr A(const A &o) : p(o.p) { ++*p; }
+  constexpr ~A() { *p += self == this ? 10 : 1000; }
+};
+struct B {
+  int v;
+  constexpr B(A a, int) : v(*a.p) {}
+};
+struct C : B {
+  using B::B;
+};
+constexpr int one(A a) { return *a.p; }
+constexpr int ignore(int i, ...) { return i; }
+constexpr int t() {
+  int n = 0;
+  C c{A(&n), 1};
+  int (*f)(A) = [](A a) { return *a.p; };
+  const int r = c.v + f(&n) * 2 + one(&n) * 3 + one(&n) * 4;
+  return r + n * 1000 + ignore(5, 2.0, &n);
+}
+static_assert(t() == 40205);
+} // namespace arguments_in_constants
+
+// A class with a conversion to an integer has no built-in subscript for another integer.
+namespace subscripts_by_conversion {
+struct Bits {
+  unsigned long bits;
+  operator unsigned long() const { return bits; }
+  bool operator[](unsigned i) const { return bits >> i & 1; }
+};
+int t() {
+  const Bits b{4};
+  unsigned long at = 2;
+  int numbers[] = {0, 0, 0, 0, 7};
+  return b[at] && !b[1l] && numbers[b] == 7 && b[numbers] == 7;
+}
+} // namespace subscripts_by_conversion
+
+// The address of what a lambda captures by reference is known, also where the closure is not.
+namespace captured_references {
+constexpr int size(const int (&)[10]) { return 10; }
+template <class T> int run() {
+  int numbers[10] = {};
+  auto f = [&](auto n) {
+    static_assert(size(numbers) == 10);
+    constexpr int count = size(numbers) + 1;
+    int own[size(numbers) * 2];
+    static_assert(sizeof(own) == 20 * sizeof(int) && count == 11);
+    return int(sizeof(own) / sizeof(int)) + n;
+  };
+  return f(10);
+}
+int t() {
+  int numbers[10] = {};
+  return run<int>() + [&numbers] { return sizeof(char[size(numbers) * 100]); }();
+}
+} // namespace captured_references
+
+// The using-directives of unnamed and inline namespaces count around them.
+namespace directives_of_inner_namespaces {
+namespace a {
+struct A {
+  int i = 1;
+};
+} // namespace a
+namespace b {
+struct B {
+  int i = 2;
+};
+} // namespace b
+namespace c {
+namespace {
+using namespace a;
+inline namespace d {
+using namespace b;
+}
+} // namespace
+} // namespace c
+namespace {
+using namespace a;
+}
+A x;
+using namespace c;
+B y;
+int t() { return x.i + y.i + c::A().i + c::B().i; }
+} // namespace directives_of_inner_namespaces
+
+// Without "typename" bool(T::value) is a cast in a template argument, also in a class.
+namespace casts_as_template_arguments {
+template <int i> struct Int {
+  static const int value = i;
+};
+template <class F> struct Is {
+  static const int value = 20;
+};
+template <class T> struct S : Int<bool(T::value)> {
+  Int<bool(T::value)> a;
+  Int<int(T::value) * 2> b;
+  Is<bool(typename T::type)> c;
+  int sum() { return a.value + b.value + c.value + S::Int::value - 1; }
+};
+struct Five {
+  static const int value = 5;
+  using type = int;
+};
+int t() { return S<Five>().sum(); }
+} // namespace casts_as_template_arguments
+
+namespace empty_outer_packs {
+template <class, class> struct Both {};
+template <class... T> struct Outer {
+  template <class> struct Inner {
+    static const int value = 1;
+  };
+  template <class R, class... S> struct Inner<R(Both<T, S>...)> {
+    static const int value = 2 + sizeof...(S);
+  };
+};
+int t() { return Outer<>::Inner<int()>::value * 10 + Outer<>::Inner<int(int)>::value; }
+}
+namespace wide_bit_fields {
+struct S {
+  char c : 70000;
+  int i;
+};
+int t() { return sizeof(S); }
+}
+namespace arrays_without_elements {
+class Part {
+  ~Part();
+
+public:
+  Part(int);
+};
+struct S {
+  int n;
+  Part parts[0];
+  S() : n(3) {}
+  ~S() {}
+};
+struct Incomplete;
+void clear(Incomplete (*all)[2], int size) { __builtin_memset(*all, 0, size); }
+int t() {
+  S s;
+  clear(reinterpret_cast<Incomplete(*)[2]>(&s), 0);
+  return s.n;
+}
+}
+namespace storage_in_front_of_types {
+int t() {
+  auto int i = 2;
+  auto unsigned char c = 258;
+  return i + c;
+}
+}
+namespace inherited_variadic {
+// A call of the inherited constructor gets the arguments of its "..." through all the classes.
+int digits(int n, __builtin_va_list l) {
+  int r = 0;
+  for (int i = 0; i != n; ++i)
+    r = r * 10 + __builtin_va_arg(l, int);
+  return r;
+}
+struct A {
+  int sum;
+  A(int n, ...) {
+    __builtin_va_list l;
+    __builtin_va_start(l, n);
+    sum = digits(n, l);
+    __builtin_va_end(l);
+  }
+};
+struct B : A {
+  using A::A;
+  int i = 7;
+};
+struct C : B {
+  using B::B;
+};
+struct V : virtual A {
+  using A::A;
+};
+template <class T> struct W : T {
+  using T::T;
+};
+struct X {
+  int x;
+  constexpr X(int a, ...) : x(a) {}
+};
+struct Y : X {
+  using X::X;
+};
+static_assert(Y(3, 4, 5.5).x == 3);
+int t() {
+  B b(7, 0, 0, 0, 0, 0, 3, 4);
+  C c(3, 1, 2, 3), *p = new C(1, 5);
+  V v(7, 0, 0, 0, 0, 0, 5, 6);
+  W<A> w(1, 8);
+  const int r = b.sum * 1000000 + c.sum * 1000 + p->sum * 100 + v.sum + w.sum + b.i + c.i;
+  delete p;
+  return r;
+}
+} // namespace inherited_variadic
+// Whether a header declares the function or not.
+static_assert(noexcept(__builtin_strcmp("", "")) && noexcept(__builtin_printf("")) && noexcept(__builtin_sin(1)));
+namespace addresses_in_names {
+// Addresses as template arguments, also of parts of a variable.
+int ga[8], gm[3][4];
+struct Base { int q; };
+struct Derived : Base {
+  int b, arr[3];
+  union { float f; int u; };
+} d;
+template <const int *p> void address() { printf("%s\n", __PRETTY_FUNCTION__); }
+template <const int (&r)> void reference() { printf("%s\n", __PRETTY_FUNCTION__); }
+template <const int (*p)[4]> void rows() { printf("%s\n", __PRETTY_FUNCTION__); }
+struct BitFields { int : 8; char c; } bits;
+struct Grandchild : Derived {} grandchild;
+struct Rows { Base rows[3]; } table;
+struct Pair { Base a, b; } pairs[2][2];
+template <const Base &r> void base_of() { printf("%s\n", __PRETTY_FUNCTION__); }
+template <const void *p> void start() { printf("%s\n", __PRETTY_FUNCTION__); }
+constexpr const Base *converted = &grandchild;
+constexpr const void *untyped = &d;
+template <const char *p> void byte() { printf("%s\n", __PRETTY_FUNCTION__); }
+template <const Base *p> void base() { printf("%s\n", __PRETTY_FUNCTION__); }
+void addresses() {
+  byte<&bits.c>(), address<&grandchild.q>(), base<table.rows + 3>();
+  base_of<pairs[1][0].b>(), base<converted>(), start<untyped>();
+  address<ga>(), address<&ga[0]>(), address<ga + 4>(), address<ga + 8>(), address<d.arr>();
+  address<&d.q>(), address<&gm[1][2]>(), address<gm[0]>(), reference<ga[2]>(), rows<gm>(), rows<gm + 1>();
+}
+} // namespace addresses_in_names
 int main() {
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
@@ -989,5 +1554,32 @@ int main() {
   CHECK(deduced_values::t() == 81);
   CHECK(guides::t() == 21);
   CHECK(generic_lambdas::t() == 563);
+  CHECK(private_constraints::t() == 21);
+  CHECK(turned_operators::t() == 1);
+  CHECK(operands::t() == 1);
+  CHECK(early_constraints::t() == 4);
+  CHECK(parts_without_moves::t() == 12);
+  CHECK(surrogates::t() == 647);
+  CHECK(associated::t() == 1);
+  CHECK(constraints_first::t() == 3);
+  CHECK(bound_parts::t() == 4236);
+  CHECK(flexible_arrays::t() == 42);
+  CHECK(brace_elision_of_vectors::t() == 359);
+  CHECK(conditions_as_results::t() == 711);
+  CHECK(words_before_template::t() == 3);
+  CHECK(parts_of_constants::t() == 7);
+  CHECK(local_alias_of_private_type::A::t() == 23);
+  CHECK(local_class_from_class_around::t() == 634);
+  CHECK(arguments_in_constants::t() > 0);
+  CHECK(subscripts_by_conversion::t() == 1);
+  CHECK(captured_references::t() == 1030);
+  CHECK(directives_of_inner_namespaces::t() == 6);
+  CHECK(casts_as_template_arguments::t() == 31);
+  CHECK(empty_outer_packs::t() == 21);
+  CHECK(wide_bit_fields::t() == 8760);
+  CHECK(arrays_without_elements::t() == 3);
+  CHECK(storage_in_front_of_types::t() == 4);
+  CHECK(inherited_variadic::t() == 34123578);
+  addresses_in_names::addresses();
   return fails;
 }

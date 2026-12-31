@@ -23,7 +23,7 @@ using namespace lamvil::mir;
 SmallScanMap<unsigned, double> Allocator::incomingRegisters(Block &b, Value *v) {
   SmallScanMap<unsigned, double> weights;
   for (BlockEdge *edge : b.ins) {
-    AllocState *exit = exitState(*edge->source);
+    const AllocState *exit = exitState(*edge->source);
     if (!exit)
       continue;
     Value *incoming = v->owner == &b ? edge->operands[v->number]->get() : v;
@@ -120,7 +120,7 @@ const DenseMap<Value *, double> &Allocator::dispatchReads(Block &b) {
 // without v in a register: it costs nothing to leave there, having a stack
 // copy or a recipe, b does not read it, and fewer than a quarter of the
 // successors do before the dispatch runs again.
-bool Allocator::rarelyReadAfterDispatch(Block &b, AllocState &state, Value *v) {
+bool Allocator::rarelyReadAfterDispatch(Block &b, EntryLocations &state, Value *v) {
   if (b.outs.size() < dispatch_successors)
     return false;
   bool recipe = isRematerializable(v);
@@ -142,7 +142,7 @@ bool Allocator::rarelyReadAfterDispatch(Block &b, AllocState &state, Value *v) {
 // clobbers of the loop and no other loop value claims it; otherwise it
 // chooses like an argument among the unclaimed registers, leaving those that
 // other resident values arrive in alone.
-void Allocator::placeLoopLiveIn(Block &b, AllocState &state, Value *v, const FlowCursor &next_uses,
+void Allocator::placeLoopLiveIn(Block &b, EntryLocations &state, Value *v, const FlowCursor &next_uses,
                                 LoopEntryBudget &budgets, const RegUnits &reserved_units,
                                 const RegUnits &reserved_homes) {
   if (rarelyReadAfterDispatch(b, state, v))
@@ -202,7 +202,7 @@ void Allocator::placeLoopLiveIn(Block &b, AllocState &state, Value *v, const Flo
       reg = loopEntryRegister(unclaimed, avoid_units, votes, incoming, reserved_units);
     // The loop clobbers the register before the next read on every round
     // that runs the clobber, where the slot serves the reads as they are.
-    if (reg && clobbered(avoid_units, reg) && slotServesLoop(state, v, v, l, reg))
+    if (reg && clobbered(avoid_units, reg) && slotServesLoop(state.in_memory.contains(v), v, v, l, reg))
       reg = 0;
   }
   if (!reg) {
@@ -218,9 +218,10 @@ void Allocator::placeLoopLiveIn(Block &b, AllocState &state, Value *v, const Flo
 // passing it on, and the slot is filled at the entry of l or filling it is
 // cheaper than the reloads behind the clobbers of reg in the loop: in memory v
 // costs the loop nothing. A read in a nested loop does not count as folded. v
-// is what lives in or an argument of the header that stands in for Source.
-bool Allocator::slotServesLoop(AllocState &state, Value *v, Value *source, const Loop *l, unsigned reg) {
-  if (!state.in_memory.contains(source)) {
+// is what lives in or an argument of the header that stands in for `source`,
+// whose slot is valid at the entry if `is_stored`.
+bool Allocator::slotServesLoop(bool is_stored, Value *v, Value *source, const Loop *l, unsigned reg) {
+  if (!is_stored) {
     double reloads = 0.0;
     for (Block *b : loops.getBlocks(*l))
       if (clobbered(block_clobbers[b->number], reg))
@@ -294,8 +295,8 @@ unsigned Allocator::loopEntryRegister(ArrayRef<unsigned> candidates, const RegUn
 // values not needed before the loop is left, one in a register the asker
 // arrives in yields first, and among the caller's values, one that is saved
 // along with another.
-std::optional<std::pair<Value *, unsigned>> Allocator::displacedLiveIn(AllocState &state, const FlowCursor &next_uses,
-                                                                       unsigned reg_class,
+std::optional<std::pair<Value *, unsigned>> Allocator::displacedLiveIn(EntryLocations &state,
+                                                                       const FlowCursor &next_uses, unsigned reg_class,
                                                                        const RegUnits &assigned_units,
                                                                        const RegUnits &avoid_units, int64_t distance,
                                                                        const RegUnits &preferred_units) {
@@ -339,9 +340,8 @@ double Allocator::argumentMemoryCost(Block &b, Value *argument, const FlowCursor
     Value *passed = edge->operands[argument->number]->get();
     if (isArbitrary(passed) || passed == argument || (carried_it != carried.end() && passed == carried_it->second.v))
       continue;
-    AllocState *exit = exitState(*edge->source);
-    if (exit && exit->in_memory.contains(passed) && !exit->reg_of.contains(passed) &&
-        leaderOf(passed) == leaderOf(argument))
+    const AllocState *exit = exitState(*edge->source);
+    if (exit && exit->isInMemory(passed) && !exit->current.contains(passed) && leaderOf(passed) == leaderOf(argument))
       continue;
     writes += edgeWeight(*edge);
   }
@@ -351,7 +351,7 @@ double Allocator::argumentMemoryCost(Block &b, Value *argument, const FlowCursor
 // What turning a dormant value out of its register at a loop entry costs:
 // its store, unless it has a stack copy, and its restores behind the loop,
 // or the recreation of a constant.
-double Allocator::dormantEvictionCost(Block &b, AllocState &state, const FlowCursor &next_uses, Value *v) {
+double Allocator::dormantEvictionCost(Block &b, EntryLocations &state, const FlowCursor &next_uses, Value *v) {
   if (isSavedForFree(v))
     return 0.0;
   FlowSummary ahead = next_uses.lookahead(*v);
@@ -366,7 +366,7 @@ double Allocator::dormantEvictionCost(Block &b, AllocState &state, const FlowCur
 // the loop entry leaves no room for another value that is only needed behind
 // the loop, but such a value holds a register already: exchanging the two
 // does not add to the pressure of the loop. Returns the register, or 0.
-unsigned Allocator::exchangeDormantLiveIn(Block &b, AllocState &state, const FlowCursor &next_uses, Value *argument,
+unsigned Allocator::exchangeDormantLiveIn(Block &b, EntryLocations &state, const FlowCursor &next_uses, Value *argument,
                                           unsigned reg_class, const RegUnits &assigned_units) {
   double cost = argumentMemoryCost(b, argument, next_uses);
   // Living through all of the loop, the argument would lose any register
@@ -407,7 +407,7 @@ unsigned Allocator::exchangeDormantLiveIn(Block &b, AllocState &state, const Flo
 // registers, or move to a free one, as long as that saves copies on the
 // allocated edges and in front of the uses in fixed registers. No value moves
 // to a register that the loop overwrites.
-void Allocator::exchangeLoopEntryRegisters(Block &b, AllocState &state, const FlowCursor &next_uses) {
+void Allocator::exchangeLoopEntryRegisters(Block &b, EntryLocations &state, const FlowCursor &next_uses) {
   struct Resident {
     Value *v;
     unsigned reg;
@@ -496,7 +496,7 @@ void Allocator::exchangeLoopEntryRegisters(Block &b, AllocState &state, const Fl
 // that dominates every edge and runs once, where an edge into a loop header
 // runs every round. Nothing is emitted here. A rematerializable value needs
 // no slot.
-void Allocator::yieldRegister(AllocState &state, Value *v) {
+void Allocator::yieldRegister(EntryLocations &state, Value *v) {
   if (isRematerializable(v))
     return;
   if (waitsForReturn(v))
@@ -584,7 +584,7 @@ SmallVector<std::pair<unsigned, double>, 2> Allocator::headerRegisters(Value *ar
     BlockEdge *edge = use.getEdge();
     if (!edge)
       continue;
-    AllocState *boundary = entryState(*edge->dest);
+    const AllocState *boundary = entryState(*edge->dest);
     if (!boundary || !isBackEdge(*edge))
       continue;
     if (unsigned reg = boundary->getRegister(edge->dest->arguments[use.number]))
@@ -683,8 +683,8 @@ unsigned Allocator::argumentRegister(Block &b, Value *argument, const RegUnits &
 // that went to memory.
 bool Allocator::storedOnSomeEdge(Block &b, Value *argument) {
   return any_of(b.ins, [&](BlockEdge *edge) {
-    AllocState *exit = exitState(*edge->source);
+    const AllocState *exit = exitState(*edge->source);
     Value *v = edge->operands[argument->number]->get();
-    return exit && !isArbitrary(v) && !exit->in_memory.contains(v);
+    return exit && !isArbitrary(v) && !exit->isInMemory(v);
   });
 }

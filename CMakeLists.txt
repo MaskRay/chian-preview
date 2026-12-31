@@ -14,6 +14,8 @@ add_compile_options(-Wall -Wextra -Wmissing-prototypes -fno-exceptions -fno-rtti
 # Fused multiply-adds, as on arm64, would change block frequencies, and with them the output.
 add_compile_options(-ffp-contract=off)
 add_link_options(-no-pie)
+# For --gc-sections in driver/CMakeLists.txt.
+add_compile_options(-ffunction-sections -fdata-sections)
 # libstdc++ checks indices by itself only at -O0.
 add_compile_definitions($<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>)
 include_directories(lib)
@@ -26,4 +28,6 @@ find_package(LLVM CONFIG)
 if(LLVM_FOUND)
   message(STATUS "LLVM ${LLVM_PACKAGE_VERSION} in ${LLVM_DIR}")
   add_subdirectory(bridge)
+  # They exchange files whose format is that of the structs in lib/IR.
+  add_dependencies(lamvil lamvil-bridge)
 endif()

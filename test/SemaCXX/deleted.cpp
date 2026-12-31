@@ -71,4 +71,9 @@ struct T {
   A a;
   T() {} // expected-error {{call to deleted constructor of 'A'}}
 };
+void sd1() = delete, sd2(); // expected-error {{'= delete' is a function definition and must occur in a standalone declaration}}
+void sd3(), sd4() = delete; // expected-error {{'= delete' is a function definition and must occur in a standalone declaration}}
+struct StandaloneDefault {
+  StandaloneDefault &operator=(const StandaloneDefault &) = default, *p; // expected-error {{'= default' is a function definition and must occur in a standalone declaration}}
+};
 

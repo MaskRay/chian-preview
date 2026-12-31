@@ -1005,6 +1005,13 @@ void LowerVectors::lower(OpId op) {
       v = emit(Opcode::FNeg, (*f)[v].type, {v});
     return define(op, x);
   }
+  case Opcode::Freeze: { // Of a mask.
+    const Value from = values[index_of[f->operand(op, 0)]];
+    Parts x = copy(from.parts);
+    for (OpId &v : x)
+      v = emit(Opcode::Freeze, (*f)[v].type, {v});
+    return define(op, x, from.mask_bits, from.is_inverted);
+  }
   case Opcode::ICmp:
   case Opcode::FCmp:
     return lowerCompare(op);

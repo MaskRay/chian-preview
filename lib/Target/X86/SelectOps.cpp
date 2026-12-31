@@ -366,6 +366,8 @@ void X86InstructionSelector::selectAnd(OpId op, PartTy ty) {
     return selectALU(op, ty, AluOp::AND);
   bool is64 = ty.is64();
   auto widen = [&](MReg r) { define(op, is64 ? zeroExtend32(r) : r); };
+  if (const unsigned bits = std::countr_one(*c); bits && bits < 32 && !(*c >> bits) && masksForFree(l, bits, 3))
+    return widen(lowBits(l, bits));
   if (*c == 0xff || *c == 0xffff) {
     unsigned bytes = *c == 0xff ? 1 : 2;
     if (foldsLoad(l))
@@ -471,8 +473,8 @@ MReg X86InstructionSelector::multiply(MReg x, int64_t by, bool is64) {
         return lea_by(lea_by(x, n), odd / n);
     if (std::has_single_bit(uint64_t(odd - 1)))
       return make(c, at(MOpcode::ADD32rr, is64), {use(shl(x, std::countr_zero(uint64_t(odd - 1)))), use(x)});
-    if (std::has_single_bit(uint64_t(odd + 1)))
-      return make(c, at(MOpcode::SUB32rr, is64), {use(shl(x, std::countr_zero(uint64_t(odd + 1)))), use(x)});
+    if (std::has_single_bit(uint64_t(odd) + 1))
+      return make(c, at(MOpcode::SUB32rr, is64), {use(shl(x, std::countr_zero(uint64_t(odd) + 1))), use(x)});
   }
   if (is64 && !isInt32(by))
     return make(c, MOpcode::IMUL64rr, {use(x), use(intConstant(by, true))});
@@ -1622,14 +1624,14 @@ void X86InstructionSelector::selectRound(OpId op, Intrinsic kind, OpId v) {
   load(result(op), ty, constantMem(bits, 0, ty.size));
 }
 
+// The first word of a thread's block is its own address.
+static constexpr MMem thread_pointer{.is_fs = true, .align = 3, .is_invariant = true, .size = 8};
+
 void X86InstructionSelector::selectThreadLocalAddress(OpId op, OpId v) {
   if ((*f)[v].opc != Opcode::ConstSymbol || f->symbolOffset(v))
     return fail("thread-local address");
   uint32_t symbol = (*f)[v].extra;
   constexpr RegClass c = RegClass::GR64;
-  auto thread_pointer = [&] {
-    return make(c, MOpcode::MOV64rm, {mem({.is_fs = true, .align = 3, .is_invariant = true, .size = 8})});
-  };
   switch (m.symbols[symbol].tls) {
   case TLSModel::None:
     return fail("thread-local address");
@@ -1639,14 +1641,14 @@ void X86InstructionSelector::selectThreadLocalAddress(OpId op, OpId v) {
     emit(MOpcode::TLS_addr64, {mem({.base_kind = MMem::Symbol, .reloc = Reloc::TLSGD, .base = symbol})});
     return copy(result(op), use(RAX));
   case TLSModel::LocalExec: {
-    MReg r = thread_pointer();
+    MReg r = make(c, MOpcode::MOV64rm, {mem(thread_pointer)});
     // The register is the only one of the address.
     return emit(MOpcode::LEA64r,
                 {definition(result(op)),
                  mem({.base_kind = MMem::Symbol, .reloc = Reloc::TPOFF32, .base = symbol, .index = r})});
   }
   case TLSModel::InitialExec: {
-    MReg r = thread_pointer();
+    MReg r = make(c, MOpcode::MOV64rm, {mem(thread_pointer)});
     return emit(MOpcode::ADD64rm, {definition(result(op)), use(r),
                                    mem({.base_kind = MMem::Symbol,
                                         .reloc = Reloc::GOTTPOFF,
@@ -1867,6 +1869,8 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return emit(MOpcode::PAUSE, {});
   case Intrinsic::ThreadLocalAddress:
     return selectThreadLocalAddress(op, args[0]);
+  case Intrinsic::ThreadPointer:
+    return emit(MOpcode::MOV64rm, {definition(result(op)), mem(thread_pointer)});
   case Intrinsic::Prefetch:
     if (!f->constBits(args[3]))
       return fail("instruction prefetch");

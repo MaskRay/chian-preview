@@ -9,9 +9,6 @@ struct LexerState {
   LangOptions lang;
   Arena &arena;
   IdentifierTable &identifiers;
-  // Of the last token that is not valid; null if there was none.
-  const char *problem = nullptr;
-  bool is_unsupported = false;
 };
 
 // Reads the preprocessing tokens of a text without looking at their meaning.
@@ -23,6 +20,9 @@ class Lexer {
   void lexSpliced(Token &t, const char *start);
   void lexIdentifierWithUCN(Token &t, const char *start);
   const char *string(Token &t, const char *start, const char *quote);
+  bool startsRawString(const char *quote) const;
+  const char *afterRawString(const char *quote) const;
+  const char *afterQuoted(const char *quote) const;
   const char *rawString(Token &t, const char *start, const char *quote);
   const char *number(const char *p) const;
   const char *punctuator(Token &t, const char *p) const;

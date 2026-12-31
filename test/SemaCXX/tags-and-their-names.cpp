@@ -216,3 +216,15 @@ namespace n243 { namespace N {} using N = int; } // expected-error {{redefinitio
 namespace n244 { namespace M { int N; } namespace N {} using M::N; }
 namespace n245 { namespace M { int N; } using M::N; namespace N {} } // expected-error {{redefinition of 'N' as different kind of symbol}}
 namespace n246 { enum A { N }; namespace N {} } // expected-error {{redefinition of 'N' as different kind of symbol}}
+namespace n247 { struct { static int v; } u; } // expected-error {{static data member 'v' not allowed in anonymous struct}}
+namespace n248 { typedef class { template <class T> static T v; } U; } // expected-error {{static data member 'v' not allowed in anonymous class}}
+namespace n249 { union { struct I { static int v; } i; } u; } // expected-error {{static data member 'v' not allowed in anonymous union}}
+namespace n250 { void f() { struct { static int v; } l; } } // expected-error {{static data member 'v' not allowed in anonymous struct}}
+namespace n251 { struct { void f() { struct L { static int v; }; } } u; } // expected-error {{static data member 'v' not allowed in local struct 'L'}}
+namespace n252 { struct { static int f(); enum { E }; } u; int x = u.E; }
+namespace n253 { struct S { enum class E; struct C; }; struct T { enum class S::E { a }; struct S::C {}; }; } // expected-error {{non-friend class member 'E' cannot have a qualified name}} // expected-error {{non-friend class member 'C' cannot have a qualified name}}
+namespace n254 { struct T { enum class E; enum class T::E { a }; struct C; struct T::C {}; }; } // expected-error {{extra qualification on member 'E'}} // expected-error {{extra qualification on member 'C'}}
+namespace n255 { struct S { enum class E; struct C; }; void f() { enum class S::E { a }; struct S::C {}; } } // expected-error {{definition or redeclaration of 'E' not allowed inside a function}} // expected-error {{definition or redeclaration of 'C' not allowed inside a function}}
+namespace n256 { void f() { struct L { enum class E; struct C; }; enum class L::E { a }; struct L::C {}; } }
+namespace n257 { void f() { struct L { enum class E; }; auto g = [] { enum class L::E { a }; }; } } // expected-error {{definition or redeclaration of 'E' not allowed inside a function}}
+namespace n258 { struct A { template <class> struct B { template <int> struct C {}; }; template <> template <int> struct B<void>::C {}; }; }

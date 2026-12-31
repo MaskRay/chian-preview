@@ -20,7 +20,9 @@ static_assert(__is_same(decltype(pick((const char *)0, 1)), const void *));
 static_assert(__is_same(decltype(pick((char *)0, 1)), void *));
 
 // Attributes before a deduction guide, with a common prefix, and between the parameters and noexcept.
-template <class T> struct Box { Box(...) {} };
+template <class T> struct Box {
+  Box(...) {}
+};
 template <class... T> [[maybe_unused]] Box(T...) -> Box<char[sizeof...(T)]>;
 [[maybe_unused]] Box(int, int) -> Box<int>;
 static_assert(__is_same(decltype(Box(1, 2)), Box<int>) && __is_same(decltype(Box(1, 2, 3)), Box<char[3]>));
@@ -41,9 +43,51 @@ static_assert(__builtin_elementwise_max(~0u, 1u) == ~0u && __builtin_elementwise
 
 int narrow(unsigned x) {
   unsigned char c{x};
-  switch (x) { case (int)0x80004001L: return c; }
+  switch (x) {
+  case (int)0x80004001L:
+    return c;
+  }
   return 0;
 }
+
+// The bits that are left have values in them.
+template <class T> void showValues() {
+  alignas(T) unsigned char bytes[sizeof(T) + 1];
+  __builtin_memset(bytes, 255, sizeof(bytes));
+  __builtin_clear_padding(reinterpret_cast<T *>(bytes));
+  for (unsigned char b : bytes)
+    printf("%x ", b);
+  printf("\n");
+}
+struct Plain {
+  char c;
+  int &i;
+  short s;
+};
+struct Bits {
+  unsigned a : 3;
+  int : 4;
+  unsigned b : 6;
+  int : 0;
+  bool c : 1;
+};
+union Union {
+  Bits b;
+  short s[3];
+};
+struct Empty {};
+struct Derived : Empty, Plain {
+  _Atomic(Union) a[2];
+  char c;
+};
+struct Numbers {
+  V<int, 3> v;
+  V<bool, 5> b;
+  _Complex long double c;
+};
+struct Virtual : virtual Bits {
+  char c;
+};
 
 int main() {
   V<short, 8> a, b;
@@ -55,4 +99,15 @@ int main() {
   printf("%d %d %g %d\n", __builtin_reduce_add(c), __builtin_reduce_xor(V<int, 4>{1, 2, 4, 8}),
          ::__builtin_copysignf(2.5f, 1.f), *same(&first) + twice(4));
   printf("%d\n", narrow(0x80004001));
+  showValues<Bits>();
+  showValues<Union[2]>();
+  showValues<Empty>();
+  showValues<Derived>();
+  showValues<Numbers>();
+  Virtual v;
+  auto *bytes = reinterpret_cast<unsigned char *>(&v);
+  __builtin_memset(bytes, 255, sizeof(v));
+  __builtin_clear_padding(&v);
+  for (unsigned i = 0; i != sizeof(v); ++i)
+    printf("%x ", bytes[i]);
 }

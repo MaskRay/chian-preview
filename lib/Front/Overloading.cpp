@@ -1,5 +1,5 @@
 //===- Overloading.cpp - Implicit conversions and overload resolution --------===//
-#include "Front/Unit.h"
+#include "Front/References.h"
 #include <iterator>
 
 namespace lamvil::front {
@@ -14,7 +14,7 @@ Function *Overloading::signatureOf(const Decl &d) {
     Tmpl &t = u.templates.templateOf(d);
     return u.decls.typed(t) ? t.function : nullptr;
   }
-  Fn &f = static_cast<Fn &>(const_cast<Decl &>(d));
+  Fn &f = as<Fn>(const_cast<Decl &>(d));
   return u.decls.typed(f) ? &f : nullptr;
 }
 
@@ -68,7 +68,7 @@ bool Overloading::addsQualifiers(QualType from, QualType to) {
 bool Overloading::isBaseOf(QualType base, QualType derived) {
   if (!base->isRecord() || !derived->isRecord() || base->canonical == derived->canonical)
     return false;
-  u.decls.complete(static_cast<Class &>(*derived->record));
+  u.decls.complete(as<Class>(*derived->record));
   return isDerivedFrom(*derived->record, *base->record);
 }
 
@@ -174,7 +174,7 @@ NodeId Overloading::pointerToBase(const Cx &cx, NodeId pointer, QualType type, S
 }
 
 NodeId Overloading::pointerToDerived(const Cx &cx, NodeId pointer, QualType type, SourceLoc loc) {
-  if (!u.decls.complete(static_cast<Class &>(*type.element()->record)) && cx.failed())
+  if (!u.decls.complete(as<Class>(*type.element()->record)) && cx.failed())
     return Bad;
   return adjustPointer(cx, pointer, type, loc,
                        [&](NodeId object) { return toDerived(cx, object, *type.element()->record, loc); });
@@ -183,6 +183,25 @@ NodeId Overloading::pointerToDerived(const Cx &cx, NodeId pointer, QualType type
 //===----------------------------------------------------------------------===//
 // Standard conversions
 //===----------------------------------------------------------------------===//
+
+// > 0 if `x` is more specialized than `y`, 0 if neither is. `num_args`: of a call.
+int Overloading::compareTemplates(const Template &x, const Template &y, bool is_reversed, size_t num_args) {
+  Tmpl &tx = u.templates.templateOf(x), &ty = u.templates.templateOf(y);
+  return u.deduction.isMoreSpecialized(tx, ty, is_reversed, num_args) -
+         u.deduction.isMoreSpecialized(ty, tx, is_reversed, num_args);
+}
+
+// The same for instances of templates whose address is taken. Constraints only tell apart what has the same parameters.
+int Overloading::compareInstances(const Function &f, const Function &g) {
+  const Template &x = *f.instance->from, &y = *g.instance->from;
+  if (const int c = compareTemplates(x, y))
+    return c;
+  const std::vector<QualType> p = u.deduction.comparedParams(*x.function, *y.function),
+                              q = u.deduction.comparedParams(*y.function, *x.function);
+  return std::ranges::equal(p, q, [&](QualType s, QualType t) { return isSame(s, t); })
+             ? u.deduction.compareConstraints(f, g)
+             : 0;
+}
 
 Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class) {
   const QualType class_type = type->isMemberPointer() ? type->params[0] : QualType();
@@ -207,7 +226,7 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
   for (Decl *d : found)
     if (d->kind == DeclKind::Function && o.args.empty()) {
       Function *f = signatureOf(*d);
-      if (!f || !fits(*f) || !u.decls.result(static_cast<Fn &>(*f), cx, cx.locOf(e)))
+      if (!f || !fits(*f) || !u.decls.result(as<Fn>(*f), cx, cx.locOf(e)))
         continue;
       if (u.types.withoutNoexcept(f->type)->canonical == wanted->canonical &&
           (!is_noexcept || u.decls.isNoexcept(*f)) && u.deduction.satisfiesConstraints(*f) &&
@@ -225,23 +244,44 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
     return nullptr;
   Function *best = instances[0];
   for (Function *f : instances)
-    if (f != best && u.deduction.isMoreSpecialized(u.templates.templateOf(*f->instance->from),
-                                                   u.templates.templateOf(*best->instance->from)))
+    if (f != best && compareInstances(*f, *best) > 0)
       best = f;
   return is_noexcept && !u.decls.isNoexcept(*best) ? nullptr : best;
 }
 
 bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, SourceLoc loc) {
-  if (f.instance || f.parent)
+  if (u.references)
+    u.references->choose(cx, cx.locOf(e), f);
+  const bool is_from_template = f.instance && f.instance->from;
+  if (!is_from_template && (f.instance || f.parent))
     return true;
+  const Overloads &o = overloadsOf(cx, e);
+  auto fail = [&] {
+    return cx.failTo(loc, "address of overloaded function '" + u.operators.nameOf(f) + "' is ambiguous");
+  };
   SmallVector<Decl *> found;
-  collectOverloads(overloadsOf(cx, e).decls, found);
+  collectOverloads(o.decls, found);
+  // clang does not compare the operator of a lambda with other templates if its object is explicit.
+  auto is_of_lambda = [](const Function &g) { return g.parent && g.parent->is_lambda && g.hasExplicitObject(); };
+  if (is_from_template) {
+    return std::ranges::none_of(found,
+                                [&](Decl *d) {
+                                  if (d == f.instance->from || d->kind != DeclKind::Template)
+                                    return false;
+                                  Tmpl &other = u.templates.templateOf(*d);
+                                  const Fn *g =
+                                      u.deduction.fromType(cx, other, o.args, u.types.withoutNoexcept(f.type));
+                                  return g && g->is_static_member == f.is_static_member && !is_of_lambda(f) &&
+                                         !is_of_lambda(*g) && compareInstances(f, *g) <= 0;
+                                }) ||
+           fail();
+  }
   for (const Decl *d : found)
     if (d != &f && d->kind == DeclKind::Function && signatureOf(*d) &&
         isSame(u.types.withoutNoexcept(d->type), u.types.withoutNoexcept(f.type)))
-      if (const auto &g = static_cast<const Function &>(*d);
+      if (const auto &g = as<Function>(*d);
           !g.instance && !Classes::isConstrained(g) && !Classes::isConstrained(f) && !(g.is_extern_c && f.is_extern_c))
-        return cx.failTo(loc, "address of overloaded function '" + u.operators.nameOf(f) + "' is ambiguous");
+        return fail();
   return true;
 }
 
@@ -424,7 +464,7 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
   const Identifier *const name = u.lookup.id_conversion;
   auto visit = [&](auto &self, const Record &c) -> void {
     SmallVector<Decl *> own;
-    u.lookup.ownMembers(static_cast<Class &>(const_cast<Record &>(c)), name, own);
+    u.lookup.ownMembers(as<Class>(const_cast<Record &>(c)), name, own);
     for (Decl *d : own) {
       Decl *f = targetOf(d);
       if (std::ranges::any_of(all, [&](const Entry &e) { return e.function == f && e.owner == &c; }))
@@ -467,7 +507,7 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
   const Node n = cx.node(e);
   SmallVector<Candidate> candidates;
   const QualType target = to->isReference() ? to.element() : to;
-  if (!to->isReference() && to->isRecord() && u.decls.complete(static_cast<Class &>(*to->record))) {
+  if (!to->isReference() && to->isRecord() && u.decls.complete(as<Class>(*to->record))) {
     SmallVector<NodeId> args;
     if (n.is(NodeKind::BracedList))
       args.assign(cx.body().list(n).begin(), cx.body().list(n).end());
@@ -482,23 +522,26 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
     for (Candidate &c : candidates)
       c.is_direct = with_explicit;
   }
-  if (n.type->isRecord() && u.decls.complete(static_cast<Class &>(*n.type->record))) {
+  if (n.type->isRecord() && u.decls.complete(as<Class>(*n.type->record))) {
     SmallVector<Decl *> functions;
     collectConversions(cx, *n.type->record, functions);
     if (n.type->record->is_lambda && n.type->record->call_template && n.type->record->has_conversions)
-      if (Function *f = u.lambdas.conversionOf(cx, static_cast<Class &>(*n.type->record), target))
+      if (Function *f = u.lambdas.conversionOf(cx, as<Class>(*n.type->record), target))
         functions.push_back(f);
     for (Decl *d : functions) {
       Function *f;
       // An explicit one is no candidate, so nothing in it may be an error.
-      if (d->kind == DeclKind::Template && static_cast<Template *>(d)->function->is_explicit && !with_explicit)
+      if (d->kind == DeclKind::Template && as<Template>(d)->function->is_explicit && !with_explicit)
         continue;
       if (d->kind == DeclKind::Template)
         f = u.deduction.conversion(cx, u.templates.templateOf(*d), e, to);
       else
-        f = static_cast<Function *>(d);
-      if (!f || cx.failed() || (f->is_explicit && !with_explicit) || !u.deduction.satisfiesConstraints(*f) ||
-          !u.decls.result(static_cast<Fn &>(*f), cx, n.loc))
+        f = as<Function>(d);
+      if (!f || cx.failed() || (f->is_explicit && !with_explicit) || !u.decls.typed(as<Fn>(*f)))
+        continue;
+      // Constraints can ask for what is deduced just now: only those of functions with a fitting type count.
+      const bool is_deduced = u.init.containsAuto(f->type.element());
+      if ((is_deduced && !u.deduction.satisfiesConstraints(*f)) || !u.decls.result(as<Fn>(*f), cx, n.loc))
         continue;
       const QualType type = f->type.element();
       const QualType value = type->isReference() ? type.element() : type;
@@ -526,7 +569,7 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
           continue;
       }
       Conversion object = objectConversion(cx, e, *f);
-      if (!object)
+      if (!object || (!is_deduced && !u.deduction.satisfiesConstraints(*f)))
         continue;
       c.conversions.push_back(object);
       candidates.push_back(std::move(c));
@@ -618,8 +661,7 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
       c.standard.binds_rvalue = true, c.standard.to = target;
     return c;
   }
-  if (!to->isArray() &&
-      !(to->isRecord() && u.decls.complete(static_cast<Class &>(*to->record)) && to->record->is_aggregate) &&
+  if (!to->isArray() && !(to->isRecord() && u.decls.complete(as<Class>(*to->record)) && to->record->is_aggregate) &&
       std::ranges::any_of(items, [&](NodeId i) { return cx.node(i).is(NodeKind::Designator); }))
     return c;
   auto standard = [&](StandardConversion::Rank rank) {
@@ -654,7 +696,7 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
     return c;
   }
   if (to->isRecord()) {
-    if (!u.decls.complete(static_cast<Class &>(*to->record)))
+    if (!u.decls.complete(as<Class>(*to->record)))
       return c;
     if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) && cx.typeOf(items[0])->isRecord() &&
         (cx.typeOf(items[0])->record == to->record || isBaseOf(to, cx.typeOf(items[0]))))
@@ -778,15 +820,18 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
     return c;
   if (is_compatible && (!is_lvalue || target->isFunction()))
     return bind();
-  // A temporary. One that is related would lose a qualifier, or hide that an lvalue is not moved.
-  if (is_related && (!is_lvalue_reference || !is_compatible) && !(is_bit_field && is_lvalue_reference))
+  // A temporary. One that is related would lose a qualifier, or hide that an lvalue is not moved. But it can have more
+  // qualifiers inside, as for "const int *&&" and an int *.
+  const bool is_wrong = is_lvalue_reference ? !is_compatible && !is_bit_field
+                                            : is_lvalue || (topQuals(from) & ~topQuals(target));
+  if (is_related && is_wrong)
     return c;
   c = conversionTo(cx, e, u.types.unqualified(target), may_be_open);
-  // Nor does an rvalue reference bind a copy of what a function gives as an lvalue.
+  // Nor does an rvalue reference bind a copy of the object that a function gives.
   if (c.kind == Conversion::User && !is_lvalue_reference && c.function &&
       c.function->function_kind == FunctionKind::Conversion) {
     const QualType result = c.function->type.element();
-    if (result->isLValueReference() && isReferenceRelated(target, result.element()))
+    if (result->isReference() && isReferenceRelated(target, result.element()))
       return {};
   }
   if (c)
@@ -801,9 +846,9 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
 
 // The condition of the attribute enable_if, or null.
 static ExprTree *enableIf(const Function &f, const FunctionTree **of = nullptr) {
-  for (const FunctionTree *t = static_cast<const Fn &>(f).tree; t; t = t->next_declaration)
-    for (const AttributeTrees list : {t->attributes, t->specifiers ? t->specifiers->attributes : AttributeTrees(),
-                                      t->type ? t->type->attributes : AttributeTrees()})
+  for (const FunctionTree *t = as<Fn>(f).tree; t; t = t->next_declaration())
+    for (const AttributeTrees list : {t->attributes(), t->specifiers ? t->specifiers->attributes : AttributeTrees(),
+                                      t->type ? t->type->attributes() : AttributeTrees()})
       for (const AttributeTree &a : list)
         if (a.name && !a.args.empty() && (a.name->name == "enable_if" || a.name->name == "__enable_if__")) {
           if (of)
@@ -822,7 +867,16 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
     return b.is_deprecated ? 1 : -1;
   if (a.is_to_underlying != b.is_to_underlying && a.rank == StandardConversion::Promotion)
     return a.is_to_underlying ? 1 : -1;
+  // Only one may need more qualifiers behind the pointer: a reference to an array does not, or one of the results of
+  // two conversion functions.
+  auto is_qualified = [&](const StandardConversion &c) {
+    const QualType to = c.to->isReference() ? c.to.element() : c.to;
+    const QualType from = c.from->isArray() ? u.types.pointerTo(c.from.element()) : c.from;
+    return to->isPointer() && from->isPointer() && !isSameUnqualified(from, to);
+  };
   if (a.is_reference && b.is_reference && !a.is_plain_object && !b.is_plain_object) {
+    if (a.rank == StandardConversion::Exact && is_qualified(a) != is_qualified(b))
+      return is_qualified(b) ? 1 : -1;
     if (a.binds_function && b.binds_function && a.is_rvalue_reference != b.is_rvalue_reference)
       return a.is_rvalue_reference ? -1 : 1;
     if (a.binds_rvalue && b.binds_rvalue && a.is_rvalue_reference != b.is_rvalue_reference)
@@ -873,13 +927,6 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
     const bool ab = addsQualifiers(a.to.element(), b.to.element()), ba = addsQualifiers(b.to.element(), a.to.element());
     return ab == ba ? 0 : ab ? 1 : -1;
   }
-  // Only one may need more qualifiers behind the pointer: a reference to an array does not, or one of the results of
-  // two conversion functions.
-  auto is_qualified = [&](const StandardConversion &c) {
-    const QualType to = c.to->isReference() ? c.to.element() : c.to;
-    const QualType from = c.from->isArray() ? u.types.pointerTo(c.from.element()) : c.from;
-    return to->isPointer() && from->isPointer() && !isSameUnqualified(from, to);
-  };
   if (a.rank == StandardConversion::Exact && is_qualified(a) != is_qualified(b))
     return is_qualified(b) ? 1 : -1;
   return 0;
@@ -904,6 +951,15 @@ int Overloading::compareConversions(const Conversion &a, const Conversion &b) {
   return 0;
 }
 
+// Whether one is the same operator, also of a template, with the operands turned around.
+static bool areReversed(const Candidate &a, const Candidate &b) {
+  auto tree_of = [](const Candidate &c) {
+    return c.function && c.function->instance && c.function->instance->from ? as<Tmpl>(c.function->instance->from)->tree
+                                                                            : nullptr;
+  };
+  return a.is_reversed != b.is_reversed && (a.function == b.function || (tree_of(a) && tree_of(a) == tree_of(b)));
+}
+
 int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   auto is_static = [](const Function &f) { return f.is_static_member && !f.hasExplicitObject(); };
   bool is_better = false, is_worse = false;
@@ -919,14 +975,8 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   }
   if (is_better != is_worse)
     return is_better ? 1 : -1;
-  // As in clang, an operator, also of a template, is not ambiguous with its own reversed form.
-  auto tree_of = [](const Candidate &c) {
-    return c.function && c.function->instance && c.function->instance->from
-               ? static_cast<const Tmpl *>(c.function->instance->from)->tree
-               : nullptr;
-  };
-  if (is_better &&
-      !(a.is_reversed != b.is_reversed && (a.function == b.function || (tree_of(a) && tree_of(a) == tree_of(b)))))
+  // As in clang, an operator is not ambiguous with its own reversed form.
+  if (is_better && !areReversed(a, b))
     return 0;
   if (a.result && b.result)
     if (int c = compareStandard(a.result, b.result))
@@ -949,19 +999,12 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
     return y ? 1 : -1;
   if (x && x != y) {
     const bool is_reversed = a.is_reversed != b.is_reversed;
-    const Function &f = *x->function;
-    const bool has_object = count && f.parent && f.function_kind != FunctionKind::Constructor &&
-                            (!is_static(f) || a.conversions[0].standard.is_plain_object);
-    const size_t num_args = count - has_object;
-    Tmpl &tx = u.templates.templateOf(*x), &ty = u.templates.templateOf(*y);
-    const bool xy = u.deduction.isMoreSpecialized(tx, ty, is_reversed, num_args),
-               yx = u.deduction.isMoreSpecialized(ty, tx, is_reversed, num_args);
-    if (xy != yx)
-      return xy ? 1 : -1;
+    if (const int c = compareTemplates(*x, *y, is_reversed, count))
+      return c;
   }
   // Constraints only tell apart what has the same parameters.
-  const std::span<const QualType> p = (x ? x->function : a.function)->type->params,
-                                  q = (y ? y->function : b.function)->type->params;
+  const Function &f = x ? *x->function : *a.function, &g = y ? *y->function : *b.function;
+  const std::vector<QualType> p = u.deduction.comparedParams(f, g), q = u.deduction.comparedParams(g, f);
   if (a.is_reversed != b.is_reversed || std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); }))
     if (const int c = u.deduction.compareConstraints(*a.function, *b.function))
       return c;
@@ -970,8 +1013,8 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   if (a.is_reversed != b.is_reversed)
     return b.is_reversed ? 1 : -1;
   // An inherited constructor is worse than one of the class.
-  if (!a.function->inherited != !b.function->inherited)
-    return a.function->inherited ? -1 : 1;
+  if (!a.function->inherited() != !b.function->inherited())
+    return a.function->inherited() ? -1 : 1;
   if (a.function->function_kind == FunctionKind::Constructor && b.function->parent &&
       a.function->parent != b.function->parent) {
     if (isDerivedFrom(*a.function->parent, *b.function->parent))
@@ -1003,8 +1046,7 @@ const Candidate *Overloading::bestCandidate(const SmallVector<Candidate> &candid
 bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
   const Function *f = signatureOf(own), *g = signatureOf(other);
   if (own.kind != other.kind || !f || !g ||
-      !u.decls.isSameClause(const_cast<Fn &>(static_cast<const Fn &>(*f)),
-                            const_cast<Fn &>(static_cast<const Fn &>(*g))))
+      !u.decls.isSameClause(const_cast<Fn &>(as<Fn>(*f)), const_cast<Fn &>(as<Fn>(*g))))
     return false;
   if (own.kind == DeclKind::Function)
     return isSameSignature(*f, *g);
@@ -1013,25 +1055,26 @@ bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
     return false;
   // As in clang, the parameters of the templates count only if they have constraints.
   auto &x = u.templates.templateOf(own), &y = u.templates.templateOf(other);
-  if ((x.has_constraint || x.requires_token || y.has_constraint || y.requires_token) && !u.templates.isSameParams(x, y))
+  if ((x.has_constraint || x.has_requires_clause || y.has_constraint || y.has_requires_clause) &&
+      !u.templates.isSameParams(x, y))
     return false;
-  const FunctionTree *a = static_cast<const Fn *>(f)->tree, *b = static_cast<const Fn *>(g)->tree;
-  return a && b && u.decls.isSameFunction(*a, static_cast<const Fn *>(f)->env, *b, static_cast<const Fn *>(g)->env);
+  const FunctionTree *a = as<Fn>(f)->tree, *b = as<Fn>(g)->tree;
+  return a && b && u.decls.isSameFunction(*a, as<Fn>(f)->env, *b, as<Fn>(g)->env);
 }
 
 void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out) {
   auto parent_of = [](const Decl *d) -> const Record * {
     if (d->kind == DeclKind::Function)
-      return static_cast<const Function *>(d)->parent;
-    return d->scope && d->scope->kind == DeclScope::Class ? static_cast<const Record *>(d->scope->owner) : nullptr;
+      return as<Function>(d)->parent;
+    return d->scope && d->scope->kind == DeclScope::Class ? as<Record>(d->scope->owner) : nullptr;
   };
   auto is_conversion = [](const Decl *d) {
-    return d->kind == DeclKind::Function && static_cast<const Function *>(d)->function_kind == FunctionKind::Conversion;
+    return d->kind == DeclKind::Function && as<Function>(d)->function_kind == FunctionKind::Conversion;
   };
   // Each function counts, unless it is hidden or using-declarations or namespaces repeat some.
   if (std::ranges::none_of(found, [](Decl *d) {
         return targetOf(d) != d || !isFunctionLike(d) || d->is_hidden ||
-               (d->kind == DeclKind::Function && static_cast<const Function *>(d)->is_extern_c);
+               (d->kind == DeclKind::Function && as<Function>(d)->is_extern_c);
       }))
     return Lookup::addNew(out, found);
   for (Decl *named : found) {
@@ -1039,39 +1082,42 @@ void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Dec
     // An implicit function that moves and is deleted does not count.
     if (!isFunctionLike(d) || (d->is_hidden && parent_of(d)))
       continue;
-    const auto *f = d->kind == DeclKind::Function ? static_cast<const Function *>(d) : nullptr;
+    const auto *f = d->kind == DeclKind::Function ? as<Function>(d) : nullptr;
     // Namespaces do not tell functions of C apart.
     auto is_same = [&](const Decl *o) {
-      return o == d ||
-             (f && f->is_extern_c && o->kind == DeclKind::Function && static_cast<const Function *>(o)->is_extern_c &&
-              signatureOf(*o) && signatureOf(*d) && isSame(o->type, d->type));
+      return o == d || (f && f->is_extern_c && o->kind == DeclKind::Function && as<Function>(o)->is_extern_c &&
+                        signatureOf(*o) && signatureOf(*d) && isSame(o->type, d->type));
     };
     // One of the class hides one with the same parameters that a using-declaration names.
     auto hides = [&](Decl *other) {
       const Decl *const o = targetOf(other);
       const Record *const own = parent_of(o), *const inherited = parent_of(d);
       return own && inherited && own != inherited && o->kind == d->kind &&
-             u.decls.completeBases(static_cast<Class &>(const_cast<Record &>(*own))) &&
-             isDerivedFrom(*own, *inherited) && hidesInherited(*o, *d);
+             u.decls.completeBases(as<Class>(const_cast<Record &>(*own))) && isDerivedFrom(*own, *inherited) &&
+             hidesInherited(*o, *d);
     };
     if (std::ranges::none_of(out, is_same) && (is_conversion(d) || std::ranges::none_of(found, hides)))
       out.push_back(d);
   }
 }
 
+static constexpr Conversion without_object = {.kind = Conversion::Standard,
+                                              .standard = {.rank = StandardConversion::Exact, .is_plain_object = true}};
+
 bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                                 bool may_be_open) {
   const size_t num_params = f.type->params.size();
   SmallVector<NodeId> all;
-  if (object != NodeId::None && f.hasExplicitObject()) {
-    all.push_back(std::exchange(object, NodeId::None));
+  const bool has_explicit_object = object != NodeId::None && f.hasExplicitObject();
+  if (has_explicit_object) {
+    all.push_back(object);
     all.insert(all.end(), args.begin(), args.end());
     args = all;
   }
   // The constraints of a function that cannot take the arguments may not even make sense.
   if (args.size() < f.num_required || (args.size() > num_params && !f.type->is_variadic))
     return false;
-  if (const Tmpl *t = Templates::clauseOf(f) ? static_cast<Fn &>(f).tmpl : nullptr; t && t->function)
+  if (const Tmpl *t = Templates::clauseOf(f) ? as<Fn>(f).tmpl : nullptr; t && t->function)
     for (size_t i = 0; i != std::min({args.size(), num_params, t->function->type->params.size()}); ++i) {
       const QualType p = t->function->type->params[i];
       if (p->is_dependent || p->kind == TypeKind::PackExpansion)
@@ -1081,20 +1127,20 @@ bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::s
     }
   if (!u.deduction.satisfiesConstraints(f))
     return false;
-  if (f.inherited && args.size() == 1 && num_params && f.type->params[0]->isReference()) {
+  if (f.inherited() && args.size() == 1 && num_params && f.type->params[0]->isReference()) {
     // An inherited constructor does not copy objects of the derived class.
     const QualType p = f.type->params[0].element();
-    if (p->isRecord() && isReferenceRelated(f.inherited->parent->type, p) && isReferenceRelated(p, f.parent->type))
+    if (p->isRecord() && isReferenceRelated(f.inherited()->parent->type, p) && isReferenceRelated(p, f.parent->type))
       return false;
   }
   c.function = &f;
   c.conversions.clear();
   c.conversions.reserve(args.size() + 1);
-  if (f.parent && f.function_kind != FunctionKind::Constructor) {
+  // The first conversion of a member is that of the object.
+  if (f.parent && f.function_kind != FunctionKind::Constructor && !has_explicit_object) {
     if (object == NodeId::None) {
       // Without an object only its name can be used, which is an error if a function is chosen that is not static.
-      c.conversions.push_back(
-          {.kind = Conversion::Standard, .standard = {.rank = StandardConversion::Exact, .is_plain_object = true}});
+      c.conversions.push_back(without_object);
     } else {
       Conversion o = objectConversion(cx, object, f);
       if (!o)
@@ -1102,10 +1148,16 @@ bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::s
       c.conversions.push_back(o);
     }
   }
+  return addConversions(cx, f.type, args, c, may_be_open);
+}
+
+bool Overloading::addConversions(const Cx &cx, QualType function, std::span<const NodeId> args, Candidate &c,
+                                 bool may_be_open) {
+  const std::span<const QualType> params = function.raw()->params;
   for (size_t i = 0; i != args.size(); ++i) {
     Conversion a;
-    if (i < num_params)
-      a = conversionTo(cx, args[i], f.type.raw()->params[i], may_be_open);
+    if (i < params.size())
+      a = conversionTo(cx, args[i], params[i], may_be_open);
     else if (!cx.typeOf(args[i])->isVoid())
       a.kind = Conversion::Ellipsis;
     if (!a || cx.failed())
@@ -1113,6 +1165,41 @@ bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::s
     c.conversions.push_back(a);
   }
   return true;
+}
+
+bool Overloading::addSurrogates(const Cx &cx, NodeId object, std::span<const NodeId> args,
+                                SmallVector<Candidate> &candidates) {
+  const Record &r = *cx.typeOf(object)->record;
+  // That of a closure takes what its operator() takes, but also for a const object if that is mutable.
+  if (r.is_lambda && !candidates.empty())
+    return false;
+  SmallVector<Decl *> conversions;
+  collectConversions(cx, r, conversions);
+  bool has_surrogate = false;
+  for (Decl *d : conversions) {
+    if (d->kind != DeclKind::Function || !u.decls.typed(as<Fn>(*d)))
+      continue;
+    auto &f = as<Fn>(*d);
+    QualType to = f.type.element();
+    if (to->isReference())
+      to = to.element();
+    if (to->isPointer())
+      to = to.element();
+    if (f.is_explicit || !to->isFunction())
+      continue;
+    has_surrogate = true;
+    if (args.size() < to->params.size() || (args.size() > to->params.size() && !to->is_variadic) ||
+        !u.deduction.satisfiesConstraints(f))
+      continue;
+    Candidate c;
+    c.conversions.push_back(objectConversion(cx, object, f));
+    if (!c.conversions[0])
+      continue;
+    c.conversions[0].kind = Conversion::User, c.conversions[0].function = &f;
+    if (addConversions(cx, to, args, c))
+      candidates.push_back(std::move(c));
+  }
+  return has_surrogate;
 }
 
 bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args) {
@@ -1123,7 +1210,7 @@ bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> a
   Fn *&condition = u.enable_conditions[&f];
   if (!condition) {
     // A function with the same parameters that returns the value.
-    Fn &own = static_cast<Fn &>(f);
+    Fn &own = as<Fn>(f);
     u.decls.makeParameters(own);
     auto *result = u.arena.create<StmtTree>();
     result->kind = StmtKind::Return, result->extent = value->extent, result->value = value;
@@ -1131,13 +1218,14 @@ bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> a
     tree->body = u.arena.create<StmtTree>();
     tree->body->kind = StmtKind::Block, tree->body->extent = value->extent,
     tree->body->list = u.arena.copy(std::span<StmtTree *const>(&result, 1));
-    tree->inits = {}, tree->next_declaration = nullptr, tree->definition = tree, tree->is_body_waiting = false;
+    tree->inits = {}, tree->ownRare(u.arena).next_declaration = nullptr, tree->definition = tree,
+    tree->is_body_waiting = false;
     tree->is_definition = true, tree->is_defaulted = tree->is_deleted = tree->has_function_try = false;
     condition = u.arena.create<Fn>(own);
-    condition->tree = tree, condition->condition_of = with;
+    condition->tree = tree, u.condition_trees.emplace(condition, with);
     condition->checked = State::Unknown, condition->exception_known = State::Known;
     condition->tmpl = nullptr, condition->instance = nullptr, condition->body = nullptr;
-    condition->next = nullptr, condition->symbol = 0, condition->symbol_name = {};
+    condition->symbol = 0, condition->name_number = 0;
     condition->name = u.lookup.special("{enable_if}");
     condition->type = u.types.function(u.types.get(TypeKind::Bool), f.type.raw()->params, true, f.type->is_variadic);
     condition->attrs = {};
@@ -1157,7 +1245,7 @@ bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> a
 
 void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                                 std::span<const TemplateArg> explicit_args, bool with_explicit,
-                                SmallVector<Candidate> &candidates) {
+                                SmallVector<Candidate> &candidates, bool is_address) {
   SmallVector<Decl *> targets;
   targets.reserve(found.size());
   for (Decl *named : found)
@@ -1178,20 +1266,27 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
         return;
       continue;
     }
+    const bool has_object = is_address && signature->parent && !signature->is_static_member;
+    if (has_object && args.empty())
+      continue;
+    const NodeId self = has_object ? args[0] : object;
+    const std::span<const NodeId> operands = args.subspan(has_object);
     if (d->kind == DeclKind::Template) {
       if (signature->is_explicit && !with_explicit && !Classes::isConstrained(*signature))
         continue;
-      f = u.deduction.call(cx, u.templates.templateOf(*d), explicit_args, object, args);
+      f = u.deduction.call(cx, u.templates.templateOf(*d), explicit_args, self, operands);
     } else {
-      f = explicit_args.data() ? nullptr : static_cast<Function *>(d);
+      f = explicit_args.data() ? nullptr : as<Function>(d);
     }
     if (cx.failed())
       return;
-    if (!f || (f->is_explicit && !with_explicit) || (object == NodeId::None && f->hasExplicitObject()))
+    if (!f || (f->is_explicit && !with_explicit) || (object == NodeId::None && f->hasExplicitObject() && !is_address))
       continue;
-    const bool fits = makeCandidate(cx, *f, object, args, c, /*may_be_open=*/targets.size() > 1);
+    const bool fits = makeCandidate(cx, *f, self, operands, c, /*may_be_open=*/targets.size() > 1 && !has_object);
+    if (fits && has_object)
+      c.conversions.insert(c.conversions.begin(), without_object);
     has_open |= fits && is_open(c);
-    if (fits && (is_open(c) || isEnabled(cx, *f, args)))
+    if (fits && (is_open(c) || isEnabled(cx, *f, operands)))
       candidates.push_back(std::move(c));
     if (cx.failed())
       return;
@@ -1227,7 +1322,7 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
     if (const Record *r = c.function ? c.function->parent : nullptr; r && (!derived || isDerivedFrom(*r, *derived)))
       derived = r;
   for (Candidate &c : candidates)
-    if (c.function && c.function->parent && c.function->parent != derived &&
+    if (c.function && c.function->parent && c.function->parent != derived && !c.function->hasExplicitObject() &&
         c.conversions[0].standard.is_derived_to_base && isDerivedFrom(*derived, *c.function->parent)) {
       StandardConversion &s = c.conversions[0].standard;
       s.is_derived_to_base = cx.typeOf(object)->record != derived;
@@ -1245,14 +1340,16 @@ std::string Overloading::describeArguments(const Cx &cx, std::span<const NodeId>
 
 Function *Overloading::resolve(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                                std::span<const TemplateArg> explicit_args, bool with_explicit, std::string_view name,
-                               SourceLoc loc, QualType constructed) {
+                               SourceLoc loc, QualType constructed, bool is_address) {
   SmallVector<Candidate> candidates;
-  addCandidates(cx, found, object, args, explicit_args, with_explicit, candidates);
+  addCandidates(cx, found, object, args, explicit_args, with_explicit, candidates, is_address);
   if (cx.failed())
     return nullptr;
   auto fail = [&](const char *for_constructor, const char *for_function, const char *behind) {
-    cx.failTo(loc, (constructed ? for_constructor + u.print(constructed) : for_function + std::string(name)) + behind +
-                       " (arguments: " + describeArguments(cx, args) + ")");
+    cx.follow(loc,
+              (constructed ? for_constructor + u.print(constructed) : for_function + std::string(name)) + behind +
+                  " (arguments: " + describeArguments(cx, args) + ")",
+              {constructed ? Subject(constructed) : Subject(name)});
     return nullptr;
   };
   if (candidates.empty())
@@ -1285,19 +1382,19 @@ void Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, 
     return;
   if (!type->isRecord())
     return add_type(type);
-  if (!u.decls.complete(static_cast<Class &>(*type->record)))
+  if (!u.decls.complete(as<Class>(*type->record)))
     return;
   SmallVector<Decl *> functions;
   collectConversions(cx, *type->record, functions);
   for (Decl *d : functions)
     if (d->kind == DeclKind::Function) {
-      auto *f = static_cast<Function *>(d);
+      auto *f = as<Function>(d);
       if ((!f->is_explicit || (with_explicit_bool && f->type.element()->isBool())) &&
-          u.deduction.satisfiesConstraints(*f) && u.decls.result(static_cast<Fn &>(*f), cx, cx.locOf(e)))
+          u.deduction.satisfiesConstraints(*f) && u.decls.result(as<Fn>(*f), cx, cx.locOf(e)))
         add_type(f->type.element());
-    } else if (const QualType result = static_cast<Template *>(d)->function->type.element();
+    } else if (const QualType result = as<Template>(d)->function->type.element();
                !result->is_dependent && result->isArithmetic()) {
-      if (Function *f = static_cast<Template *>(d)->function->is_explicit
+      if (Function *f = as<Template>(d)->function->is_explicit
                             ? nullptr
                             : u.deduction.conversion(cx, u.templates.templateOf(*d), e, result);
           f && !f->is_explicit && u.deduction.satisfiesConstraints(*f))
@@ -1324,6 +1421,7 @@ bool Overloading::beatsBuiltin(const Cx &cx, std::span<const NodeId> args, const
 void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const NodeId> args,
                                        SmallVector<Candidate> &candidates) {
   const bool is_logical = op == Tok::AmpAmp || op == Tok::PipePipe || op == Tok::Exclaim;
+  // Whether the operands convert to these types.
   auto add_candidate = [&](std::span<const QualType> params) {
     Candidate c;
     for (size_t i = 0; i != args.size(); ++i) {
@@ -1335,19 +1433,21 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
         a.kind = a.standard ? Conversion::Standard : Conversion::None;
       }
       if (!a || a.is_ambiguous)
-        return;
+        return false;
       c.conversions.push_back(a);
       c.builtin[i] = params[i];
     }
     for (const Candidate &o : candidates)
       if (!o.function && o.builtin[0]->canonical == c.builtin[0]->canonical &&
           (args.size() == 1 || o.builtin[1]->canonical == c.builtin[1]->canonical))
-        return;
+        return true;
     candidates.push_back(std::move(c));
+    return true;
   };
   if (is_logical) {
     const QualType b[] = {u.types.get(TypeKind::Bool), u.types.get(TypeKind::Bool)};
-    return add_candidate(std::span(b).first(args.size()));
+    add_candidate(std::span(b).first(args.size()));
+    return;
   }
   std::vector<QualType> a, b;
   operandTypes(cx, args[0], false, a);
@@ -1413,7 +1513,7 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
       if (x->isArithmetic() && y->isArithmetic()) {
         const bool has_scoped =
             (x->isEnum() && x->enumeration->is_scoped) || (y->isEnum() && y->enumeration->is_scoped);
-        if (has_scoped && (!is_comparison || x->canonical != y->canonical))
+        if (op == Tok::LBracket || (has_scoped && (!is_comparison || x->canonical != y->canonical)))
           continue;
         const QualType p[] = {is_assignment ? changed(x) : promoted(x), promoted(y)}, same[] = {x, y};
         if (is_comparison && x->isEnum() && x->canonical == y->canonical)
@@ -1431,11 +1531,7 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
                 (isSameUnqualified(y->params[0], x.element()) || isBaseOf(y->params[0], x.element())))
               add_candidate(own);
           } else if (is_comparison) {
-            const size_t before = candidates.size();
-            add_candidate(first);
-            if (candidates.size() == before)
-              add_candidate(second);
-            if (candidates.size() == before && x->isPointer() && y->isPointer())
+            if (!add_candidate(first) && !add_candidate(second) && x->isPointer() && y->isPointer())
               add_candidate(own);
           }
         } else if (op == Tok::Plus || op == Tok::Minus || op == Tok::LBracket || op == Tok::PlusEqual ||
@@ -1489,11 +1585,12 @@ void Overloading::collectOperators(const Cx &cx, Tok op, NodeId object, std::spa
                                    bool is_member_only, SmallVector<Decl *> &members, SmallVector<Decl *> &others) {
   std::string text = op == Tok::LParen     ? "operator()"
                      : op == Tok::LBracket ? "operator[]"
+                     : op == Tok::CoAwait  ? "operator co_await"
                                            : std::string("operator") + spelling(op);
   const Identifier *name = u.lookup.special(text);
   if (cx.typeOf(object)->isRecord()) {
     SmallVector<Decl *> found;
-    Class &c = static_cast<Class &>(*cx.typeOf(object)->record);
+    Class &c = as<Class>(*cx.typeOf(object)->record);
     if (u.decls.complete(c) && u.lookup.findMembers(cx, c, name, found, cx.locOf(object)))
       collectOverloads(found, members);
   }
@@ -1513,11 +1610,10 @@ void Overloading::findOperators(const Cx &cx, const Identifier *name, SmallVecto
   const Scope *s = nullptr;
   if (const Fn *f = cx.function(); f && f->tree)
     s = f->tree->scope;
-  else if (cx.access_class && static_cast<const Class *>(cx.access_class)->tree)
-    s = static_cast<const Class *>(cx.access_class)->tree->scope;
-  else if (const Decl *v = cx.initialized_variable;
-           v && v->kind == DeclKind::Variable && static_cast<const Var *>(v)->tree)
-    s = static_cast<const Var *>(v)->tree->scope;
+  else if (cx.access_class && as<Class>(cx.access_class)->tree)
+    s = as<Class>(cx.access_class)->tree->scope;
+  else if (const Decl *v = cx.initialized_variable; v && v->kind == DeclKind::Variable && as<Var>(v)->tree)
+    s = as<Var>(v)->tree->scope;
   uint32_t order = cx.order;
   std::vector<const Scope *> visited, nominated;
   if (cx.operators) {
@@ -1528,7 +1624,7 @@ void Overloading::findOperators(const Cx &cx, const Identifier *name, SmallVecto
         newest = newest->prev;
       if (newest)
         u.lookup.add(cx, newest, nullptr, out);
-      for (const Nominated &n : s->nominated)
+      for (const Nominated &n : s->nominated())
         if (n.order <= order)
           nominated.push_back(n.scope);
     }
@@ -1546,7 +1642,7 @@ void Overloading::findOperators(const Cx &cx, const Identifier *name, SmallVecto
       newest = newest->prev;
     if (newest)
       u.lookup.add(cx, newest, nullptr, out);
-    for (const Nominated &n : in.nominated)
+    for (const Nominated &n : in.nominated())
       if (!n.order)
         self(self, *n.scope);
       else if (n.order <= order)
@@ -1566,14 +1662,15 @@ void Overloading::findOperators(const Cx &cx, const Identifier *name, SmallVecto
   }
 }
 
-NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix) {
+NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix,
+                                       bool may_rewrite) {
   if (std::ranges::find(args, Bad) != args.end())
     return Bad;
   auto is_overloadable = [&](NodeId e) { return cx.typeOf(e)->isRecord() || cx.typeOf(e)->isEnum(); };
   if (!is_overloadable(args[0]) && (args.size() == 1 || !is_overloadable(args[1])))
     return NodeId::None;
   for (NodeId &a : args)
-    if (cx.typeOf(a)->isRecord() && !u.decls.complete(static_cast<Class &>(*cx.typeOf(a)->record)) &&
+    if (cx.typeOf(a)->isRecord() && !u.decls.complete(as<Class>(*cx.typeOf(a)->record)) &&
         (op == Tok::Amp || op == Tok::Comma))
       return NodeId::None;
   const bool is_member_only = op == Tok::Equal || op == Tok::LBracket || op == Tok::LParen || op == Tok::Arrow;
@@ -1606,7 +1703,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
   const bool is_cxx20 = u.since(LangOptions::CXX20);
   const bool is_relational = op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
   Tok base = op;
-  if (is_cxx20 && args.size() == 2 && !cx.failed()) {
+  if (is_cxx20 && may_rewrite && args.size() == 2 && !cx.failed()) {
     base = op == Tok::ExclaimEqual ? Tok::EqualEqual : is_relational ? Tok::Spaceship : op;
     if (base == Tok::EqualEqual || base == Tok::Spaceship) {
       const NodeId reversed[] = {args[1], args[0]};
@@ -1616,7 +1713,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
         m.clear(), o.clear();
         collectOperators(cx, base, args[0], args, false, m, o);
         if (base == Tok::EqualEqual)
-          erase_if(m, [&](Decl *d) { return d->kind == DeclKind::Function && static_cast<Function *>(d)->is_deleted; });
+          erase_if(m, [&](Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_deleted; });
         addCandidates(cx, m, args[0], all.subspan(1), {}, false, candidates);
         add_others(o, all);
       }
@@ -1639,15 +1736,15 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
   }
   if (cx.failed())
     return Bad;
-  const bool has_builtin = op != Tok::LParen && op != Tok::Arrow && op != Tok::Comma && op != Tok::Amp &&
-                           !(op == Tok::Equal && cx.typeOf(args[0])->isRecord());
+  const bool has_builtin = op != Tok::LParen && op != Tok::CoAwait && op != Tok::Arrow && op != Tok::Comma &&
+                           op != Tok::Amp && !(op == Tok::Equal && cx.typeOf(args[0])->isRecord());
   if ((has_builtin || (op == Tok::Amp && args.size() == 2)) &&
       std::ranges::none_of(candidates, [&](const Candidate &c) { return beatsBuiltin(cx, args, c); }))
     addBuiltinCandidates(cx, op, args, candidates);
   if (cx.failed())
     return Bad;
   if (candidates.empty()) {
-    if (op == Tok::Comma || (op == Tok::Amp && args.size() == 1))
+    if (op == Tok::Comma || op == Tok::CoAwait || (op == Tok::Amp && args.size() == 1))
       return NodeId::None;
     if (!cx.typeOf(args[0])->isRecord() && (args.size() == 1 || !cx.typeOf(args[1])->isRecord()))
       return NodeId::None;
@@ -1664,6 +1761,12 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
   }
   bool is_ambiguous;
   const Candidate *best = bestCandidate(candidates, is_ambiguous);
+  // But a constraint is not satisfied then.
+  if (best && !best->is_reversed && cx.errors->isQuiet() && std::ranges::any_of(candidates, [&](const Candidate &c) {
+        return areReversed(c, *best) && (compareConversions(c.conversions[0], best->conversions[0]) > 0 ||
+                                         compareConversions(c.conversions[1], best->conversions[1]) > 0);
+      }))
+    best = nullptr;
   if (!best)
     return cx.fail(loc, std::string("use of overloaded operator '") + spelling(op) + "' is ambiguous with operands " +
                             describeArguments(cx, args));
@@ -1688,19 +1791,24 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
     result = u.operators.buildCall(cx, f, NodeId::None, operands, loc);
   if (result == Bad)
     return Bad;
+  // As in clang, another integer than bool is only wrong in a constraint.
+  if (const QualType type = f.type.element();
+      best->is_rewritten && base == Tok::EqualEqual && !type->isBool() && (!type->isInteger() || cx.errors->isQuiet()))
+    return cx.fail(loc, "return type '" + u.print(type) + "' of selected 'operator==' function for rewritten '" +
+                            spelling(op) + "' comparison is not 'bool'");
   if (args.size() == 2 && isAssignment(op))
     evaluateFromRight(cx, result);
   if (!best->is_rewritten || base == op)
     return best->is_reversed && op == Tok::Spaceship
                ? u.operators.binaryOperator(cx, Tok::Spaceship, u.nodes.literal(cx, 0, u.types.intType(), loc), result,
-                                            loc)
+                                            loc, /*may_rewrite=*/false)
                : result;
   if (op == Tok::ExclaimEqual)
     return u.operators.unaryCXX(cx, Tok::Exclaim, result, loc);
   // x < y is (x <=> y) < 0 or 0 < (y <=> x).
   const NodeId zero = u.nodes.literal(cx, 0, u.types.intType(), loc);
-  return best->is_reversed ? u.operators.binaryOperator(cx, op, zero, result, loc)
-                           : u.operators.binaryOperator(cx, op, result, zero, loc);
+  return best->is_reversed ? u.operators.binaryOperator(cx, op, zero, result, loc, /*may_rewrite=*/false)
+                           : u.operators.binaryOperator(cx, op, result, zero, loc, /*may_rewrite=*/false);
 }
 
 bool Overloading::hasMatchingNotEqual(const Cx &cx, Decl *equal) {
@@ -1710,11 +1818,10 @@ bool Overloading::hasMatchingNotEqual(const Cx &cx, Decl *equal) {
   const Identifier *const name = u.lookup.special("operator!=");
   SmallVector<Decl *> found;
   if (f->parent) {
-    u.lookup.ownMembers(static_cast<Class &>(*f->parent), name, found);
+    u.lookup.ownMembers(as<Class>(*f->parent), name, found);
   } else {
-    const DeclTree *tree = equal->kind == DeclKind::Template
-                               ? static_cast<const DeclTree *>(static_cast<Tmpl *>(equal)->tree)
-                               : static_cast<const Fn *>(f)->tree;
+    const DeclTree *tree =
+        equal->kind == DeclKind::Template ? static_cast<const DeclTree *>(as<Tmpl>(equal)->tree) : as<Fn>(f)->tree;
     if (Symbol *newest = tree && tree->symbol && tree->symbol->scope ? tree->symbol->scope->find(name) : nullptr)
       u.lookup.add(cx, newest, nullptr, found, /*with_hidden=*/true);
   }

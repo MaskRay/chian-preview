@@ -5,6 +5,14 @@
 // RUN: lamvil -Werror -c b.c && lamvil -O2 -verify a.c b.o -o a2 && ./a2 | FileCheck %s
 // CHECK: 41 7
 
+// The file or -x decides the language, lamvil++ only links libstdc++.
+// RUN: echo 'int class; int f(int x) { return x; }' > c.c && echo 'extern "C" int f(int); int main() { delete new int; return f(0); }' > d.cc
+// RUN: lamvil++ -fno-clang c.c d.cc -o cxx && ./cxx
+// RUN: lamvil++ -fclang c.c d.cc -o cxx && ./cxx
+// RUN: lamvil++ -S c.c -o /dev/null && lamvil++ -fsyntax-only -fclang c.c
+// RUN: not lamvil++ -fno-clang -x c++ -c c.c 2>&1 | FileCheck %s --check-prefix=CXX
+// CXX: c.c:1:[[#]]: error:
+
 // The dependency file names the output of the user.
 // RUN: lamvil -c -MD a.c -o x.o && FileCheck %s --check-prefix=DEP < x.d
 // DEP: x.o: a.c

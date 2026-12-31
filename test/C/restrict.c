@@ -1,6 +1,6 @@
 // What a restrict parameter points to does not overlap what other parameters point to.
 // RUN: lamvil -w -fno-clang -std=c17 -O2 -emit-llvm -c %s -o - | FileCheck --check-prefixes=CHECK,C %s
-// RUN: lamvil++ -w -fno-clang -O2 -emit-llvm -c %s -o - | FileCheck %s
+// RUN: lamvil -x c++ -w -fno-clang -O2 -emit-llvm -c %s -o - | FileCheck %s
 #ifdef __cplusplus
 #define restrict __restrict
 extern "C"

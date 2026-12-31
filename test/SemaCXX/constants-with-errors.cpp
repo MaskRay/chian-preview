@@ -72,3 +72,15 @@ static_assert(i2 == 3);
 struct J {
   int j : F<int>::w;
 };
+
+// Arguments of templates that would change their value.
+namespace arguments {
+template <bool> struct Bool {};
+template <unsigned char> struct Char {};
+template <int> struct Int {};
+void a(Bool<100>);        // expected-error {{non-type template argument evaluates to 100, which cannot be narrowed to type 'bool'}}
+void b(Char<256>);        // expected-error {{non-type template argument evaluates to 256, which cannot be narrowed to type 'unsigned char'}}
+void c(Char<-1>);         // expected-error {{non-type template argument evaluates to -1, which cannot be narrowed to type 'unsigned char'}}
+void d(Int<4294967295u>); // expected-error {{non-type template argument evaluates to 4294967295, which cannot be narrowed to type 'int'}}
+void e(Bool<true>);
+} // namespace arguments

@@ -46,7 +46,8 @@ struct Operators : Part {
   // BodyState::named_constants has something.
   NodeId readConstant(const Cx &cx, NodeId load);
   // Null: there is none.
-  QualType thisTypeIn(const Cx &c);
+  // `is_captured`: for a copy, which is not const like that of a lambda around it.
+  QualType thisTypeIn(const Cx &c, bool is_captured = false);
   // this in the body of a lambda. Everywhere: Classes::thisPointer.
   NodeId captureThis(const Cx &cx, SourceLoc loc);
   NodeId nameBinding(const Cx &cx, const Variable &v, SourceLoc loc);
@@ -62,12 +63,23 @@ struct Operators : Part {
   bool mayUseMember(const Cx &cx, const Record &r, const Decl &d, const Record &owner, const Record *object,
                     std::optional<Access> &access);
   // Whether an implicit conversion to the base is allowed; casts of C do not ask.
+  bool mayUseBase(const Cx &cx, const Record &derived, const Record &base);
   bool checkBaseAccess(const Cx &cx, const Record &derived, const Record &base, SourceLoc loc);
   // `naming`: the class that the member was looked up in, if that is known.
   // `is_injected`: `d` is a class, and its name is found as a member of itself.
   // `object`: the class of the object if the member has one.
   bool checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Record *naming = nullptr,
                    const Record *object = nullptr, bool is_injected = false);
+  // Of the member of a base without a qualifier.
+  bool checkMemberAccess(const Cx &cx, const Decl &d, SourceLoc loc);
+  // What has the attribute unavailable, with its message. Each use is an error, but not by others that have it.
+  std::unordered_map<const Decl *, std::string_view> unavailable;
+  void noteUnavailable(const Decl &d, const Attributes &a);
+  void checkAvailable(const Cx &cx, const Decl &d, SourceLoc loc) {
+    if (!unavailable.empty())
+      findUnavailable(cx, d, loc);
+  }
+  void findUnavailable(const Cx &cx, const Decl &d, SourceLoc loc);
   // Of a type, or a template of types, that a declaration or expression names. `naming`: the class before "::"; null:
   // the one around the code that has it as a member.
   bool checkNamedType(const Cx &cx, const Decl &d, SourceLoc loc, const Record *naming = nullptr,
@@ -114,6 +126,9 @@ struct Operators : Part {
   // Of one that was found in the class of the object, which it may not need or take as an argument.
   NodeId callMember(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, SourceLoc loc,
                     bool is_qualified = false, const Record *naming = nullptr);
+  // A member that the source does not name. `object`: one of the class, or None for a static function.
+  NodeId callNamed(const Cx &cx, QualType type, NodeId object, std::string_view name, std::span<const NodeId> args,
+                   SourceLoc loc);
   // A pointer to a function, or an object of a class with operator().
   NodeId callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, SourceLoc loc);
   // Any call.
@@ -125,8 +140,12 @@ struct Operators : Part {
   // Calls.cpp: new and delete
   // The function that frees an object: of the class, or a global one. Sets the flags of what it gets. Null after an
   // error, or if !may_destroy and there is only one that destroys.
+  // `is_frame`: the memory is that of a coroutine whose promise has the type; its size is known.
   Function *findDelete(const Cx &cx, QualType type, bool is_array, bool is_global, unsigned &flags, SourceLoc loc,
-                       bool may_destroy = true);
+                       bool may_destroy = true, bool is_frame = false);
+  // Functions that allocate or free: those of the class if there are any, and `type` is given, otherwise global ones.
+  // Returns whether they are of the class.
+  bool findAllocation(const Cx &cx, QualType type, const Identifier *name, SmallVector<Decl *> &found, SourceLoc loc);
   // Bytes in front of an array that hold how many objects there are to destroy.
   uint32_t cookieSize(const Cx &cx, QualType type);
   // new T: the type of `a` may have auto or be a class without its arguments.
@@ -168,7 +187,7 @@ struct Operators : Part {
   // a.*b and a->*b.
   NodeId memberAccess(const Cx &cx, NodeId a, NodeId b, bool is_arrow, SourceLoc loc);
   // All but assignments, the comma and the conditional operator.
-  NodeId binaryOperator(const Cx &cx, Tok op, NodeId a, NodeId b, SourceLoc loc);
+  NodeId binaryOperator(const Cx &cx, Tok op, NodeId a, NodeId b, SourceLoc loc, bool may_rewrite = true);
   NodeId commaCXX(const Cx &cx, NodeId a, NodeId b, SourceLoc loc);
   NodeId subscriptCXX(const Cx &cx, NodeId a, SmallVector<NodeId> &index, SourceLoc loc);
   NodeId assignCXX(const Cx &cx, NodeId a, NodeId b, SourceLoc loc);
@@ -216,13 +235,13 @@ struct Operators : Part {
 class UnevaluatedOperand {
   Operators &operators;
   const unsigned outer_temporaries;
+  // Instead of a shared body, where initializers that are read meanwhile come between the nodes.
+  std::optional<Scratch> scratch;
 
 public:
   const Cx cx;
   const uint32_t first_node;
-  UnevaluatedOperand(Operators &operators, const Cx &outer)
-      : operators(operators), outer_temporaries(outer.state->num_temporaries), cx(outer.unevaluated()),
-        first_node(outer.body().nodes.size()) {}
+  UnevaluatedOperand(Operators &operators, const Cx &outer);
   UnevaluatedOperand(const UnevaluatedOperand &) = delete;
   ~UnevaluatedOperand() {
     cx.state->num_temporaries = outer_temporaries;

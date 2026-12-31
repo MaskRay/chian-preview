@@ -162,7 +162,7 @@ bool LoopVectorize::findLast(const Func &f, Reduction &r) const {
     return false;
   const int64_t start = signExtend(f.constBits(r.start), m.types[f[r.start].type].bits),
                 first = signExtend(f.constBits(i->start), m.types[f[i->start].type].bits);
-  r.join = Opcode::Select, r.keeps = i->step > 0 ? Pred::SGT : Pred::SLT;
+  r.join = Opcode::Select, r.keeps = i->step > 0 ? Pred::SGT : Pred::SLT, r.is_last = true;
   return i->step > 0 ? start <= first : start >= first;
 }
 
@@ -980,6 +980,9 @@ void LoopVectorize::widen(Func &f, uint32_t i) {
       bool is_condition = def.opc == Opcode::Select && !j && !isInLoop(f, v);
       operands[j] = is_condition ? v : getVector(f, v, p);
     }
+    // The scalar loop forgets a poison condition if a later one is true.
+    if (std::ranges::any_of(reductions, [&](const Reduction &r) { return r.is_last && r.next == op; }))
+      operands[0] = emit(f, vector_body, Opcode::Freeze, f[operands[0]].type, 0, {operands[0]});
     OpId v;
     if (def.opc == Opcode::Call && m.calls[def.extra].kind == Intrinsic::FAbs) {
       const uint32_t bits = m.types[def.type].bits;
@@ -1398,6 +1401,8 @@ void LoopVectorize::vectorize(Func &f, BlockId p, OpId count, uint64_t known_cou
       is_unknown =
           is_unknown == OpId::None ? is_zero : emit(f, middle, Opcode::Or, bool_type, 0, {is_unknown, is_zero});
     }
+    // The loop does not branch on the result, which may be poison.
+    is_unknown = emit(f, middle, Opcode::Freeze, bool_type, 0, {is_unknown});
     const BlockId next = f.addBlock();
     branch(middle, {is_unknown}, {rest, next});
     f.setPreds(next, {{middle, 1}});

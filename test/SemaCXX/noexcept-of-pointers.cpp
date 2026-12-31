@@ -34,3 +34,18 @@ void u() {
   t(o6); // expected-error {{target exception specification is not superset of source}}
   o1 = g; // expected-error {{target exception specification is not superset of source}}
 }
+namespace dynamic {
+struct I;
+void f1() throw(I) {} // expected-error {{I' is not allowed in exception specification}}
+void f2() throw(int, I &) {} // expected-error {{I' is not allowed in exception specification}}
+void f3() throw(void *, I *) {} // expected-error {{I' is not allowed in exception specification}}
+void f4() throw(int &&) {} // expected-error {{rvalue reference type 'int &&' is not allowed in exception specification}}
+template <class T> void f5() throw(T) {} // expected-error {{incomplete type 'void' is not allowed in exception specification}}
+template void f5<void>();
+template <class... T> void f6() throw(T); // expected-error {{exception type contains unexpanded parameter pack 'T'}}
+struct C {
+  void later() throw(Later) {}
+  struct Later {};
+  void f7() throw(Never); // expected-error {{unknown type name 'Never'}}
+};
+} // namespace dynamic

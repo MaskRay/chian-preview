@@ -13,6 +13,8 @@ static Cx contextIn(Unit &u, const DeclTree &t, const Env *env, BodyState *state
   cx.env = env, cx.state = state, cx.errors = &errors;
   cx.base = &u.tokens[t.base];
   cx.is_instance = t.is_templated;
+  cx.ignores_access = std::ranges::any_of(
+      t.attributes(), [](const AttributeTree &a) { return a.rule && a.rule->name == "unavailable"; });
   // "this" in a lambda is that of the function or class around it.
   bool is_in_lambda = false, has_this = false;
   for (const Env *e = env; e; e = e->outer) {
@@ -50,17 +52,17 @@ Cx Declarations::contextOf(const Fn &f, const FunctionTree *tree, const Env *env
     env = &u.envs.emplace_back(own);
   }
   // Implicit functions are where their class is.
-  const ClassTree *const cls = f.parent ? static_cast<const Class *>(f.parent)->tree : nullptr;
+  const ClassTree *const cls = f.parent ? as<Class>(f.parent)->tree : nullptr;
   Cx cx;
   if (tree)
     cx = contextIn(u, *tree, env, &s, errors);
   else if (cls)
-    cx = contextIn(u, *cls, static_cast<const Class *>(f.parent)->inner, &s, errors);
+    cx = contextIn(u, *cls, as<Class>(f.parent)->inner, &s, errors);
   cx.state = &s, cx.errors = &errors;
   if (f.instance)
     cx.instance_depth = f.instance->depth;
   cx.is_instance |= f.instance != nullptr;
-  cx.access_class = f.parent, cx.access_function = &f;
+  cx.ignores_access = false, cx.access_class = f.parent, cx.access_function = &f;
   cx.is_immediate = f.is_consteval;
   return cx;
 }
@@ -76,17 +78,11 @@ Cx Declarations::contextOf(const Class &c, BodyState &s, Errors &errors) {
     return cx;
   }
   Cx cx = contextIn(u, c.tree->definition ? *c.tree->definition : *c.tree, c.inner, &s, errors);
-  cx.access_class = &c;
+  cx.ignores_access = false, cx.access_class = &c;
   return cx;
 }
 
 static bool isOpen(const Env *env) { return env && env->open; }
-
-static Class *classOf(const DeclScope *s) {
-  while (s && s->kind == DeclScope::Template)
-    s = s->parent;
-  return s && s->kind == DeclScope::Class ? static_cast<Class *>(s->owner) : nullptr;
-}
 
 static Frame *createFrame(Unit &u, const FunctionTree &t, Fn *f) {
   return u.arena.create<Frame>(Frame{&t, f, u.arena.array<Decl *>(t.num_slots)});
@@ -101,7 +97,7 @@ static QualType openMember(Unit &u, const Decl &d, const Class &outer, Identifie
   const QualType t =
       u.types.dependentName(outer.type, name ? name : u.lookup.special("{unnamed}" + std::to_string(local_number)), {});
   bool is_partial = false;
-  for (const Class *c = &outer; c; c = c->scope ? classOf(c->scope) : nullptr)
+  for (const Class *c = &outer; c; c = c->scope ? Templates::classAround(c->scope) : nullptr)
     is_partial |= c->tmpl && c->tmpl->primary;
   if (!is_partial)
     t->member = &d;
@@ -115,7 +111,7 @@ static Class *createClass(Unit &u, const Cx &cx, ClassTree &t, const Env *env, D
   c->visibility = t.visibility;
   if (scope) {
     c->scope = c->members.parent = scope;
-    if (Class *outer = classOf(scope)) {
+    if (Class *outer = Templates::classAround(scope)) {
       c->is_local = outer->is_local, c->linkage = outer->linkage;
       if (outer->visibility)
         c->visibility = outer->visibility;
@@ -142,17 +138,18 @@ static Class *createClass(Unit &u, const Cx &cx, ClassTree &t, const Env *env, D
                                                                                           : Linkage::Internal;
   }
   c->is_open = isOpen(env);
-  const Class *const outer = scope ? classOf(scope) : nullptr;
+  const Class *const outer = scope ? Templates::classAround(scope) : nullptr;
   if (c->is_open && outer && outer->is_open && !t.is_lambda)
     c->type = openMember(u, *c, *outer, t.name, c->local_number);
   else
     c->type = u.types.record(c);
   u.templates.setTree(*c, t, env);
   Attributes attrs;
-  u.type_trees.tagsOf(cx, t.attributes, attrs);
+  u.type_trees.tagsOf(cx, t.attributes(), attrs);
+  u.operators.noteUnavailable(*c, attrs);
   c->abi_tags = attrs.abi_tags;
   if (attrs.visibility)
-    c->visibility = attrs.visibility, c->own_visibility = attrs.own_visibility;
+    c->visibility = attrs.visibility;
   return c;
 }
 
@@ -161,11 +158,12 @@ static EnumDecl *createEnum(Unit &u, const Cx &cx, EnumTree &t, const Env *env, 
   e->tree = &t, e->env = env;
   e->is_scoped = t.is_scoped;
   e->members.kind = DeclScope::Enum, e->members.owner = e;
-  Class *const outer = scope ? classOf(scope) : nullptr;
+  Class *const outer = scope ? Templates::classAround(scope) : nullptr;
   if (scope) {
     e->scope = e->members.parent = scope;
+    // A position and not a count: headers have many such enumerations, and how many are read must not change names.
     if (!t.name)
-      e->local_number = outer ? outer->num_unnamed++ : u.num_unnamed++;
+      e->local_number = outer ? outer->num_unnamed++ : t.base + t.extent.at;
   } else {
     const Fn *f = cx.state ? cx.function() : nullptr;
     e->function = f;
@@ -178,16 +176,27 @@ static EnumDecl *createEnum(Unit &u, const Cx &cx, EnumTree &t, const Env *env, 
     e->type = u.types.enumeration(e);
   QualType fixed = t.is_scoped ? u.types.intType() : QualType();
   if (t.underlying) {
-    fixed = u.type_trees.of(cx, *t.underlying);
-    if (!fixed)
-      return nullptr;
+    Cx inside = cx;
+    inside.instance_depth = std::max(cx.instance_depth, Templates::depthIn(scope));
+    fixed = u.templates.checkDepth(inside, e->loc) ? u.type_trees.of(inside, *t.underlying) : QualType();
     // Without qualifiers and the alignment of a typedef.
-    fixed = QualType(fixed->canonical);
+    if (fixed)
+      fixed = QualType(fixed->canonical);
     if (const std::string message = u.decls.underlyingError(fixed, fixed); !message.empty())
-      return cx.fail(cx.base[t.underlying->extent.first].loc, message), nullptr;
+      cx.fail(cx.base[t.underlying->extent.first].loc, message), fixed = {};
+    // Behind an error it goes on, like clang.
+    if (!fixed && !u.hasErrors())
+      return nullptr;
+    if (!fixed)
+      fixed = u.types.intType();
   }
   e->underlying = fixed ? fixed : u.types.get(TypeKind::UInt);
   e->is_complete = e->is_fixed = bool(fixed);
+  if (!t.attributes().empty()) {
+    Attributes attrs;
+    u.type_trees.tagsOf(cx, t.attributes(), attrs);
+    u.operators.noteUnavailable(*e, attrs);
+  }
   return e;
 }
 
@@ -198,9 +207,11 @@ static FieldDecl *createField(Unit &u, const Cx &outer, VariableTree &t, const E
   cx.instance_depth = std::max(cx.instance_depth, outer.instance_depth);
   const SourceLoc loc = cx.loc(t.extent);
   auto fail = [&](std::string message) { return cx.fail(loc, std::move(message)), nullptr; };
+  if (!u.templates.checkDepth(cx, loc))
+    return nullptr;
   Attributes attrs;
-  u.type_trees.attributesOf(cx, t.attributes, attrs);
-  u.type_trees.checkPlaces(cx, t.attributes, t.bit_width ? AttributePlaces::OnBitField : AttributePlaces::OnField);
+  u.type_trees.attributesOf(cx, t.attributes(), attrs);
+  u.type_trees.checkPlaces(cx, t.attributes(), t.bit_width ? AttributePlaces::OnBitField : AttributePlaces::OnField);
   QualType type = u.type_trees.of(cx, *t.type);
   if (type)
     type = u.type_trees.applyAttributes(cx, type, attrs, loc);
@@ -228,10 +239,10 @@ static FieldDecl *createField(Unit &u, const Cx &outer, VariableTree &t, const E
     return nullptr;
   auto *f = u.create<FieldDecl>(DeclKind::Field, loc, t.name, type);
   f->tree = &t;
+  u.operators.noteUnavailable(*f, attrs);
   f->align = attrs.align, f->is_packed = attrs.packed, f->is_no_unique_address = attrs.no_unique_address;
   f->is_mutable = t.specifiers && t.specifiers->is_mutable;
   f->is_anonymous = !t.name && !t.bit_width && type->isRecord();
-  f->init_token = t.style != InitStyle::None;
   if (t.bit_width && !Expressions::isDependent(cx, t.bit_width->mask)) {
     const std::string what = t.name ? "bit-field '" + std::string(t.name->name) + "'" : "anonymous bit-field";
     __int128 width = 0;
@@ -243,7 +254,7 @@ static FieldDecl *createField(Unit &u, const Cx &outer, VariableTree &t, const E
       return fail(what + " has negative width (" + std::to_string(int64_t(width)) + ")");
     if (!width && t.name)
       return fail("named " + what + " has zero width");
-    if (width > UINT16_MAX)
+    if (width > UINT32_MAX)
       return fail(what + " is too wide");
     f->is_bit_field = true, f->bit_width = width;
   }
@@ -256,8 +267,7 @@ static Fn *createFunction(Unit &u, const Cx &cx, FunctionTree &t, const Env *env
   f->first_loc = f->loc;
   f->function_kind = t.function_kind, f->op = t.op, f->is_array_operator = t.is_array_operator;
   f->has_inline_keyword = t.specifiers && t.specifiers->is_inline;
-  f->declarator_token = t.base + t.extent.at;
-  if (Class *c = t.is_guide ? nullptr : classOf(scope)) {
+  if (Class *c = t.is_guide ? nullptr : Templates::classAround(scope)) {
     f->parent = c;
     f->linkage = c->linkage, f->attrs.visibility = c->visibility;
     f->is_static_member = t.isStaticMember();
@@ -275,7 +285,7 @@ static Var *createVariable(Unit &u, const Cx &cx, VariableTree &t, const Env *en
   Var *v = u.create<Var>(DeclKind::Variable, cx.loc(t.extent), t.name, {});
   v->tree = &t, v->env = env, v->scope = scope;
   v->storage = t.specifiers ? t.specifiers->storage : Storage::None;
-  v->is_static_member = classOf(scope) != nullptr;
+  v->is_static_member = Templates::classAround(scope) != nullptr;
   return v;
 }
 
@@ -295,7 +305,7 @@ Decl *Declarations::createExternalC(const Cx &cx, DeclTree &t) {
   if (known && known->kind != kind)
     return cx.fail(cx.loc(t.extent), "redefinition of '" + name + "' as different kind of symbol"), nullptr;
   if (known && kind == DeclKind::Function) {
-    auto &f = static_cast<Fn &>(*known);
+    auto &f = as<Fn>(*known);
     const auto &tree = *as<FunctionTree>(&t);
     if (!typed(f) || !update(f))
       return nullptr;
@@ -311,7 +321,7 @@ Decl *Declarations::createExternalC(const Cx &cx, DeclTree &t) {
     return is_valid ? &f : nullptr;
   }
   if (known) {
-    auto &v = static_cast<Var &>(*known);
+    auto &v = as<Var>(*known);
     const auto &tree = *as<VariableTree>(&t);
     if (!typed(v) || !update(v))
       return nullptr;
@@ -345,18 +355,23 @@ Decl *Declarations::createExternalC(const Cx &cx, DeclTree &t) {
   return made;
 }
 
+static bool checkStatic(const Cx &cx, const Entity &e, bool is_static, SourceLoc loc) {
+  return !is_static || e.linkage == Linkage::Internal ||
+         cx.failTo(loc, "static declaration of '" + std::string(e.name->name) + "' follows non-static declaration");
+}
+
 // The block sees the array type of its own declaration `made` of `v`, which can be the same.
 static bool mergeInBlock(Unit &u, const Cx &cx, Var &v, const Var &made) {
   if (u.init.containsAuto(v.type) || v.type->is_dependent || made.type->is_dependent)
     return true;
-  const QualType known = v.block_type ? v.block_type : v.type;
+  const QualType known = v.block_type() ? v.block_type() : v.type;
   const QualType composite = u.types.composite(known, made.type);
   if (!composite || !u.overloading.isSame(elementOf(known), elementOf(made.type)))
     return cx.failTo(made.loc, "redeclaration of '" + std::string(v.name->name) + "' with a different type: '" +
                                    u.print(made.type) + "' vs '" + u.print(known) + "'");
   if (!made.type->isArray() || made.type->is_unbounded)
     return true;
-  v.block_type = composite;
+  v.ownRare(u.arena).block_type = composite;
   cx.state->outside_bounds.push_back({&v, &v == &made ? u.types.unboundedArrayOf(v.type.element()) : v.type});
   v.type = composite;
   return true;
@@ -389,30 +404,31 @@ Decl *Declarations::createExternal(const Cx &cx, DeclTree &t) {
     u.lookup.add(cx, newest, nullptr, found, /*with_hidden=*/true);
   auto merged = [&](Decl *d) -> Decl * {
     if (d->kind == DeclKind::Variable)
-      return mergeInBlock(u, cx, static_cast<Var &>(*d), static_cast<Var &>(*made)) ? d : nullptr;
-    auto &f = static_cast<Fn &>(*made);
+      return mergeInBlock(u, cx, as<Var>(*d), as<Var>(*made)) ? d : nullptr;
+    auto &f = as<Fn>(*made);
     if (d == &f)
       return d;
-    if (!checkSameResult(cx, *d, f) || !checkExceptions(static_cast<Fn &>(*d), f, *cx.errors))
+    if (!checkSameResult(cx, *d, f) || !checkExceptions(as<Fn>(*d), f, *cx.errors) ||
+        !checkConstexpr(cx, as<Fn>(*d), *f.tree))
       return nullptr;
     // The declaration in front of it in the block.
-    for (const Symbol *s = t.symbol ? t.symbol->prev : nullptr; s && !f.primary; s = s->prev)
+    for (const Symbol *s = t.symbol ? t.symbol->prev : nullptr; s && !f.primary(); s = s->prev)
       if (const Decl *o = s->kind == SymbolKind::Function ? u.lookup.entityOf(cx, const_cast<Symbol &>(*s)) : nullptr;
-          o && o->kind == DeclKind::Function && &static_cast<const Fn *>(o)->entity() == d)
-        f.primary = static_cast<const Fn *>(o);
-    if (f.primary)
-      f.num_required = std::min(f.num_required, f.primary->num_required);
+          o && o->kind == DeclKind::Function && &as<Fn>(o)->entity() == d)
+        f.ownRare(u.arena).primary = as<Fn>(o);
+    if (f.primary())
+      f.num_required = std::min(f.num_required, f.primary()->num_required);
     if (f.num_required == f.type->params.size())
       return d;
     f.is_in_block = true;
-    if (!f.primary)
-      f.primary = static_cast<const Fn *>(d);
+    if (!f.primary())
+      f.ownRare(u.arena).primary = as<Fn>(d);
     return &f;
   };
   for (Decl *d : found) {
     d = targetOf(d);
-    if ((d->kind == DeclKind::Function && typed(static_cast<Fn &>(*d)) && is_same(*d)) ||
-        (d->kind == DeclKind::Variable && typed(static_cast<Var &>(*d)) && is_same(*d)))
+    if ((d->kind == DeclKind::Function && typed(as<Fn>(*d)) && is_same(*d)) ||
+        (d->kind == DeclKind::Variable && typed(as<Var>(*d)) && is_same(*d)))
       return merged(d);
   }
   const auto [first, last] = u.unseen.equal_range(t.name);
@@ -431,8 +447,7 @@ Decl *Declarations::createExternal(const Cx &cx, DeclTree &t) {
 
 // The function or variable of a namespace, if a block or a friend declaration in a template has declared it before.
 Decl *Declarations::findUnseen(Decl &e) {
-  if (!e.scope || e.scope->kind != DeclScope::Namespace ||
-      (e.kind != DeclKind::Template && static_cast<Entity &>(e).instance))
+  if (!e.scope || e.scope->kind != DeclScope::Namespace || (e.kind != DeclKind::Template && as<Entity>(e).instance))
     return nullptr;
   const auto [first, last] = u.unseen.equal_range(e.name);
   for (auto it = first; it != last; ++it) {
@@ -440,14 +455,14 @@ Decl *Declarations::findUnseen(Decl &e) {
     if (o.kind != e.kind || o.scope != e.scope)
       continue;
     if (e.kind == DeclKind::Template) {
-      if (isSame(static_cast<Tmpl &>(o), static_cast<Tmpl &>(e)))
+      if (isSame(as<Tmpl>(o), as<Tmpl>(e)))
         return &o;
       continue;
     }
     if (e.kind == DeclKind::Variable)
       return &o;
-    if (typed(static_cast<Fn &>(e)) && sameParams(o.type, e.type) &&
-        static_cast<Fn &>(o).attrs.rare->enable_if_hash == static_cast<Fn &>(e).attrs.rare->enable_if_hash)
+    if (typed(as<Fn>(e)) && sameParams(o.type, e.type) &&
+        as<Fn>(o).attrs.rare->enable_if_hash == as<Fn>(e).attrs.rare->enable_if_hash)
       return &o;
   }
   return nullptr;
@@ -480,33 +495,40 @@ Decl *Declarations::create(const Cx &cx, DeclTree &t, const Env *env, DeclScope 
         return e;
       }
       if (known.kind == DeclKind::Function) {
-        auto &f = static_cast<Fn &>(known);
+        auto &f = as<Fn>(known);
         f.tree = as<FunctionTree>(&t), f.env = env, f.merged = nullptr;
         return mergeType(f, *f.tree, env, u.loud) && update(f) ? &f : nullptr;
       }
-      auto &v = static_cast<Var &>(known);
+      auto &v = as<Var>(known);
       v.tree = as<VariableTree>(&t), v.env = env, v.merged = nullptr;
       return mergeType(v, *v.tree, env, u.loud) && update(v) ? &v : nullptr;
     }
-    auto *const known = static_cast<Entity *>(findUnseen(*e));
+    auto *const known = as<Entity>(findUnseen(*e));
     if (!known)
       return e;
-    if (Scratch scratch; known->kind == DeclKind::Function &&
-                         !checkSameResult(contextOf(static_cast<Fn &>(*e), scratch.state, u.loud), *known, *e))
+    if (known->kind == DeclKind::Function) {
+      const auto &old = as<Fn>(*known), &own = as<Fn>(*e);
+      Scratch scratch;
+      const Cx in = contextOf(own, scratch.state, u.loud);
+      if (!checkSameResult(in, old, own) || !checkStatic(in, old, own.tree->is_static, own.loc) ||
+          !checkExceptions(in, old, *own.tree))
+        return e;
+    } else if (!checkStatic(cx, *known, as<VariableTree>(&t)->specifiers->storage == Storage::Static, e->loc)) {
       return e;
+    }
     // The declaration that was not seen is one more of this.
     if (known->kind == DeclKind::Function) {
-      auto &f = static_cast<Fn &>(*known);
+      auto &f = as<Fn>(*known);
       if (f.is_defined)
         return known;
       f.tree = as<FunctionTree>(&t), f.env = env, f.merged = nullptr;
-      f.frame = static_cast<Fn *>(e)->frame, f.params = static_cast<Fn *>(e)->params;
-      f.has_no_variables = static_cast<Fn *>(e)->has_no_variables;
+      f.frame = as<Fn>(e)->frame, f.params = as<Fn>(e)->params;
+      f.has_no_variables = as<Fn>(e)->has_no_variables;
       if (f.frame)
         f.frame->function = &f;
       update(f);
     } else {
-      auto &v = static_cast<Var &>(*known);
+      auto &v = as<Var>(*known);
       v.tree = as<VariableTree>(&t), v.env = env, v.merged = nullptr;
       update(v);
     }
@@ -523,9 +545,10 @@ Decl *Declarations::create(const Cx &cx, DeclTree &t, const Env *env, DeclScope 
         made.template_kind != Template::Function)
       return &made;
     // A friend of an instance is this one.
-    auto *const known = static_cast<Tmpl *>(findUnseen(made));
+    auto *const known = as<Tmpl>(findUnseen(made));
     if (!known)
       return &made;
+    checkExceptions(as<Fn>(*made.function), as<Fn>(*known->function), u.loud);
     if (u.templates.definitionOf(*known)) {
       made.tree = known->tree, made.env = known->env;
       u.friend_definitions.emplace(known, &made);
@@ -545,6 +568,8 @@ Decl *Declarations::create(const Cx &cx, DeclTree &t, const Env *env, DeclScope 
 static bool mergeAttributes(Unit &u, const Cx &cx, Entity &to, const Attributes &a, AttributeTrees trees,
                             SourceLoc loc) {
   to.attrs.weak |= to.is_extern_c && u.options.lang.isCXX() && contains(u.weak_names, to.name);
+  if (a.asm_name.empty())
+    u.redefineName(to);
   if (trees.empty() && a.asm_name.empty())
     return true;
   if (!trees.empty()) {
@@ -552,8 +577,21 @@ static bool mergeAttributes(Unit &u, const Cx &cx, Entity &to, const Attributes 
       return false;
     if (const std::string error = checkAttributesOf(to, a); !error.empty())
       return cx.failTo(loc, error);
+    if (!a.alias.empty() && to.is_defined && !(to.kind == DeclKind::Variable && as<Variable>(to).is_tentative))
+      return cx.failTo(loc, "redefinition of '" + std::string(to.name->name) + "'");
+    if (a.is_weakref) {
+      const std::string name = "weakref declaration of '" + std::string(to.name->name) + "' must ";
+      if (Templates::classAround(to.scope))
+        return cx.failTo(loc, name + "be in a global context");
+      if (to.linkage != Linkage::Internal)
+        return cx.failTo(loc, "weakref declaration must have internal linkage");
+      if (a.alias.empty())
+        return cx.failTo(loc, name + "also have an alias attribute");
+      to.attrs.weak = true;
+    }
   }
   to.attrs.merge(a, u.arena);
+  u.operators.noteUnavailable(to, a);
   return true;
 }
 
@@ -563,11 +601,8 @@ QualType Declarations::typeInC(const Cx &cx, const FunctionTree &t, Frame &frame
   if (!type)
     return {};
   Attributes attrs;
-  u.type_trees.attributesOf(cx, t.attributes, attrs);
-  const QualType own = u.type_trees.applyAttributes(cx, type.unqualified(), attrs, cx.loc(t.extent));
-  return attrs.is_noreturn
-             ? u.types.function(own.element(), own.raw()->params, own->has_prototype, own->is_variadic, true)
-             : own;
+  u.type_trees.attributesOf(cx, t.attributes(), attrs);
+  return u.type_trees.applyAttributes(cx, type.unqualified(), attrs, cx.loc(t.extent));
 }
 
 void Declarations::checkAsmName(const Cx &cx, const Entity &e, const Attributes &a, SourceLoc loc) {
@@ -626,9 +661,10 @@ bool Declarations::mergeType(Fn &f, const FunctionTree &t, const Env *env, Error
       (was_old_style && type->has_prototype && !fitsPrototype(u.types, type, f.params)))
     return cx.failTo(loc,
                      "conflicting types for '" + name + "': '" + u.print(type) + "' and '" + u.print(f.type) + "'");
-  if (t.is_static && f.linkage != Linkage::Internal)
-    return cx.failTo(loc, "static declaration of '" + name + "' follows non-static declaration");
-  f.type = composite;
+  if (!checkStatic(cx, f, t.is_static, loc))
+    return false;
+  // composite() keeps noreturn only if both have it; a function has it if one of its declarations does.
+  f.type = f.type->is_noreturn || type->is_noreturn ? u.type_trees.withNoReturn(composite) : composite;
   if (!t.is_definition)
     return true;
   f.params = u.arena.copy(std::span<Variable *const>(params));
@@ -645,7 +681,7 @@ bool Declarations::mergeType(Var &v, const VariableTree &t, const Env *env, Erro
   Attributes attrs;
   QualType type = u.type_trees.of(cx, *t.type);
   if (type)
-    u.type_trees.attributesOf(cx, t.attributes, attrs), type = u.type_trees.applyAttributes(cx, type, attrs, loc);
+    u.type_trees.attributesOf(cx, t.attributes(), attrs), type = u.type_trees.applyAttributes(cx, type, attrs, loc);
   if (!type || errors.has_failed)
     return false;
   const Specifiers &spec = *t.specifiers;
@@ -662,8 +698,8 @@ bool Declarations::mergeType(Var &v, const VariableTree &t, const Env *env, Erro
   u.inner_types.erase(&v);
   if ((v.tls != TLSKind::None) != spec.is_thread)
     return cx.failTo(loc, "thread-local declaration of '" + name + "' does not agree with the previous");
-  if (spec.storage == Storage::Static && v.linkage != Linkage::Internal)
-    return cx.failTo(loc, "static declaration of '" + name + "' follows non-static declaration");
+  if (!checkStatic(cx, v, spec.storage == Storage::Static, loc))
+    return false;
   if (spec.storage == Storage::None && v.linkage == Linkage::Internal)
     return cx.failTo(loc, "non-static declaration of '" + name + "' follows static declaration");
   v.type = composite;
@@ -693,7 +729,7 @@ bool Declarations::parametersInC(const Cx &cx, Fn &f, const FunctionTree &t, Fra
 
 // It is defined in the class, as a member or a friend.
 static bool isInClass(const FunctionTree &t) {
-  return t.specifiers && t.owner && !(t.qualified && t.qualified->isQualified()) && t.is_definition;
+  return t.specifiers && t.owner && !(t.qualified() && t.qualified()->isQualified()) && t.is_definition;
 }
 
 // The names of the definition count: a parameter without one is not stored.
@@ -702,8 +738,8 @@ void Declarations::nameParameters(Fn &f, const FunctionTree &t) {
   for (size_t i = 0; i != t.params.size(); ++i) {
     const ParamTree *const p = t.params[i];
     size_t count = 1;
-    if (p->is_pack && num_packs < f.packs.size())
-      count = f.packs[num_packs++]->elements.size();
+    if (p->is_pack && num_packs < f.packs().size())
+      count = f.packs()[num_packs++]->elements.size();
     // void f(const int a); void f(int a) { ++a; }
     const unsigned quals = qualsOf(*p), old_quals = i < f.tree->params.size() ? qualsOf(*f.tree->params[i]) : 0;
     for (; count-- && at < f.params.size(); ++at) {
@@ -724,7 +760,7 @@ void Declarations::makeParameters(Fn &f) {
   const FunctionTree &t = *f.tree;
   const Cx cx = contextIn(u, t, f.env, nullptr, u.loud);
   const std::span<const QualType> types = f.type.raw()->params;
-  std::vector<Variable *> params;
+  SmallVector<Variable *> params;
   for (size_t i = 0; i != types.size(); ++i) {
     const ParamTree &p = *t.params[i];
     Var *const v = u.type_trees.parameter(cx, p, types[i].with(qualsOf(p)), i);
@@ -735,7 +771,7 @@ void Declarations::makeParameters(Fn &f) {
     params.push_back(v);
   }
   f.params = u.arena.copy(std::span<Variable *const>(params));
-  for (const FunctionTree *d = f.merged ? &t : nullptr; d; d = d == f.merged ? nullptr : d->next_declaration)
+  for (const FunctionTree *d = f.merged ? &t : nullptr; d; d = d == f.merged ? nullptr : d->next_declaration())
     if (d->is_definition && !d->is_deleted && !d->is_defaulted)
       nameParameters(f, *d);
 }
@@ -787,7 +823,7 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
   const bool is_param = s.tree->kind == DeclTreeKind::Param;
   if (!is_param && s.tree->kind != DeclTreeKind::Variable)
     return;
-  const auto &t = static_cast<const VariableTree &>(*s.tree);
+  const auto &t = *as<ValueTree>(s.tree);
   const Specifiers *const spec = t.specifiers;
   bool declares = !is_param && (!spec || spec->storage != Storage::None || spec->is_thread);
   NameWalker walker;
@@ -799,7 +835,7 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
   Attributes attrs;
   if (spec)
     u.type_trees.attributesOf(own, spec->attributes, attrs);
-  u.type_trees.attributesOf(own, t.attributes, attrs);
+  u.type_trees.attributesOf(own, t.attributes(), attrs);
   QualType type = declares ? QualType() : u.type_trees.of(own, *t.type);
   if (type)
     type = u.type_trees.applyAttributes(own, type, attrs, 0);
@@ -831,17 +867,24 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
   Scratch scratch;
   const Cx cx = contextIn(u, t, env, &scratch.state, errors);
   Attributes attrs;
-  u.type_trees.attributesOf(cx, t.attributes, attrs);
-  if (!t.asm_name.empty())
-    attrs.asm_name = t.asm_name;
+  u.type_trees.attributesOf(cx, t.attributes(), attrs);
+  if (!t.asm_name().empty())
+    attrs.asm_name = t.asm_name();
   const SourceLoc loc = cx.loc(t.extent);
   checkAsmName(cx, f, attrs, loc);
-  if (!mergeAttributes(u, cx, f, attrs, t.attributes, loc))
+  const bool is_standard = attrs.is_noreturn && std::ranges::any_of(t.attributes(), [](const AttributeTree &a) {
+                             return a.in_brackets && !a.scope && a.name->name == "noreturn";
+                           });
+  if (is_standard && &t != f.tree && u.options.lang.isCXX() && !f.attrs.is_noreturn)
+    return cx.failTo(loc, "'noreturn' attribute does not appear on the first declaration");
+  if (!mergeAttributes(u, cx, f, attrs, t.attributes(), loc))
     return false;
   const Specifiers *const own = &t != f.tree && u.options.lang.isCXX() ? t.specifiers : nullptr;
   if (own && own->is_extern_c && !own->is_friend && !t.is_static && !f.is_extern_c && !f.parent &&
       f.linkage == Linkage::External)
     return cx.failTo(loc, "declaration of '" + u.operators.nameOf(f) + "' has a different language linkage");
+  if (own && !f.parent && !f.instance && !checkStatic(cx, f, t.is_static, loc))
+    return false;
   if (const Specifiers *s = t.specifiers) {
     f.is_inline |= s->is_inline || s->is_constexpr || s->is_consteval;
     f.is_constexpr |= s->is_constexpr || s->is_consteval || (f.parent && f.parent->is_lambda);
@@ -850,7 +893,7 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
                                                (f.parent && Classes::isSpecialized(*f.parent)));
     f.is_explicit |= s->is_explicit && !is_open;
     if (s->explicit_value && !is_open && !(f.instance && f.instance->from)) {
-      const std::optional<bool> value = u.exprs.condition(cx, *s->explicit_value);
+      const std::optional<bool> value = u.exprs.explicitValue(cx, *s->explicit_value);
       if (!value)
         return false;
       f.is_explicit = *value;
@@ -889,8 +932,8 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
   // Default arguments come from all declarations; packs have none.
   size_t index = 0, num_packs = 0;
   for (const ParamTree *p : t.params) {
-    if (p->is_pack && num_packs < f.packs.size()) {
-      index += f.packs[num_packs++]->elements.size();
+    if (p->is_pack && num_packs < f.packs().size()) {
+      index += f.packs()[num_packs++]->elements.size();
       continue;
     }
     if (p->style != InitStyle::None) {
@@ -906,7 +949,6 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
   if (t.is_definition && !t.is_deleted && !t.is_defaulted) {
     f.loc = cx.loc(t.extent);
     f.is_defined = true;
-    f.is_static_storage = f.linkage == Linkage::Internal;
     if (!f.has_no_variables && u.options.lang.isCXX())
       nameParameters(f, t);
   }
@@ -926,7 +968,7 @@ bool Declarations::addDefinition(Fn &f, const FunctionTree &t, const Env *env) {
 
 bool Declarations::update(Fn &f) {
   for (;;) {
-    const FunctionTree *next = f.merged ? f.merged->next_declaration : f.tree;
+    const FunctionTree *next = f.merged ? f.merged->next_declaration() : f.tree;
     if (!next)
       return true;
     // typeof(f) f;
@@ -950,11 +992,11 @@ bool Declarations::typed(Fn &f) {
   f.typed = State::InProgress;
   // An instance whose declaration makes no sense is none.
   Errors quiet(u);
-  const auto *const cls = static_cast<const Class *>(f.parent);
+  const auto *const cls = as<Class>(f.parent);
   Errors &errors = (f.instance && f.instance->from) || (cls && cls->made_by_guide) ? quiet : u.loud;
   const FunctionTree &t = *f.tree;
   Cx cx = contextIn(u, t, f.env, nullptr, errors);
-  cx.ignores_access = f.ignores_access;
+  cx.ignores_access |= f.ignores_access;
   if (!cx.access_function)
     cx.access_function = &f;
   if (f.instance)
@@ -964,39 +1006,41 @@ bool Declarations::typed(Fn &f) {
       u.broken_classes.insert(f.name->name);
     return f.typed = State::Failed, false;
   };
+  if (!u.templates.checkDepth(cx, f.loc))
+    return fail();
   f.frame = createFrame(u, t, &f);
   std::vector<Variable *> params;
   std::vector<PackDecl *> packs;
   QualType type = u.options.lang.isCXX()
                       ? u.type_trees.ofFunction(cx, *t.type, *f.frame, /*is_declaration=*/true, params, packs)
                       : typeInC(cx, t, *f.frame, params);
-  if (type && t.converted) {
-    const QualType result = u.type_trees.of(cx, *t.converted);
+  if (type && t.converted()) {
+    const QualType result = u.type_trees.of(cx, *t.converted());
     type = result ? u.types.method(u.types.function(result, type.raw()->params, true, false), type->method_quals,
                                    type->ref_qualifier, type.isNoexcept())
                   : QualType();
   }
-  if (type && u.options.lang.isCXX() && !t.attributes.empty()) {
+  if (type && u.options.lang.isCXX() && !t.attributes().empty()) {
     Attributes attrs;
-    u.type_trees.attributesOf(cx, t.attributes, attrs), type = u.type_trees.applyAttributes(cx, type, attrs, f.loc);
+    u.type_trees.attributesOf(cx, t.attributes(), attrs), type = u.type_trees.applyAttributes(cx, type, attrs, f.loc);
   }
   if (!type || errors.has_failed)
     return fail();
-  if (f.function_kind == FunctionKind::Destructor && !f.parent && !t.qualified) {
+  if (f.function_kind == FunctionKind::Destructor && !f.parent && !t.qualified()) {
     errors.report(f.loc, "destructor must be a non-static member function");
     return fail();
   }
   // [except.spec]
   if (f.function_kind == FunctionKind::Operator && f.op == Tok::Delete && !t.type->function->has_noexcept &&
-      !t.type->function->may_throw && u.since(LangOptions::CXX11))
+      !t.type->function->may_throw)
     type = u.types.method(type, type->method_quals, type->ref_qualifier, true);
   f.type = type;
   f.params = u.arena.copy(std::span<Variable *const>(params));
-  f.packs = u.arena.copy(std::span<PackDecl *const>(packs));
+  f.setPacks(u.arena.copy(std::span<PackDecl *const>(packs)), u.arena);
   f.has_no_variables = params.empty() && !type->params.empty();
   while (f.num_required != type->params.size() && type->params[f.num_required]->kind != TypeKind::PackExpansion)
     ++f.num_required;
-  f.requires_token = t.type->function->requires_clause ? t.base + t.type->function->requires_clause->extent.first : 0;
+  f.has_requires_clause = t.type->function->requires_clause;
   f.is_exception_known = t.type->function->may_throw;
   f.has_deduced_result = u.init.containsAuto(type.element());
   f.typed = State::Known;
@@ -1015,6 +1059,8 @@ bool Declarations::typed(Fn &f) {
                                              u.builtins.isCompatibleBuiltin(f.type, id)) {
       f.builtin = id;
       f.attrs.is_noreturn |= isNoReturn(Builtin(id));
+      if (!u.options.lang.isCXX() && isNoReturn(Builtin(id)))
+        f.type = u.type_trees.withNoReturn(f.type);
       // "double ceil();" declares it with the parameters that are known, a definition has its own.
       if (!f.type->has_prototype && !t.is_definition)
         if (const QualType own = u.types.composite(f.type, u.builtins.builtinType(builtinInfo(id))))
@@ -1039,16 +1085,24 @@ bool Declarations::typed(Var &v) {
   const Specifiers &spec = *t.specifiers;
   Scratch scratch;
   Cx cx = contextIn(u, t, v.env, &scratch.state, errors);
-  cx.ignores_access = v.ignores_access;
+  cx.ignores_access |= v.ignores_access;
   auto fail = [&] { return v.typed = State::Failed, false; };
+  if (!u.templates.checkDepth(cx, v.loc))
+    return fail();
   QualType type = u.type_trees.of(cx, *t.type);
   Attributes attrs;
   if (type)
-    u.type_trees.attributesOf(cx, t.attributes, attrs), type = u.type_trees.applyAttributes(cx, type, attrs, v.loc);
+    u.type_trees.attributesOf(cx, t.attributes(), attrs), type = u.type_trees.applyAttributes(cx, type, attrs, v.loc);
   if (!type || errors.has_failed)
     return fail();
   if (spec.is_constexpr)
     type = u.types.qualified(type, QualType::Const);
+  if (const Class *const c =
+          spec.is_constexpr && !v.instance && !t.qualified() ? Templates::classAround(v.scope) : nullptr;
+      c && !c->instance && !c->is_open && elementOf(type)->record == c) {
+    cx.fail(v.loc, "constexpr variable cannot have non-literal type '" + u.print(type) + "'");
+    return fail();
+  }
   if (type->isVoid() && (u.options.lang.isCXX() || spec.storage != Storage::Extern)) {
     if (hasError(t.init))
       cx.errors->silence();
@@ -1056,8 +1110,9 @@ bool Declarations::typed(Var &v) {
       cx.fail(v.loc, "variable has incomplete type 'void'");
     return fail();
   }
-  if (t.style == InitStyle::None && !v.instance && (spec.storage == Storage::Extern || classOf(v.scope)) &&
-      !t.qualified && (Nodes::isTemplateName(type) || u.init.containsAuto(type))) {
+  if (t.style == InitStyle::None && !v.instance &&
+      (spec.storage == Storage::Extern || Templates::classAround(v.scope)) && !t.qualified() &&
+      (Nodes::isTemplateName(type) || u.init.containsAuto(type))) {
     std::string words = u.print(type);
     if (words.ends_with("<>"))
       words.resize(words.size() - 2);
@@ -1068,7 +1123,7 @@ bool Declarations::typed(Var &v) {
   v.type = type;
   if (!u.type_trees.checkAlignas(cx, attrs, type))
     return fail();
-  if (const Class *c = classOf(v.scope)) {
+  if (const Class *c = Templates::classAround(v.scope)) {
     v.linkage = c->linkage, v.attrs.visibility = c->visibility;
   } else {
     const bool is_const = !type->isReference() && Classes::isTopConst(type) && !type.isVolatile();
@@ -1084,7 +1139,7 @@ bool Declarations::typed(Var &v) {
   if ((v.is_static_member && !v.instance && !checkStaticMember(cx, v)) || !merge(v, t, errors))
     return fail();
   // The type in the definition of a static member can need the complete class.
-  if (const Class *c = classOf(v.scope); !(c && c->is_being_defined) && !update(v))
+  if (const Class *c = Templates::classAround(v.scope); !(c && c->is_being_defined) && !update(v))
     return fail();
   // The initializer in the class has the rest of the type.
   if (v.is_static_member && !v.instance && t.style != InitStyle::None && !isOpen(v.env) &&
@@ -1098,9 +1153,9 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
   const Cx cx = contextIn(u, t, v.env, &scratch.state, errors);
   const Specifiers &spec = *t.specifiers;
   Attributes attrs;
-  u.type_trees.attributesOf(cx, t.attributes, attrs);
-  if (!t.asm_name.empty())
-    attrs.asm_name = t.asm_name;
+  u.type_trees.attributesOf(cx, t.attributes(), attrs);
+  if (!t.asm_name().empty())
+    attrs.asm_name = t.asm_name();
   // The type of a hidden one is from a block.
   if ((&t != v.tree || v.is_hidden) && u.options.lang.isCXX()) {
     QualType type = u.type_trees.of(cx, *t.type);
@@ -1115,7 +1170,8 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
         v.type = type;
     } else if (!u.init.containsAuto(type)) {
       const QualType composite = u.types.composite(v.type, type);
-      const QualType in_block = v.block_type && !u.types.composite(v.block_type, type) ? v.block_type : QualType();
+      const QualType in_block =
+          v.block_type() && !u.types.composite(v.block_type(), type) ? v.block_type() : QualType();
       if (!composite || in_block || !u.overloading.isSame(elementOf(v.type), elementOf(type)))
         return cx.failTo(cx.loc(t.extent),
                          (spec.storage != Storage::Extern ? "redefinition of '" : "redeclaration of '") +
@@ -1128,27 +1184,26 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
       const std::string name(t.name->name);
       if (spec.storage == Storage::None && v.tree->specifiers->storage == Storage::Static)
         return cx.failTo(loc, "non-static declaration of '" + name + "' follows static declaration");
-      const bool is_external = v.linkage == Linkage::External;
-      if (is_external && spec.storage == Storage::Static)
-        return cx.failTo(loc, "static declaration of '" + name + "' follows non-static declaration");
-      if (is_external && spec.is_extern_c && !v.is_extern_c)
+      if (!checkStatic(cx, v, spec.storage == Storage::Static, loc))
+        return false;
+      if (v.linkage == Linkage::External && spec.is_extern_c && !v.is_extern_c)
         return cx.failTo(loc, "declaration of '" + name + "' has a different language linkage");
     }
   }
   attrs.align = std::max(attrs.align, v.attrs.align);
   const SourceLoc loc = cx.loc(t.extent);
   checkAsmName(cx, v, attrs, loc);
-  if (!mergeAttributes(u, cx, v, attrs, t.attributes, loc))
+  if (!mergeAttributes(u, cx, v, attrs, t.attributes(), loc))
     return false;
   v.is_inline |= spec.is_inline || (v.is_static_member && spec.is_constexpr && u.since(LangOptions::CXX17));
   v.is_constexpr |= spec.is_constexpr;
-  const Class *const c = classOf(v.scope);
+  const Class *const c = Templates::classAround(v.scope);
   // The definition of a member of a class template.
   const bool is_of_instance =
-      c && t.qualified && !(v.instance && v.instance->is_explicit_specialization) && Classes::isInTemplate(*c);
+      c && t.qualified() && !(v.instance && v.instance->is_explicit_specialization) && Classes::isInTemplate(*c);
   v.is_linkonce |= (v.is_inline || is_of_instance) && v.linkage == Linkage::External;
   // Other files may use the member, as the constexpr can be missing in the class, or they are C++14.
-  if (t.qualified && v.is_static_member && v.is_constexpr && v.is_linkonce && !spec.is_inline && !is_of_instance)
+  if (t.qualified() && v.is_static_member && v.is_constexpr && v.is_linkonce && !spec.is_inline && !is_of_instance)
     v.is_used = true;
   v.merged = &t;
   return !errors.has_failed;
@@ -1156,7 +1211,7 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
 
 bool Declarations::update(Var &v) {
   for (;;) {
-    const VariableTree *next = v.merged ? v.merged->next_declaration : v.tree;
+    const VariableTree *next = v.merged ? v.merged->next_declaration() : v.tree;
     if (!next)
       return true;
     v.merged = next;
@@ -1175,28 +1230,35 @@ bool Declarations::typed(Alias &a) {
   a.typed = State::InProgress;
   const TypedefTree &t = *a.tree;
   Errors quiet(u);
-  const Class *const around = classOf(a.scope);
-  const Cx cx = contextIn(u, t, a.env, nullptr, around && around->made_by_guide ? quiet : u.loud);
+  const Class *const around = Templates::classAround(a.scope);
+  Cx cx = contextIn(u, t, a.env, nullptr, around && around->made_by_guide ? quiet : u.loud);
+  // One in a function that needs no frame: its statement checks the access, which the parser cannot yet.
+  cx.ignores_access |= !a.env && t.symbol && t.symbol->scope && t.symbol->scope->kind == Scope::Block;
+  if (!u.templates.checkDepth(cx, cx.loc(t.type->extent)))
+    return a.typed = State::Failed, false;
   Attributes attrs;
   QualType type = u.type_trees.of(cx, *t.type);
-  if (type && !t.attributes.empty())
-    type = u.type_trees.withAttributes(cx, type, t.attributes, attrs);
+  if (type && !t.attributes().empty())
+    type = u.type_trees.withAttributes(cx, type, t.attributes(), attrs);
+  u.operators.noteUnavailable(a, attrs);
+  if (type && Initialization::isDeducedClass(type))
+    type = u.type_trees.failDeduced(cx, type, cx.locOfType(*t.type), " not allowed in typedef");
   a.type = type;
   a.typed = type ? State::Known : State::Failed;
   if (type && t.symbol && t.symbol->prev && !checkTypedef(cx, a))
     return a.typed = State::Failed, false;
   // typedef struct { } X; gives the class its name.
   if (type && t.unnamed && u.options.lang.isCXX() && !type.quals() && type.raw() == type->canonical) {
-    auto name = [&](auto &tag) {
+    auto name = [&](auto &tag) { tag.name = t.name, tag.local_number = 0; };
+    if (type->isRecord() && !type->record->name && !type->record->is_lambda) {
       // The next one without a name gets its number.
-      if (tag.scope && !classOf(tag.scope) && tag.local_number + 1 == u.num_unnamed)
+      Record &r = *type->record;
+      if (r.scope && !Templates::classAround(r.scope) && r.local_number + 1 == u.num_unnamed)
         --u.num_unnamed;
-      tag.name = t.name, tag.local_number = 0;
-    };
-    if (type->isRecord() && !type->record->name && !type->record->is_lambda)
-      name(*type->record);
-    else if (type->isEnum() && !type->enumeration->name)
+      name(r);
+    } else if (type->isEnum() && !type->enumeration->name) {
       name(*type->enumeration);
+    }
   }
   return bool(type);
 }
@@ -1224,20 +1286,19 @@ bool Declarations::isSameClause(Fn &a, Fn &b) {
   if (!x && !y)
     return true;
   Scratch s, r;
-  Errors quiet;
+  Errors quiet(u);
   return u.templates.isSameConstraint(contextOf(a, s.state, quiet), x, contextOf(b, r.state, quiet), y);
 }
 
 bool Declarations::isSame(Tmpl &a, Tmpl &b) {
-  return typed(a) && typed(b) && a.function && b.function &&
-         isSame(static_cast<Fn &>(*a.function), static_cast<Fn &>(*b.function)) &&
+  return typed(a) && typed(b) && a.function && b.function && isSame(as<Fn>(*a.function), as<Fn>(*b.function)) &&
          a.function->type.element()->canonical == b.function->type.element()->canonical &&
          u.templates.isSameParams(a, b);
 }
 
 bool Declarations::isSameFunction(const FunctionTree &a, const Env *a_env, const FunctionTree &b, const Env *b_env) {
   auto type_of = [&](const FunctionTree &t, const Env *env) {
-    Errors quiet;
+    Errors quiet(u);
     const Cx cx = contextIn(u, t, env, nullptr, quiet);
     std::vector<Variable *> params;
     std::vector<PackDecl *> packs;
@@ -1290,7 +1351,7 @@ Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
     if (!d || d->kind != made->kind)
       continue;
     if (d->kind == DeclKind::Function) {
-      auto &f = static_cast<Fn &>(*d), &g = static_cast<Fn &>(*made);
+      auto &f = as<Fn>(*d), &g = as<Fn>(*made);
       if (!typed(f)) {
         // The error is not in the later one.
         u.loud.goOn();
@@ -1300,7 +1361,7 @@ Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
         Scratch scratch;
         checkSameResult(contextOf(g, scratch.state, u.loud), f, g);
         // The others are checked when they are merged.
-        if (t.qualified && later.is_templated) {
+        if (t.qualified() && later.is_templated) {
           Scratch scratch;
           const Cx own = contextOf(g, scratch.state, u.loud);
           if (checkExceptions(own, f, t))
@@ -1310,13 +1371,13 @@ Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
       }
       continue;
     }
-    if (auto &a = static_cast<Tmpl &>(*d), &b = static_cast<Tmpl &>(*made); isSame(a, b)) {
+    if (auto &a = as<Tmpl>(*d), &b = as<Tmpl>(*made); isSame(a, b)) {
       Scratch scratch;
       // In a class the condition is read later.
-      if ((!t.owner || t.qualified) && !u.diags.sources.isSystem(b.loc))
-        if (const Cx own = contextOf(static_cast<Fn &>(*b.function), scratch.state, u.loud);
-            checkExceptions(own, static_cast<Fn &>(*a.function), t))
-          checkConstexpr(own, static_cast<Fn &>(*a.function), t);
+      if ((!t.owner || t.qualified()) && !u.diags.sources.isSystem(b.loc))
+        if (const Cx own = contextOf(as<Fn>(*b.function), scratch.state, u.loud);
+            checkExceptions(own, as<Fn>(*a.function), t))
+          checkConstexpr(own, as<Fn>(*a.function), t);
       return s;
     }
   }
@@ -1330,7 +1391,7 @@ Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
 static void hideBase(Class &c) {
   if (!std::exchange(c.is_hidden_base, true))
     for (const BaseClass &b : c.bases)
-      hideBase(static_cast<Class &>(*b.record));
+      hideBase(as<Class>(*b.record));
 }
 
 bool Declarations::completeBases(Class &c) {
@@ -1344,11 +1405,13 @@ bool Declarations::completeBases(Class &c) {
     return false;
   c.bases_known = State::InProgress;
   Scratch scratch;
-  Errors quiet;
+  Errors quiet(u);
   Cx cx = contextIn(u, *t, c.env, &scratch.state, c.made_by_guide ? quiet : u.loud);
   cx.access_class = &c;
   if (c.instance)
     cx.instance_depth = std::max(cx.instance_depth, c.instance->depth);
+  if (!t->bases.empty() && !u.templates.checkDepth(cx, c.loc))
+    return c.bases_known = State::Failed, false;
   std::vector<BaseClass> bases;
   const bool is_in_template = Classes::isInTemplate(c);
   auto add = [&](const Cx &cx, const BaseTree &b) {
@@ -1360,14 +1423,19 @@ bool Declarations::completeBases(Class &c) {
       return true;
     if (!type->isRecord())
       return cx.failTo(loc, "base specifier must name a class");
-    Class &base = static_cast<Class &>(*type->record);
+    Class &base = as<Class>(*type->record);
     if (base.is_union)
       return cx.failTo(loc, "unions cannot be base classes");
-    if (!complete(base))
-      return base.completed == State::Failed ? cx.followTo(loc, {})
-                                             : cx.failTo(loc, "base class has incomplete type '" + u.print(type) + "'");
+    if (!complete(base)) {
+      if (base.completed == State::Failed)
+        return cx.followTo(loc, {});
+      u.nodes.failIncomplete(cx, type, loc, "base class");
+      return false;
+    }
     if (base.is_final)
       return cx.failTo(loc, "base '" + u.print(type) + "' is marked 'final'");
+    if (base.has_flexible_array)
+      return cx.failTo(loc, "base class '" + u.print(type) + "' has a flexible array member");
     if (std::ranges::any_of(bases, [&](const BaseClass &o) { return o.record == &base; }))
       return cx.failTo(loc, "base class '" + u.print(type) + "' specified more than once as a direct base class");
     bases.push_back({&base, b.is_virtual, b.access, 0, is_in_template && b.type->mask});
@@ -1396,6 +1464,11 @@ bool Declarations::checkFriendParams(const Cx &cx, const FriendTree &t) {
   return !d || d->kind != DeclTreeKind::Template || u.templates.checkOuterParams(cx, as<TemplateTree>(d)->params);
 }
 
+// Whether something in the declaration waits until all of the file is known.
+static bool hasLateOperand(const FunctionTree &t) {
+  return (!t.params.empty() && !t.params.back()->init.empty()) || t.type->function->noexcept_value;
+}
+
 // friend void f(A<T>); The function is another one for each instance, unless its type shows that it is not.
 bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallVector<const Decl *> &friends) {
   if (!checkFriendParams(cx, t))
@@ -1410,7 +1483,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
     member->target = u.lookup.entityOf(cx, *n.scope()->symbol, n.scope()->in());
     // In the class itself its name is that of the instance.
     if (member->target && member->target->kind == DeclKind::Record) {
-      const auto &r = static_cast<const Class &>(*member->target);
+      const auto &r = as<Class>(*member->target);
       member->target = r.instance ? const_cast<Template *>(r.instance->from) : r.tmpl;
     }
     friends.push_back(member);
@@ -1435,7 +1508,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
     if (Symbol *s = n ? n->symbol : nullptr; s && s->is_local && s->kind == SymbolKind::Class) {
       Scratch scratch;
       Cx around = cx;
-      scratch.state.function = const_cast<Fn *>(static_cast<const Fn *>(c.function)), around.state = &scratch.state;
+      scratch.state.function = const_cast<Fn *>(as<Fn>(c.function)), around.state = &scratch.state;
       if (!u.stmts.declareLocal(around, *s->tree))
         return false;
     }
@@ -1451,11 +1524,11 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
   Symbol *const s = d.symbol;
   const FunctionTree *const f = patternOf(&d);
   // Known only here: friend void T::f();
-  const bool is_member = f && f->qualified && f->qualified->isQualified();
-  if (f && is_of_all(f->qualified))
-    return add_of_all(*f->qualified, f->name, f->extent);
+  const bool is_member = f && f->qualified() && f->qualified()->isQualified();
+  if (f && is_of_all(f->qualified()))
+    return add_of_all(*f->qualified(), f->name, f->extent);
   auto no_match = [&](const DeclScope &scope) {
-    const auto *const owner = scope.kind == DeclScope::Class ? static_cast<const Record *>(scope.owner) : nullptr;
+    const auto *const owner = scope.kind == DeclScope::Class ? as<Record>(scope.owner) : nullptr;
     return cx.failTo(cx.loc(f->extent), "friend declaration of '" + std::string(f->name->name) +
                                             "' does not match any declaration in " +
                                             (owner         ? "'" + u.print(owner->type) + "'"
@@ -1463,8 +1536,8 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
                                                            : "the global namespace"));
   };
   // template <class T> friend void A<T>::B::f();
-  const bool is_open = is_member && d.kind == DeclTreeKind::Template && f->qualified->scope() &&
-                       f->qualified->scope()->mask & ~UsesFrame & ~listsBelow(c.tree->depth);
+  const bool is_open = is_member && d.kind == DeclTreeKind::Template && f->qualified()->scope() &&
+                       f->qualified()->scope()->mask & ~UsesFrame & ~listsBelow(c.tree->depth);
   if (!s && (!is_member || is_open))
     return true;
   if (!f) {
@@ -1481,16 +1554,32 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
               u.templates.differenceOf(as<TemplateTree>(s->tree)->params, as<TemplateTree>(&d)->params, at);
           !message.empty())
         return cx.failTo(at->loc, message);
+      auto &known = *as<TemplateTree>(s->tree), &own = *as<TemplateTree>(&d);
+      if (!known.depth && (Templates::hasConstraints(known) || Templates::hasConstraints(own)))
+        if (const std::string message = u.templates.differenceOf(*s, own, at, c.inner); !message.empty())
+          return cx.failTo(at->loc, message);
     }
     if (Decl *tmpl = u.lookup.entityOf(cx, *s, owner))
       friends.push_back(tmpl);
     return true;
   }
+  const bool is_template = d.kind == DeclTreeKind::Template;
+  const DepthMask constraints = Templates::maskOfConstraints(is_template ? as<TemplateTree>(&d) : nullptr, *f);
+  // With a constraint on parameters around it, it is a function of this instance alone.
+  const bool is_own = is_template ? (constraints & listsBelow(c.tree->depth)) != 0
+                                  : d.is_templated && f->type->function->requires_clause;
   auto add = [&](Decl *e, const Decl *own) {
     friends.push_back(e);
+    if (is_own && !is_member) {
+      const Record *&owner =
+          is_template ? as<Tmpl>(e)->friend_of : as<Fn>(e)->ownRare(u.arena).friend_of;
+      owner = owner ? owner : &c;
+    }
+    if (!d.is_templated && d.kind == DeclTreeKind::Function && (f->is_definition || hasLateOperand(*f)))
+      u.unchecked.push(e);
     // One with a scope is found in that alone.
-    if (!f->qualified)
-      c.friend_functions.push_back(e);
+    if (!f->qualified())
+      c.friend_functions.push_back(e, u.arena);
     u.friend_owners.emplace(e, &c);
     if (e != own && f->is_definition)
       u.friend_definitions.emplace(e, own);
@@ -1507,27 +1596,29 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
     if (!u.operators.checkAccess(attempt.cx, e, cx.loc(f->extent), naming))
       cx.failTo(cx.loc(f->extent), "friend function '" + u.operators.nameOf(e) + "' is a " +
                                        (e.access == Access::Protected ? "protected" : "private") + " member of '" +
-                                       u.print(static_cast<const Record *>(e.scope->owner)->type) + "'");
+                                       u.print(as<Record>(e.scope->owner)->type) + "'");
   };
-  const bool is_template = d.kind == DeclTreeKind::Template;
-  const DepthMask constraints = Templates::maskOfConstraints(is_template ? as<TemplateTree>(&d) : nullptr, *f);
-  // With a constraint on parameters around it, it is a function of this instance alone.
-  const bool is_own = is_template ? (constraints & listsBelow(c.tree->depth)) != 0
-                                  : d.is_templated && f->type->function->requires_clause;
   // Each instance of a class defines its friends.
   auto check_again = [&](Decl &known) {
     const auto [begin, end] = u.friend_owners.equal_range(&known);
     if (!f->is_definition || !d.is_templated ||
         (is_own && std::none_of(begin, end, [&](const auto &owner) { return owner.second == &c; })))
       return true;
-    const bool is_defined = is_template ? u.templates.definitionOf(static_cast<const Tmpl &>(known)) != nullptr
-                                        : static_cast<const Fn &>(known).tree &&
-                                              (static_cast<const Fn &>(known).tree->is_definition ||
-                                               u.templates.definitionOf(static_cast<const Fn &>(known)).tree);
+    const bool is_defined = is_template ? u.templates.definitionOf(as<Tmpl>(known)) != nullptr
+                                        : as<Fn>(known).tree && (as<Fn>(known).tree->is_definition ||
+                                                                 u.templates.definitionOf(as<Fn>(known)).tree);
     if (!is_defined && !u.friend_definitions.contains(&known))
       return true;
     add(&known, &known);
     return cx.failTo(cx.loc(f->extent), "redefinition of '" + u.operators.nameOf(known) + "'");
+  };
+  // A friend that is `is_own` can only repeat one of its class.
+  auto find_in_class = [&]<class D>(D &made) {
+    D *known = nullptr;
+    for (Decl *e : c.friend_functions)
+      if (e->kind == made.kind && e->name == made.name && isSame(as<D>(*e), made))
+        known = as<D>(e);
+    return known;
   };
   if (d.kind == DeclTreeKind::Template && (!is_member || is_open)) {
     if (!s->is_templated || s->tree != &d) {
@@ -1538,38 +1629,40 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
         return true;
       add(e, f->is_definition ? &create_own() : e);
       // An error in this declaration is none of the class.
-      auto &known = static_cast<Tmpl &>(*e);
+      auto &known = as<Tmpl>(*e);
       if (const FunctionTree *old = patternOf(known.tree); old && !old->type->function->saysSame(*f->type->function))
         if (Tmpl &own = create_own(); typed(known) && typed(own))
-          checkExceptions(static_cast<Fn &>(*known.function), static_cast<Fn &>(*own.function), *cx.errors);
+          checkExceptions(as<Fn>(*known.function), as<Fn>(*own.function), *cx.errors);
       return true;
     }
     auto &own = create_own();
     own.is_hidden = true, own.order = s->order;
-    Decl *known = findUnseen(own);
-    for (Symbol *o = s->scope ? s->scope->find(s->name) : s; o && !known; o = o->prev)
-      if (!o->is_templated && o->kind == SymbolKind::Template && (o->entity || o->order < s->order))
-        if (Decl *e = u.lookup.entityOf(cx, *o);
-            e && e->kind == DeclKind::Template && isSame(static_cast<Tmpl &>(*e), own))
+    Decl *known = is_own ? find_in_class(own) : findUnseen(own);
+    for (Symbol *o = s->scope ? s->scope->find(s->name) : s; o && !known && !is_own; o = o->prev)
+      if (!o->is_templated && o->kind == SymbolKind::Template)
+        if (Decl *e = u.lookup.entityOf(cx, *o); e && e->kind == DeclKind::Template && isSame(as<Tmpl>(*e), own))
           known = e;
     if (!known)
       u.unseen.emplace(own.name, &own);
     else if (!check_again(*known))
       return true;
     add(known ? known : &own, &own);
+    // An error in this declaration is none of the class.
+    if (known)
+      checkExceptions(as<Fn>(*as<Tmpl>(*known).function), as<Fn>(*own.function), *cx.errors);
     return true;
   }
-  if (f->qualified || !s->is_templated || s->tree != &d) {
+  if (f->qualified() || !s->is_templated || s->tree != &d) {
     // It names what is there.
     DeclScope *scope = u.lookup.scopeOf(d.scope);
     if (QualType owner; is_member) {
-      if (!u.lookup.scopeType(cx, *f->qualified, owner))
+      if (!u.lookup.scopeType(cx, *f->qualified(), owner))
         return false;
       if (owner && !owner->isRecord())
         return true;
-      const Symbol *const in = f->qualified->scope() ? f->qualified->scope()->symbol : nullptr;
+      const Symbol *const in = f->qualified()->scope() ? f->qualified()->scope()->symbol : nullptr;
       if (owner)
-        scope = &static_cast<Class *>(owner->record)->members;
+        scope = &as<Class>(owner->record)->members;
       else if (!in || in->kind == SymbolKind::Namespace)
         scope = u.lookup.scopeOf(in ? in->members() : &u.global);
     } else if (s->scope && s->scope->kind == Scope::Class) {
@@ -1580,54 +1673,58 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
     }
     Lookup::Found found;
     if (d.kind == DeclTreeKind::Template) {
-      if (!u.lookup.find(cx, *f->qualified, found, /*may_be_missing=*/true))
+      if (!u.lookup.find(cx, *f->qualified(), found, /*may_be_missing=*/true))
         return false;
       Tmpl &own = create_own();
       for (Decl *e : found)
-        if (e = targetOf(e); e->kind == DeclKind::Template && isSame(static_cast<Tmpl &>(*e), own))
+        if (e = targetOf(e); e->kind == DeclKind::Template && isSame(as<Tmpl>(*e), own))
           return check_access(*e), add(e, e), true;
       // As clang does, one of a class template may name nothing.
       return d.is_templated || no_match(*scope);
     }
     Fn *own = createFunction(u, cx, const_cast<FunctionTree &>(*f), c.inner, scope);
-    if (f->qualified ? !u.lookup.find(cx, *f->qualified, found, /*may_be_missing=*/!s)
-                     : (u.lookup.add(cx, s, nullptr, found, true), false))
+    if (f->qualified() ? !u.lookup.find(cx, *f->qualified(), found, /*may_be_missing=*/!s)
+                       : (u.lookup.add(cx, s, nullptr, found, true), false))
       return false;
     if (!typed(*own))
       return false;
     // No name finds an implicit destructor.
     if (own->parent && own->function_kind == FunctionKind::Destructor && found.empty() &&
-        complete(static_cast<Class &>(*own->parent)))
+        complete(as<Class>(*own->parent)))
       found.push_back(own->parent->destructor);
-    const auto *const naming =
-        is_member && scope->kind == DeclScope::Class ? static_cast<Class *>(scope->owner) : nullptr;
+    const auto *const naming = is_member && scope->kind == DeclScope::Class ? as<Class>(scope->owner) : nullptr;
     for (Decl *e : found) {
       e = targetOf(e);
-      if (e->kind == DeclKind::Function && isSame(static_cast<Fn &>(*e), *own)) {
+      if (e->kind == DeclKind::Function && isSame(as<Fn>(*e), *own)) {
         if (!check_again(*e))
           return true;
         check_access(*e, naming);
+        if (as<Fn>(*e).parent && !hasSameResult(*e, *own))
+          return cx.failTo(own->loc, "return type of out-of-line definition of '" + u.print(as<Fn>(*e).parent->type) +
+                                         "::" + u.operators.nameOf(as<Fn>(*e)) +
+                                         "' differs from that in the declaration");
         add(e, own);
         if (f->is_definition)
-          return addDefinition(static_cast<Fn &>(*e), *f, c.inner);
+          return addDefinition(as<Fn>(*e), *f, c.inner);
         // An error in this declaration is none of the class.
-        auto &known = static_cast<Fn &>(*e);
+        auto &known = as<Fn>(*e);
         if (update(known) && (is_member || d.is_templated) && checkExceptions(known, *own, *cx.errors) && is_member)
           checkConstexpr(cx, known, *f);
         return true;
       }
     }
-    std::vector<TemplateArg> args;
-    if (f->qualified && f->qualified->has_args && !u.templates.argsOf(cx, f->qualified->args(), args))
+    ArgList args;
+    if (f->qualified() && f->qualified()->has_args &&
+        !u.templates.explicitArgs(cx, found, f->qualified()->args(), args))
       return false;
     for (Decl *e : found)
       if (e = targetOf(e); e->kind == DeclKind::Template)
-        if (Fn *g = u.deduction.fromType(cx, static_cast<Tmpl &>(*e), args, own->type)) {
+        if (Fn *g = u.deduction.fromType(cx, as<Tmpl>(*e), args, own->type)) {
           check_access(*e, naming);
           friends.push_back(g->instance && g->instance->from ? static_cast<const Decl *>(g->instance->from) : g);
           return true;
         }
-    if (!f->qualified || (!s && (f->qualified->mask & ~UsesFrame)))
+    if (!f->qualified() || (!s && (f->qualified()->mask & ~UsesFrame)))
       return true;
     return no_match(*scope);
   }
@@ -1636,15 +1733,11 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
   made->is_hidden = true, made->order = s->order;
   if (!typed(*made))
     return false;
-  Fn *known = is_own ? nullptr : static_cast<Fn *>(findUnseen(*made));
-  if (is_own)
-    for (Decl *e : c.friend_functions)
-      if (e->kind == DeclKind::Function && e->name == made->name && isSame(static_cast<Fn &>(*e), *made))
-        known = static_cast<Fn *>(e);
+  Fn *known = is_own ? find_in_class(*made) : as<Fn>(findUnseen(*made));
   for (Symbol *o = s->scope ? s->scope->find(s->name) : s; o && !known && !is_own; o = o->prev)
     if (!o->is_templated && o->kind == SymbolKind::Function && (o->entity || o->order < s->order))
-      if (Decl *e = u.lookup.entityOf(cx, *o); e && isSame(static_cast<Fn &>(*e), *made))
-        known = static_cast<Fn *>(e);
+      if (Decl *e = u.lookup.entityOf(cx, *o); e && isSame(as<Fn>(*e), *made))
+        known = as<Fn>(e);
   if (!known) {
     u.unseen.emplace(made->name, made);
     add(made, made);
@@ -1655,6 +1748,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
   if (!check_again(*known))
     return true;
   add(known, made);
+  checkExceptions(*known, *made, *cx.errors);
   return !f->is_definition || known->is_defined || addDefinition(*known, *f, c.inner);
 }
 
@@ -1662,7 +1756,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
 static bool isPlain(const FunctionTree &f) {
   const Specifiers &s = *f.specifiers;
   return f.function_kind == FunctionKind::Plain && f.op != Tok::Equal && !s.is_virtual && !f.is_override &&
-         !f.is_final && !f.is_defaulted && f.asm_name.empty() && f.attributes.empty() && s.attributes.empty();
+         !f.is_final && !f.is_defaulted && f.asm_name().empty() && f.attributes().empty() && s.attributes.empty();
 }
 
 // The names of the virtual functions of all bases.
@@ -1676,7 +1770,6 @@ static void addVirtualNames(const Record &r, std::vector<const Identifier *> &na
     addVirtualNames(*b.record, names);
   }
 }
-static bool hasDefaultArgument(const FunctionTree &t) { return !t.params.empty() && !t.params.back()->init.empty(); }
 
 bool Declarations::complete(Class &c) {
   if (c.is_complete || c.completed == State::Known || !c.tree)
@@ -1687,7 +1780,7 @@ bool Declarations::complete(Class &c) {
   // A class in an instance has the depth of that.
   const Class *instance = &c;
   while (instance && !instance->instance)
-    instance = classOf(instance->scope);
+    instance = Templates::classAround(instance->scope);
   if (instance && (instance->instance->depth > Templates::max_depth || u.isStackLow()))
     return c.completed = State::Failed, u.templates.failDepth(u.loud, c.loc);
   if (!t || !t->is_read)
@@ -1705,12 +1798,12 @@ bool Declarations::complete(Class &c) {
   if (c.instance)
     cx.instance_depth = std::max(cx.instance_depth, c.instance->depth);
   Attributes attrs;
-  u.type_trees.attributesOf(cx, t->attributes, attrs);
+  u.type_trees.attributesOf(cx, t->attributes(), attrs);
   if (!attrs.abi_tags.empty())
     c.abi_tags = attrs.abi_tags;
   c.is_not_instantiated |= attrs.is_not_instantiated;
   if (attrs.visibility)
-    c.visibility = attrs.visibility, c.own_visibility = attrs.own_visibility;
+    c.visibility = attrs.visibility;
 
   const bool is_in_template = Classes::isInTemplate(c);
   std::vector<Field *> fields;
@@ -1730,6 +1823,10 @@ bool Declarations::complete(Class &c) {
   const bool skips_plain = u.waitsAt(cx.loc(t->extent));
   // These may override something without a word.
   std::vector<const Identifier *> virtual_names;
+  if (is_in_template && !c.is_open && !c.is_named_in && !c.made_by_guide && !skips_plain && u.options.reads_all) {
+    c.is_named_in = true;
+    u.instances.push(&c);
+  }
   if (skips_plain && t->inner) {
     addVirtualNames(c, virtual_names);
     for (const Identifier *name : virtual_names)
@@ -1763,7 +1860,7 @@ bool Declarations::complete(Class &c) {
         if (!u.lookup.scopeType(one, *use.target, type) || !checkUsing(one, c, use, type))
           return false;
         return !is_constructor || !type || !type->isRecord() ||
-               u.classes.inheritConstructors(one, c, static_cast<Class &>(*type->record), one.loc(m->extent));
+               u.classes.inheritConstructors(one, c, as<Class>(*type->record), one.loc(m->extent));
       };
       if ((use.is_expansion ? !u.exprs.expand(cx, *use.target, inherit) : !inherit(cx)) ||
           (!is_constructor && is_in_template && !c.is_open && !checkUsingInInstance(cx, c, use)))
@@ -1788,17 +1885,17 @@ bool Declarations::complete(Class &c) {
     case DeclKind::Field:
       // Its type can name something with an error.
       if (!d->type->is_dependent || c.is_open) {
-        fields.push_back(static_cast<Field *>(d));
+        fields.push_back(as<Field>(d));
         // The type of a member function can name what is in it.
         if (fields.back()->is_anonymous)
           c.fields = u.arena.copy(std::span<Field *const>(fields));
       } else
         cx.errors->silence();
-      if (!is_in_template && static_cast<FieldDecl *>(d)->tree->style != InitStyle::None)
-        u.unchecked.push_back(d);
+      if (!is_in_template && as<FieldDecl>(d)->tree->style != InitStyle::None)
+        u.unchecked.push(d);
       break;
     case DeclKind::Function: {
-      auto &f = static_cast<Fn &>(*d);
+      auto &f = as<Fn>(*d);
       if (!typed(f))
         continue;
       if ((m->symbol->prev && !is_in_template && !checkOverload(cx, c, f, *m->symbol)) ||
@@ -1814,19 +1911,19 @@ bool Declarations::complete(Class &c) {
         if (f.attrs.used && !c.instance)
           u.client.first_uses.push_back(&f);
         if (!is_in_template)
-          u.unchecked.push_back(&f);
-      } else if (!is_in_template && hasDefaultArgument(*as<FunctionTree>(m))) {
-        u.unchecked.push_back(&f);
+          u.unchecked.push(&f);
+      } else if (!is_in_template && hasLateOperand(*as<FunctionTree>(m))) {
+        u.unchecked.push(&f);
       }
       break;
     }
     case DeclKind::Variable: {
-      auto &v = static_cast<Var &>(*d);
+      auto &v = as<Var>(*d);
       if (!typed(v))
         continue;
       // An instance of the class has the initializers of its variables that are not inline.
       if (v.tree->style != InitStyle::None && (!is_in_template || (!v.is_inline && !c.made_by_guide)))
-        u.unchecked.push_back(&v);
+        u.unchecked.push(&v);
       // Its initializer runs even if nothing uses it.
       if (v.is_inline && !v.is_constexpr && !(v.type.isConst() && v.type->isArithmetic()) && !is_in_template)
         u.client.first_uses.push_back(&v);
@@ -1834,15 +1931,15 @@ bool Declarations::complete(Class &c) {
     }
     case DeclKind::Record:
       if (!is_in_template && as<ClassTree>(m)->is_definition)
-        complete(static_cast<Class &>(*d));
+        complete(as<Class>(*d));
       break;
     case DeclKind::Enum:
       if (!is_in_template && as<EnumTree>(m)->is_definition)
-        complete(static_cast<EnumDecl &>(*d));
+        complete(as<EnumDecl>(*d));
       break;
     case DeclKind::Typedef:
       if (!is_in_template || as<TypedefTree>(m)->unnamed)
-        typed(static_cast<Alias &>(*d));
+        typed(as<Alias>(*d));
       break;
     default:
       break;
@@ -1889,12 +1986,11 @@ bool Declarations::complete(EnumDecl &e) {
   if (u.isStackLow())
     return u.templates.failDepth(u.loud, e.loc);
   e.completed = State::InProgress;
-  e.is_defined = true;
   e.slots = u.arena.array<Decl *>(t->enumerators.size());
   Scratch scratch;
   const Cx cx = contextIn(u, *t, e.env, &scratch.state, u.loud);
   Attributes attrs;
-  u.type_trees.attributesOf(cx, t->attributes, attrs);
+  u.type_trees.attributesOf(cx, t->attributes(), attrs);
   if (!u.options.lang.isCXX())
     return completeC(cx, e, *t, attrs);
   if (t != e.tree && e.is_fixed && t->underlying && (t->underlying->mask || e.tree->underlying->mask))
@@ -1931,7 +2027,7 @@ bool Declarations::complete(EnumDecl &e) {
         n = fixed ? u.init.convertCopy(cx, fixed, n, "converting to", at) : u.operators.contextualInteger(cx, n);
       if (__int128 known = 0, given = 0; n != Bad && u.constants.constantInteger(cx, n, known)) {
         value = known;
-        if (fixed && from->isInteger() && u.since(LangOptions::CXX11) && !u.options.narrowing &&
+        if (fixed && from->isInteger() && u.options.lang.isCXX() && !u.options.narrowing &&
             u.constants.constantInteger(cx, whole, given) && given != known)
           n = cx.fail(at, "enumerator value evaluates to " + std::to_string((long long)given) +
                               ", which cannot be narrowed to type '" + u.print(fixed) + "'");
@@ -1964,6 +2060,7 @@ bool Declarations::complete(EnumDecl &e) {
     c->access = e.is_scoped ? Access::Public : e.access;
     constants.push_back(c);
     e.slots[k->index] = c;
+    noteUnavailable(cx, *c, e, *k);
   }
   if (!fixed) {
     TypeKind kind = min < 0 ? (min >= INT32_MIN && max <= INT32_MAX ? TypeKind::Int : TypeKind::Long)
@@ -1988,6 +2085,17 @@ bool Declarations::complete(EnumDecl &e) {
   e.constants = u.arena.copy(std::span<const EnumConstant *const>(constants.data(), constants.size()));
   e.completed = State::Known;
   return true;
+}
+
+// An enumerator is as its enumeration.
+void Declarations::noteUnavailable(const Cx &cx, const EnumConstant &c, const EnumDecl &e, const EnumeratorTree &t) {
+  if (t.attributes().empty() && u.operators.unavailable.empty())
+    return;
+  Attributes attrs;
+  u.type_trees.tagsOf(cx, t.attributes(), attrs);
+  if (const auto it = u.operators.unavailable.find(&e); it != u.operators.unavailable.end() && !attrs.unavailable)
+    attrs.unavailable = it->second;
+  u.operators.noteUnavailable(c, attrs);
 }
 
 bool Declarations::completeC(const Cx &cx, EnumDecl &e, const EnumTree &t, const Attributes &attrs) {
@@ -2019,6 +2127,7 @@ bool Declarations::completeC(const Cx &cx, EnumDecl &e, const EnumTree &t, const
     c->value = value, c->scope = e.scope;
     constants.push_back(c);
     e.slots[k->index] = c;
+    noteUnavailable(cx, *c, e, *k);
   }
   if (!fixed) {
     TypeKind kind = min < 0 ? (min >= INT32_MIN && max <= INT32_MAX ? TypeKind::Int : TypeKind::Long)
@@ -2063,19 +2172,58 @@ void Declarations::checkPattern(FunctionTree &t) {
     d = u.lookup.entityOf(cx, *s);
   }
   if (d && d->kind == DeclKind::Template)
-    d = u.templates.typed(static_cast<Tmpl &>(*d)) ? static_cast<Tmpl &>(*d).function : nullptr;
-  if (!d || d->kind != DeclKind::Function || !typed(static_cast<Fn &>(*d)) ||
-      static_cast<Fn &>(*d).checked != State::Unknown)
+    d = u.templates.typed(as<Tmpl>(*d)) ? as<Tmpl>(*d).function : nullptr;
+  if (!d || d->kind != DeclKind::Function || !typed(as<Fn>(*d)) || as<Fn>(*d).checked != State::Unknown)
     return;
-  checkBody(static_cast<Fn &>(*d), /*is_pattern=*/true);
+  checkBody(as<Fn>(*d), /*is_pattern=*/true);
+}
+
+void Declarations::checkPattern(ClassTree &t) {
+  if (u.diags.sources.isSystem(u.tokens[t.base + t.extent.at].loc))
+    return;
+  Cx outer;
+  outer.errors = &u.loud, outer.base = &u.tokens[t.base];
+  Class *const c = u.lookup.classOfTree(outer, t);
+  for (const DeclTree *const m : t.members) {
+    if (u.loud.has_failed && !u.loud.goOn())
+      return;
+    const bool is_other = m->kind == DeclTreeKind::Using || m->kind == DeclTreeKind::Template;
+    Decl *const d = c && c->is_open && m->symbol && m->name && !is_other ? u.lookup.memberAt(*c, *m->symbol) : nullptr;
+    if (!d)
+      continue;
+    Scratch scratch;
+    Cx cx = contextIn(u, *m, c->inner, &scratch.state, u.loud);
+    cx.is_discarded = true;
+    auto check_all = [&](std::span<ExprTree *const> init) {
+      for (const ExprTree *e : init)
+        if (u.exprs.check(cx, *e) == Bad)
+          return;
+    };
+    if (m->kind == DeclTreeKind::Typedef && d->kind == DeclKind::Typedef) {
+      typed(as<Alias>(*d));
+    } else if (m->kind == DeclTreeKind::Variable && d->kind == DeclKind::Variable) {
+      if (typed(as<Var>(*d)))
+        check_all(as<VariableTree>(m)->init);
+    } else if (m->kind == DeclTreeKind::Field && d->kind == DeclKind::Field) {
+      cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(c->type), d->loc);
+      check_all(as<VariableTree>(m)->init);
+    } else if (m->kind == DeclTreeKind::Function && d->kind == DeclKind::Function && typed(as<Fn>(*d))) {
+      if (m->symbol->prev && !checkOverload(cx, *c, as<Fn>(*d), *m->symbol))
+        continue;
+      // Only a call needs the value of a consteval function in a default argument.
+      cx.is_immediate = true;
+      for (const ParamTree *p : as<FunctionTree>(m)->params)
+        check_all(p->init);
+    }
+  }
 }
 
 // Whether the type of a member is being found: members behind it, as a static_assert, may need that type.
 static bool isTypingMember(const Class &c) {
   return c.completed == State::Unknown && std::ranges::any_of(c.slots, [](const Decl *d) {
-           return d && ((d->kind == DeclKind::Typedef && static_cast<const Alias *>(d)->typed == State::InProgress) ||
-                        (d->kind == DeclKind::Variable && static_cast<const Var *>(d)->typed == State::InProgress) ||
-                        (d->kind == DeclKind::Function && static_cast<const Fn *>(d)->typed == State::InProgress));
+           return d && ((d->kind == DeclKind::Typedef && as<Alias>(d)->typed == State::InProgress) ||
+                        (d->kind == DeclKind::Variable && as<Var>(d)->typed == State::InProgress) ||
+                        (d->kind == DeclKind::Function && as<Fn>(d)->typed == State::InProgress));
          });
 }
 
@@ -2093,16 +2241,15 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
   if (f.checked != State::Unknown || !typed(f) || (f.tree && !f.is_condition && !update(f)))
     return false;
   // A constraint in the class can need the function.
-  if (f.parent && !f.is_condition && !(is_pattern && static_cast<Class *>(f.parent)->is_open) &&
-      !isTypingMember(static_cast<Class &>(*f.parent)) && !complete(static_cast<Class &>(*f.parent)) &&
-      !f.parent->is_complete && !f.parent->is_lambda &&
-      !(static_cast<Class *>(f.parent)->completed == State::InProgress && static_cast<Class *>(f.parent)->env))
+  if (f.parent && !f.is_condition && !(is_pattern && as<Class>(f.parent)->is_open) &&
+      !isTypingMember(as<Class>(*f.parent)) && !complete(as<Class>(*f.parent)) && !f.parent->is_complete &&
+      !f.parent->is_lambda && !(as<Class>(f.parent)->completed == State::InProgress && as<Class>(f.parent)->env))
     return false;
   if (f.checked != State::Unknown)
     return f.checked == State::Known;
   if (f.is_deleted)
     return false;
-  if (f.is_defaulted || f.inherited || (!f.tree && f.parent && f.parent->is_lambda))
+  if (f.is_defaulted || f.inherited() || (!f.tree && f.parent && f.parent->is_lambda))
     return u.classes.synthesizeBody(f) && (u.checkUnused(f), true);
   const auto [t, env] = u.templates.definitionOf(f);
   if (!t)
@@ -2123,7 +2270,7 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
   BodyState state{*body, &f};
   Frame *const frame = createFrame(u, *t, &f);
   if (f.is_condition)
-    frame->tree = f.condition_of;
+    frame->tree = u.condition_trees.at(&f);
   const Cx outer = contextOf(f, t, env, frame, state, u.loud);
   Cx cx = outer;
   cx.is_discarded = is_pattern;
@@ -2143,11 +2290,11 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
   f.is_body_pending = false;
   f.checked = root == Bad ? State::Failed : State::Known;
   if (root == Bad)
-    return false;
+    return u.failed_bodies.push_back(std::move(body)), false;
   if (is_pattern)
     return true;
   t->is_checked = !state.has_discarded;
-  f.body = body.release();
+  u.setBody(f, std::move(body));
   u.checkUnused(f);
   return true;
 }
@@ -2168,14 +2315,14 @@ bool Declarations::result(Fn &f, const Cx &cx, SourceLoc loc) {
 }
 
 bool Declarations::isNoexcept(const Function &function) {
-  Fn &f = static_cast<Fn &>(const_cast<Function &>(function));
+  Fn &f = as<Fn>(const_cast<Function &>(function));
   if (!typed(f))
     return false;
   if (f.type.isNoexcept() || f.attrs.nothrow)
     return true;
-  const FunctionTree *t = f.inherited ? nullptr : f.tree;
+  const FunctionTree *t = f.inherited() ? nullptr : f.tree;
   while (t && !t->type->function->noexcept_value)
-    t = t->next_declaration;
+    t = t->next_declaration();
   if (!t || f.exception_known != State::Unknown)
     return u.classes.isImplicitNoexcept(f);
   if (u.isStackLow())
@@ -2187,7 +2334,7 @@ bool Declarations::isNoexcept(const Function &function) {
   const Cx cx = contextOf(f, t, f.env, frameFor(f, *t), scratch.state, u.loud).unevaluated();
   const ExprTree &condition = *t->type->function->noexcept_value;
   const std::optional<bool> value =
-      Expressions::isDependent(cx, condition.mask) ? std::optional(false) : u.exprs.condition(cx, condition);
+      Expressions::isDependent(cx, condition.mask) ? std::optional(false) : u.exprs.noexceptValue(cx, condition);
   f.exception_known = value ? State::Known : State::Failed;
   if (value && *value)
     f.type = u.types.method(f.type, f.type->method_quals, f.type->ref_qualifier, true);
@@ -2209,9 +2356,9 @@ Frame *Declarations::frameFor(Fn &f, const FunctionTree &t) {
   size_t index = 0, num_packs = 0;
   for (const ParamTree *p : t.params) {
     Decl *d = nullptr;
-    if (p->is_pack && num_packs < f.packs.size()) {
-      index += f.packs[num_packs]->elements.size();
-      d = f.packs[num_packs++];
+    if (p->is_pack && num_packs < f.packs().size()) {
+      index += f.packs()[num_packs]->elements.size();
+      d = f.packs()[num_packs++];
     } else if (index < f.params.size()) {
       d = f.params[index++];
     }
@@ -2222,8 +2369,8 @@ Frame *Declarations::frameFor(Fn &f, const FunctionTree &t) {
 }
 
 NodeId Declarations::defaultArgument(const Cx &outer, Fn &f, size_t param, SourceLoc loc) {
-  if (f.inherited)
-    return defaultArgument(outer, static_cast<Fn &>(*f.inherited), param, loc);
+  if (f.inherited())
+    return defaultArgument(outer, as<Fn>(*f.inherited()), param, loc);
   makeParameters(f);
   Variable &p = *f.params[param];
   // The number of its declaration: packs in front of it have several parameters.
@@ -2232,16 +2379,16 @@ NodeId Declarations::defaultArgument(const Cx &outer, Fn &f, size_t param, Sourc
     number = param;
   else if (f.tree)
     for (size_t num_packs = 0; number != f.tree->params.size(); ++number) {
-      const bool is_pack = f.tree->params[number]->is_pack && num_packs < f.packs.size();
+      const bool is_pack = f.tree->params[number]->is_pack && num_packs < f.packs().size();
       if (!is_pack && index == param)
         break;
-      index += is_pack ? f.packs[num_packs++]->elements.size() : 1;
+      index += is_pack ? f.packs()[num_packs++]->elements.size() : 1;
     }
   const FunctionTree *t = f.tree;
   while (t && (number >= t->params.size() || t->params[number]->style == InitStyle::None))
-    t = t->next_declaration;
-  if (!t && f.primary)
-    return defaultArgument(outer, const_cast<Fn &>(*f.primary), param, loc);
+    t = t->next_declaration();
+  if (!t && f.primary())
+    return defaultArgument(outer, const_cast<Fn &>(*f.primary()), param, loc);
   if (!t)
     return outer.fail(loc, "missing argument");
   const ParamTree &tree = *t->params[number];
@@ -2286,7 +2433,7 @@ bool Declarations::checkDefaultArguments(const Cx &cx, Fn &f) {
 
 NodeId Declarations::fieldInitializer(const Cx &outer, FieldDecl &f, SourceLoc loc) {
   const VariableTree &t = *f.tree;
-  const auto &c = static_cast<const Class &>(*f.scope->owner);
+  const auto &c = as<Class>(*f.scope->owner);
   if (f.has_error || (f.tree->symbol && f.tree->symbol->is_broken))
     return outer.errors->silence(), Bad;
   if (t.init.empty() || f.is_evaluating)
@@ -2317,15 +2464,15 @@ void Declarations::checkUnused(Decl &d) {
   cx.state = &scratch.state, cx.errors = &u.loud, cx.is_discarded = true;
   switch (d.kind) {
   case DeclKind::Field: {
-    auto &f = static_cast<FieldDecl &>(d);
+    auto &f = as<FieldDecl>(d);
     if (is_system || f.is_checked)
       return;
-    cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(static_cast<Class *>(f.scope->owner)->type), f.loc);
+    cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(as<Class>(f.scope->owner)->type), f.loc);
     fieldInitializer(cx, f, f.loc);
     return;
   }
   case DeclKind::Variable: {
-    auto &v = static_cast<Var &>(d);
+    auto &v = as<Var>(d);
     // The declaration of an explicit specialization that followed has no initializer.
     const bool is_special = v.instance && v.instance->is_explicit_specialization;
     if (v.initialized == State::Unknown && (v.is_noted ? u.emission.hasDefinition(v) : !is_system && !is_special))
@@ -2333,9 +2480,14 @@ void Declarations::checkUnused(Decl &d) {
     return;
   }
   case DeclKind::Function: {
-    auto &f = static_cast<Fn &>(d);
+    auto &f = as<Fn>(d);
     if (is_system && !f.is_noted)
       return;
+    if (f.tree && !f.tree->is_templated && f.tree->type->function->noexcept_value) {
+      isNoexcept(f);
+      if (u.loud.has_failed && !u.loud.goOn())
+        return;
+    }
     // Only a call needs the value of a consteval function in a default argument.
     cx.is_immediate = true;
     for (size_t i = 0; f.tree && !f.tree->is_templated && f.typed == State::Known && i != f.type->params.size(); ++i)
@@ -2344,7 +2496,7 @@ void Declarations::checkUnused(Decl &d) {
         if (u.loud.has_failed && !u.loud.goOn())
           return;
       }
-    if (f.checked == State::Unknown && f.tree && f.tree->definition &&
+    if (f.checked == State::Unknown && f.tree && f.tree->definition && (f.is_noted || !f.is_defaulted) &&
         !(f.instance && f.instance->is_extern && !f.is_inline))
       checkBody(f);
     u.emission.freeBody(f);
@@ -2365,11 +2517,11 @@ bool Declarations::initialize(Var &v) {
     return u.templates.failDepth(u.loud, v.loc);
   const VariableTree *t = v.tree;
   while (t && t->style == InitStyle::None)
-    t = t->next_declaration;
+    t = t->next_declaration();
   // Without one: the definition, if there is any.
   if (!t)
-    for (const VariableTree *d = v.tree; d; d = d->next_declaration)
-      if (d->specifiers->storage != Storage::Extern && (!v.is_static_member || d->qualified || v.is_inline))
+    for (const VariableTree *d = v.tree; d; d = d->next_declaration())
+      if (d->specifiers->storage != Storage::Extern && (!v.is_static_member || d->qualified() || v.is_inline))
         t = d;
   if (!t)
     return true;
@@ -2410,7 +2562,7 @@ bool Declarations::initialize(Var &v) {
   if (type != declared && !u.type_trees.checkAlignas(cx, *t, type))
     return fail();
   if (!u.options.lang.isCXX()) {
-    v.flexible_end = state.flexible_end;
+    v.setFlexibleEnd(state.flexible_end, u.arena);
     if (!v.is_constexpr && value != NodeId::None && !u.constants.foldStatic(cx, value))
       return fail();
     v.init = value, v.body = &globals;
@@ -2423,7 +2575,7 @@ bool Declarations::initialize(Var &v) {
     if (!u.init.checkSameAuto(cx, deduced, declared, *t, type))
       return fail();
   }
-  const bool is_in_class = v.is_static_member && !t->qualified;
+  const bool is_in_class = v.is_static_member && !t->qualified();
   if (!is_in_class || v.is_inline) {
     if (!u.nodes.requireComplete(cx, type, loc, "variable has incomplete type") ||
         (type->isRecord() && !u.classes.checkConcrete(cx, type, loc, "variable")))
@@ -2437,6 +2589,8 @@ bool Declarations::initialize(Var &v) {
   v.initialized = State::Known;
   if ((v.is_constexpr || spec.is_constinit) && !u.constants.checkConstant(cx, v))
     return fail();
+  if (is_in_class && !v.is_inline && !v.is_constexpr && type->isInteger() && !u.constants.checkInClass(cx, v))
+    return fail();
   if (!u.emission.checkThread(cx, v, spec))
     return fail();
   return true;
@@ -2445,6 +2599,16 @@ bool Declarations::initialize(Var &v) {
 //===----------------------------------------------------------------------===//
 // Declarations of the file, in the order of the source
 //===----------------------------------------------------------------------===//
+
+// Whether `e` is an alias already where its body or value `t` is.
+template <typename E> static bool definesAlias(Unit &u, const E &e, const DeclTree &t) {
+  if (e.attrs.rare->alias.empty())
+    return false;
+  const std::string name = "'" + std::string(e.name->name) + "'";
+  u.loud.report(u.tokens[t.base + t.extent.at].loc,
+                e.tree == &t ? "definition " + name + " cannot also be an alias" : "redefinition of " + name);
+  return true;
+}
 
 // The function has a body now.
 void Declarations::define(Fn &f, const FunctionTree &t) {
@@ -2468,6 +2632,8 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
     }
     return;
   }
+  if (definesAlias(u, f, t))
+    return;
   if (!u.options.lang.isCXX())
     return defineC(f);
   if (!f.is_inline || !f.attrs.rare->asm_name.empty())
@@ -2486,8 +2652,8 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
   } else if ((f.attrs.used && !(f.parent && f.parent->instance)) || (f.parent && f.parent->key_function == &f)) {
     u.client.first_uses.push_back(&f);
   }
-  if ((f.checked == State::Unknown || hasDefaultArgument(t)) && !(f.parent && f.parent->instance))
-    u.unchecked.push_back(&f);
+  if ((f.checked == State::Unknown || hasLateOperand(t)) && !(f.parent && f.parent->instance))
+    u.unchecked.push(&f);
 }
 
 void Declarations::defineC(Fn &f) {
@@ -2495,7 +2661,7 @@ void Declarations::defineC(Fn &f) {
     return u.loud.report(f.loc, "redefinition of '" + std::string(f.name->name) + "'");
   // GNU: the definition replaces an inline one.
   if (std::exchange(f.is_available_externally, false)) {
-    std::erase(u.deferred, &f);
+    u.deferred.shrink(uint32_t(std::remove(u.deferred.begin(), u.deferred.end(), &f) - u.deferred.begin()));
     delete std::exchange(f.body, nullptr);
     f.checked = State::Unknown;
   } else {
@@ -2510,7 +2676,8 @@ void Declarations::defineC(Fn &f) {
   f.is_available_externally = u.emission.isInlineOnly(f);
   if (waits || !u.emission.isEmittedAtOnce(f)) {
     f.is_deferred = true;
-    return u.deferred.push_back(&f);
+    u.deferred.push(&f);
+    return;
   }
   if (u.hasErrors())
     return;
@@ -2521,6 +2688,8 @@ void Declarations::defineC(Fn &f) {
 
 void Declarations::defineC(Var &v, const VariableTree &t) {
   if (t.style != InitStyle::None) {
+    if (definesAlias(u, v, t))
+      return;
     if (v.is_defined && !v.is_tentative)
       return u.loud.report(u.tokens[t.base + t.extent.at].loc, "redefinition of '" + std::string(v.name->name) + "'");
     if (!initialize(v))
@@ -2561,6 +2730,8 @@ void Declarations::define(Var &v, const VariableTree &t) {
       return;
     }
   }
+  if (definesAlias(u, v, t))
+    return;
   if (v.is_defined) {
     u.loud.report(u.tokens[t.base + t.extent.at].loc, "redefinition of '" + std::string(v.name->name) + "'");
     return;
@@ -2575,6 +2746,10 @@ void Declarations::declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScop
   const QualType type = u.type_trees.of(cx, *t.type);
   if (!type || !u.nodes.requireComplete(cx, type, loc))
     return;
+  if (!type->isRecord() || !type->record->is_union) {
+    cx.fail(loc, "anonymous structs and classes must be class members");
+    return;
+  }
   if (t.specifiers->storage != Storage::Static && !Classes::isInternalScope(scope)) {
     cx.fail(loc, "anonymous unions at namespace or global scope must be declared 'static'");
     return;
@@ -2595,7 +2770,7 @@ void Declarations::declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScop
       return;
     Var *alias = u.create<Var>(DeclKind::Variable, loc, s->name, cx.typeOf(part));
     alias->typed = alias->initialized = State::Known;
-    alias->alias = part, alias->body = &cx.body(), alias->scope = scope;
+    alias->ownRare(u.arena).alias = part, alias->body = &cx.body(), alias->scope = scope;
     s->entity = alias;
   }
 }
@@ -2611,21 +2786,21 @@ static bool hasInlineVariable(const ClassTree &c) {
 
 // Whether nothing happens if nobody ever uses the name.
 bool Declarations::mayWait(const DeclTree &t) const {
-  if (!u.options.lang.isCXX() || !t.symbol || t.symbol->entity || t.is_templated ||
+  if (!u.options.lang.isCXX() || !u.options.lazy_declarations || !t.symbol || t.symbol->entity || t.is_templated ||
       !u.client.isInHeader(u.tokens[t.base + t.extent.at].loc))
     return false;
   switch (t.kind) {
   case DeclTreeKind::Function: {
     const auto &f = *as<FunctionTree>(&t);
     const Specifiers *s = f.specifiers;
-    if (f.qualified || (f.is_definition &&
-                        !(s && (s->is_inline || s->is_constexpr || s->is_consteval || s->storage == Storage::Static))))
+    if (f.qualified() || (f.is_definition && !(s && (s->is_inline || s->is_constexpr || s->is_consteval ||
+                                                     s->storage == Storage::Static))))
       return false;
     // Attributes that define or keep something.
     static constexpr std::string_view names[] = {"alias",  "constructor", "destructor", "ifunc",
                                                  "retain", "used",        "weakref"};
     for (const AttributeTrees list :
-         {f.attributes, s ? s->attributes : AttributeTrees(), f.type ? f.type->attributes : AttributeTrees()})
+         {f.attributes(), s ? s->attributes : AttributeTrees(), f.type ? f.type->attributes() : AttributeTrees()})
       for (const AttributeTree &a : list) {
         std::string_view name = a.name ? a.name->name : "";
         if (name.starts_with("__") && name.ends_with("__") && name.size() > 4)
@@ -2637,11 +2812,11 @@ bool Declarations::mayWait(const DeclTree &t) const {
   }
   case DeclTreeKind::Variable: {
     const auto &v = *as<VariableTree>(&t);
-    return t.name && v.specifiers && !v.qualified &&
+    return t.name && v.specifiers && !v.qualified() &&
            (v.specifiers->is_constexpr || (v.specifiers->storage == Storage::Extern && v.style == InitStyle::None));
   }
   case DeclTreeKind::Class:
-    return !as<ClassTree>(&t)->qualified && !hasInlineVariable(*as<ClassTree>(&t));
+    return !as<ClassTree>(&t)->qualified() && !hasInlineVariable(*as<ClassTree>(&t));
   case DeclTreeKind::Enum:
   case DeclTreeKind::Typedef:
     return true;
@@ -2658,12 +2833,12 @@ void Declarations::specialize(const Cx &cx, TemplateTree &tree, DeclScope *scope
   if (d->kind == DeclKind::Function) {
     const FunctionTree &f = *as<FunctionTree>(tree.pattern);
     if (f.is_definition)
-      define(static_cast<Fn &>(*d), f);
+      define(as<Fn>(*d), f);
   } else if (d->kind == DeclKind::Variable) {
-    define(static_cast<Var &>(*d), *as<VariableTree>(tree.pattern));
+    define(as<Var>(*d), *as<VariableTree>(tree.pattern));
   } else if (d->kind == DeclKind::Record && scope->kind != DeclScope::Class &&
              as<ClassTree>(tree.pattern)->is_definition && !u.num_readers) {
-    complete(static_cast<Class &>(*d));
+    complete(as<Class>(*d));
   }
 }
 
@@ -2687,7 +2862,7 @@ void Declarations::declare(DeclTree &t) {
     if (t.kind != DeclTreeKind::Class)
       u.waiting[t.symbol].push_back(&t);
     if (u.options.reads_all && !u.diags.sources.isSystem(u.tokens[t.base + t.extent.at].loc))
-      u.unnamed.push_back(&t);
+      u.unnamed.push(&t);
     return;
   }
   Body &globals = u.unit.globals;
@@ -2723,7 +2898,7 @@ void Declarations::declare(DeclTree &t) {
         tree.pattern && tree.pattern->kind == DeclTreeKind::Function ? as<FunctionTree>(tree.pattern) : nullptr;
     if ((tree.has_class_param || (f && (!f->is_definition || f->function_kind == FunctionKind::Literal))) &&
         u.options.reads_all && !u.diags.sources.isSystem(cx.loc(t.extent)))
-      u.unnamed.push_back(&t);
+      u.unnamed.push(&t);
     if (tree.is_specialization && tree.params.empty())
       specialize(cx, tree, scope);
     return;
@@ -2741,7 +2916,7 @@ void Declarations::declare(DeclTree &t) {
     return;
   }
 
-  const NameTree *const special = t.kind == DeclTreeKind::Enum ? as<EnumTree>(&t)->qualified : nullptr;
+  const NameTree *const special = t.kind == DeclTreeKind::Enum ? as<EnumTree>(&t)->qualified() : nullptr;
   Decl *d = t.symbol ? u.lookup.entityOf(cx, *t.symbol, special ? special->in() : nullptr) : nullptr;
   if (!d) {
     if (!cx.failed() && !u.hasErrors())
@@ -2753,19 +2928,19 @@ void Declarations::declare(DeclTree &t) {
     return;
   switch (d->kind) {
   case DeclKind::Record:
-    if (t.kind == DeclTreeKind::Class && as<ClassTree>(&t)->is_definition && !complete(static_cast<Class &>(*d)) &&
-        !cx.failed() && !u.hasErrors())
+    if (t.kind == DeclTreeKind::Class && as<ClassTree>(&t)->is_definition && !complete(as<Class>(*d)) && !cx.failed() &&
+        !u.hasErrors())
       cx.fail(d->loc, "the class '" + u.print(d->type) + "' has an error");
     return;
   case DeclKind::Enum:
     if (t.kind == DeclTreeKind::Enum && as<EnumTree>(&t)->is_definition)
-      complete(static_cast<EnumDecl &>(*d));
+      complete(as<EnumDecl>(*d));
     return;
   case DeclKind::Typedef:
-    typed(static_cast<Alias &>(*d));
+    typed(as<Alias>(*d));
     return;
   case DeclKind::Function: {
-    auto &f = static_cast<Fn &>(*d);
+    auto &f = as<Fn>(*d);
     const auto &tree = *as<FunctionTree>(&t);
     if (!typed(f) || !update(f))
       return;
@@ -2774,12 +2949,12 @@ void Declarations::declare(DeclTree &t) {
       return define(f, tree);
     if (!f.attrs.rare->alias.empty())
       u.unit.definitions.push_back(&f);
-    if (hasDefaultArgument(tree))
-      u.unchecked.push_back(&f);
+    if (hasLateOperand(tree))
+      u.unchecked.push(&f);
     return;
   }
   case DeclKind::Variable: {
-    auto &v = static_cast<Var &>(*d);
+    auto &v = as<Var>(*d);
     if (!typed(v) || !update(v)) {
       // Its value and the next declarator can have errors of their own.
       const auto &tree = *as<VariableTree>(&t);

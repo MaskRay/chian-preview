@@ -49,6 +49,9 @@ void Preprocessor::next(Token &t) {
     if (!t.is(Tok::Hash) || !t.has(Token::StartOfLine) || diags.has_failed)
       return;
     directive(t);
+    // The tokens of #embed.
+    if (!replacements.empty())
+      return next(t);
   }
 }
 
@@ -407,8 +410,11 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
     return false;
   }
   if (kind == HasEmbed) {
-    diags.unsupported(at.loc, "__has_embed");
-    return true;
+    Embed e{};
+    if (!embedOperands(at.loc, Tok::RParen, e))
+      return true;
+    number(!e.file || !e.unknown.empty() ? 0 : e.data.empty() ? 2 : 1);
+    return false;
   }
   bool expands = kind == HasCppAttribute || kind == HasCAttribute;
   expands ? nextExpanded(t) : next(t);

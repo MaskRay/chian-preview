@@ -17,8 +17,6 @@ struct ConstantObject {
   bool is_alive = true;
   // The program that runs now created it, so that it can change it.
   bool is_own = true;
-  // Its initialization or destruction runs: objects of classes in it are not const.
-  bool is_in_transition = false;
   // Heap: from new[], and from std::allocator.
   bool is_array = false, is_raw = false;
   uint64_t size = 0;
@@ -59,6 +57,13 @@ struct ConstantObject {
   void forgetActive(uint64_t offset, uint64_t size);
 };
 
+// The bytes of an object that are its own: something else can be in the padding at the end of a base.
+uint64_t copiedSize(QualType type);
+// Whether a number of the type can be at `at` in an object of the type `whole`, as far as that is clear.
+bool mayHaveNumber(QualType whole, uint64_t at, QualType type);
+// Whether an object of the class can be at `at` in one of the type.
+bool mayHaveObject(QualType whole, uint64_t at, const Record &r);
+
 // What the interpreter needs of the parser.
 class InterpreterHost {
 public:
@@ -81,6 +86,8 @@ public:
     const Field *bit_field = nullptr;
     // In a member of a union that is not active: it can be assigned, but not read.
     bool is_inactive = false;
+    // In a mutable member of an object that the program that runs now did not create.
+    bool is_mutable = false;
   };
 
 private:
@@ -123,6 +130,12 @@ private:
 
   bool fail(SourceLoc loc, std::string message);
   bool step(SourceLoc loc);
+  // What has a value, but is no constant expression of C++.
+  bool failIfStrict(SourceLoc loc, std::string message) {
+    return is_folding || !reads_const || fail(loc, std::move(message));
+  }
+  // `n`: a Cast.
+  bool checkRule(const Node &n);
   NodeId argument(const Node &n, uint32_t i) const { return frame->body.lists[uint32_t(n.b) + i]; }
   const Node &node(NodeId n) const { return frame->body[n]; }
   QualType typeOf(NodeId n) const { return frame->body[n].type; }
@@ -145,6 +158,8 @@ private:
   // Before a value of the type is given to an object that has one, or a new object takes its place.
   bool modify(const Place &p, QualType type, SourceLoc loc);
   bool isConst(const Place &p, QualType type) const;
+  // Whether the initialization or destruction of an object in one of the type at `at` runs, which is not const then.
+  bool isInTransition(const ConstantObject &o, uint64_t at, QualType type) const;
   bool setZero(const Place &to, uint64_t size, QualType type, SourceLoc loc);
   static ConstantValue pointerTo(const Place &p);
   bool pointee(const ConstantValue &v, Place &out, SourceLoc loc);
@@ -158,7 +173,6 @@ private:
   bool place(NodeId id, Place &out);
   bool aggregate(NodeId id, Place &out);
   // The initialization of a whole object, or of one that new creates.
-  bool initializeObject(const Place &to, NodeId id);
   bool initialize(const Place &to, NodeId id);
   bool initializeList(const Place &to, const Node &n);
   bool initializeFill(const Place &to, const Node &n);
@@ -219,6 +233,18 @@ public:
   SourceLoc reason_loc = 0;
   // Constants of floating point and what is undefined for them, too, though the language does not say so.
   bool is_folding = false;
+  // The objects of classes that are initialized or destroyed now, from the innermost.
+  struct Transition {
+    Place place;
+    const Record &record;
+    const Transition *&innermost, *const outer;
+    Transition(Interpreter &in, const Place &p, const Record &r)
+        : place(p), record(r), innermost(in.transitions), outer(in.transitions) {
+      innermost = this;
+    }
+    ~Transition() { innermost = outer; }
+  };
+  const Transition *transitions = nullptr;
   bool wraps = false;
   // C++: const integers are constants without constexpr, too.
   bool reads_const = true;

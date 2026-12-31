@@ -287,22 +287,117 @@ OpId FunctionLowering::compareExchange(OpId address, OpId expected, OpId desired
   return extract(v, 0, type);
 }
 
+// A function of libatomic.
+OpId FunctionLowering::atomicFunction(Builtin function, std::span<const OpId> args) {
+  const bool has_result = function == Builtin::__atomic_compare_exchange;
+  OpId v = libraryCall(builtinInfo(uint16_t(function)).name, has_result ? l.i8 : l.void_type, args, /*is_pure=*/false);
+  return has_result ? append(Opcode::Trunc, l.i1, 0, {v}) : v;
+}
+
+// An operation on an object whose value is not in one register, by copies that have the size of the object. A class or
+// a complex number as the result is given by its address.
+OpId FunctionLowering::atomicInMemory(const Node &n, std::span<const NodeId> args) {
+  const QualType object = body[args[0]].type.element();
+  const QualType type = (object->kind == HK::Atomic ? object.element() : object).unqualified();
+  const uint64_t size = sizeOf(object);
+  const bool has_instruction = size <= 8 && std::has_single_bit(size) && alignOf(object) >= size;
+  const TypeId bits = has_instruction ? l.integerType(8 * size) : l.void_type;
+  const uint32_t order = uint32_t(body[args[1]].int_value);
+  const OpId address = scalar(args[0]), order_operand = scalar(args[1]);
+  // The padding is compared, too.
+  auto zeroes = [&] {
+    const Place p = temporary(object);
+    setMemory(p.address.base, integer(l.i8, 0), longInteger(size), p.align);
+    return Place{p.address, type, p.align};
+  };
+  auto copy = [&](NodeId value) {
+    const Place p = zeroes();
+    initialize(p, value);
+    return p.address.base;
+  };
+  auto copy_value = [&](const Place &to, const Place &from) {
+    if (type->isComplex())
+      storeComplex(to, loadComplex(from));
+    else
+      isInMemory(type) ? copyObject(to, from) : store(to, load(from));
+  };
+  auto load_bits = [&](OpId p) { return loadValue(bits, p, uint32_t(size)); };
+  auto call = [&](Builtin function, std::initializer_list<OpId> rest) {
+    std::vector<OpId> operands{longInteger(size), address};
+    operands.insert(operands.end(), rest);
+    return atomicFunction(function, operands);
+  };
+  auto result = [&](const Place &old) {
+    return isInMemory(type) || type->isComplex() ? old.address.base : load({old.address, type, old.align});
+  };
+  switch (Builtin(n.extra)) {
+  case Builtin::AtomicLoad: {
+    const Place old = temporary(object);
+    if (has_instruction)
+      storeValue(atomicLoad(bits, address, order), old.address.base, old.align);
+    else
+      call(Builtin::__atomic_load, {old.address.base, order_operand});
+    return result(old);
+  }
+  case Builtin::AtomicStore: {
+    const OpId v = copy(args[2]);
+    if (has_instruction)
+      atomicStore(load_bits(v), address, order);
+    else
+      call(Builtin::__atomic_store, {v, order_operand});
+    return OpId::None;
+  }
+  case Builtin::AtomicRMW: {
+    if (AtomicOperation(uint32_t(body[args[2]].int_value)) != AtomicOperation::Exchange)
+      break;
+    const OpId v = copy(args[4]);
+    const Place old = temporary(object);
+    if (has_instruction)
+      storeValue(intrinsic(Intrinsic::AtomicRMW, bits, {address, load_bits(v)}, true, {AtomicOp::Xchg, true}),
+                 old.address.base, old.align);
+    else
+      call(Builtin::__atomic_exchange, {v, old.address.base, order_operand});
+    return result(old);
+  }
+  case Builtin::AtomicCompareExchange: {
+    const Place expected{{scalar(args[2]), 0}, type, alignOf(type)};
+    const OpId v = copy(args[3]);
+    const Place old = zeroes();
+    const OpId seen = old.address.base;
+    copy_value(old, expected);
+    OpId is_equal;
+    if (has_instruction)
+      storeValue(compareExchange(address, load_bits(seen), load_bits(v), is_equal), seen, uint32_t(size));
+    else
+      is_equal = call(Builtin::__atomic_compare_exchange, {seen, v, order_operand, integer(l.i32, 5)});
+    const LabelId differs = newLabel(), end = newLabel();
+    branch(is_equal, end, differs);
+    place(differs);
+    copy_value(expected, old);
+    place(end);
+    return is_equal;
+  }
+  default:
+    break;
+  }
+  return fail("atomic object that is not aligned", l.valueType(n.type));
+}
+
 OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args) {
   if (Builtin(n.extra) == Builtin::AtomicLibraryCall) {
     std::vector<OpId> operands;
     for (NodeId a : args.subspan(1))
       operands.push_back(scalar(a));
-    const bool has_result = !n.type->isVoid();
-    OpId v = libraryCall(builtinInfo(uint16_t(body[args[0]].int_value)).name, has_result ? l.i8 : l.void_type, operands,
-                         /*is_pure=*/false);
-    return has_result ? append(Opcode::Trunc, l.i1, 0, {v}) : v;
+    return atomicFunction(Builtin(body[args[0]].int_value), operands);
   }
   QualType type = body[args[0]].type.element();
-  if (alignOf(type) < sizeOf(type))
-    return fail("atomic object that is not aligned", l.valueType(n.type));
+  const uint64_t size = sizeOf(type);
+  const bool is_aligned = alignOf(type) >= size;
   if (type->kind == HK::Atomic)
     type = type.element();
   type = type.unqualified();
+  if (size > 8 || !is_aligned || isInMemory(type) || type->isComplex() || type->isVector())
+    return atomicInMemory(n, args);
   const uint32_t order = uint32_t(body[args[1]].int_value);
   OpId address = scalar(args[0]);
   const TypeId memory_type = l.memoryType(type), bits = l.integerType(8 * sizeOf(type));
@@ -431,6 +526,8 @@ OpId FunctionLowering::builtin(const Node &n) {
   }
   case Builtin::alloca:
   case Builtin::alloca_with_align: {
+    if (frame)
+      return fail("alloca in a coroutine", l.ptr);
     const uint32_t align = args.size() > 1 ? std::max(16u, uint32_t(body[args[1]].int_value / 8)) : 16;
     return append(Opcode::Alloca, l.ptr, std::countr_zero(align), {arg(0)}, uint32_t(l.i8));
   }
@@ -659,12 +756,54 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::__builtin_ia32_pause:
   case Builtin::_mm_pause:
     return intrinsic(Intrinsic::Pause, l.void_type, {}, true);
+  case Builtin::__builtin_thread_pointer:
+    return intrinsic(Intrinsic::ThreadPointer, l.ptr, {}, false);
   case Builtin::return_address:
   case Builtin::frame_address:
     if (!body[args[0]].is(NodeKind::IntConst) || body[args[0]].int_value)
       return fail("frames of callers", l.ptr);
     return intrinsic(id == Builtin::return_address ? Intrinsic::ReturnAddress : Intrinsic::FrameAddress, l.ptr,
                      {arg(0)}, true);
+  // A frame begins with the functions that resume and destroy the coroutine. The first is null at the last suspension.
+  // The promise is behind them.
+  case Builtin::coro_resume:
+  case Builtin::coro_destroy: {
+    const OpId frame = arg(0);
+    const OpId function = loadValue(l.ptr, pointerOffset(frame, id == Builtin::coro_destroy ? 8 : 0), 8);
+    return simpleCall(function, l.void_type, {frame}, /*may_unwind=*/true);
+  }
+  case Builtin::coro_done:
+    return compare(Pred::EQ, loadValue(l.ptr, arg(0), 8), f.getConst(Opcode::ConstNull, l.ptr, 0));
+  case Builtin::coro_promise: {
+    if (!body[args[1]].is(NodeKind::IntConst) || !body[args[2]].is(NodeKind::IntConst))
+      return fail("'__builtin_coro_promise' with arguments that are not constant", l.ptr);
+    const int64_t align = std::max<int64_t>(int64_t(body[args[1]].int_value), 1), offset = (15 + align) / align * align;
+    return pointerOffset(arg(0), body[args[2]].int_value ? -offset : offset);
+  }
+  case Builtin::coro_noop:
+    return symbolAddress(l.noopCoroutineSymbol(fn));
+  case Builtin::clear_padding: {
+    const QualType type = body[args[0]].type.element();
+    const Place object{pointer(args[0]), type, alignOf(type), type.isVolatile()};
+    std::vector<uint8_t> bits(sizeOf(type));
+    markValueBits(type, 0, bits);
+    for (size_t i = 0, end; i != bits.size(); i = end) {
+      end = std::find_if(bits.begin() + i, bits.end(), [&](uint8_t b) { return b != bits[i]; }) - bits.begin();
+      if (!bits[i]) {
+        const Place padding = part(object, type, i);
+        setMemory(materialize(padding.address), integer(l.i8, 0), longInteger(end - i), padding.align,
+                  object.is_volatile);
+      } else if (bits[i] != 0xff) {
+        for (size_t j = i; j != end; ++j) {
+          const OpId address = materialize(part(object, type, j).address);
+          const OpId v =
+              arithmetic(Opcode::And, loadValue(l.i8, address, 1, object.is_volatile), integer(l.i8, bits[j]));
+          storeValue(v, address, 1, object.is_volatile);
+        }
+      }
+    }
+    return OpId::None;
+  }
   case Builtin::__atomic_thread_fence:
   case Builtin::__c11_atomic_thread_fence:
     return intrinsic(Intrinsic::Fence, l.void_type, {}, true,

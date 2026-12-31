@@ -12,10 +12,13 @@ using namespace lamvil;
 using namespace lamvil::mir;
 
 bool Liveness::isLive(const Block &b, const Value &v, bool out) const {
-  if (v.id + 1 >= blocks_begin.size())
+  const unsigned at = 2 * b.number + out;
+  if (v.id + 1 >= blocks_begin.size() || at + 1 >= begin.size())
     return false;
-  return std::binary_search(blocks_of.begin() + blocks_begin[v.id], blocks_of.begin() + blocks_begin[v.id + 1],
-                            2 * b.number + out);
+  // The shorter list, as either can have thousands of elements.
+  ArrayRef<Value *> live = get(at);
+  ArrayRef<unsigned> boundaries = getBoundaries(v);
+  return live.size() < boundaries.size() ? is_contained(live, &v) : is_contained(boundaries, at);
 }
 
 // A use propagates backwards through the predecessors to the definition, each
@@ -58,17 +61,19 @@ Liveness::Liveness(const MIFunction &f) {
   }
 
   // Per use, the boundaries that it makes its value live at, as in begin.
-  std::vector<unsigned> found;
+  std::vector<unsigned> &found = blocks_of;
+  blocks_begin.resize(num_values + 1);
   std::vector<unsigned> found_begin(uses.size()), found_end(uses.size());
   // The last value, above 0, found live at each boundary.
   std::vector<unsigned> marks(2 * num_blocks);
   begin.assign(2 * num_blocks + 1, 0);
   SmallVector<Block *, 16> pending;
-  for (unsigned id = 0; id != num_values; ++id)
+  for (unsigned id = 0; id != num_values; ++id) {
     for (unsigned index : ArrayRef<unsigned>(by_value).slice(uses_begin[id], uses_begin[id + 1] - uses_begin[id])) {
       const Use &u = uses[index];
       Block *definition = u.v->getBlock();
-      auto mark = [&](Block *b, bool out) {
+      // Inlined by force: a call for each boundary costs 1% of the time at -O2.
+      auto mark = [&](Block *b, bool out) __attribute__((always_inline)) {
         unsigned at = 2 * b->number + out;
         if (marks[at] == id + 1)
           return false;
@@ -77,22 +82,22 @@ Liveness::Liveness(const MIFunction &f) {
         found.push_back(at);
         return true;
       };
-      auto add_predecessors = [&](Block *b) {
-        for (BlockEdge *edge : b->ins)
-          pending.push_back(edge->source);
+      auto leave = [&](Block *b) __attribute__((always_inline)) {
+        if (mark(b, true) && b != definition && mark(b, false))
+          pending.push_back(b);
       };
       found_begin[index] = found.size();
       if (u.at_end)
-        pending.push_back(u.b);
+        leave(u.b);
       else if (mark(u.b, false))
-        add_predecessors(u.b);
-      while (!pending.empty()) {
-        Block *current = pending.pop_back_val();
-        if (mark(current, true) && current != definition && mark(current, false))
-          add_predecessors(current);
-      }
+        pending.push_back(u.b);
+      while (!pending.empty())
+        for (BlockEdge *edge : pending.pop_back_val()->ins)
+          leave(edge->source);
       found_end[index] = found.size();
     }
+    blocks_begin[id + 1] = found.size();
+  }
 
   // By boundary, in the order of the uses.
   for (unsigned i = 0; i != 2 * num_blocks; ++i)
@@ -102,16 +107,4 @@ Liveness::Liveness(const MIFunction &f) {
   for (unsigned i = 0, e = uses.size(); i != e; ++i)
     for (unsigned at = found_begin[i]; at != found_end[i]; ++at)
       values[next[found[at]]++] = uses[i].v;
-
-  // By value, in the order of the blocks.
-  blocks_begin.assign(num_values + 1, 0);
-  for (const Value *v : values)
-    ++blocks_begin[v->id + 1];
-  for (unsigned i = 0; i != num_values; ++i)
-    blocks_begin[i + 1] += blocks_begin[i];
-  blocks_of.resize(values.size());
-  next.assign(blocks_begin.begin(), blocks_begin.end() - 1);
-  for (unsigned i = 0; i != 2 * num_blocks; ++i)
-    for (const Value *v : get(i))
-      blocks_of[next[v->id]++] = i;
 }

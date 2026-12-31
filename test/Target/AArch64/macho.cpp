@@ -6,6 +6,8 @@
 // Only libstdc++ knows names of types with a star.
 // RUN: grep -qa 'Z5localvE4Type' %t.o
 // RUN: not grep -qa '\*Z' %t.o
+// The callee destroys an Owned.
+// RUN: not grep -qa OwnedD1Ev %t.o
 #if defined(TARGET_OS_MAC) == defined(NO_TARGET_OS)
 #error TARGET_OS_MAC
 #endif
@@ -30,6 +32,9 @@ int V::f() { return 1; }
 T global;
 int *reads() { ++counter; return &shared; }
 void cleans() { T t; may_throw(); puts("text"); }
+struct __attribute__((trivial_abi)) Owned { long a[3]; Owned(const Owned &); ~Owned(); };
+void takes(Owned) noexcept;
+void passes(Owned &o) { takes(o); }
 __attribute__((destructor)) static void at_exit() { puts("exit"); }
 
 // HEADER-DAG: sectname __text

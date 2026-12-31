@@ -4,7 +4,7 @@
 namespace lamvil {
 namespace {
 struct Group {
-  // A bit for each LangOptions::Standard on x86-64 Linux, and from bit 11 on, on arm64 macOS.
+  // A bit for each LangOptions::Standard on x86-64 Linux, and from bit 10 on, on arm64 macOS.
   uint32_t standards;
   // "NAME VALUE" in each line.
   std::string_view macros;
@@ -15,7 +15,7 @@ struct Group {
 // What "clang -dM -E" of the LLVM snapshot prints: the headers take the same branches as with it. Those for blocks and
 // for the intrinsics of AArch64 are left out.
 constexpr Group groups[] = {
-{0x3fffff, R"(_LP64 1
+{0xfffff, R"(_LP64 1
 __ATOMIC_ACQUIRE 2
 __ATOMIC_ACQ_REL 4
 __ATOMIC_CONSUME 1
@@ -336,7 +336,7 @@ __clang_version__ "24.0.0git "
 __clang_wide_literal_encoding__ "UTF-32"
 __llvm__ 1
 )"},
-{0x3ff800, R"(TARGET_IPHONE_SIMULATOR 0
+{0xffc00, R"(TARGET_IPHONE_SIMULATOR 0
 TARGET_OS_DRIVERKIT 0
 TARGET_OS_EMBEDDED 0
 TARGET_OS_FIRMWARE 0
@@ -454,7 +454,7 @@ __strong
 __unsafe_unretained
 __weak __attribute__((objc_gc(weak)))
 )"},
-{0x7ff, R"(__BIGGEST_ALIGNMENT__ 16
+{0x3ff, R"(__BIGGEST_ALIGNMENT__ 16
 __ELF__ 1
 __FLOAT128__ 1
 __FXSR__ 1
@@ -538,7 +538,43 @@ __unix__ 1
 __x86_64 1
 __x86_64__ 1
 )"},
-{0x4008, R"(__CHAR8_TYPE__ unsigned char
+{0xfc3f0, R"(__DEPRECATED 1
+__GNUG__ 4
+__GXX_EXPERIMENTAL_CXX0X__ 1
+__GXX_WEAK__ 1
+__STDCPP_DEFAULT_NEW_ALIGNMENT__ 16UL
+__STDCPP_THREADS__ 1
+__cpp_alias_templates 200704L
+__cpp_attributes 200809L
+__cpp_auto_cast 202110L
+__cpp_constexpr_in_decltype 201711L
+__cpp_decltype 200707L
+__cpp_delegating_constructors 200604L
+__cpp_deleted_function 202403L
+__cpp_impl_destroying_delete 201806L
+__cpp_inheriting_constructors 201511L
+__cpp_initializer_lists 200806L
+__cpp_lambdas 200907L
+__cpp_named_character_escapes 202606L
+__cpp_nsdmi 200809L
+__cpp_pack_indexing 202311L
+__cpp_placeholder_variables 202306L
+__cpp_pp_embed 202502L
+__cpp_raw_strings 200710L
+__cpp_ref_qualifiers 200710L
+__cpp_rvalue_references 200610L
+__cpp_static_assert 202306L
+__cpp_static_call_operator 202207L
+__cpp_template_template_args 201611L
+__cpp_threadsafe_static_init 200806L
+__cpp_unicode_characters 200704L
+__cpp_unicode_literals 200710L
+__cpp_user_defined_literals 200809L
+__cpp_variadic_friend 202403L
+__cpp_variadic_templates 200704L
+__private_extern__ extern
+)"},
+{0x2008, R"(__CHAR8_TYPE__ unsigned char
 __SIZE_FMTB__ "lB"
 __SIZE_FMTb__ "lb"
 __STDC_VERSION__ 202311L
@@ -565,27 +601,7 @@ __UINT_LEAST32_FMTb__ "b"
 __UINT_LEAST8_FMTB__ "hhB"
 __UINT_LEAST8_FMTb__ "hhb"
 )"},
-{0x3f07e0, R"(__GXX_EXPERIMENTAL_CXX0X__ 1
-__cpp_alias_templates 200704L
-__cpp_attributes 200809L
-__cpp_constexpr_in_decltype 201711L
-__cpp_decltype 200707L
-__cpp_delegating_constructors 200604L
-__cpp_inheriting_constructors 201511L
-__cpp_initializer_lists 200806L
-__cpp_lambdas 200907L
-__cpp_nsdmi 200809L
-__cpp_raw_strings 200710L
-__cpp_ref_qualifiers 200710L
-__cpp_rvalue_references 200610L
-__cpp_static_assert 202306L
-__cpp_static_call_operator 202207L
-__cpp_unicode_characters 200704L
-__cpp_unicode_literals 200710L
-__cpp_user_defined_literals 200809L
-__cpp_variadic_templates 200704L
-)"},
-{0x3c0780, R"(__cpp_aggregate_bases 201603L
+{0xf03c0, R"(__cpp_aggregate_bases 201603L
 __cpp_aligned_new 201606L
 __cpp_capture_star_this 201603L
 __cpp_deduction_guides 201703L
@@ -604,24 +620,7 @@ __cpp_structured_bindings 202411L
 __cpp_template_auto 201606L
 __cpp_variadic_using 201611L
 )"},
-{0x3f87f0, R"(__DEPRECATED 1
-__GNUG__ 4
-__GXX_WEAK__ 1
-__STDCPP_DEFAULT_NEW_ALIGNMENT__ 16UL
-__STDCPP_THREADS__ 1
-__cpp_auto_cast 202110L
-__cpp_deleted_function 202403L
-__cpp_impl_destroying_delete 201806L
-__cpp_named_character_escapes 202606L
-__cpp_pack_indexing 202311L
-__cpp_placeholder_variables 202306L
-__cpp_pp_embed 202502L
-__cpp_template_template_args 201611L
-__cpp_threadsafe_static_init 200806L
-__cpp_variadic_friend 202403L
-__private_extern__ extern
-)"},
-{0x380700, R"(__cpp_aggregate_paren_init 201902L
+{0xe0380, R"(__cpp_aggregate_paren_init 201902L
 __cpp_char8_t 202207L
 __cpp_concepts 202002
 __cpp_conditional_explicit 201806L
@@ -636,7 +635,7 @@ __cpp_init_captures 201803L
 __cpp_modules 1
 __cpp_using_enum 201907L
 )"},
-{0x3e07c0, R"(__cpp_aggregate_nsdmi 201304L
+{0xf83e0, R"(__cpp_aggregate_nsdmi 201304L
 __cpp_binary_literals 201304L
 __cpp_decltype_auto 201304L
 __cpp_digit_separators 201309L
@@ -651,57 +650,55 @@ __UINT_FAST64_FMTb__ "lb"
 __UINT_LEAST64_FMTB__ "lB"
 __UINT_LEAST64_FMTb__ "lb"
 )"},
-{0x300600, R"(__cpp_explicit_this_parameter 202110L
+{0xc0300, R"(__cpp_explicit_this_parameter 202110L
 __cpp_if_consteval 202106L
 __cpp_implicit_move 202207L
 __cpp_multidimensional_subscript 202211L
 __cpp_range_based_for 202211L
 __cpp_size_t_suffix 202011L
 )"},
-{0x4000, R"(__UINT64_FMTB__ "llB"
+{0x2000, R"(__UINT64_FMTB__ "llB"
 __UINT64_FMTb__ "llb"
 __UINT_FAST64_FMTB__ "llB"
 __UINT_FAST64_FMTb__ "llb"
 __UINT_LEAST64_FMTB__ "llB"
 __UINT_LEAST64_FMTb__ "llb"
 )"},
-{0x384708, R"(__CLANG_ATOMIC_CHAR8_T_LOCK_FREE 2
+{0xe2388, R"(__CLANG_ATOMIC_CHAR8_T_LOCK_FREE 2
 __GCC_ATOMIC_CHAR8_T_LOCK_FREE 2
 )"},
-{0x10020, R"(__cplusplus 201103L
+{0x4010, R"(__cplusplus 201103L
 __cpp_constexpr 200704
 )"},
-{0x20040, R"(__cplusplus 201402L
+{0x8020, R"(__cplusplus 201402L
 __cpp_constexpr 201304L
 )"},
-{0x600c0, R"(__cpp_generic_lambdas 201304L
+{0x18060, R"(__cpp_generic_lambdas 201304L
 __cpp_init_captures 201304L
 )"},
-{0x40080, R"(__cplusplus 201703L
+{0x10040, R"(__cplusplus 201703L
 __cpp_constexpr 201603L
 )"},
-{0x80100, R"(__cplusplus 202002L
+{0x20080, R"(__cplusplus 202002L
 __cpp_constexpr 202002L
 )"},
-{0x100200, R"(__cplusplus 202302L
+{0x40100, R"(__cplusplus 202302L
 __cpp_constexpr 202211L
 )"},
-{0x200400, R"(__cplusplus 202400L
+{0x80200, R"(__cplusplus 202400L
 __cpp_constexpr 202406L
 )"},
-{0x801, R"(__STDC_VERSION__ 199901L
+{0x401, R"(__STDC_VERSION__ 199901L
 )"},
-{0x1002, R"(__STDC_VERSION__ 201112L
+{0x802, R"(__STDC_VERSION__ 201112L
 )"},
-{0x2004, R"(__STDC_VERSION__ 201710L
+{0x1004, R"(__STDC_VERSION__ 201710L
 )"},
-{0x8010, R"(__cplusplus 199711L
+{0x3f0, R"(_GNU_SOURCE 1
 )"},
-{0x7f0, R"(_GNU_SOURCE 1
+{0xc030, R"(__cpp_range_based_for 200907
 )"},
-{0x30060, R"(__cpp_range_based_for 200907
-)"},
-{0xc0180, R"(__cpp_range_based_for 201603L
+{0x300c0, R"(__cpp_range_based_for 201603L
 )"},
 };
 // clang-format on
@@ -711,7 +708,7 @@ std::string predefinedMacros(const PredefineOptions &o) {
   text.reserve(1 << 15);
   auto define = [&](std::string_view macro) { text.append("#define ").append(macro).push_back('\n'); };
   for (const Group &g : groups)
-    if (g.standards >> (o.lang.standard + (o.target.isMacOS() ? 11 : 0)) & 1)
+    if (g.standards >> (o.lang.standard + (o.target.isMacOS() ? 10 : 0)) & 1)
       for (size_t pos = 0; pos != g.macros.size();) {
         size_t end = g.macros.find('\n', pos);
         const std::string_view macro = g.macros.substr(pos, end - pos);

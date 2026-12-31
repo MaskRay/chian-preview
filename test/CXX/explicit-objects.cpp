@@ -76,7 +76,35 @@ struct Static {
 template <class T> constexpr bool is_value = requires(T &t) { (void)t.operator(); };
 static_assert(!is_value<Explicit> && is_value<Static>);
 
+// Beside functions without one, and through the address, where the object is an argument.
+template <class T> concept Any = true;
+struct Mixed {
+  int f(this const Mixed &) { return 1; }
+  int f() & { return 2; }
+  static int f(int = 0) { return 3; }
+  int g(this Mixed, long) { return 4; }
+  static int g(int) { return 5; }
+  int h(this Mixed, long) { return 6; }
+  int h(int) { return 7; }
+  template <auto N> int i(this auto &&, const char (&)[N]) { return 8; }
+  static int i(auto &&) { return 9; }
+  template <class T> int j(this Mixed, T *, int = 0) { return 10; }
+  template <class T> int j(T) { return 11; }
+  template <class T> int k(this T) { return 12; }
+  int l(Any auto) { return 13; }
+  int l(this Mixed &, auto) { return 14; }
+  int all() { return i("123") * 100 + i(1); }
+};
+void mixed() {
+  Mixed m;
+  InLambdas in{2};
+  SHOW((&Mixed::f)(Mixed())), SHOW((&Mixed::f)()), SHOW((&Mixed::f)(1));
+  SHOW(m.g(1)), SHOW(m.g(1L)), SHOW((&Mixed::g)(m, 1)), SHOW(m.h(1)), SHOW(m.h(1L));
+  SHOW(m.all()), SHOW(m.i("1")), SHOW(m.j(&m)), SHOW(m.j(1));
+  SHOW(m.l(1)), SHOW((&Mixed::k)(m)), SHOW((&Mixed::k<Mixed>)(m)), SHOW((&InLambdas::plus)(in, 3));
+}
+
 int main() {
-  operators(), special_members(), conversions();
+  operators(), special_members(), conversions(), mixed();
   SHOW(InLambdas{4}.all());
 }

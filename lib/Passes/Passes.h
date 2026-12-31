@@ -151,8 +151,8 @@ class SROA : Pass {
   Vec<Partition> partitions;
   // Those of the slot that is split.
   Vec<DebugRecord> debug_records;
-  // The ops that use the slot in readConstant().
-  Vec<OpId> readers, markers;
+  // The ops that use the slot in replaceByConstant().
+  Vec<OpId> readers, erased;
 
   Pointer pointer(OpId v) const { return uint32_t(v) < pointers.size() ? pointers[v] : Pointer(); }
   void keep(OpId v) {
@@ -173,7 +173,7 @@ class SROA : Pass {
   void rewriteElement(Func &f, const Slice &s, const Partition &p);
   bool split(Func &f, uint32_t a, std::span<const Slice> s);
   bool splitAll(Func &f, bool &again);
-  bool readConstant(Func &f, OpId slot);
+  bool replaceByConstant(Func &f, OpId slot);
 
 public:
   using Pass::Pass;
@@ -499,6 +499,8 @@ struct InlineSummary {
   // Raises the threshold for a callee that is one block, or has vectors.
   uint32_t bonus_percent = 0;
   uint32_t num_returns = 0;
+  // The bytes of its slots.
+  uint64_t stack_size = 0;
   // In reverse post-order.
   OwnedVec<BlockId> blocks;
   // The calls that may be inlined.
@@ -526,6 +528,8 @@ public:
   };
   // A post-order, and of each function its position there.
   OwnedVec<uint32_t> order, position;
+  // Whether a function is on a cycle of calls.
+  OwnedVec<bool> is_recursive;
   // Those of an earlier function, which must be finished before the caller.
   OwnedVec<Call> calls;
   std::vector<InlineSummary> summaries;
@@ -553,6 +557,7 @@ class Inliner : Pass {
   // LLVM's numbers.
   static constexpr int inst_cost = 5, call_penalty = 25, last_call_bonus = 15000, indirect_call_bonus = 100;
   static constexpr int threshold = 175, hint_threshold = 275, cold_threshold = 45;
+  static constexpr uint64_t max_recursive_stack = 1024;
   // Runs of a block per call of its function.
   static constexpr float cold_frequency = 0.02, loop_iterations = 32;
   static constexpr uint32_t none = CallGraph::none;
@@ -983,6 +988,7 @@ class StrengthReduction : Pass {
   void findVariables(const Func &f, BlockId header);
   OpId widen(Func &f, Variable counter);
   bool eliminatePointers(Func &f, BlockId header);
+  bool joinCounters(Func &f, BlockId header);
 
 public:
   using Pass::Pass;
@@ -1040,6 +1046,8 @@ class LoopVectorize : Pass {
     Pred keeps;
     // If the result is 0, the scalar loop has to find its sign.
     bool has_unknown_zero = false;
+    // Like min and max, but next may be known after a condition that is poison.
+    bool is_last = false;
     // The ops that lead from the phi to next if they run in order, as in chain.
     uint32_t first_op = 0, num_ops = 0;
   };

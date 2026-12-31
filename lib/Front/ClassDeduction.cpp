@@ -7,15 +7,15 @@ namespace lamvil::front {
 //===----------------------------------------------------------------------===//
 
 std::optional<int64_t> Deductions::tupleSize(const Cx &cx, QualType type, SourceLoc loc) {
-  Decl *size = targetOf(u.lookup.inStd("tuple_size")), *element = targetOf(u.lookup.inStd("tuple_element"));
-  if (!size || !element || size->kind != DeclKind::Template || !type->isRecord() ||
-      static_cast<Tmpl *>(size)->template_kind != Template::Class)
+  Decl *size = targetOf(u.lookup.inStd("tuple_size"));
+  if (!size || size->kind != DeclKind::Template || !type->isRecord() ||
+      as<Tmpl>(size)->template_kind != Template::Class)
     return -1;
   const TemplateArg own = TemplateArg::ofType(type);
-  const QualType holder = u.templates.typeOf(cx, static_cast<Tmpl &>(*size), {&own, 1}, loc);
+  const QualType holder = u.templates.typeOf(cx, as<Tmpl>(*size), {&own, 1}, loc);
   if (!holder)
     return {};
-  auto &r = static_cast<Class &>(*holder->record);
+  auto &r = as<Class>(*holder->record);
   Lookup::Found found;
   if (!u.decls.complete(r) || !u.lookup.findMembers(cx, r, u.lookup.special("value"), found, loc) || found.empty())
     return cx.failed() ? std::nullopt : std::optional<int64_t>(-1);
@@ -23,28 +23,24 @@ std::optional<int64_t> Deductions::tupleSize(const Cx &cx, QualType type, Source
   Cx inner = cx.unevaluated();
   inner.state = &scratch.state;
   Decl *value = targetOf(found[0]);
-  if (value->kind == DeclKind::EnumConstant)
-    return static_cast<const EnumConstant *>(value)->value;
+  auto fail = [&](const std::string &what) {
+    cx.fail(loc, "cannot bind this type; 'std::tuple_size<" + u.print(type) + ">::value' is not a valid " + what);
+    return std::nullopt;
+  };
   __int128 count = 0;
-  if (value->kind != DeclKind::Variable ||
-      !u.constants.constantInteger(inner, u.operators.nameVariable(inner, static_cast<Var &>(*value), loc), count))
-    return cx.fail(loc, "std::tuple_size<" + u.print(type) + ">::value is not a constant expression"), std::nullopt;
+  if (value->kind == DeclKind::EnumConstant)
+    count = as<EnumConstant>(value)->value;
+  else if (value->kind != DeclKind::Variable ||
+           !u.constants.constantInteger(inner, u.operators.nameVariable(inner, as<Var>(*value), loc), count))
+    return fail("integral constant expression");
+  if (count < 0 || count >= UINT32_MAX)
+    return fail("size: " + std::to_string(int64_t(count)));
   return int64_t(count);
 }
 
 NodeId Deductions::tupleElement(const Cx &cx, const Var &object, uint64_t index, QualType &element, SourceLoc loc) {
   const QualType type = (object.type->isReference() ? object.type.element() : object.type);
   const TemplateArg args[] = {TemplateArg::ofInteger(u.types.sizeType(), index), TemplateArg::ofType(type)};
-  Decl *const element_template = targetOf(u.lookup.inStd("tuple_element"));
-  const QualType holder = u.templates.typeOf(cx, u.templates.templateOf(*element_template), args, loc);
-  if (!holder || !holder->isRecord() || !u.nodes.requireComplete(cx, holder, loc))
-    return Bad;
-  Lookup::Found types;
-  if (!u.lookup.findMembers(cx, static_cast<Class &>(*holder->record), u.lookup.special("type"), types, loc))
-    return Bad;
-  element = types.empty() ? QualType() : u.type_trees.ofDecl(cx, targetOf(types[0]));
-  if (!element)
-    return cx.failed() ? Bad : cx.fail(loc, "std::tuple_element has no type");
   NodeId e = u.operators.nameVariable(cx, object, loc);
   if (e != Bad && !object.type->isLValueReference())
     e = u.init.toXValue(cx, e, loc);
@@ -53,12 +49,15 @@ NodeId Deductions::tupleElement(const Cx &cx, const Var &object, uint64_t index,
   // A member function template get<I>() goes first.
   const Identifier *get = u.lookup.special("get");
   Lookup::Found found;
-  if (!u.lookup.findMembers(cx, static_cast<Class &>(*type->record), get, found, loc))
+  if (!u.lookup.findMembers(cx, as<Class>(*type->record), get, found, loc))
     return Bad;
   const bool is_member = std::any_of(found.begin(), found.end(), [&](Decl *d) {
-    auto *t = static_cast<Tmpl *>(targetOf(d));
-    return t->kind == DeclKind::Template && t->template_kind == Template::Function && u.decls.typed(*t) &&
-           !t->params.empty() && t->params[0].kind == TemplateParam::Value;
+    d = targetOf(d);
+    if (d->kind != DeclKind::Template)
+      return false;
+    auto &t = *as<Tmpl>(d);
+    return t.template_kind == Template::Function && u.decls.typed(t) && !t.params.empty() &&
+           t.params[0].kind == TemplateParam::Value;
   });
   if (!is_member) {
     found.clear();
@@ -68,8 +67,27 @@ NodeId Deductions::tupleElement(const Cx &cx, const Var &object, uint64_t index,
   const std::span<const NodeId> operands(&e, is_member ? 0 : 1);
   SmallVector<Decl *> overloads;
   u.overloading.collectOverloads(found, overloads);
+  if (std::ranges::none_of(overloads, [](Decl *d) { return targetOf(d)->kind == DeclKind::Template; }))
+    return cx.fail(loc, "use of undeclared identifier 'get'");
   Function *f = u.overloading.resolve(cx, overloads, self, operands, {args, 1}, false, "get", loc);
-  return f ? u.operators.buildCall(cx, *f, self, operands, loc) : Bad;
+  const NodeId call = f ? u.operators.buildCall(cx, *f, self, operands, loc) : Bad;
+  if (call == Bad)
+    return Bad;
+  Decl *const element_template = targetOf(u.lookup.inStd("tuple_element"));
+  if (!element_template || element_template->kind != DeclKind::Template)
+    return cx.fail(loc, "cannot bind this type; there is no template 'std::tuple_element'");
+  const QualType holder = u.templates.typeOf(cx, u.templates.templateOf(*element_template), args, loc);
+  if (!holder || !holder->isRecord() || !u.nodes.requireComplete(cx, holder, loc))
+    return Bad;
+  Lookup::Found types;
+  if (!u.lookup.findMembers(cx, as<Class>(*holder->record), u.lookup.special("type"), types, loc))
+    return Bad;
+  element = types.empty() ? QualType() : u.type_trees.ofDecl(cx, targetOf(types[0]));
+  if (!element)
+    return cx.failed() ? Bad
+                       : cx.fail(loc, "cannot bind this type; 'std::tuple_element<" + std::to_string(index) + ", " +
+                                          u.print(type) + ">::type' does not name a type");
+  return call;
 }
 
 //===----------------------------------------------------------------------===//
@@ -110,7 +128,7 @@ static void addGuide(Unit &u, Tmpl &t, std::span<const TemplateParam> params, Fn
   guide->typed = State::Known;
   guide->is_implicit_guide = true, guide->is_aggregate_guide = is_aggregate;
   guide->function = &f;
-  guide->next = t.guides;
+  guide->next_guide = t.guides;
   t.guides = guide;
 }
 
@@ -141,12 +159,28 @@ static bool addParts(Unit &u, const Cx &outer, const Tmpl &t, Class &c, GuidePar
   return !params.empty();
 }
 
+// The constructors that `c` inherits have guides, too, if the base does not depend on the parameters.
+static void addInheritedGuides(Unit &u, const Cx &outer, Tmpl &t, const Tmpl &of, const Class &c,
+                               const NameTree &name) {
+  Attempt attempt(outer);
+  Cx cx;
+  QualType base;
+  if (!u.templates.enter(attempt.cx, of, c.inner, cx) || !u.lookup.scopeType(cx, name, base) || !base ||
+      !base->isRecord() || base->is_dependent || !u.decls.complete(as<Class>(*base->record)))
+    return;
+  Lookup::Found found;
+  u.lookup.constructorsOf(as<Class>(*base->record), found);
+  for (Decl *d : found)
+    if (auto *f = as<Fn>(d); d->kind == DeclKind::Function && u.decls.typed(*f) && f->special == SpecialMember::None)
+      addGuide(u, t, t.params, *f, false);
+}
+
 // What an alias template stands for, in terms of its parameters; for a class template its own type. Null if that is no
 // class made from a template.
 static QualType patternOf(Unit &u, const Cx &cx, Tmpl &t, SourceLoc loc) {
   if (!u.decls.typed(t) || !t.own)
     return {};
-  const std::vector<TemplateArg> own = u.templates.ownArgs(t);
+  const ArgList own = u.templates.ownArgs(t);
   if (t.template_kind == Template::Class)
     return u.types.templateId(&t, own);
   QualType type = t.template_kind == Template::Alias && !t.builtin ? u.templates.typeOf(cx, t, own, loc) : QualType();
@@ -159,8 +193,7 @@ static QualType patternOf(Unit &u, const Cx &cx, Tmpl &t, SourceLoc loc) {
   }
   if (type && type->isRecord() && type->record->instance && type->record->instance->from)
     return u.types.templateId(type->record->instance->from, type->record->instance->args);
-  return type && type->kind == TypeKind::TemplateId &&
-                 static_cast<const Template *>(type->decl)->template_kind == Template::Class
+  return type && type->kind == TypeKind::TemplateId && as<Template>(type->decl)->template_kind == Template::Class
              ? type
              : QualType();
 }
@@ -177,8 +210,8 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
   if (of.tree && &of == &t)
     for (TemplateTree *tree : of.tree->guides) {
       bool is_known = false;
-      for (const Template *g = t.guides; g; g = static_cast<const Template *>(g->next))
-        is_known |= static_cast<const Tmpl *>(g)->tree == tree;
+      for (const Template *g = t.guides; g; g = g->next_guide)
+        is_known |= as<Tmpl>(g)->tree == tree;
       if (is_known)
         continue;
       Cx own;
@@ -186,7 +219,7 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
       Tmpl &guide = u.templates.templateFor(own, *tree, of.env, of.scope);
       if (!u.decls.typed(guide) || !guide.function)
         continue;
-      guide.next = t.guides;
+      guide.next_guide = t.guides;
       t.guides = &guide;
     }
   if (t.has_constructor_guides || !u.decls.typed(of) || !u.templates.definitionOf(of))
@@ -197,6 +230,8 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
                  : u.templates.patternClass(of, u.templates.bind(of.env, Templates::depthOf(of), type->args), type);
   bool has_constructor = false;
   for (DeclTree *m : c.tree->members) {
+    if (m->kind == DeclTreeKind::Using && as<UsingTree>(m)->target->function_kind == FunctionKind::Constructor)
+      addInheritedGuides(u, cx, t, of, c, *as<UsingTree>(m)->target);
     const DeclTree *pattern = m->kind == DeclTreeKind::Template ? as<TemplateTree>(m)->pattern : m;
     if (!pattern || pattern->kind != DeclTreeKind::Function || !m->symbol ||
         as<FunctionTree>(pattern)->function_kind != FunctionKind::Constructor)
@@ -209,9 +244,9 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
     own.errors = &quiet;
     Fn *f = nullptr;
     if (d && d->kind == DeclKind::Template)
-      f = u.templates.flatFunction(own, static_cast<Tmpl &>(*d), params);
-    else if (d && d->kind == DeclKind::Function && u.decls.typed(static_cast<Fn &>(*d)))
-      f = static_cast<Fn *>(d);
+      f = u.templates.flatFunction(own, as<Tmpl>(*d), params);
+    else if (d && d->kind == DeclKind::Function && u.decls.typed(as<Fn>(*d)))
+      f = as<Fn>(d);
     if (f)
       addGuide(u, t, params, *f, false);
   }
@@ -240,7 +275,7 @@ static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<co
           self(self, part.element(), name);
         return;
       }
-    } else if (!type->is_dependent && type->isRecord() && u.decls.complete(static_cast<Class &>(*type->record)) &&
+    } else if (!type->is_dependent && type->isRecord() && u.decls.complete(as<Class>(*type->record)) &&
                type->record->is_aggregate && !u.overloading.conversionTo(cx, values[i], type)) {
       for (const BaseClass &b : type->record->bases)
         self(self, b.record->type, name);
@@ -276,7 +311,7 @@ static Tmpl *guideFor(Unit &u, const Cx &cx, Tmpl &guide, std::span<const NodeId
   if (is_list && designated.empty())
     elideBraces(u, cx, params, values);
   Tmpl *own = u.create<Tmpl>(DeclKind::Template, guide.loc, guide.name, {});
-  static_cast<Template &>(*own) = guide;
+  as<Template>(*own) = guide;
   own->env = guide.env, own->own = guide.own, own->typed = State::Known;
   own->function = functionWith(u, params, std::min(num_required, params.size()), guide.loc);
   return own;
@@ -342,19 +377,22 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
     d.num_class_params = t.params.size();
     if (!d.matchCall(*guide.function, args) || !u.deduction.fitsPlainParams(cx, *guide.function, args))
       return {};
-    const std::vector<TemplateArg> all = d.found(0, t.params.size());
+    const ArgList all = d.found(0, t.params.size());
     for (size_t i = 0; i != all.size(); ++i)
       if (!d.isComplete(i) || (all[i].kind == TemplateArg::None && !u.templates.hasDefault(t, i)))
         return {};
     result = u.templates.typeOf(cx, t, all, loc);
     if (!result || !result->isRecord())
       return {};
-    auto &r = static_cast<Class &>(*result->record);
+    auto &r = as<Class>(*result->record);
     if (!r.instance || (guide.is_aggregate_guide && !u.decls.complete(r)))
       return {};
     r.is_named_in = true;
     if (guide.is_aggregate_guide) {
       f = aggregateFunction(u, cx, guide, r, args);
+    } else if (const Record *base = guide.function->parent; base && !base->type->is_dependent) {
+      // Inherited: with the parameters that it has in the class.
+      f = as<Fn>(guide.function);
     } else {
       // The same constructor of that class. What is wrong in a class that is not chosen is no error, and a
       // specialization does not have it: a copy of the primary template is asked instead.
@@ -365,11 +403,11 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
                              of, u.templates.bind(of.env, Templates::depthOf(of), r.instance->args), result);
       if (&own != &r)
         own.made_by_guide = &r;
-      Decl *member = u.lookup.memberAt(own, *static_cast<Fn *>(guide.function)->tree->symbol);
+      Decl *member = u.lookup.memberAt(own, *as<Fn>(guide.function)->tree->symbol);
       if (member && member->kind == DeclKind::Function)
-        f = static_cast<Fn *>(member);
+        f = as<Fn>(member);
       else if (member && member->kind == DeclKind::Template)
-        f = u.deduction.call(cx, static_cast<Tmpl &>(*member), {}, NodeId::None, args);
+        f = u.deduction.call(cx, as<Tmpl>(*member), {}, NodeId::None, args);
     }
   }
   if (!f || !u.decls.typed(*f) || quiet.has_failed || (f->is_explicit && !with_explicit) ||
@@ -384,10 +422,9 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
   return result;
 }
 
-QualType Deductions::deduceClass(const Cx &cx, Tmpl &tmpl, std::span<const NodeId> args, bool is_list, InitKind kind,
+QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> args, bool is_list, InitKind kind,
                                  SourceLoc loc) {
-  Tmpl &t = tmpl.target ? u.templates.templateOf(*tmpl.target) : tmpl;
-  const std::string name(tmpl.name->name);
+  const std::string name(t.name->name);
   const QualType pattern = patternOf(u, cx, t, loc);
   if (!pattern) {
     if (!cx.failed())
@@ -410,13 +447,12 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &tmpl, std::span<const NodeI
   if (items.size() == 1 && designated.empty() && cx.typeOf(items[0])->isRecord()) {
     const Record &r = *cx.typeOf(items[0])->record;
     if (r.instance && r.instance->from == &of && isInstanceOf(u, cx, t, pattern, r.type, loc)) {
-      for (Template *g = of.guides; g; g = static_cast<Template *>(g->next)) {
+      for (Template *g = of.guides; g; g = g->next_guide) {
         const std::span<const QualType> params = g->function->type->params;
         const QualType p = params.empty() ? QualType() : params[0]->isReference() ? params[0].element() : params[0];
         SmallVector<Candidate> found;
         if (!g->is_implicit_guide && p && p->kind == TypeKind::TemplateId && p->decl == &of)
-          if (const QualType type =
-                  classOfGuide(u, cx, t, pattern, static_cast<Tmpl &>(*g), items, found, with_explicit, loc))
+          if (const QualType type = classOfGuide(u, cx, t, pattern, as<Tmpl>(*g), items, found, with_explicit, loc))
             return type;
       }
       return r.type;
@@ -441,12 +477,12 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &tmpl, std::span<const NodeI
     std::vector<QualType> results;
     std::vector<Tmpl *> guides;
     // First those of the program.
-    for (Template *g = of.guides; g; g = static_cast<Template *>(g->next))
+    for (Template *g = of.guides; g; g = g->next_guide)
       if (!g->is_implicit_guide)
-        guides.push_back(static_cast<Tmpl *>(g));
-    for (Template *g = t.guides; g; g = static_cast<Template *>(g->next))
+        guides.push_back(as<Tmpl>(g));
+    for (Template *g = t.guides; g; g = g->next_guide)
       if (g->is_implicit_guide)
-        guides.push_back(static_cast<Tmpl *>(g));
+        guides.push_back(as<Tmpl>(g));
     for (Tmpl *g : guides) {
       if (only_lists) {
         const std::span<const QualType> params = g->function->type->params;
@@ -506,7 +542,7 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &tmpl, std::span<const NodeI
         else
           self(self, base);
     };
-    if (auto &r = static_cast<Class &>(*cx.typeOf(items[0])->record); u.decls.complete(r))
+    if (auto &r = as<Class>(*cx.typeOf(items[0])->record); u.decls.complete(r))
       visit(visit, r);
     if (is_ambiguous)
       result = {};

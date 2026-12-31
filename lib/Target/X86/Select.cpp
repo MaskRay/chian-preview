@@ -155,6 +155,60 @@ MReg X86InstructionSelector::signExtend64(OpId v) {
               {use(l), use(r)});
 }
 
+// Whether lowBits(v, bits) needs no instruction more than `v`.
+bool X86InstructionSelector::masksForFree(OpId v, unsigned bits, unsigned depth) {
+  const PartTy ty = scalarTy(v);
+  if (constInt(v) || (ty.bits == bits && (foldsLoad(v) || isZeroExtended(v))))
+    return true;
+  const Op &def = (*f)[v];
+  if (!depth || !f->hasOneUse(v) || def.block != (*f)[root].block)
+    return false;
+  const OpId l = f->operand(v, 0);
+  switch (def.opc) {
+  case Opcode::Trunc:
+    return masksForFree(l, bits, depth - 1);
+  case Opcode::ZExt:
+    return scalarTy(l).bits <= bits;
+  case Opcode::SExt:
+    return scalarTy(l).bits == bits;
+  case Opcode::LShr:
+    return ty.bits > 32 && constInt(f->operand(v, 1)) == 32 - bits;
+  case Opcode::And:
+  case Opcode::Or:
+  case Opcode::Xor:
+    return masksForFree(l, bits, depth - 1) && masksForFree(f->operand(v, 1), bits, depth - 1);
+  default:
+    return false;
+  }
+}
+
+// The low `bits` of `v`, for which masksForFree() holds, in a register of 32 bits whose other bits are 0.
+MReg X86InstructionSelector::lowBits(OpId v, unsigned bits) {
+  if (std::optional<uint64_t> c = constInt(v))
+    return intConstant(*c & ((1u << bits) - 1), false);
+  if (scalarTy(v).bits == bits && (foldsLoad(v) || isZeroExtended(v)))
+    return extend(v, /*is_signed=*/false, 32);
+  const Op &def = (*f)[v];
+  const OpId l = f->operand(v, 0);
+  switch (def.opc) {
+  case Opcode::Trunc:
+    return lowBits(l, bits);
+  case Opcode::ZExt:
+  case Opcode::SExt:
+    return extend(l, /*is_signed=*/false, 32);
+  case Opcode::LShr:
+    return make(RegClass::GR32, MOpcode::SHR32ri, {low(l, 4), imm(32 - bits)});
+  default:
+    break;
+  }
+  const AluOp alu_op = def.opc == Opcode::And ? AluOp::AND : def.opc == Opcode::Or ? AluOp::OR : AluOp::XOR;
+  const OpId r = f->operand(v, 1);
+  const MReg x = lowBits(l, bits);
+  if (std::optional<uint64_t> c = constInt(r))
+    return make(RegClass::GR32, alu(alu_op, RI, 4), {use(x), imm(*c & ((1u << bits) - 1))});
+  return make(RegClass::GR32, alu(alu_op, RR, 4), {use(x), use(lowBits(r, bits))});
+}
+
 MReg X86InstructionSelector::extend(MReg r, PartTy from, bool is_signed, unsigned bits) {
   if (from.bits == bits)
     return r;
@@ -216,6 +270,10 @@ MReg X86InstructionSelector::extend(OpId v, bool is_signed, unsigned bits) {
                                  : MOpcode::MOVZX32rm16,
                   {a});
     return to64 ? zeroExtend32(r) : r;
+  }
+  if (!is_signed && ty.bits < 32 && !isZeroExtended(v) && !isRequested(v) && masksForFree(v, ty.bits, 3)) {
+    const MReg r = lowBits(v, ty.bits);
+    return bits == 64 ? zeroExtend32(r) : r;
   }
   if (!is_signed && ty.bits < 32 && isZeroExtended(v)) {
     MReg r = reg(v);

@@ -38,3 +38,22 @@ template <class T> struct alignas(8) TS {
 };
 template <class T> using T8 alignas(8) = int; // expected-error {{'alignas' attribute only applies to variables, data members and tag types}}
 int (*fp)(alignas(8) int); // expected-error {{'alignas' attribute cannot be applied to a function parameter}}
+
+// Behind what makes a type, alignas belongs to that.
+char ab[4] alignas(8); // expected-error {{'alignas' attribute cannot be applied to types}}
+int alignas(8) ai; // expected-error {{'alignas' attribute cannot be applied to types}}
+int (*ap)[2] alignas(8); // expected-error {{'alignas' attribute cannot be applied to types}}
+static alignas(8) int as; // expected-error {{an attribute list cannot appear here}}
+struct Behind {
+  char b[4] alignas(8); // expected-error {{'alignas' attribute cannot be applied to types}}
+  mutable alignas(8) int m; // expected-error {{an attribute list cannot appear here}}
+  alignas(8) char c[4];
+  char d alignas(8);
+};
+int size = sizeof(int alignas(8)); // expected-error {{'alignas' attribute cannot be applied to types}}
+template <class T> struct Storage {
+  char b[sizeof(T)] alignas(T); // expected-error {{'alignas' attribute cannot be applied to types}}
+  T alignas(T) t; // expected-error {{'alignas' attribute cannot be applied to types}}
+  alignas(T) char c[sizeof(T)] __attribute__((aligned(8)));
+};
+int *aq alignas(8), ar alignas(8)[2];

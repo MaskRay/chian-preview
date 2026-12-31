@@ -1,8 +1,8 @@
 //===- Calls.cpp - Functions, calls, new and delete, exceptions -----------===//
-#include "Front/Unit.h"
+#include "Front/References.h"
 
 namespace lamvil::front {
-static Class &classOf(const Record &r) { return const_cast<Class &>(static_cast<const Class &>(r)); }
+static Class &classOf(const Record &r) { return const_cast<Class &>(as<Class>(r)); }
 static bool anyBad(std::span<const NodeId> list) { return std::ranges::find(list, Bad) != list.end(); }
 
 //===----------------------------------------------------------------------===//
@@ -12,16 +12,18 @@ static bool anyBad(std::span<const NodeId> list) { return std::ranges::find(list
 NodeId Operators::failDeleted(const Cx &cx, const Function &f, SourceLoc loc) {
   const std::string type = f.parent ? "'" + u.print(f.parent->type) + "'" : "";
   const bool is_implicit = f.is_implicit || f.is_defaulted;
-  if (f.inherited && !f.inherited->is_deleted)
-    return cx.fail(loc, "constructor inherited by " + type + " from base class '" + u.print(f.inherited->parent->type) +
-                            "' is implicitly deleted");
+  if (f.inherited() && !f.inherited()->is_deleted)
+    return cx.fail(loc, "constructor inherited by " + type + " from base class '" +
+                            u.print(f.inherited()->parent->type) + "' is implicitly deleted");
   if (f.function_kind == FunctionKind::Constructor) {
     const char *const what = f.special == SpecialMember::DefaultConstructor ? "default "
                              : f.special == SpecialMember::CopyConstructor  ? "copy "
                              : f.special == SpecialMember::MoveConstructor  ? "move "
                                                                             : "";
-    return cx.fail(loc, "call to " + (is_implicit ? "implicitly-deleted " + std::string(what) : "deleted ") +
-                            "constructor of " + type);
+    return cx.follow(loc,
+                     "call to " + (is_implicit ? "implicitly-deleted " + std::string(what) : "deleted ") +
+                         "constructor of " + type,
+                     {type});
   }
   if (is_implicit && (f.special == SpecialMember::CopyAssignment || f.special == SpecialMember::MoveAssignment))
     return cx.fail(loc, "object of type " + type + " cannot be assigned because its " +
@@ -31,7 +33,7 @@ NodeId Operators::failDeleted(const Cx &cx, const Function &f, SourceLoc loc) {
     return cx.fail(loc, "conversion function from " + type + " to '" + u.print(f.type.element()) +
                             "' invokes a deleted function");
   if (f.function_kind == FunctionKind::Operator && f.op == Tok::LParen)
-    return cx.fail(loc, "call to deleted function call operator in type " + type);
+    return cx.follow(loc, "call to deleted function call operator in type " + type, {type});
   if (f.function_kind == FunctionKind::Operator && f.op == Tok::Delete)
     return cx.fail(loc, "attempt to use a deleted function");
   if (f.is_defaulted && f.function_kind == FunctionKind::Operator && u.classes.isDefaultedComparison(f)) {
@@ -41,23 +43,26 @@ NodeId Operators::failDeleted(const Cx &cx, const Function &f, SourceLoc loc) {
   }
   if (f.function_kind == FunctionKind::Operator && f.op != Tok::New)
     return cx.fail(loc, "overload resolution selected deleted operator '" + nameOf(f).substr(8) + "'");
-  return cx.fail(loc, "call to deleted function '" + nameOf(f) + "'");
+  return cx.follow(loc, "call to deleted function '" + nameOf(f) + "'", {nameOf(f)});
 }
 
 void Operators::noteBody(const Cx &cx, Function &f) {
-  auto &fn = static_cast<Fn &>(f);
+  auto &fn = as<Fn>(f);
   if (!fn.is_noted && fn.env && !cx.is_unevaluated && !cx.is_discarded && fn.checked == State::Unknown &&
       !fn.is_defaulted && !cx.errors->isQuiet())
-    fn.is_noted = true, u.unchecked.push_back(&fn);
+    fn.is_noted = true, u.unchecked.push(&fn);
 }
 
 bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *naming, const Record *object) {
-  auto &fn = static_cast<Fn &>(f);
+  auto &fn = as<Fn>(f);
   auto invalid = [&] { return cx.followTo(loc, "the declaration of function '" + nameOf(f) + "' is invalid"); };
+  if (u.references)
+    u.references->choose(cx, loc, f);
   if (fn.tree && !u.decls.typed(fn))
     return invalid();
   if (f.parent && Classes::isSpecialized(*f.parent))
-    return cx.failTo(loc, "no member named '" + nameOf(f) + "' in '" + u.print(f.parent->type) + "'");
+    return cx.followTo(loc, "no member named '" + nameOf(f) + "' in '" + u.print(f.parent->type) + "'",
+                       {nameOf(f), f.parent->type}, /*is_lookup=*/true);
   if (f.is_deleted || (f.is_defaulted && f.special == SpecialMember::None && !u.classes.comparesMembers(f))) {
     failDeleted(cx, f, loc);
     return false;
@@ -65,6 +70,8 @@ bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *
   if (f.has_deduced_result && u.init.containsAuto(f.type.element()) && !u.decls.result(fn, cx, loc))
     return invalid();
   if (!cx.is_unevaluated) {
+    if (f.inherited() && !u.classes.checkInherited(cx, f, loc))
+      return false;
     noteBody(cx, fn);
     // The lowering wants to know.
     u.decls.isNoexcept(f);
@@ -75,6 +82,8 @@ bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *
 NodeId Operators::addressOfFunction(const Cx &cx, Function &f, unsigned flags, SourceLoc loc) {
   if (f.is_deleted)
     return cx.fail(loc, "attempt to use a deleted function");
+  if (f.function_kind == FunctionKind::Destructor)
+    return cx.fail(loc, "taking the address of a destructor");
   if (!noteUse(cx, f, loc))
     return Bad;
   if (f.parent && !f.is_static_member) {
@@ -128,9 +137,10 @@ NodeId Operators::finishCall(const Cx &cx, NodeId callee, QualType type, std::sp
   if (callee == Bad || anyBad(args))
     return Bad;
   const QualType result = type.element();
-  if (!result->isVoid() && !result->isReference() && !cx.is_decltype_call && !u.nodes.requireComplete(cx, result, loc))
+  if (!result->isVoid() && !result->isReference() && !cx.is_decltype_operand &&
+      !u.nodes.requireComplete(cx, result, loc))
     return Bad;
-  if (result->isRecord() && !cx.is_decltype_call)
+  if (result->isRecord() && !cx.is_decltype_operand)
     u.decls.complete(classOf(*result->record));
   const NodeId r = u.nodes.callNode(cx, callee, result, args, loc);
   if (r == Bad)
@@ -147,7 +157,7 @@ bool Operators::isEscalating(const Fn &f) const {
 }
 
 bool Operators::isImmediateCall(const Cx &cx, Function &callee) {
-  auto &f = static_cast<Fn &>(callee);
+  auto &f = as<Fn>(callee);
   if (cx.is_unevaluated || cx.is_immediate || (cx.function() && cx.function()->is_consteval))
     return false;
   if (isEscalating(f) && f.tree->definition) {
@@ -177,7 +187,8 @@ NodeId Operators::buildCall(const Cx &cx, Function &f, NodeId object, std::span<
     if (object == NodeId::None && isInOpenClass(cx.function()))
       return u.nodes.open(cx, loc);
     if (object == NodeId::None)
-      return cx.fail(loc, "call to non-static member function '" + nameOf(f) + "' without an object argument");
+      return cx.follow(loc, "call to non-static member function '" + nameOf(f) + "' without an object argument",
+                       {nameOf(f)});
     if (!cx.node(object).isLValue())
       object = u.init.materialize(cx, object, loc);
     if (object == Bad)
@@ -254,6 +265,22 @@ NodeId Operators::callMember(const Cx &cx, Function &f, NodeId object, std::span
   return buildCall(cx, f, NodeId::None, all, loc);
 }
 
+NodeId Operators::callNamed(const Cx &cx, QualType type, NodeId object, std::string_view name,
+                            std::span<const NodeId> args, SourceLoc loc) {
+  if (object == Bad || std::ranges::find(args, Bad) != args.end())
+    return Bad;
+  Class &c = classOf(*type->record);
+  SmallVector<Decl *> found;
+  if (!u.lookup.findMembers(cx, c, u.lookup.special(name), found, loc))
+    return Bad;
+  if (found.empty())
+    return cx.fail(loc, "no member named '" + std::string(name) + "' in '" + u.print(type.unqualified()) + "'");
+  Overloads o;
+  o.decls = u.arena.copy(std::span<Decl *const>(found)), o.naming = &c;
+  SmallVector<NodeId> values(args.begin(), args.end());
+  return callCXX(cx, nameDecl(cx, o, object, /*is_qualified=*/object == NodeId::None, loc), values, loc);
+}
+
 NodeId Operators::callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, SourceLoc loc) {
   if (callee == Bad || anyBad(args))
     return Bad;
@@ -265,31 +292,23 @@ NodeId Operators::callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &ar
       return Bad;
     SmallVector<Candidate> candidates;
     u.overloading.addCandidates(cx, found, callee, args, {}, false, candidates);
+    const bool has_surrogate = u.overloading.addSurrogates(cx, callee, args, candidates);
     if (cx.failed())
       return Bad;
-    if (candidates.empty()) {
-      // It may convert to a pointer to a function.
-      SmallVector<Decl *> conversions;
-      u.overloading.collectConversions(cx, *type->record, conversions);
-      for (Decl *d : conversions) {
-        if (d->kind != DeclKind::Function)
-          continue;
-        auto &f = static_cast<Fn &>(*d);
-        if (f.tree && !u.decls.typed(f))
-          continue;
-        QualType to = f.type.element();
-        if (to->isReference())
-          to = to.element();
-        if (f.is_explicit || !((to->isPointer() && to.element()->isFunction()) || to->isFunction()) ||
-            !u.deduction.satisfiesConstraints(f) || !u.overloading.objectConversion(cx, callee, f))
-          continue;
-        return callValue(cx, buildCall(cx, f, callee, {}, loc), args, loc);
-      }
-    }
-    if (found.empty())
+    if (found.empty() && !has_surrogate)
       return cx.fail(loc, "type '" + u.print(type.unqualified()) + "' does not provide a call operator");
-    Function *f = u.overloading.resolve(cx, found, callee, args, {}, false, "operator()", loc);
-    return f ? callMember(cx, *f, callee, args, loc) : Bad;
+    bool is_ambiguous;
+    const Candidate *best = u.overloading.bestCandidate(candidates, is_ambiguous);
+    if (!best) {
+      const std::string object = "object of type '" + u.print(type) + "'";
+      return cx.follow(
+          loc,
+          (candidates.empty() ? "no matching function for call to " + object : "call to " + object + " is ambiguous") +
+              " (arguments: " + u.overloading.describeArguments(cx, args) + ")",
+          {type});
+    }
+    return best->function ? callMember(cx, *best->function, callee, args, loc)
+                          : callValue(cx, buildCall(cx, *best->conversions[0].function, callee, {}, loc), args, loc);
   }
   const Node n = cx.node(callee);
   // (object.*pointer)(args)
@@ -325,7 +344,7 @@ NodeId Operators::callCXX(const Cx &cx, NodeId callee, SmallVector<NodeId> &args
   if (u.nodes.isOpen(cx, callee))
     return callee;
   const Node n = cx.node(callee);
-  if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Function && static_cast<const Function *>(n.decl)->builtin)
+  if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Function && as<Function>(n.decl)->builtin)
     return u.nodes.call(cx, callee, args, loc);
   if (!n.is(NodeKind::OverloadSet))
     return callValue(cx, callee, args, loc);
@@ -350,10 +369,11 @@ NodeId Operators::callCXX(const Cx &cx, NodeId callee, SmallVector<NodeId> &args
   if (o.has_args)
     explicit_args = o.args.empty() ? std::span(&none, 0) : o.args;
   const std::string_view name = found[0]->name ? found[0]->name->name : "";
-  Function *f = u.overloading.resolve(cx, found, n.a, args, explicit_args, /*with_explicit=*/true, name, loc);
+  Function *f = u.overloading.resolve(cx, found, n.a, args, explicit_args, /*with_explicit=*/true, name, loc, {},
+                                      is_member && n.extra & AddressTaken);
   if (!f)
     return Bad;
-  if (f->builtin) {
+  if (u.builtins.isKnown(*f)) {
     const uint32_t num_nodes = cx.body().nodes.size();
     SmallVector<NodeId> copy = args;
     if (const NodeId r = u.builtins.builtinCall(cx, f->builtin, copy, loc); r != NodeId::None)
@@ -413,10 +433,8 @@ static bool isAlignmentType(QualType t) {
          t->enumeration->name->name == "align_val_t";
 }
 
-// Functions that allocate or free: those of the class if there are any, and `type` is given, otherwise global ones.
-// Returns whether they are of the class.
-static bool findAllocation(Unit &u, const Cx &cx, QualType type, const Identifier *name, SmallVector<Decl *> &found,
-                           SourceLoc loc) {
+bool Operators::findAllocation(const Cx &cx, QualType type, const Identifier *name, SmallVector<Decl *> &found,
+                               SourceLoc loc) {
   SmallVector<Decl *> all;
   if (type && type->isRecord() && u.decls.complete(classOf(*type->record)))
     u.lookup.findMembers(cx, classOf(*type->record), name, all, loc);
@@ -424,9 +442,8 @@ static bool findAllocation(Unit &u, const Cx &cx, QualType type, const Identifie
   if (!is_member)
     u.lookup.add(cx, u.global.find(name), nullptr, all);
   u.overloading.collectOverloads(all, found);
-  erase_if(found, [&](Decl *d) {
-    return d->kind == DeclKind::Function && static_cast<Fn *>(d)->tree && !u.decls.typed(static_cast<Fn &>(*d));
-  });
+  erase_if(found,
+           [&](Decl *d) { return d->kind == DeclKind::Function && as<Fn>(d)->tree && !u.decls.typed(as<Fn>(*d)); });
   return is_member;
 }
 
@@ -441,17 +458,17 @@ static bool checkElement(Unit &u, const Cx &cx, QualType element, SourceLoc loc)
 }
 
 Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool is_global, unsigned &flags,
-                                SourceLoc loc, bool may_destroy) {
+                                SourceLoc loc, bool may_destroy, bool is_frame) {
   const Identifier *name = u.lookup.special(is_array ? "operator delete[]" : "operator delete");
   while (type->isArray())
     type = type.element();
   // The aligned ones are only declared when something needs them.
-  const bool is_aligned = !type->isVoid() && u.nodes.tryComplete(type) && alignOf(type) > 16;
+  const bool is_aligned = !type->isVoid() && !is_frame && u.nodes.tryComplete(type) && alignOf(type) > 16;
   if (is_aligned && u.since(LangOptions::CXX17))
     u.builtins.alignmentType();
   SmallVector<Decl *> found;
-  const bool is_member = findAllocation(u, cx, is_global ? QualType() : type, name, found, loc);
-  const bool wants_size = is_member ? false
+  const bool is_member = findAllocation(cx, is_global ? QualType() : type, name, found, loc);
+  const bool wants_size = is_member ? is_frame
                                     : u.nodes.tryComplete(type) && !type->isVoid() && u.since(LangOptions::CXX14) &&
                                           u.options.sized_deallocation && (!is_array || cookieSize(cx, type));
   Function *best = nullptr;
@@ -460,7 +477,7 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
   for (Decl *d : found) {
     if (d->kind != DeclKind::Function)
       continue;
-    auto &f = static_cast<Function &>(*d);
+    auto &f = as<Function>(*d);
     const std::span<const QualType> p = f.type->params;
     if (p.empty() || !p[0]->isPointer())
       continue;
@@ -484,7 +501,7 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
   if (!best && is_optional)
     return nullptr;
   if (!best) {
-    cx.fail(loc, "no suitable 'operator delete' for '" + u.print(type) + "'");
+    cx.follow(loc, "no suitable 'operator delete' for '" + u.print(type) + "'", {name, type});
     return nullptr;
   }
   return noteUse(cx, *best, loc) ? best : nullptr;
@@ -514,7 +531,10 @@ uint32_t Operators::cookieSize(const Cx &cx, QualType type) {
 }
 
 // The value of one object made by new, or None if nothing happens. Replaces auto and the like in the type.
-static NodeId initializeAllocated(Unit &u, const Cx &cx, const Allocated &a, QualType &type, SourceLoc loc) {
+static NodeId initializeAllocated(Unit &u, const Cx &outer, const Allocated &a, QualType &type, SourceLoc loc) {
+  Cx cx = outer;
+  // The object is none, though it may be made for one.
+  cx.initialized_variable = nullptr;
   const bool is_deduced = u.init.containsAuto(type) || type->kind == TypeKind::TemplateId;
   if (u.init.containsAuto(type) && !a.has_init)
     return cx.fail(loc, "new expression for type '" + u.print(type) + "' requires a constructor argument");
@@ -584,10 +604,8 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   bool is_array = a.is_array;
   if (!is_array && type->isArray()) {
     is_array = true;
-    if (type->is_variable)
-      count = u.nodes.rvalue(cx, u.nodes.reference(cx, type->size_variable, loc));
-    else if (!type->is_unbounded)
-      count = u.nodes.constant(cx, type->count, u.types.sizeType(), loc);
+    if (!type->is_unbounded)
+      count = u.nodes.countOf(cx, type, loc);
     type = type.element();
   }
   if (isVariable(type))
@@ -640,7 +658,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   const QualType alignment = is_aligned ? u.builtins.alignmentType() : QualType();
   const QualType owner = a.is_global ? QualType() : object;
   SmallVector<Decl *> found;
-  const bool is_member = findAllocation(u, cx, owner, name, found, loc);
+  const bool is_member = findAllocation(cx, owner, name, found, loc);
   SmallVector<NodeId> args{u.nodes.opaque(cx, u.types.sizeType(), loc)};
   SmallVector<Candidate> candidates;
   if (alignment) {
@@ -691,7 +709,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
     const Identifier *delete_name = u.lookup.special(is_array ? "operator delete[]" : "operator delete");
     SmallVector<Decl *> deletes;
     // Those of the class hide the global ones, whichever operator new it is.
-    findAllocation(u, cx, owner, delete_name, deletes, loc);
+    findAllocation(cx, owner, delete_name, deletes, loc);
     SmallVector<QualType> params(allocate->type->params.begin(), allocate->type->params.end());
     params[0] = u.types.pointerTo(u.types.voidType());
     const QualType wanted =
@@ -700,7 +718,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
     unsigned num_matches = 0;
     for (Decl *d : deletes) {
       Function *f = d->kind == DeclKind::Template ? u.deduction.fromType(cx, u.templates.templateOf(*d), {}, wanted)
-                                                  : static_cast<Function *>(d);
+                                                  : as<Function>(d);
       if (f && f != info.free && u.types.withoutNoexcept(f->type)->canonical == wanted->canonical)
         info.free = f, ++num_matches;
     }
@@ -709,8 +727,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   }
   // delete(p, size) frees what new without arguments allocates, unless the class also has delete(p).
   if (const Function *f = info.free; f && is_placement && f->type->params.size() == 2 && !f->type->is_variadic &&
-                                     u.overloading.isSame(f->type->params[1], u.types.sizeType()) &&
-                                     u.since(LangOptions::CXX11)) {
+                                     u.overloading.isSame(f->type->params[1], u.types.sizeType())) {
     bool has_plain = !f->parent && (!u.since(LangOptions::CXX14) || !u.options.sized_deallocation);
     SmallVector<Decl *> others;
     if (f->parent)
@@ -824,13 +841,13 @@ const Variable *Operators::movableVariable(const Cx &cx, NodeId e) {
     return nullptr;
   const Node n = cx.node(e);
   if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable) {
-    const auto *v = static_cast<const Variable *>(n.decl);
+    const auto *v = as<Variable>(n.decl);
     if ((v->is_local || v->is_parameter) && v->function == cx.function() && !v->type.isVolatile())
       return v;
   }
   if (n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::Load) && cx.typeOf(n.a)->kind == TypeKind::RValueReference &&
       cx.node(cx.node(n.a).a).is(NodeKind::DeclRef)) {
-    const auto *v = static_cast<const Variable *>(cx.node(cx.node(n.a).a).decl);
+    const auto *v = as<Variable>(cx.node(cx.node(n.a).a).decl);
     if ((v->is_local || v->is_parameter) && v->function == cx.function() && !n.type.isVolatile())
       return v;
   }
@@ -900,6 +917,20 @@ NodeId Operators::typeidOf(const Cx &cx, const TypeTree *tree, const ExprTree *o
   cx.node(r).flags = Node::LValue;
   return r;
 }
+
+static Cx operandContext(Operators &operators, const Cx &outer, std::optional<Scratch> &scratch) {
+  Cx c = outer.unevaluated();
+  if (!outer.state->is_shared)
+    return c;
+  c.state = &scratch.emplace().state;
+  if (outer.initialized_object != NodeId::None)
+    c.initialized_object = operators.u.nodes.opaque(c, outer.typeOf(outer.initialized_object), 0);
+  return c;
+}
+
+UnevaluatedOperand::UnevaluatedOperand(Operators &operators, const Cx &outer)
+    : operators(operators), outer_temporaries(outer.state->num_temporaries),
+      cx(operandContext(operators, outer, scratch)), first_node(cx.body().nodes.size()) {}
 
 void Operators::markUnevaluated(const Cx &cx, uint32_t start) {
   for (uint32_t i = start; i < cx.body().nodes.size(); ++i)

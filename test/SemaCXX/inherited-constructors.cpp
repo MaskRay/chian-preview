@@ -45,3 +45,28 @@ namespace n39 { struct Q { Q(int = 1); }; struct D : Q, R { using Q::Q; }; stati
 namespace n40 { struct A { A(int, char * = 0); A(int, int = 0); }; A a(1); static_assert(!C<A>); A b = 1; A c{1}; A d = {1}; } // expected-error 3 {{call to constructor of '}} // expected-error {{conversion from 'int' to '}}
 namespace n41 { struct V { V(int); }; struct V1 : virtual V { using V::V; }; struct V2 : virtual V { using V::V; }; struct D : V1, V2 { using V1::V1; using V2::V2; }; D d(1); }
 namespace n43 { struct V { template <class T> V(T); }; struct W { template <class T> W(T); }; struct D : V, W { using V::V; using W::W; }; D d(1); } // expected-error {{call to constructor of '}}
+
+// One constructor for several parts of the object.
+namespace several_parts {
+struct A { A(int); };
+struct B : A { using A::A; };
+struct C1 : B { using B::B; };
+struct C2 : B { using B::B; };
+struct D : C1, C2 {
+  using C1::C1;
+  using C2::C2;
+};
+D d(0); // expected-error {{constructor of 'A' inherited from multiple base class subobjects}}
+struct V1 : virtual B { using B::B; };
+struct V2 : virtual B { using B::B; };
+struct E : V1, V2 {
+  using V1::V1;
+  using V2::V2;
+};
+E e(0);
+// Nothing uses it.
+struct F : C1, C2 {
+  using C1::C1;
+  using C2::C2;
+};
+} // namespace several_parts

@@ -17,6 +17,8 @@ inline bool isMethodPointer(QualType t) { return t->isMemberPointer() && t.eleme
 bool hasMemberPointer(QualType t);
 // Calls `fn` with the offset of each pointer to a data member in an object at `at`.
 void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint64_t)> &fn);
+// Sets the bits in `bits`, the first of each byte being the lowest, that an object of the type at `at` has values in.
+void markValueBits(QualType t, uint64_t at, std::span<uint8_t> bits, bool is_base = false);
 // The field that a pointer to a data member with this value means, the first one of a union, or null.
 const Field *fieldAt(QualType pointer, int64_t offset);
 // The indexes of the bases on the way in `path`. Returns how many ways there are, 2 for more.
@@ -24,5 +26,9 @@ unsigned findBasePath(const Record &from, const Record &to, SmallVector<uint32_t
 // Values of the type are places of objects.
 inline bool isInMemory(QualType t) { return t->isAggregate() || isMethodPointer(t); }
 // The interpreter has vectors in objects, too.
-inline bool isEvaluatedInMemory(QualType t) { return isInMemory(t) || t->isVector(); }
+inline bool isEvaluatedInMemory(QualType t) {
+  if (t->kind == TypeKind::Atomic)
+    t = t.element();
+  return isInMemory(t) || t->isVector();
+}
 } // namespace lamvil::hir

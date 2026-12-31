@@ -97,6 +97,7 @@ struct A {
   void o(); // expected-error {{class member cannot be redeclared}}
 };
 mutable int outside; // expected-error {{'mutable' can only be applied to member variables}}
+auto int automatic; // expected-error {{illegal storage class on file-scoped variable}}
 void f() {
   struct L {
     static int s; // expected-error {{static data member 's' not allowed in local struct 'L'}}
@@ -113,3 +114,16 @@ struct Reference {
   Reference(int) {} // expected-error {{constructor for 'members::Reference' must explicitly initialize the reference member 'r'}}
 };
 } // namespace members
+
+// Bodies of friends that nothing calls, destructors by name.
+struct WithFriend {
+  int j;
+  friend int friend_body() { return j; } // expected-error {{invalid use of non-static data member 'j'}}
+  friend bool operator<(const WithFriend &, const WithFriend &) = default;
+  ~WithFriend();
+};
+auto address = &WithFriend::~WithFriend; // expected-error {{taking the address of a destructor}}
+template <class T> void destroy(T *t) {
+  t->~T();
+  t->template ~T(); // expected-error {{'template' keyword not permitted in destructor name}}
+}

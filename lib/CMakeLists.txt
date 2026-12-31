@@ -16,7 +16,7 @@ add_library(lamvil-lex STATIC
   Lex/SourceManager.cpp
   Lex/Token.cpp)
 target_link_libraries(lamvil-lex PUBLIC lamvil-support)
-add_library(lamvil-parse STATIC
+add_library(lamvil-front STATIC
   Front/BuiltinCalls.cpp
   Front/CExpressions.cpp
   Front/Calls.cpp
@@ -25,6 +25,7 @@ add_library(lamvil-parse STATIC
   Front/Classes.cpp
   Front/Constants.cpp
   Front/Constraints.cpp
+  Front/Coroutines.cpp
   Front/DeclarationChecks.cpp
   Front/Declarations.cpp
   Front/Deduction.cpp
@@ -47,6 +48,7 @@ add_library(lamvil-parse STATIC
   Front/Parser.cpp
   Front/PrettyFunction.cpp
   Front/Primary.cpp
+  Front/References.cpp
   Front/SpecialMembers.cpp
   Front/Statements.cpp
   Front/TemplateRules.cpp
@@ -67,7 +69,7 @@ add_library(lamvil-parse STATIC
   HIR/Type.cpp
   HIR/VTable.cpp
   Warn/Warnings.cpp)
-target_link_libraries(lamvil-parse PUBLIC lamvil-lex)
+target_link_libraries(lamvil-front PUBLIC lamvil-lex)
 add_library(lamvil-ir STATIC
   IR/DebugRecord.cpp
   IR/DomTree.cpp
@@ -82,6 +84,7 @@ add_library(lamvil-lower STATIC
   Lower/Builtins.cpp
   Lower/Calls.cpp
   Lower/Classes.cpp
+  Lower/Coroutines.cpp
   Lower/Exceptions.cpp
   Lower/Expressions.cpp
   Lower/Function.cpp
@@ -91,7 +94,7 @@ add_library(lamvil-lower STATIC
   Lower/Types.cpp
   Lower/Values.cpp
   Lower/X86AsmConstraints.cpp)
-target_link_libraries(lamvil-lower PUBLIC lamvil-parse lamvil-ir)
+target_link_libraries(lamvil-lower PUBLIC lamvil-front lamvil-ir)
 add_library(lamvil-passes STATIC
   Passes/CallEffects.cpp
   Passes/CallGraph.cpp
@@ -132,6 +135,7 @@ add_library(lamvil-codegen STATIC
   CodeGen/InstructionSelector.cpp
   CodeGen/MachineCode.cpp
   CodeGen/MachineIR.cpp
+  CodeGen/StackColoring.cpp
   Target/AArch64/AArch64ABI.cpp
   Target/AArch64/AArch64DirectCodeGen.cpp
   Target/AArch64/AArch64Encoder.cpp

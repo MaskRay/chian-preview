@@ -142,7 +142,7 @@ void FunctionLowering::addParameter(const Variable &v, QualType type, const Pass
 std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
   result_type = fn.type.element();
   result_info = l.classifyResult(result_type);
-  std::vector<Param> params;
+  SmallVector<Param, 8> params;
   ArgRegs regs;
   Param result{l.void_type, Extension::None, false, 0, 0};
   auto add_arg = [&](TypeId type, unsigned flags, uint64_t size) {
@@ -161,6 +161,7 @@ std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
   }
 
   std::vector<Passed> passed;
+  passed.reserve(fn.params.size() + 1);
   if (isMethod(fn)) {
     PassInfo p{.kind = PassInfo::Direct, .num_parts = 1, .parts = {l.ptr}};
     if (fn.this_param)
@@ -229,12 +230,15 @@ void FunctionLowering::enterFirstBlock() {
 }
 
 void FunctionLowering::prologue() {
-  const std::vector<Passed> passed = addArguments();
+  std::vector<Passed> passed = addArguments();
   enterFirstBlock();
+  if (object_adjustment && fn.this_param)
+    passed[0].first_arg = uint32_t(materialize(adjusted({OpId(passed[0].first_arg), 0}, object_adjustment, false)));
   for (size_t i = 0; i != passed.size(); ++i) {
     // Without a name, the body can use the object, and that of a defaulted function its parameter.
     const Variable *const p = passed[i].variable;
-    const bool is_used = p && (p->name || p == fn.this_param || p->is_object || fn.is_defaulted || fn.inherited);
+    const bool is_used = p && (p->name || p == fn.this_param || p->is_object || fn.is_defaulted || fn.inherited() ||
+                               body.coroutine || (p->type->isRecord() && p->type->record->isDestroyedByCallee()));
     if (!is_used)
       continue;
     const Variable &v = *p;
@@ -289,18 +293,31 @@ void FunctionLowering::epilogue() {
       v = structOf(info.result, {parts.data(), result_info.num_parts});
     }
   }
+  if (result_adjustment)
+    v = adjustResult(v, result_adjustment);
   append(Opcode::Ret, l.void_type, 0, {v});
   block = BlockId::None;
 }
 
-void FunctionLowering::run() {
-  prologue();
-  if (l.options.is_cxx && fn.type.isNoexcept()) {
-    Cleanup c{.kind = Cleanup::Terminate, .scope = scope};
+// Of noexcept and throw(...).
+void FunctionLowering::limitExceptions() {
+  if ((l.options.is_cxx && fn.type.isNoexcept()) || body.limits_exceptions) {
+    Cleanup c{.kind = body.limits_exceptions ? Cleanup::Filter : Cleanup::Terminate, .scope = scope};
     c.is_normal = false, c.is_unwinding = true;
     pushCleanup(std::move(c));
   }
-  if (body.root != NodeId::None)
+}
+
+void FunctionLowering::run(const CoroutineFrame *coroutine) {
+  prologue();
+  limitExceptions();
+  if (!fn.passesParametersOn())
+    for (const Variable *p : fn.params)
+      if (p->type->isRecord() && p->type->record->isDestroyedByCallee())
+        pushDestroy(p->type, {slotOf(*p), 0}, /*is_normal=*/true);
+  if (coroutine)
+    startCoroutine(*coroutine);
+  else if (body.root != NodeId::None)
     statement(body.root);
   popCleanups(0);
   moveTo(fn.end_loc);
@@ -333,13 +350,17 @@ void FunctionLowering::finishBlocks() {
   }
 }
 
-void lowerFunction(Lowering &l, const Function &fn, const Body &body, Variant variant, FunctionInfo &info, Func &out) {
-  FunctionLowering(l, fn, body, variant, info, out).run();
+void lowerFunction(Lowering &l, const Function &fn, const Body &body, Variant variant, FunctionInfo &info, Func &out,
+                   const CoroutineFrame *coroutine) {
+  FunctionLowering(l, fn, body, variant, info, out).run(coroutine);
 }
 
-void lowerThunk(Lowering &l, const Function &fn, Variant variant, Adjustment object, Adjustment result,
-                FunctionInfo &info, Func &out) {
-  FunctionLowering(l, fn, Body(), variant, info, out).runThunk(object, result);
+void lowerThunk(Lowering &l, const Function &fn, const Body *body, Variant variant, Adjustment object,
+                Adjustment result, FunctionInfo &info, Func &out) {
+  if (body)
+    FunctionLowering(l, fn, *body, variant, info, out).runCopy(object, result);
+  else
+    FunctionLowering(l, fn, Body(), variant, info, out).runThunk(object, result);
 }
 
 void lowerDeletingDestructor(Lowering &l, const Function &fn, FunctionInfo &info, Func &out) {
@@ -348,7 +369,7 @@ void lowerDeletingDestructor(Lowering &l, const Function &fn, FunctionInfo &info
 
 void lowerThreadWrapper(Lowering &l, const Variable &v, uint32_t initializer, bool is_known, FunctionInfo &info,
                         Func &out) {
-  FunctionLowering(l, *v.thread_wrapper, Body(), Variant::Complete, info, out)
+  FunctionLowering(l, *v.thread_wrapper(), Body(), Variant::Complete, info, out)
       .runThreadWrapper(v, initializer, is_known);
 }
 
@@ -358,5 +379,9 @@ void lowerArrayDestructor(Lowering &l, const Function &fn, QualType array, Funct
 
 void lowerExitRegistration(Lowering &l, const Function &fn, FunctionInfo &info, Func &out) {
   FunctionLowering(l, fn, Body(), Variant::Complete, info, out).runExitRegistration();
+}
+
+void lowerNoopCoroutine(Lowering &l, const Function &user, FunctionInfo &info, Func &out) {
+  FunctionLowering(l, user, Body(), Variant::Complete, info, out).runNoopCoroutine();
 }
 } // namespace lamvil::hir

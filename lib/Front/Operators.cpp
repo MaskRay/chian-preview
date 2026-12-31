@@ -1,10 +1,10 @@
 //===- Operators.cpp - Names, captures, access and operators --------------===//
-#include "Front/Unit.h"
+#include "Front/References.h"
 
 namespace lamvil::front {
-static Class &classOf(const Record &r) { return const_cast<Class &>(static_cast<const Class &>(r)); }
+static Class &classOf(const Record &r) { return const_cast<Class &>(as<Class>(r)); }
 static const Record *ownerOf(const Decl &d) {
-  return d.scope && d.scope->kind == DeclScope::Class ? static_cast<const Record *>(d.scope->owner) : nullptr;
+  return d.scope && d.scope->kind == DeclScope::Class ? as<Record>(d.scope->owner) : nullptr;
 }
 // The class with a name around a member of unions and structures without one.
 static const Record *namedOwnerOf(const Decl &d, const Record *stop = nullptr) {
@@ -69,7 +69,7 @@ static bool isClosureConst(const Function &f) {
 
 // The type of the copy that the lambda with the operator() `f` has, or null.
 QualType Operators::typeOfCopy(const Variable &v, const Function &f) {
-  const LambdaTree &l = *static_cast<const Class &>(*f.parent).tree->lambda;
+  const LambdaTree &l = *as<Class>(*f.parent).tree->lambda;
   bool by_copy = l.captures_by_copy;
   for (const CaptureTree &c : l.captures)
     if (const Identifier *name = c.variable ? c.variable->name : c.name ? c.name->id : nullptr; name == v.name)
@@ -112,10 +112,18 @@ QualType Operators::typeInLambda(const Variable &v, const BodyState::Lambda &l, 
 }
 
 Capture *Operators::addCapture(const Cx &cx, const Variable *v, QualType type, SourceLoc loc) {
-  if (v && isVariablyModified(v->type)) {
-    cx.unsupported(loc, "capture of a variable array");
+  if (isVariable(type)) {
+    cx.fail(loc, "variable-sized object may not be initialized");
     return nullptr;
   }
+  // The lambda also needs the bounds.
+  for (QualType t = v ? v->type : type; t->isArray() || t->isPointer() || t->isReference() || t->isFunction();
+       t = t.element())
+    if (const Variable *bound = t->is_variable ? t->size_variable : nullptr;
+        bound &&
+        std::ranges::none_of(cx.state->lambda->captures, [&](const Capture &c) { return c.variable == bound; }) &&
+        !addCapture(cx, bound, bound->type, loc))
+      return nullptr;
   if (type->isRecord() && !u.nodes.requireComplete(cx, type, loc))
     return nullptr;
   BodyState::Lambda &l = *cx.state->lambda;
@@ -131,15 +139,20 @@ NodeId Operators::captureVariable(const Cx &cx, const Variable &v, SourceLoc loc
   for (const Capture &c : currentCaptures(cx))
     if (c.variable == &v)
       return captureObject(cx, c, loc);
-  if (v.alias != NodeId::None && !v.is_binding)
-    return cloneAlias(cx, *v.body, v.alias, loc);
+  if (v.alias() != NodeId::None && !v.is_binding)
+    return cloneAlias(cx, *v.body, v.alias(), loc);
   const BodyState::Lambda *l = openLambda(cx);
-  if (!l || (!l->captures_by_copy && !l->captures_by_reference))
+  // The bound of a variable array.
+  const bool is_bound = !v.name && !v.is_binding;
+  if (!l && is_bound)
+    return cx.unsupported(loc, "bound of a variable array in a generic lambda");
+  if (!l || (!l->captures_by_copy && !l->captures_by_reference && !is_bound))
     return cx.fail(loc, "variable " + quotedName(v) +
                             " cannot be implicitly captured in a lambda with no capture-default specified");
   // A copy has the type of the variable, not that of the member of a lambda around it.
-  QualType type = l->captures_by_reference ? typeInContext(v, *l->outer_cx) : objectType(v);
-  if (l->captures_by_reference || type->isFunction())
+  const bool is_reference = l->captures_by_reference && !is_bound;
+  QualType type = is_reference ? typeInContext(v, *l->outer_cx) : objectType(v);
+  if (is_reference || type->isFunction())
     type = u.types.referenceTo(type, false);
   const Capture *c = addCapture(cx, &v, type, loc);
   return c ? captureObject(cx, *c, loc) : Bad;
@@ -152,7 +165,7 @@ bool Operators::captureConstant(const Cx &cx, NodeId e) {
   const Node n = cx.node(e);
   if (!n.is(NodeKind::DeclRef) || n.decl->kind != DeclKind::Variable)
     return true;
-  const auto &v = static_cast<const Variable &>(*n.decl);
+  const auto &v = as<Variable>(*n.decl);
   if (v.function == cx.function())
     return true;
   if (!isInLambda(cx))
@@ -178,6 +191,9 @@ NodeId Operators::readConstant(const Cx &cx, NodeId load) {
   NodeId root = cx.node(load).a;
   while (!cx.node(root).is(NodeKind::DeclRef)) {
     const Node &n = cx.node(root);
+    // a[i] reads a part of the array, *a needs its address.
+    if (n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::Decay))
+      return load;
     if (!n.is(NodeKind::Member) && !n.is(NodeKind::Deref) && !n.is(NodeKind::PointerAdd) && !n.is(NodeKind::Decay) &&
         !n.is(NodeKind::MemberAccess) && !n.is(NodeKind::ToBase))
       return load;
@@ -197,7 +213,7 @@ NodeId Operators::readConstant(const Cx &cx, NodeId load) {
     return u.constants.constantNode(cx, value, cx.typeOf(load), loc);
   }
   // Which part it is depends on an index: the function gets a copy of the object.
-  auto &v = const_cast<Variable &>(static_cast<const Variable &>(*cx.node(root).decl));
+  auto &v = const_cast<Variable &>(as<Variable>(*cx.node(root).decl));
   ConstantObject *o = v.type->isAggregate() ? u.constants.interpreter.constantVariable(v) : nullptr;
   const NodeId init = o ? u.constants.objectNode(cx, *o, v.type, loc) : NodeId::None;
   if (init == Bad)
@@ -208,16 +224,16 @@ NodeId Operators::readConstant(const Cx &cx, NodeId load) {
   auto *copy = u.create<Var>(DeclKind::Variable, loc, v.name, v.type);
   copy->typed = copy->initialized = State::Known;
   copy->linkage = Linkage::None;
-  copy->attrs.ownRare(u.arena).asm_name = "__const";
+  copy->attrs.ownRare(u.arena).asm_name = ".L__const";
   copy->is_constexpr = copy->is_defined = true;
-  copy->function = cx.function();
+  // It is no variable of the function, which would make it linkonce like the function.
   copy->body = &cx.body();
   copy->init = init;
   cx.node(root).decl = copy;
   return load;
 }
 
-QualType Operators::thisTypeIn(const Cx &c) {
+QualType Operators::thisTypeIn(const Cx &c, bool is_captured) {
   if (c.initialized_object != NodeId::None)
     return c.typeOf(c.initialized_object);
   const Fn *f = c.function();
@@ -227,20 +243,21 @@ QualType Operators::thisTypeIn(const Cx &c) {
       if (const QualType type = capture.field->type; capture.is_this)
         // [*this] has the object itself.
         return type->isPointer() ? type
-                                 : u.types.pointerTo(u.types.qualified(type, isClosureConst(*f) ? QualType::Const : 0));
+                                 : u.types.pointerTo(u.types.qualified(
+                                       type, isClosureConst(*f) && !is_captured ? QualType::Const : 0));
     const BodyState::Lambda *l = openLambda(c);
     if (l)
-      return thisTypeIn(*l->outer_cx);
+      return thisTypeIn(*l->outer_cx, is_captured);
     // An instance of a generic one, which is read later.
-    for (; f && f->parent && f->parent->is_lambda; f = static_cast<const Fn *>(f->parent->function)) {
-      const auto &captures = static_cast<const Class &>(*f->parent).tree->lambda->captures;
+    for (; f && f->parent && f->parent->is_lambda; f = as<Fn>(f->parent->function)) {
+      const auto &captures = as<Class>(*f->parent).tree->lambda->captures;
       is_const |= isClosureConst(*f) && std::ranges::any_of(captures, &CaptureTree::is_star_this);
     }
   }
   if (c.is_default_argument)
     return {};
   const QualType own = f && f->this_param ? f->this_param->type : c.this_type;
-  return own && is_const ? u.types.pointerTo(u.types.qualified(own.element(), QualType::Const)) : own;
+  return own && is_const && !is_captured ? u.types.pointerTo(u.types.qualified(own.element(), QualType::Const)) : own;
 }
 
 NodeId Operators::captureThis(const Cx &cx, SourceLoc loc) {
@@ -271,21 +288,22 @@ NodeId Operators::captureThis(const Cx &cx, SourceLoc loc) {
 NodeId Operators::cloneAlias(const Cx &cx, const Body &from, NodeId id, SourceLoc loc) {
   Node n = from[id];
   if (n.is(NodeKind::DeclRef)) {
-    const NodeId object = nameVariable(cx, static_cast<const Variable &>(*n.decl), loc);
+    const NodeId object = nameVariable(cx, as<Variable>(*n.decl), loc);
     return object != Bad && n.decl->type->isReference() ? cx.node(object).a : object;
   }
   if (n.is(NodeKind::Load) && from[n.a].is(NodeKind::DeclRef) && n.type->isReference()) {
     // What a reference refers to, whatever captured it.
-    const NodeId object = nameVariable(cx, static_cast<const Variable &>(*from[n.a].decl), loc);
+    const NodeId object = nameVariable(cx, as<Variable>(*from[n.a].decl), loc);
     if (object == Bad)
       return Bad;
     return u.nodes.cast(cx, u.init.addressOfObject(cx, object, loc), n.type);
   }
   if (n.a != NodeId::None && !n.is(NodeKind::IntConst))
     n.a = cloneAlias(cx, from, n.a, loc);
-  if (n.is(NodeKind::PointerAdd))
+  const bool has_index = n.is(NodeKind::PointerAdd) || n.is(NodeKind::Element);
+  if (has_index)
     n.b = cloneAlias(cx, from, n.b, loc);
-  if (!n.is(NodeKind::IntConst) && (n.a == Bad || (n.is(NodeKind::PointerAdd) && n.b == Bad)))
+  if (!n.is(NodeKind::IntConst) && (n.a == Bad || (has_index && n.b == Bad)))
     return Bad;
   n.loc = loc;
   return cx.body().nodes.push(n);
@@ -293,7 +311,7 @@ NodeId Operators::cloneAlias(const Cx &cx, const Body &from, NodeId id, SourceLo
 
 // The node for a structured binding says so: decltype does not see the member.
 NodeId Operators::nameBinding(const Cx &cx, const Variable &v, SourceLoc loc) {
-  const NodeId e = cloneAlias(cx, *v.body, v.alias, loc);
+  const NodeId e = cloneAlias(cx, *v.body, v.alias(), loc);
   if (v.is_binding && e != Bad)
     cx.node(e).flags |= Node::Binding;
   return e;
@@ -301,12 +319,11 @@ NodeId Operators::nameBinding(const Cx &cx, const Variable &v, SourceLoc loc) {
 
 // Whether the address of the entity is a constant.
 static bool isStatic(const Decl &d) {
-  return d.kind != DeclKind::Variable ||
-         (!static_cast<const Variable &>(d).is_local && static_cast<const Variable &>(d).tls == TLSKind::None);
+  return d.kind != DeclKind::Variable || (!as<Variable>(d).is_local && as<Variable>(d).tls == TLSKind::None);
 }
 
 NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) {
-  auto &v = const_cast<Var &>(static_cast<const Var &>(cv));
+  auto &v = const_cast<Var &>(as<Var>(cv));
   auto invalid = [&] { return cx.follow(loc, "the declaration of " + quotedName(v) + " is invalid"); };
   // A default argument has only variables of lambdas in it.
   auto refers_to_static = [&](ConstantValue &value) {
@@ -339,9 +356,11 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
   // The bound of an array may be with its definition outside of the class template, or in the initializer.
   if (v.type->isArray() && v.type->is_unbounded && (v.is_static_member || v.instance || v.tmpl))
     u.constants.findInitializer(v);
-  const bool is_of_function = v.is_local || v.is_parameter || v.alias != NodeId::None;
+  const bool is_of_function = v.is_local || v.is_parameter || v.alias() != NodeId::None;
   bool is_named_constant = false;
-  if (is_of_function && v.function && v.function != cx.function() && !cx.is_unevaluated && !cx.is_discarded) {
+  const bool is_in_open = cx.state->lambda && cx.state->lambda->is_open;
+  if (is_of_function && v.function && v.function != cx.function() && !cx.is_unevaluated &&
+      (!cx.is_discarded || is_in_open)) {
     ConstantValue value;
     if (v.type->isReference() && v.init != NodeId::None &&
         Evaluator(*v.body, u.constants.checks_overflow).evaluate(v.init, value) && value.decl && isStatic(*value.decl))
@@ -354,20 +373,17 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
       return cx.fail(loc, "reference to local variable " + quotedName(v) + " declared in enclosing function");
     }
   } else if (is_of_function && isInLambda(cx) && v.function != cx.function()) {
-    // sizeof reads the bounds.
-    if (isVariablyModified(v.type))
-      return cx.unsupported(loc, "capture of a variable array");
     // A template argument reads the constant itself; elsewhere the member has the same type.
     if (!v.is_constexpr && (cx.function()->this_param || cx.function()->hasExplicitObject()))
       for (const Capture &c : currentCaptures(cx))
         if (c.variable == &v)
           return captureObject(cx, c, loc);
   }
-  if (v.alias != NodeId::None)
+  if (v.alias() != NodeId::None)
     return nameBinding(cx, v, loc);
   if (v.initialized == State::Unknown && v.is_static_member && !v.is_noted && !cx.is_unevaluated && !cx.is_discarded &&
       !cx.errors->isQuiet())
-    v.is_noted = true, u.unchecked.push_back(&v);
+    v.is_noted = true, u.unchecked.push(&v);
   const NodeId e = u.nodes.reference(cx, &v, loc);
   if (is_named_constant)
     cx.state->named_constants.push_back(e);
@@ -386,18 +402,17 @@ static bool isSameMember(const Decl &a, const Decl &b) {
   if (a.kind != b.kind || a.name != b.name || !in_a || !in_b)
     return false;
   auto template_of = [](const Record &r) {
-    return r.instance && r.instance->from ? r.instance->from : static_cast<const Class &>(r).tmpl;
+    return r.instance && r.instance->from ? r.instance->from : as<Class>(r).tmpl;
   };
-  return static_cast<const Class *>(in_a)->is_open ? template_of(*in_a) && template_of(*in_a) == template_of(*in_b)
-                                                   : isSameMember(*in_a, *in_b);
+  return as<Class>(in_a)->is_open ? template_of(*in_a) && template_of(*in_a) == template_of(*in_b)
+                                  : isSameMember(*in_a, *in_b);
 }
 
 // Whether `d`, which is in `in`, is one of the members of all instances that a friend declaration names.
 static bool isFriendMember(const Record &owner, const Decl &d, const Record *in) {
   const Instance *const i = in ? in->instance : nullptr;
   return i && std::ranges::any_of(owner.friends, [&](const Decl *e) {
-           return e->kind == DeclKind::Using && e->name == d.name &&
-                  static_cast<const UsingDecl *>(e)->target == i->from;
+           return e->kind == DeclKind::Using && e->name == d.name && as<UsingDecl>(e)->target == i->from;
          });
 }
 
@@ -406,8 +421,7 @@ static bool hasAccess(Unit &u, const Record &owner, Access access, const Record 
                       const Function *f) {
   for (; r; r = ownerOf(*r)) {
     if (r == &owner || isFriend(owner, r) || (r->instance && isFriend(owner, r->instance->from)) ||
-        isFriend(owner, static_cast<const Class *>(r)->tmpl) || isFriend(owner, r->member_of) ||
-        isFriendMember(owner, *r, ownerOf(*r)))
+        isFriend(owner, as<Class>(r)->tmpl) || isFriend(owner, r->member_of) || isFriendMember(owner, *r, ownerOf(*r)))
       return true;
     const Template *const from = r->instance ? r->instance->from : nullptr;
     if (std::ranges::any_of(owner.friends,
@@ -424,10 +438,10 @@ static bool hasAccess(Unit &u, const Record &owner, Access access, const Record 
     return false;
   // The friend can be a member of all classes made from a template.
   if (isFriendMember(owner, *f, f->parent) || isFriend(owner, f) ||
-      (f->instance && isFriend(owner, f->instance->from)) || isFriend(owner, static_cast<const Fn *>(f)->tmpl))
+      (f->instance && isFriend(owner, f->instance->from)) || isFriend(owner, as<Fn>(f)->tmpl))
     return true;
   // A friend that a class defines is in the scope of that class.
-  if (const FunctionTree *t = u.templates.definitionOf(static_cast<const Fn &>(*f)).tree;
+  if (const FunctionTree *t = u.templates.definitionOf(as<Fn>(*f)).tree;
       t && t->specifiers && t->specifiers->is_friend) {
     const Template *const from = f->instance ? f->instance->from : nullptr;
     const auto [first, last] = u.friend_owners.equal_range(from ? static_cast<const Decl *>(from) : f);
@@ -451,7 +465,7 @@ bool Operators::mayAccess(const Cx &cx, const Record &owner, Access access, cons
   return false;
 }
 
-bool Operators::checkBaseAccess(const Cx &cx, const Record &derived, const Record &base, SourceLoc loc) {
+bool Operators::mayUseBase(const Cx &cx, const Record &derived, const Record &base) {
   auto find = [&](auto &self, const Record &r) -> bool {
     if (&r == &base)
       return true;
@@ -461,28 +475,31 @@ bool Operators::checkBaseAccess(const Cx &cx, const Record &derived, const Recor
           return true;
     return false;
   };
-  if (cx.ignores_base_access || &derived == &base || !isDerivedFrom(derived, base) || find(find, derived))
-    return true;
-  return cx.failTo(loc, "cannot cast '" + u.print(derived.type) + "' to its private base class '" + u.print(base.type) +
+  return cx.ignores_base_access || &derived == &base || !isDerivedFrom(derived, base) || find(find, derived);
+}
+
+bool Operators::checkBaseAccess(const Cx &cx, const Record &derived, const Record &base, SourceLoc loc) {
+  return mayUseBase(cx, derived, base) ||
+         cx.failTo(loc, "cannot cast '" + u.print(derived.type) + "' to its private base class '" + u.print(base.type) +
                             "'");
 }
 
 const DeclTree *treeOf(const Decl &d) {
   switch (d.kind) {
   case DeclKind::Function:
-    return static_cast<const Fn &>(d).tree;
+    return as<Fn>(d).tree;
   case DeclKind::Variable:
-    return static_cast<const Var &>(d).tree;
+    return as<Var>(d).tree;
   case DeclKind::Field:
-    return static_cast<const FieldDecl &>(d).tree;
+    return as<FieldDecl>(d).tree;
   case DeclKind::Record:
-    return static_cast<const Class &>(d).tree;
+    return as<Class>(d).tree;
   case DeclKind::Enum:
-    return static_cast<const EnumDecl &>(d).tree;
+    return as<EnumDecl>(d).tree;
   case DeclKind::Typedef:
-    return static_cast<const Alias &>(d).tree;
+    return as<Alias>(d).tree;
   case DeclKind::Template:
-    return static_cast<const Tmpl &>(d).tree;
+    return as<Tmpl>(d).tree;
   default:
     return nullptr;
   }
@@ -520,11 +537,11 @@ bool Operators::mayUseMember(const Cx &cx, const Record &r, const Decl &d, const
       continue;
     // All conversion functions have one name, but it names those with its type.
     const bool is_conversion =
-        d.kind == DeclKind::Function && static_cast<const Function &>(d).function_kind == FunctionKind::Conversion;
+        d.kind == DeclKind::Function && as<Function>(d).function_kind == FunctionKind::Conversion;
     bool names_it = s->target() && !is_conversion && namesDecl(s->target(), d);
     if (!s->target() || is_conversion)
       if (const Decl *u_decl = u.lookup.memberAt(c, *s); u_decl && u_decl->kind == DeclKind::Using)
-        names_it = std::ranges::any_of(static_cast<const Import *>(u_decl)->found,
+        names_it = std::ranges::any_of(as<Import>(u_decl)->found,
                                        [&](const Decl *x) { return x == &d || isSameTree(treeOf(*x), treeOf(d)); });
     if (names_it)
       access = s->access;
@@ -550,12 +567,13 @@ bool Operators::mayUseMember(const Cx &cx, const Record &r, const Decl &d, const
 }
 
 std::string Operators::nameOf(const Decl &d) {
-  const auto &f = static_cast<const Function &>(d);
-  if (d.kind == DeclKind::Function && f.function_kind == FunctionKind::Conversion)
-    return "operator " + u.print(f.type.element());
-  if (d.kind == DeclKind::Function && f.parent && f.parent->name &&
-      (f.function_kind == FunctionKind::Constructor || f.function_kind == FunctionKind::Destructor))
-    return (f.function_kind == FunctionKind::Destructor ? "~" : "") + std::string(f.parent->name->name);
+  if (const Function *f = d.kind == DeclKind::Function ? &as<Function>(d) : nullptr) {
+    if (f->function_kind == FunctionKind::Conversion)
+      return "operator " + u.print(f->type.element());
+    if (f->parent && f->parent->name &&
+        (f->function_kind == FunctionKind::Constructor || f->function_kind == FunctionKind::Destructor))
+      return (f->function_kind == FunctionKind::Destructor ? "~" : "") + std::string(f->parent->name->name);
+  }
   return std::string(d.name ? d.name->name : "");
 }
 
@@ -567,15 +585,41 @@ std::string Operators::nameOf(SpecialMember kind) {
          (assigns(kind) ? " assignment operator" : " constructor");
 }
 
+void Operators::noteUnavailable(const Decl &d, const Attributes &a) {
+  if (a.unavailable)
+    unavailable.emplace(&d, *a.unavailable);
+}
+
+void Operators::findUnavailable(const Cx &cx, const Decl &d, SourceLoc loc) {
+  const auto it = unavailable.find(&d);
+  if (it == unavailable.end() || cx.ignores_access)
+    return;
+  if ((cx.state && cx.function() && unavailable.contains(cx.function())) ||
+      unavailable.contains(cx.initialized_variable))
+    return;
+  for (const Env *e = cx.env; e; e = e->outer)
+    if ((e->kind == Env::OfClass && unavailable.contains(e->cls)) ||
+        (e->kind == Env::OfFrame && unavailable.contains(e->frame->function)))
+      return;
+  const Instance *const i = d.kind == DeclKind::Function ? as<Function>(d).instance
+                            : d.kind == DeclKind::Record ? as<Record>(d).instance
+                                                         : nullptr;
+  const std::string message = "'" + (d.name ? nameOf(d) : u.print(d.type)) + (i && i->from ? print(i->args) : "") +
+                              "' is unavailable" + (it->second.empty() ? "" : ": " + std::string(it->second));
+  // It counts in the deduction of arguments, too.
+  cx.errors->isQuiet() ? cx.errors->report(loc, message) : cx.errors->note(loc, message);
+}
+
 bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Record *naming, const Record *object,
                             bool is_injected) {
   if (cx.ignores_access)
     return true;
-  const Record *owner = is_injected ? static_cast<const Record *>(&d) : ownerOf(d);
+  checkAvailable(cx, d, loc);
+  const Record *owner = is_injected ? as<Record>(&d) : ownerOf(d);
   const Access own = is_injected ? Access::Public : d.access;
   // An inherited constructor has the access of that of the base.
-  if (d.kind == DeclKind::Function && static_cast<const Function &>(d).inherited) {
-    const Function &from = *static_cast<const Function &>(d).inherited;
+  if (d.kind == DeclKind::Function && as<Function>(d).inherited()) {
+    const Function &from = *as<Function>(d).inherited();
     return (from.access == Access::Protected && owner &&
             hasAccess(u, *owner, Access::Protected, nullptr, cx.access_class, accessFunction(cx))) ||
            checkAccess(cx, from, loc);
@@ -585,8 +629,9 @@ bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Re
   const bool has_path = naming && naming != owner && isDerivedFrom(*naming, *owner);
   if (own == Access::Public && !(has_path && naming->has_hidden_base))
     return true;
+  ++u.num_access_checks;
   std::optional<Access> access;
-  const auto *const f = d.kind == DeclKind::Function ? static_cast<const Function *>(&d) : nullptr;
+  const auto *const f = d.kind == DeclKind::Function ? as<Function>(&d) : nullptr;
   if (f && f->function_kind == FunctionKind::Constructor)
     object = cx.initialized_base == owner ? nullptr : owner;
   else if ((f && f->is_static_member) || cx.is_base_assignment)
@@ -610,13 +655,32 @@ bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Re
   const std::string type = "'" + u.print(owner->type) + "'";
   const FunctionKind of = f ? f->function_kind : FunctionKind::Plain;
   if (of == FunctionKind::Constructor || of == FunctionKind::Destructor)
-    return cx.failTo(loc, "calling a " + kind + (of == FunctionKind::Constructor ? " constructor" : " destructor") +
-                              " of class " + type);
+    return cx.followTo(loc,
+                       "calling a " + kind + (of == FunctionKind::Constructor ? " constructor" : " destructor") +
+                           " of class " + type,
+                       {owner->type});
   return cx.failTo(loc, "'" + nameOf(d) + "' is a " + kind + " member of " + type);
 }
 
+// The class around code that has the member `d` of a base without a qualifier; null if that is of no base.
+static const Record *namingClassOf(const Cx &cx, const Decl &d) {
+  const Record *const owner = ownerOf(d);
+  const Function *const f = owner ? accessFunction(cx) : nullptr;
+  for (const Record *r = cx.access_class ? cx.access_class
+                         : f             ? f->parent
+                                         : nullptr;
+       owner && r && r != owner; r = ownerOf(*r))
+    if (isDerivedFrom(*r, *owner))
+      return r;
+  return nullptr;
+}
+
+bool Operators::checkMemberAccess(const Cx &cx, const Decl &d, SourceLoc loc) {
+  return checkAccess(cx, d, loc, namingClassOf(cx, d));
+}
+
 bool Operators::checkNamedType(const Cx &cx, const Decl &d, SourceLoc loc, const Record *naming, bool is_injected) {
-  const Record *owner = is_injected ? static_cast<const Record *>(&d) : ownerOf(d);
+  const Record *owner = is_injected ? as<Record>(&d) : ownerOf(d);
   if (!owner || cx.ignores_access)
     return true;
   const Function *f = accessFunction(cx);
@@ -631,7 +695,7 @@ bool Operators::checkNamedType(const Cx &cx, const Decl &d, SourceLoc loc, const
       naming = r;
   }
   // The type of a friend may name it, but only the type tells which function that is.
-  if (const auto *own = static_cast<const Fn *>(f); f && own->typed == State::InProgress) {
+  if (const auto *own = as<Fn>(f); f && own->typed == State::InProgress) {
     if ((own->tree && own->tree->specifiers && own->tree->specifiers->is_friend) ||
         std::ranges::any_of(owner->friends, [&](const Decl *e) { return e->name == f->name; }))
       return true;
@@ -683,7 +747,7 @@ NodeId Operators::memberConstant(const Cx &cx, const Decl &d, SourceLoc loc) {
   if (!owner->name && d.kind == DeclKind::Field && ownerOf(*owner))
     return cx.unsupported(loc, "pointer to a member of an anonymous union");
   if (d.kind == DeclKind::Function)
-    u.decls.typeOf(static_cast<const Function &>(d));
+    u.decls.typeOf(as<Function>(d));
   return u.nodes.memberConstant(cx, u.types.memberPointerTo(d.type, owner->type), &d, 0, loc);
 }
 
@@ -693,7 +757,7 @@ static bool isStaticFunction(const Decl &d) {
   if (tree && tree->kind == DeclTreeKind::Template)
     tree = as<TemplateTree>(tree)->pattern;
   if (!tree) {
-    const auto &f = static_cast<const Function &>(d);
+    const auto &f = as<Function>(d);
     return d.kind == DeclKind::Function && f.is_static_member && !f.hasExplicitObject();
   }
   const auto &f = *as<FunctionTree>(tree);
@@ -709,6 +773,8 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     if (!d || (isTypeLikeDecl(d) && !isTypeLikeDecl(x)))
       d = x;
   Decl *target = targetOf(d);
+  if (u.references)
+    u.references->choose(cx, loc, *target, /*is_guess=*/isFunctionLike(target));
   const bool has_object = object != NodeId::None;
   const bool is_member_address = cx.is_address_operand && is_qualified;
   auto with_object = [&](NodeId value) {
@@ -730,22 +796,23 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
         &named != &from && isDerivedFrom(from, named) && findBasePath(from, *namedOwnerOf(member), path) > 1;
     return is_ambiguous ? u.overloading.toBase(cx, whole, named, loc) : whole;
   };
-  const Record *naming = has_object ? cx.typeOf(object)->record : is_qualified ? o.naming : nullptr;
+  const Record *const naming = has_object ? cx.typeOf(object)->record : is_qualified ? o.naming : namingClassOf(cx, *d);
   switch (target->kind) {
   case DeclKind::EnumConstant:
-    if (!checkAccess(cx, *target, loc, naming))
+    // A using-declaration gives it an access of its own.
+    if (!checkAccess(cx, *d, loc, naming))
       return Bad;
-    return with_object(u.nodes.constant(cx, static_cast<EnumConstant *>(target)->value, target->type, loc));
+    return with_object(u.nodes.constant(cx, as<EnumConstant>(target)->value, target->type, loc));
   case DeclKind::Value:
-    return u.templates.valueOf(cx, static_cast<ValueDecl *>(target)->arg, loc);
+    return u.templates.valueOf(cx, as<ValueDecl>(target)->arg, loc);
   case DeclKind::Variable:
     if (!checkAccess(cx, *target, loc, naming))
       return Bad;
-    if (static_cast<Variable &>(*target).is_repeated)
+    if (as<Variable>(*target).is_repeated)
       return cx.fail(loc, "ambiguous reference to placeholder '_', which is defined multiple times");
-    return with_object(nameVariable(cx, static_cast<Variable &>(*target), loc));
+    return with_object(nameVariable(cx, as<Variable>(*target), loc));
   case DeclKind::Field: {
-    const Field &f = static_cast<Field &>(*target);
+    const Field &f = as<Field>(*target);
     if (!checkAccess(cx, f, loc, naming, has_object || is_member_address ? naming : nullptr))
       return Bad;
     if (has_object)
@@ -753,7 +820,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     if (is_member_address)
       return memberConstant(cx, f, loc);
     const QualType this_type = thisTypeIn(cx);
-    const Record *own = this_type ? this_type.element()->record : nullptr;
+    const Record *own = this_type && this_type.element()->isRecord() ? this_type.element()->record : nullptr;
     const Record *named = namedOwnerOf(f, own);
     if (own && (own == named || isDerivedFrom(*own, *named)))
       return accessField(cx, to_named(u.classes.thisObject(cx, loc), f), f, loc);
@@ -767,7 +834,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     return cx.fail(loc, "invalid use of non-static data member '" + nameOf(f) + "'");
   }
   case DeclKind::Template: {
-    auto &tmpl = static_cast<Tmpl &>(*target);
+    auto &tmpl = as<Tmpl>(*target);
     if (tmpl.template_kind == Template::Variable || tmpl.template_kind == Template::Concept) {
       if (!o.has_args)
         return cx.fail(loc, "use of template " + quotedName(tmpl) + " requires template arguments");
@@ -789,9 +856,9 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     if (has_object) {
       object = to_named(object, *target);
     } else if (const Record *owner = ownerOf(*target)) {
-      const auto num_static = std::ranges::count_if(o.decls, [](const Decl *x) { return isStaticFunction(*x); });
+      const auto num_static = std::ranges::count_if(o.decls, [](Decl *x) { return isStaticFunction(*targetOf(x)); });
       const QualType type = thisTypeIn(cx);
-      const Record *own = type ? type.element()->record : nullptr;
+      const Record *own = type && type.element()->isRecord() ? type.element()->record : nullptr;
       if (num_static != ptrdiff_t(o.decls.size()) && own && (own == owner || isDerivedFrom(*own, *owner)) &&
           !is_member_address) {
         // What is called decides whether a lambda captures this.
@@ -806,7 +873,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
   default:
     break;
   }
-  return cx.fail(loc, "unexpected type name " + quotedName(*d) + ": expected expression");
+  return cx.follow(loc, "unexpected type name " + quotedName(*d) + ": expected expression", {quotedName(*d)});
 }
 
 NodeId Operators::noLiteral(const Cx &cx, NodeId e) {
@@ -834,24 +901,31 @@ NodeId Operators::name(const Cx &cx, const NameTree &n, SourceLoc loc) {
     return cx.fail(loc, "qualified reference to '" + std::string(naming && naming->name ? naming->name->name : word) +
                             "' is a constructor name rather than a type in this context");
   if (n.function_kind == FunctionKind::Conversion && n.type()) {
-    const QualType object = thisTypeIn(cx), type = u.type_trees.of(cx, *n.type());
+    const QualType self = thisTypeIn(cx), type = u.type_trees.of(cx, *n.type());
     if (!type)
       return Bad;
-    const Record *r = n.isQualified() && naming ? naming : object ? object.element()->record : nullptr;
+    const QualType object = self ? self.element() : self;
+    // In a template the class is not a record.
+    const Record *r = n.isQualified() && naming ? naming : object && object->isRecord() ? object->record : nullptr;
     SmallVector<Decl *> conversions;
     if (r)
       u.overloading.findConversion(cx, *r, type, conversions);
     if (cx.is_address_operand && n.isQualified() && conversions.size() == 1)
-      return addressOfFunction(cx, static_cast<Function &>(*targetOf(conversions[0])), AddressTaken | Qualified, loc);
+      return addressOfFunction(cx, as<Function>(*targetOf(conversions[0])), AddressTaken | Qualified, loc);
     if (!conversions.empty())
       found = std::move(conversions);
-    if (found.empty() && object && object.element()->is_dependent)
+    if (found.empty() && object && object->is_dependent)
       return u.nodes.open(cx, loc);
+    if (found.empty() && r && r->name && n.isQualified())
+      return cx.follow(loc, "no member named 'operator " + u.print(type) + "' in '" + u.print(r->type) + "'",
+                       {type, r->type}, /*is_lookup=*/true);
+    if (found.empty())
+      return cx.fail(loc, "use of undeclared 'operator " + u.print(type) + "'");
   }
   if (found.empty() && word == "__null")
     return u.nodes.literal(cx, 0, u.types.get(TypeKind::Long), loc);
-  std::vector<TemplateArg> args;
-  if (n.has_args && !u.templates.argsOf(cx, n.args(), args, u.templates.onlyTemplate(found)))
+  ArgList args;
+  if (n.has_args && !u.templates.explicitArgs(cx, found, n.args(), args))
     return Bad;
   Overloads o;
   o.decls = u.arena.copy(std::span<Decl *const>(found));
@@ -935,7 +1009,7 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
     const NameTree *const named = n.type() && n.type()->kind == TypeTreeKind::Name ? n.type()->name : nullptr;
     bool is_own = named && !named->isQualified() && named->id == r.name;
     if (is_own && named->has_args) {
-      std::vector<TemplateArg> args;
+      ArgList args;
       if (!named->symbol && !u.templates.argsOf(cx, named->args(), args))
         return Bad;
       is_own = !named->symbol && r.instance && std::ranges::equal(args, r.instance->args);
@@ -963,7 +1037,8 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
     u.overloading.findConversion(cx, r, to, found);
     if (found.empty())
       return cx.failed() ? Bad
-                         : cx.fail(loc, "no member named 'operator " + u.print(to) + "' in '" + u.print(type) + "'");
+                         : cx.follow(loc, "no member named 'operator " + u.print(to) + "' in '" + u.print(type) + "'",
+                                     {to, type}, /*is_lookup=*/true);
     Overloads o;
     o.decls = u.arena.copy(std::span<Decl *const>(found));
     o.naming = &r;
@@ -972,17 +1047,24 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
   SmallVector<Decl *> found;
   Class *naming = &r;
   // What is before "::" is looked up in the class first.
-  const NameTree *const scope = n.scope() && !n.scope()->isQualified() && !n.scope()->has_args ? n.scope() : nullptr;
-  const Lookup::Place place = scope ? u.lookup.placeOf(cx, r, scope->id, /*is_type=*/true, loc) : Lookup::Place();
+  const NameTree *const scope =
+      n.scope() && !n.scope()->isQualified() && (!n.scope()->has_args || !n.scope()->symbol) ? n.scope() : nullptr;
+  const Lookup::Place place =
+      scope ? u.lookup.placeOf(cx, r, scope->id, /*is_type=*/true, loc, scope->has_args) : Lookup::Place();
   if (cx.failed())
     return Bad;
   if (scope && (place.symbol || !scope->symbol)) {
     Decl *const d = place.symbol ? u.lookup.entityOf(cx, *place.symbol, place.owner) : nullptr;
     if (cx.failed())
       return Bad;
-    const QualType named = d ? u.type_trees.ofDecl(cx, d) : QualType();
+    QualType named = d && !scope->has_args ? u.type_trees.ofDecl(cx, d) : QualType();
+    if (d && scope->has_args) {
+      NameTree known = *scope;
+      known.symbol = place.symbol, known.setIn(place.owner, u.arena);
+      named = u.type_trees.ofName(cx, known);
+    }
     if (named && named->isEnum()) {
-      auto &e = static_cast<EnumDecl &>(*named->enumeration);
+      auto &e = as<EnumDecl>(*named->enumeration);
       u.decls.complete(e);
       std::ranges::copy_if(e.slots, std::back_inserter(found), [&](const Decl *d) { return d && d->name == n.id; });
     } else if (!named || !named->isRecord()) {
@@ -1002,7 +1084,7 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
   if (found.empty() && u.isBroken(n.id))
     return cx.follow(loc, {});
   if (found.empty())
-    return cx.fail(loc, "no member named " + word() + " in '" + u.print(type) + "'");
+    return cx.follow(loc, "no member named " + word() + " in '" + u.print(type) + "'", {type}, /*is_lookup=*/true);
   if (n.function_kind == FunctionKind::Constructor)
     return cx.unsupported(loc, "explicit constructor call");
   // x.E::Value, where E is no member of the class.
@@ -1012,8 +1094,8 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
       return cx.fail(loc, word() + " is not a member of class '" + u.print(type) + "'");
   if (naming && naming != &r && !isDerivedFrom(r, *naming))
     return cx.fail(loc, word() + " is not a member of class '" + u.print(type) + "'");
-  std::vector<TemplateArg> args;
-  if (n.has_args && !u.templates.argsOf(cx, n.args(), args, u.templates.onlyTemplate(found)))
+  ArgList args;
+  if (n.has_args && !u.templates.explicitArgs(cx, found, n.args(), args))
     return Bad;
   Overloads o;
   o.decls = u.arena.copy(std::span<Decl *const>(found));
@@ -1132,7 +1214,7 @@ bool Operators::compositePointer(const Cx &cx, NodeId &a, NodeId &b, SourceLoc l
     bool differs = false;
     QualType common;
     if (pa->isVoid() || pb->isVoid())
-      common = u.types.voidType();
+      common = pa->isFunction() || pb->isFunction() ? QualType() : u.types.voidType();
     else if (pa->canonical == pb->canonical || u.overloading.isBaseOf(pa, pb))
       common = pa;
     else if (u.overloading.isBaseOf(pb, pa))
@@ -1199,6 +1281,13 @@ NodeId Operators::builtinBinary(const Cx &cx, NodeKind op, NodeId a, NodeId b, S
                          u.nodes.toVoid(cx, u.nodes.add(cx, NodeKind::Comma, tb, loc, u.nodes.toVoid(cx, a), b)),
                          u.nodes.constant(cx, op == NodeKind::Equal, bool_type, loc));
     }
+    // An extension that does not count for a constraint.
+    if (is_equality && !cx.errors->isQuiet() && ta->isPointer() && tb->isPointer()) {
+      if (ta.element()->isVoid() && tb.element()->isFunction())
+        b = u.nodes.cast(cx, b, ta);
+      else if (tb.element()->isVoid() && ta.element()->isFunction())
+        a = u.nodes.cast(cx, a, tb);
+    }
     if (!compositePointer(cx, a, b, loc)) {
       if (!cx.failed() && ta->isPointer() && tb->isPointer())
         cx.fail(loc, "comparison of distinct pointer types " + both);
@@ -1258,7 +1347,7 @@ NodeId Operators::memberAccess(const Cx &cx, NodeId a, NodeId b, bool is_arrow, 
   return r;
 }
 
-NodeId Operators::binaryOperator(const Cx &cx, Tok op, NodeId a, NodeId b, SourceLoc loc) {
+NodeId Operators::binaryOperator(const Cx &cx, Tok op, NodeId a, NodeId b, SourceLoc loc, bool may_rewrite) {
   if (anyBad(a, b))
     return Bad;
   if (op != Tok::DotStar && op != Tok::ArrowStar && !cx.typeOf(a)->isRecord() && !cx.typeOf(b)->isRecord()) {
@@ -1271,7 +1360,7 @@ NodeId Operators::binaryOperator(const Cx &cx, Tok op, NodeId a, NodeId b, Sourc
   if (op == Tok::DotStar)
     return memberAccess(cx, a, b, false, loc);
   NodeId args[] = {a, b};
-  if (NodeId r = u.overloading.overloadedOperator(cx, op, args, loc); r != NodeId::None)
+  if (NodeId r = u.overloading.overloadedOperator(cx, op, args, loc, false, may_rewrite); r != NodeId::None)
     return r;
   a = args[0], b = args[1];
   if (anyBad(a, b))
@@ -1424,8 +1513,7 @@ NodeId Operators::conditionalOrObject(const Cx &cx, NodeId a, NodeId b, SourceLo
     return Bad;
   const bool are_objects =
       cx.node(a).isLValue() && cx.node(b).isLValue() && u.overloading.isSame(cx.typeOf(a), cx.typeOf(b));
-  if (!cx.function() || u.init.isBitField(cx, a) ||
-      !(are_objects || cx.typeOf(a)->isRecord() || cx.typeOf(b)->isRecord()))
+  if (u.init.isBitField(cx, a) || !(are_objects || cx.typeOf(a)->isRecord() || cx.typeOf(b)->isRecord()))
     return u.nodes.conditionalOrValue(cx, a, b, loc);
   const bool is_lvalue = cx.node(a).isLValue() && !cx.node(a).isXValue();
   if (!cx.node(a).isLValue())
@@ -1611,8 +1699,8 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
 
 QualType Operators::orderingType(const Cx &cx, std::string_view name, SourceLoc loc) {
   Decl *d = targetOf(u.lookup.inStd(name));
-  if (d && d->kind == DeclKind::Record && u.decls.complete(static_cast<Class &>(*d))) {
-    const auto &r = static_cast<Record &>(*d);
+  if (d && d->kind == DeclKind::Record && u.decls.complete(as<Class>(*d))) {
+    const auto &r = as<Record>(*d);
     if (r.fields.size() == 1 && r.fields[0]->type->isInteger() && sizeOf(r.type) == sizeOf(r.fields[0]->type) &&
         sizeOf(r.type) <= 8)
       return d->type;
@@ -1668,8 +1756,7 @@ NodeId Operators::threeWay(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
     SmallVector<Decl *> found;
     u.lookup.ownMembers(classOf(*type->record), u.lookup.special("unordered"), found);
     __int128 value = 0;
-    if (found.empty() || found[0]->kind != DeclKind::Variable ||
-        !orderingValue(cx, static_cast<Variable &>(*found[0]), value))
+    if (found.empty() || found[0]->kind != DeclKind::Variable || !orderingValue(cx, as<Variable>(*found[0]), value))
       return cx.fail(loc, "unknown definition of std::partial_ordering");
     cx.node(n).extra = uint8_t(value);
   }

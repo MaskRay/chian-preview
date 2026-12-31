@@ -159,7 +159,7 @@ void Walker::expression(NodeId id) {
                       : callee.is(NodeKind::Decay) && body[callee.a].is(NodeKind::DeclRef) ? body[callee.a].decl
                                                                                            : nullptr;
       if (d)
-        is_noreturn |= static_cast<const Entity *>(d)->attrs.is_noreturn;
+        is_noreturn |= as<Entity>(d)->attrs.is_noreturn;
     } else {
       const Builtin b = Builtin(n.extra);
       is_noreturn = b == Builtin::unreachable || b == Builtin::trap || b == Builtin::longjmp;
@@ -177,7 +177,7 @@ void Walker::expression(NodeId id) {
   case NodeKind::Construct:
   case NodeKind::Destroy:
     forEachOperand(body, n, [&](NodeId o) { expression(o); });
-    if (n.decl && static_cast<const Function *>(n.decl)->attrs.is_noreturn)
+    if (n.decl && as<Function>(n.decl)->attrs.is_noreturn)
       end();
     break;
   case NodeKind::Cast:
@@ -308,7 +308,7 @@ void Walker::statement(NodeId id) {
   }
   case NodeKind::LabelStatement:
     // A goto that comes later can lead here.
-    if (auto *l = static_cast<const Label *>(n.decl); l->is_used || (l->is_address_taken && body.has_computed_goto))
+    if (auto *l = as<Label>(n.decl); l->is_used || (l->is_address_taken && body.has_computed_goto))
       is_live = has_labels = true;
     return statement(n.a);
   case NodeKind::IndirectGoto:
@@ -329,8 +329,11 @@ void Walker::statement(NodeId id) {
     is_live = false;
     return;
   case NodeKind::Return:
+  case NodeKind::CoReturn:
     operand(n.a);
     return end();
+  case NodeKind::CoroutineBody:
+    return statement(n.a);
   case NodeKind::LoopBody:
     statement(n.a);
     is_live |= continues.back().is_continue_reached;
@@ -349,7 +352,7 @@ void Walker::statement(NodeId id) {
   }
   case NodeKind::Declare: {
     operand(n.b), operand(n.a);
-    const Variable &v = *static_cast<const Variable *>(n.decl);
+    const Variable &v = *as<Variable>(n.decl);
     if (v.is_local)
       create(v.type);
     if (options.uninitialized && n.a == NodeId::None && v.type->isScalar() && !v.type.isVolatile() && v.is_local)
@@ -379,8 +382,11 @@ void Walker::run() {
   statement(body.root);
   const QualType result = f.type.element();
   const bool is_main = f.name && f.name->name == "main" && !f.parent;
-  const std::string kind = f.parent && f.parent->is_lambda ? "non-void lambda" : "non-void function";
-  if (options.return_type && is_live && !result->isVoid() && !is_main && !f.attrs.is_noreturn)
+  const bool returns_void = body.coroutine ? body.coroutine->fallthrough != NodeId::None : result->isVoid();
+  const std::string kind = f.parent && f.parent->is_lambda ? "non-void lambda"
+                           : body.coroutine                ? "non-void coroutine"
+                                                           : "non-void function";
+  if (options.return_type && is_live && !returns_void && !is_main && !f.attrs.is_noreturn)
     out.push_back({f.end_loc,
                    kind + (has_exit ? " does not return a value in all control paths" : " does not return a value"),
                    "return-type"});

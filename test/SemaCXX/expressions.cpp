@@ -13,6 +13,9 @@ enum class F { B1 };
 typedef int (*FP)(int);
 int ri(int);
 void pointers(int *p, char *c, S s, void *v, const int *cp, I *inc, int i, double d, E e, F f, FP fp, _Complex float cf) {
+  __builtin_clear_padding(p), __builtin_clear_padding(&s);
+  __builtin_clear_padding(cp); // expected-error {{read-only variable is not assignable}}
+  __builtin_clear_padding((S *)v); // expected-error {{argument to __builtin_clear_padding must be a pointer to a trivially-copyable type ('S *' invalid)}}
   p > 0; // expected-error {{ordered comparison between pointer and zero ('int *' and 'int')}}
   p == 1; // expected-error {{comparison between pointer and integer ('int *' and 'int')}}
   p < c; // expected-error {{comparison of distinct pointer types ('int *' and 'char *')}}
@@ -131,3 +134,15 @@ void pointers(int *p, char *c, S s, void *v, const int *cp, I *inc, int i, doubl
   extern int ae[];
   sizeof(ae); // expected-error {{invalid application of 'sizeof' to an incomplete type 'int[]'}}
 }
+namespace bound_functions {
+struct M { int f(); };
+struct Any { template <class T> Any(T); };
+void take(...);
+void t(M m) {
+  (m.*&M::f)();
+  Any a = m.*&M::f; // expected-error {{reference to non-static member function must be called}}
+  bool b = m.*&M::f; // expected-error {{reference to non-static member function must be called}}
+  take(m.*&M::f); // expected-error {{reference to non-static member function must be called}}
+  decltype(m.*&M::f) *c; // expected-error {{reference to non-static member function must be called}}
+}
+} // namespace bound_functions

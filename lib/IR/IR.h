@@ -216,6 +216,8 @@ struct CallInfo {
   bool no_inline = false, always_inline = false;
   // Must not become a tail call.
   bool no_tail = false;
+  // Must become one: a Ret of its result, or of nothing, follows.
+  bool must_tail = false;
   // Must stay in its function, whose frame it accesses, or have no copy.
   bool is_pinned = false;
   // Like setjmp: what lives after the call lives until the function returns.

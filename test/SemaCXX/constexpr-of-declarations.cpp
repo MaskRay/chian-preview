@@ -64,3 +64,18 @@ constexpr int k1 = k(); // expected-error {{constexpr variable 'k1' must be init
 struct U { V v; };
 constexpr U u1; constexpr U u2 = u1; // expected-error {{constexpr variable 'u2' must be initialized by a constant expression}}
 }
+
+consteval void t1();
+void t2();
+constexpr int t3(int);
+void t4() {
+  void t1(); // expected-error {{non-constexpr declaration of 't1' follows consteval declaration}}
+  consteval void t2(); // expected-error {{consteval declaration of 't2' follows non-constexpr declaration}}
+  constexpr int t3(int);
+}
+
+extern constexpr int ec1; // expected-error {{constexpr variable declaration must be a definition}}
+extern constexpr int ec2 = 1;
+extern "C" constexpr int ec3; // expected-error {{constexpr variable declaration must be a definition}}
+template <class T> extern constexpr T ec4; // expected-error {{constexpr variable declaration must be a definition}}
+void ec5() { extern constexpr int x; } // expected-error {{constexpr variable declaration must be a definition}}

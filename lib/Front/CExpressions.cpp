@@ -1,5 +1,5 @@
 //===- CExpressions.cpp - Expressions whose rules in C are others ---------===//
-#include "Front/Unit.h"
+#include "Front/References.h"
 #include "Support/SoftFloat.h"
 
 namespace lamvil::front {
@@ -28,7 +28,8 @@ NodeId Expressions::nameInC(const Cx &cx, const NameTree &n, SourceLoc loc, bool
       return f ? u.nodes.reference(cx, f, loc) : Bad;
     }
     if (!is_allowed)
-      return is_reserved ? cx.unsupported(loc, word()) : cx.fail(loc, "call to undeclared function " + word());
+      return is_reserved ? cx.unsupported(loc, word())
+                         : cx.follow(loc, "call to undeclared function " + word(), {n.id});
     // int name(), which later declarations have to match.
     const auto it = u.unseen.find(n.id);
     if (it != u.unseen.end() && it->second->kind == DeclKind::Function)
@@ -37,27 +38,29 @@ NodeId Expressions::nameInC(const Cx &cx, const NameTree &n, SourceLoc loc, bool
     f->linkage = Linkage::External;
     f->is_extern_inline = f->is_extern_c = f->is_hidden = true;
     f->typed = State::Known, f->scope = &u.global_names, f->order = u.num_orders;
+    u.redefineName(*f);
     u.unseen.emplace(n.id, f);
     return u.nodes.reference(cx, f, loc);
   }
   Decl *const d = u.lookup.entityOf(cx, *n.symbol);
   if (!d)
     return cx.follow(loc, "the declaration of " + word() + " is invalid");
+  u.operators.checkAvailable(cx, *d, loc);
   switch (d->kind) {
   case DeclKind::EnumConstant:
-    return u.nodes.constant(cx, static_cast<EnumConstant *>(d)->value, d->type, loc);
+    return u.nodes.constant(cx, as<EnumConstant>(d)->value, d->type, loc);
   case DeclKind::Variable:
-    if (auto &v = static_cast<Var &>(*d); !u.decls.typed(v) || (!v.is_local && !u.decls.update(v)) || !v.type)
+    if (auto &v = as<Var>(*d); !u.decls.typed(v) || (!v.is_local && !u.decls.update(v)) || !v.type)
       return cx.follow(loc, "the declaration of " + word() + " is invalid");
-    else if (v.alias != NodeId::None)
+    else if (v.alias() != NodeId::None)
       return u.operators.nameVariable(cx, v, loc);
     return u.nodes.reference(cx, d, loc);
   case DeclKind::Function:
-    if (auto &f = static_cast<Fn &>(*d); !u.decls.typed(f) || !u.decls.update(f))
+    if (auto &f = as<Fn>(*d); !u.decls.typed(f) || !u.decls.update(f))
       return cx.follow(loc, "the declaration of " + word() + " is invalid");
     return u.nodes.reference(cx, d, loc);
   default:
-    return cx.fail(loc, "unexpected type name " + word());
+    return cx.follow(loc, "unexpected type name " + word(), {n.id});
   }
 }
 
@@ -68,7 +71,7 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   case ExprKind::Name:
     return nameInC(cx, *e.name, loc, /*is_callee=*/false);
   case ExprKind::Unary: {
-    const NodeId a = check(cx, *e.a);
+    const NodeId a = check(cx, *e.a());
     if (e.op == Tok::Extension || a == Bad)
       return a;
     if (e.op != Tok::PlusPlus && e.op != Tok::MinusMinus)
@@ -76,39 +79,39 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return increment(cx, e.op, a, loc, /*is_postfix=*/false);
   }
   case ExprKind::Postfix:
-    return increment(cx, e.op, check(cx, *e.a), loc, /*is_postfix=*/true);
+    return increment(cx, e.op, check(cx, *e.a()), loc, /*is_postfix=*/true);
   case ExprKind::Conditional: {
-    const NodeId c = check(cx, *e.a);
+    const NodeId c = check(cx, *e.a());
     if (c == Bad)
       return Bad;
-    if (!e.b)
+    if (!e.b())
       return nodes.conditionalOrValue(cx, c, check(cx, *e.c), loc);
-    const NodeId a = check(cx, *e.b);
+    const NodeId a = check(cx, *e.b());
     return a == Bad ? Bad : nodes.conditional(cx, c, a, check(cx, *e.c), loc);
   }
   case ExprKind::Call: {
-    const NodeId callee = e.a->kind == ExprKind::Name && !isDependent(cx, e.a->mask)
-                              ? nameInC(cx, *e.a->name, cx.loc(e.a->extent), /*is_callee=*/true)
-                              : check(cx, *e.a);
+    const NodeId callee = e.a()->kind == ExprKind::Name && !isDependent(cx, e.a()->mask)
+                              ? nameInC(cx, *e.a()->name, cx.loc(e.a()->extent), /*is_callee=*/true)
+                              : check(cx, *e.a());
     SmallVector<NodeId> args;
-    if (callee == Bad || !checkList(cx, e.list, args))
+    if (callee == Bad || !checkList(cx, e.list(), args))
       return Bad;
     const SourceLoc callee_loc = cx.locOf(callee);
     return nodes.call(cx, callee, args, callee_loc ? callee_loc : loc);
   }
   case ExprKind::Subscript: {
-    const NodeId a = check(cx, *e.a);
-    if (a == Bad || e.list.size() != 1)
+    const NodeId a = check(cx, *e.a());
+    if (a == Bad || e.list().size() != 1)
       return a == Bad ? Bad : cx.fail(loc, "expected one subscript");
-    const NodeId index = check(cx, *e.list[0]);
+    const NodeId index = check(cx, *e.list()[0]);
     return index == Bad ? Bad : nodes.subscript(cx, a, index, cx.locOf(a));
   }
   case ExprKind::Member:
-    return nodes.member(cx, check(cx, *e.a), e.name->id, e.op == Tok::Arrow, loc);
+    return nodes.member(cx, check(cx, *e.a()), e.name->id, e.op == Tok::Arrow, loc);
   case ExprKind::Cast: {
     const size_t first_size = cx.state->pending_sizes.size();
     const QualType type = u.type_trees.of(cx, *e.type);
-    const NodeId a = type ? check(cx, *e.a) : Bad;
+    const NodeId a = type ? check(cx, *e.a()) : Bad;
     if (a != Bad && type->isRecord())
       nodes.tryComplete(type);
     return a == Bad ? Bad : withSizes(cx, nodes.explicitCast(cx, a, type, loc), first_size);
@@ -117,7 +120,7 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return compoundLiteral(cx, e, loc);
   case ExprKind::Offsetof: {
     QualType type = u.type_trees.of(cx, *e.type);
-    return type && nodes.requireComplete(cx, type, loc) ? offsetInC(cx, *e.a, type, loc) : Bad;
+    return type && nodes.requireComplete(cx, type, loc) ? offsetInC(cx, *e.a(), type, loc) : Bad;
   }
   case ExprKind::Character: {
     const std::string_view source = textOf(cx.base[e.extent.at]);
@@ -170,7 +173,7 @@ NodeId Expressions::offsetInC(const Cx &cx, const ExprTree &e, QualType &type, S
     return u.nodes.constant(cx, 0, size_type, loc);
   if (e.kind != ExprKind::Member && e.kind != ExprKind::Subscript)
     return cx.fail(loc, "invalid operand of offsetof");
-  NodeId offset = offsetInC(cx, *e.a, type, loc);
+  NodeId offset = offsetInC(cx, *e.a(), type, loc);
   if (offset == Bad)
     return Bad;
   if (e.kind == ExprKind::Member) {
@@ -186,7 +189,7 @@ NodeId Expressions::offsetInC(const Cx &cx, const ExprTree &e, QualType &type, S
     }
     return offset;
   }
-  NodeId index = u.nodes.rvalue(cx, check(cx, *e.list[0]));
+  NodeId index = u.nodes.rvalue(cx, check(cx, *e.list()[0]));
   if (index == Bad)
     return Bad;
   if (!type->isArray() || !cx.typeOf(index)->isInteger())
@@ -415,7 +418,7 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
       if (type->isAggregate() || type->isVector())
         return list(type, offset, e);
       // A scalar in braces.
-      Items own(e.list);
+      Items own(e.list());
       if (own.here && !object(type, offset, bit_field, own))
         return false;
       for (; own.here; own.next())
@@ -448,10 +451,10 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
 }
 
 bool InitializerReader::list(QualType type, uint64_t offset, const ExprTree &e) {
-  if (e.list.empty())
+  if (e.list().empty())
     return true;
-  Items items(e.list);
-  if (e.list.size() == 1 && isStringFor(type, *items.here)) {
+  Items items(e.list());
+  if (e.list().size() == 1 && isStringFor(type, *items.here)) {
     // char s[] = {"abc"};
     const NodeId string = stringInitializer(type, u.exprs.check(cx, *items.here));
     num_elements = type->count;
@@ -495,11 +498,14 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
     if (has_braces && items.atDesignator()) {
       const ExprTree &e = *items.here;
       const SourceLoc loc = cx.loc(e.extent);
-      if (!e.word || e.b)
+      if (e.b())
         return fail(loc, "array designator in the initializer of a structure");
       SmallVector<const Field *> path;
       if (!u.nodes.findField(r, e.word, path))
         return fail(loc, "no such field in '" + u.print(type) + "'");
+      u.operators.checkAvailable(cx, *path.back(), loc);
+      if (u.references)
+        u.references->choose(cx, loc, *path.back());
       index = path[0]->index;
       if (r.is_union && !is_first && !remove(offset, r.size))
         return false;
@@ -511,7 +517,7 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
       const Field *bits = path.back()->is_bit_field ? path.back() : nullptr;
       if (bits)
         at_offset -= bits->offset;
-      items.here = e.a;
+      items.here = e.a();
       if (inner->isArray() && inner->is_unbounded && !items.atDesignator() ? !flexible(inner, at_offset, items)
                                                                            : !designated(inner, at_offset, bits, items))
         return false;
@@ -530,6 +536,7 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
         return true;
       }
       const Field *f = r.fields[index];
+      u.operators.checkAvailable(cx, *f, items.here ? cx.loc(items.here->extent) : cx.locOf(first));
       const bool is_valid = f->type->isArray() && f->type->is_unbounded
                                 ? flexible(f->type, offset + f->offset, items)
                                 : object(f->type, offset + (f->is_bit_field ? 0 : f->offset),
@@ -555,10 +562,10 @@ bool InitializerReader::elements(QualType type, uint64_t offset, bool has_braces
     if (has_braces && items.atDesignator()) {
       const ExprTree &e = *items.here;
       const SourceLoc loc = cx.loc(e.extent);
-      if (!e.b)
+      if (!e.b())
         return fail(loc, "field designator in the initializer of an array");
       __int128 begin = 0, end = 0;
-      if (!u.exprs.constant(cx, *e.b, begin, "an array designator"))
+      if (!u.exprs.constant(cx, *e.b(), begin, "an array designator"))
         return false;
       end = begin;
       if (e.c && !u.exprs.constant(cx, *e.c, end, "an array designator"))
@@ -567,7 +574,7 @@ bool InitializerReader::elements(QualType type, uint64_t offset, bool has_braces
         return fail(loc, "array designator index is out of bounds");
       if (end - begin > 1 << 20)
         return cx.unsupported(loc, "large range of designators"), false;
-      items.here = e.a;
+      items.here = e.a();
       if (!designated(element, offset + uint64_t(begin) * size, nullptr, items, uint64_t(end - begin), size))
         return false;
       index = end;
@@ -594,11 +601,14 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
   while (items.atDesignator()) {
     const ExprTree &e = *items.here;
     const SourceLoc loc = cx.loc(e.extent);
-    if (!e.b) {
+    if (!e.b()) {
       SmallVector<const Field *> path;
       if (!type->isRecord() || !u.nodes.requireComplete(cx, type, loc) ||
           !u.nodes.findField(*type->record, e.word, path))
         return fail(loc, "no such field in '" + u.print(type) + "'");
+      u.operators.checkAvailable(cx, *path.back(), loc);
+      if (u.references)
+        u.references->choose(cx, loc, *path.back());
       for (const Field *f : path) {
         bit_field = f->is_bit_field ? f : nullptr;
         offset += bit_field ? 0 : f->offset;
@@ -606,7 +616,7 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
       }
     } else {
       __int128 begin = 0;
-      if (!u.exprs.constant(cx, *e.b, begin, "an array designator"))
+      if (!u.exprs.constant(cx, *e.b(), begin, "an array designator"))
         return false;
       if (e.c)
         return cx.unsupported(loc, "range in a nested designator"), false;
@@ -615,7 +625,7 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
       type = type.element();
       offset += uint64_t(begin) * sizeOf(type);
     }
-    items.here = e.a;
+    items.here = e.a();
   }
   // It replaces what was said about the object or its parts before.
   if (bit_field || isComplete(type))
@@ -650,7 +660,7 @@ NodeId InitializerReader::read(QualType &type, const ExprTree &e, SourceLoc loc)
   }
   if (isVariable(type)) {
     // C23: only {}.
-    if (!is_list || !e.list.empty())
+    if (!is_list || !e.list().empty())
       return cx.fail(loc, "a variable array may not be initialized");
     return u.nodes.add(cx, NodeKind::InitList, type.unqualified(), loc, NodeId::None, NodeId(cx.body().inits.size()),
                        NodeId(0));
@@ -712,7 +722,7 @@ NodeId Expressions::compoundLiteral(const Cx &cx, const ExprTree &e, SourceLoc l
     return Bad;
   if (type->isFunction() || type->isVoid() || isVariable(type))
     return cx.fail(loc, "compound literal has invalid type '" + u.print(type) + "'");
-  NodeId init = initializerInC(cx, type, *e.a, loc, /*is_exact=*/false);
+  NodeId init = initializerInC(cx, type, *e.a(), loc, /*is_exact=*/false);
   if (init == Bad)
     return Bad;
   if (!cx.node(init).is(NodeKind::InitList))

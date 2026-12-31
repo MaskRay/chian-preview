@@ -28,6 +28,8 @@ public:
     Block *getBlock() const { return b; }
     const Node *getIDom() const { return i_dom; }
     unsigned getLevel() const { return level; }
+    // In the preorder.
+    unsigned getPosition() const { return in; }
   };
 
 private:
@@ -111,7 +113,7 @@ public:
 // numerators where it has them, else an estimate from the kind of each
 // successor and from which edges leave the block's loop. Never zero.
 class BranchProbabilities {
-  std::vector<std::vector<double>> probabilities;
+  std::vector<SmallVector<double, 2>> probabilities;
 
 public:
   explicit BranchProbabilities(const LoopTree &lt);

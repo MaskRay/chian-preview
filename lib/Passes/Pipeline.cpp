@@ -194,14 +194,18 @@ PipelineResult Pipeline::run() {
       std::find_if(passes.begin(), passes.end(),
                    [](const std::string &pass) { return pass == "loop-vectorize" || pass == "strength-reduction"; }) -
       passes.begin();
+  // At -O0 only functions with always_inline are inlined.
+  const bool only_inlines = passes.size() == 1 && graph;
+  auto is_inlined = [&](uint32_t callee) { return !m.functions[callee].no_inline; };
   for (uint32_t i = 0; i != funcs.size() && result.error.empty(); ++i) {
     const uint32_t function = graph ? graph->order[i] : i;
     result.error = check(function, "the import");
-    if (result.error.empty())
+    if (result.error.empty() && (!only_inlines || std::ranges::any_of(funcs[function].imported_callees, is_inlined)))
       result.error = runOn(function, passes.first(num_early));
     if (graph && result.error.empty()) {
       Inliner(context).summarize(funcs[function]);
-      CallEffects(context).run(funcs[function]);
+      if (!only_inlines)
+        CallEffects(context).run(funcs[function]);
       context.arena.temp.reset();
       graph->recordReferences(funcs[function]);
     }

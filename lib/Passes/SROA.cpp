@@ -481,10 +481,33 @@ bool SROA::splitAll(Func &f, bool &again) {
   return changed;
 }
 
-// Lets the readers of a slot that only ever holds a copy of constant memory read that.
-bool SROA::readConstant(Func &f, OpId slot) {
-  OpId copy = OpId::None;
-  readers.clear(), markers.clear(), worklist.clear();
+// If the only write to `slot` copies a constant of at least its size, whoever reads the slot can read the constant.
+bool SROA::replaceByConstant(Func &f, OpId slot) {
+  // The bytes that the copy leaves are undefined, and so is what comes before it.
+  auto is_copy = [&](UseRef u) {
+    const Op &def = f[u.user];
+    if (def.opc != Opcode::Call || u.n)
+      return false;
+    const Intrinsic k = m.calls[def.extra].kind;
+    return k == Intrinsic::Strcpy || (isMemIntrinsic(k) && !f.constBits(f.operand(u.user, 3)));
+  };
+  OpId source = OpId::None;
+  for (UseRef u : f.uses(slot))
+    if (is_copy(u)) {
+      if (source != OpId::None)
+        return false;
+      source = f.operand(u.user, 1);
+    }
+  if (source == OpId::None || f[source].opc != Opcode::ConstSymbol)
+    return false;
+  const SymbolInfo &symbol = m.symbols[f[source].extra];
+  const uint64_t offset = f.symbolOffset(source), size = m.types[TypeId(f[slot].extra)].size;
+  if (!symbol.is_constant || !size || offset > symbol.size || symbol.size - offset < size)
+    return false;
+  const unsigned align = alignAt(symbol.align, offset);
+  const bool is_aligned = align >= (f[slot].flags & AlignMask);
+
+  readers.clear(), erased.clear(), worklist.clear();
   worklist.push(temp, slot);
   while (!worklist.empty()) {
     const OpId ptr = worklist.pop();
@@ -496,17 +519,16 @@ bool SROA::readConstant(Func &f, OpId slot) {
         readers.push(temp, u.user);
       } else if (def.opc == Opcode::Call) {
         const CallInfo &info = m.calls[def.extra];
-        const bool is_copy = info.kind == Intrinsic::Memcpy || info.kind == Intrinsic::Memmove;
         if (isLifetimeMarker(info.kind)) {
-          markers.push(temp, u.user);
-        } else if (is_copy && f.constBits(f.operand(u.user, 3))) {
-          return false;
-        } else if (is_copy && u.n == 1) {
+          erased.push(temp, u.user);
+        } else if (ptr == slot && is_copy(u)) {
+          erased.push(temp, u.user);
+          if (f.hasUses(u.user)) // The slot, from strcpy.
+            worklist.push(temp, u.user);
+        } else if (u.n && isMemIntrinsic(info.kind) && !f.constBits(f.operand(u.user, 3))) {
           readers.push(temp, u.user);
-        } else if ((is_copy || (info.kind == Intrinsic::Strcpy && !u.n && !f.hasUses(u.user))) && ptr == slot &&
-                   copy == OpId::None) {
-          copy = u.user;
-        } else if (info.writes || info.mayCapture(u.n)) {
+        } else if (info.mayCapture(u.n) || (info.writes && !(u.n && info.kind == Intrinsic::Strcpy)) ||
+                   !(is_aligned || isLibraryFunction(info.kind))) {
           return false;
         }
       } else {
@@ -514,14 +536,6 @@ bool SROA::readConstant(Func &f, OpId slot) {
       }
     }
   }
-  if (copy == OpId::None || f[f.operand(copy, 1)].opc != Opcode::ConstSymbol)
-    return false;
-  const OpId source = f.operand(copy, 1);
-  const SymbolInfo &symbol = m.symbols[f[source].extra];
-  const int64_t offset = f.symbolOffset(source);
-  if (!symbol.is_constant || offset < 0 || offset + m.types[TypeId(f[slot].extra)].size > symbol.size)
-    return false;
-  const unsigned align = alignAt(symbol.align, offset);
   for (OpId op : readers) {
     if (f[op].opc == Opcode::Load) {
       f[op].flags = (f[op].flags & ~unsigned(AlignMask)) | std::min<unsigned>(f[op].flags & AlignMask, align);
@@ -529,9 +543,11 @@ bool SROA::readConstant(Func &f, OpId slot) {
       f[op].extra = m.getMemIntrinsic(info.kind, info.dst_align, align);
     }
   }
-  f.erase(copy);
-  for (OpId op : markers)
+  for (OpId op : erased) {
+    if (f.hasUses(op))
+      f.replaceAllUses(op, slot);
     f.erase(op);
+  }
   debug_records.clear();
   if (f.hasRecords())
     f.takeAddressRecords(slot, debug_records);
@@ -553,7 +569,7 @@ bool SROA::run(Func &f) {
       break;
     bool reads_constants = false;
     for (OpId slot : mem2reg.slots)
-      reads_constants |= readConstant(f, slot);
+      reads_constants |= replaceByConstant(f, slot);
     if (reads_constants) {
       changed = again = true;
       continue;

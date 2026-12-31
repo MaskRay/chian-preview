@@ -1,0 +1,103 @@
+// What is read behind an error.
+// RUN: %S/Inputs/verify.py %s -std=c++20
+template <class T> concept C = true;
+struct S {
+  int a, b;
+};
+// The member of the local class is checked when the function around it has failed.
+void f() {
+  static auto [m, k] = S();
+  struct R {
+    int f() { return m; }
+  };
+  int i;
+  i.x; // expected-error {{member reference base type 'int' is not a structure or union}}
+}
+void g() {
+  C decltype(1) a = 1;      // expected-error {{expected 'auto' or 'decltype(auto)' after concept name}}
+  C<> decltype(1 + 1) b = 1; // expected-error {{expected 'auto' or 'decltype(auto)' after concept name}}
+  C decltype(auto) c = 1;
+}
+C decltype(1) d = 1; // expected-error {{expected 'auto' or 'decltype(auto)' after concept name}}
+C decltype(1) h();   // expected-error {{expected 'auto' or 'decltype(auto)' after concept name}}
+template <class T> void i() {
+  C decltype(T()) a = 1; // expected-error {{expected 'auto' or 'decltype(auto)' after concept name}}
+}
+// A constructor with an error is found in its class, though it is none of the members.
+namespace constructors {
+struct B {
+  B() : a(1) ), b(2), a(3) {} // expected-error {{expected '{'}}
+};
+struct N : B {};
+N n;
+struct D {
+  D(int) : a(1) ), b(2) {} // expected-error {{expected '{'}}
+};
+struct E : D {
+  using D::D;
+} e(1);
+template <class T> struct X {
+  X(const X &);
+};
+template <class T> X<T>::X(const char *&other) {} // expected-error {{does not match any declaration in 'constructors::X<T>'}}
+X<int> f(X<int> x) { return x; }
+struct Y {
+  Y(const Y &);
+};
+Y::Y(const char *&other) {} // expected-error {{out-of-line definition of 'Y' does not match any declaration in 'constructors::Y'}}
+Y f(Y y) { return y; }
+} // namespace constructors
+// Friends without a type.
+struct F {
+  friend; // expected-error {{a type specifier is required for all declarations}}
+  int n;
+};
+template <class T> struct G {
+  friend [[]]; // expected-error {{a type specifier is required for all declarations}}
+};
+G<int> g_of_int;
+// Definitions in the underlying type of an enumeration.
+enum class E1 : int
+enum class E1 : int { a1 }; // expected-error {{'E1' cannot be defined in a type specifier}}
+enum class E2 : struct S2 {}; // expected-error {{'S2' cannot be defined in a type specifier}}
+struct WithBitFields {
+  enum E3 : int { a3 } b : 3;
+  E3 c : 2;
+  enum : unsigned { d };
+};
+// A requires clause without a function.
+struct R {
+  m1 requires true; // expected-error 1+ {{}}
+};
+// Members of what the builtin templates make.
+template <class T, T... I> struct Sequence {
+  static const int size = sizeof...(I);
+  using type = T;
+};
+__make_integer_seq<Sequence, int, 3>::nothing n1; // expected-error {{no type named 'nothing' in 'Sequence<int, 0, 1, 2>'}}
+int n2 = __make_integer_seq<Sequence, int, 3>::m; // expected-error {{no member named 'm' in 'Sequence<int, 0, 1, 2>'}}
+__type_pack_element<1, int, Sequence<int>>::nothing n3; // expected-error {{no type named 'nothing' in 'Sequence<int>'}}
+__make_integer_seq<Sequence, int, 3>::type n4 = __make_integer_seq<Sequence, int, 3>::size;
+// Other templates in the place of one of a class.
+namespace others {
+template <class T> int variable;    // expected-note 0+{{}}
+template <class T> void function(); // expected-note 0+{{}}
+template <class T> using alias = T; // expected-note 0+{{}}
+template <class T> concept concepts = true; // expected-note 0+{{}}
+} // namespace others
+template <class T> struct others::variable {}; // expected-error {{redefinition of 'variable' as different kind of symbol}}
+template <class T> struct others::function {}; // expected-error {{redefinition of 'function' as different kind of symbol}}
+template <class T> struct others::alias {};    // expected-error {{redefinition of 'alias' as different kind of symbol}}
+template <class T> struct others::concepts {}; // expected-error {{redefinition of 'concepts' as different kind of symbol}}
+// Without the ";" the next declaration was looked at as a part of this one.
+namespace semicolons {
+template <int N> struct A {};
+A<3> a1 A<4> a2; // expected-error {{expected ';'}}
+struct B {} A<5> a3; // expected-error {{expected ';' after struct}}
+A<4> *p2 = &a2;
+A<5> *p3 = &a3;
+} // namespace semicolons
+// The enumerators of an enumeration that is only tried.
+void tries_enum() {
+  int enum class E3 { a, b }; // expected-error {{cannot combine with previous 'int' declaration specifier}}
+}

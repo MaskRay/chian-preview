@@ -42,6 +42,8 @@ bool foldBinary(NodeKind op, const ConstantValue &a, const ConstantValue &b, Qua
 
 // Whether `out`, the wrapped result of foldBinary for numbers of a signed type, is not the exact one.
 bool overflows(NodeKind op, const ConstantValue &a, const ConstantValue &b, const ConstantValue &out);
+// Whether constant expressions of the standard cannot have the result of a Shl.
+bool losesBits(const Node &shift, const ConstantValue &a, const ConstantValue &b, QualType type);
 // Whether `out`, the result of foldBinary for floating-point numbers of the type `type`, has a value but is no constant
 // expression: that of a division by zero, and NaN.
 bool isUndefined(NodeKind op, const ConstantValue &b, const ConstantValue &out, QualType type);
@@ -66,7 +68,8 @@ bool isPure(const Body &body, NodeId n);
 // Evaluates nodes without side effects.
 class Evaluator {
   const Body &body;
-  // Signed numbers that overflow are no constant.
+  // C++: numbers with a sign that overflow are no constant, and neither are the results of reinterpret_cast and
+  // addresses outside of an object.
   const bool checks_overflow;
   // What __builtin_constant_p does not know yet is no constant.
   const bool is_final;

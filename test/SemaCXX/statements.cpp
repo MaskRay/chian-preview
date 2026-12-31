@@ -18,6 +18,14 @@ struct Ctor {
   Ctor() { return 1; } // expected-error {{constructor 'Ctor' should not return a value}}
   ~Ctor() { return 1; } // expected-error {{destructor '~Ctor' should not return a value}}
 };
+struct VoidCtor {
+  VoidCtor() { return v(); } // expected-error {{constructor 'VoidCtor' must not return void expression}}
+  VoidCtor(int) { return; }
+};
+template <class T> struct VoidDtor {
+  ~VoidDtor() { return T(); } // expected-error {{destructor '~VoidDtor' must not return void expression}}
+};
+VoidDtor<void> void_dtor;
 void sw(int i, long l, S s, double d, bool b) {
   switch (i) {
   case 1:
@@ -167,4 +175,62 @@ void names() {
   struct Later { int x; } l;
   p = &l;
   p->x = 1;
+}
+struct CtorTry {
+  CtorTry() try {
+    return;
+  } catch (...) {
+    auto f = [] { return 1; };
+    struct L { void g() { return; } };
+    try {} catch (...) { return; } // expected-error {{return in the catch of a function try block of a constructor is illegal}}
+    return; // expected-error {{return in the catch of a function try block of a constructor is illegal}}
+  }
+  CtorTry(int) {
+    try {} catch (...) { return; }
+  }
+  CtorTry(double);
+  ~CtorTry() try {} catch (...) { return; }
+};
+CtorTry::CtorTry(double) try {} catch (...) {
+  return; // expected-error {{return in the catch of a function try block of a constructor is illegal}}
+}
+template <class T> struct TmplCtorTry {
+  TmplCtorTry() try {} catch (...) {
+    return; // expected-error {{return in the catch of a function try block of a constructor is illegal}}
+  }
+};
+namespace InitStmt {
+int i;
+enum class E {};
+} // namespace InitStmt
+void init_statements() {
+  if (using T = int; T x = 1)
+    ;
+  for (using T = int; false;)
+    ;
+  if (using InitStmt::i; false) {} // expected-error {{expected '='}}
+  if (using enum InitStmt::E; false) {} // expected-error {{expected '='}}
+  for (using InitStmt::i; false;) {} // expected-error {{expected '='}}
+  switch (using InitStmt::i; 0) { default: break; } // expected-error {{expected '='}}
+}
+void asm_strings() {
+  asm(L""); // expected-error {{cannot use wide string literal in 'asm'}}
+  asm(u8""); // expected-error {{cannot use unicode string literal in 'asm'}}
+  asm("x"_s); // expected-error {{string literal with user-defined suffix cannot be used here}}
+}
+struct Incomplete;
+extern Incomplete incomplete;
+void asm_operands() {
+  asm("" : : "m"(asm_strings));
+  asm("" : : "m"(incomplete)); // expected-error {{dereference of pointer to incomplete type 'Incomplete'}}
+}
+void condition_types() {
+  int a[2] = {1, 2};
+  typedef int (&ref)[2];
+  if (ref r = a) {}
+  typedef int arr[2];
+  if (arr x = {1, 2}) {} // expected-error {{an array type is not allowed here}}
+  typedef void fn();
+  if (fn cfn = 0) {} // expected-error {{a function type is not allowed here}}
+  while (int cfn2() = 0) {} // expected-error {{a function type is not allowed here}}
 }

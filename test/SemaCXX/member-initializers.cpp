@@ -76,3 +76,11 @@ P<A> pb(1);
 struct V : virtual A {
   V() : A(1), A(2) {} // expected-error {{multiple initializations given for base 'A}}
 };
+// Only constructors have them.
+int no_constructor() : a(1) { return 0; } // expected-error {{only constructors take base initializers}}
+template <class T> struct N : A {
+  N() try : A(1) {} catch (...) {}
+  N(int) : N() {}
+  ~N() : A(1) {} // expected-error {{only constructors take base initializers}}
+  int f() try : A(1) { return 0; } catch (...) { return 1; } // expected-error {{only constructors take base initializers}}
+};

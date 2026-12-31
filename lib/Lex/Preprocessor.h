@@ -53,7 +53,7 @@ struct PreprocessorOptions {
   LangOptions lang;
   // Defines and undefines of the command line, as directives.
   std::string predefines, command_line;
-  std::vector<std::string> includes, quote_directories;
+  std::vector<std::string> includes, quote_directories, embed_directories;
   std::vector<IncludeDirectory> directories;
   bool exceptions = true, rtti = true;
 };
@@ -95,6 +95,17 @@ class Preprocessor {
     void clear();
     void add();
   };
+  // What follows #embed, and is in the parentheses of __has_embed.
+  struct Embed {
+    std::string name;
+    // Null if it is not found.
+    SourceText *file;
+    // What offset and limit leave of the file.
+    std::string_view data;
+    Tokens prefix, suffix, if_empty;
+    // The first parameter that is not known.
+    std::string unknown;
+  };
 
   const PreprocessorOptions &options;
   Diagnostics &diags;
@@ -117,6 +128,8 @@ class Preprocessor {
   // Of the last token that was read.
   bool is_from_replacement = false;
   bool is_collecting_arguments = false;
+  // Not in the parameters of #embed.
+  bool allows_defined = true;
   // The parenthesis after the last arguments that were collected.
   SourceLoc arguments_end = 0;
   Identifier *id_defined, *id_va_args, *id_va_opt;
@@ -139,8 +152,11 @@ class Preprocessor {
   // Returns false if there is no header name. `loc` is for errors.
   bool headerName(std::string &name, bool &is_angled);
   SourceText *findHeader(const std::string &name, bool is_angled, bool is_next);
+  SourceText *findEmbedded(SourceLoc loc, const std::string &name, bool is_angled);
+  // Reads the name of a file and the parameters up to `end`. Returns false after an error.
+  bool embedOperands(SourceLoc loc, Tok end, Embed &e);
+  void embed(SourceLoc loc);
   void beginConditional(SourceLoc loc, bool value);
-  void elseDirective(SourceLoc loc);
   void endConditional(SourceLoc loc);
   // Skips to the branch that is used or the end.
   void skipGroups();
@@ -207,6 +223,9 @@ struct PredefineOptions {
   bool target_os = true;
 };
 std::string predefinedMacros(const PredefineOptions &options);
+
+// Without those at both ends, as in __name__.
+std::string_view withoutUnderscores(std::string_view name);
 
 // The value of __has_feature(name) and its like. `scope` is empty without "::".
 uint32_t hasFeature(const PreprocessorOptions &options, BuiltinMacro kind, std::string_view scope,

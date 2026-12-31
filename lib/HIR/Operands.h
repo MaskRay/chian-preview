@@ -34,6 +34,16 @@ template <class F> void forEachOperand(const Body &b, const Node &n, F f) {
     visitAll(i.placement);
     return visit(i.count, i.init, i.filler);
   }
+  case NodeKind::Await: {
+    const AwaitInfo &i = b.awaits[uint32_t(n.a)];
+    return visit(i.awaiter, i.ready, i.suspend, i.resume);
+  }
+  case NodeKind::CoroutineBody: {
+    const Coroutine &c = *b.coroutine;
+    visitAll(c.placement), visitAll(c.params);
+    visit(c.failure, c.promise_declaration, c.return_object, c.result, c.initial_suspend);
+    return visit(n.a, c.fallthrough, c.unhandled_exception, c.final_suspend);
+  }
   case NodeKind::Asm:
     for (std::span<AsmOperand> operands : {b.assembly[uint32_t(n.a)].outputs, b.assembly[uint32_t(n.a)].inputs})
       for (const AsmOperand &o : operands)
@@ -117,6 +127,7 @@ template <class F> void forEachOperand(const Body &b, const Node &n, F f) {
   case NodeKind::Return:
   case NodeKind::DestroyLater:
   case NodeKind::GuardedInit:
+  case NodeKind::CoReturn:
     return visit(n.a);
   // No operands, or an owner that visits them.
   case NodeKind::IntConst:

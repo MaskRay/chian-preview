@@ -1,6 +1,7 @@
 //===- Unit.cpp - Errors, and one file from its tokens to the client ------===//
 #include "Front/Unit.h"
 #include "Front/Parser.h"
+#include "Front/References.h"
 #include <sys/resource.h>
 
 namespace lamvil::front {
@@ -27,15 +28,14 @@ void Errors::note(SourceLoc at, std::string text) {
 }
 
 void Errors::unsupported(SourceLoc at, std::string feature) {
-  if (std::exchange(has_failed, true))
-    return;
-  if (!is_quiet)
+  // Also in a quiet context: what clang supports is no substitution failure.
+  if (!std::exchange(has_failed, true))
     u->unsupported(at, std::move(feature));
 }
 
 void Errors::silence() {
   has_failed = is_silent = true;
-  if (u && is_quiet)
+  if (is_quiet)
     u->num_doubts += u->hasErrors();
 }
 
@@ -43,6 +43,13 @@ void Errors::begin() { num_doubts = is_quiet ? 0 : u->num_doubts; }
 
 void Errors::follow(SourceLoc at, std::string message) {
   if (u && u->hasErrors())
+    silence();
+  else
+    report(at, std::move(message));
+}
+
+void Errors::follow(SourceLoc at, std::string message, Subjects about, bool is_lookup) {
+  if (!has_failed && !is_quiet && u->hasErrors() && u->isAnyBroken(about, is_lookup))
     silence();
   else
     report(at, std::move(message));
@@ -81,49 +88,38 @@ Unit::Unit(const ParserOptions &options, Diagnostics &diags, Arena &arena, Ident
   types.has_noexcept_types = since(LangOptions::CXX17);
   if (!options.lang.isCXX() && since(LangOptions::C23))
     types.is_same_tag = [this](QualType a, QualType b) { return decls.isSameTag(a, b, /*is_anonymous=*/false); };
+  pushed_attributes.push({});
+  if (options.has_references)
+    references = std::make_unique<References>(*this);
   client.prepare_name = [this](const Entity &e) { encoding.constraintsOf(e); };
-  client.define_class = [this](const Record &r) { decls.complete(static_cast<Class &>(const_cast<Record &>(r))); };
+  client.define_class = [this](const Record &r) { decls.complete(as<Class>(const_cast<Record &>(r))); };
   client.find_definition = [this](const Function &f) {
-    Fn &fn = static_cast<Fn &>(const_cast<Function &>(f));
+    Fn &fn = as<Fn>(const_cast<Function &>(f));
     decls.typed(fn);
     readDefinitions(fn.tree);
     decls.update(fn);
   };
 }
 
-// The type of an expression with an error, or a name in the quotes that is broken, if the message says that something
-// is missing or does not fit: it can be the declaration with the error.
-bool Unit::follows(std::string_view message) const {
-  if (message.find("<dependent type>") != message.npos)
-    return true;
-  constexpr std::string_view beginnings[] = {
-      "no matching",     "no suitable",     "no member named", "no type named",
-      "call to ",        "calling a ",      "out-of-line",     "explicit instantiation of '",
-      "unexpected type", "too few template"};
-  if ((broken.empty() && broken_classes.empty()) ||
-      std::ranges::none_of(beginnings, [&](std::string_view s) { return message.starts_with(s); }))
+bool Unit::isAnyBroken(Subjects about, bool is_lookup) const {
+  if (broken.empty() && (is_lookup || broken_classes.empty()))
     return false;
-  const bool is_lookup = message.starts_with("no member named") || message.starts_with("no type named");
-  bool is_quoted = false;
-  for (size_t i = 0; i != message.size();) {
-    is_quoted ^= message[i] == '\'';
-    size_t end = i;
-    while (end != message.size() && isIdentifierBody(message[end]))
-      ++end;
-    if (end == i) {
-      ++i;
-      continue;
+  return std::ranges::any_of(about, [&](const Subject &s) {
+    const std::string text = s.type ? print(s.type) : std::string(s.name);
+    // Also the names in the arguments of a template.
+    for (size_t i = 0, end; i < text.size(); i = end + 1) {
+      for (end = i; end != text.size() && isIdentifierBody(text[end]);)
+        ++end;
+      const std::string_view word = std::string_view(text).substr(i, end - i);
+      if (end != i && (broken.contains(word) || (!is_lookup && broken_classes.contains(word))))
+        return true;
     }
-    const std::string_view word = message.substr(i, end - i);
-    if (is_quoted && (broken.contains(word) || (!is_lookup && broken_classes.contains(word))))
-      return true;
-    i = end;
-  }
-  return false;
+    return false;
+  });
 }
 
-void Unit::error(SourceLoc loc, std::string message, bool may_follow) {
-  if (may_follow && hasErrors() && follows(message))
+void Unit::error(SourceLoc loc, std::string message) {
+  if (hasErrors() && message.find(unknown_type) != message.npos)
     return loud.silence();
   diags.error(loc, std::move(message));
 }
@@ -135,10 +131,13 @@ void Unit::unsupported(SourceLoc loc, std::string feature) {
   diags.unsupported(loc, std::move(feature));
 }
 
-Unit::~Unit() = default;
+Unit::~Unit() {
+  for (Function *f : with_bodies)
+    delete std::exchange(f->body, nullptr);
+}
 
 void Unit::run() {
-  addBuiltins(identifiers);
+  addBuiltins(identifiers, options.lang);
   builtins.addPredefined();
   builtins.declareOperatorsNew();
   templates.addBuiltinTemplates();
@@ -149,6 +148,8 @@ void Unit::run() {
   parser.run();
   if (!parser.hasStopped())
     finish();
+  if (references)
+    references->send();
   // Never accept what has no message by mistake.
   if (loud.is_silent && !diags.has_failed && !diags.num_earlier)
     diags.unsupported(0, "a declaration that failed without a message");

@@ -110,12 +110,16 @@ template <class Fn> ComplexValue FunctionLowering::select(const Node &n, Fn fn) 
 
 template <class Fn> void FunctionLowering::statementExpression(const Node &n, Fn fn) {
   const BlockId outer_conditional = std::exchange(conditional_block, BlockId::None);
+  const uint32_t count = cleanups.size(), outer_before = std::exchange(num_before_expression, ~0u);
+  open_expressions.push_back({uint32_t(body[n.a].a), count, std::min(outer_before, count)});
   const auto outer = enterBlock(body[n.a]);
   requireBlock();
   if (n.b != NodeId::None)
     fn(n.b);
   leaveBlock(outer);
   requireBlock();
+  open_expressions.pop_back();
+  num_before_expression = outer_before;
   conditional_block = outer_conditional;
 }
 
@@ -568,6 +572,8 @@ ComplexValue FunctionLowering::complex(NodeId id) {
   case NodeKind::Conditional:
   case NodeKind::ConditionalOrValue:
     return select(n, [&](NodeId arm) { return complex(arm); });
+  case NodeKind::Await:
+    return awaitComplex(n);
   case NodeKind::Comma:
     discard(n.a);
     requireBlock();
@@ -585,6 +591,8 @@ ComplexValue FunctionLowering::complex(NodeId id) {
     return loadComplex(callForObject(n, nullptr));
   case NodeKind::VAArg:
     return loadComplex({{vaArg(n), 0}, n.type, std::min(8u, alignOf(n.type))});
+  case NodeKind::BuiltinCall:
+    return loadComplex({{builtin(n), 0}, n.type, alignOf(n.type)});
   default:
     fail("complex expression");
     return {undefined(l.valueType(n.type.element())), undefined(l.valueType(n.type.element()))};
@@ -688,7 +696,7 @@ Address FunctionLowering::pointer(NodeId id) {
   case NodeKind::Decay:
   case NodeKind::AddressOf:
     if (body[n.a].type->isFunction() && body[n.a].is(NodeKind::DeclRef))
-      return {entityAddress(*static_cast<const Entity *>(body[n.a].decl)), 0};
+      return {entityAddress(*as<Entity>(body[n.a].decl)), 0};
     if (body[n.a].isLValue() || !body[n.a].type->isAggregate())
       return lvalue(n.a).address;
     return aggregate(n.a).address;
@@ -731,10 +739,10 @@ Place FunctionLowering::lvalue(NodeId id) {
   switch (n.kind) {
   case NodeKind::DeclRef: {
     if (n.decl->kind != DeclKind::Variable) {
-      p.address.base = entityAddress(*static_cast<const Entity *>(n.decl));
+      p.address.base = entityAddress(*as<Entity>(n.decl));
       return p;
     }
-    const Variable &v = *static_cast<const Variable *>(n.decl);
+    const Variable &v = *as<Variable>(n.decl);
     p.address.base = v.is_local ? slotOf(v) : entityAddress(v);
     p.align = v.is_local && !isVariable(v.type) ? alignOfSlot(v)
               : isComplete(v.type)              ? std::max(alignOf(v.type), v.attrs.align)
@@ -746,7 +754,7 @@ Place FunctionLowering::lvalue(NodeId id) {
     p.align = body.strings[uint32_t(n.a)].char_size;
     return p;
   case NodeKind::CompoundLiteral: {
-    const Variable &v = *static_cast<const Variable *>(n.decl);
+    const Variable &v = *as<Variable>(n.decl);
     p.align = alignOfSlot(v);
     p.address.base = v.is_local ? slotOf(v) : entityAddress(v);
     if (v.is_temporary)
@@ -759,12 +767,11 @@ Place FunctionLowering::lvalue(NodeId id) {
   case NodeKind::Deref:
     p.address = pointer(n.a);
     p.may_alias = mayAlias(n.a);
-    p.align =
-        n.type->isFunction() || n.type->isVoid() || (!isComplete(n.type) && !n.type->isArray()) ? 1 : alignOf(n.type);
+    p.align = n.type->isFunction() || n.type->isVoid() || !isComplete(elementOf(n.type)) ? 1 : alignOf(n.type);
     p.align = std::min(p.align, alignOfMember(n.a));
     return p;
   case NodeKind::Member: {
-    const Field &field = *static_cast<const Field *>(n.decl);
+    const Field &field = *as<Field>(n.decl);
     const Place record = body[n.a].isLValue() ? lvalue(n.a) : aggregate(n.a);
     if (record.isAtomic())
       l.fail("member of an atomic record");
@@ -816,6 +823,8 @@ Place FunctionLowering::lvalue(NodeId id) {
   case NodeKind::FullExpr:
     fullExpression(n, [&](NodeId e) { p = lvalue(e); });
     return p;
+  case NodeKind::Await:
+    return awaitPlace(n);
   case NodeKind::Comma:
     discard(n.a);
     requireBlock();
@@ -888,6 +897,8 @@ Place FunctionLowering::aggregate(NodeId id) {
                      }).real;
     return p;
   }
+  case NodeKind::Await:
+    return awaitPlace(n);
   case NodeKind::Comma:
     discard(n.a);
     requireBlock();
@@ -914,6 +925,8 @@ Place FunctionLowering::aggregate(NodeId id) {
   }
   case NodeKind::VAArg:
     return {{vaArg(n), 0}, n.type, std::min(8u, alignOf(n.type))};
+  case NodeKind::BuiltinCall:
+    return {{builtin(n), 0}, n.type, alignOf(n.type)};
   case NodeKind::Member:
   case NodeKind::CompoundLiteral:
     return lvalue(id);
@@ -967,6 +980,8 @@ void FunctionLowering::aggregateInto(NodeId id, const Place &to) {
       offset = arithmetic(Opcode::Shl, offset, longInteger(1));
     return storeValue(arithmetic(Opcode::Add, loadValue(l.i64, address, 8), offset), address, 8);
   }
+  case NodeKind::Await:
+    return awaitInto(n, to);
   case NodeKind::Comma:
     discard(n.a);
     requireBlock();
@@ -989,8 +1004,7 @@ void FunctionLowering::aggregateInto(NodeId id, const Place &to) {
     return initialize(member, n.a);
   }
   case NodeKind::Load:
-    if (!l.options.is_cxx && body[n.a].is(NodeKind::CompoundLiteral) &&
-        static_cast<const Variable *>(body[n.a].decl)->is_local)
+    if (!l.options.is_cxx && body[n.a].is(NodeKind::CompoundLiteral) && as<Variable>(body[n.a].decl)->is_local)
       return initialize(to, body[n.a].a);
     break;
   default:
@@ -1001,7 +1015,7 @@ void FunctionLowering::aggregateInto(NodeId id, const Place &to) {
 
 // The object of a CompoundLiteral that is a temporary, and its destructor.
 void FunctionLowering::initializeTemporary(const Node &n, const Place &to) {
-  const Variable &v = *static_cast<const Variable *>(n.decl);
+  const Variable &v = *as<Variable>(n.decl);
   if (!v.is_local && !v.has_dynamic_init)
     return;
   if (v.is_local && !v.is_extended)
@@ -1014,9 +1028,9 @@ void FunctionLowering::initializeTemporary(const Node &n, const Place &to) {
     return;
   if (!v.is_extended)
     return pushDestroy(v.type, to.address, true);
-  // Until the end of the full-expression only exceptions destroy it.
+  // Until the end of the full-expression only exceptions and jumps destroy it.
   Cleanup c{.kind = Cleanup::Destroy, .scope = scope};
-  c.is_normal = false, c.is_unwinding = true;
+  c.is_normal = false, c.is_unwinding = true, c.is_jumping = true;
   c.type = v.type, c.address = to.address;
   extended.push_back(pushCleanup(std::move(c)));
 }
@@ -1024,8 +1038,13 @@ void FunctionLowering::initializeTemporary(const Node &n, const Place &to) {
 void FunctionLowering::initialize(const Place &to, NodeId init) {
   const Node &n = body[init];
   Place object = to;
-  if (object.isAtomic())
+  if (object.isAtomic()) {
     object.type = object.type.element();
+    // The padding is compared, too.
+    const QualType number = object.type->isComplex() ? object.type.element() : object.type;
+    if (dataSizeOf(object.type) != sizeOf(to.type) || number->kind == HK::LongDouble)
+      setMemory(materialize(to.address), integer(l.i8, 0), longInteger(sizeOf(to.type)), to.align);
+  }
   if (n.is(NodeKind::FullExpr))
     return fullExpression(n, [&](NodeId e) { initialize(to, e); });
   if (n.is(NodeKind::InitList))
@@ -1048,9 +1067,7 @@ void FunctionLowering::initialize(const Place &to, NodeId init) {
 
 void FunctionLowering::initializeList(const Place &to, const Node &list) {
   std::span<const Init> inits = body.initsOf(list);
-  uint64_t size = sizeOf(list.type);
-  if (l.options.is_cxx && list.type->isRecord())
-    size = list.type->record->is_empty ? 0 : list.type->record->data_size;
+  const uint64_t size = dataSizeOf(list.type);
   const size_t num_opaque = opaque_values.size();
   std::vector<size_t> parts;
   if (list.a != NodeId::None)
@@ -1084,15 +1101,15 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
     if (l.options.is_cxx)
       nullMemberPointers(to, list.type);
   }
-  const bool may_unwind = l.options.is_cxx && l.options.exceptions && inits.size() > 1;
+  const bool may_leave = l.options.is_cxx && canLeaveExpressions() && inits.size() > 1;
   const QualType element = elementOf(list.type);
   // How many elements of the array exist. They have one cleanup, which runs after those of all temporaries.
   OpId num_done = OpId::None;
-  if (may_unwind && list.type->isArray() && needsDestructor(element)) {
+  if (may_leave && list.type->isArray() && needsDestructor(element)) {
     num_done = newSlot(l.i64, 8);
     storeValue(longInteger(0), num_done, 8);
     Cleanup c{.kind = Cleanup::DestroyElements, .scope = scope};
-    c.is_normal = false, c.is_unwinding = true;
+    c.is_normal = false, c.is_unwinding = true, c.is_jumping = true;
     c.type = element, c.address = {materialize(to.address), 0}, c.value = num_done;
     parts.push_back(cleanups.size());
     pushCleanup(std::move(c));
@@ -1112,7 +1129,7 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
     initialize(p, i.value);
     requireBlock();
     // Until the whole object belongs to someone.
-    if (!may_unwind || !needsDestructor(v.type) || &i == &inits.back())
+    if (!may_leave || !needsDestructor(v.type) || &i == &inits.back())
       continue;
     if (num_done != OpId::None) {
       storeValue(longInteger((i.offset + sizeOf(v.type)) / sizeOf(element)), num_done, 8);
@@ -1176,11 +1193,11 @@ OpId FunctionLowering::scalar(NodeId id) {
   case NodeKind::MemberConstant: {
     if (!n.decl)
       return longInteger(-1);
-    const auto &field = *static_cast<const Field *>(targetOf(const_cast<Decl *>(n.decl)));
+    const auto &field = *as<Field>(targetOf(const_cast<Decl *>(n.decl)));
     return longInteger(int64_t(field.offset) + int32_t(uint32_t(n.b)));
   }
   case NodeKind::VTableAddress: {
-    const auto &r = static_cast<const Record &>(*n.decl);
+    const auto &r = as<Record>(*n.decl);
     return symbolAddress(l.tableSymbol(r), 8 * l.groupOf(r).addressPoint(vtablePointers(r)[uint32_t(n.a)].base));
   }
   case NodeKind::AdjustMemberPointer: {
@@ -1284,6 +1301,8 @@ OpId FunctionLowering::scalar(NodeId id) {
     [[fallthrough]];
   case NodeKind::ConditionalOrValue:
     return select(n, [&](NodeId arm) { return ComplexValue{scalar(arm), OpId::None}; }).real;
+  case NodeKind::Await:
+    return awaitScalar(n);
   case NodeKind::Comma:
     discard(n.a);
     requireBlock();
@@ -1307,7 +1326,7 @@ OpId FunctionLowering::scalar(NodeId id) {
     return v;
   }
   case NodeKind::LabelAddress:
-    return f.getConst(Opcode::ConstInt, l.ptr, static_cast<const Label *>(n.decl)->number);
+    return f.getConst(Opcode::ConstInt, l.ptr, as<Label>(n.decl)->number);
   case NodeKind::InitList: {
     // A vector.
     const Place p = temporary(n.type);
@@ -1363,6 +1382,8 @@ void FunctionLowering::discard(NodeId id) {
     break;
   case NodeKind::MemberConstant:
     return;
+  case NodeKind::Await:
+    return awaitNothing(n);
   case NodeKind::Comma:
     discard(n.a);
     requireBlock();

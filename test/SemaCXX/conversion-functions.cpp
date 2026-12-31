@@ -128,3 +128,24 @@ void g(A<V> a, B<V> b, C<V> c) {
 }
 } // namespace N
 } // namespace bases
+// A reference to a type with more qualifiers inside binds a temporary, but no object that is there.
+namespace related {
+typedef const int *P;
+struct Object {
+  operator int *&&();
+};
+struct Value {
+  operator int *();
+};
+void f(int *q, volatile int *v, int **qq) {
+  P &&r1 = +q;
+  P &&r2 = static_cast<int *&&>(q);
+  P &&r3 = Value();
+  const int *const *&&r4 = +qq;
+  P &&e1 = q;                    // expected-error {{cannot bind to lvalue of type 'int *'}}
+  P &&e2 = Object();             // expected-error {{no viable conversion from}}
+  P &&e3 = +v;                   // expected-error {{could not bind to an rvalue of type 'volatile int *'}}
+  const int **&&e4 = +qq;        // expected-error {{could not bind to an rvalue of type 'int **'}}
+  static_cast<P &&>(static_cast<int *&&>(q)); // expected-error {{int *}}
+}
+} // namespace related

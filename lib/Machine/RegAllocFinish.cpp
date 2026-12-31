@@ -45,8 +45,10 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &s, Block &b) {
   if (back_weight <= entry_weight)
     return;
   DenseMap<Operation *, unsigned> positions;
-  AllocState &entry = *entryState(b);
-  RegUnits occupied = assignedUnits(entry) | unallocatable_units;
+  const AllocState &entry = *entryState(b);
+  RegUnits occupied = unallocatable_units;
+  for (auto &[v, holder] : entry.current)
+    occupied |= units(holder->type.reg);
   for (unsigned i = 0, e = b.operations.size(); i != e; ++i) {
     Operation *op = b.operations[i];
     positions[op] = i;
@@ -66,8 +68,8 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &s, Block &b) {
   SortedValueSet moved_sources;
   for (Value *argument : blockArguments(b)) {
     Constraint &type = argument->type;
-    if (type.kind != Constraint::RegClass || !entry.reg_of.contains(argument) || spill_infos.contains(argument) ||
-        s.reg_of.contains(argument))
+    if (type.kind != Constraint::RegClass || !entry.current.contains(argument) || spill_infos.contains(argument) ||
+        s.current.contains(argument))
       continue;
     SmallVector<Operand *, 4> reads;
     reads_in(argument, reads);
@@ -95,7 +97,7 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &s, Block &b) {
       last_read = std::max(last_read, positions[use->getOperation()]);
     if (positions[definition] <= last_read || source_type.kind != Constraint::RegClass || source_type.tied_to >= 0 ||
         spill_infos.contains(source) || s.current.lookup(source) != source ||
-        s.reg_of.find(source)->second == entry.getRegister(argument))
+        s.getRegister(source) == entry.getRegister(argument))
       continue;
     SmallVector<Operand *, 4> source_reads;
     reads_in(source, source_reads);
@@ -105,9 +107,8 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &s, Block &b) {
       if (!available(occupied, reg) || !contains(source_type.reg_class, reg) ||
           any_of(classes, [&](unsigned reg_class) { return !contains(reg_class, reg); }))
         continue;
-      freeRegister(s, source, s.reg_of.find(source)->second);
+      freeRegister(s, source, s.getRegister(source));
       type.reg = reg;
-      entry.reg_of[argument] = reg;
       source_type.reg = reg;
       assignRegister(s, source, reg);
       occupied |= units(reg);
@@ -121,8 +122,6 @@ Allocator::Allocator(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target)
     : f(f), cfg(cfg), target(target), reverse_post_order(cfg.reverse_post_order), dominators(cfg.dominators),
       loops(cfg.loops), probabilities(cfg.probabilities), frequencies(cfg.frequencies),
       unallocatable_units(target.unallocatable), unallocatable_modeled(target.unallocatable_modeled) {}
-
-double Allocator::weight(unsigned number) { return std::min(frequencies.get(number), 1000000.0); }
 
 void Allocator::run() {
   assert(f.hasProperty(FunctionProperty::Scheduled));
@@ -141,6 +140,8 @@ void Allocator::run() {
   spill_leader.reset(f.getNumValueIds());
   origins.reset(f.getNumValueIds());
   boundary_parameters.resize(f.getNumBlockNumbers());
+  entry_states.reset(f.getNumBlockNumbers());
+  exit_states.reset(f.getNumBlockNumbers());
   prepareLoopCosts(pressure ? &*pressure : nullptr);
   findCalls();
   findCallerValues();
@@ -150,7 +151,7 @@ void Allocator::run() {
   for (Block *b : reverse_post_order) {
     current_block = b;
     FlowCursor next_uses = cursor(*b);
-    AllocState &entry = entry_states.set(*b, computeEntryState(*b, next_uses));
+    const EntryLocations entry = computeEntryState(*b, next_uses);
     // Each edge is recorded once, when both of its ends are allocated.
     for (BlockEdge *edge : b->ins)
       if (exitState(*edge->source))
@@ -158,6 +159,7 @@ void Allocator::run() {
 
     RegAllocState state(*this, *b, unallocatable_units, next_uses);
     seedState(state, entry);
+    entry_states.set(*b, snapshot(state));
     allocateBlock(state, *b);
     coalesceHeaderRegisters(state, *b);
     exit_states.set(*b, snapshot(state));
@@ -172,13 +174,14 @@ void Allocator::run() {
   // Last, so that every eviction point is on record before the stores that
   // have to reach them are placed.
   emitDeferredSpills();
+  nameRestoredValues();
   for (Value *argument : demoted_arguments) {
     (void)argument;
     assert(!argument->hasUses() && "argument in memory is still read");
   }
   for (Block *b : f.blocks)
     for (auto &[v, parameter] : boundary_parameters[b->number])
-      if (!entryState(*b)->reg_of.contains(v)) {
+      if (!entryState(*b)->current.contains(v)) {
         assert(!parameter->hasUses());
         removeBlockArgument(*parameter);
       }

@@ -10,30 +10,29 @@ void EntityAttributes::assign(const Attributes &a, Arena &arena) {
 
 void EntityAttributes::merge(const Attributes &a, Arena &arena) {
   align = std::max(align, a.align);
-  for (bool AttributeFlags::*flag : {&AttributeFlags::weak,
-                                     &AttributeFlags::used,
-                                     &AttributeFlags::retain,
-                                     &AttributeFlags::unused,
-                                     &AttributeFlags::common,
-                                     &AttributeFlags::no_common,
-                                     &AttributeFlags::always_inline,
-                                     &AttributeFlags::no_inline,
-                                     &AttributeFlags::gnu_inline,
-                                     &AttributeFlags::is_noreturn,
-                                     &AttributeFlags::cold,
-                                     &AttributeFlags::is_const,
-                                     &AttributeFlags::is_pure,
-                                     &AttributeFlags::is_malloc,
-                                     &AttributeFlags::returns_twice,
-                                     &AttributeFlags::nothrow,
-                                     &AttributeFlags::is_constructor,
-                                     &AttributeFlags::is_destructor,
-                                     &AttributeFlags::no_destroy,
-                                     &AttributeFlags::is_target,
-                                     &AttributeFlags::needs_extension,
-                                     &AttributeFlags::no_strict_aliasing,
-                                     &AttributeFlags::is_not_instantiated})
-    this->*flag |= a.*flag;
+  weak |= a.weak;
+  used |= a.used;
+  retain |= a.retain;
+  unused |= a.unused;
+  common |= a.common;
+  no_common |= a.no_common;
+  always_inline |= a.always_inline;
+  no_inline |= a.no_inline;
+  gnu_inline |= a.gnu_inline;
+  is_noreturn |= a.is_noreturn;
+  cold |= a.cold;
+  is_const |= a.is_const;
+  is_pure |= a.is_pure;
+  is_malloc |= a.is_malloc;
+  returns_twice |= a.returns_twice;
+  nothrow |= a.nothrow;
+  is_constructor |= a.is_constructor;
+  is_destructor |= a.is_destructor;
+  no_destroy |= a.no_destroy;
+  is_target |= a.is_target;
+  needs_extension |= a.needs_extension;
+  no_strict_aliasing |= a.no_strict_aliasing;
+  is_not_instantiated |= a.is_not_instantiated;
   if (a.visibility)
     visibility = a.visibility;
   if (a.own_visibility)
@@ -56,7 +55,7 @@ void EntityAttributes::merge(const Attributes &a, Arena &arena) {
   if (!a.abi_tags.empty())
     to.abi_tags = a.abi_tags;
   if (!a.alias.empty())
-    to.alias = a.alias, to.is_ifunc = a.is_ifunc;
+    to.alias = a.alias, to.is_ifunc = a.is_ifunc, to.is_weakref = a.is_weakref;
   if (!a.asm_name.empty())
     to.asm_name = a.asm_name;
   if (a.cleanup)

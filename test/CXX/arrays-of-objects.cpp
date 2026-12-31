@@ -1,4 +1,4 @@
-// Copies and assignments of arrays of objects, also of more than one dimension.
+// Copies and assignments of arrays of objects, also of more than one dimension, and variable arrays of them.
 // RUN: %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 struct A {
@@ -54,6 +54,66 @@ void show(const S &s) {
   printf("%d %d %d | %d | %d %d %d %d | %d\n", s.a[0].v, s.a[1].v, s.a[2].v, s.n, s.b[0][0].v, s.b[0][1].v, s.b[1][0].v,
          s.b[1][1].v, s.p[1].x);
 }
+namespace variable_arrays {
+int alive = 0, made = 0, limit = 1000;
+struct Loud {
+  int i;
+  Loud(int from = 10) : i(from + made++) {
+    if (made > limit) throw 1;
+    ++alive;
+  }
+  ~Loud() {
+    printf("~%d ", i);
+    --alive;
+  }
+};
+struct OnlyDestroyed {
+  int i;
+  ~OnlyDestroyed() { printf("-%d ", i); }
+};
+struct OnlyMade {
+  int i = made++;
+};
+int bounds(int n, int m) {
+  Loud a[n][m], b[2][n], c[n][2];
+  return a[n - 1][m - 1].i * 10000 + b[1][n - 1].i * 100 + c[n - 1][1].i + alive;
+}
+int parts(int n) {
+  OnlyDestroyed a[n];
+  OnlyMade b[n];
+  for (int i = 0; i < n; ++i) a[i].i = i;
+  return b[n - 1].i - b[0].i;
+}
+int leaves(int n) {
+  int sum = 0;
+  for (int i = 0; i < n; ++i) {
+    Loud a[i];
+    if (i == 1) continue;
+    if (i == 3) break;
+    for (Loud &x : a) sum += x.i;
+  }
+  return sum;
+}
+int throws(int n, int at) {
+  made = 0, limit = at;
+  try {
+    Loud a[n];
+    Loud b[n];
+    throw 2;
+  } catch (int i) {
+    return i * 10 + alive;
+  }
+}
+template <class T> int captured(int n) {
+  T a[n];
+  return [&] { return a[n - 1].i; }();
+}
+void run() {
+  printf("%d\n", bounds(2, 3)), printf("%d\n", parts(3)), printf("%d\n", leaves(5));
+  printf("%d\n", throws(3, 2)), printf("%d\n", throws(3, 5)), printf("%d\n", throws(2, 5));
+  printf("%d\n", captured<Loud>(1));
+}
+} // namespace variable_arrays
 int main() {
   S x = {{1, 2, 3}, 4, {{5, 6}, {7, 8}}, {}, {"a", "b"}}, y;
   y.n = 0;
@@ -80,4 +140,5 @@ int main() {
   auto [p, q] = arr;
   printf("%d %d\n", p[1].v, q[0].v);
   printf("%s\n", w.s[1]);
+  variable_arrays::run();
 }

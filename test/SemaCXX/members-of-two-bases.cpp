@@ -156,3 +156,27 @@ struct Q3 : Q1, Q2 {
 };
 int q = Q3::value; // expected-error {{member 'value' found in multiple base classes of different types}}
 Q3::type qt;
+
+// One member of a virtual base that using-declarations of two bases name.
+namespace Shared {
+struct V { static void f(); void g(); int d; static int s; enum { e }; typedef int T; template <class U> void m(U); };
+struct V1 : virtual V { using V::f; using V::g; using V::d; using V::s; using V::e; using V::T; using V::m; };
+struct V2 : virtual V { using V::f; using V::g; using V::d; using V::s; using V::e; using V::T; using V::m; };
+struct V3 : V1, V2 {
+  void k() {
+    g(); // expected-error {{member 'g' found in multiple base classes of different types}}
+    d = 1; // expected-error {{member 'd' found in multiple base classes of different types}}
+    m(1); // expected-error {{member 'm' found in multiple base classes of different types}}
+    f();
+    T t = s + e;
+    V1::g();
+  }
+};
+void outside(V3 v) { v.g(); } // expected-error {{member 'g' found in multiple base classes of different types}}
+struct V4 : V1, V2 { using V1::g; void k() { g(); } };
+struct V5 : V1, virtual V { void k() { g(); d = 1; } };
+template <class T, class U> struct V6 : T, U {
+  void k() { this->g(); } // expected-error {{member 'g' found in multiple base classes of different types}}
+};
+void instance(V6<V1, V2> two, V6<V1, V> one) { two.k(); }
+} // namespace Shared

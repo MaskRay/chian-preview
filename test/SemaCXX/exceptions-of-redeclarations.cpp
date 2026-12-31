@@ -86,3 +86,44 @@ void h() {
   void f4(); // expected-error {{'f4' is missing exception specification 'noexcept'}}
   void f5();
 }
+
+// What a block or a friend declares is not visible, but the same function.
+void i1() {
+  void i2();
+  void i3() noexcept;
+}
+void i2() noexcept; // expected-error {{exception specification in declaration does not match previous declaration}}
+void i3(); // expected-error {{'i3' is missing exception specification 'noexcept'}}
+struct I { friend void i4(); };
+void i4() noexcept; // expected-error {{exception specification in declaration does not match previous declaration}}
+
+// An operand that is only known when the class is complete
+struct Base { virtual int f() noexcept = 0; };
+template <bool B> struct Lax : Base {
+  int f() noexcept(B) override; // expected-error {{exception specification of overriding function is more lax than base version}}
+};
+Lax<true> j1;
+Lax<false> j2; // expected-note {{in instantiation of}}
+template <bool B> struct Maybe { virtual int f() noexcept(B); };
+struct J1 : Maybe<false> { int f() override; };
+struct J2 : Maybe<true> { int f() override; }; // expected-error {{exception specification of overriding function is more lax than base version}}
+struct J3 { virtual void f() noexcept(sizeof(J3) > 0); int i; };
+struct J4 : J3 { void f() noexcept(true); };
+struct J5 : J3 { void f(); }; // expected-error {{exception specification of overriding function is more lax than base version}}
+
+// Friends of the instance, whose own lists are deeper than those of the function
+template <class T> struct K {
+  friend void k1(T) noexcept(sizeof(T) > 1);
+  friend void k2(T) noexcept(sizeof(T) < 1); // expected-error {{exception specification in declaration does not match previous declaration}}
+  template <int N> friend void k3(T) noexcept(sizeof(T) > 1);
+  template <int N> friend void k4(T) noexcept(sizeof(T) < 1); // expected-error {{exception specification in declaration does not match previous declaration}}
+  template <int N> friend int k5() noexcept(N); // expected-error {{exception specification in declaration does not match previous declaration}}
+  template <int N> friend void k6(T t) noexcept(sizeof(decltype(t)) > 1);
+};
+void k1(int) noexcept;
+void k2(int) noexcept;
+template <int N> void k3(int) noexcept {}
+template <int N> void k4(int) noexcept {}
+template <int N> int k5() noexcept(N + 1);
+template <int N> void k6(int) noexcept {}
+K<int> k; // expected-note {{in instantiation of}}

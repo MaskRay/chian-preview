@@ -56,6 +56,8 @@ struct Nodes : Part {
 
   NodeId binary(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc);
   NodeId arithmetic(const Cx &cx, NodeKind op, NodeId a, NodeId b, QualType type, SourceLoc loc);
+  // Whether << of negative numbers, or that shifts bits out, is no constant expression.
+  bool hasOldShifts() const;
   // None if the value is not known.
   NodeId foldInteger(const Cx &cx, NodeKind op, NodeId a, NodeId b, QualType type, SourceLoc loc);
   NodeId vectorBinary(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc);
@@ -90,9 +92,12 @@ struct Nodes : Part {
   // Of C, and of builtin functions: Builtins::builtinCall is tried first.
   NodeId call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, SourceLoc loc);
   NodeId callNode(const Cx &cx, NodeId callee, QualType result, std::span<const NodeId> args, SourceLoc loc);
+  // Of an array with a bound.
+  NodeId countOf(const Cx &cx, QualType array, SourceLoc loc);
   NodeId sizeOfNode(const Cx &cx, QualType type, SourceLoc loc);
   bool checkIncrement(const Cx &cx, NodeId e, Tok op, SourceLoc loc);
   bool checkAssignable(const Cx &cx, NodeId e, SourceLoc loc);
+  std::string whyConst(const Cx &cx, NodeId e) const;
 
   // The name of a class template without arguments, which only a declaration or a value can say.
   static bool isTemplateName(QualType type);
@@ -124,6 +129,9 @@ struct Builtins : Part {
   bool isCompatibleBuiltin(QualType type, uint16_t id);
   // The function that __builtin_name or an undeclared name stands for.
   Function *builtinFunction(uint16_t id, Identifier *name, SourceLoc loc);
+  // Whether a call can become something else. A function that has a name for its symbol is called; only strlen of a
+  // literal is still a constant.
+  static bool isKnown(const Function &f);
   // None if it is an ordinary call.
   NodeId builtinCall(const Cx &cx, uint16_t id, SmallVector<NodeId> &args, SourceLoc loc);
   NodeId builtinNode(const Cx &cx, Builtin id, QualType type, std::span<const NodeId> args, SourceLoc loc);
@@ -182,6 +190,8 @@ struct Constants final : Part, InterpreterHost {
   bool foldInitializer(Variable &v);
   bool checkConstexprType(const Cx &cx, QualType type, SourceLoc loc);
   bool checkConstant(const Cx &cx, Variable &v);
+  // `v`: a const static data member with an initializer in its class.
+  bool checkInClass(const Cx &cx, Variable &v);
   bool needsDynamicInitialization(Variable &v);
   bool isConstantInitializer(const Body &b, NodeId id);
 };

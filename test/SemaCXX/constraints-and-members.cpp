@@ -122,3 +122,62 @@ struct F2 {
   template <int N> friend void ::droid(); // expected-error {{friend declaration of 'droid' does not match any declaration in the global namespace}}
   friend void ::droid2(); // expected-error {{friend declaration of 'droid2' does not match any declaration in the global namespace}}
 };
+
+// A parameter cannot have the type void.
+namespace void_parameters {
+template <class T> concept One = requires(T t) { true; };
+template <class T> concept Const = requires(const T, int) { true; };
+template <class T> concept Pointer = requires(T *t) { true; };
+static_assert(One<int> && !One<void> && !One<const void> && Const<int> && !Const<void> && Pointer<void>);
+using V = void;
+static_assert(requires(V) { true; });
+template <class... T> void f() requires(requires(T x) { true; } && ...);
+void g() {
+  f<int>();
+  f<int, void>(); // expected-error {{no matching function for call to 'f'}}
+}
+} // namespace void_parameters
+
+// A member that another class has as a template: what the object is tells whether "<" begins arguments.
+namespace members_like_templates {
+struct Templates {
+  template <class T> int x();
+  template <bool B> int f();
+};
+struct S { int x; };
+template <class T> concept Between = requires(T a) { a.x < 1 && a.x > -1; };
+static_assert(Between<S> && requires(S a) { a.x < 1 && a.x > -1; });
+void two(bool, bool);
+template <class T> bool compare(T t, S s, S *p) {
+  two(s.x < 1, s.x > (2));
+  return s.x < 1 && p->x > -1 && t.x < 1 && t.x > -1;
+}
+bool b = compare(S(), S(), nullptr);
+// "&&" at the end of a type is no operator, and a function can have the same name as a template.
+template <class T> struct Holder;
+struct Checks {
+  static bool check();
+  template <class... T> static bool check();
+};
+struct Smart { Checks *operator->(); };
+template <class T> struct Calls {
+  template <class... A> bool call(Checks c, Checks *p, Smart s, A &&...) {
+    return p->check<A &&...>() && c.check<Holder<T &&>>() && c.check<T, A...>() && s->check<T &&, T>();
+  }
+};
+bool called = Calls<int>().call(Checks(), nullptr, Smart(), 1, 'a');
+int call(Templates t, Templates *p) { return t.x<int>() + t.f<true && false>() + p->f<true || false>(); }
+} // namespace members_like_templates
+
+// The type of X is no parameter of the class around.
+namespace constraints_of_values {
+template <class T> concept C = sizeof(T) >= 1;
+template <class T> struct S {
+  template <C auto X> static int f() requires(sizeof(T) > 0);
+  template <auto X> static int f() requires C<T>;
+  template <C auto X> static int g();
+  template <auto X> static int g();
+};
+int i = S<int>::f<1>(); // expected-error {{call to 'f' is ambiguous}}
+int j = S<int>::g<1>();
+} // namespace constraints_of_values

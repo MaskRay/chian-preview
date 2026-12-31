@@ -49,7 +49,7 @@ OpId FunctionLowering::callOrInvoke(TypeId type, std::span<const OpId> operands,
   return v;
 }
 
-OpId FunctionLowering::simpleCall(uint32_t symbol, TypeId result, std::initializer_list<OpId> args, bool may_unwind) {
+OpId FunctionLowering::simpleCall(OpId callee, TypeId result, std::initializer_list<OpId> args, bool may_unwind) {
   std::vector<Param> params;
   std::vector<OpId> operands(args);
   for (OpId a : args)
@@ -57,7 +57,7 @@ OpId FunctionLowering::simpleCall(uint32_t symbol, TypeId result, std::initializ
   CallInfo info;
   info.abi = info.signature = l.signatureId(params, {result, Extension::None, false, 0, 0}, false);
   info.may_unwind = may_unwind && l.options.exceptions;
-  operands.push_back(symbolAddress(symbol));
+  operands.push_back(callee);
   return callOrInvoke(result, operands, info);
 }
 
@@ -78,8 +78,8 @@ FunctionLowering::LabelId FunctionLowering::dispatchOf(size_t count) {
 // further.
 void FunctionLowering::landingPad(LabelId label, size_t count, bool catches_all) {
   if (exception_slot == OpId::None) {
-    exception_slot = newSlot(l.ptr, 8);
-    selector_slot = newSlot(l.i32, 4);
+    exception_slot = newStackSlot(l.ptr, 8);
+    selector_slot = newStackSlot(l.i32, 4);
   }
   info.personality = l.librarySymbol("__gxx_personality_v0") + 1;
   place(label);
@@ -90,6 +90,10 @@ void FunctionLowering::landingPad(LabelId label, size_t count, bool catches_all)
     if (!c.is_unwinding)
       continue;
     if (c.kind == Cleanup::Terminate) {
+      catches_all = true;
+    } else if (c.kind == Cleanup::Filter) {
+      clauses.push_back(filterClause());
+    } else if (c.kind == Cleanup::Try && c.node == NodeId::None) {
       catches_all = true;
     } else if (c.kind == Cleanup::Try) {
       for (NodeId h : body.list(body[c.node])) {
@@ -114,6 +118,14 @@ void FunctionLowering::landingPad(LabelId label, size_t count, bool catches_all)
   storeValue(extract(v, 1, l.i32), selector_slot, 4);
 }
 
+OpId FunctionLowering::filterClause() {
+  const uint32_t num_types = body.thrown.size();
+  TypeInfo type{lamvil::TypeKind::Array, 0, 8 * num_types};
+  type.num_fields = num_types, type.element = l.ptr;
+  return f.getConst(Opcode::ConstOpaque, l.m.types.push(type),
+                    uint64_t(l.typeInfoList({body.thrown.begin(), num_types})) << 32);
+}
+
 // `c` was the last cleanup: makes its blocks for exceptions.
 void FunctionLowering::emitUnwinding(Cleanup c) {
   if (c.pad == LabelId::None && c.dispatch == LabelId::None)
@@ -132,6 +144,14 @@ void FunctionLowering::emitUnwinding(Cleanup c) {
   place(c.dispatch);
   if (c.kind == Cleanup::Terminate) {
     terminate();
+  } else if (c.kind == Cleanup::Filter) {
+    // Its exceptions have a negative number.
+    const LabelId unexpected = newLabel();
+    const OpId selector = loadValue(l.i32, selector_slot, 4);
+    branch(compare(unsigned(Pred::SLT), selector, integer(l.i32, 0)), unexpected, dispatchOf(count));
+    place(unexpected);
+    runtimeCall("__cxa_call_unexpected", l.void_type, {loadValue(l.ptr, exception_slot, 8)}, true);
+    unreachable();
   } else {
     const bool outer_unwinding = std::exchange(is_unwinding, true);
     runCleanup(c);
@@ -186,8 +206,9 @@ FunctionLowering::Cleanup &FunctionLowering::pushCleanup(Cleanup c) {
       for (OpId &v : c.args)
         spill(v);
     } else if (c.kind == Cleanup::Destroy || c.kind == Cleanup::DestroyElements) {
-      const Opcode base = f[c.address.base].opc;
-      c.is_spilled = base != Opcode::Alloca && base != Opcode::Arg && !isConstant(base);
+      const Op &base = f[c.address.base];
+      c.is_spilled =
+          base.opc != Opcode::Alloca && base.opc != Opcode::Arg && !isConstant(base.opc) && base.block != BlockId(0);
       if (c.is_spilled)
         spill(c.address.base);
     }
@@ -200,7 +221,7 @@ FunctionLowering::Cleanup &FunctionLowering::pushCleanup(Cleanup c) {
 }
 
 void FunctionLowering::beginLifetime(OpId slot) {
-  if (l.lifetime_start == ~0u || block == BlockId::None)
+  if (l.lifetime_start == ~0u || block == BlockId::None || f[slot].opc != Opcode::Alloca)
     return;
   append(Opcode::Call, l.void_type, 0, {slot, f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.lifetime_start);
   // Without a flag in one arm of a conditional operator: the end does no harm to what has not begun.
@@ -209,19 +230,19 @@ void FunctionLowering::beginLifetime(OpId slot) {
   cleanups.push_back(std::move(c));
 }
 
-// `is_normal`: not only for exceptions.
+// `is_normal`: not only for exceptions and jumps.
 void FunctionLowering::pushDestroy(QualType type, Address address, bool is_normal, const Variable *variable) {
   Cleanup c{.kind = Cleanup::Destroy, .scope = scope};
-  c.is_normal = is_normal, c.is_unwinding = true;
+  c.is_normal = is_normal, c.is_unwinding = true, c.is_jumping = !is_normal;
   c.type = type, c.address = address, c.variable = variable;
-  if (is_normal || l.options.exceptions)
+  if (is_normal || canLeaveExpressions())
     pushCleanup(std::move(c));
 }
 
 // The temporaries that the full-expression leaves belong to the scope now.
 void FunctionLowering::keepExtended() {
   for (Cleanup &c : extended) {
-    c.is_normal = true;
+    c.is_normal = true, c.is_jumping = false;
     c.added_in = block, c.added_after = f.last(block);
     cleanups.push_back(std::move(c));
   }
@@ -295,9 +316,9 @@ void FunctionLowering::runCleanup(const Cleanup &c) {
     params.insert(params.end(), c.params.begin(), c.params.end());
     CallInfo call;
     call.abi = call.signature = l.signatureId(params, {l.void_type, Extension::None, false, 0, 0}, false);
-    call.may_unwind = false;
+    call.may_unwind = c.may_unwind;
     operands.push_back(entityAddress(*c.function));
-    append(Opcode::Call, l.void_type, 0, operands, l.callId(call));
+    callOrInvoke(l.void_type, operands, call);
     break;
   }
   case Cleanup::FreeException:
@@ -312,8 +333,18 @@ void FunctionLowering::runCleanup(const Cleanup &c) {
   case Cleanup::EndLifetime:
     append(Opcode::Call, l.void_type, 0, {c.value, f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.lifetime_end);
     break;
+  case Cleanup::LeaveCoroutine: {
+    const LabelId done = newLabel();
+    returnToOwner(done);
+    storeValue(f.getConst(Opcode::ConstNull, l.ptr, 0), frame_pointer, 8);
+    storeValue(integer(l.i32, 0), pointerOffset(frame_pointer, frame->number.offset), 4);
+    branch(done);
+    place(done);
+    break;
+  }
   case Cleanup::Try:
   case Cleanup::Terminate:
+  case Cleanup::Filter:
     break;
   }
   if (end != LabelId::None)
@@ -339,6 +370,21 @@ void FunctionLowering::popCleanups(size_t num_kept) {
 // Handlers
 //===----------------------------------------------------------------------===//
 
+// Goes to the handlers of `c`, which was the last cleanup. False if no exception gets there.
+bool FunctionLowering::enterHandlers(Cleanup c) {
+  if (c.pad == LabelId::None && c.dispatch == LabelId::None)
+    return false;
+  if (c.dispatch == LabelId::None)
+    c.dispatch = newLabel();
+  if (c.pad != LabelId::None) {
+    cleanups.push_back(c);
+    landingPad(c.pad, cleanups.size());
+    cleanups.pop_back();
+  }
+  place(c.dispatch);
+  return true;
+}
+
 void FunctionLowering::tryBlock(NodeId id) {
   const Node &n = body[id];
   Cleanup c{.kind = Cleanup::Try, .scope = scope};
@@ -351,15 +397,7 @@ void FunctionLowering::tryBlock(NodeId id) {
   branch(end);
   c = std::move(cleanups.back());
   cleanups.pop_back();
-  if (c.pad != LabelId::None || c.dispatch != LabelId::None) {
-    if (c.dispatch == LabelId::None)
-      c.dispatch = newLabel();
-    if (c.pad != LabelId::None) {
-      cleanups.push_back(c);
-      landingPad(c.pad, count + 1);
-      cleanups.pop_back();
-    }
-    place(c.dispatch);
+  if (enterHandlers(c)) {
     OpId selector = loadValue(l.i32, selector_slot, 4);
     bool catches_all = false;
     std::vector<LabelId> handlers;
@@ -389,7 +427,7 @@ void FunctionLowering::tryBlock(NodeId id) {
       const uint32_t outer_scope = scope;
       const HandlerInfo &handler = body.handlers[uint32_t(body[h].a)];
       scope = uint32_t(body[handler.block].a);
-      beginCatch(body[h]);
+      beginHandler(body[h]);
       statement(handler.block);
       // The exception goes on after the handler of a constructor or destructor.
       if (n.extra && block != BlockId::None) {
@@ -404,8 +442,17 @@ void FunctionLowering::tryBlock(NodeId id) {
   place(end);
 }
 
+// Returns the object. `may_unwind`: its destructor may throw at the end of the handler.
+OpId FunctionLowering::beginCatch(OpId exception, bool may_unwind) {
+  const OpId object = runtimeCall("__cxa_begin_catch", l.ptr, {exception});
+  Cleanup c{.kind = Cleanup::EndCatch, .scope = scope};
+  c.is_unwinding = true, c.may_unwind = may_unwind;
+  pushCleanup(std::move(c));
+  return object;
+}
+
 // Gives the variable of the handler its value.
-void FunctionLowering::beginCatch(const Node &n) {
+void FunctionLowering::beginHandler(const Node &n) {
   const HandlerInfo &handler = body.handlers[uint32_t(n.a)];
   OpId exception = loadValue(l.ptr, exception_slot, 8);
   const Variable *v = handler.variable;
@@ -422,11 +469,7 @@ void FunctionLowering::beginCatch(const Node &n) {
     opaque_values.pop_back();
     popCleanups(count);
   }
-  OpId object = runtimeCall("__cxa_begin_catch", l.ptr, {exception});
-  Cleanup c{.kind = Cleanup::EndCatch, .scope = scope};
-  c.is_unwinding = true;
-  c.may_unwind = !v || v->type->isRecord() || v->type->isReference();
-  pushCleanup(std::move(c));
+  OpId object = beginCatch(exception, !v || v->type->isRecord() || v->type->isReference());
   if (!v)
     return;
   const Place slot{{slotOf(*v), 0}, v->type, alignOfSlot(*v)};

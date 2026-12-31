@@ -46,7 +46,7 @@ struct FrontendOptions {
   std::string default_dep_target;
 
   // `args`: those of the command, without the name.
-  FrontendOptions(std::span<const std::string> args, std::string_view source, bool is_cxx_driver, Triple target);
+  FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target);
 };
 
 struct FrontendResult {

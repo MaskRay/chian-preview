@@ -32,6 +32,69 @@ bool Parser::atAttributeName() const {
 }
 
 // Behind the name. Arguments are only read where the analysis uses them.
+static bool hasStringArgAt(std::string_view name, unsigned arg) {
+  if (name == "annotate" || name == "annotate_type")
+    return arg == 0;
+  if (name == "enable_if")
+    return arg == 1;
+  if (name == "diagnose_if")
+    return arg == 1 || arg == 2;
+  static constexpr std::string_view names[] = {"abi_tag",
+                                               "alias",
+                                               "btf_decl_tag",
+                                               "btf_type_tag",
+                                               "cfi_salt",
+                                               "deprecated",
+                                               "error",
+                                               "ifunc",
+                                               "no_sanitize",
+                                               "no_specializations",
+                                               "nodiscard",
+                                               "pcs",
+                                               "section",
+                                               "suppress",
+                                               "swift_attr",
+                                               "swift_name",
+                                               "target",
+                                               "target_clones",
+                                               "target_version",
+                                               "tls_model",
+                                               "type_visibility",
+                                               "unavailable",
+                                               "unsafe_buffer_usage",
+                                               "visibility",
+                                               "warn_unused_result",
+                                               "warning",
+                                               "weakref"};
+  return std::ranges::find(names, name) != std::end(names);
+}
+
+static const Token *suffixedStringArg(std::string_view name, std::span<const Token> list) {
+  if (list.size() <= 2)
+    return nullptr;
+  unsigned arg = 0, depth = 0;
+  bool only_strings = true;
+  for (const Token &tok : list.subspan(1, list.size() - 2)) {
+    if (tok.is(Tok::LParen)) {
+      ++depth;
+    } else if (tok.is(Tok::RParen)) {
+      --depth;
+    } else if (tok.is(Tok::LBracket) || tok.is(Tok::LBrace)) {
+      ++depth, only_strings = false;
+    } else if (tok.is(Tok::RBracket) || tok.is(Tok::RBrace)) {
+      --depth;
+    } else if (!depth && tok.is(Tok::Comma)) {
+      ++arg, only_strings = true;
+    } else if (tok.is(Tok::String)) {
+      if (only_strings && hasStringArgAt(name, arg) && textOf(tok).back() != '"')
+        return &tok;
+    } else {
+      only_strings = false;
+    }
+  }
+  return nullptr;
+}
+
 bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *space, bool in_brackets,
                             uint32_t place) {
   const Token *const first = in_brackets && t[-1].is(Tok::ColonColon) ? t - 2 : t;
@@ -56,13 +119,19 @@ bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *s
       find(first, error);
     return true;
   }
+  const std::string_view name = plainAttribute(a.name->name);
+  if (a.rule || ((!in_brackets || (space && plainAttribute(space->name) == "clang")) && name == "annotate"))
+    if (const Token *const bad = suffixedStringArg(name, list)) {
+      t += list.size();
+      find(bad, "string literal with user-defined suffix cannot be used here");
+      return true;
+    }
   if (at(Tok::LParen)) {
     const Token *const end = after(t);
-    const std::string_view name = plainAttribute(a.name->name);
-    static constexpr std::string_view with_values[] = {"aligned",    "vector_size",   "ext_vector_type", "constructor",
-                                                       "destructor", "init_priority", "enable_if",       "visibility",
-                                                       "section",    "alias",         "ifunc",           "tls_model",
-                                                       "abi_tag",    "target",        "cleanup"};
+    static constexpr std::string_view with_values[] = {
+        "aligned",   "vector_size", "ext_vector_type", "constructor", "destructor", "init_priority",
+        "enable_if", "visibility",  "section",         "alias",       "ifunc",      "tls_model",
+        "abi_tag",   "target",      "cleanup",         "weakref",     "unavailable"};
     if (peek().is(Tok::Identifier))
       a.word = t[1].ident;
     if (std::find(std::begin(with_values), std::end(with_values), name) != std::end(with_values)) {
@@ -192,9 +261,15 @@ void Parser::readAttributes(std::vector<AttributeTree> &out, uint32_t place, boo
     }
     const Token *const end = after(t);
     next(), next();
+    // The macro __clang__ stands for _Clang.
+    auto scope_at = [&](const Token &p) -> const Identifier * {
+      return p.is(Tok::Identifier)                   ? p.ident
+             : p.is(Tok::Number) && textOf(p) == "1" ? &u.identifiers.get("_Clang")
+                                                     : nullptr;
+    };
     const Identifier *common = nullptr;
-    if (at(Tok::Using) && peek().is(Tok::Identifier)) {
-      common = t[1].ident;
+    if (at(Tok::Using) && scope_at(peek())) {
+      common = scope_at(peek());
       next(), next();
       if (!expect(Tok::Colon))
         return;
@@ -202,14 +277,14 @@ void Parser::readAttributes(std::vector<AttributeTree> &out, uint32_t place, boo
     while (!is_failed && !at(Tok::RBracket)) {
       if (accept(Tok::Comma))
         continue;
-      if (!atAttributeName()) {
+      if (!atAttributeName() && !(peek().is(Tok::ColonColon) && scope_at(*t))) {
         if (!note(t, "expected ']'"))
           return;
         break;
       }
       const Identifier *space = common;
       if (peek().is(Tok::ColonColon)) {
-        space = at(Tok::Identifier) ? t->ident : nullptr;
+        space = scope_at(*t);
         next(), next();
       }
       Part part(*this);
@@ -335,10 +410,10 @@ TypeTree *Parser::parseUnknownType(NameUse use) {
       t = end;
     }
     const bool is_scope = at(Tok::ColonColon);
-    if (is_scope && message.empty() && !(n->symbol && visible(n->symbol, Want::Scope)))
-      message = missingScope(*n, r);
-    else if (message.empty() && !is_scope)
-      message = outer ? missingName(*n, "type") : "unknown type name " + quoted(n->id);
+    if (message.empty() && !(is_scope && n->symbol && visible(n->symbol, Want::Scope))) {
+      message = is_scope ? missingScope(*n, r) : outer ? missingName(*n, "type") : "unknown type name " + quoted(n->id);
+      is_known |= outer && isBroken(*outer);
+    }
     if (!is_scope)
       break;
     next();
@@ -351,32 +426,75 @@ TypeTree *Parser::parseUnknownType(NameUse use) {
   return is_known || note(at_name, std::move(message)) ? invalidType(first) : nullptr;
 }
 
+// A type specifier in clang's words: `basic`, or the first token of `type`.
+std::string Parser::specifierOf(const TypeTree *type, Tok basic) const {
+  if (!type)
+    return basic == Tok::Bool && lang.standard < LangOptions::C23 ? "_Bool" : spelling(basic);
+  const Token &first = tokens[base + type->extent.first];
+  switch (first.kind) {
+  case Tok::Decltype:
+    return type->kind == TypeTreeKind::Auto ? "decltype(auto)" : "(decltype)";
+  case Tok::Class:
+  case Tok::Struct:
+  case Tok::Union:
+  case Tok::Enum:
+  case Tok::Atomic:
+  case Tok::Typeof:
+  case Tok::TypeofUnqual:
+    return spelling(first.kind);
+  default:
+    return type->kind == TypeTreeKind::Auto        ? first.is(Tok::AutoType) ? "__auto_type" : "auto"
+           : type->kind == TypeTreeKind::Transform ? std::string(textOf(first))
+                                                   : "type-name";
+  }
+}
+
 // `may_lack_type`: constructors, conversions and destructors have none.
-bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_type, Typename rule) {
+bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_type, Typename rule, bool is_single) {
   const Token *const first = t;
   const char *const place = std::exchange(place_of_type, nullptr);
   unsigned quals = 0, num_long = 0;
+  // Where the first of these words is, for errors.
+  const Token *sign = nullptr, *width = nullptr, *complex = nullptr;
   bool is_signed = false, is_unsigned = false, is_short = false, is_complex = false, is_atomic = false;
   TypeTree *type = nullptr;
   Tok basic = Tok::Eof;
+  ExprTree *bit_width = nullptr;
   std::vector<AttributeTree> attributes;
   auto has_type = [&] {
     return type || basic != Tok::Eof || is_signed || is_unsigned || is_short || num_long || is_complex;
   };
-  auto set_type = [&](TypeTree *q) {
-    if (type || basic != Tok::Eof)
-      note(t, "cannot combine with previous type specifier");
-    else
-      type = q;
+  // Of two words of a kind the first one counts.
+  auto refuse_second = [&](const Token *at, const std::string &old) {
+    find(at, "cannot combine with previous '" + old + "' declaration specifier");
   };
+  const unsigned num_errors = u.diags.num_earlier;
+  // What it defines has to be known.
+  auto declares = [](const TypeTree *q) {
+    return definesType(q) && (q->decl->name || q->decl->kind == DeclTreeKind::Enum);
+  };
+  auto set_type = [&](const Token *at, TypeTree *q) {
+    if (!type && basic == Tok::Eof)
+      type = q;
+    else if (q && !(q->mask & HasError) && !(type && type->mask & HasError) && !errorsSince(num_errors))
+      refuse_second(at, specifierOf(type, basic));
+    if (declares(q))
+      type = q, basic = Tok::Eof;
+  };
+  Tok storage_word = Tok::Eof;
   auto set_storage = [&](Storage storage) {
-    if (s.is_mutable && storage != Storage::Typedef)
-      complain(t, "cannot combine with previous 'mutable' declaration specifier");
-    if (is_type_only)
-      fail(t, "type name does not allow a storage class");
-    if (s.storage != Storage::None && s.storage != storage)
-      fail(t, "cannot combine with previous declaration specifier");
-    s.storage = storage;
+    if (storage_word != Tok::Eof && storage_word != t->kind)
+      return refuse_second(t, spelling(storage_word));
+    storage_word = t->kind;
+    if (storage == Storage::None)
+      s.is_mutable = true;
+    else
+      s.storage = storage;
+  };
+  auto set_constant = [&](bool &is_set) {
+    if (const Tok old = s.constantWord(); old != Tok::Eof && !is_set)
+      return refuse_second(t, spelling(old));
+    is_set = true;
   };
   // [[ ]] behind something belongs to the type and can only be at the end.
   const Token *list = nullptr;
@@ -386,6 +504,8 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       find(std::exchange(list, nullptr), "an attribute list cannot appear here");
   };
   for (bool goes_on = true; goes_on && !is_failed;) {
+    if (is_single)
+      goes_on = false;
     switch (t->kind) {
     case Tok::Typedef:
       set_storage(Storage::Typedef);
@@ -405,7 +525,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       set_storage(Storage::Register);
       break;
     case Tok::Auto:
-      if (lang.standard < LangOptions::CXX11) {
+      if (!lang.isCXX()) {
         const Token *behind = t + 1;
         while (behind->is(Tok::Const) || behind->is(Tok::Volatile))
           ++behind;
@@ -414,9 +534,13 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
           set_storage(Storage::Auto);
           break;
         }
+      } else if (!is_single && isTypeWord(t[1].kind) && !type) {
+        // Like clang, which only warns.
+        set_storage(Storage::Auto);
+        break;
       }
-      if (has_type()) {
-        fail(t, "cannot combine with previous type specifier");
+      if (type || basic != Tok::Eof) {
+        refuse_second(t, specifierOf(type, basic));
         break;
       }
       type = parseAuto(nullptr);
@@ -426,22 +550,25 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       s.is_thread = true, s.may_run_code = at(Tok::ThreadLocal) && textOf(*t) != "_Thread_local";
       break;
     case Tok::Constexpr:
-      s.is_constexpr = true;
+      set_constant(s.is_constexpr);
       break;
     case Tok::Consteval:
-      s.is_consteval = true;
+      set_constant(s.is_consteval);
       break;
     case Tok::Constinit:
-      s.is_constinit = true;
+      set_constant(s.is_constinit);
       break;
     case Tok::Virtual:
       s.is_virtual = true;
       break;
     case Tok::Friend:
-      s.is_friend = true;
+      if (is_type_only || declarationScope()->kind != Scope::Class)
+        find(t, "'friend' used outside of class");
+      else
+        s.is_friend = true;
       break;
     case Tok::Mutable:
-      s.is_mutable = true;
+      set_storage(Storage::None);
       break;
     case Tok::Explicit:
       s.is_explicit = true;
@@ -458,6 +585,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       s.is_inline = true;
       break;
     case Tok::Noreturn: {
+      s.is_noreturn = true;
       AttributeTree a;
       a.name = &u.identifiers.get("noreturn"), a.extent = extent(t);
       attributes.push_back(a);
@@ -485,8 +613,11 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       parseAttributes(attributes);
       num_behind = attributes.size();
       continue;
-    case Tok::Attribute:
     case Tok::Alignas:
+      if (lang.isCXX() && t != first + first->is(Tok::Extension) && textOf(*t) == "alignas")
+        refuse_list(), list = t, num_before = num_behind = attributes.size();
+      [[fallthrough]];
+    case Tok::Attribute:
       parseAttributes(attributes);
       continue;
     case Tok::Atomic:
@@ -497,26 +628,46 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
         TypeTree *q = parseTypeName();
         if (!q || !expect(Tok::RParen))
           return false;
-        set_type(typeTree(TypeTreeKind::Atomic, start, q));
+        set_type(start, typeTree(TypeTreeKind::Atomic, start, q));
         continue;
       }
       is_atomic = true;
       break;
     case Tok::Signed:
-      is_signed = true;
-      break;
     case Tok::Unsigned:
-      is_unsigned = true;
+      if (sign && sign->kind != t->kind)
+        refuse_second(t, spelling(sign->kind));
+      else
+        sign = sign ? sign : t, (at(Tok::Signed) ? is_signed : is_unsigned) = true;
       break;
     case Tok::Short:
-      is_short = true;
+      if (num_long)
+        refuse_second(t, num_long == 1 ? "long" : "long long");
+      else
+        width = width ? width : t, is_short = true;
       break;
     case Tok::Long:
-      ++num_long;
+      if (is_short || num_long == 2)
+        refuse_second(t, is_short ? "short" : "long long");
+      else
+        width = width ? width : t, ++num_long;
       break;
     case Tok::Complex:
-      is_complex = true;
+      complex = t, is_complex = true;
       break;
+    case Tok::BitInt: {
+      if (!type && basic == Tok::Eof)
+        basic = t->kind;
+      else if (!(type && type->mask & HasError))
+        refuse_second(t, specifierOf(type, basic));
+      next();
+      if (!expect(Tok::LParen))
+        return false;
+      const InBrackets brackets(*this);
+      if (!(bit_width = parseConstant()) || !expect(Tok::RParen))
+        return false;
+      continue;
+    }
     case Tok::Void:
     case Tok::Bool:
     case Tok::BoolCXX:
@@ -532,27 +683,44 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
     case Tok::Char8:
     case Tok::Char16:
     case Tok::Char32:
-      if (type || basic != Tok::Eof)
-        note(t, "cannot combine with previous type specifier");
-      else
+      if (!type && basic == Tok::Eof)
         basic = t->kind;
+      else if (!(type && type->mask & HasError))
+        refuse_second(t, specifierOf(type, basic));
       break;
     case Tok::Class:
     case Tok::Struct:
-    case Tok::Union:
-      set_type(parseClass(s, is_type_only, place));
+    case Tok::Union: {
+      const Token *const key = t;
+      set_type(key, parseClass(s, is_type_only, place));
       while (at(Tok::PragmaBegin) && !is_failed)
         parsePragma();
       goes_on = t != cut_at && !isSemicolonMissing();
       continue;
-    case Tok::Enum:
-      set_type(parseEnum(s, is_type_only, place));
+    }
+    case Tok::Enum: {
+      const Token *const key = t;
+      set_type(key, parseEnum(s, is_type_only, place));
       goes_on = !isSemicolonMissing();
       continue;
-    case Tok::Typename:
+    }
+    case Tok::Typename: {
       next();
-      set_type(parseTypeOfName(true));
+      const Token *const name = t;
+      const bool is_plain = at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less);
+      Class *in;
+      TypeTree *named = nullptr;
+      if (is_plain && !lookup(name->ident, Want::Type, in))
+        next();
+      else if (!(named = parseTypeOfName(true)))
+        return false;
+      const bool is_wrong = name->is(Tok::Identifier) && !(named && (!named->name || named->name->isQualified()));
+      if (is_wrong && !note(name, "expected a qualified name after 'typename'"))
+        return false;
+      if (!is_wrong || !has_type())
+        set_type(name, named ? named : invalidType(name));
       continue;
+    }
     case Tok::Decltype:
       if (has_type()) {
         goes_on = false;
@@ -561,14 +729,16 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       type = after(t + 1)->is(Tok::ColonColon) ? parseTypeOfName(true) : parseDecltype();
       continue;
     case Tok::Typeof:
-    case Tok::TypeofUnqual:
-      set_type(parseTypeof());
+    case Tok::TypeofUnqual: {
+      const Token *const start = t;
+      set_type(start, parseTypeof());
       continue;
+    }
     case Tok::AutoType: {
       TypeTree *q = typeTree(TypeTreeKind::Auto, t);
       q->builtin = TypeKind::Auto;
+      set_type(t, q);
       next();
-      set_type(q);
       continue;
     }
     case Tok::ColonColon:
@@ -625,14 +795,39 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
   }
   if (is_failed)
     return false;
+  if ((sign || width || complex) && !(type && type->mask & HasError)) {
+    auto is_one_of = [&](std::initializer_list<Tok> kinds) {
+      return !type && std::ranges::find(kinds, basic) != kinds.end();
+    };
+    if (sign && !is_one_of({Tok::Eof, Tok::Int, Tok::CharType, Tok::Int128, Tok::BitInt})) {
+      find(sign, "'" + specifierOf(type, basic) + "' cannot be signed or unsigned");
+      is_signed = is_unsigned = false;
+    }
+    if (width && !is_one_of({Tok::Eof, Tok::Int}) && !(num_long == 1 && is_one_of({Tok::Double}))) {
+      find(width, std::string("'") +
+                      (is_short        ? "short "
+                       : num_long == 1 ? "long "
+                                       : "long long ") +
+                      specifierOf(type, basic) + "' is invalid");
+      if (!declares(type))
+        type = nullptr, basic = Tok::Int;
+    }
+    if (complex &&
+        !is_one_of({Tok::Eof, Tok::Int, Tok::CharType, Tok::Float, Tok::Double, Tok::Float16, Tok::Float128})) {
+      find(complex, "'_Complex " + specifierOf(type, basic) + "' is invalid");
+      is_complex = false;
+    }
+  }
   const bool has_modifier = is_signed || is_unsigned || is_short || num_long;
   if (type) {
-    if (has_modifier || is_complex)
-      return fail(first, "invalid combination of type specifiers"), false;
+    // It is what the declaration has.
   } else if (basic == Tok::Eof && !has_modifier && !is_complex && u.options.implicit_int && !is_type_only &&
              !lang.isCXX() && declarationScope()->kind != Scope::Class &&
              (trial_depth || !(at(Tok::Identifier) && isUnknownTypeAhead()))) {
     type = builtinType(TypeKind::Int, first);
+  } else if (basic == Tok::BitInt) {
+    type = typeTree(TypeTreeKind::BitInt, first);
+    type->value = bit_width, type->mask = bit_width->mask;
   } else if (basic == Tok::Eof && !has_modifier && !is_complex) {
     if (!trial_depth && (at(Tok::Identifier) || at(Tok::ColonColon)) && (!may_lack_type || !isConstructorAhead()) &&
         isUnknownTypeAhead()) {
@@ -641,21 +836,27 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
         next();
     } else if (may_lack_type && !trial_depth && at(Tok::Identifier) &&
                (peek().is(Tok::Equal) || peek().is(Tok::Semi) || peek().is(Tok::Comma) || peek().is(Tok::LBracket))) {
-      if (!note(t, "a type specifier is required for all declarations"))
+      if (!note(t, missingType()))
         return false;
       type = invalidType(t);
     } else if (!may_lack_type) {
-      if (Class *in; at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
+      if (!lang.isCXX() && lang.standard < LangOptions::C23 && !is_type_only && t != first && !trial_depth &&
+          (at(Tok::Identifier) || at(Tok::Star) || at(Tok::LParen) || at(Tok::RParen) || at(Tok::Comma) ||
+           at(Tok::LBracket))) {
+        if (!note(t, missingType()))
+          return false;
+        type = builtinType(TypeKind::Int, t);
+      } else if (Class *in; at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
         lookup(t->ident, Want::Any, in);
         return fail(t, is_ambiguous ? ambiguity(*t->ident) : "unknown type name " + quoted(t->ident)), false;
-      }
-      if (!trial_depth && (at(Tok::Identifier) || at(Tok::ColonColon)))
+      } else if (!trial_depth && (at(Tok::Identifier) || at(Tok::ColonColon))) {
         return parseUnknownType(), failSilently(), false;
-      return expected("a type"), false;
+      } else {
+        return expected("a type"), false;
+      }
     }
   } else {
     TypeKind kind = TypeKind::Int;
-    bool is_valid = !(is_signed && is_unsigned) && num_long <= 2 && !(is_short && num_long);
     switch (basic) {
     case Tok::Eof:
       if (is_complex && !has_modifier) {
@@ -671,21 +872,17 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       kind = TypeKind(unsigned(kind) + is_unsigned);
       break;
     case Tok::CharType:
-      is_valid &= !is_short && !num_long;
       kind = is_signed ? TypeKind::SChar : is_unsigned ? TypeKind::UChar : TypeKind::Char;
       if (u.options.unsigned_char && kind == TypeKind::Char)
         kind = TypeKind::UChar;
       break;
     case Tok::Int128:
-      is_valid &= !is_short && !num_long;
       kind = is_unsigned ? TypeKind::UInt128 : TypeKind::Int128;
       break;
     case Tok::Double:
-      is_valid &= !is_signed && !is_unsigned && !is_short && num_long <= 1;
       kind = num_long ? TypeKind::LongDouble : TypeKind::Double;
       break;
     default:
-      is_valid &= !has_modifier;
       kind = basic == Tok::Void       ? TypeKind::Void
              : basic == Tok::Float    ? TypeKind::Float
              : basic == Tok::Float16  ? TypeKind::Float16
@@ -698,8 +895,6 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
                                       : TypeKind::Bool;
       break;
     }
-    if (!is_valid)
-      return fail(first, "invalid combination of type specifiers"), false;
     type = typeTree(TypeTreeKind::Builtin, first);
     type->builtin = kind;
     if (is_complex)
@@ -708,9 +903,11 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
   if (type && is_atomic)
     type = typeTree(TypeTreeKind::Atomic, first, type);
   if (may_lack_type && (type || quals) && !trial_depth && !s.is_friend) {
-    // What has no type can have none in front of it.
+    // What has no type can have none in front of it. int ~A; is a variable with a wrong name.
     const bool is_named = at(Tok::Identifier) && cls && cls->name == t->ident && peek().is(Tok::LParen);
-    const char *const what = at(Tok::Tilde) ? "destructor" : is_named && isConstructorAhead() ? "constructor" : nullptr;
+    const char *const what = at(Tok::Tilde) && !t[2].is(Tok::Semi) ? "destructor"
+                             : is_named && isConstructorAhead()    ? "constructor"
+                                                                   : nullptr;
     if (what && !note(first, std::string(what) + " cannot have a return type"))
       return false;
     if (!type && !what && isConstructorOutside() && !note(first, "constructor cannot have a return type"))
@@ -718,7 +915,9 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
     if (what || !type)
       type = nullptr, quals = 0;
   }
-  if (list)
+  if (list && list->is(Tok::Alignas))
+    find(list, "'alignas' attribute cannot be applied to types");
+  else if (list)
     checkPlaces(std::span(attributes).subspan(num_before, num_behind - num_before), AttributePlaces::OnType);
   type = qualified(type, quals, first);
   s.attributes = save(attributes);
@@ -727,6 +926,14 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
     mask |= a.mask;
   // Those that change the type, such as vector_size, are applied to it with the declaration.
   s.extent = extent(first);
+  if (s.is_thread && storage_word != Tok::Eof && storage_word != Tok::Extern && storage_word != Tok::Static) {
+    const Token *const thread = wordOf(s, {Tok::Thread, Tok::ThreadLocal}), *const storage = wordOf(s, {storage_word});
+    refuse_second(std::max(thread, storage), std::string(textOf(*std::min(thread, storage))));
+  }
+  if (is_type_only)
+    refuseSpecifiers(s, SpecifierPlace::TypeName);
+  if (s.is_friend)
+    refuseInFriend(s);
   s.type = type;
   if (type && mask & ~type->mask) {
     TypeTree *q = typeTree(TypeTreeKind::Qualified, first, type);
@@ -741,6 +948,8 @@ TypeTree *Parser::parseAuto(NameTree *constraint) {
   const Token *const first = t;
   if (at(Tok::Decltype)) {
     TypeTree *type = parseDecltype();
+    if (type && type->kind != TypeTreeKind::Auto)
+      return find(t, "expected 'auto' or 'decltype(auto)' after concept name"), invalidType(first);
     if (type)
       type->name = constraint;
     return type;
@@ -784,6 +993,7 @@ NameTree *Parser::parsePackElement(ExprTree *&index) {
 }
 
 TypeTree *Parser::parseDecltype() {
+  const Restore<bool> operand(is_unevaluated, true);
   const Token *const first = t;
   if (isPackElement(t)) {
     ExprTree *index = nullptr;
@@ -817,6 +1027,7 @@ TypeTree *Parser::parseDecltype() {
 }
 
 TypeTree *Parser::parseTypeof() {
+  const Restore<bool> operand(is_unevaluated, true);
   const Token *const first = t;
   const bool is_unqualified = at(Tok::TypeofUnqual);
   next();
@@ -856,7 +1067,7 @@ TypeTree *Parser::parseTypeof() {
   return type;
 }
 
-TypeTree *Parser::parseTypeName(bool is_new, const char *place) {
+TypeTree *Parser::parseTypeName(bool is_new, const char *place, Typename rule) {
   const Token *const first = t;
   Specifiers s;
   refuseLists();
@@ -864,7 +1075,7 @@ TypeTree *Parser::parseTypeName(bool is_new, const char *place) {
   if (!parseSpecifiers(s, /*is_type_only=*/true))
     return nullptr;
   Declarator d;
-  d.is_type_only = true;
+  d.is_type_only = true, d.rule = rule;
   if (is_new)
     return withAttributes(parsePointers(s.type, d), s, d, first);
   if (!parseDeclarator(s.type, d, /*is_abstract_allowed=*/true))
@@ -884,7 +1095,8 @@ TypeTree *Parser::withAttributes(TypeTree *of, const Specifiers &s, const Declar
   if (attributes.empty() || !of)
     return of;
   TypeTree *type = typeTree(TypeTreeKind::Qualified, first, of);
-  type->attributes = save(attributes);
+  const AttributeTrees saved = save(attributes);
+  type->first_attribute = saved.data(), type->num_attributes = saved.size();
   for (const AttributeTree &a : attributes)
     for (const ExprTree *e : a.args)
       type->mask |= e->mask;
@@ -933,7 +1145,7 @@ bool Parser::namesFunctionType(const TypeTree &type) const {
     return type.element->kind == TypeTreeKind::Function || namesFunctionType(*type.element);
   const ExprTree *e = type.value;
   while (e && type.kind == TypeTreeKind::Typeof && e->kind == ExprKind::Paren)
-    e = e->a;
+    e = e->a();
   const bool is_of_value = type.kind == TypeTreeKind::Decltype || type.kind == TypeTreeKind::Typeof;
   const NameTree *const n = type.kind == TypeTreeKind::Name                 ? type.name
                             : is_of_value && e && e->kind == ExprKind::Name ? e->name
@@ -997,9 +1209,10 @@ TypeTree *Parser::parsePointers(TypeTree *type, Declarator &d) {
       const bool is_rvalue = at(Tok::AmpAmp);
       next();
       skip_attributes();
-      parseQualifiers(&d.attributes);
+      if (const unsigned quals = parseQualifiers(&d.attributes) & ~QualType::Restrict; quals && lang.isCXX())
+        find(first, "'" + qualifiersOf(quals, 0) + "' qualifier may not be applied to a reference");
       // Not that of a typedef.
-      if (type == d.reference)
+      if (type && type == d.reference)
         d.second_reference = first;
       type = typeTree(is_rvalue ? TypeTreeKind::RValueReference : TypeTreeKind::LValueReference, first, type);
       d.reference = type;
@@ -1115,7 +1328,7 @@ TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_al
   d.at = t;
   const bool has_no_name = d.is_type_only && (atWord("override") || atWord("final"));
   if ((at(Tok::Identifier) && !has_no_name) || at(Tok::ColonColon) || at(Tok::Operator) || at(Tok::Tilde) ||
-      at(Tok::Decltype)) {
+      (at(Tok::Decltype) && peek().is(Tok::LParen) && after(t + 1)->is(Tok::ColonColon))) {
     {
       const Restore<bool> own(is_own_name, declarationScope()->kind == Scope::Namespace);
       const Arena::Mark mark = arena.mark();
@@ -1142,10 +1355,15 @@ TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_al
 TypeTree *Parser::parseSuffixes(TypeTree *type, Declarator &d, bool is_direct) {
   if (is_failed)
     return nullptr;
-  if (at(Tok::LBracket) && !peek().is(Tok::LBracket))
-    return parseArray(type, d.id && d.id->id ? d.id->extent.at + 1 : 0);
-  // Members and parameters have no value in parentheses.
-  const bool is_member = (declarationScope()->kind == Scope::Class && !d.has_scope) || d.is_param;
+  if (at(Tok::LBracket) && !peek().is(Tok::LBracket)) {
+    type = parseArray(type, d.id && d.id->id ? d.id->extent.at + 1 : 0);
+    if (at(Tok::Alignas) && lang.isCXX())
+      find(t, "'alignas' attribute cannot be applied to types");
+    return type;
+  }
+  // Members and parameters have no value in parentheses, but a template argument can be bool(T::value).
+  const bool is_member =
+      (declarationScope()->kind == Scope::Class && !d.has_scope && d.rule != Typename::Needed) || d.is_param;
   // int A<T>::x(B<T>::y); where x is known to be a variable.
   const Symbol *const known = d.has_scope ? targetOf(d.id->symbol) : nullptr;
   // A x(x); refers to x itself.
@@ -1197,7 +1415,7 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
   const Token *const p = open + 1;
   if (p->is(Tok::RParen) || p->is(Tok::Ellipsis))
     return true;
-  if (p->isQualifier() || p->is(Tok::Register) || p->is(Tok::Alignas))
+  if (p->isQualifier() || p->is(Tok::Alignas) || isStorageWord(p->kind))
     return true;
   const Restore<const Token *> here(t, p + p->is(Tok::This));
   std::vector<AttributeTree> ignored;
@@ -1264,14 +1482,15 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
   place_of_type = "a parameter type";
   if (is_failed || !parseSpecifiers(specifiers, /*is_type_only=*/false, /*may_lack_type=*/false, rule))
     return nullptr;
+  refuseSpecifiers(specifiers, SpecifierPlace::Param);
   Declarator d;
   d.is_param = true, d.rule = rule;
   if (!parseDeclarator(specifiers.type, d, /*is_abstract_allowed=*/true))
     return nullptr;
   if (d.id && d.id->isQualified())
-    return fail(d.at, "a parameter has no scope");
+    return fail(d.at, "parameter declarator cannot be qualified");
   if (d.id && d.id->function_kind != FunctionKind::Plain)
-    return fail(d.at, "'" + std::string(d.id->id->name) + "' cannot be the name of a parameter");
+    return fail(d.at, "'" + wordsOf(*d.id) + "' cannot be the name of a parameter");
   if (d.function && !checkNoDefaultArguments(*d.function))
     return nullptr;
   refuseRequires(d.function);
@@ -1286,6 +1505,7 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
     d.type->mask &= ~HasPack;
   for (size_t i = num_invented; invented && i != invented->size(); ++i) {
     TemplateParamTree &q = *(*invented)[i];
+    q.name = d.name;
     if (d.is_pack)
       q.is_pack = q.symbol->is_pack = true;
     checkPacks(q);
@@ -1295,8 +1515,8 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
   attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
   parseAttributes(attributes);
   checkPlaces(attributes, AttributePlaces::OnParam | AttributePlaces::OnFnPtr);
-  p->attributes = save(attributes);
-  checkAlignas(p->attributes, "a function parameter");
+  p->setAttributes(save(attributes), arena);
+  checkAlignas(p->attributes(), "a function parameter");
   if (d.id)
     checkShadow(p->name, d.at);
   const bool is_repeated =
@@ -1306,14 +1526,8 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
     return nullptr;
   if (p->is_pack && at(Tok::Equal) && !complain(d.at, "parameter pack cannot have a default argument"))
     return nullptr;
-  if (!lang.isCXX()) {
-    if (at(Tok::Equal))
-      return fail(t, "expected ')'");
-    if (specifiers.is_constexpr && !note(first, "function parameter cannot be constexpr"))
-      return nullptr;
-    if (specifiers.is_inline && !note(first, "'inline' can only appear on functions"))
-      return nullptr;
-  }
+  if (!lang.isCXX() && at(Tok::Equal))
+    return fail(t, "expected ')'");
   if (at(Tok::Equal)) {
     // It says whether the argument has an error.
     if (!p->symbol)
@@ -1321,7 +1535,7 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
     next();
     if (delayed && !trial_depth) {
       createSymbolsOfParams();
-      delayed->push_back({Delayed::Default, t, scope, function, cls, depth, p});
+      delayed->push({Delayed::Default, t, scope, function, cls, depth, p});
       p->style = InitStyle::Copy;
       while (!is_failed && !at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof)) {
         if (at(Tok::Identifier) && peek().is(Tok::Less)) {
@@ -1337,7 +1551,6 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
       }
     } else {
       const Restore<bool> greater(is_greater_end, false);
-      const Restore<decltype(invented)> no_auto(invented, nullptr);
       ExprTree *e = parseClause();
       if (!e)
         return nullptr;
@@ -1355,7 +1568,7 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
 
 void Parser::declareParam(ParamTree &p, FunctionTree &f, Params &params) {
   p.depth = depth, p.base = base, p.is_templated = depth, p.scope = scope;
-  p.index = params.size(), p.list_depth = num_param_lists;
+  p.list_depth = num_param_lists;
   p.order = ++u.num_orders;
   params.push_back(&p);
   f.params = std::span<ParamTree *const>(params);
@@ -1394,7 +1607,8 @@ bool Parser::parseParams(FunctionTree &f, FunctionTypeTree &type, Typename rule)
   const InBrackets brackets(*this);
   if (!lang.isCXX()) {
     type.has_prototype = !at(Tok::RParen) || lang.standard == LangOptions::C23;
-    if (at(Tok::Identifier) && (peek().is(Tok::Comma) || peek().is(Tok::RParen)) && !startsType()) {
+    if (lang.standard < LangOptions::C23 && at(Tok::Identifier) && (peek().is(Tok::Comma) || peek().is(Tok::RParen)) &&
+        !startsType()) {
       type.has_prototype = false;
       do {
         if (!at(Tok::Identifier))
@@ -1455,6 +1669,7 @@ bool Parser::parseOldStyleParams(FunctionTree &f) {
     Specifiers &s = *arena.create<Specifiers>();
     if (at(Tok::Eof) || !parseSpecifiers(s))
       return is_failed ? false : (expected("the body of a function"), false);
+    refuseSpecifiers(s, SpecifierPlace::OldParam);
     do {
       Declarator d;
       if (!parseDeclarator(s.type, d))
@@ -1468,8 +1683,8 @@ bool Parser::parseOldStyleParams(FunctionTree &f) {
       attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
       parseAttributes(attributes);
       checkPlaces(attributes, AttributePlaces::OnParam | AttributePlaces::OnFnPtr);
-      p.specifiers = &s, p.type = d.type, p.attributes = save(attributes);
-      checkAlignas(p.attributes, "a function parameter");
+      p.specifiers = &s, p.type = d.type, p.setAttributes(save(attributes), arena);
+      checkAlignas(p.attributes(), "a function parameter");
       p.extent = extent(first, d.at);
       if (p.symbol)
         p.symbol->is_broken = p.type->mask & HasError;
@@ -1493,7 +1708,7 @@ bool Parser::parseNoexcept(FunctionTypeTree &type) {
     if (delayed) {
       type.is_noexcept_waiting = true;
       createSymbolsOfParams();
-      delayed->push_back({Delayed::Noexcept, t + 1, scope, function, cls, depth, nullptr, &type});
+      delayed->push({Delayed::Noexcept, t + 1, scope, function, cls, depth, nullptr, &type});
       t = after(t);
       return true;
     }
@@ -1507,13 +1722,36 @@ bool Parser::parseNoexcept(FunctionTypeTree &type) {
     next();
     if (!at(Tok::LParen))
       return expect(Tok::LParen);
-    type.has_noexcept = peek().is(Tok::RParen);
+    type.has_noexcept = type.is_empty_throw = peek().is(Tok::RParen);
     type.may_throw = !type.has_noexcept;
     if (type.may_throw && lang.standard >= LangOptions::CXX17 && !u.diags.sources.isSystem(t->loc))
       complain(t, "ISO C++17 does not allow dynamic exception specifications");
+    if (type.may_throw && !peek().is(Tok::Ellipsis)) {
+      if (!delayed) {
+        next();
+        return parseThrown(type);
+      }
+      delayed->push({Delayed::Noexcept, t + 1, scope, function, cls, depth, nullptr, &type});
+    }
     t = after(t);
   }
   return true;
+}
+
+bool Parser::parseThrown(FunctionTypeTree &type) {
+  const InBrackets brackets(*this);
+  std::vector<ArgTree> types;
+  do {
+    ArgTree a{.first = uint32_t(t - &tokens[base])};
+    a.type = parseTypeName();
+    if (!a.type)
+      return false;
+    a.is_expansion = expands(a.type->mask);
+    types.push_back(a);
+  } while (accept(Tok::Comma));
+  checkPacks(types, "exception type");
+  type.thrown = save(types);
+  return expect(Tok::RParen);
 }
 
 // At the parenthesis.
@@ -1531,8 +1769,12 @@ TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct)
   const Restore<FunctionTree *> outer_function(function, f);
   enter(Scope::Params, f);
   f->params_scope = scope;
-  if (!parseParams(*f, *type, is_free ? Typename::Needed : Typename::ByScope))
-    return nullptr;
+  {
+    // Only the parameters of the function itself can make it a template.
+    const Restore<decltype(invented)> own(invented, d.is_param ? nullptr : invented);
+    if (!parseParams(*f, *type, is_free ? Typename::Needed : Typename::ByScope))
+      return nullptr;
+  }
   // The type says what is wrong with the function: int f()(), int f()[3].
   if (is_direct && d.id && result && !trial_depth &&
       (at(Tok::LParen) || (at(Tok::LBracket) && !peek().is(Tok::LBracket))))
@@ -1550,6 +1792,9 @@ TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct)
   if (!parseNoexcept(*type))
     return nullptr;
   parseAttributesBehind(attributes, AttributePlaces::OnChunk);
+  type->is_noreturn = !lang.isCXX() && std::ranges::any_of(attributes, [](const AttributeTree &a) {
+    return !a.in_brackets && a.name && (a.name->name == "noreturn" || a.name->name == "__noreturn__");
+  });
   if (accept(Tok::Arrow)) {
     type->has_trailing_result = true;
     const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);

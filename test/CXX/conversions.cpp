@@ -20,8 +20,19 @@ struct Raw { A a; int i; ~Raw() {} }; char *&unconst(const char *&s) { return co
 namespace m { struct N { N() { printf("%s\n", __PRETTY_FUNCTION__); } int *f(void (*)(int), char) const { printf("%s\n", __PRETTY_FUNCTION__); return 0; } static void s(int, ...) { printf("%s\n", __PRETTY_FUNCTION__); } virtual void v() volatile { printf("%s\n", __PRETTY_FUNCTION__); } }; }
 struct Three { Three(long) {} Three(unsigned) {} Three(double) {} }; int three(Three) { return 1; } int three(int) { return 2; }
 struct Bytes { char *p; operator char *() const { return p; } operator const char *() const { return p + 1; } };
+// An rvalue binds to a reference whose type has more qualifiers inside: to a temporary.
+namespace related {
+typedef const int *P; typedef int *Q; int x = 5; Q q = &x;
+int f(const P &) { return 1; } int f(P &&) { return 2; } int g(P &&) { return 1; } int g(const Q &) { return 2; } int h(P &&p) { return *p; }
+template <class K> struct Map { int operator[](const K &) { return 1; } int operator[](K &&) { return 2; } };
+struct Gives { operator Q() { return q; } };
+int run() {
+  const P &same = q; P &&copy = static_cast<Q &&>(q); P &&list = {+q}; Map<P> m; int y = 7; q = &y;
+  return *same * 1000000 + *copy * 100000 + *list * 10000 + (h(+q) + h(Gives())) * 100 + f(q) * 1000 + f(&x) * 10 + g(&x) + m[&x] + m[q];
+}
+}
 int main() {
-  C c; ToC to; P(f(c)); P(f(to)); int A::*p = &A::i; P(f(p)); U u; P(u.f(1)); P(u.f('a')); P(u.f(1.0)); char s[4]; P(Out() << s); From from; P(take(from)); const Calls calls2{}; P(calls2()); P(Calls().operator Fn()());
+  P(related::run()); C c; ToC to; P(f(c)); P(f(to)); int A::*p = &A::i; P(f(p)); U u; P(u.f(1)); P(u.f('a')); P(u.f(1.0)); char s[4]; P(Out() << s); From from; P(take(from)); const Calls calls2{}; P(calls2()); P(Calls().operator Fn()());
   P(g(Zero)); P(g(Many)); int minus = -1; P(minus < Max); Holds h, h2(h); P(h2.n.n); h = h2; P(h.n.n); Friend fr = {6}; P(hidden(fr)); V3 v; P(v.a); P(v.V1::a);
   changed.i = 4; all[1].i = 5; P(changed.i + all[1].i); make().f(); make().i = 3; P(calls); P(shared(7)); Copies x = {1}, y = {2}; (x.*assign)(y); P(x.i);
   A a; P(A(a).me() == &a); P(static_cast<const A &>(a).me() == &a); const int A::*ca = &A::i; int B::*b = &B::i; P(ca == b); Raw *raw = new Raw(); P(raw->i); raw = new Raw[2](); P(raw[1].i); typedef C Pair[2]; delete new Pair; const char *text = "x"; unconst(text) = s; P(text == s);

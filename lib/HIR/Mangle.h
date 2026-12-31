@@ -19,6 +19,9 @@ struct EncodedPart {
   // the expression around it.
   bool is_param = false;
   int list_depth = 0;
+  // The template that the text names, maybe with its scope or with others, or an identifier for the characters of a
+  // literal, which names do not have. Expressions are equal if these are.
+  const void *means = nullptr;
 };
 struct EncodedText {
   std::span<const EncodedPart> parts;
@@ -27,8 +30,9 @@ struct EncodedText {
 struct EncodedConstraints {
   // The outermost class template around the function: clang names its member types without its parameters.
   const struct Template *around = nullptr;
-  // Of each parameter, what is behind "Tk"; of the clause behind the parameters; and of that behind the function.
-  std::span<const EncodedText> params;
+  // A member template of a class template: its parameters where those of the class stand for themselves.
+  std::span<const TemplateParam> params;
+  // Of the clause behind the parameters, and of that behind the function.
   EncodedText clause, trailing_clause;
 };
 // The code of an operator in names.

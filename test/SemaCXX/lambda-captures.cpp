@@ -256,3 +256,5 @@ namespace n282 { void f(int n) { extern void g(int x, decltype([&] { return 0; }
 namespace n283 { struct S { operator decltype([&] { return 0; })*(); }; } // expected-error {{non-local lambda expression cannot have a capture-default}}
 namespace n286 { struct S { S(); int m; }; S::S() : m([&] { return m; }()) {} }
 namespace n287 { struct S { S(); int m; }; S::S() try : m([&] { return m; }()) {} catch (...) {} }
+namespace n288 { void f(int n) { int a[n]; [a] {}; [&a] {}; [=] { return a[0]; }; } } // expected-error 2 {{variable-sized object may not be initialized}}
+namespace n289 { void f(int n) { int a[n]; [] { return a[0]; }; } } // expected-error {{variable 'a' cannot be implicitly captured in a lambda with no capture-default specified}}

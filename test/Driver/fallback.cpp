@@ -5,19 +5,28 @@
 // CHECK: stats	functions	{{[1-9]}}
 // CHECK: stats	passes: address of a block	1
 
-// A coroutine sends the whole file to clang.
-// RUN: lamvil++ -std=c++20 -DCORO -O2 -stats %s -o %t3 2>&1 | FileCheck %s --check-prefix=CORO && %t3
-// RUN: not lamvil++ -std=c++20 -DCORO -emit-llvm %s -o %t.ll 2>&1 | FileCheck %s --check-prefix=ERROR
-// RUN: not lamvil++ -std=c++20 -DCORO -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NAMED
+// Of clang's front end the passes take no coroutine: the whole file goes to LLVM.
+// RUN: lamvil++ -std=c++20 -DCORO -fclang -O2 -stats %s -o %t3 2>&1 | FileCheck %s --check-prefix=CORO && %t3
+// RUN: not lamvil++ -std=c++20 -DCORO -fclang -emit-llvm %s -o %t.ll 2>&1 | FileCheck %s --check-prefix=ERROR
 // CORO: stats	file: coroutine	1
-// NAMED: coroutine is not supported yet
 // ERROR: error: the file needs a feature that is not supported yet
 
 // lamvil's own front end sends what it does not support to clang, too.
-// RUN: lamvil++ -std=c++14 -DSPEC=1 -O0 -stats %s -o %t4 2>&1 | FileCheck %s --check-prefix=SPEC && %t4
-// RUN: seq 4 | xargs -I{} sh -c 'lamvil++ -std=c++14 -DSPEC={} -fno-clang -c %s -o /dev/null 2>&1; true' | FileCheck %s --check-prefix=NONE
-// SPEC: stats	front end: dynamic exception specifications	1
-// NONE-COUNT-4: dynamic exception specifications is not supported yet
+// RUN: lamvil++ -DABI -O0 -stats %s -o %t4 2>&1 | FileCheck %s --check-prefix=ABI && %t4
+// RUN: not lamvil++ -DABI -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NONE
+// ABI: stats	front end: attribute 'ms_abi'	1
+// NONE: attribute 'ms_abi' is not supported yet
+// Also if the parameter of the template has no type of its own.
+// RUN: not lamvil++ -std=c++20 -DUNION -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=UNION
+// UNION: template argument with a union or vector is not supported yet
+// RUN: lamvil++ -DBITINT -stats %s -o %t5 2>&1 | FileCheck %s --check-prefix=BITINT && %t5
+// BITINT: stats	front end: '_BitInt'	1
+// Nor is it a failed substitution.
+// RUN: not lamvil++ -std=c++20 -DREQUIRES -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=UNION
+// RUN: not lamvil++ -DDECLTYPE -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NO-BITINT
+// NO-BITINT: '_BitInt' is not supported yet
+// A template that nothing uses needs no support for it.
+// RUN: lamvil++ -DUNUSED_BITINT -fno-clang -c %s -o /dev/null
 
 extern inline __attribute__((gnu_inline, always_inline)) int only_inlined(int x) { return x + 1; }
 
@@ -38,26 +47,14 @@ __attribute__((noinline)) void thrower(int n) {
     throw Error{n};
 }
 
-#ifdef SPEC
-struct Base {
-  int b;
-  virtual void f() throw(Error) __attribute__((cold));
-#if SPEC == 1
-  Base() throw(Error) : b(1) {}
-#elif SPEC == 2
-  Base() throw(Error) try : b(1) {
-  } catch (...) {
-  }
+#ifdef ABI
+__attribute__((ms_abi)) int other_abi(int x) { return x; }
 #endif
-};
-struct Derived : Base {
-#if SPEC == 3
-  void f() throw(Error) override {}
-#endif
-};
-#if SPEC == 4
-void Base::f() throw(Error) {}
-#endif
+
+#ifdef UNION
+struct Any { union { int i; float f; }; };
+template <auto> struct Of {};
+Of<Any{1}> of;
 #endif
 
 #ifdef CORO
@@ -77,6 +74,25 @@ Task task(int &x) {
 }
 #else
 void task(int &x) { x = 1; }
+#endif
+#ifdef BITINT
+unsigned _BitInt(9) bits = (unsigned _BitInt(9))-1;
+template <int N> int size(_BitInt(N) = 0) { return N; }
+int bit_int = size<17>();
+#endif
+#ifdef REQUIRES
+union Number { int i; float f; };
+template <Number> struct With;
+template <class T> concept HasNumber = requires { typename With<Number{T(1)}>; };
+static_assert(!HasNumber<int>);
+#endif
+#ifdef DECLTYPE
+template <class T> auto chosen(T x) -> decltype((_BitInt(9))x) { return 1; }
+long chosen(...) { return 0; }
+long l = chosen(1);
+#endif
+#ifdef UNUSED_BITINT
+template <int N> unsigned low(unsigned x) { return static_cast<unsigned _BitInt(N)>(x); }
 #endif
 
 int main() {

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #define N __attribute__((noinline))
+typedef unsigned long u64;
 
 // Vectors of 64 bits.
 typedef float v2 __attribute__((vector_size(8))); typedef int i2 __attribute__((vector_size(8))); typedef short s4 __attribute__((vector_size(8)));
@@ -54,15 +55,35 @@ N unsigned shifts(unsigned v, unsigned n) { return v >> (n & 31) | v << (31 - n 
 // ROTATE-LABEL: <shifts>:
 // ROTATE-NOT: ro{{[lr]}}
 
+// Masks that a shift of 32 bits or an extending load makes unnecessary.
+N u64 crc(u64 a, signed char *p, u64 *t) { return t[((int)(a >> 24) ^ *p) & 0xff]; }
+N unsigned half(u64 a, unsigned char *p) { return ((unsigned)(a >> 16) ^ (*p | 0x8000)) & 0xffff; } N unsigned either(u64 a, short *p) { return (unsigned short)(a >> 16 | *p); }
+N unsigned top(u64 a) { return (a >> 20) & 0xfff; } N unsigned middle(u64 a) { return (a >> 20) & 0xff; }
+// ROTATE-LABEL: <crc>:
+// ROTATE: shrl $24
+// ROTATE-NOT: movzbl %
+// ROTATE-LABEL: <half>:
+// ROTATE: shrl $16
+// ROTATE-NOT: movzwl
+// ROTATE-LABEL: <either>:
+// ROTATE: movzwl (
+// ROTATE: shrl $16
+// ROTATE-NOT: movzwl
+// ROTATE-LABEL: <top>:
+// ROTATE: shrl $20
+// ROTATE-NOT: and
+// ROTATE-LABEL: <middle>:
+// ROTATE: movzbl %
+
 // The second result of a call or division, also with another width.
 N int quotient(int a, int b) { return a / b * 100 + a % b; }
 // Division by constants: multipliers of 31 to 33 and 63 to 65 bits, and powers of two.
 #define QUOTIENTS(T) N T sum_##T(T x) { return x / 3 + x / 7 * 3 + x / 10 * 5 + x % 14 * 7 + x / 8 * 9 + x % 2 * 11 + x / 641 * 13 + x / (T)-7 * 15; }
-typedef unsigned u32; typedef unsigned long u64; QUOTIENTS(int) QUOTIENTS(u32) QUOTIENTS(long) QUOTIENTS(u64)
+typedef unsigned u32; QUOTIENTS(int) QUOTIENTS(u32) QUOTIENTS(long) QUOTIENTS(u64)
 N int wide(__int128 a, long b) { return (int)(a >> 64) + (int)((a * b) >> 64); }
 
 // Addresses without a base, and sizes of memset.
-N long scaled(long x) { return x * 5 + 7; } N long shifted(long x) { return x * 8 - 3; } N int choose(int c) { return c ? 12 : 4; } N int choose9(int c) { return c < 3 ? 1 : 10; }
+N long scaled(long x) { return x * 5 + 7; } N long shifted(long x) { return x * 8 - 3; } N long word(long i) { return ((long *)__builtin_thread_pointer())[i]; } N u64 largest(u64 x) { return x * 0x7fffffffffffffff; } N int choose(int c) { return c ? 12 : 4; } N int choose9(int c) { return c < 3 ? 1 : 10; }
 struct Bytes { char c[45]; };
 N void clear(short *p) { for (int i = 0; i < 52; i++) p[i] = 0; }
 N void fill(struct Bytes *b, int c) { memset(b, c, 19); memset(b->c + 19, 0, 13); memset(b->c + 32, 0x5a, 13); }
@@ -84,10 +105,22 @@ N int counted(int *p, int *q) { int s = 0, i = 0; do s += p[i & 3], q[i] = s; wh
 N int below(int *p, int from) { int s = 0; for (int i = from;; i++) { s += p[i & 3]; if (i >= 2147483647 - 1) break; } return s; }
 N double root(double x) { return sqrt(x); } N float rootf(float x) { return sqrtf(x); }
 
+// All registers have values that live through the join when 0 goes to the slot of `y`.
+N double crowded(double *p, double *q, int n, int c) {
+  double s = 0;
+  for (int i = 0; i < n; ++i) {
+    double a0 = p[i], a1 = p[i + 1], a2 = p[i + 2], a3 = p[i + 3], a4 = p[i + 4], a5 = p[i + 5], a6 = p[i + 6], a7 = p[i + 7], a8 = p[i + 8], a9 = p[i + 9], a10 = p[i + 10], a11 = p[i + 11], a12 = p[i + 12], a13 = p[i + 13], a14 = p[i + 14], a15 = p[i + 15], y = 0;
+    if (i < c) y = q[i + 1];
+    s += a13 / (a1 + a4 / (a2 - a14 / ((a3 * a0 + a15 + a12 - a7) * a10 * a8)) + y);
+    q[i + 3] = a13 * a11 + a6; q[i + 4] = a5 * a9;
+  }
+  return s;
+}
+
 int main(void) {
   __builtin_ia32_pause();
   vectors(); printf("%g %g\n", variadic(0, 9, 1., 1, 2., 2, 3., 3, 4., 4, 5., 5, 6., 6, 7., 7, 8., 8, 9., 9), variadic(1, 0)); printf("%g\n", library(-1.5, 2.5, 7));
-  printf("%d %d %d\n", quotient(-17, 5), quotient(100, 7), wide((__int128)5 << 64 | 3, 1l << 62)); printf("%ld %ld %d %d %d %d\n", scaled(3), shifted(3), choose(0), choose(1), choose9(2), choose9(3));
+  printf("%d %d %d\n", quotient(-17, 5), quotient(100, 7), wide((__int128)5 << 64 | 3, 1l << 62)); printf("%d\n", word(0) == (long)__builtin_thread_pointer()); printf("%lu %ld %ld %d %d %d %d\n", largest(3), scaled(3), shifted(3), choose(0), choose(1), choose9(2), choose9(3));
   for (int i = 0; i < 64; i += 7) for (int k = -1; k < 2; k++) { u64 x = (1ul << i) + k; printf("%d %d %u %lu %ld %ld\n", sum_int(x), sum_int(-x), sum_u32(x), sum_u64(x), sum_long(x), sum_long(-x)); }
   struct Bytes b; short zeros[52]; clear(zeros); printf("%d %d\n", zeros[0], zeros[51]); fill(&b, 0x81); unsigned h = 0; for (int i = 0; i < 45; i++) h = h * 31 + b.c[i]; printf("%u\n", h);
   double x[] = {1, 2, -0., 0, NAN}; for (int i = 0; i < 5; i++) for (int k = 0; k < 5; k++) printf("%g %g %g %d %d\n", least(x[i], x[k]), most(x[i], x[k]), positive(x[i] - x[k]), order(x[i], x[k]), branch(x[i], x[k]));
@@ -95,6 +128,9 @@ int main(void) {
   unsigned short a[] = {1, 2, 3, 4, 5, 6, 7, 65535}, d[] = {0, 9, 1, 8, 2, 7, 3, 2}; static int t[400000]; for (int i = 0; i < 400000; i++) t[i] = i * 7;
   int q[] = {-5, 3, 9, 1000000000}, o[10]; printf("%d %ld %d %d %u %d\n", sums(a, d, t + 100000), extended(-300, q, 255), counted(q, o), o[9], down(9, q), below(q, 2147483640));
   for (unsigned i = 1; i < 32; i += 6) printf("%x %x %lx %x %x\n", rotate8(i * 77), rotate16(i * 7777), left(0x123456789abcdef1, i), right(0x12345678, i - 1), shifts(0x12345678, i));
+  signed char c[] = {-128, -1, 0, 127}; u64 w[256]; for (int i = 0; i < 256; i++) w[i] = i * 3;
+  for (int i = 0; i < 4; i++) { u64 x = 0xfedcba9876543210ul >> i; short v = -30000 * i; printf("%lu %x %x %x %x\n", crc(x, c + i, w), half(x, (unsigned char *)c + i), either(x, &v), top(x), middle(x)); }
+  double p[24], r[16]; for (int i = 0; i < 24; i++) p[i] = i % 7 + 1; for (int i = 0; i < 16; i++) r[i] = i; printf("%g\n", crowded(p, r, 6, 3)); for (int i = 0; i < 16; i++) printf("%g\n", r[i]);
   errno = 0; printf("%g %g %d", root(9), rootf(16), errno); printf(" %d", isnan(root(-1))); printf(" %d\n", errno == EDOM);
   return 0;
 }

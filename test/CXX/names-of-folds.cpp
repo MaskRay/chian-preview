@@ -1,5 +1,5 @@
 // Mangled names with expansions whose elements come from an alias, and with qualified names of functions.
-// RUN: env CXXFLAGS=-std=c++17 %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
 namespace std {
 template <class T> T &&declval();
 template <class T> constexpr int num = 1;
@@ -36,4 +36,8 @@ template <class T> R<decltype(declval<T>() + num<T>)> unqualified(T) { return {}
 template <class T> R<decltype(std::declval<T>() + std::num<T>)> qualified(T) { return {}; }
 template R<int> unqualified<int>(int);
 template R<int> qualified<int>(int);
-int main() {}
+// A lambda names its parameters, also those of its templates.
+template <class> struct Box {};
+template <class, int> struct Sized {};
+inline auto takes_templates = []<template <class> class A, template <class T, int> class... B>(A<int>, B<A<int>, 1>...) {};
+int main() { takes_templates(Box<int>(), Sized<Box<int>, 1>()); }

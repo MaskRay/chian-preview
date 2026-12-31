@@ -16,7 +16,7 @@ void FunctionLowering::leaveScopes(size_t num_kept, bool is_return, bool keeps_r
   const size_t outer_limit = unwind_limit;
   for (size_t i = cleanups.size(); i-- > num_kept && block != BlockId::None;) {
     const Cleanup c = cleanups[i];
-    if (!c.is_normal || (is_return && c.kind == Cleanup::RestoreStack) ||
+    if ((!c.is_normal && !c.is_jumping) || (is_return && c.kind == Cleanup::RestoreStack) ||
         (keeps_result && c.kind == Cleanup::Destroy && c.variable && c.variable->is_result))
       continue;
     unwind_limit = std::min(outer_limit, i);
@@ -62,7 +62,15 @@ void FunctionLowering::gotoLabel(const Label &label) {
         s = body.scopes[s].parent;
       return s == outer;
     };
-    while (num_kept != cleanups.size() && is_around(cleanups[num_kept].scope))
+    size_t end = cleanups.size();
+    for (const OpenExpression &e : open_expressions) {
+      if (!is_around(e.scope)) {
+        end = e.num_before_expression;
+        break;
+      }
+      num_kept = e.num_cleanups;
+    }
+    while (num_kept != end && is_around(cleanups[num_kept].scope) && !cleanups[num_kept].is_jumping)
       ++num_kept;
   }
   jump({labelOf(label), num_kept});
@@ -83,8 +91,28 @@ void FunctionLowering::indirectGoto(const Node &n) {
   unreachable();
 }
 
+// The elements of a variable array of `size` bytes. `value`: a Fill for each of its bounds, or None.
+void FunctionLowering::declareObjects(const Variable &v, OpId size, NodeId value) {
+  const QualType element = elementOf(v.type);
+  if (!sizeOf(element))
+    return l.fail("variable array of a class of 0 bytes");
+  const OpId count = arithmetic(Opcode::UDiv, size, longInteger(sizeOf(element)));
+  const Address first{OpId(v.slot), 0};
+  if (value != NodeId::None) {
+    while (body[value].is(NodeKind::Fill))
+      value = body[value].a;
+    fillArray({first, element, alignOf(element)}, longInteger(0), count, value, NodeId::None);
+  }
+  if (!needsDestructor(element))
+    return;
+  Cleanup c{.kind = Cleanup::DestroyElements, .scope = scope};
+  c.is_unwinding = true, c.type = element, c.address = first, c.value = newSlot(l.i64, 8);
+  storeValue(count, c.value, 8);
+  pushCleanup(std::move(c));
+}
+
 void FunctionLowering::declare(const Node &n) {
-  const Variable &v = *static_cast<const Variable *>(n.decl);
+  const Variable &v = *as<Variable>(n.decl);
   if (!v.is_local) {
     // A function of a local class may use it when this body is gone.
     l.symbolOf(v);
@@ -97,7 +125,9 @@ void FunctionLowering::declare(const Node &n) {
     pushCleanup(std::move(c));
     const uint32_t align = std::max({16u, alignOf(v.type), v.attrs.align});
     v.slot = uint32_t(append(Opcode::Alloca, l.ptr, std::countr_zero(align), {size}, uint32_t(l.i8)));
-    if (n.a != NodeId::None)
+    if (l.options.is_cxx && elementOf(v.type)->isRecord())
+      declareObjects(v, size, n.a);
+    else if (n.a != NodeId::None)
       setMemory(OpId(v.slot), integer(l.i8, 0), size, 16);
   } else if (n.a != NodeId::None) {
     // A jump into the scope passes the declaration in C, but in C++ only one that does nothing.
@@ -108,7 +138,7 @@ void FunctionLowering::declare(const Node &n) {
     beginLifetime(slotOf(v));
   }
   requireBlock();
-  if (l.options.is_cxx && needsDestructor(v.type))
+  if (l.options.is_cxx && !isVariable(v.type) && needsDestructor(v.type))
     pushDestroy(v.type, {slotOf(v), 0}, true, &v);
   if (v.attrs.rare->cleanup) {
     Cleanup c{.kind = Cleanup::CallFunction, .scope = scope};
@@ -259,40 +289,66 @@ void FunctionLowering::switchOn(const Node &n) {
   place(end);
 }
 
-void FunctionLowering::returnValue(const Node &n) {
-  ++num_returns;
-  return_loc = loc;
-  if (n.extra) {
-    // The result is there already.
-    leaveScopes(0, true, true);
-  } else if (n.a != NodeId::None) {
-    if (result_info.kind == PassInfo::Ignore) {
-      discard(n.a);
-      requireBlock();
-    } else if (result_info.kind == PassInfo::Direct) {
-      ComplexValue v = value(n.a);
-      if (result_type->isComplex()) {
-        const TypeId type = result_info.parts[0];
-        OpId x = append(Opcode::InsertElement, type, 0, {undefined(type), v.real, longInteger(0)});
-        v.real = append(Opcode::InsertElement, type, 0, {x, v.imaginary, longInteger(1)});
-      } else if (result_type->isVector()) {
-        v.real = loadValue(result_info.parts[0], v.real, alignOf(result_type));
-      }
-      leaveScopes(0, true);
-      returned.push({OpId::None, block, v.real});
-    } else {
-      initialize(resultPlace(), n.a);
-      requireBlock();
-    }
+// Stores the result to its place, or returns it if it is one value.
+OpId FunctionLowering::evaluateResult(NodeId n) {
+  if (result_info.kind == PassInfo::Ignore && !needsDestructor(result_type)) {
+    discard(n);
   } else if (result_info.kind == PassInfo::Direct) {
-    leaveScopes(0, true);
-    returned.push({OpId::None, block, undefined(result_info.parts[0])});
+    const ComplexValue v = value(n);
+    if (result_type->isComplex()) {
+      const TypeId type = result_info.parts[0];
+      OpId x = append(Opcode::InsertElement, type, 0, {undefined(type), v.real, longInteger(0)});
+      return append(Opcode::InsertElement, type, 0, {x, v.imaginary, longInteger(1)});
+    }
+    return result_type->isVector() ? loadValue(result_info.parts[0], v.real, alignOf(result_type)) : v.real;
+  } else {
+    initialize(resultPlace(), n);
   }
-  if (result_info.kind != PassInfo::Direct && !n.extra)
-    leaveScopes(0, true);
+  requireBlock();
+  return OpId::None;
+}
+
+// `result`: from evaluateResult(). `keeps_result`: a variable is in the place of the result.
+void FunctionLowering::leaveFunction(OpId result, bool keeps_result) {
+  leaveScopes(0, true, keeps_result);
+  if (result_info.kind == PassInfo::Direct)
+    returned.push({OpId::None, block, result});
   if (return_label == LabelId::None)
     return_label = newLabel();
   branch(return_label);
+}
+
+// The attribute musttail: nothing comes between the call and the return.
+void FunctionLowering::returnCall(const Node &call) {
+  const bool has_cleanup = std::ranges::any_of(cleanups, [](const Cleanup &c) {
+    return (c.is_normal || c.is_jumping) && c.kind != Cleanup::RestoreStack && c.kind != Cleanup::EndLifetime;
+  });
+  if (has_cleanup || result_adjustment || result_info.kind == PassInfo::Memory) {
+    l.fail("'musttail' in this function");
+    return unreachable();
+  }
+  const OpId v = this->call(call, nullptr, /*must_tail=*/true);
+  if (f[v].opc != Opcode::Call)
+    l.fail("'musttail' for this function");
+  if (info.result == l.void_type)
+    append(Opcode::Ret, l.void_type, 0, {});
+  else
+    append(Opcode::Ret, l.void_type, 0, {v});
+  block = BlockId::None;
+  is_dead_block = false;
+}
+
+void FunctionLowering::returnValue(const Node &n) {
+  ++num_returns;
+  return_loc = loc;
+  if (n.extra & ReturnTailCall)
+    return returnCall(body[n.a]);
+  OpId result = OpId::None;
+  if (!n.extra && n.a != NodeId::None)
+    result = evaluateResult(n.a);
+  else if (result_info.kind == PassInfo::Direct)
+    result = undefined(result_info.parts[0]);
+  leaveFunction(result, n.extra);
 }
 
 // x86: of {AT&T|Intel} only the first is left, and names of operands become their numbers. False: there is no such
@@ -343,7 +399,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     const Node &n = body[body[e].is(NodeKind::Load) ? body[e].a : e];
     if (!n.is(NodeKind::DeclRef) || n.decl->kind != DeclKind::Variable)
       return {};
-    const Variable &v = *static_cast<const Variable *>(n.decl);
+    const Variable &v = *as<Variable>(n.decl);
     const std::string_view name = v.storage == Storage::Register ? v.attrs.rare->asm_name : std::string_view();
     return name.substr(name.starts_with('%'));
   };
@@ -499,14 +555,14 @@ void FunctionLowering::statement(NodeId id) {
       continue;
     }
     case NodeKind::LabelStatement: {
-      const Label &label = *static_cast<const Label *>(n.decl);
+      const Label &label = *as<Label>(n.decl);
       label_cleanups[&label] = cleanups.size();
       place(labelOf(label), true);
       id = n.a;
       continue;
     }
     case NodeKind::Goto:
-      return gotoLabel(*static_cast<const Label *>(n.decl));
+      return gotoLabel(*as<Label>(n.decl));
     case NodeKind::IndirectGoto:
       return indirectGoto(n);
     case NodeKind::Break:
@@ -515,6 +571,10 @@ void FunctionLowering::statement(NodeId id) {
       return jump(continue_target);
     case NodeKind::Return:
       return returnValue(n);
+    case NodeKind::CoReturn:
+      if (n.a != NodeId::None)
+        discard(n.a);
+      return jump(body_end);
     case NodeKind::Declare:
       declare(n);
       return leaveDeadBlock();

@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "Machine/IdMap.h"
 #include "Machine/Passes.h"
 #include <numeric>
 
@@ -24,22 +25,20 @@ struct SpillSlots {
     // All of the slot is written and nothing of it read.
     bool fills;
   };
-  struct BlockInfo {
-    std::vector<Access> accesses;
-    BitVector live_in;
-    // The slots read before the block fills them, and those it fills.
-    BitVector reads, fills;
-  };
-
   MIFunction &f;
-  std::vector<StackObject *> slots;
+  Temp &temp;
+  Vec<StackObject *> slots;
   DenseMap<const StackObject *, unsigned> numbers;
-  std::vector<unsigned> num_accesses;
-  std::vector<BlockInfo> blocks;
+  Vec<unsigned> num_accesses;
+  // By block number: the accesses, the slots live into the block, those read before the block fills them, and those
+  // it fills.
+  Vec<Access> accesses;
+  Vec<Slice> accesses_of;
+  BitMatrix live_in, reads, fills;
   // Per slot, those that must not be in the same place.
-  std::vector<BitVector> conflicts;
+  BitMatrix conflicts;
 
-  SpillSlots(MIFunction &f) : f(f) {}
+  SpillSlots(MIFunction &f) : f(f), temp(f.alloc.temp) {}
   void find();
   void collect(function_ref<unsigned(const Operation &)> get_stored_bytes);
   void solve();
@@ -62,16 +61,17 @@ void SpillSlots::find() {
       if (const Property *p = getStackAddress(*op))
         if (StackObject *slot = p->address.address.object;
             slot && slot->is_spill_slot && numbers.try_emplace(slot, slots.size()).second)
-          slots.push_back(slot);
+          slots.push(temp, slot);
 }
 
 void SpillSlots::collect(function_ref<unsigned(const Operation &)> get_stored_bytes) {
-  num_accesses.resize(slots.size());
-  blocks.resize(f.getNumBlockNumbers());
+  const unsigned num_blocks = f.getNumBlockNumbers();
+  num_accesses.assign(temp, slots.size(), 0);
+  accesses_of.assign(temp, num_blocks, {});
+  for (BitMatrix *sets : {&live_in, &reads, &fills})
+    sets->init(temp, num_blocks, slots.size());
   for (Block *b : f.blocks) {
-    BlockInfo &info = blocks[b->number];
-    for (BitVector *set : {&info.live_in, &info.reads, &info.fills})
-      set->resize(slots.size());
+    const unsigned begin = accesses.size();
     for (Operation *op : b->operations) {
       const Property *p = getStackAddress(*op);
       if (!p)
@@ -81,81 +81,82 @@ void SpillSlots::collect(function_ref<unsigned(const Operation &)> get_stored_by
         continue;
       unsigned slot = it->second;
       ++num_accesses[slot];
-      bool fills = get_stored_bytes(*op) == slots[slot]->size;
-      info.accesses.push_back({slot, op->hasTrait(Trait::MayStore), fills});
-      if (fills)
-        info.fills.set(slot);
-      else if (!info.fills.test(slot))
-        info.reads.set(slot);
+      bool is_fill = get_stored_bytes(*op) == slots[slot]->size;
+      accesses.push(temp, {slot, op->hasTrait(Trait::MayStore), is_fill});
+      if (is_fill)
+        setBit(fills[b->number], slot);
+      else if (!testBit(fills[b->number], slot))
+        setBit(reads[b->number], slot);
     }
+    accesses_of[b->number] = {begin, accesses.size() - begin};
   }
 }
 
 // Which slots are live into each block: something may read what they hold.
 void SpillSlots::solve() {
   bool changed;
-  BitVector live;
   do {
     changed = false;
     for (Block *b : reverse(f.blocks)) {
-      BlockInfo &info = blocks[b->number];
-      live = info.live_in;
-      for (BlockEdge *edge : b->outs)
-        live |= blocks[edge->dest->number].live_in;
-      live.reset(info.fills);
-      live |= info.reads;
-      if (live != info.live_in) {
-        info.live_in = live;
-        changed = true;
+      Word *in = live_in[b->number];
+      const Word *read = reads[b->number], *filled = fills[b->number];
+      for (unsigned i = 0; i != live_in.num_words; ++i) {
+        Word live = in[i];
+        for (BlockEdge *edge : b->outs)
+          live |= live_in[edge->dest->number][i];
+        live = (live & ~filled[i]) | read[i];
+        changed |= live != in[i];
+        in[i] = live;
       }
     }
   } while (changed);
 }
 
 void SpillSlots::findConflicts() {
-  conflicts.assign(slots.size(), BitVector(slots.size()));
-  BitVector live(slots.size());
+  const unsigned num_words = live_in.num_words;
+  conflicts.init(temp, slots.size(), slots.size());
+  Vec<Word> live;
   for (Block *b : f.blocks) {
-    live.reset();
+    live.assign(temp, num_words, 0);
     for (BlockEdge *edge : b->outs)
-      live |= blocks[edge->dest->number].live_in;
-    for (const Access &a : reverse(blocks[b->number].accesses)) {
+      unite(live.begin(), live_in[edge->dest->number], num_words);
+    for (const Access &a : reverse(accesses.slice(accesses_of[b->number]))) {
       // What is written must not be where something is that is still read.
       if (a.writes)
-        conflicts[a.slot] |= live;
+        unite(conflicts[a.slot], live.begin(), num_words);
       if (a.fills)
-        live.reset(a.slot);
+        resetBit(live.begin(), a.slot);
       else
-        live.set(a.slot);
+        setBit(live.begin(), a.slot);
     }
   }
   for (unsigned i = 0, e = slots.size(); i != e; ++i)
-    conflicts[i].forEach([&](unsigned j) { conflicts[j].set(i); });
+    forEachBit(conflicts[i], num_words, [&](unsigned j) { setBit(conflicts[j], i); });
 }
 
 // Put each slot where the first one is that it can share with, the larger
 // slots first, so that none has to grow, and of those the ones used most.
 void SpillSlots::merge() {
-  std::vector<unsigned> order(slots.size());
+  Vec<unsigned> order;
+  order.extend(temp, slots.size());
   std::iota(order.begin(), order.end(), 0);
-  stable_sort(order, [&](unsigned a, unsigned b) {
-    return std::pair(slots[a]->size, num_accesses[a]) > std::pair(slots[b]->size, num_accesses[b]);
+  sort(order, [&](unsigned a, unsigned b) {
+    return std::tuple(slots[b]->size, num_accesses[b], a) < std::tuple(slots[a]->size, num_accesses[a], b);
   });
-  struct Place {
-    StackObject *slot;
-    BitVector conflicts;
-  };
-  std::vector<Place> places;
-  std::vector<StackObject *> place_of(slots.size());
+  // The slots that keep their place, with the conflicts of those that share it.
+  Vec<unsigned> places;
+  Vec<StackObject *> place_of;
+  place_of.extend(temp, slots.size());
   for (unsigned i : order) {
-    auto it = find_if(places,
-                      [&](const Place &p) { return !p.conflicts.test(i) && p.slot->alignment >= slots[i]->alignment; });
+    auto it = find_if(places, [&](unsigned place) {
+      return !testBit(conflicts[place], i) && slots[place]->alignment >= slots[i]->alignment;
+    });
     if (it == places.end()) {
-      places.push_back({slots[i], conflicts[i]});
+      places.push(temp, i);
       place_of[i] = slots[i];
     } else {
-      it->conflicts |= conflicts[i];
-      place_of[i] = it->slot;
+      unite(conflicts[*it], conflicts[i], conflicts.num_words);
+      place_of[i] = slots[*it];
     }
   }
   if (places.size() == slots.size())
@@ -170,11 +171,12 @@ void SpillSlots::merge() {
 void shareSpillSlots(MIFunction &f, function_ref<unsigned(const Operation &)> get_stored_bytes) {
   SpillSlots s(f);
   s.find();
-  if (s.slots.size() < 2)
-    return;
-  s.collect(get_stored_bytes);
-  s.solve();
-  s.findConflicts();
-  s.merge();
+  if (s.slots.size() > 1) {
+    s.collect(get_stored_bytes);
+    s.solve();
+    s.findConflicts();
+    s.merge();
+  }
+  f.alloc.temp.reset();
 }
 } // namespace lamvil::mir
