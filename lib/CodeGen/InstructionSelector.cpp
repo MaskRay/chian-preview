@@ -797,39 +797,45 @@ void InstructionSelector::jumpIf(Cond c, uint32_t to) {
     emit(MOpcode::JCC_1, {block(to), imm(c.cc2)});
 }
 
-void InstructionSelector::selectBranch(OpId cond, uint32_t from, BlockId t, BlockId e, uint32_t t_weight,
-                                       uint32_t e_weight) {
-  const Op &def = (*f)[cond];
-  if ((def.opc == Opcode::And || def.opc == Opcode::Or) && f->hasOneUse(cond) && def.block == (*f)[root].block &&
-      !isConstant((*f)[f->operand(cond, 1)].opc)) {
+InstructionSelector::Logic InstructionSelector::logicOf(OpId v) {
+  const Op &def = (*f)[v];
+  if (def.opc == Opcode::And || def.opc == Opcode::Or) {
+    if (const OpId a = f->operand(v, 0), b = f->operand(v, 1); !isConstant((*f)[b].opc))
+      return {a, b, def.opc == Opcode::And};
+  } else if (def.opc == Opcode::Select) {
+    const OpId a = f->operand(v, 0), x = f->operand(v, 1), y = f->operand(v, 2);
+    if (constInt(y) == 0)
+      return {a, x, true};
+    if (constInt(x) == 1)
+      return {a, y, false};
+  }
+  return {};
+}
+
+void InstructionSelector::selectBranch(OpId cond, uint32_t from, Way t, Way e) {
+  if (const Logic logic = logicOf(cond);
+      logic.a != OpId::None && f->hasOneUse(cond) && (*f)[cond].block == (*f)[root].block) {
     // Two branches. Which one decides is not known.
-    bool is_and = def.opc == Opcode::And;
-    uint32_t next = addBlock(), half = (is_and ? e_weight : t_weight) / 2;
-    Cond c = condition(f->operand(cond, 0));
-    if (is_and)
-      c = invert(c);
-    if (c.combine == Cond::And) {
-      jumpIf(invert(c), next);
-      jump(block_of[is_and ? e : t]);
-    } else {
-      jumpIf(c, block_of[is_and ? e : t]);
-      jump(next);
-    }
-    addEdge(from, is_and ? e : t, half);
-    addSucc(from, next, (is_and ? t_weight : e_weight) + half);
+    Way &decided = logic.is_and ? e : t, &other = logic.is_and ? t : e;
+    decided.weight /= 2;
+    const Way next{addBlock(), BlockId::None, other.weight + decided.weight};
+    selectBranch(logic.a, from, logic.is_and ? next : t, logic.is_and ? e : next);
     endBlock();
-    startBlock(next);
-    return selectBranch(f->operand(cond, 1), next, t, e, is_and ? t_weight : half, is_and ? half : e_weight);
+    startBlock(next.block);
+    return selectBranch(logic.b, next.block, t, e);
   }
   Cond c = condition(cond);
   if (c.combine == Cond::And) {
     c = invert(c);
-    std::swap(t, e), std::swap(t_weight, e_weight);
+    std::swap(t, e);
   }
-  jumpIf(c, block_of[t]);
-  jump(block_of[e]);
-  addEdge(from, t, t_weight);
-  addEdge(from, e, e_weight);
+  jumpIf(c, t.block);
+  jump(e.block);
+  for (const Way &way : {t, e})
+    if (way.to == BlockId::None)
+      addSucc(from, way.block, way.weight);
+    else
+      addEdge(from, way.to, way.weight);
 }
 
 void InstructionSelector::selectSwitch(OpId op) {
@@ -1066,7 +1072,8 @@ void InstructionSelector::selectTerminator(OpId op) {
       jump(block_of[to]);
       return addEdge(number, to, 1);
     }
-    return selectBranch(f->operand(op, 0), number, succs[0], succs[1], w[0], w[1]);
+    return selectBranch(f->operand(op, 0), number, {block_of[succs[0]], succs[0], w[0]},
+                        {block_of[succs[1]], succs[1], w[1]});
   }
   case Opcode::Switch:
     return selectSwitch(op);

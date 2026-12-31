@@ -285,7 +285,19 @@ protected:
 
   void selectBlock(BlockId b);
   void selectTerminator(OpId op);
-  void selectBranch(OpId cond, uint32_t from, BlockId t, BlockId e, uint32_t t_weight, uint32_t e_weight);
+  // `a && b` or `a || b`, or None if a bit is something else.
+  struct Logic {
+    OpId a = OpId::None, b = OpId::None;
+    bool is_and = false;
+  };
+  Logic logicOf(OpId v);
+  // Where a branch goes: a block of the function, or a new one for the rest of the condition.
+  struct Way {
+    uint32_t block;
+    BlockId to;
+    uint32_t weight;
+  };
+  void selectBranch(OpId cond, uint32_t from, Way t, Way e);
   void selectSwitch(OpId op);
   // Of a switch: compares `r` with `v`, subtracts `v` from it, tests bit number
   // `bit` of `mask`, and jumps to the entry `index` of a table.

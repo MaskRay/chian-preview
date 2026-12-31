@@ -117,8 +117,27 @@ N double crowded(double *p, double *q, int n, int c) {
   return s;
 }
 
+// Each part of a condition decides on its own, on both sides of an ||.
+static _Bool isOneOf(int a) { return a == 36 || a == 42 || a == 88; }
+// ROTATE-LABEL: <walk>:
+// ROTATE-NOT:     set
+// ROTATE:         ret
+N int walk(const int *p) { int n = 0; while (isOneOf(*p)) p += p[1], n++; return n; }
+// ROTATE-LABEL: <behind>:
+// ROTATE-NOT:     neg
+// ROTATE:         shlq $5,
+// ROTATE-NOT:     neg
+// ROTATE:         subq
+// ROTATE-LABEL: <behind_one>:
+// ROTATE-NOT:     neg
+// ROTATE:         subq
+N struct Bytes *behind(struct Bytes *p, unsigned n) { return (struct Bytes *)((char (*)[32])p - n); }
+N char *behind_one(char *p, unsigned n) { return p - n; }
+
 int main(void) {
   __builtin_ia32_pause();
+  const int list[] = {36, 2, 42, 3, 0, 88, 2, 37, 0}; printf("%d %d %d\n", walk(list), walk(list + 5), walk(list + 7));
+  printf("%ld %ld\n", (char *)behind((void *)zero, 3) - (char *)zero, behind_one((char *)zero, 9) - (char *)zero);
   vectors(); printf("%g %g\n", variadic(0, 9, 1., 1, 2., 2, 3., 3, 4., 4, 5., 5, 6., 6, 7., 7, 8., 8, 9., 9), variadic(1, 0)); printf("%g\n", library(-1.5, 2.5, 7));
   printf("%d %d %d\n", quotient(-17, 5), quotient(100, 7), wide((__int128)5 << 64 | 3, 1l << 62)); printf("%d\n", word(0) == (long)__builtin_thread_pointer()); printf("%lu %ld %ld %d %d %d %d\n", largest(3), scaled(3), shifted(3), choose(0), choose(1), choose9(2), choose9(3));
   for (int i = 0; i < 64; i += 7) for (int k = -1; k < 2; k++) { u64 x = (1ul << i) + k; printf("%d %d %u %lu %ld %ld\n", sum_int(x), sum_int(-x), sum_u32(x), sum_u64(x), sum_long(x), sum_long(-x)); }

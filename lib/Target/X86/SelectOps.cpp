@@ -1366,6 +1366,13 @@ void X86InstructionSelector::selectGEP(OpId op) {
       return emit(MOpcode::ADD64rr, {definition(result(op)), use(reg(f->operand(op, 0))), use(disp)});
     }
   } else {
+    // A negative index needs a subtraction, where that is not `neg` and `lea` with a scale.
+    const Op &def = (*f)[index];
+    if (def.opc == Opcode::Sub && f->hasOneUse(index) && constInt(f->operand(index, 0)) == 0 &&
+        (scale == 1 || scale > 8 || !std::has_single_bit(scale))) {
+      const MReg distance = multiply(reg(f->operand(index, 1)), scale, true);
+      return emit(MOpcode::SUB64rr, {definition(result(op)), use(reg(f->operand(op, 0))), use(distance)});
+    }
     matchIndex(index, scale, a);
   }
   matchAddress(f->operand(op, 0), a);
