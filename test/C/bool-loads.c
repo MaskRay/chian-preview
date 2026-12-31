@@ -38,3 +38,19 @@ void branch(struct S *s) {
   if (s->a)
     f();
 }
+// The other half of the register is not part of the bool.
+// ARM64-LABEL: _known:
+// ARM64:         bl
+// ARM64:         csel
+// ARM64-NEXT:    and w[[#]], w[[#]], #0x1
+struct Known {
+  _Bool value, is_known;
+};
+struct Known get(int n);
+_Bool known(int n) {
+  static const _Bool no = 0;
+  if (n > 5)
+    return 1;
+  struct Known k = get(n);
+  return *(k.is_known ? &k.value : &no);
+}

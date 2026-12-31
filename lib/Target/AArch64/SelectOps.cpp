@@ -972,7 +972,8 @@ void AArch64InstructionSelector::selectCast(OpId op) {
   case Opcode::PtrToAddr:
   case Opcode::IntToPtr:
     if (to.bits <= from.bits) {
-      if (to.bits == 1 && from.bits != 1 && !(def.flags & NUW))
+      // An i1 has the upper bits of its register clear, an i8 need not, not even in a trunc nuw.
+      if (to.bits == 1 && from.bits != 1 && !(def.flags & NUW && (foldsLoad(src) || isZeroExtended(src))))
         return emit(MOpcode::ANDWri, {definition(result(op)), as(lowBytes(src, 1), false), imm(1)});
       if (foldsLoad(src) && (to.hasExactSize() || to.bits == 1))
         return load(result(op), to, offsetMem(loadMem(src), 0, to.size));
