@@ -60,3 +60,18 @@ void classes(int i) {
   static_assert(is<decltype(e), Pair<long>> && is<decltype(g), std::initializer_list<int>> &&
                 is<decltype(h), std::initializer_list<long>>);
 }
+
+namespace no_return {
+auto ok1() {}
+decltype(auto) ok2() {}
+const auto ok3() {}
+auto &bad1() {}       // expected-error {{cannot deduce return type 'auto &' for function with no return statements}}
+auto *bad2() {}       // expected-error {{cannot deduce return type 'auto *' for function with no return statements}}
+const auto &bad3() {} // expected-error {{cannot deduce return type 'const auto &' for function with no return statements}}
+auto l_ok = []() -> auto {};
+auto l_bad1 = []() -> auto & {}; // expected-error {{cannot deduce return type 'auto &' for function with no return statements}}
+auto l_bad2 = []() -> auto * {}; // expected-error {{cannot deduce return type 'auto *' for function with no return statements}}
+template <class T> struct S {
+  auto *ok() { return (T *)0; }
+};
+} // namespace no_return

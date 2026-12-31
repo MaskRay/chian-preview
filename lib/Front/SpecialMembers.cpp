@@ -895,11 +895,14 @@ bool Classes::synthesizeBody(Fn &f, Errors *errors) {
 }
 
 void Classes::finishFunction(const Cx &cx, Function &f) {
-  if (u.init.containsAuto(f.type.element())) {
+  if (!cx.is_discarded && u.init.containsAuto(f.type.element())) {
+    const QualType pattern = f.type.element();
     const FunctionTree *const tree = as<Fn>(f).tree;
     const bool has_error = tree && (tree->definition ? tree->definition : tree)->has_error;
     setResultType(f, u.types.get(has_error ? TypeKind::Dependent : TypeKind::Void));
-    if (!has_error && tree && tree->type)
+    if (!has_error && !cx.failed() && !pattern->isAuto())
+      cx.fail(f.loc, "cannot deduce return type '" + u.print(pattern) + "' for function with no return statements");
+    else if (!has_error && tree && tree->type)
       u.init.checkDeduced(cx, tree->type->element, u.types.voidType());
   }
   const OwnedVec<hir::Scope> &scopes = cx.body().scopes;
