@@ -481,6 +481,10 @@ class BodyClient final : public hir::Client {
   hir::Lowering &lowering;
   const hir::WarningOptions &options;
   const SourceManager &sources;
+  bool prints_system;
+
+  // Whether -print-references leaves out what is there.
+  bool omits(SourceLoc loc) const { return !prints_system && sources.isSystem(loc); }
 
   void takeUses() {
     first_uses.insert(first_uses.end(), lowering.first_uses.begin(), lowering.first_uses.end());
@@ -490,8 +494,9 @@ class BodyClient final : public hir::Client {
 public:
   std::vector<hir::Warning> warnings;
 
-  BodyClient(hir::Lowering &lowering, const hir::WarningOptions &options, const SourceManager &sources)
-      : lowering(lowering), options(options), sources(sources) {
+  BodyClient(hir::Lowering &lowering, const hir::WarningOptions &options, const SourceManager &sources,
+             bool prints_system)
+      : lowering(lowering), options(options), sources(sources), prints_system(prints_system) {
     lowering.find_definition = [this](const hir::Function &f) { find_definition(f); };
     lowering.define_class = [this](const hir::Record &r) { define_class(r); };
     lowering.prepare_name = [this](const hir::Entity &e) { prepare_name(e); };
@@ -506,15 +511,15 @@ public:
     return std::string(p.file) + ':' + std::to_string(p.line) + ':' + std::to_string(p.column);
   }
   void include(SourceLoc first, SourceLoc last, const std::string &path) override {
-    if (!sources.isSystem(first))
+    if (!omits(first))
       printf("%s: include to %s of %s\n", placeOf(first).c_str(), placeOf(last).c_str(), path.c_str());
   }
   void skipped(SourceLoc first, SourceLoc last) override {
-    if (!sources.isSystem(first))
+    if (!omits(first))
       printf("%s: skipped to %s\n", placeOf(first).c_str(), placeOf(last).c_str());
   }
   void declare(const hir::Declaration &d) override {
-    if (sources.isSystem(d.loc))
+    if (omits(d.loc))
       return;
     // The names of clang's index.
     static constexpr std::string_view kinds[] = {"namespace",   "namespace-alias", "struct",
@@ -536,7 +541,7 @@ public:
     printf(" id %016llx\n", static_cast<unsigned long long>(d.id));
   }
   void refer(const hir::Reference &r) override {
-    if (sources.isSystem(r.loc))
+    if (omits(r.loc))
       return;
     static constexpr std::string_view names[] = {"call", "read",    "write",    "address",
                                                  "base", "dynamic", "implicit", "override"};
@@ -624,7 +629,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   // The regions of the pragmas are not known.
   const hir::WarningOptions warning_options =
       pp.has_diagnostic_pragma ? hir::WarningOptions{.return_type = false} : options.warnings;
-  BodyClient client(lowering, warning_options, sources);
+  BodyClient client(lowering, warning_options, sources, options.prints_system_references);
   hir::TranslationUnit unit;
   unit.name = source;
   // The client calls it until the end.

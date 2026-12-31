@@ -83,7 +83,7 @@ class Driver {
   // Clang is the front end for all files.
   bool uses_clang = false;
   bool compile_only = false, emit_ir = false, verbose = false, stats = false, time = false;
-  bool skips_unused = false, prints_references = false, lazy_declarations = true;
+  bool skips_unused = false, prints_references = false, prints_system_references = false, lazy_declarations = true;
   std::string known_headers;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
   char opt_level = '0';
@@ -272,8 +272,9 @@ bool Driver::parseOwnOption(std::string_view arg) {
     skips_unused = true;
   } else if (arg.starts_with("-fknown-headers=")) {
     known_headers = arg.substr(strlen("-fknown-headers="));
-  } else if (arg == "-print-references") {
+  } else if (arg == "-print-references" || arg == "-print-references=all") {
     prints_references = true;
+    prints_system_references |= arg.ends_with("=all");
   } else if (arg == "-fno-lazy-declarations") {
     lazy_declarations = false;
   } else if (arg == "-emit-llvm") {
@@ -405,7 +406,9 @@ int Driver::compileSource(size_t n, const std::string &object) {
     return give_up(options.unsupported);
   options.parser.reads_all = !skips_unused;
   options.parser.has_references = prints_references;
-  options.parser.lazy_declarations = lazy_declarations;
+  options.prints_system_references = prints_system_references;
+  // What nothing uses in a system header is only read, and so indexed, without lazy declarations.
+  options.parser.lazy_declarations = lazy_declarations && !prints_system_references;
   // Without the check of what is not used no header is checked.
   std::optional<lamvil::KeyTable> table;
   if (!known_headers.empty() && !skips_unused)

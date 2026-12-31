@@ -36,6 +36,8 @@ struct FrontendOptions {
   bool warnings_are_errors = false;
   hir::LowerOptions lowering;
   bool has_debug_info = false;
+  // -print-references=all.
+  bool prints_system_references = false;
   // How many errors are shown; 0: all.
   unsigned error_limit = 1;
   // -P: no line markers in the output of -E.

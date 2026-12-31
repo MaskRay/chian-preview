@@ -1,7 +1,7 @@
 // What an index gets of the preprocessor: the inclusions, what is skipped, the macros that the files define, and the
-// names in them that mean one. Not those of the command line, and nothing of the headers of the system.
+// names in them that mean one. Not those of the command line. Of system headers only with -print-references=all.
 // RUN: rm -rf %t && mkdir -p %t/sys && cd %t && cp %s m.c
-// RUN: printf '#ifndef G_H\n#define G_H\n#define ONE 1\n#endif\n' > g.h && printf '#define S(x) x\n' > sys/s.h
+// RUN: printf '#ifndef G_H\n#define G_H\n#define ONE 1\n#endif\n' > g.h && printf '#define S(x) x\n#ifdef NO\n#endif\n#include "t.h"\nstatic int sys_f(void) { return S(SYS_T); }\n' > sys/s.h && printf '#define SYS_T 4\n' > sys/t.h
 // RUN: printf '#define PRE 3\n' > pre.h
 // RUN: lamvil -fno-clang -fsyntax-only -print-references -isystem sys -DDEF=2 -include pre.h m.c > out
 // RUN: sed 's/ id [0-9a-f]*$//' out | FileCheck %s --match-full-lines
@@ -173,3 +173,11 @@ void err(int q) {
 // RUN: cmp a.o b.o
 // ERR: m.c:73:4: error: expected ';' after expression
 // ERR-NEXT: m.c:75:10: error: use of undeclared identifier 'nothing'
+// RUN: lamvil -fno-clang -fsyntax-only -print-references=all -isystem sys -DDEF=2 -include pre.h m.c | sed 's/ id [0-9a-f]*$//' | grep '^sys/' | FileCheck %s --check-prefix=SYS --match-full-lines
+// SYS: sys/s.h:4:10: include to sys/s.h:4:14 of sys/t.h
+// SYS-NEXT: sys/s.h:2:1: skipped to sys/s.h:3:1
+// SYS-NEXT: sys/s.h:1:9: S: macro definition from sys/s.h:1:9 to sys/s.h:1:14
+// SYS-NEXT: sys/s.h:5:12: sys_f: function definition from sys/s.h:5:1 to sys/s.h:5:43
+// SYS-NEXT: sys/s.h:5:33: S -> sys/s.h:1:9 in sys/s.h:5:12
+// SYS-NEXT: sys/s.h:5:35: SYS_T -> sys/t.h:1:9 in sys/s.h:5:12
+// SYS-NEXT: sys/t.h:1:9: SYS_T: macro definition from sys/t.h:1:9 to sys/t.h:1:15
