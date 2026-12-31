@@ -197,6 +197,18 @@ void References::befriend(const Cx &cx, const FunctionTree &f, const Decl &targe
   choose(cx, cx.loc(f.extent), target);
 }
 
+void References::noteType(const DeclTree &variable, QualType type) {
+  while (type->isPointer() || type->isReference() || type->isArray())
+    type = type.element();
+  if (type->is_dependent)
+    return;
+  const Decl *const d = type->isRecord() ? static_cast<const Decl *>(type->record)
+                        : type->isEnum() ? static_cast<const Decl *>(type->enumeration)
+                                         : nullptr;
+  if (const auto [it, is_new] = variable_types.try_emplace(&variable, d); !is_new && it->second != d)
+    it->second = nullptr;
+}
+
 void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
   if (!loc || !d.name)
     return;
@@ -362,7 +374,7 @@ SourceLoc References::typeNamed(const TypeTree *t) {
     return 0;
   const SymbolKind kind = firstOf(*s).kind;
   return kind == SymbolKind::Class || kind == SymbolKind::Enum || kind == SymbolKind::Typedef ||
-                 kind == SymbolKind::Template
+                 kind == SymbolKind::Template || kind == SymbolKind::TypeParam || kind == SymbolKind::TemplateParam
              ? declarationOf(*s)
              : 0;
 }
@@ -421,8 +433,12 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   case DeclTreeKind::Variable: {
     const auto &v = *as<VariableTree>(&of);
     out.type = typeNamed(v.type);
+    if (const auto it = variable_types.find(&of); !out.type && it != variable_types.end() && it->second)
+      out.type = locOf(*it->second);
     out.kind = is_member ? Declaration::StaticMember : Declaration::Variable;
     const Specifiers *const s = v.specifiers;
+    if (s)
+      out.storage = s->storage;
     // A static member is only declared in its class, unless it is inline.
     out.is_definition = is_member && !of.qualified()
                             ? s && (s->is_inline || s->is_constexpr)
@@ -453,6 +469,8 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     if (f.is_guide)
       return;
     out.is_definition = f.is_definition;
+    if (f.specifiers)
+      out.storage = f.specifiers->storage;
     // Only the declaration in the class says that it is static.
     const DeclTree *const first = symbol ? patternOf(firstOf(*symbol)) : nullptr;
     const bool is_static =
@@ -533,7 +551,19 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   }
   case DeclTreeKind::Typedef:
     out.kind = Declaration::TypeAlias;
+    out.type = typeNamed(as<TypedefTree>(&of)->type);
     break;
+  case DeclTreeKind::TemplateParam: {
+    const auto &p = *as<TemplateParamTree>(&of);
+    // "auto" as the type of a parameter of a function declares none.
+    if (!of.name || p.is_invented)
+      return;
+    out.kind = p.param_kind == SymbolKind::TypeParam       ? Declaration::TemplateTypeParameter
+               : p.param_kind == SymbolKind::TemplateParam ? Declaration::TemplateTemplateParameter
+                                                           : Declaration::NonTypeTemplateParameter;
+    out.type = typeNamed(p.type);
+    break;
+  }
   case DeclTreeKind::Using: {
     if (!of.name)
       return;

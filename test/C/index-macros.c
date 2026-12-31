@@ -177,7 +177,7 @@ void err(int q) {
 // SYS: sys/s.h:4:10: include to sys/s.h:4:14 of sys/t.h
 // SYS-NEXT: sys/s.h:2:1: skipped to sys/s.h:3:1
 // SYS-NEXT: sys/s.h:1:9: S: macro definition from sys/s.h:1:9 to sys/s.h:1:14
-// SYS-NEXT: sys/s.h:5:12: sys_f: function definition from sys/s.h:5:1 to sys/s.h:5:43
+// SYS-NEXT: sys/s.h:5:12: sys_f: function definition [static] from sys/s.h:5:1 to sys/s.h:5:43
 // SYS-NEXT: sys/s.h:5:33: S -> sys/s.h:1:9 in sys/s.h:5:12
 // SYS-NEXT: sys/s.h:5:35: SYS_T -> sys/t.h:1:9 in sys/s.h:5:12
 // SYS-NEXT: sys/t.h:1:9: SYS_T: macro definition from sys/t.h:1:9 to sys/t.h:1:15

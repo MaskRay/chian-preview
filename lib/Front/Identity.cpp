@@ -414,6 +414,9 @@ std::string References::keyOf(const Declaration &line, const DeclTree &d) {
     enumKey(*as<EnumTree>(&of), key);
     return key;
   case Declaration::Parameter:
+  case Declaration::TemplateTypeParameter:
+  case Declaration::NonTypeTemplateParameter:
+  case Declaration::TemplateTemplateParameter:
     placeKey(line.loc, key);
     return key + name;
   case Declaration::Enumerator: {

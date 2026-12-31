@@ -122,6 +122,16 @@ class Friends {
   friend void later(Over &o) { o.m(1); }
 };
 
+// An alias and a deduced variable have the type too; not if the instances of a template disagree. Storage classes.
+typedef E Kinds, *KindList[2];
+static Over make_over();
+extern auto deduced_over = make_over();
+decltype(deduced_over) as_declared;
+template <int N, template <class> class W> struct Parameters {
+  static void set(W<E> value) { auto same = value; auto known = make_over(); }
+};
+template <class U> void both(U x) { auto differs = x; static auto kept = make_over(); }
+void instances() { both(Over()), both(E()); Parameters<1, Primary>::set({}); }
 
 // CHECK: 5:11: A: namespace from 5:1 to 11:1
 // CHECK-NEXT: 5:14: B: namespace from 5:1 to 11:1 in 5:11
@@ -141,7 +151,7 @@ class Friends {
 // CHECK-NEXT: 24:16: X: enumerator definition from 24:16 to 24:20 in 24:12
 // CHECK-NEXT: 24:23: Y: enumerator definition from 24:23 to 24:23 in 24:12
 // CHECK-NEXT: 25:9: : struct definition from 25:9 to 26:1
-// CHECK-NEXT: 26:3: Named: type-alias definition from 25:1 to 26:3
+// CHECK-NEXT: 26:3: Named: type-alias definition from 25:1 to 26:3 of 25:9
 // CHECK-NEXT: 28:8: Base: struct definition from 28:1 to 31:1
 // CHECK-NEXT: 29:3: Base: constructor from 29:3 to 29:11 in 28:8
 // CHECK-NEXT: 30:7: inherited: field definition from 30:3 to 30:7 in 28:8
@@ -149,11 +159,12 @@ class Friends {
 // CHECK-NEXT: 34:3: K: constructor from 34:3 to 34:5 in 32:7
 // CHECK-NEXT: 35:3: ~K: destructor from 35:3 to 35:6 in 32:7
 // CHECK-NEXT: 36:3: operator const char*: conversion-func from 36:3 to 36:27 in 32:7
+// CHECK-NEXT: 37:19: T: template-type-param definition from 37:13 to 37:19 in 37:22
 // CHECK-NEXT: 37:22: operator T*: conversion-func from 37:3 to 37:35 in 32:7
-// CHECK-NEXT: 38:15: s: static-method from 38:3 to 38:45 in 32:7
+// CHECK-NEXT: 38:15: s: static-method [static] from 38:3 to 38:45 in 32:7
 // CHECK-NEXT: 39:8: m: instance-method from 39:3 to 39:21 in 32:7
-// CHECK-NEXT: 40:14: count: static-property from 40:3 to 40:14 in 32:7
-// CHECK-NEXT: 41:24: limit: static-property definition from 41:3 to 41:32 in 32:7
+// CHECK-NEXT: 40:14: count: static-property [static] from 40:3 to 40:14 in 32:7
+// CHECK-NEXT: 41:24: limit: static-property definition [static] from 41:3 to 41:32 in 32:7
 // CHECK-NEXT: 42:15: Base: using from 42:3 to 42:15 in 32:7
 // CHECK-NEXT: 43:15: inherited: using from 43:3 to 43:15 in 32:7
 // CHECK-NEXT: 44:15: friendly: function definition from 44:3 to 44:28
@@ -164,23 +175,28 @@ class Friends {
 // CHECK-NEXT: 49:21: b: field definition from 49:14 to 49:21 in 49:8
 // CHECK-NEXT: 50:9: s: static-method definition -> 38:15 from 50:1 to 56:1 in 32:7
 // CHECK-NEXT: 50:15: n: param definition from 50:11 to 50:15 in 38:15
-// CHECK-NEXT: 51:14: kept: variable definition from 51:3 to 51:14 in 38:15
-// CHECK-NEXT: 52:14: external: variable from 52:3 to 52:14
+// CHECK-NEXT: 51:14: kept: variable definition [static] from 51:3 to 51:14 in 38:15
+// CHECK-NEXT: 52:14: external: variable [extern] from 52:3 to 52:14
 // CHECK-NEXT: 53:8: function: function from 53:3 to 53:20
 // CHECK-NEXT: 54:9: first: variable definition from 54:9 to 54:9 in 38:15
 // CHECK-NEXT: 54:16: other: variable definition from 54:16 to 54:16 in 38:15
-// CHECK-NEXT: 55:8: lambda: variable definition from 55:3 to 55:60 in 38:15
+// CHECK-NEXT: 55:8: lambda: variable definition from 55:3 to 55:60 in 38:15 of 55:19
 // CHECK-NEXT: 55:19: operator(): instance-method definition from 55:19 to 55:60 in 38:15
 // CHECK-NEXT: 55:24: in_lambda: param definition from 55:20 to 55:24 in 38:15
 // CHECK-NEXT: 55:41: local: variable definition from 55:37 to 55:49 in 38:15
 // CHECK-NEXT: 57:8: count: static-property definition -> 40:14 from 57:1 to 57:16 in 32:7
+// CHECK-NEXT: 59:17: T: template-type-param definition from 59:11 to 59:17
 // CHECK-NEXT: 59:28: Small: concept definition from 59:1 to 59:48
+// CHECK-NEXT: 60:17: T: template-type-param definition from 60:11 to 60:17 in 60:27
 // CHECK-NEXT: 60:27: Vector: struct definition from 60:1 to 63:1
-// CHECK-NEXT: 61:9: value_type: type-alias definition from 61:3 to 61:22 in 60:27
-// CHECK-NEXT: 62:5: data: field definition from 62:3 to 62:5 in 60:27
+// CHECK-NEXT: 61:9: value_type: type-alias definition from 61:3 to 61:22 in 60:27 of 60:17
+// CHECK-NEXT: 62:5: data: field definition from 62:3 to 62:5 in 60:27 of 60:17
 // CHECK-NEXT: 64:20: Vector: struct definition from 64:1 to 64:34
-// CHECK-NEXT: 65:26: Alias: type-alias definition from 65:1 to 65:42
-// CHECK-NEXT: 66:22: zero: variable definition from 66:1 to 66:31
+// CHECK-NEXT: 65:17: T: template-type-param definition from 65:11 to 65:17
+// CHECK-NEXT: 65:26: Alias: type-alias definition from 65:1 to 65:42 of 60:27
+// CHECK-NEXT: 66:17: T: template-type-param definition from 66:11 to 66:17
+// CHECK-NEXT: 66:22: zero: variable definition from 66:1 to 66:31 of 66:17
+// CHECK-NEXT: 67:17: T: template-type-param definition from 67:11 to 67:17 in 60:27
 // CHECK-NEXT: 70:6: c_function: function from 70:1 to 70:21
 // CHECK-NEXT: 74:8: Polymorphic: struct definition from 74:1 to 78:1
 // CHECK-NEXT: 75:11: ~Polymorphic: destructor from 75:3 to 75:24 in 74:8
@@ -198,7 +214,8 @@ class Friends {
 // CHECK-NEXT: 84:41: es: param definition from 84:39 to 84:45 in 84:6 of 24:12
 // CHECK-NEXT: 85:16: pointer: variable definition from 85:3 to 85:16 in 84:6 of 65:26
 // CHECK-NEXT: 86:7: function: variable definition from 86:3 to 86:17 in 84:6
-// CHECK-NEXT: 87:8: deduced: variable definition from 87:3 to 87:22 in 84:6
+// CHECK-NEXT: 87:8: deduced: variable definition from 87:3 to 87:22 in 84:6 of 49:8
+// CHECK-NEXT: 91:17: T: template-type-param definition from 91:11 to 91:17 in 91:27
 // CHECK-NEXT: 91:27: Primary: struct definition from 91:1 to 91:52
 // CHECK-NEXT: 91:41: member: instance-method from 91:37 to 91:49 in 91:27
 // CHECK-NEXT: 92:20: Primary: struct -> 93:20 from 92:1 to 92:31
@@ -206,10 +223,12 @@ class Friends {
 // CHECK-NEXT: 93:44: self: field definition from 93:35 to 93:44 in 93:20 of 93:20
 // CHECK-NEXT: 93:65: other: field definition from 93:50 to 93:65 in 93:20 of 91:27
 // CHECK-NEXT: 93:76: member: instance-method from 93:72 to 93:86 in 93:20
+// CHECK-NEXT: 94:17: T: template-type-param definition from 94:11 to 94:17 in 94:27
 // CHECK-NEXT: 94:27: Primary: struct definition from 94:1 to 94:64
 // CHECK-NEXT: 94:46: member: instance-method from 94:42 to 94:61 in 94:27
 // CHECK-NEXT: 95:32: member: instance-method definition from 95:1 to 95:59 in 91:27
 // CHECK-NEXT: 95:44: c: param definition from 95:39 to 95:44 in 95:32
+// CHECK-NEXT: 96:17: T: template-type-param definition from 96:11 to 96:17 in 96:22
 // CHECK-NEXT: 96:22: twice: function from 96:1 to 96:29
 // CHECK-NEXT: 97:17: twice: function from 97:1 to 97:26
 // CHECK-NEXT: 98:5: use_twice: variable definition from 98:1 to 98:24
@@ -219,7 +238,7 @@ class Friends {
 // CHECK-NEXT: 103:24: Elsewhere: struct from 103:17 to 103:24
 // CHECK-NEXT: 103:35: pointer: field definition from 103:17 to 103:35 in 103:8 of 103:24
 // CHECK-NEXT: 104:6: lambdas: function definition from 104:1 to 109:1
-// CHECK-NEXT: 105:8: bare: variable definition from 105:3 to 105:19 in 104:6
+// CHECK-NEXT: 105:8: bare: variable definition from 105:3 to 105:19 in 104:6 of 105:18
 // CHECK-NEXT: 105:18: operator(): instance-method definition from 105:18 to 105:19 in 104:6
 // CHECK-NEXT: 106:10: converted: variable definition from 106:3 to 106:25 in 104:6
 // CHECK-NEXT: 107:14: later: variable definition from 107:3 to 107:14 in 104:6 of 103:24
@@ -233,10 +252,13 @@ class Friends {
 // CHECK-NEXT: 114:6: later: function from 114:1 to 114:18
 // CHECK-NEXT: 115:11: space: namespace from 115:1 to 115:99
 // CHECK-NEXT: 115:25: Made: class -> 116:25 from 115:19 to 115:25 in 115:11
+// CHECK-NEXT: 115:47: E: template-type-param definition from 115:41 to 115:47 in 115:55
 // CHECK-NEXT: 115:55: make: function from 115:31 to 115:61 in 115:11
+// CHECK-NEXT: 115:80: E: template-type-param definition from 115:74 to 115:80 in 115:88
 // CHECK-NEXT: 115:88: make: function from 115:64 to 115:96 in 115:11
 // CHECK-NEXT: 116:11: space: namespace -> 115:11 from 116:1 to 116:84
 // CHECK-NEXT: 116:25: Made: class definition from 116:19 to 116:81 in 115:11
+// CHECK-NEXT: 116:48: E: template-type-param definition from 116:42 to 116:48 in 116:25
 // CHECK-NEXT: 116:70: make: function -> 115:88 from 116:32 to 116:78 in 115:11
 // CHECK-NEXT: 117:7: Friends: class definition from 117:1 to 123:1
 // CHECK-NEXT: 118:21: m: instance-method -> 112:20 from 118:3 to 118:26 in 112:8
@@ -245,4 +267,22 @@ class Friends {
 // CHECK-NEXT: 121:15: overloaded: function -> 113:6 from 121:3 to 121:29
 // CHECK-NEXT: 122:15: later: function definition -> 114:6 from 122:3 to 122:40
 // CHECK-NEXT: 122:27: o: param definition from 122:21 to 122:27 in 114:6 of 112:8
+// CHECK-NEXT: 126:11: Kinds: type-alias definition from 126:1 to 126:11 of 24:12
+// CHECK-NEXT: 126:19: KindList: type-alias definition from 126:1 to 126:29 of 24:12
+// CHECK-NEXT: 127:13: make_over: function [static] from 127:1 to 127:23
+// CHECK-NEXT: 128:13: deduced_over: variable definition [extern] from 128:1 to 128:38 of 112:8
+// CHECK-NEXT: 129:24: as_declared: variable definition from 129:1 to 129:24 of 112:8
+// CHECK-NEXT: 130:15: N: non-type-template-param definition from 130:11 to 130:15 in 130:51
+// CHECK-NEXT: 130:41: W: template-template-param definition from 130:18 to 130:41 in 130:51
+// CHECK-NEXT: 130:51: Parameters: struct definition from 130:1 to 132:1
+// CHECK-NEXT: 131:15: set: static-method definition [static] from 131:3 to 131:78 in 130:51
+// CHECK-NEXT: 131:24: value: param definition from 131:19 to 131:24 in 131:15 of 130:41
+// CHECK-NEXT: 131:38: same: variable definition from 131:33 to 131:45 in 131:15 of 91:27
+// CHECK-NEXT: 131:57: known: variable definition from 131:52 to 131:75 in 131:15 of 112:8
+// CHECK-NEXT: 133:17: U: template-type-param definition from 133:11 to 133:17 in 133:25
+// CHECK-NEXT: 133:25: both: function definition from 133:1 to 133:87
+// CHECK-NEXT: 133:32: x: param definition from 133:30 to 133:32 in 133:25 of 133:17
+// CHECK-NEXT: 133:42: differs: variable definition from 133:37 to 133:52 in 133:25
+// CHECK-NEXT: 133:67: kept: variable definition [static] from 133:55 to 133:84 in 133:25 of 112:8
+// CHECK-NEXT: 134:6: instances: function definition from 134:1 to 134:78
 // CHECK-NOT: {{.}}

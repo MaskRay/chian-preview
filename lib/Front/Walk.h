@@ -172,9 +172,12 @@ public:
       walk(f->type), walk(f->body);
   }
   void walk(TemplateParamTrees params) {
-    for (const TemplateParamTree *p : params)
+    for (const TemplateParamTree *p : params) {
+      if (with_declarations && declaration)
+        declaration(*p);
       if (!p->is_pack || with_declarations)
         walk(p->constraint), walk(p->type), walk(p->params), walk(p->default_arg);
+    }
   }
   void walk(AttributeTrees attributes) {
     for (const AttributeTree &a : attributes)

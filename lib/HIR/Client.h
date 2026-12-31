@@ -96,20 +96,27 @@ struct Declaration {
     Concept,
     Using,
     // By a #define; `declared` is its own place, also if the name is defined again.
-    Macro
+    Macro,
+    // Those that have a name.
+    TemplateTypeParameter,
+    NonTypeTemplateParameter,
+    TemplateTemplateParameter
   };
   // The name, the first and the last token, and the place that references to it have.
   SourceLoc loc = 0, first = 0, last = 0, declared = 0;
   // The namespace, class, enumeration or function that has it, by `declared`; 0 at file scope. Unlike
   // Reference::container also namespaces, and the class of a definition outside of it.
   SourceLoc parent = 0;
-  // Of a variable, field or parameter: the class, enumeration or alias that its type names, also behind pointers,
-  // references and arrays; else 0.
+  // Of a variable, field, parameter or alias: the class, enumeration, alias or template parameter that its type
+  // names, also behind pointers, references and arrays. Of a variable whose type is deduced, the class or enumeration,
+  // unless the instances of a template disagree. Else 0.
   SourceLoc type = 0;
   // Null for classes and enumerations without one.
   const Identifier *name = nullptr;
   Kind kind = Namespace;
   bool is_definition = false;
+  // Of a variable or function: what this declaration says.
+  Storage storage = Storage::None;
   // A hash of the name, the scope and the types, equal in all files that declare the entity and in all Declarations
   // with one `declared`. What is internal, local or unnamed has presumed file names in it. Files disagree where they
   // first write a constant expression, deducible template arguments or a default that names a parameter differently.

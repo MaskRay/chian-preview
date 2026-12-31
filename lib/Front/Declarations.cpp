@@ -2658,6 +2658,8 @@ bool Declarations::initialize(Var &v) {
     return fail();
   }
   const QualType declared = std::exchange(v.type, type);
+  if (u.references)
+    u.references->noteType(*t, type);
   if (value != NodeId::None && Nodes::isOpen(cx, value))
     return v.initialized = State::Known, true;
   if (type != declared && !u.type_trees.checkAlignas(cx, *t, type))

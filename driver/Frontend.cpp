@@ -522,15 +522,34 @@ public:
     if (omits(d.loc))
       return;
     // The names of clang's index.
-    static constexpr std::string_view kinds[] = {"namespace",   "namespace-alias", "struct",
-                                                 "class",       "union",           "enum",
-                                                 "enumerator",  "field",           "static-property",
-                                                 "function",    "instance-method", "static-method",
-                                                 "constructor", "destructor",      "conversion-func",
-                                                 "variable",    "param",           "type-alias",
-                                                 "concept",     "using",           "macro"};
-    printf("%s: %s: %s%s", placeOf(d.loc).c_str(), d.name ? std::string(d.name->name).c_str() : "",
-           std::string(kinds[d.kind]).c_str(), d.is_definition ? " definition" : "");
+    static constexpr std::string_view kinds[] = {"namespace",
+                                                 "namespace-alias",
+                                                 "struct",
+                                                 "class",
+                                                 "union",
+                                                 "enum",
+                                                 "enumerator",
+                                                 "field",
+                                                 "static-property",
+                                                 "function",
+                                                 "instance-method",
+                                                 "static-method",
+                                                 "constructor",
+                                                 "destructor",
+                                                 "conversion-func",
+                                                 "variable",
+                                                 "param",
+                                                 "type-alias",
+                                                 "concept",
+                                                 "using",
+                                                 "macro",
+                                                 "template-type-param",
+                                                 "non-type-template-param",
+                                                 "template-template-param"};
+    static constexpr std::string_view storage[] = {"", " [extern]", " [static]", " [auto]", " [register]", ""};
+    printf("%s: %s: %s%s%s", placeOf(d.loc).c_str(), d.name ? std::string(d.name->name).c_str() : "",
+           std::string(kinds[d.kind]).c_str(), d.is_definition ? " definition" : "",
+           std::string(storage[size_t(d.storage)]).c_str());
     if (d.declared != d.loc)
       printf(" -> %s", placeOf(d.declared).c_str());
     printf(" from %s to %s", placeOf(d.first).c_str(), placeOf(d.last).c_str());

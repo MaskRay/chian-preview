@@ -1,4 +1,5 @@
 //===- Statements.cpp - Blocks, loops, local declarations -----------------===//
+#include "Front/References.h"
 #include "Front/Unit.h"
 
 namespace lamvil::front {
@@ -2048,6 +2049,8 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
   if (value != NodeId::None && isOpen(cx, value))
     return v.type = type, true;
   v.type = type;
+  if (u.references)
+    u.references->noteType(t, type);
   if (is_deduced && !u.type_trees.checkAlignas(cx, t, type))
     return false;
   if (v.attrs.rare->cleanup && v.is_local && v.storage != Storage::Static && !checkCleanup(u, cx, v, loc))
