@@ -238,6 +238,24 @@ bool Lowering::classifyRecord(QualType t, uint64_t offset, uint8_t classes[3]) c
   return classes[0] != InMemory && classes[1] != InMemory;
 }
 
+// Whether the eight bytes of `t` at `offset` are a pointer, such as those of an iterator. As an integer it would hide
+// from the passes what it points to.
+bool Lowering::hasPointerAt(QualType t, uint64_t offset) const {
+  if (t->kind == HK::Atomic)
+    t = t.element();
+  if (t->isArray())
+    return t->count && hasPointerAt(t.element(), offset % sizeOf(t.element()));
+  if (!t->isRecord())
+    return !offset && t->isPointerLike();
+  for (const BaseClass &b : t->record->bases)
+    if (!b.is_virtual && offset - b.offset < b.record->size)
+      return hasPointerAt(b.record->type, offset - b.offset);
+  for (const Field *f : t->record->fields)
+    if (offset - f->offset < sizeOf(f->type))
+      return !f->is_bit_field && hasPointerAt(f->type, offset - f->offset);
+  return false;
+}
+
 // Of a record, a complex number, or a small vector.
 PassInfo Lowering::classifyAggregate(QualType t, bool is_result) {
   PassInfo p;
@@ -281,7 +299,7 @@ PassInfo Lowering::classifyAggregate(QualType t, bool is_result) {
     else if (classes[i] == SSE)
       p.parts[i] = rest == 2 ? f16 : rest == 4 ? f32 : f64;
     else
-      p.parts[i] = rest < 8 && std::has_single_bit(rest) ? integerType(8 * rest) : i64;
+      p.parts[i] = rest < 8 && std::has_single_bit(rest) ? integerType(8 * rest) : hasPointerAt(t, 8 * i) ? ptr : i64;
   }
   return p;
 }
@@ -407,7 +425,8 @@ PassInfo Lowering::classifyAAPCS64(QualType t, bool is_result) {
     return p;
   }
   p.num_parts = size > 8 ? 2 : 1;
-  p.parts[0] = p.parts[1] = i64;
+  for (unsigned i = 0; i != p.num_parts; ++i)
+    p.parts[i] = hasPointerAt(t, 8 * i) ? ptr : i64;
   return p;
 }
 

@@ -53,7 +53,24 @@ extern "C" N void push(Node *to, bool full, long key) {
     *to = n;
 }
 
+// An iterator is passed and copied as a pointer, so that the loop runs in vectors.
+// CHECK-LABEL: <copy_bytes>:
+// CHECK:         movups
+// CHECK:         retq
+struct Iterator {
+  const char *p;
+  bool operator!=(Iterator other) const { return p != other.p; }
+};
+extern "C" N void copy_bytes(char *to, Iterator from, Iterator end) {
+  for (Iterator i = from; i != end; ++i.p)
+    *to++ = *i.p;
+}
+
 int main() {
+  char bytes[40] = {};
+  const char text[] = "The quick brown fox jumps over a dog";
+  copy_bytes(bytes, {text}, {text + sizeof text});
+  puts(bytes);
   for (int x = 0; x < 5; ++x)
     try {
       Whole w;

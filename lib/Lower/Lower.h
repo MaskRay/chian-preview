@@ -245,6 +245,7 @@ public:
   }
   // The type of a scalar or vector as a value.
   TypeId valueType(QualType t);
+  bool hasPointerAt(QualType t, uint64_t offset) const;
   // The same in memory: _Bool has 8 bits.
   TypeId memoryType(QualType t) {
     return t->isBool()     ? i8

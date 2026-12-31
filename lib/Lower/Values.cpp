@@ -432,9 +432,12 @@ uint64_t FunctionLowering::dataSizeOf(QualType type) const {
 
 void FunctionLowering::copyObject(const Place &to, const Place &from) {
   const uint64_t size = dataSizeOf(to.type);
-  if (size)
-    copyMemory(materialize(to.address), materialize(from.address), size, to.align, from.align,
-               to.is_volatile || from.is_volatile);
+  const bool is_volatile = to.is_volatile || from.is_volatile;
+  if (size == 8 && l.hasPointerAt(to.type, 0))
+    storeValue(loadValue(l.ptr, materialize(from.address), from.align, is_volatile), materialize(to.address), to.align,
+               is_volatile);
+  else if (size)
+    copyMemory(materialize(to.address), materialize(from.address), size, to.align, from.align, is_volatile);
 }
 
 //===----------------------------------------------------------------------===//
