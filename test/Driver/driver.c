@@ -30,8 +30,10 @@
 // RUN: not lamvil -c b.c -o 2>&1 | FileCheck %s --check-prefix=NO-VALUE
 // NO-VALUE: argument to '-o' is missing
 
-// RUN: printf '#warning  hey 1\n' > w.c
-// WARNING: w.c:1:1: warning: hey 1 [-W#warnings]
+// RUN: printf '#warning  hey 1\nchar t[] = __DATE__ __TIME__;\n' > w.c
+// RUN: env SOURCE_DATE_EPOCH=86400 lamvil -fno-clang -E w.c 2>&1 | FileCheck %s --check-prefixes=EPOCH,WARNING
+// EPOCH-DAG: "Jan  2 1970" "00:00:00"
+// WARNING-DAG: w.c:1:1: warning: hey 1 [-W#warnings]
 // RUN: lamvil -fno-clang -Werror -Wno-error=cpp -c w.c 2>&1 | FileCheck %s --check-prefix=WARNING
 // RUN: not lamvil -fno-clang -Werror -c w.c 2>&1 | FileCheck %s --check-prefix=WERROR
 // WERROR: w.c:1:1: error: hey 1 [-Werror,-W#warnings]

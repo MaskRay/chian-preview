@@ -374,9 +374,11 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
     return false;
   case Date:
   case Time: {
-    time_t now = time(nullptr);
+    // For builds that give the same output each time.
+    const char *const epoch = getenv("SOURCE_DATE_EPOCH");
+    const time_t now = epoch ? strtoll(epoch, nullptr, 10) : time(nullptr);
     struct tm local;
-    localtime_r(&now, &local);
+    epoch ? gmtime_r(&now, &local) : localtime_r(&now, &local);
     char text[32];
     strftime(text, sizeof(text), kind == Date ? "\"%b %e %Y\"" : "\"%H:%M:%S\"", &local);
     t = literal(Tok::String, text, at);
