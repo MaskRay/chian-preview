@@ -897,7 +897,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
           cx.fail(loc, "'cleanup' argument '" + std::string(t.args[0]->name->id->name) + "' is not a single function"));
     if (f != Bad && Nodes::isOpen(cx, f))
       return cx.errors->silence();
-    const Decl *d = f == Bad ? nullptr : cx.node(f).decl;
+    const Decl *d = f != Bad && cx.node(f).kind == NodeKind::DeclRef ? cx.node(f).decl : nullptr;
     if (d && d->kind == DeclKind::Function)
       a.cleanup = const_cast<Function *>(as<Function>(d));
     else if (!cx.failed())

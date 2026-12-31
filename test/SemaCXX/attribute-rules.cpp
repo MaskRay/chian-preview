@@ -144,5 +144,6 @@ void cleanups(int a) {
   int b CLEANUP(clean), c CLEANUP(clean_template<int>), &d CLEANUP(clean_any) = a;
   int e CLEANUP(overloaded); // expected-error {{'cleanup' argument 'overloaded' is not a single function}}
   int f CLEANUP(clean_template); // expected-error {{'cleanup' argument 'clean_template' is not a single function}}
+  int h CLEANUP([](int *) {}); // expected-error {{'cleanup' argument is not a function}}
   int &g CLEANUP(clean) = a; // expected-error {{'cleanup' function 'clean' parameter has type 'int *' which is incompatible with type 'int &*'}}
 }

@@ -88,3 +88,15 @@ struct Around {
     int g() { return s + sizeof(m); }
   };
 };
+struct {
+  int m;
+  struct Nested {
+    int f() { return m; } // expected-error {{use of non-static data member 'm' of}}
+  };
+} unnamed_around;
+struct AroundUnnamed {
+  int m;
+  struct {
+    int f() { return m; } // expected-error {{use of non-static data member 'm' of 'AroundUnnamed' from nested type}}
+  } unnamed;
+};
