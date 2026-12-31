@@ -104,6 +104,7 @@ constexpr NamedPass all_passes[] = {
        if (MergeNoReturn(c).run(f))
          SimplifyCFG(c).run(f);
      }},
+    {"convert-selects", run<ConvertSelects>},
 };
 
 // Returns false if there is no such pass.
@@ -190,9 +191,13 @@ std::string Pipeline::lowerCalls(uint32_t function) {
     runPass("simplifycfg", funcs[function]);
   if (std::string error = check(function, "lower-calls"); !error.empty())
     return error;
-  if (startRun("merge-noreturn", function))
-    runPass("merge-noreturn", funcs[function]);
-  return check(function, "merge-noreturn");
+  for (const std::string_view pass : {"merge-noreturn", "convert-selects"}) {
+    if (startRun(pass, function))
+      runPass(pass, funcs[function]);
+    if (std::string error = check(function, pass); !error.empty())
+      return error;
+  }
+  return "";
 }
 
 PipelineResult Pipeline::run() {

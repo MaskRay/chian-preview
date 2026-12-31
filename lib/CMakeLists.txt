@@ -100,6 +100,7 @@ target_link_libraries(lamvil-lower PUBLIC lamvil-front lamvil-ir)
 add_library(lamvil-passes STATIC
   Passes/CallEffects.cpp
   Passes/CallGraph.cpp
+  Passes/ConvertSelects.cpp
   Passes/DeadStores.cpp
   Passes/ExpandStrcmp.cpp
   Passes/Reassociate.cpp

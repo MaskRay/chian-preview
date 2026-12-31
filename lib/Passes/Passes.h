@@ -879,6 +879,33 @@ public:
   void run(Func &f);
 };
 
+// Selects in an innermost loop become branches if their condition comes late: a CPU that predicts the branch goes on
+// with the value, while a select waits, and the next round of the loop with it.
+class ConvertSelects : Pass {
+  static constexpr unsigned min_gain = 4, misprediction = 14;
+  // The longest chain of dependent ops up to an op: with selects, and with predicted branches.
+  struct Depth {
+    unsigned now = 0, predicted = 0;
+    // Which of the first 64 candidates in the loop the op depends on.
+    uint64_t selects = 0;
+  };
+
+  Vec<Depth, OpId> depths;
+  // The candidates whose condition depends on the result in the round before.
+  uint64_t in_cycle = 0;
+  Vec<BlockId> body;
+
+  bool isCandidate(const Func &f, OpId op) const;
+  bool isBisection(const Func &f, OpId op) const;
+  bool isWorthIt(const Func &f);
+  bool isLate(const Func &f, OpId op) const;
+  void convert(Func &f, std::span<const OpId> group);
+
+public:
+  using Pass::Pass;
+  void run(Func &f);
+};
+
 // Accesses to neighbours in memory that are one number become one access: loads
 // of its bytes, and stores of constants, of its parts or of what was loaded
 // from neighbours. After inlining, so that SROA sees the parts of an object.
