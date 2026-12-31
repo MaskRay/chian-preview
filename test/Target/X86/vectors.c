@@ -41,6 +41,20 @@ N int less(__m128 a, __m128 b) { return _mm_movemask_ps(_mm_cmplt_ps(a, b)) + 16
 N i4 mixed(i4 a, i4 b) { return __builtin_shufflevector(a, b, 1, 4, 7, 2); }
 // The halves of the operand of a product of 64 bits are constants.
 N u64 product(u64 a, u64 b) { return a * (u64)__builtin_shufflevector(b, (u64){7, 9}, 2, 3) * (u64)__builtin_shufflevector((u64){3, 4}, b, 0, 2); }
+// Products of numbers of 16 bits. The upper half of one factor is cleared, if it is not 0 already.
+// CHECK-LABEL: <signed16>:
+// CHECK:         psrld $16
+// CHECK:         pmaddwd
+// CHECK-LABEL: <by_byte>:
+// CHECK-NOT:     {{andps|psrld}}
+// CHECK:         pmaddwd
+// CHECK-LABEL: <signed8>:
+// CHECK:         andps
+// CHECK:         pmaddwd
+// CHECK-LABEL: <unsigned16>:
+// CHECK:         pmuludq
+#define PRODUCTS(NAME, T, S) N void NAME(int *restrict q, const T *a, const S *b, int n) { for (int i = 0; i < n; i++) q[i] = a[i] * b[i]; }
+PRODUCTS(signed16, short, short) PRODUCTS(by_byte, unsigned char, short) PRODUCTS(signed8, signed char, signed char) PRODUCTS(unsigned16, unsigned short, short)
 // One element is replaced after the other, and the vector is used in between.
 N i4 row(i4 a, int x) { a[0] = x; i4 b = a * a; a[1] = 7; return a + b; }
 
@@ -56,6 +70,8 @@ int main(void) {
   char text[80]; for (int i = 0; i < 80; i++) text[i] = i * 7 + 1; text[37] = '\n'; printf("%d\n", end(text));
   u8 c; for (int i = 0; i < 16; i++) c[i] = i * 17 + 3; c = letters(c); for (int i = 0; i < 16; i++) printf("%d ", c[i]);
   u64 a = {1ul << 63, 5}, b = {7, 5ul << 32 | 9}; a = greater(a, b) + greater(b, a) * 2; printf("\n%ld %ld\n", a[0], a[1]);
+  short s[16] = {-32768, -1, 32767, -7, 1, 2, 255, 256}; int p[4][16];
+  signed16(p[0], s, s, 16); by_byte(p[1], (unsigned char *)s, s, 16); signed8(p[2], (signed char *)s, (signed char *)s, 16); unsigned16(p[3], (unsigned short *)s, s, 16); for (int i = 0; i < 64; i++) printf("%d\n", p[i / 16][i % 16]);
   a = product((u64){3, 5}, b); printf("%ld %ld\n", a[0], a[1]);
   i8 w = {1, -2, 3, -4, 5, -6, 7, -8}; w = wide(w, w * w); for (int i = 0; i < 8; i++) printf("%d ", w[i]);
   i4 m = mixed((i4){1, 2, 3, 4}, (i4){5, 6, 7, 8}); printf("\n%d %d %d %d\n", m[0], m[1], m[2], m[3]);

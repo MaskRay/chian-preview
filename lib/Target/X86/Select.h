@@ -133,6 +133,7 @@ private:
 
   void defineConstant(MReg r, Bits128 bits);
   bool lanesFit(OpId v, unsigned width, unsigned bits, unsigned depth = 6);
+  bool isSigned16(OpId v);
   bool isMask(OpId v, unsigned width, unsigned depth = 6);
   MOperand vectorOperand(OpId v, bool &is_mem);
   void selectPacked(OpId op, MOpcode opc, OpId l, OpId r);

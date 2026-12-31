@@ -78,6 +78,7 @@ static bool isCommutative(MOpcode opcode) {
   case MOpcode::PCMPEQDrr:
   case MOpcode::PMULLWrr:
   case MOpcode::PMULUDQrr:
+  case MOpcode::PMADDWDrr:
   case MOpcode::PMINSWrr:
   case MOpcode::PMAXSWrr:
   case MOpcode::PMINUBrr:

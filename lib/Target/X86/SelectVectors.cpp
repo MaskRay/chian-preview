@@ -38,12 +38,30 @@ bool X86InstructionSelector::lanesFit(OpId v, unsigned width, unsigned bits, uns
       return *n < width && width - *n <= bits;
     return false;
   case Opcode::ShuffleVector:
+    // Elements with zeros in between.
+    if (const std::span<const uint32_t> mask = f->words(v); 2 * own == width && lanesFit(f->operand(v, 1), own, 0)) {
+      const uint32_t n = 128 / own;
+      bool is_extended = true;
+      for (uint32_t i = 1; i < n; i += 2)
+        is_extended &= mask[i] != ~0u && mask[i] >= n;
+      if (is_extended)
+        return own <= bits || operand_fits(0, own);
+    }
     // The low halves of wider lanes.
-    return own == width && width < 64 && isEvenElements(v) && operand_fits(0, 2 * width) &&
-           operand_fits(1, 2 * width);
+    return own == width && width < 64 && isEvenElements(v) && operand_fits(0, 2 * width) && operand_fits(1, 2 * width);
   default:
     return false;
   }
+}
+
+// Whether each element of `v`, of 32 bits, is a signed number of 16 bits.
+bool X86InstructionSelector::isSigned16(OpId v) {
+  if ((*f)[v].opc == Opcode::AShr) {
+    const std::optional<uint64_t> n = splatInt(f->operand(v, 1));
+    return n && *n >= 16;
+  }
+  const std::optional<uint64_t> c = splatInt(v);
+  return (c && int32_t(*c) == int16_t(*c)) || lanesFit(v, 32, 15);
 }
 
 // Whether each lane of `width` bits is 0 or -1.
@@ -147,6 +165,18 @@ void X86InstructionSelector::selectVectorBinary(OpId op) {
       return selectPacked(op, MOpcode::PMULLWrr, l, r);
     if (size == 1)
       return fail("product of a vector");
+    if (size == 4 && isSigned16(l) && isSigned16(r)) {
+      // This adds the product of the upper halves, one of which has to be 0.
+      auto is_extended = [&](OpId v) { return (*f)[v].opc == Opcode::AShr && splatInt(f->operand(v, 1)) == 16; };
+      if (lanesFit(l, 32, 15) || (is_extended(l) && !lanesFit(r, 32, 15)))
+        std::swap(l, r);
+      if (lanesFit(r, 32, 15))
+        return selectPacked(op, MOpcode::PMADDWDrr, l, r);
+      const MReg low_half = is_extended(r) ? make(c, MOpcode::PSRLDri, {use(reg(f->operand(r, 0))), imm(16)})
+                                           : make(c, MOpcode::ANDPSrm,
+                                                  {use(reg(r)), mem(constantMem(0xffff0000ffff, 0xffff0000ffff, 16))});
+      return emit(MOpcode::PMADDWDrr, {definition(result(op)), use(reg(l)), use(low_half)});
+    }
     const MReg a = reg(l), b = reg(r);
     const MReg low = make(c, MOpcode::PMULUDQrr, {use(a), use(b)});
     if (size == 4) {

@@ -1327,6 +1327,8 @@ const OperationName operations[] = {
     {"PMULLWrm", MOpcode::PMULLWrm, Trait::MayLoad, ControlFlow::None, {specs + 630, 5}, {fields + 0, 1}, MOpcode::NONE, {Encoding::SrcMem, 0x66, 1, 0xd5, 0, 0, 0, 0}},
     {"PMULUDQrr", MOpcode::PMULUDQrr, 0, ControlFlow::None, {specs + 620, 3}, {}, MOpcode::PMULUDQrm, {Encoding::SrcReg, 0x66, 1, 0xf4, 0, 0, 0, 0}},
     {"PMULUDQrm", MOpcode::PMULUDQrm, Trait::MayLoad, ControlFlow::None, {specs + 630, 5}, {fields + 0, 1}, MOpcode::NONE, {Encoding::SrcMem, 0x66, 1, 0xf4, 0, 0, 0, 0}},
+    {"PMADDWDrr", MOpcode::PMADDWDrr, 0, ControlFlow::None, {specs + 620, 3}, {}, MOpcode::PMADDWDrm, {Encoding::SrcReg, 0x66, 1, 0xf5, 0, 0, 0, 0}},
+    {"PMADDWDrm", MOpcode::PMADDWDrm, Trait::MayLoad, ControlFlow::None, {specs + 630, 5}, {fields + 0, 1}, MOpcode::NONE, {Encoding::SrcMem, 0x66, 1, 0xf5, 0, 0, 0, 0}},
     {"PMINSWrr", MOpcode::PMINSWrr, 0, ControlFlow::None, {specs + 620, 3}, {}, MOpcode::PMINSWrm, {Encoding::SrcReg, 0x66, 1, 0xea, 0, 0, 0, 0}},
     {"PMINSWrm", MOpcode::PMINSWrm, Trait::MayLoad, ControlFlow::None, {specs + 630, 5}, {fields + 0, 1}, MOpcode::NONE, {Encoding::SrcMem, 0x66, 1, 0xea, 0, 0, 0, 0}},
     {"PMAXSWrr", MOpcode::PMAXSWrr, 0, ControlFlow::None, {specs + 620, 3}, {}, MOpcode::PMAXSWrm, {Encoding::SrcReg, 0x66, 1, 0xee, 0, 0, 0, 0}},
