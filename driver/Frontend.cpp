@@ -46,6 +46,7 @@ static bool isLinkerOption(std::string_view arg) {
                        "-u",
                        "-e",
                        "-rpath",
+                       "-framework",
                        "-r",
                        "-s",
                        "-static",
@@ -194,6 +195,7 @@ static std::vector<IncludeDirectory> macOSDirectories(std::string sdk, bool has_
       dirs.push_back(std::move(d));
   dirs.push_back({sdk + "/usr/local/include", true});
   dirs.push_back({sdk + "/usr/include", true});
+  dirs.push_back({sdk + "/System/Library/Frameworks", true, true});
   return dirs;
 }
 
@@ -281,6 +283,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       preprocessor.command_line += "#undef " + std::string(value) + "\n";
     } else if (is("-isystem")) {
       system.push_back({std::string(value), true});
+    } else if (is("-iframework")) {
+      system.push_back({std::string(value), true, true});
+    } else if (is("-F")) {
+      preprocessor.directories.push_back({std::string(value), false, true});
     } else if (is("-isysroot")) {
       sdk = value;
     } else if (is("-target") || is("-arch")) {

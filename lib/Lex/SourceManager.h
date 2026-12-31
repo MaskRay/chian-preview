@@ -31,6 +31,7 @@ struct SourceText {
 struct IncludeDirectory {
   std::string path;
   bool is_system;
+  bool is_framework = false;
 };
 
 struct PresumedLoc {

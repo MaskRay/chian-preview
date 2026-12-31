@@ -25,7 +25,8 @@
 // RUN: lamvil -fno-clang -c a.c --ld-path=ld -fuse-ld=lld -B . -T x.ld -Xlinker -S -z now -u main -e main -rpath . \
 // RUN:   -rtlib=libgcc --rtlib=libgcc -unwindlib=libgcc --unwindlib=libgcc -stdlib=libstdc++ -r -s -static -shared \
 // RUN:   -rdynamic -pie -no-pie -nopie -static-pie -static-libgcc -shared-libgcc -static-libstdc++ -nostdlib \
-// RUN:   -nostdlib++ -nodefaultlibs -nostartfiles -nolibc -fuse-linker-plugin -fno-use-linker-plugin -L . -l m
+// RUN:   -nostdlib++ -nodefaultlibs -nostartfiles -nolibc -fuse-linker-plugin -fno-use-linker-plugin -L . -l m \
+// RUN:   -framework Foo.c
 // RUN: not lamvil -fno-clang -c a.c -stdlib=libc++ 2>&1 | FileCheck %s --check-prefix=LIBCXX
 // LIBCXX: lamvil: error: a.c: -stdlib is not supported yet
 // RUN: lamvil -fno-clang -c a.c -Xlinker

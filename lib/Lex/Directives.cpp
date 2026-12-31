@@ -658,6 +658,12 @@ bool Preprocessor::headerName(std::string &name, bool &is_angled) {
   return true;
 }
 
+// Where the framework of <Framework/Header.h> in `directory` has the header.
+static std::string frameworkHeader(const std::string &directory, const std::string &name) {
+  const size_t slash = name.find('/');
+  return directory + "/" + name.substr(0, slash) + ".framework/Headers" + name.substr(slash);
+}
+
 SourceText *Preprocessor::findHeader(const std::string &name, bool is_angled, bool is_next) {
   if (name.empty())
     return nullptr;
@@ -678,19 +684,33 @@ SourceText *Preprocessor::findHeader(const std::string &name, bool is_angled, bo
       if (SourceText *f = sources.open(d + "/" + name))
         return f;
   }
-  if (!first)
-    if (auto it = found_files.find(name); it != found_files.end())
-      return it->second;
+  const bool may_be_in_framework = name.find('/') != std::string::npos;
   SourceText *found = nullptr;
-  for (uint32_t i = first; i < options.directories.size() && !found; ++i) {
-    found = sources.open(options.directories[i].path + "/" + name);
+  if (const auto it = first ? found_files.end() : found_files.find(name); it != found_files.end()) {
+    found = it->second;
+  } else {
+    for (uint32_t i = first; i < options.directories.size() && !found; ++i) {
+      const IncludeDirectory &d = options.directories[i];
+      if (d.is_framework && !may_be_in_framework)
+        continue;
+      found = sources.open(d.is_framework ? frameworkHeader(d.path, name) : d.path + "/" + name);
+      if (found) {
+        found->directory = i;
+        found->is_system |= d.is_system;
+      }
+    }
+    if (!first)
+      found_files.emplace(name, found);
+  }
+  // Only the headers of a framework find those of the frameworks in it.
+  const std::string_view suffix = ".framework/";
+  if (const size_t at = current.path.find(suffix); !found && may_be_in_framework && at != std::string::npos) {
+    found = sources.open(frameworkHeader(current.path.substr(0, at + suffix.size()) + "Frameworks", name));
     if (found) {
-      found->directory = i;
-      found->is_system |= options.directories[i].is_system;
+      found->directory = current.directory;
+      found->is_system |= current.is_system;
     }
   }
-  if (!first)
-    found_files.emplace(name, found);
   return found;
 }
 
