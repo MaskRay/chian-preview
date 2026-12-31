@@ -227,17 +227,20 @@ template NameTree *Parser::make<NameTree>(const Token *, const Token *);
 
 const Token *Parser::afterError(const Token *p) const {
   const Token *const start = p;
-  const bool has_body =
-      !p->is(Tok::Struct) && !p->is(Tok::Class) && !p->is(Tok::Union) && !p->is(Tok::Enum) && !p->is(Tok::Typedef);
+  bool has_body = !p->is(Tok::Struct) && !p->is(Tok::Class) && !p->is(Tok::Union) && !p->is(Tok::Enum) &&
+                  !p->is(Tok::Typedef) && !p->is(Tok::Return) && !p->is(Tok::CoReturn);
   while (!p->is(Tok::Eof) && !p->is(Tok::RBrace)) {
     if (p->is(Tok::Semi) && !p[1].is(Tok::Else))
       return p + 1;
+    if (p->is(Tok::Equal))
+      has_body = false;
     const bool is_body = p->is(Tok::LBrace) && has_body &&
                          (p == start || (!p[-1].is(Tok::Equal) && !p[-1].is(Tok::Comma) && !p[-1].is(Tok::Return) &&
                                          !p[-1].is(Tok::Greater) && !p[-1].is(Tok::RBracket)));
     p = after(p);
     if (is_body && !p->is(Tok::Else) && !p->is(Tok::Catch) && !(start->is(Tok::Do) && p->is(Tok::While)) &&
-        !p->is(Tok::Semi) && !p->is(Tok::RParen) && !p->is(Tok::Comma))
+        !p->is(Tok::Semi) && !p->is(Tok::RParen) && !p->is(Tok::Comma) && !p->is(Tok::Greater) &&
+        !p->is(Tok::GreaterGreater) && !p->is(Tok::Dot) && !p->is(Tok::Arrow))
       return p;
   }
   return p == start && p->is(Tok::RBrace) ? p + 1 : p;

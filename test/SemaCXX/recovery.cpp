@@ -253,3 +253,13 @@ template <class T> struct DerivedCalls : Calls<T> {
   int f() { return in_base(); } // expected-error {{use of undeclared identifier 'in_base'}}
   int g() { return this->in_base(); }
 };
+namespace braced_recovery {
+struct S { int a[2]; };
+template <S s> int f() { return s.a[0]; }
+int g() {
+  return f<S{{1}}>() + f<S{{1,, 2}}>(); // expected-error {{expected expression}}
+}
+int h() {
+  return S{1}.a[0] + S{2}.a[0] + ; // expected-error {{expected expression}}
+}
+} // namespace braced_recovery
