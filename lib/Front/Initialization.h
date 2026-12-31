@@ -190,9 +190,11 @@ struct Initialization : Part {
   void noteTemporary(const Cx &cx, QualType type, SourceLoc loc);
   NodeId passedArgument(const Cx &cx, QualType type, NodeId e);
   NodeId variadicArgument(const Cx &cx, NodeId e);
-  NodeId constructWith(const Cx &cx, Function &f, QualType type, std::span<const NodeId> args, SourceLoc loc);
+  NodeId constructWith(const Cx &cx, Function &f, QualType type, std::span<const NodeId> args, SourceLoc loc,
+                       bool is_base = false);
   void constructorsOf(const Record &r, SmallVector<Decl *> &out);
-  NodeId constructFrom(const Cx &cx, QualType type, std::span<const NodeId> args, bool with_explicit, SourceLoc loc);
+  NodeId constructFrom(const Cx &cx, QualType type, std::span<const NodeId> args, bool with_explicit, SourceLoc loc,
+                       bool is_base = false);
   // The constructor for a list in braces, or null. `takes_list`: it gets the whole list as its first argument.
   Function *listConstructor(const Cx &cx, Record &r, NodeId list, bool with_explicit, bool &is_ambiguous,
                             bool *takes_list = nullptr);

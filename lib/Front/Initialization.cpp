@@ -699,13 +699,18 @@ NodeId Initialization::variadicArgument(const Cx &cx, NodeId e) {
 }
 
 NodeId Initialization::constructWith(const Cx &cx, Function &f, QualType type, std::span<const NodeId> args,
-                                     SourceLoc loc) {
+                                     SourceLoc loc, bool is_base) {
   if (std::ranges::find(args, Bad) != args.end())
     return Bad;
   if (f.is_deleted)
     return u.operators.failDeleted(cx, f, loc);
   if (!u.operators.checkAccess(cx, f, loc))
     return Bad;
+  // Before C++17 the copy of what a conversion function returns is dropped, too, but not for a base.
+  const bool is_copy = f.special == SpecialMember::CopyConstructor || f.special == SpecialMember::MoveConstructor;
+  if (is_copy && args.size() == 1 && !is_base && !u.since(LangOptions::CXX17))
+    if (const Conversion c = conversionToValue(cx, args[0], type); c || cx.failed())
+      return cx.failed() ? Bad : copyClass(cx, type, convertByFunction(cx, args[0], c, type, loc), loc);
   if (f.is_trivial && args.size() == 1) {
     NodeId e = args[0];
     if (!cx.node(e).isLValue() && cx.typeOf(e)->isRecord() && cx.typeOf(e)->record == type->record)
@@ -765,7 +770,7 @@ Conversion Initialization::conversionToValue(const Cx &cx, NodeId e, QualType ty
 }
 
 NodeId Initialization::constructFrom(const Cx &cx, QualType type, std::span<const NodeId> args, bool with_explicit,
-                                     SourceLoc loc) {
+                                     SourceLoc loc, bool is_base) {
   if (std::ranges::find(args, Bad) != args.end())
     return Bad;
   if (!u.nodes.requireComplete(cx, type, loc) || !u.classes.checkConcrete(cx, type, loc))
@@ -774,7 +779,7 @@ NodeId Initialization::constructFrom(const Cx &cx, QualType type, std::span<cons
   constructorsOf(*type->record, constructors);
   Function *f =
       u.overloading.resolve(cx, constructors, NodeId::None, args, {}, with_explicit, "", loc, type.unqualified());
-  return f && !cx.failed() ? constructWith(cx, *f, type, args, loc) : Bad;
+  return f && !cx.failed() ? constructWith(cx, *f, type, args, loc, is_base) : Bad;
 }
 
 Function *Initialization::listConstructor(const Cx &cx, Record &r, NodeId list, bool with_explicit, bool &is_ambiguous,
@@ -1579,10 +1584,10 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     if (is_single && !takes_list && u.since(LangOptions::CXX17) && cx.typeOf(items[0])->isRecord() &&
         cx.typeOf(items[0])->record == &r && !cx.node(items[0]).isLValue())
       return copyClass(cx, type, items[0], loc, kind == InitKind::Direct);
-    if (!cx.failed() && is_single && !takes_list && u.since(LangOptions::CXX17))
+    if (!cx.failed() && is_single && !takes_list && (u.since(LangOptions::CXX17) || (!f && !is_ambiguous)))
       if (const Conversion c = conversionToValue(cx, items[0], type);
           c && (kind == InitKind::Direct || !c.function->is_explicit))
-        return convertByFunction(cx, items[0], c, type, loc);
+        return copyClass(cx, type, convertByFunction(cx, items[0], c, type, loc), loc);
     if (cx.failed())
       return Bad;
     if (!f)
@@ -1796,7 +1801,7 @@ NodeId Initialization::initializeDirect(const Cx &cx, QualType type, std::span<c
       if (candidates.empty() && !cx.failed())
         return aggregateList(cx, type, args, loc, /*is_braced=*/false, /*checks_narrowing=*/false);
     }
-    return constructFrom(cx, type, args, /*with_explicit=*/true, loc);
+    return constructFrom(cx, type, args, /*with_explicit=*/true, loc, is_base);
   }
   if (args.size() != 1) {
     if (type->isArray() && u.since(LangOptions::CXX20)) {
