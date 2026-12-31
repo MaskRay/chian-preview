@@ -3,7 +3,7 @@
 // Those that say what holds without them.
 // RUN: lamvil -fno-clang -std=iso9899:2024 -msse2 -fstrict-overflow -fno-fast-math -O1 -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,NSW
 // RUN: lamvil -fno-clang -std=c23 -Os -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=C23
-// RUN: lamvil -fno-clang -O1 -fwrapv -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,WRAP
+// RUN: lamvil -fno-clang -O1 -fno-strict-overflow -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,WRAP
 // RUN: lamvil -fno-clang -O2 -fno-inline -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NOINLINE --implicit-check-not=always
 // RUN: lamvil -fno-clang -E -dM -O2 -fno-inline %s | grep '__NO_INLINE__ 1'
 // RUN: lamvil -fno-clang -E -dM -O2 -fno-inline -finline %s | not grep __NO_INLINE__
@@ -12,6 +12,7 @@
 // RUN: lamvil -fno-clang -E -dM -fno-math-errno %s | grep '__NO_MATH_ERRNO__ 1'
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -fno-builtin-malloc -fno-builtin-abs -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ABS --implicit-check-not=sqrt
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -ffreestanding -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefixes=ABS,SQRT
+// RUN: lamvil -fno-clang -fdeclspec -ggdb3 -c %s -o /dev/null && not lamvil -fno-clang -fdeclspec -DDECLSPEC -c %s -o /dev/null 2>&1 | grep '__declspec is not supported'
 // RUN: lamvil -fno-clang -E -dM -ffreestanding %s | grep '__STDC_HOSTED__ 0'
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL
@@ -81,6 +82,9 @@ void convert(int *p, float *q, long i) {
   p = i;
   i = p;
 }
+#endif
+#ifdef DECLSPEC
+__declspec(align(8)) int aligned;
 #endif
 #ifdef OLD
 static number = 3;

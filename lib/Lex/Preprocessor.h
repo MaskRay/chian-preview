@@ -30,6 +30,8 @@ enum class BuiltinMacro : uint8_t {
   HasCppAttribute,
   HasCAttribute,
   HasDeclspecAttribute,
+  // With -fdeclspec; not supported.
+  Declspec,
   HasWarning,
   HasInclude,
   HasIncludeNext,
@@ -56,7 +58,7 @@ struct PreprocessorOptions {
   std::string predefines, command_line;
   std::vector<std::string> includes, quote_directories, embed_directories;
   std::vector<IncludeDirectory> directories;
-  bool exceptions = true, rtti = true;
+  bool exceptions = true, rtti = true, declspec = false;
 };
 
 class Preprocessor {

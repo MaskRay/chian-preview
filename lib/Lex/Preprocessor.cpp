@@ -30,6 +30,7 @@ Preprocessor::Preprocessor(const PreprocessorOptions &options, Diagnostics &diag
       {options.lang.isCXX() ? "__has_cpp_attribute" : "__has_c_attribute",
        options.lang.isCXX() ? HasCppAttribute : HasCAttribute},
       {"__has_declspec_attribute", HasDeclspecAttribute},
+      {"__declspec", Declspec},
       {"__has_warning", HasWarning},
       {"__has_include", HasInclude},
       {"__has_include_next", HasIncludeNext},
@@ -38,6 +39,8 @@ Preprocessor::Preprocessor(const PreprocessorOptions &options, Diagnostics &diag
       {"__building_module", BuildingModule},
   };
   for (auto [name, kind] : builtins) {
+    if (kind == Declspec && !options.declspec)
+      continue;
     Macro *m = arena.create<Macro>();
     m->builtin = kind;
     m->is_lexed = true;

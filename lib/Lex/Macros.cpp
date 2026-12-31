@@ -375,6 +375,9 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
   case Counter:
     number(counter++);
     return false;
+  case Declspec:
+    diags.unsupported(t.loc, "__declspec");
+    return true;
   case Date:
   case Time:
   case Timestamp: {

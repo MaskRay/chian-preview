@@ -40,8 +40,8 @@ static bool parseStandard(std::string_view name, LangOptions &lang) {
 }
 
 // All mean a line table in DWARF 5.
-static constexpr std::string_view debug_options[] = {"-g",    "-g1",     "-g2",       "-g3",
-                                                     "-ggdb", "-gdwarf", "-gdwarf-5", "-gline-tables-only"};
+static constexpr std::string_view debug_options[] = {
+    "-g", "-g1", "-g2", "-g3", "-ggdb", "-ggdb3", "-gdwarf", "-gdwarf-5", "-gline-tables-only"};
 
 // Only for the linker. The value of one may be the next argument.
 static bool isLinkerOption(std::string_view arg) {
@@ -124,6 +124,8 @@ static bool isIgnored(std::string_view arg) {
       "-fbuiltin",
       "-fcommon",
       "-fno-common",
+      "-fdeclspec",
+      "-fno-declspec",
       "-fno-stack-protector",
       "-fstack-protector",
       "-fstack-protector-strong",
@@ -155,6 +157,7 @@ static bool isIgnored(std::string_view arg) {
       "-fplt",
       "-fsigned-zeros",
       "-fstrict-overflow",
+      "-fno-strict-overflow",
       "-fthreadsafe-statics",
       "-fzero-initialized-in-bss",
       "-fcf-protection=none",
@@ -430,6 +433,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fcommon", parser.common);
       flag("-fstrict-aliasing", lowering.strict_aliasing);
       flag("-fwrapv", parser.wrapv);
+      parser.wrapv |= arg == "-fno-strict-overflow";
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
       flag("-fomit-frame-pointer", omits_frame_pointer);
       if (arg == "-finline" || arg == "-fno-inline")
@@ -448,6 +452,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       if (arg.starts_with("-ffp-contract="))
         lowering.contracts = arg == "-ffp-contract=on";
       flag("-fbuiltin", parser.builtin);
+      flag("-fdeclspec", preprocessor.declspec);
       flag("-fdefine-target-os-macros", predefine.target_os);
       if (arg == "-g0")
         has_debug_info = false;
