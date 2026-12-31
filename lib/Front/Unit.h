@@ -98,8 +98,8 @@ struct Class : Record {
   uint32_t num_specializations = 0;
   // The template that it is an instance of, or the pattern of.
   Tmpl *tmpl = nullptr;
-  // A copy that only a deduction guide looks at, whose errors are not reported: the class that the guide makes, or
-  // itself.
+  // A copy that only a deduction guide looks at, or the name of a lambda, whose errors are not reported: the class that
+  // the guide makes, or itself.
   Class *made_by_guide = nullptr;
   // Of a template without arguments: its parameters stand for themselves, and type is a TemplateId or DependentName.
   bool is_open = false;
@@ -886,6 +886,8 @@ struct Templates : Part {
   bool argOfParam(const Cx &cx, const Symbol &s, TemplateArg &a);
   // The parameter of the list as an argument. `level`: how many open lists are around it.
   TemplateArg dependentArg(const TemplateParam &p, unsigned level, unsigned index);
+  // The parameters that have `args`, for a list in `outer`.
+  std::span<const TemplateArg> openArgs(std::span<const TemplateArg> args, const Env *outer);
   // `env` in terms of the parameters of the templates around it: C<N> is not C<M> in A<0, 0>.
   const Env *inPattern(const Env *env);
   // T::template U.
@@ -1100,6 +1102,8 @@ struct Encoding : Part {
 private:
   // The class in which the parameters of all templates around stand for themselves; null if there are none.
   Class *openOf(Class &c);
+  Class *openClosure(const Class &c);
+  const Env *openOf(const Env *env);
 };
 
 // Expressions.cpp, Primary.cpp: from trees to nodes

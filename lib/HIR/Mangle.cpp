@@ -601,11 +601,12 @@ void Mangler::lambdaName(const Record &r) {
   if (r.is_private_lambda)
     return sourceName("$_" + std::to_string(r.local_number));
   out += "Ul";
+  const EncodedConstraints *const c = r.call_template ? r.call_operator->constraints() : nullptr;
   if (r.call_template)
-    for (const TemplateParam &p : r.call_template->params)
+    for (const TemplateParam &p : c && !c->params.empty() ? c->params : r.call_template->params)
       if (!p.is_invented)
         declaration(p);
-  if (const EncodedConstraints *c = r.call_template ? r.call_operator->constraints() : nullptr)
+  if (c)
     clause(*c, c->clause);
   if (r.call_operator)
     parameters(r.call_operator->type);

@@ -865,9 +865,56 @@ QualType Encoding::typeOf(const Cx &cx, const TypeTree &t) {
 // Constraints in names
 //===----------------------------------------------------------------------===//
 
+// `env`, with parameters that stand for themselves in place of all arguments. Locals of instances stay, but the
+// parameters of a function are those of its template.
+const Env *Encoding::openOf(const Env *env) {
+  if (!env)
+    return nullptr;
+  if (env->kind == Env::OfClass)
+    if (const Class *open = openOf(*env->cls))
+      return open->inner;
+  Env own = *env;
+  own.outer = openOf(env->outer), own.open = own.outer ? own.outer->open : 0;
+  if (env->kind == Env::Args)
+    own.is_open = true, own.open |= listAt(own.depth), own.args = u.templates.openArgs(env->args, own.outer);
+  if (env->kind == Env::OfFrame && env->frame->function) {
+    Fn &f = *env->frame->function;
+    Tmpl *const t = f.instance && f.instance->from ? &u.templates.templateOf(*f.instance->from) : nullptr;
+    if (Fn *const open = openOf(f, t).function; open && open != &f) {
+      u.decls.makeParameters(*open);
+      own.frame = u.arena.create<Frame>(*env->frame);
+      own.frame->slots = u.arena.copy(std::span<Decl *const>(env->frame->slots));
+      for (Decl *&d : own.frame->slots)
+        if (const auto i = std::ranges::find(f.params, d);
+            i != f.params.end() && f.params.size() == open->params.size())
+          d = open->params[i - f.params.begin()];
+    }
+  }
+  return &u.envs.emplace_back(own);
+}
+
+// The class of a lambda in an instance once more, in the template.
+Class *Encoding::openClosure(const Class &c) {
+  bool has_args = false;
+  for (const Env *env = c.inner->outer; env; env = env->outer)
+    has_args |= env->kind == Env::Args && !env->is_open;
+  if (!has_args)
+    return nullptr;
+  Errors quiet(u);
+  Scratch scratch;
+  auto *open =
+      as<Class>(u.decls.create(u.decls.contextOf(c, scratch.state, quiet), *c.tree, openOf(c.inner->outer), c.scope));
+  open->is_lambda = open->is_being_defined = true;
+  open->bases_known = State::Known, open->completed = State::InProgress;
+  open->made_by_guide = open;
+  return open;
+}
+
 Class *Encoding::openOf(Class &c) {
   if (c.is_open)
     return &c;
+  if (c.is_lambda)
+    return openClosure(c);
   if (c.is_local || !c.tree || (c.instance && c.instance->is_explicit_specialization))
     return nullptr;
   Class *const around = Templates::classAround(c.scope), *const open = around ? openOf(*around) : nullptr;
@@ -930,13 +977,17 @@ Encoding::OpenFunction Encoding::openOf(Fn &f, Tmpl *t) {
 void Encoding::encodeConstraints(Fn &f, Tmpl *t) {
   auto *c = u.arena.create<EncodedConstraints>();
   f.ownRare(u.arena).constraints = c;
-  const OpenFunction open = openOf(f, t);
-  for (const Class *o = open.around; o && o->is_open; o = Templates::classAround(o->scope))
-    c->around = o->tmpl ? o->tmpl : c->around;
+  const bool is_closure = f.parent && f.parent->is_lambda;
+  OpenFunction open = openOf(f, t);
+  if (is_closure && !open.function)
+    open.function = &f, open.tmpl = t;
+  for (const Env *env = open.around && open.around->is_open ? open.around->inner : nullptr; env; env = env->outer)
+    if (env->kind == Env::OfClass && env->cls->is_open && env->cls->tmpl)
+      c->around = env->cls->tmpl;
   Fn *const own = open.function;
   if (!own)
     return;
-  t = open.tmpl;
+  const Tmpl *const given = std::exchange(t, open.tmpl);
   Errors quiet(u);
   Scratch scratch;
   auto encoded = [&](const Cx &cx, const ExprTree &e) {
@@ -949,15 +1000,17 @@ void Encoding::encodeConstraints(Fn &f, Tmpl *t) {
   if (open.is_friend)
     cx.access_class = open.around;
   if (t) {
-    std::vector<TemplateParam> params(t->params.begin(), t->params.end());
+    // Of a lambda in an instance, only the constraints are written as in the template.
+    const TemplateParams written = is_closure ? given->params : t->params;
+    const std::span<TemplateParam> params = u.arena.copy(written);
     for (size_t i = 0; i != params.size(); ++i)
       if (const NameTree *constraint = Templates::constraintOf(*t->tree->params[i]);
-          constraint && (constraint->mask & UsesFrame)) {
+          constraint && (constraint->mask & (is_closure ? ~0u : UsesFrame))) {
         ArgList args;
         if (u.templates.conceptOf(cx.unevaluated(), *constraint, args))
           params[i].concept_args = u.arena.copy(std::span<const TemplateArg>(args));
       }
-    c->params = u.arena.copy(std::span<const TemplateParam>(params));
+    c->params = params;
     if (const ExprTree *clause = t->tree->requires_clause)
       c->clause = encoded(cx, *clause);
   }
@@ -970,6 +1023,12 @@ void Encoding::constraintsOf(const Entity &entity) {
     if (d->kind != DeclKind::Function)
       continue;
     auto *f = const_cast<Fn *>(as<Fn>(d));
+    // The conversion of a lambda to a pointer has the clause of the operator.
+    if (f->function_kind == FunctionKind::Conversion && f->lambda_link() && !f->instance && !f->constraints())
+      if (Function *const op = f->lambda_link()->lambda_link(); op && !op->instance) {
+        constraintsOf(*op);
+        f->ownRare(u.arena).constraints = op->constraints();
+      }
     Tmpl *t = f->instance && f->instance->from ? &u.templates.templateOf(*f->instance->from) : nullptr;
     // The name of a specialized member does not have the constraint that chose it.
     if (!t && f->instance && f->instance->is_explicit_specialization)

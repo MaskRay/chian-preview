@@ -524,7 +524,7 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
   r.call_operator = &f, r.call_template = tmpl;
   if (tmpl) {
     // The names of the lambda and of its conversion to a pointer show the clauses.
-    if (tmpl->has_requires_clause || f.has_requires_clause)
+    if (tmpl->has_requires_clause || f.has_requires_clause || (tmpl->has_constraint && cx.is_instance))
       u.encoding.encodeConstraints(f, tmpl);
   } else {
     f.linkage = r.linkage;
