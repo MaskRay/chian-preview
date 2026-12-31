@@ -374,3 +374,5 @@ struct AnonBitFieldTail {
   int s : 3 = 1, : 0 = 2, ; // expected-error {{anonymous bit-field cannot have a default member initializer}} expected-error {{expected}}
 };
 } // namespace unknown_type_declarator
+void *operator new(unsigned long) noexcept(false);
+void operator delete(void *) noexcept(noexcept(missing_del_noexcept)); // expected-error {{use of undeclared identifier 'missing_del_noexcept'}}

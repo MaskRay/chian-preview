@@ -2591,7 +2591,11 @@ NodeId Declarations::fieldInitializer(const Cx &outer, FieldDecl &f, SourceLoc l
 
 void Declarations::checkUnused(Decl &d) {
   // Errors in it need not be looked for.
-  const bool is_trusted = u.diags.sources.isChecked(d.loc);
+  const SourceLoc loc = d.loc ? d.loc
+                        : d.kind == DeclKind::Function && as<Fn>(d).tree
+                            ? u.tokens[as<Fn>(d).tree->base + as<Fn>(d).tree->extent.at].loc
+                            : 0;
+  const bool is_trusted = u.diags.sources.isChecked(loc);
   Scratch scratch;
   Cx cx;
   // What an unused initializer uses is not used.
