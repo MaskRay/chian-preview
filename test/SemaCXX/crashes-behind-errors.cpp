@@ -164,3 +164,6 @@ void f() { printf("", c); }
 // RUN: printf 'struct A {};\ntemplate<class T> bool operator<(T a, T b) requires requires { a < b; };\nbool x = A() < A();\n' > %t.recursive.cpp && not lamvil++ -fno-clang -fsyntax-only -std=c++20 %t.recursive.cpp 2>&1 | grep -q "depends on itself"
 // Each of two virtual functions of a class with the same signature keeps a slot of the table.
 // RUN: printf 'template <class> struct S { virtual void f() {} virtual void f() {}\n  template <void (S::*M)()> static void g(S *p) { (p->*M)(); } };\nvoid h(S<int> *p) { S<int>::g<&S<int>::f>(p); }\n' > %t.slots.cpp && not lamvil++ -fno-clang -ferror-limit=0 -c -o %t.slots.o %t.slots.cpp 2>/dev/null
+
+// The default argument of a parameter list that is not closed ends at the end of the file.
+// RUN: printf 'template <class T> int f(T::x = 1;\nint main() { f(); }\n' > %t.unclosed.cpp && not lamvil++ -fno-clang -fsyntax-only %t.unclosed.cpp 2>/dev/null

@@ -1489,7 +1489,7 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
   const bool has_parens = std::any_of(p, t, [](const Token &x) { return x.is(Tok::LParen); });
   may_be_value |= !is_type;
   if (may_be_value && at(Tok::Equal))
-    while (!at(Tok::Comma) && !at(Tok::RParen))
+    while (!at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof))
       t = after(t);
   if (at(Tok::Comma) && (has_parens || !is_type))
     return isParameterClause(t, rule, may_be_value);
