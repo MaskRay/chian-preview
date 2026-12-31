@@ -310,9 +310,11 @@ bool Deducer::matchTypes(std::span<const QualType> p, std::span<const QualType> 
     if (p[i]->kind == TypeKind::PackExpansion) {
       if (i + 1 != p.size())
         return true;
+      // The const of "const T..." is not part of the function type, but still in that of the pack.
       return matchExpansion(TemplateArg::ofType(p[i]), a.size() - num_done, [&](size_t k) {
         const QualType x = a[num_done + k];
-        return match_one(p[i].element(), x->kind == TypeKind::PackExpansion ? x.element() : x);
+        return match_one(p[i].element().unqualified(),
+                         x->kind == TypeKind::PackExpansion ? x.element().unqualified() : x);
       });
     }
     if (num_done == a.size() || a[num_done]->kind == TypeKind::PackExpansion || !match_one(p[i], a[num_done]))

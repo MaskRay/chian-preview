@@ -91,3 +91,16 @@ template <class T> const int variable = 1;
 template <template <class> class A, class T> const int variable<A<T>> = 2;
 static_assert(variable<Pack<int>> == 2, "");
 }
+
+// The const of a parameter is not in the type of the function, but const T... and T... are different declarations.
+namespace constant_packs {
+template <class...> struct Types;
+int g(int, long);
+template <class... T> Types<T...> *f(int (*)(const T...));
+static_assert(__is_same(decltype(f(g)), Types<int, long> *), "");
+template <class T> struct X;
+template <class... T> struct X<int(const T...)> { using type = Types<T...>; };
+static_assert(__is_same(X<int(int, long)>::type, Types<int, long>), "");
+template <class... T> struct S { void f(const T...); };
+template <class... T> void S<T...>::f(T...) {} // expected-error {{does not match any declaration in 'constant_packs::S<T...>'}}
+}
