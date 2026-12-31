@@ -156,6 +156,8 @@ extern int ex = 3;
 void loc() {
   extern int ex2 = 3; // expected-error {{declaration of block scope identifier with linkage cannot have an initializer}}
   static_assert(sizeof(int) == 3); // expected-error {{static assertion failed}}
+  struct Text { constexpr const char *data() const { return ""; } constexpr int size() const { return 0; } } text; static_assert(true, text);
+  struct NoData { int size() const; } message; static_assert(true, message); // expected-error {{'data()'}}
   thread_local int t;
   register int r; // expected-error {{ISO C++17 does not allow 'register' storage class specifier}}
   constexpr int q; // expected-error {{constexpr variable 'q' must be initialized by a constant expression}}

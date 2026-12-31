@@ -1238,7 +1238,7 @@ private:
   bool openLoop(const Cx &cx, const StmtTree &s);
   bool loopVariable(const Cx &cx, DeclTree &d, NodeId value, SmallVector<NodeId> &out);
   // Whether the class has members with these names.
-  bool hasMemberEnds(const Cx &cx, QualType type, SourceLoc loc);
+  bool hasMembers(const Cx &cx, QualType type, std::string_view first, std::string_view second, SourceLoc loc);
   // begin and end of the object. One is Bad after an error.
   std::pair<NodeId, NodeId> rangeEnds(const Cx &cx, const Var &range, SourceLoc loc);
   bool isIterable(const Cx &cx, NodeId range, SourceLoc loc);

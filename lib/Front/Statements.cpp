@@ -979,12 +979,13 @@ Var *Statements::declareHidden(const Cx &cx, QualType type, NodeId value, Source
   return v;
 }
 
-bool Statements::hasMemberEnds(const Cx &cx, QualType type, SourceLoc loc) {
+bool Statements::hasMembers(const Cx &cx, QualType type, std::string_view first, std::string_view second,
+                            SourceLoc loc) {
   auto has_member = [&](std::string_view name) {
     SmallVector<Decl *> found;
     return u.lookup.findMembers(cx, as<Class>(*type->record), u.lookup.special(name), found, loc) && !found.empty();
   };
-  return type->isRecord() && has_member("begin") && has_member("end");
+  return type->isRecord() && has_member(first) && has_member(second);
 }
 
 // begin or end of the object of a class: a member, or a function that its namespaces have.
@@ -1054,7 +1055,7 @@ std::pair<NodeId, NodeId> Statements::rangeEnds(const Cx &cx, const Var &range, 
     return {
         cx.fail(loc, "invalid range expression of type '" + u.print(type) + "'; no viable 'begin' function available"),
         Bad};
-  const bool is_member = hasMemberEnds(cx, type, loc);
+  const bool is_member = hasMembers(cx, type, "begin", "end", loc);
   const NodeId begin = rangeEnd(cx, range, "begin", is_member, loc);
   return {begin, begin == Bad ? Bad : rangeEnd(cx, range, "end", is_member, loc)};
 }
@@ -1126,7 +1127,7 @@ bool Statements::isIterable(const Cx &cx, NodeId range, SourceLoc loc) {
   const QualType type = cx.typeOf(range);
   if (!type->isRecord() && !type->isEnum())
     return false;
-  if (hasMemberEnds(cx, type, loc))
+  if (hasMembers(cx, type, "begin", "end", loc))
     return true;
   Errors quiet(u);
   Cx attempt = cx;
@@ -1819,10 +1820,12 @@ bool Statements::staticAssert(const Cx &cx, const StaticAssertTree &t) {
       Scratch scratch;
       Cx own = cx;
       own.state = &scratch.state;
+      // Only its type is checked: nothing is captured, and a local of this function is no error.
+      own.is_unevaluated = true;
       const NodeId msg = u.exprs.check(own, *t.message);
       if (msg == Bad)
         return false;
-      if (!Nodes::isOpen(own, msg) && !own.typeOf(msg)->isRecord())
+      if (!Nodes::isOpen(own, msg) && !hasMembers(own, own.typeOf(msg), "data", "size", cx.loc(t.message->extent)))
         return cx.failTo(cx.loc(t.message->extent),
                          "the message in a static assertion must be a string literal or an object with 'data()' and "
                          "'size()' member functions");
