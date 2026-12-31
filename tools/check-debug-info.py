@@ -8,7 +8,7 @@ variables of all frames and of the file. A value that the tested program shows m
 known" is counted, not an error. The reference is built twice, with variables set to zeros and to a pattern: what
 differs is not initialized.
 """
-import argparse, collections, concurrent.futures, json, os, shutil, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, itertools, json, os, shutil, subprocess, sys, tempfile
 
 MARKER = "check_marker"
 OLD_C = ["-Wno-" + w for w in ("implicit-int", "implicit-function-declaration", "int-conversion",
@@ -232,6 +232,18 @@ def compare(zero, pattern, value, where, result):
         result.wrong.append((where, zero, value))
 
 
+def pair_frames(stops):
+    """The frames that belong together: tail recursion that became a loop leaves fewer frames of a function."""
+    runs = [[list(g) for _, g in itertools.groupby(s[:-1], key=lambda f: f[0])] for s in stops]
+    for same in zip(*runs):
+        if len({g[0][0] for g in same}) != 1:
+            break
+        # Older frames than the script reads may be missing.
+        is_whole = len({len(g) for g in same}) == 1 and all(len(g) == 1 or g is not r[-1] for g, r in zip(same, runs))
+        yield from zip(*(g if is_whole else g[:1] for g in same))
+    yield [s[-1] for s in stops]
+
+
 def check(args, path):
     result = Result()
     is_cxx = not path.endswith(".c")
@@ -252,9 +264,7 @@ def check(args, path):
                 result.counts["diverged"] += 1
                 break
             result.counts["stops"] += 1
-            for a, b, c in zip(zero[1], pattern[1], tested[1]):
-                if not a[0] == b[0] == c[0]:
-                    break
+            for a, b, c in pair_frames([zero[1], pattern[1], tested[1]]):
                 b, c = dict(b[1]), dict(c[1])
                 for name, value in a[1]:
                     if name not in c:
