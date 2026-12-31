@@ -1179,6 +1179,7 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
   }
 
   std::vector<Init> rest;
+  // Whether parts that are 0 are done: not on top of null pointers to members, which are -1.
   bool is_zero = false;
   // Few parts are stored one by one if one is not known: a copy of the object would wait for a store on top of others.
   const size_t num_unknown = inits.size() - num_constants;
@@ -1188,8 +1189,8 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
     inits = rest;
   } else if (!is_complete && size) {
     setMemory(materialize(to.address), integer(l.i8, 0), longInteger(size), to.align, to.is_volatile);
-    is_zero = true;
-    if (l.options.is_cxx)
+    is_zero = !l.options.is_cxx || !hasMemberPointer(list.type);
+    if (!is_zero)
       nullMemberPointers(to, list.type);
   }
   const bool may_leave = l.options.is_cxx && canLeaveExpressions() && inits.size() > 1;
@@ -1221,7 +1222,8 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
     initialize(p, i.value);
     requireBlock();
     // Until the whole object belongs to someone.
-    if (!may_leave || !needsDestructor(v.type) || &i == &inits.back())
+    if (!may_leave || !needsDestructor(v.type) || &i == &inits.back() ||
+        (v.is(NodeKind::InitList) && v.extra & ZeroFirst))
       continue;
     if (num_done != OpId::None) {
       storeValue(longInteger((i.offset + sizeOf(v.type)) / sizeOf(element)), num_done, 8);

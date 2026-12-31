@@ -188,6 +188,8 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
     return false;
   switch (n.kind) {
   case NodeKind::InitList:
+    if (n.extra & ZeroFirst)
+      memset(out.bytes + at, 0, sizeOf(n.type));
     writeMemberPointers(n.type, at, out);
     for (const Init &i : body.initsOf(n))
       if (!writeImage(body, i.value, body[i.value].type, at + i.offset, i.bit_field, out))

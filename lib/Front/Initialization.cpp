@@ -936,6 +936,16 @@ bool Initialization::hasMemberPointer(QualType type) {
   return false;
 }
 
+bool Initialization::needsClearing(const Record &r, const Field &f) {
+  return r.is_union && f.index && hir::hasMemberPointer(r.type);
+}
+
+NodeId Initialization::clearedMember(const Cx &cx, const Field &f, SourceLoc loc) {
+  const NodeId list = initList(cx, f.type, {}, loc);
+  cx.node(list).extra = ZeroFirst;
+  return list;
+}
+
 NodeId Initialization::zeroWithMemberPointers(const Cx &cx, QualType type, SourceLoc loc) {
   std::vector<Init> entries;
   auto visit = [&](auto &self, QualType t, uint64_t offset) -> void {
@@ -1425,7 +1435,9 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
   auto set_member = [&](const Field &f) {
     if (!r.is_union || cx.failed())
       return;
-    if (s.entries.size() == first_entry && f.index && !f.type->is_unbounded)
+    if (needsClearing(r, f) && f.type->isAggregate() && !f.type->is_unbounded)
+      s.entries.insert(s.entries.begin() + first_entry, {offset, clearedMember(cx, f, loc), nullptr});
+    else if (s.entries.size() == first_entry && f.index && !f.type->is_unbounded)
       s.entries.push_back({offset, zeroValue(cx, f.type, loc), nullptr});
     for (Init &i : std::span(s.entries).subspan(first_entry))
       i.member = f.index + 1;

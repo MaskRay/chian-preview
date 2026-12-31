@@ -84,7 +84,8 @@ enum class NodeKind : uint8_t {
   VAArg,
   // decl: the variable that it initializes, a: InitList or its value.
   CompoundLiteral,
-  // b, c: the entries in Body::inits. What none of them sets is 0.
+  // b, c: the entries in Body::inits. What none of them sets is 0. extra: ZeroFirst if it has none and only clears the
+  // space for the entries after it.
   InitList,
   // a: a Block, b: the value, or None.
   StatementExpr,

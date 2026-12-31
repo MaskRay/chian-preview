@@ -226,6 +226,10 @@ struct Initialization : Part {
   NodeId zeroValue(const Cx &cx, QualType type, SourceLoc loc);
   // Whether an object with the value 0 does not consist of bytes that are 0.
   bool hasMemberPointer(QualType type);
+  // Whether null pointers in the first member of the union are to be cleared before `f` gets its parts.
+  static bool needsClearing(const Record &r, const Field &f);
+  // A list for the space of a union's member, whose parts follow.
+  NodeId clearedMember(const Cx &cx, const Field &f, SourceLoc loc);
   NodeId zeroWithMemberPointers(const Cx &cx, QualType type, SourceLoc loc);
   NodeId initList(const Cx &cx, QualType type, std::span<const Init> entries, SourceLoc loc,
                   NodeId object = NodeId::None);

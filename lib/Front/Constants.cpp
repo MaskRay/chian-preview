@@ -301,8 +301,19 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
       out.push_back({at, u.nodes.constant(cx, v.bits, f.type, loc), &f});
   };
   if (type->isRecord() && type->record->is_union) {
-    if (const Field *f = o.activeMember(at, *type->record))
-      return f->is_bit_field ? (add_bits(*f), true) : collectParts(cx, o, f->type, at, out, loc);
+    if (const Field *f = o.activeMember(at, *type->record)) {
+      const bool is_cleared = u.init.needsClearing(*type->record, *f), is_aggregate = f->type->isAggregate();
+      if (is_cleared && is_aggregate)
+        out.push_back({at, u.init.clearedMember(cx, *f, loc), nullptr});
+      const size_t first = out.size();
+      if (f->is_bit_field)
+        add_bits(*f);
+      else if (!collectParts(cx, o, f->type, at, out, loc))
+        return false;
+      if (is_cleared && !is_aggregate && out.size() == first)
+        out.push_back({at, u.init.zeroValue(cx, f->type, loc), f->is_bit_field ? f : nullptr});
+      return true;
+    }
     const QualType word = u.types.pointerTo(u.types.voidType());
     for (uint64_t i = at, end = at + size; i < end;) {
       if (auto r = o.firstFrom(i); r != o.relocations.end() && r->offset == i) {
@@ -316,7 +327,7 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
         n /= 2;
       uint64_t v = 0;
       memcpy(&v, o.bytes + i, n);
-      if (v)
+      if (v || hasMemberPointer(type))
         out.push_back({i, u.nodes.constant(cx, v, u.types.integer(n, false), loc), nullptr});
       i += n;
     }
