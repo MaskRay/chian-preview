@@ -526,10 +526,15 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
     return results[best];
   };
   QualType result;
-  // The value of a class made from the template is copied; it is no element.
+  // The value of a class made from the template is copied; it is no element. As in clang, only a guide that is not a
+  // template goes before those that take {}.
   auto takes_list = [&] {
-    if (items.empty())
-      return false;
+    if (items.empty()) {
+      for (const Template *g = of.guides; g; g = g->next_guide)
+        if (g->params.empty() && !g->function->num_required)
+          return false;
+      return true;
+    }
     return items.size() != 1 || !cx.typeOf(items[0])->isRecord() || !hasInstance(u, *cx.typeOf(items[0])->record, of);
   };
   if (is_list && designated.empty() && takes_list())

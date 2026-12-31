@@ -99,6 +99,16 @@ template <class... T> auto make(T... t) -> decltype(Packed{t...}, 1);
 long make(...);
 static_assert(same<decltype(Declared()), Declared<int>> && same<decltype(make()), long> && same<decltype(make(1)), int>);
 } // namespace without_constructor
+// {} calls a constructor or guide that takes a list, unless a guide that is not a template has no parameters.
+namespace empty_lists {
+template <class T = int> struct A { A(std::initializer_list<T>); };
+template <class T = int> struct B { B(); B(std::initializer_list<long>); };
+B(std::initializer_list<long>) -> B<long>;
+template <class T = int> struct C { C(); C(std::initializer_list<long>); };
+C(std::initializer_list<long>) -> C<long>;
+C() -> C<char>;
+static_assert(same<decltype(A{}), A<int>> && same<decltype(B{}), B<long>> && same<decltype(C{}), C<char>>);
+} // namespace empty_lists
 int main() {
   elided::t();
   R r;
