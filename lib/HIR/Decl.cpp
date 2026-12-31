@@ -11,6 +11,7 @@ void EntityAttributes::assign(const Attributes &a, Arena &arena) {
 void EntityAttributes::merge(const Attributes &a, Arena &arena) {
   align = std::max(align, a.align);
   weak |= a.weak;
+  weak_import |= a.weak_import;
   used |= a.used;
   retain |= a.retain;
   unused |= a.unused;

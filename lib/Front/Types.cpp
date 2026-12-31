@@ -1,5 +1,6 @@
 //===- Types.cpp - From trees to types ------------------------------------===//
 #include "Front/Unit.h"
+#include <charconv>
 
 namespace lamvil::front {
 // Expressions need a body, also where a type is read outside of one.
@@ -836,6 +837,30 @@ void Types::tagsOf(const Cx &cx, AttributeTrees attributes, Attributes &a) {
       attributesOf(cx, {&t, 1}, a);
 }
 
+// Whether availability(macos, introduced = VERSION) names a version behind the one that is compiled for.
+static bool isIntroducedLater(const Token *t, const Token *end, const Triple &target) {
+  if (!target.isMacOS() || end - t < 3 || (textOf(t[2]) != "macos" && textOf(t[2]) != "macosx"))
+    return false;
+  bool is_later = false;
+  for (; end - t > 2; ++t) {
+    // Then it is unavailable and not weak.
+    if (textOf(*t) == "strict")
+      return false;
+    if (textOf(*t) != "introduced")
+      continue;
+    // 14, 10.15, 10.15.4 or 10_15
+    const std::string_view text = textOf(t[2]);
+    unsigned numbers[3] = {};
+    const char *p = text.data(), *const last = p + text.size();
+    for (unsigned &n : numbers)
+      if (p = std::from_chars(p, last, n).ptr; p == last || (*p != '.' && *p != '_') || ++p == last)
+        break;
+    const unsigned version = numbers[0] << 8 | numbers[1];
+    is_later = version > target.macos_version || (version == target.macos_version && numbers[2]);
+  }
+  return is_later;
+}
+
 void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
   const std::string_view name = plainAttribute(t.name->name);
   const SourceLoc loc = cx.loc(t.extent);
@@ -873,6 +898,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
       {"may_alias", [](Attributes &x) { x.may_alias = true; }},
       {"transparent_union", [](Attributes &x) { x.transparent_union = true; }},
       {"weak", [](Attributes &x) { x.weak = true; }},
+      {"weak_import", [](Attributes &x) { x.weak_import = true; }},
       {"used", [](Attributes &x) { x.used = true; }},
       {"retain", [](Attributes &x) { x.retain = true; }},
       {"unused", [](Attributes &x) { x.unused = true; }},
@@ -1001,6 +1027,8 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     a.common = true;
   } else if (name == "common") {
     cx.fail(loc, "'common' attribute is not supported in C++");
+  } else if (name == "availability") {
+    a.weak_import |= isIntroducedLater(cx.base + t.extent.first, cx.base + t.extent.last + 1, u.options.target);
   } else if (name == "optimize") {
     a.no_strict_aliasing |=
         std::ranges::any_of(std::span(cx.base + t.extent.first, cx.base + t.extent.last + 1), [&](const Token &x) {

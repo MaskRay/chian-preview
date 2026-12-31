@@ -43,7 +43,7 @@ template <class Fn> bool Interpreter::statementExpression(const Node &n, Fn fn) 
 // Whether the address of the object may be null.
 static bool isWeak(const ConstantObject &o) {
   return o.decl && o.kind != ConstantObject::Temporary && o.decl->kind != DeclKind::Label &&
-         as<Entity>(o.decl)->attrs.weak;
+         as<Entity>(o.decl)->attrs.mayBeNull();
 }
 
 bool Interpreter::isTrue(const ConstantValue &v, QualType type, bool &out, SourceLoc loc) {

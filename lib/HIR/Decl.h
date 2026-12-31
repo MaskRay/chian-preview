@@ -301,6 +301,9 @@ struct AttributeFlags {
                        cold : 1 = false;
   bool is_const : 1 = false, is_pure : 1 = false, is_malloc : 1 = false, returns_twice : 1 = false, nothrow : 1 = false;
   bool is_constructor : 1 = false, is_destructor : 1 = false, fallthrough : 1 = false;
+  // The library of its definition may lack it: weak_import, or availability in a newer version of macOS.
+  bool weak_import : 1 = false;
+  bool mayBeNull() const { return weak || weak_import; }
   // It names instructions; not all processors have some of them.
   bool is_target : 1 = false, needs_extension : 1 = false;
   bool no_strict_aliasing : 1 = false;

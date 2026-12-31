@@ -638,14 +638,16 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
   const DataLinkage linkage = linkageOf(e);
   const bool is_external = linkage != DataLinkage::Internal,
              is_shared_copy = linkage == DataLinkage::LinkOnce && is_definition;
-  g.binding = !is_external ? Binding::Local : e.attrs.weak || is_shared_copy ? Binding::Weak : Binding::Global;
+  const bool is_weak_reference = !is_definition && e.attrs.mayBeNull();
+  g.binding = !is_external                                          ? Binding::Local
+              : e.attrs.weak || is_weak_reference || is_shared_copy ? Binding::Weak
+                                                                    : Binding::Global;
   if (is_shared_copy)
     g.comdat = comdatOf(symbol);
   if (is_external)
     g.visibility = visibilityOf(e, is_definition);
   g.is_tls = v && v->tls != TLSKind::None;
 
-  const bool is_weak_reference = e.attrs.weak && !is_definition;
   s.is_object = g.kind != GlobalKind::Alias;
   s.is_non_null = !is_weak_reference;
   if (v) {

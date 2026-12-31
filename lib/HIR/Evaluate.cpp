@@ -76,7 +76,7 @@ bool castValue(const ConstantValue &from, QualType from_type, QualType to, Const
   if (from.kind == ConstantValue::Address) {
     if (to->isBool()) {
       // The address of an object; that of a weak symbol may be 0.
-      if (from.decl && as<Entity>(from.decl)->attrs.weak)
+      if (from.decl && as<Entity>(from.decl)->attrs.mayBeNull())
         return false;
       out = {.bits = 1};
       return true;
@@ -174,7 +174,7 @@ bool Evaluator::binary(const Node &n, ConstantValue &out) {
       const ConstantValue &x = a.kind == ConstantValue::Address ? a : b, &y = &x == &a ? b : a;
       if (x.literal != NodeId::None && y.literal != NodeId::None)
         return false;
-      if (x.decl && x.decl->kind != DeclKind::Label && as<Entity>(x.decl)->attrs.weak)
+      if (x.decl && x.decl->kind != DeclKind::Label && as<Entity>(x.decl)->attrs.mayBeNull())
         return false;
       if (y.kind == ConstantValue::Int && y.bits)
         return false;
@@ -419,7 +419,7 @@ std::optional<bool> Evaluator::asCondition(NodeId id) {
   if (!evaluate(id, v))
     return std::nullopt;
   if (v.kind == ConstantValue::Address) {
-    if (v.decl && v.decl->kind != DeclKind::Label && as<Entity>(v.decl)->attrs.weak)
+    if (v.decl && v.decl->kind != DeclKind::Label && as<Entity>(v.decl)->attrs.mayBeNull())
       return std::nullopt;
     return true;
   }
