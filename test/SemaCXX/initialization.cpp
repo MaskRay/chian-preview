@@ -237,3 +237,29 @@ void check(BF bf) {
   signed char a9{bf.s8};
 }
 } // namespace bitfield_narrowing
+
+// A cast to T of a value of the type const T has the type T.
+namespace casts_of_const_values {
+struct S {
+  S(int);
+  S(const S &);
+  S(S &&);
+  ~S();
+  void change();
+};
+const S constant();
+const S &reference();
+int take(S &&);
+char take(const S &&);
+void f(bool b) {
+  S &&direct = S(constant());
+  S &&list = S{constant()};
+  S &&cast = static_cast<S>(b ? S(3) : reference());
+  S(constant()).change();
+  static_assert(__is_same(decltype((S)constant()), S), "");
+  static_assert(sizeof(take(S(constant()))) == sizeof(int), "");
+  static_assert(sizeof(take(constant())) == 1, "");
+  static_assert(__is_same(decltype(b ? S(3) : reference()), const S), "");
+  S &&none = constant(); // expected-error {{S' to }}
+}
+}

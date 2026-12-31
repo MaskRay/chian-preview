@@ -471,8 +471,11 @@ NodeId Initialization::copyClass(const Cx &cx, QualType type, NodeId e, SourceLo
     return Bad;
   const Node n = cx.node(e);
   Record &r = *type->record;
-  if (!n.isLValue() && n.type->record == &r)
+  if (!n.isLValue() && n.type->record == &r) {
+    // The value is the new object, which is not const for that.
+    cx.node(e).type = type.unqualified();
     return checkDroppedCopy(cx, r, n.type.isConst(), loc) ? e : Bad;
+  }
   if (n.type->record == &r && !r.has_user_constructor && r.is_trivially_copyable && r.is_passed_as_bytes) {
     const SpecialMember kind = n.isXValue() ? SpecialMember::MoveConstructor : SpecialMember::CopyConstructor;
     const Function *f = u.classes.selectSpecial(cx, r, kind, n.type.isConst());
