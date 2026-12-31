@@ -35,6 +35,7 @@ int not_thread() __attribute__((tls_model("initial-exec"))); // expected-error {
 
 [[deprecated(0)]] int number; // expected-error {{expected string literal as argument of 'deprecated' attribute}}
 struct [[nodiscard(0)]] Discarded {}; // expected-error {{expected string literal as argument of 'nodiscard' attribute}}
+[[deprecated((("parentheses")))]] int in_parentheses;
 template <int... N> [[noreturn...]] void pack(); // expected-error {{attribute 'noreturn' cannot be used as an attribute pack}}
 enum alignas(8) AlignedEnum { e1 }; // expected-error {{'alignas' attribute cannot be applied to an enumeration}}
 typedef int Aligned8 alignas(8); // expected-error {{'alignas' attribute only applies to variables, data members and tag types}}

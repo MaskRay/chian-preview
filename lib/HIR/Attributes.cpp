@@ -56,7 +56,10 @@ std::string WrittenAttribute::checkArguments(const AttributeRule &r, std::span<c
   // Arguments that nothing else reads.
   static constexpr std::string_view with_text[] = {"deprecated",  "error",   "nodiscard",
                                                    "unavailable", "warning", "warn_unused_result"};
-  if (args.size() > 2 && !args[1].is(Tok::String) && std::ranges::find(with_text, r.name) != std::end(with_text))
+  size_t first = 1;
+  while (first < args.size() && args[first].is(Tok::LParen))
+    ++first;
+  if (args.size() > 2 && !args[first].is(Tok::String) && std::ranges::find(with_text, r.name) != std::end(with_text))
     return "expected string literal as argument of '" + std::string(name) + "' attribute";
   unsigned num_args = args.size() > 2, depth = 0;
   for (const Token &t : args) {
