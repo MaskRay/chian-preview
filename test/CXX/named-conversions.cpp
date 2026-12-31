@@ -245,6 +245,24 @@ void test() {
   printf("%d %d\n", r, q);
 }
 } // namespace values_and_references
+// A using-declaration names a template only if no function has the type.
+namespace named_type {
+template <class T> T make() { return T(); }
+struct A {
+  template <class T> operator T() { printf("A::T "); return make<T>(); }
+  operator unsigned() { printf("A::unsigned "); return 1; }
+};
+struct B : A {
+  template <class T> operator T() const { printf("B::T "); return make<T>(); }
+  using A::operator unsigned;
+};
+void test() {
+  B b;
+  int *p = b;
+  unsigned u = b;
+  printf("%d %u\n", p == nullptr, u);
+}
+} // namespace named_type
 int main() {
   I i;
   const I c;
@@ -271,4 +289,5 @@ int main() {
   explicit_in_braces::test();
   other_qualifiers::test();
   values_and_references::test();
+  named_type::test();
 }

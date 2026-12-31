@@ -104,11 +104,13 @@ bool Lookup::selectConversions(const Cx &cx, const NameTree &n, Found &found) {
   if (!type || type->is_dependent || found.empty())
     return bool(type);
   const Decl *const owner = found[0]->scope ? found[0]->scope->owner : nullptr;
-  const auto last = std::remove_if(found.begin(), found.end(), [&](Decl *d) {
+  auto has_type = [&](Decl *d) {
     d = targetOf(d);
-    return d->kind == DeclKind::Function && u.decls.typed(as<Fn>(*d)) && !u.overloading.isSame(d->type.element(), type);
-  });
-  found.resize(last - found.begin());
+    return d->kind == DeclKind::Function && u.decls.typed(as<Fn>(*d)) && u.overloading.isSame(d->type.element(), type);
+  };
+  // Templates count only if no function has the type.
+  const bool has_function = std::ranges::any_of(found, has_type);
+  erase_if(found, [&](Decl *d) { return !has_type(d) && (has_function || targetOf(d)->kind == DeclKind::Function); });
   return !found.empty() || cx.followTo(cx.loc(n.extent),
                                        "no member named 'operator " + u.print(type) + "'" +
                                            (owner ? " in '" + u.print(owner->type) + "'" : ""),
@@ -154,16 +156,6 @@ Decl *Lookup::create(const Cx &outer, Symbol &s, const Env *env, DeclScope *scop
       };
       if (i->tree->is_expansion ? !u.exprs.expand(cx, *i->tree->target, find_one) : !find_one(cx))
         return nullptr;
-    }
-    // All conversion functions have one name.
-    if (const NameTree *n = i->tree ? i->tree->target : nullptr;
-        n && n->function_kind == FunctionKind::Conversion && n->type() && !i->tree->is_expansion) {
-      const QualType to = u.type_trees.of(cx, *n->type());
-      erase_if(found, [&](Decl *f) {
-        f = targetOf(f);
-        return to && f->kind == DeclKind::Function && u.decls.typed(as<Fn>(*f)) &&
-               !u.overloading.isSame(f->type.element(), to);
-      });
     }
     if (found.empty())
       return nullptr;
