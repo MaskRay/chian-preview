@@ -338,3 +338,12 @@ template <class T, unsigned N = 4> class Array {
   T t[N];
 };
 }
+struct TypedefRoot {
+  int x;
+};
+typedef struct TypedefDerived : public TypedefRoot {
+  int y;
+} *TypedefDerivedPtr;
+typedef struct TypedefFinal final : public TypedefDerived {
+  int z;
+} *TypedefFinalPtr;

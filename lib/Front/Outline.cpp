@@ -690,8 +690,11 @@ void Outliner::findNames(const OutlineEntry &e, std::vector<Identifier *> &names
   if (p->is(Tok::Typedef)) {
     const Token *q = afterAttributes(p + 2);
     if ((p[1].is(Tok::Struct) || p[1].is(Tok::Union) || p[1].is(Tok::Class) || p[1].is(Tok::Enum)) &&
-        q->is(Tok::Identifier) && q[1].is(Tok::LBrace))
-      names.push_back(q->ident);
+        q->is(Tok::Identifier)) {
+      const Token *after = q[1].is(Tok::Identifier) && q[1].ident->name == "final" ? q + 2 : q + 1;
+      if (after->is(Tok::LBrace) || after->is(Tok::Colon))
+        names.push_back(q->ident);
+    }
     ++p;
   }
   if (p->is(Tok::Enum) && !p[1].is(Tok::Class) && !p[1].is(Tok::Struct)) {
