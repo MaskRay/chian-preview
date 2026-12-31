@@ -620,13 +620,13 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
     if (const Record *r = need_record())
       value = r->is_standard_layout;
     else
-      value = !cx.failed() && element->isScalar() && !element->isReference();
+      value = !cx.failed() && (element->isScalar() || element->isVector()) && !element->isReference();
     break;
   case Trait::TriviallyCopyable:
     if (const Record *r = need_record())
       value = r->is_trivially_copyable;
     else
-      value = !cx.failed() && element->isScalar() && !element->isReference();
+      value = !cx.failed() && (element->isScalar() || element->isVector()) && !element->isReference();
     break;
   case Trait::Trivial:
   case Trait::Pod:
@@ -635,7 +635,7 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
                   ? is_pod(*r)
                   : r->is_trivially_copyable && has_only_trivial(*r, SpecialMember::DefaultConstructor);
     else
-      value = !cx.failed() && element->isScalar() && !element->isReference();
+      value = !cx.failed() && (element->isScalar() || element->isVector()) && !element->isReference();
     break;
   case Trait::LiteralType:
     if (const Record *r = need_record())

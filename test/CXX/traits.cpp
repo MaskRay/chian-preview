@@ -4,6 +4,8 @@
 #define YES(...) static_assert(__VA_ARGS__, #__VA_ARGS__);
 #define NO(...) static_assert(!__VA_ARGS__, #__VA_ARGS__);
 #define SAME(...) static_assert(__is_same(__VA_ARGS__), #__VA_ARGS__);
+typedef float Vector __attribute__((vector_size(16)));
+YES(__is_trivially_copyable(Vector)) YES(__is_trivially_copyable(const Vector[2])) YES(__is_trivial(Vector)) YES(__is_pod(Vector)) YES(__is_standard_layout(Vector)) NO(__is_trivially_copyable(Vector &))
 struct Loud { Loud &operator=(Loud &&) noexcept(false) = default; };
 struct Plain { int i; char c; }; struct Tight { int i, j; }; struct Empty {}; class Private { int i; public: int j; }; union U { int i; float f; }; enum E { e }; enum class S : short { s }; enum L : unsigned long long { l };
 struct Copies { Copies(const Copies &); Copies(int); ~Copies(); }; struct Moves { Moves(Moves &&) noexcept; Moves &operator=(Moves &&) noexcept; Moves() noexcept; }; struct Virtual { virtual ~Virtual(); virtual void f() = 0; }; struct Final final : Virtual { void f(); }; struct Derived : Tight {}; struct Both : Tight { int k; }; struct First : Empty { Empty e; };
