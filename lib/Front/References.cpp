@@ -465,7 +465,7 @@ void References::addDeclaration(const DeclTree &d) {
   const auto &f = *as<FunctionTree>(&d);
   const bool is_destructor = f.function_kind == FunctionKind::Destructor;
   const Scope *const s = d.symbol->scope;
-  if ((is_destructor || f.function_kind == FunctionKind::Constructor) && s && s->kind == Scope::Class)
+  if ((is_destructor || f.function_kind == FunctionKind::Constructor) && s && s->kind == Scope::Class && s->owner->name)
     add(u.tokens[d.base + d.extent.at + is_destructor].loc, s->owner->name, locOf(*s->owner));
 }
 

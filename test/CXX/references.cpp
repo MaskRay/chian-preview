@@ -552,3 +552,7 @@ void builds() { make<Item>(1), emplace(2, 3); }
 // CHECK-NEXT: 233:32: Item -> 229:26 [call implicit] in 233:6
 // CHECK-NEXT: 233:32: emplace -> 232:31 [call] in 233:6
 // CHECK-NOT: {{.}}
+
+// A class without a name has none for its destructor to refer to. It is invalid, so exit status 1 is fine too.
+// RUN: echo 'struct { ~A(); } x;' > %t.cpp
+// RUN: lamvil++ -fno-clang -fsyntax-only -print-references %t.cpp >/dev/null 2>&1 || test $? = 1
