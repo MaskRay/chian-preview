@@ -21,7 +21,11 @@ public:
   void readMember(Waiting &w, uint32_t number);
   void readBody(FunctionTree &f);
   // What it has read is freed, and the same tokens may get trees at the same addresses.
-  void forgetNames() { read_names = {}, found_word = {}; }
+  void forgetNames() {
+    for (ReadName &r : read_names)
+      r.first = nullptr;
+    found_word.word = nullptr;
+  }
 
 private:
   // What a name in front of "::" is.

@@ -335,7 +335,8 @@ NameTree *Parser::parseName(NameUse use) {
       r.use == use && r.is_own_name == is_own_name && (trial_depth || (!r.failed_at && r.findings.empty()))) {
     if (r.failed_at)
       return stop(r.failed_at);
-    findings.insert(findings.end(), r.findings.begin(), r.findings.end());
+    if (!r.findings.empty())
+      findings.insert(findings.end(), r.findings.begin(), r.findings.end());
     t = r.end, is_half_read = r.is_half_read;
     return arena.create<NameTree>(r.name);
   }
