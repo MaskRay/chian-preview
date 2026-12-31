@@ -1,5 +1,5 @@
 //===- DebugInfo.cpp - .debug_info and what it refers to -------------------===//
-#include "Object/ElfObjectWriter.h"
+#include "Object/DebugWriter.h"
 #include "Support/Containers.h"
 #include "Support/DenseMap.h"
 
@@ -174,11 +174,12 @@ static_assert(std::size(encodings) == Entry::Character + 1);
 
 // Entries with the same attributes and forms share an abbreviation.
 class DebugInfoWriter {
-  ElfObjectWriter &object;
+  DebugWriter &w;
   ModuleInfo &m;
-  const uint32_t abbrev_section, address_section;
-  ElfWriter::Section &info, &addresses;
+  DebugWriter::Section &info, &addresses;
   ByteWriter &abbrevs;
+  // Whether there is .debug_loclists.
+  const bool has_place_lists;
 
   // The abbreviation of the current entry without its number and end, and the values of the attributes.
   ByteWriter shape, values;
@@ -203,9 +204,9 @@ class DebugInfoWriter {
   void flag(uint16_t attribute) { add(attribute, form_flag_present); }
   // `index`: in .debug_addr.
   void address(uint16_t attribute, uint32_t index) { add(attribute, form_addrx).uleb(index); }
-  void sectionOffset(uint16_t attribute, uint32_t section, uint32_t offset) {
+  void sectionOffset(uint16_t attribute, DebugWriter::SectionId section, uint32_t offset) {
     ByteWriter &out = add(attribute, form_sec_offset);
-    value_relocs.push_back({out.size(), ElfWriter::first_section_symbol + section, offset, Reloc::Abs32});
+    value_relocs.push_back({out.size(), section, offset, Reloc::Abs32});
     out.u32(0);
   }
   void reference(uint16_t attribute, uint32_t entry) {
@@ -259,7 +260,7 @@ class DebugInfoWriter {
   uint32_t num_addresses = 0;
 
   uint32_t addAddress(uint32_t symbol, int64_t addend) {
-    addresses.relocate(addresses.content.size(), symbol, addend, Reloc::Abs64);
+    addresses.relocate(symbol, addend, Reloc::Abs64);
     addresses.content.u64(0);
     return num_addresses++;
   }
@@ -273,7 +274,7 @@ class DebugInfoWriter {
   bool isPart(uint32_t entry) const;
   bool declares(uint32_t block) const;
   void findPlaces();
-  void writeUnit(uint32_t line_section, uint32_t range_section, uint32_t place_section);
+  void writeUnit();
   void describeFunction(const Subprogram &p, uint32_t entry);
   void describeCode(uint32_t sequence);
   void describeRanges(uint32_t scope, uint32_t sequence);
@@ -286,8 +287,7 @@ class DebugInfoWriter {
   uint32_t functionOf(uint32_t entry) const;
   std::span<const VariablePlace> placesOf(uint32_t call, uint32_t entry) const {
     const auto it = places.find(uint64_t(call) << 32 | entry);
-    return it != places.end() ? object.variables.slice(it->second.begin, it->second.size)
-                              : std::span<const VariablePlace>();
+    return it != places.end() ? w.variables.slice(it->second.begin, it->second.size) : std::span<const VariablePlace>();
   }
   void writePlace(uint32_t call, uint32_t entry, uint32_t sequence);
   void writeConstant(const Entry &e);
@@ -300,11 +300,12 @@ class DebugInfoWriter {
   void writeChildren(uint32_t entry);
 
 public:
-  DebugInfoWriter(ElfObjectWriter &object, uint32_t info_section, uint32_t abbrev_section, uint32_t address_section)
-      : object(object), m(object.m), abbrev_section(abbrev_section), address_section(address_section),
-        info(object.section(info_section)), addresses(object.section(address_section)),
-        abbrevs(object.section(abbrev_section).content) {}
-  void run(uint32_t line_section, uint32_t range_section, uint32_t place_section);
+  explicit DebugInfoWriter(DebugWriter &w)
+      : w(w), m(w.m), info(w.sections[DebugWriter::Info]), addresses(w.sections[DebugWriter::Addr]),
+        abbrevs(w.sections[DebugWriter::Abbrev].content),
+        has_place_lists(std::ranges::any_of(
+            w.variables, [](const VariablePlace &p) { return p.begin || p.end != VariablePlace::whole_function; })) {}
+  void run();
 };
 
 void DebugInfoWriter::end() {
@@ -318,7 +319,7 @@ void DebugInfoWriter::end() {
   ByteWriter &out = info.content;
   out.uleb(it->second);
   for (const Fixup &x : value_relocs)
-    info.relocate(out.size() + x.offset, x.symbol, x.addend, x.type);
+    info.relocs.push({out.size() + x.offset, x.symbol, x.addend, x.type});
   for (const auto &[offset, entry] : value_references)
     references.push_back({out.size() + offset, entry});
   out.append(values.bytes.begin(), values.size());
@@ -337,7 +338,7 @@ uint32_t DebugInfoWriter::scopeOf(uint32_t call, uint32_t entry, uint32_t root) 
     parent = scopeOf(call, m.debug_entries[entry].parent, root);
   } else {
     is_inlined[entry] = true;
-    const auto &c = object.inlined_calls[call - 1];
+    const auto &c = w.inlined_calls[call - 1];
     parent = scopeOf(c.parent, m.locations[c.location].scope, root);
   }
   const uint32_t scope = scopes.push({entry, call, parent});
@@ -350,10 +351,10 @@ void DebugInfoWriter::findScopes() {
   ranges.push({});
   is_inlined.assign(m.debug_entries.size(), false);
   has_code.assign(m.debug_entries.size(), false);
-  for (const auto &s : object.sequences)
+  for (const auto &s : w.sequences)
     scopes.push({m.subprograms[s.subprogram].entry, 0, 0});
-  for (uint32_t root = 0; root != object.sequences.size(); ++root) {
-    const auto &s = object.sequences[root];
+  for (uint32_t root = 0; root != w.sequences.size(); ++root) {
+    const auto &s = w.sequences[root];
     // Without entries there are no scopes.
     if (!scopes[root].entry)
       continue;
@@ -361,8 +362,8 @@ void DebugInfoWriter::findScopes() {
     // The last row's, and its keys.
     uint32_t innermost = root, call = 0, entry = scopes[root].entry;
     for (uint32_t i = s.first_row, e = s.first_row + s.num_rows; i != e; ++i) {
-      const auto &row = object.rows[i];
-      const uint32_t begin = row.offset, end = i + 1 != e ? object.rows[i + 1].offset : s.size;
+      const auto &row = w.rows[i];
+      const uint32_t begin = row.offset, end = i + 1 != e ? w.rows[i + 1].offset : s.size;
       if (begin == end)
         continue;
       if (const uint32_t scope = m.locations[row.location].scope; row.call != call || scope != entry)
@@ -396,8 +397,8 @@ void DebugInfoWriter::findNeeded() {
     is_defined[d.symbol] = d.kind == Definition::Variable;
   for (uint32_t i = num_entries; i-- > 1;)
     next_sibling[i] = std::exchange(first_child[m.debug_entries[i].parent], i);
-  for (uint32_t i = 0; i != object.sequences.size(); ++i) {
-    const auto &s = object.sequences[i];
+  for (uint32_t i = 0; i != w.sequences.size(); ++i) {
+    const auto &s = w.sequences[i];
     const uint32_t entry = m.subprograms[s.subprogram].entry;
     if (entry)
       sequence_of[entry] = i + 1, need(entry);
@@ -452,37 +453,37 @@ bool DebugInfoWriter::isPart(uint32_t entry) const {
 
 void DebugInfoWriter::findPlaces() {
   auto key = [](const VariablePlace &p) { return uint64_t(p.variable.loc) << 32 | p.variable.variable; };
-  for (const auto &s : object.sequences) {
-    VariablePlace *begin = object.variables.begin() + s.first_variable, *end = begin + s.num_variables;
+  for (const auto &s : w.sequences) {
+    VariablePlace *begin = w.variables.begin() + s.first_variable, *end = begin + s.num_variables;
     std::sort(begin, end, [&](const VariablePlace &a, const VariablePlace &b) {
       return std::tuple(key(a), a.begin, a.fragment_begin) < std::tuple(key(b), b.begin, b.fragment_begin);
     });
     for (VariablePlace *p = begin, *next; p != end; p = next) {
       next = std::find_if(p, end, [&](const VariablePlace &x) { return key(x) != key(*p); });
-      places[key(*p)] = {uint32_t(p - object.variables.begin()), uint32_t(next - p)};
+      places[key(*p)] = {uint32_t(p - w.variables.begin()), uint32_t(next - p)};
     }
   }
 }
 
-void DebugInfoWriter::writeUnit(uint32_t line_section, uint32_t range_section, uint32_t place_section) {
+void DebugInfoWriter::writeUnit() {
   const SourceFile &file = m.files[m.unit.file];
   begin(tag_compile_unit, /*has_children=*/true);
   string(at_producer, m.unit.producer);
   add(at_language, form_data2).u16(m.unit.language);
   string(at_name, file.name);
   string(at_comp_dir, file.dir);
-  sectionOffset(at_stmt_list, line_section, 0);
+  sectionOffset(at_stmt_list, DebugWriter::Line, 0);
   // The bases come before the first attribute that is an index.
-  sectionOffset(at_addr_base, address_section, address_header);
-  if (!object.sequences.empty()) {
-    sectionOffset(at_rnglists_base, range_section, list_header);
-    if (place_section)
-      sectionOffset(at_loclists_base, place_section, list_header);
+  sectionOffset(at_addr_base, DebugWriter::Addr, address_header);
+  if (!w.sequences.empty()) {
+    sectionOffset(at_rnglists_base, DebugWriter::RngLists, list_header);
+    if (has_place_lists)
+      sectionOffset(at_loclists_base, DebugWriter::LocLists, list_header);
     add(at_low_pc, form_addr).u64(0);
     add(at_ranges, form_rnglistx).uleb(0);
     range_offsets.push(range_lists.size());
-    for (uint32_t i = 0; i != object.sequences.size(); ++i)
-      range_lists.u8(rle_startx_length), range_lists.uleb(i), range_lists.uleb(object.sequences[i].size);
+    for (uint32_t i = 0; i != w.sequences.size(); ++i)
+      range_lists.u8(rle_startx_length), range_lists.uleb(i), range_lists.uleb(w.sequences[i].size);
     range_lists.u8(rle_end_of_list);
   }
   end();
@@ -497,7 +498,7 @@ void DebugInfoWriter::describeFunction(const Subprogram &p, uint32_t entry) {
     string(at_name, p.name);
   if (!p.linkage_name.empty())
     string(at_linkage_name, p.linkage_name);
-  number(at_decl_file, object.file_number[p.file]);
+  number(at_decl_file, w.file_number[p.file]);
   number(at_decl_line, p.line);
   if (e && e->type && !has_declaration)
     reference(at_type, e->type);
@@ -510,7 +511,7 @@ void DebugInfoWriter::describeFunction(const Subprogram &p, uint32_t entry) {
 }
 
 void DebugInfoWriter::describeCode(uint32_t sequence) {
-  const auto &s = object.sequences[sequence];
+  const auto &s = w.sequences[sequence];
   address(at_low_pc, sequence);
   number(at_high_pc, s.size);
   if (s.num_variables) {
@@ -539,7 +540,7 @@ void DebugInfoWriter::writeFunction(uint32_t entry) {
 
 // Of a function without an entry or one that is inlined somewhere.
 void DebugInfoWriter::writeCode(uint32_t sequence) {
-  const Subprogram &p = m.subprograms[object.sequences[sequence].subprogram];
+  const Subprogram &p = m.subprograms[w.sequences[sequence].subprogram];
   begin(tag_subprogram, p.entry);
   if (p.entry)
     reference(at_abstract_origin, p.entry);
@@ -575,11 +576,11 @@ void DebugInfoWriter::describeRanges(uint32_t scope, uint32_t sequence) {
 }
 
 void DebugInfoWriter::writeInlinedCall(uint32_t scope, uint32_t sequence) {
-  const SourceLocation &at = m.locations[object.inlined_calls[scopes[scope].call - 1].location];
+  const SourceLocation &at = m.locations[w.inlined_calls[scopes[scope].call - 1].location];
   begin(tag_inlined_subroutine, /*has_children=*/true);
   reference(at_abstract_origin, scopes[scope].entry);
   describeRanges(scope, sequence);
-  number(at_call_file, object.file_number[at.file]);
+  number(at_call_file, w.file_number[at.file]);
   number(at_call_line, at.line);
   number(at_call_column, at.column);
   end();
@@ -639,7 +640,7 @@ void DebugInfoWriter::writeConstant(const Entry &e) {
 void DebugInfoWriter::writeVariable(uint32_t entry) {
   const Entry &e = m.debug_entries[entry];
   if (e.line && !(e.flags & Entry::Artificial))
-    number(at_decl_file, object.file_number[e.file]), number(at_decl_line, e.line);
+    number(at_decl_file, w.file_number[e.file]), number(at_decl_line, e.line);
   if (e.flags & Entry::HasValue)
     return writeConstant(e);
   // That of a function that is inlined somewhere has places where there is code.
@@ -745,7 +746,7 @@ void DebugInfoWriter::writePlaces(std::span<const VariablePlace> all, uint32_t s
       expression(at_location, location);
     return;
   }
-  const uint32_t code_size = object.sequences[sequence].size, first = place_lists.size();
+  const uint32_t code_size = w.sequences[sequence].size, first = place_lists.size();
   bool has_place = false;
   uint32_t i = 0;
   for (uint32_t begin = all[0].begin; begin < code_size;) {
@@ -896,7 +897,7 @@ void DebugInfoWriter::writeChildren(uint32_t entry) {
   info.content.u8(0);
 }
 
-void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section, uint32_t place_section) {
+void DebugInfoWriter::run() {
   findScopes();
   findPlaces();
   findNeeded();
@@ -904,16 +905,16 @@ void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section, uint32_
   ByteWriter &a = addresses.content;
   a.u32(0), a.u16(5), a.u8(8), a.u8(0);
   // Function i of `sequences` has address i.
-  for (const auto &s : object.sequences)
-    addAddress(ElfWriter::first_section_symbol + s.section, s.offset);
+  for (const auto &s : w.sequences)
+    addAddress(s.symbol, s.addend);
 
   ByteWriter &d = info.content;
   d.u32(0), d.u16(5), d.u8(ut_compile), d.u8(8);
-  info.relocate(d.size(), ElfWriter::first_section_symbol + abbrev_section, 0, Reloc::Abs32);
+  info.relocate(DebugWriter::Abbrev, 0, Reloc::Abs32);
   d.u32(0);
-  writeUnit(line_section, range_section, place_section);
-  for (uint32_t i = 0; i != object.sequences.size(); ++i)
-    if (const uint32_t entry = m.subprograms[object.sequences[i].subprogram].entry; !entry || is_inlined[entry])
+  writeUnit();
+  for (uint32_t i = 0; i != w.sequences.size(); ++i)
+    if (const uint32_t entry = m.subprograms[w.sequences[i].subprogram].entry; !entry || is_inlined[entry])
       writeCode(i);
   if (m.debug_entries.empty())
     d.u8(0);
@@ -925,31 +926,23 @@ void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section, uint32_
   abbrevs.u8(0);
   a.set32(0, a.size() - 4);
 
-  auto write_lists = [&](uint32_t section, const OwnedVec<uint32_t> &offsets, const ByteWriter &lists) {
-    ByteWriter &out = object.section(section).content;
+  auto write_lists = [&](DebugWriter::SectionId section, const OwnedVec<uint32_t> &offsets, const ByteWriter &lists) {
+    ByteWriter &out = w.sections[section].content;
     const uint32_t num_lists = offsets.size();
     out.u32(4 * num_lists + lists.size() + list_header - 4), out.u16(5), out.u8(8), out.u8(0), out.u32(num_lists);
     for (uint32_t offset : offsets)
       out.u32(4 * num_lists + offset);
     out.append(lists.bytes.begin(), lists.size());
   };
-  write_lists(range_section, range_offsets, range_lists);
-  if (place_section)
-    write_lists(place_section, place_offsets, place_lists);
+  write_lists(DebugWriter::RngLists, range_offsets, range_lists);
+  if (has_place_lists)
+    write_lists(DebugWriter::LocLists, place_offsets, place_lists);
 }
 
-void ElfObjectWriter::writeDebugInfo() {
-  // All sections first: a new one moves the others.
-  const uint32_t line_strings = elf.getSection(".debug_line_str", SHT_PROGBITS, SHF_MERGE | SHF_STRINGS, 1);
-  const uint32_t lines = elf.getSection(".debug_line", SHT_PROGBITS, 0);
-  const uint32_t abbrevs = elf.getSection(".debug_abbrev", SHT_PROGBITS, 0);
-  const uint32_t ranges = elf.getSection(".debug_rnglists", SHT_PROGBITS, 0);
-  const bool has_lists = std::ranges::any_of(
-      variables, [](const VariablePlace &p) { return p.begin || p.end != VariablePlace::whole_function; });
-  const uint32_t places = has_lists ? elf.getSection(".debug_loclists", SHT_PROGBITS, 0) : 0;
-  const uint32_t addresses = elf.getSection(".debug_addr", SHT_PROGBITS, 0);
-  const uint32_t info = elf.getSection(".debug_info", SHT_PROGBITS, 0);
-  writeLineTable(lines, line_strings);
-  DebugInfoWriter(*this, info, abbrevs, addresses).run(lines, ranges, places);
+void DebugWriter::write() {
+  if (!m.unit.dwarf_version || (sequences.empty() && m.debug_entries.empty()))
+    return;
+  writeLineTable();
+  DebugInfoWriter(*this).run();
 }
 } // namespace lamvil

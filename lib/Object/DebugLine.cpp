@@ -1,5 +1,5 @@
 //===- DebugLine.cpp - .debug_line -----------------------------------------===//
-#include "Object/ElfObjectWriter.h"
+#include "Object/DebugWriter.h"
 
 using namespace lamvil;
 
@@ -26,7 +26,7 @@ enum : uint8_t {
 constexpr int line_base = -5, line_range = 14, opcode_base = 13;
 
 // Returns Row::call.
-uint32_t ElfObjectWriter::addInlinedCall(const Func &f, uint32_t call) {
+uint32_t DebugWriter::addInlinedCall(const Func &f, uint32_t call) {
   if (uint32_t number = call_numbers[call])
     return number;
   InlinedCall c{f.inlined_calls[call], 0};
@@ -37,12 +37,12 @@ uint32_t ElfObjectWriter::addInlinedCall(const Func &f, uint32_t call) {
   return call_numbers[call] = inlined_calls.push(c) + 1;
 }
 
-void ElfObjectWriter::addLines(const FunctionInfo &info, uint32_t text, uint64_t offset, const Func &f,
-                               const FunctionCode &code) {
+void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_t addend, const Func &f,
+                              const FunctionCode &code) {
   if (info.subprogram == ~0u || !m.unit.dwarf_version)
     return;
-  LineSequence s{
-      text, code.bytes.size(), offset, info.subprogram, rows.size(), 0, 0, variables.size(), code.variables.size()};
+  LineSequence s{symbol,           code.bytes.size(),    addend, info.subprogram, rows.size(), 0, 0,
+                 variables.size(), code.variables.size()};
   s.has_cfa_places = code.has_cfa_places;
   call_numbers.assign(f.inlined_calls.size(), 0);
   for (VariablePlace v : code.variables) {
@@ -73,12 +73,13 @@ void ElfObjectWriter::addLines(const FunctionInfo &info, uint32_t text, uint64_t
   sequences.push(s);
 }
 
-void ElfObjectWriter::writeLineTable(uint32_t line_section, uint32_t strings) {
-  ByteWriter &out = section(line_section).content;
+void DebugWriter::writeLineTable() {
+  Section &lines = sections[Line];
+  ByteWriter &out = lines.content;
   auto line_string = [&](std::string_view s) {
-    uint32_t offset = section(strings).content.size();
-    section(strings).content.string(s);
-    section(line_section).relocate(out.size(), ElfWriter::first_section_symbol + strings, offset, Reloc::Abs32);
+    ByteWriter &strings = sections[LineStr].content;
+    lines.relocate(LineStr, strings.size(), Reloc::Abs32);
+    strings.string(s);
     out.u32(0);
   };
   out.u32(0);
@@ -136,7 +137,7 @@ void ElfObjectWriter::writeLineTable(uint32_t line_section, uint32_t strings) {
     uint32_t address = 0, file = 1, line = 1, column = 0;
     bool is_stmt = true;
     out.u8(0), out.uleb(9), out.u8(lne_set_address);
-    section(line_section).relocate(out.size(), ElfWriter::first_section_symbol + s.section, s.offset, Reloc::Abs64);
+    lines.relocate(s.symbol, s.addend, Reloc::Abs64);
     out.u64(0);
     auto add_row = [&](uint32_t offset, uint32_t new_file, uint32_t new_line, uint32_t new_column) {
       if (new_file != file)

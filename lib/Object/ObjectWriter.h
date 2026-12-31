@@ -3,6 +3,7 @@
 
 #include "CodeGen/MachineCode.h"
 #include "IR/IR.h"
+#include "Object/DebugWriter.h"
 #include "Support/ByteWriter.h"
 #include <functional>
 #include <map>
@@ -35,7 +36,7 @@ public:
   virtual ByteWriter finish(std::string &error) = 0;
 
 protected:
-  ObjectWriter(ModuleInfo &m, const ObjectOptions &options) : m(m), options(options) {}
+  ObjectWriter(ModuleInfo &m, const ObjectOptions &options) : m(m), options(options), debug(m) {}
   // The symbol of a constant that the code generator made.
   uint32_t constantSymbol(const MConstant &c);
   // Appends what the personality function reads. `relocate`: the 4 bytes at `at` become the distance to a pointer to
@@ -45,6 +46,7 @@ protected:
 
   ModuleInfo &m;
   const ObjectOptions options;
+  DebugWriter debug;
 
 private:
   // ModuleInfo::symbols refers to the keys.

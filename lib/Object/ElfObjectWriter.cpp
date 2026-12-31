@@ -120,7 +120,7 @@ void ElfObjectWriter::addFunction(const Definition &d, const Func &f, const Func
   } else if (info.has_unwind_table) {
     addFrame(info, n, offset, code, nullptr);
   }
-  addLines(info, n, offset, f, code);
+  debug.addFunction(info, ElfWriter::first_section_symbol + n, offset, f, code);
 }
 
 static bool hasPrefix(std::string_view name, std::string_view prefix) {
@@ -253,6 +253,25 @@ void ElfObjectWriter::addStructors() {
   }
 }
 
+void ElfObjectWriter::addDebugSections() {
+  debug.write();
+  uint32_t numbers[DebugWriter::num_sections];
+  for (uint32_t i = 0; i != DebugWriter::num_sections; ++i)
+    if (debug.sections[i].content.size()) {
+      const bool is_strings = i == DebugWriter::LineStr;
+      numbers[i] = elf.getSection(".debug_" + std::string(DebugWriter::names[i]), SHT_PROGBITS,
+                                  is_strings ? SHF_MERGE | SHF_STRINGS : 0, is_strings);
+    }
+  for (uint32_t i = 0; i != DebugWriter::num_sections; ++i)
+    if (DebugWriter::Section &s = debug.sections[i]; s.content.size()) {
+      for (Fixup &x : s.relocs)
+        if (x.type == Reloc::Abs32)
+          x.symbol = ElfWriter::first_section_symbol + numbers[x.symbol];
+      section(numbers[i]).content = std::move(s.content);
+      section(numbers[i]).relocs = std::move(s.relocs);
+    }
+}
+
 ByteWriter ElfObjectWriter::finish(std::string &error) {
   syncSymbols();
   // An empty .text is what tools expect.
@@ -268,8 +287,7 @@ ByteWriter ElfObjectWriter::finish(std::string &error) {
       addAlias(d, error);
   if (eh_frame != ~0u)
     section(eh_frame).content.align(8);
-  if (m.unit.dwarf_version && (!sequences.empty() || !m.debug_entries.empty()))
-    writeDebugInfo();
+  addDebugSections();
   if (!m.ident.empty()) {
     Section &s = section(elf.getSection(".comment", SHT_PROGBITS, SHF_MERGE | SHF_STRINGS, 1));
     s.content.u8(0);
