@@ -304,3 +304,17 @@ extern void (*arr[])() noexcept;
 extern void (*arr[2])() noexcept;
 extern void (*arr[2])(); // expected-error {{redeclaration of 'arr' with a different type: 'void (*[2])()' vs 'void (*[2])() noexcept}}
 } // namespace redeclared
+namespace ref_qualifiers {
+struct S {
+  void f(int) &;
+  void f(int) const; // expected-error {{cannot overload a member function with ref-qualifier '&' with a member function without a ref-qualifier}}
+  void g(int) const;
+  void g(int) &&; // expected-error {{cannot overload a member function without a ref-qualifier with a member function with ref-qualifier '&&'}}
+  void h(int) &;
+  void h(int) const &;
+  void h(int) const &&;
+  operator int() const;
+  operator int() &; // expected-error {{cannot overload a member function without a ref-qualifier with a member function with ref-qualifier '&'}}
+  operator long() &&;
+};
+} // namespace ref_qualifiers

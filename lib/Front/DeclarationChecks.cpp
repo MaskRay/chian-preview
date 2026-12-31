@@ -380,17 +380,16 @@ bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s)
     }
     const bool is_static_too =
         is_mixed ? f.is_static_member && g.is_static_member : f.is_static_member != g.is_static_member;
-    if (!is_static_too && !is_mixed &&
-        (f.type->method_quals != g.type->method_quals ||
-         (f.type->ref_qualifier != g.type->ref_qualifier && f.type->ref_qualifier && g.type->ref_qualifier)))
-      continue;
-    if (!is_static_too && !is_mixed && f.type->ref_qualifier != g.type->ref_qualifier) {
+    if (!is_static_too && !is_mixed && bool(f.type->ref_qualifier) != bool(g.type->ref_qualifier)) {
       auto with = [](const Fn &h) {
         return h.type->ref_qualifier ? std::string("with ref-qualifier '") + (h.type->ref_qualifier == 2 ? "&&'" : "&'")
                                      : std::string("without a ref-qualifier");
       };
       return cx.failTo(f.loc, "cannot overload a member function " + with(g) + " with a member function " + with(f));
     }
+    if (!is_static_too && !is_mixed &&
+        (f.type->method_quals != g.type->method_quals || f.type->ref_qualifier != g.type->ref_qualifier))
+      continue;
     if (c.instance && !c.is_open && has_same_result && !is_static_too)
       return cx.failTo(f.loc, "multiple overloads of '" + u.operators.nameOf(f) +
                                   "' instantiate to the same signature '" + u.print(f.type) + "'");
