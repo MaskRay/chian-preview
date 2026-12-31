@@ -976,9 +976,11 @@ void Preprocessor::pragma(SourceLoc loc) {
     lexer->lex(t);
     std::string_view second = t.is(Tok::Identifier) ? t.ident->name : "";
     t.loc = loc;
-    if (second == "system_header")
-      frames.back().file->is_system = true;
-    else if (second == "diagnostic") {
+    if (second == "system_header") {
+      // Not in the main file, where preprocessed input has it from a header.
+      if (frames.back().file != main_file)
+        frames.back().file->is_system = true;
+    } else if (second == "diagnostic") {
       lexer->lex(t), lexer->lex(t);
       const std::string_view option = t.is(Tok::String) ? textOf(t) : "";
       has_diagnostic_pragma |=

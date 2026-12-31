@@ -7,6 +7,8 @@ template <int n> struct A { static int a; };
 template <int n> int A<n>::a = A<n - 1>::a;
 int a = A<5>::a;
 #else
+// In the main file it is ignored: what follows is not of the system.
+#pragma GCC system_header
 #include "Inputs/unused.h"
 struct A {
   int *p = 1.5; // expected-error {{'int *' with an rvalue of type 'double'}}
