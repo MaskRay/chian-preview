@@ -236,3 +236,12 @@ void condition_types() {
   if (fn cfn = 0) {} // expected-error {{a function type is not allowed here}}
   while (int cfn2() = 0) {} // expected-error {{a function type is not allowed here}}
 }
+int vla_len();
+int local_vla_alias() {
+  using A = int[vla_len()];
+  typedef int B[vla_len()];
+  A a;
+  B b;
+  auto f = [&] { return sizeof(A) + sizeof(B); };
+  return sizeof(a) + sizeof(b) + f();
+}

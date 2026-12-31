@@ -1783,6 +1783,8 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
           return false;
       } else if (isVariablyModified(type)) {
         a->type = type, a->typed = State::Known;
+        if (t.symbol)
+          setEntity(cx, *t.symbol, a);
         if (!u.decls.checkTypedef(cx, *a))
           return false;
       } else if (!u.decls.typed(*a)) {
