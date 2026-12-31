@@ -2454,6 +2454,8 @@ void Parser::parseBases(ClassTree &c) {
       return;
     if (!b.type)
       continue;
+    if (c.is_templated && b.type->kind == TypeTreeKind::Deduced)
+      complain(&tokens[base + b.type->extent.at], "expected class name");
     b.is_expansion = expands(b.type->mask);
     checkPacks(b.type, first, "base type");
     b.extent = extent(first);
@@ -3159,6 +3161,8 @@ TemplateParamTree *Parser::parseTemplateParam(uint32_t index) {
         return nullptr;
       p->default_arg.value = invalidTree(start);
     }
+    if (p->param_kind == SymbolKind::TypeParam)
+      needsArgs(templateIn(p->default_arg.type));
     checkPacks(p->default_arg.type, p->name ? &tokens[base + p->extent.at] : behind, "default argument");
     if (NameTree *n = p->default_arg.tmpl)
       checkPacks(n, &tokens[base + n->extent.at], "default argument");
@@ -3302,6 +3306,7 @@ void Parser::parseTemplate(std::vector<DeclTree *> *out) {
     if (!d->type)
       return;
     refuseAuto(d->type, "type alias");
+    needsArgs(templateIn(d->type));
     checkPacks(d->type, word, "declaration type");
     d->setAttributes(save(attributes), arena);
     checkAlignas(d->attributes(), nullptr);

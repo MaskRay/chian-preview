@@ -507,6 +507,10 @@ private:
   static bool isAutoType(const TypeTree *type);
   // `type` is that of a typedef or an alias.
   void refuseAuto(const TypeTree *type, const char *place);
+  // The name of a template without arguments in `type`, or null.
+  static const NameTree *templateIn(const TypeTree *type);
+  // Complains about `name` if it is one.
+  void needsArgs(const NameTree *name);
   // As clang prints the type, if that needs no analysis.
   // `base`: of the declaration that has it.
   std::string wordsOf(const TypeTree &type, uint32_t base) const;

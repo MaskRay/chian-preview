@@ -290,6 +290,18 @@ void Parser::checkArgs(NameTree &n, unsigned num_in_front) {
     wrong_number("few");
 }
 
+const NameTree *Parser::templateIn(const TypeTree *type) {
+  while (type && type->kind != TypeTreeKind::Deduced)
+    type = type->element;
+  return type ? type->name : nullptr;
+}
+
+void Parser::needsArgs(const NameTree *name) {
+  if (name)
+    complain(&tokens[base + name->extent.at], "use of " + kindOf(*targetOf(name->symbol)) + " '" +
+                                                  std::string(name->id->name) + "' requires template arguments");
+}
+
 // Whether the declaration behind `list` can be one of a template. `is_friend_function`: then it is not one of the
 // class.
 void Parser::checkTemplatePlace(const TemplateList &list, bool is_friend_function) {
