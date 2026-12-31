@@ -1,4 +1,5 @@
 //===- Templates.cpp - Parameters, arguments and instances ----------------===//
+#include "Front/References.h"
 #include "Front/Unit.h"
 #include "Front/Walk.h"
 #include "HIR/Mangle.h"
@@ -1767,8 +1768,14 @@ QualType Templates::typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> g
     return {};
   }
   // One of a class with open parameters is open, too.
-  if (t.template_kind == Template::Class)
-    return is_dependent || (t.env && t.env->open) ? u.types.templateId(&t, all) : classOf(cx, t, all, loc)->type;
+  if (t.template_kind == Template::Class) {
+    if (is_dependent || (t.env && t.env->open))
+      return u.types.templateId(&t, all);
+    Class *const c = classOf(cx, t, all, loc);
+    if (u.references)
+      u.references->nameClass(cx, loc, *c);
+    return c->type;
+  }
   if (t.template_kind != Template::Alias)
     return cx.failTo(loc, "'" + std::string(t.name->name) + "' does not name a type"), QualType();
   // Another typedef of an argument would have the same entry.

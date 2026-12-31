@@ -32,6 +32,8 @@ class References {
   OwnedVec<hir::Declaration> declarations;
   // Of the specializations seen so far, what they declare: each is apart from its primary template.
   std::unordered_set<const DeclTree *> specializations;
+  // By the place of a template-id, its instance. The end of the unit knows what that is instantiated from.
+  std::unordered_map<SourceLoc, const Decl *> named_classes;
   // The first declaration of an explicit specialization that has several, or the definition of a class.
   std::unordered_map<const Decl *, const DeclTree *> first_specializations;
   std::unordered_map<const DeclTree *, const DeclTree *> redeclared;
@@ -156,6 +158,9 @@ public:
   void placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at);
   // `c` is the first declaration that is no friend of the class that `old` declares.
   void reveal(const ClassTree &old, const ClassTree &c) { redeclared[&old] = &c; }
+  // The class of an instance that the template-id at `loc` names.
+  void nameClass(const Cx &cx, SourceLoc loc, const Decl &c);
+  SourceLoc specializationAt(SourceLoc loc) const;
   // The operator that a range-for at `loc` calls for an element is at its ':', `at`.
   void placeElement(const Cx &cx, SourceLoc loc, SourceLoc at);
   void addOverride(const Function &f, const Function &overridden);

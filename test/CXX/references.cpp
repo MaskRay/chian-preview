@@ -191,6 +191,13 @@ class Later;
 template <class T> struct Deferred;
 Later *later(Deferred<int> *);
 
+// A template-id names the explicit or partial specialization that it is an instance of, unless it is dependent.
+template <class T> struct Picks { int y; };
+template <> struct Picks<bool> { int z; };
+template <class T> struct Picks<T *> { int w; };
+void specialized(Picks<bool> a, Picks<int *> b, Picks<int> c) {}
+template <class T> void open(Picks<T *> p, Picks<bool> q) {}
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -449,4 +456,13 @@ Later *later(Deferred<int> *);
 // CHECK-NEXT: 188:36: Deferred -> 191:27 in 186:8
 // CHECK-NEXT: 192:1: Later -> 190:7 in 192:8
 // CHECK-NEXT: 192:14: Deferred -> 191:27 in 192:8
+// CHECK-NEXT: 196:20: Picks -> 195:27
+// CHECK-NEXT: 197:27: Picks -> 195:27
+// CHECK-NEXT: 197:33: T -> 197:17 in 197:27
+// CHECK-NEXT: 198:18: Picks -> 196:20 in 198:6
+// CHECK-NEXT: 198:33: Picks -> 197:27 in 198:6
+// CHECK-NEXT: 198:49: Picks -> 195:27 in 198:6
+// CHECK-NEXT: 199:30: Picks -> 195:27 in 199:25
+// CHECK-NEXT: 199:36: T -> 199:17 in 199:25
+// CHECK-NEXT: 199:44: Picks -> 196:20 in 199:25
 // CHECK-NOT: {{.}}

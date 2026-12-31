@@ -305,6 +305,17 @@ void References::placeElement(const Cx &cx, SourceLoc loc, SourceLoc at) {
   }
 }
 
+void References::nameClass(const Cx &cx, SourceLoc loc, const Decl &c) {
+  named_classes.try_emplace(cx.errors->written(loc), &c);
+}
+
+// The explicit or partial specialization that the template-id at `loc` means, as clang has it; 0 if it is none.
+SourceLoc References::specializationAt(SourceLoc loc) const {
+  const auto it = named_classes.find(loc);
+  const DeclTree *const t = it != named_classes.end() ? treeOf(*it->second) : nullptr;
+  return t && specializations.contains(t) ? locOf(*t) : 0;
+}
+
 const Identifier *References::writtenName(const Function &f) {
   switch (f.function_kind) {
   case FunctionKind::Constructor:
@@ -363,7 +374,9 @@ void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, cons
   if (roles & Reference::Call && !n.isQualified() &&
       (is_chosen ? it->second.is_virtual : likely && isVirtualFunction(*likely)))
     roles |= Reference::Dynamic;
-  add(loc, n.id, is_chosen ? it->second.declared : likely ? declarationOf(*likely) : 0, roles);
+  // Where the arguments are dependent, the name is that of the primary template.
+  const SourceLoc special = n.has_args && !(mask & ~UsesFrame) ? specializationAt(loc) : 0;
+  add(loc, n.id, special ? special : is_chosen ? it->second.declared : likely ? declarationOf(*likely) : 0, roles);
 }
 
 // The function that an operator calls, unless that depends on the types of an instance.
