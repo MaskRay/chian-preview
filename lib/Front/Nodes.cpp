@@ -1272,7 +1272,8 @@ NodeId Nodes::subscript(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
   const bool is_swapped = cx.typeOf(a)->isInteger();
   if (is_swapped)
     std::swap(a, b);
-  if (!cx.typeOf(a)->isPointer() || !cx.typeOf(b)->isInteger())
+  const QualType index = cx.typeOf(b);
+  if (!cx.typeOf(a)->isPointer() || !index->isInteger() || (index->isEnum() && index->enumeration->is_scoped))
     return cx.fail(loc, cx.typeOf(a)->isPointer() ? "array subscript is not an integer"
                                                   : "subscripted value is not an array, pointer, or vector");
   const NodeId element = pointerAdd(cx, a, b, false, loc);

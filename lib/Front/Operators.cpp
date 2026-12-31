@@ -1761,8 +1761,10 @@ NodeId Operators::threeWay(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
       return is_object_pointer(x) && is_object_pointer(y) && compositePointer(cx, a, b, loc);
     if (!x->isReal() || !y->isReal())
       return false;
-    return x->isEnum() && y->isEnum() ? u.overloading.isSameUnqualified(x, y)
-                                      : !(x->isEnum() || y->isEnum()) || (x->isInteger() && y->isInteger());
+    if (x->isEnum() && y->isEnum())
+      return u.overloading.isSameUnqualified(x, y);
+    auto is_scoped = [](QualType t) { return t->isEnum() && t->enumeration->is_scoped; };
+    return !(x->isEnum() || y->isEnum()) || (x->isInteger() && y->isInteger() && !is_scoped(x) && !is_scoped(y));
   };
   if (!fits())
     return cx.failed()

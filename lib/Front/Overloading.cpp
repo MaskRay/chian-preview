@@ -1447,6 +1447,9 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
         a = userConversion(cx, args[i], params[i], is_logical);
       } else {
         a.standard = standardConversion(cx, args[i], params[i]);
+        // [conv.bool]: only where a condition is wanted.
+        if (const QualType from = cx.typeOf(args[i]); is_logical && from->kind == TypeKind::NullPtr)
+          a.standard = {.rank = StandardConversion::Conversion, .from = from, .to = params[i]};
         a.kind = a.standard ? Conversion::Standard : Conversion::None;
       }
       if (!a || a.is_ambiguous)
@@ -1491,14 +1494,16 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
   };
   if (op == Tok::Equal && cx.typeOf(args[0])->isRecord())
     return;
-  // With several conversions to numbers there are always types that they are equally good for.
+  // With several conversions to numbers there are always types that they are equally good for. Next to a pointer there
+  // is only ptrdiff_t.
   auto add_ambiguous = [&] {
     for (size_t i = 0; i != args.size(); ++i) {
       if (!cx.typeOf(args[i])->isRecord() ||
           std::ranges::count_if(i ? b : a, [](QualType t) { return t->isArithmetic(); }) < 2)
         continue;
       const auto same = std::ranges::find_if(candidates, [&](const Candidate &c) {
-        return !c.function && c.builtin[i]->isArithmetic() && !c.conversions[i].is_ambiguous;
+        return !c.function && !c.conversions[i].is_ambiguous && c.builtin[0]->isArithmetic() &&
+               (args.size() == 1 || c.builtin[1]->isArithmetic());
       });
       if (same == candidates.end())
         continue;
@@ -1548,7 +1553,8 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
                 (isSameUnqualified(y->params[0], x.element()) || isBaseOf(y->params[0], x.element())))
               add_candidate(own);
           } else if (is_comparison) {
-            if (!add_candidate(first) && !add_candidate(second) && x->isPointer() && y->isPointer())
+            if (!add_candidate(first) && !add_candidate(second) && x->isPointer() && y->isPointer() &&
+                x.element()->isFunction() == y.element()->isFunction())
               add_candidate(own);
           }
         } else if (op == Tok::Plus || op == Tok::Minus || op == Tok::LBracket || op == Tok::PlusEqual ||
