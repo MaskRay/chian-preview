@@ -131,7 +131,7 @@ add_library(lamvil-passes STATIC
   Passes/Memory.cpp
   Passes/MemoryRecords.cpp
   Passes/MergeAccesses.cpp
-  Passes/MergeNoReturn.cpp
+  Passes/MergeBlocks.cpp
   Passes/Pipeline.cpp
   Passes/ProtectStack.cpp
   Passes/RegisterPromotion.cpp

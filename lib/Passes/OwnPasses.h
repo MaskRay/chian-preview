@@ -105,14 +105,16 @@ public:
   bool run(Func &f);
 };
 
-// Merges blocks with the same ops that end in unreachable, such as failed asserts that were inlined.
-class MergeNoReturn : Pass {
+// Merges blocks with the same ops that go to the same place, such as failed asserts that were inlined and the arms of a
+// switch.
+class MergeBlocks : Pass {
   // The index of an op in its block.
   Vec<uint32_t, OpId> place;
 
   uint32_t key(const Func &f, OpId v, BlockId b) const;
   uint64_t hash(const Func &f, BlockId b);
   bool isEqual(const Func &f, BlockId x, BlockId y) const;
+  bool isReadOutside(const Func &f, BlockId b) const;
   void forgetVariables(Func &f, BlockId b, BlockId kept);
 
 public:

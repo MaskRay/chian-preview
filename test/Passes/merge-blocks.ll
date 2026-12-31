@@ -1,5 +1,5 @@
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=merge-noreturn -emit=ll %t.bc -o - | FileCheck %s
-; RUN: lamvil-bridge -verify -passes=merge-noreturn -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=DEBUG
+; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=merge-blocks -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=merge-blocks -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=DEBUG
 declare void @fail(ptr, i32) noreturn
 declare void @other(ptr, i32) noreturn
 declare void @use(i32)
@@ -141,6 +141,85 @@ p2:
   %e2 = extractvalue { ptr, i32 } %l2, 1
   call void @fail(ptr @a, i32 %e2)
   unreachable
+}
+
+; Arms with the same ops that go to the same place, with the same inputs of its phis. Two arms return.
+; CHECK-LABEL: define i32 @arms(
+; CHECK-NEXT:    switch i32 %0, label %[[END:.*]] [
+; CHECK-NEXT:      i32 1, label %[[A1:.*]]
+; CHECK-NEXT:      i32 2, label %[[A1]]
+; CHECK-NEXT:      i32 3, label %[[A3:.*]]
+; CHECK-NEXT:      i32 4, label %[[A4:.*]]
+; CHECK-NEXT:      i32 5, label %[[R:.*]]
+; CHECK-NEXT:      i32 6, label %[[R]]
+; CHECK-NEXT:    ]
+; CHECK:       [[A1]]:
+; CHECK-NEXT:    [[X1:%.*]] = add i32 %1, 1
+; CHECK-NEXT:    call void @use(i32 [[X1]])
+; CHECK-NEXT:    br label %[[END]]
+; CHECK:       [[A3]]:
+; CHECK-NEXT:    [[X3:%.*]] = add i32 %1, 1
+; CHECK:       [[A4]]:
+; CHECK-NEXT:    [[X4:%.*]] = add i32 %1, 1
+; CHECK:       [[R]]:
+; CHECK-NEXT:    [[X5:%.*]] = add i32 %1, 5
+; CHECK-NEXT:    ret i32 [[X5]]
+; CHECK:       [[END]]:
+; CHECK-NEXT:    phi i32 [ 0, %2 ], [ [[X1]], %[[A1]] ], [ [[X4]], %[[A4]] ], [ 7, %[[A3]] ]
+; CHECK-NEXT:    phi i32 [ 0, %2 ], [ 1, %[[A1]] ], [ 2, %[[A4]] ], [ 1, %[[A3]] ]
+define i32 @arms(i32 %0, i32 %1) {
+  switch i32 %0, label %end [ i32 1, label %a1
+                              i32 2, label %a2
+                              i32 3, label %a3
+                              i32 4, label %a4
+                              i32 5, label %r1
+                              i32 6, label %r2 ]
+a1:
+  %x1 = add i32 %1, 1
+  call void @use(i32 %x1)
+  br label %end
+a2:
+  %x2 = add i32 %1, 1
+  call void @use(i32 %x2)
+  br label %end
+a3:
+  %x3 = add i32 %1, 1
+  call void @use(i32 %x3)
+  br label %end
+a4:
+  %x4 = add i32 %1, 1
+  call void @use(i32 %x4)
+  br label %end
+r1:
+  %x5 = add i32 %1, 5
+  ret i32 %x5
+r2:
+  %x6 = add i32 %1, 5
+  ret i32 %x6
+end:
+  %p = phi i32 [ 0, %2 ], [ %x1, %a1 ], [ %x2, %a2 ], [ 7, %a3 ], [ %x4, %a4 ]
+  %q = phi i32 [ 0, %2 ], [ 1, %a1 ], [ 1, %a2 ], [ 1, %a3 ], [ 2, %a4 ]
+  %r = add i32 %p, %q
+  ret i32 %r
+}
+
+; The loop reads %x, which the block in front of it computes, not that of the block at its end.
+; CHECK-LABEL: define void @loop(
+; CHECK-COUNT-2: add i32 %0, 1
+; CHECK:       }
+define void @loop(i32 %0, i1 %1) {
+  br label %front
+front:
+  %x = add i32 %0, 1
+  br label %loop
+loop:
+  call void @use(i32 %x)
+  br i1 %1, label %latch, label %end
+latch:
+  %y = add i32 %0, 1
+  br label %loop
+end:
+  ret void
 }
 
 ; What a variable has in one of the blocks is not known in the merged one.

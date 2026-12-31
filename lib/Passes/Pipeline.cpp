@@ -110,9 +110,9 @@ constexpr NamedPass all_passes[] = {
     {"split-copies", run<SplitCopies>},
     {"memory-records", run<MemoryRecords>},
     {"merge-accesses", run<MergeAccesses>},
-    {"merge-noreturn",
+    {"merge-blocks",
      [](PassContext &c, Func &f) {
-       if (MergeNoReturn(c).run(f))
+       if (MergeBlocks(c).run(f))
          SimplifyCFG(c).run(f);
      }},
     {"convert-selects", run<ConvertSelects>},
@@ -208,7 +208,7 @@ std::string Pipeline::lowerCalls(uint32_t function) {
     runPass("simplifycfg", funcs[function]);
   if (std::string error = check(function, "lower-calls"); !error.empty())
     return error;
-  for (const std::string_view pass : {"merge-noreturn", "convert-selects", "memory-records"}) {
+  for (const std::string_view pass : {"merge-blocks", "convert-selects", "memory-records"}) {
     if (startRun(pass, function))
       runPass(pass, funcs[function]);
     if (std::string error = check(function, pass); !error.empty())

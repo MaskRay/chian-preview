@@ -1,4 +1,4 @@
-//===- MergeNoReturn.cpp - Merge equal blocks that do not return ----------===//
+//===- MergeBlocks.cpp - Merge equal blocks -----------------------------===//
 #include "Passes/OwnPasses.h"
 #include "Support/IdTable.h"
 #include <algorithm>
@@ -6,11 +6,11 @@
 namespace lamvil {
 // What an operand in `b` is to equal blocks: its place in the block or, from outside, the value itself. A value that
 // dominates two blocks also dominates the merged one.
-uint32_t MergeNoReturn::key(const Func &f, OpId v, BlockId b) const {
+uint32_t MergeBlocks::key(const Func &f, OpId v, BlockId b) const {
   return f[v].block == b ? ~place[v] : uint32_t(v);
 }
 
-uint64_t MergeNoReturn::hash(const Func &f, BlockId b) {
+uint64_t MergeBlocks::hash(const Func &f, BlockId b) {
   uint64_t h = 0;
   uint32_t n = 0;
   for (OpId op : f.ops(b)) {
@@ -21,10 +21,15 @@ uint64_t MergeNoReturn::hash(const Func &f, BlockId b) {
     for (OpId v : f.operands(op))
       h = hashFields(h, {{key(f, v, b)}});
   }
+  for (BlockId s : f.succs(b)) {
+    h = hashFields(h, {{uint32_t(s)}});
+    for (OpId phi : f.phis(s))
+      h = hashFields(h, {{key(f, f.operand(phi, f.predIndex(b, 0)), b)}});
+  }
   return h;
 }
 
-bool MergeNoReturn::isEqual(const Func &f, BlockId x, BlockId y) const {
+bool MergeBlocks::isEqual(const Func &f, BlockId x, BlockId y) const {
   OpId a = f.first(x), b = f.first(y);
   for (; a != OpId::None && b != OpId::None; a = f.next(a), b = f.next(b)) {
     const Op &p = f[a], &q = f[b];
@@ -37,11 +42,28 @@ bool MergeNoReturn::isEqual(const Func &f, BlockId x, BlockId y) const {
       if (key(f, f.operand(a, i), x) != key(f, f.operand(b, i), y))
         return false;
   }
-  return a == b;
+  if (a != b || !std::ranges::equal(f.succs(x), f.succs(y)))
+    return false;
+  for (BlockId s : f.succs(x))
+    for (OpId phi : f.phis(s))
+      if (key(f, f.operand(phi, f.predIndex(x, 0)), x) != key(f, f.operand(phi, f.predIndex(y, 0)), y))
+        return false;
+  return true;
+}
+
+// Whether something reads a value of `b` but `b` and the phis behind it: `b` then dominates its successor, and the block
+// that is equal is in a loop there.
+bool MergeBlocks::isReadOutside(const Func &f, BlockId b) const {
+  for (BlockId s : f.succs(b))
+    for (OpId op : f.ops(b))
+      for (UseRef u : f.uses(op))
+        if (f[u.user].block != b && !(f.isPhiOf(u.user, s) && u.n == f.predIndex(b, 0)))
+          return true;
+  return false;
 }
 
 // What variables of `b` have depends on the way to `kept`, the block of both.
-void MergeNoReturn::forgetVariables(Func &f, BlockId b, BlockId kept) {
+void MergeBlocks::forgetVariables(Func &f, BlockId b, BlockId kept) {
   Vec<DebugRecord> records;
   auto collect = [&](uint32_t list) {
     f.forEachRecord(list, [&](const DebugRecord &r) {
@@ -60,7 +82,7 @@ void MergeNoReturn::forgetVariables(Func &f, BlockId b, BlockId kept) {
   }
 }
 
-bool MergeNoReturn::run(Func &f) {
+bool MergeBlocks::run(Func &f) {
   struct Entry {
     uint64_t hash;
     BlockId block;
@@ -69,9 +91,11 @@ bool MergeNoReturn::run(Func &f) {
   Vec<Entry> entries;
   place.extend(temp, f.numOps());
   for (uint32_t i = 1; i < f.numBlocks(); ++i)
-    if (const BlockId b = BlockId(i); f.first(b) != OpId::None && f[f.last(b)].opc == Opcode::Unreachable &&
-                                      f[f.first(b)].opc != Opcode::Phi)
-      entries.push(temp, {hash(f, b), b});
+    if (const BlockId b = BlockId(i); f.first(b) != OpId::None && f[f.first(b)].opc != Opcode::Phi) {
+      const Opcode end = f[f.last(b)].opc;
+      if (end == Opcode::Unreachable || end == Opcode::Ret || (end == Opcode::Br && f.numPreds(f.succs(b)[0]) > 1))
+        entries.push(temp, {hash(f, b), b});
+    }
   if (entries.size() < 2)
     return false;
   std::ranges::sort(entries);
@@ -80,7 +104,8 @@ bool MergeNoReturn::run(Func &f) {
   for (const Entry &e : entries) {
     if (&e == kept)
       continue;
-    if (e.hash != kept->hash || !isEqual(f, kept->block, e.block)) {
+    if (e.hash != kept->hash || !isEqual(f, kept->block, e.block) || isReadOutside(f, kept->block) ||
+        isReadOutside(f, e.block)) {
       kept = &e;
       continue;
     }
@@ -94,6 +119,8 @@ bool MergeNoReturn::run(Func &f) {
       const BlockRange succs = f.succs(edge.block);
       is_decided |= std::ranges::all_of(succs, [&](BlockId s) { return s == succs[0]; });
     }
+    for (BlockId s : f.succs(e.block))
+      f.removePred(s, f.predIndex(e.block, 0));
     f.eraseBlock(e.block);
     changed = true;
   }
