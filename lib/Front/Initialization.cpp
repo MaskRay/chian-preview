@@ -1721,7 +1721,9 @@ Initialization::Narrowing Initialization::narrowing(const Cx &cx, NodeId e, Qual
   }
   if (isBitField(cx, e)) {
     const Field *f = as<Field>(cx.node(e).decl);
-    if (cx.node(e).is(NodeKind::Member) && f->bit_width + !isSigned(source) <= b)
+    const unsigned bits = target->isBool() ? 1 : b;
+    if (cx.node(e).is(NodeKind::Member) && (!isSigned(source) || isSigned(target)) &&
+        f->bit_width + (!isSigned(source) && isSigned(target)) <= bits)
       return Narrowing::None;
   }
   NodeId value = u.nodes.rvalue(cx, e);

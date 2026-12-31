@@ -216,3 +216,24 @@ struct T {
 };
 int i = f({.a = 1, .b = 2});
 } // namespace two_members_of_a_union
+namespace bitfield_narrowing {
+struct BF {
+  int s3 : 3;
+  int s8 : 8;
+  unsigned u1 : 1;
+  unsigned u2 : 2;
+  unsigned u7 : 7;
+  unsigned u8 : 8;
+};
+void check(BF bf) {
+  unsigned long a1{bf.s3}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'unsigned long' in initializer list}}
+  unsigned short a2{bf.s3}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'unsigned short' in initializer list}}
+  bool a3{bf.u1};
+  bool a4{bf.u2}; // expected-error {{non-constant-expression cannot be narrowed from type 'unsigned int' to 'bool' in initializer list}}
+  bool a5{bf.s3}; // expected-error {{non-constant-expression cannot be narrowed from type 'int' to 'bool' in initializer list}}
+  unsigned char a6{bf.u8};
+  signed char a7{bf.u8}; // expected-error {{non-constant-expression cannot be narrowed from type 'unsigned int' to 'signed char' in initializer list}}
+  signed char a8{bf.u7};
+  signed char a9{bf.s8};
+}
+} // namespace bitfield_narrowing
