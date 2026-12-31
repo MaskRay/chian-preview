@@ -147,3 +147,11 @@ D<With>::type with = D<With>().m();
 template <class T> concept HasM = requires(T t) { t.m(); };
 static_assert(HasM<D<With>> && !HasM<D<Without>>);
 } // namespace using_if_exists_test
+// The members decide for a destructor without an exception specification.
+struct ThrowingEnd { ~ThrowingEnd() noexcept(false); };
+struct QuietBase { virtual ~QuietBase(); };
+struct ImplicitEnd : QuietBase { ThrowingEnd t; }; // expected-error {{more lax}}
+struct WrittenEnd : QuietBase { ThrowingEnd t; ~WrittenEnd() override; }; // expected-error {{more lax}}
+struct QuietEnd : QuietBase { ThrowingEnd t; ~QuietEnd() noexcept; };
+template <class T> struct EndOf : QuietBase { T t; };
+EndOf<QuietBase> quiet_end;

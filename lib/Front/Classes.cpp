@@ -1365,6 +1365,15 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       !destructor.is_defaulted && destroysNoexcept(c))
     destructor.type = u.types.method(destructor.type, 0, 0, true);
   finishDefaulted(cx, destructor);
+  // findOverridden compares what is written. Without that the members decide.
+  const bool has_noexcept_base = destructor.is_virtual && std::ranges::any_of(c.bases, [](const BaseClass &b) {
+                                   const Function *f = b.record->destructor;
+                                   return f && f->is_virtual && f->type.isNoexcept();
+                                 });
+  if (has_noexcept_base && !destructor.is_deleted && !destructor.type.isNoexcept() && !hasOpenNoexcept(destructor) &&
+      !throwsMore(as<Fn>(destructor)) && !u.decls.isNoexcept(destructor) &&
+      !(cx.fail(destructor.loc, more_lax), cx.errors->goOn()))
+    return false;
   c.has_trivial_destructor = destructor.is_trivial && !destructor.is_deleted;
   auto count = [&](const Function &f) {
     (f.is_trivial ? c.trivial_members : c.nontrivial_members) |= bitOf(f.special);
