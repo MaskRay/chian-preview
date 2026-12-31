@@ -382,11 +382,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       }
       has_standard_dirs &= arg != "-nostdinc";
       has_cxx_dirs &= arg != "-nostdinc++";
-      if (arg.starts_with("-O"))
+      if (arg.starts_with("-O")) {
+        predefine.optimizes_size = isOneOf(arg, {"-Os", "-Oz"});
         lowering.opt_level = predefine.opt_level = arg == "-O0"                     ? 0
                                                    : arg == "-O"                    ? 1
                                                    : arg[2] >= '1' && arg[2] <= '9' ? arg[2] - '0'
                                                                                     : 2;
+      }
       predefine.pthread |= arg == "-pthread";
       if (arg == "-Wno-implicit-function-declaration" || arg == "-Wno-error=implicit-function-declaration" ||
           arg == "-Wno-implicit")

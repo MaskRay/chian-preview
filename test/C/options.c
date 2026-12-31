@@ -2,7 +2,7 @@
 // RUN: lamvil -fno-clang -O1 -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,NSW
 // Those that say what holds without them.
 // RUN: lamvil -fno-clang -std=iso9899:2024 -msse2 -fstrict-overflow -fno-fast-math -O1 -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,NSW
-// RUN: lamvil -fno-clang -std=c23 -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=C23
+// RUN: lamvil -fno-clang -std=c23 -Os -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=C23
 // RUN: lamvil -fno-clang -O1 -fwrapv -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,WRAP
 // RUN: lamvil -fno-clang -O2 -fno-inline -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NOINLINE --implicit-check-not=always
 // RUN: echo __NO_INLINE__ | lamvil -fno-clang -E -P -O2 -fno-inline -x c - | grep -x 1
@@ -29,7 +29,7 @@
 // FAST: stats	front end: -ffast-math	1
 // FINAL: options.c: -ffast-math is not supported yet
 // M32: error: -m32 is not supported yet
-#if __STDC_VERSION__ >= 202311
+#if __STDC_VERSION__ >= 202311 && defined __OPTIMIZE_SIZE__
 // Internal, unlike a const variable.
 // C23-DAG: r constant
 // C23-DAG: R variable

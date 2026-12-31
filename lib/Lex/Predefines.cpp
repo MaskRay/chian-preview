@@ -721,6 +721,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__OPTIMIZE__ 1");
   if (o.no_inline)
     define("__NO_INLINE__ 1");
+  if (o.optimizes_size)
+    define("__OPTIMIZE_SIZE__ 1");
   define(o.fast_math ? "__FINITE_MATH_ONLY__ 1" : "__FINITE_MATH_ONLY__ 0");
   if (o.fast_math)
     define("__FAST_MATH__ 1");
