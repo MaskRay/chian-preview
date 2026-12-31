@@ -129,9 +129,12 @@ bool Parser::wait() {
   const bool is_variable = e.shape == hir::OutlineEntry::Variable;
   if (is_variable)
     attributes = outliner.emissionAttributes(e);
+  // An "extern inline" definition with gnu_inline, as glibc has with optimization, emits nothing and is only needed
+  // for uses.
+  const bool is_inline_only = attributes == hir::Outliner::GnuInline && e.is_extern && e.is_inline && e.has_body;
   if ((e.shape == hir::OutlineEntry::Function || is_variable) &&
       (u.emitted_names.contains(e.name) ||
-       ((!lang.isCXX() || attributes & hir::Outliner::ChangesEmission) && isKnown(e.name))))
+       (((!lang.isCXX() && !is_inline_only) || attributes & hir::Outliner::ChangesEmission) && isKnown(e.name))))
     return false;
   e.pack = pack, e.visibility = visibility, e.pushed_attributes = pushed_attributes;
   e.is_extern_c = is_extern_c, e.is_single_linkage = is_single_linkage;
@@ -170,6 +173,8 @@ bool Parser::wait() {
   w.states.push({u.num_orders + 1});
   u.num_orders += ordersOfAll(e.end - e.token);
   w.outline.wait(key);
+  if (is_inline_only && !lang.isCXX())
+    u.inline_only_names.push_back(e.name);
   for (const std::vector<Identifier *> &list : {others, mentioned})
     for (const Identifier *id : list)
       w.outline.wait(id);

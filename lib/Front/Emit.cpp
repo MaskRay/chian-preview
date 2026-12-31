@@ -400,6 +400,12 @@ void Unit::finishC() {
   // A definition may use others that come before or after it.
   for (bool has_changed = true; has_changed && !hasErrors() && !loud.has_failed;) {
     has_changed = client.defineVariables(unit);
+    for (Identifier *&name : inline_only_names)
+      if (const Symbol *s = name ? global.findKnown(name) : nullptr;
+          s && s->entity && s->entity->kind == DeclKind::Function && as<Entity>(s->entity)->is_used) {
+        global.find(name);
+        name = nullptr, has_changed = true;
+      }
     for (Fn *f : deferred) {
       if (f->is_emitted || !(f->is_used || emission.isEmittedAtOnce(*f)) ||
           (f->is_available_externally && !options.inline_definitions && !f->attrs.always_inline))

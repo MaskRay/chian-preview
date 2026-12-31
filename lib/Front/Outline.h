@@ -85,8 +85,8 @@ public:
   // Of a namespace: whether nothing happens if nobody ever uses the name.
   // `attributes` gets emissionAttributes() of a function.
   bool mayWait(const OutlineEntry &e, uint8_t *attributes = nullptr) const;
-  // Attributes that define or keep something, and those that change how a definition is emitted.
-  enum : uint8_t { Defines = 1, ChangesEmission = 2 };
+  // Attributes that define or keep something, those that change how a definition is emitted, and gnu_inline.
+  enum : uint8_t { Defines = 1, ChangesEmission = 2, GnuInline = 4 };
   // Which of these the declaration mentions outside of braces.
   uint8_t emissionAttributes(const OutlineEntry &e) const;
 };

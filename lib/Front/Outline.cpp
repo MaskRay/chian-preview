@@ -8,6 +8,7 @@ uint8_t Outliner::emissionAttributes(const OutlineEntry &e) const {
   static constexpr std::pair<std::string_view, uint8_t> names[] = {{"alias", Defines},
                                                                    {"constructor", Defines},
                                                                    {"destructor", Defines},
+                                                                   {"gnu_inline", GnuInline},
                                                                    {"ifunc", Defines},
                                                                    {"retain", Defines},
                                                                    {"used", Defines | ChangesEmission},

@@ -1419,6 +1419,9 @@ public:
   std::unordered_set<const Identifier *> class_templates;
   // Functions that an attribute says to emit: what declares them again does not wait.
   std::unordered_set<const Identifier *> emitted_names;
+  // In C: names of "extern inline" gnu_inline definitions that waited. A use in front of one, in code that waited too,
+  // does not read it.
+  std::vector<Identifier *> inline_only_names;
   std::deque<Waiting> waiting_names;
   size_t num_read = 0;
   // Calls `fn` with a parser that sees what is declared up to `order`.
