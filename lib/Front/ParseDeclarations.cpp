@@ -864,10 +864,15 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       if (lang.isCXX() && !isLocalScope())
         for (const Token *p = t; !p->is(Tok::Semi) && !p->is(Tok::LBrace) && !p->is(Tok::Equal) && !p->is(Tok::Comma) &&
                                  !p->is(Tok::Eof) && !p->is(Tok::RParen) && !p->is(Tok::RBrace) && !p->is(Tok::Colon);
-             p = after(p))
+             p = after(p)) {
+          // The comma in A<T, U>::f(auto) ends no declarator.
+          if (p->is(Tok::Less) && p != t && p[-1].is(Tok::Identifier))
+            if (const Token *const behind = afterArgs(p))
+              p = behind - 1;
           if (p->is(Tok::LParen) && (p == t || (!p[-1].is(Tok::Decltype) && !p[-1].is(Tok::Noexcept))))
             for (const Token *q = p + 1; !q->is(Tok::RParen) && !q->is(Tok::Eof); q = after(q))
               has_auto |= q->is(Tok::Auto);
+        }
       // The lists of a member that is defined outside of its class can all be those of classes.
       for (bool is_new = own.empty() || own.back().params.empty(), is_again = has_auto; is_again;) {
         is_again = false, params.clear();

@@ -287,7 +287,17 @@ template <class T> void A<T>::f(Tiny auto) { printf("Tiny "); }
 template <class T> template <class U> void A<T>::f(U *, auto) { printf("U * "); }
 template <class T> constexpr auto A<T>::g(auto... x) { return sizeof...(x); }
 template <class T> void A<T>::B::h(auto, T) { printf("h\n"); }
-void run() { A<int> a(1.5); a.f(1), a.f(1.5), a.f('a'), a.f(&a, 1); static_assert(a.g(1, 2) == 2); A<int>::B().h('a', 1); }
+// The comma in the arguments of the class ends no declarator.
+template <class T, int N> struct Two {
+  int f(auto);
+  template <class U> static int g(U, Tiny auto...);
+  int operator()(auto) const;
+};
+template <class T, int N> int Two<T, N>::f(auto x) { return N + sizeof(x); }
+template <class T, int N> template <class U> int Two<T, N>::g(U, Tiny auto... x) { return N + sizeof...(x); }
+template <class T, int N> int Two<T, N>::operator()(auto x) const { return N * x; }
+void run() { A<int> a(1.5); a.f(1), a.f(1.5), a.f('a'), a.f(&a, 1); static_assert(a.g(1, 2) == 2); A<int>::B().h('a', 1);
+  Two<int, 5> t; printf("%d %d %d\n", t.f('a'), t.g(1, 'a', 'b'), t(3)); }
 } // namespace outside
 int main() {
   functions::run();
