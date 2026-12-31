@@ -110,12 +110,12 @@ int ends(int c, int *a) {
 // CHECK:        DW_OP_implicit_value 0x4 0x00 0x00 0x00 0x3f)
 // CHECK:      DW_AT_name ("s")
 // CHECK:        DW_OP_piece 0x4, DW_OP_piece 0x4, {{.*}}, DW_OP_piece 0x8
-// The parameter of an inlined call has places in the call.
+// The parameter of an inlined call has one place in the whole call.
 // CHECK:      DW_TAG_inlined_subroutine
 // CHECK-NEXT: DW_AT_abstract_origin ({{.*}} "twice")
 // CHECK:      DW_TAG_formal_parameter
 // CHECK-NEXT: DW_AT_abstract_origin ({{.*}} "a")
-// CHECK-NEXT: DW_AT_location (indexed
+// CHECK-NEXT: DW_AT_location (DW_OP_fbreg -{{[0-9]+}})
 // In the loop, one member is elsewhere. Behind it, the variable is in memory as a whole.
 // CHECK:      DW_AT_name ("whole")
 // CHECK:        DW_OP_fbreg [[WHOLE:-[0-9]+]]{{$}}

@@ -23,7 +23,7 @@ int second(int n) {
 // ADDR-NEXT: {{ }}30000000 00000000 d8000000 00000000
 
 // CHECK:      DW_AT_name ("second")
-// CHECK:      DW_AT_frame_base (DW_OP_reg29)
+// CHECK:      DW_AT_frame_base (DW_OP_reg29{{.*}})
 // CHECK:      DW_AT_name ("n")
 // CHECK:        DW_OP_reg0
 // dsymutil would not move the address of `array` here.

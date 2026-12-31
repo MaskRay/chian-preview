@@ -297,6 +297,10 @@ class DebugInfoWriter {
   void describePlace(ByteWriter &out, const VariablePlace &p);
   void describePlaces(ByteWriter &out, std::span<const VariablePlace *const> pieces);
   void writePlaces(std::span<const VariablePlace> all, uint32_t sequence);
+  // Of the scope whose variables are written: where its first range begins and its last one ends.
+  struct {
+    uint32_t begin, end;
+  } extent = {};
   void writeEntry(uint32_t entry);
   void writeChildren(uint32_t entry);
 
@@ -602,6 +606,10 @@ void DebugInfoWriter::writeScope(uint32_t scope, uint32_t sequence, bool has_ori
   for (uint32_t c = first_child[s.entry]; c; c = next_sibling[c]) {
     if (!is_needed[c] || m.debug_entries[c].kind == Entry::Block)
       continue;
+    // A class before this one can have written functions of its own.
+    extent = {0, w.sequences[sequence].size};
+    if (s.last_range)
+      extent = {ranges[ranges[s.last_range].next].begin, ranges[s.last_range].end};
     if (!has_origin)
       writeEntry(c);
     else if (!placesOf(s.call, c).empty())
@@ -740,10 +748,11 @@ void DebugInfoWriter::writePlaces(std::span<const VariablePlace> all, uint32_t s
   ByteWriter location;
   // The places at the offset where a range begins.
   OwnedVec<const VariablePlace *> pieces;
-  if (std::ranges::all_of(all, [](const VariablePlace &p) { return p.end == VariablePlace::whole_function; }) &&
-      std::ranges::all_of(all, [](const VariablePlace &p) { return !p.begin; })) {
+  if (std::ranges::all_of(all,
+                          [&](const VariablePlace &p) { return p.begin <= extent.begin && p.end >= extent.end; })) {
     for (const VariablePlace &p : all)
       pieces.push(&p);
+    std::ranges::sort(pieces, {}, &VariablePlace::fragment_begin);
     describePlaces(location, {pieces.begin(), pieces.size()});
     if (location.size())
       expression(at_location, location);
