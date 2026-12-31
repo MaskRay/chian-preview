@@ -934,6 +934,37 @@ define i1 @compare_memory(ptr %0, ptr %1, ptr %2) {
   ret i1 %x
 }
 
+; Whether at most one bit is set can be told without counting the bits.
+; CHECK-LABEL: @one_bit
+; CHECK-NEXT:  [[A:%.*]] = add i64 %0, -1
+; CHECK-NEXT:  [[B:%.*]] = xor i64 %0, [[A]]
+; CHECK-NEXT:  icmp ugt i64 [[B]], [[A]]
+; CHECK:       [[N:%.*]] = call i32 @llvm.ctpop.i32(i32 %1)
+; CHECK-NEXT:  [[C:%.*]] = add i32 %1, -1
+; CHECK-NEXT:  [[D:%.*]] = xor i32 %1, [[C]]
+; CHECK-NEXT:  icmp ule i32 [[D]], [[C]]
+; CHECK:       [[E:%.*]] = and i64 %0
+; CHECK-NEXT:  icmp eq i64 [[E]], 0
+; CHECK:       [[F:%.*]] = and i32 %1
+; CHECK-NEXT:  icmp ne i32 [[F]], 0
+; CHECK:       icmp eq i32 [[N]], 2
+define void @one_bit(i64 %0, i32 %1, ptr %2) {
+  %a = call i64 @llvm.ctpop.i64(i64 %0)
+  %b = trunc i64 %a to i32
+  %c = icmp eq i32 %b, 1
+  store i1 %c, ptr %2
+  %d = call i32 @llvm.ctpop.i32(i32 %1)
+  %e = icmp ne i32 %d, 1
+  store i1 %e, ptr %2
+  %f = icmp slt i32 %b, 2
+  store i1 %f, ptr %2
+  %g = icmp ugt i32 %d, 1
+  store i1 %g, ptr %2
+  %h = icmp eq i32 %d, 2
+  store i1 %h, ptr %2
+  ret void
+}
+
 ; CHECK-LABEL: @copy_string
 ; CHECK-NEXT:  call void @llvm.memcpy{{.*}}(ptr align 1 %0, ptr align 1 @sevens, i64 7, i1 false)
 ; CHECK-NEXT:  ret ptr %0

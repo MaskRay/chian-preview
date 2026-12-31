@@ -360,6 +360,7 @@ private:
   bool foldFloat(Func &f, OpId op);
   bool foldMemcmp(Func &f, OpId op);
   bool foldMoreICmp(Func &f, OpId op, uint64_t c);
+  bool foldPopCount(Func &f, OpId op, uint64_t c);
   bool extendBefore(Func &f, OpId op);
   bool foldMore(Func &f, OpId op);
 };

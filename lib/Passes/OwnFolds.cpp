@@ -390,8 +390,33 @@ bool InstCombine::foldMemcmp(Func &f, OpId op) {
   return change(f, op, CompareMemory, Opcode::ZExt, 0, {differs});
 }
 
+// Compare x and x - 1 instead of counting all bits of x, if `op` compares the
+// count with 1 or tells 0 and 1 from larger counts.
+bool InstCombine::foldPopCount(Func &f, OpId op, uint64_t c) {
+  const Pred p = getPred(f[op]);
+  OpId count = f.operand(op, 0);
+  while ((f[count].opc == Opcode::Trunc || f[count].opc == Opcode::ZExt) && width(f, count) >= 8)
+    count = f.operand(count, 0);
+  if (f[count].opc != Opcode::Call || m.calls[f[count].extra].kind != Intrinsic::Ctpop)
+    return false;
+  const bool is_less = (p == Pred::ULT || p == Pred::SLT) && c == 2;
+  const bool is_more = (p == Pred::UGT || p == Pred::SGT) && c == 1;
+  if (!is_less && !is_more && !(isEquality(p) && c == 1))
+    return false;
+  const OpId x = f.operand(count, 0);
+  const TypeId type = f[x].type;
+  const OpId below = f.insert(op, Opcode::Add, type, 0, {x, getInt(f, type, lowBits(width(f, x)))});
+  if (is_less || is_more)
+    return change(f, op, ComparePopCount, Opcode::ICmp, predFlags(is_less ? Pred::EQ : Pred::NE),
+                  {f.insert(op, Opcode::And, type, 0, {x, below}), getInt(f, type, 0)});
+  return change(f, op, ComparePopCount, Opcode::ICmp, predFlags(p == Pred::EQ ? Pred::UGT : Pred::ULE),
+                {f.insert(op, Opcode::Xor, type, 0, {x, below}), below});
+}
+
 // An integer compared to the constant `c`.
 bool InstCombine::foldMoreICmp(Func &f, OpId op, uint64_t c) {
+  if (foldPopCount(f, op, c))
+    return true;
   const Pred p = getPred(f[op]);
   const OpId x = f.operand(op, 0);
   const Op def = f[x];
