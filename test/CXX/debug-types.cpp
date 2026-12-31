@@ -56,7 +56,9 @@ double g() { return hidden.as(1.5) + hidden.count; }
 // CHECK:      DW_AT_type ({{.*}} "int &&")
 // CHECK:      DW_AT_name ("operator()")
 // CHECK:      DW_AT_name ("this")
-// CHECK:      DW_AT_artificial
+// CHECK-NEXT: DW_AT_type
+// CHECK-NEXT: DW_AT_location
+// CHECK-NEXT: DW_AT_artificial
 // CHECK:      DW_TAG_member
 // CHECK-NEXT: DW_AT_name ("local")
 // CHECK:      DW_TAG_member
