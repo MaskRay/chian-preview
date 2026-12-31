@@ -108,7 +108,10 @@ template <int N> struct V { static constexpr int v = N; };
 int a = V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<nope>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v; // expected-error {{use of undeclared identifier 'nope'}}
 int b = V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<1, 2>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v; // expected-error {{too many template arguments}}
 } // namespace nested
-// A declaration of a system header that waits is outlined, which skips the brackets behind __attribute__ and catch;
-// they need not be there. Nothing reads it, so there may be no error.
-// RUN: printf '# 1 "s.h" 1 3\nstruct S { int f() __attribute__; };\ntemplate <class T> void g() try {} catch ;\n' > %t.cpp
-// RUN: lamvil++ -fno-clang -fsyntax-only %t.cpp 2>/dev/null || test $? = 1
+// A declaration of a system header that waits is outlined, which skips brackets: those behind __attribute__ and catch
+// need not be there, and one that is not closed ends behind the declaration. Nothing reads these, so the error behind
+// them makes the exit status certain.
+// RUN: printf '# 1 "s.h" 1 3\nstruct S { int f() __attribute__; };\ntemplate <class T> void g() try {} catch ;\n# 1 "m.cpp" 2\nint y = nope;\n' > %t.cpp
+// RUN: not lamvil++ -fno-clang -fsyntax-only %t.cpp 2>/dev/null
+// RUN: printf '# 1 "t.h" 1 3\n  T&operator{(;Z\n' > %t.open.cpp
+// RUN: not lamvil++ -fno-clang -fsyntax-only %t.open.cpp 2>/dev/null

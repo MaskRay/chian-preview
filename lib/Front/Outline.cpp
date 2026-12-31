@@ -16,12 +16,12 @@ uint8_t Outliner::emissionAttributes(const Token *begin, const Token *end) const
                                                                    {"weak", ChangesEmission},
                                                                    {"weakref", Defines}};
   uint8_t found = 0;
-  for (const Token *p = begin; p != end; ++p)
+  for (const Token *p = begin; p < end; ++p)
     if (p->is(Tok::LBrace)) {
       p = afterBracket(p) - 1;
     } else if (p->is(Tok::Attribute) || (p->is(Tok::LBracket) && p[1].is(Tok::LBracket))) {
       const Token *const close = afterBracket(p->is(Tok::Attribute) ? p + 1 : p) - 1;
-      for (; p != close; ++p)
+      for (; p < close; ++p)
         if (p->is(Tok::Identifier)) {
           std::string_view name = p->ident->name;
           if (name.starts_with("__") && name.ends_with("__") && name.size() > 4)
@@ -702,11 +702,11 @@ void Outliner::findNames(const OutlineEntry &e, std::vector<Identifier *> &names
       ++p;
     if (p == end)
       return;
-    for (const Token *close = afterBracket(p) - 1; p != close;) {
+    for (const Token *close = afterBracket(p) - 1; p < close;) {
       ++p;
       if (p->is(Tok::Identifier))
         names.push_back(p->ident);
-      while (p != close && !p->is(Tok::Comma))
+      while (p < close && !p->is(Tok::Comma))
         p = p->is(Tok::LParen) || p->is(Tok::LBrace) ? afterBracket(p) : p + 1;
     }
     return;
@@ -747,11 +747,11 @@ void Outliner::findNamesInC(const OutlineEntry &e, std::vector<Identifier *> &na
     }
     if (!is_enum || !q->is(Tok::LBrace))
       continue;
-    for (const Token *const close = afterBracket(q) - 1; q != close;) {
+    for (const Token *const close = afterBracket(q) - 1; q < close;) {
       ++q;
       if (q->is(Tok::Identifier))
         names.push_back(q->ident);
-      while (q != close && !q->is(Tok::Comma))
+      while (q < close && !q->is(Tok::Comma))
         q = q->is(Tok::LParen) || q->is(Tok::LBrace) ? afterBracket(q) : q + 1;
     }
   }
