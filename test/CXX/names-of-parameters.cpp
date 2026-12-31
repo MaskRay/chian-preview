@@ -10,7 +10,19 @@ template <class T> int size(T x, char (*p)[sizeof(x)]) { return 1; }
 template <class T> void quiet(T x) noexcept(noexcept(x + 1)) {}
 struct M { template <class T> int m(T x, decltype(x) y) const { return 1; } };
 template <class T> int twice(T x, decltype(x) y, decltype(y) z) { return 1; }
+// The name of a function counts its list, too: in what the function holds, and in its clauses.
+template <class F> void apply(F f) { f(); }
+template <class T> auto holds(T x) -> decltype(x + 1) { apply([] {}); return x; }
+template <class T> requires requires(T t) { t + 1; } void head(T) { apply([] {}); }
+template <class T>
+void behind(T x) requires requires(const T t) { t + x; static_cast<void (*)(decltype(t), decltype(x))>(nullptr); } {
+  apply([] {});
+}
+template <class T, class U> concept Same = __is_same(T, U);
+template <bool> struct S {};
+template <class T> void among(T x, S<requires(T t) { { t + x } -> Same<decltype(x + t)>; }> *) { apply([] {}); }
 int g() { return 1; }
 int h(int) { return 2; }
 int main() {
-  second(1, 2); result(1); both(1, 2); pointer(g, h == nullptr ? nullptr : h); inner<int>(1, nullptr); trailing(1); size(1, (char (*)[4])nullptr); quiet(1); M().m(1, 2); twice(1, 2, 3); }
+  second(1, 2); result(1); both(1, 2); pointer(g, h == nullptr ? nullptr : h); inner<int>(1, nullptr); trailing(1); size(1, (char (*)[4])nullptr); quiet(1); M().m(1, 2); twice(1, 2, 3);
+  holds(1); head(1); behind(1); among(1, nullptr); }

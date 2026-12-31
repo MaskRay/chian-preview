@@ -15,9 +15,12 @@ struct Adjustment {
 struct EncodedPart {
   std::string_view text;
   TemplateArg arg;
-  // For a parameter of a function, whose text is what follows "fp" or "fL0p": Variable::list_depth, less the lists of
-  // the expression around it.
+  // For a parameter of a function or of a requires expression, whose text is what follows "fp" or "fL0p".
   bool is_param = false;
+  // The list of a requires expression counts as that of a function: before its types, before its requirements, and
+  // behind them.
+  enum class List : uint8_t { None, Open, Suffix, Close } list = List::None;
+  // Of the parameter: Variable::list_depth.
   int list_depth = 0;
   // The template that the text names, maybe with its scope or with others, or an identifier for the characters of a
   // literal, which names do not have. Expressions are equal if these are.

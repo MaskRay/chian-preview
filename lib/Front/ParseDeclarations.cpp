@@ -923,6 +923,8 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       next();
       const Restore<Scope *> params_scope(scope, d.function->params_scope);
       const Restore<FunctionTree *> own_function(function, d.function);
+      // As clang counts them, the parameters of a requirement here are inside of the function's list.
+      const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
       ExprTree *e = parseConstraint();
       if (!e)
         return;

@@ -11,11 +11,6 @@ class Encoder {
   using Parts = std::vector<EncodedPart>;
   Unit &u;
   Cx cx;
-  // Of a requires clause before the parameters of the function.
-  const bool is_clause;
-  // The requires expressions around, and the number of those that have a list of parameters.
-  std::vector<const RequiresTree *> requirement_lists{};
-  uint32_t num_lists = 0;
 
   static void add(Parts &to, const Parts &more) { to.insert(to.end(), more.begin(), more.end()); }
   static EncodedPart part(const TemplateArg &a) { return {{}, a}; }
@@ -63,7 +58,7 @@ public:
   // Something has no encoding.
   bool has_failed = false;
 
-  Encoder(Unit &u, const Cx &cx, bool is_clause) : u(u), cx(cx), is_clause(is_clause) {}
+  Encoder(Unit &u, const Cx &cx) : u(u), cx(cx) {}
   Parts expression(const ExprTree &e);
   void argument(Parts &to, const TemplateArg &a);
   Parts typeConstraint(const NameTree &n);
@@ -249,7 +244,7 @@ std::vector<EncodedPart> Encoder::functionParam(const Variable &v, unsigned qual
   std::string text = quals & QualType::Volatile ? "V" : "";
   text += quals & QualType::Const ? "K" : "";
   EncodedPart e = part(text + indexText(v.local_number));
-  e.is_param = true, e.list_depth = int(v.list_depth) - int(num_lists);
+  e.is_param = true, e.list_depth = int(v.list_depth);
   return {e};
 }
 
@@ -262,17 +257,21 @@ std::vector<EncodedPart> Encoder::requirements(const RequiresTree &r) {
     return fail();
   cx = inner;
   Parts all{part(r.has_params ? "rQ" : "rq")};
-  requirement_lists.push_back(&r), num_lists += r.has_params;
+  if (r.has_params)
+    all.back().list = EncodedPart::List::Open;
   for (const Var *p : params)
     all.push_back(part(TemplateArg::ofType(p->type.unqualified())));
-  if (r.has_params)
+  if (r.has_params) {
     all.push_back(part(params.empty() ? "v_" : "_"));
+    all.back().list = EncodedPart::List::Suffix;
+  }
   for (const Requirement &q : r.requirements)
     if (!has_failed)
       add(all, requirement(q));
-  requirement_lists.pop_back(), num_lists -= r.has_params;
   cx = outer;
   all.push_back(part("E"));
+  if (r.has_params)
+    all.back().list = EncodedPart::List::Close;
   return all;
 }
 
@@ -451,13 +450,6 @@ std::vector<EncodedPart> Encoder::plainName(const NameTree &n) {
   }
   if (s->kind != SymbolKind::Variable || !s->is_local)
     return {};
-  for (const RequiresTree *r : requirement_lists)
-    if (r->tree == s->function())
-      for (uint32_t i = 0; i != r->params.size(); ++i)
-        if (r->params[i]->symbol == s) {
-          const uint32_t depth = num_lists - !is_clause;
-          return {part((depth ? "fL" + std::to_string(depth - 1) + 'p' : "fp") + indexText(i))};
-        }
   bool is_overloaded = false;
   const Decl *d = declOf(n, is_overloaded);
   if (!d || d->kind == DeclKind::Pack)
@@ -742,7 +734,7 @@ TemplateArg Encoding::unknown(const Cx &cx, const Extent &extent, DepthMask mask
   const std::string name = "unknown_" + std::to_string(hash) + '_' + std::to_string(place.line) + '_' +
                            std::to_string(place.column) +
                            (cx.pack_index < 0 ? "" : '_' + std::to_string(cx.pack_index));
-  Encoder encoder(u, cx, /*is_clause=*/false);
+  Encoder encoder(u, cx);
   std::vector<EncodedPart> parts{{u.arena.save("u" + std::to_string(name.size()) + name), {}}};
   for (const Env *env = cx.env; env; env = env->outer)
     if (env->kind == Env::Args && (mask & listAt(env->depth)))
@@ -757,14 +749,14 @@ TemplateArg Encoding::unknown(const Cx &cx, const Extent &extent, DepthMask mask
 }
 
 // Encodes an expression in a Cx for operands that are not evaluated. False if something has no encoding.
-static bool encode(Unit &u, const Cx &outer, const ExprTree &e, bool is_clause, std::vector<EncodedPart> &out) {
+static bool encode(Unit &u, const Cx &outer, const ExprTree &e, std::vector<EncodedPart> &out) {
   Errors quiet(u);
   Scratch scratch;
   Cx cx = outer.unevaluated();
   cx.errors = &quiet, cx.state = &scratch.state;
   // The parameters of the function around keep their numbers.
   scratch.state.function = outer.state ? outer.function() : nullptr;
-  Encoder encoder(u, cx, is_clause);
+  Encoder encoder(u, cx);
   const size_t num_instances = u.instances.size();
   out = encoder.expression(e);
   // To write a name down is no reason to complete an instance.
@@ -783,7 +775,7 @@ TemplateArg Encoding::of(const Cx &cx, const ExprTree &tree) {
       n && n->symbol && n->symbol->kind == SymbolKind::ValueParam && u.templates.argOfParam(cx, *n->symbol, a))
     return a;
   std::vector<EncodedPart> parts;
-  if (!encode(u, cx, *e, /*is_clause=*/false, parts))
+  if (!encode(u, cx, *e, parts))
     return unknown(cx, e->extent, e->mask);
   a = {};
   a.kind = TemplateArg::Tokens;
@@ -819,13 +811,13 @@ QualType Encoding::typeOf(const Cx &cx, const TypeTree &t) {
     Cx pattern = cx.withPack(-1);
     pattern.errors = &quiet;
     const QualType element = u.type_trees.of(pattern, *t.element);
-    if (!element || !encode(u, cx, *t.value, /*is_clause=*/false, parts))
+    if (!element || !encode(u, cx, *t.value, parts))
       return opaque(t.extent, t.mask);
     parts.insert(parts.begin(), {{"Dy", {}}, {{}, TemplateArg::ofType(element)}});
   } else {
     const bool is_parenthesized = t.value->kind == ExprKind::Paren;
     kind += is_parenthesized ? "(" : "";
-    if (!encode(u, cx, *t.value, /*is_clause=*/false, parts))
+    if (!encode(u, cx, *t.value, parts))
       return opaque(t.value->extent, t.value->mask);
     // The mangler does not see that decltype((x)) is no decltype(x).
     if (is_parenthesized && t.kind == TypeTreeKind::Decltype)
@@ -912,9 +904,9 @@ void Encoding::encodeConstraints(Fn &f, Tmpl *t) {
   t = open.tmpl;
   Errors quiet(u);
   Scratch scratch;
-  auto encoded = [&](const Cx &cx, const ExprTree &e, bool is_clause) {
+  auto encoded = [&](const Cx &cx, const ExprTree &e) {
     std::vector<EncodedPart> parts;
-    if (!encode(u, cx, e, is_clause, parts))
+    if (!encode(u, cx, e, parts))
       parts.clear();
     return EncodedText{u.arena.copy(std::span<const EncodedPart>(parts))};
   };
@@ -932,10 +924,10 @@ void Encoding::encodeConstraints(Fn &f, Tmpl *t) {
       }
     c->params = u.arena.copy(std::span<const TemplateParam>(params));
     if (const ExprTree *clause = t->tree->requires_clause)
-      c->clause = encoded(cx, *clause, true);
+      c->clause = encoded(cx, *clause);
   }
   if (const ExprTree *clause = Templates::clauseOf(*own))
-    c->trailing_clause = encoded(cx, *clause, false);
+    c->trailing_clause = encoded(cx, *clause);
 }
 
 void Encoding::constraintsOf(const Entity &entity) {

@@ -365,7 +365,8 @@ class Mangler {
   uint32_t num_outer_lists = 0;
   // The next type is that of an array in the argument of a template, whose elements have no qualifiers.
   bool drops_quals = false;
-  // The function types around what is written, and whether it is in the result of the innermost one.
+  // The function types around what is written, and whether it is in the result of the innermost one, or behind its
+  // parameters.
   int function_depth = 0;
   bool is_in_result = false;
   // Of the constraints that are written.
@@ -574,13 +575,10 @@ void Mangler::declaration(const TemplateParam &p) {
 
 void Mangler::constraint(const TemplateParam &p) {
   const bool outer = std::exchange(shows_lists, true);
-  // It is inside of the function that it names parameters of.
-  ++function_depth;
   if (p.concept_args.empty())
     name(*p.concept_decl);
   else
     typeConstraint(*p.concept_decl, p.concept_args);
-  --function_depth;
   shows_lists = outer;
 }
 
@@ -1319,6 +1317,8 @@ void Mangler::templateParam(uint64_t n) {
 }
 
 void Mangler::encodedText(const EncodedText &e) {
+  const bool outer = is_in_result;
+  unsigned num_lists = 0;
   for (const EncodedPart &p : e.parts)
     if (p.arg.kind == TemplateArg::Tokens)
       expression(p.arg);
@@ -1332,8 +1332,15 @@ void Mangler::encodedText(const EncodedText &e) {
     else if (p.is_param) {
       const int nesting = function_depth - is_in_result - p.list_depth;
       out += nesting > 0 ? "fL" + std::to_string(nesting - 1) + "p" : "fp", out += p.text;
-    } else
+    } else {
+      if (p.list == EncodedPart::List::Open)
+        ++function_depth, ++num_lists, is_in_result = false;
+      else if (p.list == EncodedPart::List::Suffix)
+        is_in_result = true;
+      else if (p.list == EncodedPart::List::Close)
+        --function_depth, is_in_result = --num_lists || outer;
       out += p.text;
+    }
 }
 
 void Mangler::text(const Identifier &id) {
@@ -1573,12 +1580,18 @@ void Mangler::encoding(const Entity &e) {
   const Function *f = is_function ? as<Function>(&e) : nullptr;
   const Instance *const instance = is_function ? instanceOf(e) : nullptr;
   const bool is_template = instance && instance->from;
+  // As in clang, the name of a function is inside of a list, too.
+  const bool outer = std::exchange(is_in_result, false);
+  function_depth += is_function;
   if (is_template || (is_function && f->function_kind == FunctionKind::Conversion))
     name(e);
   else
     nameWithTags(e);
-  if (!is_function)
+  function_depth -= is_function;
+  if (!is_function) {
+    is_in_result = outer;
     return;
+  }
   if (e.attrs.rare->enable_if_token) {
     // Other compilers write the condition; the hash of its text keeps functions apart, too.
     const std::string qualifier = "enable_if_" + std::to_string(e.attrs.rare->enable_if_hash);
@@ -1593,8 +1606,13 @@ void Mangler::encoding(const Entity &e) {
   parameters(signature);
   // What a pointer to a lambda leads to has no clause.
   const bool is_invoker = f->lambda_link() && f->function_kind == FunctionKind::Plain;
-  if (const EncodedConstraints *c = (is_template ? instance->from->function : f)->constraints(); c && !is_invoker)
+  if (const EncodedConstraints *c = (is_template ? instance->from->function : f)->constraints(); c && !is_invoker) {
+    // What is behind the parameters counts as the result does.
+    is_in_result = true, ++function_depth;
     clause(*c, c->trailing_clause);
+    --function_depth;
+  }
+  is_in_result = outer;
 }
 
 std::string mangle(const Entity &e, Variant variant) {

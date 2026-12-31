@@ -1847,6 +1847,7 @@ TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct)
   // Functions that return functions are written in parentheses; arrays, too.
   if (is_direct && at(Tok::Requires) && !d.is_type_only) {
     next();
+    const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
     type->requires_clause = parseConstraint();
     if (!type->requires_clause)
       return nullptr;

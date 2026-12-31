@@ -1631,6 +1631,8 @@ ExprTree *Parser::parseLambda() {
   if (is_failed || !parseNoexcept(*type))
     return nullptr;
   parseAttributes(attributes, AttributePlaces::OnChunk);
+  // What follows is inside of the parameter list, as in a function declarator.
+  const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
   TypeTree *result;
   if (accept(Tok::Arrow)) {
     type->has_trailing_result = true;

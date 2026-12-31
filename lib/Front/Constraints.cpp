@@ -213,7 +213,7 @@ bool Templates::enterRequires(const Cx &outer, const RequiresTree &tree, SourceL
       return with.failTo(c.loc(p.extent), "argument may not have 'void' type"), nullptr;
     auto *v = u.create<Var>(DeclKind::Variable, c.loc(p.extent), p.name, is_open ? u.types.packExpansion(type) : type);
     v->is_parameter = v->is_local = true;
-    v->list_depth = p.list_depth, v->local_number = params.size();
+    v->list_depth = p.list_depth - 1, v->local_number = params.size();
     v->function = frame->function;
     v->typed = v->initialized = State::Known;
     params.push_back(v);
