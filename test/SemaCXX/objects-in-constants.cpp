@@ -106,3 +106,28 @@ constexpr AllKinds all_kinds{{}, {}, 1, {'c'}, {}, {}, &A::a, a, 1, 'e'};
 
 consteval int one() { return 1; }
 static_assert(one() == 1 && 1 << 31 < 0 && -1 << 1 == -2);
+
+namespace past_the_end_and_null {
+struct E {};
+struct D : E { int n; int m; constexpr int f() const { return 1; } };
+D arr[3][3];
+D d{};
+constexpr D *nd = nullptr;
+constexpr E *ne = nullptr;
+static_assert((E *)nd == 0 && (D *)ne == 0);
+constexpr const int *np0 = (int *)nullptr + 0;
+constexpr const int &nf = nd->n; // expected-error {{must be initialized by a constant expression}}
+constexpr const int &mf = nd->m; // expected-error {{must be initialized by a constant expression}}
+constexpr const int *np1 = &(*(int(*)[4])nullptr)[0]; // expected-error {{must be initialized by a constant expression}}
+constexpr const int *np2 = &(*(int(*)[4])nullptr)[2]; // expected-error {{must be initialized by a constant expression}}
+constexpr E *pe = &d + 1; // expected-error {{must be initialized by a constant expression}}
+constexpr const int *pn = &(&d + 1)->n; // expected-error {{must be initialized by a constant expression}}
+constexpr D *parr = &arr[3][0]; // expected-error {{must be initialized by a constant expression}}
+constexpr D *parr_ok = &arr[2][3];
+struct Zero { int n; int a[0]; } zero;
+constexpr int *zero_ok = zero.a;
+constexpr int k_ok = d.f();
+constexpr int k_bad = (&d)[1].f(); // expected-error {{must be initialized by a constant expression}}
+constexpr const int &deref_past(const int *q) { return q[0]; }
+constexpr int deref_past_ok = (deref_past(&d.m + 1), 0);
+} // namespace past_the_end_and_null

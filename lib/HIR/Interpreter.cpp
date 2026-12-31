@@ -208,6 +208,12 @@ bool Interpreter::isUsable(const Variable &v) const {
 }
 
 // The object may be read or written if it returns true.
+bool Interpreter::isInObject(const Place &p, QualType type) {
+  const ConstantObject &o = *p.object;
+  return o.kind == ConstantObject::Foreign || (p.offset >= 0 && (!o.size || uint64_t(p.offset) < o.size)) ||
+         !sizeOf(type);
+}
+
 bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc loc) {
   ConstantObject &o = *p.object;
   if (o.kind == ConstantObject::Function || o.kind == ConstantObject::VTable || o.kind == ConstantObject::TypeInfo)
@@ -852,8 +858,12 @@ bool Interpreter::call(const Node &n, const Place *to, ConstantValue *out) {
     }
     self = pointerTo(object);
   }
-  if (has_self && self.kind != ConstantValue::Address)
-    return fail(n.loc, "call of a member function on a null pointer");
+  if (has_self) {
+    if (self.kind != ConstantValue::Address)
+      return fail(n.loc, "call of a member function on a null pointer");
+    if (!isInObject({.object = self.object, .offset = int64_t(self.bits)}, f->parent->type))
+      return fail(n.loc, "call of a member function on a pointer past the end");
+  }
   if (f->function_kind == FunctionKind::Operator && !f->parent && (f->op == Tok::New || f->op == Tok::Delete)) {
     // std::allocator may call it.
     ConstantValue v;

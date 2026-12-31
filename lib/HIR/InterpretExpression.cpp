@@ -190,6 +190,8 @@ bool Interpreter::place(NodeId id, Place &out) {
       return capturedPlace(*v, out, n.loc);
     if (!(node(n.a).isLValue() ? place(n.a, out) : aggregate(n.a, out)))
       return false;
+    if (!isInObject(out, typeOf(n.a)))
+      return fail(n.loc, "access to a field of a pointer past the end");
     const auto &field = as<Field>(*n.decl);
     out.is_mutable |= field.is_mutable && !out.object->is_own && out.object->state != ConstantObject::Evaluating;
     if (const Record *r = typeOf(n.a)->record; r->is_union)
@@ -219,6 +221,8 @@ bool Interpreter::place(NodeId id, Place &out) {
   case NodeKind::ToBase: {
     if (!(node(n.a).isLValue() ? place(n.a, out) : aggregate(n.a, out)))
       return false;
+    if (!isInObject(out, typeOf(n.a)))
+      return fail(n.loc, "base class of a pointer past the end");
     const BaseClass &b = typeOf(n.a)->record->bases[uint32_t(n.b)];
     if (b.is_virtual) {
       Subobject dynamic;
@@ -923,6 +927,8 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
     const Node &object = node(n.a);
     if (!(object.isLValue() || !object.type->isAggregate() ? place(n.a, p) : aggregate(n.a, p)))
       return false;
+    if (n.is(NodeKind::Decay) && object.type->isArray() && !object.type->is_unbounded && !isInObject(p, object.type))
+      return fail(n.loc, "array element of a pointer past the end");
     out = pointerTo(p);
     return true;
   }

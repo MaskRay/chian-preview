@@ -151,6 +151,8 @@ private:
   ConstantObject *foreignObject(const Place &p, SourceLoc loc);
   bool isUsable(const Variable &v) const;
   bool evaluateVariable(ConstantObject &o, SourceLoc loc);
+  // Whether an object of the type can be at `p`: not at the end of the whole object, unless it has no size.
+  static bool isInObject(const Place &p, QualType type);
   bool access(const Place &p, uint64_t size, bool is_write, SourceLoc loc);
   bool load(const Place &p, QualType type, ConstantValue &out, SourceLoc loc);
   bool store(const Place &p, QualType type, const ConstantValue &v, SourceLoc loc);

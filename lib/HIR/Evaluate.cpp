@@ -19,6 +19,16 @@ FloatFormat formatOf(QualType t) {
   }
 }
 
+// Whether an object of type `part` can be at the address, as far as the size of the whole one is known: not at its
+// end, unless the part has no size.
+static bool isInObject(const Body &body, const ConstantValue &v, QualType part) {
+  const QualType type = v.literal != NodeId::None                      ? body[v.literal].type
+                        : v.decl && v.decl->kind == DeclKind::Variable ? v.decl->type
+                                                                       : QualType();
+  return !type || !isComplete(type) || isVariable(type) || uint64_t(v.bits) < sizeOf(type) || !sizeOf(part) ||
+         (type->isRecord() && type->record->has_flexible_array);
+}
+
 bool Evaluator::lvalue(NodeId id, ConstantValue &out) {
   const Node &n = body[id];
   switch (n.kind) {
@@ -41,9 +51,12 @@ bool Evaluator::lvalue(NodeId id, ConstantValue &out) {
     out = {.kind = ConstantValue::Address, .literal = id};
     return true;
   case NodeKind::Deref:
-    return evaluate(n.a, out) && out.kind <= ConstantValue::Address && !out.minus;
+    return evaluate(n.a, out) &&
+           (checks_overflow ? out.kind == ConstantValue::Address : out.kind <= ConstantValue::Address) && !out.minus;
   case NodeKind::Member:
     if (!lvalue(n.a, out))
+      return false;
+    if (checks_overflow && out.kind == ConstantValue::Address && !isInObject(body, out, body[n.a].type))
       return false;
     out.bits += as<Field>(n.decl)->offset;
     return true;
@@ -414,6 +427,10 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
     out = {.kind = ConstantValue::Float, .bits = n.int_value};
     return true;
   case NodeKind::Decay:
+    if (!lvalue(n.a, out))
+      return false;
+    return !checks_overflow || out.kind != ConstantValue::Address || !body[n.a].type->isArray() ||
+           body[n.a].type->is_unbounded || isInObject(body, out, body[n.a].type);
   case NodeKind::AddressOf:
     return lvalue(n.a, out);
   case NodeKind::LabelAddress:
