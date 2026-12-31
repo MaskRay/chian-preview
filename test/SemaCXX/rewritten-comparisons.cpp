@@ -55,3 +55,37 @@ struct S1 : S {}; struct S2 : S {}; struct SS : S1, S2 {};
 int found_static = SS()[1];
 #endif
 } // namespace found_twice
+
+// An operator == of a base is not reversed if the class of the right operand has a corresponding operator !=.
+namespace corresponding_in_derived_class {
+template <class T, class U> concept Comparable = requires(const T &t, const U &u) { t == u; };
+struct Base {
+  bool operator==(int) const;
+  template <class T> bool operator==(T *) const;
+};
+struct Without : Base {};
+struct NotEqual : Base {
+  bool operator!=(int) const;
+  template <class T> requires(sizeof(T) > 1) bool operator!=(T *) const;
+};
+struct Hidden : NotEqual {
+  bool operator!=(char) const;
+};
+struct Using : Base {
+  using Base::operator==;
+  bool operator!=(int) const;
+};
+static_assert(Comparable<int, Without> && !Comparable<int, NotEqual>);
+static_assert(Comparable<int, Hidden> && Comparable<int, Using>);
+// The heads of the two templates differ.
+static_assert(Comparable<int *, NotEqual>);
+struct AnyBase {
+  template <class T> bool operator==(const T &) const;
+};
+struct AnyWithout : AnyBase {};
+struct AnyNotEqual : AnyBase {
+  template <class T> bool operator!=(const T &) const;
+};
+// Constraints do not accept that an operator is ambiguous with its reversed form.
+static_assert(!Comparable<AnyWithout, AnyWithout> && Comparable<AnyNotEqual, AnyNotEqual>);
+} // namespace corresponding_in_derived_class

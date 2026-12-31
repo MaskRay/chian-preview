@@ -2087,11 +2087,14 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
         candidates[i].is_rewritten = true;
       first = candidates.size();
       named_in = collectOperators(cx, base, args[1], reversed, false, rm, ro);
-      // With a matching != the == is not turned around.
-      if (base == Tok::EqualEqual)
-        erase_if(rm, [&](Decl *d) { return hasMatchingNotEqual(cx, d); });
-      if (base == Tok::EqualEqual)
-        erase_if(ro, [&](Decl *d) { return hasMatchingNotEqual(cx, d); });
+      if (base == Tok::EqualEqual) {
+        // An == with a corresponding != is not reversed. As in clang, one that a using-declaration names always is.
+        erase_if(rm, [&](Decl *d) {
+          const Function *f = signatureOf(*d);
+          return f && (!named_in || f->parent == named_in) && hasMatchingNotEqual(cx, d, args[1]);
+        });
+        erase_if(ro, [&](Decl *d) { return hasMatchingNotEqual(cx, d, args[1]); });
+      }
       add_members(rm, args[1], std::span(reversed).subspan(1));
       add_others(ro, reversed);
       for (size_t i = first; i != candidates.size(); ++i) {
@@ -2176,14 +2179,16 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
                            : u.operators.binaryOperator(cx, op, result, zero, loc, /*may_rewrite=*/false);
 }
 
-bool Overloading::hasMatchingNotEqual(const Cx &cx, Decl *equal) {
+bool Overloading::hasMatchingNotEqual(const Cx &cx, Decl *equal, NodeId object) {
   const Function *f = signatureOf(*equal);
   if (!f)
     return false;
   const Identifier *const name = u.lookup.special("operator!=");
   SmallVector<Decl *> found;
   if (f->parent) {
-    u.lookup.ownMembers(as<Class>(*f->parent), name, found);
+    // The operator of a base is found in the class of the operand, whose own operator!= hides that of the base.
+    Attempt attempt(cx);
+    u.lookup.findMembers(attempt.cx, as<Class>(*cx.typeOf(object)->record), name, found, cx.locOf(object));
   } else {
     const DeclTree *tree =
         equal->kind == DeclKind::Template ? static_cast<const DeclTree *>(as<Tmpl>(equal)->tree) : as<Fn>(f)->tree;
@@ -2191,9 +2196,12 @@ bool Overloading::hasMatchingNotEqual(const Cx &cx, Decl *equal) {
       u.lookup.add(cx, newest, nullptr, found, /*with_hidden=*/true);
   }
   return std::ranges::any_of(found, [&](Decl *d) {
+    if (f->parent && targetOf(d) != d)
+      return false;
     d = targetOf(d);
     const Function *g = isFunctionLike(d) && d->kind == equal->kind ? signatureOf(*d) : nullptr;
-    return g && std::ranges::equal(g->type->canonical->params, f->type->canonical->params);
+    return g && std::ranges::equal(g->type->canonical->params, f->type->canonical->params) &&
+           (d->kind != DeclKind::Template || u.templates.isSameParams(*as<Tmpl>(equal), *as<Tmpl>(d)));
   });
 }
 } // namespace lamvil::front

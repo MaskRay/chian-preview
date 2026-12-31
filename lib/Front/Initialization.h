@@ -116,8 +116,9 @@ struct Overloading : Part {
   // as <=> for <.
   NodeId overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix = false,
                             bool may_rewrite = true, bool *uses_other = nullptr);
-  // Whether the scope of the operator == has a != with the same parameters.
-  bool hasMatchingNotEqual(const Cx &cx, Decl *equal);
+  // [over.match.oper]/4: whether an operator != corresponds to `equal`, which then is not reversed: in the class of
+  // `object`, the right operand, if `equal` is a member, else in its namespace.
+  bool hasMatchingNotEqual(const Cx &cx, Decl *equal, NodeId object);
 
 private:
   // The address of the object that `convert` makes of what the pointer points to; null stays null.
