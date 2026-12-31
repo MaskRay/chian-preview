@@ -1,4 +1,5 @@
-// The number of values that are live across blocks at -O2.
+// At -O2, few values are live across blocks, and a function with too many of
+// them goes to the direct generator.
 // RUN: lamvil++ -fno-clang -verify -stats -O2 %s -o %t 2>&1 | FileCheck %s --check-prefix=STATS
 // RUN: %t | FileCheck %s --check-prefix=OUT
 // RUN: llvm-objdump -d --no-show-raw-insn %t | FileCheck %s
@@ -20,7 +21,7 @@ static bool test(int expected, int x) {
   return true;
 }
 
-// Each `or` stays with the result of its test, so that only `failed` is live
+// Each `or` stays in the block of its operands, so that only `failed` is live
 // across the calls.
 // CHECK-LABEL: <_Z5testsv>:
 // CHECK:         orb
@@ -37,8 +38,8 @@ N bool tests() {
   return failed;
 }
 
-// The result of a call that may throw only exists in the block that it
-// returns to.
+// The calls are invokes, whose results are only available in the normal
+// destination.
 // CHECK-LABEL: <_Z8cleanupsv>:
 // CHECK:         orl
 // CHECK:         callq {{.*}}<_Z4nexti>
@@ -58,8 +59,7 @@ N int cleanups() {
   return bits;
 }
 
-// 800 variables are live across 800 branches. The direct generator compiles
-// such a function.
+// 800 variables are live across 800 branches.
 #define TEN(m, i) m(i##0) m(i##1) m(i##2) m(i##3) m(i##4) m(i##5) m(i##6) m(i##7) m(i##8) m(i##9)
 #define HUNDRED(m, i) \
   TEN(m, i##0) \

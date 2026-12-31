@@ -1,4 +1,4 @@
-// -g changes neither the code nor the data. The linker resolves the symbols and removes the debug sections.
+// The code and the data are the same with and without -g. -s removes the debug sections and the symbol table.
 // RUN: lamvil++ -fno-clang -O0 -Wl,-s %s -o %t.O0 && lamvil++ -fno-clang -O0 -g -Wl,-s %s -o %t.O0g && cmp %t.O0 %t.O0g
 // RUN: lamvil++ -fno-clang -O1 -Wl,-s %s -o %t.O1 && lamvil++ -fno-clang -O1 -g -Wl,-s %s -o %t.O1g && cmp %t.O1 %t.O1g
 // RUN: lamvil++ -fno-clang -O2 -Wl,-s %s -o %t.O2 && lamvil++ -fno-clang -O2 -g -Wl,-s %s -o %t.O2g && cmp %t.O2 %t.O2g
@@ -34,7 +34,7 @@ template <class T> struct Longest<T> {
   static constexpr unsigned value = sizeof(T);
 };
 
-// Variables whose values are folded, unused, in pieces, in a loop, or only known in a part of the function.
+// Debug records of values that are folded, unused, split by SROA, changed in a loop, or not available everywhere.
 static int walk(const std::vector<int> &v, int limit, int unused) {
   struct {
     int sum, count;

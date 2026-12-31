@@ -2,9 +2,9 @@
 #include "Machine/Generate.h"
 
 namespace lamvil::mir {
-// The limit for the sum of the live-ins and live-outs of all blocks, for each
-// of which register allocation takes about 130 bytes. The largest function of
-// LLVM and SQLite has 360,000.
+// Limit of the total number of live-ins and live-outs of all blocks of a
+// function. Register allocation takes about 130 bytes for each of them. The
+// largest function in LLVM and SQLite has 360,000.
 constexpr size_t max_live_values = 1 << 22;
 
 std::string MachineGenerator::schedule(MIFunction &f, const CFGInfo &cfg) const {

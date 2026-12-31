@@ -30,7 +30,7 @@ enum class BuiltinMacro : uint8_t {
   HasCppAttribute,
   HasCAttribute,
   HasDeclspecAttribute,
-  // With -fdeclspec; not supported.
+  // __declspec(...), a macro only with -fdeclspec. Its use is reported as unsupported.
   Declspec,
   HasWarning,
   HasInclude,

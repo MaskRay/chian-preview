@@ -38,8 +38,8 @@ constexpr int search_budget = 1000000;
 // How often a block runs at most, compared with another, to compute a function
 // of one register again.
 constexpr double cold_ratio = 0.01;
-// An operation that ends the lives of several values stays unless the block to
-// sink it to runs at most this often in comparison.
+// An operation that shortensOperands() is only sunk to a block whose frequency
+// is at most this fraction of the frequency of its own block.
 constexpr double min_gain = 0.5;
 
 struct Placement {
@@ -108,8 +108,8 @@ bool Placement::isPinned(const Operation &op) const {
   return any_of(op.results, [](const Value *r) { return r->type.isState() && r->hasUses(); });
 }
 
-// Whether op computes its results from nothing, which register allocation
-// recreates wherever it would otherwise spill them, and may be copied.
+// Return whether `op` has no operands and may be duplicated. Register allocation
+// rematerializes its results instead of spilling them.
 static bool isConstant(const Operation &op) {
   return op.operands.empty() && !op.hasTrait(Trait::Keep | Trait::Distinct | Trait::Clobbers) &&
          all_of(op.results, [](const Value *r) { return !r->hasUses() || r->type.kind == Constraint::RegClass; });
@@ -125,9 +125,9 @@ bool Placement::isUnary(const Operation &op) const {
          none_of(op.results, [&](const Value *r) { return r != op.results[0] && r->hasUses(); });
 }
 
-// Whether `op` ends the lives of more values than it defines, so that sinking it
-// keeps more registers in use:
-//   c = or a, b
+// Return whether `op` is the last use of more values than it defines, for
+// example c = or a, b. Sinking it would then extend more live ranges than it
+// shortens.
 bool Placement::shortensOperands(const Operation &op) const {
   unsigned num_ended = 0;
   for (const Operand *o : op.operands) {
@@ -228,7 +228,7 @@ void Placement::hoist() {
         Block *early = entry;
         for (Operand *o : op.operands) {
           Block *b = o->get()->getBlock();
-          // The result of a call that may throw is defined on its normal edge.
+          // The result of an invoke is only available in its normal destination.
           if (const Operation *def = o->get()->getDefiningOperation(); def && def->name->shape == ControlFlow::Invoke)
             b = b->outs[0]->dest;
           if (depth(b) > depth(early))
@@ -290,9 +290,9 @@ class PathMinimum {
 public:
   explicit PathMinimum(const Placement &p) : p(p), walk_budget(p.preorder.size()) {}
 
-  // Return the block to sink `op` to, which may be anywhere from its own block
-  // down to `late`. Results in unspillable registers stay with their pinned
-  // readers.
+  // Return the block to sink `op` to: a block on the dominator tree path from its
+  // own block to `late`. `unspillable`: a result is in an unspillable register
+  // and must be defined in the block of its readers, which is `late`.
   Block *sinkBelow(const Operation &op, Block *late, bool unspillable) {
     Block *early = op.parent, *best = leastFrequent(early, late, unspillable);
     if (best == early || unspillable || p.frequency(best) <= min_gain * p.frequency(early) || !p.shortensOperands(op))

@@ -1,4 +1,5 @@
-// [[likely]], [[unlikely]] and __builtin_expect decide which way goes straight on, and what is worth inlining.
+// [[likely]], [[unlikely]] and __builtin_expect determine which successor of a branch is the fall-through and which
+// calls are inlined.
 // RUN: lamvil++ -fno-clang -O2 -c %s -o %t.o && llvm-objdump -dr --no-show-raw-insn %t.o | FileCheck %s
 void often();
 void rare();
@@ -34,7 +35,7 @@ void unlikely(int x, int y) {
     often();
 }
 
-// Neither is.
+// The attributes on both substatements contradict each other and have no effect.
 // CHECK-LABEL: <_Z10contradicti>:
 // CHECK:         _Z4rarev
 // CHECK:         _Z5oftenv
@@ -45,7 +46,7 @@ void contradict(int x) {
     often();
 }
 
-// The rare call stays, so push is small enough for its callers.
+// The call in the unlikely branch is not inlined, so `push` is small enough to be inlined into its callers.
 template <int N> void grow(int *p) {
   for (int i = 0; i != p[1]; ++i)
     p[i + 2] = p[i] * N + p[i + 1];
