@@ -59,3 +59,10 @@ void twice(void);
 void abort(void);
 void ends(void) { abort(); }
 Ends of_twice = twice, of_abort = abort, of_ends = ends;
+// A bound of a prototype that is computed from the size of a variable array is not known.
+void of_array(int n, int (*c)[sizeof(int[n])], int (*d)[*], char (*e)[sizeof(*(char (*)[n])0)]);
+void of_constant(int n, int (*c)[_Alignof(int[n])]);
+void bounds(int (*p)[40], char (*q)[3]) {
+  of_array(10, p, p, q);
+  of_constant(4, p); // expected-error {{incompatible pointer types passing}}
+}
