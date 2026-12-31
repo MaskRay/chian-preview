@@ -1086,6 +1086,40 @@ ExprTree *Parser::parseBuiltin() {
     e->c = c, e->mask |= c->mask;
     break;
   }
+  // (macOS 14.0, iOS 17.0, *): what does not name this system leaves it to the star.
+  case Tok::BuiltinAvailable: {
+    uint32_t version = 0;
+    bool has_star = false, is_exact = false;
+    do {
+      if (accept(Tok::Star)) {
+        has_star = true;
+        continue;
+      }
+      if (!at(Tok::Identifier))
+        return expected("a platform name here");
+      const std::string_view name = t->ident->name;
+      const bool is_macos = name == "macOS" || name == "macos" || name == "macosx" || name == "macOSX";
+      const bool is_any = name == "anyAppleOS" || name == "anyappleos";
+      static constexpr std::string_view others[] = {"iOS",         "ios",         "tvOS",      "tvos",
+                                                    "watchOS",     "watchos",     "visionOS",  "visionos",
+                                                    "macCatalyst", "maccatalyst", "DriverKit", "driverkit"};
+      if (!is_macos && !is_any && !name.ends_with("ApplicationExtension") && !name.ends_with("_app_extension") &&
+          std::ranges::find(others, name) == std::end(others))
+        return unsupported(t, "platform '" + std::string(name) + "'");
+      next();
+      const uint32_t number = at(Tok::Number) ? parseMacOSVersion(textOf(*t)) : 0;
+      if (!number)
+        return expected("a version of the form 'major[.minor[.subminor]]'");
+      next();
+      if (is_macos || (is_any && !is_exact))
+        version = number, is_exact = is_macos;
+    } while (accept(Tok::Comma));
+    if (!has_star && !note(t, "must handle potential future platforms with '*'"))
+      return failSilently();
+    e = exprTree(ExprKind::Available, first);
+    e->version = u.options.target.isMacOS() ? version : 0;
+    break;
+  }
   default:
     return unsupported(first, "'" + std::string(spelling(op)) + "'");
   }
@@ -1273,6 +1307,7 @@ ExprTree *Parser::parsePrimary() {
   case Tok::BuiltinTypesCompatible:
   case Tok::BuiltinChooseExpr:
   case Tok::BuiltinConvertVector:
+  case Tok::BuiltinAvailable:
     return parseBuiltin();
   case Tok::Decltype:
     if (!after(t + 1)->is(Tok::ColonColon))

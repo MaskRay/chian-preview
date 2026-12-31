@@ -837,6 +837,30 @@ void Types::tagsOf(const Cx &cx, AttributeTrees attributes, Attributes &a) {
       attributesOf(cx, {&t, 1}, a);
 }
 
+// 65536 * major + 256 * minor + the third number of 14, 10.15, 10.15.4 or 10_15, or 0 if it is none.
+uint32_t parseMacOSVersion(std::string_view text) {
+  unsigned numbers[3] = {};
+  const char *p = text.data(), *const end = p + text.size();
+  for (unsigned &n : numbers) {
+    const auto [last, error] = std::from_chars(p, end, n);
+    if (error != std::errc())
+      return 0;
+    p = last;
+    if (p == end || (*p != '.' && *p != '_'))
+      break;
+    ++p;
+  }
+  if (p != end)
+    return 0;
+  auto &[major, minor, third] = numbers;
+  // 26 follows on 15, and 11 on 10.15.
+  if (major >= 16 && major < 26)
+    major += 10;
+  if (major == 10 && minor == 16)
+    major = 11, minor = 0;
+  return std::min(major, 255u) << 16 | std::min(minor, 255u) << 8 | std::min(third, 255u);
+}
+
 // Whether availability(macos, introduced = VERSION) names a version behind the one that is compiled for.
 static bool isIntroducedLater(const Token *t, const Token *end, const Triple &target) {
   if (!target.isMacOS() || end - t < 3 || (textOf(t[2]) != "macos" && textOf(t[2]) != "macosx"))
@@ -848,15 +872,7 @@ static bool isIntroducedLater(const Token *t, const Token *end, const Triple &ta
       return false;
     if (textOf(*t) != "introduced")
       continue;
-    // 14, 10.15, 10.15.4 or 10_15
-    const std::string_view text = textOf(t[2]);
-    unsigned numbers[3] = {};
-    const char *p = text.data(), *const last = p + text.size();
-    for (unsigned &n : numbers)
-      if (p = std::from_chars(p, last, n).ptr; p == last || (*p != '.' && *p != '_') || ++p == last)
-        break;
-    const unsigned version = numbers[0] << 8 | numbers[1];
-    is_later = version > target.macos_version || (version == target.macos_version && numbers[2]);
+    is_later = parseMacOSVersion(textOf(t[2])) > uint32_t(target.macos_version) << 8;
   }
   return is_later;
 }

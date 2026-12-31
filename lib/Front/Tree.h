@@ -577,6 +577,8 @@ enum class ExprKind : uint8_t {
   Choose,
   // word
   LabelAddress,
+  // __builtin_available: version
+  Available,
   // A name of a concept with arguments is a Name.
 };
 
@@ -633,6 +635,7 @@ constexpr bool hasOperands(ExprKind k) {
   case ExprKind::Statement:
   case ExprKind::Object:
   case ExprKind::LabelAddress:
+  case ExprKind::Available:
     return false;
   default:
     return true;
@@ -667,6 +670,8 @@ struct ExprTree {
     ExprTree *c;
     // Of __func__: the one whose body it is in, or null.
     const FunctionTree *function;
+    // Of macOS, see parseMacOSVersion(), or 0 for any.
+    uint32_t version;
   };
 
   ExprTree() = default;

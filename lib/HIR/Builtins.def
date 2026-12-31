@@ -350,6 +350,8 @@ BUILTIN(powi, "ddi")
 BUILTIN(powif, "ffi")
 BUILTIN(powil, "eei")
 BUILTIN(flt_rounds, "i")
+// Whether the program runs on this version of macOS, see parseMacOSVersion(), or a newer one.
+BUILTIN(available, "bi")
 BUILTIN(complex, "")
 BUILTIN(add_overflow, "")
 BUILTIN(sub_overflow, "")

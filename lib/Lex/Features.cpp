@@ -90,7 +90,7 @@ constexpr NameList builtins[] = {
     // <os/log.h> refuses compilers without the first one. A use goes to clang.
     {0x3ff, 1, " __builtin_os_log_format __builtin_os_log_format_buffer_size "},
     {0x3ff, 1,
-     " __builtin_bit_cast __builtin_choose_expr __builtin_convertvector __builtin_offsetof __builtin_va_arg "
+     " __builtin_available __builtin_bit_cast __builtin_choose_expr __builtin_convertvector __builtin_offsetof __builtin_va_arg "
      "__is_bitwise_cloneable __is_destructible __is_nothrow_destructible "},
     {0x3f0, 1,
      " __add_lvalue_reference __add_pointer __add_rvalue_reference __array_extent __array_rank "

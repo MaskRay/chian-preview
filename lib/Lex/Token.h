@@ -47,6 +47,7 @@ using SourceLoc = uint32_t;
   X(BuiltinVaArg, "__builtin_va_arg", All) X(BuiltinOffsetof, "__builtin_offsetof", All)                              \
   X(BuiltinTypesCompatible, "__builtin_types_compatible_p", C) X(BuiltinChooseExpr, "__builtin_choose_expr", All)     \
   X(BuiltinConvertVector, "__builtin_convertvector", All) X(BuiltinBitCast, "__builtin_bit_cast", All)                \
+  X(BuiltinAvailable, "__builtin_available", All)                                                                     \
   X(True, "true", CXXOrC23) X(False, "false", CXXOrC23) X(Nullptr, "nullptr", CXXOrC23)                             \
   X(Constexpr, "constexpr", CXXOrC23) X(BoolCXX, "bool", CXXOrC23)                                                    \
   X(WChar, "wchar_t", CXX) X(Char8, "char8_t", CXX20) X(Char16, "char16_t", CXX) X(Char32, "char32_t", CXX)       \

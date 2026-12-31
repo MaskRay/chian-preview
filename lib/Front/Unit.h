@@ -649,6 +649,8 @@ private:
 };
 
 // Types.cpp: from trees to types
+uint32_t parseMacOSVersion(std::string_view text);
+
 struct Types : Part {
   using Part::Part;
   // Null after an error. Auto stays as it is.

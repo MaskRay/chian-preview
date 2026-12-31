@@ -718,6 +718,13 @@ OpId FunctionLowering::builtin(const Node &n) {
     const OpId operands[] = {v, arg(1)};
     return libraryCall(library_name("__powisf2", "__powidf2", "__powixf2"), f[v].type, operands);
   }
+  case Builtin::available: {
+    const uint32_t version = body[args[0]].int_value;
+    // The first one: macOS.
+    const OpId operands[] = {integer(l.i32, 1), integer(l.i32, version >> 16), integer(l.i32, version >> 8 & 255),
+                             integer(l.i32, version & 255)};
+    return compare(Pred::NE, libraryCall("__isPlatformVersionAtLeast", l.i32, operands), integer(l.i32, 0));
+  }
   case Builtin::IsFPClass:
     return to_int(isFPClass(arg(0), type_of(0), body[args[1]].int_value));
   case Builtin::signbit:

@@ -286,6 +286,13 @@ NodeId Expressions::check(const Cx &cx, const ExprTree &e) {
   }
   case ExprKind::LabelAddress:
     return u.stmts.labelAddress(cx, e.word, loc);
+  case ExprKind::Available: {
+    const NodeId is_new = u.nodes.constant(cx, 1, u.types.get(TypeKind::Bool), loc);
+    if (e.version <= uint32_t(u.options.target.macos_version) << 8)
+      return is_new;
+    const NodeId version[] = {u.nodes.constant(cx, e.version, u.types.intType(), loc)};
+    return u.builtins.builtinNode(cx, Builtin::available, u.types.get(TypeKind::Bool), version, loc);
+  }
   }
   return cx.unsupported(loc, "expression");
 }
