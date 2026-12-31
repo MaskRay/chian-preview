@@ -599,10 +599,10 @@ uint32_t alignOf(QualType t) {
     assert(t->record->is_complete && "alignment of an incomplete class");
     return t->record->align;
   case TypeKind::Enum:
-    return alignOf(t->enumeration->underlying);
+    return t->enumeration->align ? t->enumeration->align : alignOf(t->enumeration->underlying);
   case TypeKind::Atomic: {
     uint64_t size = sizeOf(t.element());
-    return size && size <= 16 ? std::bit_ceil(size) : alignOf(t.element());
+    return std::max<uint32_t>(alignOf(t.element()), size && size <= 16 ? uint32_t(std::bit_ceil(size)) : 1);
   }
   default:
     return builtin_sizes[unsigned(t->kind)];

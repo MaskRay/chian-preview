@@ -2191,6 +2191,8 @@ bool Declarations::complete(EnumDecl &e) {
   }
   for (EnumConstant *c : constants)
     c->type = e.type;
+  if (attrs.align)
+    e.align = attrs.align;
   e.is_complete = true;
   e.constants = u.arena.copy(std::span<const EnumConstant *const>(constants.data(), constants.size()));
   e.completed = State::Known;
@@ -2258,6 +2260,8 @@ bool Declarations::completeC(const Cx &cx, EnumDecl &e, const EnumTree &t, const
       for (EnumConstant *c : constants)
         c->type = u.options.lang.standard == LangOptions::C23 ? e.type : u.types.get(kind);
   }
+  if (attrs.align)
+    e.align = attrs.align;
   e.is_complete = true;
   e.constants = u.arena.copy(std::span<const EnumConstant *const>(constants.data(), constants.size()));
   e.completed = State::Known;

@@ -266,6 +266,7 @@ struct Enum : Decl {
   // C++: "enum class".
   bool is_scoped = false;
   Visibilities visibility;
+  uint32_t align = 0;
   DeclScope members;
   QualType underlying;
   // C++: what a value is promoted to; null if it is as of the underlying type.

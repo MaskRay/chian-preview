@@ -36,3 +36,12 @@ typedef _Atomic(int) at_ok1;
 typedef _Atomic const_int_t at_ok2;
 typedef const _Atomic(int) at_ok2;
 _Atomic __auto_type at_ok3 = 1;
+
+typedef __attribute__((aligned(8))) int aligned_int8;
+typedef __attribute__((aligned(1))) int aligned_int1;
+enum __attribute__((aligned(8))) aligned_enum8 { AE8 };
+_Static_assert(_Alignof(_Atomic(aligned_int8)) == 8, "");
+_Static_assert(_Alignof(_Atomic(aligned_int1)) == 4, "");
+_Static_assert(_Alignof(enum aligned_enum8) == 8, "");
+_Static_assert(_Alignof(_Atomic(enum aligned_enum8)) == 8, "");
+_Static_assert(sizeof(_Atomic(enum aligned_enum8)) == sizeof(enum aligned_enum8), "");
