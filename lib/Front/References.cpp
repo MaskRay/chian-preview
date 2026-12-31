@@ -537,7 +537,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     identify(out, d);
     declarations.push(out);
     for (const EnumeratorTree *x : e.enumerators) {
-      const Declaration value = {loc(x->extent.at),
+      Declaration value = {loc(x->extent.at),
                                  loc(x->extent.first),
                                  loc(x->extent.last),
                                  loc(x->extent.at),
@@ -546,6 +546,8 @@ void References::declare(const DeclTree &d, bool is_lambda) {
                                  x->name,
                                  Declaration::Enumerator,
                                  true};
+      if (const auto it = values.find(x); it != values.end() && it->second)
+        value.has_value = true, value.is_negative = *it->second < 0, value.value = uint64_t(*it->second);
       identify(value, *x);
       declarations.push(value);
     }

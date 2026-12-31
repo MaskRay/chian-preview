@@ -575,6 +575,8 @@ public:
     if (d.declared != d.loc)
       printf(" -> %s", placeOf(d.declared).c_str());
     printf(" from %s to %s", placeOf(d.first).c_str(), placeOf(d.last).c_str());
+    if (d.has_value)
+      printf(d.is_negative ? " = %lld" : " = %llu", static_cast<unsigned long long>(d.value));
     if (d.parent)
       printf(" in %s", placeOf(d.parent).c_str());
     if (d.type)

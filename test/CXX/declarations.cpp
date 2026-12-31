@@ -132,6 +132,8 @@ template <int N, template <class> class W> struct Parameters {
 };
 template <class U> void both(U x) { auto differs = x; static auto kept = make_over(); }
 void instances() { both(Over()), both(E()); Parameters<1, Primary>::set({}); }
+template <class T> struct Sized { enum { three = 3, size = sizeof(T), behind, again = -1 }; };
+int sizes = Sized<int>::size + Sized<char>::size;
 
 // CHECK: 5:11: A: namespace from 5:1 to 11:1
 // CHECK-NEXT: 5:14: B: namespace from 5:1 to 11:1 in 5:11
@@ -148,8 +150,8 @@ void instances() { both(Over()), both(E()); Parameters<1, Primary>::set({}); }
 // CHECK-NEXT: 19:3: : union definition from 19:3 to 21:3 in 15:8
 // CHECK-NEXT: 20:11: in_union: field definition from 20:5 to 20:11 in 19:3
 // CHECK-NEXT: 24:12: E: enum definition from 24:1 to 24:25
-// CHECK-NEXT: 24:16: X: enumerator definition from 24:16 to 24:20 in 24:12
-// CHECK-NEXT: 24:23: Y: enumerator definition from 24:23 to 24:23 in 24:12
+// CHECK-NEXT: 24:16: X: enumerator definition from 24:16 to 24:20 = 1 in 24:12
+// CHECK-NEXT: 24:23: Y: enumerator definition from 24:23 to 24:23 = 2 in 24:12
 // CHECK-NEXT: 25:9: : struct definition from 25:9 to 26:1
 // CHECK-NEXT: 26:3: Named: type-alias definition from 25:1 to 26:3 of 25:9
 // CHECK-NEXT: 28:8: Base: struct definition from 28:1 to 31:1
@@ -285,4 +287,13 @@ void instances() { both(Over()), both(E()); Parameters<1, Primary>::set({}); }
 // CHECK-NEXT: 133:42: differs: variable definition from 133:37 to 133:52 in 133:25
 // CHECK-NEXT: 133:67: kept: variable definition [static] from 133:55 to 133:84 in 133:25 of 112:8
 // CHECK-NEXT: 134:6: instances: function definition from 134:1 to 134:78
+// CHECK-NEXT: 135:17: T: template-type-param definition from 135:11 to 135:17 in 135:27
+// CHECK-NEXT: 135:27: Sized: struct definition from 135:1 to 135:93
+// CHECK-NEXT: 135:35: : enum definition from 135:35 to 135:90 in 135:27
+// CHECK-NEXT: 135:42: three: enumerator definition from 135:42 to 135:50 = 3 in 135:35
+// The instances disagree on the second value and those behind it, up to the next that depends on nothing.
+// CHECK-NEXT: 135:53: size: enumerator definition from 135:53 to 135:68 in 135:35
+// CHECK-NEXT: 135:71: behind: enumerator definition from 135:71 to 135:71 in 135:35
+// CHECK-NEXT: 135:79: again: enumerator definition from 135:79 to 135:88 = -1 in 135:35
+// CHECK-NEXT: 136:5: sizes: variable definition from 136:1 to 136:45
 // CHECK-NOT: {{.}}

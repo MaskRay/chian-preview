@@ -45,6 +45,8 @@ class References {
   std::unordered_map<const DeclTree *, const Decl *> friend_targets;
   // The classes and enumerations that variables are of, by the analysis; null if it found several.
   std::unordered_map<const DeclTree *, const Decl *> variable_types;
+  // The values of enumerators by the analysis; empty if the instances of a template disagree.
+  std::unordered_map<const DeclTree *, std::optional<__int128>> values;
   // Declaration::id by `declared`.
   std::unordered_map<SourceLoc, uint64_t> ids;
   // The names that typedefs give to classes and enumerations without one.
@@ -145,6 +147,10 @@ public:
   // The friend declaration `f` means `target`, which overload resolution by name alone cannot tell.
   void befriend(const Cx &cx, const FunctionTree &f, const Decl &target);
   void noteType(const DeclTree &variable, QualType type);
+  void noteValue(const DeclTree &enumerator, __int128 value) {
+    if (const auto [it, is_new] = values.try_emplace(&enumerator, value); !is_new && it->second != value)
+      it->second.reset();
+  }
   // A typedef or alias is the name of an unnamed class or enumeration for linkage.
   void nameForLinkage(const DeclTree &tag, const Identifier &name) { typedef_names.try_emplace(&tag, &name); }
   // Of "namespace N { }", which has no tree, or of an alias of a namespace.

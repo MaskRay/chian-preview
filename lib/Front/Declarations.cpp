@@ -2117,10 +2117,14 @@ bool Declarations::complete(EnumDecl &e) {
       c->type = e.type;
     return e.completed = State::Failed, false;
   };
+  // Whether the value is not known yet, as behind one that depends on a template parameter.
+  bool is_open = false;
   for (const EnumeratorTree *k : t->enumerators) {
     const SourceLoc loc = cx.loc(k->extent);
     const std::string name(k->name->name);
     ++value;
+    if (k->value)
+      is_open = Expressions::isDependent(cx, k->value->mask);
     // As for clang, one with an error has the value behind the one before it.
     if (k->value && Expressions::isDependent(cx, k->value->mask)) {
       value = k->value->mask & HasError ? value : 0;
@@ -2166,6 +2170,8 @@ bool Declarations::complete(EnumDecl &e) {
     min = std::min(min, value), max = std::max(max, value);
     auto *c = u.create<EnumConstant>(DeclKind::EnumConstant, loc, k->name, type);
     c->value = value;
+    if (u.references && !is_open)
+      u.references->noteValue(*k, value);
     c->scope = e.is_scoped ? &e.members : e.scope;
     c->access = e.is_scoped ? Access::Public : e.access;
     constants.push_back(c);
@@ -2237,6 +2243,8 @@ bool Declarations::completeC(const Cx &cx, EnumDecl &e, const EnumTree &t, const
     min = std::min(min, value), max = std::max(max, value);
     auto *c = u.create<EnumConstant>(DeclKind::EnumConstant, loc, k->name, type);
     c->value = value, c->scope = e.scope;
+    if (u.references)
+      u.references->noteValue(*k, value);
     constants.push_back(c);
     e.slots[k->index] = c;
     noteUnavailable(cx, *c, e, *k);

@@ -20,7 +20,7 @@ struct Deep { N8(N8(N8(N8()))) };
 // CHECK: 6:8: P: struct definition from 6:1 to 6:19
 // CHECK-NEXT: 6:16: x: field definition from 6:12 to 6:16 in 6:8
 // CHECK-NEXT: 7:6: E: enum definition from 7:1 to 7:13
-// CHECK-NEXT: 7:10: E1: enumerator definition from 7:10 to 7:10 in 7:6
+// CHECK-NEXT: 7:10: E1: enumerator definition from 7:10 to 7:10 = 0 in 7:6
 // CHECK-NEXT: 7:15: e: variable definition from 7:1 to 7:15 of 7:6
 // CHECK-NEXT: 8:6: E -> 7:6
 // CHECK-NEXT: 8:8: e2: variable definition from 8:1 to 8:8 of 7:6
@@ -30,7 +30,7 @@ struct Deep { N8(N8(N8(N8()))) };
 // CHECK-NEXT: 10:20: u: field definition from 10:3 to 10:20 in 9:8 of 10:3
 // CHECK-NEXT: 11:10: Inner: struct definition from 11:3 to 11:41 in 9:8
 // CHECK-NEXT: 11:23: Mode: enum definition from 11:18 to 11:33 in 11:10
-// CHECK-NEXT: 11:30: On: enumerator definition from 11:30 to 11:30 in 11:23
+// CHECK-NEXT: 11:30: On: enumerator definition from 11:30 to 11:30 = 0 in 11:23
 // CHECK-NEXT: 11:35: mode: field definition from 11:18 to 11:35 in 11:10 of 11:23
 // CHECK-NEXT: 11:43: in: field definition from 11:3 to 11:43 in 9:8 of 11:10
 // CHECK-NEXT: 12:10: Inner -> 11:10 in 9:8

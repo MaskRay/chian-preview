@@ -121,6 +121,10 @@ struct Declaration {
   bool is_definition = false;
   // Of a variable or function: what this declaration says.
   Storage storage = Storage::None;
+  // Of an enumerator: its value in two's complement. Unknown if instances of a template disagree on it, or if there
+  // is no instance and it is in a template.
+  bool has_value = false, is_negative = false;
+  uint64_t value = 0;
   // A hash of the name, the scope and the types, equal in all files that declare the entity and in all Declarations
   // with one `declared`. What is internal, local or unnamed has presumed file names in it. Files disagree where they
   // first write a constant expression, deducible template arguments or a default that names a parameter differently.
