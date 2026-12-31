@@ -131,3 +131,10 @@ struct C {
   C() : decltype(auto)() {} // expected-error {{'decltype(auto)' not allowed here}}
 };
 } // namespace decltype_auto_not_specifier
+
+namespace generic_lambda_attrs {
+template <class T> concept Any = true;
+constexpr auto f1 = [] [[nodiscard]] (auto x) { return decltype(x)(x + 1); };
+constexpr auto f2 = [] [[nodiscard]] (Any auto x) { return decltype(x)(x + 2); };
+static_assert(f1(3) == 4 && f2(3) == 5);
+} // namespace generic_lambda_attrs

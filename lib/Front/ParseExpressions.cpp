@@ -1583,8 +1583,8 @@ ExprTree *Parser::parseLambda() {
   TemplateList list{{}, nullptr, nullptr, t};
   std::vector<TemplateParamTree *> params;
   bool is_generic = at(Tok::Less);
-  if (at(Tok::LParen))
-    for (const Token *p = t + 1; !p->is(Tok::RParen) && !p->is(Tok::Eof); p = after(p))
+  if (const Token *const open = afterAttributes(t); open->is(Tok::LParen))
+    for (const Token *p = open + 1; !p->is(Tok::RParen) && !p->is(Tok::Eof); p = after(p))
       is_generic |= p->is(Tok::Auto);
   if (is_generic) {
     if (at(Tok::Less)) {
