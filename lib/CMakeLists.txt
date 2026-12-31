@@ -38,6 +38,7 @@ add_library(lamvil-front STATIC
   Front/Initialization.cpp
   Front/Lambdas.cpp
   Front/Lookup.cpp
+  Front/Neon.cpp
   Front/Nodes.cpp
   Front/Operators.cpp
   Front/Overloading.cpp

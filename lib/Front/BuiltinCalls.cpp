@@ -928,6 +928,8 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       return Bad;
     if (NodeId folded = foldBuiltin(cx, id, args, result, loc); folded != NodeId::None)
       return folded;
+    if (name.starts_with("__builtin_neon_"))
+      return neon(cx, id, args, result, loc);
     switch (id) {
     case Builtin::expect:
     case Builtin::expect_with_probability:

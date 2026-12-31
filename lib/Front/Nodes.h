@@ -149,6 +149,8 @@ struct Builtins : Part {
   bool addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &args, size_t begin, SourceLoc loc);
   // The parameter of the function around that has __builtin_object_size of its parameter `pointer`, or null.
   Variable *sizeParameter(const Cx &cx, NodeId pointer, unsigned mode);
+  // Neon.cpp: `args` have the types of the parameters.
+  NodeId neon(const Cx &cx, Builtin id, std::span<const NodeId> args, QualType result, SourceLoc loc);
   NodeId shuffleVector(const Cx &cx, SmallVector<NodeId> &args, SourceLoc loc);
   NodeId placeText(const Cx &cx, Builtin id, SourceLoc loc);
   NodeId sourceLocation(const Cx &cx, SourceLoc loc);
