@@ -192,17 +192,16 @@ void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, Dept
   const bool is_open = !is_overloaded && !n.symbol && mask & ~UsesFrame;
   const bool is_chosen = it != choices.end() && !is_open && (!it->second.is_guess || !n.symbol);
   // What names a class in another way is not the base, except a member of an unknown class.
-  if (s && ((s->kind == SymbolKind::Typedef && !(n.isQualified() && mask & ~UsesFrame)) ||
-            s->kind == SymbolKind::TypeParam))
+  if (s &&
+      ((s->kind == SymbolKind::Typedef && !(n.isQualified() && mask & ~UsesFrame)) || s->kind == SymbolKind::TypeParam))
     roles &= ~Reference::Base;
   // A call that returns a reference is read at the name of the function, which is not.
-  const bool is_value = is_chosen ? !it->second.is_function
-                                  : !s || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Field;
+  const bool is_value =
+      is_chosen ? !it->second.is_function : !s || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Field;
   if (is_value && std::ranges::binary_search(reads, loc))
     roles |= Reference::Read;
   // As to clang, also if the class of the object is known.
-  if (roles & Reference::Call && !n.isQualified() &&
-      (is_chosen ? it->second.is_virtual : s && isVirtualFunction(*s)))
+  if (roles & Reference::Call && !n.isQualified() && (is_chosen ? it->second.is_virtual : s && isVirtualFunction(*s)))
     roles |= Reference::Dynamic;
   add(loc, n.id, is_chosen ? it->second.declared : s ? declarationOf(*s) : 0, roles);
 }
