@@ -98,6 +98,21 @@ struct G2 : virtual F2 {
 };
 int call(B2 &x) { return x.a() * 10 + x.b(); }
 
+// The offsets in the table have the order of the declarations, not that of the definitions.
+struct Ordered {
+  virtual int first();
+  virtual int second();
+  long x = 1;
+};
+struct Overrides : virtual Ordered {
+  int first() override;
+  int second() override;
+};
+int Ordered::second() { return 2; }
+int Ordered::first() { return 1; }
+int Overrides::second() { return 4; }
+int Overrides::first() { return 3; }
+
 int main() {
   {
     G2 g;

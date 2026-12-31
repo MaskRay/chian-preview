@@ -214,7 +214,7 @@ void GroupBuilder::addVCallOffsets(Subobject s, uint64_t vbase_offset, bool has_
     addVCallOffsets({primary, s.offset}, vbase_offset, has_overriders, slots);
   // As they are declared; in the table those of the primary base are first.
   std::vector<const Function *> functions(r.virtual_functions.begin(), r.virtual_functions.end());
-  std::ranges::stable_sort(functions, {}, [](const Function *f) { return std::pair(f->is_implicit, f->loc); });
+  std::ranges::stable_sort(functions, {}, [](const Function *f) { return std::pair(f->is_implicit, f->first_loc); });
   for (const Function *f : functions) {
     if (f->parent != &r || std::any_of(slots.vcalls.begin(), slots.vcalls.end(),
                                        [&](const auto &v) { return isSameSignature(*v.first, *f); }))
