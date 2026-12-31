@@ -35,6 +35,9 @@ constexpr double site_tolerance = 1e-9;
 // Blocks that the searches for a path past the definitions may visit in one
 // placement. Beyond this the estimated frequencies decide alone.
 constexpr int search_budget = 1000000;
+// How often a block runs at most, compared with another, to compute a function
+// of one register again.
+constexpr double cold_ratio = 0.01;
 
 struct Placement {
   MIFunction &f;
@@ -62,6 +65,7 @@ struct Placement {
     return type.kind == Constraint::FixedReg && getUnits(type.reg).intersects(unspillable);
   }
   bool isPinned(const Operation &op) const;
+  bool isUnary(const Operation &op) const;
   Block *commonDominator(ArrayRef<Block *> blocks) const {
     Block *late = blocks.front();
     for (Block *b : blocks.drop_front())
@@ -98,6 +102,16 @@ bool Placement::isPinned(const Operation &op) const {
     }
   }
   return any_of(op.results, [](const Value *r) { return r->type.isState() && r->hasUses(); });
+}
+
+// Whether op computes a function of one register, such as an address.
+bool Placement::isUnary(const Operation &op) const {
+  if (op.operands.size() != 1 || op.results[0]->type.kind != Constraint::RegClass ||
+      op.hasTrait(Trait::Distinct | Trait::Clobbers))
+    return false;
+  const Constraint &type = op.operands[0]->get()->type;
+  return !type.isState() && !isUnspillable(type) &&
+         none_of(op.results, [&](const Value *r) { return r != op.results[0] && r->hasUses(); });
 }
 
 bool Placement::avoids(Block *top, ArrayRef<Block *> sites, int &budget) const {
@@ -496,7 +510,8 @@ class Sinker {
 
   using Site = std::pair<Block *, BlockUses>;
   std::vector<Site> constantSites(Operation &op);
-  void copyConstant(Operation &op, ArrayRef<Site> sites);
+  std::vector<Site> unarySites(Operation &op, Block *best);
+  void copyTo(Operation &op, ArrayRef<Site> sites);
   void sink(Operation &op);
 
 public:
@@ -603,10 +618,38 @@ std::vector<Sinker::Site> Sinker::constantSites(Operation &op) {
   return result;
 }
 
-// Move the constant op to the first of sites and make a copy for each of the
-// others. Each dominates its uses, so no block argument joins them, and each
-// stays a definition that register allocation can recreate.
-void Sinker::copyConstant(Operation &op, ArrayRef<Site> sites) {
+// The same for a function of one register, which would be computed in best for
+// all uses. A block that runs much less often than that computes it again, so
+// that addresses of members do not stay in registers for the cleanups of
+// exceptions. The operand is live there instead, so the other uses must not
+// need both: they are in one block, and none passes the result on, maybe as
+// the next value of the operand.
+std::vector<Sinker::Site> Sinker::unarySites(Operation &op, Block *best) {
+  std::vector<Site> sites = {{nullptr, {}}};
+  DenseMap<Block *, unsigned> index;
+  const double limit = p.frequency(best) * cold_ratio;
+  for (Operand &use : op.results[0]->uses()) {
+    Block *b = use.getReaderBlock();
+    if (p.frequency(b) < limit) {
+      auto [it, is_new] = index.try_emplace(b, sites.size());
+      if (is_new)
+        sites.push_back({b, {}});
+      sites[it->second].second.push_back(&use);
+    } else if (use.getEdge() || (sites[0].first && sites[0].first != b)) {
+      return {};
+    } else {
+      sites[0] = {b, {}};
+    }
+  }
+  if (!sites[0].first)
+    sites.erase(sites.begin());
+  return sites;
+}
+
+// Move op to the first of sites and make a copy for each of the others. Each
+// dominates its uses, so no block argument joins them, and each copy of a
+// constant stays a definition that register allocation can recreate.
+void Sinker::copyTo(Operation &op, ArrayRef<Site> sites) {
   if (sites.front().first != op.parent)
     moveToEnd(op, *sites.front().first);
   for (const Site &s : sites.drop_front()) {
@@ -639,10 +682,15 @@ void Sinker::sink(Operation &op) {
   if (!unspillable && isConstant(op)) {
     std::vector<Site> sites = constantSites(op);
     if (sites.size() > 1) {
-      copyConstant(op, sites);
+      copyTo(op, sites);
       return;
     }
     best = sites.front().first;
+  } else if (use_blocks.size() > 1 && p.isUnary(op)) {
+    if (std::vector<Site> sites = unarySites(op, best); sites.size() > 1) {
+      copyTo(op, sites);
+      return;
+    }
   }
   if (best != early)
     moveToEnd(op, *best);
