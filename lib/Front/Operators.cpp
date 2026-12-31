@@ -1378,8 +1378,7 @@ NodeId Operators::builtinBinary(const Cx &cx, NodeKind op, NodeId a, NodeId b, S
                          u.nodes.toVoid(cx, u.nodes.add(cx, NodeKind::Comma, tb, loc, u.nodes.toVoid(cx, a), b)),
                          u.nodes.constant(cx, op == NodeKind::Equal, bool_type, loc));
     }
-    // An extension that does not count for a constraint.
-    if (is_equality && !cx.errors->isQuiet() && ta->isPointer() && tb->isPointer()) {
+    if (is_equality && !cx.rejectsExtensions() && ta->isPointer() && tb->isPointer()) {
       if (ta.element()->isVoid() && tb.element()->isFunction())
         b = u.nodes.cast(cx, b, ta);
       else if (tb.element()->isVoid() && ta.element()->isFunction())

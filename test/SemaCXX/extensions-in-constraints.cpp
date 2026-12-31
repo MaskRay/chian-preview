@@ -29,6 +29,11 @@ template <class T> auto select(int) -> decltype(T{.p = 1}, 1);
 template <class T> char *select(...);
 static_assert(__is_same(decltype(select<Nested>(0)), char *));
 
+template <class T> concept ComparesToVoid = requires(T *f, void *p) { f == p; };
+static_assert(ComparesToVoid<int> && !ComparesToVoid<int()>);
+template <class T> concept HasEmptyArray = requires { sizeof(int[T(0)]); };
+static_assert(!HasEmptyArray<int>);
+
 void takeString(char *);
 void function(Equal x, void *p) {
   (void)Nested{.p = 1};
@@ -67,6 +72,8 @@ template <class T> concept Independent = requires(T x, Equal y, void *p) {
   Nested{.p = 1};
   delete p;
   y != y;
+  p == &function;
+  sizeof(int[int(0)]);
 };
 static_assert(Independent<int>);
 static_assert(requires { takeString("a"); });

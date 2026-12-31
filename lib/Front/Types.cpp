@@ -427,7 +427,7 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
   if (!cx.typeOf(size)->isInteger() || (cx.typeOf(size)->isEnum() && cx.typeOf(size)->enumeration->is_scoped))
     return fail("size of array has non-integer type '" + u.print(cx.typeOf(size)) + "'");
   // Extensions make no overload viable.
-  const bool is_quiet_instance = cx.is_instance && cx.errors->isQuiet();
+  const bool is_quiet_instance = cx.is_instance && cx.rejectsExtensions();
   __int128 count = 0;
   const bool is_in_function = outer.state && outer.function();
   auto is_constant_in_c = [&] {
