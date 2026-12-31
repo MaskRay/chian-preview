@@ -551,7 +551,9 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   SmallVector<Decl *> own;
   u.lookup.ownMembers(as<Class>(const_cast<Record &>(r)), u.lookup.id_conversion, own);
   auto add = [&](Decl *d) {
-    if (d && isSame(signatureOf(*d)->type.element(), to) && std::ranges::find(found, d) == found.end())
+    // Null if its type has an error.
+    const Function *const f = d ? signatureOf(*d) : nullptr;
+    if (f && isSame(f->type.element(), to) && std::ranges::find(found, d) == found.end())
       found.push_back(d);
   };
   // One of the class hides what a using-declaration names.
