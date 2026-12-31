@@ -33,6 +33,7 @@ void EntityAttributes::merge(const Attributes &a, Arena &arena) {
   needs_extension |= a.needs_extension;
   no_strict_aliasing |= a.no_strict_aliasing;
   is_not_instantiated |= a.is_not_instantiated;
+  is_internal |= a.is_internal;
   if (a.visibility)
     visibility = a.visibility;
   if (a.own_visibility)

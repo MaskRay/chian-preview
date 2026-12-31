@@ -150,6 +150,8 @@ static Class *createClass(Unit &u, const Cx &cx, ClassTree &t, const Env *env, D
   c->abi_tags = attrs.abi_tags;
   if (attrs.visibility)
     c->visibility = attrs.visibility;
+  if (attrs.is_internal)
+    c->linkage = Linkage::Internal;
   return c;
 }
 
@@ -590,6 +592,11 @@ static bool mergeAttributes(Unit &u, const Cx &cx, Entity &to, const Attributes 
       return cx.failTo(loc, error);
     if (is_again && !checkTags(cx, to.attrs.rare->abi_tags, a.abi_tags, loc))
       return false;
+    if (a.is_internal && to.linkage == Linkage::External) {
+      if (is_again)
+        return cx.failTo(loc, "'internal_linkage' attribute does not appear on the first declaration");
+      to.linkage = Linkage::Internal;
+    }
     if (!a.alias.empty() && to.is_defined && !(to.kind == DeclKind::Variable && as<Variable>(to).is_tentative))
       return cx.failTo(loc, "redefinition of '" + std::string(to.name->name) + "'");
     if (a.is_weakref) {
@@ -1836,6 +1843,8 @@ bool Declarations::complete(Class &c) {
     c.abi_tags = attrs.abi_tags;
   c.is_not_instantiated |= attrs.is_not_instantiated;
   if (attrs.visibility)
+  if (attrs.is_internal)
+    c.linkage = Linkage::Internal;
     c.visibility = attrs.visibility;
 
   const bool is_in_template = Classes::isInTemplate(c);

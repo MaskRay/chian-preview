@@ -291,6 +291,8 @@ struct AttributeFlags {
   bool no_strict_aliasing : 1 = false;
   // exclude_from_explicit_instantiation
   bool is_not_instantiated : 1 = false;
+  // internal_linkage; what has it also has that linkage.
+  bool is_internal : 1 = false;
   bool no_unique_address : 1 = false, trivial_abi : 1 = false, no_destroy : 1 = false;
   // ELF's number + 1; the same if an attribute says it, not a pragma or the class.
   uint8_t visibility = 0, own_visibility = 0;

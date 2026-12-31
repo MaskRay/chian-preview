@@ -123,6 +123,10 @@ static bool findExternalName(const Decl &d, bool checks_type = true) {
             : !hasExternalName(t))
       return false;
   }
+  // Its linkage is that of an attribute.
+  if (d.kind == DeclKind::Record && as<Record>(d).linkage == Linkage::Internal && !as<Record>(d).is_lambda &&
+      !functionAround(d))
+    return false;
   if (const Function *f = functionAround(d))
     return hasExternalName(*f) && (f->is_linkonce || f->is_inline || defaultArgumentWith(d));
   if (d.kind == DeclKind::Record && as<Record>(d).is_lambda) {

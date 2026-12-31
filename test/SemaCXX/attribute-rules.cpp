@@ -114,3 +114,16 @@ template <int N> struct Priority { __attribute__((constructor(N))) static void f
 __attribute__((constructor(B), destructor(true + 200))) void c1();
 __attribute__((constructor(Scoped::A))) void c2(); // expected-error {{'constructor' attribute requires an integer constant}}
 __attribute__((destructor(Scoped::A))) void c3(); // expected-error {{'destructor' attribute requires an integer constant}}
+// What has internal linkage cannot be instantiated in another file.
+template <class T> struct Internal {
+  [[clang::internal_linkage]] void f() {}
+  void g() {}
+};
+extern template void Internal<int>::f(); // expected-error {{explicit instantiation declaration of 'f' with internal linkage}}
+extern template void Internal<int>::g();
+extern template struct Internal<long>;
+template <class T> static void internal() {}
+template void internal<int>();
+extern template void internal<long>(); // expected-error {{explicit instantiation declaration of 'internal' with internal linkage}}
+void external();
+__attribute__((internal_linkage)) void external(); // expected-error {{'internal_linkage' attribute does not appear on the first declaration}}

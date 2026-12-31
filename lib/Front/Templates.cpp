@@ -2482,6 +2482,9 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
   Var *v = nullptr;
   if (name && u.lookup.find(cx, *name, found) && !found.empty()) {
     Decl *first = targetOf(found[0]);
+    if (tree.is_extern && f->linkage == Linkage::Internal && !u.diags.sources.isSystem(loc))
+      return cx.failTo(loc,
+                       "explicit instantiation declaration of '" + u.operators.nameOf(*f) + "' with internal linkage");
     ArgList args;
     if (first->kind == DeclKind::Variable)
       v = as<Var>(first);
