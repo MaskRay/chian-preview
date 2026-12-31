@@ -1126,8 +1126,10 @@ struct Deductions : Part {
   bool isMoreSpecializedThanPrimary(Tmpl &primary, Tmpl &partial);
   bool checkValues(Tmpl &primary, Tmpl &partial);
   bool checkPartial(Tmpl &primary, Tmpl &partial);
-  int compareConstraints(const Function &a, const Function &b);
-  // Returns 1 if `a` is more constrained than `b`, -1 if `b` is more constrained than `a`, otherwise 0.
+  // Return 1 if `a` is more constrained than `b`, -1 if `b` is more constrained than `a`, otherwise 0. `class_a`,
+  // `class_b`: templates whose constraints count as well, or null.
+  int compareConstraints(const Function &a, const Function &b, Template *class_a = nullptr,
+                         Template *class_b = nullptr);
   int compareTemplateConstraints(Tmpl &a, Tmpl &b);
   // Whether the template template parameter is at least as constrained as its argument `given`. `own`: the Env of the
   // parameter's own list.

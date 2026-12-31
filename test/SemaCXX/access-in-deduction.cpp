@@ -131,3 +131,30 @@ template <class U, class V> using FromInt = Triple<int, U, V>;
 static_assert(is_same<decltype(FromInt(1.5)), Triple<int, long, int>>);
 WithInt other(1.5); // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'WithInt'}}
 } // namespace guides_and_mismatches
+
+// [over.match.class.deduct]/1: the guide of a constructor has the constraints of the class template. More constraints
+// go before the preference for the guides of the program.
+namespace guides_and_constrained_classes {
+template <class T, class U> constexpr bool is_same = false;
+template <class T> constexpr bool is_same<T, T> = true;
+template <class T> concept Big = sizeof(T) > 4;
+template <class T> concept Even = Big<T> && sizeof(T) % 2 == 0;
+template <class T> requires Big<T> struct ByClause {
+  ByClause(T);
+};
+template <class T> ByClause(T) -> ByClause<T *>;
+static_assert(is_same<decltype(ByClause(1.5)), ByClause<double>>);
+template <Big T> struct ByParameter {
+  template <class U> ByParameter(T, U);
+};
+template <class T, class U> ByParameter(T, U) -> ByParameter<T *>;
+static_assert(is_same<decltype(ByParameter(1.5, 1)), ByParameter<double>>);
+template <class T> using Alias = ByClause<T>;
+Alias alias(1.5); // expected-error {{no matching constructor for initialization of}}
+template <Big T> struct Less {
+  template <class U> Less(U);
+  Less(T);
+};
+template <Even T> Less(T) -> Less<T *>;
+static_assert(is_same<decltype(Less(1.5)), Less<double *>>);
+} // namespace guides_and_constrained_classes

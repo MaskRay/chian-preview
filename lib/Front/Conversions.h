@@ -54,6 +54,9 @@ struct Candidate {
   QualType builtin[2] = {};
   // In the deduction of the arguments of a class: what the function was made from.
   const Template *guide = nullptr;
+  // Set for the guide of a constructor: the class template, whose constraints the guide has as well. Null for an alias,
+  // where clang does not compare them.
+  Template *guide_class = nullptr;
   // Of two guides that are as good, the one with the higher rank is taken.
   enum GuideRank : uint8_t { OfConstructorTemplate, OfConstructor, OfCopy, OfProgram } guide_rank = {};
 };

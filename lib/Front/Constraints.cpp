@@ -489,20 +489,24 @@ int Deductions::compareTemplateConstraints(Tmpl &a, Tmpl &b) {
   return compareForms(x, y);
 }
 
-int Deductions::compareConstraints(const Function &a, const Function &b) {
+int Deductions::compareConstraints(const Function &a, const Function &b, Template *class_a, Template *class_b) {
   auto declared = [](const Function &x) -> const Function & {
     const Fn *const primary = as<Fn>(x).primary();
     return primary ? *primary : x;
   };
   const Function &f = declared(a), &g = declared(b);
-  auto is_constrained = [](const Function &x) {
-    const Template *const from = x.instance ? x.instance->from : nullptr;
-    return Templates::clauseOf(x) || (from && (from->has_constraint || from->has_requires_clause));
+  auto has_constraints = [](const Template *t) { return t && (t->has_constraint || t->has_requires_clause); };
+  auto is_constrained = [&](const Function &x, const Template *of) {
+    return Templates::clauseOf(x) || has_constraints(x.instance ? x.instance->from : nullptr) || has_constraints(of);
   };
-  if (!is_constrained(f) && !is_constrained(g))
+  if (!is_constrained(f, class_a) && !is_constrained(g, class_b))
     return 0;
   Normalizer normalizer(u);
-  const NormalForm x = normalizer.of(f), y = normalizer.of(g);
+  NormalForm x = normalizer.of(f), y = normalizer.of(g);
+  if (class_a)
+    normalizer.add(as<Tmpl>(*class_a), x);
+  if (class_b)
+    normalizer.add(as<Tmpl>(*class_b), y);
   return compareForms(x, y);
 }
 

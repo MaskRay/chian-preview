@@ -1183,7 +1183,7 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   if (has_same_object &&
       (are_templates ? std::ranges::equal(x->params, y->params, Templates::isEquivalentParam) : f.parent == g.parent) &&
       std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); }))
-    if (const int c = u.deduction.compareConstraints(*a.function, *b.function))
+    if (const int c = u.deduction.compareConstraints(*a.function, *b.function, a.guide_class, b.guide_class))
       return c;
   if (a.is_rewritten != b.is_rewritten)
     return b.is_rewritten ? 1 : -1;

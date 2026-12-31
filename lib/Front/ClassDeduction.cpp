@@ -571,6 +571,8 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
     return {};
   if (!guide.params.empty())
     c.guide = &guide;
+  if (guide.is_implicit_guide && !guide.is_aggregate_guide && t.template_kind != Template::Alias)
+    c.guide_class = &t;
   candidates.push_back(std::move(c));
   return result;
 }
