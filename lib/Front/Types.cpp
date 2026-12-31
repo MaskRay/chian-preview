@@ -861,10 +861,13 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
                   : v == "initial-exec"  ? TLSKind::InitialExec
                   : v == "local-exec"    ? TLSKind::LocalExec
                                          : TLSKind::None;
+    const uint8_t before = a.own_visibility;
     if (a.tls_model == TLSKind::None && !cx.failed())
       cx.fail(loc, "unknown tls_model");
   } else if (name == "target") {
     a.is_target = true;
+    if (before && a.visibility && before != a.visibility)
+      cx.fail(loc, "visibility does not match previous declaration");
     if (const std::string_view target = text(); target == "default")
       cx.unsupported(loc, "several versions of a function");
     else

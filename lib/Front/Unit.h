@@ -752,6 +752,8 @@ struct Declarations : Part {
   // Those in the class.
   void declareSpecializations(Class &c);
   void readInstantiation(Entity &e, const DeclTree *tree);
+  // Of an explicit specialization, declared with `trees`; `own` is that declaration alone.
+  bool specializeAttributes(const Cx &cx, Entity &to, const Entity &own, AttributeTrees trees, SourceLoc loc);
 
 private:
   // Of the declaration whose variables initialize() has read last.

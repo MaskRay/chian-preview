@@ -92,3 +92,18 @@ extern "C" int al0() { return 1; }
 extern "C" int al1() __attribute__((alias("al0"))) { return 2; } // expected-error {{definition 'al1' cannot also be an alias}}
 extern "C" int al2() { return 2; }
 extern "C" int al2() __attribute__((alias("al0"))); // expected-error {{redefinition of 'al2'}}
+// The tags are the same in all declarations.
+#define TAG(...) __attribute__((abi_tag(__VA_ARGS__)))
+TAG("B", "A") extern int tagged;
+TAG("A", "B") extern int tagged;
+TAG("A", "C") extern int tagged; // expected-error {{'abi_tag' C missing in original declaration}}
+extern int untagged;
+TAG("A") extern int untagged; // expected-error {{cannot add 'abi_tag' attribute in a redeclaration}}
+struct TAG("A") Tagged;
+struct Tagged {};
+struct Untagged;
+struct TAG("A") Untagged {}; // expected-error {{cannot add 'abi_tag' attribute in a redeclaration}}
+template <class T> void untagged_too();
+template <> TAG("A") void untagged_too<int>(); // expected-error {{cannot add 'abi_tag' attribute in a redeclaration}}
+template <class T> struct AnyTag;
+template <> struct TAG("A") AnyTag<int> {};

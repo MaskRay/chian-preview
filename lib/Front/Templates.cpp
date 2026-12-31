@@ -2225,6 +2225,8 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     } else if (f->is_defined && f->tree != own->tree) {
       return own->is_defined ? fail("redefinition of '" + nameOf(*f) + "'") : f;
     }
+    if (!u.decls.specializeAttributes(cx, *f, *own, g.attributes(), loc))
+      return nullptr;
     specialized(f->instance);
     f->tree = own->tree, f->merged = own->merged, f->env = own->env, f->frame = own->frame;
     if (f->frame)
@@ -2243,7 +2245,6 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     f->is_inline = own->is_inline || own->is_constexpr || own->is_consteval;
     f->is_constexpr = own->is_constexpr || own->is_consteval, f->is_consteval = own->is_consteval;
     f->is_linkonce = f->is_inline && f->linkage == Linkage::External;
-    f->attrs = own->attrs;
     f->typed = State::Known, f->checked = State::Unknown;
     return f;
   }
@@ -2264,6 +2265,8 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
       return fail("redefinition of '" + std::string(v->name->name) + "'");
     if (v->instance && v->instance->is_explicit_instantiation && !v->instance->is_explicit_specialization)
       return fail("explicit specialization of '" + std::string(v->name->name) + "' after instantiation");
+    if (!u.decls.typed(*v) || !u.decls.specializeAttributes(cx, *v, *own, g.attributes(), loc))
+      return nullptr;
     specialized(v->instance);
     v->tree = &g, v->merged = nullptr, v->env = cx.env, v->type = own->type;
     // Its initializer is in the class.
@@ -2284,6 +2287,8 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     auto *v = as<Var>(it->second);
     if (!v || !v->instance->is_explicit_specialization)
       return fail("explicit specialization of '" + std::string(t.name->name) + "' after instantiation");
+    if (!u.decls.specializeAttributes(cx, *v, *own, g.attributes(), loc))
+      return nullptr;
     if (!defines(g, *v))
       return v;
     if (defines(*v->tree, *v))
@@ -2294,6 +2299,15 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     return v;
   }
   const std::span<const TemplateArg> known = u.arena.copy(std::span<const TemplateArg>(all));
+  if (t.tree && !own->attrs.own_visibility) {
+    const VariableTree &pattern = *as<VariableTree>(t.tree->pattern);
+    Cx there = cx;
+    there.base = &u.tokens[pattern.base];
+    Attributes attrs;
+    u.type_trees.tagsOf(there, pattern.attributes(), attrs);
+    if (attrs.visibility)
+      own->attrs.visibility = attrs.visibility;
+  }
   own->instance = createInstance(cx, &t, known);
   specialized(own->instance);
   own->tmpl = &t, own->name = t.name, own->scope = t.scope, own->access = t.access;

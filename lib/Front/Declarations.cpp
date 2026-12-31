@@ -565,8 +565,19 @@ Decl *Declarations::create(const Cx &cx, DeclTree &t, const Env *env, DeclScope 
 // Merging declarations
 //===----------------------------------------------------------------------===//
 
-static bool mergeAttributes(Unit &u, const Cx &cx, Entity &to, const Attributes &a, AttributeTrees trees,
-                            SourceLoc loc) {
+// The tags are a part of the name, and all declarations have to agree on it.
+static bool checkTags(const Cx &cx, std::span<const std::string_view> known, std::span<const std::string_view> later,
+                      SourceLoc loc) {
+  for (const std::string_view tag : later)
+    if (std::ranges::find(known, tag) == known.end())
+      return cx.failTo(loc, known.empty() ? "cannot add 'abi_tag' attribute in a redeclaration"
+                                          : "'abi_tag' " + std::string(tag) + " missing in original declaration");
+  return true;
+}
+
+// `is_again`: `to` was declared before.
+static bool mergeAttributes(Unit &u, const Cx &cx, Entity &to, const Attributes &a, AttributeTrees trees, SourceLoc loc,
+                            bool is_again) {
   to.attrs.weak |= to.is_extern_c && u.options.lang.isCXX() && contains(u.weak_names, to.name);
   if (a.asm_name.empty())
     u.redefineName(to);
@@ -577,6 +588,8 @@ static bool mergeAttributes(Unit &u, const Cx &cx, Entity &to, const Attributes 
       return false;
     if (const std::string error = checkAttributesOf(to, a); !error.empty())
       return cx.failTo(loc, error);
+    if (is_again && !checkTags(cx, to.attrs.rare->abi_tags, a.abi_tags, loc))
+      return false;
     if (!a.alias.empty() && to.is_defined && !(to.kind == DeclKind::Variable && as<Variable>(to).is_tentative))
       return cx.failTo(loc, "redefinition of '" + std::string(to.name->name) + "'");
     if (a.is_weakref) {
@@ -592,6 +605,24 @@ static bool mergeAttributes(Unit &u, const Cx &cx, Entity &to, const Attributes 
   }
   to.attrs.merge(a, u.arena);
   u.operators.noteUnavailable(to, a);
+  return true;
+}
+
+bool Declarations::specializeAttributes(const Cx &cx, Entity &to, const Entity &own, AttributeTrees trees,
+                                        SourceLoc loc) {
+  if (!to.instance || !to.instance->is_explicit_specialization) {
+    // Promises about the body of the template are none about this one.
+    EntityAttributes &a = to.attrs;
+    a.is_noreturn = a.is_const = a.is_pure = a.is_malloc = a.nothrow = false;
+    a.always_inline = a.no_inline = false;
+    a.own_visibility = 0;
+  }
+  Attributes attrs;
+  u.type_trees.attributesOf(cx, trees, attrs);
+  if (cx.failed() || !mergeAttributes(u, cx, to, attrs, trees, loc, /*is_again=*/true))
+    return false;
+  if (!to.attrs.visibility)
+    to.attrs.visibility = own.attrs.visibility;
   return true;
 }
 
@@ -877,7 +908,7 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
                            });
   if (is_standard && &t != f.tree && u.options.lang.isCXX() && !f.attrs.is_noreturn)
     return cx.failTo(loc, "'noreturn' attribute does not appear on the first declaration");
-  if (!mergeAttributes(u, cx, f, attrs, t.attributes(), loc))
+  if (!mergeAttributes(u, cx, f, attrs, t.attributes(), loc, &t != f.tree))
     return false;
   const Specifiers *const own = &t != f.tree && u.options.lang.isCXX() ? t.specifiers : nullptr;
   if (own && own->is_extern_c && !own->is_friend && !t.is_static && !f.is_extern_c && !f.parent &&
@@ -1193,7 +1224,7 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
   attrs.align = std::max(attrs.align, v.attrs.align);
   const SourceLoc loc = cx.loc(t.extent);
   checkAsmName(cx, v, attrs, loc);
-  if (!mergeAttributes(u, cx, v, attrs, t.attributes(), loc))
+  if (!mergeAttributes(u, cx, v, attrs, t.attributes(), loc, &t != v.tree))
     return false;
   v.is_inline |= spec.is_inline || (v.is_static_member && spec.is_constexpr && u.since(LangOptions::CXX17));
   v.is_constexpr |= spec.is_constexpr;
@@ -1799,6 +1830,8 @@ bool Declarations::complete(Class &c) {
     cx.instance_depth = std::max(cx.instance_depth, c.instance->depth);
   Attributes attrs;
   u.type_trees.attributesOf(cx, t->attributes(), attrs);
+  if (t != c.tree && !c.instance && !checkTags(cx, c.abi_tags, attrs.abi_tags, cx.loc(t->extent)))
+    return c.is_being_defined = false, c.completed = State::Failed, false;
   if (!attrs.abi_tags.empty())
     c.abi_tags = attrs.abi_tags;
   c.is_not_instantiated |= attrs.is_not_instantiated;
