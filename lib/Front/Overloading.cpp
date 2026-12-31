@@ -929,18 +929,19 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
 // Comparisons
 //===----------------------------------------------------------------------===//
 
-// The condition of the attribute enable_if, or null.
-static ExprTree *enableIf(const Function &f, const FunctionTree **of = nullptr) {
-  for (const FunctionTree *t = as<Fn>(f).tree; t; t = t->next_declaration())
+// The conditions of the attributes enable_if, which are all in one declaration.
+static SmallVector<ExprTree *> enableIf(const Function &f, const FunctionTree **of = nullptr) {
+  SmallVector<ExprTree *> conditions;
+  for (const FunctionTree *t = as<Fn>(f).tree; t && conditions.empty(); t = t->next_declaration())
     for (const AttributeTrees list : {t->attributes(), t->specifiers ? t->specifiers->attributes : AttributeTrees(),
                                       t->type ? t->type->attributes() : AttributeTrees()})
       for (const AttributeTree &a : list)
         if (a.name && !a.args.empty() && (a.name->name == "enable_if" || a.name->name == "__enable_if__")) {
           if (of)
             *of = t;
-          return a.args[0];
+          conditions.push_back(a.args[0]);
         }
-  return nullptr;
+  return conditions;
 }
 
 int Overloading::compareStandard(const StandardConversion &a, const StandardConversion &b) {
@@ -1129,7 +1130,7 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   }
   if (a.guide_rank != b.guide_rank)
     return a.guide_rank > b.guide_rank ? 1 : -1;
-  if (const int order = int(enableIf(*a.function) != nullptr) - int(enableIf(*b.function) != nullptr))
+  if (const int order = int(enableIf(*a.function).size()) - int(enableIf(*b.function).size()))
     return order;
   return int(as<Fn>(a.function)->numSizes() != 0) - int(as<Fn>(b.function)->numSizes() != 0);
 }
@@ -1312,13 +1313,20 @@ bool Overloading::addSurrogates(const Cx &cx, NodeId object, std::span<const Nod
 
 bool Overloading::isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args) {
   const FunctionTree *with = nullptr;
-  ExprTree *const value = enableIf(f, &with);
-  if (!value || (value->kind == ExprKind::Bool && value->is_true))
+  const SmallVector<ExprTree *> values = enableIf(f, &with);
+  if (std::ranges::all_of(values, [](const ExprTree *e) { return e->kind == ExprKind::Bool && e->is_true; }))
     return true;
   Fn *&condition = u.enable_conditions[&f];
   if (!condition) {
-    // A function with the same parameters that returns the value.
+    // A function with the same parameters that returns whether all of them hold.
     Fn &own = as<Fn>(f);
+    ExprTree *value = values[0];
+    for (ExprTree *const e : std::span(values).subspan(1)) {
+      auto *both = u.arena.create<OperationTree>();
+      both->kind = ExprKind::Binary, both->op = Tok::AmpAmp, both->extent = value->extent;
+      both->mask = value->mask | e->mask, both->a() = value, both->b() = e;
+      value = both;
+    }
     u.decls.makeParameters(own);
     auto *result = u.arena.create<StmtTree>();
     result->kind = StmtKind::Return, result->extent = value->extent, result->value = value;

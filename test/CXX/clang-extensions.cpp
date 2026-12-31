@@ -18,6 +18,12 @@ __attribute__((enable_if(true, ""))) inline const void *pick(const void *p, int)
 __attribute__((enable_if(true, ""))) inline void *pick(void *p, int) { return p; }
 static_assert(__is_same(decltype(pick((const char *)0, 1)), const void *));
 static_assert(__is_same(decltype(pick((char *)0, 1)), void *));
+// All conditions of a function have to hold, and one with more of them is better.
+#define ENABLE(c) __attribute__((enable_if(c, "")))
+char digit(int);
+short digit(int n) ENABLE(n >= 0);
+int digit(int n) ENABLE(n >= 0) ENABLE(n < 10);
+static_assert(sizeof(digit(5)) == sizeof(int) && sizeof(digit(-1)) == 1 && sizeof(digit(10)) == sizeof(short));
 
 // Attributes before a deduction guide, with a common prefix, and between the parameters and noexcept.
 template <class T> struct Box {

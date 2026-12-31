@@ -1035,15 +1035,15 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
 
 // The condition is checked for each call; declarations and symbols see its text.
 void Types::enableIf(const Cx &cx, const AttributeTree &t, Attributes &a) {
-  if (t.args.empty() || a.enable_if_token) {
+  if (t.args.empty()) {
     cx.unsupported(cx.loc(t.extent), "attribute 'enable_if'");
     return;
   }
   const Token *open = cx.base + t.extent.first;
   while (!open->is(Tok::LParen))
     ++open;
-  a.enable_if_token = uint32_t(open - u.tokens.begin()) + 1;
-  a.enable_if_hash = 2166136261;
+  if (!a.enable_if_token)
+    a.enable_if_token = uint32_t(open - u.tokens.begin()) + 1, a.enable_if_hash = 2166136261;
   for (const Token *p = open; p <= &u.tokens[open->match]; ++p)
     for (const char c : std::string(spellingOf(*p)) + ' ')
       a.enable_if_hash = (a.enable_if_hash ^ uint8_t(c)) * 16777619;
