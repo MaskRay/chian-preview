@@ -235,7 +235,9 @@ PipelineResult Pipeline::run() {
   }
   if (graph && result.error.empty()) {
     graph->findDead(result.is_dead);
-    graph->removeUnreadStores(funcs, result.is_dead);
+    // At -O0 debuggers show the variables.
+    if (!only_inlines)
+      graph->removeUnreadStores(funcs, result.is_dead);
     result.inlined.assign(context.inlined.begin(), context.inlined.end());
     for (auto [caller, callee] : result.inlined)
       if (!m.functions[caller].unsupported)

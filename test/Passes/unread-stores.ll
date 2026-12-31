@@ -1,5 +1,6 @@
-; Stores to an internal variable go if no function that stays reads it.
-; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=inline -emit=ll %t.bc -o - | FileCheck %s
+; Stores to an internal variable go if no function that stays reads it, but not at -O0, which only inlines.
+; RUN: llvm-as %s -o %t.bc && lamvil-bridge -verify -passes=inline,licm -emit=ll %t.bc -o - | FileCheck %s
+; RUN: lamvil-bridge -verify -passes=inline -emit=ll %t.bc -o - | FileCheck %s --check-prefix=O0
 
 @unread = internal global [4 x i32] zeroinitializer
 @read_by_dead = internal global i32 0
@@ -8,6 +9,9 @@
 @read_unsupported = internal global i32 0
 @volatile = internal global i32 0
 @external = global i32 0
+
+; O0-LABEL:    @f
+; O0-NEXT:       store i32 %0, ptr @unread,
 
 ; CHECK-LABEL: @f
 ; CHECK-NEXT:    store i32 %0, ptr @read,
