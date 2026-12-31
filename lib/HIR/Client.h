@@ -49,7 +49,8 @@ struct TranslationUnit {
 // A name in the source that means a declaration.
 struct Reference {
   // What the name does there, as clang's index has it.
-  enum Role : uint8_t { Call = 1, Read = 2, Write = 4, Address = 8, Base = 16, Dynamic = 32 };
+  // Implicit: a call of a constructor or conversion function, which no name spells.
+  enum Role : uint8_t { Call = 1, Read = 2, Write = 4, Address = 8, Base = 16, Dynamic = 32, Implicit = 64 };
   // The name, and the first declaration of what it means or the definition of a class.
   SourceLoc loc = 0, declared = 0;
   // The function or else the class that the name is in, by the place that references to it have; 0 at file scope.

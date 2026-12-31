@@ -508,7 +508,7 @@ public:
       const PresumedLoc p = sources.presumed(loc);
       return std::string(p.file) + ':' + std::to_string(p.line) + ':' + std::to_string(p.column);
     };
-    static constexpr std::string_view names[] = {"call", "read", "write", "address", "base", "dynamic"};
+    static constexpr std::string_view names[] = {"call", "read", "write", "address", "base", "dynamic", "implicit"};
     std::string roles;
     for (size_t i = 0; i != std::size(names); ++i)
       if (r.roles & 1u << i)

@@ -93,6 +93,35 @@ int reads(Shape &s, Shape v, int *p, int &r) {
 // A lambda is in the function around it. That of a variable or a field is in none, or in the class.
 int global = [](int q) { return q; }(1);
 struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
+
+// Constructors and conversion functions are called without their names. What a constructor calls for a base that it
+// does not mention has no place.
+struct Made {
+  Made();
+  Made(int);
+  operator bool() const;
+};
+struct From : Made {
+  Made member;
+  From() : member(1) {}
+};
+void take(Made);
+Made make(int *v) {
+  Made a, b(2), *p = new Made(3);
+  take(v[0]);
+  if (a)
+    [] { Made c = 4; };
+  return v[1];
+}
+// What default arguments and member initializers call where they are used is where they are written.
+struct Held {
+  Made m = 5;
+};
+void by(const Made & = 6);
+void use() {
+  Held h;
+  by();
+}
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -175,6 +204,7 @@ struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
 // CHECK-NEXT: 60:3: operator""_n -> 55:27 [call] in 56:24
 // CHECK-NEXT: 60:7: operator+ -> 49:10 [call] in 56:24
 // CHECK-NEXT: 60:9: n -> 56:41 in 56:24
+// CHECK-NEXT: 61:10: operator bool -> 53:12 [call implicit] in 56:24
 // CHECK-NEXT: 61:10: n -> 56:41 in 56:24
 // CHECK-NEXT: 61:14: n -> 56:41 in 56:24
 // CHECK-NEXT: 61:15: operator[] -> 51:7 [call] in 56:24
@@ -235,4 +265,33 @@ struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
 // CHECK-NEXT: 95:64: operator() -> 95:51 [call] in 95:8
 // CHECK-NEXT: 95:69: operator() -> 95:30 [call] in 95:8
 // CHECK-NEXT: 95:70: global -> 94:5 [read] in 95:8
+// CHECK-NEXT: 100:3: Made -> 99:8 in 99:8
+// CHECK-NEXT: 101:3: Made -> 99:8 in 99:8
+// CHECK-NEXT: 104:15: Made -> 99:8 [base] in 104:8
+// CHECK-NEXT: 105:3: Made -> 99:8 in 104:8
+// CHECK-NEXT: 106:3: From -> 104:8 in 104:8
+// CHECK-NEXT: 106:12: Made -> 101:3 [call implicit] in 106:3
+// CHECK-NEXT: 106:12: member -> 105:8 [write] in 106:3
+// CHECK-NEXT: 108:11: Made -> 99:8 in 108:6
+// CHECK-NEXT: 109:1: Made -> 99:8 in 109:6
+// CHECK-NEXT: 110:3: Made -> 99:8 in 109:6
+// CHECK-NEXT: 110:8: Made -> 100:3 [call implicit] in 109:6
+// CHECK-NEXT: 110:11: Made -> 101:3 [call implicit] in 109:6
+// CHECK-NEXT: 110:26: Made -> 99:8 in 109:6
+// CHECK-NEXT: 110:26: Made -> 101:3 [call implicit] in 109:6
+// CHECK-NEXT: 111:3: take -> 108:6 [call] in 109:6
+// CHECK-NEXT: 111:8: Made -> 101:3 [call implicit] in 109:6
+// CHECK-NEXT: 111:8: v -> 109:16 [read] in 109:6
+// CHECK-NEXT: 112:7: operator bool -> 102:3 [call implicit] in 109:6
+// CHECK-NEXT: 112:7: a -> 110:8 in 109:6
+// CHECK-NEXT: 113:10: Made -> 99:8 in 109:6
+// CHECK-NEXT: 113:15: Made -> 101:3 [call implicit] in 109:6
+// CHECK-NEXT: 114:10: Made -> 101:3 [call implicit] in 109:6
+// CHECK-NEXT: 114:10: v -> 109:16 [read] in 109:6
+// CHECK-NEXT: 118:3: Made -> 99:8 in 117:8
+// CHECK-NEXT: 118:12: Made -> 101:3 [call implicit] in 117:8
+// CHECK-NEXT: 120:15: Made -> 99:8 in 120:6
+// CHECK-NEXT: 120:24: Made -> 101:3 [call implicit] in 120:6
+// CHECK-NEXT: 122:3: Held -> 117:8 in 121:6
+// CHECK-NEXT: 123:3: by -> 120:6 [call] in 121:6
 // CHECK-NOT: {{.}}

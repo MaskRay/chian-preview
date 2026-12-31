@@ -14,7 +14,7 @@ void Errors::report(SourceLoc at, std::string text) {
   if (u->num_doubts != num_doubts)
     is_silent = true;
   else
-    u->error(at && at == used_at ? written_at : at, std::move(text));
+    u->error(written(at), std::move(text));
 }
 
 void Errors::note(SourceLoc at, std::string text) {

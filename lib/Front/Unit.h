@@ -255,6 +255,9 @@ public:
   // Something failed without a message.
   bool is_silent = false;
 
+  // `loc`, or where the default initializer is written that is analyzed for a use there.
+  SourceLoc written(SourceLoc loc) const { return loc && loc == used_at ? written_at : loc; }
+
   explicit Errors(Unit *u) : u(u), is_quiet(false) {}
   // Quiet ones.
   explicit Errors(Unit &u) : u(&u) {}

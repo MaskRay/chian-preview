@@ -159,13 +159,22 @@ SourceLoc References::declarationOf(const Symbol &symbol) const {
 void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
   if (!loc || !d.name)
     return;
+  // What a default argument or member initializer calls where it is used is where it is written.
+  loc = cx.errors->written(loc);
   Choice &c = choices[{loc, d.name}];
   // The variables of parameters are those of the first declaration of the function.
   is_guess |=
       d.kind == DeclKind::Variable ? !as<Variable>(d).is_static_member : isFunctionLike(&d) && cx.errors->isQuiet();
-  if (!c.declared || (c.is_guess && !is_guess))
-    c = {locOf(d), is_guess, isFunctionLike(&d),
-         d.kind == DeclKind::Function && static_cast<const Function &>(d).is_virtual};
+  if (!c.declared || (c.is_guess && !is_guess)) {
+    const auto *f = d.kind == DeclKind::Function ? &static_cast<const Function &>(d) : nullptr;
+    const Identifier *unspelled = nullptr;
+    if (f && !f->is_implicit && f->function_kind == FunctionKind::Constructor)
+      unspelled = f->parent->name;
+    else if (f && f->function_kind == FunctionKind::Conversion)
+      // All conversion functions have one name in the class.
+      unspelled = &u.identifiers.get("operator " + u.print(f->type->element));
+    c = {locOf(d), is_guess, isFunctionLike(&d), f && f->is_virtual, unspelled};
+  }
 }
 
 void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles) {
@@ -259,6 +268,50 @@ void References::addDeclaration(const DeclTree &d) {
     add(u.tokens[d.base + d.extent.at + is_destructor].loc, s->owner->name, locOf(*s->owner));
 }
 
+// Outer expressions come first, and what is converted is mostly the outer one.
+void References::notePlaces(const ExprTree &e, uint32_t base) {
+  const uint32_t first = base + e.extent.first;
+  SourceLoc start = u.tokens[first].loc;
+  if (e.kind == ExprKind::New) {
+    if (const TypeTree *t = e.allocation->type; t && t->kind == TypeTreeKind::Name)
+      start = u.tokens[base + t->name->extent.at].loc;
+  }
+  if (const SourceLoc at = u.tokens[base + e.extent.at].loc; at != start)
+    places.try_emplace(at, start);
+  if (first)
+    if (const Token &before = u.tokens[first - 1]; before.is(Tok::Return) || before.is(Tok::CoReturn))
+      places.try_emplace(before.loc, start);
+}
+
+// The constructors and conversions that were chosen, each in the innermost span around it.
+void References::addUnspelled(OwnedVec<Span> &spans) {
+  OwnedVec<hir::Reference> calls;
+  for (const auto &[key, c] : choices) {
+    SourceLoc loc = key.first;
+    if (!c.unspelled || !c.declared || constructors.contains(loc))
+      continue;
+    if (const auto it = places.find(loc); it != places.end())
+      loc = it->second;
+    if (c.declared != loc)
+      calls.push({loc, c.declared, 0, c.unspelled, Reference::Call | Reference::Implicit});
+  }
+  std::ranges::sort(calls, {}, &Reference::loc);
+  std::ranges::sort(spans, {}, &Span::first);
+  OwnedVec<Span> open;
+  size_t next = 0;
+  auto close = [&](SourceLoc loc) {
+    while (!open.empty() && open.back().last < loc)
+      open.shrink(open.size() - 1);
+  };
+  for (Reference &r : calls) {
+    for (; next != spans.size() && spans[next].first <= r.loc; ++next)
+      close(spans[next].first), open.push(spans[next]);
+    close(r.loc);
+    r.container = open.empty() ? 0 : open.back().declared;
+    found.push(r);
+  }
+}
+
 void References::send() {
   uint32_t base = 0;
   auto loc = [&](const Extent &e) { return u.tokens[base + e.at].loc; };
@@ -286,6 +339,7 @@ void References::send() {
   };
   walker.expression = [&](const ExprTree &e) {
     num_steps = max_steps;
+    notePlaces(e, base);
     if (e.kind == ExprKind::Designated && !e.b()) {
       const Token &first = u.tokens[base + e.extent.at];
       if (const auto it = choices.find({first.loc, e.word}); it != choices.end())
@@ -305,8 +359,16 @@ void References::send() {
       mark(e.a(), Reference::Address);
     return true;
   };
+  OwnedVec<Span> spans;
   walker.declaration = [&](const DeclTree &d) {
     addDeclaration(d);
+    if (d.kind == DeclTreeKind::Function && as<FunctionTree>(&d)->function_kind == FunctionKind::Constructor)
+      constructors.insert(u.tokens[d.base + d.extent.at].loc);
+    const DeclTree *const of = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d)->pattern : &d;
+    if (!walker.isLambdaCall() && of && (of->kind == DeclTreeKind::Class || of->kind == DeclTreeKind::Function) &&
+        d.symbol)
+      spans.push(
+          {u.tokens[d.base + d.extent.first].loc, u.tokens[d.base + d.extent.last].loc, declarationOf(*d.symbol)});
     if (d.kind == DeclTreeKind::Class)
       for (const BaseTree &b : as<ClassTree>(&d)->bases)
         if (b.type && b.type->kind == TypeTreeKind::Name)
@@ -322,6 +384,7 @@ void References::send() {
     base = first, walker.walk(n);
   for (const DeclTree *t : trees)
     base = t->base, walker.walk(t);
+  addUnspelled(spans);
   auto key = [](const Reference &r) { return std::tuple(r.loc, r.declared, r.name); };
   // A type in front of several declarators is in the first function.
   std::ranges::stable_sort(found, {}, key);

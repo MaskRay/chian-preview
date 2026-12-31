@@ -12,6 +12,17 @@ class References {
     // Overload resolution or an instance can still say something else.
     bool is_guess = true;
     bool is_function = false, is_virtual = false;
+    // Of a constructor or conversion function: the name of the reference that no name in the source makes.
+    const Identifier *unspelled = nullptr;
+  };
+  // The analysis places an expression by the token that messages point to, or by the "return" or "new" around it.
+  // To clang's index it is where its first token or the type is.
+  std::unordered_map<SourceLoc, SourceLoc> places;
+  // The names of constructors in their declarations: what these call for bases and members is not written.
+  std::unordered_set<SourceLoc> constructors;
+  // The tokens of a function or class, and the place that references to it have.
+  struct Span {
+    SourceLoc first = 0, last = 0, declared = 0;
   };
   Unit &u;
   // What the analysis finds: members of objects, and one of several functions. Calls that nobody wrote are at the
@@ -39,6 +50,8 @@ class References {
   SourceLoc declarationOf(const Symbol &s) const;
   void addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles);
   void addDeclaration(const DeclTree &d);
+  void notePlaces(const ExprTree &e, uint32_t base);
+  void addUnspelled(OwnedVec<Span> &spans);
   // `base`: what its extents count from. True if `e` calls an operator().
   bool addOperator(const ExprTree &e, uint32_t base);
 

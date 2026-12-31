@@ -25,6 +25,8 @@ public:
   std::function<void(const DeclTree &)> declaration;
   // The function or class whose names are walked.
   const DeclTree *container = nullptr;
+  // For `declaration`: it is the operator() of a lambda.
+  bool isLambdaCall() const { return is_lambda_call; }
 
   void walk(const NameTree *n) {
     if (!n)
