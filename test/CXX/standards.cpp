@@ -208,7 +208,25 @@ void friends_while_comparing() {
   SHOW(mul(1, 2, a) + mul(3, 4, b));
 }
 
+// In a template, a parenthesized expression like a cast is first read as a type, with D::f as the name it declares.
+template <class T, int N> struct Partial {
+  static int f(int x) { return x; }
+};
+template <class T> struct Partial<T, 1> {
+  static int f(int x) { return -x; }
+};
+typedef Partial<double, 2> OfPartial;
+template <int> int parenthesized_call() { return (int(OfPartial::f(7)) - 1); }
+// The declared name can go through a typedef of its class template.
+template <class T> struct WithNested {
+  struct Nested { static int number; };
+};
+template <class T> struct WithTypedef { typedef WithNested<T> Type; };
+template <class T> int WithTypedef<T>::Type::Nested::number = 42;
+
 int main() {
   null_pointers(), increments(), calls_like_declarations(), gnu(), layouts(), constant_members(), newer();
   left_out(), autos(), newest(), friends_while_comparing();
+  SHOW(parenthesized_call<0>());
+  SHOW(WithNested<int>::Nested::number);
 }

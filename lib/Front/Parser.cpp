@@ -1277,13 +1277,20 @@ Parser::ScopeRef Parser::scopeOf(const NameTree &n) {
     if (r.kind == ScopeRef::None)
       r.kind = ScopeRef::Enum, r.enumeration = as<EnumTree>(s->tree);
     return r;
-  case SymbolKind::Typedef:
+  case SymbolKind::Typedef: {
     // A member of an instance: the instance decides.
     if (n.in()) {
       of_type();
       return r;
     }
-    return s->tree ? scopeOf(*as<TypedefTree>(s->tree)->type, s->tree->base) : r;
+    if (!s->tree)
+      return r;
+    // The name being declared can go through typedef M<T> P; of its class template. ownTree would read the arguments of
+    // typedef M<int, 2> P; relative to the tokens of the wrong declaration.
+    const TypeTree &type = *as<TypedefTree>(s->tree)->type;
+    const Restore<bool> own(is_own_name, is_own_name && type.mask & ~UsesFrame);
+    return scopeOf(type, s->tree->base);
+  }
   case SymbolKind::Class:
   case SymbolKind::Template: {
     // Without arguments it is no class, outside of its definition: the analysis reports that.
