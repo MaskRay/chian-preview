@@ -761,6 +761,12 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       if (!cx.node(args[1]).is(NodeKind::IntConst))
         return u.nodes.add(cx, NodeKind::Comma, result, loc, u.nodes.toVoid(cx, args[1]), args[0]);
       break;
+    case Builtin::__atomic_signal_fence:
+    case Builtin::__c11_atomic_signal_fence:
+      if (!isPure(cx.body(), args[0]))
+        return u.nodes.add(cx, NodeKind::Comma, result, loc, u.nodes.toVoid(cx, args[0]),
+                           builtinNode(cx, id, result, args, loc));
+      break;
     // Hints: the operands are not evaluated.
     case Builtin::assume:
     case Builtin::assume_dereferenceable:
@@ -814,8 +820,14 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     return builtinNode(cx, id, result, args, loc);
   }
 
-  if (name.starts_with("__atomic") || name.starts_with("__sync") || name.starts_with("__c11"))
-    return atomicBuiltin(cx, id, args, loc);
+  if (name.starts_with("__atomic") || name.starts_with("__sync") || name.starts_with("__c11")) {
+    SmallVector<NodeId> unread;
+    NodeId r = atomicBuiltin(cx, id, args, unread, loc);
+    for (size_t i = unread.size(); r != Bad && i--;)
+      if (!isPure(cx.body(), unread[i]))
+        r = u.nodes.add(cx, NodeKind::Comma, cx.typeOf(r), loc, u.nodes.toVoid(cx, unread[i]), r);
+    return r;
+  }
   switch (id) {
   case Builtin::launder: {
     if (!need(1))
@@ -1031,7 +1043,8 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
 // Atomic operations
 //===----------------------------------------------------------------------===//
 
-NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc) {
+NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SmallVector<NodeId> &unread,
+                               SourceLoc loc) {
   const std::string name = builtinInfo(uint16_t(id)).name;
   QualType int_type = u.types.intType(), bool_type = u.types.get(TypeKind::Bool);
   constexpr int relaxed = 0, sequential = 5, acquire = 2, release = 3;
@@ -1041,7 +1054,12 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   auto need = [&](size_t n) { return name.starts_with("__sync") ? args.size() >= n : args.size() == n; };
   auto number = [&](int v) { return u.nodes.constant(cx, v, int_type, loc); };
   // An order that is not constant: the strongest.
-  auto order = [&](size_t i) { return u.nodes.isIntConst(cx, args[i]) ? args[i] : number(sequential); };
+  auto order = [&](size_t i) {
+    if (u.nodes.isIntConst(cx, args[i]))
+      return args[i];
+    unread.push_back(args[i]);
+    return number(sequential);
+  };
   // Only a store and a fence can be cheaper with an order that turns out to be weaker.
   auto any_order = [&](size_t i) { return u.nodes.cast(cx, args[i], u.types.get(TypeKind::Int)); };
 
@@ -1073,8 +1091,10 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
         continue;
       if (!need(num_args))
         return invalid();
-      if (id == Builtin::__atomic_compare_exchange)
-        args.erase(args.begin() + 3); // Whether it may fail without a reason.
+      if (id == Builtin::__atomic_compare_exchange) {
+        unread.push_back(args[3]); // Whether it may fail without a reason.
+        args.erase(args.begin() + 3);
+      }
       for (NodeId &a : args)
         a = cx.typeOf(a)->isPointer() ? u.nodes.cast(cx, a, u.types.pointerTo(u.types.voidType()))
                                       : u.nodes.convert(cx, a, int_type, "passing to a parameter of type");
@@ -1163,6 +1183,10 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   case Builtin::__c11_atomic_compare_exchange_weak: {
     if (!need(is_c11 ? 5 : 6) || !cx.typeOf(args[1])->isPointer())
       return invalid();
+    // The order on failure, and before it whether it may fail without a reason.
+    if (!is_c11)
+      unread.push_back(args[3]);
+    unread.push_back(args.back());
     if (id == Builtin::__atomic_compare_exchange)
       return node_of(Builtin::AtomicCompareExchange, bool_type,
                      {as_integer(pointer), order(4), as_integer(args[1]),
@@ -1181,8 +1205,9 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   case Builtin::__atomic_clear:
     if (!need(2))
       return invalid();
-    return node_of(Builtin::AtomicStore, u.types.voidType(),
-                   {u.nodes.cast(cx, pointer, u.types.pointerTo(type)), order(1), u.nodes.constant(cx, 0, type, loc)});
+    return node_of(
+        Builtin::AtomicStore, u.types.voidType(),
+        {u.nodes.cast(cx, pointer, u.types.pointerTo(type)), any_order(1), u.nodes.constant(cx, 0, type, loc)});
   case Builtin::__sync_bool_compare_and_swap:
   case Builtin::__sync_val_compare_and_swap: {
     if (!need(3) || (!type->isInteger() && !type->isPointer()))

@@ -137,7 +137,8 @@ struct Builtins : Part {
   NodeId builtinNode(const Cx &cx, Builtin id, QualType type, std::span<const NodeId> args, SourceLoc loc);
   // None if the value is not known.
   NodeId foldBuiltin(const Cx &cx, Builtin id, std::span<const NodeId> args, QualType type, SourceLoc loc);
-  NodeId atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);
+  // `unread` gets the arguments that the result does not evaluate.
+  NodeId atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SmallVector<NodeId> &unread, SourceLoc loc);
   NodeId overflowBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);
   // None if it is another one.
   NodeId classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);

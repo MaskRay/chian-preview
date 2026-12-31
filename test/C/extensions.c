@@ -27,6 +27,16 @@ __attribute__((noinline)) l2 exchange(struct Packed *p, int n, l2 *x) { l2 old =
   __atomic_exchange(&x, &z, &y, 4); printf("%d %d ", x.c[1], y.c[1]); printf("%d %d ", __atomic_compare_exchange(&x, &y, &z, 0, 5, 5), y.c[2]); \
   printf("%d %d\n", __atomic_compare_exchange(&x, &y, &z, 1, 5, 0), x.c[3]); }
 static void objects(void) { OBJECT(struct { char c[6]; }) OBJECT(struct { _Alignas(16) char c[16]; }) OBJECT(struct { char c[512]; }) }
+// An operation evaluates each argument once, also those that it does not read.
+static void effects(void) {
+  int n = 0, x = 1, e = 1; char c = 0;
+#define ORDER (n++, 5)
+  __atomic_load_n(&x, ORDER); __atomic_load(&x, &e, ORDER); __atomic_store_n(&x, 1, ORDER); __atomic_exchange_n(&x, 1, ORDER); __atomic_fetch_add(&x, 0, ORDER);
+  __atomic_compare_exchange_n(&x, &e, 2, (n++, 0), ORDER, ORDER); __atomic_thread_fence(ORDER); __atomic_signal_fence(ORDER); __atomic_test_and_set(&c, ORDER); __atomic_clear(&c, ORDER);
+  struct { char c[6]; } large = {0}, other = {0}; __atomic_compare_exchange(&large, &other, &other, (n++, 0), 5, 5);
+  printf("%d\n", n);
+#undef ORDER
+}
 // Values that are not in one register, in objects over memory that is not 0.
 #define VALUES(T, ...) { _Atomic(T) x; T v[3] = {__VA_ARGS__}, old; memset(&x, 9, sizeof x); atomic_init(&x, v[0]); old = atomic_load(&x); printf("%d ", !memcmp(&old, v, BYTES(T))); \
   atomic_store_explicit(&x, v[1], memory_order_release); old = atomic_exchange(&x, v[2]); printf("%d ", !memcmp(&old, &v[1], BYTES(T))); \
@@ -47,7 +57,7 @@ static int in_types(int n) {
 
 int main(void) {
   __extension__ _Static_assert(sizeof(v4) == 16, "");
-  objects(); values(); printf("%d\n", in_types(7));
+  objects(); values(); effects(); printf("%d\n", in_types(7));
   l2 one = {1, 2}; exchange(&packed, 1, &one); one = exchange(&packed, 1, &one); replace(&packed, 0, &one); replace(&packed, 1, &one); printf("%lld %lld\n", one[0], one[1]);
   printf("%d\n", unused_until(4));
   int n = 4, m = 3; int a[n][m]; for (int i = 0; i < n * m; i++) (&a[0][0])[i] = i; printf("%d %d %d\n", vsum(n, m, a), (int)sizeof a, (int)sizeof(int[n + 1])); printf("%d\n", f(10)); tl += 3; stl++; printf("%d %ld\n", tl, stl);
