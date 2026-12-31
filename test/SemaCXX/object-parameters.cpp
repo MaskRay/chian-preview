@@ -30,3 +30,10 @@ struct Alloc {
   void *operator new(this Alloc &, size_t); // expected-error {{an explicit object parameter cannot appear in a static function}}
   virtual void *operator new(size_t, int); // expected-error {{'virtual' can only appear on non-static member functions}}
 };
+// Functions for objects with other qualifiers can differ in whether they have a ref-qualifier.
+struct OtherQualifiers {
+  bool f(const OtherQualifiers &) const;
+  int f(const OtherQualifiers &) &&;
+  void g() const &;
+  void g();
+};

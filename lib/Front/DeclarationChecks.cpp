@@ -380,7 +380,9 @@ bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s)
     }
     const bool is_static_too =
         is_mixed ? f.is_static_member && g.is_static_member : f.is_static_member != g.is_static_member;
-    if (!is_static_too && !is_mixed && bool(f.type->ref_qualifier) != bool(g.type->ref_qualifier)) {
+    // C++23: functions for objects with other qualifiers do not correspond.
+    const bool may_correspond = !u.since(LangOptions::CXX23) || f.type->method_quals == g.type->method_quals;
+    if (!is_static_too && !is_mixed && may_correspond && bool(f.type->ref_qualifier) != bool(g.type->ref_qualifier)) {
       auto with = [](const Fn &h) {
         return h.type->ref_qualifier ? std::string("with ref-qualifier '") + (h.type->ref_qualifier == 2 ? "&&'" : "&'")
                                      : std::string("without a ref-qualifier");
