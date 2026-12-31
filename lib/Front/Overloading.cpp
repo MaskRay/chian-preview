@@ -1025,9 +1025,6 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
 }
 
 int Overloading::compareConversions(const Conversion &a, const Conversion &b) {
-  if (a.is_initializer_list != b.is_initializer_list && a.kind != Conversion::Ellipsis &&
-      b.kind != Conversion::Ellipsis)
-    return a.is_initializer_list ? 1 : -1;
   if (a.array && b.array && isSame(a.array.element(), b.array.element())) {
     if (a.num_elements != b.num_elements)
       return a.num_elements < b.num_elements ? 1 : -1;
@@ -1036,6 +1033,8 @@ int Overloading::compareConversions(const Conversion &a, const Conversion &b) {
   }
   if (a.kind != b.kind)
     return a.kind < b.kind ? 1 : -1;
+  if (a.is_initializer_list != b.is_initializer_list)
+    return a.is_initializer_list ? 1 : -1;
   if (a.kind == Conversion::Standard)
     return compareStandard(a.standard, b.standard);
   if (a.kind == Conversion::User && a.function == b.function && !a.is_ambiguous && !b.is_ambiguous)

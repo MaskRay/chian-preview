@@ -1,5 +1,6 @@
 // Braces as arguments and results, and constructors that a using declaration inherits.
 // RUN: %S/Inputs/compare.sh %s %t
+#include <initializer_list>
 extern "C" int printf(const char *, ...);
 struct T { int i, j; T(int i = 0, int j = -1) : i(i), j(j) { printf("T%d,%d ", i, j); } T(const T &o) : i(o.i), j(o.j) { printf("copy%d ", i); } ~T() { printf("~T%d ", i); } T &operator=(const T &o) { i = o.i, j = o.j; printf("= "); return *this; } int operator[](T k) { return i + k.i; } };
 struct Pair { int a; double b; }; struct Nested { Pair p; T t; int rest[2]; }; struct Explicit { int i; explicit Explicit(int i) : i(i) {} Explicit(double, int j) : i(j) {} }; struct Move { T t; Move(T &&t) : t(t) {} };
@@ -16,6 +17,20 @@ void shout(int i) { printf("shout%d ", i); }
 void take(Handler &&h) { h.f(h.tag + 1); }
 void keep(const Handler &h) { h.f(h.tag + 2); }
 void handlers() { Handler h{}; h = {shout}; h.f(1); take({shout}); keep({&shout}); const Handler &r = {shout}; r.f(4); void (&direct)(int) = {shout}; direct(5); printf("\n"); }
+// A number is a better match for {1} than a std::initializer_list whose elements need a conversion function or constructor.
+namespace numbers_and_lists {
+struct FromBool { FromBool(bool) {} };
+int f(std::initializer_list<FromBool>) { return 1; }
+int f(int) { return 2; }
+int g(std::initializer_list<FromBool>) { return 1; }
+int g(const int (&)[2]) { return 2; }
+int h(std::initializer_list<FromBool>) { return 1; }
+int h(const FromBool &) { return 2; }
+void test() {
+  int i = 0;
+  printf("%d %d %d\n", f({i}), g({i, i}), h({i}));
+}
+} // namespace numbers_and_lists
 int main() {
   handlers();
   byValue({1, 2}), byValue({3}), byValue({}, {}), byValue({4}, {5}); byReference({6, 7}), byRvalue({8}); aggregate({1, 2.5}, {{3, 4.5}, {5}, {6, 7}}); aggregate({}, {.p = {.a = 1}, .rest = {1, 2}}); aggregate({1}, {{}, 3, {}});
@@ -25,4 +40,5 @@ int main() {
   { Virtual v(3), w; Below b; printf("%d %d %d\n", v.v, w.v, b.v); Dynamic d(6); Dynamic *p = &d; printf("%d\n", p->f()); } printf("\n");
   printf("%d %d %d %d %d\n", sized({1}), sized({1, 2, 3}), moved({1, 2}), under(small), refs({{1}, {2}})); decltype(nullptr) null = 0; char *pointer = 0; printf("%d %d %d\n", Byte{1}, int(Scoped{7}), pointer == null);
   Outside x1; Three three; three.first = 6; printf("%d %d %d %d %d\n", x1.f(), Outside::second, *&Outside::value, outer::f(2), static_cast<Two &&>(three).first); printf("%d %d\n", (Call())(), (Call())++); if ([[maybe_unused]] auto [a, b] = pair(1); a) printf("%d\n", a);
+  numbers_and_lists::test();
 }
