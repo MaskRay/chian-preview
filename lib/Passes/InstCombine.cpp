@@ -999,70 +999,10 @@ bool InstCombine::foldMemcmp(Func &f, OpId op) {
   return change(f, op, CompareMemory, Opcode::ZExt, 0, {differs});
 }
 
-// Computes in float instead of double if the result is the same.
-bool InstCombine::narrowFloat(Func &f, OpId op) {
-  const Op def = f[op];
-  if (!def.numOperands())
-    return false;
-  const OpId x = f.operand(op, 0);
-  const Op inner = f[x];
-  auto is_extended = [&](OpId v) {
-    return f[v].opc == Opcode::FPExt && m.types[f[f.operand(v, 0)].type].kind == TypeKind::Float;
-  };
-  // `v` as a value of type `t`, None if that has another value.
-  auto narrow = [&](OpId v, TypeId t) {
-    if (is_extended(v))
-      return f.operand(v, 0);
-    if (f[v].opc != Opcode::ConstFP)
-      return OpId::None;
-    const double c = std::bit_cast<double>(f.constBits(v));
-    const float n = float(c);
-    return n == c && std::fpclassify(n) != FP_SUBNORMAL ? f.getConst(Opcode::ConstFP, t, std::bit_cast<uint32_t>(n))
-                                                        : OpId::None;
-  };
-  if (def.opc == Opcode::FCmp) {
-    const OpId y = f.operand(op, 1);
-    if (!is_extended(x) && !is_extended(y))
-      return false;
-    const TypeId t = f[f.operand(is_extended(x) ? x : y, 0)].type;
-    const OpId a = narrow(x, t), b = narrow(y, t);
-    return a != OpId::None && b != OpId::None && change(f, op, NarrowFloat, Opcode::FCmp, def.flags, {a, b});
-  }
-  if (def.opc != Opcode::FPTrunc) {
-    if (!is_extended(x))
-      return false;
-    // The sign changes before the extension. The last operand of a call is the callee.
-    const OpId from = f.operand(x, 0);
-    const OpId v = def.opc == Opcode::FNeg
-                       ? f.insert(op, Opcode::FNeg, f[from].type, def.flags, {from})
-                       : f.insert(op, Opcode::Call, f[from].type, def.flags, {from, f.operand(op, 1)}, def.extra);
-    return change(f, op, NarrowFloat, Opcode::FPExt, 0, {v});
-  }
-  if (m.types[def.type].kind != TypeKind::Float || !f.hasOneUse(x))
-    return false;
-  // The second rounding changes nothing, as double has more than twice the digits of float.
-  if (inner.opc == Opcode::Call) {
-    const CallInfo &info = m.calls[inner.extra];
-    const bool is_exact = info.kind == Intrinsic::Sqrt || info.kind == Intrinsic::Floor ||
-                          info.kind == Intrinsic::Ceil || info.kind == Intrinsic::FTrunc;
-    return is_exact && !info.writes && is_extended(f.operand(x, 0)) &&
-           change(f, op, NarrowFloat, Opcode::Call, inner.flags, {f.operand(f.operand(x, 0), 0), f.operand(x, 1)},
-                  inner.extra);
-  }
-  if (inner.opc != Opcode::FAdd && inner.opc != Opcode::FSub && inner.opc != Opcode::FMul && inner.opc != Opcode::FDiv)
-    return false;
-  const OpId a = narrow(f.operand(x, 0), def.type), b = narrow(f.operand(x, 1), def.type);
-  return a != OpId::None && b != OpId::None &&
-         // More values are infinite in float.
-         change(f, op, NarrowFloat, inner.opc, inner.flags & def.flags, {a, b});
-}
-
 bool InstCombine::foldCall(Func &f, OpId op) {
   const CallInfo info = m.calls[f[op].extra];
   if (info.kind == Intrinsic::Pow)
     return foldPow(f, op);
-  if (info.kind == Intrinsic::FAbs)
-    return narrowFloat(f, op);
   if (info.kind == Intrinsic::Memcmp)
     return foldMemcmp(f, op);
   if (info.kind == Intrinsic::Strcpy) {
@@ -1126,10 +1066,6 @@ bool InstCombine::fold(Func &f, OpId op) {
     return foldPhi(f, op);
   case Opcode::ICmp:
     return foldICmp(f, op);
-  case Opcode::FCmp:
-  case Opcode::FNeg:
-  case Opcode::FPTrunc:
-    return narrowFloat(f, op);
   case Opcode::Select:
     return foldSelect(f, op);
   case Opcode::GEP:

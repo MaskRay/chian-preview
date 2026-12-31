@@ -17,6 +17,7 @@ int calls(int x) { return inlines(x); }
 // O2-NEXT: loop-unroll on inlines
 // O2-NEXT: sroa on inlines
 // O2-NEXT: instcombine on inlines
+// O2-NEXT: narrow-floats on inlines
 // O2-NEXT: expand-strcmp on inlines
 // O2-NEXT: jump-threading on inlines
 // O2-NEXT: gvn on inlines

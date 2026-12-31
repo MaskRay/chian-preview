@@ -1478,8 +1478,8 @@ Instruction *Exporter::createInst(OpId op, BlockId from) {
       return atomic;
     }
     if (auto *f = dyn_cast<Function>(callee);
-        f && f->isIntrinsic() && !operands.empty() && operands[0]->getType()->isFloatTy() &&
-        info.type->getParamType(0)->isDoubleTy())
+        f && f->isIntrinsic() && !operands.empty() && operands[0]->getType()->isFloatingPointTy() &&
+        operands[0]->getType() != info.type->getParamType(0))
       return CallInst::Create(
           llvm::Intrinsic::getOrInsertDeclaration(&b.m, f->getIntrinsicID(), operands[0]->getType()), operands);
     CallBase *cb;

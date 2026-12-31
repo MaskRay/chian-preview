@@ -9,10 +9,10 @@ std::vector<std::string> getDefaultPasses(unsigned level) {
   if (!level)
     return {"inline"};
   std::vector<std::string> passes = {
-      "inline",         "lower-expect", "sroa",          "simplifycfg",        "tail-recursion",
-      "loop-rotate",    "loop-unroll",  "sroa",          "instcombine",        "expand-strcmp",
-      "jump-threading", "gvn",          "licm",          "register-promotion", "indvar-widen",
-      "simplifycfg",    "dead-stores",  "loop-deletion", "strength-reduction"};
+      "inline",        "lower-expect",   "sroa",        "simplifycfg",   "tail-recursion",
+      "loop-rotate",   "loop-unroll",    "sroa",        "instcombine",   "narrow-floats",
+      "expand-strcmp", "jump-threading", "gvn",         "licm",          "register-promotion",
+      "indvar-widen",  "simplifycfg",    "dead-stores", "loop-deletion", "strength-reduction"};
   // Only the code generator of -O2 has vectors.
   if (level >= 2) {
     passes.insert(passes.end() - 1, {"lower-vectors", "loop-vectorize"});
@@ -60,6 +60,7 @@ constexpr NamedPass all_passes[] = {
     {"sroa", run<SROA>},
     {"simplifycfg", run<SimplifyCFG>},
     {"instcombine", run<InstCombine>},
+    {"narrow-floats", run<NarrowFloats>},
     {"tail-recursion", run<TailRecursion>},
     {"loop-rotate", run<LoopRotate>},
     {"loop-unroll", run<LoopUnroll>},

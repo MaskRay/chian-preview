@@ -356,7 +356,6 @@ private:
   bool splitOffset(Func &f, OpId op);
   bool foldPhi(Func &f, OpId op);
   bool foldPow(Func &f, OpId op);
-  bool narrowFloat(Func &f, OpId op);
   bool foldMemcmp(Func &f, OpId op);
   bool foldCall(Func &f, OpId op);
   bool foldBranch(Func &f, OpId op);
@@ -1062,6 +1061,20 @@ class StrengthReduction : Pass {
   OpId widen(Func &f, Variable counter);
   bool eliminatePointers(Func &f, BlockId header);
   bool joinCounters(Func &f, BlockId header);
+
+public:
+  using Pass::Pass;
+  bool run(Func &f);
+};
+
+// Computes in a narrower type if the result is the same: C has more functions and constants of double than of float.
+//   fptrunc (fpext X * fpext Y) -> X * Y, fpext X < fpext Y -> X < Y
+class NarrowFloats : Pass {
+  bool isExtended(const Func &f, OpId v) const;
+  OpId narrow(Func &f, OpId v, TypeId t) const;
+  bool narrowResult(Func &f, OpId op);
+  bool narrowComparison(Func &f, OpId op);
+  bool narrowSign(Func &f, OpId op);
 
 public:
   using Pass::Pass;

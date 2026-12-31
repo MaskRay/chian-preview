@@ -39,7 +39,6 @@ FOLD(LoadOfSelect)    // load (select X, Y, Z) -> select X, (load Y), (load Z)
 FOLD(StoreUndef)
 FOLD(EmptyCopy)       // memory intrinsic of length 0
 FOLD(Power)           // pow (1, X) -> 1, pow (X, 2) -> X * X
-FOLD(NarrowFloat)     // fptrunc (fpext X * fpext Y) -> X * Y, fpext X < fpext Y -> X < Y
 FOLD(SmallCopy)       // memcpy of 1, 2, 4 or 8 bytes -> load, store
 FOLD(CopyString)      // strcpy of a constant -> memcpy
 FOLD(CompareMemory)   // memcmp(X, Y, C) == 0 -> loads

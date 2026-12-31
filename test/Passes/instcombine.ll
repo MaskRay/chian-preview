@@ -1256,43 +1256,6 @@ define void @select_equal_result(i32 %0) {
 }
 declare void @use2(i32, i32)
 
-; Float is enough if the operands are floats and the result is rounded to float.
-; CHECK-LABEL: @narrow_float
-; CHECK:       [[M:%.*]] = fmul float %0, 3.000000e+00
-; CHECK-NEXT:  [[S:%.*]] = call float @llvm.sqrt.f32(float %1)
-; CHECK-NEXT:  [[A:%.*]] = call float @llvm.fabs.f32(float %0)
-; CHECK-NEXT:  [[N:%.*]] = fneg float [[A]]
-; CHECK-NEXT:  fcmp olt float [[N]], %1
-; CHECK:       fmul double {{%.*}}, 1.000000e-01
-; CHECK:       fcmp olt double {{%.*}}, 1.000000e-01
-; The flag ninf of a double does not hold for a float.
-; CHECK:       fmul nnan float %0, %0
-declare double @llvm.fabs.f64(double)
-declare double @llvm.sqrt.f64(double)
-define float @narrow_float(float %0, float %1, ptr %2) {
-  %x = fpext float %0 to double
-  %y = fpext float %1 to double
-  %a = fmul double %x, 3.0
-  %a1 = fptrunc double %a to float
-  %b = call double @llvm.sqrt.f64(double %y)
-  %b1 = fptrunc double %b to float
-  %c = call double @llvm.fabs.f64(double %x)
-  %d = fneg double %c
-  %e = fcmp olt double %d, %y
-  store i1 %e, ptr %2
-  ; Float has no 0.1.
-  %g = fmul double %x, 1.000000e-01
-  %h = fptrunc double %g to float
-  store float %h, ptr %2
-  %i = fcmp olt double %x, 1.000000e-01
-  store i1 %i, ptr %2
-  %j = fmul nnan ninf double %x, %x
-  %k = fptrunc nnan double %j to float
-  store float %k, ptr %2
-  %r = fsub float %a1, %b1
-  ret float %r
-}
-
 ; Two objects do not overlap, but the end of one can be the start of the other. Nothing is known about an empty object,
 ; and constants may be merged.
 @weak = extern_weak global i64

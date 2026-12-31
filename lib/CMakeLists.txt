@@ -104,6 +104,7 @@ add_library(lamvil-passes STATIC
   Passes/ConvertSelects.cpp
   Passes/DeadStores.cpp
   Passes/ExpandStrcmp.cpp
+  Passes/NarrowFloats.cpp
   Passes/Reassociate.cpp
   Passes/GVN.cpp
   Passes/IndVarWiden.cpp
