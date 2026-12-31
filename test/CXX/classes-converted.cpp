@@ -17,6 +17,15 @@ void run() {
   const int &same = yes ? i : t; printf("%d\n", &same == &i);
 }
 } // namespace conditional
+namespace lists {
+struct L { explicit L(Raw) {} L(const L &) {} L(std::initializer_list<L>) { n(1); } }; struct FromL { FromL(L) { n(2); } }; void f(L) { n(3); } void f(const std::initializer_list<int> &) { n(4); }
+struct Ex { explicit Ex(Raw) {} explicit Ex(const Ex &) {} }; struct Any { Any(const Ex &) { n(5); } }; void g(Ex) { n(6); } void g(Any) { n(7); }
+struct Mut { explicit Mut(Raw) {} Mut(Mut &) { n(8); } }; struct AnyMut { AnyMut(const Mut &) { n(9); } }; void h(Mut) { n(10); } void h(AnyMut) { n(11); }
+struct Gives { operator int &() const { static int i; return i; } }; void i(int &) { n(12); } void i(long) { n(13); }
+struct Obj { explicit Obj(Raw) {} }; void j(Obj) { n(14); } void j(Obj &&) { n(15); } template <class T> void j(std::initializer_list<T>) { n(16); } void k(Obj &&) { n(17); } template <class T> void k(std::initializer_list<T>) { n(18); }
+void run() { L l{Raw()}; Ex e{Raw()}; Mut m{Raw()}; const Mut cm{Raw()}; Obj o{Raw()}; P(f({l})); P(g({e})); P(h({m})); P(h({cm})); P(i({Gives()})); P(j({make<Obj>()})); P(j({moved(o)})); P(k({moved(o)})); }
+} // namespace lists
 int main() {
   conditional::run();
+  lists::run();
 }

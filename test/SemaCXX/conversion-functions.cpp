@@ -295,3 +295,17 @@ A a(bool b, A x, B y, C z) {
   return b ? x : y; // expected-error {{is ambiguous}}
 }
 } // namespace conditional
+#include <initializer_list>
+namespace lists {
+struct A {
+  A(std::initializer_list<A>);
+};
+struct B {
+  B(A);
+};
+void f(A); // expected-note 0+ {{}}
+void f(B); // expected-note 0+ {{}}
+void g(A a) {
+  f({a}); // expected-error {{call to 'f' is ambiguous}}
+}
+} // namespace lists

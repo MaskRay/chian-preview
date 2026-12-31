@@ -747,8 +747,11 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
   if (to->isReference()) {
     const QualType target = to.element();
     if (to->isLValueReference() && topQuals(target) != QualType::Const) {
-      // {x} binds as x does.
-      return items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) ? conversionTo(cx, items[0], to) : c;
+      // {x} binds as x does if it is an object of the type, or a function.
+      if (items.size() != 1 || cx.node(items[0]).is(NodeKind::BracedList))
+        return c;
+      const QualType from = cx.typeOf(items[0]);
+      return from->kind == TypeKind::Overload || isReferenceRelated(target, from) ? conversionTo(cx, items[0], to) : c;
     }
     if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) &&
         !cx.node(items[0]).is(NodeKind::Designator) && cx.typeOf(items[0])->kind != TypeKind::Overload &&
@@ -808,8 +811,17 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
       return c;
     if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) &&
         !cx.node(items[0]).is(NodeKind::Designator) && cx.typeOf(items[0])->isRecord() &&
-        (cx.typeOf(items[0])->record == to->record || isBaseOf(to, cx.typeOf(items[0]))))
-      return conversionTo(cx, items[0], to);
+        (cx.typeOf(items[0])->record == to->record || isBaseOf(to, cx.typeOf(items[0])))) {
+      // One of the constructors has to take it. That for a list is a conversion by the user.
+      bool is_ambiguous = false, takes_list = false;
+      if (!to->record->is_aggregate)
+        c.function = u.init.listConstructor(cx, *to->record, list, /*with_explicit=*/false, is_ambiguous, &takes_list);
+      if (!takes_list)
+        return to->record->is_aggregate || c.function || is_ambiguous ? conversionTo(cx, items[0], to) : c;
+      c.kind = Conversion::User, c.is_ambiguous = is_ambiguous;
+      c.standard = {.rank = StandardConversion::Exact, .from = to, .to = to};
+      return c;
+    }
     if (to->record->is_aggregate) {
       if (!u.init.canInitializeAggregate(cx, to, items))
         return c;
@@ -1413,7 +1425,8 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
       targets.push_back(d);
   for (Decl *d : targets)
     d->is_listed = false;
-  // The templates come last: with a perfect match they are not looked at, and nothing in them can be an error.
+  // The templates come last: as in clang, they are not looked at if a perfect match is the best function, and nothing
+  // in them can be an error.
   std::ranges::stable_partition(targets, [](const Decl *d) { return d->kind != DeclKind::Template; });
   bool has_perfect = false;
   candidates.reserve(candidates.size() + targets.size());
@@ -1422,8 +1435,12 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
   bool has_open = false;
   Candidate c;
   for (Decl *d : targets) {
-    if (has_perfect && d->kind == DeclKind::Template)
-      break;
+    if (has_perfect && d->kind == DeclKind::Template) {
+      bool is_ambiguous;
+      if (bestCandidate(candidates, is_ambiguous))
+        break;
+      has_perfect = false;
+    }
     Function *f;
     const Function *const signature = signatureOf(*d);
     if (!signature) {
