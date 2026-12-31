@@ -1134,14 +1134,18 @@ static bool hasNoSize(const Field &f) {
 static bool isBaseAtBeginning(const Record &r, const Record &x) {
   if (isDerivedFrom(r, x))
     return true;
+  // [class.prop]: members without a size count wherever they are.
+  bool is_first = true;
   for (const Field *f : x.fields) {
-    if (const QualType type = elementOf(f->type); type->isRecord() && isBaseAtBeginning(r, *type->record))
+    const bool has_no_size = hasNoSize(*f);
+    if (const QualType type = elementOf(f->type);
+        type->isRecord() && (is_first || has_no_size) && isBaseAtBeginning(r, *type->record))
       return true;
-    if (!x.is_union && !hasNoSize(*f))
-      return false;
+    is_first &= x.is_union || has_no_size;
   }
-  return std::ranges::any_of(
-      x.bases, [&](const BaseClass &b) { return !b.record->is_empty && isBaseAtBeginning(r, *b.record); });
+  return is_first && std::ranges::any_of(x.bases, [&](const BaseClass &b) {
+           return !b.record->is_empty && isBaseAtBeginning(r, *b.record);
+         });
 }
 
 // Whether the class or a base has a member. It can be empty then, too.

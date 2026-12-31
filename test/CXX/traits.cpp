@@ -35,3 +35,6 @@ namespace std { template <class T> struct tuple_size; } struct Three; template <
 #define SIZE __builtin_structured_binding_size
 YES(SIZE(Tight) == 2) YES(SIZE(const Derived) == 2) YES(SIZE(Empty) == 0) YES(SIZE(int[7][2]) == 7) YES(SIZE(_Complex float) == 2) YES(SIZE(Three) == 3) YES(SIZE(const Three) == 3) SAME(decltype(SIZE(Tight)), unsigned long)
 template <class T> concept CanBind = requires { SIZE(T); }; NO(CanBind<Tight &>) NO(CanBind<int>) NO(CanBind<int[]>) NO(CanBind<U>) NO(CanBind<Private>) NO(CanBind<Both>) NO(CanBind<Incomplete>) NO(CanBind<void>)
+// A member without a size shares its address with a base wherever it is.
+struct EmptyLater { char c; [[no_unique_address]] Empty e; }; struct WithBase : Empty { EmptyLater m; }; struct WithBoth : Empty { char c; EmptyLater m; };
+YES(__is_standard_layout(EmptyLater)) NO(__is_standard_layout(WithBase)) YES(__is_standard_layout(WithBoth))
