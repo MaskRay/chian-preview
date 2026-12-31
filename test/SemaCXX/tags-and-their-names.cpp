@@ -228,3 +228,6 @@ namespace n255 { struct S { enum class E; struct C; }; void f() { enum class S::
 namespace n256 { void f() { struct L { enum class E; struct C; }; enum class L::E { a }; struct L::C {}; } }
 namespace n257 { void f() { struct L { enum class E; }; auto g = [] { enum class L::E { a }; }; } } // expected-error {{definition or redeclaration of 'E' not allowed inside a function}}
 namespace n258 { struct A { template <class> struct B { template <int> struct C {}; }; template <> template <int> struct B<void>::C {}; }; }
+namespace n259 { enum class E { a }; struct S { enum class F { b }; friend enum E; friend enum S::F; friend E; }; }
+namespace n260 { enum class E { a }; struct S { friend enum class E; }; } // expected-error {{reference to enumeration must use 'enum' not 'enum class'}}
+namespace n261 { struct A { enum class E { a }; }; struct S { friend enum struct A::E; }; } // expected-error {{reference to enumeration must use 'enum' not 'enum struct'}}

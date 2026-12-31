@@ -2761,7 +2761,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
       : lang.isCXX() && name && underlying && (!at(Tok::Semi) || is_type_only || place_of)
           ? !complain(word, "non-defining declaration of enumeration with a fixed underlying type is only permitted as "
                             "a standalone declaration; missing list of enumerators?")
-      : is_scoped && name && !underlying && !at(Tok::Semi)
+      : is_scoped && name && !underlying && (!at(Tok::Semi) || s.is_friend)
           ? !complain(first, std::string("reference to enumeration must use 'enum' not 'enum ") +
                                  spelling(first[1].kind) + "'")
           : lang.isCXX() && at(Tok::Colon) && !underlying && !is_type_only && !place_of &&
