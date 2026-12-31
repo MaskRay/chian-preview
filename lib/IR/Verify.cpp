@@ -78,8 +78,8 @@ bool Verifier::checkBlock(BlockId b) {
           return fail("operand type differs from the result type", op);
     if (uint32_t(def.type) >= m.types.size())
       return fail("invalid type", op);
-    if ((def.opc == Opcode::Store || (isTerminator(def.opc) && def.opc != Opcode::Invoke)) && def.type != void_type)
-      return fail("the result is not void", op);
+    if ((isTerminator(def.opc) || def.opc == Opcode::Store) && def.opc != Opcode::Invoke && def.type != f.void_type)
+      return fail("type is not void", op);
     if ((def.opc == Opcode::ICmp || def.opc == Opcode::FCmp) && f[f.operand(op, 0)].type != f[f.operand(op, 1)].type)
       return fail("compared types differ", op);
     if (def.opc == Opcode::Select && (f[f.operand(op, 1)].type != def.type || f[f.operand(op, 2)].type != def.type))

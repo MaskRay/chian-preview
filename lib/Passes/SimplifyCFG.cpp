@@ -52,7 +52,7 @@ bool SimplifyCFG::switchToBranch(Func &f, BlockId b) {
     return false;
   }
   f.keepSuccs(b, ways);
-  OpId branch = f.create(Opcode::CondBr, void_type, 0, {&cond, 1});
+  OpId branch = f.create(Opcode::CondBr, f[t].type, 0, {&cond, 1});
   f.attachments[branch].loc = f.attachments[t].loc;
   eraseWithOperands(f, m, t);
   f.append(b, branch);
@@ -258,9 +258,9 @@ bool SimplifyCFG::skipBranchOnPhi(Func &f, BlockId b) {
   return changed;
 }
 
-// The store at the end of `b`, or of the only blocks before it, to where
-// `store` of a later block writes, if nothing between them writes to memory;
-// else None.
+// The last write to memory in `b` or, if it has none, in the only blocks before
+// it, if that is a store to where `store` writes, which is then known to be
+// writable. Else None.
 static OpId findLastStore(const Func &f, const ModuleInfo &m, BlockId b, OpId store) {
   // LLVM's MaxNumInstToLookAt.
   unsigned budget = 9;
@@ -268,7 +268,8 @@ static OpId findLastStore(const Func &f, const ModuleInfo &m, BlockId b, OpId st
     while (op == OpId::None) {
       if (f.numPreds(b) != 1)
         return OpId::None;
-      b = f.preds(b)[0], op = f.last(b);
+      b = f.preds(b)[0];
+      op = f.last(b);
     }
     const Op &def = f[op];
     if (def.opc == Opcode::Call && m.calls[def.extra].writes)
@@ -283,19 +284,14 @@ static OpId findLastStore(const Func &f, const ModuleInfo &m, BlockId b, OpId st
 }
 
 // Whether `b` runs only between `pred` and `succ`, and its ops may run
-// whenever `pred` does.
-bool SimplifyCFG::canSpeculate(Func &f, BlockId b, BlockId pred, BlockId succ, unsigned &budget) {
+// whenever `pred` does, except for one `store`.
+bool SimplifyCFG::canSpeculate(Func &f, BlockId b, BlockId pred, BlockId succ, unsigned &budget, OpId &store) {
   if (!hasOnlyPred(f, b, pred) || f.numSuccs(b) != 1 || f.succs(b)[0] != succ || f[f.last(b)].opc != Opcode::Br)
     return false;
   for (OpId op = f.first(b); op != f.last(b); op = f.next(op)) {
-    if (f[op].opc == Opcode::Store && !(f[op].flags & Volatile) && cond_store == OpId::None) {
-      cond_store = op;
-      last_store = findLastStore(f, m, pred, op);
-      if (last_store == OpId::None)
-        return false;
-      continue;
-    }
-    if (f[op].opc == Opcode::Call || !isSpeculatable(f, m, op) || !budget--)
+    if (f[op].opc == Opcode::Store && !(f[op].flags & Volatile) && store == OpId::None)
+      store = op;
+    else if (f[op].opc == Opcode::Call || !isSpeculatable(f, m, op) || !budget--)
       return false;
   }
   return true;
@@ -327,17 +323,19 @@ bool SimplifyCFG::foldToSelect(Func &f, BlockId b) {
   if (s == b)
     return false;
   uint32_t index[2];
-  cond_store = OpId::None;
+  OpId store = OpId::None, last_store = OpId::None;
   for (uint32_t i = 0; i != 2; ++i) {
-    if (runs[i] && !canSpeculate(f, way[i], b, s, budget))
+    if (runs[i] && !canSpeculate(f, way[i], b, s, budget, store))
       return false;
     index[i] = runs[i] ? f.predIndex(way[i], 0) : f.predIndex(b, i);
   }
+  if (store != OpId::None && (last_store = findLastStore(f, m, b, store)) == OpId::None)
+    return false;
 
   for (uint32_t i = 0; i != 2; ++i)
     if (runs[i])
       f.forgetRecords(way[i], s);
-  bool is_store_true = cond_store != OpId::None && f[cond_store].block == way[0];
+  bool is_store_true = store != OpId::None && f[store].block == way[0];
   for (uint32_t i = 0; i != 2; ++i)
     while (runs[i] && f.first(way[i]) != f.last(way[i]))
       f.moveBefore(t, f.first(way[i]));
@@ -351,16 +349,16 @@ bool SimplifyCFG::foldToSelect(Func &f, BlockId b) {
   };
   for (OpId op : f.phis(s))
     f.setOperand(op, index[0], select(t, f[op].flags, f.operand(op, index[0]), f.operand(op, index[1])));
-  if (cond_store != OpId::None) {
-    OpId x = f.operand(cond_store, 0), y = f.operand(last_store, 0);
-    f.setOperand(cond_store, 0, is_store_true ? select(cond_store, 0, x, y) : select(cond_store, 0, y, x));
-    if (f[last_store].extra != f[cond_store].extra)
-      f[cond_store].extra = 0;
-    // Such as !noalias, which may hold only under the condition.
-    if (f.attachments[last_store].meta != f.attachments[cond_store].meta)
-      f.attachments[cond_store].meta = 0;
+  if (store != OpId::None) {
+    // It always runs now, and writes what the memory has if the condition says so.
+    OpId x = f.operand(store, 0), y = f.operand(last_store, 0);
+    f.setOperand(store, 0, is_store_true ? select(store, 0, x, y) : select(store, 0, y, x));
+    if (f[last_store].extra != f[store].extra)
+      f[store].extra = 0;
+    if (f.attachments[last_store].meta != f.attachments[store].meta)
+      f.attachments[store].meta = 0;
     bool is_read = f[last_store].block != b;
-    for (OpId op = f.next(last_store); !is_read && op != cond_store; op = f.next(op))
+    for (OpId op = f.next(last_store); !is_read && op != store; op = f.next(op))
       is_read |= f[op].opc == Opcode::Load || f[op].opc == Opcode::Call;
     if (!is_read) {
       recordLostStore(f, m, last_store);

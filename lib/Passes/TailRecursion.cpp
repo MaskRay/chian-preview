@@ -77,8 +77,7 @@ bool TailRecursion::findCall(const Func &f, BlockId b) {
 }
 
 bool TailRecursion::run(Func &f) {
-  const FunctionInfo &info = m.functions[f.index];
-  if (info.no_tail_calls || m.abis[info.abi].is_vararg)
+  if (m.functions[f.index].no_tail_recursion)
     return false;
   sites.clear();
   accumulator = Opcode::Dead;

@@ -96,7 +96,7 @@ public:
     return state & phi_bit ? state & ~phi_bit : dt->number[(*f)[OpId(state)].block];
   }
   uint32_t stateAt(uint32_t block) const { return in[block]; }
-  uint32_t stateAtEnd(uint32_t block) const { return out[block]; }
+  uint32_t stateAfter(uint32_t block) const { return out[block]; }
   // The latest state before `state`, or itself, in which `ref` may have been
   // written.
   uint32_t findClobber(uint32_t state, const MemoryRef &ref);

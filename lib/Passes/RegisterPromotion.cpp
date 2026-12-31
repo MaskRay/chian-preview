@@ -139,7 +139,7 @@ void RegisterPromotion::promote(Func &f, uint32_t loop, OpId store, Kind kind) {
   if (kind == Kind::All && exits.empty())
     insertExits(f, dt, li, loop, exits);
   OpId ptr = f.operand(store, 1);
-  TypeId type = accessedType(f, store), void_type = f[store].type;
+  TypeId type = accessedType(f, store);
   uint32_t tag = f[store].extra;
   for (uint32_t i : members)
     if (f[accesses[i].op].extra != tag)
@@ -150,7 +150,7 @@ void RegisterPromotion::promote(Func &f, uint32_t loop, OpId store, Kind kind) {
     OpId value = f.create(Opcode::Load, type, align, {&from, 1}, from == ptr ? tag : 0);
     f.insertBefore(before, value);
     OpId operands[] = {value, to};
-    OpId copied = f.create(Opcode::Store, void_type, align, operands, to == ptr ? tag : 0);
+    OpId copied = f.create(Opcode::Store, f.void_type, align, operands, to == ptr ? tag : 0);
     f.insertBefore(before, copied);
     return copied;
   };
@@ -169,7 +169,7 @@ void RegisterPromotion::promote(Func &f, uint32_t loop, OpId store, Kind kind) {
     bool is_store = f[op].opc == Opcode::Store;
     if (is_store && kind == Kind::Loads) {
       OpId operands[] = {f.operand(op, 0), slot};
-      f.insertBefore(op, f.create(Opcode::Store, void_type, align, operands));
+      f.insertBefore(op, f.create(Opcode::Store, f.void_type, align, operands));
       continue;
     }
     f.setOperand(op, is_store, slot);

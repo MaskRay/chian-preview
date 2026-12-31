@@ -176,7 +176,7 @@ void IndVarWiden::replace(Func &f, uint32_t latch) {
 bool IndVarWiden::run(Func &f) {
   li.require(f, dt);
   wide_type = m.getIntType(64);
-  bool changed = insertPreheaders(f, dt, li);
+  bool changed = false;
   wide_of.clear();
   index_of.clear();
   // Inner loops first: they extend variables of outer ones.

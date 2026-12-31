@@ -47,6 +47,12 @@ public:
 } // namespace
 
 template <class T> static void run(PassContext &c, Func &f) { T(c).run(f); }
+// The second jump threading removes preheaders, which the pass needs.
+static void widenInductions(PassContext &c, Func &f) {
+  c.li.require(f, c.dt);
+  insertPreheaders(f, c.dt, c.li);
+  IndVarWiden(c).run(f);
+}
 
 namespace {
 struct NamedPass {
@@ -75,7 +81,7 @@ constexpr NamedPass all_passes[] = {
        if (RegisterPromotion(c).run(f))
          SimplifyCFG(c).run(f);
      }},
-    {"indvar-widen", run<IndVarWiden>},
+    {"indvar-widen", widenInductions},
     {"loop-deletion", run<LoopDeletion>},
     {"lower-vectors",
      [](PassContext &c, Func &f) {

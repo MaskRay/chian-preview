@@ -77,13 +77,6 @@ GVN::Entry &GVN::find(const Func &f, OpId op, uint32_t state, uint32_t hash) {
   return probe(hash, [&](const Entry &e) { return isEqual(f, e, op, state); });
 }
 
-bool GVN::isAvailable(const Func &f, const Entry &e, uint32_t block) const {
-  if (e.leader == OpId::None)
-    return false;
-  BlockId b = f[e.leader].block;
-  return b == BlockId::None || dt.dominates(dt.number[b], block);
-}
-
 void GVN::addLeader(const Func &f, Entry &e, OpId op, uint32_t state, uint32_t hash) {
   uint32_t older = ~0u;
   if (e.leader != OpId::None && isAccess(f[op]))
@@ -95,7 +88,7 @@ void GVN::addLeader(const Func &f, Entry &e, OpId op, uint32_t state, uint32_t h
 OpId GVN::findLeader(Func &f, OpId op, uint32_t state) {
   uint32_t h = hash(f, op, state);
   Entry &e = find(f, op, state, h);
-  if (isAvailable(f, e, dt.number[f[op].block]))
+  if (e.leader != OpId::None && dt.dominates(dt.number[f[e.leader].block], dt.number[f[op].block]))
     return e.leader;
   addLeader(f, e, op, state, h);
   return OpId::None;
@@ -140,11 +133,9 @@ OpId GVN::addressBefore(const Func &f, OpId load, uint32_t i) const {
   const OpId address = f.valueFrom(f.operand(load, 0), b, i);
   if (f.numPreds(b) == 1 || f.numSuccs(p) != 1)
     return OpId::None;
-  const MemoryRef ref = aa.getRef(address, m.types[f[load].type].size, f[load].extra);
-  if (!aa.isDereferenceable(ref, f[load].flags & AlignMask, p))
-    for (OpId op = f.prev(load); op != OpId::None; op = f.prev(op))
-      if (mayStop(m, f[op]))
-        return OpId::None;
+  for (OpId op = f.prev(load); op != OpId::None; op = f.prev(op))
+    if (f[op].opc == Opcode::Call && m.calls[f[op].extra].mayStop(false))
+      return OpId::None;
   return address;
 }
 
@@ -170,7 +161,7 @@ bool GVN::findSources(Func &f, OpId op, bool is_walk_done) {
         continue;
       }
       OpId address = f[pointer].block == b ? f.operand(pointer, j) : pointer;
-      uint32_t state = mssa.findClobber(mssa.stateAtEnd(from), aa.getRef(address, m.types[type].size, f[op].extra));
+      uint32_t state = mssa.findClobber(mssa.stateAfter(from), aa.getRef(address, m.types[type].size, f[op].extra));
       Source s = findSource(f, address, type, state, from);
       const uint32_t way = i ? way_here : j;
       if (s.access == OpId::None && s.join == ~0u) {
@@ -197,7 +188,6 @@ bool GVN::findSources(Func &f, OpId op, bool is_walk_done) {
                           {addressBefore(f, op, unknown_way)}, def.extra);
     f.attachments[early].loc = f.attachments[op].loc;
     sources[joins[0].first_source + unknown_way].access = early;
-    ++stats.gvn.partial;
   }
   return true;
 }

@@ -311,6 +311,8 @@ struct FunctionInfo {
   uint32_t abi = 0;
   TypeId result{};
   bool no_red_zone = false, no_tail_calls = false, no_jump_tables = false;
+  // It has variable arguments, or no_tail_calls.
+  bool no_tail_recursion = false;
   // It must not use vector registers, or must stay small.
   bool no_vectorize = false;
   bool has_unwind_table = true;
@@ -683,6 +685,8 @@ public:
   uint32_t addInlinedCall(uint32_t loc) { return inlined_calls.push(*arena, loc); }
   uint32_t addInlinedLoc(InlinedLoc l) { return first_inlined_loc + inlined_locs.push(*arena, l); }
   uint32_t num_args = 0;
+  // The type of an op without a result.
+  static constexpr TypeId void_type = lamvil::void_type;
   // In ModuleInfo::functions.
   uint32_t index = ~0u;
   // Memory may be at address 0.

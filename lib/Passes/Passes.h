@@ -198,10 +198,7 @@ class SimplifyCFG : Pass {
   bool skipEmptyBlock(Func &f, BlockId b);
   bool phisStayLocal(const Func &f, BlockId b) const;
   bool skipBranchOnPhi(Func &f, BlockId b);
-  // A store of a block that is speculated, and the one before it.
-  OpId cond_store, last_store;
-
-  bool canSpeculate(Func &f, BlockId b, BlockId pred, BlockId succ, unsigned &budget);
+  bool canSpeculate(Func &f, BlockId b, BlockId pred, BlockId succ, unsigned &budget, OpId &store);
   bool foldToSelect(Func &f, BlockId b);
   bool sinkStore(Func &f, BlockId b);
 
@@ -263,6 +260,7 @@ class GVN : Pass {
   // What replaces a loop load, which stays until the end, as it may be a leader.
   Vec<OpId, OpId> merged;
   Source findSource(const Func &f, OpId pointer, TypeId type, uint32_t state, uint32_t block);
+  OpId addressBefore(const Func &f, OpId load, uint32_t i) const;
   bool findSources(Func &f, OpId op, bool is_walk_done);
   OpId valueOf(Func &f, Source s, OpId op);
   void addLeader(const Func &f, Entry &e, OpId op, uint32_t state, uint32_t hash);
@@ -271,10 +269,7 @@ class GVN : Pass {
   uint32_t hash(const Func &f, OpId op, uint32_t state) const;
   template <class Fn> Entry &probe(uint32_t hash, Fn matches);
   Entry &find(const Func &f, OpId op, uint32_t state, uint32_t hash);
-  // Whether `e` is in use and its leader dominates `block`.
-  bool isAvailable(const Func &f, const Entry &e, uint32_t block) const;
   OpId findLeader(Func &f, OpId op, uint32_t state);
-  OpId addressBefore(const Func &f, OpId load, uint32_t i) const;
   void replace(Func &f, OpId op, OpId by);
   struct Edge {
     BlockId from, to;
@@ -982,7 +977,7 @@ public:
 struct Statistics {
   uint64_t folds[InstCombine::NumFolds] = {};
   struct {
-    uint64_t simplified = 0, equal = 0, loads = 0, merged_loads = 0, partial = 0, stores = 0;
+    uint64_t simplified = 0, equal = 0, loads = 0, merged_loads = 0, stores = 0;
   } gvn;
   struct {
     uint64_t hoisted = 0, loads = 0;
