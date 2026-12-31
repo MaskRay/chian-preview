@@ -2,7 +2,9 @@
 #pragma once
 
 #include "HIR/HIR.h"
+#include "HIR/WrittenTypes.h"
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace lamvil::hir {
@@ -44,6 +46,8 @@ struct TranslationUnit {
   std::vector<std::string_view> assembler;
   // Of the main file, for the function that initializes variables.
   std::string name;
+  // Null without -g.
+  std::unique_ptr<WrittenTypes> written;
 };
 
 // A name in the source that means a declaration. `declared` is the `declared` of a Declaration that the client gets,

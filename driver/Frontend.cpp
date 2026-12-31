@@ -651,6 +651,8 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   BodyClient client(lowering, warning_options, sources, options.prints_system_references);
   hir::TranslationUnit unit;
   unit.name = source;
+  if (options.has_debug_info)
+    unit.written = std::make_unique<hir::WrittenTypes>();
   // The client calls it until the end.
   front::Unit front(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
   front.preprocessing = pp.record;

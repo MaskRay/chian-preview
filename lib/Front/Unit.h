@@ -653,6 +653,9 @@ struct Types : Part {
   // The class that a type is or, if it depends on parameters, that of its template; or null.
   Class *classOf(QualType t);
   QualType adjustParameter(QualType t);
+  // WrittenTypes.cpp: tells TranslationUnit::written how `d` writes its type, or that of a function.
+  void noteWritten(const Cx &cx, const Decl &d, const TypeTree &t, QualType type);
+  const WrittenType *written(const Cx &cx, const TypeTree &t, QualType type);
   // Whether `only`, the only parameter and without a name, is that of f(V), where V stands for void.
   static bool meansNoParameters(const ParamTree &only, QualType type);
   // What attributes make of the type itself: mode, vector_size, aligned.

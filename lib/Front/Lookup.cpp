@@ -588,12 +588,12 @@ bool Lookup::isBound(const Cx &cx, const NameTree &n) {
   return !s->scope || s->scope->kind != Scope::Class || s->is_local || envOf(cx.env, *s);
 }
 
-// A name in an instance completes it, which matters if that defines friends.
+// A name in an instance completes it, which matters if that defines friends, and to debuggers.
 void Lookup::defineFriends(Class &c) {
   if (c.is_complete || c.completed != State::Unknown || !c.tree || !u.templates.chooseDefinition(c))
     return;
   const ClassTree *const t = c.tree->definition;
-  if (t && t->defines_friends)
+  if (t && (t->defines_friends || (u.unit.written && Classes::isInTemplate(c))))
     u.decls.complete(c);
   else if (t && !t->bases.empty() && u.decls.completeBases(c))
     for (const BaseClass &b : c.bases)

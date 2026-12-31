@@ -245,6 +245,8 @@ static FieldDecl *createField(Unit &u, const Cx &outer, VariableTree &t, const E
     return nullptr;
   auto *f = u.create<FieldDecl>(DeclKind::Field, loc, t.name, type);
   f->tree = &t;
+  if (u.unit.written)
+    u.type_trees.noteWritten(cx, *f, *t.type, type);
   u.operators.noteUnavailable(*f, attrs);
   f->align = attrs.align, f->is_packed = attrs.packed, f->is_no_unique_address = attrs.no_unique_address;
   f->is_mutable = t.specifiers && t.specifiers->is_mutable;
@@ -1083,6 +1085,8 @@ bool Declarations::typed(Fn &f) {
       !t.type->function->may_throw)
     type = u.types.method(type, type->method_quals, type->ref_qualifier, true);
   f.type = type;
+  if (u.unit.written)
+    u.type_trees.noteWritten(cx, f, *t.type, type);
   f.params = u.arena.copy(std::span<Variable *const>(params));
   f.setPacks(u.arena.copy(std::span<PackDecl *const>(packs)), u.arena);
   f.has_no_variables = params.empty() && !type->params.empty();
@@ -1172,6 +1176,8 @@ bool Declarations::typed(Var &v) {
     return fail();
   }
   v.type = type;
+  if (u.unit.written)
+    u.type_trees.noteWritten(cx, v, *t.type, type);
   if (!u.type_trees.checkAlignas(cx, attrs, type))
     return fail();
   if (const Class *c = Templates::classAround(v.scope)) {
@@ -1298,6 +1304,8 @@ bool Declarations::typed(Alias &a) {
     type = u.type_trees.failDeduced(cx, type, cx.locOfType(*t.type), " not allowed in typedef");
   a.type = type;
   a.typed = type ? State::Known : State::Failed;
+  if (type && u.unit.written)
+    u.type_trees.noteWritten(cx, a, *t.type, type);
   if (type && t.symbol && t.symbol->prev && !checkTypedef(cx, a))
     return a.typed = State::Failed, false;
   // typedef struct { } X; gives the class its name.
@@ -2009,6 +2017,8 @@ bool Declarations::complete(Class &c) {
       auto &v = as<Var>(*d);
       if (!typed(v))
         continue;
+      if (u.unit.written && !c.is_open)
+        u.unit.written->static_members[&c].push_back(&v);
       // An instance of the class has the initializers of its variables that are not inline.
       if (v.tree->style != InitStyle::None && (!is_in_template || (!v.is_inline && !c.made_by_guide)))
         u.unchecked.push(&v);

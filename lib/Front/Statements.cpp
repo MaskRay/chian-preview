@@ -1451,6 +1451,8 @@ NodeId Statements::handlers(const Cx &cx, const StmtTree &s, NodeId tried, bool 
         return Bad;
       Var *v = u.init.createLocal(cx, type, t->name, variable_loc);
       v->tree = t, v->env = cx.env;
+      if (u.unit.written)
+        u.type_trees.noteWritten(cx, *v, *t->type, type);
       v->function = cx.function();
       info.variable = v;
       if (type->isRecord()) {
@@ -1831,6 +1833,8 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
       } else if (!u.decls.typed(*a)) {
         return false;
       }
+      if (u.unit.written)
+        u.type_trees.noteWritten(cx, *a, *t.type, a->type);
       break;
     }
     case DeclTreeKind::StaticAssert:
@@ -1972,6 +1976,8 @@ Var *Statements::declareVariable(const Cx &cx, VariableTree &t) {
     return cx.fail(loc, "variably modified type of a variable with linkage or static storage"), nullptr;
   Var *v = createInBlock(cx, spec, type, t.name, loc);
   v->tree = &t, v->env = cx.env;
+  if (u.unit.written)
+    u.type_trees.noteWritten(cx, *v, *t.type, type);
   v->attrs.assign(attrs, u.arena);
   u.operators.noteUnavailable(*v, attrs);
   if (!u.type_trees.checkPlaces(cx, t.attributes(), placeOf(*v)))
@@ -2438,6 +2444,8 @@ bool Statements::bindParts(const Cx &cx, const BindingTree &t, Var &object, Smal
   auto number_of = [&](size_t i) { return object.rare->nameOfPart(i); };
   auto place_of = [&](size_t i) { return cx.base ? cx.base[t.places[number_of(i)]].loc : loc; };
   auto declare = [&](size_t i, Var *v) {
+    if (u.unit.written)
+      u.unit.written->bindings[&object].push_back(v);
     Symbol &s = *t.names[number_of(i)];
     v->is_repeated = out && s.name->name == "_" && s.prev && s.prev->kind == SymbolKind::Variable;
     if (s.is_pack)

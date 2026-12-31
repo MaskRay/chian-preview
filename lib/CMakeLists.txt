@@ -60,6 +60,7 @@ add_library(lamvil-front STATIC
   Front/Types.cpp
   Front/Unit.cpp
   Front/Waiting.cpp
+  Front/WrittenTypes.cpp
   HIR/Attributes.cpp
   HIR/Builtins.cpp
   HIR/Decl.cpp

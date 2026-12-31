@@ -461,6 +461,8 @@ Var *Types::parameter(const Cx &cx, const ParamTree &p, QualType type, uint32_t 
   v->is_object = p.is_object;
   v->storage = p.specifiers ? p.specifiers->storage : Storage::None;
   v->local_number = index, v->list_depth = p.list_depth - 1;
+  if (u.unit.written)
+    noteWritten(cx, *v, *p.type, type);
   if (Attributes attrs; !p.attributes().empty()) {
     attributesOf(cx, p.attributes(), attrs);
     v->attrs.assign(attrs, u.arena);
