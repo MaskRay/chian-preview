@@ -35,6 +35,9 @@ namespace std { template <class T> struct tuple_size; } struct Three; template <
 #define SIZE __builtin_structured_binding_size
 YES(SIZE(Tight) == 2) YES(SIZE(const Derived) == 2) YES(SIZE(Empty) == 0) YES(SIZE(int[7][2]) == 7) YES(SIZE(_Complex float) == 2) YES(SIZE(Three) == 3) YES(SIZE(const Three) == 3) SAME(decltype(SIZE(Tight)), unsigned long)
 template <class T> concept CanBind = requires { SIZE(T); }; NO(CanBind<Tight &>) NO(CanBind<int>) NO(CanBind<int[]>) NO(CanBind<U>) NO(CanBind<Private>) NO(CanBind<Both>) NO(CanBind<Incomplete>) NO(CanBind<void>)
+// The order of the names in type_info, but qualifiers count.
+namespace std { struct strong_ordering { signed char value; static const strong_ordering less, equal, greater; }; constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}; } template <class T, class U> constexpr int order = __builtin_type_order(T, U).value; template <class...> struct List;
+YES(order<int, int> == 0) YES(order<int, long> == -1) YES(order<long, int> == 1) YES(order<int, const int> == 1) YES(order<Plain, int> == -1) YES(order<List<int>, List<long>> == -1) YES(order<List<>, List<>> == 0) SAME(decltype(__builtin_type_order(int, int)), std::strong_ordering)
 // A member without a size shares its address with a base wherever it is.
 struct EmptyLater { char c; [[no_unique_address]] Empty e; }; struct WithBase : Empty { EmptyLater m; }; struct WithBoth : Empty { char c; EmptyLater m; };
 YES(__is_standard_layout(EmptyLater)) NO(__is_standard_layout(WithBase)) YES(__is_standard_layout(WithBoth))
