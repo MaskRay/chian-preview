@@ -476,6 +476,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                    : Visibility::Default;
       if (value == "internal")
         skip(arg);
+    } else if (arg.starts_with("-ftls-model=")) {
+      lowering.tls_model = hir::tlsKindOf(arg.substr(strlen("-ftls-model=")));
+      if (lowering.tls_model == hir::TLSKind::None)
+        skip(arg);
     } else {
       skip(arg.substr(0, arg.find('=')));
       // Its value is no option.

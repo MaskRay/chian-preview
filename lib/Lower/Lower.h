@@ -41,6 +41,7 @@ struct LowerOptions {
   bool is_cxx = false, rtti = true;
   // Of definitions without an attribute.
   Visibility visibility = Visibility::Default;
+  TLSKind tls_model = TLSKind::GeneralDynamic;
   StackProtector stack_protector = StackProtector::None;
   FramePointer frame_pointer = FramePointer::None;
   // Inline functions without an attribute are hidden.
@@ -308,6 +309,8 @@ public:
   // `limits`: see hir::visibilityLimits.
   Visibility visibilityWith(uint8_t limits, bool is_definition) const;
   Visibility visibilityOf(const Entity &e, bool is_definition) const;
+  // `model`, or the cheaper one that the attribute or the option promises.
+  TLSModel promisedModel(const Entity &e, TLSModel model) const;
   uint32_t tableSymbol(const Record &r);
   uint32_t tableOfTablesSymbol(const Record &r);
   uint32_t typeInfoSymbol(QualType t);

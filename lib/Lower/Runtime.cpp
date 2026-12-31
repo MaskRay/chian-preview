@@ -70,6 +70,13 @@ Visibility Lowering::visibilityWith(uint8_t limits, bool is_definition) const {
   return limits & hir::LimitedToProtected ? Visibility::Protected : by_option;
 }
 
+TLSModel Lowering::promisedModel(const Entity &e, TLSModel model) const {
+  const TLSKind promised = e.attrs.tls_model == TLSKind::None ? options.tls_model : e.attrs.tls_model;
+  return promised == TLSKind::LocalExec     ? TLSModel::LocalExec
+         : promised == TLSKind::InitialExec ? std::min(model, TLSModel::InitialExec)
+                                            : model;
+}
+
 Visibility Lowering::visibilityOf(const Entity &e, bool is_definition) const {
   const Function *const f =
       options.hides_inlines && is_definition && e.kind == DeclKind::Function ? as<Function>(&e) : nullptr;
@@ -377,8 +384,8 @@ uint32_t Lowering::guardSymbol(const Variable &v) {
     g.visibility = visibilityOf(v, /*is_definition=*/true);
   if (v.tls != TLSKind::None) {
     g.is_tls = true;
-    s.tls =
-        m.target.isMacOS() || (options.pic_level && !options.is_pie) ? TLSModel::GeneralDynamic : TLSModel::LocalExec;
+    const bool is_general = m.target.isMacOS() || (options.pic_level && !options.is_pie);
+    s.tls = promisedModel(v, is_general ? TLSModel::GeneralDynamic : TLSModel::LocalExec);
   }
   if (linkage == DataLinkage::LinkOnce)
     globals[symbol].comdat = comdatOf(symbolOf(v)); // symbolOf may add a global.

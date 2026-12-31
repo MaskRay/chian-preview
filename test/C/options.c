@@ -13,6 +13,8 @@
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL
 // RUN: not lamvil -fno-clang -fsemantic-interposition -c %s -o /dev/null
+// RUN: lamvil -fno-clang -fPIC -ftls-model=initial-exec -emit-llvm %s -o - | FileCheck %s --check-prefix=TLS
+// RUN: not lamvil -fno-clang -ftls-model=none -c %s -o /dev/null
 // RUN: not lamvil -fno-clang -m32 -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=M32
 // RUN: not lamvil -fno-clang -DCONVERT -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CONVERT
 // RUN: lamvil -fno-clang -DCONVERT -DFUNCTION -Wno-incompatible-pointer-types -Wno-error=int-conversion -c %s -o /dev/null
@@ -41,6 +43,11 @@ const int *constants[] = {&constant, &variable};
 // NSW:  add nsw i32
 // WRAP: add i32
 int add(int a, int b) { return a + b; }
+// The attribute wins over the option.
+// TLS: @by_option = {{.*}}thread_local(initialexec)
+// TLS: @by_attribute = {{.*}}thread_local global
+__thread int by_option;
+__thread int by_attribute __attribute__((tls_model("global-dynamic")));
 extern int elsewhere;
 int *addressOf(void) { return &elsewhere; }
 // NOINLINE: t local

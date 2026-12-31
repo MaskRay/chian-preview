@@ -33,6 +33,8 @@ enum class Access : uint8_t { Public, Protected, Private };
 enum class Storage : uint8_t { None, Extern, Static, Auto, Register, Typedef };
 enum class Linkage : uint8_t { None, Internal, External };
 enum class TLSKind : uint8_t { None, GeneralDynamic, LocalDynamic, InitialExec, LocalExec };
+// None if there is no model `name`.
+TLSKind tlsKindOf(std::string_view name);
 
 struct Decl {
   DeclKind kind;

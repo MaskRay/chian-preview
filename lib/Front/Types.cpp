@@ -1005,12 +1005,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     if (name == "visibility")
       a.visibility = value;
   } else if (name == "tls_model") {
-    const std::string_view v = text();
-    a.tls_model = v == "global-dynamic"  ? TLSKind::GeneralDynamic
-                  : v == "local-dynamic" ? TLSKind::LocalDynamic
-                  : v == "initial-exec"  ? TLSKind::InitialExec
-                  : v == "local-exec"    ? TLSKind::LocalExec
-                                         : TLSKind::None;
+    a.tls_model = tlsKindOf(text());
     if (a.tls_model == TLSKind::None && !cx.failed())
       cx.fail(loc, "unknown tls_model");
   } else if (name == "target") {

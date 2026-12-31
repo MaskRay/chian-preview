@@ -2,6 +2,14 @@
 #include "HIR/Decl.h"
 
 namespace lamvil::hir {
+TLSKind tlsKindOf(std::string_view name) {
+  return name == "global-dynamic"  ? TLSKind::GeneralDynamic
+         : name == "local-dynamic" ? TLSKind::LocalDynamic
+         : name == "initial-exec"  ? TLSKind::InitialExec
+         : name == "local-exec"    ? TLSKind::LocalExec
+                                   : TLSKind::None;
+}
+
 void EntityAttributes::assign(const Attributes &a, Arena &arena) {
   *this = {a};
   if (a.hasAny())

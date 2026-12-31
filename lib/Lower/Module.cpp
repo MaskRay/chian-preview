@@ -670,10 +670,7 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
                                             : TLSModel::InitialExec;
     if (!is_definition && !is_shared && g.visibility == Visibility::Default)
       s.tls = TLSModel::InitialExec;
-    if (e.attrs.tls_model == TLSKind::LocalExec)
-      s.tls = TLSModel::LocalExec;
-    else if (e.attrs.tls_model == TLSKind::InitialExec)
-      s.tls = std::min(s.tls, TLSModel::InitialExec);
+    s.tls = promisedModel(e, s.tls);
   }
 }
 
