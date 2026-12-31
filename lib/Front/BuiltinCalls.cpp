@@ -196,6 +196,8 @@ QualType Builtins::typeOfSignature(const char *&s) {
     return u.types.get(TypeKind::Float128);
   case 'z':
     return u.types.sizeType();
+  case 'w':
+    return u.types.get(u.nodes.characterType(lamvil::Encoding::Wide, false));
   case 'A':
     return u.va_list_type->isArray() ? u.types.pointerTo(u.va_list_type.element()) : u.va_list_type;
   case 'X':

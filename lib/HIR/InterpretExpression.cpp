@@ -1342,6 +1342,12 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
   case Builtin::memmove:
   case Builtin::memcpy_inline:
   case Builtin::strchr:
+  case Builtin::wcslen:
+  case Builtin::wcscmp:
+  case Builtin::wcsncmp:
+  case Builtin::wcschr:
+  case Builtin::wmemcmp:
+  case Builtin::wmemchr:
     return libraryCall(id, n, out);
   default:
     break;
@@ -1374,6 +1380,23 @@ bool Interpreter::libraryCall(Builtin id, const Node &n, ConstantValue &out) {
     c = place.object->bytes[place.offset];
     return place.object->is_set[place.offset] || fail(n.loc, "read of an object without a value");
   };
+  // The units of the functions: bytes, or wchar_t.
+  const bool is_wide = id == Builtin::wcslen || id == Builtin::wcscmp || id == Builtin::wcsncmp ||
+                       id == Builtin::wcschr || id == Builtin::wmemcmp || id == Builtin::wmemchr;
+  const QualType wide = is_wide ? typeOf(argument(n, 0)).element() : QualType();
+  const uint64_t unit_size = is_wide ? sizeOf(wide) : 1;
+  auto unit = [&](size_t i, uint64_t at, Int &c) {
+    c = 0;
+    for (uint64_t k = 0; k != unit_size; ++k) {
+      uint8_t part;
+      if (!byte(i, at * unit_size + k, part))
+        return false;
+      c |= Int(part) << 8 * k;
+    }
+    if (is_wide && isSigned(wide) && c >> (8 * unit_size - 1))
+      c |= ~Int(0) << 8 * unit_size;
+    return true;
+  };
   switch (id) {
   case Builtin::memcpy:
   case Builtin::memmove:
@@ -1392,10 +1415,11 @@ bool Interpreter::libraryCall(Builtin id, const Node &n, ConstantValue &out) {
       size -= type->record->size - type->record->data_size;
     return pointee(args[0], to, n.loc) && pointee(args[1], from, n.loc) && copyBytes(to, from, size, n.loc);
   }
-  case Builtin::strlen: {
+  case Builtin::strlen:
+  case Builtin::wcslen: {
     uint64_t length = 0;
-    for (uint8_t c;; ++length) {
-      if (!step(n.loc) || !byte(0, length, c))
+    for (Int c;; ++length) {
+      if (!step(n.loc) || !unit(0, length, c))
         return false;
       if (!c)
         break;
@@ -1406,16 +1430,20 @@ bool Interpreter::libraryCall(Builtin id, const Node &n, ConstantValue &out) {
   case Builtin::memcmp:
   case Builtin::bcmp:
   case Builtin::strcmp:
-  case Builtin::strncmp: {
-    const bool is_string = id == Builtin::strcmp || id == Builtin::strncmp;
-    const uint64_t size = id == Builtin::strcmp ? ~0ull : number(2);
+  case Builtin::strncmp:
+  case Builtin::wmemcmp:
+  case Builtin::wcscmp:
+  case Builtin::wcsncmp: {
+    const bool has_size = id != Builtin::strcmp && id != Builtin::wcscmp;
+    const bool is_string = !has_size || id == Builtin::strncmp || id == Builtin::wcsncmp;
+    const uint64_t size = has_size ? number(2) : ~0ull;
     out = {};
     for (uint64_t i = 0; i != size; ++i) {
-      uint8_t a, b;
-      if (!step(n.loc) || !byte(0, i, a) || !byte(1, i, b))
+      Int a, b;
+      if (!step(n.loc) || !unit(0, i, a) || !unit(1, i, b))
         return false;
       if (a != b) {
-        out.bits = a < b ? ~Int(0) : 1;
+        out.bits = __int128(a) < __int128(b) ? ~Int(0) : 1;
         break;
       }
       if (is_string && !a)
@@ -1424,19 +1452,23 @@ bool Interpreter::libraryCall(Builtin id, const Node &n, ConstantValue &out) {
     return true;
   }
   case Builtin::memchr:
-  case Builtin::strchr: {
-    const uint64_t size = id == Builtin::strchr ? ~0ull : number(2);
+  case Builtin::strchr:
+  case Builtin::wmemchr:
+  case Builtin::wcschr: {
+    const bool is_string = id == Builtin::strchr || id == Builtin::wcschr;
+    const uint64_t size = is_string ? ~0ull : number(2);
+    const Int wanted = is_wide ? args[1].bits : Int(uint8_t(number(1)));
     out = {};
     for (uint64_t i = 0; i != size; ++i) {
-      uint8_t c;
-      if (!step(n.loc) || !byte(0, i, c))
+      Int c;
+      if (!step(n.loc) || !unit(0, i, c))
         return false;
-      if (c == uint8_t(number(1))) {
+      if (c == wanted) {
         out = args[0];
-        out.bits += i;
+        out.bits += i * unit_size;
         break;
       }
-      if (id == Builtin::strchr && !c)
+      if (is_string && !c)
         break;
     }
     return true;
