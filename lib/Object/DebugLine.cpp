@@ -1,33 +1,11 @@
-//===- DebugLine.cpp - .debug_line and what refers to it ------------------===//
-// The unit and its functions are the only entries of .debug_info: debuggers find
-// source lines and names of functions, but no variables.
+//===- DebugLine.cpp - .debug_line -----------------------------------------===//
 #include "Object/ElfObjectWriter.h"
 
 using namespace lamvil;
 
 // Names and numbers of DWARF 5.
 enum : uint8_t {
-  tag_compile_unit = 0x11,
-  tag_subprogram = 0x2e,
-  at_name = 0x03,
-  at_stmt_list = 0x10,
-  at_low_pc = 0x11,
-  at_high_pc = 0x12,
-  at_language = 0x13,
-  at_comp_dir = 0x1b,
-  at_producer = 0x25,
-  at_decl_file = 0x3a,
-  at_decl_line = 0x3b,
-  at_external = 0x3f,
-  at_ranges = 0x55,
-  at_linkage_name = 0x6e,
-  form_addr = 0x01,
-  form_data2 = 0x05,
-  form_data4 = 0x06,
-  form_string = 0x08,
   form_udata = 0x0f,
-  form_sec_offset = 0x17,
-  form_flag_present = 0x19,
   form_data16 = 0x1e,
   form_line_strp = 0x1f,
   lnct_path = 1,
@@ -43,9 +21,6 @@ enum : uint8_t {
   lns_set_prologue_end = 10,
   lne_end_sequence = 1,
   lne_set_address = 2,
-  rle_start_length = 7,
-  rle_end_of_list = 0,
-  ut_compile = 1,
 };
 // Of the special opcodes, which advance both the line and the address.
 constexpr int line_base = -5, line_range = 14, opcode_base = 13;
@@ -189,85 +164,4 @@ void ElfObjectWriter::writeLineTable(uint32_t line_section, uint32_t strings) {
   // .debug_info numbers files in the same way.
   for (LineSequence &s : sequences)
     s.first_row = file_number[m.subprograms[s.subprogram].file];
-}
-
-void ElfObjectWriter::writeDebugInfo() {
-  uint32_t line_strings = elf.getSection(".debug_line_str", SHT_PROGBITS, SHF_MERGE | SHF_STRINGS, 1);
-  uint32_t lines = elf.getSection(".debug_line", SHT_PROGBITS, 0);
-  uint32_t abbrevs = elf.getSection(".debug_abbrev", SHT_PROGBITS, 0);
-  uint32_t ranges = elf.getSection(".debug_rnglists", SHT_PROGBITS, 0);
-  uint32_t info = elf.getSection(".debug_info", SHT_PROGBITS, 0);
-  writeLineTable(lines, line_strings);
-
-  ByteWriter &a = section(abbrevs).content;
-  auto abbreviation = [&](unsigned code, unsigned tag, bool has_children,
-                          std::initializer_list<std::pair<uint8_t, uint8_t>> attributes) {
-    a.uleb(code), a.uleb(tag), a.u8(has_children);
-    for (auto [name, form] : attributes)
-      a.uleb(name), a.uleb(form);
-    a.u8(0), a.u8(0);
-  };
-  enum { unit_code = 1, function_code, static_function_code };
-  abbreviation(unit_code, tag_compile_unit, true,
-               {{at_producer, form_string},
-                {at_language, form_data2},
-                {at_name, form_string},
-                {at_comp_dir, form_string},
-                {at_stmt_list, form_sec_offset},
-                {at_low_pc, form_addr},
-                {at_ranges, form_sec_offset}});
-  for (unsigned code : {function_code, static_function_code}) {
-    abbreviation(code, tag_subprogram, false,
-                 {{at_name, form_string},
-                  {at_linkage_name, form_string},
-                  {at_decl_file, form_udata},
-                  {at_decl_line, form_udata},
-                  {at_low_pc, form_addr},
-                  {at_high_pc, form_data4}});
-    if (code == function_code) {
-      a.bytes.shrink(a.size() - 2);
-      a.uleb(at_external), a.uleb(form_flag_present);
-      a.u8(0), a.u8(0);
-    }
-  }
-  a.u8(0);
-
-  auto address = [&](uint32_t n, const LineSequence &s) {
-    section(n).relocate(section(n).content.size(), ElfWriter::first_section_symbol + s.section, s.offset, Reloc::Abs64);
-    section(n).content.u64(0);
-  };
-  ByteWriter &r = section(ranges).content;
-  r.u32(0), r.u16(5), r.u8(8), r.u8(0), r.u32(0);
-  uint32_t list = r.size();
-  for (const LineSequence &s : sequences) {
-    r.u8(rle_start_length);
-    address(ranges, s);
-    r.uleb(s.size);
-  }
-  r.u8(rle_end_of_list);
-  r.set32(0, r.size() - 4);
-
-  ByteWriter &d = section(info).content;
-  auto offset_in = [&](uint32_t n, uint32_t offset) {
-    section(info).relocate(d.size(), ElfWriter::first_section_symbol + n, offset, Reloc::Abs32);
-    d.u32(0);
-  };
-  const SourceFile &file = m.files[m.unit.file];
-  d.u32(0), d.u16(5), d.u8(ut_compile), d.u8(8);
-  offset_in(abbrevs, 0);
-  d.uleb(unit_code);
-  d.string(m.unit.producer), d.u16(m.unit.language), d.string(file.name), d.string(file.dir);
-  offset_in(lines, 0);
-  d.u64(0);
-  offset_in(ranges, list);
-  for (const LineSequence &s : sequences) {
-    const Subprogram &p = m.subprograms[s.subprogram];
-    d.uleb(p.is_external ? function_code : static_function_code);
-    d.string(p.name), d.string(p.linkage_name.empty() ? p.name : p.linkage_name);
-    d.uleb(s.first_row), d.uleb(p.line);
-    address(info, s);
-    d.u32(s.size);
-  }
-  d.u8(0);
-  d.set32(0, d.size() - 4);
 }

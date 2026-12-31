@@ -205,6 +205,7 @@ add_library(lamvil-machine STATIC
   Target/X86/X86Schedule.cpp)
 target_link_libraries(lamvil-machine PUBLIC lamvil-codegen)
 add_library(lamvil-object STATIC
+  Object/DebugInfo.cpp
   Object/DebugLine.cpp
   Object/ElfObjectWriter.cpp
   Object/ElfWriter.cpp
