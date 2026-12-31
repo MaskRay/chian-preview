@@ -63,8 +63,10 @@ struct Induction {
   int64_t step;
 };
 // False if `phi`, in a loop header with two predecessors, is none. The first
-// value comes from predecessor `entry`.
-bool findInduction(const Func &f, const ModuleInfo &m, OpId phi, uint32_t entry, Induction &i);
+// value comes from predecessor `entry`. A step is a constant or one of `ones`,
+// which are taken for 1.
+bool findInduction(const Func &f, const ModuleInfo &m, OpId phi, uint32_t entry, Induction &i,
+                   std::span<const OpId> ones = {});
 
 // The loop goes on while the induction, or its next value, is `pred` to `bound`.
 struct Counter : Induction {
@@ -74,7 +76,7 @@ struct Counter : Induction {
 };
 // Finds the induction that decides at the end of `latch` whether to go back to
 // `header`. It cannot jump over an invariant bound; only if `pred` includes that,
-// it may wrap around at it. `others`: more inductions than findInduction() knows.
+// it may wrap around at it.
 bool findCounter(const Func &f, const ModuleInfo &m, BlockId header, BlockId latch, Counter &c,
-                 std::span<const Induction> others = {});
+                 std::span<const OpId> ones = {});
 } // namespace lamvil

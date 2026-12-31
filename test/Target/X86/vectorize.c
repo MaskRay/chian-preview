@@ -111,11 +111,12 @@ __attribute__((noinline)) static void reuse(i32 *restrict out, i32 *restrict in,
   overwrite(out + 180, out + 177 + from % 7, n);
 }
 // In vectors if the step is 1.
-__attribute__((noinline)) static void any_step(i32 *restrict out, i32 *restrict in, u8 *k, i64 n, i32 from) {
-  i64 step = from % 3, o = 0, i = 0;
+__attribute__((noinline)) static void any_step(i32 *restrict out, i32 *restrict in, i64 n, i64 step) {
+  i64 o = 0, i = 0;
   for (i64 j = 0; j < n; j++) out[o] += in[i + 1] * 3, o += step, i += step;
   out[90] = o;
 }
+static void all_steps(i32 *out, i32 *in, u8 *k, i64 n, i32 from) { any_step(out, in, n, from % 3); }
 // Calls of memcpy and memset, up and down.
 __attribute__((noinline)) static void only_copies(i32 *restrict out, i32 *restrict in, u8 *restrict k, i64 n, i32 from) {
   f64 zeros[80]; u8 bytes[143]; i64 i;
@@ -142,7 +143,7 @@ int main() {
   // The sign of a NaN from an operation differs, so only what selects.
   SELECTS(f32, RUN) SELECTS(f64, RUN)
   RUN_SHAPE(reverse) RUN_SHAPE(reverse_bytes) RUN_SHAPE(stride) RUN_SHAPE(constant) RUN_SHAPE(steps) RUN_SHAPE(counted) RUN_SHAPE(counted_down) RUN_SHAPE(rotate) RUN_SHAPE(distance) RUN_SHAPE(too_near)
-  RUN_SHAPE(only_counts) RUN_SHAPE(may_not_end) RUN_SHAPE(pairs) RUN_SHAPE(reuse) RUN_SHAPE(any_step) RUN_SHAPE(only_copies) RUN_SHAPE(long_double)
+  RUN_SHAPE(only_counts) RUN_SHAPE(may_not_end) RUN_SHAPE(pairs) RUN_SHAPE(reuse) RUN_SHAPE(all_steps) RUN_SHAPE(only_copies) RUN_SHAPE(long_double)
   hash = 0;
   static const f64 values[] = {-0.0, 0.0, -1, -2, __builtin_nan(""), 1, 0.0, -0.0};
   for (int k = 0; k < 320; k++) {
@@ -200,9 +201,6 @@ int main() {
 // CHECK-NOT: br i1
 // CHECK-LABEL: define {{.*}}@may_not_end(
 // CHECK: br i1
-// CHECK-LABEL: define {{.*}}@any_step(
-// CHECK: load <4 x i32>
-// CHECK: icmp ne i64 {{.*}}, 1
 // CHECK-LABEL: define {{.*}}@only_copies(
 // CHECK: call void @llvm.memcpy{{.*}} i64 143,
 // CHECK: call void @llvm.memset{{.*}} i64 632,
@@ -217,3 +215,7 @@ int main() {
 // CHECK: %[[ONE]] = phi float [ {{.*}}, %[[P]] ], [ %[[V:.*]], %[[B]] ]
 // CHECK-NOT: load float, ptr %v0
 // CHECK: store float %[[V]],
+// CHECK-LABEL: define {{.*}}@any_step(
+// CHECK: load <4 x i32>
+// CHECK: %[[STEP:.*]] = freeze i64
+// CHECK-NEXT: icmp ne i64 %[[STEP]], 1

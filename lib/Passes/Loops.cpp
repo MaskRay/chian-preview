@@ -70,14 +70,18 @@ bool insertPreheaders(Func &f, DomTree &dt, LoopInfo &li) {
   return true;
 }
 
-bool findInduction(const Func &f, const ModuleInfo &m, OpId phi, uint32_t entry, Induction &i) {
+bool findInduction(const Func &f, const ModuleInfo &m, OpId phi, uint32_t entry, Induction &i,
+                   std::span<const OpId> ones) {
   OpId next = f.operand(phi, !entry);
   const Op &def = f[next];
-  if ((def.opc != Opcode::Add && def.opc != Opcode::GEP) || f.operand(next, 0) != phi ||
-      f[f.operand(next, 1)].opc != Opcode::ConstInt)
+  if ((def.opc != Opcode::Add && def.opc != Opcode::GEP) || f.operand(next, 0) != phi)
     return false;
   OpId by = f.operand(next, 1);
-  uint64_t step = signExtend(f.constBits(by), m.types[f[by].type].bits);
+  uint64_t step = 1;
+  if (f[by].opc == Opcode::ConstInt)
+    step = signExtend(f.constBits(by), m.types[f[by].type].bits);
+  else if (!contains(ones, by))
+    return false;
   if (def.opc == Opcode::GEP)
     step *= def.extra;
   i = {phi, next, f.operand(phi, entry), int64_t(step)};
@@ -85,7 +89,7 @@ bool findInduction(const Func &f, const ModuleInfo &m, OpId phi, uint32_t entry,
 }
 
 bool findCounter(const Func &f, const ModuleInfo &m, BlockId header, BlockId latch, Counter &c,
-                 std::span<const Induction> others) {
+                 std::span<const OpId> ones) {
   OpId t = f.last(latch);
   if (f[t].opc != Opcode::CondBr || f[f.operand(t, 0)].opc != Opcode::ICmp || f.numPreds(header) != 2)
     return false;
@@ -102,13 +106,7 @@ bool findCounter(const Func &f, const ModuleInfo &m, BlockId header, BlockId lat
     if (is_narrow)
       x = f.operand(x, 0);
     OpId phi = f[x].opc == Opcode::Add || f[x].opc == Opcode::GEP ? f.operand(x, 0) : x;
-    if (!f.isPhiOf(phi, header))
-      return false;
-    if (auto i = std::ranges::find(others, phi, &Induction::phi); i != others.end())
-      static_cast<Induction &>(c) = *i;
-    else if (!findInduction(f, m, phi, entry, c))
-      return false;
-    return x == c.phi || x == c.next;
+    return f.isPhiOf(phi, header) && findInduction(f, m, phi, entry, c, ones) && (x == c.phi || x == c.next);
   };
   c.bound = f.operand(cond, 1);
   if (!find(0)) {

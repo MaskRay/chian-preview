@@ -137,7 +137,8 @@ add_library(lamvil-passes STATIC
   Passes/SROA.cpp
   Passes/SSARepair.cpp
   Passes/TailRecursion.cpp
-  Passes/VectorCosts.cpp)
+  Passes/VectorCosts.cpp
+  Passes/VectorPairs.cpp)
 target_link_libraries(lamvil-passes PUBLIC lamvil-ir)
 add_library(lamvil-codegen STATIC
   CodeGen/ABI.cpp

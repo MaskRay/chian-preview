@@ -399,9 +399,11 @@ bool StrengthReduction::joinCounters(Func &f, BlockId header) {
         const TypeId t = f[v.phi].type;
         const OpId operands[] = {by.phi,
                                  emit(f, Opcode::Sub, t, {f.operand(v.phi, !latch), f.operand(by.phi, !latch)})};
-        const OpId sum = f.create(Opcode::Add, t, 0, operands);
+        OpId sum = f.create(Opcode::Add, t, 0, operands);
         f.attachments[sum].loc = f.attachments[v.phi].loc;
         f.insertBefore(firstNonPhi(f, header), sum);
+        if (const OpId known = simplify(f, m, sum); known != OpId::None)
+          f.erase(std::exchange(sum, known));
         f.replaceAllUses(v.phi, sum);
         f.erase(v.phi);
         f.erase(next);

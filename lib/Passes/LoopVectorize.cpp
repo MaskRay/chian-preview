@@ -32,16 +32,29 @@ const Induction *LoopVectorize::inductionOf(OpId phi) const {
   return nullptr;
 }
 
-// The induction whose old or new value `op` truncates, or null.
-const Induction *LoopVectorize::truncatedInduction(const Func &f, OpId op) const {
-  if (f[op].opc == Opcode::Trunc)
-    for (const Induction &i : inductions)
-      if (f.operand(op, 0) == i.phi || f.operand(op, 0) == i.next)
-        return &i;
-  return nullptr;
+// Assumes that what `next` adds to `phi` is 1 if the loop needs an induction
+// there: other ops use it. What is computed or changes in an outer loop, as in
+// sieves and fast Fourier transforms, is mostly greater.
+void LoopVectorize::assumeUnitStep(const Func &f, OpId phi, OpId next) {
+  if ((f[next].opc != Opcode::Add && f[next].opc != Opcode::GEP) || f.operand(next, 0) != phi)
+    return;
+  const OpId by = f.operand(next, 1);
+  OpId from = by;
+  while (f[from].opc == Opcode::SExt || f[from].opc == Opcode::ZExt)
+    from = f.operand(from, 0);
+  auto is_used = [&](OpId v, OpId known) {
+    for (UseRef u : f.uses(v))
+      if (isInLoop(f, u.user) && u.user != known)
+        return true;
+    return false;
+  };
+  if ((f[from].opc == Opcode::Arg || f[from].opc == Opcode::Load) && !isInLoop(f, by) && !contains(steps, by) &&
+      (is_used(phi, next) || is_used(next, phi)))
+    steps.push(temp, by);
 }
 
-// Sorts the phis of the loop into inductions and reductions. Returns whether there are no others.
+// Sorts the phis of the loop into inductions and reductions. Returns whether
+// there are no others.
 bool LoopVectorize::findPhis(const Func &f) {
   inductions.clear();
   steps.clear();
@@ -55,30 +68,16 @@ bool LoopVectorize::findPhis(const Func &f) {
       has_other = true;
       continue;
     }
-    if (Induction i; findInduction(f, m, phi, entry, i)) {
+    assumeUnitStep(f, phi, next);
+    if (Induction i; findInduction(f, m, phi, entry, i, steps)) {
       inductions.push(temp, i);
-      continue;
-    }
-    const Op &def = f[next];
-    if ((def.opc == Opcode::Add || def.opc == Opcode::GEP) && f.operand(next, 0) == phi &&
-        !isInLoop(f, f.operand(next, 1))) {
-      const OpId by = f.operand(next, 1);
-      if (f[by].opc == Opcode::ConstInt)
-        return false;
-      if (std::ranges::none_of(steps, [&](OpId x) {
-            return x == by ||
-                   (f[x].opc == Opcode::SExt && f[by].opc == Opcode::SExt && f.operand(x, 0) == f.operand(by, 0));
-          }))
-        steps.push(temp, by);
-      inductions.push(temp, {phi, next, start, def.opc == Opcode::GEP ? int64_t(def.extra) : 1});
       continue;
     }
 
     Reduction r{phi, next, start, Opcode::Dead, Pred::EQ};
     const uint32_t old_size = chain.size();
     if (!findMinMax(f, r) && !findChain(f, r)) {
-      while (chain.size() != old_size)
-        chain.pop();
+      chain.shrink(old_size);
       if (!findOrdered(f, r)) {
         others.push(temp, r);
         continue;
@@ -94,7 +93,15 @@ bool LoopVectorize::findPhis(const Func &f) {
   return !has_other;
 }
 
-// Whether `r` is the least or the greatest of its start and other integers.
+// Whether only the phi uses `r.next` in the loop.
+bool LoopVectorize::feedsOnlyPhi(const Func &f, const Reduction &r) const {
+  for (UseRef u : f.uses(r.next))
+    if (isInLoop(f, u.user) && u.user != r.phi)
+      return false;
+  return true;
+}
+
+// Whether `r` is the least or the greatest of its start and other numbers.
 bool LoopVectorize::findMinMax(const Func &f, Reduction &r) const {
   if (f[r.next].opc != Opcode::Select)
     return false;
@@ -112,10 +119,7 @@ bool LoopVectorize::findMinMax(const Func &f, Reduction &r) const {
   for (UseRef u : f.uses(r.phi))
     if (u.user != cmp && u.user != r.next)
       return false;
-  for (UseRef u : f.uses(r.next))
-    if (isInLoop(f, u.user) && u.user != r.phi)
-      return false;
-  if (x == r.phi)
+  if (x == r.phi || !feedsOnlyPhi(f, r))
     return false;
   if (is_float) {
     // When it takes x. A NaN is never taken, and stays if it is the start.
@@ -145,18 +149,16 @@ bool LoopVectorize::findMinMax(const Func &f, Reduction &r) const {
   return true;
 }
 
-// Whether `r` is an induction in the last iteration that fulfills a condition. If each value of it is at least the
-// start of `r`, that is the greatest.
+// Whether `r` is an induction in the last iteration that fulfills a condition.
+// If each value of it is at least the start of `r`, that is the greatest.
 bool LoopVectorize::findLast(const Func &f, Reduction &r) const {
-  if (f[r.next].opc != Opcode::Select || !f.hasOneUse(r.phi) || f[r.start].opc != Opcode::ConstInt)
+  if (f[r.next].opc != Opcode::Select || !f.hasOneUse(r.phi) || f[r.start].opc != Opcode::ConstInt ||
+      !feedsOnlyPhi(f, r))
     return false;
-  for (UseRef u : f.uses(r.next))
-    if (isInLoop(f, u.user) && u.user != r.phi)
-      return false;
   const OpId x = f.operand(r.next, f.operand(r.next, 1) == r.phi ? 2 : 1);
-  const Induction *i = inductionOf(x);
-  if (!i && f[x].flags & NSW)
-    i = truncatedInduction(f, x);
+  if (!isInLoop(f, x))
+    return false;
+  const Induction *i = f[x].opc == Opcode::Trunc && f[x].flags & NSW ? truncatedInduction(f, x) : inductionOf(x);
   if (!i || !(f[i->next].flags & NSW) || f[i->start].opc != Opcode::ConstInt)
     return false;
   const int64_t start = signExtend(f.constBits(r.start), m.types[f[r.start].type].bits),
@@ -169,7 +171,7 @@ bool LoopVectorize::findLast(const Func &f, Reduction &r) const {
 // nothing else uses a value on the way.
 bool LoopVectorize::findChain(const Func &f, Reduction &r) {
   const uint32_t begin = chain.size();
-  auto is_in_chain = [&](OpId v) { return std::find(chain.begin() + begin, chain.end(), v) != chain.end(); };
+  auto is_in_chain = [&](OpId v) { return contains(chain.slice(begin, chain.size() - begin), v); };
   chain.push(temp, r.phi);
   for (uint32_t i = begin; i != chain.size(); ++i) {
     OpId v = chain[i];
@@ -203,24 +205,23 @@ bool LoopVectorize::findChain(const Func &f, Reduction &r) {
   return r.join != Opcode::Dead && is_in_chain(r.next);
 }
 
-// Whether `r` is a chain of floating-point operations, whose order has to stay. The other operands can be vectors.
+// Whether `r` is a chain of floating-point ops, which have to run in this order.
+// Their other operands can be vectors.
 bool LoopVectorize::findOrdered(const Func &f, Reduction &r) {
-  r.join = Opcode::Dead, r.first_op = chain.size();
+  r.join = Opcode::Dead;
+  r.first_op = chain.size();
   for (OpId v = r.phi; v != r.next; chain.push(temp, v)) {
     if (!f.hasOneUse(v))
       return false;
-    const UseRef u = f.firstUse(v);
+    UseRef u = f.firstUse(v);
     const Op &user = f[u.user];
-    const bool is_product = user.opc == Opcode::Call && m.calls[user.extra].kind == Intrinsic::FMulAdd && u.n == 2;
-    if (user.block != b || !(joinOf(user.opc) == Opcode::FAdd || user.opc == Opcode::FMul || is_product))
+    bool is_sum = user.opc == Opcode::Call && m.calls[user.extra].kind == Intrinsic::FMulAdd && u.n == 2;
+    if (user.block != b || !(joinOf(user.opc) == Opcode::FAdd || user.opc == Opcode::FMul || is_sum))
       return false;
     v = u.user;
   }
   r.num_ops = chain.size() - r.first_op;
-  for (UseRef u : f.uses(r.next))
-    if (isInLoop(f, u.user) && u.user != r.phi)
-      return false;
-  return true;
+  return feedsOnlyPhi(f, r);
 }
 
 // Adds `v` * `factor` to the address `a`. Returns false if it does not
@@ -288,7 +289,7 @@ bool LoopVectorize::addToAddress(const Func &f, OpId v, uint64_t factor, Access 
 // Finds the addresses that `op`, a Load or Store, accesses.
 bool LoopVectorize::addAccess(const Func &f, OpId op) {
   bool is_store = f[op].opc == Opcode::Store;
-  uint32_t size = m.types[accessedType(f, op)].size;
+  uint32_t size = m.types[is_store ? f[f.operand(op, 0)].type : f[op].type].size;
   Access a{op, OpId::None, terms.size(), 0, 0, 0, size, accesses.size()};
   if (!addToAddress(f, f.operand(op, is_store), 1, a, 8))
     return false;
@@ -365,24 +366,6 @@ bool LoopVectorize::checkDependences(const Func &f) {
         checks.push(temp, check);
     }
   return max_lanes > 1 && checks.size() + steps.size() <= max_checks;
-}
-
-// Finds loads, and stores, of two neighbours in steps of two, as of complex numbers. The second load moves up to the
-// first, the first store down to the second.
-void LoopVectorize::findPairs(const Func &f) {
-  for (uint32_t y = 0; y != accesses.size(); ++y)
-    for (uint32_t x = y; x-- && accesses[y].partner == ~0u;) {
-      Access &a = accesses[x], &c = accesses[y];
-      if (a.group != c.group)
-        continue;
-      const bool is_store = f[a.op].opc == Opcode::Store;
-      if (a.partner == ~0u && f[a.op].opc == f[c.op].opc && a.size == c.size && a.step == 2 * int64_t(a.size) &&
-          (a.offset + a.size == c.offset || c.offset + c.size == a.offset) && (a.size >= 4 || m.target.isAArch64()) &&
-          accessedType(f, a.op) == accessedType(f, c.op))
-        a.partner = y, c.partner = x;
-      else if (is_store || f[c.op].opc == Opcode::Store)
-        break;
-    }
 }
 
 // Whether `op` has a counterpart on vectors.
@@ -489,12 +472,19 @@ bool LoopVectorize::markNeeds(const Func &f) {
   return true;
 }
 
-OpId LoopVectorize::emit(Func &f, BlockId to, Opcode opc, TypeId type, unsigned flags,
-                         std::initializer_list<OpId> operands, uint32_t extra) {
+OpId LoopVectorize::append(Func &f, BlockId to, Opcode opc, TypeId type, unsigned flags, std::span<const OpId> operands,
+                           uint32_t extra) {
   OpId op = f.create(opc, type, flags, operands, extra);
   f.attachments[op].loc = loc;
   f.append(to, op);
-  if (type != void_type && m.types[type].kind != TypeKind::Vector && opc != Opcode::ExtractElement &&
+  return op;
+}
+
+// Returns a value or constant that exists already if it is the same.
+OpId LoopVectorize::emit(Func &f, BlockId to, Opcode opc, TypeId type, unsigned flags,
+                         std::initializer_list<OpId> operands, uint32_t extra) {
+  OpId op = append(f, to, opc, type, flags, operands, extra);
+  if (type != f.void_type && m.types[type].kind != TypeKind::Vector && opc != Opcode::ExtractElement &&
       opc != Opcode::Load)
     if (OpId known = simplify(f, m, op); known != OpId::None) {
       f.erase(op);
@@ -503,9 +493,20 @@ OpId LoopVectorize::emit(Func &f, BlockId to, Opcode opc, TypeId type, unsigned 
   return op;
 }
 
-// `v` times `by`, two integers of 64 bits.
-OpId LoopVectorize::emitProduct(Func &f, BlockId to, OpId v, uint64_t by) {
-  return by == 1 ? v : emit(f, to, Opcode::Mul, int64_type, 0, {v, getInt(f, by)});
+// A binary operator without flags.
+OpId LoopVectorize::emit(Func &f, BlockId to, Opcode opc, OpId x, OpId y) {
+  return emit(f, to, opc, f[x].type, 0, {x, y});
+}
+
+OpId LoopVectorize::emit(Func &f, BlockId to, Pred p, OpId x, OpId y) {
+  const bool is_vector = m.types[f[x].type].kind == TypeKind::Vector;
+  const TypeId bool_type = m.getIntType(1);
+  return emit(f, to, Opcode::ICmp, is_vector ? m.getVectorType(bool_type, width) : bool_type, predFlags(p), {x, y});
+}
+
+// The address `v` * `by` bytes after `ptr`.
+OpId LoopVectorize::emitGEP(Func &f, BlockId to, OpId ptr, OpId v, uint64_t by) {
+  return emit(f, to, Opcode::GEP, f[ptr].type, 0, {ptr, emit(f, to, Opcode::Mul, v, getInt(f, by))}, 1);
 }
 
 // The number of the last iteration, from 0.
@@ -519,82 +520,72 @@ OpId LoopVectorize::emitLast(Func &f, BlockId to) {
     start = emit(f, to, Opcode::Trunc, type, 0, {start});
   auto get = [&](uint64_t x) { return getInt(f, type, x); };
   // The first value that is tested, and the first that ends the loop.
-  OpId first = counter.tests_next ? emit(f, to, Opcode::Add, type, 0, {start, get(counter.step)}) : start;
+  OpId first = counter.tests_next ? emit(f, to, Opcode::Add, start, get(counter.step)) : start;
   const Pred pred = counter.pred;
   if (pred == Pred::ULE || pred == Pred::SLE)
-    limit = emit(f, to, Opcode::Add, type, 0, {limit, get(1)});
+    limit = emit(f, to, Opcode::Add, limit, get(1));
   else if (pred == Pred::UGE || pred == Pred::SGE)
-    limit = emit(f, to, Opcode::Sub, type, 0, {limit, get(1)});
+    limit = emit(f, to, Opcode::Sub, limit, get(1));
   if (pred != Pred::NE) {
-    bool is_signed = pred >= Pred::SGT;
-    Pred before = counter.step > 0 ? (is_signed ? Pred::SLT : Pred::ULT) : (is_signed ? Pred::SGT : Pred::UGT);
-    OpId again = emit(f, to, Opcode::ICmp, m.getIntType(1), predFlags(before), {first, limit});
+    Pred before =
+        counter.step > 0 ? (isSigned(pred) ? Pred::SLT : Pred::ULT) : (isSigned(pred) ? Pred::SGT : Pred::UGT);
+    OpId again = emit(f, to, before, first, limit);
     limit = emit(f, to, Opcode::Select, type, 0, {again, limit, first});
   }
-  OpId distance = counter.step > 0 ? emit(f, to, Opcode::Sub, type, 0, {limit, first})
-                                   : emit(f, to, Opcode::Sub, type, 0, {first, limit});
+  OpId distance = counter.step > 0 ? emit(f, to, Opcode::Sub, limit, first) : emit(f, to, Opcode::Sub, first, limit);
   if (type != int64_type)
     distance = emit(f, to, Opcode::ZExt, int64_type, 0, {distance});
   uint64_t step = counter.step > 0 ? counter.step : -counter.step;
-  if (step != 1) {
-    if (pred != Pred::NE)
-      distance = emit(f, to, Opcode::Add, int64_type, 0, {distance, getInt(f, step - 1)});
-    distance = std::has_single_bit(step)
-                   ? emit(f, to, Opcode::LShr, int64_type, 0, {distance, getInt(f, std::countr_zero(step))})
-                   : emit(f, to, Opcode::UDiv, int64_type, 0, {distance, getInt(f, step)});
-  }
-  return distance;
+  if (pred != Pred::NE)
+    distance = emit(f, to, Opcode::Add, distance, getInt(f, step - 1));
+  return std::has_single_bit(step) ? emit(f, to, Opcode::LShr, distance, getInt(f, std::countr_zero(step)))
+                                   : emit(f, to, Opcode::UDiv, distance, getInt(f, step));
 }
 
 // How often the loop runs, or 0 if that is not known to fit 64 bits.
-OpId LoopVectorize::emitCount(Func &f, BlockId to) {
-  return emit(f, to, Opcode::Add, int64_type, 0, {emitLast(f, to), getInt(f, 1)});
-}
+OpId LoopVectorize::emitCount(Func &f, BlockId to) { return emit(f, to, Opcode::Add, emitLast(f, to), getInt(f, 1)); }
 
 // The address of `a` in the first iteration without its constant offset.
 OpId LoopVectorize::emitBase(Func &f, BlockId to, const Access &a) {
   OpId base = a.object;
   for (uint32_t i = 0; i != a.num_terms; ++i)
     if (Term t = terms[a.terms + i]; t.value != a.object)
-      base = emit(f, to, Opcode::GEP, f[a.object].type, 0, {base, emitProduct(f, to, t.value, t.factor)}, 1);
+      base = emitGEP(f, to, base, t.value, t.factor);
   return base;
 }
 
-// Finds how far the addresses of group `c.b` may not be above those of `c.a`: so near that one of them, in a later
-// lane, accesses what the other does in an earlier lane. False if the groups move apart, or accesses change their
-// order.
+// Finds the distances from the addresses of group `c.a` to those of `c.b` at
+// which one of them, in a later lane, accesses what the other does in an earlier
+// one. Returns false if the distance changes in the loop.
 bool LoopVectorize::findDistances(const Func &f, Check c, int64_t &low, int64_t &high) const {
   const int64_t step = accesses[c.a].step, last_lane = step * (width * parts - 1);
   if (!step || step != accesses[c.b].step)
     return false;
   low = INT64_MAX, high = INT64_MIN;
   for (uint32_t i = 0; i != accesses.size(); ++i) {
-    const Access &y = accesses[i];
-    if (y.group != c.a && y.group != c.b)
-      continue;
-    if (y.partner != ~0u)
+    if (accesses[i].partner != ~0u && (accesses[i].group == c.a || accesses[i].group == c.b))
       return false;
     for (uint32_t j = 0; j != i; ++j) {
-      const Access &x = accesses[j];
-      if (x.group == y.group || (x.group != c.a && x.group != c.b) ||
+      const Access &x = accesses[j], &y = accesses[i];
+      const bool is_up = x.group == c.a && y.group == c.b;
+      if ((!is_up && (x.group != c.b || y.group != c.a)) ||
           (f[x.op].opc != Opcode::Store && f[y.op].opc != Opcode::Store))
         continue;
-      // From the address of x to that of y in the same iteration.
-      int64_t from = std::min(step, last_lane) - y.size + 1, to = std::max(step, last_lane) + x.size - 1;
+      // From x to y, which runs after it.
       const int64_t offset = x.offset - y.offset;
-      from += offset, to += offset;
-      if (y.group == c.a)
-        std::swap(from, to), from = -from, to = -to;
-      low = std::min(low, from), high = std::max(high, to);
+      const int64_t from = offset + std::min(step, last_lane) - y.size + 1;
+      const int64_t to = offset + std::max(step, last_lane) + x.size - 1;
+      low = std::min(low, is_up ? from : -to);
+      high = std::max(high, is_up ? to : -from);
     }
   }
   return true;
 }
 
-// Whether the memory that the loop accesses overlaps in one of the checks, or a step is not 1.
+// Whether the memory that the loop accesses overlaps in one of the checks in a way
+// that matters, or a step is not 1.
 OpId LoopVectorize::emitChecks(Func &f, BlockId to, OpId count) {
-  TypeId bool_type = m.getIntType(1), ptr_type = f[accesses[0].object].type;
-  OpId last = OpId::None;
+  OpId last = emit(f, to, Opcode::Add, count, getInt(f, ~0ull));
   auto get_range = [&](uint32_t group) {
     if (ranges[group].begin != OpId::None)
       return ranges[group];
@@ -605,35 +596,33 @@ OpId LoopVectorize::emitChecks(Func &f, BlockId to, OpId count) {
         min = std::min(min, int64_t(x.offset));
         max = std::max(max, int64_t(x.offset + x.size));
       }
-    auto add = [&](OpId v, OpId by) { return emit(f, to, Opcode::GEP, ptr_type, 0, {v, by}, 1); };
-    OpId base = emitBase(f, to, a);
-    if (last == OpId::None)
-      last = emit(f, to, Opcode::Add, int64_type, 0, {count, getInt(f, ~0ull)});
-    OpId other = a.step ? add(base, emitProduct(f, to, last, a.step)) : base;
+    OpId base = emitBase(f, to, a), other = emitGEP(f, to, base, last, a.step);
     if (a.step < 0)
       std::swap(base, other);
-    return ranges[group] = {add(base, getInt(f, min)), add(other, getInt(f, max))};
+    return ranges[group] = {emitGEP(f, to, base, getInt(f, min)), emitGEP(f, to, other, getInt(f, max))};
   };
   ranges.assign(temp, accesses.size(), {OpId::None, OpId::None});
   OpId fails = OpId::None;
-  auto add_check = [&](OpId v) { fails = fails == OpId::None ? v : emit(f, to, Opcode::Or, bool_type, 0, {fails, v}); };
-  for (OpId x : steps)
-    add_check(
-        emit(f, to, Opcode::ICmp, bool_type, predFlags(Pred::NE), {x, f.getConst(Opcode::ConstInt, f[x].type, 1)}));
+  auto add_check = [&](OpId v) { fails = fails == OpId::None ? v : emit(f, to, Opcode::Or, fails, v); };
+  for (OpId v : steps) {
+    // The first iteration does not need it, so it may be poison.
+    const OpId step = emit(f, to, Opcode::Freeze, f[v].type, 0, {v});
+    add_check(emit(f, to, Pred::NE, step, getInt(f, f[v].type, 1)));
+  }
   for (Check c : checks) {
     if (int64_t low, high; findDistances(f, c, low, high)) {
       auto address = [&](uint32_t group) {
         return emit(f, to, Opcode::PtrToInt, int64_type, 0, {emitBase(f, to, accesses[group])});
       };
-      const OpId distance = emit(f, to, Opcode::Sub, int64_type, 0, {address(c.b), address(c.a)});
-      add_check(emit(f, to, Opcode::ICmp, bool_type, predFlags(Pred::ULT),
-                     {emit(f, to, Opcode::Sub, int64_type, 0, {distance, getInt(f, low)}), getInt(f, high - low + 1)}));
+      const OpId b_address = address(c.b), a_address = address(c.a);
+      const OpId distance = emit(f, to, Opcode::Sub, b_address, a_address);
+      const OpId above_low = emit(f, to, Opcode::Sub, distance, getInt(f, low));
+      add_check(emit(f, to, Pred::ULT, above_low, getInt(f, high - low + 1)));
       continue;
     }
     Range x = get_range(c.a), y = get_range(c.b);
-    OpId before = emit(f, to, Opcode::ICmp, bool_type, predFlags(Pred::ULT), {x.begin, y.end});
-    OpId after = emit(f, to, Opcode::ICmp, bool_type, predFlags(Pred::ULT), {y.begin, x.end});
-    add_check(emit(f, to, Opcode::And, bool_type, 0, {before, after}));
+    OpId before = emit(f, to, Pred::ULT, x.begin, y.end), after = emit(f, to, Pred::ULT, y.begin, x.end);
+    add_check(emit(f, to, Opcode::And, before, after));
   }
   return fails;
 }
@@ -677,52 +666,13 @@ void LoopVectorize::widenInduction(Func &f, OpId op, const Induction &x) {
   for (uint32_t i = 0; i != width; ++i)
     steps =
         emit(f, vector_preheader, Opcode::InsertElement, type, 0, {steps, get((i + is_next) * x.step), getInt(f, i)});
-  OpId first = emit(f, vector_preheader, Opcode::Add, type, 0, {getSplat(f, start), steps});
+  OpId first = emit(f, vector_preheader, Opcode::Add, getSplat(f, start), steps);
   OpId phi = f.insertPhi(f.first(vector_body), type, 0, 2, loc);
   f.initOperand(phi, 0, first);
   for (uint32_t p = 0; p != parts; ++p)
     vectors[index_of[op] * parts + p] =
-        p ? emit(f, vector_body, Opcode::Add, type, 0, {phi, getSplat(f, get(p * width * x.step))}) : phi;
-  f.initOperand(phi, 1, emit(f, vector_body, Opcode::Add, type, 0, {phi, getSplat(f, get(width * parts * x.step))}));
-}
-
-// The elements first, first + odd, first + step, first + step + odd, ... of `a` followed by `b`.
-OpId LoopVectorize::shuffle(Func &f, OpId a, OpId b, uint32_t first, uint32_t step, uint32_t odd) {
-  mask.clear();
-  for (uint32_t i = 0; i != width; i += 2) {
-    mask.push(temp, first + i / 2 * step);
-    mask.push(temp, first + i / 2 * step + odd);
-  }
-  return emit(f, vector_body, Opcode::ShuffleVector, f[a].type, width, {a, b}, f.addWords(mask));
-}
-
-// Accesses both halves of each step. `a` is the first load or the second store.
-void LoopVectorize::widenPair(Func &f, const Access &a) {
-  const Access &other = accesses[a.partner], &low = a.offset + a.size == other.offset ? a : other,
-               &high = &low == &a ? other : a;
-  const Op def = f[a.op];
-  const bool is_store = def.opc == Opcode::Store;
-  const TypeId type = m.getVectorType(accessedType(f, a.op), width);
-  const OpId address = getScalar(f, f.operand(a.op, is_store));
-  const uint32_t extra = def.extra == f[other.op].extra ? def.extra : 0,
-                 align = std::min(def.flags & AlignMask, f[other.op].flags & AlignMask);
-  for (uint32_t p = 0; p != parts; ++p) {
-    OpId at[2];
-    for (uint32_t i = 0; i != 2; ++i)
-      at[i] = emit(f, vector_body, Opcode::GEP, f[address].type, 0,
-                   {address, getInt(f, low.offset - a.offset + (2 * p + i) * width * a.size)}, 1);
-    if (is_store) {
-      const OpId x = getVector(f, f.operand(low.op, 0), p), y = getVector(f, f.operand(high.op, 0), p);
-      for (uint32_t i = 0; i != 2; ++i)
-        emit(f, vector_body, Opcode::Store, void_type, align, {shuffle(f, x, y, i * width / 2, 1, width), at[i]},
-             extra);
-    } else {
-      const OpId x = emit(f, vector_body, Opcode::Load, type, align, {at[0]}, extra);
-      const OpId y = emit(f, vector_body, Opcode::Load, type, align, {at[1]}, extra);
-      vectors[index_of[low.op] * parts + p] = shuffle(f, x, y, 0, 4, 2);
-      vectors[index_of[high.op] * parts + p] = shuffle(f, x, y, 1, 4, 2);
-    }
-  }
+        p ? emit(f, vector_body, Opcode::Add, phi, getSplat(f, get(p * width * x.step))) : phi;
+  f.initOperand(phi, 1, emit(f, vector_body, Opcode::Add, phi, getSplat(f, get(width * parts * x.step))));
 }
 
 // Loads or stores the parts of `op`.
@@ -750,12 +700,10 @@ void LoopVectorize::widenAccess(Func &f, OpId op, uint32_t i) {
     for (uint32_t p = 0; p != parts; ++p) {
       OpId v = is_store ? getVector(f, f.operand(op, 0), p) : f.getConst(Opcode::ConstPoison, type, 0);
       for (uint32_t j = 0; j != width; ++j) {
-        int64_t offset = a->step * (p * width + j);
-        OpId at =
-            offset ? emit(f, vector_body, Opcode::GEP, f[address].type, 0, {address, getInt(f, offset)}, 1) : address;
+        OpId at = emitGEP(f, vector_body, address, getInt(f, a->step * (p * width + j)));
         if (is_store) {
           OpId x = emit(f, vector_body, Opcode::ExtractElement, element, 0, {v, getInt(f, j)});
-          emit(f, vector_body, Opcode::Store, void_type, def.flags, {x, at}, def.extra);
+          emit(f, vector_body, Opcode::Store, f.void_type, def.flags, {x, at}, def.extra);
         } else {
           OpId x = emit(f, vector_body, Opcode::Load, element, def.flags, {at}, def.extra);
           v = emit(f, vector_body, Opcode::InsertElement, type, 0, {v, x, getInt(f, j)});
@@ -775,11 +723,10 @@ void LoopVectorize::widenAccess(Func &f, OpId op, uint32_t i) {
   unsigned flags = f[address].opc == Opcode::GEP ? f[address].flags & (InBounds | NSW) : 0;
   for (uint32_t p = 0; p != parts; ++p) {
     int64_t offset = a->step > 0 ? int64_t(p * width) : -int64_t(p * width + width - 1);
-    OpId at = offset ? emit(f, vector_body, Opcode::GEP, f[address].type, flags, {address, getInt(f, offset)}, a->size)
-                     : address;
+    OpId at = emit(f, vector_body, Opcode::GEP, f[address].type, flags, {address, getInt(f, offset)}, a->size);
     if (is_store) {
       OpId v = getVector(f, f.operand(op, 0), p);
-      emit(f, vector_body, Opcode::Store, void_type, def.flags, {a->step > 0 ? v : reverse(v), at}, def.extra);
+      emit(f, vector_body, Opcode::Store, f.void_type, def.flags, {a->step > 0 ? v : reverse(v), at}, def.extra);
     } else {
       OpId v = emit(f, vector_body, Opcode::Load, type, def.flags, {at}, def.extra);
       vectors[i * parts + p] = a->step > 0 ? v : reverse(v);
@@ -810,45 +757,48 @@ void LoopVectorize::widen(Func &f, uint32_t i) {
     if (def.opc == Opcode::Call && m.calls[def.extra].kind == Intrinsic::FAbs) {
       const uint32_t bits = m.types[def.type].bits;
       const TypeId ints = m.getVectorType(m.getIntType(bits), width);
-      const OpId mask = f.getConst(Opcode::ConstSplat, ints, lowBits(bits - 1));
       v = emit(f, vector_body, Opcode::BitCast, ints, 0, {operands[0]});
-      v = emit(f, vector_body, Opcode::And, ints, 0, {v, mask});
+      v = emit(f, vector_body, Opcode::And, v, f.getConst(Opcode::ConstSplat, ints, lowBits(bits - 1)));
       v = emit(f, vector_body, Opcode::BitCast, type, 0, {v});
     } else if (def.opc == Opcode::Call) {
-      OpId product = emit(f, vector_body, Opcode::FMul, type, 0, {operands[0], operands[1]});
-      v = emit(f, vector_body, Opcode::FAdd, type, 0, {product, operands[2]});
+      v = emit(f, vector_body, Opcode::FAdd, emit(f, vector_body, Opcode::FMul, operands[0], operands[1]), operands[2]);
     } else {
-      v = f.create(def.opc, type, is_reduced[i] && m.types[def.type].kind == TypeKind::Int ? 0 : def.flags,
-                   {operands, count}, def.extra);
-      f.attachments[v].loc = loc;
-      f.append(vector_body, v);
+      const unsigned flags = is_reduced[i] && m.types[def.type].kind == TypeKind::Int ? 0 : def.flags;
+      v = append(f, vector_body, def.opc, type, flags, {operands, count}, def.extra);
     }
     vectors[i * parts + p] = v;
   }
 }
 
-// Runs the ops of `r` for each lane, one after the other. Returns the last value.
+// Runs the ops of `r` for one lane after the other. Returns the last value.
 OpId LoopVectorize::reduceInOrder(Func &f, const Reduction &r) {
   OpId result = getScalar(f, r.phi);
   Vec<OpId> operands;
   for (uint32_t p = 0; p != parts; ++p) {
     operands.clear();
-    for (uint32_t i = 0; i != r.num_ops; ++i) {
-      const OpId op = chain[r.first_op + i], x = f.operand(op, 0), before = i ? chain[r.first_op + i - 1] : r.phi;
+    OpId before = r.phi;
+    for (OpId op : chain.slice(r.first_op, r.num_ops)) {
+      OpId x = f.operand(op, 0), y = f.operand(op, 1);
       operands.push(temp, f[op].opc == Opcode::Call
-                              ? emit(f, vector_body, Opcode::FMul, m.getVectorType(f[op].type, width), 0,
-                                     {getVector(f, x, p), getVector(f, f.operand(op, 1), p)})
-                              : getVector(f, x == before ? f.operand(op, 1) : x, p));
+                              ? emit(f, vector_body, Opcode::FMul, getVector(f, x, p), getVector(f, y, p))
+                              : getVector(f, x == before ? y : x, p));
+      before = op;
     }
-    for (uint32_t lane = 0; lane != width; ++lane)
+    for (uint32_t lane = 0; lane != width; ++lane) {
+      before = r.phi;
       for (uint32_t i = 0; i != r.num_ops; ++i) {
-        const OpId op = chain[r.first_op + i], before = i ? chain[r.first_op + i - 1] : r.phi;
+        OpId op = chain[r.first_op + i];
         const Op def = f[op];
-        const OpId x = emit(f, vector_body, Opcode::ExtractElement, def.type, 0, {operands[i], getInt(f, lane)});
-        const bool is_first = f.operand(op, 0) == before, is_call = def.opc == Opcode::Call;
-        result = emit(f, vector_body, is_call ? Opcode::FAdd : def.opc, def.type, is_call ? 0 : def.flags,
-                      {is_first ? result : x, is_first ? x : result});
+        OpId x = emit(f, vector_body, Opcode::ExtractElement, def.type, 0, {operands[i], getInt(f, lane)});
+        if (def.opc == Opcode::Call)
+          result = emit(f, vector_body, Opcode::FAdd, x, result);
+        else if (f.operand(op, 0) == before)
+          result = emit(f, vector_body, def.opc, def.type, def.flags, {result, x});
+        else
+          result = emit(f, vector_body, def.opc, def.type, def.flags, {x, result});
+        before = op;
       }
+    }
   }
   return result;
 }
@@ -864,10 +814,12 @@ OpId LoopVectorize::reduce(Func &f, const Reduction &r) {
   auto join = [&](OpId x, OpId y) {
     if (r.join != Opcode::Select)
       return emit(f, middle, r.join, type, flags, {x, y});
-    const bool is_float = m.types[next.type].kind == TypeKind::Float;
-    const unsigned pred = is_float ? (r.keeps == Pred::SGT ? OGT : OLT) << PredShift : predFlags(r.keeps);
-    OpId keeps =
-        emit(f, middle, is_float ? Opcode::FCmp : Opcode::ICmp, m.getVectorType(m.getIntType(1), width), pred, {x, y});
+    OpId keeps;
+    if (m.types[next.type].kind == TypeKind::Float)
+      keeps = emit(f, middle, Opcode::FCmp, m.getVectorType(m.getIntType(1), width),
+                   (r.keeps == Pred::SGT ? OGT : OLT) << PredShift, {x, y});
+    else
+      keeps = emit(f, middle, r.keeps, x, y);
     return emit(f, middle, Opcode::Select, type, 0, {keeps, x, y});
   };
   for (uint32_t p = 1; p != parts; ++p)
@@ -883,42 +835,56 @@ OpId LoopVectorize::reduce(Func &f, const Reduction &r) {
   return emit(f, middle, Opcode::ExtractElement, f[r.next].type, 0, {v, getInt(f, 0)});
 }
 
-// The value of `x` after `count` iterations.
-OpId LoopVectorize::emitEnd(Func &f, BlockId to, const Induction &x, OpId count) {
-  TypeId type = f[x.phi].type;
+// `start` after `count` steps of `step`.
+OpId LoopVectorize::emitSteps(Func &f, BlockId to, OpId start, int64_t step, OpId count) {
+  TypeId type = f[start].type;
   if (m.types[type].kind == TypeKind::Ptr)
-    return emit(f, to, Opcode::GEP, type, 0, {x.start, emitProduct(f, to, count, x.step)}, 1);
+    return emitGEP(f, to, start, count, step);
   if (type != int64_type)
     count = emit(f, to, Opcode::Trunc, type, 0, {count});
-  OpId distance = emit(f, to, Opcode::Mul, type, 0, {count, getInt(f, type, x.step)});
-  return emit(f, to, Opcode::Add, type, 0, {x.start, distance});
+  return emit(f, to, Opcode::Add, start, emit(f, to, Opcode::Mul, count, getInt(f, type, step)));
 }
 
-// Finds the ops of the loop and the counter that decides about its end.
-bool LoopVectorize::findCounterOfBody(const Func &f) {
+// Finds the ops of the loop. Returns false if there are too many.
+bool LoopVectorize::collect(const Func &f) {
   body.clear();
   for (OpId op : f.ops(b))
     if (op != f.last(b)) {
       index_of[op] = body.size();
       body.push(temp, op);
-      if (body.size() > max_size)
-        return false;
     }
-  return findPhis(f) && findCounter(f, m, b, b, counter, inductions) && !isInLoop(f, counter.bound);
+  return body.size() <= max_size;
+}
+
+// Finds what the loop accesses. Returns false if it is too much, or some writes are
+// not known. A load may be missing.
+bool LoopVectorize::findAccesses(const Func &f) {
+  terms.clear();
+  symbols.clear();
+  accesses.clear();
+  for (OpId op : body) {
+    const Op &def = f[op];
+    if (isAccess(def)
+            ? def.flags & Volatile || (!addAccess(f, op) && def.opc == Opcode::Store) || accesses.size() > max_accesses
+            : def.opc == Opcode::Call && !m.calls[def.extra].speculatable)
+      return false;
+  }
+  return true;
 }
 
 // Whether the last iteration, which exists, gives all that the loop does.
 bool LoopVectorize::onlyCounts(const Func &f) const {
+  const Pred p = counter.pred;
+  const uint32_t flags = f[counter.next].flags;
   // Up to the greatest number, the loop would not end.
-  const Pred pred = counter.pred;
-  if ((pred == Pred::ULE || pred == Pred::UGE || pred == Pred::SLE || pred == Pred::SGE) &&
-      !(f[counter.next].flags & (pred == Pred::ULE || pred == Pred::UGE ? NUW : NSW)))
+  if (((p == Pred::ULE || p == Pred::UGE) && !(flags & NUW)) || ((p == Pred::SLE || p == Pred::SGE) && !(flags & NSW)))
     return false;
   return reductions.empty() && steps.empty() &&
          std::ranges::all_of(body, [&](OpId op) { return f[op].opc == Opcode::Phi || isRemovable(m, f[op]); });
 }
 
-// The predecessor that enters the loop, which goes nowhere else. Its branch is erased.
+// The predecessor that enters the loop, which goes nowhere else. Its branch is
+// erased.
 BlockId LoopVectorize::openPreheader(Func &f) {
   BlockId p = f.preds(b)[entry];
   if (f.numSuccs(p) != 1) {
@@ -934,71 +900,23 @@ void LoopVectorize::removeLoop(Func &f) {
   const BlockId p = openPreheader(f);
   const OpId last = emitLast(f, p);
   for (const Induction &x : inductions)
-    f.setOperand(x.phi, entry, emitEnd(f, p, x, last));
+    f.setOperand(x.phi, entry, emitSteps(f, p, x.start, x.step, last));
   f.appendBr(p, loc);
-  f.setSuccs(p, {&b, 1});
   const uint32_t way_out = f.succs(b)[0] == b;
-  const BlockId exit = f.succs(b)[way_out];
-  f.setPred(exit, f.predIndex(b, way_out), {b, 0});
-  f.removePred(b, !entry);
-  eraseWithOperands(f, m, f.last(b));
+  f.keepSuccs(b, {&way_out, 1});
+  f.erase(f.last(b));
   f.appendBr(b, loc);
-  f.setSuccs(b, {&exit, 1});
 }
 
-// Replaces a loop that does nothing but copy or fill `count` neighbours.
-bool LoopVectorize::replaceByCall(Func &f, uint64_t count) {
-  const bool is_copy = accesses.size() == 2;
-  if (accesses.size() > 2 || !checks.empty() || !reductions.empty() || (is_copy && accesses[1].group == 0))
-    return false;
-  const Access to = accesses[is_copy];
-  const OpId store = to.op;
-  if (f[store].opc != Opcode::Store)
-    return false;
-  const OpId value = f.operand(store, 0);
-  if (is_copy ? value != accesses[0].op
-              : (f[value].opc != Opcode::ConstInt && f[value].opc != Opcode::ConstFP) || f.constBits(value))
-    return false;
-  for (const Access &a : accesses)
-    if (a.step != accesses[0].step || (a.step != a.size && a.step != -int64_t(a.size)))
-      return false;
-  if (!std::ranges::all_of(body,
-                           [&](OpId op) { return op == store || f[op].opc == Opcode::Phi || isRemovable(m, f[op]); }))
-    return false;
-
-  removeLoop(f);
-  // The addresses are now those of the last iteration.
-  auto lowest = [&](OpId address) {
-    return to.step < 0
-               ? address
-               : f.insert(store, Opcode::GEP, f[address].type, 0, {address, getInt(f, -(count - 1) * to.size)}, 1);
-  };
-  const OpId dst = lowest(f.operand(store, 1));
-  const OpId src = is_copy ? lowest(f.operand(value, 0)) : f.getConst(Opcode::ConstInt, m.getIntType(8), 0);
-  f.insert(store, Opcode::Call, void_type, 0,
-           {dst, src, getInt(f, count * to.size), f.getConst(Opcode::ConstInt, m.getIntType(1), 0),
-            f.getConst(Opcode::ConstPoison, f[dst].type, 0)},
-           m.getMemIntrinsic(is_copy ? Intrinsic::Memcpy : Intrinsic::Memset, 0, 0));
-  eraseWithOperands(f, m, store);
-  return true;
-}
-
-// Whether the loop can run in vectors at all.
+// Whether the loop of `b` can run in vectors at all.
 bool LoopVectorize::analyze(const Func &f) {
-  terms.clear();
-  symbols.clear();
-  accesses.clear();
+  uint32_t num_accesses = 0;
   for (OpId op : body) {
-    const Op &def = f[op];
-    if (isAccess(def)) {
-      if (def.flags & Volatile || !canWiden(f, op) || !addAccess(f, op) || accesses.size() > max_accesses)
-        return false;
-    } else if ((def.opc == Opcode::Call && !m.calls[def.extra].speculatable) || def.opc == Opcode::LandingPad ||
-               def.opc == Opcode::Alloca) {
+    if (f[op].opc == Opcode::Alloca || (isAccess(f[op]) && !canWiden(f, op)))
       return false;
-    }
+    num_accesses += isAccess(f[op]);
   }
-  if (!checkDependences(f) || !markNeeds(f))
+  if (num_accesses != accesses.size() || !checkDependences(f) || !markNeeds(f))
     return false;
   findPairs(f);
   // The address of a load that does not change is computed before the loop.
@@ -1011,28 +929,18 @@ bool LoopVectorize::analyze(const Func &f) {
   return std::ranges::any_of(needs, [](uint8_t n) { return n & Vector; });
 }
 
-// Keeps what an iteration loads or stores in a register for the load of the next one from the same address.
+// Predictive commoning: keeps what an iteration stores in a register if later ones
+// load it. Loads that wait for a store are slow, but others are as cheap as moving
+// a value from one register to the next.
 bool LoopVectorize::reuseAccesses(Func &f) {
-  if (rest_of || body.size() > max_size || !steps.empty())
+  if (rest_of || !steps.empty())
     return false;
-  terms.clear();
-  symbols.clear();
-  accesses.clear();
-  for (OpId op : body) {
-    const Op &def = f[op];
-    if (isAccess(def)
-            ? def.flags & Volatile || (!addAccess(f, op) && def.opc == Opcode::Store) || accesses.size() > max_accesses
-            : def.opc == Opcode::Call && !m.calls[def.extra].speculatable)
-      return false;
-  }
-
   BlockId p = BlockId::None;
   for (uint32_t i = 0; i != accesses.size(); ++i) {
     const Access a = accesses[i];
     const Op def = f[a.op];
     if (def.opc != Opcode::Load || !a.step)
       continue;
-    const TypeId type = def.type;
     // Whether `x`, `n` iterations before `a`, may write to the address of `a`.
     auto may_write = [&](const Access &x, unsigned n) {
       if (f[x.op].opc != Opcode::Store)
@@ -1042,11 +950,13 @@ bool LoopVectorize::reuseAccesses(Func &f) {
       const int64_t distance = x.offset - n * a.step - a.offset;
       return distance > -int64_t(x.size) && distance < int64_t(a.size);
     };
-    auto is_same = [&](const Access &x) {
-      return x.group == a.group && x.offset - a.step == a.offset &&
-             (f[x.op].opc == Opcode::Store ? accessedType(f, x.op) : f[x.op].type) == type;
-    };
+    // The last op of the iteration before that stores to the address, or a load of
+    // what an earlier one stored, unless an op after it may write there.
     uint32_t j = accesses.size();
+    auto is_same = [&](const Access &x) {
+      return x.group == a.group && x.offset - a.step == a.offset && accessedType(f, x.op) == def.type &&
+             f[x.op].opc != Opcode::Load;
+    };
     while (j && !is_same(accesses[j - 1]) && !may_write(accesses[j - 1], 1))
       --j;
     if (!j || !is_same(accesses[j - 1]) ||
@@ -1056,9 +966,9 @@ bool LoopVectorize::reuseAccesses(Func &f) {
     if (p == BlockId::None)
       p = openPreheader(f);
     const OpId from = accesses[j - 1].op, value = f[from].opc == Opcode::Store ? f.operand(from, 0) : from;
-    const OpId address = emit(f, p, Opcode::GEP, f[a.object].type, 0, {emitBase(f, p, a), getInt(f, a.offset)}, 1);
-    const OpId phi = f.insertPhi(f.first(b), type, 0, 2, loc);
-    f.initOperand(phi, entry, emit(f, p, Opcode::Load, type, def.flags, {address}, def.extra));
+    const OpId address = emitGEP(f, p, emitBase(f, p, a), getInt(f, a.offset));
+    const OpId phi = f.insertPhi(f.first(b), def.type, 0, 2, loc);
+    f.initOperand(phi, entry, emit(f, p, Opcode::Load, def.type, def.flags, {address}, def.extra));
     f.initOperand(phi, !entry, value);
     f.replaceAllUses(a.op, phi);
     f.erase(a.op);
@@ -1067,17 +977,39 @@ bool LoopVectorize::reuseAccesses(Func &f) {
   if (p == BlockId::None)
     return false;
   f.appendBr(p, loc);
-  f.setSuccs(p, {&b, 1});
   return true;
+}
+
+// Makes the phis of `r` in the vector loop, before `index`.
+void LoopVectorize::startReduction(Func &f, const Reduction &r, OpId index) {
+  const TypeId element = f[r.phi].type, type = m.getVectorType(element, width);
+  const uint32_t i = index_of[r.phi], bits = m.types[element].bits;
+  if (r.join == Opcode::Dead) {
+    scalars[i] = f.insertPhi(index, element, 0, 2, loc);
+    f.initOperand(scalars[i], 0, r.start);
+    return;
+  }
+  uint64_t neutral = r.join == Opcode::Mul    ? 1
+                     : r.join == Opcode::And  ? lowBits(bits)
+                     : r.join == Opcode::FAdd ? 1ull << (bits - 1)
+                     : r.join == Opcode::FMul ? (bits == 32 ? 0x3f800000 : 0x3ff0000000000000)
+                                              : 0;
+  // A minimum may start from the same value in each lane.
+  OpId neutrals = r.join == Opcode::Select ? getSplat(f, r.start) : f.getConst(Opcode::ConstSplat, type, neutral);
+  for (uint32_t part = 0; part != parts; ++part) {
+    OpId phi = vectors[i * parts + part] = f.insertPhi(index, type, 0, 2, loc);
+    f.initOperand(phi, 0,
+                  part || r.join == Opcode::Select
+                      ? neutrals
+                      : emit(f, vector_preheader, Opcode::InsertElement, type, 0, {neutrals, r.start, getInt(f, 0)}));
+  }
 }
 
 void LoopVectorize::vectorize(Func &f, BlockId p, OpId count, uint64_t known_count) {
   const uint32_t lanes = width * parts;
-  auto branch = [&](BlockId from, std::initializer_list<OpId> cond, std::initializer_list<BlockId> to) {
-    OpId br = f.create(cond.size() ? Opcode::CondBr : Opcode::Br, void_type, 0, cond);
-    f.attachments[br].loc = loc;
-    f.append(from, br);
-    f.setSuccs(from, to);
+  auto branch = [&](BlockId from, OpId cond, BlockId if_true, BlockId if_false) {
+    append(f, from, Opcode::CondBr, f.void_type, 0, {&cond, 1});
+    f.setSuccs(from, {if_true, if_false});
   };
 
   // The exit gets no other predecessors, and a phi for each value of the loop.
@@ -1089,38 +1021,30 @@ void LoopVectorize::vectorize(Func &f, BlockId p, OpId count, uint64_t known_cou
     readThroughPhi(f, op, exit, [&](UseRef u) { return !isInLoop(f, u.user) && !f.isPhiOf(u.user, exit); });
   f.forgetRecords(b, exit, /*is_erased=*/false);
 
-  const bool has_rest = !known_count || known_count % lanes, has_checks = checks.size() + steps.size() != 0;
+  const bool has_rest = !known_count || known_count % lanes, has_checks = checks.size() + steps.size();
   vector_preheader = f.addBlock();
   vector_body = f.addBlock();
   middle = f.addBlock();
-  // Without a rest, the scalar loop runs only if a check fails or the sign of a zero is not known.
   const bool may_rerun = std::ranges::any_of(reductions, &Reduction::has_unknown_zero);
-  BlockId rest = has_rest || has_checks || may_rerun ? f.addBlock() : BlockId::None;
+  // The preheader of the scalar loop.
+  const BlockId rest = has_rest || has_checks || may_rerun ? f.addBlock() : BlockId::None;
   Vec<Edge> skips;
-  if (!known_count) {
-    OpId is_short = emit(f, p, Opcode::ICmp, m.getIntType(1), predFlags(Pred::ULT), {count, getInt(f, min_count)});
-    BlockId next = has_checks ? f.addBlock() : vector_preheader;
-    branch(p, {is_short}, {rest, next});
+  auto skip_if = [&](OpId cond, BlockId next) {
+    branch(p, cond, rest, next);
     skips.push(temp, {p, 0});
-    if (has_checks) {
-      f.setPreds(next, {{p, 1}});
-      p = next;
-    }
-  }
-  Edge into = {p, 0};
+    f.setPreds(next, {{p, 1}});
+    p = next;
+  };
+  if (!known_count)
+    skip_if(emit(f, p, Pred::ULT, count, getInt(f, min_count)), has_checks ? f.addBlock() : vector_preheader);
   if (has_checks) {
-    const OpId fails = emitChecks(f, p, count);
-    branch(p, {fails}, {rest, vector_preheader});
-    skips.push(temp, {p, 0});
-    into.index = 1;
+    skip_if(emitChecks(f, p, count), vector_preheader);
   } else if (known_count) {
-    branch(p, {}, {vector_preheader});
-  } else {
-    into.index = 1;
+    f.appendBr(p, loc, vector_preheader);
+    f.setPreds(vector_preheader, {{p, 0}});
   }
-  f.setPreds(vector_preheader, {into});
 
-  OpId done = emit(f, vector_preheader, Opcode::And, int64_type, 0, {count, getInt(f, -uint64_t(lanes))});
+  OpId done = emit(f, vector_preheader, Opcode::And, count, getInt(f, -uint64_t(lanes)));
   splats.clear();
   vectors.assign(temp, body.size() * parts, OpId::None);
   scalars.assign(temp, body.size(), OpId::None);
@@ -1134,25 +1058,16 @@ void LoopVectorize::vectorize(Func &f, BlockId p, OpId count, uint64_t known_cou
     loc = f.attachments[op].loc;
     const Induction *x = f[op].opc == Opcode::Phi ? inductionOf(op) : nullptr;
     if (needs[i] & Scalar) {
-      if (x && f[op].type == int64_type && x->step == 1 && f[x->start].opc == Opcode::ConstInt &&
-          !f.constBits(x->start)) {
-        scalars[i] = index;
-      } else if (x) {
+      if (x) {
         OpId phi = scalars[i] = f.insertPhi(index, f[op].type, 0, 2, loc);
         f.initOperand(phi, 0, x->start);
-        bool is_ptr = m.types[f[op].type].kind == TypeKind::Ptr;
-        TypeId type = is_ptr ? int64_type : f[op].type;
-        OpId step = getInt(f, type, x->step * lanes);
-        f.initOperand(phi, 1,
-                      emit(f, vector_body, is_ptr ? Opcode::GEP : Opcode::Add, f[op].type, 0, {phi, step}, is_ptr));
+        f.initOperand(phi, 1, emitSteps(f, vector_body, phi, x->step, getInt(f, lanes)));
       } else {
         const Op def = f[op];
         Vec<OpId> operands;
         for (OpId v : f.operands(op))
           operands.push(temp, getScalar(f, v));
-        scalars[i] = f.create(def.opc, def.type, def.flags, operands, def.extra);
-        f.attachments[scalars[i]].loc = loc;
-        f.append(vector_body, scalars[i]);
+        scalars[i] = append(f, vector_body, def.opc, def.type, def.flags, operands, def.extra);
       }
     }
     if (x && needs[i] & Vector) {
@@ -1161,29 +1076,7 @@ void LoopVectorize::vectorize(Func &f, BlockId p, OpId count, uint64_t known_cou
       const Reduction *r = reductions.begin();
       while (r->phi != op)
         ++r;
-      if (r->join == Opcode::Dead) {
-        OpId phi = scalars[i] = f.createPhi(f[op].type, 0, 2);
-        f.attachments[phi].loc = loc;
-        f.insertBefore(index, phi);
-        f.initOperand(phi, 0, r->start);
-        continue;
-      }
-      TypeId element = f[op].type, type = m.getVectorType(element, width);
-      const uint32_t bits = m.types[element].bits;
-      uint64_t neutral = r->join == Opcode::Mul    ? 1
-                         : r->join == Opcode::And  ? lowBits(bits)
-                         : r->join == Opcode::FAdd ? 1ull << (bits - 1)
-                         : r->join == Opcode::FMul ? (bits == 32 ? 0x3f800000 : 0x3ff0000000000000)
-                                                   : 0;
-      // A minimum may start from the same value in each lane.
-      OpId neutrals = r->join == Opcode::Select ? getSplat(f, r->start) : f.getConst(Opcode::ConstSplat, type, neutral);
-      for (uint32_t part = 0; part != parts; ++part) {
-        OpId phi = vectors[i * parts + part] = f.insertPhi(index, type, 0, 2, loc);
-        f.initOperand(phi, 0,
-                      part || r->join == Opcode::Select ? neutrals
-                                                        : emit(f, vector_preheader, Opcode::InsertElement, type, 0,
-                                                               {neutrals, r->start, getInt(f, 0)}));
-      }
+      startReduction(f, *r, index);
     } else if (f[op].opc != Opcode::Phi && needs[i] & Vector) {
       widen(f, i);
     }
@@ -1198,75 +1091,63 @@ void LoopVectorize::vectorize(Func &f, BlockId p, OpId count, uint64_t known_cou
   }
 
   loc = f.attachments[last].loc;
-  branch(vector_preheader, {}, {vector_body});
+  f.appendBr(vector_preheader, loc, vector_body);
   OpId next = emit(f, vector_body, Opcode::Add, int64_type, NUW, {index, getInt(f, lanes)});
   f.initOperand(index, 1, next);
-  const TypeId bool_type = m.getIntType(1);
-  OpId is_done = known_count / lanes == 1
-                     ? f.getConst(Opcode::ConstInt, bool_type, 1)
-                     : emit(f, vector_body, Opcode::ICmp, bool_type, predFlags(Pred::EQ), {next, done});
-  branch(vector_body, {is_done}, {middle, vector_body});
+  OpId is_done = known_count / lanes == 1 ? f.getConst(Opcode::ConstInt, m.getIntType(1), 1)
+                                          : emit(f, vector_body, Pred::EQ, next, done);
+  branch(vector_body, is_done, middle, vector_body);
   f.setPreds(vector_body, {{vector_preheader, 0}, {vector_body, 1}});
   // Its vectors have the variables of several iterations.
   f.forgetRecords(b, vector_body, /*is_erased=*/false);
   f.setPreds(middle, {{vector_body, 0}});
 
   // The values after the vector loop.
-  Vec<OpId> ends;
+  struct End {
+    OpId phi, next, start, end;
+  };
+  Vec<End> ends;
   for (const Induction &x : inductions)
-    ends.push(temp, emitEnd(f, middle, x, done));
+    ends.push(temp, {x.phi, x.next, x.start, emitSteps(f, middle, x.start, x.step, done)});
   for (const Reduction &r : reductions)
-    ends.push(temp, reduce(f, r));
+    ends.push(temp, {r.phi, r.next, r.start, reduce(f, r)});
   if (may_rerun) {
     OpId is_unknown = OpId::None;
     for (uint32_t i = 0; i != reductions.size(); ++i) {
       if (!reductions[i].has_unknown_zero)
         continue;
-      const OpId end = ends[inductions.size() + i], zero = f.getConst(Opcode::ConstFP, f[end].type, 0);
-      const OpId is_zero = emit(f, middle, Opcode::FCmp, bool_type, OEQ << PredShift, {end, zero});
-      is_unknown =
-          is_unknown == OpId::None ? is_zero : emit(f, middle, Opcode::Or, bool_type, 0, {is_unknown, is_zero});
+      const OpId end = ends[inductions.size() + i].end, zero = f.getConst(Opcode::ConstFP, f[end].type, 0);
+      const OpId is_zero = emit(f, middle, Opcode::FCmp, m.getIntType(1), OEQ << PredShift, {end, zero});
+      is_unknown = is_unknown == OpId::None ? is_zero : emit(f, middle, Opcode::Or, is_unknown, is_zero);
     }
     // The loop does not branch on the result, which may be poison.
-    is_unknown = emit(f, middle, Opcode::Freeze, bool_type, 0, {is_unknown});
+    is_unknown = emit(f, middle, Opcode::Freeze, f[is_unknown].type, 0, {is_unknown});
     const BlockId next = f.addBlock();
-    branch(middle, {is_unknown}, {rest, next});
+    branch(middle, is_unknown, rest, next);
     f.setPreds(next, {{middle, 1}});
     skips.push(temp, {middle, 0});
     middle = next;
   }
   auto end_of = [&](OpId op) {
-    for (uint32_t i = 0; i != inductions.size(); ++i) {
-      if (inductions[i].next == op)
-        return ends[i];
-      if (inductions[i].phi == op)
-        return emitEnd(f, middle, inductions[i], emit(f, middle, Opcode::Add, int64_type, 0, {done, getInt(f, ~0ull)}));
-    }
-    for (uint32_t i = 0; i != reductions.size(); ++i)
-      if (reductions[i].next == op)
-        return ends[inductions.size() + i];
+    if (!isInLoop(f, op))
+      return op;
+    for (const End &e : ends)
+      if (e.next == op)
+        return e.end;
+    if (const Induction *x = inductionOf(op))
+      return emitSteps(f, middle, x->start, x->step, emit(f, middle, Opcode::Add, done, getInt(f, ~0ull)));
     OpId v = getVector(f, op, parts - 1);
     return emit(f, middle, Opcode::ExtractElement, f[op].type, 0, {v, getInt(f, width - 1)});
   };
-  uint32_t k = 0;
   if (has_rest && known_count) {
-    branch(middle, {}, {rest});
+    f.appendBr(middle, loc, rest);
   } else {
-    Vec<OpId> exit_values;
-    const uint32_t from_loop = f.predIndex(b, way_out);
-    for (OpId phi : f.phis(exit)) {
-      OpId v = f.operand(phi, from_loop);
-      exit_values.push(temp, isInLoop(f, v) ? end_of(v) : v);
-    }
-    if (has_rest) {
-      OpId is_whole = emit(f, middle, Opcode::ICmp, m.getIntType(1), predFlags(Pred::EQ), {done, count});
-      branch(middle, {is_whole}, {exit, rest});
-    } else {
-      branch(middle, {}, {exit});
-    }
-    f.addPred(exit, {middle, 0}, from_loop);
-    for (OpId phi : f.phis(exit))
-      f.setOperand(phi, f.numPreds(exit) - 1, exit_values[k++]);
+    has_rest ? f.setSuccs(middle, {exit, rest}) : f.setSuccs(middle, {exit});
+    f.addPred(exit, {middle, 0}, f.predIndex(b, way_out), end_of);
+    if (has_rest)
+      branch(middle, emit(f, middle, Pred::EQ, done, count), exit, rest);
+    else
+      f.appendBr(middle, loc);
   }
 
   // The rest starts where the vectors end.
@@ -1274,26 +1155,17 @@ void LoopVectorize::vectorize(Func &f, BlockId p, OpId count, uint64_t known_cou
     f.removePred(b, entry);
     return;
   }
-  branch(rest, {}, {b});
+  f.appendBr(rest, loc, b);
   f.setPred(b, entry, {rest, 0});
   if (has_rest)
     skips.push(temp, {middle, !known_count});
   f.setPreds(rest, skips);
-  k = 0;
-  auto resume = [&](OpId phi, OpId start) {
-    // The number of iterations is known.
-    if (skips.size() == 1)
-      return f.setOperand(phi, entry, has_rest ? ends[k++] : start);
-    OpId value = f.insertPhi(f.first(rest), f[phi].type, 0, skips.size(), f.attachments[phi].loc);
+  for (const End &e : ends) {
+    OpId value = f.insertPhi(f.first(rest), f[e.phi].type, 0, skips.size(), f.attachments[e.phi].loc);
     for (uint32_t s = 0; s != skips.size(); ++s)
-      f.initOperand(value, s, has_rest && s + 1 == skips.size() ? ends[k] : start);
-    ++k;
-    f.setOperand(phi, entry, value);
-  };
-  for (const Induction &x : inductions)
-    resume(x.phi, x.start);
-  for (const Reduction &r : reductions)
-    resume(r.phi, r.start);
+      f.initOperand(value, s, has_rest && s + 1 == skips.size() ? e.end : e.start);
+    f.setOperand(e.phi, entry, value);
+  }
 }
 
 // Returns whether the function changed.
@@ -1304,19 +1176,23 @@ bool LoopVectorize::visit(Func &f) {
     return false;
   entry = f.preds(b)[0] == b;
   loc = f.attachments[f.last(b)].loc;
-  if (!findCounterOfBody(f))
-    return reuseAccesses(f);
-  if (onlyCounts(f)) {
+  if (!collect(f))
+    return false;
+  // The counter decides about the end.
+  const bool has_counter = findPhis(f) && findCounter(f, m, b, b, counter, steps) && !isInLoop(f, counter.bound);
+  if (has_counter && onlyCounts(f)) {
     removeLoop(f);
     return true;
   }
-  if (!analyze(f) || (accesses.empty() && !steps.empty()))
+  if (!findAccesses(f))
+    return false;
+  if (!has_counter || !analyze(f) || (accesses.empty() && !steps.empty()))
     return reuseAccesses(f);
 
   // A constant number of iterations decides about the width.
   uint64_t known_count = 0;
   bool is_changed = false;
-  if (steps.empty() && f[counter.start].opc == Opcode::ConstInt && f[counter.bound].opc == Opcode::ConstInt) {
+  if (f[counter.start].opc == Opcode::ConstInt && f[counter.bound].opc == Opcode::ConstInt) {
     BlockId scratch = f.addBlock();
     OpId count = emitCount(f, scratch);
     if (f[count].opc == Opcode::ConstInt)
@@ -1325,7 +1201,7 @@ bool LoopVectorize::visit(Func &f) {
     is_changed = true;
     if (!known_count)
       return is_changed;
-    if (replaceByCall(f, known_count))
+    if (steps.empty() && replaceByCall(f, known_count))
       return true;
   }
   if (!chooseWidth(f, known_count))

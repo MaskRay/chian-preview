@@ -841,7 +841,8 @@ class LoopVectorize : Pass {
   enum Need : uint8_t { Vector = 1, Scalar = 2 };
   struct Reduction {
     OpId phi, next, start;
-    // Joins the results of the lanes, a and b: a select takes a if a keeps b. Dead if the lanes are added in order.
+    // Joins the results of the lanes, a and b: a select takes a if a keeps b.
+    // Dead if the lanes run one after the other.
     Opcode join;
     // SGT and SLT also stand for OGT and OLT.
     Pred keeps;
@@ -849,7 +850,7 @@ class LoopVectorize : Pass {
     bool has_unknown_zero = false;
     // Like min and max, but next may be known after a condition that is poison.
     bool is_last = false;
-    // The ops that lead from the phi to next if they run in order, as in chain.
+    // Those ops, in chain, if join is Dead.
     uint32_t first_op = 0, num_ops = 0;
   };
   struct Term {
@@ -890,7 +891,8 @@ class LoopVectorize : Pass {
   // In body.
   Vec<uint32_t, OpId> index_of;
   Vec<Induction> inductions;
-  // Variables that inductions add in each iteration. The vector loop only runs if they are 1.
+  // What inductions add in each iteration if it is no constant. The vector loop
+  // runs only if all are 1.
   Vec<OpId> steps;
   Vec<Reduction> reductions;
   // The ops of all reductions but those by select.
@@ -921,8 +923,9 @@ class LoopVectorize : Pass {
 
   bool isInLoop(const Func &f, OpId v) const { return f[v].block == b; }
   const Induction *inductionOf(OpId phi) const;
-  const Induction *truncatedInduction(const Func &f, OpId op) const;
+  void assumeUnitStep(const Func &f, OpId phi, OpId next);
   bool findPhis(const Func &f);
+  bool feedsOnlyPhi(const Func &f, const Reduction &r) const;
   bool findMinMax(const Func &f, Reduction &r) const;
   bool findLast(const Func &f, Reduction &r) const;
   bool findChain(const Func &f, Reduction &r);
@@ -930,42 +933,51 @@ class LoopVectorize : Pass {
   bool addToAddress(const Func &f, OpId v, uint64_t factor, Access &a, unsigned depth);
   bool addAccess(const Func &f, OpId op);
   bool checkDependences(const Func &f);
-  void findPairs(const Func &f);
   bool canWiden(const Func &f, OpId op) const;
   bool markNeeds(const Func &f);
-  bool findCounterOfBody(const Func &f);
+  bool collect(const Func &f);
+  bool findAccesses(const Func &f);
   bool onlyCounts(const Func &f) const;
   bool analyze(const Func &f);
   uint32_t cost(const Func &f, OpId op, uint32_t lanes) const;
   bool chooseWidth(const Func &f, uint64_t count);
 
+  OpId append(Func &f, BlockId to, Opcode opc, TypeId type, unsigned flags, std::span<const OpId> operands,
+              uint32_t extra = 0);
   OpId emit(Func &f, BlockId to, Opcode opc, TypeId type, unsigned flags, std::initializer_list<OpId> operands,
             uint32_t extra = 0);
   using Pass::getInt;
   OpId getInt(Func &f, uint64_t x) const { return getInt(f, int64_type, x); }
-  OpId emitProduct(Func &f, BlockId to, OpId v, uint64_t by);
+  OpId emit(Func &f, BlockId to, Opcode opc, OpId x, OpId y);
+  OpId emit(Func &f, BlockId to, Pred p, OpId x, OpId y);
+  OpId emitGEP(Func &f, BlockId to, OpId ptr, OpId v, uint64_t by = 1);
   OpId emitLast(Func &f, BlockId to);
   OpId emitCount(Func &f, BlockId to);
   OpId emitBase(Func &f, BlockId to, const Access &a);
   bool findDistances(const Func &f, Check c, int64_t &low, int64_t &high) const;
   OpId emitChecks(Func &f, BlockId to, OpId count);
-  OpId emitEnd(Func &f, BlockId to, const Induction &x, OpId count);
+  OpId emitSteps(Func &f, BlockId to, OpId start, int64_t step, OpId count);
   OpId getSplat(Func &f, OpId v);
   OpId getVector(Func &f, OpId v, uint32_t part);
   OpId getScalar(const Func &f, OpId v) const;
   void widenInduction(Func &f, OpId op, const Induction &x);
-  OpId shuffle(Func &f, OpId a, OpId b, uint32_t first, uint32_t step, uint32_t odd);
-  void widenPair(Func &f, const Access &a);
   void widenAccess(Func &f, OpId op, uint32_t i);
   void widen(Func &f, uint32_t i);
+  void startReduction(Func &f, const Reduction &r, OpId index);
   OpId reduce(Func &f, const Reduction &r);
   OpId reduceInOrder(Func &f, const Reduction &r);
   bool reuseAccesses(Func &f);
   void vectorize(Func &f, BlockId p, OpId count, uint64_t known_count);
   BlockId openPreheader(Func &f);
   void removeLoop(Func &f);
-  bool replaceByCall(Func &f, uint64_t count);
   bool mergeBlocks(Func &f, bool &changed);
+
+  // VectorPairs.cpp
+  const Induction *truncatedInduction(const Func &f, OpId op) const;
+  void findPairs(const Func &f);
+  OpId shuffle(Func &f, OpId a, OpId b, uint32_t first, uint32_t step, uint32_t odd);
+  void widenPair(Func &f, const Access &a);
+  bool replaceByCall(Func &f, uint64_t count);
   bool visit(Func &f);
 
 public:
