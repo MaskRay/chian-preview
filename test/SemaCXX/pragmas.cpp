@@ -4,6 +4,8 @@
 // CHECK: FENV_ACCESS is not supported yet
 // RUN: echo '#pragma float_control(except, on)' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s --check-prefix=EXCEPT
 // EXCEPT: float_control(except, on) is not supported yet
+// RUN: echo '#pragma clang fp reassociate(off) exceptions(strict)' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s --check-prefix=FP
+// FP: #pragma clang fp exceptions is not supported yet
 
 #pragma unknown_pragma foo bar
 
@@ -38,6 +40,9 @@ class C1 {
 #pragma float_control(except, off)
 #pragma float_control(pop)
 #pragma float_control(pop)
+
+#pragma clang fp reassociate(off)
+#pragma clang fp reassociate(on) reassociate(off)
 
 #pragma clang optimize off
 #pragma clang optimize on

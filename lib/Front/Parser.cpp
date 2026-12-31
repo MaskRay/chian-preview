@@ -1542,6 +1542,11 @@ void Parser::parsePragma(PragmaPlace place) {
       if (accept(Tok::Comma) && word() == "on")
         u.unsupported(first->loc, "#pragma float_control(except, on)");
     }
+  } else if (kind == "clang" && word() == "fp") {
+    // Nothing is reassociated, so reassociate(off) is obeyed, and reassociate(on) only permits it.
+    for (next(); word() == "reassociate" && peek().is(Tok::LParen) && t[3].is(Tok::RParen); t += 4) {}
+    if (!at(Tok::PragmaEnd))
+      u.unsupported(first->loc, "#pragma clang fp " + std::string(word()));
   } else if (kind == "STDC") {
     const std::string_view name = word();
     next();
