@@ -994,6 +994,8 @@ struct ClassTree : DeclTree {
   std::span<DeclTree *const> members = {};
   Scope *inner = nullptr;
   uint32_t num_slots = 0;
+  // Unit::num_orders at the closing brace.
+  uint32_t end_order = 0;
   // The definition, which can be this one.
   ClassTree *definition = nullptr;
   // The template that it is the pattern of.

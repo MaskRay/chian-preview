@@ -594,7 +594,7 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
     value = a->isRecord() && a->record->is_union;
     break;
   case Trait::CompleteType:
-    value = a->isArray() ? isComplete(a) : u.nodes.tryComplete(a);
+    value = (a->isArray() ? isComplete(a) : u.nodes.tryComplete(a)) && !u.endsLater(a);
     break;
   case Trait::Empty:
     if (const Record *r = a->isRecord() ? need_record() : nullptr)

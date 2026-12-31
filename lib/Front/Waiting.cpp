@@ -338,13 +338,14 @@ template <class F> void Unit::withReader(uint32_t order, F fn) {
     readers.push_back(std::make_unique<Parser>(*this));
   Parser &reader = *readers[num_readers++];
   const uint32_t outer_orders = std::exchange(num_orders, order);
+  const uint32_t outer_seen = std::exchange(seen_order, at_reader);
   const bool has_failed = std::exchange(loud.has_failed, false);
   {
     const Errors::Inner inner(loud);
     fn(reader);
   }
   loud.has_failed |= has_failed;
-  num_orders = outer_orders, --num_readers;
+  num_orders = outer_orders, seen_order = outer_seen, --num_readers;
   keepTrees();
 }
 

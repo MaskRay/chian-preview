@@ -2426,6 +2426,8 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
   cx.is_discarded = is_pattern;
   if (t->order)
     cx.order = t->order;
+  const bool is_plain = t->order && !t->is_templated && !is_pattern;
+  const uint32_t outer_seen = std::exchange(u.seen_order, is_plain ? t->order : Unit::sees_all);
   f.body_loc = cx.loc(t->body->extent);
   // Most tokens have less than one node.
   body->nodes.reserve((t->body->extent.last - t->body->extent.first) * 3 / 4 + 16);
@@ -2435,6 +2437,7 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
                             ? (u.templates.failDepth(u.loud, f.loc), false)
                             : u.options.lang.isCXX() || parametersInC(cx, f, *t, *frame);
   const NodeId root = is_ready && hasConstSized(cx, f, *t) ? u.stmts.functionBody(cx, f, *t) : Bad;
+  u.seen_order = outer_seen;
   for (const auto &[v, type] : std::views::reverse(state.outside_bounds))
     v->type = type;
   f.is_body_pending = false;

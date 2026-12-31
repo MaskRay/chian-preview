@@ -2605,7 +2605,7 @@ void Parser::parseClassBody(ClassTree &c) {
       return;
     c.bases = {};
     c.inner = enter(Scope::Class, &c);
-    c.is_read = true, cut_at = t;
+    c.is_read = true, c.end_order = u.num_orders, cut_at = t;
     return;
   }
   if (!expect(Tok::LBrace))
@@ -2627,6 +2627,8 @@ void Parser::parseClassBody(ClassTree &c) {
   std::vector<DeclTree *> members;
   const size_t first_open = open_classes.size();
   const bool is_whole = parseMembers(c, members);
+  // Before endClasses() reserves the numbers of the bodies, which see the whole class.
+  c.end_order = u.num_orders;
   OwnedVec<Delayed> late_ones;
   if (is_outermost)
     endClasses(first_open), late_ones.swap(late);

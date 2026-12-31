@@ -1466,6 +1466,24 @@ public:
   QualType va_list_type;
   Function *operator_new[2] = {}, *operator_delete[2] = {};
   uint32_t num_orders = 0;
+  // The order of the code that is analyzed, which can be long after it was read. at_reader: num_orders, while the parser
+  // reads something that waited. sees_all: in instances and at the end of the file.
+  static constexpr uint32_t sees_all = ~0u, at_reader = ~0u - 1;
+  uint32_t seen_order = sees_all;
+  // Whether the class `type`, or that of the elements of an array, ends behind the code that is analyzed, where it is
+  // incomplete. Only for questions that both answers are valid for, not for errors: classes are sometimes completed
+  // earlier than in clang.
+  bool endsLater(QualType type) const {
+    if (seen_order == sees_all)
+      return false;
+    while (type->isArray())
+      type = type.element();
+    if (!type->isRecord())
+      return false;
+    const auto &c = as<Class>(*type->record);
+    return !c.instance && !c.is_local && c.tree && c.tree->definition &&
+           c.tree->definition->end_order > (seen_order == at_reader ? num_orders : seen_order);
+  }
   // Names of members that are templates: only behind these "<" can open arguments after "x.".
   std::unordered_set<const Identifier *> member_templates;
   // Of members that are not public: the answer depends on who asks.

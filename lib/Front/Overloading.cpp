@@ -72,7 +72,7 @@ bool Overloading::isBaseOf(QualType base, QualType derived) {
   if (!base->isRecord() || !derived->isRecord() || base->canonical == derived->canonical)
     return false;
   u.decls.complete(as<Class>(*derived->record));
-  return isDerivedFrom(*derived->record, *base->record);
+  return isDerivedFrom(*derived->record, *base->record) && !u.endsLater(derived);
 }
 
 //===----------------------------------------------------------------------===//
