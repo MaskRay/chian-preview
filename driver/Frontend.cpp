@@ -234,6 +234,34 @@ static std::vector<IncludeDirectory> macOSDirectories(std::string sdk, bool has_
   return dirs;
 }
 
+enum WarningMask : unsigned { ReturnType = 1, Uninitialized = 2, Fallthrough = 4, HashWarnings = 8 };
+
+// Those that a name stands for, which can be that of a group.
+static unsigned warningsNamed(std::string_view name) {
+  return name == "return-type"                 ? ReturnType
+         : name == "uninitialized"             ? Uninitialized
+         : name == "implicit-fallthrough"      ? Fallthrough
+         : isOneOf(name, {"cpp", "#warnings"}) ? HashWarnings
+         : isOneOf(name, {"all", "most"})      ? ReturnType | Uninitialized
+         : name == "everything"                ? ReturnType | Uninitialized | Fallthrough | HashWarnings
+                                               : 0;
+}
+
+void FrontendOptions::warningOption(std::string_view option) {
+  const bool is_on = !option.starts_with("no-");
+  option.remove_prefix(is_on ? 0 : 3);
+  const bool is_about_error = option.starts_with("error=");
+  const unsigned mask = warningsNamed(option.substr(is_about_error ? 6 : 0));
+  if (is_about_error && option != "error=everything") {
+    errors = is_on ? errors | mask : errors & ~mask;
+    never_errors = is_on ? never_errors & ~mask : never_errors | mask;
+  }
+  if (is_on && option != "error=everything")
+    shown |= mask;
+  else if (!is_about_error)
+    shown &= ~mask;
+}
+
 FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target,
                                  bool for_index)
     : target(target) {
@@ -261,7 +289,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   bool omits_frame_pointer = true, omits_leaf_frame_pointer = false;
   // C has none without the option: only those of other languages that pass its functions.
   bool c_exceptions = false;
-  bool has_target = false, is_behind_source = false;
+  bool has_target = false, is_behind_source = false, is_silent = false;
+  shown = ReturnType | HashWarnings;
   auto add_target = [&](std::string_view target, bool quoted) {
     if (has_target)
       dep_targets += ' ';
@@ -362,24 +391,11 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       i += arg == "-Xlinker";
     } else if (isIgnored(arg)) {
       is_plain |= arg == "-P";
-      if (arg == "-w")
-        warnings = {.return_type = false}, shows_hash_warnings = false;
+      is_silent |= arg == "-w";
       if (arg == "-Werror" || arg == "-Wno-error")
         warnings_are_errors = arg == "-Werror";
-      if (arg.starts_with("-W")) {
-        const bool is_on = !arg.starts_with("-Wno-");
-        const std::string_view name = arg.substr(is_on ? 2 : 5);
-        if (name == "cpp" || name == "#warnings")
-          shows_hash_warnings = is_on;
-        else if (name == "error=cpp" || name == "error=#warnings")
-          hash_warnings_are_errors = is_on;
-        if (name == "return-type")
-          warnings.return_type = is_on;
-        else if (name == "all" || name == "most" || name == "uninitialized")
-          warnings.uninitialized = is_on;
-        else if (name == "implicit-fallthrough")
-          warnings.implicit_fallthrough = is_on;
-      }
+      else if (arg.starts_with("-W"))
+        warningOption(arg.substr(2));
       has_standard_dirs &= arg != "-nostdinc";
       has_cxx_dirs &= arg != "-nostdinc++";
       if (arg.starts_with("-O")) {
@@ -466,6 +482,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       for (size_t j = first; j <= i && j < args.size(); ++j)
         option_hash = hashText(option_hash, args[j]);
   }
+  if (is_silent)
+    shown = 0;
+  warnings = {bool(shown & ReturnType), bool(shown & Uninitialized), bool(shown & Fallthrough)};
   // The header itself is read instead, if it is known.
   for (const std::string_view file : precompiled)
     if (std::ranges::none_of(preprocessor.includes, [&](std::string_view header) {
@@ -695,15 +714,15 @@ static FrontendResult resultOf(const Diagnostics &diags) {
 // `warnings`: those of functions, to which those of `pp` come.
 static void addWarnings(FrontendResult &result, std::vector<hir::Warning> warnings, const Preprocessor &pp,
                         const SourceManager &sources, const FrontendOptions &options) {
-  if (options.shows_hash_warnings)
+  if (options.shown & HashWarnings)
     for (const auto &[loc, text] : pp.warnings)
       warnings.push_back({loc, text, "#warnings"});
   std::stable_sort(warnings.begin(), warnings.end(),
                    [&](auto &a, auto &b) { return sources.shown(a.loc) < sources.shown(b.loc); });
   for (const hir::Warning &w : warnings) {
     const PresumedLoc p = sources.presumed(w.loc);
-    const bool is_error = w.name[0] == '#' ? options.hash_warnings_are_errors.value_or(options.warnings_are_errors)
-                                           : options.warnings_are_errors;
+    const unsigned mask = warningsNamed(w.name);
+    const bool is_error = options.errors & mask || (options.warnings_are_errors && !(options.never_errors & mask));
     result.messages += std::string(p.file) + ":" + std::to_string(p.line) + ":" + std::to_string(p.column) + ": " +
                        (is_error ? "error: " : "warning: ") + w.text + (is_error ? " [-Werror,-W" : " [-W") + w.name +
                        "]\n";

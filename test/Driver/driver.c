@@ -49,7 +49,15 @@
 // RUN: lamvil -fno-clang -Werror -Wno-error=cpp -c w.c 2>&1 | FileCheck %s --check-prefix=WARNING
 // RUN: not lamvil -fno-clang -Werror -c w.c 2>&1 | FileCheck %s --check-prefix=WERROR
 // WERROR: w.c:1:1: error: hey 1 [-Werror,-W#warnings]
-// RUN: lamvil -fno-clang -Werror -Wno-cpp -c w.c 2>&1 | count 0 && lamvil -fno-clang -w -c w.c 2>&1 | count 0
+// RUN: lamvil -fno-clang -Werror -Wno-cpp -c w.c 2>&1 | count 0 && lamvil -fno-clang -w -Wall -c w.c 2>&1 | count 0
+// One warning or a group as an error, which -Wno-error alone does not undo.
+// RUN: printf 'int r(void) {}\nint u(void) { int x; return x; }\n' > r.c
+// RUN: not lamvil -fno-clang -Wno-return-type -Werror=return-type -Wno-error -c r.c 2>&1 | FileCheck %s --check-prefix=ONE
+// ONE:     r.c:1:14: error: {{.*}} [-Werror,-Wreturn-type]
+// ONE-NOT: uninitialized
+// RUN: not lamvil -fno-clang -Werror=all -Wno-error=return-type -c r.c 2>&1 | FileCheck %s --check-prefix=GROUP
+// GROUP:     r.c:1:14: warning: {{.*}} [-Wreturn-type]
+// GROUP:     r.c:2:29: error: {{.*}} [-Werror,-Wuninitialized]
 // -MMD counts in front of -MD, too.
 // RUN: printf '#include <stddef.h>\n' > h.c && lamvil -fno-clang -MMD -MD -c h.c && not grep stddef h.d
 

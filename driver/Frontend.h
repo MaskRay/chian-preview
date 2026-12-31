@@ -36,10 +36,9 @@ struct FrontendOptions {
   // With `for_index`: the options that an index does without.
   std::vector<std::string> skipped;
   hir::WarningOptions warnings;
+  // Masks of the warnings that options have named: to be shown, as an error, as no error with -Werror.
+  unsigned shown = 0, errors = 0, never_errors = 0;
   bool warnings_are_errors = false;
-  // Of #warning; without a value, as the others.
-  bool shows_hash_warnings = true;
-  std::optional<bool> hash_warnings_are_errors;
   hir::LowerOptions lowering;
   bool has_debug_info = false;
   // -print-references=all.
@@ -61,6 +60,10 @@ struct FrontendOptions {
 
   // `args`: those of the command, without the name.
   FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target, bool for_index = false);
+
+private:
+  // "all", "no-all", "error=all" or "no-error=all".
+  void warningOption(std::string_view option);
 };
 
 struct FrontendResult {
