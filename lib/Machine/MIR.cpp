@@ -217,13 +217,13 @@ Operation &MIFunction::cloneOperation(const Operation &op) {
   return clone;
 }
 
-void MIFunction::addTwin(const Value &v, const Value &other, bool is_copy) {
+void MIFunction::addTwin(const Value &v, const Value &other) {
   if (!tracks_values)
     return;
-  if (twins.size() <= v.id)
-    twins.resize(getNumValueIds());
-  if (twins[v.id].id == ~0u && leaderOf(other.id) != v.id)
-    twins[v.id] = {leaderOf(other.id), is_copy};
+  while (twins.size() <= v.id)
+    twins.push(~0u);
+  if (twins[v.id] == ~0u && leaderOf(other.id) != v.id)
+    twins[v.id] = leaderOf(other.id);
 }
 
 StackObject &MIFunction::createStackObject(uint64_t size, uint64_t alignment) {

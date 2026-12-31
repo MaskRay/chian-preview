@@ -54,11 +54,8 @@ bool ValueLog::isComputed(const Name &name) const {
 
 void ValueLog::define(ArrayRef<Value *> values, uint32_t offset) {
   for (const Value *v : values)
-    if (const Name *name = nameOf(*v)) {
+    if (nameOf(*v))
       names[f.leaderOf(v->id)].seen_in = current->number;
-      if (v->id >= f.twins.size() || !f.twins[v->id].is_copy)
-        add(offset, ValueEvent::Define, 0, name->op);
-    }
   for (const Value *v : values) {
     if (!v->type.isRegister() || !v->type.reg)
       continue;
@@ -207,7 +204,7 @@ void ValueLog::forget(const Block &b, uint32_t offset, uint32_t at) {
     x.offset = at;
     if (x.kind == ValueEvent::Record)
       x.place = x.place < 0 ? x.place : ~x.place;
-    else if (x.kind != ValueEvent::Define)
+    else
       x.value = OpId::None;
     events.push(x);
   }

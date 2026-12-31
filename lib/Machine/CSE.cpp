@@ -119,7 +119,7 @@ void replaceOperation(Operation &op, Operation &replacement) {
   assert(op.results.size() == replacement.results.size());
   for (unsigned i = 0, e = op.results.size(); i != e; ++i) {
     op.results[i]->replaceAllUsesWith(*replacement.results[i]);
-    op.getFunction().addTwin(*op.results[i], *replacement.results[i], /*is_copy=*/false);
+    op.getFunction().addTwin(*op.results[i], *replacement.results[i]);
   }
   removeOperation(op);
 }
@@ -202,7 +202,7 @@ void removeUpperHalfClears(MIFunction &f, MOpcode move32) {
         redundant.push_back(op);
     for (Operation *op : redundant) {
       op->results[0]->replaceAllUsesWith(*op->operands[0]->get());
-      f.addTwin(*op->results[0], *op->operands[0]->get(), /*is_copy=*/false);
+      f.addTwin(*op->results[0], *op->operands[0]->get());
       removeOperation(*op);
     }
   }

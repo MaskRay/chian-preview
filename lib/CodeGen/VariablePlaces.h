@@ -10,8 +10,6 @@ namespace lamvil {
 // What happens to the values that debug records name, before the instruction at an offset.
 struct ValueEvent {
   enum KindTy : uint8_t {
-    // `value` is computed anew: what has its last value does not have it anymore.
-    Define,
     // Register `place`, or 8 bytes at this offset from the base of the frame, have `value`, or if it is None another
     // one.
     Register,

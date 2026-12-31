@@ -63,7 +63,7 @@ Value &copyInto(MIFunction &f, const RegisterMoves &moves, Operation &before, Va
                                                     : moves.move64,
                                  {&v});
   insertBefore(before, op);
-  f.addTwin(*op.results[0], v, /*is_copy=*/true);
+  f.addTwin(*op.results[0], v);
   op.results[0]->type.reg = reg;
   return *op.results[0];
 }

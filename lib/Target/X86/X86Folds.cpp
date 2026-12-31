@@ -464,7 +464,7 @@ void unfoldX86TiedReads(MIFunction &f, const Liveness &live) {
     op->results[0]->replaceAllUsesWith(*load.results[0]);
     for (unsigned i = 0, e = compute.results.size(); i != e; ++i) {
       op->results[i + 1]->replaceAllUsesWith(*compute.results[i]);
-      f.addTwin(*op->results[i + 1], *compute.results[i], /*is_copy=*/false);
+      f.addTwin(*op->results[i + 1], *compute.results[i]);
     }
     load.loc = op->loc, compute.loc = op->loc;
     removeOperation(*op);

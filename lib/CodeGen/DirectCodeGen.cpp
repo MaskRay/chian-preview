@@ -299,8 +299,6 @@ void DirectCodeGen::define(OpId op, RegLock r, bool is_zext, unsigned part) {
     zero_extended |= bit(r);
   else
     zero_extended &= ~bit(r);
-  if (!part)
-    valueEvent(ValueEvent::Define, 0, op);
   // The uses of a global value may come earlier in the layout.
   if (!value.uses && !value.is_global)
     return holds(ValueEvent::Register, r, op, part);
@@ -1200,11 +1198,9 @@ void DirectCodeGen::compileBlock(BlockId b) {
   block_offsets[b] = offset();
   valueEvent(ValueEvent::Label, blockLabel(b));
   if (logs_values)
-    for (OpId phi : f->phis(b)) {
-      valueEvent(ValueEvent::Define, 0, phi);
+    for (OpId phi : f->phis(b))
       if (values[phi].slot != no_slot)
         holds(ValueEvent::Frame, values[phi].slot, phi);
-    }
   logRecords(f->recordsAt(b));
   for (OpId op : f->ops(b)) {
     const Op &def = (*f)[op];

@@ -289,7 +289,7 @@ struct Allocator {
   }
   void standIn(Value *v, Value *original) {
     origins[v] = original;
-    f.addTwin(*v, *original, /*is_copy=*/true);
+    f.addTwin(*v, *original);
   }
   bool isModeled(unsigned reg) const { return is_contained(unallocatable_modeled, reg); }
   RegUnits units(unsigned reg) const { return getUnits(reg); }

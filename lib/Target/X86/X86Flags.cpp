@@ -590,7 +590,7 @@ Value *prepareX86FlagRematerialization(Value &flags) {
   if (arithmetic)
     op.results[1]->replaceAllUsesWith(*compare.results[0]);
   if (arithmetic)
-    f.addTwin(*op.results[1], *compare.results[0], /*is_copy=*/false);
+    f.addTwin(*op.results[1], *compare.results[0]);
   load.loc = compare.loc = op.loc;
   insertBefore(op, load);
   insertBefore(op, compare);

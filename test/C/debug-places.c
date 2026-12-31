@@ -93,6 +93,16 @@ int ends(int c, int *a) {
   }
   return g(5);
 }
+extern int *cell;
+int again(int n) {
+  int last;
+  *cell = n;
+  do {
+    *cell = 1;
+    last = g(0);
+  } while (last);
+  return last;
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -169,3 +179,8 @@ int ends(int c, int *a) {
 // O2:        [0x[[#ENDS]], 0x[[#TAIL]]): DW_OP_implicit_value 0x4 0x02 0x00 0x00 0x00)
 // O2:      DW_TAG_lexical_block
 // O2:        , 0x[[#TAIL+16]]))
+// The loop destroys the argument, so at its start, which is aligned to 16 bytes, the register may have something else.
+// O2:      DW_AT_name ("again")
+// O2:      DW_AT_low_pc (0x[[#%.16x,AGAIN:]])
+// O2:      DW_AT_name ("n")
+// O2:        [0x[[#AGAIN]], 0x[[#AGAIN+16]]): DW_OP_reg5 RDI)

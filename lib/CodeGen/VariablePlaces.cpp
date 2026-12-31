@@ -1,7 +1,8 @@
 //===- VariablePlaces.cpp - Finds where variables are in the code ---------===//
-// The state is what each register and word of the frame has, and for each part
-// of a variable the last record. A variable has a place where one has the value
-// of its record. At a label, only what holds on all ways to it holds.
+// The state is a set of facts: which register or word of the frame has which
+// value, and what the last record of a part of a variable says. A variable has a
+// place where one has the value of its record. At a label, only the facts that
+// hold on all ways to it hold.
 #include "CodeGen/VariablePlaces.h"
 
 namespace lamvil {
@@ -35,103 +36,6 @@ bool needsValueEvents(const Func &f) {
 }
 
 namespace {
-// Arrays of numbers that share what is the same in them: a copy costs nothing, and comparing two as much as they
-// differ. An array is the number of a node; `none` is one that only has `none`.
-class SharedArrays {
-  static constexpr uint32_t log2_width = 4, width = 1 << log2_width;
-  static constexpr uint32_t max_nodes = 1 << 19;
-  struct Node {
-    uint32_t elements[width];
-  };
-  OwnedVec<Node> nodes;
-  // Of the inner nodes above the leaves.
-  uint32_t num_levels = 0;
-  // The nodes from here on belong to one array only.
-  uint32_t first_own = 0;
-
-  uint32_t set(uint32_t node, uint32_t level, uint32_t i, uint32_t x);
-  template <class Fn> uint32_t merge(uint32_t a, uint32_t b, uint32_t level, uint32_t i, Fn is_same);
-
-public:
-  static constexpr uint32_t none = ~0u;
-  void start(uint32_t size) {
-    for (num_levels = 0; size > uint64_t(width) << (log2_width * num_levels);)
-      ++num_levels;
-  }
-  bool isFull() const { return nodes.size() > max_nodes; }
-  // An array that is in two places is not changed after this. The result of merge() is only in one.
-  void share() { first_own = nodes.size(); }
-  uint32_t get(uint32_t array, uint32_t i) const {
-    for (uint32_t level = num_levels + 1; level-- && array != none;)
-      array = nodes[array].elements[i >> (log2_width * level) & (width - 1)];
-    return array;
-  }
-  void set(uint32_t &array, uint32_t i, uint32_t x) { array = set(array, num_levels, i, x); }
-  // Returns an array with the elements of `a` that are the same in `b`, or `a` if all are.
-  template <class Fn> uint32_t merge(uint32_t a, uint32_t b, Fn is_same) { return merge(a, b, num_levels, 0, is_same); }
-  // Calls `fn` with the number of each of the first 64 elements that is not `none`.
-  template <class Fn> void forEachOfFirst(uint32_t array, Fn fn) const {
-    for (uint32_t level = num_levels; level > 1 && array != none; --level)
-      array = nodes[array].elements[0];
-    for (uint32_t i = 0; i != 64 && array != none; i += width)
-      compare(num_levels ? nodes[array].elements[i / width] : array, none, 0, i, fn);
-  }
-  // Calls `fn` with the number of each element that differs.
-  template <class Fn> void forEachDifference(uint32_t a, uint32_t b, Fn fn) const { compare(a, b, num_levels, 0, fn); }
-
-private:
-  template <class Fn> void compare(uint32_t a, uint32_t b, uint32_t level, uint32_t i, Fn &fn) const;
-};
-} // namespace
-
-uint32_t SharedArrays::set(uint32_t node, uint32_t level, uint32_t i, uint32_t x) {
-  uint32_t n = i >> (log2_width * level) & (width - 1);
-  const uint32_t old = node == none ? none : nodes[node].elements[n];
-  if (level)
-    x = set(old, level - 1, i, x);
-  if (x == old)
-    return node;
-  if (node == none || node < first_own) {
-    Node copy;
-    if (node == none)
-      std::fill(std::begin(copy.elements), std::end(copy.elements), none);
-    else
-      copy = nodes[node];
-    node = nodes.push(copy);
-  }
-  nodes[node].elements[n] = x;
-  return node;
-}
-
-template <class Fn> uint32_t SharedArrays::merge(uint32_t a, uint32_t b, uint32_t level, uint32_t i, Fn is_same) {
-  if (a == b || a == none || b == none)
-    return a == b ? a : none;
-  Node result;
-  bool is_less = false;
-  for (uint32_t n = 0; n != width; ++n) {
-    const uint32_t x = nodes[a].elements[n], y = nodes[b].elements[n], j = i + (n << (log2_width * level));
-    result.elements[n] = level                                                    ? merge(x, y, level - 1, j, is_same)
-                         : x == y || (x != none && y != none && is_same(j, x, y)) ? x
-                                                                                  : none;
-    is_less |= result.elements[n] != x;
-  }
-  return is_less ? nodes.push(result) : a;
-}
-
-template <class Fn> void SharedArrays::compare(uint32_t a, uint32_t b, uint32_t level, uint32_t i, Fn &fn) const {
-  if (a == b)
-    return;
-  for (uint32_t n = 0; n != width; ++n) {
-    const uint32_t x = a == none ? none : nodes[a].elements[n], y = b == none ? none : nodes[b].elements[n],
-                   j = i + (n << (log2_width * level));
-    if (level)
-      compare(x, y, level - 1, j, fn);
-    else if (x != y)
-      fn(j);
-  }
-}
-
-namespace {
 class PlaceFinder {
   static constexpr uint32_t none = ~0u;
   static constexpr uint32_t num_registers = 64;
@@ -151,9 +55,12 @@ class PlaceFinder {
     uint32_t record;
     // The next one of the same instance.
     uint32_t next;
-    // The current place: number of a holder, `fixed`, or none; and since when.
+    // Its facts.
+    uint32_t first_claim, end_claim;
+    // The current place: a fact about a holder, `fixed`, or none; and since when.
     uint32_t place, begin;
-    uint32_t placed_record;
+    // The fact that led to it.
+    uint32_t placed_claim;
     // The last one in `places`, or none.
     uint32_t last;
   };
@@ -167,51 +74,61 @@ class PlaceFinder {
   OwnedVec<bool> is_fixed;
   // By record: the name of its value in the events, or None if it has none.
   OwnedVec<OpId> values;
-  // By record: the next one with the same value, and by op the first one.
-  OwnedVec<uint32_t> next_of_value;
-  OwnedVec<uint32_t, OpId> records_of_value;
   OwnedVec<bool, OpId> is_recorded;
 
   // By inlined call: where its code ends, or 0 if it has none.
   OwnedVec<uint32_t> call_ends;
 
-  // Holders are registers, and behind them the words of the frame. By op: those that have it somewhere.
+  // Holders are registers, and behind them the words of the frame.
   OwnedVec<int32_t> words;
-  struct HolderLink {
-    uint32_t holder, next;
+  // The first facts, sorted by holder: one has a value. Then come the claims, sorted by part: `record` or one that says
+  // the same is the last one of the part.
+  struct Holding {
+    uint32_t holder;
+    OpId value;
+    // The next one with the same value.
+    uint32_t next;
   };
-  OwnedVec<HolderLink> holder_links;
-  OwnedVec<uint32_t, OpId> holders_of;
+  OwnedVec<Holding> holdings;
+  struct Claim {
+    uint32_t record, part, next;
+  };
+  OwnedVec<Claim> claims;
+  // By holder and behind the last one: its first fact.
+  OwnedVec<uint32_t> holder_begin;
+  // By op: the first one with this value.
+  OwnedVec<uint32_t, OpId> holdings_of, claims_of;
+  // By record: its fact, or none.
+  OwnedVec<uint32_t> claim_of;
 
-  // The ops of the holders, and behind them the records of the parts, one of `arrays`.
-  uint32_t state = none;
-  SharedArrays arrays;
+  uint32_t num_words = 0;
+  static constexpr uint64_t max_words = 1 << 23;
+  OwnedVec<uint64_t> state, previous;
+  // By piece: what holds at the start on all ways to it that were seen. Empty if that is too much.
+  OwnedVec<uint64_t> states;
   // The code from a label on, up to the next one or the end.
   struct Piece {
     uint32_t first_event, end_event;
     // Of `successors`.
     uint32_t first_successor, end_successor;
-    // Whether a way to it was seen, and what holds at the start on all of them.
+    // Whether a way to it was seen, and whether its state is new since the last visit.
     bool is_reached, is_changed;
-    uint32_t state;
   };
   OwnedVec<Piece> pieces;
   OwnedVec<uint32_t> successors;
-  bool writes_places = false;
+  bool has_loop = false, writes_places = false;
 
-  uint32_t firstRecord() const { return num_registers + words.size(); }
-  uint32_t recordOf(uint32_t part) const { return arrays.get(state, firstRecord() + part); }
-  void setRecord(uint32_t part, uint32_t record, uint32_t offset) {
-    arrays.set(state, firstRecord() + part, record);
-    update(part, offset);
+  bool isSet(uint32_t fact) const { return state[fact / 64] >> fact % 64 & 1; }
+  // Word `i` of the state, with only the facts from `begin` to `end`, some of which are in it.
+  uint64_t wordOf(uint32_t i, uint32_t begin, uint32_t end) const {
+    uint64_t bits = state[i];
+    if (begin > i * 64)
+      bits &= ~uint64_t(0) << begin % 64;
+    if (end - i * 64 < 64)
+      bits &= ~(~uint64_t(0) << end % 64);
+    return bits;
   }
   bool hasValue(const ValueEvent &x) const { return x.value != OpId::None && is_recorded[x.value]; }
-  bool isSame(uint32_t record, uint32_t other) const {
-    const DebugRecord &a = f.allRecords()[record], &b = f.allRecords()[other];
-    return isSamePlace(a, b) ||
-           (values[record] != OpId::None && values[record] == values[other] && a.offset == b.offset &&
-            a.is_indirect == b.is_indirect && a.pointee_offset == b.pointee_offset);
-  }
   uint32_t callOf(uint32_t loc) const {
     return loc < Func::first_inlined_loc ? none : f.inlined_locs[loc - Func::first_inlined_loc].call;
   }
@@ -224,14 +141,17 @@ class PlaceFinder {
   void dropEvents();
   void findPieces();
   std::optional<VariablePlace> knownPlace(const DebugRecord &r) const;
+  void findClaims();
+  void clear(uint32_t begin, uint32_t end, uint32_t kept, uint32_t offset);
+  void set(uint32_t fact, uint32_t offset);
   void apply(const ValueEvent &x);
-  void flowTo(Piece &p);
+  void flowTo(uint32_t piece);
+  void walk(uint32_t piece, bool flows);
   void solve();
-  void setState(uint32_t to, uint32_t offset);
-  void setHolder(uint32_t holder, uint32_t v, uint32_t offset);
+  void setState(const uint64_t *to, uint32_t offset);
+  void hasChanged(uint32_t fact, uint32_t offset);
   void update(uint32_t part, uint32_t offset);
-  void updateValue(uint32_t v, uint32_t offset);
-  void open(uint32_t part, uint32_t offset, uint32_t place, uint32_t record);
+  void open(uint32_t part, uint32_t offset, uint32_t place, uint32_t claim);
 
 public:
   PlaceFinder(const Func &f, const ModuleInfo &m, OwnedVec<ValueEvent> &events, uint32_t code_size,
@@ -313,8 +233,6 @@ void PlaceFinder::findParts() {
   is_fixed.assign(records.size(), false);
   values.assign(records.size(), OpId::None);
   is_recorded.assign(f.numOps(), false);
-  next_of_value.assign(records.size(), none);
-  records_of_value.assign(f.numOps(), none);
   first_part.assign(f.numInstances(), none);
   // By instance: whether it has records of memory and others for the same bits.
   OwnedVec<bool> is_mixed;
@@ -339,7 +257,7 @@ void PlaceFinder::findParts() {
                          records[parts[p].record].fragment_size != r.fragment_size))
       p = parts[p].next;
     if (p == none) {
-      p = parts.push({i, first_part[r.instance], none, 0, none, none});
+      p = parts.push({i, first_part[r.instance], 0, 0, none, 0, none, none});
       first_part[r.instance] = p;
     }
     part_of[i] = p;
@@ -348,7 +266,6 @@ void PlaceFinder::findParts() {
       if (v == OpId::None)
         continue;
       values[i] = v, is_recorded[v] = true;
-      next_of_value[i] = std::exchange(records_of_value[v], i);
     }
   }
   for (uint32_t i = 0; i != f.numInstances(); ++i)
@@ -381,7 +298,7 @@ void PlaceFinder::dropEvents() {
       words.push(x.place);
   std::sort(words.begin(), words.end());
   words.shrink(std::unique(words.begin(), words.end()) - words.begin());
-  holders_of.assign(f.numOps(), none);
+  holdings_of.assign(f.numOps(), none);
   struct ScopeEnd {
     uint32_t offset, instance;
   };
@@ -397,10 +314,6 @@ void PlaceFinder::dropEvents() {
   for (ValueEvent x : events) {
     const bool has_value = hasValue(x);
     switch (x.kind) {
-    case ValueEvent::Define:
-      if (!has_value)
-        continue;
-      break;
     case ValueEvent::Frame: {
       const int32_t *w = std::lower_bound(words.begin(), words.end(), x.place);
       if (w == words.end() || *w != x.place)
@@ -434,18 +347,76 @@ void PlaceFinder::dropEvents() {
     // Behind the labels there, to which the code may jump.
     for (; num_ended != ends.size() && ends[num_ended].offset <= x.offset && x.kind != ValueEvent::Label; ++num_ended)
       kept.push({x.offset, ValueEvent::EndOfScope, OpId::None, int32_t(ends[num_ended].instance)});
-    kept.push(x);
-    if ((x.kind != ValueEvent::Frame && x.kind != ValueEvent::Register) || !has_value)
-      continue;
-    uint32_t link = holders_of[x.value];
-    while (link != none && holder_links[link].holder != uint32_t(x.place))
-      link = holder_links[link].next;
-    if (link == none) {
-      link = holder_links.push({uint32_t(x.place), holders_of[x.value]});
-      holders_of[x.value] = link;
+    if (x.kind == ValueEvent::Frame || x.kind == ValueEvent::Register) {
+      uint32_t i = none;
+      if (has_value) {
+        i = holdings_of[x.value];
+        while (i != none && holdings[i].holder != uint32_t(x.place))
+          i = holdings[i].next;
+        if (i == none) {
+          i = holdings.push({uint32_t(x.place), x.value, holdings_of[x.value]});
+          holdings_of[x.value] = i;
+        }
+      }
+      x.value = OpId(i);
     }
+    kept.push(x);
   }
   std::swap(events, kept);
+
+  holder_begin.assign(num_registers + words.size() + 2, 0);
+  for (const Holding &h : holdings)
+    ++holder_begin[h.holder + 2], holdings_of[h.value] = none;
+  for (uint32_t i = 1; i != holder_begin.size(); ++i)
+    holder_begin[i] += holder_begin[i - 1];
+  OwnedVec<uint32_t> number;
+  OwnedVec<Holding> sorted;
+  sorted.extend(holdings.size());
+  for (const Holding &h : holdings) {
+    const uint32_t i = holder_begin[h.holder + 1]++;
+    number.push(i);
+    sorted[i] = h;
+  }
+  std::swap(holdings, sorted);
+  // The words come first: they are right for longer.
+  for (uint32_t i = 0; i != holdings.size(); ++i)
+    holdings[i].next = std::exchange(holdings_of[holdings[i].value], i);
+  for (ValueEvent &x : events)
+    if ((x.kind == ValueEvent::Frame || x.kind == ValueEvent::Register) && x.value != OpId::None)
+      x.value = OpId(number[uint32_t(x.value)]);
+}
+
+void PlaceFinder::findClaims() {
+  const std::span<const DebugRecord> records = f.allRecords();
+  // Those that are equal here have the same place wherever they have one.
+  auto key = [&](uint32_t i) {
+    const DebugRecord &r = records[i];
+    const bool is_named = values[i] != OpId::None;
+    return std::tuple(part_of[i], is_named, is_named ? values[i] : r.value, r.offset, r.is_indirect, r.pointee_offset);
+  };
+  OwnedVec<uint32_t> order;
+  for (uint32_t i = 0; i != records.size(); ++i)
+    if (part_of[i] != none && (is_fixed[i] || (values[i] != OpId::None && holdings_of[values[i]] != none)))
+      order.push(i);
+  std::ranges::sort(order, [&](uint32_t a, uint32_t b) {
+    const auto x = key(a), y = key(b);
+    return x != y ? x < y : a < b;
+  });
+  claim_of.assign(records.size(), none);
+  claims_of.assign(f.numOps(), none);
+  for (uint32_t i : order) {
+    if (claims.empty() || key(claims.back().record) != key(i)) {
+      const uint32_t c = claims.push({i, part_of[i], none}), fact = holdings.size() + c;
+      if (values[i] != OpId::None)
+        claims[c].next = std::exchange(claims_of[values[i]], c);
+      Part &p = parts[part_of[i]];
+      if (!p.end_claim)
+        p.first_claim = fact;
+      p.end_claim = fact + 1;
+    }
+    claim_of[i] = holdings.size() + claims.size() - 1;
+  }
+  num_words = (holdings.size() + claims.size() + 63) / 64;
 }
 
 // Jumps get the number of their piece. Labels without a jump are only where the code before goes on.
@@ -457,7 +428,7 @@ void PlaceFinder::findPieces() {
         piece_of_label.push(none);
       piece_of_label[x.place] = 0;
     }
-  pieces.push({0, 0, 0, 0, false, false, none});
+  pieces.push({0, 0, 0, 0, false, false});
   bool is_reached = true;
   uint32_t kept = 0;
   for (ValueEvent x : events) {
@@ -466,7 +437,7 @@ void PlaceFinder::findPieces() {
       if (!is_target && is_reached)
         continue;
       pieces.back().end_event = kept;
-      const uint32_t p = pieces.push({kept, 0, 0, 0, false, false, none});
+      const uint32_t p = pieces.push({kept, 0, 0, 0, false, false});
       if (is_target)
         piece_of_label[x.place] = p;
       is_reached = true;
@@ -486,6 +457,7 @@ void PlaceFinder::findPieces() {
         // A loop inside an op has no label: 0.
         events[e].place = piece_of_label[events[e].place];
         successors.push(events[e].place);
+        has_loop |= events[e].place && events[e].place <= int32_t(i);
       }
     }
     if (goes_on)
@@ -494,16 +466,32 @@ void PlaceFinder::findPieces() {
   }
 }
 
-// The current state is that on another way to `p`.
-void PlaceFinder::flowTo(Piece &p) {
-  const uint32_t old = p.state;
-  if (p.is_reached)
-    p.state = arrays.merge(old, state,
-                           [&](uint32_t i, uint32_t a, uint32_t b) { return i >= firstRecord() && isSame(a, b); });
-  else
-    p.state = state, arrays.share();
-  p.is_changed |= !p.is_reached || p.state != old;
-  p.is_reached = true;
+// The current state is that on another way to `piece`.
+void PlaceFinder::flowTo(uint32_t piece) {
+  Piece &p = pieces[piece];
+  uint64_t *const to = &states[piece * num_words];
+  if (!p.is_reached) {
+    std::copy(state.begin(), state.end(), to);
+    p.is_reached = p.is_changed = true;
+    return;
+  }
+  uint64_t lost = 0;
+  for (uint32_t i = 0; i != num_words; ++i)
+    lost |= to[i] & ~state[i], to[i] &= state[i];
+  p.is_changed |= lost != 0;
+}
+
+void PlaceFinder::walk(uint32_t piece, bool flows) {
+  bool goes_on = piece + 1 != pieces.size();
+  for (uint32_t e = pieces[piece].first_event; e != pieces[piece].end_event; ++e) {
+    goes_on &= events[e].kind != ValueEvent::End;
+    if (events[e].kind != ValueEvent::Jump)
+      apply(events[e]);
+    else if (flows && events[e].place)
+      flowTo(events[e].place);
+  }
+  if (flows && goes_on)
+    flowTo(piece + 1);
 }
 
 // Finds the states of the pieces. In reverse postorder, most are final at the first visit.
@@ -526,55 +514,41 @@ void PlaceFinder::solve() {
       stack.push({s, pieces[s].first_successor});
     }
   }
-  pieces[0].is_reached = pieces[0].is_changed = true;
-  for (bool changed = true; changed && !arrays.isFull();) {
+  pieces[0].is_changed = true;
+  for (bool changed = true; changed;) {
     changed = false;
-    for (uint32_t i = postorder.size(); i--;) {
-      Piece &p = pieces[postorder[i]];
-      if (!std::exchange(p.is_changed, false))
-        continue;
-      changed = true;
-      state = p.state;
-      arrays.share();
-      bool goes_on = postorder[i] + 1 != pieces.size();
-      for (uint32_t e = p.first_event; e != p.end_event; ++e) {
-        goes_on &= events[e].kind != ValueEvent::End;
-        if (events[e].kind != ValueEvent::Jump)
-          apply(events[e]);
-        else if (events[e].place)
-          flowTo(pieces[events[e].place]);
+    for (uint32_t i = postorder.size(); i--;)
+      if (const uint32_t piece = postorder[i]; std::exchange(pieces[piece].is_changed, false)) {
+        changed = true;
+        const uint64_t *const from = &states[piece * num_words];
+        std::copy(from, from + num_words, state.begin());
+        walk(piece, true);
       }
-      if (goes_on)
-        flowTo(pieces[postorder[i] + 1]);
-    }
   }
-  if (arrays.isFull())
-    for (Piece &p : pieces)
-      p.state = none;
 }
 
-void PlaceFinder::setState(uint32_t to, uint32_t offset) {
-  const uint32_t from = std::exchange(state, to);
-  if (writes_places)
-    arrays.forEachDifference(from, to, [&](uint32_t i) {
-      if (i >= firstRecord())
-        return update(i - firstRecord(), offset);
-      updateValue(arrays.get(from, i), offset);
-      updateValue(arrays.get(to, i), offset);
-    });
+// `to`: null if nothing holds.
+void PlaceFinder::setState(const uint64_t *to, uint32_t offset) {
+  std::swap(state, previous);
+  for (uint32_t i = 0; i != num_words; ++i)
+    state[i] = to ? to[i] : 0;
+  for (uint32_t i = 0; i != num_words; ++i)
+    for (uint64_t bits = state[i] ^ previous[i]; bits; bits &= bits - 1)
+      hasChanged(i * 64 + std::countr_zero(bits), offset);
 }
 
-void PlaceFinder::open(uint32_t part, uint32_t offset, uint32_t place, uint32_t record) {
+void PlaceFinder::open(uint32_t part, uint32_t offset, uint32_t place, uint32_t claim) {
   Part &p = parts[part];
   // A jump may leave the scope while the variable has a place.
   const uint32_t end = std::min(offset, scopeEnd(f.allRecords()[p.record].instance));
   if (p.place != none && p.begin < end) {
-    const DebugRecord &r = f.allRecords()[p.placed_record];
+    const DebugRecord &r = f.allRecords()[claims[p.placed_claim - holdings.size()].record];
     VariablePlace x{};
     if (p.place == fixed) {
       x = *knownPlace(r);
     } else {
-      const bool is_register = p.place < num_registers;
+      const uint32_t holder = holdings[p.place].holder;
+      const bool is_register = holder < num_registers;
       x = {f.instance(r.instance),
            0,
            0,
@@ -582,7 +556,7 @@ void PlaceFinder::open(uint32_t part, uint32_t offset, uint32_t place, uint32_t 
            r.fragment_size / 8,
            is_register ? VariablePlace::Register : VariablePlace::FrameWord,
            r.is_indirect,
-           is_register ? int32_t(p.place) : words[p.place - num_registers],
+           is_register ? int32_t(holder) : words[holder - num_registers],
            int64_t(r.offset + r.pointee_offset)};
     }
     x.begin = p.begin, x.end = end;
@@ -593,87 +567,90 @@ void PlaceFinder::open(uint32_t part, uint32_t offset, uint32_t place, uint32_t 
     else
       p.last = places.push(x);
   }
-  p.place = place, p.begin = offset, p.placed_record = record;
+  p.place = place, p.begin = offset, p.placed_claim = claim;
 }
 
 // Finds the place of a part after a change.
 void PlaceFinder::update(uint32_t part, uint32_t offset) {
-  if (!writes_places)
-    return;
   const Part &p = parts[part];
-  const uint32_t record = recordOf(part);
-  uint32_t place = none;
-  if (record != none) {
-    const uint32_t v = uint32_t(values[record]);
-    const bool is_same = p.place != none && (record == p.placed_record || isSame(record, p.placed_record));
-    if (is_same && (p.place == fixed || arrays.get(state, p.place) == v))
+  uint32_t claim = none, place = none;
+  for (uint32_t i = p.first_claim / 64; claim == none && i * 64 < p.end_claim; ++i)
+    if (const uint64_t bits = wordOf(i, p.first_claim, p.end_claim))
+      claim = i * 64 + std::countr_zero(bits);
+  if (claim != none) {
+    if (claim == p.placed_claim && p.place != none && (p.place == fixed || isSet(p.place)))
       return;
-    if (is_fixed[record]) {
+    const uint32_t record = claims[claim - holdings.size()].record;
+    if (is_fixed[record])
       place = fixed;
-    } else {
-      // The words come first: they are right for longer.
-      for (uint32_t link = holders_of[OpId(v)]; link != none; link = holder_links[link].next)
-        if (const uint32_t h = holder_links[link].holder;
-            arrays.get(state, h) == v && (place == none || (place < num_registers && h >= num_registers)))
-          place = h;
-    }
+    else
+      for (place = holdings_of[values[record]]; place != none && !isSet(place);)
+        place = holdings[place].next;
   }
   if (place != p.place || place != none)
-    open(part, offset, place, record);
+    open(part, offset, place, claim);
 }
 
-void PlaceFinder::updateValue(uint32_t v, uint32_t offset) {
-  if (v == none || !writes_places)
-    return;
-  for (uint32_t r = records_of_value[OpId(v)]; r != none; r = next_of_value[r])
-    if (part_of[r] != none && recordOf(part_of[r]) == r)
-      update(part_of[r], offset);
+void PlaceFinder::hasChanged(uint32_t fact, uint32_t offset) {
+  if (fact >= holdings.size())
+    return update(claims[fact - holdings.size()].part, offset);
+  for (uint32_t c = claims_of[holdings[fact].value]; c != none; c = claims[c].next)
+    if (isSet(holdings.size() + c))
+      update(claims[c].part, offset);
 }
 
-void PlaceFinder::setHolder(uint32_t holder, uint32_t v, uint32_t offset) {
-  const uint32_t old = arrays.get(state, holder);
-  if (old == v)
+// Ends the facts from `begin` to `end`, but for `kept`.
+void PlaceFinder::clear(uint32_t begin, uint32_t end, uint32_t kept, uint32_t offset) {
+  for (uint32_t i = begin / 64; i * 64 < end; ++i) {
+    uint64_t bits = wordOf(i, begin, end);
+    if (kept / 64 == i)
+      bits &= ~(uint64_t(1) << kept % 64);
+    state[i] ^= bits;
+    if (writes_places)
+      for (; bits; bits &= bits - 1)
+        hasChanged(i * 64 + std::countr_zero(bits), offset);
+  }
+}
+
+void PlaceFinder::set(uint32_t fact, uint32_t offset) {
+  if (isSet(fact))
     return;
-  arrays.set(state, holder, v);
-  updateValue(old, offset);
-  updateValue(v, offset);
+  state[fact / 64] |= uint64_t(1) << fact % 64;
+  if (writes_places)
+    hasChanged(fact, offset);
 }
 
 void PlaceFinder::apply(const ValueEvent &x) {
-  const std::span<const DebugRecord> records = f.allRecords();
-  const uint32_t v = hasValue(x) ? uint32_t(x.value) : none;
   switch (x.kind) {
-  case ValueEvent::Define:
-    for (uint32_t link = holders_of[x.value]; link != none; link = holder_links[link].next)
-      if (const uint32_t h = holder_links[link].holder; arrays.get(state, h) == v)
-        arrays.set(state, h, none);
-    for (uint32_t r = records_of_value[x.value]; r != none; r = next_of_value[r])
-      if (const uint32_t p = part_of[r]; p != none && recordOf(p) == r)
-        setRecord(p, none, x.offset);
-    break;
   case ValueEvent::Register:
   case ValueEvent::Frame:
-    setHolder(x.place, v, x.offset);
+    clear(holder_begin[x.place], holder_begin[x.place + 1], uint32_t(x.value), x.offset);
+    if (x.value != OpId::None)
+      set(uint32_t(x.value), x.offset);
     break;
-  case ValueEvent::Clobber:
-    arrays.forEachOfFirst(state, [&](uint32_t r) {
-      if (r >= 32 || !(uint32_t(x.place) >> r & 1))
-        setHolder(r, none, x.offset);
-    });
+  case ValueEvent::Clobber: {
+    uint32_t first = 0;
+    for (uint32_t kept = x.place; kept; kept &= kept - 1) {
+      const uint32_t r = std::countr_zero(kept);
+      clear(holder_begin[first], holder_begin[r], none, x.offset);
+      first = r + 1;
+    }
+    clear(holder_begin[first], holder_begin[num_registers], none, x.offset);
     break;
+  }
   case ValueEvent::Record: {
-    const uint32_t i = x.place < 0 ? ~x.place : x.place;
-    const DebugRecord &r = records[i];
+    const DebugRecord &r = f.allRecords()[x.place < 0 ? ~x.place : x.place];
+    const uint32_t claim = x.place < 0 ? none : claim_of[x.place];
     for (uint32_t p = first_part[r.instance]; p != none; p = parts[p].next)
-      if (p != part_of[i] && overlap(records[parts[p].record], r))
-        setRecord(p, none, x.offset);
-    const bool is_known = x.place >= 0 && (is_fixed[i] || (values[i] != OpId::None && holders_of[values[i]] != none));
-    setRecord(part_of[i], is_known ? i : none, x.offset);
+      if (overlap(f.allRecords()[parts[p].record], r))
+        clear(parts[p].first_claim, parts[p].end_claim, claim, x.offset);
+    if (claim != none)
+      set(claim, x.offset);
     break;
   }
   case ValueEvent::EndOfScope:
     for (uint32_t p = first_part[x.place]; p != none; p = parts[p].next)
-      setRecord(p, none, x.offset);
+      clear(parts[p].first_claim, parts[p].end_claim, none, x.offset);
     break;
   case ValueEvent::Label:
   case ValueEvent::Jump:
@@ -696,19 +673,29 @@ void PlaceFinder::run() {
   if (parts.empty())
     return;
   dropEvents();
+  findClaims();
+  if (claims.empty())
+    return;
   findPieces();
-  arrays.start(firstRecord() + parts.size());
-  solve();
-  state = none;
+  state.assign(num_words, 0);
+  if (uint64_t(pieces.size()) * num_words <= max_words)
+    states.extend(pieces.size() * num_words);
+  pieces[0].is_reached = !states.empty();
+  std::fill_n(states.begin(), pieces[0].is_reached ? num_words : 0, 0);
+  const bool is_solved = has_loop && !states.empty();
+  if (is_solved)
+    solve();
+  std::fill(state.begin(), state.end(), 0);
+  previous.assign(num_words, 0);
   writes_places = true;
-  for (const Piece &p : pieces) {
-    arrays.share();
-    if (p.first_event != p.end_event)
-      setState(p.state, events[p.first_event].offset);
-    for (uint32_t e = p.first_event; e != p.end_event; ++e)
-      apply(events[e]);
+  for (uint32_t i = 0; i != pieces.size(); ++i) {
+    const uint32_t first = pieces[i].first_event;
+    setState(pieces[i].is_reached ? &states[i * num_words] : nullptr,
+             first != events.size() ? events[first].offset : code_size);
+    // Without a loop, all ways to a piece have been seen when the walk reaches it.
+    walk(i, !is_solved && !states.empty());
   }
-  setState(none, code_size);
+  setState(nullptr, code_size);
 }
 
 void findVariablePlaces(const Func &f, const ModuleInfo &m, OwnedVec<ValueEvent> &events, uint32_t code_size,

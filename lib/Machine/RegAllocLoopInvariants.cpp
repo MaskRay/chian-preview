@@ -66,7 +66,7 @@ Value *Reconstruction::readLocal(Block &b) {
   if (known)
     return known = canonical(known);
   Value &argument = b.addArgument(type);
-  b.getFunction().addTwin(argument, variable, /*is_copy=*/true);
+  b.getFunction().addTwin(argument, variable);
   for (BlockEdge *edge : b.ins)
     while (edge->operands.size() < b.arguments.size())
       edge->addOperand();
@@ -147,7 +147,7 @@ static bool isFixed(const Operand &use) {
 // Have l read a copy of the definition of v made on the way in.
 static void rebuild(Value &v, const LoopTree &loops, const Loop &l, BlockEdge &entry, RegAllocTarget &target) {
   Value &clone = target.rematerialize(*entry.source->getTerminator(), v);
-  entry.source->getFunction().addTwin(clone, v, /*is_copy=*/true);
+  entry.source->getFunction().addTwin(clone, v);
   for (Operand *use : getReads(v, loops, l))
     use->set(&clone);
   if (!v.hasUses())
@@ -172,7 +172,7 @@ static void splitAtHeaders(Value &v, const LoopTree &loops, ArrayRef<const Loop 
   for (const Loop *l : carriers) {
     Block &header = *l->getHeader();
     Value &argument = header.addArgument(type);
-    header.getFunction().addTwin(argument, v, /*is_copy=*/true);
+    header.getFunction().addTwin(argument, v);
     for (BlockEdge *edge : header.ins) {
       assert(edge->operands.size() == argument.number);
       edge->addOperand();

@@ -592,14 +592,8 @@ public:
   // Whether debug records name values. If not, the vectors stay empty.
   bool tracks_values = false;
   std::vector<RecordPlace> records;
-  struct Twin {
-    // Value::id, or ~0 for none.
-    uint32_t id = ~0u;
-    // Whether the value is only a copy of the other one: that one's definition is where both are computed.
-    bool is_copy = false;
-  };
-  // By Value::id: one that is the same wherever both are there.
-  std::vector<Twin> twins;
+  // By Value::id: the id of one that is the same wherever both are there, or ~0.
+  OwnedVec<uint32_t> twins;
 
   // By number.
   const char *const *const register_names;
@@ -623,11 +617,11 @@ public:
   // A detached operation with default properties.
   Operation &createOperation(const OperationName &name);
   // The value v is the same as other.
-  void addTwin(const Value &v, const Value &other, bool is_copy);
+  void addTwin(const Value &v, const Value &other);
   // The one value that stands for all that are the same as `id`.
   uint32_t leaderOf(uint32_t id) const {
-    while (id < twins.size() && twins[id].id != ~0u)
-      id = twins[id].id;
+    while (id < twins.size() && twins[id] != ~0u)
+      id = twins[id];
     return id;
   }
   // A detached copy of op that reads the same values.
