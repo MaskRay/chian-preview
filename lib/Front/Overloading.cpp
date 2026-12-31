@@ -604,7 +604,7 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
   };
   if (!to->isReference())
     add_constructors(with_explicit);
-  // Whether a function gives an lvalue of the type, which an rvalue reference does not bind to.
+  // Whether a function gives an lvalue of the type or a const object, which an rvalue reference does not bind to.
   bool is_left_out = false;
   if (n.type->isRecord() && u.decls.complete(as<Class>(*n.type->record))) {
     SmallVector<Decl *> functions;
@@ -641,13 +641,17 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
         }
         // As in clang, those for a temporary with a converted value compete with the others.
         if (!is_bound && (!target->isScalar() || (type->isReference() && isReferenceRelated(target, value)) ||
-                          (to->isLValueReference() && topQuals(target) != QualType::Const)))
+                          (to->isLValueReference() && topQuals(target) != QualType::Const))) {
+          is_left_out |= target->isRecord() && isReferenceRelated(target, value);
           continue;
+        }
       }
       if (is_bound) {
         c.result = {.rank = isSimilar(target, value) ? StandardConversion::Exact : StandardConversion::Conversion,
                     .is_reference = true,
                     .is_rvalue_reference = !to->isLValueReference(),
+                    .binds_rvalue = !type->isLValueReference() && !value->isFunction(),
+                    .binds_function = value->isFunction(),
                     .from = value,
                     .to = target};
         c.result.is_derived_to_base = !isSimilar(target, value);
@@ -961,7 +965,7 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
   if (c.kind == Conversion::User && !is_lvalue_reference && c.function &&
       c.function->function_kind == FunctionKind::Conversion) {
     const QualType result = c.function->type.element();
-    if (result->isReference() && isReferenceRelated(target, result.element()))
+    if (result->isLValueReference() && isReferenceRelated(target, result.element()))
       return {};
   }
   if (c)

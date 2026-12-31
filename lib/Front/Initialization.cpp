@@ -598,6 +598,11 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
       return Bad;
     if (target->isFunction() && cx.node(value).isLValue())
       return u.nodes.cast(cx, u.nodes.rvalue(cx, value), type);
+    // What a function returns is not copied to lose its const.
+    const QualType made = c.function->type.element(), object = made && made->isReference() ? made.element() : made;
+    if (c.function->function_kind == FunctionKind::Conversion && (made->isReference() || made->isRecord()) &&
+        u.overloading.isReferenceRelated(target, object) && !u.overloading.isReferenceCompatible(target, object))
+      return cx.fail(loc, "no viable conversion from '" + u.print(from) + "' to '" + u.print(target) + "'");
     if (!u.overloading.isReferenceCompatible(target, cx.typeOf(value)))
       value = convertCopy(cx, u.types.unqualified(target), value, "converting to", loc);
     if (value == Bad)

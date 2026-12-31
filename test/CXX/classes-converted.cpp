@@ -25,7 +25,15 @@ struct Gives { operator int &() const { static int i; return i; } }; void i(int 
 struct Obj { explicit Obj(Raw) {} }; void j(Obj) { n(14); } void j(Obj &&) { n(15); } template <class T> void j(std::initializer_list<T>) { n(16); } void k(Obj &&) { n(17); } template <class T> void k(std::initializer_list<T>) { n(18); }
 void run() { L l{Raw()}; Ex e{Raw()}; Mut m{Raw()}; const Mut cm{Raw()}; Obj o{Raw()}; P(f({l})); P(g({e})); P(h({m})); P(h({cm})); P(i({Gives()})); P(j({make<Obj>()})); P(j({moved(o)})); P(k({moved(o)})); }
 } // namespace lists
+namespace results {
+struct C { explicit C(Raw) {} C(const C &) { n(1); } C(C &&) { n(2); } }; void f(const C &&) { n(3); } void f(const C &) { n(4); }
+struct Moves { operator const C &&() const { n(5); return moved(one<C>()); } }; struct Value { operator C() const { n(6); return C(Raw()); } }; struct Refers { operator C &() const { n(7); return one<C>(); } };
+typedef int Fn(int); struct ToFn { operator Fn &() const { return n; } }; void g(Fn &&) { n(8); } void g(Fn &) { n(9); }
+struct T; struct FromT { explicit FromT(Raw) {} FromT(const T &) { n(10); } }; struct T { operator const FromT() { n(11); return FromT(Raw()); } operator const FromT &&() const { n(12); return moved(one<FromT>()); } }; void h(FromT &&) { n(13); }
+void run() { P(f(Moves())); P(f(Value())); P(f(Refers())); P(g(ToFn())); T t; const T ct; P(h(t)); P(h(ct)); FromT &&r = t; P(static_cast<FromT &&>(t)); }
+} // namespace results
 int main() {
   conditional::run();
   lists::run();
+  results::run();
 }

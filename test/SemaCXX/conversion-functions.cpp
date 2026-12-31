@@ -309,3 +309,20 @@ void g(A a) {
   f({a}); // expected-error {{call to 'f' is ambiguous}}
 }
 } // namespace lists
+namespace results {
+struct C {};
+struct Value {
+  operator const C();
+};
+struct Moves {
+  operator const C &&();
+  operator const int &&();
+};
+void f(Value v, Moves m) {
+  const C &&r1 = v;
+  const C &&r2 = m;
+  C &&e1 = v;   // expected-error {{no viable conversion from}}
+  C &&e2 = m;   // expected-error {{no viable conversion from}}
+  int &&e3 = m; // expected-error {{no viable conversion from}}
+}
+} // namespace results
