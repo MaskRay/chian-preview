@@ -82,6 +82,8 @@ constexpr bool deletes(bool is_derived) { Base *p = is_derived ? new Derived : n
 static_assert(deletes(false));
 static_assert(deletes(true)); // expected-error {{not an integral constant expression}}
 constexpr bool deletesVirtual() { VirtualBase *p = new VirtualDerived; delete p; return true; } static_assert(deletesVirtual());
+namespace std { struct nothrow_t {}; extern const nothrow_t nothrow; } void *operator new(decltype(sizeof 0), const std::nothrow_t &) noexcept;
+constexpr int newNothrow(int i) { int *p = new (std::nothrow) int(i); int value = p ? *p : -1; delete p; return value; } static_assert(newNothrow(3) == 3);
 // A jump past a variable without an initializer.
 constexpr int jump(int n) { switch (n) { int z; case 1: z = 3; return z; default: return 2; } } static_assert(jump(1) == 3 && jump(0) == 2);
 constexpr int nestedUnions() { union { union { int x{0}; char y; }; long z; }; y = 1; z = 2; return z; } static_assert(nestedUnions() == 2);

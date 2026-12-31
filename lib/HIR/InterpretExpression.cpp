@@ -1219,6 +1219,13 @@ static bool isPlacementNew(const Function &f) {
          f.type->params[1].element()->isVoid() && !f.type->params[1].element().quals();
 }
 
+// new (std::nothrow) T: the allocation succeeds.
+static bool isNothrowNew(const Function &f) {
+  const auto params = f.type->params;
+  const QualType tag = !f.parent && params.size() >= 2 && params[1]->isReference() ? params[1].element() : QualType();
+  return tag && tag->isRecord() && tag->record->name && tag->record->name->name == "nothrow_t";
+}
+
 bool Interpreter::newObject(const Node &n, ConstantValue &out) {
   const NewInfo info = frame->body.news[uint32_t(n.a)];
   const uint64_t size = sizeOf(info.type);
@@ -1242,7 +1249,7 @@ bool Interpreter::newObject(const Node &n, ConstantValue &out) {
     if (!modify(p, info.type, n.loc))
       return false;
   } else {
-    if (info.allocate->parent || !info.placement.empty())
+    if (info.allocate->parent || !(info.placement.empty() || isNothrowNew(*info.allocate)))
       return fail(n.loc, "an operator new of the program");
     p.object = create(ConstantObject::Heap, count * size);
     p.object->is_array = info.count != NodeId::None, p.object->type = info.type;
