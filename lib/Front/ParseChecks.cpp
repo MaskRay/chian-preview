@@ -975,7 +975,10 @@ bool Parser::checkFunction(FunctionTree &f, const Declarator &d) {
   }
   if (kind == FunctionKind::Destructor && hasParams(type))
     return fail(d.at, "destructor cannot have any parameters"), false;
-  if (kind == FunctionKind::Destructor && place.kind == Scope::Class && place.owner) {
+  // Of the class in "friend T::S::~S();" nothing is known, and `place` is the class around the declaration.
+  const NameTree *const of = is_friend && f.qualified() ? f.qualified()->scope() : nullptr;
+  const bool is_dependent_friend = of && scopeOf(*of).kind == ScopeRef::Dependent;
+  if (kind == FunctionKind::Destructor && place.kind == Scope::Class && place.owner && !is_dependent_friend) {
     const TypeTree *const type_name = d.id->type();
     const NameTree *const name = type_name && type_name->kind == TypeTreeKind::Name ? type_name->name : nullptr;
     if (!name || name->id != place.owner->name) {

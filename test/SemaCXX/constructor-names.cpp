@@ -48,4 +48,19 @@ template <> struct E<int> { ~T(); }; // expected-error {{undeclared identifier '
 template <class T> E<T>::~E() {}
 template <class T> E<T *>::~E<T *>() {}
 struct F { friend A::~A(); };
+// The class in front of the name is not known.
+template <class T> struct G {
+  friend T::~T();
+  friend E<T>::~E();
+private:
+  int i;
+};
+struct H {
+  G<H> *g;
+  ~H() { g->i = 1; }
+};
+template <class T> struct I {
+  friend T::Nested::~Nested();
+  friend T::template Inner<int>::~Inner();
+};
 } // namespace destructor_names
