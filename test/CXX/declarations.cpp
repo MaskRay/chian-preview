@@ -134,6 +134,8 @@ template <class U> void both(U x) { auto differs = x; static auto kept = make_ov
 void instances() { both(Over()), both(E()); Parameters<1, Primary>::set({}); }
 template <class T> struct Sized { enum { three = 3, size = sizeof(T), behind, again = -1 }; };
 int sizes = Sized<int>::size + Sized<char>::size;
+template <class T> struct Placed { char first; T after; int bits : 3; int more : 4; };
+int placed = sizeof(Placed<int>) + sizeof(Placed<double>);
 
 // CHECK: 5:11: A: namespace from 5:1 to 11:1
 // CHECK-NEXT: 5:14: B: namespace from 5:1 to 11:1 in 5:11
@@ -145,10 +147,10 @@ int sizes = Sized<int>::size + Sized<char>::size;
 // CHECK-NEXT: 14:8: S: struct -> 15:8 from 14:1 to 14:8
 // CHECK-NEXT: 15:8: S: struct definition from 15:1 to 23:1
 // CHECK-NEXT: 16:3: : struct definition from 16:3 to 18:3 in 15:8
-// CHECK-NEXT: 17:9: in_struct: field definition from 17:5 to 17:9 in 16:3
-// CHECK-NEXT: 18:5: member: field definition from 16:3 to 18:5 in 15:8 of 16:3
+// CHECK-NEXT: 17:9: in_struct: field definition from 17:5 to 17:9 at 0 in 16:3
+// CHECK-NEXT: 18:5: member: field definition from 16:3 to 18:5 at 0 in 15:8 of 16:3
 // CHECK-NEXT: 19:3: : union definition from 19:3 to 21:3 in 15:8
-// CHECK-NEXT: 20:11: in_union: field definition from 20:5 to 20:11 in 19:3
+// CHECK-NEXT: 20:11: in_union: field definition from 20:5 to 20:11 at 0 in 19:3
 // CHECK-NEXT: 24:12: E: enum definition from 24:1 to 24:25
 // CHECK-NEXT: 24:16: X: enumerator definition from 24:16 to 24:20 = 1 in 24:12
 // CHECK-NEXT: 24:23: Y: enumerator definition from 24:23 to 24:23 = 2 in 24:12
@@ -156,7 +158,7 @@ int sizes = Sized<int>::size + Sized<char>::size;
 // CHECK-NEXT: 26:3: Named: type-alias definition from 25:1 to 26:3 of 25:9
 // CHECK-NEXT: 28:8: Base: struct definition from 28:1 to 31:1
 // CHECK-NEXT: 29:3: Base: constructor from 29:3 to 29:11 in 28:8
-// CHECK-NEXT: 30:7: inherited: field definition from 30:3 to 30:7 in 28:8
+// CHECK-NEXT: 30:7: inherited: field definition from 30:3 to 30:7 at 0 in 28:8
 // CHECK-NEXT: 32:7: K: class definition from 32:1 to 48:1
 // CHECK-NEXT: 34:3: K: constructor from 34:3 to 34:5 in 32:7
 // CHECK-NEXT: 35:3: ~K: destructor from 35:3 to 35:6 in 32:7
@@ -173,8 +175,8 @@ int sizes = Sized<int>::size + Sized<char>::size;
 // CHECK-NEXT: 45:15: declared_friend: function from 45:3 to 45:32
 // CHECK-NEXT: 46:16: Later: class from 46:10 to 46:16
 // CHECK-NEXT: 49:8: Two: struct definition from 49:1 to 49:24
-// CHECK-NEXT: 49:18: a: field definition from 49:14 to 49:18 in 49:8
-// CHECK-NEXT: 49:21: b: field definition from 49:14 to 49:21 in 49:8
+// CHECK-NEXT: 49:18: a: field definition from 49:14 to 49:18 at 0 in 49:8
+// CHECK-NEXT: 49:21: b: field definition from 49:14 to 49:21 at 32 in 49:8
 // CHECK-NEXT: 50:9: s: static-method definition -> 38:15 from 50:1 to 56:1 in 32:7
 // CHECK-NEXT: 50:15: n: param definition from 50:11 to 50:15 in 38:15
 // CHECK-NEXT: 51:14: kept: variable definition [static] from 51:3 to 51:14 in 38:15
@@ -192,7 +194,7 @@ int sizes = Sized<int>::size + Sized<char>::size;
 // CHECK-NEXT: 60:17: T: template-type-param definition from 60:11 to 60:17 in 60:27
 // CHECK-NEXT: 60:27: Vector: struct definition from 60:1 to 63:1
 // CHECK-NEXT: 61:9: value_type: type-alias definition from 61:3 to 61:22 in 60:27 of 60:17
-// CHECK-NEXT: 62:5: data: field definition from 62:3 to 62:5 in 60:27 of 60:17
+// CHECK-NEXT: 62:5: data: field definition from 62:3 to 62:5 at 0 in 60:27 of 60:17
 // CHECK-NEXT: 64:20: Vector: struct definition from 64:1 to 64:34
 // CHECK-NEXT: 65:17: T: template-type-param definition from 65:11 to 65:17
 // CHECK-NEXT: 65:26: Alias: type-alias definition from 65:1 to 65:42 of 60:27
@@ -222,8 +224,8 @@ int sizes = Sized<int>::size + Sized<char>::size;
 // CHECK-NEXT: 91:41: member: instance-method from 91:37 to 91:49 in 91:27
 // CHECK-NEXT: 92:20: Primary: struct -> 93:20 from 92:1 to 92:31
 // CHECK-NEXT: 93:20: Primary: struct definition from 93:1 to 93:89
-// CHECK-NEXT: 93:44: self: field definition from 93:35 to 93:44 in 93:20 of 93:20
-// CHECK-NEXT: 93:65: other: field definition from 93:50 to 93:65 in 93:20 of 91:27
+// CHECK-NEXT: 93:44: self: field definition from 93:35 to 93:44 at 0 in 93:20 of 93:20
+// CHECK-NEXT: 93:65: other: field definition from 93:50 to 93:65 at 64 in 93:20 of 91:27
 // CHECK-NEXT: 93:76: member: instance-method from 93:72 to 93:86 in 93:20
 // CHECK-NEXT: 94:17: T: template-type-param definition from 94:11 to 94:17 in 94:27
 // CHECK-NEXT: 94:27: Primary: struct definition from 94:1 to 94:64
@@ -238,7 +240,7 @@ int sizes = Sized<int>::size + Sized<char>::size;
 // CHECK-NEXT: 99:27: redeclared: param definition from 99:23 to 99:27 in 97:17
 // CHECK-NEXT: 103:8: Holder: struct definition from 103:1 to 103:44
 // CHECK-NEXT: 103:24: Elsewhere: struct from 103:17 to 103:24
-// CHECK-NEXT: 103:35: pointer: field definition from 103:17 to 103:35 in 103:8 of 103:24
+// CHECK-NEXT: 103:35: pointer: field definition from 103:17 to 103:35 at 0 in 103:8 of 103:24
 // CHECK-NEXT: 104:6: lambdas: function definition from 104:1 to 109:1
 // CHECK-NEXT: 105:8: bare: variable definition from 105:3 to 105:19 in 104:6 of 105:18
 // CHECK-NEXT: 105:18: operator(): instance-method definition from 105:18 to 105:19 in 104:6
@@ -296,4 +298,12 @@ int sizes = Sized<int>::size + Sized<char>::size;
 // CHECK-NEXT: 135:71: behind: enumerator definition from 135:71 to 135:71 in 135:35
 // CHECK-NEXT: 135:79: again: enumerator definition from 135:79 to 135:88 = -1 in 135:35
 // CHECK-NEXT: 136:5: sizes: variable definition from 136:1 to 136:45
+// CHECK-NEXT: 137:17: T: template-type-param definition from 137:11 to 137:17 in 137:27
+// CHECK-NEXT: 137:27: Placed: struct definition from 137:1 to 137:85
+// CHECK-NEXT: 137:41: first: field definition from 137:36 to 137:41 at 0 in 137:27
+// A field has no offset if the instances disagree on it.
+// CHECK-NEXT: 137:50: after: field definition from 137:48 to 137:50 in 137:27 of 137:17
+// CHECK-NEXT: 137:61: bits: field definition from 137:57 to 137:68 in 137:27
+// CHECK-NEXT: 137:75: more: field definition from 137:71 to 137:82 in 137:27
+// CHECK-NEXT: 138:5: placed: variable definition from 138:1 to 138:57
 // CHECK-NOT: {{.}}

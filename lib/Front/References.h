@@ -45,7 +45,7 @@ class References {
   std::unordered_map<const DeclTree *, const Decl *> friend_targets;
   // The classes and enumerations that variables are of, by the analysis; null if it found several.
   std::unordered_map<const DeclTree *, const Decl *> variable_types;
-  // The values of enumerators by the analysis; empty if the instances of a template disagree.
+  // The values of enumerators and the offsets of fields by the analysis; empty if the instances of a template disagree.
   std::unordered_map<const DeclTree *, std::optional<__int128>> values;
   // Declaration::id by `declared`.
   std::unordered_map<SourceLoc, uint64_t> ids;
@@ -101,6 +101,11 @@ class References {
   // `base`: what its extents count from. True if `e` calls an operator().
   bool addOperator(const ExprTree &e, uint32_t base);
 
+  // Declaration::value of `d`, if it is known.
+  void noteNumber(hir::Declaration &line, const DeclTree &d) const {
+    if (const auto it = values.find(&d); it != values.end() && it->second)
+      line.has_value = true, line.is_negative = *it->second < 0, line.value = uint64_t(*it->second);
+  }
   // The references at invocations of macros, where the bodies have their names too.
   void addBodyNames();
   // The definitions of macros, and the inclusions and skipped ranges to the client.
@@ -149,8 +154,9 @@ public:
   // The friend declaration `f` means `target`, which overload resolution by name alone cannot tell.
   void befriend(const Cx &cx, const FunctionTree &f, const Decl &target);
   void noteType(const DeclTree &variable, QualType type);
-  void noteValue(const DeclTree &enumerator, __int128 value) {
-    if (const auto [it, is_new] = values.try_emplace(&enumerator, value); !is_new && it->second != value)
+  // `d`: an enumerator or a field.
+  void noteValue(const DeclTree &d, __int128 value) {
+    if (const auto [it, is_new] = values.try_emplace(&d, value); !is_new && it->second != value)
       it->second.reset();
   }
   // A typedef or alias is the name of an unnamed class or enumeration for linkage.

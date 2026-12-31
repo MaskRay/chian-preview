@@ -138,7 +138,7 @@ int last(void) { return LAST + LAST; }
 // CHECK-NEXT: m.c:61:5: d: variable definition from m.c:61:1 to m.c:61:5
 // CHECK-NEXT: m.c:61:8: e: variable definition from m.c:61:1 to m.c:61:8
 // CHECK-NEXT: m.c:62:6: call: function from m.c:62:1 to m.c:62:19
-// CHECK-NEXT: m.c:63:1: t_: field definition from m.c:63:1 to m.c:63:1 in m.c:63:5
+// CHECK-NEXT: m.c:63:1: t_: field definition from m.c:63:1 to m.c:63:1 at 0 in m.c:63:5
 // CHECK-NEXT: m.c:63:1: GEN -> m.c:60:9
 // CHECK-NEXT: m.c:63:5: t: struct definition from m.c:63:1 to m.c:63:1
 // CHECK-NEXT: m.c:64:6: args: function definition from m.c:64:1 to m.c:69:1

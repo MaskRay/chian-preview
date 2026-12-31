@@ -100,6 +100,14 @@ static Lookup::Found membersOf(Unit &u, const Record &r, const Identifier *name)
   return found;
 }
 
+// The offsets of the fields of `c`, which has its layout, for an index.
+static void noteOffsets(Unit &u, const Record &c) {
+  if (u.references)
+    for (const Field *f : c.fields)
+      if (const VariableTree *const tree = static_cast<const FieldDecl *>(f)->tree)
+        u.references->noteValue(*tree, f->bit_offset);
+}
+
 // The same without templates, and without functions of bases that a using-declaration names.
 static SmallVector<Function *> functionsOf(Unit &u, const Record &r, const Identifier *name) {
   SmallVector<Function *> functions;
@@ -1395,6 +1403,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     return false;
   c.is_transparent_union = attrs.transparent_union && c.is_union;
   c.may_alias = attrs.may_alias;
+  noteOffsets(u, c);
   SmallVector<Function *> immediate;
   std::ranges::copy_if(functions, std::back_inserter(immediate),
                        [](const Function *f) { return f->is_virtual && f->is_consteval; });
@@ -1540,6 +1549,7 @@ bool Classes::finishC(const Cx &cx, Class &c, std::span<Field *const> fields, co
     return false;
   c.is_transparent_union = attrs.transparent_union && c.is_union;
   c.may_alias = attrs.may_alias;
+  noteOffsets(u, c);
   c.is_complete = true;
   c.is_being_defined = false;
   return true;
