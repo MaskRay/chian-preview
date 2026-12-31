@@ -87,6 +87,8 @@ constexpr NameList extensions[] = {
 };
 // Traits, builtins that are keywords, and those with another value than 1. Identifier::builtin knows the others.
 constexpr NameList builtins[] = {
+    // <os/log.h> refuses compilers without the first one. A use goes to clang.
+    {0x3ff, 1, " __builtin_os_log_format __builtin_os_log_format_buffer_size "},
     {0x3ff, 1,
      " __builtin_bit_cast __builtin_choose_expr __builtin_convertvector __builtin_offsetof __builtin_va_arg "
      "__is_bitwise_cloneable __is_destructible __is_nothrow_destructible "},

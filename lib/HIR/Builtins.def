@@ -377,6 +377,7 @@ BUILTIN(FILE, "")
 BUILTIN(FILE_NAME, "")
 BUILTIN(FUNCTION, "")
 BUILTIN(source_location, "")
+BUILTIN(__CFStringMakeConstantString, "PKvPKc")
 
 OTHER(__atomic_load_n, "")
 OTHER(__atomic_load, "")

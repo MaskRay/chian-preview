@@ -149,6 +149,7 @@ struct Builtins : Part {
   NodeId shuffleVector(const Cx &cx, SmallVector<NodeId> &args, SourceLoc loc);
   NodeId placeText(const Cx &cx, Builtin id, SourceLoc loc);
   NodeId sourceLocation(const Cx &cx, SourceLoc loc);
+  NodeId constantCFString(const Cx &cx, NodeId literal, SourceLoc loc);
   // The address of a va_list as a value, or None if it is none. Bad after an error.
   NodeId vaListAddress(const Cx &cx, NodeId list, SourceLoc loc);
   // PrettyFunction.cpp: the values of __PRETTY_FUNCTION__ and __func__.

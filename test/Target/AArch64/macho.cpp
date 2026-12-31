@@ -15,6 +15,9 @@
 #error "macros of another target"
 #endif
 namespace std { struct type_info; }
+// <os/log.h> wants to see the first one.
+static_assert(__has_builtin(__builtin_os_log_format) && __has_builtin(__builtin___CFStringMakeConstantString));
+extern const void *const cf_string = __builtin___CFStringMakeConstantString("constant" " string");
 const std::type_info &local() { struct Type {}; return typeid(Type); }
 static_assert(sizeof(long double) == 8 && !__is_same(long double, double) && char(-1) < 0);
 static_assert(__is_same(__builtin_va_list, char *));
@@ -56,6 +59,8 @@ __attribute__((destructor)) static void at_exit() { puts("exit"); }
 // CHECK-DAG: TLVLDP {{.*}} _counter
 // CHECK-DAG: TLVLDPOF{{.*}} _counter
 // CHECK-DAG: GOTLDP {{.*}} _shared
+// CHECK-DAG: Relocation information (__DATA,__cfstring) 2 entries
+// CHECK-DAG: UNSIGND {{.*}} ___CFConstantStringClassReference
 // CHECK-DAG: BR26 {{.*}} ___cxa_atexit
 
 // Other images have their own type information of a class, but may use that of an explicit instantiation.

@@ -714,6 +714,42 @@ NodeId Builtins::sourceLocation(const Cx &cx, SourceLoc loc) {
   return u.nodes.add(cx, NodeKind::AddressOf, u.types.pointerTo(type), loc, u.nodes.reference(cx, v, loc));
 }
 
+// CFSTR of macOS, the address of a constant CFString: its class, flags, characters and length, a word each.
+NodeId Builtins::constantCFString(const Cx &cx, NodeId literal, SourceLoc loc) {
+  std::string text;
+  if (!literalText(cx.body(), literal, text))
+    return cx.fail(loc, "CFString literal is not a string constant");
+  text.pop_back();
+  if (!u.options.target.isMacOS() || std::ranges::any_of(text, [](char c) { return c <= 0; }))
+    return cx.unsupported(loc, "a CFString that is not of ASCII characters or for macOS");
+  const QualType word = u.types.pointerTo(u.types.voidType().with(QualType::Const));
+  if (cx.is_unevaluated)
+    return u.nodes.constant(cx, 0, word, loc);
+  BodyState globals{u.unit.globals};
+  Cx outside = cx;
+  outside.state = &globals;
+  Var *const cls = u.create<Var>(DeclKind::Variable, loc, &u.identifiers.get("__CFConstantStringClassReference"), word);
+  cls->typed = cls->initialized = State::Known, cls->linkage = Linkage::External, cls->is_extern_c = true;
+  const NodeId characters =
+      u.nodes.stringNode(outside, {reinterpret_cast<const uint8_t *>(text.c_str()), text.size() + 1},
+                         u.types.charType().with(QualType::Const), loc);
+  const NodeId values[] = {
+      u.nodes.add(outside, NodeKind::AddressOf, word, loc, u.nodes.reference(outside, cls, loc)),
+      u.nodes.constant(outside, 0x7c8, word, loc),
+      u.nodes.rvalue(outside, characters),
+      u.nodes.constant(outside, text.size(), word, loc)};
+  const uint32_t first = u.unit.globals.inits.extend(4);
+  for (uint32_t i = 0; i != 4; ++i)
+    u.unit.globals.inits[first + i] = {i * sizeOf(word), values[i], nullptr};
+  const QualType type = u.types.arrayOf(word, 4);
+  Var *const v = u.init.createLocal(outside, type, nullptr, loc);
+  v->is_local = false, v->is_defined = v->is_temporary = v->is_extended = true;
+  v->attrs.ownRare(u.arena).section = "__DATA,__cfstring";
+  v->init = u.nodes.add(outside, NodeKind::InitList, type, loc, NodeId::None, NodeId(first), NodeId(4));
+  v->body = &u.unit.globals;
+  return u.nodes.add(cx, NodeKind::AddressOf, word, loc, u.nodes.reference(cx, v, loc));
+}
+
 NodeId Builtins::vaListAddress(const Cx &cx, NodeId list, SourceLoc loc) {
   if (list == Bad)
     return Bad;
@@ -866,6 +902,8 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       return classifyBuiltin(cx, id, args, loc);
     case Builtin::extract_return_addr:
       return args[0];
+    case Builtin::__CFStringMakeConstantString:
+      return constantCFString(cx, args[0], loc);
     // The strings are for debuggers.
     case Builtin::verbose_trap: {
       bool is_valid = true;
