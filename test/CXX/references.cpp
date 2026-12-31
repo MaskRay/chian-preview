@@ -143,6 +143,9 @@ class Friends {
   friend void later(Over &o) { o.m(1); }
 };
 
+// The value of a parameter has no place in an instance: the uses in the template stay.
+template <bool Add, int N> int valued(int b) { int a[N]; if (Add) b += N; return b; }
+int makes_valued = valued<true, 1>(0);
 
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
@@ -347,4 +350,10 @@ class Friends {
 // CHECK-NEXT: 143:21: Over -> 133:8 in 135:6
 // CHECK-NEXT: 143:32: o -> 143:27 in 135:6
 // CHECK-NEXT: 143:34: m -> 133:20 [call] in 135:6
+// CHECK-NEXT: 147:54: N -> 147:25 in 147:32
+// CHECK-NEXT: 147:62: Add -> 147:16 in 147:32
+// CHECK-NEXT: 147:67: b -> 147:43 [read write] in 147:32
+// CHECK-NEXT: 147:72: N -> 147:25 in 147:32
+// CHECK-NEXT: 147:82: b -> 147:43 [read] in 147:32
+// CHECK-NEXT: 148:20: valued -> 147:32 [call]
 // CHECK-NOT: {{.}}

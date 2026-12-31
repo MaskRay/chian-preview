@@ -211,7 +211,8 @@ void References::noteType(const DeclTree &variable, QualType type) {
 }
 
 void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
-  if (!loc || !d.name)
+  // What has no place, as the value of a template parameter in an instance, leaves the name to the tree.
+  if (!loc || !d.name || !locOf(d))
     return;
   // What a default argument or member initializer calls where it is used is where it is written.
   loc = cx.errors->written(loc);
