@@ -146,7 +146,7 @@ enum class NodeKind : uint8_t {
   Null,
   // b, c: the statements in Body::lists, a: its scope, d: the SourceLoc of its closing brace or 0.
   Block,
-  // a: condition, b: then, c: else or None.
+  // a: condition, b: then, c: else or None. extra: the Likelihood of the condition.
   If,
   // a: condition, b: body.
   While,
@@ -198,6 +198,12 @@ enum class NodeKind : uint8_t {
 };
 
 inline bool isExpression(NodeKind k) { return k < NodeKind::Null; }
+
+// What [[likely]] and [[unlikely]] say.
+enum class Likelihood : uint8_t { Unknown, Likely, Unlikely };
+inline Likelihood opposite(Likelihood x) {
+  return x == Likelihood::Unknown ? x : x == Likelihood::Likely ? Likelihood::Unlikely : Likelihood::Likely;
+}
 
 struct Node {
   enum : uint8_t {

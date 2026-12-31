@@ -230,7 +230,7 @@ class FunctionLowering {
   LabelId newLabel() { return labels.push({}); }
   void setSuccessors(std::span<const LabelId> targets);
   void branch(LabelId to);
-  void branch(OpId condition, LabelId if_true, LabelId if_false);
+  void branch(OpId condition, LabelId if_true, LabelId if_false, Likelihood likelihood = Likelihood::Unknown);
   // Continues at `label`. `is_forced`: a jump to it may follow.
   void place(LabelId label, bool is_forced = false);
   void unreachable();
@@ -331,7 +331,7 @@ class FunctionLowering {
   ComplexValue complexOrReal(NodeId n);
   void discard(NodeId n);
   OpId condition(NodeId n);
-  void branchOn(NodeId n, LabelId if_true, LabelId if_false);
+  void branchOn(NodeId n, LabelId if_true, LabelId if_false, Likelihood likelihood = Likelihood::Unknown);
   OpId isNotZero(OpId v, QualType type);
   OpId cast(OpId v, QualType from, QualType to);
   ComplexValue castComplex(ComplexValue v, QualType from, QualType to);

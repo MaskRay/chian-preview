@@ -613,6 +613,13 @@ static bool isFallthrough(const AttributeTree &a) {
   return a.name->name == "fallthrough" && (!a.scope || a.scope->name == "gnu" || a.scope->name == "clang");
 }
 
+static Likelihood likelihoodOf(std::span<const AttributeTree> attributes) {
+  for (const AttributeTree &a : attributes)
+    if (a.rule && (a.rule->name == "likely" || a.rule->name == "unlikely"))
+      return a.rule->name == "likely" ? Likelihood::Likely : Likelihood::Unlikely;
+  return Likelihood::Unknown;
+}
+
 StmtTree *Parser::parseStatement() {
   while (at(Tok::PragmaBegin) && !atLoopPragma())
     parsePragma(PragmaPlace::Block);
@@ -647,6 +654,7 @@ StmtTree *Parser::parseStatement() {
   auto finish = [&](StmtTree *s) {
     if (s) {
       s->extent = extent(first);
+      s->likelihood = likelihoodOf(attributes);
     }
     return is_failed ? nullptr : s;
   };

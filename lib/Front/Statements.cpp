@@ -696,7 +696,11 @@ NodeId Statements::ifStatement(const Cx &cx, const StmtTree &s, SourceLoc loc) {
     const NodeId b = a != Bad && s.other ? controlled(inner, *s.other) : NodeId::None;
     if (anyBad(a, b))
       return false;
-    out.push_back(labelled(cx, u.classes.statement(cx, NodeKind::If, loc, c, a, b), first_label));
+    const NodeId n = u.classes.statement(cx, NodeKind::If, loc, c, a, b);
+    const Likelihood other = s.other ? opposite(s.other->likelihood) : Likelihood::Unknown;
+    if (s.body->likelihood == Likelihood::Unknown || other == Likelihood::Unknown || s.body->likelihood == other)
+      cx.node(n).extra = uint16_t(std::max(s.body->likelihood, other));
+    out.push_back(labelled(cx, n, first_label));
     return true;
   });
 }

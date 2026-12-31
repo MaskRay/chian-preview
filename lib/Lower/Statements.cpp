@@ -590,7 +590,7 @@ void FunctionLowering::statement(NodeId id) {
     case NodeKind::If: {
       const LabelId if_true = newLabel(), if_false = newLabel(), end = newLabel();
       if (block != BlockId::None)
-        branchOn(n.a, if_true, if_false);
+        branchOn(n.a, if_true, if_false, Likelihood(n.extra));
       place(if_true);
       statement(n.b);
       if (n.c != NodeId::None) {

@@ -1274,6 +1274,7 @@ struct StmtTree {
   bool is_constexpr = false, is_consteval = false, is_negated = false;
   // A return statement with the attribute musttail.
   bool is_fallthrough = false, is_must_tail = false;
+  hir::Likelihood likelihood = hir::Likelihood::Unknown;
   Extent extent;
   union {
     // Block.

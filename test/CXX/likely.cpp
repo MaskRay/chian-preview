@@ -1,0 +1,72 @@
+// [[likely]], [[unlikely]] and __builtin_expect decide which way goes straight on, and what is worth inlining.
+// RUN: lamvil++ -fno-clang -O2 -c %s -o %t.o && llvm-objdump -dr --no-show-raw-insn %t.o | FileCheck %s
+void often();
+void rare();
+
+// CHECK-LABEL: <_Z8unlikelyi>:
+// CHECK:         _Z5oftenv
+// CHECK:         _Z4rarev
+void unlikely(int x) {
+  if (x) [[unlikely]]
+    rare();
+  else
+    often();
+}
+
+// CHECK-LABEL: <_Z11likely_elsei>:
+// CHECK:         _Z5oftenv
+// CHECK:         _Z4rarev
+void likely_else(int x) {
+  if (x)
+    rare();
+  else [[__likely__]] {
+    often();
+  }
+}
+
+// CHECK-LABEL: <_Z8unlikelyii>:
+// CHECK:         _Z5oftenv
+// CHECK:         _Z4rarev
+void unlikely(int x, int y) {
+  if (x && !y) [[unlikely]]
+    rare();
+  else
+    often();
+}
+
+// Neither is.
+// CHECK-LABEL: <_Z10contradicti>:
+// CHECK:         _Z4rarev
+// CHECK:         _Z5oftenv
+void contradict(int x) {
+  if (x) [[unlikely]]
+    rare();
+  else [[unlikely]]
+    often();
+}
+
+// The rare call stays, so push is small enough for its callers.
+template <int N> void grow(int *p) {
+  for (int i = 0; i != p[1]; ++i)
+    p[i + 2] = p[i] * N + p[i + 1];
+  rare();
+  p[1] *= 2;
+  often();
+}
+template <int N> void push(int *p, int x) {
+  if (__builtin_expect(p[0] == p[1], 0))
+    grow<N>(p);
+  p[++p[0]] = x;
+}
+
+// CHECK-LABEL: <_Z6pushesPi>:
+// CHECK-NOT:     _Z4push
+// CHECK:         _Z4growILi3EEvPi
+// CHECK-NOT:     _Z4push
+// CHECK:         _Z4growILi3EEvPi
+// CHECK-NOT:     _Z4push
+void pushes(int *p) {
+  push<3>(p, 1);
+  push<3>(p, 2);
+}
+void fill(int *p) { grow<3>(p); }

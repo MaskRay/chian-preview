@@ -32,12 +32,14 @@ void FunctionLowering::branch(LabelId to) {
   setSuccessors({&to, 1});
 }
 
-void FunctionLowering::branch(OpId condition, LabelId if_true, LabelId if_false) {
+void FunctionLowering::branch(OpId condition, LabelId if_true, LabelId if_false, Likelihood likelihood) {
   if (block == BlockId::None)
     return;
   if (f[condition].opc == Opcode::ConstInt)
     return branch(f.constBits(condition) ? if_true : if_false);
-  append(Opcode::CondBr, l.void_type, 0, {condition});
+  // As from __builtin_expect.
+  const uint32_t p = likelihood == Likelihood::Unknown ? 0 : toProbability(2000, 1);
+  append(Opcode::CondBr, l.void_type, 0, {condition}, likelihood == Likelihood::Unlikely ? invertProbability(p) : p);
   setSuccessors(std::array{if_true, if_false});
 }
 

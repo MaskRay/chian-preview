@@ -198,31 +198,35 @@ OpId FunctionLowering::condition(NodeId id) {
   return isNotZero(scalar(id), n.type);
 }
 
-void FunctionLowering::branchOn(NodeId id, LabelId if_true, LabelId if_false) {
+void FunctionLowering::branchOn(NodeId id, LabelId if_true, LabelId if_false, Likelihood likelihood) {
   const AtNode at(*this, body[id].loc);
   const Node &n = body[id];
   switch (n.kind) {
   case NodeKind::LogicalNot:
-    return branchOn(n.a, if_false, if_true);
+    return branchOn(n.a, if_false, if_true, opposite(likelihood));
   case NodeKind::LogicalAnd:
   case NodeKind::LogicalOr: {
     const LabelId second = newLabel();
     const BlockId before = block, outer_conditional = conditional_block;
-    n.is(NodeKind::LogicalAnd) ? branchOn(n.a, second, if_false) : branchOn(n.a, if_true, second);
+    // Both parts of a && that is likely are, but either can be why it is not.
+    const bool is_and = n.is(NodeKind::LogicalAnd);
+    const Likelihood first =
+        likelihood == (is_and ? Likelihood::Likely : Likelihood::Unlikely) ? likelihood : Likelihood::Unknown;
+    is_and ? branchOn(n.a, second, if_false, first) : branchOn(n.a, if_true, second, first);
     place(second);
     if (outer_conditional == BlockId::None)
       conditional_block = before;
     if (block != BlockId::None)
-      branchOn(n.b, if_true, if_false);
+      branchOn(n.b, if_true, if_false, likelihood);
     conditional_block = outer_conditional;
     return;
   }
   case NodeKind::Comma:
     discard(n.a);
     requireBlock();
-    return branchOn(n.b, if_true, if_false);
+    return branchOn(n.b, if_true, if_false, likelihood);
   default:
-    return branch(condition(id), if_true, if_false);
+    return branch(condition(id), if_true, if_false, likelihood);
   }
 }
 
