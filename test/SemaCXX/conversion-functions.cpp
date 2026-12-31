@@ -356,3 +356,31 @@ void f(int i, int *p, double d) {
   p += {1}; // expected-error {{of type 'int *' with an rvalue of type 'int'}}
 }
 } // namespace compound_lists
+
+// Operators for pointers take two of the same type: `int *` and `char *` leave only the operators for numbers.
+namespace pointers_and_numbers {
+struct ToChar {
+  operator int() const;
+  operator char *() const;
+};
+struct ToInt {
+  operator int() const;
+  operator int *() const;
+};
+struct ToVoid {
+  operator int() const;
+  operator void *() const;
+};
+struct ToConst {
+  operator const int *() const;
+};
+struct ToVolatile {
+  operator volatile int *() const;
+};
+bool equal = ToChar() == ToInt(), less = ToChar() < ToInt();
+decltype(ToChar() - ToInt()) difference = 1;
+int &is_int = (difference);
+bool ambiguous = ToVoid() == ToInt(); // expected-error {{use of overloaded operator '==' is ambiguous}}
+bool more_qualified = ToConst() == ToVolatile();
+long distance = ToConst() - ToVolatile();
+} // namespace pointers_and_numbers

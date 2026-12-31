@@ -1795,10 +1795,12 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
       } else if (x->isPointerLike() || y->isPointerLike() || x->isMemberPointer() || y->isMemberPointer()) {
         const bool px = x->isPointerLike() || x->isMemberPointer(), py = y->isPointerLike() || y->isMemberPointer();
         if (px && py) {
-          // One converts to the other.
+          // Operators for two pointers exist only if both convert to one pointer type.
           const QualType first[] = {x, x}, second[] = {y, y}, own[] = {x, y};
           if (op == Tok::Minus) {
-            add_candidate(own);
+            // The operands keep their own types: builtinBinary refuses `Derived *` - `Base *`.
+            if (u.operators.commonPointer(x, y))
+              add_candidate(own);
           } else if (op == Tok::ArrowStar) {
             if (x->isPointer() && y->isMemberPointer() &&
                 (isSameUnqualified(y->params[0], x.element()) || isBaseOf(y->params[0], x.element())))
@@ -1811,13 +1813,9 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
             };
             if (add_same(first) || add_same(second))
               continue;
-            if (op == Tok::Question) {
-              if (const QualType common = u.operators.commonPointer(x, y)) {
-                const QualType both[] = {common, common};
-                add_candidate(both);
-              }
-            } else if (x->isPointer() && y->isPointer() && x.element()->isFunction() == y.element()->isFunction()) {
-              add_candidate(own);
+            if (const QualType common = u.operators.commonPointer(x, y)) {
+              const QualType both[] = {common, common};
+              add_candidate(both);
             }
           }
         } else if (op == Tok::Plus || op == Tok::LBracket ||
