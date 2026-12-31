@@ -24,3 +24,5 @@ template <Mu> int n; int *n1 = &n<Mu{nullptr}>, *n2 = &n<Mu{&M::b}>, *n3 = &n<Mu
 // Pointers to the first member there, whose offset is 0.
 union Mv { int n; int M::*p; }; union Mx { Ms s; char c; }; int *n4 = &n<Mu{&M::a}>, *n5 = &n<Mu{}>, *o2 = &o<Mw{}>, *o3 = &o<Mw{0, {&M::a}}>, *o4 = &o<Mw{0, {.n = 0}}>;
 template <Mv> int q1; int *q2 = &q1<Mv{.p = &M::a}>, *q3 = &q1<Mv{.p = nullptr}>, *q4 = &q1<Mv{}>; template <Mx> int r1; int *r6 = &r1<Mx{}>, *r7 = &r1<Mx{{{nullptr, &M::a}}}>, *r8 = &r1<Mx{.c = 0}>;
+// The member of a union in a union.
+union My { short k; short s[2]; int n; }; union Mz { My u; char c; My v[2]; }; template <Mz> int s1; int *s2 = &s1<Mz{.u = {.s = {0}}}>, *s3 = &s1<Mz{.u = {.k = 5}}>, *s4 = &s1<Mz{.v = {{}, {.n = 0}}}>, *s5 = &s1<Mz{}>;

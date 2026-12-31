@@ -37,9 +37,17 @@ __attribute__((noinline)) void locals(int k, short v) {
   printf("%d %d %d %d %d %d\n", e.w.a[0], e.w.a[1], c.i.u.k, c.i.z[1], h->a[0], h->a[2]);
 }
 
+// In a union inside a union each has a member of its own.
+union Inner { int M::*p; int n; int M::*q; };
+union Outer { char c; Inner i[2]; Inner j; };
+constexpr Outer o1{.i = {{.p = &M::a}, {.n = 3}}}, o2{.j = {.q = &M::a}};
+static_assert(o1.i[0].p == &M::a && o1.i[1].n == 3 && o2.j.q == &M::a);
+
 int main() {
   show(globals[0], globals[1], globals[2], globals[3], globals[4]);
   show(constants[0], constants[1], constants[2], constants[3], constants[4]);
   printf("%d %d %d\n", in.u.s[1], in.z[0], def.a[2]);
   locals(4, 7);
+  const Outer *volatile p = &o1, *volatile q = &o2;
+  printf("%d %d %d\n", p->i[0].p == &M::a, p->i[1].n, q->j.q == &M::a);
 }

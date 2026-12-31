@@ -1116,9 +1116,12 @@ void Initialization::addEntry(const Cx &cx, AggregateState &s, uint64_t offset, 
   if (n.is(NodeKind::InitList) && n.a == NodeId::None && !bit_field && !n.type->isVector() && !n.type->isComplex() &&
       !needsDestructor(n.type)) {
     const std::span<const Init> inner = cx.body().initsOf(n);
-    for (Init i : std::vector<Init>(inner.begin(), inner.end()))
-      i.offset += offset, s.entries.push_back(i);
-    return;
+    // An entry only tells the member of one union.
+    if (!s.type || !s.type->isRecord() || !s.type->record->is_union || std::ranges::none_of(inner, &Init::member)) {
+      for (Init i : std::vector<Init>(inner.begin(), inner.end()))
+        i.offset += offset, s.entries.push_back(i);
+      return;
+    }
   }
   s.entries.push_back({offset, value, bit_field});
 }
