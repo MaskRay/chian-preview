@@ -261,3 +261,14 @@ template <class T> struct Several {
 };
 short f() { return Several<char>(); } // expected-error {{ambiguous}}
 } // namespace constraints_of_conversions
+namespace constructors_and_functions {
+struct Any { template <class T> Any(T &&); };
+struct Constant { template <class T> operator const T &() const; };
+struct Value { template <class T> operator T(); };
+void f(Any);
+void g(const Any &);
+void test(const Constant c, Value v) {
+  f(c); // expected-error {{ambiguous}}
+  g(v); // expected-error {{ambiguous}}
+}
+} // namespace constructors_and_functions

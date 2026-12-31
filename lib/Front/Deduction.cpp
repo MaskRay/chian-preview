@@ -1137,7 +1137,10 @@ std::vector<QualType> Deductions::comparedParams(const Function &f, const Functi
 
 // Whether `b` takes all the arguments that `a` does. `num_args`: of the call.
 bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t num_args) {
-  if (!a.function || !b.function)
+  // A constructor and a conversion function have no types to compare.
+  if (!a.function || !b.function ||
+      (a.function->function_kind == FunctionKind::Conversion) !=
+          (b.function->function_kind == FunctionKind::Conversion))
     return false;
   // The arguments of a call do not show the result.
   const bool is_call = num_args != ~size_t(0);

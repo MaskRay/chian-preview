@@ -331,6 +331,24 @@ void test() {
   printf("%u %u\n", static_cast<unsigned>(b), static_cast<unsigned>(c));
 }
 } // namespace specialized_beside_using
+// A constructor competes with the conversion functions for the temporary that a reference binds to.
+namespace constructed_temporaries {
+struct Any {
+  int from;
+  Any(int n) : from(n) {}
+  template <class T> Any(T &&) : from(100) {}
+};
+struct Value { template <class T> operator T() const & { return T(1); } };
+struct Constant {
+  template <class T> operator const T &() const { static T t(2); return t; }
+};
+int f(const Any &a) { return a.from; }
+int g(Any &&a) { return a.from; }
+void test() {
+  const Constant c;
+  printf("%d %d %d\n", f(Value()), g(Value()), g(c));
+}
+} // namespace constructed_temporaries
 int main() {
   I i;
   const I c;
@@ -361,4 +379,5 @@ int main() {
   corresponding::test();
   temporaries::test();
   specialized_beside_using::test();
+  constructed_temporaries::test();
 }

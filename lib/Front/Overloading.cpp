@@ -546,21 +546,28 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
   const Node n = cx.node(e);
   SmallVector<Candidate> candidates;
   const QualType target = to->isReference() ? to.element() : to;
-  if (!to->isReference() && to->isRecord() && u.decls.complete(as<Class>(*to->record))) {
+  auto add_constructors = [&](bool is_direct) {
+    if (!target->isRecord() || !u.decls.complete(as<Class>(*target->record)))
+      return;
     SmallVector<NodeId> args;
     if (n.is(NodeKind::BracedList))
       args.assign(cx.body().list(n).begin(), cx.body().list(n).end());
     else
       args.push_back(e);
     SmallVector<Decl *> constructors;
-    u.init.constructorsOf(*to->record, constructors);
+    u.init.constructorsOf(*target->record, constructors);
     // The copy of a value that was made by another conversion takes no further one.
     Cx nested = cx;
     nested.is_nested_conversion = true;
-    addCandidates(nested, constructors, NodeId::None, args, {}, with_explicit, candidates);
-    for (Candidate &c : candidates)
-      c.is_direct = with_explicit;
-  }
+    const size_t first = candidates.size();
+    addCandidates(nested, constructors, NodeId::None, args, {}, is_direct, candidates);
+    for (size_t i = first; i != candidates.size(); ++i)
+      candidates[i].is_direct = is_direct;
+  };
+  if (!to->isReference())
+    add_constructors(with_explicit);
+  // Whether a function gives an lvalue of the type, which an rvalue reference does not bind to.
+  bool is_left_out = false;
   if (n.type->isRecord() && u.decls.complete(as<Class>(*n.type->record))) {
     SmallVector<Decl *> functions;
     collectConversions(cx, *n.type->record, functions);
@@ -588,8 +595,10 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       const bool is_bound = to->isReference() && isReferenceCompatible(target, value);
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        if (to->isLValueReference() ? !gives_lvalue : gives_lvalue && !value->isFunction())
+        if (to->isLValueReference() ? !gives_lvalue : gives_lvalue && !value->isFunction()) {
+          is_left_out |= isReferenceRelated(target, value);
           continue;
+        }
         // As in clang, those for a temporary with a converted value compete with the others.
         if (!is_bound && (!target->isScalar() || (type->isReference() && isReferenceRelated(target, value)) ||
                           (to->isLValueReference() && topQuals(target) != QualType::Const)))
@@ -620,6 +629,11 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       candidates.push_back(std::move(c));
     }
   }
+  if (candidates.empty() && !is_left_out)
+    return result;
+  // They also compete with functions for the temporary that a reference binds to.
+  if (to->kind == TypeKind::RValueReference)
+    add_constructors(/*is_direct=*/false);
   if (candidates.empty())
     return result;
   bool is_ambiguous = false;
