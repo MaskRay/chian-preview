@@ -894,7 +894,9 @@ void References::send() {
     const Scope *const s = d.symbol ? d.symbol->scope : nullptr;
     if (d.kind == DeclTreeKind::Function && s && s->kind == Scope::Class)
       for (const MemberInitTree &m : as<FunctionTree>(&d)->inits)
-        if (const Symbol *const field = m.name->isQualified() || m.name->has_args ? nullptr : s->findKnown(m.name->id);
+        // A member of an anonymous union is a using-declaration in the class.
+        if (const Symbol *const field =
+                targetOf(m.name->isQualified() || m.name->has_args ? nullptr : s->findKnown(m.name->id));
             field && field->kind == SymbolKind::Field)
           members[m.name] = {field, 0}, roles[m.name] |= Reference::Write;
     return true;

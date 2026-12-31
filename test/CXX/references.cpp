@@ -222,6 +222,9 @@ struct Runs { void operator()(int); };
 struct Points { Runs &operator*() const; };
 void runs(Points d) { (*d)(1); }
 
+// The parameter of the constructor does not hide a member of an anonymous union in its initializer.
+struct Either { Either(int data) : data(data) {} union { int data; long other; }; };
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -514,4 +517,7 @@ void runs(Points d) { (*d)(1); }
 // CHECK-NEXT: 223:24: operator* -> 222:23 [call] in 223:6
 // CHECK-NEXT: 223:25: d -> 223:18 in 223:6
 // CHECK-NEXT: 223:27: operator() -> 221:20 [call] in 223:6
+// CHECK-NEXT: 226:17: Either -> 226:8 in 226:8
+// CHECK-NEXT: 226:36: data -> 226:62 [write] in 226:17
+// CHECK-NEXT: 226:41: data -> 226:28 [read] in 226:17
 // CHECK-NOT: {{.}}
