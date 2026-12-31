@@ -23,6 +23,12 @@ static bool parseStandard(std::string_view name, LangOptions &lang) {
       {"c++2a", LangOptions::CXX20}, {"c++23", LangOptions::CXX23}, {"c++2b", LangOptions::CXX23},
       {"c++26", LangOptions::CXX26}, {"c++2c", LangOptions::CXX26},
   };
+  static constexpr std::pair<std::string_view, std::string_view> of_iso[] = {
+      {"iso9899:1999", "c99"}, {"iso9899:2011", "c11"}, {"iso9899:2017", "c17"},
+      {"iso9899:2018", "c17"}, {"iso9899:2024", "c23"}};
+  for (const auto &[iso, own] : of_iso)
+    if (name == iso)
+      name = own;
   lang.gnu = name.starts_with("gnu");
   std::string plain = lang.gnu ? "c" + std::string(name.substr(3)) : std::string(name);
   for (auto [n, standard] : names)
@@ -132,6 +138,31 @@ static bool isIgnored(std::string_view arg) {
       "-fvisibility-inlines-hidden",
       "-fno-visibility-inlines-hidden",
       "-fno-semantic-interposition",
+      // What clang does without them.
+      "-fdelete-null-pointer-checks",
+      "-felide-constructors",
+      "-finline",
+      "-fno-fast-math",
+      "-fno-finite-math-only",
+      "-fno-merge-all-constants",
+      "-fno-rounding-math",
+      "-fno-short-enums",
+      "-fno-stack-check",
+      "-fno-stack-clash-protection",
+      "-fno-unsafe-math-optimizations",
+      "-foptimize-sibling-calls",
+      "-fplt",
+      "-fsigned-zeros",
+      "-fstrict-overflow",
+      "-fthreadsafe-statics",
+      "-fzero-initialized-in-bss",
+      "-fcf-protection=none",
+      "-mfxsr",
+      "-mmmx",
+      "-mno-avx",
+      "-mred-zone",
+      "-msse",
+      "-msse2",
       "-fno-lto",
       "-fno-unroll-loops",
       "-funroll-loops",
@@ -381,7 +412,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fwrapv", parser.wrapv);
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
       flag("-fomit-frame-pointer", omits_frame_pointer);
-      predefine.no_inline |= arg == "-fno-inline";
+      if (arg == "-finline" || arg == "-fno-inline")
+        predefine.no_inline = arg == "-fno-inline";
       flag("-fmath-errno", predefine.math_errno);
       if (arg.ends_with("omit-leaf-frame-pointer"))
         omits_leaf_frame_pointer = arg == "-momit-leaf-frame-pointer";

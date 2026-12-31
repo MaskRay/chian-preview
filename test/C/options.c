@@ -1,9 +1,12 @@
 // Options that change the meaning of code, and those that lamvil leaves to clang.
 // RUN: lamvil -fno-clang -O1 -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,NSW
+// Those that say what holds without them.
+// RUN: lamvil -fno-clang -std=iso9899:2024 -msse2 -fstrict-overflow -fno-fast-math -O1 -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,NSW
 // RUN: lamvil -fno-clang -std=c23 -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=C23
 // RUN: lamvil -fno-clang -O1 -fwrapv -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,WRAP
 // RUN: lamvil -fno-clang -O2 -fno-inline -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NOINLINE --implicit-check-not=always
-// RUN: lamvil -E -dM -O2 -fno-inline %s | grep '__NO_INLINE__ 1'
+// RUN: echo __NO_INLINE__ | lamvil -fno-clang -E -P -O2 -fno-inline -x c - | grep -x 1
+// RUN: echo __NO_INLINE__ | lamvil -fno-clang -E -P -O2 -fno-inline -finline -x c - | grep -x __NO_INLINE__
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
 // RUN: lamvil -fno-clang -O2 --target=arm64-apple-macosx15 -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
 // RUN: lamvil -E -dM -fno-math-errno %s | grep '__NO_MATH_ERRNO__ 1'
