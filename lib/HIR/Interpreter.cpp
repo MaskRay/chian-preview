@@ -207,13 +207,13 @@ bool Interpreter::isUsable(const Variable &v) const {
   return is_folding || is_gnu_folding || (reads_const && v.type->isInteger());
 }
 
-// The object may be read or written if it returns true.
 bool Interpreter::isInObject(const Place &p, QualType type) {
   const ConstantObject &o = *p.object;
   return o.kind == ConstantObject::Foreign || (p.offset >= 0 && (!o.size || uint64_t(p.offset) < o.size)) ||
          !sizeOf(type);
 }
 
+// The object may be read or written if it returns true.
 bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc loc) {
   ConstantObject &o = *p.object;
   if (o.kind == ConstantObject::Function || o.kind == ConstantObject::VTable || o.kind == ConstantObject::TypeInfo)
