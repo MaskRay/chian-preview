@@ -183,14 +183,15 @@ void SROA::makePartitions(Func &f, std::span<const Slice> s) {
 // be made so.
 bool SROA::canPromote(Func &f, Partition &p, std::span<const Slice> s) {
   bool stores_vector = false;
-  p.has_elements = false, p.written = 0;
+  p.has_elements = false;
+  p.written = 0;
   for (const Slice &x : s) {
     if (x.end <= p.begin || x.begin >= p.end)
       continue;
     const Op &def = f[x.op];
-    if (def.opc != Opcode::Load)
-      for (uint32_t i = std::max(x.begin, p.begin); i != std::min(x.end, p.end) && i - p.begin < 8; ++i)
-        p.written |= 0xffull << 8 * (i - p.begin);
+    const uint32_t from = 8 * (std::max(x.begin, p.begin) - p.begin), to = 8 * (std::min(x.end, p.end) - p.begin);
+    if (def.opc != Opcode::Load && from < 64)
+      p.written |= lowBits(std::min(to, 64u)) & ~lowBits(from);
     if (def.opc == Opcode::Call && (x.begin > p.begin || x.end < p.end))
       return false;
     const TypeInfo &t = m.types[p.type];
@@ -327,14 +328,13 @@ void SROA::rewriteElement(Func &f, const Slice &s, const Partition &p) {
       OpId v = shift ? binary(Opcode::LShr, whole, shift) : whole;
       f.replaceAllUses(op, f.insert(op, Opcode::Trunc, element, 0, {v}));
     } else {
-      const uint64_t rest = p.written & ~(lowBits(m.types[element].bits) << shift);
       // Poison in one part must not reach the others.
       OpId v = f.operand(op, 0);
       v = f.insert(op, Opcode::Freeze, element, 0, {v});
       v = f.insert(op, Opcode::ZExt, p.type, 0, {v});
       if (shift)
         v = binary(Opcode::Shl, v, shift);
-      if (rest) {
+      if (const uint64_t rest = p.written & ~(lowBits(m.types[element].bits) << shift)) {
         whole = f.insert(op, Opcode::Freeze, p.type, 0, {whole});
         v = f.insert(op, Opcode::Or, p.type, 0, {binary(Opcode::And, whole, rest), v});
       }

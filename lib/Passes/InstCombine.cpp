@@ -123,31 +123,34 @@ uint64_t InstCombine::possibleBits(const Func &f, OpId v, unsigned depth) const 
   }
 }
 
-// Whether the integer `v` is not negative as a signed number, if the phis in
-// `assumed` are not: each iteration computes them from earlier ones.
+// Whether the integer `v` is not negative if the phis in `assumed` were not in
+// earlier iterations.
 bool InstCombine::isNonNegative(const Func &f, OpId v, const Assumed *assumed, unsigned depth) const {
   const Op &def = f[v];
   for (const Assumed *a = assumed; a; a = a->next)
     if (a->phi == v)
       return true;
-  const bool is_clear = !(possibleBits(f, v, depth) >> (width(f, v) - 1) & 1);
-  if (is_clear || depth == max_depth)
-    return is_clear;
+  if (!(possibleBits(f, v, depth) >> (width(f, v) - 1) & 1))
+    return true;
+  if (depth == max_depth)
+    return false;
   auto operand = [&](uint32_t i) { return isNonNegative(f, f.operand(v, i), assumed, depth + 1); };
   switch (def.opc) {
   case Opcode::Phi: {
-    if (def.numOperands() > 4)
-      return false;
     const Assumed all{v, assumed};
-    return std::ranges::all_of(f.operands(v), [&](OpId x) { return isNonNegative(f, x, &all, depth + 1); });
+    return def.numOperands() <= 4 &&
+           std::ranges::all_of(f.operands(v), [&](OpId x) { return isNonNegative(f, x, &all, depth + 1); });
   }
   case Opcode::Add:
   case Opcode::Mul:
-    return def.flags & NSW && operand(0) && operand(1);
+    return (def.flags & NSW) && operand(0) && operand(1);
   case Opcode::Shl:
-    return def.flags & NSW && operand(0);
+    return (def.flags & NSW) && operand(0);
   case Opcode::SDiv:
     return operand(0) && operand(1);
+  case Opcode::UDiv:
+  case Opcode::URem:
+  case Opcode::LShr:
   case Opcode::SRem:
   case Opcode::AShr:
     return operand(0);

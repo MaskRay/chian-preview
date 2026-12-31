@@ -134,7 +134,7 @@ class SROA : Pass {
     // bytes of the integer.
     bool promotable, has_type, is_read, has_elements;
     OpId new_alloca;
-    // The bits of the first 8 bytes that some op writes. The others have no value to keep.
+    // The bits that some access writes, of the first 64.
     uint64_t written = 0;
   };
 
