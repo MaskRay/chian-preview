@@ -23,6 +23,8 @@ public:
   bool with_declarations = false;
   // With them, if it is set: called for each declaration.
   std::function<void(const DeclTree &)> declaration;
+  // The function or class whose names are walked.
+  const DeclTree *container = nullptr;
 
   void walk(const NameTree *n) {
     if (!n)
@@ -160,8 +162,10 @@ public:
     const FunctionTree *f = l.call ? l.call : l.call_template ? as<FunctionTree>(l.call_template->pattern) : nullptr;
     if (l.call_template && isInside())
       walk(l.call_template->params), walk(l.call_template->requires_clause);
-    if (f && isInside())
+    if (f && isInside()) {
+      is_lambda_call = true;
       return walk(f);
+    }
     if (f)
       walk(f->type), walk(f->body);
   }
@@ -207,6 +211,15 @@ public:
     }
   }
   void walkInner(const DeclTree *d) {
+    // What is in the head of a template is of what it declares, and what is in a lambda of the function around it.
+    const DeclTree *const of = d->kind == DeclTreeKind::Template ? as<TemplateTree>(d)->pattern : d;
+    const bool is_container = !std::exchange(is_lambda_call, false) && of &&
+                              (of->kind == DeclTreeKind::Class || of->kind == DeclTreeKind::Function) && d->symbol;
+    const DeclTree *const outer = std::exchange(container, is_container ? d : container);
+    walkBody(d);
+    container = outer;
+  }
+  void walkBody(const DeclTree *d) {
     switch (d->kind) {
     case DeclTreeKind::Class:
       for (const BaseTree &b : as<ClassTree>(d)->bases)
@@ -281,6 +294,8 @@ public:
 
 private:
   bool is_in_expression = false;
+  // The function that is walked next is the operator() of a lambda.
+  bool is_lambda_call = false;
   bool isInside() const { return !with_expansions || with_declarations; }
 
   void finish(bool is_full, std::span<const ExprTree *const> list) {

@@ -500,12 +500,22 @@ public:
     if (options.any() && !sources.isSystem(f.loc))
       hir::findWarnings(f, body, options, warnings);
   }
-  void refer(SourceLoc loc, const Identifier &name, SourceLoc declared) override {
-    if (sources.isSystem(loc))
+  void refer(const hir::Reference &r) override {
+    if (sources.isSystem(r.loc))
       return;
-    const PresumedLoc from = sources.presumed(loc), to = sources.presumed(declared);
-    printf("%s:%u:%u: %s -> %s:%u:%u\n", std::string(from.file).c_str(), from.line, from.column,
-           std::string(name.name).c_str(), std::string(to.file).c_str(), to.line, to.column);
+    auto place = [&](SourceLoc loc) {
+      const PresumedLoc p = sources.presumed(loc);
+      return std::string(p.file) + ':' + std::to_string(p.line) + ':' + std::to_string(p.column);
+    };
+    static constexpr std::string_view names[] = {"call", "read", "write", "address", "base"};
+    std::string roles;
+    for (size_t i = 0; i != std::size(names); ++i)
+      if (r.roles & 1u << i)
+        roles += (roles.empty() ? " [" : " ") + std::string(names[i]);
+    if (!roles.empty())
+      roles += ']';
+    printf("%s: %s -> %s%s%s\n", place(r.loc).c_str(), std::string(r.name->name).c_str(), place(r.declared).c_str(),
+           roles.c_str(), r.container ? (" in " + place(r.container)).c_str() : "");
   }
   void define(const hir::Function &f, const hir::Body &body) override {
     lowering.define(f, body);

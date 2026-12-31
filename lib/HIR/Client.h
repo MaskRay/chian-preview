@@ -46,6 +46,19 @@ struct TranslationUnit {
   std::string name;
 };
 
+// A name in the source that means a declaration.
+struct Reference {
+  // What the name does there, as clang's index has it.
+  enum Role : uint8_t { Call = 1, Read = 2, Write = 4, Address = 8, Base = 16 };
+  // The name, and the first declaration of what it means or the definition of a class.
+  SourceLoc loc = 0, declared = 0;
+  // The function or else the class that the name is in, by the place that references to it have; 0 at file scope.
+  // Lambdas, variables and fields are no containers: what is in them is in the function or class around them.
+  SourceLoc container = 0;
+  const Identifier *name = nullptr;
+  uint8_t roles = 0;
+};
+
 // What becomes of the definitions. A body is only valid during the call unless Function::body has it.
 class Client {
 public:
@@ -63,9 +76,8 @@ public:
   // Each body, also of functions that are never used.
   virtual void check(const Function &, const Body &) {}
   virtual void define(const Function &f, const Body &body) = 0;
-  // A name in the source, and where the first declaration of what it means is, or the definition of a class. In the
-  // end, in the order of the source.
-  virtual void refer(SourceLoc /*loc*/, const Identifier & /*name*/, SourceLoc /*declared*/) {}
+  // In the end, in the order of the source.
+  virtual void refer(const Reference &) {}
   // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
   virtual void disableContraction() {}
   // Something in what was defined is not supported: another compiler takes the file.

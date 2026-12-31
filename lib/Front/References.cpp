@@ -1,8 +1,12 @@
 //===- References.cpp - What each name in the source means ----------------===//
 #include "Front/References.h"
+#include "Front/Initialization.h"
 #include "Front/Parser.h"
+#include <tuple>
 
 namespace lamvil::front {
+using hir::Reference;
+
 constexpr unsigned max_steps = 64;
 
 static const TypeTree *withoutReference(const TypeTree *t) {
@@ -163,22 +167,28 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
     c = {locOf(d), is_guess};
 }
 
-void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared) {
-  if (declared && declared != loc)
-    found.push({loc, declared, name});
+void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles) {
+  if (!declared || declared == loc)
+    return;
+  const DeclTree *const c = container ? *container : nullptr;
+  found.push({loc, declared, c ? declarationOf(*c->symbol) : 0, name, roles});
 }
 
-void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask) {
+void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles) {
   const auto it = choices.find({loc, n.id});
   // An instance knows which function a name means, but its class can be a specialization that has other members.
   const bool is_overloaded = !s || (s->prev && declaresFunction(*s)) || s->kind == SymbolKind::Set;
   const bool is_open = !is_overloaded && !n.symbol && mask & ~UsesFrame;
   const bool is_chosen = it != choices.end() && !is_open && (!it->second.is_guess || !n.symbol);
-  add(loc, n.id, is_chosen ? it->second.declared : s ? declarationOf(*s) : 0);
+  // What names a class in another way is not the base, except a member of an unknown class.
+  if (s && ((s->kind == SymbolKind::Typedef && !(n.isQualified() && mask & ~UsesFrame)) ||
+            s->kind == SymbolKind::TypeParam))
+    roles &= ~Reference::Base;
+  add(loc, n.id, is_chosen ? it->second.declared : s ? declarationOf(*s) : 0, roles);
 }
 
 // The function that an operator calls, unless that depends on the types of an instance.
-void References::addOperator(const ExprTree &e, uint32_t base) {
+bool References::addOperator(const ExprTree &e, uint32_t base) {
   uint32_t at = e.extent.at;
   // Null: the one that is there.
   const Identifier *wanted = nullptr;
@@ -194,23 +204,25 @@ void References::addOperator(const ExprTree &e, uint32_t base) {
   case ExprKind::Call:
     // Both calls in f(1)(2) are at the place of f.
     if (e.a()->kind == ExprKind::Call)
-      return;
+      return false;
     wanted = u.lookup.special("operator()"), at = e.a()->extent.last + 1;
     break;
   case ExprKind::Member:
     wanted = u.lookup.special("operator->"), at = e.a()->extent.last + 1;
     break;
   default:
-    return;
+    return false;
   }
   if (e.mask & ~UsesFrame)
-    return;
+    return false;
   const SourceLoc loc = u.tokens[base + e.extent.at].loc;
+  bool is_found = false;
   for (auto it = choices.lower_bound({loc, nullptr}); it != choices.end() && it->first.first == loc; ++it)
     // No conversion function and no operator new.
     if (const Identifier *id = it->first.second;
         wanted ? id == wanted : id->name.starts_with("operator") && id->name[8] != ' ')
-      add(u.tokens[base + at].loc, id, it->second.declared);
+      add(u.tokens[base + at].loc, id, it->second.declared, Reference::Call), is_found = true;
+  return is_found;
 }
 
 // Others than the first one name that, and constructors and destructors their class.
@@ -235,12 +247,22 @@ void References::send() {
   walker.with_declarations = true;
   // Names whose place says where to look for them, with the masks of what is in front of them.
   std::unordered_map<const NameTree *, std::pair<const Symbol *, DepthMask>> members;
+  // What the expression or declaration around a name says about it.
+  std::unordered_map<const NameTree *, uint8_t> roles;
+  auto mark = [&](const ExprTree *e, uint8_t role) {
+    while (e->kind == ExprKind::Paren || e->kind == ExprKind::Cast || e->kind == ExprKind::NamedCast)
+      e = e->a();
+    if (e->kind == ExprKind::Name || e->kind == ExprKind::Member)
+      roles[e->name] |= role;
+  };
+  container = &walker.container;
   walker.name = [&](const NameTree &n) {
     num_steps = max_steps;
     const auto it = members.find(&n);
     const auto [s, mask] = it != members.end() ? it->second : std::pair(symbolOf(n), n.mask);
+    const auto role = roles.find(&n);
     if (n.id)
-      addName(loc(n.extent), n, s, mask);
+      addName(loc(n.extent), n, s, mask, role != roles.end() ? role->second : 0);
   };
   walker.expression = [&](const ExprTree &e) {
     num_steps = max_steps;
@@ -251,25 +273,46 @@ void References::send() {
     } else if (e.kind == ExprKind::Member && !e.name->symbol && !e.name->scope()) {
       members[e.name] = {memberOf(e), e.mask};
     }
-    addOperator(e, base);
+    // An object that has an operator() is not itself called.
+    if (!addOperator(e, base) && e.kind == ExprKind::Call)
+      mark(e.a(), Reference::Call);
+    else if (e.kind == ExprKind::Binary && Overloading::isAssignment(e.op))
+      mark(e.a(), e.op == Tok::Equal ? Reference::Write : Reference::Read | Reference::Write);
+    else if ((e.kind == ExprKind::Unary || e.kind == ExprKind::Postfix) &&
+             (e.op == Tok::PlusPlus || e.op == Tok::MinusMinus))
+      mark(e.a(), Reference::Read | Reference::Write);
+    else if (e.kind == ExprKind::Unary && e.op == Tok::Amp)
+      mark(e.a(), Reference::Address);
     return true;
   };
   walker.declaration = [&](const DeclTree &d) {
     addDeclaration(d);
+    if (d.kind == DeclTreeKind::Class)
+      for (const BaseTree &b : as<ClassTree>(&d)->bases)
+        if (b.type && b.type->kind == TypeTreeKind::Name)
+          roles[b.type->name] |= Reference::Base;
     const Scope *const s = d.symbol ? d.symbol->scope : nullptr;
     if (d.kind == DeclTreeKind::Function && s && s->kind == Scope::Class)
       for (const MemberInitTree &m : as<FunctionTree>(&d)->inits)
         if (const Symbol *const field = m.name->isQualified() || m.name->has_args ? nullptr : s->findKnown(m.name->id);
             field && field->kind == SymbolKind::Field)
-          members[m.name] = {field, 0};
+          members[m.name] = {field, 0}, roles[m.name] |= Reference::Write;
   };
   for (const auto &[first, n] : names)
     base = first, walker.walk(n);
   for (const DeclTree *t : trees)
     base = t->base, walker.walk(t);
-  std::ranges::sort(found);
-  found.shrink(uint32_t(std::ranges::unique(found).begin() - found.begin()));
+  auto key = [](const Reference &r) { return std::tuple(r.loc, r.declared, r.name); };
+  // A type in front of several declarators is in the first function.
+  std::ranges::stable_sort(found, {}, key);
+  uint32_t n = 0;
   for (const Reference &r : found)
-    u.client.refer(r.loc, *r.name, r.declared);
+    if (n && key(found[n - 1]) == key(r))
+      found[n - 1].roles |= r.roles;
+    else
+      found[n++] = r;
+  found.shrink(n);
+  for (const Reference &r : found)
+    u.client.refer(r);
 }
 } // namespace lamvil::front

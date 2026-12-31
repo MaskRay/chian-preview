@@ -64,101 +64,149 @@ template <class T> int operators(Number n, T t) {
 // What is known of a parameter is its default argument.
 template <class T, class Items = Box<T, 1>> int defaults(Items items) { return items.size() + items.m; }
 
+// What a name does where it stands, also through parentheses; not what the expression around it points to.
+template <class T> void roles(Number *n, int i, T t) {
+  Pair s, *q = &s;
+  (s.first) = i;
+  q->second += 1, ++i, i--;
+  int *a = &s.second;
+  *a = t.value = 0;
+}
+
+// A base by its own name, not by an alias or a parameter.
+using Same = Pair;
+template <class T> struct Bases : Same, T {};
+template <class T> struct Traits { using type = T; };
+template <class T> struct Dependent : Traits<T>::type {};
+
+
+// A lambda is in the function around it. That of a variable or a field is in none, or in the class.
+int global = [](int q) { return q; }(1);
+struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
 // CHECK-NEXT: 13:11: ns -> 3:11
-// CHECK-NEXT: 14:40: Base -> 4:8
-// CHECK-NEXT: 15:3: T -> 14:17
-// CHECK-NEXT: 16:3: Box -> 14:34
-// CHECK-NEXT: 16:7: T -> 14:17
-// CHECK-NEXT: 16:18: value -> 15:5
-// CHECK-NEXT: 16:24: value -> 16:9
-// CHECK-NEXT: 17:3: T -> 14:17
-// CHECK-NEXT: 18:23: N -> 14:24
-// CHECK-NEXT: 18:27: m -> 5:7
-// CHECK-NEXT: 20:27: U -> 20:17
+// CHECK-NEXT: 14:40: Base -> 4:8 [base] in 14:34
+// CHECK-NEXT: 15:3: T -> 14:17 in 14:34
+// CHECK-NEXT: 16:3: Box -> 14:34 in 14:34
+// CHECK-NEXT: 16:7: T -> 14:17 in 16:3
+// CHECK-NEXT: 16:18: value -> 15:5 [write] in 16:3
+// CHECK-NEXT: 16:24: value -> 16:9 in 16:3
+// CHECK-NEXT: 17:3: T -> 14:17 in 17:6
+// CHECK-NEXT: 18:23: N -> 14:24 in 18:7
+// CHECK-NEXT: 18:27: m -> 5:7 in 18:7
+// CHECK-NEXT: 20:27: U -> 20:17 in 17:6
 // CHECK-NEXT: 20:30: Box -> 14:34
 // CHECK-NEXT: 20:34: U -> 20:17
 // CHECK-NEXT: 20:37: M -> 20:24
 // CHECK-NEXT: 20:41: data -> 17:6
-// CHECK-NEXT: 20:58: value -> 15:5
+// CHECK-NEXT: 20:58: value -> 15:5 [address] in 17:6
 // CHECK-NEXT: 22:17: ns -> 3:11
-// CHECK-NEXT: 25:11: Small -> 11:28
-// CHECK-NEXT: 25:30: T -> 25:17
-// CHECK-NEXT: 25:35: Base -> 4:8
-// CHECK-NEXT: 25:44: Box -> 14:34
-// CHECK-NEXT: 25:48: T -> 25:17
-// CHECK-NEXT: 26:3: b -> 25:41
-// CHECK-NEXT: 26:5: f -> 7:8
-// CHECK-NEXT: 27:3: b -> 25:41
-// CHECK-NEXT: 27:5: f -> 8:8
-// CHECK-NEXT: 28:3: t -> 25:32
-// CHECK-NEXT: 29:17: box -> 25:54
-// CHECK-NEXT: 29:21: data -> 17:6
-// CHECK-NEXT: 30:10: box -> 25:54
-// CHECK-NEXT: 30:14: size -> 18:7
-// CHECK-NEXT: 30:23: box -> 25:54
-// CHECK-NEXT: 30:27: m -> 5:7
-// CHECK-NEXT: 30:31: y -> 29:12
-// CHECK-NEXT: 32:37: Box -> 14:34
-// CHECK-NEXT: 32:41: T -> 32:17
-// CHECK-NEXT: 33:28: size -> 18:7
-// CHECK-NEXT: 33:37: Box -> 14:34
-// CHECK-NEXT: 33:41: T -> 32:17
-// CHECK-NEXT: 33:48: m -> 5:7
+// CHECK-NEXT: 25:11: Small -> 11:28 in 25:24
+// CHECK-NEXT: 25:30: T -> 25:17 in 25:24
+// CHECK-NEXT: 25:35: Base -> 4:8 in 25:24
+// CHECK-NEXT: 25:44: Box -> 14:34 in 25:24
+// CHECK-NEXT: 25:48: T -> 25:17 in 25:24
+// CHECK-NEXT: 26:3: b -> 25:41 in 25:24
+// CHECK-NEXT: 26:5: f -> 7:8 [call] in 25:24
+// CHECK-NEXT: 27:3: b -> 25:41 in 25:24
+// CHECK-NEXT: 27:5: f -> 8:8 [call] in 25:24
+// CHECK-NEXT: 28:3: t -> 25:32 in 25:24
+// CHECK-NEXT: 29:17: box -> 25:54 in 25:24
+// CHECK-NEXT: 29:21: data -> 17:6 [call] in 25:24
+// CHECK-NEXT: 30:10: box -> 25:54 in 25:24
+// CHECK-NEXT: 30:14: size -> 18:7 [call] in 25:24
+// CHECK-NEXT: 30:23: box -> 25:54 in 25:24
+// CHECK-NEXT: 30:27: m -> 5:7 in 25:24
+// CHECK-NEXT: 30:31: y -> 29:12 in 25:24
+// CHECK-NEXT: 32:37: Box -> 14:34 [base] in 32:27
+// CHECK-NEXT: 32:41: T -> 32:17 in 32:27
+// CHECK-NEXT: 33:28: size -> 18:7 [call] in 33:7
+// CHECK-NEXT: 33:37: Box -> 14:34 in 33:7
+// CHECK-NEXT: 33:41: T -> 32:17 in 33:7
+// CHECK-NEXT: 33:48: m -> 5:7 in 33:7
 // CHECK-NEXT: 35:51: Box -> 14:34
 // CHECK-NEXT: 35:55: T -> 35:17
 // CHECK-NEXT: 35:62: Box -> 14:34
 // CHECK-NEXT: 35:69: value -> 15:5
-// CHECK-NEXT: 40:3: Pair -> 37:8
-// CHECK-NEXT: 40:11: first -> 37:19
-// CHECK-NEXT: 40:23: second -> 37:26
-// CHECK-NEXT: 41:7: Base -> 4:8
-// CHECK-NEXT: 41:24: Base -> 4:8
-// CHECK-NEXT: 41:30: m -> 5:7
-// CHECK-NEXT: 42:27: one -> 38:16
-// CHECK-NEXT: 43:41: n -> 43:18
-// CHECK-NEXT: 43:45: k -> 43:29
-// CHECK-NEXT: 43:49: p -> 40:8
-// CHECK-NEXT: 43:51: first -> 37:19
-// CHECK-NEXT: 44:10: add -> 43:8
-// CHECK-NEXT: 44:13: operator() -> 43:24
-// CHECK-NEXT: 44:21: Box -> 14:34
-// CHECK-NEXT: 49:3: Number -> 48:8
-// CHECK-NEXT: 49:20: Number -> 48:8
-// CHECK-NEXT: 50:3: Number -> 48:8
-// CHECK-NEXT: 52:3: Pair -> 37:8
-// CHECK-NEXT: 55:1: Number -> 48:8
-// CHECK-NEXT: 55:18: Number -> 48:8
-// CHECK-NEXT: 56:34: Number -> 48:8
-// CHECK-NEXT: 56:44: T -> 56:17
-// CHECK-NEXT: 57:3: operator- -> 55:8
-// CHECK-NEXT: 57:4: n -> 56:41
-// CHECK-NEXT: 57:6: operator+ -> 49:10
-// CHECK-NEXT: 57:8: n -> 56:41
-// CHECK-NEXT: 58:3: operator++ -> 50:11
-// CHECK-NEXT: 58:5: n -> 56:41
-// CHECK-NEXT: 58:8: n -> 56:41
-// CHECK-NEXT: 58:9: operator++ -> 50:25
-// CHECK-NEXT: 59:3: t -> 56:46
-// CHECK-NEXT: 59:7: n -> 56:41
-// CHECK-NEXT: 60:3: operator""_n -> 55:27
-// CHECK-NEXT: 60:7: operator+ -> 49:10
-// CHECK-NEXT: 60:9: n -> 56:41
-// CHECK-NEXT: 61:10: n -> 56:41
-// CHECK-NEXT: 61:14: n -> 56:41
-// CHECK-NEXT: 61:15: operator[] -> 51:7
-// CHECK-NEXT: 61:21: n -> 56:41
-// CHECK-NEXT: 61:22: operator() -> 51:24
-// CHECK-NEXT: 61:28: n -> 56:41
-// CHECK-NEXT: 61:29: operator-> -> 52:9
-// CHECK-NEXT: 61:31: first -> 37:19
-// CHECK-NEXT: 65:34: Box -> 14:34
-// CHECK-NEXT: 65:38: T -> 65:17
-// CHECK-NEXT: 65:58: Items -> 65:26
-// CHECK-NEXT: 65:80: items -> 65:64
-// CHECK-NEXT: 65:86: size -> 18:7
-// CHECK-NEXT: 65:95: items -> 65:64
-// CHECK-NEXT: 65:101: m -> 5:7
+// CHECK-NEXT: 40:3: Pair -> 37:8 in 39:5
+// CHECK-NEXT: 40:11: first -> 37:19 in 39:5
+// CHECK-NEXT: 40:23: second -> 37:26 in 39:5
+// CHECK-NEXT: 41:7: Base -> 4:8 in 39:5
+// CHECK-NEXT: 41:24: Base -> 4:8 in 39:5
+// CHECK-NEXT: 41:30: m -> 5:7 [address] in 39:5
+// CHECK-NEXT: 42:27: one -> 38:16 in 39:5
+// CHECK-NEXT: 43:41: n -> 43:18 in 39:5
+// CHECK-NEXT: 43:45: k -> 43:29 in 39:5
+// CHECK-NEXT: 43:49: p -> 40:8 in 39:5
+// CHECK-NEXT: 43:51: first -> 37:19 in 39:5
+// CHECK-NEXT: 44:10: add -> 43:8 in 39:5
+// CHECK-NEXT: 44:13: operator() -> 43:24 [call] in 39:5
+// CHECK-NEXT: 44:21: Box -> 14:34 in 39:5
+// CHECK-NEXT: 49:3: Number -> 48:8 in 49:10
+// CHECK-NEXT: 49:20: Number -> 48:8 in 49:10
+// CHECK-NEXT: 50:3: Number -> 48:8 in 50:11
+// CHECK-NEXT: 52:3: Pair -> 37:8 in 52:9
+// CHECK-NEXT: 55:1: Number -> 48:8 in 55:8
+// CHECK-NEXT: 55:18: Number -> 48:8 in 55:8
+// CHECK-NEXT: 56:34: Number -> 48:8 in 56:24
+// CHECK-NEXT: 56:44: T -> 56:17 in 56:24
+// CHECK-NEXT: 57:3: operator- -> 55:8 [call] in 56:24
+// CHECK-NEXT: 57:4: n -> 56:41 in 56:24
+// CHECK-NEXT: 57:6: operator+ -> 49:10 [call] in 56:24
+// CHECK-NEXT: 57:8: n -> 56:41 in 56:24
+// CHECK-NEXT: 58:3: operator++ -> 50:11 [call] in 56:24
+// CHECK-NEXT: 58:5: n -> 56:41 [read write] in 56:24
+// CHECK-NEXT: 58:8: n -> 56:41 [read write] in 56:24
+// CHECK-NEXT: 58:9: operator++ -> 50:25 [call] in 56:24
+// CHECK-NEXT: 59:3: t -> 56:46 in 56:24
+// CHECK-NEXT: 59:7: n -> 56:41 in 56:24
+// CHECK-NEXT: 60:3: operator""_n -> 55:27 [call] in 56:24
+// CHECK-NEXT: 60:7: operator+ -> 49:10 [call] in 56:24
+// CHECK-NEXT: 60:9: n -> 56:41 in 56:24
+// CHECK-NEXT: 61:10: n -> 56:41 in 56:24
+// CHECK-NEXT: 61:14: n -> 56:41 in 56:24
+// CHECK-NEXT: 61:15: operator[] -> 51:7 [call] in 56:24
+// CHECK-NEXT: 61:21: n -> 56:41 in 56:24
+// CHECK-NEXT: 61:22: operator() -> 51:24 [call] in 56:24
+// CHECK-NEXT: 61:28: n -> 56:41 in 56:24
+// CHECK-NEXT: 61:29: operator-> -> 52:9 [call] in 56:24
+// CHECK-NEXT: 61:31: first -> 37:19 in 56:24
+// CHECK-NEXT: 65:34: Box -> 14:34 in 65:49
+// CHECK-NEXT: 65:38: T -> 65:17 in 65:49
+// CHECK-NEXT: 65:58: Items -> 65:26 in 65:49
+// CHECK-NEXT: 65:80: items -> 65:64 in 65:49
+// CHECK-NEXT: 65:86: size -> 18:7 [call] in 65:49
+// CHECK-NEXT: 65:95: items -> 65:64 in 65:49
+// CHECK-NEXT: 65:101: m -> 5:7 in 65:49
+// CHECK-NEXT: 68:31: Number -> 48:8 in 68:25
+// CHECK-NEXT: 68:49: T -> 68:17 in 68:25
+// CHECK-NEXT: 69:3: Pair -> 37:8 in 68:25
+// CHECK-NEXT: 69:17: s -> 69:8 [address] in 68:25
+// CHECK-NEXT: 70:4: s -> 69:8 in 68:25
+// CHECK-NEXT: 70:6: first -> 37:19 [write] in 68:25
+// CHECK-NEXT: 70:15: i -> 68:46 in 68:25
+// CHECK-NEXT: 71:3: q -> 69:12 in 68:25
+// CHECK-NEXT: 71:6: second -> 37:26 [read write] in 68:25
+// CHECK-NEXT: 71:21: i -> 68:46 [read write] in 68:25
+// CHECK-NEXT: 71:24: i -> 68:46 [read write] in 68:25
+// CHECK-NEXT: 72:13: s -> 69:8 in 68:25
+// CHECK-NEXT: 72:15: second -> 37:26 [address] in 68:25
+// CHECK-NEXT: 73:4: a -> 72:8 in 68:25
+// CHECK-NEXT: 73:8: t -> 68:51 in 68:25
+// CHECK-NEXT: 77:14: Pair -> 37:8
+// CHECK-NEXT: 78:35: Same -> 77:7 in 78:27
+// CHECK-NEXT: 78:41: T -> 78:17 in 78:27
+// CHECK-NEXT: 79:49: T -> 79:17 in 79:27
+// CHECK-NEXT: 80:39: Traits -> 79:27 in 80:27
+// CHECK-NEXT: 80:46: T -> 80:17 in 80:27
+// CHECK-NEXT: 80:50: type -> 79:42 [base] in 80:27
+// CHECK-NEXT: 84:33: q -> 84:21
+// CHECK-NEXT: 84:37: operator() -> 84:16 [call]
+// CHECK-NEXT: 85:48: q -> 85:35 in 85:8
+// CHECK-NEXT: 85:60: q -> 85:35 in 85:8
+// CHECK-NEXT: 85:64: operator() -> 85:51 [call] in 85:8
+// CHECK-NEXT: 85:69: operator() -> 85:30 [call] in 85:8
+// CHECK-NEXT: 85:70: global -> 84:5 in 85:8
 // CHECK-NOT: {{.}}

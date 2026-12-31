@@ -12,16 +12,13 @@ class References {
     // Overload resolution or an instance can still say something else.
     bool is_guess = true;
   };
-  struct Reference {
-    SourceLoc loc, declared;
-    const Identifier *name;
-    auto operator<=>(const Reference &) const = default;
-  };
   Unit &u;
   // What the analysis finds: members of objects, and one of several functions. Calls that nobody wrote are at the
   // place of another name.
   std::map<std::pair<SourceLoc, const Identifier *>, Choice> choices;
-  OwnedVec<Reference> found;
+  OwnedVec<hir::Reference> found;
+  // Of the walk in send(): the function or class that it is in.
+  const DeclTree *const *container = nullptr;
 
   // What is left of the steps to find one name: the types of templates can go in circles.
   unsigned num_steps = 0;
@@ -39,10 +36,10 @@ class References {
   SourceLoc locOf(const DeclTree &t) const;
   SourceLoc locOf(const Decl &d) const;
   SourceLoc declarationOf(const Symbol &s) const;
-  void addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask);
+  void addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles);
   void addDeclaration(const DeclTree &d);
-  // `base`: what its extents count from.
-  void addOperator(const ExprTree &e, uint32_t base);
+  // `base`: what its extents count from. True if `e` calls an operator().
+  bool addOperator(const ExprTree &e, uint32_t base);
 
 public:
   // Everything that is declared in a namespace.
@@ -51,7 +48,7 @@ public:
   std::vector<std::pair<uint32_t, const NameTree *>> names;
 
   explicit References(Unit &u) : u(u) {}
-  void add(SourceLoc loc, const Identifier *name, SourceLoc declared);
+  void add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles = 0);
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
   void send();
 };
