@@ -71,14 +71,17 @@ const Symbol *References::memberOf(const ExprTree &member) {
   return memberOf(classOf(member.op == Tok::Arrow ? elementOf(object) : object), member.name->id);
 }
 
-const Symbol *References::calledBy(const Symbol *s, const ExprTree &call) {
+const Symbol *References::calledBy(const Symbol *s, const ExprTree &call, bool in_const) {
   const size_t num_args = call.list().size();
   if (std::ranges::any_of(call.list(), [](const ExprTree *a) { return a->kind == ExprKind::Expansion; }))
     return s;
-  bool is_const = false;
+  // In a const member function, *this and its members are const.
+  bool is_const = in_const;
   if (const ExprTree &callee = *call.a(); callee.kind == ExprKind::Member && callee.a()->kind != ExprKind::This) {
     const TypeTree *const object = typeOf(*callee.a());
-    is_const = isConst(callee.op == Tok::Arrow ? elementOf(object) : object);
+    const Symbol *const member = callee.a()->kind == ExprKind::Name ? symbolOf(*callee.a()->name) : nullptr;
+    is_const = isConst(callee.op == Tok::Arrow ? elementOf(object) : object) ||
+               (in_const && callee.op == Tok::Dot && member && member->kind == SymbolKind::Field);
   }
   const Symbol *best = s;
   int best_score = -1;
@@ -813,8 +816,10 @@ void References::send() {
   std::unordered_map<const NameTree *, std::pair<const Symbol *, DepthMask>> members;
   // What the expression or declaration around a name says about it.
   std::unordered_map<const NameTree *, uint8_t> roles;
-  // The calls by name in templates, by the name that is called.
-  std::unordered_map<const NameTree *, const ExprTree *> calls;
+  // By the name of its callee, a dependent call and whether a const member function has it.
+  std::unordered_map<const NameTree *, std::pair<const ExprTree *, bool>> calls;
+  // The last token of the const member function that the walk came to last.
+  uint32_t const_end = 0;
   auto mark = [&](const ExprTree *e, uint8_t role) {
     while (e->kind == ExprKind::Paren || e->kind == ExprKind::Cast || e->kind == ExprKind::NamedCast)
       e = e->a();
@@ -830,8 +835,8 @@ void References::send() {
     const auto role = roles.find(&n);
     const auto call = calls.find(&n);
     if (n.id)
-      addName(loc(n.extent), n, s, s && call != calls.end() ? calledBy(s, *call->second) : s, mask,
-              role != roles.end() ? role->second : 0);
+      addName(loc(n.extent), n, s, s && call != calls.end() ? calledBy(s, *call->second.first, call->second.second) : s,
+              mask, role != roles.end() ? role->second : 0);
   };
   walker.expression = [&](const ExprTree &e) {
     num_steps = max_steps;
@@ -845,7 +850,7 @@ void References::send() {
     }
     if (e.kind == ExprKind::Call && e.mask & ~UsesFrame &&
         (e.a()->kind == ExprKind::Name || e.a()->kind == ExprKind::Member))
-      calls[e.a()->name] = &e;
+      calls[e.a()->name] = {&e, base + e.extent.at < const_end};
     // An object that has an operator() is not itself called.
     if (!addOperator(e, base) && e.kind == ExprKind::Call)
       mark(e.a(), Reference::Call);
@@ -869,6 +874,9 @@ void References::send() {
       specializations.insert(t->pattern);
     addDeclaration(d);
     declare(d, walker.isLambdaCall());
+    if (const DeclTree *const f = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d)->pattern : &d;
+        f && f->kind == DeclTreeKind::Function && as<FunctionTree>(f)->type->function->quals & QualType::Const)
+      const_end = d.base + d.extent.last;
     if (d.kind == DeclTreeKind::Function && as<FunctionTree>(&d)->function_kind == FunctionKind::Constructor)
       constructors.insert(u.tokens[d.base + d.extent.at].loc);
     const DeclTree *const of = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d)->pattern : &d;

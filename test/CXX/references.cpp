@@ -207,6 +207,16 @@ void nests(Walked w) {
     ;
 }
 
+// In a const member function, a member and *this are const.
+template <class T> struct Cell { int pick(); int pick() const; };
+template <class T> struct Cells {
+  Cell<T> cell;
+  int picked();
+  int picked() const;
+  int lasts() const { return cell.pick() + picked(); }
+  int firsts() { return cell.pick() + picked(); }
+};
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -486,4 +496,12 @@ void nests(Walked w) {
 // CHECK-NEXT: 206:16: operator* -> 175:8 [call implicit] in 204:6
 // CHECK-NEXT: 206:16: Inner -> 202:16 [call implicit] in 204:6
 // CHECK-NEXT: 206:18: w -> 204:19 in 204:6
+// CHECK-NEXT: 213:3: Cell -> 211:27 in 212:27
+// CHECK-NEXT: 213:8: T -> 212:17 in 212:27
+// CHECK-NEXT: 216:30: cell -> 213:11 in 216:7
+// CHECK-NEXT: 216:35: pick -> 211:50 [call] in 216:7
+// CHECK-NEXT: 216:44: picked -> 215:7 [call] in 216:7
+// CHECK-NEXT: 217:25: cell -> 213:11 in 217:7
+// CHECK-NEXT: 217:30: pick -> 211:38 [call] in 217:7
+// CHECK-NEXT: 217:39: picked -> 214:7 [call] in 217:7
 // CHECK-NOT: {{.}}

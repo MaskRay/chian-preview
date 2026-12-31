@@ -78,7 +78,7 @@ class References {
   const Symbol *memberOf(const ExprTree &member);
   // Of the functions of one name, the one that the call most likely means by its number of arguments and the constness
   // of the object; `s` if none.
-  const Symbol *calledBy(const Symbol *s, const ExprTree &call);
+  const Symbol *calledBy(const Symbol *s, const ExprTree &call, bool in_const);
   const ClassTree *classOf(const Symbol *s);
   const ClassTree *classOf(const TypeTree *t);
   const TypeTree *typeOf(const Symbol *s);
