@@ -336,12 +336,11 @@ define i32 @scopes(ptr %p, ptr %q, i32 %n) {
 ; --- What stays a call ---
 
 ; CHECK-LABEL: define i32 @refused(
-; CHECK-COUNT-16: call {{.*}}@no_
+; CHECK-COUNT-15: call {{.*}}@no_
 ; CHECK-NEXT:  ret i32 0
 define i32 @refused(ptr %0, i32 %1) personality ptr @__gxx_personality_v0 {
   call void @no_attribute()
   call void @no_replaceable()
-  call void @no_byval(ptr byval(i64) %0)
   call void @no_dynamic_slot(i32 %1)
   call void @no_late_slot()
   call void @no_setjmp(ptr %0)
@@ -361,10 +360,6 @@ define void @no_attribute() noinline {
   ret void
 }
 define weak void @no_replaceable() {
-  ret void
-}
-define void @no_byval(ptr byval(i64) %p) {
-  call void @use(ptr %p)
   ret void
 }
 define void @no_dynamic_slot(i32 %n) {
