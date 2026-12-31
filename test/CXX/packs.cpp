@@ -173,7 +173,14 @@ template <class... T, class U> int behind(Box<T>..., U u) { return u * 10 + size
 int run() { return boxes<int, long>({1}, {2}, 3, 4) + three<int, long>(1, 2, {}, {4}, 0, 0) * 1000 + behind<int, char>({}, {}, 7) * 100000; }
 } // namespace written_packs
 
+// The first pack takes every written argument, also one that cannot be converted to the next pack.
+enum class Kind : unsigned long { A = 1, B = 2 };
+template <unsigned long... I> struct Indices {};
+template <Kind... K, unsigned long... I> int kinds(Indices<I...>) { return (0 + ... + int(K)) * 10 + sizeof...(I); }
+template <Kind... K> int all_kinds() { return kinds<K...>(Indices<0, 1>()); }
+
 int main() {
+  printf("kinds %d %d\n", kinds<Kind::A, Kind::B>(Indices<0, 1, 2>()), all_kinds<Kind::B, Kind::B>());
   printf("written %d\n", written_packs::run());
   printf("lists %d\n", lists::run());
   printf("types %d\n", types::run());

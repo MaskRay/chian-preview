@@ -1258,6 +1258,9 @@ bool Templates::argsOf(const Cx &cx, std::span<const ArgTree> args, ArgList &out
       const TemplateParam &p = t->params[i];
       if (p.is_fixed && index < p.elements.size())
         return &p.elements[index];
+      // f<a, b> for template <E... C, int... I>: C takes all of them.
+      if (p.is_pack && !p.is_fixed)
+        break;
       index -= p.is_fixed ? p.elements.size() : 1;
     }
     while (i != t->params.size() && t->params[i].is_fixed && t->params[i].elements.empty())
