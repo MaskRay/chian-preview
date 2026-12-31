@@ -55,6 +55,10 @@ void run() {
   B b = {v}; const B &r = {v}; P(g()); P(B{v}); P(h(B(v)));
 }
 } // namespace explicit_functions
+namespace assigned {
+struct ToInt { explicit operator int() const { return n(1); } }; struct ToBool { explicit operator bool() const { return n(2); } }; enum class Byte : unsigned char {};
+void run() { int i; bool b; Byte c; P(i = {ToInt()}); P(b = {ToBool()}); P(c = {}); c = {7}; printf("%d\n", int(c)); }
+} // namespace assigned
 int main() {
   conditional::run();
   lists::run();
@@ -62,4 +66,5 @@ int main() {
   by_value::run();
   itself::run();
   explicit_functions::run();
+  assigned::run();
 }

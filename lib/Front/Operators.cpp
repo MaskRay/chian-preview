@@ -1554,8 +1554,9 @@ NodeId Operators::assignCXX(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
       u.overloading.evaluateFromRight(cx, r);
     return r;
   }
+  // [expr.assign]: "a = {b}" is "a = T{b}".
   if (cx.node(b).is(NodeKind::BracedList))
-    b = u.init.initializeList(cx, type.unqualified(), b, InitKind::Copy, loc);
+    b = u.init.initializeList(cx, type.unqualified(), b, InitKind::Direct, loc);
   if (b != Bad && type->isEnum() && cx.typeOf(b)->isRecord())
     b = u.init.convertCopy(cx, type.unqualified(), b, "assigning to", loc);
   if (b == Bad)
