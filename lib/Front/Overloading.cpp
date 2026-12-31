@@ -1972,7 +1972,7 @@ bool Overloading::convertConditional(const Cx &cx, NodeId &a, NodeId &b, SourceL
 }
 
 NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix,
-                                       bool may_rewrite) {
+                                       bool may_rewrite, bool *uses_other) {
   if (std::ranges::find(args, Bad) != args.end())
     return Bad;
   auto is_overloadable = [&](NodeId e) { return cx.typeOf(e)->isRecord() || cx.typeOf(e)->isEnum(); };
@@ -2116,6 +2116,8 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
                ? u.operators.binaryOperator(cx, Tok::Spaceship, u.nodes.literal(cx, 0, u.types.intType(), loc), result,
                                             loc, /*may_rewrite=*/false)
                : result;
+  if (uses_other)
+    *uses_other = true;
   if (op == Tok::ExclaimEqual)
     return u.operators.unaryCXX(cx, Tok::Exclaim, result, loc);
   // x < y is (x <=> y) < 0 or 0 < (y <=> x).

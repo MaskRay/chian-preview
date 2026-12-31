@@ -529,6 +529,21 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
     const QualType type = u.types.get(TypeKind::Int);
     return u.operators.threeWay(cx, u.nodes.constant(cx, order, type, loc), u.nodes.constant(cx, 0, type, loc), loc);
   }
+  case Trait::LessFromSpaceship:
+  case Trait::LessEqualFromSpaceship:
+  case Trait::GreaterFromSpaceship:
+  case Trait::GreaterEqualFromSpaceship: {
+    Attempt trial(cx);
+    const UnevaluatedOperand operand(u.operators, trial.cx);
+    NodeId args[] = {valueOfType(operand.cx, a, loc), valueOfType(operand.cx, b, loc)};
+    const Tok op = info.id == Trait::LessFromSpaceship        ? Tok::Less
+                   : info.id == Trait::LessEqualFromSpaceship ? Tok::LessEqual
+                   : info.id == Trait::GreaterFromSpaceship   ? Tok::Greater
+                                                              : Tok::GreaterEqual;
+    u.overloading.overloadedOperator(operand.cx, op, args, loc, false, true, &value);
+    value &= !operand.cx.failed();
+    break;
+  }
   case Trait::Pointer:
     value = a->isPointer();
     break;

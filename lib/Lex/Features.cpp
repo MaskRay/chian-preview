@@ -95,8 +95,10 @@ constexpr NameList builtins[] = {
     {0x3f0, 1,
      " __add_lvalue_reference __add_pointer __add_rvalue_reference __array_extent __array_rank "
      "__builtin_common_type __builtin_is_cpp_trivially_relocatable __builtin_is_implicit_lifetime "
-     "__builtin_is_virtual_base_of "
-     "__builtin_structured_binding_size __builtin_type_order __can_pass_in_regs __decay __has_nothrow_assign "
+     "__builtin_is_virtual_base_of __builtin_structured_binding_size __builtin_type_order "
+     "__builtin_lt_synthesizes_from_spaceship __builtin_le_synthesizes_from_spaceship "
+     "__builtin_gt_synthesizes_from_spaceship __builtin_ge_synthesizes_from_spaceship "
+     "__can_pass_in_regs __decay __has_nothrow_assign "
      "__has_nothrow_constructor __has_nothrow_copy __has_nothrow_move_assign __has_trivial_assign "
      "__has_trivial_constructor __has_trivial_copy __has_trivial_destructor __has_trivial_move_assign "
      "__has_trivial_move_constructor __has_unique_object_representations __has_virtual_destructor "

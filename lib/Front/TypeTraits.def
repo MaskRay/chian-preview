@@ -84,6 +84,10 @@ TRAIT(LayoutCompatible, "__is_layout_compatible", 2)
 TRAIT(InterconvertibleBaseOf, "__is_pointer_interconvertible_base_of", 2)
 TRAIT(ImplicitLifetime, "__builtin_is_implicit_lifetime", 1)
 TRAIT(TypeOrder, "__builtin_type_order", 2)
+TRAIT(LessFromSpaceship, "__builtin_lt_synthesizes_from_spaceship", 2)
+TRAIT(LessEqualFromSpaceship, "__builtin_le_synthesizes_from_spaceship", 2)
+TRAIT(GreaterFromSpaceship, "__builtin_gt_synthesizes_from_spaceship", 2)
+TRAIT(GreaterEqualFromSpaceship, "__builtin_ge_synthesizes_from_spaceship", 2)
 TRAIT(StructuredBindingSize, "__builtin_structured_binding_size", 1)
 #undef TRAIT
 #undef SECOND_NAME

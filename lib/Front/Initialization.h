@@ -106,9 +106,10 @@ struct Overloading : Part {
   const Record *collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args, bool is_member_only,
                                  SmallVector<Decl *> &members, SmallVector<Decl *> &others);
   // None if the operator is a builtin one, after converting the operands to its types.
-  // `may_rewrite`: not where a comparison was already rewritten.
+  // `may_rewrite`: not where a comparison was already rewritten. `uses_other`: set if another operator is called,
+  // as <=> for <.
   NodeId overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> args, SourceLoc loc, bool is_postfix = false,
-                            bool may_rewrite = true);
+                            bool may_rewrite = true, bool *uses_other = nullptr);
   // Whether the scope of the operator == has a != with the same parameters.
   bool hasMatchingNotEqual(const Cx &cx, Decl *equal);
 
