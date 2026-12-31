@@ -31,6 +31,8 @@
 // RUN: lamvil -fno-clang -c a.c -Xlinker
 // What turns sanitizers off asks for nothing.
 // RUN: lamvil -fno-clang -c a.c -fno-sanitize=all -fno-sanitize-recover=all -fno-sanitize-trap -fno-diagnostics-color
+// Objects from C ask for no executable stack as it is.
+// RUN: lamvil -fno-clang -c a.c -Wa,--noexecstack
 
 // -fsyntax-only writes no object.
 // RUN: rm -f a.o && lamvil -fno-clang -fsyntax-only a.c && not ls a.o
