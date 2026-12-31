@@ -70,10 +70,12 @@ def variables(frame):
     while block and not block.is_global and not block.is_static:
         for s in block:
             if (s.is_variable or s.is_argument) and s.name:
-                n = seen[s.name] = seen.get(s.name, 0) + 1
+                # Compilers differ in the scopes: clang has none for a handler.
+                name = "%s:%d" % (s.name, s.line)
+                n = seen[name] = seen.get(name, 0) + 1
                 # What is declared below, or initialized now, has no value yet.
                 if s.is_argument or s.line < line:
-                    r.append(["%s/%d" % (s.name, n), leaf(lambda: show(s.value(frame)))])
+                    r.append(["%s/%d" % (name, n), leaf(lambda: show(s.value(frame)))])
         if block.function:
             break
         block = block.superblock
