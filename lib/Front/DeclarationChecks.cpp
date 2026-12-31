@@ -370,7 +370,7 @@ bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s)
         !(is_mixed ? has_object(old) ? hasSameObject(c, g, f) : hasSameObject(c, f, g) : sameParams(f.type, g.type)))
       continue;
     const QualType is = f.type.element(), was = g.type.element();
-    const bool has_same_result = u.init.containsAuto(is) || u.init.containsAuto(was) || u.overloading.isSame(is, was);
+    const bool has_same_result = hasSameResult(g, f);
     if (f.function_kind == FunctionKind::Conversion) {
       if (f.has_deduced_result != g.has_deduced_result || !u.overloading.isSame(is, was))
         continue;
@@ -605,16 +605,48 @@ bool Declarations::checkTypedef(const Cx &cx, Alias &a) {
                               u.print(a.type) + "' vs '" + u.print(d->type) + "')");
 }
 
+static QualType declaredResult(const Decl &d) {
+  if (d.kind == DeclKind::Function) {
+    const auto &f = as<Fn>(d);
+    if (f.has_deduced_result && f.declared_result)
+      return f.declared_result;
+  }
+  return d.type.element();
+}
+
 bool Declarations::hasSameResult(const Decl &old, const Decl &d) {
-  const QualType was = old.type.element(), is = d.type.element();
-  return !u.options.lang.isCXX() || was->is_dependent || is->is_dependent || u.init.containsAuto(was) ||
-         u.init.containsAuto(is) || u.overloading.isSame(was, is);
+  if (!u.options.lang.isCXX())
+    return true;
+  const QualType was = declaredResult(old), is = declaredResult(d);
+  if (was->is_dependent || is->is_dependent)
+    return true;
+  if (!u.overloading.isSame(was, is))
+    return false;
+  if (old.kind == DeclKind::Function && d.kind == DeclKind::Function &&
+      (as<Fn>(old).has_deduced_result || as<Fn>(d).has_deduced_result)) {
+    const auto &a = as<Fn>(old), &b = as<Fn>(d);
+    const TypeTree *const ta = a.tree ? a.function_kind == FunctionKind::Conversion ? a.tree->converted()
+                                                                                    : a.tree->type->element
+                                      : nullptr;
+    const TypeTree *const tb = b.tree ? b.function_kind == FunctionKind::Conversion ? b.tree->converted()
+                                                                                    : b.tree->type->element
+                                      : nullptr;
+    const NameTree *const ca = autoConstraint(ta), *const cb = autoConstraint(tb);
+    if (bool(ca) != bool(cb) || (ca && ca->symbol != cb->symbol))
+      return false;
+  }
+  return true;
 }
 
 // `d` declares the function `old` again.
 bool Declarations::checkSameResult(const Cx &cx, const Decl &old, const Decl &d) {
-  return hasSameResult(old, d) ||
-         cx.failTo(d.loc, "functions that differ only in their return type cannot be overloaded ('" + u.print(d.type) +
+  if (hasSameResult(old, d))
+    return true;
+  if (old.kind == DeclKind::Function && as<Fn>(old).parent && d.kind == DeclKind::Function && as<Fn>(d).tree &&
+      as<Fn>(d).tree->qualified())
+    return cx.failTo(d.loc, "return type of out-of-line definition of '" + u.print(as<Fn>(old).parent->type) +
+                                "::" + u.operators.nameOf(as<Fn>(old)) + "' differs from that in the declaration");
+  return cx.failTo(d.loc, "functions that differ only in their return type cannot be overloaded ('" + u.print(d.type) +
                               "' and '" + u.print(old.type) + "')");
 }
 

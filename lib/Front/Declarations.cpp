@@ -1096,6 +1096,8 @@ bool Declarations::typed(Fn &f) {
   f.has_requires_clause = t.type->function->requires_clause;
   f.is_exception_known = t.type->function->may_throw;
   f.has_deduced_result = u.init.containsAuto(type.element());
+  if (f.has_deduced_result)
+    f.declared_result = type.element();
   f.typed = State::Known;
   if (!merge(f, t, f.env, errors) ||
       (u.options.lang.isCXX() && !(f.instance && f.instance->from ? checkInstance(cx, f) : checkFunction(cx, f))))
@@ -1807,7 +1809,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
       return false;
     for (Decl *e : found)
       if (e = targetOf(e); e->kind == DeclKind::Template)
-        if (Fn *g = u.deduction.fromType(cx, as<Tmpl>(*e), args, own->type)) {
+        if (Fn *g = u.deduction.fromType(cx, as<Tmpl>(*e), args, own->type, /*is_declaration=*/true)) {
           check_access(*e, naming);
           const Decl *const named = g->instance && g->instance->from ? static_cast<const Decl *>(g->instance->from) : g;
           befriend(*named);

@@ -2052,8 +2052,8 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
     for (Decl *d : found) {
       if (d->kind != DeclKind::Template)
         continue;
-      Fn *f = u.deduction.fromType(cx, templateOf(*d), args, wanted.type);
-      if (!f)
+      Fn *f = u.deduction.fromType(cx, templateOf(*d), args, wanted.type, /*is_declaration=*/true);
+      if (!f || !u.decls.hasSameResult(*f, wanted))
         continue;
       fitting.push_back(f);
       if (!best || u.deduction.isMoreSpecialized(templateOf(*f->instance->from), templateOf(*best->instance->from)))
@@ -2243,6 +2243,10 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
         return nullptr;
       const Fn *const before = u.arena.create<Fn>(*f);
       f->ownRare(u.arena).primary = before;
+      if (f->parent && !(f->instance && f->instance->from) && !u.decls.hasSameResult(*f, *own))
+        return cx.failTo(own->loc, "return type of out-of-line definition of '" + u.print(f->parent->type) +
+                                       "::" + u.operators.nameOf(*f) + "' differs from that in the declaration"),
+               nullptr;
       if (!u.decls.checkExceptions(*f, *own, *cx.errors))
         return nullptr;
     } else if (f->is_defined && f->tree != own->tree) {
@@ -2263,6 +2267,7 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     f->type = u.types.method(own->type, own->type->method_quals, own->type->ref_qualifier, is_noexcept);
     f->is_exception_known = own->is_exception_known;
     f->has_deduced_result = own->has_deduced_result;
+    f->declared_result = own->declared_result;
     f->is_defined = own->is_defined, f->is_deleted = own->is_deleted, f->is_defaulted = own->is_defaulted;
     f->is_defaulted_later = own->is_defaulted_later;
     f->is_inline = own->is_inline || own->is_constexpr || own->is_consteval;

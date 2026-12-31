@@ -75,3 +75,38 @@ template <class T> struct S {
   auto *ok() { return (T *)0; }
 };
 } // namespace no_return
+
+namespace redecl_auto {
+template <class T> concept C1 = true;
+template <class T> concept C2 = true;
+auto f();
+auto f() { return 0; }
+auto f();
+int f();            // expected-error {{functions that differ only in their return type cannot be overloaded}}
+auto *f();          // expected-error {{functions that differ only in their return type cannot be overloaded}}
+decltype(auto) f(); // expected-error {{functions that differ only in their return type cannot be overloaded}}
+const auto f();     // expected-error {{functions that differ only in their return type cannot be overloaded}}
+auto &g();
+auto g() -> auto &;
+C1 auto c();
+auto c();    // expected-error {{functions that differ only in their return type cannot be overloaded}}
+C2 auto c(); // expected-error {{functions that differ only in their return type cannot be overloaded}}
+struct A {
+  auto m();
+  A &operator=(A &&);
+};
+int A::m() { return 0; }        // expected-error {{return type of out-of-line definition of 'redecl_auto::A::m' differs from that in the declaration}}
+auto A::operator=(A &&) = default; // expected-error {{return type of out-of-line definition of 'redecl_auto::A::operator=' differs from that in the declaration}}
+template <class T> auto tf(T t) { return t; }
+template auto tf(int);
+template char tf(char); // expected-error {{does not refer to a function template}}
+template <> auto tf(double);
+template <> void tf<float>(float) {} // expected-error {{no function template matches}}
+int (*fp)(int) = tf;
+template <class T> struct B {
+  auto *q() { return (float *)0; }
+};
+template <> auto *B<char[1]>::q() { return (int *)0; }
+template <> auto B<char[2]>::q() { return (int *)0; } // expected-error {{return type of out-of-line definition of 'redecl_auto::B<char[2]>::q' differs from that in the declaration}}
+template <> int B<char[3]>::q() { return 0; }         // expected-error {{return type of out-of-line definition of 'redecl_auto::B<char[3]>::q' differs from that in the declaration}}
+} // namespace redecl_auto

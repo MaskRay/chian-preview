@@ -141,6 +141,8 @@ struct Fn : Function {
   Tmpl *tmpl = nullptr;
   // The last declaration that says something about it already.
   const FunctionTree *merged = nullptr;
+  // The return type as written when it contains a placeholder, before deduction replaces it.
+  QualType declared_result;
 
   const Fn *primary() const { return as<Fn>(rare->primary); }
   // How many of the last parameters are sizes of objects, which callers do not write.
@@ -757,6 +759,7 @@ struct Declarations : Part {
   // `t`, or the tree of `later`: a later declaration of `f`. Both say the same about exceptions.
   bool checkExceptions(const Cx &cx, const Fn &f, const FunctionTree &t);
   bool checkExceptions(const Fn &f, const Fn &later, Errors &errors);
+  bool hasSameResult(const Decl &old, const Decl &d);
   // For the parser: the symbol in the scope that `later`, a function or a template of one, declares again; or null.
   Symbol *previous(const Scope &in, DeclTree &later);
   // Reads the declarations that have been added since the last time. False after an error.
@@ -821,7 +824,6 @@ private:
   bool checkDefaulted(const Cx &cx, Fn &f);
   bool checkStaticMember(const Cx &cx, const Var &v);
   bool checkConstexpr(const Cx &cx, const Fn &f, const FunctionTree &t);
-  bool hasSameResult(const Decl &old, const Decl &d);
   bool checkSameResult(const Cx &cx, const Decl &old, const Decl &d);
 
 public:
@@ -1016,7 +1018,8 @@ struct Deductions : Part {
   bool fitsPlainParams(const Cx &cx, const Function &f, std::span<const NodeId> args, bool *needs_class = nullptr);
   Fn *call(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explicit_args, NodeId object,
            std::span<const NodeId> args);
-  Fn *fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explicit_args, QualType type);
+  Fn *fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explicit_args, QualType type,
+               bool is_declaration = false);
   Fn *conversion(const Cx &cx, Tmpl &t, NodeId object, QualType type);
   Fn *specialize(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explicit_args);
   // `depth`: that of the instance. `self`: the class, which can be a friend of one in its arguments.

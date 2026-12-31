@@ -838,7 +838,7 @@ SmallVector<Function *> Classes::declareImplicitEqual(Class &c) {
     f->name = name;
     f->op = Tok::EqualEqual;
     f->order = ship->order;
-    f->is_implicit = true, f->has_deduced_result = false;
+    f->is_implicit = true, f->has_deduced_result = false, f->declared_result = {};
     setResultType(*f, u.types.get(TypeKind::Bool));
     c.implicit.push_back(f, u.arena);
     if (f->parent)

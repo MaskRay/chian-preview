@@ -725,7 +725,8 @@ Fn *Deductions::specialize(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
 }
 
 // The function of the template with the type.
-Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explicit_args, QualType type) {
+Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explicit_args, QualType type,
+                         bool is_declaration) {
   if (!type->isFunction() || !hasSignature(u, t))
     return nullptr;
   const QualType own = t.function->type;
@@ -743,11 +744,14 @@ Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> exp
     return nullptr;
   Fn *f = finish(u, cx, d, t);
   const bool is_deduced = u.init.containsAuto(type.element());
-  if (!f || !satisfiesConstraints(*f) || (!has_result && !is_deduced && !u.decls.result(*f, cx, f->loc)))
+  if (!f || !satisfiesConstraints(*f) ||
+      (!is_declaration && !has_result && !is_deduced && !u.decls.result(*f, cx, f->loc)))
     return nullptr;
+  const QualType result =
+      is_declaration && f->has_deduced_result && f->declared_result ? f->declared_result : f->type.element();
   if (!std::equal(type->params.begin(), type->params.end(), f->type->params.begin(), f->type->params.end(),
                   [](QualType a, QualType b) { return a->canonical == b->canonical; }) ||
-      (!is_deduced && !u.overloading.isSame(f->type.element(), type.element())) ||
+      ((is_declaration || !is_deduced) && !u.overloading.isSame(result, type.element())) ||
       (f->parent && !f->is_static_member &&
        (f->type->method_quals != type->method_quals || f->type->ref_qualifier != type->ref_qualifier)))
     return nullptr;
