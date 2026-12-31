@@ -38,6 +38,9 @@ constexpr int search_budget = 1000000;
 // How often a block runs at most, compared with another, to compute a function
 // of one register again.
 constexpr double cold_ratio = 0.01;
+// An operation that ends the lives of several values stays unless the block to
+// sink it to runs at most this often in comparison.
+constexpr double min_gain = 0.5;
 
 struct Placement {
   MIFunction &f;
@@ -66,6 +69,7 @@ struct Placement {
   }
   bool isPinned(const Operation &op) const;
   bool isUnary(const Operation &op) const;
+  bool shortensOperands(const Operation &op) const;
   Block *commonDominator(ArrayRef<Block *> blocks) const {
     Block *late = blocks.front();
     for (Block *b : blocks.drop_front())
@@ -104,6 +108,13 @@ bool Placement::isPinned(const Operation &op) const {
   return any_of(op.results, [](const Value *r) { return r->type.isState() && r->hasUses(); });
 }
 
+// Whether op computes its results from nothing, which register allocation
+// recreates wherever it would otherwise spill them, and may be copied.
+static bool isConstant(const Operation &op) {
+  return op.operands.empty() && !op.hasTrait(Trait::Keep | Trait::Distinct | Trait::Clobbers) &&
+         all_of(op.results, [](const Value *r) { return !r->hasUses() || r->type.kind == Constraint::RegClass; });
+}
+
 // Whether op computes a function of one register, such as an address.
 bool Placement::isUnary(const Operation &op) const {
   if (op.operands.size() != 1 || op.results[0]->type.kind != Constraint::RegClass ||
@@ -112,6 +123,19 @@ bool Placement::isUnary(const Operation &op) const {
   const Constraint &type = op.operands[0]->get()->type;
   return !type.isState() && !isUnspillable(type) &&
          none_of(op.results, [&](const Value *r) { return r != op.results[0] && r->hasUses(); });
+}
+
+// Whether `op` ends the lives of more values than it defines, so that sinking it
+// keeps more registers in use:
+//   c = or a, b
+bool Placement::shortensOperands(const Operation &op) const {
+  unsigned num_ended = 0;
+  for (const Operand *o : op.operands) {
+    const Value &v = *o->get();
+    const Operation *def = v.getDefiningOperation();
+    num_ended += v.getSingleUse() && !v.type.isState() && !isUnspillable(v.type) && !(def && isConstant(*def));
+  }
+  return num_ended > count_if(op.results, [](const Value *r) { return r->hasUses(); });
 }
 
 bool Placement::avoids(Block *top, ArrayRef<Block *> sites, int &budget) const {
@@ -204,6 +228,9 @@ void Placement::hoist() {
         Block *early = entry;
         for (Operand *o : op.operands) {
           Block *b = o->get()->getBlock();
+          // The result of a call that may throw is defined on its normal edge.
+          if (const Operation *def = o->get()->getDefiningOperation(); def && def->name->shape == ControlFlow::Invoke)
+            b = b->outs[0]->dest;
           if (depth(b) > depth(early))
             early = b;
         }
@@ -263,9 +290,18 @@ class PathMinimum {
 public:
   explicit PathMinimum(const Placement &p) : p(p), walk_budget(p.preorder.size()) {}
 
-  // The block for an operation that may be anywhere from early down to late.
-  // Results in unspillable registers stay with their pinned readers.
-  Block *sinkBelow(Block *early, Block *late, bool unspillable) {
+  // Return the block to sink `op` to, which may be anywhere from its own block
+  // down to `late`. Results in unspillable registers stay with their pinned
+  // readers.
+  Block *sinkBelow(const Operation &op, Block *late, bool unspillable) {
+    Block *early = op.parent, *best = leastFrequent(early, late, unspillable);
+    if (best == early || unspillable || p.frequency(best) <= min_gain * p.frequency(early) || !p.shortensOperands(op))
+      return best;
+    return early;
+  }
+
+private:
+  Block *leastFrequent(Block *early, Block *late, bool unspillable) {
     unsigned steps = p.depth(late) - p.depth(early);
     if (!steps || unspillable)
       return late;
@@ -298,6 +334,7 @@ public:
     return best;
   }
 
+public:
   // Move definitions that cost cost together up from b towards top, both
   // exclusive: each block that runs less often than what is below takes the
   // definition. Returns the last to do so, if any, and updates cost.
@@ -329,13 +366,6 @@ public:
     return site;
   }
 };
-
-// Whether op computes its results from nothing, which register allocation
-// recreates wherever it would otherwise spill them, and may be copied.
-bool isConstant(const Operation &op) {
-  return op.operands.empty() && !op.hasTrait(Trait::Keep | Trait::Distinct | Trait::Clobbers) &&
-         all_of(op.results, [](const Value *r) { return !r->hasUses() || r->type.kind == Constraint::RegClass; });
-}
 
 // Prices merges with a preview of where sinking would put the operations:
 // that follows the readers to the blocks they will end up in, not those they
@@ -397,7 +427,7 @@ Block *PlacementCSE::predict(Operation &start) {
         }
       if (!uses.empty()) {
         fresh.late = p.commonDominator(uses);
-        fresh.target = paths.sinkBelow(op->parent, fresh.late, fresh.unspillable);
+        fresh.target = paths.sinkBelow(*op, fresh.late, fresh.unspillable);
       }
     }
     previews[op] = fresh;
@@ -476,7 +506,7 @@ Operation *PlacementCSE::merge(Operation &existing, Operation &fresh) {
       unspillable |= its.unspillable;
     }
     if (late)
-      merged = paths.sinkBelow(existing.parent, late, unspillable);
+      merged = paths.sinkBelow(existing, late, unspillable);
   }
   // Equal cost is a gain in size. The tolerance keeps differently rounded
   // probabilities from rejecting it.
@@ -680,7 +710,7 @@ void Sinker::sink(Operation &op) {
   }
   Block *early = op.parent;
   Block *late = p.commonDominator(use_blocks);
-  Block *best = paths.sinkBelow(early, late, unspillable);
+  Block *best = paths.sinkBelow(op, late, unspillable);
   if (!unspillable && isConstant(op)) {
     std::vector<Site> sites = constantSites(op);
     if (sites.size() > 1) {

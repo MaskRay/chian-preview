@@ -124,9 +124,11 @@ void eliminateCommonSubexpressions(const DomTree &dt, ArrayRef<Block *> preorder
 // Move each operation that is free to move to the best block:
 //   1. Hoist it to the block of the deepest definition among its operands.
 //   2. Merge common subexpressions with `policy`, and block arguments that are then equal.
-//   3. Sink it to the least frequent block that still dominates its uses.
-// A constant gets several definitions if a single one above all uses would also
-// run on paths without a use. Operations whose results are unused are removed.
+//   3. Sink it to the least frequent block that still dominates its uses, but
+//      not away from operands whose last use it is, such as those of c = or a, b.
+// A constant gets several definitions if a single one above all uses would run
+// more often than they do, or on paths without a use. Operations whose results
+// are unused are removed.
 //
 // A value in a register of `unspillable` never crosses a block boundary.
 void placeOperations(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspillable, CSEPolicy &policy);
