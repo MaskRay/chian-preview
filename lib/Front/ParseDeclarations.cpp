@@ -1694,8 +1694,20 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
   if (is_template) {
     if (f.function_kind == FunctionKind::Destructor && !lists.back().params.empty())
       return reject(d.at, "destructor cannot be declared as a template"), nullptr;
-    if (f.function_kind == FunctionKind::Conversion && !lists.back().params.empty())
-      refuseAuto(d.id->type(), "declaration of conversion function template");
+    if (f.function_kind == FunctionKind::Conversion && !lists.back().params.empty()) {
+      auto strip = [](const TypeTree *t) {
+        while (t && t->kind == TypeTreeKind::Qualified)
+          t = t->element;
+        return t;
+      };
+      const TypeTree *t = strip(d.id->type());
+      if (t && (t->kind == TypeTreeKind::LValueReference || t->kind == TypeTreeKind::RValueReference))
+        t = strip(t->element);
+      if (t && t->kind == TypeTreeKind::Pointer)
+        t = strip(t->element);
+      if (t && t->kind == TypeTreeKind::Auto)
+        refuseAuto(t, "declaration of conversion function template");
+    }
     checkTemplatePlace(lists.back(), s.is_friend);
     tt = wrap(&f, lists.back(), lists.back().params.empty() ? depth : depth - 1, lists.back().first);
     tt->is_specialization = lists.back().params.empty();

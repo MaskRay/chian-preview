@@ -194,8 +194,11 @@ struct Duplicate {
 int *use(const Distinct &d) { return d; }
 struct TmplConv {
   template <class T> operator auto() const { return 1; } // expected-error {{'auto' not allowed in declaration of conversion function template}}
+  template <class T> operator auto *() const { return (int *)0; } // expected-error {{'auto' not allowed in declaration of conversion function template}}
+  template <class T> operator auto *&() const; // expected-error {{'auto' not allowed in declaration of conversion function template}}
   template <class T> operator decltype(auto)() const { return 1; } // expected-error {{'decltype(auto)' not allowed in declaration of conversion function template}}
   template <class T> operator Any auto() const { return 1; } // expected-error {{'auto' not allowed in declaration of conversion function template}}
+  template <class T> operator auto T::*();
 };
 template <class T> struct OutOfLine {
   operator auto() const;
