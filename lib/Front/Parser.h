@@ -166,8 +166,13 @@ private:
   uint32_t pushed_attributes = 0;
   // It reads declarations that have waited.
   bool is_reader = false;
-  // A name that a trial has read. The next one that starts there takes a copy, or nested arguments of templates would
-  // need exponential time.
+  // An error that a trial has found.
+  struct Finding {
+    const Token *at;
+    std::string message;
+  };
+  // A name that a trial has read, or failed to read. The next one that starts there takes a copy, or fails, or nested
+  // arguments of templates would need exponential time.
   struct ReadName {
     const Token *first = nullptr, *end;
     const Scope *scope;
@@ -177,6 +182,8 @@ private:
     uint32_t order;
     NameUse use;
     bool is_own_name, is_half_read;
+    const Token *failed_at = nullptr;
+    std::vector<Finding> findings;
     NameTree name;
   };
   // Arguments are read as types and as expressions in turns.
@@ -200,10 +207,6 @@ private:
   bool checkSpecifiersInC(const Specifiers &s, const Declarator *d, const Token *first);
   bool parseOldStyleParams(FunctionTree &f);
   // Errors that a trial goes on behind: they are reported once the outermost one is kept.
-  struct Finding {
-    const Token *at;
-    std::string message;
-  };
   std::vector<Finding> findings;
   // Packs of the innermost lambda are declared behind this number. Whether it names others that nothing in it expands.
   uint32_t lambda_order = 0;

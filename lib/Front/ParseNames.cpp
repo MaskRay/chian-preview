@@ -330,16 +330,26 @@ NameTree *Parser::parseName(NameUse use) {
   }
   const uint32_t order = u.num_orders;
   ReadName &r = read_names[((first - tokens.begin()) * 2 + (use == NameUse::Expression)) % read_names.size()];
+  // Outside of a trial an error is read again, to report it.
   if (r.first == first && r.scope == scope && r.own_lists == own_lists && r.base == base && r.order == order &&
-      r.use == use && r.is_own_name == is_own_name) {
+      r.use == use && r.is_own_name == is_own_name && (trial_depth || (!r.failed_at && r.findings.empty()))) {
+    if (r.failed_at)
+      return stop(r.failed_at);
+    findings.insert(findings.end(), r.findings.begin(), r.findings.end());
     t = r.end, is_half_read = r.is_half_read;
     return arena.create<NameTree>(r.name);
   }
   const size_t num_findings = findings.size();
   NameTree *n = readName(use);
   // Not with a lambda in it, whose declarations are of one tree.
-  if (n && trial_depth && !is_failed && u.num_orders == order && findings.size() == num_findings) {
-    r = {first, t, scope, own_lists, base, order, use, is_own_name, is_half_read, *n};
+  if (!trial_depth || u.num_orders != order)
+    return n;
+  if (is_failed) {
+    r.first = first, r.scope = scope, r.own_lists = own_lists, r.base = base, r.order = order, r.use = use;
+    r.is_own_name = is_own_name, r.failed_at = failed_at;
+  } else if (n) {
+    std::vector<Finding> found(findings.begin() + num_findings, findings.end());
+    r = {first, t, scope, own_lists, base, order, use, is_own_name, is_half_read, nullptr, std::move(found), *n};
     if (n->rare != &NameTree::no_rare)
       u.keepTrees();
   }

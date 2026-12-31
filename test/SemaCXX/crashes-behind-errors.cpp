@@ -101,3 +101,10 @@ A<5> *p3 = &a3;
 void tries_enum() {
   int enum class E3 { a, b }; // expected-error {{cannot combine with previous 'int' declaration specifier}}
 }
+// Nested arguments are read several times, which an error in them must not make exponential.
+namespace nested {
+template <int N> struct V { static constexpr int v = N; };
+// An error that ends a reading, and one behind which it goes on.
+int a = V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<nope>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v; // expected-error {{use of undeclared identifier 'nope'}}
+int b = V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<1, 2>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v; // expected-error {{too many template arguments}}
+} // namespace nested
