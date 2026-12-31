@@ -79,6 +79,16 @@ template <class T> struct Bases : Same, T {};
 template <class T> struct Traits { using type = T; };
 template <class T> struct Dependent : Traits<T>::type {};
 
+// What only the analysis of an expression finds: a read, and a call that dispatches on the dynamic type.
+struct Shape {
+  virtual int area();
+  int width, &depth;
+};
+int reads(Shape &s, Shape v, int *p, int &r) {
+  v.area();
+  r = s.width + *p + r + s.depth;
+  return s.area() + s.Shape::area();
+}
 
 // A lambda is in the function around it. That of a variable or a field is in none, or in the class.
 int global = [](int q) { return q; }(1);
@@ -137,10 +147,10 @@ struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
 // CHECK-NEXT: 41:24: Base -> 4:8 in 39:5
 // CHECK-NEXT: 41:30: m -> 5:7 [address] in 39:5
 // CHECK-NEXT: 42:27: one -> 38:16 in 39:5
-// CHECK-NEXT: 43:41: n -> 43:18 in 39:5
-// CHECK-NEXT: 43:45: k -> 43:29 in 39:5
+// CHECK-NEXT: 43:41: n -> 43:18 [read] in 39:5
+// CHECK-NEXT: 43:45: k -> 43:29 [read] in 39:5
 // CHECK-NEXT: 43:49: p -> 40:8 in 39:5
-// CHECK-NEXT: 43:51: first -> 37:19 in 39:5
+// CHECK-NEXT: 43:51: first -> 37:19 [read] in 39:5
 // CHECK-NEXT: 44:10: add -> 43:8 in 39:5
 // CHECK-NEXT: 44:13: operator() -> 43:24 [call] in 39:5
 // CHECK-NEXT: 44:21: Box -> 14:34 in 39:5
@@ -172,7 +182,7 @@ struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
 // CHECK-NEXT: 61:22: operator() -> 51:24 [call] in 56:24
 // CHECK-NEXT: 61:28: n -> 56:41 in 56:24
 // CHECK-NEXT: 61:29: operator-> -> 52:9 [call] in 56:24
-// CHECK-NEXT: 61:31: first -> 37:19 in 56:24
+// CHECK-NEXT: 61:31: first -> 37:19 [read] in 56:24
 // CHECK-NEXT: 65:34: Box -> 14:34 in 65:49
 // CHECK-NEXT: 65:38: T -> 65:17 in 65:49
 // CHECK-NEXT: 65:58: Items -> 65:26 in 65:49
@@ -186,14 +196,14 @@ struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
 // CHECK-NEXT: 69:17: s -> 69:8 [address] in 68:25
 // CHECK-NEXT: 70:4: s -> 69:8 in 68:25
 // CHECK-NEXT: 70:6: first -> 37:19 [write] in 68:25
-// CHECK-NEXT: 70:15: i -> 68:46 in 68:25
-// CHECK-NEXT: 71:3: q -> 69:12 in 68:25
+// CHECK-NEXT: 70:15: i -> 68:46 [read] in 68:25
+// CHECK-NEXT: 71:3: q -> 69:12 [read] in 68:25
 // CHECK-NEXT: 71:6: second -> 37:26 [read write] in 68:25
 // CHECK-NEXT: 71:21: i -> 68:46 [read write] in 68:25
 // CHECK-NEXT: 71:24: i -> 68:46 [read write] in 68:25
 // CHECK-NEXT: 72:13: s -> 69:8 in 68:25
 // CHECK-NEXT: 72:15: second -> 37:26 [address] in 68:25
-// CHECK-NEXT: 73:4: a -> 72:8 in 68:25
+// CHECK-NEXT: 73:4: a -> 72:8 [read] in 68:25
 // CHECK-NEXT: 73:8: t -> 68:51 in 68:25
 // CHECK-NEXT: 77:14: Pair -> 37:8
 // CHECK-NEXT: 78:35: Same -> 77:7 in 78:27
@@ -202,11 +212,27 @@ struct Holds { int field = [](int q) { return [q] { return q; }(); }(global); };
 // CHECK-NEXT: 80:39: Traits -> 79:27 in 80:27
 // CHECK-NEXT: 80:46: T -> 80:17 in 80:27
 // CHECK-NEXT: 80:50: type -> 79:42 [base] in 80:27
-// CHECK-NEXT: 84:33: q -> 84:21
-// CHECK-NEXT: 84:37: operator() -> 84:16 [call]
-// CHECK-NEXT: 85:48: q -> 85:35 in 85:8
-// CHECK-NEXT: 85:60: q -> 85:35 in 85:8
-// CHECK-NEXT: 85:64: operator() -> 85:51 [call] in 85:8
-// CHECK-NEXT: 85:69: operator() -> 85:30 [call] in 85:8
-// CHECK-NEXT: 85:70: global -> 84:5 in 85:8
+// CHECK-NEXT: 87:11: Shape -> 83:8 in 87:5
+// CHECK-NEXT: 87:21: Shape -> 83:8 in 87:5
+// CHECK-NEXT: 88:3: v -> 87:27 in 87:5
+// CHECK-NEXT: 88:5: area -> 84:15 [call dynamic] in 87:5
+// CHECK-NEXT: 89:3: r -> 87:43 [write] in 87:5
+// CHECK-NEXT: 89:7: s -> 87:18 in 87:5
+// CHECK-NEXT: 89:9: width -> 85:7 [read] in 87:5
+// CHECK-NEXT: 89:18: p -> 87:35 [read] in 87:5
+// CHECK-NEXT: 89:22: r -> 87:43 [read] in 87:5
+// CHECK-NEXT: 89:26: s -> 87:18 in 87:5
+// CHECK-NEXT: 89:28: depth -> 85:15 [read] in 87:5
+// CHECK-NEXT: 90:10: s -> 87:18 in 87:5
+// CHECK-NEXT: 90:12: area -> 84:15 [call dynamic] in 87:5
+// CHECK-NEXT: 90:21: s -> 87:18 in 87:5
+// CHECK-NEXT: 90:23: Shape -> 83:8 in 87:5
+// CHECK-NEXT: 90:30: area -> 84:15 [call] in 87:5
+// CHECK-NEXT: 94:33: q -> 94:21 [read]
+// CHECK-NEXT: 94:37: operator() -> 94:16 [call]
+// CHECK-NEXT: 95:48: q -> 95:35 in 95:8
+// CHECK-NEXT: 95:60: q -> 95:35 [read] in 95:8
+// CHECK-NEXT: 95:64: operator() -> 95:51 [call] in 95:8
+// CHECK-NEXT: 95:69: operator() -> 95:30 [call] in 95:8
+// CHECK-NEXT: 95:70: global -> 94:5 [read] in 95:8
 // CHECK-NOT: {{.}}

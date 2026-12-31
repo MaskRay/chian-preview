@@ -11,6 +11,7 @@ class References {
     SourceLoc declared = 0;
     // Overload resolution or an instance can still say something else.
     bool is_guess = true;
+    bool is_function = false, is_virtual = false;
   };
   Unit &u;
   // What the analysis finds: members of objects, and one of several functions. Calls that nobody wrote are at the
@@ -46,6 +47,8 @@ public:
   OwnedVec<const DeclTree *> trees;
   // Those in no declaration, as of using-directives, with the token that their extents count from.
   std::vector<std::pair<uint32_t, const NameTree *>> names;
+  // Where the analysis reads an lvalue, in instances of templates too.
+  OwnedVec<SourceLoc> reads;
 
   explicit References(Unit &u) : u(u) {}
   void add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles = 0);

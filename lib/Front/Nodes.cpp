@@ -278,6 +278,9 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
     if (n.type->isRecord())
       return e;
   }
+  // For an index, constants are read like other variables, and what any instance reads is read.
+  if (u.references && n.isLValue() && !n.type->isFunction() && !n.type->isArray())
+    u.references->reads.push(n.loc);
   if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable)
     if (auto &v = const_cast<Variable &>(as<Variable>(*n.decl)); isCXX() || v.is_constexpr) {
       SmallVector<NodeId> &named = cx.state->named_constants;

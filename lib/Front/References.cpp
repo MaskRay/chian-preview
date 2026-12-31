@@ -164,7 +164,8 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
   is_guess |=
       d.kind == DeclKind::Variable ? !as<Variable>(d).is_static_member : isFunctionLike(&d) && cx.errors->isQuiet();
   if (!c.declared || (c.is_guess && !is_guess))
-    c = {locOf(d), is_guess};
+    c = {locOf(d), is_guess, isFunctionLike(&d),
+         d.kind == DeclKind::Function && static_cast<const Function &>(d).is_virtual};
 }
 
 void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles) {
@@ -172,6 +173,16 @@ void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared, 
     return;
   const DeclTree *const c = container ? *container : nullptr;
   found.push({loc, declared, c ? declarationOf(*c->symbol) : 0, name, roles});
+}
+
+// Whether the declaration says that it is virtual, or the analysis knows.
+static bool isVirtualFunction(const Symbol &s) {
+  if (s.kind != SymbolKind::Function)
+    return false;
+  if (s.entity && s.entity->kind == DeclKind::Function && static_cast<const Function &>(*s.entity).is_virtual)
+    return true;
+  const auto *f = s.tree && s.tree->kind == DeclTreeKind::Function ? as<FunctionTree>(s.tree) : nullptr;
+  return f && (f->is_override || f->is_final || (f->specifiers && f->specifiers->is_virtual));
 }
 
 void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles) {
@@ -184,6 +195,15 @@ void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, Dept
   if (s && ((s->kind == SymbolKind::Typedef && !(n.isQualified() && mask & ~UsesFrame)) ||
             s->kind == SymbolKind::TypeParam))
     roles &= ~Reference::Base;
+  // A call that returns a reference is read at the name of the function, which is not.
+  const bool is_value = is_chosen ? !it->second.is_function
+                                  : !s || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Field;
+  if (is_value && std::ranges::binary_search(reads, loc))
+    roles |= Reference::Read;
+  // As to clang, also if the class of the object is known.
+  if (roles & Reference::Call && !n.isQualified() &&
+      (is_chosen ? it->second.is_virtual : s && isVirtualFunction(*s)))
+    roles |= Reference::Dynamic;
   add(loc, n.id, is_chosen ? it->second.declared : s ? declarationOf(*s) : 0, roles);
 }
 
@@ -256,6 +276,7 @@ void References::send() {
       roles[e->name] |= role;
   };
   container = &walker.container;
+  std::ranges::sort(reads);
   walker.name = [&](const NameTree &n) {
     num_steps = max_steps;
     const auto it = members.find(&n);
