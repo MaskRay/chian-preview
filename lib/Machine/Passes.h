@@ -39,7 +39,10 @@ class Liveness {
   bool isLive(const Block &b, const Value &v, bool out) const;
 
 public:
-  explicit Liveness(const MIFunction &f);
+  // Stop when the lists have more than `max_size` elements. isComplete() is then
+  // false and the lists must not be read.
+  explicit Liveness(const MIFunction &f, size_t max_size = SIZE_MAX);
+  bool isComplete() const { return blocks_begin.back() == blocks_of.size(); }
   ArrayRef<Value *> getLiveIn(const Block &b) const { return get(2 * b.number); }
   ArrayRef<Value *> getLiveOut(const Block &b) const { return get(2 * b.number + 1); }
   bool isLiveIn(const Block &b, const Value &v) const { return isLive(b, v, /*out=*/false); }

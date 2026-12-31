@@ -26,7 +26,7 @@ bool Liveness::isLive(const Block &b, const Value &v, bool out) const {
 // mark per boundary, and what they find is then put into the order of a walk
 // up the function: the live values of a boundary are in the order in which
 // that walk meets a use that makes them live there.
-Liveness::Liveness(const MIFunction &f) {
+Liveness::Liveness(const MIFunction &f, size_t max_size) {
   struct Use {
     Value *v;
     Block *b;
@@ -96,6 +96,8 @@ Liveness::Liveness(const MIFunction &f) {
           leave(edge->source);
       found_end[index] = found.size();
     }
+    if (found.size() > max_size)
+      return;
     blocks_begin[id + 1] = found.size();
   }
 

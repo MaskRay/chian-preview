@@ -1,6 +1,8 @@
 // The number of values that are live across blocks at -O2.
-// RUN: lamvil++ -fno-clang -verify -O2 %s -o %t && %t | FileCheck %s --check-prefix=OUT
+// RUN: lamvil++ -fno-clang -verify -stats -O2 %s -o %t 2>&1 | FileCheck %s --check-prefix=STATS
+// RUN: %t | FileCheck %s --check-prefix=OUT
 // RUN: llvm-objdump -d --no-show-raw-insn %t | FileCheck %s
+// STATS: too many values live across blocks{{[[:space:]]+}}1{{$}}
 #include <cstdio>
 #define N __attribute__((noinline))
 N int next(int x) { return x * 5 & 255; }
@@ -56,8 +58,32 @@ N int cleanups() {
   return bits;
 }
 
-// CHECK-LABEL: <main>:
+// 800 variables are live across 800 branches. The direct generator compiles
+// such a function.
+#define TEN(m, i) m(i##0) m(i##1) m(i##2) m(i##3) m(i##4) m(i##5) m(i##6) m(i##7) m(i##8) m(i##9)
+#define HUNDRED(m, i) \
+  TEN(m, i##0) \
+  TEN(m, i##1) TEN(m, i##2) TEN(m, i##3) TEN(m, i##4) TEN(m, i##5) TEN(m, i##6) TEN(m, i##7) TEN(m, i##8) TEN(m, i##9)
+#define ALL(m) \
+  HUNDRED(m, 1) HUNDRED(m, 2) HUNDRED(m, 3) HUNDRED(m, 4) HUNDRED(m, 5) HUNDRED(m, 6) HUNDRED(m, 7) HUNDRED(m, 8)
+#define DEFINE(i) int x##i = next(i);
+#define BRANCH(i) \
+  if (next(i + 1) == 0) \
+    use(i);
+#define ADD(i) sum = sum * 3 + x##i;
+// CHECK-LABEL: <_Z4manyv>:
+N unsigned many() {
+  unsigned sum = 0;
+  ALL(DEFINE)
+  ALL(BRANCH)
+  ALL(ADD)
+  return sum;
+}
+
 int main() {
-  // OUT: 0 31
-  printf("%d %d\n", tests(), cleanups());
+  unsigned sum = 0;
+  for (int i = 100; i < 900; ++i)
+    sum = sum * 3 + next(i);
+  // OUT: 0 31 1
+  printf("%d %d %d\n", tests(), cleanups(), many() == sum);
 }

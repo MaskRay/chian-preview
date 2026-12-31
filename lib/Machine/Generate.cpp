@@ -2,6 +2,11 @@
 #include "Machine/Generate.h"
 
 namespace lamvil::mir {
+// The limit for the sum of the live-ins and live-outs of all blocks, for each
+// of which register allocation takes about 130 bytes. The largest function of
+// LLVM and SQLite has 360,000.
+constexpr size_t max_live_values = 1 << 22;
+
 std::string MachineGenerator::schedule(MIFunction &f, const CFGInfo &cfg) const {
   // One value of a reserved register lives at a time, as of the flags.
   const SmallVector<PhysReg, 3> reserved = reservedIn(f);
@@ -27,7 +32,9 @@ std::string MachineGenerator::schedule(MIFunction &f, const CFGInfo &cfg) const 
     getCommutations(op, swaps);
   };
   auto is_separate = [&](const Operation &op) { return hasSeparateResult(op); };
-  Liveness live(f);
+  Liveness live(f, max_live_values);
+  if (!live.isComplete())
+    return "too many values live across blocks";
   schedulePressure(f, live, banks, single, is_fused, commute, is_separate);
   hoistCallReaders(f, live, banks);
   hoistFlagProducers(f, traits.flags, is_fused);
