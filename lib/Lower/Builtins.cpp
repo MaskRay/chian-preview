@@ -304,11 +304,28 @@ OpId FunctionLowering::atomicLoad(TypeId type, OpId address, uint32_t order) {
   return intrinsic(Intrinsic::AtomicLoad, type, {address}, true, orderOf(order));
 }
 
-void FunctionLowering::atomicStore(OpId v, OpId address, uint32_t order) {
+// A store or a fence. If `order` is not constant yet, such as in the functions of std::atomic, both cases are there for
+// the inliner to choose from.
+void FunctionLowering::withOrder(Intrinsic id, std::initializer_list<OpId> operands, OpId order) {
+  if (f[order].opc == Opcode::ConstInt) {
+    intrinsic(id, l.void_type, operands, true, orderOf(uint32_t(f.constBits(order))));
+    return;
+  }
+  const LabelId strongest = newLabel(), weaker = newLabel(), end = newLabel();
+  branch(compare(Pred::EQ, order, integer(l.i32, 5)), strongest, weaker);
+  place(strongest);
+  intrinsic(id, l.void_type, operands, true, orderOf(5));
+  branch(end);
+  place(weaker);
+  intrinsic(id, l.void_type, operands, true, orderOf(0));
+  place(end);
+}
+
+void FunctionLowering::atomicStore(OpId v, OpId address, OpId order) {
   const uint64_t size = m.types[f[v].type].size;
   if (size > 8)
     return l.fail("atomic object of more than 8 bytes");
-  intrinsic(Intrinsic::AtomicStore, l.void_type, {v, address}, true, orderOf(order));
+  withOrder(Intrinsic::AtomicStore, {v, address}, order);
 }
 
 // Returns what was there. The values are integers.
@@ -374,7 +391,7 @@ OpId FunctionLowering::atomicInMemory(const Node &n, std::span<const NodeId> arg
   case Builtin::AtomicStore: {
     const OpId v = copy(args[2]);
     if (has_instruction)
-      atomicStore(load_bits(v), address, order);
+      atomicStore(load_bits(v), address, order_operand);
     else
       call(Builtin::__atomic_store, {v, order_operand});
     return OpId::None;
@@ -431,7 +448,7 @@ OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args
   if (size > 8 || !is_aligned || isInMemory(type) || type->isComplex() || type->isVector())
     return atomicInMemory(n, args);
   const uint32_t order = uint32_t(body[args[1]].int_value);
-  OpId address = scalar(args[0]);
+  const OpId address = scalar(args[0]);
   const TypeId memory_type = l.memoryType(type), bits = l.integerType(8 * sizeOf(type));
   auto to_bits = [&](OpId v) { return bitCast(toMemoryType(v, type), bits); };
   auto from_bits = [&](OpId v) { return fromMemoryType(bitCast(v, memory_type), type); };
@@ -439,7 +456,7 @@ OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args
   case Builtin::AtomicLoad:
     return fromMemoryType(atomicLoad(memory_type, address, order), type);
   case Builtin::AtomicStore:
-    atomicStore(toMemoryType(scalar(args[2]), type), address, order);
+    atomicStore(toMemoryType(scalar(args[2]), type), address, scalar(args[1]));
     return OpId::None;
   case Builtin::AtomicRMW: {
     static constexpr AtomicOp operations[] = {AtomicOp::Xchg, AtomicOp::Add, AtomicOp::Sub, AtomicOp::And,
@@ -883,8 +900,8 @@ OpId FunctionLowering::builtin(const Node &n) {
   }
   case Builtin::__atomic_thread_fence:
   case Builtin::__c11_atomic_thread_fence:
-    return intrinsic(Intrinsic::Fence, l.void_type, {}, true,
-                     orderOf(body[args[0]].is(NodeKind::IntConst) ? uint32_t(body[args[0]].int_value) : 5));
+    withOrder(Intrinsic::Fence, {}, scalar(args[0]));
+    return OpId::None;
   case Builtin::__atomic_signal_fence:
   case Builtin::__c11_atomic_signal_fence:
     return intrinsic(Intrinsic::Fence, l.void_type, {}, true);

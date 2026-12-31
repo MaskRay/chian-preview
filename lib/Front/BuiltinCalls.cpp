@@ -1042,6 +1042,8 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   auto number = [&](int v) { return u.nodes.constant(cx, v, int_type, loc); };
   // An order that is not constant: the strongest.
   auto order = [&](size_t i) { return u.nodes.isIntConst(cx, args[i]) ? args[i] : number(sequential); };
+  // Only a store and a fence can be cheaper with an order that turns out to be weaker.
+  auto any_order = [&](size_t i) { return u.nodes.cast(cx, args[i], u.types.get(TypeKind::Int)); };
 
   if (id == Builtin::__atomic_always_lock_free || id == Builtin::__atomic_is_lock_free ||
       id == Builtin::__c11_atomic_is_lock_free) {
@@ -1130,13 +1132,13 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
     if (!need(3))
       return invalid();
     return node_of(Builtin::AtomicStore, u.types.voidType(),
-                   {pointer, order(2), u.nodes.convert(cx, args[1], type, "passing to a parameter of type")});
+                   {pointer, any_order(2), u.nodes.convert(cx, args[1], type, "passing to a parameter of type")});
   case Builtin::__atomic_store:
     if (!need(3) || !cx.typeOf(args[1])->isPointer())
       return invalid();
     return node_of(
         Builtin::AtomicStore, u.types.voidType(),
-        {as_integer(pointer), order(2), u.nodes.rvalue(cx, u.nodes.dereference(cx, as_integer(args[1]), loc))});
+        {as_integer(pointer), any_order(2), u.nodes.rvalue(cx, u.nodes.dereference(cx, as_integer(args[1]), loc))});
   case Builtin::__c11_atomic_init:
     if (!need(2))
       return invalid();

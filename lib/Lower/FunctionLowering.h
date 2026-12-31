@@ -505,7 +505,8 @@ class FunctionLowering {
   OpId atomicFunction(Builtin function, std::span<const OpId> args);
   OpId atomicInMemory(const Node &n, std::span<const NodeId> args);
   OpId atomicLoad(TypeId type, OpId address, uint32_t order);
-  void atomicStore(OpId v, OpId address, uint32_t order);
+  void withOrder(Intrinsic id, std::initializer_list<OpId> operands, OpId order);
+  void atomicStore(OpId v, OpId address, OpId order);
   OpId compareExchange(OpId address, OpId expected, OpId desired, OpId &is_equal);
   OpId isFPClass(OpId v, QualType type, unsigned classes);
   OpId signBit(OpId v, QualType type);

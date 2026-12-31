@@ -262,7 +262,7 @@ void FunctionLowering::store(const Place &p, OpId v) {
     return;
   }
   if (p.isAtomic())
-    return atomicStore(toMemoryType(v, p.type.element()), materialize(p.address), 5);
+    return atomicStore(toMemoryType(v, p.type.element()), materialize(p.address), integer(l.i32, 5));
   if (p.type->isVector())
     return copyObject(p, vectorPlace(v, p.type));
   storeValue(toMemoryType(v, p.type), materialize(p.address), p.align, p.is_volatile, aliasTag(p));

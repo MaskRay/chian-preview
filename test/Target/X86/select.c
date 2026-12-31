@@ -133,9 +133,23 @@ N int walk(const int *p) { int n = 0; while (isOneOf(*p)) p += p[1], n++; return
 // ROTATE:         subq
 N struct Bytes *behind(struct Bytes *p, unsigned n) { return (struct Bytes *)((char (*)[32])p - n); }
 N char *behind_one(char *p, unsigned n) { return p - n; }
+// The order of std::atomic's functions is constant only after inlining.
+// ROTATE-LABEL: <publish>:
+// ROTATE-NOT:     {{xchg|mfence}}
+// ROTATE:         movq %rsi, (%rdi)
+// ROTATE-NEXT:    retq
+// ROTATE-LABEL: <put>:
+// ROTATE-NEXT:    xchgq %rsi, (%rdi)
+// ROTATE-NEXT:    mfence
+// ROTATE-NEXT:    retq
+static inline void store_atomic(long *p, long x, int order) { __atomic_store_n(p, x, order); }
+static inline void fence(int order) { __atomic_thread_fence(order); }
+N void publish(long *p, long x) { fence(__ATOMIC_RELEASE); store_atomic(p, x, __ATOMIC_RELEASE); }
+N void put(long *p, long x) { store_atomic(p, x, __ATOMIC_SEQ_CST); fence(__ATOMIC_SEQ_CST); }
 
 int main(void) {
   __builtin_ia32_pause();
+  long shared[2]; publish(shared, 3); put(shared + 1, 4); printf("%ld %ld\n", shared[0], shared[1]);
   const int list[] = {36, 2, 42, 3, 0, 88, 2, 37, 0}; printf("%d %d %d\n", walk(list), walk(list + 5), walk(list + 7));
   printf("%ld %ld\n", (char *)behind((void *)zero, 3) - (char *)zero, behind_one((char *)zero, 9) - (char *)zero);
   vectors(); printf("%g %g\n", variadic(0, 9, 1., 1, 2., 2, 3., 3, 4., 4, 5., 5, 6., 6, 7., 7, 8., 8, 9., 9), variadic(1, 0)); printf("%g\n", library(-1.5, 2.5, 7));
