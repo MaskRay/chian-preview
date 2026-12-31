@@ -837,6 +837,10 @@ bool Deductions::pattern(Tmpl &partial, std::span<const TemplateArg> args, ArgLi
     if (!p.is_pack && p.kind == TemplateParam::Value && !p.type->is_dependent &&
         !u.templates.convertArgument(cx, p, p.type, out[i]))
       return false;
+    // Without arguments nothing else tells template <class...> class C from a template of numbers.
+    if (out[i].kind == TemplateArg::Template && !out[i].value &&
+        !u.templates.checkTemplateArgument(cx, partial, p, u.templates.templateOf(*out[i].decl), partial.loc))
+      return false;
   }
   if ((!partial.is_simple || d.has_dropped_args) && !givesArguments(u, partial, out, args, depth, self))
     return false;

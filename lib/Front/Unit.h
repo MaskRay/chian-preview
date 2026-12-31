@@ -977,6 +977,8 @@ struct Templates : Part {
 
   QualType typeOfValueParam(const Cx &cx, const Tmpl &t, size_t param, std::span<const TemplateArg> args,
                             int32_t element = -1);
+  // Whether the template `a` can be the argument for the parameter `p` of `t`.
+  bool checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc);
 
 private:
   bool addParams(const Cx &cx, TemplateParamTrees trees, Env &own, unsigned level, unsigned first,
@@ -987,7 +989,6 @@ private:
   bool objectArgument(const Cx &cx, NodeId e, TemplateArg &a);
   bool defaultArg(const Cx &cx, const Tmpl &t, size_t param, QualType type, std::span<const TemplateArg> before,
                   TemplateArg &a);
-  bool checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc);
   QualType typeOfBuiltinTemplate(const Cx &cx, const Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
   Instance *createInstance(const Cx &cx, const Tmpl *from, std::span<const TemplateArg> args);
   // `outer`: whoever needs it.
