@@ -6,8 +6,11 @@
 #include <math.h>
 #include <complex.h>
 #include <float.h>
+// It allows a shortcut that this compiler does not take.
+#pragma STDC CX_LIMITED_RANGE ON
 typedef _Complex int ci; typedef _Complex long cl; ci g = 3 + 4i; cl h[2] = {1, 2 + 5i}; static int d = &h[1] - &h[0]; ci id(ci x) { return x; } _Complex char cc(_Complex char c) { return c + 1; }
 static void integers(void) { ci a = {5, 6}; a = 7 - 2i; ci b = a * g, c = b / g; cl l = a; l += 1i; l *= 2; printf("%d %d %d %d %ld %ld %d\n", __real b, __imag b, __real c, __imag c, __real l, __imag l, d); a = id(~a); a++; --a; b = -a; printf("%d %d %d %d\n", __real a, __imag b, a == b, a != 0); _Complex char x = cc(3 + 1i); printf("%d %d\n", __real x, __imag x); _Complex double z = a; z /= 2; a = z; printf("%g %d\n", __imag z, __imag a); printf("%d %d\n", __imag(g / 2), __real(5 / g)); }
+#pragma STDC CX_LIMITED_RANGE OFF
 volatile double z = 0, nz = -0.0, one = 1; volatile float fz = 1.5f; volatile long double lz = 2.5L;
 // Results in two registers of the x87 unit.
 typedef long double _Complex C;
