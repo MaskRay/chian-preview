@@ -534,6 +534,8 @@ class FunctionLowering {
   void loopBody(const Node &n);
   void switchOn(const Node &n);
   void jump(Target t);
+  // The number of cleanups that stay open for a jump to the label.
+  uint32_t numKept(const Label &label);
   void gotoLabel(const Label &label);
   LabelId labelOf(const Label &label);
   void indirectGoto(const Node &n);

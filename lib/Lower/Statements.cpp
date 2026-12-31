@@ -51,43 +51,57 @@ FunctionLowering::LabelId FunctionLowering::labelOf(const Label &label) {
   return LabelId(label.target);
 }
 
-void FunctionLowering::gotoLabel(const Label &label) {
+uint32_t FunctionLowering::numKept(const Label &label) {
+  if (auto it = label_cleanups.find(&label); it != label_cleanups.end())
+    return it->second;
+  // It comes later: what was declared in the scopes around it stays.
+  auto is_around = [&](uint32_t outer) {
+    uint32_t s = label.scope;
+    while (body.scopes[s].depth > body.scopes[outer].depth)
+      s = body.scopes[s].parent;
+    return s == outer;
+  };
   uint32_t num_kept = 0;
-  if (auto it = label_cleanups.find(&label); it != label_cleanups.end()) {
-    num_kept = it->second;
-  } else {
-    // It comes later: what was declared in the scopes around it stays.
-    auto is_around = [&](uint32_t outer) {
-      uint32_t s = label.scope;
-      while (body.scopes[s].depth > body.scopes[outer].depth)
-        s = body.scopes[s].parent;
-      return s == outer;
-    };
-    size_t end = cleanups.size();
-    for (const OpenExpression &e : open_expressions) {
-      if (!is_around(e.scope)) {
-        end = e.num_before_expression;
-        break;
-      }
-      num_kept = e.num_cleanups;
+  size_t end = cleanups.size();
+  for (const OpenExpression &e : open_expressions) {
+    if (!is_around(e.scope)) {
+      end = e.num_before_expression;
+      break;
     }
-    while (num_kept != end && is_around(cleanups[num_kept].scope) && !cleanups[num_kept].is_jumping)
-      ++num_kept;
+    num_kept = e.num_cleanups;
   }
-  jump({labelOf(label), num_kept});
+  while (num_kept != end && is_around(cleanups[num_kept].scope) && !cleanups[num_kept].is_jumping)
+    ++num_kept;
+  return num_kept;
 }
+
+void FunctionLowering::gotoLabel(const Label &label) { jump({labelOf(label), numKept(label)}); }
 
 // The address of a label is a number.
 void FunctionLowering::indirectGoto(const Node &n) {
-  if (!cleanups.empty())
-    return l.fail("computed goto out of a scope with cleanups");
   std::vector<OpId> operands{scalar(n.a)};
   const LabelId none = newLabel();
   std::vector<LabelId> targets{none};
-  for (const Label *label : body.taken_labels)
+  // Labels outside of the scope of a variable array, which gives its memory back.
+  std::vector<std::pair<LabelId, Target>> outer;
+  for (const Label *label : body.taken_labels) {
     operands.push_back(f.getConst(Opcode::ConstInt, l.ptr, label->number)), targets.push_back(labelOf(*label));
+    const uint32_t num_kept = numKept(*label);
+    if (num_kept >= cleanups.size())
+      continue;
+    if (!std::all_of(cleanups.begin() + num_kept, cleanups.end(), [](const Cleanup &c) {
+          return c.kind == Cleanup::RestoreStack || c.kind == Cleanup::EndLifetime;
+        }))
+      return l.fail("computed goto out of a scope with cleanups");
+    outer.push_back({newLabel(), {targets.back(), num_kept}});
+    targets.back() = outer.back().first;
+  }
   append(Opcode::Switch, l.void_type, 0, operands);
   setSuccessors(targets);
+  for (const auto &[label, target] : outer) {
+    place(label);
+    jump(target);
+  }
   place(none);
   unreachable();
 }

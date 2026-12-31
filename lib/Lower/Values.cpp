@@ -103,8 +103,9 @@ OpId FunctionLowering::slotOf(const Variable &v) {
   if (v.function && v.function != &fn)
     return fail("variable of another function", l.ptr);
   if (v.slot == ~0u) {
+    // Its declaration is in code that is not reached, although there is a label behind it.
     if (isVariable(v.type))
-      return fail("use of a variable array before its declaration", l.ptr);
+      return undefined(l.ptr);
     if (v.is_result) {
       v.slot = uint32_t(resultPlace().address.base);
       return OpId(v.slot);
