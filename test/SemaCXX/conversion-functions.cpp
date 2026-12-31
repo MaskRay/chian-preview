@@ -326,3 +326,16 @@ void f(Value v, Moves m) {
   int &&e3 = m; // expected-error {{no viable conversion from}}
 }
 } // namespace results
+
+// a += {b} is a += T{b}.
+namespace compound_lists {
+struct S { explicit constexpr operator int() const { return 2; } };
+constexpr int sum() { int i = 1; i += {2}, i <<= {S()}, i |= {}; return i; }
+static_assert(sum() == 12);
+template <class T> void add(T t) { t += {1}; }
+void f(int i, int *p, double d) {
+  add(i);
+  i += {d}; // expected-error {{cannot be narrowed}}
+  p += {1}; // expected-error {{of type 'int *' with an rvalue of type 'int'}}
+}
+} // namespace compound_lists

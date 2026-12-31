@@ -1590,6 +1590,10 @@ NodeId Operators::compoundAssignCXX(const Cx &cx, Tok op, NodeId a, NodeId b, So
   if (type->isEnum() || (cx.typeOf(b)->isEnum() && cx.typeOf(b)->enumeration->is_scoped))
     return cx.fail(loc, "invalid operands to compound assignment ('" + u.print(type) + "' and '" +
                             u.print(cx.typeOf(b)) + "')");
+  // [expr.assign]: "a += {b}" is "a += T{b}".
+  if (cx.node(b).is(NodeKind::BracedList) &&
+      (b = u.init.initializeList(cx, type.unqualified(), b, InitKind::Direct, loc)) == Bad)
+    return Bad;
   NodeId r = u.nodes.compoundAssign(cx, assignmentOperator(op), a, b, loc);
   if (r != Bad && cx.node(r).is(NodeKind::Update))
     cx.node(r).flags |= Node::LValue, cx.node(r).type = type;
