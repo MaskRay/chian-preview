@@ -161,7 +161,7 @@ public:
   // The class of an instance that the template-id at `loc` names.
   void nameClass(const Cx &cx, SourceLoc loc, const Decl &c);
   SourceLoc specializationAt(SourceLoc loc) const;
-  // The operator that a range-for at `loc` calls for an element is at its ':', `at`.
+  // What a range-for at `loc` calls for an element, its operator* and a conversion, is at its ':', `at`.
   void placeElement(const Cx &cx, SourceLoc loc, SourceLoc at);
   void addOverride(const Function &f, const Function &overridden);
   // `t` declares the explicit specialization `d`.

@@ -268,17 +268,18 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
     return;
   // What a default argument or member initializer calls where it is used is where it is written.
   loc = cx.errors->written(loc);
-  Choice &c = choices[{loc, d.name}];
+  const auto *f = d.kind == DeclKind::Function ? &static_cast<const Function &>(d) : nullptr;
+  const bool is_unspelled = f && ((!f->is_implicit && f->function_kind == FunctionKind::Constructor) ||
+                                  f->function_kind == FunctionKind::Conversion);
+  const Identifier *const unspelled = is_unspelled ? writtenName(*f) : nullptr;
+  // All constructors have one name, and A(S(n)) calls two of them at one place.
+  const bool is_constructor = unspelled && f->function_kind == FunctionKind::Constructor;
+  Choice &c = choices[{loc, is_constructor ? &u.identifiers.get("{ctor} " + std::string(unspelled->name)) : d.name}];
   // The variables of parameters are those of the first declaration of the function.
   is_guess |=
       d.kind == DeclKind::Variable ? !as<Variable>(d).is_static_member : isFunctionLike(&d) && cx.errors->isQuiet();
-  if (!c.declared || (c.is_guess && !is_guess)) {
-    const auto *f = d.kind == DeclKind::Function ? &static_cast<const Function &>(d) : nullptr;
-    const bool is_unspelled = f && ((!f->is_implicit && f->function_kind == FunctionKind::Constructor) ||
-                                    f->function_kind == FunctionKind::Conversion);
-    const Identifier *const unspelled = is_unspelled ? writtenName(*f) : nullptr;
+  if (!c.declared || (c.is_guess && !is_guess))
     c = {locOf(d), is_guess, isFunctionLike(&d), f && f->is_virtual, unspelled};
-  }
 }
 
 void References::placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at) {
@@ -296,6 +297,8 @@ void References::placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at) {
 }
 
 void References::placeElement(const Cx &cx, SourceLoc loc, SourceLoc at) {
+  // The conversion of the element to the type of the variable is there, too.
+  placeConversion(cx, loc, at);
   const Identifier *const name = u.lookup.special("operator*");
   if (const auto it = choices.find({cx.errors->written(loc), name}); it != choices.end()) {
     Choice c = it->second;

@@ -198,6 +198,15 @@ template <class T> struct Picks<T *> { int w; };
 void specialized(Picks<bool> a, Picks<int *> b, Picks<int> c) {}
 template <class T> void open(Picks<T *> p, Picks<bool> q) {}
 
+// A(S(n)) calls two constructors at one place, and a range-for converts each element at the ':'.
+struct Inner { Inner(int); };
+struct Outer { Outer(Inner); };
+void nests(Walked w) {
+  Outer o = Inner(1);
+  for (Inner i : w)
+    ;
+}
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -465,4 +474,16 @@ template <class T> void open(Picks<T *> p, Picks<bool> q) {}
 // CHECK-NEXT: 199:30: Picks -> 195:27 in 199:25
 // CHECK-NEXT: 199:36: T -> 199:17 in 199:25
 // CHECK-NEXT: 199:44: Picks -> 196:20 in 199:25
+// CHECK-NEXT: 202:16: Inner -> 202:8 in 202:8
+// CHECK-NEXT: 203:16: Outer -> 203:8 in 203:8
+// CHECK-NEXT: 203:22: Inner -> 202:8 in 203:16
+// CHECK-NEXT: 204:12: Walked -> 179:8 in 204:6
+// CHECK-NEXT: 205:3: Outer -> 203:8 in 204:6
+// CHECK-NEXT: 205:13: Inner -> 202:8 in 204:6
+// CHECK-NEXT: 205:13: Inner -> 202:16 [call implicit] in 204:6
+// CHECK-NEXT: 205:13: Outer -> 203:16 [call implicit] in 204:6
+// CHECK-NEXT: 206:8: Inner -> 202:8 in 204:6
+// CHECK-NEXT: 206:16: operator* -> 175:8 [call implicit] in 204:6
+// CHECK-NEXT: 206:16: Inner -> 202:16 [call implicit] in 204:6
+// CHECK-NEXT: 206:18: w -> 204:19 in 204:6
 // CHECK-NOT: {{.}}
