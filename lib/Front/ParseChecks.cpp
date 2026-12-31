@@ -1365,6 +1365,21 @@ void Parser::refuseRegister(const Specifiers &s) {
 // The places where static, auto and register can not be.
 void Parser::checkStorage(Specifiers &s, const Declarator &d, const Scope &home) {
   const bool is_static = s.storage == Storage::Static;
+  if (lang.isCXX() && d.has_scope && scope->kind == Scope::Class && !s.is_friend && s.storage != Storage::None &&
+      s.storage != Storage::Typedef) {
+    const bool is_function = d.function && d.type->kind == TypeTreeKind::Function;
+    if (is_static) {
+      const NameTree *const qualifier = d.id ? d.id->scope() : nullptr;
+      if (!(is_function && qualifier && qualifier->has_args && qualifier->mask))
+        find(storageOf(s), "'static' can only be specified inside the class definition"), s.storage = Storage::None;
+      return;
+    }
+    if (!is_function && (s.storage != Storage::Extern || storageOf(s)->is(Tok::Extern))) {
+      refuseRegister(s);
+      find(storageOf(s), "static data member definition cannot specify a storage class"), s.storage = Storage::None;
+      return;
+    }
+  }
   if ((!is_static && s.storage != Storage::Auto && s.storage != Storage::Register) ||
       (home.kind == Scope::Class && !d.has_scope && !s.is_friend))
     return;

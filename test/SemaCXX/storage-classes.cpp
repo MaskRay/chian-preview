@@ -107,3 +107,27 @@ _Noreturn int nr2; // expected-error {{'_Noreturn' can only appear on functions}
 int nr3(_Noreturn int x); // expected-error {{'_Noreturn' can only appear on functions}}
 int nr4 = sizeof(int _Noreturn); // expected-error {{type name does not allow function specifier to be specified}}
 template <_Noreturn int N> struct nr5 {}; // expected-error {{invalid declaration specifier in template non-type parameter}}
+
+struct OutOfLine {
+  static void f();
+  static void ef();
+  static int x, y, z, cx;
+  template <class T> static void tf();
+};
+static void OutOfLine::f() {} // expected-error {{'static' can only be specified inside the class definition}}
+extern void OutOfLine::ef() {}
+static int OutOfLine::x = 1; // expected-error {{'static' can only be specified inside the class definition}}
+extern int OutOfLine::y = 1; // expected-error {{static data member definition cannot specify a storage class}}
+register int OutOfLine::z = 1; // expected-error {{does not allow 'register'}} expected-error {{static data member definition cannot specify a storage class}}
+extern "C" int OutOfLine::cx = 1;
+template <class T> static void OutOfLine::tf() {} // expected-error {{'static' can only be specified inside the class definition}}
+template <class T> struct OutOfLineTmpl {
+  static int x;
+  static void f();
+};
+template <class T> static int OutOfLineTmpl<T>::x = 0; // expected-error {{'static' can only be specified inside the class definition}}
+template <> static void OutOfLineTmpl<int>::f() {} // expected-error {{'static' can only be specified inside the class definition}}
+namespace OutOfLineNS {
+static void f();
+}
+static void OutOfLineNS::f() {}
