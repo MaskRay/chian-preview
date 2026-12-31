@@ -33,6 +33,8 @@ void Errors::unsupported(SourceLoc at, std::string feature) {
     u->unsupported(at, std::move(feature));
 }
 
+bool Errors::isQuietInCXX() const { return is_quiet && u->options.lang.isCXX(); }
+
 void Errors::silence() {
   has_failed = is_silent = true;
   if (is_quiet)

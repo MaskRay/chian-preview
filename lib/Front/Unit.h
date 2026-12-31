@@ -297,6 +297,7 @@ public:
   explicit Errors(const Errors *outer) : u(outer->u) {}
   Errors(const Errors &) = delete;
   bool isQuiet() const { return is_quiet; }
+  bool isQuietInCXX() const;
   void report(SourceLoc loc, std::string message);
   // Reports an error after which the analysis can continue as if there was none.
   void note(SourceLoc loc, std::string message);
@@ -506,6 +507,9 @@ struct Cx {
   bool is_copied_directly = false;
   // Set while overload resolution asks whether a list can initialize an aggregate: destructors are not checked.
   bool is_ranking_list = false;
+  // The code is not in the immediate context of a substitution: a function body, a default argument, or an expression
+  // that does not depend on template parameters.
+  bool accepts_extensions = false;
   // In a C-style cast, which can convert to an inaccessible base.
   bool ignores_base_access = false;
   // An implicit assignment copies a base: only its own part, and no virtual call.
@@ -531,6 +535,9 @@ struct Cx {
   // Returns the location of the type at the beginning of the declaration `t`, after qualifiers.
   SourceLoc locOfType(const TypeTree &t) const;
   bool failed() const { return errors->has_failed; }
+  // Whether an extension that is accepted elsewhere is an error, because the code is in a constraint or in SFINAE.
+  // Overload resolution finds the function as if the extension was valid.
+  bool rejectsExtensions() const { return errors->isQuietInCXX() && !is_ranking_list && !accepts_extensions; }
   NodeId fail(SourceLoc loc, std::string message) const {
     errors->report(loc, std::move(message));
     return Bad;

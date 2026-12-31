@@ -65,6 +65,7 @@ Cx Declarations::contextOf(const Fn &f, const FunctionTree *tree, const Env *env
   cx.is_instance |= f.instance != nullptr;
   cx.ignores_access = false, cx.access_class = f.parent, cx.access_function = &f;
   cx.is_immediate = f.is_consteval;
+  cx.accepts_extensions = true;
   return cx;
 }
 
@@ -80,6 +81,7 @@ Cx Declarations::contextOf(const Class &c, BodyState &s, Errors &errors) {
   }
   Cx cx = contextIn(u, c.tree->definition ? *c.tree->definition : *c.tree, c.inner, &s, errors);
   cx.ignores_access = false, cx.access_class = &c;
+  cx.accepts_extensions = true;
   return cx;
 }
 

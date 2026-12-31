@@ -28,6 +28,7 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
   }
   Scratch scratch;
   Cx own = cx.unevaluated();
+  own.accepts_extensions = !(e.mask & ~(UsesFrame | HasError));
   if (!own.state)
     own.state = &scratch.state;
   Attempt attempt(own);
@@ -282,6 +283,7 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
         continue;
       }
       const uint32_t first_node = c.body().nodes.size();
+      c.accepts_extensions = !(r.value->mask & ~(UsesFrame | HasError));
       NodeId e = u.exprs.check(c, *r.value);
       if (e != Bad)
         e = u.operators.resolveName(c, e);

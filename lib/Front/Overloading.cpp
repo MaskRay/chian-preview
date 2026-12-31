@@ -2131,7 +2131,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
   bool is_ambiguous;
   const Candidate *best = bestCandidate(candidates, is_ambiguous);
   // But a constraint is not satisfied then.
-  if (best && !best->is_reversed && cx.errors->isQuiet() && std::ranges::any_of(candidates, [&](const Candidate &c) {
+  if (best && !best->is_reversed && cx.rejectsExtensions() && std::ranges::any_of(candidates, [&](const Candidate &c) {
         return areReversed(c, *best) && (compareConversions(c.conversions[0], best->conversions[0]) > 0 ||
                                          compareConversions(c.conversions[1], best->conversions[1]) > 0);
       }))
@@ -2158,8 +2158,8 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
   if (result == Bad)
     return Bad;
   // As in clang, another integer than bool is only wrong in a constraint.
-  if (const QualType type = f.type.element();
-      best->is_rewritten && base == Tok::EqualEqual && !type->isBool() && (!type->isInteger() || cx.errors->isQuiet()))
+  if (const QualType type = f.type.element(); best->is_rewritten && base == Tok::EqualEqual && !type->isBool() &&
+                                              (!type->isInteger() || cx.rejectsExtensions()))
     return cx.fail(loc, "return type '" + u.print(type) + "' of selected 'operator==' function for rewritten '" +
                             spelling(op) + "' comparison is not 'bool'");
   if (args.size() == 2 && isAssignment(op))

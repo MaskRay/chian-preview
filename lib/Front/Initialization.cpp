@@ -336,6 +336,9 @@ NodeId Initialization::applyStandard(const Cx &cx, NodeId e, QualType to, Source
       return Bad;
     throws = !u.types.has_noexcept_types && !to->isBool() && to.element().isNoexcept() && !u.decls.isNoexcept(*f);
   }
+  if (cx.node(e).is(NodeKind::String) && to->isPointer() && !to.element().isConst() && !to.element()->isVoid() &&
+      cx.rejectsExtensions())
+    return cx.fail(loc, "ISO C++11 does not allow conversion from string literal to '" + u.print(to) + "'");
   e = u.nodes.rvalue(cx, e);
   if (e == Bad)
     return Bad;
@@ -1207,6 +1210,7 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
   uint64_t at = 0;
   int64_t room = 0;
   Run *current = nullptr;
+  const bool is_strict = is_ranking || cx.rejectsExtensions();
   for (NodeId item : items) {
     uint64_t first = at, last = at;
     NodeId value = item;
@@ -1231,8 +1235,10 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
     } else if (!resolve(type, item, first, last, value)) {
       return false;
     }
+    if (cx.rejectsExtensions() && type->isRecord() && first + 1 < at)
+      return cx.failTo(cx.locOf(item), "ISO C++ requires field designators to be specified in declaration order");
     room = 0;
-    if (is_ranking && cx.node(item).is(NodeKind::Designator) && first < num_parts(type)) {
+    if (is_strict && cx.node(item).is(NodeKind::Designator) && first < num_parts(type)) {
       // For void f(S), f({.a = 1}) does not fit if S::a is an aggregate, although S{.a = 1} is an extension.
       QualType part = type_of(type, first);
       NodeId inner = value;
@@ -1244,7 +1250,7 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
         part = type_of(part, i);
       }
       if (!isWhole(cx, part, inner))
-        return false;
+        return cx.failTo(cx.locOf(item), "brace elision for designated initializer is a C99 extension");
     }
     bool is_added = false;
     if (cx.node(value).is(NodeKind::Designator)) {
@@ -1264,12 +1270,12 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       list.push_back(value);
       value = bracedList(cx, list, cx.locOf(item));
     }
-    if (is_ranking && !is_added && !runs.empty()) {
+    if (is_strict && !is_added && !runs.empty()) {
       // A list that initializes a part twice, or two members of a union, does not fit either.
       const auto next = runs.upper_bound(last);
       if ((type->isRecord() && type->record->is_union) ||
           (next != runs.begin() && std::prev(next)->second.last >= first))
-        return false;
+        return cx.failTo(cx.locOf(item), "initializer overrides prior initialization of this subobject");
     }
     if (type->isRecord() && type->record->is_union) {
       if (u.options.lang.isCXX() && !runs.empty() && runs.begin()->first != first && first < num_parts(type)) {
@@ -1750,7 +1756,8 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
   if (items.size() != 1)
     return cx.fail(loc, "excess elements in scalar initializer");
   if (cx.node(items[0]).is(NodeKind::BracedList))
-    return initializeList(cx, type, items[0], kind, loc);
+    return cx.rejectsExtensions() ? cx.fail(loc, "too many braces around scalar initializer")
+                                  : initializeList(cx, type, items[0], kind, loc);
   // C++17: a value of an enumeration from its number.
   if (kind == InitKind::Direct && type->isEnum() && type->enumeration->is_fixed && cx.typeOf(items[0])->isInteger() &&
       cx.typeOf(items[0])->canonical != type->canonical) {
