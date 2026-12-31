@@ -62,6 +62,13 @@ TypeId Lowering::vectorType(TypeId element, uint64_t count) {
   return it->second;
 }
 
+TypeId Lowering::maskType(uint64_t count) {
+  auto [it, is_new] = vector_types.try_emplace(uint64_t(i1) << 32 | count);
+  if (is_new)
+    it->second = m.getVectorType(i1, count);
+  return it->second;
+}
+
 TypeId Lowering::pairType(TypeId a, TypeId b) {
   auto [it, is_new] = pair_types.try_emplace(uint64_t(a) << 32 | uint32_t(b));
   if (is_new) {

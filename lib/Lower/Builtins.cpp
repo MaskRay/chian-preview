@@ -67,6 +67,38 @@ OpId FunctionLowering::isFPClass(OpId v, QualType type, unsigned classes) {
 // Vectors
 //===----------------------------------------------------------------------===//
 
+// The predicate of a comparison of float vectors, or 0.
+static unsigned floatPredicateOf(Builtin id) {
+  switch (id) {
+  case Builtin::__builtin_ia32_cmpeqps:
+  case Builtin::__builtin_ia32_cmpeqpd:
+    return OEQ;
+  case Builtin::__builtin_ia32_cmpltps:
+  case Builtin::__builtin_ia32_cmpltpd:
+    return OLT;
+  case Builtin::__builtin_ia32_cmpleps:
+  case Builtin::__builtin_ia32_cmplepd:
+    return OLE;
+  case Builtin::__builtin_ia32_cmpunordps:
+  case Builtin::__builtin_ia32_cmpunordpd:
+    return UNO;
+  case Builtin::__builtin_ia32_cmpneqps:
+  case Builtin::__builtin_ia32_cmpneqpd:
+    return UNE;
+  case Builtin::__builtin_ia32_cmpnltps:
+  case Builtin::__builtin_ia32_cmpnltpd:
+    return UGE;
+  case Builtin::__builtin_ia32_cmpnleps:
+  case Builtin::__builtin_ia32_cmpnlepd:
+    return UGT;
+  case Builtin::__builtin_ia32_cmpordps:
+  case Builtin::__builtin_ia32_cmpordpd:
+    return ORD;
+  default:
+    return 0;
+  }
+}
+
 OpId FunctionLowering::elementwiseBuiltin(const Node &n, std::span<const NodeId> args) {
   const Builtin id = Builtin(n.extra);
   const QualType type = n.type->isVector() ? n.type.element() : n.type;
@@ -652,6 +684,15 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::ShuffleVector: {
     OpId a = arg(0), b = arg(1);
     const QualType type = type_of(0);
+    if (const auto part = vectorPartType(type); part && sizeOf(type) == 16 && type->count == n.type->count) {
+      std::vector<uint32_t> mask;
+      for (uint64_t i = 0; i != type->count; ++i)
+        mask.push_back(uint32_t(body[args[2 + i]].int_value));
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        const OpId x = vectorPart(a, type, 0), y = vectorPart(b, type, 0);
+        return append(Opcode::ShuffleVector, *part, mask.size(), {x, y}, f.addWords(mask));
+      });
+    }
     return makeVector(n.type, [&](uint64_t i) {
       const int64_t from = int64_t(body[args[2 + i]].int_value);
       if (from < 0)
@@ -752,6 +793,42 @@ OpId FunctionLowering::builtin(const Node &n) {
     const uint64_t at = body[args[2]].int_value & (n.type->count - 1);
     OpId v = arg(0), x = arg(1);
     return makeVector(n.type, [&](uint64_t i) { return i == at ? x : vectorElement(v, n.type, i); });
+  }
+  case Builtin::__builtin_ia32_cmpeqps:
+  case Builtin::__builtin_ia32_cmpeqpd:
+  case Builtin::__builtin_ia32_cmpltps:
+  case Builtin::__builtin_ia32_cmpltpd:
+  case Builtin::__builtin_ia32_cmpleps:
+  case Builtin::__builtin_ia32_cmplepd:
+  case Builtin::__builtin_ia32_cmpunordps:
+  case Builtin::__builtin_ia32_cmpunordpd:
+  case Builtin::__builtin_ia32_cmpneqps:
+  case Builtin::__builtin_ia32_cmpneqpd:
+  case Builtin::__builtin_ia32_cmpnltps:
+  case Builtin::__builtin_ia32_cmpnltpd:
+  case Builtin::__builtin_ia32_cmpnleps:
+  case Builtin::__builtin_ia32_cmpnlepd:
+  case Builtin::__builtin_ia32_cmpordps:
+  case Builtin::__builtin_ia32_cmpordpd:
+    return compareFloatVectors(floatPredicateOf(id), arg(0), arg(1), type_of(0));
+  case Builtin::__builtin_ia32_pmovmskb128:
+  case Builtin::__builtin_ia32_movmskps:
+  case Builtin::__builtin_ia32_movmskpd: {
+    const QualType type = type_of(0);
+    const OpId v = arg(0);
+    if (vectorPartType(type))
+      return intrinsic(id == Builtin::__builtin_ia32_pmovmskb128 ? Intrinsic::PMovMskB
+                       : id == Builtin::__builtin_ia32_movmskps  ? Intrinsic::MovMskPS
+                                                                 : Intrinsic::MovMskPD,
+                       l.i32, {vectorPart(v, type, 0)});
+    OpId signs = integer(l.i32, 0);
+    for (uint64_t i = 0, size = sizeOf(type.element()); i != type->count; ++i) {
+      const TypeId bits = l.integerType(8 * size);
+      const OpId x = loadValue(bits, pointerOffset(v, i * size), size);
+      const OpId sign = append(Opcode::ZExt, l.i32, 0, {compare(Pred::SLT, x, integer(bits, 0))});
+      signs = arithmetic(Opcode::Or, signs, arithmetic(Opcode::Shl, sign, integer(l.i32, i)));
+    }
+    return signs;
   }
   case Builtin::__builtin_ia32_pause:
   case Builtin::_mm_pause:

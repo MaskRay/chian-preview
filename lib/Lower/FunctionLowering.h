@@ -331,8 +331,17 @@ class FunctionLowering {
   OpId multiplyAdd(OpId a, OpId b, bool is_sub);
   OpId comparison(const Node &n);
   OpId vectorComparison(const Node &n);
+  // The masks are elements of the type, too.
+  OpId compareFloatVectors(unsigned predicate, OpId a, OpId b, QualType type);
   OpId negate(OpId v, QualType type);
   OpId makeVector(QualType type, const std::function<OpId(uint64_t)> &element);
+  // Of 16 bytes, for operators on whole vectors. None if they have to compute each element on its own.
+  std::optional<TypeId> vectorPartType(QualType type);
+  // `compute` gets the offset of a part, as vectorPart does.
+  OpId makeVectorOfParts(QualType type, const std::function<OpId(uint64_t)> &compute);
+  OpId vectorPart(OpId v, QualType type, uint64_t offset);
+  // A vector of the type `part` with copies of `v`.
+  OpId splat(OpId v, TypeId part);
   Place vectorPlace(OpId v, QualType type);
   OpId vectorElement(OpId v, QualType type, uint64_t i);
   ComplexValue complexBinary(const Node &n);
@@ -345,6 +354,7 @@ class FunctionLowering {
   ComplexValue value(NodeId n);
   void initialize(const Place &to, NodeId init);
   void initializeTemporary(const Node &n, const Place &to);
+  bool hasAllElements(const Node &list);
   void initializeList(const Place &to, const Node &list);
   const OpaqueValue &opaque(NodeId n);
   // Calls `fn` for the arms of a conditional expression and joins what it returns.

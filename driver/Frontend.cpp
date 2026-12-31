@@ -415,6 +415,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     *option &= !is_cxx && lang.standard != LangOptions::C23;
   parser.inline_definitions = lowering.opt_level > 0;
   lowering.is_cxx = is_cxx, lowering.finite_loops = lang.standard != LangOptions::C99;
+  lowering.whole_vectors = lowering.opt_level >= 2;
   lowering.pic_level = predefine.pic_level, lowering.is_pie = predefine.is_pie || target.isMacOS();
   lowering.common = parser.common, lowering.wrapv = parser.wrapv;
   lowering.exceptions = is_cxx && preprocessor.exceptions, lowering.rtti = preprocessor.rtti;

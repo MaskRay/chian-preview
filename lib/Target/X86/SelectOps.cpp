@@ -1874,6 +1874,12 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return emit(MOpcode::INT3, {});
   case Intrinsic::Pause:
     return emit(MOpcode::PAUSE, {});
+  case Intrinsic::PMovMskB:
+    return emit(MOpcode::PMOVMSKBrr, {definition(result(op)), use(reg(args[0]))});
+  case Intrinsic::MovMskPS:
+    return emit(MOpcode::MOVMSKPSrr, {definition(result(op)), use(reg(args[0]))});
+  case Intrinsic::MovMskPD:
+    return emit(MOpcode::MOVMSKPDrr, {definition(result(op)), use(reg(args[0]))});
   case Intrinsic::ThreadLocalAddress:
     return selectThreadLocalAddress(op, args[0]);
   case Intrinsic::ThreadPointer:

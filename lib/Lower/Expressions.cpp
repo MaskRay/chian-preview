@@ -289,8 +289,15 @@ ComplexValue FunctionLowering::castComplex(ComplexValue v, QualType from, QualTy
 //===----------------------------------------------------------------------===//
 
 OpId FunctionLowering::negate(OpId v, QualType type) {
-  if (type->isVector())
+  if (type->isVector()) {
+    if (const auto part = vectorPartType(type))
+      return makeVectorOfParts(type, [&](uint64_t offset) {
+        const OpId x = vectorPart(v, type, offset);
+        return type.element()->isFloat() ? append(Opcode::FNeg, *part, 0, {x})
+                                         : append(Opcode::Sub, *part, 0, {f.getConst(Opcode::ConstSplat, *part, 0), x});
+      });
     return makeVector(type, [&](uint64_t i) { return negate(vectorElement(v, type, i), type.element()); });
+  }
   if (type->kind == HK::Float16)
     return append(Opcode::FPTrunc, l.f16, 0, {append(Opcode::FNeg, l.f32, 0, {widen(v)})});
   if (type->isFloat())
@@ -327,17 +334,47 @@ OpId FunctionLowering::multiplyAdd(OpId a, OpId b, bool is_sub) {
   return OpId::None;
 }
 
+static Opcode operatorOpcode(NodeKind op, QualType type) {
+  const bool is_float = type->isFloat(), is_signed = isSigned(type);
+  switch (op) {
+  case NodeKind::Add:
+    return is_float ? Opcode::FAdd : Opcode::Add;
+  case NodeKind::Sub:
+    return is_float ? Opcode::FSub : Opcode::Sub;
+  case NodeKind::Mul:
+    return is_float ? Opcode::FMul : Opcode::Mul;
+  case NodeKind::Div:
+    return is_float ? Opcode::FDiv : is_signed ? Opcode::SDiv : Opcode::UDiv;
+  case NodeKind::Rem:
+    return is_signed ? Opcode::SRem : Opcode::URem;
+  case NodeKind::Shl:
+    return Opcode::Shl;
+  case NodeKind::Shr:
+    return is_signed ? Opcode::AShr : Opcode::LShr;
+  case NodeKind::And:
+    return Opcode::And;
+  case NodeKind::Xor:
+    return Opcode::Xor;
+  default:
+    return Opcode::Or;
+  }
+}
+
 // `a`, `b`: of the type, except for the count of a shift.
 OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap) {
-  if (type->isVector())
+  if (type->isVector()) {
+    const bool is_quotient = op == NodeKind::Rem || (op == NodeKind::Div && !type.element()->isFloat());
+    if (const auto part = vectorPartType(type); part && !is_quotient)
+      return makeVectorOfParts(type, [&](uint64_t offset) {
+        const OpId x = vectorPart(a, type, offset), y = vectorPart(b, type, offset);
+        return append(operatorOpcode(op, type.element()), *part, 0, {x, y});
+      });
     return makeVector(type, [&](uint64_t i) {
       return binary(op, vectorElement(a, type, i), vectorElement(b, type, i), type.element(), true);
     });
+  }
   if (type->isFloat()) {
-    const Opcode opc = op == NodeKind::Add   ? Opcode::FAdd
-                       : op == NodeKind::Sub ? Opcode::FSub
-                       : op == NodeKind::Mul ? Opcode::FMul
-                                             : Opcode::FDiv;
+    const Opcode opc = operatorOpcode(op, type);
     if (type->kind == HK::Float16)
       return append(Opcode::FPTrunc, l.f16, 0, {append(opc, l.f32, 0, {widen(a), widen(b)})});
     if (l.contracts && l.m.target.isAArch64() && (opc == Opcode::FAdd || opc == Opcode::FSub))
@@ -345,19 +382,15 @@ OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool c
         return sum;
     return append(opc, f[a].type, 0, {a, b});
   }
-  const bool is_signed = isSigned(type);
-  const unsigned no_wrap = is_signed && !can_wrap && !l.options.wrapv ? NSW : 0;
+  const Opcode opc = operatorOpcode(op, type);
   switch (op) {
   case NodeKind::Add:
-    return arithmetic(Opcode::Add, a, b, no_wrap);
   case NodeKind::Sub:
-    return arithmetic(Opcode::Sub, a, b, no_wrap);
   case NodeKind::Mul:
-    return arithmetic(Opcode::Mul, a, b, no_wrap);
+    return arithmetic(opc, a, b, isSigned(type) && !can_wrap && !l.options.wrapv ? NSW : 0);
   case NodeKind::Div:
-    return append(is_signed ? Opcode::SDiv : Opcode::UDiv, f[a].type, 0, {a, b});
   case NodeKind::Rem:
-    return append(is_signed ? Opcode::SRem : Opcode::URem, f[a].type, 0, {a, b});
+    return append(opc, f[a].type, 0, {a, b});
   case NodeKind::Shl:
   case NodeKind::Shr:
     if (f[b].opc == Opcode::ConstInt) {
@@ -367,13 +400,9 @@ OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool c
     } else if (f[b].type != f[a].type) {
       b = append(m.types[f[b].type].size > m.types[f[a].type].size ? Opcode::Trunc : Opcode::ZExt, f[a].type, 0, {b});
     }
-    return arithmetic(op == NodeKind::Shl ? Opcode::Shl : is_signed ? Opcode::AShr : Opcode::LShr, a, b);
-  case NodeKind::And:
-    return arithmetic(Opcode::And, a, b);
-  case NodeKind::Xor:
-    return arithmetic(Opcode::Xor, a, b);
+    [[fallthrough]];
   default:
-    return arithmetic(Opcode::Or, a, b);
+    return arithmetic(opc, a, b);
   }
 }
 
@@ -418,10 +447,36 @@ OpId FunctionLowering::comparison(const Node &n) {
   return compare(integerPredicate(n.kind, type->isInteger() && isSigned(type)), a, b);
 }
 
+OpId FunctionLowering::compareFloatVectors(unsigned predicate, OpId a, OpId b, QualType type) {
+  const uint64_t size = sizeOf(type.element());
+  const TypeId integer_type = l.integerType(8 * size);
+  if (const auto part = vectorPartType(type))
+    return makeVectorOfParts(type, [&](uint64_t offset) {
+      const OpId x = vectorPart(a, type, offset), y = vectorPart(b, type, offset);
+      const OpId c = append(Opcode::FCmp, l.maskType(16 / size), predicate << PredShift, {x, y});
+      const OpId mask = append(Opcode::SExt, l.vectorType(integer_type, 16 / size), 0, {c});
+      return append(Opcode::BitCast, *part, 0, {mask});
+    });
+  return makeVector(type, [&](uint64_t i) {
+    const OpId c = compareFloat(predicate, vectorElement(a, type, i), vectorElement(b, type, i));
+    return bitCast(append(Opcode::SExt, integer_type, 0, {c}), l.valueType(type.element()));
+  });
+}
+
 // All bits of an element of the result are 1 if it is true.
 OpId FunctionLowering::vectorComparison(const Node &n) {
   const OpId a = scalar(n.a), b = scalar(n.b);
   const QualType type = body[n.a].type, element = type.element();
+  if (vectorPartType(type) && !n.type.element()->isBool())
+    return makeVectorOfParts(n.type, [&](uint64_t offset) {
+      const OpId x = vectorPart(a, type, offset), y = vectorPart(b, type, offset);
+      const TypeId mask = l.maskType(16 / sizeOf(element));
+      const OpId c =
+          element->isFloat()
+              ? append(Opcode::FCmp, mask, floatPredicate(n.kind) << PredShift, {x, y})
+              : append(Opcode::ICmp, mask, predFlags(integerPredicate(n.kind, isSigned(element))), {x, y});
+      return append(Opcode::SExt, *vectorPartType(n.type), 0, {c});
+    });
   return makeVector(n.type, [&](uint64_t i) {
     const OpId x = vectorElement(a, type, i), y = vectorElement(b, type, i);
     const OpId c = element->isFloat() ? compareFloat(floatPredicate(n.kind), x, y)
@@ -1047,7 +1102,7 @@ void FunctionLowering::initialize(const Place &to, NodeId init) {
   }
   if (n.is(NodeKind::FullExpr))
     return fullExpression(n, [&](NodeId e) { initialize(to, e); });
-  if (n.is(NodeKind::InitList))
+  if (n.is(NodeKind::InitList) && !hasAllElements(n))
     return initializeList(object, n);
   if (n.is(NodeKind::String)) {
     const StringLiteral &s = body.strings[uint32_t(n.a)];
@@ -1063,6 +1118,20 @@ void FunctionLowering::initialize(const Place &to, NodeId init) {
   ComplexValue v = value(init);
   requireBlock();
   n.type->isComplex() ? storeComplex(object, v) : store(object, v.real);
+}
+
+// Whether `list` has a value for each element of a vector that has parts.
+bool FunctionLowering::hasAllElements(const Node &list) {
+  if (!list.type->isVector() || !vectorPartType(list.type) || list.a != NodeId::None)
+    return false;
+  uint64_t end = 0;
+  const uint64_t size = sizeOf(list.type.element());
+  for (const Init &i : body.initsOf(list)) {
+    if (i.offset != end || body[i.value].type->isVector())
+      return false;
+    end += size;
+  }
+  return end == sizeOf(list.type);
 }
 
 void FunctionLowering::initializeList(const Place &to, const Node &list) {
@@ -1219,8 +1288,14 @@ OpId FunctionLowering::scalar(NodeId id) {
   case NodeKind::BitCast: {
     const bool is_vector = body[n.a].type->isVector();
     OpId v = scalar(n.a);
-    if (is_vector && n.type->isVector())
-      return v;
+    if (is_vector && n.type->isVector()) {
+      const QualType from = body[n.a].type;
+      if (from.element().unqualified() == n.type.element().unqualified() || !vectorPartType(from) || !vectorPartType(n.type))
+        return v;
+      return makeVectorOfParts(n.type, [&](uint64_t offset) {
+        return append(Opcode::BitCast, *vectorPartType(n.type), 0, {vectorPart(v, from, offset)});
+      });
+    }
     if (is_vector)
       return load(vectorPlace(v, n.type));
     if (!n.type->isVector())
@@ -1231,6 +1306,10 @@ OpId FunctionLowering::scalar(NodeId id) {
   }
   case NodeKind::Splat: {
     OpId v = scalar(n.a);
+    if (const auto part = vectorPartType(n.type)) {
+      const OpId elements = splat(v, *part);
+      return makeVectorOfParts(n.type, [&](uint64_t) { return elements; });
+    }
     return makeVector(n.type, [&](uint64_t) { return v; });
   }
   case NodeKind::Element: {
@@ -1245,6 +1324,12 @@ OpId FunctionLowering::scalar(NodeId id) {
     auto invert = [&](OpId x) { return arithmetic(Opcode::Xor, x, integer(f[x].type, ~0ull)); };
     if (!n.type->isVector())
       return invert(v);
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t offset) {
+        const uint64_t ones = ~0ull >> (64 - 8 * sizeOf(n.type.element()));
+        return append(Opcode::Xor, *part, 0,
+                      {vectorPart(v, n.type, offset), f.getConst(Opcode::ConstSplat, *part, ones)});
+      });
     return makeVector(n.type, [&](uint64_t i) { return invert(vectorElement(v, n.type, i)); });
   }
   case NodeKind::Real:
@@ -1292,6 +1377,14 @@ OpId FunctionLowering::scalar(NodeId id) {
       const OpId c = scalar(n.a), a = n.b == n.a ? c : scalar(n.b), b = scalar(n.c);
       // Of an extended vector only the highest bit of each element counts.
       const Pred test = mask->is_ext && !mask.element()->isBool() ? Pred::SLT : Pred::NE;
+      if (const auto part = vectorPartType(mask); part && vectorPartType(n.type))
+        return makeVectorOfParts(n.type, [&](uint64_t offset) {
+          const OpId x = vectorPart(a, n.type, offset), y = vectorPart(b, n.type, offset);
+          const OpId elements = vectorPart(c, mask, offset), zero = f.getConst(Opcode::ConstSplat, *part, 0);
+          const TypeId bits = l.maskType(16 / sizeOf(mask.element()));
+          return append(Opcode::Select, f[x].type, 0,
+                        {append(Opcode::ICmp, bits, predFlags(test), {elements, zero}), x, y});
+        });
       return makeVector(n.type, [&](uint64_t i) {
         const OpId x = vectorElement(a, n.type, i), y = vectorElement(b, n.type, i);
         const OpId element = vectorElement(c, mask, i);
@@ -1329,6 +1422,12 @@ OpId FunctionLowering::scalar(NodeId id) {
     return f.getConst(Opcode::ConstInt, l.ptr, as<Label>(n.decl)->number);
   case NodeKind::InitList: {
     // A vector.
+    if (hasAllElements(n)) {
+      SmallVector<OpId, 16> elements;
+      for (const Init &i : body.initsOf(n))
+        elements.push_back(scalar(i.value));
+      return makeVector(n.type, [&](uint64_t i) { return elements[i]; });
+    }
     const Place p = temporary(n.type);
     initializeList(p, n);
     return p.address.base;

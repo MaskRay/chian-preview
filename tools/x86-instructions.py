@@ -84,7 +84,7 @@ class Builder:
 
 def fixedReg(reg):
     r, sub = FIXED[reg]
-    return dict(reg=f'X86::{r}', sub=f'X86::{sub}' if sub else '0', fixed='true')
+    return dict(reg=f'X86::{r}', sub=sub if sub else '0', fixed='true')
 
 
 def describe(name):

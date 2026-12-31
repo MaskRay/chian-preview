@@ -11,6 +11,8 @@ struct PipelineOptions {
   uint32_t bisect_limit = ~0u;
   bool print_bisect = false;
   bool vectorize = true;
+  // The code generator has vectors for operations of the source.
+  bool has_vectors = true;
   // Verify each function after each pass.
 #ifdef NDEBUG
   bool verify = false;

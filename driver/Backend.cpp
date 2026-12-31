@@ -81,7 +81,7 @@ BackendResult compileModule(Arena &arena, ModuleInfo &m, std::vector<Func> &func
     if (options.opt_level < 2 || !reason.empty())
       result.unsupported = generator->compile(functions[d.function], d.function, code);
     if (!result.unsupported.empty()) {
-      result.has_vectors = passes.num_vectorized_loops;
+      result.has_vectors = passes.num_vectorized_loops || m.has_vector_operators;
       return result;
     }
     object->addFunction(d, functions[d.function], code);

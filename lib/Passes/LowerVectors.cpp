@@ -1,7 +1,8 @@
 //===- LowerVectors.cpp - Split vectors into those that a target has ------===//
 // Loop vectorization makes vectors of any width and masks of i1. Here each of
 // them becomes vectors of 128 bits, whose upper elements are unspecified if a
-// vector is smaller, and a mask becomes integers that are 0 or -1.
+// vector is smaller, and a mask becomes integers that are 0 or -1. The vectors
+// of the source have 128 bits already, but not each of their operations exists.
 #include "Passes/Passes.h"
 #include "Support/Containers.h"
 #include <bit>
@@ -103,11 +104,19 @@ LowerVectors::Parts LowerVectors::copy(std::span<const OpId> parts) {
   return r;
 }
 
+// Not the vectors of the source, which stay.
+bool LowerVectors::isLowered(OpId v) const { return uint32_t(v) < index_of.size() && index_of[v] != ~0u; }
+
 // The vectors of 128 bits that are `v`, which is no mask.
 LowerVectors::Parts LowerVectors::partsOf(OpId v) {
   const Op &def = (*f)[v];
   const TypeId element = m.types[def.type].element;
   const uint32_t bits = m.types[element].bits, count = std::max(1u, numElements(def.type) * bits / 128);
+  if (!isConstant(def.opc) && !isLowered(v)) {
+    Parts parts;
+    parts.push(temp, v);
+    return parts;
+  }
   if (!isConstant(def.opc))
     return copy(values[index_of[v]].parts);
   const OpId c = isUndef(def.opc) ? getPoison(vectorOf(element))
@@ -120,6 +129,8 @@ LowerVectors::Parts LowerVectors::partsOf(OpId v) {
 }
 
 void LowerVectors::define(OpId op, const Parts &parts, uint32_t mask_bits, bool is_inverted) {
+  if (is_source && !isMask((*f)[op].type))
+    return f->replaceAllUses(op, parts[0]);
   index_of[op] = values.push(temp, {pool.append(temp, parts), mask_bits, is_inverted});
 }
 
@@ -142,7 +153,7 @@ LowerVectors::Parts LowerVectors::maskOf(OpId v, uint32_t bits, bool *is_inverte
   const Value value = values[index_of[v]];
   Parts parts;
   for (const Conversion &c : conversions)
-    if (c.mask == v && c.bits == bits)
+    if (c.mask == v && c.bits == bits && !is_source)
       parts = copy(c.parts);
   if (parts.empty()) {
     parts = copy(value.parts);
@@ -223,6 +234,10 @@ LowerVectors::Parts LowerVectors::build(TypeId element, std::span<const OpId> el
           v = emit(Opcode::InsertElement, (*f)[v].type, {v, getInt(int64_type, halves[i]), getInt(int64_type, i)});
       }
       parts.push(temp, cast(v, element));
+      continue;
+    }
+    if (x.size() == n && std::all_of(x.begin(), x.end(), [&](OpId v) { return v == x[0]; })) {
+      parts.push(temp, splat(x[0]));
       continue;
     }
     if (has_neon) {
@@ -817,7 +832,9 @@ void LowerVectors::lowerInsert(OpId op) {
   elements.assign(temp, numElements(type), OpId::None);
   OpId base = op;
   uint32_t num_inserted = 0;
-  for (; (*f)[base].opc == Opcode::InsertElement && index_of[base] == ~0u; base = f->operand(base, 0)) {
+  // Up to one that is lowered, or that a lowered one was replaced by.
+  for (; (*f)[base].opc == Opcode::InsertElement && uint32_t(base) < index_of.size() && index_of[base] == ~0u;
+       base = f->operand(base, 0)) {
     OpId &x = elements[f->constBits(f->operand(base, 2))];
     if (x == OpId::None)
       x = f->operand(base, 1), ++num_inserted;
@@ -878,6 +895,46 @@ OpId LowerVectors::reverse(OpId v, uint32_t count) {
   if (count == 8)
     v = shuffle(castToInt(v, 32), getPoison(vectorOf(m.getIntType(32))), {2, 3, 0, 1});
   return cast(v, m.types[type].element);
+}
+
+// Any choice of elements of 32 or 64 bits with the instructions of SSE2.
+LowerVectors::Parts LowerVectors::permute(OpId a, OpId b, std::span<const uint32_t> mask) {
+  const TypeId type = (*f)[a].type;
+  const uint32_t n = mask.size();
+  // The elements of one operand at their places.
+  uint32_t of_a[4], of_b[4];
+  uint32_t from_a = 0, from_b = 0;
+  for (uint32_t i = 0; i != n; ++i) {
+    const bool is_b = mask[i] != ~0u && mask[i] >= n;
+    of_a[i] = mask[i] == ~0u || (is_b && a != b) ? ~0u : mask[i] % n;
+    of_b[i] = is_b ? mask[i] - n : ~0u;
+    from_a |= (of_a[i] != ~0u) << i, from_b |= (is_b && a != b) << i;
+  }
+  auto pick = [&](OpId v, const uint32_t *of) {
+    return emit(Opcode::ShuffleVector, type, {v, getPoison(type)}, n, f->addWords({of, n}));
+  };
+  Parts parts;
+  if (!from_b || !from_a) {
+    parts.push(temp, from_b ? pick(b, of_b) : pick(a, of_a));
+    return parts;
+  }
+  const uint32_t low = n == 2 ? 1 : 3, high = low << n / 2;
+  if (!(from_a & high) == !(from_b & low) && !(from_a & low) == !(from_b & high) && !(from_a & from_b) &&
+      (!(from_a & high) || !(from_a & low))) {
+    // One half from each operand, also where any element will do.
+    uint32_t halves[4];
+    for (uint32_t i = 0; i != n; ++i)
+      halves[i] = mask[i] != ~0u ? mask[i] : (from_b & (i < n / 2 ? low : high) ? n : 0);
+    parts.push(temp, emit(Opcode::ShuffleVector, type, {a, b}, n, f->addWords({halves, n})));
+    return parts;
+  }
+  const uint32_t bits = elementBits(type);
+  OpId lanes[4];
+  for (uint32_t i = 0; i != n; ++i)
+    lanes[i] = getInt(m.getIntType(bits), from_a >> i & 1 ? ~0ull : 0);
+  const OpId choice = build(m.getIntType(bits), {lanes, n})[0];
+  parts.push(temp, blend(choice, pick(a, of_a), pick(b, of_b)));
+  return parts;
 }
 
 void LowerVectors::lowerShuffle(OpId op) {
@@ -954,6 +1011,8 @@ void LowerVectors::lowerShuffle(OpId op) {
       return define(op, results);
     }
   }
+  if (is_source && !has_neon && bits >= 32)
+    return define(op, permute(x[0], partsOf(f->operand(op, 1))[0], {mask.begin(), mask.size()}));
   Vec<OpId> elements;
   for (uint32_t i : mask)
     elements.push(temp, i < count ? extract(from, i) : i == ~0u ? OpId::None : extract(f->operand(op, 1), i - count));
@@ -977,14 +1036,16 @@ void LowerVectors::lowerExtract(OpId op) {
 
 void LowerVectors::lowerPhi(OpId op) {
   const TypeId type = (*f)[op].type;
+  const uint32_t mask_bits = isMask(type) ? 128 / numElements(type) : 0;
+  const TypeId element = mask_bits ? m.getIntType(mask_bits) : m.types[type].element;
   Parts parts;
   for (uint32_t i = 0; i != std::max(1u, m.types[type].bits / 128); ++i) {
-    const OpId phi = f->createPhi(vectorOf(m.types[type].element), 0, (*f)[op].numOperands());
+    const OpId phi = f->createPhi(vectorOf(element), 0, (*f)[op].numOperands());
     f->attachments[phi].loc = f->attachments[op].loc;
     f->insertBefore(op, phi);
     parts.push(temp, phi);
   }
-  define(op, parts);
+  define(op, parts, mask_bits);
 }
 
 void LowerVectors::lower(OpId op) {
@@ -1028,34 +1089,38 @@ void LowerVectors::lower(OpId op) {
   }
 }
 
-// Splits the ops on vectors from number `first_op` on, whose blocks are in an
-// order where definitions come before uses.
-void LowerVectors::run(Func &func, uint32_t first_op) {
-  f = &func;
-  int64_type = m.getIntType(64);
-  const uint32_t num_ops = f->numOps();
-  index_of.assign(temp, num_ops, ~0u);
-  auto is_vector = [&](OpId v) {
-    const TypeKind kind = m.types[(*f)[v].type].kind;
-    return kind == TypeKind::Vector || (kind == TypeKind::Other && m.types[(*f)[v].type].bits);
-  };
-  Vec<OpId> old;
-  for (uint32_t b = 0; b != f->numBlocks(); ++b)
-    for (OpId op : f->ops(BlockId(b)))
-      if (uint32_t(op) >= first_op && uint32_t(op) < num_ops) {
-        const OperandRange operands = f->operands(op);
-        if (is_vector(op) || std::any_of(operands.begin(), operands.end(), is_vector)) {
-          at = op;
-          old.push(temp, op);
-          lower(op);
-        }
-      }
+bool LowerVectors::isVector(OpId v) const {
+  const TypeInfo &type = m.types[(*f)[v].type];
+  return type.kind == TypeKind::Vector || (type.kind == TypeKind::Other && type.bits);
+}
+
+// Whether no target may have the operation `op` on vectors of 128 bits.
+bool LowerVectors::needsLowering(OpId op) const {
+  const Op &def = (*f)[op];
+  auto is_mask = [&](OpId v) { return isVector(v) && isMask((*f)[v].type); };
+  const OperandRange operands = f->operands(op);
+  if (is_mask(op) || std::any_of(operands.begin(), operands.end(), is_mask))
+    return true;
+  return isVector(op) && m.types[def.type].bits == 128 &&
+         (isBinary(def.opc) || def.opc == Opcode::Select || def.opc == Opcode::InsertElement ||
+          def.opc == Opcode::ShuffleVector);
+}
+
+// `op`: a new vector operation, or one of the source.
+void LowerVectors::lowerOld(OpId op) {
+  at = op;
+  old.push(temp, op);
+  lower(op);
+}
+
+void LowerVectors::finish() {
   for (OpId op : old) {
     if ((*f)[op].opc != Opcode::Phi)
       continue;
     for (uint32_t i = 0; i != (*f)[op].numOperands(); ++i) {
       at = f->last(f->preds((*f)[op].block)[i]);
-      const Parts in = partsOf(f->operand(op, i));
+      const OpId v = f->operand(op, i);
+      const Parts in = isMask((*f)[op].type) ? maskOf(v, values[index_of[op]].mask_bits) : partsOf(v);
       for (uint32_t j = 0; j != in.size(); ++j)
         f->initOperand(pool[values[index_of[op]].parts.begin + j], i, in[j]);
     }
@@ -1064,5 +1129,37 @@ void LowerVectors::run(Func &func, uint32_t first_op) {
     f->erase(op);
   if (!old.empty())
     f->removeDead(m);
+}
+
+// Splits the ops on vectors from number `first_op` on, whose blocks are in an
+// order where definitions come before uses.
+void LowerVectors::run(Func &func, uint32_t first_op) {
+  f = &func;
+  int64_type = m.getIntType(64);
+  const uint32_t num_ops = f->numOps();
+  index_of.assign(temp, num_ops, ~0u);
+  for (uint32_t b = 0; b != f->numBlocks(); ++b)
+    for (OpId op : f->ops(BlockId(b)))
+      if (uint32_t(op) >= first_op && uint32_t(op) < num_ops) {
+        const OperandRange operands = f->operands(op);
+        if (isVector(op) || std::any_of(operands.begin(), operands.end(), [&](OpId v) { return isVector(v); }))
+          lowerOld(op);
+      }
+  finish();
+}
+
+// Replaces the operations of the source on vectors of 128 bits that a target may not have.
+void LowerVectors::runOnSource(Func &func) {
+  f = &func;
+  const uint32_t num_ops = f->numOps();
+  is_source = true;
+  int64_type = m.getIntType(64);
+  index_of.assign(temp, num_ops, ~0u);
+  dt.compute(func);
+  for (BlockId b : dt.rpo)
+    for (OpId op : f->ops(b))
+      if (uint32_t(op) < num_ops && needsLowering(op))
+        lowerOld(op);
+  finish();
 }
 } // namespace lamvil

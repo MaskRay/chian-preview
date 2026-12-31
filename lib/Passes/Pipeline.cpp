@@ -15,7 +15,7 @@ std::vector<std::string> getDefaultPasses(unsigned level) {
       "simplifycfg",    "dead-stores",  "loop-deletion", "strength-reduction"};
   // Only the code generator of -O2 has vectors.
   if (level >= 2) {
-    passes.insert(passes.end() - 1, "loop-vectorize");
+    passes.insert(passes.end() - 1, {"lower-vectors", "loop-vectorize"});
     passes.insert(std::ranges::find(passes, "indvar-widen"), "jump-threading");
     passes.push_back("reassociate");
   }
@@ -75,6 +75,11 @@ constexpr NamedPass all_passes[] = {
      }},
     {"indvar-widen", run<IndVarWiden>},
     {"loop-deletion", run<LoopDeletion>},
+    {"lower-vectors",
+     [](PassContext &c, Func &f) {
+       if (c.m.has_vector_operators)
+         LowerVectors(c).runOnSource(f);
+     }},
     {"loop-vectorize",
      [](PassContext &c, Func &f) {
        const uint32_t first_op = f.numOps();
@@ -157,7 +162,7 @@ bool Pipeline::startRun(std::string_view pass, uint32_t function) {
 std::string Pipeline::runOn(uint32_t function, std::span<const std::string> passes) {
   Func &f = funcs[function];
   for (const std::string &pass : passes) {
-    if (pass == "loop-vectorize" && !options.vectorize)
+    if ((pass == "loop-vectorize" && !options.vectorize) || (pass == "lower-vectors" && !options.has_vectors))
       continue;
     if (!startRun(pass, function))
       break;
@@ -201,7 +206,7 @@ PipelineResult Pipeline::run() {
   const std::span<const std::string> passes = options.passes;
   const size_t num_early =
       std::find_if(passes.begin(), passes.end(),
-                   [](const std::string &pass) { return pass == "loop-vectorize" || pass == "strength-reduction"; }) -
+                   [](const std::string &pass) { return pass == "lower-vectors" || pass == "strength-reduction"; }) -
       passes.begin();
   // At -O0 only functions with always_inline are inlined.
   const bool only_inlines = passes.size() == 1 && graph;

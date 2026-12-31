@@ -296,6 +296,9 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
   case Intrinsic::Trap:
   case Intrinsic::DebugTrap:
   case Intrinsic::Pause:
+  case Intrinsic::PMovMskB:
+  case Intrinsic::MovMskPS:
+  case Intrinsic::MovMskPD:
   case Intrinsic::ReturnAddress:
   case Intrinsic::Assume:
     break;

@@ -22,7 +22,7 @@ struct BackendResult {
   std::string error;
   // The first thing that has no code yet. There is no output then.
   std::string unsupported;
-  // The code generator refused a function, and loops were vectorized.
+  // The code generator refused a function, and there are vectors from loops or operators.
   bool has_vectors = false;
   uint32_t num_functions = 0;
   // At -O2, the functions that the direct generator had to compile, by reason.

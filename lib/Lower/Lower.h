@@ -29,6 +29,8 @@ struct LowerOptions {
   bool strict_aliasing = true;
   // Loops without an effect end if their condition is no constant: C11 6.8.5, [intro.progress]. C99 has no such rule.
   bool finite_loops = true;
+  // Operators on vectors are no loops over the elements. Only the code generator of -O2 has vectors.
+  bool whole_vectors = false;
   // Calls may throw exceptions.
   bool exceptions = false;
   bool is_cxx = false, rtti = true;
@@ -251,6 +253,8 @@ public:
   }
   TypeId integerType(unsigned bits);
   TypeId vectorType(TypeId element, uint64_t count);
+  // Of a comparison of vectors.
+  TypeId maskType(uint64_t count);
   TypeId pairType(TypeId a, TypeId b);
   // Of a result: a struct if there is more than one part.
   TypeId typeOfParts(const PassInfo &pass);

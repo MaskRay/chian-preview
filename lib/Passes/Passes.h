@@ -1189,7 +1189,7 @@ public:
 };
 
 // Splits the vectors of loop vectorization into those of 128 bits that SSE2 or
-// NEON has operations for.
+// NEON has operations for, and replaces operations of the source that they lack.
 class LowerVectors : Pass {
   using Parts = Vec<OpId>;
   struct Value {
@@ -1218,6 +1218,10 @@ class LowerVectors : Pass {
   // In values, or ~0.
   Vec<uint32_t, OpId> index_of;
   Vec<Conversion> conversions;
+  // The operations to erase.
+  Vec<OpId> old;
+  // The vectors are those of the source. Only masks and some operations are lowered then.
+  bool is_source = false;
 
   OpId emit(Opcode opc, TypeId type, std::initializer_list<OpId> operands, unsigned flags = 0, uint32_t extra = 0);
   TypeId vectorOf(TypeId element);
@@ -1239,6 +1243,7 @@ class LowerVectors : Pass {
 
   Parts copy(std::span<const OpId> parts);
   Parts copy(Slice s) { return copy(pool.slice(s)); }
+  bool isLowered(OpId v) const;
   Parts partsOf(OpId v);
   void define(OpId op, const Parts &parts, uint32_t mask_bits = 0, bool is_inverted = false);
   uint32_t maskBits(OpId v) const;
@@ -1271,14 +1276,21 @@ class LowerVectors : Pass {
   void lowerBinary(OpId op);
   void lowerCast(OpId op);
   void lowerInsert(OpId op);
+  Parts permute(OpId a, OpId b, std::span<const uint32_t> mask);
   void lowerShuffle(OpId op);
   void lowerExtract(OpId op);
   void lowerPhi(OpId op);
   void lower(OpId op);
 
+  bool isVector(OpId v) const;
+  bool needsLowering(OpId op) const;
+  void lowerOld(OpId op);
+  void finish();
+
 public:
   using Pass::Pass;
   void run(Func &func, uint32_t first_op);
+  void runOnSource(Func &func);
 };
 
 // How often the passes did something.

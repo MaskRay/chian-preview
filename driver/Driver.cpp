@@ -88,6 +88,8 @@ class Driver {
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
   char opt_level = '0';
   bool is_small = false, vectorize = true;
+  // False at the second attempt, for a function that the direct generator has to compile.
+  bool uses_vectors = true;
   TempDir temp;
 
   int fail(const std::string &message) const {
@@ -398,6 +400,7 @@ int Driver::compileSource(size_t n, const std::string &object) {
     return exit_unsupported;
   };
   lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[n], target);
+  options.lowering.whole_vectors &= uses_vectors;
   if (!options.unsupported.empty())
     return give_up(options.unsupported);
   options.parser.reads_all = !skips_unused;
@@ -436,11 +439,11 @@ int Driver::compileSource(size_t n, const std::string &object) {
     remember(result);
     return result.has_errors;
   }
-  const bool had_vectors = vectorize;
+  const bool had_vectors = uses_vectors;
   int code = generateCode(arena, m, functions, object, report);
-  if (code == exit_unsupported && vectorize != had_vectors) {
+  if (code == exit_unsupported && uses_vectors != had_vectors) {
     code = compileSource(n, object);
-    vectorize = had_vectors;
+    uses_vectors = had_vectors;
     return code;
   }
   if (!code)
@@ -451,7 +454,8 @@ int Driver::compileSource(size_t n, const std::string &object) {
 int Driver::generateCode(lamvil::Arena &arena, lamvil::ModuleInfo &m, std::vector<lamvil::Func> &functions,
                          const std::string &object, lamvil::Report &report) {
   backend.opt_level = opt_level - '0';
-  backend.pipeline.vectorize = vectorize && !is_small;
+  backend.pipeline.vectorize = vectorize && uses_vectors && !is_small;
+  backend.pipeline.has_vectors = uses_vectors;
   lamvil::BackendResult result = lamvil::compileModule(arena, m, functions, object, backend, time ? &report : nullptr);
   if (!result.error.empty())
     return fail(result.error);
@@ -463,9 +467,8 @@ int Driver::generateCode(lamvil::Arena &arena, lamvil::ModuleInfo &m, std::vecto
     }
     return 0;
   }
-  if (result.has_vectors)
-    // The function has no vectors at the next attempt.
-    vectorize = false;
+  if (result.has_vectors && uses_vectors)
+    uses_vectors = false;
   else if (no_clang)
     fail(result.unsupported + " is not supported yet");
   else if (stats)

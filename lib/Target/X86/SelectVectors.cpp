@@ -39,7 +39,8 @@ bool X86InstructionSelector::lanesFit(OpId v, unsigned width, unsigned bits, uns
     return false;
   case Opcode::ShuffleVector:
     // The low halves of wider lanes.
-    return own == width && isEvenElements(v) && operand_fits(0, 2 * width) && operand_fits(1, 2 * width);
+    return own == width && width < 64 && isEvenElements(v) && operand_fits(0, 2 * width) &&
+           operand_fits(1, 2 * width);
   default:
     return false;
   }

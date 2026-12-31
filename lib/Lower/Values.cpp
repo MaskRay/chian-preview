@@ -270,6 +270,16 @@ void FunctionLowering::store(const Place &p, OpId v) {
 
 // The code generators have no operations of vectors: each element is computed on its own.
 OpId FunctionLowering::makeVector(QualType type, const std::function<OpId(uint64_t)> &element) {
+  if (const auto part = vectorPartType(type))
+    return makeVectorOfParts(type, [&](uint64_t offset) {
+      const uint64_t count = 16 / sizeOf(type.element());
+      OpId v = f.getConst(Opcode::ConstPoison, *part, 0);
+      for (uint64_t i = 0; i != count; ++i) {
+        const OpId x = element(offset / 16 * count + i);
+        v = append(Opcode::InsertElement, *part, 0, {v, x, longInteger(i)});
+      }
+      return v;
+    });
   const Place p = temporary(type);
   if (type.element()->isBool()) {
     for (uint64_t i = 0; i != 8 * sizeOf(type); i += 8) {
@@ -286,6 +296,36 @@ OpId FunctionLowering::makeVector(QualType type, const std::function<OpId(uint64
   return p.address.base;
 }
 
+std::optional<TypeId> FunctionLowering::vectorPartType(QualType type) {
+  const QualType element = type.element();
+  const uint64_t size = sizeOf(element);
+  if (!l.options.whole_vectors || sizeOf(type) % 16 || type->count * size != sizeOf(type) || size > 8 ||
+      element->isBool() || (element->isFloat() && size < 4))
+    return std::nullopt;
+  m.has_vector_operators = true;
+  return l.vectorType(l.valueType(element), 16 / size);
+}
+
+OpId FunctionLowering::makeVectorOfParts(QualType type, const std::function<OpId(uint64_t)> &compute) {
+  const Place p = temporary(type);
+  for (uint64_t offset = 0, size = sizeOf(type); offset != size; offset += 16)
+    storeValue(compute(offset), pointerOffset(p.address.base, offset), std::min(p.align, 16u));
+  return p.address.base;
+}
+
+OpId FunctionLowering::vectorPart(OpId v, QualType type, uint64_t offset) {
+  return loadValue(*vectorPartType(type), pointerOffset(v, offset), std::min(alignOf(type), 16u));
+}
+
+OpId FunctionLowering::splat(OpId v, TypeId part) {
+  if (f[v].opc == Opcode::ConstInt || f[v].opc == Opcode::ConstFP)
+    return f.getConst(Opcode::ConstSplat, part, f.constBits(v));
+  const std::vector<uint32_t> mask(m.types[part].size / m.types[f[v].type].size, 0);
+  const OpId poison = f.getConst(Opcode::ConstPoison, part, 0);
+  const OpId first = append(Opcode::InsertElement, part, 0, {poison, v, longInteger(0)});
+  return append(Opcode::ShuffleVector, part, mask.size(), {first, poison}, f.addWords(mask));
+}
+
 Place FunctionLowering::vectorPlace(OpId v, QualType type) { return {{v, 0}, type.unqualified(), alignOf(type)}; }
 
 OpId FunctionLowering::vectorElement(OpId v, QualType type, uint64_t i) {
@@ -293,7 +333,11 @@ OpId FunctionLowering::vectorElement(OpId v, QualType type, uint64_t i) {
     const OpId bits = loadValue(l.i8, pointerOffset(v, i / 8), 1);
     return append(Opcode::Trunc, l.i1, 0, {arithmetic(Opcode::LShr, bits, integer(l.i8, i % 8))});
   }
-  return load(part(vectorPlace(v, type), type.element(), i * sizeOf(type.element())));
+  const uint64_t size = sizeOf(type.element());
+  if (vectorPartType(type))
+    return append(Opcode::ExtractElement, l.valueType(type.element()), 0,
+                  {vectorPart(v, type, i * size & -16), longInteger(i % (16 / size))});
+  return load(part(vectorPlace(v, type), type.element(), i * size));
 }
 
 Place FunctionLowering::part(const Place &p, QualType type, uint64_t offset) {
