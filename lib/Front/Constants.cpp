@@ -135,6 +135,7 @@ bool Constants::constantInteger(const Cx &cx, NodeId e, __int128 &value) {
     value = cx.node(e).int_value;
     return true;
   }
+  u.emission.noteConstantExpression(cx.body(), e);
   ConstantValue v;
   interpreter.reason.clear();
   if (!cx.typeOf(e)->isInteger() || !evaluate(cx, cx.body(), e, v) || v.kind != ConstantValue::Int || v.isBase())

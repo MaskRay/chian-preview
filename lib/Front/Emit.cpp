@@ -183,13 +183,20 @@ static void variablesOfTemplates(const Body &b, NodeId id, std::vector<Var *> &l
   forEachOperand(b, n, [&](NodeId operand) { variablesOfTemplates(b, operand, list); });
 }
 
+void Emission::noteConstantExpression(const Body &b, NodeId e) { variablesOfTemplates(b, e, named_in_constants); }
+
 void Emission::findDynamicInitializers(size_t &num_done) {
   for (; num_done != u.unit.definitions.size() && !u.loud.has_failed; ++num_done)
     if (Entity *e = u.unit.definitions[num_done]; e->kind == DeclKind::Variable) {
       Variable &v = as<Variable>(*e);
       v.has_dynamic_init = u.constants.needsDynamicInitialization(v);
-      if (!v.has_dynamic_init || v.init == NodeId::None)
+      if (v.init == NodeId::None)
         continue;
+      if (!v.has_dynamic_init) {
+        if (v.is_constexpr)
+          noteConstantExpression(*v.body, v.init);
+        continue;
+      }
       // They are defined now: the lowering of the initializer uses them too late for the order.
       std::vector<Var *> named;
       variablesOfTemplates(*v.body, v.init, named);
@@ -198,6 +205,13 @@ void Emission::findDynamicInitializers(size_t &num_done) {
             (!w->type.isConst() || u.constants.needsDynamicInitialization(*w)))
           w->is_used = true, u.client.first_uses.push_back(w);
     }
+  while (!named_in_constants.empty() && !u.loud.has_failed) {
+    Var &v = *named_in_constants.back();
+    named_in_constants.pop_back();
+    if (!v.is_used && !v.is_defined && hasDefinition(v) && u.decls.initialize(v) &&
+        (u.constants.needsDynamicInitialization(v) || needsInitializer(v)))
+      v.is_used = true, u.client.first_uses.push_back(&v);
+  }
 }
 
 static Fn *createInitializer(Unit &u, const std::string &name) {

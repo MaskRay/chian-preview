@@ -803,6 +803,7 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
     return false;
   a.type = type.unqualified();
   const Body &body = cx.body();
+  u.emission.noteConstantExpression(body, e);
   ConstantValue v;
   // Not a temporary; and no cast makes another function of one.
   auto can_be_argument = [&](const Decl &d) {
