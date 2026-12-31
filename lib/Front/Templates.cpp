@@ -934,6 +934,9 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
       return false;
     }
     a.kind = TemplateArg::Address, a.decl = fieldAt(type, int64_t(v.bits)), a.value = 0;
+    // Which of the members of an anonymous union is meant is not in the offset.
+    if (a.decl && a.decl->scope->owner != type->params[0]->record)
+      return cx.unsupported(cx.locOf(e), "template argument with a union"), false;
     return a.decl;
   }
   if (type->isPointer()) {

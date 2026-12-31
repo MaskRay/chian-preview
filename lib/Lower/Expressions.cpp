@@ -1281,7 +1281,7 @@ OpId FunctionLowering::scalar(NodeId id) {
     if (!n.decl)
       return longInteger(-1);
     const auto &field = *as<Field>(targetOf(const_cast<Decl *>(n.decl)));
-    return longInteger(int64_t(field.offset) + int32_t(uint32_t(n.b)));
+    return longInteger(int64_t(memberClass(field).second) + int32_t(uint32_t(n.b)));
   }
   case NodeKind::VTableAddress: {
     const auto &r = as<Record>(*n.decl);

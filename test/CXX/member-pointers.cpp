@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 struct A { int a = 1, b = 2; int f(int x) { return a + x; } int g(int x) const { return b * x; } virtual int v(int x) { return 100 + x; } int over(int) { return 1; } int over(long) { return 2; } static int s(int x) { return x; } };
 struct B { long pad = 5; int c = 3; int h(int x) { return c - x; } virtual int w() { return c; } };
@@ -16,7 +16,23 @@ struct Weak {
   void defined() {}
 };
 bool is_defined = &Weak::undefined != nullptr, is_true = &Weak::undefined, is_same = &Weak::undefined == &Weak::defined;
+// A member of an anonymous union or structure is one of the class around it.
+struct Un { long pad; union { int i; float f; struct { short s; long l; }; }; static constexpr int Un::*in = &Un::i; };
+struct DerivedUn : A, Un {};
+template <class T> struct Box { int n; union { T t; }; };
+int Un::*ui = &Un::i; long Un::*ul = &Un::l; int DerivedUn::*du = &Un::i;
+template <auto P> int part_of(const Un &u) { return u.*P; }
+template <int Un::*P> struct At {}; int at(At<&Un::i>) { return 1; }
+struct Named { int Un::*p; }; template <Named n> int named(const Un &u) { return u.*n.p; }
+constexpr int written() { Box<int> b{0, {0}}; b.*(&Box<int>::t) = 5; return b.t; }
+static_assert(written() == 5);
+void anonymous() {
+  DerivedUn u{}; u.i = 7; u.l = 8;
+  printf("%d %ld %d %d\n", u.*ui, u.*ul, u.*du, u.*Un::in);
+  printf("%d %d %d %d\n", part_of<&Un::i>(u), at(At<&Un::i>()), named<Named{&Un::i}>(u), int(__builtin_bit_cast(long, &Un::l)));
+}
 int main() {
+  anonymous();
   printf("%d%d%d%d\n", is_defined, is_true, is_same, &Weak::defined != nullptr);
   A a; C c; V v; const A ca;
   printf("%d %d %d\n", a.*data, c.*data, c.*cd); a.*data = 9; printf("%d %d\n", a.b, read(&a, &A::b));

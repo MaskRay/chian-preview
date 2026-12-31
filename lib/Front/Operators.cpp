@@ -788,8 +788,14 @@ NodeId Operators::overloadSet(const Cx &cx, const Overloads &o, NodeId object, u
 
 NodeId Operators::memberConstant(const Cx &cx, const Decl &d, SourceLoc loc) {
   const Record *owner = ownerOf(d);
-  if (!owner->name && d.kind == DeclKind::Field && ownerOf(*owner))
-    return cx.unsupported(loc, "pointer to a member of an anonymous union");
+  if (!owner->name && d.kind == DeclKind::Field && ownerOf(*owner)) {
+    const Record *const named = namedOwnerOf(d);
+    u.decls.completeUnlessTyping(classOf(*named));
+    owner = memberClass(as<Field>(d)).first;
+    // Of an unnamed structure with a member of its own, or in the class that is being defined.
+    if (owner != named)
+      return cx.unsupported(loc, "pointer to a member of an anonymous union");
+  }
   if (d.kind == DeclKind::Function)
     u.decls.typeOf(as<Function>(d));
   else // The offset comes with the complete class.

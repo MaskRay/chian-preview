@@ -972,7 +972,7 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
     if (!n.decl)
       return true;
     const auto &field = as<Field>(*targetOf(const_cast<Decl *>(n.decl)));
-    out.bits = Int(__int128(int64_t(field.offset) + int32_t(uint32_t(n.b))));
+    out.bits = Int(__int128(int64_t(memberClass(field).second) + int32_t(uint32_t(n.b))));
     return true;
   }
   case NodeKind::AdjustMemberPointer: {

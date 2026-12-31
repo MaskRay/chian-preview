@@ -21,6 +21,10 @@ void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint
 void markValueBits(QualType t, uint64_t at, std::span<uint8_t> bits, bool is_base = false);
 // The field that a pointer to a data member with this value means, the first one of a union, or null.
 const Field *fieldAt(QualType pointer, int64_t offset);
+
+// The class that a pointer to `f` is a member of, which is the one around the anonymous unions and structures that
+// have `f`, and the offset of `f` in it. Their members are known once that class is complete.
+std::pair<const Record *, uint64_t> memberClass(const Field &f);
 // The indexes of the bases on the way in `path`. Returns how many ways there are, 2 for more.
 unsigned findBasePath(const Record &from, const Record &to, SmallVector<uint32_t> &path);
 // Values of the type are places of objects.

@@ -532,11 +532,33 @@ void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint
   }
 }
 
-const Field *fieldAt(QualType pointer, int64_t offset) {
-  for (const Field *f : pointer->params[0]->record->fields)
-    if (!f->is_bit_field && int64_t(f->offset) == offset && f->type->canonical == pointer.element()->canonical)
+static const Field *fieldIn(const Record &r, int64_t offset, const Type *type) {
+  for (const Field *f : r.fields)
+    if (f->is_anonymous) {
+      if (const Field *found = fieldIn(*f->type->record, offset - int64_t(f->offset), type))
+        return found;
+    } else if (!f->is_bit_field && int64_t(f->offset) == offset && f->type->canonical == type) {
       return f;
+    }
   return nullptr;
+}
+
+const Field *fieldAt(QualType pointer, int64_t offset) {
+  return fieldIn(*pointer->params[0]->record, offset, pointer.element()->canonical);
+}
+
+std::pair<const Record *, uint64_t> memberClass(const Field &f) {
+  const Record *r = as<Record>(f.scope->owner);
+  uint64_t offset = f.offset;
+  while (!r->name && r->scope->kind == DeclScope::Class) {
+    const Record &around = *as<Record>(r->scope->owner);
+    const auto it =
+        std::ranges::find_if(around.fields, [&](const Field *m) { return m->is_anonymous && m->type->record == r; });
+    if (it == around.fields.end())
+      break;
+    offset += (*it)->offset, r = &around;
+  }
+  return {r, offset};
 }
 
 unsigned findBasePath(const Record &from, const Record &to, SmallVector<uint32_t> &path) {

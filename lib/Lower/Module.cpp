@@ -215,7 +215,7 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
     const Decl *member = targetOf(const_cast<Decl *>(n.decl));
     const int64_t adjustment = int32_t(uint32_t(n.b));
     if (!isMethodPointer(n.type)) {
-      writeInteger(at, member ? int64_t(as<Field>(member)->offset) + adjustment : -1, 8, out);
+      writeInteger(at, member ? int64_t(memberClass(as<Field>(*member)).second) + adjustment : -1, 8, out);
       return true;
     }
     const auto *f = as<Function>(member);
