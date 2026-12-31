@@ -4,9 +4,9 @@
 check-debug-info.py [options] --compiler 'lamvil -fno-clang' FILE...
 
 Each statement gets a marker in front of it, a call or a volatile store. gdb stops at each marker and reads the
-variables of all frames. A value that the tested program shows must be that of the reference; "not known" is counted,
-not an error. The reference is built twice, with variables set to zeros and to a pattern: what differs is not
-initialized.
+variables of all frames and of the file. A value that the tested program shows must be that of the reference; "not
+known" is counted, not an error. The reference is built twice, with variables set to zeros and to a pattern: what
+differs is not initialized.
 """
 import argparse, collections, concurrent.futures, json, os, shutil, subprocess, sys, tempfile
 
@@ -79,13 +79,29 @@ def variables(frame):
         block = block.superblock
     return r
 
+# Those of the file of `frame`.
+def global_variables(frame):
+    try:
+        block = frame.block()
+    except RuntimeError:
+        return []
+    names = {}
+    for b in (block.static_block, block.global_block):
+        for s in b or ():
+            if s.is_variable and s.name and not s.name.startswith("check_marker"):
+                names.setdefault(s.name, s)
+    return [[n, leaf(lambda: show(names[n].value(frame)))] for n in sorted(names)[:200]]
+
 def frames(f):
+    newest = f
     r = []
     while f and f.is_valid() and f.name() and len(r) < 6:
         r.append([f.name().split("(")[0], variables(f)])
         if f.name() == "main":
             break
         f = f.older()
+    if r:
+        r.append(["globals", global_variables(newest)])
     return r
 
 out = open(os.environ["CHECK_OUTPUT"], "w")
