@@ -20,6 +20,14 @@ long f(int n, double d) {
   global = unread = zero;
   return s.x + s.y + *p + (long)(half * d);
 }
+void use(struct pair *);
+void partly(int n, int *a) {
+  struct pair whole;
+  use(&whole);
+  for (int i = 0; i != n; ++i)
+    whole.x += a[i];
+  use(&whole);
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -43,6 +51,11 @@ long f(int n, double d) {
 // CHECK:      DW_TAG_formal_parameter
 // CHECK-NEXT: DW_AT_abstract_origin ({{.*}} "a")
 // CHECK-NEXT: DW_AT_location (indexed
+// In the loop, one member is elsewhere. Behind it, the variable is in memory as a whole.
+// CHECK:      DW_AT_name ("whole")
+// CHECK:        DW_OP_fbreg [[WHOLE:-[0-9]+]]{{$}}
+// CHECK:        DW_OP_fbreg -{{[0-9]+}}, DW_OP_piece 0x4, DW_OP_fbreg -{{[0-9]+}}, DW_OP_piece 0xc
+// CHECK-NEXT:   DW_OP_fbreg [[WHOLE]])
 // Nothing reads the variable, so its stores and its bytes are gone.
 // CHECK:      DW_AT_name ("unread")
 // CHECK-NOT:  DW_AT_location

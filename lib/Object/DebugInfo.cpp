@@ -704,18 +704,31 @@ void DebugInfoWriter::describePlace(ByteWriter &out, const VariablePlace &p) {
 void DebugInfoWriter::describePlaces(ByteWriter &out, std::span<const VariablePlace *const> pieces) {
   if (!pieces[0]->fragment_size)
     return describePlace(out, *pieces[0]);
+  const uint32_t size = m.debug_entries[pieces[0]->variable.variable].extra;
   uint32_t offset = 0;
   auto skip = [&](uint32_t to) {
     if (offset < to)
       out.u8(op_piece), out.uleb(to - offset);
   };
-  for (const VariablePlace *p : pieces) {
-    skip(p->fragment_begin);
-    describePlace(out, *p);
-    out.u8(op_piece), out.uleb(p->fragment_size);
-    offset = p->fragment_begin + p->fragment_size;
+  auto is_in_frame = [](const VariablePlace &p) { return p.kind == VariablePlace::FrameAddress && p.is_address; };
+  for (uint32_t i = 0; i != pieces.size();) {
+    VariablePlace p = *pieces[i++];
+    // Debuggers can do more with a variable that is in memory as a whole.
+    for (; i != pieces.size() && is_in_frame(p) && is_in_frame(*pieces[i]); ++i) {
+      const VariablePlace &next = *pieces[i];
+      if (next.fragment_begin != p.fragment_begin + p.fragment_size ||
+          next.place + next.offset != p.place + p.offset + p.fragment_size)
+        break;
+      p.fragment_size += next.fragment_size;
+    }
+    skip(p.fragment_begin);
+    describePlace(out, p);
+    if (p.fragment_size == size)
+      return;
+    out.u8(op_piece), out.uleb(p.fragment_size);
+    offset = p.fragment_begin + p.fragment_size;
   }
-  skip(m.debug_entries[pieces[0]->variable.variable].extra);
+  skip(size);
 }
 
 void DebugInfoWriter::writePlaces(std::span<const VariablePlace> all, uint32_t sequence) {
