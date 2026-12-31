@@ -86,3 +86,9 @@ namespace n85 { struct B : A { void foo() override; void foo(int) override; }; }
 namespace n86 { struct B : A { void foo() override; void foo(char) override; void foo(int) override; }; } // expected-error {{only virtual member functions can be marked 'override'}}
 namespace n88 { struct B : A { void foo(int) override; using A::foo; }; } // expected-error {{non-virtual member function marked 'override' hides virtual member functions}}
 namespace n89 { struct B1 : A { void foo() override; }; struct B : B1 { void foo(int) override; }; } // expected-error {{non-virtual member function marked 'override' hides virtual member function}}
+namespace n90 { struct S { virtual auto f() { return 0; } }; struct T : S { int f(); }; struct U : S { auto f(); }; } // expected-error {{function with deduced return type cannot be virtual}} // expected-error {{virtual function 'f' has a different return type ('auto') than the function it overrides (which has return type 'int')}}
+namespace n91 { struct V { virtual auto f(); }; struct W : V { virtual auto f(); }; } // expected-error 2 {{function with deduced return type cannot be virtual}}
+namespace n92 { struct B : A { auto foo() { return; } }; } // expected-error {{virtual function 'foo' has a different return type ('auto') than the function it overrides (which has return type 'void')}}
+namespace n93 { struct S { virtual decltype(auto) f() { return 0; } virtual auto *g(); virtual operator auto() { return 0; } }; } // expected-error 3 {{function with deduced return type cannot be virtual}}
+namespace n94 { template <class T> struct S { virtual auto f(); }; } // expected-error {{function with deduced return type cannot be virtual}}
+namespace n95 { struct S { virtual auto f() -> int; virtual auto g() -> auto { return 0; } }; struct T : S { auto f() -> int; }; } // expected-error {{function with deduced return type cannot be virtual}}

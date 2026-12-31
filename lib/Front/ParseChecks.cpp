@@ -1500,8 +1500,16 @@ bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &ho
         : s.is_constexpr && lang.standard < LangOptions::CXX20 && at(Tok::LBrace)
             ? "virtual function cannot be constexpr"
             : nullptr;
-    if (message && !wrong(s.is_virtual, message, {Tok::Virtual}))
-      return false;
+    if (message) {
+      if (!wrong(s.is_virtual, message, {Tok::Virtual}))
+        return false;
+    } else {
+      const TypeTree *result = kind == FunctionKind::Conversion ? d.id->type() : d.type->element;
+      while (result && result->kind != TypeTreeKind::Auto)
+        result = result->element;
+      if (result && !complain(wordOf(s, {Tok::Virtual}), "function with deduced return type cannot be virtual"))
+        return false;
+    }
   }
   if (s.is_explicit) {
     const char *const message = !is_function ? "'explicit' can only appear on non-static member functions"

@@ -556,8 +556,13 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
     if (!f.type.isNoexcept() && !f.is_implicit && !f.is_defaulted && !f.is_deleted &&
         (has_condition(f) || has_condition(g)))
       u.overriders.push({as<Fn>(&f), as<Fn>(&g)});
-    const QualType to = g.type.element(), from = f.type.element();
-    if (f.function_kind == FunctionKind::Destructor || u.overloading.isSame(from, to) || f.has_deduced_result)
+    QualType to = g.type.element();
+    const QualType from = f.type.element();
+    if (g.has_deduced_result && u.init.containsAuto(to) && as<Fn>(g).is_defined && !as<Fn>(g).is_body_pending) {
+      u.decls.checkBody(as<Fn>(const_cast<Function &>(g)));
+      to = g.type.element();
+    }
+    if (f.function_kind == FunctionKind::Destructor || u.overloading.isSame(from, to))
       return true;
     if (from->kind != to->kind || !(to->isPointer() || to->isReference()) || !from.element()->isRecord() ||
         !to.element()->isRecord())
