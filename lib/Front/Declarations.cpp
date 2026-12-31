@@ -2717,7 +2717,10 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
   } else {
     noteInline(f);
   }
-  if ((f.checked == State::Unknown || hasLateOperand(t)) && !(f.parent && f.parent->instance))
+  // What instances have is checked with the template; an explicit specialization is in none.
+  const bool is_in_instance =
+      f.parent && f.parent->instance && !(f.instance && f.instance->is_explicit_specialization);
+  if ((f.checked == State::Unknown || hasLateOperand(t)) && !is_in_instance)
     u.unchecked.push(&f);
 }
 

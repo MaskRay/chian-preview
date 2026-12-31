@@ -148,3 +148,8 @@ void *operator new[](decltype(sizeof(0)));
 void *operator new[](decltype(sizeof(0))) throw(std::bad_alloc);
 void *operator new(decltype(sizeof(0)), int);
 void *operator new(decltype(sizeof(0)), int) throw(int); // expected-error {{exception specification in declaration does not match previous declaration}}
+// The body of an explicit specialization of a member is checked without a use: no template has it.
+namespace members_of_instances {
+template <int N> struct B { void f(); };
+template <> inline void B<1>::f() { undeclared(); } // expected-error {{use of undeclared identifier 'undeclared'}}
+} // namespace members_of_instances
