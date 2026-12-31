@@ -833,7 +833,11 @@ bool Interpreter::invoke(const Function &f, const ConstantValue *self, std::span
 }
 
 bool Interpreter::dynamicType(const Place &p, Subobject &out, SourceLoc loc) {
-  if (!access(p, 8, false, loc))
+  // Assignments can change the value of a mutable member, but not its dynamic type.
+  const QualType mutable_in = std::exchange(p.object->mutable_in, QualType());
+  const bool is_known = access(p, 8, false, loc);
+  p.object->mutable_in = mutable_in;
+  if (!is_known)
     return false;
   auto r = p.object->firstFrom(p.offset);
   if (r == p.object->relocations.end() || r->offset != uint64_t(p.offset) || r->base->kind != ConstantObject::VTable)
