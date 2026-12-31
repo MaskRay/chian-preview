@@ -486,7 +486,11 @@ std::vector<EncodedPart> Encoder::named(const ExprTree &e) {
       d && (d->kind == DeclKind::Variable || d->kind == DeclKind::Field ||
             (d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Variable));
   const bool is_known = d && d->kind == DeclKind::Function && (n.isQualified() || as<Fn>(d)->parent);
-  if (!is_dependent && (n.has_args || is_overloaded || (is_call && !is_object && !is_known && (d || !n.isQualified()))))
+  // The value of a concept says nothing, and a class in its arguments can be incomplete: the value would stay.
+  if (d && d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Concept)
+    d = nullptr;
+  else if (!is_dependent &&
+           (n.has_args || is_overloaded || (is_call && !is_object && !is_known && (d || !n.isQualified()))))
     d = const_cast<Decl *>(resolve(is_call && is_object ? *e.a() : e));
   // Something that depends on nothing: the declaration itself.
   if (d) {

@@ -323,10 +323,16 @@ template <class T, class S> struct C {
   friend int k(C) requires Small<S> { return 2; }
 };
 static_assert(Ambiguous<C<char, char>>);
+// To compare these declarations does not say whether the class, which is incomplete then, is small.
+template <class T> struct D {
+  friend int m(D) requires Small<D> && Small<T> { return 1; }
+  friend int m(D) requires Small<D> { return 2; }
+};
 void run() {
   using X = A<char, char, 3, 3>;
   X x;
   printf("%d %d %d %d %d %d\n", f(x), g(x), h(x, 'a'), h(x, 1), X::B<char *>::value, X::v<char *>);
+  printf("%d %d\n", m(D<char>()), m(D<int>()));
 }
 } // namespace same_arguments
 int main() {
