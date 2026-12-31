@@ -962,9 +962,11 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
       c.standard.is_rvalue_reference = false, c.standard.binds_rvalue = true;
     }
     // [over.ics.ref]: here only what the reference binds to itself counts, a value for a temporary does not.
+    // As in clang, nor does an object of a derived class for an rvalue reference: another function may be better.
     const QualType given = c.function ? c.function->type.element() : QualType();
-    if (c && (!given || ((given->isReference() || given->isRecord()) &&
-                         isReferenceCompatible(target, given->isReference() ? given.element() : given))))
+    const QualType object = given && given->isReference() ? given.element() : given;
+    if (c && (!given || ((given->isReference() || given->isRecord()) && isReferenceCompatible(target, object) &&
+                         (is_lvalue_reference || isSimilar(target, object)))))
       return c;
     c = {};
   }

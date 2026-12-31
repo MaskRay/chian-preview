@@ -537,4 +537,14 @@ void test(ToBoth both, ToLValue one) {
   take(static_cast<ToBoth &&>(both));
   take(one); // expected-error {{no matching function for call to 'take'}}
 }
+struct Base {};
+struct Derived : Base {};
+struct ToDerived {
+  operator Base &();
+  operator Derived();
+};
+int choose(Base &&);
+char *choose(...);
+char *text = choose(ToDerived());
+Base &&initialized = ToDerived();
 } // namespace constructors_and_bindings
