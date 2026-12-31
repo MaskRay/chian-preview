@@ -81,6 +81,8 @@ struct MFrameObject {
   bool is_fixed = false;
   bool is_immutable = false;
   int64_t offset = 0;
+  // rankOfSlot()
+  uint8_t rank = 0;
 };
 
 struct MSucc {

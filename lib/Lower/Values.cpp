@@ -94,7 +94,21 @@ TypeId FunctionLowering::slotType(QualType type) {
   return m.getBytesType(isComplete(type) ? sizeOf(type) : 0);
 }
 
-OpId FunctionLowering::newSlot(QualType type) { return newSlot(slotType(type), alignOf(type)); }
+static bool hasArray(QualType type) {
+  if (!type->isRecord())
+    return type->isArray();
+  const Record &r = *type->record;
+  return std::ranges::any_of(r.bases, [](const BaseClass &b) { return hasArray(b.record->type); }) ||
+         std::ranges::any_of(r.fields, [](const hir::Field *f) { return hasArray(f->type); });
+}
+
+OpId FunctionLowering::markArray(OpId slot, QualType type) {
+  if (info.stack_protector != StackProtector::None && f[slot].opc == Opcode::Alloca && hasArray(type))
+    f[slot].flags |= HasArray;
+  return slot;
+}
+
+OpId FunctionLowering::newSlot(QualType type) { return markArray(newSlot(slotType(type), alignOf(type)), type); }
 
 uint32_t FunctionLowering::alignOfSlot(const Variable &v) const {
   uint32_t align = std::max(alignOf(v.type), v.attrs.align);
@@ -114,7 +128,7 @@ OpId FunctionLowering::slotOf(const Variable &v) {
       v.slot = uint32_t(resultPlace().address.base);
       return OpId(v.slot);
     }
-    v.slot = uint32_t(newSlot(slotType(v.type), alignOfSlot(v)));
+    v.slot = uint32_t(markArray(newSlot(slotType(v.type), alignOfSlot(v)), v.type));
   }
   return OpId(v.slot);
 }
@@ -389,7 +403,7 @@ Place FunctionLowering::permanentSlot(QualType type) {
   // Whole registers are stored to it.
   const uint64_t size = (sizeOf(type) + 7) & -8;
   const uint32_t align = std::max(8u, alignOf(type));
-  return {{newSlot(m.getBytesType(size), align), 0}, type.unqualified(), align};
+  return {{markArray(newSlot(m.getBytesType(size), align), type), 0}, type.unqualified(), align};
 }
 
 // Where a result goes that is not one value.

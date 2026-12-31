@@ -772,7 +772,9 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
     uint64_t bytes = m.types[TypeId(def.extra)].size;
     if (count > 1u << 28 || bytes > 1u << 28 || count * bytes > 1u << 28)
       return "alloca size";
-    out->frame_index[op] = frameObject(std::max<uint64_t>(count * bytes, 1), def.flags & AlignMask);
+    const uint32_t object = frameObject(std::max<uint64_t>(count * bytes, 1), def.flags & AlignMask);
+    out->frame[object].rank = rankOfSlot(def);
+    out->frame_index[op] = object;
   }
   // Known before the first block is compiled, which is the last one.
   has_freeze = false;

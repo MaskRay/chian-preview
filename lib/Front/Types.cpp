@@ -911,6 +911,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
       {"noreturn", [](Attributes &x) { x.is_noreturn = true; }},
       {"_Noreturn", [](Attributes &x) { x.is_noreturn = true; }},
       {"cold", [](Attributes &x) { x.cold = true; }},
+      {"no_stack_protector", [](Attributes &x) { x.no_stack_protector = true; }},
       {"const", [](Attributes &x) { x.is_const = true; }},
       {"pure", [](Attributes &x) { x.is_pure = true; }},
       {"returns_twice", [](Attributes &x) { x.returns_twice = true; }},

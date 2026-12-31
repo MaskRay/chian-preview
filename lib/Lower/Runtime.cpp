@@ -222,6 +222,7 @@ void Lowering::defineHelper(uint32_t symbol, const Function &f,
   info.is_local = linkageOf(f) == DataLinkage::Internal;
   info.no_inline = !options.opt_level;
   info.has_unwind_table = true;
+  info.stack_protector = options.stack_protector;
   info.is_discardable = false;
   info.subprogram = subprogramOf(f, symbol, empty_body);
   funcs.emplace_back().setArena(arena);

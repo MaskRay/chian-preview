@@ -161,6 +161,7 @@ std::vector<uint32_t> MIRBuilder::reversePostOrder() const {
 void MIRBuilder::createBlocks() {
   for (const MFrameObject &x : in.frame) {
     StackObject &slot = f.createStackObject(x.size, uint64_t(1) << x.align);
+    slot.rank = x.rank;
     slot.has_incoming_offset = x.is_fixed;
     slot.incoming_offset = x.offset + traits.return_address_bytes;
     slots.push_back(&slot);

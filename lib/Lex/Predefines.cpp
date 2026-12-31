@@ -418,7 +418,6 @@ __MACH__ 1
 __NO_MATH_ERRNO__ 1
 __OBJC_BOOL_IS_BOOL 1
 __SIZEOF_LONG_DOUBLE__ 8
-__SSP__ 1
 __STDC_NO_THREADS__ 1
 __UINT64_C(c) c##ULL
 __UINT64_C_SUFFIX__ ULL
@@ -733,6 +732,10 @@ std::string predefinedMacros(const PredefineOptions &o) {
     const unsigned version = (o.target.macos_version >> 8) * 100 + (o.target.macos_version & 255);
     define("__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ " + std::to_string(version) + "00");
     define("__ENVIRONMENT_OS_VERSION_MIN_REQUIRED__ " + std::to_string(version) + "00");
+  }
+  if (const int level = o.stack_protector < 0 ? o.target.isMacOS() : o.stack_protector) {
+    constexpr const char *names[] = {"__SSP__ 1", "__SSP_STRONG__ 2", "__SSP_ALL__ 3"};
+    define(names[level - 1]);
   }
   if (o.pic_level)
     for (const char *name : {"__pic__ ", "__PIC__ ", "__pie__ ", "__PIE__ "})

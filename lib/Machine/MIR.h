@@ -507,6 +507,8 @@ struct StackObject {
   bool has_outgoing_offset = false;
   // Made by register allocation for a value.
   bool is_spill_slot = false;
+  // Those with a larger one are at higher addresses.
+  uint8_t rank = 0;
   // Fixed ABI locations, relative to the entry or the body's stack pointer.
   int64_t incoming_offset = 0;
   int64_t outgoing_offset = 0;

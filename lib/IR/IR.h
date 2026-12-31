@@ -66,6 +66,11 @@ enum : unsigned {
   NoAlias = 1 << 6,
   // Arg: points to a copy that the call makes of the object.
   ByVal = 1 << 7,
+  // Alloca: is or contains an array. Known if there is a stack protector.
+  HasArray = 1 << 6,
+  // Alloca: what accesses it may overflow, or it is the guard. Set by the stack protector.
+  MayOverflow = 1 << 7,
+  IsGuard = 1 << 8,
   // Call: does not access the slots of this function. Known after the last pass.
   Tail = 1 << 0,
   // The inliner may look at the callee: it is finished before the caller.
@@ -292,6 +297,10 @@ struct SymbolInfo {
   std::string_view name{};
 };
 
+// The functions whose returns check that a guard value on the stack is still there: none, those with a slot that may
+// overflow, or all.
+enum class StackProtector : uint8_t { None, Strong, All };
+
 // A function whose body is a Func.
 struct FunctionInfo {
   uint32_t signature;
@@ -317,6 +326,7 @@ struct FunctionInfo {
   // It must not use vector registers, or must stay small.
   bool no_vectorize = false;
   bool has_unwind_table = true;
+  StackProtector stack_protector = StackProtector::None;
   // What the code generators cannot do for it or a function inlined into it.
   const char *unsupported = nullptr;
   // Index in ModuleInfo::subprograms, or ~0.
@@ -406,6 +416,9 @@ public:
   // Tag 0 is none.
   OwnedVec<TBAATag> tbaa_tags;
   uint32_t errno_tag = 0;
+  // Symbols of the stack protector: the function that reports, and the guard value or ~0 if it is relative to the thread
+  // pointer.
+  uint32_t stack_check_fail = ~0u, stack_guard = ~0u;
   // What the metadata of the branches back says about their loops, by
   // Attachment::meta.
   struct LoopFacts {
@@ -1030,6 +1043,13 @@ inline BlockId blockOfUse(const Func &f, UseRef u) {
 enum class Pred : uint8_t { EQ, NE, UGT, UGE, ULT, ULE, SGT, SGE, SLT, SLE };
 // Predicates of FCmp in LLVM's order.
 enum FPred : unsigned { FFalse, OEQ, OGT, OGE, OLT, OLE, ONE, ORD, UNO, UEQ, UGT, UGE, ULT, ULE, UNE, FTrue };
+
+// Overflows go to higher addresses. So the guard is highest, then the arrays, then others that may overflow.
+inline uint8_t rankOfSlot(const Op &alloca) {
+  if (!(alloca.flags & MayOverflow))
+    return alloca.flags & IsGuard ? 3 : 0;
+  return alloca.flags & HasArray ? 2 : 1;
+}
 
 inline Pred getPred(const Op &def) { return Pred(def.flags >> PredShift); }
 inline unsigned predFlags(Pred p) { return unsigned(p) << PredShift; }

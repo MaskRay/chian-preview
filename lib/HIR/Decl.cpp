@@ -22,6 +22,7 @@ void EntityAttributes::merge(const Attributes &a, Arena &arena) {
   gnu_inline |= a.gnu_inline;
   is_noreturn |= a.is_noreturn;
   cold |= a.cold;
+  no_stack_protector |= a.no_stack_protector;
   is_const |= a.is_const;
   is_pure |= a.is_pure;
   is_malloc |= a.is_malloc;

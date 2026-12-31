@@ -525,6 +525,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   info.inline_hint = f.has_inline_keyword;
   info.is_cold = f.attrs.cold;
   info.has_unwind_table = true;
+  info.stack_protector = f.attrs.no_stack_protector ? StackProtector::None : options.stack_protector;
   info.is_discardable =
       f.is_available_externally ||
       ((info.is_local || linkage == DataLinkage::LinkOnce) && !f.attrs.used && !f.attrs.is_constructor &&
@@ -676,6 +677,11 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
 }
 
 void Lowering::finish(const TranslationUnit &unit) {
+  if (options.stack_protector != StackProtector::None) {
+    m.stack_check_fail = librarySymbol("__stack_chk_fail");
+    if (m.target.isAArch64())
+      m.stack_guard = librarySymbol("__stack_chk_guard");
+  }
   for (std::string_view text : unit.assembler) {
     // ".globl name": libstdc++ requires a symbol this way.
     text.remove_prefix(std::min(text.find_first_not_of(" \t\n"), text.size()));

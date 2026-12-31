@@ -37,6 +37,7 @@ struct LowerOptions {
   bool is_cxx = false, rtti = true;
   // Of definitions without an attribute.
   Visibility visibility = Visibility::Default;
+  StackProtector stack_protector = StackProtector::None;
   // Inline functions without an attribute are hidden.
   bool hides_inlines = false;
 };

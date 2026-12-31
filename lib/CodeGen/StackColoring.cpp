@@ -113,7 +113,7 @@ void StackColoring::merge(Func &f) {
     unite(conflicts[*place], conflicts[i], conflicts.num_words);
     const OpId slot = slots[*place], other = slots[i];
     const uint32_t align = std::max(f[slot].flags & AlignMask, f[other].flags & AlignMask);
-    f[slot].flags = (f[slot].flags & ~AlignMask) | align;
+    f[slot].flags = (f[slot].flags & ~AlignMask) | align | (f[other].flags & (HasArray | MayOverflow));
     if (OpId first = f.first(BlockId(0)); first != slot)
       f.moveBefore(first, slot);
     f.replaceAllUses(other, slot);

@@ -1382,9 +1382,10 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
     return e.inst(x86::PAUSE);
   case Intrinsic::ThreadLocalAddress:
     return compileThreadLocalAddress(op, args[0]);
-  case Intrinsic::ThreadPointer: {
+  case Intrinsic::ThreadPointer:
+  case Intrinsic::StackGuard: {
     RegLock r = allocGP(hint(op));
-    e.inst(x86::MOVrm, 8, r, Mem{.is_fs = true});
+    e.inst(x86::MOVrm, 8, r, Mem{.is_fs = true, .disp = call.kind == Intrinsic::StackGuard ? 40 : 0});
     return define(op, std::move(r));
   }
   case Intrinsic::Prefetch: {

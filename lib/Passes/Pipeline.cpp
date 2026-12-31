@@ -257,6 +257,12 @@ PipelineResult Pipeline::run() {
     if (result.is_dead[i])
       continue;
     result.error = runOn(i, passes.subspan(num_early));
+    if (m.functions[i].stack_protector != StackProtector::None && result.error.empty()) {
+      ProtectStack(context).run(funcs[i], m.functions[i].stack_protector);
+      context.arena.temp.reset();
+      context.dt.of = nullptr;
+      result.error = check(i, "protect-stack");
+    }
     if (result.error.empty() && lowers_calls)
       result.error = lowerCalls(i);
   }

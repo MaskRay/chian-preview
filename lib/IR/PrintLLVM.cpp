@@ -304,6 +304,7 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
     break;
   case Intrinsic::StackSave:
   case Intrinsic::ThreadPointer:
+  case Intrinsic::StackGuard:
     name += ".p0";
     break;
   case Intrinsic::VaStart:

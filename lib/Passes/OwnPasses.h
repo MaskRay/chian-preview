@@ -52,6 +52,27 @@ public:
   bool run(Func &f, const FunctionInfo &info, bool optimizes);
 };
 
+// -fstack-protector: stores the guard value above the slots that may overflow and checks it where the function returns or
+// throws. A call in front of a check is no tail call.
+class ProtectStack : Pass {
+  struct Address {
+    OpId op;
+    uint64_t offset;
+  };
+
+  Vec<OpId> slots, exits;
+  Vec<Address> worklist;
+  TypeId pointer{};
+
+  bool mayOverflow(const Func &f, OpId slot);
+  void findExits(const Func &f);
+  OpId readGuard(Func &f, OpId before);
+
+public:
+  using Pass::Pass;
+  bool run(Func &f, StackProtector kind);
+};
+
 // Removes stores to memory that later stores on all paths overwrite before
 // anything reads it, and those to a local object that is not read later.
 class DeadStores : Pass {

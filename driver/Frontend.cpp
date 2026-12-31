@@ -116,6 +116,9 @@ static bool isIgnored(std::string_view arg) {
       "-fcommon",
       "-fno-common",
       "-fno-stack-protector",
+      "-fstack-protector",
+      "-fstack-protector-strong",
+      "-fstack-protector-all",
       "-fno-ident",
       "-fexpensive-optimizations",
       "-fno-ipa-cp",
@@ -369,6 +372,14 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fstrict-aliasing", lowering.strict_aliasing);
       flag("-fwrapv", parser.wrapv);
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
+      if (arg == "-fno-stack-protector") {
+        predefine.stack_protector = 0, lowering.stack_protector = StackProtector::None;
+      } else if (arg.starts_with("-fstack-protector")) {
+        // -fstack-protector asks for fewer functions than -strong. They get the same.
+        const bool is_all = arg.ends_with("-all");
+        predefine.stack_protector = is_all ? 3 : arg.ends_with("-strong") ? 2 : 1;
+        lowering.stack_protector = is_all ? StackProtector::All : StackProtector::Strong;
+      }
       if (arg.starts_with("-ffp-contract="))
         lowering.contracts = arg == "-ffp-contract=on";
       flag("-fbuiltin", parser.builtin);

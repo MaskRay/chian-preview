@@ -53,6 +53,8 @@ void Emitter::placeObjects() {
     if (x)
       sorted.push_back(x);
   std::stable_sort(sorted.begin(), sorted.end(), [&](StackObject *a, StackObject *b) {
+    if (a->rank != b->rank)
+      return a->rank < b->rank;
     return object_uses[a->id] * std::max<uint64_t>(b->size, 1) > object_uses[b->id] * std::max<uint64_t>(a->size, 1);
   });
   object_offsets.resize(objects.size());
@@ -64,7 +66,7 @@ void Emitter::placeObjects() {
     auto fits = [&](const std::pair<uint64_t, uint64_t> &gap) {
       return alignTo(gap.first, x->alignment) + x->size <= gap.second;
     };
-    if (auto gap = std::find_if(gaps.begin(), gaps.end(), fits); gap != gaps.end()) {
+    if (auto gap = std::find_if(gaps.begin(), gaps.end(), fits); gap != gaps.end() && !x->rank) {
       uint64_t begin = alignTo(gap->first, x->alignment);
       object_offsets[x->id] = begin;
       gap->first = begin + x->size;

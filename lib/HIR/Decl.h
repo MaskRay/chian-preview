@@ -298,7 +298,7 @@ struct AttributeFlags {
   bool weak : 1 = false, used : 1 = false, retain : 1 = false, unused : 1 = false, common : 1 = false,
               no_common : 1 = false;
   bool always_inline : 1 = false, no_inline : 1 = false, gnu_inline : 1 = false, is_noreturn : 1 = false,
-                       cold : 1 = false;
+                       cold : 1 = false, no_stack_protector : 1 = false;
   bool is_const : 1 = false, is_pure : 1 = false, is_malloc : 1 = false, returns_twice : 1 = false, nothrow : 1 = false;
   bool is_constructor : 1 = false, is_destructor : 1 = false, fallthrough : 1 = false;
   // The library of its definition may lack it: weak_import, or availability in a newer version of macOS.

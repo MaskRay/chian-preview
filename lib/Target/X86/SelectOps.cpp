@@ -1884,6 +1884,9 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return selectThreadLocalAddress(op, args[0]);
   case Intrinsic::ThreadPointer:
     return emit(MOpcode::MOV64rm, {definition(result(op)), mem(thread_pointer)});
+  case Intrinsic::StackGuard:
+    return emit(MOpcode::MOV64rm,
+                {definition(result(op)), mem({.is_fs = true, .disp = 40, .align = 3, .is_volatile = true, .size = 8})});
   case Intrinsic::Prefetch:
     if (!f->constBits(args[3]))
       return fail("instruction prefetch");
