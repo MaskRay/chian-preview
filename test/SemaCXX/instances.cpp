@@ -1,5 +1,5 @@
 // Fields and bases of class instances of which a program only names a member.
-// RUN: %S/Inputs/verify.py %s
+// RUN: %S/Inputs/verify.py %s -std=c++20
 struct U;
 template <class T> struct Y { T m; }; // expected-error {{field has incomplete type 'U'}}
 template <class T> struct Undefined;
@@ -89,3 +89,45 @@ Z<int>::type j;
 template <class T> struct N { using type = int; void f(T) override; }; // expected-error {{only virtual member functions can be marked 'override'}}
 N<int>::type k;
 } // namespace overriding
+
+// A class that does not have the member is still instantiated to find that out.
+namespace without_the_member {
+template <class T> concept HasMember = requires { T::member; };
+template <class T> concept HasType = requires { typename T::member; };
+template <class T> struct Field {
+  T value; // expected-error {{field has incomplete type 'void'}}
+};
+template <class T> struct Asserts {
+  static_assert(sizeof(T) == 1); // expected-error {{static assertion failed}}
+};
+static_assert(!HasMember<Field<void>>);
+static_assert(!HasType<Asserts<int>>);
+
+// These have no error.
+template <class T> struct OnlyNames {
+  T *pointer;
+  T returns();
+  T (*function)();
+  T (OnlyNames::*member_function)();
+  using Function = T();
+  struct Nested { T value; };
+  template <class U> struct Template { T value; U other; };
+  T body() { T *p = nullptr; return static_cast<T>(0); }
+};
+template <class T> struct Special { T value; };
+template <> struct Special<void> {};
+template <class T> struct Declared;
+struct Own { using Type = Field<Own>; };
+static_assert(!HasMember<OnlyNames<void>> && !HasType<OnlyNames<void>>);
+static_assert(!HasMember<Special<void>> && !HasMember<Declared<void>> && !HasMember<Field<int>>);
+static_assert(!HasMember<Own::Type> && !HasMember<int>);
+Field<void> *not_instantiated;
+Field<void> &alsoNot(Field<void> *);
+
+// While the class is defined.
+template <class T> struct Asks {
+  static constexpr bool has() { return HasMember<T>; }
+};
+template <class T> struct Derived : Asks<Derived<T>> { T value; };
+static_assert(!Derived<int>::has());
+}

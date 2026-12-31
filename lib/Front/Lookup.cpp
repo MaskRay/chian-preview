@@ -640,6 +640,13 @@ bool Lookup::hasOpenBase(const Class &c) {
   return t && std::ranges::any_of(t->bases, [](const BaseTree &b) { return b.type->mask & ~UsesFrame; });
 }
 
+// A name behind "::" needs the complete class. What is found asks for what it needs, but without a member nobody sees
+// the errors of the instance.
+void Lookup::completeWithoutMember(Class &c) {
+  if (!c.is_complete && !c.is_open && c.tree && u.templates.chooseDefinition(c))
+    u.decls.completeUnlessTyping(c);
+}
+
 Decl *Lookup::findType(const Cx &cx, const NameTree &n) {
   Decl *d = nullptr;
   if (isBound(cx, n)) {
@@ -653,6 +660,8 @@ Decl *Lookup::findType(const Cx &cx, const NameTree &n) {
       return nullptr;
     const Place p = placeOf(cx, *c, n.id, true, cx.loc(n.extent), n.has_args);
     d = p.symbol ? entityOf(cx, *p.symbol, p.owner) : nullptr;
+    if (!d)
+      completeWithoutMember(*c);
   }
   if (d && d->kind == DeclKind::Using && as<UsingDecl>(d)->target)
     if (auto &i = as<Import>(*d); n.symbol || !isTypeDecl(d))
@@ -689,6 +698,8 @@ bool Lookup::find(const Cx &cx, const NameTree &n, Found &out, bool may_be_missi
     add(cx, n.symbol, n.in(), out);
   } else if (c) {
     findMembers(cx, *c, n.id, out, loc);
+    if (out.size() == before)
+      completeWithoutMember(*c);
   } else if (scope && scope->isEnum()) {
     auto &e = as<EnumDecl>(*scope->enumeration);
     u.decls.complete(e);

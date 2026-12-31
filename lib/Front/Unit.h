@@ -580,6 +580,7 @@ struct Lookup : Part {
   Decl *entityOf(const Cx &cx, Symbol &s, Class *in = nullptr);
   Decl *memberAt(Class &c, Symbol &s);
   void defineFriends(Class &c);
+  void completeWithoutMember(Class &c);
   // All declarations from the newest one on, without what is hidden: functions, templates of them, and what
   // using-declarations name; or one other entity.
   // Appends those that `out` does not have.
