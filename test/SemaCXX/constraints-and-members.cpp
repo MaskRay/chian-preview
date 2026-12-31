@@ -198,3 +198,14 @@ template <class T> void use() {
 template void use<int>();
 template void use<char>(); // expected-note {{in instantiation of}}
 } // namespace conversions_of_closures
+
+namespace broken_constraint_var {
+constexpr bool bad_init = "x" + 1.0f; // expected-error {{invalid operands to binary expression}}
+template <class T> concept BadConcept = bad_init;
+template <class T> requires bad_init void f1() {}
+template <class T> requires BadConcept<T> void f2() {}
+void call() {
+  f1<int>(); // expected-error {{no matching function for call to 'f1'}}
+  f2<int>(); // expected-error {{no matching function for call to 'f2'}}
+}
+} // namespace broken_constraint_var

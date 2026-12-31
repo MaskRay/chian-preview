@@ -49,6 +49,8 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
     message = "atomic constraint must be of type 'bool' (found '" + u.print(type) + "')";
   else if (__int128 number = 0; u.constants.constantInteger(x, value, number))
     return number != 0;
+  else if (u.constants.isUnknown())
+    return false;
   else
     message = "a constraint is not a constant expression" + u.constants.evaluationNote();
   const SourceLoc loc = cx.loc(e.extent);

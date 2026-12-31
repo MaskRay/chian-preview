@@ -165,6 +165,8 @@ std::string Constants::evaluationNote() const {
   return interpreter.reason.empty() ? "" : " (" + interpreter.reason + ")";
 }
 
+bool Constants::isUnknown() const { return interpreter.reason == unknown; }
+
 bool Constants::failTo(const Cx &cx, SourceLoc loc, std::string message) const {
   return interpreter.reason == unknown ? cx.followTo(loc, std::move(message)) : cx.failTo(loc, std::move(message));
 }
