@@ -318,24 +318,28 @@ NodeId Operators::castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc) 
       return from->isPointer() && u.overloading.isSimilar(type, from) ? r : withRule(cx, r, ReinterpretCast);
     }
   }
-  if (!n.is(NodeKind::OverloadSet)) {
-    if (type->isReference() || type->isPointer() || type->isMemberPointer()) {
-      if (NodeId r = constCast(cx, e, type, loc); r != NodeId::None)
-        return r;
-      // The qualifiers do not matter for the others.
-      if (type->isReference() && cx.node(e).isLValue() && cx.typeOf(e).quals() & ~type.element().quals()) {
-        const Node o = cx.node(e);
-        const NodeId object = cx.body().nodes.push(o);
-        cx.node(object).type = o.type.unqualified();
-        e = object;
-      }
+  auto drop_quals = [&] {
+    if (type->isReference() && cx.node(e).isLValue() && cx.typeOf(e).quals() & ~type.element().quals()) {
+      const Node o = cx.node(e);
+      const NodeId object = cx.body().nodes.push(o);
+      cx.node(object).type = o.type.unqualified();
+      e = object;
     }
+  };
+  if (!n.is(NodeKind::OverloadSet) && (type->isReference() || type->isPointer() || type->isMemberPointer())) {
+    if (NodeId r = constCast(cx, e, type, loc); r != NodeId::None)
+      return r;
+    // The qualifiers only matter for the conversion functions that can be called.
+    if (type->isReference() && !(n.type->isRecord() && !u.overloading.isReferenceRelated(type.element(), n.type) &&
+                                 !u.overloading.isReferenceRelated(n.type, type.element())))
+      drop_quals();
   }
   // Not for the arguments of a constructor.
   Cx inner = cx;
   inner.ignores_base_access = !type->isRecord();
   if (const NodeId r = staticCast(inner, e, type, loc, true); r != NodeId::None)
     return qualifyValue(cx, r, type);
+  drop_quals();
   if (const NodeId r = reinterpretCast(cx, e, type, loc); r != NodeId::None)
     return r;
   return cx.fail(loc, "cannot cast from type '" + u.print(cx.typeOf(e)) + "' to type '" + u.print(type) + "'");

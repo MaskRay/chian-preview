@@ -192,6 +192,18 @@ void test() {
   printf("%d %ld\n", static_cast<int &&>(Explicit()), static_cast<const long &>(Explicit()));
 }
 } // namespace references_to_numbers
+// A C-style cast of a constant object calls no function of others, it reinterprets.
+namespace constant_objects {
+struct Source {
+  int value = 5;
+  operator int &() { static int other = 6; return other; }
+};
+void test() {
+  Source s;
+  const Source &c = s;
+  printf("%d %d\n", (int &)c, (int &)s);
+}
+} // namespace constant_objects
 int main() {
   I i;
   const I c;
@@ -214,4 +226,5 @@ int main() {
   qualified::test();
   named_templates::test();
   references_to_numbers::test();
+  constant_objects::test();
 }
