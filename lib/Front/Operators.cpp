@@ -689,7 +689,8 @@ static const Record *namingClassOf(const Cx &cx, const Decl &d) {
        owner && r && r != owner; r = ownerOf(*r))
     if (isDerivedFrom(*r, *owner))
       return r;
-  return nullptr;
+  const BodyState::Lambda *const l = owner && cx.state ? cx.state->lambda : nullptr;
+  return l ? namingClassOf(*l->outer_cx, d) : nullptr;
 }
 
 bool Operators::checkMemberAccess(const Cx &cx, const Decl &d, SourceLoc loc) {
@@ -903,7 +904,12 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
         flags |= ImplicitObject;
       }
     }
-    return object == Bad ? Bad : overloadSet(cx, o, object, flags, loc);
+    if (object == Bad)
+      return Bad;
+    Overloads named = o;
+    if (!named.naming)
+      named.naming = naming;
+    return overloadSet(cx, named, object, flags, loc);
   }
   default:
     break;
@@ -946,7 +952,7 @@ NodeId Operators::name(const Cx &cx, const NameTree &n, SourceLoc loc) {
     if (r)
       u.overloading.findConversion(cx, *r, type, conversions);
     if (cx.is_address_operand && n.isQualified() && conversions.size() == 1)
-      return addressOfFunction(cx, as<Function>(*targetOf(conversions[0])), AddressTaken | Qualified, loc);
+      return addressOfFunction(cx, as<Function>(*targetOf(conversions[0])), AddressTaken | Qualified, loc, r);
     if (!conversions.empty())
       found = std::move(conversions);
     if (found.empty() && object && object->is_dependent)

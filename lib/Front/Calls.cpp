@@ -84,7 +84,8 @@ NodeId Operators::addressOfFunction(const Cx &cx, Function &f, unsigned flags, S
     return cx.fail(loc, "attempt to use a deleted function");
   if (f.function_kind == FunctionKind::Destructor)
     return cx.fail(loc, "taking the address of a destructor");
-  if (!noteUse(cx, f, loc, naming))
+  // [class.protected]: &A::f in a class derived from A has to name that class.
+  if (!noteUse(cx, f, loc, naming, flags & Qualified ? naming : nullptr))
     return Bad;
   if (f.parent && !f.is_static_member) {
     if ((flags & (AddressTaken | Qualified)) != (AddressTaken | Qualified) || (flags & Parenthesized))
