@@ -72,8 +72,9 @@ struct VariablePlace {
   uint32_t variable;
   // From the frame pointer.
   int32_t offset;
-  // A pointer to the variable is there.
+  // A pointer is there, and the variable `pointee_offset` behind it.
   bool is_indirect;
+  uint32_t pointee_offset;
 };
 
 struct FunctionCode : EHTables {

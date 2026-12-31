@@ -77,11 +77,11 @@ double g() { return hidden.as(1.5) + hidden.count; }
 // CHECK-NEXT: DW_AT_name ("id")
 // CHECK:      DW_AT_vtable_elem_location (DW_OP_constu 0x2)
 // CHECK-NEXT: DW_AT_declaration
+// CHECK:      0x[[BASE:[0-9a-f]*]]: DW_TAG_structure_type
+// CHECK:      DW_AT_name ("_vptr$Base")
 // CHECK:      0x[[METHOD]]: DW_TAG_ptr_to_member_type
 // CHECK-NEXT: DW_AT_type ({{.*}} "int (const Base *, long)")
-// CHECK-NEXT: DW_AT_containing_type (0x[[BASE:[0-9a-f]*]] "Base")
-// CHECK:      0x[[BASE]]: DW_TAG_structure_type
-// CHECK:      DW_AT_name ("_vptr$Base")
+// CHECK-NEXT: DW_AT_containing_type (0x[[BASE]] "Base")
 // CHECK:      DW_TAG_namespace
 // CHECK:      DW_TAG_variable
 // CHECK-NEXT: DW_AT_name ("hidden")
@@ -90,12 +90,12 @@ double g() { return hidden.as(1.5) + hidden.count; }
 // CHECK:      DW_AT_name ("as<double>")
 // CHECK:      DW_TAG_template_type_parameter
 // CHECK-NEXT: DW_AT_name ("V")
-// CHECK:      0x[[COUNT:[0-9a-f]*]]: DW_TAG_variable
-// CHECK-NEXT: DW_AT_name ("count")
 // CHECK:      DW_TAG_template_value_parameter
 // CHECK-NEXT: DW_AT_name ("N")
 // CHECK-NEXT: DW_AT_type ({{.*}} "unsigned long")
 // CHECK-NEXT: DW_AT_const_value (1)
+// CHECK:      0x[[COUNT:[0-9a-f]*]]: DW_TAG_variable
+// CHECK-NEXT: DW_AT_name ("count")
 // CHECK:      DW_AT_enum_class
 // CHECK:      DW_AT_specification (0x[[ID]] "id")
 // CHECK-NEXT: DW_AT_linkage_name ("_ZNK7Derived2idEl")

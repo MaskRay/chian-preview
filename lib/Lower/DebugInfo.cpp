@@ -1,5 +1,6 @@
 //===- DebugInfo.cpp - What debuggers see of the source --------------------===//
 #include "Lower/DebugInfo.h"
+#include "HIR/Evaluate.h"
 #include "HIR/VTable.h"
 
 namespace lamvil::hir {
@@ -52,56 +53,104 @@ uint32_t DebugInfo::scopeOfType(const Decl &d, const Function *f) {
   return 0;
 }
 
-uint32_t DebugInfo::typeEntry(QualType t) {
-  const QualType canonical(t.raw()->canonical, t.quals());
-  if (!t.quals() && t->isVoid())
-    return 0;
-  if (auto it = types.find(canonical.opaque()); it != types.end())
-    return it->second;
-  return describe(canonical);
+uint32_t DebugInfo::derivedType(Entry::KindTy kind, uint32_t type) {
+  auto [it, is_new] = derived_types.try_emplace(uint64_t(kind) << 32 | type, 0);
+  if (is_new)
+    it->second = add({.kind = kind, .type = type});
+  return it->second;
 }
 
-uint32_t DebugInfo::describe(QualType t) {
+uint32_t DebugInfo::qualified(uint32_t type, unsigned quals) {
+  if (quals & QualType::Restrict)
+    type = derivedType(Entry::Restrict, type);
+  if (quals & QualType::Volatile)
+    type = derivedType(Entry::Volatile, type);
+  if (quals & QualType::Const)
+    type = derivedType(Entry::Const, type);
+  return type;
+}
+
+uint32_t DebugInfo::typedefEntry(const Decl &alias) {
+  if (auto it = typedefs.find(&alias); it != typedefs.end())
+    return it->second;
+  Entry e{.kind = Entry::Typedef, .parent = scopeOf(alias), .type = typeEntry(alias.type, written.of(alias))};
+  e.name = nameOf(alias);
+  return typedefs[&alias] = add(e);
+}
+
+uint32_t DebugInfo::typeEntry(QualType t, const WrittenType *w) {
+  if (w && w->alias)
+    return qualified(typedefEntry(*w->alias), t.quals() & ~w->alias->type.quals());
+  if (t.quals())
+    return qualified(typeEntry(t.unqualified(), w), t.quals());
+  if (t->isVoid())
+    return 0;
+  if (w)
+    return describe(t, w);
+  t = t.raw()->canonical;
+  if (auto it = types.find(t.opaque()); it != types.end())
+    return it->second;
+  const uint32_t entry = describe(t, nullptr);
+  return types[t.opaque()] = entry;
+}
+
+// `w` is null or has no alias. Only classes lead back to themselves, and their members come later.
+uint32_t DebugInfo::describe(QualType t, const WrittenType *w) {
   Entry e{};
-  if (t.quals()) {
-    // One qualifier for each entry.
-    const unsigned first = t.quals() & -t.quals();
-    e.kind = first == QualType::Const ? Entry::Const : first == QualType::Volatile ? Entry::Volatile : Entry::Restrict;
-    e.type = typeEntry({t.raw(), t.quals() & ~first});
-    return types[t.opaque()] = add(e);
-  }
+  const WrittenType *const element = w ? w->element : nullptr;
   switch (t->kind) {
   case TypeKind::Pointer:
-    e.kind = Entry::Pointer;
-    break;
+    return derivedType(Entry::Pointer, typeEntry(t.element(), element));
   case TypeKind::LValueReference:
-    e.kind = Entry::LValueReference;
-    break;
+    return derivedType(Entry::LValueReference, typeEntry(t.element(), element));
   case TypeKind::RValueReference:
-    e.kind = Entry::RValueReference;
-    break;
-  case TypeKind::MemberPointer:
-    e.kind = Entry::MemberPointer;
-    break;
+    return derivedType(Entry::RValueReference, typeEntry(t.element(), element));
   case TypeKind::Atomic:
-    e.kind = Entry::Atomic;
-    break;
+    return derivedType(Entry::Atomic, typeEntry(t.element(), element));
   case TypeKind::Array:
-    e.kind = Entry::Array;
-    break;
-  case TypeKind::Vector:
-    e.kind = Entry::Vector;
-    break;
-  case TypeKind::Function:
+  case TypeKind::Vector: {
+    e.kind = t->isArray() ? Entry::Array : Entry::Vector;
+    // The type of the elements, which may be a typedef of an array.
+    QualType part = t;
+    uint32_t dimensions = 0;
+    do {
+      part = part.element(), w = w ? w->element : nullptr;
+      ++dimensions;
+    } while (t->isArray() && part->isArray() && !(w && w->alias));
+    e.type = typeEntry(part, w);
+    const uint32_t entry = add(e);
+    addRanges(t, dimensions, entry);
+    return entry;
+  }
+  case TypeKind::Function: {
     e.kind = Entry::FunctionType;
     e.flags = t->has_prototype ? Entry::HasPrototype : 0;
-    break;
-  case TypeKind::Record:
-    e.kind = t->record->is_union ? Entry::Union : t->record->is_class_keyword ? Entry::Class : Entry::Struct;
+    e.type = typeEntry(t.element(), element);
+    const uint32_t entry = add(e);
+    addParameterTypes(t, w, {}, entry);
+    return entry;
+  }
+  case TypeKind::MemberPointer: {
+    const QualType object = t->params[0], member = t.element();
+    e.kind = Entry::MemberPointer;
+    e.extra = typeEntry(object);
+    if (member->isFunction() && !(element && element->alias)) {
+      const uint32_t result = typeEntry(member.element(), element ? element->element : nullptr);
+      e.type = add({.kind = Entry::FunctionType, .flags = Entry::HasPrototype, .type = result});
+      addParameterTypes(member, element, object, e.type);
+    } else {
+      e.type = typeEntry(member, element);
+    }
+    return add(e);
+  }
+  case TypeKind::Record: {
+    const Record &r = *t->record;
+    e.kind = r.is_union ? Entry::Union : r.is_class_keyword ? Entry::Class : Entry::Struct;
     e.flags = Entry::Declaration;
-    e.name = nameOf(*t->record, t->record->instance);
-    e.parent = scopeOfType(*t->record, t->record->function);
+    e.name = nameOf(r, r.instance);
+    e.parent = scopeOfType(r, r.function);
     break;
+  }
   case TypeKind::Enum:
     e.kind = Entry::Enum;
     e.flags = Entry::Declaration;
@@ -111,76 +160,45 @@ uint32_t DebugInfo::describe(QualType t) {
   case TypeKind::NullPtr:
     e.kind = Entry::Unspecified;
     e.name = "decltype(nullptr)";
-    return types[t.opaque()] = add(e);
+    return add(e);
   default:
     e.kind = Entry::Base;
     e.name = arena.save(print(t, is_cxx));
     e.value = sizeOf(t);
     e.extra = encodingOf(t);
-    return types[t.opaque()] = add(e);
+    return add(e);
   }
-  // The type may lead back to itself.
-  const uint32_t entry = types[t.opaque()] = add(e);
-  if (t->isRecord() || t->isEnum()) {
-    incomplete.push_back({t.raw(), entry});
-  } else if (t->isArray() || t->isVector()) {
-    describeArray(t, entry);
-  } else if (t->isMemberPointer()) {
-    const QualType object = t->params[0], member = t.element();
-    const uint32_t record = typeEntry(object);
-    uint32_t type;
-    if (member->isFunction()) {
-      const uint32_t result = typeEntry(member.element());
-      type = add({.kind = Entry::FunctionType, .flags = Entry::HasPrototype, .type = result});
-      addParameterTypes(member, object, type);
-    } else {
-      type = typeEntry(member);
-    }
-    m.debug_entries[entry].type = type, m.debug_entries[entry].extra = record;
-  } else {
-    const uint32_t type = typeEntry(t.element());
-    m.debug_entries[entry].type = type;
-  }
-  if (t->isFunction())
-    addParameterTypes(t, {}, entry);
+  const uint32_t entry = add(e);
+  incomplete.push_back({t.raw(), entry});
   return entry;
 }
 
-uint32_t DebugInfo::objectPointer(QualType object) {
-  if (auto it = object_pointers.find(object.opaque()); it != object_pointers.end())
-    return it->second;
-  const uint32_t type = typeEntry(object);
-  return object_pointers[object.opaque()] = add({.kind = Entry::Pointer, .type = type});
+void DebugInfo::addRanges(QualType t, uint32_t dimensions, uint32_t parent) {
+  for (; dimensions--; t = t.element()) {
+    const bool has_count = !t->is_unbounded && !t->is_variable;
+    const uint32_t range = add({.kind = Entry::Range,
+                                .flags = uint16_t(has_count ? Entry::HasValue : 0),
+                                .parent = parent,
+                                .value = t->count});
+    if (t->is_variable && t->size_variable)
+      variable_ranges.push_back({range, t->size_variable});
+  }
 }
 
-void DebugInfo::addParameterTypes(QualType function, QualType object, uint32_t parent) {
+void DebugInfo::addParameterTypes(QualType function, const WrittenType *w, QualType object, uint32_t parent) {
   if (object) {
-    const uint32_t type = objectPointer({object.raw(), function->method_quals & ~unsigned(QualType::Restrict)});
-    add({.kind = Entry::Parameter, .flags = Entry::Artificial, .parent = parent, .type = type});
+    const uint32_t type = typeEntry({object.raw(), function->method_quals & ~unsigned(QualType::Restrict)});
+    add({.kind = Entry::Parameter,
+         .flags = Entry::Artificial,
+         .parent = parent,
+         .type = derivedType(Entry::Pointer, type)});
   }
-  for (QualType p : function->params) {
-    const uint32_t type = typeEntry(p);
+  for (size_t i = 0; i != function->params.size(); ++i) {
+    const uint32_t type = typeEntry(function->params[i], w && i < w->params.size() ? w->params[i] : nullptr);
     add({.kind = Entry::Parameter, .parent = parent, .type = type});
   }
   if (function->is_variadic)
     add({.kind = Entry::Ellipsis, .parent = parent});
-}
-
-void DebugInfo::describeArray(QualType t, uint32_t entry) {
-  const TypeKind kind = t->kind;
-  for (; t->kind == kind; t = t.element()) {
-    const bool has_count = !t->is_unbounded && !t->is_variable;
-    const uint32_t range = add(
-        {.kind = Entry::Range, .flags = uint16_t(has_count ? Entry::HasValue : 0), .parent = entry, .value = t->count});
-    if (t->is_variable && t->size_variable)
-      variable_ranges.push_back({range, t->size_variable});
-    if (t->isVector()) {
-      t = t.element();
-      break;
-    }
-  }
-  const uint32_t type = typeEntry(t);
-  m.debug_entries[entry].type = type;
 }
 
 void DebugInfo::addTemplateArguments(const Instance &instance, uint32_t parent) {
@@ -218,8 +236,7 @@ void DebugInfo::describeBases(const Record &r, uint32_t entry) {
     return;
   // Debuggers know the pointer to the virtual table by its name.
   const uint32_t function = add({.kind = Entry::FunctionType});
-  const uint32_t pointer = add({.kind = Entry::Pointer, .type = function});
-  const uint32_t table = add({.kind = Entry::Pointer, .type = pointer});
+  const uint32_t table = derivedType(Entry::Pointer, derivedType(Entry::Pointer, function));
   add({.kind = Entry::Field,
        .flags = Entry::Artificial,
        .parent = entry,
@@ -235,11 +252,12 @@ void DebugInfo::describeVirtualFunctions(const Record &r, uint32_t entry) {
     Entry e{.kind = Entry::Function, .flags = Entry::Declaration | Entry::External | Entry::Virtual, .parent = entry};
     if (f->is_implicit)
       e.flags |= Entry::Artificial;
-    e.type = typeEntry(f->type.element());
+    const WrittenType *const w = written.of(*f);
+    e.type = typeEntry(f->type.element(), w ? w->element : nullptr);
     e.extra = f->vtable_index / 8;
     e.name = functionName(*f);
     const uint32_t function = members[f] = add(e);
-    addParameterTypes(f->type, r.type, function);
+    addParameterTypes(f->type, w, r.type, function);
   }
 }
 
@@ -248,11 +266,14 @@ void DebugInfo::describeRecord(const Record &r, uint32_t entry) {
   m.debug_entries[entry].value = r.size;
   if (r.instance)
     addTemplateArguments(*r.instance, entry);
+  if (auto it = written.members.find(&r); it != written.members.end())
+    for (const Decl *alias : it->second)
+      typedefEntry(*alias);
   describeBases(r, entry);
   for (const Field *f : r.fields) {
     if (f->is_bit_field && !f->name)
       continue;
-    Entry e{.kind = Entry::Field, .parent = entry, .type = typeEntry(f->type), .name = nameOf(*f)};
+    Entry e{.kind = Entry::Field, .parent = entry, .type = typeEntry(f->type, written.of(*f)), .name = nameOf(*f)};
     if (f->is_bit_field)
       e.kind = Entry::BitField, e.value = f->bit_offset, e.extra = f->bit_width;
     else
@@ -262,7 +283,21 @@ void DebugInfo::describeRecord(const Record &r, uint32_t entry) {
         e.name = c.is_this ? "this" : nameOf(*c.variable);
     add(e);
   }
+  if (auto it = written.static_members.find(&r); it != written.static_members.end())
+    for (const Variable *v : it->second)
+      declareStaticMember(*v, entry);
   describeVirtualFunctions(r, entry);
+}
+
+uint32_t DebugInfo::declareStaticMember(const Variable &v, uint32_t record) {
+  Entry e{.kind = Entry::Variable, .flags = Entry::Declaration | Entry::External, .parent = record};
+  e.type = typeEntry(v.type, written.of(v));
+  e.name = nameOf(v, v.instance);
+  ConstantValue value;
+  if (v.type.isConst() && v.type->isInteger() && v.body && v.init != NodeId::None &&
+      Evaluator(*v.body).evaluate(v.init, value) && value.kind == ConstantValue::Int)
+    e.flags |= Entry::HasValue, e.value = uint64_t(value.bits), e.extra = !isSigned(v.type);
+  return members[&v] = add(e);
 }
 
 void DebugInfo::describeEnum(const Enum &e, uint32_t entry) {
@@ -294,7 +329,8 @@ uint32_t DebugInfo::addFunction(const Function &f, const Body &body, uint32_t su
     definitions.push_back({uint32_t(m.debug_entries.size()), &f});
   } else {
     e.parent = scopeOf(f);
-    e.type = typeEntry(f.type.element());
+    const WrittenType *const w = written.of(f);
+    e.type = typeEntry(f.type.element(), w ? w->element : nullptr);
     e.flags = f.type->has_prototype && !is_cxx ? Entry::HasPrototype : 0;
     if (f.is_implicit)
       e.flags |= Entry::Artificial;
@@ -311,12 +347,13 @@ uint32_t DebugInfo::addFunction(const Function &f, const Body &body, uint32_t su
 
 uint32_t DebugInfo::addLocal(const Variable &v, uint32_t scope, uint32_t file, uint32_t line) {
   Entry e{.kind = v.is_parameter ? Entry::Parameter : Entry::Variable, .parent = scopeEntry(scope)};
-  e.type = typeEntry(v.type);
+  e.type = typeEntry(v.type, written.of(v));
   e.file = file, e.line = line;
   e.name = nameOf(v);
   const uint32_t entry = add(e);
-  // The front end puts names that the source does not have in angle brackets.
-  if (e.name.starts_with('<')) {
+  // The front end puts names that the source does not have in angle brackets. The object of a structured binding has
+  // that of its symbol.
+  if (e.name.starts_with('<') || !bindingsOf(v).empty()) {
     m.debug_entries[entry].flags = Entry::Artificial;
     m.debug_entries[entry].name = {};
   } else if (v.function && &v == v.function->this_param) {
@@ -330,6 +367,10 @@ uint32_t DebugInfo::addLocal(const Variable &v, uint32_t scope, uint32_t file, u
 }
 
 void DebugInfo::addGlobal(const Variable &v, const Function *function, uint32_t symbol, uint32_t file, uint32_t line) {
+  if (v.is_static_member) {
+    definitions.push_back({add({.kind = Entry::Variable, .value = symbol + 1}), &v});
+    return;
+  }
   Entry e{.kind = Entry::Variable, .file = file, .line = line, .name = nameOf(v, v.instance), .value = symbol + 1};
   if (e.name.empty())
     return;
@@ -342,13 +383,8 @@ void DebugInfo::addGlobal(const Variable &v, const Function *function, uint32_t 
   } else {
     e.parent = scopeOf(v);
   }
-  e.type = typeEntry(v.type);
+  e.type = typeEntry(v.type, written.of(v));
   e.flags = v.linkage == Linkage::External ? Entry::External : 0;
-  if (v.is_static_member) {
-    e.flags |= Entry::Declaration;
-    e.value = 0;
-    e = {.kind = Entry::Variable, .flags = Entry::Definition, .type = add(e), .value = symbol + 1};
-  }
   add(e);
 }
 
@@ -373,8 +409,14 @@ void DebugInfo::finish() {
   for (const auto &[entry, f] : local_types)
     if (auto it = functions.find(f); it != functions.end())
       m.debug_entries[entry].parent = it->second.entry;
-  for (const auto &[entry, f] : definitions)
-    if (auto it = members.find(f); it != members.end())
-      m.debug_entries[entry].type = it->second, m.debug_entries[entry].flags |= Entry::Definition;
+  for (const auto &[entry, entity] : definitions) {
+    auto it = members.find(entity);
+    uint32_t declaration = it != members.end() ? it->second : 0;
+    // The front end does not list the instances of variable templates.
+    if (!declaration && entity->kind == DeclKind::Variable)
+      declaration = declareStaticMember(*as<Variable>(entity), scopeOf(*entity));
+    if (declaration)
+      m.debug_entries[entry].type = declaration, m.debug_entries[entry].flags |= Entry::Definition;
+  }
 }
 } // namespace lamvil::hir

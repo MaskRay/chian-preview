@@ -230,7 +230,8 @@ public:
   void finish(const TranslationUnit &unit);
 
   // Before the first function.
-  void describeSource(std::string_view path, std::string_view directory, uint32_t language);
+  void describeSource(std::string_view path, std::string_view directory, const WrittenTypes &written,
+                      uint32_t language);
   // `scope`: SourceLocation::scope.
   uint32_t locationId(SourceLoc loc, uint32_t scope);
   // Index in ModuleInfo::subprograms, or ~0 without -g.

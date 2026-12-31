@@ -1364,7 +1364,7 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   for (const DebugRecord &r : f->allRecords())
     if (r.is_address && !r.is_erased && r.value != OpId::None && r.loc < Func::first_inlined_loc &&
         isDeferred(r.value, Value::FrameObject))
-      code.variables.push({r.variable, int32_t(values[r.value].slot + r.offset), r.is_indirect});
+      code.variables.push({r.variable, int32_t(values[r.value].slot + r.offset), r.is_indirect, r.pointee_offset});
   std::swap(buffer.code, code.bytes);
   std::swap(buffer.fixups, code.fixups);
   // Those of variadic calls are gone, those of others are in the cache.

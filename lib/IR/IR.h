@@ -474,6 +474,8 @@ struct DebugRecord {
   bool is_erased;
   // Added to `value`.
   uint64_t offset;
+  // Added to the pointer, with is_indirect.
+  uint32_t pointee_offset;
 };
 
 // Successor `index` of `block`. Several edges may join the same two blocks.

@@ -17,6 +17,7 @@ enum : uint8_t {
   tag_compile_unit = 0x11,
   tag_structure_type = 0x13,
   tag_subroutine_type = 0x15,
+  tag_typedef = 0x16,
   tag_union_type = 0x17,
   tag_unspecified_parameters = 0x18,
   tag_inheritance = 0x1c,
@@ -102,6 +103,7 @@ enum : uint8_t {
   op_dup = 0x12,
   op_minus = 0x1c,
   op_plus = 0x22,
+  op_plus_uconst = 0x23,
   op_reg0 = 0x50,
   op_fbreg = 0x91,
   op_addrx = 0xa1,
@@ -130,6 +132,7 @@ static constexpr uint8_t tags[] = {
     tag_volatile_type,
     tag_restrict_type,
     tag_atomic_type,
+    tag_typedef,
     tag_array_type,
     tag_array_type,
     tag_subrange_type,
@@ -267,6 +270,7 @@ class DebugInfoWriter {
   // The function around a variable, or 0.
   uint32_t functionOf(uint32_t entry) const;
   void writePlace(uint32_t entry);
+  void writeConstant(const Entry &e);
   void writeVariable(uint32_t entry);
   void writeLocation(uint32_t entry);
   void writeEntry(uint32_t entry);
@@ -383,8 +387,8 @@ void DebugInfoWriter::findNeeded() {
     if (is_inlined[i])
       need(i);
     const Entry::KindTy scope = m.debug_entries[e.parent].kind;
-    if (e.kind == Entry::Variable && e.value && is_defined[e.value - 1] && scope != Entry::Function &&
-        scope != Entry::Block)
+    if (e.kind == Entry::Variable && !(e.flags & Entry::HasValue) && e.value && is_defined[e.value - 1] &&
+        scope != Entry::Function && scope != Entry::Block)
       need(i);
   }
   while (!worklist.empty()) {
@@ -587,10 +591,19 @@ uint32_t DebugInfoWriter::functionOf(uint32_t entry) const {
   return entry;
 }
 
+void DebugInfoWriter::writeConstant(const Entry &e) {
+  if (e.extra)
+    number(at_const_value, e.value);
+  else
+    add(at_const_value, form_sdata).sleb(e.value);
+}
+
 void DebugInfoWriter::writeVariable(uint32_t entry) {
   const Entry &e = m.debug_entries[entry];
   if (e.line)
     number(at_decl_file, object.file_number[e.file]), number(at_decl_line, e.line);
+  if (e.flags & Entry::HasValue)
+    return writeConstant(e);
   // That of a function that is inlined somewhere has places where there is code.
   if (e.value || !is_inlined[functionOf(entry)])
     writeLocation(entry);
@@ -611,6 +624,8 @@ void DebugInfoWriter::writeLocation(uint32_t entry) {
     location.u8(op_fbreg), location.sleb(p.offset);
     if (p.is_indirect)
       location.u8(op_deref);
+    if (p.pointee_offset)
+      location.u8(op_plus_uconst), location.uleb(p.pointee_offset);
   }
   if (location.size())
     expression(at_location, location);
@@ -654,10 +669,7 @@ void DebugInfoWriter::writeEntry(uint32_t entry) {
     break;
   case Entry::Enumerator:
   case Entry::ValueArgument:
-    if (e.extra)
-      number(at_const_value, e.value);
-    else
-      add(at_const_value, form_sdata).sleb(e.value);
+    writeConstant(e);
     break;
   case Entry::Field:
   case Entry::BaseClass:

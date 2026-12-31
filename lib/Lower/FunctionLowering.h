@@ -250,6 +250,7 @@ class FunctionLowering {
   uint32_t scopeEntry(uint32_t s) const { return function_entry ? l.debug->scopeEntry(s) : 0; }
   // Says that `v` is in its slot for the whole function.
   void recordVariable(const Variable &v);
+  std::optional<uint64_t> offsetInVariable(const Variable &v, NodeId id) const;
   // The ops belong to a node until the end of the scope.
   class AtNode {
     FunctionLowering &fl;

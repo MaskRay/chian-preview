@@ -577,14 +577,15 @@ uint32_t Lowering::fileId(std::string_view path) {
   return last_file = id;
 }
 
-void Lowering::describeSource(std::string_view path, std::string_view directory, uint32_t language) {
+void Lowering::describeSource(std::string_view path, std::string_view directory, const WrittenTypes &written,
+                              uint32_t language) {
   m.locations.push({});
   m.files.push({directory, arena.save(path), {}, false});
   last_path = m.files[0].name;
   file_ids.findOrAdd(std::hash<std::string_view>()(path), 0, [](uint32_t) { return false; });
   m.unit = {"lamvil", 0, uint16_t(language), 5};
   m.debug_entries.push({.kind = DebugEntry::Unit});
-  debug = std::make_unique<DebugInfo>(m, arena, options.is_cxx);
+  debug = std::make_unique<DebugInfo>(m, arena, written, options.is_cxx);
 }
 
 uint32_t Lowering::locationId(SourceLoc loc, uint32_t scope) {

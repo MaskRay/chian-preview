@@ -97,6 +97,7 @@ struct DebugEntry {
     Volatile,
     Restrict,
     Atomic,
+    Typedef,
     // Their children are Ranges, the outermost first.
     Array,
     Vector,
@@ -130,7 +131,7 @@ struct DebugEntry {
     Function,
     // A block with declarations of its own.
     Block,
-    // value: the number of the symbol + 1, or 0 for a local one.
+    // value: the number of the symbol + 1, or 0 for a local one. With HasValue as for ValueArgument.
     Parameter,
     Variable,
   } kind;

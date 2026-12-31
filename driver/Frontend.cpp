@@ -650,25 +650,24 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
 
   m.target = options.target;
   hir::Lowering lowering(arena, m, functions, options.lowering, sources);
-  char directory[4096];
-  if (options.has_debug_info && getcwd(directory, sizeof(directory))) {
-    // As clang, which has no numbers for later standards.
-    enum : uint32_t { c99 = 0x0c, cxx11 = 0x1a, c11 = 0x1d, cxx14 = 0x21 };
-    const auto standard = options.parser.lang.standard;
-    lowering.describeSource(source, arena.save(directory),
-                            standard == LangOptions::C99     ? c99
-                            : standard < LangOptions::CXX11  ? c11
-                            : standard == LangOptions::CXX11 ? cxx11
-                                                             : cxx14);
-  }
   // The regions of the pragmas are not known.
   const hir::WarningOptions warning_options =
       pp.has_diagnostic_pragma ? hir::WarningOptions{.return_type = false} : options.warnings;
   BodyClient client(lowering, warning_options, sources, options.prints_system_references);
   hir::TranslationUnit unit;
   unit.name = source;
-  if (options.has_debug_info)
+  char directory[4096];
+  if (options.has_debug_info && getcwd(directory, sizeof(directory))) {
     unit.written = std::make_unique<hir::WrittenTypes>();
+    // As clang, which has no numbers for later standards.
+    enum : uint32_t { c99 = 0x0c, cxx11 = 0x1a, c11 = 0x1d, cxx14 = 0x21 };
+    const auto standard = options.parser.lang.standard;
+    lowering.describeSource(source, arena.save(directory), *unit.written,
+                            standard == LangOptions::C99     ? c99
+                            : standard < LangOptions::CXX11  ? c11
+                            : standard == LangOptions::CXX11 ? cxx11
+                                                             : cxx14);
+  }
   // The client calls it until the end.
   front::Unit front(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
   front.preprocessing = pp.record;

@@ -303,6 +303,51 @@ void FunctionLowering::recordVariable(const Variable &v) {
   r.value = slot, r.variable = entry, r.loc = loc;
   r.is_address = true, r.is_indirect = !is_object;
   f.addRecord(r, f.last(block), block);
+  // The names of a structured binding are in the object, or in the one that it refers to. Those of a tuple have no
+  // alias: they are variables of their own.
+  for (const Variable *b : l.debug->bindingsOf(v))
+    if (const std::optional<uint64_t> offset = offsetInVariable(v, b->alias())) {
+      r.variable = l.addDebugVariable(*b, scope);
+      r.is_indirect = !is_object || v.type->isReference();
+      r.offset = r.is_indirect ? 0 : *offset, r.pointee_offset = r.is_indirect ? *offset : 0;
+      f.addRecord(r, f.last(block), block);
+    }
+}
+
+// Of a part of `v`, or of what the reference `v` refers to. None for bit-fields and what is behind another pointer.
+std::optional<uint64_t> FunctionLowering::offsetInVariable(const Variable &v, NodeId id) const {
+  if (id == NodeId::None)
+    return std::nullopt;
+  const Node &n = body[id];
+  switch (n.kind) {
+  case NodeKind::DeclRef:
+    return n.decl == &v ? std::optional<uint64_t>(0) : std::nullopt;
+  case NodeKind::Load:
+    return body[n.a].is(NodeKind::DeclRef) ? offsetInVariable(v, n.a) : std::nullopt;
+  case NodeKind::Decay:
+  case NodeKind::Deref:
+  case NodeKind::AddressOf:
+    return offsetInVariable(v, n.a);
+  case NodeKind::Member: {
+    const Field &field = *as<Field>(n.decl);
+    const std::optional<uint64_t> offset = offsetInVariable(v, n.a);
+    return offset && !field.is_bit_field ? std::optional(*offset + field.bit_offset / 8) : std::nullopt;
+  }
+  case NodeKind::ToBase: {
+    const auto &base = body[n.a].type->record->bases[uint32_t(n.b)];
+    const std::optional<uint64_t> offset = offsetInVariable(v, n.a);
+    return offset && !base.is_virtual ? std::optional(*offset + base.offset) : std::nullopt;
+  }
+  case NodeKind::PointerAdd: {
+    const std::optional<uint64_t> offset = offsetInVariable(v, n.a);
+    const Node &index = body[n.b];
+    return offset && index.is(NodeKind::IntConst)
+               ? std::optional(*offset + uint64_t(index.int_value) * sizeOf(n.type.element()))
+               : std::nullopt;
+  }
+  default:
+    return std::nullopt;
+  }
 }
 
 // The end of the body.
