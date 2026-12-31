@@ -2035,6 +2035,13 @@ bool Initialization::deduceInitialized(const Cx &cx, QualType &type, std::span<c
 QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
   if (e == Bad)
     return {};
+  // (f) is an expression, not the name of f.
+  if (cx.node(e).is(NodeKind::OverloadSet) && cx.node(e).flags & Node::Paren) {
+    e = u.operators.resolveName(cx, e);
+    if (e == Bad)
+      return {};
+    cx.node(e).flags |= Node::Paren;
+  }
   const Node n = cx.node(e);
   if (n.is(NodeKind::MemberAccess) && u.operators.resolveName(cx, e) == Bad)
     return {};

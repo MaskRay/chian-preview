@@ -1591,11 +1591,14 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
   };
   QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
   auto is_throw = [&](NodeId e) { return cx.node(e).is(NodeKind::Throw); };
+  auto category = [&](NodeId e) { return cx.node(e).flags & (Node::LValue | Node::XValue); };
   if (ta->isVoid() || tb->isVoid()) {
     if (is_throw(a) != is_throw(b) && !(ta->isVoid() && tb->isVoid())) {
       // The other one decides.
       NodeId &value = is_throw(a) ? b : a;
-      if (cx.typeOf(value)->isArray() || cx.typeOf(value)->isFunction())
+      if (cx.node(value).is(NodeKind::OverloadSet))
+        value = resolveName(cx, value);
+      else if (cx.typeOf(value)->isArray() && !category(value))
         value = u.nodes.rvalue(cx, value);
       if (value == Bad)
         return Bad;
@@ -1606,7 +1609,6 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       return cx.fail(loc, "left operand to ? is '" + u.print(ta) + "', but right operand is '" + u.print(tb) + "'");
     return finish(u.types.voidType(), 0);
   }
-  auto category = [&](NodeId e) { return cx.node(e).flags & (Node::LValue | Node::XValue); };
   // Objects that only differ in qualifiers: the one with fewer becomes like the other.
   if (!u.overloading.isSame(ta, tb) && u.overloading.isSameUnqualified(ta, tb) && category(a) &&
       category(a) == category(b)) {
@@ -1626,12 +1628,13 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       if (y.isLValue()) {
         const QualType reference = u.types.referenceTo(y.type, y.isXValue());
         const Conversion k = u.overloading.conversionTo(cx, from, reference);
-        // It has to bind directly.
+        // It has to bind directly. CWG2865: objects of one class with different value categories give a value.
         if (k && !k.is_ambiguous &&
             (u.overloading.isReferenceRelated(y.type, x.type)
-                 ? x.isLValue()
+                 ? x.isLValue() && (x.isXValue() == y.isXValue() || !u.overloading.isSameUnqualified(x.type, y.type))
                  : k.function && k.function->function_kind == FunctionKind::Conversion &&
-                       k.function->type.element()->isReference()))
+                       k.function->type.element()->isReference() &&
+                       u.overloading.isReferenceRelated(y.type, k.function->type.element().element())))
           return reference;
       }
       const QualType value =
