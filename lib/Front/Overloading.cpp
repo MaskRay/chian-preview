@@ -1669,9 +1669,10 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
   auto is_overloadable = [&](NodeId e) { return cx.typeOf(e)->isRecord() || cx.typeOf(e)->isEnum(); };
   if (!is_overloadable(args[0]) && (args.size() == 1 || !is_overloadable(args[1])))
     return NodeId::None;
+  // The address of an object needs no complete class.
   for (NodeId &a : args)
-    if (cx.typeOf(a)->isRecord() && !u.decls.complete(as<Class>(*cx.typeOf(a)->record)) &&
-        (op == Tok::Amp || op == Tok::Comma))
+    if (cx.typeOf(a)->isRecord() && !u.decls.complete(as<Class>(*cx.typeOf(a)->record)) && op == Tok::Amp &&
+        args.size() == 1)
       return NodeId::None;
   const bool is_member_only = op == Tok::Equal || op == Tok::LBracket || op == Tok::LParen || op == Tok::Arrow;
   SmallVector<Decl *> members, others;

@@ -64,6 +64,28 @@ void objects(bool c) {
 }
 } // namespace conditional
 
+// A class that is not complete can be an operand, as the stream of macros for logs.
+namespace incomplete {
+class Stream;
+Stream &stream();
+struct Voidify {
+  void operator&(Stream &) { printf("and\n"); }
+  void operator,(Stream &) { printf("comma\n"); }
+};
+enum Level { info };
+void operator&(Level, Stream &) { printf("level and\n"); }
+void operator,(Level, Stream &) { printf("level comma\n"); }
+void run(bool is_off) {
+  is_off ? (void)0 : Voidify() & stream();
+  Voidify(), stream();
+  info & stream();
+  info, stream();
+  printf("%d\n", &stream() == &stream());
+}
+class Stream {
+} object;
+Stream &stream() { return object; }
+} // namespace incomplete
 int main() {
   n::V a = {1, 2}, b = {3, 4};
   n::V c = a + b - -a;
@@ -75,6 +97,7 @@ int main() {
   int s[n::limit];
   printf("%d %d %d\n", int(sizeof s), n::square(7), norm(1.5));
   conditional::run(1);
+  incomplete::run(false);
   conditional::objects(false);
   return 0;
 }
