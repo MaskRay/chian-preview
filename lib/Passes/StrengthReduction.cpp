@@ -227,7 +227,6 @@ void StrengthReduction::split(Func &f, OpId v, OpId rest) {
     f.attachments[address].loc = f.attachments[v].loc;
   }
   f.replaceAllUses(v, address);
-  f.moveRecords(v, address);
   f.erase(v);
 }
 
@@ -267,7 +266,6 @@ void StrengthReduction::reduce(Func &f, BlockId header, OpId v) {
   f.insertBefore(f.last(last), next);
   f.attachments[phi].loc = f.attachments[next].loc = f.attachments[v].loc;
   f.replaceAllUses(v, phi);
-  f.moveRecords(v, phi);
   f.erase(v);
 }
 
@@ -301,7 +299,6 @@ bool StrengthReduction::compareNext(Func &f, OpId phi) {
   f.insertBefore(branch, compare);
   f.attachments[compare].loc = f.attachments[cond].loc;
   f.replaceAllUses(cond, compare);
-  f.moveRecords(cond, compare);
   f.erase(cond);
   return true;
 }
@@ -345,8 +342,8 @@ OpId StrengthReduction::widen(Func &f, Variable counter) {
     OpId low = f.create(Opcode::Trunc, f[phi].type, flags, {&now, 1});
     f.attachments[now].loc = f.attachments[low].loc = f.attachments[narrow].loc;
     f.insertBefore(narrow == phi ? firstNonPhi(f, f[phi].block) : next, low);
-    f.replaceAllUses(narrow, low);
     f.moveRecords(narrow, now);
+    f.replaceAllUses(narrow, low);
   }
   f.erase(phi);
   f.erase(next);
@@ -372,9 +369,9 @@ bool StrengthReduction::eliminatePointers(Func &f, BlockId header) {
       OpId address = f.create(Opcode::GEP, f[p.phi].type, 0, operands, scale);
       f.attachments[address].loc = f.attachments[p.phi].loc;
       f.insertBefore(firstNonPhi(f, header), address);
+      f.moveRecordsBehind(address);
       const OpId next = f.operand(p.phi, latch);
       f.replaceAllUses(p.phi, address);
-      f.moveRecords(p.phi, address);
       f.erase(p.phi);
       if (!f.hasUses(next))
         f.erase(next);
@@ -406,7 +403,6 @@ bool StrengthReduction::joinCounters(Func &f, BlockId header) {
         f.attachments[sum].loc = f.attachments[v.phi].loc;
         f.insertBefore(firstNonPhi(f, header), sum);
         f.replaceAllUses(v.phi, sum);
-        f.moveRecords(v.phi, sum);
         f.erase(v.phi);
         f.erase(next);
         v.phi = OpId::None;

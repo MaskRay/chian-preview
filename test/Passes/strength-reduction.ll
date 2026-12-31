@@ -306,3 +306,40 @@ latch:
 exit:
   ret void
 }
+
+; Debug records follow what takes the place of a variable: the wide counter, and an address that is computed in front
+; of them.
+; CHECK-LABEL: @variables
+; CHECK:         [[I:%.*]] = phi i64 [ 0, {{.*}} ]
+; CHECK-NEXT:    [[P:%.*]] = getelementptr [4 x i8], ptr %0, i64 [[I]]
+; CHECK-NEXT:    #dbg_value(i64 [[I]], ![[VI:[0-9]+]], !DIExpression(),
+; CHECK-NEXT:    #dbg_value(ptr [[P]], ![[VP:[0-9]+]], !DIExpression(),
+define void @variables(ptr %0, i32 %1) !dbg !4 {
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %2 ], [ %j, %loop ]
+  %p = phi ptr [ %0, %2 ], [ %q, %loop ]
+    #dbg_value(i32 %i, !6, !DIExpression(), !5)
+    #dbg_value(ptr %p, !7, !DIExpression(), !5)
+  call void @use(i32 %i)
+  store i32 %i, ptr %p
+  %j = add nsw i32 %i, 1
+  %q = getelementptr inbounds i8, ptr %p, i64 4
+  %c = icmp slt i32 %j, %1
+  br i1 %c, label %loop, label %exit
+exit:
+  ret void
+}
+
+!llvm.module.flags = !{!0}
+!llvm.dbg.cu = !{!1}
+!0 = !{i32 2, !"Debug Info Version", i32 3}
+!1 = distinct !DICompileUnit(language: DW_LANG_C11, file: !2, emissionKind: FullDebug)
+!2 = !DIFile(filename: "a.c", directory: "/")
+!3 = !DISubroutineType(types: !{null})
+!4 = distinct !DISubprogram(name: "variables", file: !2, line: 1, type: !3, unit: !1, spFlags: DISPFlagDefinition)
+!5 = !DILocation(line: 1, scope: !4)
+!6 = !DILocalVariable(name: "i", scope: !4, file: !2, line: 1, type: !8)
+!7 = !DILocalVariable(name: "p", scope: !4, file: !2, line: 1, type: !9)
+!8 = !DIBasicType(name: "int", size: 32, encoding: DW_ATE_signed)
+!9 = !DIBasicType(name: "long", size: 64, encoding: DW_ATE_signed)
