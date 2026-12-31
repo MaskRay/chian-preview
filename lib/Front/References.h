@@ -74,6 +74,9 @@ class References {
   const Symbol *symbolOf(const NameTree &n);
   const Symbol *memberOf(const ClassTree *c, const Identifier *id);
   const Symbol *memberOf(const ExprTree &member);
+  // Of the functions of one name, the one that the call most likely means by its number of arguments and the constness
+  // of the object; `s` if none.
+  const Symbol *calledBy(const Symbol *s, const ExprTree &call);
   const ClassTree *classOf(const Symbol *s);
   const ClassTree *classOf(const TypeTree *t);
   const TypeTree *typeOf(const Symbol *s);
@@ -94,7 +97,8 @@ class References {
   const Identifier *writtenName(const Function &f);
   // `is_lambda`: it is the operator() of one.
   void declare(const DeclTree &d, bool is_lambda);
-  void addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles);
+  // `likely`: what `n` means if no instance has said.
+  void addName(SourceLoc loc, const NameTree &n, const Symbol *s, const Symbol *likely, DepthMask mask, uint8_t roles);
   void addDeclaration(const DeclTree &d);
   void notePlaces(const ExprTree &e, uint32_t base);
   void addUnspelled(OwnedVec<Span> &spans);

@@ -155,6 +155,21 @@ Made converts(Made *p) {
   return {};
 }
 
+// What no instance says is guessed by the number of arguments and the constness of the object.
+template <class T> struct Sized { int size() const; };
+template <class T> struct Picked : Sized<T> {
+  using B = Sized<T>;
+  using B::size;
+  void get(int);
+  void get(int, int = 0, ...);
+  void get();
+  T &back();
+  const T &back() const;
+};
+template <class T> void picks(Picked<T> &p, const Picked<T> &c, const Picked<T> *q) {
+  p.get(), p.get(1), p.get(1, 2), p.back(), c.back(), q->back(), p.size();
+}
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -375,4 +390,32 @@ Made converts(Made *p) {
 // CHECK-NEXT: 154:11: operator bool -> 102:3 [call implicit] in 151:6
 // CHECK-NEXT: 154:11: c -> 152:8 in 151:6
 // CHECK-NEXT: 155:10: Made -> 100:3 [call implicit] in 151:6
+// CHECK-NEXT: 160:36: Sized -> 159:27 [base] in 160:27
+// CHECK-NEXT: 160:42: T -> 160:17 in 160:27
+// CHECK-NEXT: 161:13: Sized -> 159:27 in 160:27
+// CHECK-NEXT: 161:19: T -> 160:17 in 160:27
+// CHECK-NEXT: 162:9: B -> 161:9 in 160:27
+// CHECK-NEXT: 162:12: size -> 159:39 in 160:27
+// CHECK-NEXT: 166:3: T -> 160:17 in 166:6
+// CHECK-NEXT: 167:9: T -> 160:17 in 167:12
+// CHECK-NEXT: 169:31: Picked -> 160:27 in 169:25
+// CHECK-NEXT: 169:38: T -> 169:17 in 169:25
+// CHECK-NEXT: 169:51: Picked -> 160:27 in 169:25
+// CHECK-NEXT: 169:58: T -> 169:17 in 169:25
+// CHECK-NEXT: 169:71: Picked -> 160:27 in 169:25
+// CHECK-NEXT: 169:78: T -> 169:17 in 169:25
+// CHECK-NEXT: 170:3: p -> 169:42 in 169:25
+// CHECK-NEXT: 170:5: get -> 165:8 [call] in 169:25
+// CHECK-NEXT: 170:12: p -> 169:42 in 169:25
+// CHECK-NEXT: 170:14: get -> 163:8 [call] in 169:25
+// CHECK-NEXT: 170:22: p -> 169:42 in 169:25
+// CHECK-NEXT: 170:24: get -> 164:8 [call] in 169:25
+// CHECK-NEXT: 170:35: p -> 169:42 in 169:25
+// CHECK-NEXT: 170:37: back -> 166:6 [call] in 169:25
+// CHECK-NEXT: 170:45: c -> 169:62 in 169:25
+// CHECK-NEXT: 170:47: back -> 167:12 [call] in 169:25
+// CHECK-NEXT: 170:55: q -> 169:82 in 169:25
+// CHECK-NEXT: 170:58: back -> 167:12 [call] in 169:25
+// CHECK-NEXT: 170:66: p -> 169:42 in 169:25
+// CHECK-NEXT: 170:68: size -> 159:39 [call] in 169:25
 // CHECK-NOT: {{.}}

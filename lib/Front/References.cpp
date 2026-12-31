@@ -16,6 +16,16 @@ static const TypeTree *withoutReference(const TypeTree *t) {
   return t;
 }
 
+static bool isConst(const TypeTree *t) {
+  for (; t; t = t->element)
+    if (t->quals & QualType::Const)
+      return true;
+    else if (t->kind != TypeTreeKind::LValueReference && t->kind != TypeTreeKind::RValueReference &&
+             t->kind != TypeTreeKind::Qualified)
+      break;
+  return false;
+}
+
 // Of a pointer or an array.
 static const TypeTree *elementOf(const TypeTree *t) {
   t = withoutReference(t);
@@ -36,8 +46,14 @@ const Symbol *References::memberOf(const ClassTree *c, const Identifier *id) {
   if (!c || !c->inner || !num_steps)
     return nullptr;
   --num_steps;
-  if (const Symbol *const s = c->inner->findKnown(id))
+  if (const Symbol *const s = c->inner->findKnown(id)) {
+    // using Base::id; of a base that depends on parameters.
+    if (s->kind == SymbolKind::Using && !s->target() && s->tree && s->tree->kind == DeclTreeKind::Using)
+      if (const NameTree *const named = as<UsingTree>(s->tree)->target; named && named->scope())
+        if (const Symbol *const member = memberOf(classOf(symbolOf(*named->scope())), named->id))
+          return member;
     return s;
+  }
   for (const BaseTree &b : c->bases)
     if (const Symbol *const s = memberOf(classOf(b.type), id))
       return s;
@@ -53,6 +69,42 @@ const Symbol *References::memberOf(const ExprTree &member) {
   }
   const TypeTree *const object = typeOf(*member.a());
   return memberOf(classOf(member.op == Tok::Arrow ? elementOf(object) : object), member.name->id);
+}
+
+const Symbol *References::calledBy(const Symbol *s, const ExprTree &call) {
+  const size_t num_args = call.list().size();
+  if (std::ranges::any_of(call.list(), [](const ExprTree *a) { return a->kind == ExprKind::Expansion; }))
+    return s;
+  bool is_const = false;
+  if (const ExprTree &callee = *call.a(); callee.kind == ExprKind::Member && callee.a()->kind != ExprKind::This) {
+    const TypeTree *const object = typeOf(*callee.a());
+    is_const = isConst(callee.op == Tok::Arrow ? elementOf(object) : object);
+  }
+  const Symbol *best = s;
+  int best_score = -1;
+  for (const Symbol *c = s; c; c = c->prev) {
+    const DeclTree *const t = patternOf(*c);
+    if (!t || t->kind != DeclTreeKind::Function)
+      continue;
+    const auto &f = *as<FunctionTree>(t);
+    bool is_open = f.type->function->is_variadic;
+    size_t least = 0, most = 0;
+    for (const ParamTree *p : f.params) {
+      // f(void) has one that is none.
+      if (p->is_object || (p->type->kind == TypeTreeKind::Builtin && p->type->builtin == TypeKind::Void))
+        continue;
+      is_open |= p->is_pack;
+      most += !p->is_pack;
+      least += !p->is_pack && p->init.empty();
+    }
+    if (num_args < least || (num_args > most && !is_open))
+      continue;
+    const int score =
+        2 * (bool(f.type->function->quals & QualType::Const) == is_const) + (num_args == most && !is_open);
+    if (score > best_score)
+      best = c, best_score = score;
+  }
+  return best;
 }
 
 const ClassTree *References::classOf(const Symbol *s) {
@@ -89,7 +141,7 @@ const TypeTree *References::typeOf(const Symbol *s) {
     return nullptr;
   const auto &v = *as<ValueTree>(t);
   const TypeTree *const type = withoutReference(v.type);
-  return type && type->kind == TypeTreeKind::Auto && v.init.size() == 1 ? typeOf(*v.init[0]) : type;
+  return type && type->kind == TypeTreeKind::Auto && v.init.size() == 1 ? typeOf(*v.init[0]) : v.type;
 }
 
 const TypeTree *References::typeOf(const ExprTree &e) {
@@ -281,7 +333,8 @@ static bool isVirtualFunction(const Symbol &s) {
   return f && (f->is_override || f->is_final || (f->specifiers && f->specifiers->is_virtual));
 }
 
-void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles) {
+void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, const Symbol *likely, DepthMask mask,
+                         uint8_t roles) {
   const auto it = choices.find({loc, n.id});
   // An instance knows which function a name means, but its class can be a specialization that has other members.
   const bool is_overloaded = !s || (s->prev && declaresFunction(*s)) || s->kind == SymbolKind::Set;
@@ -297,9 +350,10 @@ void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, Dept
   if (is_value && std::ranges::binary_search(reads, loc))
     roles |= Reference::Read;
   // As to clang, also if the class of the object is known.
-  if (roles & Reference::Call && !n.isQualified() && (is_chosen ? it->second.is_virtual : s && isVirtualFunction(*s)))
+  if (roles & Reference::Call && !n.isQualified() &&
+      (is_chosen ? it->second.is_virtual : likely && isVirtualFunction(*likely)))
     roles |= Reference::Dynamic;
-  add(loc, n.id, is_chosen ? it->second.declared : s ? declarationOf(*s) : 0, roles);
+  add(loc, n.id, is_chosen ? it->second.declared : likely ? declarationOf(*likely) : 0, roles);
 }
 
 // The function that an operator calls, unless that depends on the types of an instance.
@@ -733,6 +787,8 @@ void References::send() {
   std::unordered_map<const NameTree *, std::pair<const Symbol *, DepthMask>> members;
   // What the expression or declaration around a name says about it.
   std::unordered_map<const NameTree *, uint8_t> roles;
+  // The calls by name in templates, by the name that is called.
+  std::unordered_map<const NameTree *, const ExprTree *> calls;
   auto mark = [&](const ExprTree *e, uint8_t role) {
     while (e->kind == ExprKind::Paren || e->kind == ExprKind::Cast || e->kind == ExprKind::NamedCast)
       e = e->a();
@@ -746,8 +802,10 @@ void References::send() {
     const auto it = members.find(&n);
     const auto [s, mask] = it != members.end() ? it->second : std::pair(symbolOf(n), n.mask);
     const auto role = roles.find(&n);
+    const auto call = calls.find(&n);
     if (n.id)
-      addName(loc(n.extent), n, s, mask, role != roles.end() ? role->second : 0);
+      addName(loc(n.extent), n, s, s && call != calls.end() ? calledBy(s, *call->second) : s, mask,
+              role != roles.end() ? role->second : 0);
   };
   walker.expression = [&](const ExprTree &e) {
     num_steps = max_steps;
@@ -759,6 +817,9 @@ void References::send() {
     } else if (e.kind == ExprKind::Member && !e.name->symbol && !e.name->scope()) {
       members[e.name] = {memberOf(e), e.mask};
     }
+    if (e.kind == ExprKind::Call && e.mask & ~UsesFrame &&
+        (e.a()->kind == ExprKind::Name || e.a()->kind == ExprKind::Member))
+      calls[e.a()->name] = &e;
     // An object that has an operator() is not itself called.
     if (!addOperator(e, base) && e.kind == ExprKind::Call)
       mark(e.a(), Reference::Call);
