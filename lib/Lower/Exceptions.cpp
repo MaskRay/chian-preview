@@ -21,7 +21,7 @@ size_t FunctionLowering::innermostUnwinding(size_t count) const {
 
 // Where a call goes that throws, or None.
 FunctionLowering::LabelId FunctionLowering::unwindLabel() {
-  if (!l.options.exceptions || !l.options.is_cxx)
+  if (!l.options.exceptions)
     return LabelId::None;
   if (is_unwinding) {
     if (terminate_label == LabelId::None)
@@ -81,7 +81,7 @@ void FunctionLowering::landingPad(LabelId label, size_t count, bool catches_all)
     exception_slot = newStackSlot(l.ptr, 8);
     selector_slot = newStackSlot(l.i32, 4);
   }
-  info.personality = l.librarySymbol("__gxx_personality_v0") + 1;
+  info.personality = l.librarySymbol(l.options.is_cxx ? "__gxx_personality_v0" : "__gcc_personality_v0") + 1;
   place(label);
   std::vector<OpId> clauses;
   bool has_cleanup = false;
@@ -167,8 +167,9 @@ void FunctionLowering::emitUnwinding(Cleanup c) {
 
 // The exception in the slot ends the program.
 void FunctionLowering::terminate() {
-  runtimeCall("__cxa_begin_catch", l.ptr, {loadValue(l.ptr, exception_slot, 8)});
-  runtimeCall("_ZSt9terminatev", l.void_type, {});
+  if (l.options.is_cxx)
+    runtimeCall("__cxa_begin_catch", l.ptr, {loadValue(l.ptr, exception_slot, 8)});
+  runtimeCall(l.options.is_cxx ? "_ZSt9terminatev" : "abort", l.void_type, {});
   unreachable();
 }
 
@@ -189,7 +190,7 @@ OpId FunctionLowering::activeFlag(bool is_active) {
 }
 
 FunctionLowering::Cleanup &FunctionLowering::pushCleanup(Cleanup c) {
-  c.is_unwinding &= l.options.exceptions && l.options.is_cxx;
+  c.is_unwinding &= l.options.exceptions;
   c.scope = scope;
   if (conditional_block != BlockId::None && c.kind != Cleanup::Try && c.kind != Cleanup::Terminate) {
     // Values of the arm do not reach the end of the full-expression.

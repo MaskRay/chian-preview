@@ -745,8 +745,10 @@ std::string predefinedMacros(const PredefineOptions &o) {
     for (const char *name : {"__pic__ ", "__PIC__ ", "__pie__ ", "__PIE__ "})
       if (o.is_pie || name[4] == 'c' || name[4] == 'C')
         define(name + std::to_string(o.pic_level));
+  if (o.exceptions)
+    define("__EXCEPTIONS 1");
   if (is_cxx && o.exceptions)
-    define("__EXCEPTIONS 1"), define("__cpp_exceptions 199711L");
+    define("__cpp_exceptions 199711L");
   if (is_cxx && o.rtti)
     define("__GXX_RTTI 1"), define("__cpp_rtti 199711L");
   if (o.unsigned_char)

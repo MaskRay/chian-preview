@@ -228,6 +228,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   std::vector<std::string_view> precompiled;
   bool has_standard_dirs = true, has_cxx_dirs = true;
   bool omits_frame_pointer = true, omits_leaf_frame_pointer = false;
+  // C has none without the option: only those of other languages that pass its functions.
+  bool c_exceptions = false;
   bool has_target = false;
   auto add_target = [&](std::string_view target, bool quoted) {
     if (has_target)
@@ -367,7 +369,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         parser.narrowing = true;
       if (arg == "-Wno-parentheses" || arg == "-Wno-error=parentheses" || arg == "-Wparentheses")
         parser.chained_comparisons = arg != "-Wparentheses";
-      flag("-fexceptions", preprocessor.exceptions);
+      flag("-fexceptions", preprocessor.exceptions), flag("-fexceptions", c_exceptions);
       flag("-frtti", preprocessor.rtti);
       flag("-fgnu89-inline", parser.gnu89_inline);
       flag("-fcommon", parser.common);
@@ -450,6 +452,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   lowering.no_inline = predefine.no_inline, lowering.math_errno = predefine.math_errno;
   predefine.lang = parser.lang = lang;
   predefine.target = parser.target = target;
+  if (!is_cxx)
+    preprocessor.exceptions = c_exceptions;
   predefine.exceptions = parser.exceptions = preprocessor.exceptions;
   predefine.rtti = parser.rtti = preprocessor.rtti;
   predefine.unsigned_char = parser.unsigned_char, predefine.gnu89_inline = parser.gnu89_inline;
@@ -467,7 +471,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   lowering.whole_vectors = lowering.opt_level >= 2;
   lowering.pic_level = predefine.pic_level, lowering.is_pie = predefine.is_pie || target.isMacOS();
   lowering.common = parser.common, lowering.wrapv = parser.wrapv;
-  lowering.exceptions = is_cxx && preprocessor.exceptions, lowering.rtti = preprocessor.rtti;
+  lowering.exceptions = preprocessor.exceptions, lowering.rtti = preprocessor.rtti;
 
   std::vector<IncludeDirectory> &dirs = preprocessor.directories;
   if (has_standard_dirs && target.isMacOS()) {
