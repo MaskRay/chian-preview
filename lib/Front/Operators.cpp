@@ -101,6 +101,18 @@ QualType Operators::typeInSignature(const Variable &v, const Cx &cx) {
   return typeOfCopy(v, *f);
 }
 
+QualType Operators::typeToCopy(const Variable &v, const Cx &context) {
+  if (v.function == context.function() || !isInLambda(context))
+    return objectType(v);
+  for (const Capture &c : currentCaptures(context))
+    if (c.variable == &v)
+      return c.field->type->isReference() ? c.field->type.element() : c.field->type;
+  const BodyState::Lambda *l = openLambda(context);
+  if (!l)
+    return objectType(v);
+  return l->captures_by_copy ? typeToCopy(v, *l->outer_cx) : typeInContext(v, *l->outer_cx);
+}
+
 QualType Operators::typeInLambda(const Variable &v, const BodyState::Lambda &l, bool is_const) {
   for (const Capture &c : l.captures)
     if (c.variable == &v)
@@ -108,7 +120,7 @@ QualType Operators::typeInLambda(const Variable &v, const BodyState::Lambda &l, 
                                           : u.types.qualified(c.field->type, is_const ? QualType::Const : 0u);
   if (!l.captures_by_copy)
     return typeInContext(v, *l.outer_cx);
-  return is_const ? u.types.qualified(objectType(v), QualType::Const) : objectType(v);
+  return u.types.qualified(typeToCopy(v, *l.outer_cx), is_const ? QualType::Const : 0u);
 }
 
 Capture *Operators::addCapture(const Cx &cx, const Variable *v, QualType type, SourceLoc loc) {
@@ -149,9 +161,8 @@ NodeId Operators::captureVariable(const Cx &cx, const Variable &v, SourceLoc loc
   if (!l || (!l->captures_by_copy && !l->captures_by_reference && !is_bound))
     return cx.fail(loc, "variable " + quotedName(v) +
                             " cannot be implicitly captured in a lambda with no capture-default specified");
-  // A copy has the type of the variable, not that of the member of a lambda around it.
   const bool is_reference = l->captures_by_reference && !is_bound;
-  QualType type = is_reference ? typeInContext(v, *l->outer_cx) : objectType(v);
+  QualType type = is_reference ? typeInContext(v, *l->outer_cx) : typeToCopy(v, *l->outer_cx);
   if (is_reference || type->isFunction())
     type = u.types.referenceTo(type, false);
   const Capture *c = addCapture(cx, &v, type, loc);

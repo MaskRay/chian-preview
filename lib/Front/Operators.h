@@ -30,6 +30,9 @@ struct Operators : Part {
   NodeId captureObject(const Cx &cx, const Capture &c, SourceLoc loc);
   // The type of a variable of another function as the code in `context` sees it.
   QualType typeInContext(const Variable &v, const Cx &context);
+  // The type of the member if a lambda in `context` copies `v`. The operator() of a lambda around it that has a copy
+  // makes that one const for references to it, but not for copies.
+  QualType typeToCopy(const Variable &v, const Cx &context);
   // P2036: the type of the captured variable in the declaration of a lambda, or null.
   QualType typeInSignature(const Variable &v, const Cx &cx);
   QualType typeOfCopy(const Variable &v, const Function &f);

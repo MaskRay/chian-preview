@@ -129,9 +129,7 @@ bool Lambdas::capture(const Cx &cx, const Cx &own, const Cx &inside, const Captu
     const auto &v = as<Variable>(*d);
     if (!v.is_local && !v.is_parameter && v.alias() == NodeId::None)
       return cx.failTo(loc, name + " cannot be captured because it does not have automatic storage duration");
-    QualType type = c.by_reference          ? u.operators.typeInContext(v, cx)
-                    : v.type->isReference() ? v.type.element()
-                                            : v.type;
+    QualType type = c.by_reference ? u.operators.typeInContext(v, cx) : u.operators.typeToCopy(v, cx);
     if (c.by_reference || type->isFunction())
       type = u.types.referenceTo(type, false);
     return u.operators.addCapture(inside, &v, type, loc) != nullptr;
