@@ -68,6 +68,16 @@ void test() {
   printf("%d %d %d %d\n", a.e.n, a.k, b.e.n, b.k);
 }
 } // namespace direct_designators
+// The designated value is not that of the base, though it has the class of it.
+namespace designators_beside_bases {
+struct Base { int n = 1; };
+struct A : Base { Base b; int k = 4; };
+void test() {
+  A a{.b = Base{5}}, *p = new A{.b = Base{6}, .k = 7};
+  printf("%d %d %d %d %d %d\n", a.n, a.b.n, a.k, p->n, p->b.n, p->k);
+  delete p;
+}
+} // namespace designators_beside_bases
 int main() {
   handlers();
   byValue({1, 2}), byValue({3}), byValue({}, {}), byValue({4}, {5}); byReference({6, 7}), byRvalue({8}); aggregate({1, 2.5}, {{3, 4.5}, {5}, {6, 7}}); aggregate({}, {.p = {.a = 1}, .rest = {1, 2}}); aggregate({1}, {{}, 3, {}});
@@ -80,4 +90,5 @@ int main() {
   numbers_and_lists::test();
   copies_of_lists::test();
   direct_designators::test();
+  designators_beside_bases::test();
 }

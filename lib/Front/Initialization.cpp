@@ -1373,7 +1373,8 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
   if (!r.is_union)
     for (const BaseClass &b : r.bases) {
       const Node item = index != items.size() ? cx.node(items[index]) : Node();
-      if (index != items.size() && !item.isLValue() && item.type->isRecord() && item.type->record == b.record)
+      if (index != items.size() && !item.is(NodeKind::Designator) && !item.isLValue() && item.type->isRecord() &&
+          item.type->record == b.record)
         addEntry(cx, s, offset + b.offset, nullptr,
                  initializeDirect(cx, b.record->type, items.subspan(index++, 1), loc, /*is_base=*/true));
       else if (index != items.size() && !item.is(NodeKind::Designator))
