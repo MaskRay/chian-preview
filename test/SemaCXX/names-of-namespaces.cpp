@@ -197,3 +197,13 @@ struct C {
 struct C::D {}; // expected-error {{redefinition of 'D' as different kind of symbol}}
 template <int> struct C::E {};
 } // namespace friends
+
+// What a using-declaration names is in several scopes.
+namespace sets {
+namespace s { void f(int); inline namespace a { void f(int, int); template <class T> void f(T *); } }
+namespace n { using s::f; void f(); void g() { f(); f(1); f(1, 2); f(""); } }
+namespace before { void f(); using s::f; }
+namespace templates { using s::f; template <class T> void f(T); }
+namespace same { using s::f; void f(int, int); } // expected-error {{declaration conflicts with target of using declaration already in scope}}
+namespace same_before { void f(int); using s::f; } // expected-error {{target of using declaration conflicts with declaration already in scope}}
+}

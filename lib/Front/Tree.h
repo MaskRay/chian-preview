@@ -1085,7 +1085,7 @@ inline DeclTree *patternOf(const Symbol &s) {
 }
 inline bool declaresFunction(const Symbol &s) {
   const DeclTree *of = patternOf(s);
-  return s.kind == SymbolKind::Function || (of && of->kind == DeclTreeKind::Function);
+  return s.kind == SymbolKind::Function || s.kind == SymbolKind::Set || (of && of->kind == DeclTreeKind::Function);
 }
 inline bool declaresVariable(const Symbol &s) {
   const DeclTree *of = patternOf(s);

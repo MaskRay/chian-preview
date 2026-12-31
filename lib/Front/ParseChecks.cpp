@@ -21,6 +21,8 @@ bool Parser::conflicts(Symbol &a, Symbol &b) {
   if (!x || !y || x == y || (x->tree && x->tree == y->tree) || x->kind == SymbolKind::Using ||
       y->kind == SymbolKind::Using || x->kind == SymbolKind::Invalid || y->kind == SymbolKind::Invalid)
     return false;
+  if (x->kind == SymbolKind::Set)
+    return std::ranges::any_of(x->set(), [&](Symbol *e) { return conflicts(*e, b); });
   if (x->kind == SymbolKind::Namespace || y->kind == SymbolKind::Namespace)
     return false;
   // A function or variable hides a class. As clang does, a template, too. checkTypedef() knows the types.
@@ -31,7 +33,7 @@ bool Parser::conflicts(Symbol &a, Symbol &b) {
   if (!declaresFunction(*x) || !declaresFunction(*y))
     return !isExternC(*x) || !isExternC(*y);
   // The members of a class hide those that it names.
-  if (b.scope->kind == Scope::Class || x->kind != y->kind || x->kind == SymbolKind::Template)
+  if (b.scope->kind == Scope::Class || y->kind != SymbolKind::Function)
     return false;
   // In a block it declares the function of the namespace.
   const Scope *const home = b.scope->kind == Scope::Block ? namespaceAround(b.scope) : nullptr;
@@ -1192,7 +1194,7 @@ bool Parser::checkFriend(const FunctionTree &f, const Declarator &d, bool has_bo
     Symbol *s = d.id->symbol ? d.id->symbol : lookup(f.name, Want::Any, in);
     auto may_be_template = [](Symbol *o) {
       o = targetOf(o);
-      return o->kind == SymbolKind::Set || (o->kind == SymbolKind::Template && declaresFunction(*o));
+      return o->kind != SymbolKind::Function && declaresFunction(*o);
     };
     while (s && !may_be_template(s))
       s = s->prev;
