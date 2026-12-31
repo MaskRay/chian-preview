@@ -487,6 +487,8 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
   state.lambda = &lambda;
   Cx captures = cx;
   captures.state = &state;
+  captures.initialized_object = captures.offsetof_object = NodeId::None;
+  captures.uses_initialized_object = nullptr;
   for (const CaptureTree &c : l.captures)
     if (!capture(cx, own, captures, c))
       return Bad;
@@ -517,8 +519,8 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
   state.function = &f;
   if (tmpl) {
     u.classes.createThis(f);
-    Cx inside = cx;
-    inside.state = &state, inside.is_unevaluated = false;
+    Cx inside = captures;
+    inside.is_unevaluated = false;
     if (!captureNamed(cx, inside, l, loc))
       return Bad;
     // Constants and bindings that an instance uses are nodes of the body around it.
