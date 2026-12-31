@@ -133,6 +133,9 @@ void FunctionLowering::declare(const Node &n) {
     l.symbolOf(v);
     return;
   }
+  // Constructors can stop in a debugger: the place of the variable is known before they run.
+  if (!isVariable(v.type))
+    recordVariable(v);
   if (isVariable(v.type)) {
     OpId size = scalar(n.b);
     Cleanup c{.kind = Cleanup::RestoreStack, .scope = scope};
@@ -140,6 +143,7 @@ void FunctionLowering::declare(const Node &n) {
     pushCleanup(std::move(c));
     const uint32_t align = std::max({16u, alignOf(v.type), v.attrs.align});
     v.slot = uint32_t(append(Opcode::Alloca, l.ptr, std::countr_zero(align), {size}, uint32_t(l.i8)));
+    recordVariable(v);
     if (l.options.is_cxx && elementOf(v.type)->isRecord())
       declareObjects(v, size, n.a);
     else if (n.a != NodeId::None)
@@ -152,7 +156,6 @@ void FunctionLowering::declare(const Node &n) {
   } else if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !has_labels) {
     beginLifetime(slotOf(v));
   }
-  recordVariable(v);
   requireBlock();
   if (l.options.is_cxx && !isVariable(v.type) && needsDestructor(v.type))
     pushDestroy(v.type, {slotOf(v), 0}, true, &v);
