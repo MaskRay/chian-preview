@@ -17,3 +17,7 @@ struct P { template <class T> static int g; template <class T> static int h; tem
 template <> int P::g<char>; int *g2 = &P::g<char>; template <> int P::g<long>{}; int *g3 = &P::g<long>;
 template <class T> thread_local int j; int *j1() { return &j<int>; } template <class T> extern thread_local int k; int *k1() { return &k<int>; }
 template <class T> extern int l; template int l<int>; template <class T> int l = 4; extern template int l<char>; int *l1 = &l<char>;
+// Null pointers to members in values of classes.
+struct M { int a, b; }; struct Ms { int M::*p[2]; int n; }; union Mu { int M::*p; int n; }; struct Mw { int n; Mu u; };
+template <Ms> int m; int *m1 = &m<Ms{}>, *m2 = &m<Ms{&M::a}>, *m3 = &m<Ms{{nullptr, &M::b}}>, *m4 = &m<Ms{{}, 1}>;
+template <Mu> int n; int *n1 = &n<Mu{nullptr}>, *n2 = &n<Mu{&M::b}>, *n3 = &n<Mu{.n = 0}>; template <Mw> int o; int *o1 = &o<Mw{1, {nullptr}}>;

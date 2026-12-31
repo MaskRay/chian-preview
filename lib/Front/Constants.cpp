@@ -351,8 +351,7 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
   ConstantValue v;
   if (!interpreter.read(o, at, type, v))
     return true;
-  if (type->isMemberPointer() ? int64_t(v.bits) != -1 : true)
-    out.push_back({at, constantNode(cx, v, type, loc), nullptr});
+  out.push_back({at, constantNode(cx, v, type, loc), nullptr});
   return true;
 }
 

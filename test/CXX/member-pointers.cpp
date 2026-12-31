@@ -31,7 +31,12 @@ void anonymous() {
   printf("%d %ld %d %d\n", u.*ui, u.*ul, u.*du, u.*Un::in);
   printf("%d %d %d %d\n", part_of<&Un::i>(u), at(At<&Un::i>()), named<Named{&Un::i}>(u), int(__builtin_bit_cast(long, &Un::l)));
 }
+// A null pointer to a data member in a union, which is -1.
+struct InUnion { union { char c = 0; int A::*p; struct { int A::*q[2]; } s; }; };
+constexpr InUnion unionOf(int k) { InUnion u; if (k) u.p = nullptr; else u.s = {{&A::b, nullptr}}; return u; }
+constexpr InUnion null_member = unionOf(1); constinit InUnion null_element = unionOf(0);
 int main() {
+  printf("%d %d %d\n", null_member.p == nullptr, null_element.s.q[0] == &A::b, null_element.s.q[1] == nullptr);
   anonymous();
   printf("%d%d%d%d\n", is_defined, is_true, is_same, &Weak::defined != nullptr);
   A a; C c; V v; const A ca;

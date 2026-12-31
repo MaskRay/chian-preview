@@ -1081,7 +1081,10 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
   const std::span<const Init> all(body.inits.begin() + uint32_t(list.b), uint32_t(list.c));
   auto in_range = [&](uint64_t begin, uint64_t size, const Field *f) {
     return std::find_if(all.begin(), all.end(), [&](const Init &i) {
-      if (body[i.value].is(NodeKind::String))
+      const Node &n = body[i.value];
+      // A null pointer to a member is written as if it had no part.
+      if (n.is(NodeKind::String) ||
+          (n.is(NodeKind::IntConst) && n.type->isMemberPointer() && int64_t(n.int_value) == -1))
         return false;
       return f ? i.bit_field == f && i.offset == begin : i.offset >= begin && i.offset < begin + size;
     });
