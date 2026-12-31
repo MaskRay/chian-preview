@@ -81,22 +81,22 @@ void AsmReader::defineLabel(unsigned number) {
   labels.push_back({number, out.offset()});
 }
 
-uint32_t AsmReader::target(std::string_view label, uint32_t jump) {
+std::optional<uint32_t> AsmReader::target(std::string_view label, uint32_t jump) {
   const char direction = label.empty() ? '\0' : label.back();
   if ((direction != 'f' && direction != 'b') || !isLabelNumber(label.substr(0, label.size() - 1))) {
     fail("jump to '" + std::string(label) + "'");
-    return jump;
+    return std::nullopt;
   }
   const unsigned number = atoi(std::string(label).c_str());
   if (direction == 'f') {
     jumps.push_back({number, jump});
-    return jump;
+    return std::nullopt;
   }
   for (size_t i = labels.size(); i--;)
     if (labels[i].number == number)
       return labels[i].offset;
   fail("label");
-  return jump;
+  return std::nullopt;
 }
 
 void AsmReader::directive(std::string_view name) {

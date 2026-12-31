@@ -73,6 +73,7 @@ private:
   void compileFPClass(OpId op, OpId v, unsigned mask);
   void compileCopySign(OpId op, std::span<const OpId> args);
   void compileThreadLocalAddress(OpId op, OpId v);
+  void compileInlineAsm(const CallInfo &call, std::span<const OpId> args);
   void compileAtomic(OpId op, const CallInfo &info, std::span<const OpId> args);
   void compileAtomicRMW(OpId op, AtomicOp kind, OpId v, PartTy ty, Reg address);
 

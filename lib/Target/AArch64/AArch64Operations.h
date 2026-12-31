@@ -11,7 +11,7 @@ using Kind = OperandSpec::KindTy;
 struct Form {
   OperandSpec specs[8] = {};
   uint8_t num_specs = 0;
-  PropertyField fields[2] = {};
+  PropertyField fields[3] = {};
   uint8_t num_fields = 0;
   unsigned traits = 0;
   ControlFlow shape = ControlFlow::None;
@@ -152,6 +152,9 @@ constexpr Form call(ControlFlow shape) {
 }
 constexpr Form callRegister(ControlFlow shape) {
   return Form().readState().read(GR64).writeState().clobbers().trait(call_traits).flow(shape);
+}
+constexpr Form inlineAsm() {
+  return Form().readState().mem().imm().writeState().clobbers().trait(call_traits | Trait::SideEffects);
 }
 constexpr Form tailCall() {
   return Form()

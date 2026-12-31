@@ -1,7 +1,7 @@
 //===- Statements.cpp - Statements and scopes -----------------------------===//
 #include "HIR/Operands.h"
 #include "Lower/FunctionLowering.h"
-#include "Lower/X86AsmConstraints.h"
+#include "Lower/AsmConstraints.h"
 
 using namespace lamvil;
 using namespace lamvil::hir;
@@ -403,13 +403,12 @@ void FunctionLowering::returnValue(const Node &n) {
   leaveFunction(result, n.extra);
 }
 
-// x86: of {AT&T|Intel} only the first is left, and names of operands become their numbers. False: there is no such
-// name.
-static bool expandAsmText(const AsmStatement &s, std::string &text) {
+// Names of operands become their numbers. On x86, only the first of {AT&T|Intel} is left. False: there is no such name.
+static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string &text) {
   bool is_skipped = false;
   for (size_t i = 0; i != s.text.size(); ++i) {
     const char c = s.text[i];
-    if (c == '{' || c == '|' || c == '}') {
+    if (has_variants && (c == '{' || c == '|' || c == '}')) {
       is_skipped = c == '|';
       continue;
     }
@@ -449,6 +448,9 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   // One without a text can still ask for registers to be saved: a garbage collector then finds those of the callers.
   const bool has_text = s.text.find_first_not_of(" \t\n") != s.text.npos, is_empty = !has_text && a.clobbers.empty();
   auto refuse = [&](std::string_view what) { l.fail("inline asm: " + std::string(what)); };
+  const bool is_aarch64 = m.target.isAArch64();
+  const auto asmOperand = is_aarch64 ? asmOperandOfAArch64 : asmOperandOfX86;
+  const uint32_t save_size = is_empty ? 0 : asmSaveSize(m.target);
   if (s.is_goto && !is_empty)
     return refuse("goto");
   // Of `register long x asm("r10")`.
@@ -460,8 +462,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     const std::string_view name = v.storage == Storage::Register ? v.attrs.rare->asm_name : std::string_view();
     return name.substr(name.starts_with('%'));
   };
-  const OpId block =
-      newSlot(m.getBytesType(16 * (s.outputs.size() + s.inputs.size()) + (is_empty ? 0 : asm_save_size)), 16);
+  const OpId block = newSlot(m.getBytesType(16 * (s.outputs.size() + s.inputs.size()) + save_size), 16);
   if (!is_empty && f[block].opc == Opcode::Alloca) {
     f[block].flags |= AtTop;
     // The direct generator gives the first slot the highest address.
@@ -552,12 +553,12 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   }
 
   a.has_operands = !s.is_basic;
-  a.save_size = asm_save_size;
+  a.save_size = save_size;
   if (!has_text)
     a.text = is_empty ? "" : "\n";
   else if (s.is_basic)
     a.text = s.text;
-  else if (!expandAsmText(s, a.text))
+  else if (!expandAsmText(s, !is_aarch64, a.text))
     return refuse("name of an operand");
   intrinsic(Intrinsic::InlineAsm, l.void_type, std::move(args), true, {}, m.assembly.size());
   m.assembly.push_back(std::move(a));

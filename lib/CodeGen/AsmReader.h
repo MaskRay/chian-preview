@@ -4,6 +4,7 @@
 #include "CodeGen/CodeBuffer.h"
 #include "IR/IR.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,8 +51,8 @@ protected:
   uint32_t symbol(std::string_view name);
   bool atEnd() const { return at >= text.size() || peek() == '\n' || peek() == ';' || atComment(); }
   void statement();
-  // The offset of 1b, or of the jump itself for 1f, which resolve() gets later.
-  uint32_t target(std::string_view label, uint32_t jump);
+  // The offset of 1b; none for 1f, which resolve() gets later for the jump.
+  std::optional<uint32_t> target(std::string_view label, uint32_t jump);
 
   // The operand at a %, which has to be a constant.
   virtual int64_t constantOperand() = 0;

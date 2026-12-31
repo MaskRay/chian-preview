@@ -1,6 +1,6 @@
 //===- X86AsmConstraints.cpp - Constraints of inline assembly -------------===//
-#include "Lower/X86AsmConstraints.h"
 #include "HIR/Layout.h"
+#include "Lower/AsmConstraints.h"
 
 namespace lamvil {
 using namespace hir;
@@ -34,8 +34,8 @@ static bool allowsImmediate(char letter, int64_t value, uint64_t size) {
   }
 }
 
-std::optional<InlineAsm::Operand> asmOperand(std::string_view constraint, QualType type, std::optional<int64_t> value,
-                                             std::string_view register_name) {
+std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, QualType type,
+                                                  std::optional<int64_t> value, std::string_view register_name) {
   using Operand = InlineAsm::Operand;
   static constexpr std::string_view registers = "abcdSD", names[] = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi"};
   const uint64_t size = sizeOf(type);

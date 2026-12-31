@@ -1433,11 +1433,17 @@ void AArch64InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, 
   case Intrinsic::CmpXchg:
   case Intrinsic::Fence:
     return selectAtomic(op, call, args);
-  case Intrinsic::InlineAsm:
+  case Intrinsic::InlineAsm: {
+    if (call.assembly == ~0u)
+      return fail("inline asm of LLVM");
     // Without text, it only keeps the compiler from moving code.
-    if (call.assembly == ~0u || !m.assembly[call.assembly].text.empty())
-      fail("inline asm");
-    return;
+    const InlineAsm &a = m.assembly[call.assembly];
+    if (a.text.empty())
+      return;
+    out->has_calls = true;
+    const MMem block = address(args[0], a.blockSize(), 4, /*is_volatile=*/true);
+    return emit(MOpcode::INLINE_ASM64, {mem(block), imm(call.assembly)});
+  }
   default:
     break;
   }

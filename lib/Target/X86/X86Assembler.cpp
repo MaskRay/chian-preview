@@ -388,7 +388,7 @@ void Assembler::resolve(uint32_t jump, uint32_t to) {
 void Assembler::jump(int cc, std::string_view label) {
   cc >= 0 ? e.imm(0x800f | cc << 8, 2) : e.imm(0xe9, 1);
   const uint32_t end = e.offset() + 4;
-  e.imm(int64_t(target(label, end)) - end, 4);
+  e.imm(int64_t(target(label, end).value_or(end)) - end, 4);
 }
 
 void Assembler::instruction(std::string_view name) {

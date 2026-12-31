@@ -1822,7 +1822,9 @@ bool Statements::asmOperands(const Cx &cx, std::span<const AsmOperandTree> trees
     if (e == Bad)
       return false;
     // An operand in memory is an object.
-    const bool is_memory = c.find_first_of("rqQRabcdSDAxXgi0123456789[nIJKLMNOeZstuf") == c.npos;
+    const bool is_aarch64 = u.options.target.isAArch64();
+    const bool is_memory = c.find_first_of(is_aarch64 ? "rwxyXgi0123456789[nIJKLMNSYZz"
+                                                      : "rqQRabcdSDAxXgi0123456789[nIJKLMNOeZstuf") == c.npos;
     __int128 value;
     if (is_output) {
       // An array can be in memory.

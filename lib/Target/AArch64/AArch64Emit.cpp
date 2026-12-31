@@ -2,6 +2,7 @@
 #include "CodeGen/ABI.h"
 #include "Machine/Emit.h"
 #include "Target/AArch64/AArch64.h"
+#include "Target/AArch64/AArch64InlineAsm.h"
 
 namespace lamvil::mir {
 using namespace a64;
@@ -524,6 +525,11 @@ void AArch64Emitter::emit(const Operation &op) {
   setLoc(op);
   makeOutgoing(op);
   const Operands x = operandsOf(op);
+  if (op.name->opcode == MOpcode::INLINE_ASM64) {
+    if (std::string error = encodeInlineAsm(*in.module, e, in.module->assembly[x.imm], memOf(op)); !error.empty())
+      failure = "inline asm: " + error;
+    return;
+  }
   if (op.hasTrait(Trait::Call))
     return emitCall(op, x);
   const auto [word, fields] = instructionOf(op.name->opcode);

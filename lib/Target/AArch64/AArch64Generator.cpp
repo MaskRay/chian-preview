@@ -1,6 +1,7 @@
 //===- AArch64Generator.cpp - Steps of code generation for AArch64 --------===//
 #include "Machine/BuildMIR.h"
 #include "Target/AArch64/AArch64.h"
+#include "Target/AArch64/AArch64InlineAsm.h"
 
 namespace lamvil::mir {
 //===----------------------------------------------------------------------===//
@@ -38,6 +39,16 @@ private:
     return numbers[unsigned(c)];
   }
   std::optional<unsigned> eitherOf(unsigned a, unsigned b) override { return a | (b + 1) << 4; }
+  RegUnits clobbersOf(const MInst &i) override {
+    if (i.opc != MOpcode::INLINE_ASM64)
+      return traits.caller_saved;
+    RegUnits units = getUnits(A64::NZCV);
+    // Without x16 and x17, which nothing is allocated to.
+    const InlineAsm &a = in.module->assembly[in.operandsOf(i)[1].imm];
+    for (uint64_t r = assignAArch64AsmRegisters(a).clobbered & ~(3ull << a64::X16); r; r &= r - 1)
+      units |= getUnits(registerOfA64(std::countr_zero(r)));
+    return units;
+  }
   MOpcode invokeOf(MOpcode call) const override {
     return call == MOpcode::BL ? MOpcode::BL_INVOKE : MOpcode::BLR_INVOKE;
   }

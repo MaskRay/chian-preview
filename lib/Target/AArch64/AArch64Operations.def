@@ -302,6 +302,8 @@ A64OP(DMB, effect(), 0xd5033bbf, None)
 A64OP(YIELD, effect(), 0xd503203f, None)
 A64OP(BRKtrap, trap(), 0xd4200020, None)
 A64OP(BRKdebug, effect(), 0xd43e0000, None)
+// The number of the text.
+A64OP(INLINE_ASM64, inlineAsm(), 0, Special)
 A64OP(PRFM, prefetch(), 0xf9800000, Prefetch)
 
 A64OP(Bcc, conditionalBranch(), 0x54000000, Special)

@@ -1,5 +1,6 @@
 //===- DirectSelect.cpp - Instructions of the direct code generator -------===//
 #include "Target/AArch64/AArch64DirectCodeGen.h"
+#include "Target/AArch64/AArch64InlineAsm.h"
 
 namespace lamvil {
 using namespace a64;
@@ -829,6 +830,22 @@ void AArch64DirectCodeGen::compileAtomic(OpId op, const CallInfo &call, std::spa
   }
 }
 
+void AArch64DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<const OpId> args) {
+  if (call.assembly == ~0u)
+    return fail("inline asm of LLVM");
+  const InlineAsm &a = m.assembly[call.assembly];
+  // Without text, it only keeps the compiler from moving code.
+  if (a.text.empty())
+    return;
+  std::vector<RegLock> held;
+  // x16 and x17 are never allocated.
+  for (uint64_t regs = assignAArch64AsmRegisters(a).clobbered & ~(3ull << X16); regs; regs &= regs - 1)
+    held.push_back(claim(std::countr_zero(regs)));
+  // The block is a frame object.
+  if (std::string error = encodeInlineAsm(m, e, a, address(args[0]).mem); !error.empty())
+    fail(("inline asm: " + error).c_str());
+}
+
 void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span<const OpId> args) {
   switch (call.kind) {
   case Intrinsic::Sqrt:
@@ -924,10 +941,7 @@ void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::
   case Intrinsic::Fence:
     return compileAtomic(op, call, args);
   case Intrinsic::InlineAsm:
-    // Without text, it only keeps the compiler from moving code.
-    if (call.assembly == ~0u || !m.assembly[call.assembly].text.empty())
-      fail("inline asm");
-    return;
+    return compileInlineAsm(call, args);
   default:
     return DirectCodeGen::compileIntrinsic(op, call, args);
   }

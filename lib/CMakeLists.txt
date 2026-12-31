@@ -98,7 +98,8 @@ add_library(lamvil-lower STATIC
   Lower/Statements.cpp
   Lower/Types.cpp
   Lower/Values.cpp
-  Lower/X86AsmConstraints.cpp)
+  Lower/X86AsmConstraints.cpp
+  Lower/AArch64AsmConstraints.cpp)
 target_link_libraries(lamvil-lower PUBLIC lamvil-front lamvil-ir)
 add_library(lamvil-passes STATIC
   Passes/CallEffects.cpp
@@ -156,6 +157,7 @@ add_library(lamvil-codegen STATIC
   Target/AArch64/AArch64ABI.cpp
   Target/AArch64/AArch64DirectCodeGen.cpp
   Target/AArch64/AArch64Encoder.cpp
+  Target/AArch64/AArch64InlineAsm.cpp
   Target/AArch64/DirectSelect.cpp
   Target/AArch64/Select.cpp
   Target/AArch64/SelectOps.cpp
