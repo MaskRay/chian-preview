@@ -412,6 +412,9 @@ void Unit::finishC() {
         name = nullptr, has_changed = true;
       }
     for (Fn *f : deferred) {
+      // No other file has to have the definition of a weak one.
+      if (f->attrs.weak && (f->is_used || emission.isEmittedAtOnce(*f)))
+        f->is_available_externally = false;
       if (f->is_emitted || !(f->is_used || emission.isEmittedAtOnce(*f)) ||
           (f->is_available_externally && !options.inline_definitions && !f->attrs.always_inline))
         continue;

@@ -4,6 +4,9 @@
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 // RUN: llvm-nm %t.O0 | FileCheck %s --check-prefix=NM
 // NM-NOT: inline_only
+// NM-NOT: inline_unused
+// NM: W inline_weak
+// NM-NOT: inline_unused
 #include <stdio.h>
 #pragma weak missing
 extern int missing(void);
@@ -27,6 +30,9 @@ extern inline __attribute__((gnu_inline)) int replaced(void) { return 1; }
 int replaced(void) { return 2; }
 extern inline __attribute__((gnu_inline)) int inline_only(void) { return 1; }
 extern inline int inline_only(void) { return 2; }
+// No other file has to have a weak one, so it is defined here if it is used.
+__attribute__((weak)) inline int inline_weak(void) { return 6; }
+__attribute__((weak)) inline int inline_unused(void) { return 6; }
 
 // Tags have names of their own, and those in parameters belong to the function.
 struct x { char c[7]; }; enum y { x = 3 }; typedef struct x y;
@@ -67,6 +73,6 @@ int main() {
   printf("%d %d %d %d\n", old("abc", 'c', 2.5), volatile_first(4), after(1), bounds(3, three));
   printf("%d %d %d\n", tags(&s, 0), in_member(), x);
   { int h = hidden(); printf("%d %d %d %d %d %d\n", h, composite[2], known(), twice(4), undeclared(), declared_now()); }
-  printf("%d %d %d %d\n", scopes(1), variable(2), deduced(), replaced());
+  printf("%d %d %d %d %d\n", scopes(1), variable(2), deduced(), replaced(), inline_weak());
   return 0;
 }
