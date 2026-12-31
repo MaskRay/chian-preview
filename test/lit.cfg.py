@@ -22,3 +22,9 @@ for d in config.environment["PATH"].split(os.pathsep):
         config.available_features.add("aarch64-objdump")
         config.substitutions.append(("%aarch64-objdump", objdump))
         break
+# A sandbox may forbid gdb to run a program.
+gdb = shutil.which("gdb")
+if gdb and "exited normally" in subprocess.run(
+        [gdb, "-nx", "-batch", "-ex", "run", "--args", shutil.which("true")], capture_output=True, text=True).stdout:
+    config.available_features.add("gdb")
+    config.substitutions.append(("%gdb", gdb + " -nx -batch -iex 'set debuginfod enabled off' -iex 'set style enabled off'"))
