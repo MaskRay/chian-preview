@@ -130,25 +130,27 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
     const bool is_object = type->kind == TypeKind::RValueReference && cx.node(e).isLValue() && !target->isRecord() &&
                            !target->isFunction() && u.overloading.isReferenceRelated(target, from);
     // What a conversion gives comes before a temporary, and it can be explicit.
-    if (cx.typeOf(e)->isRecord() && !u.overloading.isReferenceRelated(target, from)) {
-      if (const Conversion c = u.overloading.userConversion(cx, e, type, true); c && c.function && !c.is_ambiguous) {
-        const NodeId r = u.init.referTo(
-            cx, u.nodes.cast(cx, u.init.addressOfObject(cx, buildCall(cx, *c.function, e, {}, loc), loc), type), loc);
-        return type->kind == TypeKind::RValueReference && !target->isFunction() ? asXValue(cx, r) : r;
-      }
+    auto converted = [&](QualType to) {
+      return cx.typeOf(e)->isRecord() && !u.overloading.isReferenceRelated(target, from)
+                 ? u.overloading.userConversion(cx, e, to, /*with_explicit=*/true)
+                 : Conversion();
+    };
+    const bool takes_value = !type->isLValueReference() || target.isConst() && !target.isVolatile();
+    if (is_object ||
+        (!converted(type) && !(takes_value && converted(u.types.referenceTo(target, /*is_rvalue=*/true))) &&
+         !u.overloading.conversionTo(cx, e, type))) {
       if (cx.failed())
         return Bad;
-    }
-    if (is_object || !u.overloading.conversionTo(cx, e, type)) {
-      if (cx.failed())
-        return Bad;
+      const Conversion value = takes_value && target->isScalar() ? converted(target.unqualified()) : Conversion();
+      if (value.function && !value.function->type.element()->isReference())
+        return staticCast(cx, staticCast(cx, e, target.unqualified(), loc, with_other), type, loc, with_other);
       // Only a list makes a temporary with an explicit constructor.
       if (type->isLValueReference() || !target->isRecord() || !cx.node(e).is(NodeKind::BracedList))
         return invalid();
       return staticCast(cx, u.init.initializeDirect(cx, u.types.unqualified(target), {&e, 1}, loc), type, loc,
                         with_other);
     }
-    const NodeId r = u.init.referTo(cx, u.init.bindReference(cx, type, e, loc), loc);
+    const NodeId r = u.init.referTo(cx, u.init.bindReference(cx, type, e, loc, /*with_explicit=*/true), loc);
     return type->kind == TypeKind::RValueReference && !target->isFunction() ? asXValue(cx, r) : r;
   }
   if (type->isRecord() || cx.typeOf(e)->isRecord() || cx.node(e).is(NodeKind::BracedList)) {

@@ -172,6 +172,26 @@ void test() {
   printf("%d %d %d\n", r, d.operator int(), d.Base::operator int());
 }
 } // namespace named_templates
+// A number that a function returns is only a value for a temporary, so the best function for the object is called.
+namespace references_to_numbers {
+struct Source {
+  operator long() const { return 1; }
+  operator float() { return 2; }
+};
+struct Explicit {
+  explicit operator int() const { return 3; }
+  explicit operator long &() const { static long value = 4; return value; }
+};
+void take(const long &value) { printf("%ld ", value); }
+void test() {
+  Source s;
+  const long &a = s;
+  long &&b = s;
+  take(s);
+  printf("%ld %ld %ld %ld ", a, b, static_cast<const long &&>(s), (const long &)s);
+  printf("%d %ld\n", static_cast<int &&>(Explicit()), static_cast<const long &>(Explicit()));
+}
+} // namespace references_to_numbers
 int main() {
   I i;
   const I c;
@@ -193,4 +213,5 @@ int main() {
   to_references::test();
   qualified::test();
   named_templates::test();
+  references_to_numbers::test();
 }

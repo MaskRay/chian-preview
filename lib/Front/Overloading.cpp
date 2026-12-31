@@ -574,7 +574,9 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       Candidate c{.function = f};
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        if (!isReferenceCompatible(target, value) || (to->isLValueReference() && !gives_lvalue) ||
+        // As in other compilers, a number or pointer that it returns is only a value for a temporary.
+        if (!isReferenceCompatible(target, value) || (!type->isReference() && !value->isRecord()) ||
+            (to->isLValueReference() && !gives_lvalue) ||
             (!to->isLValueReference() && gives_lvalue && !value->isFunction()))
           continue;
         c.result = {.rank = isSimilar(target, value) ? StandardConversion::Exact : StandardConversion::Conversion,
