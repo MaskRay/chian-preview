@@ -526,9 +526,14 @@ bool Templates::isSameConstraint(const Cx &a_cx, const ExprTree *a, const Cx &b_
   return a == b || (a && b && u.encoding.of(a_cx, *a) == u.encoding.of(b_cx, *b));
 }
 
-bool Templates::isSameParam(const TemplateParam &a, const TemplateParam &b) {
-  return a.kind == b.kind && a.is_pack == b.is_pack && a.concept_decl == b.concept_decl &&
+bool Templates::isEquivalentParam(const TemplateParam &a, const TemplateParam &b) {
+  return a.kind == b.kind && a.is_pack == b.is_pack &&
          (a.kind != TemplateParam::Value || a.type->canonical == b.type->canonical) &&
+         (a.kind != TemplateParam::Template || std::ranges::equal(a.params, b.params, isEquivalentParam));
+}
+
+bool Templates::isSameParam(const TemplateParam &a, const TemplateParam &b) {
+  return a.concept_decl == b.concept_decl && isEquivalentParam(a, b) &&
          (a.kind != TemplateParam::Template || std::ranges::equal(a.params, b.params, isSameParam));
 }
 

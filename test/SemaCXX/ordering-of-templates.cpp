@@ -168,3 +168,28 @@ template <class T> constexpr bool operator==(const T &, const S &) { return true
 static_assert(!(S() == Marker()));
 static_assert(Marker() == S());
 } // namespace reversed_template
+
+// [temp.func.order]/6: constraints only order templates whose parameters are equivalent.
+namespace constraints_and_parameters {
+template <class T> concept Big = sizeof(T) > 4;
+template <class T, class U = int> requires Big<T> int number(T);
+template <class T> char *number(T);
+template <Big T, int N = 1> int kind(T);
+template <class T, class U = int> char *kind(T);
+template <Big T, int N = 1> int type(T);
+template <class T, long N = 1> char *type(T);
+template <Big T, class... U> int pack(T);
+template <class T, class U = int> char *pack(T);
+int a = number(1.5); // expected-error {{call to 'number' is ambiguous}}
+int b = kind(1.5);   // expected-error {{call to 'kind' is ambiguous}}
+int c = type(1.5);   // expected-error {{call to 'type' is ambiguous}}
+int d = pack(1.5);   // expected-error {{call to 'pack' is ambiguous}}
+template <Big T, class U = int, int N = 1> int same(T);
+template <class T, class V = long, int M = 2> char *same(T);
+int e = same(1.5);
+template <class T> concept Any = true;
+template <class T> struct Holder {};
+template <template <Any> class X, class T> requires Big<T> int inner(X<T>);
+template <template <class> class X, class T> char *inner(X<T>);
+int f = inner(Holder<double>());
+} // namespace constraints_and_parameters

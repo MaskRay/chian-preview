@@ -1061,6 +1061,8 @@ struct Templates : Part {
   bool isSameConstraint(const Cx &a_cx, const ExprTree *a, const Cx &b_cx, const ExprTree *b);
   bool isSameNoexcept(const Cx &a_cx, const FunctionTree &a, const Cx &b_cx, const FunctionTree &b);
   static bool isSameParam(const TemplateParam &a, const TemplateParam &b);
+  // Like isSameParam, but the type-constraints may differ, also those in a template template parameter.
+  static bool isEquivalentParam(const TemplateParam &a, const TemplateParam &b);
   bool isSameParams(Tmpl &a, Tmpl &b);
   static DepthMask maskOfConstraints(const TemplateTree *tt, const FunctionTree &f);
   // Returns the message for lists that differ in the number or the kinds of parameters, or an empty string. `at`: the
