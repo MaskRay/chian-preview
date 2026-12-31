@@ -241,7 +241,11 @@ InstructionSelector::Cond X86InstructionSelector::condition(OpId v) {
   } else if (def.opc == Opcode::Xor && is_int && constInt(f->operand(x, 1)) == 1) {
     c = invert(condition(f->operand(x, 0)));
   } else if (def.opc == Opcode::Trunc && is_int && scalarTy(f->operand(x, 0)).bits >= 8) {
-    emit(MOpcode::TEST8ri, {low(f->operand(x, 0), 1), imm(1)});
+    const OpId from = f->operand(x, 0);
+    if (foldsLoad(from))
+      emit(MOpcode::TEST8mi, {mem(offsetMem(loadMem(from), 0, 1)), imm(1)});
+    else
+      emit(MOpcode::TEST8ri, {low(from, 1), imm(1)});
   } else if (std::optional<Cond> overflow = is_shared ? std::nullopt : overflowCondition(v)) {
     c = *overflow;
   } else {
@@ -895,8 +899,11 @@ void X86InstructionSelector::selectCast(OpId op) {
   case Opcode::PtrToAddr:
   case Opcode::IntToPtr:
     if (to.bits <= from.bits) {
-      if (to.bits == 1)
+      if (to.bits == 1 && !(op_i.flags & NUW))
         return emit(alu(AluOp::AND, RI, 1), {definition(result(op)), low(src, 1), imm(1)});
+      // trunc nuw i8 %x to i1: %x is 0 or 1 already.
+      if (to.bits == 1)
+        to.bits = 8;
       if (foldsLoad(src) && to.hasExactSize())
         return load(result(op), to, offsetMem(loadMem(src), 0, to.size));
       if (to.is64())

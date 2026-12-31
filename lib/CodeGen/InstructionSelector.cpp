@@ -212,7 +212,9 @@ bool InstructionSelector::isZeroExtended(OpId v) {
       return false;
     }
   };
-  return m.types[(*f)[v].type].bits > 1 && check(check, v, 2);
+  const Op &def = (*f)[v];
+  const bool is_loaded_bool = def.opc == Opcode::Trunc && def.flags & NUW;
+  return (m.types[def.type].bits > 1 || is_loaded_bool) && check(check, v, 2);
 }
 
 // Whether the sign bit of `v`, of 32 bits, is known to be 0.

@@ -1,0 +1,40 @@
+// A bool in memory is 0 or 1 at -O2 and needs no mask.
+// RUN: lamvil -fno-clang -verify -O2 -c %s -o %t.o && llvm-objdump -d --no-show-raw-insn %t.o | FileCheck %s
+// RUN: lamvil -fno-clang -verify -O2 --target=arm64-apple-macosx15 -c %s -o %t.arm64.o
+// RUN: %if aarch64-objdump %{ %aarch64-objdump --macho -d --no-show-raw-insn %t.arm64.o | FileCheck %s --check-prefix=ARM64 %}
+struct S {
+  _Bool a, b;
+  int n;
+};
+void f(void);
+// CHECK-LABEL: <equal>:
+// CHECK:         movzbl (%rdi), %ecx
+// CHECK-NEXT:    cmpb 0x1(%rdi), %cl
+// CHECK-NEXT:    sete %al
+// ARM64-LABEL: _equal:
+// ARM64-DAG:     ldrb w[[#]], [x0]
+// ARM64-DAG:     ldrb w[[#]], [x0, #0x1]
+// ARM64-NEXT:    cmp
+_Bool equal(struct S *s) { return s->a == s->b; }
+// CHECK-LABEL: <widen>:
+// CHECK-NEXT:    movzbl (%rdi), %eax
+// CHECK-NEXT:    addl 0x4(%rdi), %eax
+// CHECK-NEXT:    retq
+// ARM64-LABEL: _widen:
+// ARM64-NOT:     and
+// ARM64:         ret
+int widen(struct S *s) { return s->a + s->n; }
+// CHECK-LABEL: <copy>:
+// CHECK-NEXT:    movzbl 0x1(%rdi), %eax
+// CHECK-NEXT:    retq
+// ARM64-LABEL: _copy:
+// ARM64-NEXT:    ldrb w0, [x0, #0x1]
+// ARM64-NEXT:    ret
+_Bool copy(struct S *s) { return s->b; }
+// CHECK-LABEL: <branch>:
+// CHECK-NEXT:    testb $0x1, (%rdi)
+// CHECK-NEXT:    jne
+void branch(struct S *s) {
+  if (s->a)
+    f();
+}

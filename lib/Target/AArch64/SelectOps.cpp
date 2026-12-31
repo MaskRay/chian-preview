@@ -972,9 +972,9 @@ void AArch64InstructionSelector::selectCast(OpId op) {
   case Opcode::PtrToAddr:
   case Opcode::IntToPtr:
     if (to.bits <= from.bits) {
-      if (to.bits == 1 && from.bits != 1)
+      if (to.bits == 1 && from.bits != 1 && !(def.flags & NUW))
         return emit(MOpcode::ANDWri, {definition(result(op)), as(lowBytes(src, 1), false), imm(1)});
-      if (foldsLoad(src) && to.hasExactSize())
+      if (foldsLoad(src) && (to.hasExactSize() || to.bits == 1))
         return load(result(op), to, offsetMem(loadMem(src), 0, to.size));
       return copy(result(op), as(reg(src), to.is64()));
     }

@@ -256,7 +256,9 @@ OpId FunctionLowering::toMemoryType(OpId v, QualType type) {
 }
 
 OpId FunctionLowering::fromMemoryType(OpId v, QualType type) {
-  return type->isBool() ? append(Opcode::Trunc, l.i1, 0, {v}) : v;
+  // Reading a bool that is neither 0 nor 1 is undefined. At -O0 only its low bit
+  // counts, as with clang.
+  return type->isBool() ? append(Opcode::Trunc, l.i1, l.options.opt_level ? NUW : 0, {v}) : v;
 }
 
 OpId FunctionLowering::load(const Place &p) {
