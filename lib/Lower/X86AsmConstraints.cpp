@@ -5,7 +5,36 @@
 namespace lamvil {
 using namespace hir;
 
-std::optional<InlineAsm::Operand> asmOperand(std::string_view constraint, QualType type, bool is_constant,
+// Whether a letter stands for an immediate operand with the value. The register of "Jr" is not the same as
+// an immediate that is too large: btq takes that modulo 64.
+static bool allowsImmediate(char letter, int64_t value, uint64_t size) {
+  const uint64_t bits = size < 8 ? uint64_t(value) & ((uint64_t(1) << 8 * size) - 1) : uint64_t(value);
+  const int64_t extended = size == 4 ? int32_t(value) : value;
+  switch (letter) {
+  case 'I':
+    return bits <= 31;
+  case 'J':
+    return bits <= 63;
+  case 'K':
+    return extended == int8_t(extended);
+  case 'L':
+    return bits == 0xff || bits == 0xffff || bits == 0xffffffff;
+  case 'M':
+    return bits <= 3;
+  case 'N':
+    return bits <= 255;
+  case 'O':
+    return bits <= 127;
+  case 'e':
+    return extended == int32_t(extended);
+  case 'Z':
+    return bits == uint32_t(bits);
+  default:
+    return letter == 'i' || letter == 'n' || letter == 'g' || letter == 'X';
+  }
+}
+
+std::optional<InlineAsm::Operand> asmOperand(std::string_view constraint, QualType type, std::optional<int64_t> value,
                                              std::string_view register_name) {
   using Operand = InlineAsm::Operand;
   static constexpr std::string_view registers = "abcdSD", names[] = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi"};
@@ -17,7 +46,7 @@ std::optional<InlineAsm::Operand> asmOperand(std::string_view constraint, QualTy
     const size_t end = constraint.find(',');
     bool is_free = false;
     for (char c : constraint.substr(0, end)) {
-      if (is_constant && std::string_view("inIJKLMNOeZsgX").find(c) != std::string_view::npos)
+      if (value && allowsImmediate(c, *value, size))
         return Operand{.kind = Operand::Immediate};
       if (const size_t i = registers.find(c); i != registers.npos && is_general)
         return Operand{.kind = Operand::Fixed, .name = std::string(names[i])};

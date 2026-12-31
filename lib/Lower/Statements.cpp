@@ -484,7 +484,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     const QualType type = to.type.unqualified();
     const bool is_flag = o.constraint.starts_with("=@cc");
     std::optional<Operand> kind = is_flag ? Operand{.kind = Operand::Flag, .name = std::string(o.constraint.substr(4))}
-                                          : asmOperand(o.constraint, type, false, register_of(o.value));
+                                          : asmOperand(o.constraint, type, {}, register_of(o.value));
     if (!kind || (kind->kind == Operand::Memory ? to.bit_field != nullptr : to.isAtomic()))
       return refuse("constraint '" + std::string(o.constraint) + "'");
     if (kind->kind == Operand::Memory) {
@@ -510,7 +510,8 @@ void FunctionLowering::assembly(const AsmStatement &s) {
                                                           : -1;
     std::optional<Operand> kind;
     if (tied < 0)
-      kind = asmOperand(c, type, n.is(NodeKind::IntConst), register_of(i.value));
+      kind = asmOperand(c, type, n.is(NodeKind::IntConst) ? std::optional(int64_t(n.int_value)) : std::nullopt,
+                        register_of(i.value));
     // One register for an output and an input is a tie, too.
     for (size_t j = 0; j != s.outputs.size() && kind && kind->kind == Operand::Fixed; ++j)
       if (a.operands[j].kind == Operand::Fixed && a.operands[j].name == kind->name && !a.operands[j].is_read)

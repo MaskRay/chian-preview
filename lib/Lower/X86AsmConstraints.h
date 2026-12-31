@@ -12,6 +12,6 @@ namespace lamvil {
 constexpr uint32_t asm_save_size = 40;
 
 // What a constraint lets an operand of this type be; none if lamvil has nothing for it.
-std::optional<InlineAsm::Operand> asmOperand(std::string_view constraint, hir::QualType type, bool is_constant,
-                                             std::string_view register_name);
+std::optional<InlineAsm::Operand> asmOperand(std::string_view constraint, hir::QualType type,
+                                             std::optional<int64_t> value, std::string_view register_name);
 } // namespace lamvil
