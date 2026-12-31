@@ -4,8 +4,8 @@
 #include "Front/Unit.h"
 
 namespace lamvil::front {
-// For ParserOptions::has_references. The names are read from the trees in the end, which all stay for that. A template
-// is one tree with its instances, so names in it need no instance.
+// For ParserOptions::has_references. The declarations and names are read from the trees in the end, which all stay for
+// that. A template is one tree with its instances, so names in it need no instance.
 class References {
   struct Choice {
     SourceLoc declared = 0;
@@ -29,6 +29,19 @@ class References {
   // place of another name.
   std::map<std::pair<SourceLoc, const Identifier *>, Choice> choices;
   OwnedVec<hir::Reference> found;
+  OwnedVec<hir::Declaration> declarations;
+  // Of the specializations seen so far, what they declare: each is apart from its primary template.
+  std::unordered_set<const DeclTree *> specializations;
+  // The first declaration of an explicit specialization that has several, or the definition of a class.
+  std::unordered_map<const Decl *, const DeclTree *> first_specializations;
+  std::unordered_map<const DeclTree *, const DeclTree *> redeclared;
+  // Classes without a definition that something points at. A friend declaration or an elaborated specifier that
+  // declares one has no declaration of its own.
+  mutable std::unordered_set<const ClassTree *> undefined_classes;
+  // The pattern of the last template, which was declared with it.
+  const DeclTree *declared_pattern = nullptr;
+  // The class of the last friend declaration, and what the last explicit instantiation has.
+  const DeclTree *befriended = nullptr, *instantiated = nullptr;
   // Of the walk in send(): the function or class that it is in.
   const DeclTree *const *container = nullptr;
 
@@ -47,7 +60,16 @@ class References {
 
   SourceLoc locOf(const DeclTree &t) const;
   SourceLoc locOf(const Decl &d) const;
+  // The one that says what `s` is: not a redeclaration, an injected name or a using-declaration.
+  const Symbol &firstOf(const Symbol &s) const;
   SourceLoc declarationOf(const Symbol &s) const;
+  // The place that references to what `t` declares have.
+  SourceLoc declaredBy(const DeclTree &t) const;
+  // Those of `undefined_classes` that no declaration has.
+  void declareUndefined();
+  SourceLoc parentOf(const Scope *s) const;
+  // `is_lambda`: it is the operator() of one.
+  void declare(const DeclTree &d, bool is_lambda);
   void addName(SourceLoc loc, const NameTree &n, const Symbol *s, DepthMask mask, uint8_t roles);
   void addDeclaration(const DeclTree &d);
   void notePlaces(const ExprTree &e, uint32_t base);
@@ -66,6 +88,11 @@ public:
   explicit References(Unit &u) : u(u) {}
   void add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles = 0);
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
+  // `t` declares the explicit specialization `d`.
+  void specialize(const DeclTree &t, const Decl &d);
+  // Of "namespace N { }", which has no tree, or of an alias of a namespace.
+  void declareNamespace(SourceLoc loc, SourceLoc first, SourceLoc last, const Scope &around, const Identifier *name,
+                        SourceLoc declared, hir::Declaration::Kind kind);
   void send();
 };
 } // namespace lamvil::front

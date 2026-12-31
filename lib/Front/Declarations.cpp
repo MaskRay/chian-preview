@@ -1,4 +1,5 @@
 //===- Declarations.cpp - Entities, and what is known of them -------------===//
+#include "Front/References.h"
 #include "Front/Unit.h"
 #include "Front/Walk.h"
 
@@ -2902,6 +2903,8 @@ void Declarations::specialize(const Cx &cx, TemplateTree &tree, DeclScope *scope
   Decl *d = u.templates.declareSpecialization(cx, tree, scope);
   if (!d || cx.failed())
     return;
+  if (u.references)
+    u.references->specialize(*tree.pattern, *d);
   if (d->kind == DeclKind::Function) {
     const FunctionTree &f = *as<FunctionTree>(tree.pattern);
     if (f.is_definition)

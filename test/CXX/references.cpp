@@ -1,5 +1,5 @@
 // -print-references: the declaration of each name, also in templates without an instance.
-// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*references.cpp://g' | FileCheck %s --match-full-lines
+// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*references.cpp://g' | grep -v ' from ' | FileCheck %s --match-full-lines
 namespace ns {
 struct Base {
   int m;
@@ -122,6 +122,13 @@ void use() {
   Held h;
   by();
 }
+
+// An implicit member is where its class is defined, and a builtin template is nowhere.
+class Forward;
+void assign(Forward &a, Forward &b);
+class Forward {};
+void assign(Forward &a, Forward &b) { a = b; __type_pack_element<0, int> element; }
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -294,4 +301,13 @@ void use() {
 // CHECK-NEXT: 120:24: Made -> 101:3 [call implicit] in 120:6
 // CHECK-NEXT: 122:3: Held -> 117:8 in 121:6
 // CHECK-NEXT: 123:3: by -> 120:6 [call] in 121:6
+// CHECK-NEXT: 127:7: Forward -> 129:7
+// CHECK-NEXT: 128:13: Forward -> 129:7 in 128:6
+// CHECK-NEXT: 128:25: Forward -> 129:7 in 128:6
+// CHECK-NEXT: 130:6: assign -> 128:6
+// CHECK-NEXT: 130:13: Forward -> 129:7 in 128:6
+// CHECK-NEXT: 130:25: Forward -> 129:7 in 128:6
+// CHECK-NEXT: 130:39: a -> 130:22 [write] in 128:6
+// CHECK-NEXT: 130:41: operator= -> 129:7 [call] in 128:6
+// CHECK-NEXT: 130:43: b -> 130:34 in 128:6
 // CHECK-NOT: {{.}}

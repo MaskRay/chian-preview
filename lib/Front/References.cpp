@@ -5,6 +5,7 @@
 #include <tuple>
 
 namespace lamvil::front {
+using hir::Declaration;
 using hir::Reference;
 
 constexpr unsigned max_steps = 64;
@@ -124,29 +125,48 @@ SourceLoc References::locOf(const DeclTree &tree) const {
     t = as<ClassTree>(t)->definition;
   else if (t->kind == DeclTreeKind::Enum && as<EnumTree>(t)->definition)
     t = as<EnumTree>(t)->definition;
+  // The class of a lambda is not declared, its operator() is.
+  if (const LambdaTree *const l = t->kind == DeclTreeKind::Class ? as<ClassTree>(t)->lambda : nullptr)
+    if (const DeclTree *const call = l->call            ? static_cast<const DeclTree *>(l->call)
+                                     : l->call_template ? l->call_template->pattern
+                                                        : nullptr)
+      t = call;
+  for (auto it = redeclared.find(t); it != redeclared.end(); it = redeclared.find(t))
+    t = it->second;
+  // A builtin template is nowhere.
+  if (t->kind == DeclTreeKind::Typedef && !t->name)
+    return 0;
+  if (t->kind == DeclTreeKind::Class && !as<ClassTree>(t)->definition)
+    undefined_classes.insert(as<ClassTree>(t));
   return u.tokens[t->base + t->extent.at].loc;
 }
 
 SourceLoc References::locOf(const Decl &d) const {
+  // An implicit member is where its class is defined, not where it was first declared.
+  if (const auto *f = d.kind == DeclKind::Function ? &static_cast<const Function &>(d) : nullptr;
+      f && f->is_implicit && f->parent)
+    return locOf(*f->parent);
   const DeclTree *const t = treeOf(d);
   return t ? locOf(*t) : d.loc;
 }
 
-SourceLoc References::declarationOf(const Symbol &symbol) const {
+const Symbol &References::firstOf(const Symbol &symbol) const {
   const Symbol *s = &symbol;
   for (;;) {
-    const TemplateTree *const own = s->is_injected ? as<ClassTree>(s->tree)->tmpl : nullptr;
     if (s->kind == SymbolKind::Set)
       s = s->set()[0];
     else if (s->target())
       s = s->target();
-    else if (own && own->primary)
-      s = own->primary;
     else if (s->kind == SymbolKind::Typedef && s->prev && s->prev->kind == SymbolKind::Typedef)
       s = s->prev;
     else
       break;
   }
+  return *s;
+}
+
+SourceLoc References::declarationOf(const Symbol &symbol) const {
+  const Symbol *const s = &firstOf(symbol);
   if (s->kind == SymbolKind::Namespace)
     return s->members()->entity() ? s->members()->entity()->loc : 0;
   if (const auto *b = s->tree && s->tree->kind == DeclTreeKind::Binding ? as<BindingTree>(s->tree) : nullptr)
@@ -154,6 +174,22 @@ SourceLoc References::declarationOf(const Symbol &symbol) const {
       if (b->names[i] == s)
         return u.tokens[b->base + b->places[i]].loc;
   return s->tree ? locOf(*s->tree) : s->entity ? s->entity->loc : 0;
+}
+
+SourceLoc References::declaredBy(const DeclTree &t) const {
+  const DeclTree *const of =
+      t.kind == DeclTreeKind::Template && as<TemplateTree>(&t)->pattern ? as<TemplateTree>(&t)->pattern : &t;
+  return specializations.contains(of) || !t.symbol ? locOf(*of) : declarationOf(*t.symbol);
+}
+
+void References::specialize(const DeclTree &t, const Decl &d) {
+  const DeclTree *&first = first_specializations[&d];
+  if (first && t.kind == DeclTreeKind::Class && as<ClassTree>(&t)->is_definition && first != &t)
+    redeclared[first] = &t, first = &t;
+  else if (first && first != &t)
+    redeclared[&t] = first;
+  else
+    first = &t;
 }
 
 void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
@@ -180,8 +216,11 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
 void References::add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles) {
   if (!declared || declared == loc)
     return;
+  // In C a tag is looked up as "struct x".
+  if (const size_t space = name->name.find(' '); space != name->name.npos && name->name.starts_with("struct "))
+    name = &u.identifiers.get(name->name.substr(space + 1));
   const DeclTree *const c = container ? *container : nullptr;
-  found.push({loc, declared, c ? declarationOf(*c->symbol) : 0, name, roles});
+  found.push({loc, declared, c ? declaredBy(*c) : 0, name, roles});
 }
 
 // Whether the declaration says that it is virtual, or the analysis knows.
@@ -268,6 +307,177 @@ void References::addDeclaration(const DeclTree &d) {
     add(u.tokens[d.base + d.extent.at + is_destructor].loc, s->owner->name, locOf(*s->owner));
 }
 
+static SourceLoc namespaceOf(const Scope *s) {
+  while (s && s->kind != Scope::Namespace)
+    s = s->parent;
+  return s && s->entity() ? s->entity()->loc : 0;
+}
+
+SourceLoc References::parentOf(const Scope *s) const {
+  if (s && (s->kind == Scope::Class || s->kind == Scope::Enum))
+    return locOf(*s->owner);
+  if (s && s->kind == Scope::Namespace)
+    return s->entity() ? s->entity()->loc : 0;
+  const DeclTree *const c = container ? *container : nullptr;
+  return c ? declaredBy(*c) : 0;
+}
+
+void References::declareNamespace(SourceLoc loc, SourceLoc first, SourceLoc last, const Scope &around,
+                                  const Identifier *name, SourceLoc declared, Declaration::Kind kind) {
+  // clang has no definitions of namespaces.
+  declarations.push({loc, first, last, declared, parentOf(&around), name, kind, kind != Declaration::Namespace});
+}
+
+void References::declare(const DeclTree &d, bool is_lambda) {
+  const DeclTree &of =
+      d.kind == DeclTreeKind::Template && as<TemplateTree>(&d)->pattern ? *as<TemplateTree>(&d)->pattern : d;
+  if (&of == declared_pattern)
+    return;
+  if (&of != &d)
+    declared_pattern = &of;
+  if (d.kind == DeclTreeKind::Instantiation)
+    instantiated = as<InstantiationTree>(&d)->decl;
+  if (d.kind == DeclTreeKind::Friend) {
+    const auto &f = *as<FriendTree>(&d);
+    if (f.type && f.type->kind == TypeTreeKind::Tag)
+      befriended = f.type->decl;
+    else if (container && *container && (*container)->is_templated && f.decl && f.decl->kind == DeclTreeKind::Template)
+      befriended = as<TemplateTree>(f.decl)->pattern;
+  }
+  // As clang: no explicit instantiation, and a friend class only for a template that a class which is none befriends.
+  if ((&of == befriended && of.kind == DeclTreeKind::Class) || &of == instantiated)
+    return;
+  auto loc = [&](uint32_t token) { return u.tokens[d.base + token].loc; };
+  const Symbol *const symbol = of.symbol ? of.symbol : d.symbol;
+  const Scope *const scope = symbol ? symbol->scope : of.scope;
+  Declaration out = {loc(of.extent.at), loc(d.extent.first), loc(d.extent.last), 0, parentOf(scope), of.name};
+  out.declared = specializations.contains(&of) || !symbol ? locOf(of) : declarationOf(*symbol);
+  out.is_definition = true;
+  const bool is_member = scope && scope->kind == Scope::Class;
+  // In C a tag that is declared in a class is of the scope around it, and yet a part of the class to an index.
+  if (!u.options.lang.isCXX() && (of.kind == DeclTreeKind::Class || of.kind == DeclTreeKind::Enum) && container &&
+      *container && (*container)->kind == DeclTreeKind::Class)
+    out.parent = declaredBy(**container);
+  switch (of.kind) {
+  case DeclTreeKind::Variable: {
+    const auto &v = *as<VariableTree>(&of);
+    out.kind = is_member ? Declaration::StaticMember : Declaration::Variable;
+    const Specifiers *const s = v.specifiers;
+    // A static member is only declared in its class, unless it is inline.
+    out.is_definition = is_member && !of.qualified()
+                            ? s && (s->is_inline || s->is_constexpr)
+                            : !s || s->storage != Storage::Extern || v.style != InitStyle::None;
+    if (s && s->storage == Storage::Extern && !is_member)
+      out.parent = namespaceOf(scope);
+    break;
+  }
+  case DeclTreeKind::Field:
+    // An unnamed bit-field, or the member that an anonymous union is.
+    if (!of.name)
+      return;
+    out.kind = Declaration::Field;
+    break;
+  case DeclTreeKind::Binding: {
+    const auto &b = *as<BindingTree>(&of);
+    out.kind = Declaration::Variable;
+    for (size_t i = 0; i != b.names.size(); ++i) {
+      out.loc = out.declared = out.first = out.last = loc(b.places[i]), out.name = b.names[i]->name;
+      declarations.push(out);
+    }
+    return;
+  }
+  case DeclTreeKind::Function: {
+    const auto &f = *as<FunctionTree>(&of);
+    if (f.is_guide)
+      return;
+    out.is_definition = f.is_definition;
+    // Only the declaration in the class says that it is static.
+    const DeclTree *const first = symbol ? patternOf(firstOf(*symbol)) : nullptr;
+    const bool is_static =
+        as<FunctionTree>(first && first->kind == DeclTreeKind::Function ? first : &of)->isStaticMember();
+    out.kind = f.function_kind == FunctionKind::Constructor  ? Declaration::Constructor
+               : f.function_kind == FunctionKind::Destructor ? Declaration::Destructor
+               : f.function_kind == FunctionKind::Conversion ? Declaration::Conversion
+               : !is_member                                  ? Declaration::Function
+               : is_static                                   ? Declaration::StaticMethod
+                                                             : Declaration::Method;
+    if (out.kind == Declaration::Conversion) {
+      // The type as it is written.
+      std::string text = "operator";
+      for (uint32_t i = d.base + of.extent.at + 1; !u.tokens[i].is(Tok::LParen); ++i) {
+        const Token &t = u.tokens[i];
+        const bool is_word = t.is(Tok::Identifier) || isKeyword(t.kind);
+        text += (is_word && isalnum(text.back()) ? " " : "") +
+                std::string(t.is(Tok::Identifier) ? t.ident->name : spelling(t.kind));
+      }
+      out.name = &u.identifiers.get(text);
+    } else if (is_member && out.kind == Declaration::Constructor) {
+      out.name = scope->owner->name;
+    } else if (is_member && out.kind == Declaration::Destructor && scope->owner->name) {
+      out.name = &u.identifiers.get("~" + std::string(scope->owner->name->name));
+    }
+    // What a block declares with linkage belongs to the namespace.
+    if (!is_member)
+      out.parent = namespaceOf(scope);
+    // The class of a lambda is not declared.
+    if (is_lambda)
+      out.parent = parentOf(nullptr);
+    declarations.push(out);
+    if (f.is_definition)
+      for (const ParamTree *p : f.params)
+        if (p->name)
+          declarations.push({loc(p->extent.at), loc(p->extent.first), loc(p->extent.last), loc(p->extent.at),
+                             is_lambda ? parentOf(nullptr) : out.declared, p->name, Declaration::Parameter, true});
+    return;
+  }
+  case DeclTreeKind::Class: {
+    const auto &c = *as<ClassTree>(&of);
+    out.kind = c.key == Tok::Union   ? Declaration::Union
+               : c.key == Tok::Class ? Declaration::Class
+                                     : Declaration::Struct;
+    out.is_definition = c.is_definition;
+    break;
+  }
+  case DeclTreeKind::Enum: {
+    const auto &e = *as<EnumTree>(&of);
+    out.kind = Declaration::Enum, out.is_definition = e.is_definition;
+    declarations.push(out);
+    for (const EnumeratorTree *x : e.enumerators)
+      declarations.push({loc(x->extent.at), loc(x->extent.first), loc(x->extent.last), loc(x->extent.at), out.declared,
+                         x->name, Declaration::Enumerator, true});
+    return;
+  }
+  case DeclTreeKind::Typedef:
+    out.kind = Declaration::TypeAlias;
+    break;
+  case DeclTreeKind::Using: {
+    if (!of.name)
+      return;
+    out.kind = Declaration::Using, out.declared = out.loc, out.is_definition = false;
+    // Of an inherited constructor, that of the base.
+    if (const NameTree *const target = as<UsingTree>(&of)->target; of.name->name.starts_with('{') && target->scope())
+      out.name = target->scope()->id;
+    uint32_t i = d.base + d.extent.first;
+    while (i && !u.tokens[i].is(Tok::Using))
+      --i;
+    out.first = u.tokens[i].loc;
+    break;
+  }
+  case DeclTreeKind::Template:
+    if (!as<TemplateTree>(&of)->value || !of.name)
+      return;
+    out.kind = Declaration::Concept;
+    out.last = loc(as<TemplateTree>(&of)->value->extent.last);
+    break;
+  default:
+    return;
+  }
+  // The extent of an alias or a variable ends in front of the semicolon.
+  if (of.kind != DeclTreeKind::Class && of.kind != DeclTreeKind::Enum && u.tokens[d.base + d.extent.last].is(Tok::Semi))
+    out.last = loc(d.extent.last - 1);
+  declarations.push(out);
+}
+
 // Outer expressions come first, and what is converted is mostly the outer one.
 void References::notePlaces(const ExprTree &e, uint32_t base) {
   const uint32_t first = base + e.extent.first;
@@ -309,6 +519,23 @@ void References::addUnspelled(OwnedVec<Span> &spans) {
     close(r.loc);
     r.container = open.empty() ? 0 : open.back().declared;
     found.push(r);
+  }
+}
+
+void References::declareUndefined() {
+  std::unordered_set<SourceLoc> declared;
+  for (const Declaration &d : declarations)
+    declared.insert(d.declared);
+  for (const ClassTree *c : undefined_classes) {
+    auto loc = [&](uint32_t token) { return u.tokens[c->base + token].loc; };
+    const SourceLoc at = loc(c->extent.at);
+    if (declared.contains(at))
+      continue;
+    const Declaration::Kind kind = c->key == Tok::Union   ? Declaration::Union
+                                   : c->key == Tok::Class ? Declaration::Class
+                                                          : Declaration::Struct;
+    declarations.push({at, loc(c->extent.first), loc(c->extent.last), at,
+                       parentOf(c->symbol ? c->symbol->scope : c->scope), c->name, kind, false});
   }
 }
 
@@ -361,14 +588,17 @@ void References::send() {
   };
   OwnedVec<Span> spans;
   walker.declaration = [&](const DeclTree &d) {
+    if (const auto *t = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d) : nullptr;
+        t && t->pattern && (t->is_specialization || t->is_member_specialization))
+      specializations.insert(t->pattern);
     addDeclaration(d);
+    declare(d, walker.isLambdaCall());
     if (d.kind == DeclTreeKind::Function && as<FunctionTree>(&d)->function_kind == FunctionKind::Constructor)
       constructors.insert(u.tokens[d.base + d.extent.at].loc);
     const DeclTree *const of = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d)->pattern : &d;
     if (!walker.isLambdaCall() && of && (of->kind == DeclTreeKind::Class || of->kind == DeclTreeKind::Function) &&
         d.symbol)
-      spans.push(
-          {u.tokens[d.base + d.extent.first].loc, u.tokens[d.base + d.extent.last].loc, declarationOf(*d.symbol)});
+      spans.push({u.tokens[d.base + d.extent.first].loc, u.tokens[d.base + d.extent.last].loc, declaredBy(d)});
     if (d.kind == DeclTreeKind::Class)
       for (const BaseTree &b : as<ClassTree>(&d)->bases)
         if (b.type && b.type->kind == TypeTreeKind::Name)
@@ -395,7 +625,18 @@ void References::send() {
     else
       found[n++] = r;
   found.shrink(n);
+  declareUndefined();
+  // A class that is defined in the type of a member is in the tree twice.
+  auto place = [](const Declaration &d) { return std::tuple(d.loc, d.kind, d.name); };
+  std::ranges::stable_sort(declarations, {}, place);
+  declarations.shrink(std::ranges::unique(declarations, {}, place).begin() - declarations.begin());
+  size_t next = 0;
+  auto declareUpTo = [&](SourceLoc last) {
+    for (; next != declarations.size() && declarations[next].loc <= last; ++next)
+      u.client.declare(declarations[next]);
+  };
   for (const Reference &r : found)
-    u.client.refer(r);
+    declareUpTo(r.loc), u.client.refer(r);
+  declareUpTo(~SourceLoc(0));
 }
 } // namespace lamvil::front

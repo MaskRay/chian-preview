@@ -501,13 +501,34 @@ public:
     if (options.any() && !sources.isSystem(f.loc))
       hir::findWarnings(f, body, options, warnings);
   }
+  std::string placeOf(SourceLoc loc) const {
+    const PresumedLoc p = sources.presumed(loc);
+    return std::string(p.file) + ':' + std::to_string(p.line) + ':' + std::to_string(p.column);
+  }
+  void declare(const hir::Declaration &d) override {
+    if (sources.isSystem(d.loc))
+      return;
+    // The names of clang's index.
+    static constexpr std::string_view kinds[] = {"namespace",       "namespace-alias",
+                                                 "struct",          "class",
+                                                 "union",           "enum",
+                                                 "enumerator",      "field",
+                                                 "static-property", "function",
+                                                 "instance-method", "static-method",
+                                                 "constructor",     "destructor",
+                                                 "conversion-func", "variable",
+                                                 "param",           "type-alias",
+                                                 "concept",         "using"};
+    printf("%s: %s: %s%s", placeOf(d.loc).c_str(), d.name ? std::string(d.name->name).c_str() : "",
+           std::string(kinds[d.kind]).c_str(), d.is_definition ? " definition" : "");
+    if (d.declared != d.loc)
+      printf(" -> %s", placeOf(d.declared).c_str());
+    printf(" from %s to %s", placeOf(d.first).c_str(), placeOf(d.last).c_str());
+    printf("%s\n", d.parent ? (" in " + placeOf(d.parent)).c_str() : "");
+  }
   void refer(const hir::Reference &r) override {
     if (sources.isSystem(r.loc))
       return;
-    auto place = [&](SourceLoc loc) {
-      const PresumedLoc p = sources.presumed(loc);
-      return std::string(p.file) + ':' + std::to_string(p.line) + ':' + std::to_string(p.column);
-    };
     static constexpr std::string_view names[] = {"call", "read", "write", "address", "base", "dynamic", "implicit"};
     std::string roles;
     for (size_t i = 0; i != std::size(names); ++i)
@@ -515,8 +536,8 @@ public:
         roles += (roles.empty() ? " [" : " ") + std::string(names[i]);
     if (!roles.empty())
       roles += ']';
-    printf("%s: %s -> %s%s%s\n", place(r.loc).c_str(), std::string(r.name->name).c_str(), place(r.declared).c_str(),
-           roles.c_str(), r.container ? (" in " + place(r.container)).c_str() : "");
+    printf("%s: %s -> %s%s%s\n", placeOf(r.loc).c_str(), std::string(r.name->name).c_str(), placeOf(r.declared).c_str(),
+           roles.c_str(), r.container ? (" in " + placeOf(r.container)).c_str() : "");
   }
   void define(const hir::Function &f, const hir::Body &body) override {
     lowering.define(f, body);

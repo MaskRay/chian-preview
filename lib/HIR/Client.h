@@ -29,7 +29,7 @@ struct ParserOptions {
   bool wrapv = false;
   // In the end, reads for errors what nothing used: declarations that wait and bodies of inline functions.
   bool reads_all = true;
-  // The client gets the references.
+  // The client gets the declarations and references.
   bool has_references = false;
   // Declarations and bodies in headers are read when something uses them. An index wants all of them where they are.
   bool lazy_declarations = true;
@@ -60,6 +60,42 @@ struct Reference {
   uint8_t roles = 0;
 };
 
+// What the source declares.
+struct Declaration {
+  // Those of clang's index.
+  enum Kind : uint8_t {
+    Namespace,
+    NamespaceAlias,
+    Struct,
+    Class,
+    Union,
+    Enum,
+    Enumerator,
+    Field,
+    StaticMember,
+    Function,
+    Method,
+    StaticMethod,
+    Constructor,
+    Destructor,
+    Conversion,
+    Variable,
+    Parameter,
+    TypeAlias,
+    Concept,
+    Using
+  };
+  // The name, the first and the last token, and the place that references to it have.
+  SourceLoc loc = 0, first = 0, last = 0, declared = 0;
+  // The namespace, class, enumeration or function that has it, by `declared`; 0 at file scope. Unlike
+  // Reference::container also namespaces, and the class of a definition outside of it.
+  SourceLoc parent = 0;
+  // Null for classes and enumerations without one.
+  const Identifier *name = nullptr;
+  Kind kind = Namespace;
+  bool is_definition = false;
+};
+
 // What becomes of the definitions. A body is only valid during the call unless Function::body has it.
 class Client {
 public:
@@ -77,7 +113,8 @@ public:
   // Each body, also of functions that are never used.
   virtual void check(const Function &, const Body &) {}
   virtual void define(const Function &f, const Body &body) = 0;
-  // In the end, in the order of the source.
+  // In the end, with ParserOptions::has_references: both in the order of the source.
+  virtual void declare(const Declaration &) {}
   virtual void refer(const Reference &) {}
   // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
   virtual void disableContraction() {}

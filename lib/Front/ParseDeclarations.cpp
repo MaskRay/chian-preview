@@ -193,6 +193,9 @@ void Parser::parseNamespace() {
       alias->setMembers(s->members());
       declarationScope()->add(*alias, arena);
     }
+    if (u.references && !trial_depth)
+      u.references->declareNamespace(word->loc, first->loc, t[-1].loc, *declarationScope(), word->ident, word->loc,
+                                     hir::Declaration::NamespaceAlias);
     expectSemicolon(Ending::Skips);
     return;
   }
@@ -205,6 +208,8 @@ void Parser::parseNamespace() {
     t = after(t);
     return;
   }
+  // The names, with what they are in the source.
+  SmallVector<std::pair<const Token *, const Scope *>> written;
   do {
     if (accept(Tok::Inline))
       is_last_inline = true;
@@ -280,6 +285,7 @@ void Parser::parseNamespace() {
     }
     scope = s->members();
     is_last_inline = false;
+    written.push_back({word, scope});
   } while (accept(Tok::ColonColon));
   if (!expect(Tok::LBrace))
     return;
@@ -296,6 +302,11 @@ void Parser::parseNamespace() {
       find(push, "#pragma visibility push with no matching #pragma visibility pop");
     open_visibility = outer_visibility, visibility = visibilities[open_visibility].visibility;
   }
+  if (u.references && !trial_depth && at(Tok::RBrace))
+    for (const auto &[word, members] : written)
+      u.references->declareNamespace(word->loc, first->loc, t->loc, *members->parent,
+                                     word->is(Tok::Identifier) ? word->ident : nullptr, members->entity()->loc,
+                                     hir::Declaration::Namespace);
   expect(Tok::RBrace);
 }
 
