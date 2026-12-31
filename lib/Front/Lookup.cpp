@@ -902,7 +902,7 @@ void Lookup::byArguments(const Cx &cx, const Identifier *id, std::span<const Nod
     find_in(find_in, *s);
   for (const Class *c : a.classes)
     for (Decl *f : c->friend_functions)
-      if (f->name == id)
+      if (f->name == id && !u.endsLater(c->type))
         addOnce(out, f);
 }
 

@@ -551,6 +551,7 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
     const bool is_hard = cx.errors->isQuiet() && l.call->is_templated && !cx.is_discarded && !cx.env->open;
     const Errors::Inner own_errors(is_hard ? u.loud : *cx.errors);
     Cx inside = u.decls.contextOf(f, state, is_hard ? u.loud : *cx.errors);
+    inside.order = cx.order;
     inside.pack_index = cx.pack_index;
     inside.is_instance = cx.is_instance;
     inside.instance_depth = cx.instance_depth;

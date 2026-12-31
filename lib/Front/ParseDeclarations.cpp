@@ -2605,12 +2605,13 @@ void Parser::parseClassBody(ClassTree &c) {
       return;
     c.bases = {};
     c.inner = enter(Scope::Class, &c);
-    c.is_read = true, c.begin_order = c.end_order = u.num_orders, cut_at = t;
+    c.is_read = true, c.begin_order = c.end_order = ++u.num_orders, cut_at = t;
     return;
   }
   if (!expect(Tok::LBrace))
     return;
-  c.begin_order = u.num_orders;
+  // Takes a number, so that Unit::endsLater() finds the class behind a declaration that directly precedes it.
+  c.begin_order = ++u.num_orders;
   c.inner = enter(Scope::Class, &c);
   if (c.name && lang.isCXX()) {
     Symbol *s = arena.create<Symbol>();

@@ -48,3 +48,52 @@ struct Itself : First, Second {
     static constexpr int in_member = decltype(which((Itself *)nullptr))::value;
   };
 };
+
+// Initializers, default arguments and generic lambdas see what their declaration sees, or all of the class around it.
+struct Last;
+inline int in_variable = pick((Last *)nullptr);
+inline int in_default(int n = pick((Last *)nullptr)) { return n; }
+struct Holder {
+  int in_initializer = pick((Last *)nullptr);
+  int in_default(int n = pick((Last *)nullptr)) { return n; }
+};
+inline int in_generic_lambda() { return [](auto, Last *l) { return pick(l); }(0, nullptr); }
+struct Last : First, Second {};
+
+// A lambda finds only the operators that are declared in front of it.
+struct Sum {};
+constexpr int operator+(Sum, long) { return 1; }
+inline int in_operator() { return [] { return Sum() + 0; }(); }
+constexpr int operator+(Sum, int) { return 2; }
+
+// Lookup by the types of arguments does not find the friends of a class that is defined later.
+struct Befriended;
+inline int hidden(void *) { return 1; }
+inline int in_friend() { return hidden((Befriended *)nullptr); }
+struct Befriended {
+  friend int hidden(Befriended *) { return 2; }
+};
+
+// A class template and a conversion function that are defined later.
+template <class T> struct Defined;
+inline int of_template() { return IsComplete<Defined<int>>::value; }
+template <class T> struct Defined {};
+struct Converted;
+template <class T> T &&value_of();
+void take(long);
+template <class T, class = void> struct IsTaken {
+  static constexpr int value = 0;
+};
+template <class T> struct IsTaken<T, decltype(take(value_of<T &>()))> {
+  static constexpr int value = 1;
+};
+inline int of_conversion() { return IsTaken<Converted>::value; }
+struct Converted {
+  operator int() const;
+};
+
+// A redeclaration sees more than the first declaration.
+extern First *redeclared;
+struct Middle : Second, First {
+} inline middle;
+First *redeclared = &middle;

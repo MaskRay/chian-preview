@@ -2,6 +2,7 @@
 #include "Front/References.h"
 #include "Front/Unit.h"
 #include "Front/Walk.h"
+#include <llvm/Support/SaveAndRestore.h>
 
 namespace lamvil::front {
 //===----------------------------------------------------------------------===//
@@ -2427,7 +2428,10 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
   if (t->order)
     cx.order = t->order;
   const bool is_plain = t->order && !t->is_templated && !is_pattern;
-  const uint32_t outer_seen = std::exchange(u.seen_order, is_plain ? t->order : Unit::sees_all);
+  // An instance of the operator() of a generic lambda sees what the code that instantiates it sees.
+  const bool is_call_in_place = f.parent && f.parent->is_lambda && f.instance;
+  const uint32_t outer_seen =
+      std::exchange(u.seen_order, is_plain ? t->order : is_call_in_place ? u.seen_order : Unit::sees_all);
   f.body_loc = cx.loc(t->body->extent);
   // Most tokens have less than one node.
   body->nodes.reserve((t->body->extent.last - t->body->extent.first) * 3 / 4 + 16);
@@ -2521,6 +2525,19 @@ Frame *Declarations::frameFor(Fn &f, const FunctionTree &t) {
   return frame;
 }
 
+uint32_t Unit::placeOf(const DeclTree &t, bool sees_class) const {
+  if (t.is_templated || !t.symbol)
+    return sees_all;
+  const DeclTree *cls = nullptr;
+  for (const Scope *s = t.scope; sees_class && s && s->kind == Scope::Class; s = s->parent)
+    cls = s->owner;
+  // The symbol has the order of the first declaration; a redeclaration can be far behind it.
+  const uint32_t order = cls                    ? as<ClassTree>(cls)->end_order
+                         : t.symbol->tree == &t ? t.symbol->order
+                                                : 0;
+  return order ? order : sees_all;
+}
+
 NodeId Declarations::defaultArgument(const Cx &outer, Fn &f, size_t param, SourceLoc loc) {
   if (f.inherited())
     return defaultArgument(outer, as<Fn>(*f.inherited()), param, loc);
@@ -2552,7 +2569,10 @@ NodeId Declarations::defaultArgument(const Cx &outer, Fn &f, size_t param, Sourc
   if (p.is_evaluating)
     return outer.fail(loc, "recursive evaluation of a default argument");
   p.is_evaluating = true;
+  const uint32_t place = u.placeOf(*t, /*sees_class=*/true);
+  const llvm::SaveAndRestore seen(u.seen_order, place);
   Cx cx = contextOf(f, t, f.env, frameFor(f, *t), *outer.state, *outer.errors);
+  cx.order = place;
   cx.is_unevaluated = outer.is_unevaluated, cx.is_immediate = outer.is_immediate;
   cx.is_discarded = outer.is_discarded;
   cx.default_loc = outer.default_loc ? outer.default_loc : loc;
@@ -2599,6 +2619,9 @@ NodeId Declarations::fieldInitializer(const Cx &outer, FieldDecl &f, SourceLoc l
   // The program reads it again for each constructor.
   cx.default_loc = outer.default_loc ? outer.default_loc : loc;
   cx.is_default_argument = false, cx.default_of = &f;
+  const uint32_t place = u.placeOf(t, /*sees_class=*/true);
+  const llvm::SaveAndRestore seen(u.seen_order, place);
+  cx.order = place;
   QualType type = f.type;
   const Errors::Default written(*cx.errors, loc, cx.loc(t.init[0]->extent));
   f.is_evaluating = true;
@@ -2690,12 +2713,15 @@ bool Declarations::initialize(Var &v) {
       return v.initialized == State::Known;
   }
   v.initialized = State::InProgress;
+  const uint32_t place = u.placeOf(*t, /*sees_class=*/false);
+  const llvm::SaveAndRestore seen(u.seen_order, place);
   Body &globals = u.unit.globals;
   if (globals.scopes.empty())
     globals.scopes.push({0, 0});
   BodyState state{globals};
   state.is_shared = true;
   Cx cx = contextIn(u, *t, v.env, &state, u.loud);
+  cx.order = place;
   if (v.instance)
     cx.instance_depth = std::max(cx.instance_depth, v.instance->depth);
   cx.initialized_variable = &v;

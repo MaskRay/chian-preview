@@ -15,4 +15,7 @@ int main() {
   printf("%d %d\n", int((char *)cast(s) - (char *)s), int((char *)cast_later(s) - (char *)s));
   printf("%d %d %d %d\n", Itself::is_complete, Itself::in_member, int(Itself::in_enum),
          Itself::Nested::in_member);
+  printf("%d %d %d %d %d\n", in_variable, in_default(), Holder().in_initializer, Holder().in_default(),
+         in_generic_lambda());
+  printf("%d %d %d %d %d\n", in_operator(), in_friend(), of_template(), of_conversion(), redeclared->first);
 }

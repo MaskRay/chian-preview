@@ -1524,11 +1524,14 @@ public:
   QualType va_list_type;
   Function *operator_new[2] = {}, *operator_delete[2] = {};
   uint32_t num_orders = 0;
-  // The order (see Symbol::order) of the function body that is being analyzed, which can be long after it was parsed.
-  // Set by checkBody() and withReader(). at_reader: use num_orders, as the parser is reading a waiting declaration.
-  // sees_all: in instances and outside of bodies, where all declarations count.
+  // The order (see Symbol::order) of the function body, initializer or default argument that is being analyzed, which
+  // can be long after it was parsed. at_reader: use num_orders, as the parser is reading a waiting declaration.
+  // sees_all: all declarations count, as in instances.
   static constexpr uint32_t sees_all = ~0u, at_reader = ~0u - 1;
   uint32_t seen_order = sees_all;
+  // Returns `seen_order` and Cx::order for an initializer or default argument of the declaration `t`, or sees_all if
+  // the place of `t` is unknown. `sees_class`: the classes around `t` are complete there.
+  uint32_t placeOf(const DeclTree &t, bool sees_class) const;
   // Whether `type`, a class or an array of a class, is still incomplete at seen_order, although the class has been
   // completed since. `has_bases`: compare with the opening brace, from which on the bases are known. Do not report an
   // error for this result: classes are sometimes completed earlier than in clang.
@@ -1541,7 +1544,7 @@ public:
       return false;
     const auto &c = as<Class>(*type->record);
     const ClassTree *const t = c.tree ? c.tree->definition : nullptr;
-    return t && !c.instance && !c.is_local &&
+    return t && !c.is_local &&
            (has_bases ? t->begin_order : t->end_order) > (seen_order == at_reader ? num_orders : seen_order);
   }
   // Names of member templates. In "x.name <", only these names can begin a list of template arguments.

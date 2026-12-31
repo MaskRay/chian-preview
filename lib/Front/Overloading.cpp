@@ -519,6 +519,9 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
     const Record *owner;
   };
   SmallVector<Entry> all;
+  // A class that ends behind a late body is incomplete there: "requires { f(x); }" must not use its conversions.
+  if (cx.errors->isQuiet() && u.endsLater(r.type))
+    return;
   const Identifier *const name = u.lookup.id_conversion;
   auto visit = [&](auto &self, const Record &c) -> void {
     SmallVector<Decl *> own;
