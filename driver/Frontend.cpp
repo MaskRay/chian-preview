@@ -592,6 +592,8 @@ public:
     for (size_t i = 0; i != std::size(names); ++i)
       if (r.roles & 1u << i)
         roles += (roles.empty() ? " [" : " ") + std::string(names[i]);
+    if (r.is_in_define)
+      roles += roles.empty() ? " [define" : " define";
     if (!roles.empty())
       roles += ']';
     printf("%s: %s -> %s%s%s\n", placeOf(r.loc).c_str(), std::string(r.name->name).c_str(), placeOf(r.declared).c_str(),

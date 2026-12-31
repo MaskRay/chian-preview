@@ -42,4 +42,5 @@ struct Deep { N8(N8(N8(N8()))) };
 // CHECK-NEXT: 14:34: x -> 6:16 [read] in 14:5
 // CHECK-NEXT: 16:9: N: macro definition from {{.*}}
 // CHECK-NEXT: 17:9: N8: macro definition from {{.*}}
+// CHECK-COUNT-8: 17:{{[0-9]+}}: N -> 16:9
 // CHECK-NEXT: 18:8: Deep: struct definition from 18:1 to 18:32

@@ -631,6 +631,22 @@ void References::addPreprocessing() {
   }
 }
 
+void References::addBodyNames() {
+  if (!u.preprocessing || u.preprocessing->spelled.empty())
+    return;
+  auto key = [](const PreprocessingRecord::Spelled &s) { return std::pair(s.at, s.name); };
+  OwnedVec<PreprocessingRecord::Spelled> names;
+  for (const PreprocessingRecord::Spelled &s : u.preprocessing->spelled)
+    names.push(s);
+  std::ranges::sort(names, {}, key);
+  const uint32_t num = found.size();
+  for (uint32_t i = 0; i != num; ++i) {
+    const Reference r = found[i];
+    for (const PreprocessingRecord::Spelled &s : std::ranges::equal_range(names, std::pair(r.loc, r.name), {}, key))
+      found.push({s.loc, r.declared, 0, r.name, 0, true});
+  }
+}
+
 // The constructors and conversions that were chosen, each in the innermost span around it.
 void References::addUnspelled(OwnedVec<Span> &spans) {
   OwnedVec<hir::Reference> calls;
@@ -775,6 +791,7 @@ void References::send() {
   for (const DeclTree *t : trees)
     base = t->base, walker.walk(t);
   addUnspelled(spans);
+  addBodyNames();
   auto key = [](const Reference &r) { return std::tuple(r.loc, r.declared, r.name); };
   // A type in front of several declarators is in the first function.
   std::ranges::stable_sort(found, {}, key);

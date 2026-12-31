@@ -101,6 +101,8 @@ class References {
   // `base`: what its extents count from. True if `e` calls an operator().
   bool addOperator(const ExprTree &e, uint32_t base);
 
+  // The references at invocations of macros, where the bodies have their names too.
+  void addBodyNames();
   // The definitions of macros, and the inclusions and skipped ranges to the client.
   void addPreprocessing();
 

@@ -76,6 +76,8 @@ void err(int q) {
       nothing);
 }
 #endif
+#define LAST d
+int last(void) { return LAST + LAST; }
 
 // CHECK: m.c:10:10: include to m.c:10:14 of g.h
 // CHECK-NEXT: m.c:11:10: include to m.c:11:14 of g.h
@@ -91,8 +93,11 @@ void err(int q) {
 // CHECK-NEXT: m.c:13:9: HDR: macro definition from m.c:13:9 to m.c:13:13
 // CHECK-NEXT: m.c:14:10: HDR -> m.c:13:9
 // CHECK-NEXT: m.c:15:9: A: macro definition from m.c:15:9 to m.c:15:11
+// What a body names is also where it is written, not only where the macro is used.
+// CHECK-NEXT: m.c:15:11: ONE -> g.h:3:9
 // CHECK-NEXT: m.c:16:9: F: macro definition from m.c:16:9 to m.c:16:14
 // CHECK-NEXT: m.c:17:9: HAS: macro definition from m.c:17:9 to m.c:17:22
+// CHECK-NEXT: m.c:17:21: A -> m.c:15:9
 // CHECK-NEXT: m.c:18:5: a: variable definition from m.c:18:1 to m.c:18:40
 // CHECK-NEXT: m.c:18:9: A -> m.c:15:9
 // CHECK-NEXT: m.c:18:13: F -> m.c:16:9
@@ -126,7 +131,9 @@ void err(int q) {
 // CHECK-NEXT: m.c:56:9: CAT: macro definition from m.c:56:9 to m.c:56:22
 // CHECK-NEXT: m.c:57:9: VAR: macro definition from m.c:57:9 to m.c:57:20
 // CHECK-NEXT: m.c:58:9: GET: macro definition from m.c:58:9 to m.c:58:22
+// CHECK-NEXT: m.c:58:21: d -> m.c:61:5 [define]
 // CHECK-NEXT: m.c:59:9: OUT: macro definition from m.c:59:9 to m.c:59:19
+// CHECK-NEXT: m.c:59:16: F -> m.c:16:9
 // CHECK-NEXT: m.c:60:9: GEN: macro definition from m.c:60:9 to m.c:60:37
 // CHECK-NEXT: m.c:61:5: d: variable definition from m.c:61:1 to m.c:61:5
 // CHECK-NEXT: m.c:61:8: e: variable definition from m.c:61:1 to m.c:61:8
@@ -155,6 +162,14 @@ void err(int q) {
 // CHECK-NEXT: m.c:68:33: OUT -> m.c:59:9 in m.c:64:6
 // CHECK-NEXT: m.c:68:37: OUT -> m.c:59:9 in m.c:64:6
 // CHECK-NEXT: m.c:68:41: made -> m.c:66:7 [read] in m.c:64:6
+// CHECK-NEXT: m.c:79:9: LAST: macro definition from m.c:79:9 to m.c:79:14
+// Once, however often the macro is used.
+// CHECK-NEXT: m.c:79:14: d -> m.c:61:5 [define]
+// CHECK-NEXT: m.c:80:5: last: function definition from m.c:80:1 to m.c:80:38
+// CHECK-NEXT: m.c:80:25: d -> m.c:61:5 [read] in m.c:80:5
+// CHECK-NEXT: m.c:80:25: LAST -> m.c:79:9 in m.c:80:5
+// CHECK-NEXT: m.c:80:32: d -> m.c:61:5 [read] in m.c:80:5
+// CHECK-NEXT: m.c:80:32: LAST -> m.c:79:9 in m.c:80:5
 // CHECK-NEXT: pre.h:1:9: PRE: macro definition from pre.h:1:9 to pre.h:1:13
 // CHECK-NEXT: g.h:2:9: G_H: macro definition from g.h:2:9 to g.h:2:9
 // CHECK-NEXT: g.h:3:9: ONE: macro definition from g.h:3:9 to g.h:3:13

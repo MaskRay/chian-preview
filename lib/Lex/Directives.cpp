@@ -158,7 +158,12 @@ void Preprocessor::define() {
 
 void Preprocessor::lexBody(Identifier &name, Macro &m) {
   m.is_lexed = true;
-  Lexer l(state, m.text, m.text_end, 0);
+  // For a PreprocessingRecord the tokens have places: the text is behind the name.
+  SourceLoc base = 0;
+  if (record)
+    if (const auto it = record->places.find(&m); it != record->places.end())
+      base = it->second + name.name.size();
+  Lexer l(state, m.text, m.text_end, base);
   l.in_directive = true;
   l.is_line_start = false;
   // The text has no location of its own.
@@ -191,7 +196,8 @@ void Preprocessor::lexBody(Identifier &name, Macro &m) {
   Tokens body;
   auto add = [&] {
     t.flags &= Token::LeadingSpace;
-    t.loc = 0;
+    if (t.loc)
+      t.flags |= Token::FromBody;
     if (t.is(Tok::Identifier))
       for (uint32_t i = 0; i != m.params.size(); ++i)
         if (m.params[i] == t.ident) {

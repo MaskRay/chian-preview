@@ -40,6 +40,10 @@ void Preprocessor::next(Token &t) {
       return;
     }
     t = *r.pos++;
+    if (t.has(Token::FromBody)) [[unlikely]] {
+      noteBodyToken(t, r.loc);
+      t.flags &= ~Token::FromBody, t.loc = 0;
+    }
     if (!t.loc)
       t.loc = r.loc;
     return;
@@ -195,12 +199,12 @@ void Preprocessor::substitute(const Macro &m, std::span<const Token> body, Argum
     bool is_first = true;
     for (Token item : items) {
       if (!t.is(Tok::Param) && !t.is(Tok::VAOpt))
-        item.flags &= Token::LeadingSpace;
+        item.flags &= Token::LeadingSpace | Token::FromBody;
       if (is_first && pastes) {
         paste(out.back(), item);
       } else {
         if (is_first)
-          item.flags = (item.flags & Token::NoExpand) | (t.flags & Token::LeadingSpace);
+          item.flags = (item.flags & (Token::NoExpand | Token::FromBody)) | (t.flags & Token::LeadingSpace);
         // From an argument it is no operator.
         out.push(item);
       }
@@ -264,6 +268,8 @@ bool Preprocessor::expand(Token &t) {
       const Token &b = m.body[0];
       if (m.body.size() == 1 && !(b.is(Tok::Identifier) && b.ident->macro)) {
         SourceLoc loc = t.loc;
+        if (b.has(Token::FromBody)) [[unlikely]]
+          noteBodyToken(b, loc);
         t = b;
         t.flags = flags;
         t.loc = loc;

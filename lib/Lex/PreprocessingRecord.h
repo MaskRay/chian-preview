@@ -26,6 +26,12 @@ struct PreprocessingRecord {
     SourceLoc first, last;
     const SourceText *file;
   };
+  // A name that a body of a macro has at `loc`, in the invocation whose name is at `at`.
+  struct Spelled {
+    SourceLoc at;
+    const Identifier *name;
+    SourceLoc loc;
+  };
   // What a conditional leaves out, from the directive in front of it to the one behind it.
   struct Skipped {
     SourceLoc first, last;
@@ -34,6 +40,7 @@ struct PreprocessingRecord {
   OwnedVec<Use> uses;
   OwnedVec<Include> includes;
   OwnedVec<Skipped> skipped;
+  OwnedVec<Spelled> spelled;
   // Where the macros are defined; those of the command line and of the compiler are not here.
   DenseMap<const Macro *, SourceLoc> places;
   // By the ")" of an invocation: the place of its name. The tokens of its body have the place of the ")".

@@ -164,6 +164,8 @@ private:
   void noteUse(const Identifier &name, SourceLoc loc);
   // With `record`: an invocation of a function-like macro, from its name to the ")".
   void noteInvocation(const Identifier &name, SourceLoc loc, SourceLoc end);
+  // With `record`: `t` of the body of a macro, whose tokens get the place `at`.
+  void noteBodyToken(const Token &t, SourceLoc at);
   // With `record`: the place in the output of a token of a replacement that has the place `loc`.
   SourceLoc noteArgument(SourceLoc loc);
 

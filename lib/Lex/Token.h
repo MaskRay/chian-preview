@@ -132,6 +132,8 @@ struct Token {
     Stringify = 8,
     // In the body of a macro: ## is after this token.
     PasteNext = 16,
+    // With a PreprocessingRecord: of the body of a macro, and has its place there.
+    FromBody = 32,
   };
   Tok kind;
   uint8_t flags;

@@ -108,6 +108,14 @@ inline void Preprocessor::emitToken(Token &t) {
 
 void Preprocessor::emit(Token t) { emitToken(t); }
 
+void Preprocessor::noteBodyToken(const Token &t, SourceLoc at) {
+  if (!t.is(Tok::Identifier))
+    return;
+  if (t.ident->macro)
+    noteUse(*t.ident, t.loc);
+  record->spelled.push({record->written(at), t.ident, t.loc});
+}
+
 SourceLoc Preprocessor::noteArgument(SourceLoc loc) {
   const SourceLoc at = record->written(loc);
   if (at != expansion_loc)

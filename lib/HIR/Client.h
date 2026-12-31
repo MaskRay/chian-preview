@@ -73,6 +73,8 @@ struct Reference {
   SourceLoc container = 0;
   const Identifier *name = nullptr;
   uint8_t roles = 0;
+  // `loc` is in a #define: where the name is written that an invocation gives this meaning. Without a container.
+  bool is_in_define = false;
 };
 
 // What the source declares.
