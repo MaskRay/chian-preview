@@ -304,10 +304,18 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
   const bool needs_values = kind == SpecialMember::DefaultConstructor && !u.since(LangOptions::CXX20);
   // What can throw is looked at when somebody asks: a default initializer or the operand of noexcept need not even fit.
   bool throws = false, is_open = kind == SpecialMember::DefaultConstructor && r.has_field_initializer;
+  // Whether a constructor of `r` is deleted for the destructor of a part. As in clang, a deleted destructor of a union
+  // member does not count if a member has a default initializer.
+  auto lacks_destructor = [&](const Record &m, const Field *field) {
+    if (!m.destructor || m.destructor->is_deleted)
+      return kind != SpecialMember::DefaultConstructor || !r.is_union || !r.has_field_initializer;
+    return !isAccessibleFrom(*m.destructor, r, field);
+  };
   visitSubobjects(r, kind, [&](const Record &m, const Field *field, bool is_mutable) {
     if (kind == SpecialMember::DefaultConstructor && field &&
         (r.is_union ? hasValueInside(*field) : hasInitializer(*field))) {
       is_trivial = false;
+      is_deleted |= lacks_destructor(m, field);
       return;
     }
     // The assignments of a lambda are deleted, but are still trivial with a const or a deleted part.
@@ -326,7 +334,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
       return;
     }
     if (!field && inheritedFor(f, m)) {
-      is_deleted |= !m.destructor || m.destructor->is_deleted || !isAccessibleFrom(*m.destructor, r, field);
+      is_deleted |= lacks_destructor(m, field);
       return;
     }
     const bool is_const_source = is_move ? field && isTopConst(field->type) : is_const && !is_mutable;
@@ -354,9 +362,8 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
     }
     is_constexpr &= g->is_constexpr || (g->is_trivial && !needs_values);
     // A constructor destroys what it has built when a later part throws.
-    if (kind != SpecialMember::Destructor && !is_assignment && !is_variant)
-      if (!m.destructor || m.destructor->is_deleted || !isAccessibleFrom(*m.destructor, r, field))
-        is_deleted = true;
+    if (kind != SpecialMember::Destructor && !is_assignment)
+      is_deleted |= lacks_destructor(m, field);
   });
   for (const Field *field : r.fields) {
     const QualType type = elementOf(field->type);

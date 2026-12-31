@@ -369,3 +369,24 @@ template <class T> concept FromNestedBraces = requires { T{{}}; };
 static_assert(!FromNestedBraces<Variadic> && FromNestedBraces<Better>);
 Better better{{}}, copied = {{}};
 } // namespace variadic_constructors
+
+// A deleted destructor of a part deletes the implicit default constructor, also for a part with an initializer.
+namespace parts_without_destructor {
+struct D {
+  ~D() = delete;
+};
+template <class T> concept DefaultInitialized = requires { new T; };
+struct Initialized {
+  D d = {};
+};
+union Variant {
+  int i;
+  D d;
+};
+union InitializedVariant {
+  int i = 1;
+  D d;
+};
+static_assert(DefaultInitialized<D> && !DefaultInitialized<Initialized>);
+static_assert(!DefaultInitialized<Variant> && DefaultInitialized<InitializedVariant>);
+} // namespace parts_without_destructor
