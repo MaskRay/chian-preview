@@ -1563,13 +1563,14 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
   if (type->kind == TypeKind::Atomic)
     type = type.element();
   const SmallVector<NodeId> items = listOf(cx, list);
+  if (type->isRecord() && (!u.nodes.requireComplete(cx, type, loc) || !u.classes.checkConcrete(cx, type, loc)))
+    return Bad;
+  if (!(type->isRecord() && type->record->is_aggregate) &&
+      std::ranges::any_of(items, [&](NodeId i) { return cx.node(i).is(NodeKind::Designator); }))
+    return cx.fail(loc,
+                   "initialization of non-aggregate type '" + u.print(type) + "' with a designated initializer list");
   if (type->isRecord()) {
-    if (!u.nodes.requireComplete(cx, type, loc) || !u.classes.checkConcrete(cx, type, loc))
-      return Bad;
     Record &r = *type->record;
-    if (!r.is_aggregate && std::ranges::any_of(items, [&](NodeId i) { return cx.node(i).is(NodeKind::Designator); }))
-      return cx.fail(loc,
-                     "initialization of non-aggregate type '" + u.print(type) + "' with a designated initializer list");
     const bool is_single =
         items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) && !cx.node(items[0]).is(NodeKind::Designator);
     if (is_single && r.is_aggregate && cx.typeOf(items[0])->isRecord() &&

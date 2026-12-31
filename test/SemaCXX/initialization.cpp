@@ -265,6 +265,11 @@ void f(bool b) {
 }
 struct Variadic { Variadic(int, ...); };
 Variadic designated = {.x = 1}; // expected-error {{initialization of non-aggregate type 'Variadic' with a designated initializer list}}
+int number = {.x = 1}; // expected-error {{initialization of non-aggregate type 'int' with a designated initializer list}}
+struct Converted { operator int() const; };
+struct OneInt { int n; };
+template <class T> concept FromDesignated = requires { T({.x = Converted()}); };
+static_assert(!FromDesignated<OneInt>);
 struct Self { double x; int y; };
 void takeSelf(const Self &);
 void notSelf(Self s) { takeSelf({.y = s}); } // expected-error {{no matching function for call to 'takeSelf'}}
