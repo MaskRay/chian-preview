@@ -59,10 +59,11 @@ static bool isLateClass(const hir::OutlineEntry &e, const OwnedVec<Token> &token
       return false;
   if (!p[1].is(Tok::LBrace) && !p[1].is(Tok::Colon))
     return false;
-  if (const Symbol *s = scope.findKnown(e.name))
-    return !s->is_hidden &&
-           (s->kind == SymbolKind::Class ||
-            (s->kind == SymbolKind::Template && as<TemplateTree>(s->tree)->pattern->kind == DeclTreeKind::Class));
+  if (const Symbol *s = scope.findKnown(e.name)) {
+    // A template with an error can have no pattern.
+    const DeclTree *const of = s->kind == SymbolKind::Template ? patternOf(*s) : nullptr;
+    return !s->is_hidden && (s->kind == SymbolKind::Class || (of && of->kind == DeclTreeKind::Class));
+  }
   const hir::Outline &o = scope.waiting->outline;
   const uint32_t link = o.find(e.name);
   if (!link)

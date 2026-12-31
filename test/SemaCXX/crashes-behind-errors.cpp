@@ -154,3 +154,5 @@ void f() { printf("", c); }
 // RUN: printf 'struct A { typedef T; };\nstruct B { typedef T; };\nstruct C : A, B { T t; };\n' > %t.untyped.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.untyped.cpp 2>/dev/null
 // A friend template that is truncated finds its class, which is no template.
 // RUN: printf 'struct A{template<>friend void A()' > %t.friend.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.friend.cpp 2>/dev/null
+// A concept with an error is a template without a pattern, which a class behind it looks up in a system header.
+// RUN: printf '# 1 "s.h" 1 3\ntemplate<>concept Any=Any}struct Any{};\n' > %t.concept.cpp && not lamvil++ -fno-clang -fsyntax-only -std=c++20 -ferror-limit=0 %t.concept.cpp 2>/dev/null
