@@ -749,6 +749,10 @@ bool Parser::checkUsing(const NameTree &n, const Token *at, const Token *word, b
 }
 
 std::string Parser::missingName(const NameTree &n, const char *what) {
+  // A template without arguments has no members to name, outside of its definition.
+  for (const NameTree *q = n.scope(); q; q = q->scope())
+    if (q->symbol && !q->has_args && targetOf(q->symbol)->kind == SymbolKind::Template)
+      return "use of class template '" + wordsOf(*q) + "' requires template arguments";
   return std::string("no ") + what + " named '" + wordsOf(n) + "'" + placeOf(n);
 }
 

@@ -1286,6 +1286,9 @@ Parser::ScopeRef Parser::scopeOf(const NameTree &n) {
     return s->tree ? scopeOf(*as<TypedefTree>(s->tree)->type, s->tree->base) : r;
   case SymbolKind::Class:
   case SymbolKind::Template: {
+    // Without arguments it is no class, outside of its definition: the analysis reports that.
+    if (s->kind == SymbolKind::Template && !n.has_args)
+      return r;
     ClassTree *tree = nullptr;
     if (s->kind == SymbolKind::Class) {
       tree = as<ClassTree>(s->tree);

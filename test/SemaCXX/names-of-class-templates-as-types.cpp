@@ -75,3 +75,19 @@ template int deduced_value<int>;
 template int deduced_value<long>; // expected-error {{type 'int' of explicit instantiation of 'deduced_value' does not match expected type 'long'}}
 template <class T> Any auto *const constrained = (T *)nullptr;
 template char *const constrained<char>;
+
+// Outside of its definition a template without arguments has no members either.
+template <class T> struct Scoped {
+  using type = T;
+  struct In {};
+  template <class U> using of = U;
+};
+Scoped::type scoped; // expected-error {{use of class template 'Scoped' requires template arguments}}
+Scoped::In inner; // expected-error {{use of class template 'Scoped' requires template arguments}}
+void qualified(typename Scoped::type); // expected-error {{use of class template 'Scoped' requires template arguments}}
+int size = sizeof(Scoped::type); // expected-error {{use of class template 'Scoped' requires template arguments}}
+int nested = sizeof(typename Scoped::type::type); // expected-error {{use of class template 'Scoped' requires template arguments}}
+int member_alias = sizeof(typename Scoped::template of<int>); // expected-error {{use of class template 'Scoped' requires template arguments}}
+void in_function() {
+  Scoped::type local; // expected-error {{use of class template 'Scoped' requires template arguments}}
+}
