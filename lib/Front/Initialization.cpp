@@ -316,7 +316,7 @@ NodeId Initialization::applyStandard(const Cx &cx, NodeId e, QualType to, Source
     if (!f || cx.failed())
       return cx.failed() ? Bad
                          : cx.fail(loc, "address of overloaded function does not match the type '" + u.print(to) + "'");
-    e = u.operators.addressOfFunction(cx, *f, cx.node(e).extra, loc);
+    e = u.operators.addressOfFunction(cx, *f, cx.node(e).extra, loc, u.overloading.overloadsOf(cx, e).naming);
     if (e == Bad)
       return Bad;
     throws = !u.types.has_noexcept_types && !to->isBool() && to.element().isNoexcept() && !u.decls.isNoexcept(*f);
@@ -550,7 +550,8 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
   if (cx.node(e).is(NodeKind::OverloadSet)) {
     if (target->isFunction()) {
       Function *f = u.overloading.functionOfType(cx, e, target);
-      if (!u.overloading.checkAddress(cx, *f, e, loc) || !u.operators.noteUse(cx, *f, loc))
+      if (!u.overloading.checkAddress(cx, *f, e, loc) ||
+          !u.operators.noteUse(cx, *f, loc, u.overloading.overloadsOf(cx, e).naming))
         return Bad;
       return u.nodes.cast(
           cx, u.nodes.add(cx, NodeKind::Decay, u.types.pointerTo(f->type), loc, u.nodes.reference(cx, f, loc)), type);
@@ -1940,7 +1941,7 @@ QualType Initialization::deduceAuto(const Cx &cx, QualType type, NodeId e, Sourc
         cx.fail(loc, "reference to overloaded function could not be resolved");
       return {};
     }
-    e = u.operators.functionValue(cx, *f, cx.node(e).extra, loc);
+    e = u.operators.functionValue(cx, *f, e, loc);
     if (e == Bad)
       return {};
   }
@@ -2056,7 +2057,8 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
           cx.fail(n.loc, "reference to overloaded function could not be resolved");
         return {};
       }
-      if (!u.decls.result(as<Fn>(*f), cx, n.loc))
+      if (!u.decls.result(as<Fn>(*f), cx, n.loc) ||
+          !u.operators.checkAccess(cx, *f, n.loc, u.overloading.overloadsOf(cx, e).naming))
         return {};
       if (!(n.extra & AddressTaken))
         return f->type;

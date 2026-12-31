@@ -175,7 +175,7 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
     Function *f = type->isMemberPointer() ? u.overloading.functionOfType(cx, e, type, /*is_any_class=*/true) : nullptr;
     if (!f)
       return invalid();
-    e = addressOfFunction(cx, *f, cx.node(e).extra, loc);
+    e = addressOfFunction(cx, *f, cx.node(e).extra, loc, u.overloading.overloadsOf(cx, e).naming);
     if (e == Bad)
       return Bad;
   }
@@ -237,7 +237,7 @@ NodeId Operators::reinterpretCast(const Cx &cx, NodeId e, QualType type, SourceL
     return Bad;
   if (cx.node(e).is(NodeKind::OverloadSet) && (type->isPointer() || type->isMemberPointer()))
     if (Function *f = u.overloading.functionOfType(cx, e, type, /*is_any_class=*/true))
-      e = addressOfFunction(cx, *f, cx.node(e).extra, loc);
+      e = addressOfFunction(cx, *f, cx.node(e).extra, loc, u.overloading.overloadsOf(cx, e).naming);
   e = resolveName(cx, e);
   if (e == Bad)
     return Bad;

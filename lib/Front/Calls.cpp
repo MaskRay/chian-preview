@@ -79,12 +79,12 @@ bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *
   return checkAccess(cx, f, loc, naming, object);
 }
 
-NodeId Operators::addressOfFunction(const Cx &cx, Function &f, unsigned flags, SourceLoc loc) {
+NodeId Operators::addressOfFunction(const Cx &cx, Function &f, unsigned flags, SourceLoc loc, const Record *naming) {
   if (f.is_deleted)
     return cx.fail(loc, "attempt to use a deleted function");
   if (f.function_kind == FunctionKind::Destructor)
     return cx.fail(loc, "taking the address of a destructor");
-  if (!noteUse(cx, f, loc))
+  if (!noteUse(cx, f, loc, naming))
     return Bad;
   if (f.parent && !f.is_static_member) {
     if ((flags & (AddressTaken | Qualified)) != (AddressTaken | Qualified) || (flags & Parenthesized))
@@ -94,10 +94,11 @@ NodeId Operators::addressOfFunction(const Cx &cx, Function &f, unsigned flags, S
   return u.nodes.add(cx, NodeKind::Decay, u.types.pointerTo(f.type), loc, u.nodes.reference(cx, &f, loc));
 }
 
-NodeId Operators::functionValue(const Cx &cx, Function &f, unsigned flags, SourceLoc loc) {
-  if (flags & AddressTaken)
-    return addressOfFunction(cx, f, flags, loc);
-  if (!noteUse(cx, f, loc))
+NodeId Operators::functionValue(const Cx &cx, Function &f, NodeId set, SourceLoc loc) {
+  const Record *const naming = u.overloading.overloadsOf(cx, set).naming;
+  if (const unsigned flags = cx.node(set).extra; flags & AddressTaken)
+    return addressOfFunction(cx, f, flags, loc, naming);
+  if (!noteUse(cx, f, loc, naming))
     return Bad;
   if (f.parent && (!f.is_static_member || f.hasExplicitObject()))
     return cx.fail(loc, "reference to non-static member function must be called");
@@ -123,7 +124,7 @@ NodeId Operators::resolveName(const Cx &cx, NodeId e) {
   if (const Overloads &o = u.overloads[uint32_t(n.b)]; o.decls.empty())
     return failUndeclared(cx, o, n.loc);
   if (Function *f = u.overloading.onlyFunction(cx, e))
-    return functionValue(cx, *f, n.extra, n.loc);
+    return functionValue(cx, *f, e, n.loc);
   return cx.failed() ? Bad
                      : cx.fail(n.loc, "reference to overloaded function could not be resolved; did you mean to call "
                                       "it?");
