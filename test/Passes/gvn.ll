@@ -273,7 +273,7 @@ define i32 @tbaa(ptr %0, ptr %1) {
 ; CHECK:         [[C:%.*]] = load i32, ptr %0
 ; CHECK:         call void @use(i32 [[C]])
 ; CHECK:         call void @use(i32 [[P]])
-define void @tbaa_join(ptr %0, float %1, i32 %2) {
+define void @tbaa_join(ptr %0, float %1, i32 %2, ptr %3) {
 entry:
   store i32 1, ptr %0, !tbaa !1
   br label %loop
@@ -285,7 +285,7 @@ first:
   %is = icmp eq i32 %b, %i
   br i1 %is, label %float, label %exit
 float:
-  store float %1, ptr %0, !tbaa !3
+  store float %1, ptr %3, !tbaa !3
   br label %loop
 int:
   store i32 %i, ptr %0, !tbaa !1
@@ -299,14 +299,14 @@ exit:
   ret void
 }
 
-; The store writes the upper half of what the load reads.
+; The store writes the upper half of what the load reads, whatever the types say.
 ; CHECK-LABEL: @overlap
 ; CHECK-COUNT-2: load i32, ptr %0
 define i32 @overlap(ptr %0) {
-  %a = load i32, ptr %0
+  %a = load i32, ptr %0, !tbaa !1
   %p = getelementptr i8, ptr %0, i64 2
-  store i16 0, ptr %p
-  %b = load i32, ptr %0
+  store i16 0, ptr %p, !tbaa !3
+  %b = load i32, ptr %0, !tbaa !1
   %c = mul i32 %a, %b
   ret i32 %c
 }
