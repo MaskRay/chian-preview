@@ -77,6 +77,12 @@ N unsigned top(u64 a) { return (a >> 20) & 0xfff; } N unsigned middle(u64 a) { r
 
 // The second result of a call or division, also with another width.
 N int quotient(int a, int b) { return a / b * 100 + a % b; }
+// One division, also if another block uses the results.
+// ROTATE-LABEL: <parts>:
+// ROTATE: idivl
+// ROTATE-NOT: idivl
+// ROTATE-LABEL: <sum_int>:
+N int parts(int a, int b, int *p) { int q = a / b, r = a % b; if (*p > 2) *p = q * 100 + r; return *p; }
 // Division by constants: multipliers of 31 to 33 and 63 to 65 bits, and powers of two.
 #define QUOTIENTS(T) N T sum_##T(T x) { return x / 3 + x / 7 * 3 + x / 10 * 5 + x % 14 * 7 + x / 8 * 9 + x % 2 * 11 + x / 641 * 13 + x / (T)-7 * 15; }
 typedef unsigned u32; QUOTIENTS(int) QUOTIENTS(u32) QUOTIENTS(long) QUOTIENTS(u64)
@@ -159,6 +165,7 @@ int main(void) {
   const int list[] = {36, 2, 42, 3, 0, 88, 2, 37, 0}; printf("%d %d %d\n", walk(list), walk(list + 5), walk(list + 7));
   printf("%ld %ld\n", (char *)behind((void *)zero, 3) - (char *)zero, behind_one((char *)zero, 9) - (char *)zero);
   vectors(); printf("%g %g\n", variadic(0, 9, 1., 1, 2., 2, 3., 3, 4., 4, 5., 5, 6., 6, 7., 7, 8., 8, 9., 9), variadic(1, 0)); printf("%g\n", library(-1.5, 2.5, 7));
+  int part = 1, part3 = 3; printf("%d %d\n", parts(-17, 5, &part), parts(-17, 5, &part3));
   printf("%d %d %d\n", quotient(-17, 5), quotient(100, 7), wide((__int128)5 << 64 | 3, 1l << 62)); printf("%d\n", word(0) == (long)__builtin_thread_pointer()); printf("%lu %ld %ld %d %d %d %d\n", largest(3), scaled(3), shifted(3), choose(0), choose(1), choose9(2), choose9(3));
   for (int i = 0; i < 64; i += 7) for (int k = -1; k < 2; k++) { u64 x = (1ul << i) + k; printf("%d %d %u %lu %ld %ld\n", sum_int(x), sum_int(-x), sum_u32(x), sum_u64(x), sum_long(x), sum_long(-x)); }
   struct Bytes b; short zeros[52]; clear(zeros); printf("%d %d\n", zeros[0], zeros[51]); fill(&b, 0x81); unsigned h = 0; for (int i = 0; i < 45; i++) h = h * 31 + b.c[i]; printf("%u\n", h);

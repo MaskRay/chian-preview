@@ -582,9 +582,6 @@ void InstructionSelector::emitPhis(BlockId b) {
 
 void InstructionSelector::selectBlock(BlockId b) {
   uint32_t number = block_of[b], writes = 0, num_blocks = out->blocks.size();
-  // The later one of two divisions of the same numbers takes the other result
-  // of the first.
-  OwnedVec<OpId> divisions;
   for (OpId op : f->ops(b)) {
     const Op &def = (*f)[op];
     epoch[op] = writes;
@@ -592,16 +589,6 @@ void InstructionSelector::selectBlock(BlockId b) {
       writes += m.calls[def.extra].writes || m.calls[def.extra].kind >= Intrinsic::AtomicLoad;
     else
       writes += def.opc == Opcode::Store || (def.opc == Opcode::Load && def.flags & Volatile);
-    if (def.opc < Opcode::UDiv || def.opc > Opcode::SRem || isConstant((*f)[f->operand(op, 1)].opc) || isWide(op))
-      continue;
-    for (OpId d : divisions) {
-      Opcode other = (*f)[d].opc;
-      if (f->operand(d, 0) == f->operand(op, 0) && f->operand(d, 1) == f->operand(op, 1) && other != def.opc &&
-          (other == Opcode::SDiv || other == Opcode::SRem) == (def.opc == Opcode::SDiv || def.opc == Opcode::SRem))
-        division_of[op] = d;
-    }
-    if (division_of[op] == OpId::None)
-      divisions.push(op);
   }
   beginBlock(b);
   groups.clear();
@@ -761,7 +748,9 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
   }
   // Known before the first block is compiled, which is the last one.
   has_freeze = false;
-  for (BlockId b : rpo)
+  OwnedVec<OpId> divisions;
+  for (BlockId b : rpo) {
+    divisions.clear();
     for (OpId op : f->ops(b)) {
       const Op &def = (*f)[op];
       has_freeze |= def.opc == Opcode::Freeze;
@@ -771,7 +760,20 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
       out->has_dynamic_stack |= def.opc == Opcode::Call
                                     ? m.calls[def.extra].kind == Intrinsic::StackRestore
                                     : def.opc == Opcode::Alloca && (b != BlockId(0) || isDynamicAlloca(op));
+      // The later one of two divisions of the same numbers takes the other
+      // result of the first.
+      if (def.opc < Opcode::UDiv || def.opc > Opcode::SRem || isConstant((*f)[f->operand(op, 1)].opc) || isWide(op))
+        continue;
+      for (OpId d : divisions) {
+        Opcode other = (*f)[d].opc;
+        if (f->operand(d, 0) == f->operand(op, 0) && f->operand(d, 1) == f->operand(op, 1) && other != def.opc &&
+            (other == Opcode::SDiv || other == Opcode::SRem) == (def.opc == Opcode::SDiv || def.opc == Opcode::SRem))
+          division_of[op] = d;
+      }
+      if (division_of[op] == OpId::None)
+        divisions.push(op);
     }
+  }
   for (uint32_t j = rpo.size(); j-- && !failed();)
     selectBlock(rpo[j]);
   if (!failed())
