@@ -5,87 +5,496 @@
 namespace lamvil {
 // Names and numbers of DWARF 5.
 enum : uint8_t {
+  tag_array_type = 0x01,
+  tag_enumeration_type = 0x04,
+  tag_formal_parameter = 0x05,
+  tag_lexical_block = 0x0b,
+  tag_member = 0x0d,
+  tag_pointer_type = 0x0f,
   tag_compile_unit = 0x11,
+  tag_structure_type = 0x13,
+  tag_subroutine_type = 0x15,
+  tag_union_type = 0x17,
+  tag_unspecified_parameters = 0x18,
+  tag_subrange_type = 0x21,
+  tag_base_type = 0x24,
+  tag_const_type = 0x26,
+  tag_enumerator = 0x28,
   tag_subprogram = 0x2e,
+  tag_variable = 0x34,
+  tag_volatile_type = 0x35,
+  tag_restrict_type = 0x37,
+  tag_atomic_type = 0x47,
+};
+enum : uint16_t {
+  at_location = 0x02,
   at_name = 0x03,
+  at_byte_size = 0x0b,
+  at_bit_size = 0x0d,
   at_stmt_list = 0x10,
   at_low_pc = 0x11,
   at_high_pc = 0x12,
   at_language = 0x13,
   at_comp_dir = 0x1b,
+  at_const_value = 0x1c,
   at_producer = 0x25,
+  at_prototyped = 0x27,
+  at_artificial = 0x34,
+  at_count = 0x37,
+  at_data_member_location = 0x38,
   at_decl_file = 0x3a,
   at_decl_line = 0x3b,
+  at_declaration = 0x3c,
+  at_encoding = 0x3e,
   at_external = 0x3f,
+  at_frame_base = 0x40,
+  at_type = 0x49,
   at_ranges = 0x55,
+  at_data_bit_offset = 0x6b,
   at_linkage_name = 0x6e,
   at_addr_base = 0x73,
+  at_rnglists_base = 0x74,
+  at_gnu_vector = 0x2107,
+};
+enum : uint8_t {
   form_addr = 0x01,
   form_data2 = 0x05,
   form_string = 0x08,
+  form_data1 = 0x0b,
+  form_sdata = 0x0d,
   form_udata = 0x0f,
+  form_ref4 = 0x13,
   form_sec_offset = 0x17,
+  form_exprloc = 0x18,
   form_flag_present = 0x19,
   form_addrx = 0x1b,
+  form_rnglistx = 0x23,
   rle_end_of_list = 0,
+  rle_base_addressx = 1,
   rle_startx_length = 3,
+  rle_offset_pair = 4,
+  op_deref = 0x06,
+  op_const8u = 0x0e,
+  op_reg0 = 0x50,
+  op_fbreg = 0x91,
+  op_addrx = 0xa1,
+  op_gnu_push_tls_address = 0xe0,
   ut_compile = 1,
 };
+// The size of the headers of .debug_addr and .debug_rnglists, and of the unit.
+constexpr uint32_t address_header = 8, range_header = 12;
 
-namespace {
-// Writes the entries of .debug_info. Those with the same attributes and forms share an abbreviation.
+using Entry = DebugEntry;
+
+// By kind.
+static constexpr uint8_t tags[] = {
+    tag_compile_unit,     tag_base_type,     tag_pointer_type,     tag_const_type,
+    tag_volatile_type,    tag_restrict_type, tag_atomic_type,      tag_array_type,
+    tag_array_type,       tag_subrange_type, tag_subroutine_type,  tag_unspecified_parameters,
+    tag_structure_type,   tag_union_type,    tag_enumeration_type, tag_enumerator,
+    tag_member,           tag_member,        tag_subprogram,       tag_lexical_block,
+    tag_formal_parameter, tag_variable,
+};
+static_assert(std::size(tags) == Entry::Variable + 1);
+// By EncodingTy. DWARF has no complex integers.
+static constexpr uint8_t encodings[] = {0x05, 0x07, 0x06, 0x08, 0x02, 0x04, 0x03, 0x80};
+static_assert(std::size(encodings) == Entry::ComplexInt + 1);
+
+// Entries with the same attributes and forms share an abbreviation.
 class DebugInfoWriter {
-  ElfWriter::Section &info;
+  ElfObjectWriter &object;
+  ModuleInfo &m;
+  const uint32_t abbrev_section, address_section;
+  ElfWriter::Section &info, &addresses;
   ByteWriter &abbrevs;
+
   // The abbreviation of the current entry without its number and end, and the values of the attributes.
   ByteWriter shape, values;
   // Fixup::offset is one in `values`.
   SmallVector<Fixup, 2> value_relocs;
+  // Offsets in `values`, and the entries whose offsets belong there.
+  SmallVector<std::pair<uint32_t, uint32_t>, 2> value_references;
   std::unordered_map<std::string, uint32_t> codes;
 
   ByteWriter &add(uint16_t attribute, uint8_t form) {
     shape.uleb(attribute), shape.uleb(form);
     return values;
   }
-
-public:
-  DebugInfoWriter(ElfWriter::Section &info, ByteWriter &abbrevs) : info(info), abbrevs(abbrevs) {}
-
   void begin(uint8_t tag, bool has_children) {
     shape.bytes.clear(), values.bytes.clear();
     shape.uleb(tag), shape.u8(has_children);
     value_relocs.clear();
+    value_references.clear();
   }
   void string(uint16_t attribute, std::string_view s) { add(attribute, form_string).string(s); }
   void number(uint16_t attribute, uint64_t v) { add(attribute, form_udata).uleb(v); }
-  void data2(uint16_t attribute, uint16_t v) { add(attribute, form_data2).u16(v); }
   void flag(uint16_t attribute) { add(attribute, form_flag_present); }
   // `index`: in .debug_addr.
   void address(uint16_t attribute, uint32_t index) { add(attribute, form_addrx).uleb(index); }
-  void noAddress(uint16_t attribute) { add(attribute, form_addr).u64(0); }
   void sectionOffset(uint16_t attribute, uint32_t section, uint32_t offset) {
     ByteWriter &out = add(attribute, form_sec_offset);
     value_relocs.push_back({out.size(), ElfWriter::first_section_symbol + section, offset, Reloc::Abs32});
     out.u32(0);
   }
-  void end() {
-    const std::string key(reinterpret_cast<const char *>(shape.bytes.begin()), shape.size());
-    auto [it, is_new] = codes.try_emplace(key, codes.size() + 1);
-    if (is_new) {
-      abbrevs.uleb(it->second);
-      abbrevs.append(shape.bytes.begin(), shape.size());
-      abbrevs.u16(0);
-    }
-    ByteWriter &out = info.content;
-    out.uleb(it->second);
-    for (const Fixup &x : value_relocs)
-      info.relocate(out.size() + x.offset, x.symbol, x.addend, x.type);
-    out.append(values.bytes.begin(), values.size());
+  void reference(uint16_t attribute, uint32_t entry) {
+    ByteWriter &out = add(attribute, form_ref4);
+    value_references.push_back({out.size(), entry});
+    out.u32(0);
   }
-  // After the last child of an entry.
-  void endChildren() { info.content.u8(0); }
+  void expression(uint16_t attribute, const ByteWriter &e) {
+    ByteWriter &out = add(attribute, form_exprloc);
+    out.uleb(e.size());
+    out.append(e.bytes.begin(), e.size());
+  }
+  void end();
+
+  // The tree, by index in ModuleInfo::debug_entries; 0 is none.
+  OwnedVec<uint32_t> first_child, next_sibling;
+  OwnedVec<bool> is_needed;
+  OwnedVec<uint32_t> worklist;
+  // Where the entry is in .debug_info.
+  OwnedVec<uint32_t> offsets;
+  // Offsets in .debug_info, and the entries whose offsets belong there.
+  std::vector<std::pair<uint32_t, uint32_t>> references;
+  // Index + 1 of a function in `sequences`, and of a variable in `variables`.
+  OwnedVec<uint32_t> sequence_of, place_of;
+  // By symbol: whether this file has the variable.
+  OwnedVec<bool> is_defined;
+
+  // The code of the blocks. A list is a cycle that `last_range` enters at its end.
+  struct Range {
+    uint32_t begin, end, next;
+  };
+  OwnedVec<Range> ranges;
+  OwnedVec<uint32_t> last_range;
+  // What is in .debug_rnglists behind the header and the offsets of the lists.
+  ByteWriter range_lists;
+  OwnedVec<uint32_t> range_offsets;
+  uint32_t num_addresses = 0;
+
+  uint32_t addAddress(uint32_t symbol, int64_t addend) {
+    addresses.relocate(addresses.content.size(), symbol, addend, Reloc::Abs64);
+    addresses.content.u64(0);
+    return num_addresses++;
+  }
+  void findRanges();
+  void need(uint32_t entry) {
+    if (entry && !std::exchange(is_needed[entry], true))
+      worklist.push(entry);
+  }
+  void findNeeded();
+  bool declares(uint32_t block) const;
+  void writeUnit(uint32_t line_section, uint32_t range_section);
+  void writeFunction(uint32_t sequence);
+  void writeBlock(uint32_t entry, uint32_t sequence);
+  void writeVariable(uint32_t entry);
+  void writeEntry(uint32_t entry);
+  // `sequence`: that of the function around it.
+  void writeChildren(uint32_t entry, uint32_t sequence);
+
+public:
+  DebugInfoWriter(ElfObjectWriter &object, uint32_t info_section, uint32_t abbrev_section, uint32_t address_section)
+      : object(object), m(object.m), abbrev_section(abbrev_section), address_section(address_section),
+        info(object.section(info_section)), addresses(object.section(address_section)),
+        abbrevs(object.section(abbrev_section).content) {}
+  void run(uint32_t line_section, uint32_t range_section);
 };
-} // namespace
+
+void DebugInfoWriter::end() {
+  const std::string key(reinterpret_cast<const char *>(shape.bytes.begin()), shape.size());
+  auto [it, is_new] = codes.try_emplace(key, codes.size() + 1);
+  if (is_new) {
+    abbrevs.uleb(it->second);
+    abbrevs.append(shape.bytes.begin(), shape.size());
+    abbrevs.u16(0);
+  }
+  ByteWriter &out = info.content;
+  out.uleb(it->second);
+  for (const Fixup &x : value_relocs)
+    info.relocate(out.size() + x.offset, x.symbol, x.addend, x.type);
+  for (const auto &[offset, entry] : value_references)
+    references.push_back({out.size() + offset, entry});
+  out.append(values.bytes.begin(), values.size());
+}
+
+// Each row belongs to its block and those around it.
+void DebugInfoWriter::findRanges() {
+  ranges.push({});
+  last_range.assign(m.debug_entries.size(), 0);
+  for (const auto &s : object.sequences)
+    for (uint32_t i = s.first_row, e = s.first_row + s.num_rows; i != e; ++i) {
+      const uint32_t begin = object.rows[i].offset, end = i + 1 != e ? object.rows[i + 1].offset : s.size;
+      if (begin == end)
+        continue;
+      for (uint32_t b = object.rows[i].scope; b && m.debug_entries[b].kind == Entry::Block;
+           b = m.debug_entries[b].parent) {
+        uint32_t &last = last_range[b];
+        if (last && ranges[last].end == begin) {
+          ranges[last].end = end;
+          continue;
+        }
+        const uint32_t first = last ? ranges[last].next : ranges.size();
+        const uint32_t r = ranges.push({begin, end, first});
+        if (last)
+          ranges[last].next = r;
+        last = r;
+      }
+    }
+}
+
+// Functions with code and variables that the file defines are written, and what they lead to.
+void DebugInfoWriter::findNeeded() {
+  const uint32_t num_entries = m.debug_entries.size();
+  first_child.assign(num_entries, 0);
+  next_sibling.assign(num_entries, 0);
+  is_needed.assign(num_entries, false);
+  offsets.assign(num_entries, 0);
+  sequence_of.assign(num_entries, 0);
+  place_of.assign(num_entries, 0);
+  is_defined.assign(m.symbols.size(), false);
+  for (const Definition &d : m.definitions)
+    is_defined[d.symbol] = d.kind == Definition::Variable;
+  for (uint32_t i = num_entries; i-- > 1;)
+    next_sibling[i] = std::exchange(first_child[m.debug_entries[i].parent], i);
+  for (uint32_t i = 0; i != object.sequences.size(); ++i) {
+    const auto &s = object.sequences[i];
+    const uint32_t entry = m.subprograms[s.subprogram].entry;
+    if (entry)
+      sequence_of[entry] = i + 1, need(entry);
+    for (uint32_t j = s.first_variable; j != s.first_variable + s.num_variables; ++j)
+      place_of[object.variables[j].variable] = j + 1;
+  }
+  if (num_entries)
+    for (uint32_t i = first_child[0]; i; i = next_sibling[i])
+      if (const Entry &e = m.debug_entries[i]; e.kind == Entry::Variable && is_defined[e.value - 1])
+        need(i);
+  while (!worklist.empty()) {
+    const uint32_t i = worklist.pop();
+    const Entry &e = m.debug_entries[i];
+    need(e.type);
+    if (e.kind == Entry::Range && !(e.flags & Entry::HasValue))
+      need(e.extra);
+    for (uint32_t c = first_child[i]; c; c = next_sibling[c])
+      if (m.debug_entries[c].kind != Entry::Block || last_range[c])
+        need(c);
+  }
+}
+
+void DebugInfoWriter::writeUnit(uint32_t line_section, uint32_t range_section) {
+  const SourceFile &file = m.files[m.unit.file];
+  begin(tag_compile_unit, /*has_children=*/true);
+  string(at_producer, m.unit.producer);
+  add(at_language, form_data2).u16(m.unit.language);
+  string(at_name, file.name);
+  string(at_comp_dir, file.dir);
+  sectionOffset(at_stmt_list, line_section, 0);
+  // The bases come before the first attribute that is an index.
+  sectionOffset(at_addr_base, address_section, address_header);
+  if (!object.sequences.empty()) {
+    sectionOffset(at_rnglists_base, range_section, range_header);
+    add(at_low_pc, form_addr).u64(0);
+    add(at_ranges, form_rnglistx).uleb(0);
+    range_offsets.push(range_lists.size());
+    for (uint32_t i = 0; i != object.sequences.size(); ++i)
+      range_lists.u8(rle_startx_length), range_lists.uleb(i), range_lists.uleb(object.sequences[i].size);
+    range_lists.u8(rle_end_of_list);
+  }
+  end();
+}
+
+void DebugInfoWriter::writeFunction(uint32_t sequence) {
+  const auto &s = object.sequences[sequence];
+  const Subprogram &p = m.subprograms[s.subprogram];
+  const Entry *e = p.entry ? &m.debug_entries[p.entry] : nullptr;
+  const bool has_children = e && first_child[p.entry];
+  begin(tag_subprogram, has_children);
+  string(at_name, p.name);
+  if (!p.linkage_name.empty())
+    string(at_linkage_name, p.linkage_name);
+  number(at_decl_file, object.file_number[p.file]);
+  number(at_decl_line, p.line);
+  if (e && e->type)
+    reference(at_type, e->type);
+  if (e && e->flags & Entry::HasPrototype)
+    flag(at_prototyped);
+  address(at_low_pc, sequence);
+  number(at_high_pc, s.size);
+  if (s.num_variables) {
+    ByteWriter base;
+    base.u8(op_reg0 + (m.target.isAArch64() ? 29 : dwarf_rbp));
+    expression(at_frame_base, base);
+  }
+  if (p.is_external)
+    flag(at_external);
+  end();
+  if (has_children)
+    writeChildren(p.entry, sequence);
+}
+
+// Whether something other than blocks is directly in it.
+bool DebugInfoWriter::declares(uint32_t block) const {
+  for (uint32_t c = first_child[block]; c; c = next_sibling[c])
+    if (m.debug_entries[c].kind != Entry::Block)
+      return true;
+  return false;
+}
+
+void DebugInfoWriter::writeBlock(uint32_t entry, uint32_t sequence) {
+  begin(tag_lexical_block, /*has_children=*/true);
+  add(at_ranges, form_rnglistx).uleb(range_offsets.size());
+  end();
+  range_offsets.push(range_lists.size());
+  range_lists.u8(rle_base_addressx), range_lists.uleb(sequence);
+  for (uint32_t last = last_range[entry], r = last;;) {
+    r = ranges[r].next;
+    range_lists.u8(rle_offset_pair), range_lists.uleb(ranges[r].begin), range_lists.uleb(ranges[r].end);
+    if (r == last)
+      break;
+  }
+  range_lists.u8(rle_end_of_list);
+  writeChildren(entry, sequence);
+}
+
+void DebugInfoWriter::writeVariable(uint32_t entry) {
+  const Entry &e = m.debug_entries[entry];
+  if (e.line)
+    number(at_decl_file, object.file_number[e.file]), number(at_decl_line, e.line);
+  ByteWriter location;
+  const uint32_t symbol = e.value - 1;
+  const bool has_address = e.value && is_defined[symbol],
+             is_tls = has_address && m.symbols[symbol].tls != TLSModel::None;
+  if (is_tls) {
+    location.u8(op_const8u), location.u64(0), location.u8(op_gnu_push_tls_address);
+  } else if (has_address) {
+    location.u8(op_addrx), location.uleb(addAddress(symbol, 0));
+  } else if (place_of[entry]) {
+    const VariablePlace &p = object.variables[place_of[entry] - 1];
+    location.u8(op_fbreg), location.sleb(p.offset);
+    if (p.is_indirect)
+      location.u8(op_deref);
+  }
+  if (location.size())
+    expression(at_location, location);
+  if (is_tls)
+    value_relocs.push_back({values.size() - location.size() + 1, symbol, 0, Reloc::DTPOFF64});
+}
+
+void DebugInfoWriter::writeEntry(uint32_t entry) {
+  const Entry &e = m.debug_entries[entry];
+  offsets[entry] = info.content.size();
+  begin(tags[e.kind], first_child[entry]);
+  if (!e.name.empty())
+    string(at_name, e.name);
+  if (e.type)
+    reference(at_type, e.type);
+  switch (e.kind) {
+  case Entry::Base:
+    number(at_byte_size, e.value);
+    add(at_encoding, form_data1).u8(encodings[e.extra]);
+    break;
+  case Entry::Vector:
+    flag(at_gnu_vector);
+    break;
+  case Entry::Range:
+    if (e.flags & Entry::HasValue)
+      number(at_count, e.value);
+    else if (e.extra)
+      reference(at_count, e.extra);
+    break;
+  case Entry::Struct:
+  case Entry::Union:
+  case Entry::Enum:
+    if (!(e.flags & Entry::Declaration))
+      number(at_byte_size, e.value);
+    break;
+  case Entry::Enumerator:
+    if (e.extra)
+      number(at_const_value, e.value);
+    else
+      add(at_const_value, form_sdata).sleb(e.value);
+    break;
+  case Entry::Field:
+    number(at_data_member_location, e.value);
+    break;
+  case Entry::BitField:
+    number(at_data_bit_offset, e.value);
+    number(at_bit_size, e.extra);
+    break;
+  case Entry::Parameter:
+  case Entry::Variable:
+    writeVariable(entry);
+    break;
+  default:
+    break;
+  }
+  constexpr std::pair<Entry::FlagTy, uint16_t> flags[] = {{Entry::Artificial, at_artificial},
+                                                          {Entry::Declaration, at_declaration},
+                                                          {Entry::External, at_external},
+                                                          {Entry::HasPrototype, at_prototyped}};
+  for (const auto &[bit, attribute] : flags)
+    if (e.flags & bit)
+      flag(attribute);
+  end();
+  if (first_child[entry])
+    writeChildren(entry, 0);
+}
+
+void DebugInfoWriter::writeChildren(uint32_t entry, uint32_t sequence) {
+  // What is in a block without declarations is in the one around it.
+  auto visit = [&](auto &self, uint32_t parent) -> void {
+    for (uint32_t c = first_child[parent]; c; c = next_sibling[c]) {
+      if (!is_needed[c])
+        continue;
+      const Entry::KindTy kind = m.debug_entries[c].kind;
+      if (kind == Entry::Function)
+        writeFunction(sequence_of[c] - 1);
+      else if (kind != Entry::Block)
+        writeEntry(c);
+      else if (declares(c))
+        writeBlock(c, sequence);
+      else
+        self(self, c);
+    }
+  };
+  visit(visit, entry);
+  info.content.u8(0);
+}
+
+void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section) {
+  findRanges();
+  findNeeded();
+
+  ByteWriter &a = addresses.content;
+  a.u32(0), a.u16(5), a.u8(8), a.u8(0);
+  // Function i of `sequences` has address i.
+  for (const auto &s : object.sequences)
+    addAddress(ElfWriter::first_section_symbol + s.section, s.offset);
+
+  ByteWriter &d = info.content;
+  d.u32(0), d.u16(5), d.u8(ut_compile), d.u8(8);
+  info.relocate(d.size(), ElfWriter::first_section_symbol + abbrev_section, 0, Reloc::Abs32);
+  d.u32(0);
+  writeUnit(line_section, range_section);
+  for (uint32_t i = 0; i != object.sequences.size(); ++i)
+    if (!m.subprograms[object.sequences[i].subprogram].entry)
+      writeFunction(i);
+  if (m.debug_entries.empty())
+    d.u8(0);
+  else
+    writeChildren(0, 0);
+  d.set32(0, d.size() - 4);
+  for (const auto &[offset, entry] : references)
+    d.set32(offset, offsets[entry]);
+  abbrevs.u8(0);
+  a.set32(0, a.size() - 4);
+
+  ByteWriter &r = object.section(range_section).content;
+  const uint32_t num_lists = range_offsets.size();
+  r.u32(4 * num_lists + range_lists.size() + range_header - 4), r.u16(5), r.u8(8), r.u8(0), r.u32(num_lists);
+  for (uint32_t offset : range_offsets)
+    r.u32(4 * num_lists + offset);
+  r.append(range_lists.bytes.begin(), range_lists.size());
+}
 
 void ElfObjectWriter::writeDebugInfo() {
   // All sections first: a new one moves the others.
@@ -96,59 +505,6 @@ void ElfObjectWriter::writeDebugInfo() {
   const uint32_t addresses = elf.getSection(".debug_addr", SHT_PROGBITS, 0);
   const uint32_t info = elf.getSection(".debug_info", SHT_PROGBITS, 0);
   writeLineTable(lines, line_strings);
-
-  // Function i of `sequences` has address i.
-  ByteWriter &a = section(addresses).content;
-  a.u32(0), a.u16(5), a.u8(8), a.u8(0);
-  const uint32_t address_base = a.size();
-  for (const LineSequence &s : sequences) {
-    section(addresses).relocate(a.size(), ElfWriter::first_section_symbol + s.section, s.offset, Reloc::Abs64);
-    a.u64(0);
-  }
-  a.set32(0, a.size() - 4);
-
-  ByteWriter &r = section(ranges).content;
-  r.u32(0), r.u16(5), r.u8(8), r.u8(0), r.u32(0);
-  const uint32_t unit_ranges = r.size();
-  for (uint32_t i = 0; i != sequences.size(); ++i)
-    r.u8(rle_startx_length), r.uleb(i), r.uleb(sequences[i].size);
-  r.u8(rle_end_of_list);
-  r.set32(0, r.size() - 4);
-
-  ByteWriter &d = section(info).content;
-  d.u32(0), d.u16(5), d.u8(ut_compile), d.u8(8);
-  section(info).relocate(d.size(), ElfWriter::first_section_symbol + abbrevs, 0, Reloc::Abs32);
-  d.u32(0);
-  DebugInfoWriter w(section(info), section(abbrevs).content);
-  const SourceFile &file = m.files[m.unit.file];
-  w.begin(tag_compile_unit, /*has_children=*/true);
-  w.string(at_producer, m.unit.producer);
-  w.data2(at_language, m.unit.language);
-  w.string(at_name, file.name);
-  w.string(at_comp_dir, file.dir);
-  w.sectionOffset(at_stmt_list, lines, 0);
-  // Before the first attribute that is an index.
-  w.sectionOffset(at_addr_base, addresses, address_base);
-  w.noAddress(at_low_pc);
-  w.sectionOffset(at_ranges, ranges, unit_ranges);
-  w.end();
-  for (uint32_t i = 0; i != sequences.size(); ++i) {
-    const LineSequence &s = sequences[i];
-    const Subprogram &p = m.subprograms[s.subprogram];
-    w.begin(tag_subprogram, /*has_children=*/false);
-    w.string(at_name, p.name);
-    if (!p.linkage_name.empty())
-      w.string(at_linkage_name, p.linkage_name);
-    w.number(at_decl_file, s.first_row);
-    w.number(at_decl_line, p.line);
-    w.address(at_low_pc, i);
-    w.number(at_high_pc, s.size);
-    if (p.is_external)
-      w.flag(at_external);
-    w.end();
-  }
-  w.endChildren();
-  section(abbrevs).content.u8(0);
-  d.set32(0, d.size() - 4);
+  DebugInfoWriter(*this, info, abbrevs, addresses).run(lines, ranges);
 }
 } // namespace lamvil

@@ -68,6 +68,8 @@ struct SourceFile {
 // Attachment::loc is the index of one of these.
 struct SourceLocation {
   uint32_t file, line, column;
+  // The Function or Block in ModuleInfo::debug_entries, or 0.
+  uint32_t scope = 0;
 };
 struct Subprogram {
   std::string_view name, linkage_name;
@@ -75,6 +77,55 @@ struct Subprogram {
   // The line of the opening brace.
   uint32_t scope_line;
   bool is_external;
+  // Index in ModuleInfo::debug_entries, or 0.
+  uint32_t entry = 0;
+};
+// Types, variables and their scopes, as debuggers see them: a tree in ModuleInfo::debug_entries. Number 0 is the unit,
+// or void as a type.
+struct DebugEntry {
+  enum KindTy : uint8_t {
+    Unit,
+    // value: the size; extra: an EncodingTy.
+    Base,
+    Pointer,
+    Const,
+    Volatile,
+    Restrict,
+    Atomic,
+    // Their children are Ranges, the outermost first.
+    Array,
+    Vector,
+    // value: with HasValue the number of elements; extra: otherwise the variable that has it, or 0.
+    Range,
+    // type: the result. The children are Parameters and an Ellipsis.
+    FunctionType,
+    Ellipsis,
+    // value: the size.
+    Struct,
+    Union,
+    Enum,
+    // value: the constant; extra: whether it has no sign.
+    Enumerator,
+    // value: the offset in bytes.
+    Field,
+    // value: the offset in bits; extra: their number.
+    BitField,
+    // Name and place are those of the Subprogram that refers to it. type: the result.
+    Function,
+    // A block with declarations of its own.
+    Block,
+    // value: the number of the symbol + 1, or 0 for a local one.
+    Parameter,
+    Variable,
+  } kind;
+  enum EncodingTy : uint8_t { Signed, Unsigned, SignedChar, UnsignedChar, Bool, Float, Complex, ComplexInt };
+  enum FlagTy : uint8_t { Artificial = 1, Declaration = 2, External = 4, HasPrototype = 8, HasValue = 16 };
+  uint8_t flags = 0;
+  uint32_t parent = 0, type = 0, extra = 0;
+  // Of variables and parameters; line 0: not known.
+  uint32_t file = 0, line = 0;
+  std::string_view name = {};
+  uint64_t value = 0;
 };
 struct CompileUnit {
   std::string_view producer;

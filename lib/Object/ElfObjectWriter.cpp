@@ -268,7 +268,7 @@ ByteWriter ElfObjectWriter::finish(std::string &error) {
       addAlias(d, error);
   if (eh_frame != ~0u)
     section(eh_frame).content.align(8);
-  if (m.unit.dwarf_version && !sequences.empty())
+  if (m.unit.dwarf_version && (!sequences.empty() || !m.debug_entries.empty()))
     writeDebugInfo();
   if (!m.ident.empty()) {
     Section &s = section(elf.getSection(".comment", SHT_PROGBITS, SHF_MERGE | SHF_STRINGS, 1));

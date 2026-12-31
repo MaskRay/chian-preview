@@ -431,6 +431,8 @@ public:
   OwnedVec<SourceFile> files;
   OwnedVec<SourceLocation> locations;
   OwnedVec<Subprogram> subprograms;
+  // Empty, or begins with the unit.
+  OwnedVec<DebugEntry> debug_entries;
 
   ModuleInfo() { abis.push({}); }
   TypeId getIntType(uint32_t bits);
@@ -461,13 +463,13 @@ using BlockRange = std::span<const BlockId>;
 struct DebugRecord {
   // None or an erased op: not known.
   OpId value;
-  // Index of what the bridge knows, and a location as in Attachment.
+  // Index in ModuleInfo::debug_entries, or of what the bridge knows, and a location as in Attachment.
   uint32_t variable, loc;
   // Bits of the variable; size 0: all of them, whose number is not known.
   uint32_t fragment_begin, fragment_size;
   // The fragment is in memory at `value` for the whole function.
   bool is_address;
-  // The value is the address of the fragment.
+  // The value is the address of the fragment, or with is_address that of a pointer to it.
   bool is_indirect;
   bool is_erased;
   // Added to `value`.
@@ -844,6 +846,7 @@ public:
   // Places of debug records: after an op, or at the start of a block if the op
   // is None or a phi.
   bool hasRecords() const { return !records.empty(); }
+  std::span<const DebugRecord> allRecords() const { return {records.begin(), records.size()}; }
   void addRecord(const DebugRecord &r, OpId after, BlockId b);
   // A list for forEachRecord and copyRecords; it stays valid if the op is moved
   // or erased.

@@ -215,7 +215,7 @@ void Lowering::defineHelper(uint32_t symbol, const Function &f,
   info.no_inline = !options.opt_level;
   info.has_unwind_table = true;
   info.is_discardable = false;
-  info.subprogram = subprogramOf(f, symbol);
+  info.subprogram = subprogramOf(f, symbol, empty_body);
   funcs.emplace_back().setArena(arena);
   lower(info, funcs.back());
   funcs.back().index = m.symbols[symbol].function = m.functions.push(info);

@@ -6,8 +6,9 @@ namespace {
 // Tells files of other builds apart as long as a changed struct has a new size.
 constexpr uint64_t magic = [] {
   uint64_t h = 0x6e61696863;
-  for (size_t size : {sizeof(Op), sizeof(TypeInfo), sizeof(CallInfo), sizeof(SymbolInfo), sizeof(FunctionInfo),
-                      sizeof(ABIInfo), sizeof(Definition), sizeof(Func), size_t(Intrinsic::Strncmp)})
+  for (size_t size :
+       {sizeof(Op), sizeof(TypeInfo), sizeof(CallInfo), sizeof(SymbolInfo), sizeof(FunctionInfo), sizeof(ABIInfo),
+        sizeof(Definition), sizeof(Func), sizeof(DebugEntry), size_t(Intrinsic::Strncmp)})
     h = h * 1000003 + size;
   return h;
 }();
@@ -95,7 +96,7 @@ template <class V> static void visit(V &v, ModuleInfo &m, std::vector<Func> &fun
   v(m.types), v(m.fields), v(m.calls), v(m.symbols), v(m.data_relocs), v(m.functions), v(m.abis), v(m.params);
   v(m.tbaa_types), v(m.tbaa_fields), v(m.tbaa_tags), v(m.errno_tag);
   v(m.definitions), v(m.comdats), v(m.structors), v(m.required_symbols), v(m.source_name), v(m.ident);
-  v(m.unit), v(m.files), v(m.locations), v(m.subprograms);
+  v(m.unit), v(m.files), v(m.locations), v(m.subprograms), v(m.debug_entries);
   for (SymbolInfo &s : m.symbols)
     v(s.name), v.data(s.data, s.size);
   auto visit_reason = [&](const char *&reason) {
@@ -118,6 +119,8 @@ template <class V> static void visit(V &v, ModuleInfo &m, std::vector<Func> &fun
     v(f.dir), v(f.name);
   for (Subprogram &s : m.subprograms)
     v(s.name), v(s.linkage_name);
+  for (DebugEntry &e : m.debug_entries)
+    v(e.name);
   for (Func &f : functions)
     f.forEachMember(v);
 }

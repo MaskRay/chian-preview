@@ -243,8 +243,13 @@ class FunctionLowering {
 
   void moveTo(SourceLoc to) {
     if (l.has_debug_info && to)
-      loc = l.locationId(to);
+      loc = l.locationId(to, scopeEntry(scope));
   }
+  // The number of a scope in ModuleInfo::debug_entries, or 0 without debug info.
+  uint32_t function_entry = 0;
+  uint32_t scopeEntry(uint32_t s) const { return function_entry ? l.debug->scopeEntry(s) : 0; }
+  // Says that `v` is in its slot for the whole function.
+  void recordVariable(const Variable &v);
   // The ops belong to a node until the end of the scope.
   class AtNode {
     FunctionLowering &fl;

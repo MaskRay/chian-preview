@@ -262,11 +262,15 @@ void FunctionLowering::prologue() {
     const Variable *const p = passed[i].variable;
     const bool is_used = p && (p->name || p == fn.this_param || p->is_object || fn.is_defaulted || fn.inherited() ||
                                body.coroutine || (p->type->isRecord() && p->type->record->isDestroyedByCallee()));
-    if (!is_used)
+    if (!is_used) {
+      if (p && function_entry)
+        l.addDebugVariable(*p, function_entry, ~0u);
       continue;
+    }
     const Variable &v = *p;
     if (passed[i].type) {
       addParameter(v, passed[i].type, passed[i].info, passed[i].first_arg);
+      recordVariable(v);
       continue;
     }
     OpId arg = OpId(passed[i].first_arg);
@@ -275,7 +279,30 @@ void FunctionLowering::prologue() {
     else
       arg = v.type->isBool() ? isNotZero(arg, v.type) : append(Opcode::Trunc, l.valueType(v.type), 0, {arg});
     store({{slotOf(v), 0}, v.type, alignOfSlot(v)}, arg);
+    recordVariable(v);
   }
+}
+
+void FunctionLowering::recordVariable(const Variable &v) {
+  const uint32_t entry = function_entry ? l.addDebugVariable(v, scopeEntry(scope), ~0u) : 0;
+  // Passes do not keep records right yet: optimized code only has the names.
+  if (l.options.opt_level || block == BlockId::None)
+    return;
+  OpId slot = slotOf(v);
+  const Op &def = f[slot];
+  const bool is_object = def.opc == Opcode::Alloca ? !def.numOperands() && (def.flags & AlignMask) <= 4
+                                                   : def.opc == Opcode::Arg && def.flags & ByVal;
+  // Also without debug info, as the code does not depend on it.
+  if (!is_object) {
+    const OpId address = std::exchange(slot, newSlot(l.ptr, 8));
+    storeValue(address, slot, 8);
+  }
+  if (!entry)
+    return;
+  DebugRecord r{};
+  r.value = slot, r.variable = entry, r.loc = loc;
+  r.is_address = true, r.is_indirect = !is_object;
+  f.addRecord(r, f.last(block), block);
 }
 
 // The end of the body.
@@ -332,6 +359,8 @@ void FunctionLowering::limitExceptions() {
 }
 
 void FunctionLowering::run(const CoroutineFrame *coroutine) {
+  if (info.subprogram != ~0u)
+    function_entry = m.subprograms[info.subprogram].entry;
   prologue();
   limitExceptions();
   if (!fn.passesParametersOn())

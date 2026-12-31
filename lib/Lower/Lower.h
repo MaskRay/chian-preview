@@ -6,6 +6,7 @@
 #include "HIR/Layout.h"
 #include "HIR/VTable.h"
 #include "Lex/Diagnostics.h"
+#include "Lower/DebugInfo.h"
 #include "Lower/Globals.h"
 #include "Support/DenseMap.h"
 #include "Support/IdTable.h"
@@ -158,9 +159,10 @@ class Lowering final : public Client {
   bool defineTables();
 
   // Locations have the numbers of ModuleInfo::locations.
-  DenseMap<SourceLoc, uint32_t> location_ids;
-  // The last locationId() and its result.
-  SourceLoc last_loc = 0;
+  // By scope << 32 | SourceLoc.
+  DenseMap<uint64_t, uint32_t> location_ids;
+  // The key of the last locationId() and its result.
+  uint64_t last_loc = 0;
   uint32_t last_location = 0;
   // The path of the last fileId() and its result.
   std::string_view last_path;
@@ -208,6 +210,8 @@ public:
   const LowerOptions &options;
   const SourceManager &sources;
   bool has_debug_info = false;
+  // Null without types and variables.
+  std::unique_ptr<DebugInfo> debug;
   bool contracts = options.contracts;
   // Where the functions that initialize variables begin in ModuleInfo::structors.
   uint32_t first_initializer = ~0u;
@@ -228,9 +232,11 @@ public:
 
   // Before the first function.
   void describeSource(std::string_view path, std::string_view directory, uint32_t language);
-  uint32_t locationId(SourceLoc loc);
+  // `scope`: SourceLocation::scope.
+  uint32_t locationId(SourceLoc loc, uint32_t scope);
   // Index in ModuleInfo::subprograms, or ~0 without -g.
-  uint32_t subprogramOf(const Function &f, uint32_t symbol);
+  uint32_t subprogramOf(const Function &f, uint32_t symbol, const Body &body);
+  uint32_t addDebugVariable(const Variable &v, uint32_t scope, uint32_t symbol);
 
   void fail(std::string_view reason) {
     if (unsupported.empty())

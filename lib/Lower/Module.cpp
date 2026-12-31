@@ -395,6 +395,8 @@ void Lowering::lowerVariable(const Variable &v, const Function *function) {
   if (function && !options.is_cxx)
     g.name = arena.save(std::string(nameOf(*function)) + "." + std::string(nameOf(v)));
   defined_symbols.push(symbol);
+  if (debug && (!function || debug->isOpen(function)))
+    addDebugVariable(v, function ? debug->scopeEntry(v.local_scope) : 0, symbol);
 }
 
 // Returns false if it is not known what it stands for.
@@ -509,7 +511,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   g.section = arena.save(f.attrs.rare->section);
   g.align = f.attrs.align ? std::countr_zero(f.attrs.align) : 0;
   FunctionInfo info{};
-  info.subprogram = subprogramOf(f, symbol);
+  info.subprogram = subprogramOf(f, symbol, body);
   const DataLinkage linkage = linkageOf(f);
   // What only this file declares is not in others, unless they include it.
   info.is_local = linkage == DataLinkage::Internal ||
@@ -549,6 +551,8 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   funcs.emplace_back().setArena(arena);
   lowerFunction(*this, f, body, variant, info, funcs.back(), body.coroutine ? &frame : nullptr);
   funcs.back().index = m.symbols[symbol].function = m.functions.push(info);
+  if (debug)
+    debug->finishFunction();
   while (!pending_statics.empty()) {
     const Variable *v = pending_statics.back();
     pending_statics.pop_back();
@@ -578,26 +582,32 @@ void Lowering::describeSource(std::string_view path, std::string_view directory,
   last_path = m.files[0].name;
   file_ids.findOrAdd(std::hash<std::string_view>()(path), 0, [](uint32_t) { return false; });
   m.unit = {"lamvil", 0, uint16_t(language), 5};
+  // C++ has only lines and names of functions.
+  if (!options.is_cxx) {
+    m.debug_entries.push({.kind = DebugEntry::Unit});
+    debug = std::make_unique<DebugInfo>(m, arena);
+  }
 }
 
-uint32_t Lowering::locationId(SourceLoc loc) {
+uint32_t Lowering::locationId(SourceLoc loc, uint32_t scope) {
   // The tokens of one macro expansion are one place, or the line table gets a row for each argument.
   loc = sources.shown(loc);
-  if (loc == last_loc)
+  const uint64_t key = uint64_t(scope) << 32 | loc;
+  if (key == last_loc)
     return last_location;
-  auto [it, is_new] = location_ids.try_emplace(loc, m.locations.size());
+  auto [it, is_new] = location_ids.try_emplace(key, m.locations.size());
   if (is_new) {
     const PresumedLoc p = sources.presumed(loc);
-    m.locations.push({fileId(p.file), p.line, p.column});
+    m.locations.push({fileId(p.file), p.line, p.column, scope});
   }
-  last_loc = loc;
+  last_loc = key;
   return last_location = it->second;
 }
 
-uint32_t Lowering::subprogramOf(const Function &f, uint32_t symbol) {
+uint32_t Lowering::subprogramOf(const Function &f, uint32_t symbol, const Body &body) {
   if (!has_debug_info)
     return ~0u;
-  const PresumedLoc at = sources.presumed(f.loc), body = sources.presumed(f.body_loc);
+  const PresumedLoc at = sources.presumed(f.loc), start = sources.presumed(f.body_loc);
   Subprogram p{};
   // Conversion functions and members of unnamed classes have none.
   p.name = f.name ? arena.save(f.name->name) : globals[symbol].name;
@@ -608,9 +618,16 @@ uint32_t Lowering::subprogramOf(const Function &f, uint32_t symbol) {
   }
   if (options.is_cxx || !f.attrs.rare->asm_name.empty())
     p.linkage_name = globals[symbol].name;
-  p.file = fileId(at.file), p.line = at.line, p.scope_line = body.line;
+  p.file = fileId(at.file), p.line = at.line, p.scope_line = start.line;
   p.is_external = linkageOf(f) != DataLinkage::Internal;
+  if (debug)
+    p.entry = debug->addFunction(f, body);
   return m.subprograms.push(p);
+}
+
+uint32_t Lowering::addDebugVariable(const Variable &v, uint32_t scope, uint32_t symbol) {
+  const PresumedLoc at = sources.presumed(v.loc);
+  return debug->addVariable(v, scope, symbol, fileId(at.file), at.line);
 }
 
 //===----------------------------------------------------------------------===//
@@ -697,6 +714,8 @@ void Lowering::finish(const TranslationUnit &unit) {
   for (uint32_t s : defined_symbols)
     addDefinition(s);
   findUses();
+  if (debug)
+    debug->finish();
 }
 
 void Lowering::addDefinition(uint32_t symbol) {

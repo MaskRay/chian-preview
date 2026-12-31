@@ -152,6 +152,7 @@ void FunctionLowering::declare(const Node &n) {
   } else if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !has_labels) {
     beginLifetime(slotOf(v));
   }
+  recordVariable(v);
   requireBlock();
   if (l.options.is_cxx && !isVariable(v.type) && needsDestructor(v.type))
     pushDestroy(v.type, {slotOf(v), 0}, true, &v);

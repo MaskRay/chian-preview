@@ -67,6 +67,15 @@ struct MJumpTable {
 // of the function.
 enum : uint32_t { first_constant_symbol = 1u << 29, first_table_symbol = 2u << 29 };
 
+// A variable of ModuleInfo::debug_entries that is in the frame for the whole function.
+struct VariablePlace {
+  uint32_t variable;
+  // From the frame pointer.
+  int32_t offset;
+  // A pointer to the variable is there.
+  bool is_indirect;
+};
+
 struct FunctionCode : EHTables {
   OwnedVec<uint8_t> bytes;
   // By offset, like the events.
@@ -77,13 +86,14 @@ struct FunctionCode : EHTables {
   // relative to their table.
   OwnedVec<MJumpTable> jump_tables;
   OwnedVec<uint32_t> table_targets;
+  OwnedVec<VariablePlace> variables;
   // The largest alignment of an offset.
   uint32_t align = 1;
 
   void clear() {
     pads.clear(), actions.clear(), catch_types.clear(), filters.clear();
     bytes.clear(), fixups.clear(), events.clear();
-    constants.clear(), jump_tables.clear(), table_targets.clear();
+    constants.clear(), jump_tables.clear(), table_targets.clear(), variables.clear();
     align = 1;
   }
 };

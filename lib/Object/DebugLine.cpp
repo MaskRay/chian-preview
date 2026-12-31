@@ -29,24 +29,28 @@ void ElfObjectWriter::addLines(const FunctionInfo &info, uint32_t text, uint64_t
                                const FunctionCode &code) {
   if (info.subprogram == ~0u || !m.unit.dwarf_version)
     return;
-  LineSequence s{text, code.bytes.size(), offset, info.subprogram, rows.size(), 0, 0};
+  LineSequence s{
+      text, code.bytes.size(), offset, info.subprogram, rows.size(), 0, 0, variables.size(), code.variables.size()};
+  for (const VariablePlace &v : code.variables)
+    variables.push(v);
   bool has_body = false;
   for (const CodeEvent &x : code.events) {
     if (x.kind != CodeEvent::Loc)
       continue;
-    uint32_t loc = x.value;
+    uint32_t loc = x.value, outer = x.value;
     while (loc >= Func::first_inlined_loc)
       loc = f.inlined_locs[loc - Func::first_inlined_loc].loc;
+    while (outer >= Func::first_inlined_loc)
+      outer = f.inlined_calls[f.inlined_locs[outer - Func::first_inlined_loc].call];
     // Without a location, the code belongs to the line before.
     if (!loc || !m.locations[loc].line)
       continue;
     if (!has_body)
       s.body_row = rows.size();
     has_body = true;
-    if (rows.size() != s.first_row && rows.back().offset == x.offset)
-      rows.back().location = loc;
-    else
-      rows.push({x.offset, loc});
+    if (rows.size() == s.first_row || rows.back().offset != x.offset)
+      rows.push({x.offset, 0, 0});
+    rows.back().location = loc, rows.back().scope = m.locations[outer].scope;
   }
   if (!has_body)
     s.body_row = ~0u;
@@ -76,7 +80,7 @@ void ElfObjectWriter::writeLineTable(uint32_t line_section, uint32_t strings) {
     out.u8(num_operands);
 
   // Directory 0 and file 0 are those of the unit.
-  OwnedVec<uint32_t> file_order, file_number, dir_of, dirs;
+  OwnedVec<uint32_t> file_order, dir_of, dirs;
   file_order.push(m.unit.file);
   for (uint32_t i = 0; i != m.files.size(); ++i)
     if (i != m.unit.file)
@@ -152,6 +156,10 @@ void ElfObjectWriter::writeLineTable(uint32_t line_section, uint32_t strings) {
       add_row(0, file_number[p.file], p.scope_line, 0);
     for (uint32_t i = s.first_row; i != s.first_row + s.num_rows; ++i) {
       const SourceLocation &loc = m.locations[rows[i].location];
+      // Another scope on the same line.
+      if (i != s.first_row && i != s.body_row && file == file_number[loc.file] && line == loc.line &&
+          column == loc.column)
+        continue;
       if (i == s.body_row)
         out.u8(lns_set_prologue_end);
       add_row(rows[i].offset, file_number[loc.file], loc.line, loc.column);
@@ -160,8 +168,4 @@ void ElfObjectWriter::writeLineTable(uint32_t line_section, uint32_t strings) {
     out.u8(0), out.uleb(1), out.u8(lne_end_sequence);
   }
   out.set32(0, out.size() - 4);
-
-  // .debug_info numbers files in the same way.
-  for (LineSequence &s : sequences)
-    s.first_row = file_number[m.subprograms[s.subprogram].file];
 }

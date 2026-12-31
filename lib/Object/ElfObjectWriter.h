@@ -43,9 +43,12 @@ private:
   // memory: a symbol and an offset.
   Fixup indirectReference(uint32_t symbol);
 
-  // Lines.
+  // Lines and debug info.
+  friend class DebugInfoWriter;
   struct Row {
     uint32_t offset, location;
+    // That of the function which has the code: SourceLocation::scope of the outermost inlined call, or of the location.
+    uint32_t scope;
   };
   struct LineSequence {
     uint32_t section, size;
@@ -55,12 +58,17 @@ private:
     uint32_t first_row, num_rows;
     // Index of the first row after the prologue.
     uint32_t body_row;
+    // Slice of variables.
+    uint32_t first_variable, num_variables;
   };
   void addLines(const FunctionInfo &info, uint32_t text, uint64_t offset, const Func &f, const FunctionCode &code);
   void writeDebugInfo();
   void writeLineTable(uint32_t line_section, uint32_t strings);
   OwnedVec<Row> rows;
   OwnedVec<LineSequence> sequences;
+  OwnedVec<VariablePlace> variables;
+  // By index in ModuleInfo::files: the number in the line table.
+  OwnedVec<uint32_t> file_number;
 
   ElfWriter elf;
   // By index in ModuleInfo::comdats; ~0 is none yet.

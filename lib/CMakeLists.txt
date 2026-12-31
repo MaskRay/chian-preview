@@ -90,6 +90,7 @@ add_library(lamvil-lower STATIC
   Lower/Coroutines.cpp
   Lower/Exceptions.cpp
   Lower/Expressions.cpp
+  Lower/DebugInfo.cpp
   Lower/Function.cpp
   Lower/Module.cpp
   Lower/Runtime.cpp
