@@ -13,6 +13,13 @@
 // RUN: not lamvil++ -fno-clang -x c++ -c c.c 2>&1 | FileCheck %s --check-prefix=CXX
 // CXX: c.c:1:[[#]]: error:
 
+// clang, which explains errors, reads standard input again.
+// RUN: echo 'int f = x;' | not lamvil -x c -c - -o in.o 2>&1 | FileCheck %s --check-prefix=INPUT
+// RUN: not lamvil -x c -fsyntax-only - < d.cc 2>&1 | FileCheck %s --check-prefix=INPUT
+// INPUT: <stdin>:1:{{.*}} error:
+// RUN: echo 'int g = __LINE__;' | lamvil -E -x c - | FileCheck %s --check-prefix=PIPE
+// PIPE: int g = 1;
+
 // The dependency file names the output of the user.
 // RUN: lamvil -c -MD a.c -o x.o && FileCheck %s --check-prefix=DEP < x.d
 // DEP: x.o: a.c

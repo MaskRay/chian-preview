@@ -91,10 +91,18 @@ class Driver {
   // False at the second attempt, for a function that the direct generator has to compile.
   bool uses_vectors = true;
   TempDir temp;
+  // Where standard input begins if a source is read from it.
+  off_t input_start = -1;
 
   int fail(const std::string &message) const {
     fprintf(stderr, "lamvil: error: %s\n", message.c_str());
     return 1;
+  }
+  // Makes standard input a file, which each attempt and clang can read from the start.
+  int keepInput();
+  void rewindInput() const {
+    if (input_start >= 0)
+      lseek(STDIN_FILENO, input_start, SEEK_SET);
   }
   // `messages`: a file for its stderr.
   int runProcess(const Args &args, double *ms = nullptr, const char *messages = nullptr) const;
@@ -222,8 +230,28 @@ static bool isClangOnly(std::string_view arg) {
          isOneOf(arg, {"-m32", "-mllvm", "-mx32", "-m16", "-S", "-pg", "-fno-use-init-array", "-fdebug-types-section"});
 }
 
+int Driver::keepInput() {
+  input_start = lseek(STDIN_FILENO, 0, SEEK_CUR);
+  if (input_start >= 0)
+    return 0;
+  FILE *const f = tmpfile();
+  if (!f)
+    return fail(std::string("cannot create a temporary file: ") + strerror(errno));
+  char buffer[1 << 14];
+  ssize_t n;
+  while ((n = read(STDIN_FILENO, buffer, sizeof buffer)) > 0)
+    fwrite(buffer, 1, n, f);
+  if (n < 0 || fflush(f) || ferror(f) || dup2(fileno(f), STDIN_FILENO) < 0)
+    return fail(std::string("cannot read standard input: ") + strerror(errno));
+  fclose(f);
+  input_start = 0;
+  rewindInput();
+  return 0;
+}
+
 // Returns the exit code; a signal gives 128 + its number.
 int Driver::runProcess(const Args &args, double *ms, const char *messages) const {
+  rewindInput();
   std::vector<char *> argv;
   for (const std::string &arg : args) {
     argv.push_back(const_cast<char *>(arg.c_str()));
@@ -404,6 +432,7 @@ static std::string replaceExtension(std::string_view file, std::string_view exte
 }
 
 int Driver::compileSource(size_t n, const std::string &object) {
+  rewindInput();
   lamvil::Report report(sources[n], report_file);
   auto give_up = [&](const std::string &reason) {
     if (no_clang)
@@ -614,6 +643,9 @@ int Driver::runClang() const {
 int Driver::run() {
   if (sources.empty() || is_other_action)
     return runClang();
+  if (std::ranges::find(sources, "-") != sources.end())
+    if (const int code = keepInput())
+      return code;
   if (is_preprocessing)
     return sources.size() == 1 ? preprocess() : runClang();
   // Without a fallback there is no output that is silently not lamvil's.
