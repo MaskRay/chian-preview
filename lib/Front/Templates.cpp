@@ -305,7 +305,7 @@ Tmpl &Templates::templateFor(const Cx &cx, TemplateTree &tree, const Env *env, D
   Attributes attrs;
   u.type_trees.tagsOf(cx, pattern->attributes(), attrs);
   t.abi_tags = attrs.abi_tags;
-  t.visibility = attrs.visibility ? attrs.visibility : pattern->visibility;
+  t.visibility = attrs.visibility || classAround(scope) ? attrs.visibility : pattern->visibility;
   return t;
 }
 
@@ -2203,12 +2203,12 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
       return u.lookup.find(cx, *name, found) && !found.empty() ? targetOf(found[0]) : nullptr;
     return tree.primary ? targetOf(u.lookup.entityOf(cx, *tree.primary)) : nullptr;
   };
-  auto specialized = [&](const Instance *&instance) -> Instance & {
+  auto specialized = [&](const Instance *&instance, bool has_visibility = false) {
     if (!instance)
       instance = createInstance(cx, nullptr, {});
     auto &i = const_cast<Instance &>(*instance);
     i.is_explicit_specialization = true;
-    return i;
+    i.has_visibility |= has_visibility;
   };
   if (!tree.pattern || tree.pattern->kind == DeclTreeKind::Template) {
     cx.unsupported(loc, "explicit specialization of a member template");
@@ -2288,7 +2288,7 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     }
     if (!u.decls.specializeAttributes(cx, *f, *own, g.attributes(), loc))
       return nullptr;
-    specialized(f->instance);
+    specialized(f->instance, f->attrs.own_visibility);
     f->tree = own->tree, f->merged = own->merged, f->env = own->env, f->frame = own->frame;
     if (f->frame)
       f->frame->function = f;
@@ -2329,7 +2329,7 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
       return fail("explicit specialization of '" + std::string(v->name->name) + "' after instantiation");
     if (!u.decls.typed(*v) || !u.decls.specializeAttributes(cx, *v, *own, g.attributes(), loc))
       return nullptr;
-    specialized(v->instance);
+    specialized(v->instance, v->attrs.own_visibility);
     v->tree = &g, v->merged = nullptr, v->env = cx.env, v->type = own->type;
     // Its initializer is in the class.
     if (const Class *c = classAround(v->scope))
@@ -2371,7 +2371,7 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
       own->attrs.visibility = attrs.visibility;
   }
   own->instance = createInstance(cx, &t, known);
-  specialized(own->instance);
+  specialized(own->instance, own->attrs.own_visibility);
   own->tmpl = &t, own->name = t.name, own->scope = t.scope, own->access = t.access;
   own->is_static_member = classAround(t.scope) != nullptr;
   const bool is_internal = !own->is_static_member && g.specifiers && g.specifiers->storage == Storage::Static;
@@ -2384,12 +2384,14 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
   return own;
 }
 
-void Templates::noteExplicitInstantiation(Entity &e, bool is_extern) {
+void Templates::noteExplicitInstantiation(Entity &e, bool is_extern, uint8_t visibility) {
   if (e.instance && e.instance->is_explicit_specialization)
     return;
   if (!e.instance)
     e.instance = u.arena.create<Instance>();
   auto &i = const_cast<Instance &>(*e.instance);
+  if (visibility)
+    e.attrs.visibility = e.attrs.own_visibility = visibility, i.has_visibility = true;
   i.is_explicit_instantiation = true;
   i.is_extern = is_extern;
   if (!is_extern) {
@@ -2474,6 +2476,12 @@ bool Templates::checkAgain(const Cx &cx, const Instance *i, const std::string &n
                                   : "duplicate explicit instantiation of '" + name + "'");
 }
 
+uint8_t Templates::visibilityIn(const Cx &cx, const DeclTree &d) {
+  Attributes attrs;
+  u.type_trees.tagsOf(cx, d.attributes(), attrs);
+  return attrs.visibility;
+}
+
 bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
   // The names of what is instantiated can be private.
   Cx cx = outer;
@@ -2493,6 +2501,9 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
       return true;
     if (!checkAgain(cx, &i, std::string(c.name->name) + (i.from ? print(i.args) : ""), tree.is_extern, loc))
       return false;
+    // That of a second declaration does not count.
+    if (const uint8_t visibility = i.is_explicit_instantiation ? 0 : visibilityIn(cx, tree))
+      c.visibility = visibility, c.visibility_limits = 0, i.has_visibility = true;
     i.is_explicit_instantiation = true;
     i.is_extern = tree.is_extern;
     // What is read late can be in the middle of a class that this one needs.
@@ -2540,7 +2551,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     if (!checkAgain(cx, f->instance, nameOf(u, *f), tree.is_extern, loc))
       return false;
     if (!f->is_deleted)
-      noteExplicitInstantiation(*f, tree.is_extern);
+      noteExplicitInstantiation(*f, tree.is_extern, visibilityIn(cx, *d));
     if (!f->is_deleted && !tree.is_extern)
       u.instantiated.push({f, loc});
     return true;
@@ -2580,7 +2591,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
                   std::string(v->name->name) + (v->instance && v->instance->from ? print(v->instance->args) : ""),
                   tree.is_extern, loc))
     return false;
-  noteExplicitInstantiation(*v, tree.is_extern);
+  noteExplicitInstantiation(*v, tree.is_extern, visibilityIn(cx, *d));
   if (!tree.is_extern)
     u.instantiated.push({v, loc});
   return true;

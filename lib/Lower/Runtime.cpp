@@ -61,13 +61,23 @@ DataLinkage Lowering::linkageOf(const Entity &e) {
   return e.is_linkonce ? DataLinkage::LinkOnce : DataLinkage::Strong;
 }
 
-Visibility Lowering::visibilityOf(const Entity &e) const {
-  const Function *const f = options.hides_inlines && e.kind == DeclKind::Function ? as<Function>(&e) : nullptr;
+Visibility Lowering::visibilityWith(uint8_t limits, bool is_definition) const {
+  // What another file defines can have a visibility that no attribute here tells.
+  const Visibility by_option =
+      limits & hir::LimitedByOption && is_definition ? options.visibility : Visibility::Default;
+  if (limits & hir::LimitedToHidden || by_option == Visibility::Hidden)
+    return Visibility::Hidden;
+  return limits & hir::LimitedToProtected ? Visibility::Protected : by_option;
+}
+
+Visibility Lowering::visibilityOf(const Entity &e, bool is_definition) const {
+  const Function *const f =
+      options.hides_inlines && is_definition && e.kind == DeclKind::Function ? as<Function>(&e) : nullptr;
   // An attribute of the class does not matter to its inline functions.
   if (f && f->is_inline && !f->attrs.gnu_inline && !(f->instance && f->instance->is_explicit_instantiation) &&
-      !(f->parent ? f->attrs.own_visibility : f->attrs.visibility))
+      !f->attrs.visibility)
     return Visibility::Hidden;
-  return e.attrs.visibility ? Visibility(e.attrs.visibility - 1) : options.visibility;
+  return visibilityWith(hir::visibilityLimits(e), is_definition);
 }
 
 // The classes whose tables another file has, or that have none.
@@ -131,10 +141,8 @@ void Lowering::setLinkage(uint32_t symbol, DataLinkage linkage) {
 }
 
 void Lowering::setVisibility(uint32_t symbol, QualType type) {
-  while (type->isPointer())
-    type = type.element();
-  if (type->isRecord() && type->record->visibility && globals[symbol].binding != Binding::Local)
-    globals[symbol].visibility = Visibility(type->record->visibility - 1);
+  if (globals[symbol].binding != Binding::Local)
+    globals[symbol].visibility = visibilityWith(hir::visibilityLimits(type), /*is_definition=*/true);
 }
 
 void Lowering::defineBytes(uint32_t symbol, const uint8_t *bytes, uint64_t size, uint32_t align, DataLinkage linkage) {
@@ -266,7 +274,7 @@ uint32_t Lowering::thunkSymbol(const Function &f, Variant variant, Adjustment ob
     });
     setLinkage(symbol, linkage);
     if (linkage != DataLinkage::Internal)
-      globals[symbol].visibility = visibilityOf(f);
+      globals[symbol].visibility = visibilityOf(f, /*is_definition=*/true);
   };
   if (is_here && is_copy)
     forgetSlots(f, *body), define();
@@ -326,6 +334,8 @@ void Lowering::addThreadInitializer(const Variable &v, uint32_t function) {
   g.first_reloc = m.data_relocs.push({0, function, 0}), g.num_relocs = 1;
   defined_symbols.push(symbol);
   setLinkage(symbol, linkageOf(v));
+  if (g.binding != Binding::Local)
+    g.visibility = visibilityOf(v, /*is_definition=*/true);
   // The function is in no group.
   g.comdat = {};
 }
@@ -361,6 +371,8 @@ uint32_t Lowering::guardSymbol(const Variable &v) {
   SymbolInfo &s = m.symbols[symbol];
   g.is_constant = s.is_constant = false;
   g.is_zero = true;
+  if (linkage != DataLinkage::Internal)
+    g.visibility = visibilityOf(v, /*is_definition=*/true);
   if (v.tls != TLSKind::None) {
     g.is_tls = true;
     s.tls =
@@ -431,8 +443,10 @@ void Lowering::defineTable(const Record &r) {
 // The tables of the base while its constructor runs in an object of the class `complete`.
 uint32_t Lowering::constructionTable(const Record &complete, const VTTEntry &e, const VTableGroup &group) {
   const uint32_t symbol = namedSymbol(mangleConstructionTable(complete, e.group.offset, *e.group.record));
-  if (defined_names.insert(symbol).second)
+  if (defined_names.insert(symbol).second) {
     defineData(symbol, tableWords(*e.group.record, group), linkageOfTables(complete));
+    setVisibility(symbol, complete.type);
+  }
   return symbol;
 }
 

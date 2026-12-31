@@ -109,6 +109,8 @@ struct Instance {
   bool is_explicit_specialization = false, is_explicit_instantiation = false;
   // "extern template": another file has it.
   bool is_extern = false;
+  // The explicit instantiation or specialization has an attribute for it.
+  bool has_visibility = false;
 };
 
 struct EnumConstant : Decl {
@@ -217,7 +219,10 @@ struct Record : Decl {
   std::span<const Decl *const> friends;
   const Instance *instance = nullptr;
   std::span<const std::string_view> abi_tags;
+  // ELF's number + 1, from an attribute, a pragma or a namespace, but not from the class around it.
   uint8_t visibility = 0;
+  // See hir::visibilityLimits; 0 if nobody has asked.
+  mutable uint8_t visibility_limits = 0;
   // The function that it is local to, and its number among those with the same name there. Lambdas: the number + 1.
   const Function *function = nullptr;
   uint32_t local_number = 0;
@@ -252,6 +257,8 @@ struct Enum : Decl {
   bool is_complete = false, is_fixed = false;
   // C++: "enum class".
   bool is_scoped = false;
+  // As that of a record.
+  uint8_t visibility = 0;
   DeclScope members;
   QualType underlying;
   // C++: what a value is promoted to; null if it is as of the underlying type.
@@ -294,7 +301,7 @@ struct AttributeFlags {
   // internal_linkage; what has it also has that linkage.
   bool is_internal : 1 = false;
   bool no_unique_address : 1 = false, trivial_abi : 1 = false, no_destroy : 1 = false;
-  // ELF's number + 1; the same if an attribute says it, not a pragma or the class.
+  // ELF's number + 1; the same if an attribute says it, not a pragma or a namespace. That of the class is not here.
   uint8_t visibility = 0, own_visibility = 0;
   TLSKind tls_model = TLSKind::None;
   // For the parser: a set of what cannot stand with others.

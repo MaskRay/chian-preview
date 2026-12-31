@@ -641,8 +641,8 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
   g.binding = !is_external ? Binding::Local : e.attrs.weak || is_shared_copy ? Binding::Weak : Binding::Global;
   if (is_shared_copy)
     g.comdat = comdatOf(symbol);
-  if (is_external && (e.attrs.visibility || is_definition))
-    g.visibility = visibilityOf(e);
+  if (is_external)
+    g.visibility = visibilityOf(e, is_definition);
   g.is_tls = v && v->tls != TLSKind::None;
 
   const bool is_weak_reference = e.attrs.weak && !is_definition;
@@ -689,6 +689,11 @@ void Lowering::finish(const TranslationUnit &unit) {
   for (uint32_t s = 0; s != entities.size(); ++s)
     if (entities[s])
       describe(s, *entities[s]);
+  // On macOS other files call the wrapper of a variable instead of having their own.
+  if (m.target.isMacOS())
+    for (const Variable *v : wrapped_variables)
+      if (Global &g = globals[threadWrapperSymbol(*v)]; g.binding != Binding::Local)
+        g.visibility = visibilityOf(*v, v->is_defined);
   for (uint32_t s = 0; s != globals.size(); ++s) {
     const Global &g = globals[s];
     SymbolInfo &info = m.symbols[s];

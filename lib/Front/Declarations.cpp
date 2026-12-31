@@ -109,18 +109,16 @@ static Class *createClass(Unit &u, const Cx &cx, ClassTree &t, const Env *env, D
   auto *c = u.create<Class>(DeclKind::Record, cx.loc(t.extent), t.name, {});
   c->is_union = t.key == Tok::Union, c->is_class_keyword = t.key == Tok::Class;
   c->members.kind = DeclScope::Class, c->members.owner = c;
-  c->visibility = t.visibility;
   if (scope) {
     c->scope = c->members.parent = scope;
     if (Class *outer = Templates::classAround(scope)) {
       c->is_local = outer->is_local, c->linkage = outer->linkage;
-      if (outer->visibility)
-        c->visibility = outer->visibility;
       if (Classes::isInTemplate(*outer))
         c->member_of = c;
       if (!t.name && !t.is_lambda)
         c->local_number = outer->num_unnamed++;
     } else {
+      c->visibility = t.visibility;
       if (Classes::isInternalScope(scope))
         c->linkage = Linkage::Internal;
       if (!t.name && !t.is_lambda)
@@ -162,6 +160,9 @@ static EnumDecl *createEnum(Unit &u, const Cx &cx, EnumTree &t, const Env *env, 
   e->is_scoped = t.is_scoped;
   e->members.kind = DeclScope::Enum, e->members.owner = e;
   Class *const outer = scope ? Templates::classAround(scope) : nullptr;
+  Attributes attrs;
+  u.type_trees.tagsOf(cx, t.attributes(), attrs);
+  e->visibility = attrs.visibility || outer ? attrs.visibility : t.visibility;
   if (scope) {
     e->scope = e->members.parent = scope;
     // A position and not a count: headers have many such enumerations, and how many are read must not change names.
@@ -277,7 +278,7 @@ static Fn *createFunction(Unit &u, const Cx &cx, FunctionTree &t, const Env *env
   f->has_inline_keyword = t.specifiers && t.specifiers->is_inline;
   if (Class *c = t.is_guide ? nullptr : Templates::classAround(scope)) {
     f->parent = c;
-    f->linkage = c->linkage, f->attrs.visibility = c->visibility;
+    f->linkage = c->linkage;
     f->is_static_member = t.isStaticMember();
     return f;
   }
@@ -1185,7 +1186,7 @@ bool Declarations::typed(Var &v) {
   if (!u.type_trees.checkAlignas(cx, attrs, type))
     return fail();
   if (const Class *c = Templates::classAround(v.scope)) {
-    v.linkage = c->linkage, v.attrs.visibility = c->visibility;
+    v.linkage = c->linkage;
   } else {
     const bool is_const = !type->isReference() && Classes::isTopConst(type) && !type.isVolatile();
     const bool is_internal =
@@ -1902,8 +1903,11 @@ bool Declarations::complete(Class &c) {
   if (attrs.is_internal)
     c.linkage = Linkage::Internal;
   c.is_not_instantiated |= attrs.is_not_instantiated;
-  if (attrs.visibility)
-    c.visibility = attrs.visibility;
+  if (attrs.visibility && !(c.instance && c.instance->has_visibility)) {
+    c.visibility = attrs.visibility, c.visibility_limits = 0;
+    if (c.instance && c.instance->is_explicit_specialization)
+      const_cast<Instance *>(c.instance)->has_visibility = true;
+  }
 
   const bool is_in_template = Classes::isInTemplate(c);
   // [temp.inst]/3 leaves the members of a class for a use, but those of a local class are made with the function.

@@ -152,6 +152,99 @@ bool hasExternalName(const Decl &d) {
   return r.name_reach == NameReach::Program;
 }
 
+// In the caches of types and records.
+static constexpr uint8_t LimitsAreKnown = 8;
+
+uint8_t visibilityLimits(QualType t) {
+  if (t->isRecord())
+    return visibilityLimits(*t->record);
+  if (t->isEnum())
+    return visibilityLimits(*t->enumeration);
+  if (t->isFunction() && t->visibility_limits)
+    return t->visibility_limits & ~LimitsAreKnown;
+  uint8_t limits = t.element() ? visibilityLimits(t.element()) : 0;
+  for (const QualType p : t->params)
+    limits |= visibilityLimits(p);
+  if (t->isFunction())
+    t->visibility_limits = limits | LimitsAreKnown;
+  return limits;
+}
+
+static uint8_t limitsOf(std::span<const TemplateArg> args) {
+  uint8_t limits = 0;
+  for (const TemplateArg &a : args) {
+    if (a.kind == TemplateArg::Pack)
+      limits |= limitsOf({a.pack, a.count});
+    else if ((a.kind == TemplateArg::Address || a.kind == TemplateArg::Template) && a.decl)
+      limits |= visibilityLimits(*a.decl);
+    else if (a.kind == TemplateArg::Type || a.kind == TemplateArg::Object)
+      limits |= visibilityLimits(a.type);
+  }
+  return limits;
+}
+
+static const Record *classAround(const Decl &d) {
+  return d.scope && d.scope->owner && d.scope->owner->kind == DeclKind::Record ? as<Record>(d.scope->owner) : nullptr;
+}
+
+// What an attribute, a pragma or a namespace gives it, but not its class: ELF's number + 1, or 0.
+static uint8_t givenVisibility(const Decl &d) {
+  switch (d.kind) {
+  case DeclKind::Record:
+    return as<Record>(d).visibility;
+  case DeclKind::Enum:
+    return as<Enum>(d).visibility;
+  case DeclKind::Template:
+    return as<Template>(d).visibility;
+  case DeclKind::Function:
+  case DeclKind::Variable:
+    return as<Entity>(d).attrs.visibility;
+  default:
+    return 0;
+  }
+}
+
+// Those by the parameters and arguments of the templates that `d` is from.
+static uint8_t limitsByArguments(const Decl &d) {
+  uint8_t limits = 0;
+  if (const Instance *const i = instanceOf(d)) {
+    if (i->has_visibility)
+      return 0;
+    limits = limitsOf(i->args);
+    if (i->from)
+      for (const TemplateParam &p : i->from->params)
+        if (p.kind == TemplateParam::Value && p.type)
+          limits |= visibilityLimits(p.type);
+  }
+  const Record *const outer = classAround(d);
+  // What is declared in an explicit specialization has nothing to do with the template.
+  if (outer && !(outer->instance && outer->instance->is_explicit_specialization))
+    limits |= limitsByArguments(*outer);
+  return limits;
+}
+
+static uint8_t findVisibilityLimits(const Decl &d) {
+  const uint8_t limits = limitsByArguments(d);
+  if (const uint8_t given = givenVisibility(d))
+    return limits | (given == 1 ? 0 : given == 4 ? LimitedToProtected : LimitedToHidden);
+  if (const Function *const f = functionAround(d))
+    return limits | visibilityLimits(*f);
+  const Record *const outer = classAround(d);
+  const uint8_t around = outer ? visibilityLimits(*outer) : uint8_t(LimitedByOption);
+  if (d.kind != DeclKind::Variable || !(around & LimitedByOption) || as<Variable>(d).is_extern_c)
+    return limits | around;
+  return limits | around | visibilityLimits(as<Variable>(d).type);
+}
+
+uint8_t visibilityLimits(const Decl &d) {
+  if (d.kind != DeclKind::Record)
+    return findVisibilityLimits(d);
+  const Record &r = as<Record>(d);
+  if (!r.visibility_limits)
+    r.visibility_limits = findVisibilityLimits(d) | LimitsAreKnown;
+  return r.visibility_limits & ~LimitsAreKnown;
+}
+
 std::string_view operatorCode(Tok op, bool is_unary, bool is_array) {
   switch (op) {
   case Tok::New:

@@ -3432,9 +3432,10 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
   auto *d = declTree<InstantiationTree>(first, t, nullptr);
   d->is_extern = is_extern;
   refuseLists();
-  std::vector<AttributeTree> ignored;
+  // As in clang, those of a class are ignored here, and those of a function or variable behind its declarator.
+  std::vector<AttributeTree> attributes;
   if (at(Tok::Attribute))
-    parseAttributes(ignored);
+    parseAttributes(attributes);
   if (at(Tok::Using))
     return void(reject(first, "explicit instantiation of alias templates is not permitted"));
   if (at(Tok::Enum))
@@ -3447,8 +3448,8 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
     Trial trial(*this);
     const Tok key = t->kind;
     next();
-    std::vector<AttributeTree> attributes;
-    parseAttributes(attributes);
+    std::vector<AttributeTree> own;
+    parseAttributes(own);
     NameTree *n = parseName(NameUse::Type);
     defined = n && n->has_args && (at(Tok::LBrace) || at(Tok::Colon)) ? &tokens[base + n->extent.at] : nullptr;
     if (n && at(Tok::Semi) && trial.keep()) {
@@ -3464,7 +3465,7 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
       if ((pattern && !checkTag(*of, key, start)) || (of && !checkInstantiation(*of, scope, *n, word)))
         return;
       next();
-      d->class_name = n, d->setAttributes(save(attributes), arena);
+      d->class_name = n, d->setAttributes(save(own), arena);
       d->extent = extent(first, &tokens[base + n->extent.at]);
       finishDecl(d, nullptr);
       return;
@@ -3495,6 +3496,7 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
         !note(p, std::string("explicit instantiation cannot be '") + spelling(p->kind) + "'"))
       return;
   parseAttributes(declarator.attributes);
+  attributes.insert(attributes.end(), s->attributes.begin(), s->attributes.end());
   if (is_function ? at(Tok::LBrace) : at(Tok::Equal) || at(Tok::LBrace))
     return void(reject(is_function ? t : declarator.at,
                        is_function ? "function cannot be defined in an explicit instantiation; if this declaration is "
@@ -3510,7 +3512,7 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
     f->function_kind = declarator.id->function_kind, f->op = declarator.id->op;
     if (f->function_kind == FunctionKind::Conversion)
       f->ownRare(arena).converted = declarator.id->type();
-    f->extent = extent(first, declarator.at), f->setAttributes(save(declarator.attributes), arena);
+    f->extent = extent(first, declarator.at), f->setAttributes(save(attributes), arena);
     f->owner = cls;
     f->symbol = targetOf(declarator.id->symbol);
     if (!f->symbol && cls && cls->inner)
@@ -3521,7 +3523,7 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
   } else {
     auto *v = declTree<VariableTree>(first, declarator.at, declarator.name);
     v->specifiers = s, v->type = declarator.type, v->ownRare(arena).qualified = id;
-    v->setAttributes(save(declarator.attributes), arena);
+    v->setAttributes(save(attributes), arena);
     v->symbol = targetOf(declarator.id->symbol);
     if (v->symbol && !checkInstantiation(*v->symbol, here, *declarator.id, declarator.at))
       return;

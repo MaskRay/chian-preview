@@ -58,6 +58,16 @@ const Function *functionAround(const Decl &d);
 // Whether another file can mean the same entity.
 bool hasExternalName(const Decl &d);
 bool hasExternalName(QualType t);
+
+// What limits the visibility of a symbol: a set, as the strictest of its class, its arguments and its type counts.
+enum VisibilityLimit : uint8_t {
+  // Nothing in the source says it.
+  LimitedByOption = 1,
+  LimitedToProtected = 2,
+  LimitedToHidden = 4,
+};
+uint8_t visibilityLimits(const Decl &d);
+uint8_t visibilityLimits(QualType t);
 // std::byte, whose accesses are those of characters.
 bool isStdByte(const Enum &e);
 } // namespace lamvil::hir

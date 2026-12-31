@@ -104,3 +104,46 @@ V(hidden) extern "C" __attribute__((weak)) void c_weak() {}
 V(hidden) extern "C" { void c_braced() {} }
 V(hidden) extern "C++" template <class T> int linked(T) { return 1; }
 template int linked(int);
+// The strictest of the template arguments, the class and the function around it counts.
+int other();
+enum class V(hidden) HiddenEnum { a };
+struct Plain {};
+V(hidden) inline int guarded = other();
+V(protected) inline int with_static() {
+  static int x = other();
+  return x;
+}
+struct V(hidden) Thread { static thread_local int t; };
+thread_local int Thread::t = other();
+template <class T> int limited(T) { static int n; return ++n; }
+template <class T> V(default) int limited_default = sizeof(T);
+template <auto> int by_value() { return 1; }
+template <HiddenEnum> int by_type() { return 1; }
+template <template <class> class> int by_template() { return 1; }
+template <class T> struct Outer {
+  static int s;
+  int m() { return 1; }
+  virtual int v() { return 1; }
+  struct Inner { int n() { return 1; } };
+};
+template <class T> int Outer<T>::s = 1;
+template <class T> struct V(hidden) HiddenOuter : Outer<T> {};
+Hidden typed_variable;
+int use_limits() {
+  return guarded + with_static() + Thread::t + limited(Hidden()) + limited(Plain()) + limited(Outer<Hidden *>()) +
+         limited_default<Hidden> + by_value<HiddenEnum::a>() + by_value<&typed_variable>() +
+         by_type<HiddenEnum::a>() + by_template<HiddenOuter>() + Outer<int(Hidden)>().v() +
+         Outer<Hidden>::Inner().n();
+}
+// The attribute of an explicit instantiation or specialization counts more than the arguments, if it is the first one.
+template struct V(default) Outer<Plain>;
+template struct V(default) Outer<HiddenEnum>;
+template struct V(hidden) Outer<char>;
+extern template struct V(hidden) Outer<short>;
+template struct V(default) Outer<short>;
+template <> V(default) int Outer<Hidden[2]>::m() { return 2; }
+template <> struct V(default) Outer<Hidden[3]> { void m(); };
+void Outer<Hidden[3]>::m() {}
+template V(default) int limited(HiddenEnum);
+template int limited(char) V(hidden);
+template V(hidden) int limited_default<char>;

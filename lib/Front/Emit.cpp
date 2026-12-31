@@ -149,7 +149,6 @@ void Emission::setThread(Variable &v, const Specifiers &spec) {
   f->linkage = v.type->isReference() ? Linkage::Internal : v.linkage;
   if (u.options.target.isMacOS()) {
     f->is_linkonce = v.is_linkonce;
-    f->attrs.visibility = v.attrs.visibility;
   } else {
     f->is_linkonce = f->linkage == Linkage::External;
     f->attrs.visibility = f->is_linkonce ? 3 : 0; // hidden

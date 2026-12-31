@@ -933,6 +933,8 @@ struct Templates : Part {
   Decl *declareSpecialization(const Cx &cx, TemplateTree &tree, DeclScope *scope);
   // A member template of an instance.
   void specializeMember(const Cx &cx, TemplateTree &tree);
+  // What an attribute of the declaration says, or 0.
+  uint8_t visibilityIn(const Cx &cx, const DeclTree &d);
   bool instantiate(const Cx &cx, InstantiationTree &tree);
   bool checkAgain(const Cx &cx, const Instance *i, const std::string &name, bool is_extern, SourceLoc loc);
   // The declaration of the function that has its body, or null, and the Env of that.
@@ -941,7 +943,8 @@ struct Templates : Part {
     const Env *env = nullptr;
   };
   Definition definitionOf(const Fn &f);
-  void noteExplicitInstantiation(Entity &e, bool is_extern);
+  // `visibility`: that of its attribute, or 0.
+  void noteExplicitInstantiation(Entity &e, bool is_extern, uint8_t visibility = 0);
   static bool defines(const VariableTree &t, const Var &v);
   bool checkInstantiated();
   // "extern template" can name a class around the function or variable.

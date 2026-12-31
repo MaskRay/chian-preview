@@ -192,6 +192,8 @@ struct Type {
   uint32_t align = 0;
   // Function, canonical.
   mutable NameReach name_reach = {};
+  // Of a function, see hir::visibilityLimits; 0 if nobody has asked.
+  mutable uint8_t visibility_limits = 0;
   // The result of hashOfType.
   uint32_t hash = 0;
   // Without Attributed at any level.

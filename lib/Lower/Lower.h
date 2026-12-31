@@ -299,8 +299,9 @@ public:
   void defineData(uint32_t symbol, std::span<const TableWord> words, DataLinkage linkage);
   // Whether other files share the entity or may refer to it.
   DataLinkage linkageOf(const Entity &e);
-  // Of a definition.
-  Visibility visibilityOf(const Entity &e) const;
+  // `limits`: see hir::visibilityLimits.
+  Visibility visibilityWith(uint8_t limits, bool is_definition) const;
+  Visibility visibilityOf(const Entity &e, bool is_definition) const;
   uint32_t tableSymbol(const Record &r);
   uint32_t tableOfTablesSymbol(const Record &r);
   uint32_t typeInfoSymbol(QualType t);

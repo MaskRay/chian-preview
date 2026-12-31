@@ -741,7 +741,6 @@ Fn *Classes::declareImplicit(const Cx &cx, Class &c, SpecialMember kind, bool is
                        u.types.function(result, params, true, false), c.loc);
   f->first_loc = c.loc;
   f->op = is_assignment ? Tok::Equal : Tok::Eof;
-  f->attrs.visibility = c.visibility;
   f->special = kind;
   f->order = 1;
   f->num_required = params.size();
