@@ -341,4 +341,24 @@ void broken_conditions() {
   while (int x = 0)
     (void)x;
 }
+void stacked_cases(int n) {
+  switch (n) {
+  case (int)4.4e9: // expected-error {{case value is not a constant expression}}
+  case 1:
+  case 1: // expected-error {{duplicate case value '1'}}
+  case 2:
+  case 2: // expected-error {{duplicate case value '2'}}
+  case (int)(float)1e300: // expected-error {{case value is not a constant expression}}
+  case missing_case: // expected-error {{use of undeclared identifier 'missing_case'}}
+  default:
+  default: // expected-error {{multiple default labels in one switch}}
+    break;
+  }
+  switch (n) {
+  case 0:
+  case 1:
+  default:
+    break;
+  }
+}
 } // namespace switch_colons

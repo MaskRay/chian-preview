@@ -709,7 +709,8 @@ NodeId Statements::switchStatement(const Cx &cx, const StmtTree &s, SourceLoc lo
                                             : promoted,
                               NodeId::None, NodeId::None, false, state.region, cx.base + s.body->extent.last});
     const NodeId b = controlled(cx, *s.body);
-    const bool is_valid = b != Bad && (isOpen(cx, c) || checkCases(cx));
+    const bool cases_ok = isOpen(cx, c) || ((b != Bad || cx.errors->goOn()) && checkCases(cx));
+    const bool is_valid = b != Bad && cases_ok;
     const NodeId first = state.switches.back().first_case;
     state.switches.pop();
     if (!is_valid)
@@ -729,9 +730,12 @@ bool Statements::checkCases(const Cx &cx) {
   for (NodeId i = cx.state->switches.back().first_case; i != NodeId::None; i = cx.node(i).d) {
     const Node n = cx.node(i);
     __int128 low = 0, high = 0;
-    // Each instance looks at all.
-    if ((n.b != NodeId::None && isOpen(cx, n.b)) || (n.c != NodeId::None && isOpen(cx, n.c)))
-      return true;
+    // Each instance looks at all; outside a template an open value is from a prior error.
+    if ((n.b != NodeId::None && isOpen(cx, n.b)) || (n.c != NodeId::None && isOpen(cx, n.c))) {
+      if (cx.env && cx.env->open)
+        return true;
+      continue;
+    }
     if (n.b == NodeId::None || !u.constants.constantInteger(cx, n.b, low))
       continue;
     high = low;
@@ -742,18 +746,23 @@ bool Statements::checkCases(const Cx &cx) {
   }
   std::ranges::sort(ranges, {}, &Range::low);
   const Range *last = nullptr;
+  bool ok = true;
   for (const Range &r : ranges) {
     // Of a value and a range, the range is reported.
     const bool is_range = r.low != r.high, was_range = last && last->low != last->high;
-    if (last && r.low <= last->high)
-      return cx.failTo(is_range == was_range ? std::max(r.loc, last->loc)
-                       : is_range            ? r.loc
-                                             : last->loc,
-                       "duplicate case value '" + decimal(r.low) + "'");
+    if (last && r.low <= last->high) {
+      ok = false;
+      cx.fail(is_range == was_range ? std::max(r.loc, last->loc)
+              : is_range            ? r.loc
+                                    : last->loc,
+              "duplicate case value '" + decimal(r.low) + "'");
+      if (!cx.errors->goOn())
+        return false;
+    }
     if (!last || r.high > last->high)
       last = &r;
   }
-  return true;
+  return ok;
 }
 
 // A converted constant expression.
@@ -799,24 +808,31 @@ NodeId Statements::caseValue(const Cx &cx, const ExprTree &tree) {
 NodeId Statements::caseStatement(const Cx &cx, const StmtTree &s, SourceLoc loc) {
   BodyState &state = *cx.state;
   const bool is_default = s.kind == StmtKind::Default;
-  if (state.switches.empty())
-    return cx.fail(loc, is_default ? "'default' statement not in switch statement"
-                                   : "'case' statement not in switch statement");
+  auto recover = [&] { return cx.errors->goOn() ? labelledPart(cx, s, loc) : Bad; };
+  if (state.switches.empty()) {
+    cx.fail(loc, is_default ? "'default' statement not in switch statement"
+                            : "'case' statement not in switch statement");
+    return recover();
+  }
   if (state.expansion && state.expansion->num_switches == state.switches.size())
     return cx.fail(loc, std::string(is_default ? "'default'" : "'case'") +
                             " belongs to 'switch' outside enclosing expansion statement");
-  if (state.region != state.switches.back().region)
-    return cx.fail(loc, "cannot jump from switch statement to this case label");
+  if (state.region != state.switches.back().region) {
+    cx.fail(loc, "cannot jump from switch statement to this case label");
+    return recover();
+  }
   NodeId low = NodeId::None, high = NodeId::None;
   if (is_default) {
-    if (std::exchange(state.switches.back().has_default, true))
-      return cx.fail(loc, "multiple default labels in one switch");
+    if (std::exchange(state.switches.back().has_default, true)) {
+      cx.fail(loc, "multiple default labels in one switch");
+      return recover();
+    }
   } else {
     low = caseValue(cx, *s.value);
     if (low != Bad && s.value_end)
       high = caseValue(cx, *s.value_end);
     if (anyBad(low, high))
-      return Bad;
+      return recover();
   }
   ++state.num_labels;
   const NodeId c = u.classes.statement(cx, NodeKind::Case, loc, NodeId::None, low, high);
