@@ -1527,7 +1527,7 @@ void Parser::parsePragma(PragmaPlace place) {
         u.client.disableContraction();
     }
     // CX_LIMITED_RANGE only allows to calculate less exactly.
-    if (word() == "ON" && name != "FP_CONTRACT" && name != "CX_LIMITED_RANGE" && !lang.isCXX())
+    if (word() == "ON" && name != "FP_CONTRACT" && name != "CX_LIMITED_RANGE")
       u.unsupported(first->loc, "#pragma STDC " + std::string(name));
   } else if (!trial_depth) {
     u.unsupported(first->loc, "#pragma " + std::string(kind));

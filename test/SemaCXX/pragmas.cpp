@@ -1,5 +1,7 @@
 // Syntax and placement of pragmas.
 // RUN: %S/Inputs/verify.py %s -std=c++20
+// RUN: echo '#pragma STDC FENV_ACCESS ON' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s
+// CHECK: FENV_ACCESS is not supported yet
 
 #pragma unknown_pragma foo bar
 
