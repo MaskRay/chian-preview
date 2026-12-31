@@ -745,6 +745,10 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     return;
   }
   const Restore<const std::vector<TemplateList> *> own_template(own_lists, &lists);
+  if (u.references && !trial_depth)
+    for (const TemplateList &list : lists)
+      for (const TemplateParamTree *param : list.params)
+        u.references->listed_params.push(param);
   auto *s = arena.create<Specifiers>();
   s->is_extern_c = is_extern_c;
   {

@@ -137,6 +137,10 @@ int sizes = Sized<int>::size + Sized<char>::size;
 template <class T> struct Placed { char first; T after; int bits : 3; int more : 4; };
 int placed = sizeof(Placed<int>) + sizeof(Placed<double>);
 
+// The parameters in front of a member that is defined outside of its class.
+template <int N> struct Outside { struct Inner; };
+template <int M> struct Outside<M>::Inner {};
+
 // CHECK: 5:11: A: namespace from 5:1 to 11:1
 // CHECK-NEXT: 5:14: B: namespace from 5:1 to 11:1 in 5:11
 // CHECK-NEXT: 6:18: v: namespace from 6:1 to 10:1 in 5:14
@@ -306,4 +310,9 @@ int placed = sizeof(Placed<int>) + sizeof(Placed<double>);
 // CHECK-NEXT: 137:61: bits: field definition from 137:57 to 137:68 in 137:27
 // CHECK-NEXT: 137:75: more: field definition from 137:71 to 137:82 in 137:27
 // CHECK-NEXT: 138:5: placed: variable definition from 138:1 to 138:57
+// CHECK-NEXT: 141:15: N: non-type-template-param definition from 141:11 to 141:15 in 141:25
+// CHECK-NEXT: 141:25: Outside: struct definition from 141:1 to 141:49
+// CHECK-NEXT: 141:42: Inner: struct -> 142:37 from 141:35 to 141:42 in 141:25
+// CHECK-NEXT: 142:15: M: non-type-template-param definition from 142:11 to 142:15
+// CHECK-NEXT: 142:37: Inner: struct definition from 142:18 to 142:44 in 141:25
 // CHECK-NOT: {{.}}

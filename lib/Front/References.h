@@ -146,6 +146,9 @@ class References {
 public:
   // Everything that is declared in a namespace.
   OwnedVec<const DeclTree *> trees;
+  // The template parameters in front of declarations. Those of the classes around a member that is defined outside
+  // of them are in no tree.
+  OwnedVec<const DeclTree *> listed_params;
   // Those in no declaration, as of using-directives, with the token that their extents count from.
   std::vector<std::pair<uint32_t, const NameTree *>> names;
   // Where the analysis reads an lvalue, in instances of templates too.

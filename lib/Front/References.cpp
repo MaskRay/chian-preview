@@ -871,7 +871,7 @@ void References::send() {
   // A class that is defined in the type of a member is in the tree twice, and the walk would double with each level.
   std::unordered_set<const DeclTree *> walked;
   walker.declaration = [&](const DeclTree &d) {
-    if (d.kind == DeclTreeKind::Class && !walked.insert(&d).second)
+    if ((d.kind == DeclTreeKind::Class || d.kind == DeclTreeKind::TemplateParam) && !walked.insert(&d).second)
       return false;
     if (const auto *t = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d) : nullptr;
         t && t->pattern && (t->is_specialization || t->is_member_specialization))
@@ -905,6 +905,9 @@ void References::send() {
     base = first, walker.walk(n);
   for (const DeclTree *t : trees)
     base = t->base, walker.walk(t);
+  // Last, so that a parameter that is in a tree is walked there.
+  for (const DeclTree *p : listed_params)
+    base = p->base, walker.walk(p);
   addUnspelled(spans);
   addBodyNames();
   auto key = [](const Reference &r) { return std::tuple(r.loc, r.declared, r.name); };
