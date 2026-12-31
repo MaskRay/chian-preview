@@ -227,6 +227,9 @@ static FieldDecl *createField(Unit &u, const Cx &outer, VariableTree &t, const E
     return fail("data member instantiated with function type '" + u.print(type) + "'");
   if (type->isVoid())
     return fail("field has incomplete type 'void'");
+  if (isVariablyModified(type->isReference() ? type.element() : type))
+    return fail("fields must have a constant size: 'variable length array in structure' extension will never be "
+                "supported");
   if (const bool is_class = Nodes::isTemplateName(type);
       is_class || (u.init.containsAuto(type) && !type->is_dependent)) {
     cx.fail(cx.locOfType(*t.type), (is_class ? "use of class template '" + std::string(type->decl->name->name) +

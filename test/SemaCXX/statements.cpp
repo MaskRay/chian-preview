@@ -245,3 +245,11 @@ int local_vla_alias() {
   auto f = [&] { return sizeof(A) + sizeof(B); };
   return sizeof(a) + sizeof(b) + f();
 }
+void vla_members(int n) {
+  using A = int[n];
+  struct S {
+    A a;  // expected-error {{fields must have a constant size}}
+    A *p; // expected-error {{fields must have a constant size}}
+    A &r; // expected-error {{fields must have a constant size}}
+  };
+}
