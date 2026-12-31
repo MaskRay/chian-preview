@@ -23,6 +23,8 @@ struct SourceText {
   bool is_system = false;
   // The offsets of the lines; empty until they are needed.
   std::vector<uint32_t> lines;
+  // The result of the last lineOf().
+  uint32_t last_line = 1;
 };
 
 struct IncludeDirectory {

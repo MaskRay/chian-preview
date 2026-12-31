@@ -95,7 +95,15 @@ uint32_t SourceManager::lineOf(SourceText &file, uint32_t offset) {
     for (const char *p = file.begin; (p = static_cast<const char *>(memchr(p, '\n', file.end - p)));)
       file.lines.push_back(++p - file.begin);
   }
-  return std::upper_bound(file.lines.begin(), file.lines.end(), offset) - file.lines.begin();
+  // Most locations are on the line of the one before or on one of the next.
+  auto it = file.lines.begin() + file.last_line - 1, end = file.lines.end();
+  const auto near_end = end - it > 4 ? it + 4 : end;
+  if (offset < *it || (near_end != end && *near_end <= offset))
+    it = std::upper_bound(file.lines.begin(), end, offset);
+  else
+    while (it != end && *it <= offset)
+      ++it;
+  return file.last_line = it - file.lines.begin();
 }
 
 void SourceManager::changeLine(SourceLoc loc, uint32_t line, std::string_view file, bool is_system) {

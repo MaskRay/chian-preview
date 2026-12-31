@@ -561,28 +561,35 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
 //===----------------------------------------------------------------------===//
 
 uint32_t Lowering::fileId(std::string_view path) {
+  if (path.data() == last_path.data() && path.size() == last_path.size())
+    return last_file;
   const uint32_t new_id = m.files.size(), id = file_ids.findOrAdd(std::hash<std::string_view>()(path), new_id,
                                                                   [&](uint32_t i) { return m.files[i].name == path; });
   if (id == new_id)
     m.files.push({m.files[0].dir, arena.save(path), {}, false});
-  return id;
+  last_path = path;
+  return last_file = id;
 }
 
 void Lowering::describeSource(std::string_view path, std::string_view directory, uint32_t language) {
   has_debug_info = true;
   m.locations.push({});
   m.files.push({directory, arena.save(path), {}, false});
+  last_path = m.files[0].name;
   file_ids.findOrAdd(std::hash<std::string_view>()(path), 0, [](uint32_t) { return false; });
   m.unit = {"lamvil", 0, uint16_t(language), 5};
 }
 
 uint32_t Lowering::locationId(SourceLoc loc) {
+  if (loc == last_loc)
+    return last_location;
   auto [it, is_new] = location_ids.try_emplace(loc, m.locations.size());
   if (is_new) {
     const PresumedLoc p = sources.presumed(loc);
     m.locations.push({fileId(p.file), p.line, p.column});
   }
-  return it->second;
+  last_loc = loc;
+  return last_location = it->second;
 }
 
 uint32_t Lowering::subprogramOf(const Function &f, uint32_t symbol) {

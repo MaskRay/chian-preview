@@ -159,6 +159,12 @@ class Lowering final : public Client {
 
   // Locations have the numbers of ModuleInfo::locations.
   DenseMap<SourceLoc, uint32_t> location_ids;
+  // The last locationId() and its result.
+  SourceLoc last_loc = 0;
+  uint32_t last_location = 0;
+  // The path of the last fileId() and its result.
+  std::string_view last_path;
+  uint32_t last_file = 0;
   uint32_t fileId(std::string_view path);
   uint32_t addSymbol(const Entity *e, GlobalKind kind);
   uint32_t variableAlign(const Variable &v) const;
