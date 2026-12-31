@@ -123,7 +123,7 @@ AddressMode MIRBuilder::address(const MMem &a, Value *&base, Value *&index, bool
     break;
   case MMem::JumpTable:
     mode.address.symbol_kind = ConstantAddress::JumpTable, mode.address.table_block = current;
-    mode.address.relocation = Reloc::PC32;
+    mode.address.relocation = a.reloc == Reloc::None ? Reloc::PC32 : a.reloc;
     break;
   }
   assert((!index || std::has_single_bit(a.scale)) && "an address that no instruction has");
@@ -502,12 +502,12 @@ void MIRBuilder::tableJump(const MInst &i) {
     weights.push_back(s.weight);
   }
   setProbabilities(weights);
-  // The only table that this block has the address of.
+  // The block refers to exactly one jump table, by an address or a load.
   uint32_t table = ~0u;
   for (uint32_t n : in.instsOf(in.blocks[number]))
-    if (in.insts[n].opc == traits.address)
-      if (const MMem &a = in.mems[in.operands[in.insts[n].first_operand + 1].index]; a.base_kind == MMem::JumpTable)
-        table = a.base;
+    for (const MOperand &x : in.operandsOf(in.insts[n]))
+      if (x.kind == MOperand::Mem && in.mems[x.index].base_kind == MMem::JumpTable)
+        table = in.mems[x.index].base;
   SmallVector<unsigned, 32> entries;
   const MJumpTable &t = in.jump_tables[table];
   std::vector<unsigned> edge_of(blocks.size());

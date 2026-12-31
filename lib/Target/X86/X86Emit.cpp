@@ -172,7 +172,8 @@ Mem X86Emitter::memOf(const Operation &op, const AddressMode &mode) {
     m.symbol += first_constant_symbol;
     return m;
   case ConstantAddress::JumpTable:
-    m.base = RIP;
+    if (a.relocation != Reloc::Abs32S)
+      m.base = RIP;
     m.symbol = tableSymbol(*a.table_block);
     return m;
   case ConstantAddress::Slot:

@@ -78,13 +78,16 @@ uint32_t ElfObjectWriter::addJumpTables(const Definition &d, const FunctionCode 
   uint32_t n = group != ~0u || options.function_sections
                    ? elf.addSection(".rodata", m.symbols[d.symbol].name, SHT_PROGBITS, SHF_ALLOC, 0, group)
                    : elf.getSection(".rodata", SHT_PROGBITS, SHF_ALLOC);
+  const bool is_absolute = m.target.has_fixed_addresses;
   for (const MJumpTable &t : code.jump_tables) {
     uint64_t begin = section(n).begin(2);
     places.push(begin);
     section(n).content.fill(4 * t.num_blocks);
+    // The target's jumpToTable() reads the entries: absolute without PIC, otherwise relative to the table.
     for (uint32_t i = 0; i != t.num_blocks; ++i)
       section(n).relocate(begin + 4 * i, ElfWriter::first_section_symbol + text,
-                          offset + code.table_targets[t.first + i] + 4 * i, Reloc::PC32);
+                          offset + code.table_targets[t.first + i] + (is_absolute ? 0 : 4 * i),
+                          is_absolute ? Reloc::Abs32 : Reloc::PC32);
   }
   return n;
 }
