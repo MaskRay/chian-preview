@@ -77,7 +77,13 @@ bool Lambdas::capture(const Cx &cx, const Cx &own, const Cx &inside, const Captu
     const QualType type = u.operators.thisTypeIn(cx, c.is_star_this);
     if (!type)
       return cx.failTo(loc, "'this' cannot be captured in this context");
-    return u.operators.addCapture(inside, nullptr, c.is_star_this ? type.element() : type, loc);
+    if (!c.is_star_this)
+      return u.operators.addCapture(inside, nullptr, type, loc);
+    const QualType source = u.operators.thisTypeIn(cx).element();
+    const Capture *const copy = u.operators.addCapture(inside, nullptr, source, loc);
+    if (copy)
+      as<FieldDecl>(*copy->field).is_const_copy = source.isConst() && !type.element().isConst();
+    return copy;
   }
   if (c.variable) {
     VariableTree &t = *c.variable;

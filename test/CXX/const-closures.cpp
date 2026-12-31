@@ -50,6 +50,31 @@ template <class T> void nested(T x) {
   [&x] { moveIt([=] { x.use(); }); }();
 }
 
+struct Object {
+  Traced x;
+  void copies() {
+    [*this] { moveIt([*this] {}); }();
+    [*this] { moveIt([*this]() mutable {}); }();
+    [*this] { [this] { moveIt([*this] {}); }(); }();
+    [*this](auto) { moveIt([*this] {}); }(0);
+    [*this]() mutable { moveIt([*this] {}); }();
+    [this] { moveIt([*this] {}); }();
+  }
+  // The member for the inner copy is const, but not what the lambda does with it.
+  int m = 0;
+  int change() { return m += 10; }
+  int changes() {
+    return [*this] { return [*this]() mutable { return ++m + change(); }() * 100 + m; }();
+  }
+  int changesBehindPointer() {
+    return [*this] { return [this] { return [*this]() mutable { return ++m + change(); }() * 100 + m; }(); }();
+  }
+  void constCopies() const {
+    moveIt([*this]() mutable {});
+    [*this]() mutable { moveIt([*this] {}); }();
+  }
+};
+
 int main() {
   S s{3};
   int v = 1;
@@ -59,4 +84,7 @@ int main() {
   show([v](this const auto &self) { return [&](auto) { return __is_same(decltype((v)), const int &) + 0 * v; }(1); });
   nested(Traced());
   nested<const Traced>(Traced());
+  Object().copies();
+  Object().constCopies();
+  printf("%d %d\n", Object().changes(), Object().changesBehindPointer());
 }

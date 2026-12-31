@@ -250,12 +250,15 @@ QualType Operators::thisTypeIn(const Cx &c, bool is_captured) {
   const Fn *f = c.function();
   bool is_const = false;
   if (f && f->parent && f->parent->is_lambda) {
-    for (const Capture &capture : currentCaptures(c))
-      if (const QualType type = capture.field->type; capture.is_this)
+    for (const Capture &capture : is_captured ? std::span<const Capture>() : currentCaptures(c))
+      if (QualType type = capture.field->type; capture.is_this) {
+        if (type->isPointer())
+          return type;
         // [*this] has the object itself.
-        return type->isPointer() ? type
-                                 : u.types.pointerTo(u.types.qualified(
-                                       type, isClosureConst(*f) && !is_captured ? QualType::Const : 0));
+        if (as<FieldDecl>(*capture.field).is_const_copy)
+          type = u.types.unqualified(type);
+        return u.types.pointerTo(u.types.qualified(type, isClosureConst(*f) ? QualType::Const : 0));
+      }
     const BodyState::Lambda *l = openLambda(c);
     if (l)
       return thisTypeIn(*l->outer_cx, is_captured);
@@ -293,7 +296,10 @@ NodeId Operators::captureThis(const Cx &cx, SourceLoc loc) {
   const NodeId object = captureObject(cx, *found, loc);
   if (object == Bad)
     return Bad;
-  return is_pointer ? u.nodes.rvalue(cx, object) : u.init.addressOfObject(cx, object, loc);
+  if (is_pointer)
+    return u.nodes.rvalue(cx, object);
+  cx.node(object).type = thisTypeIn(cx).element();
+  return u.init.addressOfObject(cx, object, loc);
 }
 
 NodeId Operators::cloneAlias(const Cx &cx, const Body &from, NodeId id, SourceLoc loc) {

@@ -172,6 +172,8 @@ struct FieldDecl : Field {
   VariableTree *tree = nullptr;
   // Of a lambda.
   const Variable *captured = nullptr;
+  // The member for [*this] is const as *this was in a const lambda around it. Inside, *this is not const for that.
+  bool is_const_copy = false;
 };
 
 struct EnumDecl : Enum {
