@@ -219,6 +219,17 @@ void test() {
   printf("%d %d %d\n", a.n, b.n, c.n);
 }
 } // namespace explicit_in_braces
+// With other qualifiers, a function of the class does not hide what a using-declaration names.
+namespace other_qualifiers {
+struct A { operator long() const { return 1; } };
+struct B : A { using A::operator long; operator long() { return 2; } };
+void test() {
+  B b;
+  const B c{};
+  long l = b, m = c;
+  printf("%ld %ld %ld %ld\n", l, m, b.operator long(), c.operator long());
+}
+} // namespace other_qualifiers
 int main() {
   I i;
   const I c;
@@ -243,4 +254,5 @@ int main() {
   references_to_numbers::test();
   constant_objects::test();
   explicit_in_braces::test();
+  other_qualifiers::test();
 }

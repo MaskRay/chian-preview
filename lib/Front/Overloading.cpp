@@ -489,12 +489,13 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
   };
   visit(visit, r);
   for (const auto &[f, signature, owner] : all) {
-    // One of a derived class with the same type hides it, also one that a using-declaration names.
+    // One of a derived class with the same type hides it. In the class itself, one of its own hides what a
+    // using-declaration names if the qualifiers of the object agree, too.
     const bool is_own = signature->parent == owner;
     const bool is_hidden = std::ranges::any_of(all, [&](const Entry &o) {
       return (o.owner != owner || (o.signature->parent == o.owner && !is_own)) && o.function->kind == f->kind &&
              isSame(o.signature->type.element(), signature->type.element()) &&
-             (o.owner == owner || isDerivedFrom(*o.owner, *owner));
+             (o.owner == owner ? hasSameObject(*o.signature, *signature) : isDerivedFrom(*o.owner, *owner));
     });
     if (!is_hidden && !cx.failed() && std::ranges::find(found, f) == found.end())
       found.push_back(f);
@@ -511,9 +512,9 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   // One of the class hides what a using-declaration names.
   auto is_hidden = [&](const Function &f) {
     return f.parent != &r && std::ranges::any_of(own, [&](const Decl *d) {
-      return d->kind == DeclKind::Function && isSame(d->type.element(), f.type.element()) &&
-             d->type->method_quals == f.type->method_quals && d->type->ref_qualifier == f.type->ref_qualifier;
-    });
+             return d->kind == DeclKind::Function && isSame(d->type.element(), f.type.element()) &&
+                    hasSameObject(*as<Function>(d), f);
+           });
   };
   const size_t num_found = found.size();
   for (Decl *d : own)
