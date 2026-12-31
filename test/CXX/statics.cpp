@@ -33,7 +33,10 @@ template <class T> int Late<T>::used = 1;
 template <class T> int Late<T>::instantiated = 2;
 template struct Late<int>;
 template struct Late<long>;
+// An address in a bit-field is only known at run time.
+long object; struct Fields { long low : 8, high : 56; } fields = {(long)&object, 5}, field_array[2] = {{1}, {2, (long)&object}};
 int main() {
+  static Fields local_fields = {6, (long)&object}; printf("%d %d %d %d\n", fields.low == (signed char)(long)&object, int(fields.high), field_array[1].high == (long)&object, local_fields.high == (long)&object);
   printf("%d %d %d %d %d\n", chain<3>, Chain<2>::i, chain<4>, of_fixed<3>, from_chain);
   printf("%d %d %d %d %d %d %d %d\n", q.i, converted_q.i, in_member.q.i, in_both.q.i, in_function(), in_function(), Y::X::z.i, Y::many[1].i + Y::zero);
   printf("\nmain %d %d %d %d %d %d %ld %s\n", number, constant, *pointer, ref, copied, small, converted, text); printf("%s %s %s %d %d\n", kept.name, internal.name, moved.name, shared_number, shared_constant);

@@ -492,8 +492,13 @@ bool Constants::isConstantInitializer(const Body &b, NodeId id) {
   const Node &n = b[id];
   switch (n.kind) {
   case NodeKind::InitList:
-    return n.a == NodeId::None && std::all_of(b.initsOf(n).begin(), b.initsOf(n).end(),
-                                              [&](const Init &i) { return isConstantInitializer(b, i.value); });
+    return n.a == NodeId::None && std::ranges::all_of(b.initsOf(n), [&](const Init &i) {
+             // No relocation writes an address into a bit-field.
+             ConstantValue bits;
+             return isConstantInitializer(b, i.value) &&
+                    !(i.bit_field && Evaluator(b, checks_overflow).evaluate(i.value, bits) &&
+                      bits.kind == ConstantValue::Address);
+           });
   case NodeKind::String:
   case NodeKind::VTableAddress:
   case NodeKind::MemberConstant:
