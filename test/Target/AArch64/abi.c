@@ -77,3 +77,8 @@ float quotient(float _Complex a, float _Complex b) { return __imag__(a / b); }
 // CHECK:       bl ___divdc3
 // CHECK:       bl ___powidf2
 long double library(long double _Complex a, int n) { return __builtin_powil(__real__(a * a / a), n); }
+
+// The least normal number is that of double.
+// CHECK-LABEL: _is_normal:
+// CHECK:       mov x17, #0x10000000000000{{$}}
+int is_normal(long double x) { return __builtin_isnormal(x); }

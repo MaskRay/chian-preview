@@ -37,9 +37,9 @@ OpId FunctionLowering::isFPClass(OpId v, QualType type, unsigned classes) {
   constexpr unsigned nan = 3, infinity = 0x204, normal = 0x108, subnormal = 0x90, zero = 0x60;
   auto magnitude = [&] { return intrinsic(Intrinsic::FAbs, f[v].type, {v}); };
   const FloatFormat format = formatOf(type);
-  const Int least_normal = type->kind == HK::Float    ? Int(1) << 23
-                           : type->kind == HK::Double ? Int(1) << 52
-                                                      : Int(1) << 64 | Int(1) << 63;
+  const Int least_normal = type->kind == HK::Float        ? Int(1) << 23
+                           : type->kind == HK::LongDouble ? Int(1) << 64 | Int(1) << 63
+                                                          : Int(1) << 52;
   OpId infinite = constant(SoftFloat(format).infinity(), type);
   switch (classes) {
   case nan:
