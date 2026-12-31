@@ -186,6 +186,7 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
   const bool is_assignment = assigns(kind);
   const Function *copy = nullptr, *exact = nullptr;
   bool is_ambiguous = false;
+  unsigned num_defaults = 0;
   auto quals_of = [](const Function &f) {
     const QualType p = sourceType(f);
     return p->isReference() ? p.element().quals() : 0;
@@ -194,6 +195,7 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
     if (f->is_hidden || bool(f->type->method_quals & QualType::Const) != on_const ||
         !u.deduction.satisfiesConstraints(*f))
       continue;
+    num_defaults += kind == SpecialMember::DefaultConstructor && !f->inherited() && !f->num_required;
     // A(const A & = a) is a default constructor, too.
     if (kind == SpecialMember::DefaultConstructor && f->special != kind && !f->inherited() &&
         !f->type->params.empty() && !f->num_required) {
@@ -224,16 +226,17 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
   }
   if (is_assignment && !on_const && !exact && !copy)
     return selectSpecial(cx, r, kind, is_const, true);
-  if (kind == SpecialMember::DefaultConstructor && !exact) {
+  if (kind == SpecialMember::DefaultConstructor && (!exact || num_defaults > 1)) {
     // A template with default arguments makes default constructors too, but none that copies.
-    Lookup::Found templates = membersOf(u, r, u.lookup.id_ctor);
-    erase_if(templates, [](const Decl *d) { return d->kind != DeclKind::Template; });
+    const Lookup::Found all = membersOf(u, r, u.lookup.id_ctor);
     SmallVector<Candidate> candidates;
-    if (!templates.empty() && !cx.failed())
-      u.overloading.addCandidates(cx, templates, NodeId::None, {}, {}, /*with_explicit=*/true, candidates);
-    bool is_ambiguous;
-    if (const Candidate *best = candidates.empty() ? nullptr : u.overloading.bestCandidate(candidates, is_ambiguous))
-      return best->function;
+    if (!cx.failed() &&
+        (num_defaults > 1 || std::ranges::any_of(all, [](const Decl *d) { return d->kind == DeclKind::Template; })))
+      u.overloading.addCandidates(cx, all, NodeId::None, {}, {}, /*with_explicit=*/true, candidates);
+    if (!candidates.empty()) {
+      const Candidate *const best = u.overloading.bestCandidate(candidates, is_ambiguous);
+      return best ? best->function : nullptr;
+    }
   }
   const bool is_move = kind == SpecialMember::MoveConstructor || kind == SpecialMember::MoveAssignment;
   // A(T &), A(B<U> &&) and the like can fit better than what is const.

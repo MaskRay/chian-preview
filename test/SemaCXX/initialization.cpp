@@ -313,3 +313,27 @@ static_assert(FromParentheses<Inner> && FromParentheses<Outer>);
 Array array{}; // expected-error {{chosen constructor is explicit in copy-initialization}}
 Outer outer(1);
 } // namespace rest_of_aggregates
+
+// A defaulted default constructor is deleted if the one of a member or base is ambiguous.
+namespace ambiguous_default_constructors {
+struct Ambiguous {
+  Ambiguous(int = 0);
+  Ambiguous(long = 0);
+};
+struct Templates {
+  template <class T = int> Templates(T * = nullptr);
+  template <class T = int> Templates(T ** = nullptr);
+};
+struct Better {
+  Better(int = 0);
+  template <class T = int> Better(T = 0);
+};
+template <class T> struct Member {
+  T t;
+};
+template <class T> struct Base : T {};
+template <class T> concept DefaultInitializable = requires { T(); };
+static_assert(!DefaultInitializable<Member<Ambiguous>> && !DefaultInitializable<Base<Ambiguous>>);
+static_assert(!DefaultInitializable<Member<Templates>>);
+static_assert(DefaultInitializable<Member<Better>>);
+} // namespace ambiguous_default_constructors
