@@ -221,6 +221,9 @@ ClassTree *Parser::classTreeOf(const ScopeRef &r) {
 // The part behind the last "::": anything but a name that another "::" follows.
 bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use) {
   const Token *const first = t;
+  // Only some lookups read a class that waits, and conversion functions and destructors have none.
+  if (ClassTree *c = classTreeOf(r); c && !c->inner)
+    u.readDefinitions(c);
   if (n.has_template_keyword && at(Tok::Tilde))
     find(t - 1, "'template' keyword not permitted in destructor name");
   if (at(Tok::Operator)) {

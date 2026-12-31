@@ -35,6 +35,13 @@ inline int Box::later() const { return v + 1; }
 struct Virtual { virtual int f() const; };
 inline int Virtual::f() const { return 6; }
 struct Late { int n; };
+// Classes that were declared before are read for the definition of any member.
+class Converts;
+class Converts { public: using Int = long; operator Int() const; int n; };
+class Destroyed;
+class Destroyed { public: ~Destroyed(); };
+template <class T> class Of;
+template <class T> class Of { public: operator T() const; int n; };
 // Declarations that say how a definition is emitted.
 static void kept() __attribute__((used));
 static void kept() {}
@@ -75,3 +82,6 @@ int main() {
                late.n + same(half(u.get())) + lib::Virtual().f() ==
            40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6);
 }
+lib::Converts::operator Int() const { return n; }
+lib::Destroyed::~Destroyed() {}
+template <class T> lib::Of<T>::operator T() const { return T(n); }
