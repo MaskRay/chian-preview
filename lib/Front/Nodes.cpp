@@ -1030,7 +1030,7 @@ NodeId Nodes::binary(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc lo
     if (ta->isPointer() && tb->isInteger())
       return pointerAdd(cx, a, b, false, loc);
     if (ta->isInteger() && tb->isPointer())
-      return pointerAdd(cx, b, a, false, loc);
+      return pointerAdd(cx, b, a, false, loc, /*is_index_first=*/true);
     break;
   case NodeKind::Sub:
     if (ta->isPointer() && tb->isInteger())
@@ -1100,7 +1100,8 @@ bool Nodes::checkPointerArithmetic(const Cx &cx, QualType pointee, SourceLoc loc
   return cx.failTo(loc, std::string("arithmetic on a pointer to ") + (pointee->isVoid() ? "void" : "a function type"));
 }
 
-NodeId Nodes::pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_negative, SourceLoc loc) {
+NodeId Nodes::pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_negative, SourceLoc loc,
+                         bool is_index_first) {
   if (anyBad(pointer, index))
     return Bad;
   QualType type = cx.typeOf(pointer).unqualified(), pointee = type.element();
@@ -1111,6 +1112,11 @@ NodeId Nodes::pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_neg
     return Bad;
   QualType long_type = u.types.get(TypeKind::Long);
   index = cast(cx, index, long_type);
+  auto add_node = [&](QualType result, NodeId base) {
+    const NodeId r = add(cx, NodeKind::PointerAdd, result, loc, base, index);
+    cx.node(r).extra = is_index_first;
+    return r;
+  };
   if (is_negative)
     index = isIntConst(cx, index) ? constant(cx, -cx.node(index).int_value, long_type, loc)
                                   : add(cx, NodeKind::Neg, long_type, loc, index);
@@ -1118,7 +1124,7 @@ NodeId Nodes::pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_neg
     QualType char_pointer = u.types.pointerTo(u.types.charType());
     NodeId size = cast(cx, sizeOfNode(cx, pointee, loc), long_type);
     index = arithmetic(cx, NodeKind::Mul, index, size, long_type, loc);
-    return cast(cx, add(cx, NodeKind::PointerAdd, char_pointer, loc, cast(cx, pointer, char_pointer), index), type);
+    return cast(cx, add_node(char_pointer, cast(cx, pointer, char_pointer)), type);
   }
   if (isIntConst(cx, pointer) && isIntConst(cx, index)) {
     uint64_t size = pointee->isVoid() ? 1 : sizeOf(pointee);
@@ -1127,7 +1133,7 @@ NodeId Nodes::pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_neg
     cx.node(r).flags |= Node::Folded;
     return r;
   }
-  return add(cx, NodeKind::PointerAdd, type, loc, pointer, index);
+  return add_node(type, pointer);
 }
 
 NodeId Nodes::pointerDifference(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
@@ -1317,10 +1323,7 @@ NodeId Nodes::subscript(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
   if (!cx.typeOf(a)->isPointer() || !index->isInteger() || (index->isEnum() && index->enumeration->is_scoped))
     return cx.fail(loc, cx.typeOf(a)->isPointer() ? "array subscript is not an integer"
                                                   : "subscripted value is not an array, pointer, or vector");
-  const NodeId element = pointerAdd(cx, a, b, false, loc);
-  if (is_swapped && isCXX() && element != Bad && cx.node(element).is(NodeKind::PointerAdd))
-    cx.node(element).extra = 1;
-  return dereference(cx, element, loc);
+  return dereference(cx, pointerAdd(cx, a, b, false, loc, is_swapped), loc);
 }
 
 bool Nodes::findField(const Record &r, const Identifier *name, SmallVectorImpl<const Field *> &path) {

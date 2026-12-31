@@ -61,7 +61,7 @@ enum class NodeKind : uint8_t {
   GreaterEqual,
   Equal,
   NotEqual,
-  // a: a pointer, b: an integer of 64 bits that counts objects.
+  // a: a pointer, b: an integer of 64 bits that counts objects. extra: 1 if b is evaluated first.
   PointerAdd,
   PointerDiff,
   LogicalAnd,

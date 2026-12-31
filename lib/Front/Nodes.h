@@ -71,7 +71,8 @@ struct Nodes : Part {
   NodeId vectorComponents(const Cx &cx, NodeId v, const Identifier *name, SourceLoc loc);
   NodeId comparison(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc);
   bool checkPointerArithmetic(const Cx &cx, QualType pointee, SourceLoc loc);
-  NodeId pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_negative, SourceLoc loc);
+  NodeId pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_negative, SourceLoc loc,
+                    bool is_index_first = false);
   NodeId pointerDifference(const Cx &cx, NodeId a, NodeId b, SourceLoc loc);
   NodeId logical(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc);
   NodeId unary(const Cx &cx, Tok op, NodeId e, SourceLoc loc);

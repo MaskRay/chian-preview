@@ -1,4 +1,5 @@
-// The order in which the bounds of variable length arrays are evaluated, in C and C++, against clang.
+// The order in which the bounds of variable length arrays and what is added to a pointer are evaluated, in C and C++,
+// against clang.
 // RUN: clang -w %s -o %t.ref && %t.ref > %t.expected
 // RUN: lamvil -w -fno-clang -verify %s -o %t.c && %t.c | diff %t.expected -
 // RUN: lamvil -w -fno-clang -verify -x c++ -DCXX %s -o %t.cxx && %t.cxx | diff %t.expected -
@@ -20,7 +21,13 @@ static void inStatementExpression(int c) {
   printf("%zu\n", sizeof x);
 }
 
+static int array[9];
+static int *p(int k) { printf("p%d ", k); return array; }
+
 int main() {
+  *(t(1) + p(2)) = 5; printf("%d\n", *(p(3) + t(1)));
+  printf("%d ", t(1)[p(2)]); printf("%d\n", p(3)[t(1)]);
+  { int n = 2; int (*q)[n] = (int (*)[n])array; printf("%d\n", (int)((t(1) + (p(2), q)) - q)); }
   { int x[t(1)][2][t(3)], *y[t(4)][t(5)]; printf("%zu %zu\n", sizeof x, sizeof y); }
   { int (*(*x)[t(1)][t(2)])[t(3)][t(4)] = 0; printf("%zu\n", sizeof *x); }
   { typedef int T[t(1)]; T x[t(2)][t(3)]; printf("%zu\n", sizeof x); }
