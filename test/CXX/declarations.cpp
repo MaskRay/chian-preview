@@ -108,6 +108,21 @@ void lambdas() {
   __type_pack_element<0, int> builtin;
 }
 
+// A friend means the declaration that it matches, not the first of the name, and is of its scope.
+struct Over { void m(int); void m(char *); void m(Over *, int); };
+void overloaded(int); void overloaded(char *);
+void later(Over &);
+namespace space { class Made; template <class E> Made make(E); template <class E> Made make(E *); }
+namespace space { class Made { template <class E> friend Made space::make(E *); }; }
+class Friends {
+  friend void Over::m(int);
+  friend void Over::m(char *);
+  friend void ::overloaded(char *);
+  friend void overloaded(int);
+  friend void later(Over &o) { o.m(1); }
+};
+
+
 // CHECK: 5:11: A: namespace from 5:1 to 11:1
 // CHECK-NEXT: 5:14: B: namespace from 5:1 to 11:1 in 5:11
 // CHECK-NEXT: 6:18: v: namespace from 6:1 to 10:1 in 5:14
@@ -209,4 +224,25 @@ void lambdas() {
 // CHECK-NEXT: 106:10: converted: variable definition from 106:3 to 106:25 in 104:6
 // CHECK-NEXT: 107:14: later: variable definition from 107:3 to 107:14 in 104:6 of 103:24
 // CHECK-NEXT: 108:31: builtin: variable definition from 108:3 to 108:31 in 104:6
+// CHECK-NEXT: 112:8: Over: struct definition from 112:1 to 112:65
+// CHECK-NEXT: 112:20: m: instance-method from 112:15 to 112:25 in 112:8
+// CHECK-NEXT: 112:33: m: instance-method from 112:28 to 112:41 in 112:8
+// CHECK-NEXT: 112:49: m: instance-method from 112:44 to 112:62 in 112:8
+// CHECK-NEXT: 113:6: overloaded: function from 113:1 to 113:20
+// CHECK-NEXT: 113:28: overloaded: function from 113:23 to 113:45
+// CHECK-NEXT: 114:6: later: function from 114:1 to 114:18
+// CHECK-NEXT: 115:11: space: namespace from 115:1 to 115:99
+// CHECK-NEXT: 115:25: Made: class -> 116:25 from 115:19 to 115:25 in 115:11
+// CHECK-NEXT: 115:55: make: function from 115:31 to 115:61 in 115:11
+// CHECK-NEXT: 115:88: make: function from 115:64 to 115:96 in 115:11
+// CHECK-NEXT: 116:11: space: namespace -> 115:11 from 116:1 to 116:84
+// CHECK-NEXT: 116:25: Made: class definition from 116:19 to 116:81 in 115:11
+// CHECK-NEXT: 116:70: make: function -> 115:88 from 116:32 to 116:78 in 115:11
+// CHECK-NEXT: 117:7: Friends: class definition from 117:1 to 123:1
+// CHECK-NEXT: 118:21: m: instance-method -> 112:20 from 118:3 to 118:26 in 112:8
+// CHECK-NEXT: 119:21: m: instance-method -> 112:33 from 119:3 to 119:29 in 112:8
+// CHECK-NEXT: 120:17: overloaded: function -> 113:28 from 120:3 to 120:34
+// CHECK-NEXT: 121:15: overloaded: function -> 113:6 from 121:3 to 121:29
+// CHECK-NEXT: 122:15: later: function definition -> 114:6 from 122:3 to 122:40
+// CHECK-NEXT: 122:27: o: param definition from 122:21 to 122:27 in 114:6 of 112:8
 // CHECK-NOT: {{.}}

@@ -129,6 +129,21 @@ void assign(Forward &a, Forward &b);
 class Forward {};
 void assign(Forward &a, Forward &b) { a = b; __type_pack_element<0, int> element; }
 
+// A friend means the declaration that it matches, not the first of the name, and is of its scope.
+struct Over { void m(int); void m(char *); void m(Over *, int); };
+void overloaded(int); void overloaded(char *);
+void later(Over &);
+namespace space { class Made; template <class E> Made make(E); template <class E> Made make(E *); }
+namespace space { class Made { template <class E> friend Made space::make(E *); }; }
+class Friends {
+  friend void Over::m(int);
+  friend void Over::m(char *);
+  friend void ::overloaded(char *);
+  friend void overloaded(int);
+  friend void later(Over &o) { o.m(1); }
+};
+
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -310,4 +325,26 @@ void assign(Forward &a, Forward &b) { a = b; __type_pack_element<0, int> element
 // CHECK-NEXT: 130:39: a -> 130:22 [write] in 128:6
 // CHECK-NEXT: 130:41: operator= -> 129:7 [call] in 128:6
 // CHECK-NEXT: 130:43: b -> 130:34 in 128:6
+// CHECK-NEXT: 133:51: Over -> 133:8 in 133:49
+// CHECK-NEXT: 135:12: Over -> 133:8 in 135:6
+// CHECK-NEXT: 136:25: Made -> 137:25
+// CHECK-NEXT: 136:50: Made -> 137:25 in 136:55
+// CHECK-NEXT: 136:60: E -> 136:47 in 136:55
+// CHECK-NEXT: 136:83: Made -> 137:25 in 136:88
+// CHECK-NEXT: 136:93: E -> 136:80 in 136:88
+// CHECK-NEXT: 137:11: space -> 136:11
+// CHECK-NEXT: 137:58: Made -> 137:25 in 137:25
+// CHECK-NEXT: 137:63: space -> 136:11 in 137:25
+// CHECK-NEXT: 137:70: make -> 136:88 in 137:25
+// CHECK-NEXT: 137:75: E -> 137:48 in 137:25
+// CHECK-NEXT: 139:15: Over -> 133:8 in 138:7
+// CHECK-NEXT: 139:21: m -> 133:20 in 138:7
+// CHECK-NEXT: 140:15: Over -> 133:8 in 138:7
+// CHECK-NEXT: 140:21: m -> 133:33 in 138:7
+// CHECK-NEXT: 141:17: overloaded -> 134:28 in 138:7
+// CHECK-NEXT: 142:15: overloaded -> 134:6 in 138:7
+// CHECK-NEXT: 143:15: later -> 135:6 in 138:7
+// CHECK-NEXT: 143:21: Over -> 133:8 in 135:6
+// CHECK-NEXT: 143:32: o -> 143:27 in 135:6
+// CHECK-NEXT: 143:34: m -> 133:20 [call] in 135:6
 // CHECK-NOT: {{.}}

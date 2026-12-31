@@ -1630,6 +1630,10 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
     if (e != own && f->is_definition)
       u.friend_definitions.emplace(e, own);
   };
+  auto befriend = [&](const Decl &e) {
+    if (u.references)
+      u.references->befriend(cx, *f, e);
+  };
   auto create_own = [&]() -> Tmpl & {
     return u.templates.templateFor(cx, *as<TemplateTree>(&d), c.inner, u.lookup.scopeOf(d.scope));
   };
@@ -1673,6 +1677,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
         return false;
       if (!check_again(*e))
         return true;
+      befriend(*e);
       add(e, f->is_definition ? &create_own() : e);
       // An error in this declaration is none of the class.
       auto &known = as<Tmpl>(*e);
@@ -1692,6 +1697,8 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
       u.unseen.emplace(own.name, &own);
     else if (!check_again(*known))
       return true;
+    if (known)
+      befriend(*known);
     add(known ? known : &own, &own);
     // An error in this declaration is none of the class.
     if (known)
@@ -1726,7 +1733,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
       Tmpl &own = create_own();
       for (Decl *e : found)
         if (e = targetOf(e); e->kind == DeclKind::Template && isSame(as<Tmpl>(*e), own))
-          return check_access(*e), add(e, e), true;
+          return befriend(*e), check_access(*e), add(e, e), true;
       // As clang does, one of a class template may name nothing.
       return d.is_templated || no_match(*scope);
     }
@@ -1746,6 +1753,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
       if (e->kind == DeclKind::Function && isSame(as<Fn>(*e), *own)) {
         if (!check_again(*e))
           return true;
+        befriend(*e);
         check_access(*e, naming);
         if (as<Fn>(*e).parent && !hasSameResult(*e, *own))
           return cx.failTo(own->loc, "return type of out-of-line definition of '" + u.print(as<Fn>(*e).parent->type) +
@@ -1769,7 +1777,9 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
       if (e = targetOf(e); e->kind == DeclKind::Template)
         if (Fn *g = u.deduction.fromType(cx, as<Tmpl>(*e), args, own->type)) {
           check_access(*e, naming);
-          friends.push_back(g->instance && g->instance->from ? static_cast<const Decl *>(g->instance->from) : g);
+          const Decl *const named = g->instance && g->instance->from ? static_cast<const Decl *>(g->instance->from) : g;
+          befriend(*named);
+          friends.push_back(const_cast<Decl *>(named));
           return true;
         }
     if (!f->qualified() || (!s && (f->qualified()->mask & ~UsesFrame)))

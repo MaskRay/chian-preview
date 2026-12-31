@@ -42,6 +42,7 @@ class References {
   const DeclTree *declared_pattern = nullptr;
   // The class of the last friend declaration, and what the last explicit instantiation has.
   const DeclTree *befriended = nullptr, *instantiated = nullptr;
+  std::unordered_map<const DeclTree *, const Decl *> friend_targets;
   // Declaration::id by `declared`.
   std::unordered_map<SourceLoc, uint64_t> ids;
   // The names that typedefs give to classes and enumerations without one.
@@ -135,6 +136,8 @@ public:
   void addOverride(const Function &f, const Function &overridden);
   // `t` declares the explicit specialization `d`.
   void specialize(const DeclTree &t, const Decl &d);
+  // The friend declaration `f` means `target`, which overload resolution by name alone cannot tell.
+  void befriend(const Cx &cx, const FunctionTree &f, const Decl &target);
   // A typedef or alias is the name of an unnamed class or enumeration for linkage.
   void nameForLinkage(const DeclTree &tag, const Identifier &name) { typedef_names.try_emplace(&tag, &name); }
   // Of "namespace N { }", which has no tree, or of an alias of a namespace.

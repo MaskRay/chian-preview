@@ -177,6 +177,8 @@ SourceLoc References::declarationOf(const Symbol &symbol) const {
 SourceLoc References::declaredBy(const DeclTree &t) const {
   const DeclTree *const of =
       t.kind == DeclTreeKind::Template && as<TemplateTree>(&t)->pattern ? as<TemplateTree>(&t)->pattern : &t;
+  if (const auto target = friend_targets.find(of); target != friend_targets.end())
+    return locOf(*target->second);
   return specializations.contains(of) || !t.symbol ? locOf(*of) : declarationOf(*t.symbol);
 }
 
@@ -188,6 +190,11 @@ void References::specialize(const DeclTree &t, const Decl &d) {
     redeclared[&t] = first;
   else
     first = &t;
+}
+
+void References::befriend(const Cx &cx, const FunctionTree &f, const Decl &target) {
+  friend_targets.try_emplace(&f, &target);
+  choose(cx, cx.loc(f.extent), target);
 }
 
 void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
@@ -307,9 +314,13 @@ bool References::addOperator(const ExprTree &e, uint32_t base) {
 
 // Others than the first one name that, and constructors and destructors their class.
 void References::addDeclaration(const DeclTree &d) {
-  if (!d.name || !d.symbol)
+  if (!d.name)
     return;
   const SourceLoc loc = u.tokens[d.base + d.extent.at].loc;
+  if (const auto target = friend_targets.find(&d); target != friend_targets.end())
+    return add(loc, d.name, locOf(*target->second));
+  if (!d.symbol)
+    return;
   add(loc, d.name, declarationOf(*d.symbol));
   if (d.kind != DeclTreeKind::Function)
     return;
@@ -385,10 +396,21 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   if ((&of == befriended && of.kind == DeclTreeKind::Class) || &of == instantiated)
     return;
   auto loc = [&](uint32_t token) { return u.tokens[d.base + token].loc; };
-  const Symbol *const symbol = of.symbol ? of.symbol : d.symbol;
-  const Scope *const scope = symbol ? symbol->scope : of.scope;
+  const Symbol *symbol = of.symbol ? of.symbol : d.symbol;
+  const Scope *scope = symbol ? symbol->scope : of.scope;
+  // A friend is of the scope of what it names, not of the class that it is written in.
+  const auto target = friend_targets.find(&of);
+  if (const DeclTree *const t = target != friend_targets.end() ? treeOf(*target->second) : nullptr) {
+    const DeclTree *const pattern =
+        t->kind == DeclTreeKind::Template && as<TemplateTree>(t)->pattern ? as<TemplateTree>(t)->pattern : t;
+    symbol = pattern->symbol ? pattern->symbol : t->symbol;
+    scope = symbol ? symbol->scope : pattern->scope;
+  }
   Declaration out = {loc(of.extent.at), loc(d.extent.first), loc(d.extent.last), 0, parentOf(scope), 0, of.name};
-  out.declared = specializations.contains(&of) || !symbol ? locOf(of) : declarationOf(*symbol);
+  if (target != friend_targets.end())
+    out.declared = locOf(*target->second);
+  else
+    out.declared = specializations.contains(&of) || !symbol ? locOf(of) : declarationOf(*symbol);
   out.is_definition = true;
   const bool is_member = scope && scope->kind == Scope::Class;
   // In C a tag that is declared in a class is of the scope around it, and yet a part of the class to an index.
