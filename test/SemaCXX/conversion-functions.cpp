@@ -272,3 +272,10 @@ void test(const Constant c, Value v) {
   g(v); // expected-error {{ambiguous}}
 }
 } // namespace constructors_and_functions
+// Constraints do not count for functions of different classes that are not made from templates.
+namespace constraints_of_two_classes {
+template <class T> struct A { operator long &(); };
+template <class T> struct B { operator long &() requires(sizeof(T) > 1); };
+struct C : A<int>, B<int> {};
+long &f(C c) { return c; } // expected-error {{ambiguous}}
+} // namespace constraints_of_two_classes

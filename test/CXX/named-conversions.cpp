@@ -363,6 +363,23 @@ void test() {
   printf("%d %d %d %d\n", c.f(0), d.f(0), c.g(0), C().g(0));
 }
 } // namespace two_bases
+// Constraints count for templates if one of them has no ref-qualifier.
+namespace constraints_and_ref_qualifiers {
+struct B { template <class T> operator T() const { return 3; } };
+struct C { template <class T> operator T() const && requires(sizeof(T) > 1) { return 4; } };
+struct D : B, C {};
+struct E { operator int *() { return nullptr; } };
+// The function of the class has a constraint, so that it does not hide the other one.
+template <class T> struct F : E {
+  static inline T value{};
+  using E::operator int *;
+  operator T *() && requires(sizeof(T) == 1) { return &value; }
+};
+void test() {
+  int *p = F<int>();
+  printf("%d %d %d\n", static_cast<int>(D()), static_cast<int>(static_cast<char>(D())), p == nullptr);
+}
+} // namespace constraints_and_ref_qualifiers
 int main() {
   I i;
   const I c;
@@ -395,4 +412,5 @@ int main() {
   specialized_beside_using::test();
   constructed_temporaries::test();
   two_bases::test();
+  constraints_and_ref_qualifiers::test();
 }

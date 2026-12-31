@@ -495,6 +495,9 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
       self(self, *b.record);
   };
   visit(visit, r);
+  auto is_same_clause = [&](const Function &f, const Function &g) {
+    return u.decls.isSameClause(const_cast<Fn &>(as<Fn>(f)), const_cast<Fn &>(as<Fn>(g)));
+  };
   for (const auto &[f, signature, owner] : all) {
     // One of a derived class with the same type hides it. In the class itself, one of its own hides what a
     // using-declaration names if the qualifiers of the object agree, too.
@@ -502,7 +505,9 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
     const bool is_hidden = std::ranges::any_of(all, [&](const Entry &o) {
       return (o.owner != owner || (o.signature->parent == o.owner && !is_own)) && o.function->kind == f->kind &&
              isSame(o.signature->type.element(), signature->type.element()) &&
-             (o.owner == owner ? haveCorrespondingObjects(*o.signature, *signature) : isDerivedFrom(*o.owner, *owner));
+             (o.owner == owner
+                  ? haveCorrespondingObjects(*o.signature, *signature) && is_same_clause(*o.signature, *signature)
+                  : isDerivedFrom(*o.owner, *owner));
     });
     if (!is_hidden && !cx.failed() && std::ranges::find(found, f) == found.end())
       found.push_back(f);
@@ -1092,8 +1097,11 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   std::vector<QualType> p = u.deduction.comparedParams(f, g), q = u.deduction.comparedParams(g, f);
   if (a.is_reversed != b.is_reversed)
     std::reverse(q.begin(), q.end());
-  const bool has_same_object = f.is_static_member || g.is_static_member || hasSameObject(f, g);
-  if ((has_same_object || a.is_reversed != b.is_reversed) &&
+  // Those that are not made from templates have to be members of the same class.
+  const bool are_templates = x && y;
+  const bool has_same_object = a.is_reversed != b.is_reversed || f.is_static_member || g.is_static_member ||
+                               (are_templates ? haveCorrespondingObjects(f, g) : hasSameObject(f, g));
+  if (has_same_object && (are_templates || f.parent == g.parent) &&
       std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); }))
     if (const int c = u.deduction.compareConstraints(*a.function, *b.function))
       return c;
