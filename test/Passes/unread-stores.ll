@@ -6,6 +6,7 @@
 ; CHECK:       @read =
 ; CHECK-NEXT:  @read_by_index =
 ; CHECK-NEXT:  @read_unsupported =
+; CHECK-NEXT:  @read_far =
 ; CHECK-NEXT:  @volatile =
 ; CHECK-NEXT:  @external =
 ; CHECK-NEXT:  @used =
@@ -20,6 +21,7 @@
 @read = internal global i32 0
 @read_by_index = internal global [4 x i32] zeroinitializer
 @read_unsupported = internal global i32 0
+@read_far = internal global [0 x i32] zeroinitializer
 @volatile = internal global i32 0
 @external = global i32 0
 @used = internal global i32 0
@@ -72,6 +74,15 @@ define i32 @reads(i64 %0) {
   %w = load i32, ptr %p
   %r = add i32 %v, %w
   ret i32 %r
+}
+
+; The offset does not fit into an operand of the passes.
+; CHECK-LABEL: define i32 @reads_far(
+; CHECK:         load i32, ptr getelementptr inbounds (i8, ptr @read_far, i64 4294967296)
+define i32 @reads_far() {
+  store i32 1, ptr @read_far
+  %v = load i32, ptr getelementptr inbounds (i8, ptr @read_far, i64 4294967296)
+  ret i32 %v
 }
 
 define ptr @unsupported(ptr %0) {

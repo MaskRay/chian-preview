@@ -117,6 +117,15 @@ Type *Bridge::type(TypeId id) {
   return types[uint32_t(id)];
 }
 
+// The offset of `gep` from a global value if that is what a ConstSymbol can hold.
+static std::optional<int32_t> symbolOffset(const GEPOperator &gep, const DataLayout &dl) {
+  APInt offset(dl.getIndexTypeSizeInBits(gep.getType()), 0);
+  if (!isa<GlobalValue>(gep.getPointerOperand()) || gep.getInRange() || !gep.accumulateConstantOffset(dl, offset) ||
+      !offset.isSignedIntN(32))
+    return std::nullopt;
+  return offset.getSExtValue();
+}
+
 bool isUncaptured(const GlobalVariable &gv, const DenseSet<const Function *> &functions) {
   if (!gv.hasLocalLinkage())
     return false;
@@ -125,6 +134,10 @@ bool isUncaptured(const GlobalVariable &gv, const DenseSet<const Function *> &fu
     for (const Use &u : worklist.pop_back_val()->uses()) {
       const User *user = u.getUser();
       if (auto *i = dyn_cast<Instruction>(user); i && !functions.contains(i->getFunction()))
+        return false;
+      // The passes do not see the variable in another constant.
+      if (isa<ConstantExpr>(user) &&
+          !(isa<GEPOperator>(user) && symbolOffset(*cast<GEPOperator>(user), gv.getDataLayout())))
         return false;
       if (isa<GEPOperator>(user))
         worklist.push_back(user);
@@ -1001,13 +1014,11 @@ OpId Importer::constant(Constant *c) {
     return out.getConst(Opcode::ConstUndef, ty, 0);
   if (isa<GlobalValue>(c))
     return out.getConst(Opcode::ConstSymbol, ty, uint64_t(b.symbolId(c)) << 32);
-  if (auto *gep = dyn_cast<GEPOperator>(c); gep && isa<GlobalValue>(gep->getPointerOperand()) && !gep->getInRange()) {
-    APInt offset(b.dl.getIndexTypeSizeInBits(t), 0);
-    if (gep->accumulateConstantOffset(b.dl, offset) && offset.isSignedIntN(32))
+  if (auto *gep = dyn_cast<GEPOperator>(c))
+    if (const std::optional<int32_t> offset = symbolOffset(*gep, b.dl))
       return out.getConst(Opcode::ConstSymbol, ty,
-                          uint64_t(b.symbolId(gep->getPointerOperand())) << 32 | uint32_t(offset.getSExtValue()),
+                          uint64_t(b.symbolId(gep->getPointerOperand())) << 32 | uint32_t(*offset),
                           toFlags(gep->getNoWrapFlags()));
-  }
   return out.getConst(Opcode::ConstOpaque, ty, uint64_t(b.symbolId(c)) << 32);
 }
 
