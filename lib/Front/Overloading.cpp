@@ -689,9 +689,18 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
   if (to->isArray()) {
     if (items.size() == 1 && isStringForArray(cx, to, items[0]))
       return standard(StandardConversion::Exact);
-    if (!to->is_unbounded && items.size() > to->count)
+    // An array has at least one element.
+    if (to->is_unbounded ? items.empty() : items.size() > to->count)
       return c;
     c = worst_of(to.element());
+    // [over.ics.list]/6: {} makes the elements that are not in the list.
+    if (c && !to->is_unbounded && items.size() < to->count && !to.element()->isScalar()) {
+      const Conversion rest = conversionTo(cx, u.init.bracedList(cx, {}, cx.node(list).loc), to.element());
+      if (!rest || compareConversions(c, rest) > 0)
+        c = rest;
+      if (!c)
+        return c;
+    }
     c.array = to, c.num_elements = to->is_unbounded ? items.size() : to->count;
     return c;
   }
