@@ -549,8 +549,14 @@ StmtTree *Parser::parseAsmStatement() {
   const Token *const first = t;
   next();
   auto *a = arena.create<AsmStmtTree>();
-  for (; at(Tok::Volatile) || at(Tok::Goto) || at(Tok::Inline); next())
-    a->is_goto |= at(Tok::Goto);
+  bool has_volatile = false, has_goto = false, has_inline = false;
+  for (; at(Tok::Volatile) || at(Tok::Goto) || at(Tok::Inline); next()) {
+    bool &seen = at(Tok::Volatile) ? has_volatile : at(Tok::Goto) ? has_goto : has_inline;
+    if (std::exchange(seen, true))
+      find(t, std::string("duplicate asm qualifier '") +
+                  (at(Tok::Volatile) ? "volatile" : at(Tok::Goto) ? "goto" : "inline") + "'");
+  }
+  a->is_goto = has_goto;
   if (!expect(Tok::LParen))
     return nullptr;
   const InBrackets brackets(*this);

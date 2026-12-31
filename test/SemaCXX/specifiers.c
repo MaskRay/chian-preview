@@ -53,3 +53,11 @@ int arr_s4(int[static const]); // expected-error {{'static' may not be used with
 int arr_s5(int[static 5]);
 int arr_s6(int[static const 5]);
 int arr_s7(int[const static 5]);
+
+void asm_quals(void) {
+  __asm__ __volatile__ __inline__ goto("" ::::ok);
+  __asm__ __volatile__ __volatile__(""); // expected-error {{duplicate asm qualifier 'volatile'}}
+  __asm__ __inline__ __inline__(""); // expected-error {{duplicate asm qualifier 'inline'}}
+  __asm__ goto goto("" ::::ok); // expected-error {{duplicate asm qualifier 'goto'}}
+ok:;
+}
