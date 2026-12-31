@@ -48,6 +48,7 @@ class Encoder {
   bool isDependent(const ExprTree &e);
   const Decl *resolve(const ExprTree &e);
   const Decl *declOf(const NameTree &n, bool &is_overloaded);
+  const Decl *currentMember(const NameTree &n);
   const Template *templateOf(const NameTree &n);
   Parts plainName(const NameTree &n);
   Parts named(const ExprTree &e);
@@ -428,6 +429,33 @@ const Decl *Encoder::declOf(const NameTree &n, bool &is_overloaded) {
   return targetOf(found[0]);
 }
 
+// What a name behind the open class around it finds, if all instances have that: a member of the class or of its bases
+// that depend on nothing. Null for overloaded functions and members of objects.
+const Decl *Encoder::currentMember(const NameTree &n) {
+  const NameTree *const s = n.scope();
+  if (n.has_args || !s || !s->symbol || s->isQualified())
+    return nullptr;
+  // Most names are those of other templates. An alias of the class is a member of it.
+  bool may_be_current = s->symbol->is_injected || (s->symbol->scope && s->symbol->scope->kind == Scope::Class);
+  for (const Env *env = cx.env; env && !may_be_current; env = env->outer)
+    may_be_current = env->kind == Env::OfClass && env->cls->is_open && env->cls->tmpl && env->cls->tmpl->tree &&
+                     env->cls->tmpl->tree->symbol == s->symbol;
+  if (!may_be_current)
+    return nullptr;
+  const Attempt attempt(cx);
+  Class *c = nullptr;
+  Lookup::Found found;
+  if (!u.lookup.find(attempt.cx, n, found, /*may_be_missing=*/true, &c) || !c || !c->is_open || found.size() != 1)
+    return nullptr;
+  const Decl *d = targetOf(found[0]);
+  if (Templates::classAround(d->scope) != c && u.lookup.hasOpenBase(*c))
+    return nullptr;
+  return d->kind == DeclKind::Variable || d->kind == DeclKind::EnumConstant ||
+                 (d->kind == DeclKind::Function && as<Fn>(d)->is_static_member)
+             ? d
+             : nullptr;
+}
+
 // The template before "<" that is the same whatever path finds it. For functions, the path counts.
 const Template *Encoder::templateOf(const NameTree &n) {
   const Decl *const d = n.has_args && n.symbol ? targetOf(u.lookup.entityOf(cx, *n.symbol, n.in())) : nullptr;
@@ -467,16 +495,16 @@ std::vector<EncodedPart> Encoder::named(const ExprTree &e) {
     return known;
   // using B<T>::x;
   const Symbol *const import = !n.isQualified() && n.symbol && n.symbol->kind == SymbolKind::Using ? n.symbol : nullptr;
-  const bool is_dependent = (n.scope() && Expressions::isDependent(cx, n.scope()->mask)) ||
-                            (n.scope_type() && Expressions::isDependent(cx, n.scope_type()->mask)) ||
-                            (import && !import->target() && import->tree &&
-                             Expressions::isDependent(cx, as<UsingTree>(import->tree)->target->mask));
+  bool is_dependent = (n.scope() && Expressions::isDependent(cx, n.scope()->mask)) ||
+                      (n.scope_type() && Expressions::isDependent(cx, n.scope_type()->mask)) ||
+                      (import && !import->target() && import->tree &&
+                       Expressions::isDependent(cx, as<UsingTree>(import->tree)->target->mask));
   bool is_overloaded = false;
-  Decl *d = is_dependent ? nullptr : const_cast<Decl *>(declOf(n, is_overloaded));
+  Decl *d = const_cast<Decl *>(is_dependent ? currentMember(n) : declOf(n, is_overloaded));
+  is_dependent &= !d;
   // The types of arguments can find other functions. Objects are the same for all arguments.
-  const bool is_object =
-      d && (d->kind == DeclKind::Variable || d->kind == DeclKind::Field ||
-            (d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Variable));
+  const bool is_object = d && (d->kind == DeclKind::Variable || d->kind == DeclKind::Field ||
+                               (d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Variable));
   const bool is_known = d && d->kind == DeclKind::Function && (n.isQualified() || as<Fn>(d)->parent);
   // The value of a concept says nothing, and a class in its arguments can be incomplete: the value would stay.
   if (d && d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Concept)
@@ -517,6 +545,13 @@ std::vector<EncodedPart> Encoder::named(const ExprTree &e) {
     own_type = type(*first.scope_type());
   for (const NameTree *s : scopes) {
     // The first one can be a parameter.
+    if (s == &first && s->has_args && s->symbol && s->symbol->kind == SymbolKind::TemplateParam) {
+      const QualType specialization = u.type_trees.ofName(cx, *s);
+      if (!specialization)
+        return fail();
+      own_type = {part(TemplateArg::ofType(specialization))};
+      continue;
+    }
     if (TemplateArg a; s == &first && !s->isQualified() && s->symbol && s->symbol->kind == SymbolKind::TypeParam) {
       if (!u.templates.argOfParam(cx, *s->symbol, a))
         return fail();

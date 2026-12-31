@@ -161,7 +161,28 @@ template <class T> int named(T t, Valid<decltype(t)> auto) { return 17; }
 int known(int x, Valid<decltype(x)> auto);
 int known(int x, Valid<decltype(x)> auto y) { return 18; }
 int known(int, auto) { return 19; }
+// Members of the class itself behind its name, and members of an argument for a template template parameter.
+template <class T> struct OpenBase { static constexpr bool in_base = true; };
+struct KnownBase { static constexpr bool known = true; };
+template <class T> struct Current : KnownBase {
+  static constexpr bool ok = true;
+  static constexpr bool f() { return true; }
+  static constexpr bool overloaded() { return true; }
+  static constexpr bool overloaded(int) { return true; }
+  using Self = Current;
+  template <class U> static int a(U) requires(Current::ok && Self::ok && Current<T>::f() && Current<T *>::ok) { return 1; }
+  static int b() requires(Current::overloaded() && Current::known) { return 1; }
+  template <template <class> class X> static int c() requires(X<T>::in_base) { return 1; }
+};
+template <class T> struct WithOpenBase : OpenBase<T>, KnownBase {
+  static int a() requires(WithOpenBase::in_base && WithOpenBase::known) { return 1; }
+};
+template <template <class> class X, class T> int member(T) requires(X<T>::ok && X<T>::f()) { return 1; }
+template <template <class> class X, class T> requires(X<T>::Self::ok) int member(T *) { return 1; }
 int main() {
+  Current<int>::a(1), Current<int>::b(), Current<int>::c<OpenBase>(), WithOpenBase<int>::a();
+  member<Current>(1), member<Current>((int *)nullptr);
+
   Box<int> b;
   Box<int>::Nest<char> n;
   Box<int>::In i;

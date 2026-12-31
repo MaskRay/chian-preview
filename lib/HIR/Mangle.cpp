@@ -800,8 +800,7 @@ void Mangler::templatePrefix(const Template &t) {
   if (standardName(primary) || substitute({&primary, 0}))
     return;
   if (t.template_kind == Template::Param) {
-    out += 'T';
-    index(uint32_t(t.index));
+    templateParam(t.index);
   } else {
     prefix(scopeOf(primary));
     out += friendOf(primary) ? "F" : "";
