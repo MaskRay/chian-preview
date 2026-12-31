@@ -146,3 +146,5 @@ void f() { printf("", c); }
 // RUN: printf 'template <int> struct V { V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V (char *p' > %t.nested.cpp && not lamvil++ -fno-clang -fsyntax-only %t.nested.cpp 2>/dev/null
 // The symbol of an ambiguous name is new, in the arena of the trial that reads it, and the cached name points to it.
 // RUN: printf 'namespace { int twice; }\nint twice;\nvoid f() { g<twice>(1); }\n' > %t.ambiguous.cpp && not lamvil++ -fno-clang -fsyntax-only %t.ambiguous.cpp 2>/dev/null
+// A using-declaration that names a namespace has no members that could be reopened.
+// RUN: printf 'namespace N { namespace M { using N::M; namespace M {} } }\n' > %t.used.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.used.cpp 2>/dev/null

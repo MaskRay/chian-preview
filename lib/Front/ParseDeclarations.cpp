@@ -234,6 +234,8 @@ void Parser::parseNamespace() {
       findInNamespace(*scope, key, Want::Namespace, found, visited, Within::Inline);
       s = found.size() == 1 ? found[0] : nullptr;
     }
+    // A using-declaration that names a namespace has no members.
+    s = s && s->members() ? s : nullptr;
     if (is_last_inline && s && !s->members()->is_inline &&
         !complain(word, "non-inline namespace cannot be reopened as inline"))
       return;
