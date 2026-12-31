@@ -146,6 +146,9 @@ struct Initialization : Part {
   QualType initializerListElement(QualType t);
   // A std::initializer_list whose element depends on parameters.
   bool isDependentInitializerList(QualType t);
+  // Whether it is an initializer-list constructor or a guide like one: other parameters have default arguments. A pack
+  // has none.
+  bool takesInitializerList(const Function &f);
 
   // A variable of the function without a declaration, or with the declaration that the caller adds.
   Var *createLocal(const Cx &cx, QualType type, Identifier *name, SourceLoc loc);

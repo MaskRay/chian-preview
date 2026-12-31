@@ -49,6 +49,14 @@ bool Initialization::isDependentInitializerList(QualType t) {
          t->args[0].kind == TemplateArg::Type;
 }
 
+bool Initialization::takesInitializerList(const Function &f) {
+  const std::span<const QualType> params = f.type->params;
+  if (params.empty() || f.num_required > 1 || (params.size() > 1 && params.back()->kind == TypeKind::PackExpansion))
+    return false;
+  const QualType p = params[0]->isReference() ? params[0].element() : params[0];
+  return initializerListElement(p) || isDependentInitializerList(p);
+}
+
 //===----------------------------------------------------------------------===//
 // Temporaries
 //===----------------------------------------------------------------------===//
@@ -794,12 +802,7 @@ Function *Initialization::listConstructor(const Cx &cx, Record &r, NodeId list, 
   constructorsOf(r, all);
   for (Decl *d : all) {
     const Function *f = u.overloading.signatureOf(*targetOf(d));
-    if (!f || f->type->params.empty() || f->num_required > 1)
-      continue;
-    QualType p = f->type->params[0];
-    if (p->isReference())
-      p = p.element();
-    if (initializerListElement(p) || isDependentInitializerList(p))
+    if (f && takesInitializerList(*f))
       for_lists.push_back(d);
   }
   is_ambiguous = false;

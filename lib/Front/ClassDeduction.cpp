@@ -491,11 +491,7 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
         guides.push_back(as<Tmpl>(g));
     for (Tmpl *g : guides) {
       if (only_lists) {
-        const std::span<const QualType> params = g->function->type->params;
-        if (params.empty() || g->function->num_required > 1)
-          continue;
-        const QualType p = params[0]->isReference() ? params[0].element() : params[0];
-        if (!u.init.isDependentInitializerList(p) && !u.init.initializerListElement(p))
+        if (!u.init.takesInitializerList(*g->function))
           continue;
       }
       // As in clang and g++, the aggregate gives none next to those of the program.

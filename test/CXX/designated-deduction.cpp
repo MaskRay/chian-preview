@@ -1,5 +1,6 @@
 // Designated initializers in the deduction of class template arguments: a reference refers to what is given.
 // RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t output
+#include <initializer_list>
 extern "C" int printf(const char *, ...);
 struct R {
   int d[4] = {1, 2, 3, 4};
@@ -59,6 +60,18 @@ template <class T> int rows(const T (&a)[3][2]) { return sizeof(T) * 10 + a[1][0
 void t() { printf("%s %d %d %d %d\n", a2.a, b1.a[1], b1.n, (int)c1.n, e1.t[2][0]); printf("%d\n", rows({{1L, 2L}, {3L, 4L}})); }
 } // namespace elided
 
+template <class, class> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+// A pack is no default argument, so that {1} is not a list for such a constructor.
+namespace lists_and_packs {
+template <class... T> struct A { A(std::initializer_list<int>, T...); };
+struct B { template <class... T> B(std::initializer_list<int>, T...) {} };
+template <class T> concept FromOne = requires { T{1}; };
+template <class T> concept FromList = requires { T{{1}}; T{{1}, 2}; };
+template <class S, class... T> auto deduced(T... t) -> decltype(A{t...}, 1);
+template <class S> long deduced(...);
+static_assert(!FromOne<B> && FromList<B> && same<decltype(deduced<int>(1)), long> && same<decltype(A{{1}, 2}), A<int>>);
+} // namespace lists_and_packs
 int main() {
   elided::t();
   R r;
