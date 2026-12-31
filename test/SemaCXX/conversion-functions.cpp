@@ -459,3 +459,22 @@ static_assert(!lvalue);
 static_assert(!Lvalue<long>());
 static_assert(!Rvalue<int>()); // expected-error {{ambiguous}}
 } // namespace constraints_and_ref_qualifiers
+
+// The type of an explicit conversion function becomes the target by at most a qualification conversion.
+namespace types_of_explicit_conversions {
+using Array = int[3];
+struct Base {};
+struct Derived : Base {};
+template <class T> struct To {
+  explicit operator T();
+};
+template <class T, class From> concept Constructible = requires(To<From> x) { static_cast<T>(x); };
+static_assert(Constructible<int &, int &> && Constructible<const int &, int> && !Constructible<const long &, int>);
+static_assert(Constructible<const int *, int *> && !Constructible<void *, int *>);
+static_assert(Constructible<Array &, Array &> && !Constructible<int *, Array &> && !Constructible<int *&&, Array &>);
+static_assert(Constructible<Derived &, Derived &> && !Constructible<Base &, Derived &> && !Constructible<Base, Derived>);
+struct S : To<Array &> {
+  template <class T> constexpr operator T() const { return T(); }
+};
+static_assert(static_cast<int *&&>(S()) == nullptr);
+} // namespace types_of_explicit_conversions

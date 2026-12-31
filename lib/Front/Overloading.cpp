@@ -642,6 +642,10 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       if (only_values && !isSame(type.unqualified(), to.unqualified()))
         continue;
       const QualType value = type->isReference() ? type.element() : type;
+      // [over.match.conv]: the type of an explicit function becomes `target` by at most a qualification conversion.
+      if (f->is_explicit &&
+          !(isSimilar(value, target) && addsQualifiers(value.unqualified(), target.with(QualType::Const))))
+        continue;
       Candidate c{.function = f};
       const bool is_bound = to->isReference() && isReferenceCompatible(target, value);
       if (to->isReference()) {
@@ -676,9 +680,6 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
           cx.node(v).flags |= Node::LValue, cx.node(v).type = value;
         c.result = standardConversion(cx, v, to->isReference() ? u.types.unqualified(target) : to);
         if (!c.result)
-          continue;
-        if (with_explicit && f->is_explicit && !isSame(c.result.from, target.unqualified()) &&
-            c.result.rank != StandardConversion::Exact)
           continue;
       }
       Conversion object = objectConversion(cx, e, *f);
