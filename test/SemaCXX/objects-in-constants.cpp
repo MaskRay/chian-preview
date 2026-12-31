@@ -156,3 +156,15 @@ constexpr B b1 { { 5 } };
 static_assert(b1.u.c == 5);
 constexpr double bad_b = b1.u.d; // expected-error {{must be initialized by a constant expression}}
 } // namespace nested_union_active
+
+// The function of a list that is evaluated adds many nodes to the body of the variable.
+namespace std {
+template <class E> struct initializer_list { const E *p; decltype(sizeof 0) n; };
+}
+namespace growing_body {
+template <int N> constexpr int sum = N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N;
+template <class T> struct Item { int n; constexpr Item(T n) : n(n + sum<1> + sum<2> + sum<3> + sum<4> + sum<5> + sum<6> + sum<7> + sum<8>) {} };
+struct List { int n; constexpr List(std::initializer_list<Item<int>> l) : n(l.p[1].n) {} };
+constexpr List list = {1, 2};
+static_assert(list.n == 722);
+} // namespace growing_body

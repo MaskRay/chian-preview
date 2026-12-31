@@ -970,7 +970,7 @@ bool Interpreter::scalar(NodeId id, ConstantValue &out) {
   case NodeKind::Decay:
   case NodeKind::AddressOf: {
     Place p;
-    const Node &object = node(n.a);
+    const Node object = node(n.a);
     if (!(object.isLValue() || !object.type->isAggregate() ? place(n.a, p) : aggregate(n.a, p)))
       return false;
     if (n.is(NodeKind::Decay) && object.type->isArray() && !object.type->is_unbounded && !isInObject(p, object.type))
