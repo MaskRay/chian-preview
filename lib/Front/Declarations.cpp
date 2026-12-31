@@ -85,6 +85,15 @@ Cx Declarations::contextOf(const Class &c, BodyState &s, Errors &errors) {
 
 static bool isOpen(const Env *env) { return env && env->open; }
 
+// Returns the entries of Unit::unseen with the name, as a copy: comparing their signatures can complete a class, whose
+// friend declarations add entries and invalidate the iterators.
+static SmallVector<Decl *> unseenNamed(Unit &u, const Identifier *name) {
+  SmallVector<Decl *> found;
+  for (auto [it, last] = u.unseen.equal_range(name); it != last; ++it)
+    found.push_back(it->second);
+  return found;
+}
+
 static Frame *createFrame(Unit &u, const FunctionTree &t, Fn *f) {
   return u.arena.create<Frame>(Frame{&t, f, u.arena.array<Decl *>(t.num_slots)});
 }
@@ -439,10 +448,9 @@ Decl *Declarations::createExternal(const Cx &cx, DeclTree &t) {
         (d->kind == DeclKind::Variable && typed(as<Var>(*d)) && is_same(*d)))
       return merged(d);
   }
-  const auto [first, last] = u.unseen.equal_range(t.name);
-  for (auto it = first; it != last; ++it)
-    if (is_same(*it->second))
-      return merged(it->second);
+  for (Decl *d : unseenNamed(u, t.name))
+    if (is_same(*d))
+      return merged(d);
   if (auto it = u.block_externals.find(t.name); it != u.block_externals.end() && is_same(*it->second))
     return it->second;
   if (!merged(made))
@@ -457,9 +465,8 @@ Decl *Declarations::createExternal(const Cx &cx, DeclTree &t) {
 Decl *Declarations::findUnseen(Decl &e) {
   if (!e.scope || e.scope->kind != DeclScope::Namespace || (e.kind != DeclKind::Template && as<Entity>(e).instance))
     return nullptr;
-  const auto [first, last] = u.unseen.equal_range(e.name);
-  for (auto it = first; it != last; ++it) {
-    Decl &o = *it->second;
+  for (Decl *d : unseenNamed(u, e.name)) {
+    Decl &o = *d;
     if (o.kind != e.kind || o.scope != e.scope)
       continue;
     if (e.kind == DeclKind::Template) {

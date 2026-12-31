@@ -189,7 +189,26 @@ void newest() {
 void newest() { SHOW(same(Temporary(1)).get()[1]); }
 #endif
 
+// Comparing a friend template with an earlier one reads the signature of that one, which here declares more friends
+// than a table of them holds without growing.
+#define F(n) friend void f##n(Lots) {}
+#define F4(n) F(n##0) F(n##1) F(n##2) F(n##3)
+#define F16(n) F4(n##0) F4(n##1) F4(n##2) F4(n##3)
+#define F64(n) F16(n##0) F16(n##1) F16(n##2) F16(n##3)
+template <class T> struct Lots { F64(0) F64(1) };
+template <class T> struct Trait : Lots<T> {
+  typedef int type;
+};
+template <class D> struct Op {
+  template <class S> friend int mul(S s, typename Trait<D>::type, Op) { return s; }
+};
+void friends_while_comparing() {
+  Op<char> a;
+  Op<long> b;
+  SHOW(mul(1, 2, a) + mul(3, 4, b));
+}
+
 int main() {
   null_pointers(), increments(), calls_like_declarations(), gnu(), layouts(), constant_members(), newer();
-  left_out(), autos(), newest();
+  left_out(), autos(), newest(), friends_while_comparing();
 }
