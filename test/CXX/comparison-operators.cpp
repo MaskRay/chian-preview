@@ -61,8 +61,25 @@ void test() {
 }
 } // namespace nearer_base
 
+// Constraints only decide between a function and one with swapped operands if the parameters agree.
+namespace swapped {
+struct D {};
+struct B {
+  template <class T> std::strong_ordering operator<=>(const T &) const { printf("member "); return std::strong_ordering::equal; }
+};
+template <class T> requires(sizeof(T) > 0)
+std::strong_ordering operator<=>(const D &, const T &) { printf("constrained "); return std::strong_ordering::equal; }
+void test() {
+  B b;
+  const D d;
+  printf("%d ", b >= d);
+  printf("%d\n", d >= b);
+}
+} // namespace swapped
+
 int main() {
   named_members::test();
   declared_later::test();
   nearer_base::test();
+  swapped::test();
 }
