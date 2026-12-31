@@ -14,6 +14,7 @@
 #define XSTR(x) STR(x)
 #define CAT(a, b) a##b
 #define XCAT(a, b) CAT(a, b)
+#define NAMED __packed__
 #define EMPTY
 1: OPT XSTR(OPT) STR( "a\n"  'b' OPT ) XCAT(CAT(x, 1), __LINE__) CAT(, y) CAT(z, )
 // CHECK: 1: a b "a b" "\"a\\n\" 'b' OPT" x1[[#@LINE-1]] y z
@@ -89,7 +90,7 @@ raw: STR(RAW) RAW
 #elif !__has_builtin(__atomic_load) || !__has_builtin(printf) || __has_builtin(__builtin_none) || __has_builtin(main) || \
     __has_builtin(__builtin_char_memchr) || __has_builtin(__builtin_ia32_pause)
 #error builtins
-#elif __has_attribute(__packed__) != 1 || !defined __x86_64__ || __STDC_VERSION__ != 201710L || undefined
+#elif __has_attribute(__packed__) != 1 || !__has_attribute(NAMED) || !defined __x86_64__ || __STDC_VERSION__ != 201710L || undefined
 #error predefined
 #elifndef STR
 #error

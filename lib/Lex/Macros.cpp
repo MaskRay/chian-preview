@@ -447,7 +447,7 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
     number(!e.file || !e.unknown.empty() ? 0 : e.data.empty() ? 2 : 1);
     return false;
   }
-  bool expands = kind == HasCppAttribute || kind == HasCAttribute;
+  const bool expands = kind == HasAttribute || kind == HasCppAttribute || kind == HasCAttribute;
   expands ? nextExpanded(t) : next(t);
   uint64_t value = 0;
   if (kind == HasWarning) {
