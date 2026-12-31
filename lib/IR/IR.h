@@ -264,6 +264,8 @@ struct SymbolInfo {
   // An internal variable that only the functions in ModuleInfo::functions use,
   // and only to access it.
   bool is_uncaptured;
+  // An uncaptured variable that no live function reads. Nothing writes to it either.
+  bool is_dead = false;
   // Log2 of the alignment.
   uint8_t align;
   // Number of bytes that can be loaded.
@@ -475,6 +477,8 @@ struct DebugRecord {
   uint32_t instance;
   // Bits of the variable; size 0: all of them, whose number is not known.
   uint32_t fragment_begin, fragment_size;
+  // Added to the pointer, with is_indirect.
+  uint32_t pointee_offset;
   // The fragment is in memory at `value` for the whole function.
   bool is_address;
   // The value is the address of the fragment, or with is_address that of a pointer to it.
@@ -482,8 +486,6 @@ struct DebugRecord {
   bool is_erased;
   // Added to `value`.
   uint64_t offset;
-  // Added to the pointer, with is_indirect: the variable is there.
-  uint32_t pointee_offset;
 };
 
 // Successor `index` of `block`. Several edges may join the same two blocks.

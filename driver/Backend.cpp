@@ -57,6 +57,11 @@ BackendResult compileModule(Arena &arena, ModuleInfo &m, std::vector<Func> &func
     result.error = passes.error;
     return result;
   }
+  uint32_t num_definitions = 0;
+  for (const Definition &d : m.definitions)
+    if (d.kind == Definition::Function || !m.symbols[d.symbol].is_dead)
+      m.definitions[num_definitions++] = d;
+  m.definitions.shrink(num_definitions);
   end_phase("passes");
 
   if (options.emits_ir) {

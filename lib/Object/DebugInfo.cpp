@@ -406,8 +406,10 @@ void DebugInfoWriter::findNeeded() {
     if (is_inlined[i])
       need(i);
     const Entry::KindTy scope = m.debug_entries[e.parent].kind;
-    if (e.kind == Entry::Variable && !(e.flags & Entry::HasValue) && e.value && is_defined[e.value - 1] &&
-        scope != Entry::Function && scope != Entry::Block)
+    // A dead variable has no place.
+    if (e.kind == Entry::Variable && !(e.flags & Entry::HasValue) && e.value &&
+        (is_defined[e.value - 1] || m.symbols[e.value - 1].is_dead) && scope != Entry::Function &&
+        scope != Entry::Block)
       need(i);
   }
   while (!worklist.empty()) {

@@ -206,6 +206,11 @@ std::string Compiler::optimize() {
   for (auto [i, f] : enumerate(functions))
     if (result.is_dead[i])
       f->eraseFromParent();
+  for (GlobalVariable &v : make_early_inc_range(m->globals()))
+    if (b.info.symbols[b.symbolId(&v)].is_dead) {
+      v.replaceAllUsesWith(PoisonValue::get(v.getType()));
+      v.eraseFromParent();
+    }
   std::string error;
   if (raw_string_ostream os(error); options.verify && verifyModule(*m, &os))
     return error;

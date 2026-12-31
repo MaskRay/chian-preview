@@ -45,6 +45,7 @@ public:
 
   // The entries of its tables and of ours have the same indices.
   ModuleInfo info;
+  uint32_t symbolId(llvm::Value *v);
 
 private:
   struct CallInfo {
@@ -96,7 +97,6 @@ private:
   std::vector<llvm::unique_value> atomics;
 
   TypeId typeId(llvm::Type *t);
-  uint32_t symbolId(llvm::Value *v);
   void setLinkage(lamvil::SymbolInfo &s, const llvm::GlobalValue &gv);
   // Index of the group that `go` is in, or ~0.
   uint32_t comdatId(const llvm::GlobalObject &go);

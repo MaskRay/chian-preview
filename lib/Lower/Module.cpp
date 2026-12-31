@@ -746,7 +746,7 @@ void Lowering::addDefinition(uint32_t symbol) {
     // The copies of what is weak because it is in several files are equal.
     if (s.is_constant && !(e && e->attrs.weak))
       s.data = g.bytes, s.first_reloc = g.first_reloc, s.num_relocs = g.num_relocs;
-    s.is_uncaptured = s.linkage == lamvil::Linkage::Internal && e && !e->attrs.used;
+    s.is_uncaptured = s.linkage == lamvil::Linkage::Internal && e && !e->attrs.used && !e->attrs.retain;
   }
   m.definitions.push(d);
 }

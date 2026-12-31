@@ -470,9 +470,10 @@ void Inliner::inlineCall(Func &f, const Site &site, uint32_t callee, const Inlin
   resumes.clear();
   call_loc = f.attachments[call].loc;
   last_loc = {0, 0};
-  if (call_loc)
+  if (call_loc) {
     call_copies.assign(temp, g.inlined_calls.size() + 1, none);
-  instance_copies.assign(temp, g.numInstances(), none);
+    instance_copies.assign(temp, g.numInstances(), none);
+  }
   for (uint32_t i = 0; i != g.num_args; ++i) {
     const Op &arg = g[OpId(i)];
     OpId v = f.operand(call, i);

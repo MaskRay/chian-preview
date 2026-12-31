@@ -7,6 +7,7 @@ struct pair {
 };
 int g(int);
 static int global;
+static int unread = 7;
 static int twice(int a) { return g(a) * 2; }
 long f(int n, double d) {
   int zero = 0;
@@ -16,7 +17,7 @@ long f(int n, double d) {
   g(zero);
   s.y += twice(n);
   zero = g(n);
-  global = zero;
+  global = unread = zero;
   return s.x + s.y + *p + (long)(half * d);
 }
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
@@ -42,3 +43,7 @@ long f(int n, double d) {
 // CHECK:      DW_TAG_formal_parameter
 // CHECK-NEXT: DW_AT_abstract_origin ({{.*}} "a")
 // CHECK-NEXT: DW_AT_location (indexed
+// Nothing reads the variable, so its stores and its bytes are gone.
+// CHECK:      DW_AT_name ("unread")
+// CHECK-NOT:  DW_AT_location
+// CHECK:      DW_TAG

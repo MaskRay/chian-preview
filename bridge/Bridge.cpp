@@ -1626,16 +1626,19 @@ void Exporter::run() {
       bb->insertInto(&f);
 
   for (BlockId id : rpo) {
-    uint32_t records = in.recordsAt(id);
+    uint32_t at_start = in.recordsAt(id), after_last = ~0u;
     for (OpId op : in.ops(id)) {
       Instruction *new_inst = createInst(op, id);
       new_inst->insertInto(blocks[id], blocks[id]->end());
-      if (in.hasRecords() && in[op].opc != Opcode::Phi) {
-        in.forEachRecord(records, [&](const DebugRecord &r) {
-          if (DbgRecord *dr = createRecord(r, id))
-            blocks[id]->insertDbgRecordBefore(dr, new_inst->getIterator());
-        });
-        records = in.recordsAfter(op);
+      if (in.hasRecords()) {
+        // LLVM's LoopSimplify does not support records before a landing pad.
+        if (in[op].opc != Opcode::Phi && in[op].opc != Opcode::LandingPad)
+          for (uint32_t list : {std::exchange(at_start, ~0u), after_last})
+            in.forEachRecord(list, [&](const DebugRecord &r) {
+              if (DbgRecord *dr = createRecord(r, id))
+                blocks[id]->insertDbgRecordBefore(dr, new_inst->getIterator());
+            });
+        after_last = in.recordsAfter(op);
       }
       values[op] = new_inst;
       const Op &def = in[op];
