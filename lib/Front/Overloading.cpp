@@ -295,9 +295,12 @@ Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
   Function *only = nullptr;
   for (Decl *d : found) {
     Function *f = nullptr;
+    // Without arguments a template can be any function.
+    if (d->kind == DeclKind::Template && !o.has_args)
+      return nullptr;
     if (d->kind == DeclKind::Function && !o.has_args)
       f = signatureOf(*d);
-    else if (d->kind == DeclKind::Template && o.has_args)
+    else if (d->kind == DeclKind::Template)
       f = u.deduction.specialize(cx, u.templates.templateOf(*d), o.args);
     if (!f || (f != only && !u.deduction.satisfiesConstraints(*f)))
       continue;
