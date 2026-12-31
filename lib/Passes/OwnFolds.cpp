@@ -362,11 +362,12 @@ bool InstCombine::foldFloat(Func &f, OpId op) {
   return change(f, op, FloatPowerOfTwo, Opcode::FMul, def.flags, {x, reciprocal});
 }
 
-// Two loads that may overlap cover up to 16 bytes.
+// Replace memcmp() of up to 32 bytes that is only compared to 0 by loads of up
+// to 8 bytes, of which the last one may overlap the one before.
 bool InstCombine::foldMemcmp(Func &f, OpId op) {
   const OpId length = f.operand(op, 2);
   const uint64_t size = f[length].opc == Opcode::ConstInt ? f.constBits(length) : ~0ull;
-  if (!size || size > 16 || !isTestedForZero(f, op))
+  if (!size || size > 32 || !isTestedForZero(f, op))
     return false;
   const uint64_t part = std::min<uint64_t>(std::bit_floor(size), 8);
   const TypeId type = m.getIntType(8 * part), ptr = f[f.operand(op, 0)].type;
@@ -378,9 +379,12 @@ bool InstCombine::foldMemcmp(Func &f, OpId op) {
   };
   OpId a = load(0, 0), b = load(1, 0);
   if (size != part) {
-    const OpId first = f.insert(op, Opcode::Xor, type, 0, {a, b});
-    const OpId last = f.insert(op, Opcode::Xor, type, 0, {load(0, size - part), load(1, size - part)});
-    a = f.insert(op, Opcode::Or, type, 0, {first, last}), b = getInt(f, type, 0);
+    a = f.insert(op, Opcode::Xor, type, 0, {a, b}), b = getInt(f, type, 0);
+    for (uint64_t offset = part; offset < size; offset += part) {
+      const uint64_t at = std::min(offset, size - part);
+      const OpId differs = f.insert(op, Opcode::Xor, type, 0, {load(0, at), load(1, at)});
+      a = f.insert(op, Opcode::Or, type, 0, {a, differs});
+    }
   }
   const OpId differs = f.insert(op, Opcode::ICmp, m.getIntType(1), predFlags(Pred::NE), {a, b});
   return change(f, op, CompareMemory, Opcode::ZExt, 0, {differs});

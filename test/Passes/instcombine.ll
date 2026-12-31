@@ -905,20 +905,30 @@ declare i32 @strncmp(ptr, ptr, i64)
 
 ; Loads that overlap, if only equality matters.
 ; CHECK-LABEL: @compare_memory
-; CHECK-NEXT:  [[A:%.*]] = load i32, ptr %0
-; CHECK-NEXT:  [[B:%.*]] = load i32, ptr %1
-; CHECK-NEXT:  xor i32 [[A]], [[B]]
+; CHECK:         [[A:%.*]] = load i32, ptr %0
+; CHECK-NEXT:    [[B:%.*]] = load i32, ptr %1
+; CHECK-NEXT:    xor i32 [[A]], [[B]]
 ; CHECK-COUNT-2: i64 3
-; CHECK:       [[O:%.*]] = or i32
-; CHECK-NEXT:  icmp eq i32 [[O]], 0
-; CHECK:       call i32 @memcmp(ptr %0, ptr %1, i64 17)
-; CHECK:       call i32 @memcmp(ptr %0, ptr %1, i64 4)
+; CHECK:         [[O:%.*]] = or i32
+; CHECK-NEXT:    icmp eq i32 [[O]], 0
+; CHECK-COUNT-2: load i64
+; CHECK:         [[P:%.*]] = xor i64
+; CHECK-COUNT-2: i64 8
+; CHECK:         [[Q:%.*]] = or i64 [[P]]
+; CHECK-COUNT-2: i64 12
+; CHECK:         [[R:%.*]] = or i64 [[Q]]
+; CHECK-NEXT:    icmp eq i64 [[R]], 0
+; CHECK:         call i32 @memcmp(ptr %0, ptr %1, i64 33)
+; CHECK:         call i32 @memcmp(ptr %0, ptr %1, i64 4)
 define i1 @compare_memory(ptr %0, ptr %1, ptr %2) {
   %a = call i32 @memcmp(ptr %0, ptr %1, i64 7)
   %x = icmp eq i32 %a, 0
-  %b = call i32 @memcmp(ptr %0, ptr %1, i64 17)
+  %b = call i32 @memcmp(ptr %0, ptr %1, i64 20)
   %y = icmp eq i32 %b, 0
   store i1 %y, ptr %2
+  %d = call i32 @memcmp(ptr %0, ptr %1, i64 33)
+  %z = icmp eq i32 %d, 0
+  store i1 %z, ptr %2
   %c = call i32 @memcmp(ptr %0, ptr %1, i64 4)
   store i32 %c, ptr %2
   ret i1 %x
