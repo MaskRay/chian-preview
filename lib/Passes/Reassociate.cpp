@@ -40,8 +40,11 @@ bool Reassociate::reorder(Func &f, OpId root) {
     queue.clear();
     for (OpId x : leaves)
       queue.push(temp, {depthOf(f, x, root), x});
-    std::sort(queue.begin(), queue.end(),
-              [](Ready x, Ready y) { return std::pair(x.depth, x.op) < std::pair(y.depth, y.op); });
+    // The number of a constant depends on -g: a record of a variable may have created it.
+    std::ranges::stable_sort(queue, {}, [&](Ready x) {
+      const bool is_const = isConstant(f[x.op].opc);
+      return std::tuple(x.depth, is_const, is_const ? OpId(0) : x.op);
+    });
     for (uint32_t i = 0; i + 1 != queue.size(); i += 2) {
       const Ready x = queue[i], y = queue[i + 1];
       queue.push(temp, {y.depth + latency(opc), create(x.op, y.op)});
