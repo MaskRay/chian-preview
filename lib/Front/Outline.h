@@ -53,7 +53,12 @@ class Outliner {
   const OwnedVec<Token> &tokens;
   IdentifierTable &identifiers;
 
-  const Token *afterBracket(const Token *open) const { return &tokens[open->match] + 1; }
+  // Behind the group that `open` begins. In code with an error it need not be a bracket: then the next token.
+  const Token *afterBracket(const Token *open) const {
+    if (open->is(Tok::LParen) || open->is(Tok::LBracket) || open->is(Tok::LBrace))
+      return &tokens[open->match] + 1;
+    return open + !open->is(Tok::Eof);
+  }
   const Token *afterAngles(const Token *open) const;
   const Token *afterRequires(const Token *p) const;
   const Token *afterAttributes(const Token *p) const;
