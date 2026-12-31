@@ -1062,6 +1062,8 @@ bool Declarations::typed(Fn &f) {
       return cx.fail(f.loc, std::string("conversion function cannot convert to ") +
                                 (result->isArray() ? "an array type" : "a function type")),
              fail();
+    if (result && isVariablyModified(result))
+      return cx.fail(f.loc, "function declaration cannot have variably modified type"), fail();
     type = result ? u.types.method(u.types.function(result, type.raw()->params, true, false), type->method_quals,
                                    type->ref_qualifier, type.isNoexcept())
                   : QualType();
@@ -1284,6 +1286,8 @@ bool Declarations::typed(Alias &a) {
     return a.typed = State::Failed, false;
   Attributes attrs;
   QualType type = u.type_trees.of(cx, *t.type);
+  if (type && !u.type_trees.checkLocalVLA(cx, type, a.loc))
+    return a.typed = State::Failed, false;
   if (type && !t.attributes().empty())
     type = u.type_trees.withAttributes(cx, type, t.attributes(), attrs);
   u.operators.noteUnavailable(a, attrs);

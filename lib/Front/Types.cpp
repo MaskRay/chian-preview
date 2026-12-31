@@ -168,6 +168,36 @@ QualType Types::ofName(const Cx &cx, const NameTree &n) {
 // Trees
 //===----------------------------------------------------------------------===//
 
+static const Variable *sizeVariableOf(QualType type) {
+  for (; type; type = type.element()) {
+    if (type->isArray() && type->is_variable && type->size_variable)
+      return type->size_variable;
+    if (!type->isArray() && !type->isPointer() && !type->isReference())
+      break;
+  }
+  return nullptr;
+}
+
+bool Types::checkLocalVLA(const Cx &cx, QualType type, SourceLoc loc) {
+  const Variable *v = sizeVariableOf(type);
+  if (!v || !v->function || (cx.state && v->function == cx.function()))
+    return true;
+  bool in_local_class = false;
+  for (const Env *e = cx.env; e; e = e->outer) {
+    if (e->kind == Env::OfFrame && e->frame->function == v->function)
+      break;
+    if (e->kind == Env::OfClass && !e->cls->is_lambda && e->cls->is_local)
+      in_local_class = true;
+  }
+  if (!in_local_class && cx.access_class && !cx.access_class->is_lambda && cx.access_class->is_local)
+    in_local_class = true;
+  if (!in_local_class)
+    return true;
+  return cx.fail(loc, "variably modified type '" + u.print(type) +
+                          "' cannot be used in a local class because its size is evaluated in an enclosing function"),
+         false;
+}
+
 QualType Types::of(const Cx &cx, const TypeTree &t) {
   if (t.known)
     return t.known;
@@ -175,6 +205,8 @@ QualType Types::of(const Cx &cx, const TypeTree &t) {
     return cx.errors->silence(), QualType();
   const uint64_t num_access_checks = u.num_access_checks;
   const QualType type = make(cx, t);
+  if (type && !cx.is_unevaluated && cx.state && cx.function() && !checkLocalVLA(cx, type, cx.loc(t.extent)))
+    return {};
   // The bound of a variable array is another value each time, and only some instances may be friends of a class.
   if (type && !t.mask && !isVariablyModified(type) && !cx.ignores_access &&
       (!cx.env || u.num_access_checks == num_access_checks))
@@ -462,7 +494,7 @@ bool Types::parameters(const Cx &cx, const FunctionTypeTree &f, Frame &frame, bo
     auto add = [&](const Cx &c, bool is_expansion) -> Var * {
       const bool is_array = p->type->kind == TypeTreeKind::Array && u.options.lang.isCXX();
       QualType type = is_array ? arrayOf(c, *p->type, /*is_parameter=*/true) : known ? known : of(c, *p->type);
-      if (!type)
+      if (!type || !checkLocalVLA(c, type, loc))
         return nullptr;
       Attributes attrs;
       if (!p->attributes().empty()) {
@@ -601,6 +633,8 @@ QualType Types::ofFunction(const Cx &outer, const TypeTree &t, Frame &frame, boo
       return outer.fail(loc, std::string("function cannot return ") + (result->isArray() ? "array" : "function") +
                                  " type '" + u.print(result) + "'"),
              QualType();
+    if (is_declaration && isVariablyModified(result))
+      return outer.fail(loc, "function declaration cannot have variably modified type"), QualType();
     if (!f.has_prototype && !types.empty() && !frame.tree->is_definition)
       return outer.fail(outer.loc(frame.tree->params[0]->extent),
                         "a parameter list without types is only allowed in a function definition"),
@@ -626,6 +660,8 @@ QualType Types::ofFunction(const Cx &outer, const TypeTree &t, Frame &frame, boo
     return outer.fail(loc, std::string("function cannot return ") + (result->isArray() ? "array" : "function") +
                                " type '" + u.print(result) + "'"),
            QualType();
+  if (is_declaration && isVariablyModified(result))
+    return outer.fail(loc, "function declaration cannot have variably modified type"), QualType();
   bool is_noexcept = f.isNoexcept();
   QualType type = u.types.function(result, types, true, f.is_variadic);
   // The condition of a declaration is only read when it matters.

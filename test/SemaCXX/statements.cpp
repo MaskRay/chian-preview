@@ -253,3 +253,20 @@ void vla_members(int n) {
     A &r; // expected-error {{fields must have a constant size}}
   };
 }
+int local_vla_n;
+void local_vla_in_class() {
+  typedef int X[local_vla_n];
+  struct Z {
+    void g(X); // expected-error {{variably modified type}}
+    X *h(); // expected-error {{function declaration cannot have variably modified type}}
+    typedef X Y; // expected-error {{variably modified type}}
+    int i = sizeof(X);
+    void m() {
+      X x; // expected-error {{variably modified type}}
+      (void)sizeof(X); // expected-error {{variably modified type}}
+      decltype(sizeof(X)) k = alignof(X);
+      (void)k;
+    }
+  };
+  X *fp(); // expected-error {{function declaration cannot have variably modified type}}
+}

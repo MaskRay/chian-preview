@@ -664,6 +664,7 @@ struct Types : Part {
   // C: "_Alignas" can not ask for less than the type has.
   bool checkAlignas(const Cx &cx, const Attributes &a, QualType type);
   bool checkAlignas(const Cx &cx, const VariableTree &t, QualType type);
+  bool checkLocalVLA(const Cx &cx, QualType type, SourceLoc loc);
   QualType failDeduced(const Cx &cx, QualType type, SourceLoc loc, const char *place);
   // The parameters are put into the frame. `is_declaration`: of the function of the frame; `params` stays empty if
   // Declarations::makeParameters can make them later.

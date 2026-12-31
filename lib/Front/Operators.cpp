@@ -330,9 +330,10 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
     return v.type->isReference() && v.init != NodeId::None && v.init != Bad && v.body &&
            u.constants.evaluate(cx, *v.body, v.init, value) && value.decl && isStatic(*value.decl);
   };
+  const bool is_bound = !v.name && !v.is_binding;
   if (ConstantValue value;
       cx.default_loc && !cx.is_unevaluated && v.function &&
-      (v.is_parameter || v.is_local || (cx.is_default_argument && v.storage == Storage::Static)) &&
+      (v.is_parameter || (v.is_local && !is_bound) || (cx.is_default_argument && v.storage == Storage::Static)) &&
       !(isInLambda(cx) && v.function == cx.function()) && !cx.state->lambda &&
       (v.is_parameter || !(v.is_constexpr || u.constants.constantOf(v, value) || refers_to_static(value))))
     return cx.fail(loc, "default argument references " +
@@ -378,7 +379,10 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
     } else if (isInLambda(cx)) {
       return captureVariable(cx, v, loc);
     } else if (cx.function() || cx.initialized_object == NodeId::None) {
-      return cx.fail(loc, "reference to local variable " + quotedName(v) + " declared in enclosing function");
+      return cx.fail(loc, is_bound
+                              ? "variably modified type cannot be used in a local class because its size is "
+                                "evaluated in an enclosing function"
+                              : "reference to local variable " + quotedName(v) + " declared in enclosing function");
     }
   } else if (is_of_function && isInLambda(cx) && v.function != cx.function()) {
     // A template argument reads the constant itself; elsewhere the member has the same type.
