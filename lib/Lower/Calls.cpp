@@ -169,7 +169,7 @@ OpId FunctionLowering::call(const Node &n, const Place *to, bool must_tail) {
   case Builtin::name##l
 
 // What a call of a function of the library does, if it is less than what it could do.
-static void setLibraryEffects(Builtin id, CallInfo &info) {
+static void setLibraryEffects(Builtin id, bool has_errno, CallInfo &info) {
   auto set = [&](bool is_removable, bool reads, bool writes) {
     info.writes_hidden = !is_removable, info.reads = reads, info.writes = writes;
     info.may_unwind = info.may_not_return = false;
@@ -260,7 +260,8 @@ static void setLibraryEffects(Builtin id, CallInfo &info) {
         : FLOATS(lround)
         : FLOATS(llround)
         : FLOATS(nextafter)
-        : FLOATS(erf) : FLOATS(erfc) : FLOATS(tgamma) : set(!info.writes_hidden, false, info.writes);
+        : FLOATS(erf) : FLOATS(erfc) : FLOATS(tgamma) : if (!has_errno) return set(true, false, false);
+    set(!info.writes_hidden, false, info.writes);
     info.writes_only_errno = true;
     return;
   default:
@@ -290,8 +291,11 @@ static std::optional<Intrinsic> libraryFunction(Builtin id) {
 }
 
 // An intrinsic that is the same as a function of the library.
-static std::optional<Intrinsic> intrinsicOf(Builtin id) {
+static std::optional<Intrinsic> intrinsicOf(Builtin id, bool has_errno) {
   switch (id) {
+  case Builtin::sqrt:
+  case Builtin::sqrtf:
+    return has_errno ? std::nullopt : std::optional(Intrinsic::Sqrt);
   case Builtin::floor:
   case Builtin::floorf:
     return Intrinsic::Floor;
@@ -332,7 +336,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   const QualType type = callee.type;
   const Function *function = callee.function;
   const Builtin builtin = libraryFunction(function);
-  if (const auto same = intrinsicOf(builtin); same && type->has_prototype) {
+  if (const auto same = intrinsicOf(builtin, l.options.math_errno); same && type->has_prototype) {
     std::vector<OpId> operands;
     for (NodeId a : source)
       operands.push_back(scalar(a));
@@ -405,7 +409,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     info.returns_twice = a.returns_twice || (function->name && returnsTwice(function->name->name));
     info.no_inline = info.returns_twice;
     info.is_pinned = info.returns_twice;
-    setLibraryEffects(builtin, info);
+    setLibraryEffects(builtin, l.options.math_errno, info);
     if (const std::optional<Intrinsic> known = libraryFunction(builtin))
       info.kind = *known;
   }

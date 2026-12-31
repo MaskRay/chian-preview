@@ -32,6 +32,8 @@ struct LowerOptions {
   bool finite_loops = true;
   // Operators on vectors are no loops over the elements. Only the code generator of -O2 has vectors.
   bool whole_vectors = false;
+  // Functions of the C library for numbers may set errno.
+  bool math_errno = true;
   // Only of functions with always_inline.
   bool no_inline = false;
   // Calls may throw exceptions.

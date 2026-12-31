@@ -222,7 +222,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     error_limit = 0;
   LangOptions &lang = preprocessor.lang;
   PredefineOptions predefine;
-  predefine.pic_level = 2, predefine.is_pie = !target.isMacOS();
+  predefine.pic_level = 2, predefine.is_pie = !target.isMacOS(), predefine.math_errno = !target.isMacOS();
   std::string_view standard, language;
   std::string sdk;
   std::vector<IncludeDirectory> system, after;
@@ -377,6 +377,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
       flag("-fomit-frame-pointer", omits_frame_pointer);
       predefine.no_inline |= arg == "-fno-inline";
+      flag("-fmath-errno", predefine.math_errno);
       if (arg.ends_with("omit-leaf-frame-pointer"))
         omits_leaf_frame_pointer = arg == "-momit-leaf-frame-pointer";
       if (arg == "-fno-stack-protector") {
@@ -447,7 +448,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   }
 
   predefine.no_inline |= !predefine.opt_level;
-  lowering.no_inline = predefine.no_inline;
+  lowering.no_inline = predefine.no_inline, lowering.math_errno = predefine.math_errno;
   predefine.lang = parser.lang = lang;
   predefine.target = parser.target = target;
   predefine.exceptions = parser.exceptions = preprocessor.exceptions;

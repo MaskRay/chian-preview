@@ -3,6 +3,9 @@
 // RUN: lamvil -fno-clang -O1 -fwrapv -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,WRAP
 // RUN: lamvil -fno-clang -O2 -fno-inline -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NOINLINE --implicit-check-not=always
 // RUN: lamvil -E -dM -O2 -fno-inline %s | grep '__NO_INLINE__ 1'
+// RUN: lamvil -fno-clang -O2 -fno-math-errno -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
+// RUN: lamvil -fno-clang -O2 --target=arm64-apple-macosx15 -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt
+// RUN: lamvil -E -dM -fno-math-errno %s | grep '__NO_MATH_ERRNO__ 1'
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL
 // RUN: not lamvil -fno-clang -m32 -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=M32
@@ -31,6 +34,9 @@ int *addressOf(void) { return &elsewhere; }
 static int local(int x) { return x * 3; }
 __attribute__((always_inline)) static inline int always(int x) { return x * 5; }
 int caller(int x) { return local(x) + always(x); }
+// ERRNO: root
+double sqrt(double);
+double root(double x) { return sqrt(x); }
 // CHECK-LABEL: @step(
 // NSW:  add nsw i32
 // WRAP: add i32

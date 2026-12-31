@@ -415,7 +415,6 @@ __LDBL_MIN_EXP__ (-1021)
 __LDBL_MIN__ 2.2250738585072014e-308L
 __LDBL_NORM_MAX__ 1.7976931348623157e+308L
 __MACH__ 1
-__NO_MATH_ERRNO__ 1
 __OBJC_BOOL_IS_BOOL 1
 __SIZEOF_LONG_DOUBLE__ 8
 __STDC_NO_THREADS__ 1
@@ -724,7 +723,9 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__NO_INLINE__ 1");
   define(o.fast_math ? "__FINITE_MATH_ONLY__ 1" : "__FINITE_MATH_ONLY__ 0");
   if (o.fast_math)
-    define("__FAST_MATH__ 1"), define("__NO_MATH_ERRNO__ 1");
+    define("__FAST_MATH__ 1");
+  if (!o.math_errno)
+    define("__NO_MATH_ERRNO__ 1");
   bool gnu_inline = is_cxx || o.gnu89_inline;
   define(gnu_inline ? "__GNUC_GNU_INLINE__ 1" : "__GNUC_STDC_INLINE__ 1");
   if (!o.lang.gnu)
