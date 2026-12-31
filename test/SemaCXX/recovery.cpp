@@ -367,4 +367,7 @@ UnknownPtr (*p)[]; // expected-error {{unknown type name 'UnknownPtr'}}
 extern UnknownRef (&r)[2]; // expected-error {{unknown type name 'UnknownRef'}}
 static missing_ret(4); // expected-error {{a type specifier is required for all declarations}}
 int (*ok_ptr)[2];
+void bad_qualified() {
+  ::; // expected-error {{expected unqualified-id}}
+}
 } // namespace unknown_type_declarator

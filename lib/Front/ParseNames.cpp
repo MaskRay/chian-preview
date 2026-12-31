@@ -285,7 +285,7 @@ bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use, bool is_
     n.mask |= type->mask;
     return true;
   } else {
-    return expected(use == NameUse::Type ? "a type" : "an identifier"), false;
+    return expected(use == NameUse::Type ? "a type" : lang.isCXX() ? "unqualified-id" : "an identifier"), false;
   }
   if (n.symbol && !n.in())
     n.mask |= maskOf(n.symbol);
