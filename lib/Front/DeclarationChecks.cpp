@@ -139,8 +139,11 @@ static bool checkOperator(Unit &u, const Cx &cx, const Fn &f) {
                                  : is_unary            ? "a unary"
                                                        : "a binary") +
                                 " operator (has " + std::to_string(count) + " parameter" + (count == 1 ? ")" : "s)"));
-  if (f.type->is_variadic)
-    return cx.failTo(f.loc, name() + " cannot be variadic");
+  if (f.type->is_variadic) {
+    cx.fail(f.loc, name() + " cannot be variadic");
+    if (cx.errors->isQuiet() || !cx.errors->goOn())
+      return false;
+  }
   if ((f.op == Tok::PlusPlus || f.op == Tok::MinusMinus) && count == 2 && !params.back()->is_dependent &&
       params.back()->kind != TypeKind::Int)
     return cx.failTo(f.loc, std::string("parameter of overloaded post-") +

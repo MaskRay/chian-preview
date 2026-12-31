@@ -263,3 +263,16 @@ int h() {
   return S{1}.a[0] + S{2}.a[0] + ; // expected-error {{expected expression}}
 }
 } // namespace braced_recovery
+namespace variadic_operators {
+struct E {
+  int operator()(int, ...) const { return 1; }
+  friend int operator-(E, E) { return 2; }
+};
+void operator+(E, ...) {} // expected-error {{overloaded 'operator+' cannot be variadic}}
+bool operator==(E, E, ...); // expected-error {{overloaded 'operator==' cannot be variadic}}
+int use(E a, E b) {
+  a + b;
+  (void)(a == b);
+  return a(1, 2) + (a - b);
+}
+} // namespace variadic_operators
