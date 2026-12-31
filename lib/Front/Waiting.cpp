@@ -106,8 +106,13 @@ bool Parser::wait() {
     return false;
   const hir::Outliner outliner(tokens, u.identifiers);
   hir::OutlineEntry e = outliner.read(t, nullptr);
-  if (!outliner.mayWait(e) || (e.shape == hir::OutlineEntry::Function && !isFunction(outliner, e)))
+  uint8_t attributes = 0;
+  if (!outliner.mayWait(e, &attributes) || (e.shape == hir::OutlineEntry::Function && !isFunction(outliner, e))) {
+    // A definition that follows has the attribute, too, so it must not wait.
+    if (attributes & hir::Outliner::Defines)
+      u.emitted_names.insert(e.name);
     return false;
+  }
   if (!lang.isCXX() && e.shape == hir::OutlineEntry::Function) {
     // int f(a) int a; {}
     const Tok after = tokens[tokens[e.params].match + 1].kind;
@@ -119,6 +124,15 @@ bool Parser::wait() {
     return false;
   if (e.shape == hir::OutlineEntry::Guide)
     e.name = &u.identifiers.get(e.name->name.substr(std::string_view("{guide} ").size()));
+  // Declaring a function or variable again can change how its definition is emitted. In C, which has no overloads, a
+  // definition can also be of what is used already.
+  const bool is_variable = e.shape == hir::OutlineEntry::Variable;
+  if (is_variable)
+    attributes = outliner.emissionAttributes(e);
+  if ((e.shape == hir::OutlineEntry::Function || is_variable) &&
+      (u.emitted_names.contains(e.name) ||
+       ((!lang.isCXX() || attributes & hir::Outliner::ChangesEmission) && isKnown(e.name))))
+    return false;
   e.pack = pack, e.visibility = visibility, e.pushed_attributes = pushed_attributes;
   e.is_extern_c = is_extern_c, e.is_single_linkage = is_single_linkage;
   std::vector<Identifier *> others, mentioned, templates;

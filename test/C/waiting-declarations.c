@@ -1,9 +1,14 @@
 // Declarations in headers of the system are read when somebody uses one of their names.
 // RUN: lamvil -std=gnu17 -w -fno-clang -isystem %S/Inputs %s -o %t && %t | FileCheck %s
 // RUN: lamvil -std=gnu17 -w -fno-clang -I %S/Inputs %s -o %t && %t | FileCheck %s
+// RUN: lamvil -std=gnu17 -w -fno-clang -isystem %S/Inputs -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NM
 #include <stdio.h>
 #include <time.h>
 #include <waiting.h>
+// NM-DAG: t made
+// NM-DAG: W later_weak{{$}}
+// NM-DAG: T later_external
+// NM-DAG: V later_weak_variable
 struct Inner in = {4};
 int kind = second;
 Later l = {1, 2};

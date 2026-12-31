@@ -83,7 +83,12 @@ public:
   // Whether something in the class has to be emitted although nothing uses it.
   bool hasInlineVariable(const OutlineEntry &e) const;
   // Of a namespace: whether nothing happens if nobody ever uses the name.
-  bool mayWait(const OutlineEntry &e) const;
+  // `attributes` gets emissionAttributes() of a function.
+  bool mayWait(const OutlineEntry &e, uint8_t *attributes = nullptr) const;
+  // Attributes that define or keep something, and those that change how a definition is emitted.
+  enum : uint8_t { Defines = 1, ChangesEmission = 2 };
+  // Which of these the declaration mentions outside of braces.
+  uint8_t emissionAttributes(const OutlineEntry &e) const;
 };
 
 // The declarations of a namespace or the members of a class that wait.

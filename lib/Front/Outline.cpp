@@ -4,7 +4,36 @@
 #include <algorithm>
 
 namespace lamvil::hir {
-bool Outliner::mayWait(const OutlineEntry &e) const {
+uint8_t Outliner::emissionAttributes(const OutlineEntry &e) const {
+  static constexpr std::pair<std::string_view, uint8_t> names[] = {{"alias", Defines},
+                                                                   {"constructor", Defines},
+                                                                   {"destructor", Defines},
+                                                                   {"ifunc", Defines},
+                                                                   {"retain", Defines},
+                                                                   {"used", Defines | ChangesEmission},
+                                                                   {"visibility", ChangesEmission},
+                                                                   {"weak", ChangesEmission},
+                                                                   {"weakref", Defines}};
+  uint8_t found = 0;
+  for (const Token *p = &tokens[e.token], *end = &tokens[e.end]; p != end; ++p)
+    if (p->is(Tok::LBrace)) {
+      p = afterBracket(p) - 1;
+    } else if (p->is(Tok::Attribute) || (p->is(Tok::LBracket) && p[1].is(Tok::LBracket))) {
+      const Token *const close = afterBracket(p->is(Tok::Attribute) ? p + 1 : p) - 1;
+      for (; p != close; ++p)
+        if (p->is(Tok::Identifier)) {
+          std::string_view name = p->ident->name;
+          if (name.starts_with("__") && name.ends_with("__") && name.size() > 4)
+            name = name.substr(2, name.size() - 4);
+          for (const auto &[known, kind] : names)
+            if (name == known)
+              found |= kind;
+        }
+    }
+  return found;
+}
+
+bool Outliner::mayWait(const OutlineEntry &e, uint8_t *attributes) const {
   if (!e.name || !e.end || e.is_friend)
     return false;
   // "template <>" declares no template.
@@ -14,24 +43,10 @@ bool Outliner::mayWait(const OutlineEntry &e) const {
   case OutlineEntry::Function: {
     if (e.has_body && !is_template && !e.is_inline && !e.is_constexpr && !e.is_static)
       return false;
-    // Attributes that define or keep something.
-    static constexpr std::string_view names[] = {"alias",  "constructor", "destructor", "ifunc",
-                                                 "retain", "used",        "weakref"};
-    for (const Token *p = &tokens[e.token], *end = &tokens[e.end]; p != end; ++p)
-      if (p->is(Tok::LBrace)) {
-        p = afterBracket(p) - 1;
-      } else if (p->is(Tok::Attribute) || (p->is(Tok::LBracket) && p[1].is(Tok::LBracket))) {
-        const Token *const close = afterBracket(p->is(Tok::Attribute) ? p + 1 : p) - 1;
-        for (; p != close; ++p)
-          if (p->is(Tok::Identifier)) {
-            std::string_view name = p->ident->name;
-            if (name.starts_with("__") && name.ends_with("__") && name.size() > 4)
-              name = name.substr(2, name.size() - 4);
-            if (std::find(std::begin(names), std::end(names), name) != std::end(names))
-              return false;
-          }
-      }
-    return true;
+    const uint8_t found = emissionAttributes(e);
+    if (attributes)
+      *attributes = found;
+    return !(found & Defines);
   }
   case OutlineEntry::Variable:
     // Others may have to be initialized.
@@ -48,7 +63,7 @@ bool Outliner::mayWait(const OutlineEntry &e) const {
     return true;
   case OutlineEntry::MemberDefinition:
     // "template <> int A<char>::n;" only declares.
-    return is_template || e.is_inline || (is_specialization && !e.has_body);
+    return is_template || (e.is_inline && !(emissionAttributes(e) & Defines)) || (is_specialization && !e.has_body);
   case OutlineEntry::Other:
     return e.is_template;
   default:

@@ -379,6 +379,10 @@ void Unit::finishC() {
   // A later declaration may have made one external.
   for (Fn *f : deferred)
     f->is_available_externally = emission.isInlineOnly(*f);
+  // An alias names its target in a string, so nothing else reads it.
+  for (size_t i = 0; i != unit.definitions.size(); ++i)
+    if (const std::string_view target = unit.definitions[i]->attrs.rare->alias; !target.empty())
+      global.find(&identifiers.get(target));
   // A definition may use others that come before or after it.
   for (bool has_changed = true; has_changed && !hasErrors() && !loud.has_failed;) {
     has_changed = client.defineVariables(unit);

@@ -35,6 +35,18 @@ inline int Box::later() const { return v + 1; }
 struct Virtual { virtual int f() const; };
 inline int Virtual::f() const { return 6; }
 struct Late { int n; };
+// Declarations that say how a definition is emitted.
+static void kept() __attribute__((used));
+static void kept() {}
+static void made() __attribute__((constructor));
+static void made() {}
+int weak() { return 4; }
+int weak() __attribute__((weak));
+extern int hidden_later;
+int hidden_later = 5;
+extern int hidden_later __attribute__((visibility("hidden")));
+struct Kept { void f(); };
+inline __attribute__((used)) void Kept::f() {}
 #ifdef UNUSED
 void broken(Missing);
 #endif

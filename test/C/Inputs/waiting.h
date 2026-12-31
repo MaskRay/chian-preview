@@ -28,4 +28,28 @@ extern struct Only {
   int only;
 } only;
 extern int renamed(int) __asm__("other_name");
+// What is declared again is not read later: a definition can be of what is used already, and a declaration can say how
+// it is emitted.
+static int after(void), chained(void), in_pointer(void), in_cleanup(int *), target(void);
+static void made(void) __attribute__((constructor));
+int callsAfter(void) {
+  int x __attribute__((cleanup(in_cleanup))) = 0;
+  return after() + x;
+}
+int (*pointer)(void) = in_pointer;
+static int after(void) { return chained(); }
+static int chained(void) { return 1; }
+static int in_pointer(void) { return 2; }
+static int in_cleanup(int *p) { return *p; }
+static void made(void) {}
+#ifdef __ELF__
+int aliased(void) __attribute__((alias("target")));
+#endif
+static int target(void) { return 3; }
+int later_weak(void) { return 4; }
+int later_weak(void) __attribute__((weak));
+inline int later_external(void) { return 5; }
+int later_external(void);
+int later_weak_variable = 6;
+extern int later_weak_variable __attribute__((weak));
 #define ONE addOne(0)

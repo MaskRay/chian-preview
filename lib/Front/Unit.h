@@ -1416,6 +1416,8 @@ public:
   uint64_t num_access_checks = 0;
   // Names of class templates, which classes derived from them have as members, too: x.A<int>::f.
   std::unordered_set<const Identifier *> class_templates;
+  // Functions that an attribute says to emit: what declares them again does not wait.
+  std::unordered_set<const Identifier *> emitted_names;
   std::deque<Waiting> waiting_names;
   size_t num_read = 0;
   // Calls `fn` with a parser that sees what is declared up to `order`.
