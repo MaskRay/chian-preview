@@ -20,6 +20,6 @@ void write(bool c) {
 // CHECK-NOT: load volatile
 void other(bool c) { c ? v = 1 : w; call(); (void)call(); static_cast<volatile int &>(call()); }
 // CHECK-LABEL: @_Z6updatev(
-// CHECK-COUNT-4: load volatile i32
+// CHECK-COUNT-8: load volatile i32
 // CHECK-NOT: load volatile
-void update() { v += 1; ++v; v--; int x = (v = 1); }
+void update() { v += 1; ++v; v--; int x = (v = 1); x = ++v; x = --v; x = (v += 1); }

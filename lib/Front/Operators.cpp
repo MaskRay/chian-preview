@@ -1267,7 +1267,7 @@ NodeId Operators::updateCXX(const Cx &cx, Tok op, NodeId e, SourceLoc loc, bool 
   NodeId r = u.nodes.compoundAssign(cx, op == Tok::PlusPlus ? NodeKind::Add : NodeKind::Sub, e,
                                     u.nodes.constant(cx, 1, u.types.intType(), loc), loc, is_postfix);
   if (!is_postfix && r != Bad && cx.node(r).is(NodeKind::Update))
-    cx.node(r).flags |= Node::LValue, cx.node(r).type = cx.typeOf(e);
+    cx.node(r).flags |= Node::LValue, cx.node(r).type = cx.typeOf(e), cx.node(r).extra = 1;
   return r;
 }
 

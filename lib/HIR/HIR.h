@@ -73,7 +73,7 @@ enum class NodeKind : uint8_t {
   // a: the object, b: the value.
   Assign,
   // a: the object, b: the operand or None, c: the new value, which uses the nodes d and d + 1: Opaque for the value of
-  // a and b. The result is the new value, or the old one with the flag Postfix.
+  // a and b. The result is the new value, or the old one with the flag Postfix. extra: 1 for ++a and --a in C++.
   Update,
   // a: a pointer to the function, b: where the arguments are in Body::lists, c: how many there are. extra: 1 if the
   // second one is evaluated before the first, as in an assignment.

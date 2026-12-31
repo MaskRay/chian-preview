@@ -322,6 +322,11 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
   }
   if (n.type->isArray())
     return add(cx, NodeKind::Decay, u.types.pointerTo(u.types.qualified(n.type.element(), n.type.quals())), n.loc, e);
+  // As in clang, ++v is the new value of a volatile v, which is not read again, but (v += 1) reads it.
+  if (n.is(NodeKind::Update) && n.extra && n.type.isVolatile()) {
+    cx.node(e).flags &= ~Node::LValue, cx.node(e).type = n.type.unqualified();
+    return e;
+  }
   if (!n.isLValue() || n.type->isVoid())
     return e;
   // Constants among the operands need no object.
