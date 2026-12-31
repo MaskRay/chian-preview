@@ -571,7 +571,7 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
         c.result = standardConversion(cx, v, to);
         if (!c.result)
           continue;
-        if (with_explicit && f->is_explicit && !isSame(c.result.from, to.unqualified()) && !to->isBool() &&
+        if (with_explicit && f->is_explicit && !isSame(c.result.from, to.unqualified()) &&
             c.result.rank != StandardConversion::Exact)
           continue;
       }

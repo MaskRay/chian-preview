@@ -241,3 +241,14 @@ void f(Several s, Any a) {
   new int[a];
 }
 } // namespace sizes
+namespace explicit_in_conditions {
+struct Explicit { explicit operator int() const; };
+struct ExplicitBool { explicit operator bool() const; };
+void f(Explicit e, ExplicitBool b) {
+  if (e) {} // expected-error {{not contextually convertible to 'bool'}}
+  (void)!e; // expected-error {{invalid argument type}}
+  if (b) {}
+  (void)(!b || b);
+  (void)static_cast<bool>(e); // expected-error {{}}
+}
+} // namespace explicit_in_conditions
