@@ -44,6 +44,11 @@ NOINLINE long wide(void) { long r; __asm__("movabsq $0x123456789abcdef, %0" : "=
 NOINLINE long nops(long x) { __asm__(".byte 0x90, 0x48; .byte 0x0f, 0xc8" : "+a"(x)); return x; }
 // Vectors.
 NOINLINE double root(double x, float *y) { double r; __asm__("sqrtsd %2, %0; mulss %1, %1" : "=x"(r), "+x"(*y) : "xm"(x)); return r; }
+NOINLINE double named(double a, double b) {
+  register double x __asm__("xmm9") = a, y __asm__("xmm11");
+  __asm__("addsd %%xmm9, %1; movapd %1, %%xmm11" : "=x"(y), "+x"(b) : "x"(x));
+  return y;
+}
 // All registers, with values that live across the text.
 NOINLINE u64 clobbers(u64 a, u64 b, u64 c, u64 d, double e) {
   u64 f = a * 3, g = b * 5, h = c * 7, i = d * 9;
@@ -101,6 +106,7 @@ int main(void) {
   printf("%s %ld\n", buffer, address(l, 1));
   float z = 1.5;
   double r = root(2.25, &z);
+  printf("%f\n", named(1.5, 2));
   printf("%ld %d %d %lx %lx %g %g\n", loop(100), absolute(-42), constant(3), wide(), nops(0x1122334455667788), r, z);
   fill();
   long low = tied(-1);

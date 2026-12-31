@@ -41,6 +41,10 @@ std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, Q
   const uint64_t size = sizeOf(type);
   const bool is_value = !type->isAggregate() && !type->isComplex() && type->kind != hir::TypeKind::LongDouble;
   const bool is_general = is_value && size <= 8, is_vector = is_value && size >= 4 && size <= 16;
+  auto in_register = [&](Operand::KindTy kind) {
+    return register_name.empty() ? Operand{.kind = kind}
+                                 : Operand{.kind = Operand::Fixed, .name = std::string(register_name)};
+  };
   std::optional<Operand> memory;
   for (;;) {
     const size_t end = constraint.find(',');
@@ -53,14 +57,13 @@ std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, Q
       if (c == 'Q' && is_general)
         return Operand{.kind = Operand::HighByte};
       if ((c == 'x' || c == 'v') && is_vector)
-        return Operand{.kind = Operand::Vector};
+        return in_register(Operand::Vector);
       is_free |= std::string_view("rqRlgX").find(c) != std::string_view::npos;
       if (std::string_view("moVgX").find(c) != std::string_view::npos)
         memory = {.kind = Operand::Memory};
     }
     if (is_free && is_general)
-      return register_name.empty() ? Operand{.kind = Operand::General}
-                                   : Operand{.kind = Operand::Fixed, .name = std::string(register_name)};
+      return in_register(Operand::General);
     if (end == constraint.npos)
       return memory;
     constraint.remove_prefix(end + 1);
