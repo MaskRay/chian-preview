@@ -285,7 +285,7 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
       NodeId e = u.exprs.check(c, *r.value);
       if (e != Bad)
         e = u.operators.resolveName(c, e);
-      value = e != Bad;
+      value = e != Bad && u.operators.checkTemporaries(c, first_node);
       if (value && r.is_noexcept)
         value = !u.operators.throwsSince(c, first_node) && u.operators.isDestroyedQuietly(c, e);
       if (value && r.constraint) {

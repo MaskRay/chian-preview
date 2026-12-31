@@ -82,7 +82,7 @@ NodeId Initialization::materialize(const Cx &cx, NodeId value, SourceLoc loc) {
   Variable *v = createLocal(cx, type, nullptr, loc);
   v->function = cx.function();
   v->is_temporary = true;
-  if (!cx.is_unevaluated && elementOf(type)->isRecord() && !u.classes.useDestructor(cx, *elementOf(type)->record, loc))
+  if (elementOf(type)->isRecord() && !u.classes.useDestructor(cx, *elementOf(type)->record, loc))
     return Bad;
   cx.state->num_temporaries += needsDestructor(type) && !cx.is_unevaluated;
   NodeId e = u.nodes.add(cx, NodeKind::CompoundLiteral, type, loc, value);
@@ -694,7 +694,7 @@ bool Initialization::convertArguments(const Cx &cx, Function &f, std::span<const
 }
 
 void Initialization::noteTemporary(const Cx &cx, QualType type, SourceLoc loc) {
-  if (!cx.is_unevaluated && type->isRecord() && u.classes.useDestructor(cx, *type->record, loc))
+  if (type->isRecord() && u.classes.useDestructor(cx, *type->record, loc) && !cx.is_unevaluated)
     cx.state->num_temporaries += needsDestructor(type);
 }
 

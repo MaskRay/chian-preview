@@ -222,7 +222,8 @@ struct Operators : Part {
   // None if it is another cast.
   NodeId constCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc, bool is_c_style = true);
   NodeId reinterpretCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc);
-  // The value of a class is const if the type that an expression names is.
+  // Adds the qualifiers of `type` to the class prvalue `value` of a cast. Returns Bad if an unevaluated operand cannot
+  // destroy it.
   NodeId qualifyValue(const Cx &cx, NodeId value, QualType type);
   // (type)e and type(e).
   NodeId castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc);

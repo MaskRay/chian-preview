@@ -337,3 +337,21 @@ static_assert(!DefaultInitializable<Member<Ambiguous>> && !DefaultInitializable<
 static_assert(!DefaultInitializable<Member<Templates>>);
 static_assert(DefaultInitializable<Member<Better>>);
 } // namespace ambiguous_default_constructors
+
+// An unevaluated temporary needs a destructor, except the operand of decltype.
+namespace unevaluated_temporaries {
+struct S {
+  int i;
+  ~S() = delete;
+};
+template <class T> struct Type;
+template <class T> T make();
+template <class T> int byReference(const T &);
+template <class T> int byValue(T);
+template <class T> concept Call = requires { make<T>(); };
+template <class T> concept List = requires { byReference<T>({1}); };
+template <class T> concept Copy = requires { byValue<T>({1}); };
+template <class T> concept Cast = requires { static_cast<T>(1); };
+template <class T> concept Decltype = requires { typename Type<decltype(make<T>())>; };
+static_assert(!Call<S> && !List<S> && !Copy<S> && !Cast<S> && Decltype<S>);
+} // namespace unevaluated_temporaries

@@ -270,6 +270,10 @@ NodeId Operators::reinterpretCast(const Cx &cx, NodeId e, QualType type, SourceL
 }
 
 NodeId Operators::qualifyValue(const Cx &cx, NodeId value, QualType type) {
+  // An evaluated temporary is checked where it is materialized or destroyed.
+  if (value != Bad && value != NodeId::None && cx.is_unevaluated && elementOf(type)->isRecord() &&
+      !u.classes.useDestructor(cx, *elementOf(type)->record, cx.locOf(value)))
+    return Bad;
   const uint32_t quals = elementOf(type).quals();
   if (quals && (type->isRecord() || type->isArray()) && value != Bad && value != NodeId::None &&
       !cx.node(value).isLValue())
@@ -439,10 +443,6 @@ NodeId Operators::construction(const Cx &outer, QualType type, std::span<const N
                     : u.init.initializeDirect(cx, type, args, loc);
     value = type->isReference() ? u.init.referTo(cx, value, loc) : qualifyValue(cx, value, type);
   }
-  // Of one that is evaluated the temporary uses it.
-  if (value != Bad && cx.is_unevaluated && !type->isReference() && elementOf(type)->isRecord() &&
-      !u.classes.useDestructor(cx, *elementOf(type)->record, loc))
-    return Bad;
   return value;
 }
 } // namespace lamvil::front
