@@ -135,15 +135,12 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
                  ? u.overloading.userConversion(cx, e, to, /*with_explicit=*/true)
                  : Conversion();
     };
-    const bool takes_value = !type->isLValueReference() || target.isConst() && !target.isVolatile();
+    const bool takes_value = !type->isLValueReference() || (target.isConst() && !target.isVolatile());
     if (is_object ||
         (!converted(type) && !(takes_value && converted(u.types.referenceTo(target, /*is_rvalue=*/true))) &&
          !u.overloading.conversionTo(cx, e, type))) {
       if (cx.failed())
         return Bad;
-      const Conversion value = takes_value && target->isScalar() ? converted(target.unqualified()) : Conversion();
-      if (value.function && !value.function->type.element()->isReference())
-        return staticCast(cx, staticCast(cx, e, target.unqualified(), loc, with_other), type, loc, with_other);
       // Only a list makes a temporary with an explicit constructor.
       if (type->isLValueReference() || !target->isRecord() || !cx.node(e).is(NodeKind::BracedList))
         return invalid();

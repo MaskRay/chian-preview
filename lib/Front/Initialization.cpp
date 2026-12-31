@@ -542,11 +542,12 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
     return address(materialize(cx, value, loc));
   }
   Conversion c;
-  // Explicit functions compete with the others.
-  if (with_explicit && cx.typeOf(e)->isRecord() && !u.overloading.isReferenceRelated(target, cx.typeOf(e))) {
-    c = u.overloading.userConversion(cx, e, type, true);
+  // Also functions for a temporary compete, unlike in the choice of an overload.
+  if ((with_explicit || !cx.is_nested_conversion) && cx.typeOf(e)->isRecord() &&
+      !u.overloading.isReferenceRelated(target, cx.typeOf(e))) {
+    c = u.overloading.userConversion(cx, e, type, with_explicit);
     if (!c && !cx.failed() && type->isLValueReference() && target.isConst())
-      c = u.overloading.userConversion(cx, e, u.types.referenceTo(target, true), true);
+      c = u.overloading.userConversion(cx, e, u.types.referenceTo(target, true), with_explicit);
   }
   if (!c)
     c = u.overloading.conversionTo(cx, e, type);

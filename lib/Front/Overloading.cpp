@@ -585,11 +585,17 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       const QualType type = f->type.element();
       const QualType value = type->isReference() ? type.element() : type;
       Candidate c{.function = f};
+      const bool is_bound = to->isReference() && isReferenceCompatible(target, value);
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        if (!isReferenceCompatible(target, value) || (to->isLValueReference() && !gives_lvalue) ||
-            (!to->isLValueReference() && gives_lvalue && !value->isFunction()))
+        if (to->isLValueReference() ? !gives_lvalue : gives_lvalue && !value->isFunction())
           continue;
+        // As in clang, those for a temporary with a converted value compete with the others.
+        if (!is_bound && (!target->isScalar() || (type->isReference() && isReferenceRelated(target, value)) ||
+                          (to->isLValueReference() && topQuals(target) != QualType::Const)))
+          continue;
+      }
+      if (is_bound) {
         c.result = {.rank = isSimilar(target, value) ? StandardConversion::Exact : StandardConversion::Conversion,
                     .is_reference = true,
                     .is_rvalue_reference = !to->isLValueReference(),
@@ -600,10 +606,10 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
         NodeId v = u.nodes.opaque(cx, value, n.loc);
         if (type->isReference() || value->isArray() || value->isFunction())
           cx.node(v).flags |= Node::LValue, cx.node(v).type = value;
-        c.result = standardConversion(cx, v, to);
+        c.result = standardConversion(cx, v, to->isReference() ? u.types.unqualified(target) : to);
         if (!c.result)
           continue;
-        if (with_explicit && f->is_explicit && !isSame(c.result.from, to.unqualified()) &&
+        if (with_explicit && f->is_explicit && !isSame(c.result.from, target.unqualified()) &&
             c.result.rank != StandardConversion::Exact)
           continue;
       }
@@ -618,10 +624,6 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
     return result;
   bool is_ambiguous = false;
   const Candidate *best = bestCandidate(candidates, is_ambiguous);
-  // As in other compilers, a number or pointer that the best one returns is only a value for a temporary.
-  if (const QualType given = best && to->isReference() ? best->function->type.element() : QualType();
-      given && !given->isReference() && !given->isRecord())
-    return result;
   result.kind = Conversion::User;
   result.is_ambiguous = !best;
   if (best) {
@@ -870,8 +872,12 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
       c = userConversion(cx, e, u.types.referenceTo(target, true), false);
       c.standard.is_rvalue_reference = false, c.standard.binds_rvalue = true;
     }
-    if (c)
+    // [over.ics.ref]: here only what the reference binds to itself counts, a value for a temporary does not.
+    const QualType given = c.function ? c.function->type.element() : QualType();
+    if (c && (!given || ((given->isReference() || given->isRecord()) &&
+                         isReferenceCompatible(target, given->isReference() ? given.element() : given))))
       return c;
+    c = {};
   }
   if (is_lvalue_reference && topQuals(target) != QualType::Const)
     return c;

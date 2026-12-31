@@ -292,6 +292,31 @@ void test() {
   printf("%ld %d %d %d %d %d\n", l, *p, b.f(), b.g(0), b.h(), B().h());
 }
 } // namespace corresponding
+// Functions whose value is converted for a temporary compete with those that the reference could bind to.
+namespace temporaries {
+int i = 1;
+double d = 2;
+struct Value { operator int &&() const { return static_cast<int &&>(i); } operator double() { return d; } };
+struct Reference { operator int &&() const { return static_cast<int &&>(i); } operator double &() { return d; } };
+struct Both { operator int &() const { return i; } operator double &() { return d; } };
+struct Copy { operator int() const { return 1; } operator int &() { return i; } };
+struct Explicit { explicit operator int() { return 1; } operator double() const { return d; } };
+int f(const int &r) { return r; }
+int f(const char *) = delete;
+int g(int &&r) { return r; }
+void test() {
+  Value v;
+  Reference r;
+  Both b;
+  Copy c;
+  Explicit e;
+  int &&copied = c;
+  i = 5;
+  printf("%d %d %d ", f(v), g(static_cast<Value &&>(v)), static_cast<const int &>(v));
+  printf("%d %d %d ", f(r), g(static_cast<Reference &&>(r)), f(b));
+  printf("%d %d %d\n", copied, static_cast<const int &>(e), static_cast<int &&>(e));
+}
+} // namespace temporaries
 int main() {
   I i;
   const I c;
@@ -320,4 +345,5 @@ int main() {
   values_and_references::test();
   named_type::test();
   corresponding::test();
+  temporaries::test();
 }
