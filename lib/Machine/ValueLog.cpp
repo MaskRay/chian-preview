@@ -121,14 +121,16 @@ void ValueLog::before(const Operation &op, uint32_t offset) {
         add(offset, ValueEvent::Record, isComputed(*p.place) ? int32_t(p.place->record) : ~int32_t(p.place->record));
     findPending();
   }
-  // The function that is called may change them at once.
+  // The function that is called may change them at once: a debugger asks for the byte in front of the return address. At
+  // the call itself they are still right. An asm can be empty.
   if (const RegUnits lost = getClobberMask(op); lost.any()) {
     uint32_t kept = 0;
-    forEachUnit(callee_saved & ~lost, [&](unsigned r) {
+    // Unit 0 is no register.
+    forEachUnit(~(lost | RegUnits(1)), [&](unsigned r) {
       if (const Reg n = number(r); n < 32)
         kept |= 1u << n;
     });
-    add(offset, ValueEvent::Clobber, int32_t(kept));
+    add(offset + !op.hasTrait(Trait::SideEffects), ValueEvent::Clobber, int32_t(kept));
   }
 }
 

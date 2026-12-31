@@ -177,7 +177,8 @@ static DenseSet<const Value *> findNarrowReads(const RegisterMoves &moves, MIFun
   for (Block *b : f.blocks) {
     if (b != f.blocks.back())
       for (Value *argument : b->arguments)
-        if (is_whole_register(*argument))
+        // Parameters without a reader are only there for debuggers.
+        if (is_whole_register(*argument) && argument->hasUses())
           order.push_back(argument);
     for (Operation *op : b->operations)
       for (Value *r : op->results)

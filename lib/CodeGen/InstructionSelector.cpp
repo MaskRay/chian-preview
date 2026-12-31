@@ -632,6 +632,11 @@ void InstructionSelector::selectBlock(BlockId b) {
     loc = 0;
     current_group = groups.size();
     startBlock(number);
+    // Debuggers show also the parameters that nothing reads. One of 1 bit would need an `and`.
+    if (out->has_value_records)
+      for (const ABIPart &p : argsOf(sig))
+        if (p.reg != NoReg && !p.is_byval && !p.in_memory && p.ty.bits != 1)
+          reg(OpId(p.value), p.part);
     selectArguments();
     endBlock();
   }

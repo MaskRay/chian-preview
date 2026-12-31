@@ -103,6 +103,11 @@ int again(int n) {
   } while (last);
   return last;
 }
+int unused(int n, char *text, float half) { return g(1) + 1; }
+long across(long n) {
+  __asm__ volatile("nop" : : : "rax", "xmm1");
+  return n;
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -148,7 +153,7 @@ int again(int n) {
 // CHECK:      DW_AT_name ("unread")
 // CHECK-NOT:  DW_AT_location
 // CHECK:      DW_TAG
-// Behind a call, an argument is where the function keeps it, until the epilogue takes the register away.
+// Behind the start of a call, an argument is where the function keeps it, until the epilogue takes the register away.
 // O2:      DW_AT_name ("f")
 // O2:      DW_AT_low_pc (0x[[#%.16x,F:]])
 // O2:      DW_AT_frame_base (DW_OP_call_frame_cfa)
@@ -160,7 +165,7 @@ int again(int n) {
 // O2:        [0x[[#%.16x,BEHIND:]], 0x[[#%.16x,CALL:]]): DW_OP_reg5 RDI
 // O2-NEXT:   [0x[[#CALL]], 0x[[#CALL+30]]): DW_OP_reg3 RBX)
 // O2:      DW_AT_name ("n")
-// O2:        [0x[[#BEHIND]], 0x[[#CALL]]): DW_OP_reg4 RSI)
+// O2:        [0x[[#BEHIND]], 0x[[#CALL+1]]): DW_OP_reg4 RSI)
 // A constant holds from the operation behind which the assignment is, not from the multiplication, which is earlier.
 // O2:      DW_AT_name ("ahead")
 // O2:      DW_AT_name ("r")
@@ -184,3 +189,16 @@ int again(int n) {
 // O2:      DW_AT_low_pc (0x[[#%.16x,AGAIN:]])
 // O2:      DW_AT_name ("n")
 // O2:        [0x[[#AGAIN]], 0x[[#AGAIN+16]]): DW_OP_reg5 RDI)
+// Nothing reads these. They are still there at the call, where a breakpoint on the function can stop.
+// O2:      DW_AT_name ("unused")
+// O2:      DW_AT_low_pc (0x[[#%.16x,UNUSED:]])
+// O2:      DW_AT_name ("n")
+// O2:        [0x[[#UNUSED]], 0x[[#UNUSED+6]]): DW_OP_reg5 RDI)
+// O2:      DW_AT_name ("text")
+// O2:        [0x[[#UNUSED]], 0x[[#%.16x,CALLED:]]): DW_OP_reg4 RSI)
+// O2:      DW_AT_name ("half")
+// O2:        [0x[[#UNUSED]], 0x[[#CALLED]]): DW_OP_reg17 XMM0)
+// An asm changes only the general registers that it names.
+// O2:      DW_AT_name ("across")
+// O2:      DW_AT_name ("n")
+// O2:      DW_AT_location (DW_OP_reg5 RDI)

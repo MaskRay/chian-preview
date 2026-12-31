@@ -785,11 +785,16 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
     return epilogue(target);
   has_calls = true;
   max_call_frame = std::max(max_call_frame, s.stack_size);
-  valueEvent(ValueEvent::Clobber);
   if (pad != no_pad)
-    event(CodeEvent::Invoke, pad), valueEvent(ValueEvent::Jump, padLabel(pad));
+    event(CodeEvent::Invoke, pad);
   else if (may_throw)
     event(CodeEvent::Throw);
+  // At the call itself, the registers are still right.
+  if (logs_values) {
+    value_events.push({offset() + 1, ValueEvent::Clobber, OpId::None, 0});
+    if (pad != no_pad)
+      value_events.push({offset() + 1, ValueEvent::Jump, OpId::None, padLabel(pad)});
+  }
   call(target, library);
   if (pad != no_pad)
     event(CodeEvent::InvokeEnd);
