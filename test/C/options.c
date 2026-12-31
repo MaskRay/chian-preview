@@ -15,6 +15,8 @@
 // RUN: not lamvil -fno-clang -fsemantic-interposition -c %s -o /dev/null
 // RUN: lamvil -fno-clang -fPIC -ftls-model=initial-exec -emit-llvm %s -o - | FileCheck %s --check-prefix=TLS
 // RUN: not lamvil -fno-clang -ftls-model=none -c %s -o /dev/null
+// Another file of the program may go to clang.
+// RUN: lamvil -fno-clang --target=arm64-apple-macosx15 -E -dM %s | grep '__ARM_FEATURE_CRC32 1'
 // RUN: not lamvil -fno-clang -m32 -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=M32
 // RUN: not lamvil -fno-clang -DCONVERT -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CONVERT
 // RUN: lamvil -fno-clang -DCONVERT -DFUNCTION -Wno-incompatible-pointer-types -Wno-error=int-conversion -c %s -o /dev/null
