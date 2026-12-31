@@ -55,7 +55,15 @@ template <class T> int nested(typename T::template W<int>::template Y<int>, Y<T>
 // As an argument it is written like an expression.
 template <template <class> class D> struct X {};
 template <class T> int argument(X<T::template U>, X<T::template U>, typename T::template U<T>) { return 3; }
+// Behind decltype, the parser reads such a name as an expression.
+template <template <class> class D> constexpr int named = 4;
+template <class T> int behind_decltype(T t) {
+  X<decltype(t)::template U> x;
+  return named<decltype(t)::template U> + sizeof(x);
+}
+auto in_lambda = [](auto t) -> decltype(named<decltype(t)::template U>) { return 5; };
 int main() {
+  printf("%d %d\n", behind_decltype(S()), in_lambda(S()));
   printf("%d %d\n", twice<S>({}, {}, nullptr), nested<S>({}, {}, {}));
   printf("%d\n", argument<S>({}, {}, {}));
   Reference<void(int)> r1([](int) {});

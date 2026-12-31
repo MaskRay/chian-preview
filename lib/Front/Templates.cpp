@@ -1160,8 +1160,13 @@ bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p,
     if (Decl *d = targetOf(u.lookup.entityOf(cx, *own->symbol, own->in())); d && d->kind == DeclKind::Record)
       if (const Tmpl *t = as<Class>(d)->tmpl)
         return of_template(t->primary ? *t->primary : as<Template>(*t));
-  if (tree.tmpl) {
-    const NameTree &n = *tree.tmpl;
+  const NameTree *tmpl = tree.tmpl;
+  // "decltype(x)::template A" is parsed as an expression: the parser does not know the types of local variables.
+  if ((!p || p->kind == TemplateParam::Template) && tree.value && tree.value->kind == ExprKind::Name &&
+      tree.value->name->has_template_keyword && !tree.value->name->has_args)
+    tmpl = tree.value->name;
+  if (tmpl) {
+    const NameTree &n = *tmpl;
     if (!n.isQualified() && n.symbol && n.symbol->kind != SymbolKind::Template && argOfParam(cx, *n.symbol, a))
       return true;
     const NameTree *const scope = n.scope();
