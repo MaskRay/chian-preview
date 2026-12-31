@@ -94,6 +94,13 @@ public:
   void begin(const Block &b, uint32_t offset);
   void before(const Operation &op, uint32_t offset);
   void after(const Operation &op, uint32_t offset);
+  // Called between before() and after() for an operation with several
+  // instructions, if `r` loses its old value before the last one, as in
+  // xorps %xmm0, %xmm0; cvtsi2sd %edi, %xmm0.
+  void overwrite(Reg r, uint32_t offset) {
+    if (is_active)
+      add(offset, ValueEvent::Register, r);
+  }
   void leaveFrame(uint32_t offset);
   void end(const Block &b, uint32_t offset);
   void label(uint32_t n, uint32_t offset) {

@@ -113,6 +113,7 @@ int late(int n) {
   g(1);
   return tripled;
 }
+double converted(double old, int n) { return n; }
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -212,3 +213,8 @@ int late(int n) {
 // O2:      DW_AT_name ("tripled")
 // O2:      DW_AT_location (indexed
 // O2-NEXT:   DW_OP_reg0 RAX)
+// The register of `old` is cleared, in 3 bytes, before the conversion writes its low half.
+// O2:      DW_AT_name ("converted")
+// O2:      DW_AT_low_pc (0x[[#%.16x,CONVERTED:]])
+// O2:      DW_AT_name ("old")
+// O2:        [0x[[#CONVERTED]], 0x[[#CONVERTED+3]]): DW_OP_reg17 XMM0)

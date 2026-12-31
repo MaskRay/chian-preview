@@ -470,8 +470,10 @@ void X86Emitter::emit(const Operation &op) {
     bool reads = false;
     for (Operand *o : op.operands)
       reads |= o->get()->type.isRegister() && o->get()->type.reg == registerOf(to);
-    if (!reads)
+    if (!reads) {
       clear(to);
+      values.overwrite(to, buffer.offset());
+    }
   }
   assert(op.name->enc.form != Encoding::Special && "opcode without an encoding");
   encode(op, op.name->enc);
