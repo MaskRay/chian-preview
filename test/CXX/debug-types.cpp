@@ -47,8 +47,6 @@ double g() { return hidden.as(1.5) + hidden.count; }
 // CHECK-NEXT: DW_AT_name ("Derived")
 // CHECK:      DW_AT_calling_convention (DW_CC_pass_by_reference)
 // CHECK:      DW_AT_name ("use")
-// CHECK:      DW_AT_name ("caught")
-// CHECK:      DW_AT_location (DW_OP_fbreg
 // CHECK:      DW_AT_name ("by_address")
 // CHECK-NEXT: DW_AT_type (0x[[DERIVED]] "Derived")
 // CHECK:      DW_AT_location (DW_OP_fbreg {{.*}}, DW_OP_deref)
@@ -64,6 +62,8 @@ double g() { return hidden.as(1.5) + hidden.count; }
 // CHECK:      DW_TAG_member
 // CHECK-NEXT: DW_AT_name ("this_one")
 // CHECK:      DW_AT_name ("lambda")
+// CHECK:      DW_AT_name ("caught")
+// CHECK:      DW_AT_location (DW_OP_fbreg
 // CHECK:      DW_TAG_inheritance
 // CHECK-NEXT: DW_AT_type ({{.*}} "Base")
 // CHECK-NEXT: DW_AT_data_member_location (DW_OP_dup, DW_OP_deref, DW_OP_constu 0x28, DW_OP_minus, DW_OP_deref, DW_OP_plus)

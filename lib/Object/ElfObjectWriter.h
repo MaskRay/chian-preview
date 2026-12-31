@@ -47,8 +47,12 @@ private:
   friend class DebugInfoWriter;
   struct Row {
     uint32_t offset, location;
-    // That of the function which has the code: SourceLocation::scope of the outermost inlined call, or of the location.
-    uint32_t scope;
+    // Index + 1 in inlined_calls, or 0.
+    uint32_t call;
+  };
+  // Of which there is code. parent: as Row::call.
+  struct InlinedCall {
+    uint32_t location, parent;
   };
   struct LineSequence {
     uint32_t section, size;
@@ -62,9 +66,13 @@ private:
     uint32_t first_variable, num_variables;
   };
   void addLines(const FunctionInfo &info, uint32_t text, uint64_t offset, const Func &f, const FunctionCode &code);
+  uint32_t addInlinedCall(const Func &f, uint32_t call);
   void writeDebugInfo();
   void writeLineTable(uint32_t line_section, uint32_t strings);
   OwnedVec<Row> rows;
+  OwnedVec<InlinedCall> inlined_calls;
+  // By index in Func::inlined_calls of the last function: Row::call, or 0 if it is not known yet.
+  OwnedVec<uint32_t> call_numbers;
   OwnedVec<LineSequence> sequences;
   OwnedVec<VariablePlace> variables;
   // By index in ModuleInfo::files: the number in the line table.

@@ -1,6 +1,7 @@
 //===- DebugInfo.cpp - .debug_info and what it refers to -------------------===//
 #include "Object/ElfObjectWriter.h"
 #include "Support/Containers.h"
+#include "Support/DenseMap.h"
 
 namespace lamvil {
 // Names and numbers of DWARF 5.
@@ -19,6 +20,7 @@ enum : uint8_t {
   tag_union_type = 0x17,
   tag_unspecified_parameters = 0x18,
   tag_inheritance = 0x1c,
+  tag_inlined_subroutine = 0x1d,
   tag_ptr_to_member_type = 0x1f,
   tag_subrange_type = 0x21,
   tag_base_type = 0x24,
@@ -47,8 +49,10 @@ enum : uint16_t {
   at_comp_dir = 0x1b,
   at_const_value = 0x1c,
   at_containing_type = 0x1d,
+  at_inline = 0x20,
   at_producer = 0x25,
   at_prototyped = 0x27,
+  at_abstract_origin = 0x31,
   at_artificial = 0x34,
   at_calling_convention = 0x36,
   at_count = 0x37,
@@ -64,6 +68,9 @@ enum : uint16_t {
   at_virtuality = 0x4c,
   at_vtable_elem_location = 0x4d,
   at_ranges = 0x55,
+  at_call_column = 0x57,
+  at_call_file = 0x58,
+  at_call_line = 0x59,
   at_data_bit_offset = 0x6b,
   at_enum_class = 0x6d,
   at_linkage_name = 0x6e,
@@ -100,6 +107,7 @@ enum : uint8_t {
   op_addrx = 0xa1,
   op_gnu_push_tls_address = 0xe0,
   ut_compile = 1,
+  inl_inlined = 1,
   virtuality_virtual = 1,
   cc_pass_by_reference = 4,
   cc_pass_by_value = 5,
@@ -210,12 +218,24 @@ class DebugInfoWriter {
   // By symbol: whether this file has the variable.
   OwnedVec<bool> is_defined;
 
-  // The code of the blocks. A list is a cycle that `last_range` enters at its end.
+  // A function, a block or an inlined call that has code: a tree for each function, whose root has the number of the
+  // function in `sequences`. 0 is no child or sibling, and in `call`, as Row::call, none.
+  struct Scope {
+    // The Block or Function.
+    uint32_t entry, call;
+    uint32_t parent, first_child = 0, next_sibling = 0;
+    // Its ranges are a cycle that this enters at its end.
+    uint32_t last_range = 0;
+  };
+  OwnedVec<Scope> scopes;
+  // Those of the last function, by call << 32 | entry.
+  DenseMap<uint64_t, uint32_t> scope_numbers;
+  // By entry: whether there is an inlined call of the function; whether the block has code somewhere.
+  OwnedVec<bool> is_inlined, has_code;
   struct Range {
     uint32_t begin, end, next;
   };
   OwnedVec<Range> ranges;
-  OwnedVec<uint32_t> last_range;
   // What is in .debug_rnglists behind the header and the offsets of the lists.
   ByteWriter range_lists;
   OwnedVec<uint32_t> range_offsets;
@@ -226,7 +246,8 @@ class DebugInfoWriter {
     addresses.content.u64(0);
     return num_addresses++;
   }
-  void findRanges();
+  uint32_t scopeOf(uint32_t call, uint32_t entry, uint32_t root);
+  void findScopes();
   void need(uint32_t entry) {
     if (entry && !std::exchange(is_needed[entry], true))
       worklist.push(entry);
@@ -235,12 +256,21 @@ class DebugInfoWriter {
   bool isPart(uint32_t entry) const;
   bool declares(uint32_t block) const;
   void writeUnit(uint32_t line_section, uint32_t range_section);
-  void writeFunction(uint32_t sequence);
-  void writeBlock(uint32_t entry, uint32_t sequence);
+  void describeFunction(const Subprogram &p, uint32_t entry);
+  void describeCode(uint32_t sequence);
+  void describeRanges(uint32_t scope, uint32_t sequence);
+  void writeFunction(uint32_t entry);
+  void writeCode(uint32_t sequence);
+  void writeInlinedCall(uint32_t scope, uint32_t sequence);
+  // What is in a scope. `has_origin`: another entry describes it, and this one only has places.
+  void writeScope(uint32_t scope, uint32_t sequence, bool has_origin);
+  // The function around a variable, or 0.
+  uint32_t functionOf(uint32_t entry) const;
+  void writePlace(uint32_t entry);
   void writeVariable(uint32_t entry);
+  void writeLocation(uint32_t entry);
   void writeEntry(uint32_t entry);
-  // `sequence`: that of the function around it.
-  void writeChildren(uint32_t entry, uint32_t sequence);
+  void writeChildren(uint32_t entry);
 
 public:
   DebugInfoWriter(ElfObjectWriter &object, uint32_t info_section, uint32_t abbrev_section, uint32_t address_section)
@@ -267,18 +297,51 @@ void DebugInfoWriter::end() {
   out.append(values.bytes.begin(), values.size());
 }
 
-// Each row belongs to its block and those around it.
-void DebugInfoWriter::findRanges() {
+uint32_t DebugInfoWriter::scopeOf(uint32_t call, uint32_t entry, uint32_t root) {
+  const bool is_block = m.debug_entries[entry].kind == Entry::Block;
+  if (!call && !is_block)
+    return root;
+  auto [it, is_new] = scope_numbers.try_emplace(uint64_t(call) << 32 | entry, 0);
+  if (!is_new)
+    return it->second;
+  uint32_t parent;
+  if (is_block) {
+    has_code[entry] = true;
+    parent = scopeOf(call, m.debug_entries[entry].parent, root);
+  } else {
+    is_inlined[entry] = true;
+    const auto &c = object.inlined_calls[call - 1];
+    parent = scopeOf(c.parent, m.locations[c.location].scope, root);
+  }
+  const uint32_t scope = scopes.push({entry, call, parent});
+  scopes[scope].next_sibling = std::exchange(scopes[parent].first_child, scope);
+  return scope_numbers[uint64_t(call) << 32 | entry] = scope;
+}
+
+// Each row belongs to its scope and those around it.
+void DebugInfoWriter::findScopes() {
   ranges.push({});
-  last_range.assign(m.debug_entries.size(), 0);
+  is_inlined.assign(m.debug_entries.size(), false);
+  has_code.assign(m.debug_entries.size(), false);
   for (const auto &s : object.sequences)
+    scopes.push({m.subprograms[s.subprogram].entry, 0, 0});
+  for (uint32_t root = 0; root != object.sequences.size(); ++root) {
+    const auto &s = object.sequences[root];
+    // Without entries there are no scopes.
+    if (!scopes[root].entry)
+      continue;
+    scope_numbers.clear();
+    // The last row's, and its keys.
+    uint32_t innermost = root, call = 0, entry = scopes[root].entry;
     for (uint32_t i = s.first_row, e = s.first_row + s.num_rows; i != e; ++i) {
-      const uint32_t begin = object.rows[i].offset, end = i + 1 != e ? object.rows[i + 1].offset : s.size;
+      const auto &row = object.rows[i];
+      const uint32_t begin = row.offset, end = i + 1 != e ? object.rows[i + 1].offset : s.size;
       if (begin == end)
         continue;
-      for (uint32_t b = object.rows[i].scope; b && m.debug_entries[b].kind == Entry::Block;
-           b = m.debug_entries[b].parent) {
-        uint32_t &last = last_range[b];
+      if (const uint32_t scope = m.locations[row.location].scope; row.call != call || scope != entry)
+        call = row.call, entry = scope, innermost = scopeOf(call, entry, root);
+      for (uint32_t x = innermost; x != root; x = scopes[x].parent) {
+        uint32_t &last = scopes[x].last_range;
         if (last && ranges[last].end == begin) {
           ranges[last].end = end;
           continue;
@@ -290,6 +353,7 @@ void DebugInfoWriter::findRanges() {
         last = r;
       }
     }
+  }
 }
 
 // Functions with code and variables that the file defines are written, and what they lead to.
@@ -316,6 +380,8 @@ void DebugInfoWriter::findNeeded() {
   }
   for (uint32_t i = 0; i != num_entries; ++i) {
     const Entry &e = m.debug_entries[i];
+    if (is_inlined[i])
+      need(i);
     const Entry::KindTy scope = m.debug_entries[e.parent].kind;
     if (e.kind == Entry::Variable && e.value && is_defined[e.value - 1] && scope != Entry::Function &&
         scope != Entry::Block)
@@ -329,7 +395,8 @@ void DebugInfoWriter::findNeeded() {
     if (e.kind == Entry::MemberPointer || (e.kind == Entry::Range && !(e.flags & Entry::HasValue)))
       need(e.extra);
     // A function without code is only the scope of a type.
-    if (e.kind != Entry::Namespace && (e.kind != Entry::Function || e.flags & Entry::Declaration || sequence_of[i]))
+    if (e.kind != Entry::Namespace &&
+        (e.kind != Entry::Function || e.flags & Entry::Declaration || sequence_of[i] || is_inlined[i]))
       for (uint32_t c = first_child[i]; c; c = next_sibling[c])
         if (isPart(c))
           need(c);
@@ -351,7 +418,7 @@ bool DebugInfoWriter::isPart(uint32_t entry) const {
     // The number of elements of an array has no name.
     return !e.name.empty();
   case Entry::Block:
-    return last_range[entry];
+    return has_code[entry];
   default:
     return true;
   }
@@ -379,13 +446,9 @@ void DebugInfoWriter::writeUnit(uint32_t line_section, uint32_t range_section) {
   end();
 }
 
-void DebugInfoWriter::writeFunction(uint32_t sequence) {
-  const auto &s = object.sequences[sequence];
-  const Subprogram &p = m.subprograms[s.subprogram];
-  const Entry *e = p.entry ? &m.debug_entries[p.entry] : nullptr;
-  const bool has_children = e && first_child[p.entry];
+void DebugInfoWriter::describeFunction(const Subprogram &p, uint32_t entry) {
+  const Entry *e = entry ? &m.debug_entries[entry] : nullptr;
   const bool has_declaration = e && e->flags & Entry::Definition;
-  begin(tag_subprogram, has_children);
   if (has_declaration)
     reference(at_specification, e->type);
   else
@@ -398,6 +461,14 @@ void DebugInfoWriter::writeFunction(uint32_t sequence) {
     reference(at_type, e->type);
   if (e && e->flags & Entry::HasPrototype)
     flag(at_prototyped);
+  if (p.is_external && !has_declaration)
+    flag(at_external);
+  if (e && e->flags & Entry::Artificial)
+    flag(at_artificial);
+}
+
+void DebugInfoWriter::describeCode(uint32_t sequence) {
+  const auto &s = object.sequences[sequence];
   address(at_low_pc, sequence);
   number(at_high_pc, s.size);
   if (s.num_variables) {
@@ -405,13 +476,39 @@ void DebugInfoWriter::writeFunction(uint32_t sequence) {
     base.u8(op_reg0 + (m.target.isAArch64() ? 29 : dwarf_rbp));
     expression(at_frame_base, base);
   }
-  if (p.is_external && !has_declaration)
-    flag(at_external);
-  if (e && e->flags & Entry::Artificial)
-    flag(at_artificial);
+}
+
+// With or without code. If it is inlined somewhere, its code refers to this.
+void DebugInfoWriter::writeFunction(uint32_t entry) {
+  const uint32_t sequence = sequence_of[entry] - 1;
+  offsets[entry] = info.content.size();
+  begin(tag_subprogram, /*has_children=*/true);
+  describeFunction(m.subprograms[m.debug_entries[entry].value - 1], entry);
+  if (is_inlined[entry])
+    add(at_inline, form_data1).u8(inl_inlined);
+  else
+    describeCode(sequence);
   end();
-  if (has_children)
-    writeChildren(p.entry, sequence);
+  if (is_inlined[entry])
+    return writeChildren(entry);
+  writeScope(sequence, sequence, /*has_origin=*/false);
+  info.content.u8(0);
+}
+
+// Of a function without an entry or one that is inlined somewhere.
+void DebugInfoWriter::writeCode(uint32_t sequence) {
+  const Subprogram &p = m.subprograms[object.sequences[sequence].subprogram];
+  begin(tag_subprogram, p.entry);
+  if (p.entry)
+    reference(at_abstract_origin, p.entry);
+  else
+    describeFunction(p, 0);
+  describeCode(sequence);
+  end();
+  if (p.entry) {
+    writeScope(sequence, sequence, /*has_origin=*/true);
+    info.content.u8(0);
+  }
 }
 
 // Whether something other than blocks is directly in it.
@@ -422,26 +519,85 @@ bool DebugInfoWriter::declares(uint32_t block) const {
   return false;
 }
 
-void DebugInfoWriter::writeBlock(uint32_t entry, uint32_t sequence) {
-  begin(tag_lexical_block, /*has_children=*/true);
+void DebugInfoWriter::describeRanges(uint32_t scope, uint32_t sequence) {
   add(at_ranges, form_rnglistx).uleb(range_offsets.size());
-  end();
   range_offsets.push(range_lists.size());
   range_lists.u8(rle_base_addressx), range_lists.uleb(sequence);
-  for (uint32_t last = last_range[entry], r = last;;) {
+  for (uint32_t last = scopes[scope].last_range, r = last;;) {
     r = ranges[r].next;
     range_lists.u8(rle_offset_pair), range_lists.uleb(ranges[r].begin), range_lists.uleb(ranges[r].end);
     if (r == last)
       break;
   }
   range_lists.u8(rle_end_of_list);
-  writeChildren(entry, sequence);
+}
+
+void DebugInfoWriter::writeInlinedCall(uint32_t scope, uint32_t sequence) {
+  const SourceLocation &at = m.locations[object.inlined_calls[scopes[scope].call - 1].location];
+  begin(tag_inlined_subroutine, /*has_children=*/true);
+  reference(at_abstract_origin, scopes[scope].entry);
+  describeRanges(scope, sequence);
+  number(at_call_file, object.file_number[at.file]);
+  number(at_call_line, at.line);
+  number(at_call_column, at.column);
+  end();
+  writeScope(scope, sequence, /*has_origin=*/true);
+  info.content.u8(0);
+}
+
+// A variable that has its description elsewhere.
+void DebugInfoWriter::writePlace(uint32_t entry) {
+  begin(tags[m.debug_entries[entry].kind], /*has_children=*/false);
+  reference(at_abstract_origin, entry);
+  writeLocation(entry);
+  end();
+}
+
+void DebugInfoWriter::writeScope(uint32_t scope, uint32_t sequence, bool has_origin) {
+  const Scope s = scopes[scope];
+  for (uint32_t c = first_child[s.entry]; c; c = next_sibling[c]) {
+    if (!is_needed[c] || m.debug_entries[c].kind == Entry::Block)
+      continue;
+    if (!has_origin)
+      writeEntry(c);
+    else if (!s.call && place_of[c])
+      writePlace(c);
+  }
+  for (uint32_t c = s.first_child; c; c = scopes[c].next_sibling) {
+    if (m.debug_entries[scopes[c].entry].kind == Entry::Function) {
+      writeInlinedCall(c, sequence);
+    } else if (declares(scopes[c].entry)) {
+      begin(tag_lexical_block, /*has_children=*/true);
+      if (has_origin)
+        reference(at_abstract_origin, scopes[c].entry);
+      describeRanges(c, sequence);
+      end();
+      writeScope(c, sequence, has_origin);
+      info.content.u8(0);
+    } else {
+      // What is in a block without declarations is in the one around it.
+      writeScope(c, sequence, has_origin);
+    }
+  }
+}
+
+uint32_t DebugInfoWriter::functionOf(uint32_t entry) const {
+  while (m.debug_entries[entry].kind != Entry::Function && entry)
+    entry = m.debug_entries[entry].parent;
+  return entry;
 }
 
 void DebugInfoWriter::writeVariable(uint32_t entry) {
   const Entry &e = m.debug_entries[entry];
   if (e.line)
     number(at_decl_file, object.file_number[e.file]), number(at_decl_line, e.line);
+  // That of a function that is inlined somewhere has places where there is code.
+  if (e.value || !is_inlined[functionOf(entry)])
+    writeLocation(entry);
+}
+
+void DebugInfoWriter::writeLocation(uint32_t entry) {
+  const Entry &e = m.debug_entries[entry];
   ByteWriter location;
   const uint32_t symbol = e.value - 1;
   const bool has_address = e.value && is_defined[symbol],
@@ -464,6 +620,8 @@ void DebugInfoWriter::writeVariable(uint32_t entry) {
 
 void DebugInfoWriter::writeEntry(uint32_t entry) {
   const Entry &e = m.debug_entries[entry];
+  if (sequence_of[entry] || is_inlined[entry])
+    return writeFunction(entry);
   offsets[entry] = info.content.size();
   begin(tags[e.kind], first_child[entry]);
   if (!e.name.empty())
@@ -545,24 +703,19 @@ void DebugInfoWriter::writeEntry(uint32_t entry) {
     add(at_calling_convention, form_data1).u8(e.flags & Entry::PassedAsBytes ? cc_pass_by_value : cc_pass_by_reference);
   end();
   if (first_child[entry])
-    writeChildren(entry, 0);
+    writeChildren(entry);
 }
 
-void DebugInfoWriter::writeChildren(uint32_t entry, uint32_t sequence) {
+void DebugInfoWriter::writeChildren(uint32_t entry) {
   // What is in a block without declarations is in the one around it.
   auto visit = [&](auto &self, uint32_t parent) -> void {
     for (uint32_t c = first_child[parent]; c; c = next_sibling[c]) {
       if (!is_needed[c])
         continue;
-      const Entry::KindTy kind = m.debug_entries[c].kind;
-      if (kind == Entry::Function && sequence_of[c])
-        writeFunction(sequence_of[c] - 1);
-      else if (kind != Entry::Block)
-        writeEntry(c);
-      else if (declares(c))
-        writeBlock(c, sequence);
-      else
+      if (m.debug_entries[c].kind == Entry::Block && !declares(c))
         self(self, c);
+      else
+        writeEntry(c);
     }
   };
   visit(visit, entry);
@@ -570,7 +723,7 @@ void DebugInfoWriter::writeChildren(uint32_t entry, uint32_t sequence) {
 }
 
 void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section) {
-  findRanges();
+  findScopes();
   findNeeded();
 
   ByteWriter &a = addresses.content;
@@ -585,12 +738,12 @@ void DebugInfoWriter::run(uint32_t line_section, uint32_t range_section) {
   d.u32(0);
   writeUnit(line_section, range_section);
   for (uint32_t i = 0; i != object.sequences.size(); ++i)
-    if (!m.subprograms[object.sequences[i].subprogram].entry)
-      writeFunction(i);
+    if (const uint32_t entry = m.subprograms[object.sequences[i].subprogram].entry; !entry || is_inlined[entry])
+      writeCode(i);
   if (m.debug_entries.empty())
     d.u8(0);
   else
-    writeChildren(0, 0);
+    writeChildren(0);
   d.set32(0, d.size() - 4);
   for (const auto &[offset, entry] : references)
     d.set32(offset, offsets[entry]);

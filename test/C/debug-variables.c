@@ -48,13 +48,6 @@ int f(struct list *restrict p, int n, int (*fn)(int, ...), struct { long a[4]; }
 // CHECK:      DW_AT_type ({{.*}} "int")
 // CHECK-NEXT: DW_AT_prototyped
 // CHECK:      DW_AT_frame_base (DW_OP_reg6 RBP)
-// CHECK:      DW_TAG_lexical_block
-// CHECK:      DW_TAG_lexical_block
-// CHECK:      DW_AT_name ("inner")
-// CHECK-NEXT: DW_AT_type ({{.*}} "_Bool")
-// CHECK:      NULL
-// CHECK:      DW_AT_name ("i")
-// CHECK:      NULL
 // CHECK:      DW_AT_name ("p")
 // CHECK-NEXT: DW_AT_type (0x[[RESTRICT:[0-9a-f]*]]
 // CHECK:      DW_AT_location (DW_OP_fbreg -{{[0-9]+}})
@@ -74,6 +67,12 @@ int f(struct list *restrict p, int n, int (*fn)(int, ...), struct { long a[4]; }
 // CHECK:      DW_AT_location (DW_OP_fbreg -{{[0-9]+}}, DW_OP_deref)
 // CHECK:      DW_AT_name ("calls")
 // CHECK:      DW_AT_location (DW_OP_addrx
+// CHECK:      DW_TAG_lexical_block
+// CHECK:      DW_AT_name ("i")
+// CHECK:      DW_TAG_lexical_block
+// CHECK:      DW_AT_name ("inner")
+// CHECK-NEXT: DW_AT_type ({{.*}} "_Bool")
+// CHECK:      NULL
 // CHECK:      DW_TAG_structure_type
 // CHECK-NEXT: DW_AT_name ("list")
 // CHECK-NEXT: DW_AT_byte_size (24)

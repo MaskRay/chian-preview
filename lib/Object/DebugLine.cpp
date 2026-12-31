@@ -25,6 +25,18 @@ enum : uint8_t {
 // Of the special opcodes, which advance both the line and the address.
 constexpr int line_base = -5, line_range = 14, opcode_base = 13;
 
+// Returns Row::call.
+uint32_t ElfObjectWriter::addInlinedCall(const Func &f, uint32_t call) {
+  if (uint32_t number = call_numbers[call])
+    return number;
+  InlinedCall c{f.inlined_calls[call], 0};
+  if (c.location >= Func::first_inlined_loc) {
+    const InlinedLoc l = f.inlined_locs[c.location - Func::first_inlined_loc];
+    c = {l.loc, addInlinedCall(f, l.call)};
+  }
+  return call_numbers[call] = inlined_calls.push(c) + 1;
+}
+
 void ElfObjectWriter::addLines(const FunctionInfo &info, uint32_t text, uint64_t offset, const Func &f,
                                const FunctionCode &code) {
   if (info.subprogram == ~0u || !m.unit.dwarf_version)
@@ -33,24 +45,23 @@ void ElfObjectWriter::addLines(const FunctionInfo &info, uint32_t text, uint64_t
       text, code.bytes.size(), offset, info.subprogram, rows.size(), 0, 0, variables.size(), code.variables.size()};
   for (const VariablePlace &v : code.variables)
     variables.push(v);
+  call_numbers.assign(f.inlined_calls.size(), 0);
   bool has_body = false;
   for (const CodeEvent &x : code.events) {
     if (x.kind != CodeEvent::Loc)
       continue;
-    uint32_t loc = x.value, outer = x.value;
-    while (loc >= Func::first_inlined_loc)
-      loc = f.inlined_locs[loc - Func::first_inlined_loc].loc;
-    while (outer >= Func::first_inlined_loc)
-      outer = f.inlined_calls[f.inlined_locs[outer - Func::first_inlined_loc].call];
+    InlinedLoc l{uint32_t(x.value), ~0u};
+    if (l.loc >= Func::first_inlined_loc)
+      l = f.inlined_locs[l.loc - Func::first_inlined_loc];
     // Without a location, the code belongs to the line before.
-    if (!loc || !m.locations[loc].line)
+    if (!l.loc || !m.locations[l.loc].line)
       continue;
     if (!has_body)
       s.body_row = rows.size();
     has_body = true;
     if (rows.size() == s.first_row || rows.back().offset != x.offset)
       rows.push({x.offset, 0, 0});
-    rows.back().location = loc, rows.back().scope = m.locations[outer].scope;
+    rows.back().location = l.loc, rows.back().call = l.call == ~0u ? 0 : addInlinedCall(f, l.call);
   }
   if (!has_body)
     s.body_row = ~0u;
