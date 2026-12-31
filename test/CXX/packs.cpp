@@ -179,8 +179,20 @@ template <unsigned long... I> struct Indices {};
 template <Kind... K, unsigned long... I> int kinds(Indices<I...>) { return (0 + ... + int(K)) * 10 + sizeof...(I); }
 template <Kind... K> int all_kinds() { return kinds<K...>(Indices<0, 1>()); }
 
+// A pack without elements can have the type void, as in hana::tuple_c<void>.
+template <class T, T... V> struct Values { static constexpr int num = sizeof...(V); };
+template <class T, T... V> constexpr int num_values = sizeof...(V);
+template <class T, T... V> int count_values() { return Values<T, V...>::num + num_values<T, V...>; }
+// The type of such a pack still selects the function template.
+template <bool, class T> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <int I, typename EnableIf<I == 0, int>::type...> int selected() { return 1; }
+template <int I, typename EnableIf<I != 0, int>::type...> int selected() { return 2; }
+
 int main() {
   printf("kinds %d %d\n", kinds<Kind::A, Kind::B>(Indices<0, 1, 2>()), all_kinds<Kind::B, Kind::B>());
+  printf("values %d %d\n", count_values<void>(), count_values<int, 1, 2>());
+  printf("selected %d %d\n", selected<0>(), selected<1>());
   printf("written %d\n", written_packs::run());
   printf("lists %d\n", lists::run());
   printf("types %d\n", types::run());

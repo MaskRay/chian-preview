@@ -1066,7 +1066,7 @@ struct Templates : Part {
   bool checkMember(Tmpl &t);
 
   QualType typeOfValueParam(const Cx &cx, const Tmpl &t, size_t param, std::span<const TemplateArg> args,
-                            int32_t element = -1);
+                            int32_t element = -1, bool is_empty = false);
   // Whether a template with a parameter pack is the argument for a template template parameter without one, e.g.
   // template <class...> class for template <class> class. As in clang, a match that needs this is worse.
   static bool usesPackForOne(std::span<const TemplateParam> params, std::span<const TemplateArg> args);

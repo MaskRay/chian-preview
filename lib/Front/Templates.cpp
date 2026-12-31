@@ -1374,9 +1374,10 @@ bool Templates::expandArgs(const Cx &cx, Tmpl &t, std::span<const TemplateArg> &
   return true;
 }
 
-// `element`: the index if its type names a pack, or -1.
+// `element`: the index if its type names a pack, or -1. `is_empty`: the parameter is a pack without elements, whose type
+// can be void.
 QualType Templates::typeOfValueParam(const Cx &outer, const Tmpl &t, size_t param, std::span<const TemplateArg> args,
-                                     int32_t element) {
+                                     int32_t element, bool is_empty) {
   const QualType type = t.params[param].type;
   if (!t.tree)
     return type;
@@ -1388,7 +1389,7 @@ QualType Templates::typeOfValueParam(const Cx &outer, const Tmpl &t, size_t para
   if (!known)
     return {};
   const QualType own = u.type_trees.adjustParameter(known).unqualified();
-  return checkValueParam(cx, own, t.params[param].loc) ? own : QualType();
+  return is_empty || checkValueParam(cx, own, t.params[param].loc) ? own : QualType();
 }
 
 // Makes `a` an argument for the parameter, whose type is `type` if it is a value. Returns false if it cannot be one.
@@ -1682,8 +1683,9 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
     QualType type = p.type;
     // template <class... T, T... N>: each element has its own type.
     const bool has_types = p.is_pack && !p.is_fixed && p.kind == TemplateParam::Value && namesPack(type);
-    if (p.kind == TemplateParam::Value && !p.is_fixed && type->is_dependent && !has_types &&
-        !Initialization::isDeducedClass(type)) {
+    const bool needs_type = p.kind == TemplateParam::Value && !p.is_fixed && type->is_dependent && !has_types &&
+                            !Initialization::isDeducedClass(type);
+    if (needs_type && !p.is_pack) {
       type = typeOfValueParam(cx, t, i, out);
       if (!type)
         return false;
@@ -1702,6 +1704,12 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
                            std::ranges::any_of(elements, [](const TemplateArg &e) { return e.is_expansion; });
       if (p.is_fixed && elements.size() != p.elements.size() && !is_open)
         return failNumber(cx, t, elements.size() < p.elements.size(), loc);
+      // Without elements, only a function template needs the type: a failed substitution removes it from the candidates.
+      if (needs_type && (!elements.empty() || t.template_kind == Template::Function)) {
+        type = typeOfValueParam(cx, t, i, out, -1, elements.empty());
+        if (!type)
+          return false;
+      }
       for (size_t k = 0; k != elements.size(); ++k) {
         TemplateArg &e = elements[k];
         const TemplateParam &own = p.is_fixed ? p.elements[k] : p;
