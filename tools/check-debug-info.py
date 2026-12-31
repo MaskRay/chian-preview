@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Compares the variables that gdb shows with those of clang -O0.
+
+check-debug-info.py [options] --compiler 'lamvil -fno-clang' FILE...
+
+Each statement gets a marker in front of it, a call or a volatile store. gdb stops at each marker and reads the
+variables of all frames. A value that the tested program shows must be that of the reference; "not known" is counted,
+not an error. The reference is built twice, with variables set to zeros and to a pattern: what differs is not
+initialized.
+"""
+import argparse, collections, concurrent.futures, json, os, shutil, subprocess, sys, tempfile
+
+MARKER = "check_marker"
+OLD_C = ["-Wno-" + w for w in ("implicit-int", "implicit-function-declaration", "int-conversion",
+                               "incompatible-pointer-types", "return-mismatch")]
+
+# Runs in gdb.
+GDB = r'''
+import gdb, json, os
+LIMIT = int(os.environ["CHECK_STOPS"])
+
+def leaf(f):
+    try:
+        return f()
+    except (gdb.error, RuntimeError, OverflowError, UnicodeDecodeError):
+        return None
+
+def show(v, depth=0):
+    if v.is_optimized_out:
+        return None
+    t = v.type.strip_typedefs()
+    c = t.code
+    if c in (gdb.TYPE_CODE_INT, gdb.TYPE_CODE_CHAR, gdb.TYPE_CODE_BOOL, gdb.TYPE_CODE_ENUM):
+        i = int(v)
+        # An address, as the address space has it without randomization.
+        return "pointer" if 0x555555554000 <= i < 0x800000000000 else str(i)
+    if c in (gdb.TYPE_CODE_FLT, gdb.TYPE_CODE_COMPLEX):
+        return v.format_string()
+    if c in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):
+        return show(v.referenced_value(), depth + 1) if depth < 4 else "&"
+    if c == gdb.TYPE_CODE_PTR:
+        # Places differ between two programs, but not those that have names.
+        address = int(v)
+        if not address:
+            return "0"
+        s = gdb.execute("info symbol %d" % address, to_string=True)
+        name = "" if s.startswith("No symbol") else s.split(" in section")[0]
+        if "in section .text" in s and "+" in name:
+            name = ""
+        return name if name and not name.startswith((".", "_")) else "pointer"
+    if c in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION) and depth < 4:
+        r = {}
+        for f in t.fields():
+            if hasattr(f, "bitpos") and not f.artificial:
+                r[f.name or "#%d" % len(r)] = leaf(lambda: show(v[f], depth + 1))
+        return r
+    if c == gdb.TYPE_CODE_ARRAY and depth < 4:
+        low, high = t.range()
+        return [leaf(lambda: show(v[i], depth + 1)) for i in range(low, min(high + 1, low + 8))]
+    return "?"
+
+def variables(frame):
+    r = []
+    seen = {}
+    line = frame.find_sal().line
+    try:
+        block = frame.block()
+    except RuntimeError:
+        return r
+    while block and not block.is_global and not block.is_static:
+        for s in block:
+            if (s.is_variable or s.is_argument) and s.name:
+                n = seen[s.name] = seen.get(s.name, 0) + 1
+                # What is declared below, or initialized now, has no value yet.
+                if s.is_argument or s.line < line:
+                    r.append(["%s/%d" % (s.name, n), leaf(lambda: show(s.value(frame)))])
+        if block.function:
+            break
+        block = block.superblock
+    return r
+
+def frames(f):
+    r = []
+    while f and f.is_valid() and f.name() and len(r) < 6:
+        r.append([f.name().split("(")[0], variables(f)])
+        if f.name() == "main":
+            break
+        f = f.older()
+    return r
+
+out = open(os.environ["CHECK_OUTPUT"], "w")
+is_call = os.environ["CHECK_KIND"] == "call"
+gdb.execute("set pagination off")
+gdb.execute("set width 0")
+gdb.execute("set print object off")
+gdb.execute("handle SIGALRM nostop noprint pass", to_string=True)
+if is_call:
+    gdb.execute("break check_marker", to_string=True)
+else:
+    gdb.execute("break main", to_string=True)
+gdb.execute("run > /dev/null 2>&1 < /dev/null", to_string=True)
+if not is_call:
+    gdb.execute("delete", to_string=True)
+    gdb.execute("awatch -location check_marker_value", to_string=True)
+    gdb.execute("continue", to_string=True)
+for stop in range(LIMIT):
+    if not gdb.selected_inferior().pid:
+        break
+    number = int(gdb.parse_and_eval("number" if is_call else "check_marker_value"))
+    f = gdb.newest_frame()
+    out.write(json.dumps([number, frames(f.older() if is_call else f)]) + "\n")
+    gdb.execute("continue", to_string=True)
+out.close()
+if gdb.selected_inferior().pid:
+    gdb.execute("kill", to_string=True)
+'''
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace", **kw)
+
+
+def places(node, out):
+    """Offsets of the statements that get a marker."""
+    if not isinstance(node, dict):
+        return
+    kind = node.get("kind", "")
+    if node.get("constexpr") or node.get("consteval"):
+        return
+    if kind == "CompoundStmt":
+        for child in node.get("inner", []):
+            begin = child.get("range", {}).get("begin", {})
+            if child.get("kind") not in ("CaseStmt", "DefaultStmt", "NullStmt", "AttributedStmt") and "offset" in begin:
+                out.add(begin["offset"])
+    for child in node.get("inner", []):
+        places(child, out)
+
+
+def instrument(args, path, work, is_cxx):
+    clang = args.clang + ("++" if is_cxx else "")
+    std = ["-std=" + args.std_cxx] if is_cxx else ["-std=" + args.std, *OLD_C]
+    text = run([clang, *std, "-w", "-E", "-P", "-I", os.path.dirname(path), path])
+    if text.returncode:
+        return None
+    source = os.path.join(work, "t.cpp" if is_cxx else "t.c")
+    open(source, "w").write(text.stdout)
+    ast = run([clang, *std, "-w", "-fsyntax-only", "-Xclang", "-ast-dump=json", source])
+    if ast.returncode or len(ast.stdout) > 200 << 20:
+        return None
+    offsets = set()
+    sys.setrecursionlimit(20000)
+    places(json.loads(ast.stdout), offsets)
+    data = text.stdout.encode()
+    declaration = 'extern "C" void %s(int);' % MARKER if is_cxx else "void %s(int);" % MARKER
+    if args.kind != "call":
+        declaration = "extern %svolatile int check_marker_value;" % ('"C" ' if is_cxx else "")
+    parts, last = [(declaration + "\n").encode()], 0
+    for number, offset in enumerate(sorted(offsets), 1):
+        text = "\n%s(%d);\n" % (MARKER, number) if args.kind == "call" else "\ncheck_marker_value = %d;\n" % number
+        parts += [data[last:offset], text.encode()]
+        last = offset
+    parts.append(data[last:])
+    open(source, "wb").write(b"".join(parts))
+    return source
+
+
+def record(args, work, name, compiler, source, is_cxx):
+    """The stops of the program that `compiler` makes, or None."""
+    exe = os.path.join(work, name)
+    compiler = compiler.split()
+    if is_cxx:
+        compiler[0] += "++"
+    std = ["-std=" + args.std_cxx] if is_cxx else ["-std=" + args.std, *OLD_C]
+    r = run([*compiler, *std, "-w", "-g", source, os.path.join(args.work, "marker.o"), "-lm", "-o", exe], timeout=60)
+    if r.returncode:
+        return None
+    env = dict(os.environ, CHECK_OUTPUT=exe + ".out", CHECK_STOPS=str(args.stops), CHECK_KIND=args.kind)
+    try:
+        r = run(["gdb", "-nx", "-batch", "-iex", "set debuginfod enabled off", "-iex", "set auto-load off", "-x",
+                 args.script, exe], env=env, cwd=work, timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        pass
+    if not os.path.exists(exe + ".out"):
+        return None
+    stops = []
+    for line in open(exe + ".out"):
+        try:
+            stops.append(json.loads(line))
+        except json.JSONDecodeError:
+            break
+    return stops
+
+
+class Result:
+    def __init__(self):
+        self.counts = collections.Counter()
+        self.wrong = []
+        self.missing = set()
+
+
+def compare(zero, pattern, value, where, result):
+    if isinstance(zero, dict) and isinstance(pattern, dict) and isinstance(value, dict):
+        for k in zero:
+            compare(zero[k], pattern.get(k), value.get(k), where + "." + k, result)
+    elif isinstance(zero, list) and isinstance(pattern, list) and isinstance(value, list):
+        for i, (a, b, c) in enumerate(zip(zero, pattern, value)):
+            compare(a, b, c, "%s[%d]" % (where, i), result)
+    elif zero != pattern or zero is None:
+        result.counts["unset"] += 1
+    elif value is None:
+        result.counts["unknown"] += 1
+    elif zero == value:
+        result.counts["right"] += 1
+    else:
+        result.counts["wrong"] += 1
+        result.wrong.append((where, zero, value))
+
+
+def check(args, path):
+    result = Result()
+    is_cxx = not path.endswith(".c")
+    work = tempfile.mkdtemp(dir=args.work)
+    try:
+        source = instrument(args, path, work, is_cxx)
+        reference = args.clang + " -O0 -fno-math-errno -ftrivial-auto-var-init="
+        compilers = {"zero": reference + "zero", "pattern": reference + "pattern", "tested": args.compiler}
+        runs = []
+        for name, compiler in compilers.items():
+            runs.append(source and record(args, work, name, compiler, source, is_cxx))
+            if not runs[-1]:
+                result.counts["skipped: " + (name if source else "instrument")] += 1
+                return path, result
+        for i, (zero, pattern, tested) in enumerate(zip(*runs)):
+            if not zero[0] == pattern[0] == tested[0]:
+                # The way of the program depends on a variable that is not initialized, or a marker was removed.
+                result.counts["diverged"] += 1
+                break
+            result.counts["stops"] += 1
+            for a, b, c in zip(zero[1], pattern[1], tested[1]):
+                if not a[0] == b[0] == c[0]:
+                    break
+                b, c = dict(b[1]), dict(c[1])
+                for name, value in a[1]:
+                    if name not in c:
+                        result.counts["missing"] += 1
+                        result.missing.add("%s: %s" % (a[0], name))
+                    else:
+                        where = "stop %d, marker %d, %s: %s" % (i, zero[0], a[0], name)
+                        compare(value, b.get(name), c[name], where, result)
+    except subprocess.TimeoutExpired:
+        result.counts["skipped: timeout"] += 1
+    finally:
+        if args.keep:
+            print("in", work)
+        else:
+            shutil.rmtree(work)
+    return path, result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--compiler", required=True, help="with options; ++ is added to its name for C++")
+    p.add_argument("--clang", default="clang")
+    p.add_argument("--kind", choices=("call", "store"), default="call")
+    p.add_argument("--stops", type=int, default=150)
+    p.add_argument("--timeout", type=int, default=20)
+    p.add_argument("--jobs", type=int, default=12)
+    p.add_argument("--std", default="gnu11")
+    p.add_argument("--std-cxx", default="c++17")
+    p.add_argument("--show", type=int, default=2, help="wrong values to print for each file")
+    p.add_argument("--missing", action="store_true", help="print the variables that only the reference has")
+    p.add_argument("--keep", action="store_true", help="keep the programs")
+    p.add_argument("files", nargs="+")
+    args = p.parse_args()
+    args.work = tempfile.mkdtemp(prefix="check-debug-info.")
+    args.script = os.path.join(args.work, "script.py")
+    open(args.script, "w").write(GDB)
+    marker = os.path.join(args.work, "marker.c")
+    open(marker, "w").write("volatile int check_marker_value;\nvoid check_marker(int number) {}\n")
+    run([args.clang, "-g", "-c", marker, "-o", os.path.join(args.work, "marker.o")])
+    total = collections.Counter()
+    num_wrong = 0
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        for path, r in pool.map(lambda f: check(args, os.path.abspath(f)), args.files):
+            total += r.counts
+            if r.wrong:
+                num_wrong += 1
+                print("%s: %d wrong" % (path, len(r.wrong)))
+                for where, expected, value in r.wrong[: args.show]:
+                    print("  %s is %s, not %s" % (where, expected, value))
+            if r.missing and args.missing:
+                print("%s: no entry for %s" % (path, ", ".join(sorted(r.missing))))
+    if not args.keep:
+        shutil.rmtree(args.work)
+    counts = ", ".join("%s %d" % x for x in sorted(total.items()))
+    print("%d files, %d with wrong values; %s" % (len(args.files), num_wrong, counts))
+    return bool(num_wrong)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
