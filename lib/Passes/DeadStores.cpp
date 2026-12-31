@@ -31,7 +31,9 @@ bool DeadStores::visit(Func &f, BlockId b) {
     prev = f.prev(op);
     const Op &def = f[op];
     if (def.opc == Opcode::Store && !(def.flags & Volatile)) {
-      const MemoryRef ref = aa.getRef(op);
+      // A load behind an earlier store of its own type may read that, whatever the type of this one is.
+      MemoryRef ref = aa.getRef(op);
+      ref.tag = 0;
       if (isOverwritten(overwritten, ref)) {
         f.erase(op);
         changed = true;

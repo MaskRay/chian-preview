@@ -151,3 +151,20 @@ d:
   store i32 6, ptr %0
   ret void
 }
+
+; The load may read the first store, whatever type the memory has later.
+; CHECK-LABEL: @other_type_later(
+; CHECK-NEXT:    store float 2.000000e+00, ptr %0
+; CHECK-NEXT:    load float, ptr %1
+; CHECK-NEXT:    store i32 1, ptr %0
+define float @other_type_later(ptr %0, ptr %1) {
+  store float 2.0, ptr %0, !tbaa !3
+  %v = load float, ptr %1, !tbaa !3
+  store i32 1, ptr %0, !tbaa !4
+  ret float %v
+}
+!0 = !{!"root"}
+!1 = !{!"float", !0, i64 0}
+!2 = !{!"int", !0, i64 0}
+!3 = !{!1, !1, i64 0}
+!4 = !{!2, !2, i64 0}
