@@ -228,8 +228,15 @@ void Initialization::extendTemporaries(const Cx &cx, NodeId e, bool is_static) {
     return;
   const Node n = cx.node(e);
   switch (n.kind) {
-  case NodeKind::FullExpr:
   case NodeKind::Cast:
+    // [dcl.init.ref]: the temporary of "const int &r = 1" is const, too.
+    if (is_static && n.type->isReference() && cx.node(n.a).is(NodeKind::AddressOf))
+      if (const Node &object = cx.node(cx.node(n.a).a); object.is(NodeKind::CompoundLiteral))
+        if (auto &v = const_cast<Variable &>(as<Variable>(*object.decl));
+            v.is_temporary && u.types.unqualified(n.type.element()) == v.type)
+          v.type = n.type.element();
+    [[fallthrough]];
+  case NodeKind::FullExpr:
   case NodeKind::AddressOf:
   case NodeKind::Decay:
   case NodeKind::ToBase:
@@ -271,9 +278,6 @@ void Initialization::extendTemporaries(const Cx &cx, NodeId e, bool is_static) {
         auto *by = const_cast<Variable *>(as<Variable>(cx.initialized_variable));
         Variable::Rare &rare = v->ownRare(u.arena);
         rare.extended_by = by, rare.temporary_number = by->ownRare(u.arena).num_temporaries++;
-        // That of "const int &r = 1" is constant, too.
-        if (const QualType t = v->extended_by()->type; t->isReference() && t.element().unqualified() == v->type)
-          v->type = t.element();
       }
       v->is_local = false;
       v->linkage = Linkage::None;

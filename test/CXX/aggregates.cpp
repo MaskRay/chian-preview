@@ -9,6 +9,9 @@ void print(const Outer &o) { printf("%d %d %d %d %d %d %d %d %u %d\n", o.i, o.j,
 struct Base { int i[2]; T t; virtual int f() { return i[1]; } virtual ~Base() { printf("~Base "); } Base() : i{1, 2}, t(9) {} }; struct Derived : Base { T own{8}; };
 int step; int order(int expected) { printf("%s ", step == expected ? "ok" : "bad"); return ++step; } struct Assigned { virtual Assigned &operator=(const Assigned &) { printf("= "); return *this; } Assigned &operator+=(T) { printf("+= "); return *this; } }; Assigned &operator-=(Assigned &a, T t) { printf("-= "); return a; }
 Assigned &at(int expected) { static Assigned *objects = new Assigned[2]; return objects[order(expected) & 1]; } T value(int expected) { return T(order(expected)); }
+// The temporaries of references to const types are const, those of the others are not.
+struct Bound { const int &a; int &&b; const T &c; const int (&d)[2]; };
+Bound bound = {1, 2, 3, {4, 5}};
 int main() {
   print(global); print(Outer{2, 3}); Outer o[2] = {{1}, {2, 4, {5}}}; print(o[0]), print(o[1]); auto *p = new Outer{6}; print(*p); delete p; printf("%ld %d %d %d %d\n", number.l, given.c, constants[0], constants[1], Unnamed{}.after); { Held h{1}; printf("%d %d\n", h.n, h.b.i); } printf("\n");
   static_assert(noexcept(Late().f()) && noexcept(Late().g(1)) && __is_same(decltype(Late().h()), const int *)); Late l{}; printf("%d\n", l.p() + (l.m() == &l));
