@@ -1731,7 +1731,11 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
   if (ta->isArithmetic() && tb->isArithmetic() && !(ta->isEnum() && ta->enumeration->is_scoped) &&
       !(tb->isEnum() && tb->enumeration->is_scoped)) {
     const QualType type = u.nodes.usualArithmetic(cx, a, b);
-    return type ? finish(type, 0) : Bad;
+    if (!type)
+      return Bad;
+    // Here a real number becomes a complex one.
+    a = u.nodes.cast(cx, a, type), b = u.nodes.cast(cx, b, type);
+    return finish(type, 0);
   }
   if (ta->isVector() || tb->isVector()) {
     const QualType type = u.nodes.conditionalType(cx, a, b, loc);

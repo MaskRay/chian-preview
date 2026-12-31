@@ -41,9 +41,19 @@ static void conditions(int c, l2 a, u2 b, f2 v) {
   printf("%ld %ld %lu %g\n", mask[0], mask[1], other[0], number[1]);
 }
 
+// A real number becomes a complex one.
+static void complexConditions(int c, _Complex double z, _Complex float f, double d) {
+  COMPLEX((c ? z : d)); COMPLEX((c ? 3 : z)); COMPLEX((c ? f : d)); COMPLEX((d ?: z));
+  z += c ? d : z;
+  COMPLEX(z);
+  printf("%zu %zu\n", sizeof(c ? f : d), sizeof(c ? 1 : f));
+}
+
 int main() {
   statementExpressions(3);
   lists(5);
   conditions(0, (l2){-1, 2}, (u2){3, 4}, (f2){5, 6});
   conditions(1, (l2){-1, 2}, (u2){3, 4}, (f2){5, 6});
+  complexConditions(0, 1 + 2.0i, 3 + 4.0if, 5);
+  complexConditions(1, 1 + 2.0i, 3 + 4.0if, 0);
 }
