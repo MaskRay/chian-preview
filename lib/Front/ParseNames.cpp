@@ -184,7 +184,10 @@ bool Parser::parseOperator(NameTree &n, NameUse use) {
   n.id = id_conversion;
   // Names of the class are visible in "A::operator B".
   const Restore<Scope *> outer(scope, scope);
-  if (n.scope()) {
+  const Restore<ClassTree *> outer_class(cls, cls);
+  if (n.scope() && use == NameUse::Declarator) {
+    enterDeclaratorScope(n);
+  } else if (n.scope()) {
     const ScopeRef r = scopeOf(*n.scope());
     Class *in;
     if (ClassTree *tree = classTreeOf(r); tree && tree->inner) {
@@ -193,9 +196,7 @@ bool Parser::parseOperator(NameTree &n, NameUse use) {
         ++word;
       scope = tree->inner;
       bool is_unknown = false;
-      if (word->is(Tok::Identifier) &&
-          !(use == NameUse::Declarator ? lookup(word->ident, Want::Any, in)
-                                       : findInTree(*tree, word->ident, Want::Any, in, is_unknown)))
+      if (word->is(Tok::Identifier) && !findInTree(*tree, word->ident, Want::Any, in, is_unknown))
         scope = n.from;
     }
   }

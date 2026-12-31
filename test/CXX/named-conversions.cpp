@@ -43,6 +43,45 @@ int sum() {
 }
 int numbers[3] = {7, 8, 9};
 
+// Behind "operator" of a definition outside of the class, its template parameters are visible as well as the class.
+namespace outside {
+template <class T> struct Box { T value; using type = T; };
+template <class T, class U> struct Pair { T first; U second; };
+template <class T> struct Source {
+  struct Inner { int value; };
+  T value;
+  operator Inner();
+  operator typename Box<T>::type *();
+  template <class U> operator Box<U>();
+  template <class U> requires (sizeof(U) == 2) operator Box<U>();
+  template <class... U> operator Pair<U...>();
+  template <class U> struct Nested {
+    template <class V> operator Pair<U, Box<V>>();
+  };
+};
+template <class V> Source<V>::operator Inner() { return {value + 1}; }
+template <class V> Source<V>::operator typename Box<V>::type *() { return &value; }
+template <class T> template <class V> Source<T>::operator Box<V>() { return {V(value + 2)}; }
+template <class T> template <class V> requires (sizeof(V) == 2) Source<T>::operator Box<V>() { return {V(value + 3)}; }
+template <class T> template <class... V> Source<T>::operator Pair<V...>() { return {V(value + sizeof(V))...}; }
+template <class T> template <class U> template <class V> Source<T>::Nested<U>::operator Pair<U, Box<V>>() {
+  return {U(sizeof(V)), {V(sizeof(U))}};
+}
+template <> template <> Source<int>::operator Box<char>() { return {'!'}; }
+void test() {
+  Source<int> s{10};
+  Source<int>::Inner inner = s;
+  int *pointer = s;
+  Box<long> box = s;
+  Box<short> constrained = s;
+  Box<char> specialized = s;
+  Pair<int, char> pair = s;
+  Pair<short, Box<int>> nested = Source<int>::Nested<short>();
+  printf("%d %d %ld %d %c %d %d %d %d\n", inner.value, *pointer, box.value, constrained.value, specialized.value,
+         pair.first, pair.second, nested.first, nested.second.value);
+}
+} // namespace outside
+
 // A specialization or an instantiation is that of the function to this type, not of the first one.
 namespace specialized {
 template <class T> struct Source {
@@ -78,5 +117,6 @@ int main() {
   m.x++;
   l = m;
   printf("%d %d %d\n", l.x, l.y, sum());
+  outside::test();
   specialized::test();
 }
