@@ -1038,6 +1038,13 @@ static bool isConverted(const TemplateArg &a) {
 
 void Mangler::address(const TemplateArg &a) {
   const bool is_whole = isWhole(a);
+  // Of a pointer to a member of a base or a derived class.
+  const Record *const own = !a.type->isMemberPointer()         ? nullptr
+                            : a.decl->kind == DeclKind::Field ? memberClass(as<Field>(*a.decl)).first
+                                                              : as<Function>(a.decl)->parent;
+  const bool is_of_other = own && own != a.type->params[0]->record;
+  if (is_of_other)
+    out += "mc", type(a.type.unqualified());
   if (!a.type->isReference())
     out += "ad";
   if (!is_whole) {
@@ -1052,6 +1059,11 @@ void Mangler::address(const TemplateArg &a) {
   else
     encoding(as<Entity>(*a.decl));
   out += 'E';
+  if (is_of_other) {
+    if (a.value)
+      number(int64_t(a.value));
+    out += 'E';
+  }
   if (!is_whole) {
     if (a.value)
       number(int64_t(a.value));
@@ -1194,7 +1206,7 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
     const Node &n = body[i->value];
     ConstantValue value;
     if (n.is(NodeKind::MemberConstant)) {
-      a.value = 0, a.decl = n.decl;
+      a.value = int32_t(uint32_t(n.b)), a.decl = n.decl;
       if (n.decl)
         a.kind = TemplateArg::Address;
     } else if (Evaluator(body).evaluate(i->value, value)) {
@@ -1206,7 +1218,7 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
     // A pointer to a field is its offset.
     if (t->isMemberPointer() && a.kind == TemplateArg::Integer && a.value >= 0)
       if (const Field *f = fieldAt(t, a.value))
-        a.kind = TemplateArg::Address, a.decl = f;
+        a.kind = TemplateArg::Address, a.decl = f, a.value -= memberClass(*f).second;
   } else {
     for (const Init &i : all) {
       const Node &n = body[i.value];

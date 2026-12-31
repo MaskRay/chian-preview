@@ -65,7 +65,22 @@ union Q { int M::*p; int i; };
 struct Outer { int n; Q q; };
 template <Outer o> int which() { return (o.q.p == nullptr) + 2 * (o.q.p == &M::a); }
 
+// Pointers to members of a base, converted to the derived class, are other values than those of the base.
+struct Pad { int p; };
+struct B : Pad, M { int g() { return a * 10 + b; } };
+struct D : Pad, B { int d; } object;
+struct Members { int D::*p; int (D::*f)(); };
+constexpr int D::*converted = &M::b;
+constexpr int B::*down = static_cast<int B::*>(&D::d);
+template <auto p> int get() { if constexpr (requires { object.*p; }) return object.*p; else return -1; }
+template <int B::*p> int from_base() { return static_cast<B &>(object).*p; }
+template <int (D::*f)()> int call() { return (object.*f)(); }
+template <Members m> int both() { return object.*m.p * 100 + (object.*m.f)(); }
+
 int main() {
+  object.a = 1, object.b = 2, object.d = 3;
+  printf("%d %d %d %d\n", get<&M::b>(), get<(int D::*)&M::b>(), get<converted>(), get<(int D::*)&D::d>());
+  printf("%d %d %d\n", from_base<down>(), call<(int (D::*)())&B::g>(), both<Members{&M::a, &B::g}>());
   printf("%d %g %c\n", read<V{.s = {1, 2}}, 0>(), read<id<V{.d = 4.5}>(), 1>(), read<V{.p = text}, 2>());
   constexpr W a = {1, {2}, {3}}, b = {1, {.j = 2}, {3}};
   printf("%d %d %d\n", g<a>() == g<W{1, {2}, {3}}>(), g<a>() == g<b>(), g<W{1, {.j = 2}, {.r = 'x'}}>()->r);

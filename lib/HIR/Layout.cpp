@@ -540,6 +540,10 @@ static const Field *fieldIn(const Record &r, int64_t offset, const Type *type) {
     } else if (!f->is_bit_field && int64_t(f->offset) == offset && f->type->canonical == type) {
       return f;
     }
+  for (const BaseClass &b : r.bases)
+    if (!b.is_virtual)
+      if (const Field *found = fieldIn(*b.record, offset - int64_t(b.offset), type))
+        return found;
   return nullptr;
 }
 

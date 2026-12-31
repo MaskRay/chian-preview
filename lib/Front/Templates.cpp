@@ -947,10 +947,6 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
       b = constant.body, n = &(*b)[constant.init];
     }
     if (n->is(NodeKind::MemberConstant) && n->decl) {
-      // The name of a function gets its class only now.
-      if (b == &body && n->decl->kind == DeclKind::Function && type->params[0]->isRecord() &&
-          as<Function>(n->decl)->parent != type->params[0]->record)
-        return false;
       a.kind = TemplateArg::Address, a.decl = n->decl, a.value = int32_t(n->b);
       return true;
     }
@@ -976,11 +972,15 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
       cx.unsupported(cx.locOf(e), "template argument with a union");
       return false;
     }
-    a.kind = TemplateArg::Address, a.decl = fieldAt(type, int64_t(v.bits)), a.value = 0;
+    const Field *const field = fieldAt(type, int64_t(v.bits));
+    if (!field)
+      return false;
+    const auto [owner, offset] = memberClass(*field);
     // Which of the members of an anonymous union is meant is not in the offset.
-    if (a.decl && a.decl->scope->owner != type->params[0]->record)
+    if (field->scope->owner != owner)
       return cx.unsupported(cx.locOf(e), "template argument with a union"), false;
-    return a.decl;
+    a.kind = TemplateArg::Address, a.decl = field, a.value = int64_t(v.bits) - int64_t(offset);
+    return true;
   }
   if (type->isPointer()) {
     if (!u.constants.evaluate(cx, body, e, v) || v.literal != NodeId::None || v.minus ||
@@ -1045,9 +1045,15 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
           !c.function->type.element()->isInteger() && !c.function->type.element()->isReference())
         return cx.failTo(loc, "conversion from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(known) +
                                   "' is not allowed in a converted constant expression");
+    // The name of a function has no class before the conversion.
+    const bool has_class = cx.typeOf(e)->isMemberPointer();
     e = u.init.convertCopy(cx, known, e, "converting a template argument to", loc);
     if (e == Bad)
       return false;
+    if (const Node &n = cx.node(e); n.is(NodeKind::MemberConstant) && !has_class && n.decl &&
+                                    n.decl->kind == DeclKind::Function &&
+                                    as<Function>(n.decl)->parent != known->params[0]->record)
+      return fail_constant();
     if (!known->isInteger()) {
       if (known->isRecord() && !isStructural(known))
         return cx.failTo(loc, "a value of type '" + u.print(known) + "' is no template argument");
