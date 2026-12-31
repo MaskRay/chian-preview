@@ -221,6 +221,9 @@ public:
   bool contracts = options.contracts;
   // Where the functions that initialize variables begin in ModuleInfo::structors.
   uint32_t first_initializer = ~0u;
+  // For macOS: the functions that register destructor functions. finish() puts them behind all other constructors, so
+  // that destructor functions run before the destructors of variables.
+  OwnedVec<Structor> exit_registrations;
   // What has to take the older path, or empty.
   std::string unsupported;
   // Of pointers to virtual tables; 0 if types say nothing about aliasing.

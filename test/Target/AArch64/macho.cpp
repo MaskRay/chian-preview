@@ -70,6 +70,11 @@ __attribute__((destructor)) static void at_exit() { puts("exit"); }
 // CHECK-DAG: UNSIGND {{.*}} ___CFConstantStringClassReference
 // CHECK-DAG: BR26 {{.*}} ___cxa_atexit
 
+// Destructor functions are registered last, so that they run before the destructors of variables.
+// CHECK-DAG: Relocation information (__DATA,__mod_init_func) 2 entries
+// CHECK-DAG: 00000000 {{.*}} __GLOBAL__sub_I_macho.cpp
+// CHECK-DAG: 00000008 {{.*}} ___register_dtor.at_exit
+
 // Other images have their own type information of a class, but may use that of an explicit instantiation.
 // CHECK-DAG: w     O __DATA,__const .hidden __ZTI5Owned
 // CHECK-DAG: w     O __DATA,__const __ZTI7DynamicIiE

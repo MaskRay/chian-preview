@@ -544,7 +544,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   if (f.attrs.is_destructor && m.target.isMacOS()) {
     // dyld runs only constructors.
     const uint32_t registration = namedSymbol("__register_dtor." + std::string(f.name->name));
-    m.structors.push({registration, f.attrs.rare->destructor_priority, ~0u, false});
+    exit_registrations.push({registration, f.attrs.rare->destructor_priority, ~0u, false});
     pending_helpers.push_back([this, &f, registration] {
       defineHelper(registration, f, [&](FunctionInfo &info, Func &out) { lowerExitRegistration(*this, f, info, out); });
       setLinkage(registration, DataLinkage::Internal);
@@ -678,6 +678,8 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
 }
 
 void Lowering::finish(const TranslationUnit &unit) {
+  for (const Structor &x : exit_registrations)
+    m.structors.push(x);
   if (options.stack_protector != StackProtector::None) {
     m.stack_check_fail = librarySymbol("__stack_chk_fail");
     if (m.target.isAArch64())
