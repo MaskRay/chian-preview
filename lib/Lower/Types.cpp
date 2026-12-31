@@ -18,6 +18,8 @@ Lowering::Lowering(Arena &arena, ModuleInfo &m, std::vector<Func> &funcs, const 
   i128 = m.types.push({IK::WideInt, 0, 16, 0, 128});
   x87 = m.types.push({IK::X87, 0, 16});
   m.tbaa_tags.push({~0u, ~0u, 0});
+  m.loop_facts.push({});
+  m.loop_facts.push({.is_finite = true});
   initAliasTypes();
   if (options.opt_level) {
     CallInfo info;

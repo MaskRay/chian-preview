@@ -18,6 +18,8 @@ void FunctionLowering::setSuccessors(std::span<const LabelId> targets) {
   for (LabelId t : targets) {
     succ_labels.push(t);
     ++labels[t].num_uses;
+    if (labels[t].is_finite_loop)
+      f.attachments[f.last(block)].meta = FiniteLoop;
   }
   block = BlockId::None;
   is_dead_block = false;

@@ -27,6 +27,8 @@ struct LowerOptions {
   // A product and the sum in the same expression may be rounded once if the target has an instruction for it.
   bool contracts = true;
   bool strict_aliasing = true;
+  // Loops without an effect end if their condition is no constant: C11 6.8.5, [intro.progress]. C99 has no such rule.
+  bool finite_loops = true;
   // Calls may throw exceptions.
   bool exceptions = false;
   bool is_cxx = false, rtti = true;

@@ -1,4 +1,5 @@
 //===- Statements.cpp - Statements and scopes -----------------------------===//
+#include "HIR/Operands.h"
 #include "Lower/FunctionLowering.h"
 #include "Lower/X86AsmConstraints.h"
 
@@ -151,6 +152,33 @@ void FunctionLowering::declare(const Node &n) {
 // Loops and branches
 //===----------------------------------------------------------------------===//
 
+// Whether a loop with this condition may be taken to end if it has no effect. Not if the condition can be a constant:
+// it is one without variables that change.
+bool FunctionLowering::isFinite(NodeId condition) const {
+  if (!l.options.opt_level || !l.options.finite_loops || condition == NodeId::None)
+    return false;
+  bool is_open = false;
+  auto visit = [&](auto &self, NodeId id) -> void {
+    const Node &n = body[id];
+    if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable)
+      is_open |= !as<Variable>(*n.decl).is_constexpr && !n.type.isConst();
+    else if (n.is(NodeKind::Deref) && !n.type.isConst())
+      is_open = true;
+    else if (!is_open)
+      forEachOperand(body, n, [&](NodeId operand) { self(self, operand); });
+  };
+  visit(visit, condition);
+  ConstantValue v;
+  return is_open && !Evaluator(body).evaluate(condition, v);
+}
+
+// A loop without a body needs no block for it, which the optimizer keeps if its branch is marked.
+bool FunctionLowering::isEmpty(NodeId statement) const {
+  const Node &n = body[statement];
+  return n.is(NodeKind::Null) ||
+         (n.is(NodeKind::Block) && std::ranges::all_of(body.list(n), [&](NodeId s) { return isEmpty(s); }));
+}
+
 // While and Do.
 void FunctionLowering::loop(const Node &n) {
   const LabelId start = newLabel(), next = newLabel(), end = newLabel();
@@ -158,13 +186,15 @@ void FunctionLowering::loop(const Node &n) {
   const Target outer_continue = std::exchange(continue_target, {next, uint32_t(cleanups.size())});
   if (n.is(NodeKind::While)) {
     place(next, true);
-    branchOn(n.a, start, end);
+    labels[next].is_finite_loop = isFinite(n.a);
+    branchOn(n.a, isEmpty(n.b) ? next : start, end);
     place(start);
     if (block != BlockId::None || body[n.b].flags & Node::HasLabel)
       statement(n.b);
     branch(next);
   } else {
     place(start, true);
+    labels[start].is_finite_loop = isFinite(n.b);
     statement(n.a);
     place(next);
     if (block != BlockId::None)
@@ -198,8 +228,9 @@ void FunctionLowering::forLoop(NodeId id) {
   const Target outer_break = std::exchange(break_target, {end, uint32_t(cleanups.size())});
   const Target outer_continue = std::exchange(continue_target, {next, uint32_t(cleanups.size())});
   place(head, true);
+  labels[head].is_finite_loop = isFinite(n.b);
   if (n.b != NodeId::None) {
-    branchOn(n.b, start, end);
+    branchOn(n.b, n.c == NodeId::None && isEmpty(n.d) ? head : start, end);
     place(start);
   }
   if (block != BlockId::None || body[n.d].flags & Node::HasLabel)

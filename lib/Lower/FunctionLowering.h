@@ -34,9 +34,14 @@ struct ComplexValue {
 
 class FunctionLowering {
   enum class LabelId : uint32_t { None = ~0u };
+  // The index in Module::loop_facts.
+  static constexpr uint32_t FiniteLoop = 1;
   struct LabelState {
     BlockId block = BlockId::None;
     uint32_t num_uses = 0;
+    // The label is the start of a loop that ends or has an effect. Set after the branch into the loop: only those that
+    // come later lead back.
+    bool is_finite_loop = false;
   };
   // The successors of a block, in succ_labels.
   struct Edges {
@@ -508,6 +513,8 @@ class FunctionLowering {
   void leaveBlock(OuterBlock outer);
   void declareObjects(const Variable &v, OpId size, NodeId value);
   void declare(const Node &n);
+  bool isFinite(NodeId condition) const;
+  bool isEmpty(NodeId statement) const;
   void loop(const Node &n);
   void forLoop(NodeId id);
   void loopBody(const Node &n);
