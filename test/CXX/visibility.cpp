@@ -1,9 +1,11 @@
 // The visibility in the symbol table.
-// RUN: %S/Inputs/visibility.sh %s %t -funwind-tables -fasynchronous-unwind-tables
-// RUN: %S/Inputs/visibility.sh %s %t -fvisibility=hidden
-// RUN: %S/Inputs/visibility.sh %s %t -fvisibility-inlines-hidden
-// RUN: %S/Inputs/visibility.sh %s %t -fvisibility=protected -fvisibility-inlines-hidden
-// RUN: %S/Inputs/visibility.sh %s %t -fvisibility-inlines-hidden -fno-visibility-inlines-hidden
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: sh compare.sh -funwind-tables -fasynchronous-unwind-tables
+// RUN: sh compare.sh -fvisibility=hidden
+// RUN: sh compare.sh -fvisibility-inlines-hidden
+// RUN: sh compare.sh -fvisibility=protected -fvisibility-inlines-hidden
+// RUN: sh compare.sh -fvisibility-inlines-hidden -fno-visibility-inlines-hidden
+//--- main.cpp
 #define V(x) __attribute__((visibility(#x)))
 inline int plain() { static int local; return ++local; }
 int outside() { return plain(); }
@@ -173,5 +175,23 @@ namespace inner TV(protected) { struct S BODY; void S::f() {} int S::s; }
 namespace both V(protected) TV(hidden) { struct S BODY; void S::f() {} int S::s; }
 namespace both { struct Again BODY; void Again::f() {} int Again::s; }
 
-#include "Inputs/visibility.h"
+#include "visibility.h"
 void use_header() { in_header::V<int>().f(); }
+//--- visibility.h
+#pragma GCC system_header
+// A declaration that is read later keeps the visibility of its namespace, also behind a parse that is taken back, as
+// that of "A<T> >" is.
+namespace in_header __attribute__((visibility("default"))) {
+template <class T> struct A {};
+template <class T, class U = A<T> > struct V {
+  void f() {}
+};
+}
+//--- compare.sh
+# compare.sh OPTION...: the symbols in the object have the same visibility as those of clang.
+set -e
+symbols() { readelf -sW "$1" | awk '$8 ~ /^_Z|^c_/ && $5 != "LOCAL" { print $8, $6 }' | sort; }
+clang++ -w -std=c++20 "$@" -c main.cpp -o clang.o
+lamvil++ -fno-clang -w -std=c++20 "$@" -c main.cpp -o lamvil.o
+symbols clang.o > clang.txt
+symbols lamvil.o | diff clang.txt -

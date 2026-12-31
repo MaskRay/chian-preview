@@ -22,8 +22,8 @@ def run(*command):
 path, flags = Path(sys.argv[1]), sys.argv[2:]
 cxx = "" if path.suffix == ".c" else "++"
 # The file and what it includes, by name.
-texts = {p.name: p.read_text() for p in [path, *path.parent.glob("Inputs/*.h")]}
-included = set(re.findall(r'#include "(?:Inputs/)?(\S+)"', texts[path.name])) | {path.name}
+texts = {p.name: p.read_text() for p in [path, *path.parent.glob("*.h")]}
+included = set(re.findall(r'#include "(\S+)"', texts[path.name])) | {path.name}
 code, err = run("clang" + cxx, "-fsyntax-only", "-ferror-limit=0", "-Xclang", "-verify", "-Xclang",
                 "-verify-ignore-unexpected=note,warning", *flags, path)
 wrong = [f"clang: {err}"] if code else []

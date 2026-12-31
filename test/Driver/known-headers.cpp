@@ -1,54 +1,56 @@
 // -fknown-headers: a header that one compilation has checked without an error is not checked in the next.
 
+// RUN: rm -rf %t && split-file %s %t && cd %t
+
 // The object is the same without the table, with a new one and with a full one.
-// RUN: rm -f %t.kh
-// RUN: lamvil++ -fno-clang -c %s -o %t.plain.o
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -c %s -o %t.o && cmp %t.o %t.plain.o
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -c %s -o %t.o && cmp %t.o %t.plain.o
+// RUN: lamvil++ -fno-clang -c main.cpp -o plain.o
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -c main.cpp && cmp main.o plain.o
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -c main.cpp && cmp main.o plain.o
 
 // The tokens of a header are in its key, and a compilation with an error adds nothing.
-// RUN: not lamvil++ -fno-clang -fknown-headers=%t.kh -DBROKEN -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=BROKEN
-// RUN: not lamvil++ -fno-clang -fknown-headers=%t.kh -DBROKEN -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=BROKEN
+// RUN: not lamvil++ -fno-clang -fknown-headers=kh -DBROKEN -c main.cpp 2>&1 | FileCheck %s --check-prefix=BROKEN
+// RUN: not lamvil++ -fno-clang -fknown-headers=kh -DBROKEN -c main.cpp 2>&1 | FileCheck %s --check-prefix=BROKEN
 // BROKEN: known.h:{{.*}}: error: no member named 'y' in 'T'
 
 // What the includer declares is not in the key: this shows that the table is used.
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -DDECLARE -c %s -o %t.o
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -c %s -o %t.o
-// RUN: not lamvil++ -fno-clang -DNEEDS -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=NEEDS
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -DDECLARE -c main.cpp
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -c main.cpp
+// RUN: not lamvil++ -fno-clang -DNEEDS -c main.cpp 2>&1 | FileCheck %s --check-prefix=NEEDS
 // NEEDS: known-needs.h:{{.*}}: error: use of undeclared identifier 'declared_by_includer'
 
 // The key has all that the header reaches by #include, also what a guard kept it from reading.
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DUSES -c %s -o %t.o
-// RUN: not lamvil++ -fno-clang -fknown-headers=%t.kh -DUSES -DRENAMED -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=USES
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DUSES -c main.cpp
+// RUN: not lamvil++ -fno-clang -fknown-headers=kh -DUSES -DRENAMED -c main.cpp 2>&1 | FileCheck %s --check-prefix=USES
 // USES: known-uses.h:{{.*}}: error: no member named 'x' in 'S'
 
 // Other options, other keys.
-// RUN: not lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -Wall -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=NEEDS
+// RUN: not lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -Wall -c main.cpp 2>&1 | FileCheck %s --check-prefix=NEEDS
 
 // Without the check of unused code nothing is added.
-// RUN: rm %t.kh
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -fskip-unused-declarations -DNEEDS -c %s -o %t.o
-// RUN: not lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=NEEDS
+// RUN: rm kh
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -fskip-unused-declarations -DNEEDS -c main.cpp
+// RUN: not lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -c main.cpp 2>&1 | FileCheck %s --check-prefix=NEEDS
 
 // A header in a namespace, or under a pragma that holds, is never known.
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -DINSIDE -DDECLARE -c %s -o %t.o
-// RUN: not lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -DINSIDE -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=NEEDS
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -DPACKED -DDECLARE -c %s -o %t.o
-// RUN: not lamvil++ -fno-clang -fknown-headers=%t.kh -DNEEDS -DPACKED -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=NEEDS
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -DINSIDE -DDECLARE -c main.cpp
+// RUN: not lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -DINSIDE -c main.cpp 2>&1 | FileCheck %s --check-prefix=NEEDS
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -DPACKED -DDECLARE -c main.cpp
+// RUN: not lamvil++ -fno-clang -fknown-headers=kh -DNEEDS -DPACKED -c main.cpp 2>&1 | FileCheck %s --check-prefix=NEEDS
 
 // A header with a warning is not checked: the next compilation warns again.
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DWARNS -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=WARNS
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DWARNS -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=WARNS
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DWARNS -c main.cpp 2>&1 | FileCheck %s --check-prefix=WARNS
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DWARNS -c main.cpp 2>&1 | FileCheck %s --check-prefix=WARNS
 // Nor is one checked for warnings while a pragma turns them off.
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DWARNS -DQUIET -c %s -o %t.o
-// RUN: lamvil++ -fno-clang -fknown-headers=%t.kh -DWARNS -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=WARNS
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DWARNS -DQUIET -c main.cpp
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DWARNS -c main.cpp 2>&1 | FileCheck %s --check-prefix=WARNS
 // WARNS: known-warns.h:{{.*}}: warning: {{.*}} [-Wreturn-type]
 
-#include "Inputs/known.h"
+//--- main.cpp
+#include "known.h"
 #ifdef USES
-#include "Inputs/known-base.h"
-#include "Inputs/known-mid.h"
-#include "Inputs/known-uses.h"
+#include "known-base.h"
+#include "known-mid.h"
+#include "known-uses.h"
 #endif
 #ifdef DECLARE
 int declared_by_includer;
@@ -61,7 +63,7 @@ int first;
 #ifdef PACKED
 #pragma pack(1)
 #endif
-#include "Inputs/known-needs.h"
+#include "known-needs.h"
 #ifdef INSIDE
 }
 #endif
@@ -70,7 +72,46 @@ int first;
 #ifdef QUIET
 #pragma GCC diagnostic ignored "-Wreturn-type"
 #endif
-#include "Inputs/known-warns.h"
+#include "known-warns.h"
 #endif
 
 int main() { return used(0); }
+//--- known.h
+#pragma once
+
+struct T { int x; };
+
+inline int unused(T t) {
+#ifdef BROKEN
+  return t.y;
+#else
+  return t.x;
+#endif
+}
+
+inline int used(int x) { return x; }
+//--- known-base.h
+#pragma once
+struct S {
+#ifdef RENAMED
+  int y;
+#else
+  int x;
+#endif
+};
+//--- known-mid.h
+#pragma once
+#include "known-base.h"
+//--- known-uses.h
+#pragma once
+#include "known-mid.h"
+inline int uses(S s) { return s.x; }
+//--- known-needs.h
+// Right only behind a declaration of its includer.
+inline int needs() { return declared_by_includer; }
+//--- known-warns.h
+// A warning in a function that nothing uses.
+inline int warns(int x) {
+  if (x)
+    return 1;
+}

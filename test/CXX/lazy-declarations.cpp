@@ -1,18 +1,21 @@
 // Declarations and bodies in headers are read when something uses them. With -fno-lazy-declarations they are read
 // where they are, with the same object and the same errors for what is used. The object is the same, too, with
 // -fskip-unused-declarations, which reads less.
-// RUN: lamvil++ -std=c++20 -fno-clang -c %s -o %t.o && lamvil++ -std=c++20 -fno-clang -fno-lazy-declarations -c %s -o %t.all.o
-// RUN: cmp %t.o %t.all.o && lamvil++ %t.o -o %t && %t
-// RUN: lamvil++ -std=c++20 -fno-clang -fskip-unused-declarations -c %s -o %t.used.o && cmp %t.o %t.used.o
-// RUN: not lamvil++ -std=c++20 -fno-clang -DWRONG -fsyntax-only %s 2> %t.err
-// RUN: not lamvil++ -std=c++20 -fno-clang -DWRONG -fsyntax-only -fno-lazy-declarations %s 2> %t.all.err
-// RUN: cmp %t.err %t.all.err && FileCheck %s < %t.err
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: lamvil++ -std=c++20 -fno-clang -c lazy-declarations.cpp -o main.o && \
+// RUN:   lamvil++ -std=c++20 -fno-clang -fno-lazy-declarations -c lazy-declarations.cpp -o all.o
+// RUN: cmp main.o all.o && lamvil++ main.o -o main && ./main
+// RUN: lamvil++ -std=c++20 -fno-clang -fskip-unused-declarations -c lazy-declarations.cpp -o used.o && cmp main.o used.o
+// RUN: not lamvil++ -std=c++20 -fno-clang -DWRONG -fsyntax-only lazy-declarations.cpp 2> err
+// RUN: not lamvil++ -std=c++20 -fno-clang -DWRONG -fsyntax-only -fno-lazy-declarations lazy-declarations.cpp 2> all.err
+// RUN: cmp err all.err && FileCheck %s < err
 
 // A declaration that nothing uses is not looked at, unless all are read where they are.
-// RUN: lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only %s
-// RUN: not lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only -fno-lazy-declarations %s 2>&1 | FileCheck %s --check-prefix=UNUSED
+// RUN: lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only lazy-declarations.cpp
+// RUN: not lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only -fno-lazy-declarations lazy-declarations.cpp 2>&1 | FileCheck %s --check-prefix=UNUSED
 
-#include "Inputs/unread.h"
+//--- lazy-declarations.cpp
+#include "unread.h"
 # 1 "system.h" 1 3
 namespace lib {
 enum { Unused };
@@ -109,3 +112,29 @@ lib::Destroyed::~Destroyed() {}
 bool befriended::Hints::Hint::valid(unsigned k) { return k == kind; }
 template <class T> lib::Of<T>::operator T() const { return T(n); }
 int arrow(lib::Arrow<lib::Pointer> &a) { return a->n; }
+//--- unread.h
+// Reading the class gives the enumeration a number, which must not be one that a lambda would get.
+namespace other {
+enum { Size };
+template <int N> struct Sized {};
+struct Unread : Sized<Size> {};
+}
+
+// A declaration behind a friend can name what the friend can. Only the complete class says that it has one.
+namespace befriended {
+class Key {
+  enum class Secret { a };
+  friend bool lower(Secret, Secret);
+};
+bool lower(Key::Secret, Key::Secret);
+// The constructor of Hint is read before Hints is complete, and names a private type.
+class Hints {
+  enum Kind { width };
+  struct Hint {
+    Kind kind;
+    Hint(Kind kind) : kind(kind) {}
+    bool valid(unsigned);
+  };
+  Hint hint;
+};
+}

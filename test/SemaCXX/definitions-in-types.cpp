@@ -1,5 +1,7 @@
-// RUN: %S/Inputs/verify.py %s -std=c++17 -isystem %S/Inputs
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %S/Inputs/verify.py main.cpp -std=c++17 -isystem sys
 // Definitions of types in type names
+//--- main.cpp
 int f4(struct S4 { int x; } p); // expected-error {{'S4' cannot be defined in a parameter type}}
 struct S5 { int x; } f5(); // expected-error {{'S5' cannot be defined in the result type of a function}}
 using U7 = struct S7 { int x; };
@@ -46,3 +48,6 @@ alignas(enum E29 {}) char n7; // expected-error {{'E29' cannot be defined in a t
 alignas(struct S29 { int x; }) char n8; // expected-error {{'S29' cannot be defined in a type specifier}}
 alignas(struct New) char n9;
 alignas(enum Old) char n10;
+//--- sys/sys-enum.h
+typedef enum SysEnum : int SysEnum;
+enum SysEnum : int { sys_enum_a = 1 };

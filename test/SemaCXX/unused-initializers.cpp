@@ -1,7 +1,9 @@
 // Initializers and declarations of headers that nothing uses.
-// RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: not lamvil++ -fno-clang -w -DDEPTH -c %s -o /dev/null 2>&1 | FileCheck %s
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %S/Inputs/verify.py main.cpp -std=c++20
+// RUN: not lamvil++ -fno-clang -w -DDEPTH -c main.cpp -o /dev/null 2>&1 | FileCheck %s
 // CHECK: error: recursive template instantiation exceeded maximum depth of 1024
+//--- main.cpp
 #ifdef DEPTH
 template <int n> struct A { static int a; };
 template <int n> int A<n>::a = A<n - 1>::a;
@@ -9,7 +11,7 @@ int a = A<5>::a;
 #else
 // In the main file it is ignored: what follows is not of the system.
 #pragma GCC system_header
-#include "Inputs/unused.h"
+#include "unused.h"
 struct A {
   int *p = 1.5; // expected-error {{'int *' with an rvalue of type 'double'}}
 };
@@ -46,3 +48,18 @@ struct WithTemplate {
   template <> int variable<int>;
 };
 #endif
+//--- unused.h
+// Nothing in the file that includes it names any of this.
+inline int body() { int *p = 1.5; return 0; } // expected-error {{cannot initialize a variable of type 'int *'}}
+struct Size {
+  int a[-1]; // expected-error {{negative size}}
+};
+struct Members {
+  int f() { int *p = 1.5; return 0; } // expected-error {{cannot initialize a variable of type 'int *'}}
+  struct Inner {
+    int *p = 1.5; // expected-error {{'int *' with an rvalue of type 'double'}}
+  };
+};
+void function(int *p = 1.5); // expected-error {{cannot initialize a parameter of type 'int *'}}
+constexpr int *constant = 1.5; // expected-error {{cannot initialize a variable of type 'int *}}
+typedef int Array[-1]; // expected-error {{negative size}}
