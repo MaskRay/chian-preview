@@ -255,6 +255,8 @@ public:
   TypeId vectorType(TypeId element, uint64_t count);
   // Of a comparison of vectors.
   TypeId maskType(uint64_t count);
+  // Whether no value of the type uses the bytes from `begin` to `end`.
+  bool isPadding(QualType type, uint64_t begin, uint64_t end) const;
   TypeId pairType(TypeId a, TypeId b);
   // Of a result: a struct if there is more than one part.
   TypeId typeOfParts(const PassInfo &pass);

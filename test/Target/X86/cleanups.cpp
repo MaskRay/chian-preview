@@ -1,0 +1,67 @@
+// Cleanups of exceptions and slow paths cost the normal path no registers and no copies.
+// RUN: clang++ -w %s -o %t.ref && %t.ref > %t.expected
+// RUN: lamvil++ -w -fno-clang -verify %s -o %t.O0 && %t.O0 | diff %t.expected -
+// RUN: lamvil++ -w -fno-clang -verify -O2 %s -o %t.O2 && %t.O2 | diff %t.expected -
+// RUN: llvm-objdump -d --no-print-imm-hex --no-show-raw-insn %t.O2 | FileCheck %s
+#include <cstdio>
+#define N __attribute__((noinline))
+int next;
+struct Part {
+  int n;
+  N Part() : n(next++) {
+    if (n % 5 == 3)
+      throw n;
+  }
+  N ~Part() { printf("~%d\n", n); }
+};
+// The cleanups compute the addresses of the members again.
+struct Whole {
+  Part a, b, c, d;
+  N Whole();
+};
+// CHECK-LABEL: <_ZN5WholeC2Ev>:
+// CHECK:         movq %rdi, %[[THIS:r[a-z0-9]+]]
+// CHECK-NEXT:    callq {{.*}}<_ZN4PartC2Ev>
+// CHECK-NEXT:    leaq 4(%[[THIS]]), %rdi
+// CHECK-NEXT:    callq {{.*}}<_ZN4PartC2Ev>
+// CHECK-NEXT:    leaq 8(%[[THIS]]), %rdi
+// CHECK-NEXT:    callq {{.*}}<_ZN4PartC2Ev>
+// CHECK-NEXT:    leaq 12(%[[THIS]]), %rdi
+// CHECK-NEXT:    callq {{.*}}<_ZN4PartC2Ev>
+// CHECK:         retq
+// CHECK:         leaq 8(%[[THIS]]), %rdi
+// CHECK:         callq {{.*}}<_ZN4PartD2Ev>
+Whole::Whole() {}
+
+struct Node {
+  long key;
+  int left, right, depth;
+  char kind;
+};
+N void grow(Node *n) { printf("grow %ld\n", n->key); }
+// Neither the padding nor the constants are written first, and what was stored is not loaded for the copy.
+// CHECK-LABEL: <push>:
+// CHECK-NOT:     %xmm
+// CHECK:         callq {{.*}}<_Z4growP4Node>
+// CHECK-NOT:     %xmm
+// CHECK:         retq
+extern "C" N void push(Node *to, bool full, long key) {
+  Node n{key, -1, -1, 0, 'x'};
+  if (full)
+    grow(&n);
+  else
+    *to = n;
+}
+
+int main() {
+  for (int x = 0; x < 5; ++x)
+    try {
+      Whole w;
+      printf("%d\n", w.b.n);
+    } catch (int n) {
+      printf("caught %d\n", n);
+    }
+  Node n;
+  push(&n, false, 5), push(&n, true, 6);
+  printf("%ld %d %d %d %c\n", n.key, n.left, n.right, n.depth, n.kind);
+}

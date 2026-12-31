@@ -62,6 +62,25 @@ TypeId Lowering::vectorType(TypeId element, uint64_t count) {
   return it->second;
 }
 
+bool Lowering::isPadding(QualType t, uint64_t begin, uint64_t end) const {
+  if (begin >= end)
+    return true;
+  if (!t->isRecord() || t->record->is_union || t->record->is_dynamic || !t->record->virtual_bases.empty())
+    return false;
+  auto is_unused = [&](QualType part, uint64_t offset, uint64_t size) {
+    return isPadding(part, std::max(begin, offset) - offset, std::min(end, offset + size) - offset);
+  };
+  for (const BaseClass &b : t->record->bases)
+    if (b.offset < end && !is_unused(b.record->type, b.offset, b.record->nonvirtual_size))
+      return false;
+  for (const Field *f : t->record->fields) {
+    if (f->is_bit_field ? f->bit_offset < 8 * end && f->bit_offset + f->bit_width > 8 * begin
+                        : f->offset < end && !is_unused(f->type, f->offset, sizeOf(f->type)))
+      return false;
+  }
+  return true;
+}
+
 TypeId Lowering::maskType(uint64_t count) {
   auto [it, is_new] = vector_types.try_emplace(uint64_t(i1) << 32 | count);
   if (is_new)

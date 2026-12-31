@@ -1148,10 +1148,10 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
     const Node &v = body[i.value];
     num_constants += v.is(NodeKind::IntConst) || v.is(NodeKind::FloatConst) || v.is(NodeKind::String) ||
                      v.is(NodeKind::Decay) || v.is(NodeKind::Cast);
-    is_complete &= i.offset == end && !i.bit_field && !v.type->isVoid();
+    is_complete &= i.offset >= end && !i.bit_field && !v.type->isVoid() && l.isPadding(list.type, end, i.offset);
     end = i.offset + (v.type->isVoid() ? 0 : sizeOf(v.type));
   }
-  is_complete &= end == size;
+  is_complete &= l.isPadding(list.type, end, size);
   if (!size && !l.options.is_cxx) {
     for (const Init &i : inits)
       discard(i.value);
@@ -1160,7 +1160,9 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
 
   std::vector<Init> rest;
   bool is_zero = false;
-  if (size >= 16 && inits.size() > 4 && 2 * num_constants > inits.size()) {
+  // Few parts are stored one by one if one is not known: a copy of the object would wait for a store on top of others.
+  const size_t num_unknown = inits.size() - num_constants;
+  if (size >= 16 && inits.size() > (num_unknown ? 8 : 4) && num_constants > num_unknown) {
     const uint32_t symbol = l.constantSymbol(body, inits, list.type, size, 16, rest);
     copyMemory(materialize(to.address), symbolAddress(symbol), size, to.align, 16, to.is_volatile);
     inits = rest;
