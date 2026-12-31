@@ -154,6 +154,8 @@ public:
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
   // What was chosen at `loc` to convert an expression implicitly is at that one, `at`.
   void placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at);
+  // `c` is the first declaration that is no friend of the class that `old` declares.
+  void reveal(const ClassTree &old, const ClassTree &c) { redeclared[&old] = &c; }
   // The operator that a range-for at `loc` calls for an element is at its ':', `at`.
   void placeElement(const Cx &cx, SourceLoc loc, SourceLoc at);
   void addOverride(const Function &f, const Function &overridden);

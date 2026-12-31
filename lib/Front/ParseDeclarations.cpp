@@ -2394,6 +2394,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
         c->definition = c;
       }
       c->access = old->access;
+      if (u.references && existing->is_hidden && !s.is_friend && !trial_depth && old != c)
+        u.references->reveal(*old, *c);
       existing->is_hidden &= s.is_friend;
     } else {
       const Restore<Access> all(access, s.is_friend ? Access::Public : access);

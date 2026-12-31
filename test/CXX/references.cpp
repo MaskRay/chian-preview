@@ -182,6 +182,15 @@ void walks(Walked w) {
     ;
 }
 
+// A class that a friend declaration names first is declared where it is next.
+struct Friendly {
+  friend class Later;
+  template <class T> friend struct Deferred;
+};
+class Later;
+template <class T> struct Deferred;
+Later *later(Deferred<int> *);
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -436,4 +445,8 @@ void walks(Walked w) {
 // CHECK-NEXT: 180:12: Walked -> 179:8 in 180:6
 // CHECK-NEXT: 181:14: operator* -> 175:8 [call implicit] in 180:6
 // CHECK-NEXT: 181:16: w -> 180:19 in 180:6
+// CHECK-NEXT: 187:16: Later -> 190:7 in 186:8
+// CHECK-NEXT: 188:36: Deferred -> 191:27 in 186:8
+// CHECK-NEXT: 192:1: Later -> 190:7 in 192:8
+// CHECK-NEXT: 192:14: Deferred -> 191:27 in 192:8
 // CHECK-NOT: {{.}}
