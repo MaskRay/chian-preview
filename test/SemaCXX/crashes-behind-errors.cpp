@@ -121,7 +121,7 @@ static struct { float held; }; // expected-error {{anonymous}}
 void redeclares() { extern int held; } // expected-error {{of 'held'}}
 } // namespace anonymous_member
 // A member whose class is looked up while its parameters are read, before it has a type.
-// RUN: printf 'template<T> struct V\n  struct:A{h2(V::' > %t.outline.cpp && not lamvil++ -fno-clang -fsyntax-only %t.outline.cpp 2>/dev/null
+// RUN: printf 'template<T> struct V\n  struct:A{h2(V::' > %t.outline.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.outline.cpp 2>/dev/null
 // A base that names a template without arguments is left out, with the name that it would pass on.
 namespace bare_base {
 template <class W> struct A {};
@@ -139,7 +139,7 @@ int printf(const char *, ...);
 void f() { printf("", c); }
 } // namespace bare_qualifier
 // A conversion function whose type has an error has no signature to compare.
-// RUN: printf 'struct s { operator enum E(); };\nvoid f() { s().operator int(); }\n' > %t.conversion.cpp && not lamvil++ -fno-clang -fsyntax-only %t.conversion.cpp 2>/dev/null
+// RUN: printf 'struct s { operator enum E(); };\nvoid f() { s().operator int(); }\n' > %t.conversion.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.conversion.cpp 2>/dev/null
 // An unnamed class behind "template<>" in a system header has no name to look up.
 // RUN: printf '# 1 "s.h" 1 3\nenum E {}; template<> class {};\n' > %t.unnamed.cpp && not lamvil++ -fno-clang -fsyntax-only %t.unnamed.cpp 2>/dev/null
 // Nor with a named parameter in what fails, whose number made every read of the names around it a new one.
