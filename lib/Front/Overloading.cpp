@@ -497,9 +497,9 @@ bool Overloading::isReferenceCompatible(QualType to, QualType from) {
   return isReferenceRelated(to, from) && !(topQuals(from) & ~topQuals(to));
 }
 
-// Whether member functions take the same objects.
+// Returns whether the implicit object parameters have the same type: `C &` without a ref-qualifier and with "&".
 static bool hasSameObject(const Function &a, const Function &b) {
-  return a.type->method_quals == b.type->method_quals && a.type->ref_qualifier == b.type->ref_qualifier;
+  return a.type->method_quals == b.type->method_quals && (a.type->ref_qualifier == 2) == (b.type->ref_qualifier == 2);
 }
 
 // [basic.scope.scope]: whether they cannot be overloaded for their objects. One without a ref-qualifier takes both

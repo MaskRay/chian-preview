@@ -442,3 +442,20 @@ static_assert(to_void == nullptr);
 constexpr const int *to_int = S();
 static_assert(to_int == &object);
 } // namespace null_or_pointer
+
+// Constraints decide between member functions without a ref-qualifier and with "&", not with "&&".
+namespace constraints_and_ref_qualifiers {
+int object;
+template <class T> struct Lvalue {
+  constexpr operator int *() const { return nullptr; }
+  constexpr operator char *() const & requires(sizeof(T) == 4) { return nullptr; }
+};
+template <class T> struct Rvalue {
+  constexpr operator int *() const { return nullptr; }
+  constexpr operator char *() const && requires(sizeof(T) == 4) { return nullptr; }
+};
+constexpr Lvalue<int> lvalue;
+static_assert(!lvalue);
+static_assert(!Lvalue<long>());
+static_assert(!Rvalue<int>()); // expected-error {{ambiguous}}
+} // namespace constraints_and_ref_qualifiers
