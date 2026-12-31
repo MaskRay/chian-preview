@@ -23,6 +23,12 @@
 // The dependency file names the output of the user.
 // RUN: lamvil -c -MD a.c -o x.o && FileCheck %s --check-prefix=DEP < x.d
 // DEP: x.o: a.c
+// Kbuild and distributions pass options of the preprocessor so.
+// RUN: lamvil -fno-clang -c -Wp,-MMD,y.d a.c -o x.o && FileCheck %s --check-prefix=DEP < y.d
+// RUN: lamvil -fno-clang -E -Wp,-Dsub=macro,-Dx=y b.c | FileCheck %s --check-prefix=MACROS
+// MACROS: int macro(int y)
+// RUN: not lamvil -c b.c -o 2>&1 | FileCheck %s --check-prefix=NO-VALUE
+// NO-VALUE: argument to '-o' is missing
 
 // RUN: lamvil -O2 -bisect-limit=1 -print-bisect -c a.c 2>&1 | FileCheck %s --check-prefix=BISECT
 // BISECT:     bisect 1: inline on get
@@ -36,7 +42,6 @@
 // RUN:   -framework Foo.c
 // RUN: not lamvil -fno-clang -c a.c -stdlib=libc++ 2>&1 | FileCheck %s --check-prefix=LIBCXX
 // LIBCXX: lamvil: error: a.c: -stdlib is not supported yet
-// RUN: lamvil -fno-clang -c a.c -Xlinker
 // What turns sanitizers off asks for nothing.
 // RUN: lamvil -fno-clang -c a.c -fno-sanitize=all -fno-sanitize-recover=all -fno-sanitize-trap -fno-diagnostics-color
 // Objects from C ask for no executable stack as it is.

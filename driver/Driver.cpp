@@ -211,6 +211,7 @@ static bool isClangOnly(std::string_view arg) {
                                "-gz",
                                "-mcmodel=",
                                "-Wa,",
+                               "-Wp,",
                                "-Xassembler",
                                "-save-temps",
                                "--save-temps",
@@ -377,7 +378,30 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
   }
 }
 
-Driver::Driver(std::span<char *> argv) {
+// The arguments with -Wp,-MD,FILE as -MD -MF FILE and the macros of -Wp, on their own, as clang rewrites them.
+static Args expandArgs(std::span<char *> argv) {
+  Args args;
+  for (const std::string_view arg : argv) {
+    if (!arg.starts_with("-Wp,")) {
+      args.emplace_back(arg);
+      continue;
+    }
+    Args parts;
+    std::stringstream list(std::string(arg.substr(strlen("-Wp,"))));
+    for (std::string part; std::getline(list, part, ',');)
+      parts.push_back(part);
+    if (parts.size() == 2 && isOneOf(parts[0], {"-MD", "-MMD"}))
+      args.insert(args.end(), {parts[0], "-MF", parts[1]});
+    else if (std::ranges::all_of(parts, [](const std::string &p) { return startsWithOneOf(p, {"-D", "-U"}); }))
+      args.insert(args.end(), parts.begin(), parts.end());
+    else
+      args.emplace_back(arg);
+  }
+  return args;
+}
+
+Driver::Driver(std::span<char *> argv_of_main) {
+  const Args argv = expandArgs(argv_of_main);
   std::string_view name = argv[0];
   if (name.ends_with("++"))
     linker += "++";
@@ -405,6 +429,8 @@ Driver::Driver(std::span<char *> argv) {
     std::string_view value;
     if (takesValue(arg) && i + 1 != argv.size())
       value = clang_args.emplace_back(argv[++i]);
+    else if (takesValue(arg))
+      clang_only = std::string(arg) + " without a value";
     if (arg.starts_with("-x"))
       has_language = value != "none" && arg != "-xnone";
     if (arg.starts_with("--target="))
