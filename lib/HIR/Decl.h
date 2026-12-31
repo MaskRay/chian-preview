@@ -391,6 +391,13 @@ struct Entity : Decl {
   const Instance *instance = nullptr;
 };
 
+// The member that a union at the offset in an object has; null: it has none.
+struct ActiveMember {
+  uint64_t offset;
+  const Record *record;
+  const Field *field;
+};
+
 struct Variable : Entity {
   static bool isKind(DeclKind k) { return k == DeclKind::Variable; }
   // What few variables have.
@@ -415,6 +422,8 @@ struct Variable : Entity {
     }
     // An array with the bound that only the declaration in a block has.
     QualType block_type;
+    // The argument of a template: of all unions in it that are no part of a member without a value. Sorted.
+    std::span<const ActiveMember> active_members;
   };
   static const Rare no_rare;
 
@@ -466,6 +475,7 @@ struct Variable : Entity {
   Function *thread_wrapper() const { return rare->thread_wrapper; }
   QualType tuple_element() const { return rare->tuple_element; }
   QualType block_type() const { return rare->block_type; }
+  std::span<const ActiveMember> active_members() const { return rare->active_members; }
   // A copy that can be changed.
   Rare &ownRare(Arena &arena) {
     Rare *own = arena.create<Rare>(*rare);

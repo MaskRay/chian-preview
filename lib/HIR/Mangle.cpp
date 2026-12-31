@@ -2,6 +2,7 @@
 #include "HIR/Mangle.h"
 #include "HIR/Evaluate.h"
 #include "HIR/HIR.h"
+#include "HIR/Interpreter.h"
 #include "HIR/Layout.h"
 #include <algorithm>
 #include <cstring>
@@ -422,6 +423,7 @@ public:
   Variant variant = Variant::Complete;
 
   void object(const Variable &v);
+  void objectValue(const Variable &v);
 
   Mangler(uint32_t num_outer_lists = 0) : num_outer_lists(num_outer_lists) {
     substitutions.reserve(16), out.reserve(256);
@@ -1053,6 +1055,26 @@ void Mangler::floatBits(unsigned __int128 v, QualType type) {
     out += "0123456789abcdef"[unsigned(v >> (4 * i)) & 15];
 }
 
+static bool isNamed(const Field *f) { return f->name || f->is_anonymous; }
+static bool hasNamedMember(const Record &r) { return std::ranges::any_of(r.fields, isNamed); }
+static bool isFirstMember(const Field &f, const Record &r) { return *std::ranges::find_if(r.fields, isNamed) == &f; }
+
+static const Field *activeMember(const Variable &v, uint64_t offset, const Record &r) {
+  const auto m = std::ranges::find_if(v.active_members(),
+                                      [&](const ActiveMember &m) { return m.offset == offset && m.record == &r; });
+  return m == v.active_members().end() ? nullptr : m->field;
+}
+
+// Of a member without a name: that of the first one in it.
+static const Identifier *nameInside(const Field &f) {
+  if (!f.is_anonymous)
+    return f.name;
+  for (const Field *inner : f.type->record->fields)
+    if (const Identifier *name = nameInside(*inner))
+      return name;
+  return nullptr;
+}
+
 // The value of the part of the type at `at` in the object, whose initializer has only what is not 0.
 void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_field) {
   const Body &body = *v.body;
@@ -1068,6 +1090,13 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
   auto is_zero = [&](QualType type, uint64_t begin, const Field *f) {
     if (in_range(begin, sizeOf(type), f) != all.end())
       return false;
+    // Only the first member of a union can be.
+    if (!f && type->isAggregate() && std::ranges::any_of(v.active_members(), [&](const ActiveMember &m) {
+          return m.offset >= begin && m.offset < begin + sizeOf(type) &&
+                 mayHaveObject(type, m.offset - begin, *m.record) &&
+                 (m.field ? !isFirstMember(*m.field, *m.record) : hasNamedMember(*m.record));
+        }))
+      return false;
     // An array may be a string.
     return std::none_of(all.begin(), all.end(), [&](const Init &i) {
       const Node &n = body[i.value];
@@ -1081,6 +1110,19 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
       return false;
     });
   };
+  if (t->isRecord() && t->record->is_union) {
+    const Record &r = *t->record;
+    const Field *const f = activeMember(v, at, r);
+    out += f ? "tl" : "L", type(t.unqualified());
+    if (f && !(isFirstMember(*f, r) && is_zero(f->type, at, f->is_bit_field ? f : nullptr))) {
+      out += "di";
+      if (const Identifier *name = nameInside(*f))
+        sourceName(name->name);
+      part(v, f->type, at, f->is_bit_field ? f : nullptr);
+    }
+    out += 'E';
+    return;
+  }
   if (t->isRecord()) {
     const Record &r = *t->record;
     out += "tl", type(t.unqualified());
@@ -1102,10 +1144,10 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
     out += 'E';
     return;
   }
-  if (t->isArray()) {
+  if (t->isArray() || t->isVector()) {
     const QualType element = t.element();
     const uint64_t size = sizeOf(element);
-    out += "tl", drops_quals = true, type(t), drops_quals = false;
+    out += "tl", drops_quals = t->isArray(), type(t.unqualified()), drops_quals = false;
     uint64_t count = t->count;
     while (count && is_zero(element, at + (count - 1) * size, nullptr))
       --count;
@@ -1167,9 +1209,19 @@ void Mangler::part(const Variable &v, QualType t, uint64_t at, const Field *bit_
 
 // The argument of a template that is an object of a class.
 void Mangler::object(const Variable &v) {
-  out += "TAX";
-  part(v, v.type.unqualified(), 0, nullptr);
-  out += 'E';
+  out += "TA";
+  objectValue(v);
+}
+
+// A union without a value is a literal.
+void Mangler::objectValue(const Variable &v) {
+  const QualType t = v.type.unqualified();
+  const bool is_literal = t->isRecord() && t->record->is_union && !activeMember(v, 0, *t->record);
+  if (!is_literal)
+    out += 'X';
+  part(v, t, 0, nullptr);
+  if (!is_literal)
+    out += 'E';
 }
 
 void Mangler::templateArg(const TemplateArg &a, bool with_type) {
@@ -1211,10 +1263,7 @@ void Mangler::templateArg(const TemplateArg &a, bool with_type) {
     return;
   }
   case TemplateArg::Object:
-    out += 'X';
-    part(as<Variable>(*a.decl), a.type.unqualified(), 0, nullptr);
-    out += 'E';
-    return;
+    return objectValue(as<Variable>(*a.decl));
   case TemplateArg::Template:
     return templateName(a.decl);
   case TemplateArg::Pack:

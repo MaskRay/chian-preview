@@ -316,8 +316,13 @@ struct NewInfo {
 struct Init {
   uint64_t offset;
   NodeId value;
+  // The number + 1 of the member that the outermost union around the part gets, or 0 if it is not known.
+  uint32_t member = 0;
   // Null unless it is a bit-field.
   const Field *bit_field;
+
+  Init() = default;
+  Init(uint64_t offset, NodeId value, const Field *bit_field) : offset(offset), value(value), bit_field(bit_field) {}
 };
 
 struct StringLiteral {

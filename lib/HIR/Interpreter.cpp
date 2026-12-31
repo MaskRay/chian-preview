@@ -51,7 +51,7 @@ std::vector<ConstantObject::Relocation>::iterator ConstantObject::firstFrom(uint
                           [](const Relocation &r, uint64_t offset) { return r.offset < offset; });
 }
 
-std::vector<ConstantObject::ActiveMember>::iterator ConstantObject::firstActiveFrom(uint64_t offset) {
+std::vector<ActiveMember>::iterator ConstantObject::firstActiveFrom(uint64_t offset) {
   return std::lower_bound(active_members.begin(), active_members.end(), offset,
                           [](const ActiveMember &m, uint64_t offset) { return m.offset < offset; });
 }
@@ -458,7 +458,10 @@ bool Interpreter::copyObject(const Place &to, const Place &from, QualType type, 
                           type->isRecord() && type->record->has_mutable_field))
     return fail(loc, "read of a mutable member");
   const uint64_t size = copiedSize(type), begin = uint64_t(from.offset);
-  std::vector<ConstantObject::ActiveMember> copied;
+  // This evaluates a variable, before which it has no active members.
+  if (size && !access(from, size, false, loc))
+    return false;
+  std::vector<ActiveMember> copied;
   const auto end = from.object->firstActiveFrom(begin + size);
   for (auto m = from.object->firstActiveFrom(begin); m != end; ++m)
     // At the same offset there can also be a union around the object.
@@ -672,6 +675,12 @@ ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
     is_known = fail(v.loc, "an address of an object that does not stay");
   if (is_known && !hasValue(o, 0, v.type))
     is_known = failIfStrict(v.loc, "a part of the object has no value");
+  for (const ActiveMember &m : v.active_members()) {
+    if (m.field)
+      o.setActive(m.offset, *m.record, *m.field);
+    else
+      std::fill_n(o.is_set + m.offset, m.record->size, 0);
+  }
   o.state = is_known ? ConstantObject::Known : ConstantObject::Failed;
   if (!is_known)
     o.relocations.clear();

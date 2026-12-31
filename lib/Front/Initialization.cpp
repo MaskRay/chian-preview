@@ -1106,8 +1106,8 @@ void Initialization::addEntry(const Cx &cx, AggregateState &s, uint64_t offset, 
   if (n.is(NodeKind::InitList) && n.a == NodeId::None && !bit_field && !n.type->isVector() && !n.type->isComplex() &&
       !needsDestructor(n.type)) {
     const std::span<const Init> inner = cx.body().initsOf(n);
-    for (const Init &i : std::vector<Init>(inner.begin(), inner.end()))
-      s.entries.push_back({offset + i.offset, i.value, i.bit_field});
+    for (Init i : std::vector<Init>(inner.begin(), inner.end()))
+      i.offset += offset, s.entries.push_back(i);
     return;
   }
   s.entries.push_back({offset, value, bit_field});
@@ -1420,6 +1420,16 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
         return;
     }
   bool has_value = false;
+  const size_t first_entry = s.entries.size();
+  // The entries of a union, once its member `f` has them all.
+  auto set_member = [&](const Field &f) {
+    if (!r.is_union || cx.failed())
+      return;
+    if (s.entries.size() == first_entry && f.index && !f.type->is_unbounded)
+      s.entries.push_back({offset, zeroValue(cx, f.type, loc), nullptr});
+    for (Init &i : std::span(s.entries).subspan(first_entry))
+      i.member = f.index + 1;
+  };
   for (const Field *f : r.fields) {
     if (cx.failed())
       return;
@@ -1435,6 +1445,7 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
           u.operators.checkAvailable(cx, *f, cx.locOf(items[index]));
         if (!f->type->isArray() || !f->type->is_unbounded) {
           aggregatePart(cx, s, f->type, at_offset, bits, items, index, loc);
+          set_member(*f);
           continue;
         }
         const Node value = item.is(NodeKind::Designator) ? cx.node(item.a) : item;
@@ -1453,6 +1464,7 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       // The default value of a member, if nothing else is given.
       if (Classes::hasInitializer(*f) && index == items.size() && !has_value) {
         addEntry(cx, s, at_offset, bits, memberOfAggregate(cx, s, *f, loc));
+        set_member(*f);
         has_value = true;
       }
       continue;

@@ -737,7 +737,7 @@ bool Templates::isStructural(QualType type) {
   while (type->isArray())
     type = type.element();
   if (!type->isRecord())
-    return type->isScalar() || type->isLValueReference() || type->isVector();
+    return type->isScalar() || type->isLValueReference() || type->isVector() || type->isComplex();
   if (!u.decls.complete(as<Class>(*type->record)))
     return false;
   const Record &r = *type->record;
@@ -751,18 +751,46 @@ bool Templates::isStructural(QualType type) {
          });
 }
 
-// Also a pointer to a data member of one: its value, the offset, does not tell which member.
-static bool hasUnionOrVector(QualType t) {
+// Whether it has a pointer to a member of a union, whose value does not tell which one, or a vector of bits.
+static bool isUnsupportedArgument(QualType t) {
   t = elementOf(t);
-  if (t->isVector())
-    return true;
   if (t->isMemberPointer())
     return !t.element()->isFunction() && t->params[0]->isRecord() && t->params[0]->record->is_union;
-  return t->isRecord() && (t->record->is_union ||
-                           std::any_of(t->record->fields.begin(), t->record->fields.end(),
-                                       [](const Field *f) { return hasUnionOrVector(f->type); }) ||
-                           std::any_of(t->record->bases.begin(), t->record->bases.end(),
-                                       [](const BaseClass &b) { return hasUnionOrVector(b.record->type); }));
+  if (t->isVector())
+    return t.element()->isBool();
+  return t->isRecord() &&
+         (std::ranges::any_of(t->record->fields, [](const Field *f) { return isUnsupportedArgument(f->type); }) ||
+          std::ranges::any_of(t->record->bases,
+                              [](const BaseClass &b) { return isUnsupportedArgument(b.record->type); }));
+}
+
+// Finds the member that each union in the part of the type at `at` has. Returns false if one is not known.
+static bool collectActive(ConstantObject &o, QualType t, uint64_t at, std::vector<ActiveMember> &out) {
+  if (t->isArray()) {
+    for (uint64_t i = 0; i != t->count; ++i)
+      if (!collectActive(o, t.element(), at + i * sizeOf(t.element()), out))
+        return false;
+    return true;
+  }
+  if (!t->isRecord())
+    return true;
+  const Record &r = *t->record;
+  if (!r.is_union)
+    return std::ranges::all_of(
+               r.bases, [&](const BaseClass &b) { return collectActive(o, b.record->type, at + b.offset, out); }) &&
+           std::ranges::all_of(r.fields, [&](const Field *f) {
+             return f->is_bit_field || collectActive(o, f->type, at + f->offset, out);
+           });
+  const Field *f = o.activeMember(at, r);
+  // Zero-initialized: the first one.
+  if (const auto first = std::ranges::find_if(r.fields, [](const Field *f) { return f->name || f->is_anonymous; });
+      !f && first != r.fields.end() && !memchr(o.is_set + at, 0, sizeOf(t))) {
+    if (std::any_of(o.bytes + at, o.bytes + at + sizeOf(t), [](uint8_t c) { return c; }))
+      return false;
+    f = *first;
+  }
+  out.push_back({at, &r, f});
+  return !f || f->is_bit_field || collectActive(o, f->type, at, out);
 }
 
 // The object with the value `e` of a class: arguments with equal values are the same variable. Returns false if the
@@ -770,13 +798,14 @@ static bool hasUnionOrVector(QualType t) {
 bool Templates::objectArgument(const Cx &cx, NodeId e, TemplateArg &a) {
   const QualType type = cx.typeOf(e).unqualified();
   const SourceLoc loc = cx.locOf(e);
-  if (hasUnionOrVector(type)) {
-    cx.unsupported(loc, "template argument with a union or vector");
-    return false;
-  }
+  if (isUnsupportedArgument(type))
+    return cx.unsupported(loc, "template argument with a value of this type"), false;
   const std::unique_ptr<ConstantObject> object = u.constants.interpreter.evaluateObject(cx.body(), e);
   if (!object || !u.constants.interpreter.hasConstantDestruction(*object, type, loc))
     return false;
+  std::vector<ActiveMember> active_members;
+  if (!collectActive(*object, type, 0, active_members))
+    return cx.unsupported(loc, "template argument with this union"), false;
   Body &globals = u.unit.globals;
   BodyState state{globals};
   Cx global = cx;
@@ -785,6 +814,8 @@ bool Templates::objectArgument(const Cx &cx, NodeId e, TemplateArg &a) {
   v->init = u.constants.objectNode(global, *object, type, loc);
   v->body = &globals;
   v->typed = v->initialized = State::Known;
+  if (!active_members.empty())
+    v->ownRare(u.arena).active_members = u.arena.copy(std::span<const ActiveMember>(active_members));
   if (v->init == NodeId::None || v->init == Bad)
     return false;
   bool is_external = hasExternalName(type);
@@ -818,9 +849,7 @@ bool Templates::checkValueParam(const Cx &cx, QualType type, SourceLoc loc) {
     return cx.failTo(loc, what + "has rvalue reference type " + name);
   if (type->isVoid() || (type->isRecord() && !u.decls.complete(as<Class>(*type->record))))
     return cx.failTo(loc, what + "has incomplete type " + name);
-  if (type->isVector() || type->isComplex())
-    return cx.unsupported(loc, "non-type template parameter with a vector or complex type"), false;
-  if (!type->isRecord() && !type->isFloat())
+  if (!type->isRecord() && !type->isFloat() && !type->isVector() && !type->isComplex())
     return cx.failTo(loc, "a " + what + "cannot have type " + name);
   if (!u.since(LangOptions::CXX20))
     return cx.failTo(loc, "a " + what + "cannot have type " + name + " before C++20");
@@ -892,7 +921,7 @@ bool Templates::argumentOf(const Cx &cx, NodeId e, QualType type, TemplateArg &a
     a.value = __int128(v.bits);
     return is_constant;
   }
-  if (type->isRecord())
+  if (type->isRecord() || type->isVector() || type->isComplex())
     return isStructural(type) && objectArgument(cx, e, a);
   if (type->isMemberPointer()) {
     const Body *b = &body;
@@ -1077,10 +1106,8 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
   // Only a reference can mean an object that is no constant.
   const bool is_for_value =
       is_value && !is_for_reference && u.init.containsAuto(p->type) && u.init.typeOfParameter(p->type, type);
-  if ((is_for_value || !cx.node(e).isLValue()) && isStructural(type) && (hasUnionOrVector(type) || type->isComplex()))
-    return cx.unsupported(loc, type->isComplex() ? "complex template argument"
-                                                 : "template argument with a union or vector"),
-           false;
+  if ((is_for_value || !cx.node(e).isLValue()) && isStructural(type) && isUnsupportedArgument(type))
+    return cx.unsupported(loc, "template argument with a value of this type"), false;
   if (is_for_value || !cx.node(e).isLValue())
     return type->isRecord() ? cx.failTo(loc, "a value of type '" + u.print(type) + "' is no template argument" +
                                                  u.constants.evaluationNote())
@@ -1377,7 +1404,7 @@ bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualTyp
     a.type = own ? own : a.type;
     return own && (u.since(LangOptions::CXX20) || !(own->isRecord() || own->isFloat()));
   }
-  if (a.kind == TemplateArg::Object && !type->isRecord() && type->kind != TypeKind::TemplateId) {
+  if (a.kind == TemplateArg::Object && a.type->isRecord() && !type->isRecord() && type->kind != TypeKind::TemplateId) {
     // A constant of a class whose conversion function gives the value.
     Scratch scratch;
     Cx cx = outer.unevaluated();
@@ -1687,8 +1714,16 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
 }
 
 NodeId Templates::valueOf(const Cx &cx, const TemplateArg &a, SourceLoc loc) {
-  if (a.kind == TemplateArg::Object)
-    return u.nodes.reference(cx, a.decl, loc);
+  if (a.kind == TemplateArg::Object) {
+    if (a.type->isRecord())
+      return u.nodes.reference(cx, a.decl, loc);
+    ConstantObject *const o = u.constants.interpreter.constantVariable(as<Variable>(*a.decl));
+    if (a.type->isVector())
+      return o ? u.constants.objectNode(cx, *o, a.type, loc) : Bad;
+    ConstantValue number;
+    return o && u.constants.interpreter.read(*o, 0, a.type, number) ? u.constants.constantNode(cx, number, a.type, loc)
+                                                                    : Bad;
+  }
   if (a.kind == TemplateArg::Integer) {
     if (a.type->isInteger())
       return u.nodes.constant(cx, a.value, a.type, loc);

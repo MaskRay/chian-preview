@@ -295,8 +295,13 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
         return false;
     return true;
   }
+  auto add_bits = [&](const Field &f) {
+    if (ConstantValue v; interpreter.readField(o, at, f, v) && v.bits)
+      out.push_back({at, u.nodes.constant(cx, v.bits, f.type, loc), &f});
+  };
   if (type->isRecord() && type->record->is_union) {
-    // Which member it is does not matter.
+    if (const Field *f = o.activeMember(at, *type->record))
+      return f->is_bit_field ? (add_bits(*f), true) : collectParts(cx, o, f->type, at, out, loc);
     const QualType word = u.types.pointerTo(u.types.voidType());
     for (uint64_t i = at, end = at + size; i < end;) {
       if (auto r = o.firstFrom(i); r != o.relocations.end() && r->offset == i) {
@@ -327,16 +332,10 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
       if (b.is_virtual || !collectParts(cx, o, b.record->type, at + b.offset, out, loc))
         return false;
     for (const Field *f : r.fields) {
-      if (!f->is_bit_field) {
-        if (!collectParts(cx, o, f->type, at + f->offset, out, loc))
-          return false;
-        continue;
-      }
-      ConstantValue v;
-      if (!interpreter.readField(o, at, *f, v))
-        continue;
-      if (v.bits)
-        out.push_back({at, u.nodes.constant(cx, v.bits, f->type, loc), f});
+      if (f->is_bit_field)
+        add_bits(*f);
+      else if (!collectParts(cx, o, f->type, at + f->offset, out, loc))
+        return false;
     }
     return true;
   }

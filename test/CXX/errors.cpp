@@ -208,7 +208,7 @@ void h() { g<char>(A<'1'>()); g<char>(A<'2'>()); }
 // CHECK: 78: definition with the same name as another one: '_Z1gIcEv1AIXcl1fcvPKT_LA2_KcEEEE' is not supported yet
 #elif N == 79
 union U { int a, b; }; struct W { int U::*p; }; template <W> int f() { return 1; } int i = f<W{&U::a}>() + f<W{&U::b}>();
-// CHECK: 79: template argument with a union or vector is not supported yet
+// CHECK: 79: template argument with a value of this type is not supported yet
 #elif N == 80
 union U { int a, b; }; constexpr int U::*p[] = {&U::b}; template <int U::*> int f() { return 1; } int i = f<p[0]>();
 // CHECK: 80: template argument with a union is not supported yet

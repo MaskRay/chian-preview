@@ -451,11 +451,13 @@ static void setActiveIn(ConstantObject &o, uint64_t base, QualType type, uint64_
     return;
   const Record &r = *type->record;
   if (r.is_union) {
-    if (!offset)
-      if (const Field *f = initializedMember(r, init, value_type)) {
+    if (!offset || init.member)
+      if (const Field *f = init.member ? r.fields[init.member - 1] : initializedMember(r, init, value_type)) {
         o.setActive(base, r, *f);
+        Init inner = init;
+        inner.member = 0;
         if (!f->is_bit_field && f->type->canonical != value_type->canonical)
-          setActiveIn(o, base, f->type, 0, init, value_type);
+          setActiveIn(o, base, f->type, offset, inner, value_type);
       }
     return;
   }
@@ -486,13 +488,14 @@ bool Interpreter::initializeList(const Place &to, const Node &n) {
     if (const QualType type = typeOf(init.value); !init.bit_field && isComplete(type) && !type->isVoid())
       if (const uint64_t at = uint64_t(to.offset) + init.offset; at < o.size)
         std::fill_n(o.is_set + at, std::min(copiedSize(type), o.size - at), 0);
+  const bool has_union = hasUnion(n.type);
   // The values of a union's only member can be several.
-  const bool has_union = hasUnion(n.type) && !(n.type->isRecord() && n.type->record->is_union && uint32_t(n.c) != 1);
+  const bool has_parts = n.type->isRecord() && n.type->record->is_union && uint32_t(n.c) != 1;
   for (uint32_t i = 0; i != uint32_t(n.c); ++i) {
     const Init init = frame->body.inits[uint32_t(n.b) + i];
     if (!initialize({to.object, to.offset + int64_t(init.offset), init.bit_field}, init.value))
       return false;
-    if (has_union)
+    if (has_union && (!has_parts || init.member))
       setActiveIn(o, uint64_t(to.offset), n.type, init.offset, init, typeOf(init.value));
   }
   frame->opaques.resize(num_opaque);

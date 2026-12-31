@@ -18,7 +18,7 @@
 // NONE: attribute 'ms_abi' is not supported yet
 // Also if the parameter of the template has no type of its own.
 // RUN: not lamvil++ -std=c++20 -DUNION -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=UNION
-// UNION: template argument with a union or vector is not supported yet
+// UNION: template argument with a value of this type is not supported yet
 // RUN: lamvil++ -DBITINT -stats %s -o %t5 2>&1 | FileCheck %s --check-prefix=BITINT && %t5
 // BITINT: stats	front end: '_BitInt'	1
 // Nor is it a failed substitution.
@@ -52,9 +52,10 @@ __attribute__((ms_abi)) int other_abi(int x) { return x; }
 #endif
 
 #ifdef UNION
-struct Any { union { int i; float f; }; };
+union Number { int i; float f; };
+struct Member { int Number::*p; };
 template <auto> struct Of {};
-Of<Any{1}> of;
+Of<Member{&Number::i}> of;
 #endif
 
 #ifdef CORO
@@ -82,9 +83,10 @@ int bit_int = size<17>();
 #endif
 #ifdef REQUIRES
 union Number { int i; float f; };
-template <Number> struct With;
-template <class T> concept HasNumber = requires { typename With<Number{T(1)}>; };
-static_assert(!HasNumber<int>);
+struct Member { int Number::*p; };
+template <Member> struct With;
+template <class T> concept HasNumber = requires { typename With<Member{T(&Number::i)}>; };
+static_assert(!HasNumber<int Number::*>);
 #endif
 #ifdef DECLTYPE
 template <class T> auto chosen(T x) -> decltype((_BitInt(9))x) { return 1; }

@@ -30,11 +30,6 @@ struct ConstantObject {
   };
   std::vector<Relocation> relocations;
   // The active members of unions, as far as they are known: any member can be read of a union that is not here. Sorted.
-  struct ActiveMember {
-    uint64_t offset;
-    const Record *record;
-    const Field *field;
-  };
   std::vector<ActiveMember> active_members;
   // Of the unions in active_members.
   uint64_t max_union_size = 0;
