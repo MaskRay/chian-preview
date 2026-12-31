@@ -106,9 +106,12 @@ void Preprocessor::directive(const Token &hash) {
   } else if (name == "error") {
     const char *p = lexer->skipSpace(lexer->pos);
     fail(hash.loc, "#error " + std::string(p, lexer->endOfLine(p)));
+  } else if (name == "warning") {
+    const char *p = lexer->skipSpace(lexer->pos);
+    warnings.emplace_back(hash.loc, std::string(p, lexer->endOfLine(p)));
   } else if (name == "assert" || name == "unassert") {
     diags.unsupported(hash.loc, "#" + std::string(name));
-  } else if (!t.is(Tok::Eof) && name != "warning" && name != "ident" && name != "sccs") {
+  } else if (!t.is(Tok::Eof) && name != "ident" && name != "sccs") {
     fail(hash.loc, "invalid preprocessing directive");
   }
   finishDirective();

@@ -228,6 +228,8 @@ public:
   OwnedVec<Token> tokens;
   // The first bracket without a match: an error, unless the parser finds a better one.
   std::optional<Token> unmatched;
+  // The texts of #warning.
+  std::vector<std::pair<SourceLoc, std::string>> warnings;
   // A pragma in the user's files is for one of the warnings that lamvil has.
   bool has_diagnostic_pragma = false;
   // All pragmas become tokens, without what macros make of them: for the output as text.

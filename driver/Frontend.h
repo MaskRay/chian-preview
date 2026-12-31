@@ -8,6 +8,7 @@
 #include "Support/Report.h"
 #include "Warn/Warnings.h"
 #include <algorithm>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,6 +37,9 @@ struct FrontendOptions {
   std::vector<std::string> skipped;
   hir::WarningOptions warnings;
   bool warnings_are_errors = false;
+  // Of #warning; without a value, as the others.
+  bool shows_hash_warnings = true;
+  std::optional<bool> hash_warnings_are_errors;
   hir::LowerOptions lowering;
   bool has_debug_info = false;
   // -print-references=all.

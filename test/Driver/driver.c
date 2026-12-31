@@ -30,6 +30,13 @@
 // RUN: not lamvil -c b.c -o 2>&1 | FileCheck %s --check-prefix=NO-VALUE
 // NO-VALUE: argument to '-o' is missing
 
+// RUN: printf '#warning  hey 1\n' > w.c
+// WARNING: w.c:1:1: warning: hey 1 [-W#warnings]
+// RUN: lamvil -fno-clang -Werror -Wno-error=cpp -c w.c 2>&1 | FileCheck %s --check-prefix=WARNING
+// RUN: not lamvil -fno-clang -Werror -c w.c 2>&1 | FileCheck %s --check-prefix=WERROR
+// WERROR: w.c:1:1: error: hey 1 [-Werror,-W#warnings]
+// RUN: lamvil -fno-clang -Werror -Wno-cpp -c w.c 2>&1 | count 0 && lamvil -fno-clang -w -c w.c 2>&1 | count 0
+
 // RUN: lamvil -O2 -bisect-limit=1 -print-bisect -c a.c 2>&1 | FileCheck %s --check-prefix=BISECT
 // BISECT:     bisect 1: inline on get
 // BISECT-NOT: bisect

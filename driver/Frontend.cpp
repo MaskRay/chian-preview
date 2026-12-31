@@ -321,12 +321,16 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     } else if (isIgnored(arg)) {
       is_plain |= arg == "-P";
       if (arg == "-w")
-        warnings = {.return_type = false};
+        warnings = {.return_type = false}, shows_hash_warnings = false;
       if (arg == "-Werror" || arg == "-Wno-error")
         warnings_are_errors = arg == "-Werror";
       if (arg.starts_with("-W")) {
         const bool is_on = !arg.starts_with("-Wno-");
         const std::string_view name = arg.substr(is_on ? 2 : 5);
+        if (name == "cpp" || name == "#warnings")
+          shows_hash_warnings = is_on;
+        else if (name == "error=cpp" || name == "error=#warnings")
+          hash_warnings_are_errors = is_on;
         if (name == "return-type")
           warnings.return_type = is_on;
         else if (name == "all" || name == "most" || name == "uninitialized")
@@ -622,6 +626,25 @@ static FrontendResult resultOf(const Diagnostics &diags) {
   return {diags.has_failed && diags.unsupported_reason.empty(), diags.unsupported_reason, diags.text, 0};
 }
 
+// `warnings`: those of functions, to which those of `pp` come.
+static void addWarnings(FrontendResult &result, std::vector<hir::Warning> warnings, const Preprocessor &pp,
+                        const SourceManager &sources, const FrontendOptions &options) {
+  if (options.shows_hash_warnings)
+    for (const auto &[loc, text] : pp.warnings)
+      warnings.push_back({loc, text, "#warnings"});
+  std::stable_sort(warnings.begin(), warnings.end(),
+                   [&](auto &a, auto &b) { return sources.shown(a.loc) < sources.shown(b.loc); });
+  for (const hir::Warning &w : warnings) {
+    const PresumedLoc p = sources.presumed(w.loc);
+    const bool is_error = w.name[0] == '#' ? options.hash_warnings_are_errors.value_or(options.warnings_are_errors)
+                                           : options.warnings_are_errors;
+    result.messages += std::string(p.file) + ":" + std::to_string(p.line) + ":" + std::to_string(p.column) + ": " +
+                       (is_error ? "error: " : "warning: ") + w.text + (is_error ? " [-Werror,-W" : " [-W") + w.name +
+                       "]\n";
+    result.has_errors |= is_error;
+  }
+}
+
 FrontendResult parseSource(Arena &arena, const std::string &source, const FrontendOptions &options, ModuleInfo &m,
                            std::vector<Func> &functions, Report *times) {
   double last_time = cpuTimeMs();
@@ -703,16 +726,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
     result.unsupported = lowering.unsupported;
   if (has_failed || !result.unsupported.empty())
     return result;
-  std::vector<hir::Warning> &warnings = client.warnings;
-  std::stable_sort(warnings.begin(), warnings.end(),
-                   [&](auto &a, auto &b) { return sources.shown(a.loc) < sources.shown(b.loc); });
-  for (const hir::Warning &w : warnings) {
-    const PresumedLoc p = sources.presumed(w.loc);
-    result.messages += std::string(p.file) + ":" + std::to_string(p.line) + ":" + std::to_string(p.column) + ": " +
-                       (options.warnings_are_errors ? "error: " : "warning: ") + w.text +
-                       (options.warnings_are_errors ? " [-Werror,-W" : " [-W") + w.name + "]\n";
-  }
-  result.has_errors = options.warnings_are_errors && !warnings.empty();
+  addWarnings(result, std::move(client.warnings), pp, sources, options);
   if (!result.has_errors && options.has_dep_output && !writeDependencies(sources, options)) {
     result.messages += "cannot write '" + options.dep_file + "'\n";
     result.has_errors = true;
@@ -741,6 +755,7 @@ FrontendResult preprocess(const std::string &source, const std::string &output, 
   result.num_tokens = pp.tokens.size();
   if (diags.has_failed || !has_output)
     return result;
+  addWarnings(result, {}, pp, sources, options);
   std::string text = printTokens(sources, pp.tokens, options.is_plain);
   bool is_stdout = output.empty() || output == "-";
   FILE *f = is_stdout ? stdout : fopen(output.c_str(), "w");
