@@ -132,3 +132,13 @@ static_assert(sizeof(list({O()})) == sizeof(int));
 static_assert(sizeof(list_of_int({1})) == 1);
 static_assert(sizeof(list_of_class({NoAggregate()})) == 1);
 }
+
+// A guide of the program is only preferred to a constructor if no argument tells them apart.
+namespace guides_and_constructors {
+template <class T> struct A { A(T, int); };
+A(const int *, double) -> A<int *>;
+A a(new int, 1.5); // expected-error {{ambiguous deduction for template arguments of 'A'}}
+template <class T> struct B { B(T, int); };
+B(int, int) -> B<long>;
+static_assert(__is_same(decltype(B(1, 2)), B<long>));
+}

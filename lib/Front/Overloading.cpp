@@ -1127,6 +1127,8 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
     if (isDerivedFrom(*b.function->parent, *a.function->parent))
       return -1;
   }
+  if (a.guide_rank != b.guide_rank)
+    return a.guide_rank > b.guide_rank ? 1 : -1;
   if (const int order = int(enableIf(*a.function) != nullptr) - int(enableIf(*b.function) != nullptr))
     return order;
   return int(as<Fn>(a.function)->numSizes() != 0) - int(as<Fn>(b.function)->numSizes() != 0);

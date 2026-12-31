@@ -500,9 +500,6 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
   auto choose = [&](std::span<const NodeId> values, bool only_lists) -> QualType {
     SmallVector<Candidate> candidates;
     std::vector<QualType> results;
-    // Of two guides that are as good, the one with the higher rank is taken.
-    enum Rank { OfConstructorTemplate, OfConstructor, OfCopy, OfProgram };
-    std::vector<Rank> ranks;
     std::vector<Tmpl *> guides;
     // First those of the program.
     for (Template *g = of.guides; g; g = g->next_guide)
@@ -522,33 +519,27 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
       if (g->is_aggregate_guide && !(g = guideFor(u, cx, *g, values, is_list, designated)))
         continue;
       if (QualType type = classOfGuide(u, cx, t, pattern, *g, values, candidates, is_list, with_explicit, loc))
-        results.push_back(type), ranks.push_back(!g->is_implicit_guide                 ? OfProgram
-                                                 : isCopyGuide(*g)                     ? OfCopy
-                                                 : g->params.size() == t.params.size() ? OfConstructor
-                                                                                       : OfConstructorTemplate);
+        results.push_back(type), candidates.back().guide_rank = !g->is_implicit_guide ? Candidate::OfProgram
+                                                                : isCopyGuide(*g)     ? Candidate::OfCopy
+                                                                : g->params.size() == t.params.size()
+                                                                    ? Candidate::OfConstructor
+                                                                    : Candidate::OfConstructorTemplate;
     }
     if (candidates.empty())
       return {};
-    size_t best = 0;
-    auto is_better = [&](size_t a, size_t b) {
-      const int c = u.overloading.compareCandidates(candidates[a], candidates[b]);
-      return c > 0 || (!c && ranks[a] > ranks[b]);
-    };
-    for (size_t i = 1; i != candidates.size(); ++i)
-      if (is_better(i, best))
-        best = i;
-    for (size_t i = 0; i != candidates.size(); ++i)
-      if (i != best && !is_better(best, i)) {
-        cx.fail(loc, "ambiguous deduction for template arguments of '" + name + "'");
-        return {};
-      }
-    if (kind != InitKind::Direct && candidates[best].function->is_explicit) {
+    bool is_ambiguous;
+    const Candidate *const best = u.overloading.bestCandidate(candidates, is_ambiguous);
+    if (!best) {
+      cx.fail(loc, "ambiguous deduction for template arguments of '" + name + "'");
+      return {};
+    }
+    if (kind != InitKind::Direct && best->function->is_explicit) {
       cx.fail(loc, "class template argument deduction for '" + name + "' selected an explicit " +
-                       (ranks[best] == OfProgram ? "deduction guide" : "constructor") +
+                       (best->guide_rank == Candidate::OfProgram ? "deduction guide" : "constructor") +
                        " for copy-list-initialization");
       return {};
     }
-    return results[best];
+    return results[best - candidates.data()];
   };
   QualType result;
   // The value of a class made from the template is copied; it is no element. As in clang, only a guide that is not a

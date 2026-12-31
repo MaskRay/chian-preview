@@ -54,6 +54,8 @@ struct Candidate {
   QualType builtin[2] = {};
   // In the deduction of the arguments of a class: what the function was made from.
   const Template *guide = nullptr;
+  // Of two guides that are as good, the one with the higher rank is taken.
+  enum GuideRank : uint8_t { OfConstructorTemplate, OfConstructor, OfCopy, OfProgram } guide_rank = {};
 };
 
 // 0 is no operator. Larger ones bind stronger.
