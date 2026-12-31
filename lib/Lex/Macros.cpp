@@ -433,6 +433,7 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
   } else {
     std::string_view scope, name = t.ident->name;
     Tok ident_kind = t.ident->kind;
+    const bool is_builtin = t.ident->builtin;
     next(t);
     if (t.is(Tok::ColonColon)) {
       scope = name;
@@ -448,7 +449,7 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
         if (!depth)
           next(t);
       }
-    value = kind == IsIdentifier ? ident_kind == Tok::Identifier : hasFeature(options, kind, scope, name);
+    value = kind == IsIdentifier ? ident_kind == Tok::Identifier : hasFeature(options, kind, scope, name, is_builtin);
   }
   expect(Tok::RParen);
   number(value);

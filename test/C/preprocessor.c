@@ -86,6 +86,9 @@ raw: STR(RAW) RAW
 #error operators
 #elif !__has_include(<stddef.h>) || __has_include("none.h") || !__has_builtin(__builtin_memcpy)
 #error queries
+#elif !__has_builtin(__atomic_load) || !__has_builtin(printf) || __has_builtin(__builtin_none) || __has_builtin(main) || \
+    __has_builtin(__builtin_char_memchr) || __has_builtin(__builtin_ia32_pause)
+#error builtins
 #elif __has_attribute(__packed__) != 1 || !defined __x86_64__ || __STDC_VERSION__ != 201710L || undefined
 #error predefined
 #elifndef STR

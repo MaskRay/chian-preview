@@ -625,6 +625,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   diags.limit = options.error_limit;
   diags.keeps_going = options.parser.has_references;
   Preprocessor pp(options.preprocessor, diags, sources, parser_arena);
+  hir::addBuiltins(pp.identifiers, options.preprocessor.lang);
   SourceText *file = sources.open(source);
   if (!file)
     return {true, "", "cannot read '" + source + "'\n", 0};
@@ -716,6 +717,7 @@ FrontendResult preprocess(const std::string &source, const std::string &output, 
   SourceManager sources;
   Diagnostics diags(sources);
   Preprocessor pp(options.preprocessor, diags, sources, arena);
+  hir::addBuiltins(pp.identifiers, options.preprocessor.lang);
   pp.keep_pragmas = has_output;
   SourceText *file = sources.open(source);
   if (!file)

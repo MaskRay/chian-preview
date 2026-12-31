@@ -14,6 +14,9 @@
 #if __has_builtin(__builtin_coro_noop) != (__cplusplus >= 202002L)
 #error coroutines
 #endif
+#if !__has_builtin(__builtin_source_location) || __has_builtin(__builtin_operator_new) != 201802 || !__has_builtin(__is_same)
+#error builtins
+#endif
 #if __has_extension(cxx_explicit_this_parameter) != (__cplusplus >= 202302L)
 #error C++23
 #endif

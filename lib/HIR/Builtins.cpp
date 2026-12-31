@@ -17,6 +17,8 @@ void addBuiltins(IdentifierTable &identifiers, const LangOptions &lang) {
     std::string_view name = infos[id].name;
     if (name.starts_with("__builtin_coro_") && lang.standard < LangOptions::CXX20)
       continue;
+    if (!lang.isCXX() && (id == uint16_t(Builtin::is_constant_evaluated) || id == uint16_t(Builtin::source_location)))
+      continue;
     identifiers.get(name).builtin = id;
     if (infos[id].is_library || name.ends_with("_chk")) {
       std::string prefixed = "__builtin_";

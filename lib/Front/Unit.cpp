@@ -137,7 +137,6 @@ Unit::~Unit() {
 }
 
 void Unit::run() {
-  addBuiltins(identifiers, options.lang);
   builtins.addPredefined();
   builtins.declareOperatorsNew();
   templates.addBuiltinTemplates();

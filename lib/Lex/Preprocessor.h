@@ -259,7 +259,8 @@ std::string predefinedMacros(const PredefineOptions &options);
 // Without those at both ends, as in __name__.
 std::string_view withoutUnderscores(std::string_view name);
 
-// The value of __has_feature(name) and its like. `scope` is empty without "::".
+// The value of __has_feature(name) and its like. `scope` is empty without "::". `is_builtin`: the identifier has a
+// builtin.
 uint32_t hasFeature(const PreprocessorOptions &options, BuiltinMacro kind, std::string_view scope,
-                    std::string_view name);
+                    std::string_view name, bool is_builtin);
 } // namespace lamvil
