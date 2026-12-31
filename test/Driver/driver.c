@@ -12,6 +12,9 @@
 // RUN: lamvil++ -S c.c -o /dev/null && lamvil++ -fsyntax-only -fclang c.c
 // RUN: not lamvil++ -fno-clang -x c++ -c c.c 2>&1 | FileCheck %s --check-prefix=CXX
 // CXX: c.c:1:[[#]]: error:
+// -x is for the inputs behind it.
+// RUN: lamvil++ -fno-clang c.c -x c++ d.cc -x none -o cxx && ./cxx && lamvil++ -fno-clang -x c c.c -xnone d.cc -o cxx && ./cxx
+// RUN: echo 'bool b = true;' > e.c && lamvil -fno-clang -fsyntax-only -x c++ e.c -x none
 
 // clang, which explains errors, reads standard input again.
 // RUN: echo 'int f = x;' | not lamvil -x c -c - -o in.o 2>&1 | FileCheck %s --check-prefix=INPUT

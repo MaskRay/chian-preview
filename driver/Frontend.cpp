@@ -230,7 +230,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   bool omits_frame_pointer = true, omits_leaf_frame_pointer = false;
   // C has none without the option: only those of other languages that pass its functions.
   bool c_exceptions = false;
-  bool has_target = false;
+  bool has_target = false, is_behind_source = false;
   auto add_target = [&](std::string_view target, bool quoted) {
     if (has_target)
       dep_targets += ' ';
@@ -250,8 +250,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   };
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg = args[i];
-    if (!arg.starts_with('-') || arg == "-")
+    if (!arg.starts_with('-') || arg == "-") {
+      is_behind_source |= arg == source;
       continue;
+    }
     const size_t first = i;
     // The value of an option that has one, joined or as the next argument.
     std::string_view value;
@@ -321,7 +323,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     } else if (is("-I")) {
       preprocessor.directories.push_back({std::string(value), false});
     } else if (is("-x")) {
-      language = value;
+      // It is for the inputs behind it.
+      if (!is_behind_source)
+        language = value;
     } else if (is("-o")) {
     } else if (isLinkerOption(arg)) {
       i += arg == "-Xlinker";
