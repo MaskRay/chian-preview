@@ -703,6 +703,7 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::fabs:
   case Builtin::fabsf:
   case Builtin::fabsl:
+  case Builtin::fabsf128:
     return intrinsic(Intrinsic::FAbs, l.valueType(n.type), {arg(0)});
   case Builtin::copysign:
   case Builtin::copysignf:

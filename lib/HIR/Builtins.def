@@ -1,8 +1,9 @@
 //===- Builtins.def - Functions that the compiler knows ---------*- C++ -*-===//
 // LIBRARY(name, type): name and __builtin_name. BUILTIN(name, type): only __builtin_name. OTHER(name, type): name.
 // Types: the result and the parameters. v void, b _Bool, c char, a signed char, s short, i int, l long, q long long,
-// n __int128, f float, d double, e long double, z size_t, A va_list, X complex, P pointer to, K const, U unsigned,
-// V a vector: the number and the element, . ellipsis. An empty type: it depends on the arguments, which are checked elsewhere.
+// n __int128, f float, d double, e long double, g __float128, z size_t, A va_list, X complex, P pointer to, K const,
+// U unsigned, V a vector: the number and the element, . ellipsis. An empty type: it depends on the arguments, which are
+// checked elsewhere.
 
 #ifndef LIBRARY
 #define LIBRARY(name, type)
@@ -110,6 +111,7 @@ MATH1(exp10)
 MATH1(exp2)
 MATH1(expm1)
 MATH1(fabs)
+BUILTIN(fabsf128, "gg")
 MATH1(floor)
 MATH1(lgamma)
 MATH1(log)
@@ -315,6 +317,7 @@ BUILTIN(nanl, "ePKc")
 BUILTIN(nans, "dPKc")
 BUILTIN(nansf, "fPKc")
 BUILTIN(nansl, "ePKc")
+BUILTIN(nansf128, "gPKc")
 BUILTIN(isnan, "")
 BUILTIN(isinf, "")
 BUILTIN(isfinite, "")

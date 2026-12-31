@@ -119,3 +119,8 @@ template <class T> void knownCondition(T x) {
 }
 template void knownCondition(unsigned long);
 template void knownCondition(int); // expected-note {{}}
+
+// Functions of a system header that are not used, without the header.
+inline __float128 absolute(__float128 x) { return __builtin_fabsf128(x); }
+struct Limits { static constexpr __float128 signalingNaN() { return __builtin_nansf128(""); } };
+static_assert(__is_same(decltype(__builtin_fabsf128(1)), __float128) && Limits::signalingNaN() != 0);

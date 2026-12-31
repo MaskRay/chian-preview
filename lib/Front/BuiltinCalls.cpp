@@ -192,6 +192,8 @@ QualType Builtins::typeOfSignature(const char *&s) {
     return u.types.get(TypeKind::Double);
   case 'e':
     return u.types.get(TypeKind::LongDouble);
+  case 'g':
+    return u.types.get(TypeKind::Float128);
   case 'z':
     return u.types.sizeType();
   case 'A':
@@ -484,11 +486,13 @@ NodeId Builtins::foldBuiltin(const Cx &cx, Builtin id, std::span<const NodeId> a
   case Builtin::nans:
   case Builtin::nansf:
   case Builtin::nansl:
+  case Builtin::nansf128:
     if (!literalText(cx.body(), args[0], text))
       return NodeId::None;
     return u.nodes.floatConstant(
         cx,
-        SoftFloat(formatOf(type)).nan(strtoull(text.c_str(), nullptr, 0), id >= Builtin::nans && id <= Builtin::nansl),
+        SoftFloat(formatOf(type))
+            .nan(strtoull(text.c_str(), nullptr, 0), id >= Builtin::nans && id <= Builtin::nansf128),
         type, loc);
   case Builtin::strlen:
     if (literalText(cx.body(), args[0], text))
@@ -842,6 +846,7 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     case Builtin::fabs:
     case Builtin::fabsf:
     case Builtin::fabsl:
+    case Builtin::fabsf128:
     case Builtin::copysign:
     case Builtin::copysignf:
     case Builtin::copysignl:
