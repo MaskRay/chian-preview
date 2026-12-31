@@ -1,5 +1,5 @@
 //===- ConvertSelects.cpp - Branches in place of selects in loops ---------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include <algorithm>
 
 namespace lamvil {

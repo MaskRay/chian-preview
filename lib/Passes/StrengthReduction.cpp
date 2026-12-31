@@ -1,5 +1,5 @@
 //===- StrengthReduction.cpp - Sums instead of products in loops ----------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include "Passes/Simplify.h"
 #include <algorithm>
 #include <bit>

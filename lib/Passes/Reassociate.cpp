@@ -1,5 +1,5 @@
 //===- Reassociate.cpp - Shorten chains of dependent operations -----------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 
 namespace lamvil {
 static uint32_t latency(Opcode opc) {

@@ -1,5 +1,6 @@
 //===- Pipeline.cpp - Run passes on the functions of a module -------------===//
 #include "Passes/Pipeline.h"
+#include "Passes/OwnPasses.h"
 #include <algorithm>
 #include <memory>
 

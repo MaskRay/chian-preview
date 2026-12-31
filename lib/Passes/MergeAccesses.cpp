@@ -1,5 +1,5 @@
 //===- MergeAccesses.cpp - One access for neighbours in memory ------------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include "Passes/Simplify.h"
 #include <bit>
 

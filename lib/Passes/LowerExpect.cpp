@@ -1,5 +1,5 @@
 //===- LowerExpect.cpp - __builtin_expect to flags of branches ------------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 
 using namespace lamvil;
 

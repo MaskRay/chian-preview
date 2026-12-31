@@ -1,5 +1,5 @@
 //===- SplitCopies.cpp - Store what was just stored to the source ---------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include <algorithm>
 #include <bit>
 

@@ -3,7 +3,7 @@
 // them becomes vectors of 128 bits, whose upper elements are unspecified if a
 // vector is smaller, and a mask becomes integers that are 0 or -1. The vectors
 // of the source have 128 bits already, but not each of their operations exists.
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include "Support/Containers.h"
 #include <bit>
 

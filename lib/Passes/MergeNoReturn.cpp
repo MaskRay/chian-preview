@@ -1,5 +1,5 @@
 //===- MergeNoReturn.cpp - Merge equal blocks that do not return ----------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include "Support/IdTable.h"
 #include <algorithm>
 

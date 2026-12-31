@@ -1,5 +1,5 @@
 //===- ExpandStrcmp.cpp - Compare with short strings without a call -------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include "Passes/Simplify.h"
 
 namespace lamvil {

@@ -1,5 +1,5 @@
 //===- DeadStores.cpp - Remove stores that a later store overwrites -------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 
 namespace lamvil {
 // Whether a later store writes all of `ref`, one of those in `later`.

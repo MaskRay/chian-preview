@@ -1,5 +1,5 @@
 //===- LowerCalls.cpp - Expand calls after the last pass ------------------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 
 using namespace lamvil;
 

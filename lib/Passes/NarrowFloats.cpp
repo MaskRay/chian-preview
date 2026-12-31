@@ -1,5 +1,5 @@
 //===- NarrowFloats.cpp - Compute in float instead of double --------------===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include "Passes/Simplify.h"
 #include <array>
 #include <cmath>
