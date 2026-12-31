@@ -182,6 +182,8 @@ struct Emission : Part {
   bool checkThread(const Cx &cx, Variable &v, const Specifiers &spec);
   // The number of a static variable, class or lambda among those of the function that have the name.
   uint32_t nextLocalNumber(const Function *f, const Identifier *name);
+  // Whether an attribute asks for the function, so that it needs no use.
+  static bool isRoot(const Function &f) { return f.attrs.used || f.attrs.is_constructor || f.attrs.is_destructor; }
   bool isEmittedAtOnce(const Function &f) const;
   // C: another file has the definition that programs use.
   bool isInlineOnly(const Function &f) const;

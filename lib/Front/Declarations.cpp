@@ -2011,7 +2011,7 @@ bool Declarations::complete(Class &c) {
       if (as<FunctionTree>(m)->is_definition && !f.is_defaulted && !f.is_deleted) {
         if (!f.attrs.rare->asm_name.empty())
           u.unit.definitions.push_back(&f);
-        if (f.attrs.used && !c.instance)
+        if (Emission::isRoot(f) && !c.instance)
           u.client.first_uses.push_back(&f);
         if (checks_members)
           u.unchecked.push(&f);
@@ -2749,7 +2749,7 @@ void Declarations::noteInline(Fn &f) {
     completeUnlessTyping(*c);
   if (may_be_seen && c->key_function == &f)
     u.key_functions.push(&f);
-  else if (f.attrs.used && !(c && c->instance))
+  else if (Emission::isRoot(f) && !(c && c->instance))
     u.client.first_uses.push_back(&f);
 }
 
@@ -2811,9 +2811,9 @@ void Declarations::defineC(Fn &f, const FunctionTree &t) {
   } else {
     u.unit.definitions.push_back(&f);
   }
-  const bool is_at_once = f.attrs.used || f.attrs.is_constructor || f.attrs.is_destructor;
   // Most of the many functions for single instructions are not used.
-  const bool waits = (f.attrs.is_target || f.attrs.always_inline) && f.linkage == Linkage::Internal && !is_at_once;
+  const bool waits =
+      (f.attrs.is_target || f.attrs.always_inline) && f.linkage == Linkage::Internal && !Emission::isRoot(f);
   if (!waits && !checkBody(f))
     return;
   // Whether it is external is known at the end of the file: a later declaration may say so.
@@ -2924,10 +2924,29 @@ void Declarations::declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScop
   }
 }
 
-static bool hasInlineVariable(const ClassTree &c) {
+// Whether an attribute defines or keeps something.
+static bool hasDefiningAttribute(const FunctionTree &f) {
+  static constexpr std::string_view names[] = {"alias",  "constructor", "destructor", "ifunc",
+                                               "retain", "used",        "weakref"};
+  for (const AttributeTrees list : {f.attributes(), f.specifiers ? f.specifiers->attributes : AttributeTrees(),
+                                    f.type ? f.type->attributes() : AttributeTrees()})
+    for (const AttributeTree &a : list) {
+      std::string_view name = a.name ? a.name->name : "";
+      if (name.starts_with("__") && name.ends_with("__") && name.size() > 4)
+        name = name.substr(2, name.size() - 4);
+      if (std::ranges::find(names, name) != std::end(names))
+        return true;
+    }
+  return false;
+}
+
+// Whether something in the class has to be emitted although nothing uses it.
+static bool hasRoot(const ClassTree &c) {
   return std::ranges::any_of(c.members, [](const DeclTree *m) {
     if (m->kind == DeclTreeKind::Class)
-      return hasInlineVariable(*as<ClassTree>(m));
+      return hasRoot(*as<ClassTree>(m));
+    if (m->kind == DeclTreeKind::Function)
+      return hasDefiningAttribute(*as<FunctionTree>(m));
     const Specifiers *s = m->kind == DeclTreeKind::Variable ? as<VariableTree>(m)->specifiers : nullptr;
     return s && s->is_inline;
   });
@@ -2945,19 +2964,7 @@ bool Declarations::mayWait(const DeclTree &t) const {
     if (f.qualified() || (f.is_definition && !(s && (s->is_inline || s->is_constexpr || s->is_consteval ||
                                                      s->storage == Storage::Static))))
       return false;
-    // Attributes that define or keep something.
-    static constexpr std::string_view names[] = {"alias",  "constructor", "destructor", "ifunc",
-                                                 "retain", "used",        "weakref"};
-    for (const AttributeTrees list :
-         {f.attributes(), s ? s->attributes : AttributeTrees(), f.type ? f.type->attributes() : AttributeTrees()})
-      for (const AttributeTree &a : list) {
-        std::string_view name = a.name ? a.name->name : "";
-        if (name.starts_with("__") && name.ends_with("__") && name.size() > 4)
-          name = name.substr(2, name.size() - 4);
-        if (std::ranges::find(names, name) != std::end(names))
-          return false;
-      }
-    return true;
+    return !hasDefiningAttribute(f);
   }
   case DeclTreeKind::Variable: {
     const auto &v = *as<VariableTree>(&t);
@@ -2965,7 +2972,7 @@ bool Declarations::mayWait(const DeclTree &t) const {
            (v.specifiers->is_constexpr || (v.specifiers->storage == Storage::Extern && v.style == InitStyle::None));
   }
   case DeclTreeKind::Class:
-    return !as<ClassTree>(&t)->qualified() && !hasInlineVariable(*as<ClassTree>(&t));
+    return !as<ClassTree>(&t)->qualified() && !hasRoot(*as<ClassTree>(&t));
   case DeclTreeKind::Enum:
   case DeclTreeKind::Typedef:
     return true;

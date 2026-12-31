@@ -4,7 +4,7 @@
 #include <algorithm>
 
 namespace lamvil::hir {
-uint8_t Outliner::emissionAttributes(const OutlineEntry &e) const {
+uint8_t Outliner::emissionAttributes(const Token *begin, const Token *end) const {
   static constexpr std::pair<std::string_view, uint8_t> names[] = {{"alias", Defines},
                                                                    {"constructor", Defines},
                                                                    {"destructor", Defines},
@@ -16,7 +16,7 @@ uint8_t Outliner::emissionAttributes(const OutlineEntry &e) const {
                                                                    {"weak", ChangesEmission},
                                                                    {"weakref", Defines}};
   uint8_t found = 0;
-  for (const Token *p = &tokens[e.token], *end = &tokens[e.end]; p != end; ++p)
+  for (const Token *p = begin; p != end; ++p)
     if (p->is(Tok::LBrace)) {
       p = afterBracket(p) - 1;
     } else if (p->is(Tok::Attribute) || (p->is(Tok::LBracket) && p[1].is(Tok::LBracket))) {
@@ -53,7 +53,7 @@ bool Outliner::mayWait(const OutlineEntry &e, uint8_t *attributes) const {
     // Others may have to be initialized.
     return is_template || (e.is_constexpr && (!is_specialization || e.is_inline)) || (e.is_extern && !e.has_body);
   case OutlineEntry::Class:
-    return e.is_template || !hasInlineVariable(e);
+    return e.is_template || !hasRoot(e);
   case OutlineEntry::Instantiation:
     // It waits under its first name, and nothing looks up a qualifier to reach what is behind that.
     for (const Token *p = &tokens[e.token], *end = &tokens[e.end]; p != end; ++p)
@@ -754,8 +754,11 @@ void Outliner::findNamesInC(const OutlineEntry &e, std::vector<Identifier *> &na
   }
 }
 
-bool Outliner::hasInlineVariable(const OutlineEntry &e) const {
+bool Outliner::hasRoot(const OutlineEntry &e) const {
   for (const Token *p = &tokens[e.token], *const end = &tokens[e.end]; p < end; ++p) {
+    if ((p->is(Tok::Attribute) || (p->is(Tok::LBracket) && p[1].is(Tok::LBracket))) &&
+        emissionAttributes(p, afterBracket(p->is(Tok::Attribute) ? p + 1 : p)) & Defines)
+      return true;
     if (!p->is(Tok::Inline) || !(p[1].is(Tok::Static) || p[-1].is(Tok::Static)))
       continue;
     // Is it a function?

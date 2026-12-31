@@ -81,14 +81,17 @@ public:
   // a::b<c>::d
   const Token *afterTypeName(const Token *p) const;
   // Whether something in the class has to be emitted although nothing uses it.
-  bool hasInlineVariable(const OutlineEntry &e) const;
+  bool hasRoot(const OutlineEntry &e) const;
   // Of a namespace: whether nothing happens if nobody ever uses the name.
   // `attributes` gets emissionAttributes() of a function.
   bool mayWait(const OutlineEntry &e, uint8_t *attributes = nullptr) const;
   // Attributes that define or keep something, those that change how a definition is emitted, and gnu_inline.
   enum : uint8_t { Defines = 1, ChangesEmission = 2, GnuInline = 4 };
-  // Which of these the declaration mentions outside of braces.
-  uint8_t emissionAttributes(const OutlineEntry &e) const;
+  // Which of these the tokens mention outside of braces.
+  uint8_t emissionAttributes(const Token *begin, const Token *end) const;
+  uint8_t emissionAttributes(const OutlineEntry &e) const {
+    return emissionAttributes(&tokens[e.token], &tokens[e.end]);
+  }
 };
 
 // The declarations of a namespace or the members of a class that wait.

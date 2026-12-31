@@ -52,6 +52,8 @@ inline int pushed() { return 9; }
 inline int variable = outside();
 namespace V(default) named { inline int f() { return 1; } }
 __attribute__((gnu_inline)) inline int gnu() { return 1; }
+// Without "inline" it says nothing.
+__attribute__((gnu_inline)) int gnu_only() { return 1; }
 int (*pointer)(int) = constant;
 int use(int i) {
   auto l = [](auto x) { return x + 1; };

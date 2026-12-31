@@ -30,8 +30,7 @@ static bool callsItself(const Function &f, const Body &b) {
 }
 
 bool Emission::isEmittedAtOnce(const Function &f) const {
-  return f.attrs.used || f.attrs.is_constructor || f.attrs.is_destructor ||
-         (f.linkage == Linkage::External && !f.is_available_externally);
+  return isRoot(f) || (f.linkage == Linkage::External && !f.is_available_externally);
 }
 
 bool Emission::isInlineOnly(const Function &f) const {
@@ -58,7 +57,7 @@ void Declarations::emit(Fn &f) {
   readInstantiation(f, f.tree);
   // What is defaulted in the class is no part of an instantiation.
   if ((f.instance && f.instance->is_extern && !(f.is_defaulted && f.is_inline)) ||
-      (f.attrs.gnu_inline && f.linkage == Linkage::External)) {
+      (f.attrs.gnu_inline && f.is_inline && f.linkage == Linkage::External)) {
     // Another file has it, but an inline one may be inlined here.
     if (!f.is_inline || !(u.options.inline_definitions || f.attrs.always_inline))
       return;
