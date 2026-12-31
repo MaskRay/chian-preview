@@ -123,9 +123,13 @@ TypeId Lowering::valueType(QualType t) {
   case HK::Void:
     return void_type;
   case HK::Float16:
+  case HK::Half:
   case HK::BFloat16:
     fail("_Float16");
     return f16;
+  case HK::MFloat8:
+    fail("__mfp8");
+    return i8;
   case HK::Float:
     return f32;
   case HK::Double:

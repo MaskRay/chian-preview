@@ -5,14 +5,14 @@ namespace lamvil::hir {
 namespace {
 // Bytes; both the size and the alignment.
 constexpr uint8_t builtin_sizes[] = {
-    1,                  // Void
-    1, 1, 2, 4, 4,      // Bool, Char8, Char16, Char32, WChar
-    1, 1, 1,            // Char, SChar, UChar
-    2, 2, 4, 4,         // Short, Int
-    8, 8, 8, 8, 16, 16, // Long, LongLong, Int128
-    2, 4, 8, 8, 16, 16, // Float16 to Float128
-    2,                  // BFloat16
-    8, 1, 1, 1, 1,  1,  // NullPtr, and those without values
+    1,                      // Void
+    1, 1, 2, 4, 4,          // Bool, Char8, Char16, Char32, WChar
+    1, 1, 1,                // Char, SChar, UChar
+    2, 2, 4, 4,             // Short, Int
+    8, 8, 8, 8, 16, 16,     // Long, LongLong, Int128
+    2, 2, 4, 8, 8,  16, 16, // Float16 to Float128
+    2, 1,                   // BFloat16, MFloat8
+    8, 1, 1, 1, 1,  1,      // NullPtr, and those without values
 };
 static_assert(std::size(builtin_sizes) == unsigned(TypeKind::Dependent) + 1);
 } // namespace
@@ -88,7 +88,7 @@ static uint32_t hashOfType(const Type &t) {
   uint64_t h = uint64_t(t.kind) | uint64_t(t.is_variadic) << 8 | uint64_t(t.has_prototype) << 9 |
                uint64_t(t.is_noreturn) << 10 | uint64_t(t.is_unbounded) << 11 | uint64_t(t.may_alias) << 12 |
                uint64_t(t.is_noexcept) << 13 | uint64_t(t.is_ext) << 14 | uint64_t(t.method_quals) << 16 |
-               uint64_t(t.ref_qualifier) << 20 | uint64_t(t.align) << 32;
+               uint64_t(t.ref_qualifier) << 20 | uint64_t(t.neon) << 24 | uint64_t(t.align) << 32;
   auto mix = [&](uint64_t v) { h = std::rotl((h ^ v) * factor, 29); };
   mix(t.element.opaque());
   mix(t.count);
@@ -103,9 +103,10 @@ static uint32_t hashOfType(const Type &t) {
 static bool isSame(const Type &a, const Type &b) {
   return a.kind == b.kind && a.is_variadic == b.is_variadic && a.has_prototype == b.has_prototype &&
          a.is_noreturn == b.is_noreturn && a.is_unbounded == b.is_unbounded && a.may_alias == b.may_alias &&
-         a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext && a.method_quals == b.method_quals &&
-         a.ref_qualifier == b.ref_qualifier && a.align == b.align && a.element == b.element && a.count == b.count &&
-         a.decl == b.decl && std::equal(a.args.begin(), a.args.end(), b.args.begin(), b.args.end()) &&
+         a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext && a.neon == b.neon &&
+         a.method_quals == b.method_quals && a.ref_qualifier == b.ref_qualifier && a.align == b.align &&
+         a.element == b.element && a.count == b.count && a.decl == b.decl &&
+         std::equal(a.args.begin(), a.args.end(), b.args.begin(), b.args.end()) &&
          std::equal(a.params.begin(), a.params.end(), b.params.begin(), b.params.end());
 }
 
@@ -304,12 +305,12 @@ QualType TypeTable::atomicOf(QualType t) {
   return unique(p);
 }
 
-QualType TypeTable::vectorOf(QualType element, uint64_t count, bool is_ext) {
+QualType TypeTable::vectorOf(QualType element, uint64_t count, bool is_ext, NeonKind neon) {
   Type p;
   p.kind = TypeKind::Vector;
   p.element = element.unqualified();
   p.count = count;
-  p.is_ext = is_ext;
+  p.is_ext = is_ext, p.neon = neon;
   if (!element->is_dependent && count * sizeOf(element) / (element->isBool() ? 8 : 1) > max_vector_align)
     p.align = max_vector_align;
   return unique(p);
@@ -680,12 +681,14 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
                                           "__int128",
                                           "unsigned __int128",
                                           "_Float16",
+                                          "__fp16",
                                           "float",
                                           "double",
                                           "long double",
                                           "long double",
                                           "__float128",
                                           "__bf16",
+                                          "__mfp8",
                                           "std::nullptr_t",
                                           "auto",
                                           "decltype(auto)",
@@ -757,6 +760,9 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
     if (t->is_ext)
       return with_name("__attribute__((ext_vector_type(" + (t->args.empty() ? std::to_string(t->count) : "?") + "))) " +
                        print(t.element(), "", is_cxx, has_types));
+    if (t->neon != NeonKind::None)
+      return with_name(std::string("__attribute__((neon_") + (t->neon == NeonKind::Poly ? "poly" : "") +
+                       "vector_type(" + std::to_string(t->count) + "))) " + print(t.element(), "", is_cxx, has_types));
     return with_name("__attribute__((vector_size(" + (t->args.empty() ? std::to_string(sizeOf(t)) : "?") + "))) " +
                      print(t.element(), "", is_cxx, has_types));
   case TypeKind::Attributed:

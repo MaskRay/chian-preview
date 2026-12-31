@@ -398,6 +398,8 @@ QualType Nodes::promotedType(const Cx &cx, NodeId e) {
 NodeId Nodes::promote(const Cx &cx, NodeId e) {
   if (e == Bad)
     return Bad;
+  if (cx.typeOf(e)->kind == TypeKind::Half)
+    return cast(cx, e, u.types.get(TypeKind::Float));
   if (!cx.typeOf(e)->isInteger())
     return e;
   return cast(cx, e, promotedType(cx, e));
@@ -1755,7 +1757,7 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
       return Bad;
     if (cx.typeOf(a)->isInteger())
       a = promote(cx, a);
-    else if (cx.typeOf(a)->kind == TypeKind::Float || cx.typeOf(a)->kind == TypeKind::Float16)
+    else if (cx.typeOf(a)->isFloat() && cx.typeOf(a)->kind <= TypeKind::Float)
       a = cast(cx, a, u.types.get(TypeKind::Double));
     else if (cx.typeOf(a)->isVoid() || !requireComplete(cx, cx.typeOf(a), cx.locOf(a)))
       return cx.fail(cx.locOf(a), "argument type '" + u.print(cx.typeOf(a)) + "' is incomplete");

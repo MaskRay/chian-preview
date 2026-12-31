@@ -7,6 +7,7 @@ using Int = unsigned __int128;
 FloatFormat formatOf(QualType t) {
   switch (t->kind) {
   case TypeKind::Float16:
+  case TypeKind::Half:
     return half_format;
   case TypeKind::Float:
     return single_format;

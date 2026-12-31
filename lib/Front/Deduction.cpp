@@ -396,7 +396,7 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
   case TypeKind::Vector:
     // The argument of vector_size is in bytes. As in clang, it only gives a value to a parameter, which then has to
     // fit.
-    return a->isVector() && a->is_ext == p->is_ext &&
+    return a->isVector() && a->is_ext == p->is_ext && a->neon == p->neon &&
            ((!p->is_ext && !p->args.empty() && !p->args[0].isDependent()) || match_count()) &&
            match(p.element(), a.element());
   case TypeKind::Complex:

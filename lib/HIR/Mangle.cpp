@@ -350,6 +350,19 @@ std::string_view operatorCode(Tok op, bool is_unary, bool is_array) {
   }
 }
 
+// As for 32-bit Arm: macOS does not use the names of the AAPCS64.
+static std::string neonName(const Type &vector) {
+  const QualType element = vector.element;
+  const std::string bits = std::to_string(8 * sizeOf(element));
+  const char *const kind = vector.neon == NeonKind::Poly         ? "poly"
+                           : element->kind == TypeKind::BFloat16 ? "bfloat"
+                           : element->kind == TypeKind::MFloat8  ? "mfloat"
+                           : element->isFloat()                  ? "float"
+                           : isSigned(element)                   ? "int"
+                                                                 : "uint";
+  return (vector.count * sizeOf(element) == 8 ? "__simd64_" : "__simd128_") + (kind + bits) + "_t";
+}
+
 namespace {
 class Mangler {
   struct Key {
@@ -1464,9 +1477,9 @@ void Mangler::dependentType(const Identifier &id) {
 }
 
 void Mangler::type(QualType t) {
-  static constexpr const char *names[] = {"v", "b", "Du", "Ds",    "Di", "w",  "c",  "a",  "h",     "s", "t",
-                                          "i", "j", "l",  "m",     "x",  "y",  "n",  "o",  "DF16_", "f", "d",
-                                          "e", "e", "g",  "DF16b", "Dn", "Da", "Dc", "Da", "Da",    "Da"};
+  static constexpr const char *names[] = {"v", "b", "Du",    "Ds",       "Di", "w",  "c",  "a",     "h",  "s", "t", "i",
+                                          "j", "l", "m",     "x",        "y",  "n",  "o",  "DF16_", "Dh", "f", "d", "e",
+                                          "e", "g", "DF16b", "u6__mfp8", "Dn", "Da", "Dc", "Da",    "Da", "Da"};
   t = QualType(t.raw()->canonical, t.quals());
   if (t->kind == TypeKind::TemplateId && t->element)
     return type(t->element.with(t.quals()));
@@ -1505,6 +1518,12 @@ void Mangler::type(QualType t) {
     type(t.element());
     break;
   case TypeKind::Vector:
+    if (t->neon != NeonKind::None) {
+      const std::string text = neonName(*t.raw());
+      number(text.size());
+      out += text;
+      break;
+    }
     out += "Dv";
     if (t->args.empty())
       number(t->count);

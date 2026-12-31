@@ -357,6 +357,8 @@ struct Attributes : AttributeFlags, RareAttributes {
   bool is_abi_tag = false;
   // The size of a vector in bytes or the number of its elements, which may depend on parameters.
   const TemplateArg *vector_size = nullptr, *vector_count = nullptr;
+  // What `vector_count` is for; None for ext_vector_type.
+  NeonKind neon = NeonKind::None;
   // The type that attribute mode asks for.
   std::string_view mode;
   // The message, perhaps an empty one.

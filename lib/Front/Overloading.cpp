@@ -413,7 +413,8 @@ StandardConversion Overloading::standardConversion(const Cx &cx, NodeId e, QualT
         c.is_to_underlying = from->isEnum() && promoted->canonical != to->canonical;
         return c;
       }
-    } else if (from->kind == TypeKind::Float && to->kind == TypeKind::Double) {
+    } else if ((from->kind == TypeKind::Float && to->kind == TypeKind::Double) ||
+               (from->kind == TypeKind::Half && to->kind == TypeKind::Float)) {
       c.rank = StandardConversion::Promotion;
       return c;
     }

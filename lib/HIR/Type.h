@@ -34,14 +34,17 @@ enum class TypeKind : uint8_t {
   Int128,
   UInt128,
   Float16,
+  // __fp16: float in arithmetic.
+  Half,
   Float,
   Double,
   // `long double` where it has the format of `double`: TypeTable gives it for LongDouble.
   LongDouble64,
   LongDouble,
   Float128,
-  // Values are only copied.
+  // Values are only copied. MFloat8: __mfp8.
   BFloat16,
+  MFloat8,
   NullPtr,
   // The type that an initializer gives; Decltype: as decltype(auto) does.
   Auto,
@@ -171,6 +174,9 @@ struct TemplateArg {
 };
 uint64_t hashOf(std::span<const TemplateArg> args);
 
+// Of a vector: attribute neon_vector_type, neon_polyvector_type.
+enum class NeonKind : uint8_t { None, Vector, Poly };
+
 struct Type {
   TypeKind kind = TypeKind::Void;
   // Function: has an ellipsis, and has a list of parameters.
@@ -186,6 +192,8 @@ struct Type {
   bool is_unbounded = false, is_variable = false;
   // Vector: that of OpenCL (ext_vector_type), with names for its elements and conversions from numbers.
   bool is_ext = false;
+  // Vector: a type of its own for arm_neon.h.
+  NeonKind neon = NeonKind::None;
   // Attributed: accesses may alias those of any type.
   bool may_alias = false;
   // Attributed: in bytes; 0 if it is that of the element. Vector: 0 if it is the size.
@@ -240,7 +248,10 @@ struct Type {
   bool isArithmetic() const { return isReal() || isComplex(); }
   // Represented as an address.
   bool isPointerLike() const { return isPointer() || kind == TypeKind::NullPtr || isReference(); }
-  bool isScalar() const { return isArithmetic() || kind == TypeKind::BFloat16 || isPointerLike() || isMemberPointer(); }
+  bool isScalar() const {
+    return isArithmetic() || kind == TypeKind::BFloat16 || kind == TypeKind::MFloat8 || isPointerLike() ||
+           isMemberPointer();
+  }
   // Values of it are in memory: records and arrays.
   bool isAggregate() const { return isRecord() || isArray(); }
 };
@@ -289,7 +300,7 @@ public:
   QualType memberPointerTo(QualType member, QualType record);
   QualType complexOf(QualType t);
   QualType atomicOf(QualType t);
-  QualType vectorOf(QualType element, uint64_t count, bool is_ext = false);
+  QualType vectorOf(QualType element, uint64_t count, bool is_ext = false, NeonKind neon = NeonKind::None);
   // The type of a comparison of such vectors.
   QualType maskOf(QualType vector);
   QualType arrayOf(QualType element, uint64_t count);

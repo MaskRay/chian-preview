@@ -753,9 +753,10 @@ std::string textOf(const Token *base, const Extent &e) {
 // Whether code for the processor that is compiled for does the same as with all instructions of attribute target.
 static bool isPlainTarget(std::string_view features) {
   // Not fma: expressions would be contracted. Not avx: vectors would be passed in other registers.
-  static constexpr std::string_view plain_ones[] = {"mmx",   "sse",    "sse2",   "sse3",  "ssse3",  "sse4.1", "sse4.2",
-                                                    "crc32", "popcnt", "bmi",    "bmi2",  "lzcnt",  "adx",    "aes",
-                                                    "movbe", "pclmul", "prfchw", "rdrnd", "rdseed", "sha",    "cx16"};
+  static constexpr std::string_view plain_ones[] = {
+      "mmx",   "sse",  "sse2",    "sse3",     "ssse3",   "sse4.1", "sse4.2", "crc32",  "popcnt", "bmi",  "bmi2",
+      "lzcnt", "adx",  "aes",     "movbe",    "pclmul",  "prfchw", "rdrnd",  "rdseed", "sha",    "cx16", "neon",
+      "sha2",  "sha3", "dotprod", "fullfp16", "fp16fml", "v8.1a",  "v8.2a",  "v8.3a",  "v8.4a"};
   while (!features.empty()) {
     const size_t end = std::min(features.find(','), features.size());
     if (std::ranges::find(plain_ones, features.substr(0, end)) == std::end(plain_ones))
@@ -763,6 +764,31 @@ static bool isPlainTarget(std::string_view features) {
     features.remove_prefix(std::min(end + 1, features.size()));
   }
   return true;
+}
+
+static bool isNeonElement(QualType type, NeonKind neon) {
+  switch (type->kind) {
+  case TypeKind::UChar:
+  case TypeKind::UShort:
+  case TypeKind::ULong:
+  case TypeKind::ULongLong:
+    return true;
+  case TypeKind::SChar:
+  case TypeKind::Short:
+  case TypeKind::Int:
+  case TypeKind::UInt:
+  case TypeKind::Long:
+  case TypeKind::LongLong:
+  case TypeKind::Float16:
+  case TypeKind::Half:
+  case TypeKind::BFloat16:
+  case TypeKind::MFloat8:
+  case TypeKind::Float:
+  case TypeKind::Double:
+    return neon == NeonKind::Vector;
+  default:
+    return false;
+  }
 }
 
 // alignas(4), alignas(T), alignas(T...).
@@ -955,7 +981,13 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     if (!cx.failed() && (!std::has_single_bit(align) || align > 1u << 28))
       cx.fail(loc, "the alignment is not a power of 2");
     a.align = std::max<uint32_t>(a.align, align);
-  } else if (name == "vector_size" || name == "ext_vector_type") {
+  } else if (name == "vector_size" || name == "ext_vector_type" || name == "neon_vector_type" ||
+             name == "neon_polyvector_type") {
+    if (name.starts_with("neon_")) {
+      if (!u.options.target.isAArch64())
+        return void(cx.fail(loc, "'" + std::string(name) + "' attribute is not supported on targets missing 'neon'"));
+      a.neon = name == "neon_vector_type" ? NeonKind::Vector : NeonKind::Poly;
+    }
     const TemplateArg *&size = name == "vector_size" ? a.vector_size : a.vector_count;
     if (Expressions::isDependent(cx, t.mask) && !t.args.empty())
       size = u.arena.create<TemplateArg>(u.encoding.of(cx, *t.args[0]));
@@ -1185,13 +1217,22 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
       a.vector_count = count;
       return u.types.pointerTo(applyAttributes(cx, type.element(), a, loc)).with(type.quals());
     }
-    if (!type->is_dependent && !type->isReal()) {
+    const NeonKind neon = std::exchange(a.neon, NeonKind::None);
+    if (neon != NeonKind::None && (type->is_dependent || count->isDependent())) {
+      cx.unsupported(loc, "attribute 'neon_vector_type' on this type");
+      return type;
+    }
+    if (!type->is_dependent && !(neon == NeonKind::None ? type->isReal() : isNeonElement(type, neon))) {
       cx.fail(loc, "invalid vector element type '" + u.print(type) + "'");
+      return type;
+    }
+    if (const uint64_t size = neon == NeonKind::None ? 16 : count->value * sizeOf(type); size != 8 && size != 16) {
+      cx.fail(loc, "Neon vector size must be 64 or 128 bits");
       return type;
     }
     // Qualifiers would be those of the elements.
     type = count->isDependent() ? u.types.dependentVectorOf(type, *count, /*is_ext=*/true)
-                                : u.types.vectorOf(type, count->value, /*is_ext=*/true);
+                                : u.types.vectorOf(type, count->value, neon == NeonKind::None, neon);
   }
   // In C++, only the function has it.
   if (a.is_noreturn && !u.options.lang.isCXX()) {

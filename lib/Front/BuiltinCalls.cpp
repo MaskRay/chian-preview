@@ -37,6 +37,10 @@ void Builtins::addPredefined() {
   };
   type_name("__int128_t", u.types.get(TypeKind::Int128));
   type_name("__uint128_t", u.types.get(TypeKind::UInt128));
+  if (u.options.target.isAArch64()) {
+    type_name("__fp16", u.types.get(TypeKind::Half));
+    type_name("__mfp8", u.types.get(TypeKind::MFloat8));
+  }
   if (u.options.target.isMacOS()) {
     u.va_list_type = u.types.pointerTo(u.types.charType());
     return type_name("__builtin_va_list", u.va_list_type);

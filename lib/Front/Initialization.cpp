@@ -725,7 +725,7 @@ NodeId Initialization::variadicArgument(const Cx &cx, NodeId e) {
     return Bad;
   if (cx.typeOf(e)->isInteger())
     return u.nodes.promote(cx, e);
-  if (cx.typeOf(e)->kind == TypeKind::Float || cx.typeOf(e)->kind == TypeKind::Float16)
+  if (cx.typeOf(e)->isFloat() && cx.typeOf(e)->kind <= TypeKind::Float)
     return u.nodes.cast(cx, e, u.types.get(TypeKind::Double));
   if (cx.typeOf(e)->kind == TypeKind::NullPtr)
     return u.nodes.cast(cx, e, u.types.pointerTo(u.types.voidType()));
