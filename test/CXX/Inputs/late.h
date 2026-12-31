@@ -43,3 +43,6 @@ struct Overrides : Keyed { int f(); };
 template <class T> struct Table {};
 template <> struct Table<int> { virtual int f(); };
 struct Defaulted { virtual ~Defaulted(); };
+// Also defined here, where nothing needs the class.
+struct Behind { virtual int behind(); };
+inline int Behind::behind() { return 3; }

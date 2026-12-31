@@ -67,8 +67,10 @@ bool Outliner::mayWait(const OutlineEntry &e, uint8_t *attributes) const {
   case OutlineEntry::Guide:
     return true;
   case OutlineEntry::MemberDefinition:
-    // "template <> int A<char>::n;" only declares.
-    return is_template || (e.is_inline && !(emissionAttributes(e) & Defines)) || (is_specialization && !e.has_body);
+    // "template <> int A<char>::n;" only declares. An "inline" function of a class that is no template can be its key
+    // function, which this file then has to emit.
+    return is_template || (e.is_inline && !e.params && !(emissionAttributes(e) & Defines)) ||
+           (is_specialization && !e.has_body);
   case OutlineEntry::Other:
     return e.is_template;
   default:
