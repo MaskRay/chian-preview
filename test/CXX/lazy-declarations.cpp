@@ -65,6 +65,11 @@ extern int hidden_later __attribute__((visibility("hidden")));
 struct Kept { void f(); };
 inline __attribute__((used)) void Kept::f() {}
 // Inline functions that run before main, though nothing uses them.
+// Reading a member must not read a later one of its name before it is declared.
+struct Overloaded {
+  static int map(int) { return 7; }
+  static auto map(Int *) -> decltype(map(1)) { return 8; }
+};
 static int num_runs;
 __attribute__((constructor)) static inline void runs() { ++num_runs; }
 __attribute__((constructor)) void runs_later();
@@ -95,8 +100,9 @@ int main() {
   // UNUSED: system.h:{{.*}}Missing
   auto same = [](int x) { return x; };
   return !(lib::twice(b.get()) + lib::count(lib::Green) + lib::shared + b.as<long>() + lib::Box::zero() + b.later() +
-               late.n + same(half(u.get())) + lib::Virtual().f() + lib::num_runs ==
-           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3);
+               late.n + same(half(u.get())) + lib::Virtual().f() + lib::num_runs +
+               lib::Overloaded::map(0) ==
+           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3 + 7);
 }
 lib::Converts::operator Int() const { return n; }
 lib::Destroyed::~Destroyed() {}

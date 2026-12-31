@@ -319,8 +319,9 @@ void Waiting::read(const Identifier &name) {
   const uint32_t first = outline.find(&name);
   for (uint32_t link = first ? outline.links[first - 1].unread : 0, next; link; link = next) {
     const uint32_t i = outline.links[link - 1].entry;
-    // The parts of a class see all of it when it has ended.
-    if (!end_order && states[i].order > u.num_orders)
+    // Code behind a class sees all of its members, and a member declaration only those in front of it. Reading a later
+    // member for it would read it before the earlier ones are declared.
+    if (states[i].order > u.num_orders && (!end_order || u.num_orders < end_order))
       break;
     if (!std::exchange(states[i].is_read, true))
       u.read(*this, i);
