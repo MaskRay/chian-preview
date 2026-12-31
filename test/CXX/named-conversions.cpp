@@ -263,6 +263,35 @@ void test() {
   printf("%d %u\n", p == nullptr, u);
 }
 } // namespace named_type
+// One without a ref-qualifier hides those with one, and the other way round.
+namespace corresponding {
+struct A {
+  operator long() { return 1; }
+  operator int *() const & { return nullptr; }
+  int f() { return 1; }
+  template <class T> int g(T) { return 1; }
+  int h() && { return 1; }
+};
+int two = 2;
+struct B : A {
+  using A::operator long;
+  using A::operator int *;
+  using A::f;
+  using A::g;
+  using A::h;
+  operator long() & { return two; }
+  operator int *() const { return &two; }
+  int f() & { return two; }
+  template <class T> int g(T) & { return two; }
+  int h() & { return two; }
+};
+void test() {
+  B b;
+  long l = b;
+  int *p = b;
+  printf("%ld %d %d %d %d %d\n", l, *p, b.f(), b.g(0), b.h(), B().h());
+}
+} // namespace corresponding
 int main() {
   I i;
   const I c;
@@ -290,4 +319,5 @@ int main() {
   other_qualifiers::test();
   values_and_references::test();
   named_type::test();
+  corresponding::test();
 }

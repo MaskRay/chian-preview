@@ -816,7 +816,6 @@ private:
   void declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScope *scope);
 
   // DeclarationChecks.cpp
-  static bool sameParams(QualType a, QualType b);
   bool checkFunction(const Cx &cx, const Fn &f);
   // What the arguments of a function template decide.
   bool checkInstance(const Cx &cx, const Fn &f);
@@ -830,6 +829,7 @@ private:
   bool checkSameResult(const Cx &cx, const Decl &old, const Decl &d);
 
 public:
+  static bool sameParams(QualType a, QualType b);
   // The instance `c` and those of its members that nothing names, for their errors.
   bool checkInstance(Class &c);
 };

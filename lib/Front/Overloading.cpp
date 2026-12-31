@@ -463,6 +463,13 @@ static bool hasSameObject(const Function &a, const Function &b) {
   return a.type->method_quals == b.type->method_quals && a.type->ref_qualifier == b.type->ref_qualifier;
 }
 
+// [basic.scope.scope]: whether they cannot be overloaded for their objects. One without a ref-qualifier takes both
+// kinds.
+static bool haveCorrespondingObjects(const Function &a, const Function &b) {
+  return a.type->method_quals == b.type->method_quals &&
+         (a.type->ref_qualifier == b.type->ref_qualifier || !a.type->ref_qualifier || !b.type->ref_qualifier);
+}
+
 void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<Decl *> &found) {
   if (!r.has_conversions)
     return;
@@ -495,7 +502,7 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
     const bool is_hidden = std::ranges::any_of(all, [&](const Entry &o) {
       return (o.owner != owner || (o.signature->parent == o.owner && !is_own)) && o.function->kind == f->kind &&
              isSame(o.signature->type.element(), signature->type.element()) &&
-             (o.owner == owner ? hasSameObject(*o.signature, *signature) : isDerivedFrom(*o.owner, *owner));
+             (o.owner == owner ? haveCorrespondingObjects(*o.signature, *signature) : isDerivedFrom(*o.owner, *owner));
     });
     if (!is_hidden && !cx.failed() && std::ranges::find(found, f) == found.end())
       found.push_back(f);
@@ -513,7 +520,7 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   auto is_hidden = [&](const Function &f) {
     return f.parent != &r && std::ranges::any_of(own, [&](const Decl *d) {
              return d->kind == DeclKind::Function && isSame(d->type.element(), f.type.element()) &&
-                    hasSameObject(*as<Function>(d), f);
+                    haveCorrespondingObjects(*as<Function>(d), f);
            });
   };
   const size_t num_found = found.size();
@@ -1113,9 +1120,9 @@ bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
       !u.decls.isSameClause(const_cast<Fn &>(as<Fn>(*f)), const_cast<Fn &>(as<Fn>(*g))))
     return false;
   if (own.kind == DeclKind::Function)
-    return isSameSignature(*f, *g);
-  if (!f->is_static_member && !g->is_static_member &&
-      (f->type->method_quals != g->type->method_quals || f->type->ref_qualifier != g->type->ref_qualifier))
+    return isSameSignature(*f, *g) || (!f->is_static_member && !g->is_static_member &&
+                                       haveCorrespondingObjects(*f, *g) && Declarations::sameParams(f->type, g->type));
+  if (!f->is_static_member && !g->is_static_member && !haveCorrespondingObjects(*f, *g))
     return false;
   // As in clang, the parameters of the templates count only if they have constraints.
   auto &x = u.templates.templateOf(own), &y = u.templates.templateOf(other);
