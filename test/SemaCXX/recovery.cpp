@@ -370,4 +370,7 @@ int (*ok_ptr)[2];
 void bad_qualified() {
   ::; // expected-error {{expected unqualified-id}}
 }
+struct AnonBitFieldTail {
+  int s : 3 = 1, : 0 = 2, ; // expected-error {{anonymous bit-field cannot have a default member initializer}} expected-error {{expected}}
+};
 } // namespace unknown_type_declarator

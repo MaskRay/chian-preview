@@ -2570,7 +2570,7 @@ NodeId Declarations::fieldInitializer(const Cx &outer, FieldDecl &f, SourceLoc l
   if (f.has_error || (f.tree->symbol && f.tree->symbol->is_broken))
     return outer.errors->silence(), Bad;
   if (t.init.empty() || f.is_evaluating)
-    return outer.fail(loc, "default member initializer for '" + std::string(f.name->name) +
+    return outer.fail(loc, "default member initializer for '" + std::string(f.name ? f.name->name : "") +
                                "' needed within definition of enclosing class outside of member functions");
   Cx cx = outer;
   cx.env = c.inner, cx.base = &u.tokens[t.base];
@@ -2599,7 +2599,7 @@ void Declarations::checkUnused(Decl &d) {
   switch (d.kind) {
   case DeclKind::Field: {
     auto &f = as<FieldDecl>(d);
-    if (is_trusted || f.is_checked)
+    if (is_trusted || f.is_checked || f.tree->init.empty())
       return;
     cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(as<Class>(f.scope->owner)->type), f.loc);
     fieldInitializer(cx, f, f.loc);
