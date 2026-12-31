@@ -32,6 +32,15 @@ const Induction *LoopVectorize::inductionOf(OpId phi) const {
   return nullptr;
 }
 
+// The induction whose value `op` truncates, in this iteration or in the next, or null.
+const Induction *LoopVectorize::truncatedInduction(const Func &f, OpId op) const {
+  if (f[op].opc == Opcode::Trunc)
+    for (const Induction &i : inductions)
+      if (f.operand(op, 0) == i.phi || f.operand(op, 0) == i.next)
+        return &i;
+  return nullptr;
+}
+
 // Assumes that what `next` adds to `phi` is 1 if the loop needs an induction
 // there: other ops use it. What is computed or changes in an outer loop, as in
 // sieves and fast Fourier transforms, is mostly greater.
@@ -654,7 +663,7 @@ OpId LoopVectorize::getVector(Func &f, OpId v, uint32_t part) {
 // The value of `v` in the first lane.
 OpId LoopVectorize::getScalar(const Func &f, OpId v) const { return isInLoop(f, v) ? scalars[index_of[v]] : v; }
 
-// Vectors of an induction for `op`, which is `phi` or truncates it or `next`.
+// Vectors of an induction for `op`, which is `phi` or truncates `phi` or `next`.
 void LoopVectorize::widenInduction(Func &f, OpId op, const Induction &x) {
   TypeId element = f[op].type, type = m.getVectorType(element, width);
   auto get = [&](uint64_t v) { return getInt(f, element, v); };

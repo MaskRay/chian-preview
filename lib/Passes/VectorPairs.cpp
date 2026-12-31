@@ -2,15 +2,6 @@
 #include "Passes/Passes.h"
 
 namespace lamvil {
-// The induction whose old or new value `op` truncates, or null.
-const Induction *LoopVectorize::truncatedInduction(const Func &f, OpId op) const {
-  if (f[op].opc == Opcode::Trunc)
-    for (const Induction &i : inductions)
-      if (f.operand(op, 0) == i.phi || f.operand(op, 0) == i.next)
-        return &i;
-  return nullptr;
-}
-
 // Finds loads, and stores, of two neighbours in steps of two, as of complex numbers. The second load moves up to the
 // first, the first store down to the second.
 void LoopVectorize::findPairs(const Func &f) {
