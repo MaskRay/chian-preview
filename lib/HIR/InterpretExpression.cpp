@@ -200,7 +200,6 @@ bool Interpreter::place(NodeId id, Place &out) {
     if (!isInObject(out, typeOf(n.a)))
       return fail(n.loc, "access to a field of a pointer past the end");
     const auto &field = as<Field>(*n.decl);
-    out.is_mutable |= field.is_mutable && !out.object->is_own && out.object->state != ConstantObject::Evaluating;
     if (const Record *r = typeOf(n.a)->record; r->is_union)
       if (const Field *active = out.object->activeMember(uint64_t(out.offset), *r))
         out.is_inactive |= active != &field;

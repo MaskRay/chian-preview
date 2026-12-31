@@ -124,7 +124,7 @@ ConstantObject &Interpreter::variableObject(const Variable &v) {
   if (!o) {
     const uint64_t size = isComplete(v.type) && !isVariable(v.type) ? std::max(sizeOf(v.type), v.flexible_end()) : 0;
     o = std::make_unique<ConstantObject>(ConstantObject::Variable, std::min(size, max_object));
-    o->is_own = false, o->decl = &v, o->type = v.type;
+    o->is_own = false, o->decl = &v, o->type = o->mutable_in = v.type;
     o->state = ConstantObject::Unknown;
   }
   return *o;
@@ -264,7 +264,8 @@ bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc
   }
   if (p.offset < 0 || uint64_t(p.offset) > o.size || size > o.size - uint64_t(p.offset))
     return fail(loc, "access outside of the bounds of an object");
-  if (o.mutable_in && overlapsMutable(o.mutable_in, uint64_t(p.offset), uint64_t(p.offset) + size))
+  if (o.mutable_in && o.state != ConstantObject::Evaluating &&
+      overlapsMutable(o.mutable_in, uint64_t(p.offset), uint64_t(p.offset) + size))
     return fail(loc, "access to a mutable member");
   return true;
 }
@@ -311,8 +312,6 @@ static bool isInactive(ConstantObject &o, uint64_t offset, QualType type) {
 bool Interpreter::load(const Place &p, QualType type, ConstantValue &out, SourceLoc loc) {
   if (p.is_inactive)
     return fail(loc, "read of a member of a union that is not active");
-  if (p.is_mutable)
-    return fail(loc, "read of a mutable member");
   if (type->kind == TypeKind::Atomic)
     type = type.element();
   if (type->kind == TypeKind::NullPtr) {
@@ -378,8 +377,9 @@ bool Interpreter::read(ConstantObject &o, uint64_t offset, QualType type, Consta
 bool Interpreter::readObject(const Place &p, QualType type, ConstantValue &out) {
   reason.clear();
   const bool was_own = std::exchange(p.object->is_own, true);
+  const QualType mutable_in = std::exchange(p.object->mutable_in, QualType());
   const bool is_known = load(p, type.unqualified(), out, 0);
-  p.object->is_own = was_own;
+  p.object->is_own = was_own, p.object->mutable_in = mutable_in;
   return is_known;
 }
 
@@ -482,9 +482,6 @@ static bool beginsWith(QualType type, const Record &r) {
 bool Interpreter::copyObject(const Place &to, const Place &from, QualType type, SourceLoc loc) {
   if (from.is_inactive)
     return fail(loc, "read of a member of a union that is not active");
-  if (from.is_mutable || (!from.object->is_own && from.object->state != ConstantObject::Evaluating &&
-                          type->isRecord() && type->record->has_mutable_field))
-    return fail(loc, "read of a mutable member");
   const uint64_t size = copiedSize(type), begin = uint64_t(from.offset);
   // This evaluates a variable, before which it has no active members.
   if (size && !access(from, size, false, loc))

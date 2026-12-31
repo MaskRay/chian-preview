@@ -77,6 +77,10 @@ constexpr D8 bad{0, false}; // expected-error {{constexpr variable 'bad' must ha
 struct M8 { mutable int n : 3 = 0; mutable int a[2] = {}; };
 struct N8 : M8 { int i = 0; constexpr ~N8() { i = 1; } };
 constexpr N8 other_member{};
+static_assert(*&other_member.i == 0);
+// Nor may a later constant expression read one.
+constexpr const int *to_mutable = &other_member.a[1];
+constexpr int through_pointer = *to_mutable; // expected-error {{constexpr variable 'through_pointer' must be initialized by a constant expression}}
 struct O8 : M8 { constexpr ~O8() { n = 1; } };
 constexpr O8 by_name{}; // expected-error {{constexpr variable 'by_name' must have constant destruction}}
 struct P8 : M8 { constexpr ~P8() { const int *p = &a[1]; if (*p) throw 1; } };

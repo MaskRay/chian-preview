@@ -40,7 +40,7 @@ struct ConstantObject {
   // As it was declared, if that is known. Heap: of an element.
   QualType type;
   std::unique_ptr<uint8_t[]> storage;
-  // Set in a constant destruction: the type, whose mutable members did not begin their lifetime within it.
+  // Of a variable: its type. Its mutable members may only be accessed while the evaluation that creates them runs.
   QualType mutable_in;
 
   explicit ConstantObject(Kind kind, uint64_t size = 0);
@@ -83,8 +83,6 @@ public:
     const Field *bit_field = nullptr;
     // In a member of a union that is not active: it can be assigned, but not read.
     bool is_inactive = false;
-    // In a mutable member of an object that the program that runs now did not create.
-    bool is_mutable = false;
   };
 
 private:
