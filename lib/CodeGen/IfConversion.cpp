@@ -72,8 +72,10 @@ bool IfConversion::canSpeculate(const Func &f, BlockId b, Vec<OpId> &stores) {
 
 void IfConversion::convert(Func &f, BlockId b) {
   const OpId t = f.last(b);
-  // A branch that is predicted costs less than waiting for the condition.
-  if (f[t].opc != Opcode::CondBr || f[t].flags)
+  if (f[t].opc != Opcode::CondBr)
+    return;
+  // A branch that is predicted costs less than waiting for the condition. The limit is that of foldToSelect.
+  if (const uint32_t p = f[t].extra; p && std::max(p, invertProbability(p)) > certain / 100 * 99)
     return;
   const BlockId way[2] = {f.succs(b)[0], f.succs(b)[1]};
   const OpId cond = f.operand(t, 0);

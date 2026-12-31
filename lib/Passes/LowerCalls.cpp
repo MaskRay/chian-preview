@@ -24,7 +24,7 @@ void LowerCalls::expandSqrt(Func &f, OpId call) {
   OpId poison = f.getConst(Opcode::ConstPoison, pointer, 0);
   OpId fast = add(b, Opcode::Call, type, 0, {f.operand(call, 0), poison}, m.getCreatedCall(info));
   OpId is_number = add(b, Opcode::FCmp, m.getIntType(1), ORD << PredShift, {fast, fast});
-  add(b, Opcode::CondBr, void_type, LikelyTrue, {is_number});
+  add(b, Opcode::CondBr, void_type, 0, {is_number}, toProbability(2000, 1));
   OpId phi = f.createPhi(type, 0, 2);
   f.attachments[phi].loc = loc;
   f.replaceAllUses(call, phi);

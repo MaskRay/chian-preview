@@ -587,6 +587,15 @@ long rare(long a, long b) {
   return a;
 }
 
+// A probability below 99% leaves the select.
+// CHECK-LABEL: _uncertain:
+// CHECK:       csel
+long uncertain(long a, long b) {
+  if (__builtin_expect_with_probability(a < b, 0, 0.9))
+    a = a * 7 + b;
+  return a;
+}
+
 // Blocks that are the same are there once, and one that only jumps to the epilogue is not there.
 // CHECK-LABEL: _same_blocks:
 // CHECK:       b.eq 0x[[#%x,HUNDRED:]]

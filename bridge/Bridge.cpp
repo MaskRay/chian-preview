@@ -15,6 +15,7 @@
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
+#include "llvm/IR/ProfDataUtils.h"
 #include "llvm/Target/TargetMachine.h"
 
 using namespace llvm;
@@ -689,6 +690,7 @@ uint32_t Bridge::callInfoId(const CallBase &cb) {
       call.callee = symbolId(callee);
     if (tm)
       call.abi = abiId(cb);
+    info.has_expect |= call.kind == Intrinsic::Expect || call.kind == Intrinsic::ExpectWithProbability;
     info.calls.push(call);
   }
   return it->second;
@@ -1107,9 +1109,12 @@ OpId Importer::importInst(Instruction &i) {
     return importGEP(cast<GetElementPtrInst>(i));
   case Instruction::UncondBr:
     return create(Opcode::Br, i, 0, 0);
-  case Instruction::CondBr:
+  case Instruction::CondBr: {
     operands.push_back(use(cast<CondBrInst>(i).getCondition()));
-    return create(Opcode::CondBr, i, 0, 0);
+    uint64_t weight, other_weight;
+    const bool is_known = extractBranchWeights(i, weight, other_weight);
+    return create(Opcode::CondBr, i, 0, is_known ? lamvil::toProbability(weight, other_weight) : 0);
+  }
   case Instruction::Switch: {
     auto &si = cast<SwitchInst>(i);
     operands.push_back(use(si.getCondition()));
@@ -1259,6 +1264,8 @@ void Importer::run() {
         i.getAllMetadataOtherThanDebugLoc(mds);
         // Without debug info, a loop that has only locations has no metadata.
         erase_if(mds, [&](auto &p) {
+          if (p.first == LLVMContext::MD_prof)
+            return isa<CondBrInst>(i) && out[id].extra;
           return p.first == LLVMContext::MD_tbaa ? isa<LoadInst, StoreInst>(i)
                                                  : p.first == LLVMContext::MD_loop &&
                                                        all_of(drop_begin(p.second->operands()),
@@ -1533,10 +1540,9 @@ Instruction *Exporter::createInst(OpId op, BlockId from) {
     return UncondBrInst::Create(succ(0));
   case Opcode::CondBr: {
     auto *br = CondBrInst::Create(operands[0], succ(0), succ(1));
-    if (def.flags)
-      br->setMetadata(LLVMContext::MD_prof, def.flags & lamvil::LikelyTrue
-                                                ? MDBuilder(ctx).createLikelyBranchWeights()
-                                                : MDBuilder(ctx).createUnlikelyBranchWeights());
+    if (def.extra)
+      br->setMetadata(LLVMContext::MD_prof,
+                      MDBuilder(ctx).createBranchWeights(def.extra, lamvil::invertProbability(def.extra)));
     return br;
   }
   case Opcode::Switch: {

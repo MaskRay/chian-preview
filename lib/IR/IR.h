@@ -4,6 +4,7 @@
 #include "IR/Definitions.h"
 #include "Support/Triple.h"
 #include "Support/Vec.h"
+#include <algorithm>
 #include <bit>
 #include <functional>
 #include <iterator>
@@ -77,9 +78,6 @@ enum : unsigned {
   Tail = 1 << 0,
   // The inliner may look at the callee: it is finished before the caller.
   CalleeIsFinal = 1 << 1,
-  // CondBr: __builtin_expect says so.
-  LikelyTrue = 1 << 0,
-  LikelyFalse = 1 << 1,
 };
 
 class Op {
@@ -102,6 +100,7 @@ private:
 public:
   // Constants: high half of the bits. Alloca: allocated type. Load, Store:
   // TBAA tag. GEP: scale of the index. Call, Invoke: call info. Arg: number.
+  // CondBr: the probability of its first successor.
   // ExtractValue, InsertValue, ShuffleVector: first of flags words.
   uint32_t extra = 0;
   BlockId block = BlockId::None;
@@ -115,6 +114,14 @@ public:
   uint32_t numOperands() const { return operand_count; }
 };
 static_assert(sizeof(Op) == 32);
+
+// Probabilities are multiples of 2^-31, of which 0 is one that is not known, and never certain.
+constexpr uint32_t certain = 1u << 31;
+constexpr uint32_t toProbability(uint32_t weight, uint32_t other_weight) {
+  const uint64_t sum = uint64_t(weight) + other_weight;
+  return sum ? std::clamp<uint64_t>((uint64_t(weight) << 31) / sum, 1, certain - 1) : 0;
+}
+constexpr uint32_t invertProbability(uint32_t p) { return p ? certain - p : 0; }
 
 // The passes do not look into Other and those after it.
 enum class TypeKind : uint8_t { Void, Int, Float, Ptr, Vector, Struct, Bytes, Other, WideInt, X87, Array };
@@ -424,9 +431,11 @@ public:
   // Tag 0 is none.
   OwnedVec<TBAATag> tbaa_tags;
   uint32_t errno_tag = 0;
-  // Symbols of the stack protector: the function that reports, and the guard value or ~0 if it is relative to the thread
-  // pointer.
+  // Symbols of the stack protector: the function that reports, and the guard value or ~0 if it is relative to the
+  // thread pointer.
   uint32_t stack_check_fail = ~0u, stack_guard = ~0u;
+  // Something calls llvm.expect.
+  bool has_expect = false;
   // What the metadata of the branches back says about their loops, by
   // Attachment::meta.
   struct LoopFacts {

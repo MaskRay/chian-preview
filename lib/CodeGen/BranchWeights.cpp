@@ -130,8 +130,8 @@ void BranchWeights::compute(const Func &f, const ModuleInfo &m) {
         w = never;
       else if (!all_cold && std::any_of(succs.begin(), succs.end(), cold))
         w = always;
-      else if (f[t].opc == Opcode::CondBr && f[t].flags)
-        w = f[t].flags & (j ? LikelyFalse : LikelyTrue) ? 2000 : 1;
+      else if (f[t].opc == Opcode::CondBr && f[t].extra)
+        w = std::max((j ? invertProbability(f[t].extra) : f[t].extra) / (certain / always), 1u);
       else if (leaves)
         w = is_inside(number[succs[j]], loop) ? 124 : 4;
       else if (guessed)

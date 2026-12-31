@@ -124,7 +124,7 @@ bool ProtectStack::run(Func &f, StackProtector kind) {
     const OpId is_same = f.insert(exit, Opcode::ICmp, m.getIntType(1), predFlags(Pred::EQ), {value, kept});
     const uint32_t loc = f.attachments[exit].loc;
     const BlockId b = f[exit].block, rest = f.splitBlock(exit);
-    const OpId branch = f.create(Opcode::CondBr, void_type, LikelyTrue, {&is_same, 1});
+    const OpId branch = f.create(Opcode::CondBr, void_type, 0, {&is_same, 1}, toProbability(2000, 1));
     f.attachments[branch].loc = loc;
     f.append(b, branch);
     f.setSuccs(b, {rest, fail});

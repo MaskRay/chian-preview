@@ -592,10 +592,19 @@ OpId FunctionLowering::builtin(const Node &n) {
   };
   switch (id) {
   case Builtin::expect:
-  case Builtin::expect_with_probability:
     if (!l.options.opt_level)
       return arg(0);
+    m.has_expect = true;
     return intrinsic(Intrinsic::Expect, l.valueType(n.type), {arg(0), arg(1)});
+  case Builtin::expect_with_probability: {
+    if (!l.options.opt_level)
+      return arg(0);
+    const OpId value = arg(0), probability = arg(2);
+    if (f[probability].opc != Opcode::ConstFP)
+      return value;
+    m.has_expect = true;
+    return intrinsic(Intrinsic::ExpectWithProbability, l.valueType(n.type), {value, arg(1), probability});
+  }
   case Builtin::is_constant_evaluated:
     return integer(l.i1, 0);
   case Builtin::constant_p:

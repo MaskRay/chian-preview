@@ -1,58 +1,69 @@
-//===- LowerExpect.cpp - __builtin_expect to flags of branches ------------===//
-#include "Passes/OwnPasses.h"
+//===- LowerExpect.cpp - __builtin_expect to probabilities of branches ----===//
+#include "Passes/Passes.h"
+#include <bit>
 
-using namespace lamvil;
-
-void LowerExpect::setLikely(Func &f, OpId branch, bool is_true) {
-  if (f[branch].opc == Opcode::CondBr)
-    f[branch].flags = is_true ? LikelyTrue : LikelyFalse;
-}
-
-// For `a && b`, which is false if the block that tests a says so: an edge
-// that brings another constant than the expected one is not likely.
-void LowerExpect::markPhi(Func &f, OpId phi, uint64_t expected) {
-  BlockId b = f[phi].block;
+namespace lamvil {
+// For `a && b`: the block that tests a goes to the phi with a constant. If that is not `expected`, it is not likely.
+void LowerExpect::markPhi(Func &f, OpId phi, uint64_t expected, uint32_t p) {
+  const BlockId b = f[phi].block;
   for (uint32_t i = 0; i != f[phi].numOperands(); ++i) {
-    OpId x = f.operand(phi, i);
-    if (f[x].opc != Opcode::ConstInt || f.constBits(x) == expected)
+    const OpId v = f.operand(phi, i), t = f.last(f.preds(b)[i]);
+    // What the source says about the branch itself is more precise.
+    if (f[v].opc != Opcode::ConstInt || f.constBits(v) == expected || f[t].opc != Opcode::CondBr || f[t].extra)
       continue;
-    BlockId pred = f.preds(b)[i];
-    if (f.numSuccs(pred) == 2 && f.succs(pred)[0] != f.succs(pred)[1])
-      setLikely(f, f.last(pred), f.succs(pred)[1] == b);
+    f[t].extra = f.succs(f[t].block)[0] == b ? invertProbability(p) : p;
   }
 }
 
-void LowerExpect::run(Func &f) {
+// Replaces the call `op` by its argument, which is `expected` with probability `p`.
+void LowerExpect::lower(Func &f, OpId op, OpId expected, uint32_t p) {
+  for (UseRef u : f.uses(op)) {
+    if (f[u.user].opc == Opcode::CondBr)
+      f[u.user].extra = f.constBits(expected) ? p : invertProbability(p);
+    if (f[u.user].opc != Opcode::ICmp || !isEquality(getPred(f[u.user])) ||
+        f[f.operand(u.user, 1)].opc != Opcode::ConstInt)
+      continue;
+    const bool is_true = (f.operand(u.user, 1) == expected) == (getPred(f[u.user]) == Pred::EQ);
+    for (UseRef branch : f.uses(u.user))
+      if (f[branch.user].opc == Opcode::CondBr)
+        f[branch.user].extra = is_true ? p : invertProbability(p);
+  }
+  OpId v = f.operand(op, 0);
+  uint64_t bits = f.constBits(expected);
+  for (;; v = f.operand(v, 0)) {
+    if (f[v].opc == Opcode::Xor && f[f.operand(v, 1)].opc == Opcode::ConstInt)
+      bits ^= f.constBits(f.operand(v, 1));
+    else if (f[v].opc == Opcode::ZExt || f[v].opc == Opcode::SExt)
+      bits &= lowBits(m.types[f[f.operand(v, 0)].type].bits);
+    else
+      break;
+  }
+  if (f[v].opc == Opcode::Phi)
+    markPhi(f, v, bits, p);
+}
+
+bool LowerExpect::run(Func &f) {
+  if (!m.has_expect)
+    return false;
+  bool changed = false;
   for (uint32_t b = 0; b != f.numBlocks(); ++b)
     for (OpId op = f.first(BlockId(b)), next; op != OpId::None; op = next) {
       next = f.next(op);
       if (f[op].opc != Opcode::Call)
         continue;
-      Intrinsic kind = m.calls[f[op].extra].kind;
+      const Intrinsic kind = m.calls[f[op].extra].kind;
       if (kind != Intrinsic::Expect && kind != Intrinsic::ExpectWithProbability)
         continue;
-      OpId value = f.operand(op, 0);
-      if (OpId c = f.operand(op, 1); f[c].opc == Opcode::ConstInt) {
-        uint64_t expected = f.constBits(c);
-        for (auto [user, k] : f.uses(op)) {
-          if (f[user].opc == Opcode::CondBr)
-            setLikely(f, user, expected & 1);
-          if (f[user].opc != Opcode::ICmp || k || f[f.operand(user, 1)].opc != Opcode::ConstInt)
-            continue;
-          Pred p = getPred(f[user]);
-          if (p != Pred::EQ && p != Pred::NE)
-            continue;
-          bool is_true = (expected == f.constBits(f.operand(user, 1))) == (p == Pred::EQ);
-          for (auto [branch, _] : f.uses(user))
-            setLikely(f, branch, is_true);
-        }
-        OpId x = value;
-        while (f[x].opc == Opcode::ZExt || f[x].opc == Opcode::SExt)
-          x = f.operand(x, 0);
-        if (f[x].opc == Opcode::Phi)
-          markPhi(f, x, expected & ((uint64_t(2) << (m.types[f[x].type].bits - 1)) - 1));
-      }
-      f.replaceAllUses(op, value);
+      // LLVM's likely-branch-weight and unlikely-branch-weight.
+      uint32_t p = toProbability(2000, 1);
+      if (kind == Intrinsic::ExpectWithProbability)
+        p = std::clamp(std::bit_cast<double>(f.constBits(f.operand(op, 2))) * certain, 1., certain - 1.);
+      if (const OpId expected = f.operand(op, 1); f[expected].opc == Opcode::ConstInt)
+        lower(f, op, expected, p);
+      f.replaceAllUses(op, f.operand(op, 0));
       f.erase(op);
+      changed = true;
     }
+  return changed;
 }
+} // namespace lamvil

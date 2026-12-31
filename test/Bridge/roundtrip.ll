@@ -158,5 +158,5 @@ attributes #0 = { nounwind }
 !6 = !{!"any pointer", !2, i64 0}
 !7 = !{}
 !8 = !{i64 16}
-!9 = !{!"branch_weights", i32 1, i32 100}
+!9 = !{!"branch_weights", i32 21262214, i32 2126221434}
 !10 = !{i32 0, i32 9}
