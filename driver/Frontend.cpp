@@ -206,6 +206,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   std::string_view standard, language;
   std::string sdk;
   std::vector<IncludeDirectory> system, after;
+  std::vector<std::string_view> precompiled;
   bool has_standard_dirs = true, has_cxx_dirs = true;
   bool has_target = false;
   auto add_target = [&](std::string_view target, bool quoted) {
@@ -276,6 +277,18 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       preprocessor.embed_directories.push_back(std::string(arg.substr(strlen("--embed-dir="))));
     } else if (is("-idirafter")) {
       after.push_back({std::string(value), true});
+    } else if (arg == "-include-pch" && i + 1 != args.size()) {
+      precompiled.push_back(args[++i]);
+    } else if (arg == "-Xclang" && i + 1 != args.size()) {
+      // CMake passes its precompiled header and the header so. The value of an option is behind another -Xclang.
+      const std::string_view option = args[++i];
+      const bool has_value = i + 2 < args.size() && args[i + 1] == "-Xclang";
+      if (option == "-include" && has_value)
+        preprocessor.includes.push_back(args[i += 2]);
+      else if (option == "-include-pch" && has_value)
+        precompiled.push_back(args[i += 2]);
+      else if (option != "-fno-pch-timestamp")
+        reject(arg);
     } else if (is("-include")) {
       preprocessor.includes.push_back(std::string(value));
     } else if (is("-I")) {
@@ -364,10 +377,16 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     } else {
       reject(arg.substr(0, arg.find('=')));
       // Its value is no option.
-      if (arg == "-Xclang" || arg == "-mllvm" || arg == "-imacros")
+      if (arg == "-mllvm" || arg == "-imacros")
         ++i;
     }
   }
+  // The header itself is read instead, if it is known.
+  for (const std::string_view file : precompiled)
+    if (std::ranges::none_of(preprocessor.includes, [&](std::string_view header) {
+          return file.starts_with(header) && isOneOf(file.substr(header.size()), {".pch", ".gch"});
+        }))
+      reject("-include-pch");
   std::string_view extension = source.substr(std::min(source.rfind('.'), source.size()));
   bool is_cxx = language.empty() || language == "none" ? extension != ".c" && extension != ".i" : language == "c++";
   if (extension == ".i" || extension == ".ii" || language.ends_with("cpp-output"))
