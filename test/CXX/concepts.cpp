@@ -299,6 +299,36 @@ template <class T, int N> int Two<T, N>::operator()(auto x) const { return N * x
 void run() { A<int> a(1.5); a.f(1), a.f(1.5), a.f('a'), a.f(&a, 1); static_assert(a.g(1, 2) == 2); A<int>::B().h('a', 1);
   Two<int, 5> t; printf("%d %d %d\n", t.f('a'), t.g(1, 'a', 'b'), t(3)); }
 } // namespace outside
+// Constraints on the parameters of a class are compared as written, also where its arguments are the same.
+namespace same_arguments {
+template <class T> concept Small = sizeof(T) <= 2;
+template <int N> concept Positive = N > 0;
+template <class T, class S, int N, int M> struct A {
+  friend int f(A) requires Small<T> && Small<S> { return 1; }
+  friend int f(A) requires Small<T> { return 2; }
+  friend int g(A) requires Positive<N> { return 1; }
+  friend int g(A) requires Positive<N> && Positive<M> { return 2; }
+  template <class U> friend int h(A, U) requires Small<T> { return 1; }
+  template <class U> friend int h(A, U) requires Small<T> && Small<U> { return 2; }
+  template <class U> struct B { static const int value = 0; };
+  template <class U> requires Small<T> struct B<U *> { static const int value = 1; };
+  template <class U> requires Small<T> && Small<S> struct B<U *> { static const int value = 2; };
+  template <class U> static const int v = 0;
+  template <class U> requires Small<S> static const int v<U *> = 1;
+  template <class U> requires Small<S> && Small<U> static const int v<U *> = 2;
+};
+template <class T> concept Ambiguous = !requires(T t) { k(t); };
+template <class T, class S> struct C {
+  friend int k(C) requires Small<T> && Positive<1> { return 1; }
+  friend int k(C) requires Small<S> { return 2; }
+};
+static_assert(Ambiguous<C<char, char>>);
+void run() {
+  using X = A<char, char, 3, 3>;
+  X x;
+  printf("%d %d %d %d %d %d\n", f(x), g(x), h(x, 'a'), h(x, 1), X::B<char *>::value, X::v<char *>);
+}
+} // namespace same_arguments
 int main() {
   functions::run();
   classes::run();
@@ -308,4 +338,5 @@ int main() {
   conversions::run();
   partial::run();
   outside::run();
+  same_arguments::run();
 }

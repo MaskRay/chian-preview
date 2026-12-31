@@ -410,32 +410,28 @@ public:
   void add(Tmpl &t, NormalForm &out) {
     Errors quiet(u);
     Scratch scratch;
-    if (Cx cx; t.tree && u.decls.typed(t) && u.templates.enterPattern(t, scratch.state, quiet, cx))
-      add(cx, *t.own, t.tree->params, t.tree->requires_clause, out);
-  }
-
-  // A member of an instance in terms of the parameters of the templates around it: C<N> is not C<M> in A<0, 0>.
-  template <class T> T &inPattern(T &d) {
-    Symbol *const s = d.tree ? d.tree->symbol : nullptr;
-    if (!s || !s->scope || s->scope->kind != Scope::Class || !Templates::classAround(d.scope))
-      return d;
-    Class *const c = u.lookup.classOfTree({}, *as<ClassTree>(s->scope->owner));
-    Decl *const own = c && c->is_open ? u.lookup.memberAt(*c, *s) : nullptr;
-    return own && own->kind == d.kind ? static_cast<T &>(*own) : d;
+    if (Cx cx; t.tree && u.decls.typed(t) && u.templates.enterPattern(t, scratch.state, quiet, cx)) {
+      cx.env = u.templates.inPattern(cx.env);
+      const Env *own = cx.env;
+      while (own->kind != Env::Args)
+        own = own->outer;
+      add(cx, *own, t.tree->params, t.tree->requires_clause, out);
+    }
   }
 
   // What the template and the clause behind its function demand.
   NormalForm of(const Function &f) {
     NormalForm form;
-    Tmpl *t = f.instance && f.instance->from ? &inPattern(u.templates.templateOf(*f.instance->from)) : nullptr;
+    Tmpl *t = f.instance && f.instance->from ? &u.templates.templateOf(*f.instance->from) : nullptr;
     if (t)
       add(*t, form);
     if (const ExprTree *clause = Templates::clauseOf(f)) {
       Errors quiet(u);
       Scratch scratch;
       // In terms of the parameters of the template, not of the arguments.
-      Fn &g = t && t->function ? as<Fn>(*t->function) : inPattern(const_cast<Fn &>(as<Fn>(f)));
-      form.parts.push_back(of(u.decls.contextOf(g, scratch.state, quiet), *clause));
+      Cx cx = u.decls.contextOf(as<Fn>(t && t->function ? *t->function : f), scratch.state, quiet);
+      cx.env = u.templates.inPattern(cx.env);
+      form.parts.push_back(of(cx, *clause));
     }
     return form;
   }

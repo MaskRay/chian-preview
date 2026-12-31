@@ -165,6 +165,37 @@ TemplateArg Templates::dependentArg(const TemplateParam &p, unsigned level, unsi
   return a;
 }
 
+const Env *Templates::inPattern(const Env *env) {
+  if (!env)
+    return nullptr;
+  if (env->kind == Env::OfClass) {
+    const Class *const c = env->cls->is_open || !env->cls->tree ? nullptr : u.lookup.classOfTree({}, *env->cls->tree);
+    return c && c->is_open ? c->inner : env;
+  }
+  const Env *const outer = inPattern(env->outer);
+  if (outer == env->outer)
+    return env;
+  Env own = *env;
+  own.outer = outer, own.open |= outer->open;
+  if (own.kind == Env::Args && own.is_open) {
+    // More lists around it stand for themselves now, and its parameters have the number of the list.
+    ArgList args(own.args.begin(), own.args.end());
+    for (size_t i = 0; i != args.size(); ++i) {
+      TemplateArg &a = args[i];
+      TemplateParam p;
+      p.kind = a.kind == TemplateArg::Type       ? TemplateParam::Type
+               : a.kind == TemplateArg::Template ? TemplateParam::Template
+                                                 : TemplateParam::Value;
+      p.type = a.type;
+      p.name = a.kind == TemplateArg::Type ? a.type->name : a.kind == TemplateArg::Template ? a.decl->name : nullptr;
+      p.is_pack = a.kind == TemplateArg::Type ? a.type->is_variadic : a.kind == TemplateArg::Tokens && a.count;
+      a = dependentArg(p, levelOf(outer), i);
+    }
+    own.args = u.arena.copy(std::span<const TemplateArg>(args));
+  }
+  return &u.envs.emplace_back(own);
+}
+
 TemplateArg Templates::packOf(std::span<const TemplateArg> elements) {
   TemplateArg a;
   a.kind = TemplateArg::Pack;

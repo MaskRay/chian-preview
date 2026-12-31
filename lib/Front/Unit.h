@@ -877,6 +877,8 @@ struct Templates : Part {
   bool argOfParam(const Cx &cx, const Symbol &s, TemplateArg &a);
   // The parameter of the list as an argument. `level`: how many open lists are around it.
   TemplateArg dependentArg(const TemplateParam &p, unsigned level, unsigned index);
+  // `env` in terms of the parameters of the templates around it: C<N> is not C<M> in A<0, 0>.
+  const Env *inPattern(const Env *env);
   // T::template U.
   Tmpl &dependentTemplate(QualType name);
   TemplateArg packOf(std::span<const TemplateArg> elements);
