@@ -923,6 +923,9 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
     return cx.failTo(loc, "'noreturn' attribute does not appear on the first declaration");
   if (!mergeAttributes(u, cx, f, attrs, t.attributes(), loc, &t != f.tree))
     return false;
+  // "#pragma GCC visibility" is about a later declaration, too, if none before has said it.
+  if (!f.attrs.visibility && !f.parent && f.linkage == Linkage::External)
+    f.attrs.visibility = t.visibility;
   const Specifiers *const own = &t != f.tree && u.options.lang.isCXX() ? t.specifiers : nullptr;
   if (own && own->is_extern_c && !own->is_friend && !t.is_static && !f.is_extern_c && !f.parent &&
       f.linkage == Linkage::External)
@@ -1254,6 +1257,8 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
   checkAsmName(cx, v, attrs, loc);
   if (!mergeAttributes(u, cx, v, attrs, t.attributes(), loc, &t != v.tree))
     return false;
+  if (!v.attrs.visibility && !v.is_static_member && v.linkage == Linkage::External)
+    v.attrs.visibility = t.visibility;
   v.is_inline |= spec.is_inline || (v.is_static_member && spec.is_constexpr && u.since(LangOptions::CXX17));
   v.is_constexpr |= spec.is_constexpr;
   const Class *const c = Templates::classAround(v.scope);

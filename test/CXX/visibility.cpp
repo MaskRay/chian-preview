@@ -81,3 +81,17 @@ int use_attributes() {
   return Pushed().f() + Pushed().g() + Pushed().h() + pushed_template(1) + Protected().f() + ShownTemplate<int>().f() +
          ShownTemplate<int>().g(1) + Members().f(1);
 }
+// The pragma is also about a later declaration, if none before has named a visibility.
+void redeclared();
+extern int redeclared_variable;
+V(hidden) void says_hidden();
+void pushed_hidden();
+#pragma GCC visibility push(default)
+void redeclared() {}
+int redeclared_variable = 1;
+void says_hidden() {}
+#pragma GCC visibility pop
+#pragma GCC visibility push(hidden)
+void pushed_hidden();
+#pragma GCC visibility pop
+void pushed_hidden() {}
