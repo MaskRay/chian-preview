@@ -45,7 +45,9 @@ struct Overloading : Part {
   void findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found);
   // `to`: without a reference, or a reference that can bind to the result directly.
   // `only_values`: of the conversion functions, only those that return the type itself.
-  Conversion userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values = false);
+  // `is_for_const`: `to` is an rvalue reference in place of a const lvalue reference.
+  Conversion userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values = false,
+                            bool is_for_const = false);
   // Of the object that a member function is called on.
   Conversion objectConversion(const Cx &cx, NodeId object, const Function &f);
   bool isStringForArray(const Cx &cx, QualType type, NodeId e);

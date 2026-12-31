@@ -585,7 +585,8 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
       findConversion(cx, *b.record, to, found);
 }
 
-Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values) {
+Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values,
+                                       bool is_for_const) {
   Conversion result;
   const Node n = cx.node(e);
   SmallVector<Candidate> candidates;
@@ -641,7 +642,10 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       const bool is_bound = to->isReference() && isReferenceCompatible(target, value);
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        if (to->isLValueReference() ? !gives_lvalue : gives_lvalue && !value->isFunction()) {
+        // [dcl.init.ref]/5: no object is read for an rvalue reference, but an array can become a pointer.
+        const bool is_read = !is_bound && type->isReference() && !is_for_const;
+        const bool is_pointer = value->isFunction() || (value->isArray() && target->isPointer());
+        if (to->isLValueReference() ? !gives_lvalue : (gives_lvalue || is_read) && !is_pointer) {
           is_left_out |= isReferenceRelated(target, value);
           continue;
         }
@@ -946,7 +950,8 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
       return {.kind = Conversion::User, .is_open = true};
     c = userConversion(cx, e, to, cx.is_copied_directly);
     if (!c && is_lvalue_reference && topQuals(target) == QualType::Const) {
-      c = userConversion(cx, e, u.types.referenceTo(target, true), cx.is_copied_directly);
+      c = userConversion(cx, e, u.types.referenceTo(target, true), cx.is_copied_directly, /*only_values=*/false,
+                         /*is_for_const=*/true);
       c.standard.is_rvalue_reference = false, c.standard.binds_rvalue = true;
     }
     // [over.ics.ref]: here only what the reference binds to itself counts, a value for a temporary does not.

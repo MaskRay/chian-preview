@@ -575,7 +575,8 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
       !u.overloading.isReferenceRelated(target, cx.typeOf(e))) {
     c = u.overloading.userConversion(cx, e, type, with_explicit);
     if (!c && !cx.failed() && type->isLValueReference() && target.isConst())
-      c = u.overloading.userConversion(cx, e, u.types.referenceTo(target, true), with_explicit);
+      c = u.overloading.userConversion(cx, e, u.types.referenceTo(target, true), with_explicit, /*only_values=*/false,
+                                       /*is_for_const=*/true);
   }
   if (!c)
     c = u.overloading.conversionTo(cx, e, type);

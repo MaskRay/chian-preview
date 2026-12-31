@@ -316,6 +316,18 @@ void test() {
   printf("%d %d %d ", f(r), g(static_cast<Reference &&>(r)), f(b));
   printf("%d %d %d\n", copied, static_cast<const int &>(e), static_cast<int &&>(e));
 }
+// For an rvalue reference no object is read, but an array becomes a pointer.
+typedef int Array[2];
+Array array = {3, 4};
+struct Arrays { operator Array &() { return array; } template <class T> operator T() { return T(); } };
+struct Numbers { operator int &&() const { return static_cast<int &&>(i); } operator double &&() { return static_cast<double &&>(d); } };
+int h(int &&r) { return r; }
+void testRvalues() {
+  int *&&p = Arrays();
+  int &&r = Numbers();
+  const int &c = Numbers();
+  printf("%d %d %d %d %d\n", p == array, *static_cast<int *&&>(Arrays()), r, h(Numbers()), c);
+}
 } // namespace temporaries
 // A specialization is that of the function of the class, not of the one that a using-declaration names.
 namespace specialized_beside_using {
@@ -423,6 +435,7 @@ int main() {
   named_type::test();
   corresponding::test();
   temporaries::test();
+  temporaries::testRvalues();
   specialized_beside_using::test();
   constructed_temporaries::test();
   two_bases::test();
