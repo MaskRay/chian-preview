@@ -327,6 +327,23 @@ void f(Value v, Moves m) {
 }
 } // namespace results
 
+// The operands of ?: become pointers to one type with the qualifiers of both.
+namespace common_pointers {
+struct X { int i; };
+struct Y : X {};
+template <class T> struct To { operator T(); };
+template <class A, class B> using Common = decltype(true ? To<A>() : To<B>());
+template <class A, class B, class C> constexpr bool is_common = __is_same(Common<A, B>, C) && __is_same(Common<B, A>, C);
+static_assert(is_common<const int *, volatile int *, const volatile int *>);
+static_assert(is_common<const int *, volatile void *, const volatile void *>);
+static_assert(is_common<const Y *, X *, const X *>);
+static_assert(is_common<const int X::*, volatile int Y::*, const volatile int Y::*>);
+static_assert(is_common<int *const *, const int **, const int *const *>);
+template <class A, class B> concept HasCommon = requires { typename Common<A, B>; };
+static_assert(!HasCommon<const int *, long *> && !HasCommon<int X::*, long X::*>);
+const volatile int *f(bool c, volatile int *p) { return c ? To<const int *>() : p; }
+} // namespace common_pointers
+
 // a += {b} is a += T{b}.
 namespace compound_lists {
 struct S { explicit constexpr operator int() const { return 2; } };

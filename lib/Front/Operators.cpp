@@ -1289,18 +1289,10 @@ static QualType combineQualifiers(TypeTable &types, QualType a, QualType b, bool
   return types.qualified(type, a.quals() | b.quals() | (differs_inside ? unsigned(QualType::Const) : 0));
 }
 
-bool Operators::compositePointer(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc) {
-  const QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
-  if (ta->canonical == tb->canonical)
-    return true;
-  if (u.overloading.standardConversion(cx, a, tb))
-    return (a = u.init.applyStandard(cx, a, tb, loc)) != Bad;
-  if (u.overloading.standardConversion(cx, b, ta))
-    return (b = u.init.applyStandard(cx, b, ta, loc)) != Bad;
-  if (ta->isPointer() && tb->isPointer()) {
-    const QualType pa = ta.element(), pb = tb.element();
-    const unsigned quals = pa.quals() | pb.quals();
-    bool differs = false;
+QualType Operators::commonPointer(QualType a, QualType b) {
+  bool differs = false;
+  if (a->isPointer() && b->isPointer()) {
+    const QualType pa = a.element(), pb = b.element();
     QualType common;
     if (pa->isVoid() || pb->isVoid())
       common = pa->isFunction() || pb->isFunction() ? QualType() : u.types.voidType();
@@ -1310,24 +1302,30 @@ bool Operators::compositePointer(const Cx &cx, NodeId &a, NodeId &b, SourceLoc l
       common = pb;
     else
       common = combineQualifiers(u.types, pa, pb, differs);
-    if (common) {
-      const QualType type = u.types.pointerTo(u.types.qualified(common, quals));
-      a = u.init.applyStandard(cx, a, type, loc), b = u.init.applyStandard(cx, b, type, loc);
-      return !anyBad(a, b);
-    }
+    return common ? u.types.pointerTo(u.types.qualified(common, pa.quals() | pb.quals())) : QualType();
   }
-  bool differs = false;
-  if (const QualType member = ta->isMemberPointer() && tb->isMemberPointer()
-                                  ? combineQualifiers(u.types, ta.element(), tb.element(), differs)
-                                  : QualType()) {
-    const QualType x = ta->params[0], y = tb->params[0];
-    if (x->canonical == y->canonical || u.overloading.isBaseOf(x, y) || u.overloading.isBaseOf(y, x)) {
-      const QualType type = u.types.memberPointerTo(member, u.overloading.isBaseOf(x, y) ? y : x);
-      a = u.init.applyStandard(cx, a, type, loc), b = u.init.applyStandard(cx, b, type, loc);
-      return !anyBad(a, b);
-    }
-  }
-  return false;
+  if (!a->isMemberPointer() || !b->isMemberPointer())
+    return {};
+  const QualType member = combineQualifiers(u.types, a.element(), b.element(), differs);
+  const QualType x = a->params[0], y = b->params[0];
+  if (!member || (x->canonical != y->canonical && !u.overloading.isBaseOf(x, y) && !u.overloading.isBaseOf(y, x)))
+    return {};
+  return u.types.memberPointerTo(member, u.overloading.isBaseOf(x, y) ? y : x);
+}
+
+bool Operators::compositePointer(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc) {
+  const QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
+  if (ta->canonical == tb->canonical)
+    return true;
+  if (u.overloading.standardConversion(cx, a, tb))
+    return (a = u.init.applyStandard(cx, a, tb, loc)) != Bad;
+  if (u.overloading.standardConversion(cx, b, ta))
+    return (b = u.init.applyStandard(cx, b, ta, loc)) != Bad;
+  const QualType type = commonPointer(ta, tb);
+  if (!type)
+    return false;
+  a = u.init.applyStandard(cx, a, type, loc), b = u.init.applyStandard(cx, b, type, loc);
+  return !anyBad(a, b);
 }
 
 NodeId Operators::builtinBinary(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc) {

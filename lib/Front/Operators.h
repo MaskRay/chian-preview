@@ -184,6 +184,8 @@ struct Operators : Part {
   NodeId unaryCXX(const Cx &cx, Tok op, NodeId e, SourceLoc loc);
   // ++ and --.
   NodeId updateCXX(const Cx &cx, Tok op, NodeId e, SourceLoc loc, bool is_postfix);
+  // The type that both pointers or pointers to members convert to; null if there is none.
+  QualType commonPointer(QualType a, QualType b);
   // Converts two pointers, or pointers to members, to one type. False if there is none.
   bool compositePointer(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc);
   // An operator of the language on operands that are no classes.

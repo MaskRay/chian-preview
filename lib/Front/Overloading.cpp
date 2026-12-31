@@ -1787,9 +1787,16 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
             auto add_same = [&](std::span<const QualType> types) {
               return !(is_ordered && types[0]->kind == TypeKind::NullPtr) && add_candidate(types);
             };
-            if (!add_same(first) && !add_same(second) && op != Tok::Question && x->isPointer() && y->isPointer() &&
-                x.element()->isFunction() == y.element()->isFunction())
+            if (add_same(first) || add_same(second))
+              continue;
+            if (op == Tok::Question) {
+              if (const QualType common = u.operators.commonPointer(x, y)) {
+                const QualType both[] = {common, common};
+                add_candidate(both);
+              }
+            } else if (x->isPointer() && y->isPointer() && x.element()->isFunction() == y.element()->isFunction()) {
               add_candidate(own);
+            }
           }
         } else if (op == Tok::Plus || op == Tok::LBracket ||
                    (px && (op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual)) ||
