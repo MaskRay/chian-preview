@@ -4,9 +4,11 @@
 check-debug-info.py [options] --compiler 'lamvil -fno-clang' FILE...
 
 Each statement gets a marker in front of it, a call or a volatile store. gdb stops at each marker and reads the
-variables of all frames and of the file. A value that the tested program shows must be that of the reference; "not
-known" is counted, not an error. The reference is built twice, with variables set to zeros and to a pattern: what
-differs is not initialized.
+variables of all frames and of the file. Calls hide that stores to memory which others see are missing or come later.
+With --kind store this shows, but variables of the file are left out: they have one place for the whole program. A
+value that the tested program shows must be that of the reference; "not known" is counted, not an error, and so is
+another value behind a reference: DWARF cannot say that a store to an object which is in memory is missing there. The
+reference is built twice, with variables set to zeros and to a pattern: what differs is not initialized.
 """
 import argparse, collections, concurrent.futures, itertools, json, os, shutil, subprocess, sys, tempfile
 
@@ -47,7 +49,7 @@ def show(v, depth=0):
         name = "" if s.startswith("No symbol") else s.split(" in section")[0]
         if "in section .text" in s and "+" in name:
             name = ""
-        return name if name and not name.startswith((".", "_")) else "pointer"
+        return name if name and not name.startswith((".", "_", "GCC_except")) else "pointer"
     if c in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION) and depth < 4:
         r = {}
         for f in t.fields():
@@ -71,7 +73,11 @@ def variables(frame):
         for s in block:
             if (s.is_variable or s.is_argument) and s.name:
                 # Compilers differ in the scopes: clang has none for a handler.
-                name = "%s:%d" % (s.name, s.line)
+                is_ref = s.type.strip_typedefs().code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF)
+                name = "&" * is_ref + s.name
+                # Of a member of a class template, clang names the line in the class.
+                if not s.is_argument:
+                    name += ":%d" % s.line
                 n = seen[name] = seen.get(name, 0) + 1
                 # What is declared below, or initialized now, has no value yet.
                 if s.is_argument or s.line < line:
@@ -119,12 +125,15 @@ else:
 gdb.execute("run > /dev/null 2>&1 < /dev/null", to_string=True)
 if not is_call:
     gdb.execute("delete", to_string=True)
-    gdb.execute("awatch -location check_marker_value", to_string=True)
+    gdb.execute("watch -location check_marker_value", to_string=True)
     gdb.execute("continue", to_string=True)
-for stop in range(LIMIT):
+for stop in range(LIMIT if is_call else 2 * LIMIT):
     if not gdb.selected_inferior().pid:
         break
     number = int(gdb.parse_and_eval("number" if is_call else "check_marker_value"))
+    if number == -1:
+        gdb.execute("continue", to_string=True)
+        continue
     f = gdb.newest_frame()
     out.write(json.dumps([number, frames(f.older() if is_call else f)]) + "\n")
     gdb.execute("continue", to_string=True)
@@ -143,7 +152,8 @@ def places(node, out):
     if not isinstance(node, dict):
         return
     kind = node.get("kind", "")
-    if node.get("constexpr") or node.get("consteval"):
+    # The statements of functions that the compiler defines are at the name of the class.
+    if any(node.get(k) for k in ("constexpr", "consteval", "isImplicit", "explicitlyDefaulted")):
         return
     if kind == "CompoundStmt":
         for child in node.get("inner", []):
@@ -174,7 +184,11 @@ def instrument(args, path, work, is_cxx):
         declaration = "extern %svolatile int check_marker_value;" % ('"C" ' if is_cxx else "")
     parts, last = [(declaration + "\n").encode()], 0
     for number, offset in enumerate(sorted(offsets), 1):
-        text = "\n%s(%d);\n" % (MARKER, number) if args.kind == "call" else "\ncheck_marker_value = %d;\n" % number
+        # A watchpoint stops behind a store. The second one keeps that place apart from the one behind the statement if
+        # this has no instructions.
+        text = "\n%s(%d);\n" % (MARKER, number)
+        if args.kind == "store":
+            text = "\ncheck_marker_value = %d; check_marker_value = -1;\n" % number
         parts += [data[last:offset], text.encode()]
         last = offset
     parts.append(data[last:])
@@ -229,6 +243,8 @@ def compare(zero, pattern, value, where, result):
         result.counts["unknown"] += 1
     elif zero == value:
         result.counts["right"] += 1
+    elif ": &" in where:
+        result.counts["old behind a reference"] += 1
     else:
         result.counts["wrong"] += 1
         result.wrong.append((where, zero, value))
@@ -260,6 +276,9 @@ def check(args, path):
             if not runs[-1]:
                 result.counts["skipped: " + (name if source else "instrument")] += 1
                 return path, result
+        # The reference calls functions of the library that the compiler may inline.
+        reached = {s[0] for s in runs[0]}
+        runs[2] = [s for s in runs[2] if s[0] in reached]
         for i, (zero, pattern, tested) in enumerate(zip(*runs)):
             if not zero[0] == pattern[0] == tested[0]:
                 # The way of the program depends on a variable that is not initialized, or a marker was removed.
@@ -267,6 +286,8 @@ def check(args, path):
                 break
             result.counts["stops"] += 1
             for a, b, c in pair_frames([zero[1], pattern[1], tested[1]]):
+                if a[0] == "globals" and args.kind == "store":
+                    continue
                 b, c = dict(b[1]), dict(c[1])
                 for name, value in a[1]:
                     if name not in c:
