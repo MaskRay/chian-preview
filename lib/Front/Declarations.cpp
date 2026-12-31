@@ -837,7 +837,8 @@ bool Declarations::enterOutline(Cx &cx, const FunctionTree &t) {
     if (!owner)
       return false;
     cx.env = owner->inner;
-    if (!t.isStaticMember())
+    // The type is still null while its parameters are read.
+    if (t.type && !t.isStaticMember())
       cx.this_type = u.types.pointerTo(owner->type.with(t.type->function->quals));
   }
   Env *const env = u.arena.create<Env>(Env::OfFrame);
