@@ -641,8 +641,10 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
     return cx.failed() ? Bad : cx.fail(loc, "cannot allocate an object of type '" + u.print(type) + "'");
   info.type = type;
   if (is_array) {
-    count = contextualInteger(cx, count);
     // C++14: it is converted.
+    count = u.since(LangOptions::CXX14) && count != Bad && cx.typeOf(count)->isRecord()
+                ? u.init.convertCopy(cx, u.types.sizeType(), count, "converting to", cx.locOf(count))
+                : contextualInteger(cx, count);
     if (count != Bad && cx.typeOf(count)->isFloat() && u.since(LangOptions::CXX14))
       count = u.nodes.cast(cx, count, u.types.sizeType());
     if (count == Bad)

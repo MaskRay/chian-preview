@@ -228,3 +228,16 @@ void f(Number n, ToFromInt t, int i) {
   (void)(FromInt &&)t;
 }
 } // namespace casts_to_references
+namespace sizes {
+struct Several {
+  operator int() const;
+  operator long() const;
+};
+struct Any {
+  template <class T> operator T() const;
+};
+void f(Several s, Any a) {
+  new int[s]; // expected-error {{ambiguous}}
+  new int[a];
+}
+} // namespace sizes
