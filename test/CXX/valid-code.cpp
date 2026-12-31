@@ -1526,6 +1526,21 @@ void addresses() {
   address<&d.q>(), address<&gm[1][2]>(), address<gm[0]>(), reference<ga[2]>(), rows<gm>(), rows<gm + 1>();
 }
 } // namespace addresses_in_names
+// The operands of a hint are constants, not only literals.
+namespace prefetch_operands {
+struct Opts {
+  int write, locality;
+};
+constexpr Opts near{0, 3};
+constexpr int level() { return 2; }
+template <const Opts &K> void line(const void *p) { __builtin_prefetch(p, K.write, K.locality); }
+int t() {
+  int x = 5;
+  line<near>(&x);
+  __builtin_prefetch(&x, near.write, level());
+  return x;
+}
+} // namespace prefetch_operands
 int main() {
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
@@ -1580,6 +1595,7 @@ int main() {
   CHECK(arrays_without_elements::t() == 3);
   CHECK(storage_in_front_of_types::t() == 4);
   CHECK(inherited_variadic::t() == 34123578);
+  CHECK(prefetch_operands::t() == 5);
   addresses_in_names::addresses();
   return fails;
 }

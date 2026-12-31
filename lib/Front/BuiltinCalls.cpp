@@ -816,6 +816,12 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
         return u.nodes.add(cx, NodeKind::Comma, result, loc, u.nodes.toVoid(cx, args[0]),
                            builtinNode(cx, id, result, args, loc));
       break;
+    // The lowering wants literals, also for "o.locality" of a constant object.
+    case Builtin::prefetch:
+      for (size_t i = 1; i < args.size(); ++i)
+        if (__int128 value; u.constants.foldedInteger(cx, args[i], value))
+          args[i] = u.nodes.constant(cx, value, int_type, loc);
+      break;
     // Hints: the operands are not evaluated.
     case Builtin::assume:
     case Builtin::assume_dereferenceable:
