@@ -1192,6 +1192,7 @@ bool Declarations::typed(Var &v) {
     const bool is_const = !type->isReference() && Classes::isTopConst(type) && !type.isVolatile();
     const bool is_internal =
         spec.storage == Storage::Static || (Classes::isInternalScope(v.scope) && !spec.is_extern_c) ||
+        (spec.is_constexpr && !u.options.lang.isCXX()) ||
         (u.options.lang.isCXX() && is_const && !v.tmpl && spec.storage != Storage::Extern && !spec.is_inline);
     v.linkage = is_internal ? Linkage::Internal : Linkage::External;
     v.attrs.visibility = is_internal ? 0 : t.visibility.symbols;

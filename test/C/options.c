@@ -1,5 +1,6 @@
 // Options that change the meaning of code, and those that lamvil leaves to clang.
 // RUN: lamvil -fno-clang -O1 -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,NSW
+// RUN: lamvil -fno-clang -std=c23 -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=C23
 // RUN: lamvil -fno-clang -O1 -fwrapv -emit-llvm %s -o - | FileCheck %s --check-prefixes=CHECK,WRAP
 // RUN: lamvil -fno-clang -O2 -fno-inline -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NOINLINE --implicit-check-not=always
 // RUN: lamvil -E -dM -O2 -fno-inline %s | grep '__NO_INLINE__ 1'
@@ -25,6 +26,14 @@
 // FAST: stats	front end: -ffast-math	1
 // FINAL: options.c: -ffast-math is not supported yet
 // M32: error: -m32 is not supported yet
+#if __STDC_VERSION__ >= 202311
+// Internal, unlike a const variable.
+// C23-DAG: r constant
+// C23-DAG: R variable
+constexpr int constant = 1;
+const int variable = 2;
+const int *constants[] = {&constant, &variable};
+#endif
 // CHECK-LABEL: @add(
 // NSW:  add nsw i32
 // WRAP: add i32
