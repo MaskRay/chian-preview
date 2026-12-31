@@ -67,3 +67,31 @@ Three without_braces{1, 2, 3}; // expected-error {{no viable constructor or dedu
 OuterOfTwo elided{1, 2, 3}; // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'OuterOfTwo'}}
 CharPair string_as_element{"ab", 1}; // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'CharPair'}}
 } // namespace aggregates_with_arrays
+
+// The result of a guide gives the arguments of an alias, before their default arguments.
+namespace guides_and_default_arguments {
+template <class T> struct Fixed {
+  template <class V> Fixed(V);
+};
+template <class T> Fixed(T) -> Fixed<long>;
+template <class T> struct Pointer {
+  template <class V> Pointer(V);
+};
+template <class T> Pointer(T) -> Pointer<T *>;
+template <class T, class U = short> struct Two {
+  template <class V> Two(V);
+};
+template <class T> Two(T) -> Two<T, T>;
+template <class T, class U = short> struct Unknown {};
+template <class T, class U = int> Unknown(T) -> Unknown<U, T>;
+template <class T = int> using AliasOfFixed = Fixed<T>;
+template <class T = int> using AliasOfPointer = Pointer<T>;
+template <class T = int, class U = int> using Swapped = Two<U, T>;
+template <class T, class U = char> using WithoutDefault = Unknown<T, U>;
+template <class T, class U> constexpr bool is_same = false;
+template <class T> constexpr bool is_same<T, T> = true;
+static_assert(is_same<decltype(AliasOfFixed('a')), Fixed<long>>);
+static_assert(is_same<decltype(AliasOfPointer('a')), Pointer<char *>>);
+static_assert(is_same<decltype(Swapped('a')), Two<char, char>>);
+WithoutDefault unknown('a'); // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'WithoutDefault'}}
+} // namespace guides_and_default_arguments

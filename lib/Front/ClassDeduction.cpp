@@ -405,6 +405,15 @@ static bool isInstanceOf(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, QualT
   return own && own->canonical == type->canonical;
 }
 
+// Deduces from each argument that has a counterpart, also from those behind one that does not fit.
+static void matchEach(Deducer &d, std::span<const TemplateArg> pattern, std::span<const TemplateArg> args) {
+  auto is_single = [](const TemplateArg &a) { return a.kind != TemplateArg::Pack && !a.is_expansion; };
+  size_t i = 0;
+  for (; i != std::min(pattern.size(), args.size()) && is_single(pattern[i]) && is_single(args[i]); ++i)
+    d.matchList(pattern.subspan(i, 1), args.subspan(i, 1));
+  d.matchList(pattern.subspan(i), args.subspan(i));
+}
+
 // [over.match.class.deduct]/3: the function of a guide of the program for the alias `t` of `pattern`, whose arguments
 // the parameters take: A(T) -> A<T> has the parameter const T for "template <class T> using L = A<const T>".
 // False if the arguments do not tell those of the alias.
@@ -415,7 +424,7 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
       made->isRecord() && made->record->instance ? made->record->instance->args : made->args;
   Deducer given(u, cx, guide.params);
   given.is_ordering = true;
-  given.matchList(made_args, pattern->args);
+  matchEach(given, made_args, pattern->args);
   // Of A<const T...>, the last element of a pack is an expansion again.
   std::span<const TemplateArg> last = pattern->args;
   while (!last.empty() && last.back().kind == TemplateArg::Pack)
@@ -442,6 +451,25 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
   Deducer d(u, cx, params), own(u, cx, guide.params);
   if (!f || !d.matchCall(*f, args))
     return true;
+  // What the result of the guide says about the parameters of the alias goes before their default arguments.
+  Deducer made_for(u, cx, t.params);
+  made_for.is_ordering = true;
+  matchEach(made_for, pattern->args, made_args);
+  for (size_t i = 0; i != count; ++i) {
+    const TemplateArg &arg = made_for.slots[i].arg;
+    if (params[i].is_pack || d.slots[i].arg.kind != TemplateArg::None || arg.kind == TemplateArg::None)
+      continue;
+    if (!arg.isDependent()) {
+      d.slots[i].arg = arg;
+      continue;
+    }
+    // A parameter of the guide stands for that of the alias only if the first is known as the second.
+    const size_t place = std::ranges::find(guide.own->args, arg) - guide.own->args.begin();
+    if (place >= known.size() || !(known[place] == t.own->args[i]))
+      return false;
+    if (!u.templates.hasDefault(t, i))
+      return true;
+  }
   for (size_t i = 0; i != count; ++i)
     if (!d.isComplete(i) ||
         (!params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None && !u.templates.hasDefault(t, i)))
