@@ -107,3 +107,10 @@ template <class T> void untagged_too();
 template <> TAG("A") void untagged_too<int>(); // expected-error {{cannot add 'abi_tag' attribute in a redeclaration}}
 template <class T> struct AnyTag;
 template <> struct TAG("A") AnyTag<int> {};
+// Priorities are integers.
+enum class Scoped { A = 200 };
+enum Unscoped { B = 200 };
+template <int N> struct Priority { __attribute__((constructor(N))) static void f() {} };
+__attribute__((constructor(B), destructor(true + 200))) void c1();
+__attribute__((constructor(Scoped::A))) void c2(); // expected-error {{'constructor' attribute requires an integer constant}}
+__attribute__((destructor(Scoped::A))) void c3(); // expected-error {{'destructor' attribute requires an integer constant}}

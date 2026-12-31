@@ -760,6 +760,17 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     __int128 value = 0;
     return !t.args.empty() && u.exprs.constant(cx, *t.args[0], value, "the argument of an attribute") ? value : 0;
   };
+  auto priority = [&]() -> uint64_t {
+    if (!t.args.empty() && !Expressions::isDependent(cx, t.mask)) {
+      const NodeId e = u.exprs.check(cx.unevaluated(), *t.args[0]);
+      if (e == Bad)
+        return 0;
+      const QualType type = cx.typeOf(e);
+      if (!type->isInteger() || (type->isEnum() && type->enumeration->is_scoped))
+        return cx.fail(loc, "'" + std::string(name) + "' attribute requires an integer constant"), 0;
+    }
+    return number();
+  };
   auto text = [&](size_t i = 0) -> std::string_view {
     std::string s;
     if (i >= t.args.size() || !u.exprs.text(cx, *t.args[i], s))
@@ -843,17 +854,20 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     a.is_constructor |= is_constructor;
     a.is_destructor |= !is_constructor;
     if (!t.args.empty())
-      (is_constructor ? a.constructor_priority : a.destructor_priority) = number();
+      (is_constructor ? a.constructor_priority : a.destructor_priority) = priority();
   } else if (name == "init_priority") {
-    a.init_priority = number();
+    a.init_priority = priority();
     if (a.init_priority > 65535)
       cx.fail(loc, "the priority is not between 0 and 65535");
   } else if (name == "visibility") {
     const std::string_view v = text();
+    const uint8_t before = a.own_visibility;
     a.visibility = v == "default" ? 1 : v == "internal" || v == "hidden" ? 3 : v == "protected" ? 4 : 0;
     a.own_visibility = a.visibility;
     if (!a.visibility && !cx.failed())
       cx.fail(loc, "unknown visibility");
+    if (before && a.visibility && before != a.visibility)
+      cx.fail(loc, "visibility does not match previous declaration");
   } else if (name == "tls_model") {
     const std::string_view v = text();
     a.tls_model = v == "global-dynamic"  ? TLSKind::GeneralDynamic
@@ -861,13 +875,10 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
                   : v == "initial-exec"  ? TLSKind::InitialExec
                   : v == "local-exec"    ? TLSKind::LocalExec
                                          : TLSKind::None;
-    const uint8_t before = a.own_visibility;
     if (a.tls_model == TLSKind::None && !cx.failed())
       cx.fail(loc, "unknown tls_model");
   } else if (name == "target") {
     a.is_target = true;
-    if (before && a.visibility && before != a.visibility)
-      cx.fail(loc, "visibility does not match previous declaration");
     if (const std::string_view target = text(); target == "default")
       cx.unsupported(loc, "several versions of a function");
     else
