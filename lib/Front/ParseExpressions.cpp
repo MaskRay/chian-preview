@@ -890,8 +890,14 @@ ExprTree *Parser::parseParenthesized() {
   const Token *const first = t;
   if (peek().is(Tok::LBrace)) {
     next();
-    if (!function)
-      return fail(first, "statement expression not allowed at file scope");
+    // Also the parameters of a function, unless a body is around them.
+    if (!body) {
+      find(first, "statement expression not allowed at file scope");
+      if (is_failed)
+        return nullptr;
+      t = after(first);
+      return invalidTree(first);
+    }
     const InBrackets brackets(*this);
     const unsigned num_errors = u.diags.num_earlier;
     // Nothing can expand it, also in a lambda.

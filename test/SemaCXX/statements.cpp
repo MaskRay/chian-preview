@@ -270,3 +270,18 @@ void local_vla_in_class() {
   };
   X *fp(); // expected-error {{function declaration cannot have variably modified type}}
 }
+
+// The parameters of a function are not in its body, unless a body is around them.
+namespace statement_expressions_in_headers {
+void bound(int (&a)[({ 1; })]); // expected-error {{statement expression not allowed at file scope}}
+void type(__typeof__(({ 1; })) x); // expected-error {{statement expression not allowed at file scope}}
+void spec() noexcept(({ true; })); // expected-error {{statement expression not allowed at file scope}}
+auto lambda = [](int a[({ 1; })]) {}; // expected-error {{statement expression not allowed at file scope}}
+struct S {
+  int v;
+  S() : v(({ 1; })) {}
+};
+void local(int n) {
+  void inner(int (&)[({ 1; })]);
+}
+} // namespace statement_expressions_in_headers
