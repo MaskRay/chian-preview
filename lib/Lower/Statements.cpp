@@ -524,7 +524,11 @@ void FunctionLowering::assembly(const AsmStatement &s) {
           sizeOf(type) > std::max<uint64_t>(8, a.operands[tied].size))
         return refuse("constraint '" + std::string(c) + "'");
       a.operands[tied].is_read = true;
-      store(place_of(tied, type), scalar(i.value));
+      const Place slot = place_of(tied, type);
+      // The instruction reads as much as the output has.
+      if (sizeOf(type) < a.operands[tied].size)
+        storeValue(integer(l.i64, 0), materialize(slot.address), 8);
+      store(slot, scalar(i.value));
       a.operands.push_back({.kind = Operand::Tied, .size = uint32_t(sizeOf(type)), .value = tied});
       continue;
     }

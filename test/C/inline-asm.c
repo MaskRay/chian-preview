@@ -36,6 +36,10 @@ NOINLINE int ranges(const u64 *bits) {
   return BIT("Jr", 63L) | BIT("Jr", 70L) << 1 | BIT("Kr", 127L) << 2 | BIT("rK", -128L) << 3 | BIT("rN", 256L) << 4 |
          BIT("Ir", -1L) << 5 | BIT("er", 64L) << 6 | BIT("Or", 128L) << 7 | BIT("Mr", 65L) << 8 | BIT("rI", 5L) << 9;
 }
+// An input that is smaller than the output it is tied to gets zeros above.
+NOINLINE long tied(signed char x) { long r; __asm__("nop" : "=r"(r) : "0"(x)); return r; }
+NOINLINE int tied_by_name(short x) { int r; __asm__("nop" : "=a"(r) : "a"(x)); return r; }
+NOINLINE void fill(void) { volatile long l[40]; for (int i = 0; i < 40; ++i) l[i] = -1; }
 NOINLINE long wide(void) { long r; __asm__("movabsq $0x123456789abcdef, %0" : "=r"(r)); return r; }
 NOINLINE long nops(long x) { __asm__(".byte 0x90, 0x48; .byte 0x0f, 0xc8" : "+a"(x)); return x; }
 // Vectors.
@@ -98,6 +102,10 @@ int main(void) {
   float z = 1.5;
   double r = root(2.25, &z);
   printf("%ld %d %d %lx %lx %g %g\n", loop(100), absolute(-42), constant(3), wide(), nops(0x1122334455667788), r, z);
+  fill();
+  long low = tied(-1);
+  fill();
+  printf("%lx %x\n", low, tied_by_name(-2));
   u64 bits[8] = {1UL << 63, 1UL << 5, 1UL << 6 | 2, 1, 0, 1, 0};
   printf("%x\n", ranges(bits));
   printf("%lx %ld %d %d\n", clobbers(1, 2, 3, 4, 5.5), across(1, 2, 3, 4), many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), hide());
