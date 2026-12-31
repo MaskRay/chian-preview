@@ -39,6 +39,46 @@ exit:
   ret i64 %t
 }
 
+; The search for a string by Knuth, Morris and Pratt has a loop inside.
+; CHECK-LABEL: @kmp
+; CHECK-NOT:     select
+; CHECK:         ret
+define i32 @kmp(ptr %0, ptr %1, ptr %2, i64 %3) {
+  br label %loop
+loop:
+  %k = phi i32 [ 0, %4 ], [ %k3, %last ]
+  %i = phi i64 [ 0, %4 ], [ %i1, %last ]
+  %p = getelementptr i8, ptr %0, i64 %i
+  %c = load i8, ptr %p
+  br label %while
+while:
+  %j = phi i32 [ %k, %loop ], [ %j1, %back ]
+  %more = icmp sgt i32 %j, 0
+  br i1 %more, label %test, label %last
+test:
+  %jl = zext i32 %j to i64
+  %q = getelementptr i8, ptr %1, i64 %jl
+  %d = load i8, ptr %q
+  %same = icmp eq i8 %c, %d
+  br i1 %same, label %last, label %back
+back:
+  %r = getelementptr i32, ptr %2, i64 %jl
+  %j1 = load i32, ptr %r
+  br label %while
+last:
+  %js = sext i32 %j to i64
+  %q2 = getelementptr i8, ptr %1, i64 %js
+  %d2 = load i8, ptr %q2
+  %same2 = icmp eq i8 %c, %d2
+  %next = add i32 %j, 1
+  %k3 = select i1 %same2, i32 %next, i32 %j
+  %i1 = add i64 %i, 1
+  %end = icmp eq i64 %i1, %3
+  br i1 %end, label %exit, label %loop
+exit:
+  ret i32 %k3
+}
+
 ; A binary search goes either way equally often.
 ; CHECK-LABEL: @search
 ; CHECK:         select

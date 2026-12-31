@@ -879,8 +879,9 @@ public:
   void run(Func &f);
 };
 
-// Selects in an innermost loop become branches if their condition comes late: a CPU that predicts the branch goes on
-// with the value, while a select waits, and the next round of the loop with it.
+// Selects in a loop become branches if their condition comes late: a CPU that predicts the branch goes on with the
+// value, while a select waits, and the next round of the loop with it. Loops with more than one level inside are not
+// looked at, so that the time stays linear.
 class ConvertSelects : Pass {
   static constexpr unsigned min_gain = 4, misprediction = 14;
   // The longest chain of dependent ops up to an op: with selects, and with predicted branches.

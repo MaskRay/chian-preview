@@ -71,7 +71,8 @@ bool ConvertSelects::isBisection(const Func &f, OpId op) const {
 static unsigned predictedDepth(unsigned a, unsigned b) { return (3 * std::max(a, b) + std::min(a, b) + 3) / 4; }
 
 // Whether the loop with the blocks `body` gets shorter with branches in place of its selects. This is what LLVM's
-// X86CmovConversion compares: the longest chain of dependent ops in the first round and the first two.
+// X86CmovConversion compares: the longest chain of dependent ops in the first round and the first two. LLVM asks that
+// the chain grows by half as much from one round to the next, but that misses loops with another one inside.
 bool ConvertSelects::isWorthIt(const Func &f) {
   Depth longest[2];
   in_cycle = 0;
@@ -103,7 +104,7 @@ bool ConvertSelects::isWorthIt(const Func &f) {
   const unsigned first = longest[0].now - longest[0].predicted, both = longest[1].now - longest[1].predicted;
   if (both < min_gain || both < first || 8 * both < longest[both != first].now)
     return false;
-  return both == first || 2 * (both - first) >= longest[1].now - longest[0].now;
+  return both == first || 4 * (both - first) >= longest[1].now - longest[0].now;
 }
 
 // Whether waiting for the condition of the select `op` costs more than a branch that is mispredicted one time in four,
@@ -148,19 +149,20 @@ void ConvertSelects::run(Func &f) {
     return;
   dt.compute(f);
   li.require(f, dt);
-  Vec<bool> is_innermost;
-  is_innermost.assign(temp, li.loops.size(), true);
-  for (const LoopInfo::Loop &loop : li.loops)
-    if (loop.parent != LoopInfo::none)
-      is_innermost[loop.parent] = false;
-  // The blocks of these loops, one loop after the other.
+  // How many levels of loops are inside of each.
+  Vec<uint32_t> height;
+  height.assign(temp, li.loops.size(), 0);
+  for (uint32_t i = 0; i != li.loops.size(); ++i)
+    if (const uint32_t parent = li.loops[i].parent; parent != LoopInfo::none)
+      height[parent] = std::max(height[parent], height[i] + 1);
+  // The blocks of loops with at most one level inside, one loop after the other.
   struct Block {
     uint32_t loop, number;
     auto operator<=>(const Block &) const = default;
   };
   Vec<Block> blocks;
   for (uint32_t n = 0; n != dt.rpo.size(); ++n)
-    if (const uint32_t loop = li.loop_of[n]; loop != LoopInfo::none && is_innermost[loop])
+    for (uint32_t loop = li.loop_of[n]; loop != LoopInfo::none && height[loop] <= 1; loop = li.loops[loop].parent)
       blocks.push(temp, {loop, n});
   std::ranges::sort(blocks);
   depths.assign(temp, f.numOps(), {});
@@ -184,7 +186,8 @@ void ConvertSelects::run(Func &f) {
     uint32_t kept = num_chosen;
     if (isWorthIt(f))
       for (uint32_t i = num_chosen; i != chosen.size(); ++i)
-        if (i - num_chosen < 64 && in_cycle >> (i - num_chosen) & 1 && isLate(f, chosen[i]))
+        if (i - num_chosen < 64 && in_cycle >> (i - num_chosen) & 1 && isLate(f, chosen[i]) &&
+            li.loop_of[dt.number[f[chosen[i]].block]] == from->loop)
           chosen[kept++] = chosen[i];
     chosen.shrink(kept);
     // What another loop uses of this one is there from the start.
