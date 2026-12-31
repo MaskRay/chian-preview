@@ -109,6 +109,8 @@ bool MergeBlocks::run(Func &f) {
       kept = &e;
       continue;
     }
+    for (OpId a = f.first(kept->block), b = f.first(e.block); a != OpId::None; a = f.next(a), b = f.next(b))
+      f.attachments[a].loc = f.mergeLocs(f.attachments[a].loc, f.attachments[b].loc);
     if (f.hasRecords())
       for (BlockId b : {kept->block, e.block})
         forgetVariables(f, b, kept->block);
