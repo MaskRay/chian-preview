@@ -39,7 +39,7 @@ X86DirectCodeGen::Addr X86DirectCodeGen::symbolAddress(uint32_t symbol, int64_t 
   if (!s.is_dso_local)
     a.mem.reloc = Reloc::REX_GOTPCRELX;
   a.mem.disp = 0;
-  e.inst(s.is_dso_local ? x86::LEA : x86::MOVrm, 8, r, a.mem);
+  s.is_dso_local ? lea(r, a.mem) : e.inst(x86::MOVrm, 8, r, a.mem);
   if (!isInt32(offset)) {
     RegLock d = allocGP();
     e.movImm(d, offset);

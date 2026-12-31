@@ -119,7 +119,10 @@ void Test::run() {
 
   CFGInfo cfg(f);
   FunctionCode out;
-  if (std::string reason = X86Generator().emit(MFunction(), f, cfg, FunctionInfo(), out); !reason.empty())
+  const ModuleInfo m;
+  MFunction in;
+  in.module = &m;
+  if (std::string reason = X86Generator().emit(in, f, cfg, FunctionInfo(), out); !reason.empty())
     puts(reason.c_str());
   std::vector<uint32_t> offsets(lines.size() + 2);
   for (const CodeEvent &x : out.events)

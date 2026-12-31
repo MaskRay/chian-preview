@@ -109,6 +109,9 @@ public:
   void imulImm(unsigned size, Reg dst, Reg src, int64_t imm);
   // The shortest instruction that sets all 64 bits; 0 changes the flags.
   void movImm(Reg dst, uint64_t imm);
+  // `dst` = the address of `m`. With fixed addresses that of a symbol is an immediate, which is shorter. A linker needs
+  // that also to give a function of a shared library the same address in all files.
+  void lea(Reg dst, const Mem &m, bool has_fixed_addresses);
   void setcc(CC c, Reg dst);
   void cmov(CC c, unsigned size, Reg dst, Reg src);
   void cmov(CC c, unsigned size, Reg dst, const Mem &src);

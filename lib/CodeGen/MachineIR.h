@@ -114,7 +114,6 @@ struct MFunction : EHTables {
   OwnedVec<uint32_t> table_blocks;
   // Physical registers with arguments.
   OwnedVec<Reg> live_ins;
-  // Of the INLINE_ASM instructions.
   const ModuleInfo *module = nullptr;
   // The symbol of __tls_get_addr, if there is a TLS_addr64.
   uint32_t tls_get_addr = 0;

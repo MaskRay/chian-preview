@@ -241,6 +241,17 @@ void X86Encoder::movImm(Reg dst, uint64_t imm) {
   end(p + (is_wide ? 8 : 4));
 }
 
+void X86Encoder::lea(Reg dst, const Mem &m, bool has_fixed_addresses) {
+  if (!has_fixed_addresses || m.reloc != Reloc::PC32 || m.disp < 0)
+    return inst(x86::LEA, 8, dst, m);
+  uint8_t *p = begin();
+  if (dst >> 3)
+    *p++ = 0x41;
+  *p++ = 0xb8 | (dst & 7);
+  fixups.push({uint32_t(p - code.begin()), m.symbol, m.disp, Reloc::Abs32});
+  end(write32(p, 0));
+}
+
 static X86Inst withCC(uint8_t byte, CC c, X86Form form) { return {form, 0, 1, uint8_t(byte | uint8_t(c)), 0}; }
 
 void X86Encoder::setcc(CC c, Reg dst) {

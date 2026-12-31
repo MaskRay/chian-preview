@@ -446,10 +446,14 @@ void X86Emitter::emit(const Operation &op) {
       return e.alu(AluOp::XOR, 4, regOf(*op.results[0]), regOf(*op.results[0]));
     break;
   case MOpcode::LEA64_32r:
-  case MOpcode::LEA64r:
     if (shrinkLea(op))
       return;
     break;
+  case MOpcode::LEA64r:
+    if (!shrinkLea(op))
+      e.lea(regOf(*op.results[0]), memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address),
+            in.module->target.has_fixed_addresses);
+    return;
   case MOpcode::SETCC32r:
     return e.setcc(CC(op.props[0].condition_code & 15), regOf(*op.results[0]));
   case MOpcode::VASTART_SAVE_XMM_REGS:

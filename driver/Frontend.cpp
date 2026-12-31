@@ -651,6 +651,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   }
 
   m.target = options.target;
+  m.target.has_fixed_addresses = !options.lowering.pic_level;
   hir::Lowering lowering(arena, m, functions, options.lowering, sources);
   // The regions of the pragmas are not known.
   const hir::WarningOptions warning_options =

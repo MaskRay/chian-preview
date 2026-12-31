@@ -64,7 +64,7 @@ bool X86DirectCodeGen::storeImm(int64_t imm, PartTy ty, const Mem &a) {
 void X86DirectCodeGen::lea(Reg dst, const Mem &a) {
   if (a.base != RIP && !a.disp && a.index == NoReg)
     return move(dst, a.base);
-  e.inst(x86::LEA, 8, dst, a);
+  e.lea(dst, a, m.target.has_fixed_addresses);
 }
 
 void X86DirectCodeGen::move(Reg dst, Reg src) {

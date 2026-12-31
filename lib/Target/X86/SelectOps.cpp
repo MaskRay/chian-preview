@@ -1955,7 +1955,6 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     if (a.text.empty())
       return;
     out->has_calls = true;
-    out->module = &m;
     const MMem block = address(args[0], a.blockSize(), 4, /*is_volatile=*/true);
     return emit(MOpcode::INLINE_ASM, {mem(block), imm(call.assembly)});
   }

@@ -728,6 +728,7 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
   weights.compute(*f, m);
 
   const ABIInfo &abi = m.abis[info->abi];
+  out->module = &m;
   out->is_vararg = abi.is_vararg;
   for (uint32_t a = 0; a != std::min(f->num_args, abi.num_params); ++a)
     if (m.params[abi.first_param + a].is_sret)

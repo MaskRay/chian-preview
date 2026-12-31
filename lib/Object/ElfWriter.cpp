@@ -96,7 +96,7 @@ void ElfWriter::useSectionSymbol(Fixup &x) const {
   const Symbol &s = symbols[x.symbol];
   // GOT entries and TLS need a symbol.
   bool is_pc_relative = x.type == Reloc::PC32 || x.type == Reloc::PLT32;
-  if (!is_pc_relative && x.type != Reloc::Abs64)
+  if (!is_pc_relative && x.type != Reloc::Abs64 && x.type != Reloc::Abs32)
     return;
   if (!(isLocal(s) || (s.is_bound_locally && is_pc_relative)) || s.section >= common || s.type == STT_GNU_IFUNC ||
       s.type == STT_TLS)
