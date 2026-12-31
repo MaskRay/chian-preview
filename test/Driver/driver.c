@@ -30,7 +30,7 @@
 // LIBCXX: lamvil: error: a.c: -stdlib is not supported yet
 // RUN: lamvil -fno-clang -c a.c -Xlinker
 // What turns sanitizers off asks for nothing.
-// RUN: lamvil -fno-clang -c a.c -fno-sanitize=all -fno-sanitize-recover=all -fno-sanitize-trap
+// RUN: lamvil -fno-clang -c a.c -fno-sanitize=all -fno-sanitize-recover=all -fno-sanitize-trap -fno-diagnostics-color
 
 // -fsyntax-only writes no object.
 // RUN: rm -f a.o && lamvil -fno-clang -fsyntax-only a.c && not ls a.o
