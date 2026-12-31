@@ -110,6 +110,8 @@ class Driver {
   int runClang() const;
   bool parseOwnOption(std::string_view arg);
   void parseOption(std::string_view arg, std::string_view value);
+  // The output of the source, also if it is only a part of the link.
+  std::string outputOf(size_t i, std::string_view extension) const;
   int preprocess();
   int compile(size_t i, const std::string &object);
   // Compiles in this process. Returns exit_unsupported if that is not possible.
@@ -145,6 +147,7 @@ static bool takesValue(std::string_view arg) {
                        "-MF",
                        "-MT",
                        "-MQ",
+                       "-MJ",
                        "-include",
                        "-imacros",
                        "-isystem",
@@ -212,6 +215,7 @@ static bool isClangOnly(std::string_view arg) {
                                "-mcmodel=",
                                "-Wa,",
                                "-Wp,",
+                               "-MJ",
                                "-Xassembler",
                                "-save-temps",
                                "--save-temps",
@@ -457,6 +461,17 @@ static std::string replaceExtension(std::string_view file, std::string_view exte
   return std::string(file) + std::string(extension);
 }
 
+// For -MD without -MF and -MT.
+static void setDefaultDeps(lamvil::FrontendOptions &options, const std::string &output) {
+  options.default_dep_target = output;
+  if (options.dep_file.empty())
+    options.dep_file = replaceExtension(output, ".d");
+}
+
+std::string Driver::outputOf(size_t i, std::string_view extension) const {
+  return output.empty() ? replaceExtension(sources[i].substr(sources[i].rfind('/') + 1), extension) : output;
+}
+
 int Driver::compileSource(size_t n, const std::string &object) {
   rewindInput();
   lamvil::Report report(sources[n], report_file);
@@ -491,9 +506,7 @@ int Driver::compileSource(size_t n, const std::string &object) {
     for (uint64_t key : result.checked_headers)
       table->add(key);
   };
-  options.default_dep_target = object;
-  if (options.dep_file.empty())
-    options.dep_file = replaceExtension(object, ".d");
+  setDefaultDeps(options, outputOf(n, ".o"));
   lamvil::Arena arena;
   lamvil::ModuleInfo m;
   std::vector<lamvil::Func> functions;
@@ -578,9 +591,9 @@ int Driver::compile(size_t i, const std::string &object) {
   args.insert(args.end(), {"-emit-llvm", "-Xclang", "-disable-llvm-passes", "-o", bitcode});
   // clang derives these from the output, which is not the one of the user.
   if (has_dep_output && !has_dep_file)
-    args.insert(args.end(), {"-MF", replaceExtension(object, ".d")});
+    args.insert(args.end(), {"-MF", replaceExtension(outputOf(i, ".o"), ".d")});
   if (has_dep_output && !has_dep_target)
-    args.insert(args.end(), {"-MQ", object});
+    args.insert(args.end(), {"-MQ", outputOf(i, ".o")});
   double ms;
   if (int code = runProcess(args, &ms))
     return code;
@@ -645,6 +658,7 @@ void Driver::reportFallbacks(const std::string &source, const std::string &messa
 
 int Driver::preprocess() {
   lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[0], target);
+  setDefaultDeps(options, outputOf(0, ".o"));
   lamvil::FrontendResult result = lamvil::preprocess(sources[0], output, !only_counts_tokens, options);
   if (!result.unsupported.empty()) {
     if (no_clang || only_counts_tokens)
@@ -687,12 +701,7 @@ int Driver::run() {
   if (only_checks) {
     if (sources.size() != 1 || (has_dep_output && !prints_references))
       return fall_back("-fsyntax-only with several files or -MD");
-    // The name of the object that is not written is in the dependencies of an index.
-    std::string object;
-    if (has_dep_output)
-      object = !output.empty() ? output
-                               : replaceExtension(std::string_view(sources[0]).substr(sources[0].rfind('/') + 1), ".o");
-    const int code = uses_clang ? exit_unsupported : compileSource(0, object);
+    const int code = uses_clang ? exit_unsupported : compileSource(0, "");
     return code == exit_unsupported ? runClang() : code;
   }
   if ((compile_only || emit_ir) && sources.size() > 1 && !output.empty())
@@ -707,11 +716,8 @@ int Driver::run() {
   Args link_args = clang_args;
   link_args[0] = linker;
   for (size_t i = 0; i != sources.size(); ++i) {
-    std::string object = output;
-    if (!compile_only && !emit_ir)
-      object = temp.add(std::to_string(i) + ".o");
-    else if (output.empty())
-      object = replaceExtension(std::string_view(sources[i]).substr(sources[i].rfind('/') + 1), emit_ir ? ".ll" : ".o");
+    const std::string object =
+        !compile_only && !emit_ir ? temp.add(std::to_string(i) + ".o") : outputOf(i, emit_ir ? ".ll" : ".o");
     int code = compile(i, object);
     // The bridge has counted this file and does not support it.
     if (code == exit_unsupported)

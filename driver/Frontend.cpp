@@ -477,7 +477,7 @@ static bool writeDependencies(const SourceManager &sources, const FrontendOption
   for (const SourceText *file : sources.entered())
     if (!(options.omits_system_deps && file->is_system))
       files.push_back(file->path);
-  std::string out = options.dep_targets + ":";
+  std::string out = options.dep_targets;
   auto add = [&](std::string_view file) {
     for (char ch : file) {
       if (ch == ' ' || ch == '#')
@@ -487,8 +487,9 @@ static bool writeDependencies(const SourceManager &sources, const FrontendOption
       out += ch;
     }
   };
-  if (options.dep_targets.empty())
-    out.insert(0, options.default_dep_target);
+  if (out.empty())
+    add(options.default_dep_target);
+  out += ':';
   for (std::string_view file : files)
     out += out.back() == ':' ? " " : " \\\n  ", add(file);
   out += '\n';

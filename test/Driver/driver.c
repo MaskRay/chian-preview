@@ -23,6 +23,14 @@
 // The dependency file names the output of the user.
 // RUN: lamvil -c -MD a.c -o x.o && FileCheck %s --check-prefix=DEP < x.d
 // DEP: x.o: a.c
+// Also if the object is only a step to the program, and for -E.
+// RUN: lamvil -fno-clang -MMD a.c b.o -o prog && FileCheck %s --check-prefix=PROG < prog.d
+// RUN: rm prog.d && lamvil -fclang -MMD a.c b.o -o prog && FileCheck %s --check-prefix=PROG < prog.d
+// PROG: prog: a.c
+// RUN: cp b.c 'b#.c' && lamvil -fno-clang -E -MMD 'b#.c' > /dev/null && FileCheck %s --check-prefix=HASH < 'b#.d'
+// HASH: b\#.o: b\#.c
+// RUN: lamvil -c -MJ y.json b.c && FileCheck %s --check-prefix=JSON < y.json
+// JSON: "file": "b.c"
 // Kbuild and distributions pass options of the preprocessor so.
 // RUN: lamvil -fno-clang -c -Wp,-MMD,y.d a.c -o x.o && FileCheck %s --check-prefix=DEP < y.d
 // RUN: lamvil -fno-clang -E -Wp,-Dsub=macro,-Dx=y b.c | FileCheck %s --check-prefix=MACROS
