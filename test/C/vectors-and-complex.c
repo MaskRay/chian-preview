@@ -24,6 +24,23 @@ static void statementExpressions(float a) {
   printf("%g %g %g %g %g %g %g\n", v[0], v[1], n[0], n[1], l[0], l[7], d);
 }
 
+// A number of the type of the elements is not promoted; a constant can be a variable.
+static int num_calls;
+static short next(void) { return ++num_calls; }
+static void numbers(unsigned char c, char d, float f) {
+  typedef unsigned char u16 __attribute__((vector_size(16)));
+  typedef short s8 __attribute__((vector_size(16)));
+  const int three = 3;
+  const double half = 0.5;
+  u16 u = {250, 1};
+  s8 s = {-300, 5, 7};
+  f2 v = {1, 2};
+  u += c, u *= three;
+  s -= next(), s <<= next(), s |= d, u <<= num_calls;
+  v *= f, v += half;
+  printf("%d %d %d %d %d %d %d %g %g\n", u[0], u[1], u[15], s[0], s[1], s[2], num_calls, v[0], v[1]);
+}
+
 // The second one is the imaginary part, an extension of clang.
 static _Complex double from_two = {1, 2};
 static struct { int a; _Complex double c; int b; } in_struct = {1, {2, 3}, 4};
@@ -67,6 +84,7 @@ static void largeElements(int c, long double a) {
 }
 
 int main() {
+  numbers(9, 64, 1.5f);
   statementExpressions(3);
   largeElements(0, 1.5L);
   largeElements(1, 1.5L);

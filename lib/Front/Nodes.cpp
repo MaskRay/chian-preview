@@ -945,7 +945,7 @@ bool Nodes::isElementOf(const Cx &cx, NodeId scalar, QualType vector) {
   if (from->isFloat() && to->isInteger())
     return sizeOf(from) == sizeOf(to);
   ConstantValue v;
-  const bool is_known = u.constants.evaluate(cx, cx.body(), scalar, v) && !v.isBase();
+  const bool is_known = u.constants.foldConst(cx, scalar, v) && !v.isBase();
   if (from->isFloat()) {
     const SoftFloat f(formatOf(from)), g(formatOf(to));
     return is_known
@@ -1564,6 +1564,13 @@ NodeId Nodes::compoundAssign(const Cx &cx, NodeKind op, NodeId a, NodeId b, Sour
   b = rvalue(cx, b);
   if (b == Bad)
     return Bad;
+  // A number gets the type of the elements, not a promotion. The count of a shift can have more bits than they.
+  const bool is_count = (op == NodeKind::Shl || op == NodeKind::Shr) && cx.typeOf(b)->isInteger();
+  if (cx.typeOf(a)->isVector() && !cx.typeOf(b)->isVector() && !is_count) {
+    if (NodeId vector = a; !matchVectors(cx, vector, b, loc))
+      return Bad;
+    b = cx.node(b).a;
+  }
   QualType type = cx.typeOf(a)->kind == TypeKind::Atomic ? cx.typeOf(a).element() : cx.typeOf(a);
   type = type.unqualified();
   NodeId old = opaque(cx, type, loc);
@@ -1576,7 +1583,7 @@ NodeId Nodes::compoundAssign(const Cx &cx, NodeKind op, NodeId a, NodeId b, Sour
     operand = b;
     right = opaque(cx, cx.typeOf(b), loc);
     if (QualType promoted = promotedType(cx, b);
-        cx.typeOf(b)->isInteger() && promoted->canonical != cx.typeOf(b)->canonical) {
+        cx.typeOf(b)->isInteger() && !type->isVector() && promoted->canonical != cx.typeOf(b)->canonical) {
       operand = cast(cx, b, promoted);
       cx.node(right).type = promoted;
     }
