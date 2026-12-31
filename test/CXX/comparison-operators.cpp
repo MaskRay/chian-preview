@@ -77,9 +77,22 @@ void test() {
 }
 } // namespace swapped
 
+// But the types of the parts find also those that are declared before its first use.
+namespace declared_before_use {
+struct M { template <class T> bool operator==(const T &) const { printf("template "); return true; } };
+struct S { M m; bool operator==(const S &) const = default; };
+struct Early { M m; bool operator==(const Early &) const = default; };
+static bool early(const Early &e) { return e == e; }
+struct Outside { M m; bool operator==(const Outside &) const; };
+inline bool Outside::operator==(const Outside &) const = default;
+bool operator==(const M &, M) { printf("function "); return true; }
+void test() { printf("%d ", S() == S()); printf("%d ", early({})); printf("%d\n", Outside() == Outside()); }
+} // namespace declared_before_use
+
 int main() {
   named_members::test();
   declared_later::test();
+  declared_before_use::test();
   nearer_base::test();
   swapped::test();
 }

@@ -456,6 +456,8 @@ struct Cx {
   uint32_t instance_depth = 0;
   // Declarations with a larger Symbol::order are not visible, unless an instance is made.
   uint32_t order = ~0u;
+  // In a defaulted comparison: `order` where it is used, up to which lookup by the types of arguments sees.
+  uint32_t order_of_use = 0;
   Bounds bounds = Bounds::Plain;
   // The operand of sizeof, decltype and the like.
   bool is_unevaluated = false;

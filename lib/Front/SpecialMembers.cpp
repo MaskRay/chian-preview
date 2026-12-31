@@ -669,18 +669,18 @@ void Classes::checkDefaultedComparison(const Cx &cx, const Function &f, SourceLo
   check_result();
 }
 
-bool Classes::comparesMembers(Function &f) {
+bool Classes::comparesMembers(Function &f, const Cx *use) {
   if (f.is_body_parsed || f.function_kind != FunctionKind::Operator)
     return true;
   Errors errors(u);
-  if (!synthesizeBody(as<Fn>(f), &errors))
+  if (!synthesizeBody(as<Fn>(f), &errors, use))
     f.is_deleted = true;
   return !f.is_deleted;
 }
 
 // The body of a comparison with "= default".
 bool Classes::compareMembers(const Cx &outer, Fn &f, SmallVector<NodeId> &statements) {
-  // Operators that are declared later are not found.
+  // Only the types of the parts find operators that are declared later.
   Cx cx = outer;
   const FunctionTree *const t = f.tree && f.tree->definition ? f.tree->definition : f.tree;
   if (const uint32_t order = t ? t->order : f.order)
@@ -859,7 +859,7 @@ bool Classes::compareMembers(const Cx &outer, Fn &f, SmallVector<NodeId> &statem
 // Bodies
 //===----------------------------------------------------------------------===//
 
-bool Classes::synthesizeBody(Fn &f, Errors *errors) {
+bool Classes::synthesizeBody(Fn &f, Errors *errors, const Cx *use) {
   if (f.parent && !u.decls.complete(as<Class>(*f.parent)))
     return false;
   f.is_body_parsed = f.is_body_pending = true;
@@ -869,7 +869,9 @@ bool Classes::synthesizeBody(Fn &f, Errors *errors) {
   auto body = std::make_unique<Body>();
   BodyState state{*body, &f};
   state.result_pattern = u.types.voidType();
-  const Cx cx = u.decls.contextOf(f, state, errors ? *errors : u.loud);
+  Cx cx = u.decls.contextOf(f, state, errors ? *errors : u.loud);
+  if (use)
+    cx.order_of_use = use->is_instance ? ~0u : std::max(use->order, use->order_of_use);
   if (body->scopes.empty())
     body->scopes.push({0, 0});
   f.end_loc = f.body_loc = f.loc;

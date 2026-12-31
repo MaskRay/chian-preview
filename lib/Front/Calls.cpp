@@ -63,7 +63,7 @@ bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *
   if (f.parent && Classes::isSpecialized(*f.parent))
     return cx.followTo(loc, "no member named '" + nameOf(f) + "' in '" + u.print(f.parent->type) + "'",
                        {nameOf(f), f.parent->type}, /*is_lookup=*/true);
-  if (f.is_deleted || (f.is_defaulted && f.special == SpecialMember::None && !u.classes.comparesMembers(f))) {
+  if (f.is_deleted || (f.is_defaulted && f.special == SpecialMember::None && !u.classes.comparesMembers(f, &cx))) {
     failDeleted(cx, f, loc);
     return false;
   }

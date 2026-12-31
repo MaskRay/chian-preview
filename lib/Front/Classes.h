@@ -95,7 +95,7 @@ struct Classes : Part {
   // "= default" outside of the class.
   void finishDefaultedLater(const Cx &cx, Function &f, SourceLoc loc);
   // Whether the parts have what a defaulted comparison needs; it is deleted otherwise. Makes the body.
-  bool comparesMembers(Function &f);
+  bool comparesMembers(Function &f, const Cx *use = nullptr);
   bool isDefaultedComparison(const Function &f);
   static std::string kindOfComparison(const Function &f);
   void checkDefaultedComparison(const Cx &cx, const Function &f, SourceLoc loc);
@@ -119,7 +119,7 @@ struct Classes : Part {
 
   // Bodies
   // Of a defaulted function, an inherited constructor or a function of a lambda. Errors go to u.loud, or to `errors`.
-  bool synthesizeBody(Fn &f, Errors *errors = nullptr);
+  bool synthesizeBody(Fn &f, Errors *errors = nullptr, const Cx *use = nullptr);
   NodeId thisPointer(const Cx &cx, SourceLoc loc);
   NodeId thisObject(const Cx &cx, SourceLoc loc);
   // All that a constructor does before its body. `other`: the object that an implicit constructor copies, or None.

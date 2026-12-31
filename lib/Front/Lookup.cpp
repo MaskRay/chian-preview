@@ -902,6 +902,6 @@ void Lookup::byArguments(const Cx &cx, const NameTree &name, std::span<const Nod
   byArguments(cx, name.id, args, cx.is_instance && !name.has_known_operands ? ~0u : name.order, out);
 }
 void Lookup::byArguments(const Cx &cx, const Identifier *id, std::span<const NodeId> args, Found &out) {
-  byArguments(cx, id, args, cx.is_instance ? ~0u : cx.order, out);
+  byArguments(cx, id, args, cx.is_instance ? ~0u : std::max(cx.order, cx.order_of_use), out);
 }
 } // namespace lamvil::front
