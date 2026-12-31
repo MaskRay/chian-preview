@@ -379,11 +379,14 @@ NodeId Statements::statementExpression(const Cx &cx, const StmtTree &block, Sour
     state.body.scopes.push({0, 0});
   NodeId value = NodeId::None, statements;
   const size_t first_node = cx.body().nodes.size();
+  // The full-expressions in it do not end the one around it.
+  const unsigned outer_temporaries = std::exchange(state.num_temporaries, 0);
   {
     const BlockScope scope(state);
     protect(state);
     statements = blockItems(cx, block, scope.number, &value);
   }
+  state.num_temporaries += outer_temporaries;
   if (statements == Bad)
     return Bad;
   if (value != NodeId::None) {
