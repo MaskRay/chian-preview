@@ -541,7 +541,10 @@ bool InitializerReader::split(size_t entry) {
   };
   if (object.is(NodeKind::CompoundLiteral) && cx.node(object.a).is(NodeKind::InitList)) {
     const std::span<const Init> own = cx.body().initsOf(cx.node(object.a));
-    parts.assign(own.begin(), own.end());
+    // The parts of another member of a union go.
+    const auto active = active_members.find({whole.offset, n.type->record});
+    if (own.empty() || !own[0].member || active == active_members.end() || active->second->index + 1 == own[0].member)
+      parts.assign(own.begin(), own.end());
   } else if (n.is(NodeKind::String)) {
     const std::span<const uint8_t> bytes = cx.body().strings[uint32_t(n.a)].bytes;
     const QualType element = n.type.element();
@@ -958,6 +961,9 @@ NodeId InitializerReader::read(QualType &type, const ExprTree &e, SourceLoc loc)
   if (entries.size() == 1 && !entries[0].bit_field && !entries[0].offset &&
       cx.typeOf(entries[0].value)->canonical == own->canonical)
     return entries[0].value;
+  if (const auto active = active_members.find({0, own->record}); active != active_members.end())
+    for (Init &i : entries)
+      i.member = active->second->index + 1;
   Body &body = cx.body();
   const uint32_t first = body.inits.extend(entries.size());
   std::copy(entries.begin(), entries.end(), body.inits.begin() + first);

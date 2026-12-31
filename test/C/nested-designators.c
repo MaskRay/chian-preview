@@ -67,6 +67,9 @@ int main(void) {
   // The value of an object around the union: no member of the union is known to be active.
   struct { union U u; } u = {{.b = {5, 6, 7}}};
   LOCAL(struct { __typeof__(u) u; int e; }, {.u.u.i = 1, .u = u, .u.u.b[1] = 9, 8});
+  // Of a compound literal it is.
+  TEST(struct UE, {.u = (union U){.b = {1, 2, 3}}, .u.i = 4, 5});
+  TEST(struct UE, {.u = (union U){.b = {1, 2, 3}}, .u.b[0] = 4, 5});
   // Bit-fields in the same byte.
   TEST(B3, {[0 ... 2].b = 3, 4, 5, [1].a = 2, [0 ... 1].c = 6, 7});
 #ifdef ONCE
