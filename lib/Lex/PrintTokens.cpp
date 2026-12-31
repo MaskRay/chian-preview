@@ -43,7 +43,7 @@ std::string printTokens(const SourceManager &sources, const OwnedVec<Token> &tok
   auto go_to = [&](SourceLoc loc) {
     if (loc >= line_begin && loc < line_end)
       return;
-    PresumedLoc p = sources.presumed(loc);
+    PresumedLoc p = sources.presumedAsWritten(loc);
     const bool is_in_system = sources.fileOf(loc).is_system;
     line_begin = loc - (p.column - 1);
     line_end = line_begin + sources.lineText(loc).size() + 1;

@@ -162,6 +162,10 @@ private:
 
   // With `record`: `name` means a macro at `loc`.
   void noteUse(const Identifier &name, SourceLoc loc);
+  // With `record`: an invocation of a function-like macro, from its name to the ")".
+  void noteInvocation(const Identifier &name, SourceLoc loc, SourceLoc end);
+  // With `record`: the place in the output of a token of a replacement that has the place `loc`.
+  SourceLoc noteArgument(SourceLoc loc);
 
   // Directives.cpp
   void directive(const Token &hash);

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Lex/Token.h"
+#include "Support/DenseMap.h"
 #include <deque>
 #include <map>
 #include <string>
@@ -64,6 +65,7 @@ class SourceManager {
   // By device and number.
   std::map<std::pair<uint64_t, uint64_t>, SourceText *> files_by_inode;
   SourceLoc next = 1;
+  const DenseMap<SourceLoc, SourceLoc> *arguments = nullptr;
 
   static uint32_t lineOf(SourceText &file, uint32_t offset);
   const Entry &entryOf(SourceLoc loc) const;
@@ -87,8 +89,18 @@ public:
   // `begin`: that of an inclusion.
   void setKnown(SourceLoc begin) { const_cast<Entry &>(entryOf(begin)).is_known = true; }
   SourceLoc includedAt(SourceLoc loc) const { return entryOf(loc).included_at; }
-  // As #line says.
-  PresumedLoc presumed(SourceLoc loc) const;
+  // PreprocessingRecord::arguments, once the preprocessor is through: its own messages are where the tokens are.
+  void setArguments(const DenseMap<SourceLoc, SourceLoc> &map) { arguments = &map; }
+  // The place that messages have for `loc`: for a token in a macro argument, that of the macro's name.
+  SourceLoc shown(SourceLoc loc) const {
+    if (!arguments)
+      return loc;
+    const auto it = arguments->find(loc);
+    return it == arguments->end() ? loc : it->second;
+  }
+  // As #line says: of shown(loc), or of `loc` itself.
+  PresumedLoc presumed(SourceLoc loc) const { return presumedAsWritten(shown(loc)); }
+  PresumedLoc presumedAsWritten(SourceLoc loc) const;
   // The text from `loc` to the end of its file.
   std::string_view textFrom(SourceLoc loc) const;
   // The line without its end.

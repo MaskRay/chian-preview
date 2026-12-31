@@ -130,7 +130,7 @@ std::string_view SourceManager::textFrom(SourceLoc loc) const {
   return {e.file->begin + (loc - e.begin), e.file->end};
 }
 
-PresumedLoc SourceManager::presumed(SourceLoc loc) const {
+PresumedLoc SourceManager::presumedAsWritten(SourceLoc loc) const {
   if (!loc || entries.empty())
     return {};
   const Entry &e = entryOf(loc);
@@ -148,6 +148,7 @@ PresumedLoc SourceManager::presumed(SourceLoc loc) const {
 }
 
 bool SourceManager::isEmbed(SourceLoc loc) const {
+  loc = shown(loc);
   const Entry &e = entryOf(loc);
   return e.file->begin[loc - e.begin] == '#';
 }

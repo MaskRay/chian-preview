@@ -36,5 +36,16 @@ struct PreprocessingRecord {
   OwnedVec<Skipped> skipped;
   // Where the macros are defined; those of the command line and of the compiler are not here.
   DenseMap<const Macro *, SourceLoc> places;
+  // By the ")" of an invocation: the place of its name. The tokens of its body have the place of the ")".
+  DenseMap<SourceLoc, SourceLoc> invocations;
+  // The tokens that come from an argument, by their places: that of the name of the macro that they are in.
+  DenseMap<SourceLoc, SourceLoc> arguments;
+
+  // What a token of a replacement with the place `loc` has as its own: the argument, or the name of the macro whose
+  // body it is from.
+  SourceLoc written(SourceLoc loc) const {
+    const auto it = invocations.find(loc);
+    return it == invocations.end() ? loc : it->second;
+  }
 };
 } // namespace lamvil

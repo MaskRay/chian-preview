@@ -159,7 +159,7 @@ bool Parser::expect(Tok k) {
 
 // At the end of the token in front of t.
 void Parser::noteSemicolon(const char *behind) {
-  const SourceLoc loc = t[-1].length != Token::long_text ? t[-1].loc + t[-1].length : t->loc;
+  const SourceLoc loc = t[-1].length != Token::long_text ? u.diags.sources.shown(t[-1].loc) + t[-1].length : t->loc;
   const std::string message = std::string("expected ';'") + (!behind            ? ""
                                                              : behind[0] == ' ' ? behind
                                                                                 : std::string(" after ") + behind);

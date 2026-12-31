@@ -49,7 +49,7 @@ uint64_t References::identifyMacro(const PreprocessingRecord::Definition &macro)
 }
 
 void References::placeKey(SourceLoc loc, std::string &out) const {
-  const PresumedLoc p = u.diags.sources.presumed(loc);
+  const PresumedLoc p = u.diags.sources.presumedAsWritten(loc);
   out += p.file;
   out += ':' + std::to_string(p.line) + ':' + std::to_string(p.column) + ' ';
 }

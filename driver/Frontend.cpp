@@ -502,7 +502,7 @@ public:
       hir::findWarnings(f, body, options, warnings);
   }
   std::string placeOf(SourceLoc loc) const {
-    const PresumedLoc p = sources.presumed(loc);
+    const PresumedLoc p = sources.presumedAsWritten(loc);
     return std::string(p.file) + ':' + std::to_string(p.line) + ':' + std::to_string(p.column);
   }
   void include(SourceLoc first, SourceLoc last, const std::string &path) override {
@@ -596,6 +596,8 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   end_phase("preprocessor");
   if (diags.has_failed)
     return resultOf(diags);
+  if (pp.record)
+    sources.setArguments(preprocessing.arguments);
   std::vector<uint64_t> unknown_headers;
   if (options.known_headers) {
     for (const auto &[begin, key] : headerKeys(pp, sources, options.option_hash))
@@ -641,7 +643,8 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   if (has_failed || !result.unsupported.empty())
     return result;
   std::vector<hir::Warning> &warnings = client.warnings;
-  std::stable_sort(warnings.begin(), warnings.end(), [](auto &a, auto &b) { return a.loc < b.loc; });
+  std::stable_sort(warnings.begin(), warnings.end(),
+                   [&](auto &a, auto &b) { return sources.shown(a.loc) < sources.shown(b.loc); });
   for (const hir::Warning &w : warnings) {
     const PresumedLoc p = sources.presumed(w.loc);
     result.messages += std::string(p.file) + ":" + std::to_string(p.line) + ":" + std::to_string(p.column) + ": " +

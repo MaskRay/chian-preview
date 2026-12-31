@@ -581,6 +581,8 @@ void Lowering::describeSource(std::string_view path, std::string_view directory,
 }
 
 uint32_t Lowering::locationId(SourceLoc loc) {
+  // The tokens of one macro expansion are one place, or the line table gets a row for each argument.
+  loc = sources.shown(loc);
   if (loc == last_loc)
     return last_location;
   auto [it, is_new] = location_ids.try_emplace(loc, m.locations.size());

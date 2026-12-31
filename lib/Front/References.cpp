@@ -625,7 +625,11 @@ void References::addUnspelled(OwnedVec<Span> &spans) {
     for (; next != spans.size() && spans[next].first <= r.loc; ++next)
       close(spans[next].first), open.push(spans[next]);
     close(r.loc);
-    r.container = open.empty() ? 0 : open.back().declared;
+    uint32_t i = open.size();
+    // A macro at the first token of a span, which has no roles, makes what is there and is not in it.
+    while (!r.roles && i && open[i - 1].first == r.loc)
+      --i;
+    r.container = i ? open[i - 1].declared : 0;
     found.push(r);
   }
 }

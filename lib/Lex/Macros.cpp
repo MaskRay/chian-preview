@@ -308,7 +308,7 @@ bool Preprocessor::expandWith(Token &t, Macro &m, Arguments &args) {
       return true;
     end = arguments_end;
     if (record)
-      noteUse(*t.ident, t.loc);
+      noteInvocation(*t.ident, t.loc, end);
     size_t wanted = m.params.size(), got = args.num;
     if (!wanted && got == 1 && args.tokens[0].empty()) {
       args.num = 0;

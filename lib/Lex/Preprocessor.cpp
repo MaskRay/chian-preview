@@ -108,6 +108,18 @@ inline void Preprocessor::emitToken(Token &t) {
 
 void Preprocessor::emit(Token t) { emitToken(t); }
 
+SourceLoc Preprocessor::noteArgument(SourceLoc loc) {
+  const SourceLoc at = record->written(loc);
+  if (at != expansion_loc)
+    record->arguments.try_emplace(at, expansion_loc);
+  return at;
+}
+
+void Preprocessor::noteInvocation(const Identifier &name, SourceLoc loc, SourceLoc end) {
+  noteUse(name, loc);
+  record->invocations.try_emplace(end, record->written(loc));
+}
+
 void Preprocessor::noteUse(const Identifier &name, SourceLoc loc) {
   const auto it = record->places.find(name.macro);
   if (it == record->places.end())
@@ -156,8 +168,12 @@ void Preprocessor::run(SourceText *main) {
         return;
       continue;
     }
-    if (is_from_replacement)
-      t.loc = expansion_loc;
+    if (is_from_replacement) {
+      if (record) [[unlikely]]
+        t.loc = noteArgument(t.loc);
+      else
+        t.loc = expansion_loc;
+    }
     emitToken(t);
   }
   if (!open_brackets.empty())
