@@ -419,9 +419,11 @@ static void matchEach(Deducer &d, std::span<const TemplateArg> pattern, std::spa
 // False if the arguments do not tell those of the alias.
 static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl &guide, std::span<const NodeId> args,
                          SourceLoc loc, Fn *&result) {
-  const QualType made = guide.function->type.element();
-  const std::span<const TemplateArg> made_args =
-      made->isRecord() && made->record->instance ? made->record->instance->args : made->args;
+  auto args_of_result = [](const Function &f) -> std::span<const TemplateArg> {
+    const QualType made = f.type.element();
+    return made->isRecord() && made->record->instance ? made->record->instance->args : made->args;
+  };
+  const std::span<const TemplateArg> made_args = args_of_result(*guide.function);
   Deducer given(u, cx, guide.params);
   given.is_ordering = true;
   // Stops at the first argument that does not fit, like clang and g++: B<long, T> does not give T for B<U, int>.
@@ -452,10 +454,10 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
   Deducer d(u, cx, params), own(u, cx, guide.params);
   if (!f || !d.matchCall(*f, args))
     return true;
-  // What the result of the guide says about the parameters of the alias goes before their default arguments.
+  // What the result of the function says about the parameters of the alias goes before their default arguments.
   Deducer made_for(u, cx, t.params);
   made_for.is_ordering = true;
-  matchEach(made_for, pattern->args, made_args);
+  matchEach(made_for, pattern->args, args_of_result(*f));
   for (size_t i = 0; i != count; ++i) {
     const TemplateArg &arg = made_for.slots[i].arg;
     if (params[i].is_pack || d.slots[i].arg.kind != TemplateArg::None || arg.kind == TemplateArg::None)
@@ -464,13 +466,7 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
       d.slots[i].arg = arg;
       continue;
     }
-    // A parameter of the guide stands for that of the alias only if the first is known as the second.
-    const size_t place = std::ranges::find(guide.own->args, arg) - guide.own->args.begin();
-    if (place < known.size() && known[place].kind != TemplateArg::None && !known[place].isDependent()) {
-      d.slots[i].arg = known[place];
-      continue;
-    }
-    if (place >= known.size() || !(known[place] == t.own->args[i]))
+    if (!(arg == t.own->args[i]))
       return false;
     if (!u.templates.hasDefault(t, i))
       return true;

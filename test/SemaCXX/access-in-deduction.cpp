@@ -129,6 +129,12 @@ template <class T, class U, class V> struct Triple {
 template <class T> Triple(T) -> Triple<T, long, T>;
 template <class U, class V> using FromInt = Triple<int, U, V>;
 static_assert(is_same<decltype(FromInt(1.5)), Triple<int, long, int>>);
+template <class T, class U> struct WithPointer {
+  WithPointer(int);
+};
+template <class T> WithPointer(T) -> WithPointer<T, T *>;
+template <class T> using FirstInt = WithPointer<int, T>;
+static_assert(is_same<decltype(FirstInt(1.5)), WithPointer<int, int *>>);
 WithInt other(1.5); // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'WithInt'}}
 } // namespace guides_and_mismatches
 
