@@ -1134,6 +1134,15 @@ bool FunctionLowering::hasAllElements(const Node &list) {
   return end == sizeOf(list.type);
 }
 
+bool FunctionLowering::isConstantInit(NodeId id) const {
+  const Node &n = body[id];
+  if (n.is(NodeKind::InitList))
+    return n.a == NodeId::None &&
+           std::ranges::all_of(body.initsOf(n), [&](const Init &i) { return isConstantInit(i.value); });
+  ConstantValue v;
+  return n.is(NodeKind::String) || Evaluator(body).evaluate(id, v);
+}
+
 void FunctionLowering::initializeList(const Place &to, const Node &list) {
   std::span<const Init> inits = body.initsOf(list);
   const uint64_t size = dataSizeOf(list.type);
@@ -1142,16 +1151,21 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
   if (list.a != NodeId::None)
     opaque_values.push_back({list.a, {materialize(to.address), OpId::None}});
   uint32_t num_constants = 0;
-  bool is_complete = true;
+  bool is_complete = true, has_padding = false;
   uint64_t end = 0;
   for (const Init &i : inits) {
     const Node &v = body[i.value];
     num_constants += v.is(NodeKind::IntConst) || v.is(NodeKind::FloatConst) || v.is(NodeKind::String) ||
                      v.is(NodeKind::Decay) || v.is(NodeKind::Cast);
     is_complete &= i.offset >= end && !i.bit_field && !v.type->isVoid() && l.isPadding(list.type, end, i.offset);
+    has_padding |= i.offset > end;
     end = i.offset + (v.type->isVoid() ? 0 : sizeOf(v.type));
   }
+  has_padding |= size > end;
   is_complete &= l.isPadding(list.type, end, size);
+  // This can be the value of a constructor that has zeroed the padding, too.
+  if (is_complete && has_padding && std::ranges::all_of(inits, [&](const Init &i) { return isConstantInit(i.value); }))
+    is_complete = false;
   if (!size && !l.options.is_cxx) {
     for (const Init &i : inits)
       discard(i.value);

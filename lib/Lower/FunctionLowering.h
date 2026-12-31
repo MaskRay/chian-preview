@@ -355,6 +355,7 @@ class FunctionLowering {
   void initialize(const Place &to, NodeId init);
   void initializeTemporary(const Node &n, const Place &to);
   bool hasAllElements(const Node &list);
+  bool isConstantInit(NodeId n) const;
   void initializeList(const Place &to, const Node &list);
   const OpaqueValue &opaque(NodeId n);
   // Calls `fn` for the arms of a conditional expression and joins what it returns.

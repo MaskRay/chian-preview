@@ -66,7 +66,20 @@ extern "C" N void copy_bytes(char *to, Iterator from, Iterator end) {
     *to++ = *i.p;
 }
 
+// a() zeroes the padding, also if the value of the whole object is known.
+struct Padded { char c; int i; };
+struct Zeroed {
+  Padded a;
+  int *p;
+  constexpr Zeroed(int *p) : a(), p(p) { a.c = 1, a.i = 2; }
+};
+N void dirty() { volatile char b[256]; for (int i = 0; i < 256; ++i) b[i] = -1; }
+template <class T> N int padding(const T &t) { return reinterpret_cast<const unsigned char *>(&t)[1]; }
+N int known() { constexpr Zeroed z(&next); return padding(z); }
+
 int main() {
+  dirty();
+  printf("%d\n", known());
   char bytes[40] = {};
   const char text[] = "The quick brown fox jumps over a dog";
   copy_bytes(bytes, {text}, {text + sizeof text});
