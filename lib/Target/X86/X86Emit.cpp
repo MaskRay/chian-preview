@@ -338,7 +338,7 @@ bool X86Emitter::areFlagsLive() {
         break;
     }
     if (next_flags == ops.size())
-      are_next_flags_read = flags_live_across_blocks;
+      are_next_flags_read = has_live_out_flags[current->number];
   }
   return are_next_flags_read;
 }

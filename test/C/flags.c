@@ -82,3 +82,24 @@ void butterfly(int *p) {
   p[0] = a + b;
   p[1] = a - b;
 }
+
+int next(int);
+// Flags live into the block of the second branch, but not out of the block before the loop, where xorl writes them.
+// CHECK-LABEL: <zeros>:
+// CHECK:         cmpq %rsi, %rdi
+// CHECK-NEXT:    jl
+// CHECK-NEXT:    movl $0x2, %eax
+// CHECK-NEXT:    je
+// CHECK:         xorl %[[A:e..]], %[[A]]
+// CHECK-NEXT:    xorl %[[B:e..]], %[[B]]
+int zeros(long a, long b, int n) {
+  if (a < b)
+    return 1;
+  if (a == b)
+    return 2;
+  int i = 0, sum = 0;
+  do
+    sum += next(i++);
+  while (i != n);
+  return sum;
+}

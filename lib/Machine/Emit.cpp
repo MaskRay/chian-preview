@@ -12,6 +12,7 @@ namespace lamvil::mir {
 
 void Emitter::findFrameUses() {
   uses_frame.resize(f.getNumBlockNumbers()), uses_objects.resize(f.getNumBlockNumbers());
+  has_live_out_flags.resize(f.getNumBlockNumbers());
   objects.resize(f.num_stack_objects), object_uses.resize(f.num_stack_objects);
   RegUnits used;
   for (Block *b : f.blocks) {
@@ -23,7 +24,12 @@ void Emitter::findFrameUses() {
       for (Operand *o : op->operands)
         if (Value *v = o->get(); v->type.isRegister()) {
           uses_frame[b->number] = uses_frame[b->number] || traits.callee_saved.test(v->type.reg);
-          flags_live_across_blocks |= v->type.reg == traits.flags && v->getBlock() != b;
+          // Flags are only live into blocks with a single predecessor.
+          if (v->type.reg == traits.flags)
+            for (const Block *p = b; p != v->getBlock();) {
+              p = p->ins[0]->source;
+              flags_live_across_blocks = has_live_out_flags[p->number] = true;
+            }
         }
       if (op->hasTrait(Trait::Call))
         has_calls = uses_frame[b->number] = true;

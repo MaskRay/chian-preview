@@ -157,6 +157,8 @@ protected:
   bool has_known_frame = true;
   Block *save_block = nullptr;
   bool flags_live_across_blocks = false;
+  // By Block::number: whether the flags are live out of the block.
+  std::vector<bool> has_live_out_flags;
 
   ValueLog values;
 
