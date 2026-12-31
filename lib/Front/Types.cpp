@@ -914,15 +914,18 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     a.init_priority = priority();
     if (a.init_priority > 65535)
       cx.fail(loc, "the priority is not between 0 and 65535");
-  } else if (name == "visibility") {
+  } else if (name == "visibility" || name == "type_visibility") {
     const std::string_view v = text();
-    const uint8_t before = a.own_visibility;
-    a.visibility = v == "default" ? 1 : v == "internal" || v == "hidden" ? 3 : v == "protected" ? 4 : 0;
-    a.own_visibility = a.visibility;
-    if (!a.visibility && !cx.failed())
-      cx.fail(loc, "unknown visibility");
-    if (before && a.visibility && before != a.visibility)
+    const uint8_t value = v == "default" ? 1 : v == "internal" || v == "hidden" ? 3 : v == "protected" ? 4 : 0;
+    // clang ignores an unknown one.
+    if (!value)
+      return;
+    uint8_t &own = name == "visibility" ? a.own_visibility : a.type_visibility;
+    if (own && own != value)
       cx.fail(loc, "visibility does not match previous declaration");
+    own = value;
+    if (name == "visibility")
+      a.visibility = value;
   } else if (name == "tls_model") {
     const std::string_view v = text();
     a.tls_model = v == "global-dynamic"  ? TLSKind::GeneralDynamic
@@ -994,7 +997,6 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
                                                        "target_clones",
                                                        "target_version",
                                                        "trivial_auto_var_init",
-                                                       "type_visibility",
                                                        "using_if_exists",
                                                        "vectorcall",
                                                        "zero_call_used_regs"};

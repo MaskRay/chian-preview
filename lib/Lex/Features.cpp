@@ -130,8 +130,8 @@ constexpr NameList attributes[] = {
      "noinline nomerge nonnull nonstring noreturn nothrow optnone overloadable packed patchable_function_entry "
      "pure randomize_layout regparm retain returns_nonnull returns_twice section "
      "sentinel standalone_debug stdcall sysv_abi target target_clones tls_model transparent_union trivial_abi "
-     "unavailable uninitialized unused used vector_size visibility warn_unused_result warning weak weak_import "
-     "weakref zero_call_used_regs "},
+     "type_visibility unavailable uninitialized unused used vector_size visibility warn_unused_result warning weak "
+     "weak_import weakref zero_call_used_regs "},
 };
 // [[name]] in C++.
 constexpr NameList cxx_attributes[] = {

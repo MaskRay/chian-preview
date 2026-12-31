@@ -98,6 +98,14 @@ struct PackDecl : Decl {
   bool is_variable = false;
 };
 
+// ELF's numbers + 1, or 0, from an attribute, a pragma or a namespace, but not from the class around it.
+struct Visibilities {
+  // Of a function or variable; of a class: for its members.
+  uint8_t symbols = 0;
+  // Of a type: for its tables, and where it is a template argument.
+  uint8_t type = 0;
+};
+
 // What an instantiation was made from.
 struct Instance {
   const struct Template *from = nullptr;
@@ -109,8 +117,9 @@ struct Instance {
   bool is_explicit_specialization = false, is_explicit_instantiation = false;
   // "extern template": another file has it.
   bool is_extern = false;
-  // The explicit instantiation or specialization has an attribute for it.
-  bool has_visibility = false;
+  // The explicit instantiation or specialization has the attribute "visibility"; one of "visibility" and
+  // "type_visibility".
+  bool has_visibility = false, has_type_visibility = false;
 };
 
 struct EnumConstant : Decl {
@@ -219,10 +228,9 @@ struct Record : Decl {
   std::span<const Decl *const> friends;
   const Instance *instance = nullptr;
   std::span<const std::string_view> abi_tags;
-  // ELF's number + 1, from an attribute, a pragma or a namespace, but not from the class around it.
-  uint8_t visibility = 0;
-  // See hir::visibilityLimits; 0 if nobody has asked.
-  mutable uint8_t visibility_limits = 0;
+  Visibilities visibility;
+  // See hir::visibilityLimits, for its members and for itself; 0 if nobody has asked.
+  mutable uint8_t member_limits = 0, visibility_limits = 0;
   // The function that it is local to, and its number among those with the same name there. Lambdas: the number + 1.
   const Function *function = nullptr;
   uint32_t local_number = 0;
@@ -257,8 +265,7 @@ struct Enum : Decl {
   bool is_complete = false, is_fixed = false;
   // C++: "enum class".
   bool is_scoped = false;
-  // As that of a record.
-  uint8_t visibility = 0;
+  Visibilities visibility;
   DeclScope members;
   QualType underlying;
   // C++: what a value is promoted to; null if it is as of the underlying type.
@@ -303,6 +310,12 @@ struct AttributeFlags {
   bool no_unique_address : 1 = false, trivial_abi : 1 = false, no_destroy : 1 = false;
   // ELF's number + 1; the same if an attribute says it, not a pragma or a namespace. That of the class is not here.
   uint8_t visibility = 0, own_visibility = 0;
+  uint8_t type_visibility = 0;
+  // Those of a declaration that has these attributes, where others have `outer`.
+  Visibilities visibilitiesIn(Visibilities outer) const {
+    const uint8_t v = visibility ? visibility : outer.symbols;
+    return {v, type_visibility ? type_visibility : visibility ? visibility : outer.type};
+  }
   TLSKind tls_model = TLSKind::None;
   // For the parser: a set of what cannot stand with others.
   uint32_t exclusive = 0;
@@ -643,7 +656,7 @@ struct Template : Decl {
   uint64_t index = 0;
   // Param: T::template U, as the name of a type.
   QualType dependent;
-  uint8_t visibility = 0;
+  Visibilities visibility;
   // One of the parameters has a constraint; there is one behind the parameters.
   bool has_constraint = false, has_requires_clause = false;
   // Function: a deduction guide, or a constructor in the role of one.

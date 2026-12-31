@@ -305,7 +305,7 @@ Tmpl &Templates::templateFor(const Cx &cx, TemplateTree &tree, const Env *env, D
   Attributes attrs;
   u.type_trees.tagsOf(cx, pattern->attributes(), attrs);
   t.abi_tags = attrs.abi_tags;
-  t.visibility = attrs.visibility || classAround(scope) ? attrs.visibility : pattern->visibility;
+  t.visibility = attrs.visibilitiesIn(classAround(scope) ? Visibilities{} : pattern->visibility);
   return t;
 }
 
@@ -1821,7 +1821,7 @@ Class *Templates::classOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
   c->name = t.name, c->loc = t.loc ? t.loc : loc;
   c->is_union = t.is_union;
   c->access = t.access, c->abi_tags = t.abi_tags;
-  if (t.visibility)
+  if (t.visibility.type)
     c->visibility = t.visibility;
   c->is_open = false, c->type = u.types.record(c);
   if (!hasExternalName(*c))
@@ -2482,6 +2482,18 @@ uint8_t Templates::visibilityIn(const Cx &cx, const DeclTree &d) {
   return attrs.visibility;
 }
 
+void Templates::setVisibility(Class &c, const Attributes &attrs, bool is_explicit) {
+  if (!attrs.visibility && !attrs.type_visibility)
+    return;
+  c.visibility = attrs.visibilitiesIn(c.visibility);
+  c.member_limits = c.visibility_limits = 0;
+  if (is_explicit) {
+    auto &i = const_cast<Instance &>(*c.instance);
+    i.has_type_visibility = true;
+    i.has_visibility |= attrs.visibility != 0;
+  }
+}
+
 bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
   // The names of what is instantiated can be private.
   Cx cx = outer;
@@ -2502,8 +2514,11 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     if (!checkAgain(cx, &i, std::string(c.name->name) + (i.from ? print(i.args) : ""), tree.is_extern, loc))
       return false;
     // That of a second declaration does not count.
-    if (const uint8_t visibility = i.is_explicit_instantiation ? 0 : visibilityIn(cx, tree))
-      c.visibility = visibility, c.visibility_limits = 0, i.has_visibility = true;
+    if (!i.is_explicit_instantiation) {
+      Attributes attrs;
+      u.type_trees.tagsOf(cx, tree.attributes(), attrs);
+      setVisibility(c, attrs, /*is_explicit=*/true);
+    }
     i.is_explicit_instantiation = true;
     i.is_extern = tree.is_extern;
     // What is read late can be in the middle of a class that this one needs.

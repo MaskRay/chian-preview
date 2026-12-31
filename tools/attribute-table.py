@@ -77,6 +77,9 @@ def main():
             is_error = True
         else:
             places.add("All")
+        if name == "TypeVisibility":
+            # SemaDeclAttr.cpp checks it.
+            places, is_error, text = {"Class", "Enum", "Namespace", "Typedef"}, True, "types and namespaces"
         if not is_error:
             places = places & {"Stmt", "Type"} | {"All"}
         group = [x for x in exclusions if name in x]

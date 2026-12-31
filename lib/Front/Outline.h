@@ -44,7 +44,8 @@ struct OutlineEntry {
   uint32_t params = 0;
   // Of a declaration of a namespace: what the parser has to know when it reads it.
   bool is_extern_c = false, is_single_linkage = false;
-  uint32_t pack = 0, visibility = 0, pushed_attributes = 0;
+  uint32_t pack = 0, pushed_attributes = 0;
+  hir::Visibilities visibility;
 };
 
 // Finds the parts of a declaration from its first token.

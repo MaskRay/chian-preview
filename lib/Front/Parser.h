@@ -149,13 +149,13 @@ private:
   // the file. None is removed: a trial goes back to the one that was open.
   struct OpenVisibility {
     uint32_t outer;
-    uint8_t visibility;
+    hir::Visibilities visibility;
     const Token *pragma;
   };
   OwnedVec<OpenVisibility> visibilities;
   uint32_t open_visibility = 0;
   // That of the open one.
-  uint8_t visibility = 0;
+  hir::Visibilities visibility;
   // The open groups of #pragma clang attribute, and the number of the list of all that they have.
   struct AttributeGroup {
     const Identifier *name;
@@ -424,7 +424,7 @@ private:
   void chain(TemplateTree &first, TemplateTree &later);
   ClassTree *ownTree(Symbol &tmpl, std::span<const ArgTree> args);
   ClassTree *ownTreeIn(Class &in, Symbol &tmpl, std::span<const ArgTree> args);
-  void pushVisibility(uint8_t value, const Token *pragma);
+  void pushVisibility(hir::Visibilities value, const Token *pragma);
   enum class PragmaPlace : uint8_t { File, BlockStart, Block, Class };
   void parsePragma(PragmaPlace place = PragmaPlace::Block);
   bool parseAttributePragma();

@@ -132,7 +132,7 @@ bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *s
         "aligned",   "vector_size", "ext_vector_type",  "constructor", "destructor", "init_priority",
         "enable_if", "visibility",  "section",          "alias",       "ifunc",      "tls_model",
         "abi_tag",   "target",      "cleanup",          "weakref",     "unavailable",
-        "pass_object_size",         "pass_dynamic_object_size"};
+        "pass_object_size",         "pass_dynamic_object_size", "type_visibility"};
     if (peek().is(Tok::Identifier))
       a.word = t[1].ident;
     if (std::find(std::begin(with_values), std::end(with_values), name) != std::end(with_values)) {

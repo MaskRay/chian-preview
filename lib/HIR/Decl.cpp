@@ -38,6 +38,8 @@ void EntityAttributes::merge(const Attributes &a, Arena &arena) {
     visibility = a.visibility;
   if (a.own_visibility)
     own_visibility = a.own_visibility;
+  if (a.type_visibility)
+    type_visibility = a.type_visibility;
   if (a.tls_model != TLSKind::None)
     tls_model = a.tls_model;
   if (!a.hasAny() && !a.is_constructor && !a.is_destructor)

@@ -147,8 +147,7 @@ static Class *createClass(Unit &u, const Cx &cx, ClassTree &t, const Env *env, D
   u.type_trees.tagsOf(cx, t.attributes(), attrs);
   u.operators.noteUnavailable(*c, attrs);
   c->abi_tags = attrs.abi_tags;
-  if (attrs.visibility)
-    c->visibility = attrs.visibility;
+  c->visibility = attrs.visibilitiesIn(c->visibility);
   if (attrs.is_internal)
     c->linkage = Linkage::Internal;
   return c;
@@ -162,7 +161,7 @@ static EnumDecl *createEnum(Unit &u, const Cx &cx, EnumTree &t, const Env *env, 
   Class *const outer = scope ? Templates::classAround(scope) : nullptr;
   Attributes attrs;
   u.type_trees.tagsOf(cx, t.attributes(), attrs);
-  e->visibility = attrs.visibility || outer ? attrs.visibility : t.visibility;
+  e->visibility = attrs.visibilitiesIn(outer ? Visibilities{} : t.visibility);
   if (scope) {
     e->scope = e->members.parent = scope;
     // A position and not a count: headers have many such enumerations, and how many are read must not change names.
@@ -285,7 +284,7 @@ static Fn *createFunction(Unit &u, const Cx &cx, FunctionTree &t, const Env *env
   const bool is_extern_c = t.specifiers && t.specifiers->is_extern_c && !t.is_overloadable;
   const bool is_internal = t.is_static || (Classes::isInternalScope(scope) && !is_extern_c);
   f->linkage = is_internal ? Linkage::Internal : Linkage::External;
-  f->attrs.visibility = is_internal ? 0 : t.visibility;
+  f->attrs.visibility = is_internal ? 0 : t.visibility.symbols;
   f->is_extern_c = is_extern_c && !is_internal;
   return f;
 }
@@ -925,7 +924,7 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
     return false;
   // "#pragma GCC visibility" is about a later declaration, too, if none before has said it.
   if (!f.attrs.visibility && !f.parent && f.linkage == Linkage::External)
-    f.attrs.visibility = t.visibility;
+    f.attrs.visibility = t.visibility.symbols;
   const Specifiers *const own = &t != f.tree && u.options.lang.isCXX() ? t.specifiers : nullptr;
   if (own && own->is_extern_c && !own->is_friend && !t.is_static && !f.is_extern_c && !f.parent &&
       f.linkage == Linkage::External)
@@ -1193,7 +1192,7 @@ bool Declarations::typed(Var &v) {
         spec.storage == Storage::Static || (Classes::isInternalScope(v.scope) && !spec.is_extern_c) ||
         (u.options.lang.isCXX() && is_const && !v.tmpl && spec.storage != Storage::Extern && !spec.is_inline);
     v.linkage = is_internal ? Linkage::Internal : Linkage::External;
-    v.attrs.visibility = is_internal ? 0 : t.visibility;
+    v.attrs.visibility = is_internal ? 0 : t.visibility.symbols;
     v.is_extern_c = spec.is_extern_c && !is_internal;
   }
   v.typed = State::Known;
@@ -1258,7 +1257,7 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
   if (!mergeAttributes(u, cx, v, attrs, t.attributes(), loc, &t != v.tree))
     return false;
   if (!v.attrs.visibility && !v.is_static_member && v.linkage == Linkage::External)
-    v.attrs.visibility = t.visibility;
+    v.attrs.visibility = t.visibility.symbols;
   v.is_inline |= spec.is_inline || (v.is_static_member && spec.is_constexpr && u.since(LangOptions::CXX17));
   v.is_constexpr |= spec.is_constexpr;
   const Class *const c = Templates::classAround(v.scope);
@@ -1903,11 +1902,9 @@ bool Declarations::complete(Class &c) {
   if (attrs.is_internal)
     c.linkage = Linkage::Internal;
   c.is_not_instantiated |= attrs.is_not_instantiated;
-  if (attrs.visibility && !(c.instance && c.instance->has_visibility)) {
-    c.visibility = attrs.visibility, c.visibility_limits = 0;
-    if (c.instance && c.instance->is_explicit_specialization)
-      const_cast<Instance *>(c.instance)->has_visibility = true;
-  }
+  // An explicit instantiation has said it already.
+  if (!(c.instance && c.instance->has_type_visibility))
+    u.templates.setVisibility(c, attrs, c.instance && c.instance->is_explicit_specialization);
 
   const bool is_in_template = Classes::isInTemplate(c);
   // [temp.inst]/3 leaves the members of a class for a use, but those of a local class are made with the function.

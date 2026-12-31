@@ -2193,7 +2193,7 @@ Var *Statements::createBinding(const Cx &cx, const BindingTree &t, QualType type
   const bool is_internal = spec.storage == Storage::Static || Classes::isInternalScope(scope) ||
                            (is_const && spec.storage != Storage::Extern && !spec.is_inline);
   v->linkage = is_internal ? Linkage::Internal : Linkage::External;
-  v->attrs.visibility = is_internal ? 0 : t.visibility;
+  v->attrs.visibility = is_internal ? 0 : t.visibility.symbols;
   v->scope = scope;
   v->definition = t.base + t.extent.last + 1;
   u.emission.setThread(*v, spec);

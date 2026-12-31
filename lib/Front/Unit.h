@@ -935,6 +935,8 @@ struct Templates : Part {
   void specializeMember(const Cx &cx, TemplateTree &tree);
   // What an attribute of the declaration says, or 0.
   uint8_t visibilityIn(const Cx &cx, const DeclTree &d);
+  // `is_explicit`: the attributes are those of an explicit instantiation or specialization.
+  void setVisibility(Class &c, const Attributes &attrs, bool is_explicit);
   bool instantiate(const Cx &cx, InstantiationTree &tree);
   bool checkAgain(const Cx &cx, const Instance *i, const std::string &name, bool is_extern, SourceLoc loc);
   // The declaration of the function that has its body, or null, and the Env of that.

@@ -48,3 +48,13 @@ int in_trial = [] {
   return 1;
 #pragma GCC visibility pop
 }() < 2;
+// type_visibility is checked by itself, and an unknown one does nothing.
+#define TV(x) __attribute__((type_visibility(#x)))
+struct TV(hidden) D;
+struct V(default) D;
+struct TV(default) D {}; // expected-error {{visibility does not match previous declaration}}
+struct V(hidden) V(unknown) TV(unknown) E;
+struct V(hidden) TV(hidden) E {};
+enum TV(hidden) F {};
+typedef int G TV(hidden);
+TV(hidden) void f4(); // expected-error {{'type_visibility' attribute only applies to types and namespaces}}

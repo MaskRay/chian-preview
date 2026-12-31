@@ -283,8 +283,9 @@ void Parser::parseNamespace() {
         s->members()->entity()->abi_tags = save(std::vector<std::string_view>{name->name});
       else if (!a.abi_tags.empty())
         s->members()->entity()->abi_tags = a.abi_tags;
-      if (a.visibility)
-        pushVisibility(a.visibility, nullptr), has_visibility = true;
+      // The pragma counts for types, too.
+      if (a.visibility || (a.type_visibility && !visibilities[open_visibility].pragma))
+        pushVisibility(a.visibilitiesIn(visibility), nullptr), has_visibility = true;
     }
     scope = s->members();
     is_last_inline = false;

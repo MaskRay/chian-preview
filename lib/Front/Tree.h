@@ -775,8 +775,8 @@ struct DeclTree {
   const DeclTreeKind kind;
   bool is_templated = false;
   Access access = Access::Public;
-  // ELF's visibility + 1 of the pragma.
-  uint8_t visibility = 0;
+  // Those of the open pragma or namespace.
+  hir::Visibilities visibility;
   // How many lists of template parameters are around it.
   uint32_t depth = 0;
   Extent extent;

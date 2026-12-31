@@ -49,7 +49,7 @@ Parser::Parser(Unit &u)
       id_conversion(&u.identifiers.get("operator type")), id_assign(&u.identifiers.get("operator=")),
       id_equal(&u.identifiers.get("operator==")), id_spaceship(&u.identifiers.get("operator<=>")) {
   is_extern_c = !lang.isCXX();
-  pushVisibility(0, nullptr);
+  pushVisibility({}, nullptr);
 }
 
 //===----------------------------------------------------------------------===//
@@ -1367,7 +1367,7 @@ Parser::ScopeRef Parser::scopeOf(const TypeTree &type, uint32_t type_base) {
 // Pragmas
 //===----------------------------------------------------------------------===//
 
-void Parser::pushVisibility(uint8_t value, const Token *pragma) {
+void Parser::pushVisibility(hir::Visibilities value, const Token *pragma) {
   open_visibility = visibilities.push({open_visibility, visibility = value, pragma});
 }
 
@@ -1463,10 +1463,10 @@ void Parser::parsePragma(PragmaPlace place) {
       if (!accept(Tok::LParen) || (!at(Tok::Identifier) && !at(Tok::Default) && !at(Tok::Protected)) ||
           !peek().is(Tok::RParen))
         return skip_line();
-      pushVisibility(word() == "hidden" || word() == "internal"    ? 3
-                     : word() == "protected" || at(Tok::Protected) ? 4
-                                                                   : 1,
-                     first);
+      const uint8_t value = word() == "hidden" || word() == "internal"    ? 3
+                            : word() == "protected" || at(Tok::Protected) ? 4
+                                                                          : 1;
+      pushVisibility({value, value}, first);
     } else if (word() == "pop") {
       if (const OpenVisibility &open = visibilities[open_visibility]; open.pragma)
         open_visibility = open.outer, visibility = visibilities[open_visibility].visibility;

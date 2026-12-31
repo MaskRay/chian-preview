@@ -147,3 +147,28 @@ void Outer<Hidden[3]>::m() {}
 template V(default) int limited(HiddenEnum);
 template int limited(char) V(hidden);
 template V(hidden) int limited_default<char>;
+// type_visibility is about tables and template arguments, but not about members.
+#define TV(x) __attribute__((type_visibility(#x)))
+#define BODY { virtual void f(); static int s; }
+struct TV(hidden) HiddenType BODY; void HiddenType::f() {} int HiddenType::s;
+struct TV(default) V(hidden) ShownType BODY; void ShownType::f() {} int ShownType::s;
+enum TV(hidden) HiddenTypeEnum { hidden_type };
+template <class> struct TV(hidden) HiddenTypeTemplate {};
+template int limited(HiddenType);
+template int limited(ShownType);
+template int limited(HiddenTypeEnum);
+template int by_template<HiddenTypeTemplate>();
+template struct Outer<HiddenType>;
+template struct TV(default) Outer<HiddenType *>;
+template <> struct TV(default) Outer<Hidden[4]> { virtual void v(); };
+void Outer<Hidden[4]>::v() {}
+namespace types TV(default) {
+struct S BODY; void S::f() {} int S::s;
+struct V(protected) P BODY; void P::f() {} int P::s;
+void not_a_type() {}
+#pragma GCC visibility push(hidden)
+namespace inner TV(protected) { struct S BODY; void S::f() {} int S::s; }
+#pragma GCC visibility pop
+}
+namespace both V(protected) TV(hidden) { struct S BODY; void S::f() {} int S::s; }
+namespace both { struct Again BODY; void Again::f() {} int Again::s; }

@@ -304,7 +304,7 @@
 {"tls_model", G | N, 1, 1, OnGlobal, true, "thread-local variables", -1, 0x0},
 {"transparent_union", G | N, 0, 0, OnAll | OnOnlyC, false, "", -1, 0x0},
 {"trivial_abi", C | G, 0, 0, OnAll | OnOnlyCXX, false, "", -1, 0x0},
-{"type_visibility", C | G, 1, 1, OnAll, false, "", -1, 0x0},
+{"type_visibility", C | G, 1, 1, OnClass | OnEnum | OnNamespace | OnTypedef, true, "types and namespaces", -1, 0x0},
 {"unavailable", C | G, 0, 1, OnAll, false, "", -1, 0x0},
 {"uninitialized", C | G, 0, 0, OnAll, false, "", -1, 0x0},
 {"unlikely", C, 0, 0, OnOnlyC | OnStmt, true, "", 27, 0x2000},

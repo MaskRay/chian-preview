@@ -437,20 +437,23 @@ bool Parser::checkAgain(Symbol &s, TemplateTree &later) {
 
 // An attribute for the visibility is the same in all declarations. `at`: the later one.
 bool Parser::checkVisibility(const ClassTree &old, const ClassTree &later, const Token *at) {
-  auto visibility_of = [&](const ClassTree &c) -> uint8_t {
+  auto visibility_of = [&](const ClassTree &c) -> hir::Visibilities {
     Attributes a;
     if (std::ranges::none_of(c.attributes(), [](const AttributeTree &t) {
-          return t.name && (t.name->name == "visibility" || t.name->name == "__visibility__");
+          const std::string_view name = t.name ? hir::plainAttribute(t.name->name) : "";
+          return name == "visibility" || name == "type_visibility";
         }))
-      return 0;
+      return {};
     Errors errors(u);
     Cx cx;
     cx.errors = &errors, cx.base = &tokens[c.base];
     u.type_trees.attributesOf(cx, c.attributes(), a);
-    return a.own_visibility;
+    return {a.own_visibility, a.type_visibility};
   };
-  const uint8_t x = visibility_of(later), y = x ? visibility_of(old) : 0;
-  return !y || x == y || trial_depth || note(at, "visibility does not match previous declaration");
+  auto differ = [](uint8_t a, uint8_t b) { return a && b && a != b; };
+  const hir::Visibilities x = visibility_of(later), y = x.symbols || x.type ? visibility_of(old) : x;
+  return !(differ(x.symbols, y.symbols) || differ(x.type, y.type)) || trial_depth ||
+         note(at, "visibility does not match previous declaration");
 }
 
 //===----------------------------------------------------------------------===//
