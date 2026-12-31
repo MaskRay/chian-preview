@@ -50,6 +50,8 @@ class SourceManager {
     SourceText *file;
     SourceLoc included_at;
     std::vector<LineChange> changes;
+    // A header that an earlier compilation has checked, by the table of known headers.
+    bool is_known = false;
   };
   std::vector<Entry> entries;
   std::deque<SourceText> files;
@@ -76,6 +78,12 @@ public:
 
   SourceText &fileOf(SourceLoc loc) const { return *entryOf(loc).file; }
   bool isSystem(SourceLoc loc) const;
+  // Whether some of what was entered at `begin` is of the system.
+  bool hasSystemPart(SourceLoc begin) const;
+  // Whether errors in what is not used at `loc` need not be looked for: the system or a known header has it.
+  bool isChecked(SourceLoc loc) const { return entryOf(loc).is_known || isSystem(loc); }
+  // `begin`: that of an inclusion.
+  void setKnown(SourceLoc begin) { const_cast<Entry &>(entryOf(begin)).is_known = true; }
   SourceLoc includedAt(SourceLoc loc) const { return entryOf(loc).included_at; }
   // As #line says.
   PresumedLoc presumed(SourceLoc loc) const;

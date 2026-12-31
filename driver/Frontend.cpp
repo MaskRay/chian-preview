@@ -1,6 +1,7 @@
 //===- Frontend.cpp - From a source file to tokens ------------------------===//
 #include "Frontend.h"
 #include "Front/Unit.h"
+#include "Lex/HeaderKeys.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -230,6 +231,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     std::string_view arg = args[i];
     if (!arg.starts_with('-') || arg == "-")
       continue;
+    const size_t first = i;
     // The value of an option that has one, joined or as the next argument.
     std::string_view value;
     auto is = [&](std::string_view option) {
@@ -380,6 +382,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       if (arg == "-mllvm" || arg == "-imacros")
         ++i;
     }
+    if (!startsWithOneOf(arg, {"-D", "-U", "-I", "-o", "-M"}))
+      for (size_t j = first; j <= i && j < args.size(); ++j)
+        option_hash = hashText(option_hash, args[j]);
   }
   // The header itself is read instead, if it is known.
   for (const std::string_view file : precompiled)
@@ -405,6 +410,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   preprocessor.predefines = predefinedMacros(predefine);
   if (is_cxx && !target.isMacOS())
     preprocessor.predefines += "#define _GNU_SOURCE 1\n";
+  option_hash = hashText(option_hash, preprocessor.predefines);
   for (bool *option : {&parser.implicit_functions, &parser.implicit_int})
     *option &= !is_cxx && lang.standard != LangOptions::C23;
   parser.inline_definitions = lowering.opt_level > 0;
@@ -540,10 +546,20 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   SourceText *file = sources.open(source);
   if (!file)
     return {true, "", "cannot read '" + source + "'\n", 0};
+  pp.records_inclusions = options.known_headers;
   pp.run(file);
   end_phase("preprocessor");
   if (diags.has_failed)
     return resultOf(diags);
+  std::vector<uint64_t> unknown_headers;
+  if (options.known_headers) {
+    for (const auto &[begin, key] : headerKeys(pp, sources, options.option_hash))
+      if (options.known_headers->contains(key))
+        sources.setKnown(begin);
+      else
+        unknown_headers.push_back(key);
+    end_phase("header keys");
+  }
 
   m.target = options.target;
   hir::Lowering lowering(arena, m, functions, options.lowering, sources);
@@ -585,6 +601,9 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
     result.messages += "cannot write '" + options.dep_file + "'\n";
     result.has_errors = true;
   }
+  // A header with a warning is not checked: it must warn again. A pragma can have turned warnings off.
+  if (!result.has_errors && result.messages.empty() && !(pp.has_diagnostic_pragma && options.warnings.any()))
+    result.checked_headers = std::move(unknown_headers);
   return result;
 }
 

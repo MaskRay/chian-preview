@@ -13,15 +13,20 @@
 #include <fcntl.h>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <span>
 #include <spawn.h>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 extern char **environ;
 
@@ -79,6 +84,7 @@ class Driver {
   bool uses_clang = false;
   bool compile_only = false, emit_ir = false, verbose = false, stats = false, time = false;
   bool skips_unused = false, prints_references = false, lazy_declarations = true;
+  std::string known_headers;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
   char opt_level = '0';
   bool is_small = false, vectorize = true;
@@ -153,6 +159,21 @@ static bool takesValue(std::string_view arg) {
                        "--sysroot",
                        "-gcc-toolchain",
                        "-dumpdir"});
+}
+
+// Tells one build of lamvil from another, as ccache tells compilers apart; 0 if the executable is not found.
+static uint64_t buildIdentity() {
+  struct stat st;
+#ifdef __APPLE__
+  char path[4096];
+  uint32_t size = sizeof(path);
+  if (_NSGetExecutablePath(path, &size) || stat(path, &st))
+    return 0;
+#else
+  if (stat("/proc/self/exe", &st))
+    return 0;
+#endif
+  return lamvil::denseMix(lamvil::denseMix(uint64_t(st.st_size)) ^ uint64_t(st.st_mtime));
 }
 
 static bool isSource(std::string_view file) {
@@ -247,6 +268,8 @@ bool Driver::parseOwnOption(std::string_view arg) {
     bridge_args.emplace_back(arg);
   } else if (arg == "-fskip-unused-declarations") {
     skips_unused = true;
+  } else if (arg.starts_with("-fknown-headers=")) {
+    known_headers = arg.substr(strlen("-fknown-headers="));
   } else if (arg == "-print-references") {
     prints_references = true;
   } else if (arg == "-fno-lazy-declarations") {
@@ -380,6 +403,18 @@ int Driver::compileSource(size_t n, const std::string &object) {
   options.parser.reads_all = !skips_unused;
   options.parser.has_references = prints_references;
   options.parser.lazy_declarations = lazy_declarations;
+  // Without the check of what is not used no header is checked.
+  std::optional<lamvil::KeyTable> table;
+  if (!known_headers.empty() && !skips_unused)
+    if (const uint64_t build = buildIdentity()) {
+      options.option_hash = lamvil::denseMix(options.option_hash ^ build);
+      options.known_headers = &table.emplace(known_headers);
+    }
+  // Only after a compilation that did not leave the file to clang.
+  auto remember = [&](const lamvil::FrontendResult &result) {
+    for (uint64_t key : result.checked_headers)
+      table->add(key);
+  };
   options.default_dep_target = object;
   if (options.dep_file.empty())
     options.dep_file = replaceExtension(object, ".d");
@@ -397,8 +432,10 @@ int Driver::compileSource(size_t n, const std::string &object) {
     return give_up("error");
   }
   fputs(result.messages.c_str(), stderr);
-  if (result.has_errors || only_checks)
+  if (result.has_errors || only_checks) {
+    remember(result);
     return result.has_errors;
+  }
   const bool had_vectors = vectorize;
   int code = generateCode(arena, m, functions, object, report);
   if (code == exit_unsupported && vectorize != had_vectors) {
@@ -406,6 +443,8 @@ int Driver::compileSource(size_t n, const std::string &object) {
     vectorize = had_vectors;
     return code;
   }
+  if (!code)
+    remember(result);
   return code == exit_unsupported && no_clang ? 1 : code;
 }
 

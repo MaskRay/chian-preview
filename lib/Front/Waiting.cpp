@@ -13,7 +13,7 @@ static uint32_t ordersOfAll(size_t num_tokens) { return 3 * ordersOf(num_tokens)
 
 // Whether nobody wants to know of errors in what is not used there.
 bool Unit::waitsAt(SourceLoc loc) const {
-  return options.lazy_declarations && (options.reads_all ? diags.sources.isSystem(loc) : client.isInHeader(loc));
+  return options.lazy_declarations && (options.reads_all ? diags.sources.isChecked(loc) : client.isInHeader(loc));
 }
 
 // In the namespace and those around it, without reading anything: whether it names a class by another name. Nobody asks

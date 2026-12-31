@@ -1,12 +1,14 @@
 # Each library uses only those above it. Passes, code generators and the front
 # end do not use each other.
 add_library(lamvil-support STATIC
+  Support/KeyTable.cpp
   Support/Report.cpp
   Support/SoftFloat.cpp)
 add_library(lamvil-lex STATIC
   Lex/Diagnostics.cpp
   Lex/Directives.cpp
   Lex/Features.cpp
+  Lex/HeaderKeys.cpp
   Lex/Lexer.cpp
   Lex/Literal.cpp
   Lex/Macros.cpp

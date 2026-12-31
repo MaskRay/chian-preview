@@ -309,7 +309,7 @@ void Parser::addPartial(TemplateTree &tt, const Token *at) {
       note(&tokens[p->base + p->default_at], "default template argument in a class template partial specialization");
   as<TemplateTree>(tt.primary->tree)->partials.push_back(&tt, arena);
   // Deductions::checkPartial looks at it even if nothing uses the template.
-  if (u.options.reads_all && !u.diags.sources.isSystem(at->loc))
+  if (u.options.reads_all && !u.diags.sources.isChecked(at->loc))
     u.unnamed.push(&tt);
 }
 

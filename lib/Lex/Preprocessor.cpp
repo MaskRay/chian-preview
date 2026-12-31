@@ -51,6 +51,10 @@ void Preprocessor::enterFile(SourceText *file, SourceLoc included_at) {
   frames.push_back(
       {Lexer(state, *file, base), file, uint32_t(conditionals.size()), nullptr, tokens.size(), num_directives, false});
   lexer = &frames.back().lexer;
+  if (records_inclusions) {
+    frames.back().inclusion = inclusions.size();
+    inclusions.push_back({base, file, tokens.size(), 0, {}});
+  }
   // A byte order mark.
   if (!strncmp(lexer->pos, "\xef\xbb\xbf", 3))
     lexer->pos += 3;
@@ -67,6 +71,8 @@ bool Preprocessor::leaveFile() {
     fail(conditionals.back().loc, "unterminated conditional directive");
   if (f.is_guard_closed && f.num_tokens == tokens.size() && f.num_directives == num_directives)
     f.file->guard = f.guard;
+  if (records_inclusions)
+    inclusions[f.inclusion].end_token = tokens.size();
   frames.pop_back();
   if (frames.empty())
     return false;

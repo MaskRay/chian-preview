@@ -191,7 +191,7 @@ Decl *Lookup::memberAt(Class &c, Symbol &s) {
   }
   if (!c.slots[s.slot]) {
     if (c.completed == State::Unknown && c.instance && c.type->record == &c && !c.is_open && !c.is_named_in && c.tree &&
-        u.options.reads_all && !u.diags.sources.isSystem(c.loc)) {
+        u.options.reads_all && !u.diags.sources.isChecked(c.loc)) {
       c.is_named_in = true;
       u.instances.push(&c);
     }

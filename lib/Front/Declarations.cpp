@@ -2206,7 +2206,7 @@ bool Declarations::completeC(const Cx &cx, EnumDecl &e, const EnumTree &t, const
 
 void Declarations::checkPattern(FunctionTree &t) {
   Symbol *const s = t.symbol;
-  if (!s || !s->scope || t.is_checked || u.diags.sources.isSystem(u.tokens[t.base + t.extent.at].loc))
+  if (!s || !s->scope || t.is_checked || u.diags.sources.isChecked(u.tokens[t.base + t.extent.at].loc))
     return;
   Cx cx;
   cx.errors = &u.loud, cx.base = &u.tokens[t.base];
@@ -2225,7 +2225,7 @@ void Declarations::checkPattern(FunctionTree &t) {
 }
 
 void Declarations::checkPattern(ClassTree &t) {
-  if (u.diags.sources.isSystem(u.tokens[t.base + t.extent.at].loc))
+  if (u.diags.sources.isChecked(u.tokens[t.base + t.extent.at].loc))
     return;
   Cx outer;
   outer.errors = &u.loud, outer.base = &u.tokens[t.base];
@@ -2503,7 +2503,8 @@ NodeId Declarations::fieldInitializer(const Cx &outer, FieldDecl &f, SourceLoc l
 }
 
 void Declarations::checkUnused(Decl &d) {
-  const bool is_system = u.diags.sources.isSystem(d.loc);
+  // Errors in it need not be looked for.
+  const bool is_trusted = u.diags.sources.isChecked(d.loc);
   Scratch scratch;
   Cx cx;
   // What an unused initializer uses is not used.
@@ -2511,7 +2512,7 @@ void Declarations::checkUnused(Decl &d) {
   switch (d.kind) {
   case DeclKind::Field: {
     auto &f = as<FieldDecl>(d);
-    if (is_system || f.is_checked)
+    if (is_trusted || f.is_checked)
       return;
     cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(as<Class>(f.scope->owner)->type), f.loc);
     fieldInitializer(cx, f, f.loc);
@@ -2521,13 +2522,13 @@ void Declarations::checkUnused(Decl &d) {
     auto &v = as<Var>(d);
     // The declaration of an explicit specialization that followed has no initializer.
     const bool is_special = v.instance && v.instance->is_explicit_specialization;
-    if (v.initialized == State::Unknown && (v.is_noted ? u.emission.hasDefinition(v) : !is_system && !is_special))
+    if (v.initialized == State::Unknown && (v.is_noted ? u.emission.hasDefinition(v) : !is_trusted && !is_special))
       initialize(v);
     return;
   }
   case DeclKind::Function: {
     auto &f = as<Fn>(d);
-    if (is_system && !f.is_noted)
+    if (is_trusted && !f.is_noted)
       return;
     if (f.tree && !f.tree->is_templated && f.tree->type->function->noexcept_value) {
       isNoexcept(f);
@@ -2911,7 +2912,7 @@ void Declarations::declare(DeclTree &t) {
     // What needs the members of a class completes it.
     if (t.kind != DeclTreeKind::Class)
       u.waiting[t.symbol].push_back(&t);
-    if (u.options.reads_all && !u.diags.sources.isSystem(u.tokens[t.base + t.extent.at].loc))
+    if (u.options.reads_all && !u.diags.sources.isChecked(u.tokens[t.base + t.extent.at].loc))
       u.unnamed.push(&t);
     return;
   }
@@ -2947,7 +2948,7 @@ void Declarations::declare(DeclTree &t) {
     const FunctionTree *const f =
         tree.pattern && tree.pattern->kind == DeclTreeKind::Function ? as<FunctionTree>(tree.pattern) : nullptr;
     if ((tree.has_class_param || (f && (!f->is_definition || f->function_kind == FunctionKind::Literal))) &&
-        u.options.reads_all && !u.diags.sources.isSystem(cx.loc(t.extent)))
+        u.options.reads_all && !u.diags.sources.isChecked(cx.loc(t.extent)))
       u.unnamed.push(&t);
     if (tree.is_specialization && tree.params.empty())
       specialize(cx, tree, scope);

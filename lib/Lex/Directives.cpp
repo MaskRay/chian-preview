@@ -655,6 +655,8 @@ void Preprocessor::include(SourceLoc loc, bool is_next) {
   SourceText *file = findHeader(name, is_angled, is_next);
   if (!file)
     return fail(loc, "'" + name + "' file not found");
+  if (records_inclusions)
+    inclusions[frames.back().inclusion].includes.push_back(file);
   if ((file->is_once && file->was_included) || (file->guard && file->guard->macro))
     return;
   if (frames.size() > 200)

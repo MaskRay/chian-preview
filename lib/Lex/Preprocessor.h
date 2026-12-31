@@ -59,6 +59,19 @@ struct PreprocessorOptions {
 };
 
 class Preprocessor {
+public:
+  // One time that a file is read.
+  struct Inclusion {
+    // Of its first character.
+    SourceLoc begin;
+    const SourceText *file;
+    // Its tokens, with those of the files that it includes.
+    uint32_t first_token, end_token;
+    // Those of its #include directives, also if a guard kept one from being read.
+    std::vector<const SourceText *> includes;
+  };
+
+private:
   // Tokens to read before the text goes on.
   struct Replacement {
     const Token *pos, *end;
@@ -81,6 +94,8 @@ class Preprocessor {
     Identifier *guard = nullptr;
     uint32_t num_tokens, num_directives;
     bool is_guard_closed = false;
+    // In `inclusions`, if they are recorded.
+    uint32_t inclusion = 0;
   };
   using Tokens = OwnedVec<Token>;
   // What the expansion of one macro needs. The next one at the same depth takes the memory again.
@@ -203,6 +218,9 @@ public:
   bool has_diagnostic_pragma = false;
   // All pragmas become tokens, without what macros make of them: for the output as text.
   bool keep_pragmas = false;
+  // For the keys of known headers.
+  bool records_inclusions = false;
+  std::vector<Inclusion> inclusions;
 
   Preprocessor(const PreprocessorOptions &options, Diagnostics &diags, SourceManager &sources, Arena &arena);
   // The tokens are complete only if diags has no error afterwards.

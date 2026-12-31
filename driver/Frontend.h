@@ -4,6 +4,7 @@
 #include "HIR/Client.h"
 #include "Lex/Preprocessor.h"
 #include "Lower/Lower.h"
+#include "Support/KeyTable.h"
 #include "Support/Report.h"
 #include "Warn/Warnings.h"
 #include <algorithm>
@@ -44,6 +45,11 @@ struct FrontendOptions {
   std::string dep_file, dep_targets;
   // Used if there is no -MT or -MQ.
   std::string default_dep_target;
+  // A hash of what a known header depends on beyond its tokens: the predefined macros and the options. -D, -U and -I
+  // are left out, as the tokens show what they do.
+  uint64_t option_hash = 0;
+  // Headers that an earlier compilation has checked, or null.
+  const KeyTable *known_headers = nullptr;
 
   // `args`: those of the command, without the name.
   FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target);
@@ -57,6 +63,8 @@ struct FrontendResult {
   // To be printed unless unsupported is set.
   std::string messages;
   uint32_t num_tokens = 0;
+  // The keys of the headers that this compilation has checked and that are not in the table.
+  std::vector<uint64_t> checked_headers;
 };
 
 // Writes `source` after preprocessing to `output`; "" and "-" are the

@@ -627,7 +627,7 @@ NodeId Statements::ifStatement(const Cx &cx, const StmtTree &s, SourceLoc loc) {
 // Reads code that is not used, for its errors.
 template <class F> bool Statements::unused(const Cx &cx, SourceLoc loc, F read) {
   if (!u.options.reads_all || !cx.function() || cx.is_instance || Classes::isInTemplate(*cx.function()) ||
-      u.diags.sources.isSystem(loc))
+      u.diags.sources.isChecked(loc))
     return true;
   Cx inner = cx;
   inner.is_discarded = true;

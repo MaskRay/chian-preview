@@ -169,26 +169,32 @@ class IdentifierTable {
   uint32_t count = 0;
   Arena &arena;
 
+  static uint64_t word(const char *p) {
+    uint64_t w;
+    memcpy(&w, p, 8);
+    return w;
+  }
+  // The bytes of the last word that belong to a name of `size` characters.
+  static uint64_t lastMask(size_t size) { return ~0ull >> (-(size * 8) & 63); }
   void grow();
   Identifier &add(std::string_view name, uint32_t hash, uint32_t slot);
 
 public:
   explicit IdentifierTable(Arena &arena);
-  // 8 bytes must be readable at each character of `p`. Little-endian hosts only.
-  Identifier &getPadded(const char *p, size_t size) {
+  // Of a name of `size` characters. 8 bytes must be readable at each of them. Little-endian hosts only.
+  static uint64_t hashName(const char *p, size_t size) {
     constexpr uint64_t factor = 0x9e3779b97f4a7c15;
-    auto word = [](const char *q) {
-      uint64_t w;
-      memcpy(&w, q, 8);
-      return w;
-    };
-    const uint64_t last_mask = ~0ull >> (-(size * 8) & 63);
     const size_t last = (size - 1) & ~size_t(7);
     uint64_t h = size;
     for (size_t i = 0; i != last; i += 8)
       h = std::rotl((h ^ word(p + i)) * factor, 29);
-    h = (h ^ (word(p + last) & last_mask)) * factor;
-    const uint32_t hash = h >> 32, mask = slots.size() - 1;
+    return (h ^ (word(p + last) & lastMask(size))) * factor;
+  }
+  // 8 bytes must be readable at each character of `p`.
+  Identifier &getPadded(const char *p, size_t size) {
+    const uint64_t last_mask = lastMask(size);
+    const size_t last = (size - 1) & ~size_t(7);
+    const uint32_t hash = hashName(p, size) >> 32, mask = slots.size() - 1;
     for (uint32_t i = hash & mask;; i = (i + 1) & mask) {
       const Slot &slot = slots[i];
       if (!slot.size)

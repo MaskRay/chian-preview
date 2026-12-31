@@ -112,6 +112,11 @@ bool SourceManager::isSystem(SourceLoc loc) const {
   return e.file->is_system || (it != e.changes.begin() && it[-1].is_system);
 }
 
+bool SourceManager::hasSystemPart(SourceLoc begin) const {
+  const Entry &e = entryOf(begin);
+  return e.file->is_system || std::ranges::any_of(e.changes, &LineChange::is_system);
+}
+
 PresumedLoc SourceManager::presumed(SourceLoc loc) const {
   if (!loc || entries.empty())
     return {};
