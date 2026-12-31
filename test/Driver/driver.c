@@ -73,6 +73,7 @@
 // RUN:   -framework Foo.c
 // RUN: not lamvil -fno-clang -c a.c -stdlib=libc++ 2>&1 | FileCheck %s --check-prefix=LIBCXX
 // LIBCXX: lamvil: error: a.c: -stdlib is not supported yet
+// RUN: lamvil -fno-clang --target=arm64-apple-macosx15 -stdlib=libc++ -c a.c
 // What turns sanitizers off asks for nothing.
 // RUN: lamvil -fno-clang -c a.c -fno-sanitize=all -fno-sanitize-recover=all -fno-sanitize-trap -fno-diagnostics-color
 // Objects from C ask for no executable stack as it is.

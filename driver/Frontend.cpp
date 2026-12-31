@@ -465,6 +465,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       }
     } else if (!target.isMacOS() && (arg == "-funwind-tables" || arg == "-fasynchronous-unwind-tables")) {
       // Every function has them.
+    } else if (target.isMacOS() && arg == "-stdlib=libc++") {
+      // There is no other.
     } else if (arg.starts_with("-fvisibility=")) {
       value = arg.substr(strlen("-fvisibility="));
       lowering.visibility = value == "hidden"      ? Visibility::Hidden
