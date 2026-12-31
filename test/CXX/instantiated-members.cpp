@@ -86,3 +86,23 @@ extern template struct deep::er::Elsewhere<int>;
 template struct Outside<int>;
 template int Count<int>::n;
 int elsewhere(deep::er::Short s) { return s.get(); }
+
+// A member with the attribute "used" is instantiated with its class.
+#define USED __attribute__((used))
+template <class T> struct Kept {
+  USED int in_class() { return 1; }
+  USED static int is_static() { return 2; }
+  USED int outside();
+  USED int without_definition();
+  USED int deleted() = delete;
+  int unused() { return T::none; }
+  struct In { USED int in_nested() { return 3; } };
+  int m;
+};
+template <class T> int Kept<T>::outside() { return 4; }
+template <class T> struct FromKept : Kept<T> {};
+int complete(FromKept<int> *p) { return sizeof *p; }
+int only_nested(Kept<char>::In *p) { return sizeof *p; }
+Kept<short> *incomplete;
+extern template struct Kept<Member>;
+int in_other_file(Kept<Member> *p) { return sizeof *p; }

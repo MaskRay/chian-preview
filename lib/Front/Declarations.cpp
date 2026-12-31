@@ -2008,10 +2008,14 @@ bool Declarations::complete(Class &c) {
         c.destructor = &f;
       if (!f.is_static_member)
         functions.push_back(&f);
+      // It is instantiated with the class, also if its definition comes later.
+      if (f.attrs.used && !f.is_deleted && is_in_template && !c.is_open && !c.made_by_guide &&
+          u.deduction.satisfiesConstraints(f))
+        u.client.first_uses.push_back(&f);
       if (as<FunctionTree>(m)->is_definition && !f.is_defaulted && !f.is_deleted) {
         if (!f.attrs.rare->asm_name.empty())
           u.unit.definitions.push_back(&f);
-        if (Emission::isRoot(f) && !c.instance)
+        if (Emission::isRoot(f) && !is_in_template)
           u.client.first_uses.push_back(&f);
         if (checks_members)
           u.unchecked.push(&f);
