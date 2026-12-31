@@ -15,6 +15,8 @@ void run() {
   const C c{Raw()}; Moves m; Refers r; D d{Raw()}; E e{Raw()}; F f{Raw()}; const int i = 3; ToInt t; bool yes = true, no = false;
   P(yes ? c : m); P(no ? c : m); P(yes ? c : r); P(no ? c : r); P(yes ? e : d); P(no ? e : d); P(yes ? f : d); P(no ? f : d);
   const int &same = yes ? i : t; printf("%d\n", &same == &i);
+  struct T { T() {} T(const T &) { n(6); } T(T &&) { n(7); } } o; const T co;
+  P(T(yes ? moved(o) : co)); P(T(no ? moved(o) : co)); P(T(yes ? co : moved(o))); P(T(no ? co : moved(o))); P(T(yes ? moved(o) : o)); P(T(yes ? moved(o) : moved(co)));
 }
 } // namespace conditional
 namespace lists {

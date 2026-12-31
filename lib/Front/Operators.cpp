@@ -1672,16 +1672,22 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       return cx.fail(loc, "left operand to ? is '" + u.print(ta) + "', but right operand is '" + u.print(tb) + "'");
     return finish(u.types.voidType(), 0);
   }
-  // Objects that only differ in qualifiers: the one with fewer becomes like the other.
-  if (!u.overloading.isSame(ta, tb) && u.overloading.isSameUnqualified(ta, tb) && category(a) &&
-      category(a) == category(b)) {
+  // Objects that only differ in qualifiers: the one with fewer becomes like the other, as in clang also if just one is
+  // an lvalue. Then what is copied is const.
+  if (!u.overloading.isSame(ta, tb) && u.overloading.isSameUnqualified(ta, tb) && category(a) && category(b)) {
     const bool is_b = u.overloading.isReferenceCompatible(ta, tb);
     NodeId &value = is_b ? b : a;
     if ((is_b || u.overloading.isReferenceCompatible(tb, ta)) && !u.init.isBitField(cx, value)) {
       const QualType to = is_b ? ta : tb;
       const QualType reference = u.types.referenceTo(to, cx.node(value).isXValue());
       value = u.init.referTo(cx, u.init.bindReference(cx, reference, value, loc), loc);
-      return value == Bad ? Bad : finish(to, category(is_b ? a : b));
+      if (value == Bad)
+        return Bad;
+      if (reference->kind == TypeKind::RValueReference)
+        cx.node(value).flags |= Node::XValue;
+      if (category(a) == category(b))
+        return finish(to, category(is_b ? a : b));
+      ta = cx.typeOf(a), tb = cx.typeOf(b);
     }
   }
   // One side may become the other one, by a conversion that a class has or by qualifiers.
