@@ -169,6 +169,51 @@ define float @other_type_later(ptr %0, ptr %1) {
 !3 = !{!1, !1, i64 0}
 !4 = !{!2, !2, i64 0}
 
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+; memset() and memcpy() are stores, too.
+; CHECK-LABEL: define void @filled(
+; CHECK-NEXT:    call void @llvm.memset.p0.i64(ptr %0, i8 1, i64 24, i1 false)
+; CHECK-NEXT:    ret void
+define void @filled(ptr %0, ptr %1) {
+  call void @llvm.memset.p0.i64(ptr %0, i8 0, i64 24, i1 0)
+  call void @llvm.memcpy.p0.p0.i64(ptr %0, ptr %1, i64 16, i1 0)
+  %3 = getelementptr i8, ptr %0, i64 16
+  store i64 1, ptr %3
+  call void @llvm.memset.p0.i64(ptr %0, i8 1, i64 24, i1 0)
+  ret void
+}
+
+; Only the first 16 of 24 bytes are overwritten, the length is not known, and a volatile memset() stays.
+; CHECK-LABEL: define void @filled_in_part(
+; CHECK-COUNT-4: call void @llvm.memset
+define void @filled_in_part(ptr %0, i64 %1) {
+  call void @llvm.memset.p0.i64(ptr %0, i8 0, i64 8, i1 1)
+  call void @llvm.memset.p0.i64(ptr %0, i8 0, i64 %1, i1 0)
+  call void @llvm.memset.p0.i64(ptr %0, i8 0, i64 24, i1 0)
+  call void @llvm.memset.p0.i64(ptr %0, i8 1, i64 16, i1 0)
+  ret void
+}
+
+; memcpy() reads what the first store writes if %1 is %0 or points to it.
+; CHECK-LABEL: define void @copied(
+; CHECK:         store i64 1, ptr %0
+; CHECK-NEXT:    call void @llvm.memcpy
+define void @copied(ptr %0, ptr %1) {
+  store i64 1, ptr %0
+  call void @llvm.memcpy.p0.p0.i64(ptr %0, ptr %1, i64 8, i1 0)
+  ret void
+}
+
+; CHECK-LABEL: define void @copied_from_elsewhere(
+; CHECK-NEXT:    call void @llvm.memcpy
+define void @copied_from_elsewhere(ptr noalias %0, ptr noalias %1) {
+  store i64 1, ptr %0
+  call void @llvm.memcpy.p0.p0.i64(ptr %0, ptr %1, i64 8, i1 0)
+  ret void
+}
+
 ; Debug records say what a variable is while a store is missing.
 ; CHECK-LABEL: @variables
 ; CHECK:         #dbg_value(i32 %1, ![[S:[0-9]+]], !DIExpression(DW_OP_LLVM_fragment, 0, 32),

@@ -10,6 +10,21 @@ static bool isOverwritten(std::span<const MemoryRef> later, const MemoryRef &ref
          });
 }
 
+// The memory that `op` always writes. The size is 0 if it is not known or the access is volatile.
+MemoryRef DeadStores::getWritten(const Func &f, OpId op) const {
+  const Op &def = f[op];
+  if (def.opc == Opcode::Store && !(def.flags & Volatile)) {
+    // A load behind an earlier store of its own type may read that, whatever the type of this one is.
+    MemoryRef ref = aa.getRef(op);
+    ref.tag = 0;
+    return ref;
+  }
+  if (def.opc == Opcode::Call && isMemIntrinsic(m.calls[def.extra].kind))
+    if (const OpId size = f.operand(op, 2); f[size].opc == Opcode::ConstInt && !f.constBits(f.operand(op, 3)))
+      return aa.getRef(f.operand(op, 0), f.constBits(size), 0);
+  return {};
+}
+
 // Starts with what each successor of `b` overwrites. One that was not visited is the start of a loop around `b`.
 void DeadStores::joinSuccessors(const Func &f, BlockId b) {
   overwritten.clear();
@@ -30,27 +45,29 @@ bool DeadStores::visit(Func &f, BlockId b) {
   for (OpId op = f.last(b), prev; op != OpId::None; op = prev) {
     prev = f.prev(op);
     const Op &def = f[op];
-    if (def.opc == Opcode::Store && !(def.flags & Volatile)) {
-      // A load behind an earlier store of its own type may read that, whatever the type of this one is.
-      MemoryRef ref = aa.getRef(op);
-      ref.tag = 0;
-      if (isOverwritten(overwritten, ref)) {
-        recordLostStore(f, m, op);
-        f.erase(op);
-        changed = true;
-      } else if (ref.size && overwritten.size() != max_stores) {
-        overwritten.push(temp, ref);
-      }
-    } else if (def.opc == Opcode::Load) {
+    MemoryRef written = getWritten(f, op);
+    if (written.size && isOverwritten(overwritten, written)) {
+      recordLostStore(f, m, op);
+      f.erase(op);
+      changed = true;
+      continue;
+    }
+    if (def.opc == Opcode::Load) {
       if (!overwritten.empty())
         forget([&, ref = aa.getRef(op)](const MemoryRef &x) { return aa.mayAlias(ref, x); });
     } else if (def.opc == Opcode::Call || def.opc == Opcode::Invoke) {
       const CallInfo &call = m.calls[def.extra];
       if (call.may_unwind || call.may_not_return || call.returns_twice)
         overwritten.clear();
-      else
+      else if (call.kind != Intrinsic::Memset || !written.size)
         forget([&](const MemoryRef &x) { return aa.mayAccess(op, x); });
+      // The source of memcpy() can also be the destination.
+      if (written.size && call.kind != Intrinsic::Memset &&
+          aa.mayAlias(aa.getRef(f.operand(op, 1), written.size, 0), written))
+        written.size = 0;
     }
+    if (written.size && overwritten.size() != max_stores)
+      overwritten.push(temp, written);
   }
   // Leaves room for the stores of the blocks before.
   at_start[b] = starts.append(temp, overwritten.slice(0, std::min(overwritten.size(), max_stores / 2)));

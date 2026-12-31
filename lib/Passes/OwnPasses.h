@@ -92,6 +92,7 @@ class DeadStores : Pass {
         overwritten.pop();
       }
   }
+  MemoryRef getWritten(const Func &f, OpId op) const;
   void joinSuccessors(const Func &f, BlockId b);
   bool visit(Func &f, BlockId b);
   bool findUses(const Func &f);
