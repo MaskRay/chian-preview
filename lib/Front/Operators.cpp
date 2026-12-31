@@ -416,12 +416,19 @@ static bool isFriendMember(const Record &owner, const Decl &d, const Record *in)
          });
 }
 
+// The class that a copy for the deduction of its arguments stands for, or `r`.
+static const Record *standsFor(const Record &r) {
+  const Class *const c = as<Class>(r).made_by_guide;
+  return c ? c : &r;
+}
+
 // Whether code of the class or function may use members of `owner` with the access.
 static bool hasAccess(Unit &u, const Record &owner, Access access, const Record *object, const Record *r,
                       const Function *f) {
   for (; r; r = ownerOf(*r)) {
-    if (r == &owner || isFriend(owner, r) || (r->instance && isFriend(owner, r->instance->from)) ||
-        isFriend(owner, as<Class>(r)->tmpl) || isFriend(owner, r->member_of) || isFriendMember(owner, *r, ownerOf(*r)))
+    if (standsFor(*r) == standsFor(owner) || isFriend(owner, r) ||
+        (r->instance && isFriend(owner, r->instance->from)) || isFriend(owner, as<Class>(r)->tmpl) ||
+        isFriend(owner, r->member_of) || isFriendMember(owner, *r, ownerOf(*r)))
       return true;
     const Template *const from = r->instance ? r->instance->from : nullptr;
     if (std::ranges::any_of(owner.friends,
