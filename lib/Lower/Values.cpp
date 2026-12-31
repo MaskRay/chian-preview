@@ -577,6 +577,8 @@ OpId FunctionLowering::intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> 
   call.assembly = assembly;
   if (kind == Intrinsic::VaStart || kind == Intrinsic::FrameAddress || kind == Intrinsic::ReturnAddress)
     call.is_pinned = true;
+  if (kind == Intrinsic::ObjectSize)
+    call.no_capture = 1;
   args.push_back(f.getConst(Opcode::ConstPoison, l.ptr, 0));
   return append(Opcode::Call, type, 0, args, l.callId(call));
 }

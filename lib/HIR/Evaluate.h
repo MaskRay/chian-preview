@@ -65,6 +65,9 @@ bool foldCall(Builtin id, std::span<const ConstantValue> args, std::span<const Q
 // Whether the evaluation surely has no side effects.
 bool isPure(const Body &body, NodeId n);
 
+// The value of __builtin_object_size for an object that is not known.
+uint64_t unknownObjectSize(const Body &body, const Node &call);
+
 // Evaluates nodes without side effects.
 class Evaluator {
   const Body &body;

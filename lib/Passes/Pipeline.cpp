@@ -14,6 +14,8 @@ std::vector<std::string> getDefaultPasses(unsigned level) {
       "loop-rotate",   "loop-unroll",    "sroa",        "instcombine",   "narrow-floats",
       "expand-strcmp", "jump-threading", "gvn",         "licm",          "register-promotion",
       "indvar-widen",  "simplifycfg",    "dead-stores", "loop-deletion", "strength-reduction"};
+  // Loops have no checks of sizes then that are not known.
+  passes.insert(std::ranges::find(passes, "simplifycfg"), "object-sizes");
   // Only the code generator of -O2 has vectors.
   if (level >= 2) {
     passes.insert(passes.end() - 1, {"lower-vectors", "loop-vectorize"});
@@ -172,12 +174,18 @@ bool Pipeline::startRun(std::string_view pass, uint32_t function) {
 
 std::string Pipeline::runOn(uint32_t function, std::span<const std::string> passes) {
   Func &f = funcs[function];
+  const FunctionInfo &info = context.m.functions[function];
   for (const std::string &pass : passes) {
     if ((pass == "loop-vectorize" && !options.vectorize) || (pass == "lower-vectors" && !options.has_vectors))
       continue;
+    const bool resolves_sizes = pass == "object-sizes";
+    if (resolves_sizes && !context.m.has_object_sizes)
+      continue;
     if (!startRun(pass, function))
       break;
-    if (!runPass(pass, f))
+    if (resolves_sizes)
+      resolveObjectSizes(f, context.m, info.num_calls && !info.no_inline);
+    else if (!runPass(pass, f))
       return "unknown pass " + pass;
     if (std::string error = check(function, pass); !error.empty())
       return error;
@@ -256,6 +264,8 @@ PipelineResult Pipeline::run() {
   for (uint32_t i = 0; i != funcs.size() && result.error.empty(); ++i) {
     if (result.is_dead[i])
       continue;
+    if (lowers_calls && m.has_object_sizes && resolveObjectSizes(funcs[i], m, /*keeps_arguments=*/false))
+      runPass("simplifycfg", funcs[i]);
     result.error = runOn(i, passes.subspan(num_early));
     if (m.functions[i].stack_protector != StackProtector::None && result.error.empty()) {
       ProtectStack(context).run(funcs[i], m.functions[i].stack_protector);

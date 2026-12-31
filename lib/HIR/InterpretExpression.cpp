@@ -1335,6 +1335,9 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
     out = {.bits = is_known && !out.isBase() && !out.object};
     return num_steps < max_steps || fail(n.loc, "the evaluation has too many steps");
   }
+  case Builtin::object_size:
+    out = {.bits = unknownObjectSize(frame->body, n)};
+    return true;
   case Builtin::prefetch:
     out = {};
     return true;

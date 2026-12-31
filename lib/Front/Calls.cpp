@@ -380,7 +380,7 @@ NodeId Operators::callCXX(const Cx &cx, NodeId callee, SmallVector<NodeId> &args
                                       is_member && n.extra & AddressTaken);
   if (!f)
     return Bad;
-  if (u.builtins.isKnown(*f)) {
+  if (u.builtins.isKnown(cx, *f)) {
     const uint32_t num_nodes = cx.body().nodes.size();
     SmallVector<NodeId> copy = args;
     if (const NodeId r = u.builtins.builtinCall(cx, f->builtin, copy, loc); r != NodeId::None)

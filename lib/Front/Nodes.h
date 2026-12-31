@@ -133,7 +133,7 @@ struct Builtins : Part {
   Function *builtinFunction(uint16_t id, Identifier *name, SourceLoc loc);
   // Whether a call can become something else. A function that has a name for its symbol is called; only strlen of a
   // literal is still a constant.
-  static bool isKnown(const Function &f);
+  bool isKnown(const Cx &cx, const Function &f);
   // None if it is an ordinary call.
   NodeId builtinCall(const Cx &cx, uint16_t id, SmallVector<NodeId> &args, SourceLoc loc);
   NodeId invoke(const Cx &cx, std::span<const NodeId> args, SourceLoc loc);

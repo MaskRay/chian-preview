@@ -56,6 +56,76 @@ OpId swapBytes(Func &f, ModuleInfo &m, OpId before, OpId v) {
   return op;
 }
 
+// How many bytes `size` has from `offset` on.
+static uint64_t rest(uint64_t size, int64_t offset) {
+  return offset < 0 || uint64_t(offset) > size ? 0 : size - offset;
+}
+
+// The size of the memory from `offset` behind `ptr` on, to the end of the object. The least or largest possible one.
+static std::optional<uint64_t> objectSize(const Func &f, const ModuleInfo &m, OpId ptr, int64_t offset, bool is_least,
+                                          unsigned depth) {
+  const Op &def = f[ptr];
+  auto constant = [&](uint32_t i) -> std::optional<uint64_t> {
+    const OpId v = f.operand(ptr, i);
+    return f[v].opc == Opcode::ConstInt ? std::optional(f.constBits(v)) : std::nullopt;
+  };
+  if (!depth)
+    return std::nullopt;
+  switch (def.opc) {
+  case Opcode::Alloca: {
+    const std::optional<uint64_t> count = def.numOperands() ? constant(0) : 1;
+    return count ? std::optional(rest(*count * m.types[TypeId(def.extra)].size, offset)) : std::nullopt;
+  }
+  case Opcode::ConstSymbol: {
+    // The definition that the linker takes can be larger, if it is not this one.
+    const SymbolInfo &s = m.symbols[def.extra];
+    const bool is_exact = s.linkage == Linkage::External || s.linkage >= Linkage::Internal;
+    if (!s.is_object || s.function != ~0u || s.linkage == Linkage::UndefinedWeak || !(is_exact || is_least))
+      return std::nullopt;
+    return rest(s.size, f.symbolOffset(ptr) + offset);
+  }
+  case Opcode::GEP:
+    if (const auto index = constant(1))
+      return objectSize(f, m, f.operand(ptr, 0), offset + int64_t(*index) * def.extra, is_least, depth - 1);
+    return std::nullopt;
+  case Opcode::Select:
+  case Opcode::Phi: {
+    std::optional<uint64_t> size;
+    for (uint32_t i = def.opc == Opcode::Select; i != def.numOperands(); ++i) {
+      const auto one = objectSize(f, m, f.operand(ptr, i), offset, is_least, depth - 1);
+      if (!one)
+        return std::nullopt;
+      size = !size ? *one : is_least ? std::min(*size, *one) : std::max(*size, *one);
+    }
+    return size;
+  }
+  case Opcode::Call:
+  case Opcode::Invoke: {
+    const Op &callee = f[f.operands(ptr).back()];
+    if (callee.opc != Opcode::ConstSymbol || m.symbols[callee.extra].function != ~0u)
+      return std::nullopt;
+    // The operands with a size, or with a size and a count.
+    static constexpr struct {
+      std::string_view name;
+      uint8_t size, count;
+    } allocators[] = {{"malloc", 0, 0},        {"calloc", 0, 1}, {"realloc", 1, 1}, {"reallocarray", 1, 2},
+                      {"aligned_alloc", 1, 1}, {"_Znwm", 0, 0},  {"_Znam", 0, 0}};
+    std::string_view name = m.symbols[callee.extra].name;
+    name.remove_prefix(m.target.isMacOS() && name.starts_with('_'));
+    const auto a = std::ranges::find(allocators, name, &std::remove_cvref_t<decltype(allocators[0])>::name);
+    if (a == std::end(allocators) || def.numOperands() <= a->count + 1u)
+      return std::nullopt;
+    const std::optional<uint64_t> size = constant(a->size), count = a->count != a->size ? constant(a->count) : 1;
+    uint64_t product;
+    if (!size || !count || __builtin_mul_overflow(*size, *count, &product))
+      return std::nullopt;
+    return rest(product, offset);
+  }
+  default:
+    return std::nullopt;
+  }
+}
+
 OpId simplifyMore(Func &f, const ModuleInfo &m, OpId op) {
   const Op &def = f[op];
   const OpId x = def.numOperands() ? f.operand(op, 0) : OpId::None;
@@ -99,6 +169,9 @@ OpId simplifyMore(Func &f, const ModuleInfo &m, OpId op) {
     if (m.calls[def.extra].kind == Intrinsic::IsConstant &&
         (f[x].opc == Opcode::ConstInt || f[x].opc == Opcode::ConstFP || f[x].opc == Opcode::ConstNull))
       return f.getConst(Opcode::ConstInt, def.type, 1);
+    if (m.calls[def.extra].kind == Intrinsic::ObjectSize)
+      if (const auto size = objectSize(f, m, x, 0, f.constBits(f.operand(op, 1)), 8))
+        return f.getConst(Opcode::ConstInt, def.type, *size);
     return OpId::None;
   default:
     return OpId::None;

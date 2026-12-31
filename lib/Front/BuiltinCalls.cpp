@@ -813,7 +813,10 @@ NodeId Builtins::vaListAddress(const Cx &cx, NodeId list, SourceLoc loc) {
              : NodeId::None;
 }
 
-bool Builtins::isKnown(const Function &f) {
+bool Builtins::isKnown(const Cx &cx, const Function &f) {
+  // glibc's headers have inline definitions of memcpy and others that check sizes and call __memcpy_chk.
+  if (f.is_defined && f.attrs.always_inline && u.emission.isInlineOnly(f) && cx.function() != &f)
+    return false;
   return f.builtin && (f.attrs.rare->asm_name.empty() || Builtin(f.builtin) == Builtin::strlen);
 }
 
@@ -908,10 +911,9 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     default:
       if (info.is_library)
         return NodeId::None;
-      if (name.ends_with("_chk")) {
-        // Without a known size of the destination there is nothing to check.
+      if (name.ends_with("_chk") && id != Builtin::__memcpy_chk && id != Builtin::__memmove_chk &&
+          id != Builtin::__memset_chk)
         return NodeId::None;
-      }
       break;
     }
     for (size_t i = 0; i != type->params.size(); ++i)
@@ -965,6 +967,9 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
         return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
       if (std::optional<uint64_t> size = objectSize(cx.body(), args[0], mode & 3))
         return u.nodes.constant(cx, *size, result, loc);
+      // Passes may find it after inlining, but not of which member it is the least size.
+      if ((mode & 3) != 3 && cx.function() && isPure(cx.body(), args[0]))
+        return builtinNode(cx, Builtin::object_size, result, args, loc);
       return u.nodes.constant(cx, mode & 2 ? 0 : ~Int(0), result, loc);
     }
     case Builtin::creal:

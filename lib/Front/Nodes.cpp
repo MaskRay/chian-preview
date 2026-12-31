@@ -1711,7 +1711,7 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
   if (cx.node(callee).is(NodeKind::DeclRef) && cx.node(callee).decl->kind == DeclKind::Function) {
     auto *f = as<Function>(cx.node(callee).decl);
     sized = as<Fn>(f)->numSizes() ? as<Fn>(f) : nullptr;
-    if (u.builtins.isKnown(*f)) {
+    if (u.builtins.isKnown(cx, *f)) {
       NodeId r = u.builtins.builtinCall(cx, f->builtin, args, loc);
       if (r != NodeId::None)
         return r;

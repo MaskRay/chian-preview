@@ -407,6 +407,8 @@ public:
   Triple target;
   // Operators of the source became operations on whole vectors.
   bool has_vector_operators = false;
+  // There are calls of Intrinsic::ObjectSize.
+  bool has_object_sizes = false;
   SharedArray<TypeInfo, TypeId> types;
   OwnedVec<Field> fields;
   // Those that passes created are the last.

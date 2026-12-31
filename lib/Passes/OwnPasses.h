@@ -31,6 +31,10 @@ public:
   void run(Func &f);
 };
 
+// Replaces the sizes of objects that are not known by -1, or by 0 if the least one is asked for. Returns whether there
+// were any. With `keeps_arguments`, not those behind an argument, which can be known once the function is inlined.
+bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments);
+
 // Calls that are only expanded when no pass follows: __builtin_constant_p, and
 // sqrt with errno.
 class LowerCalls : Pass {

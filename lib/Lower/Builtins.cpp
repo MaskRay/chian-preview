@@ -563,6 +563,9 @@ OpId FunctionLowering::builtin(const Node &n) {
   if (id >= Builtin::AtomicLoad)
     return atomicBuiltin(n, args);
   auto arg = [&](unsigned i) { return scalar(args[i]); };
+  auto lowest_byte = [&](OpId v) {
+    return f[v].opc == Opcode::ConstInt ? integer(l.i8, f.constBits(v)) : append(Opcode::Trunc, l.i8, 0, {v});
+  };
   auto type_of = [&](unsigned i) { return body[args[i]].type; };
   auto to_int = [&](OpId v) {
     const uint32_t bits = m.types[f[v].type].bits;
@@ -604,6 +607,37 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::MulWithOverflow:
     return overflowBuiltin(n, args);
 
+  case Builtin::object_size: {
+    const bool is_least = body[args[1]].int_value & 2;
+    if (!l.options.opt_level)
+      return longInteger(is_least ? 0 : -1);
+    m.has_object_sizes = true;
+    return intrinsic(Intrinsic::ObjectSize, l.i64,
+                     {arg(0), integer(l.i1, is_least), integer(l.i1, 1), integer(l.i1, 0)});
+  }
+  case Builtin::__memcpy_chk:
+  case Builtin::__memmove_chk:
+  case Builtin::__memset_chk: {
+    const OpId to = arg(0), from = arg(1), size = arg(2), limit = arg(3);
+    // The function of the library does not return if the object is too small.
+    const LabelId if_long = newLabel(), if_fits = newLabel();
+    auto is_constant = [&](OpId v) { return f[v].opc == Opcode::ConstInt; };
+    const bool fits = is_constant(limit) &&
+                      (f.constBits(limit) == ~0ull || (is_constant(size) && f.constBits(size) <= f.constBits(limit)));
+    if (!fits) {
+      branch(compare(Pred::UGT, size, limit), if_long, if_fits);
+      place(if_long);
+      const OpId operands[] = {to, from, size, limit};
+      libraryCall(builtinInfo(uint16_t(id)).name, l.ptr, operands, /*is_pure=*/false);
+      unreachable();
+      place(if_fits);
+    }
+    if (id == Builtin::__memset_chk)
+      setMemory(to, lowest_byte(from), size, 1);
+    else
+      moveMemory(id == Builtin::__memmove_chk ? Intrinsic::Memmove : Intrinsic::Memcpy, to, from, size, 1, 1);
+    return to;
+  }
   case Builtin::memcpy:
   case Builtin::memmove:
   case Builtin::memcpy_inline: {
@@ -612,8 +646,7 @@ OpId FunctionLowering::builtin(const Node &n) {
     return to;
   }
   case Builtin::memset: {
-    OpId to = arg(0), byte = arg(1);
-    byte = f[byte].opc == Opcode::ConstInt ? integer(l.i8, f.constBits(byte)) : append(Opcode::Trunc, l.i8, 0, {byte});
+    const OpId to = arg(0), byte = lowest_byte(arg(1));
     setMemory(to, byte, arg(2), 1);
     return to;
   }

@@ -1,8 +1,9 @@
 //===- LowerCalls.cpp - Expand calls after the last pass ------------------===//
 #include "Passes/OwnPasses.h"
+#include "Passes/Simplify.h"
+#include "Support/Containers.h"
 
-using namespace lamvil;
-
+namespace lamvil {
 // sqrt(x) becomes the instruction. Only if its result is a NaN, the library is
 // called, which sets errno.
 void LowerCalls::expandSqrt(Func &f, OpId call) {
@@ -149,6 +150,44 @@ bool LowerCalls::splitReturn(Func &f, BlockId b) {
   return changed;
 }
 
+// Replaces `op` by `v`, and the ops that then have a known value.
+static void replaceByConstant(Func &f, const ModuleInfo &m, OpId op, OpId v) {
+  SmallVector<std::pair<OpId, OpId>, 8> worklist{{op, v}};
+  while (!worklist.empty()) {
+    const auto [old, known] = worklist.pop_back_val();
+    SmallVector<OpId, 8> users;
+    for (UseRef u : f.uses(old))
+      if (f[u.user].opc == Opcode::ICmp || f[u.user].opc == Opcode::ZExt)
+        users.push_back(u.user);
+    f.replaceAllUses(old, known);
+    f.erase(old);
+    for (OpId user : users)
+      if (const OpId same = simplify(f, m, user); same != OpId::None)
+        worklist.push_back({user, same});
+  }
+}
+
+bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments) {
+  Vec<OpId> sizes;
+  for (uint32_t b = 0; b != f.numBlocks(); ++b)
+    for (OpId op = f.first(BlockId(b)); op != OpId::None; op = f.next(op))
+      if (f[op].opc == Opcode::Call && m.calls[f[op].extra].kind == Intrinsic::ObjectSize)
+        sizes.push(f.temp(), op);
+  bool changed = false;
+  for (OpId op : sizes) {
+    OpId v = simplify(f, m, op), object = f.operand(op, 0);
+    while (f[object].opc == Opcode::GEP)
+      object = f.operand(object, 0);
+    if (v == OpId::None && keeps_arguments && f[object].opc == Opcode::Arg)
+      continue;
+    if (v == OpId::None)
+      v = f.getConst(Opcode::ConstInt, f[op].type, f.constBits(f.operand(op, 1)) ? 0 : ~0ull);
+    replaceByConstant(f, m, op, v);
+    changed = true;
+  }
+  return changed;
+}
+
 bool LowerCalls::run(Func &f, const FunctionInfo &info, bool optimizes) {
   is_constant.clear();
   sqrts.clear();
@@ -183,3 +222,4 @@ bool LowerCalls::run(Func &f, const FunctionInfo &info, bool optimizes) {
       changed |= splitReturn(f, BlockId(b));
   return changed;
 }
+} // namespace lamvil

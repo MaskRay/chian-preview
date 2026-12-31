@@ -389,6 +389,10 @@ bool foldBinary(NodeKind op, const ConstantValue &a, const ConstantValue &b, Qua
   return true;
 }
 
+uint64_t unknownObjectSize(const Body &body, const Node &call) {
+  return body[body.list(call)[1]].int_value & 2 ? 0 : ~uint64_t(0);
+}
+
 bool isPure(const Body &body, NodeId id) {
   const Node &n = body[id];
   if (n.type.isVolatile())
@@ -574,7 +578,9 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
   }
   case NodeKind::BuiltinCall:
     out = {};
-    return is_final && Builtin(n.extra) == Builtin::constant_p;
+    if (Builtin(n.extra) == Builtin::object_size)
+      out.bits = unknownObjectSize(body, n);
+    return is_final && (Builtin(n.extra) == Builtin::constant_p || Builtin(n.extra) == Builtin::object_size);
   default:
     if (n.kind >= NodeKind::Mul && n.kind <= NodeKind::NotEqual && !n.type->isVector())
       return binary(n, out);

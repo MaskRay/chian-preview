@@ -307,6 +307,9 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
   case Intrinsic::StackGuard:
     name += ".p0";
     break;
+  case Intrinsic::ObjectSize:
+    name += ".i64.p0";
+    break;
   case Intrinsic::VaStart:
   case Intrinsic::VaCopy:
   case Intrinsic::VaEnd:
