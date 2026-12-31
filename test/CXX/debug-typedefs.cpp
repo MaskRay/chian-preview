@@ -81,4 +81,10 @@ public:
   using Parent::Token;
 };
 struct Final : Trailing<Final> { int f(Token<int> t) { return t.i; } } final_object;
+// Named by "Of::", Name of the base is not the typedef itself.
+template <class T> struct Has { struct Name { T t; }; };
+template <class T> struct Of : Has<T> { typedef typename Of::Name Name; Name *name; };
+Of<int> of;
 } // namespace in_bases
+// CHECK:      DW_AT_name ("Name")
+// CHECK-NEXT: DW_AT_type ({{.*}} "in_bases::Has<int>::Name")
