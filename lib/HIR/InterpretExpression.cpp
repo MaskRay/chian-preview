@@ -421,6 +421,16 @@ static const Field *initializedMember(const Record &r, const Init &init, QualTyp
   return found;
 }
 
+static bool hasUnion(QualType type) {
+  while (type->isArray())
+    type = type.element();
+  if (!type->isRecord())
+    return false;
+  const Record &r = *type->record;
+  return r.is_union || std::ranges::any_of(r.bases, [](const BaseClass &b) { return hasUnion(b.record->type); }) ||
+         std::ranges::any_of(r.fields, [](const Field *f) { return hasUnion(f->type); });
+}
+
 // `init` is a value for the part of an object at `offset` in `type`: sets the active members of the unions around it.
 static void setActiveIn(ConstantObject &o, uint64_t base, QualType type, uint64_t offset, const Init &init,
                         QualType value_type) {
@@ -476,11 +486,13 @@ bool Interpreter::initializeList(const Place &to, const Node &n) {
     if (const QualType type = typeOf(init.value); !init.bit_field && isComplete(type) && !type->isVoid())
       if (const uint64_t at = uint64_t(to.offset) + init.offset; at < o.size)
         std::fill_n(o.is_set + at, std::min(copiedSize(type), o.size - at), 0);
+  // The values of a union's only member can be several.
+  const bool has_union = hasUnion(n.type) && !(n.type->isRecord() && n.type->record->is_union && uint32_t(n.c) != 1);
   for (uint32_t i = 0; i != uint32_t(n.c); ++i) {
     const Init init = frame->body.inits[uint32_t(n.b) + i];
     if (!initialize({to.object, to.offset + int64_t(init.offset), init.bit_field}, init.value))
       return false;
-    if (!(n.type->isRecord() && n.type->record->is_union && uint32_t(n.c) != 1))
+    if (has_union)
       setActiveIn(o, uint64_t(to.offset), n.type, init.offset, init, typeOf(init.value));
   }
   frame->opaques.resize(num_opaque);
