@@ -89,7 +89,9 @@ std::string MachineGenerator::generate(const MFunction &in, const FunctionInfo &
   // It takes one register to find the arguments and another for the objects.
   if (in.has_dynamic_stack && is_aligned)
     return "aligned object besides allocas";
-  if (in.has_dynamic_stack || is_aligned)
+  const bool keeps_frame_pointer =
+      info.frame_pointer == FramePointer::All || (info.frame_pointer == FramePointer::NonLeaf && in.has_calls);
+  if (in.has_dynamic_stack || is_aligned || (keeps_frame_pointer && traits.frame_pointer))
     f.properties |= FunctionProperty::FramePointer;
   if (std::string reason = build(in, f); !reason.empty())
     return reason;

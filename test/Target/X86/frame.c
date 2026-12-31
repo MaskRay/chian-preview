@@ -2,11 +2,19 @@
 // RUN: lamvil -O2 -c %s -o %t.o
 // RUN: llvm-objdump -dr --no-show-raw-insn --no-addresses %t.o | FileCheck %s
 // RUN: llvm-dwarfdump --eh-frame %t.o | FileCheck %s --check-prefix=CFI
+// RUN: lamvil -fno-clang -verify -O2 -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -c %s -o %t.fp.o
+// RUN: llvm-objdump -d --no-show-raw-insn --no-addresses %t.fp.o | FileCheck %s --check-prefixes=FP,ALL
+// RUN: lamvil -fno-clang -verify -O2 -fno-omit-frame-pointer -momit-leaf-frame-pointer -c %s -o %t.fp.o
+// RUN: llvm-objdump -d --no-show-raw-insn --no-addresses %t.fp.o | FileCheck %s --check-prefixes=FP,NONLEAF
 
 void g(int), h(int *);
 double d(double);
 
 // Only the branch with the call has a frame.
+// With a frame pointer, it is there from the start.
+// FP-LABEL:  <wrapped>:
+// FP-NEXT:   pushq %rbp
+// FP-NEXT:   movq %rsp, %rbp
 // CHECK-LABEL: <wrapped>:
 // CHECK-NOT: push
 // CHECK:     j
@@ -67,6 +75,11 @@ int share(int x, int y) {
   return b;
 }
 
+// ALL-LABEL:    <leaf>:
+// ALL-NEXT:     pushq %rbp
+// NONLEAF-LABEL: <leaf>:
+// NONLEAF-NOT:  pushq
+// NONLEAF:      retq
 // Memory below the stack pointer.
 
 // CHECK-NOT: , %rsp

@@ -301,6 +301,9 @@ struct SymbolInfo {
 // overflow, or all.
 enum class StackProtector : uint8_t { None, Strong, All };
 
+// The functions that keep a frame pointer although they do not need it. On arm64, all that make calls do anyway.
+enum class FramePointer : uint8_t { None, NonLeaf, All };
+
 // A function whose body is a Func.
 struct FunctionInfo {
   uint32_t signature;
@@ -327,6 +330,7 @@ struct FunctionInfo {
   bool no_vectorize = false;
   bool has_unwind_table = true;
   StackProtector stack_protector = StackProtector::None;
+  FramePointer frame_pointer = FramePointer::None;
   // What the code generators cannot do for it or a function inlined into it.
   const char *unsupported = nullptr;
   // Index in ModuleInfo::subprograms, or ~0.

@@ -525,6 +525,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   info.inline_hint = f.has_inline_keyword;
   info.is_cold = f.attrs.cold;
   info.has_unwind_table = true;
+  info.frame_pointer = options.frame_pointer;
   info.stack_protector = f.attrs.no_stack_protector ? StackProtector::None : options.stack_protector;
   info.is_discardable =
       f.is_available_externally ||

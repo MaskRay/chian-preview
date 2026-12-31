@@ -107,6 +107,8 @@ static bool isIgnored(std::string_view arg) {
       "-fno-data-sections",
       "-fomit-frame-pointer",
       "-fno-omit-frame-pointer",
+      "-momit-leaf-frame-pointer",
+      "-mno-omit-leaf-frame-pointer",
       "-fno-strict-aliasing",
       "-fstrict-aliasing",
       "-fdefine-target-os-macros",
@@ -226,6 +228,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   std::vector<IncludeDirectory> system, after;
   std::vector<std::string_view> precompiled;
   bool has_standard_dirs = true, has_cxx_dirs = true;
+  bool omits_frame_pointer = true, omits_leaf_frame_pointer = false;
   bool has_target = false;
   auto add_target = [&](std::string_view target, bool quoted) {
     if (has_target)
@@ -372,6 +375,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fstrict-aliasing", lowering.strict_aliasing);
       flag("-fwrapv", parser.wrapv);
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
+      flag("-fomit-frame-pointer", omits_frame_pointer);
+      if (arg.ends_with("omit-leaf-frame-pointer"))
+        omits_leaf_frame_pointer = arg == "-momit-leaf-frame-pointer";
       if (arg == "-fno-stack-protector") {
         predefine.stack_protector = 0, lowering.stack_protector = StackProtector::None;
       } else if (arg.starts_with("-fstack-protector")) {
@@ -451,6 +457,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   for (bool *option : {&parser.implicit_functions, &parser.implicit_int})
     *option &= !is_cxx && lang.standard != LangOptions::C23;
   parser.inline_definitions = lowering.opt_level > 0;
+  // The generator of -O0 and -O1 always has one.
+  if (!omits_frame_pointer)
+    lowering.frame_pointer = omits_leaf_frame_pointer ? FramePointer::NonLeaf : FramePointer::All;
   lowering.is_cxx = is_cxx, lowering.finite_loops = lang.standard != LangOptions::C99;
   lowering.whole_vectors = lowering.opt_level >= 2;
   lowering.pic_level = predefine.pic_level, lowering.is_pie = predefine.is_pie || target.isMacOS();
