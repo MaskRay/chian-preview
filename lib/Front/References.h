@@ -148,6 +148,8 @@ public:
   explicit References(Unit &u) : u(u) {}
   void add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles = 0);
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
+  // What was chosen at `loc` to convert an expression implicitly is at that one, `at`.
+  void placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at);
   void addOverride(const Function &f, const Function &overridden);
   // `t` declares the explicit specialization `d`.
   void specialize(const DeclTree &t, const Decl &d);

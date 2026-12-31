@@ -364,11 +364,15 @@ NodeId Initialization::convertByFunction(const Cx &cx, NodeId e, const Conversio
   if (c.is_ambiguous || !c.function)
     return cx.fail(loc, "conversion from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(type) + "' is ambiguous");
   Function &f = *c.function;
-  if (f.function_kind == FunctionKind::Constructor)
-    return constructWith(cx, f, type.unqualified(), {&e, 1}, loc);
+  if (f.function_kind == FunctionKind::Constructor) {
+    const NodeId value = constructWith(cx, f, type.unqualified(), {&e, 1}, loc);
+    placeConversion(cx, loc, e);
+    return value;
+  }
   if (!u.operators.checkAccess(cx, f, loc, cx.typeOf(e)->record))
     return Bad;
   NodeId value = u.operators.callMember(cx, f, e, {}, loc);
+  placeConversion(cx, loc, e);
   if (value == Bad || type->isReference())
     return value;
   if (type->isRecord())
@@ -461,6 +465,12 @@ NodeId Initialization::convertCopy(const Cx &cx, QualType type, NodeId e, const 
   return is_dropped && !checkDroppedCopy(cx, *type->record, false, loc) ? Bad : value;
 }
 
+// What was chosen at `loc` converts `e`.
+void Initialization::placeConversion(const Cx &cx, SourceLoc loc, NodeId e) {
+  if (u.references)
+    u.references->placeConversion(cx, loc, cx.locOf(e));
+}
+
 // Before C++17 the constructor that would copy a temporary has to be there, though nothing calls it.
 bool Initialization::checkDroppedCopy(const Cx &cx, const Record &r, bool is_const, SourceLoc loc) {
   if (u.since(LangOptions::CXX17) || (!r.has_user_constructor && r.is_trivially_copyable))
@@ -496,7 +506,10 @@ NodeId Initialization::copyClass(const Cx &cx, QualType type, NodeId e, SourceLo
     return cx.follow(loc, "no matching constructor for initialization of '" + u.print(type) + "'", {type});
   Cx inner = cx;
   inner.copied_class = &r;
-  return constructFrom(inner, type, {&e, 1}, with_explicit, loc);
+  const NodeId value = constructFrom(inner, type, {&e, 1}, with_explicit, loc);
+  if (!with_explicit)
+    placeConversion(cx, loc, e);
+  return value;
 }
 
 NodeId Initialization::failToBind(const Cx &cx, QualType type, NodeId e, SourceLoc loc) {
@@ -580,6 +593,7 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
     NodeId value = c.function->function_kind == FunctionKind::Constructor
                        ? constructWith(cx, *c.function, u.types.unqualified(target), {&e, 1}, loc)
                        : u.operators.buildCall(cx, *c.function, e, {}, loc);
+    placeConversion(cx, loc, e);
     if (cx.failed())
       return Bad;
     if (target->isFunction() && cx.node(value).isLValue())
@@ -1598,7 +1612,10 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
             items.empty() ? u.classes.selectSpecial(cx, r, SpecialMember::DefaultConstructor, false) : nullptr) {
       if (f->is_explicit && kind == InitKind::Copy)
         return failExplicit(cx, type, loc);
-      return initializeValue(cx, type, loc);
+      const NodeId value = initializeValue(cx, type, loc);
+      if (kind == InitKind::Copy)
+        placeConversion(cx, loc, list);
+      return value;
     }
     bool is_ambiguous = false, takes_list = false;
     Function *f = listConstructor(cx, r, list, /*with_explicit=*/true, is_ambiguous, &takes_list);
@@ -1624,13 +1641,18 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
                        {type});
     if (f->is_explicit && kind == InitKind::Copy)
       return failExplicit(cx, type, loc);
-    if (takes_list)
-      return constructWith(cx, *f, type, {&list, 1}, loc);
-    if (is_single && cx.typeOf(items[0])->isRecord() && cx.typeOf(items[0])->record == &r)
+    if (is_single && !takes_list && cx.typeOf(items[0])->isRecord() && cx.typeOf(items[0])->record == &r)
       return copyClass(cx, type, items[0], loc, kind == InitKind::Direct);
-    for (size_t i = 0; i != items.size() && i < f->type->params.size(); ++i)
-      checkNarrowing(cx, items[i], f->type->params[i]);
-    return cx.failed() ? Bad : constructWith(cx, *f, type, items, loc);
+    if (!takes_list)
+      for (size_t i = 0; i != items.size() && i < f->type->params.size(); ++i)
+        checkNarrowing(cx, items[i], f->type->params[i]);
+    if (cx.failed())
+      return Bad;
+    const std::span<const NodeId> args = takes_list ? std::span<const NodeId>(&list, 1) : items;
+    const NodeId value = constructWith(cx, *f, type, args, loc);
+    if (kind == InitKind::Copy)
+      placeConversion(cx, loc, list);
+    return value;
   }
   if (type->isVector()) {
     if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) && isWhole(cx, type, items[0]))

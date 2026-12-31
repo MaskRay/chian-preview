@@ -147,6 +147,14 @@ class Friends {
 template <bool Add, int N> int valued(int b) { int a[N]; if (Add) b += N; return b; }
 int makes_valued = valued<true, 1>(0);
 
+// An implicit conversion is at what it converts, not at what is declared.
+Made converts(Made *p) {
+  Made c = 4, d = {5}, e{6};
+  const Made &r = 7;
+  int i = c;
+  return {};
+}
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -310,7 +318,7 @@ int makes_valued = valued<true, 1>(0);
 // CHECK-NEXT: 112:7: operator bool -> 102:3 [call implicit] in 109:6
 // CHECK-NEXT: 112:7: a -> 110:8 in 109:6
 // CHECK-NEXT: 113:10: Made -> 99:8 in 109:6
-// CHECK-NEXT: 113:15: Made -> 101:3 [call implicit] in 109:6
+// CHECK-NEXT: 113:19: Made -> 101:3 [call implicit] in 109:6
 // CHECK-NEXT: 114:10: Made -> 101:3 [call implicit] in 109:6
 // CHECK-NEXT: 114:10: v -> 109:16 [read] in 109:6
 // CHECK-NEXT: 118:3: Made -> 99:8 in 117:8
@@ -356,4 +364,15 @@ int makes_valued = valued<true, 1>(0);
 // CHECK-NEXT: 147:72: N -> 147:25 in 147:32
 // CHECK-NEXT: 147:82: b -> 147:43 [read] in 147:32
 // CHECK-NEXT: 148:20: valued -> 147:32 [call]
+// CHECK-NEXT: 151:1: Made -> 99:8 in 151:6
+// CHECK-NEXT: 151:15: Made -> 99:8 in 151:6
+// CHECK-NEXT: 152:3: Made -> 99:8 in 151:6
+// CHECK-NEXT: 152:12: Made -> 101:3 [call implicit] in 151:6
+// CHECK-NEXT: 152:19: Made -> 101:3 [call implicit] in 151:6
+// CHECK-NEXT: 152:24: Made -> 101:3 [call implicit] in 151:6
+// CHECK-NEXT: 153:9: Made -> 99:8 in 151:6
+// CHECK-NEXT: 153:19: Made -> 101:3 [call implicit] in 151:6
+// CHECK-NEXT: 154:11: operator bool -> 102:3 [call implicit] in 151:6
+// CHECK-NEXT: 154:11: c -> 152:8 in 151:6
+// CHECK-NEXT: 155:10: Made -> 100:3 [call implicit] in 151:6
 // CHECK-NOT: {{.}}

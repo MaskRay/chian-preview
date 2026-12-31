@@ -186,6 +186,7 @@ struct Initialization : Part {
   NodeId noConversion(const Cx &cx, NodeId e, QualType type, const char *what, SourceLoc loc);
   // The value of an object that is initialized with "= e", or a parameter or result.
   NodeId convertCopy(const Cx &cx, QualType type, NodeId e, const char *what, SourceLoc loc);
+  void placeConversion(const Cx &cx, SourceLoc loc, NodeId e);
   // A new object of the class from one of it or of a derived class.
   NodeId copyClass(const Cx &cx, QualType type, NodeId e, SourceLoc loc, bool with_explicit = false);
   bool checkDroppedCopy(const Cx &cx, const Record &r, bool is_const, SourceLoc loc);

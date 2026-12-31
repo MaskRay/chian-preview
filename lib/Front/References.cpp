@@ -229,6 +229,20 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
   }
 }
 
+void References::placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at) {
+  loc = cx.errors->written(loc), at = cx.errors->written(at);
+  if (!at || at == loc)
+    return;
+  for (auto it = choices.lower_bound({loc, nullptr}); it != choices.end() && it->first.first == loc;)
+    // Only constructors and conversion functions have no name in the source.
+    if (it->second.unspelled) {
+      choices.try_emplace({at, it->first.second}, it->second);
+      it = choices.erase(it);
+    } else {
+      ++it;
+    }
+}
+
 const Identifier *References::writtenName(const Function &f) {
   switch (f.function_kind) {
   case FunctionKind::Constructor:
