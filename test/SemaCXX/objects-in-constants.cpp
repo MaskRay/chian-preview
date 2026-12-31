@@ -82,6 +82,8 @@ constexpr bool deletes(bool is_derived) { Base *p = is_derived ? new Derived : n
 static_assert(deletes(false));
 static_assert(deletes(true)); // expected-error {{not an integral constant expression}}
 constexpr bool deletesVirtual() { VirtualBase *p = new VirtualDerived; delete p; return true; } static_assert(deletesVirtual());
+// A jump past a variable without an initializer.
+constexpr int jump(int n) { switch (n) { int z; case 1: z = 3; return z; default: return 2; } } static_assert(jump(1) == 3 && jump(0) == 2);
 constexpr int nestedUnions() { union { union { int x{0}; char y; }; long z; }; y = 1; z = 2; return z; } static_assert(nestedUnions() == 2);
 
 template <const int *p> struct PointerArg {};

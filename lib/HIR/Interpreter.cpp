@@ -1227,6 +1227,9 @@ Interpreter::Flow Interpreter::statement(NodeId id) {
       return loopBody(n);
     case NodeKind::Try:
       return statement(n.a);
+    case NodeKind::Declare:
+      // A jump may lead past a variable without an initializer.
+      return n.a != NodeId::None || !as<Variable>(*n.decl).is_local ? Flow::Normal : done(declare(n));
     default:
       return Flow::Normal;
     }
