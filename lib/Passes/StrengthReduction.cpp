@@ -77,6 +77,29 @@ StrengthReduction::Value StrengthReduction::classify(const Func &f, OpId op) con
   return x;
 }
 
+// Whether block `i` runs in all iterations but one: a counter is equal to what does not change only once. `last` is the
+// block with the edge back.
+bool StrengthReduction::runsOften(const Func &f, uint32_t i, uint32_t last) const {
+  while (!dt.dominates(i, last)) {
+    const BlockId b = dt.rpo[i];
+    if (f.numPreds(b) != 1)
+      return false;
+    const BlockId p = f.preds(b)[0];
+    const OpId branch = f.last(p);
+    if (f[branch].opc != Opcode::CondBr)
+      return false;
+    const OpId cond = f.operand(branch, 0);
+    if (f[cond].opc != Opcode::ICmp || getPred(f[cond]) != (f.succs(p)[0] == b ? Pred::NE : Pred::EQ))
+      return false;
+    const OpId x = f.operand(cond, 0), y = f.operand(cond, 1);
+    if (!(values[x].counter != OpId::None && isInvariant(f, y)) &&
+        !(values[y].counter != OpId::None && isInvariant(f, x)))
+      return false;
+    i = dt.number[p];
+  }
+  return true;
+}
+
 // The end of the ops that only compute one value from `v`; counts those that are no part of an address.
 OpId StrengthReduction::climb(const Func &f, OpId v, uint32_t &num_ops) const {
   for (;;) {
@@ -434,13 +457,14 @@ bool StrengthReduction::run(Func &f) {
     for (uint32_t i = h; i <= last; ++i) {
       if (li.loop_of[i] != loop)
         continue;
+      const bool runs_often = runsOften(f, i, last);
       for (OpId op : f.ops(dt.rpo[i])) {
         if (f[op].opc == Opcode::Phi)
           continue;
         if (Value x = classify(f, op); x.isLinear())
           setValue(op, x);
         const Value &x = values[op];
-        if (!x.isLinear() || !dt.dominates(i, last))
+        if (!x.isLinear() || !runs_often)
           continue;
         if (x.has_product ? f[op].opc == Opcode::Mul
                           : f[op].opc == Opcode::GEP && values[f.operand(op, 1)].isLinear() &&

@@ -273,3 +273,36 @@ h:
 e:
   ret void
 }
+
+; A block that runs in all iterations but one is as good as one that always
+; runs. One that another condition skips is not.
+; CHECK-LABEL: @but_one
+; CHECK:         [[P:%.*]] = phi ptr [ {{.*}} ], [ [[NEXT:%.*]], %{{.*}} ]
+; CHECK:         icmp eq i64 %2,
+; CHECK-NOT:     getelementptr
+; CHECK:         load i64, ptr [[P]]
+; CHECK:         icmp ne i64 %{{.*}}, 0
+; CHECK:         getelementptr {{.*}}[24 x i8]
+; CHECK:         [[NEXT]] = getelementptr {{.*}}ptr [[P]], i64 16
+define void @but_one(ptr %0, ptr %1, i64 %2, i64 %3) {
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %4 ], [ %i1, %latch ]
+  %same = icmp eq i64 %2, %i
+  br i1 %same, label %latch, label %other
+other:
+  %p = getelementptr [16 x i8], ptr %0, i64 %i
+  %x = load i64, ptr %p
+  %d = icmp ne i64 %x, 0
+  br i1 %d, label %rare, label %latch
+rare:
+  %q = getelementptr [24 x i8], ptr %1, i64 %i
+  store i64 %x, ptr %q
+  br label %latch
+latch:
+  %i1 = add nuw nsw i64 %i, 1
+  %c = icmp slt i64 %i1, %3
+  br i1 %c, label %loop, label %exit
+exit:
+  ret void
+}

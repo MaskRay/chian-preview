@@ -1042,6 +1042,7 @@ class StrengthReduction : Pass {
     values[v] = x;
     linear.push(temp, v);
   }
+  bool runsOften(const Func &f, uint32_t i, uint32_t last) const;
   Value classify(const Func &f, OpId op) const;
   OpId climb(const Func &f, OpId v, uint32_t &num_ops) const;
   void choose(const Func &f, OpId v);
