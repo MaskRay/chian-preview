@@ -2876,7 +2876,8 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
     checkPacks(underlying, &tokens[base + underlying->extent.first], "fixed underlying type");
   const bool is_definition = at(Tok::LBrace) && may_define;
   if (is_definition ? !checkMayDefine(name, place_of, word)
-      : lang.isCXX() && name && underlying && (!at(Tok::Semi) || is_type_only || place_of)
+      : lang.isCXX() && name && underlying && (!at(Tok::Semi) || is_type_only || place_of) &&
+            !u.diags.sources.isSystem(word->loc)
           ? !complain(word, "non-defining declaration of enumeration with a fixed underlying type is only permitted as "
                             "a standalone declaration; missing list of enumerators?")
       : is_scoped && name && !underlying && (!at(Tok::Semi) || s.is_friend)

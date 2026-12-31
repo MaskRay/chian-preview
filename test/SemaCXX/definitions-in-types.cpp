@@ -1,4 +1,4 @@
-// RUN: %S/Inputs/verify.py %s -std=c++17
+// RUN: %S/Inputs/verify.py %s -std=c++17 -isystem %S/Inputs
 // Definitions of types in type names
 int f4(struct S4 { int x; } p); // expected-error {{'S4' cannot be defined in a parameter type}}
 struct S5 { int x; } f5(); // expected-error {{'S5' cannot be defined in the result type of a function}}
@@ -39,3 +39,6 @@ struct Bits {
   enum Fixed3 : int;
 };
 auto f28() -> struct New { return {}; }
+#include <sys-enum.h>
+SysEnum sys_e = sys_enum_a;
+typedef enum UserFixed : int UserFixed; // expected-error {{non-defining declaration of enumeration with a fixed underlying type is only permitted as a standalone declaration; missing list of enumerators?}}
