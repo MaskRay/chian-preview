@@ -503,6 +503,13 @@ void Unit::finish() {
       if (hasErrors() && !loud.goOn())
         return;
     }
+    if (!has_changed && !hasErrors() && !key_functions.empty()) {
+      // The stack is emptied from its end.
+      std::ranges::stable_sort(key_functions, std::ranges::greater(), &Fn::loc);
+      client.first_uses.insert(client.first_uses.end(), key_functions.begin(), key_functions.end());
+      key_functions.clear();
+      has_changed = true;
+    }
     if (!has_changed && !hasErrors())
       has_changed = emission.emitInitializers();
     if (loud.has_failed && !loud.goOn())

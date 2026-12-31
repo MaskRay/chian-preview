@@ -36,3 +36,10 @@ template <class T> struct Named : Special<T> {
   Named(int) {}
 };
 template <> inline int Special<char>::f() const { return 8; }
+// The key functions are defined behind the header. The second is virtual by the base.
+struct Keyed { virtual int f(); };
+struct Overrides : Keyed { int f(); };
+// An explicit specialization is no template.
+template <class T> struct Table {};
+template <> struct Table<int> { virtual int f(); };
+struct Defaulted { virtual ~Defaulted(); };

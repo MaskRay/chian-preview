@@ -772,6 +772,7 @@ private:
   Frame *frameFor(Fn &f, const FunctionTree &t);
   void nameParameters(Fn &f, const FunctionTree &t);
   void define(Fn &f, const FunctionTree &t);
+  void noteInline(Fn &f);
   void define(Var &v, const VariableTree &t);
   void specialize(const Cx &cx, TemplateTree &tree, DeclScope *scope);
   // C: one more declaration of an entity that is known.
@@ -1529,6 +1530,8 @@ public:
   // Of #pragma redefine_extname: names in C and those of their symbols.
   std::vector<std::pair<Identifier *, std::string_view>> new_names;
   void redefineName(Entity &e);
+  // Key functions that are defined "inline". Emitted in the order of the file, not in that in which they were read.
+  std::vector<Fn *> key_functions;
   // What has a body or an initializer that nothing may use, and what only those use.
   OwnedVec<Decl *> unchecked;
   // Functions that override another one where an operand of noexcept decides whether they may.

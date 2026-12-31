@@ -2658,6 +2658,29 @@ template <typename E> static bool definesAlias(Unit &u, const E &e, const DeclTr
   return true;
 }
 
+// The function is "inline", or what else is only emitted for a use, and has a body now.
+void Declarations::noteInline(Fn &f) {
+  Class *const c = f.parent ? &as<Class>(*f.parent) : nullptr;
+  // Arm: one that turns out to be inline does not decide where the virtual table goes.
+  if (u.options.target.isMacOS() && f.is_inline && c && c->key_function == &f) {
+    const Function *next = nullptr;
+    for (const Function *v : c->virtual_functions)
+      if (v->parent == c && !v->is_pure && !v->is_inline && (!next || v->order < next->order))
+        next = v;
+    c->key_function = next;
+  }
+  // A file that defines the key function has it and the tables, for files that see only the class. Whether it is one
+  // is known when the class is complete.
+  const bool may_be_seen = c && f.linkage != Linkage::Internal && !Classes::isInTemplate(*c);
+  if (may_be_seen && !c->is_complete && c->tree &&
+      (f.is_virtual || f.is_override || f.is_final || !c->tree->bases.empty()))
+    completeUnlessTyping(*c);
+  if (may_be_seen && c->key_function == &f)
+    u.key_functions.push_back(&f);
+  else if (f.attrs.used && !(c && c->instance))
+    u.client.first_uses.push_back(&f);
+}
+
 // The function has a body now.
 void Declarations::define(Fn &f, const FunctionTree &t) {
   // Of a class with an error.
@@ -2674,10 +2697,12 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
       return;
     // Outside of the class it is a definition that other files do not have.
     u.classes.finishDefaultedLater(contextOf(f, scratch.state, u.loud), f, loc);
-    if (!f.is_inline && !f.is_deleted) {
-      f.is_linkonce = false;
-      emit(f);
-    }
+    if (f.is_deleted)
+      return;
+    if (f.is_inline)
+      return noteInline(f);
+    f.is_linkonce = false;
+    emit(f);
     return;
   }
   if (definesAlias(u, f, t))
@@ -2686,19 +2711,11 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
     return defineC(f, t);
   if (!f.is_inline || !f.attrs.rare->asm_name.empty())
     u.unit.definitions.push_back(&f);
-  // Arm: one that turns out to be inline does not decide where the virtual table goes.
-  if (u.options.target.isMacOS() && f.is_inline && f.parent && f.parent->key_function == &f) {
-    const Function *next = nullptr;
-    for (const Function *v : f.parent->virtual_functions)
-      if (v->parent == f.parent && !v->is_pure && !v->is_inline && (!next || v->order < next->order))
-        next = v;
-    f.parent->key_function = next;
-  }
   if (!f.is_inline && !(f.attrs.is_target && f.linkage == Linkage::Internal)) {
     if (checkBody(f) && u.emission.isEmittedAtOnce(f))
       emit(f);
-  } else if ((f.attrs.used && !(f.parent && f.parent->instance)) || (f.parent && f.parent->key_function == &f)) {
-    u.client.first_uses.push_back(&f);
+  } else {
+    noteInline(f);
   }
   if ((f.checked == State::Unknown || hasLateOperand(t)) && !(f.parent && f.parent->instance))
     u.unchecked.push(&f);
