@@ -460,8 +460,6 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool 
     // The names behind one with an error are declared.
     if (!parseUsingName(first, out) && !name.skip(Tok::Semi))
       return;
-    std::vector<AttributeTree> ignored;
-    parseAttributes(ignored);
   } while (accept(Tok::Comma));
   expectSemicolon(Ending::Skips);
 }
@@ -488,12 +486,17 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
     return fail(word, "using declaration cannot refer to a destructor"), false;
   auto *d = declTree<UsingTree>(first, word, n->id);
   d->target = n, d->is_typename = is_typename, d->is_expansion = expands(n->mask);
+  std::vector<AttributeTree> attributes;
+  parseAttributes(attributes);
   checkPacks(n, &tokens[base + (n->scope() && n->scope()->mask & HasPack ? n->extent.first : n->extent.at)],
              "using declaration");
   d->extent.first = rel(start);
   // Only the analysis knows the instances for local classes.
-  if (!n->symbol && !n->mask && n->function_kind == FunctionKind::Plain)
+  if (!n->symbol && !n->mask && n->function_kind == FunctionKind::Plain) {
+    if (std::ranges::any_of(attributes, [](const AttributeTree &a) { return a.rule && a.rule->name == "using_if_exists"; }))
+      return true;
     return isBroken(*n) ? failSilently() : fail(word, missingName(*n)), false;
+  }
   if (!checkUsing(*n, start, word, is_typename))
     return false;
   if (n->function_kind == FunctionKind::Plain)

@@ -127,3 +127,13 @@ template <class T> void destroy(T *t) {
   t->~T();
   t->template ~T(); // expected-error {{'template' keyword not permitted in destructor name}}
 }
+namespace using_if_exists_test {
+namespace U {
+int present();
+}
+using U::missing __attribute__((__using_if_exists__));
+using U::missing2 [[clang::using_if_exists]];
+using U::present __attribute__((__using_if_exists__));
+using U::missing3; // expected-error {{no member named 'missing3' in namespace}}
+int ok = present();
+} // namespace using_if_exists_test
