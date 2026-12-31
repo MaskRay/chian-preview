@@ -42,3 +42,14 @@ void f() {
   static_assert(noexcept([=](int z) noexcept(is_same<int &, decltype((z))>) {}(1)));
   static_assert(noexcept([=]() noexcept(noexcept([=] noexcept(is_same<const int &, decltype((y))>) {}())) {}()));
 }
+// A function is captured by reference and does not become const.
+template <class T> constexpr bool is_const_type = false;
+template <class T> constexpr bool is_const_type<const T> = true;
+int function();
+void of_functions() {
+  auto &x = function;
+  auto a = [=]() -> auto && { return (x); };
+  auto b = [x]() -> decltype((x)) { static_assert(!is_const_type<decltype(x)>); return x; };
+  auto c = [=] { return [=] { return &x; }; };
+  static_assert(is_same<int (&)(), decltype(a())> && is_same<int (&)(), decltype(b())> && is_same<int (*)(), decltype(c()())>);
+}

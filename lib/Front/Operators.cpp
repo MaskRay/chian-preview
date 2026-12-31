@@ -75,6 +75,11 @@ static bool isClosureConst(const Function &f) {
   return (self->isReference() ? self.element() : f.params[0]->type).isConst();
 }
 
+// A function is captured by reference, so it does not become const.
+static QualType copiedType(Unit &u, QualType type, bool is_const) {
+  return is_const && !type->isFunction() ? u.types.qualified(type, QualType::Const) : type;
+}
+
 // The type of the copy that the lambda with the operator() `f` has, or null.
 QualType Operators::typeOfCopy(const Variable &v, const Function &f) {
   const LambdaTree &l = *as<Class>(*f.parent).tree->lambda;
@@ -83,7 +88,7 @@ QualType Operators::typeOfCopy(const Variable &v, const Function &f) {
     if (const Identifier *name = c.variable ? c.variable->name : c.name ? c.name->id : nullptr; name == v.name)
       by_copy = !c.by_reference;
   const bool is_const = f.hasExplicitObject() ? isClosureConst(f) : !l.is_mutable;
-  return by_copy ? u.types.qualified(objectType(v), is_const ? unsigned(QualType::Const) : 0u) : QualType();
+  return by_copy ? copiedType(u, objectType(v), is_const) : QualType();
 }
 
 QualType Operators::typeInContext(const Variable &v, const Cx &context) {
@@ -125,10 +130,10 @@ QualType Operators::typeInLambda(const Variable &v, const BodyState::Lambda &l, 
   for (const Capture &c : l.captures)
     if (c.variable == &v)
       return c.field->type->isReference() ? c.field->type.element()
-                                          : u.types.qualified(c.field->type, is_const ? QualType::Const : 0u);
+                                          : copiedType(u, c.field->type, is_const);
   if (!l.captures_by_copy)
     return typeInContext(v, *l.outer_cx);
-  return u.types.qualified(typeToCopy(v, *l.outer_cx), is_const ? QualType::Const : 0u);
+  return copiedType(u, typeToCopy(v, *l.outer_cx), is_const);
 }
 
 Capture *Operators::addCapture(const Cx &cx, const Variable *v, QualType type, SourceLoc loc) {
