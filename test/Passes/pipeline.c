@@ -8,8 +8,8 @@ int inlines(int x) { return twice(x); }
 int calls(int x) { return inlines(x); }
 
 // The first group runs before the callers, the second after all functions.
-// O2:      inline on inlines
-// O2-NEXT: lower-expect on inlines
+// O2:      lower-expect on inlines
+// O2-NEXT: inline on inlines
 // O2-NEXT: sroa on inlines
 // O2-NEXT: simplifycfg on inlines
 // O2-NEXT: tail-recursion on inlines
@@ -28,7 +28,7 @@ int calls(int x) { return inlines(x); }
 // O2-NEXT: simplifycfg on inlines
 // O2-NEXT: dead-stores on inlines
 // O2-NEXT: loop-deletion on inlines
-// O2-NEXT: inline on calls
+// O2-NEXT: lower-expect on calls
 // O2:      lower-vectors on inlines
 // O2-NEXT: loop-vectorize on inlines
 // O2-NEXT: strength-reduction on inlines

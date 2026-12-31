@@ -10,7 +10,7 @@ std::vector<std::string> getDefaultPasses(unsigned level) {
   if (!level)
     return {"inline"};
   std::vector<std::string> passes = {
-      "inline",        "lower-expect",   "sroa",        "simplifycfg",   "tail-recursion",
+      "lower-expect",  "inline",         "sroa",        "simplifycfg",   "tail-recursion",
       "loop-rotate",   "loop-unroll",    "sroa",        "instcombine",   "narrow-floats",
       "expand-strcmp", "jump-threading", "gvn",         "licm",          "register-promotion",
       "indvar-widen",  "simplifycfg",    "dead-stores", "loop-deletion", "strength-reduction"};

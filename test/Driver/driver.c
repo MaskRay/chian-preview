@@ -62,7 +62,7 @@
 // RUN: printf '#include <stddef.h>\n' > h.c && lamvil -fno-clang -MMD -MD -c h.c && not grep stddef h.d
 
 // RUN: lamvil -O2 -bisect-limit=1 -print-bisect -c a.c 2>&1 | FileCheck %s --check-prefix=BISECT
-// BISECT:     bisect 1: inline on get
+// BISECT:     bisect 1: lower-expect on get
 // BISECT-NOT: bisect
 
 // Options of the linker do not matter to the front end.
