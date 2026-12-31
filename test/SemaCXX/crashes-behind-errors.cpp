@@ -150,3 +150,5 @@ void f() { printf("", c); }
 // RUN: printf 'namespace N { namespace M { using N::M; namespace M {} } }\n' > %t.used.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.used.cpp 2>/dev/null
 // The template that a qualified class name finds can be that of a function.
 // RUN: printf 'struct O { void operator+(auto) { class O::operator+; } };\n' > %t.operator.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 -std=c++20 %t.operator.cpp 2>/dev/null
+// A typedef without a type is not compared with the member of another base that has its name.
+// RUN: printf 'struct A { typedef T; };\nstruct B { typedef T; };\nstruct C : A, B { T t; };\n' > %t.untyped.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.untyped.cpp 2>/dev/null

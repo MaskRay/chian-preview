@@ -524,10 +524,14 @@ Lookup::Place Lookup::placeOf(const Cx &cx, Class &c, const Identifier *id, bool
     if (a && b && has_args && found[0].symbol->is_injected && p.symbol->is_injected &&
         as<Class>(a)->tmpl == as<Class>(b)->tmpl)
       continue;
+    auto is_same_type = [&] {
+      const QualType x = u.type_trees.ofDecl(cx, a), y = u.type_trees.ofDecl(cx, b);
+      // A typedef with an error has no type.
+      return !x || !y || u.overloading.isSame(x, y);
+    };
     // Also with one declaration, the objects that it is called for differ.
     if (a && b && !(a == b && isInstanceMember(*a)) &&
-        (a == b || (isTypeLikeDecl(a) && isTypeLikeDecl(b) &&
-                    u.overloading.isSame(u.type_trees.ofDecl(cx, a), u.type_trees.ofDecl(cx, b)))))
+        (a == b || (isTypeLikeDecl(a) && isTypeLikeDecl(b) && is_same_type())))
       continue;
     cx.fail(loc, "member '" + std::string(id->name) + "' found in multiple base classes of different types");
     return {};
