@@ -526,11 +526,14 @@ OpId FunctionLowering::newObject(const Node &n) {
   OpId object = pointer;
   if (info.cookie) {
     object = pointerOffset(pointer, info.cookie);
+    // The number of the innermost elements.
+    const uint64_t inner = countOf(info.type);
+    const OpId num = inner == 1 ? count : arithmetic(Opcode::Mul, count, longInteger(inner));
     if (m.target.isMacOS()) {
-      storeValue(longInteger(size), pointer, 8);
-      storeValue(count, pointerOffset(pointer, 8), 8);
+      storeValue(longInteger(sizeOf(elementOf(info.type))), pointer, 8);
+      storeValue(num, pointerOffset(pointer, 8), 8);
     } else {
-      storeValue(count, pointerOffset(object, -8), 8);
+      storeValue(num, pointerOffset(object, -8), 8);
     }
   }
   if (!is_array) {
@@ -567,7 +570,8 @@ OpId FunctionLowering::newObject(const Node &n) {
 
 void FunctionLowering::deleteObject(const Node &n) {
   const Function &function = *as<Function>(n.decl);
-  const QualType type = body[n.a].type.element();
+  // The number that is stored is that of the innermost elements.
+  const QualType type = elementOf(body[n.a].type.element());
   OpId pointer = scalar(n.a);
   const LabelId start = newLabel(), end = newLabel();
   branch(compare(Pred::EQ, pointer, f.getConst(Opcode::ConstNull, l.ptr, 0)), end, start);

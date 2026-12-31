@@ -114,7 +114,33 @@ void run() {
   printf("%d\n", captured<Loud>(1));
 }
 } // namespace variable_arrays
+// Arrays of arrays: the number in front of them is that of the innermost elements, and "delete" is "delete[]".
+namespace nested {
+struct Counted {
+  static int live;
+  Counted() { ++live; }
+  ~Counted() { --live; }
+};
+int Counted::live;
+typedef Counted Pair[2];
+template <class T> void destroy(T *p) { delete p; }
+unsigned long stored(void *p) { return static_cast<unsigned long *>(p)[-1]; }
+void run(int n) {
+  Pair *a = new Pair[3], *b = new Pair[n];
+  Counted *c = new Pair;
+  Counted(*d)[3][2] = new Counted[n][3][2];
+  printf("%lu %lu %lu %lu %d\n", stored(a), stored(b), stored(c), stored(d), Counted::live);
+  delete a;
+  printf("%d\n", Counted::live);
+  destroy(b);
+  printf("%d\n", Counted::live);
+  delete[] c;
+  delete[] d;
+  printf("%d\n", Counted::live);
+}
+} // namespace nested
 int main() {
+  nested::run(4);
   S x = {{1, 2, 3}, 4, {{5, 6}, {7, 8}}, {}, {"a", "b"}}, y;
   y.n = 0;
   show(y);

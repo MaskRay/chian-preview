@@ -765,6 +765,8 @@ NodeId Operators::deleteObject(const Cx &cx, NodeId e, bool is_array, bool is_gl
   if (!cx.typeOf(e)->isPointer() || cx.typeOf(e).element()->isFunction())
     return cx.fail(loc, "cannot delete expression of type '" + u.print(cx.typeOf(e)) + "'");
   const QualType type = cx.typeOf(e).element();
+  // As clang does, "delete p" with a pointer to an array is "delete[] p".
+  is_array |= type->isArray();
   QualType object = type;
   while (object->isArray())
     object = object.element();
