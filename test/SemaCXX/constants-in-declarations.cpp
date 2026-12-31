@@ -132,4 +132,21 @@ template <class T> struct NonDepElem {
 };
 NonDepElem<int> non_dep_elem;
 void param_vla(int (&r)[int(d2)]);
+void param_vla_named(int n, int (*r)[n]);
+void param_vla_def(int n, int (&r)[n]) {}
+auto param_vla_lambda = [](int n, int (*r)[n]) { return 0; };
+enum class ScopedBound { a = 3 };
+auto new_scoped_paren = new (int[ScopedBound::a]); // expected-error {{'folded_const_objects::ScopedBound'}}
+auto new_scoped = new int[ScopedBound::a]; // expected-error {{'folded_const_objects::ScopedBound'}}
+int arr_scoped[ScopedBound::a]; // expected-error {{'folded_const_objects::ScopedBound'}}
+auto new_auto_paren = new (auto[2]); // expected-error {{cannot allocate array of 'auto'}}
+auto new_auto = new auto[2]; // expected-error {{cannot allocate array of 'auto'}}
+auto new_sizeof = new int[3][sizeof(int[int(d2)])]; // expected-error {{array size is not a constant expression}}
+template <class T> T var_tmpl_vla[int(d2)]; // expected-error {{variable length array declaration not allowed at file scope}}
+template <class T> void fn_static_vla() {
+  static T v[int(d2)]; // expected-error {{static}}
+}
+template void fn_static_vla<int>();
+template <class T> using AliasVla = T[int(d2)]; // expected-error {{variable length array declaration not allowed at file scope}}
+AliasVla<int> alias_vla;
 } // namespace folded_const_objects

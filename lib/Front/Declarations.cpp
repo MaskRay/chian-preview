@@ -2968,7 +2968,8 @@ void Declarations::declare(DeclTree &t) {
     // checkPattern() looks at definitions.
     const FunctionTree *const f =
         tree.pattern && tree.pattern->kind == DeclTreeKind::Function ? as<FunctionTree>(tree.pattern) : nullptr;
-    if ((tree.has_class_param || (f && (!f->is_definition || f->function_kind == FunctionKind::Literal))) &&
+    if ((tree.has_class_param || (f && (!f->is_definition || f->function_kind == FunctionKind::Literal)) ||
+         (tree.pattern && tree.pattern->kind == DeclTreeKind::Variable)) &&
         u.options.reads_all && !u.diags.sources.isChecked(cx.loc(t.extent)))
       u.unnamed.push(&t);
     if (tree.is_specialization && tree.params.empty())

@@ -462,6 +462,12 @@ bool Templates::typed(Tmpl &t) {
     if (!u.decls.typed(*f))
       return fail();
     t.function = f;
+  } else if (t.template_kind == Template::Variable) {
+    Scratch scratch;
+    Cx type_cx = cx;
+    type_cx.state = &scratch.state;
+    if (!u.type_trees.of(type_cx, *as<VariableTree>(t.tree->pattern)->type))
+      return fail();
   }
   t.typed = State::Known;
   return true;

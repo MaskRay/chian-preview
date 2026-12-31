@@ -610,6 +610,8 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   }
   if (isVariable(type))
     return cx.fail(loc, "array size is not a constant expression");
+  if (is_array && u.init.containsAuto(type))
+    return cx.fail(loc, "cannot allocate array of 'auto'");
   if (is_array && !checkElement(u, cx, type, loc))
     return Bad;
   if (type->isReference())
@@ -638,7 +640,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
       count = u.nodes.cast(cx, count, u.types.sizeType());
     if (count == Bad)
       return Bad;
-    if (!cx.typeOf(count)->isInteger())
+    if (!cx.typeOf(count)->isInteger() || (cx.typeOf(count)->isEnum() && cx.typeOf(count)->enumeration->is_scoped))
       return cx.fail(loc, "array size expression has non-integer type '" + u.print(cx.typeOf(count)) + "'");
     if (u.nodes.isIntConst(cx, count) && isSigned(cx.typeOf(count)) && __int128(cx.node(count).int_value) < 0)
       return cx.fail(loc, "array size is negative");

@@ -359,7 +359,9 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
   const bool is_of_function = v.is_local || v.is_parameter || v.alias() != NodeId::None;
   bool is_named_constant = false;
   const bool is_in_open = cx.state->lambda && cx.state->lambda->is_open;
-  if (is_of_function && v.function && v.function != cx.function() && !cx.is_unevaluated &&
+  const bool is_own_param = v.is_parameter && cx.bounds == Bounds::OfParameter && cx.env &&
+                            cx.env->kind == Env::OfFrame && cx.env->frame->function == v.function;
+  if (is_of_function && v.function && v.function != cx.function() && !is_own_param && !cx.is_unevaluated &&
       (!cx.is_discarded || is_in_open)) {
     ConstantValue value;
     if (v.type->isReference() && v.init != NodeId::None &&

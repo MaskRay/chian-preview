@@ -349,13 +349,13 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
   }
   const bool is_cxx = u.options.lang.isCXX();
   Cx inner = cx;
-  if (outer.bounds != Bounds::OfParameter)
+  if (outer.bounds == Bounds::Folded)
     inner.bounds = Bounds::Plain;
   const NodeId size = is_cxx ? u.operators.contextualInteger(cx, u.exprs.check(inner, *t.value))
                              : u.nodes.rvalue(cx, u.exprs.check(inner, *t.value));
   if (size == Bad)
     return {};
-  if (!cx.typeOf(size)->isInteger())
+  if (!cx.typeOf(size)->isInteger() || (cx.typeOf(size)->isEnum() && cx.typeOf(size)->enumeration->is_scoped))
     return fail("size of array has non-integer type '" + u.print(cx.typeOf(size)) + "'");
   // Extensions make no overload viable.
   const bool is_quiet_instance = cx.is_instance && cx.errors->isQuiet();
@@ -368,9 +368,9 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
     return outer.bounds != Bounds::OfParameter && (!is_in_function || outer.bounds == Bounds::Folded) &&
            u.constants.foldInteger(cx, size, v) && (count = v.bits, true);
   };
-  const bool may_fold = !is_quiet_instance && !is_parameter && !element->is_dependent &&
-                        outer.bounds != Bounds::OfParameter && outer.bounds != Bounds::Constant &&
-                        (!is_in_function || outer.bounds == Bounds::Folded);
+  const bool is_dep_elem = element->is_dependent || ((t.element->mask & ~UsesFrame) && !(t.value->mask & ~UsesFrame));
+  const bool may_fold = !is_quiet_instance && !is_parameter && !is_dep_elem && outer.bounds != Bounds::OfParameter &&
+                        outer.bounds != Bounds::Constant && (!is_in_function || outer.bounds == Bounds::Folded);
   if (is_cxx ? (may_fold ? u.constants.foldedInteger(cx, size, count) : u.constants.constantInteger(cx, size, count))
              : is_constant_in_c()) {
     const bool has_size = !element->is_dependent && !isVariable(element) && isComplete(element);
