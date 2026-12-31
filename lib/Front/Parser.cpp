@@ -623,8 +623,8 @@ Symbol *Parser::visible(Symbol *s, Want want, bool with_hidden) {
     // using N::e; can name an enumeration that a function hides.
     if (want != Want::Any && s->kind == SymbolKind::Using && s->target() && s->target()->scope &&
         s->target()->scope->kind == Scope::Namespace)
-      for (Symbol *e = targetOf(s)->prev; e; e = e->prev)
-        if (!e->is_hidden && fits(*e, want))
+      for (Symbol *e = s->target()->scope->find(s->target()->name); e; e = e->prev)
+        if (!e->is_hidden && e->order <= s->order && fits(*e, want))
           return e;
     s = s->prev;
   }
@@ -632,7 +632,7 @@ Symbol *Parser::visible(Symbol *s, Want want, bool with_hidden) {
     return s;
   for (Symbol *e = s->prev; e; e = e->prev)
     if (!e->is_hidden && e->kind != SymbolKind::Class && e->kind != SymbolKind::Enum &&
-        e->kind != SymbolKind::Typedef && e->kind != SymbolKind::Template)
+        e->kind != SymbolKind::Typedef && (e->kind != SymbolKind::Template || declaresFunction(*e)))
       return e;
   return s;
 }
@@ -646,23 +646,26 @@ Symbol *Parser::newestIn(const Scope &s, const Identifier *id) const {
 }
 
 void Parser::findInNamespace(Scope &s, const Identifier *id, Want want, SmallVectorImpl<Symbol *> &found,
-                             SmallVectorImpl<Scope *> &visited, bool with_directives) {
-  if (std::find(visited.begin(), visited.end(), &s) != visited.end())
+                             SmallVectorImpl<Scope *> &visited, Within within) {
+  auto is_new = [&](Scope *scope) { return std::find(visited.begin(), visited.end(), scope) == visited.end(); };
+  if (!is_new(&s))
     return;
   const size_t first = visited.size(), num_found = found.size();
   visited.push_back(&s);
-  if (Symbol *own = visible(newestIn(s, id), want))
-    found.push_back(own);
-  for (const Nominated &n : s.nominated())
-    if (!n.order)
-      findInNamespace(*n.scope, id, want, found, visited, false);
-  if (!with_directives || found.size() != num_found)
+  for (size_t i = first; i != visited.size(); ++i) {
+    if (Symbol *own = visible(newestIn(*visited[i], id), want))
+      found.push_back(own);
+    for (const Nominated &n : visited[i]->nominated())
+      if (!n.order && (within == Within::Unnamed || n.scope->is_inline) && is_new(n.scope))
+        visited.push_back(n.scope);
+  }
+  if (within != Within::Qualified || found.size() != num_found)
     return;
-  // Neither it nor its inline namespaces have the name.
+  // Neither it nor its inline namespaces have the name. An unnamed namespace is like one of a using-directive.
   for (size_t i = first, end = visited.size(); i != end; ++i)
     for (const Nominated &n : visited[i]->nominated())
-      if (n.order && n.order <= u.num_orders)
-        findInNamespace(*n.scope, id, want, found, visited, true);
+      if (n.order ? n.order <= u.num_orders : !n.scope->is_inline)
+        findInNamespace(*n.scope, id, want, found, visited, Within::Qualified);
 }
 
 // One symbol for what several scopes have.
@@ -865,7 +868,7 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
         return own;
       SmallVector<Symbol *> found;
       SmallVector<Scope *> visited;
-      findInNamespace(*s, id, want, found, visited, false);
+      findInNamespace(*s, id, want, found, visited, Within::Unnamed);
       // Also in its unnamed and inline namespaces.
       auto add_nominated = [&](auto &self, const Scope &in) -> void {
         for (const Nominated &n : in.nominated())
@@ -884,7 +887,7 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
         Scope &other = *nominated[i];
         add_nominated(add_nominated, other);
         if (encloses(&other))
-          findInNamespace(other, id, want, found, visited, false);
+          findInNamespace(other, id, want, found, visited, Within::Unnamed);
       }
       if (Symbol *joined = join(found))
         return joined;
@@ -920,7 +923,7 @@ Symbol *Parser::lookupIn(const ScopeRef &r, const Identifier *id, Want want, Cla
   case ScopeRef::Namespace: {
     SmallVector<Symbol *> found;
     SmallVector<Scope *> visited;
-    findInNamespace(*r.space, id, want, found, visited, true);
+    findInNamespace(*r.space, id, want, found, visited, Within::Qualified);
     return join(found);
   }
   case ScopeRef::Tree:

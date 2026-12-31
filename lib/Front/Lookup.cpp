@@ -333,6 +333,9 @@ void Lookup::addNew(Found &out, std::span<Decl *const> decls) {
 
 // Each function has a declaration of its own here: its access is that of the using-declaration.
 void Lookup::addImport(const Cx &cx, Symbol &s, Class *in, Found &out) {
+  // For the parser there is no frame, which would have the declaration.
+  if (s.is_local && s.target() && !envOf(cx.env, s))
+    return add(cx, s.target(), s.target_class(), out);
   Decl *d = entityOf(cx, s, in);
   if (!d)
     return;

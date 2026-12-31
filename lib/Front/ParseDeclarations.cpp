@@ -228,7 +228,7 @@ void Parser::parseNamespace() {
     if (SmallVector<Symbol *> found; !s && name) {
       // One of an inline namespace in this one is meant.
       SmallVector<Scope *> visited;
-      findInNamespace(*scope, key, Want::Namespace, found, visited, false);
+      findInNamespace(*scope, key, Want::Namespace, found, visited, Within::Inline);
       s = found.size() == 1 ? found[0] : nullptr;
     }
     if (is_last_inline && s && !s->members()->is_inline &&

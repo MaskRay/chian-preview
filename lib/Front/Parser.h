@@ -386,8 +386,10 @@ private:
   static bool fits(const Symbol &s, Want want);
   static Symbol *visible(Symbol *s, Want want, bool with_hidden = false);
   Symbol *newestIn(const Scope &s, const Identifier *id) const;
+  // The inline namespaces of one alone, also its unnamed ones, or as for N::name.
+  enum class Within { Inline, Unnamed, Qualified };
   void findInNamespace(Scope &s, const Identifier *id, Want want, SmallVectorImpl<Symbol *> &found,
-                       SmallVectorImpl<Scope *> &visited, bool with_directives);
+                       SmallVectorImpl<Scope *> &visited, Within within);
   Symbol *join(std::span<Symbol *const> found);
   Symbol *importIn(Class &c, Symbol *s);
   Symbol *findInClass(Class &c, const Identifier *id, Want want, Class *&in);
