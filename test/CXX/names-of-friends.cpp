@@ -56,6 +56,15 @@ template <int N> struct Each : Base {
     return N;
   }
 };
+// The type of the parameter is found before Trailing<Final> is complete, which needs Parent.
+template <class T> struct Impl { template <class U> struct Token { U i; }; };
+template <class B> class Trailing : Impl<B> {
+  friend int k(B &, int i) { return i; }
+  using Parent = typename Trailing::Impl;
+public:
+  using Parent::Token;
+};
+struct Final : Trailing<Final> { int f(Token<int> t) { return t.i; } };
 } // namespace n
 int main() {
   n::S<int> s;
@@ -67,4 +76,6 @@ int main() {
   n::Each<1> one;
   n::Each<2> two;
   printf("%d %d\n", j<int>(one), j<int>(two));
+  n::Final final;
+  printf("%d %d\n", final.f({8}), k(final, 9));
 }

@@ -611,12 +611,20 @@ static bool isInTemplate(Unit &u, const Cx &cx, const Decl &t) {
   return false;
 }
 
+static bool isInside(const Cx &cx, const Record &r) {
+  for (const Env *env = cx.env; env; env = env->outer)
+    if (env->kind == Env::OfClass && env->cls == &r)
+      return true;
+  return false;
+}
+
 bool Lookup::scopeType(const Cx &cx, const NameTree &n, QualType &type) {
   type = {};
   if (const Class *c = localClass(cx, n))
     return bool(type = c->type);
   auto complete = [&] {
-    if (type && type->isRecord())
+    // Not the class that the name is in: to complete it may need the type that is asked for.
+    if (type && type->isRecord() && !isInside(cx, *type->record))
       defineFriends(as<Class>(*type->record));
     return bool(type);
   };

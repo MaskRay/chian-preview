@@ -71,3 +71,14 @@ int f(const Byte *const p, Row (&rows)[2], Refs refs) {
 // PLACE:      DW_AT_location (DW_OP_fbreg -[[#ARRAY]], DW_OP_deref, DW_OP_plus_uconst 0x4)
 // PLACE:      DW_AT_name ("inherited")
 // PLACE:      DW_AT_location (DW_OP_fbreg -{{[0-9]+}})
+
+// Parameters look up Token before Trailing<Final> is complete, which needs Parent.
+namespace in_bases {
+template <class T> struct Impl { template <class U> struct Token { U i; }; };
+template <class B> class Trailing : Impl<B> {
+  using Parent = typename Trailing::Impl;
+public:
+  using Parent::Token;
+};
+struct Final : Trailing<Final> { int f(Token<int> t) { return t.i; } } final_object;
+} // namespace in_bases
