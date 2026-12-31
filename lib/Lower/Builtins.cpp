@@ -786,9 +786,6 @@ OpId FunctionLowering::builtin(const Node &n) {
     return OpId::None;
 
   case Builtin::prefetch: {
-    for (NodeId a : args.subspan(1))
-      if (!body[a].is(NodeKind::IntConst))
-        return fail("prefetch");
     OpId address = arg(0);
     return intrinsic(Intrinsic::Prefetch, l.void_type,
                      {address, args.size() > 1 ? arg(1) : integer(l.i32, 0),

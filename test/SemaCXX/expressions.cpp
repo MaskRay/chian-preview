@@ -16,6 +16,11 @@ void pointers(int *p, char *c, S s, void *v, const int *cp, I *inc, int i, doubl
   __builtin_clear_padding(p), __builtin_clear_padding(&s);
   __builtin_clear_padding(cp); // expected-error {{read-only variable is not assignable}}
   __builtin_clear_padding((S *)v); // expected-error {{argument to __builtin_clear_padding must be a pointer to a trivially-copyable type ('S *' invalid)}}
+  __builtin_prefetch(p, i); // expected-error {{argument to '__builtin_prefetch' must be a constant integer}}
+  __builtin_prefetch(p, 2); // expected-error {{argument value 2 is outside the valid range [0, 1]}}
+  __builtin_prefetch(p, 1, -1); // expected-error {{argument value -1 is outside the valid range [0, 3]}}
+  __builtin_prefetch(p, 0, 3, 4); // expected-error {{too many arguments}}
+  __builtin_prefetch(p, p); // expected-error {{cannot initialize a parameter of type 'int' with}}
   p > 0; // expected-error {{ordered comparison between pointer and zero ('int *' and 'int')}}
   p == 1; // expected-error {{comparison between pointer and integer ('int *' and 'int')}}
   p < c; // expected-error {{comparison of distinct pointer types ('int *' and 'char *')}}

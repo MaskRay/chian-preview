@@ -816,11 +816,23 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
         return u.nodes.add(cx, NodeKind::Comma, result, loc, u.nodes.toVoid(cx, args[0]),
                            builtinNode(cx, id, result, args, loc));
       break;
-    // The lowering wants literals, also for "o.locality" of a constant object.
+    // Whether to write and the locality are constants: literals for the lowering.
     case Builtin::prefetch:
-      for (size_t i = 1; i < args.size(); ++i)
-        if (__int128 value; u.constants.foldedInteger(cx, args[i], value))
-          args[i] = u.nodes.constant(cx, value, int_type, loc);
+      if (args.size() > 3)
+        return cx.fail(loc, "too many arguments to '__builtin_prefetch'");
+      for (size_t i = 1; i < args.size(); ++i) {
+        const NodeId a = u.nodes.convert(cx, args[i], int_type, "passing to a parameter of type");
+        if (a == Bad)
+          return Bad;
+        const int max = i == 1 ? 1 : 3;
+        __int128 value;
+        if (!u.constants.foldedInteger(cx, a, value))
+          return cx.fail(loc, "argument to '__builtin_prefetch' must be a constant integer");
+        if (value < 0 || value > max)
+          return cx.fail(loc, "argument value " + std::to_string(int64_t(value)) + " is outside the valid range [0, " +
+                                  std::to_string(max) + "]");
+        args[i] = u.nodes.constant(cx, value, int_type, loc);
+      }
       break;
     // Hints: the operands are not evaluated.
     case Builtin::assume:

@@ -1538,6 +1538,7 @@ int t() {
   int x = 5;
   line<near>(&x);
   __builtin_prefetch(&x, near.write, level());
+  __builtin_prefetch(&x, 1.0, 2.9f); // Converted to int, then in range.
   return x;
 }
 } // namespace prefetch_operands
