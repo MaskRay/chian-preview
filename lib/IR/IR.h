@@ -68,9 +68,11 @@ enum : unsigned {
   ByVal = 1 << 7,
   // Alloca: is or contains an array. Known if there is a stack protector.
   HasArray = 1 << 6,
-  // Alloca: what accesses it may overflow, or it is the guard. Set by the stack protector.
+  // Alloca: what accesses it may overflow. Set by the stack protector.
   MayOverflow = 1 << 7,
-  IsGuard = 1 << 8,
+  // Alloca: above all others. The guard of the stack protector, or the registers that an asm saves, which a garbage
+  // collector finds from the address of a variable on.
+  AtTop = 1 << 8,
   // Call: does not access the slots of this function. Known after the last pass.
   Tail = 1 << 0,
   // The inliner may look at the callee: it is finished before the caller.
@@ -1048,11 +1050,11 @@ enum class Pred : uint8_t { EQ, NE, UGT, UGE, ULT, ULE, SGT, SGE, SLT, SLE };
 // Predicates of FCmp in LLVM's order.
 enum FPred : unsigned { FFalse, OEQ, OGT, OGE, OLT, OLE, ONE, ORD, UNO, UEQ, UGT, UGE, ULT, ULE, UNE, FTrue };
 
-// Overflows go to higher addresses. So the guard is highest, then the arrays, then others that may overflow.
+// Slots with a larger one are at higher addresses. As overflows go up, arrays are above others that may overflow.
 inline uint8_t rankOfSlot(const Op &alloca) {
-  if (!(alloca.flags & MayOverflow))
-    return alloca.flags & IsGuard ? 3 : 0;
-  return alloca.flags & HasArray ? 2 : 1;
+  if (alloca.flags & AtTop)
+    return 3;
+  return !(alloca.flags & MayOverflow) ? 0 : alloca.flags & HasArray ? 2 : 1;
 }
 
 inline Pred getPred(const Op &def) { return Pred(def.flags >> PredShift); }

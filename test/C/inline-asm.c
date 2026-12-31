@@ -64,6 +64,12 @@ NOINLINE int many(int a, int b, int c, int d, int e, int f, int g, int h, int i,
 struct S { int a, b, c; };
 NOINLINE int hide(void) { struct S s = {1, 2, 3}; int x = 4, y[2] = {5, 6}; __asm__ volatile("" : "+m,m"(s), "+r,r"(x), "+m,r"(y)); __asm__ volatile("" : : "r,m"(s) : "memory"); return s.a + s.b + s.c + x + y[1]; }
 
+// As a garbage collector, looks for registers of the callers above a variable.
+NOINLINE int scan(long *p, long v) { for (int i = 0; i < 14; i++) if (p[i] == v) return 1; return 0; }
+NOINLINE int roots(long inverted) { long top[2]; __asm__ volatile("" : : : "rbx", "r12", "r13", "r14", "r15"); return scan(top, ~inverted); }
+#define IN_REGISTER(R) ({ long r; __asm__ volatile("movq %1, %%" R "; notq %1; movq %1, %%rdi; subq $128, %%rsp; call roots; addq $128, %%rsp; movslq %%eax, %0" \
+  : "=&d"(r), "+S"(*(long[]){0x123456789abcdef1}) : : "rax", "rcx", "rdi", "r8", "r9", "r10", "r11", R, "memory"); r; })
+
 #ifdef SIZE
 void size(int x) { __asm__("movq %0, %%rax" : : "r"(x) : "rax"); }
 #elif defined LABEL
@@ -87,4 +93,5 @@ int main(void) {
   double r = root(2.25, &z);
   printf("%ld %d %d %lx %lx %g %g\n", loop(100), absolute(-42), constant(3), wide(), nops(0x1122334455667788), r, z);
   printf("%lx %ld %d %d\n", clobbers(1, 2, 3, 4, 5.5), across(1, 2, 3, 4), many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), hide());
+  printf("%ld %ld\n", IN_REGISTER("rbx"), IN_REGISTER("r15"));
 }

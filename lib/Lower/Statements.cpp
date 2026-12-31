@@ -440,7 +440,12 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   };
   InlineAsm a;
   std::vector<Output> outputs;
-  const bool is_empty = s.text.find_first_not_of(" \t\n") == s.text.npos;
+  static constexpr std::string_view no_registers[] = {"cc", "memory", "flags", "fpsr", "dirflag"};
+  for (std::string_view c : s.clobbers)
+    if (c.remove_prefix(c.starts_with('%')); std::ranges::find(no_registers, c) == std::end(no_registers))
+      a.clobbers.emplace_back(c);
+  // One without a text can still ask for registers to be saved: a garbage collector then finds those of the callers.
+  const bool has_text = s.text.find_first_not_of(" \t\n") != s.text.npos, is_empty = !has_text && a.clobbers.empty();
   auto refuse = [&](std::string_view what) { l.fail("inline asm: " + std::string(what)); };
   if (s.is_goto && !is_empty)
     return refuse("goto");
@@ -455,6 +460,12 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   };
   const OpId block =
       newSlot(m.getBytesType(16 * (s.outputs.size() + s.inputs.size()) + (is_empty ? 0 : asm_save_size)), 16);
+  if (!is_empty && f[block].opc == Opcode::Alloca) {
+    f[block].flags |= AtTop;
+    // The direct generator gives the first slot the highest address.
+    if (const OpId first = f.first(BlockId(0)); first != block)
+      f.moveBefore(first, block);
+  }
   std::vector<OpId> args{block};
   auto place_of = [&](size_t i, QualType type) { return Place{{block, int64_t(16 * i)}, type, 16}; };
   auto add = [&](Operand o, QualType type) {
@@ -532,15 +543,14 @@ void FunctionLowering::assembly(const AsmStatement &s) {
       store(add(*kind, type), scalar(i.value));
     }
   }
-  for (std::string_view c : s.clobbers)
-    if (c != "cc" && c != "memory")
-      a.clobbers.emplace_back(c.substr(c.starts_with('%')));
 
   a.has_operands = !s.is_basic;
   a.save_size = asm_save_size;
-  if (s.is_basic && !is_empty)
+  if (!has_text)
+    a.text = is_empty ? "" : "\n";
+  else if (s.is_basic)
     a.text = s.text;
-  else if (!is_empty && !expandAsmText(s, a.text))
+  else if (!expandAsmText(s, a.text))
     return refuse("name of an operand");
   intrinsic(Intrinsic::InlineAsm, l.void_type, std::move(args), true, {}, m.assembly.size());
   m.assembly.push_back(std::move(a));

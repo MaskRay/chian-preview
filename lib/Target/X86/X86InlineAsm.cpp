@@ -28,7 +28,7 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a) {
         return refuse("register '" + o.name + "'");
   const uint64_t of_operands = reserved;
   for (const std::string &name : a.clobbers)
-    if (name != "flags" && name != "fpsr" && name != "dirflag" && reserve(name, of_operands) == NoReg)
+    if (reserve(name, of_operands) == NoReg)
       return refuse("register '" + name + "'");
   // Each operand has a register of its own, so that an early clobber needs nothing.
   static constexpr Reg order[] = {RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, RBX, R12, R13, R14, R15};
