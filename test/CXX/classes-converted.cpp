@@ -11,12 +11,16 @@ struct C { explicit C(Raw) {} C(const C &) { n(1); } }; struct Moves { operator 
 struct ToInt { operator int &&() const { static int i = 5; return moved(i); } };
 struct D { explicit D(Raw) {} }; struct E { explicit E(Raw) {} E(const D &) = delete; operator D() const { n(4); return D(Raw()); } };
 struct F { explicit F(Raw) {} F(const D &) { n(5); } operator D &() const = delete; };
+// The template fits better than the copy constructor that the other one deletes.
+struct M { M() {} template <class U> M(U &&) { n(8); } M(M &&) { n(9); } };
 void run() {
   const C c{Raw()}; Moves m; Refers r; D d{Raw()}; E e{Raw()}; F f{Raw()}; const int i = 3; ToInt t; bool yes = true, no = false;
   P(yes ? c : m); P(no ? c : m); P(yes ? c : r); P(no ? c : r); P(yes ? e : d); P(no ? e : d); P(yes ? f : d); P(no ? f : d);
   const int &same = yes ? i : t; printf("%d\n", &same == &i);
   struct T { T() {} T(const T &) { n(6); } T(T &&) { n(7); } } o; const T co;
   P(T(yes ? moved(o) : co)); P(T(no ? moved(o) : co)); P(T(yes ? co : moved(o))); P(T(no ? co : moved(o))); P(T(yes ? moved(o) : o)); P(T(yes ? moved(o) : moved(co)));
+  M p; const M cp;
+  P(yes ? moved(cp) : p); P(no ? moved(cp) : p); P(yes ? p : moved(cp)); P(no ? p : moved(cp));
 }
 } // namespace conditional
 namespace lists {
