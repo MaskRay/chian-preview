@@ -197,7 +197,7 @@ class SimplifyCFG : Pass {
   bool mergeSuccessor(Func &f, BlockId b);
   bool skipEmptyBlock(Func &f, BlockId b);
   bool phisStayLocal(const Func &f, BlockId b) const;
-  bool skipDecidedBranch(Func &f, BlockId b);
+  bool skipBranchOnPhi(Func &f, BlockId b);
   // A store of a block that is speculated, and the one before it.
   OpId cond_store, last_store;
 
