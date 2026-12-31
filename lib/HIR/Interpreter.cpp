@@ -332,13 +332,13 @@ bool Interpreter::load(const Place &p, QualType type, ConstantValue &out, Source
     out = {.kind = ConstantValue::Address, .bits = Int(__int128(int64_t(readBytes(bytes, 8)))), .object = r->base};
     return true;
   }
-  const Int v = readBytes(bytes, part);
-  if (element->isFloat())
-    out = {.kind = ConstantValue::Float, .bits = v};
-  else
-    out = {.bits = element->isInteger() ? wrap(v, element) : v};
+  auto read_part = [&](const uint8_t *from) {
+    const Int v = readBytes(from, part);
+    return element->isInteger() ? wrap(v, element) : v;
+  };
+  out = {.kind = element->isFloat() ? ConstantValue::Float : ConstantValue::Int, .bits = read_part(bytes)};
   if (type->isComplex())
-    out.kind = ConstantValue::Complex, out.imaginary = readBytes(bytes + sizeOf(element), part);
+    out.kind = ConstantValue::Complex, out.imaginary = read_part(bytes + sizeOf(element));
   return true;
 }
 

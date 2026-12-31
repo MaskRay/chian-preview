@@ -1,4 +1,4 @@
-// Vectors in constant expressions: operators, elements, assignments, members, calls.
+// Vectors and complex numbers in constant expressions: operators, elements, assignments, members, calls.
 // RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 typedef float V4 __attribute__((vector_size(16))); typedef int I4 __attribute__((vector_size(16))); typedef long long L2 __attribute__((vector_size(16)));
@@ -9,6 +9,8 @@ constexpr I4 s = sum((I4){1, 2, 3, 4}, 6), c = v > 1.5f, z = {}; constexpr F3 f 
 struct Rot { V4 axis[2]; int n; constexpr Rot(V4 a, V4 b) : axis{a, b}, n(a[1] + b[2]) {} constexpr float at(int i, int j) const { return axis[i][j]; } }; constexpr Rot rot(v, r);
 static_assert(v[0] == 1 && r[2] == 4 && b[1] == 2 && c[0] == 0 && c[1] == -1 && rot.n == 6 && rot.at(1, 1) == 3 && s[0] == sum((I4){1, 2, 3, 4}, 6)[0] && z[3] == 0);
 constexpr V4 converted = __builtin_convertvector((I4){1, 2, -3, 4}, V4); constexpr I4 mixed = __builtin_shufflevector((I4){1, 2, 3, 4}, (I4){5, 6, 7, 8}, 0, 7, 1, 5); static_assert(converted[2] == -3 && mixed[1] == 8);
+// Both parts of a complex number have a sign.
+constexpr long quotient(int a, int b) { _Complex int u = {a, b}; u = u / 2; _Complex long w = u; return __real__ w * 1000 + __imag__ w; } static_assert(quotient(9, -5) == 3998 && quotient(-9, 5) == -3998);
 template <class T> void show(T v, int n) { for (int i = 0; i < n; ++i) printf("%g ", (double)v[i]); printf("\n"); }
 int main() {
   show(v, 4), show(r, 4), show(b, 4), show(s, 4), show(c, 4), show(z, 4), show(g, 3), show(x, 3), show(rot.axis[1], 4), show(converted, 4), show(mixed, 4);
