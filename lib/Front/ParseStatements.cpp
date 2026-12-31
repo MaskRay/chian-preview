@@ -415,6 +415,7 @@ StmtTree *Parser::parseFor(bool is_expansion) {
         decl = parseBindings(*specifiers, start, attributes);
         if (!decl)
           return nullptr;
+        as<BindingTree>(decl)->has_known_range = !is_expansion && !(s->value->mask & ~UsesFrame);
         if (as<BindingTree>(decl)->style != InitStyle::None)
           return fail(start, "expected ';' in 'for' statement specifier");
         if (t != colon)
@@ -433,6 +434,7 @@ StmtTree *Parser::parseFor(bool is_expansion) {
           checkLoopVariable(*specifiers, d, is_expansion ? "expansion" : "loop");
         auto *v = declTree<VariableTree>(start, d.at, d.name);
         v->specifiers = specifiers, v->type = d.type;
+        v->is_known_element = !is_expansion && (!isAutoType(specifiers->type) || !(s->value->mask & ~UsesFrame));
         checkPacks(d.type, d.at, "declaration type");
         attributes.insert(attributes.end(), specifiers->attributes.begin(), specifiers->attributes.end());
         attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());

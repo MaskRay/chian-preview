@@ -1002,8 +1002,15 @@ static bool isKnownConstant(const Symbol &s) {
 
 // It has the same type in all instances, and its value matters for no other type.
 static bool isKnownVariable(const Symbol &s) {
-  if (s.is_pack || !s.tree ||
-      !(s.kind == SymbolKind::Field ||
+  if (s.is_pack || !s.tree)
+    return false;
+  // What is bound has the type that the initializer or the range says.
+  if (s.is_local && s.tree->kind == DeclTreeKind::Binding) {
+    const auto &b = *as<BindingTree>(s.tree);
+    return !b.type->mask && !b.specifiers->is_constexpr &&
+           (b.has_known_range || (b.init.size() == 1 && !(b.init[0]->mask & ~UsesFrame)));
+  }
+  if (!(s.kind == SymbolKind::Field ||
         (s.is_local && s.kind == SymbolKind::Variable &&
          (s.tree->kind == DeclTreeKind::Variable || s.tree->kind == DeclTreeKind::Param))))
     return false;
@@ -1018,7 +1025,8 @@ static bool isKnownVariable(const Symbol &s) {
     return false;
   // Another reference can be constant.
   const bool is_reference = type->kind == TypeTreeKind::LValueReference || type->kind == TypeTreeKind::RValueReference;
-  if (is_reference && (is_param || is_field || (v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame))))
+  if (is_reference &&
+      (is_param || is_field || v.is_known_element || (v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame))))
     type = type->element;
   // The mask of the type has those of the class, the parameters and the bound.
   while (type->kind == TypeTreeKind::Pointer || type->kind == TypeTreeKind::Qualified ||
@@ -1027,7 +1035,8 @@ static bool isKnownVariable(const Symbol &s) {
     type = type->element;
   // auto has the type of an initializer that depends on no parameter.
   if (type->kind == TypeTreeKind::Auto)
-    return type->builtin == TypeKind::Auto && v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame);
+    return type->builtin == TypeKind::Auto &&
+           (v.is_known_element || (v.init.size() == 1 && !(v.init[0]->mask & ~UsesFrame)));
   return type->kind == TypeTreeKind::Builtin || type->kind == TypeTreeKind::Name;
 }
 

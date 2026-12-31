@@ -856,6 +856,8 @@ struct ValueTree : DeclTree {
   InitStyle style = InitStyle::None;
   // Parser::hasKnownType, for a placeholder.
   mutable bool is_type_examined : 1 = false, has_known_type : 1 = false;
+  // The variable of a range-for whose type, written or that of the elements, is the same in all instances.
+  bool is_known_element : 1 = false;
   explicit ValueTree(DeclTreeKind kind) : DeclTree(kind) {}
 };
 
@@ -898,6 +900,7 @@ struct BindingTree : DeclTree {
   std::span<const uint32_t> places = {};
   InitStyle style = InitStyle::None;
   ShortSpan<ExprTree *const> init = {};
+  bool has_known_range = false;
   BindingTree() : DeclTree(DeclTreeKind::Binding) {}
 };
 

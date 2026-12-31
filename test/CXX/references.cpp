@@ -232,6 +232,17 @@ struct Keeps { template <class... Args> Keeps(Args &&...args) { make<Item>(stati
 template <class... Args> void emplace(Args... args) { Keeps k(args...); }
 void builds() { make<Item>(1), emplace(2, 3); }
 
+// The elements of a range that depends on no parameter have their type also in a template, and so do bindings.
+struct Seq { int operator[](int) const; };
+struct Both { int n; Seq seq; };
+template <class T> void elements(Both (&all)[2], Both one) {
+  for (auto &b : all) b.seq[0];
+  for (auto &[n, q] : all) q[n];
+  for (Seq &q : T::all) q[0];
+  auto [n, q] = one;
+  q[n];
+}
+
 
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
@@ -551,6 +562,25 @@ void builds() { make<Item>(1), emplace(2, 3); }
 // CHECK-NEXT: 233:22: Item -> 229:8 in 233:6
 // CHECK-NEXT: 233:32: Item -> 229:26 [call implicit] in 233:6
 // CHECK-NEXT: 233:32: emplace -> 232:31 [call] in 233:6
+// CHECK-NEXT: 237:22: Seq -> 236:8 in 237:8
+// CHECK-NEXT: 238:34: Both -> 237:8 in 238:25
+// CHECK-NEXT: 238:50: Both -> 237:8 in 238:25
+// CHECK-NEXT: 239:18: all -> 238:41 in 238:25
+// CHECK-NEXT: 239:23: b -> 239:14 in 238:25
+// CHECK-NEXT: 239:25: seq -> 237:26 in 238:25
+// CHECK-NEXT: 239:28: operator[] -> 236:18 [call] in 238:25
+// CHECK-NEXT: 240:23: all -> 238:41 in 238:25
+// CHECK-NEXT: 240:28: q -> 240:18 in 238:25
+// CHECK-NEXT: 240:29: operator[] -> 236:18 [call] in 238:25
+// CHECK-NEXT: 240:30: n -> 240:15 [read] in 238:25
+// CHECK-NEXT: 241:8: Seq -> 236:8 in 238:25
+// CHECK-NEXT: 241:17: T -> 238:17 in 238:25
+// CHECK-NEXT: 241:25: q -> 241:13 in 238:25
+// CHECK-NEXT: 241:26: operator[] -> 236:18 [call] in 238:25
+// CHECK-NEXT: 242:17: one -> 238:55 in 238:25
+// CHECK-NEXT: 243:3: q -> 242:12 in 238:25
+// CHECK-NEXT: 243:4: operator[] -> 236:18 [call] in 238:25
+// CHECK-NEXT: 243:5: n -> 242:9 [read] in 238:25
 // CHECK-NOT: {{.}}
 
 // A class without a name has none for its destructor to refer to. The second error makes the exit status certain.
