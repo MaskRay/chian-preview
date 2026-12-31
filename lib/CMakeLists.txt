@@ -111,6 +111,7 @@ add_library(lamvil-passes STATIC
   Passes/InstCombine.cpp
   Passes/JumpThreading.cpp
   Passes/LICM.cpp
+  Passes/LoadSpeculation.cpp
   Passes/LoopDeletion.cpp
   Passes/LoopRotate.cpp
   Passes/Loops.cpp

@@ -65,8 +65,8 @@ void SROA::visit(Func &f, UseRef u) {
     return;
   }
   case Opcode::Select:
-    selects.push(temp, op);
-    return;
+    has_selects = true;
+    break;
   default:
     break;
   }
@@ -78,7 +78,7 @@ void SROA::collect(Func &f) {
   allocas.clear();
   slices.clear();
   structs.clear();
-  selects.clear();
+  has_selects = false;
   worklist.clear();
   for (OpId slot : mem2reg.slots) {
     uint64_t size = m.types[TypeId(f[slot].extra)].size;
@@ -92,40 +92,17 @@ void SROA::collect(Func &f) {
   }
 }
 
-// load (select C, A, B) -> select C, (load A), (load B)
-bool SROA::speculateLoads(Func &f, OpId select) {
-  if (f[select].opc == Opcode::Dead)
-    return false;
-  OpId slots[] = {f.operand(select, 1), f.operand(select, 2)};
-  if (pointer(slots[0]).alloca == ~0u || pointer(slots[1]).alloca == ~0u) {
-    keep(slots[0]);
-    keep(slots[1]);
-    return false;
-  }
-  uint64_t size = ~0ull;
-  for (OpId v : slots)
-    size = std::min<uint64_t>(size, allocas[pointers[v].alloca].size - pointers[v].offset);
-  for (UseRef u : f.uses(select))
-    if (f[u.user].opc != Opcode::Load || (f[u.user].flags & Volatile) || m.types[f[u.user].type].size > size) {
-      keep(slots[0]);
-      keep(slots[1]);
-      return false;
-    }
-  while (f.hasUses(select)) {
-    OpId load = f.firstUse(select).user, values[2];
-    const TypeInfo &type = m.types[f[load].type];
-    for (uint32_t i = 0; i != 2; ++i) {
-      Pointer p = pointers[slots[i]];
-      unsigned align = alignAt(f[allocas[p.alloca].op].flags & AlignMask, p.offset);
-      values[i] = f.insert(load, Opcode::Load, f[load].type, align, {slots[i]});
-      addSlice(values[i], slots[i], type.size, type.kind == TypeKind::Struct);
-    }
-    f.replaceAllUses(load,
-                     f.insert(load, Opcode::Select, f[load].type, 0, {f.operand(select, 0), values[0], values[1]}));
-    f.erase(load);
-  }
-  f.erase(select);
-  return true;
+// Lets loads use slots instead of a select of them.
+bool SROA::speculateLoads(Func &f) {
+  bool changed = false;
+  for (uint32_t i = 0, n = f.numOps(); i != n; ++i)
+    if (const OpId op{i}; f[op].opc == Opcode::Load)
+      if (OpId v = speculation.run(f, op); v != OpId::None) {
+        f.replaceAllUses(op, v);
+        f.erase(op);
+        changed = true;
+      }
+  return changed;
 }
 
 // Replaces a load or store of a struct by one for each field.
@@ -459,10 +436,9 @@ bool SROA::split(Func &f, uint32_t a, std::span<const Slice> s) {
 
 bool SROA::splitAll(Func &f, bool &again) {
   collect(f);
-  bool changed = false;
-  for (OpId op : selects)
-    changed |= speculateLoads(f, op);
-  changed |= splitStructs(f);
+  if (has_selects && speculateLoads(f))
+    return true;
+  bool changed = splitStructs(f);
   for (uint32_t a = 0; a != allocas.size(); ++a) {
     if (allocas[a].keep || allocas[a].first_slice == ~0u)
       continue;
