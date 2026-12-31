@@ -255,7 +255,7 @@ bool InstructionSelector::isOnlyAddress(OpId op) {
   for (UseRef u : f->uses(op)) {
     const Op &def = (*f)[u.user];
     result &= def.opc == Opcode::Load || (def.opc == Opcode::Store && u.n == 1) ||
-              (def.opc == Opcode::GEP && !u.n && constInt(f->operand(u.user, 1)) && isOnlyAddress(u.user));
+              (def.opc == Opcode::GEP && !u.n && constInt(f->operand(u.user, 1)));
   }
   address_only[op] = result ? 1 : 2;
   return result;

@@ -133,6 +133,11 @@ N int walk(const int *p) { int n = 0; while (isOneOf(*p)) p += p[1], n++; return
 // ROTATE:         subq
 N struct Bytes *behind(struct Bytes *p, unsigned n) { return (struct Bytes *)((char (*)[32])p - n); }
 N char *behind_one(char *p, unsigned n) { return p - n; }
+// The address is part of both instructions.
+// ROTATE-LABEL: <after>:
+// ROTATE-DAG:     cmpl %edx, (%rdi,%rsi,4)
+// ROTATE-DAG:     leaq 4(%rdi,%rsi,4), %rax
+N const int *after(const int *p, long i, int x) { const int *q = p + i; return *q < x ? q + 1 : p; }
 // The order of std::atomic's functions is constant only after inlining.
 // ROTATE-LABEL: <publish>:
 // ROTATE-NOT:     {{xchg|mfence}}
@@ -149,6 +154,7 @@ N void put(long *p, long x) { store_atomic(p, x, __ATOMIC_SEQ_CST); fence(__ATOM
 
 int main(void) {
   __builtin_ia32_pause();
+  const int row[] = {1, 5, 9}; printf("%d %d\n", *after(row, 1, 6), *after(row, 1, 5));
   long shared[2]; publish(shared, 3); put(shared + 1, 4); printf("%ld %ld\n", shared[0], shared[1]);
   const int list[] = {36, 2, 42, 3, 0, 88, 2, 37, 0}; printf("%d %d %d\n", walk(list), walk(list + 5), walk(list + 7));
   printf("%ld %ld\n", (char *)behind((void *)zero, 3) - (char *)zero, behind_one((char *)zero, 9) - (char *)zero);

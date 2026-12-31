@@ -143,7 +143,7 @@ protected:
   // Memory
   //===--------------------------------------------------------------------===//
 
-  // Whether all users of the GEP `op` only access memory at it.
+  // Whether all users of the GEP `op` access memory at it or add a constant, so that each can compute it at no cost.
   bool isOnlyAddress(OpId op);
   MMem constantMem(uint64_t lo, uint64_t hi, uint8_t size);
   static MMem frameMem(uint32_t object, int32_t disp, uint32_t size) {
