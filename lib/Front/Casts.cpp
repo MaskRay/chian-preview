@@ -160,6 +160,9 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
     return u.init.initializeDirect(cx, type, {&e, 1}, loc);
   if (type->isArray() || type->isFunction())
     return invalid();
+  // A direct initialization, unlike a copy.
+  if (type->isBool() && cx.typeOf(e)->kind == TypeKind::NullPtr)
+    return u.nodes.cast(cx, u.nodes.rvalue(cx, e), type);
   if (u.overloading.conversionTo(cx, e, type)) {
     const NodeId r = u.init.convertCopy(cx, type, e, "casting", loc);
     if (r != Bad && cx.node(r).is(NodeKind::Load))
@@ -189,7 +192,9 @@ NodeId Operators::constCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc
     const NodeId r = u.init.referTo(cx, u.nodes.cast(cx, u.init.addressOfObject(cx, e, loc), type), loc);
     return type->kind == TypeKind::RValueReference ? asXValue(cx, r) : r;
   }
-  if (type->kind == TypeKind::RValueReference && u.overloading.isSimilar(type.element(), cx.typeOf(e))) {
+  // [expr.const.cast]/4: of the values only objects of classes and arrays.
+  if (type->kind == TypeKind::RValueReference && u.overloading.isSimilar(type.element(), cx.typeOf(e)) &&
+      (is_c_style || cx.typeOf(e)->isRecord() || cx.typeOf(e)->isArray())) {
     const NodeId object = u.init.materialize(cx, e, loc);
     if (object != Bad)
       cx.node(object).type = type.element();
@@ -247,12 +252,12 @@ NodeId Operators::reinterpretCast(const Cx &cx, NodeId e, QualType type, SourceL
   if (e == Bad)
     return Bad;
   const QualType from = cx.typeOf(e);
-  const bool is_integer = type->isInteger() || type->isEnum();
-  if (is_integer && from->isPointer() && sizeOf(type) < 8)
+  const bool is_integer = type->isInteger() && !type->isEnum();
+  if (is_integer && from->isPointerLike() && sizeOf(type) < 8)
     return failSmaller(u, cx, type, loc);
   if ((type->isPointer() && (from->isPointer() || from->isInteger())) ||
       (is_integer && from->isPointerLike() && sizeOf(type) >= 8) ||
-      (from->canonical == type->canonical && type->isScalar()))
+      (from->canonical == type->canonical && (type->isInteger() || type->isMemberPointer())))
     return withRule(cx,
                     type->isPointer() && from->isInteger() ? u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, e)
                                                            : u.nodes.cast(cx, e, type, false),
@@ -294,9 +299,12 @@ NodeId Operators::castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc) 
       return u.overloading.isBaseOf(type.element(), from.element())
                  ? u.overloading.pointerToBase(cx, value, type, loc)
                  : u.overloading.pointerToDerived(cx, value, type, loc);
-    if (from->isPointer() && (type->isInteger() || type->isEnum()) && !type->isBool() && sizeOf(type) < 8)
+    // Only integers take an address.
+    if (from->isPointerLike() && (type->isEnum() || type->isFloat() || type->isComplex() || type->isVector()))
+      return cx.fail(loc, "cannot cast from type '" + u.print(from) + "' to type '" + u.print(type) + "'");
+    if (from->isPointerLike() && type->isInteger() && !type->isBool() && sizeOf(type) < 8)
       return failSmaller(u, cx, type, loc);
-    if (!type->isMemberPointer() && !from->isMemberPointer()) {
+    if (!type->isMemberPointer() && !from->isMemberPointer() && type->kind != TypeKind::NullPtr) {
       const NodeId r = u.nodes.explicitCast(cx, value, type, loc);
       if (!type->isPointer() || type.element()->isVoid())
         return r;
