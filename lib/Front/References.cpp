@@ -265,6 +265,16 @@ void References::noteType(const DeclTree &variable, QualType type) {
     it->second = nullptr;
 }
 
+// Whether the last parameter of `f` is Args &&... of a pack of its own list, as that of make_unique.
+static bool isForwarding(const Function &f) {
+  const auto *const tree = static_cast<const Fn &>(f).tree;
+  if (!tree || tree->params.empty() || !tree->params.back()->is_pack)
+    return false;
+  const TypeTree *const type = withoutReference(tree->params.back()->type);
+  const Symbol *const s = type && type->kind == TypeTreeKind::Name ? type->name->symbol : nullptr;
+  return s && s->kind == SymbolKind::TypeParam && s->tree && s->tree->depth + 1 == tree->depth;
+}
+
 void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
   // What has no place, as the value of a template parameter in an instance, leaves the name to the tree.
   if (!loc || !d.name || !locOf(d))
@@ -283,6 +293,19 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
       d.kind == DeclKind::Variable ? !as<Variable>(d).is_static_member : isFunctionLike(&d) && cx.errors->isQuiet();
   if (!c.declared || (c.is_guess && !is_guess))
     c = {locOf(d), is_guess, isFunctionLike(&d), f && f->is_virtual, unspelled};
+  if (f && isForwarding(*f)) {
+    // In a forwarding function, the call is a link of the chain and not where the object is asked for. Constructors are
+    // links only, for make_shared: a construction that is written has its own reference.
+    if (const Function *const caller = cx.function(); caller && isForwarding(*caller))
+      forwarding[caller].calls.push_back(f);
+    else if (f->function_kind != FunctionKind::Constructor)
+      forwarding_calls.push({loc, f});
+  }
+}
+
+void References::constructs(const Cx &cx, const Decl &constructor) {
+  if (const Function *const f = cx.function(); f && isForwarding(*f))
+    forwarding[f].constructors.push_back(static_cast<const Function *>(&constructor));
 }
 
 void References::placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at) {
@@ -759,6 +782,21 @@ void References::addUnspelled(OwnedVec<Span> &spans) {
       loc = it->second;
     if (c.declared != loc)
       calls.push({loc, c.declared, 0, c.unspelled, Reference::Call | Reference::Implicit});
+  }
+  // The calls of constructors that forwarding functions make for their callers.
+  for (const ForwardingCall &call : forwarding_calls) {
+    SmallVector<const Function *, 8> reached = {call.callee};
+    for (size_t i = 0; i != reached.size(); ++i) {
+      const auto it = forwarding.find(reached[i]);
+      if (it == forwarding.end())
+        continue;
+      for (const Function *next : it->second.calls)
+        if (std::ranges::find(reached, next) == reached.end())
+          reached.push_back(next);
+      for (const Function *constructor : it->second.constructors)
+        if (const SourceLoc declared = locOf(*constructor))
+          calls.push({call.loc, declared, 0, writtenName(*constructor), Reference::Call | Reference::Implicit});
+    }
   }
   // The uses of macros get their containers here as well.
   if (u.preprocessing)

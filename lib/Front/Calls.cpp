@@ -754,6 +754,10 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
     info.free = nullptr;
   if (is_array && object->isRecord() && !u.classes.useDestructor(cx, *object->record, loc))
     return Bad;
+  if (u.references)
+    for (const NodeId init : {info.init, info.filler})
+      if (init != NodeId::None && cx.node(init).is(NodeKind::Construct))
+        u.references->constructs(cx, *cx.node(init).decl);
   const uint32_t number = cx.body().news.push(info);
   return u.nodes.add(cx, NodeKind::New, u.types.pointerTo(type), loc, NodeId(number));
 }

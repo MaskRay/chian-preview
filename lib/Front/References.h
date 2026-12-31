@@ -32,6 +32,18 @@ class References {
   OwnedVec<hir::Declaration> declarations;
   // Of the specializations seen so far, what they declare: each is apart from its primary template.
   std::unordered_set<const DeclTree *> specializations;
+  // For make_unique and its like: the constructors that a forwarding function calls with new, and the forwarding
+  // functions and constructors that it calls. A call of such a function is also one of those constructors, which an
+  // index cannot see.
+  struct Forwards {
+    SmallVector<const Function *, 1> constructors, calls;
+  };
+  std::unordered_map<const Function *, Forwards> forwarding;
+  struct ForwardingCall {
+    SourceLoc loc;
+    const Function *callee;
+  };
+  OwnedVec<ForwardingCall> forwarding_calls;
   // By the place of a template-id, its instance. The end of the unit knows what that is instantiated from.
   std::unordered_map<SourceLoc, const Decl *> named_classes;
   // The first declaration of an explicit specialization that has several, or the definition of a class.
@@ -159,6 +171,8 @@ public:
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
   // What was chosen at `loc` to convert an expression implicitly is at that one, `at`.
   void placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at);
+  // The function that `cx` checks constructs with `constructor` in a new expression.
+  void constructs(const Cx &cx, const Decl &constructor);
   // `c` is the first declaration that is no friend of the class that `old` declares.
   void reveal(const ClassTree &old, const ClassTree &c) { redeclared[&old] = &c; }
   // The class of an instance that the template-id at `loc` names.

@@ -225,6 +225,14 @@ void runs(Points d) { (*d)(1); }
 // The parameter of the constructor does not hide a member of an anonymous union in its initializer.
 struct Either { Either(int data) : data(data) {} union { int data; long other; }; };
 
+// A call of a forwarding function, as make_unique, is also one of the constructors that it reaches with new.
+struct Item { Item(int); Item(int, int); };
+template <class T, class... Args> T *make(Args &&...args) { return new T(static_cast<Args &&>(args)...); }
+struct Keeps { template <class... Args> Keeps(Args &&...args) { make<Item>(static_cast<Args &&>(args)...); } };
+template <class... Args> void emplace(Args... args) { Keeps k(args...); }
+void builds() { make<Item>(1), emplace(2, 3); }
+
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -520,4 +528,27 @@ struct Either { Either(int data) : data(data) {} union { int data; long other; }
 // CHECK-NEXT: 226:17: Either -> 226:8 in 226:8
 // CHECK-NEXT: 226:36: data -> 226:62 [write] in 226:17
 // CHECK-NEXT: 226:41: data -> 226:28 [read] in 226:17
+// CHECK-NEXT: 229:15: Item -> 229:8 in 229:8
+// CHECK-NEXT: 229:26: Item -> 229:8 in 229:8
+// CHECK-NEXT: 230:35: T -> 230:17 in 230:38
+// CHECK-NEXT: 230:43: Args -> 230:29 in 230:38
+// CHECK-NEXT: 230:72: Item -> 229:26 [call implicit] in 230:38
+// CHECK-NEXT: 230:72: T -> 230:17 in 230:38
+// CHECK-NEXT: 230:86: Args -> 230:29 in 230:38
+// CHECK-NEXT: 230:95: args -> 230:53 [read] in 230:38
+// CHECK-NEXT: 231:41: Keeps -> 231:8 in 231:41
+// CHECK-NEXT: 231:47: Args -> 231:35 in 231:41
+// CHECK-NEXT: 231:65: make -> 230:38 [call] in 231:41
+// CHECK-NEXT: 231:70: Item -> 229:8 in 231:41
+// CHECK-NEXT: 231:88: Args -> 231:35 in 231:41
+// CHECK-NEXT: 231:97: args -> 231:57 in 231:41
+// CHECK-NEXT: 232:39: Args -> 232:20 in 232:31
+// CHECK-NEXT: 232:55: Keeps -> 231:8 in 232:31
+// CHECK-NEXT: 232:61: Keeps -> 231:41 [call implicit] in 232:31
+// CHECK-NEXT: 232:63: args -> 232:47 in 232:31
+// CHECK-NEXT: 233:17: Item -> 229:15 [call implicit] in 233:6
+// CHECK-NEXT: 233:17: make -> 230:38 [call] in 233:6
+// CHECK-NEXT: 233:22: Item -> 229:8 in 233:6
+// CHECK-NEXT: 233:32: Item -> 229:26 [call implicit] in 233:6
+// CHECK-NEXT: 233:32: emplace -> 232:31 [call] in 233:6
 // CHECK-NOT: {{.}}
