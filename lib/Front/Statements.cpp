@@ -1720,14 +1720,94 @@ bool Statements::checkTailCall(const Cx &cx, const Node &call, SourceLoc loc) {
 // Assembler
 //===----------------------------------------------------------------------===//
 
+// The last character of the alternative that '#' at `i` turns into a comment.
+static size_t skipAsmComment(std::string_view c, size_t i) { return std::min(c.find(',', i), c.size()) - 1; }
+
+// Letters that are not known pass as registers.
+static bool isValidAsmOutput(std::string_view c) {
+  if (!c.starts_with('=') && !c.starts_with('+'))
+    return false;
+  bool has_early_clobber = false, allows_register = false, allows_memory = false;
+  for (size_t i = 1; i < c.size(); ++i)
+    switch (c[i]) {
+    case '=':
+    case '+':
+      // Every alternative may repeat it.
+      if (c[i - 1] != ',')
+        return false;
+      break;
+    case '[':
+      return false;
+    case '#':
+      i = skipAsmComment(c, i);
+      break;
+    case '&':
+      has_early_clobber = true;
+      break;
+    case ',':
+    case '%':
+    case '*':
+    case '?':
+    case '!':
+    case 'i':
+    case 'n':
+    case 's':
+    case 'e':
+    case 'E':
+    case 'F':
+      break;
+    case 'm':
+    case 'o':
+    case 'V':
+    case '<':
+    case '>':
+      allows_memory = true;
+      break;
+    case 'g':
+    case 'X':
+      allows_register = allows_memory = true;
+      break;
+    case '@':
+      return true;
+    case 'Y':
+      ++i, allows_register = true;
+      break;
+    default:
+      if (c[i] >= '0' && c[i] <= '9')
+        return false;
+      allows_register = true;
+    }
+  return allows_register || (allows_memory && !(c[0] == '+' && has_early_clobber));
+}
+
+static bool isValidAsmInput(std::string_view c, std::span<const AsmOperandTree> outputs) {
+  for (size_t i = 0; i < c.size(); ++i)
+    if (c[i] == '=' || c[i] == '+' || c[i] == '&')
+      return false;
+    else if (c[i] == '#')
+      i = skipAsmComment(c, i);
+    else if (c[i] == '[') {
+      const size_t end = c.find(']', i);
+      if (end == c.npos)
+        return false;
+      const auto it = std::ranges::find(outputs, c.substr(i + 1, end - i - 1), &AsmOperandTree::name);
+      if (it == outputs.end() || it->constraint.starts_with('+'))
+        return false;
+      i = end;
+    }
+  return !c.empty();
+}
+
 bool Statements::asmOperands(const Cx &cx, std::span<const AsmOperandTree> trees, bool is_output,
                              std::vector<AsmOperand> &out) {
   for (const AsmOperandTree &t : trees) {
+    const std::string_view c = t.constraint;
+    if (is_output && !isValidAsmOutput(c))
+      return cx.failTo(cx.loc(t.value->extent), "invalid output constraint '" + std::string(c) + "' in asm");
     NodeId e = u.exprs.check(cx, *t.value);
     if (e == Bad)
       return false;
     // An operand in memory is an object.
-    const std::string_view c = t.constraint;
     const bool is_memory = c.find_first_of("rqQRabcdSDAxXgi0123456789[nIJKLMNOeZstuf") == c.npos;
     __int128 value;
     if (is_output) {
@@ -1753,7 +1833,12 @@ bool Statements::asmOperands(const Cx &cx, std::span<const AsmOperandTree> trees
 
 NodeId Statements::asmStatement(const Cx &cx, const AsmStmtTree &a, SourceLoc loc) {
   std::vector<AsmOperand> outputs, inputs;
-  if (!asmOperands(cx, a.outputs, true, outputs) || !asmOperands(cx, a.inputs, false, inputs))
+  if (!asmOperands(cx, a.outputs, true, outputs))
+    return Bad;
+  for (const AsmOperandTree &t : a.inputs)
+    if (!isValidAsmInput(t.constraint, a.outputs))
+      return cx.fail(cx.loc(t.value->extent), "invalid input constraint '" + std::string(t.constraint) + "' in asm");
+  if (!asmOperands(cx, a.inputs, false, inputs))
     return Bad;
   for (Identifier *name : a.labels)
     labelNamed(cx, name, loc);

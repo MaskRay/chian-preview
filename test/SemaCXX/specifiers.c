@@ -61,3 +61,22 @@ void asm_quals(void) {
   __asm__ goto goto("" ::::ok); // expected-error {{duplicate asm qualifier 'goto'}}
 ok:;
 }
+
+void asm_constraints(int x) {
+  __asm__("" : "="(x)); // expected-error {{invalid output constraint '=' in asm}}
+  __asm__("" : "=&"(x)); // expected-error {{invalid output constraint '=&' in asm}}
+  __asm__("" : "=,="(x)); // expected-error {{invalid output constraint '=,=' in asm}}
+  __asm__("" : "=i"(x)); // expected-error {{invalid output constraint '=i' in asm}}
+  __asm__("" : "+n"(x)); // expected-error {{invalid output constraint '+n' in asm}}
+  __asm__("" : "+#r"(x)); // expected-error {{invalid output constraint '+#r' in asm}}
+  __asm__("" : "+&m"(x)); // expected-error {{invalid output constraint '+&m' in asm}}
+  __asm__("" : "r"(x)); // expected-error {{invalid output constraint 'r' in asm}}
+  __asm__("" : : ""(x)); // expected-error {{invalid input constraint '' in asm}}
+  __asm__("" : : "=r"(x)); // expected-error {{invalid input constraint '=r' in asm}}
+  __asm__("" : : "[missing]"(x)); // expected-error {{invalid input constraint '[missing]' in asm}}
+  __asm__("" : [rw] "+r"(x) : "[rw]"(x)); // expected-error {{invalid input constraint '[rw]' in asm}}
+  __asm__("" : "=ir"(x), "=nr"(x), "+&r"(x), "=&m"(x));
+  __asm__("" : "=,g"(x));
+  __asm__("" : "=r,=m"(x) : "r,r"(x));
+  __asm__("" : [out] "=r"(x) : "[out]"(x));
+}
