@@ -718,7 +718,10 @@ std::string predefinedMacros(const PredefineOptions &o) {
   bool is_cxx = o.lang.isCXX();
   if (is_cxx && o.lang.gnu && !o.target.isMacOS())
     define("__GLIBCXX_BITSIZE_INT_N_0 128"), define("__GLIBCXX_TYPE_INT_N_0 __int128");
-  define(o.opt_level ? "__OPTIMIZE__ 1" : "__NO_INLINE__ 1");
+  if (o.opt_level)
+    define("__OPTIMIZE__ 1");
+  if (o.no_inline)
+    define("__NO_INLINE__ 1");
   define(o.fast_math ? "__FINITE_MATH_ONLY__ 1" : "__FINITE_MATH_ONLY__ 0");
   if (o.fast_math)
     define("__FAST_MATH__ 1"), define("__NO_MATH_ERRNO__ 1");

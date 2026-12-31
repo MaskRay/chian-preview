@@ -520,7 +520,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
                   (options.is_cxx && linkage == DataLinkage::LinkOnce && !f.is_available_externally &&
                    !sources.includedAt(f.first_loc ? f.first_loc : f.loc));
   info.always_inline = f.attrs.always_inline;
-  info.no_inline = f.attrs.no_inline || f.attrs.weak || (!options.opt_level && !info.always_inline);
+  info.no_inline = f.attrs.no_inline || f.attrs.weak || (options.no_inline && !info.always_inline);
   info.is_exact = linkage != DataLinkage::LinkOnce && !f.attrs.weak && !f.is_available_externally;
   info.inline_hint = f.has_inline_keyword;
   info.is_cold = f.attrs.cold;

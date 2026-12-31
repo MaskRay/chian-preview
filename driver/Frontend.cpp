@@ -376,6 +376,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fwrapv", parser.wrapv);
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
       flag("-fomit-frame-pointer", omits_frame_pointer);
+      predefine.no_inline |= arg == "-fno-inline";
       if (arg.ends_with("omit-leaf-frame-pointer"))
         omits_leaf_frame_pointer = arg == "-momit-leaf-frame-pointer";
       if (arg == "-fno-stack-protector") {
@@ -445,6 +446,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       skip("-std=" + std::string(standard));
   }
 
+  predefine.no_inline |= !predefine.opt_level;
+  lowering.no_inline = predefine.no_inline;
   predefine.lang = parser.lang = lang;
   predefine.target = parser.target = target;
   predefine.exceptions = parser.exceptions = preprocessor.exceptions;
