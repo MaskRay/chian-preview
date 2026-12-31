@@ -471,7 +471,10 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
       element = element ? element : type;
       return type && type->canonical == element->canonical;
     });
-    if (is_same && element)
+    auto fits = [&](NodeId e) {
+      return !cx.node(e).is(NodeKind::BracedList) || u.overloading.conversionTo(cx, e, element);
+    };
+    if (is_same && element && std::ranges::all_of(items, fits))
       return u.templates.initializerListOf(cx, element, loc);
   }
   bool is_ambiguous = false;

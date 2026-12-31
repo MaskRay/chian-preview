@@ -32,6 +32,8 @@ void vectors(V v, double d, int *p, Double x) {
   (void)(double)v; // expected-error {{to}}
   (void)(int *)v;  // expected-error {{to}}
   (void)(V)d;      // expected-error {{to}}
+  enum Long : long { Value };
+  (void)(V)Value; // expected-error {{to}}
   (void)(long)v;
   (void)p[x];      // expected-error {{}}
   (void)(p + x);   // expected-error {{invalid operands}}

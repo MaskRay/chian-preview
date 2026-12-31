@@ -54,6 +54,9 @@ void classes(int i) {
   Pair e{'a'};
   std::initializer_list g{{i}, i};
   std::initializer_list h{2L, {i}};
+  std::initializer_list j{{{1}}, 2};  // expected-error {{no viable constructor or deduction guide}}
+  std::initializer_list k{{1, 2}, 2}; // expected-error {{no viable constructor or deduction guide}}
+  std::initializer_list l{{1.5}, 2};  // expected-error {{type 'double' cannot be narrowed to 'int' in initializer list}}
   static_assert(is<decltype(e), Pair<long>> && is<decltype(g), std::initializer_list<int>> &&
                 is<decltype(h), std::initializer_list<long>>);
 }
