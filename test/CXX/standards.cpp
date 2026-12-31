@@ -1,7 +1,13 @@
 // RUN: env CXXFLAGS=-std=c++11 %S/Inputs/compare.sh %s %t output
 // RUN: env CXXFLAGS=-std=c++14 %S/Inputs/compare.sh %s %t output
 // RUN: env CXXFLAGS=-std=c++23 %S/Inputs/compare.sh %s %t output
+// A spliced line is no comment, also if white space follows the backslash: ??= is # in this string.
+// RUN: printf 'const char s[] = "a\\ \n // ?\077=";\nint main() { return sizeof(s) - 7; }\n' > %t.blank.cpp
+// RUN: printf 'const char s[] = "a\\\r\n // ?\077=";\nint main() { return sizeof(s) - 7; }\n' > %t.crlf.cpp
+// RUN: lamvil++ -std=c++14 -w %t.blank.cpp -o %t.blank && %t.blank
+// RUN: lamvil++ -std=c++14 -w %t.crlf.cpp -o %t.crlf && %t.crlf
 // What depends on the standard, and what no standard has.
+// With trigraphs, those in a line comment still change nothing (why??) ??=
 extern "C" int printf(const char *, ...);
 #define SHOW(x) printf("%s: %d\n", #x, int(x))
 

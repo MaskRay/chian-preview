@@ -63,9 +63,24 @@ void Preprocessor::enterFile(SourceText *file, SourceLoc included_at) {
     lexer->pos += 3;
   if (options.lang.gnu || options.lang.standard == LangOptions::C23 || options.lang.standard >= LangOptions::CXX17)
     return;
-  for (const char *p = file->begin; (p = static_cast<const char *>(memmem(p, file->end - p, "?\?", 2))); ++p)
-    if (p[2] && strchr("=/'()!<>-", p[2]))
-      return diags.unsupported(lexer->loc(p), "a trigraph");
+  for (const char *p = file->begin; (p = static_cast<const char *>(memmem(p, file->end - p, "?\?", 2))); ++p) {
+    if (!p[2] || !strchr("=/'()!<>-", p[2]))
+      continue;
+    // In a // comment only ??/ can change something, by splicing lines. A line with quotes or the end of a comment is
+    // taken to be code.
+    const char *line = p;
+    while (line != file->begin && line[-1] != '\n')
+      --line;
+    // A backslash splices the line in front with this one also if white space follows it.
+    const char *end = line == file->begin ? line : line - 1;
+    while (end != file->begin && strchr(" \t\r\f\v", end[-1]))
+      --end;
+    const std::string_view before(line, p);
+    if (p[2] != '/' && before.find("//") != before.npos && before.find_first_of("\"'") == before.npos &&
+        before.find("*/") == before.npos && (end == file->begin || end[-1] != '\\'))
+      continue;
+    return diags.unsupported(lexer->loc(p), "a trigraph");
+  }
 }
 
 bool Preprocessor::leaveFile() {
