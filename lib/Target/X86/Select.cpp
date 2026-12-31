@@ -385,11 +385,14 @@ void X86InstructionSelector::matchAddress(OpId p, MMem &a) {
     return;
   }
   const Op &def = (*f)[p];
-  if (def.opc == Opcode::ConstSymbol && a.index == no_mreg && m.symbols[def.extra].is_dso_local &&
-      m.symbols[def.extra].tls == TLSModel::None) {
+  // Only an absolute address can be added to an index.
+  if (def.opc == Opcode::ConstSymbol && (a.index == no_mreg || m.target.has_fixed_addresses) &&
+      m.symbols[def.extra].is_dso_local && m.symbols[def.extra].tls == TLSModel::None) {
     int64_t offset = int64_t(f->symbolOffset(p)) + a.disp;
     if (offset > -(1 << 24) && offset < 1 << 24) {
       a.base_kind = MMem::Symbol, a.base = def.extra, a.disp = offset;
+      if (a.index != no_mreg)
+        a.reloc = Reloc::Abs32S;
       return;
     }
   }

@@ -162,7 +162,9 @@ Mem X86Emitter::memOf(const Operation &op, const AddressMode &mode) {
       std::swap(m.base, m.index);
     return m;
   case ConstantAddress::Global:
-    if (a.relocation != Reloc::TPOFF32)
+    if (a.relocation == Reloc::Abs32S && m.scale == 1)
+      std::swap(m.base, m.index);
+    else if (a.relocation != Reloc::TPOFF32 && a.relocation != Reloc::Abs32S)
       m.base = RIP;
     return m;
   case ConstantAddress::Constant:
