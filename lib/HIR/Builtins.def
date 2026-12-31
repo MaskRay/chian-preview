@@ -235,6 +235,8 @@ OTHER(__vsprintf_chk, "iPcizPKcA")
 OTHER(__vsnprintf_chk, "iPczizPKcA")
 OTHER(__printf_chk, "iiPKc.")
 OTHER(__fprintf_chk, "iPviPKc.")
+OTHER(__vprintf_chk, "iiPKcA")
+OTHER(__vfprintf_chk, "iPviPKcA")
 
 BUILTIN(trap, "v")
 BUILTIN(debugtrap, "v")
