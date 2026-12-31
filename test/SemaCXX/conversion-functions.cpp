@@ -279,3 +279,19 @@ template <class T> struct B { operator long &() requires(sizeof(T) > 1); };
 struct C : A<int>, B<int> {};
 long &f(C c) { return c; } // expected-error {{ambiguous}}
 } // namespace constraints_of_two_classes
+namespace conditional {
+struct B;
+struct A {
+  A(const B &);
+};
+struct B {
+  operator A() const;
+};
+struct C {
+  operator A() const;
+};
+A a(bool b, A x, B y, C z) {
+  b ? x : z;
+  return b ? x : y; // expected-error {{is ambiguous}}
+}
+} // namespace conditional

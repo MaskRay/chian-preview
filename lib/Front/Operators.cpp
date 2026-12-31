@@ -1685,18 +1685,24 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
   }
   // One side may become the other one, by a conversion that a class has or by qualifiers.
   if (!u.overloading.isSame(ta, tb) && (ta->isRecord() || tb->isRecord())) {
+    bool is_ambiguous = false;
+    auto is_usable = [&](const Conversion &k) {
+      is_ambiguous |= k && k.is_ambiguous;
+      return k && !k.is_ambiguous && !(k.function && k.function->is_deleted);
+    };
     auto converts = [&](NodeId from, NodeId to) -> QualType {
       const Node x = cx.node(from), y = cx.node(to);
       if (y.isLValue()) {
         const QualType reference = u.types.referenceTo(y.type, y.isXValue());
         const Conversion k = u.overloading.conversionTo(cx, from, reference);
         // It has to bind directly. CWG2865: objects of one class with different value categories give a value.
-        if (k && !k.is_ambiguous &&
+        if (is_usable(k) &&
             (u.overloading.isReferenceRelated(y.type, x.type)
                  ? x.isLValue() && (x.isXValue() == y.isXValue() || !u.overloading.isSameUnqualified(x.type, y.type))
                  : k.function && k.function->function_kind == FunctionKind::Conversion &&
-                       k.function->type.element()->isReference() &&
-                       u.overloading.isReferenceRelated(y.type, k.function->type.element().element())))
+                       (y.isXValue() ? k.function->type.element()->isReference()
+                                     : k.function->type.element()->isLValueReference()) &&
+                       u.overloading.isReferenceCompatible(y.type, k.function->type.element().element())))
           return reference;
       }
       const QualType value =
@@ -1710,11 +1716,13 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
         return {};
       }
       const Conversion k = u.overloading.conversionTo(cx, from, value);
-      return k && !k.is_ambiguous ? value : QualType();
+      return is_usable(k) ? value : QualType();
     };
     const QualType ab = converts(a, b), ba = converts(b, a);
     if (cx.failed())
       return Bad;
+    if (is_ambiguous)
+      return cx.fail(loc, "conversion between '" + u.print(ta) + "' and '" + u.print(tb) + "' is ambiguous");
     if (ab && ba && !u.overloading.isSameUnqualified(ta, tb))
       return cx.fail(loc, "conditional expression is ambiguous; '" + u.print(ta) + "' can be converted to '" +
                               u.print(tb) + "' and vice versa");
