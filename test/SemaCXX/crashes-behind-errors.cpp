@@ -158,3 +158,5 @@ void f() { printf("", c); }
 // RUN: printf '# 1 "s.h" 1 3\ntemplate<>concept Any=Any}struct Any{};\n' > %t.concept.cpp && not lamvil++ -fno-clang -fsyntax-only -std=c++20 -ferror-limit=0 %t.concept.cpp 2>/dev/null
 // A typedef with the name of a conversion function is no conversion function.
 // RUN: printf 'struct N { typedef int operator bool; };\nvoid f(N n) { if (n) {} }\n' > %t.typedef.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.typedef.cpp 2>/dev/null
+// A variable array of an incomplete type has no size to multiply an index with.
+// RUN: printf 'struct Loud;\nvoid f(int m) { Loud a[][m]; a[1]; }\n' > %t.vla.cpp && not lamvil++ -fno-clang -fsyntax-only -ferror-limit=0 %t.vla.cpp 2>/dev/null

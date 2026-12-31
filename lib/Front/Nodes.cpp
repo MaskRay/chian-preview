@@ -1130,6 +1130,9 @@ NodeId Nodes::pointerAdd(const Cx &cx, NodeId pointer, NodeId index, bool is_neg
     QualType char_pointer = u.types.pointerTo(u.types.charType());
     NodeId size = cast(cx, sizeOfNode(cx, pointee, loc), long_type);
     index = arithmetic(cx, NodeKind::Mul, index, size, long_type, loc);
+    // A variable array of an incomplete type has no size.
+    if (index == Bad)
+      return Bad;
     return cast(cx, add_node(char_pointer, cast(cx, pointer, char_pointer)), type);
   }
   if (isIntConst(cx, pointer) && isIntConst(cx, index)) {
