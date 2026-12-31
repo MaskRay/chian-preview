@@ -254,6 +254,13 @@ uint32_t Lowering::thunkSymbol(const Function &f, Variant variant, Adjustment ob
   const bool is_here = linkage == DataLinkage::Strong ? f.is_defined : !isInOtherFile(f.parent->instance);
   symbolOf(f, variant);
   auto define = [=, this, &f] {
+    // The body may not have been read yet. If a parameter has no complete type, that will be an error.
+    for (const QualType p : f.type->params) {
+      if (p->isRecord() && !p->record->is_complete)
+        define_class(*p->record);
+      if (p->isRecord() && !p->record->is_complete)
+        return;
+    }
     defineHelper(symbol, f, [&](FunctionInfo &info, Func &out) {
       lowerThunk(*this, f, is_copy ? body : nullptr, variant, object, result, info, out);
     });
