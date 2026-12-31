@@ -764,11 +764,8 @@ Conversion Initialization::conversionToValue(const Cx &cx, NodeId e, QualType ty
   u.overloading.collectConversions(cx, *cx.typeOf(e)->record, functions);
   if (functions.empty())
     return {};
-  const Conversion c = u.overloading.userConversion(cx, e, type, /*with_explicit=*/true);
-  if (c.is_ambiguous || !c.function || c.function->function_kind != FunctionKind::Conversion ||
-      !u.overloading.isSame(c.function->type.element().unqualified(), type.unqualified()))
-    return {};
-  return c;
+  const Conversion c = u.overloading.userConversion(cx, e, type, /*with_explicit=*/true, /*only_values=*/true);
+  return c.function && c.function->function_kind == FunctionKind::Conversion ? c : Conversion();
 }
 
 NodeId Initialization::constructFrom(const Cx &cx, QualType type, std::span<const NodeId> args, bool with_explicit,

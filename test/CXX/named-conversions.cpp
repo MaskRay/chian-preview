@@ -380,6 +380,20 @@ void test() {
   printf("%d %d %d\n", static_cast<int>(D()), static_cast<int>(static_cast<char>(D())), p == nullptr);
 }
 } // namespace constraints_and_ref_qualifiers
+// Since C++17, only functions that return the class compete in a direct initialization.
+namespace direct_copies {
+struct Z { int n; };
+Z z{1};
+struct S {
+  template <class T> operator T() const { return T{2}; }
+  operator const Z &() const { return z; }
+};
+void test() {
+  S s;
+  Z a(s);
+  printf("%d %d\n", a.n, static_cast<Z>(s).n);
+}
+} // namespace direct_copies
 int main() {
   I i;
   const I c;
@@ -413,4 +427,5 @@ int main() {
   constructed_temporaries::test();
   two_bases::test();
   constraints_and_ref_qualifiers::test();
+  direct_copies::test();
 }

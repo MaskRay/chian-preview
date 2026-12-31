@@ -546,7 +546,7 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
       findConversion(cx, *b.record, to, found);
 }
 
-Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit) {
+Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values) {
   Conversion result;
   const Node n = cx.node(e);
   SmallVector<Candidate> candidates;
@@ -595,6 +595,8 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       if ((is_deduced && !u.deduction.satisfiesConstraints(*f)) || !u.decls.result(as<Fn>(*f), cx, n.loc))
         continue;
       const QualType type = f->type.element();
+      if (only_values && !isSame(type.unqualified(), to.unqualified()))
+        continue;
       const QualType value = type->isReference() ? type.element() : type;
       Candidate c{.function = f};
       const bool is_bound = to->isReference() && isReferenceCompatible(target, value);

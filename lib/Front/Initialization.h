@@ -44,7 +44,8 @@ struct Overloading : Part {
   // What "operator T" names in a class: functions, or if there are none instances of templates.
   void findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found);
   // `to`: without a reference, or a reference that can bind to the result directly.
-  Conversion userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit);
+  // `only_values`: of the conversion functions, only those that return the type itself.
+  Conversion userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values = false);
   // Of the object that a member function is called on.
   Conversion objectConversion(const Cx &cx, NodeId object, const Function &f);
   bool isStringForArray(const Cx &cx, QualType type, NodeId e);
