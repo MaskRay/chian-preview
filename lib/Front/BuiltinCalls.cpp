@@ -572,6 +572,9 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
     return compare(NodeKind::Less);
   case Builtin::islessequal:
     return compare(NodeKind::LessEqual);
+  case Builtin::iseqsig:
+    // The exception that it raises for a quiet NaN only counts if the environment is observed, as in clang.
+    return compare(NodeKind::Equal);
   case Builtin::islessgreater:
   case Builtin::isunordered: {
     if (!need(2))
@@ -1195,6 +1198,26 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     return u.nodes.cast(
         cx, builtinNode(cx, name.find("lzcnt") != name.npos ? Builtin::clzg : Builtin::ctzg, int_type, count, loc),
         type);
+  }
+  case Builtin::bswapg:
+  case Builtin::bitreverseg: {
+    if (!need(1) || !readAll(cx, u.nodes, args))
+      return Bad;
+    const QualType type = cx.typeOf(args[0]);
+    if (!type->isInteger())
+      return cx.fail(loc, "1st argument must be a scalar integer type (was '" + u.print(type) + "')");
+    const uint64_t size = sizeOf(type);
+    if (size == 16)
+      return cx.unsupported(loc, "'" + std::string(name) + "' of 128 bits");
+    const bool swaps = id == Builtin::bswapg;
+    if (type->isBool() || (swaps && size == 1))
+      return args[0];
+    const Builtin sized = size == 1   ? Builtin::bitreverse8
+                          : size == 2 ? (swaps ? Builtin::bswap16 : Builtin::bitreverse16)
+                          : size == 4 ? (swaps ? Builtin::bswap32 : Builtin::bitreverse32)
+                                      : (swaps ? Builtin::bswap64 : Builtin::bitreverse64);
+    args[0] = u.nodes.cast(cx, args[0], u.types.integer(size, false));
+    return u.nodes.cast(cx, builtinNode(cx, sized, cx.typeOf(args[0]), args, loc), type);
   }
   case Builtin::popcountg:
   case Builtin::clzg:
