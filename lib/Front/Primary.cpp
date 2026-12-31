@@ -133,6 +133,10 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     value = value * base + digit;
     is_too_large |= value >> 64 != 0;
   }
+  std::string own_suffix = text.substr(end);
+  std::erase_if(own_suffix, [](char c) { return c == 'u' || c == 'U'; });
+  if (!u.options.lang.isCXX() && (own_suffix == "wb" || own_suffix == "WB"))
+    return cx.unsupported(loc, "'_BitInt'");
   // An operator can take the digits.
   if (is_too_large && !(end != text.size() && text[end] == '_'))
     return cx.fail(loc, "integer literal is too large to be represented in any integer type");

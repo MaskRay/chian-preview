@@ -21,6 +21,7 @@
 // UNION: template argument with a value of this type is not supported yet
 // RUN: lamvil++ -DBITINT -stats %s -o %t5 2>&1 | FileCheck %s --check-prefix=BITINT && %t5
 // BITINT: stats	front end: '_BitInt'	1
+// RUN: echo 'int main(void) { return 5uwb - 5; }' | lamvil -std=c23 -xc - -o %t6 && %t6
 // Nor is it a failed substitution.
 // RUN: not lamvil++ -std=c++20 -DREQUIRES -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=UNION
 // RUN: not lamvil++ -DDECLTYPE -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NO-BITINT
