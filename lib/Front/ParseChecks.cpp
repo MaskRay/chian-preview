@@ -318,6 +318,32 @@ std::string Parser::wordsOf(const TypeTree &type, uint32_t base) const {
   }
 }
 
+// "T *p; -p" is wrong for each T. The analysis checks what depends on no parameter.
+void Parser::checkNoPointer(const ExprTree &operand, const Token *at) {
+  const ExprTree *e = &operand;
+  while (e->kind == ExprKind::Paren)
+    e = e->a();
+  const Symbol *const s = e->kind == ExprKind::Name ? e->name->symbol : nullptr;
+  if (!s || !s->is_local || s->kind != SymbolKind::Variable || !s->tree ||
+      (s->tree->kind != DeclTreeKind::Variable && s->tree->kind != DeclTreeKind::Param))
+    return;
+  const TypeTree *type = as<ValueTree>(s->tree)->type;
+  while (type && (type->kind == TypeTreeKind::Qualified || type->kind == TypeTreeKind::LValueReference ||
+                  type->kind == TypeTreeKind::RValueReference))
+    type = type->element;
+  if (!type || !type->element ||
+      (type->kind != TypeTreeKind::Pointer && type->kind != TypeTreeKind::MemberPointer &&
+       type->kind != TypeTreeKind::Array))
+    return;
+  const uint32_t from = s->tree->base;
+  const TypeTree &element = *type->element;
+  const std::string star = type->kind == TypeTreeKind::MemberPointer ? wordsOf(type->name->extent, from) + "::*" : "*";
+  const std::string words = element.kind == TypeTreeKind::Function && element.element
+                                ? wordsOf(*element.element, from) + " (" + star + ")" + wordsOf(element.extent, from)
+                                : wordsOf(element, from) + (element.kind == TypeTreeKind::Pointer ? "" : " ") + star;
+  find(at, "invalid argument type '" + words + "' to unary expression");
+}
+
 // The type in front of a function with another one behind its parameters, at `trailing`, is auto. Null: there is none.
 bool Parser::checkTrailing(const TypeTree *result, const Declarator &d, const Token *trailing) {
   const Scope *in = scope;

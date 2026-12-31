@@ -463,6 +463,8 @@ ExprTree *Parser::parseUnary() {
     ExprTree *a = parseCast();
     if (!a)
       return nullptr;
+    if (a->mask & ~UsesFrame && (first->is(Tok::Minus) || first->is(Tok::Tilde)))
+      checkNoPointer(*a, first);
     ExprTree *e = exprTree(ExprKind::Unary, first, first, a);
     e->op = first->kind;
     return e;
