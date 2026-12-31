@@ -204,6 +204,9 @@ int Overloading::compareInstances(const Function &f, const Function &g) {
 }
 
 Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class) {
+  // &f is a pointer: no reference binds to it.
+  if ((type->isReference() || type->isFunction()) && cx.node(e).extra & AddressTaken)
+    return nullptr;
   const QualType class_type = type->isMemberPointer() ? type->params[0] : QualType();
   if (type->isPointer() || type->isReference() || type->isMemberPointer())
     type = type.element();
