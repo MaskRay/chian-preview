@@ -770,6 +770,8 @@ NodeId Operators::memberConstant(const Cx &cx, const Decl &d, SourceLoc loc) {
     return cx.unsupported(loc, "pointer to a member of an anonymous union");
   if (d.kind == DeclKind::Function)
     u.decls.typeOf(as<Function>(d));
+  else // The offset comes with the complete class.
+    u.decls.completeUnlessTyping(as<Class>(*d.scope->owner));
   return u.nodes.memberConstant(cx, u.types.memberPointerTo(d.type, owner->type), &d, 0, loc);
 }
 
