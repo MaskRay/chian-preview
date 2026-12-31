@@ -1009,7 +1009,8 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
   auto is_qualified = [&](const StandardConversion &c) {
     const QualType to = c.to->isReference() ? c.to.element() : c.to;
     const QualType from = c.from->isArray() ? u.types.pointerTo(c.from.element()) : c.from;
-    return to->isPointer() && from->isPointer() && !isSameUnqualified(from, to);
+    return ((to->isPointer() && from->isPointer()) || (to->isMemberPointer() && from->isMemberPointer())) &&
+           !isSameUnqualified(from, to);
   };
   if (a.is_reference && b.is_reference && !a.is_plain_object && !b.is_plain_object) {
     if (a.rank == StandardConversion::Exact && is_qualified(a) != is_qualified(b))
@@ -1027,6 +1028,21 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
   };
   if (!a.to || !b.to || !a.from || !b.from)
     return compare_values();
+  // [over.ics.rank]: `const D *` => `const B *` is a proper subsequence of `D *` => `const B *`, which also adds a
+  // qualifier. The same holds for `void *`, for pointers to members and for a conversion from nullptr_t.
+  auto converts_pointer = [](const StandardConversion &c) {
+    return c.is_to_void || c.is_derived_to_base || c.from->kind == TypeKind::NullPtr;
+  };
+  if (a.rank == StandardConversion::Conversion && converts_pointer(a) && converts_pointer(b) && isSimilar(a.to, b.to)) {
+    auto adds_qualifier = [&](const StandardConversion &c) {
+      const QualType to = c.to->isReference() ? c.to.element() : c.to;
+      if (c.from->isMemberPointer() && to->isMemberPointer())
+        return !isSame(c.from.element(), to.element());
+      return c.from->isPointer() && to->isPointer() && topQuals(c.from.element()) != topQuals(to.element());
+    };
+    if (adds_qualifier(a) != adds_qualifier(b))
+      return adds_qualifier(b) ? 1 : -1;
+  }
   // Like clang, `int *` => `void *` is worse than any other conversion, also than `nullptr_t` => `void *`.
   if (a.rank == StandardConversion::Conversion && a.is_to_void != b.is_to_void)
     return b.is_to_void ? 1 : -1;

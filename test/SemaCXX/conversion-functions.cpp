@@ -502,3 +502,19 @@ static_assert(Braces<const FromInt &, int> && !Braces<const long &, types_of_exp
 const int &copied = {number}; // expected-error {{type 'double' cannot be narrowed to 'int' in initializer list}}
 const FromInt &also_copied = {1}; // expected-error {{chosen constructor is explicit in copy-initialization}}
 } // namespace explicit_functions_in_lists
+
+// Of two pointer conversions to one type, the one that adds no qualifier is better.
+namespace pointer_conversions_with_qualifiers {
+struct Base {};
+struct Derived : Base {};
+template <class T, class U> struct Two {
+  operator T() const;
+  operator U() const = delete;
+};
+template <class To, class T, class U> concept First = requires(Two<T, U> x, void (*take)(To)) { take(x); };
+static_assert(First<const void *, const char *, int *> && !First<const void *, int *, const char *>);
+static_assert(First<const Base *, const Derived *, Derived *> && First<const Base *, decltype(nullptr), Derived *>);
+static_assert(First<const int Derived::*, const int Base::*, int Base::*>);
+static_assert(First<const volatile int Derived::*, const volatile int Derived::*, int Derived::*>);
+static_assert(!First<const void *, const char *, const int *> && !First<const volatile void *, const char *, int *>);
+} // namespace pointer_conversions_with_qualifiers
