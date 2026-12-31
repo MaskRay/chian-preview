@@ -141,3 +141,33 @@ define i32 @past(i32 %0, ptr %1) {
   ret i32 %r
 }
 declare void @escape(ptr)
+
+; Debug records say what a variable is until the store of all of it.
+; CHECK-LABEL: @variable
+; CHECK:         [[A:%.*]] = add i32 %0, 1
+; CHECK-NEXT:    #dbg_value(i32 1, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; CHECK-NEXT:    [[B:%.*]] = add i32 [[A]], 1
+; CHECK-NEXT:    store i64 8589934593, ptr
+; CHECK-NEXT:    call void @escape
+define i32 @variable(i32 %0) !dbg !4 {
+  %s = alloca [2 x i32], align 4
+  %half = getelementptr i8, ptr %s, i64 4
+    #dbg_declare(ptr %s, !6, !DIExpression(), !5)
+  %a = add i32 %0, 1
+  store i32 1, ptr %s, align 4
+  %b = add i32 %a, 1
+  store i32 2, ptr %half, align 4
+  call void @escape(ptr %s)
+  ret i32 %b
+}
+
+!llvm.module.flags = !{!0}
+!llvm.dbg.cu = !{!1}
+!0 = !{i32 2, !"Debug Info Version", i32 3}
+!1 = distinct !DICompileUnit(language: DW_LANG_C11, file: !2, emissionKind: FullDebug)
+!2 = !DIFile(filename: "a.c", directory: "/")
+!3 = !DISubroutineType(types: !{null})
+!4 = distinct !DISubprogram(name: "variable", file: !2, line: 1, type: !3, unit: !1, spFlags: DISPFlagDefinition)
+!5 = !DILocation(line: 1, scope: !4)
+!6 = !DILocalVariable(name: "s", scope: !4, file: !2, line: 1, type: !7)
+!7 = !DIBasicType(name: "long", size: 64, encoding: DW_ATE_signed)

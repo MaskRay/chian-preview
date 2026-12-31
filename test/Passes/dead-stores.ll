@@ -168,3 +168,42 @@ define float @other_type_later(ptr %0, ptr %1) {
 !2 = !{!"int", !0, i64 0}
 !3 = !{!1, !1, i64 0}
 !4 = !{!2, !2, i64 0}
+
+; Debug records say what a variable is while a store is missing.
+; CHECK-LABEL: @variables
+; CHECK:         #dbg_value(i32 %1, ![[S:[0-9]+]], !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; CHECK-NEXT:    [[X:%.*]] = add i32 %1, 1
+; CHECK-NEXT:    store i32 [[X]]
+; CHECK-NEXT:    #dbg_value(i32 7, ![[S]], !DIExpression(DW_OP_LLVM_fragment, 32, 32),
+; CHECK-NEXT:    #dbg_value(i32 poison, ![[UNREAD:[0-9]+]], !DIExpression(),
+; CHECK-NEXT:    br i1 %0
+define void @variables(i1 %0, i32 %1) !dbg !7 {
+  %s = alloca [2 x i32]
+  %half = getelementptr i8, ptr %s, i64 4
+  %unread = alloca i64
+    #dbg_declare(ptr %s, !9, !DIExpression(), !8)
+    #dbg_declare(ptr %unread, !10, !DIExpression(), !8)
+  store i32 %1, ptr %s
+  %x = add i32 %1, 1
+  store i32 %x, ptr %s
+  store i32 7, ptr %half
+  call void @llvm.memset.p0.i64(ptr %unread, i8 0, i64 8, i1 false)
+  br i1 %0, label %then, label %end
+then:
+  call void @keep(ptr %s)
+  br label %end
+end:
+  ret void
+}
+
+!llvm.module.flags = !{!11}
+!llvm.dbg.cu = !{!5}
+!5 = distinct !DICompileUnit(language: DW_LANG_C11, file: !6, emissionKind: FullDebug)
+!6 = !DIFile(filename: "a.c", directory: "/")
+!7 = distinct !DISubprogram(name: "variables", file: !6, line: 1, type: !12, unit: !5, spFlags: DISPFlagDefinition)
+!8 = !DILocation(line: 1, scope: !7)
+!9 = !DILocalVariable(name: "s", scope: !7, file: !6, line: 1, type: !13)
+!10 = !DILocalVariable(name: "unread", scope: !7, file: !6, line: 1, type: !13)
+!11 = !{i32 2, !"Debug Info Version", i32 3}
+!12 = !DISubroutineType(types: !{null})
+!13 = !DIBasicType(name: "long", size: 64, encoding: DW_ATE_signed)

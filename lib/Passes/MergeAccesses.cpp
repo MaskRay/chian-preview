@@ -106,8 +106,12 @@ bool MergeAccesses::flush(Func &f) {
   for (const Row &row : rows) {
     if (row.num_stores > 1) {
       replaceStores(f, row);
-      for (uint32_t i = first; i != first + row.num_stores; ++i)
+      for (uint32_t i = first; i != first + row.num_stores; ++i) {
+        // The new store is in the place of the last one.
+        if (stores[i] != row.last_store)
+          recordLostStore(f, m, stores[i]);
         f.erase(stores[i]);
+      }
       changed = true;
     }
     first += row.num_stores;

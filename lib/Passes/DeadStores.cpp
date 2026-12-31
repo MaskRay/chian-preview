@@ -35,6 +35,7 @@ bool DeadStores::visit(Func &f, BlockId b) {
       MemoryRef ref = aa.getRef(op);
       ref.tag = 0;
       if (isOverwritten(overwritten, ref)) {
+        recordLostStore(f, m, op);
         f.erase(op);
         changed = true;
       } else if (ref.size && overwritten.size() != max_stores) {
@@ -168,6 +169,7 @@ bool DeadStores::sink(Func &f, OpId store) {
     }
   if (f.numSuccs(from) < 2 || to == BlockId::None)
     return false;
+  recordLostStore(f, m, store);
   f.moveBefore(firstNonPhi(f, to), store);
   return true;
 }
@@ -193,6 +195,7 @@ bool DeadStores::removeUnread(Func &f) {
         changed |= !is_captured && f[op].opc == Opcode::Store && sink(f, op);
         continue;
       }
+      recordLostStore(f, m, op);
       f.erase(op);
       changed = true;
     }

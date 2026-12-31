@@ -193,7 +193,7 @@ std::string Pipeline::lowerCalls(uint32_t function) {
     runPass("simplifycfg", funcs[function]);
   if (std::string error = check(function, "lower-calls"); !error.empty())
     return error;
-  for (const std::string_view pass : {"merge-noreturn", "convert-selects"}) {
+  for (const std::string_view pass : {"merge-noreturn", "convert-selects", "memory-records"}) {
     if (startRun(pass, function))
       runPass(pass, funcs[function]);
     if (std::string error = check(function, pass); !error.empty())
