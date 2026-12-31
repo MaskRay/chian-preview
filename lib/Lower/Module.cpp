@@ -392,7 +392,7 @@ void Lowering::lowerVariable(const Variable &v, const Function *function) {
   g.section = arena.save(v.attrs.rare->section);
   g.is_retained = v.attrs.retain;
   g.first_reloc = addRelocs(image.relocs), g.num_relocs = image.relocs.size();
-  if (function && !options.is_cxx)
+  if (function && !options.is_cxx && v.attrs.rare->asm_name.empty())
     g.name = arena.save(std::string(nameOf(*function)) + "." + std::string(nameOf(v)));
   defined_symbols.push(symbol);
   if (debug) {
