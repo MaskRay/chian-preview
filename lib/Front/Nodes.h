@@ -105,6 +105,7 @@ struct Nodes : Part {
   bool tryComplete(QualType type);
   // `problem`: what the message says in front of the type.
   bool requireComplete(const Cx &cx, QualType type, SourceLoc loc, const char *problem = "incomplete type");
+  bool requireCompleteResult(const Cx &cx, NodeId callee, QualType result, SourceLoc loc);
   // `what`: that something has the type.
   void failIncomplete(const Cx &cx, QualType type, SourceLoc loc, const char *what);
 };

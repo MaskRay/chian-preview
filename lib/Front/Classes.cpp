@@ -1518,7 +1518,7 @@ bool Classes::finishC(const Cx &cx, Class &c, std::span<Field *const> fields, co
       return cx.failTo(f.loc, "invalid bit-field");
     if (type->isArray() && type->is_unbounded) {
       // GNU allows it in a union and before the end.
-      if (!u.nodes.requireComplete(cx, type.element(), f.loc))
+      if (!u.nodes.requireComplete(cx, type.element(), f.loc, "field has incomplete type"))
         return false;
       c.has_flexible_array = true;
     } else if (isVariablyModified(type)) {

@@ -246,6 +246,17 @@ bool Nodes::requireComplete(const Cx &cx, QualType type, SourceLoc loc, const ch
                                                 : std::string(problem) + " '" + u.print(type) + "'");
 }
 
+bool Nodes::requireCompleteResult(const Cx &cx, NodeId callee, QualType result, SourceLoc loc) {
+  if (tryComplete(result))
+    return true;
+  const Node &n = cx.node(callee);
+  const Node &inner = n.is(NodeKind::Decay) ? cx.node(n.a) : n;
+  const std::string name = inner.is(NodeKind::DeclRef) && inner.decl->kind == DeclKind::Function
+                               ? "'" + u.operators.nameOf(*inner.decl) + "'"
+                               : "function";
+  return requireComplete(cx, result, loc, ("calling " + name + " with incomplete return type").c_str());
+}
+
 // `what`: that something has the type, or null.
 void Nodes::failIncomplete(const Cx &cx, QualType type, SourceLoc loc, const char *what) {
   while (type->isArray())
@@ -1708,7 +1719,7 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
     args.insert(args.end(), variadic.begin(), variadic.end());
   }
   QualType result = f.element();
-  if (!result->isVoid() && !requireComplete(cx, result, loc))
+  if (!result->isVoid() && !requireCompleteResult(cx, callee, result, loc))
     return Bad;
   return callNode(cx, callee, result, args, loc);
 }

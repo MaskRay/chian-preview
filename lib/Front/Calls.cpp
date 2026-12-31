@@ -145,7 +145,7 @@ NodeId Operators::finishCall(const Cx &cx, NodeId callee, QualType type, std::sp
     return Bad;
   const QualType result = type.element();
   if (!result->isVoid() && !result->isReference() && !cx.is_decltype_operand &&
-      !u.nodes.requireComplete(cx, result, loc))
+      !u.nodes.requireCompleteResult(cx, callee, result, loc))
     return Bad;
   if (result->isRecord() && !cx.is_decltype_operand)
     u.decls.complete(classOf(*result->record));

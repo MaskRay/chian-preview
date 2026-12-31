@@ -2896,7 +2896,7 @@ void Declarations::define(Var &v, const VariableTree &t) {
 void Declarations::declareAnonymousUnion(const Cx &cx, VariableTree &t, DeclScope *scope) {
   const SourceLoc loc = cx.loc(t.extent);
   const QualType type = u.type_trees.of(cx, *t.type);
-  if (!type || !u.nodes.requireComplete(cx, type, loc))
+  if (!type || !u.nodes.requireComplete(cx, type, loc, "variable has incomplete type"))
     return;
   if (!type->isRecord() || !type->record->is_union) {
     cx.fail(loc, "anonymous structs and classes must be class members");

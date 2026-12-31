@@ -151,3 +151,13 @@ void t(M m) {
   decltype(m.*&M::f) *c; // expected-error {{reference to non-static member function must be called}}
 }
 } // namespace bound_functions
+namespace incomplete_diagnostics {
+struct Inc;
+Inc inc_fn();
+void inc_param(Inc x) {} // expected-error {{variable has incomplete type}}
+Inc inc_def() {} // expected-error {{incomplete result type}}
+void use_inc() { inc_fn(); } // expected-error {{calling 'inc_fn' with incomplete return type}}
+struct Complete {};
+Complete ok_fn();
+Complete ok_def(Complete x) { return ok_fn(); }
+} // namespace incomplete_diagnostics

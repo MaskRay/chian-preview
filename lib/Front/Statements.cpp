@@ -206,7 +206,8 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
   for (size_t i = 0; i != f.params.size(); ++i) {
     Variable *const p = f.params[i];
     p->function = &f;
-    if ((p->type->isRecord() || !u.options.lang.isCXX()) && !u.nodes.requireComplete(cx, p->type, p->loc)) {
+    if ((p->type->isRecord() || !u.options.lang.isCXX()) &&
+        !u.nodes.requireComplete(cx, p->type, p->loc, "variable has incomplete type")) {
       is_valid = false;
       if (!cx.errors->goOn())
         return Bad;
@@ -223,7 +224,8 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
   }
   const QualType result = f.type.element();
   const bool is_deduced = u.init.containsAuto(result);
-  if (!result->isVoid() && !is_deduced && !result->isReference() && !u.nodes.requireComplete(cx, result, f.loc))
+  if (!result->isVoid() && !is_deduced && !result->isReference() &&
+      !u.nodes.requireComplete(cx, result, f.loc, "incomplete result type"))
     return Bad;
   if (!is_deduced && check_literal && f.function_kind != FunctionKind::Constructor &&
       f.function_kind != FunctionKind::Destructor && is_non_literal(result)) {
@@ -2273,7 +2275,7 @@ bool Statements::anonymousUnion(const Cx &cx, VariableTree &t, SmallVector<NodeI
     setOpen(cx, t.anonymous_members, loc);
     return true;
   }
-  if (!type || !u.nodes.requireComplete(cx, type, loc))
+  if (!type || !u.nodes.requireComplete(cx, type, loc, "variable has incomplete type"))
     return false;
   if (!type->isRecord() || !type->record->is_union)
     return cx.failTo(loc, "anonymous structs and classes must be class members");
