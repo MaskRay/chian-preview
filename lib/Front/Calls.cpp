@@ -590,7 +590,7 @@ static bool initializeElements(Unit &u, const Cx &cx, const Allocated &a, QualTy
       count = u.nodes.constant(cx, info.num_inits, u.types.sizeType(), loc);
     const bool is_known = u.nodes.isIntConst(cx, count);
     if (!a.is_list || !is_known || cx.node(count).int_value > info.num_inits)
-      info.filler = u.init.initializeEmpty(cx, type, loc, a.is_list ? InitKind::Copy : InitKind::Direct);
+      info.filler = u.init.initializeRest(cx, type, a.is_list, loc);
     if (a.is_list && is_known && cx.node(count).int_value < info.num_inits)
       return cx.failTo(loc, "excess elements in array initializer");
   }

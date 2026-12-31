@@ -289,3 +289,27 @@ template <class T> auto listed(int) -> decltype(T{1}, 1);
 template <class T> char listed(...);
 static_assert(sizeof(listed<WithElements>(0)) == 1);
 ExplicitDefault without_list[2];
+
+// Elements without an initializer are initialized from {} in braces and value-initialized in parentheses.
+namespace rest_of_aggregates {
+struct Explicit {
+  explicit Explicit();
+};
+struct Inner {
+  int i;
+  Explicit e;
+};
+struct Array {
+  Inner a[2];
+};
+struct Outer {
+  int i;
+  Inner inner;
+};
+template <class T> concept FromBraces = requires { T{}; };
+template <class T> concept FromParentheses = requires { T(1); };
+static_assert(!FromBraces<Inner> && !FromBraces<Array> && !FromBraces<Outer>);
+static_assert(FromParentheses<Inner> && FromParentheses<Outer>);
+Array array{}; // expected-error {{chosen constructor is explicit in copy-initialization}}
+Outer outer(1);
+} // namespace rest_of_aggregates

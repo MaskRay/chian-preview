@@ -1378,7 +1378,7 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       const QualType last = elementOf(element);
       if (i == end || !(last->isRecord() || hasMemberPointer(last) || last->isReference()))
         return;
-      NodeId value = initializeEmpty(cx, element, loc, s.is_braced ? InitKind::Copy : InitKind::Direct);
+      NodeId value = initializeRest(cx, element, s.is_braced, loc);
       if (value == Bad || (cx.node(value).is(NodeKind::InitList) && !uint32_t(cx.node(value).c)))
         return;
       s.entries.push_back(
@@ -1430,8 +1430,7 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       else if (index != items.size() && !item.is(NodeKind::Designator))
         aggregatePart(cx, s, b.record->type, offset + b.offset, nullptr, items, index, loc);
       else
-        addEntry(cx, s, offset + b.offset, nullptr,
-                 initializeEmpty(cx, b.record->type, loc, s.is_braced ? InitKind::Copy : InitKind::Direct));
+        addEntry(cx, s, offset + b.offset, nullptr, initializeRest(cx, b.record->type, s.is_braced, loc));
       if (cx.failed())
         return;
     }
@@ -1493,8 +1492,7 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       cx.fail(loc, "reference member of type '" + u.print(f->type) + "' uninitialized");
     else if (!f->type->isArray() || !f->type->is_unbounded)
       if (f->type->isAggregate() || f->type->isMemberPointer())
-        addEntry(cx, s, at_offset, nullptr,
-                 initializeEmpty(cx, f->type, loc, s.is_braced ? InitKind::Copy : InitKind::Direct));
+        addEntry(cx, s, at_offset, nullptr, initializeRest(cx, f->type, s.is_braced, loc));
   }
   // One item more than the parts in front of it take: it was for this one.
   if (has_braces && index != items.size() && cx.node(items[index]).is(NodeKind::Designator))
@@ -1518,24 +1516,23 @@ NodeId Initialization::memberOfAggregate(const Cx &cx, AggregateState &s, const 
   return value;
 }
 
-NodeId Initialization::initializeEmpty(const Cx &cx, QualType type, SourceLoc loc, InitKind kind) {
-  if (const QualType element = type->isArray() ? elementOf(type) : QualType();
-      element && element->isRecord() && u.nodes.requireComplete(cx, element, loc)) {
+NodeId Initialization::initializeRest(const Cx &cx, QualType type, bool is_braced, SourceLoc loc) {
+  if (!is_braced)
+    return initializeValue(cx, type, loc);
+  if (type->isRecord())
+    return initializeList(cx, type, bracedList(cx, {}, loc), InitKind::Copy, loc);
+  if (const QualType element = elementOf(type);
+      type->isArray() && element->isRecord() && u.nodes.requireComplete(cx, element, loc)) {
     const Function *f = u.classes.selectSpecial(cx, *element->record, SpecialMember::DefaultConstructor, false);
-    if (f && f->is_explicit && kind == InitKind::Copy)
-      return failExplicit(cx, element, loc);
-    // The {} of an array of arrays: the elements need no default constructor if they are aggregates. A reference in
-    // them can keep a temporary only without a constructor.
-    if (element->record->is_aggregate &&
-        (!f || f->is_deleted || std::ranges::any_of(element->record->fields, [](const Field *f) {
-          return f->type->isReference() && Classes::hasInitializer(*f);
-        }))) {
-      const NodeId value = initializeEmpty(cx, type.element(), loc, kind);
+    // An aggregate is initialized member by member. With a trivial constructor that only gives zeros.
+    if (element->record->is_aggregate && (!f || f->is_deleted || !f->is_trivial)) {
+      const NodeId value = initializeRest(cx, type.element(), is_braced, loc);
       return value == Bad ? Bad : u.nodes.add(cx, NodeKind::Fill, u.types.unqualified(type), loc, value);
     }
+    if (f && f->is_explicit)
+      return failExplicit(cx, element, loc);
   }
-  return type->isRecord() ? initializeList(cx, type, bracedList(cx, {}, loc), kind, loc)
-                          : initializeValue(cx, type, loc);
+  return initializeValue(cx, type, loc);
 }
 
 NodeId Initialization::aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc,

@@ -268,8 +268,8 @@ struct Initialization : Part {
   // The default initializer may use other members of the object that is made.
   NodeId memberOfAggregate(const Cx &cx, AggregateState &s, const Field &f, SourceLoc loc);
   NodeId failExplicit(const Cx &cx, QualType type, SourceLoc loc);
-  // As with {}: also for an aggregate without a value in the list.
-  NodeId initializeEmpty(const Cx &cx, QualType type, SourceLoc loc, InitKind kind);
+  // Initializes an element without an initializer of its own: from {} in a braced list, else by value-initialization.
+  NodeId initializeRest(const Cx &cx, QualType type, bool is_braced, SourceLoc loc);
   NodeId aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc, bool is_braced,
                        bool checks_narrowing, bool is_static_variable = false);
   // Whether a list may initialize an aggregate, for overload resolution.
