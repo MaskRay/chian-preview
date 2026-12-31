@@ -972,7 +972,8 @@ Place FunctionLowering::aggregate(NodeId id) {
       p.address = {materialize(p.address), 0};
       if (cleanups.empty())
         return;
-      const Place copy = temporary(n.type);
+      // A temporary would end with the scope of the statements.
+      const Place copy = permanentSlot(n.type);
       copyObject(copy, p);
       p = copy;
     });
@@ -1431,6 +1432,12 @@ OpId FunctionLowering::scalar(NodeId id) {
     return load(p);
   }
   case NodeKind::StatementExpr: {
+    if (n.type->isVector()) {
+      // A temporary would end with the scope of the statements.
+      const Place p = permanentSlot(n.type);
+      statementExpression(n, [&](NodeId result) { initialize(p, result); });
+      return p.address.base;
+    }
     OpId v = OpId::None;
     statementExpression(n, [&](NodeId result) { v = scalar(result); });
     return v;
