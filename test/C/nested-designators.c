@@ -1,13 +1,19 @@
 // Items behind a designator are for the parts behind the one that it names, on each level that it goes through
-// (C11 6.7.9p17), and a value replaces only what it covers.
-// RUN: clang -w %s -o %t.ref && lamvil -w -fno-clang -verify %s -o %t.O0 && lamvil -w -fno-clang -verify -O2 %s -o %t.O2
+// (C11 6.7.9p17), and a value replaces only what it covers. Ranges (GNU) can be at each level.
+// RUN: clang -w %s -o %t.ref && lamvil -w -fno-clang -verify -DONCE %s -o %t.O0
+// RUN: lamvil -w -fno-clang -verify -O2 -DONCE %s -o %t.O2
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
+// RUN: %t.O0 > %t.out && %t.O2 > %t.out
 int printf(const char *, ...);
 static void show(int line, const void *p, unsigned long size) {
   printf("%d:", line);
   for (const unsigned char *b = p; size--; ++b) printf(" %d", *b);
   printf("\n");
 }
+#ifdef ONCE
+static int calls;
+static int seven(void) { ++calls; return 7; }
+#endif
 #define LOCAL(T, ...) do { T a = __VA_ARGS__; show(__LINE__, &a, sizeof a); } while (0)
 #define TEST(T, ...) do { static T s = __VA_ARGS__; show(__LINE__, &s, sizeof s); LOCAL(T, __VA_ARGS__); } while (0)
 struct Q { int u, v, w; }; struct P { int x, a[4]; struct Q q; int z; }; struct PE { struct P p[2]; int e; };
@@ -31,6 +37,12 @@ int main(void) {
   // The last element of a range.
   TEST(P2, {[0 ... 1].a[2] = 1, 2, 3});
   TEST(P2, {[0 ... 1] = {1, {2}}, [1].a[1] = 9, 8});
+  // Ranges behind other designators.
+  TEST(struct P, {.a[1 ... 2] = 3, 4, 5});
+  TEST(struct PE, {.p[0 ... 1].a[1 ... 2] = 6, 7, 8, .p[0].a[2] = 9});
+  TEST(I32, {[0 ... 2][0 ... 1] = 5, [1][1] = 6});
+  TEST(P2, {[0 ... 1].q = {1, 2}, [0 ... 1].a[1 ... 3] = 4, [1].a = {5}});
+  TEST(U4, {[0 ... 1].b[1 ... 2] = 2, [2 ... 3].s.d = 1, [1 ... 2].b[0 ... 1] = 3});
   // Without braces only the parts that get a value are replaced.
   TEST(I32, {[0][1] = 2, 3, [0] = 4, [1][1] = 5});
   TEST(struct P, {1, 2, 3, 4, 5, .a[0] = 7, 8});
@@ -52,4 +64,10 @@ int main(void) {
   LOCAL(struct { __typeof__(u) u; int e; }, {.u.u.i = 1, .u = u, .u.u.b[1] = 9, 8});
   // Bit-fields in the same byte.
   TEST(B3, {[0 ... 2].b = 3, 4, 5, [1].a = 2, [0 ... 1].c = 6, 7});
+#ifdef ONCE
+  // The value of a range is evaluated once, as by GCC; clang cannot compile it. What replaces elements leaves that.
+  struct Q once[2] = {[0 ... 1].v = seven(), [0] = {0}};
+  int plain[2][2] = {[0 ... 1][0 ... 1] = seven()};
+  return calls != 2 || once[0].v || once[1].v != 7 || plain[0][0] != 7 || plain[1][1] != 7;
+#endif
 }

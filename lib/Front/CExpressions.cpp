@@ -288,6 +288,8 @@ class InitializerReader {
   std::map<std::pair<uint64_t, const Record *>, const Field *> active_members;
   // The number of elements of the outermost array, for one without a size.
   uint64_t num_elements = 0;
+  // The temporaries for values of ranges, which go ahead of all entries: there no later designator removes them.
+  OwnedVec<Init> range_temps;
 
   bool fail(SourceLoc loc, std::string message) { return cx.failTo(loc, std::move(message)); }
   bool isStringFor(QualType type, const ExprTree &e) const {
@@ -334,10 +336,15 @@ class InitializerReader {
   // Steps into the members of `path`.
   bool enter(std::span<const Field *const> path, QualType &type, uint64_t &offset, const Field *&bit_field,
              SmallVector<Level> &levels);
+  // The indices of an array designator; `end` is the last one, another than `begin` for a range.
+  bool indices(const ExprTree &e, QualType array, bool is_open, uint64_t &begin, uint64_t &end);
   // The parts behind the first one, the value, and the items behind it for the rest of `levels`. The value is also that
   // of `num_more` elements of `stride` bytes behind.
   bool designated(QualType type, uint64_t offset, const Field *bit_field, Items &items, SmallVector<Level> &levels,
                   uint64_t num_more = 0, uint64_t stride = 0);
+  // Without the items behind. Adds to `levels` those that are gone through, of the last element of each range.
+  bool designation(QualType type, uint64_t offset, const Field *bit_field, Items &items, SmallVector<Level> &levels,
+                   uint64_t num_more, uint64_t stride);
 
 public:
   uint64_t flexible_end = 0;
@@ -740,19 +747,12 @@ bool InitializerReader::elements(QualType type, uint64_t offset, bool has_braces
       const SourceLoc loc = cx.loc(e.extent);
       if (!e.b())
         return fail(loc, "field designator in the initializer of an array");
-      __int128 begin = 0, end = 0;
-      if (!u.exprs.constant(cx, *e.b(), begin, "an array designator"))
+      uint64_t begin = 0, end = 0;
+      if (!indices(e, type, is_open, begin, end))
         return false;
-      end = begin;
-      if (e.c && !u.exprs.constant(cx, *e.c, end, "an array designator"))
-        return false;
-      if (begin < 0 || end < begin || (!is_open && uint64_t(end) >= type->count))
-        return fail(loc, "array designator index is out of bounds");
-      if (end - begin > 1 << 20)
-        return cx.unsupported(loc, "large range of designators"), false;
       items.here = e.a();
       SmallVector<Level> levels;
-      if (!designated(element, offset + uint64_t(begin) * size, nullptr, items, levels, uint64_t(end - begin), size))
+      if (!designated(element, offset + begin * size, nullptr, items, levels, end - begin, size))
         return false;
       index = end;
     } else {
@@ -787,8 +787,36 @@ bool InitializerReader::enter(std::span<const Field *const> path, QualType &type
   return true;
 }
 
+bool InitializerReader::indices(const ExprTree &e, QualType array, bool is_open, uint64_t &begin, uint64_t &end) {
+  const SourceLoc loc = cx.loc(e.extent);
+  __int128 first = 0, last = 0;
+  if (!u.exprs.constant(cx, *e.b(), first, "an array designator"))
+    return false;
+  last = first;
+  if (e.c && !u.exprs.constant(cx, *e.c, last, "an array designator"))
+    return false;
+  if (first < 0 || last < first || (!is_open && uint64_t(last) >= array->count))
+    return fail(loc, "array designator index is out of bounds");
+  if (last - first > 1 << 20)
+    return cx.unsupported(loc, "large range of designators"), false;
+  begin = uint64_t(first), end = uint64_t(last);
+  return true;
+}
+
 bool InitializerReader::designated(QualType type, uint64_t offset, const Field *bit_field, Items &items,
                                    SmallVector<Level> &levels, uint64_t num_more, uint64_t stride) {
+  if (!designation(type, offset, bit_field, items, levels, num_more, stride))
+    return false;
+  // C11 6.7.9p17: the next items are for the parts behind, of the last element of a range. A union has one.
+  for (size_t k = levels.size(); k-- && items.here && !items.atDesignator();)
+    if (const Level &l = levels[k]; !(l.type->isRecord() && l.type->record->is_union) &&
+                                    !elements(l.type, l.offset, /*has_braces=*/false, items, NodeId::None, l.index + 1))
+      return false;
+  return true;
+}
+
+bool InitializerReader::designation(QualType type, uint64_t offset, const Field *bit_field, Items &items,
+                                    SmallVector<Level> &levels, uint64_t num_more, uint64_t stride) {
   // The value of a range is read as if nothing was there, and is given to each element then.
   OwnedVec<Change> own_changes;
   decltype(active_members) outer_members;
@@ -796,9 +824,13 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
   OwnedVec<Change> *const outer_changes = changes;
   if (num_more)
     changes = &own_changes, std::swap(own, entries), std::swap(outer_members, active_members);
-  while (items.atDesignator()) {
+  const SourceLoc start = cx.loc(items.here->extent);
+  const size_t first_level = levels.size();
+  bool has_value = false;
+  while (items.atDesignator() && !has_value) {
     const ExprTree &e = *items.here;
     const SourceLoc loc = cx.loc(e.extent);
+    items.here = e.a();
     if (!e.b()) {
       SmallVector<const Field *> path;
       if (!type->isRecord() || !u.nodes.requireComplete(cx, type, loc) ||
@@ -810,26 +842,43 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
       if (!enter(path, type, offset, bit_field, levels))
         return false;
     } else {
-      __int128 begin = 0;
-      if (!u.exprs.constant(cx, *e.b(), begin, "an array designator"))
-        return false;
-      if (e.c)
-        return cx.unsupported(loc, "range in a nested designator"), false;
-      if (!type->isArray() || begin < 0 || uint64_t(begin) >= type->count)
+      uint64_t begin = 0, end = 0;
+      if (!type->isArray())
         return fail(loc, "array designator index is out of bounds");
-      levels.push_back({type, offset, uint64_t(begin)});
+      if (!indices(e, type, /*is_open=*/false, begin, end))
+        return false;
+      levels.push_back({type, offset, end});
       type = type.element();
-      offset += uint64_t(begin) * sizeOf(type);
+      offset += begin * sizeOf(type);
+      // A range in it reads the rest, so that the ranges multiply.
+      if (end != begin) {
+        if (!designation(type, offset, nullptr, items, levels, end - begin, sizeOf(type)))
+          return false;
+        has_value = true;
+      }
     }
-    items.here = e.a();
   }
-  if (!object(type, offset, bit_field, items))
+  if (!has_value && !object(type, offset, bit_field, items))
     return false;
   if (num_more) {
     changes = outer_changes, std::swap(own, entries), std::swap(outer_members, active_members);
-    // GCC evaluates it once.
-    if (std::ranges::any_of(own, [&](const Init &i) { return !isPure(cx.body(), i.value); }))
-      return cx.unsupported(cx.locOf(own[0].value), "range of designators with side effects"), false;
+    if (own_changes.size() > ((1 << 20) + 1) / (num_more + 1))
+      return cx.unsupported(start, "large range of designators"), false;
+    // GCC evaluates it once. A temporary takes its place in the elements.
+    for (Init &i : own) {
+      const QualType from = cx.typeOf(i.value);
+      if (!cx.function() || (!from->isVoid() && isPure(cx.body(), i.value)))
+        continue;
+      const SourceLoc loc = cx.locOf(i.value);
+      if (from->isVoid()) {
+        range_temps.push({0, i.value, nullptr});
+        i.value = NodeId::None;
+      } else {
+        Var *v = u.init.createLocal(cx, from, nullptr, loc);
+        range_temps.push({0, u.stmts.declareNode(cx, v, i.value, loc), nullptr});
+        i.value = u.nodes.add(cx, NodeKind::Load, from, loc, u.nodes.reference(cx, v, loc));
+      }
+    }
     for (uint64_t k = 0; k <= num_more; ++k) {
       for (const Change &c : own_changes) {
         const uint64_t at = c.offset + k * stride;
@@ -839,15 +888,12 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
           return false;
       }
       for (const Init &i : own)
-        insert({i.offset + k * stride, i.value, i.bit_field});
+        if (i.value != NodeId::None)
+          insert({i.offset + k * stride, i.value, i.bit_field});
     }
+    for (size_t k = first_level; k != levels.size(); ++k)
+      levels[k].offset += num_more * stride;
   }
-  // C11 6.7.9p17: the next items are for the parts behind, of the last element of a range. A union has one.
-  for (size_t k = levels.size(); k-- && items.here && !items.atDesignator();)
-    if (const Level &l = levels[k];
-        !(l.type->isRecord() && l.type->record->is_union) &&
-        !elements(l.type, l.offset + num_more * stride, /*has_braces=*/false, items, NodeId::None, l.index + 1))
-      return false;
   return true;
 }
 
@@ -895,6 +941,7 @@ NodeId InitializerReader::read(QualType &type, const ExprTree &e, SourceLoc loc)
     return stringInitializer(type, u.exprs.check(cx, e));
   if (!list(type, 0, e))
     return Bad;
+  entries.insert(entries.begin(), range_temps.begin(), range_temps.end());
   if (type->isArray() && type->is_unbounded)
     type = u.types.arrayOf(type.element(), num_elements);
   const QualType own = u.types.unqualified(type);
