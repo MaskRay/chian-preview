@@ -126,7 +126,7 @@ void Unit::error(SourceLoc loc, std::string message) {
 
 void Unit::unsupported(SourceLoc loc, std::string feature) {
   // No other compiler takes a file with an error.
-  if (diags.num_earlier)
+  if (diags.num_earlier && !diags.keeps_going)
     return loud.silence();
   diags.unsupported(loc, std::move(feature));
 }

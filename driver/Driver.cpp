@@ -382,6 +382,12 @@ Driver::Driver(std::span<char *> argv) {
       lamvil::setMacOSVersion(std::string_view(arg).substr(arg.find('=') + 1), target);
     parseOption(arg, value);
   }
+  // An index comes from lamvil alone, and no code with it, so what only changes the code does not matter.
+  if (prints_references) {
+    no_clang = only_checks = true;
+    uses_clang = false;
+    clang_only.clear();
+  }
 }
 
 static std::string replaceExtension(std::string_view file, std::string_view extension) {
@@ -400,7 +406,10 @@ int Driver::compileSource(size_t n, const std::string &object) {
       report.add("stats", "front end: " + reason, "1");
     return exit_unsupported;
   };
-  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[n], target);
+  lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[n], target, prints_references);
+  for (const std::string &option : options.skipped)
+    fprintf(stderr, "lamvil: warning: %s: %s is not supported yet and is left out of the index\n", sources[n].c_str(),
+            option.c_str());
   options.lowering.whole_vectors &= uses_vectors;
   if (!options.unsupported.empty())
     return give_up(options.unsupported);
@@ -612,9 +621,14 @@ int Driver::run() {
   if (!clang_only.empty())
     return fall_back(clang_only);
   if (only_checks) {
-    if (sources.size() != 1 || has_dep_output)
+    if (sources.size() != 1 || (has_dep_output && !prints_references))
       return fall_back("-fsyntax-only with several files or -MD");
-    const int code = uses_clang ? exit_unsupported : compileSource(0, "");
+    // The name of the object that is not written is in the dependencies of an index.
+    std::string object;
+    if (has_dep_output)
+      object = !output.empty() ? output
+                               : replaceExtension(std::string_view(sources[0]).substr(sources[0].rfind('/') + 1), ".o");
+    const int code = uses_clang ? exit_unsupported : compileSource(0, object);
     return code == exit_unsupported ? runClang() : code;
   }
   if ((compile_only || emit_ir) && sources.size() > 1 && !output.empty())

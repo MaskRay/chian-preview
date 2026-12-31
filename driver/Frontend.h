@@ -32,13 +32,15 @@ struct FrontendOptions {
   hir::ParserOptions parser;
   // The first option that the front end cannot do, or empty.
   std::string unsupported;
+  // With `for_index`: the options that an index does without.
+  std::vector<std::string> skipped;
   hir::WarningOptions warnings;
   bool warnings_are_errors = false;
   hir::LowerOptions lowering;
   bool has_debug_info = false;
   // -print-references=all.
   bool prints_system_references = false;
-  // How many errors are shown; 0: all.
+  // How many errors are shown; 0: all, the default for an index.
   unsigned error_limit = 1;
   // -P: no line markers in the output of -E.
   bool is_plain = false;
@@ -54,7 +56,7 @@ struct FrontendOptions {
   const KeyTable *known_headers = nullptr;
 
   // `args`: those of the command, without the name.
-  FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target);
+  FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target, bool for_index = false);
 };
 
 struct FrontendResult {

@@ -5,11 +5,26 @@
 
 using namespace lamvil;
 
-void Preprocessor::finishDirective() {
+void Preprocessor::leaveMacros() {
   for (const Replacement &r : replacements)
     if (r.macro)
       r.macro->is_disabled = false;
   replacements.clear();
+}
+
+bool Preprocessor::recover() {
+  if (!diags.has_failed)
+    return true;
+  if (!diags.keeps_going || !diags.goOn())
+    return false;
+  leaveMacros();
+  if (lexer->in_directive)
+    finishDirective();
+  return true;
+}
+
+void Preprocessor::finishDirective() {
+  leaveMacros();
   lexer->pos = lexer->endOfLine(lexer->pos);
   lexer->in_directive = false;
 }
@@ -264,7 +279,7 @@ void Preprocessor::lexBody(Identifier &name, Macro &m) {
 //===----------------------------------------------------------------------===//
 
 void Preprocessor::beginConditional(SourceLoc loc, bool value) {
-  if (diags.has_failed)
+  if (!recover())
     return;
   conditionals.push_back({loc, value, false});
   finishDirective();

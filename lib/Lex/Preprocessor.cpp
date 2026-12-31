@@ -151,7 +151,7 @@ void Preprocessor::run(SourceText *main) {
       lexer->lex(t);
       if (t.is(Tok::Hash) && t.has(Token::StartOfLine)) {
         directive(t);
-        if (diags.has_failed)
+        if (!recover())
           return;
         continue;
       }
@@ -164,7 +164,7 @@ void Preprocessor::run(SourceText *main) {
       next(t);
     }
     if (t.is(Tok::Identifier) && t.ident->macro && !t.has(Token::NoExpand) && expand(t)) {
-      if (diags.has_failed)
+      if (!recover())
         return;
       continue;
     }
@@ -182,6 +182,7 @@ void Preprocessor::run(SourceText *main) {
   if (main->end != main->begin && main->end[-1] == '\n')
     --t.loc;
   tokens.push(t);
+  recover();
 }
 
 // Some have no match. One that is not closed ends in front of what closes the bracket around it, or of a semicolon, so

@@ -10,6 +10,9 @@ public:
   const SourceManager &sources;
   // Why the file has to take the older path; empty if it does not.
   std::string unsupported_reason;
+  // For an index, which needs the rest of the file: what is not supported is an error like others, and the
+  // preprocessor reads on behind errors.
+  bool keeps_going = false;
   bool has_failed = false;
   // The error with its place.
   std::string text;

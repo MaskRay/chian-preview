@@ -75,6 +75,7 @@ static bool isIgnored(std::string_view arg) {
     return true;
   static constexpr std::string_view names[] = {
       "-c",
+      "-S",
       "-fsyntax-only",
       "-E",
       "-P",
@@ -195,12 +196,22 @@ static std::vector<IncludeDirectory> macOSDirectories(std::string sdk, bool has_
   return dirs;
 }
 
-FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target)
+FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target,
+                                 bool for_index)
     : target(target) {
   auto reject = [&](std::string_view what) {
     if (unsupported.empty())
       unsupported = what;
   };
+  // An option that the front end cannot do, but an index can do without.
+  auto skip = [&](std::string_view option) {
+    if (for_index)
+      skipped.emplace_back(option);
+    else
+      reject(option);
+  };
+  if (for_index)
+    error_limit = 0;
   LangOptions &lang = preprocessor.lang;
   PredefineOptions predefine;
   predefine.pic_level = 2, predefine.is_pie = !target.isMacOS();
@@ -290,7 +301,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       else if (option == "-include-pch" && has_value)
         precompiled.push_back(args[i += 2]);
       else if (option != "-fno-pch-timestamp")
-        reject(arg);
+        skip(arg);
     } else if (is("-include")) {
       preprocessor.includes.push_back(std::string(value));
     } else if (is("-I")) {
@@ -356,7 +367,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       else if (std::find(std::begin(debug_options), std::end(debug_options), arg) != std::end(debug_options))
         has_debug_info = true;
       else if (arg.starts_with("-gdwarf") || arg.starts_with("-ggdb"))
-        reject(arg);
+        skip(arg);
       if (arg.ends_with("signed-char"))
         parser.unsigned_char = arg == "-funsigned-char";
       std::string_view f = arg.substr(std::min<size_t>(2, arg.size()));
@@ -375,9 +386,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                             : value == "protected" ? Visibility::Protected
                                                    : Visibility::Default;
       if (value == "internal")
-        reject(arg);
+        skip(arg);
     } else {
-      reject(arg.substr(0, arg.find('=')));
+      skip(arg.substr(0, arg.find('=')));
       // Its value is no option.
       if (arg == "-mllvm" || arg == "-imacros")
         ++i;
@@ -399,8 +410,12 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   if (getenv("CPATH") || getenv(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH"))
     reject("CPATH");
   lang.standard = is_cxx ? LangOptions::CXX17 : LangOptions::C17;
-  if (!standard.empty() && (!parseStandard(standard, lang) || lang.isCXX() != is_cxx))
-    reject("-std=" + std::string(standard));
+  if (LangOptions with = lang; !standard.empty()) {
+    if (parseStandard(standard, with) && with.isCXX() == is_cxx)
+      lang = with;
+    else
+      skip("-std=" + std::string(standard));
+  }
 
   predefine.lang = parser.lang = lang;
   predefine.target = parser.target = target;
@@ -608,6 +623,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   SourceManager sources;
   Diagnostics diags(sources);
   diags.limit = options.error_limit;
+  diags.keeps_going = options.parser.has_references;
   Preprocessor pp(options.preprocessor, diags, sources, parser_arena);
   SourceText *file = sources.open(source);
   if (!file)
@@ -668,7 +684,8 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
     lowering.finish(unit);
   end_phase("parser and lowering");
   FrontendResult result = resultOf(diags);
-  if (!has_failed)
+  // An index is complete without the code.
+  if (!has_failed && !options.parser.has_references)
     result.unsupported = lowering.unsupported;
   if (has_failed || !result.unsupported.empty())
     return result;

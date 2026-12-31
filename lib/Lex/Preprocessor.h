@@ -169,6 +169,9 @@ private:
 
   // Directives.cpp
   void directive(const Token &hash);
+  // Whether to read on: there is no error, or diags.keeps_going.
+  bool recover();
+  void leaveMacros();
   void define();
   void recordDefinition(const Identifier &name, const Macro &m, SourceLoc loc);
   void lexBody(Identifier &name, Macro &m);

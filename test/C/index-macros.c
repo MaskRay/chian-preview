@@ -163,14 +163,11 @@ void err(int q) {
 // ID: m.c:15:9: A: macro definition {{.*}} id [[ID:[0-9a-f]+]]
 // ID-NEXT: m.c:50:9: A: macro definition {{.*}} id [[ID]]
 
-// A name in a macro argument is where it is written. Messages and line tables have the name of the macro for it: here
-// that of ID, also for what is missing behind a token of the argument.
+// A name in a macro argument is where it is written. Messages have the name of the macro for it: here that of ID, also
+// for what is missing behind a token of the argument.
 // RUN: not lamvil -fno-clang -fsyntax-only -ferror-limit=0 -DERR -isystem sys -DDEF=2 -include pre.h m.c 2> err
 // RUN: not lamvil -fno-clang -fsyntax-only -ferror-limit=0 -DERR -isystem sys -DDEF=2 -include pre.h -print-references m.c > /dev/null 2> err2
 // RUN: diff err err2 && FileCheck %s --check-prefix=ERR < err
-// RUN: lamvil -fno-clang -g -c -isystem sys -DDEF=2 -include pre.h m.c -o a.o
-// RUN: lamvil -fno-clang -g -c -isystem sys -DDEF=2 -include pre.h -print-references m.c -o b.o > /dev/null
-// RUN: cmp a.o b.o
 // ERR: m.c:73:4: error: expected ';' after expression
 // ERR-NEXT: m.c:75:10: error: use of undeclared identifier 'nothing'
 // RUN: lamvil -fno-clang -fsyntax-only -print-references=all -isystem sys -DDEF=2 -include pre.h m.c | sed 's/ id [0-9a-f]*$//' | grep '^sys/' | FileCheck %s --check-prefix=SYS --match-full-lines

@@ -17,7 +17,8 @@ void Diagnostics::unsupported(SourceLoc loc, std::string feature) {
   if (has_failed)
     return;
   error(loc, feature + " is not supported yet");
-  unsupported_reason = std::move(feature);
+  if (!keeps_going)
+    unsupported_reason = std::move(feature);
 }
 
 bool Diagnostics::goOn() {
