@@ -41,6 +41,8 @@ static std::pair<bool, bool> operandsOf(Tok op) {
 }
 
 static bool checkAllocation(Unit &u, const Cx &cx, const Fn &f) {
+  if (f.tree->has_error)
+    return true;
   auto name = [&] { return quoted(f.name); };
   const Specifiers &spec = *f.tree->specifiers;
   const bool is_new = f.op == Tok::New;

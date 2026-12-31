@@ -909,6 +909,8 @@ bool Parser::checkFunction(FunctionTree &f, const Declarator &d) {
   const bool is_member =
       f.qualified() ? place.kind != Scope::Namespace || !place.real() : place.kind == Scope::Class && !is_friend;
   const bool is_structor = kind == FunctionKind::Constructor || kind == FunctionKind::Destructor;
+  const bool is_static =
+      f.is_static || (is_member && kind == FunctionKind::Operator && (f.op == Tok::New || f.op == Tok::Delete));
   if (has_object && !checkObjectIsFirst(f.params, "function"))
     return false;
   if (has_object && f.params[0]->is_object) {
@@ -917,11 +919,14 @@ bool Parser::checkFunction(FunctionTree &f, const Declarator &d) {
     const char *const owner = !is_member                          ? "non-member function"
                               : kind == FunctionKind::Constructor ? "constructor"
                               : kind == FunctionKind::Destructor  ? "destructor"
-                              : f.is_static                       ? "static function"
+                              : is_static                         ? "static function"
                               : f.specifiers->is_virtual          ? "virtual function"
                                                                   : nullptr;
-    if (owner && !complain(at, std::string("an explicit object parameter cannot appear in a ") + owner))
-      return false;
+    if (owner) {
+      f.has_error = true;
+      if (!complain(at, std::string("an explicit object parameter cannot appear in a ") + owner))
+        return false;
+    }
     if (!owner && (type.quals || type.ref_qualifier) &&
         !complain(at, "explicit object member function cannot have '" + qualifiersOf(type.quals, type.ref_qualifier) +
                           "' qualifier"))
@@ -951,7 +956,7 @@ bool Parser::checkFunction(FunctionTree &f, const Declarator &d) {
       return false;
     type.ref_qualifier = 0;
   }
-  if ((type.quals || type.ref_qualifier) && (!is_member || f.is_static)) {
+  if ((type.quals || type.ref_qualifier) && (!is_member || is_static)) {
     if (!complain(d.at, std::string(is_member ? "static " : "non-") + "member function cannot have '" +
                             qualifiersOf(type.quals, type.ref_qualifier) + "' qualifier"))
       return false;
@@ -1468,10 +1473,12 @@ bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &ho
     }
   }
   if (s.is_virtual) {
+    const bool is_alloc =
+        is_member && kind == FunctionKind::Operator && d.id && (d.id->op == Tok::New || d.id->op == Tok::Delete);
     const char *const message =
         is_function && d.has_scope                       ? "'virtual' can only be specified inside the class definition"
         : is_member && kind == FunctionKind::Constructor ? "constructor cannot be declared 'virtual'"
-        : !is_function || !is_member || s.storage == Storage::Static
+        : !is_function || !is_member || s.storage == Storage::Static || is_alloc
             ? "'virtual' can only appear on non-static member functions"
         : is_template                                  ? "'virtual' cannot be specified on member function templates"
         : as<ClassTree>(home.owner)->key == Tok::Union ? "unions cannot have virtual functions"

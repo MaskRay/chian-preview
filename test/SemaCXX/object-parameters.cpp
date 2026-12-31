@@ -21,3 +21,12 @@ void f9(this int); // expected-error {{an explicit object parameter cannot appea
 template <class T> concept C1 = requires(this T t) { t; }; // expected-error {{a requires expression cannot have an explicit object parameter}}
 auto l1 = [](this auto, int) {};
 auto l2 = [](int, this auto) {}; // expected-error {{an explicit object parameter can only appear as the first parameter of the lambda}}
+struct Alloc {
+  using size_t = decltype(sizeof(0));
+  void *operator new(size_t) const; // expected-error {{static member function cannot have 'const' qualifier}}
+  void *operator new[](size_t) volatile; // expected-error {{static member function cannot have 'volatile' qualifier}}
+  void operator delete(void *) &; // expected-error {{static member function cannot have '&' qualifier}}
+  void operator delete[](void *) &&; // expected-error {{static member function cannot have '&&' qualifier}}
+  void *operator new(this Alloc &, size_t); // expected-error {{an explicit object parameter cannot appear in a static function}}
+  virtual void *operator new(size_t, int); // expected-error {{'virtual' can only appear on non-static member functions}}
+};
