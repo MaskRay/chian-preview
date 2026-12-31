@@ -848,7 +848,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     if (has_object)
       return access(object);
     if (is_member_address)
-      return memberConstant(cx, f, loc);
+      return f.is_bit_field ? cx.fail(loc, "address of bit-field requested") : memberConstant(cx, f, loc);
     const QualType this_type = thisTypeIn(cx);
     if (is_open && this_type && this_type.element()->canonical == owner.type->canonical)
       return access(u.classes.thisObject(cx, loc));

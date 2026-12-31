@@ -87,6 +87,8 @@ NodeId Operators::addressOfFunction(const Cx &cx, Function &f, unsigned flags, S
   // [class.protected]: &A::f in a class derived from A has to name that class.
   if (!noteUse(cx, f, loc, naming, flags & Qualified ? naming : nullptr))
     return Bad;
+  // Its type has the answer.
+  u.decls.isNoexcept(f);
   if (f.parent && !f.is_static_member) {
     if ((flags & (AddressTaken | Qualified)) != (AddressTaken | Qualified) || (flags & Parenthesized))
       return cx.fail(loc, "reference to non-static member function must be called");
@@ -99,8 +101,11 @@ NodeId Operators::functionValue(const Cx &cx, Function &f, NodeId set, SourceLoc
   const Record *const naming = u.overloading.overloadsOf(cx, set).naming;
   if (const unsigned flags = cx.node(set).extra; flags & AddressTaken)
     return addressOfFunction(cx, f, flags, loc, naming);
+  if (f.is_deleted)
+    return cx.fail(loc, "attempt to use a deleted function");
   if (!noteUse(cx, f, loc, naming))
     return Bad;
+  u.decls.isNoexcept(f);
   if (f.parent && (!f.is_static_member || f.hasExplicitObject()))
     return cx.fail(loc, "reference to non-static member function must be called");
   return u.nodes.reference(cx, &f, loc);

@@ -2061,8 +2061,10 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
       if (!u.decls.result(as<Fn>(*f), cx, n.loc) ||
           !u.operators.checkAccess(cx, *f, n.loc, u.overloading.overloadsOf(cx, e).naming))
         return {};
+      if (f->is_deleted)
+        return cx.fail(n.loc, "attempt to use a deleted function"), QualType();
       if (!(n.extra & AddressTaken))
-        return f->type;
+        return u.decls.isNoexcept(*f), f->type;
       const NodeId value = u.operators.resolveName(cx, e);
       return value == Bad ? QualType() : cx.typeOf(value);
     }
