@@ -45,3 +45,10 @@ void f(int4 a, float4 b, int2 c, v4si d, int *p, v4sf ff, const int4 k, short4 s
 }
 template <class T> void g(T a) { a.x = 1; a.zz; a.xy = a.yx; } // expected-error {{vector component access exceeds type}}
 void h(int2 a, int4 b) { g(a), g(b); }
+typedef int I4 __attribute__((vector_size(16)));
+void numbersForIntegers(I4 v, float f) {
+  v = v & f; // expected-error {{invalid operands to binary expression}}
+  v = 1.0 ^ v; // expected-error {{invalid operands to binary expression}}
+  v %= f; // expected-error {{invalid operands to binary expression}}
+  v = v + f;
+}

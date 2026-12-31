@@ -62,7 +62,7 @@ struct Nodes : Part {
   NodeId foldInteger(const Cx &cx, NodeKind op, NodeId a, NodeId b, QualType type, SourceLoc loc);
   NodeId vectorBinary(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc);
   bool isElementOf(const Cx &cx, NodeId scalar, QualType vector);
-  bool matchVectors(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc);
+  bool matchVectors(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc, bool is_compound = false);
   NodeId splat(const Cx &cx, NodeId scalar, QualType vector, SourceLoc loc);
   NodeId compareWithZero(const Cx &cx, NodeKind op, NodeId e, SourceLoc loc);
   NodeId vectorConditional(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc);

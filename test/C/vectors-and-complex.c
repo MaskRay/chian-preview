@@ -87,7 +87,17 @@ static void largeElements(int c, long double a) {
   printf("%zu %Lg %Lg %d %d\n", sizeof unused, w[0], w[1], (int)r[0], (int)r[1]);
 }
 
+// A number as large as the vector has its bits, but a shift has it in every element.
+typedef signed char C4 __attribute__((vector_size(4)));
+typedef float F1 __attribute__((vector_size(4)));
+static void numbersOfTheSize(int s, C4 v, F1 f) {
+  C4 a = v + s, b = s - v, c = s << v, d = v == s;
+  f += s;
+  printf("%d %d %d %d, %d %d, %d %d, %d %d, %d\n", a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], f[0] == 1);
+}
+
 int main() {
+  numbersOfTheSize(0x01000203, (C4){3, 2, 1, 4}, (F1){1});
   numbers(9, 64, 1.5f);
   statementExpressions(3);
   largeElements(0, 1.5L);

@@ -971,7 +971,7 @@ bool Nodes::isElementOf(const Cx &cx, NodeId scalar, QualType vector) {
 }
 
 // Makes a vector like the other operand of a number. False after an error.
-bool Nodes::matchVectors(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc) {
+bool Nodes::matchVectors(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc, bool is_compound) {
   if (anyBad(a, b))
     return false;
   const QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
@@ -982,29 +982,50 @@ bool Nodes::matchVectors(const Cx &cx, NodeId &a, NodeId &b, SourceLoc loc) {
   const std::string both = "('" + u.print(ta) + "' and '" + u.print(tb) + "')";
   if (!from->isReal() || (isCXX() && from->isEnum() && from->enumeration->is_scoped))
     return cx.failTo(loc, "cannot convert between vector and non-scalar values " + both);
-  if (!isElementOf(cx, scalar, vector))
+  if (!isElementOf(cx, scalar, vector)) {
+    // As in clang, a number of the size of a vector of GCC has its bits.
+    if (!vector->is_ext && sizeOf(from) == sizeOf(vector) && from->kind != TypeKind::LongDouble &&
+        (!is_compound || vector->count == 1)) {
+      scalar = add(cx, NodeKind::BitCast, vector.unqualified(), loc, scalar);
+      return scalar != Bad;
+    }
     return cx.failTo(loc, vector->is_ext
                               ? "cannot convert between vector values of different size " + both
                               : "cannot convert between scalar type '" + u.print(from) + "' and vector type '" +
                                     u.print(vector) + "' as implicit conversion would cause truncation");
+  }
   scalar = add(cx, NodeKind::Splat, vector.unqualified(), loc, cast(cx, scalar, vector.element()));
   return scalar != Bad;
+}
+
+static bool isForIntegers(NodeKind op) {
+  return (op >= NodeKind::And && op <= NodeKind::Or) || op == NodeKind::Shl || op == NodeKind::Shr ||
+         op == NodeKind::Rem;
 }
 
 NodeId Nodes::vectorBinary(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc) {
   if (anyBad(a, b))
     return Bad;
   const bool is_shift = op == NodeKind::Shl || op == NodeKind::Shr;
-  if (is_shift && cx.typeOf(a)->isVector() && cx.typeOf(b)->isInteger())
-    b = add(cx, NodeKind::Splat, cx.typeOf(a).unqualified(), loc, cast(cx, b, cx.typeOf(a).element()));
+  auto invalid = [&] {
+    return cx.fail(loc, "invalid operands to binary expression ('" + u.print(cx.typeOf(a)) + "' and '" +
+                            u.print(cx.typeOf(b)) + "')");
+  };
+  auto has_integers = [&](NodeId e) {
+    return cx.typeOf(e)->isVector() ? cx.typeOf(e).element()->isInteger() : cx.typeOf(e)->isInteger();
+  };
+  if (isForIntegers(op) && (!has_integers(a) || !has_integers(b)))
+    return invalid();
+  if (is_shift && cx.typeOf(a)->isVector() != cx.typeOf(b)->isVector()) {
+    const QualType vector = cx.typeOf(cx.typeOf(a)->isVector() ? a : b).unqualified();
+    NodeId &scalar = cx.typeOf(a)->isVector() ? b : a;
+    scalar = add(cx, NodeKind::Splat, vector, loc, cast(cx, scalar, vector.element()));
+  }
   if (!matchVectors(cx, a, b, loc))
     return Bad;
   QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
   if (!ta->isVector() || !tb->isVector() || (is_shift && ta->count != tb->count) || sizeOf(ta) != sizeOf(tb))
-    return cx.fail(loc, "invalid operands to binary expression ('" + u.print(ta) + "' and '" + u.print(tb) + "')");
-  if ((op >= NodeKind::And && op <= NodeKind::Or) || is_shift || op == NodeKind::Rem)
-    if (!ta.element()->isInteger() || !tb.element()->isInteger())
-      return cx.fail(loc, "invalid operands to binary expression ('" + u.print(ta) + "' and '" + u.print(tb) + "')");
+    return invalid();
   // The bits of the right one are taken as they are.
   if (!ta->is_ext && tb->is_ext && !is_shift && ta.element()->canonical == tb.element()->canonical)
     a = add(cx, NodeKind::BitCast, tb.unqualified(), loc, a), ta = tb;
@@ -1569,10 +1590,12 @@ NodeId Nodes::compoundAssign(const Cx &cx, NodeKind op, NodeId a, NodeId b, Sour
   b = rvalue(cx, b);
   if (b == Bad)
     return Bad;
-  // A number gets the type of the elements, not a promotion. The count of a shift can have more bits than they.
-  const bool is_count = (op == NodeKind::Shl || op == NodeKind::Shr) && cx.typeOf(b)->isInteger();
-  if (cx.typeOf(a)->isVector() && !cx.typeOf(b)->isVector() && !is_count) {
-    if (NodeId vector = a; !matchVectors(cx, vector, b, loc))
+  // A number gets the type of the elements, not a promotion. The count of a shift can have more bits than they, and
+  // vectorBinary refuses a floating-point number for an operator on integers.
+  const bool is_shift = op == NodeKind::Shl || op == NodeKind::Shr;
+  if (cx.typeOf(a)->isVector() && !cx.typeOf(b)->isVector() && !is_shift &&
+      (cx.typeOf(b)->isInteger() || !isForIntegers(op))) {
+    if (NodeId vector = a; !matchVectors(cx, vector, b, loc, /*is_compound=*/true))
       return Bad;
     b = cx.node(b).a;
   }
