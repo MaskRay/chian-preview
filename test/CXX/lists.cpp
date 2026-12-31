@@ -55,6 +55,19 @@ void test() {
   delete p;
 }
 } // namespace copies_of_lists
+// .x{1} can call an explicit constructor.
+namespace direct_designators {
+struct Explicit {
+  int n;
+  explicit Explicit(int n) : n(n) {}
+  Explicit(double) : n(-1) {}
+};
+struct A { Explicit e; int k = 5; };
+void test() {
+  A a{.e{3}}, b{.e{4}, .k = 6};
+  printf("%d %d %d %d\n", a.e.n, a.k, b.e.n, b.k);
+}
+} // namespace direct_designators
 int main() {
   handlers();
   byValue({1, 2}), byValue({3}), byValue({}, {}), byValue({4}, {5}); byReference({6, 7}), byRvalue({8}); aggregate({1, 2.5}, {{3, 4.5}, {5}, {6, 7}}); aggregate({}, {.p = {.a = 1}, .rest = {1, 2}}); aggregate({1}, {{}, 3, {}});
@@ -66,4 +79,5 @@ int main() {
   Outside x1; Three three; three.first = 6; printf("%d %d %d %d %d\n", x1.f(), Outside::second, *&Outside::value, outer::f(2), static_cast<Two &&>(three).first); printf("%d %d\n", (Call())(), (Call())++); if ([[maybe_unused]] auto [a, b] = pair(1); a) printf("%d\n", a);
   numbers_and_lists::test();
   copies_of_lists::test();
+  direct_designators::test();
 }

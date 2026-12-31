@@ -326,9 +326,12 @@ ExprTree *Parser::parseBracedList() {
       if (parts.empty()) {
         ExprTree *part = exprTree(ExprKind::Designated, t);
         part->word = t->ident;
+        part->op = Tok::Equal;
         parts.push_back(part);
         next(), next();
-      } else if (!accept(Tok::Equal) && !at(Tok::LBrace) && !(is_index && parts.size() == 1)) {
+      } else if (accept(Tok::Equal)) {
+        parts.back()->op = Tok::Equal;
+      } else if (!at(Tok::LBrace) && !(is_index && parts.size() == 1)) {
         return fail(t, "expected '=' or another designator");
       }
       ExprTree *value = parseClause(/*is_initializer=*/true);

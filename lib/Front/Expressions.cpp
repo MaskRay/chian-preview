@@ -208,6 +208,8 @@ NodeId Expressions::check(const Cx &cx, const ExprTree &e) {
   }
   case ExprKind::Designated: {
     const NodeId value = check(cx, *e.a());
+    if (value != Bad && e.a()->kind == ExprKind::BracedList && e.op != Tok::Equal)
+      cx.node(value).extra = Initialization::DirectList;
     if (!e.b() || value == Bad)
       return u.init.designator(cx, e.word, value, loc);
     __int128 first = 0, last = 0;

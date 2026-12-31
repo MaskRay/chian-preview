@@ -1300,7 +1300,8 @@ void Initialization::aggregatePart(const Cx &cx, AggregateState &s, QualType typ
     s.num_elements = array->count;
     return addEntry(cx, s, offset, nullptr, value);
   }
-  NodeId value = cx.node(item).is(NodeKind::BracedList) ? initializeList(cx, type, item, InitKind::Copy, loc)
+  const InitKind kind = cx.node(item).extra == DirectList ? InitKind::Direct : InitKind::Copy;
+  NodeId value = cx.node(item).is(NodeKind::BracedList) ? initializeList(cx, type, item, kind, loc)
                                                         : convertCopy(cx, type, item, "initializing", cx.locOf(item));
   // clang takes the bytes of #embed for arrays of char and signed char.
   const bool is_byte = s.is_in_array && type->isInteger() && sizeOf(type) == 1 && !type->isBool() &&

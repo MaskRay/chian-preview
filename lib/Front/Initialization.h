@@ -117,6 +117,8 @@ struct Initialization : Part {
   using Part::Part;
   // Node::extra of a Designator: it has the name of a member, the elements [b, c] of an array, or the member in decl.
   enum DesignatorKind : uint16_t { OfName, OfElements, OfField };
+  // Node::extra of a BracedList: 1 for .x{1}, which can call explicit constructors, unlike .x = {1}.
+  enum ListKind : uint16_t { CopyList, DirectList };
   // The entries for an aggregate and what they are for.
   struct AggregateState {
     QualType type;
