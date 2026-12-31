@@ -404,12 +404,16 @@ NodeId Statements::statementExpression(const Cx &cx, const StmtTree &block, Sour
   const size_t first_node = cx.body().nodes.size();
   // The full-expressions in it do not end the one around it.
   const unsigned outer_temporaries = std::exchange(state.num_temporaries, 0);
+  // Its declarations do not evaluate the bounds of the one around it.
+  SmallVector<NodeId> sizes = std::exchange(state.pending_sizes, {});
   {
     const BlockScope scope(state);
     protect(state);
     statements = blockItems(cx, block, scope.number, &value);
   }
   state.num_temporaries += outer_temporaries;
+  flushSizes(cx, sizes);
+  state.pending_sizes = std::move(sizes);
   if (statements == Bad)
     return Bad;
   if (value != NodeId::None) {

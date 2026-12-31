@@ -353,9 +353,12 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
   cx.is_discarded |= is_parameter;
   const SourceLoc loc = cx.loc(t.extent);
   auto fail = [&](std::string message) { return cx.fail(loc, std::move(message)), QualType(); };
+  SmallVector<NodeId> &sizes = cx.state->pending_sizes;
+  const size_t first_size = sizes.size();
   const QualType element = of(cx, *t.element);
   if (!element)
     return {};
+  const size_t end_of_element = sizes.size();
   if (Initialization::isDeducedClass(element))
     return fail("cannot form array of deduced class template specialization type");
   if (element->isReference())
@@ -441,7 +444,9 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
     return fail("variable length arrays in a coroutine are not supported");
   Var *v = u.init.createLocal(cx, u.types.sizeType(), nullptr, loc);
   v->function = cx.function();
-  cx.state->pending_sizes.push_back(u.stmts.declareNode(cx, v, u.nodes.cast(cx, size, u.types.sizeType()), loc));
+  sizes.push_back(u.stmts.declareNode(cx, v, u.nodes.cast(cx, size, u.types.sizeType()), loc));
+  // "int a[f()][g()]" calls f first, as with clang.
+  std::rotate(sizes.begin() + first_size, sizes.begin() + end_of_element, sizes.end());
   return u.types.variableArrayOf(element, v);
 }
 
