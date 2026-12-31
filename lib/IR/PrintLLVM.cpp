@@ -205,6 +205,15 @@ std::string Printer::attributes(const ABIInfo &abi, uint32_t i) const {
   return r;
 }
 
+// What the body of a function knows about an argument.
+static std::string argumentFlags(const Func &f, OpId arg) {
+  const unsigned flags = f[arg].flags;
+  std::string r = flags & NoAlias ? " noalias" : "";
+  if (const uint32_t size = flags & ByVal ? 0 : f.dereferenceable(arg))
+    r += " align " + std::to_string(1ull << (flags & AlignMask)) + " dereferenceable(" + std::to_string(size) + ")";
+  return r;
+}
+
 std::string Printer::linkage(const SymbolInfo &sym, bool is_definition) const {
   std::string r;
   switch (sym.linkage) {
@@ -511,7 +520,8 @@ void Printer::printFunction(const Definition &d, const Func &f) {
     s += abi.result == Extension::Sign ? "signext " : "zeroext ";
   s += str(info.result) + " " + symbolName(d.symbol) + "(";
   for (uint32_t i = 0; i != f.num_args; ++i)
-    s += (i ? ", " : "") + str(f[OpId(i)].type) + attributes(abi, i) + " %v" + std::to_string(i);
+    s += (i ? ", " : "") + str(f[OpId(i)].type) + attributes(abi, i) + argumentFlags(f, OpId(i)) + " %v" +
+         std::to_string(i);
   s += abi.is_vararg ? f.num_args ? ", ..." : "..." : "";
   s += ")";
   s += info.no_inline ? " noinline" : info.always_inline ? " alwaysinline" : "";

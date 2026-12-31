@@ -811,6 +811,7 @@ void FunctionLowering::runCopy(Adjustment object, Adjustment result) {
 
 // Calls the function with the same arguments for another object.
 void FunctionLowering::runThunk(Adjustment object, Adjustment result) {
+  object_adjustment = object;
   addArguments();
   enterFirstBlock();
   std::vector<OpId> operands;

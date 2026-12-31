@@ -139,6 +139,13 @@ void FunctionLowering::addParameter(const Variable &v, QualType type, const Pass
   }
 }
 
+// The bytes that a reference to `t` or this can access, or 0 if they are not known. The object may be a base.
+static uint64_t sizeOfReferenced(QualType t) {
+  if (t->isFunction() || !isComplete(t))
+    return 0;
+  return t->isRecord() ? std::max<uint64_t>(t->record->nonvirtual_size, 1) : sizeOf(t);
+}
+
 std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
   result_type = fn.type.element();
   result_info = l.classifyResult(result_type);
@@ -160,13 +167,24 @@ std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
     result.type = l.structorResult(variant);
   }
 
+  auto add_reference = [&](QualType t, unsigned flags) {
+    const uint64_t size = sizeOfReferenced(t);
+    if (size)
+      flags |= std::countr_zero(t->isRecord() ? t->record->nonvirtual_align : alignOf(t));
+    add_arg(l.ptr, flags, size);
+  };
+
   std::vector<Passed> passed;
   passed.reserve(fn.params.size() + 1);
   if (isMethod(fn)) {
     PassInfo p{.kind = PassInfo::Direct, .num_parts = 1, .parts = {l.ptr}};
     if (fn.this_param)
       passed.push_back({fn.this_param, fn.this_param->type, p, uint32_t(params.size())});
-    add_arg(l.ptr, 0, 0);
+    // That of a thunk is the object of a base, which may be smaller.
+    if (object_adjustment)
+      add_arg(l.ptr, 0, 0);
+    else
+      add_reference(fn.parent->type, 0);
     params.push_back({l.ptr, Extension::None, false, 0, 0});
     --regs.num_gp;
     if (isStructor(fn) && variant == Variant::Base && !fn.parent->virtual_bases.empty()) {
@@ -207,7 +225,10 @@ std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
     }
     const bool is_restrict = v && (v->type.quals() & QualType::Restrict);
     for (unsigned j = 0; j != p.num_parts; ++j) {
-      add_arg(p.parts[j], is_restrict ? NoAlias : 0, 0);
+      if (type && type->isReference())
+        add_reference(type.element(), is_restrict ? NoAlias : 0);
+      else
+        add_arg(p.parts[j], is_restrict ? NoAlias : 0, 0);
       params.push_back({p.parts[j], p.ext, false, 0, 0, l.groupedParts(p, j)});
     }
   }
