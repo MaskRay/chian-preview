@@ -108,6 +108,11 @@ long across(long n) {
   __asm__ volatile("nop" : : : "rax", "xmm1");
   return n;
 }
+int late(int n) {
+  int tripled = n * 3;
+  g(1);
+  return tripled;
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -202,3 +207,8 @@ long across(long n) {
 // O2:      DW_AT_name ("across")
 // O2:      DW_AT_name ("n")
 // O2:      DW_AT_location (DW_OP_reg5 RDI)
+// The scheduler moves the multiplication behind the call, and the variable has a place from there on.
+// O2:      DW_AT_name ("late")
+// O2:      DW_AT_name ("tripled")
+// O2:      DW_AT_location (indexed
+// O2-NEXT:   DW_OP_reg0 RAX)

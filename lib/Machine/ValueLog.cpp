@@ -82,7 +82,21 @@ void ValueLog::findPending() {
   }
 }
 
+void ValueLog::addRecord(const RecordPlace &x, uint32_t offset) {
+  const std::span<const DebugRecord> records = source->allRecords();
+  erase_if(late, [&](const RecordPlace *y) { return records[y->record].overlaps(records[x.record]); });
+  const bool is_computed = isComputed(x);
+  if (!is_computed)
+    late.push_back(&x);
+  add(offset, ValueEvent::Record, is_computed ? x.record : ~x.record);
+}
+
 void ValueLog::addRecords(uint32_t offset) {
+  for (size_t i = 0; i != late.size();)
+    if (const RecordPlace *x = late[i]; isComputed(*x))
+      addRecord(*x, offset);
+    else
+      ++i;
   for (size_t i = 0; i != pending.size(); ++i) {
     Pending &p = pending[i];
     auto is_ahead = [&](uint32_t id) { return id != ~0u && block_of[id] == current->number; };
@@ -94,7 +108,7 @@ void ValueLog::addRecords(uint32_t offset) {
                   return !q.is_done && q.instance == p.instance;
                 });
     if (p.is_done)
-      add(offset, ValueEvent::Record, p.place->record);
+      addRecord(*p.place, offset);
   }
 }
 
@@ -108,6 +122,7 @@ void ValueLog::begin(const Block &b, uint32_t offset) {
   for (const Operation *op : b.operations)
     block_of[op->id] = b.number;
   next_operation = 0;
+  late.clear();
   findPending();
   addRecords(offset);
 }
@@ -118,7 +133,7 @@ void ValueLog::before(const Operation &op, uint32_t offset) {
   if (op.records) {
     for (const Pending &p : pending)
       if (!p.is_done)
-        add(offset, ValueEvent::Record, isComputed(*p.place) ? int32_t(p.place->record) : ~int32_t(p.place->record));
+        addRecord(*p.place, offset);
     findPending();
   }
   // The function that is called may change them at once: a debugger asks for the byte in front of the return address. At
@@ -151,7 +166,7 @@ void ValueLog::after(const Operation &op, uint32_t offset) {
   }
   define(op.results, offset);
   block_of[op.id] = ~0u;
-  if (!pending.empty())
+  if (!pending.empty() || !late.empty())
     addRecords(offset);
 }
 

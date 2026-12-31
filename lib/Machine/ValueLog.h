@@ -45,6 +45,9 @@ class ValueLog {
     bool is_done = false;
   };
   SmallVector<Pending, 8> pending;
+  // Records that were logged without a place because their value was not
+  // computed yet. The current block may still compute it.
+  SmallVector<const RecordPlace *, 8> late;
   size_t next_operation = 0;
   // By Operation::id: the current block if its code is still to come there.
   std::vector<uint32_t> block_of;
@@ -61,7 +64,10 @@ class ValueLog {
   bool isComputed(const Name &name) const;
   bool isComputed(const RecordPlace &x) const { return x.value == ~0u || isComputed(names[f.leaderOf(x.value)]); }
   void findPending();
-  // Adds the pending records that hold already.
+  // Log the record `x`, without a place if its value is not computed yet.
+  void addRecord(const RecordPlace &x, uint32_t offset);
+  // Log the records in `pending` that hold already, and those in `late` whose
+  // value is computed now.
   void addRecords(uint32_t offset);
   void define(ArrayRef<Value *> values, uint32_t offset);
   std::span<const ValueEvent> eventsOf(const Block &b) const {
