@@ -265,7 +265,7 @@ f:
   ret void
 }
 
-; The comparison has another use; the metadata would be lost.
+; The comparison has another use, and changing the branch would drop !unpredictable.
 ; CHECK-LABEL: @keep
 ; CHECK:       [[C:%.*]] = icmp slt i32 %0, %1
 ; CHECK:       [[N:%.*]] = xor i1 [[C]], true
@@ -1480,7 +1480,7 @@ define void @load_of_select_stays(ptr %0, ptr dereferenceable(4) %1, ptr %2, i1 
   ret void
 }
 
-; An i48 has a size of 8, but only 6 bytes were read before.
+; An i48 has a size of 8, but the first load reads only 6 bytes, so an i64 cannot be speculated.
 ; CHECK-LABEL: @load_of_select_wide(
 ; CHECK:       [[P:%.*]] = select i1 %1, ptr %0, ptr @g
 ; CHECK-NEXT:  load i64, ptr [[P]]
@@ -1546,7 +1546,8 @@ define void @absorb(i32 %0, i32 %1, i32 %2) {
   ret void
 }
 
-; A frozen undef is 0, and what is computed from frozen values needs no freeze. What may be poison keeps it.
+; freeze undef => 0
+; freeze x => x, if x is computed from frozen values without poison-generating flags or shifts by unknown amounts
 ; CHECK-LABEL: @freezes
 ; CHECK-NEXT:    [[X:%.*]] = freeze i8 %0
 ; CHECK-NEXT:    [[Y:%.*]] = zext i8 [[X]] to i32
@@ -1588,6 +1589,25 @@ define void @freezes(i8 %0, i32 %1) {
   %p = freeze float undef
   store float %p, ptr @g
   ret void
+}
+
+; CHECK-LABEL: @bools
+; CHECK-NEXT:  %4 = icmp eq i8 %0, %1
+; CHECK-NEXT:  store i8 %0, ptr @g
+; CHECK-NEXT:  %5 = trunc nuw i32 %2 to i8
+; CHECK-NEXT:  store i8 %5, ptr @g
+define i1 @bools(i8 %0, i8 %1, i32 %2) {
+  %a = trunc nuw i8 %0 to i1
+  %b = trunc nuw i8 %1 to i1
+  %c = trunc nuw i32 %2 to i1
+  %d = zext i1 %a to i32
+  %e = zext i1 %b to i32
+  %f = icmp eq i32 %d, %e
+  %g = zext i1 %a to i8
+  store i8 %g, ptr @g
+  %h = zext i1 %c to i8
+  store i8 %h, ptr @g
+  ret i1 %f
 }
 
 ; CHECK: ![[SWAPPED]] = !{!"branch_weights", i32 1610612736, i32 536870912}

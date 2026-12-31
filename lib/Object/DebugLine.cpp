@@ -29,11 +29,8 @@ constexpr int line_base = -5, line_range = 14, opcode_base = 13;
 uint32_t DebugWriter::addInlinedCall(const Func &f, uint32_t call) {
   if (uint32_t number = call_numbers[call])
     return number;
-  InlinedCall c{f.inlined_calls[call], 0};
-  if (c.location >= Func::first_inlined_loc) {
-    const InlinedLoc l = f.inlined_locs[c.location - Func::first_inlined_loc];
-    c = {l.loc, addInlinedCall(f, l.call)};
-  }
+  const InlinedLoc l = f.getInlinedLoc(f.inlined_calls[call]);
+  const InlinedCall c{l.loc, l.call == ~0u ? 0 : addInlinedCall(f, l.call)};
   return call_numbers[call] = inlined_calls.push(c) + 1;
 }
 
@@ -47,16 +44,14 @@ void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_
   call_numbers.assign(f.inlined_calls.size(), 0);
   for (VariablePlace v : code.variables) {
     uint32_t &loc = v.variable.loc;
-    loc = loc < Func::first_inlined_loc ? 0 : addInlinedCall(f, f.inlined_locs[loc - Func::first_inlined_loc].call);
+    loc = loc < Func::first_inlined_loc ? 0 : addInlinedCall(f, f.getInlinedLoc(loc).call);
     variables.push(v);
   }
   bool has_body = false;
   for (const CodeEvent &x : code.events) {
     if (x.kind != CodeEvent::Loc)
       continue;
-    InlinedLoc l{uint32_t(x.value), ~0u};
-    if (l.loc >= Func::first_inlined_loc)
-      l = f.inlined_locs[l.loc - Func::first_inlined_loc];
+    const InlinedLoc l = f.getInlinedLoc(x.value);
     // Without a location, the code belongs to the line before.
     if (!l.loc || !m.locations[l.loc].line)
       continue;
@@ -64,8 +59,8 @@ void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_
       s.body_row = rows.size();
     has_body = true;
     if (rows.size() == s.first_row || rows.back().offset != x.offset)
-      rows.push({x.offset, 0, 0});
-    rows.back().location = l.loc, rows.back().call = l.call == ~0u ? 0 : addInlinedCall(f, l.call);
+      rows.push({});
+    rows.back() = {x.offset, l.loc, l.call == ~0u ? 0 : addInlinedCall(f, l.call), l.other_loc};
   }
   if (!has_body)
     s.body_row = ~0u;
@@ -145,7 +140,7 @@ void DebugWriter::writeLineTable() {
       if (new_column != column)
         out.u8(lns_set_column), out.uleb(column = new_column);
       // Debuggers stop where a new line begins.
-      if (bool new_is_stmt = !address || new_line != line; new_is_stmt != is_stmt)
+      if (bool new_is_stmt = new_line && (!address || new_line != line); new_is_stmt != is_stmt)
         out.u8(lns_negate_stmt), is_stmt = new_is_stmt;
       int64_t advance = int64_t(new_line) - line;
       if (advance < line_base || advance >= line_base + line_range) {
@@ -171,7 +166,13 @@ void DebugWriter::writeLineTable() {
     if (!s.num_rows || rows[s.first_row].offset)
       add_row(0, file_number[p.file], p.scope_line, 0);
     for (uint32_t i = s.first_row; i != s.first_row + s.num_rows; ++i) {
-      const SourceLocation &loc = m.locations[rows[i].location];
+      SourceLocation loc = m.locations[rows[i].location];
+      // Line 0 means that the code cannot be attributed to one source line.
+      if (const uint32_t other = rows[i].other_location) {
+        loc.column = 0;
+        if (other == ~0u || m.locations[other].line != loc.line)
+          loc.line = 0;
+      }
       // Another scope on the same line.
       if (i != s.first_row && i != s.body_row && file == file_number[loc.file] && line == loc.line &&
           column == loc.column)

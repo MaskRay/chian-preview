@@ -34,6 +34,8 @@ private:
     uint32_t offset, location;
     // Index + 1 in inlined_calls, or 0.
     uint32_t call;
+    // InlinedLoc::other_loc.
+    uint32_t other_location;
   };
   // Of which there is code. parent: as Row::call.
   struct InlinedCall {

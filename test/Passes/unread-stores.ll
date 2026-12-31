@@ -1,4 +1,5 @@
-; An internal variable goes with the stores to it if no function that stays reads it, but not at -O0, which only inlines.
+; An internal variable that no live function reads is removed together with the stores to it, but not at -O0, which only
+; inlines.
 ; RUN: lamvil-bridge -verify -passes=inline,licm -emit=ll %s -o - | FileCheck %s
 ; RUN: lamvil-bridge -verify -passes=inline -emit=ll %s -o - | FileCheck %s --check-prefix=O0
 
@@ -92,7 +93,7 @@ a:
   store i32 %v, ptr %0
   ret ptr blockaddress(@unsupported, %a)
 }
-; The debugger still knows the variable, without a place.
+; The debug info keeps the variable, without a location.
 ; CHECK: distinct !DIGlobalVariable(name: "unread"
 !llvm.dbg.cu = !{!2}
 !llvm.module.flags = !{!6}

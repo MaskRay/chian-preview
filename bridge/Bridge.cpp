@@ -1370,15 +1370,17 @@ DILocation *LocationMap::get(uint32_t id) {
     return cast_or_null<DILocation>(b.nodes[id]);
   id -= Func::first_inlined_loc;
   if (!inlined_locs[id]) {
-    auto [loc, call] = f.inlined_locs[id];
-    if (!inlined_calls[call]) {
+    const auto [loc, call, other_loc] = f.inlined_locs[id];
+    if (call != ~0u && !inlined_calls[call]) {
       DILocation *at = get(f.inlined_calls[call]);
       inlined_calls[call] = DILocation::getDistinct(at->getContext(), at->getLine(), at->getColumn(), at->getScope(),
                                                     at->getInlinedAt(), at->isImplicitCode());
     }
     DILocation *at = get(loc);
-    inlined_locs[id] = DILocation::get(at->getContext(), at->getLine(), at->getColumn(), at->getScope(),
-                                       inlined_calls[call], at->isImplicitCode());
+    const bool has_line = !other_loc || (other_loc != ~0u && get(other_loc)->getLine() == at->getLine());
+    inlined_locs[id] = DILocation::get(at->getContext(), has_line ? at->getLine() : 0, other_loc ? 0 : at->getColumn(),
+                                       at->getScope(), call == ~0u ? at->getInlinedAt() : inlined_calls[call],
+                                       at->isImplicitCode());
   }
   return inlined_locs[id];
 }

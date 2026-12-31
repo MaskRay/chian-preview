@@ -5,9 +5,8 @@
 #include <climits>
 
 namespace lamvil {
-// Propagates frequencies from the entry: the ways on from a block are equally
-// likely if nothing is known, except those that end the program or unwind,
-// which count as never.
+// Propagates block frequencies from the entry. The successors of a block are equally likely if the branch has no
+// probability. Edges to blocks that end in unreachable or unwind count as never taken.
 void Inliner::estimateFrequencies(Func &f) {
   li.require(f, dt);
   const uint32_t num = dt.rpo.size();
@@ -176,7 +175,7 @@ void Inliner::summarize(Func &g) {
   const uint32_t function = graph.indexOf(g);
   if (!m.functions[function].num_calls || m.functions[function].no_inline)
     return;
-  // Each call would copy them.
+  // Inlining copies the records of `g` to each call site, so erase useless ones first.
   if (g.hasRecords())
     g.eraseUnknownVariables(temp);
   InlineSummary &s = graph.summaries[function];
@@ -353,18 +352,13 @@ uint32_t Inliner::copyLoc(Func &f, const Func &g, uint32_t loc) {
     return 0;
   if (last_loc.loc == loc)
     return last_loc.copy;
-  uint32_t base = loc, call = ~0u;
-  if (loc >= Func::first_inlined_loc) {
-    InlinedLoc l = g.inlined_locs[loc - Func::first_inlined_loc];
-    base = l.loc;
-    call = l.call;
-  }
+  const auto [base, call, other_loc] = g.getInlinedLoc(loc);
   // A copy of the callee has its own copies of the calls inlined there.
   if (call_copies[call + 1] == none) {
     const uint32_t outer = call == ~0u ? call_loc : copyLoc(f, g, g.inlined_calls[call]);
     call_copies[call + 1] = f.addInlinedCall(outer);
   }
-  last_loc = {loc, f.addInlinedLoc({base, call_copies[call + 1]})};
+  last_loc = {loc, f.addInlinedLoc({base, call_copies[call + 1], other_loc})};
   return last_loc.copy;
 }
 

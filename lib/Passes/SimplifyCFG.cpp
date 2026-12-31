@@ -303,7 +303,8 @@ bool SimplifyCFG::foldToSelect(Func &f, BlockId b) {
   OpId t = f.last(b);
   if (f[t].opc != Opcode::CondBr)
     return false;
-  // A branch that is predicted costs less than waiting for the condition. The limit is LLVM's.
+  // A select has to wait for its condition, which costs more than a branch that is predicted. The limit of 99 % is
+  // LLVM's.
   if (const uint32_t p = f[t].extra; p && std::max(p, invertProbability(p)) > certain / 100 * 99)
     return false;
   BlockId way[2] = {f.succs(b)[0], f.succs(b)[1]};
@@ -409,7 +410,6 @@ bool SimplifyCFG::sinkStore(Func &f, BlockId b) {
   if (num_preds > 2 && !is_same)
     return false;
   OpId phi = f.createPhi(f[f.operand(first, 0)].type, 0, num_preds), address = f.operand(first, 1);
-  f.attachments[phi].loc = f.attachments[first].loc;
   unsigned align = f[first].flags;
   bool is_one = true;
   for (uint32_t i = 0; i != num_preds; ++i) {
@@ -417,12 +417,14 @@ bool SimplifyCFG::sinkStore(Func &f, BlockId b) {
     f.initOperand(phi, i, f.operand(op, 0));
     align = std::min(align, unsigned(f[op].flags));
     is_one &= f.operand(op, 1) == address;
+    f.attachments[first].loc = f.mergeLocs(f.attachments[first].loc, f.attachments[op].loc);
     if (f[op].extra != f[first].extra)
       f[first].extra = 0;
     if (f.attachments[op].meta != f.attachments[first].meta)
       f.attachments[first].meta = 0;
   }
   OpId pos = firstNonPhi(f, b);
+  f.attachments[phi].loc = f.attachments[first].loc;
   f.insertBefore(pos, phi);
   if (!is_one) {
     const OpId operands[] = {f.operand(address, 0), f.operand(address, 1)};

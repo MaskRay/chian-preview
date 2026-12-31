@@ -122,8 +122,8 @@ uint64_t InstCombine::possibleBits(const Func &f, OpId v, unsigned depth) const 
   }
 }
 
-// Whether the integer `v` is not negative if the phis in `assumed` were not in
-// earlier iterations.
+// Returns whether the integer `v` is known to be non-negative. This is an induction over the iterations of loops: the
+// phis in `assumed` are taken to be non-negative.
 bool InstCombine::isNonNegative(const Func &f, OpId v, const Assumed *assumed, unsigned depth) const {
   const Op &def = f[v];
   for (const Assumed *a = assumed; a; a = a->next)
@@ -386,6 +386,13 @@ bool InstCombine::foldCast(Func &f, OpId op) {
     // simplify() has dealt with to == from.
     return to < from ? change(f, op, CastOfCast, Opcode::Trunc, 0, {y})
                      : change(f, op, CastOfCast, inner.opc, inner.flags & NNeg, {y});
+  }
+  // The bits that the trunc removes are 0:
+  // zext (trunc nuw x) => x, trunc nuw x or zext x
+  if (def.opc == Opcode::ZExt && inner.opc == Opcode::Trunc && inner.flags & NUW) {
+    if (to == from)
+      return replace(f, op, CastOfCast, y);
+    return change(f, op, CastOfCast, to < from ? Opcode::Trunc : Opcode::ZExt, to < from ? NUW : 0, {y});
   }
   if (def.opc == Opcode::ZExt && inner.opc == Opcode::Trunc && to == from)
     return change(f, op, MaskOfTrunc, Opcode::And, 0, {y, getInt(f, def.type, lowBits(width(f, x)))});
@@ -808,7 +815,7 @@ bool InstCombine::foldCall(Func &f, OpId op) {
 
 bool InstCombine::foldBranch(Func &f, OpId op) {
   OpId x = matchNot(f, m, f.operand(op, 0));
-  // The metadata would be lost.
+  // change() drops metadata, such as !unpredictable.
   if (x == OpId::None || f.attachments[op].meta)
     return false;
   const uint32_t swapped[] = {1, 0};
