@@ -260,7 +260,9 @@ struct Initialization : Part {
   NodeId vectorOf(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc);
   // GNU: brings items with designators into the order of the parts. Each part has at most one, of the kind OfElements
   // or OfField, and items of the parts of it are in a list of their own.
-  bool sortDesignators(const Cx &cx, QualType type, std::span<const NodeId> &items, std::vector<NodeId> &sorted);
+  // `is_ranking`: for overload resolution, fails without a message where only an extension allows the designators.
+  bool sortDesignators(const Cx &cx, QualType type, std::span<const NodeId> &items, std::vector<NodeId> &sorted,
+                       bool is_ranking);
   void aggregatePart(const Cx &cx, AggregateState &s, QualType type, uint64_t offset, const Field *bit_field,
                      std::span<const NodeId> items, size_t &index, SourceLoc loc);
   void aggregateElements(const Cx &cx, AggregateState &s, QualType type, uint64_t offset, std::span<const NodeId> items,
@@ -271,7 +273,7 @@ struct Initialization : Part {
   // Initializes an element without an initializer of its own: from {} in a braced list, else by value-initialization.
   NodeId initializeRest(const Cx &cx, QualType type, bool is_braced, SourceLoc loc);
   NodeId aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc, bool is_braced,
-                       bool checks_narrowing, bool is_static_variable = false);
+                       bool checks_narrowing, bool is_static_variable = false, bool is_ranking = false);
   // Whether a list may initialize an aggregate, for overload resolution.
   bool canInitializeAggregate(const Cx &cx, QualType type, std::span<const NodeId> items);
   // The object of a std::initializer_list, which refers to an array.

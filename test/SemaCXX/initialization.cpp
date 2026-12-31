@@ -430,3 +430,46 @@ bool from_function{&function}; // expected-error {{type 'int (*)(int)' cannot be
 TwoValues<const bool> argument{true, &function}; // expected-error {{type 'int (*)(int)' cannot be narrowed to 'bool' in initializer list}}
 bool converted(&function), copied = function;
 } // namespace functions_to_bool
+
+// Overload resolution does not take what is only an extension: braces left out behind a designator, a part that is
+// initialized twice, and two members of a union.
+namespace ranking_designators {
+struct Int {
+  int a, b;
+};
+union Union {
+  int a, b;
+};
+struct Nested {
+  Int a;
+  int b;
+};
+struct Outer {
+  Nested n;
+};
+struct Derived : Int {
+  Int a;
+};
+int &choose(Int);
+char &choose(Union);
+long &choose(Nested);
+template <class T, class U> constexpr bool is_same = false;
+template <class T> constexpr bool is_same<T, T> = true;
+static_assert(is_same<decltype(choose({.a = 1, .b = 2})), int &>);
+static_assert(is_same<decltype(choose({.a = {1, 2}, .b = 2})), long &>);
+void takeNested(Nested); // expected-note 2 {{candidate function not viable}}
+void takeOuter(Outer);   // expected-note {{candidate function not viable}}
+void takeInt(Int);       // expected-note {{candidate function not viable}}
+void test() {
+  takeNested({.a = {1}});
+  takeNested({.a = 1});         // expected-error {{no matching function for call to 'takeNested'}}
+  takeNested({.a = 1, .b = 2}); // expected-error {{no matching function for call to 'takeNested'}}
+  takeOuter({.n = {.a = 1}});
+  takeOuter({.n.a.b = 1});
+  takeOuter({.n.a = 1});        // expected-error {{no matching function for call to 'takeOuter'}}
+  takeInt({.a = 1, .a = 2});    // expected-error {{no matching function for call to 'takeInt'}}
+  Nested nested{.a = 1};
+}
+// The list is no Derived, so it initializes the base.
+static_assert(Derived({.a = 5}).Int::a == 5);
+} // namespace ranking_designators

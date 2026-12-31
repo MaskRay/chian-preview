@@ -1078,7 +1078,7 @@ NodeId Initialization::initializeArray(const Cx &cx, QualType &type, NodeId e, S
   size_t index = 0;
   std::span<const NodeId> parts = items;
   std::vector<NodeId> sorted;
-  if (!sortDesignators(cx, type, parts, sorted))
+  if (!sortDesignators(cx, type, parts, sorted, /*is_ranking=*/false))
     return Bad;
   aggregateElements(cx, s, type, 0, parts, index, /*has_braces=*/true, loc);
   if (cx.failed())
@@ -1144,7 +1144,7 @@ bool Initialization::isWhole(const Cx &cx, QualType type, NodeId item) {
 }
 
 bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<const NodeId> &items,
-                                     std::vector<NodeId> &sorted) {
+                                     std::vector<NodeId> &sorted, bool is_ranking) {
   if (std::ranges::none_of(items, [&](NodeId i) { return cx.node(i).is(NodeKind::Designator); }))
     return true;
   struct Run {
@@ -1232,6 +1232,21 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       return false;
     }
     room = 0;
+    if (is_ranking && cx.node(item).is(NodeKind::Designator) && first < num_parts(type)) {
+      // For void f(S), f({.a = 1}) does not fit if S::a is an aggregate, although S{.a = 1} is an extension.
+      QualType part = type_of(type, first);
+      NodeId inner = value;
+      while (cx.node(inner).is(NodeKind::Designator)) {
+        uint64_t i, j;
+        if (!u.nodes.requireComplete(cx, part, cx.locOf(item)) || !part->isAggregate() ||
+            !resolve(part, inner, i, j, inner))
+          return false;
+        part = type_of(part, i);
+      }
+      if (!isWhole(cx, part, inner))
+        return false;
+    }
+    bool is_added = false;
     if (cx.node(value).is(NodeKind::Designator)) {
       // .a.b = 1: a list for a, or one more item of it.
       const QualType part = type_of(type, first);
@@ -1244,9 +1259,17 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
         if (old->first != first || r.last != first || (r.is_whole && !cx.node(r.items[0]).is(NodeKind::BracedList)))
           return unsupported(item);
         list = r.is_whole ? listOf(cx, r.items[0]) : r.items;
+        is_added = true;
       }
       list.push_back(value);
       value = bracedList(cx, list, cx.locOf(item));
+    }
+    if (is_ranking && !is_added && !runs.empty()) {
+      // A list that initializes a part twice, or two members of a union, does not fit either.
+      const auto next = runs.upper_bound(last);
+      if ((type->isRecord() && type->record->is_union) ||
+          (next != runs.begin() && std::prev(next)->second.last >= first))
+        return false;
     }
     if (type->isRecord() && type->record->is_union) {
       if (u.options.lang.isCXX() && !runs.empty() && runs.begin()->first != first && first < num_parts(type)) {
@@ -1548,14 +1571,14 @@ NodeId Initialization::initializeRest(const Cx &cx, QualType type, bool is_brace
 }
 
 NodeId Initialization::aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc,
-                                     bool is_braced, bool checks_narrowing, bool is_static_variable) {
+                                     bool is_braced, bool checks_narrowing, bool is_static_variable, bool is_ranking) {
   AggregateState s;
   s.is_static_variable = is_static_variable;
   s.type = u.types.unqualified(type);
   s.is_braced = is_braced, s.checks_narrowing = checks_narrowing;
   size_t index = 0;
   std::vector<NodeId> sorted;
-  if (!u.nodes.requireComplete(cx, type, loc) || !sortDesignators(cx, type, items, sorted))
+  if (!u.nodes.requireComplete(cx, type, loc) || !sortDesignators(cx, type, items, sorted, is_ranking))
     return Bad;
   if (type->isRecord() && as<Class>(*type->record).tree->has_broken_member)
     return cx.errors->silence(), Bad;
@@ -1576,7 +1599,8 @@ bool Initialization::canInitializeAggregate(const Cx &cx, QualType type, std::sp
   Attempt attempt(cx);
   attempt.cx.initialized_variable = nullptr;
   attempt.cx.is_ranking_list = true;
-  return aggregateList(attempt.cx, type, items, 0, /*is_braced=*/true, /*checks_narrowing=*/false) != Bad &&
+  return aggregateList(attempt.cx, type, items, 0, /*is_braced=*/true, /*checks_narrowing=*/false,
+                       /*is_static_variable=*/false, /*is_ranking=*/true) != Bad &&
          !attempt.failed();
 }
 
