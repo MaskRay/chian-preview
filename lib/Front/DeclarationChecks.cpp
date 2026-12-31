@@ -339,6 +339,13 @@ static bool hasSameObject(const Class &c, const Fn &f, const Fn &g) {
   return whole->canonical == type->canonical && (!object->isReference() ? 0 : whole.quals()) == type.quals();
 }
 
+static const NameTree *autoConstraint(const TypeTree *t) {
+  for (; t; t = t->element)
+    if (t->kind == TypeTreeKind::Auto)
+      return t->name;
+  return nullptr;
+}
+
 // `s`: the symbol of the member function `f`. Whether an earlier one of its name leaves room for it.
 bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s) {
   if (f.has_requires_clause || f.attrs.is_target || f.tree->has_error)
@@ -364,9 +371,13 @@ bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s)
       continue;
     const QualType is = f.type.element(), was = g.type.element();
     const bool has_same_result = u.init.containsAuto(is) || u.init.containsAuto(was) || u.overloading.isSame(is, was);
-    if (f.function_kind == FunctionKind::Conversion &&
-        (!has_same_result || u.init.containsAuto(is) != u.init.containsAuto(was)))
-      continue;
+    if (f.function_kind == FunctionKind::Conversion) {
+      if (f.has_deduced_result != g.has_deduced_result || !u.overloading.isSame(is, was))
+        continue;
+      const NameTree *a = autoConstraint(f.tree->converted()), *b = autoConstraint(g.tree->converted());
+      if (bool(a) != bool(b) || (a && a->symbol != b->symbol))
+        continue;
+    }
     const bool is_static_too =
         is_mixed ? f.is_static_member && g.is_static_member : f.is_static_member != g.is_static_member;
     if (!is_static_too && !is_mixed &&

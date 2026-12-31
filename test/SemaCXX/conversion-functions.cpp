@@ -173,3 +173,23 @@ static_assert(sizeof(f(Any())) == 8);
 void g(const X &);
 void h() { g(Any()); } // expected-error {{no matching function for call to 'g'}}
 } // namespace arrays
+namespace deduced_targets {
+template <class T> concept Any = true;
+struct Distinct {
+  operator auto() const { return 1; }
+  operator auto *() const { return static_cast<int *>(nullptr); }
+  operator const auto() const { return 2.0; }
+  operator const auto &() const { return x; }
+  operator decltype(auto)() const { return 'a'; }
+  operator Any auto() const { return 3u; }
+  operator Any decltype(auto)() const { return 4L; }
+  int x = 0;
+};
+struct Duplicate {
+  operator auto() const { return 1; }
+  operator auto() const { return 2.0; } // expected-error {{conversion function cannot be redeclared}}
+  operator Any auto() const { return 1; }
+  operator Any auto() const { return 2; } // expected-error {{conversion function cannot be redeclared}}
+};
+int *use(const Distinct &d) { return d; }
+} // namespace deduced_targets
