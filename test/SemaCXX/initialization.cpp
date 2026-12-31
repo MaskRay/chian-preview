@@ -263,3 +263,8 @@ void f(bool b) {
   S &&none = constant(); // expected-error {{S' to }}
 }
 }
+struct Variadic { Variadic(int, ...); };
+Variadic designated = {.x = 1}; // expected-error {{initialization of non-aggregate type 'Variadic' with a designated initializer list}}
+struct Self { double x; int y; };
+void takeSelf(const Self &);
+void notSelf(Self s) { takeSelf({.y = s}); } // expected-error {{no matching function for call to 'takeSelf'}}

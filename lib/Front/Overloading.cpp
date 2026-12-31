@@ -773,7 +773,8 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
   if (to->isRecord()) {
     if (!u.decls.complete(as<Class>(*to->record)))
       return c;
-    if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) && cx.typeOf(items[0])->isRecord() &&
+    if (items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) &&
+        !cx.node(items[0]).is(NodeKind::Designator) && cx.typeOf(items[0])->isRecord() &&
         (cx.typeOf(items[0])->record == to->record || isBaseOf(to, cx.typeOf(items[0]))))
       return conversionTo(cx, items[0], to);
     if (to->record->is_aggregate) {

@@ -1559,6 +1559,9 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     if (!u.nodes.requireComplete(cx, type, loc) || !u.classes.checkConcrete(cx, type, loc))
       return Bad;
     Record &r = *type->record;
+    if (!r.is_aggregate && std::ranges::any_of(items, [&](NodeId i) { return cx.node(i).is(NodeKind::Designator); }))
+      return cx.fail(loc,
+                     "initialization of non-aggregate type '" + u.print(type) + "' with a designated initializer list");
     const bool is_single =
         items.size() == 1 && !cx.node(items[0]).is(NodeKind::BracedList) && !cx.node(items[0]).is(NodeKind::Designator);
     if (is_single && r.is_aggregate && cx.typeOf(items[0])->isRecord() &&
