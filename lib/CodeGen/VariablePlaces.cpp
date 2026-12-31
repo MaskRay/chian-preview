@@ -556,7 +556,9 @@ void PlaceFinder::setState(uint32_t to, uint32_t offset) {
 
 void PlaceFinder::open(uint32_t part, uint32_t offset, uint32_t place, uint32_t record) {
   Part &p = parts[part];
-  if (p.place != none && p.begin != offset) {
+  // A jump may leave the scope while the variable has a place.
+  const uint32_t end = std::min(offset, scopeEnd(f.allRecords()[p.record].instance));
+  if (p.place != none && p.begin < end) {
     const DebugRecord &r = f.allRecords()[p.placed_record];
     VariablePlace x{};
     if (p.place == fixed) {
@@ -573,11 +575,11 @@ void PlaceFinder::open(uint32_t part, uint32_t offset, uint32_t place, uint32_t 
            is_register ? int32_t(p.place) : words[p.place - num_registers],
            int64_t(r.offset + r.pointee_offset)};
     }
-    x.begin = p.begin, x.end = offset;
+    x.begin = p.begin, x.end = end;
     VariablePlace *last = p.last != none ? &places[p.last] : nullptr;
     if (last && last->end == x.begin && last->kind == x.kind && last->place == x.place && last->offset == x.offset &&
         last->is_address == x.is_address)
-      last->end = offset;
+      last->end = end;
     else
       p.last = places.push(x);
   }

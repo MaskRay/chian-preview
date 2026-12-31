@@ -28,6 +28,16 @@ void partly(int n, int *a) {
     whole.x += a[i];
   use(&whole);
 }
+static inline void add(struct pair *p, int n) {
+  int sum = g(n);
+  p->x = sum;
+  g(4);
+  p->y = sum;
+}
+void behind(struct pair *p, int n) {
+  add(p, n);
+  p->x = 1;
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -56,6 +66,14 @@ void partly(int n, int *a) {
 // CHECK:        DW_OP_fbreg [[WHOLE:-[0-9]+]]{{$}}
 // CHECK:        DW_OP_fbreg -{{[0-9]+}}, DW_OP_piece 0x4, DW_OP_fbreg -{{[0-9]+}}, DW_OP_piece 0xc
 // CHECK-NEXT:   DW_OP_fbreg [[WHOLE]])
+// Places end with the code of the inlined call.
+// CHECK:      DW_AT_name ("behind")
+// CHECK:      DW_TAG_inlined_subroutine
+// CHECK:        , 0x[[#%.16x,END:]]))
+// CHECK:      DW_AT_abstract_origin ({{.*}} "sum")
+// CHECK-NEXT: DW_AT_location (indexed
+// CHECK-NEXT:   DW_OP_reg0 RAX
+// CHECK-NEXT:   , 0x[[#END]]): DW_OP_fbreg -{{[0-9]+}})
 // Nothing reads the variable, so its stores and its bytes are gone.
 // CHECK:      DW_AT_name ("unread")
 // CHECK-NOT:  DW_AT_location
