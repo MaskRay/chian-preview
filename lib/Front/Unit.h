@@ -796,6 +796,8 @@ private:
   // DeclarationChecks.cpp
   static bool sameParams(QualType a, QualType b);
   bool checkFunction(const Cx &cx, const Fn &f);
+  // What the arguments of a function template decide.
+  bool checkInstance(const Cx &cx, const Fn &f);
   bool checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualType type);
   bool checkUsingInInstance(const Cx &cx, Class &c, const UsingTree &t);
   bool checkFriendParams(const Cx &cx, const FriendTree &t);

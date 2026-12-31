@@ -1083,7 +1083,7 @@ bool Declarations::typed(Fn &f) {
   f.has_deduced_result = u.init.containsAuto(type.element());
   f.typed = State::Known;
   if (!merge(f, t, f.env, errors) ||
-      (u.options.lang.isCXX() && !(f.instance && f.instance->from) && !checkFunction(cx, f)))
+      (u.options.lang.isCXX() && !(f.instance && f.instance->from ? checkInstance(cx, f) : checkFunction(cx, f))))
     return fail();
   f.special = Classes::specialMember(f);
   if (f.function_kind == FunctionKind::Constructor && f.num_required <= 1 && !type->params.empty() &&
@@ -1698,6 +1698,8 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
         return false;
       if (owner && !owner->isRecord())
         return true;
+      if (owner && owner->record->is_lambda)
+        return cx.failTo(cx.loc(f->extent), "a member of a lambda should not be the target of a friend declaration");
       const Symbol *const in = f->qualified()->scope() ? f->qualified()->scope()->symbol : nullptr;
       if (owner)
         scope = &as<Class>(owner->record)->members;
@@ -1841,17 +1843,17 @@ bool Declarations::complete(Class &c) {
     return c.is_being_defined = false, c.completed = State::Failed, false;
   if (!attrs.abi_tags.empty())
     c.abi_tags = attrs.abi_tags;
-  c.is_not_instantiated |= attrs.is_not_instantiated;
-  if (attrs.visibility)
   if (attrs.is_internal)
     c.linkage = Linkage::Internal;
+  c.is_not_instantiated |= attrs.is_not_instantiated;
+  if (attrs.visibility)
     c.visibility = attrs.visibility;
 
   const bool is_in_template = Classes::isInTemplate(c);
-  std::vector<Field *> fields;
-  std::vector<Fn *> functions;
   // [temp.inst]/3 leaves the members of a class for a use, but those of a local class are made with the function.
   const bool checks_members = !is_in_template || (c.is_local && !c.is_open && !c.instance && !c.is_lambda);
+  std::vector<Field *> fields;
+  std::vector<Fn *> functions;
   SmallVector<const Decl *> friends;
   auto fail = [&] {
     c.is_being_defined = false, c.completed = State::Failed;

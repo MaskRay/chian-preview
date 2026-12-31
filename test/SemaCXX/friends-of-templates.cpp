@@ -61,3 +61,10 @@ class Xc {
 class Xd {
   template <class T> friend int A<T>::B::*pick(T);
 };
+auto lambda = [] {};
+auto generic = []<class T> {};
+class OfLambdas {
+  friend decltype(lambda);
+  friend constexpr auto decltype(lambda)::operator()() const; // expected-error {{a member of a lambda should not be the target of a friend declaration}}
+  template <class T> friend constexpr auto decltype(generic)::operator()() const; // expected-error {{a member of a lambda should not be the target of a friend declaration}}
+};

@@ -125,5 +125,12 @@ extern template struct Internal<long>;
 template <class T> static void internal() {}
 template void internal<int>();
 extern template void internal<long>(); // expected-error {{explicit instantiation declaration of 'internal' with internal linkage}}
+namespace {
+struct Local {};
+}
+template <class T> void of_local(T) {}
+extern template void of_local(Local);
+template <class T> [[clang::internal_linkage]] void with_attribute(T) {}
+extern template void with_attribute(int);
 void external();
 __attribute__((internal_linkage)) void external(); // expected-error {{'internal_linkage' attribute does not appear on the first declaration}}

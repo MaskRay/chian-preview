@@ -502,6 +502,12 @@ static ArgList withNames(const Tmpl &partial) {
   return args;
 }
 
+// A class template of an instance: arguments have made two different partial specializations of it the same.
+static bool isMadeByArguments(const Tmpl &t) {
+  const Class *const around = Templates::classAround(t.scope);
+  return around && !around->is_open && Classes::isInTemplate(*around) && t.template_kind == Template::Class;
+}
+
 void Templates::addPartials(Tmpl &t) {
   // The arguments of one can name instances, which find the others.
   while (t.tree && t.num_partials < t.tree->partials.size())
@@ -539,8 +545,14 @@ void Templates::addPartial(Tmpl &t, TemplateTree &tree) {
       const TemplateTree *const old = hasBody(*q.tree) ? q.tree : q.tree->definition;
       if (old && old != &tree &&
           (tree.pattern->kind == DeclTreeKind::Class || (as<VariableTree>(tree.pattern)->style != InitStyle::None &&
-                                                         as<VariableTree>(old->pattern)->style != InitStyle::None)))
-        u.loud.note(p.loc, "redefinition of '" + std::string(t.name->name) + print(withNames(p)) + "'");
+                                                         as<VariableTree>(old->pattern)->style != InitStyle::None))) {
+        const std::string name = "'" + std::string(t.name->name) + print(withNames(p)) + "'";
+        u.loud.note(p.loc, isMadeByArguments(t)
+                               ? "class template partial specialization " + name + " cannot be redeclared"
+                               : "redefinition of " + name);
+        p.typed = State::Failed;
+        break;
+      }
       q.tree->definition = &tree, q.is_defined = true;
       if (tree.pattern->kind == DeclTreeKind::Class)
         as<ClassTree>(q.tree->pattern)->definition = as<ClassTree>(tree.pattern);
@@ -2470,6 +2482,11 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
                                            "' does not refer to a function template, variable template, member "
                                            "function, member class, or static data member",
                                        {d->name});
+    // Local arguments do not matter; clang does not see the attribute of a function template.
+    const bool is_internal = f->parent ? f->attrs.is_internal && !(f->instance && f->instance->from) : f->tree->is_static;
+    if (tree.is_extern && is_internal && !u.diags.sources.isSystem(loc))
+      return cx.failTo(loc,
+                       "explicit instantiation declaration of '" + u.operators.nameOf(*f) + "' with internal linkage");
     if (!checkAgain(cx, f->instance, nameOf(*f), tree.is_extern, loc))
       return false;
     if (!f->is_deleted)
@@ -2482,9 +2499,6 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
   Var *v = nullptr;
   if (name && u.lookup.find(cx, *name, found) && !found.empty()) {
     Decl *first = targetOf(found[0]);
-    if (tree.is_extern && f->linkage == Linkage::Internal && !u.diags.sources.isSystem(loc))
-      return cx.failTo(loc,
-                       "explicit instantiation declaration of '" + u.operators.nameOf(*f) + "' with internal linkage");
     ArgList args;
     if (first->kind == DeclKind::Variable)
       v = as<Var>(first);

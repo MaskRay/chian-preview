@@ -91,23 +91,30 @@ static bool checkAllocation(Unit &u, const Cx &cx, const Fn &f) {
   return true;
 }
 
+static bool checkOperands(Unit &u, const Cx &cx, const Fn &f) {
+  auto is_own = [&](QualType p) {
+    if (p->isReference())
+      p = p.element();
+    return p->isRecord() || p->isEnum() || p->is_dependent || p->kind == TypeKind::PackExpansion ||
+           u.init.containsAuto(p);
+  };
+  return f.parent || std::ranges::any_of(f.type->params, is_own) ||
+         cx.failTo(f.loc,
+                   "overloaded " + quoted(f.name) + " must have at least one parameter of class or enumeration type");
+}
+
 static bool checkOperator(Unit &u, const Cx &cx, const Fn &f) {
   auto name = [&] { return "overloaded " + quoted(f.name); };
   const std::span<const QualType> params = f.type->params;
   const bool is_call = f.op == Tok::LParen, is_subscript = f.op == Tok::LBracket;
   const bool is_cxx23 = u.since(LangOptions::CXX23), is_static = f.tree->is_static;
   auto is_pack = [](QualType p) { return p->kind == TypeKind::PackExpansion; };
-  auto is_own = [&](QualType p) {
-    if (p->isReference())
-      p = p.element();
-    return p->isRecord() || p->isEnum() || p->is_dependent || is_pack(p) || u.init.containsAuto(p);
-  };
   if (f.parent && is_static && !is_call && !is_subscript)
     return cx.failTo(f.loc, name() + " cannot be a static member function");
   if (!f.parent && (f.op == Tok::Equal || is_call || is_subscript || f.op == Tok::Arrow))
     return cx.failTo(f.loc, name() + " must be a non-static member function");
-  if (!f.parent && std::ranges::none_of(params, is_own))
-    return cx.failTo(f.loc, name() + " must have at least one parameter of class or enumeration type");
+  if (!checkOperands(u, cx, f))
+    return false;
   if (!is_call && !(is_subscript && is_cxx23))
     for (const ParamTree *p : f.tree->params)
       if (hasDefault(*p)) {
@@ -201,6 +208,11 @@ static bool checkMain(const Cx &cx, const Fn &f) {
     return cx.failTo(f.loc, std::string("'main' is not allowed to be declared ") + word);
   const QualType result = f.type.element();
   return result->kind == TypeKind::Int || result->isAuto() || cx.failTo(f.loc, "'main' must return 'int'");
+}
+
+bool Declarations::checkInstance(const Cx &cx, const Fn &f) {
+  return f.function_kind != FunctionKind::Operator || f.op == Tok::New || f.op == Tok::Delete ||
+         checkOperands(u, cx, f);
 }
 
 bool Declarations::checkFunction(const Cx &cx, const Fn &f) {

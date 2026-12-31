@@ -651,6 +651,9 @@ std::string Templates::differenceOf(TemplateParamTrees old, TemplateParamTrees l
 bool Templates::checkMember(Tmpl &t) {
   if (!typed(t))
     return false;
+  // An error in one is reported for the template, not again for its instances.
+  if (!u.hasErrors())
+    addPartials(t);
   const DeclTree *const pattern = t.tree->pattern;
   const TypeTree *const type = !pattern                                  ? nullptr
                                : pattern->kind == DeclTreeKind::Typedef  ? as<TypedefTree>(pattern)->type
