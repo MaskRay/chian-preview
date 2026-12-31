@@ -434,6 +434,29 @@ static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string 
   return true;
 }
 
+// Returns the block of InlineAsm for `num_operands` operands and `save_size` bytes for registers that the text changes.
+OpId FunctionLowering::newAsmBlock(size_t num_operands, uint32_t save_size, bool is_at_top) {
+  const OpId block = newSlot(m.getBytesType(16 * num_operands + save_size), 16);
+  if (is_at_top && f[block].opc == Opcode::Alloca) {
+    f[block].flags |= AtTop;
+    // The direct generator gives the first slot the highest address.
+    if (const OpId first = f.first(BlockId(0)); first != block)
+      f.moveBefore(first, block);
+  }
+  return block;
+}
+
+// Runs an instruction whose only operand is the memory at `address`, written %0 in `text`.
+void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t size) {
+  InlineAsm a;
+  a.text = text, a.has_operands = true, a.save_size = asmSaveSize(m.target);
+  a.operands.push_back({.kind = InlineAsm::Operand::Memory, .size = size});
+  const OpId block = newAsmBlock(1, a.save_size, true);
+  storeValue(address, block, 8);
+  intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());
+  m.assembly.push_back(std::move(a));
+}
+
 void FunctionLowering::assembly(const AsmStatement &s) {
   using Operand = InlineAsm::Operand;
   struct Output {
@@ -462,13 +485,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     const std::string_view name = v.storage == Storage::Register ? v.attrs.rare->asm_name : std::string_view();
     return name.substr(name.starts_with('%'));
   };
-  const OpId block = newSlot(m.getBytesType(16 * (s.outputs.size() + s.inputs.size()) + save_size), 16);
-  if (!is_empty && f[block].opc == Opcode::Alloca) {
-    f[block].flags |= AtTop;
-    // The direct generator gives the first slot the highest address.
-    if (const OpId first = f.first(BlockId(0)); first != block)
-      f.moveBefore(first, block);
-  }
+  const OpId block = newAsmBlock(s.outputs.size() + s.inputs.size(), save_size, !is_empty);
   std::vector<OpId> args{block};
   auto place_of = [&](size_t i, QualType type) { return Place{{block, int64_t(16 * i)}, type, 16}; };
   auto add = [&](Operand o, QualType type) {

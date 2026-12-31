@@ -971,6 +971,17 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::__builtin_ia32_pause:
   case Builtin::_mm_pause:
     return intrinsic(Intrinsic::Pause, l.void_type, {}, true);
+  case Builtin::_mm_getcsr: {
+    const OpId slot = newSlot(l.i32, 4);
+    assembly("stmxcsr %0", slot, 4);
+    return loadValue(l.i32, slot, 4);
+  }
+  case Builtin::_mm_setcsr: {
+    const OpId slot = newSlot(l.i32, 4);
+    storeValue(arg(0), slot, 4);
+    assembly("ldmxcsr %0", slot, 4);
+    return OpId::None;
+  }
   case Builtin::__builtin_thread_pointer:
     return intrinsic(Intrinsic::ThreadPointer, l.ptr, {}, false);
   case Builtin::return_address:

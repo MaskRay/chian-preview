@@ -557,6 +557,8 @@ class FunctionLowering {
   void returnValue(const Node &n);
   void returnCall(const Node &call);
   void leaveScopes(size_t num_kept, bool is_return = false, bool keeps_result = false);
+  OpId newAsmBlock(size_t num_operands, uint32_t save_size, bool is_at_top);
+  void assembly(std::string_view text, OpId address, uint32_t size);
   void assembly(const AsmStatement &s);
 
   // Coroutines.cpp
