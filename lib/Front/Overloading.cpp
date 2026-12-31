@@ -1611,8 +1611,12 @@ bool Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, 
     if (std::none_of(out.begin(), out.end(), [&](QualType o) { return o->canonical == t->canonical; }))
       out.push_back(t);
   };
-  if (type->kind == TypeKind::Overload)
+  if (type->kind == TypeKind::Overload) {
+    // A template on the other side can convert to the type of the only function.
+    if (const Function *f = onlyFunction(cx, e); f && (!f->parent || f->is_static_member))
+      add_type(f->type);
     return true;
+  }
   if (!type->isRecord())
     return add_type(type), false;
   if (!u.decls.complete(as<Class>(*type->record)))

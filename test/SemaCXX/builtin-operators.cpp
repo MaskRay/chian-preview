@@ -74,3 +74,14 @@ void f(Number n, Pointer p, Null z, Float x, int i) {
   i -= p; // expected-error {{}}
 }
 } // namespace several_conversions
+// A conversion function template can give the type of the function on the other side.
+namespace addresses_of_functions {
+struct Any { template <class T> operator T *() const; };
+int only(int);
+int overloaded(int); // expected-note 0+{{}}
+int overloaded(long); // expected-note 0+{{}}
+void test(Any any, bool b) {
+  (void)(any == &only), (void)(&only != any), (void)(b ? any : &only);
+  (void)(any == &overloaded); // expected-error {{}}
+}
+} // namespace addresses_of_functions
