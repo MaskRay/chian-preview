@@ -136,3 +136,5 @@ struct I : A { // expected-error {{expected class name}}
 // RUN: printf '# 1 "s.h" 1 3\nenum E {}; template<> class {};\n' > %t.unnamed.cpp && not lamvil++ -fno-clang -fsyntax-only %t.unnamed.cpp 2>/dev/null
 // Nor with a named parameter in what fails, whose number made every read of the names around it a new one.
 // RUN: printf 'template <int> struct V { V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V (char *p' > %t.nested.cpp && not lamvil++ -fno-clang -fsyntax-only %t.nested.cpp 2>/dev/null
+// The symbol of an ambiguous name is new, in the arena of the trial that reads it, and the cached name points to it.
+// RUN: printf 'namespace { int twice; }\nint twice;\nvoid f() { g<twice>(1); }\n' > %t.ambiguous.cpp && not lamvil++ -fno-clang -fsyntax-only %t.ambiguous.cpp 2>/dev/null

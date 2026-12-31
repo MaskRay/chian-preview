@@ -353,7 +353,8 @@ NameTree *Parser::parseName(NameUse use) {
     // Not with a lambda in it, whose declarations are of one tree.
     std::vector<Finding> found(findings.begin() + num_findings, findings.end());
     r = {first, t, scope, own_lists, base, order, use, is_own_name, is_half_read, nullptr, std::move(found), *n};
-    if (n->rare != &NameTree::no_rare)
+    // The copy points into the arena if it has arguments, or an error: the symbol of an ambiguous name is new.
+    if (n->rare != &NameTree::no_rare || !r.findings.empty())
       u.keepTrees();
   }
   return n;
