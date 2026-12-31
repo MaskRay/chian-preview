@@ -580,9 +580,7 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       Candidate c{.function = f};
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        // As in other compilers, a number or pointer that it returns is only a value for a temporary.
-        if (!isReferenceCompatible(target, value) || (!type->isReference() && !value->isRecord()) ||
-            (to->isLValueReference() && !gives_lvalue) ||
+        if (!isReferenceCompatible(target, value) || (to->isLValueReference() && !gives_lvalue) ||
             (!to->isLValueReference() && gives_lvalue && !value->isFunction()))
           continue;
         c.result = {.rank = isSimilar(target, value) ? StandardConversion::Exact : StandardConversion::Conversion,
@@ -613,6 +611,10 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
     return result;
   bool is_ambiguous = false;
   const Candidate *best = bestCandidate(candidates, is_ambiguous);
+  // As in other compilers, a number or pointer that the best one returns is only a value for a temporary.
+  if (const QualType given = best && to->isReference() ? best->function->type.element() : QualType();
+      given && !given->isReference() && !given->isRecord())
+    return result;
   result.kind = Conversion::User;
   result.is_ambiguous = !best;
   if (best) {

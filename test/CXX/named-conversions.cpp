@@ -230,6 +230,21 @@ void test() {
   printf("%ld %ld %ld %ld\n", l, m, b.operator long(), c.operator long());
 }
 } // namespace other_qualifiers
+// The best function counts, also if it returns a value that a temporary takes.
+namespace values_and_references {
+int number = 7;
+struct S {
+  operator int() { return 1; }
+  operator int &&() const { return static_cast<int &&>(number); }
+};
+void test() {
+  S s;
+  const S c{};
+  const int &r = s, &q = c;
+  number++;
+  printf("%d %d\n", r, q);
+}
+} // namespace values_and_references
 int main() {
   I i;
   const I c;
@@ -255,4 +270,5 @@ int main() {
   constant_objects::test();
   explicit_in_braces::test();
   other_qualifiers::test();
+  values_and_references::test();
 }
