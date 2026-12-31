@@ -2077,6 +2077,9 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
       out.push_back(declareNode(cx, &v, v.is_constexpr ? v.init : value, loc));
     else
       v.is_defined = true;
+    // A use that the program does not show.
+    if (v.linkage == Linkage::None && !v.is_local && (v.attrs.used || v.attrs.retain))
+      out.push_back(declareNode(cx, &v, NodeId::None, loc));
     return true;
   }
   const QualType element = elementOf(type);
