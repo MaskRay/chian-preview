@@ -463,12 +463,15 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
     Attempt attempt(cx);
     QualType element;
     const bool is_same = std::all_of(items.begin(), items.end(), [&](NodeId e) {
+      // Nothing is deduced from a list in the list.
+      if (cx.node(e).is(NodeKind::BracedList))
+        return true;
       const NodeId value = u.nodes.rvalue(attempt.cx, e);
       const QualType type = value == Bad ? QualType() : attempt.cx.typeOf(value).unqualified();
       element = element ? element : type;
       return type && type->canonical == element->canonical;
     });
-    if (is_same)
+    if (is_same && element)
       return u.templates.initializerListOf(cx, element, loc);
   }
   bool is_ambiguous = false;
@@ -492,6 +495,9 @@ QualType Deductions::deduceClass(const Cx &cx, Tmpl &t, std::span<const NodeId> 
         if (!u.init.isDependentInitializerList(p) && !u.init.initializerListElement(p))
           continue;
       }
+      // As in clang and g++, the aggregate gives none next to those of the program.
+      if (g->is_aggregate_guide && !guides[0]->is_implicit_guide)
+        continue;
       if (g->is_aggregate_guide && !(g = guideFor(u, cx, *g, values, is_list, designated)))
         continue;
       if (QualType type = classOfGuide(u, cx, t, pattern, *g, values, candidates, with_explicit, loc))

@@ -365,8 +365,14 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
       (!cx.is_discarded || is_in_open)) {
     ConstantValue value;
     if (v.type->isReference() && v.init != NodeId::None &&
-        Evaluator(*v.body, u.constants.checks_overflow).evaluate(v.init, value) && value.decl && isStatic(*value.decl))
-      return u.init.referTo(cx, u.constants.constantNode(cx, value, v.type, loc), loc);
+        Evaluator(*v.body, u.constants.checks_overflow).evaluate(v.init, value) && value.decl &&
+        isStatic(*value.decl)) {
+      const NodeId object = u.init.referTo(cx, u.constants.constantNode(cx, value, v.type, loc), loc);
+      // It is not captured, but has the type of the copy.
+      if (object != Bad && isInLambda(cx))
+        cx.node(object).type = typeInContext(v, cx);
+      return object;
+    }
     if (u.constants.constantOf(v, value) || (v.is_constexpr && v.type->isAggregate())) {
       is_named_constant = cx.function();
     } else if (isInLambda(cx)) {

@@ -1838,7 +1838,7 @@ QualType Initialization::replaceAuto(QualType t, QualType with) {
   if (!containsAuto(t))
     return t;
   if (t->isAuto())
-    return u.types.qualified(with, t.quals());
+    return with->isFunction() ? with : u.types.qualified(with, t.quals());
   const QualType element = replaceAuto(t.element(), with);
   QualType result;
   switch (t->kind) {
@@ -1877,14 +1877,17 @@ static QualType matchAuto(TypeTable &types, QualType pattern, QualType type) {
       return {};
     if (pattern->isFunction() && pattern->params.size() != type->params.size())
       return {};
+    // No const auto * for a function, but const auto &.
+    if (pattern->isPointer() && pattern.element()->isAuto() && pattern.element().quals() &&
+        type.element()->isFunction())
+      return {};
     pattern = pattern.element(), type = type.element();
   }
 }
 
 QualType Initialization::typeOfParameter(QualType pattern, QualType type) {
   const QualType with = matchAuto(u.types, pattern, type);
-  // No const auto * for a function, but const auto &.
-  if (!with || (with->isFunction() && pattern->isPointer() && pattern.element().quals()))
+  if (!with)
     return {};
   const QualType own = replaceAuto(pattern, with).unqualified();
   const bool fits = own->is_dependent || u.overloading.isSame(own, type.unqualified()) ||

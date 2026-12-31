@@ -1,0 +1,59 @@
+// RUN: %S/Inputs/verify.py %s -std=c++20
+// auto for functions and for references to static objects in lambdas, class templates from their arguments.
+template <class A, class B> constexpr bool is = false;
+template <class A> constexpr bool is<A, A> = true;
+template <class T> constexpr bool is_const = false;
+template <class T> constexpr bool is_const<const T &> = true;
+
+int f(int);
+int global;
+namespace std {
+template <class T> struct initializer_list {
+  const T *begin;
+  decltype(sizeof 0) size;
+};
+} // namespace std
+
+void functions() {
+  const auto *a = f;    // expected-error {{'const auto *'}}
+  volatile auto *b = f; // expected-error {{'volatile auto *'}}
+  const auto &c = f;
+  auto *const d = f;
+  static_assert(is<decltype(c), int (&)(int)> && is<decltype(d), int (*const)(int)> && !is_const<decltype(c)>);
+}
+
+void lambdas(int &p) {
+  static int s;
+  auto &x = global, &y = s, &z = p;
+  auto all = [=]() -> auto & { return x; };
+  auto one = [y]() -> auto && { return (y); };
+  auto captured = [=]() -> auto & { return z; };
+  auto own = [=]() mutable -> auto & { return x; };
+  auto reference = [&]() -> auto & { return x; };
+  static_assert(is<decltype(all()), const int &> && is<decltype(one()), const int &>);
+  static_assert(is<decltype(captured()), const int &> && is<decltype(own()), int &> && is<decltype(reference()), int &>);
+}
+
+template <class T, int N> struct Array {
+  T v[N];
+};
+template <class T, class... U> Array(T, U...) -> Array<T, 1 + sizeof...(U)>;
+template <class T, int N> struct Plain {
+  T v[N];
+};
+template <class T> struct Pair {
+  T a, b;
+};
+Pair(char) -> Pair<long>;
+void classes(int i) {
+  Array a{"abc"};
+  Plain b{"abc"};
+  static_assert(is<decltype(a), Array<const char *, 1>> && is<decltype(b), Plain<char, 4>>);
+  Array c{{1, 2}}; // expected-error {{no viable constructor or deduction guide}}
+  Pair d{1, 2};    // expected-error {{no viable constructor or deduction guide}}
+  Pair e{'a'};
+  std::initializer_list g{{i}, i};
+  std::initializer_list h{2L, {i}};
+  static_assert(is<decltype(e), Pair<long>> && is<decltype(g), std::initializer_list<int>> &&
+                is<decltype(h), std::initializer_list<long>>);
+}
