@@ -101,6 +101,26 @@ void test() {
 }
 } // namespace specialized
 
+// A conversion function comes before a temporary; other casts to references reinterpret.
+namespace to_references {
+struct Value {
+  int n;
+  Value(int n) : n(n) {}
+};
+struct Source {
+  Value value = 7;
+  operator int() const { return 1; }
+  explicit operator Value() const { return 2; }
+};
+struct Other {
+  int n = 5;
+};
+void test() {
+  Source s;
+  Other o;
+  printf("%d %d %d %d\n", static_cast<Value &&>(s).n, ((Value &&)s).n, ((Value &&)o).n, static_cast<Value &&>(3).n);
+}
+} // namespace to_references
 int main() {
   I i;
   const I c;
@@ -119,4 +139,5 @@ int main() {
   printf("%d %d %d\n", l.x, l.y, sum());
   outside::test();
   specialized::test();
+  to_references::test();
 }

@@ -213,3 +213,18 @@ template <class T> struct A { operator char(); operator T(); };
 template <> A<int>::operator int() { return 1; }
 template <> A<int>::operator int() { return 1; } // expected-error {{redefinition of 'operator int'}}
 } // namespace redefined
+namespace casts_to_references {
+struct Number {
+  operator int() const;
+};
+struct FromInt { FromInt(int); };
+struct ExplicitFromInt { explicit ExplicitFromInt(int); };
+struct ToFromInt { explicit operator FromInt() const; };
+void f(Number n, ToFromInt t, int i) {
+  (void)static_cast<FromInt &&>(n); // expected-error {{}}
+  (void)static_cast<FromInt &&>(t);
+  (void)static_cast<FromInt &&>(i);
+  (void)static_cast<ExplicitFromInt &&>(i); // expected-error {{}}
+  (void)(FromInt &&)t;
+}
+} // namespace casts_to_references
