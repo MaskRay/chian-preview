@@ -130,6 +130,14 @@ struct I : A { // expected-error {{expected class name}}
   unsigned long f() { return sizeof(v); }
 };
 } // namespace bare_base
+// A template without arguments is no dependent type that could be before "::".
+namespace bare_qualifier {
+template <class T> struct A {};
+template <class T> struct B : A<T> {};
+typename B::type c = 1; // expected-error {{use of class template 'B' requires template arguments}}
+int printf(const char *, ...);
+void f() { printf("", c); }
+} // namespace bare_qualifier
 // A conversion function whose type has an error has no signature to compare.
 // RUN: printf 'struct s { operator enum E(); };\nvoid f() { s().operator int(); }\n' > %t.conversion.cpp && not lamvil++ -fno-clang -fsyntax-only %t.conversion.cpp 2>/dev/null
 // An unnamed class behind "template<>" in a system header has no name to look up.

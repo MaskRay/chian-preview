@@ -593,6 +593,20 @@ void Lookup::defineFriends(Class &c) {
       defineFriends(as<Class>(*b.record));
 }
 
+// Whether the code is in a class that is made from the template or from a specialization of it.
+static bool isInTemplate(Unit &u, const Cx &cx, const Decl &t) {
+  for (const Env *env = cx.env; env; env = env->outer) {
+    if (env->kind != Env::OfClass)
+      continue;
+    const Template *from = env->cls->instance ? env->cls->instance->from : env->cls->tmpl;
+    if (from && from->primary)
+      from = &u.templates.templateOf(*from->primary);
+    if (from == &t)
+      return true;
+  }
+  return false;
+}
+
 bool Lookup::scopeType(const Cx &cx, const NameTree &n, QualType &type) {
   type = {};
   if (const Class *c = localClass(cx, n))
@@ -611,7 +625,15 @@ bool Lookup::scopeType(const Cx &cx, const NameTree &n, QualType &type) {
     s = s->target();
   if (s && s->kind == SymbolKind::Namespace)
     return true;
-  return type = u.type_trees.ofName(cx, *n.scope()), complete();
+  type = u.type_trees.ofName(cx, *n.scope());
+  // A template without arguments stands for a class only inside of itself.
+  if (type && !n.scope()->has_args && type->kind == TypeKind::TemplateId && type->args.empty() &&
+      !isInTemplate(u, cx, *type->decl)) {
+    cx.fail(cx.loc(n.scope()->extent), "use of class template '" + std::string(n.scope()->id->name) +
+                                           "' requires template arguments");
+    type = {};
+  }
+  return complete();
 }
 
 Class *Lookup::openClassIn(const Cx &cx, QualType type) {
