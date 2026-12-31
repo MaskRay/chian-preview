@@ -97,6 +97,7 @@ constexpr NamedPass all_passes[] = {
          SimplifyCFG(c).run(f);
      }},
     {"reassociate", run<Reassociate>},
+    {"split-copies", run<SplitCopies>},
     {"merge-accesses", run<MergeAccesses>},
     {"merge-noreturn",
      [](PassContext &c, Func &f) {
@@ -175,10 +176,12 @@ std::string Pipeline::runOn(uint32_t function, std::span<const std::string> pass
 }
 
 std::string Pipeline::lowerCalls(uint32_t function) {
-  if (startRun("merge-accesses", function))
-    runPass("merge-accesses", funcs[function]);
-  if (std::string error = check(function, "merge-accesses"); !error.empty())
-    return error;
+  for (const std::string_view pass : {"split-copies", "merge-accesses"}) {
+    if (startRun(pass, function))
+      runPass(pass, funcs[function]);
+    if (std::string error = check(function, pass); !error.empty())
+      return error;
+  }
   bool changed =
       LowerCalls(context).run(funcs[function], context.m.functions[function], startRun("lower-calls", function));
   context.arena.temp.reset();

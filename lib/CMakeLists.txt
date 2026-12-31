@@ -126,6 +126,7 @@ add_library(lamvil-passes STATIC
   Passes/RegisterPromotion.cpp
   Passes/Simplify.cpp
   Passes/SimplifyCFG.cpp
+  Passes/SplitCopies.cpp
   Passes/SROA.cpp
   Passes/SSARepair.cpp
   Passes/TailRecursion.cpp)

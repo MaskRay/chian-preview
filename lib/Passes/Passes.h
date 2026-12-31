@@ -859,6 +859,26 @@ public:
   bool run(Func &f);
 };
 
+// A copy of an object whose parts were stored just before, such as the argument of push_back, becomes stores of the
+// parts. One load of several parts would have to wait until they are in the cache.
+class SplitCopies : Pass {
+  static constexpr uint32_t max_size = 64, max_parts = 8, max_steps = 64;
+  struct Part {
+    OpId store;
+    uint64_t offset;
+  };
+
+  AliasAnalysis aa{m, temp};
+  Vec<Part> parts;
+
+  bool findParts(const Func &f, OpId op, OpId pointer, uint64_t size);
+  void storeParts(Func &f, OpId op, OpId pointer, unsigned align);
+
+public:
+  using Pass::Pass;
+  void run(Func &f);
+};
+
 // Accesses to neighbours in memory that are one number become one access: loads
 // of its bytes, and stores of constants, of its parts or of what was loaded
 // from neighbours. After inlining, so that SROA sees the parts of an object.

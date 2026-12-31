@@ -32,6 +32,7 @@ int calls(int x) { return inlines(x); }
 // O2-NEXT: loop-vectorize on inlines
 // O2-NEXT: strength-reduction on inlines
 // O2-NEXT: reassociate on inlines
+// O2-NEXT: split-copies on inlines
 // O2-NEXT: merge-accesses on inlines
 // O2-NEXT: lower-calls on inlines
 // O2-NEXT: merge-noreturn on inlines
