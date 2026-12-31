@@ -2039,6 +2039,8 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
           f->type->ref_qualifier == wanted.type->ref_qualifier &&
           std::ranges::equal(f->type->params, wanted.type->params,
                              [&](QualType a, QualType b) { return a->canonical == b->canonical; }) &&
+          (f->function_kind != FunctionKind::Conversion ||
+           u.overloading.isSame(f->type.element(), wanted.type.element())) &&
           u.deduction.satisfiesConstraints(*f) && (!best || u.deduction.compareConstraints(*f, *best) > 0))
         best = f;
     if (best)

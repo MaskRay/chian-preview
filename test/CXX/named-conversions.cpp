@@ -43,6 +43,25 @@ int sum() {
 }
 int numbers[3] = {7, 8, 9};
 
+// A specialization or an instantiation is that of the function to this type, not of the first one.
+namespace specialized {
+template <class T> struct Source {
+  operator int() { return 1; }
+  operator long() { return 2; }
+  template <class U> operator U *() { return nullptr; }
+};
+int value;
+template <> Source<int>::operator long() { return 3; }
+template <> template <> Source<int>::operator int *() { return &value; }
+template Source<char>::operator long();
+void test() {
+  Source<int> s;
+  Source<char> t;
+  printf("%d %ld %d %d %d %ld\n", int(s), long(s), static_cast<int *>(s) == &value, static_cast<char *>(s) == nullptr,
+         int(t), long(t));
+}
+} // namespace specialized
+
 int main() {
   I i;
   const I c;
@@ -59,4 +78,5 @@ int main() {
   m.x++;
   l = m;
   printf("%d %d %d\n", l.x, l.y, sum());
+  specialized::test();
 }
