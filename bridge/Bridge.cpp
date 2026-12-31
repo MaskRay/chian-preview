@@ -1165,7 +1165,8 @@ OpId Importer::importInst(Instruction &i) {
 uint32_t Importer::instanceOf(const MDNode *variable, const DILocation *loc) {
   auto [it, is_new] = instances.try_emplace({variable, loc->getInlinedAt()});
   if (is_new)
-    it->second = out.addInstance({b.nodeId(const_cast<MDNode *>(variable)), b.nodeId(const_cast<DILocation *>(loc))});
+    it->second = out.addInstance({b.nodeId(const_cast<MDNode *>(variable)), b.nodeId(const_cast<DILocation *>(loc)),
+                                  isa<DILabel>(variable)});
   return it->second;
 }
 

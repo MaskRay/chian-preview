@@ -1,5 +1,5 @@
 ; Debug info must not change the code, and follows the values.
-; RUN: llvm-as %s -o %t.bc
+; RUN: llvm-as %s -o %t.1 && opt -discard-value-names %t.1 -o %t.bc
 ; RUN: lamvil-bridge -verify -passes=simplifycfg -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefixes=CHECK,CFG
 ; RUN: lamvil-bridge -verify -passes=register-promotion,sroa -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=SROA
 ; RUN: lamvil-bridge -verify -passes=instcombine -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=IC
@@ -11,6 +11,8 @@
 ; RUN: lamvil-bridge -verify -passes=inline -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=INLINE
 ; RUN: lamvil-bridge -verify -passes=tail-recursion -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=TAIL
 ; RUN: lamvil-bridge -verify -passes=register-promotion -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=PROMOTE
+; RUN: lamvil-bridge -verify -passes=memory-records -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=MEMORY
+; RUN: lamvil-bridge -verify -passes=loop-vectorize -emit=bc %t.bc -o %t.1 && opt -passes=verify -S %t.1 | FileCheck %s --check-prefix=VECTOR
 
 ; Metadata that has only the locations of the loop keeps no empty block.
 ; CHECK-LABEL: @loop_locations(
@@ -166,10 +168,10 @@ exit:
 ; The address of a slot that is gone is not known, nor a part of an integer.
 ; SROA-LABEL: @slots(
 ; SROA-NEXT:    #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(),
-; SROA-NEXT:    #dbg_value(ptr %p, !{{[0-9]+}}, !DIExpression(DW_OP_deref),
+; SROA-NEXT:    #dbg_value(ptr %3, !{{[0-9]+}}, !DIExpression(DW_OP_deref),
 ; SROA-NEXT:    #dbg_value(i32 7, !{{[0-9]+}}, !DIExpression(),
 ; SROA-NEXT:    #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(),
-; SROA-NEXT:    #dbg_value(i32 %x, ![[V:[0-9]+]], !DIExpression(),
+; SROA-NEXT:    #dbg_value(i32 %1, ![[V:[0-9]+]], !DIExpression(),
 ; SROA:         #dbg_value(i32 1, ![[V]], !DIExpression(),
 ; SROA:         %[[PHI:.*]] = phi i32
 ; SROA-NEXT:    #dbg_value(i32 %[[PHI]], ![[V]], !DIExpression(),
@@ -235,8 +237,8 @@ exit:
 ; SROA-NEXT:    #dbg_value(i32 poison, ![[I:[0-9]+]], !DIExpression(),
 ; SROA-NEXT:    #dbg_value(i32 poison, ![[S]], !DIExpression(DW_OP_LLVM_fragment, 64, 64),
 ; SROA-NEXT:    #dbg_value(i32 poison, ![[H]], !DIExpression(),
-; SROA-NEXT:    #dbg_value(i64 %x, ![[I]], !DIExpression(DW_OP_plus_uconst, 4, DW_OP_deref),
-; SROA-NEXT:    #dbg_value(i64 %x, ![[S]], !DIExpression(DW_OP_LLVM_fragment, 64, 64),
+; SROA-NEXT:    #dbg_value(i64 %0, ![[I]], !DIExpression(DW_OP_plus_uconst, 4, DW_OP_deref),
+; SROA-NEXT:    #dbg_value(i64 %0, ![[S]], !DIExpression(DW_OP_LLVM_fragment, 64, 64),
 ; SROA-NEXT:    call void @llvm.memset
 ; IC-LABEL: @parts(
 ; IC:           #dbg_declare(ptr %{{.*}}, !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 16),
@@ -258,10 +260,10 @@ define void @parts(i64 %x, i8 %b, ptr %out) !dbg !27 {
 
 ; w has more bits than its value, and the expression of u is not understood.
 ; IC-LABEL: @salvage(
-; IC-NEXT:    #dbg_value(i32 %x, !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 5, DW_OP_stack_value),
-; IC-NEXT:    #dbg_value(i32 %x, !{{[0-9]+}}, !DIExpression(DW_OP_constu, 2, DW_OP_minus, DW_OP_stack_value),
-; IC-NEXT:    #dbg_value(ptr %p, !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 16, DW_OP_deref),
-; IC-NEXT:    #dbg_value(i64 %y, !{{[0-9]+}}, !DIExpression(),
+; IC-NEXT:    #dbg_value(i32 %0, !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 5, DW_OP_stack_value),
+; IC-NEXT:    #dbg_value(i32 %0, !{{[0-9]+}}, !DIExpression(DW_OP_constu, 2, DW_OP_minus, DW_OP_stack_value),
+; IC-NEXT:    #dbg_value(ptr %2, !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 16, DW_OP_deref),
+; IC-NEXT:    #dbg_value(i64 %1, !{{[0-9]+}}, !DIExpression(),
 ; IC-NEXT:    #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(),
 ; IC-NEXT:    #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(),
 ; IC-NEXT:    #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(),
@@ -286,7 +288,7 @@ define void @salvage(i32 %x, i64 %y, ptr %p) !dbg !33 {
 ; CFG-LABEL: @merge(
 ; CFG-NEXT:     call void @use(i32 1)
 ; CFG-NEXT:     #dbg_value(i32 1, ![[V:[0-9]+]], !DIExpression(),
-; CFG-NEXT:     #dbg_value(i32 %x, ![[V]], !DIExpression(),
+; CFG-NEXT:     #dbg_value(i32 %0, ![[V]], !DIExpression(),
 ; CFG-NEXT:     #dbg_label(
 ; CFG-NEXT:     call void @use(i32 2)
 ; The record before a branch on a phi moves to the last predecessor.
@@ -438,11 +440,11 @@ exit:
 
 ; UNROLL-LABEL: @unroll(
 ; UNROLL:         #dbg_value(i32 0, ![[I:[0-9]+]], !DIExpression(),
-; UNROLL-NEXT:    #dbg_value(ptr %p, ![[Q:[0-9]+]], !DIExpression(),
+; UNROLL-NEXT:    #dbg_value(ptr %0, ![[Q:[0-9]+]], !DIExpression(),
 ; UNROLL-NEXT:    call void @use(i32 0)
 ; UNROLL-NEXT:    #dbg_value(i32 1, ![[N:[0-9]+]], !DIExpression(),
 ; UNROLL:         #dbg_value(i32 1, ![[I]], !DIExpression(),
-; UNROLL-NEXT:    #dbg_value(ptr %p, ![[Q]], !DIExpression(DW_OP_plus_uconst, 4, DW_OP_stack_value),
+; UNROLL-NEXT:    #dbg_value(ptr %0, ![[Q]], !DIExpression(DW_OP_plus_uconst, 4, DW_OP_stack_value),
 ; UNROLL-NEXT:    call void @use(i32 1)
 ; UNROLL-NEXT:    #dbg_value(i32 2, ![[N]], !DIExpression(),
 define void @unroll(ptr %p) !dbg !53 {
@@ -470,7 +472,7 @@ exit:
 ; THREAD:         #dbg_value(i32 5, ![[V]], !DIExpression(),
 ; THREAD-NEXT:    #dbg_value(i32 6, ![[W:[0-9]+]], !DIExpression(),
 ; THREAD-NEXT:    call void @use(i32 6)
-; THREAD:         %[[X:.*]] = phi i32 [ %x,
+; THREAD:         %[[X:.*]] = phi i32 [ %1,
 ; THREAD-NEXT:    #dbg_value(i32 %[[X]], ![[V]], !DIExpression(),
 ; THREAD-NEXT:    %[[SUM:.*]] = add i32 %[[X]], 1
 ; THREAD-NEXT:    #dbg_value(i32 %[[SUM]], ![[W]], !DIExpression(),
@@ -538,24 +540,32 @@ b:
   ret i32 %y
 }
 
+; Calls copy the records of the second variable, but not of the first, which never has a value.
 define internal i32 @straight(i32 %x) !dbg !70 {
+    #dbg_value(i32 poison, !164, !DIExpression(), !163)
+    #dbg_value(i32 poison, !165, !DIExpression(), !163)
+    #dbg_label(!166, !163)
   %y = add i32 %x, 1
+    #dbg_value(i32 %y, !165, !DIExpression(), !163)
   ret i32 %y
 }
 
 ; The blocks of the last call come first.
 ; INLINE-LABEL: @inlined(
-; INLINE-NEXT:    #dbg_value(i32 %a, ![[X:[0-9]+]], !DIExpression(), ![[AT1:[0-9]+]])
+; INLINE-NEXT:    #dbg_value(i32 %0, ![[X:[0-9]+]], !DIExpression(), ![[AT1:[0-9]+]])
 ; INLINE:         %[[L:.*]] = load i32, ptr @g
 ; INLINE-NEXT:    #dbg_value(i32 %[[L]], ![[X]], !DIExpression(), ![[AT2:[0-9]+]])
 ; INLINE:         %[[PHI:.*]] = phi i32 [ %[[L]], %{{.*}} ]
 ; INLINE-NEXT:    #dbg_value(i32 %[[PHI]], ![[Y:[0-9]+]], !DIExpression(), ![[AT2]])
 ; INLINE-NEXT:    #dbg_value(i32 %[[L]], ![[LV:[0-9]+]], !DIExpression(), ![[AT2]])
 ; INLINE:         #dbg_value(i32 %[[RESULT:.*]], !{{[0-9]+}}, !DIExpression(), ![[LOC:[0-9]+]])
-; INLINE-NEXT:    %[[SUM:.*]] = add i32 %a, 1
+; INLINE-NEXT:    #dbg_value(i32 poison, ![[LATE:[0-9]+]], !DIExpression(), ![[AT3:[0-9]+]])
+; INLINE-NEXT:    #dbg_label(!{{[0-9]+}}, ![[AT3]])
+; INLINE-NEXT:    %[[SUM:.*]] = add i32 %0, 1
+; INLINE-NEXT:    #dbg_value(i32 %[[SUM]], ![[LATE]], !DIExpression(), ![[AT3]])
 ; INLINE-NEXT:    #dbg_value(i32 %[[SUM]], !{{[0-9]+}}, !DIExpression(), ![[LOC]])
 ; INLINE-NEXT:    #dbg_value(i32 %[[RESULT]], ![[X]], !DIExpression(), ![[AT2]])
-; INLINE:         %[[RESULT]] = phi i32 [ %a, %{{.*}} ]
+; INLINE:         %[[RESULT]] = phi i32 [ %0, %{{.*}} ]
 ; INLINE-NEXT:    #dbg_value(i32 %[[RESULT]], ![[Y]], !DIExpression(), ![[AT1]])
 ; INLINE-NEXT:    #dbg_value(i32 poison, ![[LV]], !DIExpression(), ![[AT1]])
 define i32 @inlined(i32 %a) !dbg !72 {
@@ -692,6 +702,7 @@ no:
   ret i32 1
 }
 
+; The label is only in a copy of the block, not behind it.
 ; CFG-LABEL: @copied_branch(
 ; CFG:         %[[PHI:.*]] = phi i32
 ; CFG-NEXT:    #dbg_value(i32 %[[PHI]], !{{[0-9]+}}, !DIExpression(),
@@ -714,6 +725,7 @@ test:
   %p = phi i1 [ %d, %left ], [ %c, %right ]
   %q = phi i32 [ 1, %left ], [ 2, %right ]
     #dbg_value(i32 %q, !126, !DIExpression(), !125)
+    #dbg_label(!154, !125)
   br i1 %p, label %yes, label %no
 yes:
   call void @use(i32 %q)
@@ -723,10 +735,180 @@ no:
   ret i32 1
 }
 
+; The store of 5 becomes an operand of the select. y is a part of it.
+; CFG-LABEL: @earlier_store(
+; CFG:         #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(),
+; CFG-NEXT:    #dbg_value(i32 5, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; CFG-NEXT:    #dbg_value(i64 6, !{{[0-9]+}}, !DIExpression(),
+; CFG-NEXT:    %[[Y:.*]] = add i32 %1, 1
+; CFG-NEXT:    %[[SEL:.*]] = select i1 %0, i32 %[[Y]], i32 5
+; CFG-NEXT:    store i32 %[[SEL]]
+define void @earlier_store(i1 %c, i32 %x) !dbg !149 {
+  %s = alloca i64
+    #dbg_declare(ptr %s, !152, !DIExpression(DW_OP_plus_uconst, 2), !150)
+    #dbg_declare(ptr %s, !151, !DIExpression(), !150)
+  call void @use_ptr(ptr %s)
+  store i32 5, ptr %s
+    #dbg_value(i64 6, !151, !DIExpression(), !150)
+  %y = add i32 %x, 1
+  br i1 %c, label %then, label %end
+then:
+  store i32 %y, ptr %s
+  br label %end
+end:
+  call void @use_ptr(ptr %s)
+  ret void
+}
+
+; The variable has two halves. One of them is in memory at times.
+; MEMORY-LABEL: @halves(
+; MEMORY:         %[[S:.*]] = alloca i64
+; MEMORY-NEXT:    %[[SECOND:.*]] = getelementptr
+; MEMORY-NEXT:      #dbg_value(ptr %[[S]], !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 4, DW_OP_deref, DW_OP_LLVM_fragment, 32, 32),
+; MEMORY-NEXT:      #dbg_value(ptr %[[S]], !{{[0-9]+}}, !DIExpression(DW_OP_deref, DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:    call void @use_ptr(
+; MEMORY-NEXT:      #dbg_value(i32 %0, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:    call void @use(
+; MEMORY-NEXT:    store i32 %1, ptr %[[SECOND]]
+; MEMORY-NEXT:    store i16 0, ptr %[[S]]
+; MEMORY-NEXT:      #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:    store i32 %0, ptr %[[S]]
+; MEMORY-NEXT:      #dbg_value(ptr %[[S]], !{{[0-9]+}}, !DIExpression(DW_OP_deref, DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:      #dbg_value(i32 %1, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 32, 32),
+; MEMORY-NEXT:    call void @use_ptr(
+; MEMORY-NEXT:    call void @llvm.memset
+; MEMORY-NEXT:      #dbg_value(ptr %[[S]], !{{[0-9]+}}, !DIExpression(DW_OP_plus_uconst, 4, DW_OP_deref, DW_OP_LLVM_fragment, 32, 32),
+; MEMORY-NEXT:    br label
+; MEMORY:         preds =
+; MEMORY-NEXT:    call void @set(
+define void @halves(i32 %x, i32 %y) !dbg !129 {
+  %s = alloca i64
+  %second = getelementptr i8, ptr %s, i64 4
+    #dbg_declare(ptr %s, !131, !DIExpression(), !130)
+  call void @use_ptr(ptr %s)
+    #dbg_value(i32 %x, !131, !DIExpression(DW_OP_LLVM_fragment, 0, 32), !130)
+  call void @use(i32 %y)
+  store i32 %y, ptr %second
+  store i16 0, ptr %s
+  store i32 %x, ptr %s
+    #dbg_value(i32 %y, !131, !DIExpression(DW_OP_LLVM_fragment, 32, 32), !130)
+  call void @use_ptr(ptr %s)
+  call void @llvm.memset.p0.i64(ptr %s, i8 0, i64 8, i1 false)
+  br label %next
+next:
+  call void @set(ptr %s)
+  ret void
+}
+
+; MEMORY-LABEL: @may_change(
+; MEMORY:           #dbg_value(i32 %0, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:    store i32 %0, ptr %{{.*}}
+; MEMORY-NEXT:      #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:      #dbg_value(i32 6, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:    call void @use_ptr(
+; MEMORY-NEXT:      #dbg_value(i32 5, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 32, 32),
+; MEMORY-NEXT:      #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 0, 32),
+; MEMORY-NEXT:      #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 32, 32),
+; MEMORY-NEXT:    call void @set(
+define void @may_change(i32 %x, i64 %i) !dbg !133 {
+  %s = alloca [2 x i32]
+  %at = getelementptr i32, ptr %s, i64 %i
+    #dbg_declare(ptr %s, !135, !DIExpression(), !134)
+    #dbg_value(i32 %x, !135, !DIExpression(DW_OP_LLVM_fragment, 0, 32), !134)
+  store i32 %x, ptr %at
+    #dbg_value(i32 6, !135, !DIExpression(DW_OP_LLVM_fragment, 0, 32), !134)
+  call void @use_ptr(ptr %s)
+    #dbg_value(i32 5, !135, !DIExpression(DW_OP_LLVM_fragment, 32, 32), !134)
+  call void @set(ptr %s)
+  ret void
+}
+
+; Stores do not write all of an array of unknown length.
+; MEMORY-LABEL: @unknown_length(
+; MEMORY:         %[[S:.*]] = alloca i64, i64 %0
+; MEMORY-NEXT:      #dbg_value(ptr %[[S]], !{{[0-9]+}}, !DIExpression(DW_OP_deref),
+; MEMORY-NEXT:      #dbg_value(i32 5, !{{[0-9]+}}, !DIExpression(DW_OP_LLVM_fragment, 32, 32),
+; MEMORY-NEXT:    store i32 7, ptr %[[S]]
+; MEMORY-NEXT:      #dbg_value(i32 poison, !{{[0-9]+}}, !DIExpression(),
+; MEMORY-NEXT:    call void @use_ptr(
+define void @unknown_length(i64 %n) !dbg !137 {
+  %s = alloca i64, i64 %n
+    #dbg_declare(ptr %s, !139, !DIExpression(), !138)
+    #dbg_value(i32 5, !139, !DIExpression(DW_OP_LLVM_fragment, 32, 32), !138)
+  store i32 7, ptr %s
+  call void @use_ptr(ptr %s)
+  ret void
+}
+
+; What `then` says reaches the store over the header.
+; MEMORY-LABEL: @lost_in_a_loop(
+; MEMORY:         %[[S:.*]] = alloca i32
+; MEMORY:         store i32 %1, ptr %[[S]]
+; MEMORY-NEXT:      #dbg_value(ptr %[[S]], !{{[0-9]+}}, !DIExpression(DW_OP_deref),
+; MEMORY-NEXT:    br i1
+define void @lost_in_a_loop(i1 %c, i32 %x) !dbg !141 {
+entry:
+  %s = alloca i32
+    #dbg_declare(ptr %s, !143, !DIExpression(), !142)
+  br label %loop
+loop:
+  %d = call i1 @cond()
+  br label %body
+body:
+  store i32 %x, ptr %s
+  br i1 %c, label %then, label %latch
+then:
+    #dbg_value(i32 7, !143, !DIExpression(), !142)
+  br label %latch
+latch:
+  br i1 %d, label %loop, label %end
+end:
+  ret void
+}
+
+; Behind the vector loop, x is not known. In it, no variable is.
+; VECTOR-LABEL: @vectors(
+; VECTOR:         #dbg_value(i64 0, ![[X:[0-9]+]],
+; VECTOR-NEXT:    #dbg_value(i32 0, ![[Y:[0-9]+]],
+; VECTOR:         #dbg_value(i32 5, ![[Z:[0-9]+]],
+; VECTOR:         %[[SUM:.*]] = phi i32
+; VECTOR-NEXT:    #dbg_value(i32 %[[SUM]], ![[Y]], !DIExpression(),
+; VECTOR-NEXT:    #dbg_value(i32 5, ![[Z]], !DIExpression(),
+; VECTOR-NEXT:    #dbg_value(i32 poison, ![[X]], !DIExpression(),
+; VECTOR-NEXT:    ret i32 %[[SUM]]
+; VECTOR:         phi <4 x i32>
+; VECTOR-NEXT:    phi <4 x i32>
+; VECTOR-NEXT:    phi i64
+; VECTOR-NEXT:    #dbg_value(i32 poison, ![[Y]], !DIExpression(),
+; VECTOR-NEXT:    #dbg_value(i32 poison, ![[Z]], !DIExpression(),
+; VECTOR-NEXT:    #dbg_value(i32 poison, ![[X]], !DIExpression(),
+define i32 @vectors(ptr %a, i64 %n) !dbg !158 {
+entry:
+    #dbg_value(i64 0, !160, !DIExpression(), !159)
+    #dbg_value(i32 0, !161, !DIExpression(), !159)
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %j, %loop ]
+  %sum = phi i32 [ 0, %entry ], [ %next, %loop ]
+    #dbg_value(i64 %i, !160, !DIExpression(), !159)
+    #dbg_value(i32 5, !162, !DIExpression(), !159)
+    #dbg_label(!155, !159)
+  %at = getelementptr inbounds i32, ptr %a, i64 %i
+  %x = load i32, ptr %at
+  %next = add i32 %sum, %x
+    #dbg_value(i32 %next, !161, !DIExpression(), !159)
+  %j = add nuw nsw i64 %i, 1
+  %c = icmp slt i64 %j, %n
+  br i1 %c, label %loop, label %exit
+exit:
+  ret i32 %next
+}
+
 @g = global i32 0
 declare void @use(i32)
 declare void @use_ptr(ptr)
 declare i1 @cond()
+declare void @set(ptr) nounwind willreturn memory(argmem: write)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
 !llvm.dbg.cu = !{!0}
@@ -845,3 +1027,35 @@ declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 !124 = distinct !DISubprogram(name: "copied_branch", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
 !125 = !DILocation(line: 1, scope: !124)
 !126 = !DILocalVariable(name: "x", scope: !124, file: !1, line: 1, type: !4)
+!129 = distinct !DISubprogram(name: "halves", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!130 = !DILocation(line: 1, scope: !129)
+!131 = !DILocalVariable(name: "x", scope: !129, file: !1, line: 1, type: !145)
+!133 = distinct !DISubprogram(name: "may_change", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!134 = !DILocation(line: 1, scope: !133)
+!135 = !DILocalVariable(name: "x", scope: !133, file: !1, line: 1, type: !145)
+!137 = distinct !DISubprogram(name: "unknown_length", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!138 = !DILocation(line: 1, scope: !137)
+!139 = !DILocalVariable(name: "x", scope: !137, file: !1, line: 1, type: !146)
+!141 = distinct !DISubprogram(name: "lost_in_a_loop", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!142 = !DILocation(line: 1, scope: !141)
+!143 = !DILocalVariable(name: "x", scope: !141, file: !1, line: 1, type: !4)
+!145 = !DIBasicType(name: "long", size: 64, encoding: DW_ATE_signed)
+!146 = !DICompositeType(tag: DW_TAG_array_type, baseType: !4, elements: !147)
+!147 = !{!148}
+!148 = !DISubrange(count: -1)
+!149 = distinct !DISubprogram(name: "earlier_store", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!150 = !DILocation(line: 1, scope: !149)
+!151 = !DILocalVariable(name: "x", scope: !149, file: !1, line: 1, type: !145)
+!152 = !DILocalVariable(name: "y", scope: !149, file: !1, line: 1, type: !153)
+!153 = !DIBasicType(name: "short", size: 16, encoding: DW_ATE_signed)
+!154 = !DILabel(scope: !124, name: "l", file: !1, line: 1)
+!158 = distinct !DISubprogram(name: "vectors", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!159 = !DILocation(line: 1, scope: !158)
+!160 = !DILocalVariable(name: "x", scope: !158, file: !1, line: 1, type: !145)
+!161 = !DILocalVariable(name: "y", scope: !158, file: !1, line: 1, type: !4)
+!162 = !DILocalVariable(name: "z", scope: !158, file: !1, line: 1, type: !4)
+!155 = !DILabel(scope: !158, name: "l", file: !1, line: 1)
+!163 = !DILocation(line: 1, scope: !70)
+!164 = !DILocalVariable(name: "x", scope: !70, file: !1, line: 1, type: !4)
+!165 = !DILocalVariable(name: "y", scope: !70, file: !1, line: 1, type: !4)
+!166 = !DILabel(scope: !70, name: "l", file: !1, line: 1)

@@ -99,6 +99,7 @@ constexpr NamedPass all_passes[] = {
      }},
     {"reassociate", run<Reassociate>},
     {"split-copies", run<SplitCopies>},
+    {"memory-records", run<MemoryRecords>},
     {"merge-accesses", run<MergeAccesses>},
     {"merge-noreturn",
      [](PassContext &c, Func &f) {

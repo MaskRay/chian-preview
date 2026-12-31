@@ -168,6 +168,9 @@ void Inliner::summarize(Func &g) {
   const uint32_t function = graph.indexOf(g);
   if (!m.functions[function].num_calls || m.functions[function].no_inline)
     return;
+  // Each call would copy them.
+  if (g.hasRecords())
+    g.eraseUnknownVariables(temp);
   InlineSummary &s = graph.summaries[function];
   estimateFrequencies(g);
   s.blocks.append(dt.rpo);
@@ -361,7 +364,7 @@ uint32_t Inliner::copyInstance(Func &f, const Func &g, uint32_t instance) {
   uint32_t &copy = instance_copies[instance];
   if (copy == none) {
     const VariableInstance &i = g.instance(instance);
-    copy = f.addInstance({i.variable, copyLoc(f, g, i.loc)});
+    copy = f.addInstance({i.variable, copyLoc(f, g, i.loc), i.is_label});
   }
   return copy;
 }

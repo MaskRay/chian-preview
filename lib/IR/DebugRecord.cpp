@@ -10,9 +10,9 @@ template <class T, class Id> static T &grownTo(Arena &arena, Vec<T, Id> &a, Id i
 
 bool DebugRecord::limitTo(uint64_t begin, uint64_t end) {
   uint64_t from = offset, to = from + (is_indirect ? 8 : fragment_size ? (fragment_size + 7) / 8 : end);
-  if (begin >= to || end <= from)
-    return false;
   uint64_t part_begin = std::max(begin, from), part_end = std::min(end, to);
+  if (part_begin >= part_end)
+    return false;
   if (is_indirect)
     return part_end - part_begin == 8;
   uint32_t skipped = (part_begin - from) * 8, size = (part_end - part_begin) * 8;
@@ -71,6 +71,25 @@ uint32_t Func::addRecord(DebugRecord r, OpId after, BlockId b) {
   return record;
 }
 
+void Func::eraseUnknownVariables(Temp &temp) {
+  Vec<bool> is_known;
+  for (const VariableInstance &i : instances)
+    is_known.push(temp, i.is_label);
+  for (const DebugRecord &r : records)
+    is_known[r.instance] |= !r.is_erased && r.value != OpId::None;
+  for (DebugRecord &r : records)
+    r.is_erased |= !is_known[r.instance];
+}
+
+void Func::prependRecord(const DebugRecord &r, OpId after, BlockId b) {
+  const bool is_start = after == OpId::None || op_pool[after].opc == Opcode::Phi;
+  RecordList &list = is_start ? grownTo(*arena, records_at_start, b, {}) : grownTo(*arena, records_after_op, after, {});
+  const RecordList others = std::exchange(list, {});
+  addRecord(r, after, b);
+  if (others.first != ~0u)
+    appendRecords(others, after, b);
+}
+
 uint32_t Func::findRecordAtEnd(const DebugRecord &r, BlockId b) const {
   uint32_t found = ~0u;
   auto find_last = [&](uint32_t list) {
@@ -120,7 +139,7 @@ void Func::forgetRecords(BlockId from, BlockId to, bool is_erased) {
   for_each_list([&](uint32_t list) {
     for (uint32_t i = list; i != ~0u; i = record_links[i].next_in_place) {
       DebugRecord r = records[i];
-      if (r.is_erased || r.is_address || !instances[r.instance].num_records)
+      if (r.is_erased || r.is_address || instances[r.instance].is_label || !instances[r.instance].num_records)
         continue;
       bool is_known = false;
       forEachRecord(recordsAt(to), [&](const DebugRecord &x) { is_known |= x.isSameFragment(r); });
@@ -146,10 +165,7 @@ void Func::forgetRecords(BlockId from, BlockId to, bool is_erased) {
         r.is_indirect = r.is_home = false;
       }
       // In front of the others, which may change a part of the variable.
-      const RecordList others = std::exchange(grownTo(*arena, records_at_start, to, {}), {});
-      addRecord(r, OpId::None, to);
-      if (others.first != ~0u)
-        appendRecords(others, OpId::None, to);
+      prependRecord(r, OpId::None, to);
     }
   });
 }
