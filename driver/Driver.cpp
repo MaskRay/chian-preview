@@ -438,8 +438,8 @@ int Driver::compile(size_t i, const std::string &object) {
   if (!has_codegen_limit && !uses_clang)
     if (int code = compileSource(i, object); code != exit_unsupported)
       return code;
-  // The bridge is only for x86-64.
-  if (target.isAArch64())
+  // The bridge is only for x86-64, and built only if LLVM is there.
+  if (target.isAArch64() || access(bridge.c_str(), X_OK))
     return exit_unsupported;
   Args args;
   for (size_t j = 0; j != clang_args.size(); ++j) {
