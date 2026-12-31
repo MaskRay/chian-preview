@@ -115,3 +115,8 @@ int b = V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<1, 2>::v>::v>::v>::v>:
 // RUN: not lamvil++ -fno-clang -fsyntax-only %t.cpp 2>/dev/null
 // RUN: printf '# 1 "t.h" 1 3\n  T&operator{(;Z\n' > %t.open.cpp
 // RUN: not lamvil++ -fno-clang -fsyntax-only %t.open.cpp 2>/dev/null
+// The variable that holds the members of an anonymous struct, which is invalid at namespace scope, has no name.
+namespace anonymous_member {
+static struct { float held; }; // expected-error {{anonymous}}
+void redeclares() { extern int held; } // expected-error {{of 'held'}}
+} // namespace anonymous_member

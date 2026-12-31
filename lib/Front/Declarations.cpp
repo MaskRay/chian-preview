@@ -375,7 +375,7 @@ static bool mergeInBlock(Unit &u, const Cx &cx, Var &v, const Var &made) {
   const QualType known = v.block_type() ? v.block_type() : v.type;
   const QualType composite = u.types.composite(known, made.type);
   if (!composite || !u.overloading.isSame(elementOf(known), elementOf(made.type)))
-    return cx.failTo(made.loc, "redeclaration of '" + std::string(v.name->name) + "' with a different type: '" +
+    return cx.failTo(made.loc, "redeclaration of '" + std::string(made.name->name) + "' with a different type: '" +
                                    u.print(made.type) + "' vs '" + u.print(known) + "'");
   if (!made.type->isArray() || made.type->is_unbounded)
     return true;
