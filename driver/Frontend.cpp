@@ -107,6 +107,8 @@ static bool isIgnored(std::string_view arg) {
       "-fno-exceptions",
       "-frtti",
       "-fno-rtti",
+      "-fsized-deallocation",
+      "-fno-sized-deallocation",
       "-funsigned-char",
       "-fsigned-char",
       "-pthread",
@@ -297,6 +299,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   bool omits_frame_pointer = true, omits_leaf_frame_pointer = false;
   // C has none without the option: only those of other languages that pass its functions.
   bool c_exceptions = false;
+  // Without an option: since C++14.
+  std::optional<bool> sized_deallocation;
   bool has_target = false, is_behind_source = false, is_silent = false;
   shown = ReturnType | HashWarnings;
   auto add_target = [&](std::string_view target, bool quoted) {
@@ -433,6 +437,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         parser.chained_comparisons = arg != "-Wparentheses";
       flag("-fexceptions", preprocessor.exceptions), flag("-fexceptions", c_exceptions);
       flag("-frtti", preprocessor.rtti);
+      if (arg.ends_with("sized-deallocation"))
+        sized_deallocation = arg == "-fsized-deallocation";
       flag("-fgnu89-inline", parser.gnu89_inline);
       flag("-fcommon", parser.common);
       flag("-fstrict-aliasing", lowering.strict_aliasing);
@@ -544,6 +550,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     preprocessor.exceptions = c_exceptions;
   predefine.exceptions = parser.exceptions = preprocessor.exceptions;
   predefine.rtti = parser.rtti = preprocessor.rtti;
+  predefine.sized_deallocation = parser.sized_deallocation =
+      is_cxx && sized_deallocation.value_or(lang.standard >= LangOptions::CXX14);
   predefine.unsigned_char = parser.unsigned_char, predefine.gnu89_inline = parser.gnu89_inline;
   preprocessor.predefines = predefinedMacros(predefine);
   if (is_cxx && !target.isMacOS())

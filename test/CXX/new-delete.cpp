@@ -1,5 +1,7 @@
 // Memory, moves, implicit members and classes in functions, against clang.
 // RUN: %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS="-std=c++11 -fsized-deallocation" %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS="-std=c++17 -fno-sized-deallocation" %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 struct T { static int live; int id; T() : id(++live) { printf("T%d\n", id); } T(int i) : id(i) { ++live; } ~T() { printf("~T%d\n", id); --live; } };
 int T::live;
@@ -11,6 +13,9 @@ Mv mk() { Mv m; return m; }
 struct Arr { T t[2]; int k = 4; };
 template <class X> struct Unused {};
 struct Outer { struct Inner { int f() { return 42 + K; } }; enum { K = 3 }; Inner in; typedef int I; I g() { Inner i; return i.f() + in.f(); } mutable int mu = 1; void bump() const { ++mu; } };
+#ifdef __cpp_sized_deallocation
+long sized_deallocation = __cpp_sized_deallocation;
+#endif
 int main() {
   T *t = new T; T *u = new T[3]; int n = 2; T *w = new T[n];
   printf("live %d\n", T::live);

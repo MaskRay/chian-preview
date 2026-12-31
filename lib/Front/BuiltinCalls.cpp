@@ -101,7 +101,7 @@ void Builtins::declareOperatorsNew() {
   for (bool is_array : {false, true}) {
     declareAllocation(Tok::New, is_array, one);
     declareAllocation(Tok::Delete, is_array, freed);
-    if (u.since(LangOptions::CXX14))
+    if (u.options.sized_deallocation)
       declareAllocation(Tok::Delete, is_array, sized);
   }
 }
@@ -127,7 +127,8 @@ void Builtins::declareAlignedAllocations(QualType alignment) {
   for (bool is_array : {false, true}) {
     declare_one(Tok::New, is_array, one);
     declare_one(Tok::Delete, is_array, freed);
-    declare_one(Tok::Delete, is_array, sized);
+    if (u.options.sized_deallocation)
+      declare_one(Tok::Delete, is_array, sized);
   }
 }
 

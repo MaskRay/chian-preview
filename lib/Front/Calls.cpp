@@ -476,8 +476,8 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
   SmallVector<Decl *> found;
   const bool is_member = findAllocation(cx, is_global ? QualType() : type, name, found, loc);
   const bool wants_size = is_member ? is_frame
-                                    : u.nodes.tryComplete(type) && !type->isVoid() && u.since(LangOptions::CXX14) &&
-                                          u.options.sized_deallocation && (!is_array || cookieSize(cx, type));
+                                    : u.options.sized_deallocation && u.nodes.tryComplete(type) && !type->isVoid() &&
+                                          (!is_array || cookieSize(cx, type));
   Function *best = nullptr;
   int best_score = -1;
   bool is_optional = false;
@@ -739,7 +739,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   // delete(p, size) frees what new without arguments allocates, unless the class also has delete(p).
   if (const Function *f = info.free; f && is_placement && f->type->params.size() == 2 && !f->type->is_variadic &&
                                      u.overloading.isSame(f->type->params[1], u.types.sizeType())) {
-    bool has_plain = !f->parent && (!u.since(LangOptions::CXX14) || !u.options.sized_deallocation);
+    bool has_plain = !f->parent && !u.options.sized_deallocation;
     SmallVector<Decl *> others;
     if (f->parent)
       u.lookup.ownMembers(classOf(*f->parent), f->name, others);

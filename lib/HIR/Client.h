@@ -26,8 +26,8 @@ struct ParserOptions {
   bool chained_comparisons = false;
   // The client gets the used functions that another file defines too.
   bool inline_definitions = false;
-  // C++14: operator delete gets the size.
-  bool sized_deallocation = true;
+  // The global operator delete gets the size.
+  bool sized_deallocation = false;
   bool rtti = true, exceptions = true;
   // Signed arithmetic that overflows is no error.
   bool wrapv = false;

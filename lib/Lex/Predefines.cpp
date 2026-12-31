@@ -658,7 +658,6 @@ __cpp_binary_literals 201304L
 __cpp_decltype_auto 201304L
 __cpp_digit_separators 201309L
 __cpp_return_type_deduction 201304L
-__cpp_sized_deallocation 201309L
 __cpp_variable_templates 201304L
 )"},
 {0x8, R"(__UINT64_FMTB__ "lB"
@@ -774,6 +773,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__cpp_exceptions 199711L");
   if (is_cxx && o.rtti)
     define("__GXX_RTTI 1"), define("__cpp_rtti 199711L");
+  if (o.sized_deallocation)
+    define("__cpp_sized_deallocation 201309L");
   if (o.unsigned_char)
     define("__CHAR_UNSIGNED__ 1");
   if (o.pthread)
