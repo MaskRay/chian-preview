@@ -79,7 +79,9 @@ static bool isLinkerOption(std::string_view arg) {
 static bool isIgnored(std::string_view arg) {
   if (startsWithOneOf(arg, {"-W", "-g", "-R", "-Qunused", "-fdiagnostics", "-fno-diagnostics", "-fcolor", "-fno-color",
                             "-mtune=", "--target=", "-mmacosx-version-min=", "-mmacos-version-min=", "-pedantic", "-O",
-                            "-M", "-fno-sanitize", "-fexcess-precision="}))
+                            "-M", "-fno-sanitize", "-fexcess-precision=", "-ftemplate-backtrace-limit=",
+                            "-fmacro-backtrace-limit=", "-fconstexpr-backtrace-limit=",
+                            "-fcaret-diagnostics-max-lines=", "-fspell-checking-limit="}))
     return true;
   static constexpr std::string_view names[] = {
       "-c",
@@ -144,6 +146,8 @@ static bool isIgnored(std::string_view arg) {
       // What clang does without them.
       "-fdelete-null-pointer-checks",
       "-felide-constructors",
+      "-felide-type",
+      "-fno-elide-type",
       "-finline",
       "-fno-fast-math",
       "-fno-finite-math-only",

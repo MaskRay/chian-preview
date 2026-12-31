@@ -76,6 +76,9 @@
 // RUN: lamvil -fno-clang --target=arm64-apple-macosx15 -stdlib=libc++ -c a.c
 // What turns sanitizers off asks for nothing.
 // RUN: lamvil -fno-clang -c a.c -fno-sanitize=all -fno-sanitize-recover=all -fno-sanitize-trap -fno-diagnostics-color
+// Limits on what diagnostics show.
+// RUN: lamvil -fno-clang -c a.c -ftemplate-backtrace-limit=0 -fmacro-backtrace-limit=0 -fconstexpr-backtrace-limit=0 \
+// RUN:   -fcaret-diagnostics-max-lines=1 -fspell-checking-limit=0 -fno-elide-type
 // Objects from C ask for no executable stack as it is.
 // RUN: lamvil -fno-clang -c a.c -Wa,--noexecstack
 
