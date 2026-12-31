@@ -420,7 +420,7 @@ NameTree *Parser::readName(NameUse use) {
       bool is_unknown = false;
       n->is_type_of_pattern = namesType(findInTree(*r.tree, n->id, want, in, is_unknown, /*with_members=*/true));
     }
-    const bool is_open = r.kind == ScopeRef::Dependent || (is_qualified && may_be_in_base);
+    const bool is_open = r.kind == ScopeRef::Dependent || (is_qualified ? may_be_in_base : local != nullptr);
     if (n->symbol && n->symbol->kind == SymbolKind::Invalid)
       return use == NameUse::Expression && skipInvalidName(*n) ? n : failSilently();
     if (n->symbol && !n->in())

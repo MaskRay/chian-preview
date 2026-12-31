@@ -323,6 +323,8 @@ struct NameTree {
   // No symbol, but the template of the instance that a function makes has a type with the name.
   bool is_type_of_pattern : 1 = false;
   bool is_array_operator : 1 = false;
+  // Only the class local_class can have it, as no arguments follow.
+  bool is_member_or_missing : 1 = false;
   FunctionKind function_kind = FunctionKind::Plain;
   Tok op = Tok::Eof;
   // Null for the scope of "::x", see is_global. Constructors, conversions and operators have names as "{ctor}",

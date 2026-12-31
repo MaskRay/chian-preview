@@ -962,7 +962,7 @@ NodeId Operators::name(const Cx &cx, const NameTree &n, SourceLoc loc) {
   }
   if (u.isBroken(n.id))
     return cx.follow(loc, {});
-  if (n.isQualified())
+  if (n.isQualified() || n.is_member_or_missing)
     return cx.fail(loc, "use of undeclared identifier '" + std::string(word) + "'");
   // An explicit specialization of the enumeration need not have it.
   if (const Symbol *const s = n.symbol; s && s->kind == SymbolKind::Enumerator && s->scope->kind == Scope::Class)

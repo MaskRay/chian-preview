@@ -113,6 +113,8 @@ QualType Types::ofName(const Cx &cx, const NameTree &n) {
       return cx.follow(loc, {}), QualType();
     if (!d && !cx.failed() && scope && Lookup::hasNoMembers(scope))
       return u.lookup.failScope(cx, n, scope), QualType();
+    if (!d && !cx.failed() && !n.isQualified() && n.local_class())
+      return cx.fail(loc, "use of undeclared identifier " + word()), QualType();
     if (!d && !cx.failed())
       cx.follow(loc,
                 std::string("no ") + (n.op == Tok::Eof ? "type" : spelling(n.op)) + " named " + word() +

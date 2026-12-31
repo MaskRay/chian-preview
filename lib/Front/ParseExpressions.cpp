@@ -37,8 +37,8 @@ bool Parser::hasKnownType(const ExprTree &e) const {
 
 // Nothing has the name, whatever the arguments of templates are. In a call the types of the arguments may know it.
 static bool isUndeclared(const NameTree &n) {
-  return !n.symbol && !(n.isQualified() ? n.mask : n.mask & ~UsesFrame) && n.function_kind == FunctionKind::Plain &&
-         !n.id->builtin && n.id->name != "__null";
+  return !n.symbol && !n.local_class() && !(n.isQualified() ? n.mask : n.mask & ~UsesFrame) &&
+         n.function_kind == FunctionKind::Plain && !n.id->builtin && n.id->name != "__null";
 }
 
 // Whether it is a number, a pointer to characters or null in all instances, for the operands that are easy to tell. As
@@ -1274,6 +1274,7 @@ ExprTree *Parser::parsePrimary() {
         return fail(word, message);
       return note(word, message) ? invalidTree(first) : nullptr;
     }
+    n->is_member_or_missing = !at(Tok::LParen) && !n->symbol && n->local_class();
     ExprTree *e = exprTree(ExprKind::Name, first);
     e->name = n, e->mask = n->mask;
     e->extent.at = n->extent.at;
