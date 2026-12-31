@@ -103,6 +103,34 @@ template <class T> struct Own { enum { n = 2 }; T a; decltype(a) b[n]; };
 static_assert(__is_same(decltype(Own{1, {2, 3}}), Own<int>));
 }
 
+// The guides of the program take what the alias says about their parameters.
+namespace guides_for_aliases {
+template <class... T> struct A { A(...) {} };
+template <class T> A(T) -> A<T>;
+template <class T, class U> A(T, U) -> A<U, T>;
+template <class T, class U> A(T, U, U) -> A<T, U>;
+template <class T> using Constant = A<const T>;
+template <class T> using IntAnd = A<int, T>;
+template <class T> using Pointer = A<T *>;
+static_assert(__is_same(decltype(Constant(1)), A<const int>));
+static_assert(__is_same(decltype(IntAnd('c', 1.5)), A<int, char>));
+static_assert(__is_same(decltype(IntAnd(2.5, 1L, 1L)), A<int, long>));
+static_assert(__is_same(decltype(Pointer(new int)), A<int *>));
+template <class T> concept Deduces = requires(T t) { Pointer(t); };
+static_assert(!Deduces<int>);
+template <class... T> struct P { P(...) {} };
+template <class... T> P(T...) -> P<T...>;
+template <class... T> using Constants = P<const T...>;
+template <class... T> using IntAndMore = P<int, T...>;
+static_assert(__is_same(decltype(Constants(1, 'c')), P<const int, const char>));
+static_assert(__is_same(decltype(IntAndMore('c', 1L, 2)), P<int, long, int>));
+// These say nothing about the parameter of the alias.
+template <class T> struct N { N(...) {} };
+template <class T> N(T) -> N<int>;
+template <class T> using Same = N<T>;
+static_assert(__is_same(decltype(Same('c')), N<int>));
+}
+
 int main() {
   WithInt a(1.5, 2.9), b = a;
   auto *p = new WithInt{'x', 7L == 7};

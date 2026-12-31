@@ -520,7 +520,8 @@ ArgList Templates::ownArgs(const Tmpl &t) {
   return args;
 }
 
-Fn *Templates::flatFunction(const Cx &outer, Tmpl &t, std::vector<TemplateParam> &params) {
+Fn *Templates::flatFunction(const Cx &outer, Tmpl &t, std::vector<TemplateParam> &params,
+                            std::span<const TemplateArg> known) {
   Env own{Env::Args};
   own.depth = depthOf(t), own.outer = t.env;
   own.open = (t.env ? t.env->open : 0) | listAt(own.depth);
@@ -528,6 +529,13 @@ Fn *Templates::flatFunction(const Cx &outer, Tmpl &t, std::vector<TemplateParam>
   Cx cx;
   if (!enter(outer, t, &env, cx) || !addParams(cx, t.tree->params, env, 0, params.size(), params))
     return nullptr;
+  if (!known.empty()) {
+    ArgList args(env.args.begin(), env.args.end());
+    for (size_t i = 0; i != args.size(); ++i)
+      if (known[i].kind != TemplateArg::None)
+        args[i] = known[i];
+    env.args = u.arena.copy(std::span<const TemplateArg>(args));
+  }
   auto *f = as<Fn>(u.decls.create(cx, *t.tree->pattern, &env, t.scope));
   return f && u.decls.typed(*f) ? f : nullptr;
 }

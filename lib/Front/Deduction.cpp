@@ -630,9 +630,7 @@ ArgList Deducer::found(size_t first, size_t count) const {
   return args;
 }
 
-// The function with what was deduced and the default arguments, or null.
-// `args`: of a call, if they have to fit the parameters that depend on nothing after the constraints are checked.
-static Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const NodeId> args = {}) {
+Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const NodeId> args) {
   for (size_t i = 0; i != d.params.size(); ++i)
     if (!d.isComplete(i) ||
         (!d.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None && !u.templates.hasDefault(t, i)))

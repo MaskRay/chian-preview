@@ -392,6 +392,57 @@ static bool isInstanceOf(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, QualT
   return own && own->canonical == type->canonical;
 }
 
+// [over.match.class.deduct]/3: the function of a guide of the program for the alias `t` of `pattern`, whose arguments
+// the parameters take: A(T) -> A<T> has the parameter const T for "template <class T> using L = A<const T>".
+// False if the arguments do not tell those of the alias.
+static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl &guide, std::span<const NodeId> args,
+                         SourceLoc loc, Fn *&result) {
+  const QualType made = guide.function->type.element();
+  const std::span<const TemplateArg> made_args =
+      made->isRecord() && made->record->instance ? made->record->instance->args : made->args;
+  Deducer given(u, cx, guide.params);
+  given.is_ordering = true;
+  given.matchList(made_args, pattern->args);
+  // Of A<const T...>, the last element of a pack is an expansion again.
+  std::span<const TemplateArg> last = pattern->args;
+  while (!last.empty() && last.back().kind == TemplateArg::Pack)
+    last = {last.back().pack, last.back().count};
+  const bool has_expansion = !last.empty() && last.back().is_expansion;
+  std::vector<bool> is_known;
+  for (size_t i = 0; i != guide.params.size(); ++i) {
+    std::vector<TemplateArg> &pack = given.slots[i].pack;
+    is_known.push_back(guide.params[i].is_pack ? given.slots[i].is_pack_known || !pack.empty()
+                                               : given.slots[i].arg.kind != TemplateArg::None);
+    if (has_expansion && !pack.empty()) {
+      if (pack.back().kind == TemplateArg::Type)
+        pack.back().type = u.types.packExpansion(pack.back().type);
+      pack.back().is_expansion = true;
+    }
+  }
+  ArgList known = given.found(0, guide.params.size());
+  for (size_t i = 0; i != known.size(); ++i)
+    if (!is_known[i])
+      known[i] = {};
+  const size_t count = t.params.size();
+  std::vector<TemplateParam> params(t.params.begin(), t.params.end());
+  Fn *const f = u.templates.flatFunction(cx, guide, params, known);
+  Deducer d(u, cx, params), own(u, cx, guide.params);
+  if (!f || !d.matchCall(*f, args))
+    return true;
+  for (size_t i = 0; i != count; ++i)
+    if (!d.isComplete(i) ||
+        (!params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None && !u.templates.hasDefault(t, i)))
+      return false;
+  const QualType type = u.templates.typeOf(cx, t, d.found(0, count), loc);
+  if (!type || !type->isRecord() || !type->record->instance || !own.matchList(made_args, type->record->instance->args))
+    return true;
+  for (size_t i = 0; i != known.size(); ++i)
+    if (!is_known[i])
+      own.slots[i] = d.slots[count + i];
+  result = finish(u, cx, own, guide, args);
+  return true;
+}
+
 // The class that a guide gives for the arguments; adds the function that would be called. `pattern`: what `t` stands
 // for.
 static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern, Tmpl &guide,
@@ -403,7 +454,9 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
   Fn *f = nullptr;
   QualType result;
   if (!guide.is_implicit_guide) {
-    f = u.deduction.call(cx, guide, {}, NodeId::None, args);
+    if (t.template_kind != Template::Alias || guide.params.empty() ||
+        !callForAlias(u, cx, t, pattern, guide, args, loc, f))
+      f = u.deduction.call(cx, guide, {}, NodeId::None, args);
     if (!f)
       return {};
     result = f->type.element();

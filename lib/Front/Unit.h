@@ -861,7 +861,7 @@ struct Templates : Part {
   // The parameters as arguments for a type: packs are expansions.
   ArgList ownArgs(const Tmpl &t);
   // The function of a template whose parameters follow `params` in one list. Null after an error.
-  Fn *flatFunction(const Cx &cx, Tmpl &t, std::vector<TemplateParam> &params);
+  Fn *flatFunction(const Cx &cx, Tmpl &t, std::vector<TemplateParam> &params, std::span<const TemplateArg> known = {});
   // The parameter in the declaration that has its default argument, or null.
   static const TemplateParamTree *defaultOf(const Tmpl &t, size_t param);
   bool hasDefault(const Tmpl &t, size_t param);

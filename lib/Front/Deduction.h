@@ -65,4 +65,8 @@ private:
   bool matchBound(const TemplateArg &p, const TemplateArg &a);
   bool matchBases(QualType p, const Record &r);
 };
+
+// The function with what was deduced and the default arguments, or null.
+// `args`: of a call, if they have to fit the parameters that depend on nothing after the constraints are checked.
+Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const NodeId> args = {});
 } // namespace lamvil::front
