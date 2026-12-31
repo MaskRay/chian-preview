@@ -75,6 +75,14 @@ template <class T> void Outside<T>::f() {}
 template <class T> void Outside<T>::In::g() {}
 template <class T> struct Count { static int n; };
 template <class T> int Count<T>::n = 8;
+// An explicit instantiation declaration counts, also if nothing names what qualifies its template.
+namespace deep::er {
+template <class T> struct Elsewhere { int get(); };
+template <class T> int Elsewhere<T>::get() { return 7; }
+using Short = Elsewhere<int>;
+extern template struct deep::er::Elsewhere<int>;
+}
 # 1 "user.h" 1
 template struct Outside<int>;
 template int Count<int>::n;
+int elsewhere(deep::er::Short s) { return s.get(); }

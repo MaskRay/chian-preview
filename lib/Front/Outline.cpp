@@ -54,7 +54,11 @@ bool Outliner::mayWait(const OutlineEntry &e, uint8_t *attributes) const {
   case OutlineEntry::Class:
     return e.is_template || !hasInlineVariable(e);
   case OutlineEntry::Instantiation:
-    return tokens[e.token].is(Tok::Extern);
+    // It waits under its first name, and nothing looks up a qualifier to reach what is behind that.
+    for (const Token *p = &tokens[e.token], *end = &tokens[e.end]; p != end; ++p)
+      if (p->is(Tok::Identifier) && p->ident == e.name)
+        return tokens[e.token].is(Tok::Extern) && !p[1].is(Tok::ColonColon);
+    return false;
   case OutlineEntry::Typedef:
   case OutlineEntry::Alias:
   case OutlineEntry::UsingName:
