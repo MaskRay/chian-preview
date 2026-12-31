@@ -115,6 +115,7 @@ enum : uint8_t {
   op_fbreg = 0x91,
   op_bregx = 0x92,
   op_piece = 0x93,
+  op_call_frame_cfa = 0x9c,
   op_implicit_value = 0x9e,
   op_stack_value = 0x9f,
   op_addrx = 0xa1,
@@ -514,7 +515,7 @@ void DebugInfoWriter::describeCode(uint32_t sequence) {
   number(at_high_pc, s.size);
   if (s.num_variables) {
     ByteWriter base;
-    base.u8(op_reg0 + (m.target.isAArch64() ? 29 : dwarf_rbp));
+    base.u8(s.has_cfa_places ? op_call_frame_cfa : op_reg0 + (m.target.isAArch64() ? 29 : dwarf_rbp));
     expression(at_frame_base, base);
   }
 }

@@ -9,7 +9,8 @@ namespace lamvil::mir {
 namespace {
 class X86Emitter final : public Emitter {
 public:
-  X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out);
+  X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out,
+             const RegisterMoves &moves);
 
 private:
   uint32_t chooseSaved(const RegUnits &used) override;
@@ -607,9 +608,14 @@ static RegUnits calleeSaved() {
 }
 
 X86Emitter::X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
-                       FunctionCode &out)
+                       FunctionCode &out, const RegisterMoves &moves)
     : Emitter(in, f, cfg, info, out, e,
-              {.callee_saved = calleeSaved(), .flags = X86::EFLAGS, .frame_align = 8, .aligns_loops = true}) {}
+              {.callee_saved = calleeSaved(),
+               .flags = X86::EFLAGS,
+               .frame_align = 8,
+               .aligns_loops = true,
+               .moves = moves,
+               .number = [](PhysReg r) { return r < X86::EFLAGS ? encodingOf(r) : NoReg; }}) {}
 
 uint32_t X86Emitter::chooseSaved(const RegUnits &used) {
   for (lamvil::Reg r : callee_saved)
@@ -622,6 +628,6 @@ uint32_t X86Emitter::chooseSaved(const RegUnits &used) {
 
 std::string X86Generator::emit(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
                                FunctionCode &out) const {
-  return X86Emitter(in, f, cfg, info, out).run();
+  return X86Emitter(in, f, cfg, info, out, traits.moves).run();
 }
 } // namespace lamvil::mir

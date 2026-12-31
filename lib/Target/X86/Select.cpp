@@ -56,7 +56,7 @@ void X86InstructionSelector::rematerialize(const Rematerialized &x) {
     copy(x.reg, use(lea(a)));
   };
   if (isFrameObject(x.v))
-    return emit(MOpcode::LEA64r, {definition(x.reg), mem(frameMem(frame_index[x.v], 0, 0))});
+    return emit(MOpcode::LEA64r, {definition(x.reg), mem(frameMem(frameIndex(x.v), 0, 0))});
   if (c == RegClass::VR128) {
     if (def.opc == Opcode::ConstUndef || def.opc == Opcode::ConstPoison)
       return has_freeze ? defineConstant(x.reg, {0, 0}) : emit(MOpcode::IMPLICIT_DEF, {definition(x.reg)});
@@ -381,7 +381,7 @@ void X86InstructionSelector::matchAddress(OpId p, MMem &a) {
     p = f->operand(p, 0);
   }
   if (isFrameObject(p)) {
-    a.base_kind = MMem::Frame, a.base = frame_index[p];
+    a.base_kind = MMem::Frame, a.base = frameIndex(p);
     return;
   }
   const Op &def = (*f)[p];

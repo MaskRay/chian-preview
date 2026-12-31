@@ -178,6 +178,7 @@ Operation *foldX86Operand(Operation &op, unsigned index, const ConstantAddress &
       fresh.operands[spec->tied_to]->c.tied_to = result->number;
   }
   insertBefore(op, fresh);
+  takePlace(fresh, op);
   op.results.clear();
   removeOperation(op);
   return &fresh;
@@ -461,8 +462,11 @@ void unfoldX86TiedReads(MIFunction &f, const Liveness &live) {
     insertBefore(*op, compute);
     // The state first, then what the register form has as well.
     op->results[0]->replaceAllUsesWith(*load.results[0]);
-    for (unsigned i = 0, e = compute.results.size(); i != e; ++i)
+    for (unsigned i = 0, e = compute.results.size(); i != e; ++i) {
       op->results[i + 1]->replaceAllUsesWith(*compute.results[i]);
+      f.addTwin(*op->results[i + 1], *compute.results[i], /*is_copy=*/false);
+    }
+    load.loc = op->loc, compute.loc = op->loc;
     removeOperation(*op);
   }
 }
@@ -513,6 +517,7 @@ Operation *foldX86Lea(Operation &op, unsigned index, const ConstantAddress &addr
     fresh.results[spec.index] = sum;
   }
   insertBefore(op, fresh);
+  takePlace(fresh, op);
   op.results.clear();
   removeOperation(op);
   return &fresh;

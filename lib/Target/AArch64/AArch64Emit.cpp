@@ -59,7 +59,8 @@ static const Instruction &instructionOf(MOpcode opc) {
 namespace {
 class AArch64Emitter final : public Emitter {
 public:
-  AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out);
+  AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out,
+                 const RegisterMoves &moves);
 
 private:
   uint32_t chooseSaved(const RegUnits &used) override;
@@ -697,9 +698,14 @@ static RegUnits calleeSaved() {
 }
 
 AArch64Emitter::AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
-                               FunctionCode &out)
+                               FunctionCode &out, const RegisterMoves &moves)
     : Emitter(in, f, cfg, info, out, e,
-              {.callee_saved = calleeSaved(), .flags = A64::NZCV, .frame_align = 16, .aligns_loops = false}) {
+              {.callee_saved = calleeSaved(),
+               .flags = A64::NZCV,
+               .frame_align = 16,
+               .aligns_loops = false,
+               .moves = moves,
+               .number = [](PhysReg r) { return r < A64::NZCV ? encodingOfA64(r) : NoReg; }}) {
   for (const Block *b : f.blocks)
     for (const Operation *op : b->operations)
       if (const std::optional<uint64_t> field = fieldOf(*op))
@@ -708,6 +714,6 @@ AArch64Emitter::AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo
 
 std::string AArch64Generator::emit(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
                                    FunctionCode &out) const {
-  return AArch64Emitter(in, f, cfg, info, out).run();
+  return AArch64Emitter(in, f, cfg, info, out, traits.moves).run();
 }
 } // namespace lamvil::mir

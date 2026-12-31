@@ -1,5 +1,6 @@
 //===- InstructionSelector.cpp - Values, control flow and calls for -O2 ---===//
 #include "CodeGen/InstructionSelector.h"
+#include "CodeGen/VariablePlaces.h"
 
 namespace lamvil {
 //===----------------------------------------------------------------------===//
@@ -580,6 +581,11 @@ void InstructionSelector::emitPhis(BlockId b) {
   }
 }
 
+void InstructionSelector::addRecords(uint32_t list) {
+  if (out->has_value_records && list != ~0u)
+    record_lists.push({list, groups.size() - 1});
+}
+
 void InstructionSelector::selectBlock(BlockId b) {
   uint32_t number = block_of[b], writes = 0, num_blocks = out->blocks.size();
   for (OpId op : f->ops(b)) {
@@ -603,8 +609,11 @@ void InstructionSelector::selectBlock(BlockId b) {
   selectTerminator(root);
   endBlock();
   groups.push({0, 0});
-  for (OpId op = f->prev(root); op != OpId::None && (*f)[op].opc != Opcode::Phi && !failed(); op = f->prev(op)) {
+  record_lists.clear();
+  OpId op = f->prev(root);
+  for (; op != OpId::None && (*f)[op].opc != Opcode::Phi && !failed(); op = f->prev(op)) {
     const Op &def = (*f)[op];
+    addRecords(f->recordsAfter(op));
     if (is_done[op] || isFrameObject(op) || (!isRequested(op) && isRemovable(m, def)))
       continue;
     root = op;
@@ -614,6 +623,9 @@ void InstructionSelector::selectBlock(BlockId b) {
     selectOp(op);
     endBlock();
   }
+  for (; op != OpId::None; op = f->prev(op))
+    addRecords(f->recordsAfter(op));
+  addRecords(f->recordsAt(b));
   if (b == BlockId(0)) {
     loc = 0;
     current_group = groups.size();
@@ -630,6 +642,11 @@ void InstructionSelector::selectBlock(BlockId b) {
   for (uint32_t g = groups.size(); g--;) {
     // The debug location is that of the first user.
     loc = groups[g].count ? out->insts[groups[g].first].loc : 0;
+    for (; !record_lists.empty() && record_lists.back().group == g; record_lists.pop())
+      f->forEachRecord(record_lists.back().list, [&](const DebugRecord &r) {
+        body_insts.push(out->insts.size());
+        emit(MOpcode::DBG_VALUE, {imm(&r - f->allRecords().data()), use(no_mreg)});
+      });
     for (; next != remats.end() && next->group == g; ++next) {
       uint32_t at = out->insts.size();
       rematerialize(*next);
@@ -672,7 +689,15 @@ void InstructionSelector::finish() {
     }
     for (uint32_t j = 0; j != bodies[b].count; ++j) {
       uint32_t i = body_insts[bodies[b].first + j];
-      if (out->insts[i].opc == MOpcode::SUBREG_TO_REG) {
+      if (out->insts[i].opc == MOpcode::DBG_VALUE) {
+        // All registers are known by now.
+        MOperand *x = &out->operands[out->insts[i].first_operand];
+        const DebugRecord &r = f->allRecords()[x[0].imm];
+        if (const uint64_t size = bytesOfValue(*f, m, r))
+          if (const Part value = resolve(r.value); !typeOf(value.v).in_memory)
+            if (const MReg reg = regOf(value.v, value.part); reg && (size <= 8 || classOf(reg) == RegClass::VR128))
+              x[1].index = reg;
+      } else if (out->insts[i].opc == MOpcode::SUBREG_TO_REG) {
         MOperand &x = out->operands[out->insts[i].first_operand + 1];
         MOpcode opc = def_of[x.index - first_virtual];
         if (opc == MOpcode::COPY || opc == MOpcode::PHI || opc == MOpcode::IMPLICIT_DEF || opc == MOpcode::ANYEXT) {
@@ -722,20 +747,22 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
   address_only.assign(f->numOps(), 0);
   division_of.assign(f->numOps(), OpId::None);
   is_done.assign(f->numOps(), false);
-  frame_index.assign(f->numOps(), ~0u);
+  out->frame_index.assign(f->numOps(), ~0u);
   num_shared = 0;
   sret_arg = OpId::None;
   weights.compute(*f, m);
 
   const ABIInfo &abi = m.abis[info->abi];
   out->module = &m;
+  out->source = f->allRecords().empty() ? nullptr : f;
+  out->has_value_records = needsValueEvents(*f);
   out->is_vararg = abi.is_vararg;
   for (uint32_t a = 0; a != std::min(f->num_args, abi.num_params); ++a)
     if (m.params[abi.first_param + a].is_sret)
       sret_arg = OpId(a);
   for (const ABIPart &p : argsOf(sig))
     if (p.is_byval)
-      frame_index[OpId(p.value)] = out->frame.push(
+      out->frame_index[OpId(p.value)] = out->frame.push(
           {.size = p.size, .align = uint8_t(p.stack_offset % 16 ? 3 : 4), .is_fixed = true, .offset = p.stack_offset});
   for (OpId op : f->ops(BlockId(0))) {
     const Op &def = (*f)[op];
@@ -745,7 +772,7 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
     uint64_t bytes = m.types[TypeId(def.extra)].size;
     if (count > 1u << 28 || bytes > 1u << 28 || count * bytes > 1u << 28)
       return "alloca size";
-    frame_index[op] = frameObject(std::max<uint64_t>(count * bytes, 1), def.flags & AlignMask);
+    out->frame_index[op] = frameObject(std::max<uint64_t>(count * bytes, 1), def.flags & AlignMask);
   }
   // Known before the first block is compiled, which is the last one.
   has_freeze = false;

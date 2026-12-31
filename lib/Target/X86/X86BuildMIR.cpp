@@ -122,6 +122,7 @@ bool X86MIRBuilder::buildZeroExtendedCondition(std::span<const MOperand> operand
     op->loc = set->loc;
   }
   byte->replaceAllUsesWith(*wide.results[0]);
+  f.addTwin(*byte, *wide.results[0], /*is_copy=*/false);
   for (const MOperand &x : operands.first(2))
     define(x, *wide.results[0]);
   return true;

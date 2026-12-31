@@ -1794,7 +1794,7 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
   case Intrinsic::LifetimeEnd:
     if (OpId p = opOf(args.back()); isFrameObject(p))
       emit(call.kind == Intrinsic::LifetimeStart ? MOpcode::LIFETIME_START : MOpcode::LIFETIME_END,
-           {{.kind = MOperand::FrameObject, .index = frame_index[p]}});
+           {{.kind = MOperand::FrameObject, .index = frameIndex(p)}});
     return;
   case Intrinsic::DoNothing:
   case Intrinsic::Assume:

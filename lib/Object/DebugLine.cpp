@@ -43,6 +43,7 @@ void ElfObjectWriter::addLines(const FunctionInfo &info, uint32_t text, uint64_t
     return;
   LineSequence s{
       text, code.bytes.size(), offset, info.subprogram, rows.size(), 0, 0, variables.size(), code.variables.size()};
+  s.has_cfa_places = code.has_cfa_places;
   call_numbers.assign(f.inlined_calls.size(), 0);
   for (VariablePlace v : code.variables) {
     uint32_t &loc = v.variable.loc;

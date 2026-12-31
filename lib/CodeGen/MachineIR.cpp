@@ -9,6 +9,7 @@ void MFunction::clear() {
   frame.clear(), constants.clear(), jump_tables.clear(), table_blocks.clear(), live_ins.clear();
   has_calls = has_dynamic_stack = has_tail_calls = is_vararg = false;
   recursive_symbol = ~0u;
+  source = nullptr;
 }
 
 const char *getName(MOpcode opc) {

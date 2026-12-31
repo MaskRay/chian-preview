@@ -287,7 +287,10 @@ struct Allocator {
     Value *original = v ? origins.lookup(v) : nullptr;
     return original ? original : v;
   }
-  void standIn(Value *v, Value *original) { origins[v] = original; }
+  void standIn(Value *v, Value *original) {
+    origins[v] = original;
+    f.addTwin(*v, *original, /*is_copy=*/true);
+  }
   bool isModeled(unsigned reg) const { return is_contained(unallocatable_modeled, reg); }
   RegUnits units(unsigned reg) const { return getUnits(reg); }
   bool clobbered(const RegUnits &units, unsigned reg) const { return units.intersects(getUnits(reg)); }

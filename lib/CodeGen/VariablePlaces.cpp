@@ -23,19 +23,15 @@ static uint64_t bytesNeeded(const Func &f, const ModuleInfo &m, const DebugRecor
                            : m.debug_entries[f.instance(r.instance).variable].extra;
 }
 
-bool needsValueEvents(const Func &f) {
-  return std::ranges::any_of(f.allRecords(), [](const DebugRecord &r) { return !r.is_erased && !r.is_address; });
+uint64_t bytesOfValue(const Func &f, const ModuleInfo &m, const DebugRecord &r) {
+  if (r.is_erased || r.is_address || r.value == OpId::None || isConstant(f[r.value].opc))
+    return 0;
+  const uint64_t size = bytesNeeded(f, m, r);
+  return m.types[f[r.value].type].bits >= 8 * size ? size : 0;
 }
 
-// Sets the elements of the ops that a register or a word can have for a variable.
-static void findRecordedValues(const Func &f, const ModuleInfo &m, OwnedVec<bool, OpId> &is_recorded) {
-  is_recorded.assign(f.numOps(), false);
-  for (const DebugRecord &r : f.allRecords()) {
-    if (r.is_erased || r.is_address || r.value == OpId::None || isConstant(f[r.value].opc))
-      continue;
-    const uint64_t size = bytesNeeded(f, m, r);
-    is_recorded[r.value] |= size && m.types[f[r.value].type].bits >= 8 * size;
-  }
+bool needsValueEvents(const Func &f) {
+  return std::ranges::any_of(f.allRecords(), [](const DebugRecord &r) { return !r.is_erased && !r.is_address; });
 }
 
 namespace {
@@ -145,6 +141,7 @@ class PlaceFinder {
   OwnedVec<ValueEvent> &events;
   const uint32_t code_size;
   const FrameAddressFn &frame_address;
+  const OwnedVec<OpId, OpId> &leaders;
   std::span<const CodeEvent> code_events;
   OwnedVec<VariablePlace> &places;
 
@@ -168,6 +165,8 @@ class PlaceFinder {
   OwnedVec<uint32_t> part_of;
   // By record: whether it has a knownPlace().
   OwnedVec<bool> is_fixed;
+  // By record: the name of its value in the events, or None if it has none.
+  OwnedVec<OpId> values;
   // By record: the next one with the same value, and by op the first one.
   OwnedVec<uint32_t> next_of_value;
   OwnedVec<uint32_t, OpId> records_of_value;
@@ -207,6 +206,12 @@ class PlaceFinder {
     update(part, offset);
   }
   bool hasValue(const ValueEvent &x) const { return x.value != OpId::None && is_recorded[x.value]; }
+  bool isSame(uint32_t record, uint32_t other) const {
+    const DebugRecord &a = f.allRecords()[record], &b = f.allRecords()[other];
+    return isSamePlace(a, b) ||
+           (values[record] != OpId::None && values[record] == values[other] && a.offset == b.offset &&
+            a.is_indirect == b.is_indirect && a.pointee_offset == b.pointee_offset);
+  }
   uint32_t callOf(uint32_t loc) const {
     return loc < Func::first_inlined_loc ? none : f.inlined_locs[loc - Func::first_inlined_loc].call;
   }
@@ -230,8 +235,8 @@ class PlaceFinder {
 
 public:
   PlaceFinder(const Func &f, const ModuleInfo &m, OwnedVec<ValueEvent> &events, uint32_t code_size,
-              const FrameAddressFn &frame_address, FunctionCode &code)
-      : f(f), m(m), events(events), code_size(code_size), frame_address(frame_address),
+              const FrameAddressFn &frame_address, FunctionCode &code, const OwnedVec<OpId, OpId> &leaders)
+      : f(f), m(m), events(events), code_size(code_size), frame_address(frame_address), leaders(leaders),
         code_events(code.events.begin(), code.events.size()), places(code.variables) {}
   void run();
 };
@@ -306,6 +311,8 @@ void PlaceFinder::findParts() {
   const std::span<const DebugRecord> records = f.allRecords();
   part_of.assign(records.size(), none);
   is_fixed.assign(records.size(), false);
+  values.assign(records.size(), OpId::None);
+  is_recorded.assign(f.numOps(), false);
   next_of_value.assign(records.size(), none);
   records_of_value.assign(f.numOps(), none);
   first_part.assign(f.numInstances(), none);
@@ -336,8 +343,13 @@ void PlaceFinder::findParts() {
       first_part[r.instance] = p;
     }
     part_of[i] = p;
-    if (r.value != OpId::None && is_recorded[r.value])
-      next_of_value[i] = std::exchange(records_of_value[r.value], i);
+    if (bytesOfValue(f, m, r)) {
+      const OpId v = leaders.empty() ? r.value : leaders[r.value];
+      if (v == OpId::None)
+        continue;
+      values[i] = v, is_recorded[v] = true;
+      next_of_value[i] = std::exchange(records_of_value[v], i);
+    }
   }
   for (uint32_t i = 0; i != f.numInstances(); ++i)
     for (uint32_t j = last[i]; j != none; j = previous[j])
@@ -402,12 +414,12 @@ void PlaceFinder::dropEvents() {
       used = (used & ~(uint64_t(1) << x.place)) | uint64_t(has_value) << x.place;
       break;
     case ValueEvent::Clobber:
-      if (!used)
+      if (!(used & ~uint64_t(uint32_t(x.place))))
         continue;
-      used = 0;
+      used &= uint32_t(x.place);
       break;
     case ValueEvent::Record:
-      if (part_of[x.place] == none)
+      if (part_of[x.place < 0 ? ~x.place : x.place] == none)
         continue;
       break;
     case ValueEvent::End:
@@ -484,12 +496,10 @@ void PlaceFinder::findPieces() {
 
 // The current state is that on another way to `p`.
 void PlaceFinder::flowTo(Piece &p) {
-  const std::span<const DebugRecord> records = f.allRecords();
   const uint32_t old = p.state;
   if (p.is_reached)
-    p.state = arrays.merge(old, state, [&](uint32_t i, uint32_t a, uint32_t b) {
-      return i >= firstRecord() && isSamePlace(records[a], records[b]);
-    });
+    p.state = arrays.merge(old, state,
+                           [&](uint32_t i, uint32_t a, uint32_t b) { return i >= firstRecord() && isSame(a, b); });
   else
     p.state = state, arrays.share();
   p.is_changed |= !p.is_reached || p.state != old;
@@ -594,19 +604,17 @@ void PlaceFinder::update(uint32_t part, uint32_t offset) {
   const uint32_t record = recordOf(part);
   uint32_t place = none;
   if (record != none) {
-    const DebugRecord &r = f.allRecords()[record];
-    const bool is_same =
-        p.place != none && (record == p.placed_record || isSamePlace(r, f.allRecords()[p.placed_record]));
-    if (is_same && (p.place == fixed || arrays.get(state, p.place) == uint32_t(r.value)))
+    const uint32_t v = uint32_t(values[record]);
+    const bool is_same = p.place != none && (record == p.placed_record || isSame(record, p.placed_record));
+    if (is_same && (p.place == fixed || arrays.get(state, p.place) == v))
       return;
     if (is_fixed[record]) {
       place = fixed;
     } else {
       // The words come first: they are right for longer.
-      for (uint32_t link = holders_of[r.value]; link != none; link = holder_links[link].next)
+      for (uint32_t link = holders_of[OpId(v)]; link != none; link = holder_links[link].next)
         if (const uint32_t h = holder_links[link].holder;
-            arrays.get(state, h) == uint32_t(r.value) &&
-            (place == none || (place < num_registers && h >= num_registers)))
+            arrays.get(state, h) == v && (place == none || (place < num_registers && h >= num_registers)))
           place = h;
     }
   }
@@ -648,15 +656,19 @@ void PlaceFinder::apply(const ValueEvent &x) {
     setHolder(x.place, v, x.offset);
     break;
   case ValueEvent::Clobber:
-    arrays.forEachOfFirst(state, [&](uint32_t r) { setHolder(r, none, x.offset); });
+    arrays.forEachOfFirst(state, [&](uint32_t r) {
+      if (r >= 32 || !(uint32_t(x.place) >> r & 1))
+        setHolder(r, none, x.offset);
+    });
     break;
   case ValueEvent::Record: {
-    const DebugRecord &r = records[x.place];
+    const uint32_t i = x.place < 0 ? ~x.place : x.place;
+    const DebugRecord &r = records[i];
     for (uint32_t p = first_part[r.instance]; p != none; p = parts[p].next)
-      if (p != part_of[x.place] && overlap(records[parts[p].record], r))
+      if (p != part_of[i] && overlap(records[parts[p].record], r))
         setRecord(p, none, x.offset);
-    const bool is_known = is_fixed[x.place] || (r.value != OpId::None && holders_of[r.value] != none);
-    setRecord(part_of[x.place], is_known ? x.place : none, x.offset);
+    const bool is_known = x.place >= 0 && (is_fixed[i] || (values[i] != OpId::None && holders_of[values[i]] != none));
+    setRecord(part_of[i], is_known ? i : none, x.offset);
     break;
   }
   case ValueEvent::EndOfScope:
@@ -680,7 +692,6 @@ void PlaceFinder::run() {
           places.push(*place);
     return;
   }
-  findRecordedValues(f, m, is_recorded);
   findParts();
   if (parts.empty())
     return;
@@ -701,7 +712,7 @@ void PlaceFinder::run() {
 }
 
 void findVariablePlaces(const Func &f, const ModuleInfo &m, OwnedVec<ValueEvent> &events, uint32_t code_size,
-                        const FrameAddressFn &frame_address, FunctionCode &code) {
-  PlaceFinder(f, m, events, code_size, frame_address, code).run();
+                        const FrameAddressFn &frame_address, FunctionCode &code, const OwnedVec<OpId, OpId> &leaders) {
+  PlaceFinder(f, m, events, code_size, frame_address, code, leaders).run();
 }
 } // namespace lamvil

@@ -1,0 +1,117 @@
+//===- ValueLog.h - Which values the code has where -------------*- C++ -*-===//
+#pragma once
+
+#include "CodeGen/VariablePlaces.h"
+#include "Machine/Analysis.h"
+#include "Machine/TargetRegAlloc.h"
+
+namespace lamvil::mir {
+// Writes down where registers and spill slots get the values that debug records name, block by block as the code is
+// made. Does nothing if no record names a value.
+class ValueLog {
+  MIFunction &f;
+  const CFGInfo &cfg;
+  const RegisterMoves &moves;
+  const RegUnits callee_saved;
+  Reg (*const number)(PhysReg);
+
+  // By Value::id of the leader of twins.
+  struct Name {
+    // The op that events name, or None if no record needs the value.
+    OpId op = OpId::None;
+    // How many bytes records need.
+    uint8_t bytes = 0;
+    // Whether they need more than the 32 bits that a narrow twin has.
+    bool is_wide = false;
+    // The list of blocks that define a twin.
+    uint32_t first_block = ~0u;
+    // Block::number of the last one whose code so far defines a twin.
+    uint32_t seen_in = ~0u;
+  };
+  std::vector<Name> names;
+  struct BlockLink {
+    const Block *block;
+    uint32_t next;
+  };
+  std::vector<BlockLink> block_links;
+  // The events of each block while the code is made: `log`, and by Block::number slices of it.
+  OwnedVec<ValueEvent> log;
+  std::vector<Slice> slices;
+  const Block *current = nullptr;
+  // The records of the next operation that has any.
+  struct Pending {
+    const RecordPlace *place;
+    uint32_t instance;
+    bool is_done = false;
+  };
+  SmallVector<Pending, 8> pending;
+  size_t next_operation = 0;
+  // By Operation::id: the current block if its code is still to come there.
+  std::vector<uint32_t> block_of;
+  const Func *source = nullptr;
+  // What belongs behind the code.
+  OwnedVec<ValueEvent> without_code;
+  bool is_active = false;
+
+  void add(uint32_t offset, ValueEvent::KindTy kind, int32_t place = 0, OpId value = OpId::None) {
+    target().push({offset, kind, value, place});
+  }
+  OwnedVec<ValueEvent> &target() { return current ? log : events; }
+  const Name *nameOf(const Value &v) const;
+  bool isComputed(const Name &name) const;
+  bool isComputed(const RecordPlace &x) const { return x.value == ~0u || isComputed(names[f.leaderOf(x.value)]); }
+  void findPending();
+  // Adds the pending records that hold already.
+  void addRecords(uint32_t offset);
+  void define(ArrayRef<Value *> values, uint32_t offset);
+  std::span<const ValueEvent> eventsOf(const Block &b) const {
+    return log.slice(slices[b.number].begin, slices[b.number].size);
+  }
+
+public:
+  ValueLog(MIFunction &f, const CFGInfo &cfg, const RegisterMoves &moves, RegUnits callee_saved, Reg (*number)(PhysReg))
+      : f(f), cfg(cfg), moves(moves), callee_saved(callee_saved), number(number) {}
+
+  // In the order of the code.
+  OwnedVec<ValueEvent> events;
+  // See findVariablePlaces().
+  OwnedVec<OpId, OpId> leaders;
+  // Of objects by StackObject::id, from `frame_begin` on, which is relative to the base of the frame. Null if that is
+  // not known.
+  const std::vector<int32_t> *frame_offsets = nullptr;
+  int64_t frame_begin = 0;
+
+  bool isActive() const { return is_active; }
+  void start(const MFunction &in);
+
+  // While the code of a block is made.
+  void begin(const Block &b, uint32_t offset);
+  void before(const Operation &op, uint32_t offset);
+  void after(const Operation &op, uint32_t offset);
+  void leaveFrame(uint32_t offset);
+  void end(const Block &b, uint32_t offset);
+  void label(uint32_t n, uint32_t offset) {
+    if (is_active)
+      add(offset, ValueEvent::Label, n);
+  }
+  void jump(uint32_t n, uint32_t offset) {
+    if (is_active)
+      add(offset, ValueEvent::Jump, n);
+  }
+  // A block that has no code, behind all others.
+  void addWithoutCode(const Block &b, uint32_t offset);
+
+  // Then the events of each block in the order of the code: all of them,
+  void keep(const Block &b) {
+    for (const ValueEvent &x : eventsOf(b))
+      events.push(x);
+  }
+  // or those up to `offset`, with a jump to the others, which go behind the code. Returns where the block ends.
+  uint32_t split(const Block &b, uint32_t offset, uint32_t label);
+  // The code at `at` does what `b` does behind `offset`, but with other values: nothing is known of what changes there.
+  void forget(const Block &b, uint32_t offset, uint32_t at);
+  void endCode(uint32_t offset) { add(offset, ValueEvent::End); }
+  // The code has `size` bytes.
+  void finish(uint32_t size);
+};
+} // namespace lamvil::mir

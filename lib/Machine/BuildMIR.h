@@ -50,6 +50,8 @@ protected:
     current->operations.push_back(f.alloc, &op);
     op.parent = current;
     op.loc = loc;
+    if (in.has_value_records)
+      placeRecords(op);
     return op;
   }
   Block &addBlock() {
@@ -64,6 +66,9 @@ protected:
   Value &arbitraryState();
   // Behind all loads so far.
   Value &orderedState();
+
+  // Gives `op` the pending records if it is one that has an effect.
+  void placeRecords(Operation &op);
 
   Value *valueOf(const MOperand &x);
   void define(const MOperand &x, Value &v);
@@ -124,6 +129,9 @@ protected:
   StackObject *outgoing = nullptr;
   MReg outgoing_base = no_mreg;
   uint32_t invoke_pad = ~0u;
+  SmallVector<RecordPlace, 8> pending_records;
+  // The last operation with an effect.
+  const Operation *last_effect = nullptr;
 
   Value *frame_state = nullptr, *arbitrary_state = nullptr;
 };

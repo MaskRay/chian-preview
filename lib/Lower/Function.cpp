@@ -285,8 +285,7 @@ void FunctionLowering::prologue() {
 
 void FunctionLowering::recordVariable(const Variable &v) {
   const uint32_t entry = function_entry ? l.addDebugVariable(v, scope) : 0;
-  // The code generator of -O2 does not say where values are yet: its code only has the names.
-  if (l.options.opt_level >= 2 || block == BlockId::None)
+  if (block == BlockId::None)
     return;
   OpId slot = slotOf(v);
   const Op &def = f[slot];

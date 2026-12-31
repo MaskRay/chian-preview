@@ -1,6 +1,8 @@
 // Where variables are in optimized code: in registers, words of the frame, constants, addresses and pieces.
 // RUN: lamvil -fno-clang -g -O1 -c %s -o %t.o && llvm-dwarfdump --verify %t.o
 // RUN: llvm-dwarfdump --debug-info %t.o | FileCheck %s
+// RUN: lamvil -fno-clang -g -O2 -c %s -o %t2.o && llvm-dwarfdump --verify %t2.o
+// RUN: llvm-dwarfdump --debug-info %t2.o | FileCheck %s --check-prefix=O2
 struct pair {
   int x;
   long y;
@@ -42,6 +44,54 @@ int masked(unsigned x) {
   unsigned sum = (x | 0x100) + 1;
   g(5);
   return sum & 0xff;
+}
+long h(int);
+extern long big;
+int narrow(int c) {
+  long v;
+  if (c & 1)
+    v = big;
+  else
+    v = h(c);
+  g(c);
+  return (int)v + c;
+}
+extern volatile int sink;
+int ahead(int x, int y) {
+  int r = 1;
+  sink = 1;
+  sink = 2;
+  int t = x * y;
+  r = 7;
+  sink = 3;
+  return t + r;
+}
+extern volatile long clock;
+int spilled(int c, int *p) {
+  long v = clock, w = clock;
+  int a = p[0], b = p[1], d = p[2], e = p[3], j = p[4], h = p[5], i = p[6], k = p[7];
+  int r = g(c);
+  sink = r;
+  r += g(a) * b + d * e + j * h + i * k;
+  sink = r;
+  return r + (int)v + (int)w + a + b + d + e + j + h + i + k + c;
+}
+int ends(int c, int *a) {
+  int n = 1, m = 2;
+  if (c > 7) {
+    int t = a[c];
+    a[1] = t;
+    n = t + 4;
+    a[3] = n;
+    a[2] = 3;
+  } else if (c > 3) {
+    int t = a[c + 1];
+    a[1] = t;
+    m = t + 4;
+    a[3] = m;
+    a[2] = 3;
+  }
+  return g(5);
 }
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
@@ -88,3 +138,34 @@ int masked(unsigned x) {
 // CHECK:      DW_AT_name ("unread")
 // CHECK-NOT:  DW_AT_location
 // CHECK:      DW_TAG
+// Behind a call, an argument is where the function keeps it, until the epilogue takes the register away.
+// O2:      DW_AT_name ("f")
+// O2:      DW_AT_low_pc (0x[[#%.16x,F:]])
+// O2:      DW_AT_frame_base (DW_OP_call_frame_cfa)
+// O2:      DW_AT_name ("n")
+// O2:        [0x[[#F]], 0x{{.*}}): DW_OP_reg5 RDI
+// O2-NEXT:   DW_OP_reg3 RBX)
+// O2:      DW_AT_name ("behind")
+// O2:      DW_AT_name ("p")
+// O2:        [0x[[#%.16x,BEHIND:]], 0x[[#%.16x,CALL:]]): DW_OP_reg5 RDI
+// O2-NEXT:   [0x[[#CALL]], 0x[[#CALL+30]]): DW_OP_reg3 RBX)
+// O2:      DW_AT_name ("n")
+// O2:        [0x[[#BEHIND]], 0x[[#CALL]]): DW_OP_reg4 RSI)
+// A constant holds from the operation behind which the assignment is, not from the multiplication, which is earlier.
+// O2:      DW_AT_name ("ahead")
+// O2:      DW_AT_name ("r")
+// O2:        [0x{{.*}}, 0x[[#%.16x,THIRD:]]): DW_OP_implicit_value 0x4 0x01 0x00 0x00 0x00
+// O2-NEXT:   [0x[[#THIRD]], 0x[[#THIRD+7]]): DW_OP_implicit_value 0x4 0x07 0x00 0x00 0x00)
+// The frame has only the low half of `v`.
+// O2:      DW_AT_name ("spilled")
+// O2:      DW_AT_name ("v")
+// O2:      DW_AT_location (indexed
+// O2-NEXT:   DW_OP_reg3 RBX)
+// The two arms have the same end, in which one changes `n` and the other one `m`.
+// O2:      DW_AT_name ("ends")
+// O2:      DW_AT_name ("n")
+// O2:        [0x[[#%.16x,ENDS:]], 0x[[#%.16x,TAIL:]]): DW_OP_implicit_value 0x4 0x01 0x00 0x00 0x00)
+// O2:      DW_AT_name ("m")
+// O2:        [0x[[#ENDS]], 0x[[#TAIL]]): DW_OP_implicit_value 0x4 0x02 0x00 0x00 0x00)
+// O2:      DW_TAG_lexical_block
+// O2:        , 0x[[#TAIL+16]]))

@@ -115,6 +115,12 @@ struct MFunction : EHTables {
   // Physical registers with arguments.
   OwnedVec<Reg> live_ins;
   const ModuleInfo *module = nullptr;
+  // Null if there are no debug records.
+  const Func *source = nullptr;
+  // Whether debug records of `source` name values. Only then there are DBG_VALUEs.
+  bool has_value_records = false;
+  // By op of `source`: index in `frame` of the allocas of fixed size and byval arguments, or ~0.
+  OwnedVec<uint32_t, OpId> frame_index;
   // The symbol of __tls_get_addr, if there is a TLS_addr64.
   uint32_t tls_get_addr = 0;
   // The symbol of the function if it calls itself, or ~0.

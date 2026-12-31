@@ -564,6 +564,8 @@ Value *prepareX86FlagRematerialization(Value &flags) {
     insertBefore(op, load);
     insertBefore(op, compute);
     insertBefore(op, store);
+    load.loc = compute.loc = op.loc;
+    takePlace(store, op);
     op.results[0]->replaceAllUsesWith(*store.results[0]);
     flags.replaceAllUsesWith(*compute.results.back());
     removeOperation(op);
@@ -587,6 +589,9 @@ Value *prepareX86FlagRematerialization(Value &flags) {
   set_immediate(compare);
   if (arithmetic)
     op.results[1]->replaceAllUsesWith(*compare.results[0]);
+  if (arithmetic)
+    f.addTwin(*op.results[1], *compare.results[0], /*is_copy=*/false);
+  load.loc = compare.loc = op.loc;
   insertBefore(op, load);
   insertBefore(op, compare);
   op.results[0]->replaceAllUsesWith(*load.results[0]);

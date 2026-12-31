@@ -223,11 +223,15 @@ void Emitter::emitTerminator(Block &b, Block *next) {
     bool is_jump = op.name->shape == ControlFlow::Jump;
     if (is_jump) {
       Block &to = dest(0);
-      if (epilogue_owner[to.number] == &b)
+      if (epilogue_owner[to.number] == &b) {
+        values.label(epilogueLabel(to), buffer.offset());
         place(epilogueLabel(to));
-      else if (!onlyReturns(to) || cfg.frequencies.get(b) < cfg.frequencies.get(f.getEntry()) / 4)
+      } else if (!onlyReturns(to) || cfg.frequencies.get(b) < cfg.frequencies.get(f.getEntry()) / 4) {
+        values.jump(epilogueLabel(to), buffer.offset());
         return branchTo(always, epilogueLabel(to));
+      }
     }
+    values.leaveFrame(buffer.offset());
     emitEpilogue(op.name->opcode == MOpcode::RET || (is_jump && onlyReturns(dest(0))));
   }
   switch (op.name->shape) {
@@ -246,6 +250,8 @@ void Emitter::emitTerminator(Block &b, Block *next) {
     return emitExit(op);
   case ControlFlow::Invoke:
     emit(op);
+    values.jump(b.outs[1]->dest->number, buffer.offset());
+    values.after(op, buffer.offset());
     return jump(dest(0), next);
   default:
     return emit(op);
@@ -259,6 +265,7 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
     out.align = std::max<uint32_t>(out.align, alignment);
   }
   place(b.number);
+  values.begin(b, buffer.offset());
   const size_t first_branch = branches.size(), first_unit = units.size();
   current = &b;
   for (auto [number, n] : pads_at[b.number])
@@ -274,10 +281,18 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
   prepareBlock(b);
   for (next_op = 1; next_op != b.operations.size(); ++next_op) {
     units.push_back(buffer.offset());
-    emitNext(*b.operations[next_op - 1], *b.operations[next_op]);
+    const size_t first = next_op - 1;
+    values.before(*b.operations[first], buffer.offset());
+    emitNext(*b.operations[first], *b.operations[next_op]);
+    values.after(*b.operations[first], buffer.offset());
+    if (next_op - 1 != first)
+      values.before(*b.operations[next_op - 1], buffer.offset()),
+          values.after(*b.operations[next_op - 1], buffer.offset());
   }
   units.push_back(buffer.offset());
+  values.before(*b.operations.back(), buffer.offset());
   emitTerminator(b, next);
+  values.end(b, buffer.offset());
   addTail(b, next, first_branch, first_unit);
 }
 
@@ -533,6 +548,7 @@ void Emitter::finishCode() {
 
   uint32_t from = 0;
   size_t next_fixup = 0, next_event = 0;
+  size_t next_value_event = 0;
   auto copy_until = [&](uint32_t end) {
     uint32_t shift = out.bytes.size() - from;
     for (; next_fixup != buffer.fixups.size() && buffer.fixups[next_fixup].offset < end; ++next_fixup) {
@@ -542,6 +558,9 @@ void Emitter::finishCode() {
     // An event at the end is that of the branch there.
     for (; next_event != out.events.size() && out.events[next_event].offset <= end; ++next_event)
       out.events[next_event].offset += shift;
+    for (; next_value_event != values.events.size() && values.events[next_value_event].offset <= end;
+         ++next_value_event)
+      values.events[next_value_event].offset += shift;
     out.bytes.append(buffer.code.slice(from, end - from));
     from = end;
   };
@@ -566,6 +585,62 @@ void Emitter::finishCode() {
   }
 }
 
+//===----------------------------------------------------------------------===//
+// Where variables are
+//===----------------------------------------------------------------------===//
+
+// The offset of the object at `v` from the arguments on the stack, which are at the canonical frame address.
+std::optional<int64_t> Emitter::frameAddress(OpId v) const {
+  const Func &source = *in.source;
+  int64_t offset = 0;
+  for (; source[v].opc == Opcode::GEP && source[source.operand(v, 1)].opc == Opcode::ConstInt; v = source.operand(v, 0))
+    offset += source.constBits(source.operand(v, 1)) * source[v].extra;
+  const uint32_t i = in.frame_index[v];
+  if (i == ~0u)
+    return {};
+  if (in.frame[i].is_fixed)
+    return in.frame[i].offset + offset;
+  // The objects of the frame come first; those that nothing uses have no place.
+  if (!has_known_frame || !objects[i])
+    return {};
+  return values.frame_begin + object_offsets[i] + offset;
+}
+
+// Blocks that jumps pass by and blocks that end like others have no code of their own, but what they say about values
+// holds: it comes behind the code, between the jumps to them and from them.
+void Emitter::arrangeValueEvents() {
+  std::vector<const Tail *> tail_of(f.getNumBlockNumbers());
+  // By block: those that jump into its end.
+  std::vector<SmallVector<const Tail *, 2>> guests(f.getNumBlockNumbers());
+  for (const Tail &t : tails)
+    if (t.host)
+      tail_of[t.block->number] = &t, guests[t.host->block->number].push_back(&t);
+  uint32_t next_label = begins.size();
+  for (const Block *b : layout.order) {
+    const Tail *tail = tail_of[b->number];
+    auto &jumpers = guests[b->number];
+    if (!tail && jumpers.empty()) {
+      values.keep(*b);
+      continue;
+    }
+    auto label_of = [&](const Tail *t) { return branches[t->branch].to; };
+    std::ranges::sort(jumpers, {}, [&](const Tail *t) { return begins[label_of(t)]; });
+    const uint32_t cut = tail ? branches[tail->branch].offset : ~0u;
+    const uint32_t first = std::min(cut, jumpers.empty() ? ~0u : begins[label_of(jumpers[0])]);
+    const uint32_t end = values.split(*b, first, next_label++);
+    for (const Tail *t : jumpers) {
+      const uint32_t at = begins[label_of(t)];
+      values.label(label_of(t), at);
+      if (t == jumpers[0])
+        values.forget(*b, first, at);
+      values.forget(*t->block, branches[t->branch].offset, at);
+    }
+    if (tail)
+      values.jump(label_of(tail), cut);
+    values.endCode(tail ? cut : end);
+  }
+}
+
 std::string Emitter::run() {
   out.clear();
   unsigned num_blocks = f.getNumBlockNumbers();
@@ -576,6 +651,7 @@ std::string Emitter::run() {
   out.filters.append(in.filters.slice(0, in.filters.size()));
   out.constants.append(in.constants.slice(0, in.constants.size()));
 
+  values.start(in);
   findFrameUses();
   placeObjects();
   findSaveBlock();
@@ -586,6 +662,10 @@ std::string Emitter::run() {
           outgoing_before[edge->dest->number] = outgoingSize(*b);
   if (!failure.empty())
     return failure;
+  // After aligning the stack pointer, the distance is not known.
+  has_known_frame = !has_frame_pointer || frame_align <= 16;
+  values.frame_offsets = has_known_frame ? &object_offsets : nullptr;
+  values.frame_begin = -int64_t(above) - frame_size;
   findForwards();
   layout = layOutBlocks(f, cfg, forwards, in.recursive_symbol);
   findSharedEpilogues();
@@ -597,10 +677,23 @@ std::string Emitter::run() {
   for (size_t i = 0; i != order.size(); ++i)
     emitBlock(*order[i], i + 1 != order.size() ? order[i + 1] : nullptr,
               traits.aligns_loops ? layout.alignments[i] : 1);
+  if (values.isActive())
+    for (const Block *b : f.blocks)
+      if (forwards[b->number] != b)
+        values.addWithoutCode(*b, buffer.offset());
   mergeTails();
   if (!jump_blocks.empty())
     skipJumps();
+  if (values.isActive())
+    arrangeValueEvents();
   finishCode();
+  if (in.source) {
+    values.finish(out.bytes.size());
+    out.has_cfa_places = true;
+    findVariablePlaces(
+        *in.source, *in.module, values.events, out.bytes.size(), [&](OpId v) { return frameAddress(v); }, out,
+        values.leaders);
+  }
   return failure;
 }
 } // namespace lamvil::mir

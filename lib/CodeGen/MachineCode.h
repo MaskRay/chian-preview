@@ -76,7 +76,7 @@ enum : uint32_t { first_constant_symbol = 1u << 29, first_table_symbol = 2u << 2
 // Where a variable, or a part of it, is in a part of the code.
 struct VariablePlace {
   enum KindTy : uint8_t {
-    // The address at offset `place` from the frame pointer, and what is there.
+    // The address at offset `place` from the base of the frame, and what is there.
     FrameAddress,
     FrameWord,
     // Number `place`.
@@ -111,12 +111,14 @@ struct FunctionCode : EHTables {
   OwnedVec<VariablePlace> variables;
   // The largest alignment of an offset.
   uint32_t align = 1;
+  // Whether VariablePlace has offsets from the canonical frame address, not from the frame pointer.
+  bool has_cfa_places = false;
 
   void clear() {
     pads.clear(), actions.clear(), catch_types.clear(), filters.clear();
     bytes.clear(), fixups.clear(), events.clear();
     constants.clear(), jump_tables.clear(), table_targets.clear(), variables.clear();
-    align = 1;
+    align = 1, has_cfa_places = false;
   }
 };
 } // namespace lamvil

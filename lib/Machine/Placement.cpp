@@ -658,6 +658,8 @@ void Sinker::copyTo(Operation &op, ArrayRef<Site> sites) {
     visited.insert(&copy);
     for (Operand *use : s.second)
       use->set(copy.results[use->get()->number]);
+    for (unsigned i = 0, e = op.results.size(); i != e; ++i)
+      p.f.addTwin(*copy.results[i], *op.results[i], /*is_copy=*/false);
   }
 }
 
@@ -848,6 +850,7 @@ static void joinArbitraryArguments(Block &b) {
       }
     }
     argument->replaceAllUsesWith(leader);
+    b.getFunction().addTwin(*argument, leader, /*is_copy=*/false);
     removeBlockArgument(*argument);
     for (Operation *op : unread)
       removeOperation(*op);
@@ -860,8 +863,10 @@ static void joinArbitraryArguments(Block &b) {
 static bool mergeEqualArguments(MIFunction &f, const CSEPolicy &policy) {
   std::vector<std::pair<Value *, Value *>> leaders =
       equalArguments(f, [&](const Value &v) { return policy.getMoved(v); }, hasFixedArguments);
-  for (auto [argument, leader] : leaders)
+  for (auto [argument, leader] : leaders) {
     argument->replaceAllUsesWith(*leader);
+    f.addTwin(*argument, *leader, /*is_copy=*/false);
+  }
   for (auto &entry : leaders)
     removeBlockArgument(*entry.first);
   return !leaders.empty();

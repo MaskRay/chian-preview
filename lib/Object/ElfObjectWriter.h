@@ -64,6 +64,8 @@ private:
     uint32_t body_row;
     // Slice of variables.
     uint32_t first_variable, num_variables;
+    // FunctionCode::has_cfa_places.
+    bool has_cfa_places = false;
   };
   void addLines(const FunctionInfo &info, uint32_t text, uint64_t offset, const Func &f, const FunctionCode &code);
   uint32_t addInlinedCall(const Func &f, uint32_t call);

@@ -100,6 +100,5 @@ int f(struct list *restrict p, int n, int (*fn)(int, ...), struct { long a[4]; }
 // CHECK:      DW_TAG_enumeration_type
 // CHECK:      DW_AT_const_value (-1)
 
-// Passes do not keep the places of variables yet.
 // O2:     DW_AT_name ("inner")
-// O2-NOT: DW_OP_fbreg
+// O2:     DW_AT_location (DW_OP_fbreg

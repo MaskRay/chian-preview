@@ -196,6 +196,7 @@ add_library(lamvil-machine STATIC
   Machine/Scheduler.cpp
   Machine/SpillSlots.cpp
   Machine/TargetRegAlloc.cpp
+  Machine/ValueLog.cpp
   Machine/Verifier.cpp
   Target/CodeGenerator.cpp
   Target/RegisterClasses.cpp

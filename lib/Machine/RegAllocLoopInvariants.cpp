@@ -29,6 +29,7 @@ namespace {
 // block has none, which goes again if its edges all pass one value. Only the
 // blocks between the reads and the definitions are looked at.
 class Reconstruction {
+  const Value &variable;
   Constraint type;
   DenseMap<Block *, Value *> values;
   std::deque<Value *> pending, trivial;
@@ -43,7 +44,7 @@ class Reconstruction {
 
 public:
   // Type is that of the arguments made.
-  explicit Reconstruction(Constraint type) : type(type) {}
+  Reconstruction(const Value &variable, Constraint type) : variable(variable), type(type) {}
   void write(Block &b, Value &v) { values[&b] = canonical(&v); }
   Value &read(Block &b);
 };
@@ -65,6 +66,7 @@ Value *Reconstruction::readLocal(Block &b) {
   if (known)
     return known = canonical(known);
   Value &argument = b.addArgument(type);
+  b.getFunction().addTwin(argument, variable, /*is_copy=*/true);
   for (BlockEdge *edge : b.ins)
     while (edge->operands.size() < b.arguments.size())
       edge->addOperand();
@@ -145,6 +147,7 @@ static bool isFixed(const Operand &use) {
 // Have l read a copy of the definition of v made on the way in.
 static void rebuild(Value &v, const LoopTree &loops, const Loop &l, BlockEdge &entry, RegAllocTarget &target) {
   Value &clone = target.rematerialize(*entry.source->getTerminator(), v);
+  entry.source->getFunction().addTwin(clone, v, /*is_copy=*/true);
   for (Operand *use : getReads(v, loops, l))
     use->set(&clone);
   if (!v.hasUses())
@@ -163,12 +166,13 @@ static void splitAtHeaders(Value &v, const LoopTree &loops, ArrayRef<const Loop 
   SmallVector<Operand *, 16> uses;
   for (Operand &use : v.uses())
     uses.push_back(&use);
-  Reconstruction ssa(type);
+  Reconstruction ssa(v, type);
   ssa.write(*v.getBlock(), v);
   SmallVector<std::pair<const Loop *, Value *>, 4> arguments;
   for (const Loop *l : carriers) {
     Block &header = *l->getHeader();
     Value &argument = header.addArgument(type);
+    header.getFunction().addTwin(argument, v, /*is_copy=*/true);
     for (BlockEdge *edge : header.ins) {
       assert(edge->operands.size() == argument.number);
       edge->addOperand();

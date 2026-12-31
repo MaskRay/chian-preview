@@ -287,6 +287,9 @@ public:
   Property *props = nullptr;
   // Attachment::loc, or 0 for that of the operation in front.
   uint32_t loc = 0;
+  // Index in MIFunction::records of those in front of the operation, plus 1, or 0. Only one that has an effect or ends
+  // its block has any: none of those pass each other.
+  uint32_t records = 0;
   Operation(MIFunction &fn, unsigned id, const OperationName *name)
       : ValueProducer(OperationKind, fn), id(id), name(name) {}
   static bool classof(const ValueProducer *p) { return p->getKind() == OperationKind; }
@@ -312,6 +315,8 @@ void insertBefore(Operation &before, Operation &fresh);
 void insertAtEnd(Block &b, Operation &fresh);
 // Move op into b, in front of its terminator.
 void moveToEnd(Operation &op, Block &b);
+// Give fresh, which does what op did, the location and the debug records of op.
+void takePlace(Operation &fresh, Operation &op);
 // Take op, whose results nothing reads, out of its block and the use lists of
 // what it reads. It is detached for good: Parent stays null.
 void removeOperation(Operation &op);
@@ -554,6 +559,22 @@ enum : unsigned {
 };
 } // namespace FunctionProperty
 
+// A debug record that comes with an operation.
+struct RecordPlace {
+  // In Func::allRecords().
+  uint32_t record;
+  // Value::id of what it names, or ~0.
+  uint32_t value;
+  // Operation::id of the last operation in front of it in the block before scheduling, and of the last one there that
+  // can have records, or ~0. It holds from there on if its value is computed, and not later than at the operation that
+  // it comes with.
+  uint32_t after, after_effect;
+  // Whether that value has 32 bits, and those above are zero.
+  bool is_zero_extended;
+  // Whether the next one belongs to another operation.
+  bool is_last = false;
+};
+
 class MIFunction {
   unsigned num_block_numbers = 0;
   unsigned num_operation_ids = 0;
@@ -565,6 +586,18 @@ public:
   // Entry first, exit last.
   std::vector<Block *> blocks;
   unsigned num_stack_objects = 0;
+
+  // Whether debug records name values. If not, the vectors stay empty.
+  bool tracks_values = false;
+  std::vector<RecordPlace> records;
+  struct Twin {
+    // Value::id, or ~0 for none.
+    uint32_t id = ~0u;
+    // Whether the value is only a copy of the other one: that one's definition is where both are computed.
+    bool is_copy = false;
+  };
+  // By Value::id: one that is the same wherever both are there.
+  std::vector<Twin> twins;
 
   // By number.
   const char *const *const register_names;
@@ -587,6 +620,14 @@ public:
   Block &createBlock();
   // A detached operation with default properties.
   Operation &createOperation(const OperationName &name);
+  // The value v is the same as other.
+  void addTwin(const Value &v, const Value &other, bool is_copy);
+  // The one value that stands for all that are the same as `id`.
+  uint32_t leaderOf(uint32_t id) const {
+    while (id < twins.size() && twins[id].id != ~0u)
+      id = twins[id].id;
+    return id;
+  }
   // A detached copy of op that reads the same values.
   Operation &cloneOperation(const Operation &op);
   StackObject &createStackObject(uint64_t size, uint64_t alignment);

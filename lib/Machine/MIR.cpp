@@ -117,7 +117,13 @@ void moveToEnd(Operation &op, Block &b) {
   insertAtEnd(b, op);
 }
 
+void takePlace(Operation &fresh, Operation &op) {
+  fresh.loc = op.loc;
+  fresh.records = std::exchange(op.records, 0);
+}
+
 void removeOperation(Operation &op) {
+  assert(!op.records && "debug records are lost");
   unlink(op);
   for (Operand *o : op.operands)
     o->set(nullptr);
@@ -209,6 +215,15 @@ Operation &MIFunction::cloneOperation(const Operation &op) {
   for (Value *r : op.results)
     clone.addResult(r->type);
   return clone;
+}
+
+void MIFunction::addTwin(const Value &v, const Value &other, bool is_copy) {
+  if (!tracks_values)
+    return;
+  if (twins.size() <= v.id)
+    twins.resize(getNumValueIds());
+  if (twins[v.id].id == ~0u && leaderOf(other.id) != v.id)
+    twins[v.id] = {leaderOf(other.id), is_copy};
 }
 
 StackObject &MIFunction::createStackObject(uint64_t size, uint64_t alignment) {

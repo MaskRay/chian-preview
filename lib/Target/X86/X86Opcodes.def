@@ -302,6 +302,8 @@ X86OP(PREFETCHT0)
 
 X86OP(LIFETIME_START)
 X86OP(LIFETIME_END)
+// A debug record, by its number in Func::allRecords(), and the register of its value if it has one.
+X86OP(DBG_VALUE)
 
 // Not instructions. LAMVILOP(Name) is for those that LLVM does not have.
 X86OP(PHI)

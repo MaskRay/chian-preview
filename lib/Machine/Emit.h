@@ -3,6 +3,7 @@
 
 #include "Machine/Analysis.h"
 #include "Machine/Layout.h"
+#include "Machine/ValueLog.h"
 
 namespace lamvil::mir {
 class Emitter {
@@ -19,10 +20,14 @@ protected:
     uint32_t frame_align;
     // Whether loops start at multiples of 16 or 32 bytes.
     bool aligns_loops;
+    const RegisterMoves &moves;
+    // The number that the code generator has for a register.
+    Reg (*number)(PhysReg);
   };
   Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out,
           CodeBuffer &buffer, const Traits &traits)
-      : in(in), f(f), cfg(cfg), info(info), out(out), traits(traits), buffer(buffer), frame_align(traits.frame_align) {}
+      : in(in), f(f), cfg(cfg), info(info), out(out), traits(traits), buffer(buffer), frame_align(traits.frame_align),
+        values(f, cfg, traits.moves, traits.callee_saved, traits.number) {}
 
   static constexpr uint8_t always = 16;
   struct Branch {
@@ -110,6 +115,10 @@ protected:
   void mergeTails();
   void skipJumps();
 
+  // Where variables are.
+  void arrangeValueEvents();
+  std::optional<int64_t> frameAddress(OpId v) const;
+
   // Instructions.
   void event(CodeEvent::KindTy kind, int32_t value = 0, uint8_t reg = 0) {
     out.events.push({buffer.offset(), kind, reg, value});
@@ -144,8 +153,12 @@ protected:
   uint32_t above = 0;
   // Between the saved registers and the arguments of calls.
   uint32_t frame_size = 0;
+  // Whether the objects are at a known distance from the arguments.
+  bool has_known_frame = true;
   Block *save_block = nullptr;
   bool flags_live_across_blocks = false;
+
+  ValueLog values;
 
   // By Block::Number.
   std::vector<Block *> forwards;

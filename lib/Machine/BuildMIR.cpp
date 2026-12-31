@@ -25,6 +25,19 @@ Value &MIRBuilder::makeArbitrary(RegClass c) {
   return v;
 }
 
+void MIRBuilder::placeRecords(Operation &op) {
+  if (op.name->opcode == MOpcode::NONE || !(op.name->findSpec(OperandSpec::WriteState) ||
+                                            op.hasTrait(Trait::Terminator | Trait::Keep | Trait::SideEffects)))
+    return;
+  last_effect = &op;
+  if (pending_records.empty())
+    return;
+  op.records = f.records.size() + 1;
+  pending_records.back().is_last = true;
+  f.records.insert(f.records.end(), pending_records.begin(), pending_records.end());
+  pending_records.clear();
+}
+
 Value &MIRBuilder::frameState() {
   if (!frame_state)
     frame_state = &makeFrameState(f);
@@ -417,6 +430,14 @@ void MIRBuilder::build(const MInst &i) {
   case MOpcode::LIFETIME_START:
   case MOpcode::LIFETIME_END:
     return;
+  case MOpcode::DBG_VALUE: {
+    const Value *v = operands[1].index != no_mreg ? vregs[operands[1].index - first_virtual] : nullptr;
+    const ArrayRef<Operation *> before = current->operations;
+    pending_records.push_back({uint32_t(operands[0].imm), v ? v->id : ~0u, before.empty() ? ~0u : before.back()->id,
+                               last_effect && last_effect->parent == current ? last_effect->id : ~0u,
+                               v && v->type.sub_reg != sub_none});
+    return;
+  }
   case MOpcode::COPY:
     return buildCopy(operands);
   case MOpcode::ANYEXT:
@@ -559,6 +580,7 @@ void MIRBuilder::buildBlock(uint32_t b) {
   current = blocks[b];
   effect = current->arguments[0];
   loads.clear();
+  pending_records.clear();
   // The entry has the arguments of the function.
   if (b)
     std::fill(std::begin(phys), std::end(phys), nullptr);
@@ -596,6 +618,7 @@ void MIRBuilder::buildBlock(uint32_t b) {
 
 std::string MIRBuilder::run() {
   uint32_t num_blocks = in.blocks.size();
+  f.tracks_values = in.has_value_records;
   vregs.resize(in.vregs.size());
   blocks.resize(num_blocks);
   end_states.resize(num_blocks), end_stack_pointers.resize(num_blocks), stack_arguments.resize(num_blocks);

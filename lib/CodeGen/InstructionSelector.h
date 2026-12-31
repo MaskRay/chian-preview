@@ -79,7 +79,8 @@ protected:
   bool isZeroExtended(OpId v);
   bool isNonNegative(OpId v);
   std::optional<uint64_t> constInt(OpId v);
-  bool isFrameObject(OpId v) const { return uint32_t(v) < frame_index.size() && frame_index[v] != ~0u; }
+  uint32_t frameIndex(OpId v) const { return out->frame_index[v]; }
+  bool isFrameObject(OpId v) const { return uint32_t(v) < out->frame_index.size() && frameIndex(v) != ~0u; }
   // Makes `r`, which this op has just computed, a part of its result.
   void define(OpId op, MReg r, unsigned part = 0);
   bool isRequested(OpId op) const {
@@ -93,8 +94,6 @@ protected:
   OwnedVec<uint32_t> value_regs;
   size_t indexOf(OpId v, unsigned part) const { return size_t(traits.max_parts) * uint32_t(v) + part; }
   MReg &regOf(OpId v, unsigned part = 0) { return value_regs[indexOf(v, part)]; }
-  // Of the allocas of fixed size and byval arguments.
-  OwnedVec<uint32_t, OpId> frame_index;
   // Constants and addresses get registers in each block, in front of the group
   // that uses them first.
   struct Rematerialized {
@@ -310,6 +309,8 @@ protected:
   bool isDynamicAlloca(OpId op) const {
     return (*f)[op].numOperands() && (*f)[f->operand(op, 0)].opc != Opcode::ConstInt;
   }
+  // The debug records of `list` come in front of the last group.
+  void addRecords(uint32_t list);
   void requestPhiInputs(BlockId b);
   void emitPhis(BlockId b);
   void finish();
@@ -339,6 +340,11 @@ protected:
   };
   OwnedVec<Group> groups;
   uint32_t current_group = 0;
+  // Lists of debug records, the last one of the block first.
+  struct RecordList {
+    uint32_t list, group;
+  };
+  OwnedVec<RecordList> record_lists;
   struct Body {
     uint32_t first = 0, count = 0;
   };

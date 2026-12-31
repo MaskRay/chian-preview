@@ -1485,6 +1485,7 @@ const OperationName operations[] = {
     {"PREFETCHT0", MOpcode::PREFETCHT0, Trait::MayLoad | Trait::MayStore, ControlFlow::None, {specs + 281, 3}, {fields + 0, 1}, MOpcode::NONE, {Encoding::DigitMem, 0x00, 1, 0x18, 1, 0, 0, 0}},
     {.name = "LIFETIME_START", .opcode = MOpcode::LIFETIME_START},
     {.name = "LIFETIME_END", .opcode = MOpcode::LIFETIME_END},
+    {.name = "DBG_VALUE", .opcode = MOpcode::DBG_VALUE},
     {.name = "PHI", .opcode = MOpcode::PHI},
     {.name = "COPY", .opcode = MOpcode::COPY},
     {.name = "IMPLICIT_DEF", .opcode = MOpcode::IMPLICIT_DEF},
