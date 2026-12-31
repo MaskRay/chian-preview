@@ -458,12 +458,14 @@ bool SoftFloat::toInteger(Bits a, unsigned width, bool is_signed, unsigned __int
   out = 0;
   if (n.kind == Class::Zero || (n.kind == Class::Finite && n.exponent < 0))
     return true;
-  if (n.kind != Class::Finite || n.exponent > 127)
+  if (n.kind == Class::NaN)
     return false;
-  Bits v = n.mantissa >> (127 - n.exponent);
-  Bits limit = is_signed ? ((Bits)1 << (width - 1)) - !n.is_negative : width == 128 ? ~(Bits)0 : ((Bits)1 << width) - 1;
-  if (v > limit || (n.is_negative && !is_signed))
-    return false;
-  out = n.is_negative ? -v : v;
-  return true;
+  const Bits limit = is_signed       ? ((Bits)1 << (width - 1)) - !n.is_negative
+                     : n.is_negative ? 0
+                     : width == 128  ? ~(Bits)0
+                                     : ((Bits)1 << width) - 1;
+  const bool is_huge = n.kind == Class::Infinite || n.exponent > 127;
+  const Bits v = is_huge ? ~(Bits)0 : n.mantissa >> (127 - n.exponent);
+  out = n.is_negative ? -std::min(v, limit) : std::min(v, limit);
+  return !is_huge && v <= limit;
 }

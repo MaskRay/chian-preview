@@ -112,10 +112,11 @@ bool castValue(const ConstantValue &from, QualType from_type, QualType to, Const
       out.bits = !f.isZero(from.bits);
       return true;
     }
-    if (!to->isInteger() || !f.toInteger(from.bits, widthOf(to), isSigned(to), out.bits))
+    if (!to->isInteger())
       return false;
+    const bool is_in_range = f.toInteger(from.bits, widthOf(to), isSigned(to), out.bits);
     out.bits = wrap(out.bits, to);
-    return true;
+    return is_in_range;
   }
   if (from.kind != ConstantValue::Int)
     return false;

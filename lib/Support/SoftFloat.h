@@ -50,7 +50,7 @@ public:
   int compare(Bits a, Bits b) const;
   Bits convertTo(FloatFormat to, Bits a) const;
   Bits fromInteger(unsigned __int128 v, bool is_signed) const;
-  // Rounds to zero; false if the result does not fit.
+  // Rounds to zero; false if the result does not fit; then `out` is the nearest number, or 0.
   bool toInteger(Bits a, unsigned width, bool is_signed, unsigned __int128 &out) const;
 };
 } // namespace lamvil

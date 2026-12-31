@@ -803,7 +803,11 @@ bool Interpreter::cast(const Node &n, ConstantValue &out) {
   }
   if (!checkRule(n))
     return false;
-  return castValue(v, from, n.type, out) || fail(n.loc, "a conversion whose result is not defined");
+  if (castValue(v, from, n.type, out))
+    return true;
+  // The nearest number, as in clang.
+  const char *const reason = "a conversion whose result is not defined";
+  return v.kind == ConstantValue::Float && n.type->isInteger() ? failIfStrict(n.loc, reason) : fail(n.loc, reason);
 }
 
 bool Interpreter::assign(const Node &n, Place *object, ConstantValue &out) {
