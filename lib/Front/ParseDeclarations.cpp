@@ -379,8 +379,11 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool 
       return;
     if (!s || s->kind != SymbolKind::Namespace)
       return void(expected("namespace name"));
-    if (!trial_depth)
+    if (!trial_depth) {
       declarationScope()->ownRare(arena).nominated.push_back({s->members(), ++u.num_orders}, arena);
+      if (u.unit.written && declarationScope()->kind == Scope::Namespace)
+        u.unit.written->using_directives.emplace_back(declarationScope()->entity(), s->members()->entity());
+    }
     has_local_operators |= declarationScope()->kind == Scope::Block;
     std::vector<AttributeTree> ignored;
     if (at(Tok::Attribute))

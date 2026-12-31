@@ -122,6 +122,8 @@ struct DebugEntry {
     // value: how many bytes in front of the address point the virtual table has its offset.
     VirtualBase,
     Namespace,
+    // type: the namespace whose names its parent shows, too.
+    UsingNamespace,
     // Of a template.
     TypeArgument,
     // value: the constant; extra: whether it has no sign.

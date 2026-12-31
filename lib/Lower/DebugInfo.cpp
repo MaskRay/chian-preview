@@ -28,13 +28,7 @@ std::string_view DebugInfo::nameOf(const Decl &d, const Instance *instance) {
                     (instance && instance->from ? print(instance->args, /*has_types=*/true) : ""));
 }
 
-uint32_t DebugInfo::scopeOf(const Decl &d) {
-  const Decl *owner = d.scope ? d.scope->owner : nullptr;
-  if (!owner)
-    return 0;
-  if (owner->kind != DeclKind::Namespace)
-    return typeEntry(owner->type);
-  const NamespaceDecl &n = as<NamespaceDecl>(*owner);
+uint32_t DebugInfo::namespaceEntry(const NamespaceDecl &n) {
   if (auto it = namespaces.find(&n); it != namespaces.end())
     return it->second;
   const uint32_t parent = scopeOf(n);
@@ -42,6 +36,13 @@ uint32_t DebugInfo::scopeOf(const Decl &d) {
                                .flags = uint16_t(n.is_inline ? Entry::IsInline : 0),
                                .parent = parent,
                                .name = nameOf(n)});
+}
+
+uint32_t DebugInfo::scopeOf(const Decl &d) {
+  const Decl *owner = d.scope ? d.scope->owner : nullptr;
+  if (!owner)
+    return 0;
+  return owner->kind == DeclKind::Namespace ? namespaceEntry(as<NamespaceDecl>(*owner)) : typeEntry(owner->type);
 }
 
 uint32_t DebugInfo::scopeOfType(const Decl &d, const Function *f) {
@@ -220,7 +221,8 @@ void DebugInfo::addTemplateArguments(const Instance &instance, uint32_t parent) 
     add(e);
   };
   for (size_t i = 0; i != std::min(params.size(), instance.args.size()); ++i)
-    add_argument(add_argument, instance.args[i], params[i].name ? arena.save(params[i].name->name) : std::string_view());
+    add_argument(add_argument, instance.args[i],
+                 params[i].name ? arena.save(params[i].name->name) : std::string_view());
 }
 
 void DebugInfo::describeBases(const Record &r, uint32_t entry) {
@@ -409,6 +411,10 @@ void DebugInfo::finish() {
       describeEnum(*type->enumeration, entry);
     else if (type->isRecord() && type->record->is_complete)
       describeRecord(*type->record, entry);
+  }
+  for (const auto &[scope, n] : written.using_directives) {
+    const uint32_t parent = scope ? namespaceEntry(*scope) : 0;
+    add({.kind = Entry::UsingNamespace, .parent = parent, .type = namespaceEntry(*n)});
   }
   for (const auto &[entry, f] : local_types)
     if (auto it = functions.find(f); it != functions.end())

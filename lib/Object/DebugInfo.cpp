@@ -34,6 +34,7 @@ enum : uint8_t {
   tag_volatile_type = 0x35,
   tag_restrict_type = 0x37,
   tag_namespace = 0x39,
+  tag_imported_module = 0x3a,
   tag_unspecified_type = 0x3b,
   tag_rvalue_reference_type = 0x42,
   tag_atomic_type = 0x47,
@@ -47,6 +48,7 @@ enum : uint16_t {
   at_low_pc = 0x11,
   at_high_pc = 0x12,
   at_language = 0x13,
+  at_import = 0x18,
   at_comp_dir = 0x1b,
   at_const_value = 0x1c,
   at_containing_type = 0x1d,
@@ -161,6 +163,7 @@ static constexpr uint8_t tags[] = {
     tag_inheritance,
     tag_inheritance,
     tag_namespace,
+    tag_imported_module,
     tag_template_type_parameter,
     tag_template_value_parameter,
     tag_subprogram,
@@ -410,7 +413,7 @@ void DebugInfoWriter::findNeeded() {
   }
   for (uint32_t i = 0; i != num_entries; ++i) {
     const Entry &e = m.debug_entries[i];
-    if (is_inlined[i])
+    if (is_inlined[i] || e.kind == Entry::UsingNamespace)
       need(i);
     const Entry::KindTy scope = m.debug_entries[e.parent].kind;
     // A dead variable has no place.
@@ -820,7 +823,10 @@ void DebugInfoWriter::writeEntry(uint32_t entry) {
   if (!e.name.empty())
     string(at_name, e.name);
   if (e.type)
-    reference(e.flags & Entry::Definition ? at_specification : at_type, e.type);
+    reference(e.flags & Entry::Definition       ? at_specification
+              : e.kind == Entry::UsingNamespace ? at_import
+                                                : at_type,
+              e.type);
   switch (e.kind) {
   case Entry::Base:
     number(at_byte_size, e.value);

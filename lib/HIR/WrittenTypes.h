@@ -27,6 +27,8 @@ struct WrittenTypes {
   DenseMap<const Record *, std::vector<const Variable *>> static_members;
   // The names of a structured binding, by the object behind them.
   DenseMap<const Variable *, std::vector<const Variable *>> bindings;
+  // The using-directives outside of functions: the namespace that has it, null for the file, and the one it names.
+  std::vector<std::pair<const NamespaceDecl *, const NamespaceDecl *>> using_directives;
 
   const WrittenType *of(const Decl &d) const {
     const auto it = types.find(&d);

@@ -52,6 +52,7 @@ class DebugInfo {
   uint32_t derivedType(DebugEntry::KindTy kind, uint32_t type);
   // `object`: of a member function, or null.
   void addParameterTypes(QualType function, const WrittenType *w, QualType object, uint32_t parent);
+  uint32_t namespaceEntry(const NamespaceDecl &n);
   uint32_t scopeOf(const Decl &d);
   // Of a class or enumeration, which may be in a function.
   uint32_t scopeOfType(const Decl &d, const Function *f);

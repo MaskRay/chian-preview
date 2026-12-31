@@ -47,6 +47,7 @@ template <class T, class... U> struct List<0, T, U...> : List<1, U...> {
   T first;
 };
 List<0, int, char> list;
+using namespace outer;
 
 // CHECK:      0x[[DERIVED:[0-9a-f]*]]: DW_TAG_class_type
 // CHECK-NEXT: DW_AT_name ("Derived")
@@ -119,3 +120,5 @@ List<0, int, char> list;
 // CHECK:      DW_AT_name ("decltype(nullptr)")
 // CHECK:      DW_AT_specification (0x[[COUNT]] "count")
 // CHECK-NEXT: DW_AT_location
+// CHECK:      DW_TAG_imported_module
+// CHECK-NEXT: DW_AT_import ({{.*}})
