@@ -465,6 +465,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         predefine.pic_level = level;
         predefine.is_pie = level && (f[2] == 'E' || f[2] == 'e');
       }
+    } else if (target.isAArch64() && arg == "-march=armv8.1-a") {
+      // Every Mac has more, and the code may use it.
+      for (const char *feature :
+           {"AES", "COMPLEX", "CRYPTO", "DOTPROD", "FP16_FML", "FP16_SCALAR_ARITHMETIC", "FP16_VECTOR_ARITHMETIC", "JCVT",
+            "PAUTH", "RCPC", "SHA2", "SHA3", "SHA512", "ATOMICS"})
+        (preprocessor.command_line += "#undef __ARM_FEATURE_").append(feature) += "\n";
+      preprocessor.command_line += "#define __ARM_FEATURE_ATOMICS 1\n";
     } else if (!target.isMacOS() && (arg == "-funwind-tables" || arg == "-fasynchronous-unwind-tables")) {
       // Every function has them.
     } else if (target.isMacOS() && arg == "-stdlib=libc++") {
