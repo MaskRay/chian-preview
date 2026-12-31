@@ -222,26 +222,74 @@ class InitializerReader {
   Unit &u;
   const Cx &cx;
   const bool is_exact;
+  // Without designators nothing is replaced.
+  bool has_designator = false;
+  // Sorted by where they begin.
   std::vector<Init> entries;
+  // An object or a bit-field gets a value, `active` becomes the active member of a union, or a structure gets values
+  // for its parts.
+  struct Change {
+    uint64_t offset;
+    QualType type;
+    const Field *bit_field, *active;
+    bool is_for_parts;
+  };
+  // Those of the value of a range, for its other elements.
+  OwnedVec<Change> *changes = nullptr;
+  // By the place and the type of the union.
+  std::map<std::pair<uint64_t, const Record *>, const Field *> active_members;
   // The number of elements of the outermost array, for one without a size.
   uint64_t num_elements = 0;
 
   bool fail(SourceLoc loc, std::string message) { return cx.failTo(loc, std::move(message)); }
-  bool isStringFor(QualType type, const ExprTree &e) const;
+  bool isStringFor(QualType type, const ExprTree &e) const {
+    return e.kind == ExprKind::String && type->isArray() && hasElementsOf(type, e);
+  }
+  // Whether the characters of a string have the size of the elements.
+  bool hasElementsOf(QualType type, const ExprTree &string) const;
   NodeId stringInitializer(QualType &type, NodeId string);
   bool add(QualType type, uint64_t offset, const Field *bit_field, NodeId value);
   // Of an object, or its bit-field, which gets another value.
   bool remove(uint64_t offset, uint64_t size, const Field *bit_field = nullptr);
   bool split(size_t entry);
+  static uint64_t beginOf(const Init &i) { return i.offset + (i.bit_field ? i.bit_field->offset : 0); }
+  uint64_t endOf(const Init &i) const;
+  [[gnu::always_inline]] void insert(const Init &i) {
+    if (!has_designator || entries.empty() || beginOf(entries.back()) <= beginOf(i))
+      entries.push_back(i);
+    else
+      insertBetween(i);
+  }
+  void insertBetween(const Init &i);
+  // Before an object gets a value: removes the one that it has.
+  [[gnu::always_inline]] bool replace(QualType type, uint64_t offset, const Field *bit_field) {
+    return !has_designator || replaceValue(type, offset, bit_field);
+  }
+  bool replaceValue(QualType type, uint64_t offset, const Field *bit_field);
+  // Before items without braces for the parts of a structure: a value from one expression goes as a whole.
+  void removeWhole(QualType type, uint64_t offset);
+  // Before a member of a union gets a value: removes that of another member.
+  bool activate(QualType type, uint64_t offset, const Field &member);
   // Initializes the object from `first`, or the next item, or as many as its parts take.
   bool object(QualType type, uint64_t offset, const Field *bit_field, Items &items, NodeId first = NodeId::None);
   bool list(QualType type, uint64_t offset, const ExprTree &e);
-  bool elements(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first);
-  bool members(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first);
+  // From the part `index` on.
+  bool elements(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first, uint64_t index = 0);
+  bool members(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first, size_t index = 0);
   bool flexible(QualType type, uint64_t offset, Items &items);
-  // The parts behind the first one, and the value. It is also that of `num_more` elements of `stride` bytes behind.
-  bool designated(QualType type, uint64_t offset, const Field *bit_field, Items &items, uint64_t num_more = 0,
-                  uint64_t stride = 0);
+  // An object that a designator goes through, and the part of it that it names.
+  struct Level {
+    QualType type;
+    uint64_t offset;
+    uint64_t index;
+  };
+  // Steps into the members of `path`.
+  bool enter(std::span<const Field *const> path, QualType &type, uint64_t &offset, const Field *&bit_field,
+             SmallVector<Level> &levels);
+  // The parts behind the first one, the value, and the items behind it for the rest of `levels`. The value is also that
+  // of `num_more` elements of `stride` bytes behind.
+  bool designated(QualType type, uint64_t offset, const Field *bit_field, Items &items, SmallVector<Level> &levels,
+                  uint64_t num_more = 0, uint64_t stride = 0);
 
 public:
   uint64_t flexible_end = 0;
@@ -251,11 +299,11 @@ public:
 };
 } // namespace
 
-bool InitializerReader::isStringFor(QualType type, const ExprTree &e) const {
-  if (!type->isArray() || e.kind != ExprKind::String || !type.element()->isInteger())
+bool InitializerReader::hasElementsOf(QualType type, const ExprTree &string) const {
+  if (!type.element()->isInteger())
     return false;
   const uint64_t size = sizeOf(type.element());
-  for (const Token *t = cx.base + e.extent.first; t <= cx.base + e.extent.last; ++t)
+  for (const Token *t = cx.base + string.extent.first; t <= cx.base + string.extent.last; ++t)
     switch (t->is(Tok::String) ? encodingOf(textOf(*t)) : lamvil::Encoding::None) {
     case lamvil::Encoding::Wide:
     case lamvil::Encoding::UTF32:
@@ -329,26 +377,38 @@ bool InitializerReader::add(QualType type, uint64_t offset, const Field *bit_fie
   if (cx.node(value).is(NodeKind::InitList)) {
     // The entries of a list that has a type of its own, as of a compound literal, move here.
     for (const Init &i : cx.body().initsOf(cx.node(value)))
-      entries.push_back({offset + i.offset, i.value, i.bit_field});
+      insert({offset + i.offset, i.value, i.bit_field});
     return true;
   }
   if (!type->isArray() && (value = convert(value, type)) == Bad)
     return false;
-  entries.push_back({offset, value, bit_field});
+  insert({offset, value, bit_field});
   return true;
+}
+
+uint64_t InitializerReader::endOf(const Init &i) const {
+  const QualType type = cx.typeOf(i.value);
+  return beginOf(i) + (i.bit_field ? 1 : type->isVoid() ? 0 : sizeOf(type));
+}
+
+void InitializerReader::insertBetween(const Init &i) {
+  entries.insert(std::ranges::upper_bound(entries, beginOf(i), {}, beginOf), i);
 }
 
 bool InitializerReader::remove(uint64_t offset, uint64_t size, const Field *bit_field) {
   if (bit_field)
     offset += bit_field->offset;
-  for (size_t k = 0; k != entries.size();) {
+  if (entries.empty() || endOf(entries.back()) <= offset)
+    return true;
+  // The entries do not overlap, but bit-fields can begin at the same place.
+  size_t k = std::ranges::lower_bound(entries, offset, {}, beginOf) - entries.begin();
+  while (k && endOf(entries[k - 1]) > offset)
+    --k;
+  while (k != entries.size() && beginOf(entries[k]) < offset + size) {
     const Init &i = entries[k];
     const QualType type = cx.typeOf(i.value);
-    const uint64_t begin = i.offset + (i.bit_field ? i.bit_field->offset : 0),
-                   end = begin + (i.bit_field      ? 1
-                                  : type->isVoid() ? 0
-                                                   : sizeOf(type));
-    if (end <= offset || begin >= offset + size || (bit_field && i.bit_field && i.bit_field != bit_field))
+    const uint64_t begin = beginOf(i), end = endOf(i);
+    if (end <= offset || (bit_field && i.bit_field && i.bit_field != bit_field))
       ++k;
     else if ((begin >= offset && end <= offset + size) || !(type->isRecord() || type->isArray()))
       entries.erase(entries.begin() + k);
@@ -356,6 +416,56 @@ bool InitializerReader::remove(uint64_t offset, uint64_t size, const Field *bit_
       return false;
   }
   return true;
+}
+
+static bool hasDesignator(const ExprTree &list) {
+  for (const ExprTree *e : list.list())
+    if (e->kind == ExprKind::Designated || (e->kind == ExprKind::BracedList && hasDesignator(*e)))
+      return true;
+  return false;
+}
+
+// Whether an object of the type `outer` has one of the class `r`, or is one, that is as large.
+static bool containsAtStart(QualType outer, const Record &r) {
+  while (outer->isArray())
+    outer = outer.element();
+  return outer->isRecord() && (outer->record == &r || std::ranges::any_of(outer->record->fields, [&](const Field *f) {
+                                 return !f->offset && !f->is_bit_field && containsAtStart(f->type, r);
+                               }));
+}
+
+void InitializerReader::removeWhole(QualType type, uint64_t offset) {
+  if (changes)
+    changes->push({offset, type, nullptr, nullptr, true});
+  const auto at = std::ranges::lower_bound(entries, offset, {}, beginOf);
+  if (at != entries.end() && at->offset == offset && !at->bit_field)
+    if (const QualType own = cx.typeOf(at->value); own->isRecord() && own->record == type->record)
+      entries.erase(at);
+}
+
+bool InitializerReader::replaceValue(QualType type, uint64_t offset, const Field *bit_field) {
+  if (!bit_field && !isComplete(type))
+    return true;
+  if (changes)
+    changes->push({offset, type, bit_field, nullptr, false});
+  const uint64_t size = bit_field ? 1 : sizeOf(type);
+  // Not for the unions around it, which can start at the same place.
+  if (type->isAggregate())
+    for (auto i = active_members.lower_bound({offset, nullptr});
+         i != active_members.end() && i->first.first < offset + size;)
+      i = i->first.second->size < size || containsAtStart(type, *i->first.second) ? active_members.erase(i)
+                                                                                  : std::next(i);
+  return remove(offset, size, bit_field);
+}
+
+bool InitializerReader::activate(QualType type, uint64_t offset, const Field &member) {
+  if (!has_designator)
+    return true;
+  if (changes)
+    changes->push({offset, type, nullptr, &member, false});
+  const Field *&active = active_members[{offset, type->record}];
+  const Field *const before = std::exchange(active, &member);
+  return !before || before == &member || remove(offset, type->record->size);
 }
 
 // Puts the members or elements of a value in its place.
@@ -393,13 +503,15 @@ bool InitializerReader::split(size_t entry) {
              u.nodes.subscript(cx, from, u.nodes.constant(cx, k, u.types.sizeType(), loc), loc), nullptr);
     } else {
       const auto fields = n.type->record->fields;
-      // Of a union the largest member.
-      const Field *largest = nullptr;
+      // Of a union the member that a designator goes through, or the largest one.
+      const auto active = active_members.find({whole.offset, n.type->record});
+      const Field *member = active != active_members.end() ? active->second : nullptr;
+      if (!member)
+        for (const Field *f : fields)
+          if (!f->is_bit_field && (!member || sizeOf(f->type) > sizeOf(member->type)))
+            member = f;
       for (const Field *f : fields)
-        if (!f->is_bit_field && (!largest || sizeOf(f->type) > sizeOf(largest->type)))
-          largest = f;
-      for (const Field *f : fields)
-        if ((f->name || f->is_anonymous) && (!n.type->record->is_union || f == largest))
+        if ((f->name || f->is_anonymous) && (!n.type->record->is_union || f == member))
           load(f->is_bit_field ? 0 : f->offset, u.nodes.member(cx, from, f, loc), f->is_bit_field ? f : nullptr);
     }
   }
@@ -416,7 +528,7 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
     if (e.kind == ExprKind::BracedList) {
       items.next();
       if (type->isAggregate() || type->isVector())
-        return list(type, offset, e);
+        return replace(type, offset, nullptr) && list(type, offset, e);
       // A scalar in braces.
       Items own(e.list());
       if (own.here && !object(type, offset, bit_field, own))
@@ -431,23 +543,26 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
     if (first == Bad)
       return false;
     if (isStringFor(type, e))
-      return add(type, offset, nullptr, stringInitializer(type, first));
+      return replace(type, offset, nullptr) && add(type, offset, nullptr, stringInitializer(type, first));
   }
   const QualType from = cx.typeOf(first);
   if (type->isAggregate()) {
     // GNU: an array from a compound literal.
     if (type->isArray() && from->isArray() && cx.node(first).is(NodeKind::CompoundLiteral) &&
         u.types.areCompatible(u.types.unqualified(type), u.types.unqualified(from)))
-      return add(type, offset, nullptr, cx.node(first).a);
+      return replace(type, offset, nullptr) && add(type, offset, nullptr, cx.node(first).a);
     if (type->isArray() && cx.node(first).is(NodeKind::String) && sizeOf(type.element()) == sizeOf(from.element()) &&
         type.element()->isInteger())
-      return add(type, offset, nullptr, stringInitializer(type, first));
-    if (!type->isRecord() || !from->isRecord() || !u.types.areCompatible(type.unqualified(), from.unqualified()))
+      return replace(type, offset, nullptr) && add(type, offset, nullptr, stringInitializer(type, first));
+    if (!type->isRecord() || !from->isRecord() || !u.types.areCompatible(type.unqualified(), from.unqualified())) {
+      if (has_designator && type->isRecord())
+        removeWhole(type, offset);
       return elements(type, offset, /*has_braces=*/false, items, first);
+    }
   }
   if (type->isVector() && !from->isVector())
     return elements(type, offset, /*has_braces=*/false, items, first);
-  return add(type, offset, bit_field, first);
+  return replace(type, offset, bit_field) && add(type, offset, bit_field, first);
 }
 
 bool InitializerReader::list(QualType type, uint64_t offset, const ExprTree &e) {
@@ -489,11 +604,11 @@ static bool hasMoreFields(const Record &r, size_t index, bool has_braces) {
   return false;
 }
 
-bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first) {
+bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first,
+                                size_t index) {
   if (!u.nodes.requireComplete(cx, type, items.here ? cx.loc(items.here->extent) : cx.locOf(first)))
     return false;
   const Record &r = *type->record;
-  size_t index = 0;
   for (bool is_first = true;; is_first = false, first = NodeId::None) {
     if (has_braces && items.atDesignator()) {
       const ExprTree &e = *items.here;
@@ -507,23 +622,19 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
       if (u.references)
         u.references->choose(cx, loc, *path.back());
       index = path[0]->index;
-      if (r.is_union && !is_first && !remove(offset, r.size))
-        return false;
-      // Fields of records without a name.
       uint64_t at_offset = offset;
       QualType inner = type;
-      for (const Field *f : path)
-        at_offset += f->offset, inner = f->type;
-      const Field *bits = path.back()->is_bit_field ? path.back() : nullptr;
-      if (bits)
-        at_offset -= bits->offset;
-      items.here = e.a();
-      if (inner->isArray() && inner->is_unbounded && !items.atDesignator() ? !flexible(inner, at_offset, items)
-                                                                           : !designated(inner, at_offset, bits, items))
+      const Field *bits = nullptr;
+      SmallVector<Level> levels;
+      if (!enter(path, inner, at_offset, bits, levels))
         return false;
-      // What follows goes on inside of it.
-      if (path.size() > 1 && !path[0]->type->record->is_union && items.here && !items.atDesignator())
-        return cx.unsupported(loc, "initializer after a designator into an unnamed structure"), false;
+      // This function goes on behind the first one.
+      levels.erase(levels.begin());
+      items.here = e.a();
+      if (inner->isArray() && inner->is_unbounded && !items.atDesignator()
+              ? !flexible(inner, at_offset, items)
+              : !designated(inner, at_offset, bits, items, levels))
+        return false;
     } else {
       while (index != r.fields.size() &&
              ((!r.fields[index]->name && !r.fields[index]->is_anonymous) ||
@@ -532,10 +643,12 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
       if (index == r.fields.size()) {
         // Nothing took the expression: an empty structure.
         if (first != NodeId::None && is_first)
-          entries.push_back({offset, u.nodes.toVoid(cx, first), nullptr});
+          insert({offset, u.nodes.toVoid(cx, first), nullptr});
         return true;
       }
       const Field *f = r.fields[index];
+      if (r.is_union && !activate(type, offset, *f))
+        return false;
       u.operators.checkAvailable(cx, *f, items.here ? cx.loc(items.here->extent) : cx.locOf(first));
       const bool is_valid = f->type->isArray() && f->type->is_unbounded
                                 ? flexible(f->type, offset + f->offset, items)
@@ -550,15 +663,16 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
   }
 }
 
-bool InitializerReader::elements(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first) {
+bool InitializerReader::elements(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first,
+                                 uint64_t index) {
   if (type->isRecord())
-    return members(type, offset, has_braces, items, first);
+    return members(type, offset, has_braces, items, first, index);
   const QualType element = type.element();
   if (!u.nodes.requireComplete(cx, element, items.here ? cx.loc(items.here->extent) : cx.locOf(first)))
     return false;
   const uint64_t size = sizeOf(element);
   const bool is_open = type->isArray() && type->is_unbounded;
-  for (uint64_t index = 0;;) {
+  for (;;) {
     if (has_braces && items.atDesignator()) {
       const ExprTree &e = *items.here;
       const SourceLoc loc = cx.loc(e.extent);
@@ -575,13 +689,14 @@ bool InitializerReader::elements(QualType type, uint64_t offset, bool has_braces
       if (end - begin > 1 << 20)
         return cx.unsupported(loc, "large range of designators"), false;
       items.here = e.a();
-      if (!designated(element, offset + uint64_t(begin) * size, nullptr, items, uint64_t(end - begin), size))
+      SmallVector<Level> levels;
+      if (!designated(element, offset + uint64_t(begin) * size, nullptr, items, levels, uint64_t(end - begin), size))
         return false;
       index = end;
     } else {
       if (!is_open && index >= type->count) {
         if (first != NodeId::None)
-          entries.push_back({offset, u.nodes.toVoid(cx, first), nullptr});
+          insert({offset, u.nodes.toVoid(cx, first), nullptr});
         return true;
       }
       if (!object(element, offset + index * size, nullptr, items, first))
@@ -596,8 +711,29 @@ bool InitializerReader::elements(QualType type, uint64_t offset, bool has_braces
   }
 }
 
+bool InitializerReader::enter(std::span<const Field *const> path, QualType &type, uint64_t &offset,
+                              const Field *&bit_field, SmallVector<Level> &levels) {
+  // More than one: through records without a name.
+  for (const Field *f : path) {
+    if (type->record->is_union && !activate(type, offset, *f))
+      return false;
+    levels.push_back({type, offset, f->index});
+    bit_field = f->is_bit_field ? f : nullptr;
+    offset += bit_field ? 0 : f->offset;
+    type = f->type;
+  }
+  return true;
+}
+
 bool InitializerReader::designated(QualType type, uint64_t offset, const Field *bit_field, Items &items,
-                                   uint64_t num_more, uint64_t stride) {
+                                   SmallVector<Level> &levels, uint64_t num_more, uint64_t stride) {
+  // The value of a range is read as if nothing was there, and is given to each element then.
+  OwnedVec<Change> own_changes;
+  decltype(active_members) outer_members;
+  std::vector<Init> own;
+  OwnedVec<Change> *const outer_changes = changes;
+  if (num_more)
+    changes = &own_changes, std::swap(own, entries), std::swap(outer_members, active_members);
   while (items.atDesignator()) {
     const ExprTree &e = *items.here;
     const SourceLoc loc = cx.loc(e.extent);
@@ -609,11 +745,8 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
       u.operators.checkAvailable(cx, *path.back(), loc);
       if (u.references)
         u.references->choose(cx, loc, *path.back());
-      for (const Field *f : path) {
-        bit_field = f->is_bit_field ? f : nullptr;
-        offset += bit_field ? 0 : f->offset;
-        type = f->type;
-      }
+      if (!enter(path, type, offset, bit_field, levels))
+        return false;
     } else {
       __int128 begin = 0;
       if (!u.exprs.constant(cx, *e.b(), begin, "an array designator"))
@@ -622,31 +755,43 @@ bool InitializerReader::designated(QualType type, uint64_t offset, const Field *
         return cx.unsupported(loc, "range in a nested designator"), false;
       if (!type->isArray() || begin < 0 || uint64_t(begin) >= type->count)
         return fail(loc, "array designator index is out of bounds");
+      levels.push_back({type, offset, uint64_t(begin)});
       type = type.element();
       offset += uint64_t(begin) * sizeOf(type);
     }
     items.here = e.a();
   }
-  // It replaces what was said about the object or its parts before.
-  if (bit_field || isComplete(type))
-    for (uint64_t k = 0; k <= num_more; ++k)
-      if (!remove(offset + k * stride, bit_field ? 1 : sizeOf(type), bit_field))
-        return false;
-  const size_t first_entry = entries.size();
   if (!object(type, offset, bit_field, items))
     return false;
-  const std::vector<Init> own(entries.begin() + first_entry, entries.end());
-  // GCC evaluates it once.
-  if (num_more && std::ranges::any_of(own, [&](const Init &i) { return !isPure(cx.body(), i.value); }))
-    return cx.unsupported(cx.locOf(own[0].value), "range of designators with side effects"), false;
-  for (uint64_t k = 1; k <= num_more; ++k)
-    for (const Init &i : own)
-      entries.push_back({i.offset + k * stride, i.value, i.bit_field});
+  if (num_more) {
+    changes = outer_changes, std::swap(own, entries), std::swap(outer_members, active_members);
+    // GCC evaluates it once.
+    if (std::ranges::any_of(own, [&](const Init &i) { return !isPure(cx.body(), i.value); }))
+      return cx.unsupported(cx.locOf(own[0].value), "range of designators with side effects"), false;
+    for (uint64_t k = 0; k <= num_more; ++k) {
+      for (const Change &c : own_changes) {
+        const uint64_t at = c.offset + k * stride;
+        if (c.is_for_parts)
+          removeWhole(c.type, at);
+        else if (!(c.active ? activate(c.type, at, *c.active) : replace(c.type, at, c.bit_field)))
+          return false;
+      }
+      for (const Init &i : own)
+        insert({i.offset + k * stride, i.value, i.bit_field});
+    }
+  }
+  // C11 6.7.9p17: the next items are for the parts behind, of the last element of a range. A union has one.
+  for (size_t k = levels.size(); k-- && items.here && !items.atDesignator();)
+    if (const Level &l = levels[k];
+        !(l.type->isRecord() && l.type->record->is_union) &&
+        !elements(l.type, l.offset + num_more * stride, /*has_braces=*/false, items, NodeId::None, l.index + 1))
+      return false;
   return true;
 }
 
 NodeId InitializerReader::read(QualType &type, const ExprTree &e, SourceLoc loc) {
   const bool is_list = e.kind == ExprKind::BracedList;
+  has_designator = is_list && hasDesignator(e);
   if (type->kind == TypeKind::Atomic)
     return u.nodes.convert(cx, u.exprs.check(cx, e), type, "initializing");
   if (!type->isAggregate() && !type->isVector()) {
