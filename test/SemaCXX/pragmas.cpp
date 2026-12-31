@@ -2,6 +2,8 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
 // RUN: echo '#pragma STDC FENV_ACCESS ON' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s
 // CHECK: FENV_ACCESS is not supported yet
+// RUN: echo '#pragma float_control(except, on)' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s --check-prefix=EXCEPT
+// EXCEPT: float_control(except, on) is not supported yet
 
 #pragma unknown_pragma foo bar
 
@@ -29,6 +31,13 @@ class C1 {
   float f;
 #pragma STDC FP_CONTRACT ON // expected-error {{this pragma cannot appear in class declaration}}
 };
+
+#pragma float_control(push)
+#pragma float_control(precise, off)
+#pragma float_control(precise, on, push)
+#pragma float_control(except, off)
+#pragma float_control(pop)
+#pragma float_control(pop)
 
 #pragma clang optimize off
 #pragma clang optimize on

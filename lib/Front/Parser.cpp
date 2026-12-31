@@ -1534,6 +1534,14 @@ void Parser::parsePragma(PragmaPlace place) {
                std::string(" to '#pragma clang optimize'; expected 'on' or 'off'"));
     else if (next(); !at(Tok::PragmaEnd))
       find(t, "unexpected extra argument '" + std::string(spellingOf(*t)) + "' to '#pragma clang optimize'");
+  } else if (kind == "float_control") {
+    // precise only permits or forbids optimizations that are not done, and push and pop restore that. The semantics of
+    // floating-point exceptions are not implemented: float_control(except, on).
+    if (accept(Tok::LParen) && word() == "except") {
+      next();
+      if (accept(Tok::Comma) && word() == "on")
+        u.unsupported(first->loc, "#pragma float_control(except, on)");
+    }
   } else if (kind == "STDC") {
     const std::string_view name = word();
     next();
