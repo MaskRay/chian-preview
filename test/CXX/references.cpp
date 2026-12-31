@@ -217,6 +217,11 @@ template <class T> struct Cells {
   int firsts() { return cell.pick() + picked(); }
 };
 
+// The operator() of (*d)() is at its parenthesis, the operator* at the '*'.
+struct Runs { void operator()(int); };
+struct Points { Runs &operator*() const; };
+void runs(Points d) { (*d)(1); }
+
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
 // CHECK-NEXT: 11:43: T -> 11:17
@@ -504,4 +509,9 @@ template <class T> struct Cells {
 // CHECK-NEXT: 217:25: cell -> 213:11 in 217:7
 // CHECK-NEXT: 217:30: pick -> 211:38 [call] in 217:7
 // CHECK-NEXT: 217:39: picked -> 214:7 [call] in 217:7
+// CHECK-NEXT: 222:17: Runs -> 221:8 in 222:23
+// CHECK-NEXT: 223:11: Points -> 222:8 in 223:6
+// CHECK-NEXT: 223:24: operator* -> 222:23 [call] in 223:6
+// CHECK-NEXT: 223:25: d -> 223:18 in 223:6
+// CHECK-NEXT: 223:27: operator() -> 221:20 [call] in 223:6
 // CHECK-NOT: {{.}}

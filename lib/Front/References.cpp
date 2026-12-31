@@ -387,7 +387,7 @@ void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, cons
 
 // The function that an operator calls, unless that depends on the types of an instance.
 bool References::addOperator(const ExprTree &e, uint32_t base) {
-  uint32_t at = e.extent.at;
+  uint32_t at = e.extent.at, chosen = at;
   // Null: the one that is there.
   const Identifier *wanted = nullptr;
   switch (e.kind) {
@@ -404,6 +404,9 @@ bool References::addOperator(const ExprTree &e, uint32_t base) {
     if (e.a()->kind == ExprKind::Call)
       return false;
     wanted = u.lookup.special("operator()"), at = e.a()->extent.last + 1;
+    // In (*p)(), the analysis has the call where what is in the parentheses is.
+    for (const ExprTree *callee = e.a(); callee->kind == ExprKind::Paren; callee = callee->a())
+      chosen = callee->a()->extent.at;
     break;
   case ExprKind::Member:
     wanted = u.lookup.special("operator->"), at = e.a()->extent.last + 1;
@@ -413,12 +416,13 @@ bool References::addOperator(const ExprTree &e, uint32_t base) {
   }
   if (e.mask & ~UsesFrame)
     return false;
-  const SourceLoc loc = u.tokens[base + e.extent.at].loc;
+  const SourceLoc loc = u.tokens[base + chosen].loc;
   bool is_found = false;
   for (auto it = choices.lower_bound({loc, nullptr}); it != choices.end() && it->first.first == loc; ++it)
     // No conversion function and no operator new.
     if (const Identifier *id = it->first.second;
-        wanted ? id == wanted : id->name.starts_with("operator") && id->name[8] != ' ')
+        wanted ? id == wanted
+               : id->name.starts_with("operator") && id->name[8] != ' ' && id != u.lookup.special("operator()"))
       add(u.tokens[base + at].loc, id, it->second.declared, Reference::Call), is_found = true;
   return is_found;
 }
