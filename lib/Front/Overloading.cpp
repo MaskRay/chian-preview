@@ -1410,6 +1410,10 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
   for (size_t i = first; i != candidates.size(); ++i)
     if (const Record *r = candidates[i].function->parent; r && (!derived || isDerivedFrom(*r, *derived)))
       derived = r;
+  // Functions of classes that are not related are named in a class derived from both.
+  for (size_t i = first; i != candidates.size(); ++i)
+    if (const Record *r = candidates[i].function->parent; r && r != derived && !isDerivedFrom(*derived, *r))
+      derived = cx.typeOf(object)->record;
   countAsMembers(cx, std::span(candidates.data(), candidates.size()).subspan(first), object, derived);
 }
 

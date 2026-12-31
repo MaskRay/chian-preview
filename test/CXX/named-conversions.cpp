@@ -349,6 +349,20 @@ void test() {
   printf("%d %d %d\n", f(Value()), g(Value()), g(c));
 }
 } // namespace constructed_temporaries
+// Functions of two bases that using-declarations name are members of the same class.
+namespace two_bases {
+struct A { int f(int) { return 1; } int g(int) & { return 1; } };
+struct B { int f(int) const { return 2; } int g(int) const & { return 2; } };
+struct C : A, B {
+  using A::f, A::g;
+  using B::f, B::g;
+};
+void test() {
+  C c;
+  const C d{};
+  printf("%d %d %d %d\n", c.f(0), d.f(0), c.g(0), C().g(0));
+}
+} // namespace two_bases
 int main() {
   I i;
   const I c;
@@ -380,4 +394,5 @@ int main() {
   temporaries::test();
   specialized_beside_using::test();
   constructed_temporaries::test();
+  two_bases::test();
 }
