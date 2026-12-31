@@ -13,4 +13,6 @@ int main() {
   Second *s = &d;
   printf("%d %d\n", converted(&d), d.pick_this());
   printf("%d %d\n", int((char *)cast(s) - (char *)s), int((char *)cast_later(s) - (char *)s));
+  printf("%d %d %d %d\n", Itself::is_complete, Itself::in_member, int(Itself::in_enum),
+         Itself::Nested::in_member);
 }

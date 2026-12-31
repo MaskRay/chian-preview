@@ -33,3 +33,18 @@ struct Derived : First, Second {
   int pick_this() { return pick(this); }
 };
 inline Derived *cast_later(Second *s) { return (Derived *)s; }
+
+// Between its braces a class is incomplete, but has its bases.
+template <int N> struct Number {
+  static constexpr int value = N;
+};
+Number<1> which(Second *);
+Number<2> which(void *);
+struct Itself : First, Second {
+  static constexpr int is_complete = IsComplete<Itself>::value;
+  static constexpr int in_member = decltype(which((Itself *)nullptr))::value;
+  enum { in_enum = decltype(which((Itself *)nullptr))::value };
+  struct Nested {
+    static constexpr int in_member = decltype(which((Itself *)nullptr))::value;
+  };
+};

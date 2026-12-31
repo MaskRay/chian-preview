@@ -1472,8 +1472,8 @@ public:
   uint32_t seen_order = sees_all;
   // Whether the class `type`, or that of the elements of an array, ends behind the code that is analyzed, where it is
   // incomplete. Only for questions that both answers are valid for, not for errors: classes are sometimes completed
-  // earlier than in clang.
-  bool endsLater(QualType type) const {
+  // earlier than in clang. `has_bases`: it is enough that the bases are known, as they are between the braces.
+  bool endsLater(QualType type, bool has_bases = false) const {
     if (seen_order == sees_all)
       return false;
     while (type->isArray())
@@ -1481,8 +1481,9 @@ public:
     if (!type->isRecord())
       return false;
     const auto &c = as<Class>(*type->record);
-    return !c.instance && !c.is_local && c.tree && c.tree->definition &&
-           c.tree->definition->end_order > (seen_order == at_reader ? num_orders : seen_order);
+    const ClassTree *const t = c.tree ? c.tree->definition : nullptr;
+    return t && !c.instance && !c.is_local &&
+           (has_bases ? t->begin_order : t->end_order) > (seen_order == at_reader ? num_orders : seen_order);
   }
   // Names of members that are templates: only behind these "<" can open arguments after "x.".
   std::unordered_set<const Identifier *> member_templates;
