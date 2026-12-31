@@ -716,7 +716,9 @@ NodeId Initialization::variadicArgument(const Cx &cx, NodeId e) {
     const Record &r = *cx.typeOf(e)->record;
     if (cx.is_unevaluated)
       return e;
-    if (r.is_passed_as_bytes && !r.has_trivial_abi)
+    // [expr.call]: a deleted constructor counts as trivial, unless a member or base makes it non-trivial.
+    if (!(r.nontrivial_members & (bitOf(SpecialMember::CopyConstructor) | bitOf(SpecialMember::MoveConstructor) |
+                                  bitOf(SpecialMember::Destructor))))
       return copyClass(cx, cx.typeOf(e).unqualified(), e, loc);
     return cx.fail(loc,
                    "cannot pass object of non-trivial type '" + u.print(cx.typeOf(e)) + "' through variadic function");

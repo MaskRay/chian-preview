@@ -161,3 +161,32 @@ struct Complete {};
 Complete ok_fn();
 Complete ok_def(Complete x) { return ok_fn(); }
 } // namespace incomplete_diagnostics
+// Class arguments for "..." need a trivial copy constructor, move constructor and destructor; deleted ones can be trivial.
+namespace variadic {
+struct Copied {
+  Copied(const Copied &);
+};
+struct Destroyed {
+  ~Destroyed();
+};
+struct Deleted {
+  template <class T> Deleted(const T &);
+  Deleted(Deleted &) = delete;
+};
+struct AllDeleted {
+  AllDeleted(const AllDeleted &) = delete;
+};
+struct Part {
+  Copied c;
+  Part(Part &&) = delete;
+};
+int take(int, ...);
+template <class T> T make();
+template <class T> T &object();
+int a = take(1, make<Deleted>(), object<const Deleted>(), make<AllDeleted>());
+int a2 = take(1, make<Part>());        // expected-error {{cannot pass object of non-trivial type 'variadic::Part' through variadic function}}
+int b = take(1, object<Deleted>());   // expected-error {{call to deleted constructor of 'variadic::Deleted'}}
+int c = take(1, object<Copied>());    // expected-error {{cannot pass object of non-trivial type 'variadic::Copied' through variadic function}}
+int d = take(1, make<Destroyed>());   // expected-error {{cannot pass object of non-trivial type 'variadic::Destroyed' through variadic function}}
+int e = take(1, object<AllDeleted>()); // expected-error {{call to deleted constructor of 'variadic::AllDeleted'}}
+} // namespace variadic
