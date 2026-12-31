@@ -2272,7 +2272,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     c->access = existing->access;
   } else if (tt && tt->is_specialization) {
     Symbol *of = n ? targetOf(n->symbol) : nullptr;
-    if (!of) {
+    if (!of && name) {
       Class *in;
       of = targetOf(lookup(name, Want::Type, in));
     }
