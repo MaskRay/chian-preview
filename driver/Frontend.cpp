@@ -636,6 +636,10 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   front::Unit front(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
   front.preprocessing = pp.record;
   front.run();
+  // What a cache of the index depends on, also the system headers.
+  if (pp.record)
+    for (const SourceText *file : sources.entered())
+      printf("%s: file\n", file->path.c_str());
   if (pp.unmatched && !diags.has_failed && !diags.num_earlier)
     diags.error(pp.unmatched->loc, std::string("no match for '") + spelling(pp.unmatched->kind) + "'");
   const bool has_failed = diags.has_failed || diags.num_earlier;

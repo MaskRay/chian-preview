@@ -1,5 +1,5 @@
 // -print-references: the declaration of each name, also in templates without an instance.
-// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*references.cpp://g' | grep -v ' from ' | FileCheck %s --match-full-lines
+// RUN: lamvil++ -std=c++20 -fno-clang -fsyntax-only -print-references %s | grep -v -e ' from ' -e ': file$' | sed 's/[^ ]*references.cpp://g' | FileCheck %s --match-full-lines
 namespace ns {
 struct Base {
   int m;

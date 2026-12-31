@@ -1,10 +1,10 @@
-// What an index gets of the preprocessor: the inclusions, what is skipped, the macros that the files define, and the
-// names in them that mean one. Not those of the command line. Of system headers only with -print-references=all.
+// What an index gets of the preprocessor: files, inclusions, what is skipped, the macros that files define and the
+// names that mean one. Not those of the command line; of system headers without -print-references=all only files.
 // RUN: rm -rf %t && mkdir -p %t/sys && cd %t && cp %s m.c
 // RUN: printf '#ifndef G_H\n#define G_H\n#define ONE 1\n#endif\n' > g.h && printf '#define S(x) x\n#ifdef NO\n#endif\n#include "t.h"\nstatic int sys_f(void) { return S(SYS_T); }\n' > sys/s.h && printf '#define SYS_T 4\n' > sys/t.h
 // RUN: printf '#define PRE 3\n' > pre.h
 // RUN: lamvil -fno-clang -fsyntax-only -print-references -isystem sys -DDEF=2 -include pre.h m.c > out
-// RUN: sed 's/ id [0-9a-f]*$//' out | FileCheck %s --match-full-lines
+// RUN: sed '/: file$/d; s/ id [0-9a-f]*$//' out | FileCheck %s --match-full-lines
 // One name, one file, one id; a variable of the name has another.
 // RUN: grep ': A: ' out | FileCheck %s --check-prefix=ID
 #include "g.h"
@@ -181,3 +181,10 @@ void err(int q) {
 // SYS-NEXT: sys/s.h:5:33: S -> sys/s.h:1:9 in sys/s.h:5:12
 // SYS-NEXT: sys/s.h:5:35: SYS_T -> sys/t.h:1:9 in sys/s.h:5:12
 // SYS-NEXT: sys/t.h:1:9: SYS_T: macro definition from sys/t.h:1:9 to sys/t.h:1:15
+// RUN: grep ': file$' out | FileCheck %s --check-prefix=FILE --match-full-lines
+// FILE: m.c: file
+// FILE-NEXT: pre.h: file
+// FILE-NEXT: g.h: file
+// FILE-NEXT: sys/s.h: file
+// FILE-NEXT: sys/t.h: file
+// FILE-NOT: {{.}}

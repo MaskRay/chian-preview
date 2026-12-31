@@ -1,7 +1,7 @@
 // What an index gets of tags in C is what it gets in C++: their names without "struct", and the class around one
 // that is declared in another.
-// RUN: lamvil -fno-clang -fsyntax-only -print-references %s | sed 's/[^ ]*index.c://g; s/ id [0-9a-f]*$//' > %t.c
-// RUN: lamvil++ -fno-clang -fsyntax-only -x c++ -print-references %s | sed 's/[^ ]*index.c://g; s/ id [0-9a-f]*$//' | diff %t.c -
+// RUN: lamvil -fno-clang -fsyntax-only -print-references %s | sed '/: file$/d; s/[^ ]*index.c://g; s/ id [0-9a-f]*$//' > %t.c
+// RUN: lamvil++ -fno-clang -fsyntax-only -x c++ -print-references %s | sed '/: file$/d; s/[^ ]*index.c://g; s/ id [0-9a-f]*$//' | diff %t.c -
 // RUN: FileCheck %s --match-full-lines < %t.c
 struct P { int x; };
 enum E { E1 } e;
