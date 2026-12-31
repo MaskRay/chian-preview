@@ -1872,8 +1872,20 @@ const Record *Overloading::collectOperators(const Cx &cx, Tok op, NodeId object,
   if (cx.typeOf(object)->isRecord()) {
     SmallVector<Decl *> found;
     Class &c = as<Class>(*cx.typeOf(object)->record);
-    if (u.decls.complete(c) && u.lookup.findMembers(cx, c, name, found, cx.locOf(object)))
+    Class *owner = nullptr;
+    if (u.decls.complete(c) && u.lookup.findMembers(cx, c, name, found, cx.locOf(object), &owner)) {
+      SmallVector<uint32_t> path;
+      const bool is_static = std::ranges::all_of(found, [](Decl *d) {
+        const auto *f = targetOf(d)->kind == DeclKind::Function ? as<Function>(targetOf(d)) : nullptr;
+        return f && f->is_static_member && !f->hasExplicitObject();
+      });
+      if (owner && owner != &c && !is_static && findBasePath(c, *owner, path) > 1) {
+        cx.fail(cx.locOf(object), "non-static member '" + text + "' found in multiple base-class subobjects of type '" +
+                                      u.print(owner->type) + "'");
+        return nullptr;
+      }
       collectOverloads(found, members);
+    }
     for (const Decl *d : found)
       if (targetOf(const_cast<Decl *>(d)) != d && d->scope && d->scope->kind == DeclScope::Class)
         named_in = as<Record>(d->scope->owner);

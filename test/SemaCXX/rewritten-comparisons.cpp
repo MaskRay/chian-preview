@@ -1,5 +1,6 @@
 // x < y as (x <=> y) < 0, where the second operator is not rewritten again.
 // RUN: %S/Inputs/verify.py %s -std=c++20
+// RUN: %S/Inputs/verify.py %s -std=c++23
 struct A {};
 struct B {};
 template <class L, class R> struct Op {
@@ -35,3 +36,22 @@ B b;
 bool turned = B() != b; // expected-error {{use of overloaded operator '!=' is ambiguous}}
 bool plain = B() == b;
 } // namespace several_candidates
+
+namespace found_twice {
+// Members of two bases of one type are an error also if another operator would be chosen.
+struct C { int operator+(int) const; int operator==(int) const; }; // expected-note 0+{{}}
+struct C1 : C {}; struct C2 : C {}; struct D : C1, C2 {};
+struct V1 : virtual C {}; struct V2 : virtual C {}; struct V : V1, V2 {};
+char operator+(const D &, int); char operator+(const V &, int); char operator==(const D &, int);
+D d; V v;
+int sum = d + 1; // expected-error {{found in multiple base-class subobjects}}
+int turned_equal = 1 == d; // expected-error {{found in multiple base-class subobjects}}
+int virtual_sum = v + 1;
+template <class T> concept Adds = requires(T t) { t + 1; };
+static_assert(!Adds<D> && Adds<V>);
+#if __cplusplus > 202002
+struct S { static int operator[](int) { return 1; } };
+struct S1 : S {}; struct S2 : S {}; struct SS : S1, S2 {};
+int found_static = SS()[1];
+#endif
+} // namespace found_twice
