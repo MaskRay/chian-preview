@@ -384,3 +384,25 @@ bool ambiguous = ToVoid() == ToInt(); // expected-error {{use of overloaded oper
 bool more_qualified = ToConst() == ToVolatile();
 long distance = ToConst() - ToVolatile();
 } // namespace pointers_and_numbers
+
+// A using-declaration does not name a conversion function that the class it looks into hides.
+namespace using_hidden_conversion {
+struct A {
+  constexpr operator int() const { return 1; }
+  constexpr operator long() const { return 1; }
+};
+struct B : A {
+  constexpr operator int() const { return 2; }
+  explicit constexpr operator long() const { return 2; }
+  using A::operator int;
+  using A::operator long;
+};
+struct C : B {
+  using B::operator int;
+};
+struct D : B {
+  using B::operator long;
+};
+static_assert(int(C()) == 2 && C().operator int() == 2);
+static_assert(long(D()) == 2 && D().operator long() == 2);
+} // namespace using_hidden_conversion

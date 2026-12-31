@@ -41,6 +41,9 @@ struct Overloading : Part {
   bool isReferenceCompatible(QualType to, QualType from);
   // Conversion functions of the class and its bases, and templates of them, without hidden ones.
   void collectConversions(const Cx &cx, const Record &r, SmallVector<Decl *> &found);
+  // Returns whether `d` is a using-declaration for a conversion function that a function in `members`, declared in the
+  // same class, hides.
+  bool isHiddenConversion(Decl &d, std::span<Decl *const> members);
   // What "operator T" names in a class: functions, or if there are none instances of templates.
   void findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found);
   // `to`: without a reference, or a reference that can bind to the result directly.

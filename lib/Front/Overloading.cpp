@@ -556,6 +556,16 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
   }
 }
 
+bool Overloading::isHiddenConversion(Decl &d, std::span<Decl *const> members) {
+  if (d.kind != DeclKind::Using)
+    return false;
+  const Decl *const target = targetOf(&d);
+  return target->kind == DeclKind::Function && std::ranges::any_of(members, [&](const Decl *o) {
+           return o->kind == DeclKind::Function && isSame(o->type.element(), target->type.element()) &&
+                  haveCorrespondingObjects(*as<Function>(o), *as<Function>(target));
+         });
+}
+
 void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found) {
   SmallVector<Decl *> own;
   u.lookup.ownMembers(as<Class>(const_cast<Record &>(r)), u.lookup.id_conversion, own);
@@ -565,17 +575,10 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
     if (f && isSame(f->type.element(), to) && std::ranges::find(found, d) == found.end())
       found.push_back(d);
   };
-  // One of the class hides what a using-declaration names.
-  auto is_hidden = [&](const Function &f) {
-    return f.parent != &r && std::ranges::any_of(own, [&](const Decl *d) {
-             return d->kind == DeclKind::Function && isSame(d->type.element(), f.type.element()) &&
-                    haveCorrespondingObjects(*as<Function>(d), f);
-           });
-  };
   const size_t num_found = found.size();
   for (Decl *d : own)
-    if (d = targetOf(d); d->kind == DeclKind::Function && !is_hidden(*as<Function>(d)))
-      add(d);
+    if (targetOf(d)->kind == DeclKind::Function && !isHiddenConversion(*d, own))
+      add(targetOf(d));
   if (found.size() != num_found)
     return;
   // A template hides what bases have, also if it does not give the type.

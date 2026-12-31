@@ -111,6 +111,8 @@ bool Lookup::selectConversions(const Cx &cx, const NameTree &n, Found &found) {
   // Templates count only if no function has the type.
   const bool has_function = std::ranges::any_of(found, has_type);
   erase_if(found, [&](Decl *d) { return !has_type(d) && (has_function || targetOf(d)->kind == DeclKind::Function); });
+  const Found members = found;
+  erase_if(found, [&](Decl *d) { return u.overloading.isHiddenConversion(*d, members); });
   return !found.empty() || cx.followTo(cx.loc(n.extent),
                                        "no member named 'operator " + u.print(type) + "'" +
                                            (owner ? " in '" + u.print(owner->type) + "'" : ""),
