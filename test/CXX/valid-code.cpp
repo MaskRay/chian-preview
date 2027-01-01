@@ -2018,6 +2018,19 @@ struct S {
 };
 int t() { return S()(4); }
 } // namespace deduced_surrogates
+namespace names_of_later_parameters {
+typedef int I;
+int x = 1;
+struct S {
+  int f(int a = I(2), float I = 0) { return a; }
+  int g(int a = x, int x = 5) { return a * 10 + x; }
+  template <class T> int h(int a = x + sizeof(T), int x = 5) { return a; }
+};
+template <class T> struct U {
+  int g(int a = x, int x = 6) { return a * 10 + x; }
+};
+int t() { return S().f() * 100000 + S().g() * 1000 + S().h<short>() * 100 + U<int>().g(); }
+} // namespace names_of_later_parameters
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2102,5 +2115,6 @@ int main() {
   CHECK(deduced_bases::t() == 3436);
   CHECK(assumptions::t() == 134);
   CHECK(deduced_surrogates::t() == 5);
+  CHECK(names_of_later_parameters::t() == 215316);
   return fails;
 }

@@ -2753,7 +2753,17 @@ void Parser::readDelayed(OwnedVec<Delayed> &list) {
         parseFunctionBody(*d.body_of);
       break;
     case Delayed::Default: {
+      // int g(int b = x, int x = 5): the first x is not the parameter, whose scope begins later.
+      const auto &f = *as<FunctionTree>(scope->owner);
+      auto hide_later = [&](bool hides) {
+        for (ParamTree *p : f.params)
+          if (p->symbol && p->order > as<ParamTree>(d.value)->order)
+            p->symbol->is_hidden = hides;
+      };
+      createSymbolsOfParams();
+      hide_later(true);
       ExprTree *e = parseClause();
+      hide_later(false);
       checkPacks(e, "default argument");
       if (e)
         d.value->init = save(std::vector<ExprTree *>{e});
