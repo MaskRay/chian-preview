@@ -268,34 +268,40 @@ bool Traits::isAssignable(const Cx &outer, QualType to, QualType from, bool &is_
   return !trial.failed();
 }
 
-// Whether two objects are equal only if their bytes are.
-static bool hasUniqueRepresentation(QualType t, bool needs_copy = true) {
-  while (t->isArray())
-    t = t.element();
+// Returns how many bits of an object are part of its value, or ~0 if equal values can have other bits.
+static uint64_t uniqueBits(QualType t, bool needs_copy) {
+  if (t->isArray()) {
+    const uint64_t bits = uniqueBits(t.element(), needs_copy);
+    return bits == ~0ull ? bits : bits * t->count;
+  }
   if (t->isInteger() || t->isPointer() || t->isMemberPointer())
-    return true;
+    return 8 * sizeOf(t);
   if (!t->isRecord() || (needs_copy && !t->record->is_trivially_copyable))
-    return false;
+    return ~0ull;
   const Record &r = *t->record;
   uint64_t bits = 0;
   for (const BaseClass &b : r.bases) {
-    if (!b.record->is_empty && !hasUniqueRepresentation(b.record->type, needs_copy))
-      return false;
-    bits += b.record->is_empty ? 0 : 8 * b.record->size;
+    const uint64_t own = b.record->is_empty ? 0 : uniqueBits(b.record->type, needs_copy);
+    if (own == ~0ull)
+      return own;
+    bits += own;
   }
   for (const Field *f : r.fields) {
-    if (Classes::isUnnamedBitField(*f))
+    if (Classes::isUnnamedBitField(*f) || (f->is_no_unique_address && f->type->isRecord() && f->type->record->is_empty))
       continue;
-    if (f->is_no_unique_address && f->type->isRecord() && f->type->record->is_empty)
-      continue;
-    if (!f->type->isReference() && !hasUniqueRepresentation(f->type, needs_copy))
-      return false;
-    const uint64_t size = f->is_bit_field ? f->bit_width : 8 * sizeOf(f->type);
-    if (r.is_union && size != 8 * r.size)
-      return false;
-    bits = r.is_union ? size : bits + size;
+    const uint64_t own = f->type->isReference() ? 64 : uniqueBits(f->type, needs_copy);
+    if (own == ~0ull || (r.is_union && (f->is_bit_field ? f->bit_width : own) != 8 * r.size))
+      return ~0ull;
+    bits = (r.is_union ? 0 : bits) + (f->is_bit_field ? f->bit_width : own);
   }
-  return bits == 8 * r.size && !r.is_empty;
+  return bits;
+}
+
+// Whether two objects are equal only if their bytes are. A member in the tail padding of a base fills it.
+static bool hasUniqueRepresentation(QualType t, bool needs_copy = true) {
+  while (t->isArray())
+    t = t.element();
+  return uniqueBits(t, needs_copy) == 8 * sizeOf(t);
 }
 
 bool Traits::isEqualityDefaulted(const Cx &outer, QualType type, SourceLoc loc) {
