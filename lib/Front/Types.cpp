@@ -1044,6 +1044,9 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     a.is_weakref = true;
     if (!t.args.empty() && (a.alias = text()).empty())
       cx.unsupported(loc, "weakref of a symbol without a name");
+  } else if (name == "preserve_none") {
+    // Without a rule it is gnu::preserve_none, which does not exist.
+    a.preserves_none |= t.rule != nullptr;
   } else if (name == "unavailable" && t.rule) {
     a.unavailable = has_args ? text() : "";
   } else if (name == "abi_tag") {
@@ -1134,7 +1137,6 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
                                                        "personality",
                                                        "preserve_all",
                                                        "preserve_most",
-                                                       "preserve_none",
                                                        "regcall",
                                                        "selectany",
                                                        "speculative_load_hardening",
@@ -1187,6 +1189,17 @@ QualType Types::withNoReturn(QualType f) {
   return f->is_noreturn ? f : u.types.function(f.element(), f.raw()->params, f->has_prototype, f->is_variadic, true);
 }
 
+// Attribute preserve_none applies to the outermost function: to f and the function that p points to in
+//   PN void (*f())();
+//   PN void (*p)();
+QualType Types::withPreserveNone(QualType t) {
+  if (t->isFunction())
+    return u.types.preserveNone(t);
+  if (!t->isPointer() && !t->isReference() && !t->isMemberPointer() && (!t->isArray() || t->is_dependent))
+    return t;
+  return u.types.withElement(t, withPreserveNone(t.element()));
+}
+
 QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, SourceLoc loc) {
   if (!a.mode.empty() && !type->is_dependent) {
     static constexpr std::pair<std::string_view, unsigned> integers[] = {
@@ -1220,25 +1233,10 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
   }
   if (const TemplateArg *size = std::exchange(a.vector_size, nullptr)) {
     // It applies to the innermost type.
-    if (type->isPointer() || type->isReference() || type->isMemberPointer()) {
+    if (type->isPointer() || type->isReference() || type->isMemberPointer() || type->isArray() || type->isFunction()) {
       a.vector_size = size;
-      const QualType element = applyAttributes(cx, type.element(), a, loc);
-      const QualType r = type->isPointer()     ? u.types.pointerTo(element)
-                         : type->isReference() ? u.types.referenceTo(element, type->kind == TypeKind::RValueReference)
-                                               : u.types.memberPointerTo(element, type->params[0]);
-      return r.with(type.quals());
-    }
-    if (type->isArray() || type->isFunction()) {
-      a.vector_size = size;
-      const QualType element = applyAttributes(cx, type.element(), a, loc);
-      if (type->isFunction())
-        return u.types.method(
-            u.types.function(element, type.raw()->params, type->has_prototype, type->is_variadic, type->is_noreturn),
-            type->method_quals, type->ref_qualifier, type.isNoexcept());
-      if (!type->is_dependent)
-        return type->is_variable    ? u.types.variableArrayOf(element, type->size_variable)
-               : type->is_unbounded ? u.types.unboundedArrayOf(element)
-                                    : u.types.arrayOf(element, type->count);
+      if (!type->isArray() || !type->is_dependent)
+        return u.types.withElement(type, applyAttributes(cx, type.element(), a, loc));
       cx.unsupported(loc, "attribute 'vector_size' on this type");
       return type;
     }
@@ -1276,6 +1274,8 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
     type = count->isDependent() ? u.types.dependentVectorOf(type, *count, /*is_ext=*/true)
                                 : u.types.vectorOf(type, count->value, neon == NeonKind::None, neon);
   }
+  if (a.preserves_none)
+    type = withPreserveNone(type);
   // In C++, only the function has it.
   if (a.is_noreturn && !u.options.lang.isCXX()) {
     const QualType f = type->isPointer() ? type.element() : type;

@@ -186,6 +186,8 @@ struct Type {
   bool is_variadic = false, has_prototype = false;
   // Function: does not return.
   bool is_noreturn = false;
+  // Function: has the calling convention of attribute preserve_none.
+  bool preserves_none = false;
   // Function of C++: does not throw; the qualifiers of its object; 1 for &, 2 for &&.
   bool is_noexcept = false;
   uint8_t method_quals = 0, ref_qualifier = 0;
@@ -318,6 +320,12 @@ public:
   QualType variableArrayOf(QualType element, const Variable *count);
   QualType function(QualType result, std::span<const QualType> params, bool has_prototype, bool is_variadic,
                     bool is_noreturn = false);
+  // The pointer, reference, pointer to member, atomic type, array or function `t` with another element.
+  QualType withElement(QualType t, QualType element);
+  // The function type `f` with another result and other parameters.
+  QualType functionLike(QualType f, QualType result, std::span<const QualType> params);
+  // The function type `f` with the calling convention of attribute preserve_none.
+  QualType preserveNone(QualType f);
   // The function type `f` with other properties that only C++ has.
   QualType method(QualType f, unsigned quals, unsigned ref_qualifier, bool is_noexcept);
   QualType withoutNoexcept(QualType t) {

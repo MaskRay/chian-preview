@@ -2016,30 +2016,7 @@ QualType Initialization::replaceAuto(QualType t, QualType with) {
     return t;
   if (t->isAuto())
     return with->isFunction() ? with : u.types.qualified(with, t.quals());
-  const QualType element = replaceAuto(t.element(), with);
-  QualType result;
-  switch (t->kind) {
-  case TypeKind::Pointer:
-    result = u.types.pointerTo(element);
-    break;
-  case TypeKind::LValueReference:
-  case TypeKind::RValueReference:
-    return u.types.referenceTo(element, !t->isLValueReference());
-  case TypeKind::MemberPointer:
-    result = u.types.memberPointerTo(element, t->params[0]);
-    break;
-  case TypeKind::Atomic:
-    result = u.types.atomicOf(element);
-    break;
-  case TypeKind::Array:
-    result = t->is_unbounded ? u.types.unboundedArrayOf(element) : u.types.arrayOf(element, t->count);
-    break;
-  default:
-    result = u.types.method(u.types.function(element, t->params, t->has_prototype, t->is_variadic, t->is_noreturn),
-                            t->method_quals, t->ref_qualifier, t.isNoexcept());
-    break;
-  }
-  return result.with(t.quals());
+  return u.types.withElement(t, replaceAuto(t.element(), with));
 }
 
 // What auto stands for in `pattern` if the whole is `type`; null if they do not match.

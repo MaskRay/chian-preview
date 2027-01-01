@@ -613,9 +613,7 @@ static Fn &createConversion(Unit &u, Class &c, Function &op) {
     f->access = Access::Public;
     return f;
   };
-  const QualType type =
-      u.types.method(u.types.function(op.type.element(), op.type.raw()->params, true, op.type->is_variadic), 0, 0,
-                     u.decls.typeOf(op).isNoexcept());
+  const QualType type = u.types.method(op.type, 0, 0, u.decls.typeOf(op).isNoexcept());
   Fn *invoke = create(FunctionKind::Plain, "__invoke", type);
   u.decls.makeParameters(as<Fn>(op));
   std::vector<Variable *> params;
@@ -645,8 +643,7 @@ Function *Lambdas::conversionOf(const Cx &cx, Class &r, QualType to) {
   if (!r.call_template || r.has_capture || !to->isPointer() || !to.element()->isFunction())
     return nullptr;
   const QualType type = to.element(), own = r.call_operator->type;
-  const QualType wanted = u.types.method(u.types.function(type.element(), type->params, true, type->is_variadic),
-                                         own->method_quals, 0, false);
+  const QualType wanted = u.types.method(type, own->method_quals, 0, false);
   Fn *op = u.deduction.fromType(cx, as<Tmpl>(*r.call_template), {}, wanted);
   if (!op)
     return nullptr;

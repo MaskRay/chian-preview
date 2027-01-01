@@ -417,6 +417,8 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     result.type = l.typeOfParts(pass);
   else if (function && isStructor(*function))
     result.type = l.structorResult(Variant::Complete);
+  if (type->preserves_none)
+    l.fail("attribute 'preserve_none'");
   CallInfo info;
   info.abi = l.signatureId(args.params, result, type->is_variadic || !type->has_prototype);
   info.signature = !type->has_prototype ? l.signatureId(args.params, result, false)

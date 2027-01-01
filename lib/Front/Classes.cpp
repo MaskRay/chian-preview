@@ -162,8 +162,7 @@ SpecialMember Classes::specialMember(const Function &f) {
 }
 
 void Classes::setResultType(Unit &u, Function &f, QualType result) {
-  const QualType type = u.types.function(result, f.type->params, true, f.type->is_variadic, f.type->is_noreturn);
-  f.type = u.types.method(type, f.type->method_quals, f.type->ref_qualifier, f.type.isNoexcept());
+  f.type = u.types.functionLike(f.type, result, f.type->params);
 }
 
 static void setNoexcept(Unit &u, Function &f, bool is_noexcept) {
@@ -706,6 +705,12 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
     if (f.is_deleted != g.is_deleted && !f.is_defaulted && !g.is_defaulted && !f.is_implicit && !g.is_implicit)
       return cx.failTo(f.loc, std::string(f.is_deleted ? "deleted" : "non-deleted") + " function " + name() +
                                   " cannot override a " + (g.is_deleted ? "deleted" : "non-deleted") + " function");
+    if (f.type->preserves_none != g.type->preserves_none)
+      return cx.failTo(f.loc, "virtual function " + name() + " has different calling convention attributes ('" +
+                                  u.print(f.type) +
+                                  "') than the function it overrides (which has calling "
+                                  "convention '" +
+                                  u.print(g.type) + "')");
     if (g.type.isNoexcept() && !f.type.isNoexcept() && throwsMore(as<Fn>(f)))
       return cx.failTo(f.loc, more_lax);
     auto has_condition = [](const Function &x) {
@@ -1096,9 +1101,7 @@ bool Classes::declareImplicitMembers(const Cx &cx, Class &c, SmallVector<Functio
 // What a lambda without captures converts to a pointer with. Its operator leads to it, and it to what the pointer
 // leads to.
 Fn &Classes::createLambdaConversion(Class &c, Function &op) {
-  const QualType type =
-      u.types.method(u.types.function(op.type.element(), op.type.raw()->params, true, op.type->is_variadic), 0, 0,
-                     u.decls.typeOf(op).isNoexcept());
+  const QualType type = u.types.method(op.type, 0, 0, u.decls.typeOf(op).isNoexcept());
   Fn *invoke = createMember(u, c, FunctionKind::Plain, u.lookup.special("__invoke"), type, op.loc);
   u.decls.makeParameters(as<Fn>(op));
   std::vector<Variable *> params;

@@ -511,6 +511,8 @@ void Lowering::defineStructor(const Function &f, const Body &body) {
 }
 
 void Lowering::define(const Function &f, const Body &body) {
+  if (f.type->preserves_none)
+    fail("attribute 'preserve_none'");
   if (!unsupported.empty())
     return;
   if (isStructor(f))

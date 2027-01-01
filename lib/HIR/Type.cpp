@@ -91,8 +91,9 @@ uint64_t hashOf(std::span<const TemplateArg> args) {
 static uint32_t hashOfType(const Type &t) {
   uint64_t h = uint64_t(t.kind) | uint64_t(t.is_variadic) << 8 | uint64_t(t.has_prototype) << 9 |
                uint64_t(t.is_noreturn) << 10 | uint64_t(t.is_unbounded) << 11 | uint64_t(t.may_alias) << 12 |
-               uint64_t(t.is_noexcept) << 13 | uint64_t(t.is_ext) << 14 | uint64_t(t.method_quals) << 16 |
-               uint64_t(t.ref_qualifier) << 20 | uint64_t(t.neon) << 24 | uint64_t(t.align) << 32;
+               uint64_t(t.is_noexcept) << 13 | uint64_t(t.is_ext) << 14 | uint64_t(t.preserves_none) << 15 |
+               uint64_t(t.method_quals) << 16 | uint64_t(t.ref_qualifier) << 20 | uint64_t(t.neon) << 24 |
+               uint64_t(t.align) << 32;
   auto mix = [&](uint64_t v) { h = std::rotl((h ^ v) * factor, 29); };
   mix(t.element.opaque());
   mix(t.count);
@@ -106,11 +107,11 @@ static uint32_t hashOfType(const Type &t) {
 
 static bool isSame(const Type &a, const Type &b) {
   return a.kind == b.kind && a.is_variadic == b.is_variadic && a.has_prototype == b.has_prototype &&
-         a.is_noreturn == b.is_noreturn && a.is_unbounded == b.is_unbounded && a.may_alias == b.may_alias &&
-         a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext && a.is_unsigned == b.is_unsigned && a.neon == b.neon &&
-         a.method_quals == b.method_quals && a.ref_qualifier == b.ref_qualifier && a.align == b.align &&
-         a.element == b.element && a.count == b.count && a.decl == b.decl &&
-         std::equal(a.args.begin(), a.args.end(), b.args.begin(), b.args.end()) &&
+         a.is_noreturn == b.is_noreturn && a.preserves_none == b.preserves_none && a.is_unbounded == b.is_unbounded &&
+         a.may_alias == b.may_alias && a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext &&
+         a.is_unsigned == b.is_unsigned && a.neon == b.neon && a.method_quals == b.method_quals &&
+         a.ref_qualifier == b.ref_qualifier && a.align == b.align && a.element == b.element && a.count == b.count &&
+         a.decl == b.decl && std::equal(a.args.begin(), a.args.end(), b.args.begin(), b.args.end()) &&
          std::equal(a.params.begin(), a.params.end(), b.params.begin(), b.params.end());
 }
 
@@ -394,6 +395,50 @@ QualType TypeTable::function(QualType result, std::span<const QualType> params, 
   return unique(p);
 }
 
+QualType TypeTable::withElement(QualType t, QualType element) {
+  QualType result;
+  switch (t->kind) {
+  case TypeKind::Pointer:
+    result = pointerTo(element);
+    break;
+  case TypeKind::LValueReference:
+  case TypeKind::RValueReference:
+    return referenceTo(element, !t->isLValueReference());
+  case TypeKind::MemberPointer:
+    result = memberPointerTo(element, t->params[0]);
+    break;
+  case TypeKind::Atomic:
+    result = atomicOf(element);
+    break;
+  case TypeKind::Array:
+    result = t->is_variable    ? variableArrayOf(element, t->size_variable)
+             : t->is_unbounded ? unboundedArrayOf(element)
+                               : arrayOf(element, t->count);
+    break;
+  default:
+    result = functionLike(t, element, t->params);
+    break;
+  }
+  return result.with(t.quals());
+}
+
+QualType TypeTable::functionLike(QualType f, QualType result, std::span<const QualType> params) {
+  Type p = *f.raw();
+  p.canonical = nullptr;
+  p.is_dependent = false;
+  p.visibility_limits = 0;
+  p.element = result;
+  p.params = params;
+  return unique(p);
+}
+
+QualType TypeTable::preserveNone(QualType f) {
+  Type p = *f.raw();
+  p.canonical = nullptr;
+  p.preserves_none = true;
+  return unique(p);
+}
+
 QualType TypeTable::attributed(QualType t, uint32_t align, bool may_alias) {
   Type p;
   p.kind = TypeKind::Attributed;
@@ -520,18 +565,23 @@ QualType TypeTable::composite(QualType a, QualType b) {
     return arrayOf(element, a->is_unbounded ? b->count : a->count);
   }
   case TypeKind::Function: {
+    if (a->preserves_none != b->preserves_none)
+      return {};
     QualType result = composite(a.element().unqualified(), b.element().unqualified());
     if (!result)
       return {};
-    bool is_noreturn = a->is_noreturn && b->is_noreturn;
+    auto make = [&](std::span<const QualType> params, bool has_prototype, bool is_variadic) {
+      const QualType f = function(result, params, has_prototype, is_variadic, a->is_noreturn && b->is_noreturn);
+      return a->preserves_none ? preserveNone(f) : f;
+    };
     if (!a->has_prototype || !b->has_prototype) {
       const Type *with = a->has_prototype ? a.operator->() : b.operator->();
       if (!with->has_prototype)
-        return function(result, {}, false, false, is_noreturn);
+        return make({}, false, false);
       // The arguments of a function without a prototype are promoted.
       if (with->is_variadic || std::ranges::any_of(with->params, isPromotedArgument))
         return {};
-      return function(result, with->params, true, with->is_variadic, is_noreturn);
+      return make(with->params, true, with->is_variadic);
     }
     if (a->params.size() != b->params.size() || a->is_variadic != b->is_variadic)
       return {};
@@ -551,7 +601,7 @@ QualType TypeTable::composite(QualType a, QualType b) {
         return {};
       params.push_back(p);
     }
-    return function(result, params, true, a->is_variadic, is_noreturn);
+    return make(params, true, a->is_variadic);
   }
   default:
     return {};
@@ -793,6 +843,8 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
       inner += " noexcept";
     if (t->is_noreturn && !is_cxx)
       inner += " __attribute__((noreturn))";
+    if (t->preserves_none)
+      inner += " __attribute__((preserve_none))";
     return print(t.element(), inner, is_cxx, has_types);
   }
   case TypeKind::Record:

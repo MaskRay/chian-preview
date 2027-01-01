@@ -1751,6 +1751,9 @@ bool Statements::checkTailCall(const Cx &cx, const Node &call, SourceLoc loc) {
                            : callee                           ? class_of(*callee)
                                                               : nullptr;
   const std::string name = callee ? " function '" + u.operators.nameOf(*callee) + "'" : " function";
+  if (own->preserves_none != type->preserves_none)
+    return cx.failTo(loc,
+                     "cannot perform a tail call to" + name + " because it uses an incompatible calling convention");
   if (!from != !to)
     return cx.failTo(loc, std::string(from ? "non-static member" : "non-member") +
                               " function cannot perform a tail call to " + (to ? "non-static member" : "non-member") +

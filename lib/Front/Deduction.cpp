@@ -418,7 +418,7 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
            match(p.element().with(p.quals()), a.element().with(a.quals()), is_exact) && match_count();
   case TypeKind::Function: {
     if (!a->isFunction() || p->is_variadic != a->is_variadic || p->method_quals != a->method_quals ||
-        p->ref_qualifier != a->ref_qualifier)
+        p->ref_qualifier != a->ref_qualifier || p->preserves_none != a->preserves_none)
       return false;
     if (!p->args.empty()) {
       if (!matchBound(p->args[0],

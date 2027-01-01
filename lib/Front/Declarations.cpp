@@ -449,8 +449,8 @@ Decl *Declarations::createExternal(const Cx &cx, DeclTree &t) {
     auto &f = as<Fn>(*made);
     if (d == &f)
       return d;
-    if (!checkSameResult(cx, *d, f) || !checkExceptions(as<Fn>(*d), f, *cx.errors) ||
-        !checkConstexpr(cx, as<Fn>(*d), *f.tree))
+    if (!checkSameResult(cx, *d, f) || !checkConvention(cx, as<Fn>(*d), f.type->preserves_none, f.loc) ||
+        !checkExceptions(as<Fn>(*d), f, *cx.errors) || !checkConstexpr(cx, as<Fn>(*d), *f.tree))
       return nullptr;
     // The declaration in front of it in the block.
     for (const Symbol *s = t.symbol ? t.symbol->prev : nullptr; s && !f.primary(); s = s->prev)
@@ -717,9 +717,11 @@ bool Declarations::mergeType(Fn &f, const FunctionTree &t, const Env *env, Error
   const std::string name(f.name->name);
   std::vector<Variable *> params;
   Frame *const frame = createFrame(u, t, &f);
-  const QualType type = typeInC(cx, t, *frame, params);
-  if (!type || errors.has_failed)
+  QualType type = typeInC(cx, t, *frame, params);
+  if (!type || errors.has_failed || !checkConvention(cx, f, type->preserves_none, loc))
     return false;
+  if (f.type->preserves_none)
+    type = u.types.preserveNone(type);
   // Whether a union is a transparent one is known with its members.
   for (const QualType of : {f.type, type})
     for (const QualType p : of->params)
@@ -944,6 +946,11 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
   v->init = value, v->body = &cx.body(), v->initialized = State::Known;
 }
 
+bool Declarations::checkConvention(const Cx &cx, const Function &f, bool preserves_none, SourceLoc loc) {
+  return !preserves_none || f.type->preserves_none ||
+         cx.failTo(loc, "function declared 'preserve_none' here was previously declared without calling convention");
+}
+
 // What one more declaration says about the function, whose type is known.
 bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &errors) {
   Scratch scratch;
@@ -959,6 +966,8 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
                            });
   if (is_standard && &t != f.tree && u.options.lang.isCXX() && !f.attrs.is_noreturn)
     return cx.failTo(loc, "'noreturn' attribute does not appear on the first declaration");
+  if (&t != f.tree && !checkConvention(cx, f, attrs.preserves_none, loc))
+    return false;
   if (!mergeAttributes(u, cx, f, attrs, t.attributes(), loc, &t != f.tree))
     return false;
   // "#pragma GCC visibility" is about a later declaration, too, if none before has said it.
@@ -1119,9 +1128,7 @@ bool Declarations::typed(Fn &f) {
              fail();
     if (result && isVariablyModified(result))
       return cx.fail(f.loc, "function declaration cannot have variably modified type"), fail();
-    type = result ? u.types.method(u.types.function(result, type.raw()->params, true, false), type->method_quals,
-                                   type->ref_qualifier, type.isNoexcept())
-                  : QualType();
+    type = result ? u.types.functionLike(type, result, type.raw()->params) : QualType();
   }
   if (type && u.options.lang.isCXX() && !t.attributes().empty()) {
     Attributes attrs;

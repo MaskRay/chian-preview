@@ -364,6 +364,7 @@ struct Attributes : AttributeFlags, RareAttributes {
   NeonKind neon = NeonKind::None;
   // The type that attribute mode asks for.
   std::string_view mode;
+  bool preserves_none = false;
   // The message, perhaps an empty one.
   std::optional<std::string_view> unavailable;
 };
