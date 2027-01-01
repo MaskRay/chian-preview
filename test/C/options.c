@@ -18,6 +18,7 @@
 // RUN: lamvil -fno-clang -E -dM -ffreestanding %s | grep '__STDC_HOSTED__ 0'
 // RUN: lamvil -stats -O1 -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FAST
 // RUN: not lamvil -fno-clang -ffast-math -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=FINAL
+// RUN: not lamvil -fno-clang -Ofast -c %s -o /dev/null 2>&1 | grep 'error: .*-Ofast is not supported yet'
 // RUN: not lamvil -fno-clang -fsemantic-interposition -c %s -o /dev/null
 // RUN: lamvil -fno-clang -fPIC -ftls-model=initial-exec -emit-llvm %s -o - | FileCheck %s --check-prefix=TLS
 // RUN: not lamvil -fno-clang -ftls-model=none -c %s -o /dev/null

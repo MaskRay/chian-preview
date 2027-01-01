@@ -79,6 +79,9 @@ static bool isLinkerOption(std::string_view arg) {
 
 // Changes nothing that the front end does.
 static bool isIgnored(std::string_view arg) {
+  // It implies -ffast-math.
+  if (arg == "-Ofast")
+    return false;
   if (startsWithOneOf(arg, {"-W",
                             "-g",
                             "-R",
