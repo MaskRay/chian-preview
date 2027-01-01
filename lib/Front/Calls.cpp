@@ -485,8 +485,9 @@ bool Operators::findAllocation(const Cx &cx, QualType type, const Identifier *na
   return is_member;
 }
 
+// Whether `d` is a destroying operator delete, which is a member.
 static bool isDestroying(const Decl *d) {
-  if (d->kind != DeclKind::Function || d->type->params.size() < 2)
+  if (d->kind != DeclKind::Function || !as<Function>(d)->parent || d->type->params.size() < 2)
     return false;
   const QualType tag = d->type->params[1];
   return tag->isRecord() && tag->record->name && tag->record->name->name == "destroying_delete_t";

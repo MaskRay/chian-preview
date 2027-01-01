@@ -2,6 +2,8 @@
 // operator delete that calls the destructor itself, also through a virtual destructor and for derived classes
 #include <new>
 extern "C" int printf(const char *, ...);
+// Only a member is a destroying operator delete.
+void operator delete(void *, std::destroying_delete_t) { printf("placement "); }
 struct Plain {
   int i = 1;
   ~Plain() { printf("~Plain "); }
@@ -54,6 +56,7 @@ struct alignas(64) Aligned {
 void destroy(Virtual *p) { delete p; }
 int main() {
   delete new Plain;
+  delete new First;
   delete new const Second;
   delete new Virtual;
   delete new Derived;
