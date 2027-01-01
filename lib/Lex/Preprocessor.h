@@ -59,7 +59,7 @@ struct PreprocessorOptions {
   std::string predefines, command_line;
   std::vector<std::string> includes, quote_directories, embed_directories;
   std::vector<IncludeDirectory> directories;
-  bool exceptions = true, rtti = true, declspec = false;
+  bool exceptions = true, rtti = true, declspec = false, unsigned_char = false;
   // The source is the output of a preprocessor: no name is a macro.
   bool is_preprocessed = false;
 };

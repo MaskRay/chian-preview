@@ -15,6 +15,10 @@ _Static_assert(_Generic((char)0, unsigned char: 2, signed char: 3, char: 1) == 1
 _Static_assert((char)-1 == 255 && '\xff' == 255, "");
 #endif
 
+#if '\xff' < 0
+#error the value of '\xff'
+#endif
+
 char text[] = "\xff";
 
 int main(void) {

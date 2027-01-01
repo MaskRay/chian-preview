@@ -175,12 +175,9 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     const TextLiteral literal = decodeCharacter(textOf(cx.base[e.extent.at]));
     if (literal.error)
       return cx.fail(loc, literal.error);
-    int64_t value = characterValue(literal);
-    if (literal.encoding == lamvil::Encoding::None) {
-      if (u.options.unsigned_char && literal.units.size() == 1)
-        value = uint8_t(value);
+    int64_t value = characterValue(literal, u.options.unsigned_char);
+    if (literal.encoding == lamvil::Encoding::None)
       return nodes.constant(cx, value, u.types.intType(), loc);
-    }
     if (literal.encoding == lamvil::Encoding::UTF8)
       value = uint8_t(value);
     return nodes.constant(cx, value, u.types.get(nodes.characterType(literal.encoding, true)), loc);

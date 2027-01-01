@@ -571,7 +571,8 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
     const TextLiteral c = decodeCharacter(textOf(t));
     if (c.error)
       fail(t.loc, c.error);
-    v = {uint64_t(characterValue(c)), c.encoding == Encoding::UTF16 || c.encoding == Encoding::UTF32};
+    v = {uint64_t(characterValue(c, options.unsigned_char)),
+         c.encoding == Encoding::UTF16 || c.encoding == Encoding::UTF32};
     break;
   }
   case Tok::LParen:

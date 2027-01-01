@@ -28,5 +28,5 @@ void decodeLiteral(std::string_view text, TextLiteral &out);
 // Those of the character constant `text`.
 TextLiteral decodeCharacter(std::string_view text);
 // The value of a character constant as an int, or as its type for the wide ones.
-int64_t characterValue(const TextLiteral &literal);
+int64_t characterValue(const TextLiteral &literal, bool is_char_unsigned);
 } // namespace lamvil

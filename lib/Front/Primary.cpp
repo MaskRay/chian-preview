@@ -189,7 +189,7 @@ NodeId Expressions::character(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return cx.fail(loc, literal.error);
   const bool is_plain = literal.encoding == lamvil::Encoding::None;
   TypeKind kind = is_plain && literal.units.size() > 1 ? TypeKind::Int : u.nodes.characterType(literal.encoding, true);
-  const NodeId c = u.nodes.constant(cx, characterValue(literal), u.types.get(kind), loc);
+  const NodeId c = u.nodes.constant(cx, characterValue(literal, u.options.unsigned_char), u.types.get(kind), loc);
   return literal.suffix.empty() ? c : literalOperator(cx, e, literal.suffix, {&c, 1}, loc);
 }
 

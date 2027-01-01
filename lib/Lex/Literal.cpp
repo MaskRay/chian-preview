@@ -206,7 +206,7 @@ TextLiteral decodeCharacter(std::string_view text) {
   return literal;
 }
 
-int64_t characterValue(const TextLiteral &literal) {
+int64_t characterValue(const TextLiteral &literal, bool is_char_unsigned) {
   const auto &u = literal.units;
   if (u.empty())
     return 0;
@@ -215,7 +215,7 @@ int64_t characterValue(const TextLiteral &literal) {
   if (literal.encoding != Encoding::None)
     return u.back();
   if (u.size() == 1)
-    return int8_t(u[0]);
+    return is_char_unsigned ? uint8_t(u[0]) : int8_t(u[0]);
   uint32_t value = 0;
   for (uint32_t c : u)
     value = value << 8 | c;

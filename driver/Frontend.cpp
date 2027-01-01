@@ -574,7 +574,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   predefine.rtti = parser.rtti = preprocessor.rtti;
   predefine.sized_deallocation = parser.sized_deallocation =
       is_cxx && sized_deallocation.value_or(lang.standard >= LangOptions::CXX14);
-  predefine.unsigned_char = parser.unsigned_char, predefine.gnu89_inline = parser.gnu89_inline;
+  predefine.unsigned_char = preprocessor.unsigned_char = parser.unsigned_char;
+  predefine.gnu89_inline = parser.gnu89_inline;
   preprocessor.predefines = predefinedMacros(predefine);
   if (is_cxx && !target.isMacOS())
     preprocessor.predefines += "#define _GNU_SOURCE 1\n";
