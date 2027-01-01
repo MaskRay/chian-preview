@@ -1328,6 +1328,7 @@ TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_al
     t = after(open);
     Declarator outer;
     outer.is_param = d.is_param, outer.is_type_only = d.is_type_only, outer.rule = d.rule;
+    outer.is_nested = d.is_nested;
     if (!is_abstract_allowed && declarationScope()->kind != Scope::Class &&
         std::none_of(open, t, [](const Token &x) { return x.is(Tok::ColonColon); }))
       outer.rule = Typename::Needed;
@@ -1342,6 +1343,7 @@ TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_al
     if (element != d.reference)
       d.reference = nullptr;
     // A name in parentheses only: the parameters are its own.
+    const Restore<bool> nested(d.is_nested, true);
     if (!parseDeclarator(element, d, is_abstract_allowed) || !expect(Tok::RParen))
       return nullptr;
     // Those behind the parameter lists out here are about what is declared, too.
@@ -1850,6 +1852,8 @@ TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct)
     return !a.in_brackets && a.name && (a.name->name == "noreturn" || a.name->name == "__noreturn__");
   });
   if (accept(Tok::Arrow)) {
+    if (d.is_nested && !complain(t, "trailing return type may not be nested within parentheses"))
+      return nullptr;
     type->has_trailing_result = true;
     const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
     // That of a function in a parameter is a parameter of the template, too: void f(auto (*)() -> auto).

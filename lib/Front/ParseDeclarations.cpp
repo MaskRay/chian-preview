@@ -372,6 +372,8 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool 
     NameTree *n = parseNamespaceName();
     if (!n)
       return;
+    if (declarationScope()->kind == Scope::Class)
+      return void(fail(first, "'using namespace' is not allowed in classes"));
     const Symbol *s = targetOf(n->symbol);
     // Like clang, although nothing declares std.
     if (!s && !n->isQualified() && n->id && n->id->name == "std" && accept(Tok::Semi))
@@ -1492,6 +1494,9 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
           !complain(t, "anonymous bit-field cannot have a default member initializer"))
         return nullptr;
     }
+    if (lang.isCXX() && d.name && d.name->name == "main" && scope == &u.global &&
+        !complain(d.at, "main cannot be declared as a variable in the global scope"))
+      return nullptr;
     Symbol *const symbol = declare(outer != v ? SymbolKind::Template
                                    : is_field ? SymbolKind::Field
                                               : SymbolKind::Variable,
@@ -1912,6 +1917,9 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     return nullptr;
   if (tt && !tt->is_specialization && has_default && d.has_scope &&
       !complain(d.at, "default arguments cannot be added to a function template that has already been declared"))
+    return nullptr;
+  if (!tt && d.has_scope && has_default && f.is_templated && !s.is_friend &&
+      !complain(d.at, "default arguments cannot be added to an out-of-line definition of a member of a class template"))
     return nullptr;
   if (!f.is_guide && !s.is_friend && has_default && !checkDefaultArguments(f))
     return nullptr;

@@ -317,9 +317,15 @@ StmtTree *Parser::parseIf() {
     if (!parseConditionInParens(*s, true))
       return nullptr;
   }
+  auto check_braces = [&](const char *word) {
+    return !s->is_consteval || afterAttributes(t)->is(Tok::LBrace) ||
+           complain(t, std::string("expected { after ") + word);
+  };
+  if (!check_braces("consteval"))
+    return nullptr;
   if (!(s->body = parseControlled()))
     return nullptr;
-  if (accept(Tok::Else) && !(s->other = parseControlled()))
+  if (accept(Tok::Else) && (!check_braces("else") || !(s->other = parseControlled())))
     return nullptr;
   s->extent = extent(first);
   return s;

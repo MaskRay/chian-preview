@@ -76,6 +76,8 @@ void Parser::checkRedeclared(Symbol &s, const Token *at) {
     const bool is_field = o.kind == SymbolKind::Field || (o.kind == SymbolKind::Using && o.through());
     if (o.is_injected && !declaresFunction(s) && s.kind != SymbolKind::Field && s.kind != SymbolKind::Using)
       return complain(at, "member " + quoted(s.name) + " has the same name as its class"), false;
+    if (o.is_injected && is_inner)
+      return complain(at, "member of anonymous union redeclares " + quoted(s.name)), false;
     if (o.is_hidden || o.is_injected || o.kind == SymbolKind::Invalid || (s.kind == SymbolKind::Using && !is_inner))
       return true;
     if (o.kind == SymbolKind::Template && !is_inner)

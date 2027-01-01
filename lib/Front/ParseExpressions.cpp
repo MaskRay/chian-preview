@@ -1731,6 +1731,8 @@ ExprTree *Parser::parseLambda() {
   checkPacks(f->type, first, "declaration type");
   saveAttributes(*f, attributes);
   f->is_definition = true, f->definition = f;
+  if (!checkDefaultArguments(*f))
+    return nullptr;
   if (is_generic && !params.empty()) {
     list.params = save(params);
     l->call_template = wrap(f, list, depth - 1, start);

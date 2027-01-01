@@ -117,6 +117,8 @@ private:
     bool has_scope = false;
     // Of a parameter, and what the parameters around it need.
     bool is_param = false;
+    // In the parentheses of a declarator, where no trailing return type is allowed.
+    bool is_nested = false;
     Typename rule = Typename::ByScope;
     // The last reference in it, and the token of one to that.
     TypeTree *reference = nullptr;
