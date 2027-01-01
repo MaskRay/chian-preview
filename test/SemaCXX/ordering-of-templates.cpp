@@ -246,3 +246,39 @@ template <class A> int g(A);
 template <class A, class... B> int g(A);
 template <> int g(int); // expected-error {{ambiguous}}
 } // namespace specializations
+
+// A template template parameter that can be the argument for the other one, but not vice versa, is more specialized.
+namespace template_parameters_of_functions {
+template <class> struct One {};
+template <class...> struct Many {};
+template <class, class...> struct Rest {};
+template <int> struct Int {};
+template <template <class...> class C> constexpr int f(C<int>) { return 1; }
+template <template <class> class C> constexpr int f(C<int>) { return 2; }
+static_assert(f(One<int>()) == 2);
+static_assert(f(Many<int>()) == 1);
+constexpr int (*f1)(One<int>) = f;
+static_assert(f1({}) == 2);
+// A deduced template whose pack is for one parameter is worse.
+constexpr int (*f2)(Many<int>) = f, (*f3)(Many<int>) = f<Many>;
+static_assert(f2({}) == 1 && f3({}) == 2);
+template <template <class, class...> class C> constexpr int g(C<int>) { return 1; }
+template <template <class...> class C> constexpr int g(C<int>) { return 2; }
+static_assert(g(Rest<int>()) == 1);
+template <template <int> class C> constexpr int h(C<0>) { return 1; }
+template <template <short> class C> constexpr int h(C<0>) { return 2; }
+template <> constexpr int h(Int<0>) { return 3; }
+static_assert(h(Int<0>()) == 3);
+int object;
+template <const int *> struct Pointer {};
+template <template <const int *> class C> constexpr int k(C<&object>) { return 1; }
+template <template <int *> class C> constexpr int k(C<&object>) { return 2; }
+constexpr int (*k1)(Pointer<&object>) = k<Pointer>;
+static_assert(k1({}) == 1);
+template <template <int> class C> int i(C<0>);
+template <template <int...> class C> int i(C<0>);
+template <template <int> class C> int j(C<0>);
+template <template <auto> class C> int j(C<0>);
+int i1 = i(Int<0>());
+int j1 = j(Int<0>()); // expected-error {{call to 'j' is ambiguous}}
+} // namespace template_parameters_of_functions

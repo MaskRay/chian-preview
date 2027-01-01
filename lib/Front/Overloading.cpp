@@ -196,9 +196,26 @@ int Overloading::compareTemplates(const Template &x, const Template &y, bool is_
          u.deduction.isMoreSpecialized(ty, tx, is_reversed, num_args);
 }
 
-// The same for instances of templates whose address is taken. Constraints only tell apart what has the same parameters.
-int Overloading::compareInstances(const Function &f, const Function &g) {
+// Returns -1 if only the template arguments of `f` have a pack for one parameter of a template template parameter, 1 if
+// only those of `g` have one, and 0 otherwise. The first `num_explicit` arguments do not count.
+static int comparePackUse(const Function &f, const Function &g, size_t num_explicit = 0) {
+  auto uses_pack = [&](const Function &x) {
+    const Instance *i = x.instance;
+    if (!i || !i->from)
+      return false;
+    const auto params = i->from->params;
+    const size_t first = std::min({num_explicit, params.size(), i->args.size()});
+    return Templates::usesPackForOne(params.subspan(first), i->args.subspan(first));
+  };
+  return int(uses_pack(g)) - int(uses_pack(f));
+}
+
+// Like compareTemplates() for instances of templates whose address is taken. Constraints only tell apart what has the
+// same parameters.
+int Overloading::compareInstances(const Function &f, const Function &g, size_t num_explicit) {
   const Template &x = *f.instance->from, &y = *g.instance->from;
+  if (const int c = comparePackUse(f, g, num_explicit))
+    return c;
   if (const int c = compareTemplates(x, y))
     return c;
   const std::vector<QualType> p = u.deduction.comparedParams(*x.function, *y.function),
@@ -254,7 +271,7 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
   auto compare = [&](const Function &f, const Function &g) {
     if (const int c = compareEnableIf(f, g))
       return c;
-    return f.instance ? compareInstances(f, g) : u.deduction.compareConstraints(f, g);
+    return f.instance ? compareInstances(f, g, o.args.size()) : u.deduction.compareConstraints(f, g);
   };
   for (Decl *d : found)
     if (d->kind == DeclKind::Function && o.args.empty()) {
@@ -312,7 +329,8 @@ bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, Source
                                   Tmpl &other = u.templates.templateOf(*d);
                                   Fn *g = u.deduction.fromType(cx, other, o.args, u.types.withoutNoexcept(f.type));
                                   return g && g->is_static_member == f.is_static_member && !is_of_lambda(f) &&
-                                         !is_of_lambda(*g) && !is_worse(*g) && compareInstances(f, *g) <= 0;
+                                         !is_of_lambda(*g) && !is_worse(*g) &&
+                                         compareInstances(f, *g, o.args.size()) <= 0;
                                 }) ||
            fail();
   }
@@ -1156,12 +1174,8 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
     return !a.function && !b.function ? 0 : (a.function ? beats_builtin(a) : !beats_builtin(b)) ? 1 : -1;
   if (a.is_direct != b.is_direct)
     return a.is_direct ? 1 : -1;
-  auto uses_pack = [](const Candidate &c) {
-    const Instance *i = c.function->instance;
-    return i && i->from && Templates::usesPackForOne(i->from->params, i->args);
-  };
-  if (const bool is_worse = uses_pack(a); is_worse != uses_pack(b))
-    return is_worse ? -1 : 1;
+  if (const int c = comparePackUse(*a.function, *b.function))
+    return c;
   auto template_of = [](const Candidate &c) {
     const Template *t = c.guide ? c.guide : c.function->instance ? c.function->instance->from : nullptr;
     // A guide in a class is one of an empty list.

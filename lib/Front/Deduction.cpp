@@ -1213,6 +1213,24 @@ bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t nu
       if (!t.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None &&
           std::ranges::any_of(p, [&](QualType q) { return mentions(q, i); }))
         return false;
+    // template <class...> class C takes template <class> class D, but not the other way round. The same for
+    // template <class> class C and template <class, class...> class D, as the pack of D has no counterpart in C.
+    const Tmpl &other = &t == &a ? b : a;
+    for (unsigned i = 0; i != t.params.size(); ++i) {
+      const TemplateArg &given = d.slots[i].arg;
+      if (t.params[i].kind != TemplateParam::Template || t.params[i].is_pack || given.kind != TemplateArg::Template ||
+          !given.value || as<Template>(given.decl)->index >= other.params.size())
+        continue;
+      Tmpl &like = u.templates.templateLike(other.params[as<Template>(given.decl)->index], other);
+      const TemplateArg arg = TemplateArg::ofTemplate(&like);
+      Errors own(u);
+      Cx own_cx = cx;
+      own_cx.errors = &own;
+      if (t.params[i].params.size() > like.params.size() ||
+          Templates::usesPackForOne(t.params.subspan(i, 1), {&arg, 1}) ||
+          !u.templates.checkTemplateArgument(own_cx, t, t.params[i], like, t.loc))
+        return false;
+    }
     if (std::ranges::none_of(p, is_partly_deduced))
       return true;
     // [temp.deduct.partial]: what was deduced has to give the types, as in clang.

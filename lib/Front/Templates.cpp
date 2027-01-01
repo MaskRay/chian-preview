@@ -1592,6 +1592,13 @@ bool Templates::usesPackForOne(std::span<const TemplateParam> params, std::span<
   return false;
 }
 
+Tmpl &Templates::templateLike(const TemplateParam &p, const Tmpl &t) {
+  Tmpl &r = *u.create<Tmpl>(DeclKind::Template, p.loc, p.name, {});
+  r.template_kind = Template::Class;
+  r.params = p.params, r.scope = t.scope, r.typed = State::Known;
+  return r;
+}
+
 bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc) {
   if (a.template_kind == Template::Param || !u.decls.typed(a) || a.params.empty() || p.params.empty())
     return true;
@@ -1637,11 +1644,7 @@ bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const Templat
   };
   auto check_one = [&](const TemplateParam &given, const TemplateParam &to) {
     if (given.kind == TemplateParam::Template && to.kind == TemplateParam::Template) {
-      // A template with only these parameters.
-      Tmpl &inner = *u.create<Tmpl>(DeclKind::Template, given.loc, given.name, {});
-      inner.template_kind = Template::Class;
-      inner.params = given.params, inner.scope = t.scope, inner.typed = State::Known;
-      return checkTemplateArgument(cx, a, to, inner, given.loc);
+      return checkTemplateArgument(cx, a, to, templateLike(given, t), given.loc);
     }
     if (given.kind == to.kind)
       return to.kind == TemplateParam::Type || check_value(given, to);
@@ -2296,7 +2299,7 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
       if (!f || !u.decls.hasSameResult(*f, wanted))
         continue;
       fitting.push_back(f);
-      if (!best || u.overloading.compareInstances(*f, *best) > 0)
+      if (!best || u.overloading.compareInstances(*f, *best, args.size()) > 0)
         best = f;
     }
   };
@@ -2311,7 +2314,7 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
       find_fitting();
   }
   for (Fn *f : fitting)
-    if (f != best && u.overloading.compareInstances(*best, *f) <= 0) {
+    if (f != best && u.overloading.compareInstances(*best, *f, args.size()) <= 0) {
       cx.fail(loc, "'" + u.operators.nameOf(*f) +
                        "' ambiguously refers to more than one function template; explicitly specify additional "
                        "template arguments to identify a particular function template");

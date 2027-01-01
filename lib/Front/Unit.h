@@ -1083,6 +1083,8 @@ struct Templates : Part {
   // Whether a template with a parameter pack is the argument for a template template parameter without one, e.g.
   // template <class...> class for template <class> class. As in clang, a match that needs this is worse.
   static bool usesPackForOne(std::span<const TemplateParam> params, std::span<const TemplateArg> args);
+  // Returns a class template with the parameters of `p`, a template template parameter of `t`.
+  Tmpl &templateLike(const TemplateParam &p, const Tmpl &t);
   // Whether the template `a` can be the argument for the parameter `p` of `t`.
   bool checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc);
 
