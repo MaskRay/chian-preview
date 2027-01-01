@@ -311,7 +311,7 @@ private:
   std::nullptr_t failSilently();
   // Reports an error behind which the reader goes on. False if it has to stop.
   bool note(const Token *at, std::string message);
-  // The same for what no later error follows from. A trial does not look at it.
+  // The same for what no later error follows from. A trial goes on, and reports it once it is kept.
   bool complain(const Token *at, std::string message);
   // The same for what follows from no earlier error, but a trial finds it.
   void find(const Token *at, std::string message);

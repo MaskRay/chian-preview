@@ -102,7 +102,7 @@ bool Parser::note(const Token *at, std::string message) {
 
 bool Parser::complain(const Token *at, std::string message) {
   if (trial_depth)
-    return true;
+    return findings.push_back({at, std::move(message)}), true;
   return !is_failed && (reportAt(at->loc, std::move(message)) || stop(at));
 }
 

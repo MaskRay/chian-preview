@@ -60,6 +60,9 @@ template <class... T> void h(Tail<int, T...>, Pair<T...> *);
 struct HasTemplate { template <class T> int get(T); template <class T> struct Type {}; };
 template <class T> int member(T t) { return t.template get(1) // expected-error {{a template argument list is expected after a name prefixed by the template keyword}}
   + t.template get<int>(1); }
+template <class T> int in_argument(T t) {
+  return sizeof(Pair<int, decltype(t.template get)> *); // expected-error {{a template argument list is expected}}
+}
 template <template <class> class> struct TakesTemplate {};
 template <class T> using Taken = TakesTemplate<T::template Type>;
 Taken<HasTemplate> taken;
