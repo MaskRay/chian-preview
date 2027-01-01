@@ -125,14 +125,14 @@ template <class F> static void visitSubobjects(const Record &r, SpecialMember ki
   const bool has_virtual = !r.is_abstract || assigns(kind);
   for (const BaseClass &b : r.bases)
     if (!b.is_virtual || has_virtual)
-      fn(*b.record, nullptr, false);
+      fn(*b.record, nullptr, false, b.is_virtual);
   for (const VirtualBase &b : r.virtual_bases)
     if (!assigns(kind) && has_virtual &&
-        std::ranges::none_of(r.bases, [&](const BaseClass &d) { return d.record == b.record; }))
-      fn(*b.record, nullptr, false);
+        std::ranges::none_of(r.bases, [&](const BaseClass &d) { return d.is_virtual && d.record == b.record; }))
+      fn(*b.record, nullptr, false, true);
   for (const Field *f : r.fields)
     if (QualType type = elementOf(f->type); type->isRecord())
-      fn(*type->record, f, f->is_mutable);
+      fn(*type->record, f, f->is_mutable, false);
 }
 
 // Copy and move constructors and assignments, the default constructor and the destructor.
@@ -357,7 +357,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
              reject(m, field, " has ", "a deleted destructor", m.destructor);
     return !isAccessibleFrom(*m.destructor, r, field) && reject(m, field, " has ", "an inaccessible destructor");
   };
-  visitSubobjects(r, kind, [&](const Record &m, const Field *field, bool is_mutable) {
+  visitSubobjects(r, kind, [&](const Record &m, const Field *field, bool is_mutable, bool is_virtual) {
     if (kind == SpecialMember::DefaultConstructor && field &&
         (r.is_union ? hasValueInside(*field) : hasInitializer(*field))) {
       is_trivial = false;
@@ -379,7 +379,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
       is_constexpr &= !needs_values || m.has_constexpr_constructor;
       return;
     }
-    if (!field && inheritedFor(f, m)) {
+    if (!field && inheritedFor(f, m, is_virtual)) {
       is_deleted |= lacks_destructor(m, field);
       return;
     }
@@ -541,7 +541,7 @@ void Classes::finishDefaultedLater(const Cx &cx, Function &f, SourceLoc loc) {
 
 bool Classes::destroysNoexcept(const Record &r) {
   bool throws = false;
-  visitSubobjects(r, SpecialMember::Destructor, [&](const Record &m, const Field *, bool) {
+  visitSubobjects(r, SpecialMember::Destructor, [&](const Record &m, const Field *, bool, bool) {
     throws |= m.destructor && !u.decls.isNoexcept(*m.destructor);
   });
   return !throws;
@@ -591,12 +591,12 @@ bool Classes::isImplicitNoexcept(Fn &f) {
     }
     throws = canAnyThrow(*initializers);
   }
-  visitSubobjects(*f.parent, kind, [&](const Record &m, const Field *field, bool is_mutable) {
+  visitSubobjects(*f.parent, kind, [&](const Record &m, const Field *field, bool is_mutable, bool is_virtual) {
     if (is_default && field && hasInitializer(*field))
       return;
-    const Function *g = f.inherited() && !field && &m == f.inherited()->parent
-                            ? f.inherited()
-                            : selectSpecial(cx, m, kind, is_const && !is_mutable);
+    const Function *g = field ? nullptr : inheritedFor(f, m, is_virtual);
+    if (!g)
+      g = selectSpecial(cx, m, kind, is_const && !is_mutable);
     throws |= g && !u.decls.isNoexcept(*g);
   });
   if (!throws)
@@ -1079,7 +1079,7 @@ bool Classes::declareImplicitMembers(const Cx &cx, Class &c, SmallVector<Functio
   // Whether each part can be copied from a const object.
   auto takes_const = [&](SpecialMember kind) {
     bool result = true;
-    visitSubobjects(c, kind, [&](const Record &m, const Field *, bool) {
+    visitSubobjects(c, kind, [&](const Record &m, const Field *, bool, bool) {
       if (!hasPlain(m, kind) && copiesNonConstOnly(m, kind))
         result = false;
     });
@@ -1260,14 +1260,24 @@ bool Classes::checkInherited(const Cx &cx, const Function &f, SourceLoc loc) {
                             "' inherited from multiple base class subobjects");
 }
 
-// The constructor of `base` that `f`, one of a class with that base, stands for; or null.
-Function *Classes::inheritedFor(const Function &f, const Record &base) {
+// The constructor of the direct or virtual base `base` that `f`, one of the derived class, stands for; or null.
+// `is_virtual`: a virtual base. The object can have another one of the same type: struct C : A, B {}, where B has the
+// virtual base A.
+Function *Classes::inheritedFor(const Function &f, const Record &base, bool is_virtual) {
+  auto is_part = [&](const Function &own, const Function &g) {
+    return g.parent == &base && std::ranges::any_of(own.parent->bases, [&](const BaseClass &b) {
+             return b.record == &base && b.is_virtual == is_virtual;
+           });
+  };
   // A virtual base can be behind several that inherit the constructor.
-  for (Function *g = f.inherited(); g; g = g->inherited())
-    if (g->parent == &base)
+  for (const Function *own = &f; Function *g = own->inherited(); own = g) {
+    if (is_part(*own, *g))
       return g;
+    if (!is_virtual)
+      break;
+  }
   const auto [first, last] = u.also_inherited.equal_range(&f);
-  const auto it = std::find_if(first, last, [&](const auto &also) { return also.second->parent == &base; });
+  const auto it = std::find_if(first, last, [&](const auto &also) { return is_part(f, *also.second); });
   return it != last ? it->second : nullptr;
 }
 

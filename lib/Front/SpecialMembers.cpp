@@ -368,7 +368,7 @@ bool Classes::initializeMembers(const Cx &cx, Fn &f, std::span<const MemberInitT
       return memberValue(cx, b.type, *given, /*is_base=*/true);
     if (other != NodeId::None)
       return copyOfPart(cx, b.type, u.overloading.toPart(cx, other, b, is_virtual, loc), is_move, loc);
-    if (Function *g = inheritedFor(f, b))
+    if (Function *g = inheritedFor(f, b, is_virtual))
       return forwardToInherited(cx, f, *g, loc);
     return u.init.initializeDefault(cx, b.type, loc);
   };

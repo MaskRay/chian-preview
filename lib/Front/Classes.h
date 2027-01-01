@@ -130,7 +130,7 @@ struct Classes : Part {
   Fn *inheritConstructor(Class &c, Function &g, SourceLoc loc);
   // The constructor that a call of an inherited one with arguments for its "..." uses.
   Function &passingOn(const Cx &cx, Function &f, std::span<const NodeId> args);
-  Function *inheritedFor(const Function &f, const Record &base);
+  Function *inheritedFor(const Function &f, const Record &base, bool is_virtual);
   size_t countInherited(const Function &f, SmallVector<const Record *> &known) const;
   bool checkInherited(const Cx &cx, const Function &f, SourceLoc loc);
   // Another function like `g`, without a body. The tree is still that of `g`, for default arguments and constraints.

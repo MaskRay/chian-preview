@@ -113,3 +113,7 @@ struct F : E { using E::E; F(int *); };
 static_assert(__is_constructible(F) && !__is_constructible(F, int));
 F f = {};
 }
+namespace virtual_bases {
+struct A { A(); A(int) noexcept; }; struct B : virtual A { using A::A; }; struct D : B { using B::B; };
+static_assert(noexcept(B(1)) && noexcept(D(1)) && !noexcept(D()));
+}

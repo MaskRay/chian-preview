@@ -38,7 +38,22 @@ int more() {
   O g(&i, 6), h(7, 1, 2, 3);
   return a.v + a.n + b.v * 10 + c.t * 100 + d.t * 1000 + d.u * 10000 + e.in + e.i + f.t + f.u + f.j + g.v + h.v * h.o;
 }
+// Only one of two bases of the same type gets the arguments.
+namespace same_types {
+struct A { int v; A() : v(1) {} A(int i) : v(i) { printf("A(%d)\n", i); } };
+struct V : virtual A {};
+struct B : A { using A::A; };
+struct C : V, B { using B::B; };
+struct D : virtual A { using A::A; };
+struct E : D, B { using D::D; };
+void print() {
+  C c(2);
+  E e(3);
+  printf("%d %d %d %d\n", c.V::v, c.B::v, e.D::v, e.B::v);
+}
+} // namespace same_types
 int main() {
+  same_types::print();
   printf("%d\n", more());
   J j(5);
   printf("%d %d %d\n", j.v, j.a, j.b);
