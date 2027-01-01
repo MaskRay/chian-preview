@@ -2156,7 +2156,9 @@ Fn *Templates::patternWith(Tmpl &t, std::span<const TemplateArg> args) {
 }
 
 Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc) {
-  if (auto it = t.instances.find({args}); it != t.instances.end())
+  // A failure is remembered without its reason.
+  if (auto it = t.instances.find({args});
+      it != t.instances.end() && (it->second || !std::exchange(u.rejection.may_retry, false)))
     return as<Fn>(it->second);
   // An unevaluated operand needs no definition. Looking for one reads the later overloads of the name, which may need
   // what the operand is the type of.
@@ -2179,8 +2181,12 @@ Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
   Errors quiet(u);
   Cx start = outer, cx;
   start.errors = &quiet;
-  if (!enter(start, t, env, cx) || ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(start, t, own)))
+  if (!enter(start, t, env, cx))
     return nullptr;
+  if ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(start, t, own)) {
+    u.reject(true, [] { return "constraints not satisfied"; });
+    return nullptr;
+  }
   f = declareInstance(cx, t, env, outer);
   if (!f)
     return nullptr;

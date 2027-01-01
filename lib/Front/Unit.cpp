@@ -8,9 +8,10 @@ namespace lamvil::front {
 void Errors::report(SourceLoc at, std::string text) {
   if (std::exchange(has_failed, true))
     return;
-  if (is_quiet)
-    return;
-  u->error(written(at), std::move(text));
+  if (!is_quiet)
+    u->error(written(at), std::move(text));
+  else if (u->rejection.is_wanted)
+    u->rejection.error = std::move(text);
 }
 
 void Errors::note(SourceLoc at, std::string text) {

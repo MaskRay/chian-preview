@@ -93,6 +93,13 @@ struct Overloading : Part {
   static const Cx &argumentsOf(const Cx &cx, const Function &f, std::span<const NodeId> args, bool is_direct,
                                std::optional<Cx> &changed);
   std::string describeArguments(const Cx &cx, std::span<const NodeId> args);
+  // Record why a function cannot be called, see Unit::reject().
+  void rejectConversion(const Cx &cx, NodeId arg, QualType to, size_t i);
+  void rejectMatch(const Cx &cx, NodeId arg, size_t i);
+  void rejectCount(const Function &f, size_t num_args);
+  std::string explain(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
+                      std::span<const TemplateArg> explicit_args, bool with_explicit, bool is_address,
+                      bool is_ambiguous);
   // Null after an error. `constructed`: the class if these are constructors.
   Function *resolve(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                     std::span<const TemplateArg> explicit_args, bool with_explicit, std::string_view name,

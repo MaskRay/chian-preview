@@ -1319,6 +1319,86 @@ void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Dec
 static constexpr Conversion without_object = {.kind = Conversion::Standard,
                                               .standard = {.rank = StandardConversion::Exact, .is_plain_object = true}};
 
+// "1st" for 0.
+static std::string ordinal(size_t i) {
+  const size_t n = i + 1, last = n / 10 % 10 == 1 ? 0 : n % 10;
+  return std::to_string(n) + (last == 1 ? "st" : last == 2 ? "nd" : last == 3 ? "rd" : "th");
+}
+
+void Overloading::rejectConversion(const Cx &cx, NodeId arg, QualType to, size_t i) {
+  u.reject(false, [&] {
+    return "no known conversion from '" + u.print(cx.typeOf(arg)) + "' to '" + u.print(to) + "' for " + ordinal(i) +
+           " argument";
+  });
+}
+
+void Overloading::rejectMatch(const Cx &cx, NodeId arg, size_t i) {
+  u.reject(true, [&] {
+    return "could not match '" + u.print(cx.typeOf(arg)) + "' with the type of the parameter for " + ordinal(i) +
+           " argument";
+  });
+}
+
+void Overloading::rejectCount(const Function &f, size_t num_args) {
+  u.reject(false, [&] {
+    const std::span<const QualType> params = f.type.raw()->params;
+    const size_t num_params = params.size() - as<Fn>(f).numSizes();
+    const bool has_end = !f.type->is_variadic && (params.empty() || params.back()->kind != TypeKind::PackExpansion);
+    u.rejection.has_wrong_count = true;
+    const size_t n = num_args < f.num_required ? f.num_required : num_params;
+    return std::string("requires ") +
+           (has_end && f.num_required == num_params ? ""
+            : num_args < f.num_required             ? "at least "
+                                                    : "at most ") +
+           std::to_string(n) + (n == 1 ? " argument" : " arguments") + ", but " + std::to_string(num_args) +
+           (num_args == 1 ? " was provided" : " were provided");
+  });
+}
+
+// The notes for the candidates of a call that failed: why each cannot be called, or if the call is ambiguous, where
+// they are. Empty if errors are not printed.
+std::string Overloading::explain(const Cx &cx, std::span<Decl *const> found, NodeId object,
+                                 std::span<const NodeId> args, std::span<const TemplateArg> explicit_args,
+                                 bool with_explicit, bool is_address, bool is_ambiguous) {
+  if (cx.errors->isQuiet() || cx.failed() || u.rejection.is_wanted)
+    return "";
+  // Those with a wrong number of arguments come last.
+  std::vector<std::string> notes, with_wrong_count;
+  for (Decl *named : found) {
+    Decl *const d = targetOf(named);
+    const Function *const signature = isFunctionLike(d) ? signatureOf(*d) : nullptr;
+    if (!signature)
+      continue;
+    SmallVector<Candidate> candidates;
+    // This can be a part of another conversion, whose nesting goes on.
+    Unit::Rejection rejection = std::exchange(u.rejection, {.is_wanted = true, .may_retry = true});
+    {
+      Attempt attempt(cx);
+      addCandidates(attempt.cx, {&d, 1}, object, args, explicit_args, with_explicit, candidates, is_address);
+    }
+    std::swap(rejection, u.rejection);
+    if (candidates.empty() == is_ambiguous)
+      continue;
+    const bool is_template = d->kind == DeclKind::Template;
+    std::string kind = signature->function_kind == FunctionKind::Constructor ? "constructor" : "function";
+    if (signature->is_implicit && signature->special != SpecialMember::None)
+      kind += " (the implicit " + Operators::nameOf(signature->special) + ")";
+    (rejection.has_wrong_count ? with_wrong_count : notes)
+        .push_back(u.diags.place(d->loc) + "note: candidate " +
+                   (rejection.is_ignored ? "template ignored" : kind + (is_template ? " template" : "")) +
+                   (is_ambiguous || rejection.is_ignored ? "" : " not viable") +
+                   (rejection.reason.empty() ? "" : ": " + rejection.reason) + "\n");
+  }
+  notes.insert(notes.end(), with_wrong_count.begin(), with_wrong_count.end());
+  constexpr size_t max_notes = 10;
+  std::string text;
+  for (size_t i = 0; i != std::min(notes.size(), max_notes); ++i)
+    text += notes[i];
+  if (notes.size() > max_notes)
+    text += "note: " + std::to_string(notes.size() - max_notes) + " more candidates are not shown\n";
+  return text;
+}
+
 bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                                 bool may_be_open) {
   const size_t num_params = f.type->params.size() - as<Fn>(f).numSizes();
@@ -1331,17 +1411,19 @@ bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::s
   }
   // The constraints of a function that cannot take the arguments may not even make sense.
   if (args.size() < f.num_required || (args.size() > num_params && !f.type->is_variadic))
-    return false;
+    return rejectCount(f, args.size()), false;
   if (const Tmpl *t = Templates::clauseOf(f) ? as<Fn>(f).tmpl : nullptr; t && t->function)
     for (size_t i = 0; i != std::min({args.size(), num_params, t->function->type->params.size()}); ++i) {
       const QualType p = t->function->type->params[i];
       if (p->is_dependent || p->kind == TypeKind::PackExpansion)
         break;
       if (!conversionTo(cx, args[i], f.type.raw()->params[i]))
-        return false;
+        return rejectConversion(cx, args[i], f.type.raw()->params[i], i), false;
     }
-  if (!u.deduction.satisfiesConstraints(f))
+  if (!u.deduction.satisfiesConstraints(f)) {
+    u.reject(false, [] { return "constraints not satisfied"; });
     return false;
+  }
   if (f.inherited() && args.size() == 1 && num_params && f.type->params[0]->isReference()) {
     // An inherited constructor does not copy objects of the derived class.
     const QualType p = f.type->params[0].element();
@@ -1358,8 +1440,13 @@ bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::s
       c.conversions.push_back(without_object);
     } else {
       Conversion o = objectConversion(cx, object, f);
-      if (!o)
+      if (!o) {
+        u.reject(false, [&] {
+          return "'this' argument has type '" + u.print(cx.typeOf(object)) + "', but the function is " +
+                 (f.type->ref_qualifier ? "for another value category" : "not marked const");
+        });
         return false;
+      }
       c.conversions.push_back(o);
     }
   }
@@ -1374,8 +1461,11 @@ bool Overloading::addConversions(const Cx &cx, std::span<const QualType> params,
       a = conversionTo(cx, args[i], params[i], may_be_open);
     else if (!cx.typeOf(args[i])->isVoid())
       a.kind = Conversion::Ellipsis;
-    if (!a || cx.failed())
+    if (!a || cx.failed()) {
+      if (i < params.size())
+        rejectConversion(cx, args[i], params[i], i);
       return false;
+    }
     c.conversions.push_back(a);
   }
   return true;
@@ -1507,6 +1597,7 @@ const Cx &Overloading::argumentsOf(const Cx &cx, const Function &f, std::span<co
 void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                                 std::span<const TemplateArg> explicit_args, bool with_explicit,
                                 SmallVector<Candidate> &candidates, bool is_address, bool is_copy_list) {
+  const Unit::Nesting nesting(u);
   SmallVector<Decl *> targets;
   targets.reserve(found.size());
   for (Decl *named : found)
@@ -1642,11 +1733,14 @@ Function *Overloading::resolve(const Cx &cx, std::span<Decl *const> found, NodeI
   const bool is_conversion =
       first && first->kind == DeclKind::Function && as<Function>(first)->function_kind == FunctionKind::Conversion;
   auto fail = [&](const char *for_constructor, const char *for_function, const char *behind) {
+    const std::string notes = explain(cx, found, object, args, explicit_args, with_explicit, is_address,
+                                      /*is_ambiguous=*/!candidates.empty());
     cx.follow(loc,
               (constructed ? for_constructor + u.print(constructed)
                            : for_function + (is_conversion ? u.operators.nameOf(*first) : std::string(name))) +
                   behind + " (arguments: " + describeArguments(cx, args) + ")",
               {constructed ? Subject(constructed) : Subject(name)});
+    u.addNotes(notes);
     return nullptr;
   };
   if (candidates.empty())

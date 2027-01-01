@@ -312,11 +312,14 @@ NodeId Operators::callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &ar
     const Candidate *best = u.overloading.bestCandidate(candidates, is_ambiguous);
     if (!best) {
       const std::string object = "object of type '" + u.print(type) + "'";
-      return cx.follow(
+      const std::string notes = u.overloading.explain(cx, visible, callee, args, {}, /*with_explicit=*/false,
+                                                      /*is_address=*/false, /*is_ambiguous=*/!candidates.empty());
+      cx.follow(
           loc,
           (candidates.empty() ? "no matching function for call to " + object : "call to " + object + " is ambiguous") +
               " (arguments: " + u.overloading.describeArguments(cx, args) + ")",
           {type});
+      return u.addNotes(notes), Bad;
     }
     return best->function ? callMember(cx, *best->function, callee, args, loc)
                           : callValue(cx, buildCall(cx, *best->conversions[0].function, callee, {}, loc), args, loc);

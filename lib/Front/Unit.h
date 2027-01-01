@@ -1703,6 +1703,39 @@ public:
   };
   // Returns a note for each instance that `analyzed` is in, the innermost first.
   std::string instantiationNotes();
+  // Why a function cannot be called. Only recorded while Overloading::explain() looks at it again after an error.
+  struct Rejection {
+    bool is_wanted = false;
+    // Deduction has found no function, so that there is none which could be viable.
+    bool is_ignored = false;
+    bool has_wrong_count = false;
+    // Templates::functionOf() may try once more what has failed before, as it does not remember why.
+    bool may_retry = false;
+    // How many candidates and conversions are being looked at, each for the one before. Only the outermost matters.
+    unsigned depth = 0;
+    std::string reason;
+    // The last error that was reported to a quiet Errors.
+    std::string error;
+  };
+  class Nesting {
+    unsigned &depth;
+
+  public:
+    explicit Nesting(Unit &u) : depth(u.rejection.depth) { ++depth; }
+    Nesting(const Nesting &) = delete;
+    ~Nesting() { --depth; }
+  };
+  Rejection rejection;
+  // Adds notes to the error that was just reported, unless that was left out as the consequence of another one.
+  void addNotes(const std::string &notes) {
+    if (diags.has_failed)
+      diags.text += notes;
+  }
+  // Records the first reason. `reason` is only called if it is wanted.
+  template <class F> void reject(bool is_ignored, F reason) {
+    if (rejection.is_wanted && rejection.depth == 1 && rejection.reason.empty())
+      rejection.reason = reason(), rejection.is_ignored = is_ignored;
+  }
   void unsupported(SourceLoc loc, std::string feature);
   // Names of entities that are not declared because of an error, and of functions and classes that are declared but
   // have an error.

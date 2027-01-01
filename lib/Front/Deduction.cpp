@@ -622,13 +622,13 @@ bool Deducer::matchCall(const Function &f, std::span<const NodeId> args) {
   const bool has_pack =
       std::any_of(types.begin(), types.end(), [](QualType p) { return p->kind == TypeKind::PackExpansion; });
   if (args.size() < f.num_required || (args.size() > types.size() && !has_pack && !f.type->is_variadic))
-    return false;
+    return u->overloading.rejectCount(f, args.size()), false;
   size_t num_done = 0;
   for (size_t i = 0; i != types.size(); ++i) {
     const QualType p = types[i];
     if (p->kind != TypeKind::PackExpansion) {
       if (num_done < args.size() && !matchOperand(p, args[num_done++]))
-        return false;
+        return u->overloading.rejectMatch(*cx, args[num_done - 1], num_done - 1), false;
       continue;
     }
     if (i + 1 != types.size()) {
@@ -637,8 +637,10 @@ bool Deducer::matchCall(const Function &f, std::span<const NodeId> args) {
       num_done += packs.empty() ? 0 : slots[packs[0]].num_explicit;
       continue;
     }
-    if (!matchExpansion(TemplateArg::ofType(p), args.size() - std::min(num_done, args.size()),
-                        [&](size_t k) { return matchOperand(p.element(), args[num_done + k]); }))
+    if (!matchExpansion(TemplateArg::ofType(p), args.size() - std::min(num_done, args.size()), [&](size_t k) {
+          return matchOperand(p.element(), args[num_done + k]) ||
+                 (u->overloading.rejectMatch(*cx, args[num_done + k], num_done + k), false);
+        }))
       return false;
   }
   return true;
@@ -659,17 +661,35 @@ ArgList Deducer::found(size_t first, size_t count) const {
 Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const NodeId> args) {
   for (size_t i = 0; i != d.params.size(); ++i)
     if (!d.isComplete(i) ||
-        (!d.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None && !u.templates.hasDefault(t, i)))
+        (!d.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None && !u.templates.hasDefault(t, i))) {
+      u.reject(true, [&] {
+        const Identifier *const name = d.params[i].name;
+        return "couldn't infer template argument" + (name ? " '" + std::string(name->name) + "'" : "");
+      });
       return nullptr;
+    }
   Errors quiet(u);
   Cx own = cx;
   own.errors = &quiet;
   ArgList all;
-  if (!u.templates.complete(own, t, d.found(0, d.params.size()), all, t.loc) ||
-      (!args.empty() &&
-       !(u.templates.satisfiesParams(own, t, all) && u.deduction.fitsPlainParams(cx, *t.function, args))))
-    return nullptr;
-  return u.templates.functionOf(own, t, all, t.loc);
+  if (u.rejection.is_wanted)
+    u.rejection.error.clear();
+  Fn *f = nullptr;
+  if (u.templates.complete(own, t, d.found(0, d.params.size()), all, t.loc)) {
+    if (!args.empty()) {
+      if (!u.templates.satisfiesParams(own, t, all)) {
+        u.reject(true, [] { return "constraints not satisfied"; });
+        return nullptr;
+      }
+      if (!u.deduction.fitsPlainParams(cx, *t.function, args))
+        return nullptr;
+    }
+    f = u.templates.functionOf(own, t, all, t.loc);
+  }
+  if (!f)
+    u.reject(true,
+             [&] { return "substitution failure" + (u.rejection.error.empty() ? "" : ": " + u.rejection.error); });
+  return f;
 }
 
 // It is not known while the signature is read, which can name the template.
@@ -721,7 +741,7 @@ bool Deductions::fitsPlainParams(const Cx &cx, const Function &f, std::span<cons
     if (needs_class && mayNeedClass(u, cx, cx.typeOf(args[i]), types[i]))
       *needs_class = true;
     else if (!u.overloading.conversionTo(attempt.cx, args[i], types[i]))
-      return false;
+      return u.overloading.rejectConversion(cx, args[i], types[i], i), false;
   }
   return true;
 }
@@ -760,6 +780,7 @@ Fn *Deductions::specialize(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
 // The function of the template with the type.
 Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explicit_args, QualType type,
                          bool is_declaration) {
+  const Unit::Nesting nesting(u);
   if (!type->isFunction() || !hasSignature(u, t))
     return nullptr;
   const QualType own = t.function->type;
@@ -793,6 +814,7 @@ Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> exp
 
 // The conversion function of the template that gives `to`. Without an object, the one that is named "operator To".
 Fn *Deductions::conversion(const Cx &cx, Tmpl &t, NodeId object, QualType to) {
+  const Unit::Nesting nesting(u);
   if (!hasSignature(u, t))
     return nullptr;
   QualType p = t.function->type.element();

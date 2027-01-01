@@ -1722,12 +1722,18 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
         return copyClass(cx, type, convertByFunction(cx, items[0], c, type, loc), loc);
     if (cx.failed())
       return Bad;
-    if (!f)
-      return cx.follow(loc,
-                       (is_ambiguous ? "call to constructor of '" + u.print(type) + "' is ambiguous"
-                                     : "no matching constructor for initialization of '" + u.print(type) + "'") +
-                           " with a list " + u.overloading.describeArguments(cx, items),
-                       {type});
+    if (!f) {
+      SmallVector<Decl *> constructors;
+      constructorsOf(r, constructors);
+      const std::string notes = u.overloading.explain(cx, constructors, NodeId::None, items, {}, /*with_explicit=*/true,
+                                                      /*is_address=*/false, is_ambiguous);
+      cx.follow(loc,
+                (is_ambiguous ? "call to constructor of '" + u.print(type) + "' is ambiguous"
+                              : "no matching constructor for initialization of '" + u.print(type) + "'") +
+                    " with a list " + u.overloading.describeArguments(cx, items),
+                {type});
+      return u.addNotes(notes), Bad;
+    }
     if (f->is_explicit && kind == InitKind::Copy)
       return failExplicit(cx, type, loc);
     if (is_single && !takes_list && cx.typeOf(items[0])->isRecord() && cx.typeOf(items[0])->record == &r)
