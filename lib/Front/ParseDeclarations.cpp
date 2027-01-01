@@ -714,6 +714,23 @@ static DeclTree *tagOf(TypeTree *type) {
   return type && type->kind == TypeTreeKind::Tag ? type->decl : nullptr;
 }
 
+// The struct or union that `type` names, also by a typedef, or null. It can be incomplete.
+static ClassTree *namedClass(const TypeTree *type) {
+  while (type) {
+    if (type->kind == TypeTreeKind::Tag)
+      return type->decl->kind == DeclTreeKind::Class ? as<ClassTree>(type->decl) : nullptr;
+    if (type->kind == TypeTreeKind::Qualified) {
+      type = type->element;
+      continue;
+    }
+    const Symbol *const s = type->kind == TypeTreeKind::Name ? type->name->symbol : nullptr;
+    if (s && s->tree && s->tree->kind == DeclTreeKind::Class)
+      return as<ClassTree>(s->tree);
+    type = s && s->tree && s->tree->kind == DeclTreeKind::Typedef ? as<TypedefTree>(s->tree)->type : nullptr;
+  }
+  return nullptr;
+}
+
 bool Parser::isAutoType(const TypeTree *type) {
   while (type->kind == TypeTreeKind::Qualified)
     type = type->element;
@@ -821,6 +838,14 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       return;
     }
   }
+  // struct A { int a; }; struct B { struct A; };
+  if (lang.ms_members && at(Tok::Semi) && declarationScope()->kind == Scope::Class)
+    if (ClassTree *const c = namedClass(s->type)) {
+      if (!c->definition || !c->definition->is_read)
+        return void(fail(first, "field has incomplete type '" + wordsOf(s->extent) + "'"));
+      next();
+      return declareAnonymous(*s, *c->definition, first, out);
+    }
   if (s->is_friend && s->type && lists.empty() && (at(Tok::Comma) || at(Tok::Ellipsis)))
     return parseFriendTypes(*s, first, out);
   const bool is_cut = tag && t == cut_at;
@@ -2136,7 +2161,9 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     noteSemicolon(spelling(key));
     cut_at = t;
   }
-  const bool is_declaration = is_definition || (is_end && (s.is_friend ? !lists.empty() : !is_type_only));
+  // struct B { struct A; }; with -fms-extensions
+  const bool is_member = lang.ms_members && declarationScope()->kind == Scope::Class;
+  const bool is_declaration = is_definition || (is_end && !is_member && (s.is_friend ? !lists.empty() : !is_type_only));
   bool has_own_list = false;
   if (is_declaration && !matchLists(n, lists, s.is_friend, word, first, has_own_list))
     return nullptr;

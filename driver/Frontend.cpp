@@ -218,6 +218,7 @@ static bool isIgnored(std::string_view arg) {
       "-fno-gnu89-inline",
       "-fno-implicit-modules",
       "-fno-modules",
+      "-fms-extensions",
       "-fno-ms-extensions",
       "-fno-profile-generate",
       "-fno-profile-use",
@@ -568,6 +569,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-faccess-control", parser.access_control);
       flag("-foperator-names", lang.operator_names);
       flag("-fshort-wchar", lang.short_wchar);
+      flag("-fms-extensions", lang.ms_members);
       flag("-fthreadsafe-statics", predefine.threadsafe_statics);
       lowering.threadsafe_statics = predefine.threadsafe_statics;
       flag("-fdefine-target-os-macros", predefine.target_os);
@@ -680,6 +682,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     parser.max_atomic_size = lowering.max_atomic_size = 16;
   // clang ignores it for macOS.
   lowering.probes_stack &= !target.isMacOS();
+  if (lang.ms_members && is_cxx)
+    skip("-fms-extensions");
   if (lang.short_wchar && (is_cxx || target.isAArch64()))
     skip("-fshort-wchar");
   predefine.no_inline |= !predefine.opt_level;

@@ -239,6 +239,8 @@ struct LangOptions {
   std::optional<bool> char8, aligned_new;
   // `and`, `or` and the like are operators in C++.
   bool operator_names = true;
+  // -fms-extensions: struct B { struct A; }; has the members of A. Only in C.
+  bool ms_members = false;
   // wchar_t is `unsigned short`, for EFI. Only in C.
   bool short_wchar = false;
   bool isCXX() const { return standard >= CXX11; }
