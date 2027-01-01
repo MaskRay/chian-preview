@@ -279,7 +279,7 @@ ExprTree *Parser::parseAssignment() {
   if (isAlone(t)) {
     ExprTree *e = parsePrimary();
     assert(!e || is_failed || t == first + 1);
-    return is_failed || is_incomplete ? parsePostfix(e) : e;
+    return is_failed ? parsePostfix(e) : e;
   }
   if (at(Tok::Throw)) {
     next();
@@ -732,8 +732,6 @@ ExprTree *Parser::parsePostfix(ExprTree *e) {
       // Nothing may ever make an instance that would say so.
       if (depth && e->a()->kind == ExprKind::Name && isUndeclared(*e->a()->name) &&
           std::ranges::all_of(e->list(), [](const ExprTree *a) { return isPlainValue(*a); })) {
-        if (isBroken(*e->a()->name))
-          return failSilently();
         if (!note(&tokens[base + e->a()->name->extent.at], missing(*e->a()->name)))
           return nullptr;
         e = invalidTree(first);
@@ -787,10 +785,7 @@ ExprTree *Parser::parsePostfix(ExprTree *e) {
       break;
     }
     default:
-      if (!is_incomplete)
-        return e;
-      is_incomplete = false;
-      return invalidTree(first);
+      return e;
     }
   }
   return is_failed ? nullptr : e;
@@ -1348,8 +1343,6 @@ ExprTree *Parser::parsePrimary() {
     // Only the types of arguments, or the compiler, can know it.
     if (!at(Tok::LParen) && isUndeclared(*n)) {
       const Token *const word = &tokens[base + n->extent.at];
-      if (isBroken(*n))
-        return failSilently();
       const std::string message = !at(Tok::Identifier) ? missing(*n)
                                   : n->isQualified()   ? missingName(*n, "type")
                                                        : "unknown type name '" + std::string(n->id->name) + "'";

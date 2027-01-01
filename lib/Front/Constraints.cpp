@@ -118,10 +118,9 @@ bool Templates::isSatisfied(const Cx &cx, Tmpl &t, std::span<const TemplateArg> 
   const Env *env = bind(t.env, depthOf(t), all);
   if (!enter(cx, t, env, own))
     return false;
-  const unsigned doubts = u.num_doubts;
   const std::optional<bool> value = holds(own, *t.tree->value);
-  if (!value || doubts != u.num_doubts)
-    return value.value_or(false);
+  if (!value)
+    return false;
   t.values[{env->args}] = TemplateArg::ofInteger(u.types.get(TypeKind::Bool), *value);
   return *value;
 }

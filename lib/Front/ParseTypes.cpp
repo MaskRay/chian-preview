@@ -426,7 +426,6 @@ TypeTree *Parser::parseUnknownType(NameUse use) {
     const bool is_scope = at(Tok::ColonColon);
     if (message.empty() && !(is_scope && n->symbol && visible(n->symbol, Want::Scope))) {
       message = is_scope ? missingScope(*n, r) : outer ? missingName(*n, "type") : "unknown type name " + quoted(n->id);
-      is_known |= outer && isBroken(*outer);
     }
     if (!is_scope)
       break;
@@ -1710,9 +1709,7 @@ bool Parser::parseParams(FunctionTree &f, FunctionTypeTree &type, Typename rule)
       ++type.num_sizes;
     }
   f.params = type.params = save(params);
-  const bool is_read = !is_failed && expect(Tok::RParen);
-  is_incomplete = false;
-  return is_read;
+  return !is_failed && expect(Tok::RParen);
 }
 
 // The declarations between the names of the parameters and the body.

@@ -550,7 +550,6 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
     f.body_loc = cx.loc(l.call->body->extent);
     // The body is no part of a substitution: its errors are none that overload resolution or a concept may hide.
     const bool is_hard = cx.errors->isQuiet() && l.call->is_templated && !cx.is_discarded && !cx.env->open;
-    const Errors::Inner own_errors(is_hard ? u.loud : *cx.errors);
     Cx inside = u.decls.contextOf(f, state, is_hard ? u.loud : *cx.errors);
     inside.order = cx.order;
     inside.pack_index = cx.pack_index;

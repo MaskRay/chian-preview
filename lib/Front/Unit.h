@@ -280,8 +280,6 @@ using Subjects = std::initializer_list<Subject>;
 class Errors {
   Unit *const u;
   const bool is_quiet = true;
-  // Unit::num_doubts at the beginning of the current statement or declaration.
-  unsigned num_doubts = 0;
   // Set while a default argument or default member initializer is analyzed: where it is used, and where it is written.
   SourceLoc used_at = 0, written_at = 0;
 
@@ -315,18 +313,6 @@ public:
   void follow(SourceLoc loc, std::string message, Subjects about, bool is_lookup = false);
   // Called after a declaration or statement with an error. Returns whether to look for more errors.
   bool goOn();
-  // Called at the beginning of a statement or declaration.
-  void begin();
-  // The lifetime of a statement or declaration inside another one.
-  class Inner {
-    Errors &errors;
-    const unsigned old;
-
-  public:
-    explicit Inner(Errors &errors) : errors(errors), old(errors.num_doubts) { errors.begin(); }
-    Inner(const Inner &) = delete;
-    ~Inner() { errors.num_doubts = old; }
-  };
   // The lifetime of the analysis of a default argument or default member initializer, whose errors are reported where
   // it is written.
   class Default {
@@ -1678,8 +1664,6 @@ public:
   // Reports an error, unless the message contains the type of an expression with an earlier error.
   void error(SourceLoc loc, std::string message);
   void unsupported(SourceLoc loc, std::string feature);
-  // How often something failed without a message because of an earlier error.
-  unsigned num_doubts = 0;
   // Names of entities that are not declared because of an error, and of functions and classes that are declared but
   // have an error.
   std::unordered_set<std::string_view> broken, broken_classes;

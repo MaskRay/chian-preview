@@ -388,7 +388,6 @@ NodeId Statements::blockItems(const Cx &cx, const StmtTree &b, uint32_t scope, N
   for (size_t i = 0; i != b.list.size(); ++i) {
     const StmtTree &s = *b.list[i];
     const bool is_last = i + 1 == b.list.size();
-    cx.errors->begin();
     if (value && is_last && isLabel(s.kind)) {
       const StmtTree *inner = &s;
       while (isLabel(inner->kind) && inner->body)
@@ -1460,7 +1459,6 @@ NodeId Statements::expansion(const Cx &cx, const StmtTree &s, SourceLoc loc) {
       inner.is_instance = true;
       const uint32_t first_label = state.num_labels;
       ++state.num_loops;
-      cx.errors->begin();
       const NodeId body = scoped(inner, loc, [&](SmallVector<NodeId> &statements) {
         const NodeId value = elementValue(inner, elements, i, loc, statements);
         const auto &[d, pack_index] =

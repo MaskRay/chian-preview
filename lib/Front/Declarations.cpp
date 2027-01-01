@@ -1906,7 +1906,6 @@ bool Declarations::complete(Class &c) {
     return false;
   }
   c.completed = State::InProgress, c.is_being_defined = true;
-  const Errors::Inner inner(u.loud);
   c.is_final = t->is_final, c.is_class_keyword = t->key == Tok::Class;
   Scratch scratch;
   Cx cx = contextOf(c, scratch.state, u.loud);
@@ -2431,7 +2430,6 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
     return false;
   f.checked = State::InProgress;
   f.is_body_parsed = f.is_body_pending = true;
-  const Errors::Inner inner(u.loud);
   auto body = std::make_unique<Body>();
   BodyState state{*body, &f};
   Frame *const frame = createFrame(u, *t, &f);

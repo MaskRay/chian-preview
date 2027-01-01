@@ -106,16 +106,11 @@ bool Parser::complain(const Token *at, std::string message) {
   return !is_failed && (reportAt(at->loc, std::move(message)) || stop(at));
 }
 
-bool Parser::isBroken(const NameTree &n) const {
-  return u.isBroken(n.id) ||
-         (n.scope() && !u.broken.empty() && u.isAnyBroken({wordsOf(*n.scope())}, /*is_lookup=*/true));
-}
-
 std::nullptr_t Parser::failFor(const NameTree &n, std::string message, bool is_tag) {
   // An error in a class says nothing about its constructors, although they have its name.
   const bool follows = !is_tag && n.function_kind != FunctionKind::Constructor &&
                        n.function_kind != FunctionKind::Destructor && u.isBroken(n.id);
-  return n.mask & HasError || follows ? failSilently() : fail(&tokens[base + n.extent.at], std::move(message));
+  return follows ? failSilently() : fail(&tokens[base + n.extent.at], std::move(message));
 }
 
 std::nullptr_t Parser::expected(const char *what) {
@@ -140,7 +135,6 @@ bool Parser::expect(Tok k) {
   // Up to the bracket, or to a semicolon in front of it.
   if (!note(t, std::move(message)))
     return false;
-  is_incomplete = true;
   while (!at(Tok::RParen) && !at(Tok::RBracket) && !at(Tok::RBrace) && !at(Tok::Semi) && !at(Tok::Eof))
     t = after(t);
   accept(k);

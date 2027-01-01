@@ -2148,16 +2148,6 @@ Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
   // Whoever needs it now, to make it, finds nothing.
   t.instances[{own}] = nullptr;
   Fn *f = nullptr;
-  // What failed because of an error fails again, for the next one to know why.
-  struct Doubts {
-    Tmpl &t;
-    const std::span<const TemplateArg> own;
-    const unsigned &now, before = now;
-    ~Doubts() {
-      if (now != before && !t.instances[{own}])
-        t.instances.erase({own});
-    }
-  } const doubts{t, own, u.num_doubts};
   if (t.inherited) {
     Fn *g = functionOf(outer, templateOf(*t.inherited), own, t.loc);
     f = g ? u.classes.inheritConstructor(*classAround(t.scope), *g, t.loc) : nullptr;

@@ -501,7 +501,7 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
   if (!n->symbol && !n->mask && n->function_kind == FunctionKind::Plain) {
     if (d->may_be_missing)
       return true;
-    return isBroken(*n) ? failSilently() : fail(word, missingName(*n)), false;
+    return fail(word, missingName(*n)), false;
   }
   if (!checkUsing(*n, start, word, is_typename))
     return false;
@@ -2050,7 +2050,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
         const std::string missing =
             is_template ? "out-of-line definition of " + quoted(name) + " does not match any declaration" + placeOf(*n)
                         : missingName(*n, spelling(key));
-        if ((n->symbol || (is_template && isBroken(*n)) || note(word, missing)) &&
+        if ((n->symbol || note(word, missing)) &&
             note(word, std::string("explicit specialization of non-template ") + spelling(key) + " " + quoted(name)))
           failSilently();
         return nullptr;

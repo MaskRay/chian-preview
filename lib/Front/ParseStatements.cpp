@@ -183,7 +183,6 @@ StmtTree *Parser::parseDeclarationStatement(bool is_init) {
 StmtTree *Parser::parseControlled(bool has_condition) {
   const Restore<Scope *> outer(scope, scope);
   enter(Scope::Block)->is_body = has_condition;
-  is_incomplete = false;
   if (!lang.isCXX() && !at(Tok::LBracket) && !at(Tok::Attribute) && isDeclaration())
     return expected("expression");
   return at(Tok::LBrace) ? parseBlock(/*has_scope=*/true) : parseStatement();

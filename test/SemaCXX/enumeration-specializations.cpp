@@ -103,3 +103,13 @@ template <class T> struct Narrowed {
 Narrowed<short> fits;
 Narrowed<unsigned char> narrowed;
 } // namespace dependent_underlying_types
+
+// An error in one declaration hides none in the next one.
+namespace after_an_error {
+template <class T> struct D {
+  enum class E { e1 };
+};
+template <> enum class D<int>::E { e2 };
+D<int>::E a = D<int>::E::e1; // expected-error {{no member named 'e1' in}}
+D<char>::E b = D<char>::E::e2; // expected-error {{no member named 'e2' in}}
+} // namespace after_an_error

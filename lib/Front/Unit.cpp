@@ -10,21 +10,16 @@ void Errors::report(SourceLoc at, std::string text) {
     return;
   if (is_quiet)
     return;
-  // Something in the statement failed because of an error before.
-  if (u->num_doubts != num_doubts)
-    is_silent = true;
-  else
-    u->error(written(at), std::move(text));
+  u->error(written(at), std::move(text));
 }
 
 void Errors::note(SourceLoc at, std::string text) {
   const bool had_failed = has_failed;
-  const unsigned old_doubts = num_doubts;
   if (goOn()) {
     u->error(at, std::move(text));
     goOn();
   }
-  has_failed = had_failed || u->diags.has_failed, num_doubts = old_doubts;
+  has_failed = had_failed || u->diags.has_failed;
 }
 
 void Errors::unsupported(SourceLoc at, std::string feature) {
@@ -35,13 +30,7 @@ void Errors::unsupported(SourceLoc at, std::string feature) {
 
 bool Errors::isQuietInCXX() const { return is_quiet && u->options.lang.isCXX(); }
 
-void Errors::silence() {
-  has_failed = is_silent = true;
-  if (is_quiet)
-    u->num_doubts += u->hasErrors();
-}
-
-void Errors::begin() { num_doubts = is_quiet ? 0 : u->num_doubts; }
+void Errors::silence() { has_failed = is_silent = true; }
 
 void Errors::follow(SourceLoc at, std::string message) {
   if (u && u->hasErrors())
@@ -61,7 +50,6 @@ bool Errors::goOn() {
   if (is_quiet || (u->diags.has_failed && !u->diags.goOn()))
     return false;
   has_failed = false;
-  begin();
   return true;
 }
 

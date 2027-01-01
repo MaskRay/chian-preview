@@ -252,8 +252,6 @@ private:
   };
   // Behind a name that nothing declares: that the tokens after it make no sense follows from it.
   bool has_noted = false;
-  // A bracket was not closed: the operand around it has no value.
-  bool is_incomplete = false;
   // A part of a list. Behind an error in it the list goes on.
   class Part {
   protected:
@@ -286,10 +284,7 @@ private:
 
   public:
     explicit Recovery(Parser &p)
-        : Part(p), order(p.u.num_orders), num_delayed(p.delayed ? p.delayed->size() : 0), noted(p.has_noted, false) {
-      p.is_incomplete = false;
-      p.u.loud.begin();
-    }
+        : Part(p), order(p.u.num_orders), num_delayed(p.delayed ? p.delayed->size() : 0), noted(p.has_noted, false) {}
     Recovery(const Recovery &) = delete;
     // At its end. After an error in it the parser is behind it then; false if it was the last one to look for.
     bool goOn() { return (!p.is_failed && !p.u.loud.has_failed) || recover(); }
@@ -669,8 +664,6 @@ private:
   std::string missingName(const NameTree &n, const char *what = "member");
   // " in 'A'" for A::b.
   std::string placeOf(const NameTree &n);
-  // Whether an error keeps the name, or one in the scope in front of it, from being declared.
-  bool isBroken(const NameTree &n) const;
   const char *missingType() const {
     return !lang.isCXX() && lang.standard < LangOptions::C23
                ? "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
