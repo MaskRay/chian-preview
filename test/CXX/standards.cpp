@@ -227,9 +227,22 @@ template <class T> struct WithNested {
 template <class T> struct WithTypedef { typedef WithNested<T> Type; };
 template <class T> int WithTypedef<T>::Type::Nested::number = 42;
 
+// Before C++17 the members have no definition, which reading their addresses does not need.
+int referred = 7;
+struct Addresses {
+  static constexpr const char *text = "addresses";
+  static constexpr int *object = &referred;
+};
+template <class T> const char *text_of() { return T::text; }
+void addresses() {
+  SHOW(Addresses::text[0] + *Addresses::object);
+  SHOW(text_of<Addresses>() == Addresses::text);
+}
+
 int main() {
   null_pointers(), increments(), calls_like_declarations(), gnu(), layouts(), constant_members(), newer();
   left_out(), autos(), newest(), friends_while_comparing();
   SHOW(parenthesized_call<0>());
   SHOW(WithNested<int>::Nested::number);
+  addresses();
 }

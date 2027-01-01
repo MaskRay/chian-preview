@@ -305,10 +305,13 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
       SmallVector<NodeId> &named = cx.state->named_constants;
       ConstantValue value;
       bool is_known = u.constants.constantOf(v, value) && value.kind != ConstantValue::Complex;
-      // A string that the variable of another function points to is a node of the other body: make one here.
+      // An address is made anew for a local of an enclosing function, whose string is a node of the other body, and for a
+      // static member, which need not be defined to be read: "R::name" is the string in
+      // struct R { static constexpr const char *name = "r"; };
       if (is_known && value.isBase()) {
-        ConstantObject *o =
-            std::ranges::find(named, e) == named.end() ? nullptr : u.constants.interpreter.constantVariable(v);
+        ConstantObject *o = std::ranges::find(named, e) == named.end() && !v.is_static_member
+                                ? nullptr
+                                : u.constants.interpreter.constantVariable(v);
         is_known = o && u.constants.interpreter.read(*o, 0, v.type, value) && u.constants.settle(cx.body(), value);
       }
       if (is_known) {
