@@ -904,9 +904,7 @@ Fn *Deductions::conversion(const Cx &cx, Tmpl &t, NodeId object, QualType to) {
     const QualType g = u.types.withoutNoexcept(x.element());
     return x->isPointer() ? u.types.pointerTo(g) : u.types.memberPointerTo(g, x->params[0]);
   };
-  return u.overloading.isSimilar(result, to) ||
-                 u.overloading.isSimilar(without_noexcept(result), without_noexcept(to)) ||
-                 u.overloading.isBaseOf(to, result)
+  return u.overloading.isSimilar(result, to) || u.overloading.isSimilar(without_noexcept(result), without_noexcept(to))
              ? f
              : nullptr;
 }

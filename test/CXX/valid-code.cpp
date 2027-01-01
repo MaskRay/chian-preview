@@ -2031,6 +2031,17 @@ template <class T> struct U {
 };
 int t() { return S().f() * 100000 + S().g() * 1000 + S().h<short>() * 100 + U<int>().g(); }
 } // namespace names_of_later_parameters
+namespace conversion_templates_to_derived_classes {
+struct B {};
+struct D : B {};
+struct S {
+  template <class T = void> operator D &();
+  operator long() { return 3; }
+};
+int f(long) { return 1; }
+int f(B &) { return 2; }
+int t() { return f(S()); }
+} // namespace conversion_templates_to_derived_classes
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2116,5 +2127,6 @@ int main() {
   CHECK(assumptions::t() == 134);
   CHECK(deduced_surrogates::t() == 5);
   CHECK(names_of_later_parameters::t() == 215316);
+  CHECK(conversion_templates_to_derived_classes::t() == 1);
   return fails;
 }
