@@ -28,6 +28,8 @@ struct ParserOptions {
   bool inline_definitions = false;
   // The global operator delete gets the size.
   bool sized_deallocation = false;
+  // -fstrict-flex-arrays=: which arrays at the end of a struct can go on behind it for __builtin_object_size, 0 to 3.
+  unsigned strict_flex_arrays = 0;
   bool rtti = true, exceptions = true;
   // Signed arithmetic that overflows is no error.
   bool wrapv = false;

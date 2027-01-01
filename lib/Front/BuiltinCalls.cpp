@@ -320,6 +320,8 @@ struct Place {
   // The end of the array or member that it is a part of, unless it is the whole object.
   std::optional<__int128> end;
   bool is_in_array = false;
+  // The number of elements of that array.
+  uint64_t count = 0;
   // Whether nothing follows that array or member in the object.
   bool is_last = true;
   // A cast has hidden what it is a part of.
@@ -328,14 +330,14 @@ struct Place {
   // `type`: that of the part, at the offset.
   void enter(QualType type, uint64_t part_offset, bool is_last_part, bool is_array, uint64_t outer_size) {
     is_last &= is_last_part && (!is_in_array || !end || offset + outer_size == *end);
-    offset += part_offset, is_in_array = is_array;
+    offset += part_offset, is_in_array = is_array, count = is_array ? type->count : 0;
     end = isComplete(type) && !isVariable(type) ? std::optional(offset + sizeOf(type)) : std::nullopt;
   }
 };
 } // namespace
 
 static bool pointsTo(const Body &body, NodeId id, Place &p);
-static std::optional<uint64_t> objectSize(const Body &body, NodeId id, unsigned mode);
+static std::optional<uint64_t> objectSize(const Body &body, NodeId id, unsigned mode, unsigned strict_flex_arrays);
 
 // The argument of the attribute of a parameter of `f`.
 static bool sizeMode(Unit &u, const Fn &f, const ParamTree &p, unsigned &mode) {
@@ -352,7 +354,7 @@ NodeId Builtins::passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, S
   const QualType type = u.types.get(TypeKind::ULong);
   if (Variable *v = sizeParameter(cx, pointer, mode))
     return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
-  if (const std::optional<uint64_t> size = objectSize(cx.body(), pointer, mode))
+  if (const std::optional<uint64_t> size = objectSize(cx.body(), pointer, mode, u.options.strict_flex_arrays))
     return u.nodes.constant(cx, *size, type, loc);
   if (mode == 3 || !cx.function())
     return u.nodes.constant(cx, mode & 2 ? 0 : ~Int(0), type, loc);
@@ -455,7 +457,7 @@ static bool pointsTo(const Body &body, NodeId id, Place &p) {
 
 // The bytes from what `id` points to to the end of the object, or for odd modes of the array or member; or None. Modes
 // from 2 on ask for a lower bound.
-static std::optional<uint64_t> objectSize(const Body &body, NodeId id, unsigned mode) {
+static std::optional<uint64_t> objectSize(const Body &body, NodeId id, unsigned mode, unsigned strict_flex_arrays) {
   while (body[id].is(NodeKind::Cast) && body[body[id].a].type->isPointer())
     id = body[id].a;
   Place p;
@@ -468,8 +470,9 @@ static std::optional<uint64_t> objectSize(const Body &body, NodeId id, unsigned 
     if (!p.size || (mode == 3 && p.is_cast))
       return std::nullopt;
     end = *p.size;
-  } else if (mode == 1 && !p.size && p.is_in_array && p.is_last) {
-    // GNU: an array at the end can go on behind it.
+  } else if (mode == 1 && !p.size && p.is_in_array && p.is_last &&
+             (!strict_flex_arrays || p.count + strict_flex_arrays < 3)) {
+    // GNU: an array at the end can go on behind it. -fstrict-flex-arrays=1 allows that for a[1] and a[0], 2 for a[0].
     return std::nullopt;
   }
   return *end > p.offset ? uint64_t(*end - p.offset) : 0;
@@ -1001,7 +1004,7 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       const unsigned mode = cx.node(args[1]).int_value;
       if (Variable *v = sizeParameter(cx, args[0], mode & 3))
         return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
-      if (std::optional<uint64_t> size = objectSize(cx.body(), args[0], mode & 3))
+      if (std::optional<uint64_t> size = objectSize(cx.body(), args[0], mode & 3, u.options.strict_flex_arrays))
         return u.nodes.constant(cx, *size, result, loc);
       // Passes may find it after inlining, but not of which member it is the least size.
       if ((mode & 3) != 3 && cx.function() && isPure(cx.body(), args[0]))

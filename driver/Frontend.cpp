@@ -527,6 +527,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       // Every function has them. clang also writes __eh_frame with the second option on macOS.
     } else if (target.isMacOS() && arg == "-stdlib=libc++") {
       // There is no other.
+    } else if (arg.starts_with("-fstrict-flex-arrays=") && arg.size() == strlen("-fstrict-flex-arrays=N") &&
+               arg.back() >= '0' && arg.back() <= '3') {
+      parser.strict_flex_arrays = arg.back() - '0';
     } else if (arg.starts_with("-fvisibility=")) {
       value = arg.substr(strlen("-fvisibility="));
       lowering.visibility = value == "hidden"      ? Visibility::Hidden
