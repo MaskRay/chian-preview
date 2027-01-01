@@ -389,6 +389,15 @@ static bool checkStatic(const Cx &cx, const Entity &e, bool is_static, SourceLoc
          cx.failTo(loc, "static declaration of '" + std::string(e.name->name) + "' follows non-static declaration");
 }
 
+// [dcl.stc]/1: thread_local has to be in all declarations of a variable or in none.
+bool Declarations::checkThread(const Cx &cx, const Variable &v, bool is_thread, SourceLoc loc) {
+  const bool was_thread = v.tls != TLSKind::None;
+  return is_thread == was_thread ||
+         cx.failTo(loc, std::string(is_thread ? "thread-local" : "non-thread-local") + " declaration of '" +
+                            std::string(v.name->name) + "' follows " +
+                            (was_thread ? "thread-local" : "non-thread-local") + " declaration");
+}
+
 // The block sees the array type of its own declaration `made` of `v`, which can be the same.
 static bool mergeInBlock(Unit &u, const Cx &cx, Var &v, const Var &made) {
   if (u.init.containsAuto(v.type) || v.type->is_dependent || made.type->is_dependent)
@@ -398,6 +407,8 @@ static bool mergeInBlock(Unit &u, const Cx &cx, Var &v, const Var &made) {
   if (!composite || !u.overloading.isSame(elementOf(known), elementOf(made.type)))
     return cx.failTo(made.loc, "redeclaration of '" + std::string(made.name->name) + "' with a different type: '" +
                                    u.print(made.type) + "' vs '" + u.print(known) + "'");
+  if (!u.decls.checkThread(cx, v, made.tls != TLSKind::None, made.loc))
+    return false;
   if (!made.type->isArray() || made.type->is_unbounded)
     return true;
   v.ownRare(u.arena).block_type = composite;
@@ -758,8 +769,8 @@ bool Declarations::mergeType(Var &v, const VariableTree &t, const Env *env, Erro
                               "' with a different type: '" + u.print(type) + "' vs '" +
                               u.print(fits_inner ? v.type : inner->second) + "'");
   u.inner_types.erase(&v);
-  if ((v.tls != TLSKind::None) != spec.is_thread)
-    return cx.failTo(loc, "thread-local declaration of '" + name + "' does not agree with the previous");
+  if (!checkThread(cx, v, spec.is_thread, loc))
+    return false;
   if (!checkStatic(cx, v, spec.storage == Storage::Static, loc))
     return false;
   if (spec.storage == Storage::None && v.linkage == Linkage::Internal)
@@ -1264,6 +1275,8 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
                              u.print(in_block ? in_block : v.type) + "'");
       v.type = composite;
     }
+    if (!checkThread(cx, v, spec.is_thread, cx.loc(t.extent)))
+      return false;
     if (&t != v.tree && !v.is_static_member && !v.is_hidden) {
       const SourceLoc loc = cx.loc(t.extent);
       const std::string name(t.name->name);

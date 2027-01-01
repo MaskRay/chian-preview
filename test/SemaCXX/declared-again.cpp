@@ -348,3 +348,33 @@ template <> int Tmpl<int>::i = 2;
 template <class T> struct Tmpl<T *> { static T m; };
 template <class T> T Tmpl<T *>::m;
 } // namespace inline_members
+
+// [dcl.stc]/1: thread_local has to be in all declarations of a variable or in none.
+namespace threads {
+extern int a;
+extern thread_local int a; // expected-error {{thread-local declaration of 'a' follows non-thread-local declaration}}
+extern thread_local int b;
+int b; // expected-error {{non-thread-local declaration of 'b' follows thread-local declaration}}
+extern thread_local int c;
+void inBlocks() {
+  extern thread_local int c;
+  extern int c; // expected-error {{non-thread-local declaration of 'c' follows thread-local declaration}}
+  extern thread_local int d;
+}
+int d; // expected-error {{non-thread-local declaration of 'd' follows thread-local declaration}}
+thread_local int c;
+struct S {
+  static thread_local int i, j;
+};
+int S::i; // expected-error {{non-thread-local declaration of 'i' follows thread-local declaration}}
+thread_local int S::j;
+template <class T> struct Tmpl {
+  static thread_local T i;
+  static T j;
+};
+template <> int Tmpl<int>::i;               // expected-error {{non-thread-local declaration of 'i' follows thread-local declaration}}
+template <> thread_local long Tmpl<long>::i = 1;
+template <> thread_local int Tmpl<int>::j;  // expected-error {{thread-local declaration of 'j' follows non-thread-local declaration}}
+template <class T> thread_local T v;
+template <> int v<int>;
+} // namespace threads

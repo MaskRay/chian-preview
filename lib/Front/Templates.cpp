@@ -2602,7 +2602,8 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     if (!u.init.containsAuto(known) && !u.init.containsAuto(own->type) && !canRedeclare(u, known, own->type))
       return fail("redeclaration of '" + std::string(v->name->name) + "' with a different type: '" +
                   u.print(own->type) + "' vs '" + u.print(known) + "'");
-    if (!u.decls.specializeAttributes(cx, *v, *own, g.attributes(), loc))
+    if (!u.decls.checkThread(cx, *v, own->tls != TLSKind::None, loc) ||
+        !u.decls.specializeAttributes(cx, *v, *own, g.attributes(), loc))
       return nullptr;
     specialized(v->instance, v->attrs.own_visibility);
     v->tree = &g, v->merged = nullptr, v->env = cx.env, v->type = own->type;

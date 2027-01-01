@@ -836,6 +836,8 @@ struct Declarations : Part {
   // Declares the explicit specializations in the class.
   void declareSpecializations(Class &c);
   void readInstantiation(Entity &e, const DeclTree *tree);
+  // Reports a declaration of `v` that does not agree with the previous ones about thread_local.
+  bool checkThread(const Cx &cx, const Variable &v, bool is_thread, SourceLoc loc);
   // Sets the attributes of the explicit specialization `to`, whose declaration has the attributes `trees`. `own` is an
   // entity for that declaration alone.
   bool specializeAttributes(const Cx &cx, Entity &to, const Entity &own, AttributeTrees trees, SourceLoc loc);
