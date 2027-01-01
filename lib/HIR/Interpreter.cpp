@@ -717,6 +717,9 @@ ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
     return nullptr;
   if (!beginEvaluation(o, v.loc))
     return nullptr;
+  // The reason can be that of another variable, unless the evaluation of an expression needs this one.
+  if (!frame)
+    reason.clear();
   if (!has_init) {
     std::fill_n(o.is_set, o.size, 1);
     o.state = ConstantObject::Known;
