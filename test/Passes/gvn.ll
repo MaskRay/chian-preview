@@ -1444,3 +1444,47 @@ b:
   call void @use1(i1 %z)
   ret void
 }
+
+; The phi and the select are 0 in each iteration. Those of the second pair are not.
+; CHECK-LABEL: @constant_in_loop(
+; CHECK:         [[P:%.*]] = phi i8 [ 0, %2 ], [ [[S:%.*]], %{{.*}} ]
+; CHECK-NOT:     phi
+; CHECK:         [[S]] = select i1 %1, i8 1, i8 [[P]]
+; CHECK:         call void @use8(i8 0)
+; CHECK-NEXT:    call void @use8(i8 [[S]])
+define void @constant_in_loop(i1 %0, i1 %1) {
+  br label %loop
+loop:
+  %p = phi i8 [ 0, %2 ], [ %s, %loop ]
+  %q = phi i8 [ 0, %2 ], [ %t, %loop ]
+  %r = select i1 %0, i8 0, i8 %p
+  %s = select i1 %1, i8 %r, i8 0
+  %t = select i1 %1, i8 1, i8 %q
+  call void @use8(i8 %s)
+  call void @use8(i8 %t)
+  br i1 %0, label %loop, label %exit
+exit:
+  ret void
+}
+declare void @use8(i8)
+
+; The condition of a select limits its arm, here to 64 and to -5.
+; CHECK-LABEL: @clamped(
+; CHECK:         call void @use1(i1 false)
+; CHECK-NEXT:    [[A:%.*]] = icmp ugt i64
+; CHECK-NEXT:    call void @use1(i1 [[A]])
+; CHECK:         call void @use1(i1 true)
+; CHECK-NEXT:    ret void
+define void @clamped(i64 %0, i32 %1) {
+  %c = icmp ult i64 %0, 64
+  %m = select i1 %c, i64 %0, i64 64
+  %a = icmp ugt i64 %m, 64
+  call void @use1(i1 %a)
+  %b = icmp ugt i64 %m, 63
+  call void @use1(i1 %b)
+  %d = icmp slt i32 %1, -5
+  %n = select i1 %d, i32 -5, i32 %1
+  %e = icmp sge i32 %n, -5
+  call void @use1(i1 %e)
+  ret void
+}
