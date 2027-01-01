@@ -239,6 +239,8 @@ struct LangOptions {
   std::optional<bool> char8, aligned_new;
   // `and`, `or` and the like are operators in C++.
   bool operator_names = true;
+  // wchar_t is `unsigned short`, for EFI. Only in C.
+  bool short_wchar = false;
   bool isCXX() const { return standard >= CXX11; }
   // char8_t is a type, which u8 literals have.
   bool hasChar8() const { return isCXX() && char8.value_or(standard >= CXX20); }

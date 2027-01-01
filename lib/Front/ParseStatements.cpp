@@ -546,7 +546,7 @@ std::string_view Parser::parseText(bool is_asm) {
     return expected("a string"), "";
   TextLiteral literal;
   for (; at(Tok::String); next()) {
-    const lamvil::Encoding enc = encodingOf(textOf(*t));
+    const lamvil::Encoding enc = encodingOf(textOf(*t), lang.short_wchar);
     if (!is_asm && lang.standard >= LangOptions::CXX26 && enc != lamvil::Encoding::None)
       return fail(t, "an unevaluated string literal cannot have an encoding prefix"), "";
     decodeLiteral(textOf(*t), literal);

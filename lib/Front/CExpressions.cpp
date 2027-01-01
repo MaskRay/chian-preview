@@ -172,7 +172,7 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return type && nodes.requireComplete(cx, type, loc) ? offsetInC(cx, *e.a(), type, loc) : Bad;
   }
   case ExprKind::Character: {
-    const TextLiteral literal = decodeCharacter(textOf(cx.base[e.extent.at]));
+    const TextLiteral literal = decodeCharacter(textOf(cx.base[e.extent.at]), u.options.lang.short_wchar);
     if (literal.error)
       return cx.fail(loc, literal.error);
     int64_t value = characterValue(literal, u.options.unsigned_char);
@@ -359,7 +359,7 @@ bool InitializerReader::hasElementsOf(QualType type, const ExprTree &string) con
     return false;
   const uint64_t size = sizeOf(type.element());
   for (const Token *t = cx.base + string.extent.first; t <= cx.base + string.extent.last; ++t)
-    switch (t->is(Tok::String) ? encodingOf(textOf(*t)) : lamvil::Encoding::None) {
+    switch (t->is(Tok::String) ? encodingOf(textOf(*t), u.options.lang.short_wchar) : lamvil::Encoding::None) {
     case lamvil::Encoding::Wide:
     case lamvil::Encoding::UTF32:
       return size == 4;

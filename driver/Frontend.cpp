@@ -223,6 +223,8 @@ static bool isIgnored(std::string_view arg) {
       "-fno-split-stack",
       "-fno-unsigned-char",
       "-foperator-names",
+      "-fshort-wchar",
+      "-fno-short-wchar",
       "-fno-operator-names",
       "-fsigned-bitfields",
       "-fuse-cxa-atexit",
@@ -555,6 +557,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fdeclspec", preprocessor.declspec);
       flag("-faccess-control", parser.access_control);
       flag("-foperator-names", lang.operator_names);
+      flag("-fshort-wchar", lang.short_wchar);
       flag("-fthreadsafe-statics", predefine.threadsafe_statics);
       lowering.threadsafe_statics = predefine.threadsafe_statics;
       flag("-fdefine-target-os-macros", predefine.target_os);
@@ -663,6 +666,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     skip("-fcf-protection");
   // clang ignores it for macOS.
   lowering.probes_stack &= !target.isMacOS();
+  if (lang.short_wchar && (is_cxx || target.isAArch64()))
+    skip("-fshort-wchar");
   predefine.no_inline |= !predefine.opt_level;
   lowering.no_inline = predefine.no_inline, lowering.math_errno = predefine.math_errno;
   predefine.lang = parser.lang = lang;

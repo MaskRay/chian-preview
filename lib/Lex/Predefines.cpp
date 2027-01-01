@@ -786,6 +786,14 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__CHAR_UNSIGNED__ 1");
   if (o.pthread)
     define("_REENTRANT 1");
+  if (o.lang.short_wchar) {
+    for (const char *name : {"__SIZEOF_WCHAR_T__", "__WCHAR_MAX__", "__WCHAR_MIN__", "__WCHAR_TYPE__", "__WCHAR_WIDTH__",
+                             "__clang_wide_literal_encoding__"})
+      text.append("#undef ").append(name).push_back('\n');
+    define("__SIZEOF_WCHAR_T__ 2"), define("__WCHAR_MAX__ 65535"), define("__WCHAR_MIN__ 0");
+    define("__WCHAR_TYPE__ unsigned short"), define("__WCHAR_UNSIGNED__ 1"), define("__WCHAR_WIDTH__ 16");
+    define("__clang_wide_literal_encoding__ \"UTF-16\"");
+  }
   return text;
 }
 } // namespace lamvil

@@ -82,7 +82,7 @@ NodeKind assignmentOperator(Tok k) {
 TypeKind Nodes::characterType(lamvil::Encoding e, bool is_c23) const {
   switch (e) {
   case lamvil::Encoding::Wide:
-    return isCXX() ? TypeKind::WChar : TypeKind::Int;
+    return isCXX() ? TypeKind::WChar : u.options.lang.short_wchar ? TypeKind::UShort : TypeKind::Int;
   case lamvil::Encoding::UTF16:
     return isCXX() ? TypeKind::Char16 : TypeKind::UShort;
   case lamvil::Encoding::UTF32:

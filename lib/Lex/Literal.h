@@ -21,12 +21,12 @@ struct TextLiteral {
   }
 };
 
-// The encoding that the prefix of `text` says.
-Encoding encodingOf(std::string_view text);
+// The encoding that the prefix of `text` says; `short_wchar`: L has the units of u.
+Encoding encodingOf(std::string_view text, bool short_wchar);
 // Appends the units of a character or string literal in `out.encoding`.
 void decodeLiteral(std::string_view text, TextLiteral &out);
 // Those of the character constant `text`.
-TextLiteral decodeCharacter(std::string_view text);
+TextLiteral decodeCharacter(std::string_view text, bool short_wchar);
 // The value of a character constant as an int, or as its type for the wide ones.
 int64_t characterValue(const TextLiteral &literal, bool is_char_unsigned);
 } // namespace lamvil

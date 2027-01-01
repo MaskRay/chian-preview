@@ -184,7 +184,7 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
 //===----------------------------------------------------------------------===//
 
 NodeId Expressions::character(const Cx &cx, const ExprTree &e, SourceLoc loc) {
-  const TextLiteral literal = decodeCharacter(textOf(cx.base[e.extent.at]));
+  const TextLiteral literal = decodeCharacter(textOf(cx.base[e.extent.at]), u.options.lang.short_wchar);
   if (literal.error)
     return cx.fail(loc, literal.error);
   const bool is_plain = literal.encoding == lamvil::Encoding::None;
@@ -196,7 +196,8 @@ NodeId Expressions::character(const Cx &cx, const ExprTree &e, SourceLoc loc) {
 bool Expressions::decode(const Cx &cx, const ExprTree &e, TextLiteral &literal) {
   const std::span<const Token> tokens(cx.base + e.extent.first, cx.base + e.extent.last + 1);
   for (const Token &t : tokens)
-    if (const lamvil::Encoding encoding = t.is(Tok::String) ? encodingOf(textOf(t)) : lamvil::Encoding::None;
+    if (const lamvil::Encoding encoding =
+            t.is(Tok::String) ? encodingOf(textOf(t), u.options.lang.short_wchar) : lamvil::Encoding::None;
         encoding != lamvil::Encoding::None) {
       if (literal.encoding != lamvil::Encoding::None && literal.encoding != encoding)
         return cx.failTo(t.loc, "concatenation of strings with different encodings");

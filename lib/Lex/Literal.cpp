@@ -2,12 +2,12 @@
 #include "Lex/Literal.h"
 
 namespace lamvil {
-Encoding encodingOf(std::string_view text) {
+Encoding encodingOf(std::string_view text, bool short_wchar) {
   if (text.starts_with("u8"))
     return Encoding::UTF8;
   switch (text[0]) {
   case 'L':
-    return Encoding::Wide;
+    return short_wchar ? Encoding::UTF16 : Encoding::Wide;
   case 'u':
     return Encoding::UTF16;
   case 'U':
@@ -192,9 +192,9 @@ void decodeLiteral(std::string_view text, TextLiteral &out) {
   }
 }
 
-TextLiteral decodeCharacter(std::string_view text) {
+TextLiteral decodeCharacter(std::string_view text, bool short_wchar) {
   TextLiteral literal;
-  literal.encoding = encodingOf(text);
+  literal.encoding = encodingOf(text, short_wchar);
   decodeLiteral(text, literal);
   if (literal.error)
     return literal;

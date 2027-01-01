@@ -585,7 +585,7 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
     v = number(t);
     break;
   case Tok::Char: {
-    const TextLiteral c = decodeCharacter(textOf(t));
+    const TextLiteral c = decodeCharacter(textOf(t), options.lang.short_wchar);
     if (c.error)
       fail(t.loc, c.error);
     if (!c.suffix.empty())
