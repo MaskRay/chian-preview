@@ -4,10 +4,9 @@
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 // RUN: not lamvil -w -fno-clang -c -DSIZE %s -o %t.o 2>&1 | grep "instruction 'movq'"
 // RUN: not lamvil -w -fno-clang -c -DMASK %s -o %t.o 2>&1 | grep "instruction 'pmovmskb'"
-// RUN: not lamvil -w -fno-clang -c -DLABEL %s -o %t.o 2>&1 | grep "jump to 'main'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".cfi_sections .x"' %s -o %t.o 2>&1 | grep "assembler outside of functions: directive '.cfi_sections'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".weak main"' %s -o %t.o 2>&1 | grep "directive '.weak'"
-// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"jmp 1f; .data; 1:"' %s -o %t.o 2>&1 | grep "label"
+// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"1: jmp 1f"' %s -o %t.o 2>&1 | grep "label '1f'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"jmp .Lnone"' %s -o %t.o 2>&1 | grep "local symbol without a definition"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"main: ret"' %s -o %t.o 2>&1 | grep "second definition of 'main'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".data; .p2align 2,1"' %s -o %t.o 2>&1 | grep "alignment"
@@ -153,8 +152,6 @@ out:
 void size(int x) { __asm__("movq %0, %%rax" : : "r"(x) : "rax"); }
 #elif defined MASK
 void mask(void) { __asm__("pmovmskb (%rax), %eax"); }
-#elif defined LABEL
-void label(void) { __asm__("jmp main"); }
 #endif
 
 // Outside of braces, | and } are text.

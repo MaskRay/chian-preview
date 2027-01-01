@@ -284,6 +284,9 @@ void X86DirectCodeGen::relax(std::span<const CodeRange> drops) {
   cur = 0;
   for (Fixup &x : e.fixups)
     x.offset = new_offset(x.offset);
+  cur = 0;
+  for (uint32_t &x : e.extras.labels)
+    x = new_offset(x);
 }
 
 void X86DirectCodeGen::finish() {

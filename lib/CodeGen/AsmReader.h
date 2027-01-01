@@ -8,58 +8,118 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace lamvil {
-class AsmReader;
-
-// What assembler outside of functions has in addition: labels with names, and directives for sections and symbols.
-class AsmFile {
-public:
-  virtual uint32_t symbol(std::string_view name) = 0;
-  virtual void defineLabel(AsmReader &r, std::string_view name) = 0;
-  // Returns false for a directive that it does not know.
-  virtual bool directive(AsmReader &r, std::string_view name) = 0;
-  virtual void finish(AsmReader &r) = 0;
-
-protected:
-  ~AsmFile() = default;
+// The value of an expression: a number, plus a symbol or place, minus a place.
+struct AsmValue {
+  struct Place {
+    // 0: the code around the assembly, otherwise an element of AsmExtras::sections + 1.
+    uint32_t section, offset;
+    // Index in AsmExtras::labels if `section` is 0.
+    uint32_t label = 0;
+  };
+  int64_t number = 0;
+  // As in Fixup::symbol, or ~0. Then `plus` is its place if the text defines it.
+  uint32_t symbol = ~0u;
+  std::optional<Place> plus{}, minus{};
+  bool isNumber() const { return symbol == ~0u && !plus && !minus; }
 };
 
-// Reads statements: labels that are numbers, data directives, and instructions, which the target encodes.
+// Reads the text again until the labels that expressions use ahead of their definitions have the values of the pass
+// before.
 class AsmReader {
+  // A label that is a number.
   struct Label {
     unsigned number;
-    uint32_t offset;
+    AsmValue::Place place;
   };
-  OwnedVec<Label> labels;
-  // Jumps to labels that come later.
-  OwnedVec<Label> jumps;
+  // The labels of this pass so far, and all labels of the pass before.
+  std::vector<Label> labels, known_labels;
+  // A label or the operand of .set.
+  struct Definition {
+    AsmValue value;
+    bool is_variable = false;
+    // The pass that defined it, or 0 if it was only used.
+    unsigned pass = 0;
+  };
+  std::unordered_map<std::string, Definition> definitions;
+  // Names that are in AsmExtras::names.
+  std::unordered_map<std::string, uint32_t> names;
+  unsigned pass = 0;
+  // An expression used a label that was not defined yet, and a label has another value than in the pass before.
+  bool reads_ahead = false, is_changed = false;
+  // Why the values of this pass are not allowed. Those of the next one may be.
+  std::string value_error;
 
-  void defineLabel(unsigned number);
+  struct Macro {
+    std::vector<std::string> parameters;
+    std::string body;
+  };
+  std::unordered_map<std::string, Macro> macros;
+  // The number of macros and blocks that the text is in.
+  unsigned expansion_depth = 0;
+
+  struct SectionState {
+    uint32_t current = 0, previous = 0;
+  };
+  SectionState section;
+  std::vector<SectionState> stack;
+  // What `out` has for section 0 while the text is in another one.
+  OwnedVec<uint8_t> main_code;
+  OwnedVec<Fixup> main_fixups;
+
   bool atComment() const;
+  std::string_view line() const;
+  void badValue(std::string_view what);
+  AsmValue::Place findLabel(std::string_view name);
+  void defineLabel(std::string_view name);
+  AsmValue::Place here();
+  AsmValue primary();
+  AsmValue binary(unsigned min_precedence);
+  AsmValue sum(AsmValue l, const AsmValue &r, bool is_difference);
+  void enter(uint32_t n);
+  void readSection();
+  void align(bool is_log2);
+  void fill(int64_t size);
+  void data(unsigned size);
+  void setVariable();
+  bool changeSymbol(std::string_view directive);
   void directive(std::string_view name);
+  std::string string();
+  std::string name();
+  std::string_view block(std::string_view begin, std::string_view end);
+  std::string macroArgument();
+  void expand(std::string_view body, std::span<const std::string> parameters, std::span<const std::string> arguments);
+  void defineMacro();
+  void expandMacro(const Macro &macro);
+  bool conditional(std::string_view name);
+  void statements();
+  void readAll();
 
 protected:
   const ModuleInfo &m;
   // Starts a comment up to the end of the line. Another character than ';' leaves that one to separate statements.
   char comment;
-  // Null for inline assembly in a function.
-  AsmFile *file;
+  // Outside of functions.
+  bool is_file;
 
-  AsmReader(const ModuleInfo &m, CodeBuffer &out, std::string_view text, char comment, AsmFile *file = nullptr)
-      : m(m), comment(comment), file(file), out(out), text(text) {}
+  AsmReader(const ModuleInfo &m, CodeBuffer &out, std::string_view text, char comment, bool is_file = false)
+      : m(m), comment(comment), is_file(is_file), out(out), text(text) {}
   ~AsmReader() = default;
 
   uint32_t symbol(std::string_view name);
   void statement();
-  // The offset of 1b; none for 1f, which resolve() gets later for the jump.
-  std::optional<uint32_t> target(std::string_view label, uint32_t jump);
+  AsmValue value() { return binary(1); }
+  // Returns the symbol, and the offset from it, of the part of `v` without `minus`.
+  std::pair<uint32_t, int64_t> target(const AsmValue &v);
+  // The distance from the place `offset` in the current section to `v`, if it does not need a relocation.
+  std::optional<int64_t> distance(const AsmValue &v, uint32_t offset) const;
 
   // The operand at a %, which has to be a constant.
   virtual int64_t constantOperand() = 0;
   virtual void instruction(std::string_view name) = 0;
-  // Makes the jump at an offset, as target() got it, one to `to`.
-  virtual void resolve(uint32_t jump, uint32_t to) = 0;
 
 public:
   CodeBuffer &out;
@@ -71,18 +131,22 @@ public:
     if (error.empty())
       error = std::move(what);
   }
+  // Adds the line.
+  void failHere(std::string_view what);
   char peek() const { return at < text.size() ? text[at] : '\0'; }
   bool accept(char c);
   void skipSpace();
   std::string_view word();
-  // A sum of numbers and operands.
+  // An expression that is a number.
   int64_t expression();
   bool atEnd() const { return at >= text.size() || peek() == '\n' || peek() == ';' || atComment(); }
-  // Before `out` is emptied: forgets the labels that are numbers, and fails if a jump waits for one.
-  void forgetLabels();
   // Appends the code. The result says what is not supported, or is empty.
   std::string run();
 };
+
+// Appends the values of the constant operands of a call, in their order. Returns false if an argument is no constant.
+bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, std::span<const OpId> args,
+                      OwnedVec<AsmConstant> &constants);
 
 // Where the operands of an inline asm are.
 struct AsmRegisters {

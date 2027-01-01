@@ -556,8 +556,10 @@ void X86Emitter::emitCall(const Operation &op) {
   }
   case MOpcode::INLINE_ASM: {
     const Mem block = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
-    const InlineAsm &a = in.module->assembly[op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer];
-    if (std::string error = encodeInlineAsm(*in.module, e, a, block); !error.empty())
+    const uint64_t n = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
+    const InlineAsm &a = in.module->assembly[uint32_t(n)];
+    const std::span<const AsmConstant> constants(in.asm_constants.begin(), in.asm_constants.size());
+    if (std::string error = encodeInlineAsm(*in.module, e, a, block, constants.subspan(n >> 32)); !error.empty())
       failure = "inline asm: " + error;
     return;
   }

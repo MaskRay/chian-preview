@@ -65,7 +65,7 @@ uint8_t *X86Encoder::writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned i
   };
   if (m.base == RIP) {
     *p++ = r | 5;
-    return fixup(m.disp - 4 - int64_t(imm_size));
+    return m.reloc == Reloc::None ? write32(p, m.disp) : fixup(m.disp - 4 - int64_t(imm_size));
   }
   if (m.base == NoReg) {
     *p++ = r | 4;

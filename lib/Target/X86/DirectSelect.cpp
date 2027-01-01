@@ -1197,7 +1197,10 @@ void X86DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<const Op
   for (uint64_t regs = assignAsmRegisters(a).clobbered; regs; regs &= regs - 1)
     held.push_back(claim(std::countr_zero(regs)));
   // The block is a frame object.
-  if (std::string error = encodeInlineAsm(m, e, a, address(args[0]).mem); !error.empty())
+  OwnedVec<AsmConstant> constants;
+  if (!findAsmConstants(m, *f, a, args, constants))
+    return fail("inline asm: operand that is not constant");
+  if (std::string error = encodeInlineAsm(m, e, a, address(args[0]).mem, constants); !error.empty())
     fail(("inline asm: " + error).c_str());
 }
 

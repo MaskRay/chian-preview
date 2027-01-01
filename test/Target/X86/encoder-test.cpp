@@ -69,7 +69,7 @@ class Test {
     if (printed == e.offset())
       return;
     X86Encoder other;
-    const std::string error = Assembler(m, other, last, {}, /*has_operands=*/false).run();
+    const std::string error = Assembler(m, other, last, /*is_file=*/false).run();
     // The assembler has no .s and no x87 registers.
     if (last.find(".s ") == last.npos && last.find("%st") == last.npos &&
         (!error.empty() || !std::equal(other.code.begin(), other.code.end(), e.code.begin() + printed, e.code.end())))

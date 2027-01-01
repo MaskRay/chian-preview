@@ -79,7 +79,7 @@ static unsigned sizeOf(Reloc type) {
   return type == Reloc::Abs64 || type == Reloc::DTPOFF64 || type == Reloc::PC64 ? 8 : 4;
 }
 
-void AsmWriter::addFunction(const Definition &d, const Func &f, const FunctionCode &code) {
+void AsmWriter::addFunction(const Definition &d, const Func &f, FunctionCode &code) {
   ElfObjectWriter::addFunction(d, f, code);
   const ElfWriter::Symbol &s = elf.symbols[d.symbol];
   const FunctionInfo &info = m.functions[d.function];

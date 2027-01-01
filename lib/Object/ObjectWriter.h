@@ -32,8 +32,8 @@ public:
   // The code generator may still append symbols to `m`.
   static std::unique_ptr<ObjectWriter> create(ModuleInfo &m, const ObjectOptions &options);
   virtual ~ObjectWriter() = default;
-  // `f`: what `code` was made from.
-  virtual void addFunction(const Definition &d, const Func &f, const FunctionCode &code) = 0;
+  // `f`: what `code` was made from. Takes `code.extras`.
+  virtual void addFunction(const Definition &d, const Func &f, FunctionCode &code) = 0;
   // Adds everything that is no function, and returns the file. What cannot be written is described in `error`.
   virtual ByteWriter finish(std::string &error) = 0;
 

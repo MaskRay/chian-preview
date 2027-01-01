@@ -3,6 +3,8 @@
 
 #include "Support/Vec.h"
 #include <span>
+#include <string>
+#include <vector>
 
 namespace lamvil {
 // The general-purpose registers have their numbers in instructions; those for
@@ -65,9 +67,50 @@ struct Mem {
   int64_t disp = 0;
 };
 
+// A section that assembly fills besides the one that it is in.
+struct AsmSection {
+  std::string name;
+  uint64_t flags = 0;
+  uint32_t type = 0, entry_size = 0, align = 1;
+  OwnedVec<uint8_t> content{};
+  OwnedVec<Fixup> fixups{};
+};
+
+// A label with a name, or a directive that changes a symbol.
+struct AsmSymbolChange {
+  enum KindTy : uint8_t { Define, Set, Global, Weak, Hidden, Protected, Type, Size, Version } kind;
+  // `symbol` is defined at `target`, or set to it. Both are numbers as in Fixup::symbol.
+  uint32_t symbol, target = 0;
+  // Define and Set: the offset from `target`. Type: as in ELF. Size: the size.
+  int64_t value = 0;
+  // Version: the name with the version.
+  std::string text{};
+};
+
+// The value of an InlineAsm::Operand::Constant.
+struct AsmConstant {
+  // ~0: a number.
+  uint32_t symbol = ~0u;
+  int64_t value = 0;
+};
+
+// What assembly yields besides code. Fixups refer to it by numbers from first_asm_label on.
+struct AsmExtras {
+  std::vector<AsmSection> sections;
+  // Offsets of the labels in the code, ascending.
+  OwnedVec<uint32_t> labels;
+  std::vector<std::string> names;
+  std::vector<AsmSymbolChange> changes;
+  bool empty() const { return sections.empty() && names.empty() && changes.empty(); }
+  void clear() { sections.clear(), labels.clear(), names.clear(), changes.clear(); }
+};
+// Values of Fixup::symbol, for AsmExtras::labels, the start of a section and AsmExtras::names.
+enum : uint32_t { first_asm_label = 3u << 29, first_asm_section = 13u << 27, first_asm_name = 14u << 27 };
+
 struct CodeBuffer {
   OwnedVec<uint8_t> code;
   OwnedVec<Fixup> fixups;
+  AsmExtras extras;
 
   uint32_t offset() const { return code.size(); }
 };

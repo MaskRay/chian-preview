@@ -1,4 +1,5 @@
 //===- SelectOps.cpp - Instructions of the operations for -O2 -------------===//
+#include "CodeGen/AsmReader.h"
 #include "Target/X86/Select.h"
 #include <cmath>
 
@@ -2016,8 +2017,12 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     if (a.text.empty())
       return;
     out->has_calls = true;
+    const uint64_t first_constant = out->asm_constants.size();
+    if (!findAsmConstants(m, *f, a, args, out->asm_constants))
+      return fail("inline asm: operand that is not constant");
     const MMem block = address(args[0], a.blockSize(), m.no_sse ? 3 : 4, /*is_volatile=*/true);
-    return emit(MOpcode::INLINE_ASM, {mem(block), imm(call.assembly)});
+    const bool has_constants = out->asm_constants.size() != first_constant;
+    return emit(MOpcode::INLINE_ASM, {mem(block), imm(call.assembly | (has_constants ? first_constant << 32 : 0))});
   }
   default:
     break;

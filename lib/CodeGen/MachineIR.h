@@ -112,6 +112,9 @@ struct MFunction : EHTables {
   OwnedVec<MSucc> succs;
   OwnedVec<MFrameObject> frame;
   OwnedVec<MConstant> constants;
+  // The constant operands of each INLINE_ASM, whose immediate operand is the index in ModuleInfo::assembly plus the
+  // index of its first constant << 32.
+  OwnedVec<AsmConstant> asm_constants;
   OwnedVec<MJumpTable> jump_tables;
   OwnedVec<uint32_t> table_blocks;
   // Physical registers with arguments.

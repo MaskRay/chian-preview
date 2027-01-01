@@ -109,7 +109,7 @@ void MachObjectWriter::addJumpTables(const Definition &d, const FunctionCode &co
   }
 }
 
-void MachObjectWriter::addFunction(const Definition &d, const Func &f, const FunctionCode &code) {
+void MachObjectWriter::addFunction(const Definition &d, const Func &f, FunctionCode &code) {
   OwnedVec<uint32_t> constant_symbols;
   for (const MConstant &c : code.constants)
     constant_symbols.push(constantSymbol(c));

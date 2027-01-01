@@ -1,6 +1,7 @@
 //===- X86Assembler.cpp - The text of inline assembly ---------------------===//
 #include "Target/X86/X86Assembler.h"
 #include "Support/Containers.h"
+#include <tuple>
 
 namespace lamvil {
 namespace {
@@ -16,8 +17,8 @@ struct Prefix {
   std::string_view name;
   uint8_t byte;
 };
-constexpr Prefix prefixes[] = {{"lock", 0xf0}, {"rep", 0xf3},   {"repe", 0xf3},
-                               {"repz", 0xf3}, {"repne", 0xf2}, {"repnz", 0xf2}};
+constexpr Prefix prefixes[] = {{"lock", 0xf0},  {"rep", 0xf3},   {"repe", 0xf3}, {"repz", 0xf3},
+                               {"repne", 0xf2}, {"repnz", 0xf2}, {"cs", 0x2e},   {"ds", 0x3e}};
 // Shifts of a vector by a constant. `ext` is the reg field.
 struct VectorShift {
   std::string_view name;
@@ -90,110 +91,136 @@ AsmArgument registerNamed(std::string_view name) {
 }
 
 //===----------------------------------------------------------------------===//
+// Operands of inline assembly
+//===----------------------------------------------------------------------===//
+
+static std::string nameOf(const AsmArgument &a) {
+  if (isXMM(a.reg))
+    return "xmm" + std::to_string(a.reg - XMM0);
+  static constexpr std::string_view names[] = {"ax", "cx", "dx", "bx", "sp", "bp", "si", "di"};
+  if (a.reg >= R8)
+    return "r" + std::to_string(a.reg) + (a.size == 1 ? "b" : a.size == 2 ? "w" : a.size == 4 ? "d" : "");
+  if (a.is_high)
+    return {names[a.reg - 4][0], 'h'};
+  const std::string name(names[a.reg]);
+  if (a.size == 1)
+    return a.reg < RSP ? std::string{name[0], 'l'} : name + "l";
+  return a.size == 2 ? name : (a.size == 4 ? "e" : "r") + name;
+}
+
+std::string expandOperands(std::string_view text, std::span<const AsmArgument> operands, std::string &error) {
+  using enum AsmArgument::KindTy;
+  std::string s;
+  for (size_t at = 0; at < text.size(); ++at) {
+    if (text[at] != '%') {
+      s += text[at];
+      continue;
+    }
+    auto next = [&] { return at + 1 < text.size() ? text[at + 1] : '\0'; };
+    if (next() == '%') {
+      s += '%', ++at;
+      continue;
+    }
+    const char modifier = isalpha(uint8_t(next())) ? text[++at] : '\0';
+    size_t i = 0;
+    const size_t begin = at;
+    while (isDigit(next()) && i < operands.size())
+      i = 10 * i + (text[++at] - '0');
+    if (at == begin || i >= operands.size())
+      return error = "reference to an operand", s;
+    AsmArgument a = operands[i];
+    const unsigned size = modifier == 'k' ? 4 : sizeOfSuffix(modifier);
+    bool is_valid = !modifier || size;
+    if (a.kind == Register) {
+      if (isXMM(a.reg))
+        is_valid = !modifier;
+      else if (size)
+        a.size = size;
+      else if (modifier == 'h' && a.reg < RSP)
+        a.size = 1, a.is_high = true, a.reg += 4, is_valid = true;
+      else if (modifier == 'a')
+        a.size = 8, is_valid = true;
+      s += modifier == 'a' ? "(%" + nameOf(a) + ")" : "%" + nameOf(a);
+    } else if (a.kind == Memory) {
+      is_valid = !modifier;
+      s += "(%" + nameOf({.size = 8, .reg = a.mem.base}) + ")";
+    } else if (a.kind == Immediate) {
+      const bool has_symbol = a.symbol != ~0u;
+      const bool is_bare = modifier && strchr("cPpna", modifier);
+      is_valid |= is_bare && !(modifier == 'n' && has_symbol);
+      if (modifier == 'n')
+        a.value = -uint64_t(a.value);
+      if (!is_bare)
+        s += '$';
+      if (has_symbol)
+        s += '\1' + std::to_string(a.symbol) + '\1';
+      if (!has_symbol || a.value)
+        s += (has_symbol ? "+" : "") + std::to_string(a.value);
+      if (modifier == 'a' && has_symbol)
+        s += "(%rip)";
+    } else {
+      is_valid = false;
+    }
+    if (!is_valid)
+      return error = modifier ? std::string("modifier '") + modifier + "' of an operand" : "reference to an operand", s;
+  }
+  return s;
+}
+
+//===----------------------------------------------------------------------===//
 // Reading
 //===----------------------------------------------------------------------===//
 
-int64_t Assembler::constantOperand() {
-  const AsmArgument a = reference();
-  if (a.kind != AsmArgument::Immediate)
-    fail("expression");
-  return a.value;
-}
+int64_t Assembler::constantOperand() { return failHere("expression"), 0; }
 
-// A register, or % with the number of an operand and perhaps a letter that says how to write it.
 AsmArgument Assembler::reference() {
   accept('%');
-  if (!has_operands || accept('%')) {
-    const std::string_view name = word();
-    AsmArgument a = registerNamed(name);
-    if (a.kind == AsmArgument::None)
-      fail("register '" + std::string(name) + "'");
+  const std::string_view name = word();
+  AsmArgument a = registerNamed(name);
+  if (a.kind != AsmArgument::None)
     return a;
-  }
-  const char modifier = isalpha(uint8_t(peek())) ? text[at++] : '\0';
-  size_t i = 0, begin = at;
-  while (isDigit(peek()) && i < operands.size())
-    i = 10 * i + (text[at++] - '0');
-  if (at == begin || i >= operands.size()) {
-    fail("reference to an operand");
-    return {};
-  }
-  AsmArgument a = operands[i];
-  using enum AsmArgument::KindTy;
-  if (a.kind == Register && !isXMM(a.reg)) {
-    if (unsigned size = modifier == 'k' ? 4 : sizeOfSuffix(modifier))
-      return a.size = size, a;
-    if (modifier == 'h' && a.reg < RSP)
-      return a.size = 1, a.is_high = true, a.reg += 4, a;
-    if (modifier == 'a') {
-      a.mem = {.base = a.reg}, a.kind = Memory, a.size = 0;
-      return a;
-    }
-  } else if (a.kind == Immediate) {
-    if (modifier == 'c' || modifier == 'P' || modifier == 'p')
-      return a;
-    if (modifier == 'n')
-      return a.value = -a.value, a;
-  }
-  if (modifier)
-    fail(std::string("modifier '") + modifier + "' of an operand");
+  fail("register '" + std::string(name) + "'");
   return a;
 }
 
-AsmArgument Assembler::argument() {
-  using enum AsmArgument::KindTy;
-  AsmArgument a;
-  const bool is_indirect = accept('*');
-  if (accept('$')) {
-    a.kind = Immediate, a.value = expression();
-    return a;
-  }
+// Reads DISPLACEMENT(BASE, INDEX, SCALE).
+Mem Assembler::address() {
   Mem mem;
-  if (const std::string_view fs = has_operands ? "%%fs:" : "%fs:"; text.substr(at).starts_with(fs)) {
-    const size_t address = at += fs.size();
-    if (peek() == '%') {
-      a = reference();
-      if (a.kind == Memory)
-        return a.mem.is_fs = true, a.is_indirect = is_indirect, a;
-      at = address;
-    }
-    mem.is_fs = true;
-  } else if (peek() == '%') {
-    a = reference();
-    // An operand that is a number can be a displacement.
-    if (a.kind != Immediate || peek() != '(') {
-      a.is_indirect = is_indirect;
-      return a;
-    }
-    mem.disp = a.value;
-  }
-  a = {};
-  a.kind = Memory, a.is_indirect = is_indirect;
-  if (isalpha(uint8_t(peek())) || peek() == '_' || peek() == '.') {
-    mem.symbol = symbol(word());
-    if (peek() == '+' || peek() == '-')
-      mem.disp = expression();
-    const std::string_view rip = has_operands ? "(%%rip)" : "(%rip)";
-    if (accept('@') && word() == "tpoff")
+  auto at_registers = [&] {
+    skipSpace();
+    size_t i = at;
+    if (peek() != '(')
+      return false;
+    while (++i < text.size() && (text[i] == ' ' || text[i] == '\t'))
+      ;
+    return i < text.size() && (text[i] == '%' || text[i] == ',');
+  };
+  if (!at_registers()) {
+    const AsmValue v = value();
+    mem.disp = v.number;
+    if (v.minus)
+      failHere("address");
+    else if (!v.isNumber())
+      std::tie(mem.symbol, mem.disp) = target(v), mem.reloc = Reloc::Abs32S;
+    if (accept('@')) {
+      if (word() != "tpoff" || v.isNumber())
+        failHere("address");
       mem.reloc = Reloc::TPOFF32;
-    else if (text.substr(at).starts_with(rip))
-      at += rip.size(), mem.base = RIP, mem.reloc = Reloc::PC32;
-    else
-      fail("absolute address");
-    a.mem = mem;
-    return a;
+    }
   }
-  if (peek() != '(' && !mem.disp)
-    mem.disp = expression();
-  if (accept('(')) {
+  if (at_registers()) {
+    accept('(');
     auto address_register = [&](Reg &r) {
       skipSpace();
       if (peek() != '%')
         return;
-      const AsmArgument reg = reference();
-      if (reg.kind != Register || reg.size != 8 || isXMM(reg.reg))
-        fail("address");
-      r = reg.reg;
+      if (text.substr(at).starts_with("%rip"))
+        r = RIP, at += 4;
+      else if (const AsmArgument reg = reference();
+               reg.kind != AsmArgument::Register || reg.size != 8 || isXMM(reg.reg))
+        failHere("address");
+      else
+        r = reg.reg;
       skipSpace();
     };
     address_register(mem.base);
@@ -202,14 +229,42 @@ AsmArgument Assembler::argument() {
       if (accept(','))
         mem.scale = expression();
     }
-    if (!accept(')') || !std::has_single_bit(mem.scale) || mem.scale > 8 || mem.index == RSP)
-      fail("address");
-  } else if (!mem.is_fs) {
-    fail("absolute address");
+    if (!accept(')') || !std::has_single_bit(mem.scale) || mem.scale > 8 || mem.index == RSP || mem.index == RIP)
+      failHere("address");
+    if (mem.base == RIP && (mem.reloc == Reloc::TPOFF32 || mem.index != NoReg))
+      failHere("address");
+    // A number is the distance itself.
+    if (mem.base == RIP && mem.reloc != Reloc::None)
+      mem.reloc = Reloc::PC32;
   }
   if (mem.disp != int32_t(mem.disp))
-    fail("address");
-  a.mem = mem;
+    failHere("address");
+  return mem;
+}
+
+AsmArgument Assembler::argument() {
+  using enum AsmArgument::KindTy;
+  AsmArgument a;
+  const bool is_indirect = accept('*');
+  if (accept('$')) {
+    a.kind = Immediate;
+    const AsmValue v = value();
+    if (v.minus)
+      failHere("difference as an operand");
+    else if (!v.isNumber())
+      std::tie(a.symbol, a.value) = target(v);
+    else
+      a.value = v.number;
+    return a;
+  }
+  // The segment is a prefix of the instruction.
+  const std::string_view segment = text.substr(at, 4);
+  if (segment == "%fs:" || segment == "%gs:")
+    e.imm(segment[1] == 'f' ? 0x64 : 0x65, 1), at += 4;
+  else if (peek() == '%')
+    return a = reference(), a.is_indirect = is_indirect, a;
+  a.kind = Memory, a.is_indirect = is_indirect;
+  a.mem = address();
   return a;
 }
 
@@ -394,9 +449,8 @@ bool Assembler::encodeNamed(std::string_view name, unsigned size, std::span<cons
     name = "shl";
   if (encodeSpecial(name, size, args))
     return true;
-  // The table has operands in the names of x87 instructions.
   for (const Row &r : rows)
-    if (r.name.substr(0, r.name.find(' ')) == name && encode(r.inst, size, args))
+    if (r.name == name && encode(r.inst, size, args))
       return true;
   return name == "movabs" && encodeNamed("mov", 8, args);
 }
@@ -405,31 +459,23 @@ bool Assembler::encodeNamed(std::string_view name, unsigned size, std::span<cons
 // Statements
 //===----------------------------------------------------------------------===//
 
-void Assembler::resolve(uint32_t jump, uint32_t to) {
-  const uint32_t distance = to - jump;
-  memcpy(&e.code[jump - 4], &distance, 4);
-}
-
-// Reads the name of a function, for which the linker makes a PLT entry also without @PLT.
-uint32_t Assembler::function() {
-  const uint32_t n = symbol(word());
-  if (text.substr(at).starts_with("@PLT"))
+// Reads the target of a call or jump. The linker makes a PLT entry for a function also without @PLT.
+AsmValue Assembler::function() {
+  const AsmValue v = value();
+  if (text.substr(std::min(at, text.size())).starts_with("@PLT"))
     at += 4;
-  return n;
+  if (v.minus || v.isNumber())
+    fail("target of a jump");
+  return v;
 }
 
-void Assembler::jump(int cc) {
-  if (file && !isDigit(peek())) {
-    if (cc < 0)
-      return e.branch(/*is_call=*/false, function());
-    e.imm(0x800f | cc << 8, 2);
-    e.fixups.push({e.offset(), function(), -4, Reloc::PLT32});
-    return e.imm(0, 4);
-  }
-  const std::string_view label = word();
-  cc >= 0 ? e.imm(0x800f | cc << 8, 2) : e.imm(0xe9, 1);
-  const uint32_t end = e.offset() + 4;
-  e.imm(int64_t(target(label, end).value_or(end)) - end, 4);
+// Appends the 32 bits at the end of a jump that reach `v`.
+void Assembler::relativeTo(const AsmValue &v) {
+  if (const std::optional<int64_t> d = distance(v, e.offset() + 4))
+    return e.imm(*d, 4);
+  const auto [symbol, offset] = target(v);
+  e.fixups.push({e.offset(), symbol, offset - 4, v.symbol != ~0u ? Reloc::PLT32 : Reloc::PC32});
+  e.imm(0, 4);
 }
 
 void Assembler::instruction(std::string_view name) {
@@ -437,11 +483,15 @@ void Assembler::instruction(std::string_view name) {
   for (const Prefix &p : prefixes)
     if (name == p.name)
       return e.imm(p.byte, 1), statement();
-  if ((name == "call" || name == "callq") && peek() != '*')
-    return e.branch(/*is_call=*/true, function());
-  if (name[0] == 'j' && peek() != '*')
-    if (const int cc = name == "jmp" ? -1 : conditionNamed(name.substr(1)); cc >= 0 || name == "jmp")
-      return jump(cc);
+  const bool is_call = name == "call" || name == "callq";
+  const int cc = name[0] == 'j' ? conditionNamed(name.substr(1)) : -1;
+  if ((is_call || cc >= 0 || name == "jmp") && peek() != '*') {
+    const AsmValue v = function();
+    if (!error.empty())
+      return;
+    cc >= 0 ? e.imm(0x800f | cc << 8, 2) : e.imm(is_call ? 0xe8 : 0xe9, 1);
+    return relativeTo(v);
+  }
   SmallVector<AsmArgument, 4> args;
   while (error.empty() && !atEnd()) {
     args.push_back(argument());
@@ -450,12 +500,25 @@ void Assembler::instruction(std::string_view name) {
       break;
     skipSpace();
   }
-  if (!error.empty() || encodeNamed(name, 0, args))
+  if (!error.empty())
     return;
-  if (const unsigned size = sizeOfSuffix(name.back()); size && encodeNamed(name.substr(0, name.size() - 1), size, args))
-    return;
+  // An address is encoded as a number of 32 bits, and a relocation replaces it.
+  constexpr int64_t placeholder = 0x7fffffff;
+  AsmArgument address;
+  if (!args.empty() && args[0].kind == AsmArgument::Immediate && args[0].symbol != ~0u)
+    address = args[0], args[0].value = placeholder;
+  const unsigned size = sizeOfSuffix(name.back());
   // Between a general and an xmm register, movq has the name of movd.
-  if (name != "movq" || !encodeNamed("movd", 8, args))
-    fail("instruction '" + std::string(name) + "'");
+  if (!encodeNamed(name, 0, args) && !(size && encodeNamed(name.substr(0, name.size() - 1), size, args)) &&
+      !(name == "movq" && encodeNamed("movd", 8, args)))
+    return fail("instruction '" + std::string(name) + "'");
+  if (address.kind == AsmArgument::None)
+    return;
+  uint8_t *const number = e.code.end() - 4;
+  if (memcmp(number, &placeholder, 4))
+    return fail("address as an operand of '" + std::string(name) + "'");
+  memset(number, 0, 4);
+  const bool is_unsigned = size == 4 || (args.size() == 2 && args[1].size == 4);
+  e.fixups.push({e.offset() - 4, address.symbol, address.value, is_unsigned ? Reloc::Abs32 : Reloc::Abs32S});
 }
 } // namespace lamvil

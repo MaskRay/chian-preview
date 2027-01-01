@@ -152,6 +152,7 @@ class AArch64Assembler final : public AsmReader {
   Argument argument();
   Argument address();
   int64_t immediate();
+  void resolve(uint32_t jump, int64_t bytes);
   void readArguments();
 
   bool is(size_t i, K kind) const { return i < args.size() && args[i].kind == kind; }
@@ -183,7 +184,6 @@ class AArch64Assembler final : public AsmReader {
 
   int64_t constantOperand() override;
   void instruction(std::string_view name) override;
-  void resolve(uint32_t jump, uint32_t to) override;
 
 public:
   // Only on macOS is a semicolon the start of a comment.
@@ -889,8 +889,9 @@ bool AArch64Assembler::encodeSystem(std::string_view name) {
          put(0xd5000000 | *operation | args[1].reg);
 }
 
-void AArch64Assembler::resolve(uint32_t jump, uint32_t to) {
-  const int64_t distance = (int64_t(to) - jump) / 4;
+// Makes the jump at an offset one over `bytes`.
+void AArch64Assembler::resolve(uint32_t jump, int64_t bytes) {
+  const int64_t distance = bytes / 4;
   const uint32_t w = e.getWord(jump);
   // b has 26 bits, tbz 14 and the others 19.
   if ((w & 0x7c000000) == 0x14000000)
@@ -944,8 +945,10 @@ bool AArch64Assembler::encodeBranch(std::string_view name) {
     return false;
   const uint32_t jump = e.offset();
   e.word(*i);
-  if (const std::optional<uint32_t> to = target(word(), jump))
-    resolve(jump, *to);
+  if (const std::optional<int64_t> bytes = distance(value(), jump))
+    resolve(jump, *bytes);
+  else
+    fail("target of a jump");
   return true;
 }
 

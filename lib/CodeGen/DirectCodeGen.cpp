@@ -1462,6 +1462,7 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
 
   std::swap(buffer.code, code.bytes);
   std::swap(buffer.fixups, code.fixups);
+  std::swap(buffer.extras, code.extras);
   computeOrder();
   analyze();
   shareSlots();
@@ -1485,6 +1486,7 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
     findPlaces();
   std::swap(buffer.code, code.bytes);
   std::swap(buffer.fixups, code.fixups);
+  std::swap(buffer.extras, code.extras);
   // Those of variadic calls are gone, those of others are in the cache.
   if (abi_parts.size() == size + sig.num_args + sig.num_results)
     abi_parts.shrink(size);

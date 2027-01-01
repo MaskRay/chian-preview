@@ -141,6 +141,7 @@ struct FunctionCode : EHTables {
   OwnedVec<VariablePlace> variables;
   OwnedVec<CallSite> calls;
   OwnedVec<CallArgument> call_arguments;
+  AsmExtras extras;
   // The largest alignment of an offset.
   uint32_t align = 1;
   // Whether VariablePlace has offsets from the canonical frame address, not from the frame pointer.
@@ -150,7 +151,7 @@ struct FunctionCode : EHTables {
     pads.clear(), actions.clear(), catch_types.clear(), filters.clear();
     bytes.clear(), fixups.clear(), events.clear();
     constants.clear(), jump_tables.clear(), table_targets.clear(), variables.clear();
-    calls.clear(), call_arguments.clear();
+    calls.clear(), call_arguments.clear(), extras.clear();
     align = 1, has_cfa_places = false;
   }
 };

@@ -21,7 +21,8 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a) {
   return assignAsmRegisters(a, info);
 }
 
-std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm &a, const Mem &block) {
+std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm &a, const Mem &block,
+                            std::span<const AsmConstant> constants) {
   const AsmRegisters registers = assignAsmRegisters(a);
   if (!registers.error.empty())
     return registers.error;
@@ -41,6 +42,10 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
     const unsigned size = asmOperandSize(a, i);
     if (o.kind == Operand::Immediate) {
       argument.kind = AsmArgument::Immediate, argument.value = o.value;
+    } else if (o.kind == Operand::Constant) {
+      argument.kind = AsmArgument::Immediate;
+      argument.symbol = constants[0].symbol, argument.value = constants[0].value;
+      constants = constants.subspan(1);
     } else if (o.kind == Operand::Tied) {
       argument = arguments[o.value];
     } else if (o.kind == Operand::StackPointer) {
@@ -60,7 +65,11 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
     argument.size = o.size;
     arguments.push(argument);
   }
-  if (std::string error = Assembler(m, e, a.text, arguments, a.has_operands).run(); !error.empty())
+  std::string error;
+  const std::string text = a.has_operands ? expandOperands(a.text, arguments, error) : a.text;
+  if (error.empty())
+    error = Assembler(m, e, text, /*is_file=*/false).run();
+  if (!error.empty())
     return error;
   for (size_t i = 0; i != a.operands.size(); ++i) {
     const Operand &o = a.operands[i];

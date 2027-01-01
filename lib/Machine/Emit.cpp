@@ -384,6 +384,11 @@ uint64_t Emitter::hashUnit(uint32_t begin, uint32_t end) const {
 bool Emitter::isSameUnit(uint32_t a, uint32_t b, uint32_t size, bool starts_block) const {
   if (memcmp(&buffer.code[a], &buffer.code[b], size))
     return false;
+  // Other sections can refer to the labels of inline assembly.
+  const OwnedVec<uint32_t> &l = buffer.extras.labels;
+  for (const uint32_t begin : {a, b})
+    if (const uint32_t *x = std::lower_bound(l.begin(), l.end(), begin); x != l.end() && *x <= begin + size)
+      return false;
   const Fixup *x = firstAt(buffer.fixups, a), *y = firstAt(buffer.fixups, b);
   for (;; ++x, ++y) {
     const bool is_end = x == buffer.fixups.end() || x->offset >= a + size;
@@ -671,7 +676,7 @@ void Emitter::finishCode() {
 
   uint32_t from = 0;
   size_t next_fixup = 0, next_event = 0;
-  size_t next_value_event = 0;
+  size_t next_value_event = 0, next_label = 0;
   auto copy_until = [&](uint32_t end) {
     uint32_t shift = out.bytes.size() - from;
     for (; next_fixup != buffer.fixups.size() && buffer.fixups[next_fixup].offset < end; ++next_fixup) {
@@ -684,6 +689,8 @@ void Emitter::finishCode() {
     for (; next_value_event != values.history.events.size() && values.history.events[next_value_event].offset <= end;
          ++next_value_event)
       values.history.events[next_value_event].offset += shift;
+    for (OwnedVec<uint32_t> &l = buffer.extras.labels; next_label != l.size() && l[next_label] <= end; ++next_label)
+      l[next_label] += shift;
     out.bytes.append(buffer.code.slice(from, end - from));
     from = end;
   };
@@ -700,6 +707,7 @@ void Emitter::finishCode() {
     assert(out.bytes.size() == ends[i]);
   }
   copy_until(buffer.code.size());
+  out.extras = std::move(buffer.extras);
 
   for (const Block *b : tables) {
     out.jump_tables.push({out.table_targets.size(), uint32_t(b->props.jump_table.size())});

@@ -8,7 +8,7 @@ namespace lamvil {
 class ElfObjectWriter : public ObjectWriter {
 public:
   ElfObjectWriter(ModuleInfo &m, const ObjectOptions &options);
-  void addFunction(const Definition &d, const Func &f, const FunctionCode &code) override;
+  void addFunction(const Definition &d, const Func &f, FunctionCode &code) override;
   ByteWriter finish(std::string &error) override;
 
 protected:
@@ -50,8 +50,17 @@ private:
   void addFrame(const FunctionInfo &info, uint32_t text, uint64_t offset, const FunctionCode &code, const Place *table);
 
   void addDebugSections();
-  void addAssembler(std::string &error);
+  void addAssembly(std::string &error);
 
+  // What the assembly in a function at `offset` of `section`, or outside of functions, adds to the file.
+  struct Assembly {
+    AsmExtras extras{};
+    // Relocations of the code that refer to `extras`.
+    OwnedVec<Fixup> fixups{};
+    uint32_t section = 0;
+    uint64_t offset = 0;
+  };
+  std::vector<Assembly> assembly;
   // By index in ModuleInfo::comdats; ~0 is none yet.
   OwnedVec<uint32_t> groups;
   // Offsets of the CIEs, by symbol of the personality function + 1.

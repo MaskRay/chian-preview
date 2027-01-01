@@ -11,7 +11,7 @@ namespace lamvil {
 class AsmWriter final : public ElfObjectWriter {
 public:
   AsmWriter(ModuleInfo &m, const ObjectOptions &options) : ElfObjectWriter(m, options) {}
-  void addFunction(const Definition &d, const Func &f, const FunctionCode &code) override;
+  void addFunction(const Definition &d, const Func &f, FunctionCode &code) override;
   ByteWriter finish(std::string &error) override;
 
 private:

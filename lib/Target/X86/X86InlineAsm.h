@@ -8,5 +8,6 @@ namespace lamvil {
 AsmRegisters assignAsmRegisters(const InlineAsm &a);
 
 // Loads the operands from `block`, encodes the text and stores the operands. The result says what is not supported.
-std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm &a, const Mem &block);
+std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm &a, const Mem &block,
+                            std::span<const AsmConstant> constants);
 } // namespace lamvil

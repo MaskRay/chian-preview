@@ -7,7 +7,7 @@ namespace lamvil {
 class MachObjectWriter final : public ObjectWriter {
 public:
   explicit MachObjectWriter(ModuleInfo &m) : ObjectWriter(m, {}) {}
-  void addFunction(const Definition &d, const Func &f, const FunctionCode &code) override;
+  void addFunction(const Definition &d, const Func &f, FunctionCode &code) override;
   ByteWriter finish(std::string &error) override;
 
 private:
