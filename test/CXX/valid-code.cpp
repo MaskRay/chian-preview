@@ -483,6 +483,18 @@ int constants(int i) {
 int t() { return inner::Outer().g() * 1000 + C().g() * 100 + constants(5); }
 } // namespace unused_bodies
 
+// For the ordering, sizeof... is known where the number of elements of its pack is, whatever they are.
+namespace pack_length {
+template <bool> struct Only {};
+template <> struct Only<true> { using type = void; };
+template <class...> struct Get {};
+template <class...> struct Exclude {};
+template <class, class, class = void> struct View { static const int n = 0; };
+template <class... G, class... E>
+struct View<Get<G...>, Exclude<E...>, typename Only<(sizeof...(G) != 0)>::type> { static const int n = 1; };
+template <class G> struct View<Get<G>, Exclude<>> { static const int n = 2; };
+}
+
 namespace partial_specializations {
 template <int X, int Y, int (*P)[Y]> struct A { int n = 1; };
 int array[5];
@@ -1735,6 +1747,8 @@ int main() {
   CHECK(constructors_that_ask_for_conversions::t() == 12);
   CHECK(bound_of_outer_member::C().f() == 8 && bound_of_outer_member::C().g() == 5);
   CHECK(late_qualified_names::t() == 121531);
+  CHECK((pack_length::View<pack_length::Get<int>, pack_length::Exclude<>>::n == 2));
+  CHECK((pack_length::View<pack_length::Get<int, int>, pack_length::Exclude<>>::n == 1));
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
   CHECK(inline_first::t() == 4);

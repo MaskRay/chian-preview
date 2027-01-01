@@ -958,6 +958,11 @@ struct NamedParams {
   bool has_open = false, has_known = false;
 };
 
+// Whether `a` is a pack of which the number of elements is known, whatever they are.
+static bool hasLength(const TemplateArg &a) {
+  return a.kind == TemplateArg::Pack && std::ranges::none_of(a.elements(), &TemplateArg::is_expansion);
+}
+
 // For the ordering: which parameters of the template at `depth` the argument names. `own` are the deduced arguments; a
 // parameter is open if its argument depends on those of the other partial specialization.
 static NamedParams namedParams(const ArgTree &tree, std::span<const TemplateArg> own, uint32_t depth) {
@@ -969,6 +974,14 @@ static NamedParams namedParams(const ArgTree &tree, std::span<const TemplateArg>
         (symbol->kind == SymbolKind::TypeParam || symbol->kind == SymbolKind::ValueParam ||
          symbol->kind == SymbolKind::TemplateParam))
       (own[symbol->slot].isDependent() ? result.has_open : result.has_known) = true;
+  };
+  // sizeof...(P) is known with the length of P.
+  walker.expression = [&](const ExprTree &e) {
+    const Symbol *const symbol = e.kind == ExprKind::PackSize ? e.name->symbol : nullptr;
+    if (!symbol || symbol->depth != depth || symbol->slot >= own.size() || !hasLength(own[symbol->slot]))
+      return true;
+    result.has_known = true;
+    return false;
   };
   walker.walk(tree);
   return result;
@@ -1008,13 +1021,23 @@ static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg
   Tmpl &primary = u.templates.templateOf(*partial.primary);
   const uint32_t depth = Templates::depthOf(partial);
   const std::span<const ArgTree> trees = partial.tree->args;
-  // Something known stands for what is open in arguments that do not name it.
-  ArgList closed(own.begin(), own.end());
-  for (TemplateArg &a : closed)
+  // Something known stands for what is open in arguments that do not name it. A pack keeps its length.
+  auto stand_in = [&](TemplateArg &a) {
     if (a.isDependent() && a.kind != TemplateArg::Template)
       a = a.kind == TemplateArg::Type   ? TemplateArg::ofType(u.types.voidType())
           : a.kind == TemplateArg::Pack ? u.templates.packOf({})
                                         : TemplateArg::ofInteger(u.types.intType(), 0);
+  };
+  ArgList closed(own.begin(), own.end());
+  for (TemplateArg &a : closed) {
+    if (!a.isDependent() || !hasLength(a)) {
+      stand_in(a);
+      continue;
+    }
+    ArgList elements(a.elements().begin(), a.elements().end());
+    std::ranges::for_each(elements, stand_in);
+    a = u.templates.packOf(elements);
+  }
   Errors quiet(u);
   Cx start, open, known;
   start.errors = &quiet;
