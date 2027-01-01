@@ -16,6 +16,12 @@
 #error "macros of another target"
 #endif
 namespace std { struct type_info; }
+// Unlike on Linux, a packed class packs its bases.
+struct Aligned { long l; int i; };
+struct __attribute__((packed)) PackedBase : Aligned { char c; };
+struct __attribute__((packed)) PackedVirtualBase : virtual Aligned { char c; };
+static_assert(sizeof(PackedBase) == 17 && alignof(PackedBase) == 1);
+static_assert(sizeof(PackedVirtualBase) == 25 && alignof(PackedVirtualBase) == 1);
 // <os/log.h> wants to see the first one.
 static_assert(__has_builtin(__builtin_os_log_format) && __has_builtin(__builtin___CFStringMakeConstantString));
 extern const void *const cf_string = __builtin___CFStringMakeConstantString("constant" " string");

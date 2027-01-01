@@ -198,7 +198,8 @@ const Record *LayoutBuilder::findPrimaryVirtual(const Record &c, const Record *&
 // Returns the offset in bytes.
 uint64_t LayoutBuilder::layOutBase(const BaseObject &b) {
   const Record &c = *b.record;
-  uint32_t base_align = c.nonvirtual_align;
+  // Apple clang keeps the ABI of clang 6, where `packed` also applies to bases.
+  uint32_t base_align = is_packed && target.isMacOS() ? 1 : c.nonvirtual_align;
   auto place = [&](uint64_t offset) {
     return placeEmpty(c.is_empty, [&](auto fn) { return visitEmpty(b, offset, fn); });
   };
