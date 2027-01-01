@@ -2770,6 +2770,14 @@ bool Declarations::needBody(Fn &f) {
   return f.body || (checkBody(f) && f.body);
 }
 
+// Whether a class within `c`, at any depth, is being completed.
+static bool isCompletingMember(const Class &c) {
+  return std::ranges::any_of(c.slots, [&](const Decl *d) {
+    return d && d != &c && d->kind == DeclKind::Record &&
+           (as<Class>(d)->completed == State::InProgress || isCompletingMember(*as<Class>(d)));
+  });
+}
+
 bool Declarations::initialize(Var &v) {
   if (v.initialized == State::Known || !v.tree || v.is_local)
     return true;
@@ -2788,8 +2796,11 @@ bool Declarations::initialize(Var &v) {
         t = d;
   if (!t)
     return true;
-  // What the class declares can need the value, and functions that the initializer calls need the class.
-  if (Class *const c = v.is_static_member ? Templates::classAround(v.scope) : nullptr; c && !isTypingMember(*c)) {
+  // What the class declares can need the value, and functions that the initializer calls need the class. But while a
+  // member class is being completed, whose array bound can be what needs the value, the class cannot be: a field of it
+  // would be incomplete.
+  if (Class *const c = v.is_static_member ? Templates::classAround(v.scope) : nullptr;
+      c && !isTypingMember(*c) && !isCompletingMember(*c)) {
     complete(*c);
     if (v.initialized != State::Unknown)
       return v.initialized == State::Known;

@@ -1674,7 +1674,28 @@ int t() {
 }
 }
 
+// A statement that may be a declaration needs the size of a member whose class is not complete until then, and has an
+// array bound that is a static member of the class around.
+namespace bound_of_outer_member {
+template <int N> struct Take { static int value() { return N; } };
+class C {
+  static const int K = 8, L = 5;
+  struct State { int h[K]; };
+  State s;
+  struct Outer {
+    struct Inner { char c[L]; };
+    Inner i;
+  };
+  Outer o;
+
+public:
+  int f() { return Take<(sizeof(s) / sizeof(int))>::value(); }
+  int g() { return Take<(sizeof(Outer::Inner))>::value(); }
+};
+}
+
 int main() {
+  CHECK(bound_of_outer_member::C().f() == 8 && bound_of_outer_member::C().g() == 5);
   CHECK(late_qualified_names::t() == 121531);
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
