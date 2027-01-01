@@ -609,12 +609,13 @@ bool Parser::mayBeginArgs(const ExprTree &object, bool is_arrow, NameTree &n) {
 NameTree *Parser::parseMemberName(const ExprTree &object, bool is_arrow) {
   const Token *const first = t;
   const bool has_keyword = accept(Tok::Template);
-  // x.A::f and x.A<int>::f
-  if (at(Tok::Identifier) || at(Tok::ColonColon)) {
+  // x.A::f, x.A<int>::f and x.decltype(x)::f
+  const bool is_type = at(Tok::Decltype) || isPackElement(t);
+  if (is_type || at(Tok::Identifier) || at(Tok::ColonColon)) {
     const Token *p = at(Tok::ColonColon) ? t : t + 1;
     if (p->is(Tok::Less))
       p = afterArgs(p);
-    if (p && p->is(Tok::ColonColon)) {
+    if (p && (is_type || p->is(Tok::ColonColon))) {
       Trial trial(*this);
       const size_t num_findings = findings.size();
       NameTree *n = parseName(NameUse::Expression);

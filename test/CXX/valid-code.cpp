@@ -579,6 +579,24 @@ int t() {
 }
 }
 
+namespace decltype_qualified_members {
+struct A {
+  int m = 2;
+  int f() { return 1; }
+};
+struct B : A {
+  int m = 20;
+  int f() { return 10; }
+};
+template <class T> int get(T x, T *p) { return x.decltype(x)::f() + p->decltype(T())::m; }
+int t() {
+  B b, *p = &b;
+  A a;
+  b.decltype(A())::m = 5;
+  return b.decltype(A())::f() * 10000 + p->decltype(A())::m * 100 + get(a, &a) * 10 + b.m;
+}
+}
+
 namespace partial_specializations {
 template <int X, int Y, int (*P)[Y]> struct A { int n = 1; };
 int array[5];
@@ -2224,6 +2242,7 @@ int main() {
   CHECK(implicit_operators::t() == 55571);
   CHECK(template_assigns_member::t() == 7);
   CHECK(template_beats_volatile_copy::t() == 1);
+  CHECK(decltype_qualified_members::t() == 10550);
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
   CHECK(inline_first::t() == 4);
