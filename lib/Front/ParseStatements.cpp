@@ -247,7 +247,7 @@ StmtTree *Parser::parseBlock(bool has_scope) {
 bool Parser::hasInitializer() const {
   for (const Token *p = t; !p->is(Tok::RParen) && !p->is(Tok::Semi) && !p->is(Tok::Eof); p = after(p))
     if (p->is(Tok::Equal) || (p->is(Tok::LBrace) && p > t + 1 &&
-                              (p[-1].is(Tok::RBracket) ||
+                              (p[-1].is(Tok::RBracket) || p[-1].is(Tok::RParen) ||
                                (p[-1].is(Tok::Identifier) && !p[-2].is(Tok::ColonColon) && !p[-2].is(Tok::Typename)))))
       return true;
   return false;

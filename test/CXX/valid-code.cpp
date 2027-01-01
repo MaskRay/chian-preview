@@ -1925,7 +1925,21 @@ int t() {
 }
 }
 
+namespace declarators_in_conditions {
+struct S {
+  int v;
+  S(int i) : v(i) {}
+  operator bool() const { return v; }
+};
+int t() {
+  if (S(s){3})
+    return [&](int i) { return i; }(s.v);
+  return 0;
+}
+}
+
 int main() {
+  CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
   CHECK(moved_by_templates::t() == 225);
   CHECK(constructors_inherited_twice::t() == 34);
