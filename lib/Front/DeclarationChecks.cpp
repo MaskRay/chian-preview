@@ -387,6 +387,20 @@ static const NameTree *autoConstraint(const TypeTree *t) {
   return nullptr;
 }
 
+// [basic.scope.scope]/4: of two member functions of a class that are the same but for their objects, both have a
+// ref-qualifier or neither.
+bool Declarations::checkRefQualifiers(const Cx &cx, const Fn &f, const Fn &g) {
+  // C++23: functions for objects with other qualifiers do not correspond.
+  const bool may_correspond = !u.since(LangOptions::CXX23) || f.type->method_quals == g.type->method_quals;
+  if (!may_correspond || bool(f.type->ref_qualifier) == bool(g.type->ref_qualifier))
+    return true;
+  auto with = [](const Fn &h) {
+    return h.type->ref_qualifier ? std::string("with ref-qualifier '") + (h.type->ref_qualifier == 2 ? "&&'" : "&'")
+                                 : std::string("without a ref-qualifier");
+  };
+  return cx.failTo(f.loc, "cannot overload a member function " + with(g) + " with a member function " + with(f));
+}
+
 // `s`: the symbol of the member function `f`. Whether an earlier one of its name leaves room for it.
 bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s) {
   if (f.has_requires_clause || f.attrs.is_target || f.tree->has_error)
@@ -421,15 +435,8 @@ bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s)
     }
     const bool is_static_too =
         is_mixed ? f.is_static_member && g.is_static_member : f.is_static_member != g.is_static_member;
-    // C++23: functions for objects with other qualifiers do not correspond.
-    const bool may_correspond = !u.since(LangOptions::CXX23) || f.type->method_quals == g.type->method_quals;
-    if (!is_static_too && !is_mixed && may_correspond && bool(f.type->ref_qualifier) != bool(g.type->ref_qualifier)) {
-      auto with = [](const Fn &h) {
-        return h.type->ref_qualifier ? std::string("with ref-qualifier '") + (h.type->ref_qualifier == 2 ? "&&'" : "&'")
-                                     : std::string("without a ref-qualifier");
-      };
-      return cx.failTo(f.loc, "cannot overload a member function " + with(g) + " with a member function " + with(f));
-    }
+    if (!is_static_too && !is_mixed && !checkRefQualifiers(cx, f, g))
+      return false;
     if (!is_static_too && !is_mixed &&
         (f.type->method_quals != g.type->method_quals || f.type->ref_qualifier != g.type->ref_qualifier))
       continue;

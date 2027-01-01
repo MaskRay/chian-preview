@@ -341,6 +341,13 @@ struct S {
   operator int() const;
   operator int() &; // expected-error {{cannot overload a member function without a ref-qualifier with a member function with ref-qualifier '&'}}
   operator long() &&;
+  template <class T> void t(T) const &;
+  template <class T> void t(T) const; // expected-error {{cannot overload a member function with ref-qualifier '&' with a member function without a ref-qualifier}}
+  template <class T> void u(T) &;
+  template <class T> void u(T) &&;
+  template <class T> long u(T);
+  template <class T> void u(T) requires(sizeof(T) > 1);
+  template <int N> void u(int);
 };
 } // namespace ref_qualifiers
 

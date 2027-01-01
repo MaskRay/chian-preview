@@ -1478,11 +1478,17 @@ bool Declarations::checkOverload(const Cx &cx, Class &c, Tmpl &t, const Symbol &
     if (f.hasExplicitObject() != g.hasExplicitObject())
       continue;
     // [basic.scope.scope]/4: the objects only count if neither is static.
-    if (f.is_static_member != g.is_static_member) {
-      if (sameParams(f.type, g.type) && u.overloading.isSame(f.type.element(), g.type.element()) &&
-          isSameClause(f, g) && u.templates.isSameParams(t, as<Tmpl>(*d)))
+    const bool is_static_too = f.is_static_member != g.is_static_member;
+    if (is_static_too || bool(f.type->ref_qualifier) != bool(g.type->ref_qualifier)) {
+      if (!sameParams(f.type, g.type) || !u.overloading.isSame(f.type.element(), g.type.element()) ||
+          f.attrs.rare->enable_if_hash != g.attrs.rare->enable_if_hash || !isSameClause(f, g) ||
+          !u.templates.isSameParams(t, as<Tmpl>(*d)))
+        continue;
+      if (is_static_too)
         return cx.failTo(t.loc, "static and non-static member functions with the same parameter types cannot be "
                                 "overloaded");
+      if (!checkRefQualifiers(cx, f, g))
+        return false;
     } else if (isSame(t, as<Tmpl>(*d))) {
       return cx.failTo(t.loc, f.function_kind == FunctionKind::Constructor ? "constructor cannot be redeclared"
                                                                            : "class member cannot be redeclared");

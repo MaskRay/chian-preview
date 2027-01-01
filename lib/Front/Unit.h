@@ -921,6 +921,7 @@ private:
   bool checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualType type);
   bool checkUsingInInstance(const Cx &cx, Class &c, const UsingTree &t);
   bool checkFriendParams(const Cx &cx, const FriendTree &t);
+  bool checkRefQualifiers(const Cx &cx, const Fn &f, const Fn &g);
   bool checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s);
   bool checkOverload(const Cx &cx, Class &c, Tmpl &t, const Symbol &s);
   bool checkDefaulted(const Cx &cx, Fn &f);
