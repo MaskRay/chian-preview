@@ -1184,9 +1184,12 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   // The types of the objects are in `p` and `q` unless both are members.
   const bool has_same_object = is_reversed || f.is_static_member || g.is_static_member || !f.parent || !g.parent ||
                                (are_templates ? haveCorrespondingObjects(f, g) : hasSameObject(f, g));
+  // [temp.func.order]: neither of "operator T()" and "operator const T &()" is better by its constraints.
+  const bool has_same_result =
+      !are_templates || f.function_kind != FunctionKind::Conversion || isSame(f.type.element(), g.type.element());
   // Functions that are not made from templates have to be members of the same class. The parameters of templates have
   // to be equivalent, also those that no parameter of the function names.
-  if (has_same_object &&
+  if (has_same_object && has_same_result &&
       (are_templates ? std::ranges::equal(x->params, y->params, Templates::isEquivalentParam) : f.parent == g.parent) &&
       std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); }))
     if (const int c = u.deduction.compareConstraints(*a.function, *b.function, a.guide_class, b.guide_class))

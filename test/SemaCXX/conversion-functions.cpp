@@ -581,3 +581,27 @@ struct D : A {
   using A::operator int; // expected-error {{'operator int' is a private member of 'access_of_named_conversions::A'}}
 };
 } // namespace access_of_named_conversions
+
+// Constraints only tell apart conversion function templates to the same type.
+namespace constrained_conversions {
+template <class T> concept Small = sizeof(T) < 8;
+struct A {
+  template <class T> operator T() const;
+  template <class T> operator const T &() const requires Small<T>;
+};
+struct B {
+  template <class T> operator T() const;
+  template <class T> operator T() const requires Small<T>;
+};
+struct C {
+  template <class T> operator T() const;
+  template <class T> operator const T *() const requires Small<T>;
+};
+void take(char);
+void test(const A &a, const B &b, const C &c) {
+  take(a); // expected-error {{to 'char' is ambiguous}}
+  take(b);
+  take(c);
+  const int *p = c;
+}
+} // namespace constrained_conversions
