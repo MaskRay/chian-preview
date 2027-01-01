@@ -988,6 +988,9 @@ SmallVector<Function *> Classes::declareImplicitEqual(Class &c) {
   for (const Function *ship : found) {
     if (!ship->is_defaulted || ship->function_kind != FunctionKind::Operator || ship->op != Tok::Spaceship)
       continue;
+    // [class.compare.default]/4: defaulted in the member-specification, not by a definition behind a template.
+    if (const FunctionTree *const tree = as<Fn>(*ship).tree; tree && !tree->is_defaulted)
+      continue;
     Fn *f = cloneFunction(*ship, ship->loc);
     f->name = name;
     f->op = Tok::EqualEqual;

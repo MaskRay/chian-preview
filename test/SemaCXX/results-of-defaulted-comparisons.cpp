@@ -101,3 +101,25 @@ struct E {
   N n;
 };
 bool operator==(const E &, const E &) = default; // expected-error {{defaulting this equality comparison operator would delete it after its first declaration}}
+
+// [class.compare.default]/4: an operator== comes only with a <=> that is defaulted in the class, not with one that a
+// template defaults outside of it.
+namespace defaulted_outside_of_template {
+struct Base {
+  constexpr bool operator==(const Base &) const { return true; }
+  auto operator<=>(const Base &) const = default;
+};
+template <class T> struct Derived : Base {
+  int v;
+  auto operator<=>(const Derived &) const;
+};
+template <class T> auto Derived<T>::operator<=>(const Derived &) const = default;
+static_assert(Derived<int>{{}, 1} == Derived<int>{{}, 2});
+template <class T> struct Alone {
+  int v;
+  auto operator<=>(const Alone &) const;
+};
+template <class T> auto Alone<T>::operator<=>(const Alone &) const = default;
+template <class T> constexpr bool has_equality = requires(const T &a) { a == a; };
+static_assert(!has_equality<Alone<int>>);
+} // namespace defaulted_outside_of_template
