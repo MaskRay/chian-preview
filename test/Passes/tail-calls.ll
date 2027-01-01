@@ -98,3 +98,14 @@ define void @store(ptr %0) {
   call void @f()
   ret void
 }
+
+; longjmp returns to the frame of the function, so it has to stay.
+; CHECK-LABEL: define i32 @calls_setjmp(
+; CHECK-NOT:   tail call
+; CHECK:       ret i32
+declare i32 @_setjmp(ptr) returns_twice
+define i32 @calls_setjmp(ptr %env, i32 %x) {
+  %r = call i32 @_setjmp(ptr %env) returns_twice
+  %s = call i32 @g(i32 %x)
+  ret i32 %s
+}

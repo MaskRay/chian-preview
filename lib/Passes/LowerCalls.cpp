@@ -40,8 +40,13 @@ void LowerCalls::expandSqrt(Func &f, OpId call) {
   f.setPreds(rest, to_rest);
 }
 
-// Marks the calls that cannot reach an alloca.
+// Marks the calls that cannot reach an alloca. None in a function that calls setjmp: longjmp returns to its frame, which
+// a tail call has left.
 void LowerCalls::markTailCalls(Func &f) {
+  for (uint32_t b = 0; b != f.numBlocks(); ++b)
+    for (const OpId op : f.ops(BlockId(b)))
+      if (isCall(f[op].opc) && m.calls[f[op].extra].returns_twice)
+        return;
   for (uint32_t b = 0; b != f.numBlocks(); ++b)
     for (OpId op = f.first(BlockId(b)); op != OpId::None; op = f.next(op))
       if (f[op].opc == Opcode::Call)
