@@ -622,5 +622,5 @@ void ElfObjectWriter::complete(std::string &error) {
 
 ByteWriter ElfObjectWriter::finish(std::string &error) {
   complete(error);
-  return elf.write(m.source_name);
+  return elf.write(m.source_name.substr(m.source_name.rfind('/') + 1));
 }

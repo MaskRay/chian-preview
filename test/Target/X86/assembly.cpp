@@ -11,6 +11,8 @@
 // Two local symbols can have one name in an object, but not in assembly.
 // RUN: echo 'int f(void) { { static int s; ++s; } { static int s = 2; return ++s; } }' > n.c
 // RUN: lamvil -fno-clang -S n.c && clang -c n.s && llvm-nm n.o | grep -c 'f\.s' | grep 2
+// Both name the source without its directory, in a symbol of type FILE.
+// RUN: lamvil -fno-clang -S %t/n.c && clang -c n.s && lamvil -fno-clang -c %t/n.c -o n2.o && llvm-readelf -s n.o n2.o | grep -c ' FILE .* n\.c$' | grep 2
 extern "C" int printf(const char *, ...);
 
 // OUT: ~parse caught 5

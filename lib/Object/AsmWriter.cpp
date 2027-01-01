@@ -741,7 +741,7 @@ ByteWriter AsmWriter::finish(std::string &error) {
     is_stmt = true;
     print("\t.intel_syntax noprefix");
     if (!m.source_name.empty())
-      print("\t.file\t" + quote(m.source_name));
+      print("\t.file\t" + quote(m.source_name.substr(m.source_name.rfind('/') + 1)));
     printFiles();
     // The code comes first, as it creates the labels of jump tables.
     for (const bool is_code : {true, false})

@@ -844,6 +844,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   hir::TranslationUnit unit;
   const std::string name = sources.original_name.empty() ? source : std::string(sources.original_name);
   unit.name = name;
+  m.source_name = arena.save(name);
   char directory[4096];
   if (options.has_debug_info && getcwd(directory, sizeof(directory))) {
     unit.written = std::make_unique<hir::WrittenTypes>();
