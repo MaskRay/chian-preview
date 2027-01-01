@@ -23,9 +23,11 @@ static bool parseStandard(std::string_view name, LangOptions &lang) {
       {"c++2a", LangOptions::CXX20}, {"c++23", LangOptions::CXX23}, {"c++2b", LangOptions::CXX23},
       {"c++26", LangOptions::CXX26}, {"c++2c", LangOptions::CXX26},
   };
-  static constexpr std::pair<std::string_view, std::string_view> of_iso[] = {
-      {"iso9899:1999", "c99"}, {"iso9899:2011", "c11"}, {"iso9899:2017", "c17"},
-      {"iso9899:2018", "c17"}, {"iso9899:2024", "c23"}};
+  static constexpr std::pair<std::string_view, std::string_view> of_iso[] = {{"iso9899:1999", "c99"},
+                                                                             {"iso9899:2011", "c11"},
+                                                                             {"iso9899:2017", "c17"},
+                                                                             {"iso9899:2018", "c17"},
+                                                                             {"iso9899:2024", "c23"}};
   for (const auto &[iso, own] : of_iso)
     if (name == iso)
       name = own;
@@ -77,11 +79,29 @@ static bool isLinkerOption(std::string_view arg) {
 
 // Changes nothing that the front end does.
 static bool isIgnored(std::string_view arg) {
-  if (startsWithOneOf(arg, {"-W", "-g", "-R", "-Qunused", "-fdiagnostics", "-fno-diagnostics", "-fcolor", "-fno-color",
-                            "-mtune=", "--target=", "-mmacosx-version-min=", "-mmacos-version-min=", "-pedantic", "-O",
-                            "-M", "-fno-sanitize", "-fexcess-precision=", "-ftemplate-backtrace-limit=",
-                            "-fmacro-backtrace-limit=", "-fconstexpr-backtrace-limit=",
-                            "-fcaret-diagnostics-max-lines=", "-fspell-checking-limit="}))
+  if (startsWithOneOf(arg, {"-W",
+                            "-g",
+                            "-R",
+                            "-Qunused",
+                            "-fdiagnostics",
+                            "-fno-diagnostics",
+                            "-fcolor",
+                            "-fno-color",
+                            "-mtune=",
+                            "--target=",
+                            "-mmacosx-version-min=",
+                            "-mmacos-version-min=",
+                            "-pedantic",
+                            "-O",
+                            "-M",
+                            "-fno-sanitize",
+                            "-fexcess-precision=",
+                            "-ftemplate-backtrace-limit=",
+                            "-ftemplate-depth",
+                            "-fmacro-backtrace-limit=",
+                            "-fconstexpr-backtrace-limit=",
+                            "-fcaret-diagnostics-max-lines=",
+                            "-fspell-checking-limit="}))
     return true;
   static constexpr std::string_view names[] = {
       "-c",
@@ -483,8 +503,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     } else if (target.isAArch64() && arg == "-march=armv8.1-a") {
       // Every Mac has more, and the code may use it.
       for (const char *feature :
-           {"AES", "COMPLEX", "CRYPTO", "DOTPROD", "FP16_FML", "FP16_SCALAR_ARITHMETIC", "FP16_VECTOR_ARITHMETIC", "JCVT",
-            "PAUTH", "RCPC", "SHA2", "SHA3", "SHA512", "ATOMICS"})
+           {"AES", "COMPLEX", "CRYPTO", "DOTPROD", "FP16_FML", "FP16_SCALAR_ARITHMETIC", "FP16_VECTOR_ARITHMETIC",
+            "JCVT", "PAUTH", "RCPC", "SHA2", "SHA3", "SHA512", "ATOMICS"})
         (preprocessor.command_line += "#undef __ARM_FEATURE_").append(feature) += "\n";
       preprocessor.command_line += "#define __ARM_FEATURE_ATOMICS 1\n";
     } else if (!target.isMacOS() && (arg == "-funwind-tables" || arg == "-fasynchronous-unwind-tables")) {
@@ -883,8 +903,7 @@ FrontendResult preprocess(const std::string &source, const std::string &output, 
   if (diags.has_failed || !has_output)
     return result;
   addWarnings(result, {}, pp, sources, options);
-  const std::string text =
-      options.prints_macros ? pp.printMacros() : printTokens(sources, pp.tokens, options.is_plain);
+  const std::string text = options.prints_macros ? pp.printMacros() : printTokens(sources, pp.tokens, options.is_plain);
   bool is_stdout = output.empty() || output == "-";
   FILE *f = is_stdout ? stdout : fopen(output.c_str(), "w");
   bool ok = f && fwrite(text.data(), 1, text.size(), f) == text.size();
