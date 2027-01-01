@@ -96,3 +96,17 @@ struct C {
   template <class T> friend void m::t(T); // expected-error {{cannot befriend target of using declaration}}
 };
 } // namespace friends_through_using
+
+// A friend function template of the same name can be this one in a specialization, although another expression declares
+// it, as in range-v3's any.
+namespace friend_with_another_expression {
+template <class T> constexpr bool yes = true;
+template <bool, class T> struct If {};
+template <class T> struct If<true, T> { using type = T; };
+class Any {
+  template <class T> friend typename If<(bool)yes<T>, T>::type cast(Any &);
+  int held = 1;
+};
+template <class T> typename If<yes<T>, T>::type cast(Any &a) { return a.held; }
+template <class T> T other(Any &a) { return a.held; } // expected-error {{'held' is a private member of}}
+}

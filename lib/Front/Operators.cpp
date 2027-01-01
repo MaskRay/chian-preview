@@ -516,7 +516,13 @@ bool Operators::mayAccess(const Cx &cx, const Record &owner, Access access, cons
   for (const BodyState::Lambda *l = cx.state ? cx.state->lambda : nullptr; l; l = l->outer_cx->state->lambda)
     if (hasAccess(u, owner, access, object, l->outer_cx->access_class, accessFunction(*l->outer_cx)))
       return true;
-  return false;
+  // [temp.res.general]/6: what is wrong in a template that is not instantiated need not be reported. A friend function
+  // template of the same name can be this one in a specialization, although it is declared with another expression:
+  // range-v3 has "(bool)copyable<T>" in the friend declaration and "copyable<T>" in the definition of any_cast.
+  const Function *const f = accessFunction(cx);
+  return f && cx.env && cx.env->open && std::ranges::any_of(owner.friends, [&](const Decl *d) {
+           return d->kind == DeclKind::Template && d->name == f->name && d->scope == f->scope;
+         });
 }
 
 // Whether the members of `base` are members of `r` that have an access there: no base behind the direct one is private.
