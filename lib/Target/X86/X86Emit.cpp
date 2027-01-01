@@ -24,6 +24,7 @@ private:
   void moveStackPointer(int64_t size) override;
   uint32_t dropPages(uint32_t size, uint32_t cfa);
   void emit(const Operation &op) override;
+  void branchToCallee(const Operation &op, bool is_call);
   void emitNext(const Operation &op, const Operation &next) override {
     if (!foldCopy(op, next))
       emit(op);
@@ -567,7 +568,7 @@ void X86Emitter::emitCall(const Operation &op) {
   case MOpcode::CALL64pcrel32_INVOKE:
     if (!is_invoke)
       event(CodeEvent::Throw);
-    e.branch(true, op.props[op.name->findSpec(OperandSpec::CallTarget)->field].address.address.symbol);
+    branchToCallee(op, true);
     break;
   case MOpcode::CALL64r_INVOKE:
     encode(op, getOperation(MOpcode::CALL64r).enc);
@@ -623,12 +624,17 @@ void X86Emitter::emitConditional(Operation &op, Block &taken, Block &other, Bloc
   return jump(other, next);
 }
 
+void X86Emitter::branchToCallee(const Operation &op, bool is_call) {
+  const uint32_t symbol = op.props[op.name->findSpec(OperandSpec::CallTarget)->field].address.address.symbol;
+  symbol == notrack_callee ? e.branchWithoutCheck(is_call) : e.branch(is_call, symbol);
+}
+
 void X86Emitter::emitExit(const Operation &op) {
   switch (op.name->opcode) {
   case MOpcode::RET:
     return e.imm(0xc3, 1);
   case MOpcode::TCRETURNdi64:
-    return e.branch(false, op.props[op.name->findSpec(OperandSpec::CallTarget)->field].address.address.symbol);
+    return branchToCallee(op, false);
   case MOpcode::TCRETURNri64:
     return encode(op, {.form = Encoding::Digit, .byte = 0xff, .digit_value = 4});
   default:

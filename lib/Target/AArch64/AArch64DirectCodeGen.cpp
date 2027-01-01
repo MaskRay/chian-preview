@@ -164,7 +164,7 @@ uint32_t AArch64DirectCodeGen::jumpOn(uint8_t cc, BlockId b) {
   return i;
 }
 
-void AArch64DirectCodeGen::call(Reg callee, uint32_t symbol) {
+void AArch64DirectCodeGen::call(Reg callee, uint32_t symbol, bool) {
   if (callee != NoReg)
     e.word(0xd63f0000 | callee << 5);
   else
@@ -192,7 +192,7 @@ void AArch64DirectCodeGen::prologue() {
 }
 
 // The registers of what it returns or passes are locked.
-void AArch64DirectCodeGen::epilogue(Reg callee) {
+void AArch64DirectCodeGen::epilogue(Reg callee, bool) {
   returns.push(offset());
   e.word(0x91000000 | X29 << 5 | SP);
   e.pair(0xa8c00000, X29, X30, SP, 16);

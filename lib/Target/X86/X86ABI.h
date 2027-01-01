@@ -13,4 +13,6 @@ constexpr Reg ms_arg_gp[] = {RCX, RDX, R8, R9};
 // The registers that a function with the attribute ms_abi must not change, although others may.
 constexpr Reg ms_callee_saved[] = {RSI,       RDI,       XMM0 + 6,  XMM0 + 7,  XMM0 + 8,  XMM0 + 9,
                                    XMM0 + 10, XMM0 + 11, XMM0 + 12, XMM0 + 13, XMM0 + 14, XMM0 + 15};
+// As the callee of a call: the address is in r11, and the call needs the prefix notrack.
+constexpr uint32_t notrack_callee = ~0u;
 } // namespace lamvil

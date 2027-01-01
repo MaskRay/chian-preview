@@ -299,7 +299,7 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
     event(CodeEvent::LandingPad, n);
   in_frame = hasFrame(b);
   setCFA(in_frame && &b != save_block);
-  if (&b == &f.getEntry() ? !info.is_only_called : !pads_at[b.number].empty())
+  if (&b == &f.getEntry() ? !info.is_only_called && !info.no_cf_check : !pads_at[b.number].empty())
     markJumpTarget();
   if (&b == save_block)
     emitPrologue();

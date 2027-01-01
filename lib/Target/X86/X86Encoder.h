@@ -147,6 +147,8 @@ public:
   void imm(int64_t v, unsigned size);
   // call or jmp with a relocation.
   void branch(bool is_call, uint32_t symbol);
+  // notrack call *%r11 or notrack jmp *%r11
+  void branchWithoutCheck(bool is_call);
   void bytes(std::span<const uint8_t> b);
 };
 } // namespace lamvil

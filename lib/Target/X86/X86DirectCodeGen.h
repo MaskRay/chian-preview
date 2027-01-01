@@ -58,7 +58,7 @@ private:
   bool foldsLoad(OpId user, OpId load) override;
   void markJumpTarget() override;
   void prologue() override;
-  void epilogue(Reg callee) override;
+  void epilogue(Reg callee, bool is_notrack) override;
   void finish() override;
 
   void compileVectorElement(OpId op) override;
@@ -80,7 +80,7 @@ private:
   Cond compareFloat(unsigned pred, bool &swap);
   Cond compareImm(Reg r, bool is64, int64_t imm, bool greater) override;
 
-  void call(Reg callee, uint32_t symbol) override;
+  void call(Reg callee, uint32_t symbol, bool is_notrack) override;
   void copyByVal(const Addr &dst, OpId v, uint64_t size) override;
   void compileIntrinsic(OpId op, const CallInfo &info, std::span<const OpId> args) override;
   void compileOverflow(OpId op, Intrinsic kind, std::span<const OpId> args);

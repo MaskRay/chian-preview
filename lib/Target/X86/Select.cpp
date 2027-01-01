@@ -531,6 +531,11 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
   if (callee != OpId::None) {
     if (OpId x = opOf(callee); (*f)[x].opc == Opcode::ConstSymbol && !f->symbolOffset(x)) {
       library = (*f)[x].extra;
+    } else if (m.tracksBranches() && m.calls[(*f)[op].extra].no_cf_check) {
+      if (s.convention == CallConv::PreserveNone)
+        return fail("nocf_check with preserve_none");
+      copies.push({R11, reg(callee)});
+      operands.push(symbol(notrack_callee));
     } else if (!is_tail && foldsLoad(callee)) {
       opc = MOpcode::CALL64m;
       operands.push(mem(loadMem(callee)));

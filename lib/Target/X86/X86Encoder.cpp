@@ -305,6 +305,11 @@ void X86Encoder::branch(bool is_call, uint32_t symbol) {
   end(write32(p, 0));
 }
 
+void X86Encoder::branchWithoutCheck(bool is_call) {
+  imm(0x3e, 1);
+  inst(is_call ? x86::CALL : x86::JMP, 8, R11);
+}
+
 void X86Encoder::bytes(std::span<const uint8_t> b) {
   uint32_t n = code.extend(b.size());
   std::copy(b.begin(), b.end(), code.begin() + n);

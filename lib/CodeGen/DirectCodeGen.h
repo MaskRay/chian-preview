@@ -334,9 +334,10 @@ protected:
   bool isPad(BlockId b) const { return (*f)[firstNonPhi(*f, b)].opc == Opcode::LandingPad; }
   virtual void prologue() = 0;
   // Returns, or jumps to the callee. What it returns or passes is in place.
-  virtual void epilogue(Reg callee = NoReg) = 0;
+  // Jumps to `callee` if there is one. `is_notrack`: with the prefix notrack.
+  virtual void epilogue(Reg callee = NoReg, bool is_notrack = false) = 0;
   // Returns or, if `callee` is a register, jumps to the function in it.
-  void leave(Reg callee = NoReg);
+  void leave(Reg callee = NoReg, bool is_notrack = false);
   // Completes the frame and the branches.
   virtual void finish() = 0;
   void assignArguments();
@@ -384,7 +385,7 @@ protected:
   void lowerCall(const Signature &s, std::span<const OpId> args, OpId callee, uint32_t library, OpId op, bool is_vararg,
                  bool may_throw, uint32_t pad, bool is_tail);
   // Calls the address in `callee` or, if it is NoReg, `symbol`.
-  virtual void call(Reg callee, uint32_t symbol) = 0;
+  virtual void call(Reg callee, uint32_t symbol, bool is_notrack = false) = 0;
   // Allows indirect jumps to lead to this place, if ModuleInfo::tracksBranches().
   virtual void markJumpTarget() {}
   // Copies an argument that is on the stack itself.

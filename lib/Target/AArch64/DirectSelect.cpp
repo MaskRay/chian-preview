@@ -712,7 +712,7 @@ void AArch64DirectCodeGen::compileThreadLocalAddress(OpId op, OpId v) {
   e.access(Access::Load, address, 8, Mem{.base = address, .reloc = Reloc::TlvPageOff12, .symbol = symbol});
   e.access(Access::Load, function, 8, Mem{.base = address});
   has_calls = true;
-  call(function, 0);
+  call(function, 0, false);
   define(op, std::move(address));
 }
 

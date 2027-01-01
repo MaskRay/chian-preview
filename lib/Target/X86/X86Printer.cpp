@@ -680,7 +680,8 @@ PrintedInstruction Printer::run() {
   const bool is_padded = map == 0 && (opcode == 0x8d || opcode == 0xe8);
   if (is_padded && rex == 0x48 && !(used_rex & 8))
     out.text.insert(0, "rex64 "), used_rex |= 8;
-  const bool is_indirect_jump = map == 0 && opcode == 0xff && out.text.starts_with("jmp ");
+  const bool is_indirect_jump =
+      map == 0 && opcode == 0xff && (out.text.starts_with("jmp ") || out.text.starts_with("call "));
   if (is_indirect_jump && is_notrack)
     out.text.insert(0, "notrack ");
   if (is_padded && has_66 && !uses_66)

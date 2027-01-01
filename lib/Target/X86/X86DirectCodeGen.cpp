@@ -75,7 +75,9 @@ uint32_t X86DirectCodeGen::jumpOn(uint8_t cc, BlockId b) {
   return i;
 }
 
-void X86DirectCodeGen::call(Reg callee, uint32_t symbol) {
+void X86DirectCodeGen::call(Reg callee, uint32_t symbol, bool is_notrack) {
+  if (is_notrack)
+    e.imm(0x3e, 1);
   if (callee != NoReg)
     e.inst(x86::CALL, 8, callee);
   else if (m.symbols[symbol].no_plt)
@@ -149,7 +151,7 @@ void X86DirectCodeGen::markJumpTarget() {
 }
 
 void X86DirectCodeGen::prologue() {
-  if (!info->is_only_called)
+  if (!info->is_only_called && !info->no_cf_check)
     markJumpTarget();
   e.push(RBP);
   event(CodeEvent::DefCfaOffset, 16);
@@ -187,12 +189,14 @@ void X86DirectCodeGen::prologue() {
 }
 
 // The registers of what it returns or passes are locked.
-void X86DirectCodeGen::epilogue(Reg callee) {
+void X86DirectCodeGen::epilogue(Reg callee, bool is_notrack) {
   restore_rsp.push(offset());
   // leave is slower.
   move(RSP, RBP);
   e.pop(RBP);
   event(CodeEvent::DefCfa, 8, dwarf_rsp);
+  if (is_notrack)
+    e.imm(0x3e, 1);
   if (callee != NoReg)
     e.inst(x86::JMP, 8, callee);
   else

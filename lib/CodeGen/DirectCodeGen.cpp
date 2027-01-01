@@ -389,13 +389,13 @@ template <class F> void DirectCodeGen::forEachKeptByMS(F access) {
       access(r, isFP(r) ? v128 : i64, frame(slot).mem), slot += 16;
 }
 
-void DirectCodeGen::leave(Reg callee) {
+void DirectCodeGen::leave(Reg callee, bool is_notrack) {
   for (unsigned i = 0; saves_registers && i != regs.callee_saved.size(); ++i) {
     const Reg r = regs.callee_saved[i];
     load(r, isFP(r) ? f64 : i64, frame(-8 * int(i + 1)).mem);
   }
   forEachKeptByMS([&](Reg r, PartTy ty, const Mem &slot) { load(r, ty, slot); });
-  epilogue(callee);
+  epilogue(callee, is_notrack);
 }
 
 int32_t DirectCodeGen::allocFrame(uint64_t size, uint64_t align) {
@@ -845,8 +845,9 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
       evict(r);
   if (failed())
     return;
+  const bool is_notrack = target != NoReg && m.tracksBranches() && m.calls[(*f)[op].extra].no_cf_check;
   if (is_tail)
-    return leave(target);
+    return leave(target, is_notrack);
   has_calls = true;
   max_call_frame = std::max(max_call_frame, s.stack_size);
   if (pad != no_pad)
@@ -859,7 +860,7 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
     if (pad != no_pad)
       history.events.push({offset() + 1, ValueEvent::Jump, OpId::None, padLabel(pad)});
   }
-  call(target, library);
+  call(target, library, is_notrack);
   // longjmp returns with a jump.
   if (isCall((*f)[op].opc) && m.calls[(*f)[op].extra].returns_twice)
     markJumpTarget();

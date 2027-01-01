@@ -1,6 +1,8 @@
 // -fcf-protection: endbr64 where indirect jumps and calls lead to, and the property of the object.
 // RUN: lamvil++ -fno-clang -verify -O0 -fcf-protection -c %s -o %t.O0 && llvm-objdump -dr --no-show-raw-insn --no-addresses %t.O0 | FileCheck %s
 // RUN: lamvil++ -fno-clang -verify -O2 -fcf-protection=full -c %s -o %t.O2 && llvm-objdump -dr --no-show-raw-insn --no-addresses %t.O2 | FileCheck %s
+// RUN: llvm-objdump -d --no-addresses %t.O0 | tr '\t' ' ' | tr -s ' ' | FileCheck %s --check-prefix=CALL
+// RUN: llvm-objdump -d --no-addresses %t.O2 | tr '\t' ' ' | tr -s ' ' | FileCheck %s --check-prefix=CALL
 // RUN: lamvil++ -fno-clang -O2 -fcf-protection -S %s -o - | FileCheck %s --check-prefix=ASM
 // RUN: llvm-readobj -n %t.O2 | FileCheck %s --check-prefix=FULL
 // RUN: lamvil++ -fno-clang -O2 -fcf-protection=branch -c %s -o %t.branch && llvm-readobj -n %t.branch | FileCheck %s --check-prefix=BRANCH
@@ -20,7 +22,6 @@
 // RETURN: x86 feature: SHSTK{{$}}
 // NONE-NOT: {{endbr|property}}
 // ASM: notrack jmp r
-// ASM: .section .note.gnu.property,"a",@note
 // MACRO: #define __CET__ 3
 // ARM64: -fcf-protection is not supported yet
 
@@ -84,3 +85,42 @@ void last() {}
 // Only direct calls lead to called().
 // LOCAL-DAG: <_ZL5takenv>:{{[[:space:]]*}}endbr64
 // LOCAL-DAG: <_ZL6calledv>:{{[[:space:]]*}}{{pushq|subq}}
+
+// A function with the attribute has no endbr64, so that calls through a pointer to it need notrack (3e).
+#define NOCF __attribute__((nocf_check))
+// CHECK-LABEL: <_Z9uncheckedv>:
+// CHECK-NOT:   endbr64
+// CHECK:       {{ret|jmp}}
+NOCF void unchecked() { f(), f(); }
+// CHECK-LABEL: <_Z14call_uncheckedPFiiEPFiiEi>:
+// CHECK-NEXT:  endbr64
+// CALL-LABEL:  <_Z14call_uncheckedPFiiEPFiiEi>:
+// CALL:        3e {{(41 )?}}ff {{d.}} callq
+// CALL:        {{^[[:space:]]*(41 )?}}ff {{d.}} callq
+// ASM-LABEL:   _Z14call_uncheckedPFiiEPFiiEi:
+// ASM:         notrack call r11
+int call_unchecked(int (*p)(int) NOCF, int (*q)(int), int i) { return p(i) + q(i) + 1; }
+// A pointer that is known is a direct call.
+// CALL-LABEL:  <_Z13call_directlyv>:
+// CALL-NOT:    3e
+// CALL:        e8 {{.*}} callq
+void call_directly() {
+  unchecked();
+  f();
+}
+struct Table { long pad; void (*entry)() NOCF; };
+// CALL-LABEL:  <_Z5enterP5Table>:
+// CALL:        3e {{(41 )?}}ff {{.*}} {{callq|jmpq}}
+void enter(Table *t) { t->entry(); }
+// An invoke.
+// CALL-LABEL:  <_Z7cleanupP5Table>:
+// CALL:        3e {{(41 )?}}ff {{.*}} callq
+int cleanup(Table *t) {
+  try {
+    t->entry();
+  } catch (...) {
+    return 1;
+  }
+  return 0;
+}
+// ASM: .section .note.gnu.property,"a",@note

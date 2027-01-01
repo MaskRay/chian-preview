@@ -44,7 +44,7 @@ private:
 
   bool foldsLoad(OpId user, OpId load) override;
   void prologue() override;
-  void epilogue(Reg callee) override;
+  void epilogue(Reg callee, bool is_notrack) override;
   void finish() override;
 
   void compileDynamicAlloca(OpId op) override;
@@ -64,7 +64,7 @@ private:
   Cond compareWide(OpId op);
   Cond compareImm(Reg r, bool is64, int64_t imm, bool greater) override;
 
-  void call(Reg callee, uint32_t symbol) override;
+  void call(Reg callee, uint32_t symbol, bool is_notrack) override;
   void compileIntrinsic(OpId op, const CallInfo &info, std::span<const OpId> args) override;
   void compileOverflow(OpId op, Intrinsic kind, std::span<const OpId> args);
   void compileMinMax(OpId op, Intrinsic kind, std::span<const OpId> args);
