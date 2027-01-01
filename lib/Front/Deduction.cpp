@@ -867,9 +867,23 @@ Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> exp
     return nullptr;
   // With all arguments given nothing is deduced: "const T &" with "const int" for T is "const int &".
   const bool is_complete = explicit_args.size() >= t.params.size() && !(t.params.size() && t.params.back().is_pack);
-  if (!is_complete &&
-      (!d.matchTypes(own->params, type->params) || (has_result && !d.match(own.element(), type.element()))))
-    return nullptr;
+  // The same holds for a parameter that only names given arguments.
+  auto is_given = [&](QualType x) { return !explicit_args.empty() && x->is_dependent && !d.hasDeducible(x); };
+  if (!is_complete) {
+    SmallVector<QualType> p, a(type->params.begin(), type->params.end());
+    for (size_t i = 0; i != own->params.size(); ++i) {
+      if (own->params[i]->kind == TypeKind::PackExpansion) {
+        p.append(own->params.begin() + i, own->params.end());
+        break;
+      }
+      if (p.size() < a.size() && is_given(own->params[i]))
+        a.erase(a.begin() + p.size());
+      else
+        p.push_back(own->params[i]);
+    }
+    if (!d.matchTypes(p, a) || (has_result && !is_given(own.element()) && !d.match(own.element(), type.element())))
+      return nullptr;
+  }
   Fn *f = finish(u, cx, d, t);
   const bool is_deduced = u.init.containsAuto(type.element());
   if (!f || !satisfiesConstraints(*f) ||

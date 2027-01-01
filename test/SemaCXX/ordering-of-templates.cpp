@@ -509,3 +509,13 @@ template <class T> struct Y<Z<void, 4>, Z<T, 4>> { static constexpr int v = 1; }
 template <class T, class U> struct Y<T, Z<U, T::n>> { static constexpr int v = 2; };
 static_assert(Y<Z<void, 4>, Z<void, 4>>::v == 1);
 } // namespace computed_arguments
+
+// A parameter that only names explicit arguments takes no part in the deduction for an address: T & is const int &.
+namespace explicit_arguments {
+template <class T, class U> constexpr int f(T &, U) { return 1; }
+constexpr int (*p)(const int &, int) = f<const int &>;
+static_assert(p(0, 0) == 1);
+template <class T, class... U> int g(const T &, U...);
+template <class R, class A> char h(R (*)(A));
+static_assert(sizeof(h(g<int &>)) == 1);
+} // namespace explicit_arguments
