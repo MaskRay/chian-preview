@@ -610,6 +610,16 @@ bool Parser::isMemberSpecialization(const std::vector<TemplateList> &lists, cons
          name->isQualified();
 }
 
+bool Parser::isParenthesizedName(const Token *p) const {
+  if (p->is(Tok::Operator))
+    return true;
+  const Scope *s = scope;
+  while (s->kind == Scope::TemplateParams)
+    s = s->parent;
+  return p->is(Tok::Identifier) && s->kind == Scope::Class && s->owner->name == p->ident &&
+         (p[1].is(Tok::RParen) || p[1].is(Tok::Less));
+}
+
 // Whether a declarator without a type follows: A(, A::A(, A::~A(, A::operator T(.
 // The name in "C(f)(int)" is not that of a constructor.
 bool Parser::isConstructorAhead() {

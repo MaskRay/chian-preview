@@ -64,3 +64,12 @@ template <class T> struct I {
   friend T::template Inner<int>::~Inner();
 };
 } // namespace destructor_names
+
+// Before C++20 the parenthesis behind "explicit" can belong to the declarator.
+namespace parenthesized_after_explicit {
+struct C { explicit (C)(int); explicit (operator int)() const; };
+template <class T> struct S { explicit (S)(T); explicit (S<T>)(T, T); };
+C::C(int) {}
+void f() { C c(1); S<int> s(1), t(1, 2); int i = static_cast<int>(c); }
+C copy = 1; // expected-error {{no viable conversion}}
+}

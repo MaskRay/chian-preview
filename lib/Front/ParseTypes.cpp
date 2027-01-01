@@ -592,7 +592,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       break;
     case Tok::Explicit:
       s.is_explicit = true;
-      if (peek().is(Tok::LParen)) {
+      if (peek().is(Tok::LParen) && (u.since(LangOptions::CXX20) || !isParenthesizedName(t + 2))) {
         next(), next();
         const InBrackets brackets(*this);
         s.explicit_value = parseConstant();

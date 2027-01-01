@@ -777,6 +777,9 @@ private:
   const Token *bracketOfBindings(bool is_auto) const;
   // `attributes` stand in front of it.
   DeclTree *parseBindings(Specifiers &s, const Token *first, std::vector<AttributeTree> &attributes);
+  // Whether the "(" in front of `p` encloses the name of a constructor or conversion function, as in (A)(int) and
+  // (operator int)(), and not a condition of "explicit".
+  bool isParenthesizedName(const Token *p) const;
   bool isConstructorAhead();
   bool isMemberSpecialization(const std::vector<TemplateList> &lists, const NameTree *name);
   void enterDeclaratorScope(NameTree &n);
