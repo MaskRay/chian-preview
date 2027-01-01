@@ -98,3 +98,13 @@ struct C : B {
   int A::*i5() { return &C::i; }
 };
 } // namespace protected_bases
+
+// A friend of the class of the object may name a protected member by a base in between, too.
+namespace friends_name_bases {
+struct A { int i; int f(); };
+struct B : protected A {};
+struct C : B { friend int f(C *c); friend int g(B *b); };
+int f(C *c) { return c->B::i + c->B::f() + c->i; }
+int g(B *b) { return b->B::i; } // expected-error {{'i' is a protected member of}}
+int h(C *c) { return c->B::i; } // expected-error {{'i' is a protected member of}}
+} // namespace friends_name_bases

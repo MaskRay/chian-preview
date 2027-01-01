@@ -724,7 +724,8 @@ bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Re
   else if ((f && f->is_static_member) || cx.is_base_assignment)
     object = nullptr;
   auto may_use = [&] {
-    return has_path ? mayUseMember(cx, *naming, d, *owner, object, access)
+    return has_path ? mayUseMember(cx, *naming, d, *owner, object, access) ||
+                          (access == Access::Protected && object && mayUseAsDerived(cx, *object, *naming))
                     : mayAccess(cx, *owner, own, object) ||
                           (own == Access::Protected && object && mayUseAsDerived(cx, *object, *owner));
   };
