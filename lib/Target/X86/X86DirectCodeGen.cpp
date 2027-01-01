@@ -27,6 +27,7 @@ constexpr DirectCodeGen::SpecialRegs X86DirectCodeGen::special_regs = {
     .resumed = RDI,
     .sret_result = RAX,
     .callee_saved = callee_saved,
+    .ms_callee_saved = ms_callee_saved,
 };
 
 X86DirectCodeGen::Addr X86DirectCodeGen::symbolAddress(uint32_t symbol, int64_t offset) {

@@ -379,11 +379,22 @@ std::vector<DirectCodeGen::RegLock> DirectCodeGen::claimForAsm(const InlineAsm &
   return held;
 }
 
+// Calls `access` for the registers that this function has to keep only because it has the attribute ms_abi.
+template <class F> void DirectCodeGen::forEachKeptByMS(F access) {
+  if (sig.convention != CallConv::MS)
+    return;
+  int32_t slot = ms_save;
+  for (const Reg r : regs.ms_callee_saved)
+    if (!isFP(r) || !m.no_sse)
+      access(r, isFP(r) ? v128 : i64, frame(slot).mem), slot += 16;
+}
+
 void DirectCodeGen::leave(Reg callee) {
   for (unsigned i = 0; saves_registers && i != regs.callee_saved.size(); ++i) {
     const Reg r = regs.callee_saved[i];
     load(r, isFP(r) ? f64 : i64, frame(-8 * int(i + 1)).mem);
   }
+  forEachKeptByMS([&](Reg r, PartTy ty, const Mem &slot) { load(r, ty, slot); });
   epilogue(callee);
 }
 
@@ -819,8 +830,12 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
     RegLock r = useIn(args[p.value], p.part, p.reg);
     extend_arg(r, p);
     held.push(std::move(r));
+    if (p.also_in != NoReg) {
+      held.push(claim(p.also_in));
+      move(p.also_in, p.reg);
+    }
   }
-  if (is_vararg && regs.num_fp_args != NoReg) {
+  if (is_vararg && regs.num_fp_args != NoReg && s.convention != CallConv::MS) {
     held.push(claim(regs.num_fp_args));
     moveImm(regs.num_fp_args, num_fp);
   }
@@ -1491,6 +1506,9 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
       store(r, isFP(r) ? f64 : i64, frame(-8 * int(i + 1)).mem);
       event(CodeEvent::Offset, -16 - 8 * int(i + 1), dwarfNumber(r, m.target.isAArch64()));
     }
+    if (sig.convention == CallConv::MS)
+      ms_save = allocFrame(16 * regs.ms_callee_saved.size(), 16);
+    forEachKeptByMS([&](Reg r, PartTy ty, const Mem &slot) { store(r, ty, slot); });
     assignArguments();
   }
   for (uint32_t j = 0; j != order.size() && !failed(); ++j) {

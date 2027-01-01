@@ -43,6 +43,8 @@ protected:
     uint64_t callee_saved;
     // Registers of one value.
     unsigned max_parts;
+    // Those that a function with the attribute ms_abi must not change, besides `callee_saved`.
+    std::span<const Reg> ms_callee_saved{};
   };
   InstructionSelector(ModuleInfo &m, const Traits &traits)
       : ABITable(m, /*has_vectors=*/true, traits.max_parts), traits(traits) {}
@@ -409,5 +411,12 @@ protected:
   bool has_freeze = false;
   uint32_t loc = 0;
   OpId sret_arg = OpId::None;
+  struct Copy {
+    Reg to;
+    MReg from;
+  };
+  // The registers that only a function with the attribute ms_abi must not change, and where they are between its entry
+  // and its returns.
+  OwnedVec<Copy> kept;
 };
 } // namespace lamvil

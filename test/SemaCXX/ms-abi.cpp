@@ -1,6 +1,6 @@
 // RUN: lamvil++ -fno-clang -std=c++17 -target x86_64-linux -c %s -o %t.o && llvm-nm %t.o | FileCheck %s
 // RUN: lamvil -fno-clang -target x86_64-linux -fsyntax-only -xc %s
-// RUN: seq 7 | xargs -I{} sh -c 'lamvil++ -fno-clang -target x86_64-linux -DERRORS={} -c %s -o %t.o 2>&1 | grep error:' | FileCheck %s --check-prefix=ERR
+// RUN: seq 5 | xargs -I{} sh -c 'lamvil++ -fno-clang -target x86_64-linux -DERRORS={} -c %s -o %t.o 2>&1 | grep error:' | FileCheck %s --check-prefix=ERR
 // RUN: lamvil++ -fno-clang -target x86_64-linux -O1 -DRESULT -S -emit-llvm %s -o - | FileCheck %s --check-prefix=RESULT
 // The calling convention is a part of the type of a function.
 #define MS __attribute__((ms_abi))
@@ -41,11 +41,7 @@ int MS plain(int); // ERR-NEXT: function declared 'ms_abi' here was previously d
 #elif ERRORS == 3
 int MS __attribute__((preserve_none)) both(int); // ERR-NEXT: preserve_none and ms_abi attributes are not compatible
 #elif ERRORS == 4
-int call(struct Services *s) { return s->set(1); } // ERR-NEXT: call ms_abi is not supported yet
-#elif ERRORS == 5
-int MS defined(int i) { return i; } // ERR-NEXT: function ms_abi is not supported yet
-#elif ERRORS == 6
 int MS __attribute__((sysv_abi)) both(int); // ERR-NEXT: cdecl and ms_abi attributes are not compatible
-#elif ERRORS == 7
+#elif ERRORS == 5
 int __attribute__((sysv_abi)) declared(int); // ERR-NEXT: function declared 'cdecl' here was previously declared 'ms_abi'
 #endif

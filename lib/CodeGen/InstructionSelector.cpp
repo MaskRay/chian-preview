@@ -811,6 +811,7 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
   out->frame_index.assign(f->numOps(), ~0u);
   num_shared = 0;
   sret_arg = OpId::None;
+  kept.clear();
   weights.compute(*f, m);
 
   const ABIInfo &abi = m.abis[info->abi];
@@ -820,6 +821,10 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
   out->has_value_records = needsValueEvents(*f);
   out->is_vararg = abi.is_vararg;
   out->convention = abi.convention;
+  if (abi.convention == CallConv::MS)
+    for (const Reg r : traits.ms_callee_saved)
+      if (!isFP(r) || !m.no_sse)
+        kept.push({r, newReg(isFP(r) ? RegClass::VR128 : RegClass::GR64)});
   for (uint32_t a = 0; a != std::min(f->num_args, abi.num_params); ++a)
     if (m.params[abi.first_param + a].is_sret)
       sret_arg = OpId(a);
@@ -1332,11 +1337,8 @@ void InstructionSelector::selectReturn(OpId op) {
   }
   OwnedVec<MOperand> operands;
   operands.push(imm(0));
-  struct Copy {
-    Reg to;
-    MReg from;
-  };
   OwnedVec<Copy> copies;
+  copies.append({kept.begin(), kept.size()});
   if ((*f)[op].numOperands()) {
     OpId v = f->operand(op, 0);
     for (const ABIPart &p : resultsOf(sig)) {

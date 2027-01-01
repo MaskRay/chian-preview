@@ -43,6 +43,8 @@ struct ABIPart {
   PartTy ty;
   uint8_t part = 0;
   Reg reg = NoReg; // or, if NoReg, on the stack at stack_offset
+  // The integer register that also has a floating-point argument of a variadic call, with ms_abi.
+  Reg also_in = NoReg;
   Extension extension = Extension::None;
   bool in_memory = false, is_x87 = false, is_byval = false;
   // On the stack without padding to 8 bytes.

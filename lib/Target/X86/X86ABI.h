@@ -8,4 +8,9 @@ namespace lamvil {
 constexpr Reg arg_gp[] = {RDI, RSI, RDX, RCX, R8, R9};
 // Of the attribute preserve_none.
 constexpr Reg preserve_none_arg_gp[] = {R12, R13, R14, R15, RDI, RSI, RDX, RCX, R8, R9, R11, RAX};
+// Of the attribute ms_abi. Argument i is in register i of these or in xmm i.
+constexpr Reg ms_arg_gp[] = {RCX, RDX, R8, R9};
+// The registers that a function with the attribute ms_abi must not change, although others may.
+constexpr Reg ms_callee_saved[] = {RSI,       RDI,       XMM0 + 6,  XMM0 + 7,  XMM0 + 8,  XMM0 + 9,
+                                   XMM0 + 10, XMM0 + 11, XMM0 + 12, XMM0 + 13, XMM0 + 14, XMM0 + 15};
 } // namespace lamvil

@@ -431,6 +431,9 @@ MMem X86InstructionSelector::loadMem(OpId v) {
 void X86InstructionSelector::selectArguments() {
   unsigned num_gp = 0, num_fp = 0;
   auto live_in = [&](Reg r) { out->live_ins.push(r); };
+  // A call of a function of the default convention changes them.
+  for (const Copy &x : kept)
+    live_in(x.to), copy(x.from, use(x.to));
   for (const ABIPart &p : argsOf(sig)) {
     if (p.reg != NoReg)
       ++(isXMM(p.reg) ? num_fp : num_gp);
@@ -496,10 +499,6 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
     return reg(args[p.value], p.part);
   };
   // The registers first: what they need must not be inside of the call.
-  struct Copy {
-    Reg to;
-    MReg from;
-  };
   OwnedVec<Copy> copies;
   OwnedVec<MReg> stack_values;
   OwnedVec<MMem> objects;
@@ -509,7 +508,10 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
       return fail("argument in memory");
     if (p.reg != NoReg) {
       num_fp += p.ty.is_fp;
-      copies.push({p.reg, argument(p)});
+      const MReg r = argument(p);
+      copies.push({p.reg, r});
+      if (p.also_in != NoReg)
+        copies.push({p.also_in, make(RegClass::GR64, MOpcode::MOVSDto64rr, {use(r)})});
     } else if (p.is_byval) {
       if (p.size > 512)
         return fail("large argument in memory");
@@ -522,6 +524,7 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
   for (const ABIPart &p : resultsOf(s))
     if (p.in_memory || p.is_x87)
       return fail("result in memory");
+  is_vararg &= s.convention != CallConv::MS;
   MReg al = is_vararg ? make(RegClass::GR8, MOpcode::MOV8ri, {imm(num_fp)}) : no_mreg;
   OwnedVec<MOperand> operands;
   MOpcode opc = is_tail ? MOpcode::TCRETURNdi64 : MOpcode::CALL64pcrel32;

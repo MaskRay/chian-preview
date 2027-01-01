@@ -52,6 +52,8 @@ protected:
     Reg sret_result;
     // Without the frame pointer, in the order in which the compact unwind information of Mach-O has them.
     std::span<const Reg> callee_saved;
+    // Besides, in a function with the attribute ms_abi.
+    std::span<const Reg> ms_callee_saved{};
   };
   // `buffer` is that of the encoder.
   DirectCodeGen(ModuleInfo &m, CodeBuffer &buffer, const SpecialRegs &regs) : ABITable(m), regs(regs), buffer(buffer) {}
@@ -243,6 +245,9 @@ protected:
   std::vector<RegLock> claimForAsm(const InlineAsm &a);
   // The prologue saves regs.callee_saved at the top of the frame.
   bool saves_registers = false;
+  // The frame offset of regs.ms_callee_saved, 16 bytes for each.
+  int32_t ms_save = 0;
+  template <class F> void forEachKeptByMS(F access);
   uint32_t offset() const { return buffer.offset(); }
   void event(CodeEvent::KindTy kind, int32_t value = 0, uint8_t reg = 0) { events->push({offset(), kind, reg, value}); }
 

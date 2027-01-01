@@ -12,8 +12,10 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
   const bool preserves_none = abi.convention == CallConv::PreserveNone;
   if (preserves_none && abi.is_vararg)
     s.unsupported = "variadic preserve_none";
-  if (abi.convention == CallConv::MS)
-    s.unsupported = "ms_abi";
+  const bool is_ms = abi.convention == CallConv::MS;
+  // The caller reserves places for the arguments in registers.
+  if (is_ms)
+    s.stack_size = 32;
   const std::span<const Reg> gp = preserves_none ? std::span<const Reg>(preserve_none_arg_gp) : arg_gp;
   unsigned num_gp = 0, num_fp = 0;
   auto on_stack = [&](ABIPart &p, uint64_t size, uint64_t align) {
@@ -39,6 +41,23 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
     }
     if (!ty.num_parts && ty.size)
       s.unsupported = "argument type";
+    if (is_ms) {
+      if (ty.num_parts != 1 || ty.size > 8 || (abi.is_vararg && ty.parts[0].is_fp && ty.size != 8)) {
+        s.unsupported = "argument type of ms_abi";
+        continue;
+      }
+      p.ty = ty.parts[0];
+      if (p.ty.bits == 1 && p.extension == Extension::None)
+        p.extension = Extension::Zero;
+      if (i < std::size(ms_arg_gp)) {
+        p.reg = p.ty.is_fp ? Reg(XMM0 + i) : ms_arg_gp[i];
+        p.also_in = p.ty.is_fp && abi.is_vararg ? ms_arg_gp[i] : Reg(NoReg);
+      } else {
+        on_stack(p, 8, 8);
+      }
+      abi_parts.push(p);
+      continue;
+    }
     // An i128 is not split between registers and the stack.
     bool is_split = m.types[arg_types[i]].kind == TypeKind::WideInt && ty.num_parts == 2;
     bool fits = !is_split || num_gp + 2 <= gp.size();
