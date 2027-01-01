@@ -2510,7 +2510,20 @@ bool Statements::bindObject(const Cx &cx, const BindingTree &t, NodeId value, Sm
   if (type->isAuto() && cx.typeOf(value)->isArray()) {
     // An array is copied, element by element.
     type = u.types.qualified(cx.typeOf(value), type.quals());
-    value = u.classes.copyOfPart(inner, u.types.unqualified(type), value, cx.node(value).isXValue(), loc, is_direct);
+    if (cx.node(value).isLValue()) {
+      const bool is_move = cx.node(value).isXValue();
+      // auto [a, b] = f().array; calls f() once.
+      NodeId store = NodeId::None;
+      if (const QualType element = elementOf(type); element->isRecord() && !element->record->is_trivially_copyable) {
+        const Var *const address = u.operators.keepAddress(inner, value, store, loc);
+        if (!address)
+          return false;
+        value = u.nodes.dereference(inner, u.nodes.rvalue(inner, u.nodes.reference(inner, address, loc)), loc);
+      }
+      value = u.classes.copyOfPart(inner, u.types.unqualified(type), value, is_move, loc, is_direct);
+      if (store != NodeId::None && value != Bad)
+        value = u.nodes.add(inner, NodeKind::Comma, cx.typeOf(value), loc, store, value);
+    }
   } else {
     if (!u.init.deduceInitialized(inner, type, {&value, 1}, cx.node(value).is(NodeKind::BracedList), InitKind::Copy,
                                   loc))

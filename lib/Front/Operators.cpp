@@ -1755,13 +1755,10 @@ NodeId Operators::conditionalOrObject(const Cx &cx, NodeId a, NodeId b, SourceLo
   const bool is_lvalue = cx.node(a).isLValue() && !cx.node(a).isXValue();
   if (!cx.node(a).isLValue())
     a = u.init.materialize(cx, a, loc);
-  const NodeId address = a == Bad ? Bad : u.init.addressOfObject(cx, a, loc);
-  if (address == Bad)
+  NodeId store;
+  const Var *const v = a == Bad ? nullptr : keepAddress(cx, a, store, loc);
+  if (!v)
     return Bad;
-  Var *v = u.init.createLocal(cx, cx.typeOf(address), u.lookup.special("{condition}"), loc);
-  v->function = cx.function();
-  v->is_temporary = true;
-  const NodeId store = u.nodes.add(cx, NodeKind::Assign, v->type, loc, u.nodes.reference(cx, v, loc), address);
   auto object = [&] {
     const NodeId o = u.nodes.dereference(cx, u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc)), loc);
     cx.node(o).flags |= is_lvalue ? 0 : Node::XValue;
@@ -1771,9 +1768,20 @@ NodeId Operators::conditionalOrObject(const Cx &cx, NodeId a, NodeId b, SourceLo
   if (r == Bad)
     return Bad;
   const Node value = cx.node(r);
-  const NodeId both = u.nodes.add(cx, NodeKind::Comma, value.type, loc, u.nodes.toVoid(cx, store), r);
+  const NodeId both = u.nodes.add(cx, NodeKind::Comma, value.type, loc, store, r);
   cx.node(both).flags = value.flags & (Node::LValue | Node::XValue);
   return both;
+}
+
+Var *Operators::keepAddress(const Cx &cx, NodeId object, NodeId &store, SourceLoc loc) {
+  const NodeId address = u.init.addressOfObject(cx, object, loc);
+  if (address == Bad)
+    return nullptr;
+  Var *v = u.init.createLocal(cx, cx.typeOf(address), u.lookup.special("{address}"), loc);
+  v->function = cx.function();
+  v->is_temporary = true;
+  store = u.nodes.toVoid(cx, u.nodes.add(cx, NodeKind::Assign, v->type, loc, u.nodes.reference(cx, v, loc), address));
+  return v;
 }
 
 NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc) {

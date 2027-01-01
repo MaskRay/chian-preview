@@ -205,6 +205,9 @@ struct Operators : Part {
   NodeId compoundAssignCXX(const Cx &cx, Tok op, NodeId a, NodeId b, SourceLoc loc);
   // a ?: b, whose result can be an object: a variable has the address of the first operand.
   NodeId conditionalOrObject(const Cx &cx, NodeId a, NodeId b, SourceLoc loc);
+  // A variable that `store` sets to the address of `object`, for expressions that name the object several times. Null
+  // after an error.
+  Var *keepAddress(const Cx &cx, NodeId object, NodeId &store, SourceLoc loc);
   NodeId conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc);
 
   // Operators.cpp: <=> and comparisons with "= default"
