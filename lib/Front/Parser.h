@@ -665,6 +665,16 @@ private:
   void checkAlignas(AttributeTrees attributes, const char *place);
   bool isAmbiguous(std::span<Symbol *const> found);
   void chooseBase(const ScopeRef &r, const Identifier *id, Want want, Found &found);
+  // A member that a lookup finds in the class `in`. `virtual_base`: the last virtual base on the way there, or None.
+  struct BaseMember {
+    Symbol *symbol;
+    ScopeRef in, virtual_base;
+  };
+  static bool isSameClass(const ScopeRef &a, const ScopeRef &b);
+  SmallVector<std::pair<ScopeRef, bool>> basesOf(const ScopeRef &r);
+  bool hasVirtualBase(const ScopeRef &r, const ScopeRef &base);
+  void findMembers(const ScopeRef &r, const Identifier *id, Want want, const ScopeRef &virtual_base,
+                   SmallVector<BaseMember> &found);
   static std::string ambiguity(const Identifier &name, const Found &found);
   bool checkConflicts(Symbol &s, const Token *at);
   // The message for a name that finds nothing, and for a qualified one.

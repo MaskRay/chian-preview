@@ -35,3 +35,30 @@ template <class T, class M> constexpr int sizeOfMember(M T::*) { return sizeof(M
 static_assert(sizeof(C::t) == 4 && sizeof(C().i2) == 4 && C::s == 2 && sizeof(C::i) == 4 && sizeOfMember(&C::i) == 4);
 static_assert(sizeof(C::u<short>) == 2);
 } // namespace hidden_in_virtual_base
+namespace local_classes {
+namespace h = hidden_in_virtual_base;
+template <class T> struct I : virtual h::A { using t = T; };
+int f() {
+  struct C : virtual h::A, h::B {
+    t i2;
+    int f() { return sizeof(i); }
+  };
+  static_assert(sizeof(C::t) == 4 && sizeof(C().i2) == 4 && C::s == 2 && sizeof(C::i) == 4);
+  struct D : virtual h::A {
+    using t = short;
+  };
+  struct E : virtual h::A, D {
+    t i;
+  };
+  static_assert(sizeof(E().i) == 2);
+  struct H : virtual h::A, I<long> {
+    t i;
+  };
+  static_assert(sizeof(H().i) == 8);
+  struct F { enum t {}; };
+  struct G : virtual h::A, F {
+    t i; // expected-error {{member 't' found in multiple base classes of different types}}
+  };
+  return C().f();
+}
+} // namespace local_classes

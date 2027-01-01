@@ -655,6 +655,63 @@ bool Parser::isAmbiguous(std::span<Symbol *const> found) {
   return is_different;
 }
 
+// A class that is no template is a Tree in the bases of a local class and an Instance in those of an instance.
+bool Parser::isSameClass(const ScopeRef &a, const ScopeRef &b) {
+  if (a.kind == ScopeRef::Instance && b.kind == ScopeRef::Instance)
+    return a.cls == b.cls;
+  auto tree = [](const ScopeRef &r) {
+    const ClassTree *const t = r.kind == ScopeRef::Instance ? r.cls->tree : r.tree;
+    return t && t->definition ? t->definition : t;
+  };
+  return tree(a) == tree(b);
+}
+
+// Each base with whether it is virtual. Leaves out those that depend on template parameters.
+SmallVector<std::pair<Parser::ScopeRef, bool>> Parser::basesOf(const ScopeRef &r) {
+  SmallVector<std::pair<ScopeRef, bool>> bases;
+  if (r.kind == ScopeRef::Instance) {
+    if (u.decls.completeBases(*r.cls))
+      for (const BaseClass &b : r.cls->bases)
+        bases.push_back({{.kind = ScopeRef::Instance, .cls = as<Class>(b.record)}, b.is_virtual});
+  } else if (const ClassTree *const c = r.kind != ScopeRef::Tree ? nullptr
+                                        : r.tree->definition     ? r.tree->definition
+                                                                 : r.tree) {
+    for (const BaseTree &b : c->bases)
+      if (b.type)
+        if (const ScopeRef base = scopeOf(*b.type, c->base);
+            base.kind == ScopeRef::Instance || base.kind == ScopeRef::Tree)
+          bases.push_back({base, b.is_virtual});
+  }
+  return bases;
+}
+
+bool Parser::hasVirtualBase(const ScopeRef &r, const ScopeRef &base) {
+  return std::ranges::any_of(basesOf(r), [&](const auto &b) {
+    return (b.second && isSameClass(b.first, base)) || hasVirtualBase(b.first, base);
+  });
+}
+
+// Lookup::search for a class that can be local and has no Class yet.
+void Parser::findMembers(const ScopeRef &r, const Identifier *id, Want want, const ScopeRef &virtual_base,
+                         SmallVector<BaseMember> &found) {
+  const ClassTree *c = r.kind == ScopeRef::Tree ? r.tree : r.cls->tree;
+  if (c && c->definition)
+    c = c->definition;
+  Symbol *s = r.kind == ScopeRef::Instance && want == Want::Any ? u.findEnumerator(*r.cls, id) : nullptr;
+  if (!s && c && c->inner)
+    s = visible(newestIn(*c->inner, id), want);
+  if (!s) {
+    for (const auto &[base, is_virtual] : basesOf(r))
+      findMembers(base, id, want, is_virtual ? base : virtual_base, found);
+    return;
+  }
+  const auto known = std::ranges::find_if(found, [&](const BaseMember &m) { return isSameClass(m.in, r); });
+  if (known == found.end())
+    found.push_back({r.kind == ScopeRef::Instance ? importIn(*r.cls, s) : s, r, virtual_base});
+  else if (virtual_base.kind == ScopeRef::None)
+    known->virtual_base = {};
+}
+
 // `found`: the first of two members with that name in bases of the class `r`. The other one can hide it, if it is in a
 // virtual base: struct C : virtual A, B {}, where B has the virtual base A. Sets `is_ambiguous` if none hides the
 // other.
@@ -664,7 +721,29 @@ void Parser::chooseBase(const ScopeRef &r, const Identifier *id, Want want, Foun
   Cx cx;
   cx.state = &scratch.state, cx.errors = &errors, cx.base = &tokens[base], cx.ignores_access = true;
   Class *const c = r.kind == ScopeRef::Tree ? u.lookup.classOfTree(cx, *r.tree) : r.cls;
-  if (!c || errors.has_failed)
+  if (!c) {
+    // A local class.
+    SmallVector<BaseMember> members;
+    findMembers(r, id, want, {}, members);
+    const SmallVector<BaseMember> all = members;
+    erase_if(members, [&](const BaseMember &m) {
+      return m.virtual_base.kind != ScopeRef::None && std::ranges::any_of(all, [&](const BaseMember &o) {
+               return !isSameClass(o.in, m.in) && hasVirtualBase(o.in, m.virtual_base);
+             });
+    });
+    if (members.empty())
+      return;
+    found.symbol = members[0].symbol, found.in = members[0].in.cls;
+    // Two typedefs can name one type, and what `using T::x;` names is not known here.
+    auto kind_of = [](Symbol *e) { return targetOf(e)->kind; };
+    found.is_ambiguous = std::ranges::any_of(members, [&](const BaseMember &m) {
+      return targetOf(m.symbol) != targetOf(found.symbol) && kind_of(m.symbol) != SymbolKind::Using &&
+             kind_of(found.symbol) != SymbolKind::Using &&
+             (kind_of(m.symbol) != SymbolKind::Typedef || kind_of(found.symbol) != SymbolKind::Typedef);
+    });
+    return;
+  }
+  if (errors.has_failed)
     return;
   const Lookup::Place place = u.lookup.placeOf(cx, *c, id, want != Want::Any, 0);
   found.is_ambiguous = !place.owner && errors.has_failed;
