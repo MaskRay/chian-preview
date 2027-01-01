@@ -66,6 +66,10 @@ struct Classes : Part {
   bool checkConcrete(const Cx &cx, QualType type, SourceLoc loc, const char *what = nullptr);
   // Declares Class::waiting_members, for lookup.
   void declareWaiting(Class &c);
+  // Whether the copy constructors or assignment operators of `r`, as `kind` says, take no const source, so that an
+  // implicit copy of a class with `r` takes none either. Deleted ones and those for rvalue objects count:
+  // [class.copy.ctor]/7 asks what is declared.
+  bool copiesNonConstOnly(const Record &r, SpecialMember kind);
   const Function *selectSpecial(const Cx &cx, const Record &r, SpecialMember kind, bool is_const,
                                 bool on_const = false);
   bool takesVolatile(const Record &r, bool is_assignment);

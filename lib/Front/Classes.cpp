@@ -182,6 +182,19 @@ static bool hasUsableDestructor(const Record &r) {
 
 static bool hasPlain(const Record &r, SpecialMember kind) { return as<Class>(r).plain_members & bitOf(kind); }
 
+bool Classes::copiesNonConstOnly(const Record &r, SpecialMember kind) {
+  bool has_copy = false;
+  for (const Function *f : functionsOf(u, r, assigns(kind) ? u.lookup.id_assign : u.lookup.id_ctor)) {
+    if (f->special != kind || f->is_hidden || !u.deduction.satisfiesConstraints(*f))
+      continue;
+    const QualType p = sourceType(*f);
+    if (!p->isReference() || p.element().isConst())
+      return false;
+    has_copy = true;
+  }
+  return has_copy;
+}
+
 // The function of a class that copies or creates an object as `kind` says, without a full resolution.
 // `on_const`: what is assigned to is const.
 const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMember kind, bool is_const,
@@ -247,8 +260,9 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
   }
   // A(T &), A(B<U> &&) and the like can fit better than what is const, and than A(A &) for a move.
   const Function *const best = exact ? exact : is_ambiguous ? nullptr : copy;
+  // One can also be the only candidate, where no operator=(const A &) is viable.
   if (kind != SpecialMember::DefaultConstructor &&
-      (exact ? quals_of(*exact) : is_move || (best && !is_const && quals_of(*copy)))) {
+      (exact ? quals_of(*exact) : is_move || (!best && !is_ambiguous) || (best && !is_const && quals_of(*copy)))) {
     Lookup::Found all = membersOf(u, r, is_assignment ? u.lookup.id_assign : u.lookup.id_ctor);
     erase_if(all, [](const Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_hidden; });
     if (std::ranges::any_of(all, [](const Decl *d) { return d->kind != DeclKind::Function; })) {
@@ -372,7 +386,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
       (is_unknown ? is_open : throws) = true;
     }
     if ((!g || is_mutable) && is_const && f.is_defaulted && !f.is_implicit && !u.since(LangOptions::CXX20) &&
-        !selectSpecial(cx, m, kind, true) && selectSpecial(cx, m, kind, false) && !std::exchange(is_deleted, true)) {
+        copiesNonConstOnly(m, kind) && !std::exchange(is_deleted, true)) {
       cx.fail(f.loc, std::string("the parameter for this explicitly-defaulted copy ") +
                          (is_assignment ? "assignment operator" : "constructor") +
                          " is const, but a member or base requires it to be non-const");
@@ -1048,7 +1062,7 @@ bool Classes::declareImplicitMembers(const Cx &cx, Class &c, SmallVector<Functio
   auto takes_const = [&](SpecialMember kind) {
     bool result = true;
     visitSubobjects(c, kind, [&](const Record &m, const Field *, bool) {
-      if (!hasPlain(m, kind) && !selectSpecial(cx, m, kind, true) && selectSpecial(cx, m, kind, false))
+      if (!hasPlain(m, kind) && copiesNonConstOnly(m, kind))
         result = false;
     });
     return result;

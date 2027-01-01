@@ -544,6 +544,23 @@ struct View<Get<G...>, Exclude<E...>, typename Only<(sizeof...(G) != 0)>::type> 
 template <class G> struct View<Get<G>, Exclude<>> { static const int n = 2; };
 }
 
+// The member's copy assignment operator takes no lvalue: its template is what the class is assigned with.
+namespace template_assigns_member {
+struct Member {
+  int n = 0;
+  template <class U> Member &operator=(U &&) { n = 7; return *this; }
+  Member &operator=(const Member &) && = delete;
+};
+struct Holder {
+  Member m;
+};
+int t() {
+  Holder a, b;
+  a = static_cast<const Holder &>(b);
+  return a.m.n;
+}
+}
+
 namespace partial_specializations {
 template <int X, int Y, int (*P)[Y]> struct A { int n = 1; };
 int array[5];
@@ -2121,6 +2138,7 @@ int main() {
   CHECK((pack_length::View<pack_length::Get<int>, pack_length::Exclude<>>::n == 2));
   CHECK((pack_length::View<pack_length::Get<int, int>, pack_length::Exclude<>>::n == 1));
   CHECK(implicit_operators::t() == 55571);
+  CHECK(template_assigns_member::t() == 7);
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
   CHECK(inline_first::t() == 4);
