@@ -645,6 +645,12 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       if (!std::has_single_bit(align) || align > 4096)
         skip(arg);
       lowering.function_align = align ? std::countr_zero(align) : 0;
+    } else if (arg == "-mretpoline-external-thunk") {
+      lowering.has_indirect_thunks = lowering.no_jump_tables = true;
+    } else if (arg == "-mfunction-return=thunk-extern" || arg == "-mfunction-return=keep") {
+      lowering.has_return_thunk = arg.ends_with("extern");
+    } else if (arg == "-mindirect-branch-cs-prefix") {
+      lowering.pads_thunks = true;
     } else if (arg == "-mstack-protector-guard=global") {
       lowering.guard_segment = Segment::None;
     } else if (arg == "-mstack-protector-guard-reg=fs" || arg == "-mstack-protector-guard-reg=gs") {
@@ -743,6 +749,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   // With PIC, the address of the symbol can be in the GOT.
   if (!lowering.stack_guard.empty() && predefine.pic_level)
     skip("-mstack-protector-guard-symbol= with -fPIC");
+  if (target.isAArch64() && (lowering.has_indirect_thunks || lowering.has_return_thunk || lowering.pads_thunks))
+    skip("-mretpoline-external-thunk, -mfunction-return= or -mindirect-branch-cs-prefix");
   if (target.isAArch64()) {
     if (lowering.guard_segment != Segment::FS || !lowering.stack_guard.empty())
       skip("-mstack-protector-guard");

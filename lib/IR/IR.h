@@ -495,6 +495,13 @@ public:
   uint32_t stack_check_fail = ~0u, stack_guard = ~0u;
   // What the address of the guard value is relative to.
   Segment guard_segment = Segment::FS;
+  // By register, the function that calls and jumps go to instead of the address in this register, or empty.
+  OwnedVec<uint32_t> indirect_thunks;
+  // The function that is jumped to instead of returning, or ~0.
+  uint32_t return_thunk = ~0u;
+  // Calls and jumps to thunks have the prefix cs, which does nothing: the Linux kernel replaces them by instructions
+  // that are one byte longer.
+  bool pads_thunks = false;
   // Set by the front end or the bridge if the module calls llvm.expect or llvm.expect.with.probability.
   bool has_expect = false;
   // What the metadata of the branches back says about their loops, by

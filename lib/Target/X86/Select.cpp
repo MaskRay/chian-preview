@@ -536,7 +536,7 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
         return fail("nocf_check with preserve_none");
       copies.push({R11, reg(callee)});
       operands.push(symbol(notrack_callee));
-    } else if (!is_tail && foldsLoad(callee)) {
+    } else if (!is_tail && m.indirect_thunks.empty() && foldsLoad(callee)) {
       opc = MOpcode::CALL64m;
       operands.push(mem(loadMem(callee)));
     } else {

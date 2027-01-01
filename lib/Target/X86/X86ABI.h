@@ -15,4 +15,9 @@ constexpr Reg ms_callee_saved[] = {RSI,       RDI,       XMM0 + 6,  XMM0 + 7,  X
                                    XMM0 + 10, XMM0 + 11, XMM0 + 12, XMM0 + 13, XMM0 + 14, XMM0 + 15};
 // As the callee of a call: the address is in r11, and the call needs the prefix notrack.
 constexpr uint32_t notrack_callee = ~0u;
+
+// A call of the address in `callee` or a jump to it, or to ModuleInfo::indirect_thunks.
+void emitIndirectBranch(X86Encoder &e, const ModuleInfo &m, bool is_call, Reg callee, bool is_notrack);
+// ret, or a jump to ModuleInfo::return_thunk.
+void emitReturn(X86Encoder &e, const ModuleInfo &m);
 } // namespace lamvil

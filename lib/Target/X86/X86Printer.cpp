@@ -93,7 +93,7 @@ class Printer {
   bool is_cut = false;
 
   // Prefixes.
-  bool has_66 = false, has_fs = false, has_gs = false, is_locked = false, is_notrack = false;
+  bool has_66 = false, has_fs = false, has_gs = false, is_locked = false, is_notrack = false, is_cs = false;
   // Whether the instruction writes memory in a way that allows the lock prefix.
   bool uses_lock = false;
   // 0xf2, 0xf3 or 0.
@@ -653,6 +653,7 @@ PrintedInstruction Printer::run() {
                        : x == 0x65 ? &has_gs
                        : x == 0xf0 ? &is_locked
                        : x == 0x3e ? &is_notrack
+                       : x == 0x2e ? &is_cs
                                    : nullptr;
     is_prefix = flag ? !std::exchange(*flag, true) : (x == 0xf2 || x == 0xf3) && !repeat;
     if (is_prefix && !flag)
@@ -681,6 +682,10 @@ PrintedInstruction Printer::run() {
   const bool is_padded = map == 0 && (opcode == 0x8d || opcode == 0xe8);
   if (is_padded && rex == 0x48 && !(used_rex & 8))
     out.text.insert(0, "rex64 "), used_rex |= 8;
+  // In front of a call or a jump of a thunk.
+  const bool is_branch = map == 0 && (opcode == 0xe8 || opcode == 0xe9);
+  if (is_cs && is_branch)
+    out.text.insert(0, "cs ");
   const bool is_indirect_jump =
       map == 0 && opcode == 0xff && (out.text.starts_with("jmp ") || out.text.starts_with("call "));
   if (is_indirect_jump && is_notrack)
@@ -688,8 +693,8 @@ PrintedInstruction Printer::run() {
   if (is_padded && has_66 && !uses_66)
     out.text.insert(0, "data16 "), uses_66 = true;
   if ((has_66 && !uses_66) || (repeat && !uses_repeat) || (is_locked && !uses_lock) ||
-      (is_notrack && !is_indirect_jump) || ((has_fs || has_gs) && address.empty()) || (rex & ~used_rex & 0xf) ||
-      (rex == 0x40 && !(used_rex & 0x40)))
+      (is_notrack && !is_indirect_jump) || (is_cs && !is_branch) || ((has_fs || has_gs) && address.empty()) ||
+      (rex & ~used_rex & 0xf) || (rex == 0x40 && !(used_rex & 0x40)))
     return {};
   return std::move(out);
 }

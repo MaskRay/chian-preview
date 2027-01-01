@@ -721,6 +721,13 @@ void Lowering::finish(const TranslationUnit &unit) {
     else if (!options.stack_guard.empty())
       m.stack_guard = librarySymbol(options.stack_guard);
   }
+  if (options.has_indirect_thunks)
+    for (const char *r :
+         {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"})
+      m.indirect_thunks.push(librarySymbol(std::string("__x86_indirect_thunk_") + r));
+  if (options.has_return_thunk)
+    m.return_thunk = librarySymbol("__x86_return_thunk");
+  m.pads_thunks = options.pads_thunks;
   for (std::string_view text : unit.assembler) {
     // ".globl name": libstdc++ requires a symbol this way.
     text.remove_prefix(std::min(text.find_first_not_of(" \t\n"), text.size()));

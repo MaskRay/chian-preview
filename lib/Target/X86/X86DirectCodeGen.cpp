@@ -76,10 +76,8 @@ uint32_t X86DirectCodeGen::jumpOn(uint8_t cc, BlockId b) {
 }
 
 void X86DirectCodeGen::call(Reg callee, uint32_t symbol, bool is_notrack) {
-  if (is_notrack)
-    e.imm(0x3e, 1);
   if (callee != NoReg)
-    e.inst(x86::CALL, 8, callee);
+    emitIndirectBranch(e, m, true, callee, is_notrack);
   else if (m.symbols[symbol].no_plt)
     e.inst(x86::CALL, 8, Mem{.base = RIP, .reloc = Reloc::GOTPCRELX, .symbol = symbol});
   else
@@ -195,12 +193,10 @@ void X86DirectCodeGen::epilogue(Reg callee, bool is_notrack) {
   move(RSP, RBP);
   e.pop(RBP);
   event(CodeEvent::DefCfa, 8, dwarf_rsp);
-  if (is_notrack)
-    e.imm(0x3e, 1);
   if (callee != NoReg)
-    e.inst(x86::JMP, 8, callee);
+    emitIndirectBranch(e, m, false, callee, is_notrack);
   else
-    e.inst(x86::RET);
+    emitReturn(e, m);
   if (next_block != BlockId::None)
     event(CodeEvent::DefCfa, 16, dwarf_rbp);
 }

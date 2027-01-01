@@ -8,6 +8,12 @@
 
 // RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -fno-jump-tables -O2 -S a.c -o a.s && not grep "jmp rax" a.s
 
+// Thunks for indirect calls and returns. The program defines them.
+// RUN: lamvil -fno-clang -verify -O0 -mretpoline-external-thunk -mfunction-return=thunk-extern -mindirect-branch-cs-prefix thunks.c -o O0 && ./O0
+// RUN: lamvil -fno-clang -verify -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mindirect-branch-cs-prefix thunks.c -o O2 && ./O2
+// RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mindirect-branch-cs-prefix -S thunks.c -o - | FileCheck thunks.c --implicit-check-not="call {{r|qword}}" --implicit-check-not="jmp {{r|qword}}"
+// RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mfunction-return=keep -S thunks.c -o - | FileCheck thunks.c --check-prefix=KEEP
+
 // What needs the registers or the alignment goes to clang.
 // RUN: seq 4 | xargs -I{} sh -c 'lamvil -fno-clang -mno-sse -mno-80387 -O0 -DN={} -c b.c; lamvil -fno-clang -mno-sse -mno-80387 -O2 -DN={} -c b.c; true' 2>&1 | FileCheck b.c
 // RUN: printf "%%s\\n" -mno-sse2 -mstack-alignment=8 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
@@ -145,3 +151,42 @@ void f(V *p) { g(*p); }
 #else
 void f(long double *p) { *p += 1; }
 #endif
+//--- thunks.c
+#define THUNK(r) __asm__(".globl __x86_indirect_thunk_" #r "; __x86_indirect_thunk_" #r ": incl calls(%rip); jmpq *%" #r);
+THUNK(rax) THUNK(rcx) THUNK(rdx) THUNK(rbx) THUNK(rsi) THUNK(rdi) THUNK(rbp) THUNK(r8)
+THUNK(r9) THUNK(r10) THUNK(r11) THUNK(r12) THUNK(r13) THUNK(r14) THUNK(r15)
+__asm__(".globl __x86_return_thunk; __x86_return_thunk: incl returns(%rip); ret");
+int calls, returns;
+struct Ops { long pad; int (*op)(int); };
+__attribute__((noinline)) int inc(int i) { return i + 1; }
+// CHECK:      member:
+// CHECK:      mov [[R:r[a-d]x|r[ds]i]], qword ptr [rdi + 8]
+// CHECK:      call "__x86_indirect_thunk_[[R]]"
+// CHECK:      cs jmp "__x86_return_thunk"
+// KEEP:       member:
+// KEEP:       ret
+__attribute__((noinline)) int member(struct Ops *o) { return o->op(3) + 1; }
+// CHECK:      tail:
+// CHECK:      jmp "__x86_indirect_thunk_r
+__attribute__((noinline)) int tail(int (*f)(int), int i) { return f(i); }
+// A register with the prefix rex: the call gets a byte more.
+// CHECK:      high:
+// CHECK:      cs call "__x86_indirect_thunk_r1{{[01]}}"
+__attribute__((noinline)) long high(long (*f)(long, ...), long a) { return f(a, 2L, 3L, 4L, 5L, 6L) + 1; }
+__attribute__((noinline)) long last(long a, long b, long c, long d, long e, long f) { return a + f; }
+// A switch without a jump table.
+__attribute__((noinline)) int table(int i) {
+  switch (i) {
+  case 0: return inc(7);
+  case 1: return inc(1) * 5;
+  case 2: return inc(3) * 9;
+  case 3: return inc(i) - 70;
+  case 4: return i * i;
+  }
+  return 0;
+}
+int main(void) {
+  struct Ops o = {0, inc};
+  const int sum = member(&o) + tail(inc, 4) + high((long (*)(long, ...))last, 10) + table(2);
+  return !(sum == 5 + 5 + 17 + 36 && calls == 3 && returns >= 6);
+}

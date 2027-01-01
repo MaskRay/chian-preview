@@ -103,4 +103,23 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
     s.first = 0;
   return s;
 }
+
+void emitIndirectBranch(X86Encoder &e, const ModuleInfo &m, bool is_call, Reg callee, bool is_notrack) {
+  if (!m.indirect_thunks.empty()) {
+    if (m.pads_thunks && callee >= R8)
+      e.imm(0x2e, 1);
+    return e.branch(is_call, m.indirect_thunks[callee]);
+  }
+  if (is_notrack)
+    e.imm(0x3e, 1);
+  e.inst(is_call ? x86::CALL : x86::JMP, 8, callee);
+}
+
+void emitReturn(X86Encoder &e, const ModuleInfo &m) {
+  if (m.return_thunk == ~0u)
+    return e.inst(x86::RET);
+  if (m.pads_thunks)
+    e.imm(0x2e, 1);
+  e.branch(/*is_call=*/false, m.return_thunk);
+}
 } // namespace lamvil

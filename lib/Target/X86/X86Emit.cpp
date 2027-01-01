@@ -25,11 +25,12 @@ private:
   uint32_t dropPages(uint32_t size, uint32_t cfa);
   void emit(const Operation &op) override;
   void branchToCallee(const Operation &op, bool is_call);
+  void branchToRegister(const Operation &op, bool is_call);
   void emitNext(const Operation &op, const Operation &next) override {
     if (!foldCopy(op, next))
       emit(op);
   }
-  void emitReturn() override { e.imm(0xc3, 1); }
+  void emitReturn() override { lamvil::emitReturn(e, *in.module); }
   void emitExit(const Operation &op) override;
   void emitConditional(Operation &op, Block &taken, Block &other, Block *next) override;
   uint32_t branchSize(const Branch &b) const override { return !b.is_long ? 2 : b.condition == always ? 5 : 6; }
@@ -570,8 +571,11 @@ void X86Emitter::emitCall(const Operation &op) {
       event(CodeEvent::Throw);
     branchToCallee(op, true);
     break;
+  case MOpcode::CALL64r:
   case MOpcode::CALL64r_INVOKE:
-    encode(op, getOperation(MOpcode::CALL64r).enc);
+    if (!is_invoke)
+      event(CodeEvent::Throw);
+    branchToRegister(op, true);
     break;
   case MOpcode::CALL64m_INVOKE:
     encode(op, getOperation(MOpcode::CALL64m).enc);
@@ -626,17 +630,26 @@ void X86Emitter::emitConditional(Operation &op, Block &taken, Block &other, Bloc
 
 void X86Emitter::branchToCallee(const Operation &op, bool is_call) {
   const uint32_t symbol = op.props[op.name->findSpec(OperandSpec::CallTarget)->field].address.address.symbol;
-  symbol == notrack_callee ? e.branchWithoutCheck(is_call) : e.branch(is_call, symbol);
+  if (symbol == notrack_callee)
+    return emitIndirectBranch(e, *in.module, is_call, R11, /*is_notrack=*/true);
+  e.branch(is_call, symbol);
+}
+
+void X86Emitter::branchToRegister(const Operation &op, bool is_call) {
+  // Others are rsp and the like.
+  const OperandSpec *callee = find_if(
+      op.name->specs, [](const OperandSpec &x) { return x.kind == OperandSpec::ReadRegister && !x.is_fixed_reg; });
+  emitIndirectBranch(e, *in.module, is_call, regOf(*op.operands[callee->index]->get()), /*is_notrack=*/false);
 }
 
 void X86Emitter::emitExit(const Operation &op) {
   switch (op.name->opcode) {
   case MOpcode::RET:
-    return e.imm(0xc3, 1);
+    return emitReturn();
   case MOpcode::TCRETURNdi64:
     return branchToCallee(op, false);
   case MOpcode::TCRETURNri64:
-    return encode(op, {.form = Encoding::Digit, .byte = 0xff, .digit_value = 4});
+    return branchToRegister(op, false);
   default:
     return encode(op, {.form = Encoding::DigitMem, .byte = 0xff, .digit_value = 4});
   }
