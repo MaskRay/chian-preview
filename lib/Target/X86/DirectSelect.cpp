@@ -1200,7 +1200,7 @@ void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span
   // The text may push.
   has_calls |= !a.text.empty();
   std::vector<RegLock> held;
-  uint64_t others = a.text.empty() ? 0 : registers.clobbered;
+  uint64_t others = registers.clobbered;
   for (size_t i = 0; i != a.operands.size(); ++i)
     if (const InlineAsm::Operand &o = a.operands[i]; o.argument && o.kind != InlineAsm::Operand::Constant) {
       const OpId v = args[o.argument];

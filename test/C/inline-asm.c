@@ -149,6 +149,8 @@ NOINLINE V vectors(V a, V b, int *n) {
   *n = i * 100 + (int)d;
   return a * b - c;
 }
+// Without a text, results are in registers that other values may have.
+NOINLINE int empty(int *p, int i) { int a, s = i * 3; __asm__("" : "=a"(a) : "0"(p[0] + s)); __asm__("" : "=r"(*p) : "0"(p[1])); return a * 100 + s + p[0] + i; }
 NOINLINE int hide(void) { struct S s = {1, 2, 3}; int x = 4, y[2] = {5, 6}; __asm__ volatile("" : "+m,m"(s), "+r,r"(x), "+m,r"(y)); __asm__ volatile("" : : "r,m"(s) : "memory"); return s.a + s.b + s.c + x + y[1]; }
 
 // As a garbage collector, looks for registers of the callers above a variable.
@@ -222,6 +224,7 @@ int main(void) {
   printf("%ld %d %d %d\n", kinds(2.5, -3, 1, -7, 9, &four), hidden(3, 7), hidden_goto(4, 8), hidden_goto(4, 9));
   printf("%g\n", four);
   printf("%lx %ld %d %d\n", clobbers(1, 2, 3, 4, 5.5), across(1, 2, 3, 4), many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), hide());
+  printf("%d\n", empty((int[]){3, 4}, 5));
   static __thread long slot = 11;
   const size_t at = (char *)&slot - (char *)__builtin_thread_pointer();
   const long before = thread(at, 12);
