@@ -413,16 +413,35 @@ void Unit::finishC() {
   for (size_t i = 0; i != unit.definitions.size(); ++i)
     if (const std::string_view target = unit.definitions[i]->attrs.rare->alias; !target.empty())
       global.find(&identifiers.get(target));
-  // A definition may use others that come before or after it.
-  for (bool has_changed = true; has_changed && !hasErrors() && !loud.has_failed;) {
-    has_changed = client.defineVariables(unit);
+  // The order of `unit.definitions` and `deferred` is that of the symbols in the object file.
+  auto sort = [&](auto &list) {
+    auto comes_first = [&](const Entity *a, const Entity *b) {
+      return definition_orders.lookup(a) < definition_orders.lookup(b);
+    };
+    if (!is_reordered || std::ranges::is_sorted(list, comes_first))
+      return false;
+    std::ranges::stable_sort(list, comes_first);
+    return true;
+  };
+  // A gnu_inline definition of a header waits also if its name is declared, until something uses that.
+  auto read_used = [&] {
+    bool has_read = false;
     for (Identifier *&name : inline_only_names)
       if (const Symbol *s = name ? global.findKnown(name) : nullptr;
           s && s->entity && s->entity->kind == DeclKind::Function && as<Entity>(s->entity)->is_used) {
         global.find(name);
-        name = nullptr, has_changed = true;
+        name = nullptr, has_read = true;
       }
-    for (Fn *f : deferred) {
+    return has_read;
+  };
+  // A definition may use others that come before or after it.
+  for (bool has_changed = true; has_changed && !hasErrors() && !loud.has_failed;) {
+    sort(unit.definitions);
+    has_changed = client.defineVariables(unit);
+    has_changed |= read_used();
+    sort(deferred);
+    for (size_t i = 0; i != deferred.size(); ++i) {
+      Fn *const f = deferred[i];
       // No other file has to have the definition of a weak one.
       if (f->attrs.weak && (f->is_used || emission.isEmittedAtOnce(*f)))
         f->is_available_externally = false;
@@ -435,6 +454,9 @@ void Unit::finishC() {
       f->is_emitted = has_changed = true;
       if (!f->is_available_externally || !callsItself(*f, *own))
         client.define(*f, *own);
+      // What it is the first to use can have its place behind it, where it is emitted in this pass.
+      if (read_used() && sort(deferred))
+        i = std::ranges::find(deferred, f) - deferred.begin();
     }
   }
   for (Fn *f : deferred)

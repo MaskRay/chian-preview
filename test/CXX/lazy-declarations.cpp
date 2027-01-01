@@ -14,6 +14,30 @@
 // RUN: lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only lazy-declarations.cpp
 // RUN: not lamvil++ -std=c++20 -fno-clang -DUNUSED -fsyntax-only -fno-lazy-declarations lazy-declarations.cpp 2>&1 | FileCheck %s --check-prefix=UNUSED
 
+// C: functions, variables and string literals are in the order of the source, not in that in which they are read.
+// RUN: lamvil -std=gnu17 -fno-clang -c order.c -o order.o && \
+// RUN:   lamvil -std=gnu17 -fno-clang -fskip-unused-declarations -c order.c -o order-used.o && cmp order.o order-used.o
+// RUN: lamvil -std=gnu17 -fno-clang -O2 -c order.c -o order.o && \
+// RUN:   lamvil -std=gnu17 -fno-clang -O2 -fskip-unused-declarations -c order.c -o order-used.o && cmp order.o order-used.o
+
+//--- order.c
+#include "order.h"
+int main(void) { return last() + *second() + *first() + *names[1] + table[0] + early() + after(); }
+//--- order.h
+static int table[] = {1, 2};
+static const char *names[] = {"one", "two"};
+static inline const char *first(void) { return "first"; }
+static inline const char *second(void) { return "second"; }
+static inline int last(void) {
+  static int n = 3;
+  return n;
+}
+// A gnu_inline definition that a function uses in front of it is read at the end of the file.
+int puts(const char *);
+extern int late(void);
+static int early(void) { return late(); }
+extern __inline__ __attribute__((__gnu_inline__)) int late(void) { return puts("late"); }
+static __attribute__((__noinline__)) int after(void) { return puts("after"); }
 //--- lazy-declarations.cpp
 #include "unread.h"
 #include "late.h"

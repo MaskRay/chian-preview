@@ -1680,6 +1680,24 @@ public:
   bool isAnyBroken(Subjects about, bool is_lookup) const;
   // C: functions that are given to the client only if something uses them, in the order of the source.
   OwnedVec<Fn *> deferred;
+  // C: `num_orders` where a definition was read, which sorts `deferred` and `unit.definitions` in the order of the
+  // source. `is_reordered` says that one was appended behind one with a later place, as a header's declaration that was
+  // read late is.
+  DenseMap<const Entity *, uint32_t> definition_orders;
+  uint32_t last_order = 0;
+  bool is_reordered = false;
+  void noteOrder() {
+    is_reordered |= num_orders < last_order;
+    last_order = std::max(last_order, num_orders);
+  }
+  // Appends `e` to `unit.definitions`.
+  void addDefinition(Entity &e) {
+    if (!options.lang.isCXX()) {
+      definition_orders.try_emplace(&e, num_orders);
+      noteOrder();
+    }
+    unit.definitions.push_back(&e);
+  }
   // The lists that #pragma clang attribute made. The first one is empty.
   OwnedVec<AttributeTrees> pushed_attributes;
   // Names in #pragma weak. In C++, the pragma applies to later extern "C" declarations.

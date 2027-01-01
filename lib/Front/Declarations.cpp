@@ -2039,7 +2039,7 @@ bool Declarations::complete(Class &c) {
         u.client.first_uses.push_back(&f);
       if (as<FunctionTree>(m)->is_definition && !f.is_defaulted && !f.is_deleted) {
         if (!f.attrs.rare->asm_name.empty())
-          u.unit.definitions.push_back(&f);
+          u.addDefinition(f);
         if (Emission::isRoot(f) && !is_in_template)
           u.client.first_uses.push_back(&f);
         if (checks_members)
@@ -2868,7 +2868,7 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
   if (!u.options.lang.isCXX())
     return defineC(f, t);
   if (!f.is_inline || !f.attrs.rare->asm_name.empty())
-    u.unit.definitions.push_back(&f);
+    u.addDefinition(f);
   if (!f.is_inline && !(f.attrs.is_target && f.linkage == Linkage::Internal)) {
     if (checkBody(f) && u.emission.isEmittedAtOnce(f))
       emit(f);
@@ -2895,7 +2895,7 @@ void Declarations::defineC(Fn &f, const FunctionTree &t) {
     delete std::exchange(f.body, nullptr);
     f.checked = State::Unknown;
   } else {
-    u.unit.definitions.push_back(&f);
+    u.addDefinition(f);
   }
   // Most of the many functions for single instructions are not used.
   const bool waits =
@@ -2906,6 +2906,9 @@ void Declarations::defineC(Fn &f, const FunctionTree &t) {
   f.is_available_externally = u.emission.isInlineOnly(f);
   if (waits || !u.emission.isEmittedAtOnce(f)) {
     f.is_deferred = true;
+    // A definition that replaces one of gnu_inline has its own place.
+    u.definition_orders[&f] = u.num_orders;
+    u.noteOrder();
     u.deferred.push(&f);
     return;
   }
@@ -2925,13 +2928,13 @@ void Declarations::defineC(Var &v, const VariableTree &t) {
     if (!initialize(v))
       return;
     v.is_defined = true, v.is_tentative = false;
-    u.unit.definitions.push_back(&v);
+    u.addDefinition(v);
   } else if (t.specifiers->storage == Storage::Extern || !v.attrs.rare->alias.empty()) {
     if (!v.attrs.rare->alias.empty())
-      u.unit.definitions.push_back(&v);
+      u.addDefinition(v);
   } else if (!v.is_defined) {
     v.is_defined = v.is_tentative = true;
-    u.unit.definitions.push_back(&v);
+    u.addDefinition(v);
   }
 }
 
@@ -2942,7 +2945,7 @@ void Declarations::define(Var &v, const VariableTree &t) {
   if (!has_init) {
     if (t.specifiers->storage == Storage::Extern || !v.attrs.rare->alias.empty()) {
       if (!v.attrs.rare->alias.empty())
-        u.unit.definitions.push_back(&v);
+        u.addDefinition(v);
       return;
     }
     // "template <> int F<char>::n;" only declares.
@@ -2953,7 +2956,7 @@ void Declarations::define(Var &v, const VariableTree &t) {
       if (!v.is_inline) {
         v.is_defined = true;
         if (initialize(v))
-          u.unit.definitions.push_back(&v);
+          u.addDefinition(v);
       } else if (v.is_used) {
         u.client.first_uses.push_back(&v);
       }
@@ -3196,7 +3199,7 @@ void Declarations::declare(DeclTree &t) {
     if (tree.is_definition)
       return define(f, tree);
     if (!f.attrs.rare->alias.empty())
-      u.unit.definitions.push_back(&f);
+      u.addDefinition(f);
     if (hasLateOperand(tree))
       u.unchecked.push(&f);
     return;
