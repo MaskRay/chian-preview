@@ -1,5 +1,5 @@
 // Each N is an error that clang and gcc have, too.
-// RUN: seq 23 | xargs -I{} sh -c 'lamvil -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --implicit-check-not=accepted
+// RUN: seq 25 | xargs -I{} sh -c 'lamvil -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --implicit-check-not=accepted
 // RUN: seq 30 39 | xargs -I{} sh -c 'lamvil -x c++ -std=c++20 -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --check-prefix=CXX --implicit-check-not=accepted
 // RUN: lamvil -fsyntax-only -fno-clang %s 2>&1 | FileCheck %s --check-prefix=VALID --implicit-check-not=error:
 // RUN: lamvil -x c++ -std=c++17 -fsyntax-only -fno-clang %s 2>&1 | FileCheck %s --check-prefix=VALID --implicit-check-not=error:
@@ -94,6 +94,12 @@ int a = CALL(P);
 #if 1z
 // CHECK: c:[[@LINE-1]]:5: error: invalid number in a preprocessor condition
 #endif
+#elif N == 24
+int a = CALL(__has_include(<stddef.h>));
+// CHECK: c:[[@LINE-1]]:14: error: '__has_include' must be used within a preprocessing directive
+#elif N == 25
+int a = __has_embed(__FILE__);
+// CHECK: c:[[@LINE-1]]:9: error: '__has_embed' must be used within a preprocessing directive
 #elif N == 30
 #define and
 // CXX: c:[[@LINE-1]]:9: error: expected the name of a macro
@@ -137,6 +143,10 @@ int a = CALL(P);
 // CXX: c:[[@LINE-1]]:1: error: #error a suffix of C++
 #endif
 #elif !defined(N)
+#define HAS(x) __has_include(x)
+#if !HAS(__FILE__) || !defined __has_embed
+#error
+#endif
 #if (1 ? 2, 3 : 4) != 3 || 1ull - 2 < 0 || 1LLU - 2 < 0 || 1Lu - 2 < 0
 #error
 #endif

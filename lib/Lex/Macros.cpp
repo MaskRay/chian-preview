@@ -463,6 +463,10 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
     if (!t.is(k))
       fail(at.loc, std::string("expected '") + spelling(k) + "' after " + std::string(at.ident->name));
   };
+  if ((kind == HasInclude || kind == HasIncludeNext || kind == HasEmbed) && !lexer->in_directive) {
+    fail(at.loc, "'" + std::string(at.ident->name) + "' must be used within a preprocessing directive");
+    return true;
+  }
   next(t);
   // "#ifdef __has_builtin" does not come here, but "defined __has_builtin && ..." after a macro may.
   expect(Tok::LParen);
