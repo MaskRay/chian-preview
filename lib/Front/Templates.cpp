@@ -1425,7 +1425,7 @@ bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualTyp
     return true;
   const bool is_injected_name = std::exchange(a.is_injected_name, false);
   if (p.kind == TemplateParam::Type)
-    return a.kind == TemplateArg::Type;
+    return a.kind == TemplateArg::Type && canBeTypeArgument(a.type);
   if (p.kind == TemplateParam::Template) {
     if (is_injected_name && a.type->isRecord() && a.type->record->instance && a.type->record->instance->from)
       a = TemplateArg::ofTemplate(a.type->record->instance->from);
@@ -1736,7 +1736,10 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
     if (cx.failed())
       return false;
     if (p.kind == TemplateParam::Type)
-      return cx.failTo(loc, "template argument for template type parameter must be a type");
+      return cx.failTo(loc,
+                       a.kind == TemplateArg::Type
+                           ? "variably modified type '" + u.print(a.type) + "' cannot be used as a template argument"
+                           : "template argument for template type parameter must be a type");
     if (p.kind == TemplateParam::Template)
       return cx.failTo(loc, "template argument for template template parameter must be a class template or type alias "
                             "template");

@@ -114,9 +114,9 @@ static bool hasNonDeduced(QualType t) {
 // Types
 //===----------------------------------------------------------------------===//
 
-// The parameter is `a`. Returns false if it is something else already.
+// The parameter is `a`. Returns false if it is something else already or cannot be a template argument.
 bool Deducer::set(unsigned index, const TemplateArg &a) {
-  if (index >= params.size())
+  if (index >= params.size() || (a.kind == TemplateArg::Type && !canBeTypeArgument(a.type)))
     return false;
   TemplateArg *slot = &slots[index].arg;
   if (params[index].is_pack) {

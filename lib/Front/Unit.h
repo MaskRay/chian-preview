@@ -152,6 +152,9 @@ struct Class : Record {
   int32_t pack_index = -1;
 };
 
+// [temp.arg.type]: GNU variable length arrays and types made from them are no template arguments.
+inline bool canBeTypeArgument(QualType t) { return !isVariablyModified(t->isReference() ? t.element() : t); }
+
 inline bool isInOpenClass(const Function *f) { return f && f->parent && as<Class>(f->parent)->is_open; }
 
 struct Fn : Function {
