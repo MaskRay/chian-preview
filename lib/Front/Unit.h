@@ -789,7 +789,8 @@ struct Declarations : Part {
   bool isSameTag(QualType a, QualType b, bool is_anonymous);
   // Computes the type and the parameters. A deduced return type needs result().
   bool typed(Fn &f);
-  bool typed(Var &v);
+  // `is_quiet`: the use of a specialization of a variable template that needs the type reports no errors.
+  bool typed(Var &v, bool is_quiet = true);
   bool typed(Alias &a);
   bool typed(Tmpl &t);
   // Creates the body, also of an implicit function. False if there is no definition or it has an error. `is_pattern`:

@@ -163,3 +163,13 @@ struct QualifiedParameter { void f(int() &&); }; // expected-error {{non-member 
 template <class T> void unqualified_parameter(T);
 template <class T> using WithParameter = void(T);
 WithParameter<ConstFunction> *with_parameter = &unqualified_parameter<ConstFunction>;
+
+// An array without elements is an extension that only substitution in an immediate context refuses.
+template <class T, int N> using ArrayOf = T[N];
+template <int N> int elements[N]; // expected-error {{array with a negative size}}
+template <class... T> ArrayOf<int, sizeof...(T)> as_many;
+template <int N> int only_required[N];
+template <int N> concept HasElements = requires { only_required<N>; };
+int *no_elements = elements<0>, *none = as_many<>;
+int *negative = elements<-1>; // expected-note {{in instantiation of}}
+static_assert(HasElements<1> && !HasElements<0>);

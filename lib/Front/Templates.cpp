@@ -2268,7 +2268,7 @@ Var *Templates::variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
   u.setRequest(v->request, loc);
   // Its initializer can name it.
   t.instances[{known}] = v;
-  if (!u.decls.typed(*v)) {
+  if (!u.decls.typed(*v, cx.errors->isQuiet())) {
     t.instances.erase({known});
     return cx.failed() || u.hasErrors() ? (cx.errors->silence(), nullptr)
                                         : (cx.fail(loc, "the type of the variable has an error"), nullptr);

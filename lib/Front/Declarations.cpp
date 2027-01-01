@@ -1177,14 +1177,14 @@ bool Declarations::typed(Fn &f) {
   return true;
 }
 
-bool Declarations::typed(Var &v) {
+bool Declarations::typed(Var &v, bool is_quiet) {
   if (v.typed == State::Known || !v.tree)
     return v.typed = State::Known, true;
   if (v.typed != State::Unknown)
     return false;
   v.typed = State::InProgress;
   Errors quiet(u);
-  Errors &errors = v.instance && v.instance->from ? quiet : u.loud;
+  Errors &errors = is_quiet && v.instance && v.instance->from ? quiet : u.loud;
   const VariableTree &t = *v.tree;
   const Specifiers &spec = *t.specifiers;
   Scratch scratch;
