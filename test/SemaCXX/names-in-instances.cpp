@@ -177,3 +177,31 @@ template <class T> struct B {
 };
 template struct B<bool>; // expected-note 0-9 {{}}
 } // namespace explicit_instantiations
+
+// The name behind the keyword "template" has to be that of a template, also without arguments.
+namespace template_keyword {
+struct A {
+  operator int();
+  int operator+(int);
+  template <class T> int operator-(T);
+};
+int conversion(A a) { return a.template operator int(); } // expected-error 1+{{template}}
+int plain(A a) { return a.template operator+(1); }        // expected-error {{'operator+' following the 'template' keyword does not refer to a template}}
+int qualified(A a) { return a.A::template operator+(1); } // expected-error {{'operator+' following the 'template' keyword does not refer to a template}}
+int generic(A a) { return a.template operator-(1); }
+template <class T> int dependent(T t) {
+  return t.template operator+(1); // expected-error {{'operator+' following the 'template' keyword does not refer to a template}}
+}
+template int dependent(A); // expected-note {{requested here}}
+// The keyword belongs to the class.
+template <class T> struct B { int f(); int operator+(int); template <class U> int g(); ~B(); };
+struct D : B<int> {};
+int of_class(D d) { return d.template B<int>::f() + d.template B<int>::operator+(1); }
+template <class T> struct E : B<T> {
+  int h() { return this->template B<T>::f() + this->template B<T>::operator+(1); }
+  int i() { return this->template B<T>::template g<int>(); }
+};
+template struct E<int>;
+template <class T> void destroy(B<T> *b) { b->template B<T>::~B(); }
+template void destroy(B<int> *);
+} // namespace template_keyword

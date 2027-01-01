@@ -1197,6 +1197,8 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
                  ? Bad
                  : cx.follow(loc, "no member named 'operator " + u.print(to) + "' in '" + u.print(naming->type) + "'",
                              {to, naming->type}, /*is_lookup=*/true);
+    if (!u.lookup.checkTemplateKeyword(cx, n, found))
+      return Bad;
     Overloads o;
     o.decls = u.arena.copy(std::span<Decl *const>(found));
     o.naming = naming;
@@ -1221,6 +1223,8 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
       return cx.fail(loc, word() + " is not a member of class '" + u.print(type) + "'");
   if (naming && naming != &r && !isDerivedFrom(r, *naming))
     return cx.fail(loc, word() + " is not a member of class '" + u.print(type) + "'");
+  if (!u.lookup.checkTemplateKeyword(cx, n, found))
+    return Bad;
   ArgList args;
   if (n.has_args && !u.templates.explicitArgs(cx, found, n.args(), args))
     return Bad;

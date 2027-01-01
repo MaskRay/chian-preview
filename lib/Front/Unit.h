@@ -641,6 +641,8 @@ struct Lookup : Part {
   bool failScope(const Cx &cx, const NameTree &name, QualType scope);
   // Finds the declarations of a name. False after an error; to find none is an error unless `may_be_missing`.
   bool find(const Cx &cx, const NameTree &name, Found &out, bool may_be_missing = false, Class **naming = nullptr);
+  // Checks that `found`, which `name` names, has a template if `name` is written with the keyword "template".
+  bool checkTemplateKeyword(const Cx &cx, const NameTree &name, std::span<Decl *const> found);
   void byArguments(const Cx &cx, const NameTree &name, std::span<const NodeId> args, Found &out);
   void byArguments(const Cx &cx, const Identifier *id, std::span<const NodeId> args, Found &out);
   void byArguments(const Cx &cx, const Identifier *id, std::span<const NodeId> args, uint32_t order, Found &out);

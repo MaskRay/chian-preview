@@ -714,6 +714,18 @@ bool Lookup::failScope(const Cx &cx, const NameTree &n, QualType scope) {
                    "type '" + u.print(scope) + "' cannot be used prior to '::' because it has no members");
 }
 
+bool Lookup::checkTemplateKeyword(const Cx &cx, const NameTree &n, std::span<Decl *const> found) {
+  return !n.has_template_keyword ||
+         !std::ranges::all_of(found,
+                              [](Decl *d) {
+                                const DeclKind kind = targetOf(d)->kind;
+                                return kind == DeclKind::Function || kind == DeclKind::Variable ||
+                                       kind == DeclKind::Field;
+                              }) ||
+         cx.failTo(cx.loc(n.extent), "'" + u.operators.nameOf(*targetOf(found[0])) +
+                                         "' following the 'template' keyword does not refer to a template");
+}
+
 bool Lookup::find(const Cx &cx, const NameTree &n, Found &out, bool may_be_missing, Class **naming) {
   const SourceLoc loc = cx.loc(n.extent);
   const size_t before = out.size();
@@ -743,14 +755,9 @@ bool Lookup::find(const Cx &cx, const NameTree &n, Found &out, bool may_be_missi
   }
   if (cx.failed())
     return false;
-  if (n.has_template_keyword && n.has_args && out.size() != before &&
-      std::all_of(out.begin() + before, out.end(), [](Decl *d) {
-        d = targetOf(d);
-        return d->kind == DeclKind::Function || d->kind == DeclKind::Variable || d->kind == DeclKind::Field;
-      }))
-    return cx.failTo(loc,
-                     "'" + std::string(n.id->name) + "' following the 'template' keyword does not refer to a template");
-  if (out.size() != before || may_be_missing)
+  if (out.size() != before)
+    return checkTemplateKeyword(cx, n, std::span(out).subspan(before));
+  if (may_be_missing)
     return true;
   if (u.isBroken(n.id))
     return cx.followTo(loc, {});

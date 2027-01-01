@@ -560,10 +560,8 @@ NameTree *Parser::parseMemberName(const ExprTree &object, bool is_arrow) {
       Trial trial(*this);
       const size_t num_findings = findings.size();
       NameTree *n = parseName(NameUse::Expression);
-      if (n && (findings.size() == num_findings || !hasLogicalOperator(first, p)) && trial.keep()) {
-        n->has_template_keyword |= has_keyword;
+      if (n && (findings.size() == num_findings || !hasLogicalOperator(first, p)) && trial.keep())
         return n;
-      }
     }
   }
   NameTree *n = make<NameTree>(first, t);
@@ -580,10 +578,12 @@ NameTree *Parser::parseMemberName(const ExprTree &object, bool is_arrow) {
     // The class has a name that is only known in the class of the object.
     NameTree *outer = make<NameTree>(t);
     outer->id = t->ident, outer->from = scope, outer->mask = object.mask;
+    outer->has_template_keyword = has_keyword;
     next();
     if (at(Tok::Less) && !parseTemplateArgs(*outer))
       return nullptr;
     next();
+    n->has_template_keyword = accept(Tok::Template);
     n->ownRare(arena).scope = outer;
     n->extent.at = rel(t);
   }
@@ -600,11 +600,11 @@ NameTree *Parser::parseMemberName(const ExprTree &object, bool is_arrow) {
   const Token *const word = t;
   n->id = t->ident;
   next();
-  if (has_keyword && !n->scope() && !at(Tok::Less) &&
+  if (n->has_template_keyword && !at(Tok::Less) &&
       !complain(word, "a template argument list is expected after a name prefixed by the template keyword"))
     return nullptr;
   if (at(Tok::Less)) {
-    if (has_keyword) {
+    if (n->has_template_keyword) {
       if (!parseTemplateArgs(*n))
         return nullptr;
     } else if (mayBeginArgs(object, is_arrow, *n)) {
