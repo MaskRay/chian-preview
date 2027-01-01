@@ -302,10 +302,19 @@ NodeId Expressions::literalOperator(const Cx &cx, const ExprTree &e, std::string
   SmallVector<Decl *> found;
   if (anyBad(args[0]) || !literalOperators(cx, e, found))
     return Bad;
+  const bool is_string = args.size() == 2;
+  // [lex.ext]: the parameter has the type of the character.
+  const QualType character = is_string ? QualType() : cx.typeOf(args[0]).unqualified();
+  if (character)
+    erase_if(found, [&](Decl *d) {
+      const Function *f = d->kind == DeclKind::Function ? u.overloading.signatureOf(*d) : nullptr;
+      const QualType p = f && !f->type->params.empty() ? f->type->params[0] : QualType();
+      return p && !u.overloading.isSame(p.unqualified(), character) &&
+             !(p->kind == TypeKind::Char && character->kind == TypeKind::UChar);
+    });
   if (found.empty())
     return cx.follow(loc, "no matching literal operator for a literal with the suffix '" + std::string(suffix) + "'",
                      {suffix});
-  const bool is_string = args.size() == 2;
   // template <A a> auto operator""_x(), if A can be made of the string.
   if (is_string)
     for (Decl *d : found) {

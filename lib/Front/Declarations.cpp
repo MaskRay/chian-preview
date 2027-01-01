@@ -2798,7 +2798,11 @@ bool Declarations::initialize(Var &v) {
   }
   v.init = value, v.body = &globals;
   v.initialized = State::Known;
-  if ((v.is_constexpr || spec.is_constinit) && !u.constants.checkConstant(cx, v))
+  // `constinit` can be at another declaration of the variable.
+  bool is_constinit = spec.is_constinit;
+  for (const VariableTree *d = v.tree; d; d = d->next_declaration())
+    is_constinit |= d->specifiers->is_constinit;
+  if ((v.is_constexpr || is_constinit) && !u.constants.checkConstant(cx, v))
     return fail();
   if (is_in_class && !v.is_inline && !v.is_constexpr && type->isInteger() && !u.constants.checkInClass(cx, v))
     return fail();

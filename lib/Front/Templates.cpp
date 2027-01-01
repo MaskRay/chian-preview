@@ -1053,6 +1053,11 @@ bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, Templat
         return cx.failTo(loc, "conversion from '" + u.print(from) + "' to '" + u.print(known) +
                                   "' is not allowed in a converted constant expression");
     }
+    // A null pointer constant that is an integer.
+    if ((known->isPointer() || known->isMemberPointer() || known->kind == TypeKind::NullPtr) &&
+        cx.typeOf(e)->isInteger())
+      return cx.failTo(loc, "conversion from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(known) +
+                                "' is not allowed in a converted constant expression");
     if (known->isInteger() && cx.typeOf(e)->isRecord())
       if (const Conversion c = u.overloading.userConversion(cx, e, known, /*with_explicit=*/false);
           c.function && !c.is_ambiguous && c.function->function_kind == FunctionKind::Conversion &&
@@ -2778,7 +2783,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     const Record *const of = i.from ? nullptr : classAround(c.scope);
     u.setRequest(c.request, loc);
     if (!u.decls.complete(c))
-      return i.is_extern || cx.failed() ? !cx.failed()
+      return cx.failed() ? false
              : of ? cx.failTo(cx.base[tree.extent.first].loc, "explicit instantiation of undefined member class '" +
                                                                   std::string(c.name->name) + "' of class template '" +
                                                                   u.print(of->type) + "'")

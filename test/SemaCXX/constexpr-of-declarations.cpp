@@ -100,3 +100,10 @@ struct S {
 template <class T> constexpr T dep(T x) { return x; }
 void use_dep() { (void)dep(NL{}); }
 } // namespace literal_types
+// `constinit` at another declaration.
+int run_time();
+extern constinit int declared;
+int declared = run_time(); // expected-error {{variable does not have a constant initializer}}
+struct Static { static constinit int good, bad; };
+int Static::good = 3;
+int Static::bad = run_time(); // expected-error {{variable does not have a constant initializer}}
