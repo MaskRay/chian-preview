@@ -358,11 +358,17 @@ void Lookup::add(const Cx &cx, Symbol *newest, Class *in, Found &out, bool with_
     return addOnce(out, entityOf(cx, *newest, in));
   // A class or enumeration with the name of a function or an object is hidden by that.
   bool has_function = false, has_object = false;
-  for (const Symbol *s = newest; s && !has_function; s = s->prev)
+  for (Symbol *s = newest; s && !has_function; s = s->prev)
     if (with_hidden || !s->is_hidden) {
       has_function = isFunctionLike(*s);
       has_object |=
           s->kind == SymbolKind::Field || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Enumerator;
+      // using A::b; struct b {};
+      if (s->kind == SymbolKind::Using && isTag(*newest)) {
+        Found named;
+        addImport(cx, *s, in, named);
+        has_object |= !named.empty() && !isTypeDecl(named[0]);
+      }
     }
   Found own;
   const bool is_constructor = newest && newest->name == id_ctor;

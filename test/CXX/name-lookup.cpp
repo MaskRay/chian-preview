@@ -266,7 +266,17 @@ template <class D> int outside::S::own(D) { return sizeof(D) * 10 + sizeof(E); }
 template <class D> struct outside::S::Later { D d = 7; };
 template <class D> int outside::inlined(D d) { return sizeof(D) + d; }
 
+// The functions and objects that a using-declaration names hide a class that is declared after it.
+namespace hidden_by_using {
+struct A { int f(double) { return 1; } template <class T> static int t(T) { return 2; } int o = 3; };
+struct B : A { using A::f; struct f {}; using A::t; enum t {}; using A::o; struct o {}; };
+template <class T> struct C : T { using T::f; struct f {}; int run() { return f(1) + this->f(2); } };
+template <class T> int use() { return T().f(1) * 10 + T().o; }
+int run() { B b; struct B::f c; (void)c; return b.f(1) * 1000 + b.t<int>(1) * 100 + b.o * 10 + C<A>().run() + use<B>() * 10000; }
+} // namespace hidden_by_using
+
 int main() {
+  printf("hidden_by_using %d\n", hidden_by_using::run());
   printf("blocks %d\n", blocks::run());
   printf("externs %d\n", externs::run());
   printf("types %d\n", types::run());
