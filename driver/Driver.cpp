@@ -209,7 +209,7 @@ static bool isSource(std::string_view file) {
 // Whether the chain would drop or ignore what `arg` asks for.
 static bool isClangOnly(std::string_view arg) {
   // The objects from C say so without it, and clang assembles the other sources.
-  if (isOneOf(arg, {"-Wa,--noexecstack", "-mcmodel=small"}))
+  if (isOneOf(arg, {"-Wa,--noexecstack", "-mcmodel=small", "-gz=none"}))
     return false;
   return startsWithOneOf(arg, {"-fsanitize",
                                "-flto",

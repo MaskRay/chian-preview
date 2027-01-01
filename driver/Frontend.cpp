@@ -107,7 +107,8 @@ static bool isIgnored(std::string_view arg) {
                             "-fspell-checking-limit=",
                             "-finline-limit=",
                             "-fmax-errors=",
-                            "-fbracket-depth="}))
+                            "-fbracket-depth=",
+                            "-fconstexpr-depth="}))
     return true;
   static constexpr std::string_view names[] = {
       "-c",
@@ -229,6 +230,11 @@ static bool isIgnored(std::string_view arg) {
       "-fsigned-bitfields",
       "-fuse-cxa-atexit",
       "-integrated-as",
+      "-no-canonical-prefixes",
+      "-funique-section-names",
+      "-fno-debug-types-section",
+      "-fno-split-machine-functions",
+      "-fno-whole-program-vtables",
       "-mcmodel=small",
       "-mfpmath=sse",
       "-mharden-sls=none",
