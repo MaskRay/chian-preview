@@ -634,6 +634,7 @@ bool Deducer::matchOperand(QualType p, NodeId e) {
     SmallVector<Decl *> decls;
     u->overloading.collectOverloads(o.decls, decls);
     std::optional<Deducer> best;
+    QualType best_type;
     // f<int> may lack arguments.
     bool is_open = false;
     for (Decl *d : decls) {
@@ -652,9 +653,11 @@ bool Deducer::matchOperand(QualType p, NodeId e) {
       if (!f || !u->decls.typed(*f) || (is_template && !u->deduction.satisfiesConstraints(*f)) ||
           !u->decls.result(*f, *cx, n.loc) || !match_from(own, type_of(*f), !is_address))
         continue;
-      if (best)
+      // [temp.deduct.call]/6: functions of the same type give the same result.
+      const QualType type = type_of(*f);
+      if (best && type != best_type)
         return true;
-      best = std::move(own);
+      best = std::move(own), best_type = type;
     }
     if (best)
       *this = std::move(*best);

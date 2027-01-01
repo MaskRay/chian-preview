@@ -538,3 +538,12 @@ struct S {
 };
 auto r = static_cast<int (S::*)(int, int)>(&S::f); // expected-error {{address of overloaded function 'f'}}
 } // namespace ambiguous_targets
+
+// The functions of an overload set can have the same type, so that a parameter is deduced from it.
+namespace same_types {
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> constexpr int f(T) { return 1; }
+template <Small T> constexpr int f(T) { return 2; }
+template <class R, class A> constexpr int g(R (*p)(A)) { return p(0); }
+static_assert(g(f<int>) == 2 && g(f<long>) == 1);
+} // namespace same_types
