@@ -8,6 +8,9 @@
 // RUN: lamvil++ -std=c++14 -w %t.crlf.cpp -o %t.crlf && %t.crlf
 // What depends on the standard, and what no standard has.
 // With trigraphs, those in a line comment still change nothing (why??) ??=
+/* Nor do those in other comments (why???), "also if the comment ends
+   lines later ??= ??( */
+const char *raw_trigraphs = R"x(??=)x";
 extern "C" int printf(const char *, ...);
 #define SHOW(x) printf("%s: %d\n", #x, int(x))
 

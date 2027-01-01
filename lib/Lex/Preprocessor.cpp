@@ -64,23 +64,24 @@ void Preprocessor::enterFile(SourceText *file, SourceLoc included_at) {
   if (options.lang.gnu || options.is_preprocessed || options.lang.standard == LangOptions::C23 ||
       options.lang.standard >= LangOptions::CXX17)
     return;
-  for (const char *p = file->begin; (p = static_cast<const char *>(memmem(p, file->end - p, "?\?", 2))); ++p) {
-    if (!p[2] || !strchr("=/'()!<>-", p[2]))
-      continue;
-    // In a // comment only ??/ can change something, by splicing lines. A line with quotes or the end of a comment is
-    // taken to be code.
-    const char *line = p;
-    while (line != file->begin && line[-1] != '\n')
-      --line;
-    // A backslash splices the line in front with this one also if white space follows it.
-    const char *end = line == file->begin ? line : line - 1;
-    while (end != file->begin && strchr(" \t\r\f\v", end[-1]))
-      --end;
-    const std::string_view before(line, p);
-    if (p[2] != '/' && before.find("//") != before.npos && before.find_first_of("\"'") == before.npos &&
-        before.find("*/") == before.npos && (end == file->begin || end[-1] != '\\'))
-      continue;
-    return diags.unsupported(lexer->loc(p), "a trigraph");
+  auto trigraph = [](const char *p, const char *end) -> const char * {
+    while ((p = static_cast<const char *>(memmem(p, end - p, "?\?", 2))) && (!p[2] || !strchr("=/'()!<>-", p[2])))
+      ++p;
+    return p;
+  };
+  const char *const first = trigraph(file->begin, file->end);
+  for (const char *p = first; p; p = trigraph(p + 1, file->end))
+    if (p[2] == '/')
+      return diags.unsupported(lexer->loc(p), "a trigraph");
+  // Others change nothing in comments and raw string literals.
+  Lexer tokens = *lexer;
+  Token t = {};
+  for (bool is_end = !first; !is_end; is_end = t.is(Tok::Eof)) {
+    tokens.lex(t);
+    const std::string_view text = t.is(Tok::Question) ? std::string_view(t.text, 2) : textOf(t);
+    if ((t.is(Tok::Question) || t.is(Tok::String) || t.is(Tok::Char)) && trigraph(text.begin(), text.end()) &&
+        !text.substr(0, text.find('"')).ends_with('R'))
+      return diags.unsupported(t.loc, "a trigraph");
   }
 }
 
