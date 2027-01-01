@@ -61,4 +61,6 @@ std::string_view textOf(const Token &t);
 // If a line is joined at the backslash `p`: the start of the next line, else null.
 const char *spliceEnd(const char *p);
 bool isIdentifierBody(char c);
+// Whether it is the suffix of a _BitInt: wb, or __wb in C++, with at most one u before, in or behind it.
+bool isBitIntSuffix(std::string_view suffix, bool is_cxx);
 } // namespace lamvil

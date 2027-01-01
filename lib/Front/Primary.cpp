@@ -135,16 +135,10 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     value = value * base + digit;
     is_too_large |= value >> 64 != 0;
   }
-  std::string own_suffix = text.substr(end);
-  std::erase_if(own_suffix, [](char c) { return c == 'u' || c == 'U'; });
-  // 5wb, or 5__wb in C++.
-  std::string_view bit_int_suffix = own_suffix;
-  if (u.options.lang.isCXX())
-    bit_int_suffix = bit_int_suffix.starts_with("__") ? bit_int_suffix.substr(2) : "";
-  if (bit_int_suffix == "wb" || bit_int_suffix == "WB") {
+  if (isBitIntSuffix(std::string_view(text).substr(end), u.options.lang.isCXX())) {
     if (is_too_large)
       return cx.unsupported(loc, "'_BitInt' literal of more than 64 bits");
-    const bool is_unsigned = own_suffix.size() != text.size() - end;
+    const bool is_unsigned = text.find_first_of("uU", end) != text.npos;
     const unsigned width = std::bit_width(uint64_t(value)) + !is_unsigned;
     return u.nodes.literal(cx, value, u.types.bitInt(std::max(width, is_unsigned ? 1u : 2u), is_unsigned), loc);
   }

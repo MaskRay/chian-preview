@@ -39,6 +39,11 @@ static_assert(HasBitInt<short> && !HasBitInt<char>);
 int overloaded(int) { return 1; }
 int overloaded(...) { return 2; }
 
+#if 3__wb - 4__uwb < 0 || 3u__WB - 4 < 0 || 3__wbU - 4 < 0
+#error
+#endif
+static_assert(same<decltype(3__uwb), unsigned _BitInt(2)> && same<decltype(3u__WB), decltype(3__wbU)>);
+
 #ifdef ERR
 // ERR: error: signed _BitInt must have a bit size of at least 2
 _BitInt(1) one;
@@ -50,6 +55,8 @@ enum E : _BitInt(8) {};
 _BitInt(9) narrowed{300};
 // ERR: error: 1st argument must be a scalar unsigned integer type (was '_BitInt(9)')
 int count = __builtin_popcountg(_BitInt(9)(1));
+// ERR: error: {{.*}}suffix
+auto two_u = 3uu__wb;
 #endif
 
 #ifdef COMPLEX

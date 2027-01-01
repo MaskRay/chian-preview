@@ -61,6 +61,26 @@ const char *skipIdentifier(const char *p) {
 
 bool isIdentifierBody(char c) { return is(c, Letter | Digit); }
 
+bool isBitIntSuffix(std::string_view suffix, bool is_cxx) {
+  unsigned num_u = 0;
+  auto skip_u = [&] {
+    if (!suffix.empty() && (suffix[0] | 32) == 'u')
+      suffix.remove_prefix(1), ++num_u;
+  };
+  skip_u();
+  if (is_cxx) {
+    if (!suffix.starts_with("__"))
+      return false;
+    suffix.remove_prefix(2);
+    skip_u();
+  }
+  if (!suffix.starts_with("wb") && !suffix.starts_with("WB"))
+    return false;
+  suffix.remove_prefix(2);
+  skip_u();
+  return suffix.empty() && num_u <= 1;
+}
+
 const char *spliceEnd(const char *p) {
   assert(*p == '\\');
   ++p;
