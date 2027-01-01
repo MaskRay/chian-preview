@@ -174,13 +174,6 @@ void Statements::nameParameters(const Cx &cx, const Fn &f, const FunctionTree &t
   }
 }
 
-static std::string ordinal(size_t n) {
-  const char *s = "th";
-  if (n % 100 < 11 || n % 100 > 13)
-    s = n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-  return std::to_string(n) + s;
-}
-
 NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
   BodyState &state = *cx.state;
   const StmtTree &body = *tree.body;
@@ -215,7 +208,7 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
     } else if (check_literal && is_non_literal(p->type)) {
       cx.fail(p->loc, std::string(kind_word) +
                           (f.function_kind == FunctionKind::Constructor ? " constructor's " : " function's ") +
-                          ordinal(i + 1) + " parameter type '" + u.print(p->type) + "' is not a literal type");
+                          ordinal(i) + " parameter type '" + u.print(p->type) + "' is not a literal type");
       is_valid = false;
       if (!cx.errors->goOn())
         return Bad;

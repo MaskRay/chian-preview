@@ -402,8 +402,33 @@ NodeId Initialization::convertByFunction(const Cx &cx, NodeId e, const Conversio
   return applyStandard(cx, value, type, loc);
 }
 
+// What differs in the types of two pointers to functions or to members, or a function: ": different return type ...".
+static std::string functionMismatch(Unit &u, QualType to, QualType from) {
+  auto pair = [&](QualType a, QualType b) { return " ('" + u.print(a) + "' vs '" + u.print(b) + "')"; };
+  if (to->isMemberPointer() && from->isMemberPointer() && !u.overloading.isSame(to->params[0], from->params[0]))
+    return ": different classes" + pair(to->params[0], from->params[0]);
+  for (QualType *t : {&to, &from})
+    if ((*t)->isPointer() || (*t)->isMemberPointer())
+      *t = t->element();
+  if (!to->isFunction() || !from->isFunction() || to->is_variadic != from->is_variadic)
+    return "";
+  if (to->params.size() != from->params.size())
+    return ": different number of parameters (" + std::to_string(to->params.size()) + " vs " +
+           std::to_string(from->params.size()) + ")";
+  for (size_t i = 0; i != to->params.size(); ++i)
+    if (!u.overloading.isSame(to->params[i], from->params[i]))
+      return ": type mismatch at " + ordinal(i) + " parameter" + pair(to->params[i], from->params[i]);
+  if (!u.overloading.isSame(to.element(), from.element()))
+    return ": different return type" + pair(to.element(), from.element());
+  if (to->method_quals != from->method_quals) {
+    auto text = [](unsigned quals) { return quals ? "'" + qualifiersOf(quals, 0) + "'" : std::string("unqualified"); };
+    return ": different qualifiers (" + text(to->method_quals) + " vs " + text(from->method_quals) + ")";
+  }
+  return to.isNoexcept() && !from.isNoexcept() ? ": different exception specifications" : "";
+}
+
 std::string Initialization::conversionProblem(const Cx &cx, const char *what, QualType type, NodeId e) {
-  const QualType from = cx.typeOf(e);
+  const QualType from = u.overloading.shownType(cx, e);
   const std::string to_type = "'" + u.print(type) + "'", from_type = "'" + u.print(from) + "'";
   enum { Assign, Initialize, Pass, Return, Other } use = Other;
   const std::string_view w = what;
@@ -436,6 +461,12 @@ std::string Initialization::conversionProblem(const Cx &cx, const char *what, Qu
     return start + "passing " + from_type + " to parameter of " + kind + "type " + to_type;
   if (is_c && use == Return)
     return start + "returning " + from_type + " from a function with " + kind + "result type " + to_type;
+  if (from->kind == TypeKind::Overload && (type->isPointer() || type->isMemberPointer()) &&
+      type.element()->isFunction() && !u.overloading.overloadsOf(cx, e).decls.empty())
+    return "address of overloaded function '" + std::string(u.overloading.overloadsOf(cx, e).decls[0]->name->name) +
+           "' does not match required type '" + u.print(type.element()) + "'";
+  const std::string mismatch = is_c ? "" : functionMismatch(u, type, from);
+  const bool is_lvalue = cx.node(e).isLValue() || (from->isFunction() && cx.typeOf(e)->kind == TypeKind::Overload);
   if (use != Assign) {
     if (type->isRecord() || from->isRecord())
       return use == Return ? "no viable conversion from returned value of type " + from_type +
@@ -443,11 +474,12 @@ std::string Initialization::conversionProblem(const Cx &cx, const char *what, Qu
                            : "no viable conversion from " + from_type + " to " + to_type;
     const char *const object = use == Initialize ? "a variable" : use == Pass ? "a parameter" : "return object";
     return std::string("cannot initialize ") + object + " of type " + to_type + " with an " +
-           (cx.node(e).isLValue() ? "lvalue" : "rvalue") + " of type " + from_type;
+           (is_lvalue ? "lvalue" : "rvalue") + " of type " + from_type + mismatch;
   }
   if (to_pointer && from_pointer && u.overloading.isSameUnqualified(type.element(), from.element()))
     return "assigning to " + to_type + " from " + from_type + " discards qualifiers";
-  return start + "assigning to " + to_type + " from " + kind + (problem ? "" : "type ") + from_type;
+  return problem ? start + "assigning to " + to_type + " from " + from_type
+                 : "assigning to " + to_type + " from incompatible type " + from_type + mismatch;
 }
 
 NodeId Initialization::noConversion(const Cx &cx, NodeId e, QualType type, const char *what, SourceLoc loc) {
@@ -535,8 +567,8 @@ NodeId Initialization::copyClass(const Cx &cx, QualType type, NodeId e, SourceLo
 }
 
 NodeId Initialization::failToBind(const Cx &cx, QualType type, NodeId e, SourceLoc loc) {
-  const QualType target = type.element(), from = cx.typeOf(e);
-  const bool is_lvalue = cx.node(e).isLValue() && !cx.node(e).isXValue();
+  const QualType target = type.element(), from = u.overloading.shownType(cx, e);
+  const bool is_lvalue = (cx.node(e).isLValue() && !cx.node(e).isXValue()) || from->isFunction();
   const bool is_related = u.overloading.isReferenceRelated(target, from);
   const std::string to = "reference to type '" + u.print(target) + "' ", what = " of type '" + u.print(from) + "'";
   if (type->isLValueReference() && (!Classes::isTopConst(target) || target.isVolatile())) {

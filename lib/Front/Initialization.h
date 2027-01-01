@@ -3,6 +3,9 @@
 #pragma once
 
 namespace lamvil::front {
+// "1st" for 0.
+std::string ordinal(size_t i);
+
 // Overloading.cpp: implicit conversions and overload resolution
 struct Overloading : Part {
   using Part::Part;
@@ -36,6 +39,8 @@ struct Overloading : Part {
   bool checkAddress(const Cx &cx, const Function &f, NodeId e, SourceLoc loc);
   // The only function of an overloaded name, or null.
   Function *onlyFunction(const Cx &cx, NodeId e);
+  // The type of `e` for an error: of a name with a single function, the type of that.
+  QualType shownType(const Cx &cx, NodeId e);
   StandardConversion standardConversion(const Cx &cx, NodeId e, QualType to);
   bool isReferenceRelated(QualType to, QualType from);
   bool isReferenceCompatible(QualType to, QualType from);

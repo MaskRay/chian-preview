@@ -372,6 +372,15 @@ Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
   return only;
 }
 
+QualType Overloading::shownType(const Cx &cx, NodeId e) {
+  const QualType type = cx.typeOf(e);
+  const Function *const f = type->kind == TypeKind::Overload && !cx.errors->isQuiet() ? onlyFunction(cx, e) : nullptr;
+  if (!f || !(cx.node(e).extra & AddressTaken))
+    return f ? f->type : type;
+  return f->parent && !f->is_static_member ? u.types.memberPointerTo(f->type, f->parent->type)
+                                           : u.types.pointerTo(f->type);
+}
+
 StandardConversion Overloading::standardConversion(const Cx &cx, NodeId e, QualType to) {
   const Node n = cx.node(e);
   QualType from = n.type;
@@ -1349,15 +1358,14 @@ void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Dec
 static constexpr Conversion without_object = {.kind = Conversion::Standard,
                                               .standard = {.rank = StandardConversion::Exact, .is_plain_object = true}};
 
-// "1st" for 0.
-static std::string ordinal(size_t i) {
+std::string ordinal(size_t i) {
   const size_t n = i + 1, last = n / 10 % 10 == 1 ? 0 : n % 10;
   return std::to_string(n) + (last == 1 ? "st" : last == 2 ? "nd" : last == 3 ? "rd" : "th");
 }
 
 void Overloading::rejectConversion(const Cx &cx, NodeId arg, QualType to, size_t i) {
   u.reject(false, [&] {
-    return "no known conversion from '" + u.print(cx.typeOf(arg)) + "' to '" + u.print(to) + "' for " + ordinal(i) +
+    return "no known conversion from '" + u.print(shownType(cx, arg)) + "' to '" + u.print(to) + "' for " + ordinal(i) +
            " argument";
   });
 }
@@ -1779,7 +1787,7 @@ void Overloading::countAsMembers(const Cx &cx, std::span<Candidate> candidates, 
 std::string Overloading::describeArguments(const Cx &cx, std::span<const NodeId> args) {
   std::string s;
   for (NodeId a : args)
-    s += (s.empty() ? "" : ", ") + u.print(cx.typeOf(a));
+    s += (s.empty() ? "" : ", ") + u.print(shownType(cx, a));
   return "(" + s + ")";
 }
 

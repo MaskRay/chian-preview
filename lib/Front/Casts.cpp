@@ -90,8 +90,8 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
     if (cx.failed())
       return Bad;
     return with_other ? NodeId::None
-                      : cx.fail(loc, "static_cast from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(type) +
-                                         "' is not allowed");
+                      : cx.fail(loc, "static_cast from '" + u.print(u.overloading.shownType(cx, e)) + "' to '" +
+                                         u.print(type) + "' is not allowed");
   };
   if (e == Bad)
     return Bad;
