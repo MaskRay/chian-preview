@@ -258,8 +258,9 @@ NodeId Operators::reinterpretCast(const Cx &cx, NodeId e, QualType type, SourceL
       (is_integer && from->isPointerLike() && sizeOf(type) >= 8) ||
       (from->canonical == type->canonical && (type->isInteger() || type->isMemberPointer())))
     return withRule(cx,
-                    type->isPointer() && from->isInteger() ? u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, e)
-                                                           : u.nodes.cast(cx, e, type, false),
+                    (type->isPointer() && from->isInteger()) || (is_integer && from->isPointerLike())
+                        ? u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, e)
+                        : u.nodes.cast(cx, e, type, false),
                     ReinterpretCast);
   if (type->isMemberPointer() && from->isMemberPointer() &&
       type.element()->isFunction() == from.element()->isFunction())
@@ -311,6 +312,9 @@ NodeId Operators::castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc) 
     if (from->isPointerLike() && type->isInteger() && !type->isBool() && sizeOf(type) < 8)
       return failSmaller(u, cx, type, loc);
     if (!type->isMemberPointer() && !from->isMemberPointer() && type->kind != TypeKind::NullPtr) {
+      // A folded (long)nullptr would be a constant expression.
+      if (from->isPointerLike() && type->isInteger() && !type->isBool())
+        return withRule(cx, u.nodes.add(cx, NodeKind::Cast, type.unqualified(), loc, value), ReinterpretCast);
       const NodeId r = u.nodes.explicitCast(cx, value, type, loc);
       if (!type->isPointer() || type.element()->isVoid())
         return r;

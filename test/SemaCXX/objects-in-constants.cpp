@@ -209,3 +209,14 @@ constexpr int inside() {
 }
 static_assert(inside() == 4);
 } // namespace temporaries_of_references
+
+// The cast of a pointer to an integer is a reinterpret_cast, also for a null pointer.
+namespace addresses_as_numbers {
+static_assert((long)nullptr == 0); // expected-error {{not an integral constant expression}}
+constexpr long zero = reinterpret_cast<long>((int *)0); // expected-error {{must be initialized by a constant expression}}
+unsigned long narrowed{(long)nullptr}; // expected-error {{cannot be narrowed}}
+template <class T> concept Converted = requires { T{(long)(void *)0}; };
+static_assert(Converted<long> && !Converted<int>);
+enum { folded = (long)nullptr + 2 };
+static_assert(folded == 2);
+} // namespace addresses_as_numbers

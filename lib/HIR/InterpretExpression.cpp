@@ -768,7 +768,8 @@ bool Interpreter::checkRule(const Node &n) {
   case AnyCast:
     return true;
   case ReinterpretCast:
-    return failIfStrict(n.loc, "a reinterpret_cast");
+    // enum { zero = (long)nullptr };
+    return is_gnu_folding || failIfStrict(n.loc, "a reinterpret_cast");
   case CastOfBits:
     return (hasOnlyBits(typeOf(n.a).element()) && hasOnlyBits(n.type.element())) ||
            failIfStrict(n.loc, "a bit_cast of a pointer or union");
