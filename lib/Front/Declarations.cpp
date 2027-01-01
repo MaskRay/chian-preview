@@ -3117,6 +3117,9 @@ void Declarations::declare(DeclTree &t) {
     u.stmts.staticAssert(own, *as<StaticAssertTree>(&t));
     return;
   }
+  case DeclTreeKind::Using:
+    checkUsing(cx, *as<UsingTree>(&t));
+    return;
   case DeclTreeKind::Asm:
     u.unit.assembler.push_back(as<AsmTree>(&t)->text);
     return;

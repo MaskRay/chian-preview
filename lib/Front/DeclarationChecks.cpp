@@ -238,17 +238,42 @@ bool Declarations::checkFunction(const Cx &cx, const Fn &f) {
 // Members
 //===----------------------------------------------------------------------===//
 
+static bool namesEnumerator(const UsingTree &t) {
+  const Symbol *target = t.symbol;
+  while (target && target->kind == SymbolKind::Using)
+    target = target->target();
+  return target && target->kind == SymbolKind::Enumerator;
+}
+
+// Checks the access to what `t` names in the class `type`.
+bool Declarations::checkUsedNames(const Cx &cx, const UsingTree &t, QualType type) {
+  Lookup::Found found;
+  return u.lookup.find(cx, *t.target, found, t.may_be_missing) && std::ranges::all_of(found, [&](const Decl *d) {
+           return u.operators.checkAccess(cx, *d, cx.loc(t.extent), type->record);
+         });
+}
+
+// Outside a class, a using-declaration can name members of classes only if they are enumerators.
+bool Declarations::checkUsing(const Cx &cx, const UsingTree &t) {
+  if (Expressions::isDependent(cx, t.target->mask))
+    return true;
+  auto check = [&](const Cx &one) {
+    QualType type;
+    return u.lookup.scopeType(one, *t.target, type) && (!type || !type->isRecord() || checkUsedNames(one, t, type));
+  };
+  return t.is_expansion ? u.exprs.expand(cx, *t.target, check) : check(cx);
+}
+
 // `type`: what the using-declaration in `c` names a member of, or null.
 bool Declarations::checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualType type) {
   const bool is_constructor = t.target->function_kind == FunctionKind::Constructor;
   const SourceLoc start = cx.base[t.target->extent.first].loc;
   if (type && !type->isRecord() && !type->isEnum() && !type->is_dependent)
     return cx.failTo(start, "type '" + u.print(type) + "' cannot be used prior to '::' because it has no members");
-  const Symbol *target = t.symbol;
-  while (target && target->kind == SymbolKind::Using)
-    target = target->target();
-  if (!type || !type->isRecord() || (target && target->kind == SymbolKind::Enumerator))
+  if (!type || !type->isRecord())
     return true;
+  if (namesEnumerator(t))
+    return c.is_open || checkUsedNames(cx, t, type);
   if (type->record == &c)
     return cx.failTo(start, "using declaration refers to its own class");
   if (!isDerivedFrom(c, *type->record))
@@ -259,18 +284,13 @@ bool Declarations::checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualTy
                                                           u.print(c.type) + "', cannot inherit constructors");
   if (is_constructor || c.is_open)
     return true;
-  const SourceLoc loc = cx.loc(t.extent);
-  Lookup::Found found;
-  if (t.target->function_kind == FunctionKind::Conversion && t.symbol) {
-    // All conversion functions have one name, and only those to the written type count.
-    Decl *const d = u.lookup.memberAt(c, *t.symbol);
-    if (!d)
-      return false;
-    found.append(as<Import>(*d).found.begin(), as<Import>(*d).found.end());
-  } else if (!u.lookup.find(cx, *t.target, found, t.may_be_missing)) {
-    return false;
-  }
-  return std::ranges::all_of(found, [&](const Decl *d) { return u.operators.checkAccess(cx, *d, loc, type->record); });
+  if (t.target->function_kind != FunctionKind::Conversion || !t.symbol)
+    return checkUsedNames(cx, t, type);
+  // All conversion functions have one name, and only those to the written type count.
+  const Decl *const d = u.lookup.memberAt(c, *t.symbol);
+  return d && std::ranges::all_of(as<Import>(*d).found, [&](const Decl *f) {
+           return u.operators.checkAccess(cx, *f, cx.loc(t.extent), type->record);
+         });
 }
 
 // The same in an instance, where two of the declarations can name different things.

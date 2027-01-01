@@ -134,6 +134,34 @@ E<Q> e; // expected-note {{requested here}}
 F<B> f; // expected-note {{requested here}}
 } // namespace using_declarations
 
+// A using-declaration can name an enumerator of any class, also outside of classes.
+namespace using_enumerators {
+struct A { enum { a, b, c }; };
+struct B : private A { using A::b; };
+struct C : B {
+  using B::a; // expected-error {{'a' is a private member of 'using_enumerators::A'}}
+  using B::b;
+};
+class P {
+  enum { p, q };
+  friend void ofFriend();
+  template <class T> friend void inTemplate();
+};
+struct D { using P::p; }; // expected-error {{'p' is a private member of 'using_enumerators::P'}}
+using P::q;               // expected-error {{'q' is a private member of 'using_enumerators::P'}}
+using B::b;
+void ofFriend() { using P::p; }
+int local() {
+  using B::c; // expected-error {{'c' is a private member of 'using_enumerators::A'}}
+  using B::b;
+  return b;
+}
+template <class T> void inTemplate() { using T::p; }
+template <class T> void noFriend() { using T::p; } // expected-error {{'p' is a private member of 'using_enumerators::P'}}
+template void inTemplate<P>();
+template void noFriend<P>(); // expected-note {{requested here}}
+} // namespace using_enumerators
+
 // In an instance, a using-declaration can name a dependent base's using-declaration.
 namespace using_chains {
 struct B { void f(); void g(); };

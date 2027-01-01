@@ -798,6 +798,8 @@ struct Declarations : Part {
   // Checks the default arguments of a function declared in a block that name local declarations. They can have errors
   // even if no call needs them.
   bool checkDefaultArguments(const Cx &cx, Fn &f);
+  // Checks the access to enumerators that a using-declaration outside a class names.
+  bool checkUsing(const Cx &cx, const UsingTree &t);
   NodeId fieldInitializer(const Cx &cx, FieldDecl &f, SourceLoc loc);
   // Returns the context for the body or a declaration of `f`.
   Cx contextOf(const Fn &f, BodyState &s, Errors &errors);
@@ -867,6 +869,7 @@ private:
   bool checkFunction(const Cx &cx, const Fn &f);
   // Checks an instance of a function template for errors that depend on the template arguments.
   bool checkInstance(const Cx &cx, const Fn &f);
+  bool checkUsedNames(const Cx &cx, const UsingTree &t, QualType type);
   bool checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualType type);
   bool checkUsingInInstance(const Cx &cx, Class &c, const UsingTree &t);
   bool checkFriendParams(const Cx &cx, const FriendTree &t);

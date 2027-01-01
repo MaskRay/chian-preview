@@ -2011,7 +2011,8 @@ bool Statements::declarations(const Cx &cx, std::span<DeclTree *const> decls, Sm
         return false;
       break;
     case DeclTreeKind::Using:
-      // Only names.
+      if (!u.decls.checkUsing(cx, *as<UsingTree>(d)))
+        return false;
       break;
     default:
       return cx.unsupported(loc, "declaration in a block"), false;
