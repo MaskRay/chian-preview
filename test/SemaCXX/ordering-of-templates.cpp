@@ -83,6 +83,15 @@ static_assert(sizeof(alone(Pack<int>())) == 1, "");
 template <class T> struct X { static const int v = 1; };
 template <template <class> class A, class T> struct X<A<T>> { static const int v = 2; };
 static_assert(X<One<int>>::v == 2 && X<Pack<int>>::v == 1, "");
+// CWG2398 is open. As P3310R6 proposes, a partial specialization that needs such a match is only used if no other one
+// matches, the primary template included. g++ uses the one of P, and finds those of Q ambiguous.
+template <template <class...> class> struct P { static const int v = 1; };
+template <template <class> class A> struct P<A> { static const int v = 2; };
+static_assert(P<One>::v == 2 && P<Pack>::v == 1, "");
+template <template <class...> class> struct Q { static const int v = 1; };
+template <template <class> class A> struct Q<A> { static const int v = 2; };
+template <template <class, class> class A> struct Q<A> { static const int v = 3; };
+static_assert(Q<One>::v == 2 && Q<Pack>::v == 1, "");
 // The primary template needs it, too.
 template <template <class> class A, class T> struct Y { static const int v = 1; };
 template <template <class> class A, class T> struct Y<A, T *> { static const int v = 2; };
