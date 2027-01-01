@@ -232,6 +232,10 @@ PACKED(CVTTPD2DQ)
 PACKED(CVTPS2PD)
 PACKED(CVTPD2PS)
 #undef PACKED
+X86OP(RCPPSr)
+X86OP(RCPPSm)
+X86OP(RSQRTPSr)
+X86OP(RSQRTPSm)
 // From elements of 16 bits on, by an immediate or the low half of a register.
 #define PACKED_SHIFT(Name) X86OP(Name##ri) X86OP(Name##rr)
 PACKED_SHIFT(PSLLW)

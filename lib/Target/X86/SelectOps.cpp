@@ -1895,6 +1895,13 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return selectPacked(op, MOpcode::PACKSSDWrr, args[0], args[1]);
   case Intrinsic::PackUSWB:
     return selectPacked(op, MOpcode::PACKUSWBrr, args[0], args[1]);
+  case Intrinsic::RcpPS:
+  case Intrinsic::RSqrtPS: {
+    bool is_mem;
+    const MOperand v = vectorOperand(args[0], is_mem);
+    return emit(at(call.kind == Intrinsic::RcpPS ? MOpcode::RCPPSr : MOpcode::RSQRTPSr, is_mem),
+                {definition(result(op)), v});
+  }
   case Intrinsic::MovMskPS:
     return emit(MOpcode::MOVMSKPSrr, {definition(result(op)), use(reg(args[0]))});
   case Intrinsic::MovMskPD:

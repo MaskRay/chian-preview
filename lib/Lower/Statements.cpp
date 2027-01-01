@@ -449,10 +449,11 @@ OpId FunctionLowering::newAsmBlock(size_t num_operands, uint32_t save_size, bool
 }
 
 // Runs an instruction whose only operand is the memory at `address`, written %0 in `text`.
-void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t size) {
+void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t size, std::vector<std::string> clobbers) {
   InlineAsm a;
   a.text = text, a.has_operands = true, a.save_size = asmSaveSize(m.target);
   a.operands.push_back({.kind = InlineAsm::Operand::Memory, .size = size});
+  a.clobbers = std::move(clobbers);
   const OpId block = newAsmBlock(1, a.save_size, true);
   storeValue(address, block, 8);
   intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());

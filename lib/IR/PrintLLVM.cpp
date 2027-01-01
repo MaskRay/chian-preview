@@ -302,6 +302,8 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
   case Intrinsic::PackSSDW:
   case Intrinsic::PackUSWB:
   case Intrinsic::MovMskPS:
+  case Intrinsic::RcpPS:
+  case Intrinsic::RSqrtPS:
   case Intrinsic::MovMskPD:
   case Intrinsic::ReturnAddress:
   case Intrinsic::Assume:

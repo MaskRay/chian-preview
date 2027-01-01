@@ -1122,6 +1122,31 @@ OpId FunctionLowering::builtin(const Node &n) {
     }
     return signs;
   }
+  case Builtin::__builtin_ia32_rcpps:
+  case Builtin::__builtin_ia32_rcpss:
+  case Builtin::__builtin_ia32_rsqrtps:
+  case Builtin::__builtin_ia32_rsqrtss: {
+    const bool is_root = id == Builtin::__builtin_ia32_rsqrtps || id == Builtin::__builtin_ia32_rsqrtss;
+    const bool is_scalar = id == Builtin::__builtin_ia32_rcpss || id == Builtin::__builtin_ia32_rsqrtss;
+    const OpId a = arg(0);
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        const OpId v = vectorPart(a, n.type, 0);
+        const OpId r = intrinsic(is_root ? Intrinsic::RSqrtPS : Intrinsic::RcpPS, *part, {v});
+        if (!is_scalar)
+          return r;
+        const OpId first = append(Opcode::ExtractElement, l.f32, 0, {r, longInteger(0)});
+        return append(Opcode::InsertElement, *part, 0, {v, first, longInteger(0)});
+      });
+    // No other instruction gives the same approximation.
+    const OpId slot = newSlot(n.type);
+    for (uint64_t i = 0; i != 4; ++i)
+      storeValue(vectorElement(a, n.type, i), pointerOffset(slot, 4 * i), 4);
+    assembly(std::string(is_root ? "rsqrtps" : "rcpps") + " %0, %%xmm0; movups %%xmm0, %0", slot, 16, {"xmm0"});
+    return makeVector(n.type, [&](uint64_t i) {
+      return is_scalar && i ? vectorElement(a, n.type, i) : loadValue(l.f32, pointerOffset(slot, 4 * i), 4);
+    });
+  }
   case Builtin::__builtin_ia32_pause:
   case Builtin::_mm_pause:
     return intrinsic(Intrinsic::Pause, l.void_type, {}, true);
