@@ -2197,7 +2197,8 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
                            t.specifiers->storage != Storage::Extern &&
                            (v.type->isReference() || (v.type->isArray() && v.type->is_unbounded));
   if (!lacks_value && (Expressions::isDependent(cx, t.type->mask) || std::ranges::any_of(t.init, is_open))) {
-    if (u.init.containsAuto(v.type))
+    // A class template that x tells the arguments of, as in "A a{x}", is as unknown as auto.
+    if (u.init.containsAuto(v.type) || (v.type->kind == TypeKind::TemplateId && v.type->args.empty()))
       v.type = u.types.get(TypeKind::Dependent);
     return !cx.is_discarded ||
            std::ranges::all_of(t.init, [&](const ExprTree *e) { return u.exprs.check(cx, *e) != Bad; });

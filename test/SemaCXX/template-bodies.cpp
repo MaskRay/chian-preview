@@ -268,3 +268,17 @@ template <class T> void g(T x) {
 void later(B);
 template void g(int); // expected-note 0+{{in instantiation of}}
 } // namespace known_operands
+
+// A condition names the variable that it declares, whose class template the dependent initializer tells.
+namespace conditions_with_deduced_classes {
+template <class T> struct Lock {
+  Lock(T &);
+  explicit operator bool() const;
+};
+template <class T> void f(T x) {
+  if (Lock a{x}) {}
+  if (Lock a = x) {}
+  while (Lock a{x}) {}
+  for (; Lock a{x};) {}
+}
+} // namespace conditions_with_deduced_classes
