@@ -779,7 +779,14 @@ std::string Templates::differenceOf(Symbol &s, TemplateTree &later, const Token 
   }
   if (later.pattern->kind == DeclTreeKind::Typedef) {
     const TypeTree &c = *as<TypedefTree>(a->tree->pattern)->type, &d = *as<TypedefTree>(later.pattern)->type;
-    const QualType old = u.type_trees.of(x, c), type = u.type_trees.of(y, d);
+    // template <int N> using F = int; template <int N> using F = F<N>; where F<N> is an alias for int.
+    auto target = [](QualType t) {
+      while (t && t->kind == TypeKind::TemplateId && as<Template>(t->decl)->template_kind == Template::Alias &&
+             t.element())
+        t = t.element();
+      return t;
+    };
+    const QualType old = target(u.type_trees.of(x, c)), type = target(u.type_trees.of(y, d));
     if (old && type && old->canonical != type->canonical && !looksSame(u, *a->tree, c.extent, later, d.extent))
       return "type alias template redefinition with different types ('" + u.print(type) + "' vs '" + u.print(old) +
              "')";

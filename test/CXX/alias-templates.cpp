@@ -218,6 +218,14 @@ static_assert(!__reference_converts_from_temporary(int &&, int &&));
 static_assert(!__reference_converts_from_temporary(int, long));
 } // namespace unevaluated
 
+// A redeclaration can name the alias itself, which stands for the same type.
+namespace redeclared {
+template <int N> using A = long;
+template <int N> using A = A<N>;
+template <int N> using A = A<N + 1>;
+static_assert(__is_same(A<1>, long));
+} // namespace redeclared
+
 int main() {
   printf("detect %d\n", detect::run());
   printf("partial %d\n", partial::run());
