@@ -665,7 +665,7 @@ bool Interpreter::arithmetic(const Node &n, QualType type, QualType result, cons
   }
   if (!foldBinary(n.kind, a, b, type, result, out))
     return fail(n.loc, n.is(NodeKind::Div) || n.is(NodeKind::Rem) ? "division by zero" : "undefined arithmetic");
-  if (out.kind == ConstantValue::Float && !is_folding && isUndefined(n.kind, b, out, type))
+  if (out.kind == ConstantValue::Float && isUndefined(n.kind, b, out, type) && !(is_folding && foldBeyondRules(n.loc)))
     return fail(n.loc, n.is(NodeKind::Div) && !SoftFloat(formatOf(type)).isNaN(b.bits)
                            ? "division by zero"
                            : "arithmetic with the result NaN");
@@ -1349,7 +1349,8 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
     return scalar(argument(n, 0), out);
   case Builtin::is_constant_evaluated:
     out = {.bits = 1};
-    return true;
+    asks_if_constant = true;
+    return !is_beyond_rules || foldBeyondRules(n.loc);
   case Builtin::constant_p: {
     // Why the operand has no value does not matter.
     const std::string outer_reason = reason;

@@ -230,3 +230,13 @@ struct Padded {
 static_assert(sizeof(Padded) == 8);
 static_assert((long)&((Members *)0)->b == 4); // expected-error {{not an integral constant expression}}
 } // namespace addresses_as_numbers
+
+// The value of `number` is computed before the instantiation at the end of the file, but it is no constant.
+namespace folded_before_instantiation {
+const double floating = 7.5;
+const int number = (int)floating;
+template <class T> void f() {
+  static_assert(sizeof(T) && number == 7); // expected-error {{not an integral constant expression}}
+}
+template void f<int>();
+} // namespace folded_before_instantiation

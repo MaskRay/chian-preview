@@ -17,12 +17,17 @@ class Interpreter::Evaluation {
   Frame *outer;
   size_t num_own;
   uint32_t num_steps, num_heap;
+  bool is_beyond_rules, asks_if_constant;
 
 public:
   Evaluation(Interpreter &i, Frame &frame)
       : i(i), outer(std::exchange(i.frame, &frame)), num_own(i.own.size()), num_steps(std::exchange(i.num_steps, 0)),
-        num_heap(std::exchange(i.num_heap, 0)) {}
-  ~Evaluation() { i.frame = outer, i.own.resize(num_own), i.num_steps = num_steps, i.num_heap = num_heap; }
+        num_heap(std::exchange(i.num_heap, 0)), is_beyond_rules(std::exchange(i.is_beyond_rules, false)),
+        asks_if_constant(std::exchange(i.asks_if_constant, false)) {}
+  ~Evaluation() {
+    i.frame = outer, i.own.resize(num_own), i.num_steps = num_steps, i.num_heap = num_heap;
+    i.is_beyond_rules = is_beyond_rules, i.asks_if_constant = asks_if_constant;
+  }
 };
 
 bool Interpreter::fail(SourceLoc loc, std::string message) {
@@ -279,6 +284,14 @@ bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc
       return fail(loc, "read of a variable that is no constant");
   } else if (is_write && o.kind == ConstantObject::String) {
     return fail(loc, "modification of a string literal");
+  }
+  if (!o.is_own && o.kind == ConstantObject::Variable && o.state == ConstantObject::Known) {
+    const auto &v = as<Variable>(*o.decl);
+    // const double d = 6.5;  int i = d;
+    const bool is_beyond =
+        is_folding && !v.is_constexpr && !v.is_temporary && !v.type->isReference() && !v.type->isInteger();
+    if ((o.is_folded || is_beyond) && !is_gnu_folding && !failIfStrict(loc, "read of a variable that is no constant"))
+      return false;
   }
   if (p.offset < 0 || uint64_t(p.offset) > o.size || size > o.size - uint64_t(p.offset))
     return fail(loc, "access outside of the bounds of an object");
@@ -684,7 +697,7 @@ ConstantObject *Interpreter::constantVariable(const Variable &v) {
   reason.clear();
   ConstantObject &o = variableObject(v);
   if (o.state == ConstantObject::Known)
-    return &o;
+    return o.is_folded && reads_const ? nullptr : &o;
   if (o.state != ConstantObject::Unknown || !evaluateVariable(o, v.loc) || o.state != ConstantObject::Known)
     return nullptr;
   return &o;
@@ -722,6 +735,7 @@ ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
       std::fill_n(o.is_set + m.offset, m.record->size, 0);
   }
   o.state = is_known ? ConstantObject::Known : ConstantObject::Failed;
+  o.is_folded = is_beyond_rules;
   if (!is_known)
     o.relocations.clear();
   return is_known ? &o : nullptr;

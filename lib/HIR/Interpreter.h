@@ -19,6 +19,8 @@ struct ConstantObject {
   bool is_own = true;
   // Heap: from new[], and from std::allocator.
   bool is_array = false, is_raw = false;
+  // Variable: set by evaluateVariable() if the initializer is no constant expression and was only folded.
+  bool is_folded = false;
   uint64_t size = 0;
   // Null for Foreign, and for a variable that was not evaluated.
   uint8_t *bytes = nullptr;
@@ -131,7 +133,13 @@ private:
   bool step(SourceLoc loc);
   // What has a value, but is no constant expression of C++.
   bool failIfStrict(SourceLoc loc, std::string message) {
-    return is_folding || !reads_const || fail(loc, std::move(message));
+    return !reads_const || (is_folding ? foldBeyondRules(loc) : fail(loc, std::move(message)));
+  }
+  // Notes that the expression is no constant expression. Returns false if the evaluation relied on the opposite:
+  // int i = std::is_constant_evaluated() + (int)const_double;
+  bool foldBeyondRules(SourceLoc loc) {
+    is_beyond_rules = true;
+    return !asks_if_constant || fail(loc, "std::is_constant_evaluated() in an expression that is no constant");
   }
   // `n`: a Cast.
   bool checkRule(const Node &n);
@@ -236,6 +244,8 @@ public:
   SourceLoc reason_loc = 0;
   // Constants of floating point and what is undefined for them, too, though the language does not say so.
   bool is_folding = false;
+  // Of the current evaluation: foldBeyondRules() was called, and is_constant_evaluated() gave true.
+  bool is_beyond_rules = false, asks_if_constant = false;
   // GNU constant folding in C++: reads non-constexpr const objects with constant initializers.
   bool is_gnu_folding = false;
   // The objects of classes that are initialized or destroyed now, from the innermost.

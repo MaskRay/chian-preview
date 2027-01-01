@@ -41,4 +41,13 @@ static_assert(&Undefined<22>::r != nullptr);
 extern template struct A<23>;
 static_assert(&A<23>::r != nullptr);
 
-int main() { printf("%x\n", sum); }
+namespace asks_if_constant {
+constexpr int ask(int i) { return __builtin_is_constant_evaluated() ? i + 100 : i; }
+// `from_floating` is no constant, though its value is known.
+const double floating = 7.5; const int from_floating = (int)floating;
+int from_literal = ask(1), from_folded = ask(from_floating), mixed = ask(1) + (int)floating;
+inline int in_inline() { static int local = ask(from_floating); return local; }
+template <class T> int in_template() { static T local = ask(from_floating); return local; }
+}
+int main() {
+  printf("%d %d %d %d %d\n", asks_if_constant::from_literal, asks_if_constant::from_folded, asks_if_constant::mixed, asks_if_constant::in_inline(), asks_if_constant::in_template<long>()); printf("%x\n", sum); }
