@@ -933,6 +933,10 @@ bool Interpreter::dynamicCast(const Node &n, ConstantValue &out) {
 
 bool Interpreter::scalar(NodeId id, ConstantValue &out) {
   const Node n = node(id);
+  // enum { offset = (long)&((S *)0)->member };
+  if (is_gnu_folding && n.type->isPointer() && Evaluator(frame->body).evaluate(id, out) &&
+      out.kind == ConstantValue::Int)
+    return true;
   switch (n.kind) {
   case NodeKind::IntConst:
     out = {.bits = n.int_value};

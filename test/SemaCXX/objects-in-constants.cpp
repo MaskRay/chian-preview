@@ -217,6 +217,16 @@ constexpr long zero = reinterpret_cast<long>((int *)0); // expected-error {{must
 unsigned long narrowed{(long)nullptr}; // expected-error {{cannot be narrowed}}
 template <class T> concept Converted = requires { T{(long)(void *)0}; };
 static_assert(Converted<long> && !Converted<int>);
-enum { folded = (long)nullptr + 2 };
-static_assert(folded == 2);
+// clang and g++ fold these, as old definitions of offsetof are in such places.
+struct Members {
+  int a, b[4];
+};
+enum { folded = (long)nullptr + 2, number = (long)(int *)8, offset = (unsigned long)&((Members *)0)->b[1] };
+static_assert(folded == 2 && number == 8 && offset == 8);
+struct Padded {
+  char padding[(unsigned long)&((Members *)0)->b];
+  int field : (long)&reinterpret_cast<const volatile char &>(((Members *)0)->b);
+};
+static_assert(sizeof(Padded) == 8);
+static_assert((long)&((Members *)0)->b == 4); // expected-error {{not an integral constant expression}}
 } // namespace addresses_as_numbers
