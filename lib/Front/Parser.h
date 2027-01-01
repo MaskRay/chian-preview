@@ -400,7 +400,6 @@ private:
   Symbol *findInLists(const Scope &s, const Identifier *id, Want want);
   // Whether a name is a type is often asked before it is read.
   const Found &lookupWord(const Token *word);
-  bool hasDefaultedOrder(ClassTree &c);
   Found lookupIn(const ScopeRef &r, const Identifier *id, Want want);
   bool namesTemplate(Symbol *s, bool only_types = false);
   bool namesType(Symbol *s);

@@ -786,15 +786,6 @@ Parser::Found Parser::findInTree(ClassTree &c, const Identifier *id, Want want, 
   return found;
 }
 
-// A defaulted operator<=> of the class or a base declares an operator==, too. True also if a using-declaration names it.
-bool Parser::hasDefaultedOrder(ClassTree &c) {
-  const Symbol *s = findInTree(c, id_spaceship, Want::Any);
-  while (s && s->kind != SymbolKind::Using &&
-         !(s->kind == SymbolKind::Function && as<FunctionTree>(s->tree)->is_defaulted))
-    s = s->prev;
-  return s;
-}
-
 Symbol *Parser::createSymbolOf(const Scope &s, const Identifier *id) {
   for (ParamTree *p : waitingParams(*as<FunctionTree>(s.owner)))
     if (p->name == id && id && !p->symbol)
@@ -842,7 +833,8 @@ Parser::Found Parser::lookup(const Identifier *id, Want want) {
       if (const Scope *const own = c.definition ? c.definition->inner : c.inner; own && !c.is_lambda) {
         if (id == id_assign)
           return {visible(newestIn(*own, id), want), nullptr, &c};
-        if (id == id_equal && !local_class && hasDefaultedOrder(c))
+        // A defaulted operator<=>, also one that is hidden here, declares an operator==.
+        if (id == id_equal && !local_class && findInTree(c, id_spaceship, Want::Any))
           local_class = &c;
       }
       // Nothing names the operator of a lambda.

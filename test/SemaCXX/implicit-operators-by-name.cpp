@@ -153,3 +153,16 @@ struct Import : Ordered {
 };
 static_assert(Import{{1}}.equals({{1}}) && !Import{{1}}.equals({{2}}));
 } // namespace using_declarations
+
+// An operator<=> that is no defaulted one hides only that of the base.
+namespace hidden_order {
+struct Base {
+  int i;
+  auto operator<=>(const Base &) const = default;
+};
+struct Derived : Base {
+  int operator<=>(const Derived &) const;
+  constexpr bool equals(const Base &o) const { return operator==(o); }
+};
+static_assert(Derived{{1}}.equals({1}) && !Derived{{1}}.equals({2}));
+} // namespace hidden_order
