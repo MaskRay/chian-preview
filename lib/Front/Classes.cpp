@@ -1737,8 +1737,6 @@ bool Classes::finishC(const Cx &cx, Class &c, std::span<Field *const> fields, co
     Field &f = *fields[i];
     f.index = i;
     const QualType type = f.type;
-    if (f.name && std::ranges::any_of(fields.first(i), [&](const Field *g) { return g->name == f.name; }))
-      return cx.failTo(f.loc, "duplicate member '" + std::string(f.name->name) + "'");
     if (f.is_bit_field && f.bit_width > widthOf(type))
       return cx.failTo(f.loc, "invalid bit-field");
     if (type->isArray() && type->is_unbounded) {

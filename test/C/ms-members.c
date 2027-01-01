@@ -37,7 +37,7 @@ struct Outer { struct None; }; // ERR: error: field has incomplete type 'struct 
 #elif ERRORS == 2
 struct Self { struct Self; }; // ERR-NEXT: error: field has incomplete type 'struct Self'
 #elif ERRORS == 3
-struct Twice { struct A; int a; }; // ERR-NEXT: error: redefinition of 'a'
+struct Twice { struct A; int a; }; // ERR-NEXT: error: duplicate member 'a'
 #elif ERRORS == 4
 void set(struct B *p) { p->t[0] = 1; } // ERR-NEXT: error: cannot assign to
 #endif

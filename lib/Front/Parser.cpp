@@ -455,9 +455,10 @@ bool Parser::checkRepeated(SymbolKind kind, const Identifier *name, const DeclTr
        (kind == SymbolKind::Variable && is_extern(*old) && tree && tree->kind == DeclTreeKind::Variable &&
         as<VariableTree>(tree)->specifiers->storage == Storage::Extern)))
     return true;
+  const bool is_field = kind == SymbolKind::Field;
   return note(tree ? &tokens[tree->base + tree->extent.at] : t,
-              "redefinition of '" + std::string(name->name) + "'" +
-                  (old->kind == kind || kind == SymbolKind::Field ? "" : " as different kind of symbol"));
+              (is_field ? "duplicate member '" : "redefinition of '") + std::string(name->name) + "'" +
+                  (old->kind == kind || is_field ? "" : " as different kind of symbol"));
 }
 
 bool Parser::checkSpecifiersInC(const Specifiers &s, const Declarator *d, const Token *first) {
