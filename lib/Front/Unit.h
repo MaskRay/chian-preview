@@ -787,6 +787,12 @@ struct Declarations : Part {
   //   template <class T> struct Ref : Result<T> {};   // Result<T> looks for T::result_type.
   //   class Op { List<Ref<Op>> children; };           // List<T> needs sizeof(T).
   void completeArguments(std::span<const TemplateArg> args);
+  // Completes the arguments of the specialization `c` of a primary template with `definition` that a member alias of it
+  // looks into. Such an argument goes first, as it can have members that need all of `c`:
+  //   template <class J> struct Iter { using value = typename J::value; static_assert(sizeof(value), "");
+  //                                    using later = int; };
+  //   template <class T> struct Json { using value = T; void set(typename Iter<Json>::later); };
+  void completeLookedInto(const Class &c, const ClassTree &definition);
   // How many classes are being completed, or their bases.
   uint32_t num_completing = 0;
   // How often something has asked to complete a class that is being completed.

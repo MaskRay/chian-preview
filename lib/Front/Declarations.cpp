@@ -1971,6 +1971,23 @@ void Declarations::completeArguments(std::span<const TemplateArg> args) {
     }
 }
 
+void Declarations::completeLookedInto(const Class &c, const ClassTree &definition) {
+  const uint32_t depth = Templates::depthOf(u.templates.templateOf(*c.instance->from));
+  for (const DeclTree *m : definition.members) {
+    if (m->kind != DeclTreeKind::Typedef)
+      continue;
+    const TypeTree &type = *as<TypedefTree>(m)->type;
+    const NameTree *const scope = type.kind == TypeTreeKind::Name ? type.name->scope() : nullptr;
+    const Symbol *const s = scope && !scope->isQualified() && !scope->has_args ? scope->symbol : nullptr;
+    if (!s || s->kind != SymbolKind::TypeParam || s->depth != depth || s->slot >= c.instance->args.size())
+      continue;
+    const TemplateArg &a = c.instance->args[s->slot];
+    if (a.kind == TemplateArg::Type && a.type->isRecord())
+      if (Class &argument = as<Class>(*a.type->record); argument.instance && !argument.is_complete)
+        completeUnlessTyping(argument);
+  }
+}
+
 bool Declarations::complete(Class &c) {
   if (c.is_complete || c.completed == State::Known || !c.tree)
     return c.is_complete;
@@ -1994,6 +2011,13 @@ bool Declarations::complete(Class &c) {
     return c.completed = State::Failed, u.templates.failDepth(u.loud, c.loc);
   if (!t || !t->is_read)
     return false;
+  // The same for an argument that a member alias looks into: completing `c` completes it, and it can name a member that
+  // `c` declares behind the alias.
+  if (c.instance && c.instance->from && c.instance->pattern == c.instance->from && !num_completing) {
+    completeLookedInto(c, *t);
+    if (c.is_complete || c.completed != State::Unknown)
+      return c.is_complete;
+  }
   if (!completeBases(c)) {
     if (c.bases_known == State::Failed)
       c.completed = State::Failed;

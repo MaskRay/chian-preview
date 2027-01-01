@@ -396,3 +396,17 @@ struct DerivesBeforeItsUser : Vector<Owner<UserOfDerived>> {};
 struct UserOfDerived {
   DerivesBeforeItsUser d;
 };
+// Iter<Json<int>> looks into Json<int>, which the declaration of unused_json() has named. Nobody else has completed it,
+// and it has a member of the iterator.
+template <class T, class = void> struct HasNothing { static const int value = 0; };
+template <class T> struct HasNothing<T, typename T::nothing> { static const int value = 1; };
+template <class J> struct Iter {
+  using object = typename J::object;
+  static_assert(HasNothing<J>::value == 0, "");
+  int position;
+};
+template <class T> struct Json {
+  using object = T;
+  Iter<Json> first;
+};
+Json<int>::object unused_json();
