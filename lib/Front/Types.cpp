@@ -12,9 +12,11 @@ static Cx withState(const Cx &cx, Scratch &scratch) {
 }
 
 QualType Types::adjustParameter(QualType t) {
-  if (t->isArray())
-    return u.types.pointerTo(u.types.qualified(t.element(), t.quals()));
-  return t->isFunction() ? u.types.pointerTo(t) : t;
+  // With `template <class T, class> using First = T;`, First<const int, U> is dependent.
+  const QualType target = Templates::targetOfAlias(t);
+  if (target->isArray())
+    return u.types.pointerTo(u.types.qualified(target.element(), target.quals()));
+  return target->isFunction() ? u.types.pointerTo(target) : target.quals() != t.quals() ? target : t;
 }
 
 Class *Types::classOf(QualType t) {

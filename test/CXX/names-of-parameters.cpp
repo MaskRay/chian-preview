@@ -35,3 +35,17 @@ struct Restricted {
 void Restricted::f(int) const __restrict & {}
 template <class T> void Restricted::g(T) volatile __restrict {}
 template void Restricted::g(void (Restricted::*)(int) __restrict) volatile __restrict;
+
+// An alias template that does not use an argument: the type of the parameter is adjusted as if it was written.
+template <class T, class> using First = T;
+template <class> struct Of {};
+template <class T> void adjusted1(First<const int, T>);
+template <class T> void adjusted1(First<volatile int, T>) {}
+template <class T> void adjusted2(First<const int[2], T>);
+template <class T> void adjusted2(First<const int[3], T>) {}
+template <class T> void adjusted3(First<int(char), T>, const First<int[2], T>, First<int[2], T> *) {}
+template <class T> void adjusted4(Of<void(First<const int, T>)>) {}
+template void adjusted1<int>(int);
+template void adjusted2<int>(const int *);
+template void adjusted3<int>(int (*)(char), const int *, int (*)[2]);
+template void adjusted4<int>(Of<void(int)>);
