@@ -30,6 +30,7 @@ static_assert(is(__builtin_neon_vmull_v(low, low, 33), 0x00040001, 0x00100009, 0
 static_assert(is(__builtin_neon_vmull_v(low, low, 49), 0x0004fe01, 0x00100009, 0x00240019, 0x3f010031));
 static_assert(is(__builtin_neon_vmovl_v(low, 33), 0x0002ffff, 0x00040003, 0x00060005, 0x007f0007));
 static_assert(is(__builtin_neon_vshll_n_v(low, 7, 49), 0x01007f80, 0x02000180, 0x03000280, 0x3f800380));
+static_assert(is(__builtin_neon_vshll_n_v(low, 8, 49), 0x0200ff00, 0x04000300, 0x06000500, 0x7f000700));
 static_assert(__builtin_bit_cast(long, __builtin_neon_vshrn_n_v(k, 4, 16)) == 0xff0023);
 static_assert(__builtin_bit_cast(long, __builtin_neon_vshrn_n_v(k, 8, 0)) == 0xff8012);
 static_assert(__builtin_bit_cast(unsigned long, __builtin_neon_vmovn_v(k, 16)) == 0x0403020100ff0134);

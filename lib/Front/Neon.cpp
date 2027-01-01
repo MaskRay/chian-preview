@@ -154,7 +154,7 @@ NodeId Neon::make(Builtin id, QualType result) {
       return a;
     if (id == __builtin_neon_vmull_v)
       return u.nodes.vectorBinary(cx, NodeKind::Mul, a, converted(vector(args[1], narrow), element), loc);
-    return number(1, 0, bits / 2 - 1, n) ? with(NodeKind::Shl, a, n) : Bad;
+    return number(1, 0, bits / 2, n) ? with(NodeKind::Shl, a, n) : Bad;
   }
   case __builtin_neon_vtst_v:
   case __builtin_neon_vtstq_v:
