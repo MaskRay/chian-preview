@@ -18,3 +18,8 @@ static_assert(__is_same(decltype(C{"xyz"}), C<char, 4>));
 template <class T, class U> struct Pair { T elements[3]; U other; };
 template <class U> using CharPair = Pair<char, U>;
 static_assert(__is_same(decltype(CharPair{"ab", 1}), Pair<char, int>));
+// Pointers and arrays are no characters, so each string is an element. This deviates from /1.5.3, as clang and g++ do.
+template <class T> struct Pointers { T *a[2]; int n; };
+static_assert(__is_same(decltype(Pointers{"x", "yz", 1}), Pointers<const char>));
+template <class T> struct Arrays { T a[2][3]; };
+static_assert(__is_same(decltype(Arrays{"x", "yz"}), Arrays<const char *>));

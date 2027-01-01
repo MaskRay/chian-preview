@@ -291,7 +291,8 @@ void Deductions::addGuides(const Cx &cx, Tmpl &t) {
 static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<const NodeId> values, bool is_list,
                         std::span<const GuideParam> originals = {}) {
   GuideParams result;
-  auto add = [&](auto &self, QualType type, QualType original, Identifier *name) -> void {
+  // `is_element`: of an array whose braces are left out.
+  auto add = [&](auto &self, QualType type, QualType original, Identifier *name, bool is_element) -> void {
     const size_t i = result.size();
     auto without_reference = [](QualType t) {
       return t->kind == TypeKind::RValueReference && t.element()->isArray() ? t.element() : t;
@@ -300,22 +301,26 @@ static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<co
     if (i >= values.size() || cx.node(values[i]).is(NodeKind::BracedList)) {
       // It stays as it is.
     } else if (part->isArray() && form->isArray()) {
-      // A string stands for the whole array T a[2], also in braces.
+      // A string stands for the whole array T a[2], also in braces. By [over.match.class.deduct]/1.5.3, it does for
+      // T *a[2] and T a[2][3], too, but pointers and arrays cannot be characters: each string is an element there.
+      const QualType element = form.element();
+      const bool may_be_character = element->is_dependent && !element->isPointerLike() && !element->isMemberPointer() &&
+                                    !element->isArray() && !is_element;
       if (u.overloading.isStringForArray(cx, form, values[i]) ||
-          ((form->is_dependent || !is_list) && cx.node(values[i]).is(NodeKind::String))) {
+          ((may_be_character || !is_list) && cx.node(values[i]).is(NodeKind::String))) {
         type = u.types.referenceTo(u.types.qualified(part, QualType::Const), false);
       } else if (is_list && form->args.empty() && !part->is_unbounded) {
         for (uint64_t n = 0; n != part->count && result.size() < values.size(); ++n)
-          self(self, part.element(), form.element(), name);
+          self(self, part.element(), form.element(), name, true);
         return;
       }
     } else if (is_list && !form->is_dependent && type->isRecord() && u.decls.complete(as<Class>(*type->record)) &&
                type->record->is_aggregate && !u.overloading.conversionTo(cx, values[i], type)) {
       for (const BaseClass &b : type->record->bases)
-        self(self, b.record->type, b.record->type, name);
+        self(self, b.record->type, b.record->type, name, false);
       for (const Field *f : type->record->fields)
         if (f->name && result.size() < values.size())
-          self(self, f->type, f->type, name);
+          self(self, f->type, f->type, name, false);
       return;
     }
     // The parameter for a member of type T is a pointer if the alias has an array for T.
@@ -324,7 +329,7 @@ static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<co
     result.push_back({type, name});
   };
   for (size_t i = 0; i != params.size(); ++i)
-    add(add, params[i].type, originals.empty() ? params[i].type : originals[i].type, params[i].name);
+    add(add, params[i].type, originals.empty() ? params[i].type : originals[i].type, params[i].name, false);
   params = std::move(result);
 }
 
