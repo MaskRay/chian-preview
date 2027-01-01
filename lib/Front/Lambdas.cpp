@@ -146,7 +146,15 @@ bool Lambdas::capture(const Cx &cx, const Cx &own, const Cx &inside, const Captu
     if (!d || d->kind != DeclKind::Variable)
       return cx.failTo(loc, name + " in capture list does not name a variable");
     const auto &v = as<Variable>(*d);
-    if (!v.is_local && !v.is_parameter && v.alias() == NodeId::None)
+    // A structured binding has the storage duration of the variable that its declaration introduces.
+    const Variable *object = &v;
+    if (v.is_binding && v.alias() != NodeId::None) {
+      const Node *n = &(*v.body)[v.alias()];
+      while (!n->is(NodeKind::DeclRef))
+        n = &(*v.body)[n->a];
+      object = as<Variable>(n->decl);
+    }
+    if (!object->is_local && !object->is_parameter && object->alias() == NodeId::None)
       return cx.failTo(loc, name + " cannot be captured because it does not have automatic storage duration");
     QualType type = c.by_reference ? u.operators.typeInContext(v, cx) : u.operators.typeToCopy(v, cx);
     if (c.by_reference || type->isFunction())

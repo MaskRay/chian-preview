@@ -274,3 +274,20 @@ void f() {
   [=] { decltype(auto) r = (lvalue); static_assert(__is_same(decltype(r), const S &)); }();
 }
 } // namespace declared_types_of_references
+
+// A structured binding is only a local entity if its variable is one.
+namespace bindings {
+struct P {
+  int a, b;
+};
+P p();
+auto [global, other] = p();
+void f() {
+  static auto [a, b] = p();
+  auto [c, d] = p();
+  auto l1 = [a] { return a; }; // expected-error {{'a' cannot be captured because it does not have automatic storage duration}}
+  auto l2 = [&b] { return b; }; // expected-error {{'b' cannot be captured because it does not have automatic storage duration}}
+  auto l3 = [global] { return global; }; // expected-error {{'global' cannot be captured because it does not have automatic storage duration}}
+  auto l4 = [c, &d, x = a] { return a + c + d + x; };
+}
+} // namespace bindings
