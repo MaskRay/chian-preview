@@ -74,9 +74,8 @@ void Lambdas::setNumber(Class &r) {
   const Function *f = r.function;
   const Decl *const context = r.context ? r.context : f;
   r.is_private_lambda = !r.context && (!f || (!f->is_inline && !f->is_linkonce && !f->instance));
-  r.local_number = r.is_private_lambda
-                       ? u.num_unnamed++
-                       : u.local_numbers[{context, u.lookup.special(hir::mangleLambda(r, u.options.target))}]++;
+  r.local_number =
+      r.is_private_lambda ? u.num_unnamed++ : u.local_numbers[{context, u.lookup.special(hir::mangleLambda(r))}]++;
 }
 
 //===----------------------------------------------------------------------===//

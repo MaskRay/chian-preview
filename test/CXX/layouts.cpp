@@ -12,12 +12,14 @@ struct P1 { P1() = default; int a; char b; }; struct P1d : P1 { char c; }; struc
 struct P2 : E, F { P2() = default; int a; char b; }; struct P2d : P2 { char c; };
 struct P3 : E { int a; NUA E e; char b; }; struct P3d : P3 { char c; };
 struct P4 : E { E e; int a; char b; }; struct P4d : P4 { char c; };
+// The attribute does not apply to bases.
+struct __attribute__((packed)) Q1 : P1 { char c; }; struct __attribute__((packed)) Q2 : virtual T { char c; };
 #define S(x) printf(#x " %zu %zu\n", sizeof(x), alignof(x))
 #define O(x, f) { alignas(16) char m[sizeof(x)]; x *p = (x *)m; printf(#x "." #f " %d\n", int((char *)&p->f - m)); }
 void dump(const void *p, unsigned n) { for (unsigned i = 0; i < n; ++i) printf("%02x", ((const unsigned char *)p)[i]); printf("\n"); }
 int main() {
   S(A1); S(A2); S(A3); S(A4); S(A5); S(A6); S(A7); S(A8); S(A9); S(A10); S(U1); S(W1); S(W2); S(W3); S(W4); S(W5); S(W6); S(W7); S(Tail); S(Tail2);
-  S(P1d); S(P1m); S(P2d); S(P3d); S(P4d);
+  S(P1d); S(P1m); S(P2d); S(P3d); S(P4d); S(Q1); S(Q2);
   O(A1, i) O(A2, f) O(A2, i) O(A3, c) O(A4, c) O(A4, f) O(A6, i) O(A7, d) O(A7, x) O(A7, s) O(A9, e) O(A9, c) O(A10, e) O(A10, g) O(A10, c) O(W1, b) O(W2, c) O(W7, y)
   O(P1d, c) O(P1m, c) O(P2d, c) O(P3d, c) O(P4d, c)
   A8 a = {}; a.b = -1; dump(&a, sizeof a); a.c = -1; dump(&a, sizeof a); a.d = 1; dump(&a, sizeof a);

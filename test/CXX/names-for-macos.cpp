@@ -1,6 +1,6 @@
-// Mangled names for macOS: Apple clang uses -fclang-abi-compat=6. They do not depend on the architecture.
+// Mangled names for macOS are those of the Itanium C++ ABI, also where Apple clang has the ones of clang 6.
 // lamvil has tables of Left that nothing uses.
-// RUN: clang++ --target=x86_64-apple-macosx15.2 -fclang-abi-compat=6 -std=c++20 -w -c %s -o %t.ref.o
+// RUN: clang++ --target=x86_64-apple-macosx15.2 -std=c++20 -w -c %s -o %t.ref.o
 // RUN: llvm-nm -j --defined-only %t.ref.o | grep __Z | sort > %t.ref
 // RUN: lamvil++ --target=arm64-apple-macosx15.2 -fno-clang -std=c++20 -w -c %s -o %t.o
 // RUN: llvm-nm -j --defined-only %t.o | grep __Z | grep -v __ZT[TV]N1n4Left | sort | diff %t.ref -

@@ -1120,7 +1120,7 @@ bool Declarations::typed(Fn &f) {
       (u.options.lang.isCXX() && !(f.instance && f.instance->from ? checkInstance(cx, f) : checkFunction(cx, f))))
     return fail();
   if (t.is_overloadable && !u.options.lang.isCXX())
-    f.attrs.ownRare(u.arena).asm_name = u.identifiers.get(mangle(f, Variant::Complete, u.options.target)).name;
+    f.attrs.ownRare(u.arena).asm_name = u.identifiers.get(mangle(f, Variant::Complete)).name;
   f.special = Classes::specialMember(f);
   if (f.function_kind == FunctionKind::Constructor && f.num_required <= 1 && !type->params.empty() &&
       type->params[0]->isRecord() && type->params[0]->record == f.parent && !(f.instance && f.instance->from)) {
@@ -1671,8 +1671,7 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
                                   : d.is_templated && f->type->function->requires_clause;
   auto add = [&](Decl *e, const Decl *own) {
     friends.push_back(e);
-    // Apple clang gives it the name of an ordinary friend.
-    if (is_own && !is_member && !u.options.target.isMacOS()) {
+    if (is_own && !is_member) {
       const Record *&owner =
           is_template ? as<Tmpl>(e)->friend_of : as<Fn>(e)->ownRare(u.arena).friend_of;
       owner = owner ? owner : &c;

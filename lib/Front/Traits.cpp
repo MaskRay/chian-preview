@@ -526,7 +526,7 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
   }
   case Trait::TypeOrder: {
     // Another file has to find the same order, so it is that of the names.
-    const int order = mangleType(a, u.options.target).compare(mangleType(b, u.options.target));
+    const int order = mangleType(a).compare(mangleType(b));
     const QualType type = u.types.get(TypeKind::Int);
     return u.operators.threeWay(cx, u.nodes.constant(cx, order, type, loc), u.nodes.constant(cx, 0, type, loc), loc);
   }
