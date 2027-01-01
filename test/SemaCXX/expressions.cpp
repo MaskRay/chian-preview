@@ -101,6 +101,9 @@ void pointers(int *p, char *c, S s, void *v, const int *cp, I *inc, int i, doubl
   dynamic_cast<S &>(s);
   static_cast<int *>(cp); // expected-error {{static_cast from 'const int *' to 'int *' is not allowed}}
   reinterpret_cast<int *>(cp); // expected-error {{reinterpret_cast from 'const int *' to 'int *' casts away qualifiers}}
+  // The qualifiers of an array are those of its elements.
+  static_cast<const int (*)[2]>(static_cast<const void *>(cp));
+  static_cast<int (*)[2]>(static_cast<const int (*)[2]>(nullptr)); // expected-error {{static_cast from 'const int (*)[2]' to 'int (*)[2]' is not allowed}}
   (S)1;
   int (i); // expected-error {{redefinition of 'i'}}
   i ? s : 1; // expected-error {{incompatible operand types ('S' and 'int')}}

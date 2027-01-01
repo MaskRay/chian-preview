@@ -27,7 +27,9 @@ NodeId Operators::staticCastBack(const Cx &cx, NodeId e, QualType type, SourceLo
     return u.nodes.splat(cx, value, type, loc);
   if (type->isPointer() && from->isPointer()) {
     const QualType a = from.element(), b = type.element();
-    if (a.quals() & ~b.quals() & ~unsigned(QualType::Restrict))
+    // The qualifiers of an array are those of its elements.
+    auto quals = [](QualType t) { return t.quals() | elementOf(t).quals(); };
+    if (quals(a) & ~quals(b) & ~unsigned(QualType::Restrict))
       return NodeId::None;
     if (a->isVoid() && !b->isFunction())
       return withRule(cx, u.nodes.cast(cx, value, type, false),
