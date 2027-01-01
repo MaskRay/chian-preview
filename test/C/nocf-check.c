@@ -20,6 +20,12 @@ struct Services {
 // CHECK: call void %{{.*}}(){{$}}
 void call(struct Services *s) { s->start(), s->stop(); }
 Unchecked *pointer = unchecked;
+// The attribute also applies to the elements of an array, which have to be such functions. The call needs notrack then,
+// which clang forgets.
+// CHECK-LABEL: @call_element(
+// CHECK: call void %{{.*}}() nocf_check{{$}}
+void (*array[4])(void) N = {unchecked, unchecked};
+void call_element(void) { array[1](); }
 
 #ifdef __cplusplus
 template <class T> constexpr bool is_checked = true;
