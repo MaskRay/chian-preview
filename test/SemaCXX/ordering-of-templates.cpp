@@ -402,3 +402,19 @@ struct Two { static constexpr int n = 2; };
 static_assert(X<List<V<int>, V<int>>, List<int, List<int>>>::is_chosen);
 static_assert(X<List<Two, char>, Ints<1, 2>>::is_chosen);
 } // namespace partial
+
+// A reference to a type with fewer qualifiers is less specialized, also if other parameters decide the opposite.
+namespace by_qualifiers {
+template <class T> constexpr int f(T &, T *) { return 1; } // expected-note {{candidate function}}
+template <class T, class U> constexpr int f(const T &, U) { return 2; } // expected-note {{candidate function}}
+template <class T> constexpr int g(const T &, T *) { return 1; }
+template <class T, class U> constexpr int g(T &, U) { return 2; }
+template <class T, class... U> constexpr int h(const T &, U...) { return 1; }
+template <class T> constexpr int h(volatile T &) { return 2; }
+const int i = 0;
+int j;
+int a = f(i, &i); // expected-error {{call to 'f' is ambiguous}}
+static_assert(f(j, &j) == 1 && g(i, &j) == 1 && g(j, &j) == 2);
+// Neither of const and volatile is more qualified, so the parameter pack decides.
+static_assert(__is_same(decltype(h(j)), int));
+} // namespace by_qualifiers

@@ -1422,29 +1422,29 @@ bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t nu
   };
   if (!fits(b, to, from))
     return false;
-  if (!fits(a, from, to))
-    return true;
-  // T & is more special than T &&, and const T & than T &.
+  // [temp.deduct.partial]/9: T & is more special than T &&, and const T & than T &, whatever the other parameters say.
   bool is_better = false, is_worse = false;
   for (size_t i = 0; i != std::min(from.size(), to.size()); ++i) {
     const bool are_packs = from[i]->kind == TypeKind::PackExpansion && to[i]->kind == TypeKind::PackExpansion;
     const QualType x = are_packs ? from[i].element() : from[i], y = are_packs ? to[i].element() : to[i];
     if (!x->isReference() || !y->isReference())
       continue;
-    if (x->kind != y->kind) {
-      (x->isLValueReference() ? is_better : is_worse) = true;
-    } else {
-      is_better |= (x.element().quals() & ~y.element().quals()) != 0;
-      is_worse |= (y.element().quals() & ~x.element().quals()) != 0;
-    }
+    const unsigned both = x.element().quals() & y.element().quals();
+    const bool is_lvalue = x->isLValueReference(), is_same_kind = x->kind == y->kind;
+    const bool wins = is_same_kind ? both == y.element().quals() && both != x.element().quals() : is_lvalue,
+               loses = is_same_kind ? both == x.element().quals() && both != y.element().quals() : !is_lvalue;
+    if ((wins || loses) && fits(b, {to[i]}, {from[i]}) && fits(a, {from[i]}, {to[i]}))
+      (wins ? is_better : is_worse) = true;
   }
+  if (is_worse)
+    return false;
+  if (is_better || !fits(a, from, to))
+    return true;
   // If they say nothing, one parameter pack more at the end is worse.
   auto has_pack = [](const Tmpl &t) {
     const auto &params = t.function->type->params;
     return !params.empty() && params.back()->kind == TypeKind::PackExpansion;
   };
-  if (!is_better && has_pack(a) && !has_pack(b))
-    is_worse |= a.function->type->params.size() > b.function->type->params.size();
-  return !is_worse;
+  return !has_pack(a) || has_pack(b) || a.function->type->params.size() <= b.function->type->params.size();
 }
 } // namespace lamvil::front
