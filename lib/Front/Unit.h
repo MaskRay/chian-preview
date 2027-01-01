@@ -1072,6 +1072,8 @@ struct Templates : Part {
   bool isSameConstraint(const Cx &a_cx, const ExprTree *a, const Cx &b_cx, const ExprTree *b);
   bool isSameNoexcept(const Cx &a_cx, const FunctionTree &a, const Cx &b_cx, const FunctionTree &b);
   static bool isSameParam(const TemplateParam &a, const TemplateParam &b);
+  // void_t<T> => void. typeOf() keeps such an alias because its arguments have to exist. Null for null.
+  static QualType targetOfAlias(QualType t);
   // Like isSameParam, but the type-constraints may differ, also those in a template template parameter.
   static bool isEquivalentParam(const TemplateParam &a, const TemplateParam &b);
   bool isSameParams(Tmpl &a, Tmpl &b);

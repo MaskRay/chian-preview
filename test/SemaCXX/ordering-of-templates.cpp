@@ -291,3 +291,71 @@ template <template <auto> class C> int j(C<0>);
 int i1 = i(Int<0>());
 int j1 = j(Int<0>()); // expected-error {{call to 'j' is ambiguous}}
 } // namespace template_parameters_of_functions
+
+// Partial specializations. Arguments that nothing is deduced from have to fit, too ([temp.func.order]).
+namespace partial {
+template <class T, int I, int J> struct A;
+template <class T, int I> struct A<T *, I, I + 2> {};
+template <class T, int I> struct A<T *, 1, I> {};
+A<char *, 1, 3> a1; // expected-error {{ambiguous partial specializations}}
+A<char *, 2, 4> a2;
+template <class T, int N> struct B;
+template <class T, int N> struct B<T[N], N + 1> {};
+template <int N> struct B<int[N], N + 1> {};
+B<int[3], 4> b;
+template <class T> struct V { using x = int; using self = T; };
+template <class T, class U> struct C;
+template <class T> struct C<T, typename T::x> {};
+template <class T> struct C<V<T>, int> {};
+C<V<char>, int> c; // expected-error {{ambiguous partial specializations}}
+template <class T, class U> struct D;
+template <class T> struct D<T, typename T::x> {};
+template <class T> struct D<V<T>, typename V<T>::x> {};
+D<V<char>, int> d;
+// The qualifiers of a class make no difference to what its members name.
+template <class T, class U> struct M;
+template <class T> struct M<T, typename T::x> {};
+template <class T> struct M<const T, typename T::x> { static constexpr bool is_chosen = true; };
+static_assert(M<const V<char>, int>::is_chosen);
+// An argument that names only known parameters has a value.
+struct Known {};
+template <class T> struct Simple { static constexpr bool value = false; };
+template <bool B, int N> struct Values {};
+template <class T, class F, class E> struct L;
+template <class T, class F> struct L<T, F, Values<!Simple<F>::value, sizeof(F)>> {};
+template <class T> struct L<V<T>, Known, Values<true, 1>> { static constexpr bool is_chosen = true; };
+static_assert(L<V<int>, Known, Values<true, 1>>::is_chosen);
+
+// void_t<...> is void.
+template <class...> using void_t = void;
+template <class...> using int_t = int;
+template <class T, class U = void> struct E;
+template <class T> struct E<T, void_t<typename T::x>> {};
+template <class T> struct E<V<T>> { static constexpr bool is_chosen = true; };
+static_assert(E<V<int>>::is_chosen);
+template <class T, class U = void> struct F;
+template <class T> struct F<V<T>, void_t<typename V<T>::x>> { static constexpr bool is_chosen = true; };
+template <class T> struct F<T, void_t<typename T::x, typename T::self>> {};
+static_assert(F<V<int>>::is_chosen);
+template <class...> struct List {};
+template <class T, class U> struct G;
+template <class T> struct G<T, List<int_t<typename T::x>>> {};
+template <class T> struct G<V<T>, List<int>> { static constexpr bool is_chosen = true; };
+static_assert(G<V<int>, List<int>>::is_chosen);
+template <class T, class U> struct H;
+template <class T> struct H<T, List<int>> {};
+template <class T> struct H<V<T>, List<int_t<typename V<T>::x>>> { static constexpr bool is_chosen = true; };
+static_assert(H<V<int>, List<int>>::is_chosen);
+
+// An expansion that nothing corresponds to is ignored, and makes a pattern worse that is as good otherwise.
+template <class T, class... U> struct J;
+template <class T, class U, class... R> struct J<T, U *, R...> { static constexpr bool is_chosen = true; };
+template <class T, class U> struct J<T, U> {};
+static_assert(J<int, int *>::is_chosen);
+template <class... T> struct K;
+template <class T, class... U> struct K<T, U...> {};
+template <class T> struct K<T> { static constexpr bool is_chosen = true; };
+static_assert(K<int>::is_chosen);
+template <class T, class U, class... R> struct K<T, U, R...> {};
+K<int, int> k;
+} // namespace partial

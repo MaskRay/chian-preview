@@ -330,18 +330,39 @@ bool Deducer::matchTypes(std::span<const QualType> p, std::span<const QualType> 
   return num_done == a.size();
 }
 
+// Whether two arguments are the same if void_t<...> counts as void.
+static bool isSameTarget(const TemplateArg &a, const TemplateArg &b) {
+  if (a.kind == TemplateArg::Pack && b.kind == TemplateArg::Pack)
+    return std::ranges::equal(std::span(a.pack, a.count), std::span(b.pack, b.count), isSameTarget);
+  if (a == b || a.kind != TemplateArg::Type || b.kind != TemplateArg::Type || a.is_expansion != b.is_expansion)
+    return a == b;
+  const QualType s = Templates::targetOfAlias(a.type), t = Templates::targetOfAlias(b.type);
+  if (s.quals() != t.quals() || s->canonical == t->canonical)
+    return s.quals() == t.quals();
+  auto template_of = [](QualType x) -> std::pair<const Decl *, std::span<const TemplateArg>> {
+    if (x->kind == TypeKind::TemplateId)
+      return {x->decl, x->args};
+    if (x->isRecord() && x->record->instance)
+      return {x->record->instance->from, x->record->instance->args};
+    return {};
+  };
+  const auto [x, given] = template_of(s);
+  const auto [y, other] = template_of(t);
+  return x && x == y && std::ranges::equal(given, other, isSameTarget);
+}
+
 bool Deducer::match(QualType p, QualType a, bool is_exact) {
   TypeTable &types = u->types;
   p = {p.raw()->canonical, p.quals()}, a = {a.raw()->canonical, a.quals()};
-  // void_t<...> is void, but it has something to check.
-  const bool is_checked =
-      is_ordering && a->kind == TypeKind::TemplateId && as<Template>(a->decl)->template_kind == Template::Alias;
+  if (is_ordering)
+    p = Templates::targetOfAlias(p), a = Templates::targetOfAlias(a);
   // No conversion changes a function type but for its exception specification.
   if (!p->is_dependent && !is_exact && p->isFunction() && a->isFunction() && !u->init.containsAuto(a.element()))
     return u->overloading.isSame(p, a) || (is_conversion ? u->overloading.isSame(types.withoutNoexcept(p), a)
                                                          : u->overloading.isSame(p, types.withoutNoexcept(a)));
   if (!p->is_dependent && !(matches_auto && u->init.containsAuto(p)))
-    return !is_exact || u->overloading.isSame(p, a) || (is_checked && p->isVoid());
+    return !is_exact || u->overloading.isSame(p, a) ||
+           (is_ordering && isSameTarget(TemplateArg::ofType(p), TemplateArg::ofType(a)));
   if (a->kind == TypeKind::Overload || a->kind == TypeKind::BracedList || a->kind == TypeKind::Dependent)
     return false;
   if (matches_auto && p->isAuto())
@@ -412,7 +433,7 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
   case TypeKind::TemplateId: {
     const auto &tmpl = as<Template>(*p->decl);
     if (tmpl.template_kind == Template::Alias || tmpl.dependent)
-      return !is_ordering || is_checked;
+      return !is_ordering;
     const Decl *from = nullptr;
     std::span<const TemplateArg> args;
     if (a->isRecord() && a->record->instance && a->record->instance->from)
@@ -874,8 +895,7 @@ static bool givesArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg> 
   return u.templates.enter(start, partial, u.templates.bind(partial.env, Templates::depthOf(partial), own), cx) &&
          (cx.access_class = self ? self : cx.access_class, true) &&
          u.templates.argsOf(cx, partial.tree->args, given, &primary) &&
-         u.templates.complete(cx, primary, given, all, partial.loc) &&
-         std::equal(all.begin(), all.end(), args.begin(), args.end());
+         u.templates.complete(cx, primary, given, all, partial.loc) && std::ranges::equal(all, args, isSameTarget);
 }
 
 // `out`: the arguments of its own parameters.
@@ -909,28 +929,93 @@ bool Deductions::pattern(Tmpl &partial, std::span<const TemplateArg> args, ArgLi
          u.templates.satisfiesParams(cx, partial, out, self);
 }
 
+// For the ordering, where some of `own` are parameters of another partial specialization: whether the arguments behind
+// the name can be `args`. One that only names known parameters has a value: !X<T>::value for T = int. One that names
+// known and open ones is not computed as far as it could be, so that it may be any.
+static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg> own,
+                             std::span<const TemplateArg> args) {
+  Tmpl &primary = u.templates.templateOf(*partial.primary);
+  const uint32_t depth = Templates::depthOf(partial);
+  const std::span<const ArgTree> trees = partial.tree->args;
+  // Something known stands for what is open in arguments that do not name it.
+  ArgList closed(own.begin(), own.end());
+  for (TemplateArg &a : closed)
+    if (a.isDependent() && a.kind != TemplateArg::Template)
+      a = a.kind == TemplateArg::Type ? TemplateArg::ofType(u.types.voidType())
+                                      : TemplateArg::ofInteger(u.types.intType(), 0);
+  Errors quiet(u);
+  Cx start, open, known;
+  start.errors = &quiet;
+  if (!u.templates.enter(start, partial, u.templates.bind(partial.env, depth, own), open) ||
+      !u.templates.enter(start, partial, u.templates.bind(partial.env, depth, closed), known))
+    return false;
+  ArgList given, all, flat_all, flat_args;
+  std::vector<bool> may_differ;
+  for (const ArgTree &tree : trees) {
+    if (tree.is_expansion)
+      return true;
+    bool names_open = false, names_known = false;
+    NameWalker walker;
+    walker.name = [&](const NameTree &n) {
+      const Symbol *const symbol = n.symbol;
+      if (symbol && symbol->depth == depth && symbol->slot < own.size() &&
+          (symbol->kind == SymbolKind::TypeParam || symbol->kind == SymbolKind::ValueParam ||
+           symbol->kind == SymbolKind::TemplateParam))
+        (own[symbol->slot].isDependent() ? names_open : names_known) = true;
+    };
+    walker.walk(tree);
+    const bool is_known = names_known && !names_open && !known.env->open;
+    may_differ.push_back(names_known && !is_known);
+    if (!u.templates.argsOf(is_known ? known : open, {&tree, 1}, given, &primary))
+      return false;
+  }
+  if (!u.templates.complete(open, primary, given, all, partial.loc))
+    return false;
+  const std::span<const TemplateArg> p = flattened(all, flat_all), a = flattened(args, flat_args);
+  for (size_t i = 0; i != std::min(p.size(), a.size()); ++i)
+    if (!isSameTarget(p[i], a[i]) && i < trees.size() && !may_differ[i])
+      return false;
+  return p.size() == a.size();
+}
+
 // Whether `b` fits everything that `a` does.
 bool Deductions::isMoreSpecializedPattern(Tmpl &a, Tmpl &b) {
   Errors quiet(u);
   Cx cx;
   cx.errors = &quiet;
-  Deducer d(u, cx, b.params), e(u, cx, a.params);
-  d.converts_values = e.converts_values = true;
-  d.is_ordering = e.is_ordering = true;
-  if (!d.matchList(b.pattern, a.pattern))
-    return false;
-  if (!e.matchList(a.pattern, b.pattern))
-    return true;
-  // What nothing was deduced from can still differ.
-  auto fits = [&](const Deducer &x, Tmpl &partial, const Tmpl &other) {
-    for (size_t i = 0; i != x.params.size(); ++i)
-      if (x.params[i].is_pack || x.slots[i].arg.kind == TemplateArg::None)
-        return true;
-    return givesArguments(u, partial, x.found(0, x.params.size()), other.pattern, 0);
+  auto has_last_pack = [](std::span<const TemplateArg> args) { return !args.empty() && args.back().is_expansion; };
+  ArgList flat_a, flat_b;
+  const std::span<const TemplateArg> args_a = flattened(a.pattern, flat_a), args_b = flattened(b.pattern, flat_b);
+  struct Fit {
+    bool is_deduced = false, is_same = true;
+    // A template template parameter leaves out default arguments (CWG2398): is_same says less.
+    bool has_dropped_args = false;
+    explicit operator bool() const { return is_deduced && (is_same || has_dropped_args); }
   };
-  if (!a.is_simple || !b.is_simple)
-    if (const bool ab = fits(d, b, a), ba = fits(e, a, b); ab != ba)
-      return ab;
+  auto fit = [&](Tmpl &partial, std::span<const TemplateArg> own, std::span<const TemplateArg> args,
+                 const Tmpl &other) -> Fit {
+    // [temp.deduct.type]/9: an expansion that nothing corresponds to is ignored.
+    const bool is_shorter = args.size() == own.size() + 1 && has_last_pack(args) && !has_last_pack(own);
+    Deducer d(u, cx, partial.params);
+    d.converts_values = d.is_ordering = true;
+    Fit result{.is_deduced = d.matchList(own, is_shorter ? args.first(own.size()) : args)};
+    result.has_dropped_args = d.has_dropped_args;
+    // Arguments that nothing is deduced from can still differ: <T, I, I + 2> does not fit <T, 1, I>.
+    bool is_complete = result.is_deduced && !partial.is_simple && !is_shorter;
+    for (size_t i = 0; i != d.params.size(); ++i)
+      is_complete &= !d.params[i].is_pack && d.slots[i].arg.kind != TemplateArg::None;
+    if (is_complete)
+      result.is_same = canGiveArguments(u, partial, d.found(0, d.params.size()), other.pattern);
+    return result;
+  };
+  const Fit x = fit(b, args_b, args_a, a);
+  if (!x)
+    return false;
+  const Fit y = fit(a, args_a, args_b, b);
+  if (!y || x.is_same != y.is_same)
+    return x.is_same || !y;
+  if (has_last_pack(args_a) != has_last_pack(args_b))
+    return has_last_pack(args_b);
   return compareTemplateConstraints(a, b) >= 0;
 }
 

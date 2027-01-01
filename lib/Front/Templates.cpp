@@ -1881,6 +1881,12 @@ static std::string unsatisfied(const Tmpl &t, std::span<const TemplateArg> args)
   return "constraints not satisfied for '" + std::string(t.name->name) + print(args) + "'";
 }
 
+QualType Templates::targetOfAlias(QualType t) {
+  while (t && t->kind == TypeKind::TemplateId && as<Template>(t->decl)->template_kind == Template::Alias && t.element())
+    t = t.element().with(t.quals());
+  return t;
+}
+
 QualType Templates::typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, SourceLoc loc) {
   if (t.template_kind == Template::Param)
     return u.types.templateId(&t, given);
@@ -2096,7 +2102,7 @@ bool Templates::chooseDefinition(Class &c) {
   if (c.is_choosing)
     return false;
   c.is_choosing = true;
-  Tmpl *p = choosePattern(t, i->args, i->depth, own, c.loc, &c);
+  Tmpl *p = choosePattern(t, i->args, i->depth, own, c.request.loc ? c.request.loc : c.loc, &c);
   c.is_choosing = false;
   if (!p)
     return false;
