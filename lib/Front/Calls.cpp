@@ -396,7 +396,7 @@ NodeId Operators::callCXX(const Cx &cx, NodeId callee, SmallVector<NodeId> &args
     if (cx.failed())
       return Bad;
     for (Decl *d : by_args)
-      if (std::ranges::find(found, targetOf(d), [](Decl *o) { return targetOf(o); }) == found.end())
+      if (std::ranges::none_of(found, [&](Decl *o) { return u.overloading.isSameEntity(*targetOf(o), *targetOf(d)); }))
         found.push_back(targetOf(d));
   }
   if (found.empty())

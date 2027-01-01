@@ -1326,6 +1326,15 @@ bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
   return a && b && u.decls.isSameFunction(*a, as<Fn>(f)->env, *b, as<Fn>(g)->env, skips_f, skips_g);
 }
 
+bool Overloading::isSameEntity(const Decl &d, const Decl &e) {
+  if (&d == &e)
+    return true;
+  if (d.kind != DeclKind::Function || e.kind != DeclKind::Function || !as<Function>(d).is_extern_c ||
+      !as<Function>(e).is_extern_c)
+    return false;
+  return signatureOf(d) && signatureOf(e) && isSame(d.type, e.type);
+}
+
 void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using) {
   auto parent_of = [](const Decl *d) -> const Record * {
     if (d->kind == DeclKind::Function)
@@ -1346,13 +1355,7 @@ void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Dec
     // An implicit function that moves and is deleted does not count.
     if (!isFunctionLike(d) || (d->is_hidden && parent_of(d)))
       continue;
-    const auto *f = d->kind == DeclKind::Function ? as<Function>(d) : nullptr;
-    // Namespaces do not tell functions of C apart.
-    auto is_same = [&](Decl *other) {
-      const Decl *const o = targetOf(other);
-      return o == d || (f && f->is_extern_c && o->kind == DeclKind::Function && as<Function>(o)->is_extern_c &&
-                        signatureOf(*o) && signatureOf(*d) && isSame(o->type, d->type));
-    };
+    auto is_same = [&](Decl *other) { return isSameEntity(*targetOf(other), *d); };
     // One of the class hides one with the same parameters that a using-declaration names.
     auto hides = [&](Decl *other) {
       const Decl *const o = targetOf(other);
@@ -2137,7 +2140,9 @@ const Record *Overloading::collectOperators(const Cx &cx, Tok op, NodeId object,
     SmallVector<Decl *> found;
     Class &c = as<Class>(*cx.typeOf(object)->record);
     Class *owner = nullptr;
-    if (u.decls.complete(c) && u.lookup.findMembers(cx, c, name, found, cx.locOf(object), &owner)) {
+    // [over.match.oper]/3: a complete class or one that is being defined.
+    if ((u.decls.complete(c) || c.is_being_defined) &&
+        u.lookup.findMembers(cx, c, name, found, cx.locOf(object), &owner)) {
       SmallVector<uint32_t> path;
       const bool is_static = std::ranges::all_of(found, [](Decl *d) {
         const auto *f = targetOf(d)->kind == DeclKind::Function ? as<Function>(targetOf(d)) : nullptr;

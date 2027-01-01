@@ -74,6 +74,8 @@ struct Overloading : Part {
 
   // Whether a member hides one of a base that a using-declaration names: both functions, or both templates.
   bool hidesInherited(const Decl &own, const Decl &other);
+  // Whether `d` and `e` are one function. Namespaces do not tell functions of C apart.
+  bool isSameEntity(const Decl &d, const Decl &e);
   // The functions and templates of functions in `found`, each once, without those that others hide.
   // `keeps_using`: write the using-declarations that name them, for addCandidates, which needs their classes.
   void collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using = false);

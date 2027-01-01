@@ -39,6 +39,23 @@ _Complex short y;
 static_assert(same<decltype(f(x)), int> && same<decltype(g(y)), int>);
 } // namespace ranks
 
+// Declarations of a function of C are one function, also for the lookup by arguments.
+extern "C" void c(int);
+enum Color { red };
+namespace {
+extern "C" void c(int);
+void t() { c(red); }
+} // namespace
+
+// [over.match.oper]/3: the operators of a class that is being defined.
+struct Open {
+  int operator-();
+  long operator+(int);
+  auto f() -> decltype(-*this);
+  auto g() -> decltype(*this + 1);
+};
+static_assert(same<decltype(Open().f()), int> && same<decltype(Open().g()), long>);
+
 // The class around a template that is an argument is associated.
 namespace associated {
 template <template <class> class> struct C {};
