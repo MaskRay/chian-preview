@@ -1730,6 +1730,8 @@ public:
   // read.
   OwnedVec<Class *> instances;
   void completeInstances();
+  // In C with debug information: the classes outside of functions that got a type, which finishC() completes.
+  OwnedVec<Class *> described;
   // Lets the client look for more errors in a body, which may be unused.
   void checkUnused(Fn &f) {
     if (!hasErrors())

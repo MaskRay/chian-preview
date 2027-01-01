@@ -19,6 +19,12 @@ struct list {
 struct unused {
   int x;
 };
+// Classes of system headers are described, too, if only pointers name them.
+# 1 "named.h" 1 3
+struct named { union in_named *u; };
+union in_named { int in_union; };
+# 27 "debug-variables.c" 2
+struct named *named;
 static int hidden = 7;
 // The definition of a variable that nothing uses.
 static int dropped;
@@ -87,6 +93,8 @@ int f(struct list *restrict p, int n, int (*fn)(int, ...), struct { long a[4]; }
 // CHECK:      0x[[RESTRICT]]: DW_TAG_restrict_type
 // CHECK:      0x[[VLA]]: DW_TAG_array_type
 // CHECK:      DW_AT_count (0x[[SIZE]])
+// CHECK:      DW_AT_name ("named")
+// CHECK-NEXT: DW_AT_byte_size (8)
 // CHECK-NOT:  "unused"
 // CHECK-NOT:  "dropped"
 // CHECK:      DW_AT_name ("numbers")
@@ -97,6 +105,9 @@ int f(struct list *restrict p, int n, int (*fn)(int, ...), struct { long a[4]; }
 // CHECK:      0x[[UNION]]: DW_TAG_union_type
 // CHECK:      DW_AT_name ("opaque")
 // CHECK-NEXT: DW_AT_declaration
+// CHECK:      DW_AT_name ("in_named")
+// CHECK-NEXT: DW_AT_byte_size (4)
+// CHECK:      DW_AT_name ("in_union")
 // CHECK:      DW_TAG_enumeration_type
 // CHECK:      DW_AT_const_value (-1)
 

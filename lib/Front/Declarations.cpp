@@ -147,6 +147,9 @@ static Class *createClass(Unit &u, const Cx &cx, ClassTree &t, const Env *env, D
     c->linkage = f && f->linkage == Linkage::External && (f->is_inline || f->is_linkonce) ? Linkage::External
                                                                                           : Linkage::Internal;
   }
+  // The tree of a local class does not outlive the function.
+  if (u.unit.written && !u.options.lang.isCXX() && !c->is_local)
+    u.described.push(c);
   c->is_open = isOpen(env);
   const Class *const outer = scope ? Templates::classAround(scope) : nullptr;
   if (c->is_open && outer && outer->is_open && !t.is_lambda)

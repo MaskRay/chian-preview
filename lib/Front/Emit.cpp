@@ -435,6 +435,10 @@ void Unit::finishC() {
   }
   for (Fn *f : deferred)
     delete std::exchange(f->body, nullptr);
+  // #include <stdio.h>
+  // FILE *f;  // Nothing else needs the members of struct _IO_FILE. They may add more classes.
+  for (size_t i = 0; i != described.size() && !hasErrors() && !loud.has_failed; ++i)
+    decls.complete(*described[i]);
 }
 
 // Whether other files cannot name the type. Arguments of templates do not count.
