@@ -30,6 +30,9 @@ NO(__is_assignable(OfRvalueCopy &, OfRvalueCopy &)) YES(__is_assignable(OfRvalue
 // For an xvalue, operator=(A) is as good as operator=(A &&): the implicit move assignment is deleted.
 struct ByValue { ByValue &operator=(ByValue) = delete; ByValue &operator=(ByValue &&); }; struct OfByValue { ByValue m; };
 NO(__is_assignable(OfByValue &, OfByValue &&)) NO(__is_assignable(ByValue &, ByValue &&))
+struct RvalueByValue { RvalueByValue &operator=(RvalueByValue) &&; RvalueByValue &operator=(RvalueByValue &&); };
+struct OfRvalueByValue { RvalueByValue m; };
+YES(__is_assignable(OfRvalueByValue &, OfRvalueByValue &&))
 // An explicit X(const X &) is deleted where the implicit one takes X &, also if a template could copy a const object.
 struct NonConstCopy {
   NonConstCopy(); NonConstCopy(NonConstCopy &); template <class... A> explicit NonConstCopy(A &&...);
