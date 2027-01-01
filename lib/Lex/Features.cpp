@@ -22,7 +22,7 @@ constexpr NameList features[] = {
      "attribute_ext_vector_type attribute_ns_consumed attribute_ns_consumes_self "
      "attribute_ns_returns_not_retained attribute_ns_returns_retained attribute_overloadable "
      "attribute_unavailable_with_message attribute_unused_on_fields c_thread_safety_attributes nullability "
-     "clang_atomic_attributes ext_vector_type_boolean "},
+     "clang_atomic_attributes enumerator_attributes ext_vector_type_boolean tls "},
     {0x3f0, 1,
      " cxx_access_control_sfinae cxx_alias_templates cxx_alignas cxx_alignof cxx_atomic cxx_attributes "
      "cxx_auto_type cxx_constexpr cxx_constexpr_string_builtins cxx_decltype "
@@ -37,7 +37,7 @@ constexpr NameList features[] = {
      "has_trivial_constructor has_trivial_copy has_trivial_destructor has_virtual_destructor is_abstract "
      "is_base_of is_class is_constructible is_convertible_to is_empty is_enum is_final is_literal is_pod "
      "is_polymorphic is_standard_layout is_trivial is_trivially_assignable is_trivially_constructible "
-     "is_trivially_copyable is_union "},
+     "is_trivially_copyable is_union underlying_type "},
     {0x3e0, 1,
      " cxx_aggregate_nsdmi cxx_binary_literals cxx_contextual_conversions cxx_decltype_auto "
      "cxx_generic_lambdas cxx_init_captures cxx_relaxed_constexpr cxx_return_type_deduction "

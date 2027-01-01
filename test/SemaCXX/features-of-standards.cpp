@@ -23,6 +23,9 @@
 #if !__has_feature(cxx_access_control_sfinae) || !__has_extension(cxx_defaulted_functions) || !__has_feature(cxx_exceptions) || !__has_feature(cxx_rtti)
 #error C++11
 #endif
+#if !__has_feature(enumerator_attributes) || !__has_feature(tls) || !__has_extension(underlying_type)
+#error always
+#endif
 #if __has_feature(c_static_assert) || __has_feature(c_fixed_enum)
 #error C
 #endif
