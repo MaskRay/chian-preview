@@ -69,7 +69,16 @@ void deduced() {
   byConst(Moved()), byMove(Moved()), byConstMove(Moved()), byValue(Moved());
   byConst(Lvalues()), byLvalue(Lvalues());
 }
+struct Base {
+  int n = 7;
+  operator int() && { return n; }
+  ~Base() { std::printf("~Base\n"); }
+};
+struct Derived : Base {};
 int main() {
+  Derived derived;
+  std::printf("%d\n", Derived().Base::operator int());
+  std::printf("%d\n", static_cast<Derived &&>(derived).Base::operator int());
   deduced();
   Source source;
   Any copied = Source(), any(source);

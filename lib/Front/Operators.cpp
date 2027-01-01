@@ -1175,8 +1175,11 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
     Overloads o;
     o.decls = u.arena.copy(std::span<Decl *const>(found));
     o.naming = naming;
-    if (naming != &r)
+    if (naming != &r) {
+      if (!cx.node(e).isLValue())
+        e = u.init.materialize(cx, e, loc);
       e = u.overloading.toBase(cx, e, *naming, loc);
+    }
     return e == Bad ? Bad : overloadSet(cx, o, e, n.isQualified() ? unsigned(Qualified) : 0, loc);
   }
   auto word = [&] { return "'" + std::string(n.id ? n.id->name : "") + "'"; };
