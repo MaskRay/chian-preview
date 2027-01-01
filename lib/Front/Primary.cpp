@@ -435,9 +435,13 @@ NodeId Expressions::offsetOf(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   const UnevaluatedOperand operand(u.operators, cx);
   Cx inner = operand.cx;
   inner.offsetof_object = u.nodes.dereference(inner, u.nodes.opaque(inner, u.types.pointerTo(type), loc), loc);
-  const NodeId object = check(inner, *e.a());
+  NodeId object = check(inner, *e.a());
   if (object == Bad)
     return Bad;
+  // The offset of a member int &r is that of the reference.
+  if (const Node n = inner.node(object);
+      n.is(NodeKind::Deref) && inner.node(n.a).is(NodeKind::Load) && inner.typeOf(inner.node(n.a).a)->isReference())
+    object = inner.node(n.a).a;
   int64_t offset = 0;
   if (!offsetIn(inner, object, offset))
     return cx.fail(loc, "invalid operand of offsetof");

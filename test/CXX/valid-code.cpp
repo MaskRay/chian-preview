@@ -2069,6 +2069,14 @@ D f() {
 }
 int t() { return f().v; }
 } // namespace ambiguous_moves
+namespace offsets_of_references {
+struct S {
+  char c;
+  int &r;
+};
+const int offset = __builtin_offsetof(S, r);
+int t() { return __builtin_offsetof(S, r) + offset; }
+} // namespace offsets_of_references
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2157,5 +2165,6 @@ int main() {
   CHECK(conversion_templates_to_derived_classes::t() == 1);
   CHECK(unqualified_addresses_of_members::t() == 2);
   CHECK(ambiguous_moves::t() == 3);
+  CHECK(offsets_of_references::t() == 16);
   return fails;
 }
