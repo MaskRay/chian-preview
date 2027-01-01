@@ -277,3 +277,10 @@ struct VV {
   int after;
   int fa[];
 };
+
+namespace members_and_bases {
+struct A {
+  int i;
+};
+struct B : virtual virtual A {}; // expected-error {{duplicate 'virtual' in base specifier}}
+} // namespace members_and_bases

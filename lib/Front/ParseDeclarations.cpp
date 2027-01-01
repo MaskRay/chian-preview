@@ -1722,7 +1722,10 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
            (f.op == Tok::Equal || f.op == Tok::EqualEqual || f.op == Tok::ExclaimEqual || f.op == Tok::Less ||
             f.op == Tok::LessEqual || f.op == Tok::Greater || f.op == Tok::GreaterEqual || f.op == Tok::Spaceship));
       // A template is no copy constructor or assignment.
-      if (!is_special || (is_member && depth > cls->depth && (f.op == Tok::Eof || f.op == Tok::Equal)))
+      const bool is_relational =
+          f.op == Tok::Less || f.op == Tok::LessEqual || f.op == Tok::Greater || f.op == Tok::GreaterEqual;
+      if (!is_special || (is_relational && !u.since(LangOptions::CXX20)) ||
+          (is_member && depth > cls->depth && (f.op == Tok::Eof || f.op == Tok::Equal)))
         return fail(&peek(), "only special member functions and comparisons may be defaulted");
       if (f.function_kind == FunctionKind::Operator && f.op != Tok::Equal && !lists.empty() &&
           !lists.back().params.empty() && (!d.has_scope || !cls || depth > cls->depth) &&
@@ -2537,6 +2540,8 @@ void Parser::parseBases(ClassTree &c) {
     for (bool goes_on = true; goes_on;) {
       switch (t->kind) {
       case Tok::Virtual:
+        if (b.is_virtual && !complain(t, "duplicate 'virtual' in base specifier"))
+          return;
         b.is_virtual = true;
         break;
       case Tok::Public:
