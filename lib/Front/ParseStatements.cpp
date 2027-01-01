@@ -185,7 +185,17 @@ StmtTree *Parser::parseControlled(bool has_condition) {
   enter(Scope::Block)->is_body = has_condition;
   if (!lang.isCXX() && !at(Tok::LBracket) && !at(Tok::Attribute) && isDeclaration())
     return expected("expression");
-  return at(Tok::LBrace) ? parseBlock(/*has_scope=*/true) : parseStatement();
+  if (at(Tok::LBrace))
+    return parseBlock(/*has_scope=*/true);
+  StmtTree *const s = parseStatement();
+  if (lang.isCXX() || !s)
+    return s;
+  // In C, only a block has labels in front of declarations.
+  const StmtTree *i = s;
+  while (i && (i->kind == StmtKind::Label || i->kind == StmtKind::Case || i->kind == StmtKind::Default))
+    i = i->body;
+  return i && i != s && i->kind == StmtKind::Declaration ? fail(&tokens[base + i->extent.first], "expected expression")
+                                                         : s;
 }
 
 // `has_scope`: the caller entered it.
