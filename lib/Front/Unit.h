@@ -782,6 +782,13 @@ struct Declarations : Part {
   void outlined(const Cx &cx, Symbol &s, Decl *&slot);
   // Completes the class if it is not complete. Returns whether it is complete now.
   bool complete(Class &c);
+  // Completes the classes among `args` that wait in a header for somebody to need them. That can be a specialization
+  // with such an argument that the class itself needs, which is then completed while it is completed:
+  //   template <class T> struct Ref : Result<T> {};   // Result<T> looks for T::result_type.
+  //   class Op { List<Ref<Op>> children; };           // List<T> needs sizeof(T).
+  void completeArguments(std::span<const TemplateArg> args);
+  // How many classes are being completed, or their bases.
+  uint32_t num_completing = 0;
   // Completes the class unless the type of a member is being computed, as the rest of the class may need that type.
   void completeUnlessTyping(Class &c);
   bool complete(EnumDecl &e);

@@ -13,6 +13,10 @@ static_assert(aliased_value == 4 && sizeof(AliasedClass) == sizeof(ConstClass));
 NamedByAlias *by_alias;
 static_assert(braced_value == 2);
 static_assert(sizeof(TypedefDerived) == 8 && sizeof(TypedefFinal) == 12);
+static_assert(sizeof(Referring<HoldsReferring>) == 8);
+static_assert(sizeof(Base<Owner<HoldsOwners>>) == 1);
+static_assert(sizeof(NamesLater) == 16);
+static_assert(sizeof(DerivesBeforeItsUser) == 8);
 #ifdef TEMPLATE
 template <template <class> class A> struct OfInt {
   A<int> a;

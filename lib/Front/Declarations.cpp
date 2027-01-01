@@ -1559,6 +1559,7 @@ bool Declarations::completeBases(Class &c) {
     return false;
   const Unit::Analysis analysis(u, c, c.request);
   c.bases_known = State::InProgress;
+  const Restore counting(num_completing, num_completing + 1);
   Scratch scratch;
   Errors quiet(u);
   Cx cx = contextIn(u, *t, c.env, &scratch.state, c.made_by_guide ? quiet : u.loud);
@@ -1945,9 +1946,39 @@ static void addVirtualNames(const Record &r, std::vector<const Identifier *> &na
   }
 }
 
+void Declarations::completeArguments(std::span<const TemplateArg> args) {
+  SmallVector<std::span<const TemplateArg>> lists{args};
+  // A type can name the same specialization exponentially often.
+  DenseSet<const Class *> seen;
+  while (!lists.empty())
+    for (const TemplateArg &a : lists.pop_back_val()) {
+      if (a.kind == TemplateArg::Pack)
+        lists.push_back(a.elements());
+      if (a.kind != TemplateArg::Type || !a.type->isRecord())
+        continue;
+      Class &c = as<Class>(*a.type->record);
+      // std::unique_ptr<R> needs no R, but what asks for it can: R goes first all the same. A complete specialization
+      // has seen to its arguments.
+      if (c.instance && !c.is_complete) {
+        if (seen.insert(&c).second)
+          lists.push_back(c.instance->args);
+      } else if (!Classes::isInTemplate(c)) {
+        completeUnlessTyping(c);
+      }
+    }
+}
+
 bool Declarations::complete(Class &c) {
   if (c.is_complete || c.completed == State::Known || !c.tree)
     return c.is_complete;
+  // As where every class is completed at its definition, before anything can ask for the specialization. Not within the
+  // completion of a class, as one of the arguments can have a member of it:
+  //   struct A { Ptr<B> b; };   struct B { A a; };
+  if (c.instance && c.completed == State::Unknown && !num_completing) {
+    completeArguments(c.instance->args);
+    if (c.is_complete)
+      return true;
+  }
   if (c.is_open || c.completed != State::Unknown || !u.templates.chooseDefinition(c))
     return false;
   ClassTree *const t = c.tree->definition;
@@ -1966,6 +1997,7 @@ bool Declarations::complete(Class &c) {
   }
   const Unit::Analysis analysis(u, c, c.request);
   c.completed = State::InProgress, c.is_being_defined = true;
+  const Restore counting(num_completing, num_completing + 1);
   c.is_final = t->is_final, c.is_class_keyword = t->key == Tok::Class;
   Scratch scratch;
   Cx cx = contextOf(c, scratch.state, u.loud);

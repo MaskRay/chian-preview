@@ -364,3 +364,35 @@ template <class T> struct Registered {
 };
 template <class T> int Registered<T>::x = registerOnce();
 inline void neverCalled() { registerOnce(), Registered<int>::touch(); }
+// Referring<HoldsReferring> looks for HoldsReferring::result_type, and that class needs the size of the specialization.
+template <class T> struct NeedsSize { static_assert(sizeof(T) != 0, ""); };
+template <class T, class = void> struct ResultOf {};
+template <class T> struct ResultOf<T, decltype(void(sizeof(typename T::result_type)))> {};
+template <class T> struct Referring : ResultOf<T> { T *p; };
+class HoldsReferring {
+  NeedsSize<Referring<HoldsReferring>> children;
+};
+// The same where the outer specialization does not need the class of the inner one.
+template <class T> struct Owner { T *p; };
+template <class T> struct Traits { static const bool value = sizeof(T) != 0; };
+template <class T> struct Base { static_assert(Traits<T>::value, ""); };
+template <class T> struct Vector : Base<T> { T *p; };
+class HoldsOwners {
+  Vector<Owner<HoldsOwners>> owners;
+};
+// Naming Owner<DefinedLater> does not complete DefinedLater, which is defined later and has a member of NamesLater.
+struct DefinedLater;
+struct NamesLater {
+  Vector<Owner<DefinedLater>> *owners;
+  Owner<Owner<DefinedLater>> owner;
+};
+struct DefinedLater {
+  NamesLater inner;
+};
+// The same while the bases of the class are read.
+struct DerivesBeforeItsUser;
+struct UserOfDerived;
+struct DerivesBeforeItsUser : Vector<Owner<UserOfDerived>> {};
+struct UserOfDerived {
+  DerivesBeforeItsUser d;
+};
