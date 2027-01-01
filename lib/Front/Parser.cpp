@@ -978,6 +978,18 @@ static bool isKnownConstant(const Symbol &s) {
          ((v.type->quals & QualType::Const) || (v.specifiers && v.specifiers->is_constexpr));
 }
 
+// Whether the member or local typedef `s` names the same type in all instances.
+static bool isKnownTypedef(const Symbol &s) {
+  if (s.kind != SymbolKind::Typedef || !s.tree || s.tree->kind != DeclTreeKind::Typedef || !s.tree->attributes().empty())
+    return false;
+  const TypeTree *type = as<TypedefTree>(s.tree)->type;
+  if (!type || (type->mask & ~UsesFrame))
+    return false;
+  while (type->kind == TypeTreeKind::Pointer || type->kind == TypeTreeKind::Qualified)
+    type = type->element;
+  return type->kind == TypeTreeKind::Builtin || type->kind == TypeTreeKind::Name;
+}
+
 // It has the same type in all instances, and its value matters for no other type.
 static bool isKnownVariable(const Symbol &s) {
   if (s.is_pack || !s.tree)
@@ -1070,7 +1082,8 @@ DepthMask Parser::maskOf(const Symbol *declared) const {
     // A block that names something of a namespace changes nothing about it.
     if (s->kind == SymbolKind::Using && s->is_local && s->target())
       return maskOf(s->target());
-    DepthMask mask = (s->is_templated && !isKnownConstant(*s) && !(isKnownVariable(*s) && (s->is_local || isInBody(*s)))
+    DepthMask mask = (s->is_templated && !isKnownConstant(*s) && !isKnownTypedef(*s) &&
+                              !(isKnownVariable(*s) && (s->is_local || isInBody(*s)))
                           ? listsBelow(s->depth)
                           : 0) |
                      (s->is_broken ? HasError : 0);

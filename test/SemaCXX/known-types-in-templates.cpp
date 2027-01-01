@@ -124,3 +124,17 @@ template void knownCondition(int); // expected-note {{}}
 inline __float128 absolute(__float128 x) { return __builtin_fabsf128(x); }
 struct Limits { static constexpr __float128 signalingNaN() { return __builtin_nansf128(""); } };
 static_assert(__builtin_fabsf128(-1) == 1 && Limits::signalingNaN() != 0);
+
+// A member typedef of a type that depends on no parameter is that type in the template, also as a template argument.
+template <class T> struct Holder { struct Inner { int i; }; };
+template <class T> struct Typedefs {
+  using N = double;
+  using H = Holder<N>;
+  struct Nested {
+    template <class U> void f(U) {
+      Holder<N>::Inner x{1};
+      H::Inner y = x;
+    }
+  };
+};
+void typedefs(Typedefs<int>::Nested n) { n.f(0); }
