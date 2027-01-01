@@ -81,7 +81,21 @@ int scopes() {
   return Of<decltype(f(1.0))>::value + decltype((f)(1L))::value * 10 + Of<decltype(f(nullptr))>::value * 100;
 }
 
+// A namespace can name its own member with a using-declaration, which a later declaration redeclares, as gflags'
+// DEFINE_string does.
+namespace own {
+extern int value;
+extern int &alias;
+using own::alias;
+using ::own::value;
+int value = 5;
+int &alias = value;
+} // namespace own
+using own::value;
+
 int main() {
+  own::alias += 2;
+  printf("%d %d\n", own::value, value);
   printf("%d %d %d\n", unnamed::f(1), unnamed::only(1), unnamed::S::value);
   printf("%d %d %d %d\n", unnamed::inner::g(), unnamed::h(1), unnamed::deep(1), unnamed::within());
   printf("%d %d\n", unnamed::version::part::first(), unnamed::part::second());

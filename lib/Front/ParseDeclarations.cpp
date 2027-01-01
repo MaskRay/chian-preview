@@ -1432,6 +1432,9 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
       return failInScope(*d.id, "no member named '" + std::string(d.name->name) + "'");
   } else if (d.name && !is_member && !isLocalScope()) {
     existing = visible(declarationScope()->find(d.name), Want::Any);
+    // [namespace.udecl]: "using N::v;" can stand in N itself, and what follows it redeclares the same variable.
+    if (existing && existing->kind == SymbolKind::Using && targetOf(existing)->scope == declarationScope())
+      existing = targetOf(existing);
     const DeclTree *const pattern = existing ? patternOf(*existing) : nullptr;
     if (existing && (existing->kind != (outer == v ? SymbolKind::Variable : SymbolKind::Template) || !pattern ||
                      pattern->kind != DeclTreeKind::Variable)) {
