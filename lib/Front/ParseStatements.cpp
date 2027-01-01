@@ -91,10 +91,11 @@ bool Parser::isDeclaration(bool is_condition) {
       break;
     }
   }
-  if (!startsType(/*is_typename_implied=*/false))
+  const TypeStart start = startsType(/*is_typename_implied=*/false);
+  if (!start)
     // As for clang, the lack of "typename" makes "A<T>::x y;" an expression.
-    return !is_failed &&
-           (names_dependent ? lacks_typename && (is_condition || !peek().is(Tok::Less)) : isUnknownDeclaration());
+    return !is_failed && (start.names_dependent ? start.lacks_typename && (is_condition || !peek().is(Tok::Less))
+                                                : isUnknownDeclaration());
   if (!lang.isCXX())
     return !at(Tok::Identifier) || !peek().is(Tok::Colon);
   // "T(x) = 1;" declares x, "T(x)->y;" is an expression.

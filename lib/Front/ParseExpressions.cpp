@@ -588,8 +588,7 @@ ExprTree *Parser::parseQuery(Tok op) {
       return nullptr;
     if (!at(Tok::Identifier))
       return expected("the name of a pack");
-    Class *in;
-    Symbol *s = lookup(t->ident, Want::Any, in);
+    Symbol *s = lookup(t->ident, Want::Any);
     if (!s)
       return fail(t, "'" + std::string(t->ident->name) + "' does not refer to the name of a parameter pack");
     NameTree *n = nameOf(*s, t);
@@ -942,8 +941,7 @@ bool Parser::isTrait(const Token *p) {
       Traits::traitNamed(p->ident->name) < 0)
     return false;
   // Old headers have functions and templates with such names.
-  Class *in;
-  return p->ident->builtin || !lookup(p->ident, Want::Any, in);
+  return p->ident->builtin || !lookup(p->ident, Want::Any);
 }
 
 ExprTree *Parser::parseTrait() {
@@ -1199,10 +1197,9 @@ bool Parser::checkOwnMember(const NameTree &n) {
   if (!c || c->kind != Scope::Class || !c->owner->depth || as<ClassTree>(c->owner)->is_lambda)
     return true;
   auto &owner = *as<ClassTree>(c->owner);
-  Class *in = nullptr;
-  bool may_be_in_base = owner.function != nullptr;
-  if (may_be_in_base || findInTree(owner, n.id, Want::Any, in, may_be_in_base) || may_be_in_base || u.isBroken(n.id) ||
-      u.isBroken(owner.name))
+  if (owner.function || u.isBroken(n.id) || u.isBroken(owner.name))
+    return true;
+  if (const Found found = findInTree(owner, n.id, Want::Any); found || found.may_be_in_base)
     return true;
   std::string args;
   if (owner.tmpl && !owner.tmpl->is_specialization)
@@ -1228,8 +1225,7 @@ static bool namesConsteval(const Symbol &s) {
 // Most names in C are of variables and functions that are declared. Null for others, and then nothing is read.
 ExprTree *Parser::parseKnownName() {
   const Token *const first = t;
-  Class *in;
-  Symbol *const s = lookupWord(first, in);
+  Symbol *const s = lookupWord(first);
   if (!s || (s->kind != SymbolKind::Variable && s->kind != SymbolKind::Function && s->kind != SymbolKind::Enumerator) ||
       (peek().is(Tok::LParen) && first->ident->name.starts_with("__")))
     return nullptr;
@@ -1257,9 +1253,8 @@ ExprTree *Parser::parsePrimary() {
     NameTree *n = make<NameTree>(first);
     n->id = &u.identifiers.get("operator\"\"" + std::string(suffix)), n->function_kind = FunctionKind::Literal;
     n->from = scope, n->order = u.num_orders;
-    Class *in = nullptr;
-    n->symbol = lookup(n->id, Want::Any, in);
-    n->setIn(in, arena);
+    const Found found = lookup(n->id, Want::Any);
+    n->symbol = found, n->setIn(found.in, arena);
     if (n->symbol)
       e->name = n, e->mask |= n->mask = maskOf(n->symbol);
     return e;
@@ -1658,8 +1653,7 @@ ExprTree *Parser::parseLambda() {
       for (ExprTree *e : v->init)
         is_pack ? void(e->mask &= ~HasPack) : checkPacks(e, "initializer");
     } else {
-      Class *in;
-      Symbol *s = lookup(word->ident, Want::Any, in);
+      Symbol *s = lookup(word->ident, Want::Any);
       if (!s)
         return fail(word, "use of undeclared identifier '" + std::string(word->ident->name) + "'");
       if (is_repeated || !checkCapture(*l, c, *s, word)) {

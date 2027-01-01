@@ -669,11 +669,11 @@ void Parser::findInNamespace(Scope &s, const Identifier *id, Want want, SmallVec
 }
 
 // One symbol for what several scopes have.
-Symbol *Parser::join(std::span<Symbol *const> found) {
+Parser::Found Parser::join(std::span<Symbol *const> found) {
   if (found.empty())
-    return nullptr;
+    return {};
   if (found.size() == 1)
-    return found[0];
+    return {found[0]};
   SmallVector<Symbol *> own;
   for (Symbol *s : found) {
     const Symbol *target = targetOf(s);
@@ -686,16 +686,14 @@ Symbol *Parser::join(std::span<Symbol *const> found) {
            (s->kind == SymbolKind::Template && as<TemplateTree>(s->tree)->pattern &&
             as<TemplateTree>(s->tree)->pattern->kind == DeclTreeKind::Function);
   };
-  if (own.size() == 1 || !std::all_of(own.begin(), own.end(), is_function)) {
-    is_ambiguous = own.size() > 1 && isAmbiguous(own);
-    return own[0];
-  }
+  if (own.size() == 1 || !std::all_of(own.begin(), own.end(), is_function))
+    return {.symbol = own[0], .is_ambiguous = own.size() > 1 && isAmbiguous(own)};
   Symbol *s = u.arena.create<Symbol>();
   s->kind = SymbolKind::Set, s->name = own[0]->name, s->order = u.num_orders;
   s->ownRare(u.arena).set = u.arena.copy(std::span<Symbol *const>(own));
   for (const Symbol *e : own)
     s->is_templated |= e->is_templated, s->depth = std::max(s->depth, e->depth);
-  return s;
+  return {s};
 }
 
 // "using Base<T>::X;" of a template, where `c` is an instance of it: X can be a template there.
@@ -710,36 +708,34 @@ Symbol *Parser::importIn(Class &c, Symbol *s) {
   const NameTree &name = *as<UsingTree>(s->tree)->target;
   QualType scope_type;
   Class *const of = u.lookup.scopeType(cx, name, scope_type) && scope_type ? u.type_trees.classOf(scope_type) : nullptr;
-  Class *in = nullptr;
-  Symbol *const target = of && of != &c ? findInClass(*of, name.id, Want::Any, in) : nullptr;
+  const Found target = of && of != &c ? findInClass(*of, name.id, Want::Any) : Found();
   if (!target || !namesTemplate(target, /*only_types=*/false))
     return s;
   auto *known = u.arena.create<Symbol>(*s);
   Symbol::Rare &rare = known->ownRare(u.arena);
-  rare.target = target->prev && !namesType(target) ? target : targetOf(target), rare.target_class = in;
+  rare.target = target.symbol->prev && !namesType(target) ? target : targetOf(target), rare.target_class = target.in;
   return known;
 }
 
-Symbol *Parser::findInClass(Class &c, const Identifier *id, Want want, Class *&in) {
+void Parser::Found::add(const Found &s) {
+  in_two_bases |= s.in_two_bases || (symbol && s.symbol && s.symbol != symbol);
+  if (!symbol)
+    symbol = s.symbol, in = s.in, may_be_in_base |= s.may_be_in_base;
+}
+
+Parser::Found Parser::findInClass(Class &c, const Identifier *id, Want want) {
   if (!u.templates.chooseDefinition(c))
-    return nullptr;
+    return {};
   if (Symbol *const s = want == Want::Any ? u.findEnumerator(c, id) : nullptr)
-    return in = &c, s;
+    return {s, &c};
   const ClassTree *tree = c.tree ? c.tree->definition : nullptr;
   if (tree && tree->inner)
-    if (Symbol *s = visible(newestIn(*tree->inner, id), want)) {
-      in = &c;
-      return importIn(c, s);
-    }
-  if (!u.decls.completeBases(c))
-    return nullptr;
-  Symbol *found = nullptr;
-  Class *in_other = nullptr;
-  for (const BaseClass &b : c.bases)
-    if (Symbol *s = findInClass(as<Class>(*b.record), id, want, found ? in_other : in); !found)
-      found = s;
-    else if (s)
-      in_two_bases |= s != found;
+    if (Symbol *s = visible(newestIn(*tree->inner, id), want))
+      return {importIn(c, s), &c};
+  Found found;
+  if (u.decls.completeBases(c))
+    for (const BaseClass &b : c.bases)
+      found.add(findInClass(as<Class>(*b.record), id, want));
   return found;
 }
 
@@ -752,50 +748,37 @@ static bool isAround(const ClassTree &outer, const ClassTree &c) {
   return false;
 }
 
-// In a class that a template around the parser declares, or that is not complete yet. `is_unknown`: a base depends on
-// parameters. So does another member of the template, but nothing shows that with `with_members`.
-Symbol *Parser::findInTree(ClassTree &c, const Identifier *id, Want want, Class *&in, bool &is_unknown,
-                           bool with_members) {
+// In a class that a template around the parser declares, or that is not complete yet. Another member of the template
+// depends on parameters, too, but nothing shows that with `with_members`.
+Parser::Found Parser::findInTree(ClassTree &c, const Identifier *id, Want want, bool with_members) {
   if (!c.definition)
     u.readDefinitions(&c);
   ClassTree *tree = c.definition ? c.definition : &c;
   if (!tree->inner)
-    return nullptr;
-  if (Symbol *s = visible(newestIn(*tree->inner, id), want)) {
-    in = nullptr;
-    return s;
-  }
+    return {};
+  if (Symbol *s = visible(newestIn(*tree->inner, id), want))
+    return {s};
   if (tree->is_searched)
-    return nullptr;
+    return {};
   const Restore<bool> searched(tree->is_searched, true);
-  Symbol *found = nullptr;
-  Class *in_other = nullptr;
+  Found found;
   for (const BaseTree &b : tree->bases) {
     if (!b.type)
       continue;
     const ScopeRef r = scopeOf(*b.type, tree->base);
-    Symbol *s = nullptr;
-    bool is_open = false;
     if (r.kind == ScopeRef::Instance)
-      s = findInClass(*r.cls, id, want, found ? in_other : in);
+      found.add(findInClass(*r.cls, id, want));
     else if (r.kind == ScopeRef::Tree && (with_members || !r.tree->is_templated || isAround(*r.tree, *tree)))
-      s = findInTree(*r.tree, id, want, found ? in_other : in, is_open, with_members);
+      found.add(findInTree(*r.tree, id, want, with_members));
     else
-      is_open = true;
-    if (found && s)
-      in_two_bases |= s != found;
-    else if (!found)
-      found = s, is_unknown |= is_open;
+      found.add({.may_be_in_base = true});
   }
   return found;
 }
 
 // A defaulted operator<=> of the class or a base declares an operator==, too.
 bool Parser::hasDefaultedOrder(ClassTree &c) {
-  Class *in;
-  bool is_unknown = false;
-  const Symbol *s = findInTree(c, id_spaceship, Want::Any, in, is_unknown);
-  in_two_bases = false;
+  const Symbol *s = findInTree(c, id_spaceship, Want::Any);
   while (s && !(s->kind == SymbolKind::Function && as<FunctionTree>(s->tree)->is_defaulted))
     s = s->prev;
   return s;
@@ -819,8 +802,7 @@ Symbol *Parser::findInLists(const Scope &s, const Identifier *id, Want want) {
 }
 
 // Of a name without a scope.
-Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
-  in = nullptr, local_class = nullptr, is_ambiguous = in_two_bases = false;
+Parser::Found Parser::lookup(const Identifier *id, Want want) {
   if (!lang.isCXX()) {
     for (const Scope *s = scope; s; s = s->parent) {
       Symbol *found = s->kind == Scope::Class ? nullptr : s->find(id);
@@ -828,10 +810,11 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
         found = createSymbolOf(*s, id);
       // Tags have names of their own, so that nothing but itself can hide a declaration.
       if (found && (found = want == Want::Any && !found->is_hidden ? found : visible(found, want)))
-        return found;
+        return {found};
     }
-    return nullptr;
+    return {};
   }
+  ClassTree *local_class = nullptr;
   // Using-directives seen so far; what they name shows in the innermost namespace around both.
   SmallVector<Scope *> nominated;
   for (Scope *here = scope; here; here = here->parent) {
@@ -840,32 +823,34 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
     case Scope::Class: {
       if (!lang.isCXX())
         break;
-      bool is_unknown = false;
       auto &c = *as<ClassTree>(s->owner);
       // The parameters of a member template that is defined outside of its class hide the members.
       if (Symbol *own = findInLists(*here, id, want); own && own->depth >= c.depth)
-        return own;
+        return {own, nullptr, local_class};
       // Only the analysis knows the implicit members. Each class has an operator=, which hides those around.
       if (const Scope *const own = c.definition ? c.definition->inner : c.inner; own && !c.is_lambda) {
         if (id == id_assign)
-          return local_class = &c, visible(newestIn(*own, id), want);
+          return {visible(newestIn(*own, id), want), nullptr, &c};
         if (id == id_equal && !local_class && hasDefaultedOrder(c))
           local_class = &c;
       }
       // Nothing names the operator of a lambda.
-      Symbol *found = c.is_lambda ? nullptr : findInTree(c, id, want, in, is_unknown);
-      if (is_unknown && here->instance())
-        if (Symbol *const known = findInClass(*here->instance(), id, want, in))
-          return known;
-      if (found)
-        return is_ambiguous = in_two_bases && isAmbiguousIn({ScopeRef::Tree, nullptr, &c}, id, want), found;
-      if (is_unknown && !c.is_templated && !local_class)
+      Found found = c.is_lambda ? Found() : findInTree(c, id, want);
+      found.local_class = local_class;
+      if (found.may_be_in_base && here->instance())
+        if (const Found known = findInClass(*here->instance(), id, want))
+          return {known.symbol, known.in, local_class};
+      if (found) {
+        found.is_ambiguous = found.in_two_bases && isAmbiguousIn({ScopeRef::Tree, nullptr, &c}, id, want);
+        return found;
+      }
+      if (found.may_be_in_base && !c.is_templated && !local_class)
         local_class = &c;
       break;
     }
     case Scope::Namespace: {
       if (Symbol *own = findInLists(*here, id, want))
-        return own;
+        return {own, nullptr, local_class};
       SmallVector<Symbol *> found;
       SmallVector<Scope *> visited;
       findInNamespace(*s, id, want, found, visited, Within::Unnamed);
@@ -889,8 +874,10 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
         if (encloses(&other))
           findInNamespace(other, id, want, found, visited, Within::Unnamed);
       }
-      if (Symbol *joined = join(found))
+      if (Found joined = join(found)) {
+        joined.local_class = local_class;
         return joined;
+      }
       break;
     }
     default:
@@ -898,27 +885,24 @@ Symbol *Parser::lookup(const Identifier *id, Want want, Class *&in) {
       if (!found && s->has_waiting_params)
         found = createSymbolOf(*s, id);
       if (found && (found = visible(found, want)))
-        return found;
+        return {found, nullptr, local_class};
       for (const Nominated &n : s->nominated())
         nominated.push_back(n.scope);
     }
   }
-  return nullptr;
+  return {nullptr, nullptr, local_class};
 }
 
-Symbol *Parser::lookupWord(const Token *word, Class *&in) {
+const Parser::Found &Parser::lookupWord(const Token *word) {
   FoundWord &f = found_word;
   if (f.word != word || f.scope != scope || f.own_lists != own_lists || f.order != u.num_orders) {
-    Symbol *const s = lookup(word->ident, Want::Any, in);
-    f = {word, scope, own_lists, u.num_orders, s, in, local_class, is_ambiguous};
+    f.found = lookup(word->ident, Want::Any);
+    f.word = word, f.scope = scope, f.own_lists = own_lists, f.order = u.num_orders;
   }
-  in = f.in, local_class = f.local_class, is_ambiguous = f.is_ambiguous;
-  return f.symbol;
+  return f.found;
 }
 
-Symbol *Parser::lookupIn(const ScopeRef &r, const Identifier *id, Want want, Class *&in) {
-  in = nullptr;
-  may_be_in_base = is_ambiguous = in_two_bases = false;
+Parser::Found Parser::lookupIn(const ScopeRef &r, const Identifier *id, Want want) {
   switch (r.kind) {
   case ScopeRef::Namespace: {
     SmallVector<Symbol *> found;
@@ -928,17 +912,16 @@ Symbol *Parser::lookupIn(const ScopeRef &r, const Identifier *id, Want want, Cla
   }
   case ScopeRef::Tree:
   case ScopeRef::Instance: {
-    Symbol *const found = r.kind == ScopeRef::Tree ? findInTree(*r.tree, id, want, in, may_be_in_base)
-                                                   : findInClass(*r.cls, id, want, in);
-    is_ambiguous = in_two_bases && isAmbiguousIn(r, id, want);
+    Found found = r.kind == ScopeRef::Tree ? findInTree(*r.tree, id, want) : findInClass(*r.cls, id, want);
+    found.is_ambiguous = found.in_two_bases && isAmbiguousIn(r, id, want);
     return found;
   }
   case ScopeRef::Enum: {
     EnumTree *e = r.enumeration->definition ? r.enumeration->definition : r.enumeration;
-    return e->inner ? visible(e->inner->find(id), want) : nullptr;
+    return {e->inner ? visible(e->inner->find(id), want) : nullptr};
   }
   default:
-    return nullptr;
+    return {};
   }
 }
 

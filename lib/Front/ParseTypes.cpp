@@ -372,8 +372,7 @@ bool Parser::isUnknownDeclaration() {
          ((p->is(Tok::ColonColon) && p[1].is(Tok::Identifier)) || p->is(Tok::Star) || p->is(Tok::Amp) ||
           p->is(Tok::AmpAmp)))
     p += p->is(Tok::ColonColon) ? 2 : 1;
-  Class *in;
-  const Symbol *s = p && p->is(Tok::Identifier) ? lookup(t->ident, Want::Any, in) : nullptr;
+  const Symbol *s = p && p->is(Tok::Identifier) ? lookup(t->ident, Want::Any) : nullptr;
   if (!p || !p->is(Tok::Identifier) || (s && s->kind != SymbolKind::Invalid && s->kind != SymbolKind::Template))
     return false;
   if (!s || p == t + 1 || !(p[-1].is(Tok::Star) || p[-1].is(Tok::Amp) || p[-1].is(Tok::AmpAmp)))
@@ -406,14 +405,13 @@ TypeTree *Parser::parseUnknownType(NameUse use) {
     next();
     if (message.empty()) {
       at_name = word;
-      Class *in = nullptr;
-      n->symbol = outer ? lookupIn(r, n->id, Want::Any, in) : lookup(n->id, Want::Any, in);
-      n->setIn(in, arena);
+      const Found found = outer ? lookupIn(r, n->id, Want::Any) : lookup(n->id, Want::Any);
+      n->symbol = found, n->setIn(found.in, arena);
       n->mask = outer ? outer->mask : 0;
       if (n->symbol && !n->in())
         n->mask |= maskOf(n->symbol);
-      if (is_ambiguous)
-        message = ambiguity(*n->id);
+      if (found.is_ambiguous)
+        message = ambiguity(*n->id, found);
     }
     if (at(Tok::Less) && message.empty() && n->symbol && namesTemplate(n->symbol)) {
       // A template with an error in its arguments.
@@ -732,9 +730,8 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       next();
       const Token *const name = t;
       const bool is_plain = at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less);
-      Class *in;
       TypeTree *named = nullptr;
-      if (is_plain && !lookup(name->ident, Want::Type, in))
+      if (is_plain && !lookup(name->ident, Want::Type))
         next();
       else if (!(named = parseTypeOfName(true)))
         return false;
@@ -799,14 +796,14 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       }
       const bool is_implied =
           is_type_only || (rule == Typename::ByScope ? num_param_lists || !isLocalScope() : rule == Typename::Implied);
-      const bool is_type = startsType(is_implied);
-      if (!is_type && !(names_dependent && (lacks_typename || t != first || rule == Typename::Needed))) {
+      const TypeStart start = startsType(is_implied);
+      if (!start && !(start.names_dependent && (start.lacks_typename || t != first || rule == Typename::Needed))) {
         goes_on = false;
         continue;
       }
       const Token *const name = t;
       type = parseTypeOfName(false);
-      if (type && !is_type)
+      if (type && !start)
         complain(name, "missing 'typename' prior to dependent type name '" + wordsOf(*type) + "'");
       continue;
     }
@@ -870,9 +867,10 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
         if (!note(t, missingType()))
           return false;
         type = builtinType(TypeKind::Int, t);
-      } else if (Class *in; at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
-        lookup(t->ident, Want::Any, in);
-        return fail(t, is_ambiguous ? ambiguity(*t->ident) : "unknown type name " + quoted(t->ident)), false;
+      } else if (at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
+        const Found found = lookup(t->ident, Want::Any);
+        return fail(t, found.is_ambiguous ? ambiguity(*t->ident, found) : "unknown type name " + quoted(t->ident)),
+               false;
       } else if (!trial_depth && (at(Tok::Identifier) || at(Tok::ColonColon))) {
         return parseUnknownType(), failSilently(), false;
       } else {
@@ -1005,8 +1003,7 @@ TypeTree *Parser::parseAuto(NameTree *constraint) {
 
 // T...[index]
 NameTree *Parser::parsePackElement(ExprTree *&index) {
-  Class *in;
-  Symbol *const s = lookup(t->ident, Want::Any, in);
+  Symbol *const s = lookup(t->ident, Want::Any);
   if (!s || !s->is_pack)
     return fail(t, quoted(t->ident) + " does not refer to the name of a parameter pack");
   NameTree *const n = nameOf(*s, t);
@@ -1458,19 +1455,18 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
   std::vector<AttributeTree> ignored;
   if (at(Tok::LBracket) && peek().is(Tok::LBracket))
     return true;
-  const bool is_type = startsType(rule == Typename::Implied);
-  if (lacks_typename)
+  const TypeStart start = startsType(rule == Typename::Implied);
+  if (start.lacks_typename)
     return true;
-  if (!is_type && !names_dependent) {
+  if (!start && !start.names_dependent) {
     // What is said about an unknown type is better if the clause is read.
-    Class *in;
     const bool is_name = rule != Typename::ByScope && at(Tok::Identifier);
-    const Symbol *s = is_name ? lookup(t->ident, Want::Any, in) : nullptr;
+    const Symbol *s = is_name ? lookup(t->ident, Want::Any) : nullptr;
     return is_name && (!s || s->kind == SymbolKind::Invalid);
   }
   // "T(x)" and "T{}" can be values, "T x" can not.
   const Token &second = peek();
-  if (is_type && !at(Tok::Typename) && !at(Tok::ColonColon) && !second.is(Tok::LParen) && !second.is(Tok::LBrace) &&
+  if (start && !at(Tok::Typename) && !at(Tok::ColonColon) && !second.is(Tok::LParen) && !second.is(Tok::LBrace) &&
       !second.is(Tok::Less) && !second.is(Tok::ColonColon))
     return true;
   Trial trial(*this);
@@ -1487,13 +1483,13 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
   if (!parseDeclarator(specifiers.type, d, /*is_abstract_allowed=*/true) || (d.id && d.id->isQualified()))
     return false;
   const bool has_parens = std::any_of(p, t, [](const Token &x) { return x.is(Tok::LParen); });
-  may_be_value |= !is_type;
+  may_be_value |= !start;
   if (may_be_value && at(Tok::Equal))
     while (!at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof))
       t = after(t);
-  if (at(Tok::Comma) && (has_parens || !is_type))
+  if (at(Tok::Comma) && (has_parens || !start))
     return isParameterClause(t, rule, may_be_value);
-  if (may_be_value && (has_parens || !is_type)) {
+  if (may_be_value && (has_parens || !start)) {
     // What only functions have behind their parameters.
     const Token &behind = peek();
     return at(Tok::RParen) &&
@@ -1588,8 +1584,7 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
       while (!is_failed && !at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof) &&
              !(at(Tok::Ellipsis) && peek().is(Tok::RParen))) {
         if (at(Tok::Identifier) && peek().is(Tok::Less)) {
-          Class *in;
-          Symbol *of = lookup(t->ident, Want::Any, in);
+          Symbol *of = lookup(t->ident, Want::Any);
           // Members can be declared later.
           const Token *const end = !of || namesTemplate(of) ? afterArgs(t + 1) : nullptr;
           t = end ? end : t + 1;

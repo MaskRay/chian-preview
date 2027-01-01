@@ -39,6 +39,22 @@ private:
   };
   // Which declarations a lookup sees.
   enum class Want : uint8_t { Any, Scope, Type, Namespace };
+  // What a lookup finds.
+  struct Found {
+    Symbol *symbol = nullptr;
+    // The class that has it, if that is an instance or no template.
+    Class *in = nullptr;
+    // Of a name without a scope: a class around that is no template, but has a base with a local class as argument,
+    // where the name can be.
+    ClassTree *local_class = nullptr;
+    // Nothing was found in front of a base that depends on parameters, which can have the name.
+    bool may_be_in_base = false;
+    // There are different things, and whether they are in bases of one class.
+    bool is_ambiguous = false, in_two_bases = false;
+    operator Symbol *() const { return symbol; }
+    // `s` comes from a later base.
+    void add(const Found &s);
+  };
   enum class NameUse : uint8_t {
     Expression,
     Type,
@@ -141,14 +157,6 @@ private:
   // template A, not one of its instances.
   const std::vector<TemplateList> *own_lists = nullptr;
   bool is_own_name = false;
-  // The last lookupIn found nothing, but a base that depends on parameters can have the name.
-  bool may_be_in_base = false;
-  // The last lookup found different things.
-  bool is_ambiguous = false;
-  // In bases of one class.
-  bool in_two_bases = false;
-  // The same for the last lookup and a class that is no template: a base has a local class as argument.
-  ClassTree *local_class = nullptr;
   std::vector<std::pair<std::string_view, uint32_t>> pack_stack;
   uint32_t pack = 0;
   // #pragma GCC visibility push, or a namespace with the attribute, where `pragma` is null. The first one stands for
@@ -201,10 +209,7 @@ private:
     const Scope *scope;
     const std::vector<TemplateList> *own_lists;
     uint32_t order;
-    Symbol *symbol;
-    Class *in;
-    ClassTree *local_class;
-    bool is_ambiguous;
+    Found found;
   } found_word;
   // C: the name that a structure, union or enumeration has in scopes.
   Identifier *tagName(Identifier *name);
@@ -390,17 +395,16 @@ private:
   enum class Within { Inline, Unnamed, Qualified };
   void findInNamespace(Scope &s, const Identifier *id, Want want, SmallVectorImpl<Symbol *> &found,
                        SmallVectorImpl<Scope *> &visited, Within within);
-  Symbol *join(std::span<Symbol *const> found);
+  Found join(std::span<Symbol *const> found);
   Symbol *importIn(Class &c, Symbol *s);
-  Symbol *findInClass(Class &c, const Identifier *id, Want want, Class *&in);
-  Symbol *findInTree(ClassTree &c, const Identifier *id, Want want, Class *&in, bool &is_unknown,
-                     bool with_members = false);
-  Symbol *lookup(const Identifier *id, Want want, Class *&in);
+  Found findInClass(Class &c, const Identifier *id, Want want);
+  Found findInTree(ClassTree &c, const Identifier *id, Want want, bool with_members = false);
+  Found lookup(const Identifier *id, Want want);
   Symbol *findInLists(const Scope &s, const Identifier *id, Want want);
   // Whether a name is a type is often asked before it is read.
-  Symbol *lookupWord(const Token *word, Class *&in);
+  const Found &lookupWord(const Token *word);
   bool hasDefaultedOrder(ClassTree &c);
-  Symbol *lookupIn(const ScopeRef &r, const Identifier *id, Want want, Class *&in);
+  Found lookupIn(const ScopeRef &r, const Identifier *id, Want want);
   bool namesTemplate(Symbol *s, bool only_types = false);
   bool namesType(Symbol *s);
   Symbol *behindAlias(Symbol *s);
@@ -455,10 +459,13 @@ private:
   std::string wordsOf(const NameTree &n) const;
   // The scope of the declarator `n`, which was entered, has nothing as `message` says.
   std::nullptr_t failInScope(const NameTree &n, std::string message, bool is_tag = false);
-  bool startsType(bool is_typename_implied = false);
-  // What startsType() has seen last: a dependent name that is no type without "typename", and behind it something that
-  // only a declaration has there.
-  bool names_dependent = false, lacks_typename = false;
+  struct TypeStart {
+    bool is_type;
+    // A dependent name that is no type without "typename", and behind it something that only a declaration has there.
+    bool names_dependent = false, lacks_typename = false;
+    operator bool() const { return is_type; }
+  };
+  TypeStart startsType(bool is_typename_implied = false);
   // __fp16 of a typedef for a vector, whose elements do the same as those of _Float16. Others are promoted.
   bool atHalfVector(const Specifiers &s) const;
   TypeTree *builtinType(TypeKind kind, const Token *first);
@@ -638,7 +645,7 @@ private:
   bool checkTag(const Symbol &s, Tok key, const Token *first);
   bool refusesTag(const Symbol &s, Tok key, const Token *first, const Token *word, bool has_args);
   bool checkNamesake(const Symbol *o, Tok key, const Token *first, const Token *word, bool is_use);
-  Symbol *findTag(const NameTree *n, Identifier *name, bool is_friend, Class *&in);
+  Found findTag(const NameTree *n, Identifier *name, bool is_friend);
   Scope *scopeOfTag(bool is_friend) const;
   bool checkEnumAgain(const EnumTree *old, const EnumDecl *of, const EnumTree &e, const Token *word);
   bool checkSameAccess(const DeclTree &old, const Token *word);
@@ -649,7 +656,7 @@ private:
   void checkAlignas(AttributeTrees attributes, const char *place);
   bool isAmbiguous(std::span<Symbol *const> found);
   bool isAmbiguousIn(const ScopeRef &r, const Identifier *id, Want want);
-  std::string ambiguity(const Identifier &name) const;
+  static std::string ambiguity(const Identifier &name, const Found &found);
   bool checkConflicts(Symbol &s, const Token *at);
   // The message for a name that finds nothing, and for a qualified one.
   std::string missing(const NameTree &n);

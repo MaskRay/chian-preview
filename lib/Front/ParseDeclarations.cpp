@@ -134,8 +134,7 @@ void Parser::parseTopLevel() {
 
 NameTree *Parser::parseNamespaceName() {
   // An error before has declared the name.
-  Class *in;
-  const Symbol *const s = at(Tok::Identifier) ? lookup(t->ident, Want::Any, in) : nullptr;
+  const Symbol *const s = at(Tok::Identifier) ? lookup(t->ident, Want::Any) : nullptr;
   if (s && s->kind == SymbolKind::Invalid)
     return expected("namespace name");
   NameTree *const n = parseName(NameUse::Namespace);
@@ -1499,8 +1498,7 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
       t = after(t);
     while (!is_list && !is_failed && !at(Tok::Semi) && !at(Tok::Comma) && !at(Tok::Eof)) {
       if (at(Tok::Identifier) && peek().is(Tok::Less)) {
-        Class *in;
-        Symbol *of = lookup(t->ident, Want::Any, in);
+        Symbol *of = lookup(t->ident, Want::Any);
         const Token *const end = !of || namesTemplate(of) ? afterArgs(t + 1) : nullptr;
         t = end ? end : t + 1;
         continue;
@@ -1652,8 +1650,7 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     } else if (s.is_friend && place->kind == Scope::Class && !d.has_scope && place->owner->name == d.name) {
       f.function_kind = FunctionKind::Constructor;
     } else {
-      Class *in;
-      const Symbol *of = targetOf(lookup(d.name, Want::Type, in));
+      const Symbol *of = targetOf(lookup(d.name, Want::Type));
       f.is_guide = trial_depth || d.type->element || (of && of->kind == SymbolKind::Template);
       if (!f.is_guide && !refuse_missing())
         return nullptr;
@@ -1779,9 +1776,7 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     checkFriendTemplate(f, d, *tt);
   const SymbolKind kind = tt ? SymbolKind::Template : SymbolKind::Function;
   if (f.is_guide) {
-    Class *in;
-    Symbol *of = lookup(d.name, Want::Type, in);
-    of = targetOf(of);
+    Symbol *of = targetOf(lookup(d.name, Want::Type));
     if (!of || of->kind != SymbolKind::Template)
       return fail(d.at, "deduction guide for something that is no class template");
     outer->symbol = f.symbol = of;
@@ -1799,8 +1794,7 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     // template<> void f<int>(int);
     Symbol *of = d.id->symbol;
     if (!of && !d.has_scope) {
-      Class *in;
-      of = lookup(f.name, Want::Any, in);
+      of = lookup(f.name, Want::Any);
       // Only a friend declaration has named it.
       if (!of)
         of = namespaceAround(scope)->find(f.name);
@@ -1977,15 +1971,14 @@ static bool isNoTemplate(const Symbol &s) {
 
 // What `name` in struct N<int> names if that is a template, but not of classes. Null otherwise.
 const char *Parser::otherTemplate(const Identifier *name) {
-  Class *in;
-  const Symbol *const s = targetOf(lookup(name, Want::Any, in));
+  const Symbol *const s = targetOf(lookup(name, Want::Any));
   if (!s || (s->kind == SymbolKind::Function ? !u.since(LangOptions::CXX20) : s->kind != SymbolKind::Template))
     return nullptr;
   const char *const kind = declaresFunction(*s)   ? "function template"
                            : declaresVariable(*s) ? "variable template"
                            : !patternOf(*s)       ? "concept"
                                                   : nullptr;
-  return kind && !lookup(name, Want::Type, in) ? kind : nullptr;
+  return kind && !lookup(name, Want::Type) ? kind : nullptr;
 }
 
 TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place_of) {
@@ -2014,7 +2007,6 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
   const Token *word = first;
   if (at(Tok::Identifier) || at(Tok::ColonColon)) {
     word = t;
-    Class *in;
     if (at(Tok::Identifier) && (!lang.isCXX() || (!peek().is(Tok::ColonColon) && !peek().is(Tok::Less)))) {
       name = t->ident;
       next();
@@ -2023,9 +2015,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
       return reject(t + 1, "identifier followed by '<' indicates a class template specialization but " +
                                quoted(t->ident) + " refers to a " + other),
              nullptr;
-    } else if (Symbol *known = nullptr;
-               at(Tok::Identifier) && !trial_depth && peek().is(Tok::Less) &&
-               (!(known = lookup(t->ident, Want::Any, in)) || isNoTemplate(*targetOf(known)))) {
+    } else if (Symbol *known = nullptr; at(Tok::Identifier) && !trial_depth && peek().is(Tok::Less) &&
+                                        (!(known = lookup(t->ident, Want::Any)) || isNoTemplate(*targetOf(known)))) {
       // Without its arguments it is declared.
       name = t->ident;
       if (const Token *const behind = afterArgs(t + 1); behind && behind->is(Tok::ColonColon) && !known)
@@ -2122,10 +2113,9 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
 
   if (!is_declaration) {
     // struct A x;
-    Class *in = nullptr;
-    Symbol *found = findTag(n, key_name, s.is_friend, in);
-    if (found && !n && is_ambiguous)
-      return note(word, ambiguity(*name)) ? invalidType(first) : nullptr;
+    const Found found = findTag(n, key_name, s.is_friend);
+    if (found.is_ambiguous)
+      return note(word, ambiguity(*name, found)) ? invalidType(first) : nullptr;
     if (!lang.isCXX() && found && !isTagOf(*found, key))
       return fail(first, "use of " + quoted(name) + wrong_tag);
     if (found && refusesTag(*targetOf(found), key, first, word, n && n->has_args))
@@ -2133,8 +2123,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     if (n || found) {
       if (!n) {
         n = nameOf(*found, word);
-        n->setIn(in, arena);
-        if (in)
+        n->setIn(found.in, arena);
+        if (found.in)
           n->mask = 0;
       }
       if (!found && !(n->mask & ~UsesFrame))
@@ -2278,10 +2268,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
     c->access = existing->access;
   } else if (tt && tt->is_specialization) {
     Symbol *of = n ? targetOf(n->symbol) : nullptr;
-    if (!of && name) {
-      Class *in;
-      of = targetOf(lookup(name, Want::Type, in));
-    }
+    if (!of && name)
+      of = targetOf(lookup(name, Want::Type));
     if (!of && !(n && n->has_args) && !trial_depth)
       return reject(lists.back().keyword,
                     std::string("extraneous 'template<>' in declaration of ") + spelling(key) + " " + quoted(name)),
@@ -2934,14 +2922,13 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
     u.setBroken(name);
     return is_failed || (!was_noted && !trial_depth && !note(word, no_forward_enum)) ? nullptr : invalidType(first);
   };
-  Class *in = nullptr;
   // GNU C: "enum E;" and "enum E *p;" declare it.
-  const bool is_declared = !lang.isCXX() && !is_definition && (at(Tok::Semi) || !lookup(key_name, Want::Type, in));
+  const bool is_declared = !lang.isCXX() && !is_definition && (at(Tok::Semi) || !lookup(key_name, Want::Type));
   const bool is_alone = at(Tok::Semi) && !is_type_only && !place_of;
   if (!is_definition && !is_declared && !((underlying || is_alone) && !s.is_friend)) {
-    Symbol *found = findTag(n, key_name, s.is_friend, in);
-    if (found && !n && is_ambiguous)
-      return note(word, ambiguity(*name)) ? invalidType(first) : nullptr;
+    const Found found = findTag(n, key_name, s.is_friend);
+    if (found.is_ambiguous)
+      return note(word, ambiguity(*name, found)) ? invalidType(first) : nullptr;
     if (!lang.isCXX() && found && !isTagOf(*found, Tok::Enum))
       return fail(first, "use of " + quoted(name) + wrong_tag);
     if (found && refusesTag(*targetOf(found), Tok::Enum, first, word, n && n->has_args))
@@ -2952,8 +2939,8 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
       return forward(!checkNamesake(scopeOfTag(s.is_friend)->find(name), Tok::Enum, first, word, /*is_use=*/true));
     if (!n) {
       n = nameOf(*found, word);
-      n->setIn(in, arena);
-      if (in)
+      n->setIn(found.in, arena);
+      if (found.in)
         n->mask = 0;
     }
     n->is_typename = true, n->symbol = found;
@@ -2980,7 +2967,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   Symbol *existing = nullptr;
   if (n) {
     e->ownRare(arena).qualified = n;
-    existing = targetOf(findTag(n, name, /*is_friend=*/false, in));
+    existing = targetOf(findTag(n, name, /*is_friend=*/false));
     enterDeclaratorScope(*n);
     if (!checkQualifiedTag(*place, *n, s, word))
       return nullptr;

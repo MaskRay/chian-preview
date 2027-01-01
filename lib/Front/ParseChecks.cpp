@@ -205,22 +205,22 @@ bool Parser::checkNamesake(const Symbol *o, Tok key, const Token *first, const T
   return message.empty() || (complain(at, std::move(message)), false);
 }
 
-// What struct A or enum A finds, or null. `in`: the class that has it.
-Symbol *Parser::findTag(const NameTree *n, Identifier *name, bool is_friend, Class *&in) {
-  Symbol *found = n ? n->symbol : lookup(name, Want::Type, in);
+// What struct A or enum A finds.
+Parser::Found Parser::findTag(const NameTree *n, Identifier *name, bool is_friend) {
+  Found found = n ? Found{n->symbol} : lookup(name, Want::Type);
   // typedef struct A A; hides nothing.
   if (Symbol *o = targetOf(found); o && o->kind == SymbolKind::Typedef && lang.isCXX())
     for (; o; o = o->prev)
       if (isTag(*o)) {
-        found = o;
+        found.symbol = o;
         break;
       }
   if (found && !n && is_friend) {
     // Not one of a namespace further out.
     const Scope *const here = namespaceAround(scope);
     for (const Scope *out = (here->real() ? here->real() : here)->parent; out; out = out->parent)
-      if (found->scope == out)
-        return nullptr;
+      if (found.symbol->scope == out)
+        return {};
   }
   return found;
 }
@@ -659,10 +659,9 @@ bool Parser::isAmbiguousIn(const ScopeRef &r, const Identifier *id, Want want) {
   return c && !errors.has_failed && !u.lookup.placeOf(cx, *c, id, want != Want::Any, 0).owner && errors.has_failed;
 }
 
-// For the result of the last lookup.
-std::string Parser::ambiguity(const Identifier &name) const {
-  return in_two_bases ? "member " + quoted(&name) + " found in multiple base classes of different types"
-                      : "reference to " + quoted(&name) + " is ambiguous";
+std::string Parser::ambiguity(const Identifier &name, const Found &found) {
+  return found.in_two_bases ? "member " + quoted(&name) + " found in multiple base classes of different types"
+                            : "reference to " + quoted(&name) + " is ambiguous";
 }
 
 // Whether the scope has nothing else with the name of the using-declaration. Otherwise the name stays what it was.
@@ -776,8 +775,7 @@ std::string Parser::placeOf(const NameTree &n) {
 }
 
 std::string Parser::missingScope(const NameTree &n, const ScopeRef &r) {
-  Class *in;
-  if (n.isQualified() ? lookupIn(r, n.id, Want::Any, in) : lookup(n.id, Want::Any, in))
+  if (n.isQualified() ? lookupIn(r, n.id, Want::Any) : lookup(n.id, Want::Any))
     return quoted(n.id) + " is not a class, namespace, or enumeration";
   return missing(n);
 }
@@ -845,9 +843,7 @@ bool Parser::checkNoThis(const TypeTree *type, const ExprTree *value) {
     for (const Symbol *f = s->kind == SymbolKind::Field ? nullptr : s; f; f = f->prev)
       if (!declaresFunction(*f) || as<FunctionTree>(patternOf(*f))->isStaticMember())
         return false;
-    Class *in;
-    bool is_unknown = false;
-    Symbol *const own = findInTree(*cls, n.id, Want::Any, in, is_unknown);
+    Symbol *const own = findInTree(*cls, n.id, Want::Any);
     return own && targetOf(own)->tree == s->tree;
   };
   NameWalker walker;
@@ -1210,8 +1206,7 @@ bool Parser::checkFriend(const FunctionTree &f, const Declarator &d, bool has_bo
   if (has_body && d.id->has_args)
     return complain(d.at, "friend function specialization cannot be defined");
   if (d.id->has_args && !d.id->isQualified()) {
-    Class *in;
-    Symbol *s = d.id->symbol ? d.id->symbol : lookup(f.name, Want::Any, in);
+    Symbol *s = d.id->symbol ? d.id->symbol : lookup(f.name, Want::Any);
     auto may_be_template = [](Symbol *o) {
       o = targetOf(o);
       return o->kind != SymbolKind::Function && declaresFunction(*o);
