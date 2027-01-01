@@ -51,7 +51,24 @@ void statementExpressions(bool b) {
   printf("%d %d\n", a.v, r.v);
 }
 
+// Those of default arguments for a base or member without an initializer end before the next one begins.
+struct Default {
+  Default(const T &t = "default") { printf("Default\n"); }
+  Default(const Default &, const T &t = "copy") { printf("Default copy\n"); }
+};
+struct Implicit : Default {
+  Default a, b[2];
+  Implicit(int) { printf("Implicit\n"); }
+};
+struct Virtual : virtual Default {
+  Virtual() { printf("Virtual\n"); }
+};
+void implicitInitializers() {
+  Implicit i(1), j = i;
+  Virtual v;
+}
 int main() {
+  implicitInitializers();
   printf("%d\n", conds(4)); if (int y = 0; T("cond").v() > y) printf("init\n"); if (T t{"decl"}; !t.ok()) ; else printf("else\n");
 
   for (int k = 0; k < 6; ++k) printf("f %d\n", f(k));

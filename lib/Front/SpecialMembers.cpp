@@ -281,11 +281,7 @@ bool Classes::initializeFields(const Cx &cx, const Record &r, NodeId object, con
         from = u.init.referTo(cx, u.nodes.add(cx, NodeKind::Load, type, loc, from), loc);
       value = copyOfPart(cx, type, from, is_move, loc);
     } else if (hasInitializer(*f)) {
-      const unsigned outer_temporaries = std::exchange(cx.state->num_temporaries, 0);
       value = u.decls.fieldInitializer(cx, as<FieldDecl>(const_cast<Field &>(*f)), loc);
-      if (value != Bad && value != NodeId::None)
-        value = u.init.fullExpression(cx, value);
-      cx.state->num_temporaries = outer_temporaries;
     } else if (type->isReference()) {
       return cx.failTo(loc, "constructor for '" + u.print(r.type) +
                                 "' must explicitly initialize the reference member " + name());
@@ -295,6 +291,8 @@ bool Classes::initializeFields(const Cx &cx, const Record &r, NodeId object, con
         return cx.failTo(loc, "constructor for '" + u.print(r.type) + "' must explicitly initialize the const member " +
                                   name());
     }
+    if (value != NodeId::None)
+      value = u.init.fullExpression(cx, value);
     if (value == Bad || cx.failed())
       return false;
     if (type->isReference() && isAddressOfTemporary(cx, value))
@@ -382,7 +380,9 @@ bool Classes::initializeMembers(const Cx &cx, Fn &f, std::span<const MemberInitT
     const size_t first_node = body.nodes.size();
     Cx base_cx = cx;
     base_cx.initialized_base = &b;
-    const NodeId value = base_value(base_cx, b, is_virtual);
+    NodeId value = base_value(base_cx, b, is_virtual);
+    if (value != NodeId::None)
+      value = u.init.fullExpression(base_cx, value);
     if (value == Bad || cx.failed())
       return false;
     // Its arguments may need the tables, for a virtual base or a call.
