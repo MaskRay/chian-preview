@@ -80,6 +80,27 @@ RValue copy(RValue &v, RValue &&w) {
   auto c = [v] {}; // expected-error {{call to implicitly-deleted copy constructor of 'RValue'}}
   return v; // expected-error {{call to implicitly-deleted copy constructor of 'RValue'}}
 }
+// [class.default.ctor]/2: the default constructor of a union with only const members is deleted.
+namespace const_members {
+union All { const int i; const long l[2]; };
+union Some { const int i; long l; };
+union Initialized { const int i = 1; };
+union Provided { Provided() {} const int i; };
+struct Anonymous { union { const int i; }; int j; };
+struct Around { All a; };
+union Empty {};
+All all; // expected-error {{call to implicitly-deleted default constructor}}
+Initialized initialized; // expected-error {{call to implicitly-deleted default constructor}}
+Anonymous anonymous; // expected-error {{call to implicitly-deleted default constructor}}
+Around around; // expected-error {{call to implicitly-deleted default constructor}}
+Some some;
+Provided provided;
+Empty empty;
+All aggregate{}, aggregate2 = {1};
+Anonymous aggregate3{}, aggregate4 = {{1}, 2};
+static_assert(!__is_constructible(All) && !__is_constructible(Anonymous) && __is_constructible(Some));
+static_assert(__is_trivially_copyable(All));
+} // namespace const_members
 void sd1() = delete, sd2(); // expected-error {{'= delete' is a function definition and must occur in a standalone declaration}}
 void sd3(), sd4() = delete; // expected-error {{'= delete' is a function definition and must occur in a standalone declaration}}
 struct StandaloneDefault {

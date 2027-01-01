@@ -412,6 +412,14 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
     if (is_copy && type->kind == TypeKind::RValueReference)
       reject(r, field, " is of rvalue reference type '", u.print(field->type) + "'");
   }
+  // [class.default.ctor]/2: also if the members have default initializers. That of an anonymous union deletes the one
+  // of the class around it.
+  if (kind == SpecialMember::DefaultConstructor && r.is_union && !r.fields.empty() &&
+      std::ranges::all_of(r.fields, [](const Field *field) { return isTopConst(field->type); })) {
+    is_deleted = true;
+    if (why && why->reason.empty())
+      *why = {placeOfDefinition(u, r), "all data members are const-qualified"};
+  }
   if (why)
     return;
   if (f.inherited()) {

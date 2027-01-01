@@ -98,3 +98,9 @@ struct WithAssignment { virtual Assigned &operator=(const Assigned &); };
 // CHECK:      :[[#@LINE+2]]:8: error: deleted function 'operator=' cannot override a non-deleted function
 // CHECK-NEXT: :[[#@LINE+1]]:41: note: copy assignment operator of 'Assigned' is implicitly deleted because field 'r' is of reference type 'int &'
 struct Assigned : WithAssignment { int &r; };
+// CHECK:      :[[#@LINE+5]]:9: error: call to implicitly-deleted default constructor of 'OfUnion'
+// CHECK-NEXT: :[[#@LINE+3]]:27: note: default constructor of 'OfUnion' is implicitly deleted because field 'u' has a deleted default constructor
+// CHECK-NEXT: :[[#@LINE+1]]:7: note: default constructor of 'AllConst' is implicitly deleted because all data members are const-qualified
+union AllConst { const int i; const long l; };
+struct OfUnion { AllConst u; };
+OfUnion of_union;
