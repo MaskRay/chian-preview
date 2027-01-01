@@ -512,6 +512,7 @@ void AArch64Emitter::emitCall(const Operation &op, const Operands &x) {
     e.branch(true, op.props[spec->field].address.address.symbol);
   else
     e.word(instructionOf(op.name->opcode).word | x.from[0] << 5);
+  values.call(op, buffer.offset());
   if (is_invoke)
     event(CodeEvent::InvokeEnd);
   else if (outgoing)
@@ -668,8 +669,9 @@ void AArch64Emitter::emitExit(const Operation &op) {
   if (op.name->opcode == MOpcode::RET)
     return e.word(RET);
   if (const OperandSpec *spec = op.name->findSpec(OperandSpec::CallTarget))
-    return e.branch(false, op.props[spec->field].address.address.symbol);
-  e.word(instructionOf(op.name->opcode).word | operandsOf(op).from[0] << 5);
+    e.branch(false, op.props[spec->field].address.address.symbol);
+  else
+    e.word(instructionOf(op.name->opcode).word | operandsOf(op).from[0] << 5);
 }
 
 // Whether tbz or tbnz tests, which have 14 bits for the distance.
@@ -711,7 +713,16 @@ AArch64Emitter::AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo
                .frame_align = 16,
                .aligns_loops = false,
                .moves = moves,
-               .number = [](PhysReg r) { return r < A64::NZCV ? encodingOfA64(r) : NoReg; }}) {
+               .number = [](PhysReg r) { return r < A64::NZCV ? encodingOfA64(r) : NoReg; },
+               .get_constant =
+                   [](const Operation &op, uint64_t &constant) {
+                     const MOpcode opc = op.name->opcode;
+                     if (opc != MOpcode::FMOViSmm && opc != MOpcode::FMOViDmm)
+                       return getA64RegisterConstant(op, constant);
+                     constant = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
+                     return true;
+                   },
+               .address = MOpcode::MOVXaddr}) {
   for (const Block *b : f.blocks)
     for (const Operation *op : b->operations)
       if (const std::optional<uint64_t> field = fieldOf(*op))

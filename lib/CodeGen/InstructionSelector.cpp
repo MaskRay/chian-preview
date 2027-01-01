@@ -763,7 +763,8 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
 
   const ABIInfo &abi = m.abis[info->abi];
   out->module = &m;
-  out->source = f->allRecords().empty() ? nullptr : f;
+  out->describes_calls = info->subprogram != ~0u && m.subprograms[info->subprogram].entry;
+  out->source = f->allRecords().empty() && !out->describes_calls ? nullptr : f;
   out->has_value_records = needsValueEvents(*f);
   out->is_vararg = abi.is_vararg;
   for (uint32_t a = 0; a != std::min(f->num_args, abi.num_params); ++a)

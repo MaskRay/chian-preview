@@ -112,6 +112,9 @@ Operation *foldX86Lea(Operation &op, unsigned index, const ConstantAddress &addr
 bool isX86IntegerComparison(MOpcode opcode);
 // For ValueFlowCheck: what op, a whole load from the constant pool or of an
 // argument from its incoming slot, reads.
+// The value of the register that op, an instruction without register
+// operands, sets to an integer, as an unsigned number; false for any other.
+bool getX86RegisterConstant(const Operation &op, uint64_t &constant);
 bool getX86ConstantRead(const Operation &op, ConstantKey &key);
 // For ValueFlowCheck: where op, which a fold made of an operation named
 // original, reads each operand of that one, one list per possibility.

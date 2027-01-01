@@ -255,7 +255,10 @@ void Emitter::emitTerminator(Block &b, Block *next) {
   case ControlFlow::Exit:
     setLoc(op);
     in_frame = false;
-    return emitExit(op);
+    emitExit(op);
+    if (op.name->opcode != MOpcode::RET)
+      values.call(op, buffer.offset());
+    return;
   case ControlFlow::Invoke:
     emit(op);
     values.jump(b.outs[1]->dest->number, buffer.offset());
@@ -597,9 +600,9 @@ void Emitter::finishCode() {
     // An event at the end is that of the branch there.
     for (; next_event != out.events.size() && out.events[next_event].offset <= end; ++next_event)
       out.events[next_event].offset += shift;
-    for (; next_value_event != values.events.size() && values.events[next_value_event].offset <= end;
+    for (; next_value_event != values.history.events.size() && values.history.events[next_value_event].offset <= end;
          ++next_value_event)
-      values.events[next_value_event].offset += shift;
+      values.history.events[next_value_event].offset += shift;
     out.bytes.append(buffer.code.slice(from, end - from));
     from = end;
   };
@@ -645,6 +648,32 @@ std::optional<int64_t> Emitter::frameAddress(OpId v) const {
   return values.frame_begin + object_offsets[i] + offset;
 }
 
+// The result of an operation that reads no register, if it is a number or an address.
+std::optional<ValuePlace> Emitter::resultOf(const Operation &op) const {
+  uint64_t number;
+  if (traits.get_constant(op, number))
+    return ValuePlace{ValuePlace::Constant, false, 0, int64_t(number)};
+  const OperandSpec *spec = op.name->findSpec(OperandSpec::Address);
+  if (!spec)
+    return {};
+  const AddressMode &mode = op.props[spec->field].address;
+  const ConstantAddress &a = mode.address;
+  if (op.name->opcode != traits.address) {
+    if (a.symbol_kind != ConstantAddress::Constant ||
+        std::ranges::none_of(traits.moves.accesses,
+                             [&](const RegisterMoves::Access &x) { return x.load == op.name->opcode; }))
+      return {};
+    const MConstant &c = in.constants[a.symbol];
+    return ValuePlace{ValuePlace::Constant, false, 0, int64_t(c.size == 4 ? uint32_t(c.lo) : c.lo)};
+  }
+  if (a.object && has_known_frame && objects[a.object->id])
+    return ValuePlace{ValuePlace::FrameAddress, false,
+                      int32_t(values.frame_begin + object_offsets[a.object->id] + a.offset), 0};
+  if (a.symbol_kind == ConstantAddress::Global && !mode.is_fs)
+    return ValuePlace{ValuePlace::Symbol, false, int32_t(a.symbol), a.offset};
+  return {};
+}
+
 // Blocks that jumps pass by and blocks that end like others have no code of their own, but what they say about values
 // holds: it comes behind the code, between the jumps to them and from them.
 void Emitter::arrangeValueEvents() {
@@ -667,13 +696,17 @@ void Emitter::arrangeValueEvents() {
     const uint32_t cut = tail ? branches[tail->branch].offset : ~0u;
     const uint32_t first = std::min(cut, jumpers.empty() ? ~0u : begins[label_of(jumpers[0])]);
     const uint32_t end = values.split(*b, first, next_label++);
+    uint32_t shared = first;
     for (const Tail *t : jumpers) {
       const uint32_t at = begins[label_of(t)];
+      values.keepCalls(*b, std::exchange(shared, at), at);
       values.label(label_of(t), at);
       if (t == jumpers[0])
         values.forget(*b, first, at);
       values.forget(*t->block, branches[t->branch].offset, at);
     }
+    if (!jumpers.empty())
+      values.keepCalls(*b, shared, cut);
     if (tail)
       values.jump(label_of(tail), cut);
     values.endCode(tail ? cut : end);
@@ -728,10 +761,13 @@ std::string Emitter::run() {
   finishCode();
   if (in.source) {
     values.finish(out.bytes.size());
+    values.forEachDefinition([&](OpId v, const Operation &op) {
+      if (const std::optional<ValuePlace> place = resultOf(op))
+        values.history.known.push({v, *place});
+    });
     out.has_cfa_places = true;
     findVariablePlaces(
-        *in.source, *in.module, values.events, out.bytes.size(), [&](OpId v) { return frameAddress(v); }, out,
-        values.leaders);
+        *in.source, *in.module, values.history, out.bytes.size(), [&](OpId v) { return frameAddress(v); }, out);
   }
   return failure;
 }

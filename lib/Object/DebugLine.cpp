@@ -38,8 +38,18 @@ void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_
                               const FunctionCode &code) {
   if (info.subprogram == ~0u || !m.unit.dwarf_version)
     return;
-  LineSequence s{symbol,           code.bytes.size(),    addend, info.subprogram, rows.size(), 0, 0,
-                 variables.size(), code.variables.size()};
+  LineSequence s{symbol,
+                 code.bytes.size(),
+                 addend,
+                 info.subprogram,
+                 rows.size(),
+                 0,
+                 0,
+                 variables.size(),
+                 code.variables.size(),
+                 calls.size(),
+                 code.calls.size(),
+                 uint32_t(&info - m.functions.begin())};
   s.has_cfa_places = code.has_cfa_places;
   call_numbers.assign(f.inlined_calls.size(), 0);
   for (VariablePlace v : code.variables) {
@@ -47,6 +57,11 @@ void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_
     loc = loc < Func::first_inlined_loc ? 0 : addInlinedCall(f, f.getInlinedLoc(loc).call);
     variables.push(v);
   }
+  for (CallSite c : code.calls) {
+    c.first_argument += call_arguments.size();
+    calls.push(c);
+  }
+  call_arguments.append(code.call_arguments.slice(0, code.call_arguments.size()));
   bool has_body = false;
   InlinedLoc l{};
   for (const CodeEvent &x : code.events) {

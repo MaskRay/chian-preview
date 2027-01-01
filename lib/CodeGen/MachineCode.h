@@ -75,29 +75,55 @@ struct MJumpTable {
 // of the function.
 enum : uint32_t { first_constant_symbol = 1u << 29, first_table_symbol = 2u << 29 };
 
-// Where a variable, or a part of it, is in a part of the code.
-struct VariablePlace {
+// Where a value is, or what it is.
+struct ValuePlace {
   enum KindTy : uint8_t {
     // The address at offset `place` from the base of the frame, and what is there.
     FrameAddress,
     FrameWord,
     // Number `place`.
     Register,
+    // What register `place` had at the entry of the function.
+    EntryValue,
     Constant,
     // The address of symbol `place`.
     Symbol,
   };
+  KindTy kind;
+  // What `kind` says plus `offset` is the address of the value, not the value.
+  bool is_address;
+  int32_t place;
+  int64_t offset;
+};
+
+// Where a variable, or a part of it, is in a part of the code.
+struct VariablePlace : ValuePlace {
   VariableInstance variable;
   uint32_t begin, end;
   // In bytes; size 0: all of the variable.
   uint32_t fragment_begin, fragment_size;
-  KindTy kind;
-  // What `kind` says plus `offset` is the address of the variable, not its value.
-  bool is_address;
-  int32_t place;
-  int64_t offset;
 
   static constexpr uint32_t whole_function = ~0u;
+};
+
+// What the caller knows of a value that it passes in `reg`, as its own frame and registers are during the call.
+struct CallArgument {
+  Reg reg;
+  ValuePlace value;
+};
+
+struct CallSite {
+  static constexpr uint32_t no_symbol = ~0u;
+  // Of the code behind the call.
+  uint32_t return_offset;
+  // The function, or no_symbol for a call through a pointer.
+  uint32_t symbol;
+  // A jump that replaces a call and a return.
+  bool is_tail;
+  // Whether the first argument is no argument but the address of the function.
+  bool has_target;
+  // Of FunctionCode::call_arguments.
+  uint32_t first_argument, num_arguments;
 };
 
 struct FunctionCode : EHTables {
@@ -111,6 +137,8 @@ struct FunctionCode : EHTables {
   OwnedVec<MJumpTable> jump_tables;
   OwnedVec<uint32_t> table_targets;
   OwnedVec<VariablePlace> variables;
+  OwnedVec<CallSite> calls;
+  OwnedVec<CallArgument> call_arguments;
   // The largest alignment of an offset.
   uint32_t align = 1;
   // Whether VariablePlace has offsets from the canonical frame address, not from the frame pointer.
@@ -120,6 +148,7 @@ struct FunctionCode : EHTables {
     pads.clear(), actions.clear(), catch_types.clear(), filters.clear();
     bytes.clear(), fixups.clear(), events.clear();
     constants.clear(), jump_tables.clear(), table_targets.clear(), variables.clear();
+    calls.clear(), call_arguments.clear();
     align = 1, has_cfa_places = false;
   }
 };

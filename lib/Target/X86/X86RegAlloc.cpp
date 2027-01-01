@@ -14,9 +14,7 @@
 #include "Target/X86/X86.h"
 
 namespace lamvil::mir {
-// The value of the register that op, an instruction without register
-// operands, sets to an integer, as an unsigned number; false for any other.
-static bool getRegisterConstant(const Operation &op, uint64_t &constant) {
+bool getX86RegisterConstant(const Operation &op, uint64_t &constant) {
   bool wide = false;
   switch (op.name->opcode) {
   // Clobbers the flags.
@@ -97,7 +95,7 @@ public:
   void getRecreated(const Operation &op, SmallVectorImpl<const OperationName *> &names) override;
   bool getConstantRead(const Operation &op, ConstantKey &key) override { return getX86ConstantRead(op, key); }
   bool getRegisterConstant(const Operation &op, uint64_t &constant) override {
-    return mir::getRegisterConstant(op, constant);
+    return getX86RegisterConstant(op, constant);
   }
 };
 } // namespace
@@ -221,7 +219,7 @@ void X86RegAlloc::getReplacementOperands(const OperationName &original, const Op
 
 void X86RegAlloc::getRecreated(const Operation &op, SmallVectorImpl<const OperationName *> &names) {
   uint64_t constant;
-  if (op.name->opcode == MOpcode::MOV32ri && mir::getRegisterConstant(op, constant) && !constant)
+  if (op.name->opcode == MOpcode::MOV32ri && getX86RegisterConstant(op, constant) && !constant)
     names.push_back(&getOperation(MOpcode::MOV32r0));
 }
 

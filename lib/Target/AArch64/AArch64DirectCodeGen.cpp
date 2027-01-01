@@ -251,7 +251,7 @@ void AArch64DirectCodeGen::finish() {
   }
   for (CodeEvent &x : *events)
     x.offset = new_offset(x.offset);
-  for (ValueEvent &x : value_events)
+  for (ValueEvent &x : history.events)
     x.offset = new_offset(x.offset);
   for (Fixup &x : e.fixups)
     x.offset = new_offset(x.offset);

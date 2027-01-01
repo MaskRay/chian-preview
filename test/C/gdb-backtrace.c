@@ -8,7 +8,7 @@
 // CHECK-NEXT: #1 scale (value=3, factor=10) at a.c:12
 // CHECK-NEXT: #2 both (p={x = 3, y = 4}, factor=10) at a.c:17
 // CHECK-NEXT: #3 outer (p={{.*}}, factor=10, ratio=2.5) at a.c:32
-// CHECK-NEXT: #4 main () at a.c:60
+// CHECK-NEXT: #4 main () at a.c:72
 // CHECK:      stop(1);
 // O0-NEXT:    scaled = 30
 // O2-NEXT:    scaled = {{30$|<optimized out>}}
@@ -54,11 +54,20 @@
 // CHECK-NEXT: #1 calc
 // O0-NEXT:    #2 helperB (w=4)
 // CHECK-NEXT: two (
+
+// The function does not keep its parameters: gdb asks the callers.
+// CHECK:      #0 stop (where=7)
+// CHECK-NEXT: #1 lost (constant=7, kept=1, address={{.*}}, text="text", ratio=0.5) at
+// CHECK-NEXT: #2 pass (kept=1, text="text") at
+// CHECK:      #0 stop (where=7)
+// CHECK-NEXT: #1 lost (constant=8, kept=2, address={{.*}}, text="other", ratio=1.5) at
+// CHECK-NEXT: #2 main () at
 // CHECK:      exited normally
 
 //--- commands
 set print frame-arguments all
 set print address off
+set print entry-values no
 break stop
 commands
 silent
@@ -127,7 +136,25 @@ NOINLINE int two(int k, int n) {
   return r;
 }
 
+// The caller's registers are needed for other values.
+NOINLINE void lost(int constant, long kept, struct point *address, const char *text, double ratio) {
+  __asm__ volatile("" ::: "rbx", "r12", "r13", "r14", "r15");
+  stop(7);
+}
+
+NOINLINE void pass(long kept, const char *text) {
+  struct point here = {1, 2};
+  lost(7, kept, &here, text, 0.5);
+  sink = here.x;
+}
+
 int main(void) {
   struct point p = {3, 4};
-  return outer(&p, 10, 2.5) == 110 && two(1, 3) == 20 && two(2, 4) == 25 ? 0 : 1;
+  if (outer(&p, 10, 2.5) != 110 || two(1, 3) != 20 || two(2, 4) != 25)
+    return 1;
+  pass(1, "text");
+  void (*volatile pointer)(int, long, struct point *, const char *, double) = lost;
+  void (*function)(int, long, struct point *, const char *, double) = pointer;
+  function(8, 2, &p, "other", 1.5);
+  return sink != 7 || function != lost;
 }

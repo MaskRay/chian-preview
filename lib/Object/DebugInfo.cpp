@@ -38,6 +38,8 @@ enum : uint8_t {
   tag_unspecified_type = 0x3b,
   tag_rvalue_reference_type = 0x42,
   tag_atomic_type = 0x47,
+  tag_call_site = 0x48,
+  tag_call_site_parameter = 0x49,
 };
 enum : uint16_t {
   at_location = 0x02,
@@ -79,6 +81,12 @@ enum : uint16_t {
   at_linkage_name = 0x6e,
   at_addr_base = 0x73,
   at_rnglists_base = 0x74,
+  at_call_all_calls = 0x7a,
+  at_call_return_pc = 0x7d,
+  at_call_value = 0x7e,
+  at_call_origin = 0x7f,
+  at_call_tail_call = 0x82,
+  at_call_target = 0x83,
   at_loclists_base = 0x8c,
   at_export_symbols = 0x89,
   at_gnu_vector = 0x2107,
@@ -107,10 +115,12 @@ enum : uint8_t {
   op_deref = 0x06,
   op_const8u = 0x0e,
   op_constu = 0x10,
+  op_consts = 0x11,
   op_dup = 0x12,
   op_minus = 0x1c,
   op_plus = 0x22,
   op_plus_uconst = 0x23,
+  op_lit0 = 0x30,
   op_reg0 = 0x50,
   op_breg0 = 0x70,
   op_regx = 0x90,
@@ -122,6 +132,7 @@ enum : uint8_t {
   op_implicit_value = 0x9e,
   op_stack_value = 0x9f,
   op_addrx = 0xa1,
+  op_entry_value = 0xa3,
   op_gnu_push_tls_address = 0xe0,
   ut_compile = 1,
   inl_inlined = 1,
@@ -176,6 +187,13 @@ static_assert(std::size(tags) == Entry::Variable + 1);
 static constexpr uint8_t encodings[] = {0x05, 0x07, 0x06, 0x08, 0x02, 0x04, 0x03, 0x80, 0x10};
 static_assert(std::size(encodings) == Entry::Character + 1);
 
+static void describeRegister(ByteWriter &out, uint8_t reg) {
+  if (reg < 32)
+    out.u8(op_reg0 + reg);
+  else
+    out.u8(op_regx), out.uleb(reg);
+}
+
 // Entries with the same attributes and forms share an abbreviation.
 class DebugInfoWriter {
   DebugWriter &w;
@@ -229,8 +247,13 @@ class DebugInfoWriter {
   OwnedVec<uint32_t> first_child, next_sibling;
   OwnedVec<bool> is_needed;
   OwnedVec<uint32_t> worklist;
-  // Where the entry is in .debug_info.
+  // Where the entry is in .debug_info, and behind all entries, where the function of each symbol is.
   OwnedVec<uint32_t> offsets;
+  // The symbols of functions that are called.
+  OwnedVec<uint32_t> callees;
+  OwnedVec<bool> is_called;
+  // By index in `sequences`: where the entry with the code is.
+  OwnedVec<uint32_t> code_offsets;
   // Offsets in .debug_info, and the entries whose offsets belong there.
   std::vector<std::pair<uint32_t, uint32_t>> references;
   // Index + 1 of a function in `sequences`.
@@ -285,6 +308,9 @@ class DebugInfoWriter {
   void writeFunction(uint32_t entry);
   void writeCode(uint32_t sequence);
   void writeInlinedCall(uint32_t scope, uint32_t sequence);
+  bool isDescribed(const ValuePlace &p) const;
+  void writeCalls(uint32_t sequence);
+  void writeCallees();
   // What is in a scope. `has_origin`: another entry describes it, and this one only has places.
   void writeScope(uint32_t scope, uint32_t sequence, bool has_origin);
   // The function around a variable, or 0.
@@ -297,6 +323,8 @@ class DebugInfoWriter {
   void writeConstant(const Entry &e);
   void writeVariable(uint32_t entry);
   void writeLocation(uint32_t call, uint32_t entry, uint32_t sequence);
+  uint8_t dwarfRegister(Reg r) const { return dwarfNumber(r, m.target.isAArch64()); }
+  void describeAddress(ByteWriter &out, const ValuePlace &p);
   void describePlace(ByteWriter &out, const VariablePlace &p);
   void describePlaces(ByteWriter &out, std::span<const VariablePlace *const> pieces);
   void writePlaces(std::span<const VariablePlace> all, uint32_t sequence);
@@ -398,7 +426,9 @@ void DebugInfoWriter::findNeeded() {
   first_child.assign(num_entries, 0);
   next_sibling.assign(num_entries, 0);
   is_needed.assign(num_entries, false);
-  offsets.assign(num_entries, 0);
+  offsets.assign(num_entries + m.symbols.size(), 0);
+  is_called.assign(m.symbols.size(), false);
+  code_offsets.assign(w.sequences.size(), 0);
   sequence_of.assign(num_entries, 0);
   is_defined.assign(m.symbols.size(), false);
   for (const Definition &d : m.definitions)
@@ -522,7 +552,9 @@ void DebugInfoWriter::describeCode(uint32_t sequence) {
   const auto &s = w.sequences[sequence];
   address(at_low_pc, sequence);
   number(at_high_pc, s.size);
-  if (s.num_variables) {
+  if (s.num_calls)
+    flag(at_call_all_calls);
+  if (s.num_variables || s.num_calls) {
     ByteWriter base;
     base.u8(s.has_cfa_places ? op_call_frame_cfa : op_reg0 + (m.target.isAArch64() ? 29 : dwarf_rbp));
     expression(at_frame_base, base);
@@ -542,13 +574,16 @@ void DebugInfoWriter::writeFunction(uint32_t entry) {
   end();
   if (is_inlined[entry])
     return writeChildren(entry);
+  code_offsets[sequence] = offsets[entry];
   writeScope(sequence, sequence, /*has_origin=*/false);
+  writeCalls(sequence);
   info.content.u8(0);
 }
 
 // Of a function without an entry or one that is inlined somewhere.
 void DebugInfoWriter::writeCode(uint32_t sequence) {
   const Subprogram &p = m.subprograms[w.sequences[sequence].subprogram];
+  code_offsets[sequence] = info.content.size();
   begin(tag_subprogram, p.entry);
   if (p.entry)
     reference(at_abstract_origin, p.entry);
@@ -558,7 +593,76 @@ void DebugInfoWriter::writeCode(uint32_t sequence) {
   end();
   if (p.entry) {
     writeScope(sequence, sequence, /*has_origin=*/true);
+    writeCalls(sequence);
     info.content.u8(0);
+  }
+}
+
+// Whether describeAddress() can describe it. An address has to be that of a variable that is here for certain, and
+// dsymutil moves it only as far as the function.
+bool DebugInfoWriter::isDescribed(const ValuePlace &p) const {
+  return p.kind != ValuePlace::Symbol || (is_defined[p.place] && !m.target.isMacOS());
+}
+
+void DebugInfoWriter::writeCalls(uint32_t sequence) {
+  const DebugWriter::LineSequence &s = w.sequences[sequence];
+  ByteWriter location, value;
+  for (const CallSite &call : w.calls.slice(s.first_call, s.num_calls)) {
+    std::span<const CallArgument> arguments = w.call_arguments.slice(call.first_argument, call.num_arguments);
+    const CallArgument *target = call.has_target ? &arguments[0] : nullptr;
+    arguments = arguments.subspan(call.has_target);
+    const bool has_children =
+        std::ranges::any_of(arguments, [&](const CallArgument &a) { return isDescribed(a.value); });
+    begin(tag_call_site, has_children);
+    address(at_call_return_pc, addAddress(s.symbol, s.addend + call.return_offset));
+    if (call.is_tail)
+      flag(at_call_tail_call);
+    if (call.symbol != CallSite::no_symbol) {
+      if (!std::exchange(is_called[call.symbol], true))
+        callees.push(call.symbol);
+      reference(at_call_origin, m.debug_entries.size() + call.symbol);
+    } else if (target && isDescribed(target->value)) {
+      value.bytes.clear();
+      describeAddress(value, target->value);
+      expression(at_call_target, value);
+    }
+    end();
+    if (!has_children)
+      continue;
+    for (const CallArgument &a : arguments) {
+      if (!isDescribed(a.value))
+        continue;
+      location.bytes.clear(), value.bytes.clear();
+      describeRegister(location, dwarfRegister(a.reg));
+      describeAddress(value, a.value);
+      begin(tag_call_site_parameter, /*has_children=*/false);
+      expression(at_location, location);
+      expression(at_call_value, value);
+      end();
+    }
+    info.content.u8(0);
+  }
+}
+
+// Finds the entries of the functions that are called. Debuggers look for one that is in another file by its name.
+void DebugInfoWriter::writeCallees() {
+  OwnedVec<uint32_t> sequence_of_function;
+  sequence_of_function.assign(m.functions.size(), ~0u);
+  for (uint32_t i = 0; i != w.sequences.size(); ++i)
+    sequence_of_function[w.sequences[i].function] = i;
+  for (uint32_t symbol : callees) {
+    uint32_t &offset = offsets[m.debug_entries.size() + symbol];
+    const SymbolInfo &s = m.symbols[symbol];
+    if (s.function != ~0u && sequence_of_function[s.function] != ~0u) {
+      offset = code_offsets[sequence_of_function[s.function]];
+      continue;
+    }
+    offset = info.content.size();
+    begin(tag_subprogram, /*has_children=*/false);
+    string(s.name.starts_with("_Z") ? at_linkage_name : at_name, s.name);
+    flag(at_external);
+    flag(at_declaration);
+    end();
   }
 }
 
@@ -660,8 +764,8 @@ void DebugInfoWriter::writeVariable(uint32_t entry) {
     writeLocation(0, entry, sequence_of[function] - 1);
 }
 
-// Without what makes it a value.
-static void describeAddress(ByteWriter &out, const VariablePlace &p, uint8_t reg) {
+// Without the operation that makes it a value.
+void DebugInfoWriter::describeAddress(ByteWriter &out, const ValuePlace &p) {
   switch (p.kind) {
   case VariablePlace::FrameAddress:
     out.u8(op_fbreg), out.sleb(p.place + p.offset);
@@ -669,49 +773,57 @@ static void describeAddress(ByteWriter &out, const VariablePlace &p, uint8_t reg
   case VariablePlace::FrameWord:
     out.u8(op_fbreg), out.sleb(p.place), out.u8(op_deref);
     break;
-  case VariablePlace::Register:
+  case VariablePlace::Register: {
+    const uint8_t reg = dwarfRegister(p.place);
     if (reg < 32)
       out.u8(op_breg0 + reg);
     else
       out.u8(op_bregx), out.uleb(reg);
     out.sleb(p.offset);
     return;
-  case VariablePlace::Constant:
-  case VariablePlace::Symbol:
+  }
+  case VariablePlace::EntryValue: {
+    const uint8_t reg = dwarfRegister(p.place);
+    out.u8(op_entry_value), out.uleb(reg < 32 ? 1 : 2), describeRegister(out, reg);
     break;
+  }
+  case VariablePlace::Constant:
+    if (uint64_t(p.offset) < 32)
+      out.u8(op_lit0 + p.offset);
+    else if (p.offset < 0)
+      out.u8(op_consts), out.sleb(p.offset);
+    else
+      out.u8(op_constu), out.uleb(p.offset);
+    return;
+  case VariablePlace::Symbol:
+    out.u8(op_addrx), out.uleb(addAddress(p.place, p.offset));
+    return;
   }
   if (p.offset)
     out.u8(op_plus_uconst), out.uleb(p.offset);
 }
 
 void DebugInfoWriter::describePlace(ByteWriter &out, const VariablePlace &p) {
-  const uint8_t reg = p.kind == VariablePlace::Register ? dwarfNumber(p.place, m.target.isAArch64()) : 0;
   const uint32_t size = p.fragment_size ? p.fragment_size : m.debug_entries[p.variable.variable].extra;
   if (p.kind == VariablePlace::Constant) {
     if (p.is_address)
-      out.u8(op_constu), out.uleb(p.offset);
+      describeAddress(out, p);
     else if (p.fragment_size && size <= 8) // LLDB does not know the other one in a piece.
-      out.u8(op_constu), out.uleb(p.offset), out.u8(op_stack_value);
+      describeAddress(out, p), out.u8(op_stack_value);
     else
       out.u8(op_implicit_value), out.uleb(size), out.append(&p.offset, size);
     return;
   }
-  if (p.kind == VariablePlace::Symbol) {
-    // Only that of a variable that is here for certain. dsymutil moves the address as far as the function.
-    if (!is_defined[p.place] || m.target.isMacOS())
-      return;
-    out.u8(op_addrx), out.uleb(addAddress(p.place, p.offset));
-  } else if (!p.is_address && !p.offset && p.kind != VariablePlace::FrameAddress) {
+  if (!isDescribed(p))
+    return;
+  if (!p.is_address && !p.offset && (p.kind == VariablePlace::FrameWord || p.kind == VariablePlace::Register)) {
     if (p.kind == VariablePlace::FrameWord)
       out.u8(op_fbreg), out.sleb(p.place);
-    else if (reg < 32)
-      out.u8(op_reg0 + reg);
     else
-      out.u8(op_regx), out.uleb(reg);
+      describeRegister(out, dwarfRegister(p.place));
     return;
-  } else {
-    describeAddress(out, p, reg);
   }
+  describeAddress(out, p);
   if (!p.is_address)
     out.u8(op_stack_value);
 }
@@ -915,6 +1027,8 @@ void DebugInfoWriter::writeChildren(uint32_t entry) {
     }
   };
   visit(visit, entry);
+  if (!entry)
+    writeCallees();
   info.content.u8(0);
 }
 

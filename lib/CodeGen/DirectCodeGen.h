@@ -236,7 +236,7 @@ protected:
   // For VariablePlaces.h, if the function has records that need it.
   void valueEvent(ValueEvent::KindTy kind, int32_t place = 0, OpId v = OpId::None) {
     if (logs_values)
-      value_events.push({offset(), kind, v, place});
+      history.events.push({offset(), kind, v, place});
   }
   // Part `part` of `v` is in the register or word.
   void holds(ValueEvent::KindTy kind, int32_t place, OpId v, unsigned part = 0) {
@@ -246,7 +246,7 @@ protected:
   static int32_t blockLabel(BlockId b) { return 3 * int32_t(b); }
   static int32_t branchLabel(uint32_t i) { return 3 * int32_t(i) + 1; }
   static int32_t padLabel(uint32_t pad) { return 3 * int32_t(pad) + 2; }
-  OwnedVec<ValueEvent> value_events;
+  ValueHistory history;
   bool logs_values = false;
 
   // A branch at `pos` whose distance is not known yet, to a block or an offset.

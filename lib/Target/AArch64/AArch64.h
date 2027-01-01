@@ -5,6 +5,9 @@
 #include "Target/AArch64/Registers.h"
 
 namespace lamvil::mir {
+// The value of the register that `op` sets to an integer, as an unsigned number; false if it is another instruction.
+bool getA64RegisterConstant(const Operation &op, uint64_t &constant);
+
 class AArch64Generator final : public MachineGenerator {
 public:
   AArch64Generator();

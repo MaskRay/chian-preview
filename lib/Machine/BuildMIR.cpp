@@ -623,7 +623,7 @@ void MIRBuilder::buildBlock(uint32_t b) {
 
 std::string MIRBuilder::run() {
   uint32_t num_blocks = in.blocks.size();
-  f.tracks_values = in.has_value_records;
+  f.tracks_values = in.has_value_records || (in.describes_calls && (in.has_calls || in.has_tail_calls));
   vregs.resize(in.vregs.size());
   blocks.resize(num_blocks);
   end_states.resize(num_blocks), end_stack_pointers.resize(num_blocks), stack_arguments.resize(num_blocks);

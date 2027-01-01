@@ -165,13 +165,16 @@ double converted(double old, int n) { return n; }
 // O2:      DW_AT_frame_base (DW_OP_call_frame_cfa)
 // O2:      DW_AT_name ("n")
 // O2:        [0x[[#F]], 0x{{.*}}): DW_OP_reg5 RDI
-// O2-NEXT:   DW_OP_reg3 RBX)
+// O2-NEXT:   DW_OP_reg3 RBX
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg5 RDI), DW_OP_stack_value)
 // O2:      DW_AT_name ("behind")
 // O2:      DW_AT_name ("p")
 // O2:        [0x[[#%.16x,BEHIND:]], 0x[[#%.16x,CALL:]]): DW_OP_reg5 RDI
-// O2-NEXT:   [0x[[#CALL]], 0x[[#CALL+30]]): DW_OP_reg3 RBX)
+// O2-NEXT:   [0x[[#CALL]], 0x[[#CALL+30]]): DW_OP_reg3 RBX
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg5 RDI), DW_OP_stack_value)
 // O2:      DW_AT_name ("n")
-// O2:        [0x[[#BEHIND]], 0x[[#CALL+1]]): DW_OP_reg4 RSI)
+// O2:        [0x[[#BEHIND]], 0x[[#CALL+4]]): DW_OP_reg4 RSI
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg4 RSI), DW_OP_stack_value)
 // A constant holds from the operation behind which the assignment is, not from the multiplication, which is earlier.
 // O2:      DW_AT_name ("ahead")
 // O2:      DW_AT_name ("r")
@@ -194,16 +197,20 @@ double converted(double old, int n) { return n; }
 // O2:      DW_AT_name ("again")
 // O2:      DW_AT_low_pc (0x[[#%.16x,AGAIN:]])
 // O2:      DW_AT_name ("n")
-// O2:        [0x[[#AGAIN]], 0x[[#AGAIN+16]]): DW_OP_reg5 RDI)
+// O2:        [0x[[#AGAIN]], 0x[[#AGAIN+16]]): DW_OP_reg5 RDI
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg5 RDI), DW_OP_stack_value)
 // Nothing reads these. They are still there at the call, where a breakpoint on the function can stop.
 // O2:      DW_AT_name ("unused")
 // O2:      DW_AT_low_pc (0x[[#%.16x,UNUSED:]])
 // O2:      DW_AT_name ("n")
-// O2:        [0x[[#UNUSED]], 0x[[#UNUSED+6]]): DW_OP_reg5 RDI)
+// O2:        [0x[[#UNUSED]], 0x[[#UNUSED+6]]): DW_OP_reg5 RDI
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg5 RDI), DW_OP_stack_value)
 // O2:      DW_AT_name ("text")
-// O2:        [0x[[#UNUSED]], 0x[[#%.16x,CALLED:]]): DW_OP_reg4 RSI)
+// O2:        [0x[[#UNUSED]], 0x[[#%.16x,CALLED:]]): DW_OP_reg4 RSI
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg4 RSI), DW_OP_stack_value)
 // O2:      DW_AT_name ("half")
-// O2:        [0x[[#UNUSED]], 0x[[#CALLED]]): DW_OP_reg17 XMM0)
+// O2:        [0x[[#UNUSED]], 0x[[#CALLED]]): DW_OP_reg17 XMM0
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg17 XMM0), DW_OP_stack_value)
 // An asm changes only the general registers that it names.
 // O2:      DW_AT_name ("across")
 // O2:      DW_AT_name ("n")
@@ -217,4 +224,5 @@ double converted(double old, int n) { return n; }
 // O2:      DW_AT_name ("converted")
 // O2:      DW_AT_low_pc (0x[[#%.16x,CONVERTED:]])
 // O2:      DW_AT_name ("old")
-// O2:        [0x[[#CONVERTED]], 0x[[#CONVERTED+3]]): DW_OP_reg17 XMM0)
+// O2:        [0x[[#CONVERTED]], 0x[[#CONVERTED+3]]): DW_OP_reg17 XMM0
+// O2-NEXT:   DW_OP_entry_value(DW_OP_reg17 XMM0), DW_OP_stack_value)

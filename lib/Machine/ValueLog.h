@@ -6,8 +6,8 @@
 #include "Machine/TargetRegAlloc.h"
 
 namespace lamvil::mir {
-// Writes down where registers and spill slots get the values that debug records name, block by block as the code is
-// made. Does nothing if no record names a value.
+// Writes down where registers and spill slots get the values that debug records name and those that calls pass, block
+// by block as the code is made. Does nothing if there are none.
 class ValueLog {
   MIFunction &f;
   const CFGInfo &cfg;
@@ -17,10 +17,12 @@ class ValueLog {
 
   // By Value::id of the leader of twins.
   struct Name {
-    // The op that events name, or None if no record needs the value.
+    // The op that events name, or a number above all ops if only calls need the value, or None if nothing does.
     OpId op = OpId::None;
-    // How many bytes records need.
+    // How many bytes records and calls need.
     uint8_t bytes = 0;
+    // An operation that computes it without reading a register, or null.
+    const Operation *definition = nullptr;
     // Whether they need more than the 32 bits that a narrow twin has.
     bool is_wide = false;
     // The list of blocks that define a twin.
@@ -52,6 +54,7 @@ class ValueLog {
   // By Operation::id: the current block if its code is still to come there.
   std::vector<uint32_t> block_of;
   const Func *source = nullptr;
+  const ModuleInfo *module = nullptr;
   // What belongs behind the code.
   OwnedVec<ValueEvent> without_code;
   bool is_active = false;
@@ -59,8 +62,28 @@ class ValueLog {
   void add(uint32_t offset, ValueEvent::KindTy kind, int32_t place = 0, OpId value = OpId::None) {
     target().push({offset, kind, value, place});
   }
-  OwnedVec<ValueEvent> &target() { return current ? log : events; }
+  OwnedVec<ValueEvent> &target() { return current ? log : history.events; }
+  // See bytesOfValue().
+  uint32_t bytesOfRecord(const RecordPlace &x) const {
+    return bytesOfValue(*source, *module, source->allRecords()[x.record]);
+  }
+  void findCopies();
   const Name *nameOf(const Value &v) const;
+  // Whether `v` has all bits of the value `name` that records need.
+  static bool isWhole(const Name &name, const Value &v) { return !name.is_wide || v.type.sub_reg == sub_none; }
+  // What is passed in a register, or what has the address of the function that is called.
+  struct Passed {
+    const Value *value;
+    Reg reg;
+    uint8_t bytes;
+    // As Name::is_wide.
+    bool is_wide;
+    // Whether it is the address; that one comes first.
+    bool is_target;
+  };
+  // The size of the number in the vector register `v`, or 0 if it may be a vector.
+  unsigned scalarBits(const Value &v) const;
+  void findPassed(const Operation &op, SmallVector<Passed, 8> &passed) const;
   bool isComputed(const Name &name) const;
   bool isComputed(const RecordPlace &x) const { return x.value == ~0u || isComputed(names[f.leaderOf(x.value)]); }
   void findPending();
@@ -78,10 +101,7 @@ public:
   ValueLog(MIFunction &f, const CFGInfo &cfg, const RegisterMoves &moves, RegUnits callee_saved, Reg (*number)(PhysReg))
       : f(f), cfg(cfg), moves(moves), callee_saved(callee_saved), number(number) {}
 
-  // In the order of the code.
-  OwnedVec<ValueEvent> events;
-  // See findVariablePlaces().
-  OwnedVec<OpId, OpId> leaders;
+  ValueHistory history;
   // Of objects by StackObject::id, from `frame_begin` on, which is relative to the base of the frame. Null if that is
   // not known.
   const std::vector<int32_t> *frame_offsets = nullptr;
@@ -102,6 +122,8 @@ public:
       add(offset, ValueEvent::Register, r);
   }
   void leaveFrame(uint32_t offset);
+  // Called between before() and after() for a call, or a jump that replaces one, that ends at `offset`.
+  void call(const Operation &op, uint32_t offset);
   void end(const Block &b, uint32_t offset);
   void label(uint32_t n, uint32_t offset) {
     if (is_active)
@@ -117,12 +139,21 @@ public:
   // Then the events of each block in the order of the code: all of them,
   void keep(const Block &b) {
     for (const ValueEvent &x : eventsOf(b))
-      events.push(x);
+      history.events.push(x);
   }
   // or those up to `offset`, with a jump to the others, which go behind the code. Returns where the block ends.
   uint32_t split(const Block &b, uint32_t offset, uint32_t label);
   // The code at `at` does what `b` does behind `offset`, but with other values: nothing is known of what changes there.
   void forget(const Block &b, uint32_t offset, uint32_t at);
+  // The calls of `b` that end behind `from` and not behind `to`.
+  void keepCalls(const Block &b, uint32_t from, uint32_t to);
+  // Calls `known` with the name of each value that an operation computes without reading a register, and that
+  // operation.
+  template <typename Fn> void forEachDefinition(Fn known) const {
+    for (const Name &name : names)
+      if (name.definition)
+        known(name.op, *name.definition);
+  }
   void endCode(uint32_t offset) { add(offset, ValueEvent::End); }
   // The code has `size` bytes.
   void finish(uint32_t size);

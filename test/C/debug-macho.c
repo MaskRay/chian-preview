@@ -33,7 +33,7 @@ int second(int n) {
 // CHECK-NEXT: DW_AT_decl_line
 // CHECK-EMPTY:
 // CHECK:      DW_AT_name ("s")
-// CHECK:        DW_OP_reg0{{.*}}, DW_OP_piece 0x4, DW_OP_constu 0x7, DW_OP_stack_value, DW_OP_piece 0x4
+// CHECK:        DW_OP_reg0{{.*}}, DW_OP_piece 0x4, DW_OP_lit7, DW_OP_stack_value, DW_OP_piece 0x4
 // CHECK:      DW_AT_name ("per_thread")
 // CHECK:      DW_AT_location (DW_OP_const8u 0xc0, DW_OP_form_tls_address)
 // CHECK:      DW_AT_name ("array")

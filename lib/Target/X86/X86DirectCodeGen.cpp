@@ -257,7 +257,7 @@ void X86DirectCodeGen::relax(std::span<const CodeRange> drops) {
   for (CodeEvent &x : *events)
     x.offset = new_offset(x.offset);
   cur = 0;
-  for (ValueEvent &x : value_events)
+  for (ValueEvent &x : history.events)
     x.offset = new_offset(x.offset);
   cur = 0;
   for (Fixup &x : e.fixups)

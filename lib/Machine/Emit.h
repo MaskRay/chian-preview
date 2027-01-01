@@ -23,6 +23,10 @@ protected:
     const RegisterMoves &moves;
     // The number that the code generator has for a register.
     Reg (*number)(PhysReg);
+    // Whether `op` sets a register to `constant`, without regard to the bits above a scalar.
+    bool (*get_constant)(const Operation &op, uint64_t &constant);
+    // The instruction that computes an address.
+    MOpcode address;
   };
   Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out,
           CodeBuffer &buffer, const Traits &traits)
@@ -119,6 +123,7 @@ protected:
   // Where variables are.
   void arrangeValueEvents();
   std::optional<int64_t> frameAddress(OpId v) const;
+  std::optional<ValuePlace> resultOf(const Operation &op) const;
 
   // Instructions.
   void event(CodeEvent::KindTy kind, int32_t value = 0, uint8_t reg = 0) {

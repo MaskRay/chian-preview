@@ -157,14 +157,18 @@ public:
   // Two registers each.
   unsigned getSave(unsigned reg) override { return reg >= A64::V8 ? 5 + (reg - A64::V8) / 2 : (reg - A64::X19) / 2; }
   bool getRegisterConstant(const Operation &op, uint64_t &constant) override {
-    if (op.name->opcode != MOpcode::MOViWmm && op.name->opcode != MOpcode::MOViXmm)
-      return false;
-    const int64_t c = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
-    constant = op.name->opcode == MOpcode::MOViWmm ? uint32_t(c) : c;
-    return true;
+    return getA64RegisterConstant(op, constant);
   }
 };
 } // namespace
+
+bool getA64RegisterConstant(const Operation &op, uint64_t &constant) {
+  if (op.name->opcode != MOpcode::MOViWmm && op.name->opcode != MOpcode::MOViXmm)
+    return false;
+  const int64_t c = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
+  constant = op.name->opcode == MOpcode::MOViWmm ? uint32_t(c) : c;
+  return true;
+}
 
 AArch64Generator::AArch64Generator()
     : MachineGenerator({.register_names = A64::register_names,

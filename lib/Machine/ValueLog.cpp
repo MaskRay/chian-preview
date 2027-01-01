@@ -2,30 +2,66 @@
 #include "Machine/ValueLog.h"
 
 namespace lamvil::mir {
+// Gives the results of copies the names of what they copy.
+void ValueLog::findCopies() {
+  // By Value::id of leaders: whether a record of more than 32 bits needs the zeros above them.
+  std::vector<bool> needs_zeros(f.getNumValueIds());
+  for (const RecordPlace &x : f.records)
+    if (x.value != ~0u && x.is_zero_extended && bytesOfRecord(x) > 4)
+      needs_zeros[f.leaderOf(x.value)] = true;
+  for (const Block *b : f.blocks)
+    for (const Operation *op : b->operations)
+      if (isRegisterCopy(moves, *op))
+        // The caller may leave anything above the 32 bits of an argument: movl %edi, %eax clears that.
+        if (const Value &from = *op->operands[0]->get(), &to = *op->results[0];
+            !needs_zeros[f.leaderOf(to.id)] || clearsUpperHalf(from))
+          f.addTwin(to, from);
+}
+
 void ValueLog::start(const MFunction &in) {
   is_active = f.tracks_values;
   if (!is_active)
     return;
-  source = in.source;
+  source = in.source, module = in.module;
+  findCopies();
   block_of.resize(f.getNumOperationIds(), ~0u);
   names.resize(f.getNumValueIds());
   slices.resize(f.getNumBlockNumbers());
-  leaders.assign(in.source->numOps(), OpId::None);
+  history.leaders.assign(in.source->numOps(), OpId::None);
   for (const RecordPlace &x : f.records) {
     if (x.value == ~0u)
       continue;
     const DebugRecord &r = in.source->allRecords()[x.record];
-    const uint32_t bytes = bytesOfValue(*in.source, *in.module, r);
+    const uint32_t bytes = bytesOfRecord(x);
     Name &name = names[f.leaderOf(x.value)];
     if (name.op == OpId::None)
       name.op = r.value;
-    leaders[r.value] = name.op;
+    history.leaders[r.value] = name.op;
     name.bytes = std::max<uint32_t>(name.bytes, bytes);
     name.is_wide |= bytes > 4 && !x.is_zero_extended;
   }
+  history.num_values = in.source->numOps();
+  SmallVector<Passed, 8> passed;
+  for (const Block *b : f.blocks)
+    for (const Operation *op : b->operations) {
+      findPassed(*op, passed);
+      for (const Passed &x : passed) {
+        Name &name = names[f.leaderOf(x.value->id)];
+        // What records need decides which registers and slots count.
+        const bool is_new = name.op == OpId::None;
+        if (is_new)
+          name.op = OpId(history.num_values++);
+        if (is_new || uint32_t(name.op) >= in.source->numOps() || x.bytes <= 4)
+          name.bytes = std::max(name.bytes, x.bytes), name.is_wide |= x.is_wide;
+      }
+    }
   auto add_block = [&](const Block *b, ArrayRef<Value *> values) {
     for (const Value *v : values)
       if (Name &name = names[f.leaderOf(v->id)]; name.op != OpId::None) {
+        const Operation *def = v->getDefiningOperation();
+        if (def && isWhole(name, *v) &&
+            std::ranges::none_of(def->operands, [](const Operand *o) { return o->get()->type.isRegister(); }))
+          name.definition = def;
         block_links.push_back({b, name.first_block});
         name.first_block = block_links.size() - 1;
       }
@@ -35,6 +71,73 @@ void ValueLog::start(const MFunction &in) {
     for (const Operation *op : b->operations)
       add_block(b, op->results);
   }
+  for (const Value *v : f.getEntry().arguments)
+    if (const Name *name = nameOf(*v); name && v->type.isRegister() && v->type.reg && isWhole(*name, *v))
+      history.known.push({name->op, {ValuePlace::EntryValue, false, number(v->type.reg), 0}});
+}
+
+unsigned ValueLog::scalarBits(const Value &v) const {
+  const Operation *def = v.getDefiningOperation();
+  if (v.scalar_bits || !def)
+    return v.scalar_bits;
+  if (isRegisterCopy(moves, *def))
+    return scalarBits(*def->operands[0]->get());
+  for (const OperandSpec &spec : def->name->specs)
+    if (spec.kind == OperandSpec::WriteRegister && def->results[spec.index] == &v && !spec.is_fixed_reg)
+      return spec.reg_or_class == moves.scalar_classes[0] ? 32 : spec.reg_or_class == moves.scalar_classes[1] ? 64 : 0;
+  return 0;
+}
+
+void ValueLog::findPassed(const Operation &op, SmallVector<Passed, 8> &passed) const {
+  passed.clear();
+  const bool is_tail = op.name->shape == ControlFlow::Exit && op.name->opcode != MOpcode::RET;
+  // An asm names its registers itself.
+  if (!is_tail && (!op.hasTrait(Trait::Call) || op.hasTrait(Trait::SideEffects)))
+    return;
+  auto pass = [&](const Operand &o, bool is_target) {
+    const Value &v = *o.get();
+    if (!v.type.isRegister() || !v.type.reg)
+      return;
+    const Reg r = number(v.type.reg);
+    if (r == NoReg || o.c.sub_reg == sub_8bit)
+      return;
+    const unsigned bits = isFP(r) ? scalarBits(v) : o.c.sub_reg == sub_32bit ? 32 : 64;
+    if (bits)
+      passed.push_back({&v, r, uint8_t(bits / 8), !isFP(r) && bits == 64 && !clearsUpperHalf(v), is_target});
+  };
+  const OperandSpec *callee = op.name->findSpec(OperandSpec::ReadRegister);
+  if (callee && !callee->is_fixed_reg)
+    pass(*op.operands[callee->index], true);
+  for (const Operand *o : op.operands)
+    if (o->c.kind == Constraint::FixedReg)
+      pass(*o, false);
+}
+
+void ValueLog::call(const Operation &op, uint32_t offset) {
+  if (!is_active)
+    return;
+  ValueEvent lost{};
+  ValueHistory::Call call{
+      CallSite::no_symbol, op.name->shape == ControlFlow::Exit, false, history.registers.size(), 0, 0};
+  if (!call.is_tail)
+    lost = log.pop(), call.kept = lost.place;
+  if (const OperandSpec *spec = op.name->findSpec(OperandSpec::CallTarget))
+    call.symbol = op.props[spec->field].address.address.symbol;
+  else if (const OperandSpec *spec = op.name->findSpec(OperandSpec::Address))
+    if (const ConstantAddress &a = op.props[spec->field].address.address;
+        a.relocation == Reloc::GOTPCRELX && a.symbol_kind == ConstantAddress::Global)
+      call.symbol = a.symbol;
+  SmallVector<Passed, 8> passed;
+  findPassed(op, passed);
+  for (const Passed &x : passed)
+    if (const Name *name = nameOf(*x.value); name && x.bytes <= name->bytes && (name->is_wide || !x.is_wide)) {
+      call.has_target |= x.is_target;
+      history.registers.push(x.reg);
+    }
+  call.num_registers = history.registers.size() - call.first_register;
+  add(offset - 1, ValueEvent::Call, history.calls.push(call));
+  if (!call.is_tail)
+    add(offset - 1, lost.kind, lost.place);
 }
 
 const ValueLog::Name *ValueLog::nameOf(const Value &v) const {
@@ -63,8 +166,7 @@ void ValueLog::define(ArrayRef<Value *> values, uint32_t offset) {
     if (r == NoReg)
       continue;
     const Name *name = nameOf(*v);
-    const bool is_whole = name && (!name->is_wide || v->type.sub_reg == sub_none);
-    add(offset, ValueEvent::Register, r, is_whole ? name->op : OpId::None);
+    add(offset, ValueEvent::Register, r, name && isWhole(*name, *v) ? name->op : OpId::None);
   }
 }
 
@@ -136,8 +238,8 @@ void ValueLog::before(const Operation &op, uint32_t offset) {
         addRecord(*p.place, offset);
     findPending();
   }
-  // The function that is called may change them at once: a debugger asks for the byte in front of the return address. At
-  // the call itself they are still right. An asm can be empty.
+  // The function that is called may change them at once: a debugger asks for the byte in front of the return address.
+  // At the call itself they are still right. An asm can be empty.
   if (const RegUnits lost = getClobberMask(op); lost.any()) {
     uint32_t kept = 0;
     // Unit 0 is no register.
@@ -202,35 +304,43 @@ void ValueLog::addWithoutCode(const Block &b, uint32_t offset) {
     without_code.push(x);
 }
 
+void ValueLog::keepCalls(const Block &b, uint32_t from, uint32_t to) {
+  for (const ValueEvent &x : eventsOf(b))
+    if (x.kind == ValueEvent::Call && x.offset > from && x.offset < to)
+      history.events.push(x);
+}
+
 uint32_t ValueLog::split(const Block &b, uint32_t offset, uint32_t n) {
   const std::span<const ValueEvent> all = eventsOf(b);
   size_t i = 0;
   for (; i != all.size() && all[i].offset <= offset; ++i)
-    events.push(all[i]);
+    history.events.push(all[i]);
   jump(n, offset);
   without_code.push({offset, ValueEvent::Label, OpId::None, int32_t(n)});
   for (; i != all.size(); ++i)
-    without_code.push(all[i]);
+    if (all[i].kind != ValueEvent::Call)
+      without_code.push(all[i]);
   return all.back().offset;
 }
 
 void ValueLog::forget(const Block &b, uint32_t offset, uint32_t at) {
   for (ValueEvent x : eventsOf(b)) {
-    if (x.offset <= offset || x.kind == ValueEvent::Label || x.kind == ValueEvent::Jump || x.kind == ValueEvent::End)
+    if (x.offset <= offset || x.kind == ValueEvent::Label || x.kind == ValueEvent::Jump || x.kind == ValueEvent::End ||
+        x.kind == ValueEvent::Call)
       continue;
     x.offset = at;
     if (x.kind == ValueEvent::Record)
       x.place = x.place < 0 ? x.place : ~x.place;
     else
       x.value = OpId::None;
-    events.push(x);
+    history.events.push(x);
   }
 }
 
 void ValueLog::finish(uint32_t size) {
   for (ValueEvent x : without_code) {
     x.offset = size;
-    events.push(x);
+    history.events.push(x);
   }
 }
 } // namespace lamvil::mir

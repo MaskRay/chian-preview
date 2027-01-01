@@ -51,6 +51,10 @@ private:
     uint32_t body_row;
     // Slice of variables.
     uint32_t first_variable, num_variables;
+    // Slice of calls.
+    uint32_t first_call, num_calls;
+    // Index in ModuleInfo::functions.
+    uint32_t function;
     // FunctionCode::has_cfa_places.
     bool has_cfa_places = false;
   };
@@ -65,6 +69,9 @@ private:
   OwnedVec<LineSequence> sequences;
   // VariableInstance::loc is as Row::call.
   OwnedVec<VariablePlace> variables;
+  // CallSite::first_argument is in call_arguments here.
+  OwnedVec<CallSite> calls;
+  OwnedVec<CallArgument> call_arguments;
   // By index in ModuleInfo::files: the number in the line table.
   OwnedVec<uint32_t> file_number;
 };

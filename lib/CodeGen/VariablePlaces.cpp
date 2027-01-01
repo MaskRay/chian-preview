@@ -45,7 +45,8 @@ class PlaceFinder {
   OwnedVec<ValueEvent> &events;
   const uint32_t code_size;
   const FrameAddressFn &frame_address;
-  const OwnedVec<OpId, OpId> &leaders;
+  const ValueHistory &history;
+  FunctionCode &code;
   std::span<const CodeEvent> code_events;
   OwnedVec<VariablePlace> &places;
 
@@ -57,14 +58,14 @@ class PlaceFinder {
     uint32_t next;
     // Its facts.
     uint32_t first_claim, end_claim;
-    // The current place: a fact about a holder, `fixed`, or none; and since when.
+    // The current place: a fact about a holder, `fixed`, `known`, or none; and since when.
     uint32_t place, begin;
     // The fact that led to it.
     uint32_t placed_claim;
     // The last one in `places`, or none.
     uint32_t last;
   };
-  static constexpr uint32_t fixed = ~1u;
+  static constexpr uint32_t fixed = ~1u, known = ~2u;
   OwnedVec<Part> parts;
   // By instance.
   OwnedVec<uint32_t> first_part;
@@ -75,6 +76,8 @@ class PlaceFinder {
   // By record: the name of its value in the events, or None if it has none.
   OwnedVec<OpId> values;
   OwnedVec<bool, OpId> is_recorded;
+  // By value: one of ValueHistory::known, or none.
+  OwnedVec<uint32_t, OpId> known_of;
 
   // By inlined call: where its code ends, or 0 if it has none.
   OwnedVec<uint32_t> call_ends;
@@ -128,6 +131,11 @@ class PlaceFinder {
       bits &= ~(~uint64_t(0) << end % 64);
     return bits;
   }
+  // The place of the value of record `i` that does not depend on the code, or null. Expressions have 8 bytes.
+  const ValuePlace *knownValue(uint32_t i) const {
+    const uint32_t k = bytesOfValue(f, m, f.allRecords()[i]) <= 8 ? known_of[values[i]] : none;
+    return k != none ? &history.known[k].place : nullptr;
+  }
   bool hasValue(const ValueEvent &x) const { return x.value != OpId::None && is_recorded[x.value]; }
   uint32_t callOf(uint32_t loc) const {
     return loc < Func::first_inlined_loc ? none : f.inlined_locs[loc - Func::first_inlined_loc].call;
@@ -142,6 +150,8 @@ class PlaceFinder {
   void findPieces();
   std::optional<VariablePlace> knownPlace(const DebugRecord &r) const;
   void findClaims();
+  ValuePlace placeOfHolder(uint32_t holder) const;
+  void addCall(const ValueEvent &x);
   void clear(uint32_t begin, uint32_t end, uint32_t kept, uint32_t offset);
   void set(uint32_t fact, uint32_t offset);
   void apply(const ValueEvent &x);
@@ -154,25 +164,18 @@ class PlaceFinder {
   void open(uint32_t part, uint32_t offset, uint32_t place, uint32_t claim);
 
 public:
-  PlaceFinder(const Func &f, const ModuleInfo &m, OwnedVec<ValueEvent> &events, uint32_t code_size,
-              const FrameAddressFn &frame_address, FunctionCode &code, const OwnedVec<OpId, OpId> &leaders)
-      : f(f), m(m), events(events), code_size(code_size), frame_address(frame_address), leaders(leaders),
-        code_events(code.events.begin(), code.events.size()), places(code.variables) {}
+  PlaceFinder(const Func &f, const ModuleInfo &m, ValueHistory &history, uint32_t code_size,
+              const FrameAddressFn &frame_address, FunctionCode &code)
+      : f(f), m(m), events(history.events), code_size(code_size), frame_address(frame_address), history(history),
+        code(code), code_events(code.events.begin(), code.events.size()), places(code.variables) {}
   void run();
 };
 } // namespace
 
 // The place of what a record says if it does not depend on where values are.
 std::optional<VariablePlace> PlaceFinder::knownPlace(const DebugRecord &r) const {
-  VariablePlace p{f.instance(r.instance),
-                  0,
-                  VariablePlace::whole_function,
-                  r.fragment_begin / 8,
-                  r.fragment_size / 8,
-                  VariablePlace::Constant,
-                  false,
-                  0,
-                  0};
+  VariablePlace p{{VariablePlace::Constant, false, 0, 0}, f.instance(r.instance), 0,
+                  VariablePlace::whole_function,          r.fragment_begin / 8,   r.fragment_size / 8};
   p.offset = r.offset + r.pointee_offset;
   p.is_address = r.is_indirect;
   if (r.value == OpId::None)
@@ -232,7 +235,7 @@ void PlaceFinder::findParts() {
   part_of.assign(records.size(), none);
   is_fixed.assign(records.size(), false);
   values.assign(records.size(), OpId::None);
-  is_recorded.assign(f.numOps(), false);
+  is_recorded.assign(history.num_values, !history.calls.empty());
   first_part.assign(f.numInstances(), none);
   // By instance: whether it has records of memory and others for the same bits.
   OwnedVec<bool> is_mixed;
@@ -262,7 +265,7 @@ void PlaceFinder::findParts() {
     }
     part_of[i] = p;
     if (bytesOfValue(f, m, r)) {
-      const OpId v = leaders.empty() ? r.value : leaders[r.value];
+      const OpId v = history.leaders.empty() ? r.value : history.leaders[r.value];
       if (v == OpId::None)
         continue;
       values[i] = v, is_recorded[v] = true;
@@ -298,7 +301,10 @@ void PlaceFinder::dropEvents() {
       words.push(x.place);
   std::sort(words.begin(), words.end());
   words.shrink(std::unique(words.begin(), words.end()) - words.begin());
-  holdings_of.assign(f.numOps(), none);
+  holdings_of.assign(history.num_values, none);
+  known_of.assign(history.num_values, none);
+  for (uint32_t i = history.known.size(); i--;)
+    known_of[history.known[i].value] = i;
   struct ScopeEnd {
     uint32_t offset, instance;
   };
@@ -341,6 +347,7 @@ void PlaceFinder::dropEvents() {
       break;
     case ValueEvent::Label:
     case ValueEvent::Jump:
+    case ValueEvent::Call:
     case ValueEvent::EndOfScope:
       break;
     }
@@ -396,14 +403,15 @@ void PlaceFinder::findClaims() {
   };
   OwnedVec<uint32_t> order;
   for (uint32_t i = 0; i != records.size(); ++i)
-    if (part_of[i] != none && (is_fixed[i] || (values[i] != OpId::None && holdings_of[values[i]] != none)))
+    if (part_of[i] != none &&
+        (is_fixed[i] || (values[i] != OpId::None && (holdings_of[values[i]] != none || knownValue(i)))))
       order.push(i);
   std::ranges::sort(order, [&](uint32_t a, uint32_t b) {
     const auto x = key(a), y = key(b);
     return x != y ? x < y : a < b;
   });
   claim_of.assign(records.size(), none);
-  claims_of.assign(f.numOps(), none);
+  claims_of.assign(history.num_values, none);
   for (uint32_t i : order) {
     if (claims.empty() || key(claims.back().record) != key(i)) {
       const uint32_t c = claims.push({i, part_of[i], none}), fact = holdings.size() + c;
@@ -547,17 +555,14 @@ void PlaceFinder::open(uint32_t part, uint32_t offset, uint32_t place, uint32_t 
     if (p.place == fixed) {
       x = *knownPlace(r);
     } else {
-      const uint32_t holder = holdings[p.place].holder;
-      const bool is_register = holder < num_registers;
-      x = {f.instance(r.instance),
+      x = {p.place == known ? *knownValue(claims[p.placed_claim - holdings.size()].record)
+                            : placeOfHolder(holdings[p.place].holder),
+           f.instance(r.instance),
            0,
            0,
            r.fragment_begin / 8,
-           r.fragment_size / 8,
-           is_register ? VariablePlace::Register : VariablePlace::FrameWord,
-           r.is_indirect,
-           is_register ? int32_t(holder) : words[holder - num_registers],
-           int64_t(r.offset + r.pointee_offset)};
+           r.fragment_size / 8};
+      x.is_address = r.is_indirect, x.offset += r.offset + r.pointee_offset;
     }
     x.begin = p.begin, x.end = end;
     VariablePlace *last = p.last != none ? &places[p.last] : nullptr;
@@ -578,7 +583,7 @@ void PlaceFinder::update(uint32_t part, uint32_t offset) {
     if (const uint64_t bits = wordOf(i, p.first_claim, p.end_claim))
       claim = i * 64 + std::countr_zero(bits);
   if (claim != none) {
-    if (claim == p.placed_claim && p.place != none && (p.place == fixed || isSet(p.place)))
+    if (claim == p.placed_claim && p.place != none && (p.place == fixed || (p.place != known && isSet(p.place))))
       return;
     const uint32_t record = claims[claim - holdings.size()].record;
     if (is_fixed[record])
@@ -586,6 +591,8 @@ void PlaceFinder::update(uint32_t part, uint32_t offset) {
     else
       for (place = holdings_of[values[record]]; place != none && !isSet(place);)
         place = holdings[place].next;
+    if (place == none && knownValue(record))
+      place = known;
   }
   if (place != p.place || place != none)
     open(part, offset, place, claim);
@@ -597,6 +604,41 @@ void PlaceFinder::hasChanged(uint32_t fact, uint32_t offset) {
   for (uint32_t c = claims_of[holdings[fact].value]; c != none; c = claims[c].next)
     if (isSet(holdings.size() + c))
       update(claims[c].part, offset);
+}
+
+ValuePlace PlaceFinder::placeOfHolder(uint32_t holder) const {
+  return holder < num_registers ? ValuePlace{ValuePlace::Register, false, int32_t(holder), 0}
+                                : ValuePlace{ValuePlace::FrameWord, false, words[holder - num_registers], 0};
+}
+
+// Describes the arguments by what the function that is called does not change. Before a tail call, the frame is gone.
+void PlaceFinder::addCall(const ValueEvent &x) {
+  const ValueHistory::Call &call = history.calls[x.place];
+  CallSite site{x.offset + 1, call.symbol, call.is_tail, false, code.call_arguments.size(), 0};
+  for (uint32_t i = 0; i != call.num_registers; ++i) {
+    const Reg r = history.registers[call.first_register + i];
+    uint32_t held = holder_begin[r];
+    while (held != holder_begin[r + 1] && !isSet(held))
+      ++held;
+    if (held == holder_begin[r + 1])
+      continue;
+    const OpId v = holdings[held].value;
+    const ValuePlace *constant = known_of[v] != none ? &history.known[known_of[v]].place : nullptr;
+    std::optional<ValuePlace> place;
+    for (uint32_t h = holdings_of[v]; h != none && !place && !call.is_tail; h = holdings[h].next)
+      if (const uint32_t holder = holdings[h].holder;
+          isSet(h) && (holder >= num_registers || (holder < 32 && call.kept >> holder & 1)))
+        place = placeOfHolder(holder);
+    // Of an entry value, a debugger has to ask the next caller.
+    if (constant && (!place || constant->kind != ValuePlace::EntryValue))
+      place = *constant;
+    if (!place || (call.is_tail && place->kind == ValuePlace::FrameAddress))
+      continue;
+    site.has_target |= !i && call.has_target;
+    code.call_arguments.push({r, *place});
+  }
+  site.num_arguments = code.call_arguments.size() - site.first_argument;
+  code.calls.push(site);
 }
 
 // Ends the facts from `begin` to `end`, but for `kept`.
@@ -652,6 +694,10 @@ void PlaceFinder::apply(const ValueEvent &x) {
     for (uint32_t p = first_part[x.place]; p != none; p = parts[p].next)
       clear(parts[p].first_claim, parts[p].end_claim, none, x.offset);
     break;
+  case ValueEvent::Call:
+    if (writes_places)
+      addCall(x);
+    break;
   case ValueEvent::Label:
   case ValueEvent::Jump:
   case ValueEvent::End:
@@ -662,7 +708,8 @@ void PlaceFinder::apply(const ValueEvent &x) {
 void PlaceFinder::run() {
   findScopes();
   // The common case at -O0: each variable has its memory.
-  if (!needsValueEvents(f) && f.allRecords().size() == f.numInstances()) {
+  const bool has_calls = !history.calls.empty();
+  if (!has_calls && !needsValueEvents(f) && f.allRecords().size() == f.numInstances()) {
     for (const DebugRecord &r : f.allRecords())
       if (!r.is_erased && scopeEnd(r.instance))
         if (const std::optional<VariablePlace> place = knownPlace(r))
@@ -670,11 +717,11 @@ void PlaceFinder::run() {
     return;
   }
   findParts();
-  if (parts.empty())
+  if (parts.empty() && !has_calls)
     return;
   dropEvents();
   findClaims();
-  if (claims.empty())
+  if (claims.empty() && !has_calls)
     return;
   findPieces();
   state.assign(num_words, 0);
@@ -698,8 +745,9 @@ void PlaceFinder::run() {
   setState(nullptr, code_size);
 }
 
-void findVariablePlaces(const Func &f, const ModuleInfo &m, OwnedVec<ValueEvent> &events, uint32_t code_size,
-                        const FrameAddressFn &frame_address, FunctionCode &code, const OwnedVec<OpId, OpId> &leaders) {
-  PlaceFinder(f, m, events, code_size, frame_address, code, leaders).run();
+void findVariablePlaces(const Func &f, const ModuleInfo &m, ValueHistory &history, uint32_t code_size,
+                        const FrameAddressFn &frame_address, FunctionCode &code) {
+  history.num_values = std::max(history.num_values, f.numOps());
+  PlaceFinder(f, m, history, code_size, frame_address, code).run();
 }
 } // namespace lamvil

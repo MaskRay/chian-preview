@@ -791,9 +791,9 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
     event(CodeEvent::Throw);
   // At the call itself, the registers are still right.
   if (logs_values) {
-    value_events.push({offset() + 1, ValueEvent::Clobber, OpId::None, 0});
+    history.events.push({offset() + 1, ValueEvent::Clobber, OpId::None, 0});
     if (pad != no_pad)
-      value_events.push({offset() + 1, ValueEvent::Jump, OpId::None, padLabel(pad)});
+      history.events.push({offset() + 1, ValueEvent::Jump, OpId::None, padLabel(pad)});
   }
   call(target, library);
   if (pad != no_pad)
@@ -1365,7 +1365,7 @@ void DirectCodeGen::findPlaces() {
       return values[v].slot + offset;
     return {};
   };
-  findVariablePlaces(*f, m, value_events, buffer.offset(), frame_address, *out);
+  findVariablePlaces(*f, m, history, buffer.offset(), frame_address, *out);
 }
 
 std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &code) {
@@ -1388,7 +1388,7 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   copy_slots.clear();
   free_slots.clear();
   block_spills.clear();
-  value_events.clear();
+  history.clear();
   logs_values = needsValueEvents(func);
   block_offsets.assign(f->numBlocks(), 0);
   pad_index.assign(f->numBlocks(), no_pad);

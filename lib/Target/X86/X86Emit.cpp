@@ -522,6 +522,7 @@ void X86Emitter::emitCall(const Operation &op) {
     encode(op, op.name->enc);
     break;
   }
+  values.call(op, buffer.offset());
   if (is_invoke)
     event(CodeEvent::InvokeEnd);
   else if (outgoing)
@@ -620,7 +621,15 @@ X86Emitter::X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, c
                .frame_align = 8,
                .aligns_loops = true,
                .moves = moves,
-               .number = [](PhysReg r) { return r < X86::EFLAGS ? encodingOf(r) : NoReg; }}) {}
+               .number = [](PhysReg r) { return r < X86::EFLAGS ? encodingOf(r) : NoReg; },
+               .get_constant =
+                   [](const Operation &op, uint64_t &constant) {
+                     const MOpcode opc = op.name->opcode;
+                     constant = 0;
+                     return opc == MOpcode::FsFLD0SS || opc == MOpcode::FsFLD0SD ||
+                            getX86RegisterConstant(op, constant);
+                   },
+               .address = MOpcode::LEA64r}) {}
 
 uint32_t X86Emitter::chooseSaved(const RegUnits &used) {
   for (lamvil::Reg r : callee_saved)
