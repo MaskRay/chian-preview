@@ -117,7 +117,7 @@ void FunctionLowering::construct(const Node &n, const Place &to) {
   const Function &f = *as<Function>(n.decl);
   const bool is_base = n.extra & BaseVariant;
   if (n.extra & ZeroFirst) {
-    if (const uint64_t size = is_base ? f.parent->nonvirtual_size : f.parent->size; size && !f.parent->is_empty)
+    if (const uint64_t size = is_base ? f.parent->nonvirtual_size : writableSizeOf(to); size && !f.parent->is_empty)
       setMemory(materialize(to.address), integer(l.i8, 0), longInteger(size), to.align);
     nullMemberPointers(to, n.type);
   }

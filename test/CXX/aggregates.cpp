@@ -52,6 +52,10 @@ struct Large { long l, m; int i; Large() : l(1), m(2), i(3) {} };
 struct F : Large { char c[3]; };
 struct H { [[no_unique_address]] D<Large> d; char e; };
 struct Constants { [[no_unique_address]] Large m; char c[3]; int n[9]; };
+// The values of the other members are copied first. T() sets the object to zero before the constructor runs.
+struct Zeroed { long l; char a = 7; };
+struct Copied { [[no_unique_address]] Zeroed m; char c[3] = {1, 2, 3}; int n[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; };
+[[gnu::noinline]] void testZeroed() { Copied t{Zeroed()}; show(t), printf("%d\n", t.m.a); }
 [[gnu::noinline]] void testLarge() {
   D<Large> d{makeLarge()};
   show(d);
@@ -75,6 +79,7 @@ void run() {
   fill(), testAligned<Overaligned>();
   fill(), testAligned<Short>();
   testLarge();
+  fill(), testZeroed();
   static_assert(sizeof(A) == 24 && sizeof(B) == 16 && sizeof(C) == 16);
 }
 } // namespace tail_padding
