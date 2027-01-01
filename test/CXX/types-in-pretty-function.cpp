@@ -73,7 +73,34 @@ template <class T> void specialized(T, string) { SHOW; }
 template <> void specialized(size_t, string) { SHOW; }
 } // namespace of_templates
 
+// The values of template arguments of class types are spelled out, which reflection libraries read.
+namespace values {
+enum E { Zero, One };
+struct P { int a; bool b; char c; E e; };
+struct Q { P p; int n; };
+struct Arrays { int v[3]; char s[4]; };
+struct Base { int b; };
+struct D : Base { int d; };
+union U { int i; float f; };
+struct F { double d; float f; long l; unsigned u; };
+struct Holds { int a, b; void member() {} };
+int global;
+constexpr int table[4]{};
+void function() {}
+struct Pointers { const int *p; int *q; int Holds::*m; void (Holds::*g)(); void (*f)(); decltype(nullptr) z; };
+template <class T> union Storage { char none; T value; constexpr Storage() : value() {} };
+template <class T> inline constexpr Storage<T> storage{};
+template <auto V> void show() { SHOW; }
+void run() {
+  show<values::P{1, true, 'x', One}>(), show<values::Q{{2, false, 0, Zero}, -3}>(), show<values::Arrays{{1, 2, 0}, "ab"}>(), show<values::D{{1}, 2}>();
+  show<values::U{.f = 1.5f}>(), show<values::U{}>(), show<values::F{1.5, 2.25f, -4, 5u}>(), show<values::Q{}>(), show<values::Pointers{}>();
+  show<values::Pointers{&table[2], &global, &Holds::b, &Holds::member, function, nullptr}>();
+  // The first member of the union is not what is pointed to.
+  show<values::Pointers{&storage<Holds>.value.b}>(), show<values::Pointers{&storage<Holds>.value.a}>();
+}
+} // namespace values
 int main() {
+  values::run();
   using namespace plain;
   using namespace of_templates;
   int array[3] = {}, four[4] = {}, x = 1;

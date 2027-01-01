@@ -21,6 +21,8 @@ class PrettyPrinter {
   std::string qualifiersOf(unsigned quals);
   std::string suffixOf(const Type &t);
   std::string character(const TemplateArg &a);
+  // The value at `at` in the object of a template argument of class type, as clang prints it: "{1, &a.b}".
+  std::string value(ConstantObject &o, QualType t, uint64_t at);
   std::string scopeOf(const Decl &d);
   // What the source says about the type; null if there is nothing. Sets `tokens`.
   const TypeTree *treeOf(const Fn &f);
@@ -38,7 +40,8 @@ class PrettyPrinter {
 public:
   explicit PrettyPrinter(Unit &u) : u(u), is_cxx(u.options.lang.isCXX()) {}
   std::string type(QualType t) { return withDeclarator(t, ""); }
-  std::string address(const TemplateArg &a);
+  // `is_short`: without namespaces, as clang names what is in the value of a class.
+  std::string address(const TemplateArg &a, bool is_short = false);
   // `shows_type`: the parameter has no type of its own that says what the number is.
   std::string arg(const TemplateArg &a, bool shows_type);
   bool isDefault(const Template &tmpl, std::span<const TemplateArg> args);
@@ -94,15 +97,35 @@ static bool isSameObject(QualType a, QualType b) {
   return a->canonical == b->canonical;
 }
 
+// Whether an object of type `to` is at `at` in one of type `t`.
+static bool hasObjectAt(QualType t, uint64_t at, QualType to) {
+  if (!at && isSameObject(t, to))
+    return true;
+  if (t->isArray())
+    return sizeOf(t.element()) && at < sizeOf(t) && hasObjectAt(t.element(), at % sizeOf(t.element()), to);
+  if (!t->isRecord())
+    return false;
+  return std::ranges::any_of(t->record->fields,
+                             [&](const Field *f) {
+                               return !f->is_bit_field && at >= f->offset && at < f->offset + sizeOf(f->type) &&
+                                      hasObjectAt(f->type, at - f->offset, to);
+                             }) ||
+         std::ranges::any_of(t->record->bases, [&](const BaseClass &b) {
+           return at >= b.offset && hasObjectAt(b.record->type, at - b.offset, to);
+         });
+}
+
 // The field of `r` or of its bases that has the byte at `at` in it, or with `is_end` the array that ends there. Of the
-// members of a union the first one that has the type `to`. Sets the class that declares it and where it starts.
+// members of a union the first one with an object of type `to` there. Sets the class that declares it and where it
+// starts.
 static const Field *fieldAt(const Record &r, uint64_t at, QualType to, bool is_end, const Record *&in,
                             uint64_t &start) {
   const Field *found = nullptr;
   for (const Field *f : r.fields)
     if (!f->is_bit_field && at >= f->offset &&
         (is_end ? f->type->isArray() && at == f->offset + sizeOf(f->type) : at < f->offset + sizeOf(f->type)) &&
-        (!found || (r.is_union && !isSameObject(found->type, to) && isSameObject(f->type, to))))
+        (!found ||
+         (r.is_union && !hasObjectAt(found->type, at - found->offset, to) && hasObjectAt(f->type, at - f->offset, to))))
       found = f, in = &r, start = f->offset;
   for (size_t i = 0; !found && i != r.bases.size(); ++i)
     if (const BaseClass &b = r.bases[i]; at >= b.offset)
@@ -155,9 +178,16 @@ static std::string designator(QualType t, uint64_t at, QualType to) {
   return at ? path + " + 1" : path;
 }
 
+// "name", or "Class::name" for a member.
+static std::string shortName(const Decl &d) {
+  const std::string own(d.name->name);
+  return d.scope && d.scope->kind == DeclScope::Class ? std::string(as<Record>(d.scope->owner)->name->name) + "::" + own
+                                                      : own;
+}
+
 // An address inside of a variable, or behind it. A pointer to the first element of an array has its name.
-std::string PrettyPrinter::address(const TemplateArg &a) {
-  const std::string entity = name(*a.decl);
+std::string PrettyPrinter::address(const TemplateArg &a, bool is_short) {
+  const std::string entity = is_short ? shortName(*a.decl) : name(*a.decl);
   const bool is_reference = a.type->isReference();
   if (a.decl->kind != DeclKind::Variable || a.type->isMemberPointer())
     return (is_reference ? "" : "&") + entity;
@@ -171,6 +201,106 @@ std::string PrettyPrinter::address(const TemplateArg &a) {
   // As clang does: with a part, also a base class, which is not shown, the variable has no qualifiers.
   const bool is_whole = path.empty() && (to->isVoid() || isSameObject(t, to));
   return (is_reference ? "" : "&") + (is_whole || !a.decl->name ? entity : std::string(a.decl->name->name)) + path;
+}
+
+// The field of the class or of a base of it at the offset with this type, or null.
+static const Field *fieldAt(const Record &r, uint64_t offset, QualType type) {
+  for (const Field *f : r.fields)
+    if (f->offset == offset && !f->is_bit_field && f->type->canonical == type->canonical)
+      return f;
+  for (const BaseClass &b : r.bases)
+    if (!b.is_virtual && b.offset <= offset)
+      if (const Field *f = fieldAt(*b.record, offset - b.offset, type))
+        return f;
+  return nullptr;
+}
+
+std::string PrettyPrinter::value(ConstantObject &o, QualType t, uint64_t at) {
+  std::string s;
+  auto add = [&](const std::string &part) { s += (s.empty() ? "" : ", ") + part; };
+  if (t->isArray()) {
+    const QualType element = t.element();
+    const uint64_t size = sizeOf(element);
+    uint64_t n = size ? sizeOf(t) / size : 0;
+    // The zeros at the end of a string are left out.
+    const TypeKind kind = element->kind;
+    const bool is_string = kind == TypeKind::Char || kind == TypeKind::SChar || kind == TypeKind::UChar ||
+                           kind == TypeKind::WChar || kind == TypeKind::Char8 || kind == TypeKind::Char16 ||
+                           kind == TypeKind::Char32;
+    while (n && is_string &&
+           std::all_of(o.bytes + at + (n - 1) * size, o.bytes + at + n * size, [](uint8_t c) { return !c; }))
+      --n;
+    for (uint64_t i = 0; i != n; ++i)
+      add(value(o, element, at + i * size));
+    return "{" + s + "}";
+  }
+  if (t->isRecord()) {
+    const Record &r = *t->record;
+    auto field = [&](const Field &f) {
+      ConstantValue v;
+      if (!f.is_bit_field)
+        return value(o, f.type, at + f.offset);
+      return u.constants.interpreter.readField(o, at, f, v) ? std::to_string(int64_t(v.bits)) : std::string("...");
+    };
+    if (r.is_union) {
+      const Field *f = o.activeMember(at, r);
+      if (!f && !r.fields.empty())
+        f = r.fields.front();
+      return f ? "{." + std::string(f->name ? f->name->name : "") + " = " + field(*f) + "}" : "{}";
+    }
+    for (const BaseClass &b : r.bases)
+      add(value(o, b.record->type, at + b.offset));
+    for (const Field *f : r.fields)
+      if (f->name || !f->is_bit_field)
+        add(field(*f));
+    return "{" + s + "}";
+  }
+  const auto relocation = o.firstFrom(at);
+  const bool has_address = relocation != o.relocations.end() && relocation->offset == at;
+  if (t->isPointer() || t->isMemberPointer() || t->kind == TypeKind::NullPtr) {
+    const Decl *d = has_address ? relocation->base->decl : nullptr;
+    if (t->isMemberPointer()) {
+      // A pointer to a data member is the offset, which the member is found by.
+      if (!t.element()->isFunction()) {
+        int64_t offset;
+        memcpy(&offset, o.bytes + at, 8);
+        if (offset >= 0)
+          d = fieldAt(*t->params[0]->record, uint64_t(offset), t.element());
+      }
+      return d ? "&" + shortName(*d) : "0";
+    }
+    if (!has_address)
+      return "nullptr";
+    if (!d)
+      return "...";
+    int64_t offset;
+    memcpy(&offset, o.bytes + at, 8);
+    TemplateArg a;
+    a.kind = TemplateArg::Address, a.decl = d, a.type = t, a.value = offset;
+    return address(a, /*is_short=*/true);
+  }
+  if (t->isFloat()) {
+    char text[64] = "...";
+    if (const uint64_t size = sizeOf(t); size == sizeof(float) || size == sizeof(double)) {
+      float f;
+      double v;
+      memcpy(&f, o.bytes + at, sizeof f);
+      if (size == sizeof(double))
+        memcpy(&v, o.bytes + at, sizeof v);
+      else
+        v = f;
+      snprintf(text, sizeof text, "%e", v);
+    }
+    return text;
+  }
+  ConstantValue v;
+  if (!u.constants.interpreter.read(o, at, t, v))
+    return "...";
+  const QualType integer = t->isEnum() ? underlying(t) : t;
+  if (integer->kind == TypeKind::Bool)
+    return v.bits ? "true" : "false";
+  return isSigned(integer) ? std::to_string(int64_t(wrap(v.bits, integer)))
+                           : std::to_string(uint64_t(wrap(v.bits, integer)));
 }
 
 std::string PrettyPrinter::arg(const TemplateArg &a, bool shows_type) {
@@ -207,8 +337,11 @@ std::string PrettyPrinter::arg(const TemplateArg &a, bool shows_type) {
   }
   case TemplateArg::Address:
     return a.decl ? address(a) : "&nullptr";
-  case TemplateArg::Object:
-    return type(a.type.unqualified()) + "{...}";
+  case TemplateArg::Object: {
+    ConstantObject *const o =
+        a.type->isRecord() ? u.constants.interpreter.constantVariable(as<Variable>(*a.decl)) : nullptr;
+    return type(a.type.unqualified()) + (o ? value(*o, a.type, 0) : "{...}");
+  }
   case TemplateArg::Template:
     return name(*a.decl);
   case TemplateArg::Pack: {
