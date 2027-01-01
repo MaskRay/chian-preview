@@ -264,3 +264,19 @@ int aligned_argument(void) {
   variadic(1, aligned);
   return 0;
 }
+
+// A value that the call reads last needs no slot to make room for an argument.
+// CHECK-LABEL: <swap_arguments>:
+// CHECK-NOT: (%rsp)
+// CHECK:     callq
+// CHECK-LABEL: <call_argument>:
+// CHECK-NOT: (%rsp)
+// CHECK:     callq
+// CHECK-LABEL: <rotate_arguments>:
+// CHECK-NOT: (%rsp)
+// CHECK:     callq
+// CHECK:     retq
+int second(int, int), third(int, int, int);
+int swap_arguments(int x, int y) { return second(y, x) + 1; }
+int call_argument(int (*f)(int), int x) { return f(x) + 1; }
+int rotate_arguments(int x, int y, int z) { return third(y, z, x) + 1; }

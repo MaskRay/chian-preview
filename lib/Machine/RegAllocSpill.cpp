@@ -485,8 +485,22 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
     return false;
   // A reload may be in any register, also in one that does not keep all of a vector during a call.
   reg_class = reloadClass(original, reg_class);
+  // The operand that reads the value last, if its turn has not come: it can be in a register that before clobbers.
+  const Operand *last_read = nullptr;
+  for (const Operand *o : before.operands)
+    if (o->last_use && o->c.tied_to < 0 && origin(o->get()) == original &&
+        (o->c.kind == Constraint::RegClass ||
+         (o->c.kind == Constraint::FixedReg && o->get()->type.assignedReg() != o->c.reg)))
+      last_read = o;
+  RegUnits forbidden_by_op;
+  if (last_read) {
+    for (const Operand *o : before.operands)
+      if (o != last_read && o->c.kind == Constraint::FixedReg)
+        forbidden_by_op |= units(o->c.reg);
+  } else {
+    forbidden_by_op = operationClobbers(before);
+  }
   // Dead inputs and unused outputs may have been freed already.
-  RegUnits forbidden_by_op = operationClobbers(before);
   for (Operand *o : before.operands)
     if (unsigned reg = o->get()->type.assignedReg())
       forbidden_by_op |= units(reg);
@@ -494,6 +508,9 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
     if (unsigned reg = result->type.assignedReg())
       forbidden_by_op |= units(reg);
   const RegUnits forbidden = forbidden_by_op | unallocatable_units;
+  if (!preferred && last_read && last_read->c.kind == Constraint::FixedReg && contains(reg_class, last_read->c.reg) &&
+      available(forbidden | s.assigned_units, last_read->c.reg))
+    preferred = last_read->c.reg;
   unsigned reg;
   if (preferred) {
     reg = preferred;
