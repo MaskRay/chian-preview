@@ -12,6 +12,7 @@
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"main: ret"' %s -o %t.o 2>&1 | grep "second definition of 'main'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".data; .p2align 2,1"' %s -o %t.o 2>&1 | grep "alignment"
 // RUN: lamvil -w -fno-clang -emit-llvm -DFILE_SCOPE='".byte 1"' %s -o - | grep 'module asm ".byte 1"'
+// RUN: echo 'void f(int *p) { asm volatile("" : : "r"(p) : "memory"); }' | lamvil -fno-clang -O2 -emit-llvm -S -xc - -o %t.ll && clang -c %t.ll -o /dev/null
 #ifdef FILE_SCOPE
 asm(FILE_SCOPE);
 #endif

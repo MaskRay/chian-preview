@@ -380,10 +380,12 @@ void Printer::printCall(const Func &f, OpId op) {
   OpId callee = operands.back();
   operands = operands.first(operands.size() - 1);
   if (info.kind == Intrinsic::InlineAsm && info.assembly != ~0u) {
-    s += "call void asm sideeffect \"" + m.assembly[info.assembly].text + "\"(";
-    for (uint32_t i = 0; i != operands.size(); ++i)
-      s += (i ? ", " : "") + typed(f, operands[i]);
-    s += ")";
+    // Without a text, the constraints are right: the operands are addresses that only have to be known.
+    std::string constraints, args;
+    for (OpId v : operands)
+      constraints += "r,", args += (args.empty() ? "" : ", ") + typed(f, v);
+    s += "call void asm sideeffect \"" + m.assembly[info.assembly].text + "\", \"" + constraints + "~{memory}\"(" +
+         args + ")";
     return;
   }
   const ABIInfo &abi = m.abis[info.abi];
