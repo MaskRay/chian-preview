@@ -16,7 +16,7 @@ inline bool isMethodPointer(QualType t) { return t->isMemberPointer() && t.eleme
 // Whether 0 as a value of the type does not consist of bytes that are 0.
 bool hasMemberPointer(QualType t);
 // Calls `fn` with the offset of each pointer to a data member in an object at `at`.
-void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint64_t)> &fn);
+void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint64_t)> &fn, bool is_base = false);
 // Sets the bits in `bits`, the first of each byte being the lowest, that an object of the type at `at` has values in.
 void markValueBits(QualType t, uint64_t at, std::span<uint8_t> bits, bool is_base = false);
 // Returns the field at `offset` that a pointer to a data member of the type `pointer` can point to, possibly in a base.

@@ -509,7 +509,7 @@ class FunctionLowering {
   OpId partOfVTT(Subobject part);
   void setTablePointers();
   void construct(const Node &n, const Place &to);
-  void nullMemberPointers(const Place &to, QualType type);
+  void nullMemberPointers(const Place &to, QualType type, bool is_base = false);
   void fillArray(const Place &to, OpId first, OpId count, NodeId value, NodeId index, OpId done = OpId::None,
                  uint64_t num_before = 0);
   void fill(const Node &n, const Place &to);

@@ -506,7 +506,7 @@ void markValueBits(QualType t, uint64_t at, std::span<uint8_t> bits, bool is_bas
   }
 }
 
-void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint64_t)> &fn) {
+void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint64_t)> &fn, bool is_base) {
   if (!hasMemberPointer(t))
     return;
   if (t->kind == TypeKind::Atomic) {
@@ -519,9 +519,10 @@ void forEachMemberPointer(QualType t, uint64_t at, const std::function<void(uint
     const Record &r = *t->record;
     for (const BaseClass &b : r.bases)
       if (!b.is_virtual)
-        forEachMemberPointer(b.record->type, at + b.offset, fn);
-    for (const VirtualBase &b : r.virtual_bases)
-      forEachMemberPointer(b.record->type, at + b.offset, fn);
+        forEachMemberPointer(b.record->type, at + b.offset, fn, true);
+    if (!is_base)
+      for (const VirtualBase &b : r.virtual_bases)
+        forEachMemberPointer(b.record->type, at + b.offset, fn, true);
     for (const hir::Field *f : r.fields) {
       forEachMemberPointer(f->type, at + f->offset, fn);
       if (r.is_union)

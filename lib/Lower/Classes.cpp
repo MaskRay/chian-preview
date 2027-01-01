@@ -106,10 +106,11 @@ void FunctionLowering::setTablePointers() {
 // Construction
 //===----------------------------------------------------------------------===//
 
-void FunctionLowering::nullMemberPointers(const Place &to, QualType type) {
-  forEachMemberPointer(type, 0, [&](uint64_t at) {
+void FunctionLowering::nullMemberPointers(const Place &to, QualType type, bool is_base) {
+  auto store = [&](uint64_t at) {
     storeValue(longInteger(-1), materialize(part(to, to.type, at).address), std::min(8u, to.align));
-  });
+  };
+  forEachMemberPointer(type, 0, store, is_base);
 }
 
 // Nothing refers to `to` yet.
@@ -119,7 +120,7 @@ void FunctionLowering::construct(const Node &n, const Place &to) {
   if (n.extra & ZeroFirst) {
     if (const uint64_t size = is_base ? f.parent->nonvirtual_size : writableSizeOf(to); size && !f.parent->is_empty)
       setMemory(materialize(to.address), integer(l.i8, 0), longInteger(size), to.align);
-    nullMemberPointers(to, n.type);
+    nullMemberPointers(to, n.type, is_base);
   }
   const std::span<const NodeId> args = body.argsOf(n);
   if (f.is_trivial) {
