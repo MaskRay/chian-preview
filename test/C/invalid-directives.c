@@ -1,0 +1,85 @@
+// Each N is an error that clang and gcc have, too.
+// RUN: seq 19 | xargs -I{} sh -c 'lamvil -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --implicit-check-not=accepted
+// RUN: lamvil -fsyntax-only -fno-clang %s 2>&1 | FileCheck %s --check-prefix=VALID --implicit-check-not=error:
+// RUN: printf 'int a;\n/* x\nint b;' > %t.c && not lamvil -fsyntax-only -fno-clang %t.c 2>&1 | FileCheck %s --check-prefix=COMMENT
+// COMMENT: c:2:1: error: unterminated /* comment
+#define STR(x) #x
+#define VALUE(x) STR(x)
+#define ERROR(x) _Pragma(STR(GCC error x))
+#define CALL(x) x
+
+#if N == 1
+#pragma GCC error "a" VALUE(N)
+// CHECK: c:[[@LINE-1]]:1: error: a1
+#elif N == 2
+#pragma GCC error("a" VALUE(N))
+// CHECK: c:[[@LINE-1]]:1: error: a2
+#elif N == 3
+ERROR("in a macro")
+// CHECK: c:[[@LINE-1]]:{{.*}} error: in a macro
+#elif N == 4
+#pragma GCC error 1
+// CHECK: c:[[@LINE-1]]:1: error: #pragma GCC error takes a string
+#elif N == 5
+#if 1
+#else
+#elif 1
+// CHECK: c:[[@LINE-1]]:1: error: #elif after #else
+#endif
+#elif N == 6
+#if 0
+#else
+#else
+// CHECK: c:[[@LINE-1]]:1: error: #else after #else
+#endif
+#elif N == 7
+#undef defined
+// CHECK: c:[[@LINE-1]]:1: error: 'defined' cannot be used as a macro name
+#elif N == 8
+#define F(a, b, a) 1
+// CHECK: c:[[@LINE-1]]:{{.*}} error: macro F: duplicate macro parameter name
+#elif N == 9
+#define F(a, ) 1
+// CHECK: c:[[@LINE-1]]:{{.*}} error: macro F: expected a parameter or ')'
+#elif N == 10
+#line 0x1
+// CHECK: c:[[@LINE-1]]:7: error: expected a line number
+#elif N == 11
+#line 1 x
+// CHECK: c:[[@LINE-1]]:9: error: invalid filename for a #line directive
+#elif N == 12
+#line 1 L"x"
+// CHECK: c:[[@LINE-1]]:9: error: invalid filename for a #line directive
+#elif N == 13
+int a = 0x;
+// CHECK: c:[[@LINE-1]]:9: error: invalid suffix 'x' on integer constant
+#elif N >= 14 && N <= 19
+#pragma GCC poison P
+#if N == 14
+int P;
+// CHECK: c:[[@LINE-1]]:5: error: attempt to use a poisoned identifier
+#elif N == 15
+#ifdef P
+// CHECK: c:[[@LINE-1]]:8: error: attempt to use a poisoned identifier
+#endif
+#elif N == 16
+#define P
+// CHECK: c:[[@LINE-1]]:9: error: attempt to use a poisoned identifier
+#elif N == 17
+#undef P
+// CHECK: c:[[@LINE-1]]:8: error: attempt to use a poisoned identifier
+#elif N == 18
+int a = CALL(P);
+// CHECK: c:[[@LINE-1]]:14: error: attempt to use a poisoned identifier
+#elif N == 19
+#if defined(P)
+// CHECK: c:[[@LINE-1]]:13: error: attempt to use a poisoned identifier
+#endif
+#endif
+#elif !defined(N)
+#define BEFORE(a) int OLD = a;
+#pragma GCC poison OLD
+BEFORE(1)
+#pragma GCC warning "w" VALUE(1)
+// VALID: c:[[@LINE-1]]:1: warning: w1
+#endif

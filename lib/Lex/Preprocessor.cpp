@@ -86,6 +86,8 @@ void Preprocessor::enterFile(SourceText *file, SourceLoc included_at) {
 
 bool Preprocessor::leaveFile() {
   Frame &f = frames.back();
+  if (lexer->contains(state.open_comment))
+    fail(lexer->loc(state.open_comment), "unterminated /* comment");
   if (conditionals.size() != f.num_conditionals)
     fail(conditionals.back().loc, "unterminated conditional directive");
   if (f.is_guard_closed && f.num_tokens == tokens.size() && f.num_directives == num_directives)

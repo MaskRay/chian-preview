@@ -267,8 +267,12 @@ bool Preprocessor::collectArguments(Macro &m, const Token &name, Arguments &args
       args.add();
       continue;
     }
-    if (t.is(Tok::Identifier) && t.ident->macro && t.ident->macro->is_disabled)
-      t.flags |= Token::NoExpand;
+    if (t.is(Tok::Identifier) && t.ident->macro) {
+      if (t.ident->macro->is_disabled)
+        t.flags |= Token::NoExpand;
+      if (!is_from_replacement)
+        checkPoison(t);
+    }
     args.tokens[args.num - 1].push(t);
   }
   is_collecting_arguments = was_collecting;
@@ -447,6 +451,10 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
       return false;
     pragmaOperator(at);
     return true;
+  case Poisoned:
+    if (!is_from_replacement && !num_preexpansions)
+      checkPoison(t);
+    return false;
   default:
     break;
   }

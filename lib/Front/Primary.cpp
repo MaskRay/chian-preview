@@ -119,6 +119,8 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
                        value);
   }
 
+  if (end == text.size())
+    return cx.fail(loc, "invalid suffix '" + text.substr(1) + "' on integer constant");
   const unsigned base = baseOf(text);
   unsigned __int128 value = 0;
   bool is_too_large = false;

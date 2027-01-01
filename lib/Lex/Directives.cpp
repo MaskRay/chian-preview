@@ -41,6 +41,7 @@ void Preprocessor::directive(const Token &hash) {
     Token n;
     lexer->lex(n);
     if (n.is(Tok::Identifier)) {
+      checkPoison(n);
       if (record && n.ident->macro)
         noteUse(*n.ident, n.loc);
       return n.ident;
@@ -97,7 +98,10 @@ void Preprocessor::directive(const Token &hash) {
   } else if (name == "embed") {
     return embed(hash.loc);
   } else if (name == "undef") {
-    macro_name()->macro = nullptr;
+    Identifier *id = macro_name();
+    if (id == id_defined)
+      fail(hash.loc, "'defined' cannot be used as a macro name");
+    id->macro = nullptr;
   } else if (name == "pragma") {
     pragma(hash.loc);
   } else if (name == "line") {
@@ -148,6 +152,7 @@ void Preprocessor::define() {
   lexer->lex(name);
   if (!name.is(Tok::Identifier) || name.ident == id_defined)
     return fail(name.loc, "expected the name of a macro");
+  checkPoison(name);
   Macro *m = arena.create<Macro>();
   m->is_function = *lexer->pos == '(';
   m->text = lexer->pos;
@@ -177,11 +182,14 @@ void Preprocessor::lexBody(Identifier &name, Macro &m) {
   if (m.is_function) {
     std::vector<Identifier *> params;
     l.lex(t);
-    for (l.lex(t); !t.is(Tok::RParen); l.lex(t)) {
+    // Behind a comma there has to be a parameter.
+    for (l.lex(t); !t.is(Tok::RParen) || !params.empty(); l.lex(t)) {
       if (t.is(Tok::Ellipsis)) {
         m.is_variadic = true;
         params.push_back(id_va_args);
       } else if (t.is(Tok::Identifier)) {
+        if (std::ranges::find(params, t.ident) != params.end())
+          return error("duplicate macro parameter name");
         params.push_back(t.ident);
         l.lex(t);
         if (t.is(Tok::Comma))
@@ -192,7 +200,7 @@ void Preprocessor::lexBody(Identifier &name, Macro &m) {
       }
       if (m.is_variadic)
         l.lex(t);
-      if (!t.is(Tok::RParen))
+      if (!m.is_variadic || !t.is(Tok::RParen))
         return error("expected a parameter or ')'");
       break;
     }
@@ -346,6 +354,8 @@ void Preprocessor::skipGroups(SourceLoc from) {
       Frame &f = frames.back();
       if (conditionals.size() == f.num_conditionals + 1)
         f.guard = nullptr;
+      if (c.has_else)
+        return fail(loc, "#" + std::string(name) + " after #else");
       if (name == "else") {
         c.has_else = true;
         if (!c.was_taken) {
@@ -616,6 +626,7 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
         fail(t.loc, "expected the name of a macro");
         return {};
       }
+      checkPoison(t);
       v = {t.ident->macro != nullptr};
       if (record && t.ident->macro)
         noteUse(*t.ident, t.loc);
@@ -890,16 +901,19 @@ void Preprocessor::embed(SourceLoc loc) {
 
 void Preprocessor::lineDirective(const Token &first) {
   SourceLoc loc = first.loc;
-  if (!first.is(Tok::Number))
+  // The lexer takes separators only since C23 and C++14.
+  if (!first.is(Tok::Number) || textOf(first).find_first_not_of("0123456789'") != std::string_view::npos)
     return fail(loc, "expected a line number");
   uint32_t line = 0;
   for (char c : textOf(first))
-    if (c >= '0' && c <= '9')
+    if (c != '\'')
       line = line * 10 + c - '0';
   Token t;
   nextExpanded(t);
   std::string_view file;
-  if (t.is(Tok::String)) {
+  if (!t.is(Tok::Eof)) {
+    if (!t.is(Tok::String) || textOf(t)[0] != '"')
+      return fail(t.loc, "invalid filename for a #line directive");
     TextLiteral s;
     decodeLiteral(textOf(t), s);
     file = arena.save(std::string_view(std::string(s.units.begin(), s.units.end())));
@@ -986,6 +1000,28 @@ void Preprocessor::pragma(SourceLoc loc) {
       // Not in the main file, where preprocessed input has it from a header.
       if (frames.back().file != main_file)
         frames.back().file->is_system = true;
+    } else if (word == "GCC" && second == "poison" && !options.is_preprocessed) {
+      for (lexer->lex(t); !t.is(Tok::Eof); lexer->lex(t)) {
+        if (!t.is(Tok::Identifier))
+          return fail(loc, "#pragma GCC poison takes identifiers");
+        t.ident->macro = &poisoned;
+      }
+    } else if (word == "GCC" && (second == "error" || second == "warning")) {
+      nextExpanded(t);
+      const bool is_open = t.is(Tok::LParen);
+      if (is_open)
+        nextExpanded(t);
+      bool is_valid = t.is(Tok::String);
+      std::string text;
+      for (; t.is(Tok::String); nextExpanded(t)) {
+        TextLiteral s;
+        decodeLiteral(textOf(t), s);
+        text.append(s.units.begin(), s.units.end());
+      }
+      is_valid &= t.is(is_open ? Tok::RParen : Tok::Eof);
+      if (!is_valid || second == "error")
+        return fail(loc, is_valid ? text : "#pragma GCC " + std::string(second) + " takes a string");
+      warnings.emplace_back(loc, text);
     } else if (second == "diagnostic") {
       lexer->lex(t), lexer->lex(t);
       const std::string_view option = t.is(Tok::String) ? textOf(t) : "";

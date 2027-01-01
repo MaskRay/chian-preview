@@ -96,7 +96,7 @@ void Lexer::setText(Token &t, const char *start, const char *after) {
 }
 
 // Returns the end of the comment at `p`: the newline, or after the last slash.
-static const char *skipComment(const char *p, const char *end) {
+static const char *skipComment(LexerState &s, const char *p, const char *end) {
   if (p[1] == '/') {
     for (;;) {
       p = static_cast<const char *>(memchr(p, '\n', end - p));
@@ -110,10 +110,12 @@ static const char *skipComment(const char *p, const char *end) {
       ++p;
     }
   }
+  const char *const start = p;
   // The star of the opening does not end it.
   for (p += 3; p < end && (p = static_cast<const char *>(memchr(p, '/', end - p))); ++p)
     if (p[-1] == '*')
       return p + 1;
+  s.open_comment = start;
   return end;
 }
 
@@ -124,7 +126,7 @@ const char *Lexer::skipSpace(const char *p) const {
     if (*p == '\\' && spliceEnd(p))
       p = spliceEnd(p);
     else if (*p == '/' && (p[1] == '*' || p[1] == '/'))
-      p = skipComment(p, end);
+      p = skipComment(s, p, end);
     else
       return p;
   }
@@ -177,7 +179,7 @@ const char *Lexer::endOfLine(const char *p) const {
         p += p[1] ? 2 : 1;
       break;
     case '/':
-      p = p[1] == '/' || p[1] == '*' ? skipComment(p, end) : p + 1;
+      p = p[1] == '/' || p[1] == '*' ? skipComment(s, p, end) : p + 1;
       break;
     default:
       p = afterQuoted(p);

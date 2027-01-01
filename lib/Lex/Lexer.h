@@ -9,6 +9,8 @@ struct LexerState {
   LangOptions lang;
   Arena &arena;
   IdentifierTable &identifiers;
+  // A comment without an end, or null.
+  const char *open_comment = nullptr;
 };
 
 // Reads the preprocessing tokens of a text without looking at their meaning.
@@ -45,6 +47,7 @@ public:
   // Whether the next token is an opening parenthesis, in this line or a later one.
   bool isBeforeLParen() const;
   SourceLoc loc(const char *p) const { return base ? base + (p - begin) : 0; }
+  bool contains(const char *p) const { return p >= begin && p < end; }
   bool atEnd() const { return pos >= end; }
   const char *endOfText() const { return end; }
   // The end of the line that has `p`, after joining lines at backslashes and in comments.

@@ -32,6 +32,8 @@ enum class BuiltinMacro : uint8_t {
   HasDeclspecAttribute,
   // __declspec(...), a macro only with -fdeclspec. Its use is reported as unsupported.
   Declspec,
+  // Of #pragma GCC poison: the name is an error, unless it comes from a macro that was defined before.
+  Poisoned,
   HasWarning,
   HasInclude,
   HasIncludeNext,
@@ -134,6 +136,7 @@ private:
   Arena &arena;
   Arena replacements_arena;
   LexerState state;
+  Macro poisoned{.builtin = BuiltinMacro::Poisoned};
   std::deque<Frame> frames;
   Lexer *lexer = nullptr;
   std::vector<Replacement> replacements;
@@ -216,6 +219,10 @@ private:
   void leaveReplacements();
   // Returns false if `t` stays as it is.
   bool expand(Token &t);
+  void checkPoison(const Token &name) {
+    if (name.ident->macro == &poisoned) [[unlikely]]
+      fail(name.loc, "attempt to use a poisoned identifier");
+  }
   bool collectArguments(Macro &m, const Token &name, Arguments &args);
   void preexpand(const Tokens &arg, Tokens &out);
   bool expandWith(Token &t, Macro &m, Arguments &args);
