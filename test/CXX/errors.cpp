@@ -158,7 +158,7 @@ void f(int a) { [a, &a] {}; }
 // CHECK: 60: 'a' can appear only once in a capture list
 #elif N == 61
 void f(int a) { int (*p)() = [a] { return a; }; }
-// CHECK: 61: no viable conversion from 'struct (unnamed)' to 'int (*)()'
+// CHECK: 61: no viable conversion from '(lambda)' to 'int (*)()'
 #elif N == 62
 auto f(bool b) { if (b) return 1; return 2.0; }
 // CHECK: 62: 'auto' in return type deduced as 'double' here but deduced as 'int' in earlier return statement

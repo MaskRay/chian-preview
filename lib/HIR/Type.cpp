@@ -759,6 +759,8 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
     const Decl *d = t->isEnum() ? static_cast<const Decl *>(t->enumeration) : t->record;
     if (d->scope && is_cxx)
       return with_name(qualifiedName(*d, has_types));
+    if (!t->isEnum() && t->record->is_lambda)
+      return with_name("(lambda)");
     std::string name = t->isEnum() ? "enum " : t->record->is_union ? "union " : "struct ";
     return with_name(name + (d->name ? std::string(d->name->name) : "(unnamed)"));
   }
