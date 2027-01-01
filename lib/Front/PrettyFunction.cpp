@@ -425,7 +425,8 @@ bool PrettyPrinter::isDefault(const Template &tmpl, std::span<const TemplateArg>
   outer.env = t.env, outer.state = &scratch.state, outer.errors = &u.loud;
   Attempt attempt(outer);
   ArgList all;
-  return u.templates.complete(attempt.cx, t, args.first(last), all, tmpl.loc) && !attempt.failed() &&
+  // Only up to the argument in question: its own default can be the wrong one to compute later ones from.
+  return u.templates.complete(attempt.cx, t, args.first(last), all, tmpl.loc, last + 1) && !attempt.failed() &&
          all[last] == args.back();
 }
 

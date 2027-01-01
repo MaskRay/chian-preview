@@ -978,8 +978,9 @@ struct Templates : Part {
   // Checks that a template parameter can have the type.
   bool checkValueParam(const Cx &cx, QualType type, SourceLoc loc);
   // Converts the arguments to the types of the parameters and adds default arguments. A pack becomes one argument.
-  bool complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, ArgList &out,
-                SourceLoc loc);
+  // `num` stops behind the first parameters, as computing a default argument of a later one can be an error.
+  bool complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, ArgList &out, SourceLoc loc,
+                size_t num = SIZE_MAX);
   // Returns a class, the type that an alias template gives, or a dependent type. Null after an error.
   QualType typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, SourceLoc loc);
   Class *classOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);

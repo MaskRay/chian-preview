@@ -71,6 +71,12 @@ template <template <class> class C, class T> C<T> templates(C<T>, C<int>) { SHOW
 template <std::integral T> void constrained(T, std::integral auto, const std::integral auto &, auto...) { SHOW; }
 template <class T> void specialized(T, string) { SHOW; }
 template <> void specialized(size_t, string) { SHOW; }
+// Whether an argument is the default one is found without the defaults behind it, which follow from the argument and
+// would be errors with the default in its place.
+struct First { template <class T> auto operator()(T t) const { return t.id; } };
+struct Second { int operator()(int x) const { return x; } };
+template <class F, class T> using Key = decltype(F{}(T()));
+template <class T, class F = First, class H = Key<F, T> *> struct B { void f() { SHOW; } };
 } // namespace of_templates
 
 // The values of template arguments of class types are spelled out, which reflection libraries read.
@@ -120,7 +126,7 @@ int main() {
   a.named(1, 1, {}, a, nullptr), a.bounds(array, array, four), a.alignment(0, 0), a.members(0, 0), a.sized(1, nullptr), a.deduced(1L, array), a.trailing(1);
   a.operator int *(), friendly(a, 1), A<int>::Inner().both(1L, 1, {});
   A<int *, 7>().partial({}, 1), A<char, 1>().full({}, "");
-  Pack<int, char>().f<long>(1L, 1, 'c', nullptr, nullptr), templates(Id<char>(), Id<int>());
+  Pack<int, char>().f<long>(1L, 1, 'c', nullptr, nullptr), templates(Id<char>(), Id<int>()), B<int, Second>().f();
   constrained(1, 1, 1, 'c', 1), specialized(1, ""), specialized(size_t(1), "");
   [](Pointer, size_t) { SHOW; }(&x, 1), [](auto, Pointer) -> size_t { SHOW; return 1; }(1, &x);
 }

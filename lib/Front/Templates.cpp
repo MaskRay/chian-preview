@@ -1728,8 +1728,8 @@ bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const Templat
 }
 
 // One argument for each parameter, with those that are not given. None in `given`: not known.
-bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, ArgList &out,
-                         SourceLoc loc) {
+bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> given, ArgList &out, SourceLoc loc,
+                         size_t num) {
   if (!u.decls.typed(t))
     return cx.failed() ? false : cx.failTo(loc, "the parameters of the template have an error");
   auto invalid = [&](const TemplateParam &p, QualType type, const TemplateArg &a) {
@@ -1762,7 +1762,7 @@ bool Templates::complete(const Cx &cx, Tmpl &t, std::span<const TemplateArg> giv
   };
   size_t next_given = 0;
   out.reserve(t.params.size());
-  for (size_t i = 0; i != t.params.size(); ++i) {
+  for (size_t i = 0; i != std::min(t.params.size(), num); ++i) {
     const TemplateParam &p = t.params[i];
     QualType type = p.type;
     // template <class... T, T... N>: each element has its own type.
