@@ -133,3 +133,14 @@ E<P> ok3;
 E<Q> e; // expected-note {{requested here}}
 F<B> f; // expected-note {{requested here}}
 } // namespace using_declarations
+
+// In an instance, a using-declaration can name a dependent base's using-declaration.
+namespace using_chains {
+struct B { void f(); void g(); };
+template <class T> struct Mid : B { using B::f; };
+template <class T> struct Out : private Mid<T> { using Mid<T>::f; };
+void test(Out<int> o) {
+  o.f();
+  o.g(); // expected-error {{'g' is a private member of 'using_chains::B'}}
+}
+} // namespace using_chains

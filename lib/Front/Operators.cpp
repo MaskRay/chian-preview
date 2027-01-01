@@ -593,8 +593,13 @@ bool Operators::mayUseMember(const Cx &cx, const Record &r, const Decl &d, const
     bool names_it = s->target() && !is_conversion && namesDecl(s->target(), d);
     if (!s->target() || is_conversion)
       if (const Decl *u_decl = u.lookup.memberAt(c, *s); u_decl && u_decl->kind == DeclKind::Using)
-        names_it = std::ranges::any_of(as<Import>(u_decl)->found,
-                                       [&](const Decl *x) { return x == &d || isSameTree(treeOf(*x), treeOf(d)); });
+        names_it = std::ranges::any_of(as<Import>(u_decl)->found, [&](Decl *x) {
+          // In an instance, a using-declaration can find another one.
+          for (; x; x = x->kind == DeclKind::Using ? as<UsingDecl>(x)->target : nullptr)
+            if (x == &d || isSameTree(treeOf(*x), treeOf(d)))
+              return true;
+          return false;
+        });
     if (names_it)
       access = s->access;
   }
