@@ -79,4 +79,28 @@ int run() {
   return 0;
 }
 }
-int main() { printf("%d\n", c1::run()); }
+// Explicit arguments of several templates: each takes them for its own parameters, and one for a reference binds the
+// variable that is named.
+namespace references {
+struct Three { char d[3]; };
+static constexpr auto name = Three();
+Three other[2];
+int variable = 4;
+int twice(int x) { return 2 * x; }
+struct R {
+  template <int I> int get() const { return I; }
+  template <class T> int get() const { return 100; }
+  template <const auto &O> int get() const { return 200 + int(sizeof O); }
+};
+template <int I> int g() { return I; }
+template <const int &O> int g() { return 300 + O; }
+template <int (&F)(int)> int h() { return F(7); }
+template <int I> int h() { return I; }
+template <class T> int dependent(T r) { return r.template get<name>() + r.template get<2>(); }
+void run() {
+  R r;
+  printf("%d %d %d %d %d\n", r.get<name>(), r.get<other>(), r.get<variable>(), r.get<5>(), r.get<int>());
+  printf("%d %d %d %d\n", g<variable>(), g<2>(), h<twice>(), dependent(r));
+}
+}
+int main() { printf("%d\n", c1::run()); references::run(); }

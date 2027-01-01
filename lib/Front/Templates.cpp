@@ -1353,7 +1353,9 @@ bool Templates::explicitArgs(const Cx &cx, std::span<Decl *const> found, std::sp
     for (const TemplateParam &p : as<Tmpl>(*d).params)
       if (p.kind == TemplateParam::Value) {
         only = as<Tmpl>(d);
-        needs_type |= p.type->is_dependent || p.type->isRecord() || Initialization::isDeducedClass(p.type);
+        // A reference parameter binds the variable that is named, not its value.
+        needs_type |= p.type->is_dependent || p.type->isRecord() || p.type->isReference() ||
+                      Initialization::isDeducedClass(p.type);
       }
   }
   if (found.size() < 2 || !only)
