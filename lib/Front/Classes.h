@@ -43,6 +43,8 @@ struct Classes : Part {
   bool completeOwnRecord(const Cx &cx, Class &c, std::span<Field *const> fields, SourceLoc loc);
 
   // Properties
+  // [class.bit]: such a field is not a member.
+  static bool isUnnamedBitField(const Field &f) { return f.is_bit_field && !f.name; }
   static bool isTopConst(QualType t);
   // The declaration of the field has an initializer.
   static bool hasInitializer(const Field &f);

@@ -284,7 +284,7 @@ static bool hasUniqueRepresentation(QualType t, bool needs_copy = true) {
     bits += b.record->is_empty ? 0 : 8 * b.record->size;
   }
   for (const Field *f : r.fields) {
-    if (f->is_bit_field && !f->name)
+    if (Classes::isUnnamedBitField(*f))
       continue;
     if (f->is_no_unique_address && f->type->isRecord() && f->type->record->is_empty)
       continue;

@@ -495,3 +495,29 @@ int by_constructor = constructor({{1000}}); // expected-error {{call to 'constru
 template <class T> concept Callable = requires(T t) { one({{t}}); };
 static_assert(Callable<char> && !Callable<int>);
 } // namespace narrowing_in_nested_lists
+
+// Unnamed bit-fields are not members ([class.bit]/2).
+namespace unnamed_bit_fields {
+struct E {};
+struct Nested { char : 1; E e; int n; };
+struct BaseAtBeginning : E { Nested m; };
+static_assert(!__is_standard_layout(BaseAtBeginning));
+struct Anonymous : E { union { int n; struct { char : 0; E e; }; }; };
+static_assert(!__is_standard_layout(Anonymous));
+struct Private { int n; private: int : 3; };
+constexpr Private object{1};
+static_assert(__is_standard_layout(Private) && __is_aggregate(Private) && __is_pod(Private));
+template <Private p> constexpr int value = p.n;
+static_assert(value<object> == 1);
+class AllPrivate { int : 3; int n; };
+static_assert(__is_standard_layout(AllPrivate) && !__is_aggregate(AllPrivate));
+struct Mixed { int n; private: int m : 3; };
+static_assert(!__is_standard_layout(Mixed) && !__is_aggregate(Mixed));
+// The class is a POD for the purpose of layout, so its tail padding is not reused. g++ reuses it.
+struct Padded { int n; char c; private: int : 3; };
+struct Derived : Padded { char t; };
+static_assert(sizeof(Padded) == 8 && sizeof(Derived) == 12 && __builtin_offsetof(Derived, t) == 8);
+struct PaddedMixed { int n; char c; private: int m : 3; };
+struct DerivedMixed : PaddedMixed { char t; };
+static_assert(sizeof(PaddedMixed) == 8 && sizeof(DerivedMixed) == 8 && __builtin_offsetof(DerivedMixed, t) == 6);
+} // namespace unnamed_bit_fields

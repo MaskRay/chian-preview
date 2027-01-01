@@ -375,7 +375,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
         is_trivial = false;
         continue;
       }
-      is_constexpr &= !needs_values || r.is_union || type->isRecord() || (field->is_bit_field && !field->name);
+      is_constexpr &= !needs_values || r.is_union || type->isRecord() || isUnnamedBitField(*field);
       if (type->isReference())
         is_deleted = true;
       if (isTopConst(field->type) && !r.is_union && !u.init.hasDefaultValue(cx, type) && !field->is_anonymous)
@@ -1192,6 +1192,8 @@ static bool isBaseAtBeginning(const Record &r, const Record &x) {
   // [class.prop]: members without a size count wherever they are.
   bool is_first = true;
   for (const Field *f : x.fields) {
+    if (Classes::isUnnamedBitField(*f))
+      continue;
     const bool has_no_size = hasNoSize(*f);
     if (const QualType type = elementOf(f->type);
         type->isRecord() && (is_first || has_no_size) && isBaseAtBeginning(r, *type->record))
@@ -1341,15 +1343,17 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
                return f->function_kind == FunctionKind::Destructor && isUsers(*f);
              });
   bool has_nonpublic = false;
-  const auto first_member = std::ranges::find_if(c.fields, [](const Field *f) { return !f->is_bit_field || f->name; });
+  const auto first_member = std::ranges::find_if(c.fields, [](const Field *f) { return !isUnnamedBitField(*f); });
   for (const Field *f : c.fields) {
     const QualType type = elementOf(f->type);
     const bool has_no_size = f->is_bit_field ? !f->bit_width : hasNoSize(*f);
     if (!has_no_size)
       c.is_empty = false;
+    if (isUnnamedBitField(*f))
+      continue;
     has_nonpublic |= f->access != Access::Public;
-    c.is_standard_layout &= f->access == c.fields[0]->access;
-    c.is_cxx11_standard_layout &= f->access == c.fields[0]->access;
+    c.is_standard_layout &= f->access == (*first_member)->access;
+    c.is_cxx11_standard_layout &= f->access == (*first_member)->access;
     c.has_mutable_field |= f->is_mutable;
     c.has_reference_field |= type->isReference();
     c.has_const_field |= isTopConst(f->type);
@@ -1430,7 +1434,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
           return b.record->has_constexpr_constructor;
         }) && std::ranges::all_of(c.fields, [](const Field *f) {
           const QualType type = elementOf(f->type);
-          return (f->is_bit_field && !f->name) || (type->isRecord() && type->record->has_constexpr_constructor);
+          return isUnnamedBitField(*f) || (type->isRecord() && type->record->has_constexpr_constructor);
         }));
   }
   for (const Identifier *name : {u.lookup.id_ctor, u.lookup.id_assign})

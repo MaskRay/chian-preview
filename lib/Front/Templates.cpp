@@ -761,7 +761,8 @@ bool Templates::isStructural(QualType type) {
          std::all_of(r.bases.begin(), r.bases.end(),
                      [&](const BaseClass &b) { return b.access == Access::Public && isStructural(b.record->type); }) &&
          std::all_of(r.fields.begin(), r.fields.end(), [&](const Field *f) {
-           return f->access == Access::Public && !f->is_mutable && isStructural(f->type);
+           return Classes::isUnnamedBitField(*f) ||
+                  (f->access == Access::Public && !f->is_mutable && isStructural(f->type));
          });
 }
 
