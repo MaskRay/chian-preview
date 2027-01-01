@@ -4,6 +4,7 @@
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 #include <stdio.h>
 #include <math.h>
+#include <fenv.h>
 #include <complex.h>
 #include <float.h>
 // It allows a shortcut that this compiler does not take.
@@ -30,7 +31,17 @@ static void results(void) {
   printf("%d\n", unused(4 + 5i));
 }
 
+// FLT_ROUNDS is the rounding mode that fesetround() has set.
+static void rounding(void) {
+  const int modes[] = {FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD};
+  for (int i = 0; i < 4; ++i)
+    fesetround(modes[i]), printf("%d ", FLT_ROUNDS);
+  fesetround(FE_TONEAREST);
+  printf("\n");
+}
+
 int main(void) {
+  rounding();
   literals();
   results();
   double nan = z / z, inf = one / z; printf("%d%d%d%d%d%d\n", nan < 1, nan > 1, nan == nan, nan != nan, !(nan >= 1), nan ? 1 : 0);

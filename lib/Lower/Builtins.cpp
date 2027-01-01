@@ -1161,6 +1161,22 @@ OpId FunctionLowering::builtin(const Node &n) {
     assembly("ldmxcsr %0", slot, 4);
     return OpId::None;
   }
+  case Builtin::flt_rounds: {
+    // [C 5.2.4.2.2]: 1 is to nearest, 0 toward zero, 2 upward, 3 downward. The registers number the modes differently:
+    // bits 13 and 14 of MXCSR: to nearest, downward, upward, toward zero => 1, 3, 2, 0: 0x2d, with two bits each
+    // bits 22 and 23 of FPCR: to nearest, upward, downward, toward zero => 1, 2, 3, 0: 0x39
+    const bool is_arm = m.target.isAArch64();
+    const OpId slot = newSlot(l.i32, 4);
+    if (is_arm)
+      assembly("mrs x9, fpcr\nstr w9, %0", slot, 4, {"x9"});
+    else
+      assembly("stmxcsr %0", slot, 4);
+    const OpId doubled =
+        append(Opcode::LShr, l.i32, 0, {loadValue(l.i32, slot, 4), constant(is_arm ? 21 : 12, n.type)});
+    const OpId shift = append(Opcode::And, l.i32, 0, {doubled, constant(6, n.type)});
+    const OpId table = append(Opcode::LShr, l.i32, 0, {constant(is_arm ? 0x39 : 0x2d, n.type), shift});
+    return append(Opcode::And, l.i32, 0, {table, constant(3, n.type)});
+  }
   case Builtin::__builtin_thread_pointer:
     return intrinsic(Intrinsic::ThreadPointer, l.ptr, {}, false);
   case Builtin::return_address:

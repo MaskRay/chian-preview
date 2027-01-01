@@ -519,8 +519,6 @@ NodeId Builtins::foldBuiltin(const Cx &cx, Builtin id, std::span<const NodeId> a
     if (literalText(cx.body(), args[0], text))
       return u.nodes.constant(cx, strlen(text.c_str()), type, loc);
     return NodeId::None;
-  case Builtin::flt_rounds:
-    return u.nodes.constant(cx, 1, type, loc);
   case Builtin::LINE:
     return u.nodes.constant(cx, u.diags.sources.presumed(cx.default_loc ? cx.default_loc : loc).line, type, loc);
   case Builtin::COLUMN:
