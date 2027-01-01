@@ -463,8 +463,7 @@ OpId FunctionLowering::allocate(const Function &function, OpId bytes, uint32_t a
     out.values.push_back(longInteger(align));
     out.params.push_back({l.i64, Extension::None, false, 0, 0});
   }
-  for (NodeId a : placement)
-    passArgument(a, regs, out);
+  passArguments(placement, placement.size(), regs, out);
   if (!out.cleanups.empty())
     return fail("argument of operator new that it destroys", l.ptr);
   CallInfo call;

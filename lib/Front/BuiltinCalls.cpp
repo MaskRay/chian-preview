@@ -335,6 +335,7 @@ struct Place {
 } // namespace
 
 static bool pointsTo(const Body &body, NodeId id, Place &p);
+static std::optional<uint64_t> objectSize(const Body &body, NodeId id, unsigned mode);
 
 // The argument of the attribute of a parameter of `f`.
 static bool sizeMode(Unit &u, const Fn &f, const ParamTree &p, unsigned &mode) {
@@ -347,6 +348,20 @@ static bool sizeMode(Unit &u, const Fn &f, const ParamTree &p, unsigned &mode) {
   return true;
 }
 
+NodeId Builtins::passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, SourceLoc loc) {
+  const QualType type = u.types.get(TypeKind::ULong);
+  if (Variable *v = sizeParameter(cx, pointer, mode))
+    return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
+  if (const std::optional<uint64_t> size = objectSize(cx.body(), pointer, mode))
+    return u.nodes.constant(cx, *size, type, loc);
+  if (mode == 3 || !cx.function())
+    return u.nodes.constant(cx, mode & 2 ? 0 : ~Int(0), type, loc);
+  const NodeId value = u.nodes.opaque(cx, cx.typeOf(pointer), loc);
+  cx.node(value).a = pointer;
+  const NodeId args[] = {value, u.nodes.constant(cx, mode, u.types.intType(), loc)};
+  return builtinNode(cx, Builtin::object_size, type, args, loc);
+}
+
 bool Builtins::addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &args, size_t begin, SourceLoc loc) {
   const unsigned num_sizes = f.numSizes();
   if (!num_sizes)
@@ -357,11 +372,7 @@ bool Builtins::addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &ar
     if (!sizeMode(u, f, *size->sized, mode))
       return false;
     const size_t i = std::ranges::find(params, size->sized) - params.begin();
-    SmallVector<NodeId> own = {args[begin + i], u.nodes.constant(cx, mode, u.types.intType(), loc)};
-    const NodeId value = builtinCall(cx, uint16_t(Builtin::object_size), own, loc);
-    if (value == Bad)
-      return false;
-    args.push_back(value);
+    args.push_back(passedObjectSize(cx, args[begin + i], mode, loc));
   }
   return true;
 }

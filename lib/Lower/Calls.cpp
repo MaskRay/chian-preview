@@ -338,6 +338,27 @@ static Builtin libraryFunction(const Function *f) {
   return Builtin(is_library ? f->builtin : 0);
 }
 
+size_t FunctionLowering::passArguments(std::span<const NodeId> source, size_t num_params, ArgRegs &regs,
+                                       PassedArgs &out) {
+  const size_t num_opaque = opaque_values.size();
+  SmallVector<size_t, 8> first_values;
+  size_t end = 0;
+  for (NodeId a : source) {
+    first_values.push_back(out.values.size());
+    // For pass_object_size: the size of the object that an earlier argument points to.
+    if (body[a].is(NodeKind::BuiltinCall) && Builtin(body[a].extra) == Builtin::object_size)
+      if (const NodeId pointer = body.list(body[a])[0]; body[pointer].is(NodeKind::Opaque))
+        if (const auto i = std::ranges::find(source, body[pointer].a); i != source.end())
+          opaque_values.push_back({pointer, {out.values[first_values[i - source.begin()]], OpId::None}});
+    passArgument(a, regs, out);
+    if (first_values.size() == num_params)
+      end = out.params.size();
+    requireBlock();
+  }
+  opaque_values.resize(num_opaque);
+  return end;
+}
+
 // `to`: where a result in memory goes.
 OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualType result_type, const Place *to) {
   const QualType type = callee.type;
@@ -364,7 +385,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
       args.params.push_back({l.ptr, Extension::None, false, 0, 0});
       --regs.num_gp;
     }
-  size_t num_fixed = args.params.size(), num = 0;
+  size_t num_fixed = args.params.size();
   PassedArgs last;
   if (callee.assignment && source.size() == 2) {
     ArgRegs rest = regs;
@@ -373,12 +394,8 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     requireBlock();
     source = source.first(1);
   }
-  for (NodeId a : source) {
-    passArgument(a, regs, args);
-    if (++num == type->params.size())
-      num_fixed = args.params.size();
-    requireBlock();
-  }
+  if (const size_t end = passArguments(source, type->params.size(), regs, args))
+    num_fixed = end;
   args.values.append(last.values.begin(), last.values.end());
   args.params.append(last.params.begin(), last.params.end());
   // Those of `last` are in front.

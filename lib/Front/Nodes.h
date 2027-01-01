@@ -147,6 +147,9 @@ struct Builtins : Part {
   NodeId classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);
   // For the parameters with pass_object_size of `f`, whose first argument is args[begin]: adds what they pass.
   bool addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &args, size_t begin, SourceLoc loc);
+  // Returns what a parameter with pass_object_size(mode) passes for the argument `pointer`, without evaluating it
+  // again.
+  NodeId passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, SourceLoc loc);
   // The parameter of the function around that has __builtin_object_size of its parameter `pointer`, or null.
   Variable *sizeParameter(const Cx &cx, NodeId pointer, unsigned mode);
   // Neon.cpp: `args` have the types of the parameters.
