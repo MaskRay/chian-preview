@@ -1272,6 +1272,9 @@ bool Declarations::merge(Var &v, const VariableTree &t, Errors &errors) {
       return false;
     if (spec.is_constexpr)
       type = u.types.qualified(type, QualType::Const);
+    if (&t != v.tree && t.style == InitStyle::None && !t.is_templated && u.init.containsAuto(type))
+      return cx.failTo(cx.loc(t.extent), "declaration of variable '" + std::string(t.name->name) +
+                                             "' with deduced type '" + u.print(type) + "' requires an initializer");
     if (u.init.containsAuto(v.type)) {
       if (!u.init.containsAuto(type))
         v.type = type;

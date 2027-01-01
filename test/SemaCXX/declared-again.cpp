@@ -394,3 +394,15 @@ A::A(A &&, int = 0) {}  // expected-error {{addition of default argument on rede
 A::A(int, int, int = 0) {}
 void A::f(int = 0) {}
 } // namespace added_defaults
+
+// A placeholder needs an initializer also in a redeclaration.
+namespace placeholders {
+auto a = 0;
+extern int a;
+extern auto a; // expected-error {{with deduced type 'auto' requires an initializer}}
+struct S {
+  static const auto i = 1, j = 2;
+};
+const int S::i;
+const auto S::j; // expected-error {{with deduced type 'const auto' requires an initializer}}
+} // namespace placeholders
