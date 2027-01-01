@@ -290,13 +290,13 @@ bool Classes::isAccessibleFrom(const Function &f, const Record &r, const Field *
 
 // Sets what a defaulted or deleted function does and whether it can exist. An inherited constructor is a default one
 // for all but its base.
-void Classes::finishDefaulted(const Cx &cx, Function &f) {
+void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
   if (!f.inherited() && (f.special == SpecialMember::None || !(f.is_defaulted || f.is_deleted)))
     return;
   Record &r = *f.parent;
   const SpecialMember kind = f.inherited() ? SpecialMember::DefaultConstructor : f.special;
   const bool is_later = f.is_defaulted_later;
-  if (is_later && kind != SpecialMember::Destructor && !hasOpenNoexcept(f))
+  if (is_later && kind != SpecialMember::Destructor && !hasOpenNoexcept(f) && !why)
     f.is_exception_known = true;
   const bool is_copy = kind == SpecialMember::CopyConstructor || kind == SpecialMember::CopyAssignment;
   const bool is_move = kind == SpecialMember::MoveConstructor || kind == SpecialMember::MoveAssignment;
@@ -310,6 +310,18 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
   const bool needs_values = kind == SpecialMember::DefaultConstructor && !u.since(LangOptions::CXX20);
   // What can throw is looked at when somebody asks: a default initializer or the operand of noexcept need not even fit.
   bool throws = false, is_open = kind == SpecialMember::DefaultConstructor && r.has_field_initializer;
+  // `part`: null for a base. Returns true.
+  auto reject = [&](const Record &m, const Field *part, const char *verb, const std::string &what,
+                    const Function *by = nullptr) {
+    if (why && why->reason.empty())
+      *why = {part ? part->loc : placeOfDefinition(u, r),
+              (!part        ? "base class '" + u.print(m.type) + "'"
+               : part->name ? (r.is_union ? "variant field '" : "field '") + std::string(part->name->name) + "'"
+                            : "an anonymous member") +
+                  verb + what,
+              by && by->is_deleted ? by : nullptr};
+    return is_deleted = true;
+  };
   // Whether a constructor of `r` is deleted for the destructor of a part. As in clang, a deleted destructor of a union
   // member does not count if a member has a default initializer.
   auto lacks_destructor = [&](const Record &m, const Field *field) {
@@ -317,8 +329,9 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
     if (field && field->is_anonymous && m.is_union)
       return false;
     if (!m.destructor || m.destructor->is_deleted)
-      return kind != SpecialMember::DefaultConstructor || !r.is_union || !r.has_field_initializer;
-    return !isAccessibleFrom(*m.destructor, r, field);
+      return (kind != SpecialMember::DefaultConstructor || !r.is_union || !r.has_field_initializer) &&
+             reject(m, field, " has ", "a deleted destructor", m.destructor);
+    return !isAccessibleFrom(*m.destructor, r, field) && reject(m, field, " has ", "an inaccessible destructor");
   };
   visitSubobjects(r, kind, [&](const Record &m, const Field *field, bool is_mutable) {
     if (kind == SpecialMember::DefaultConstructor && field &&
@@ -333,7 +346,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
     // The implicit functions of the class of the part do not take volatile objects.
     if (field && (is_copy || is_move) && !field->is_anonymous && isTopVolatile(field->type) &&
         !takesVolatile(m, is_assignment)) {
-      is_deleted = true;
+      reject(m, field, " is ", "volatile");
       return;
     }
     const bool has_trivial = m.trivial_members & bitOf(kind);
@@ -366,7 +379,13 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
     }
     if (!g || g->is_deleted || !isAccessibleFrom(*g, r, field) || (is_variant && !g->is_trivial)) {
       if (!(is_variant && kind == SpecialMember::DefaultConstructor && r.has_field_initializer))
-        is_deleted = true;
+        reject(m, field, " has ",
+               (!g                                ? "no "
+                : g->is_deleted                   ? "a deleted "
+                : !isAccessibleFrom(*g, r, field) ? "an inaccessible "
+                                                  : "a non-trivial ") +
+                   (kind == SpecialMember::Destructor ? "destructor" : Operators::nameOf(kind)),
+               g);
       return;
     }
     is_constexpr &= g->is_constexpr || (g->is_trivial && !needs_values);
@@ -383,15 +402,18 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
       }
       is_constexpr &= !needs_values || r.is_union || type->isRecord() || isUnnamedBitField(*field);
       if (type->isReference())
-        is_deleted = true;
+        reject(r, field, " of reference type '", u.print(type) + "' would not be initialized");
       if (isTopConst(field->type) && !r.is_union && !u.init.hasDefaultValue(cx, type) && !field->is_anonymous)
-        is_deleted = true;
+        reject(r, field, " of const-qualified type '", u.print(field->type) + "' would not be initialized");
     }
     if (is_assignment && !type->isRecord() && (type->isReference() || isTopConst(field->type)))
-      is_deleted = true;
+      reject(r, field, type->isReference() ? " is of reference type '" : " is of const-qualified type '",
+             u.print(field->type) + "'");
     if (is_copy && type->kind == TypeKind::RValueReference)
-      is_deleted = true;
+      reject(r, field, " is of rvalue reference type '", u.print(field->type) + "'");
   }
+  if (why)
+    return;
   if (f.inherited()) {
     f.is_deleted |= is_deleted, f.is_constexpr &= is_constexpr;
     return;
@@ -410,6 +432,55 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
   }
   if (is_move && is_deleted)
     f.is_hidden = true;
+}
+
+std::string Classes::explainDeleted(const Cx &cx, const Function &deleted) {
+  if (cx.errors->isQuiet() || cx.failed())
+    return "";
+  std::string notes;
+  const Function *f = &deleted;
+  // That of an explicit specialization is where it is specialized.
+  auto place_of = [&](const Function &g) {
+    const FunctionTree *const t = as<Fn>(g).tree;
+    return u.diags.place(t && !g.is_implicit ? u.tokens[t->base + t->extent.at].loc : g.loc);
+  };
+  for (size_t i = 0; f && i != Unit::max_notes; ++i) {
+    if (f->inherited() && f->inherited()->is_deleted) {
+      f = f->inherited();
+      continue;
+    }
+    const bool is_comparison = f->special == SpecialMember::None;
+    if (!f->inherited() && !f->is_defaulted)
+      return notes + place_of(*f) + "note: '" + u.operators.nameOf(*f) + "' has been explicitly marked deleted here\n";
+    if (!f->inherited() && !f->is_implicit)
+      notes += place_of(*f) + "note: explicitly defaulted function was implicitly deleted here\n";
+    if (is_comparison && !f->inherited())
+      return notes;
+    const Record &r = *f->parent;
+    const SpecialMember kind = f->inherited() ? SpecialMember::DefaultConstructor : f->special;
+    const std::string what = f->inherited()                      ? "constructor inherited by"
+                             : kind == SpecialMember::Destructor ? "destructor of"
+                                                                 : Operators::nameOf(kind) + " of";
+    Deletion why;
+    Attempt attempt(cx);
+    finishDefaulted(attempt.cx, const_cast<Function &>(*f), &why);
+    if (why.reason.empty() && kind == SpecialMember::Destructor && f->is_virtual)
+      why = {placeOfDefinition(u, r), "no 'operator delete' can be called for it"};
+    if (why.reason.empty() && (kind == SpecialMember::CopyConstructor || kind == SpecialMember::CopyAssignment)) {
+      if (r.is_lambda)
+        return notes + u.diags.place(r.loc) + "note: lambda expression begins here\n";
+      for (const Identifier *name : {u.lookup.id_ctor, u.lookup.id_assign})
+        for (const Function *move : functionsOf(u, r, name))
+          if (why.reason.empty() && !move->is_implicit &&
+              (move->special == SpecialMember::MoveConstructor || move->special == SpecialMember::MoveAssignment))
+            why = {move->loc, "it has a user-declared " + Operators::nameOf(move->special)};
+    }
+    if (!why.reason.empty())
+      notes += u.diags.place(why.loc) + "note: " + what + " '" + u.print(r.type) + "' is implicitly deleted because " +
+               why.reason + "\n";
+    f = why.by;
+  }
+  return notes;
 }
 
 void Classes::finishDefaultedLater(const Cx &cx, Function &f, SourceLoc loc) {

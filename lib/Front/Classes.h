@@ -93,7 +93,17 @@ struct Classes : Part {
   bool findOverridden(const Cx &cx, Function &f);
   bool refuseSpecifier(const Cx &cx, const Fn &f, std::string_view word);
   bool throwsMore(const Fn &f);
-  void finishDefaulted(const Cx &cx, Function &f);
+  // Why a defaulted function is deleted: the first reason, and where it is. `by`: the deleted function of a part of the
+  // object, or null.
+  struct Deletion {
+    SourceLoc loc = {};
+    std::string reason = {};
+    const Function *by = nullptr;
+  };
+  // With `why`, which gets the reason, `f` does not change.
+  void finishDefaulted(const Cx &cx, Function &f, Deletion *why = nullptr);
+  // The notes that say where a function is deleted, and why if it is defaulted. Empty if errors are not printed.
+  std::string explainDeleted(const Cx &cx, const Function &deleted);
   // "= default" outside of the class.
   void finishDefaultedLater(const Cx &cx, Function &f, SourceLoc loc);
   // Whether the parts have what a defaulted comparison needs; it is deleted otherwise. Makes the body.

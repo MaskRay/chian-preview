@@ -216,8 +216,11 @@ bool Classes::useDestructor(const Cx &cx, const Record &r, SourceLoc loc, std::s
       access != Access::Public && !u.operators.mayAccess(cx, r, access, is_part ? nullptr : &r))
     return cx.failTo(loc, std::string(what) + " '" + u.print(r.type) + "' has " +
                               (access == Access::Private ? "private" : "protected") + " destructor");
-  if (r.destructor->is_deleted)
-    return cx.failTo(loc, "attempt to use a deleted function");
+  if (r.destructor->is_deleted) {
+    const std::string notes = u.classes.explainDeleted(cx, *r.destructor);
+    cx.fail(loc, "attempt to use a deleted function");
+    return u.addNotes(notes), false;
+  }
   if (!cx.is_unevaluated)
     u.operators.noteBody(cx, *r.destructor), u.decls.isNoexcept(*r.destructor);
   return true;

@@ -10,6 +10,12 @@ static bool anyBad(std::span<const NodeId> list) { return std::ranges::find(list
 //===----------------------------------------------------------------------===//
 
 NodeId Operators::failDeleted(const Cx &cx, const Function &f, SourceLoc loc) {
+  const std::string notes = u.classes.explainDeleted(cx, f);
+  reportDeleted(cx, f, loc);
+  return u.addNotes(notes), Bad;
+}
+
+NodeId Operators::reportDeleted(const Cx &cx, const Function &f, SourceLoc loc) {
   const std::string type = f.parent ? "'" + u.print(f.parent->type) + "'" : "";
   const bool is_implicit = f.is_implicit || f.is_defaulted;
   if (f.inherited() && !f.inherited()->is_deleted)

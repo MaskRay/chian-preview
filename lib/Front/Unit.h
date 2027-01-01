@@ -1721,12 +1721,12 @@ public:
     bool may_retry = false;
     // How many candidates and conversions are being looked at, each for the one before. Only the outermost matters.
     unsigned depth = 0;
-    std::string reason;
+    std::string reason = {};
     // The notes behind the reason.
-    std::string details;
+    std::string details = {};
     // The last error that was reported to a quiet Errors, if `keeps_error`.
     bool keeps_error = false;
-    std::string error;
+    std::string error = {};
   };
   class Nesting {
     unsigned &depth;

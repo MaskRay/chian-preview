@@ -107,6 +107,8 @@ struct Operators : Part {
 
   // Calls.cpp: functions as values
   NodeId failDeleted(const Cx &cx, const Function &f, SourceLoc loc);
+  // failDeleted() without the notes.
+  NodeId reportDeleted(const Cx &cx, const Function &f, SourceLoc loc);
   // Something refers to the function: it is not deleted, its result is known, and code here may use it.
   bool noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *naming = nullptr,
                const Record *object = nullptr);

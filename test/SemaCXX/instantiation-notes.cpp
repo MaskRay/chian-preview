@@ -50,3 +50,4 @@ int h = H<A>().h();
 // CHECK-COUNT-4: :17:40: note: in instantiation of function template specialization 'nested<{{8|9|10|11}}>' requested here
 // CHECK-NEXT: :[[#@LINE+1]]:9: note: in instantiation of function template specialization 'nested<12>' requested here
 int n = nested<12>();
+// CHECK-NEXT: :18:17: note: 'nested' has been explicitly marked deleted here
