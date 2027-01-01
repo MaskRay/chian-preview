@@ -212,6 +212,88 @@ OpId LowerVectors::splatElements(OpId v) {
   return shuffle(x, poison, numElements(type), [](uint32_t, uint32_t) { return 0u; });
 }
 
+// One vector of `elements`, of which None is unspecified, as a shuffle:
+//   {a[0], a[2], b[0], b[2]} => shufflevector a, b, <0, 2, 4, 6>
+//   {zext a[2], zext a[3]} => zext (shufflevector a, poison, <2, 3>)
+//   {zext d[0], zext d[1]} => zext d, for a vector of 64 bits
+// Returns None if they are not parts of at most two vectors of 128 bits.
+OpId LowerVectors::buildByShuffle(TypeId element, std::span<const OpId> elements) {
+  const uint32_t count = elements.size();
+  OpId from[2] = {OpId::None, OpId::None};
+  // The operation that widens the elements, or Freeze.
+  Opcode ext = Opcode::Freeze;
+  TypeId part = void_type;
+  bool is_frozen = false, is_small = false;
+  uint32_t mask[16];
+  for (uint32_t i = 0; i != count; ++i) {
+    OpId v = elements[i];
+    mask[i] = ~0u;
+    if (v == OpId::None)
+      continue;
+    Opcode opc = (*f)[v].opc;
+    if (opc == Opcode::ZExt || opc == Opcode::SExt)
+      v = f->operand(v, 0);
+    else
+      opc = Opcode::Freeze;
+    const TypeId type = (*f)[v].type;
+    if (part == void_type)
+      part = type, ext = opc;
+    if (type != part || opc != ext)
+      return OpId::None;
+    for (; (*f)[v].opc == Opcode::Freeze || (*f)[v].opc == Opcode::Trunc; v = f->operand(v, 0))
+      is_frozen |= (*f)[v].opc == Opcode::Freeze;
+    if ((*f)[v].opc != Opcode::ExtractElement || (*f)[f->operand(v, 1)].opc != Opcode::ConstInt)
+      return OpId::None;
+    OpId x = f->operand(v, 0);
+    const uint32_t bits = m.types[part].bits;
+    is_small |= m.types[(*f)[x].type].bits == 64;
+    if (m.types[(*f)[x].type].bits != (is_small ? 64 : 128))
+      return OpId::None;
+    mask[i] = f->constBits(f->operand(v, 1)) * m.types[(*f)[v].type].bits / bits;
+    while ((*f)[x].opc == Opcode::BitCast && m.types[(*f)[f->operand(x, 0)].type].kind == TypeKind::Vector)
+      x = f->operand(x, 0);
+    if (from[0] == OpId::None)
+      from[0] = x;
+    if (from[0] == x)
+      continue;
+    if (from[1] == OpId::None)
+      from[1] = x;
+    if (from[1] != x)
+      return OpId::None;
+    mask[i] += 128 / bits;
+  }
+  const bool is_wider = ext != Opcode::Freeze;
+  if (from[0] == OpId::None || (is_wider && 2 * m.types[part].bits != m.types[element].bits))
+    return OpId::None;
+  auto starts_at = [&](uint32_t first) {
+    for (uint32_t i = 0; i != count; ++i)
+      if (mask[i] != ~0u && mask[i] != first + i)
+        return false;
+    return true;
+  };
+  if (is_small) {
+    const TypeId type = (*f)[from[0]].type;
+    if (!is_wider || !starts_at(0) || m.types[type].element != part)
+      return OpId::None;
+    return emit(ext, vectorOf(element), {is_frozen ? emit(Opcode::Freeze, type, {from[0]}) : from[0]});
+  }
+  OpId x[2];
+  for (uint32_t i = 0; i != 2; ++i) {
+    x[i] = from[i] == OpId::None ? getPoison(vectorOf(part)) : cast(from[i], part);
+    if (is_frozen && from[i] != OpId::None)
+      x[i] = emit(Opcode::Freeze, vectorOf(part), {x[i]});
+  }
+  if (is_wider && starts_at(count))
+    return emit(ext, vectorOf(element), {halfOf(x[0], true)});
+  const uint32_t n = 128 / m.types[part].bits;
+  OpId v = x[0];
+  if (!starts_at(0)) {
+    std::fill(mask + count, mask + n, ~0u);
+    v = emit(Opcode::ShuffleVector, vectorOf(part), {x[0], x[1]}, n, f->addWords({mask, n}));
+  }
+  return is_wider ? emit(ext, vectorOf(element), {halfOf(v, false)}) : v;
+}
+
 // The vectors with the elements `elements`, of which None is unspecified.
 LowerVectors::Parts LowerVectors::build(TypeId element, std::span<const OpId> elements) {
   const TypeId type = vectorOf(element);
@@ -241,6 +323,10 @@ LowerVectors::Parts LowerVectors::build(TypeId element, std::span<const OpId> el
       continue;
     }
     if (has_neon) {
+      if (const OpId v = buildByShuffle(element, x); v != OpId::None) {
+        parts.push(temp, v);
+        continue;
+      }
       OpId v = getPoison(type);
       for (uint32_t i = 0; i != x.size(); ++i)
         v = x[i] == OpId::None ? v : emit(Opcode::InsertElement, type, {v, x[i], getInt(int64_type, i)});
@@ -857,6 +943,13 @@ void LowerVectors::lowerInsert(OpId op) {
       x = rest & lowBits(32) ? emit(Opcode::Or, wide, {x, getInt(wide, rest)}) : x;
     }
     parts[0] = cast(emit(Opcode::InsertElement, (*f)[v].type, {v, x, getInt(int64_type, 0)}), element);
+    return define(op, parts);
+  }
+  if (has_neon && is_source) {
+    Parts parts = partsOf(base);
+    for (uint32_t i = 0; i != elements.size(); ++i)
+      if (elements[i] != OpId::None)
+        parts[0] = emit(Opcode::InsertElement, type, {parts[0], elements[i], getInt(int64_type, i)});
     return define(op, parts);
   }
   for (uint32_t i = 0; i != elements.size(); ++i)

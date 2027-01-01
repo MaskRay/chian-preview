@@ -5,6 +5,8 @@
 // STATS-NOT: select:
 // STATS-NOT: encode:
 typedef unsigned short u16x8 __attribute__((vector_size(16)));
+typedef unsigned u32x4 __attribute__((vector_size(16)));
+typedef unsigned long u64x2 __attribute__((vector_size(16)));
 typedef short i16x4 __attribute__((vector_size(8)));
 typedef unsigned u32x2 __attribute__((vector_size(8)));
 typedef float f32x2 __attribute__((vector_size(8)));
@@ -20,6 +22,22 @@ u16x8 join(u16x8 a, u16x8 b) { return __builtin_shufflevector(a, b, 0, 1, 2, 3, 
 // CHECK-NEXT:  mov.h v0[6], v1[2]
 // CHECK-NEXT:  ret
 u16x8 replace(u16x8 a, u16x8 b) { return __builtin_shufflevector(a, b, 0, 1, 2, 3, 4, 5, 10, 7); }
+// CHECK-LABEL: _from_elements:
+// CHECK-NEXT:  mov.d v0[1], v1[1]
+// CHECK-NEXT:  ret
+u32x4 from_elements(u32x4 a, u32x4 b) { return (u32x4){a[0], a[1], b[2], b[3]}; }
+// CHECK-LABEL: _insert:
+// CHECK-NEXT:  mov.s v0[3], w0
+// CHECK-NEXT:  ret
+u32x4 insert(u32x4 v, unsigned x) { v[3] = x; return v; }
+// CHECK-LABEL: _product:
+// CHECK-NEXT:  umlal.2d v0, v1, v2
+// CHECK-NEXT:  ret
+u64x2 product(u64x2 c, u32x2 a, u32x2 b) { return c + __builtin_convertvector(a, u64x2) * __builtin_convertvector(b, u64x2); }
+// CHECK-LABEL: _high_product:
+// CHECK-NEXT:  umlal2.2d v0, v1, v2
+// CHECK-NEXT:  ret
+u64x2 high_product(u64x2 c, u32x4 a, u32x4 b) { return c + (u64x2){a[2], a[3]} * (u64x2){b[2], b[3]}; }
 // CHECK-LABEL: _element16:
 // CHECK-NEXT:  umov.h w0, v0[3]
 // CHECK-NEXT:  sxth w0, w0

@@ -388,6 +388,7 @@ class LowerVectors : Pass {
   OpId splat(OpId v);
   OpId splatElements(OpId v);
   OpId splatOf(OpId v) const;
+  OpId buildByShuffle(TypeId element, std::span<const OpId> elements);
   Parts build(TypeId element, std::span<const OpId> elements);
   void scalarize(OpId op);
 
