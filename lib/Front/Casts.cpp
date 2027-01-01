@@ -407,7 +407,15 @@ NodeId Operators::namedCast(const Cx &cx, Tok kind, NodeId e, QualType type, Sou
     return qualifyValue(cx, staticCast(cx, e, type, loc, false), type);
   if (kind == Tok::DynamicCast)
     return dynamicCast(cx, e, type, loc);
-  if (kind == Tok::ReinterpretCast && !cx.node(e).is(NodeKind::OverloadSet)) {
+  // [over.over] does not name reinterpret_cast among the contexts whose type selects a function.
+  if (kind == Tok::ReinterpretCast && cx.node(e).is(NodeKind::OverloadSet)) {
+    const std::span<Decl *const> decls = u.overloading.overloadsOf(cx, e).decls;
+    if (!decls.empty() && !u.overloading.onlyFunction(cx, e))
+      return cx.failed() ? Bad
+                         : cx.fail(loc, "reinterpret_cast cannot resolve overloaded function '" +
+                                            std::string(decls[0]->name->name) + "' to type '" + u.print(type) + "'");
+    e = resolveName(cx, e);
+  } else if (kind == Tok::ReinterpretCast) {
     const QualType from = cx.typeOf(e)->isArray() ? u.types.pointerTo(cx.typeOf(e).element()) : cx.typeOf(e);
     const bool is_reference = type->isReference() && cx.node(e).isLValue() && !cx.typeOf(e)->isFunction();
     if (is_reference ? castsAwayQualifiers(u.types.pointerTo(type.element()), u.types.pointerTo(cx.typeOf(e)))

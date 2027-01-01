@@ -31,3 +31,21 @@ struct One {
   static int m(int);
 };
 static_assert(Single<One> && !Single<S>);
+
+// reinterpret_cast is not among the contexts of [over.over] whose type selects a function.
+namespace reinterpreted {
+void f(int), f(long), one(int);
+template <class T> void t(T);
+struct S { void f(int), f(long); };
+auto a = reinterpret_cast<void (*)(int)>(f);         // expected-error {{reinterpret_cast cannot resolve overloaded function 'f'}}
+auto b = reinterpret_cast<void (*)(int)>(&f);        // expected-error {{reinterpret_cast cannot resolve overloaded function 'f'}}
+auto c = reinterpret_cast<void (*)(int)>(t);         // expected-error {{reinterpret_cast cannot resolve overloaded function 't'}}
+auto d = reinterpret_cast<void (S::*)(int)>(&S::f);  // expected-error {{reinterpret_cast cannot resolve overloaded function 'f'}}
+auto e = reinterpret_cast<void (*)(char)>(one);
+auto g = reinterpret_cast<void (*)(char)>(&t<int>);
+auto h = (void (*)(int))f;
+auto i = static_cast<void (*)(int)>(&f);
+template <class T> concept Reinterprets = requires { reinterpret_cast<void (*)(T)>(f); };
+template <class T> concept Casts = requires { (void (*)(T))f; };
+static_assert(!Reinterprets<int> && Casts<int> && !Casts<char>);
+} // namespace reinterpreted
