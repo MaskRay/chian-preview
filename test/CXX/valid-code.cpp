@@ -1694,7 +1694,25 @@ public:
 };
 }
 
+// Whether Seed converts to Engine depends on the constructors, which depend on that. While Converts<Seed, Engine> is
+// being completed, neither template is a candidate, but after it the second one is.
+namespace constructors_that_ask_for_conversions {
+template <bool B> struct Constant { static const bool value = B; };
+template <class From, class To> struct Converts : Constant<__is_convertible(From, To)> {};
+template <bool B, class T> struct If {};
+template <class T> struct If<true, T> { typedef T type; };
+struct Seed {};
+template <bool B> struct Engine {
+  int which;
+  Engine(long) : which(0) {}
+  template <class S> Engine(S &&, typename If<!B && !Converts<S, Engine>::value, int>::type = 0) : which(1) {}
+  template <class S> Engine(S &&, typename If<B && !Converts<S, Engine>::value, int>::type = 0) : which(2) {}
+};
+int t() { return Engine<false>(Seed()).which * 10 + Engine<true>(Seed()).which; }
+}
+
 int main() {
+  CHECK(constructors_that_ask_for_conversions::t() == 12);
   CHECK(bound_of_outer_member::C().f() == 8 && bound_of_outer_member::C().g() == 5);
   CHECK(late_qualified_names::t() == 121531);
   CHECK(partial_specializations::t() == 222);

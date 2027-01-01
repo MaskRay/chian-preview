@@ -1551,6 +1551,7 @@ static void hideBase(Class &c) {
 bool Declarations::completeBases(Class &c) {
   if (c.bases_known == State::Known || !c.tree)
     return true;
+  num_unfinished += c.bases_known == State::InProgress;
   if (c.bases_known != State::Unknown || !u.templates.chooseDefinition(c))
     return false;
   const ClassTree *t = c.tree->definition;
@@ -1979,6 +1980,7 @@ bool Declarations::complete(Class &c) {
     if (c.is_complete)
       return true;
   }
+  num_unfinished += c.completed == State::InProgress;
   if (c.is_open || c.completed != State::Unknown || !u.templates.chooseDefinition(c))
     return false;
   ClassTree *const t = c.tree->definition;

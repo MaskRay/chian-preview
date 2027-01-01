@@ -2195,9 +2195,20 @@ Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
   if (!outer.is_unevaluated && u.readDefinitions(t.tree))
     return functionOf(outer, t, args, loc);
   const Env *env = bind(t.env, depthOf(t), args);
-  const std::span<const TemplateArg> own = env->args;
   // Whoever needs it now, to make it, finds nothing.
-  t.instances[{own}] = nullptr;
+  t.instances[{env->args}] = nullptr;
+  const uint32_t num_unfinished = u.decls.num_unfinished;
+  Fn *const f = makeFunction(outer, t, env);
+  // A declaration that makes no sense while a class is being completed can make sense after that:
+  //   template <class T> Any(T t, enable_if_t<!is_convertible<T, Any>::value> = {});
+  // is no candidate for the conversion that decides on is_convertible<T, Any>.
+  if (!f && u.decls.num_unfinished != num_unfinished)
+    t.instances.erase({env->args});
+  return f;
+}
+
+Fn *Templates::makeFunction(const Cx &outer, Tmpl &t, const Env *env) {
+  const std::span<const TemplateArg> own = env->args;
   Fn *f = nullptr;
   if (t.inherited) {
     Fn *g = functionOf(outer, templateOf(*t.inherited), own, t.loc);

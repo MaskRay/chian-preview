@@ -789,6 +789,8 @@ struct Declarations : Part {
   void completeArguments(std::span<const TemplateArg> args);
   // How many classes are being completed, or their bases.
   uint32_t num_completing = 0;
+  // How often something has asked to complete a class that is being completed.
+  uint32_t num_unfinished = 0;
   // Completes the class unless the type of a member is being computed, as the rest of the class may need that type.
   void completeUnlessTyping(Class &c);
   bool complete(EnumDecl &e);
@@ -993,6 +995,8 @@ struct Templates : Part {
   Class *classOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
   Class &openClass(Tmpl &t);
   Fn *functionOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc);
+  // Makes the instance for the arguments of `env`. Null if the declaration makes no sense with them.
+  Fn *makeFunction(const Cx &cx, Tmpl &t, const Env *env);
   // Returns the function for arguments that can depend on the parameters of another template, to compare the two
   // templates. It is not added to Tmpl::instances. Null if there is none.
   Fn *patternWith(Tmpl &t, std::span<const TemplateArg> args);
