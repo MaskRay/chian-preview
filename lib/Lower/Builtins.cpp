@@ -1047,6 +1047,62 @@ OpId FunctionLowering::builtin(const Node &n) {
       });
     return makeVector(n.type, [&](uint64_t i) { return i ? vectorElement(a, n.type, i) : first; });
   }
+  case Builtin::__builtin_ia32_pmuludq128: {
+    // (a & 0xffffffff) * (b & 0xffffffff), with elements of 64 bits
+    const OpId a = arg(0), b = arg(1);
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        const OpId mask = splat(longInteger(0xffffffff), *part);
+        return arithmetic(Opcode::Mul, arithmetic(Opcode::And, vectorPart(a, n.type, 0), mask),
+                          arithmetic(Opcode::And, vectorPart(b, n.type, 0), mask));
+      });
+    return makeVector(n.type, [&](uint64_t i) {
+      auto low_half = [&](OpId v) {
+        return arithmetic(Opcode::And, vectorElement(v, n.type, i), longInteger(0xffffffff));
+      };
+      return arithmetic(Opcode::Mul, low_half(a), low_half(b));
+    });
+  }
+  case Builtin::__builtin_ia32_pmulhw128:
+  case Builtin::__builtin_ia32_pmulhuw128: {
+    const bool is_signed = id == Builtin::__builtin_ia32_pmulhw128;
+    const OpId a = arg(0), b = arg(1);
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        return intrinsic(is_signed ? Intrinsic::SMulH : Intrinsic::UMulH, *part,
+                         {vectorPart(a, n.type, 0), vectorPart(b, n.type, 0)});
+      });
+    return makeVector(n.type, [&](uint64_t i) {
+      auto extended = [&](OpId v) {
+        return append(is_signed ? Opcode::SExt : Opcode::ZExt, l.i32, 0, {vectorElement(v, n.type, i)});
+      };
+      const OpId product = arithmetic(Opcode::Mul, extended(a), extended(b));
+      return append(Opcode::Trunc, l.i16, 0, {arithmetic(Opcode::LShr, product, integer(l.i32, 16))});
+    });
+  }
+  case Builtin::__builtin_ia32_packsswb128:
+  case Builtin::__builtin_ia32_packssdw128:
+  case Builtin::__builtin_ia32_packuswb128: {
+    const QualType from = type_of(0);
+    const OpId a = arg(0), b = arg(1);
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        return intrinsic(id == Builtin::__builtin_ia32_packsswb128   ? Intrinsic::PackSSWB
+                         : id == Builtin::__builtin_ia32_packssdw128 ? Intrinsic::PackSSDW
+                                                                     : Intrinsic::PackUSWB,
+                         *part, {vectorPart(a, from, 0), vectorPart(b, from, 0)});
+      });
+    const TypeId wide = l.valueType(from.element());
+    const int64_t range = int64_t(1) << 8 * sizeOf(n.type.element());
+    const int64_t least = id == Builtin::__builtin_ia32_packuswb128 ? 0 : -range / 2;
+    const OpId low = integer(wide, least), high = integer(wide, least + range - 1);
+    return makeVector(n.type, [&](uint64_t i) {
+      OpId x = vectorElement(i < from->count ? a : b, from, i % from->count);
+      x = select(compare(Pred::SLT, x, low), low, x);
+      x = select(compare(Pred::SGT, x, high), high, x);
+      return append(Opcode::Trunc, l.valueType(n.type.element()), 0, {x});
+    });
+  }
   case Builtin::__builtin_ia32_pmovmskb128:
   case Builtin::__builtin_ia32_movmskps:
   case Builtin::__builtin_ia32_movmskpd: {

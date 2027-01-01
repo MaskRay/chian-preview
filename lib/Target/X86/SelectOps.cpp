@@ -1883,6 +1883,17 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return emit(MOpcode::PAUSE, {});
   case Intrinsic::PMovMskB:
     return emit(MOpcode::PMOVMSKBrr, {definition(result(op)), use(reg(args[0]))});
+  case Intrinsic::SMulH:
+  case Intrinsic::UMulH:
+    if (elementSize(op) != 2)
+      return fail("high half of a product");
+    return selectPacked(op, call.kind == Intrinsic::SMulH ? MOpcode::PMULHWrr : MOpcode::PMULHUWrr, args[0], args[1]);
+  case Intrinsic::PackSSWB:
+    return selectPacked(op, MOpcode::PACKSSWBrr, args[0], args[1]);
+  case Intrinsic::PackSSDW:
+    return selectPacked(op, MOpcode::PACKSSDWrr, args[0], args[1]);
+  case Intrinsic::PackUSWB:
+    return selectPacked(op, MOpcode::PACKUSWBrr, args[0], args[1]);
   case Intrinsic::MovMskPS:
     return emit(MOpcode::MOVMSKPSrr, {definition(result(op)), use(reg(args[0]))});
   case Intrinsic::MovMskPD:

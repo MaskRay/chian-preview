@@ -177,6 +177,13 @@ void X86InstructionSelector::selectVectorBinary(OpId op) {
                                                   {use(reg(r)), mem(constantMem(0xffff0000ffff, 0xffff0000ffff, 16))});
       return emit(MOpcode::PMADDWDrr, {definition(result(op)), use(reg(l)), use(low_half)});
     }
+    if (size == 8 && lanesFit(l, 64, 32) && lanesFit(r, 64, 32)) {
+      // PMULUDQ does not read the upper halves of the elements.
+      auto without_mask = [&](OpId v) {
+        return (*f)[v].opc == Opcode::And && splatInt(f->operand(v, 1)) == 0xffffffff ? f->operand(v, 0) : v;
+      };
+      return selectPacked(op, MOpcode::PMULUDQrr, without_mask(l), without_mask(r));
+    }
     const MReg a = reg(l), b = reg(r);
     const MReg low = make(c, MOpcode::PMULUDQrr, {use(a), use(b)});
     if (size == 4) {
@@ -199,8 +206,6 @@ void X86InstructionSelector::selectVectorBinary(OpId op) {
     };
     add_product(b, l, a);
     add_product(a, r, b);
-    if (high == no_mreg)
-      return copy(result(op), use(low));
     high = make(c, MOpcode::PSLLQri, {use(high), imm(32)});
     return emit(MOpcode::PADDQrr, {definition(result(op)), use(low), use(high)});
   }
