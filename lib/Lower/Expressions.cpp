@@ -889,6 +889,9 @@ Place FunctionLowering::lvalue(NodeId id) {
     p.align = alignOfSlot(v);
     p.address.base = v.is_local ? slotOf(v) : entityAddress(v);
     p.is_whole_object = true;
+    // A variable of a structured binding declaration.
+    if (v.is_extended && v.is_local && v.name)
+      recordVariable(v);
     if (v.is_temporary)
       initializeTemporary(n, p);
     else if (v.is_local)

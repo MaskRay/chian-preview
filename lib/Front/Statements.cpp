@@ -2572,9 +2572,6 @@ bool Statements::declareTogether(const Cx &cx, std::span<const Step> steps, Smal
   for (auto [v, init] : steps) {
     if (cx.state->num_temporaries) {
       if (v != steps.back().variable) {
-        // For the debugger.
-        if (!u.init.needsDestructor(v->type))
-          out.push_back(declareNode(cx, v, NodeId::None, v->loc));
         // An extended temporary is destroyed at the end of the scope.
         v->is_temporary = !v->type->isReference(), v->is_extended = true;
         cx.state->extends_destroyed |= u.init.needsDestructor(v->type);
