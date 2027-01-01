@@ -64,8 +64,17 @@ void showAddresses(void) {
   }
   printf("%d %d %d %d\n", shared.c[0], shared.c[1], shared.c[2], shared.c[7]);
 }
+
+// A static initializer can cast to a variably modified type, whose size it does not need.
+static void variably(int n) {
+  static int (*p)[n] = (int (*)[n])arr;
+  static int *q = (int *)(int (*)[n])(arr + 1);
+  printf("%d %d %zu ", (*p)[1], *q, sizeof *p / sizeof **p);
+}
+
 int main(void) {
   copy(1), copy(2);
+  variably(3), variably(4);
   printf("%d %d %d ", quotient, left_over, Wrapped);
   for (int i = 0; i < 7; ++i) printf("%ld ", shifts[i]);
   printf("%d %d %d %d %u %lu %d\n", tiny, large, sum, no_number, negative, all, Largest);

@@ -163,7 +163,16 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     const NodeId a = type ? check(cx, *e.a()) : Bad;
     if (a != Bad && type->isRecord())
       nodes.tryComplete(type);
-    return a == Bad ? Bad : withSizes(cx, nodes.explicitCast(cx, a, type, loc), first_size);
+    if (a == Bad)
+      return Bad;
+    const NodeId cast = nodes.explicitCast(cx, a, type, loc);
+    // A static initializer is a constant, which needs no sizes: (int (*)[n])array. What depends on one is no constant.
+    if (const auto *v = cx.initialized_variable ? as<Variable>(cx.initialized_variable) : nullptr;
+        v && (!v->is_local || v->storage == Storage::Static)) {
+      cx.state->pending_sizes.resize(first_size);
+      return cast;
+    }
+    return withSizes(cx, cast, first_size);
   }
   case ExprKind::CompoundLiteral:
     return compoundLiteral(cx, e, loc);
