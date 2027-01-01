@@ -769,7 +769,7 @@ bool Interpreter::checkRule(const Node &n) {
     return true;
   case ReinterpretCast:
     // enum { zero = (long)nullptr };
-    return is_gnu_folding || failIfStrict(n.loc, "a reinterpret_cast");
+    return is_gnu_folding ? foldBeyondRules(n.loc) : failIfStrict(n.loc, "a reinterpret_cast");
   case CastOfBits:
     return (hasOnlyBits(typeOf(n.a).element()) && hasOnlyBits(n.type.element())) ||
            failIfStrict(n.loc, "a bit_cast of a pointer or union");
@@ -932,11 +932,25 @@ bool Interpreter::dynamicCast(const Node &n, ConstantValue &out) {
 //===----------------------------------------------------------------------===//
 
 bool Interpreter::scalar(NodeId id, ConstantValue &out) {
-  const Node n = node(id);
-  // enum { offset = (long)&((S *)0)->member };
-  if (is_gnu_folding && n.type->isPointer() && Evaluator(frame->body).evaluate(id, out) &&
-      out.kind == ConstantValue::Int)
+  const QualType type = typeOf(id);
+  if (!type->isPointer() || is_in_pointer || !(is_folding || is_gnu_folding))
+    return scalarByRules(id, out);
+  const std::string outer_reason = reason;
+  is_in_pointer = true;
+  const bool is_known = scalarByRules(id, out);
+  is_in_pointer = false;
+  if (is_known)
     return true;
+  // enum { offset = (long)&((S *)0)->member };
+  if (!Evaluator(frame->body).evaluate(id, out) || out.kind != ConstantValue::Int ||
+      !foldBeyondRules(frame->body[id].loc))
+    return false;
+  reason = outer_reason;
+  return true;
+}
+
+bool Interpreter::scalarByRules(NodeId id, ConstantValue &out) {
+  const Node n = node(id);
   switch (n.kind) {
   case NodeKind::IntConst:
     out = {.bits = n.int_value};

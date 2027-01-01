@@ -12,8 +12,9 @@ namespace lamvil::hir {
 struct ConstantObject {
   // Foreign: what "this" or a reference denotes if its value is not known; only the address can be used.
   enum Kind : uint8_t { Variable, Temporary, Heap, String, Function, VTable, TypeInfo, Foreign } kind = Temporary;
-  // Of a variable that the evaluation did not create: what is known of its initializer.
-  enum State : uint8_t { Unknown, Evaluating, Known, Failed } state = Known;
+  // Of a variable that the evaluation did not create: what is known of its initializer. NotStrict: it is no constant
+  // expression, but folding was not tried.
+  enum State : uint8_t { Unknown, Evaluating, Known, NotStrict, Failed } state = Known;
   bool is_alive = true;
   // The program that runs now created it, so that it can change it.
   bool is_own = true;
@@ -139,7 +140,13 @@ private:
   // int i = std::is_constant_evaluated() + (int)const_double;
   bool foldBeyondRules(SourceLoc loc) {
     is_beyond_rules = true;
-    return !asks_if_constant || fail(loc, "std::is_constant_evaluated() in an expression that is no constant");
+    return is_gnu_folding || !asks_if_constant ||
+           fail(loc, "std::is_constant_evaluated() in an expression that is no constant");
+  }
+  // Whether the initializer of a variable was not evaluated yet, or only without folding and now with it.
+  bool mayEvaluate(const ConstantObject &o) const {
+    return o.state == ConstantObject::Unknown ||
+           (o.state == ConstantObject::NotStrict && (is_folding || is_gnu_folding));
   }
   // `n`: a Cast.
   bool checkRule(const Node &n);
@@ -179,6 +186,8 @@ private:
 
   // Expressions
   bool scalar(NodeId id, ConstantValue &out);
+  // scalar() without offsets from null pointers, which only folding accepts.
+  bool scalarByRules(NodeId id, ConstantValue &out);
   const Variable *capturedBy(NodeId member) const;
   bool capturedPlace(const Variable &v, Place &out, SourceLoc loc);
   bool place(NodeId id, Place &out);
@@ -246,6 +255,8 @@ public:
   bool is_folding = false;
   // Of the current evaluation: foldBeyondRules() was called, and is_constant_evaluated() gave true.
   bool is_beyond_rules = false, asks_if_constant = false;
+  // Set by scalar() for the operands of a pointer, so that only the whole is tried as an offset from a null pointer.
+  bool is_in_pointer = false;
   // GNU constant folding in C++: reads non-constexpr const objects with constant initializers.
   bool is_gnu_folding = false;
   // The objects of classes that are initialized or destroyed now, from the innermost.

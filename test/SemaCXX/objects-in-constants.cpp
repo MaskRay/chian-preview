@@ -1,4 +1,5 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
+// RUN: not lamvil -fno-clang -std=c++20 -DLAMVIL_ONLY -ferror-limit=0 -c %s -o /dev/null 2>&1 | FileCheck %s
 // What constant expressions may do with objects and addresses.
 struct Part { int u; constexpr Part(int) {} }; // expected-note 0+{{}}
 struct Whole { Part s; constexpr Whole() : s(1) {} };
@@ -229,6 +230,10 @@ struct Padded {
 };
 static_assert(sizeof(Padded) == 8);
 static_assert((long)&((Members *)0)->b == 4); // expected-error {{not an integral constant expression}}
+// The comparison folds, but is no constant expression.
+const bool is_null = &((Members *)0)->b == nullptr;
+char after_folding[is_null + 2];
+static_assert(!is_null); // expected-error {{not an integral constant expression}}
 } // namespace addresses_as_numbers
 
 // The value of `number` is computed before the instantiation at the end of the file, but it is no constant.
@@ -240,3 +245,23 @@ template <class T> void f() {
 }
 template void f<int>();
 } // namespace folded_before_instantiation
+
+// clang and g++ also fold initializers of other variables in these places.
+namespace folded_through_variables {
+const float scale = 2;
+const int count = scale * 2;
+char elements[count];
+enum { enumerator = count };
+struct S {
+  int field : count;
+};
+static_assert(sizeof elements == 4 && enumerator == 4);
+static_assert(count == 4); // expected-error {{not an integral constant expression}}
+#ifdef LAMVIL_ONLY
+// `asked` is 4, as its initializer is no constant expression. The array must not make it 104. clang takes 4 elements.
+constexpr int ask(int i) { return __builtin_is_constant_evaluated() ? i + 100 : i; }
+const int asked = ask(count);
+// CHECK: :[[#@LINE+1]]:{{.*}} error: variable length array
+char asked_elements[asked];
+#endif
+} // namespace folded_through_variables
