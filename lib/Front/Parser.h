@@ -315,6 +315,10 @@ private:
   std::nullptr_t failSilently();
   // Reports an error behind which the reader goes on. False if it has to stop.
   bool note(const Token *at, std::string message);
+  // note(), but a trial goes on behind the error.
+  bool noteInTrial(const Token *at, std::string message) {
+    return trial_depth ? complain(at, std::move(message)) : note(at, std::move(message));
+  }
   // The same for what no later error follows from. A trial goes on, and reports it once it is kept.
   bool complain(const Token *at, std::string message);
   bool skipInvalidName(NameTree &n);

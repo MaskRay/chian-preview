@@ -2909,7 +2909,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   // Of enum E; and enum E *p; without a declaration of E.
   auto forward = [&](bool was_noted) {
     u.setBroken(name);
-    return is_failed || (!was_noted && !trial_depth && !note(word, no_forward_enum)) ? nullptr : invalidType(first);
+    return is_failed || (!was_noted && !noteInTrial(word, no_forward_enum)) ? nullptr : invalidType(first);
   };
   // GNU C: "enum E;" and "enum E *p;" declare it.
   const bool is_declared = !lang.isCXX() && !is_definition && (at(Tok::Semi) || !lookup(key_name, Want::Type));

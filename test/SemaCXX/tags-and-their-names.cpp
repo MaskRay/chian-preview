@@ -231,3 +231,17 @@ namespace n258 { struct A { template <class> struct B { template <int> struct C 
 namespace n259 { enum class E { a }; struct S { enum class F { b }; friend enum E; friend enum S::F; friend E; }; }
 namespace n260 { enum class E { a }; struct S { friend enum class E; }; } // expected-error {{reference to enumeration must use 'enum' not 'enum class'}}
 namespace n261 { struct A { enum class E { a }; }; struct S { friend enum struct A::E; }; } // expected-error {{reference to enumeration must use 'enum' not 'enum struct'}}
+
+// In what is read as a type or an expression.
+namespace kept_trials {
+struct S {};
+enum E {};
+template <class T> struct A {};
+template <class T> void f();
+int a = sizeof(union S *);        // expected-error {{use of 'S' with tag type that does not match previous declaration}}
+__typeof__(struct E *) b;         // expected-error {{use of 'E' with tag type that does not match previous declaration}}
+A<union S> c;                     // expected-error {{use of 'S' with tag type that does not match previous declaration}}
+int d = sizeof(enum Unknown1 *);  // expected-error {{ISO C++ forbids forward references to 'enum' types}}
+void g() { f<enum Unknown2>(); }  // expected-error {{ISO C++ forbids forward references to 'enum' types}}
+int h = sizeof(class S *) + sizeof(enum E) + sizeof(struct New *);
+} // namespace kept_trials

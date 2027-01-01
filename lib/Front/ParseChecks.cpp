@@ -158,24 +158,23 @@ void Parser::checkRedeclared(Symbol &s, const Token *at) {
 
 // `s` is declared again behind `key`, which is at `first`.
 bool Parser::checkTag(const Symbol &s, Tok key, const Token *first) {
-  const std::string message = trial_depth ? "" : u.type_trees.tagError(s.tree, key, /*has_args=*/true);
-  return message.empty() || note(first, message);
+  const std::string message = u.type_trees.tagError(s.tree, key, /*has_args=*/true);
+  return message.empty() || noteInTrial(first, message);
 }
 
 // Whether struct A a; cannot name `s`, which was reported, so that nothing is known about the type. `word`: the name.
 bool Parser::refusesTag(const Symbol &s, Tok key, const Token *first, const Token *word, bool has_args) {
-  if (trial_depth)
-    return false;
   if ((s.kind == SymbolKind::TypeParam || s.kind == SymbolKind::TemplateParam) && !has_args)
-    return (note(word, "declaration of " + quoted(s.name) + " shadows template parameter") && key == Tok::Enum &&
-            note(word, no_forward_enum)),
+    return (noteInTrial(word, "declaration of " + quoted(s.name) + " shadows template parameter") && key == Tok::Enum &&
+            noteInTrial(word, no_forward_enum)),
            true;
   const std::string message = u.type_trees.tagError(s.tree, key, has_args);
   if (message.empty())
     return false;
   const bool is_mismatch = message.starts_with("use of");
   // A union that is called a class is one.
-  return !note(is_mismatch ? first : word, message) || !is_mismatch || key == Tok::Enum || s.kind == SymbolKind::Enum;
+  return !noteInTrial(is_mismatch ? first : word, message) || !is_mismatch || key == Tok::Enum ||
+         s.kind == SymbolKind::Enum;
 }
 
 // A class or enumeration is declared where `o`, and what is in front of that, has its name. `is_use`: struct A a;
