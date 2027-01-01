@@ -385,14 +385,12 @@ CallInfo getCallInfo(const CallBase &cb) {
   info.is_intrinsic = isa<IntrinsicInst>(cb);
   info.no_inline = cb.isNoInline();
   info.always_inline = cb.hasFnAttr(Attribute::AlwaysInline);
-  if (auto *ci = dyn_cast<CallInst>(&cb)) {
+  info.returns_twice = cb.hasFnAttr(Attribute::ReturnsTwice);
+  if (auto *ci = dyn_cast<CallInst>(&cb))
     info.no_tail = ci->isNoTailCall();
-    info.returns_twice = ci->canReturnTwice();
-    info.is_pinned = ci->isMustTailCall() || info.returns_twice;
-  }
-  info.is_pinned |= cb.cannotDuplicate() || isa<NoAliasScopeDeclInst>(cb) ||
-                    cb.getIntrinsicID() == llvm::Intrinsic::vastart ||
-                    cb.getIntrinsicID() == llvm::Intrinsic::localescape;
+  info.is_pinned = cb.isMustTailCall() || info.returns_twice || cb.cannotDuplicate() || isa<NoAliasScopeDeclInst>(cb) ||
+                   cb.getIntrinsicID() == llvm::Intrinsic::vastart ||
+                   cb.getIntrinsicID() == llvm::Intrinsic::localescape;
   info.speculatable =
       cb.hasFnAttr(Attribute::Speculatable) && cb.getMemoryEffects().doesNotAccessMemory() && !cb.hasUBImplyingAttrs();
   info.returns_no_alias = cb.hasRetAttr(Attribute::NoAlias);
