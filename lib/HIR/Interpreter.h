@@ -225,6 +225,7 @@ private:
   bool dynamicCast(const Node &n, ConstantValue &out);
   bool convertResult(const Function &f, const Function &overridden, ConstantValue &v, SourceLoc loc);
   bool overflowing(const Node &n, Builtin id, ConstantValue &out);
+  bool objectSize(const Node &n, ConstantValue &out);
   bool builtin(const Node &n, ConstantValue &out);
   bool libraryCall(Builtin id, const Node &n, ConstantValue &out);
   bool newObject(const Node &n, ConstantValue &out);

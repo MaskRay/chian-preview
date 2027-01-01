@@ -1008,7 +1008,7 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       if (std::optional<uint64_t> size = objectSize(cx.body(), args[0], mode & 3, u.options.strict_flex_arrays))
         return u.nodes.constant(cx, *size, result, loc);
       // Passes may find it after inlining, but not of which member it is the least size.
-      if ((mode & 3) != 3 && cx.function() && isPure(cx.body(), args[0]))
+      if ((mode & 3) != 3 && isPure(cx.body(), args[0]))
         return builtinNode(cx, Builtin::object_size, result, args, loc);
       return u.nodes.constant(cx, mode & 2 ? 0 : ~Int(0), result, loc);
     }

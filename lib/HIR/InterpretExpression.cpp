@@ -1363,6 +1363,28 @@ bool Interpreter::overflowing(const Node &n, Builtin id, ConstantValue &out) {
   return store(to, type, {.bits = result}, n.loc);
 }
 
+// As the pass does for the calls that are left: modes 0 and 1 give the bytes up to the end of the whole object.
+bool Interpreter::objectSize(const Node &n, ConstantValue &out) {
+  // An operand without a value, such as a parameter of a function that is not called now, is no error.
+  const std::string outer_reason = reason;
+  ConstantValue p;
+  const bool is_known = scalar(argument(n, 0), p) && p.kind == ConstantValue::Address && p.object;
+  reason = outer_reason;
+  out = {.bits = unknownObjectSize(frame->body, n)};
+  if (num_steps >= max_steps)
+    return fail(n.loc, "the evaluation has too many steps");
+  if (!is_known)
+    return true;
+  const ConstantObject &o = *p.object;
+  const auto offset = int64_t(p.bits);
+  const bool has_size = o.kind == ConstantObject::String || o.kind == ConstantObject::Heap ||
+                        ((o.kind == ConstantObject::Variable || o.kind == ConstantObject::Temporary) && o.type &&
+                         isComplete(o.type) && !isVariable(o.type));
+  if (has_size && o.is_alive)
+    out.bits = offset >= 0 && uint64_t(offset) < o.size ? o.size - offset : 0;
+  return true;
+}
+
 bool Interpreter::builtin(const Node &n, ConstantValue &out) {
   const Builtin id = Builtin(n.extra);
   switch (id) {
@@ -1387,8 +1409,7 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
     return num_steps < max_steps || fail(n.loc, "the evaluation has too many steps");
   }
   case Builtin::object_size:
-    out = {.bits = unknownObjectSize(frame->body, n)};
-    return true;
+    return objectSize(n, out);
   case Builtin::prefetch:
     out = {};
     return true;

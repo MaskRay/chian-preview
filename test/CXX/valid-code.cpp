@@ -2154,6 +2154,30 @@ int t() {
   return r;
 }
 } // namespace lists_of_new_in_parentheses
+#ifdef __lamvil__
+// clang needs -std=c++23 for functions that ask for the size of what a parameter points to.
+namespace object_sizes_in_constants {
+struct S {
+  char a;
+  int b;
+  char c[32];
+} s[10];
+constexpr long most(const void *p) { return __builtin_object_size(p, 0); }
+constexpr long least(const void *p) { return __builtin_dynamic_object_size(p, 2); }
+static_assert(most(&s[2].c[5]) == 307 && least(&s[2].b) == 316 && most(s + 10) == 0 && most("abc") == 4);
+constexpr long allocated(int n) {
+  char *p = new char[n];
+  const long r = most(p + 1);
+  delete[] p;
+  return r;
+}
+static_assert(allocated(42) == 41);
+extern char unknown[];
+static_assert(most(unknown) == -1 && least(unknown) == 0 && most(nullptr) == -1);
+constexpr char *p = &s[9].a;
+static_assert(__builtin_object_size(p, 0) == 40);
+} // namespace object_sizes_in_constants
+#endif
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
