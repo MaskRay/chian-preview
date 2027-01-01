@@ -1316,7 +1316,8 @@ bool Deductions::checkPartial(Tmpl &primary, Tmpl &partial) {
 // Which template is more specialized
 //===----------------------------------------------------------------------===//
 
-std::vector<QualType> Deductions::comparedParams(const Function &f, const Function &g, size_t num_args) {
+std::vector<QualType> Deductions::comparedParams(const Function &f, const Function &g, size_t num_args,
+                                                 bool is_address) {
   std::vector<QualType> list;
   const bool has_object = f.parent && f.function_kind != FunctionKind::Constructor, is_explicit = f.hasExplicitObject();
   // The object of a member function has no part in the comparison with a static one.
@@ -1326,7 +1327,7 @@ std::vector<QualType> Deductions::comparedParams(const Function &f, const Functi
     list.push_back(
         u.types.referenceTo(Classes::objectOf(f), f.type->ref_qualifier ? f.type->ref_qualifier == 2 : is_rvalue));
   }
-  const bool drops_object = is_explicit && g.parent && g.is_static_member && !g.hasExplicitObject();
+  const bool drops_object = is_explicit && !is_address && g.parent && g.is_static_member && !g.hasExplicitObject();
   // Parameters that have no argument in the call do not count.
   const size_t end = num_args - (num_args && has_object && !is_explicit);
   for (size_t i = drops_object; i < f.type->params.size() && i < end; ++i)
@@ -1347,7 +1348,7 @@ bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t nu
     const QualType result = x.type.element();
     if (x.function_kind == FunctionKind::Conversion)
       return std::vector<QualType>{result};
-    std::vector<QualType> list = comparedParams(x, other, num_args);
+    std::vector<QualType> list = comparedParams(x, other, num_args, !is_call);
     if (!is_call && !u.init.containsAuto(result) && !u.init.containsAuto(other.type.element()))
       list.insert(list.begin(), result);
     if (swaps && list.size() == 2)

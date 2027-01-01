@@ -104,7 +104,30 @@ void mixed() {
   SHOW(m.l(1)), SHOW((&Mixed::k)(m)), SHOW((&Mixed::k<Mixed>)(m)), SHOW((&InLambdas::plus)(in, 3));
 }
 
+// The object is a parameter of the function types that partial ordering compares for an address.
+struct Ordered {
+  int f(this auto &) { return 1; }
+  static int f(auto &&) { return 2; }
+  int g(this auto &&) { return 1; }
+  static int g(auto &) { return 2; }
+  int h(this auto &) requires true { return 1; }
+  static int h(auto &) { return 2; }
+};
+// It is none of the parameters that constraints need to be the same for a call.
+template <class T> struct Constrained {
+  int f(this Constrained &) requires true { return 1; }
+  static int f() { return 2; }
+};
+void testOrdered() {
+  Ordered o;
+  int (*h)(Ordered &) = &Ordered::h;
+  Constrained<int> c;
+  printf("%d %d\n", h(o), c.f());
+  int (*f)(Ordered &) = &Ordered::f, (*g)(Ordered &) = &Ordered::g, (*rvalue)(Ordered &&) = &Ordered::f;
+  printf("%d %d %d\n", f(o), g(o), rvalue(Ordered()));
+}
 int main() {
+  testOrdered();
   operators(), special_members(), conversions(), mixed();
   SHOW(InLambdas{4}.all());
 }

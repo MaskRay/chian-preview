@@ -220,8 +220,8 @@ int Overloading::compareInstances(const Function &f, const Function &g, size_t n
     return c;
   if (const int c = compareTemplates(x, y))
     return c;
-  const std::vector<QualType> p = u.deduction.comparedParams(*x.function, *y.function),
-                              q = u.deduction.comparedParams(*y.function, *x.function);
+  const std::vector<QualType> p = u.deduction.comparedParams(*x.function, *y.function, ~size_t(0), true),
+                              q = u.deduction.comparedParams(*y.function, *x.function, ~size_t(0), true);
   return std::ranges::equal(p, q, [&](QualType s, QualType t) { return isSame(s, t); })
              ? u.deduction.compareConstraints(f, g)
              : 0;

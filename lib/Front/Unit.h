@@ -1155,7 +1155,9 @@ struct Deductions : Part {
                const Record *self = nullptr);
   // Returns the parameter types of `f` that partial ordering compares with those of `g`. `num_args`: the number of
   // arguments of the call, including the object.
-  std::vector<QualType> comparedParams(const Function &f, const Function &g, size_t num_args = ~size_t(0));
+  // `is_address`: without a call, an explicit object parameter counts also in the comparison with a static function.
+  std::vector<QualType> comparedParams(const Function &f, const Function &g, size_t num_args = ~size_t(0),
+                                       bool is_address = false);
   bool isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed = false, size_t num_args = ~size_t(0));
   bool isMoreSpecializedPattern(Tmpl &a, Tmpl &b);
   bool isMoreSpecializedThanPrimary(Tmpl &primary, Tmpl &partial);
