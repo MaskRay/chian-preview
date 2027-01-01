@@ -61,7 +61,7 @@ private:
   void printLabels(Position at);
   void printAlignment(const Section &s, uint64_t from, uint64_t to);
   void printCode(uint32_t n);
-  void printFunction(const Function &f);
+  void printFunction(const Function &f, bool has_end_labels);
   void printFrameEvent(const CodeEvent &x);
   void printRow(const Row &row);
   void printNops(uint32_t size);

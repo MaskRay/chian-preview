@@ -8,6 +8,13 @@
 // Each label moves: those of jumps, calls that throw, jump tables and frames.
 // RUN: sed '/call .*__tls_get_addr/!s/^.*call .*/nop\nnop\nnop\n&/' a.s > c.s && lamvil++ c.s -o c && ./c | diff a.out -
 // RUN: lamvil++ -fno-clang -O0 -fPIC -ffunction-sections -S a.cpp -o d.s && sed '/call .*__tls_get_addr/!s/^.*call .*/nop\n&/' d.s > e.s && lamvil++ e.s -o e && ./e | diff a.out -
+// A function of 16 bytes ends before the label of the next one.
+// RUN: echo 'void f(int, int) __attribute__((noreturn)); void a(void) { f(1, 2); } void b(void) { f(2, 1); }' > l.c
+// RUN: lamvil -fno-clang -O2 -S l.c -o - | FileCheck %s --check-prefix=LABEL
+// LABEL:      call "f"@PLT
+// LABEL-NEXT: .size a, .-"a"
+// LABEL-NEXT: .cfi_endproc
+// LABEL:      {{^}}b:
 // Two local symbols can have one name in an object, but not in assembly.
 // RUN: echo 'int f(void) { { static int s; ++s; } { static int s = 2; return ++s; } }' > n.c
 // RUN: lamvil -fno-clang -S n.c && clang -c n.s && llvm-nm n.o | grep -c 'f\.s' | grep 2

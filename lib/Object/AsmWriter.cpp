@@ -507,7 +507,7 @@ bool AsmWriter::isNear(uint32_t n, uint64_t from, const Fixup &x) const {
   return s.section == n && (elf.isLocal(s) || s.is_bound_locally) && std::abs(int64_t(s.value - from)) < max_distance;
 }
 
-void AsmWriter::printFunction(const Function &f) {
+void AsmWriter::printFunction(const Function &f, bool has_end_labels) {
   const Section &s = elf.sections[f.section];
   const std::span<const uint8_t> bytes(s.content.bytes.begin() + f.offset, f.size);
   const uint64_t end = f.offset + f.size;
@@ -601,7 +601,9 @@ void AsmWriter::printFunction(const Function &f) {
       printBytes(f.section, f.offset + at, f.offset + at + x.size, x.text);
     at += x.size;
   }
-  printLabels({f.section, end});
+  // Otherwise the next function starts here, and the labels are its own.
+  if (has_end_labels)
+    printLabels({f.section, end});
   for (; event != event_slice.end(); ++event)
     printFrameEvent(*event);
   for (auto it = firstSymbol({f.section, f.offset}); it != symbols_of[f.section].end(); ++it) {
@@ -693,13 +695,14 @@ void AsmWriter::printSection(uint32_t n) {
 void AsmWriter::printCode(uint32_t n) {
   const Section &s = elf.sections[n];
   uint64_t at = 0;
-  for (const uint32_t i : functions_of[n]) {
-    const Function &f = functions[i];
+  const auto &list = functions_of[n];
+  for (size_t i = 0; i != list.size(); ++i) {
+    const Function &f = functions[list[i]];
     if (at)
       print("");
     printAlignment(s, at, f.offset);
-    printFunction(f);
     at = f.offset + f.size;
+    printFunction(f, i + 1 == list.size() || functions[list[i + 1]].offset != at);
   }
 }
 
