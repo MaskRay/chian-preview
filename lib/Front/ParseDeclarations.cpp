@@ -408,10 +408,16 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool 
       return;
     }
     EnumTree *e = r.enumeration->definition ? r.enumeration->definition : r.enumeration;
+    // The class of A<int>::E, which is not that of the tree.
+    const QualType known = e->is_templated ? knownType(*type) : QualType();
+    Class *const in =
+        known && known->isEnum() && !known->is_dependent ? Templates::classAround(known->enumeration->scope) : nullptr;
     for (EnumeratorTree *c : e->enumerators) {
       Symbol *s = declare(SymbolKind::Using, c->name, nullptr);
       Symbol *const target = e->inner->find(c->name);
-      s->ownRare(arena).target = target, s->is_templated = target->is_templated;
+      Symbol::Rare &rare = s->ownRare(arena);
+      rare.target = target, rare.target_class = in;
+      s->is_templated = target->is_templated && !in;
     }
     expectSemicolon(Ending::Skips);
     return;

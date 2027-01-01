@@ -266,3 +266,35 @@ struct B : A<int> {
 struct C : B::N { using B::N::f; using B::N::t; };
 static_assert(sizeof(C::f) == 4 && sizeof(C::t) == 4 && sizeof(B::M::f) == 4 && sizeof(B::M::t) == 4);
 } // namespace using_as_scope
+
+// The enumerators are those of the enumeration in the instance.
+namespace using_enum_of_instance {
+template <class T> struct A {
+  enum E { x = sizeof(T) };
+  enum class K : T { k = sizeof(T) };
+};
+using enum A<short>::E;
+static_assert(x == 2);
+struct B : A<int> {
+  using enum A<int>::K;
+  using A<int>::E;
+};
+struct C : B {
+  using B::k;
+  using enum B::E;
+  static constexpr int f(K e) {
+    switch (e) {
+    case k: return x;
+    }
+    return 0;
+  }
+};
+static_assert(int(B::k) == 4 && C::x == 4 && __is_same(decltype(C::k), A<int>::K) && C::f(C::k) == 4);
+template <class T> constexpr int g() {
+  using enum A<long>::K;
+  return int(k) + sizeof(T);
+}
+static_assert(g<char>() == 9);
+namespace n { using using_enum_of_instance::x; }
+static_assert(n::x == 2);
+} // namespace using_enum_of_instance
