@@ -439,7 +439,7 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
     if (object.is(NodeKind::DeclRef) && object.decl->kind == DeclKind::Variable)
       if (auto *v = as<Variable>(object.decl);
           v->init != NodeId::None && v->body && !v->type.isVolatile() &&
-          (v->is_constexpr || (reads_const && v->type->isArithmetic() && v->type.isConst()))) {
+          (v->is_constexpr || (reads_const && v->type->isArithmetic() && v->type.isConst() && !v->attrs.weak))) {
         for (const Evaluator *e = this; e; e = e->outer)
           if (e->variable == v)
             return false;
