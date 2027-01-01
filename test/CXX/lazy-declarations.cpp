@@ -16,6 +16,7 @@
 
 //--- lazy-declarations.cpp
 #include "unread.h"
+#include "late.h"
 # 1 "system.h" 1 3
 namespace lib {
 enum { Unused };
@@ -96,16 +97,18 @@ int main() {
   lib::Box b{20};
   lib::Late late{1};
   User u{4};
+  // A statement of its own: parsing an expression with all() would look up adapt() before Holds is complete.
+  late::Holds holds;
 #ifdef WRONG
-  // CHECK: lazy-declarations.cpp:47:{{.*}}deleted
+  // CHECK: lazy-declarations.cpp:49:{{.*}}deleted
   u.deleted();
 #endif
   // UNUSED: system.h:{{.*}}Missing
   auto same = [](int x) { return x; };
   return !(lib::twice(b.get()) + lib::count(lib::Green) + lib::shared + b.as<long>() + lib::Box::zero() + b.later() +
                late.n + same(half(u.get())) + lib::Virtual().f() + lib::num_runs +
-               lib::Overloaded::map(0) ==
-           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3 + 7);
+               lib::Overloaded::map(0) + holds.a + late::all() ==
+           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3 + 7 + 4 + 66);
 }
 lib::Converts::operator Int() const { return n; }
 lib::Destroyed::~Destroyed() {}
@@ -137,4 +140,16 @@ class Hints {
   };
   Hint hint;
 };
+}
+//--- late.h
+// Looking for the definition of a template that only decltype calls would read its later overloads, and that of
+// "adapt(T *)" needs the alias that is being read.
+namespace late {
+template <class I> int adapt(I first, I);
+template <class C> int adapt(const C &c) { return c.size(); }
+using Adapted = decltype(adapt((const char *)nullptr, (const char *)nullptr));
+template <class T> Adapted adapt(T *p) { return adapt(p, p + 1); }
+struct Holds { Adapted a = 4; };
+template <class I> int adapt(I first, I) { return *first; }
+inline int all() { return adapt("B"); }
 }

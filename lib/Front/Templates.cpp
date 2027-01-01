@@ -2141,7 +2141,9 @@ Fn *Templates::patternWith(Tmpl &t, std::span<const TemplateArg> args) {
 Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg> args, SourceLoc loc) {
   if (auto it = t.instances.find({args}); it != t.instances.end())
     return as<Fn>(it->second);
-  if (u.readDefinitions(t.tree))
+  // An unevaluated operand needs no definition. Looking for one reads the later overloads of the name, which may need
+  // what the operand is the type of.
+  if (!outer.is_unevaluated && u.readDefinitions(t.tree))
     return functionOf(outer, t, args, loc);
   const Env *env = bind(t.env, depthOf(t), args);
   const std::span<const TemplateArg> own = env->args;
