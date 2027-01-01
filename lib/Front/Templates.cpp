@@ -841,7 +841,7 @@ bool Templates::objectArgument(const Cx &cx, NodeId e, TemplateArg &a) {
   for (uint32_t i = 0; i != uint32_t(init.c); ++i)
     if (ConstantValue x; u.constants.evaluate(global, globals, globals.inits[uint32_t(init.b) + i].value, x) && x.decl)
       is_external &= hasExternalName(*x.decl);
-  const std::string symbol = mangleObject(*v);
+  const std::string symbol = mangleObject(*v, u.options.target);
   Variable *&known = u.argument_objects[{type.raw()->canonical, symbol}];
   if (!known) {
     known = v;

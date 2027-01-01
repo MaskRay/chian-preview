@@ -23,11 +23,11 @@ std::string_view Lowering::nameOf(const Entity &e) {
     if (e.kind == DeclKind::Variable && as<Variable>(e).is_temporary) {
       const auto &v = as<Variable>(e);
       if (v.extended_by())
-        name = names.emplace_back(mangleTemporary(*v.extended_by(), v.temporary_number()));
+        name = names.emplace_back(mangleTemporary(*v.extended_by(), v.temporary_number(), m.target));
     } else {
       prepare_name(e);
       const bool is_structor = e.kind == DeclKind::Function && isStructor(as<Function>(e));
-      name = names.emplace_back(mangle(e, is_structor ? Variant::Base : Variant::Complete));
+      name = names.emplace_back(mangle(e, is_structor ? Variant::Base : Variant::Complete, m.target));
     }
     setName(e, name);
   }
@@ -205,7 +205,7 @@ uint32_t Lowering::symbolOf(const Function &f, Variant variant) {
     return it->second;
   // The body is that of the base variant.
   symbolOf(as<Entity>(f));
-  const std::string name = mangle(f, variant);
+  const std::string name = mangle(f, variant, m.target);
   const uint32_t symbol = addSymbol(&f, GlobalKind::Declaration);
   externals.emplace(names.emplace_back(name), symbol);
   globals[symbol].name = arena.save(name);
@@ -256,7 +256,7 @@ void Lowering::defineCoroutine(const Function &f, const Body &body, uint32_t sym
 // `body`: set while the function is defined.
 uint32_t Lowering::thunkSymbol(const Function &f, Variant variant, Adjustment object, Adjustment result,
                                const Body *body) {
-  const uint32_t symbol = namedSymbol(mangleThunk(f, variant, object, result));
+  const uint32_t symbol = namedSymbol(mangleThunk(f, variant, object, result, m.target));
   // Nothing can pass a variable number of arguments on: the definition makes a copy of itself.
   const bool is_copy = f.type->is_variadic;
   if (is_copy && !body)
@@ -327,7 +327,7 @@ uint32_t Lowering::noopCoroutineSymbol(const Function &user) {
 uint32_t Lowering::threadWrapperSymbol(const Variable &v) {
   const Function &f = *v.thread_wrapper();
   if (!f.name_number) {
-    setName(f, names.emplace_back(mangleVariable("TW", v)));
+    setName(f, names.emplace_back(mangleVariable("TW", v, m.target)));
     wrapped_variables.push_back(&v);
     symbolOf(v);
   }
@@ -337,7 +337,7 @@ uint32_t Lowering::threadWrapperSymbol(const Variable &v) {
 // Other files call `function` by the name of the variable that they use.
 void Lowering::addThreadInitializer(const Variable &v, uint32_t function) {
   thread_initialized.insert(&v);
-  const uint32_t symbol = namedSymbol(mangleVariable("TH", v));
+  const uint32_t symbol = namedSymbol(mangleVariable("TH", v, m.target));
   Global &g = globals[symbol];
   g.kind = GlobalKind::Alias;
   g.first_reloc = m.data_relocs.push({0, function, 0}), g.num_relocs = 1;
@@ -358,7 +358,7 @@ void Lowering::defineThreadWrappers() {
     const bool is_known = thread_initialized.contains(v), is_other = !v->is_defined;
     uint32_t initializer = ~0u;
     if (is_known || is_other) {
-      initializer = namedSymbol(mangleVariable("TH", *v));
+      initializer = namedSymbol(mangleVariable("TH", *v, m.target));
       if (!is_known) {
         globals[initializer].binding = Binding::Weak;
         m.symbols[initializer].is_non_null = m.symbols[initializer].is_dso_local = false;
@@ -371,7 +371,7 @@ void Lowering::defineThreadWrappers() {
 }
 
 uint32_t Lowering::guardSymbol(const Variable &v) {
-  const uint32_t symbol = namedSymbol(mangleVariable("GV", v));
+  const uint32_t symbol = namedSymbol(mangleVariable("GV", v, m.target));
   if (!defined_names.insert(symbol).second)
     return symbol;
   const DataLinkage linkage = linkageOf(v);
@@ -397,14 +397,14 @@ uint32_t Lowering::guardSymbol(const Variable &v) {
 //===----------------------------------------------------------------------===//
 
 uint32_t Lowering::tableSymbol(const Record &r) {
-  const uint32_t symbol = namedSymbol(mangleSpecial("TV", r.type));
+  const uint32_t symbol = namedSymbol(mangleSpecial("TV", r.type, m.target));
   if (!std::exchange(r.is_vtable_needed, true))
     pending_tables.push_back(&r);
   return symbol;
 }
 
 uint32_t Lowering::tableOfTablesSymbol(const Record &r) {
-  const uint32_t symbol = namedSymbol(mangleSpecial("TT", r.type));
+  const uint32_t symbol = namedSymbol(mangleSpecial("TT", r.type, m.target));
   if (defined_names.insert(symbol).second)
     pending_table_tables.push_back(&r);
   return symbol;
@@ -451,7 +451,7 @@ void Lowering::defineTable(const Record &r) {
 
 // The tables of the base while its constructor runs in an object of the class `complete`.
 uint32_t Lowering::constructionTable(const Record &complete, const VTTEntry &e, const VTableGroup &group) {
-  const uint32_t symbol = namedSymbol(mangleConstructionTable(complete, e.group.offset, *e.group.record));
+  const uint32_t symbol = namedSymbol(mangleConstructionTable(complete, e.group.offset, *e.group.record, m.target));
   if (defined_names.insert(symbol).second) {
     defineData(symbol, tableWords(*e.group.record, group), linkageOfTables(complete));
     setVisibility(symbol, complete.type);
@@ -511,7 +511,7 @@ static QualType withQualifiersOutside(std::deque<Type> &types, QualType array) {
 // Of a reference: that of what it refers to.
 uint32_t Lowering::typeInfoSymbol(QualType t) {
   t = t->isReference() ? t.element()->canonical : t->canonical;
-  const uint32_t symbol = namedSymbol(mangleSpecial("TI", t));
+  const uint32_t symbol = namedSymbol(mangleSpecial("TI", t, m.target));
   if (defined_names.insert(symbol).second && !isInLibrary(t))
     pending_types.push_back(t);
   return symbol;
@@ -527,11 +527,11 @@ void Lowering::defineTypeInfo(QualType t) {
   else if (r && r->is_dynamic)
     linkage = linkageOfTables(*r);
 
-  std::string name = mangleType(t);
+  std::string name = mangleType(t, m.target);
   // libstdc++ compares the addresses of names that begin so: another file can have another type of this name.
   if (!hasExternalName(t) && !m.target.isMacOS())
     name.insert(name.begin(), '*');
-  const uint32_t name_symbol = namedSymbol(mangleSpecial("TS", t));
+  const uint32_t name_symbol = namedSymbol(mangleSpecial("TS", t, m.target));
   defineBytes(name_symbol, reinterpret_cast<const uint8_t *>(arena.save(name).data()), name.size() + 1, 1, linkage);
 
   std::string kind;

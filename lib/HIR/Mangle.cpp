@@ -387,6 +387,9 @@ class Mangler {
   const Template *around = nullptr;
   // Its attributes have the tags of its type, too.
   const Entity *tagged = nullptr;
+  // Apple clang has the names of clang 6 (-fclang-abi-compat=6): without constraints and declarations of parameters,
+  // and with other substitutions.
+  const bool is_apple;
 
   bool substitute(Key k);
   void remember(Key k) { substitutions.push_back(k); }
@@ -411,7 +414,11 @@ class Mangler {
   void parameter(const Template &of, size_t i, const TemplateArg &a);
   // `with_type`: also a conversion to the type of the parameter.
   void templateArg(const TemplateArg &a, bool with_type = false);
-  void address(const TemplateArg &a);
+  // The variable or field that is the prefix of a lambda, or null.
+  const Decl *closurePrefix(const Decl &d) const { return is_apple ? nullptr : initializedBy(d); }
+  void dependentArgs(const Template *of, std::span<const TemplateArg> args);
+  // `is_argument`: it is the whole argument of a template.
+  void address(const TemplateArg &a, bool is_argument = false);
   void part(const Variable &v, QualType type, uint64_t at, const Field *bit_field);
   void floatBits(unsigned __int128 v, QualType type);
   void localName(const Function &f, const Decl &d);
@@ -421,7 +428,7 @@ class Mangler {
   void functionType(QualType f);
   void dependentType(const Identifier &id);
   void dependentName(QualType t);
-  void dependentScope(QualType t);
+  void dependentScope(QualType t, bool is_template = false);
   void expression(const TemplateArg &a);
   void encodedText(const EncodedText &e);
   void clause(const EncodedConstraints &c, const EncodedText &e);
@@ -438,7 +445,7 @@ public:
   void object(const Variable &v);
   void objectValue(const Variable &v);
 
-  Mangler(uint32_t num_outer_lists = 0) : num_outer_lists(num_outer_lists) {
+  Mangler(bool is_apple, uint32_t num_outer_lists = 0) : num_outer_lists(num_outer_lists), is_apple(is_apple) {
     substitutions.reserve(16), out.reserve(256);
   }
 
@@ -568,14 +575,14 @@ void Mangler::declaration(const TemplateParam &p) {
   out += p.is_pack ? "Tp" : "";
   switch (p.kind) {
   case TemplateParam::Type:
-    out += p.concept_decl ? "Tk" : "Ty";
-    if (p.concept_decl)
+    out += p.concept_decl && !is_apple ? "Tk" : "Ty";
+    if (p.concept_decl && !is_apple)
       constraint(p);
     break;
   case TemplateParam::Value: {
     out += "Tn";
     const QualType t = p.type->kind == TypeKind::PackExpansion ? p.type.element() : p.type;
-    if (p.concept_decl)
+    if (p.concept_decl && !is_apple)
       out += "Dk", constraint(p);
     else if (t->kind == TypeKind::TemplateId && t->args.empty())
       templateName(t->decl);
@@ -686,8 +693,15 @@ void Mangler::unqualifiedName(const Decl &d) {
   }
   if (d.kind == DeclKind::Record) {
     const Record &r = as<Record>(d);
-    if (r.is_lambda)
+    if (r.is_lambda) {
+      if (const Decl *variable = is_apple ? initializedBy(r) : nullptr; variable && variable->name) {
+        sourceName(variable->name->name);
+        if (const Instance *i = instanceOf(*variable); i && i->from)
+          templateArgs(i->args, i->from);
+        out += 'M';
+      }
       return lambdaName(r);
+    }
     if (!r.name && (r.function || scopeOf(r))) {
       out += "Ut";
       return index(r.local_number);
@@ -773,7 +787,7 @@ void Mangler::prefix(const Decl *d) {
 
 // The scope of `d`, and the variable around a lambda.
 void Mangler::prefixOf(const Decl &d) {
-  const Decl *variable = initializedBy(d);
+  const Decl *variable = closurePrefix(d);
   if (!variable)
     return prefix(scopeOf(d));
   if (substitute({variable, 0}))
@@ -820,7 +834,7 @@ void Mangler::templateName(const Decl *d) {
   if (t.dependent) {
     // Written as in an expression.
     out += "sr";
-    return dependentScope(t.dependent);
+    return dependentScope(t.dependent, /*is_template=*/true);
   }
   if (t.template_kind == Template::Param || !scope || isStd(scope))
     return templatePrefix(t);
@@ -923,7 +937,7 @@ void Mangler::name(const Decl &d) {
       auto add = [&](auto &self, const Decl *e) -> void {
         if (e != &d && substitute({e, 0}))
           return;
-        const Decl *const field = initializedBy(*e);
+        const Decl *const field = closurePrefix(*e);
         const bool has_prefix = field && substitute({field, 0});
         if (e != outer && !has_prefix)
           self(self, scopeOf(*e));
@@ -948,7 +962,7 @@ void Mangler::name(const Decl &d) {
       return;
     }
   }
-  if (initializedBy(d) || (scope && !isStd(scope)))
+  if (closurePrefix(d) || (scope && !isStd(scope)))
     return nestedName(d);
   if (standardName(d))
     return;
@@ -979,12 +993,42 @@ void Mangler::templateArgs(std::span<const TemplateArg> args, const Template *of
                           args.size() == of->params.size();
   out += 'I';
   for (size_t i = 0; i != args.size(); ++i) {
-    if (has_params)
+    if (has_params && !is_apple)
       parameter(*of, i, args[i]);
-    templateArg(args[i], has_params);
+    templateArg(args[i], has_params && !is_apple);
   }
   if (has_params && of->function->constraints())
     clause(*of->function->constraints(), of->function->constraints()->clause);
+  out += 'E';
+}
+
+// The arguments of a dependent specialization of `of`, which is null for T::template X<3>.
+void Mangler::dependentArgs(const Template *of, std::span<const TemplateArg> args) {
+  if (!is_apple)
+    return templateArgs(args);
+  // While the type of its parameter is unknown, 3 is an expression for Apple clang: Li3E => XLi3EE.
+  bool is_open = !of;
+  auto argument = [&](const TemplateArg &a, bool is_expression) {
+    out += is_expression ? "X" : "";
+    templateArg(a);
+    out += is_expression ? "E" : "";
+  };
+  out += 'I';
+  for (size_t i = 0; i != args.size(); ++i) {
+    const TemplateArg &a = args[i];
+    const TemplateParam *const p =
+        !of || of->params.empty() ? nullptr : &of->params[std::min(i, of->params.size() - 1)];
+    const bool is_unknown = is_open && (!p || (p->kind == TemplateParam::Value && p->type->is_dependent));
+    if (is_unknown && a.kind == TemplateArg::Pack) {
+      out += 'J';
+      for (const TemplateArg &e : a.elements())
+        argument(e, e.kind == TemplateArg::Integer);
+      out += 'E';
+    } else {
+      argument(a, is_unknown && a.kind == TemplateArg::Integer);
+    }
+    is_open |= a.kind == TemplateArg::Type && a.type->is_dependent;
+  }
   out += 'E';
 }
 
@@ -993,7 +1037,7 @@ void Mangler::parameter(const Template &of, size_t i, const TemplateArg &a) {
   const TemplateParam &p = of.params[i];
   if (p.kind == TemplateParam::Template) {
     const TemplateArg *const first = a.kind != TemplateArg::Pack ? &a : a.count ? a.pack : nullptr;
-    Mangler own, given(1);
+    Mangler own(is_apple), given(is_apple, 1);
     own.declarations(p.params);
     if (first)
       given.declarations(as<Template>(first->decl)->params);
@@ -1038,8 +1082,13 @@ static bool isConverted(const TemplateArg &a) {
   return isWhole(a) && (own->canonical != to->canonical || own.quals() != to.quals());
 }
 
-void Mangler::address(const TemplateArg &a) {
-  const bool is_whole = isWhole(a);
+void Mangler::address(const TemplateArg &a, bool is_argument) {
+  // template <char *P> with an array: Apple clang does not write that the address is that of the first element.
+  auto is_decayed = [&] {
+    const QualType own = objectType(a);
+    return own->isArray() && !a.value && own.element()->canonical == a.type.element()->canonical;
+  };
+  const bool is_whole = isWhole(a) || (is_apple && is_argument && is_decayed());
   // The class that has the member. It can be a base or a derived class of the class in the pointer type.
   const Record *const own = !a.type->isMemberPointer()         ? nullptr
                             : a.decl->kind == DeclKind::Field ? memberClass(as<Field>(*a.decl)).first
@@ -1287,7 +1336,7 @@ void Mangler::templateArg(const TemplateArg &a, bool with_type) {
       out += 'X';
     if (is_converted)
       out += "cv", type(a.type);
-    address(a);
+    address(a, /*is_argument=*/true);
     if (!is_primary)
       out += 'E';
     return;
@@ -1376,7 +1425,7 @@ void Mangler::typeConstraint(const Decl &d, std::span<const TemplateArg> args) {
 }
 
 void Mangler::clause(const EncodedConstraints &c, const EncodedText &e) {
-  if (e.parts.empty())
+  if (e.parts.empty() || is_apple)
     return;
   out += 'Q';
   // Here the parameters of the classes around a member are not replaced by their arguments.
@@ -1398,15 +1447,20 @@ void Mangler::templateParam(uint64_t n) {
 void Mangler::encodedText(const EncodedText &e) {
   const bool outer = is_in_result;
   unsigned num_lists = 0;
+  // "-> C<T>" in a requires expression is no expression.
+  auto is_type_constraint = [&](const EncodedPart &p) { return &p != e.parts.data() && (&p)[-1].text == "R"; };
   for (const EncodedPart &p : e.parts)
     if (p.arg.kind == TemplateArg::Tokens)
       expression(p.arg);
     else if (p.arg.kind == TemplateArg::Template)
       name(*p.arg.decl);
     else if (p.arg.kind == TemplateArg::Type && p.arg.type->kind == TypeKind::TemplateId &&
-             as<Template>(p.arg.type->decl)->template_kind == Template::Concept)
+             as<Template>(p.arg.type->decl)->template_kind == Template::Concept) {
+      const bool is_entity = is_apple && !is_type_constraint(p);
+      out += is_entity ? "L_Z" : "";
       typeConstraint(*p.arg.type->decl, p.arg.type->args);
-    else if (p.arg.kind != TemplateArg::None)
+      out += is_entity ? "E" : "";
+    } else if (p.arg.kind != TemplateArg::None)
       templateArg(p.arg);
     else if (p.is_param) {
       const int nesting = function_depth - is_in_result - p.list_depth;
@@ -1435,8 +1489,8 @@ void Mangler::text(const Identifier &id) {
 
 void Mangler::dependentName(QualType t) {
   if (!t->args.empty()) {
-    dependentScope(t->params[0]);
-    return templateArgs(t->args);
+    dependentScope(t->params[0], /*is_template=*/true);
+    return dependentArgs(nullptr, t->args);
   }
   dependentScope(t.element());
   sourceName(t->name->name);
@@ -1453,10 +1507,20 @@ const Decl *Mangler::memberOf(QualType t) const {
                                                                                                        : nullptr;
 }
 
-// What is before the last name of a dependent one.
-void Mangler::dependentScope(QualType t) {
+// What is before the last name of a dependent one. `is_template`: before template arguments.
+void Mangler::dependentScope(QualType t, bool is_template) {
   if (const Decl *d = memberOf(t))
     return prefix(d);
+  if (t->kind == TypeKind::DependentName && t->args.empty() && is_apple) {
+    // T::A in T::A::type is no candidate, and T::X in T::X<int> is substituted behind T.
+    dependentScope(t.element());
+    if (is_template && substitute({t.raw()->canonical, 0}))
+      return;
+    sourceName(t->name->name);
+    if (is_template)
+      remember({t.raw()->canonical, 0});
+    return;
+  }
   if (t->kind == TypeKind::DependentName) {
     if (substitute({t.raw()->canonical, 0}))
       return;
@@ -1467,7 +1531,7 @@ void Mangler::dependentScope(QualType t) {
     if (substitute({t.raw()->canonical, 0}))
       return;
     templatePrefix(as<Template>(*t->decl));
-    templateArgs(t->args);
+    dependentArgs(as<Template>(t->decl), t->args);
     return remember({t.raw()->canonical, 0});
   }
   if (t->isRecord())
@@ -1508,6 +1572,12 @@ void Mangler::type(QualType t) {
     return remember({t.raw(), quals});
   }
   if (t->kind <= TypeKind::Dependent) {
+    if (t->isAuto() && is_apple) {
+      if (substitute({t.raw(), 0}))
+        return;
+      out += names[unsigned(t->kind)];
+      return remember({t.raw(), 0});
+    }
     if (t->isAuto() && t->decl) {
       out += t->kind == TypeKind::Auto ? "Dk" : "DK";
       return t->args.empty() ? name(*t->decl) : typeConstraint(*t->decl, t->args);
@@ -1595,8 +1665,8 @@ void Mangler::type(QualType t) {
   case TypeKind::TemplateId: {
     if (const QualType name = as<Template>(t->decl)->dependent) {
       out += 'N';
-      dependentScope(name);
-      templateArgs(t->args);
+      dependentScope(name, /*is_template=*/true);
+      dependentArgs(nullptr, t->args);
       out += 'E';
       break;
     }
@@ -1605,7 +1675,7 @@ void Mangler::type(QualType t) {
     out += is_nested ? "N" : "";
     templatePrefix(as<Template>(*t->decl));
     if (!t->args.empty())
-      templateArgs(t->args);
+      dependentArgs(as<Template>(t->decl), t->args);
     out += is_nested ? "E" : "";
     // A in A(x), which deduces the arguments, is the template.
     if (t->args.empty())
@@ -1708,14 +1778,14 @@ void Mangler::encoding(const Entity &e) {
   is_in_result = outer;
 }
 
-std::string mangle(const Entity &e, Variant variant) {
+std::string mangle(const Entity &e, Variant variant, const Triple &target) {
   const Decl *scope = scopeOf(e);
   const bool is_plain_variable = e.kind == DeclKind::Variable && !scope && !functionAround(e) && !isBoundObject(e) &&
                                  !(e.instance && e.instance->from) && e.attrs.rare->abi_tags.empty() &&
                                  e.linkage != Linkage::Internal;
   if (hasPlainName(e) || !e.name || (!scope && e.name->name == "main" && e.kind == DeclKind::Function))
     return std::string(e.name ? e.name->name : "");
-  Mangler m;
+  Mangler m(target.isMacOS());
   m.variant = variant;
   if (is_plain_variable) {
     std::set<std::string_view> hidden;
@@ -1728,58 +1798,60 @@ std::string mangle(const Entity &e, Variant variant) {
   return std::move(m.out);
 }
 
-std::string mangleLambda(const Record &r) {
-  Mangler m;
+std::string mangleLambda(const Record &r, const Triple &target) {
+  Mangler m(target.isMacOS());
   m.lambdaName(r);
   return std::move(m.out);
 }
 
-std::string mangleType(QualType t) {
-  Mangler m;
+std::string mangleType(QualType t, const Triple &target) {
+  Mangler m(target.isMacOS());
   m.type(t);
   return std::move(m.out);
 }
 
-std::string mangleSpecial(std::string_view prefix, QualType t) {
-  Mangler m;
+std::string mangleSpecial(std::string_view prefix, QualType t, const Triple &target) {
+  Mangler m(target.isMacOS());
   m.out = "_Z" + std::string(prefix);
   m.type(t);
   return std::move(m.out);
 }
 
-std::string mangleObject(const Variable &v) {
-  Mangler m;
+std::string mangleObject(const Variable &v, const Triple &target) {
+  Mangler m(target.isMacOS());
   m.out = "_Z";
   m.object(v);
   return std::move(m.out);
 }
 
-std::string mangleVariable(std::string_view prefix, const Variable &v) {
-  Mangler m;
+std::string mangleVariable(std::string_view prefix, const Variable &v, const Triple &target) {
+  Mangler m(target.isMacOS());
   m.out = "_Z" + std::string(prefix);
   m.nameWithTags(v);
   return std::move(m.out);
 }
 
-std::string mangleTemporary(const Variable &v, unsigned number) {
-  Mangler m;
+std::string mangleTemporary(const Variable &v, unsigned number, const Triple &target) {
+  Mangler m(target.isMacOS());
   m.out = "_ZGR";
   m.name(v);
   m.sequence(number);
   return std::move(m.out);
 }
 
-std::string mangleConstructionTable(const Record &derived, uint64_t offset, const Record &base) {
-  Mangler m;
+std::string mangleConstructionTable(const Record &derived, uint64_t offset, const Record &base, const Triple &target) {
+  Mangler m(target.isMacOS());
   m.out = "_ZTC";
-  m.type(derived.type);
+  // Apple clang does not make the class a candidate for substitutions.
+  target.isMacOS() ? m.name(derived) : m.type(derived.type);
   m.out += std::to_string(offset) + "_";
   m.type(base.type);
   return std::move(m.out);
 }
 
-std::string mangleThunk(const Function &f, Variant variant, Adjustment object, Adjustment result) {
-  Mangler m;
+std::string mangleThunk(const Function &f, Variant variant, Adjustment object, Adjustment result,
+                        const Triple &target) {
+  Mangler m(target.isMacOS());
   m.variant = variant;
   auto number = [](int64_t v) { return v < 0 ? "n" + std::to_string(-v) : std::to_string(v); };
   auto add = [&](const Adjustment &a) {

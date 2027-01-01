@@ -155,7 +155,8 @@ bool Encoder::valueArgument(Parts &to, const ExprTree &e) {
   const EncodedPart &first = value[0];
   const bool is_name = first.arg.kind == TemplateArg::Address && first.arg.type->isReference();
   const bool is_literal = first.arg.kind == TemplateArg::Integer || first.text.starts_with("L");
-  const bool is_primary = is_name || is_literal;
+  // Apple clang only leaves X and E out around names.
+  const bool is_primary = is_name || (is_literal && !u.options.target.isMacOS());
   to.push_back(part(is_primary ? "" : "X"));
   add(to, value);
   to.push_back(part(is_primary ? "" : "E"));
@@ -200,8 +201,9 @@ std::vector<EncodedPart> Encoder::construct(const ExprTree &e, std::span<ExprTre
 // sizeof, alignof, typeid and noexcept
 std::vector<EncodedPart> Encoder::query(const ExprTree &e) {
   const bool is_sizeof = e.op == Tok::Sizeof, is_typeid = e.op == Tok::Typeid;
-  // __alignof__ and __alignof: u11__alignof__ with a template argument.
-  const bool is_gnu = e.op == Tok::Alignof && cx.base[e.extent.first].ident->name.starts_with("__");
+  // __alignof__ and __alignof: u11__alignof__ with a template argument. Apple clang does not tell them from alignof.
+  const bool is_gnu =
+      e.op == Tok::Alignof && cx.base[e.extent.first].ident->name.starts_with("__") && !u.options.target.isMacOS();
   auto gnu_alignof = [&](const Parts &operand, bool is_primary) {
     return is_primary ? operation("u11__alignof__", operand, {part("E")})
                       : operation("u11__alignof__X", operand, {part("EE")});
@@ -539,7 +541,10 @@ std::vector<EncodedPart> Encoder::named(const ExprTree &e) {
                                (d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Variable));
   const bool is_known = d && d->kind == DeclKind::Function && (n.isQualified() || as<Fn>(d)->parent);
   // The value of a concept says nothing, and a class in its arguments can be incomplete: the value would stay.
-  if (d && d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Concept)
+  const bool is_concept = d && d->kind == DeclKind::Template && as<Template>(d)->template_kind == Template::Concept;
+  if (is_concept && u.options.target.isMacOS())
+    return typeConstraint(n);
+  if (is_concept)
     d = nullptr;
   else if (!is_dependent &&
            (n.has_args || is_overloaded || (is_call && !is_object && !is_known && (d || !n.isQualified()))))

@@ -42,20 +42,20 @@ struct EncodedConstraints {
 std::string_view operatorCode(Tok op, bool is_unary, bool is_array = false);
 
 // As the Itanium C++ ABI says. Functions and variables in "C" keep their names.
-std::string mangle(const Entity &e, Variant variant = Variant::Complete);
+std::string mangle(const Entity &e, Variant variant, const Triple &target);
 // The name of a type in its type_info.
-std::string mangleType(QualType t);
+std::string mangleType(QualType t, const Triple &target);
 // The name of a lambda in its scope.
-std::string mangleLambda(const Record &r);
+std::string mangleLambda(const Record &r, const Triple &target);
 // `prefix`: TV, TT, TI or TS.
-std::string mangleSpecial(std::string_view prefix, QualType t);
+std::string mangleSpecial(std::string_view prefix, QualType t, const Triple &target);
 // The object that is the argument of a template.
-std::string mangleObject(const Variable &v);
-std::string mangleVariable(std::string_view prefix, const Variable &v);
+std::string mangleObject(const Variable &v, const Triple &target);
+std::string mangleVariable(std::string_view prefix, const Variable &v, const Triple &target);
 // `number` counts the temporaries of the variable that live as long as it.
-std::string mangleTemporary(const Variable &v, unsigned number);
-std::string mangleConstructionTable(const Record &derived, uint64_t offset, const Record &base);
-std::string mangleThunk(const Function &f, Variant variant, Adjustment object, Adjustment result);
+std::string mangleTemporary(const Variable &v, unsigned number, const Triple &target);
+std::string mangleConstructionTable(const Record &derived, uint64_t offset, const Record &base, const Triple &target);
+std::string mangleThunk(const Function &f, Variant variant, Adjustment object, Adjustment result, const Triple &target);
 // The enclosing function if `d` is local to one.
 const Function *functionAround(const Decl &d);
 // Whether another file can mean the same entity.
