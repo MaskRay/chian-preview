@@ -455,6 +455,8 @@ public:
   uint8_t cf_protection = 0;
   // Indirect calls and jumps without the prefix notrack have to lead to an endbr64.
   bool tracksBranches() const { return cf_protection & 1; }
+  // -fstack-clash-protection: the stack pointer does not move over a page of the stack that was not touched.
+  bool probes_stack = false;
   OwnedVec<ParamInfo> params;
   std::vector<InlineAsm> assembly;
   OwnedVec<TBAAType> tbaa_types;

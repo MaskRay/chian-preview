@@ -131,6 +131,15 @@ public:
   void push(Reg r);
   void pop(Reg r);
   void bswap(unsigned size, Reg r);
+
+  // For ModuleInfo::probes_stack. A frame or a call touches the stack at most this many bytes below the last place.
+  static constexpr uint32_t stack_page = 4096;
+  void touchStack();
+  // Subtracts `size`, a multiple of stack_page, from rsp in a loop. `end` has the new rsp.
+  void dropPagesTo(Reg end);
+  // rsp = to, and touches the pages between if it is lower. Changes the flags.
+  void moveStackTo(Reg to);
+
   // An instruction of form NONE. `rex` has the bits that do not follow from
   // the registers, and `reg` is the content of the reg field.
   void raw(X86Inst i, unsigned rex, unsigned reg, Reg rm);

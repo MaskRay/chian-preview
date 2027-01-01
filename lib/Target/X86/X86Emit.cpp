@@ -21,9 +21,8 @@ private:
     if (in.module->tracksBranches())
       e.inst(x86::ENDBR64);
   }
-  void moveStackPointer(int64_t size) override {
-    e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RSP, .disp = size});
-  }
+  void moveStackPointer(int64_t size) override;
+  uint32_t dropPages(uint32_t size, uint32_t cfa);
   void emit(const Operation &op) override;
   void emitNext(const Operation &op, const Operation &next) override {
     if (!foldCopy(op, next))
@@ -63,6 +62,36 @@ private:
 // The order of the pushes.
 constexpr lamvil::Reg callee_saved[] = {lamvil::RBP, lamvil::R15, lamvil::R14, lamvil::R13, lamvil::R12, lamvil::RBX};
 
+// Subtracts the whole pages of `size` from rsp and touches them. Returns the rest. `cfa`: the offset of the canonical
+// frame address from rsp.
+uint32_t X86Emitter::dropPages(uint32_t size, uint32_t cfa) {
+  const uint32_t rest = size % X86Encoder::stack_page, end = cfa + size - rest;
+  if (size < 5 * X86Encoder::stack_page) {
+    while (cfa != end) {
+      e.aluImm(AluOp::SUB, 8, lamvil::RSP, X86Encoder::stack_page);
+      cfa += X86Encoder::stack_page;
+      if (!has_frame_pointer)
+        event(CodeEvent::DefCfaOffset, cfa);
+      e.touchStack();
+    }
+    return rest;
+  }
+  // No argument is in r10.
+  e.inst(x86::LEA, 8, lamvil::R10, Mem{.base = lamvil::RSP, .disp = int64_t(rest) - size});
+  if (!has_frame_pointer)
+    event(CodeEvent::DefCfa, end, dwarfNumber(lamvil::R10, /*is_aarch64=*/false));
+  e.dropPagesTo(lamvil::R10);
+  if (!has_frame_pointer)
+    event(CodeEvent::DefCfa, end, dwarf_rsp);
+  return rest;
+}
+
+void X86Emitter::moveStackPointer(int64_t size) {
+  if (in.module->probes_stack && -size >= X86Encoder::stack_page)
+    failure = "large arguments on the stack with probes";
+  e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RSP, .disp = size});
+}
+
 void X86Emitter::emitPrologue() {
   auto offset = [&](unsigned n) { return -16 - 8 * int(n); };
   uint32_t cfa = 8;
@@ -78,7 +107,12 @@ void X86Emitter::emitPrologue() {
     if (!has_frame_pointer)
       event(CodeEvent::DefCfaOffset, cfa += 8);
   }
-  if (uint32_t size = has_red_zone ? 0 : frame_size + outgoing_size) {
+  uint32_t size = has_red_zone ? 0 : frame_size + outgoing_size;
+  if (in.module->probes_stack) {
+    const uint32_t rest = dropPages(size, cfa);
+    cfa += size - rest, size = rest;
+  }
+  if (size) {
     if (size == 8)
       e.push(lamvil::RAX);
     else if (flags_live_across_blocks)
@@ -88,8 +122,15 @@ void X86Emitter::emitPrologue() {
     if (!has_frame_pointer)
       event(CodeEvent::DefCfaOffset, cfa + size);
   }
-  if (has_frame_pointer && frame_align > 16)
-    e.aluImm(AluOp::AND, 8, lamvil::RSP, -int64_t(frame_align));
+  if (has_frame_pointer && frame_align > 16) {
+    const bool probes = in.module->probes_stack;
+    const lamvil::Reg to = probes ? lamvil::R10 : lamvil::RSP;
+    if (probes)
+      e.inst(x86::MOVmr, 8, lamvil::RSP, to);
+    e.aluImm(AluOp::AND, 8, to, -int64_t(frame_align));
+    if (probes)
+      e.moveStackTo(to);
+  }
   if (!are_saves_known)
     for (unsigned i = 0; i != saved.size(); ++i)
       event(CodeEvent::Offset, offset(i + has_frame_pointer), dwarfNumber(saved[i], /*is_aarch64=*/false));
@@ -466,6 +507,12 @@ void X86Emitter::emit(const Operation &op) {
     return e.setcc(CC(op.props[0].condition_code & 15), regOf(*op.results[0]));
   case MOpcode::VASTART_SAVE_XMM_REGS:
     return saveVarargs(op);
+  case MOpcode::MOV64rr:
+    if (!in.module->probes_stack || regOf(*op.results[0]) != lamvil::RSP)
+      break;
+    if (areFlagsLive())
+      failure = "flags behind an alloca with probes";
+    return e.moveStackTo(regOf(*op.operands[0]->get()));
   case MOpcode::JMP64r:
     // notrack: a jump table leads only to blocks of this function, which have no endbr64.
     if (in.module->tracksBranches())

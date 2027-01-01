@@ -120,7 +120,8 @@ void Emitter::findSaveBlock() {
       continue;
     save_block = !save_block ? b : tree.findNearestCommonDominator(save_block, b);
   }
-  if (has_frame_pointer)
+  // Probing the stack changes the flags and a register.
+  if (has_frame_pointer || (in.module->probes_stack && frame_size + outgoing_size >= 4096))
     save_block = &f.getEntry();
   if (!save_block)
     return;

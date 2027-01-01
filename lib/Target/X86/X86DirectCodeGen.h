@@ -112,7 +112,8 @@ private:
 
   X86Encoder e;
   // Offsets of "sub rsp, imm32" and of each "mov rsp, rbp".
-  uint32_t sub_rsp = 0;
+  // Where the prologue touches whole pages, for ModuleInfo::probes_stack, and where it subtracts the rest.
+  uint32_t drop_pages = 0, sub_rsp = 0;
   OwnedVec<uint32_t> restore_rsp;
   // The register save area of a variadic function.
   int32_t reg_save_area = 0;

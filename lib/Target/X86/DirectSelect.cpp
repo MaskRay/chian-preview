@@ -694,8 +694,16 @@ void X86DirectCodeGen::compileDynamicAlloca(OpId op) {
     r = allocGP(hint(op));
     e.movImm(r, size);
   }
-  e.alu(AluOp::SUB, 8, RSP, r);
-  e.aluImm(AluOp::AND, 8, RSP, -int64_t(align));
+  if (m.probes_stack) {
+    RegLock to = allocGP();
+    move(to, RSP);
+    e.alu(AluOp::SUB, 8, to, r);
+    e.aluImm(AluOp::AND, 8, to, -int64_t(align));
+    e.moveStackTo(to);
+  } else {
+    e.alu(AluOp::SUB, 8, RSP, r);
+    e.aluImm(AluOp::AND, 8, RSP, -int64_t(align));
+  }
   stack_align = align;
   move(r, RSP);
   alloca_sums.push(offset() + 3);

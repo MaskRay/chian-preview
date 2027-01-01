@@ -51,6 +51,8 @@ struct LowerOptions {
   FramePointer frame_pointer = FramePointer::None;
   // ModuleInfo::cf_protection.
   uint8_t cf_protection = 0;
+  // ModuleInfo::probes_stack.
+  bool probes_stack = false;
   // Whether a call in front of a return may be a jump, as without -fno-optimize-sibling-calls.
   bool tail_calls = true;
   // Inline functions without an attribute are hidden.

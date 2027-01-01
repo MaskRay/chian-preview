@@ -45,6 +45,7 @@ static const char *unsupportedModuleFlag(const Module &m) {
                                         "debug-info-assignment-tracking",
                                         "cf-protection-branch",
                                         "cf-protection-return",
+                                        "probe-stack",
                                         "UnifiedLTO"};
   SmallVector<Module::ModuleFlagEntry, 8> flags;
   m.getModuleFlagsMetadata(flags);
@@ -559,6 +560,7 @@ static const char *unsupportedByCodeGen(const Function &f) {
                                         "min-legal-vector-width",
                                         "no-trapping-math",
                                         "stack-protector-buffer-size",
+                                        "probe-stack",
                                         "target-cpu",
                                         "tune-cpu",
                                         "no-builtins",
@@ -657,6 +659,7 @@ void Bridge::declare(ArrayRef<Function *> functions) {
                          return cb && cb->isCallee(&u) && imported.contains(cb->getFunction());
                        });
     if (tm) {
+      info.probes_stack |= f->hasFnAttribute("probe-stack");
       i.abi = abiId(*f);
       i.unsupported = unsupported_module ? unsupported_module : unsupportedByCodeGen(*f);
       i.has_unwind_table = f->needsUnwindTableEntry();

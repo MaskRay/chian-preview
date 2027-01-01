@@ -264,6 +264,31 @@ static uint8_t *writeShort(uint8_t *p, uint8_t byte, Reg r) {
 void X86Encoder::push(Reg r) { end(writeShort(begin(), 0x50, r)); }
 void X86Encoder::pop(Reg r) { end(writeShort(begin(), 0x58, r)); }
 
+void X86Encoder::touchStack() { aluImm(AluOp::OR, 8, Mem{.base = RSP}, 0); }
+
+void X86Encoder::dropPagesTo(Reg end) {
+  const uint32_t loop = offset();
+  aluImm(AluOp::SUB, 8, RSP, stack_page);
+  touchStack();
+  alu(AluOp::CMP, 8, RSP, end);
+  imm(0x75, 1); // jne
+  imm(int64_t(loop) - (offset() + 1), 1);
+}
+
+void X86Encoder::moveStackTo(Reg to) {
+  alu(AluOp::CMP, 8, RSP, to);
+  imm(0x72, 2); // jb
+  const uint32_t loop = offset();
+  touchStack();
+  aluImm(AluOp::SUB, 8, RSP, stack_page);
+  alu(AluOp::CMP, 8, RSP, to);
+  // If both are equal, go on: a call would touch 8 bytes more than a page below.
+  imm(0x73, 1); // jae
+  imm(int64_t(loop) - (offset() + 1), 1);
+  code[loop - 1] = offset() - loop;
+  inst(x86::MOVmr, 8, to, RSP);
+}
+
 void X86Encoder::bswap(unsigned size, Reg r) {
   uint8_t *p = begin();
   if (unsigned rex = (size == 8) * 8 | r >> 3)

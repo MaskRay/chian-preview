@@ -157,10 +157,20 @@ void X86DirectCodeGen::prologue() {
   event(CodeEvent::DefCfaRegister, 0, dwarf_rbp);
   // finish() sets the frame size.
   restore_rsp.clear();
+  drop_pages = offset();
+  if (m.probes_stack) {
+    e.inst(x86::LEA, 8, R10, Mem{.base = RSP, .disp = INT32_MIN});
+    e.dropPagesTo(R10);
+  }
   sub_rsp = offset();
   e.instImm({X86Form::MI, 0, 0, 0x81, uint8_t(AluOp::SUB)}, 8, NoReg, RSP, 0);
-  if (stack_align > 16)
+  if (stack_align > 16 && m.probes_stack) {
+    move(R10, RSP);
+    e.aluImm(AluOp::AND, 8, R10, -int64_t(stack_align));
+    e.moveStackTo(R10);
+  } else if (stack_align > 16) {
     e.aluImm(AluOp::AND, 8, RSP, -int64_t(stack_align));
+  }
   if (m.abis[info->abi].is_vararg) {
     reg_save_area = allocFrame(176, 16);
     for (unsigned i = 0; i != std::size(arg_gp); ++i)
@@ -287,19 +297,27 @@ void X86DirectCodeGen::finish() {
   // Offsets and sizes of the code to remove.
   OwnedVec<CodeRange> drops;
   uint8_t *sub = &e.code[sub_rsp];
+  const uint32_t rest = m.probes_stack ? total % X86Encoder::stack_page : total;
+  if (total != rest) {
+    // lea r10, [rsp + disp32]
+    const int32_t pages = int32_t(rest) - int32_t(total);
+    memcpy(&e.code[drop_pages + 4], &pages, 4);
+  } else if (m.probes_stack) {
+    drops.push({drop_pages, sub_rsp - drop_pages});
+  }
   if (!total) {
     drops.push({sub_rsp, 7});
     // rsp already equals rbp.
     if (!has_dynamic_stack)
       for (uint32_t offset : restore_rsp)
         drops.push({offset, 3});
-  } else if (total <= 127) {
+  } else if (rest <= 127) {
     // sub rsp, imm32 (48 81 EC id) becomes sub rsp, imm8 (48 83 EC ib).
     sub[1] = 0x83;
-    sub[3] = total;
+    sub[3] = rest;
     drops.push({sub_rsp + 4, 3});
   } else {
-    memcpy(sub + 3, &total, 4);
+    memcpy(sub + 3, &rest, 4);
   }
   relax({drops.begin(), drops.size()});
 }

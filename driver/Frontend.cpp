@@ -167,6 +167,8 @@ static bool isIgnored(std::string_view arg) {
       "-fstack-protector",
       "-fstack-protector-strong",
       "-fstack-protector-all",
+      "-fstack-clash-protection",
+      "-fno-stack-clash-protection",
       "-fcf-protection",
       "-fcf-protection=full",
       "-fcf-protection=branch",
@@ -200,7 +202,6 @@ static bool isIgnored(std::string_view arg) {
       "-fno-rounding-math",
       "-fno-short-enums",
       "-fno-stack-check",
-      "-fno-stack-clash-protection",
       "-fno-unsafe-math-optimizations",
       "-falign-functions",
       "-fassume-sane-operator-new",
@@ -539,6 +540,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         predefine.stack_protector = is_all ? 3 : arg.ends_with("-strong") ? 2 : 1;
         lowering.stack_protector = is_all ? StackProtector::All : StackProtector::Strong;
       }
+      flag("-fstack-clash-protection", lowering.probes_stack);
       if (arg.starts_with("-fcf-protection"))
         predefine.cf_protection = lowering.cf_protection = arg.ends_with("=none")     ? 0
                                                            : arg.ends_with("=branch") ? 1
@@ -655,6 +657,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   // clang refuses it for arm64.
   if (target.isAArch64() && predefine.cf_protection)
     skip("-fcf-protection");
+  // clang ignores it for macOS.
+  lowering.probes_stack &= !target.isMacOS();
   predefine.no_inline |= !predefine.opt_level;
   lowering.no_inline = predefine.no_inline, lowering.math_errno = predefine.math_errno;
   predefine.lang = parser.lang = lang;
