@@ -1403,14 +1403,17 @@ bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t nu
       (a.function->function_kind == FunctionKind::Conversion) !=
           (b.function->function_kind == FunctionKind::Conversion))
     return false;
-  // The arguments of a call do not show the result.
+  // The arguments of a call do not show the result. Without a call, `auto` is no type that another result can match.
   const bool is_call = num_args != ~size_t(0);
+  if (!is_call && a.function->function_kind != FunctionKind::Conversion &&
+      u.init.containsAuto(a.function->type.element()) != u.init.containsAuto(b.function->type.element()))
+    return false;
   auto types_of = [&](const Function &x, const Function &other, bool swaps) {
     const QualType result = x.type.element();
     if (x.function_kind == FunctionKind::Conversion)
       return std::vector<QualType>{result};
     std::vector<QualType> list = comparedParams(x, other, num_args, !is_call);
-    if (!is_call && !u.init.containsAuto(result) && !u.init.containsAuto(other.type.element()))
+    if (!is_call && !u.init.containsAuto(result))
       list.insert(list.begin(), result);
     if (swaps && list.size() == 2)
       std::swap(list[0], list[1]);

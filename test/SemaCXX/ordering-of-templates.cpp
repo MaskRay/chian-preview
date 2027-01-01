@@ -481,3 +481,18 @@ static_assert(!casts<long (*)(long)> && casts<int (*)(int *)>);
 constexpr auto p = g<int>;
 static_assert(p(0) == 2);
 } // namespace constraints_without_target
+
+// The result is a part of the function types that the partial ordering compares for an address.
+namespace results {
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T, class U> auto f(const T &, U) { return 1; } // expected-note {{candidate function}}
+template <class... T> int f(T...); // expected-note {{candidate function}}
+int (*p)(const int &, int) = f; // expected-error {{address of overloaded function 'f' is ambiguous}}
+template <Small T> T g(T); // expected-note {{candidate function}}
+template <class T> int g(T); // expected-note {{candidate function}}
+int (*q)(int) = g; // expected-error {{address of overloaded function 'g' is ambiguous}}
+template <Small T> constexpr auto h(T) { return 1; }
+template <class T> constexpr auto h(T) { return 2; }
+constexpr int (*r)(int) = h;
+static_assert(r(0) == 1);
+} // namespace results
