@@ -30,6 +30,14 @@ NO(__is_assignable(OfRvalueCopy &, OfRvalueCopy &)) YES(__is_assignable(OfRvalue
 // For an xvalue, operator=(A) is as good as operator=(A &&): the implicit move assignment is deleted.
 struct ByValue { ByValue &operator=(ByValue) = delete; ByValue &operator=(ByValue &&); }; struct OfByValue { ByValue m; };
 NO(__is_assignable(OfByValue &, OfByValue &&)) NO(__is_assignable(ByValue &, ByValue &&))
+// An explicit X(const X &) is deleted where the implicit one takes X &, also if a template could copy a const object.
+struct NonConstCopy {
+  NonConstCopy(); NonConstCopy(NonConstCopy &); template <class... A> explicit NonConstCopy(A &&...);
+  NonConstCopy &operator=(NonConstCopy &); template <class U> NonConstCopy &operator=(const U &);
+};
+struct ConstOfBase : NonConstCopy { ConstOfBase(); ConstOfBase(const ConstOfBase &) = default; };
+struct ConstOfMember { mutable NonConstCopy m; ConstOfMember(const ConstOfMember &) = default; ConstOfMember &operator=(const ConstOfMember &) = default; };
+NO(__is_constructible(ConstOfBase, const ConstOfBase &)) NO(__is_constructible(ConstOfMember, const ConstOfMember &)) NO(__is_assignable(ConstOfMember &, const ConstOfMember &))
 // A member fills the tail padding of a base or of another member.
 struct Loose { private: int i; public: char c; }; struct Fills : Loose { char d[3]; }; struct Gap : Loose { short s; }; struct Overlaps { [[no_unique_address]] Loose p; char d[3]; };
 YES(__has_unique_object_representations(Fills)) YES(__has_unique_object_representations(Overlaps)) YES(__has_unique_object_representations(Fills[2])) NO(__has_unique_object_representations(Loose)) NO(__has_unique_object_representations(Gap))

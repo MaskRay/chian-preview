@@ -395,11 +395,15 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
       const bool is_unknown = hasOpenNoexcept(*g) || (g->is_defaulted && !g->is_exception_known);
       (is_unknown ? is_open : throws) = true;
     }
-    if ((!g || is_mutable) && is_const && f.is_defaulted && !f.is_implicit && !u.since(LangOptions::CXX20) &&
-        copiesNonConstOnly(m, kind) && !std::exchange(is_deleted, true)) {
-      cx.fail(f.loc, std::string("the parameter for this explicitly-defaulted copy ") +
-                         (is_assignment ? "assignment operator" : "constructor") +
-                         " is const, but a member or base requires it to be non-const");
+    // The implicit one would take a non-const reference, whatever overload resolution finds for a const source,
+    // [dcl.fct.def.default].
+    if (is_const && f.is_defaulted && !f.is_implicit && copiesNonConstOnly(m, kind)) {
+      const std::string copy = std::string("copy ") + (is_assignment ? "assignment operator" : "constructor");
+      if (u.since(LangOptions::CXX20))
+        reject(m, field, " has ", "no " + copy + " for a const object");
+      else if (!std::exchange(is_deleted, true))
+        cx.fail(f.loc, "the parameter for this explicitly-defaulted " + copy +
+                           " is const, but a member or base requires it to be non-const");
       return;
     }
     if (!g || g->is_deleted || !isAccessibleFrom(*g, r, field) || (is_variant && !g->is_trivial)) {
