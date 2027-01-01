@@ -28,6 +28,15 @@ static bool mayPaste(const Token &a, const Token &b) {
 }
 
 std::string printTokens(const SourceManager &sources, const OwnedVec<Token> &tokens, bool is_plain) {
+  // Tokens that stand together in the source are read back as they are: "---" is "--" and "-" again. Those of a macro
+  // have the place of its use, where the source does not spell them.
+  auto touches_in_source = [&](const Token &a, const Token &b) {
+    const std::string_view left = spellingOf(a), right = spellingOf(b);
+    if (a.loc + left.size() != b.loc)
+      return false;
+    const std::string_view text = sources.textFrom(a.loc);
+    return text.starts_with(left) && text.substr(left.size()).starts_with(right);
+  };
   std::string out;
   out.reserve(tokens.size() * 5);
   std::string_view file;
@@ -101,7 +110,8 @@ std::string printTokens(const SourceManager &sources, const OwnedVec<Token> &tok
       // Not a directive.
       if (t.is(Tok::Hash))
         out += ' ';
-    } else if (t.flags & (Token::LeadingSpace | Token::StartOfLine) || (previous && mayPaste(*previous, t))) {
+    } else if (t.flags & (Token::LeadingSpace | Token::StartOfLine) ||
+               (previous && !touches_in_source(*previous, t) && mayPaste(*previous, t))) {
       out += ' ';
     }
     write(t);

@@ -151,14 +151,18 @@ _Pragma("pack(1)") 11: \
 spli\
 ced jalape\u00f1o /* */ 1.5e+3+1 a+++++b L"x" "a\
 b" %:%: u8"é" ...
+// Tokens that touch in the source stay so; those of a macro do not touch what is beside its use.
+#define MINUS -
+13: ---x=y -MINUS MINUS- MINUS
 #line 77 "other.c"
 12: __LINE__ __FILE__
 // CHECK:      9: full
 // CHECK:      10: []
 // CHECK-NEXT: #pragma pack(1)
 // CHECK-NEXT: 11: spliced
-// CHECK-NEXT: jalapeño 1.5e+3 +1 a++ ++ +b L"x" "ab"
+// CHECK-NEXT: jalapeño 1.5e+3+1 a+++++b L"x" "ab"
 // CHECK-NEXT: %:%: u8"é" ...
+// CHECK:      13: ---x=y - - - - -
 // CHECK-NEXT: 12: 77 "other.c"
 // MARK:       # 77 "other.c"
 
@@ -181,11 +185,11 @@ f2(1)
 #elif ERRORS == 8
 f2(
 #endif
-// ERR:      other.c:88:1: error: #error one
-// ERR-NEXT: other.c:91:4: error: pasting formed '+-', an invalid preprocessing token
-// ERR-NEXT: other.c:93:1: error: too few arguments for macro f2
-// ERR-NEXT: other.c:95:1: error: 'none.h' file not found
-// ERR-NEXT: other.c:97:8: error: expected a value in a preprocessor condition
-// ERR-NEXT: other.c:100:9: error: expected the name of a macro
-// ERR-NEXT: other.c:102:1: error: invalid preprocessing directive
-// ERR-NEXT: other.c:104:1: error: unterminated arguments of macro f2
+// ERR:      other.c:89:1: error: #error one
+// ERR-NEXT: other.c:92:4: error: pasting formed '+-', an invalid preprocessing token
+// ERR-NEXT: other.c:94:1: error: too few arguments for macro f2
+// ERR-NEXT: other.c:96:1: error: 'none.h' file not found
+// ERR-NEXT: other.c:98:8: error: expected a value in a preprocessor condition
+// ERR-NEXT: other.c:101:9: error: expected the name of a macro
+// ERR-NEXT: other.c:103:1: error: invalid preprocessing directive
+// ERR-NEXT: other.c:105:1: error: unterminated arguments of macro f2
