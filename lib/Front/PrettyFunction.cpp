@@ -257,7 +257,8 @@ std::string PrettyPrinter::value(ConstantObject &o, QualType t, uint64_t at) {
   }
   const auto relocation = o.firstFrom(at);
   const bool has_address = relocation != o.relocations.end() && relocation->offset == at;
-  if (t->isPointer() || t->isMemberPointer() || t->kind == TypeKind::NullPtr) {
+  // A reference member is named without "&", as address() does for its type.
+  if (t->isPointer() || t->isReference() || t->isMemberPointer() || t->kind == TypeKind::NullPtr) {
     const Decl *d = has_address ? relocation->base->decl : nullptr;
     if (t->isMemberPointer()) {
       // A pointer to a data member is the offset, which the member is found by.

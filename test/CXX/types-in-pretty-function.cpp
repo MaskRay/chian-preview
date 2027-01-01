@@ -88,6 +88,9 @@ int global;
 constexpr int table[4]{};
 void function() {}
 struct Pointers { const int *p; int *q; int Holds::*m; void (Holds::*g)(); void (*f)(); decltype(nullptr) z; };
+struct References { int &a; const int &b; };
+template <class T> extern const T external;
+struct Named { int member; };
 template <class T> union Storage { char none; T value; constexpr Storage() : value() {} };
 template <class T> inline constexpr Storage<T> storage{};
 template <auto V> void show() { SHOW; }
@@ -95,6 +98,7 @@ void run() {
   show<values::P{1, true, 'x', One}>(), show<values::Q{{2, false, 0, Zero}, -3}>(), show<values::Arrays{{1, 2, 0}, "ab"}>(), show<values::D{{1}, 2}>();
   show<values::U{.f = 1.5f}>(), show<values::U{}>(), show<values::F{1.5, 2.25f, -4, 5u}>(), show<values::Q{}>(), show<values::Pointers{}>();
   show<values::Pointers{&table[2], &global, &Holds::b, &Holds::member, function, nullptr}>();
+  show<values::References{global, table[1]}>(), show<values::References{global, external<Named>.member}>();
   // The first member of the union is not what is pointed to.
   show<values::Pointers{&storage<Holds>.value.b}>(), show<values::Pointers{&storage<Holds>.value.a}>();
 }
