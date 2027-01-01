@@ -194,3 +194,25 @@ template <class T> struct Outer {
 };
 Outer<int> a5;
 } // namespace values_of_own_types
+
+// Only a qualification conversion may change the type of a pointer or reference.
+namespace qualifiers {
+int n;
+extern const int c;
+template <int *> struct P {};
+template <const int *> struct PC {};
+template <const int &> struct RC {};
+template <int (*)()> struct F {};
+template <const int *> constexpr int f() { return 1; }
+template <int *> constexpr int f() { return 2; }
+static_assert(f<&c>() == 1);
+template <template <int *> class> struct TP {};
+template <template <const int *> class> struct TPC {}; // expected-error {{' is not implicitly convertible to 'int *'}}
+template <template <const int &> class> struct TRC {};
+template <template <int (*)() noexcept> class> struct TF {};
+TPC<PC> a1;
+TPC<P> a2;
+TP<PC> a3;
+TRC<RC> a4;
+TF<F> a5;
+} // namespace qualifiers

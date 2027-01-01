@@ -1462,9 +1462,9 @@ bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualTyp
              (a.type->record->instance && a.type->record->instance->from == type->decl)));
   if (a.kind == TemplateArg::Address) {
     if (type->isReference()
-            ? !a.type->isReference() || !(u.overloading.isSimilar(type.element(), a.type.element()) ||
-                                          u.overloading.isReferenceCompatible(type.element(), a.type.element()))
-            : !u.overloading.isSimilar(type, a.type))
+            ? !a.type->isReference() || !u.overloading.isReferenceCompatible(type.element(), a.type.element())
+            : !u.overloading.isSimilar(type, a.type) ||
+                  !u.overloading.addsQualifiers(a.type.unqualified(), type.with(QualType::Const)))
       return false;
     a.type = type;
     return true;
@@ -1623,8 +1623,14 @@ bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const Templat
       return cx.failTo(given.loc,
                        "conversion from " + types_text + " is not allowed in a converted constant expression");
     const QualType object = from->isReference() ? from.element() : from;
-    if (to->isReference() ? from->isReference() && u.overloading.isSimilar(to.element(), object)
-                          : u.overloading.isSimilar(to, object))
+    if (to->isReference() ? from->isReference() && u.overloading.isSimilar(to.element(), object) &&
+                                u.overloading.addsQualifiers(object, to.element())
+                          : u.overloading.isSimilar(to, object) &&
+                                u.overloading.addsQualifiers(object.unqualified(), to.with(QualType::Const)))
+      return true;
+    // A pointer to a noexcept function.
+    if (from->kind == to->kind && from.element() && from.element()->isFunction() &&
+        u.overloading.isSame(to.element(), u.types.withoutNoexcept(from.element())))
       return true;
     return cx.failTo(given.loc,
                      "value of type '" + u.print(from) + "' is not implicitly convertible to '" + u.print(to) + "'");
