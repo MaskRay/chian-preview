@@ -485,6 +485,20 @@ bool Operators::findAllocation(const Cx &cx, QualType type, const Identifier *na
   return is_member;
 }
 
+static bool isDestroying(const Decl *d) {
+  if (d->kind != DeclKind::Function || d->type->params.size() < 2)
+    return false;
+  const QualType tag = d->type->params[1];
+  return tag->isRecord() && tag->record->name && tag->record->name->name == "destroying_delete_t";
+}
+
+bool Operators::findFreeing(const Cx &cx, QualType type, const Identifier *name, SmallVector<Decl *> &found,
+                            SourceLoc loc) {
+  const bool is_member = findAllocation(cx, type, name, found, loc);
+  erase_if(found, isDestroying);
+  return is_member && found.empty() ? findAllocation(cx, QualType(), name, found, loc) : is_member;
+}
+
 // The elements of an array follow each other without space, whatever a typedef says about their alignment.
 static bool checkElement(Unit &u, const Cx &cx, QualType element, SourceLoc loc) {
   if (element->is_dependent || !isComplete(element) || element->isFunction() || element->isVoid() || !sizeOf(element) ||
@@ -506,13 +520,14 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
   if (is_aligned)
     u.builtins.alignmentType();
   SmallVector<Decl *> found;
-  const bool is_member = findAllocation(cx, is_global ? QualType() : type, name, found, loc);
+  const QualType owner = is_global ? QualType() : type;
+  const bool is_member =
+      may_destroy ? findAllocation(cx, owner, name, found, loc) : findFreeing(cx, owner, name, found, loc);
   const bool wants_size = is_member ? is_frame
                                     : u.options.sized_deallocation && u.nodes.tryComplete(type) && !type->isVoid() &&
                                           (!is_array || cookieSize(cx, type));
   Function *best = nullptr;
   int best_score = -1;
-  bool is_optional = false;
   for (Decl *d : found) {
     if (d->kind != DeclKind::Function)
       continue;
@@ -522,22 +537,21 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
       continue;
     unsigned own = is_array ? unsigned(DeleteArray) : 0;
     size_t i = 1;
-    if (i != p.size() && p[i]->isRecord() && p[i]->record->name && p[i]->record->name->name == "destroying_delete_t")
+    if (isDestroying(d))
       own |= DeleteDestroying, ++i;
     if (i != p.size() && p[i]->canonical == u.types.sizeType()->canonical)
       own |= DeleteSized, ++i;
     if (i != p.size() && isAlignmentType(p[i]))
       own |= DeleteAligned, ++i;
-    // A new-expression has nothing to free with it.
-    is_optional |= own & DeleteDestroying && !may_destroy;
-    if (i != p.size() || ((own & DeleteDestroying) && !may_destroy))
+    if (i != p.size())
       continue;
     const int score = (bool(own & DeleteDestroying) << 2) + ((bool(own & DeleteAligned) == is_aligned) << 1) +
                       (bool(own & DeleteSized) == wants_size);
     if (score > best_score)
       best = &f, best_score = score, flags = own;
   }
-  if (!best && is_optional)
+  // If a constructor throws, the memory is not freed then.
+  if (!best && !may_destroy)
     return nullptr;
   if (!best) {
     cx.follow(loc, "no suitable 'operator delete' for '" + u.print(type) + "'", {name, type});
@@ -755,7 +769,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
     const Identifier *delete_name = u.lookup.special(is_array ? "operator delete[]" : "operator delete");
     SmallVector<Decl *> deletes;
     // Those of the class hide the global ones, whichever operator new it is.
-    findAllocation(cx, owner, delete_name, deletes, loc);
+    findFreeing(cx, owner, delete_name, deletes, loc);
     SmallVector<QualType> params(allocate->type->params.begin(), allocate->type->params.end());
     params[0] = u.types.pointerTo(u.types.voidType());
     const QualType wanted =

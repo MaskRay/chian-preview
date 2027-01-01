@@ -157,6 +157,9 @@ struct Operators : Part {
   // Functions that allocate or free: those of the class if there are any, and `type` is given, otherwise global ones.
   // Returns whether they are of the class.
   bool findAllocation(const Cx &cx, QualType type, const Identifier *name, SmallVector<Decl *> &found, SourceLoc loc);
+  // The same for what a new-expression calls if a constructor throws: no destroying operator delete, which needs an
+  // object.
+  bool findFreeing(const Cx &cx, QualType type, const Identifier *name, SmallVector<Decl *> &found, SourceLoc loc);
   // Bytes in front of an array that hold how many objects there are to destroy.
   uint32_t cookieSize(const Cx &cx, QualType type);
   // new T: the type of `a` may have auto or be a class without its arguments.
