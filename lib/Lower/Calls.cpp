@@ -74,7 +74,8 @@ void FunctionLowering::passArgument(NodeId id, bool is_variable, ArgRegs &regs, 
   const QualType type = body[id].type;
   PassInfo pass = l.classifyArgument(type, regs);
   // va_arg expects a packed struct of vectors at the alignment of the struct, not at that of its parts.
-  if (is_variable && m.target.isMacOS() && pass.kind == PassInfo::Parts && pass.stride == 16 && alignOf(type) < 16)
+  if (is_variable && m.target.isMacOS() && pass.kind == PassInfo::Parts && pass.stride == 16 &&
+      alignOf(type->canonical) < 16)
     pass.kind = PassInfo::Memory;
   if (pass.kind == PassInfo::Reference && body[id].is(NodeKind::Load) && body[id].extra) {
     // Whoever made it destroys it.

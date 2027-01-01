@@ -447,7 +447,7 @@ PassInfo Lowering::classifyAAPCS64(QualType t, bool is_result) {
     p.kind = is_result ? PassInfo::Memory : PassInfo::Reference;
     return p;
   }
-  if (alignOf(t) == 16) {
+  if (alignOf(t->canonical) == 16) {
     p.num_parts = 1, p.parts[0] = i128;
     return p;
   }
