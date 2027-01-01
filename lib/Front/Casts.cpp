@@ -105,10 +105,11 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
           u.overloading.isReferenceCompatible(target, from)) {
         if (target->isRecord() && !checkBaseAccess(cx, *from->record, *target->record, loc))
           return Bad;
-        NodeId object = u.init.toXValue(cx, e, loc);
-        if (object != Bad && u.init.isBitField(cx, object))
-          object =
-              u.init.materialize(cx, u.init.convertCopy(cx, u.types.unqualified(target), object, "casting", loc), loc);
+        // A bit-field and an element of a vector have no address.
+        NodeId object =
+            u.init.isBitField(cx, e)
+                ? u.init.materialize(cx, u.init.convertCopy(cx, u.types.unqualified(target), e, "casting", loc), loc)
+                : u.init.toXValue(cx, e, loc);
         if (target->isRecord() && from->record != target->record)
           object = u.overloading.toBase(cx, object, *target->record, loc);
         if (object == Bad)
