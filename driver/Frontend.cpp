@@ -508,8 +508,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
             "JCVT", "PAUTH", "RCPC", "SHA2", "SHA3", "SHA512", "ATOMICS"})
         (preprocessor.command_line += "#undef __ARM_FEATURE_").append(feature) += "\n";
       preprocessor.command_line += "#define __ARM_FEATURE_ATOMICS 1\n";
-    } else if (!target.isMacOS() && (arg == "-funwind-tables" || arg == "-fasynchronous-unwind-tables")) {
-      // Every function has them.
+    } else if (arg == "-funwind-tables" || (arg == "-fasynchronous-unwind-tables" && !target.isMacOS())) {
+      // Every function has them. clang also writes __eh_frame with the second option on macOS.
     } else if (target.isMacOS() && arg == "-stdlib=libc++") {
       // There is no other.
     } else if (arg.starts_with("-fvisibility=")) {

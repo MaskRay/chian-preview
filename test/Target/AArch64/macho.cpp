@@ -1,6 +1,6 @@
 // Sections, symbols, relocations and unwind information of Mach-O files.
 // RUN: lamvil++ -fno-clang --target=arm64-apple-macosx15.2 -c %s -o %t.o
-// RUN: lamvil++ -fno-clang --target=arm64-apple-macosx15.2 -fno-define-target-os-macros -DNO_TARGET_OS -c %s -o /dev/null
+// RUN: lamvil++ -fno-clang --target=arm64-apple-macosx15.2 -funwind-tables -fno-define-target-os-macros -DNO_TARGET_OS -c %s -o /dev/null
 // RUN: llvm-objdump --macho --private-headers %t.o | FileCheck %s --check-prefix=HEADER
 // RUN: llvm-objdump --macho --syms -r --unwind-info %t.o | FileCheck %s
 // RUN: llvm-objdump -s --section=__cfstring --section=__ustring %t.o | FileCheck %s --check-prefix=WIDE
