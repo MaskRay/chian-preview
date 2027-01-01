@@ -145,9 +145,13 @@ void Parser::checkRedeclared(Symbol &s, const Token *at) {
                  : "redefinition of " + quoted(s.name) + " as different kind of symbol");
     return false;
   };
-  for (Symbol *o = s.prev; o; o = o->prev)
+  for (Symbol *o = s.prev; o; o = o->prev) {
     if (!visit(*o))
       return;
+    // An earlier typedef of the name was checked against what is older.
+    if (o->kind == SymbolKind::Typedef && s.kind == SymbolKind::Typedef && !o->is_hidden && !o->is_injected)
+      return;
+  }
   if (!in.is_body)
     return;
   // The block of a handler of a function-try-block is in the scope of the handler, which is in that of the parameters.
