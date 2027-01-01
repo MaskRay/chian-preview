@@ -118,6 +118,7 @@ protected:
   bool isSameUnit(uint32_t a, uint32_t b, uint32_t size, bool starts_block) const;
   void mergeTails();
   void mergeTailLocs();
+  void findInlinedCallEntries();
   void skipJumps();
 
   // Where variables are.
@@ -221,6 +222,8 @@ protected:
     bool was_reached;
   };
   std::vector<JumpBlock> jump_blocks;
+  // The inlined calls with code in several blocks, and the number of the block where each begins. Sorted by block.
+  std::vector<std::pair<uint32_t, uint32_t>> inlined_call_entries;
   // Whether the code so far continues in the next block. The caller goes into the first one.
   bool falls_through = true;
 };

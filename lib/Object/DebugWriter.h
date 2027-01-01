@@ -40,6 +40,8 @@ private:
   // Of which there is code. parent: as Row::call.
   struct InlinedCall {
     uint32_t location, parent;
+    // The offset where it begins, or ~0 if its code is in one block.
+    uint32_t entry = ~0u;
   };
   struct LineSequence {
     uint32_t symbol, size;

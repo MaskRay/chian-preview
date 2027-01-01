@@ -684,9 +684,23 @@ void DebugInfoWriter::describeRanges(uint32_t scope, uint32_t sequence) {
   add(at_ranges, form_rnglistx).uleb(range_offsets.size());
   range_offsets.push(range_lists.size());
   range_lists.u8(rle_base_addressx), range_lists.uleb(sequence);
-  for (uint32_t last = scopes[scope].last_range, r = last;;) {
-    r = ranges[r].next;
-    range_lists.u8(rle_offset_pair), range_lists.uleb(ranges[r].begin), range_lists.uleb(ranges[r].end);
+  auto add_range = [&](uint32_t begin, uint32_t end) {
+    if (begin != end)
+      range_lists.u8(rle_offset_pair), range_lists.uleb(begin), range_lists.uleb(end);
+  };
+  const Scope &at = scopes[scope];
+  const uint32_t last = at.last_range;
+  const uint32_t entry = m.debug_entries[at.entry].kind == Entry::Function ? w.inlined_calls[at.call - 1].entry : ~0u;
+  auto has_entry = [&](uint32_t r) { return ranges[r].begin <= entry && entry < ranges[r].end; };
+  // gdb stops at the first range for a breakpoint at the function.
+  for (uint32_t r = ranges[last].next;; r = ranges[r].next) {
+    if (has_entry(r))
+      add_range(entry, ranges[r].end);
+    if (r == last)
+      break;
+  }
+  for (uint32_t r = ranges[last].next;; r = ranges[r].next) {
+    add_range(ranges[r].begin, has_entry(r) ? entry : ranges[r].end);
     if (r == last)
       break;
   }

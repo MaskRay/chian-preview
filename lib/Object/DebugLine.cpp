@@ -64,7 +64,26 @@ void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_
   call_arguments.append(code.call_arguments.slice(0, code.call_arguments.size()));
   bool has_body = false;
   InlinedLoc l{};
+  // The inlined calls that begin at `entry_block` or behind it.
+  OwnedVec<uint32_t> entered;
+  uint32_t entry_block = 0;
+  auto find_entries = [&](uint32_t offset) {
+    for (uint32_t i = entered.size(); i--;) {
+      uint32_t call = l.call;
+      while (call != ~0u && call != entered[i])
+        call = f.getInlinedLoc(f.inlined_calls[call]).call;
+      if (call != ~0u)
+        inlined_calls[addInlinedCall(f, call) - 1].entry = offset, entered[i] = entered.back(), entered.pop();
+    }
+  };
   for (const CodeEvent &x : code.events) {
+    if (x.kind == CodeEvent::InlinedCallEntry) {
+      if (std::exchange(entry_block, x.offset) != x.offset)
+        entered.clear();
+      entered.push(x.value);
+      find_entries(x.offset);
+      continue;
+    }
     if (x.kind != CodeEvent::Loc && x.kind != CodeEvent::OtherLoc)
       continue;
     l = x.kind == CodeEvent::Loc ? f.getInlinedLoc(x.value) : f.mergeLoc(l, x.value);
@@ -77,6 +96,7 @@ void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_
     if (rows.size() == s.first_row || rows.back().offset != x.offset)
       rows.push({});
     rows.back() = {x.offset, l.loc, l.call == ~0u ? 0 : addInlinedCall(f, l.call), l.other_loc};
+    find_entries(x.offset);
   }
   if (!has_body)
     s.body_row = ~0u;

@@ -12,6 +12,8 @@ struct CodeEvent {
     Loc,
     // The code from here to the next Loc also replaces code at the location `value`.
     OtherLoc,
+    // Inlined call `value` begins in the block that begins here, and has code in other blocks.
+    InlinedCallEntry,
     // Call frame information; `reg` is a DWARF number.
     DefCfa,
     DefCfaRegister,

@@ -223,6 +223,9 @@ bool EncodedFunctionsPass::runOnMachineFunction(MachineFunction &mf) {
     // Compiler::addEncoded() has merged it with the Loc in front.
     case CodeEvent::OtherLoc:
       break;
+    // LLVM writes the ranges of inlined calls itself, in the order of the code.
+    case CodeEvent::InlinedCallEntry:
+      break;
     case CodeEvent::Invoke:
       invoke_begin = mf.getContext().createTempSymbol();
       invoke_pad = x.value;

@@ -8,7 +8,7 @@
 // CHECK-NEXT: #1 scale (value=3, factor=10) at a.c:12
 // CHECK-NEXT: #2 both (p={x = 3, y = 4}, factor=10) at a.c:17
 // CHECK-NEXT: #3 outer (p={{.*}}, factor=10, ratio=2.5) at a.c:32
-// CHECK-NEXT: #4 main () at a.c:93
+// CHECK-NEXT: #4 main () at a.c:108
 // CHECK:      stop(1);
 // O0-NEXT:    scaled = 30
 // O2-NEXT:    scaled = {{30$|<optimized out>}}
@@ -72,6 +72,12 @@
 // CHECK-NEXT: #2 inlined (n={{12|<optimized out>}}) at
 // CHECK-NEXT: #3 middle (n={{12|<optimized out>}}) at
 // CHECK-NEXT: #4 keep (n=12) at
+// The breakpoint stops in each call.
+// CHECK:      #0 length (type={{20|<optimized out>}}) at
+// CHECK-NEXT: #0 length (type={{3|<optimized out>}}) at
+// CHECK-NEXT: #0 length (type={{30|<optimized out>}}) at
+// CHECK-NEXT: #0 length (type={{5|<optimized out>}}) at
+// CHECK-NOT:  #0 length
 // CHECK:      exited normally
 
 //--- commands
@@ -84,6 +90,12 @@ silent
 backtrace
 up
 info locals
+continue
+end
+break length
+commands
+silent
+backtrace 1
 continue
 end
 run
@@ -179,6 +191,21 @@ NOINLINE int middle(int n) { return inlined(n) + 1; }
 
 NOINLINE int keep(int n) { return around(n) + middle(n) + n; }
 
+// The code of the call that runs first is laid out behind the other one.
+static const unsigned char sizes[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+static inline unsigned length(unsigned type) {
+  if (type >= 12)
+    return (type - 12) / 2;
+  return sizes[type];
+}
+
+NOINLINE unsigned total(const unsigned *types, int count) {
+  unsigned sum = 0;
+  for (int i = 0; i < count; ++i)
+    sum += length(types[i]);
+  return sum;
+}
+
 int main(void) {
   struct point p = {3, 4};
   if (outer(&p, 10, 2.5) != 110 || two(1, 3) != 20 || two(2, 4) != 25)
@@ -189,5 +216,8 @@ int main(void) {
   function(8, 2, &p, "other", 1.5);
   if (sink != 7 || function != lost)
     return 2;
-  return keep(sink + 5) != 32;
+  if (keep(sink + 5) != 32)
+    return 3;
+  const unsigned types[] = {20, 3, 30, 5};
+  return total(types, 4) != 23;
 }

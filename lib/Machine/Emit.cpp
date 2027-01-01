@@ -282,6 +282,9 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
     if (const auto it = find_if(b.operations, [](const Operation *op) { return op->loc != 0; });
         it != b.operations.end())
       setLoc(**it);
+  for (auto it = std::ranges::lower_bound(inlined_call_entries, std::pair(b.number, 0u));
+       it != inlined_call_entries.end() && it->first == b.number; ++it)
+    event(CodeEvent::InlinedCallEntry, it->second);
   const size_t first_branch = branches.size(), first_unit = units.size();
   current = &b;
   for (auto [number, n] : pads_at[b.number])
@@ -386,7 +389,7 @@ bool Emitter::isSameUnit(uint32_t a, uint32_t b, uint32_t size, bool starts_bloc
   // Where a call ends follows from where it begins.
   auto skip_others = [&](const CodeEvent *&e, uint32_t begin) {
     while (e != out.events.end() &&
-           (e->kind == CodeEvent::Loc || e->kind == CodeEvent::InvokeEnd ||
+           (e->kind == CodeEvent::Loc || e->kind == CodeEvent::InlinedCallEntry || e->kind == CodeEvent::InvokeEnd ||
             (starts_block && e->offset == begin && e->kind >= CodeEvent::DefCfa && e->kind <= CodeEvent::Offset)))
       ++e;
   };
@@ -549,6 +552,41 @@ void Emitter::mergeTailLocs() {
   std::stable_sort(out.events.begin(), out.events.end(), [](const CodeEvent &a, const CodeEvent &b) {
     return std::pair(a.offset, a.kind == CodeEvent::OtherLoc) < std::pair(b.offset, b.kind == CodeEvent::OtherLoc);
   });
+}
+
+// The first block of an inlined call dominates the others, but may be laid out behind them.
+void Emitter::findInlinedCallEntries() {
+  if (!in.source || in.source->inlined_calls.empty())
+    return;
+  const Func &source = *in.source;
+  struct Entry {
+    const Block *block;
+    bool has_others;
+  };
+  std::vector<Entry> entries(source.inlined_calls.size());
+  for (const Block *b : cfg.dominators.getPreorder()) {
+    if (forwards[b->number] != b)
+      continue;
+    uint32_t last = 0;
+    for (const Operation *op : b->operations) {
+      if (!op->loc || op->loc == last)
+        continue;
+      last = op->loc;
+      for (uint32_t call = source.getInlinedLoc(last).call; call != ~0u;
+           call = source.getInlinedLoc(source.inlined_calls[call]).call) {
+        Entry &e = entries[call];
+        if (e.block == b)
+          break;
+        e.has_others |= e.block != nullptr;
+        if (!e.block)
+          e.block = b;
+      }
+    }
+  }
+  for (uint32_t call = 0; call != entries.size(); ++call)
+    if (entries[call].has_others)
+      inlined_call_entries.push_back({entries[call].block->number, call});
+  std::ranges::sort(inlined_call_entries);
 }
 
 // Lets what goes to a block that is only a jump go where that leads.
@@ -754,6 +792,7 @@ std::string Emitter::run() {
   findForwards();
   layout = layOutBlocks(f, cfg, forwards, in.recursive_symbol);
   findSharedEpilogues();
+  findInlinedCallEntries();
   const std::vector<Block *> &order = layout.order;
   // Pads have to be known where their blocks begin.
   for (Block *b : order)
