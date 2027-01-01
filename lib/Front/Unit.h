@@ -1108,6 +1108,7 @@ struct Templates : Part {
   Tmpl *conceptOf(const Cx &cx, const NameTree &name);
   // Whether two constraints are equivalent. Null stands for no constraint.
   bool isSameConstraint(const Cx &a_cx, const ExprTree *a, const Cx &b_cx, const ExprTree *b);
+  static bool haveSameClauses(const Unit &u, const FunctionTree &a, const FunctionTree &b);
   bool isSameNoexcept(const Cx &a_cx, const FunctionTree &a, const Cx &b_cx, const FunctionTree &b);
   static bool isSameParam(const TemplateParam &a, const TemplateParam &b);
   // void_t<T> => void. typeOf() keeps such an alias because its arguments have to exist. Null for null.

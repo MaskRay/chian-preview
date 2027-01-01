@@ -694,16 +694,26 @@ static bool looksSame(const Unit &u, const TemplateTree &a, const Extent &x, con
   });
 }
 
-bool Templates::isSameNoexcept(const Cx &a_cx, const FunctionTree &a, const Cx &b_cx, const FunctionTree &b) {
-  const ExprTree *const x = a.type->function->noexcept_value, *const y = b.type->function->noexcept_value;
+static bool looksSame(const Unit &u, const FunctionTree &a, const Extent &x, const FunctionTree &b, const Extent &y) {
   const auto param_of = [](const FunctionTree &t, const Identifier *name) -> size_t {
     for (const Scope *s = t.params_scope; s; s = s->parent)
       if (const Symbol *const o = s->findKnown(name))
         return s->kind == Scope::Params ? o->slot + 1 : s->kind == Scope::TemplateParams ? o->depth << 16 | o->slot : 0;
     return 0;
   };
-  return isSameConstraint(a_cx, x, b_cx, y) ||
-         looksSame(u, a, x->extent, b, y->extent, param_of, a.owner ? a.owner->name : nullptr);
+  return looksSame(u, a, x, b, y, param_of, a.owner ? a.owner->name : nullptr);
+}
+
+bool Templates::isSameNoexcept(const Cx &a_cx, const FunctionTree &a, const Cx &b_cx, const FunctionTree &b) {
+  const ExprTree *const x = a.type->function->noexcept_value, *const y = b.type->function->noexcept_value;
+  return isSameConstraint(a_cx, x, b_cx, y) || looksSame(u, a, x->extent, b, y->extent);
+}
+
+// Whether two friends of one class have the same requires-clauses as they are written. In an instance, different ones
+// can be the same after substitution: C<T> and C<typename Id<T>::type>.
+bool Templates::haveSameClauses(const Unit &u, const FunctionTree &a, const FunctionTree &b) {
+  const ExprTree *const x = a.type->function->requires_clause, *const y = b.type->function->requires_clause;
+  return !x == !y && (!x || looksSame(u, a, x->extent, b, y->extent));
 }
 
 static std::string kindOf(const TemplateParamTree &p) {

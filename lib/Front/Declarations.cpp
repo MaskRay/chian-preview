@@ -1822,7 +1822,8 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
   auto find_in_class = [&]<class D>(D &made) {
     D *known = nullptr;
     for (Decl *e : c.friend_functions)
-      if (e->kind == made.kind && e->name == made.name && isSame(as<D>(*e), made))
+      if (e->kind == made.kind && e->name == made.name && isSame(as<D>(*e), made) &&
+          Templates::haveSameClauses(u, *patternOf(as<D>(*e).tree), *f))
         known = as<D>(e);
     return known;
   };

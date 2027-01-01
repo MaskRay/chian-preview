@@ -45,3 +45,18 @@ template <class T> struct S {
   template <class U, class V> friend U f4(T x) requires(sizeof(x) > 1); // expected-error {{friend declaration with a constraint that depends on an enclosing template parameter must be a definition}}
 };
 }
+
+// Constraints that are written differently make different friends, also if they are the same for the instance.
+namespace same_after_substitution {
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> struct Id { using type = T; };
+template <class T> struct A {
+  template <class U> friend int f(const A &, U) requires Small<T> { return 1; }
+  template <class U> friend int f(const A &, U) requires Small<typename Id<T>::type> { return 2; }
+  friend int g(const A &) requires Small<T> { return 1; }
+  friend int g(const A &) requires Small<typename Id<T>::type> { return 2; }
+  friend int h(const A &a) requires Small<T> { return 1; }
+  friend int h(const A &b) requires Small<T> { return 2; } // expected-error {{redefinition of 'h'}}
+};
+A<int> a; // expected-note {{requested here}}
+} // namespace same_after_substitution
