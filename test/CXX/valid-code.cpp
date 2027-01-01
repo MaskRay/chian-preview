@@ -2042,6 +2042,17 @@ int f(long) { return 1; }
 int f(B &) { return 2; }
 int t() { return f(S()); }
 } // namespace conversion_templates_to_derived_classes
+namespace unqualified_addresses_of_members {
+template <class F> int f(F) { return 1; }
+template <class F, class T> int f(F (*)(T)) { return 2; }
+template <class F, class T> int f(F (T::*)()) { return 3; }
+struct S {
+  void m() {}
+  static void m(int) {}
+  int t() { return f(&m); }
+};
+int t() { return S().t(); }
+} // namespace unqualified_addresses_of_members
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2128,5 +2139,6 @@ int main() {
   CHECK(deduced_surrogates::t() == 5);
   CHECK(names_of_later_parameters::t() == 215316);
   CHECK(conversion_templates_to_derived_classes::t() == 1);
+  CHECK(unqualified_addresses_of_members::t() == 2);
   return fails;
 }

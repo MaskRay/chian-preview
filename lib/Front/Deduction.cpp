@@ -623,6 +623,10 @@ bool Deducer::matchOperand(QualType p, NodeId e) {
       if (is_template != o.has_args)
         continue;
       Fn *f = is_template ? u->deduction.specialize(*cx, u->templates.templateOf(*d), o.args) : as<Fn>(d);
+      // [expr.unary.op]/4: &f names no member of an object, &(C::f) neither.
+      if (f && f->parent && !f->is_static_member &&
+          (n.extra & (AddressTaken | Qualified | Parenthesized)) != (AddressTaken | Qualified))
+        continue;
       is_open |= !f;
       Deducer own = *this;
       if (!f || !u->decls.typed(*f) || (is_template && !u->deduction.satisfiesConstraints(*f)) ||
