@@ -60,7 +60,7 @@ void X86InstructionSelector::rematerialize(const Rematerialized &x) {
   if (c == RegClass::VR128) {
     if (def.opc == Opcode::ConstUndef || def.opc == Opcode::ConstPoison)
       return has_freeze ? defineConstant(x.reg, {0, 0}) : emit(MOpcode::IMPLICIT_DEF, {definition(x.reg)});
-    const std::optional<Bits128> bits = vectorConstant(x.v);
+    const std::optional<Bits128> bits = vectorConstant(x.v, x.part);
     return bits ? defineConstant(x.reg, *bits) : fail("constant");
   }
   switch (def.opc) {

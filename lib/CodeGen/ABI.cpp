@@ -20,7 +20,7 @@ bool ABITable::flatten(TypeId t, uint64_t offset, ValueTy &ty) {
   case TypeKind::Float:
     return add({uint8_t(type.size), uint8_t(type.bits), true}, offset);
   case TypeKind::Vector:
-    return type.bits == 64 && add(f64, offset);
+    return type.bits == 64 ? add(f64, offset) : type.bits == 128 && has_vectors && add(v128, offset);
   case TypeKind::WideInt: {
     unsigned high = type.num_fields - 64;
     return high <= 64 && add(i64, offset) && add({uint8_t((high + 7) / 8), uint8_t(high), false}, offset + 8);
@@ -57,7 +57,7 @@ const ValueTy &ABITable::typeOf(TypeId t) {
     ty.in_memory = true;
     ty.is_x87 = type.kind == TypeKind::X87;
     if (type.kind == TypeKind::Vector && type.bits == 128)
-      ty.num_parts = 1, ty.parts[0] = v128, ty.in_memory = !has_vectors;
+      ty.num_parts = 1, ty.parts[0] = v128;
   }
   ty.size = type.kind == TypeKind::X87 ? 10 : type.kind == TypeKind::WideInt ? (type.num_fields + 7) / 8 : type.size;
   ty.is_known = true;

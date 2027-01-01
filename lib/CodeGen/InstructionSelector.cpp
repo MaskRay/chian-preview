@@ -1343,11 +1343,12 @@ bool InstructionSelector::isFloatVector(OpId v) const {
   return m.types[m.types[(*f)[v].type].element].kind == TypeKind::Float;
 }
 
-std::optional<InstructionSelector::Bits128> InstructionSelector::vectorConstant(OpId v) {
+std::optional<InstructionSelector::Bits128> InstructionSelector::vectorConstant(OpId v, unsigned part) {
   while ((*f)[v].opc == Opcode::BitCast)
     v = f->operand(v, 0);
   const Op &def = (*f)[v];
-  if (!isVector128(v))
+  const ValueTy &ty = typeOf(v);
+  if (part >= ty.num_parts || ty.parts[part].bits != 128)
     return std::nullopt;
   switch (def.opc) {
   case Opcode::ConstNull:
@@ -1363,7 +1364,7 @@ std::optional<InstructionSelector::Bits128> InstructionSelector::vectorConstant(
     if (!s.data || s.num_relocs)
       return std::nullopt;
     Bits128 bits;
-    memcpy(&bits, s.data, 16);
+    memcpy(&bits, s.data + ty.offsets[part], 16);
     return bits;
   }
   // Two halves.

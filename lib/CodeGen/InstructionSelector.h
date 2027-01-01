@@ -273,8 +273,8 @@ protected:
   // In bytes, or 0 if `v` is no vector.
   unsigned elementSize(OpId v) const;
   bool isFloatVector(OpId v) const;
-  // The bytes of `v` if they are known.
-  std::optional<Bits128> vectorConstant(OpId v);
+  // The bytes of the 128-bit vector `part` of `v` if they are known.
+  std::optional<Bits128> vectorConstant(OpId v, unsigned part = 0);
   std::optional<uint64_t> splatInt(OpId v) const;
   // The number that all elements of `v` copy, or None.
   OpId splatScalar(OpId v) const;

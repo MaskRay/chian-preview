@@ -72,3 +72,13 @@ u32x2 add32(u32x2 a, u32x2 b) { return a + b; }
 // CHECK-NEXT:  fmov x0, d0
 // CHECK-NEXT:  ret
 long bits(f32x2 v) { return (long)v; }
+// The vectors of a structure are in registers of their own.
+typedef struct { u32x4 v[3]; } u32x4x3;
+// CHECK-LABEL: _insert_first:
+// CHECK-NEXT:  mov.16b v0, v3
+// CHECK-NEXT:  ret
+u32x4x3 insert_first(u32x4x3 a, u32x4 x) { a.v[0] = x; return a; }
+// CHECK-LABEL: _twice:
+// CHECK:       b _other
+u32x4x3 other(u32x4x3, u32x4x3);
+u32x4x3 twice(u32x4x3 a) { return other(a, a); }
