@@ -142,6 +142,9 @@ OpId FunctionLowering::condition(NodeId id) {
     return comparison(n);
   switch (n.kind) {
   case NodeKind::IntConst:
+    // A null pointer to a data member is -1.
+    if (n.type->isMemberPointer())
+      break;
     return integer(l.i1, n.int_value != 0);
   case NodeKind::LogicalNot:
     return arithmetic(Opcode::Xor, condition(n.a), integer(l.i1, 1));
