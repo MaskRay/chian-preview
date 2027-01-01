@@ -1,8 +1,51 @@
 //===- Waiting.cpp - Declarations that nobody has asked for yet -----------===//
 #include "Front/Waiting.h"
 #include "Front/Parser.h"
+#ifndef NDEBUG
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_set>
+#endif
 
 namespace lamvil::front {
+#ifndef NDEBUG
+// With this set, a declaration that could wait is parsed at once, and the names that this declares are compared with
+// those that it would wait for. A line on stderr tells each difference.
+static bool checksOutline() { return std::getenv("LAMVIL_CHECK_OUTLINE"); }
+
+static std::unordered_set<const Symbol *> symbolsOf(const Scope &scope) {
+  std::unordered_set<const Symbol *> all;
+  for (const Symbol *newest : scope.table)
+    for (const Symbol *s = newest; s; s = s->prev)
+      all.insert(s);
+  return all;
+}
+
+// `listed`: the names that the declaration would wait for. "missing": a lookup of the name would not read it, which can
+// hide an overload. "extra": a lookup reads it for nothing, unless it defines or specializes what was declared before.
+template <class F>
+static void checkNames(Unit &u, const Scope &scope, const hir::OutlineEntry &e, SourceLoc loc,
+                       const std::vector<const Identifier *> &listed, F parse) {
+  const std::unordered_set<const Symbol *> before = symbolsOf(scope);
+  parse();
+  std::unordered_set<const Identifier *> declared;
+  for (const Symbol *s : symbolsOf(scope))
+    if (!before.contains(s) && !s->is_hidden)
+      declared.insert(s->name);
+  const PresumedLoc at = u.diags.sources.presumed(loc);
+  auto report = [&](const char *kind, const Identifier *name) {
+    std::fprintf(stderr, "outline: %s '%.*s' shape %d at %.*s:%u\n", kind, int(name->name.size()), name->name.data(),
+                 int(e.shape), int(at.file.size()), at.file.data(), at.line);
+  };
+  for (const Identifier *name : declared)
+    if (std::ranges::find(listed, name) == listed.end())
+      report("missing", name);
+  for (const Identifier *name : listed)
+    if (!declared.contains(name))
+      report("extra", name);
+}
+#endif
+
 void Scope::readWaiting(const Identifier &name) const { waiting->read(name); }
 
 // How many symbols the tokens of a member or body can declare. Trials count theirs each time.
@@ -105,6 +148,10 @@ bool Parser::wait() {
   }
   if (is_reader || scope->kind != Scope::Namespace || !u.waitsAt(t->loc))
     return false;
+#ifndef NDEBUG
+  if (t == outline_checked)
+    return false;
+#endif
   const hir::Outliner outliner(tokens, u.identifiers);
   hir::OutlineEntry e = outliner.read(t, nullptr);
   uint8_t attributes = 0;
@@ -167,6 +214,16 @@ bool Parser::wait() {
     else if (isLateClass(e, tokens, *scope))
       place = &scope->waiting->classes;
   }
+#ifndef NDEBUG
+  if (checksOutline()) {
+    std::vector<const Identifier *> listed = {key};
+    listed.insert(listed.end(), others.begin(), others.end());
+    listed.insert(listed.end(), mentioned.begin(), mentioned.end());
+    outline_checked = t;
+    checkNames(u, *scope, e, t->loc, listed, [&] { parseTopLevel(); });
+    return true;
+  }
+#endif
   if (!*place)
     *place = &u.waiting_names.emplace_back(u, *scope);
   Waiting &w = **place;
@@ -201,7 +258,7 @@ static bool isPlainMember(const hir::Outliner &outliner, const hir::OutlineEntry
 }
 
 // Notes the member at t instead of reading it, if that is possible.
-bool Parser::waitInClass(const ClassTree &c) {
+bool Parser::waitInClass(const ClassTree &c, [[maybe_unused]] std::vector<DeclTree *> &members) {
   const hir::Outliner outliner(tokens, u.identifiers);
   hir::OutlineEntry e = outliner.read(t, c.name);
   // A body in the class makes it inline.
@@ -212,6 +269,12 @@ bool Parser::waitInClass(const ClassTree &c) {
   outliner.findNames(e, others, mentioned);
   if (!others.empty() || !std::ranges::all_of(mentioned, [&](const Identifier *id) { return isKnown(id); }))
     return false;
+#ifndef NDEBUG
+  if (checksOutline()) {
+    checkNames(u, *scope, e, t->loc, {e.name}, [&] { parseMember(members); });
+    return true;
+  }
+#endif
   if (!scope->waiting) {
     scope->waiting = &u.waiting_names.emplace_back(u, *scope);
     scope->waiting->depth = depth, scope->waiting->delayed = &late;

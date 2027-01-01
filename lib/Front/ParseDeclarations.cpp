@@ -2653,7 +2653,7 @@ void Parser::parseClassBody(ClassTree &c) {
 bool Parser::parseMembers(ClassTree &c, std::vector<DeclTree *> &members) {
   const bool may_wait = c.name && !c.function && !trial_depth && u.waitsAt(t->loc);
   while (!is_failed && !at(Tok::RBrace)) {
-    if (may_wait && waitInClass(c))
+    if (may_wait && waitInClass(c, members))
       continue;
     const bool is_namespace = at(Tok::Namespace) || (at(Tok::Inline) && peek().is(Tok::Namespace));
     if (at(Tok::Eof) || (is_namespace && c.name && !trial_depth)) {

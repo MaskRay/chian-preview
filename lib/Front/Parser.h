@@ -723,7 +723,11 @@ private:
   bool isKnown(const Identifier *name) const;
   bool isFunction(const hir::Outliner &outliner, const hir::OutlineEntry &e);
   bool wait();
-  bool waitInClass(const ClassTree &c);
+  bool waitInClass(const ClassTree &c, std::vector<DeclTree *> &members);
+#ifndef NDEBUG
+  // The declaration at namespace scope that is parsed at once for the check of its names.
+  const Token *outline_checked = nullptr;
+#endif
   void endClasses(size_t first);
   bool waitWithBody(FunctionTree &f);
   bool skipBody();
