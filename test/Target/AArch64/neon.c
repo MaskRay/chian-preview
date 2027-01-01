@@ -82,3 +82,11 @@ u32x4x3 insert_first(u32x4x3 a, u32x4 x) { a.v[0] = x; return a; }
 // CHECK:       b _other
 u32x4x3 other(u32x4x3, u32x4x3);
 u32x4x3 twice(u32x4x3 a) { return other(a, a); }
+// Two results that are in the registers of each other go through a free one.
+typedef struct { u32x4 v[2]; } u32x4x2;
+// CHECK-LABEL: _swapped:
+// CHECK-NEXT:  mov.16b v2, v1
+// CHECK-NEXT:  mov.16b v1, v0
+// CHECK-NEXT:  mov.16b v0, v2
+// CHECK-NEXT:  ret
+u32x4x2 swapped(u32x4 a, u32x4 b) { return (u32x4x2){b, a}; }

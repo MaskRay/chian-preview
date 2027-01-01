@@ -287,12 +287,11 @@ struct EdgeReconciler {
   // permutation, so their destinations can be borrowed until then.
   unsigned cycleRegister(const Transfer &t) const {
     const Constraint &target_type = t.target->type;
-    if (target_type.kind != Constraint::RegClass)
-      return 0;
+    const unsigned reg_class = target_type.kind == Constraint::RegClass ? target_type.reg_class : scratchClass(t);
     RegUnits busy = blockedRegisters() | arrived_units | a.unallocatable_units;
     for (auto &[reg, move] : moves)
       busy |= a.units(reg);
-    for (PhysReg reg : getMembers(target_type.reg_class))
+    for (PhysReg reg : getMembers(reg_class))
       if (!a.clobbered(busy, reg))
         return reg;
     return 0;
