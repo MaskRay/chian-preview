@@ -171,6 +171,8 @@ static bool isIgnored(std::string_view arg) {
       "-fmath-errno",
       "-fvisibility-inlines-hidden",
       "-fno-visibility-inlines-hidden",
+      "-foptimize-sibling-calls",
+      "-fno-optimize-sibling-calls",
       "-fno-semantic-interposition",
       // What clang does without them.
       "-fdelete-null-pointer-checks",
@@ -187,7 +189,6 @@ static bool isIgnored(std::string_view arg) {
       "-fno-stack-check",
       "-fno-stack-clash-protection",
       "-fno-unsafe-math-optimizations",
-      "-foptimize-sibling-calls",
       "-fplt",
       "-fsigned-zeros",
       "-fstrict-overflow",
@@ -477,6 +478,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fwrapv", parser.wrapv);
       parser.wrapv |= arg == "-fno-strict-overflow";
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);
+      flag("-foptimize-sibling-calls", lowering.tail_calls);
       flag("-fomit-frame-pointer", omits_frame_pointer);
       if (arg == "-finline" || arg == "-fno-inline")
         predefine.no_inline = arg == "-fno-inline";

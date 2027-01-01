@@ -230,6 +230,7 @@ void Lowering::defineHelper(uint32_t symbol, const Function &f,
   info.no_inline = options.no_inline;
   info.has_unwind_table = true;
   info.frame_pointer = options.frame_pointer;
+  info.no_tail_calls = !options.tail_calls;
   info.stack_protector = options.stack_protector;
   info.is_discardable = false;
   info.subprogram = subprogramOf(f, symbol, empty_body);

@@ -1219,9 +1219,11 @@ void InstructionSelector::selectCall(OpId op) {
 // Whether `call` can be a jump in place of the return `ret`.
 bool InstructionSelector::isTailCall(OpId op, OpId ret) {
   const Op &def = (*f)[op];
-  if (def.opc != Opcode::Call || info->no_tail_calls || out->is_vararg || out->has_dynamic_stack)
+  if (def.opc != Opcode::Call || out->is_vararg || out->has_dynamic_stack)
     return false;
   const CallInfo &call = m.calls[def.extra];
+  if (info->no_tail_calls && !call.must_tail)
+    return false;
   if (call.kind != Intrinsic::None && !isLibraryFunction(call.kind))
     return false;
   // Without objects in the frame, nothing can point into it.
