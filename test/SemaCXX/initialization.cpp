@@ -473,3 +473,25 @@ void test() {
 // The list is no Derived, so it initializes the base.
 static_assert(Derived({.a = 5}).Int::a == 5);
 } // namespace ranking_designators
+
+// Narrowing in a nested list does not make a candidate not viable.
+namespace narrowing_in_nested_lists {
+struct Char { char m; };
+struct Long { long m; };
+struct FromChar { FromChar(char); };
+struct Member { FromChar m; };
+int one(Char); // expected-note 0+{{}}
+int ellipsis(Char); // expected-note 0+{{}}
+int ellipsis(...); // expected-note 0+{{}}
+int two(Char); // expected-note 0+{{}}
+int two(Long); // expected-note 0+{{}}
+int constructor(Member); // expected-note 0+{{}}
+int constructor(Long); // expected-note 0+{{}}
+int fits = one({{100}});
+int narrows = one({{1000}}); // expected-error {{cannot be narrowed to type 'char'}} expected-note 0+{{}}
+int chosen = ellipsis({{1000}}); // expected-error {{cannot be narrowed to type 'char'}} expected-note 0+{{}}
+int ambiguous = two({{1000}}); // expected-error {{call to 'two' is ambiguous}}
+int by_constructor = constructor({{1000}}); // expected-error {{call to 'constructor' is ambiguous}}
+template <class T> concept Callable = requires(T t) { one({{t}}); };
+static_assert(Callable<char> && !Callable<int>);
+} // namespace narrowing_in_nested_lists

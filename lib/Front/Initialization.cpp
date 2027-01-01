@@ -1780,7 +1780,9 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
 bool Initialization::checkNarrowing(const Cx &cx, NodeId e, QualType type, bool with_explicit) {
   if (e == Bad)
     return false;
-  if (cx.node(e).is(NodeKind::BracedList))
+  // A narrowing conversion does not make a candidate not viable: the call is ill-formed if that candidate is chosen
+  // ([over.ics.list]/8).
+  if (cx.is_ranking_list || cx.node(e).is(NodeKind::BracedList))
     return true;
   if (type->isReference())
     type = type.element();
