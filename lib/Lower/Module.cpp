@@ -40,6 +40,9 @@ uint32_t Lowering::symbolOf(const Entity &e) {
   e.is_used = true;
   if (e.symbol)
     return e.symbol - 1;
+  // register unsigned long sp asm("rsp"); has no address.
+  if (e.kind == DeclKind::Variable && as<Variable>(e).storage == Storage::Register)
+    fail("variable in a register");
   if (options.is_cxx)
     first_uses.push_back(&e);
   if (e.linkage == hir::Linkage::External || e.attrs.rare->is_weakref) {

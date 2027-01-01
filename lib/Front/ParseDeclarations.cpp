@@ -1404,8 +1404,7 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
   if (!d.asm_name.empty())
     v->ownRare(arena).asm_name = d.asm_name;
   // That of a local variable only matters to asm statements, so it can not be one with a use of its own.
-  if (s.storage == Storage::Register && !d.asm_name.empty() &&
-      (!isLocalScope() || d.asm_name.ends_with("sp") || d.asm_name.ends_with("bp")))
+  if (s.storage == Storage::Register && isLocalScope() && (d.asm_name.ends_with("sp") || d.asm_name.ends_with("bp")))
     u.unsupported(tokens[d.at - tokens.begin()].loc, "variable in a register");
   if (is_member && at(Tok::Identifier))
     parseVirtSpecifiers(s, nullptr, false, false);

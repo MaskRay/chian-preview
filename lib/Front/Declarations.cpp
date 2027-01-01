@@ -3099,6 +3099,13 @@ void Declarations::defineC(Var &v, const VariableTree &t) {
 }
 
 void Declarations::define(Var &v, const VariableTree &t) {
+  // register unsigned long sp asm("rsp"); names a register, and there is no object to define.
+  if (t.specifiers && t.specifiers->storage == Storage::Register) {
+    if (v.storage != Storage::Register || t.asm_name() != "rsp" || u.options.target.isAArch64() ||
+        t.style != InitStyle::None || !(v.type->isInteger() || v.type->isPointer()) || sizeOf(v.type) != 8)
+      u.unsupported(v.loc, "variable in a register");
+    return;
+  }
   if (!u.options.lang.isCXX())
     return defineC(v, t);
   const bool has_init = t.style != InitStyle::None;
