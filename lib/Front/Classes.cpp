@@ -258,6 +258,13 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
       return best ? best->function : nullptr;
     }
   }
+  // For an xvalue, operator=(A) and operator=(A &&) are both exact matches ([over.ics.rank]).
+  if (kind == SpecialMember::MoveAssignment && exact &&
+      std::ranges::any_of(functionsOf(u, r, u.lookup.id_assign), [&](const Function *f) {
+        return f->special == SpecialMember::CopyAssignment && !f->is_hidden && !sourceType(*f)->isReference() &&
+               u.deduction.satisfiesConstraints(*f);
+      }))
+    return nullptr;
   // A(T &), A(B<U> &&) and the like can fit better than what is const, and than A(A &) for a move.
   const Function *const best = exact ? exact : is_ambiguous ? nullptr : copy;
   // One can also be the only candidate, where no operator=(const A &) is viable.

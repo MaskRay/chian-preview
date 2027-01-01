@@ -27,6 +27,9 @@ NO(__is_assignable(RvalueBase &, const RvalueBase &)) NO(__is_assignable(RvalueM
 // The implicit copy of a class takes no const source where a part has only copies that take none, here one for rvalues.
 struct RvalueCopy { RvalueCopy &operator=(RvalueCopy &) &&; }; struct OfRvalueCopy : RvalueCopy { template <class U> OfRvalueCopy &operator=(U &&); };
 NO(__is_assignable(OfRvalueCopy &, OfRvalueCopy &)) YES(__is_assignable(OfRvalueCopy &, const OfRvalueCopy &))
+// For an xvalue, operator=(A) is as good as operator=(A &&): the implicit move assignment is deleted.
+struct ByValue { ByValue &operator=(ByValue) = delete; ByValue &operator=(ByValue &&); }; struct OfByValue { ByValue m; };
+NO(__is_assignable(OfByValue &, OfByValue &&)) NO(__is_assignable(ByValue &, ByValue &&))
 // A member fills the tail padding of a base or of another member.
 struct Loose { private: int i; public: char c; }; struct Fills : Loose { char d[3]; }; struct Gap : Loose { short s; }; struct Overlaps { [[no_unique_address]] Loose p; char d[3]; };
 YES(__has_unique_object_representations(Fills)) YES(__has_unique_object_representations(Overlaps)) YES(__has_unique_object_representations(Fills[2])) NO(__has_unique_object_representations(Loose)) NO(__has_unique_object_representations(Gap))
