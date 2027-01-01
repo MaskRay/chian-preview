@@ -54,6 +54,8 @@ NOINLINE long wide(void) { long r; __asm__("movabsq $0x123456789abcdef, %0" : "=
 NOINLINE long nops(long x) { __asm__(".byte 0x90, 0x48; .byte 0x0f, 0xc8" : "+a"(x)); return x; }
 // Vectors.
 NOINLINE double root(double x, float *y) { double r; __asm__("sqrtsd %2, %0; mulss %1, %1" : "=x"(r), "+x"(*y) : "xm"(x)); return r; }
+NOINLINE double magnitude(double x) { double t; __asm__("pcmpeqd %0, %0; psrlq $1, %0; andps %0, %1" : "=&x"(t), "+x"(x)); return x; }
+NOINLINE long rounded(float x, double y) { long r, s; __asm__("cvtss2si %1, %0" : "=r"(r) : "x"(x)); __asm__("cvtsd2si %1, %0" : "=r"(s) : "xm"(y)); return r * 1000 + s; }
 NOINLINE double named(double a, double b) {
   register double x __asm__("xmm9") = a, y __asm__("xmm11");
   __asm__("addsd %%xmm9, %1; movapd %1, %%xmm11" : "=x"(y), "+x"(b) : "x"(x));
@@ -115,6 +117,7 @@ int main(void) {
   long l[4] = {1, 2, 3, 4};
   printf("%s %ld\n", buffer, address(l, 1));
   float z = 1.5;
+  printf("%g %ld\n", magnitude(-2.5), rounded(3.5f, -7.5));
   double r = root(2.25, &z);
   printf("%f\n", named(1.5, 2));
   printf("%ld %d %d %lx %lx %g %g\n", loop(100), absolute(-42), constant(3), wide(), nops(0x1122334455667788), r, z);

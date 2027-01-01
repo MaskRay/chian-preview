@@ -18,6 +18,15 @@ struct Prefix {
 };
 constexpr Prefix prefixes[] = {{"lock", 0xf0}, {"rep", 0xf3},   {"repe", 0xf3},
                                {"repz", 0xf3}, {"repne", 0xf2}, {"repnz", 0xf2}};
+// Shifts of a vector by a constant. `ext` is the reg field.
+struct VectorShift {
+  std::string_view name;
+  uint8_t byte, ext;
+};
+constexpr VectorShift vector_shifts[] = {
+    {"psrlw", 0x71, 2}, {"psraw", 0x71, 4}, {"psllw", 0x71, 6}, {"psrld", 0x72, 2},  {"psrad", 0x72, 4},
+    {"pslld", 0x72, 6}, {"psrlq", 0x73, 2}, {"psllq", 0x73, 6}, {"psrldq", 0x73, 3}, {"pslldq", 0x73, 7},
+};
 constexpr std::string_view alu_names[] = {"add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"};
 struct Condition {
   std::string_view name;
@@ -331,6 +340,13 @@ bool Assembler::encodeSpecial(std::string_view name, unsigned size, std::span<co
     const AsmArgument swapped[] = {last, a};
     return encodeNamed(name, size, swapped);
   }
+  if (args.size() == 2 && a.kind == Immediate && a.value == uint8_t(a.value) && last.kind == Register &&
+      isXMM(last.reg))
+    for (const VectorShift &s : vector_shifts)
+      if (name == s.name) {
+        e.raw({F::NONE, 0x66, 1, s.byte, 0}, 0, s.ext, last.reg);
+        return e.imm(a.value, 1), true;
+      }
   const bool is_reg = last.kind == Register && !isXMM(last.reg) && (!size || size == last.size);
   // movImm clears a register with an instruction that changes the flags.
   if ((name == "mov" || name == "movabs") && args.size() == 2 && a.kind == Immediate && is_reg && a.value) {
