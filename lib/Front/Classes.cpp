@@ -1293,11 +1293,7 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
     if (g->type->params.empty() && !g->type->is_variadic)
       continue;
     // The class has its own instead of the inherited one.
-    if (std::ranges::any_of(own, [&](const Function *f) {
-          return !isConstrained(*f) && f->type->is_variadic == g->type->is_variadic &&
-                 std::ranges::equal(f->type->params, g->type->params,
-                                    [](QualType a, QualType b) { return a->canonical == b->canonical; });
-        }))
+    if (std::ranges::any_of(own, [&](const Function *f) { return u.overloading.hidesInherited(*f, *g); }))
       continue;
     const auto same = std::ranges::find(others, originOf(g), [](const Function *f) { return originOf(f); });
     if (same != others.end())
@@ -1305,12 +1301,17 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
     else
       c.implicit.push_back(inheritConstructor(c, *g, loc), u.arena);
   }
-  Lookup::Found found;
+  Lookup::Found found, own_templates;
   u.lookup.constructorsOf(base, found);
+  u.lookup.constructorsOf(c, own_templates);
+  erase_if(own_templates, [&](const Decl *d) {
+    return d->kind != DeclKind::Template || d->scope != &c.members || inheritedBy(*as<Template>(d));
+  });
   for (Decl *d : found)
-    if (d->kind == DeclKind::Template && std::ranges::none_of(c.inherited_templates, [&](const Tmpl *t) {
-          return originOf<Template>(t) == originOf<Template>(as<Tmpl>(d));
-        }))
+    if (d->kind == DeclKind::Template &&
+        std::ranges::none_of(c.inherited_templates,
+                             [&](const Tmpl *t) { return originOf<Template>(t) == originOf<Template>(as<Tmpl>(d)); }) &&
+        std::ranges::none_of(own_templates, [&](const Decl *t) { return u.overloading.hidesInherited(*t, *d); }))
       c.inherited_templates.push_back(&u.templates.inheritTemplate(c, as<Tmpl>(*d)), u.arena);
   return true;
 }

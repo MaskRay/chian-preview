@@ -80,3 +80,18 @@ struct F : C1, C2 {
   using C2::C2;
 };
 } // namespace several_parts
+// A constructor template of the class hides the same one of the base.
+namespace hidden_templates {
+template <class T> concept Small = sizeof(T) <= 4;
+struct A { template <class T> A(T); template <class T> A(T, int) requires Small<T>; };
+struct B : A { using A::A; template <class T> explicit B(T); template <class T> explicit B(T, int) requires Small<T>; };
+static_assert(!__is_convertible(int, B) && __is_constructible(B, int));
+B b = {1, 2}; // expected-error {{chosen constructor is explicit in copy-initialization}}
+struct D : A { using A::A; template <class T> explicit D(T) requires Small<T>; template <class T> explicit D(T, int); };
+static_assert(__is_convertible(long, D));
+D d = {1, 2};
+template <class T> struct F { F(T) requires Small<T>; };
+template <class T> struct G : F<T> { using F<T>::F; explicit G(T) requires Small<T>; };
+template <class T> struct H : F<T> { using F<T>::F; explicit H(T); };
+static_assert(!__is_convertible(int, G<int>) && __is_convertible(int, H<int>) && !__is_convertible(long, H<long>));
+}
