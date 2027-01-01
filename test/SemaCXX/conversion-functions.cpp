@@ -431,7 +431,7 @@ static_assert(both.operator char() == 3);
 char (Both::*address)() const = &Both::operator char;
 } // namespace named_conversion_templates
 
-// `int *` => `void *` is worse than `nullptr_t` => `void *`.
+// `nullptr_t` => `const void *` is a single conversion ([conv.ptr]/1), `int *` => `const void *` also adds a qualifier.
 namespace null_or_pointer {
 int object;
 struct S {
@@ -442,6 +442,18 @@ constexpr const void *to_void = S();
 static_assert(to_void == nullptr);
 constexpr const int *to_int = S();
 static_assert(to_int == &object);
+#ifdef LAMVIL_ONLY
+// Without a qualifier no rule ranks them. clang takes the nullptr_t.
+// CHECK: :[[#@LINE+1]]:{{.*}} error: conversion from 'null_or_pointer::S' to 'void *' is ambiguous
+void *ambiguous = S();
+struct Reversed {
+  operator decltype(nullptr)() const;
+  operator int *() const;
+};
+void take(void *);
+// CHECK: :[[#@LINE+1]]:{{.*}} error: conversion from 'null_or_pointer::Reversed' to 'void *' is ambiguous
+void test() { take(Reversed()); }
+#endif
 } // namespace null_or_pointer
 
 // Constraints decide between member functions without a ref-qualifier and with "&", not with "&&".
