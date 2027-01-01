@@ -687,15 +687,23 @@ void Outliner::findNames(const OutlineEntry &e, std::vector<Identifier *> &names
                          std::vector<Identifier *> *templates) const {
   // Enumerators are names of the namespace if the enumeration is directly in it.
   const Token *p = &tokens[e.token], *const end = &tokens[e.end];
-  if (p->is(Tok::Typedef)) {
-    const Token *q = afterAttributes(p + 2);
-    if ((p[1].is(Tok::Struct) || p[1].is(Tok::Union) || p[1].is(Tok::Class) || p[1].is(Tok::Enum)) &&
-        q->is(Tok::Identifier)) {
-      const Token *after = q[1].is(Tok::Identifier) && q[1].ident->name == "final" ? q + 2 : q + 1;
-      if (after->is(Tok::LBrace) || after->is(Tok::Colon))
-        names.push_back(q->ident);
+  // The type of a typedef or alias can define a class or enumeration: "using T = enum E {a};".
+  if ((e.shape == OutlineEntry::Typedef || e.shape == OutlineEntry::Alias) && !e.is_template) {
+    const Token *key = p;
+    while (key != end && !key->is(Tok::Struct) && !key->is(Tok::Union) && !key->is(Tok::Class) && !key->is(Tok::Enum) &&
+           !key->is(Tok::LBrace))
+      key = key->is(Tok::LParen) ? afterBracket(key) : key + 1;
+    if (key != end && !key->is(Tok::LBrace)) {
+      const bool is_scoped = key->is(Tok::Enum) && (key[1].is(Tok::Class) || key[1].is(Tok::Struct));
+      const Token *q = afterAttributes(key + (is_scoped ? 2 : 1));
+      if (q->is(Tok::Identifier)) {
+        if (q[1].is(Tok::LBrace) || q[1].is(Tok::Colon) || (q[1].is(Tok::Identifier) && q[1].ident->name == "final"))
+          names.push_back(q->ident);
+        else if (q[1].is(Tok::Semi)) // "using T = class C;" declares C.
+          mentioned.push_back(q->ident);
+      }
+      p = key;
     }
-    ++p;
   }
   if (p->is(Tok::Enum) && !p[1].is(Tok::Class) && !p[1].is(Tok::Struct)) {
     while (p != end && !p->is(Tok::LBrace))

@@ -347,3 +347,8 @@ typedef struct TypedefDerived : public TypedefRoot {
 typedef struct TypedefFinal final : public TypedefDerived {
   int z;
 } *TypedefFinalPtr;
+// The type of a typedef or alias-declaration can declare a name of its own.
+using EnumAlias = enum AliasedEnum { aliased_value = 4 };
+using ClassAlias = struct AliasedClass { int i; };
+typedef const struct ConstClass { int i; } ConstAlias;
+using Elaborated = class NamedByAlias;
