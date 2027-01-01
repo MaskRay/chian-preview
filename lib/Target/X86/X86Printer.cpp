@@ -1,5 +1,6 @@
 //===- X86Printer.cpp - Machine code as text ------------------------------===//
 #include "Target/X86/X86Printer.h"
+#include "Support/Containers.h"
 #include "Target/X86/X86Encoder.h"
 
 #include <cstring>
@@ -66,6 +67,8 @@ class Printer {
 
   // Prefixes.
   bool has_66 = false, has_fs = false, is_locked = false;
+  // Whether the instruction writes memory in a way that allows the lock prefix.
+  bool uses_lock = false;
   // 0xf2, 0xf3 or 0.
   uint8_t repeat = 0;
   uint8_t rex = 0;
@@ -252,8 +255,14 @@ std::string Printer::immediate(unsigned size, bool is_signed, int64_t *value) {
 
 // The operands are in the order of Intel syntax.
 void Printer::write(std::string_view name, std::initializer_list<std::string_view> operands) {
-  if (is_locked)
+  if (is_locked) {
+    uses_lock =
+        !address.empty() && operands.size() && operands.begin()->ends_with(address) &&
+        is_contained<std::string_view>({"add", "or", "adc", "sbb", "and", "sub", "xor", "not", "neg", "inc", "dec",
+                                        "bts", "btr", "btc", "xadd", "xchg", "cmpxchg", "cmpxchg8b", "cmpxchg16b"},
+                                       name);
     out.text = "lock ";
+  }
   out.text += form;
   out.text += name;
   std::string_view separator = " ";
@@ -630,7 +639,7 @@ PrintedInstruction Printer::run() {
   const PrintedInstruction empty = out;
   bool is_known = map == 0 ? printBase(opcode) : map == 1 && printExtended(opcode);
   if (!is_known && !is_cut) {
-    at = behind_opcode, out = empty, form = {}, used_rex = 0, uses_66 = uses_repeat = false;
+    at = behind_opcode, out = empty, form = {}, used_rex = 0, uses_66 = uses_repeat = uses_lock = false;
     is_known = printFromTable(map, opcode);
   }
   out.size = at;
@@ -642,8 +651,8 @@ PrintedInstruction Printer::run() {
     out.text.insert(0, "rex64 "), used_rex |= 8;
   if (is_padded && has_66 && !uses_66)
     out.text.insert(0, "data16 "), uses_66 = true;
-  if ((has_66 && !uses_66) || (repeat && !uses_repeat) || (has_fs && address.empty()) || (rex & ~used_rex & 0xf) ||
-      (rex == 0x40 && !(used_rex & 0x40)))
+  if ((has_66 && !uses_66) || (repeat && !uses_repeat) || (is_locked && !uses_lock) || (has_fs && address.empty()) ||
+      (rex & ~used_rex & 0xf) || (rex == 0x40 && !(used_rex & 0x40)))
     return {};
   return std::move(out);
 }

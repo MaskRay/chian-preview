@@ -54,6 +54,15 @@ __attribute__((noinline)) int select(int n) {
   return 20;
 }
 
+// The bytes of vaddps, which -S does not know. A pop cannot have a lock prefix.
+// CHECK:      .byte 0xf0
+// CHECK-NEXT: pop rax
+// CHECK:      lock add dword ptr [rdi], 1
+void encoded(int *p) {
+  asm(".byte 0xc5, 0xf0, 0x58, 0xc2");
+  __atomic_fetch_add(p, 1, 5);
+}
+
 // CHECK:      .section .rodata
 // CHECK:      .long .LBB[[#]]_[[#]]-.Ltmp[[#]]
 // CHECK:      .section .gcc_except_table
