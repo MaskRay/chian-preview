@@ -39,9 +39,9 @@ bool Parser::isTemplateIdAhead(const NameTree &n, const ScopeRef &r) {
   // X<c>::f<int>, where c is a constant of the function: the pattern tells.
   if (r.kind == ScopeRef::Dependent && r.tree)
     return namesTemplate(findInTree(*r.tree, n.id, Want::Any, /*with_members=*/true));
-  // decltype(s)::errors<V> and decltype(s)::get<0>(), where the type of "s" is only known later, as with a lambda in
-  // its initializer. A type or a template is no operand of "<".
-  if (r.kind == ScopeRef::Dependent && n.scope_type() && !(n.scope_type()->mask & ~UsesFrame)) {
+  // decltype(s)::errors<V> and add<Local>::skill<view>, where the scope is only known later: "s" has a lambda in its
+  // initializer, or "Local" is a class of the function. A type or a template is no operand of "<".
+  if (r.kind == ScopeRef::Dependent && n.isQualified() && !(n.mask & ~UsesFrame)) {
     Trial trial(*this);
     NameTree probe = n;
     return parseTemplateArgs(probe) &&

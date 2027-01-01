@@ -235,14 +235,15 @@ template <class T> struct Instance {
 };
 template struct Instance<int>;
 
-// The type of a variable that a lambda initializes is not known while the function is parsed. A type or a template in
-// angle brackets still says that the name behind "decltype(s)::" is a template.
+// The type of a variable that a lambda initializes is not known while the function is parsed, nor is a scope that has a
+// class of the function. A type or a template in angle brackets still says that the name behind it is a template.
 namespace closure_members {
 template <class... T> struct List { static const int size = sizeof...(T); };
 template <class F> struct Holder {
   template <template <class...> class X> using types = X<int, long>;
   template <int N> static int get() { return N; }
   static const int count = 1;
+  template <class T> using add = Holder<T>;
 };
 struct Wrap {
   template <class F> friend Holder<F> operator|(Wrap, F) { return {}; }
@@ -251,6 +252,10 @@ int run() {
   auto h = Wrap() | [] { return 1; };
   decltype(h)::types<List> list;
   static_assert(decltype(h)::types<List>::size == 2, "");
+  struct Local {};
+  Holder<int>::add<Local>::types<List> local;
+  struct Derived : Holder<int>::add<Local>::add<Local> {};
+  static_assert(decltype(local)::size == 2 && Derived::count == 1, "");
   return list.size * 100 + decltype(h)::get<3>() * 10 + (decltype(h)::count < 2);
 }
 } // namespace closure_members
