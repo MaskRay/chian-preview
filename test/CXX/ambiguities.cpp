@@ -23,5 +23,6 @@ int main() {
   T pair(int(x1), int(x2)); T called(int (*)(int(x3), int(x4)), int(x5)); printf("%d %d\n", pair(1, 2).v, called(nullptr, 3).v);
   int j = 0, k = 0; 1 ? j : k = 5; (void)(0 ? 1 : k = 6); printf("%d %d\n", j, k); (1 ? j : k) = 7; printf("%d %d\n", j, k);
   int(j), k++; T(j), ++k; T(y)(1), k += 2; for (int(j), k++; k < 20; int(j), k++) ; printf("%d %d\n", j, k); { int(j), k(3); T(y)(1), *p = &y; printf("%d %d\n", k, p->v); }
+  auto(y).v; auto(j), k++; auto(p)->v++; auto(j + 1); auto((y)(2)); for (auto(j), k++; auto(y)(0)(0).v > 40;) ; auto (g)(z), (m)(y); auto (n) = m.v + g.v; printf("%d %d %d %d\n", j, k, p->v, n);
 }
 T pair(int x, int y) { return {x, y}; } T called(int (*)(int, int), int x) { return x; }

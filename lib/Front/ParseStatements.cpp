@@ -41,7 +41,7 @@ bool Parser::isDeclaration(bool is_condition) {
   switch (t->kind) {
   case Tok::Auto:
     // auto(x) can be a value.
-    if (peek().is(Tok::LParen) && lang.standard >= LangOptions::CXX23)
+    if (peek().is(Tok::LParen) && lang.isCXX())
       break;
     return !peek().is(Tok::LBrace);
   case Tok::Alignas:
