@@ -188,6 +188,9 @@ protected:
   static Cond invert(Cond c);
   // Sets the flags for the i1 `v`.
   virtual Cond condition(OpId v) = 0;
+  virtual Cond compare(OpId op) = 0;
+  // Compiles compare `op` as a part of `root`.
+  Cond compareForUser(OpId op);
   OpId incrementOf(OpId v, Pred p, uint64_t &c);
   // Whether `op` is an overflow intrinsic that selectOverflow() can compile.
   bool isOverflow(OpId op);

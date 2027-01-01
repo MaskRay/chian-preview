@@ -249,7 +249,7 @@ InstructionSelector::Cond AArch64InstructionSelector::condition(OpId v) {
   const Op &def = (*f)[x];
   const bool is_int = typeOf(x).isScalar();
   if ((def.opc == Opcode::ICmp || def.opc == Opcode::FCmp) && is_int) {
-    c = compare(x);
+    c = compareForUser(x);
   } else if (def.opc == Opcode::Xor && is_int && constInt(f->operand(x, 1)) == 1) {
     c = invert(condition(f->operand(x, 0)));
   } else if (std::optional<Cond> joined = is_int ? joinedCondition(x) : std::nullopt) {

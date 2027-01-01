@@ -76,7 +76,7 @@ private:
   //===--------------------------------------------------------------------===//
 
   Cond condition(OpId v) override;
-  Cond compare(OpId op);
+  Cond compare(OpId op) override;
   // The condition of `op` if it joins two i1 by `and` or `or`, of which one is a compare that only it uses.
   std::optional<Cond> joinedCondition(OpId op);
   Cond compareWide(OpId op);

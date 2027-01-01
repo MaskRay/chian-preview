@@ -834,6 +834,16 @@ InstructionSelector::Cond InstructionSelector::invert(Cond c) {
 }
 
 // `c` is no conjunction.
+InstructionSelector::Cond InstructionSelector::compareForUser(OpId op) {
+  const uint32_t user_loc = loc, own_loc = f->attachments[op].loc;
+  // For `if (is_positive(x))`, the compare can be all that is left of the inlined call.
+  if (own_loc && (*f)[op].block == (*f)[root].block)
+    loc = own_loc;
+  const Cond c = compare(op);
+  loc = user_loc;
+  return c;
+}
+
 void InstructionSelector::jumpIf(Cond c, uint32_t to) {
   emit(MOpcode::JCC_1, {block(to), imm(c.cc)});
   if (c.combine == Cond::Or)

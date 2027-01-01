@@ -80,7 +80,7 @@ private:
   //===--------------------------------------------------------------------===//
 
   Cond condition(OpId v) override;
-  Cond compare(OpId op);
+  Cond compare(OpId op) override;
   Cond compareWide(OpId op);
   Cond compareFloat(OpId op);
   Cond testBits(OpId v, PartTy ty, CC cc);

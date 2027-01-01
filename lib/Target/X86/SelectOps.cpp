@@ -237,7 +237,7 @@ InstructionSelector::Cond X86InstructionSelector::condition(OpId v) {
   const Op &def = (*f)[x];
   bool is_int = typeOf(x).isScalar();
   if ((def.opc == Opcode::ICmp || def.opc == Opcode::FCmp) && is_int) {
-    c = compare(x);
+    c = compareForUser(x);
   } else if (def.opc == Opcode::Xor && is_int && constInt(f->operand(x, 1)) == 1) {
     c = invert(condition(f->operand(x, 0)));
   } else if (def.opc == Opcode::Trunc && is_int && scalarTy(f->operand(x, 0)).bits >= 8) {
