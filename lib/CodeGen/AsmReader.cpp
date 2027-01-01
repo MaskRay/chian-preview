@@ -116,6 +116,9 @@ AsmValue AsmReader::primary() {
       return {.plus = findLabel(word)};
     char *end;
     v.number = strtoull(word.c_str(), &end, 0);
+    // Headers that C also includes have numbers such as 1UL.
+    while (*end && strchr("uUlL", *end))
+      ++end;
     if (*end)
       failHere("expression");
     return v;

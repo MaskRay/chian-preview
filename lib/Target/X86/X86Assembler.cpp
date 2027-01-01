@@ -266,6 +266,9 @@ AsmArgument Assembler::argument() {
       a.value = v.number;
     return a;
   }
+  // The port of in and out: inl (%dx), %eax
+  if (!is_indirect && text.substr(at).starts_with("(%dx)"))
+    return at += strlen("(%dx)"), registerNamed("dx");
   // The segment is a prefix of the instruction.
   const std::string_view segment = text.substr(at, 4);
   if (segment == "%fs:" || segment == "%gs:")
@@ -422,7 +425,8 @@ bool Assembler::encodeSpecial(std::string_view name, unsigned size, std::span<co
   const bool is_reg = last.kind == Register && !isXMM(last.reg) && (!size || size == last.size);
   // movImm clears a register with an instruction that changes the flags.
   if ((name == "mov" || name == "movabs") && args.size() == 2 && a.kind == Immediate && is_reg && a.value) {
-    if (last.size == 4 && fitsImm(a.value, 4, false))
+    // Also ~N for a large N, whose upper bits are set.
+    if (last.size == 4 && (fitsImm(a.value, 4, false) || a.value >> 32 == -1))
       return e.movImm(last.reg, uint32_t(a.value)), true;
     if (last.size == 8 && a.value != int32_t(a.value))
       return e.movImm(last.reg, a.value), true;
@@ -481,6 +485,11 @@ bool Assembler::encodeSystem(std::string_view name, unsigned size, std::span<con
       return emit({F::WRM, 0, 1, 0xc3, 0}, a.size, a.reg, b);
     if (name == "invpcid" && a.kind == Memory && is_general(b) && b.size == 8)
       return emit({F::MEM, 0x66, 2, 0x82, 0}, 8, b.reg, a);
+    if (name == "movntdqa" && a.kind == Memory && b.kind == Register && isXMM(b.reg))
+      return emit({F::MEM, 0x66, 2, 0x2a, 0}, 8, b.reg, a);
+    if (name == "crc32" && size && is_general(b) && b.size == std::max(size, 4u) &&
+        (a.kind == Memory || (is_general(a) && a.size == size && !a.is_high)))
+      return emit({F::RM, 0xf2, 2, 0xf1, 0}, size, b.reg, a);
     const bool is_in = name == "in";
     if (!is_in && name != "out")
       return false;
