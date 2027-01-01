@@ -199,6 +199,11 @@ A64OP(ADDVv8i8, operation(FR32, {FR64}), 0x0e31b800, None)
 
 // Vectors of 128 bits. The immediate operand is a part of the instruction.
 A64OP(MOVIv, constant(VR128), 0, InPlace)
+// An instruction whose word is the immediate operand, with one or two sources, and two or three if the first one is tied.
+A64OP(NEONv, unaryImm(VR128), 0, InPlace)
+A64OP(NEONvv, binaryImm(VR128), 0, InPlace)
+A64OP(NEONtv, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0, Tied)
+A64OP(NEONtvv, withResult().read(VR128).read(VR128).read(VR128).imm().write(VR128, 0, 0), 0, Tied)
 V4(ADD, binary, 0x4e208400, None)
 V4(SUB, binary, 0x6e208400, None)
 V3(MUL, binary, 0x4e209c00, None)

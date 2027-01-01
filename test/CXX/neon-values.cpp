@@ -35,6 +35,27 @@ static_assert(__builtin_bit_cast(long, __builtin_neon_vshrn_n_v(k, 4, 16)) == 0x
 static_assert(__builtin_bit_cast(long, __builtin_neon_vshrn_n_v(k, 8, 0)) == 0xff8012);
 static_assert(__builtin_bit_cast(unsigned long, __builtin_neon_vmovn_v(k, 16)) == 0x0403020100ff0134);
 static_assert(__builtin_neon_vgetq_lane_i16(__builtin_neon_vsetq_lane_i16(9, h, 2), 2) == 9);
+// Copies of an element of a vector of 64 or 128 bits.
+static_assert(is(__builtin_neon_splatq_laneq_v(i, 2, 50), 3, 3, 3, 3));
+static_assert(is(__builtin_neon_splatq_lane_v(low, 1, 50), 0x7f070605, 0x7f070605, 0x7f070605, 0x7f070605));
+static_assert(__builtin_bit_cast(long, __builtin_neon_splat_laneq_v(k, 1, 17)) == long(0x8001800180018001));
+static_assert(__builtin_neon_vduph_laneq_i16(h, 1) == 0x8001);
+// The high halves of sums, differences and shifted elements, rounded or not.
+static_assert(__builtin_bit_cast(long, __builtin_neon_vaddhn_v(i, j, 17)) == 0x17000);
+static_assert(__builtin_bit_cast(long, __builtin_neon_vraddhn_v(i, j, 17)) == 0x17000);
+static_assert(__builtin_bit_cast(long, __builtin_neon_vsubhn_v(j, i, 17)) == 0xffff6fff);
+static_assert(__builtin_bit_cast(long, __builtin_neon_vrsubhn_v(j, i, 17)) == 0xffff7000);
+static_assert(__builtin_bit_cast(long, __builtin_neon_vrshrn_n_v(k, 4, 16)) == 0x23);
+// All bits of the elements that compare so with 0.
+static_assert(is(__builtin_neon_vceqzq_v(k, 49), 0, 0xffff0000, 0, 0));
+static_assert(is(__builtin_neon_vcltzq_v(i, 34), -1u, 0, 0, 0));
+static_assert(is(__builtin_neon_vcgezq_v(i, 34), 0, -1u, -1u, -1u));
+// Scalars.
+static_assert(__builtin_neon_vaddd_s64(0x7fffffffffffffff, 1) == -0x7fffffffffffffff - 1);
+static_assert(__builtin_neon_vcgtd_u64(-1, 1) == -1ul && __builtin_neon_vcgtd_s64(-1, 1) == 0);
+static_assert(__builtin_neon_vcltzd_f64(-0.5) == -1ul && __builtin_neon_vceqs_f32(1, __builtin_nanf("")) == 0);
+static_assert(__builtin_neon_vtstd_s64(6, 8) == 0 && __builtin_neon_vtstd_s64(6, 4) == -1ul);
+static_assert(__builtin_neon_vsrad_n_s64(1, -16, 2) == -3 && __builtin_neon_vslid_n_u64(5, 1, 2) == 5);
 
 // Both vectors of the result behind a pointer.
 struct Pair { uint32x4_t val[2]; };

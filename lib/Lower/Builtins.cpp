@@ -836,6 +836,17 @@ OpId FunctionLowering::builtin(const Node &n) {
       return cast(vectorElement(v, type_of(0), i), type_of(0).element(), n.type.element());
     });
   }
+  case Builtin::NeonInstruction: {
+    auto vector_type = [&](QualType t) { return l.vectorType(l.valueType(t.element()), t->count); };
+    std::vector<OpId> operands{constant(body[args[0]].int_value, type_of(0))};
+    for (size_t i = 1; i != args.size(); ++i)
+      operands.push_back(loadValue(vector_type(type_of(i)), arg(i), alignOf(type_of(i))));
+    m.has_vector_operators |= l.options.whole_vectors;
+    const OpId r = intrinsic(Intrinsic::NeonInstruction, vector_type(n.type), operands, body.is_strict_fp);
+    const Place p = temporary(n.type);
+    storeValue(r, p.address.base, p.align);
+    return p.address.base;
+  }
   case Builtin::va_start:
     return intrinsic(Intrinsic::VaStart, l.void_type, {arg(0)}, true);
   case Builtin::va_copy: {

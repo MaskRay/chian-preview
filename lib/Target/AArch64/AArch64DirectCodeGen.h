@@ -71,6 +71,7 @@ private:
   void compileBitCount(OpId op, Intrinsic kind, OpId v);
   void compileFunnelShift(OpId op, bool is_left, std::span<const OpId> args);
   void compileFPClass(OpId op, OpId v, unsigned mask);
+  void compileNeon(OpId op, std::span<const OpId> args);
   void compileCopySign(OpId op, std::span<const OpId> args);
   void compileThreadLocalAddress(OpId op, OpId v);
   void compileInlineAsm(const CallInfo &call, std::span<const OpId> args);

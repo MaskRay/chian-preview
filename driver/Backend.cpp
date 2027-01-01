@@ -65,6 +65,11 @@ BackendResult compileModule(Arena &arena, ModuleInfo &m, std::vector<Func> &func
   end_phase("passes");
 
   if (options.emits_ir) {
+    for (uint32_t i = 0; i != m.calls.size(); ++i)
+      if (m.calls[i].kind == Intrinsic::NeonInstruction) {
+        result.error = "LLVM IR for the instructions behind arm_neon.h is not supported";
+        return result;
+      }
     if (!writeFile(output, printLLVM(m, functions, passes.is_dead)))
       result.error = output + ": " + strerror(errno);
     return result;

@@ -19,6 +19,8 @@ enum class Builtin : uint16_t {
   // Arguments: the vectors, then a constant for each element of the result, -1 for any.
   ShuffleVector,
   ConvertVector,
+  // See Intrinsic::NeonInstruction. Arguments: the constant word, then the vectors.
+  NeonInstruction,
   // Arguments: the address and the order, as __ATOMIC_RELAXED and its like, then the operands.
   AtomicLoad,
   AtomicStore,

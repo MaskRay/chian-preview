@@ -156,6 +156,10 @@ enum class Intrinsic : uint8_t {
 #include "IR/Intrinsics.def"
   // An intrinsic that is not in the list.
   Unknown,
+  // An instruction of AArch64 whose result and operands are vectors of 64 or 128 bits. The first argument is the
+  // constant word without registers, with bit 31 set if the first vector is in the register of the result, and bit 32
+  // if it sets FPSR.QC.
+  NeonInstruction,
   // Memory operations of these kinds have no callee; see AtomicInfo.
   AtomicLoad,
   AtomicStore,

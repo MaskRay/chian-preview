@@ -846,6 +846,30 @@ void AArch64DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<cons
     fail(("inline asm: " + error).c_str());
 }
 
+void AArch64DirectCodeGen::compileNeon(OpId op, std::span<const OpId> args) {
+  uint32_t word = f->constBits(args[0]);
+  const bool is_tied = word >> 31 & 1;
+  word &= 0x7fffffff;
+  RegLock regs[3];
+  for (size_t i = 1; i != args.size(); ++i) {
+    const ValueTy ty = typeOf(args[i]);
+    regs[i - 1] = alloc(true);
+    if (ty.in_memory)
+      load(regs[i - 1], v128, valueAddress(args[i]).mem);
+    else
+      e.fp(FMOV, true, regs[i - 1], use(args[i]), 0, 0);
+    if (i > is_tied)
+      word |= (regs[i - 1] & 31) << (i == 1u + is_tied ? 5 : 16);
+  }
+  // The result takes the register of the first source.
+  const RegLock &r = regs[0];
+  e.word(word | (r & 31));
+  if (typeOf(op).in_memory)
+    store(r, v128, frame(slotFor(op)).mem);
+  else
+    define(op, std::move(regs[0]));
+}
+
 void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span<const OpId> args) {
   switch (call.kind) {
   case Intrinsic::Sqrt:
@@ -940,6 +964,8 @@ void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::
   case Intrinsic::CmpXchg:
   case Intrinsic::Fence:
     return compileAtomic(op, call, args);
+  case Intrinsic::NeonInstruction:
+    return compileNeon(op, args);
   case Intrinsic::InlineAsm:
     return compileInlineAsm(call, args);
   default:

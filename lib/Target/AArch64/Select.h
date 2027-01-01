@@ -157,6 +157,7 @@ private:
   void selectVectorMinMax(OpId op);
   void selectShuffle(OpId op);
   MReg vectorReg(OpId v);
+  void selectNeon(OpId op, std::span<const OpId> args);
   void selectVectorInsert(OpId op);
   void selectVectorExtract(OpId op);
   void selectVectorCast(OpId op);

@@ -459,6 +459,24 @@ MReg AArch64InstructionSelector::vectorReg(OpId v) {
   return isVector128(v) ? reg(v) : make(RegClass::VR128, MOpcode::COPY, {use(reg(v))});
 }
 
+void AArch64InstructionSelector::selectNeon(OpId op, std::span<const OpId> args) {
+  const uint64_t word = f->constBits(args[0]);
+  const bool is_tied = word >> 31 & 1;
+  // Calls before and after it can access FPSR.QC.
+  out->accesses_float_environment |= word >> 32;
+  const bool is_whole = isVector128(op);
+  const MReg r = is_whole ? result(op) : newReg(RegClass::VR128);
+  MOperand operands[5] = {definition(r)};
+  for (size_t i = 1; i != args.size(); ++i)
+    operands[i] = use(vectorReg(args[i]));
+  operands[args.size()] = imm(word & 0x7fffffff);
+  constexpr MOpcode opcodes[2][3] = {{MOpcode::NEONv, MOpcode::NEONvv, MOpcode::NEONvv},
+                                     {MOpcode::NEONtv, MOpcode::NEONtv, MOpcode::NEONtvv}};
+  emit(opcodes[is_tied][args.size() - 2], std::span<const MOperand>(operands, args.size() + 1));
+  if (!is_whole)
+    copy(result(op), use(r));
+}
+
 void AArch64InstructionSelector::selectVectorInsert(OpId op) {
   if (const std::optional<Bits128> bits = vectorConstant(op))
     return defineConstant(result(op), *bits);
