@@ -630,6 +630,7 @@ void InstructionSelector::selectBlock(BlockId b) {
   for (; op != OpId::None; op = f->prev(op))
     addRecords(f->recordsAfter(op));
   addRecords(f->recordsAt(b));
+  const uint32_t first_group = groups.size() - 1;
   if (b == BlockId(0)) {
     loc = 0;
     current_group = groups.size();
@@ -654,7 +655,7 @@ void InstructionSelector::selectBlock(BlockId b) {
     for (; !record_lists.empty() && record_lists.back().group == g; record_lists.pop())
       f->forEachRecord(record_lists.back().list, [&](const DebugRecord &r) {
         body_insts.push(out->insts.size());
-        emit(MOpcode::DBG_VALUE, {imm(&r - f->allRecords().data()), use(no_mreg)});
+        emit(MOpcode::DBG_VALUE, {imm(&r - f->allRecords().data()), use(no_mreg), imm(g == first_group)});
       });
     for (; next != remats.end() && next->group == g; ++next) {
       uint32_t at = out->insts.size();

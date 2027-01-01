@@ -573,6 +573,8 @@ struct RecordPlace {
   // can have records, or ~0. It holds from there on if its value is computed, and not later than at the operation that
   // it comes with.
   uint32_t after, after_effect;
+  // Operation::id that no operation built before the block reaches.
+  uint32_t first;
   // Whether that value has 32 bits, and those above are zero.
   bool is_zero_extended;
   // Whether the next one belongs to another operation.

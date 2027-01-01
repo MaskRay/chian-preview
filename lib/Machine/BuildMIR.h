@@ -132,6 +132,8 @@ protected:
   SmallVector<RecordPlace, 8> pending_records;
   // The last operation with an effect.
   const Operation *last_effect = nullptr;
+  // MIFunction::getNumOperationIds() at the start of the current block.
+  uint32_t first_operation = 0;
 
   Value *frame_state = nullptr, *arbitrary_state = nullptr;
 };

@@ -438,8 +438,11 @@ void MIRBuilder::build(const MInst &i) {
   case MOpcode::DBG_VALUE: {
     const Value *v = operands[1].index != no_mreg ? vregs[operands[1].index - first_virtual] : nullptr;
     const ArrayRef<Operation *> before = current->operations;
-    pending_records.push_back({uint32_t(operands[0].imm), v ? v->id : ~0u, before.empty() ? ~0u : before.back()->id,
-                               last_effect && last_effect->parent == current ? last_effect->id : ~0u,
+    // Only copies of the arguments of the function can come first.
+    const bool is_at_start = operands[2].imm;
+    pending_records.push_back({uint32_t(operands[0].imm), v ? v->id : ~0u,
+                               is_at_start || before.empty() ? ~0u : before.back()->id,
+                               last_effect && last_effect->parent == current ? last_effect->id : ~0u, first_operation,
                                v && v->type.sub_reg != sub_none});
     return;
   }
@@ -586,6 +589,7 @@ void MIRBuilder::buildBlock(uint32_t b) {
   effect = current->arguments[0];
   loads.clear();
   pending_records.clear();
+  first_operation = f.getNumOperationIds();
   // The entry has the arguments of the function.
   if (b)
     std::fill(std::begin(phys), std::end(phys), nullptr);

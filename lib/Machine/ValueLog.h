@@ -44,6 +44,8 @@ class ValueLog {
   struct Pending {
     const RecordPlace *place;
     uint32_t instance;
+    // RecordPlace::after or, if that operation is gone or in another block, the last one before it that is still here.
+    uint32_t after;
     bool is_done = false;
   };
   SmallVector<Pending, 8> pending;
@@ -51,7 +53,9 @@ class ValueLog {
   // computed yet. The current block may still compute it.
   SmallVector<const RecordPlace *, 8> late;
   size_t next_operation = 0;
-  // By Operation::id: the current block if its code is still to come there.
+  static constexpr uint32_t no_block = 1u << 31;
+  // By Operation::id: no_block, Block::number of its block once begin() has seen it, or the complement once its code is
+  // there.
   std::vector<uint32_t> block_of;
   const Func *source = nullptr;
   const ModuleInfo *module = nullptr;

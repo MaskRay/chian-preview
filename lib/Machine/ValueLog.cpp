@@ -24,7 +24,7 @@ void ValueLog::start(const MFunction &in) {
     return;
   source = in.source, module = in.module;
   findCopies();
-  block_of.resize(f.getNumOperationIds(), ~0u);
+  block_of.assign(f.getNumOperationIds(), no_block);
   names.resize(f.getNumValueIds());
   slices.resize(f.getNumBlockNumbers());
   history.leaders.assign(in.source->numOps(), OpId::None);
@@ -178,7 +178,13 @@ void ValueLog::findPending() {
   if (next_operation == operations.size())
     return;
   for (const RecordPlace *x = &f.records[operations[next_operation++]->records - 1];; ++x) {
-    pending.push_back({x, source->allRecords()[x->record].instance});
+    // Without it, a record that needs no register would hold from the start of the block:
+    //   x = p[0]; n = m - 1; => n is m - 1 in front of the load, if the operation between them went to another block
+    uint32_t after = x->after;
+    auto is_here = [&](uint32_t id) { return block_of[id] == current->number || block_of[id] == ~current->number; };
+    while (after != ~0u && !is_here(after))
+      after = after > x->first ? after - 1 : ~0u;
+    pending.push_back({x, source->allRecords()[x->record].instance, after});
     if (x->is_last)
       return;
   }
@@ -202,8 +208,7 @@ void ValueLog::addRecords(uint32_t offset) {
   for (size_t i = 0; i != pending.size(); ++i) {
     Pending &p = pending[i];
     auto is_ahead = [&](uint32_t id) { return id != ~0u && block_of[id] == current->number; };
-    // An operation that is gone or in another block says nothing about the place.
-    if (p.is_done || is_ahead(p.place->after) || is_ahead(p.place->after_effect))
+    if (p.is_done || is_ahead(p.after) || is_ahead(p.place->after_effect))
       continue;
     // Those of one variable stay in order.
     p.is_done = isComputed(*p.place) && std::none_of(pending.begin(), pending.begin() + i, [&](const Pending &q) {
@@ -267,7 +272,7 @@ void ValueLog::after(const Operation &op, uint32_t offset) {
     }
   }
   define(op.results, offset);
-  block_of[op.id] = ~0u;
+  block_of[op.id] = ~current->number;
   if (!pending.empty() || !late.empty())
     addRecords(offset);
 }

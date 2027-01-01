@@ -9,6 +9,7 @@ struct pair {
 };
 int g(int);
 static int global;
+static long rows[128][128];
 static int unread = 7;
 static int twice(int a) { return g(a) * 2; }
 long f(int n, double d) {
@@ -116,6 +117,13 @@ int late(int n) {
 double converted(double old, int n) { return n; }
 long read_long(long *);
 long in_memory(long n) { return read_long(&n); }
+int on_stack(int a, int b, int c, int d, int e, int f, int s) { return a * b + s; }
+long after_load(long n, char *text) {
+  long left = n;
+  long *row = rows[(int)text[0]];
+  left--;
+  return n ? read_long(row) + n : 0;
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -234,3 +242,14 @@ long in_memory(long n) { return read_long(&n); }
 // O2:      DW_AT_name ("n")
 // O2:        [0x[[#IN_MEMORY]], 0x[[#%.16x,STORED:]]): DW_OP_reg5 RDI
 // O2-NEXT:   [0x[[#STORED]], {{.*}}): DW_OP_fbreg -16)
+// The parameters in registers do not wait for the load of the one on the stack.
+// O2:      DW_AT_name ("on_stack")
+// O2:      DW_AT_name ("a")
+// O2:      DW_AT_location (DW_OP_reg5 RDI)
+// No instruction computes the new value of `left`. It starts behind the load, which is 4 bytes long, although the
+// operation between them, the address of the row, is in another block.
+// O2:      DW_AT_name ("after_load")
+// O2:      DW_AT_low_pc (0x[[#%.16x,AFTER_LOAD:]])
+// O2:      DW_AT_name ("left")
+// O2:        [0x[[#AFTER_LOAD]], 0x[[#AFTER_LOAD+4]]): DW_OP_reg5 RDI
+// O2-NEXT:   DW_OP_breg5 RDI-1, DW_OP_stack_value
