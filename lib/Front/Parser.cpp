@@ -621,11 +621,15 @@ Symbol *Parser::visible(Symbol *s, Want want, bool with_hidden) {
           return e;
     s = s->prev;
   }
-  if (!s || want != Want::Any || (s->kind != SymbolKind::Class && s->kind != SymbolKind::Enum))
+  if (!s || want != Want::Any || !s->prev)
+    return s;
+  // struct D : B { int b(int); using B::b; };  the function also hides a class that the using-declaration names.
+  auto is_tag = [](const Symbol &t) { return t.kind == SymbolKind::Class || t.kind == SymbolKind::Enum; };
+  if (const Symbol *const target = targetOf(s); !target || !is_tag(*target))
     return s;
   for (Symbol *e = s->prev; e; e = e->prev)
-    if (!e->is_hidden && e->kind != SymbolKind::Class && e->kind != SymbolKind::Enum &&
-        e->kind != SymbolKind::Typedef && (e->kind != SymbolKind::Template || declaresFunction(*e)))
+    if (const Symbol *const t = targetOf(e); !e->is_hidden && t && !is_tag(*t) && t->kind != SymbolKind::Typedef &&
+                                             (t->kind != SymbolKind::Template || declaresFunction(*t)))
       return e;
   return s;
 }

@@ -363,8 +363,8 @@ void Lookup::add(const Cx &cx, Symbol *newest, Class *in, Found &out, bool with_
       has_function = isFunctionLike(*s);
       has_object |=
           s->kind == SymbolKind::Field || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Enumerator;
-      // using A::b; struct b {};
-      if (s->kind == SymbolKind::Using && isTag(*newest)) {
+      // using A::b; struct b {};  or  using A::b; using B::b;
+      if (s->kind == SymbolKind::Using && s != newest && (isTag(*newest) || newest->kind == SymbolKind::Using)) {
         Found named;
         addImport(cx, *s, in, named);
         has_object |= !named.empty() && !isTypeDecl(named[0]);
@@ -399,7 +399,7 @@ void Lookup::add(const Cx &cx, Symbol *newest, Class *in, Found &out, bool with_
       Found named;
       addImport(cx, *s, in, named);
       const bool is_other = !named.empty() && !hir::isFunctionLike(named[0]);
-      if (is_other && (has_function || !own.empty()))
+      if (is_other && (has_function || !own.empty() || (has_object && isTypeDecl(named[0]))))
         continue;
       own.insert(own.end(), named.rbegin(), named.rend());
       if (is_other)

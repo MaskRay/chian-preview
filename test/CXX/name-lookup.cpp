@@ -275,8 +275,23 @@ template <class T> int use() { return T().f(1) * 10 + T().o; }
 int run() { B b; struct B::f c; (void)c; return b.f(1) * 1000 + b.t<int>(1) * 100 + b.o * 10 + C<A>().run() + use<B>() * 10000; }
 } // namespace hidden_by_using
 
+// The functions and objects of a scope hide a class that a later using-declaration names.
+namespace hide_using {
+struct B { struct b { b(int) {} operator int() { return 9; } }; };
+struct F { int b(int) { return 2; } };
+struct D : B { static int b(int) { return 1; } using B::b; };
+struct E : B, F { using F::b; using B::b; };
+struct V : B { int b = 3; using B::b; };
+template <class T> struct U : T { int run() { return T::b(1) + this->b(1); } };
+namespace N { struct b { b(int) {} operator int() { return 9; } }; }
+namespace M { int b(int) { return 5; } using N::b; }
+int block() { int b = 6; using N::b; struct b s(1); return b + s; }
+int run() { struct D::b s(1); return D::b(1) * 10000 + E().b(1) * 1000 + V().b * 100 + U<D>().run() * 10 + M::b(1) + block() + s; }
+} // namespace hide_using
+
 int main() {
   printf("hidden_by_using %d\n", hidden_by_using::run());
+  printf("hide_using %d\n", hide_using::run());
   printf("blocks %d\n", blocks::run());
   printf("externs %d\n", externs::run());
   printf("types %d\n", types::run());
