@@ -57,7 +57,7 @@ void Declarations::emit(Fn &f) {
     return;
   readInstantiation(f, f.tree);
   // What is defaulted in the class is no part of an instantiation.
-  if ((f.instance && f.instance->is_extern && !(f.is_defaulted && f.is_inline)) ||
+  if ((f.instance && f.instance->is_extern && !(f.is_defaulted && !f.is_defaulted_later)) ||
       (f.attrs.gnu_inline && f.is_inline && f.linkage == Linkage::External)) {
     // Another file has it, but an inline one may be inlined here.
     if (!f.is_inline || !(u.options.inline_definitions || f.attrs.always_inline))

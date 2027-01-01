@@ -42,6 +42,11 @@ void Lowering::setName(const Entity &e, std::string_view name) {
 // "extern template": the definitions that are not inline are in another file.
 static bool isInOtherFile(const Instance *i) { return i && i->is_extern; }
 
+// What is defaulted in the class is no part of an instantiation.
+static bool isMemberInOtherFile(const Function &f) {
+  return isInOtherFile(f.parent->instance) && !(f.is_defaulted && !f.is_defaulted_later);
+}
+
 DataLinkage Lowering::linkageOf(const Entity &e) {
   if (e.attrs.rare->is_weakref)
     return DataLinkage::Strong;
@@ -216,8 +221,7 @@ uint32_t Lowering::symbolOf(const Function &f, Variant variant) {
   externals.emplace(names.emplace_back(name), symbol);
   globals[symbol].name = arena.save(name);
   variants[{&f, variant}] = symbol;
-  if (variant == Variant::Deleting && (linkage != DataLinkage::Strong || f.is_defined) &&
-      !isInOtherFile(f.parent->instance))
+  if (variant == Variant::Deleting && (linkage != DataLinkage::Strong || f.is_defined) && !isMemberInOtherFile(f))
     pending_helpers.push_back([this, &f, symbol] {
       defineHelper(symbol, f,
                    [this, &f](FunctionInfo &info, Func &out) { lowerDeletingDestructor(*this, f, info, out); });
@@ -275,7 +279,7 @@ uint32_t Lowering::thunkSymbol(const Function &f, Variant variant, Adjustment ob
     find_definition(f);
   // Functions of other files come with their thunks.
   const DataLinkage linkage = linkageOf(f);
-  const bool is_here = linkage == DataLinkage::Strong ? f.is_defined : !isInOtherFile(f.parent->instance);
+  const bool is_here = linkage == DataLinkage::Strong ? f.is_defined : !isMemberInOtherFile(f);
   symbolOf(f, variant);
   auto define = [=, this, &f] {
     // The body may not have been read yet. If a parameter has no complete type, that will be an error.

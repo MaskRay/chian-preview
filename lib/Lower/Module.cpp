@@ -505,7 +505,8 @@ void Lowering::defineStructor(const Function &f, const Body &body) {
     g.first_reloc = m.data_relocs.push({0, base, 0}), g.num_relocs = 1;
     defined_symbols.push(symbol);
   }
-  if (f.is_virtual && (is_strong || hasTwoBodies(f)))
+  // Other files expect it here.
+  if (f.is_virtual && (is_strong || (f.instance && f.instance->is_explicit_instantiation)))
     symbolOf(f, Variant::Deleting);
 }
 
