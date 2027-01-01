@@ -447,7 +447,7 @@ OpId FunctionLowering::comparison(const Node &n) {
   }
   OpId a = scalar(n.a), b = scalar(n.b);
   if (type->isFloat())
-    return compareFloat(floatPredicate(n.kind), a, b);
+    return compareFloat(floatPredicate(n.kind), a, b, (n.kind < NodeKind::Equal) != bool(n.extra));
   return compare(integerPredicate(n.kind, type->isInteger() && isSigned(type)), a, b);
 }
 
@@ -1492,6 +1492,9 @@ void FunctionLowering::discard(NodeId id) {
       break;
     return discard(n.a);
   case NodeKind::Cast:
+    if (body.is_strict_fp && !n.type->isVoid())
+      break;
+    return discard(n.a);
   case NodeKind::Decay:
   case NodeKind::AddressOf:
   case NodeKind::Member:

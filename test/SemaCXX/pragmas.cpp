@@ -1,7 +1,5 @@
 // Syntax and placement of pragmas.
 // RUN: %S/Inputs/verify.py %s -std=c++20
-// RUN: echo '#pragma STDC FENV_ACCESS ON' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s
-// CHECK: FENV_ACCESS is not supported yet
 // RUN: echo '#pragma float_control(except, on)' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s --check-prefix=EXCEPT
 // EXCEPT: float_control(except, on) is not supported yet
 // RUN: echo '#pragma clang fp reassociate(off) exceptions(strict)' | not lamvil -fno-clang -xc++ -fsyntax-only - 2>&1 | FileCheck %s --check-prefix=FP
@@ -20,6 +18,7 @@ void fp_contract_ok() {
 void fp_contract_bad() {
   int x = 0;
 #pragma STDC FP_CONTRACT ON // expected-error {{'#pragma fp_contract' can only appear at file scope or at the start of a compound statement}}
+#pragma STDC FENV_ACCESS ON // expected-error {{'#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a compound statement}}
 }
 struct S1 {
 #pragma STDC FP_CONTRACT ON // expected-error {{this pragma cannot appear in struct declaration}}

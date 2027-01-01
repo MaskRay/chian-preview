@@ -553,6 +553,8 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
       return Bad;
     // int also in C++.
     const NodeId n = u.nodes.comparison(cx, op, args[0], args[1], loc);
+    if (n != Bad && cx.node(n).kind >= NodeKind::Less && cx.node(n).kind <= NodeKind::NotEqual)
+      cx.node(n).extra = 1;
     return n == Bad ? Bad : u.nodes.cast(cx, n, int_type);
   };
   switch (id) {
@@ -580,7 +582,6 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
   case Builtin::islessequal:
     return compare(NodeKind::LessEqual);
   case Builtin::iseqsig:
-    // The exception that it raises for a quiet NaN only counts if the environment is observed, as in clang.
     return compare(NodeKind::Equal);
   case Builtin::islessgreater:
   case Builtin::isunordered: {

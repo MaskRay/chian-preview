@@ -200,6 +200,7 @@ StmtTree *Parser::parseBlock(bool has_scope) {
   if (!expect(Tok::LBrace))
     return nullptr;
   const Restore<Scope *> outer(scope, scope);
+  const Restore<bool> outer_fp(is_strict_fp, is_strict_fp);
   const InBrackets brackets(*this);
   if (!has_scope)
     enter(Scope::Block);
@@ -842,6 +843,8 @@ void Parser::parseFunctionBody(FunctionTree &f) {
   const Restore<unsigned> outer_depth(depth, f.depth);
   const Restore<Access> outer_access(access, Access::Public);
   const Restore<bool> evaluated(is_unevaluated, false);
+  const Restore<bool> outer_fp(is_strict_fp, is_strict_fp || f.is_strict_fp);
+  f.is_strict_fp = is_strict_fp;
   const InBrackets brackets(*this);
   const Token *const first = t;
   createSymbolsOfParams();

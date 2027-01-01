@@ -250,6 +250,7 @@ bool Parser::waitWithBody(FunctionTree &f) {
   const Token *const first = t;
   if (!skipBody())
     return true;
+  f.is_strict_fp = is_strict_fp;
   f.is_body_waiting = true, f.body_token = rel(first), f.order = u.num_orders + 1;
   u.num_orders += ordersOf(t - first);
   return true;

@@ -956,6 +956,8 @@ struct FunctionTree : DeclTree {
   bool is_overloadable = false;
   bool is_deleted = false, is_defaulted = false;
   bool is_definition = false, has_function_try = false;
+  // #pragma STDC FENV_ACCESS ON applies to a part of the body.
+  bool is_strict_fp = false;
   // The declaration or the body has an error that was reported.
   bool has_error = false;
   // A deduction guide.

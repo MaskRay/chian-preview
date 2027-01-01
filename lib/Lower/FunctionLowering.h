@@ -285,7 +285,8 @@ class FunctionLowering {
   OpId compare(unsigned predicate, OpId a, OpId b);
   OpId compare(Pred predicate, OpId a, OpId b) { return compare(unsigned(predicate), a, b); }
   OpId widen(OpId v);
-  OpId compareFloat(unsigned predicate, OpId a, OpId b);
+  // `is_signaling`: with #pragma STDC FENV_ACCESS, a quiet NaN raises FE_INVALID.
+  OpId compareFloat(unsigned predicate, OpId a, OpId b, bool is_signaling = false);
   OpId loadValue(TypeId type, OpId address, uint32_t align, bool is_volatile = false, uint32_t tag = 0);
   void storeValue(OpId v, OpId address, uint32_t align, bool is_volatile = false, uint32_t tag = 0);
   OpId load(const Place &p);
@@ -560,6 +561,13 @@ class FunctionLowering {
   OpId newAsmBlock(size_t num_operands, uint32_t save_size, bool is_at_top);
   void assembly(std::string_view text, OpId address, uint32_t size);
   void assembly(const AsmStatement &s);
+
+  // StrictFloats.cpp
+  SmallVector<OpId> strictAssembly(std::string_view text, std::vector<InlineAsm::Operand> operands,
+                                   std::span<const OpId> inputs, std::span<const TypeId> outputs);
+  bool hasStrict(TypeId type);
+  OpId strictCompare(unsigned predicate, OpId a, OpId b, bool is_signaling);
+  OpId strictFloat(Opcode opc, TypeId type, std::span<const OpId> v);
 
   // Coroutines.cpp
   OpId slotInFrame(CoroutineFrame::Slot slot);

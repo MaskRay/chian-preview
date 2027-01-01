@@ -1546,17 +1546,23 @@ void Parser::parsePragma(PragmaPlace place) {
   } else if (kind == "STDC") {
     const std::string_view name = word();
     next();
-    if (name == "FP_CONTRACT") {
+    const bool is_contract = name == "FP_CONTRACT", is_access = name == "FENV_ACCESS";
+    if (is_contract || is_access) {
       if (place == PragmaPlace::Class && cls)
         complain(first, "this pragma cannot appear in " + std::string(spelling(cls->key)) + " declaration");
       else if (place != PragmaPlace::File && place != PragmaPlace::BlockStart)
-        complain(first, "'#pragma fp_contract' can only appear at file scope or at the start of a compound statement");
-      else if (word() == "OFF")
+        complain(first, std::string(is_contract ? "'#pragma fp_contract'" : "'#pragma STDC FENV_ACCESS'") +
+                            " can only appear at file scope or at the start of a compound statement");
+      else if (is_contract && word() == "OFF")
         u.client.disableContraction();
-    }
-    // CX_LIMITED_RANGE only allows to calculate less exactly.
-    if (word() == "ON" && name != "FP_CONTRACT" && name != "CX_LIMITED_RANGE")
+      else if (is_access && (word() == "ON" || word() == "OFF" || word() == "DEFAULT"))
+        is_strict_fp = word() == "ON";
+      if (is_strict_fp && function)
+        function->is_strict_fp = true;
+    } else if (word() == "ON" && name != "CX_LIMITED_RANGE") {
+      // CX_LIMITED_RANGE only allows to calculate less exactly.
       u.unsupported(first->loc, "#pragma STDC " + std::string(name));
+    }
   } else if (!trial_depth) {
     u.unsupported(first->loc, "#pragma " + std::string(kind));
     return void(stop(first));

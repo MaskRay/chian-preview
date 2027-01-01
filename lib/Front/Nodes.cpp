@@ -463,6 +463,8 @@ NodeId Nodes::cast(const Cx &cx, NodeId e, QualType type, bool is_implicit) {
   if (n.type == type)
     return e;
   const bool same = n.type->canonical == type->canonical;
+  // Only exact conversions are folded: others depend on the rounding mode or set exception flags.
+  const bool is_strict = cx.state && cx.body().is_strict_fp;
   // Every other number becomes true.
   if (type->isEnum() && underlying(type)->isBool() && !same && !n.type->isBool())
     return cast(cx, cast(cx, e, underlying(type), is_implicit), type, is_implicit);
@@ -473,17 +475,27 @@ NodeId Nodes::cast(const Cx &cx, NodeId e, QualType type, bool is_implicit) {
       cx.node(c).flags = n.flags;
       return c;
     }
-    if (type->isFloat())
-      return floatConstant(cx, SoftFloat(formatOf(type)).fromInteger(v, isSigned(n.type)), type, loc);
+    if (type->isFloat()) {
+      const SoftFloat f(formatOf(type));
+      const Int bits = f.fromInteger(v, isSigned(n.type));
+      Int back;
+      if (!is_strict || (f.toInteger(bits, 128, isSigned(n.type), back) && back == v))
+        return floatConstant(cx, bits, type, loc);
+    }
   }
   if (n.is(NodeKind::FloatConst)) {
-    SoftFloat f(formatOf(n.type));
-    if (type->isFloat())
-      return floatConstant(cx, f.convertTo(formatOf(type), n.int_value), type, loc);
+    const SoftFloat f(formatOf(n.type));
+    if (type->isFloat()) {
+      const SoftFloat to(formatOf(type));
+      const Int bits = f.convertTo(formatOf(type), n.int_value);
+      if (!is_strict || to.convertTo(formatOf(n.type), bits) == n.int_value)
+        return floatConstant(cx, bits, type, loc);
+    }
     if (type->isBool())
       return constant(cx, !f.isZero(n.int_value), type, loc);
     Int v;
-    if (type->isInteger() && f.toInteger(n.int_value, widthOf(type), isSigned(type), v))
+    if (type->isInteger() && f.toInteger(n.int_value, widthOf(type), isSigned(type), v) &&
+        (!is_strict || f.fromInteger(v, isSigned(type)) == n.int_value))
       return constant(cx, v, type, loc);
   }
   if (same && !type->isPointer())
@@ -771,7 +783,8 @@ NodeId Nodes::arithmetic(const Cx &cx, NodeKind op, NodeId a, NodeId b, QualType
     }
     ConstantValue r;
     const ConstantValue vy{.kind = ConstantValue::Float, .bits = y};
-    if (foldBinary(op, {.kind = ConstantValue::Float, .bits = x}, vy, cx.typeOf(a), type, r) &&
+    if (!cx.body().is_strict_fp &&
+        foldBinary(op, {.kind = ConstantValue::Float, .bits = x}, vy, cx.typeOf(a), type, r) &&
         !isUndefined(op, vy, r, cx.typeOf(a)))
       return floatConstant(cx, r.bits, type, loc);
   }

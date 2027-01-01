@@ -97,6 +97,7 @@ add_library(lamvil-lower STATIC
   Lower/Module.cpp
   Lower/Runtime.cpp
   Lower/Statements.cpp
+  Lower/StrictFloats.cpp
   Lower/Types.cpp
   Lower/Values.cpp
   Lower/X86AsmConstraints.cpp

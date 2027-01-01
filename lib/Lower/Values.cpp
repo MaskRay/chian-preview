@@ -189,8 +189,10 @@ OpId FunctionLowering::widen(OpId v) {
   return append(Opcode::FPExt, l.f32, 0, {v});
 }
 
-OpId FunctionLowering::compareFloat(unsigned predicate, OpId a, OpId b) {
+OpId FunctionLowering::compareFloat(unsigned predicate, OpId a, OpId b, bool is_signaling) {
   a = widen(a), b = widen(b);
+  if (body.is_strict_fp)
+    return strictCompare(predicate, a, b, is_signaling);
   return append(Opcode::FCmp, l.i1, predicate << PredShift, {a, b});
 }
 
@@ -570,6 +572,8 @@ OpId FunctionLowering::storeBitField(const Place &p, OpId v) {
 // `has_effect`: it stays although nothing uses the result.
 OpId FunctionLowering::intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> args, bool has_effect,
                                  AtomicInfo atomic, uint32_t assembly) {
+  if (body.is_strict_fp && kind >= Intrinsic::MinNum && kind <= Intrinsic::FPow)
+    return fail("#pragma STDC FENV_ACCESS with this operation", type);
   CallInfo call;
   call.kind = kind;
   call.is_intrinsic = true;

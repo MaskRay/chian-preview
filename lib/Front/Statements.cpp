@@ -272,6 +272,7 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
       nameParameters(cx, f, tree, copies);
   }
   f.end_loc = cx.base[body.extent.last].loc;
+  cx.body().is_strict_fp = tree.is_strict_fp;
   const bool is_try = body.kind == StmtKind::Try;
   state.is_function_tried = is_try;
   const uint32_t outer_region = state.region;

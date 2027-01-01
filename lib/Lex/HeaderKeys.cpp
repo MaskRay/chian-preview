@@ -11,10 +11,12 @@ class PragmaState {
   uint32_t pack = 0;
   std::vector<std::pair<std::string_view, uint32_t>> packs;
   uint32_t num_visibility = 0, num_attribute = 0;
-  bool has_contract = false;
+  bool has_contract = false, is_strict_fp = false;
 
 public:
-  bool isDefault() const { return !pack && packs.empty() && !num_visibility && !num_attribute && !has_contract; }
+  bool isDefault() const {
+    return !pack && packs.empty() && !num_visibility && !num_attribute && !has_contract && !is_strict_fp;
+  }
   // `words`: those of one pragma.
   void read(std::span<const Token> words) {
     auto word = [&](size_t i) {
@@ -52,6 +54,8 @@ public:
       push_pop(word(words.size() > 3 && words[3].is(Tok::Dot) ? 4 : 2), num_attribute);
     } else if (word(0) == "STDC" && word(1) == "FP_CONTRACT") {
       has_contract = word(2) != "DEFAULT";
+    } else if (word(0) == "STDC" && word(1) == "FENV_ACCESS") {
+      is_strict_fp = word(2) == "ON";
     }
   }
 };

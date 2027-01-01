@@ -7,6 +7,9 @@ namespace lamvil::hir {
 //===----------------------------------------------------------------------===//
 
 OpId FunctionLowering::append(Opcode opc, TypeId type, unsigned flags, std::span<const OpId> operands, uint32_t extra) {
+  if (body.is_strict_fp &&
+      (opc == Opcode::FCmp || (opc >= Opcode::FAdd && opc <= Opcode::FRem) || (opc >= Opcode::FPToUI && opc <= Opcode::FPExt)))
+    return strictFloat(opc, type, operands);
   OpId id = f.create(opc, type, flags, operands, extra);
   f.append(block, id);
   f.attachments[id].loc = loc;

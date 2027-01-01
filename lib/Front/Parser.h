@@ -121,6 +121,8 @@ private:
   bool is_unevaluated = false;
   // A block of the function has using-directives or names operators.
   bool has_local_operators = false;
+  // #pragma STDC FENV_ACCESS ON: until the end of the block.
+  bool is_strict_fp = false;
   Access access = Access::Public;
   uint32_t num_param_lists = 0;
   // "auto" in parameters: where the parameters of the template that it makes go.

@@ -55,6 +55,7 @@ enum class NodeKind : uint8_t {
   And,
   Xor,
   Or,
+  // The comparisons. extra: 1 for iseqsig() and functions like isless(), where FE_INVALID differs from the operator.
   Less,
   Greater,
   LessEqual,
@@ -435,6 +436,9 @@ public:
   bool has_computed_goto = false;
   // Jumps can leave expressions.
   bool has_statement_expression = false;
+  // #pragma STDC FENV_ACCESS ON: operations on floating-point numbers depend on the rounding mode and set exception
+  // flags.
+  bool is_strict_fp = false;
   // Null unless it is that of a coroutine.
   Coroutine *coroutine = nullptr;
   // throw(X): only exceptions of the types in `thrown` get out; std::unexpected() is called for others.
@@ -452,6 +456,7 @@ public:
     news.clear(), handlers.clear(), awaits.clear();
     coroutine = nullptr;
     taken_labels.clear(), has_computed_goto = false, has_statement_expression = false;
+    is_strict_fp = false;
     thrown.clear(), limits_exceptions = false;
     root = NodeId::None;
   }

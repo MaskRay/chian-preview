@@ -336,7 +336,8 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   const QualType type = callee.type;
   const Function *function = callee.function;
   const Builtin builtin = libraryFunction(function);
-  if (const auto same = intrinsicOf(builtin, l.options.math_errno); same && type->has_prototype) {
+  if (const auto same = intrinsicOf(builtin, l.options.math_errno);
+      same && type->has_prototype && !body.is_strict_fp) {
     std::vector<OpId> operands;
     for (NodeId a : source)
       operands.push_back(scalar(a));
@@ -399,7 +400,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     const AttributeFlags &a = function->attrs;
     is_noreturn |= a.is_noreturn;
     info.may_unwind &= !a.nothrow && !function->type.isNoexcept();
-    if ((a.is_const || a.is_pure) && !info.may_unwind && !is_noreturn) {
+    if ((a.is_const || a.is_pure) && !body.is_strict_fp && !info.may_unwind && !is_noreturn) {
       info.writes = info.writes_hidden = info.may_free = info.may_not_return = false;
       info.reads = !a.is_const || pass.kind == PassInfo::Memory;
       if (pass.kind == PassInfo::Memory)
@@ -409,7 +410,8 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     info.returns_twice = a.returns_twice || (function->name && returnsTwice(function->name->name));
     info.no_inline = info.returns_twice;
     info.is_pinned = info.returns_twice;
-    setLibraryEffects(builtin, l.options.math_errno, info);
+    if (!body.is_strict_fp)
+      setLibraryEffects(builtin, l.options.math_errno, info);
     if (const std::optional<Intrinsic> known = libraryFunction(builtin))
       info.kind = *known;
   }
