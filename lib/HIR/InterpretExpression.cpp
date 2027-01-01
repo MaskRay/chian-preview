@@ -681,6 +681,14 @@ bool Interpreter::arithmetic(const Node &n, QualType type, QualType result, cons
     count.bits = std::min<Int>(is_negative ? -b.bits : b.bits, widthOf(type) - 1);
     return foldBinary(n.is(NodeKind::Shl) != is_negative ? NodeKind::Shl : NodeKind::Shr, a, count, type, result, out);
   }
+  // C: INT_MIN / -1 and INT_MIN % -1 are constants too, as in clang and GCC. The quotient wraps around.
+  if ((n.is(NodeKind::Div) || n.is(NodeKind::Rem)) && !reads_const && !frame->is_constexpr &&
+      a.kind == ConstantValue::Int && b.kind == ConstantValue::Int && type->isInteger() && isSigned(type) &&
+      __int128(b.bits) == -1) {
+    out = a;
+    out.bits = n.is(NodeKind::Div) ? wrap(-a.bits, type) : Int(0);
+    return true;
+  }
   if (!foldBinary(n.kind, a, b, type, result, out))
     return fail(n.loc, whyUndefined(n, type, b));
   if (out.kind == ConstantValue::Float && isUndefined(n.kind, b, out, type) && !(is_folding && foldBeyondRules(n.loc)))

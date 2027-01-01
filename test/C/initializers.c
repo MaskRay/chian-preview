@@ -26,6 +26,9 @@ static int large = 3e9, sum = (int)-1e30L + 1, no_number = __builtin_nan("");
 static unsigned negative = -1.0;
 static unsigned long all = __builtin_inf();
 enum { Largest = (int)3e9 };
+// The quotient that does not fit wraps around.
+static int quotient = (-2147483647 - 1) / -1, left_over = (-2147483647 - 1) % -1;
+enum { Wrapped = (-2147483647 - 1) / -1 };
 
 // GNU: the value of a const object is a constant.
 struct Copy { int a; const char *p; };
@@ -63,6 +66,7 @@ void showAddresses(void) {
 }
 int main(void) {
   copy(1), copy(2);
+  printf("%d %d %d ", quotient, left_over, Wrapped);
   for (int i = 0; i < 7; ++i) printf("%ld ", shifts[i]);
   printf("%d %d %d %d %u %lu %d\n", tiny, large, sum, no_number, negative, all, Largest);
   printf("%d %d %d %s %s %g\n", g.p[1].x, g.p[2].y, g.p[0].x, g.name, g.s, g.u.d); for (int i = 0; i < sizeof arr / 4; i++) printf("%d ", arr[i]); printf("%s %ld %d\n", cp, diff, (int)(ip - arr)); fn("%d %d %x %x %d\n", (int)sizeof ws, ws[1], u16[0], u16[1], (int)sizeof u16);
