@@ -812,7 +812,7 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
     for (OpId op : f->ops(b)) {
       const Op &def = (*f)[op];
       has_freeze |= def.opc == Opcode::Freeze;
-      if (def.opc == Opcode::Call) {
+      if (isCall(def.opc)) {
         const CallInfo &call = m.calls[def.extra];
         // A stack slot could get another value before the second return.
         if (call.returns_twice)

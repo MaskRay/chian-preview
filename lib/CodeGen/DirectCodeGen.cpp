@@ -1291,7 +1291,7 @@ void DirectCodeGen::shareSlots() {
   for (BlockId b : order)
     for (OpId op : f->ops(b)) {
       num_values += values[op].is_global;
-      returns_twice |= (*f)[op].opc == Opcode::Call && m.calls[(*f)[op].extra].returns_twice;
+      returns_twice |= isCall((*f)[op].opc) && m.calls[(*f)[op].extra].returns_twice;
     }
   if (returns_twice || num_values < min_values)
     return;
