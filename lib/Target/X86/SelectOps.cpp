@@ -203,6 +203,13 @@ InstructionSelector::Cond X86InstructionSelector::compare(OpId op) {
       return {Cond::One, cc};
     }
   }
+  if (const std::optional<MOperand> symbol = addressOperand(r); symbol && !isRequested(r)) {
+    if (foldsLoad(l))
+      emit(alu(AluOp::CMP, MI, 8), {mem(loadMem(l)), *symbol});
+    else
+      emit(alu(AluOp::CMP, RI, 8), {use(reg(l)), *symbol});
+    return {Cond::One, cc};
+  }
   if (ty.hasExactSize()) {
     unsigned size = ty.size;
     if (foldsLoad(r)) {
@@ -1150,6 +1157,8 @@ void X86InstructionSelector::store(OpId v, unsigned part, PartTy ty, const MMem 
     if (isInt32(x))
       return emit(at(MOpcode::MOV8mi, log2Of(ty.size)), {mem(a), imm(x)});
   }
+  if (const std::optional<MOperand> symbol = addressOperand(v); symbol && !isRequested(v))
+    return emit(MOpcode::MOV64mi32, {mem(a), *symbol});
   if ((*f)[v].opc == Opcode::ConstFP && !isRequested(v)) {
     int64_t x = ty.size == 8 ? int64_t(f->constBits(v)) : int32_t(f->constBits(v));
     if (isInt32(x))

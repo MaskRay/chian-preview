@@ -45,6 +45,8 @@ private:
   MReg lowBits(OpId v, unsigned bits);
   // The immediate that `v` is in an operation of 32 or 64 bits, if it fits.
   std::optional<int64_t> immOperand(OpId v, bool is64);
+  // The address `v` of a symbol as an immediate of 32 bits with a sign, if it is known when the program is linked.
+  std::optional<MOperand> addressOperand(OpId v);
   void rematerialize(const Rematerialized &x) override;
   MReg intConstant(uint64_t v, bool is64) override;
 

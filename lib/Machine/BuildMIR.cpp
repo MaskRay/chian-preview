@@ -408,7 +408,13 @@ Operation &MIRBuilder::buildInstruction(const MInst &i, MOpcode opc) {
     const MOperand &x = operands[spec.mc_operand];
     Property &p = op.props[spec.field];
     if (spec.kind == OperandSpec::Immediate) {
-      p.integer = x.imm;
+      if (x.kind == MOperand::Symbol) {
+        p.is_address = true;
+        p.address.address = {
+            .relocation = Reloc::Abs32S, .symbol_kind = ConstantAddress::Global, .symbol = x.index, .offset = x.imm};
+      } else {
+        p.integer = x.imm;
+      }
     } else if (spec.kind == OperandSpec::ConditionCode) {
       p.condition_code = conditionOn(*phys[traits.flags], x.imm);
     } else if (spec.kind == OperandSpec::CallTarget) {

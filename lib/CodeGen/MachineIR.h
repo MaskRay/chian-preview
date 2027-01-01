@@ -34,7 +34,7 @@ struct MOperand {
     Imm,
     // Index in MFunction::mems.
     Mem,
-    // Of a call or jump.
+    // The callee of a call or jump, or the address of a symbol + imm as an immediate.
     Symbol,
     FrameObject,
     Block,

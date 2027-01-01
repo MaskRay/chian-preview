@@ -8,6 +8,18 @@ using namespace lamvil;
 // Values
 //===----------------------------------------------------------------------===//
 
+std::optional<MOperand> X86InstructionSelector::addressOperand(OpId v) {
+  const Op &def = (*f)[v];
+  if (def.opc != Opcode::ConstSymbol || !m.target.has_fixed_addresses || !m.symbols[def.extra].is_dso_local ||
+      m.symbols[def.extra].tls != TLSModel::None)
+    return std::nullopt;
+  const int32_t offset = f->symbolOffset(v);
+  // The sum has to stay in the 2 GB that the code model gives.
+  if (offset <= -(1 << 24) || offset >= 1 << 24)
+    return std::nullopt;
+  return MOperand{.kind = MOperand::Symbol, .index = def.extra, .imm = offset};
+}
+
 std::optional<int64_t> X86InstructionSelector::immOperand(OpId v, bool is64) {
   std::optional<uint64_t> c = constInt(v);
   if (!c)

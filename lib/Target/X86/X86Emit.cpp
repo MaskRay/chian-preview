@@ -286,7 +286,6 @@ void X86Emitter::encode(const Operation &op, const Encoding &enc) {
   X86Inst i{X86Form::NONE, enc.prefix, enc.map, uint8_t(enc.byte + condition), 0};
   unsigned rex = enc.wide ? 8 : 0, imm_bytes = enc.imm_bytes;
   int64_t imm = immediate ? immediate->integer : 0;
-  assert(!immediate || !immediate->is_address);
   for (unsigned j = 0; j != num_regs; ++j)
     if (is_byte[j] && regs[j] >= lamvil::RSP && regs[j] <= lamvil::RDI)
       rex |= 0x40;
@@ -305,7 +304,7 @@ void X86Emitter::encode(const Operation &op, const Encoding &enc) {
 
   // Shorter forms for small immediates, and those for rax.
   bool is_digit = enc.form == Encoding::Digit || enc.form == Encoding::DigitMem;
-  if (immediate && !enc.map) {
+  if (immediate && !immediate->is_address && !enc.map) {
     unsigned bytes = enc.prefix == 0x66 ? 2 : 4;
     bool is_small = bytes == 2 ? int16_t(imm) == int8_t(imm)
                     : enc.wide ? imm == int8_t(imm)
@@ -341,6 +340,10 @@ void X86Emitter::encode(const Operation &op, const Encoding &enc) {
     e.raw(i, rex, number(regs[0]), regs[1]);
   } else {
     e.raw(i, rex, number(regs[1]), regs[0]);
+  }
+  if (immediate && immediate->is_address) {
+    const ConstantAddress &a = immediate->address.address;
+    e.fixups.push({e.offset(), a.symbol, a.offset, a.relocation});
   }
   if (imm_bytes)
     e.imm(imm, imm_bytes);
