@@ -1231,15 +1231,15 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
     }
     type = result.with(type.quals());
   }
+  // They apply to the innermost type.
+  if ((a.vector_size || a.vector_count) && (type->isPointer() || type->isReference() || type->isMemberPointer() ||
+                                            type->isArray() || type->isFunction())) {
+    if (!type->isArray() || !type->is_dependent)
+      return u.types.withElement(type, applyAttributes(cx, type.element(), a, loc));
+    cx.unsupported(loc, "attribute 'vector_size' on this type");
+    return type;
+  }
   if (const TemplateArg *size = std::exchange(a.vector_size, nullptr)) {
-    // It applies to the innermost type.
-    if (type->isPointer() || type->isReference() || type->isMemberPointer() || type->isArray() || type->isFunction()) {
-      a.vector_size = size;
-      if (!type->isArray() || !type->is_dependent)
-        return u.types.withElement(type, applyAttributes(cx, type.element(), a, loc));
-      cx.unsupported(loc, "attribute 'vector_size' on this type");
-      return type;
-    }
     if (type->is_dependent || (size->isDependent() && type->isReal()))
       return u.types.dependentVectorOf(type, *size, /*is_ext=*/false).with(type.quals());
     if (type->isBitInt())
@@ -1251,10 +1251,6 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
     type = u.types.vectorOf(type, size->value / sizeOf(type)).with(type.quals());
   }
   if (const TemplateArg *count = std::exchange(a.vector_count, nullptr)) {
-    if (type->isPointer()) {
-      a.vector_count = count;
-      return u.types.pointerTo(applyAttributes(cx, type.element(), a, loc)).with(type.quals());
-    }
     const NeonKind neon = std::exchange(a.neon, NeonKind::None);
     if (neon != NeonKind::None && (type->is_dependent || count->isDependent())) {
       cx.unsupported(loc, "attribute 'neon_vector_type' on this type");

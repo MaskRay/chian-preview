@@ -52,3 +52,8 @@ void numbersForIntegers(I4 v, float f) {
   v %= f; // expected-error {{invalid operands to binary expression}}
   v = v + f;
 }
+
+// In front of a declarator the attribute applies to the innermost type.
+int __attribute__((ext_vector_type(4))) function();
+int __attribute__((ext_vector_type(4))) array[2];
+static_assert(__is_same(decltype(function()), decltype(array[0] + 0)) && sizeof(array) == 32);
