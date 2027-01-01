@@ -592,6 +592,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                               prefix);
     } else if (startsWithOneOf(arg, {"-ffile-compilation-dir=", "-fdebug-compilation-dir="})) {
       compilation_dir = arg.substr(arg.find('=') + 1);
+    } else if (isOneOf(arg, {"-ftrivial-auto-var-init=zero", "-ftrivial-auto-var-init=uninitialized"})) {
+      lowering.zeroes_locals = arg.ends_with("=zero");
     } else if (arg.starts_with("-fconstexpr-steps=")) {
       uint32_t steps = 0;
       std::from_chars(arg.data() + arg.find('=') + 1, arg.data() + arg.size(), steps);

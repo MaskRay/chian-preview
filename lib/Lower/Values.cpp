@@ -131,6 +131,12 @@ OpId FunctionLowering::slotOf(const Variable &v) {
       return OpId(v.slot);
     }
     v.slot = uint32_t(markArray(newSlot(slotType(v.type), alignOfSlot(v)), v.type));
+    // A jump may pass the declaration, which zeroes it.
+    if (has_labels && isZeroed(v)) {
+      if (frame)
+        return fail("-ftrivial-auto-var-init=zero for a variable of a coroutine with labels", l.ptr);
+      setMemory(OpId(v.slot), integer(l.i8, 0), longInteger(sizeOf(v.type)), alignOfSlot(v), false, f.last(BlockId(0)));
+    }
   }
   return OpId(v.slot);
 }
@@ -473,15 +479,19 @@ void FunctionLowering::moveMemory(Intrinsic kind, OpId to, OpId from, OpId size,
          {to, from, size, integer(l.i1, is_volatile), f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.callId(call));
 }
 
-void FunctionLowering::setMemory(OpId to, OpId byte, OpId size, uint32_t align, bool is_volatile) {
+void FunctionLowering::setMemory(OpId to, OpId byte, OpId size, uint32_t align, bool is_volatile, OpId before) {
   CallInfo call;
   call.kind = Intrinsic::Memset;
   call.reads = call.writes_hidden = call.may_not_return = call.may_unwind = call.may_free = false;
   call.arg_mem_only = call.is_intrinsic = true;
   call.no_capture = 1;
   call.dst_align = std::countr_zero(align);
-  append(Opcode::Call, l.void_type, 0,
-         {to, byte, size, integer(l.i1, is_volatile), f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.callId(call));
+  const std::initializer_list<OpId> operands = {to, byte, size, integer(l.i1, is_volatile),
+                                                f.getConst(Opcode::ConstPoison, l.ptr, 0)};
+  if (before == OpId::None)
+    append(Opcode::Call, l.void_type, 0, operands, l.callId(call));
+  else
+    f.insert(before, Opcode::Call, l.void_type, 0, operands, l.callId(call));
 }
 
 // Without the padding at the end, where a base can have something else.

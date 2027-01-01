@@ -127,6 +127,13 @@ void FunctionLowering::declareObjects(const Variable &v, OpId size, NodeId value
   pushCleanup(std::move(c));
 }
 
+bool FunctionLowering::usesVariable(NodeId value, const Variable &v) const {
+  const Node &n = body[value];
+  bool result = n.is(NodeKind::DeclRef) && n.decl == &v;
+  forEachOperand(body, n, [&](NodeId operand) { result = result || usesVariable(operand, v); });
+  return result;
+}
+
 void FunctionLowering::declare(const Node &n) {
   const Variable &v = *as<Variable>(n.decl);
   if (!v.is_local) {
@@ -145,6 +152,8 @@ void FunctionLowering::declare(const Node &n) {
     const uint32_t align = std::max({16u, alignOf(v.type), v.attrs.align});
     v.slot = uint32_t(append(Opcode::Alloca, l.ptr, std::countr_zero(align), {size}, uint32_t(l.i8)));
     recordVariable(v);
+    if (isZeroed(v))
+      setMemory(OpId(v.slot), integer(l.i8, 0), size, 16);
     if (l.options.is_cxx && elementOf(v.type)->isRecord())
       declareObjects(v, size, n.a);
     else if (n.a != NodeId::None)
@@ -153,11 +162,17 @@ void FunctionLowering::declare(const Node &n) {
     // A jump into the scope passes the declaration in C, but in C++ only one that does nothing.
     if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && (l.options.is_cxx || !has_labels))
       beginLifetime(slotOf(v));
+    // A constructor can leave members as they are. A scalar is only read before it has its value in `int x = x;`.
+    if (isZeroed(v) && (isInMemory(v.type) || v.type->isArray() || usesVariable(n.a, v)))
+      setMemory(slotOf(v), integer(l.i8, 0), longInteger(sizeOf(v.type)), alignOfSlot(v));
     Place p{{slotOf(v), 0}, v.type, alignOfSlot(v), v.type.isVolatile()};
     p.is_whole_object = !v.is_result || result_info.kind != PassInfo::Memory;
     initialize(p, n.a);
-  } else if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !has_labels) {
-    beginLifetime(slotOf(v));
+  } else {
+    if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !has_labels)
+      beginLifetime(slotOf(v));
+    if (isZeroed(v))
+      setMemory(slotOf(v), integer(l.i8, 0), longInteger(sizeOf(v.type)), alignOfSlot(v));
   }
   requireBlock();
   if (l.options.is_cxx && !isVariable(v.type) && needsDestructor(v.type))

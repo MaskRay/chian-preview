@@ -1002,6 +1002,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
       {"exclude_from_explicit_instantiation", [](Attributes &x) { x.is_not_instantiated = true; }},
       {"internal_linkage", [](Attributes &x) { x.is_internal = true; }},
       {"no_destroy", [](Attributes &x) { x.no_destroy = true; }},
+      {"uninitialized", [](Attributes &x) { x.is_uninitialized = true; }},
   };
   if (const auto *f = std::ranges::find(flags, name, [](const auto &p) { return p.first; }); f != std::end(flags)) {
     f->second(a);

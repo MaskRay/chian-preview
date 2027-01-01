@@ -57,6 +57,8 @@ struct LowerOptions {
   bool hides_inlines = false;
   // Two threads may run the first initialization of a local static variable.
   bool threadsafe_statics = true;
+  // Local variables without an initializer and the memory of alloca are zero, as is the padding of variables.
+  bool zeroes_locals = false;
   // Of the paths in the debug information.
   PrefixMap debug_prefixes;
 };

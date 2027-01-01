@@ -314,6 +314,8 @@ struct AttributeFlags {
   // internal_linkage; what has it also has that linkage.
   bool is_internal : 1 = false;
   bool no_unique_address : 1 = false, trivial_abi : 1 = false, no_destroy : 1 = false;
+  // For -ftrivial-auto-var-init=zero.
+  bool is_uninitialized : 1 = false;
   // ELF's number + 1; the same if an attribute says it, not a pragma or a namespace. That of the class is not here.
   uint8_t visibility = 0, own_visibility = 0;
   uint8_t type_visibility = 0;

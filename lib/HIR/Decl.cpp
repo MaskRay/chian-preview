@@ -39,6 +39,7 @@ void EntityAttributes::merge(const Attributes &a, Arena &arena) {
   is_constructor |= a.is_constructor;
   is_destructor |= a.is_destructor;
   no_destroy |= a.no_destroy;
+  is_uninitialized |= a.is_uninitialized;
   is_target |= a.is_target;
   needs_extension |= a.needs_extension;
   no_strict_aliasing |= a.no_strict_aliasing;

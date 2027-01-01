@@ -288,6 +288,11 @@ class FunctionLowering {
   OpId markArray(OpId slot, QualType type);
   OpId newSlot(QualType type);
   OpId slotOf(const Variable &v);
+  // For -ftrivial-auto-var-init=zero.
+  bool isZeroed(const Variable &v) const {
+    return l.options.zeroes_locals && !v.is_constexpr && !v.attrs.is_uninitialized;
+  }
+  bool usesVariable(NodeId value, const Variable &v) const;
   uint32_t alignOfSlot(const Variable &v) const;
   OpId materialize(Address a);
   OpId pointerOffset(OpId base, int64_t offset) { return materialize({base, offset}); }
@@ -318,7 +323,8 @@ class FunctionLowering {
   void moveMemory(Intrinsic kind, OpId to, OpId from, OpId size, uint32_t to_align, uint32_t from_align,
                   bool is_volatile = false);
   void copyMemory(OpId to, OpId from, uint64_t size, uint32_t to_align, uint32_t from_align, bool is_volatile = false);
-  void setMemory(OpId to, OpId byte, OpId size, uint32_t align, bool is_volatile = false);
+  // Appends the call, or inserts it before the op `before`.
+  void setMemory(OpId to, OpId byte, OpId size, uint32_t align, bool is_volatile = false, OpId before = OpId::None);
   uint64_t dataSizeOf(QualType type) const;
   uint64_t writableSizeOf(const Place &p) const;
   void copyObject(const Place &to, const Place &from);
