@@ -1,5 +1,5 @@
 // Declarations of a header wait until something names them; the program must not notice.
-// RUN: lamvil++ -fno-clang -I %S/Inputs %s -o %t && %t | FileCheck %s
+// RUN: lamvil++ -fno-clang -I %S/Inputs %s -o %t && %t | FileCheck %s --check-prefixes=CHECK,USER
 // Only declarations of system headers wait.
 // RUN: lamvil++ -fno-clang -isystem %S/Inputs %s -o %t && %t | FileCheck %s
 // RUN: env CPATH=/none:%S/Inputs lamvil++ -fno-clang -DTEMPLATE -c %s -o /dev/null
@@ -102,6 +102,9 @@ struct Final {
     printf("%ld %d %d %ld\n", use(m), caught(), start(), callWith(3, 4, 5));
     // CHECK-NEXT: 45
     printf("%d%d\n", named<&operator+<int>>(), named<&operator> <int>>());
+    // Bodies of system headers that nothing uses are not read.
+    // USER-NEXT: {{^}}1{{$}}
+    printf("%d\n", registrations);
   }
 } last;
 int start() { return callUnknownFrom(1) + read_last * 100; }

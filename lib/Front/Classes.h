@@ -208,6 +208,8 @@ struct Emission : Part {
   void freeBody(Function &f);
   // A constant expression is not emitted, but the variables that it names are initialized.
   void noteConstantExpression(const Body &b, NodeId e);
+  // Whether a variable of a template was named that findDynamicInitializers() has yet to look at.
+  bool hasNewNames() const { return num_initialized_names != named_variables.size(); }
   // `v` is initialized if it is of a template, even if nothing reads it: "(void)is_registered;".
   void noteName(Var &v);
 

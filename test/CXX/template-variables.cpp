@@ -26,4 +26,13 @@ template <class T> constexpr T S::v; template <class T> const int S::c; template
 template <class U> struct X { template <class T> static constexpr int v = sizeof(T) + sizeof(U); template <class T> static const int c = sizeof(T); template <class T> static T d; }; template <class U> template <class T> constexpr int X<U>::v; template <class U> template <class T> const int X<U>::c; template <class U> template <class T> T X<U>::d;
 void run() { const int *p[] = {&S::v<int>, &S::c<char>, &S::d<int>, &S::a<int>[2], &S::b<int>, &X<char>::v<int>, &X<char>::c<int>, &X<char>::d<int>}; for (auto q : p) printf("%d ", *q); printf("%d %d\n", int(sizeof(S::a<int>)), S::v<char>); }
 }
-int main() { n0::run(); n1::run(); n2::run(); n3::run(); }
+// Only functions that nothing uses name these, which are initialized before main all the same. helper() is not used
+// otherwise either.
+namespace n4 {
+int count; inline auto helper() { return ++count * 10; }
+template <class T> struct R { static int x; static void touch() { (void)x; } }; template <class T> int R<T>::x = ++count;
+template <class T> int v = helper(); template <class B> struct Relation; template <> struct Relation<int> { static void bind() { R<int>::touch(); } };
+inline void unused() { (void)v<int>; } static void internal() { R<long>::touch(); }
+void run() { printf("%d\n", count); }
+}
+int main() { n0::run(); n1::run(); n2::run(); n3::run(); n4::run(); }

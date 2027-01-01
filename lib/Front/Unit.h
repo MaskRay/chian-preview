@@ -795,6 +795,8 @@ struct Declarations : Part {
   // Creates the body, also of an implicit function. False if there is no definition or it has an error. `is_pattern`:
   // only looks for errors; the parameters of the templates around the function are open.
   bool checkBody(Fn &f, bool is_pattern = false);
+  // Before `f` is emitted: checks it, also again if checkUnused() freed its body. False if it has none.
+  bool needBody(Fn &f);
   // Looks for errors in the body or the initializer of an entity in Unit::unchecked. Called at the end of the file.
   void checkUnused(Decl &d);
   // Looks for errors in a definition in a template that occur with any template arguments.
@@ -1678,6 +1680,8 @@ public:
     Unit &u;
     FunctionTree &f;
     const bool stays;
+    // The body was skipped in the first reading and is read now.
+    bool is_skipped = false;
     BodyTrees own;
 
   public:

@@ -459,6 +459,7 @@ void Unit::createSymbol(ParamTree &p) {
 Unit::BodyReader::BodyReader(Unit &u, FunctionTree &f, bool is_pattern)
     : u(u), f(f), stays(f.is_templated && !is_pattern) {
   if (std::exchange(f.is_body_waiting, false)) {
+    is_skipped = true;
     // They stay when the body is freed.
     if (std::exchange(f.params_scope->has_waiting_params, false))
       for (ParamTree *p : waitingParams(f))
@@ -480,7 +481,8 @@ Unit::BodyReader::~BodyReader() {
     return;
   }
   f.body = nullptr, f.body_scope = nullptr, f.inits = {};
-  f.is_body_waiting = f.is_templated;
+  // A body that was skipped can be read again: nothing in it stays.
+  f.is_body_waiting = f.is_templated || is_skipped;
   u.trees.rewind(own.start);
   u.kept = own.kept, u.num_kept = own.num_kept;
   if (f.is_body_waiting)

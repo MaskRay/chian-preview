@@ -2756,6 +2756,13 @@ void Declarations::checkUnused(Decl &d) {
   }
 }
 
+bool Declarations::needBody(Fn &f) {
+  // checkUnused() can have freed it before the initializer of a variable turned out to need the function.
+  if (!f.body && f.checked == State::Known)
+    f.checked = State::Unknown;
+  return f.body || (checkBody(f) && f.body);
+}
+
 bool Declarations::initialize(Var &v) {
   if (v.initialized == State::Known || !v.tree || v.is_local)
     return true;

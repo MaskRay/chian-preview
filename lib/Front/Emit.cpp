@@ -64,7 +64,7 @@ void Declarations::emit(Fn &f) {
       return;
     f.is_available_externally = true;
   }
-  if ((!f.body && !checkBody(f)) || !f.body || u.hasErrors())
+  if (!needBody(f) || u.hasErrors())
     return;
   f.is_emitted = true;
   if (!f.is_available_externally || !callsItself(f, *f.body))
@@ -448,7 +448,7 @@ void Unit::finishC() {
       if (f->is_emitted || !(f->is_used || emission.isEmittedAtOnce(*f)) ||
           (f->is_available_externally && !options.inline_definitions && !f->attrs.always_inline))
         continue;
-      if (!f->body && !decls.checkBody(*f))
+      if (!decls.needBody(*f))
         return;
       std::unique_ptr<Body> own(std::exchange(f->body, nullptr));
       f->is_emitted = has_changed = true;
@@ -519,56 +519,62 @@ void Unit::finish() {
   // What was used and got no definition.
   std::vector<const Entity *> undefined;
   size_t num_examined = 0;
-  for (bool has_changed = true; has_changed && !loud.has_failed;) {
-    if (hasErrors()) {
-      has_changed = false;
-    } else {
-      emission.findDynamicInitializers(num_examined);
-      // The order of the variables is that of their symbols in the object file and of their initializers. One whose
-      // declaration nothing looked at before its first use was defined there, and takes its place in the source. Those
-      // of templates are unordered and keep their order behind the others.
-      auto place = [](const Entity *e) {
-        const auto *v = e->kind == DeclKind::Variable ? &as<Var>(*e) : nullptr;
-        return v && v->definition && !isOfTemplate(*v) ? v->definition : UINT32_MAX;
-      };
-      if (!std::ranges::is_sorted(unit.definitions, {}, place))
-        std::ranges::stable_sort(unit.definitions, {}, place);
-      has_changed = client.defineVariables(unit);
-    }
-    // What was used may use more.
-    while (!client.first_uses.empty() && !loud.has_failed) {
-      auto *e = const_cast<Entity *>(client.first_uses.back());
-      client.first_uses.pop_back();
-      has_changed = true;
-      if (e->kind == DeclKind::Variable) {
-        decls.emit(as<Var>(*e));
-        if (!e->is_defined)
-          undefined.push_back(e);
-      } else if (e->kind == DeclKind::Function) {
-        auto &f = as<Fn>(*e);
-        if (f.is_deleted)
-          loud.report(f.loc, "attempt to use a deleted function");
-        decls.emit(f);
-        if (f.is_extern_c && !f.is_emitted)
-          useCDefinition(f);
-        if (!f.is_emitted)
-          undefined.push_back(&f);
+  // Emits what is used, until that uses nothing new. False: too many errors.
+  auto define_used = [&] {
+    for (bool has_changed = true; has_changed && !loud.has_failed;) {
+      if (hasErrors()) {
+        has_changed = false;
+      } else {
+        emission.findDynamicInitializers(num_examined);
+        // The order of the variables is that of their symbols in the object file and of their initializers. One whose
+        // declaration nothing looked at before its first use was defined there, and takes its place in the source. Those
+        // of templates are unordered and keep their order behind the others.
+        auto place = [](const Entity *e) {
+          const auto *v = e->kind == DeclKind::Variable ? &as<Var>(*e) : nullptr;
+          return v && v->definition && !isOfTemplate(*v) ? v->definition : UINT32_MAX;
+        };
+        if (!std::ranges::is_sorted(unit.definitions, {}, place))
+          std::ranges::stable_sort(unit.definitions, {}, place);
+        has_changed = client.defineVariables(unit);
       }
-      if (hasErrors() && !loud.goOn())
-        return;
+      // What was used may use more.
+      while (!client.first_uses.empty() && !loud.has_failed) {
+        auto *e = const_cast<Entity *>(client.first_uses.back());
+        client.first_uses.pop_back();
+        has_changed = true;
+        if (e->kind == DeclKind::Variable) {
+          decls.emit(as<Var>(*e));
+          if (!e->is_defined)
+            undefined.push_back(e);
+        } else if (e->kind == DeclKind::Function) {
+          auto &f = as<Fn>(*e);
+          if (f.is_deleted)
+            loud.report(f.loc, "attempt to use a deleted function");
+          decls.emit(f);
+          if (f.is_extern_c && !f.is_emitted)
+            useCDefinition(f);
+          if (!f.is_emitted)
+            undefined.push_back(&f);
+        }
+        if (hasErrors() && !loud.goOn())
+          return false;
+      }
+      if (!has_changed && !hasErrors() && !key_functions.empty()) {
+        // The stack is emptied from its end.
+        std::ranges::stable_sort(key_functions, std::ranges::greater(), &Fn::loc);
+        client.first_uses.insert(client.first_uses.end(), key_functions.begin(), key_functions.end());
+        key_functions.clear();
+        has_changed = true;
+      }
+      if (!has_changed && !hasErrors())
+        has_changed = emission.emitInitializers();
+      if (loud.has_failed && !loud.goOn())
+        return false;
     }
-    if (!has_changed && !hasErrors() && !key_functions.empty()) {
-      // The stack is emptied from its end.
-      std::ranges::stable_sort(key_functions, std::ranges::greater(), &Fn::loc);
-      client.first_uses.insert(client.first_uses.end(), key_functions.begin(), key_functions.end());
-      key_functions.clear();
-      has_changed = true;
-    }
-    if (!has_changed && !hasErrors())
-      has_changed = emission.emitInitializers();
-    if (loud.has_failed && !loud.goOn())
-      return;
-  }
+    return true;
+  };
+  if (!define_used())
+    return;
   if (!templates.checkInstantiated())
     return;
   if (!hasErrors())
@@ -614,6 +620,10 @@ void Unit::finish() {
     if (loud.has_failed && !loud.goOn())
       return;
   }
+  // An unused function can name a variable of a template, whose initializer has to run all the same:
+  //   inline void unused() { Register<T>::bind(); }  // Register<T>::instance is constructed before main
+  if (emission.hasNewNames() && !hasErrors())
+    define_used();
   client.first_uses.clear();
 }
 } // namespace lamvil::front

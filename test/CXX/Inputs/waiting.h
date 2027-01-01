@@ -354,3 +354,13 @@ typedef const struct ConstClass { int i; } ConstAlias;
 using Elaborated = class NamedByAlias;
 // The braces of an underlying type do not open the list of enumerators.
 enum Braced : decltype(int{1}) { braced_value = 2 };
+// Only neverCalled() names Registered<int>::x, whose initializer calls a function that is checked, and its body freed,
+// before it is known that it is needed.
+inline int registrations;
+inline int registerOnce() { return ++registrations; }
+template <class T> struct Registered {
+  static int x;
+  static void touch() { (void)x; }
+};
+template <class T> int Registered<T>::x = registerOnce();
+inline void neverCalled() { registerOnce(), Registered<int>::touch(); }
