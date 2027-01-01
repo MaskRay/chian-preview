@@ -334,7 +334,7 @@ StmtTree *Parser::parseFor(bool is_expansion) {
   const Token *const first = t;
   if (is_expansion) {
     if (lang.standard < LangOptions::CXX26)
-      find(first, "expansion statements are only supported in C++2c");
+      complain(first, "expansion statements are only supported in C++2c");
     next();
   }
   next();
@@ -555,8 +555,11 @@ StmtTree *Parser::parseAsmStatement() {
   for (; at(Tok::Volatile) || at(Tok::Goto) || at(Tok::Inline); next()) {
     bool &seen = at(Tok::Volatile) ? has_volatile : at(Tok::Goto) ? has_goto : has_inline;
     if (std::exchange(seen, true))
-      find(t, std::string("duplicate asm qualifier '") +
-                  (at(Tok::Volatile) ? "volatile" : at(Tok::Goto) ? "goto" : "inline") + "'");
+      complain(t, std::string("duplicate asm qualifier '") +
+                      (at(Tok::Volatile) ? "volatile"
+                       : at(Tok::Goto)   ? "goto"
+                                         : "inline") +
+                      "'");
   }
   a->is_goto = has_goto;
   if (!expect(Tok::LParen))
@@ -640,9 +643,9 @@ StmtTree *Parser::parseStatement() {
   uint32_t exclusive = 0;
   for (const AttributeTree &a : attributes) {
     if (const std::string error = a.rule ? a.written().addTo(exclusive, *a.rule) : ""; !error.empty())
-      find(first, error);
+      complain(first, error);
     if (isMustTail(a) && !at(Tok::Return))
-      find(first, "'musttail' attribute only applies to return statements");
+      complain(first, "'musttail' attribute only applies to return statements");
     if (isFallthrough(a) && !at(Tok::Semi) &&
         !complain(first, "'fallthrough' attribute only applies to empty statements"))
       return nullptr;
@@ -847,7 +850,7 @@ void Parser::parseFunctionBody(FunctionTree &f) {
   const unsigned num_errors = u.diags.num_earlier;
   f.has_function_try = accept(Tok::Try);
   if (at(Tok::Colon) && f.function_kind != FunctionKind::Constructor)
-    find(t, "only constructors take base initializers");
+    complain(t, "only constructors take base initializers");
   if (accept(Tok::Colon)) {
     std::vector<MemberInitTree> inits;
     do {

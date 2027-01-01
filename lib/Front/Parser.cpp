@@ -106,16 +106,6 @@ bool Parser::complain(const Token *at, std::string message) {
   return !is_failed && (reportAt(at->loc, std::move(message)) || stop(at));
 }
 
-void Parser::find(const Token *at, std::string message) {
-  if (trial_depth)
-    return findings.push_back({at, std::move(message)});
-  if (is_failed || !u.loud.goOn())
-    return;
-  u.error(at->loc, std::move(message));
-  if (!u.loud.goOn())
-    stop(at);
-}
-
 bool Parser::isBroken(const NameTree &n) const {
   return u.isBroken(n.id) ||
          (n.scope() && !u.broken.empty() && u.isAnyBroken({wordsOf(*n.scope())}, /*is_lookup=*/true));
@@ -369,7 +359,7 @@ bool Parser::Trial::keep() {
   is_over = true;
   if (!--p.trial_depth && !p.findings.empty())
     for (Finding &f : std::exchange(p.findings, {}))
-      p.find(f.at, std::move(f.message));
+      p.complain(f.at, std::move(f.message));
   return true;
 }
 
@@ -1452,7 +1442,7 @@ void Parser::parsePragma(PragmaPlace place) {
     accept(Tok::PragmaEnd);
   };
   if (atLoopPragma())
-    return find(first, "expected unqualified-id"), skip_line();
+    return complain(first, "expected unqualified-id"), skip_line();
   next();
   const std::string_view kind = word();
   next();
@@ -1511,7 +1501,7 @@ void Parser::parsePragma(PragmaPlace place) {
       if (const OpenVisibility &open = visibilities[open_visibility]; open.pragma)
         open_visibility = open.outer, visibility = visibilities[open_visibility].visibility;
       else
-        find(first, "#pragma visibility pop with no matching #pragma visibility push");
+        complain(first, "#pragma visibility pop with no matching #pragma visibility push");
     }
   } else if (kind == "weak" && !peek().is(Tok::Equal)) {
     if (at(Tok::Identifier)) {
@@ -1535,11 +1525,11 @@ void Parser::parsePragma(PragmaPlace place) {
     next();
     const std::string_view arg = at(Tok::PragmaEnd) ? "" : spellingOf(*t);
     if (arg != "on" && arg != "off")
-      find(arg.empty() ? first : t,
-           (arg.empty() ? "missing argument" : "unexpected argument '" + std::string(arg) + "'") +
-               std::string(" to '#pragma clang optimize'; expected 'on' or 'off'"));
+      complain(arg.empty() ? first : t,
+               (arg.empty() ? "missing argument" : "unexpected argument '" + std::string(arg) + "'") +
+                   std::string(" to '#pragma clang optimize'; expected 'on' or 'off'"));
     else if (next(); !at(Tok::PragmaEnd))
-      find(t, "unexpected extra argument '" + std::string(spellingOf(*t)) + "' to '#pragma clang optimize'");
+      complain(t, "unexpected extra argument '" + std::string(spellingOf(*t)) + "' to '#pragma clang optimize'");
   } else if (kind == "float_control") {
     // precise only permits or forbids optimizations that are not done, and push and pop restore that. The semantics of
     // floating-point exceptions are not implemented: float_control(except, on).
@@ -1558,9 +1548,9 @@ void Parser::parsePragma(PragmaPlace place) {
     next();
     if (name == "FP_CONTRACT") {
       if (place == PragmaPlace::Class && cls)
-        find(first, "this pragma cannot appear in " + std::string(spelling(cls->key)) + " declaration");
+        complain(first, "this pragma cannot appear in " + std::string(spelling(cls->key)) + " declaration");
       else if (place != PragmaPlace::File && place != PragmaPlace::BlockStart)
-        find(first, "'#pragma fp_contract' can only appear at file scope or at the start of a compound statement");
+        complain(first, "'#pragma fp_contract' can only appear at file scope or at the start of a compound statement");
       else if (word() == "OFF")
         u.client.disableContraction();
     }
@@ -1601,22 +1591,22 @@ StmtTree *Parser::parseLoopPragmas() {
         while (p->is(Tok::Identifier) && p[1].is(Tok::LParen) && (p = scan_rparen(p + 2)))
           ++p;
         if (!at(Tok::Identifier) || (p && p != t && p != end && !p->is(Tok::Identifier)))
-          return at(Tok::Identifier) ? void() : find(t, std::string("missing option; ") + all_options);
+          return at(Tok::Identifier) ? void() : void(complain(t, std::string("missing option; ") + all_options));
       }
       while (at(Tok::Identifier)) {
         const SourceLoc loc = t->loc;
         const LoopHintRule *const rule = findLoopHintRule(word(), is_bare);
         if (!rule)
-          return find(t, "invalid option '" + std::string(word()) + "'; " + all_options);
+          return void(complain(t, "invalid option '" + std::string(word()) + "'; " + all_options));
         next();
         if (is_bare && (t == end || (rule->flags & No)))
           return t == end ? hints.push_back({loc, rule, rule->name}) : void();
         const bool parens = accept(Tok::LParen);
         if (!is_bare && !parens)
-          return find(t, "expected '('");
+          return void(complain(t, "expected '('"));
         const Token *const arg_end = parens ? scan_rparen(t) : end;
         if (!arg_end || (is_bare && parens && arg_end + 1 != end))
-          return arg_end ? void() : find(end, "expected ')'");
+          return arg_end ? void() : void(complain(end, "expected ')'"));
         const std::string_view arg = word();
         const uint8_t bit = (arg == "enable") * Enable | (arg == "disable") * Disable | (arg == "full") * Full |
                             (arg == "assume_safety") * Safety | (arg == "fixed" || arg == "scalable") * Width;
@@ -1629,14 +1619,14 @@ StmtTree *Parser::parseLoopPragmas() {
                              : rule->flags & Full           ? "'enable', 'full' or 'disable'"
                              : rule->flags & Enable         ? "'enable' or 'disable'"
                                                             : "'disable'";
-          find(t, std::string(t == arg_end ? "missing" : "invalid") + " argument; expected " + want);
+          complain(t, std::string(t == arg_end ? "missing" : "invalid") + " argument; expected " + want);
         } else {
           ExprTree *expr = (has_noted = false, parseConstant());
           expr = std::exchange(is_failed, false) ? nullptr : expr;
           failed_at = nullptr, has_noted = false, u.loud.goOn();
           if (expr && (rule->flags & Width) && t < arg_end && accept(Tok::Comma) &&
               !(t < arg_end && (word() == "fixed" || word() == "scalable") && (next(), true)))
-            find(t, "vectorize_width loop hint malformed"), expr = nullptr;
+            complain(t, "vectorize_width loop hint malformed"), expr = nullptr;
           if (expr && t == arg_end)
             checkPacks(expr), hints.push_back({loc, rule, rule->name, expr});
         }
@@ -1652,8 +1642,8 @@ StmtTree *Parser::parseLoopPragmas() {
     return body;
   const std::string_view last = hints.back().rule->flags & Bare ? hints.back().rule->name : "#pragma clang loop";
   if (body->kind < StmtKind::While || body->kind > StmtKind::Expansion)
-    return find(&tokens[base + body->extent.first],
-                "expected a for, while, or do-while loop to follow '" + std::string(last) + "'"),
+    return complain(&tokens[base + body->extent.first],
+                    "expected a for, while, or do-while loop to follow '" + std::string(last) + "'"),
            body;
   StmtTree *s = stmtTree(StmtKind::LoopHint, first_pragma);
   return s->hints = save(hints), s->body = body, s;

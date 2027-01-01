@@ -116,14 +116,14 @@ bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *s
   if (!error.empty() || (in_brackets && !a.rule && (!space || !w.spelling()))) {
     t += list.size();
     if (!error.empty())
-      find(first, error);
+      complain(first, error);
     return true;
   }
   const std::string_view name = plainAttribute(a.name->name);
   if (a.rule || ((!in_brackets || (space && plainAttribute(space->name) == "clang")) && name == "annotate"))
     if (const Token *const bad = suffixedStringArg(name, list)) {
       t += list.size();
-      find(bad, "string literal with user-defined suffix cannot be used here");
+      complain(bad, "string literal with user-defined suffix cannot be used here");
       return true;
     }
   if (at(Tok::LParen)) {
@@ -175,7 +175,7 @@ void Parser::checkPlaces(std::span<AttributeTree> attributes, uint32_t place) {
   for (AttributeTree &a : attributes)
     if (a.rule && !std::exchange(a.is_placed, true))
       if (const std::string error = a.written().checkPlace(*a.rule, place); !error.empty())
-        find(&tokens[base + a.extent.first], error);
+        complain(&tokens[base + a.extent.first], error);
 }
 
 const Token *Parser::afterAttributes(const Token *p) const {
@@ -193,7 +193,7 @@ void Parser::refuseLists() {
   while (atList())
     t = after(at(Tok::Alignas) ? t + 1 : t);
   if (t != first)
-    find(first, "an attribute list cannot appear here");
+    complain(first, "an attribute list cannot appear here");
 }
 
 void Parser::refuseInFront() {
@@ -204,9 +204,9 @@ void Parser::refuseInFront() {
       (p->is(Tok::Extern) && (p[1].is(Tok::Template) || (p[1].is(Tok::String) && !is_gnu))))
     t = p;
   if (t != first && !at(Tok::Using))
-    find(first, "an attribute list cannot appear here");
+    complain(first, "an attribute list cannot appear here");
   else if (t != first && first->is(Tok::Alignas))
-    find(first, "'alignas' attribute only applies to variables, data members and tag types");
+    complain(first, "'alignas' attribute only applies to variables, data members and tag types");
 }
 
 // All that follow, alignas as well.
@@ -307,7 +307,7 @@ void Parser::readAttributes(std::vector<AttributeTree> &out, uint32_t place, boo
       if (t == end)
         break;
       if (at(Tok::Ellipsis))
-        find(t, "attribute '" + std::string(textOf(*word)) + "' cannot be used as an attribute pack"), next();
+        complain(t, "attribute '" + std::string(textOf(*word)) + "' cannot be used as an attribute pack"), next();
     }
     if (!is_failed)
       t = end;
@@ -488,7 +488,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
   };
   // Of two words of a kind the first one counts.
   auto refuse_second = [&](const Token *at, const std::string &old) {
-    find(at, "cannot combine with previous '" + old + "' declaration specifier");
+    complain(at, "cannot combine with previous '" + old + "' declaration specifier");
   };
   const unsigned num_errors = u.diags.num_earlier;
   // What it defines has to be known.
@@ -523,7 +523,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
   size_t num_before = 0, num_behind = 0;
   auto refuse_list = [&] {
     if (list)
-      find(std::exchange(list, nullptr), "an attribute list cannot appear here");
+      complain(std::exchange(list, nullptr), "an attribute list cannot appear here");
   };
   for (bool goes_on = true; goes_on && !is_failed;) {
     if (is_single)
@@ -585,7 +585,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       break;
     case Tok::Friend:
       if (is_type_only || declarationScope()->kind != Scope::Class)
-        find(t, "'friend' used outside of class");
+        complain(t, "'friend' used outside of class");
       else
         s.is_friend = true;
       break;
@@ -807,7 +807,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       const Token *const name = t;
       type = parseTypeOfName(false);
       if (type && !is_type)
-        find(name, "missing 'typename' prior to dependent type name '" + wordsOf(*type) + "'");
+        complain(name, "missing 'typename' prior to dependent type name '" + wordsOf(*type) + "'");
       continue;
     }
     default:
@@ -824,21 +824,21 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       return !type && std::ranges::find(kinds, basic) != kinds.end();
     };
     if (sign && !is_one_of({Tok::Eof, Tok::Int, Tok::CharType, Tok::Int128, Tok::BitInt})) {
-      find(sign, "'" + specifierOf(type, basic) + "' cannot be signed or unsigned");
+      complain(sign, "'" + specifierOf(type, basic) + "' cannot be signed or unsigned");
       is_signed = is_unsigned = false;
     }
     if (width && !is_one_of({Tok::Eof, Tok::Int}) && !(num_long == 1 && is_one_of({Tok::Double}))) {
-      find(width, std::string("'") +
-                      (is_short        ? "short "
-                       : num_long == 1 ? "long "
-                                       : "long long ") +
-                      specifierOf(type, basic) + "' is invalid");
+      complain(width, std::string("'") +
+                          (is_short        ? "short "
+                           : num_long == 1 ? "long "
+                                           : "long long ") +
+                          specifierOf(type, basic) + "' is invalid");
       if (!declares(type))
         type = nullptr, basic = Tok::Int;
     }
     if (complex &&
         !is_one_of({Tok::Eof, Tok::Int, Tok::CharType, Tok::Float, Tok::Double, Tok::Float16, Tok::Float128})) {
-      find(complex, "'_Complex " + specifierOf(type, basic) + "' is invalid");
+      complain(complex, "'_Complex " + specifierOf(type, basic) + "' is invalid");
       is_complex = false;
     }
   }
@@ -940,7 +940,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       type = nullptr, quals = 0;
   }
   if (list && list->is(Tok::Alignas))
-    find(list, "'alignas' attribute cannot be applied to types");
+    complain(list, "'alignas' attribute cannot be applied to types");
   else if (list)
     checkPlaces(std::span(attributes).subspan(num_before, num_behind - num_before), AttributePlaces::OnType);
   type = qualified(type, quals, first);
@@ -973,7 +973,7 @@ TypeTree *Parser::parseAuto(NameTree *constraint) {
   if (at(Tok::Decltype)) {
     TypeTree *type = parseDecltype(true);
     if (type && type->kind != TypeTreeKind::Auto)
-      return find(t, "expected 'auto' or 'decltype(auto)' after concept name"), invalidType(first);
+      return complain(t, "expected 'auto' or 'decltype(auto)' after concept name"), invalidType(first);
     if (type)
       type->name = constraint;
     return type;
@@ -1239,7 +1239,7 @@ TypeTree *Parser::parsePointers(TypeTree *type, Declarator &d) {
       next();
       skip_attributes();
       if (const unsigned quals = parseQualifiers(&d.attributes) & ~QualType::Restrict; quals && lang.isCXX())
-        find(first, "'" + qualifiersOf(quals, 0) + "' qualifier may not be applied to a reference");
+        complain(first, "'" + qualifiersOf(quals, 0) + "' qualifier may not be applied to a reference");
       // Not that of a typedef.
       if (type && type == d.reference)
         d.second_reference = first;
@@ -1318,8 +1318,8 @@ bool Parser::parseDeclarator(TypeTree *type, Declarator &d, bool is_abstract_all
     return false;
   d.type = parseDirect(type, d, is_abstract_allowed);
   if (d.second_reference && !is_failed)
-    find(std::exchange(d.second_reference, nullptr),
-         (d.name ? quoted(d.name) : "type name") + " declared as a reference to a reference");
+    complain(std::exchange(d.second_reference, nullptr),
+             (d.name ? quoted(d.name) : "type name") + " declared as a reference to a reference");
   return !is_failed;
 }
 
@@ -1389,7 +1389,7 @@ TypeTree *Parser::parseSuffixes(TypeTree *type, Declarator &d, bool is_direct) {
   if (at(Tok::LBracket) && !peek().is(Tok::LBracket)) {
     type = parseArray(type, d.id && d.id->id ? d.id->extent.at + 1 : 0);
     if (at(Tok::Alignas) && lang.isCXX())
-      find(t, "'alignas' attribute cannot be applied to types");
+      complain(t, "'alignas' attribute cannot be applied to types");
     return type;
   }
   // Members and parameters have no value in parentheses, but a template argument can be bool(T::value).
@@ -1427,8 +1427,8 @@ TypeTree *Parser::parseArray(TypeTree *element, uint32_t declared) {
     else if (!at(Tok::RBracket) && !(bound = lang.isCXX() ? parseConditional() : parseAssignment()))
       return nullptr;
     if (static_at && !bound)
-      find(static_at, is_star ? "'static' may not be used with an unspecified variable length array size"
-                              : "'static' may not be used without an array size");
+      complain(static_at, is_star ? "'static' may not be used with an unspecified variable length array size"
+                                  : "'static' may not be used without an array size");
   }
   if (!expect(Tok::RBracket))
     return nullptr;

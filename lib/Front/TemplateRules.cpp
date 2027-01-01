@@ -237,7 +237,7 @@ void Parser::checkArgs(NameTree &n, unsigned num_in_front) {
   }
   auto wrong = [&](uint32_t at, std::string message) {
     n.mask |= HasError;
-    find(&tokens[base + at], std::move(message));
+    complain(&tokens[base + at], std::move(message));
   };
   auto wrong_number = [&](const char *number) {
     wrong(n.extent.at, "too " + std::string(number) + " template arguments for " + kindOf(*s) + " '" +

@@ -314,8 +314,6 @@ private:
   bool note(const Token *at, std::string message);
   // The same for what no later error follows from. A trial goes on, and reports it once it is kept.
   bool complain(const Token *at, std::string message);
-  // The same for what follows from no earlier error, but a trial finds it.
-  void find(const Token *at, std::string message);
   bool skipInvalidName(NameTree &n);
   ExprTree *invalidTree(const Token *first);
   TemplateParamTree *invalidTemplateParam(uint32_t index, const Token *name);

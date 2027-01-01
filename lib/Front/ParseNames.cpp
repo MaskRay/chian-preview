@@ -111,7 +111,7 @@ bool Parser::parseArg(ArgTree &a) {
   const bool is_auto = (part && part->kind == TypeTreeKind::Auto) || (param && param->kind == SymbolKind::TypeParam &&
                                                                       as<TemplateParamTree>(param->tree)->is_invented);
   if (is_auto) {
-    find(first, "'auto' not allowed in template argument");
+    complain(first, "'auto' not allowed in template argument");
     a.type = invalidType(first);
   }
   if (!a.tmpl && !a.type)
@@ -226,7 +226,7 @@ bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use, bool is_
   if (ClassTree *c = classTreeOf(r); c && !c->inner)
     u.readDefinitions(c);
   if (n.has_template_keyword && at(Tok::Tilde))
-    find(t - 1, "'template' keyword not permitted in destructor name");
+    complain(t - 1, "'template' keyword not permitted in destructor name");
   if (at(Tok::Operator)) {
     if (!parseOperator(n, use))
       return false;
@@ -431,7 +431,7 @@ NameTree *Parser::readName(NameUse use) {
       n->symbol = want == Want::Any ? lookupWord(word, found_in) : lookup(n->id, want, found_in), local = local_class;
     n->setIn(found_in, arena);
     if (n->symbol && is_ambiguous && (use != NameUse::Declarator || at(Tok::ColonColon))) {
-      find(word, ambiguity(*n->id));
+      complain(word, ambiguity(*n->id));
       n->symbol = arena.create<Symbol>(*n->symbol);
       n->symbol->kind = SymbolKind::Invalid;
     }
@@ -790,12 +790,13 @@ NameTree *Parser::parseConcept() {
   if (concept_.params.empty() || concept_.has_param_error)
     return n;
   if (concept_.params[0]->param_kind != SymbolKind::TypeParam) {
-    find(word, "concept named in type constraint is not a type concept");
+    complain(word, "concept named in type constraint is not a type concept");
     n->mask |= HasError;
   } else if (!n->has_args && concept_.params.size() > 1 && !concept_.params[1]->has_default &&
              !concept_.params[1]->is_pack) {
-    find(word, quoted(n->id) + " requires more than 1 template argument; provide the remaining arguments explicitly to "
-                               "use it here");
+    complain(word, quoted(n->id) +
+                       " requires more than 1 template argument; provide the remaining arguments explicitly to "
+                       "use it here");
     n->mask |= HasError;
   } else {
     checkArgs(*n, /*num_in_front=*/1);
@@ -836,7 +837,7 @@ TypeTree *Parser::parseTypeOfName(bool is_typename, NameUse use) {
     const ScopeRef r = n->scope() ? scopeOf(*n->scope()) : scopeOf(*n->scope_type(), base);
     const ClassTree *const own = as<ClassTree>(s->tree);
     if (r.kind == ScopeRef::Instance ? n->in() == r.cls : r.kind == ScopeRef::Tree && r.tree->symbol == own->symbol)
-      find(&tokens[base + n->extent.at], constructorAsType(*n->id, n->has_args));
+      complain(&tokens[base + n->extent.at], constructorAsType(*n->id, n->has_args));
   }
   // A template without arguments: they are deduced.
   const bool is_deduced =

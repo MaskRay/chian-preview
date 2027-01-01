@@ -669,7 +669,7 @@ ExprTree *Parser::parseNew(const Token *first, bool is_global) {
       if (!n->type || !expect(Tok::RParen))
         return nullptr;
       if (at(Tok::LBracket) && !peek().is(Tok::LBracket))
-        find(t, "expression cannot be followed by a postfix '[' operator; add parentheses");
+        complain(t, "expression cannot be followed by a postfix '[' operator; add parentheses");
     } else {
       n->type = parseTypeName(/*is_new=*/true);
       if (!n->type)
@@ -904,7 +904,7 @@ ExprTree *Parser::parseParenthesized() {
     next();
     // Also the parameters of a function, unless a body is around them.
     if (!body) {
-      find(first, "statement expression not allowed at file scope");
+      complain(first, "statement expression not allowed at file scope");
       if (is_failed)
         return nullptr;
       t = after(first);
@@ -1456,12 +1456,12 @@ ExprTree *Parser::parseRequires() {
       return nullptr;
     r->params = type.params;
     if (type.is_variadic)
-      find(t - 2, "varargs not allowed in requires expression");
+      complain(t - 2, "varargs not allowed in requires expression");
     for (const ParamTree *p : type.params) {
       if (p->is_object)
-        find(&tokens[base + p->extent.first], "a requires expression cannot have an explicit object parameter");
+        complain(&tokens[base + p->extent.first], "a requires expression cannot have an explicit object parameter");
       if (!p->init.empty())
-        find(&tokens[base + p->extent.at], "default arguments not allowed for parameters of a requires expression");
+        complain(&tokens[base + p->extent.at], "default arguments not allowed for parameters of a requires expression");
       refuseAuto(p->type, "requires expression parameter");
       mask |= p->type->mask;
     }
@@ -1483,8 +1483,8 @@ ExprTree *Parser::parseRequires() {
     if (q.type) {
     } else if (at(Tok::Requires)) {
       if (peek().is(Tok::LBrace) || (peek().is(Tok::LParen) && after(t + 1)->is(Tok::LBrace))) {
-        find(t, "requires expression in requirement body; did you intend to place it in a nested requirement? (add "
-                "another 'requires' before the expression)");
+        complain(t, "requires expression in requirement body; did you intend to place it in a nested requirement? (add "
+                    "another 'requires' before the expression)");
         q.value = parseExpression();
       } else {
         next();
@@ -1514,7 +1514,7 @@ ExprTree *Parser::parseRequires() {
     requirements.push_back(q);
   }
   if (!is_failed && requirements.empty())
-    find(t, "a requires expression must contain at least one requirement");
+    complain(t, "a requires expression must contain at least one requirement");
   if (!expect(Tok::RBrace))
     return nullptr;
   r->requirements = save(requirements);
@@ -1571,7 +1571,7 @@ ExprTree *Parser::parseLambda() {
 
   next();
   if ((at(Tok::Equal) || (at(Tok::Amp) && (peek().is(Tok::Comma) || peek().is(Tok::RBracket)))) && isOutside())
-    find(t, "non-local lambda expression cannot have a capture-default");
+    complain(t, "non-local lambda expression cannot have a capture-default");
   std::vector<CaptureTree> captures;
   Scope *own_scope = nullptr;
   bool is_first = true;
@@ -1601,7 +1601,7 @@ ExprTree *Parser::parseLambda() {
       next();
       c.extent = extent(start);
       if (std::ranges::any_of(captures, &CaptureTree::is_this))
-        find(start, "'this' can appear only once in a capture list");
+        complain(start, "'this' can appear only once in a capture list");
       else
         captures.push_back(c);
       continue;
@@ -1623,7 +1623,7 @@ ExprTree *Parser::parseLambda() {
         std::ranges::any_of(captures, [&](const CaptureTree &o) { return o.id() == word->ident; }) &&
         !(has_init && word->ident->name == "_");
     if (is_repeated)
-      find(word, quoted(word->ident) + " can appear only once in a capture list");
+      complain(word, quoted(word->ident) + " can appear only once in a capture list");
     if (has_init) {
       auto *v = declTree<VariableTree>(start, word, word->ident);
       const Token *const at_init = t;
@@ -1702,7 +1702,7 @@ ExprTree *Parser::parseLambda() {
       if (!parseTemplateParams(list))
         return nullptr;
       if (list.params.empty())
-        find(t - 1, "lambda template parameter list cannot be empty");
+        complain(t - 1, "lambda template parameter list cannot be empty");
       params.assign(list.params.begin(), list.params.end());
       for (const Token *p = t + 1; at(Tok::LParen) && !p->is(Tok::RParen) && !p->is(Tok::Eof); p = after(p))
         ;
@@ -1732,7 +1732,8 @@ ExprTree *Parser::parseLambda() {
       return nullptr;
     checkObjectIsFirst(f->params, "lambda");
     if (lang.standard < LangOptions::CXX14 && params.size() > num_written)
-      find(&tokens[base + params[num_written]->extent.first], "'auto' not allowed in lambda parameter before C++14");
+      complain(&tokens[base + params[num_written]->extent.first],
+               "'auto' not allowed in lambda parameter before C++14");
   }
   invented = nullptr;
   if (at(Tok::Attribute))
@@ -1759,7 +1760,8 @@ ExprTree *Parser::parseLambda() {
   if (accept(Tok::Requires) && !(type->requires_clause = parseConstraint()))
     return nullptr;
   if (type->requires_clause && !depth)
-    find(&tokens[base + type->requires_clause->extent.first], "non-templated function cannot have a requires clause");
+    complain(&tokens[base + type->requires_clause->extent.first],
+             "non-templated function cannot have a requires clause");
   checkPacks(type->requires_clause, "requires clause");
   if (is_failed)
     return nullptr;

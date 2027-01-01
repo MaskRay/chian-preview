@@ -158,7 +158,7 @@ void Parser::parseNamespace() {
     attribute = !attribute && at(Tok::Attribute) ? t : attribute;
     parseAttributes(attributes, AttributePlaces::OnNamespace, /*takes_lists=*/false);
     if (attribute && what)
-      find(attribute, std::string("attributes cannot be specified on ") + what);
+      complain(attribute, std::string("attributes cannot be specified on ") + what);
   };
   const uint32_t outer_visibility = open_visibility;
   bool has_visibility = false;
@@ -173,7 +173,7 @@ void Parser::parseNamespace() {
   if (is_alias && colons)
     return void(reject(colons, "namespace alias must be a single identifier"));
   if (is_inline && (is_alias || colons))
-    find(first, is_alias ? "namespace alias cannot be inline" : "nested namespace definition cannot be 'inline'");
+    complain(first, is_alias ? "namespace alias cannot be inline" : "nested namespace definition cannot be 'inline'");
   const Restore<Scope *> outer(scope, scope);
   if (is_alias) {
     // namespace A = B::C;
@@ -248,7 +248,7 @@ void Parser::parseNamespace() {
     const bool is_refused = other && other->kind != SymbolKind::Invalid &&
                             (other->kind != SymbolKind::Template || !declaresFunction(*other));
     if (is_refused)
-      find(word, "redefinition of " + quoted(name) + " as different kind of symbol");
+      complain(word, "redefinition of " + quoted(name) + " as different kind of symbol");
     if (!s) {
       Scope *members = arena.create<Scope>();
       members->kind = Scope::Namespace, members->parent = scope, members->is_inline = is_last_inline;
@@ -305,7 +305,7 @@ void Parser::parseNamespace() {
   }
   if (has_visibility) {
     if (const Token *const push = visibilities[open_visibility].pragma)
-      find(push, "#pragma visibility push with no matching #pragma visibility pop");
+      complain(push, "#pragma visibility push with no matching #pragma visibility pop");
     open_visibility = outer_visibility, visibility = visibilities[open_visibility].visibility;
   }
   if (u.references && !trial_depth && at(Tok::RBrace))
@@ -425,7 +425,7 @@ void Parser::parseUsing(std::vector<DeclTree *> *out, bool has_attributes, bool 
     std::vector<AttributeTree> attributes;
     parseAttributes(attributes, AttributePlaces::OnTypedef);
     if (has_attributes && at(Tok::Equal))
-      find(t, "misplaced attributes; expected attributes here");
+      complain(t, "misplaced attributes; expected attributes here");
     if (!expect(Tok::Equal))
       return;
     auto *d = declTree<TypedefTree>(first, word, word->ident);
@@ -765,7 +765,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     refuseSpecifiers(*s, is_condition ? SpecifierPlace::Condition : SpecifierPlace::TypeName);
   if (is_linked && s->storage != Storage::Typedef) {
     if (s->storage != Storage::None && s->storage != Storage::Extern)
-      find(storageOf(*s), "cannot combine with previous 'extern' declaration specifier");
+      complain(storageOf(*s), "cannot combine with previous 'extern' declaration specifier");
     s->storage = Storage::Extern;
   }
   DeclTree *const tag = tagOf(s->type);
@@ -787,7 +787,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     if (is_anonymous) {
       next();
       if (list && !lang.isCXX())
-        find(list, "an attribute list cannot appear here");
+        complain(list, "an attribute list cannot appear here");
       if (lang.isCXX() || declarationScope()->kind == Scope::Class)
         declareAnonymous(*s, *as<ClassTree>(tag), first, out);
       return;
@@ -807,7 +807,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     if (s->is_friend && !tag && !checkEmptyDeclaration(*s, nullptr))
       return;
     if (s->is_friend && !s->type && declarationScope()->kind == Scope::Class)
-      return find(&tokens[base + s->extent.first], "a type specifier is required for all declarations");
+      return void(complain(&tokens[base + s->extent.first], "a type specifier is required for all declarations"));
     if (const Tok key = s->type ? tokens[base + s->type->extent.first].kind : Tok::Eof;
         s->is_friend && !tag && !lists.empty() && key != Tok::Struct && key != Tok::Class && key != Tok::Union &&
         key != Tok::Enum && !(s->type && s->type->mask & HasError))
@@ -815,9 +815,9 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     if (!lang.isCXX() && !checkSpecifiersInC(*s, nullptr, first))
       return;
     if (const Scope::Kind in = declarationScope()->kind; list && in == Scope::Namespace && tag && lists.empty())
-      find(&tokens[base + tag->extent.first + 1], "misplaced attributes; expected attributes here");
+      complain(&tokens[base + tag->extent.first + 1], "misplaced attributes; expected attributes here");
     else if (list && (s->is_friend || in != Scope::Class || !lang.isCXX()))
-      find(list, "an attribute list cannot appear here");
+      complain(list, "an attribute list cannot appear here");
     if (s->is_friend) {
       auto *f = declTree<FriendTree>(first, first, nullptr);
       if (tag && tag->kind == DeclTreeKind::Class && as<ClassTree>(tag)->tmpl)
@@ -871,7 +871,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       if ((s->storage != Storage::None && s->storage != Storage::Extern) || s->is_thread || !lists.empty())
         return void(reject(&tokens[base + s->extent.first], "declarator requires an identifier"));
       if (lang.isCXX() && s->type && s->type->quals && !s->is_constexpr)
-        find(t, "anonymous bit-field cannot have qualifiers");
+        complain(t, "anonymous bit-field cannot have qualifiers");
       d.type = s->type, d.at = t;
     } else {
       // "auto" in the parameters makes a template, or adds to the parameters of one.
@@ -1071,7 +1071,7 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
         return;
       }
       if (list && s->is_friend && !f.is_definition)
-        find(list, "an attribute list cannot appear here");
+        complain(list, "an attribute list cannot appear here");
     } else {
       if (!s->type && d.function && d.type && d.id) {
         // A constructor, or a deduction guide: A(T) -> A<T>;
@@ -1159,7 +1159,8 @@ void Parser::declareAnonymous(Specifiers &s, ClassTree &c, const Token *first, s
   Scope *const place = declarationScope();
   const bool is_field = place->kind == Scope::Class;
   if (is_field && c.key == Tok::Union && s.storage != Storage::None)
-    find(storageOf(s), "anonymous union at class scope must not have a storage specifier"), s.storage = Storage::None;
+    complain(storageOf(s), "anonymous union at class scope must not have a storage specifier"),
+        s.storage = Storage::None;
   auto *v = arena.create<VariableTree>(is_field ? DeclTreeKind::Field : DeclTreeKind::Variable);
   v->extent = extent(first), v->base = base, v->depth = depth, v->is_templated = depth, v->scope = scope;
   v->setPack(pack, arena), v->visibility = visibility;
@@ -1250,8 +1251,8 @@ DeclTree *Parser::parseBindings(Specifiers &s, const Token *first, std::vector<A
   while (written->kind == TypeTreeKind::Qualified)
     written = written->element;
   if (written->kind == TypeTreeKind::Auto && written->name)
-    find(&tokens[base + written->name->extent.at],
-         "structured binding declaration cannot be declared with constrained 'auto'");
+    complain(&tokens[base + written->name->extent.at],
+             "structured binding declaration cannot be declared with constrained 'auto'");
   if (!expect(Tok::LBracket))
     return nullptr;
   std::vector<const Token *> words;
@@ -1950,7 +1951,7 @@ bool Parser::checkMayDefine(const Identifier *name, const char *place, const Tok
     return true;
   std::string message = (name ? quoted(name) : "'(unnamed)'") + " cannot be defined in " + place;
   if (trial_depth) {
-    find(at, std::move(message));
+    complain(at, std::move(message));
     return true;
   }
   return complain(at, std::move(message));
@@ -2076,7 +2077,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
   const bool is_final = is_final_at(t);
   if (is_final) {
     for (next(); at(Tok::Identifier); next())
-      find(t, "class already marked 'final'");
+      complain(t, "class already marked 'final'");
     refuseLists();
   }
   const bool is_definition = (at(Tok::LBrace) || (at(Tok::Colon) && !is_type_only)) && !(place_of && !*place_of);
@@ -2541,7 +2542,7 @@ void Parser::parseBases(ClassTree &c) {
     }
     refuseLists();
     if (at(Tok::Typename))
-      find(t, "'typename' is redundant; base classes are implicitly types");
+      complain(t, "'typename' is redundant; base classes are implicitly types");
     b.type = atDecltype()        ? parseDecltype()
              : at(Tok::Typename) ? (next(), parseTypeOfName(true))
                                  : parseTypeOfName(false, NameUse::Base);
@@ -2911,7 +2912,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   const bool is_definition = at(Tok::LBrace) && may_define;
   if (is_definition ? !checkMayDefine(name, place_of, word)
       : lang.isCXX() && name && underlying && (!at(Tok::Semi) || is_type_only || place_of) &&
-            !u.diags.sources.isSystem(word->loc)
+              !u.diags.sources.isSystem(word->loc)
           ? !complain(word, "non-defining declaration of enumeration with a fixed underlying type is only permitted as "
                             "a standalone declaration; missing list of enumerators?")
       : is_scoped && name && !underlying && (!at(Tok::Semi) || s.is_friend)
@@ -2926,7 +2927,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   if (!name && !is_definition)
     return underlying ? fail(t, "unnamed enumeration must be a definition") : expected("identifier or '{'");
   if (!name && is_scoped)
-    find(t, "scoped enumeration requires a name"), is_scoped = false;
+    complain(t, "scoped enumeration requires a name"), is_scoped = false;
   Identifier *key_name = tagName(name);
   // Of enum E; and enum E *p; without a declaration of E.
   auto forward = [&](bool was_noted) {
