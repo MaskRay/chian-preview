@@ -326,8 +326,8 @@ public:
   QualType withElement(QualType t, QualType element);
   // The function type `f` with another result and other parameters.
   QualType functionLike(QualType f, QualType result, std::span<const QualType> params);
-  // The function type `f` with the calling convention of attribute preserve_none.
   QualType withConvention(QualType f, CallConv convention);
+  QualType withNoReturn(QualType f);
   // The function type `f` with other properties that only C++ has.
   QualType method(QualType f, unsigned quals, unsigned ref_qualifier, bool is_noexcept);
   QualType withoutNoexcept(QualType t) {

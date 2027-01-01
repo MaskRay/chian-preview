@@ -1203,10 +1203,6 @@ bool Types::checkAlignas(const Cx &cx, const VariableTree &t, QualType type) {
   return checkAlignas(cx, a, type);
 }
 
-QualType Types::withNoReturn(QualType f) {
-  return f->is_noreturn ? f : u.types.function(f.element(), f.raw()->params, f->has_prototype, f->is_variadic, true);
-}
-
 // The attribute preserve_none or ms_abi applies to the outermost function: to f and the function that p points to in
 //   PN void (*f())();
 //   PN void (*p)();
@@ -1294,7 +1290,7 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
   if (a.is_noreturn && !u.options.lang.isCXX()) {
     const QualType f = type->isPointer() ? type.element() : type;
     if (f->isFunction())
-      return type->isPointer() ? u.types.pointerTo(withNoReturn(f)).with(type.quals()) : withNoReturn(f);
+      return type->isPointer() ? u.types.pointerTo(u.types.withNoReturn(f)).with(type.quals()) : u.types.withNoReturn(f);
   }
   return type;
 }

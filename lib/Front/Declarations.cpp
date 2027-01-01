@@ -748,7 +748,7 @@ bool Declarations::mergeType(Fn &f, const FunctionTree &t, const Env *env, Error
   if (!checkStatic(cx, f, t.is_static, loc))
     return false;
   // composite() keeps noreturn only if both have it; a function has it if one of its declarations does.
-  f.type = f.type->is_noreturn || type->is_noreturn ? u.type_trees.withNoReturn(composite) : composite;
+  f.type = f.type->is_noreturn || type->is_noreturn ? u.types.withNoReturn(composite) : composite;
   if (!t.is_definition)
     return true;
   f.params = u.arena.copy(std::span<Variable *const>(params));
@@ -1184,7 +1184,7 @@ bool Declarations::typed(Fn &f) {
       f.builtin = id;
       f.attrs.is_noreturn |= isNoReturn(Builtin(id));
       if (!u.options.lang.isCXX() && isNoReturn(Builtin(id)))
-        f.type = u.type_trees.withNoReturn(f.type);
+        f.type = u.types.withNoReturn(f.type);
       // "double ceil();" declares it with the parameters that are known, a definition has its own.
       if (!f.type->has_prototype && !t.is_definition)
         if (const QualType own = u.builtins.builtinType(builtinInfo(id));

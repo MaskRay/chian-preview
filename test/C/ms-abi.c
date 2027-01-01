@@ -37,6 +37,16 @@ int MS variadic(int n, ...);
 // CHECK: call win64cc i32 (...) @variadic(i32 1, double 0x3FF8000000000000, ptr %{{.*}}, i32 3)
 int call_variadic(struct { int a[3]; } *p) { return variadic(1, 1.5f, *p, (char)3); }
 
+// Other attributes keep the convention.
+// CHECK-LABEL: @call_noreturn(
+// CHECK: call win64cc void %
+void call_noreturn(void __attribute__((noreturn)) (MS *f)(void)) { f(); }
+void MS stop(int);
+__attribute__((noreturn)) void stop(int);
+// CHECK-LABEL: @call_stop(
+// CHECK: call win64cc void @stop(
+void call_stop(void) { stop(1); }
+
 #ifdef VARIADIC
 // VARIADIC: ms-abi.c: variadic function with the attribute 'ms_abi' is not supported yet
 int MS variadic(int n, ...) { return n; }

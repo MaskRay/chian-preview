@@ -741,7 +741,6 @@ struct Types : Part {
   bool checkPlaces(const Cx &cx, AttributeTrees attributes, uint32_t place);
   // Only those that say something of the name of a class or template, whose parameters are not known here.
   void tagsOf(const Cx &cx, AttributeTrees attributes, Attributes &a);
-  QualType withNoReturn(QualType f);
   QualType withConvention(QualType t, CallConv convention);
   QualType applyAttributes(const Cx &cx, QualType type, Attributes &a, SourceLoc loc);
   // C: "_Alignas" can not ask for less than the type has.

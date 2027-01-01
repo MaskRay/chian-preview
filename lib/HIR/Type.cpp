@@ -445,6 +445,15 @@ QualType TypeTable::withConvention(QualType f, CallConv convention) {
   return unique(p);
 }
 
+QualType TypeTable::withNoReturn(QualType f) {
+  if (f->is_noreturn)
+    return f;
+  Type p = *f.raw();
+  p.canonical = nullptr;
+  p.is_noreturn = true;
+  return unique(p);
+}
+
 QualType TypeTable::attributed(QualType t, uint32_t align, bool may_alias) {
   Type p;
   p.kind = TypeKind::Attributed;
