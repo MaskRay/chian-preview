@@ -209,7 +209,7 @@ static bool isSource(std::string_view file) {
 // Whether the chain would drop or ignore what `arg` asks for.
 static bool isClangOnly(std::string_view arg) {
   // The objects from C say so without it, and clang assembles the other sources.
-  if (arg == "-Wa,--noexecstack")
+  if (isOneOf(arg, {"-Wa,--noexecstack", "-mcmodel=small"}))
     return false;
   return startsWithOneOf(arg, {"-fsanitize",
                                "-flto",
@@ -379,8 +379,8 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     char level = arg.size() == 2 ? '1' : arg[2];
     opt_level = level == '0' ? '0' : level == '1' || level == 'g' ? '1' : '2';
     is_small = level == 's' || level == 'z';
-  } else if (isOneOf(arg, {"-fvectorize", "-fno-vectorize"})) {
-    vectorize = arg == "-fvectorize";
+  } else if (isOneOf(arg, {"-fvectorize", "-fno-vectorize", "-ftree-vectorize", "-fno-tree-vectorize"})) {
+    vectorize = !arg.starts_with("-fno-");
   } else if (isOneOf(arg, {"-ffunction-sections", "-fno-function-sections"})) {
     backend.object.function_sections = arg == "-ffunction-sections";
   } else if (isOneOf(arg, {"-fdata-sections", "-fno-data-sections"})) {

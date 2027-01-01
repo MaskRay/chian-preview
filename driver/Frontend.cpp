@@ -104,7 +104,9 @@ static bool isIgnored(std::string_view arg) {
                             "-fmacro-backtrace-limit=",
                             "-fconstexpr-backtrace-limit=",
                             "-fcaret-diagnostics-max-lines=",
-                            "-fspell-checking-limit="}))
+                            "-fspell-checking-limit=",
+                            "-finline-limit=",
+                            "-fmax-errors="}))
     return true;
   static constexpr std::string_view names[] = {
       "-c",
@@ -170,7 +172,6 @@ static bool isIgnored(std::string_view arg) {
       "-fcf-protection=return",
       "-fcf-protection=none",
       "-fno-ident",
-      "-fexpensive-optimizations",
       "-fno-ipa-cp",
       "-fno-trapping-math",
       "-fno-math-errno",
@@ -201,7 +202,31 @@ static bool isIgnored(std::string_view arg) {
       "-fno-stack-check",
       "-fno-stack-clash-protection",
       "-fno-unsafe-math-optimizations",
-      "-fplt",
+      "-falign-functions",
+      "-fassume-sane-operator-new",
+      "-fcoroutines",
+      "-fdollars-in-identifiers",
+      "-ffor-scope",
+      "-fhosted",
+      "-fident",
+      "-fjump-tables",
+      "-fno-check-new",
+      "-fno-delayed-template-parsing",
+      "-fno-gnu89-inline",
+      "-fno-implicit-modules",
+      "-fno-modules",
+      "-fno-profile-generate",
+      "-fno-profile-use",
+      "-fno-split-stack",
+      "-fno-unsigned-char",
+      "-foperator-names",
+      "-fsigned-bitfields",
+      "-fuse-cxa-atexit",
+      "-integrated-as",
+      "-mcmodel=small",
+      "-mfpmath=sse",
+      "-mharden-sls=none",
+      "-mno-retpoline",
       "-fsigned-zeros",
       "-fstrict-overflow",
       "-fno-strict-overflow",
@@ -219,7 +244,6 @@ static bool isIgnored(std::string_view arg) {
       "-fno-inline",
       "-fno-vectorize",
       "-fvectorize",
-      "-fno-slp-vectorize",
       "-fintegrated-as",
       "-fgnu89-inline",
       "-ffp-contract=off",
@@ -227,7 +251,21 @@ static bool isIgnored(std::string_view arg) {
       "-nostdinc",
       "-nostdinc++",
   };
-  return std::find(std::begin(names), std::end(names), arg) != std::end(names);
+  if (std::ranges::find(names, arg) != std::end(names))
+    return true;
+  // -fNAME and -fno-NAME, which clang ignores, too, or which only permit something.
+  static constexpr std::string_view flags =
+      " align-jumps align-labels align-loops branch-count-reg caller-saves defer-pop "
+      "eliminate-unused-debug-types expensive-optimizations fat-lto-objects gcse gcse-after-reload gcse-las gcse-sm "
+      "inline-functions ivopts limit-debug-info merge-constants modulo-sched peel-loops permissive plt "
+      "prefetch-loop-arrays rename-registers reorder-blocks schedule-insns schedule-insns2 "
+      "show-column slp-vectorize standalone-debug strength-reduce strict-enums tracer tree-dce tree-slp-vectorize "
+      "tree-ter tree-vectorize tree-vrp unit-at-a-time unroll-all-loops unswitch-loops var-tracking vect-cost-model "
+      "verbose-asm web ";
+  if (!arg.starts_with("-f"))
+    return false;
+  arg.remove_prefix(arg.starts_with("-fno-") ? 5 : 2);
+  return arg.find(' ') == arg.npos && flags.find(" " + std::string(arg) + " ") != flags.npos;
 }
 
 static void addDirectories(const char *list, std::vector<IncludeDirectory> &dirs, bool is_system = true) {
