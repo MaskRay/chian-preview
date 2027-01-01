@@ -31,6 +31,11 @@ static_assert(Bits<5>{~0ul}.count() == 5 && Bits<64>{~0ul}.count() == 64);
 static_assert(same<__make_unsigned(_BitInt(7)), unsigned _BitInt(7)>);
 static_assert(__is_integral(_BitInt(7)) && __is_signed(_BitInt(7)) && !__is_signed(unsigned _BitInt(7)));
 static_assert(!__has_unique_object_representations(_BitInt(7)) && __has_unique_object_representations(_BitInt(8)));
+struct NarrowBits { _BitInt(7) i : 7; _BitInt(7) j : 1; };
+struct WideBits { _BitInt(7) i : 8; };
+union WideMember { _BitInt(7) i : 8; };
+static_assert(__has_unique_object_representations(NarrowBits) && !__has_unique_object_representations(WideBits));
+static_assert(!__has_unique_object_representations(WideMember));
 static_assert(same<decltype(5__wb), _BitInt(4)>);
 
 template <class T> concept HasBitInt = requires { typename Width<unsigned _BitInt(sizeof(T) - 1)>; };

@@ -297,10 +297,15 @@ static uint64_t uniqueBits(QualType t, bool needs_copy) {
   for (const Field *f : r.fields) {
     if (Classes::isUnnamedBitField(*f) || (f->is_no_unique_address && f->type->isRecord() && f->type->record->is_empty))
       continue;
-    const uint64_t own = f->type->isReference() ? 64 : uniqueBits(f->type, needs_copy);
-    if (own == ~0ull || (r.is_union && (f->is_bit_field ? f->bit_width : own) != 8 * r.size))
+    uint64_t own = f->type->isReference() ? 64 : uniqueBits(f->type, needs_copy);
+    if (own == ~0ull)
+      return own;
+    // The last bit of `_BitInt(7) i : 8` is padding.
+    if (f->is_bit_field)
+      own = std::min<uint64_t>(own, f->bit_width);
+    if (r.is_union && own != 8 * r.size)
       return ~0ull;
-    bits = (r.is_union ? 0 : bits) + (f->is_bit_field ? f->bit_width : own);
+    bits = (r.is_union ? 0 : bits) + own;
   }
   return bits;
 }
