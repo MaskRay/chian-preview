@@ -83,3 +83,18 @@ struct Both : P<0>, P<1> { void g() override { P<0>::f(), P<1>::f(), this->P<0>:
 struct V { protected: V(int); };
 struct V1 : virtual V { V1() : V(1) {} };
 struct V2 : V1 { V2() : V(2) {} };
+
+// A protected base makes its public members protected, so they need an object of the class that uses them, too.
+namespace protected_bases {
+struct A { int i; int f(); static int s; };
+struct B : protected A {};
+struct C : B {
+  int g(C *c) { return c->i + c->f() + c->B::i; }
+  int h(B *b) { return b->s; }
+  int i1(B *b) { return b->i; } // expected-error {{'i' is a protected member of}}
+  int i2(B *b) { return b->f(); } // expected-error {{'f' is a protected member of}}
+  friend int i3(B *b) { return b->i; } // expected-error {{'i' is a protected member of}}
+  int A::*i4() { return &B::i; } // expected-error {{'i' is a protected member of}}
+  int A::*i5() { return &C::i; }
+};
+} // namespace protected_bases

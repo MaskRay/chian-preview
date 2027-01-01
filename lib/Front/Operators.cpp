@@ -636,7 +636,7 @@ bool Operators::mayUseMember(const Cx &cx, const Record &r, const Decl &d, const
       continue;
     std::optional<Access> inner;
     if (mayUseMember(cx, *b.record, d, owner, object, inner) &&
-        (b.access == Access::Public || mayAccess(cx, r, b.access)))
+        (b.access == Access::Public || mayAccess(cx, r, b.access, object)))
       return true;
     if (inner && *inner != Access::Private)
       access = std::max(b.access, *inner);
