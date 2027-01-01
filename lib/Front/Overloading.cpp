@@ -1286,7 +1286,7 @@ bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
   return a && b && u.decls.isSameFunction(*a, as<Fn>(f)->env, *b, as<Fn>(g)->env);
 }
 
-void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out) {
+void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using) {
   auto parent_of = [](const Decl *d) -> const Record * {
     if (d->kind == DeclKind::Function)
       return as<Function>(d)->parent;
@@ -1308,7 +1308,8 @@ void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Dec
       continue;
     const auto *f = d->kind == DeclKind::Function ? as<Function>(d) : nullptr;
     // Namespaces do not tell functions of C apart.
-    auto is_same = [&](const Decl *o) {
+    auto is_same = [&](Decl *other) {
+      const Decl *const o = targetOf(other);
       return o == d || (f && f->is_extern_c && o->kind == DeclKind::Function && as<Function>(o)->is_extern_c &&
                         signatureOf(*o) && signatureOf(*d) && isSame(o->type, d->type));
     };
@@ -1321,7 +1322,7 @@ void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Dec
              hidesInherited(*o, *d);
     };
     if (std::ranges::none_of(out, is_same) && (is_conversion(d) || std::ranges::none_of(found, hides)))
-      out.push_back(d);
+      out.push_back(keeps_using ? named : d);
   }
 }
 
@@ -1729,6 +1730,10 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
   if (object == NodeId::None || candidates.size() - first < 2)
     return;
   const Record *derived = nullptr;
+  // All candidates can be members of a base class that a using-declaration names in `derived`.
+  for (const Decl *d : found)
+    if (d->kind == DeclKind::Using && d->scope && d->scope->kind == DeclScope::Class)
+      derived = as<Record>(d->scope->owner);
   for (size_t i = first; i != candidates.size(); ++i)
     if (const Record *r = candidates[i].function->parent; r && (!derived || isDerivedFrom(*r, *derived)))
       derived = r;

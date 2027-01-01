@@ -1676,7 +1676,7 @@ NodeId Operators::assignCXX(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
     SmallVector<Decl *> all, found;
     if (!u.nodes.requireComplete(cx, type, loc) || !findOperator(u, cx, *type->record, "operator=", all, loc))
       return Bad;
-    u.overloading.collectOverloads(all, found);
+    u.overloading.collectOverloads(all, found, /*keeps_using=*/true);
     Function *f = u.overloading.resolve(cx, found, a, {&b, 1}, {}, false, "operator=", loc);
     if (!f)
       return Bad;

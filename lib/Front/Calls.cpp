@@ -323,7 +323,7 @@ NodeId Operators::callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &ar
       return Bad;
     SmallVector<Candidate> candidates;
     SmallVector<Decl *> visible;
-    u.overloading.collectOverloads(found, visible);
+    u.overloading.collectOverloads(found, visible, /*keeps_using=*/true);
     u.overloading.addCandidates(cx, visible, callee, args, {}, false, candidates);
     const bool has_surrogate = u.overloading.addSurrogates(cx, callee, args, candidates);
     if (cx.failed())
@@ -388,7 +388,7 @@ NodeId Operators::callCXX(const Cx &cx, NodeId callee, SmallVector<NodeId> &args
     return callValue(cx, callee, args, loc);
   const Overloads o = u.overloads[uint32_t(n.b)];
   SmallVector<Decl *> found;
-  u.overloading.collectOverloads(o.decls, found);
+  u.overloading.collectOverloads(o.decls, found, /*keeps_using=*/true);
   const bool is_member = !found.empty() && found[0]->scope && found[0]->scope->kind == DeclScope::Class;
   if (!(n.extra & (Qualified | Parenthesized | AddressTaken)) && !is_member && o.name) {
     SmallVector<Decl *> by_args;
@@ -396,7 +396,7 @@ NodeId Operators::callCXX(const Cx &cx, NodeId callee, SmallVector<NodeId> &args
     if (cx.failed())
       return Bad;
     for (Decl *d : by_args)
-      if (std::ranges::find(found, targetOf(d)) == found.end())
+      if (std::ranges::find(found, targetOf(d), [](Decl *o) { return targetOf(o); }) == found.end())
         found.push_back(targetOf(d));
   }
   if (found.empty())

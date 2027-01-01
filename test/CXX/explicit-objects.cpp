@@ -126,7 +126,34 @@ void testOrdered() {
   int (*f)(Ordered &) = &Ordered::f, (*g)(Ordered &) = &Ordered::g, (*rvalue)(Ordered &&) = &Ordered::f;
   printf("%d %d %d\n", f(o), g(o), rvalue(Ordered()));
 }
+// For functions that a using-declaration names, the implicit object parameter has the type of the class with the
+// using-declaration, so it takes the object as well as a deduced explicit one, and the function is no template.
+struct Named {
+  template <class T> int f(this T, int) { return 1; }
+  int f(int) const { return 2; }
+  template <class T> int operator()(this T &, int) { return 1; }
+  int operator()(int) { return 2; }
+  template <class T> int operator=(this T, int) { return 1; }
+  int operator=(int) const { return 2; }
+};
+struct Naming : Named {
+  using Named::f, Named::operator(), Named::operator=;
+  int inside() {
+    return f(1) * 10 + [this] { return f(1); }();
+  }
+};
+struct NotNaming : Named {};
+struct Further : Naming {};
+void testUsing() {
+  Naming n;
+  NotNaming o;
+  Further p;
+  printf("%d %d %d\n", n.f(1), o.f(1), p.f(1));
+  printf("%d %d %d\n", n(1), o(1), p(1));
+  printf("%d %d %d\n", n = 1, n.Naming::f(1), n.inside());
+}
 int main() {
+  testUsing();
   testOrdered();
   operators(), special_members(), conversions(), mixed();
   SHOW(InLambdas{4}.all());
