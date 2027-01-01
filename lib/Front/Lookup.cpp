@@ -676,15 +676,14 @@ void Lookup::completeWithoutMember(Class &c) {
     u.decls.completeUnlessTyping(c);
 }
 
-Decl *Lookup::findType(const Cx &cx, const NameTree &n) {
+Decl *Lookup::findType(const Cx &cx, const NameTree &n, QualType scope) {
   Decl *d = nullptr;
   if (isBound(cx, n)) {
     d = entityOf(cx, *n.symbol, n.in());
   } else {
-    QualType type;
-    if (!scopeType(cx, n, type) || !type)
+    if (!scope && (!scopeType(cx, n, scope) || !scope))
       return nullptr;
-    Class *c = type->isRecord() ? as<Class>(type->record) : openClassIn(cx, type);
+    Class *c = scope->isRecord() ? as<Class>(scope->record) : openClassIn(cx, scope);
     if (!c)
       return nullptr;
     const Place p = placeOf(cx, *c, n.id, true, cx.loc(n.extent), n.has_args);

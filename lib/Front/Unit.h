@@ -678,7 +678,8 @@ struct Lookup : Part {
   DeclScope *scopeOf(const Scope *s);
   // Returns the type, or the class or alias template, that the name stands for. Null if there is none or after an
   // error.
-  Decl *findType(const Cx &cx, const NameTree &n);
+  // `scope`: what scopeType() returns for `n`, or null if the caller has not asked for it.
+  Decl *findType(const Cx &cx, const NameTree &n, QualType scope = {});
   // Returns the class that `s` is a member of.
   Class *classOfMember(const Cx &cx, const Symbol &s, Class *in);
   // The class that has a member of some name, and the symbol of the member, which is null for an implicit one.

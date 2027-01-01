@@ -39,3 +39,9 @@ template <int N> struct V {
 #define VALUE(x) V<V<V<V<x>::v>::v>::v>::v
 template <int N> constexpr int value() { return VALUE(VALUE(VALUE(VALUE(VALUE(VALUE(VALUE(VALUE(N)))))))); }
 static_assert(value<7>() == 7);
+template <class T> struct Id {
+  using type = T;
+};
+#define TYPE(x) typename Id<typename Id<typename Id<typename Id<x>::type>::type>::type>::type
+template <class T> TYPE(TYPE(TYPE(TYPE(TYPE(TYPE(TYPE(TYPE(T)))))))) same(T);
+static_assert(__is_same(decltype(same(1L)), long));

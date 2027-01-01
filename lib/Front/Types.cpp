@@ -107,7 +107,7 @@ QualType Types::ofName(const Cx &cx, const NameTree &n) {
       if (QualType around; (is_member || o->has_args) && !u.lookup.scopeType(cx, n, around))
         return {};
     }
-    d = u.lookup.findType(cx, n);
+    d = u.lookup.findType(cx, n, scope);
     if (!d && !cx.failed() && open && Lookup::hasOpenBase(*open))
       return of_instance();
     if (!d && u.isBroken(n.id))
