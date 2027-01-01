@@ -1836,7 +1836,17 @@ struct X {
 int t() { return ((X())++ ++).v; }
 }
 
+namespace templates_found_by_arguments {
+namespace N {
+struct Q {};
+template <class T> int f(Q) { return sizeof(T); }
+}
+N::Q q;
+int i(f<int>(q));
+}
+
 int main() {
+  CHECK(templates_found_by_arguments::i == 4);
   CHECK(increments_in_parentheses::t() == 20);
   CHECK(packs_from_earlier_arguments::t() == 2133);
   CHECK(defaults_of_member_templates::t() == 4411);
