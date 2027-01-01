@@ -141,10 +141,13 @@ Operation *foldX86Operand(Operation &op, unsigned index, const ConstantAddress &
       fresh.props[spec.field] = op.props[reg_form.findMCOperand(spec.mc_operand)->field];
     }
   }
+  // The register form has a state, as its last operand and result, if it must stay in order with accesses to the
+  // floating-point environment.
+  const bool is_ordered = op.results.back()->type.isState();
   unsigned next_source = 0;
   for (const OperandSpec *spec : specsByIndex(memory, isRead)) {
     if (spec->kind == OperandSpec::ReadState) {
-      fresh.addOperand(Constraint::state(), &state);
+      fresh.addOperand(Constraint::state(), is_ordered ? op.operands.back()->get() : &state);
       continue;
     }
     const OperandSpec *source;
@@ -164,11 +167,12 @@ Operation *foldX86Operand(Operation &op, unsigned index, const ConstantAddress &
       specsByIndex(reg_form, [](OperandSpec::KindTy kind) { return kind == OperandSpec::WriteRegister; });
   unsigned next_result = 0;
   for (const OperandSpec *spec : specsByIndex(memory, isWrite)) {
-    if (spec->kind != OperandSpec::WriteRegister) {
+    const bool is_state = spec->kind != OperandSpec::WriteRegister;
+    if (is_state && !is_ordered) {
       fresh.addResult(Constraint::state());
       continue;
     }
-    Value *result = op.results[old_results[next_result++]->index];
+    Value *result = is_state ? op.results.back() : op.results[old_results[next_result++]->index];
     result->owner = &fresh;
     result->number = fresh.results.size();
     fresh.results.push_back(f.alloc, result);

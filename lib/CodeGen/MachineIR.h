@@ -130,6 +130,8 @@ struct MFunction : EHTables {
   // The symbol of the function if it calls itself, or ~0.
   uint32_t recursive_symbol = ~0u;
   bool has_calls = false, has_dynamic_stack = false, has_tail_calls = false, is_vararg = false;
+  // Calls a function of <fenv.h>, or has inline assembly that names the register of the rounding mode.
+  bool accesses_float_environment = false;
 
   std::span<const MOperand> operandsOf(const MInst &i) const { return operands.slice(i.first_operand, i.num_operands); }
   std::span<const uint32_t> instsOf(const MBlock &b) const { return order.slice(b.first, b.num_insts); }

@@ -349,6 +349,22 @@ void MIRBuilder::buildCopy(std::span<const MOperand> operands) {
   define(to, *v);
 }
 
+// Whether the result may depend on the rounding mode: an operation with a source and a result in registers, one of them
+// for floating-point numbers. Comparisons write flags, and do not round.
+bool MIRBuilder::isRounded(const OperationName &name) const {
+  const RegUnits float_registers = getClassUnits(classNumber(RegClass::VR128));
+  bool reads = false, writes = false, is_float = false;
+  for (const OperandSpec &spec : name.specs) {
+    if (spec.kind != OperandSpec::ReadRegister && spec.kind != OperandSpec::WriteRegister)
+      continue;
+    if (spec.is_fixed_reg)
+      return false;
+    (spec.kind == OperandSpec::ReadRegister ? reads : writes) = true;
+    is_float |= getClassUnits(spec.reg_or_class).intersects(float_registers);
+  }
+  return reads && writes && is_float;
+}
+
 Operation &MIRBuilder::buildInstruction(const MInst &i, MOpcode opc) {
   const OperationName &name = getOperation(opc);
   std::span<const MOperand> operands = in.operandsOf(i);
@@ -370,8 +386,9 @@ Operation &MIRBuilder::buildInstruction(const MInst &i, MOpcode opc) {
       mode = address(*mem, base, index, in_frame);
     }
   }
+  const bool is_rounded = in.accesses_float_environment && isRounded(name);
   // Volatile and atomic loads are ordered like stores.
-  bool is_ordered = false, is_constant = mem && mem->is_invariant;
+  bool is_ordered = false, is_constant = mem && mem->is_invariant && !is_rounded;
   if (name.findSpec(OperandSpec::AntiDependencyState)) {
     is_ordered = !mem || mem->is_volatile;
     state = is_ordered ? &orderedState() : !is_constant ? effect : in_frame ? &frameState() : &arbitraryState();
@@ -400,6 +417,10 @@ Operation &MIRBuilder::buildInstruction(const MInst &i, MOpcode opc) {
       op.addOperand(Constraint::fixedReg(physReg(x.index), subRegOf(x.sub)), phys[physReg(x.index)]);
   if (in_frame || is_call)
     op.addOperand(Constraint::state(), &frameState());
+  if (is_rounded && !state) {
+    op.addOperand(Constraint::state(), effect);
+    loads.push_back(&op.addResult(Constraint::state()));
+  }
   append(op);
 
   if (is_call) {

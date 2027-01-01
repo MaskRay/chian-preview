@@ -85,6 +85,7 @@ protected:
   void buildCopy(std::span<const MOperand> operands);
   bool isStack(const MOperand &x) const { return x.index < first_virtual && physReg(x.index) == traits.stack; }
   void copyStackPointer(std::span<const MOperand> operands);
+  bool isRounded(const OperationName &name) const;
   // `opc`: in place of that of `i`.
   Operation &buildInstruction(const MInst &i, MOpcode opc);
   Operation &buildInstruction(const MInst &i) { return buildInstruction(i, i.opc); }

@@ -22,6 +22,23 @@ PartTy InstructionSelector::scalarTy(OpId v) {
   return i64;
 }
 
+// Whether the call is one of a function of <fenv.h>, or is inline assembly that names MXCSR, FPCR or FPSR.
+static bool accessesFloatEnvironment(const Func &f, const ModuleInfo &m, OpId op) {
+  const CallInfo &call = m.calls[f[op].extra];
+  if (call.kind == Intrinsic::InlineAsm && call.assembly != ~0u) {
+    const std::string_view text = m.assembly[call.assembly].text;
+    return text.find("mxcsr") != text.npos || text.find("fpcr") != text.npos || text.find("fpsr") != text.npos;
+  }
+  const Op &callee = f[f.operands(op).back()];
+  if (call.kind != Intrinsic::None || callee.opc != Opcode::ConstSymbol)
+    return false;
+  const std::string_view name = m.symbols[callee.extra].name;
+  return name.starts_with("fe") &&
+         (name == "fesetround" || name == "fegetround" || name == "fesetenv" || name == "fegetenv" ||
+          name == "feholdexcept" || name == "feupdateenv" || name == "feclearexcept" || name == "fetestexcept" ||
+          name == "feraiseexcept" || name == "fegetexceptflag" || name == "fesetexceptflag");
+}
+
 RegClass InstructionSelector::classOf(PartTy ty) const {
   if (ty.is_fp)
     return ty.size == 4 ? RegClass::FR32 : ty.size == 8 ? RegClass::FR64 : RegClass::VR128;
@@ -795,9 +812,13 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
     for (OpId op : f->ops(b)) {
       const Op &def = (*f)[op];
       has_freeze |= def.opc == Opcode::Freeze;
-      // A stack slot could get another value before the second return.
-      if (def.opc == Opcode::Call && m.calls[def.extra].returns_twice)
-        return "call that returns twice";
+      if (def.opc == Opcode::Call) {
+        const CallInfo &call = m.calls[def.extra];
+        // A stack slot could get another value before the second return.
+        if (call.returns_twice)
+          return "call that returns twice";
+        out->accesses_float_environment |= accessesFloatEnvironment(*f, m, op);
+      }
       out->has_dynamic_stack |= def.opc == Opcode::Call
                                     ? m.calls[def.extra].kind == Intrinsic::StackRestore
                                     : def.opc == Opcode::Alloca && (b != BlockId(0) || isDynamicAlloca(op));

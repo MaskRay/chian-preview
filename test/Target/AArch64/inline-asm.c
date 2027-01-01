@@ -168,4 +168,15 @@ long operands(char *p) {
           : "=&r"(r) : "Q"(*(char (*)[8])p), "rZ"(0L), "I"(4095) : "d8", "lr");
   return r;
 }
+// Arithmetic stays between the changes of the rounding mode.
+// CHECK-LABEL: <_rounded>:
+// CHECK:      msr FPCR,
+// CHECK:      fdiv
+// CHECK:      msr FPCR,
+double rounded(double a, double b) {
+  __asm__ volatile("msr fpcr, %0" : : "r"(0x400000l));
+  const double result = a / b;
+  __asm__ volatile("msr fpcr, %0" : : "r"(0l));
+  return result;
+}
 #endif
