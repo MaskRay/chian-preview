@@ -157,3 +157,13 @@ int main() {
   written6(1, &i), written7(1, &i), Written<int, 2>().f(1, &i, &i);
   deduced1(1, nullptr, nullptr, Deduced<int>(1)), deduced2(1, nullptr, nullptr);
 }
+
+// The qualifiers of a class are not in the names of its members.
+struct Scope { using x = int; template <class> struct y {}; };
+template <class T> using Const = const T;
+template <class T> void qualified1(typename Const<T>::x) {}
+template <class T> void qualified2(typename Const<T>::template y<int>) {}
+template <class T> void qualified3(T (*)[sizeof(typename Const<T>::x)]) {}
+template void qualified1<Scope>(int);
+template void qualified2<Scope>(Scope::y<int>);
+template void qualified3<Scope>(Scope (*)[4]);

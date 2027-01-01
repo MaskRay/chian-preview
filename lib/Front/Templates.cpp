@@ -1187,7 +1187,7 @@ bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p,
       if (!type)
         return false;
       if (type->is_dependent) {
-        const QualType name = u.types.dependentName(type, n.id, {});
+        const QualType name = u.types.dependentName(type.unqualified(), n.id, {});
         // X<T>::template type, or X<T>::type for such a parameter.
         if (n.has_template_keyword || (p && p->kind == TemplateParam::Template)) {
           a = TemplateArg::ofTemplate(&dependentTemplate(name));

@@ -97,7 +97,7 @@ QualType Types::ofName(const Cx &cx, const NameTree &n) {
     auto of_instance = [&] {
       ArgList args;
       return n.has_args && !u.templates.argsOf(cx, n.args(), args) ? QualType()
-                                                                   : u.types.dependentName(scope, n.id, args);
+                                                                   : u.types.dependentName(scope.unqualified(), n.id, args);
     };
     if (scope && scope->is_dependent && !open)
       return of_instance();
