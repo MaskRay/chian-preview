@@ -55,7 +55,8 @@ bool TemplateArg::operator==(const TemplateArg &other) const {
   case Pack:
     return std::equal(pack, pack + count, other.pack);
   case Tokens:
-    return text == other.text;
+    // The text of the name of a parameter is its level and position, which "int N" and "size_t N" share.
+    return text == other.text && (!type || !other.type || type->canonical == other.type->canonical);
   case Template:
     return decl == other.decl && value == other.value;
   default:

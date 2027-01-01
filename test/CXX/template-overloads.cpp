@@ -103,4 +103,20 @@ void run() {
   printf("%d %d %d %d\n", g<variable>(), g<2>(), h<twice>(), dependent(r));
 }
 }
-int main() { printf("%d\n", c1::run()); references::run(); }
+// An array bound or an argument that is only the name of a parameter has its type, which says what can be deduced from
+// it. The first "char[N]" does not give it to the second.
+namespace bound_types {
+template <class T> struct Sized {};
+template <unsigned long N> struct Sized<char[N]> {};
+Sized<char[2]> sized;
+template <class T> struct Name { static const int v = 0; };
+template <int N> struct Name<char[N]> { static const int v = 1; };
+template <class T, int N> struct Name<T[N]> { static const int v = 2; };
+template <auto V> struct Value {};
+template <unsigned long N> void take(Value<N>) {}
+template <class T> struct Which { static const int v = 0; };
+template <int N> struct Which<Value<N>> { static const int v = 3; };
+template <auto N> struct Which<Value<N>> { static const int v = 4; };
+void run() { take(Value<2ul>()); printf("%d %d\n", Name<char[3]>::v, Which<Value<3>>::v); }
+}
+int main() { printf("%d\n", c1::run()); references::run(); bound_types::run(); }
