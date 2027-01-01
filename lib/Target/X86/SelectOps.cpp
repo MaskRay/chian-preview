@@ -1025,12 +1025,16 @@ void X86InstructionSelector::selectSelect(OpId op) {
       Cond c = condition(cond);
       return setCC(result(op), *ct ? c : invert(c));
     }
-    // The other operand may be poison if it is not chosen, but it is 0 or 1.
     MReg c = reg(cond), r = result(op);
     if (ce && !*ce)
       return emit(alu(AluOp::AND, RR, 1), {definition(r), use(c), use(reg(t))});
-    if (ct && *ct)
-      return emit(alu(AluOp::OR, RR, 1), {definition(r), use(c), use(reg(e))});
+    if (ct && *ct) {
+      // If `e` is not chosen, it may be poison.
+      MReg other = reg(e);
+      if (!isZeroOrOne(e))
+        other = make(RegClass::GR8, alu(AluOp::AND, RI, 1), {use(other), imm(1)});
+      return emit(alu(AluOp::OR, RR, 1), {definition(r), use(c), use(other)});
+    }
     MReg a = extend(t, false), b = extend(e, false);
     emit(MOpcode::TEST8rr, {use(c), use(c)});
     MReg x = make(RegClass::GR32, MOpcode::CMOV32rr, {use(b), use(a), imm(uint8_t(CC::NE))});
@@ -2033,7 +2037,9 @@ void X86InstructionSelector::selectOp(OpId op) {
     for (unsigned p = 0; p != ty.num_parts && !ty.in_memory; ++p) {
       MReg r = result(op, p);
       RegClass c = classOf(r);
-      if (!is_undef)
+      if (!is_undef && ty.parts[p].bits == 1 && !isZeroOrOne(v))
+        emit(alu(AluOp::AND, RI, 1), {definition(r), use(reg(v)), imm(1)});
+      else if (!is_undef)
         copy(r, use(reg(v, p)));
       else if (c == RegClass::GR8)
         emit(MOpcode::MOV8ri, {definition(r), imm(0)});

@@ -1035,11 +1035,15 @@ void AArch64InstructionSelector::selectSelect(OpId op) {
     if (part.bits == 1) {
       if (std::optional<Cond> c = joinedCondition(op))
         return setCC(result(op), *c);
-      // The other operand may be poison if it is not chosen, but it is 0 or 1.
       if (ce && !*ce && !ct)
         return emit(MOpcode::ANDWrs, {definition(result(op)), use(reg(cond)), use(reg(t)), imm(0)});
-      if (ct && *ct && !ce)
-        return emit(MOpcode::ORRWrs, {definition(result(op)), use(reg(cond)), use(reg(e)), imm(0)});
+      if (ct && *ct && !ce) {
+        // If `e` is not chosen, it may be poison.
+        MReg other = reg(e);
+        if (!isZeroOrOne(e))
+          other = make(RegClass::GR32, MOpcode::ANDWri, {use(other), imm(1)});
+        return emit(MOpcode::ORRWrs, {definition(result(op)), use(reg(cond)), use(other), imm(0)});
+      }
     }
     if (ct && ce && ((*ct == 1 && !*ce) || (!*ct && *ce == 1))) {
       const Cond c = condition(cond);
@@ -1516,7 +1520,9 @@ void AArch64InstructionSelector::selectOp(OpId op) {
       return failType("freeze of a", def.type);
     for (unsigned p = 0; p != ty.num_parts; ++p) {
       const MReg r = result(op, p);
-      if (!is_undef)
+      if (!is_undef && ty.parts[p].bits == 1 && !isZeroOrOne(v))
+        emit(MOpcode::ANDWri, {definition(r), use(reg(v)), imm(1)});
+      else if (!is_undef)
         copy(r, use(reg(v, p)));
       else if (ty.parts[p].is_fp)
         ty.parts[p].size == 16 ? defineConstant(r, {0, 0}) : defineFloat(r, 0);

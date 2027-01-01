@@ -77,6 +77,8 @@ protected:
   virtual MReg extend(MReg r, PartTy from, bool is_signed, unsigned bits) = 0;
   // Whether the bits above the type of `v` are zero in its register.
   bool isZeroExtended(OpId v);
+  // Whether the register of `v`, an i1, holds 0 or 1 even if `v` is poison, which a trunc nuw of another number is.
+  bool isZeroOrOne(OpId v, unsigned depth = 2) const;
   bool isNonNegative(OpId v);
   std::optional<uint64_t> constInt(OpId v);
   uint32_t frameIndex(OpId v) const { return out->frame_index[v]; }

@@ -74,7 +74,7 @@ InstructionSelector::Part InstructionSelector::resolve(OpId v, unsigned part, bo
       continue;
     }
     case Opcode::Freeze:
-      if (isConstant((*f)[f->operand(v, 0)].opc))
+      if (isConstant((*f)[f->operand(v, 0)].opc) || (typeOf(v).parts[0].bits == 1 && !isZeroOrOne(f->operand(v, 0))))
         return {v, part};
       v = f->operand(v, 0);
       continue;
@@ -232,6 +232,29 @@ bool InstructionSelector::isZeroExtended(OpId v) {
   const Op &def = (*f)[v];
   const bool is_loaded_bool = def.opc == Opcode::Trunc && def.flags & NUW;
   return (m.types[def.type].bits > 1 || is_loaded_bool) && check(check, v, 2);
+}
+
+bool InstructionSelector::isZeroOrOne(OpId v, unsigned depth) const {
+  const Op &def = (*f)[v];
+  auto is_operand = [&](unsigned i) { return depth && isZeroOrOne(f->operand(v, i), depth - 1); };
+  switch (def.opc) {
+  case Opcode::ICmp:
+  case Opcode::FCmp:
+  case Opcode::ConstInt:
+  case Opcode::Freeze:
+    return true;
+  case Opcode::Trunc:
+    return !(def.flags & NUW);
+  case Opcode::And:
+    return is_operand(0) || is_operand(1);
+  case Opcode::Or:
+  case Opcode::Xor:
+    return is_operand(0) && is_operand(1);
+  case Opcode::Select:
+    return is_operand(0) && is_operand(1) && is_operand(2);
+  default:
+    return false;
+  }
 }
 
 // Whether the sign bit of `v`, of 32 bits, is known to be 0.

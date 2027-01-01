@@ -54,3 +54,28 @@ _Bool known(int n) {
   struct Known k = get(n);
   return *(k.is_known ? &k.value : &no);
 }
+// The copy of the byte is no bool if `c` is set.
+// CHECK-LABEL: <either>:
+// CHECK-NEXT:    movzbl (%rsi), %esi
+// CHECK-NEXT:    andb $0x1, %sil
+// CHECK-NEXT:    orb %sil, %dil
+// ARM64-LABEL: _either:
+// ARM64-NEXT:    ldrb w[[B:[0-9]+]], [x1]
+// ARM64-NEXT:    and w[[B]], w[[B]], #0x1
+// ARM64-NEXT:    orr w0, w0, w[[B]]
+union U {
+  _Bool b;
+  unsigned char n;
+};
+int either(_Bool c, union U *p) {
+  union U u = *p;
+  return c || u.b;
+}
+// A comparison is 0 or 1 in any case.
+// CHECK-LABEL: <compare>:
+// CHECK-NOT:     and
+// CHECK:         retq
+// ARM64-LABEL: _compare:
+// ARM64-NOT:     and
+// ARM64:         ret
+int compare(_Bool c, int *p) { return c || *p < 5; }
