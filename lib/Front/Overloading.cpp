@@ -320,13 +320,16 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
 bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, QualType type, SourceLoc loc) {
   if (u.references)
     u.references->choose(cx, cx.locOf(e), f);
+  return !isAmbiguousAddress(cx, f, e, type) ||
+         cx.failTo(loc, "address of overloaded function '" + u.operators.nameOf(f) + "' is ambiguous");
+}
+
+// Whether another function that `e` names fits `type` as well as `f`, which functionOfType() found.
+bool Overloading::isAmbiguousAddress(const Cx &cx, const Function &f, NodeId e, QualType type) {
   const bool is_from_template = f.instance && f.instance->from;
   if (!is_from_template && (f.instance || f.parent))
-    return true;
+    return false;
   const Overloads &o = overloadsOf(cx, e);
-  auto fail = [&] {
-    return cx.failTo(loc, "address of overloaded function '" + u.operators.nameOf(f) + "' is ambiguous");
-  };
   SmallVector<Decl *> found;
   collectOverloads(o.decls, found);
   const bool is_noexcept = u.types.has_noexcept_types && (type->isFunction() ? type : type.element()).isNoexcept();
@@ -337,25 +340,22 @@ bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, QualTy
   // clang does not compare the operator of a lambda with other templates if its object is explicit.
   auto is_of_lambda = [](const Function &g) { return g.parent && g.parent->is_lambda && g.hasExplicitObject(); };
   if (is_from_template) {
-    return std::ranges::none_of(found,
-                                [&](Decl *d) {
-                                  if (d == f.instance->from || d->kind != DeclKind::Template)
-                                    return false;
-                                  Tmpl &other = u.templates.templateOf(*d);
-                                  Fn *g = u.deduction.fromType(cx, other, o.args, u.types.withoutNoexcept(f.type));
-                                  return g && g->is_static_member == f.is_static_member && !is_of_lambda(f) &&
-                                         !is_of_lambda(*g) && !is_worse(*g) &&
-                                         compareInstances(f, *g, o.args.size()) <= 0;
-                                }) ||
-           fail();
+    return std::ranges::any_of(found, [&](Decl *d) {
+      if (d == f.instance->from || d->kind != DeclKind::Template)
+        return false;
+      Tmpl &other = u.templates.templateOf(*d);
+      Fn *g = u.deduction.fromType(cx, other, o.args, u.types.withoutNoexcept(f.type));
+      return g && g->is_static_member == f.is_static_member && !is_of_lambda(f) && !is_of_lambda(*g) && !is_worse(*g) &&
+             compareInstances(f, *g, o.args.size()) <= 0;
+    });
   }
   for (const Decl *d : found)
     if (d != &f && d->kind == DeclKind::Function && signatureOf(*d) &&
         isSame(u.types.withoutNoexcept(d->type), u.types.withoutNoexcept(f.type)))
       if (const auto &g = as<Function>(*d); !g.instance && !Classes::isConstrained(g) && !Classes::isConstrained(f) &&
                                             !(g.is_extern_c && f.is_extern_c) && !is_worse(const_cast<Function &>(g)))
-        return fail();
-  return true;
+        return true;
+  return false;
 }
 
 Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
@@ -405,7 +405,7 @@ StandardConversion Overloading::standardConversion(const Cx &cx, NodeId e, QualT
   };
   if (from->kind == TypeKind::Overload) {
     const Function *f = to->isBool() ? onlyFunction(cx, e) : functionOfType(cx, e, to);
-    if (!f)
+    if (!f || (!to->isBool() && isAmbiguousAddress(cx, *f, e, to)))
       return c;
     const QualType type = u.decls.typeOf(*f);
     from = f->parent && !f->is_static_member ? u.types.memberPointerTo(type, f->parent->type) : u.types.pointerTo(type);
@@ -1002,7 +1002,8 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
   const bool is_lvalue_reference = to->isLValueReference();
   QualType from = n.type;
   if (from->kind == TypeKind::Overload) {
-    if (Function *f = target->isFunction() ? functionOfType(cx, e, target) : nullptr) {
+    if (Function *f = target->isFunction() ? functionOfType(cx, e, target) : nullptr;
+        f && !isAmbiguousAddress(cx, *f, e, target)) {
       c.kind = Conversion::Standard;
       c.standard = {.rank = StandardConversion::Exact, .is_reference = true, .from = u.decls.typeOf(*f), .to = target};
       c.standard.is_rvalue_reference = !is_lvalue_reference, c.standard.binds_function = true;

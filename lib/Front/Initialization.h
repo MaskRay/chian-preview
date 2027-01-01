@@ -38,6 +38,7 @@ struct Overloading : Part {
   Function *functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class = false);
   // Whether `f` is better than all others of its type that the name `e` stands for.
   bool checkAddress(const Cx &cx, const Function &f, NodeId e, QualType type, SourceLoc loc);
+  bool isAmbiguousAddress(const Cx &cx, const Function &f, NodeId e, QualType type);
   // The only function of an overloaded name, or null.
   Function *onlyFunction(const Cx &cx, NodeId e);
   // The type of `e` for an error: of a name with a single function, the type of that.

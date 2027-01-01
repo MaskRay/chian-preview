@@ -467,7 +467,9 @@ std::string Initialization::conversionProblem(const Cx &cx, const char *what, Qu
   if (from->kind == TypeKind::Overload && (type->isPointer() || type->isMemberPointer()) &&
       type.element()->isFunction() && !u.overloading.overloadsOf(cx, e).decls.empty())
     return "address of overloaded function '" + std::string(u.overloading.overloadsOf(cx, e).decls[0]->name->name) +
-           "' does not match required type '" + u.print(type.element()) + "'";
+           (u.overloading.functionOfType(cx, e, type)
+                ? "' is ambiguous"
+                : "' does not match required type '" + u.print(type.element()) + "'");
   const std::string mismatch = is_c ? "" : functionMismatch(u, type, from);
   const bool is_lvalue = cx.node(e).isLValue() || (from->isFunction() && cx.typeOf(e)->kind == TypeKind::Overload);
   if (use != Assign) {

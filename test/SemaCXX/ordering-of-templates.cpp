@@ -519,3 +519,22 @@ template <class T, class... U> int g(const T &, U...);
 template <class R, class A> char h(R (*)(A));
 static_assert(sizeof(h(g<int &>)) == 1);
 } // namespace explicit_arguments
+
+// No conversion exists for a target that several functions fit equally well.
+namespace ambiguous_targets {
+template <class T, class U> int f(T, U);
+template <class T, class U> int f(U, T);
+int f(long);
+char g(int (*)(int, int));
+long g(int (*)(long));
+char h(int (&)(int, int));
+long h(int (&)(long));
+static_assert(sizeof(g(f)) == sizeof(long) && sizeof(h(f)) == sizeof(long));
+int (*p)(int, int) = f; // expected-error {{address of overloaded function 'f' is ambiguous}}
+auto q = (int (*)(int, int))f; // expected-error {{address of overloaded function 'f' is ambiguous}}
+struct S {
+  template <class T, class U> int f(T, U);
+  template <class T, class U> int f(U, T);
+};
+auto r = static_cast<int (S::*)(int, int)>(&S::f); // expected-error {{address of overloaded function 'f'}}
+} // namespace ambiguous_targets
