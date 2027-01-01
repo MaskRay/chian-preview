@@ -386,6 +386,39 @@ define void @float(double %0, ptr %1) {
 !0 = !{!"branch_weights", i32 1, i32 3}
 !1 = !{}
 
+; NaN is unordered with everything. Nothing is greater than +inf or less than -inf.
+; CHECK-LABEL: @compare_nan_inf(
+; CHECK-NEXT:  call void @use1(i1 false)
+; CHECK-NEXT:  call void @use1(i1 true)
+; CHECK-NEXT:  call void @use1(i1 false)
+; CHECK-NEXT:  call void @use1(i1 true)
+; CHECK-NEXT:  call void @use1(i1 false)
+; CHECK-NEXT:  call void @use1(i1 true)
+; CHECK-NEXT:  [[G:%.*]] = fcmp olt double %0, +inf
+; CHECK-NEXT:  call void @use1(i1 [[G]])
+; CHECK-NEXT:  [[H:%.*]] = fcmp ole double %0, +inf
+; CHECK-NEXT:  call void @use1(i1 [[H]])
+; CHECK-NEXT:  ret void
+define void @compare_nan_inf(double %0, float %1) {
+  %a = fcmp one double %0, 0x7FF8000000000000
+  call void @use1(i1 %a)
+  %b = fcmp ult float 0x7FF8000000000000, %1
+  call void @use1(i1 %b)
+  %c = fcmp ogt double %0, 0x7FF0000000000000
+  call void @use1(i1 %c)
+  %d = fcmp uge double 0x7FF0000000000000, %0
+  call void @use1(i1 %d)
+  %e = fcmp olt float %1, 0xFFF0000000000000
+  call void @use1(i1 %e)
+  %f = fcmp ule float 0xFFF0000000000000, %1
+  call void @use1(i1 %f)
+  %g = fcmp olt double %0, 0x7FF0000000000000
+  call void @use1(i1 %g)
+  %h = fcmp ole double %0, 0x7FF0000000000000
+  call void @use1(i1 %h)
+  ret void
+}
+
 ; pow (X, 2) may set errno.
 ; CHECK-LABEL: @power
 ; CHECK-NEXT:  [[S:%.*]] = fmul double %0, %0
@@ -1749,5 +1782,75 @@ define i16 @element_of_integer(i64 %0) {
   %e = extractelement <4 x i16> %v, i64 2
   ret i16 %e
 }
+
+; The second comparison follows from the first, or excludes it. NaN is neither.
+; CHECK-LABEL: @two_comparisons(
+; CHECK-NEXT:    call void @use1(i1 false)
+; CHECK-NEXT:    [[L:%.*]] = icmp ult i32 %0, %1
+; CHECK-NEXT:    call void @use1(i1 [[L]])
+; CHECK-NEXT:    call void @use1(i1 true)
+; CHECK-NEXT:    [[H:%.*]] = fcmp olt float %2, %3
+; CHECK-NEXT:    call void @use1(i1 false)
+; CHECK-NEXT:    [[G:%.*]] = fcmp oge float %2, %3
+; CHECK-NEXT:    [[O:%.*]] = select i1 [[G]], i1 true, i1 [[H]]
+; CHECK-NEXT:    call void @use1(i1 [[O]])
+; CHECK-NEXT:    ret void
+define void @two_comparisons(i32 %0, i32 %1, float %2, float %3) {
+  %a = icmp slt i32 %0, %1
+  %b = icmp slt i32 %1, %0
+  %c = select i1 %a, i1 %b, i1 false
+  call void @use1(i1 %c)
+  %d = icmp ult i32 %0, %1
+  %e = icmp uge i32 %1, %0
+  %f = and i1 %e, %d
+  call void @use1(i1 %f)
+  %g = icmp ne i32 %0, %1
+  %h = icmp uge i32 %1, %0
+  %i = select i1 %g, i1 true, i1 %h
+  call void @use1(i1 %i)
+  %j = fcmp olt float %2, %3
+  %k = fcmp uno float %3, %2
+  %l = select i1 %j, i1 %k, i1 false
+  call void @use1(i1 %l)
+  %m = fcmp oge float %2, %3
+  %n = select i1 %m, i1 true, i1 %j
+  call void @use1(i1 %n)
+  ret void
+}
+
+; CHECK-LABEL: @below_maximum(
+; CHECK-NEXT:    [[C:%.*]] = icmp ne i32 %0, 0
+; CHECK-NEXT:    ret i1 [[C]]
+define i1 @below_maximum(i32 %0) {
+  %x = add i32 %0, -1
+  %c = icmp ult i32 %x, -1
+  ret i1 %c
+}
+
+; CHECK-LABEL: @shifted_ones(
+; CHECK-NEXT:    ret i32 -1
+define i32 @shifted_ones(i32 %0) {
+  %x = ashr i32 -1, %0
+  ret i32 %x
+}
+
+; An absolute value is not less than 0, but may be NaN.
+; CHECK-LABEL: @absolute(
+; CHECK-NEXT:    [[A:%.*]] = call double @llvm.fabs.f64(double %0)
+; CHECK-NEXT:    call void @use1(i1 false)
+; CHECK-NEXT:    call void @use1(i1 true)
+; CHECK-NEXT:    [[C:%.*]] = fcmp oge double [[A]], 0.000000e+00
+; CHECK-NEXT:    call void @use1(i1 [[C]])
+define void @absolute(double %0) {
+  %a = call double @llvm.fabs.f64(double %0)
+  %b = fcmp olt double %a, 0.0
+  call void @use1(i1 %b)
+  %c = fcmp ule double 0.0, %a
+  call void @use1(i1 %c)
+  %d = fcmp oge double %a, 0.0
+  call void @use1(i1 %d)
+  ret void
+}
+declare double @llvm.fabs.f64(double)
 
 ; CHECK: ![[SWAPPED]] = !{!"branch_weights", i32 1610612736, i32 536870912}

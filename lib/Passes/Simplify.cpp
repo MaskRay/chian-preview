@@ -27,6 +27,49 @@ bool evaluate(Pred p, uint64_t a, uint64_t b, unsigned bits) {
   }
 }
 
+// Sets of the outcomes of a comparison, with the bits of LLVM's predicates of FCmp.
+enum : unsigned { Equal = 1, Greater = 2, Less = 4, Unordered = 8 };
+
+// The outcomes for which `def`, an ICmp or FCmp, is true.
+static unsigned outcomesOf(const Op &def) {
+  if (def.opc == Opcode::FCmp)
+    return def.flags >> PredShift & 15;
+  switch (toUnsigned(getPred(def))) {
+  case Pred::EQ:
+    return Equal;
+  case Pred::NE:
+    return Greater | Less;
+  case Pred::UGT:
+    return Greater;
+  case Pred::UGE:
+    return Greater | Equal;
+  case Pred::ULT:
+    return Less;
+  default:
+    return Less | Equal;
+  }
+}
+
+int isImplied(const Func &f, OpId b, OpId a, bool is_true) {
+  const Op &da = f[a], &db = f[b];
+  if (da.opc != db.opc || (da.opc != Opcode::ICmp && da.opc != Opcode::FCmp))
+    return -1;
+  const bool is_swapped = f.operand(a, 0) != f.operand(b, 0);
+  if (f.operand(a, 0) != f.operand(b, is_swapped) || f.operand(a, 1) != f.operand(b, !is_swapped))
+    return -1;
+  // Less is another outcome for signed operands.
+  if (da.opc == Opcode::ICmp && !isEquality(getPred(da)) && !isEquality(getPred(db)) &&
+      isSigned(getPred(da)) != isSigned(getPred(db)))
+    return -1;
+  unsigned possible = outcomesOf(da), holds = outcomesOf(db);
+  if (!is_true)
+    possible ^= Equal | Greater | Less | (da.opc == Opcode::FCmp ? Unordered : 0);
+  if (is_swapped)
+    holds = (holds & (Equal | Unordered)) | (holds & Greater ? Less : 0) | (holds & Less ? Greater : 0);
+  holds &= possible;
+  return !holds ? 0 : holds == possible ? 1 : -1;
+}
+
 namespace {
 struct Simplifier {
   Func &f;
@@ -39,6 +82,7 @@ struct Simplifier {
 
   OpId foldBinary(Opcode opc, TypeId t, uint64_t a, uint64_t b);
   OpId simplifyBinary(OpId op);
+  OpId simplifyLogic(bool is_and, OpId a, OpId b);
   OpId simplifyCast(OpId op);
   uint64_t takeOffset(OpId &ptr);
   uint64_t objectSize(OpId v) const;
@@ -111,6 +155,13 @@ OpId Simplifier::foldBinary(Opcode opc, TypeId t, uint64_t a, uint64_t b) {
   }
 }
 
+// a && b or a || b, where b need not be evaluated if a decides.
+OpId Simplifier::simplifyLogic(bool is_and, OpId a, OpId b) {
+  const int r = f[a].opc == f[b].opc && isInteger(a) ? isImplied(f, b, a, is_and) : -1;
+  // x < y && x <= y => x < y, x < y && x > y => false
+  return r < 0 ? OpId::None : r == is_and ? a : getInt(f[a].type, r);
+}
+
 OpId Simplifier::simplifyBinary(OpId op) {
   const Op def = f[op];
   TypeId t = def.type;
@@ -171,6 +222,8 @@ OpId Simplifier::simplifyBinary(OpId op) {
     // 0 divided or shifted.
     if (def.opc >= Opcode::UDiv && def.opc <= Opcode::AShr)
       return x;
+  } else if (def.opc == Opcode::AShr && isInt(x) && f.constBits(x) == ones) {
+    return x;
   }
   if (x == y)
     switch (def.opc) {
@@ -196,6 +249,11 @@ OpId Simplifier::simplifyBinary(OpId op) {
       return x;
     if (absorbs(y, x))
       return y;
+    if (m.types[t].bits != 1)
+      return OpId::None;
+    if (OpId r = simplifyLogic(def.opc == Opcode::And, x, y); r != OpId::None)
+      return r;
+    return simplifyLogic(def.opc == Opcode::And, y, x);
   }
   // (a - b) + b, (a + b) - b, (a ^ b) ^ b.
   auto other = [&](OpId v, Opcode opc, OpId known) {
@@ -368,14 +426,26 @@ OpId Simplifier::simplifyFloat(OpId op) {
 
 OpId Simplifier::simplifyFCmp(OpId op) {
   OpId x = f.operand(op, 0), y = f.operand(op, 1);
-  if (f[x].opc != Opcode::ConstFP || f[y].opc != Opcode::ConstFP || m.types[f[op].type].kind != TypeKind::Int)
+  const bool is_x_const = f[x].opc == Opcode::ConstFP, is_y_const = f[y].opc == Opcode::ConstFP;
+  if (!(is_x_const || is_y_const) || m.types[f[op].type].kind != TypeKind::Int)
     return OpId::None;
-  double a = getFloat(x), b = getFloat(y);
-  if (classify(f[x].type, a) == FP_SUBNORMAL || classify(f[x].type, b) == FP_SUBNORMAL)
-    return OpId::None;
-  // The bits of LLVM's predicates: equal, greater, less, unordered.
-  unsigned outcome = std::isunordered(a, b) ? 8 : a == b ? 1 : a > b ? 2 : 4;
-  return getInt(f[op].type, (f[op].flags >> PredShift & outcome) != 0);
+  unsigned possible = Equal | Greater | Less | Unordered;
+  const double a = is_x_const ? getFloat(x) : 0, b = is_y_const ? getFloat(y) : 0;
+  if (std::isunordered(a, b)) {
+    possible = Unordered;
+  } else if (is_x_const && is_y_const) {
+    if (classify(f[x].type, a) == FP_SUBNORMAL || classify(f[x].type, b) == FP_SUBNORMAL)
+      return OpId::None;
+    possible = a == b ? Equal : a > b ? Greater : Less;
+  } else if (std::isinf(a) || std::isinf(b)) {
+    // Nothing is greater than +inf or less than -inf.
+    possible &= a > b ? ~Less : ~Greater;
+  } else if (const Op &v = f[is_x_const ? y : x];
+             a == 0 && b == 0 && v.opc == Opcode::Call && m.calls[v.extra].kind == Intrinsic::FAbs) {
+    possible &= is_x_const ? ~Greater : ~Less;
+  }
+  const unsigned holds = outcomesOf(f[op]) & possible;
+  return !holds ? getInt(f[op].type, 0) : holds == possible ? getInt(f[op].type, 1) : OpId::None;
 }
 
 OpId Simplifier::simplifyGEP(OpId op) {
@@ -442,6 +512,13 @@ OpId Simplifier::simplifySelect(OpId op) {
   // select c, true, false
   if (isInt(x) && isInt(y) && f[op].type == f[c].type && f.constBits(x) && !f.constBits(y))
     return c;
+  if (f[op].type == f[c].type && (isInt(x) || isInt(y))) {
+    // select c, x, false is c && x, and select c, true, y is c || y.
+    const bool is_and = isInt(y);
+    if (f.constBits(is_and ? y : x) != is_and)
+      if (OpId r = simplifyLogic(is_and, c, is_and ? x : y); r != OpId::None)
+        return r;
+  }
   // select (v == k), k, v -> v, and select (v == k), k op C, v op C -> v op C
   if (f[c].opc == Opcode::ICmp && isEquality(getPred(f[c]))) {
     const bool is_eq = getPred(f[c]) == Pred::EQ;
