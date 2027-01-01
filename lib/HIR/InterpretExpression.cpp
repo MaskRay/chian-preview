@@ -1358,7 +1358,8 @@ bool Interpreter::overflowing(const Node &n, Builtin id, ConstantValue &out) {
     exact = l < r ? r - l : l - r;
     minus_a ^= l < r;
   }
-  const Int result = wrap(minus_a ? -exact : exact, type);
+  // To bool, it is no conversion: only the lowest bit stays.
+  const Int result = type->isBool() ? exact & 1 : wrap(minus_a ? -exact : exact, type);
   const bool is_minus = is_negative(result, type);
   overflows |= (is_minus ? -result : result) != exact || (exact && is_minus != minus_a);
   out = {.bits = overflows};

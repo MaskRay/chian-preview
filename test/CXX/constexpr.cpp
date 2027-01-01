@@ -97,4 +97,12 @@ template <class T> int local() { constexpr T &r = g; static_assert(is_same<declt
 template int local<long>();
 } // namespace references
 
+// The result has the lowest bit of the exact one; a conversion to bool would give true.
+constexpr int addToBool(unsigned a, unsigned b) {
+  bool sum = false;
+  const bool overflows = __builtin_add_overflow(a, b, &sum);
+  return overflows * 2 + sum;
+}
+static_assert(addToBool(1, 1) == 2 && addToBool(1, 2) == 3 && addToBool(0, 1) == 1, "");
+
 int main() { values(); objects(); either_type(); }
