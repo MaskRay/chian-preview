@@ -822,6 +822,19 @@ bool Templates::objectArgument(const Cx &cx, NodeId e, TemplateArg &a) {
   const std::unique_ptr<ConstantObject> object = u.constants.interpreter.evaluateObject(cx.body(), e);
   if (!object || !u.constants.interpreter.hasConstantDestruction(*object, type, loc))
     return false;
+  // [temp.arg.nontype]/6
+  for (const ConstantObject::Relocation &r : object->relocations) {
+    const auto *const v = r.base->kind == ConstantObject::Variable ? as<Variable>(r.base->decl) : nullptr;
+    const char *const what = r.base->kind == ConstantObject::String     ? "string literal"
+                             : r.base->kind == ConstantObject::TypeInfo ? "type_info object"
+                             : r.base->kind == ConstantObject::Temporary || (v && (v->is_extended || v->is_temporary))
+                                 ? "temporary object"
+                                 : nullptr;
+    if (what) {
+      u.constants.interpreter.reason = std::string("it refers to a ") + what;
+      return false;
+    }
+  }
   std::vector<ActiveMember> active_members;
   if (!collectActive(*object, type, 0, active_members))
     return cx.unsupported(loc, "template argument with this union"), false;

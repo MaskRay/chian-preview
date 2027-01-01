@@ -61,3 +61,26 @@ Merged<> merged = 1L;
 template <class T, class U = int> extern U merged_variable;
 template <class T = int, class U> U merged_variable = 1;
 int use_merged = merged_variable<>;
+
+// [temp.arg.nontype]/6: an argument of class type does not point to a string literal or temporary object either.
+namespace pointers_in_objects {
+struct Pointer { const char *p; };
+struct Nested { Pointer a[2]; };
+struct Int { const int &r; };
+template <auto> struct X {};
+constexpr char text[] = "text";
+constexpr const int &temporary = 1;
+constexpr int variable = 1;
+X<Pointer{nullptr}> null;
+X<Pointer{text + 1}> array;
+X<Int{variable}> reference;
+X<Pointer{"text"}> string; // expected-error {{string literal}}
+X<Nested{{{nullptr}, {"text"}}}> nested; // expected-error {{string literal}}
+X<Int{temporary}> extended; // expected-error {{temporary object}}
+template <Pointer> int choose(int);
+template <const char *> char choose(int);
+template <class T> concept HasString = requires { choose<Pointer{T::text}>(0); };
+struct WithString { static constexpr const char *text = "text"; };
+struct WithArray { static constexpr char text[] = "text"; };
+static_assert(HasString<WithArray> && !HasString<WithString>);
+} // namespace pointers_in_objects
