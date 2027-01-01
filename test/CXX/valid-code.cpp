@@ -1581,6 +1581,24 @@ template <class T> int f() {
   return []() requires(T::value && Value<T>::value) || true { return 10; }();
 }
 } // namespace unused_constraint
+// A constructor is declared through a typedef of its class, as CGAL does.
+namespace constructors_through_typedefs {
+namespace n {
+struct S {
+  int v;
+  S(int);
+};
+using Alias = S;
+} // namespace n
+n::Alias::S(int x) : v(x) {}
+template <class T> struct R {
+  T v;
+  R(const T &);
+};
+typedef R<long> RealLong;
+template <> inline RealLong::R(const long &x) : v(x + 1) {}
+int t() { return n::S(3).v * 100 + int(RealLong(4L).v); }
+} // namespace constructors_through_typedefs
 
 int main() {
   CHECK(partial_specializations::t() == 222);
@@ -1640,5 +1658,6 @@ int main() {
   addresses_in_names::addresses();
   CHECK(unused_constraint::f<int>() == 10);
   CHECK(global_scope_in_signatures::t() == 214);
+  CHECK(constructors_through_typedefs::t() == 305);
   return fails;
 }

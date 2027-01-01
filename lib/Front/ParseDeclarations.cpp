@@ -625,9 +625,17 @@ bool Parser::isConstructorAhead() {
         return true;
       p = end;
     }
-    if (p->is(Tok::LParen))
-      return last == name || (scope->kind == Scope::Class && scope->owner->name == name && !last &&
-                              p[-1].is(Tok::Greater) && !after(p)->is(Tok::LParen));
+    if (p->is(Tok::LParen)) {
+      if (last == name || (scope->kind == Scope::Class && scope->owner->name == name && !last && p[-1].is(Tok::Greater) &&
+                           !after(p)->is(Tok::LParen)))
+        return true;
+      if (!last || !p[-1].is(Tok::Identifier))
+        return false;
+      // "L::A(", where L is a typedef of A.
+      Trial trial(*this);
+      const NameTree *const n = parseName(NameUse::Declarator);
+      return n && n->function_kind == FunctionKind::Constructor;
+    }
     if (!p->is(Tok::ColonColon))
       return false;
     ++p;
