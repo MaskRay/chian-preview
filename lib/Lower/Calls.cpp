@@ -423,7 +423,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   info.may_unwind = l.options.exceptions && !type.isNoexcept();
   bool is_noreturn = type->is_noreturn;
   if (function) {
-    const AttributeFlags &a = function->attrs;
+    const EntityAttributes &a = function->attrs;
     is_noreturn |= a.is_noreturn;
     info.may_unwind &= !a.nothrow && !function->type.isNoexcept();
     if ((a.is_const || a.is_pure) && !body.is_strict_fp && !info.may_unwind && !is_noreturn) {
@@ -433,6 +433,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
         info.writes = true;
     }
     info.returns_no_alias = a.is_malloc && result.type == l.ptr;
+    info.no_tail = a.rare->not_tail_called;
     info.returns_twice = a.returns_twice || (function->name && returnsTwice(function->name->name));
     info.no_inline = info.returns_twice;
     info.is_pinned = info.returns_twice;

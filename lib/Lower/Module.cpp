@@ -553,7 +553,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   info.is_cold = f.attrs.cold;
   info.has_unwind_table = true;
   info.frame_pointer = options.frame_pointer;
-  info.no_tail_calls = !options.tail_calls;
+  info.no_tail_calls = !options.tail_calls || f.attrs.rare->disable_tail_calls;
   info.stack_protector = f.attrs.no_stack_protector ? StackProtector::None : options.stack_protector;
   info.is_discardable =
       f.is_available_externally ||

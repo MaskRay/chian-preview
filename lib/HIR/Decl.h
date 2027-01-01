@@ -339,12 +339,15 @@ struct RareAttributes {
   bool is_ifunc = false;
   // The static name stands for `alias`, a symbol that other files may define.
   bool is_weakref = false;
+  // disable_tail_calls: for the calls in the function; not_tail_called: for calls of it.
+  bool disable_tail_calls = false, not_tail_called = false;
   std::string_view section, alias, asm_name;
   Function *cleanup = nullptr;
 
   bool hasAny() const {
     return enable_if_token || !abi_tags.empty() || constructor_priority != 65535 || destructor_priority != 65535 ||
-           init_priority != 65535 || !section.empty() || !alias.empty() || !asm_name.empty() || cleanup;
+           init_priority != 65535 || !section.empty() || !alias.empty() || !asm_name.empty() || cleanup ||
+           disable_tail_calls || not_tail_called;
   }
 };
 inline constexpr RareAttributes no_rare_attributes;

@@ -1245,7 +1245,7 @@ bool InstructionSelector::isTailCall(OpId op, OpId ret) {
   if (def.opc != Opcode::Call || out->is_vararg || out->has_dynamic_stack)
     return false;
   const CallInfo &call = m.calls[def.extra];
-  if (info->no_tail_calls && !call.must_tail)
+  if ((info->no_tail_calls || call.no_tail) && !call.must_tail)
     return false;
   if (call.kind != Intrinsic::None && !isLibraryFunction(call.kind))
     return false;
