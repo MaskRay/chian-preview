@@ -2562,7 +2562,7 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
         return cx.failTo(own->loc, "return type of out-of-line definition of '" + u.print(f->parent->type) +
                                        "::" + u.operators.nameOf(*f) + "' differs from that in the declaration"),
                nullptr;
-      if (!u.decls.checkConvention(cx, *f, own->type->preserves_none, own->loc) ||
+      if (!u.decls.checkConvention(cx, *f, own->type->convention, own->loc) ||
           !u.decls.checkExceptions(*f, *own, *cx.errors))
         return nullptr;
     } else if (f->is_defined && f->tree != own->tree) {
@@ -2580,7 +2580,7 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
     f->num_required = f->primary()->num_required;
     const bool is_noexcept = own->type.isNoexcept() || (f->function_kind == FunctionKind::Destructor &&
                                                         !own->is_exception_known && u.decls.isNoexcept(*f));
-    const QualType type = f->type->preserves_none ? u.types.preserveNone(own->type) : own->type;
+    const QualType type = u.types.withConvention(own->type, f->type->convention);
     f->type = u.types.method(type, type->method_quals, type->ref_qualifier, is_noexcept);
     f->is_exception_known = own->is_exception_known;
     f->has_deduced_result = own->has_deduced_result;

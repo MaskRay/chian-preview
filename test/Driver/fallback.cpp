@@ -14,8 +14,8 @@
 // lamvil's own front end sends what it does not support to clang, too.
 // RUN: lamvil++ -DABI -O0 -stats %s -o %t4 2>&1 | FileCheck %s --check-prefix=ABI && %t4
 // RUN: not lamvil++ -DABI -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NONE
-// ABI: stats	front end: attribute 'ms_abi'	1
-// NONE: attribute 'ms_abi' is not supported yet
+// ABI: stats	front end: attribute 'regcall'	1
+// NONE: attribute 'regcall' is not supported yet
 // Also if the parameter of the template has no type of its own.
 // RUN: not lamvil++ -std=c++20 -DUNION -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=UNION
 // UNION: template argument with a value of this type is not supported yet
@@ -48,7 +48,7 @@ __attribute__((noinline)) void thrower(int n) {
 }
 
 #ifdef ABI
-__attribute__((ms_abi)) int other_abi(int x) { return x; }
+__attribute__((regcall)) int other_abi(int x) { return x; }
 #endif
 
 #ifdef UNION

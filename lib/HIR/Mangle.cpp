@@ -1341,6 +1341,9 @@ void Mangler::parameters(QualType f) {
 }
 
 void Mangler::functionType(QualType f) {
+  // As in clang, preserve_none is not mangled.
+  if (f->convention == CallConv::MS)
+    out += "U6ms_abi";
   if (f->method_quals & QualType::Restrict)
     out += 'r';
   if (f->method_quals & QualType::Volatile)

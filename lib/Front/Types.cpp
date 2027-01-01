@@ -1051,9 +1051,17 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     a.is_weakref = true;
     if (!t.args.empty() && (a.alias = text()).empty())
       cx.unsupported(loc, "weakref of a symbol without a name");
-  } else if (name == "preserve_none") {
-    // Without a rule it is gnu::preserve_none, which does not exist.
-    a.preserves_none |= t.rule != nullptr;
+  } else if (name == "preserve_none" && !t.rule) {
+    // gnu::preserve_none does not exist.
+  } else if (const bool is_x86 = !u.options.target.isAArch64();
+             name == "preserve_none" || name == "cdecl" || (is_x86 && (name == "ms_abi" || name == "sysv_abi"))) {
+    const CallConv convention = name == "preserve_none" ? CallConv::PreserveNone
+                                : name == "ms_abi"      ? CallConv::MS
+                                                        : CallConv::Default;
+    if (a.convention && *a.convention != convention)
+      cx.fail(loc, std::string(nameOf(convention)) + " and " + std::string(nameOf(*a.convention)) +
+                       " attributes are not compatible");
+    a.convention = convention;
   } else if (name == "unavailable" && t.rule) {
     a.unavailable = has_args ? text() : "";
   } else if (name == "abi_tag") {
@@ -1199,15 +1207,15 @@ QualType Types::withNoReturn(QualType f) {
   return f->is_noreturn ? f : u.types.function(f.element(), f.raw()->params, f->has_prototype, f->is_variadic, true);
 }
 
-// Attribute preserve_none applies to the outermost function: to f and the function that p points to in
+// The attribute preserve_none or ms_abi applies to the outermost function: to f and the function that p points to in
 //   PN void (*f())();
 //   PN void (*p)();
-QualType Types::withPreserveNone(QualType t) {
+QualType Types::withConvention(QualType t, CallConv convention) {
   if (t->isFunction())
-    return u.types.preserveNone(t);
+    return u.types.withConvention(t, convention);
   if (!t->isPointer() && !t->isReference() && !t->isMemberPointer() && (!t->isArray() || t->is_dependent))
     return t;
-  return u.types.withElement(t, withPreserveNone(t.element()));
+  return u.types.withElement(t, withConvention(t.element(), convention));
 }
 
 QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, SourceLoc loc) {
@@ -1280,8 +1288,8 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
     type = count->isDependent() ? u.types.dependentVectorOf(type, *count, /*is_ext=*/true)
                                 : u.types.vectorOf(type, count->value, neon == NeonKind::None, neon);
   }
-  if (a.preserves_none)
-    type = withPreserveNone(type);
+  if (a.convention)
+    type = withConvention(type, *a.convention);
   // In C++, only the function has it.
   if (a.is_noreturn && !u.options.lang.isCXX()) {
     const QualType f = type->isPointer() ? type.element() : type;

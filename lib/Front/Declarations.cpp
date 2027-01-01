@@ -452,7 +452,7 @@ Decl *Declarations::createExternal(const Cx &cx, DeclTree &t) {
     auto &f = as<Fn>(*made);
     if (d == &f)
       return d;
-    if (!checkSameResult(cx, *d, f) || !checkConvention(cx, as<Fn>(*d), f.type->preserves_none, f.loc) ||
+    if (!checkSameResult(cx, *d, f) || !checkConvention(cx, as<Fn>(*d), f.type->convention, f.loc) ||
         !checkExceptions(as<Fn>(*d), f, *cx.errors) || !checkConstexpr(cx, as<Fn>(*d), *f.tree))
       return nullptr;
     // The declaration in front of it in the block.
@@ -721,10 +721,9 @@ bool Declarations::mergeType(Fn &f, const FunctionTree &t, const Env *env, Error
   std::vector<Variable *> params;
   Frame *const frame = createFrame(u, t, &f);
   QualType type = typeInC(cx, t, *frame, params);
-  if (!type || errors.has_failed || !checkConvention(cx, f, type->preserves_none, loc))
+  if (!type || errors.has_failed || !checkConvention(cx, f, type->convention, loc))
     return false;
-  if (f.type->preserves_none)
-    type = u.types.preserveNone(type);
+  type = u.types.withConvention(type, f.type->convention);
   // Whether a union is a transparent one is known with its members.
   for (const QualType of : {f.type, type})
     for (const QualType p : of->params)
@@ -949,9 +948,13 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
   v->init = value, v->body = &cx.body(), v->initialized = State::Known;
 }
 
-bool Declarations::checkConvention(const Cx &cx, const Function &f, bool preserves_none, SourceLoc loc) {
-  return !preserves_none || f.type->preserves_none ||
-         cx.failTo(loc, "function declared 'preserve_none' here was previously declared without calling convention");
+bool Declarations::checkConvention(const Cx &cx, const Function &f, CallConv convention, SourceLoc loc,
+                                   bool is_explicit) {
+  const CallConv before = f.type->convention;
+  return convention == before || (convention == CallConv::Default && !is_explicit) ||
+         cx.failTo(loc, "function declared '" + std::string(nameOf(convention)) + "' here was previously declared " +
+                            (before == CallConv::Default ? "without calling convention"
+                                                         : "'" + std::string(nameOf(before)) + "'"));
 }
 
 // What one more declaration says about the function, whose type is known.
@@ -969,7 +972,7 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
                            });
   if (is_standard && &t != f.tree && u.options.lang.isCXX() && !f.attrs.is_noreturn)
     return cx.failTo(loc, "'noreturn' attribute does not appear on the first declaration");
-  if (&t != f.tree && !checkConvention(cx, f, attrs.preserves_none, loc))
+  if (&t != f.tree && attrs.convention && !checkConvention(cx, f, *attrs.convention, loc, /*is_explicit=*/true))
     return false;
   if (!mergeAttributes(u, cx, f, attrs, t.attributes(), loc, &t != f.tree))
     return false;

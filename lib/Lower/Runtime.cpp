@@ -204,8 +204,8 @@ bool Lowering::hasTwoBodies(const Function &f) {
 }
 
 uint32_t Lowering::symbolOf(const Function &f, Variant variant) {
-  if (isStructor(f) && f.type->preserves_none)
-    fail("attribute 'preserve_none' of a constructor or destructor");
+  if (isStructor(f) && f.type->convention != CallConv::Default)
+    fail("calling convention of a constructor or destructor");
   if (!isStructor(f) || variant == Variant::Base)
     return symbolOf(as<Entity>(f));
   if (!f.is_defined && !variants.contains({&f, variant}))

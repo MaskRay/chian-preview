@@ -739,7 +739,7 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
     if (f.is_deleted != g.is_deleted && !f.is_defaulted && !f.is_implicit)
       return cx.failTo(f.loc, std::string(f.is_deleted ? "deleted" : "non-deleted") + " function " + name() +
                                   " cannot override a " + (g.is_deleted ? "deleted" : "non-deleted") + " function");
-    if (f.type->preserves_none != g.type->preserves_none)
+    if (f.type->convention != g.type->convention)
       return cx.failTo(f.loc, "virtual function " + name() + " has different calling convention attributes ('" +
                                   u.print(f.type) +
                                   "') than the function it overrides (which has calling "

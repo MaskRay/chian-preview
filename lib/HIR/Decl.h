@@ -366,7 +366,8 @@ struct Attributes : AttributeFlags, RareAttributes {
   NeonKind neon = NeonKind::None;
   // The type that attribute mode asks for.
   std::string_view mode;
-  bool preserves_none = false;
+  // Of preserve_none, ms_abi, sysv_abi or cdecl.
+  std::optional<CallConv> convention;
   // The message, perhaps an empty one.
   std::optional<std::string_view> unavailable;
 };

@@ -502,7 +502,10 @@ PassInfo Lowering::classifyArgument(QualType t, ArgRegs &regs) {
 //===----------------------------------------------------------------------===//
 
 uint32_t Lowering::signatureId(std::span<const Param> params, const Param &result, bool is_vararg,
-                               bool preserves_none) {
+                               CallConv convention) {
+  if (convention == CallConv::MS)
+    fail("attribute 'ms_abi' of a function that is called or defined");
+  const bool preserves_none = convention == CallConv::PreserveNone;
   uint64_t hash = is_vararg | preserves_none << 1;
   auto mix = [&](const Param &p) {
     const uint64_t word = uint64_t(p.type) << 32 ^ uint64_t(p.by_val_size) << 12 ^ p.by_val_align << 4 ^

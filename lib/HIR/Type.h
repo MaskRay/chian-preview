@@ -178,6 +178,9 @@ struct TemplateArg {
 uint64_t hashOf(std::span<const TemplateArg> args);
 
 // Of a vector: attribute neon_vector_type, neon_polyvector_type.
+// Of the attributes preserve_none and ms_abi.
+enum class CallConv : uint8_t { Default, PreserveNone, MS };
+std::string_view nameOf(CallConv convention);
 enum class NeonKind : uint8_t { None, Vector, Poly };
 
 struct Type {
@@ -186,8 +189,8 @@ struct Type {
   bool is_variadic = false, has_prototype = false;
   // Function: does not return.
   bool is_noreturn = false;
-  // Function: has the calling convention of attribute preserve_none.
-  bool preserves_none = false;
+  // Of a function.
+  CallConv convention = CallConv::Default;
   // Function of C++: does not throw; the qualifiers of its object; 1 for &, 2 for &&.
   bool is_noexcept = false;
   uint8_t method_quals = 0, ref_qualifier = 0;
@@ -325,7 +328,7 @@ public:
   // The function type `f` with another result and other parameters.
   QualType functionLike(QualType f, QualType result, std::span<const QualType> params);
   // The function type `f` with the calling convention of attribute preserve_none.
-  QualType preserveNone(QualType f);
+  QualType withConvention(QualType f, CallConv convention);
   // The function type `f` with other properties that only C++ has.
   QualType method(QualType f, unsigned quals, unsigned ref_qualifier, bool is_noexcept);
   QualType withoutNoexcept(QualType t) {

@@ -742,7 +742,7 @@ struct Types : Part {
   // Only those that say something of the name of a class or template, whose parameters are not known here.
   void tagsOf(const Cx &cx, AttributeTrees attributes, Attributes &a);
   QualType withNoReturn(QualType f);
-  QualType withPreserveNone(QualType t);
+  QualType withConvention(QualType t, CallConv convention);
   QualType applyAttributes(const Cx &cx, QualType type, Attributes &a, SourceLoc loc);
   // C: "_Alignas" can not ask for less than the type has.
   bool checkAlignas(const Cx &cx, const Attributes &a, QualType type);
@@ -858,7 +858,7 @@ struct Declarations : Part {
   bool checkExceptions(const Cx &cx, const Fn &f, const FunctionTree &t);
   bool checkExceptions(const Fn &f, const Fn &later, Errors &errors);
   // Checks that `f` has the calling convention of attribute preserve_none if a later declaration has it.
-  bool checkConvention(const Cx &cx, const Function &f, bool preserves_none, SourceLoc loc);
+  bool checkConvention(const Cx &cx, const Function &f, CallConv convention, SourceLoc loc, bool is_explicit = false);
   bool hasSameResult(const Decl &old, const Decl &d);
   // For the parser: returns the symbol in the scope that `later`, a function or function template, redeclares, or null.
   Symbol *previous(const Scope &in, DeclTree &later);

@@ -418,10 +418,10 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   else if (function && isStructor(*function))
     result.type = l.structorResult(Variant::Complete);
   CallInfo info;
-  info.abi = l.signatureId(args.params, result, type->is_variadic || !type->has_prototype, type->preserves_none);
-  info.signature = !type->has_prototype ? l.signatureId(args.params, result, false, type->preserves_none)
+  info.abi = l.signatureId(args.params, result, type->is_variadic || !type->has_prototype, type->convention);
+  info.signature = !type->has_prototype ? l.signatureId(args.params, result, false, type->convention)
                    : type->is_variadic  ? l.signatureId(std::span<const Param>(args.params).first(num_fixed), result,
-                                                        true, type->preserves_none)
+                                                        true, type->convention)
                                         : info.abi;
   info.may_unwind = l.options.exceptions && !type.isNoexcept();
   bool is_noreturn = type->is_noreturn;

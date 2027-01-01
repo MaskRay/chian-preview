@@ -274,7 +274,7 @@ void FunctionLowering::callVirtualDestructor(const Function &destructor, OpId ob
   CallInfo info;
   const TypeId result = l.structorResult(v);
   info.abi = info.signature =
-      l.signatureId({&param, 1}, {result, Extension::None, false, 0, 0}, false, destructor.type->preserves_none);
+      l.signatureId({&param, 1}, {result, Extension::None, false, 0, 0}, false, destructor.type->convention);
   info.may_unwind = l.options.exceptions && mayThrow(destructor);
   callOrInvoke(result, std::array{object, address}, info);
 }
@@ -470,8 +470,7 @@ OpId FunctionLowering::allocate(const Function &function, OpId bytes, uint32_t a
     return fail("argument of operator new that it destroys", l.ptr);
   CallInfo call;
   const Param result{l.ptr, Extension::None, false, 0, 0};
-  call.abi = call.signature =
-      l.signatureId(out.params, result, function.type->is_variadic, function.type->preserves_none);
+  call.abi = call.signature = l.signatureId(out.params, result, function.type->is_variadic, function.type->convention);
   call.may_unwind = l.options.exceptions && mayThrow(function);
   call.returns_no_alias = !function.parent && placement.empty();
   SmallVector<OpId, 8> operands = out.values;

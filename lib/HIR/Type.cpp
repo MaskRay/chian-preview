@@ -91,7 +91,7 @@ uint64_t hashOf(std::span<const TemplateArg> args) {
 static uint32_t hashOfType(const Type &t) {
   uint64_t h = uint64_t(t.kind) | uint64_t(t.is_variadic) << 8 | uint64_t(t.has_prototype) << 9 |
                uint64_t(t.is_noreturn) << 10 | uint64_t(t.is_unbounded) << 11 | uint64_t(t.may_alias) << 12 |
-               uint64_t(t.is_noexcept) << 13 | uint64_t(t.is_ext) << 14 | uint64_t(t.preserves_none) << 15 |
+               uint64_t(t.is_noexcept) << 13 | uint64_t(t.is_ext) << 14 | uint64_t(t.convention) << 30 |
                uint64_t(t.method_quals) << 16 | uint64_t(t.ref_qualifier) << 20 | uint64_t(t.neon) << 24 |
                uint64_t(t.align) << 32;
   auto mix = [&](uint64_t v) { h = std::rotl((h ^ v) * factor, 29); };
@@ -107,7 +107,7 @@ static uint32_t hashOfType(const Type &t) {
 
 static bool isSame(const Type &a, const Type &b) {
   return a.kind == b.kind && a.is_variadic == b.is_variadic && a.has_prototype == b.has_prototype &&
-         a.is_noreturn == b.is_noreturn && a.preserves_none == b.preserves_none && a.is_unbounded == b.is_unbounded &&
+         a.is_noreturn == b.is_noreturn && a.convention == b.convention && a.is_unbounded == b.is_unbounded &&
          a.may_alias == b.may_alias && a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext &&
          a.is_unsigned == b.is_unsigned && a.neon == b.neon && a.method_quals == b.method_quals &&
          a.ref_qualifier == b.ref_qualifier && a.align == b.align && a.element == b.element && a.count == b.count &&
@@ -432,10 +432,16 @@ QualType TypeTable::functionLike(QualType f, QualType result, std::span<const Qu
   return unique(p);
 }
 
-QualType TypeTable::preserveNone(QualType f) {
+std::string_view nameOf(CallConv convention) {
+  return convention == CallConv::MS ? "ms_abi" : convention == CallConv::PreserveNone ? "preserve_none" : "cdecl";
+}
+
+QualType TypeTable::withConvention(QualType f, CallConv convention) {
+  if (f->convention == convention)
+    return f;
   Type p = *f.raw();
   p.canonical = nullptr;
-  p.preserves_none = true;
+  p.convention = convention;
   return unique(p);
 }
 
@@ -565,14 +571,14 @@ QualType TypeTable::composite(QualType a, QualType b) {
     return arrayOf(element, a->is_unbounded ? b->count : a->count);
   }
   case TypeKind::Function: {
-    if (a->preserves_none != b->preserves_none)
+    if (a->convention != b->convention)
       return {};
     QualType result = composite(a.element().unqualified(), b.element().unqualified());
     if (!result)
       return {};
     auto make = [&](std::span<const QualType> params, bool has_prototype, bool is_variadic) {
       const QualType f = function(result, params, has_prototype, is_variadic, a->is_noreturn && b->is_noreturn);
-      return a->preserves_none ? preserveNone(f) : f;
+      return withConvention(f, a->convention);
     };
     if (!a->has_prototype || !b->has_prototype) {
       const Type *with = a->has_prototype ? a.operator->() : b.operator->();
@@ -843,8 +849,8 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
       inner += " noexcept";
     if (t->is_noreturn && !is_cxx)
       inner += " __attribute__((noreturn))";
-    if (t->preserves_none)
-      inner += " __attribute__((preserve_none))";
+    if (t->convention != CallConv::Default)
+      inner += " __attribute__((" + std::string(nameOf(t->convention)) + "))";
     return print(t.element(), inner, is_cxx, has_types);
   }
   case TypeKind::Record:

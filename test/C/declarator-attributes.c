@@ -12,8 +12,8 @@ void (*returns_pointer(void))(int) { return 0; }
 typedef void (*Aligned)(void) __attribute__((aligned(64)));
 Aligned aligned;
 #ifdef MS
-// MS: attribute 'ms_abi' is not supported yet
-void (*ms)(int) __attribute__((ms_abi));
+// MS: attribute 'regcall' is not supported yet
+void (*ms)(int) __attribute__((regcall));
 #endif
 
 // CHECK-DAG: @table = {{.*}}, section ".init_array"

@@ -250,7 +250,7 @@ std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
     }
   }
   f.num_args = params.size();
-  info.abi = info.signature = l.signatureId(params, result, fn.type->is_variadic, fn.type->preserves_none);
+  info.abi = info.signature = l.signatureId(params, result, fn.type->is_variadic, fn.type->convention);
   info.result = result.type;
   info.no_tail_recursion = fn.type->is_variadic || info.no_tail_calls;
   return passed;
