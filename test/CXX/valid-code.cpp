@@ -1845,7 +1845,17 @@ N::Q q;
 int i(f<int>(q));
 }
 
+namespace conditions_of_noexcept_functions {
+int f() { return 1; }
+int g() noexcept { return 2; }
+int t(bool b) {
+  int (&r)() = b ? f : g, (&s)() = b ? g : f;
+  return r() * 10 + s();
+}
+}
+
 int main() {
+  CHECK(conditions_of_noexcept_functions::t(true) == 12 && conditions_of_noexcept_functions::t(false) == 21);
   CHECK(templates_found_by_arguments::i == 4);
   CHECK(increments_in_parentheses::t() == 20);
   CHECK(packs_from_earlier_arguments::t() == 2133);

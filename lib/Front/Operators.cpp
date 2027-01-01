@@ -1833,9 +1833,10 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       return cx.fail(loc, "left operand to ? is '" + u.print(ta) + "', but right operand is '" + u.print(tb) + "'");
     return finish(u.types.voidType(), 0);
   }
-  // [expr.cond]/4: operands whose types only differ in cv-qualifiers. Convert the less qualified one to the type of the
-  // other.
-  if (!u.overloading.isSame(ta, tb) && u.overloading.isSameUnqualified(ta, tb) && category(a) &&
+  // [expr.cond]/4: operands whose types only differ in cv-qualifiers, or functions of which one is noexcept. Convert
+  // the less qualified or noexcept one to the type of the other.
+  const bool are_functions = ta->isFunction() && tb->isFunction();
+  if (!u.overloading.isSame(ta, tb) && (are_functions || u.overloading.isSameUnqualified(ta, tb)) && category(a) &&
       category(a) == category(b)) {
     const bool is_b = u.overloading.isReferenceCompatible(ta, tb);
     NodeId &value = is_b ? b : a;
