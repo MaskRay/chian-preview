@@ -4,7 +4,8 @@
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 // RUN: not lamvil -w -fno-clang -c -DSIZE %s -o %t.o 2>&1 | grep "instruction 'movq'"
 // RUN: not lamvil -w -fno-clang -c -DLABEL %s -o %t.o 2>&1 | grep "jump to 'main'"
-// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".symver a,a@V1"' %s -o %t.o 2>&1 | grep "assembler outside of functions: directive '.symver'"
+// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".cfi_sections .x"' %s -o %t.o 2>&1 | grep "assembler outside of functions: directive '.cfi_sections'"
+// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".weak main"' %s -o %t.o 2>&1 | grep "directive '.weak'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".section .data,\"aw\"; nop"' %s -o %t.o 2>&1 | grep "instruction 'nop'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".byte 1"' %s -o %t.o 2>&1 | grep "data without a section"
 // RUN: lamvil -w -fno-clang -emit-llvm -DFILE_SCOPE='".byte 1"' %s -o - | grep 'module asm ".byte 1"'

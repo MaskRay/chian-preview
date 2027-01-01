@@ -36,7 +36,7 @@ enum : uint32_t {
   SHF_GNU_RETAIN = 1 << 21,
 };
 enum : unsigned { SHN_UNDEF = 0, SHN_LORESERVE = 0xff00, SHN_ABS = 0xfff1, SHN_COMMON = 0xfff2, SHN_XINDEX = 0xffff };
-enum : unsigned { STB_LOCAL = 0, STB_GLOBAL = 1, STB_WEAK = 2, STV_DEFAULT = 0 };
+enum : unsigned { STB_LOCAL = 0, STB_GLOBAL = 1, STB_WEAK = 2, STV_DEFAULT = 0, STV_HIDDEN = 2, STV_PROTECTED = 3 };
 enum : unsigned {
   STT_NOTYPE = 0,
   STT_OBJECT = 1,

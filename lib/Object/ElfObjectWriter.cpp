@@ -277,16 +277,25 @@ void ElfObjectWriter::addDebugSections() {
 }
 
 namespace {
-// Reads assembler outside of functions that fills sections with data.
+// Reads assembler outside of functions that fills sections with data or changes symbols.
 class SectionReader final : public AsmReader {
   ElfWriter &elf;
   CodeBuffer &data;
   // Those that .pushsection left, and the current one. The first is none.
   std::vector<uint32_t> sections = {~0u};
+  // The operands of .symver.
+  struct Version {
+    uint32_t symbol;
+    std::string name;
+  };
+  std::vector<Version> versions;
 
   void addData();
   std::string string();
+  std::string name();
   uint32_t section();
+  bool changeSymbols(std::string_view directive);
+  void addVersions();
   void directive(std::string_view name) override;
   int64_t constantOperand() override { return fail("expression"), 0; }
   void instruction(std::string_view name) override { fail("instruction '" + std::string(name) + "'"); }
@@ -298,6 +307,7 @@ public:
   std::string read() {
     run();
     addData();
+    addVersions();
     return error;
   }
 };
@@ -340,15 +350,83 @@ std::string SectionReader::string() {
   return s;
 }
 
-// Reads the operands of .section: NAME, "FLAGS", @TYPE, ENTRY_SIZE.
-uint32_t SectionReader::section() {
-  std::string name;
+// Reads a name, which can have quotes, and the space around it.
+std::string SectionReader::name() {
+  skipSpace();
+  std::string s;
   if (peek() == '"')
-    name = string();
+    s = string();
   else
     while (!atEnd() && !strchr(" \t,", peek()))
-      name += text[at++];
+      s += text[at++];
   skipSpace();
+  return s;
+}
+
+// Returns false if `directive` is none for symbols.
+bool SectionReader::changeSymbols(std::string_view directive) {
+  if (directive == ".symver") {
+    const uint32_t n = symbol(name());
+    if (!accept(','))
+      fail("directive '.symver'");
+    versions.push_back({n, name()});
+    return true;
+  }
+  if (directive == ".type") {
+    const uint32_t n = symbol(name());
+    const std::string type = accept(',') ? name() : "";
+    if (type.size() < 2 || !strchr("@%", type[0]))
+      fail("directive '.type'");
+    else if (type.substr(1) == "function" || type.substr(1) == "object")
+      elf.symbols[n].type = type[1] == 'f' ? STT_FUNC : STT_OBJECT;
+    else if (type.substr(1) == "gnu_indirect_function")
+      elf.symbols[n].type = STT_GNU_IFUNC;
+    else
+      fail("symbol type '" + type + "'");
+    return true;
+  }
+  const bool is_weak = directive == ".weak", is_global = directive == ".globl" || directive == ".global";
+  if (!is_weak && !is_global && directive != ".hidden" && directive != ".protected")
+    return false;
+  do {
+    const uint32_t n = symbol(name());
+    if (!error.empty())
+      break;
+    ElfWriter::Symbol &s = elf.symbols[n];
+    // clang refuses the change of a strong definition.
+    if (is_weak && s.section != ElfWriter::undefined && s.binding != STB_WEAK)
+      return fail("directive '.weak'"), true;
+    if (is_weak)
+      s.binding = STB_WEAK;
+    else if (!is_global)
+      s.visibility = directive == ".hidden" ? STV_HIDDEN : STV_PROTECTED;
+    else if (s.binding == STB_LOCAL)
+      s.binding = STB_GLOBAL, s.is_private = false;
+  } while (accept(','));
+  return true;
+}
+
+// .symver SYMBOL, NAME@VERSION gives a definition a second name, and an undefined symbol a new one.
+void SectionReader::addVersions() {
+  for (const Version &v : versions) {
+    const size_t version = v.name.find('@');
+    if (!error.empty() || version == v.name.npos || v.name.find("@@@") != v.name.npos)
+      return fail("version '" + v.name + "'");
+    ElfWriter::Symbol s = elf.symbols[v.symbol];
+    const bool is_undefined = s.section == ElfWriter::undefined;
+    if (s.section == ElfWriter::common || (is_undefined && v.name[version + 1] == '@'))
+      return fail("version '" + v.name + "'");
+    s.name = elf.addString(v.name);
+    if (is_undefined)
+      elf.symbols[v.symbol] = s;
+    else
+      elf.symbols.push(s);
+  }
+}
+
+// Reads the operands of .section: NAME, "FLAGS", @TYPE, ENTRY_SIZE.
+uint32_t SectionReader::section() {
+  const std::string name = this->name();
   if (name.empty() || !accept(','))
     return fail("section '" + name + "' without flags"), 0;
   uint64_t flags = 0;
@@ -398,6 +476,7 @@ void SectionReader::directive(std::string_view name) {
       if (name != ".ascii")
         data.code.push(0);
     } while (accept(','));
+  } else if (changeSymbols(name)) {
   } else if (name.ends_with("align")) {
     fail("directive '" + std::string(name) + "'");
   } else {
