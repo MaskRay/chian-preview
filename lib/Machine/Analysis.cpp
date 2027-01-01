@@ -77,17 +77,16 @@ Block *DomTree::findNearestCommonDominator(const Block *a, const Block *b) const
 }
 
 // A depth-first walk from roots, each in turn, along the successors that
-// allowed admits. Seen marks the blocks reached, by number.
-template <typename AllowedT>
-static void walkBlocks(ArrayRef<Block *> roots, AllowedT allowed, std::vector<bool> &seen, std::vector<Block *> *pre,
-                       std::vector<Block *> *post) {
+// allowed admits. Seen marks the blocks reached, by number. Calls `enter` in
+// preorder and `leave` in postorder.
+template <class Allowed, class Enter, class Leave>
+static void walkBlocks(ArrayRef<Block *> roots, Allowed allowed, Vec<bool> &seen, Enter enter, Leave leave) {
   SmallVector<std::pair<Block *, unsigned>, 16> stack;
   for (Block *root : roots) {
     if (seen[root->number])
       continue;
     seen[root->number] = true;
-    if (pre)
-      pre->push_back(root);
+    enter(root);
     stack.push_back({root, 0});
     while (!stack.empty()) {
       Block *b = stack.back().first;
@@ -101,81 +100,92 @@ static void walkBlocks(ArrayRef<Block *> roots, AllowedT allowed, std::vector<bo
         }
       }
       if (!found) {
-        if (post)
-          post->push_back(b);
+        leave(b);
         stack.pop_back();
         continue;
       }
       seen[found->number] = true;
-      if (pre)
-        pre->push_back(found);
+      enter(found);
       stack.push_back({found, 0});
     }
   }
 }
 
-LoopTree::LoopTree(const MIFunction &f) {
+LoopTree::LoopTree(MIFunction &f) {
   unsigned num_numbers = f.getNumBlockNumbers();
-  std::vector<bool> seen(num_numbers);
-  std::vector<Block *> reachable;
+  // Not reset here, as the caller can have arrays in it.
+  Temp &temp = f.alloc.temp;
+  Vec<bool> seen(temp, num_numbers, false);
+  // The blocks of the sets that are still to be split. Those of the last set are at the end.
+  Vec<Block *> waiting;
   Block *entry = &f.getEntry();
-  walkBlocks(ArrayRef<Block *>(&entry, 1), [](Block &) { return true; }, seen, &reachable, nullptr);
+  walkBlocks(
+      ArrayRef<Block *>(&entry, 1), [](Block &) { return true; }, seen, [&](Block *b) { waiting.push(temp, b); },
+      [](Block *) {});
 
   // The component of each block of the set that is being split.
   constexpr unsigned no_component = ~0u;
-  std::vector<unsigned> component(num_numbers, no_component);
-  std::vector<bool> allowed(num_numbers);
-  std::vector<Block *> post, stack;
-  std::vector<std::pair<Loop *, std::vector<Block *>>> worklist;
+  Vec<unsigned> component(temp, num_numbers, no_component);
+  Vec<bool> allowed(temp, num_numbers, false);
+  Vec<Block *> remaining, post, stack;
+  // A loop, and where its set begins in `waiting`.
+  struct Part {
+    Loop *parent;
+    uint32_t begin;
+  };
+  Vec<Part> worklist;
   // Where the members of each component begin in `members`.
-  std::vector<unsigned> begins;
-  std::vector<Block *> members;
+  Vec<unsigned> begins;
+  Vec<Block *> members;
   loops.emplace_back();
   // What the walk does not reach, the exit, is in no loop.
   block_loops.assign(num_numbers, &loops.front());
-  worklist.push_back({&loops.front(), std::move(reachable)});
+  worklist.push(temp, {&loops.front(), 0});
   while (!worklist.empty()) {
-    Loop *parent = worklist.back().first;
-    std::vector<Block *> remaining = std::move(worklist.back().second);
-    worklist.pop_back();
+    const auto [parent, first] = worklist.pop();
+    remaining.clear();
+    remaining.append(temp, waiting.slice(first, waiting.size() - first));
+    waiting.shrink(first);
     for (Block *b : remaining) {
       allowed[b->number] = true;
       seen[b->number] = false;
     }
     post.clear();
-    walkBlocks(remaining, [&](Block &b) { return allowed[b.number]; }, seen, nullptr, &post);
+    walkBlocks(
+        ArrayRef<Block *>(remaining.begin(), remaining.size()), [&](Block &b) { return allowed[b.number]; }, seen,
+        [](Block *) {}, [&](Block *b) { post.push(temp, b); });
     // Kosaraju: against the edges, in reverse postorder. This finds each
     // component behind those that lead to it.
-    begins.assign(1, 0);
+    begins.assign(temp, 1, 0);
     for (Block *root : reverse(post)) {
       if (component[root->number] != no_component)
         continue;
       const unsigned number = begins.size() - 1;
       unsigned size = 1;
       component[root->number] = number;
-      stack.push_back(root);
+      stack.push(temp, root);
       while (!stack.empty()) {
-        Block *b = stack.back();
-        stack.pop_back();
+        Block *b = stack.pop();
         for (Block *pred : b->predecessors()) {
           if (!allowed[pred->number] || component[pred->number] != no_component)
             continue;
           component[pred->number] = number;
-          stack.push_back(pred);
+          stack.push(temp, pred);
           ++size;
         }
       }
-      begins.push_back(begins.back() + size);
+      begins.push(temp, begins.back() + size);
     }
     // Behind this, begins[i] is where component i ends.
-    members.resize(remaining.size());
+    members.clear();
+    members.extend(temp, remaining.size());
     for (Block *b : remaining) {
       members[begins[component[b->number]]++] = b;
       allowed[b->number] = false;
       component[b->number] = no_component;
     }
     for (unsigned i = 0, begin = 0; i + 1 != begins.size(); begin = begins[i++]) {
-      const auto blocks = ArrayRef<Block *>(members).slice(begin, begins[i] - begin);
+      const auto blocks = ArrayRef<Block *>(members.begin() + begin, begins[i] - begin);
       Block *header = blocks.front();
       if (blocks.size() == 1 && !is_contained(header->successors(), header)) {
         parent->members.push_back(header);
@@ -189,7 +199,8 @@ LoopTree::LoopTree(const MIFunction &f) {
       l.members.push_back(header);
       parent->members.push_back(&l);
       block_loops[header->number] = &l;
-      worklist.push_back({&l, std::vector<Block *>(blocks.begin() + 1, blocks.end())});
+      worklist.push(temp, {&l, waiting.size()});
+      waiting.append(temp, std::span<Block *const>(blocks.begin() + 1, blocks.end()));
     }
   }
 
@@ -313,10 +324,13 @@ BlockFrequencies::BlockFrequencies(const LoopTree &lt, const BranchProbabilities
 }
 
 std::vector<Block *> reversePostOrder(const MIFunction &f) {
-  std::vector<bool> seen(f.getNumBlockNumbers());
+  OwnedVec<bool> seen;
+  seen.assign(f.getNumBlockNumbers(), false);
   std::vector<Block *> order;
   Block *entry = &f.getEntry();
-  walkBlocks(ArrayRef<Block *>(&entry, 1), [](Block &) { return true; }, seen, nullptr, &order);
+  walkBlocks(
+      ArrayRef<Block *>(&entry, 1), [](Block &) { return true; }, seen, [](Block *) {},
+      [&](Block *b) { order.push_back(b); });
   std::reverse(order.begin(), order.end());
   return order;
 }

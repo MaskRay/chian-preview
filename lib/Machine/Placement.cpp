@@ -26,8 +26,6 @@
 
 namespace lamvil::mir {
 namespace {
-using BlockUses = std::vector<Operand *>;
-
 // How much less often than the definitions below it a block has to run to
 // hold one definition for them: sums of estimated frequencies that describe
 // the same paths differ by rounding.
@@ -48,7 +46,7 @@ struct Placement {
   const DomTree &dt;
   ArrayRef<Block *> preorder;
   // The index of each block in preorder, by number.
-  std::vector<unsigned> pre;
+  OwnedVec<unsigned> pre;
   BlockFrequencies frequencies;
   // Uncommitted arbitrary values, kept in the entry block while their readers
   // move.
@@ -253,14 +251,14 @@ class PathMinimum {
   int walk_budget;
   bool has_levels = false;
   // By index in the preorder.
-  std::vector<double> weights;
+  OwnedVec<double> weights;
   struct Level {
     // The block this many steps up, and the least frequent on the way.
-    std::vector<unsigned> up, minimum;
+    OwnedVec<unsigned> up, minimum;
   };
   std::vector<Level> levels;
   // By block number: the nearest block above that runs less often.
-  std::vector<Block *> rarer;
+  OwnedVec<Block *> rarer;
 
   void buildLevels() {
     has_levels = true;
@@ -268,13 +266,13 @@ class PathMinimum {
     Level first;
     for (unsigned i = 0; i != size; ++i) {
       Block *b = p.preorder[i];
-      weights.push_back(p.frequency(b));
+      weights.push(p.frequency(b));
       if (std::isnan(weights.back()))
         return;
       Block *i_dom = p.idom(b);
       // The root points to itself; no query takes a segment beyond it.
-      first.up.push_back(i_dom ? p.pre[i_dom->number] : i);
-      first.minimum.push_back(i);
+      first.up.push(i_dom ? p.pre[i_dom->number] : i);
+      first.minimum.push(i);
       max_depth = std::max(max_depth, p.depth(b));
     }
     levels.push_back(std::move(first));
@@ -283,8 +281,8 @@ class PathMinimum {
       Level wider;
       for (unsigned i = 0; i != size; ++i) {
         unsigned near = last.minimum[i], far = last.minimum[last.up[i]];
-        wider.minimum.push_back(weights[far] < weights[near] ? far : near);
-        wider.up.push_back(last.up[last.up[i]]);
+        wider.minimum.push(weights[far] < weights[near] ? far : near);
+        wider.up.push(last.up[last.up[i]]);
       }
       levels.push_back(std::move(wider));
     }
@@ -343,7 +341,7 @@ public:
   // definition. Returns the last to do so, if any, and updates cost.
   Block *climb(Block *b, Block *top, double &cost) {
     if (rarer.empty()) {
-      rarer.resize(p.f.getNumBlockNumbers());
+      rarer.assign(p.f.getNumBlockNumbers(), nullptr);
       for (Block *x : p.preorder) {
         double own = p.frequency(x);
         Block *above = p.idom(x);
@@ -554,10 +552,30 @@ class Sinker {
   IdSet visited;
   int budget = search_budget;
 
-  using Site = std::pair<Block *, BlockUses>;
-  std::vector<Site> constantSites(Operation &op);
-  std::vector<Site> unarySites(Operation &op, Block *best);
-  void copyTo(Operation &op, ArrayRef<Site> sites);
+  // A list in `uses`, by the indices there.
+  struct UseList {
+    uint32_t first = ~0u, last = ~0u;
+  };
+  struct ListedUse {
+    Operand *use;
+    uint32_t next;
+  };
+  struct Site {
+    Block *block;
+    UseList uses;
+  };
+  // Of the operation that is being sunk.
+  OwnedVec<ListedUse> uses;
+  OwnedVec<Site> sites;
+
+  void append(UseList &to, UseList from);
+  void add(UseList &to, Operand &use) {
+    const uint32_t i = uses.push({&use, ~0u});
+    append(to, {i, i});
+  }
+  void findConstantSites(Operation &op);
+  void findUnarySites(Operation &op, Block *best);
+  void copyToSites(Operation &op);
   void sink(Operation &op);
 
 public:
@@ -566,8 +584,15 @@ public:
 };
 } // namespace
 
-// The blocks to define the constant op in, each with the uses its definition
-// serves, in preorder.
+void Sinker::append(UseList &to, UseList from) {
+  if (from.first == ~0u)
+    return;
+  (to.first == ~0u ? to.first : uses[to.last].next) = from.first;
+  to.last = from.last;
+}
+
+// Sets `sites` to the blocks to define the constant op in, each with the uses
+// its definition serves, in preorder.
 //
 // Only the blocks on the paths of the dominator tree down to the uses matter.
 // From the uses up, each either holds a definition for everything below it or
@@ -577,12 +602,13 @@ public:
 // one for all of them if it runs less often than they do together and no path
 // from it avoids them all. A definition then runs on no path that needs none,
 // whatever the branch probabilities.
-std::vector<Sinker::Site> Sinker::constantSites(Operation &op) {
+void Sinker::findConstantSites(Operation &op) {
+  uses.clear(), sites.clear();
   Block *early = op.parent;
-  DenseMap<Block *, BlockUses> own;
+  DenseMap<Block *, UseList> own;
   for (Value *r : op.results)
     for (Operand &use : r->uses())
-      own[use.getReaderBlock()].push_back(&use);
+      add(own[use.getReaderBlock()], use);
   // The paths as a tree of early, the blocks with uses and those where paths
   // part: in preorder, each with the next one above.
   SmallVector<Block *, 16> ends;
@@ -621,7 +647,7 @@ std::vector<Sinker::Site> Sinker::constantSites(Operation &op) {
   // The highest block with a definition on the path from each block up to the
   // next in Order, itself included; null if its definitions are below.
   DenseMap<Block *, Block *> holder;
-  SmallVector<Block *, 8> sites, stack;
+  SmallVector<Block *, 8> holders, stack;
   for (Block *b : reverse(order)) {
     ArrayRef<Block *> below = children[b];
     double copies = 0.0;
@@ -632,16 +658,16 @@ std::vector<Sinker::Site> Sinker::constantSites(Operation &op) {
       held = below.size() == 1;
       if (!held) {
         // The highest blocks below b that hold a definition.
-        sites.clear();
+        holders.clear();
         stack.assign(below.begin(), below.end());
         while (!stack.empty()) {
           Block *x = stack.pop_back_val();
           if (Block *site = holder[x])
-            sites.push_back(site);
+            holders.push_back(site);
           else
             append_range(stack, children[x]);
         }
-        held = !p.avoids(b, sites, budget);
+        held = !p.avoids(b, holders, budget);
       }
     }
     Block *site = held ? b : nullptr;
@@ -652,16 +678,14 @@ std::vector<Sinker::Site> Sinker::constantSites(Operation &op) {
     cost[b] = total;
     holder[b] = site;
   }
-  std::vector<Site> result;
   for (Block *b : order) {
-    BlockUses &uses = own[b];
+    const UseList list = own.lookup(b);
     // in preorder, what a site serves follows it directly.
-    if (!result.empty() && p.dt.dominates(result.back().first, b))
-      append_range(result.back().second, uses);
+    if (!sites.empty() && p.dt.dominates(sites.back().block, b))
+      append(sites.back().uses, list);
     else if (Block *site = holder[b])
-      result.push_back({site, uses});
+      sites.push({site, list});
   }
-  return result;
 }
 
 // The same for a function of one register, which would be computed in best for
@@ -669,9 +693,10 @@ std::vector<Sinker::Site> Sinker::constantSites(Operation &op) {
 // that addresses of members do not stay in registers for the cleanups of
 // exceptions. The operand is live there instead, so the other uses must not
 // need both: they are in one block, and none passes the result on, maybe as
-// the next value of the operand.
-std::vector<Sinker::Site> Sinker::unarySites(Operation &op, Block *best) {
-  std::vector<Site> sites = {{nullptr, {}}};
+// the next value of the operand. Otherwise `sites` is empty.
+void Sinker::findUnarySites(Operation &op, Block *best) {
+  uses.clear(), sites.clear();
+  sites.push({nullptr, {}});
   DenseMap<Block *, unsigned> index;
   const double limit = p.frequency(best) * cold_ratio;
   for (Operand &use : op.results[0]->uses()) {
@@ -679,31 +704,32 @@ std::vector<Sinker::Site> Sinker::unarySites(Operation &op, Block *best) {
     if (p.frequency(b) < limit) {
       auto [it, is_new] = index.try_emplace(b, sites.size());
       if (is_new)
-        sites.push_back({b, {}});
-      sites[it->second].second.push_back(&use);
-    } else if (use.getEdge() || (sites[0].first && sites[0].first != b)) {
-      return {};
+        sites.push({b, {}});
+      add(sites[it->second].uses, use);
+    } else if (use.getEdge() || (sites[0].block && sites[0].block != b)) {
+      return sites.clear();
     } else {
       sites[0] = {b, {}};
     }
   }
-  if (!sites[0].first)
-    sites.erase(sites.begin());
-  return sites;
+  if (!sites[0].block) {
+    std::copy(sites.begin() + 1, sites.end(), sites.begin());
+    sites.pop();
+  }
 }
 
-// Move op to the first of sites and make a copy for each of the others. Each
+// Move op to the first of `sites` and make a copy for each of the others. Each
 // dominates its uses, so no block argument joins them, and each copy of a
 // constant stays a definition that register allocation can recreate.
-void Sinker::copyTo(Operation &op, ArrayRef<Site> sites) {
-  if (sites.front().first != op.parent)
-    moveToEnd(op, *sites.front().first);
-  for (const Site &s : sites.drop_front()) {
+void Sinker::copyToSites(Operation &op) {
+  if (sites[0].block != op.parent)
+    moveToEnd(op, *sites[0].block);
+  for (const Site &s : sites.slice(1, sites.size() - 1)) {
     Operation &copy = p.f.cloneOperation(op);
-    insertAtEnd(*s.first, copy);
+    insertAtEnd(*s.block, copy);
     visited.insert(&copy);
-    for (Operand *use : s.second)
-      use->set(copy.results[use->get()->number]);
+    for (uint32_t i = s.uses.first; i != ~0u; i = uses[i].next)
+      uses[i].use->set(copy.results[uses[i].use->get()->number]);
     for (unsigned i = 0, e = op.results.size(); i != e; ++i)
       p.f.addTwin(*copy.results[i], *op.results[i]);
   }
@@ -728,17 +754,14 @@ void Sinker::sink(Operation &op) {
   Block *late = p.commonDominator(use_blocks);
   Block *best = paths.sinkBelow(op, late, unspillable);
   if (!unspillable && isConstant(op)) {
-    std::vector<Site> sites = constantSites(op);
-    if (sites.size() > 1) {
-      copyTo(op, sites);
-      return;
-    }
-    best = sites.front().first;
+    findConstantSites(op);
+    if (sites.size() > 1)
+      return copyToSites(op);
+    best = sites[0].block;
   } else if (use_blocks.size() > 1 && p.isUnary(op)) {
-    if (std::vector<Site> sites = unarySites(op, best); sites.size() > 1) {
-      copyTo(op, sites);
-      return;
-    }
+    findUnarySites(op, best);
+    if (sites.size() > 1)
+      return copyToSites(op);
   }
   if (best != early)
     moveToEnd(op, *best);
@@ -934,12 +957,12 @@ void placeOperations(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspilla
   // An uncommitted arbitrary value is read once, in its block, and is never
   // live. Park each in the entry block, pinned, so that its reader moves as if
   // it read nothing.
-  std::vector<Operation *> parked_order;
+  OwnedVec<Operation *> parked_order;
   for (Block *b : f.blocks)
     for (Operation *op : b->operations)
       if (op->name == &GenericOp::arbitrary && !op->results.empty() && op->results[0]->getNumUses() == 1 &&
           isArbitrary(op->results[0]))
-        parked_order.push_back(op);
+        parked_order.push(op);
   for (Operation *op : parked_order) {
     ArenaVector<Operation *> &ops = op->parent->operations;
     ops.erase(find(ops, op) - ops.begin());
@@ -949,7 +972,7 @@ void placeOperations(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspilla
   }
 
   p.preorder = p.dt.getPreorder();
-  p.pre.resize(f.getNumBlockNumbers());
+  p.pre.assign(f.getNumBlockNumbers(), 0);
   for (unsigned i = 0, e = p.preorder.size(); i != e; ++i)
     p.pre[p.preorder[i]->number] = i;
   p.hoist();

@@ -90,7 +90,7 @@ class LoopTree {
   std::vector<unsigned> positions;
 
 public:
-  explicit LoopTree(const MIFunction &f);
+  explicit LoopTree(MIFunction &f);
   const Loop &getRoot() const { return loops.front(); }
   // The innermost loop around b.
   Loop *getLoopFor(const Block &b) const { return block_loops[b.number]; }

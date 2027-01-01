@@ -17,10 +17,10 @@
 namespace lamvil::mir {
 CSEPolicy::~CSEPolicy() = default;
 
-// The operations of b, each in front of its readers in B: the reverse of a
-// depth-first postorder along them, in the order of the list.
-static std::vector<Operation *> blockReversePostOrder(const Block &b, IdSet &seen) {
-  std::vector<Operation *> order;
+// Sets `order` to the operations of b, each in front of its readers in b: the
+// reverse of a depth-first postorder along them, in the order of the list.
+static void findReversePostOrder(const Block &b, IdSet &seen, OwnedVec<Operation *> &order) {
+  order.clear();
   struct Frame {
     Operation *op;
     // Its readers that are still to be visited.
@@ -59,13 +59,12 @@ static std::vector<Operation *> blockReversePostOrder(const Block &b, IdSet &see
         push(*found);
         continue;
       }
-      order.push_back(top.op);
+      order.push(top.op);
       stack.pop_back();
       readers.truncate(stack.empty() ? 0 : stack.back().end);
     }
   }
   std::reverse(order.begin(), order.end());
-  return order;
 }
 
 static void addConstraint(CSEKey &key, const Constraint &c) {
@@ -135,10 +134,12 @@ void eliminateCommonSubexpressions(const DomTree &dt, ArrayRef<Block *> preorder
   DenseMap<uint64_t, Entry *> table;
   CSEKey key;
   IdSet seen;
+  OwnedVec<Operation *> order;
   for (Block *b : preorder) {
     // Definitions first, so that an operation is looked at once its operands
     // have been merged.
-    for (Operation *op : blockReversePostOrder(*b, seen)) {
+    findReversePostOrder(*b, seen, order);
+    for (Operation *op : order) {
       // A merge may have removed it since the order was taken.
       if (!op->parent)
         continue;

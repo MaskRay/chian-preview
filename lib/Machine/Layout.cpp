@@ -37,6 +37,7 @@ class BlockLayout {
   using Order = std::vector<Block *>;
 
   MIFunction &f;
+  Temp &temp;
   const CFGInfo &cfg;
   const LoopTree &loops;
   const std::vector<Block *> &forwards;
@@ -44,12 +45,12 @@ class BlockLayout {
 
   // By source, in reverse postorder, and the last of a block first: the one
   // not taken wins a tie.
-  std::vector<LayoutEdge> edges;
+  Vec<LayoutEdge> edges;
   // By Block::Number.
-  std::vector<uint32_t> first_out, first_in, position;
-  std::vector<Block *> next, prev;
+  Vec<uint32_t> first_out, first_in, position;
+  Vec<Block *> next, prev;
   // By Loop::Number: whether the function calls itself in it.
-  std::vector<bool> is_recursive;
+  Vec<bool> is_recursive;
 
   Block *target(const BlockEdge &e) const { return forwards[e.dest->number]; }
   double weight(const Block &b) const { return cfg.frequencies.get(b); }
@@ -63,7 +64,7 @@ class BlockLayout {
   // How often `from` falls into `to` if that is next, negative if it cannot.
   double fallFrequency(const Block *from, const Block &to) const;
   ArrayRef<LayoutEdge> outs(const Block &b) const {
-    return {edges.data() + first_out[b.number], edges.data() + first_out[b.number + 1]};
+    return {edges.begin() + first_out[b.number], edges.begin() + first_out[b.number + 1]};
   }
 
   void findEdges(ArrayRef<Block *> blocks);
@@ -72,7 +73,7 @@ class BlockLayout {
   bool keepsJoinOrder(const LayoutEdge &e) const;
   bool wantsTop(const Block &b, const Loop &l) const;
   bool closesRing(const LayoutEdge &e) const;
-  bool latchYields(const Block &b, Block &header, const std::vector<bool> &is_placed) const;
+  bool latchYields(const Block &b, Block &header, const Vec<bool> &is_placed) const;
   void link();
   Order place(size_t num_blocks);
   Order compactLoops(const Order &placed);
@@ -86,7 +87,7 @@ class BlockLayout {
 
 public:
   BlockLayout(MIFunction &f, const CFGInfo &cfg, const std::vector<Block *> &forwards, uint32_t symbol)
-      : f(f), cfg(cfg), loops(cfg.loops), forwards(forwards), symbol(symbol) {}
+      : f(f), temp(f.alloc.temp), cfg(cfg), loops(cfg.loops), forwards(forwards), symbol(symbol) {}
   Layout run();
 };
 } // namespace
@@ -118,9 +119,9 @@ double BlockLayout::fallFrequency(const Block *from, const Block &to) const {
 
 void BlockLayout::findEdges(ArrayRef<Block *> blocks) {
   unsigned num_numbers = f.getNumBlockNumbers();
-  first_in.assign(num_numbers, none);
+  first_in.assign(temp, num_numbers, none);
   // Of consecutive numbers, for outs().
-  first_out.assign(num_numbers + 1, 0);
+  first_out.assign(temp, num_numbers + 1, 0);
   for (Block *b : f.blocks)
     if (forwards[b->number] == b && position[b->number] != none)
       for (unsigned i = b->outs.size(); i--;) {
@@ -130,7 +131,7 @@ void BlockLayout::findEdges(ArrayRef<Block *> blocks) {
       }
   for (unsigned i = 0; i != num_numbers; ++i)
     first_out[i + 1] += first_out[i];
-  edges.resize(first_out[num_numbers]);
+  edges.extend(temp, first_out[num_numbers]);
   for (Block *b : blocks) {
     uint32_t at = first_out[b->number];
     for (unsigned i = b->outs.size(); i--;) {
@@ -253,10 +254,10 @@ bool BlockLayout::closesRing(const LayoutEdge &e) const {
 }
 
 void BlockLayout::link() {
-  std::vector<uint32_t> sorted;
+  Vec<uint32_t> sorted;
   for (uint32_t i = 0; i != edges.size(); ++i)
     if (const LayoutEdge &e = edges[i]; !e.is_rejected && (e.is_diamond || keepsJoinOrder(e)))
-      sorted.push_back(i);
+      sorted.push(temp, i);
   auto comes_before = [&](uint32_t a, uint32_t b) {
     const LayoutEdge &x = edges[a], &y = edges[b];
     return std::tuple(-x.frequency, position[x.from->number], a) <
@@ -271,13 +272,13 @@ void BlockLayout::link() {
       connect(e);
 
   // One exit for each loop, the hottest loop first.
-  std::vector<uint32_t> exits;
+  Vec<uint32_t> exits;
   for (uint32_t n : sorted)
     if (edges[n].exit_penalty < 0)
-      exits.push_back(n);
+      exits.push(temp, n);
   std::stable_sort(exits.begin(), exits.end(),
                    [&](uint32_t a, uint32_t b) { return edges[a].exit_penalty < edges[b].exit_penalty; });
-  std::vector<bool> has_exit(loops.getNumLoops());
+  Vec<bool> has_exit(temp, loops.getNumLoops(), false);
   for (uint32_t n : exits) {
     const LayoutEdge &e = edges[n];
     const Loop *l = &loopOf(*e.from);
@@ -307,7 +308,7 @@ void BlockLayout::link() {
 
 // Whether `b`, a branch in front of a loop, may fall into its `header`
 // instead of the latch linked to it. Rotation decides later which is on top.
-bool BlockLayout::latchYields(const Block &b, Block &header, const std::vector<bool> &is_placed) const {
+bool BlockLayout::latchYields(const Block &b, Block &header, const Vec<bool> &is_placed) const {
   const Loop &l = loopOf(header);
   const Block *latch = prev[header.number], *after = next[header.number];
   return b.outs.size() > 1 &&
@@ -321,8 +322,8 @@ bool BlockLayout::latchYields(const Block &b, Block &header, const std::vector<b
 BlockLayout::Order BlockLayout::place(size_t num_blocks) {
   Order placed;
   placed.reserve(num_blocks);
-  std::vector<bool> is_placed(f.getNumBlockNumbers());
-  std::vector<Block *> heads(f.getNumBlockNumbers()), path;
+  Vec<bool> is_placed(temp, f.getNumBlockNumbers(), false);
+  Vec<Block *> heads(temp, f.getNumBlockNumbers(), nullptr), path;
   using Candidate = std::tuple<double, uint32_t, Block *>;
   std::priority_queue<Candidate, std::vector<Candidate>, std::greater<>> chains;
   uint32_t num_found = 0;
@@ -335,7 +336,7 @@ BlockLayout::Order BlockLayout::place(size_t num_blocks) {
         continue;
       path.clear();
       while (prev[head->number] && !is_placed[head->number] && !heads[head->number]) {
-        path.push_back(head);
+        path.push(temp, head);
         Block *before = prev[head->number];
         if (before == to) {
           // A ring.
@@ -346,7 +347,7 @@ BlockLayout::Order BlockLayout::place(size_t num_blocks) {
       }
       if (heads[head->number])
         head = heads[head->number];
-      path.push_back(to);
+      path.push(temp, to);
       for (Block *x : path)
         heads[x->number] = head;
       if (!is_placed[head->number])
@@ -411,29 +412,32 @@ BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
     const Loop *loop;
     bool is_taken = false;
   };
-  std::vector<std::vector<Member>> members(loops.getNumLoops());
+  std::vector<OwnedVec<Member>> members(loops.getNumLoops());
   for (Block *b : placed) {
     const Loop *l = &loopOf(*b);
     for (Member m{b, nullptr}; l; m = {nullptr, l}, l = l->parent) {
       bool is_new = members[l->number].empty();
-      members[l->number].push_back(m);
+      members[l->number].push(m);
       if (!is_new)
         break;
     }
   }
   // Neighbours in the greedy order.
-  next.assign(next.size(), nullptr);
-  prev.assign(prev.size(), nullptr);
+  next.assign(temp, next.size(), nullptr);
+  prev.assign(temp, prev.size(), nullptr);
   for (size_t i = 1; i < placed.size(); ++i)
     next[placed[i - 1]->number] = placed[i], prev[placed[i]->number] = placed[i - 1];
 
   std::vector<Order> orders(loops.getNumLoops());
-  // By the number of its first block: a member and its loop.
-  std::vector<std::pair<uint32_t, uint32_t>> heads(f.getNumBlockNumbers(), {none, 0});
-  std::vector<uint32_t> ends;
+  struct Place {
+    uint32_t loop, member;
+  };
+  // By the number of its first block.
+  Vec<Place> heads(temp, f.getNumBlockNumbers(), {none, 0});
+  Vec<uint32_t> ends;
   // A loop comes behind those around it.
   for (uint32_t i = loops.getNumLoops(); i--;) {
-    std::vector<Member> &pending = members[i];
+    OwnedVec<Member> &pending = members[i];
     if (pending.empty())
       continue;
     Order &order = orders[i];
@@ -454,7 +458,7 @@ BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
             const auto [scope, number] = heads[b.number];
             return scope == i && !pending[number].is_taken && pending[number].block;
           });
-        chosen = heads[start->number].second;
+        chosen = heads[start->number].member;
       }
       Member &m = pending[chosen];
       m.is_taken = true;
@@ -462,7 +466,7 @@ BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
         order.push_back(m.block);
       else
         order.insert(order.end(), orders[m.loop->number].begin(), orders[m.loop->number].end());
-      ends.push_back(order.size());
+      ends.push(temp, order.size());
 
       // What the last block falls into is next, unless the block in front of it
       // in the greedy order falls into it.
@@ -489,7 +493,7 @@ BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
     const Loop &l = loops.getLoop(i);
     // A function that calls itself in a loop enters it as often as it iterates.
     if (l.parent && !is_recursive[i] && !loops.contains(l, f.getEntry()))
-      rotate(order, ends, l);
+      rotate(order, {ends.begin(), ends.end()}, l);
   }
   return std::move(orders[0]);
 }
@@ -533,9 +537,9 @@ void BlockLayout::rotate(Order &order, ArrayRef<uint32_t> ends, const Loop &l) {
   auto is_inside = [&](const Block *b) { return b && loops.contains(l, *b); };
   using Key = std::array<double, 4>;
   Key base{};
-  std::vector<BranchCost> costs;
+  Vec<BranchCost> costs;
   for (uint32_t end : ends) {
-    costs.push_back(branchCost(*order[end - 1], order[end % order.size()], l));
+    costs.push(temp, branchCost(*order[end - 1], order[end % order.size()], l));
     base[0] += costs.back().inside, base[1] += costs.back().outside, base[2] += costs.back().not_taken;
   }
   double tolerance = 1e-9 * std::max(1.0, base[0] + base[1] + base[2]);
@@ -616,27 +620,29 @@ void BlockLayout::align(Layout &layout) const {
 
 Layout BlockLayout::run() {
   unsigned num_numbers = f.getNumBlockNumbers();
-  position.assign(num_numbers, none);
-  std::vector<Block *> stack{&f.getEntry()}, blocks;
+  position.assign(temp, num_numbers, none);
+  Vec<Block *> stack, blocks;
+  stack.push(temp, &f.getEntry());
   position[f.getEntry().number] = 0;
   while (!stack.empty()) {
-    Block *b = stack.back();
-    stack.pop_back();
+    Block *b = stack.pop();
     for (BlockEdge *e : b->outs)
       if (Block *to = target(*e); position[to->number] == none && to != &f.getExit()) {
         position[to->number] = 0;
-        stack.push_back(to);
+        stack.push(temp, to);
       }
   }
   for (Block *b : cfg.reverse_post_order)
     if (position[b->number] != none) {
       position[b->number] = blocks.size();
-      blocks.push_back(b);
+      blocks.push(temp, b);
     }
-  if (blocks.size() == 1)
-    return {std::move(blocks), {1}};
+  if (blocks.size() == 1) {
+    temp.reset();
+    return {{&f.getEntry()}, {1}};
+  }
 
-  is_recursive.assign(loops.getNumLoops(), false);
+  is_recursive.assign(temp, loops.getNumLoops(), false);
   for (Block *b : blocks)
     for (const Operation *op : b->operations)
       if (op->hasTrait(Trait::Call))
@@ -644,17 +650,18 @@ Layout BlockLayout::run() {
             callee && op->props[callee->field].address.address.symbol == symbol)
           for (const Loop *l = &loopOf(*b); l; l = l->parent)
             is_recursive[l->number] = true;
-  findEdges(blocks);
+  findEdges({blocks.begin(), blocks.end()});
   for (Block *b : blocks)
     keepDiamond(*b);
-  next.assign(num_numbers, nullptr);
-  prev.assign(num_numbers, nullptr);
+  next.assign(temp, num_numbers, nullptr);
+  prev.assign(temp, num_numbers, nullptr);
   link();
   Layout layout;
   layout.order = place(blocks.size());
   if (loops.getNumLoops() != 1)
     layout.order = compactLoops(layout.order);
   align(layout);
+  temp.reset();
   return layout;
 }
 
