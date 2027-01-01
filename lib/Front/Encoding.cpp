@@ -46,6 +46,7 @@ class Encoder {
   Parts castType(const TypeTree &t);
   Parts scopeName(const TemplateArg &a);
   bool isDependent(const ExprTree &e);
+  NodeId operand(const Cx &known, const ExprTree &e);
   const Decl *resolve(const ExprTree &e);
   const Decl *declOf(const NameTree &n, bool &is_overloaded);
   const Decl *currentMember(const NameTree &n);
@@ -432,9 +433,58 @@ bool Encoder::isDependent(const ExprTree &e) {
   return is_dependent;
 }
 
+// Checks an operand of a call in `known`, where no parameter is open. Returns an Opaque if only the value depends on
+// parameters, as that of sizeof(T), and Bad if the type does or is not known to be independent.
+NodeId Encoder::operand(const Cx &known, const ExprTree &e) {
+  if (!isDependent(e))
+    return u.exprs.check(known, e);
+  const SourceLoc loc = cx.loc(e.extent);
+  QualType type;
+  switch (e.kind) {
+  case ExprKind::Paren:
+    return operand(known, *e.a());
+  case ExprKind::Query:
+    if (e.op != Tok::Typeid)
+      type = e.op == Tok::Noexcept ? u.types.get(TypeKind::Bool) : u.types.sizeType();
+    break;
+  case ExprKind::PackSize:
+    type = u.types.sizeType();
+    break;
+  case ExprKind::Name: {
+    TemplateArg a;
+    const Symbol *const s = e.name->isQualified() ? nullptr : e.name->symbol;
+    if (s && s->kind == SymbolKind::ValueParam && u.templates.argOfParam(cx, *s, a) && a.kind == TemplateArg::Tokens &&
+        a.type && !a.type->is_dependent && a.type->isScalar())
+      type = a.type;
+    break;
+  }
+  case ExprKind::Cast:
+  case ExprKind::NamedCast:
+  case ExprKind::Construct:
+    if (e.type && !Expressions::isDependent(cx, e.type->mask))
+      type = u.type_trees.of(cx, *e.type);
+    type = type && type->isScalar() ? type : QualType();
+    break;
+  case ExprKind::Unary: {
+    const NodeId a = operand(known, *e.a());
+    return a == Bad ? Bad : u.operators.unaryCXX(known, e.op, a, loc);
+  }
+  case ExprKind::Binary: {
+    if (e.op == Tok::Comma || e.op == Tok::DotStar || e.op == Tok::ArrowStar)
+      break;
+    const NodeId a = operand(known, *e.a()), b = a == Bad ? Bad : operand(known, *e.b());
+    return b == Bad ? Bad : u.operators.binaryOperator(known, e.op, a, b, loc);
+  }
+  default:
+    break;
+  }
+  return type ? u.nodes.opaque(known, type, loc) : Bad;
+}
+
 // The function that a call calls, or the variable that has the name; null if that depends on parameters.
 const Decl *Encoder::resolve(const ExprTree &e) {
-  if (isDependent(e))
+  const bool is_dependent = isDependent(e);
+  if (is_dependent && (e.kind != ExprKind::Call || isDependent(*e.a())))
     return nullptr;
   const Attempt attempt(cx);
   Cx known = attempt.cx;
@@ -442,7 +492,18 @@ const Decl *Encoder::resolve(const ExprTree &e) {
     Env *env = u.arena.create<Env>(*cx.env);
     env->open = 0, known.env = env;
   }
-  const NodeId value = u.exprs.check(known, e);
+  NodeId value = Bad;
+  if (is_dependent) {
+    const NodeId callee = u.exprs.check(known, *e.a());
+    SmallVector<NodeId> args;
+    for (const ExprTree *a : e.list())
+      if (args.push_back(operand(known, *a)); args.back() == Bad)
+        return nullptr;
+    if (callee != Bad)
+      value = u.operators.callCXX(known, callee, args, cx.loc(e.extent));
+  } else {
+    value = u.exprs.check(known, e);
+  }
   if (value == Bad)
     return nullptr;
   Node n = cx.node(value);

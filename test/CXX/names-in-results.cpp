@@ -190,3 +190,18 @@ template <class... T> void kinds3(decltype((0 + ... + int(sizeof(T)))), decltype
 template void kinds1<int, 1>(int, int, int);
 template void kinds2<int, 1, 2>(int, int, int);
 template void kinds3<char, int>(int, int);
+
+// Operands that only have a dependent value: overload resolution finds the function that is named.
+int fits(unsigned long), fits(bool), fits(int *);
+template <class T> int fits(char, T);
+struct Holder {
+  static constexpr bool fits(unsigned long) { return true; }
+};
+template <class T, int N> auto value1(T) -> decltype(fits(sizeof(T) * 2), fits(noexcept(T())), fits(!N)) { return 0; }
+template <class T, class... P> auto value2(T, P...) -> decltype(fits(sizeof...(P)), fits((char)sizeof(T), -1)) { return 0; }
+template <class T, int N> auto value3(T t) -> decltype(any(N, t), (any)(N), any(static_cast<char>(N), int(N))) { return 0; }
+template <class T> T value4(T (*)[Holder::fits(sizeof(T))]) { return 0; }
+template int value1<int, 1>(int);
+template int value2<int, char>(int, char);
+template int value3<int, 1>(int);
+template int value4<int>(int (*)[1]);
