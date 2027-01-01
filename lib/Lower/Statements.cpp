@@ -556,7 +556,6 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     if (!kind)
       return refuse("constraint '" + std::string(c) + "'");
     if (kind->kind == Operand::Immediate) {
-      kind->value = int64_t(n.int_value);
       a.operands.push_back(*kind);
       continue;
     }

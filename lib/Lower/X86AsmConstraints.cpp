@@ -7,16 +7,15 @@ using namespace hir;
 
 // Whether a letter stands for an immediate operand with the value. The register of "Jr" is not the same as
 // an immediate that is too large: btq takes that modulo 64.
-static bool allowsImmediate(char letter, int64_t value, uint64_t size) {
-  const uint64_t bits = size < 8 ? uint64_t(value) & ((uint64_t(1) << 8 * size) - 1) : uint64_t(value);
-  const int64_t extended = size == 4 ? int32_t(value) : value;
+static bool allowsImmediate(char letter, int64_t value) {
+  const auto bits = uint64_t(value);
   switch (letter) {
   case 'I':
     return bits <= 31;
   case 'J':
     return bits <= 63;
   case 'K':
-    return extended == int8_t(extended);
+    return value == int8_t(value);
   case 'L':
     return bits == 0xff || bits == 0xffff || bits == 0xffffffff;
   case 'M':
@@ -26,7 +25,7 @@ static bool allowsImmediate(char letter, int64_t value, uint64_t size) {
   case 'O':
     return bits <= 127;
   case 'e':
-    return extended == int32_t(extended);
+    return value == int32_t(value);
   case 'Z':
     return bits == uint32_t(bits);
   default:
@@ -45,13 +44,15 @@ std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, Q
     return register_name.empty() ? Operand{.kind = kind}
                                  : Operand{.kind = Operand::Fixed, .name = std::string(register_name)};
   };
+  if (value)
+    value = extendImmediate(*value, size);
   std::optional<Operand> memory;
   for (;;) {
     const size_t end = constraint.find(',');
     bool is_free = false;
     for (char c : constraint.substr(0, end)) {
-      if (value && allowsImmediate(c, *value, size))
-        return Operand{.kind = Operand::Immediate};
+      if (value && allowsImmediate(c, *value))
+        return Operand{.kind = Operand::Immediate, .value = *value};
       if (const size_t i = registers.find(c); i != registers.npos && is_general)
         return Operand{.kind = Operand::Fixed, .name = std::string(names[i])};
       if (c == 'Q' && is_general)

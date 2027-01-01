@@ -43,6 +43,14 @@ NOINLINE int absolute(int x) { __asm__("testl %0,%0\n jns 2f\n negl %0\n2:" : "+
 // An operand in memory with a segment, as mimalloc reads the slots of a thread: the address is an offset.
 NOINLINE long thread(size_t at, long v) { long r; __asm__("movq %%fs:%1, %0" : "=r"(r) : "m"(*(long *)at)); __asm__("movq %1,%%fs:%0" : "=m"(*(long *)at) : "rn"(v)); return r; }
 enum { shift = 2 };
+// A constant has the sign that its width gives it, also if its type is unsigned, and is too large for "N" then.
+NOINLINE long negative(long x) {
+  long r, s = 0;
+  __asm__("lea %c2(%1), %0" : "=r"(r) : "r"(x), "n"(0xfffff801u));
+  __asm__("addq %1, %0; addq %2, %0" : "+r"(s) : "i"((unsigned char)200), "e"((unsigned short)65535));
+  __asm__("shlq $8, %0; movb %1, %b0" : "+r"(s) : "Nd"((unsigned char)200));
+  return r * 1000000 + s;
+}
 NOINLINE int constant(int x) { __asm__("addl %1, %0; shll %2, %0; subl $%c1+(1), %0" : "+r"(x) : "i"(sizeof(long) * 4), "ri"(shift)); return x; }
 // A constant out of the range of a letter goes to a register: btq takes an immediate modulo 64.
 #define BIT(constraint, n) ({ bool r; __asm__("btq %1, %2" : "=@ccc"(r) : constraint(n), "m"(bits[1])); r; })
@@ -139,4 +147,5 @@ int main(void) {
   const long before = thread(at, 12);
   printf("%ld %ld\n", before, slot);
   printf("%ld %ld\n", IN_REGISTER("rbx"), IN_REGISTER("r15"));
+  printf("%ld\n", negative(10000));
 }

@@ -23,6 +23,8 @@ std::optional<InlineAsm::Operand> asmOperandOfAArch64(std::string_view constrain
                                                       std::optional<int64_t> value, std::string_view register_name) {
   using Operand = InlineAsm::Operand;
   const uint64_t size = sizeOf(type);
+  if (value)
+    value = extendImmediate(*value, size);
   const bool is_value = !type->isAggregate() && !type->isComplex();
   const bool is_general = is_value && size <= 8, is_vector = is_value && size >= 4 && size <= 16;
   std::optional<Operand> memory;
@@ -30,7 +32,7 @@ std::optional<InlineAsm::Operand> asmOperandOfAArch64(std::string_view constrain
     const size_t end = constraint.find(',');
     const std::string_view letters = constraint.substr(0, end);
     if (value && std::ranges::any_of(letters, [&](char c) { return allowsImmediate(c, *value); }))
-      return Operand{.kind = Operand::Immediate};
+      return Operand{.kind = Operand::Immediate, .value = *value};
     for (char c : letters) {
       if ((c == 'w' && is_vector) || ((c == 'r' || c == 'g' || c == 'X') && is_general)) {
         if (!register_name.empty())
