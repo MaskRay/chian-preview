@@ -1403,9 +1403,13 @@ QualType Operators::commonPointer(QualType a, QualType b) {
   if (a->isPointer() && b->isPointer()) {
     const QualType pa = a.element(), pb = b.element();
     QualType common;
-    if (pa->isVoid() || pb->isVoid())
-      common = pa->isFunction() || pb->isFunction() ? QualType() : u.types.voidType();
-    else if (pa->canonical == pb->canonical || u.overloading.isBaseOf(pa, pb))
+    if (pa->isVoid() || pb->isVoid()) {
+      // const int (*)[3] and void * => const void *
+      const unsigned quals = elementOf(pa).quals() | elementOf(pb).quals();
+      return pa->isFunction() || pb->isFunction() ? QualType()
+                                                  : u.types.pointerTo(u.types.qualified(u.types.voidType(), quals));
+    }
+    if (pa->canonical == pb->canonical || u.overloading.isBaseOf(pa, pb))
       common = pa;
     else if (u.overloading.isBaseOf(pb, pa))
       common = pb;

@@ -41,3 +41,14 @@ template <class T> constexpr int kind = 0;
 template <class T> constexpr int kind<T &> = 1;
 template <class T> constexpr int kind<T *> = 2;
 static_assert(kind<decltype((function))> == 1 && kind<decltype((&function))> == 2);
+
+// The qualifiers of an array are those of its elements.
+namespace arrays_and_void {
+bool c;
+void *v;
+const int (*a)[3];
+volatile int (*b)[];
+static_assert(__is_same(decltype(c ? a : v), const void *) && __is_same(decltype(c ? v : a), const void *));
+static_assert(__is_same(decltype(c ? b : v), volatile void *));
+static_assert(__is_same(decltype(c ? a : (volatile void *)v), const volatile void *));
+} // namespace arrays_and_void
