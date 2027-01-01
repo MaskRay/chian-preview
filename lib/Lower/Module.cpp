@@ -256,10 +256,11 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
       if (object.is(NodeKind::CompoundLiteral))
         return writeImage(body, object.a, type, at, nullptr, out);
       if (object.is(NodeKind::DeclRef) && object.decl->kind == DeclKind::Variable)
-        if (auto *v = as<Variable>(object.decl);
-            v->init != NodeId::None &&
-            (v->is_constexpr || (!options.is_cxx && v->type.isConst() && !v->type.isVolatile() && !v->attrs.weak)))
+        if (auto *v = as<Variable>(object.decl); v->init != NodeId::None && v->is_constexpr)
           return writeImage(*v->body, v->init, type, at, nullptr, out);
+      if (uint64_t offset; !options.is_cxx && n.type->isAggregate())
+        if (const Variable *v = constSource(body, n, offset); v && v->init != NodeId::None)
+          return copyImage(*v, offset, sizeOf(n.type), at, out);
       return false;
     }
     break;
@@ -335,6 +336,21 @@ bool Lowering::makeImage(const Body &body, NodeId n, QualType type, uint64_t siz
     return false;
   std::sort(out.relocs.begin(), out.relocs.end(),
             [](const DataReloc &a, const DataReloc &b) { return a.offset < b.offset; });
+  return true;
+}
+
+// Writes the `size` bytes at `offset` of the initial value of `v` to `at`.
+bool Lowering::copyImage(const Variable &v, uint64_t offset, uint64_t size, uint64_t at, Image &out) {
+  Image whole;
+  if (!makeImage(*v.body, v.init, v.type, std::max(sizeOf(v.type), v.flexible_end()), whole))
+    return false;
+  if (!whole.bytes)
+    return true;
+  memcpy(out.bytes + at, whole.bytes + offset, size);
+  for (const DataReloc &r : whole.relocs)
+    if (r.offset >= offset && r.offset < offset + size)
+      out.relocs.push_back({uint32_t(r.offset - offset + at), r.symbol, r.addend});
+  out.is_zero &= whole.is_zero;
   return true;
 }
 

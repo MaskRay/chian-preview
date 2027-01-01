@@ -28,12 +28,17 @@ struct Copy { int a; const char *p; };
 extern const struct Copy later; const struct Copy first = {3, "g"}, later = {6, "l"};
 struct Copy copied = first, copied_later = later; struct { struct Copy s[2]; int b; } copies = {{first, {4, "u"}}, 5};
 const union { int i; float f; } copied_union = {.f = 1.5f}; __typeof__(copied_union) second_union = copied_union;
+// Also that of a part of it.
+const struct { int i; struct Copy s, a[3]; struct { int i, j; } zero[2]; } whole = {1, {2, "two"}, {[1] = {3, "three"}, {4, "four"}}};
+struct Copy parts_of_whole[] = {whole.s, whole.a[1], *(whole.a + 2), *&first, whole.a[0]}; __typeof__(whole.zero[0]) zero_part = whole.zero[1];
 struct Copy variable = {1, "m"};
 static void copy(int n) {
   static const struct Copy s = {7, "x"}; static struct Copy t = s; const struct Copy dynamic = {n, "d"};
   struct Copy a[4] = {s, dynamic, variable, {9, "nine"}}; t.a++, variable.a++;
   printf("%d%s %d%s %d%s %d%s %d%s %g\n", copied.a, copied.p, copied_later.a, copied_later.p, copies.s[0].a, copies.s[0].p, copies.s[1].a, copies.s[1].p, t.a, t.p, second_union.f);
   for (int i = 0; i < 4; i++) printf("%d%s ", a[i].a, a[i].p);
+  for (int i = 0; i < 5; i++) printf("%d%s ", parts_of_whole[i].a, parts_of_whole[i].p ? parts_of_whole[i].p : "null");
+  printf("%d\n", zero_part.i + zero_part.j);
 }
 
 int main(void) {

@@ -90,4 +90,8 @@ public:
   bool address(NodeId n, ConstantValue &out) { return lvalue(n, out); }
   std::optional<bool> asCondition(NodeId n);
 };
+
+// GNU C: the const variable that has the value of `load`, which loads an aggregate, at `offset`: t.s => t. Null if its
+// value can be another one at run time.
+const Variable *constSource(const Body &body, const Node &load, uint64_t &offset);
 } // namespace lamvil::hir

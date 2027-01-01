@@ -342,6 +342,7 @@ public:
   uint32_t typeInfoList(std::span<const QualType> types);
   // Of `size` bytes. False if `n` is not constant.
   bool makeImage(const Body &body, NodeId n, QualType type, uint64_t size, Image &out);
+  bool copyImage(const Variable &v, uint64_t offset, uint64_t size, uint64_t at, Image &out);
   // Constants of an initializer: what is not constant is left 0 and appended to `rest`.
   uint32_t constantSymbol(const Body &body, std::span<const Init> inits, QualType type, uint64_t size, uint32_t align,
                           std::vector<Init> &rest);

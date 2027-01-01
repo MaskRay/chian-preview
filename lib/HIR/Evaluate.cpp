@@ -546,4 +546,20 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
     return false;
   }
 }
+
+const Variable *constSource(const Body &body, const Node &load, uint64_t &offset) {
+  ConstantValue at;
+  if (!Evaluator(body).address(load.a, at) || !at.decl || at.decl->kind != DeclKind::Variable)
+    return nullptr;
+  auto &source = as<Variable>(*at.decl);
+  QualType type = source.type;
+  while (type->isArray() && !type.isConst())
+    type = type.element();
+  const uint64_t size = sizeOf(source.type);
+  offset = uint64_t(at.bits);
+  return type.isConst() && !type.isVolatile() && !source.attrs.weak && offset <= size &&
+                 sizeOf(load.type) <= size - offset
+             ? &source
+             : nullptr;
+}
 } // namespace lamvil::hir
