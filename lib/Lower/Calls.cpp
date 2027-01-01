@@ -387,11 +387,10 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     }
   size_t num_fixed = args.params.size();
   PassedArgs last;
-  if (callee.assignment && source.size() == 2) {
+  if (callee.assignment && callee.object == OpId::None && source.size() > 1) {
     ArgRegs rest = regs;
     l.classifyArgument(body[source[0]].type, rest);
-    passArgument(source[1], rest, last);
-    requireBlock();
+    passArguments(source.subspan(1), 0, rest, last);
     source = source.first(1);
   }
   if (const size_t end = passArguments(source, type->params.size(), regs, args))

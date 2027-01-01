@@ -127,7 +127,7 @@ static bool checkOperator(Unit &u, const Cx &cx, const Fn &f) {
       }
   if (is_call || std::ranges::any_of(params, is_pack))
     return true;
-  const size_t count = params.size() + (f.parent && !f.hasExplicitObject());
+  const size_t count = params.size() - f.numSizes() + (f.parent && !f.hasExplicitObject());
   if (is_subscript)
     return is_cxx23 || count == 2 ||
            cx.failTo(f.loc,
