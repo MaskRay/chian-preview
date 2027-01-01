@@ -1190,10 +1190,12 @@ bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t nu
       if (p[i]->kind == TypeKind::PackExpansion) {
         if (i + 1 != p.size())
           return true;
-        return d.matchExpansion(TemplateArg::ofType(p[i]), x.size() - std::min(i, x.size()), [&](size_t k) {
-          const QualType own = x[i + k]->kind == TypeKind::PackExpansion ? x[i + k].element() : x[i + k];
-          return d.match(value_of(p[i].element()), value_of(own));
-        });
+        if (!d.matchExpansion(TemplateArg::ofType(p[i]), x.size() - std::min(i, x.size()), [&](size_t k) {
+              const QualType own = x[i + k]->kind == TypeKind::PackExpansion ? x[i + k].element() : x[i + k];
+              return d.match(value_of(p[i].element()), value_of(own));
+            }))
+          return false;
+        break;
       }
       if (i >= x.size())
         return true;
@@ -1205,8 +1207,6 @@ bool Deductions::isMoreSpecialized(Tmpl &a, Tmpl &b, bool is_reversed, size_t nu
       if (!t.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None &&
           std::ranges::any_of(p, [&](QualType q) { return mentions(q, i); }))
         return false;
-    if (x.size() > p.size() && x[p.size()]->kind == TypeKind::PackExpansion)
-      return false;
     if (std::ranges::none_of(p, is_partly_deduced))
       return true;
     // [temp.deduct.partial]: what was deduced has to give the types, as in clang.

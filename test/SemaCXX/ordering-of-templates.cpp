@@ -214,3 +214,17 @@ template <template <class...> class C, class T> constexpr int which<C<T>> = 1;
 template <class T, class U> constexpr int which<WithDefault<T, U>> = 2;
 int e = which<WithDefault<long>>; // expected-error {{ambiguous partial specializations of 'which}}
 } // namespace template_template_parameters
+
+// A trailing pack without a counterpart in the other template is ignored, and A of Id<A> is not deduced.
+namespace trailing_packs {
+template <class A = int, class... B> constexpr int f(typename Id<A>::type, B...) { return 1; }
+template <class A> constexpr int f(A) { return 2; }
+constexpr int (*f1)(int) = f;
+static_assert(f1(0) == 1);
+template <class A = int, class... B> constexpr int g(typename Id<A>::type, B...) { return 1; }
+template <class A, class... B> constexpr int g(A, B...) { return 2; }
+static_assert(g(0, 0) == 1);
+template <class A = int, class... B> int h(typename Id<A>::type, B...);
+template <class A = int> int h(typename Id<A>::type);
+int (*h1)(int) = h; // expected-error {{ambiguous}}
+} // namespace trailing_packs
