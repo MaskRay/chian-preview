@@ -220,7 +220,8 @@ bool Interpreter::isUsable(const Variable &v) const {
     element = element.element();
   if (!element.isConst() || element.isVolatile() || v.attrs.weak)
     return false;
-  return is_folding || is_gnu_folding || (reads_const && v.type->isInteger());
+  // const P &p = {1};  p.x is a constant, whatever the type of the temporary is.
+  return v.is_temporary || is_folding || is_gnu_folding || (reads_const && v.type->isInteger());
 }
 
 bool Interpreter::isInObject(const Place &p, QualType type) {
@@ -274,7 +275,7 @@ bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc
     const auto &v = as<Variable>(*o.decl);
     if (is_write)
       return fail(loc, "modification of an object that is no part of the evaluation");
-    if (!v.is_temporary && !isUsable(v))
+    if (!isUsable(v))
       return fail(loc, "read of a variable that is no constant");
   } else if (is_write && o.kind == ConstantObject::String) {
     return fail(loc, "modification of a string literal");

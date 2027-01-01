@@ -188,3 +188,24 @@ constexpr const char *outside = at(large, 3000000001); // expected-error {{must 
 constexpr const int *end = after(&s.b, 1);
 constexpr const int *behind = after(&s.b, 2); // expected-error {{must be initialized by a constant expression}}
 } // namespace large_objects
+
+// [expr.const]/8: the temporary of a reference is a constant if its type is const.
+namespace temporaries_of_references {
+struct S {
+  int a;
+};
+const S &object = {1};
+static_assert(object.a == 1);
+constexpr const double &real = 2.5;
+static_assert(real == 2.5);
+int &&number = 1;
+static_assert(number == 1); // expected-error {{not an integral constant expression}}
+constexpr S &&fixed = {1};
+static_assert(fixed.a == 1); // expected-error {{not an integral constant expression}}
+constexpr int inside() {
+  int &&r = 3;
+  r = 4;
+  return r;
+}
+static_assert(inside() == 4);
+} // namespace temporaries_of_references

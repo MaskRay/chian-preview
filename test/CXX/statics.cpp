@@ -55,7 +55,15 @@ extern Address number, member, code, offset; extern int *pointer, overflow; exte
 struct Early { Early() { printf("%d %d %d %lu %d %d %d\n", number == (Address)&s + 1, member == (Address)&s.b, code == (Address)function, offset, pointer == &s.b, overflow, behind == (char *)((Address)chars + 9)); } } early;
 Address number = (Address)&s + 1, member = (Address)&s.b, code = (Address)function, offset = (Address)&((S *)0)->b; int *pointer = (int *)((Address)&s + 4), overflow = 2147483647 + 1; const char *behind = chars + 9;
 }
+// Another initializer may have changed the temporary of a reference before it is read.
+namespace changed_temporaries {
+struct S { int a; };
+int &&number = 7, set_number = (number = 9), from_number = number; S &&object = {3}; int set_object = (object.a = 4), from_object = object.a;
+int (&&array)[2] = {1, 2}, set_array = array[1]++, from_array = array[1]; const int &constant = 5; int from_constant = constant;
+int in_function() { static int &&local = 1; local = 2; static int from_local = local; return from_local; }
+}
 int main() {
+  printf("%d %d %d %d %d\n", changed_temporaries::from_number, changed_temporaries::from_object, changed_temporaries::from_array, changed_temporaries::from_constant, changed_temporaries::in_function());
 #if __cplusplus >= 202002L
   quiet_locals(); counts.n = 3; counts_array[1].n = 4; holds.c.n = 5;
 #endif
