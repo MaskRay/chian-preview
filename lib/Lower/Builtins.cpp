@@ -1196,8 +1196,8 @@ OpId FunctionLowering::builtin(const Node &n) {
     return intrinsic(Intrinsic::ThreadPointer, l.ptr, {}, false);
   case Builtin::return_address:
   case Builtin::frame_address:
-    if (!body[args[0]].is(NodeKind::IntConst) || body[args[0]].int_value)
-      return fail("frames of callers", l.ptr);
+    if (!body[args[0]].is(NodeKind::IntConst) || body[args[0]].int_value > 0xffff)
+      return fail("the address of a distant frame", l.ptr);
     return intrinsic(id == Builtin::return_address ? Intrinsic::ReturnAddress : Intrinsic::FrameAddress, l.ptr,
                      {arg(0)}, true);
   // A frame begins with the functions that resume and destroy the coroutine. The first is null at the last suspension.

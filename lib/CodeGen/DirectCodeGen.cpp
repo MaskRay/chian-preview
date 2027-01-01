@@ -1769,7 +1769,7 @@ void DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span<co
     return move(regs.stack, use(args[0]));
   case Intrinsic::ReturnAddress:
   case Intrinsic::FrameAddress: {
-    if ((*f)[args[0]].opc != Opcode::ConstInt || f->constBits(args[0]) > 16)
+    if ((*f)[args[0]].opc != Opcode::ConstInt || f->constBits(args[0]) > 0xffff)
       return fail("frame depth");
     // Every frame has the address of the one above it.
     RegLock r = allocGP(hint(op));
