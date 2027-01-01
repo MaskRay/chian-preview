@@ -25,6 +25,8 @@ struct ParserOptions {
   bool rtti = true, exceptions = true;
   // Indirect branches are checked, which nocf_check turns off.
   bool tracks_branches = false;
+  // Private and protected members can only be used where the standard allows it.
+  bool access_control = true;
   // Not with -ffreestanding.
   bool hosted = true;
   // Signed arithmetic that overflows is no error.

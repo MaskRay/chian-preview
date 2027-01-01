@@ -203,6 +203,8 @@ static bool isIgnored(std::string_view arg) {
       "-fno-short-enums",
       "-fno-stack-check",
       "-fno-unsafe-math-optimizations",
+      "-faccess-control",
+      "-fno-access-control",
       "-falign-functions",
       "-fassume-sane-operator-new",
       "-fdollars-in-identifiers",
@@ -263,6 +265,7 @@ static bool isIgnored(std::string_view arg) {
       " addrsig align-jumps align-labels align-loops ansi-escape-codes approx-func associative-math autolink "
       "branch-count-reg caller-saves caret-diagnostics coroutines defer-pop discard-value-names "
       "eliminate-unused-debug-types expensive-optimizations fat-lto-objects gcse gcse-after-reload gcse-las gcse-sm "
+      "implicit-templates "
       "inline-functions ivopts limit-debug-info merge-all-constants merge-constants modulo-sched peel-loops "
       "permissive plt prefetch-loop-arrays reciprocal-math rename-registers reorder-blocks schedule-insns "
       "schedule-insns2 show-column signed-zeros slp-vectorize spell-checking standalone-debug strength-reduce "
@@ -550,6 +553,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         lowering.contracts = arg != "-ffp-contract=off";
       flag("-fbuiltin", parser.builtin);
       flag("-fdeclspec", preprocessor.declspec);
+      flag("-faccess-control", parser.access_control);
       flag("-foperator-names", lang.operator_names);
       flag("-fthreadsafe-statics", predefine.threadsafe_statics);
       lowering.threadsafe_statics = predefine.threadsafe_statics;

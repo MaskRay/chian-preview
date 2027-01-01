@@ -477,6 +477,8 @@ static const Record *standsFor(const Record &r) {
 // Whether code of the class or function may use members of `owner` with the access.
 static bool hasAccess(Unit &u, const Record &owner, Access access, const Record *object, const Record *r,
                       const Function *f) {
+  if (!u.options.access_control)
+    return true;
   for (; r; r = ownerOf(*r)) {
     if (standsFor(*r) == standsFor(owner) || isFriend(owner, r) ||
         (r->instance && isFriend(owner, r->instance->from)) || isFriend(owner, as<Class>(r)->tmpl) ||

@@ -301,7 +301,7 @@ bool Classes::takesVolatile(const Record &r, bool is_assignment) {
 }
 
 bool Classes::isAccessibleFrom(const Function &f, const Record &r, const Field *field) {
-  if (f.access == Access::Public || (!field && f.access == Access::Protected))
+  if (f.access == Access::Public || (!field && f.access == Access::Protected) || !u.options.access_control)
     return true;
   const Record &owner = *f.parent;
   if (&owner == &r || std::ranges::find(owner.friends, &r) != owner.friends.end())
