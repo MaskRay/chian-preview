@@ -423,9 +423,21 @@ DirectCodeGen::Addr DirectCodeGen::valueAddress(OpId v) {
       fail("constant");
     return symbolAddress(def.extra, 0);
   }
-  Addr a = frame(allocFrame(std::max<uint64_t>(m.types[def.type].size, 1), 16));
-  if (def.opc == Opcode::ConstNull)
-    clearMemory(a, m.types[def.type].size);
+  const TypeInfo &type = m.types[def.type];
+  Addr a = frame(allocFrame(std::max<uint64_t>(type.size, 1), 16));
+  if (def.opc == Opcode::ConstNull) {
+    clearMemory(a, type.size);
+  } else if (def.opc == Opcode::ConstSplat && m.types[type.element].bits >= 8 && type.size % 8 == 0) {
+    uint64_t bits = f->constBits(v);
+    for (unsigned n = m.types[type.element].bits; n < 64; n *= 2)
+      bits |= bits << n;
+    RegLock r = allocGP();
+    moveImm(r, bits);
+    for (uint64_t offset = 0; offset != type.size; offset += 8)
+      store(r, i64, a.at(offset));
+  } else if (def.opc != Opcode::ConstUndef && def.opc != Opcode::ConstPoison) {
+    fail("constant");
+  }
   return a;
 }
 
