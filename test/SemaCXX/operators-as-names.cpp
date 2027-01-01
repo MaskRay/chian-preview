@@ -45,3 +45,13 @@ struct AlsoValid {
   Open<int>::Type operator+;
 };
 int valid(Valid v, AlsoValid w) { return v + 1 + v * 2 + (v - 3) + (w + 4); }
+
+// Punctuators that are no operators, or that cannot be overloaded.
+struct NoOperators {
+  int operator.();     // expected-error {{expected a type}}
+  int operator.*(int); // expected-error {{expected a type}}
+  int operator?(int);  // expected-error {{expected a type}}
+  int operator...();   // expected-error {{expected a type}}
+};
+int operator:(A, A); // expected-error {{expected a type}}
+int operator#(A, A); // expected-error {{expected a type}}

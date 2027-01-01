@@ -148,6 +148,28 @@ bool Parser::parseArg(ArgTree &a) {
 }
 
 // The word "operator" is at t.
+// [over.oper.general]/1, for a punctuator.
+static bool isOverloadable(Tok op) {
+  switch (op) {
+  case Tok::RParen:
+  case Tok::RBracket:
+  case Tok::LBrace:
+  case Tok::RBrace:
+  case Tok::ColonColon:
+  case Tok::Colon:
+  case Tok::Semi:
+  case Tok::Question:
+  case Tok::Dot:
+  case Tok::DotStar:
+  case Tok::Ellipsis:
+  case Tok::Hash:
+  case Tok::HashHash:
+    return false;
+  default:
+    return true;
+  }
+}
+
 bool Parser::parseOperator(NameTree &n, NameUse use) {
   const Token *const first = t;
   n.extent = extent(first, first);
@@ -194,7 +216,7 @@ bool Parser::parseOperator(NameTree &n, NameUse use) {
   default:
     break;
   }
-  if (isPunctuator(t->kind) && !at(Tok::RParen) && !at(Tok::ColonColon) && !at(Tok::Semi)) {
+  if (isPunctuator(t->kind) && isOverloadable(t->kind)) {
     n.id = &u.identifiers.get(name + spelling(t->kind));
     next();
     return true;
