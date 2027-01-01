@@ -277,6 +277,11 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
   }
   place(b.number);
   values.begin(b, buffer.offset());
+  // The operation in front of the first one is not that of the block laid out in front.
+  if (loc && &b != &f.getEntry())
+    if (const auto it = find_if(b.operations, [](const Operation *op) { return op->loc != 0; });
+        it != b.operations.end())
+      setLoc(**it);
   const size_t first_branch = branches.size(), first_unit = units.size();
   current = &b;
   for (auto [number, n] : pads_at[b.number])

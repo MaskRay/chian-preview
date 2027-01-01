@@ -53,9 +53,12 @@ struct Placement {
   // Uncommitted arbitrary values, kept in the entry block while their readers
   // move.
   IdSet parked;
+  // The block whose code Operation::loc of each operation is from.
+  IdMap<const Block *> loc_blocks;
 
   Placement(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspillable)
-      : f(f), unspillable(unspillable), dt(cfg.dominators), frequencies(cfg.frequencies) {}
+      : f(f), unspillable(unspillable), dt(cfg.dominators), frequencies(cfg.frequencies),
+        loc_blocks(f.getNumOperationIds()) {}
 
   unsigned depth(const Block *b) const { return dt.getNode(b)->getLevel(); }
   Block *idom(const Block *b) const {
@@ -391,6 +394,7 @@ class PlacementCSE : public CSEPolicy {
   Block *predict(Operation &start);
   void invalidate(SmallVectorImpl<Operation *> &operations);
   bool carriesPastReads(Operation &existing, Operation &fresh, Block *merged);
+  Operation *mergeWithLoc(Operation &existing, Operation &fresh);
 
 public:
   PlacementCSE(Placement &p, CSEPolicy &policy, PathMinimum &paths)
@@ -481,11 +485,23 @@ bool PlacementCSE::carriesPastReads(Operation &existing, Operation &fresh, Block
   return false;
 }
 
+// The survivor gets the location of the operation whose block dominates that of the other.
+Operation *PlacementCSE::mergeWithLoc(Operation &existing, Operation &fresh) {
+  Operation *survivor = policy.merge(existing, fresh);
+  if (!survivor)
+    return nullptr;
+  const Operation &dropped = survivor == &existing ? fresh : existing;
+  const Block *&from = p.loc_blocks[survivor], *other = p.loc_blocks.lookup(&dropped);
+  if (from != other && p.dt.dominates(other, from))
+    from = other, survivor->loc = dropped.loc;
+  return survivor;
+}
+
 Operation *PlacementCSE::merge(Operation &existing, Operation &fresh) {
   // Sinking chooses the definitions of a constant for all its uses together,
   // which must not depend on how many definitions it came as.
   if (isConstant(existing) && isConstant(fresh))
-    return policy.merge(existing, fresh);
+    return mergeWithLoc(existing, fresh);
   Block *first = predict(existing), *second = predict(fresh);
   double separate = 0.0;
   if (first)
@@ -524,7 +540,7 @@ Operation *PlacementCSE::merge(Operation &existing, Operation &fresh) {
   SmallVector<Operation *, 16> stale = {&existing, &fresh};
   append_range(stale, definitions(existing));
   append_range(stale, definitions(fresh));
-  Operation *survivor = policy.merge(existing, fresh);
+  Operation *survivor = mergeWithLoc(existing, fresh);
   if (survivor)
     invalidate(stale);
   return survivor;
@@ -913,7 +929,7 @@ void placeOperations(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspilla
   IdMap<std::pair<Block *, unsigned>> original(f.getNumOperationIds());
   for (Block *b : f.blocks)
     for (unsigned i = 0, e = b->operations.size(); i != e; ++i)
-      original[b->operations[i]] = {b, i};
+      original[b->operations[i]] = {b, i}, p.loc_blocks[b->operations[i]] = b;
 
   // An uncommitted arbitrary value is read once, in its block, and is never
   // live. Park each in the entry block, pinned, so that its reader moves as if
@@ -983,6 +999,11 @@ void placeOperations(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspilla
       return home == b ? std::pair(0u, place) : std::pair(1u, 0u);
     };
     stable_sort(b->operations, [&](const Operation *a, const Operation *c) { return rank(a) < rank(c); });
+    // `b` can run without the block that the location is from: a breakpoint there would stop for code that is not
+    // reached, maybe in an inlined call that is not made.
+    for (Operation *op : b->operations)
+      if (const Block *from = p.loc_blocks.lookup(op); from && !p.dt.dominates(from, b))
+        op->loc = 0;
   }
 }
 } // namespace lamvil::mir
