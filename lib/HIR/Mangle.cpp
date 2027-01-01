@@ -1677,7 +1677,7 @@ void Mangler::nameWithTags(const Entity &e) {
 }
 
 void Mangler::encoding(const Entity &e) {
-  if (hasPlainName(e) || (e.kind == DeclKind::Function && !scopeOf(e) && e.name && e.name->name == "main")) {
+  if (hasPlainName(e) || (e.kind == DeclKind::Function && as<Function>(&e)->is_main)) {
     sourceName(e.name->name);
     return;
   }
@@ -1725,7 +1725,7 @@ std::string mangle(const Entity &e, Variant variant) {
   const bool is_plain_variable = e.kind == DeclKind::Variable && !scope && !functionAround(e) && !isBoundObject(e) &&
                                  !(e.instance && e.instance->from) && e.attrs.rare->abi_tags.empty() &&
                                  e.linkage != Linkage::Internal;
-  if (hasPlainName(e) || !e.name || (!scope && e.name->name == "main" && e.kind == DeclKind::Function))
+  if (hasPlainName(e) || !e.name || (e.kind == DeclKind::Function && as<Function>(&e)->is_main))
     return std::string(e.name ? e.name->name : "");
   Mangler m;
   m.variant = variant;

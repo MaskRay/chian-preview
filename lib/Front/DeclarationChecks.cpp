@@ -245,7 +245,7 @@ bool Declarations::checkFunction(const Cx &cx, const Fn &f) {
   // A specialization has the parameters of its template.
   if (f.function_kind == FunctionKind::Literal)
     return f.instance || f.ignores_access || checkLiteralOperator(u, cx, f);
-  return f.scope != &u.global_names || f.is_extern_c || !f.name || f.name->name != "main" || checkMain(cx, f);
+  return !f.is_main || f.is_extern_c || checkMain(cx, f);
 }
 
 //===----------------------------------------------------------------------===//

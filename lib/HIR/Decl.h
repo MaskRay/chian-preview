@@ -590,6 +590,8 @@ struct Function : Entity {
   bool is_emitted = false, is_exception_known = false;
   // It initializes the variables of the file.
   bool is_initializer = false;
+  // [basic.start.main]. With -ffreestanding, main is as any other function.
+  bool is_main = false;
   // Only what the attribute enable_if says about the arguments.
   bool is_condition = false;
   // What the constraint says, once that is known.

@@ -365,7 +365,7 @@ std::optional<uint64_t> FunctionLowering::offsetInVariable(const Variable &v, No
 void FunctionLowering::epilogue() {
   if (block != BlockId::None) {
     // The end of main returns 0.
-    const bool is_main = fn.name && fn.name->name == "main" && fn.linkage == hir::Linkage::External;
+    const bool is_main = fn.is_main && fn.linkage == hir::Linkage::External;
     if (result_info.kind == PassInfo::Direct && result_type->isInteger())
       returned.push({OpId::None, block, is_main ? integer(result_info.parts[0], 0) : undefined(result_info.parts[0])});
     else if (result_info.kind == PassInfo::Direct)

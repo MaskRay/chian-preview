@@ -25,6 +25,8 @@ struct ParserOptions {
   bool rtti = true, exceptions = true;
   // Indirect branches are checked, which nocf_check turns off.
   bool tracks_branches = false;
+  // Not with -ffreestanding.
+  bool hosted = true;
   // Signed arithmetic that overflows is no error.
   bool wrapv = false;
   // Of the interpreter of constant expressions, which takes several for what clang counts as one.

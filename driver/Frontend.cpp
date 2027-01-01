@@ -653,12 +653,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   // clang refuses it for arm64.
   if (target.isAArch64() && predefine.cf_protection)
     skip("-fcf-protection");
-  // main is an ordinary function then, with a mangled name.
-  if (is_cxx && !predefine.hosted)
-    skip("-ffreestanding");
   predefine.no_inline |= !predefine.opt_level;
   lowering.no_inline = predefine.no_inline, lowering.math_errno = predefine.math_errno;
   predefine.lang = parser.lang = lang;
+  parser.hosted = predefine.hosted;
   parser.tracks_branches = lowering.cf_protection & 1;
   preprocessor.target = predefine.target = parser.target = target;
   if (!is_cxx)

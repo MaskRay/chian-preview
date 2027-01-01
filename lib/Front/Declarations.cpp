@@ -309,6 +309,7 @@ static Fn *createFunction(Unit &u, const Cx &cx, FunctionTree &t, const Env *env
   f->linkage = is_internal ? Linkage::Internal : Linkage::External;
   f->attrs.visibility = is_internal ? 0 : t.visibility.symbols;
   f->is_extern_c = is_extern_c && !is_internal;
+  f->is_main = u.options.hosted && scope == &u.global_names && t.name && t.name->name == "main";
   return f;
 }
 

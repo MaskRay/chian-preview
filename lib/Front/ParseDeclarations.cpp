@@ -1522,7 +1522,7 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
           !complain(t, "anonymous bit-field cannot have a default member initializer"))
         return nullptr;
     }
-    if (lang.isCXX() && d.name && d.name->name == "main" && scope == &u.global &&
+    if (lang.isCXX() && u.options.hosted && d.name && d.name->name == "main" && scope == &u.global &&
         !complain(d.at, "main cannot be declared as a variable in the global scope"))
       return nullptr;
     Symbol *const symbol = declare(outer != v ? SymbolKind::Template

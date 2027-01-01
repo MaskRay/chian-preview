@@ -381,12 +381,11 @@ void Walker::statement(NodeId id) {
 void Walker::run() {
   statement(body.root);
   const QualType result = f.type.element();
-  const bool is_main = f.name && f.name->name == "main" && !f.parent;
   const bool returns_void = body.coroutine ? body.coroutine->fallthrough != NodeId::None : result->isVoid();
   const std::string kind = f.parent && f.parent->is_lambda ? "non-void lambda"
                            : body.coroutine                ? "non-void coroutine"
                                                            : "non-void function";
-  if (options.return_type && is_live && !returns_void && !is_main && !f.attrs.is_noreturn)
+  if (options.return_type && is_live && !returns_void && !f.is_main && !f.attrs.is_noreturn)
     out.push_back({f.end_loc,
                    kind + (has_exit ? " does not return a value in all control paths" : " does not return a value"),
                    "return-type"});

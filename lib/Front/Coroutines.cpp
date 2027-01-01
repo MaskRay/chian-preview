@@ -47,7 +47,7 @@ bool Coroutines::checkContext(const Cx &cx, Tok word, SourceLoc loc) {
     return fail("in a constructor");
   if (f->function_kind == FunctionKind::Destructor)
     return fail("in a destructor");
-  if (f->scope == &u.global_names && f->name && f->name->name == "main")
+  if (f->is_main)
     return fail("in the 'main' function");
   if (const Specifiers *s = f->tree ? f->tree->specifiers : nullptr; s && (s->is_constexpr || s->is_consteval))
     fail(s->is_consteval ? "in a consteval function" : "in a constexpr function");
