@@ -348,7 +348,11 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
         const QualType type = n.isXValue()                           ? u.types.referenceTo(n.type, true)
                               : n.isLValue() || n.type->isFunction() ? u.types.referenceTo(n.type, false)
                                                                      : n.type;
-        value = u.init.checkTypeConstraint(c, *r.constraint, type);
+        // A default argument of the concept that is invalid makes this false, as in clang, and is no error there.
+        Errors quiet(u);
+        Cx own = c;
+        own.errors = &quiet;
+        value = u.init.checkTypeConstraint(own, *r.constraint, type) && !quiet.has_failed;
       }
     }
     value &= !attempt.cx.failed();

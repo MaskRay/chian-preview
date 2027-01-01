@@ -102,6 +102,9 @@ void ok() { f(A()), local<A>(); }
 // As in functions, a variable length array is an extension.
 constexpr bool has_array = requires(int i) { sizeof(int[i]); };
 static_assert(has_array);
+template <class T, class U = typename T::type> concept HasDefault = true;
+static_assert(!requires { { 1 } -> HasDefault; });
+static_assert(requires { { 1 } -> HasDefault; }); // expected-error {{static assertion failed}}
 bool e1 = requires { typename A::type; }; // expected-error {{no type named 'type' in}}
 bool e2 = requires(A a) { a.y; }; // expected-error {{no member named 'y' in}}
 bool e3 = requires(A::type a) { a; }; // expected-error {{no type named 'type' in}}
