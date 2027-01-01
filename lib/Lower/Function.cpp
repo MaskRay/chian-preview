@@ -108,14 +108,19 @@ void FunctionLowering::connectBlocks() {
     f.setSuccs(BlockId(b), {targets.begin(), targets.size()});
   }
   f.linkPreds();
+  // Values come in about the order of the predecessors, of which a block behind a large switch has many. So each search
+  // starts where the one before ended.
+  uint32_t next = 0;
   for (const Incoming &i : incoming) {
     BlockRange block_preds = f.preds(f[i.phi].block);
     assert(block_preds.size() == f[i.phi].numOperands());
-    for (uint32_t j = 0; j != block_preds.size(); ++j)
-      if (block_preds[j] == i.pred && f.operand(i.phi, j) == OpId::None) {
-        f.initOperand(i.phi, j, i.value);
+    for (uint32_t k = 0; k != block_preds.size(); ++k, ++next) {
+      next = next < block_preds.size() ? next : 0;
+      if (block_preds[next] == i.pred && f.operand(i.phi, next) == OpId::None) {
+        f.initOperand(i.phi, next++, i.value);
         break;
       }
+    }
   }
 }
 
