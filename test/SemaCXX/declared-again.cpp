@@ -10,6 +10,30 @@ struct B : A {
   void a() = delete; // expected-error {{deleted function 'a' cannot override a non-deleted function}}
   void b(); // expected-error {{non-deleted function 'b' cannot override a deleted function}}
 };
+// Neither a defaulted function of a base nor an implicit one is exempt.
+struct Defaulted {
+  virtual ~Defaulted() = default;
+};
+struct Implicit : Defaulted {};
+struct C : Defaulted {
+  ~C() = delete; // expected-error {{deleted function '~C' cannot override a non-deleted function}}
+};
+struct C2 : virtual Implicit {
+  ~C2() = delete; // expected-error {{deleted function '~C2' cannot override a non-deleted function}}
+};
+struct Undestroyed {
+  ~Undestroyed() = delete;
+};
+struct DeletedByDefault {
+  Undestroyed m;
+  virtual ~DeletedByDefault() = default;
+};
+struct Also : DeletedByDefault {
+  ~Also() = delete;
+};
+struct Not : DeletedByDefault {
+  ~Not(); // expected-error {{non-deleted function '~Not' cannot override a deleted function}}
+};
 struct D1 {
   virtual ~D1();
 

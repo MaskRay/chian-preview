@@ -728,7 +728,7 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
   auto check = [&](const Function &g) {
     if (g.is_final)
       return cx.failTo(f.loc, "declaration of " + name() + " overrides a 'final' function");
-    if (f.is_deleted != g.is_deleted && !f.is_defaulted && !g.is_defaulted && !f.is_implicit && !g.is_implicit)
+    if (f.is_deleted != g.is_deleted && !f.is_defaulted && !f.is_implicit)
       return cx.failTo(f.loc, std::string(f.is_deleted ? "deleted" : "non-deleted") + " function " + name() +
                                   " cannot override a " + (g.is_deleted ? "deleted" : "non-deleted") + " function");
     if (f.type->preserves_none != g.type->preserves_none)
