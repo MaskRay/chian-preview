@@ -1351,6 +1351,8 @@ void Mangler::functionType(QualType f) {
     out += 'K';
   if (f->canonical->is_noexcept)
     out += "Do";
+  else if (!f->canonical->args.empty())
+    out += "DO", expression(f->canonical->args[0]), out += 'E';
   out += 'F';
   result(f);
   parameters(f);

@@ -49,3 +49,15 @@ template void adjusted1<int>(int);
 template void adjusted2<int>(const int *);
 template void adjusted3<int>(int (*)(char), const int *, int (*)[2]);
 template void adjusted4<int>(Of<void(int)>);
+
+// A dependent noexcept-specifier.
+template <class T> using Throwing = int (*)(T) noexcept(sizeof(T) > 1);
+template <class T> void throwing1(int (*)(T) noexcept(sizeof(T) > 1), int (T::*)(int) const noexcept(T::value)) {}
+template <class T> void throwing2(Throwing<T>, Of<Throwing<T>>, Of<Throwing<char>>) {}
+template <class T, bool B> void throwing3(T (*)(T) noexcept(B), T (*)(T) noexcept(B)) {}
+struct Value {
+  static constexpr bool value = false;
+};
+template void throwing1<Value>(int (*)(Value), int (Value::*)(int) const);
+template void throwing2<int>(int (*)(int) noexcept, Of<int (*)(int) noexcept>, Of<int (*)(char)>);
+template void throwing3<int, true>(int (*)(int) noexcept, int (*)(int) noexcept);
