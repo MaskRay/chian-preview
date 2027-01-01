@@ -85,6 +85,28 @@ bool e5 = requires (decltype(auto) a) { a; }; // expected-error {{'decltype(auto
 bool e6 = requires { requires { 1; }; }; // expected-error {{requires expression in requirement body}}
 bool e7 = requires { requires (int i) { i; }; }; // expected-error {{requires expression in requirement body}}
 } // namespace requires_expr
+// [expr.prim.req.general]/5: an invalid requirement is false in a template, and elsewhere an error.
+namespace invalid_requirements {
+struct A { int x; void f(); };
+template <class T> concept Small = sizeof(T) < 2;
+template <class T> concept HasType = requires { typename T::type; };
+template <class T> constexpr bool has_y = requires(T t) { t.y; };
+template <class T> struct S { static constexpr bool b = requires(T t) { t.y; }; };
+template <class T> bool local() { struct L { bool b = requires(T t) { t.y; }; }; return L().b || [] { return requires(T t) { t.y; }; }(); }
+void f(auto x) requires requires { x.y; };
+void f(...);
+static_assert(!HasType<A> && !has_y<A> && !S<A>::b);
+static_assert(!requires { requires false; } && !requires { requires HasType<A>; });
+static_assert(!requires(A a) { { a.x } -> Small; } && !requires(A a) { { a.f() } noexcept; });
+void ok() { f(A()), local<A>(); }
+bool e1 = requires { typename A::type; }; // expected-error {{no type named 'type' in}}
+bool e2 = requires(A a) { a.y; }; // expected-error {{no member named 'y' in}}
+bool e3 = requires(A::type a) { a; }; // expected-error {{no type named 'type' in}}
+bool e4 = requires(A a) { { a + 1 } -> Small; }; // expected-error {{invalid operands to binary expression}}
+template <> struct S<int> { static constexpr bool b = requires(A t) { t.y; }; }; // expected-error {{no member named 'y' in}}
+int e5(A a) { if constexpr (requires { a.y; }) return 1; return 0; } // expected-error {{no member named 'y' in}}
+auto e6 = [](A a) { return requires { a.y; }; }; // expected-error {{no member named 'y' in}}
+} // namespace invalid_requirements
 // [dcl.spec.auto]: a parameter can have the type auto, but not decltype(auto).
 namespace decltype_auto {
 void ok1(int x = [](int y) -> decltype(auto) { return y; }(1), int z = *new decltype(auto)(1));

@@ -300,11 +300,14 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
   bool value;
   {
     Attempt attempt(cx);
+    // [expr.prim.req.general]/5: outside a templated entity, an invalid requirement is an error.
+    if (!tree.tree->is_templated)
+      attempt.cx.errors = cx.errors;
     Cx c;
     std::vector<const Var *> params;
     value = enterRequires(attempt.cx, tree, loc, c, params);
     for (const Requirement &r : tree.requirements) {
-      if (!value || attempt.failed())
+      if (!value || attempt.cx.failed())
         break;
       if (r.kind == Requirement::Type) {
         u.rejection.error.clear();
@@ -326,7 +329,7 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
       value = e != Bad && u.operators.checkTemporaries(c, first_node);
       u.because = because;
       const SourceLoc at = c.loc(r.value->extent);
-      if (!value || attempt.failed())
+      if (!value || attempt.cx.failed())
         u.addInvalid(at, c.base, r.value->extent);
       if (value && r.is_noexcept) {
         value = !u.classes.canAnyThrow(c.body(), first_node) && u.operators.isDestroyedQuietly(c, e);
@@ -341,8 +344,10 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
         value = u.init.checkTypeConstraint(c, *r.constraint, type);
       }
     }
-    value &= !attempt.failed();
+    value &= !attempt.cx.failed();
   }
+  if (cx.failed())
+    return Bad;
   return u.nodes.constant(outer, value, u.types.get(TypeKind::Bool), loc);
 }
 
