@@ -428,6 +428,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       if (!is_behind_source)
         language = value;
     } else if (is("-o")) {
+    } else if (is("--param")) {
+      // clang knows only ssp-buffer-size, which -fstack-protector-strong does not use.
     } else if (isLinkerOption(arg)) {
       i += arg == "-Xlinker";
     } else if (isIgnored(arg)) {

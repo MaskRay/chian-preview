@@ -1,7 +1,7 @@
 // -fstack-protector-strong: a guard value above what may overflow, and a check wherever the frame ends.
-// RUN: lamvil++ -fno-clang -verify -O2 -fstack-protector-strong -c %s -o %t.o
+// RUN: lamvil++ -fno-clang -verify -O2 -fstack-protector-strong --param=ssp-buffer-size=32 -c %s -o %t.o
 // RUN: llvm-objdump -dr --no-show-raw-insn --no-addresses %t.o | FileCheck %s
-// RUN: lamvil++ -fno-clang -verify -O2 -fstack-protector-all -c %s -o %t.all.o
+// RUN: lamvil++ -fno-clang -verify -O2 -fstack-protector-all --param ssp-buffer-size=4 -c %s -o %t.all.o
 // RUN: llvm-objdump -dr --no-show-raw-insn --no-addresses %t.all.o | FileCheck %s --check-prefix=ALL
 // RUN: lamvil++ -fno-clang -O2 -fstack-protector-strong -fno-stack-protector -c %s -o %t.none.o
 // RUN: llvm-nm %t.none.o | FileCheck %s --check-prefix=NONE --implicit-check-not=__stack
