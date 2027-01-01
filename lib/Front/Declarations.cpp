@@ -1835,8 +1835,11 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
         return false;
       Tmpl &own = create_own();
       for (Decl *e : found)
-        if (e = targetOf(e); e->kind == DeclKind::Template && isSame(as<Tmpl>(*e), own))
-          return befriend(*e), check_access(*e), add(e, e), true;
+        if (Decl &target = *targetOf(e); target.kind == DeclKind::Template && isSame(as<Tmpl>(target), own)) {
+          if (e->kind == DeclKind::Using)
+            return cx.failTo(own.loc, "cannot befriend target of using declaration");
+          return befriend(target), check_access(target), add(&target, &target), true;
+        }
       // As clang does, one of a class template may name nothing.
       return d.is_templated || no_match(*scope);
     }
@@ -1852,8 +1855,11 @@ bool Declarations::addFriend(const Cx &cx, Class &c, const FriendTree &t, SmallV
       found.push_back(own->parent->destructor);
     const auto *const naming = is_member && scope->kind == DeclScope::Class ? as<Class>(scope->owner) : nullptr;
     for (Decl *e : found) {
+      const bool is_used = e->kind == DeclKind::Using;
       e = targetOf(e);
       if (e->kind == DeclKind::Function && isSame(as<Fn>(*e), *own)) {
+        if (is_used && is_member)
+          return cx.failTo(own->loc, "cannot befriend target of using declaration");
         if (!check_again(*e))
           return true;
         befriend(*e);

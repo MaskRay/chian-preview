@@ -68,3 +68,31 @@ class OfLambdas {
   friend constexpr auto decltype(lambda)::operator()() const; // expected-error {{a member of a lambda should not be the target of a friend declaration}}
   template <class T> friend constexpr auto decltype(generic)::operator()() const; // expected-error {{a member of a lambda should not be the target of a friend declaration}}
 };
+
+// A friend declaration names a function itself, not a using-declaration of it.
+namespace friends_through_using {
+struct A {
+  void f();
+};
+struct B : A {
+  using A::f;
+  void f(int);
+};
+namespace n {
+void g();
+template <class T> void t(T);
+} // namespace n
+namespace m {
+using n::g;
+using n::t;
+} // namespace m
+struct C {
+  friend void A::f();
+  friend void B::f(int);
+  friend void B::f(); // expected-error {{cannot befriend target of using declaration}}
+  friend void n::g();
+  friend void m::g(); // expected-error {{cannot befriend target of using declaration}}
+  template <class T> friend void n::t(T);
+  template <class T> friend void m::t(T); // expected-error {{cannot befriend target of using declaration}}
+};
+} // namespace friends_through_using
