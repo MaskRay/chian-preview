@@ -33,6 +33,7 @@ struct Overloading : Part {
   // The function of an overloaded name that has the type, for its address, or null.
   // `is_any_class`: the class of a pointer to member does not matter, a cast changes it.
   int compareTemplates(const Template &x, const Template &y, bool is_reversed = false, size_t num_args = ~size_t(0));
+  int compareAddressConstraints(const Function &f, const Function &g);
   int compareInstances(const Function &f, const Function &g, size_t num_explicit);
   Function *functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class = false);
   // Whether `f` is better than all others of its type that the name `e` stands for.

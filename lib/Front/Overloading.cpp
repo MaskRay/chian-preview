@@ -212,19 +212,27 @@ static int comparePackUse(const Function &f, const Function &g, size_t num_expli
   return int(uses_pack(g)) - int(uses_pack(f));
 }
 
-// Like compareTemplates() for instances of templates whose address is taken. Constraints only tell apart what has the
-// same parameters.
+// Compares the constraints of two functions whose address is taken, which only tell apart what has the same parameters.
+int Overloading::compareAddressConstraints(const Function &f, const Function &g) {
+  auto signature_of = [](const Function &x) -> const Function & {
+    return x.instance && x.instance->from ? *x.instance->from->function : x;
+  };
+  const Function &x = signature_of(f), &y = signature_of(g);
+  const std::vector<QualType> p = u.deduction.comparedParams(x, y, ~size_t(0), true),
+                              q = u.deduction.comparedParams(y, x, ~size_t(0), true);
+  return std::ranges::equal(p, q, [&](QualType s, QualType t) { return isSame(s, t); })
+             ? u.deduction.compareConstraints(f, g)
+             : 0;
+}
+
+// Like compareTemplates() for instances of templates whose address is taken.
 int Overloading::compareInstances(const Function &f, const Function &g, size_t num_explicit) {
   const Template &x = *f.instance->from, &y = *g.instance->from;
   if (const int c = comparePackUse(f, g, num_explicit))
     return c;
   if (const int c = compareTemplates(x, y))
     return c;
-  const std::vector<QualType> p = u.deduction.comparedParams(*x.function, *y.function, ~size_t(0), true),
-                              q = u.deduction.comparedParams(*y.function, *x.function, ~size_t(0), true);
-  return std::ranges::equal(p, q, [&](QualType s, QualType t) { return isSame(s, t); })
-             ? u.deduction.compareConstraints(f, g)
-             : 0;
+  return compareAddressConstraints(f, g);
 }
 
 // The conditions of the attributes enable_if, which are all in one declaration.
@@ -368,7 +376,7 @@ Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
   }
   const auto only = std::ranges::find_if(candidates, [&](const Function *f) {
     return std::ranges::all_of(candidates,
-                               [&](const Function *g) { return f == g || u.deduction.compareConstraints(*f, *g) > 0; });
+                               [&](const Function *g) { return f == g || compareAddressConstraints(*f, *g) > 0; });
   });
   return only == candidates.end() ? nullptr : *only;
 }

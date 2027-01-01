@@ -468,3 +468,16 @@ char k(int (*)(int));
 long k(int (*)(int) noexcept);
 static_assert(sizeof(k(h)) == sizeof(long));
 } // namespace removed_noexcept
+
+// Without a matching target, constraints only tell apart functions with the same parameters.
+namespace constraints_without_target {
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> int f(T);
+template <Small T> int f(T *);
+template <class T> constexpr int g(T) { return 1; }
+template <Small T> constexpr int g(T) { return 2; }
+template <class T> constexpr bool casts = requires { (T)(f<int>); };
+static_assert(!casts<long (*)(long)> && casts<int (*)(int *)>);
+constexpr auto p = g<int>;
+static_assert(p(0) == 2);
+} // namespace constraints_without_target
