@@ -210,6 +210,9 @@ struct Emission : Part {
   void noteConstantExpression(const Body &b, NodeId e);
   // Whether a variable of a template was named that findDynamicInitializers() has yet to look at.
   bool hasNewNames() const { return num_initialized_names != named_variables.size(); }
+  // Set while unused functions are checked, whose names of variables of templates are then collected here.
+  bool is_checking_unused = false;
+  std::vector<const Var *> named_by_unused;
   // `v` is initialized if it is of a template, even if nothing reads it: "(void)is_registered;".
   void noteName(Var &v);
 

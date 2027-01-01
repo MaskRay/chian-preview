@@ -7,6 +7,13 @@
 // RUN: lamvil++ -fno-clang -fknown-headers=kh -c main.cpp && cmp main.o plain.o
 // RUN: lamvil++ -fno-clang -fknown-headers=kh -c main.cpp && cmp main.o plain.o
 
+// An unused function of a header can name a variable of a template, whose initializer every compilation has to run.
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DREGISTERS -c main.cpp -o first.o
+// RUN: lamvil++ -fno-clang -fknown-headers=kh -DREGISTERS -c main.cpp -o second.o && cmp first.o second.o
+// Nor does a compilation record the header that uses the variable itself.
+// RUN: lamvil++ -fno-clang -fknown-headers=used -DREGISTERS -c uses.cpp
+// RUN: lamvil++ -fno-clang -fknown-headers=used -DREGISTERS -c main.cpp -o third.o && cmp first.o third.o
+
 // The tokens of a header are in its key, and a compilation with an error adds nothing.
 // RUN: not lamvil++ -fno-clang -fknown-headers=kh -DBROKEN -c main.cpp 2>&1 | FileCheck %s --check-prefix=BROKEN
 // RUN: not lamvil++ -fno-clang -fknown-headers=kh -DBROKEN -c main.cpp 2>&1 | FileCheck %s --check-prefix=BROKEN
@@ -68,6 +75,9 @@ int first;
 }
 #endif
 #endif
+#ifdef REGISTERS
+#include "known-registers.h"
+#endif
 #ifdef WARNS
 #ifdef QUIET
 #pragma GCC diagnostic ignored "-Wreturn-type"
@@ -109,6 +119,14 @@ inline int uses(S s) { return s.x; }
 //--- known-needs.h
 // Right only behind a declaration of its includer.
 inline int needs() { return declared_by_includer; }
+//--- known-registers.h
+inline int registrations;
+template <class T> struct Registered { static int x; };
+template <class T> int Registered<T>::x = ++registrations;
+inline void registers() { (void)Registered<int>::x; }
+//--- uses.cpp
+#include "known-registers.h"
+int registered() { return Registered<int>::x; }
 //--- known-warns.h
 // A warning in a function that nothing uses.
 inline int warns(int x) {

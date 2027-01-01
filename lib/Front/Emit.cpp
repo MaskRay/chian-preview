@@ -191,7 +191,11 @@ static void variablesOfTemplates(const Body &b, NodeId id, std::vector<Var *> &l
 }
 
 void Emission::noteName(Var &v) {
-  if (!v.is_named && isOfTemplate(v))
+  if (!isOfTemplate(v))
+    return;
+  if (is_checking_unused)
+    named_by_unused.push_back(&v);
+  if (!v.is_named && !v.is_used)
     v.is_named = true, named_variables.push_back(&v);
 }
 
@@ -615,6 +619,7 @@ void Unit::finish() {
         return;
     }
   // Each may add others. Nobody can fix errors in headers of the system.
+  emission.is_checking_unused = true;
   for (size_t i = 0; i != unchecked.size(); ++i) {
     decls.checkUnused(*unchecked[i]);
     if (loud.has_failed && !loud.goOn())
@@ -622,8 +627,11 @@ void Unit::finish() {
   }
   // An unused function can name a variable of a template, whose initializer has to run all the same:
   //   inline void unused() { Register<T>::bind(); }  // Register<T>::instance is constructed before main
+  emission.is_checking_unused = false;
   if (emission.hasNewNames() && !hasErrors())
     define_used();
+  initializes_for_unused =
+      std::ranges::any_of(emission.named_by_unused, [](const Var *v) { return v->is_init_emitted; });
   client.first_uses.clear();
 }
 } // namespace lamvil::front

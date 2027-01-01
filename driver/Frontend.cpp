@@ -882,8 +882,10 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
     result.messages += "cannot write '" + options.dep_file + "'\n";
     result.has_errors = true;
   }
-  // A header with a warning is not checked: it must warn again. A pragma can have turned warnings off.
-  if (!result.has_errors && result.messages.empty() && !(pp.has_diagnostic_pragma && options.warnings.any()))
+  // A header with a warning is not checked: it must warn again. A pragma can have turned warnings off. Nor is one
+  // recorded if an unused function names a variable to initialize, as the next compilation has to find that again.
+  if (!result.has_errors && result.messages.empty() && !(pp.has_diagnostic_pragma && options.warnings.any()) &&
+      !front.initializes_for_unused)
     result.checked_headers = std::move(unknown_headers);
   return result;
 }

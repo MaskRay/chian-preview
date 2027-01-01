@@ -1659,6 +1659,9 @@ public:
        const OwnedVec<Token> &tokens, Client &client, TranslationUnit &unit);
   ~Unit();
   void run();
+  // Whether an unused function, which can be one of a header, names a variable of a template with an initializer to
+  // run. Then every compilation has to check the header: another one may not use the variable otherwise.
+  bool initializes_for_unused = false;
   bool waitsAt(SourceLoc loc) const;
   // Parses a waiting declaration as if the parser was at its place in the source.
   void read(Waiting &w, uint32_t number);
