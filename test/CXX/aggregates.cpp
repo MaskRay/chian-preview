@@ -46,6 +46,24 @@ template <class T> struct E { [[no_unique_address]] T m = make<T>(); char c[3]; 
 template <class T> [[gnu::noinline]] void testCall() { D<T> t{make<T>()}; show(t); }
 template <class T> [[gnu::noinline]] void testAligned() { D<T> t{make<T>()}; show(t), printf("%d\n", t.m.i); }
 template <class T> [[gnu::noinline]] void testDefault() { E<T> t = E<T>(); show(t); }
+// The call returns the object in memory, and the function writes to its tail padding, too.
+struct Large { long l, m; int i; Large() : l(1), m(2), i(3) {} };
+[[gnu::noinline]] Large makeLarge() { Large result; __builtin_memset((void *)&result, -4, sizeof(Large)); return result; }
+struct F : Large { char c[3]; };
+struct H { [[no_unique_address]] D<Large> d; char e; };
+struct Constants { [[no_unique_address]] Large m; char c[3]; int n[9]; };
+[[gnu::noinline]] void testLarge() {
+  D<Large> d{makeLarge()};
+  show(d);
+  F f{makeLarge()};
+  show(f);
+  H h{{makeLarge()}};
+  show(h.d), printf("%d\n", h.e);
+  Constants constants{makeLarge(), {5, 6, 7}, {1, 2, 3, 4, 5, 6, 7, 8, 9}};
+  show(constants);
+  F array[2] = {{makeLarge()}, {makeLarge(), {8, 9}}};
+  show(array[0]), show(array[1]);
+}
 void run() {
   fill(), test<A>();
   fill(), test<B>();
@@ -56,6 +74,7 @@ void run() {
   fill(), testDefault<Wide>();
   fill(), testAligned<Overaligned>();
   fill(), testAligned<Short>();
+  testLarge();
   static_assert(sizeof(A) == 24 && sizeof(B) == 16 && sizeof(C) == 16);
 }
 } // namespace tail_padding

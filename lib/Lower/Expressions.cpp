@@ -1267,13 +1267,17 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
   std::vector<Init> rest;
   // The object has been set to 0, so entries with the value 0 need no store. Null pointers to members are -1.
   bool is_zero = false;
+  // Whether members without an entry in `inits` have their values already.
+  bool has_values = false;
   // Few parts are stored one by one if one is not known: a copy of the object would wait for a store on top of others.
   const size_t num_unknown = inits.size() - num_constants;
   if (size >= 16 && inits.size() > (num_unknown ? 8 : 4) && num_constants > num_unknown) {
     const uint32_t symbol = l.constantSymbol(body, inits, list.type, size, 16, rest);
     copyMemory(materialize(to.address), symbolAddress(symbol), size, to.align, 16, to.is_volatile);
     inits = rest;
+    has_values = true;
   } else if (!is_complete && size) {
+    has_values = true;
     setMemory(materialize(to.address), integer(l.i8, 0), longInteger(size), to.align, to.is_volatile);
     is_zero = !l.options.is_cxx || !hasMemberPointer(list.type);
     if (!is_zero)
@@ -1304,8 +1308,19 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
       requireBlock();
       continue;
     }
+    // A function that returns an object in memory can write to its tail padding. Keep the members that are there.
+    const uint64_t tail = end_of(i), tail_end = std::min(i.offset + sizeOf(v.type), size);
+    Place saved;
+    if (has_values && tail < tail_end && !(list.type->isRecord() && list.type->record->is_union) &&
+        !v.is(NodeKind::Construct) && l.classifyResult(v.type).kind == PassInfo::Memory &&
+        !l.isPadding(list.type, tail, tail_end)) {
+      saved = temporary(v.type);
+      copyMemory(materialize(saved.address), materialize(part(to, v.type, tail).address), tail_end - tail, 1, 1);
+    }
     initialize(p, i.value);
     requireBlock();
+    if (saved.type)
+      copyMemory(materialize(part(to, v.type, tail).address), materialize(saved.address), tail_end - tail, 1, 1);
     // Until the whole object belongs to someone.
     if (!may_leave || !needsDestructor(v.type) || &i == &inits.back() ||
         (v.is(NodeKind::InitList) && v.extra & ZeroFirst))
