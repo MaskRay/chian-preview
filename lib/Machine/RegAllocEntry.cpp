@@ -43,7 +43,7 @@ struct LoopEntryOrder {
     Value *v;
   };
   // Those from `first` on are still to be placed.
-  std::vector<Entry> entries;
+  SmallVector<Entry, 32> entries;
   unsigned first = 0;
   unsigned num_groups = 0;
 

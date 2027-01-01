@@ -79,7 +79,7 @@ bool removeDeadCode(MIFunction &f) {
   }
 
   bool changed = false;
-  std::vector<Operation *> dead;
+  SmallVector<Operation *, 16> dead;
   for (Block *b : f.blocks) {
     for (unsigned i = b->arguments.size(); i-- != 0;)
       if (!live_arguments.test(b->arguments[i]->id)) {

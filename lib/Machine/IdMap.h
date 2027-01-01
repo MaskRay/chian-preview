@@ -45,11 +45,11 @@ public:
 
 // A set that is emptied in constant time.
 class IdSet {
-  std::vector<unsigned> stamps;
+  OwnedVec<unsigned> stamps;
   unsigned current = 1;
 
 public:
-  explicit IdSet(unsigned size = 0) : stamps(size, 0) {}
+  explicit IdSet(unsigned size = 0) { stamps.assign(size, 0); }
   template <typename KeyT> bool contains(const KeyT *key) const {
     unsigned id = getId(key);
     return id < stamps.size() && stamps[id] == current;
@@ -57,8 +57,10 @@ public:
   // Whether Key is new.
   template <typename KeyT> bool insert(const KeyT *key) {
     unsigned id = getId(key);
-    if (id >= stamps.size())
-      stamps.resize(std::max<size_t>(id + 1, stamps.size() * 3 / 2), 0);
+    if (id >= stamps.size()) {
+      const uint32_t first = stamps.extend(std::max(id + 1, stamps.size() * 3 / 2) - stamps.size());
+      std::fill(stamps.begin() + first, stamps.end(), 0);
+    }
     if (stamps[id] == current)
       return false;
     stamps[id] = current;

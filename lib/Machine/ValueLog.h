@@ -32,15 +32,15 @@ class ValueLog {
     // Block::number of the last one whose code so far defines a twin.
     uint32_t seen_in = ~0u;
   };
-  std::vector<Name> names;
+  OwnedVec<Name> names;
   struct BlockLink {
     const Block *block;
     uint32_t next;
   };
-  std::vector<BlockLink> block_links;
+  OwnedVec<BlockLink> block_links;
   // The events of each block while the code is made: `log`, and by Block::number slices of it.
   OwnedVec<ValueEvent> log;
-  std::vector<Slice> slices;
+  OwnedVec<Slice> slices;
   const Block *current = nullptr;
   // The records of the next operation that has any.
   struct Pending {
@@ -58,7 +58,7 @@ class ValueLog {
   static constexpr uint32_t no_block = 1u << 31;
   // By Operation::id: no_block, Block::number of its block once begin() has seen it, or the complement once its code is
   // there.
-  std::vector<uint32_t> block_of;
+  OwnedVec<uint32_t> block_of;
   const Func *source = nullptr;
   const ModuleInfo *module = nullptr;
   // What belongs behind the code.
@@ -111,7 +111,7 @@ public:
   ValueHistory history;
   // Of objects by StackObject::id, from `frame_begin` on, which is relative to the base of the frame. Null if that is
   // not known.
-  const std::vector<int32_t> *frame_offsets = nullptr;
+  const OwnedVec<int32_t> *frame_offsets = nullptr;
   int64_t frame_begin = 0;
 
   bool isActive() const { return is_active; }

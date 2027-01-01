@@ -23,12 +23,12 @@ namespace lamvil::mir {
 class Liveness {
   // The live-ins of the block numbered N are values[begin[2N]..begin[2N+1]],
   // and the live-outs follow up to begin[2N+2].
-  std::vector<Value *> values;
-  std::vector<unsigned> begin;
+  OwnedVec<Value *> values;
+  OwnedVec<unsigned> begin;
   // For each value, the lists above that contain it, as 2N (live-in of block N)
   // or 2N+1 (live-out), unordered.
-  std::vector<unsigned> blocks_of;
-  std::vector<unsigned> blocks_begin;
+  OwnedVec<unsigned> blocks_of;
+  OwnedVec<unsigned> blocks_begin;
 
   ArrayRef<Value *> get(unsigned index) const {
     return ArrayRef<Value *>(values).slice(begin[index], begin[index + 1] - begin[index]);
@@ -42,7 +42,7 @@ public:
   // Stop when the lists have more than `max_size` elements. isComplete() is then
   // false and the lists must not be read.
   explicit Liveness(const MIFunction &f, size_t max_size = SIZE_MAX);
-  bool isComplete() const { return blocks_begin.back() == blocks_of.size(); }
+  bool isComplete() const { return blocks_begin[blocks_begin.size() - 1] == blocks_of.size(); }
   ArrayRef<Value *> getLiveIn(const Block &b) const { return get(2 * b.number); }
   ArrayRef<Value *> getLiveOut(const Block &b) const { return get(2 * b.number + 1); }
   bool isLiveIn(const Block &b, const Value &v) const { return isLive(b, v, /*out=*/false); }
@@ -278,9 +278,11 @@ bool removeDeadCode(MIFunction &f);
 // `skip` returns true are ignored. If `any_bits` is set, values of different
 // subregisters may be equal, too. They then agree only in the bits that all of
 // them, and the values passed to them, have.
-std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_ref<Value *(const Value &)> get_moved,
-                                                        function_ref<bool(const Block &)> skip = nullptr,
-                                                        bool any_bits = false);
+struct EqualArgument {
+  Value *argument, *leader;
+};
+OwnedVec<EqualArgument> equalArguments(MIFunction &f, function_ref<Value *(const Value &)> get_moved,
+                                       function_ref<bool(const Block &)> skip = nullptr, bool any_bits = false);
 
 // Insert a copy of `v` directly before `before`. The copy has register class
 // `reg_class`, or that of `v` if it is no_class.

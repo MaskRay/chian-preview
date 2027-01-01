@@ -791,14 +791,14 @@ static bool sameRegisterKind(const Value &a, const Value &b) {
 // Only arguments in a register class take part, each with a leader of the
 // same class and bits; not those an edge passes an uncommitted arbitrary
 // value, nor those of a block that skip names.
-std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_ref<Value *(const Value &)> get_moved,
-                                                        function_ref<bool(const Block &)> skip, bool any_bits) {
+OwnedVec<EqualArgument> equalArguments(MIFunction &f, function_ref<Value *(const Value &)> get_moved,
+                                       function_ref<bool(const Block &)> skip, bool any_bits) {
   auto same_kind = [&](const Value &a, const Value &b) {
     return any_bits ? a.type.kind == Constraint::RegClass && b.type.kind == Constraint::RegClass &&
                           a.type.reg_class == b.type.reg_class
                     : sameRegisterKind(a, b);
   };
-  std::vector<Block *> order = reversePostOrder(f);
+  OwnedVec<Block *> order = reversePostOrder(f);
   std::vector<std::pair<Block *, SmallVector<Value *, 4>>> joined;
   IdSet tracked(f.getNumValueIds());
   for (Block *b : order) {
@@ -823,7 +823,7 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
     for (auto &[b, arguments] : joined) {
       // The arguments that receive the same on every edge; null stands for an
       // edge whose source no walk has numbered yet.
-      TreeMap<std::vector<Value *>, std::vector<Value *>> joins;
+      TreeMap<std::vector<Value *>, SmallVector<Value *, 2>> joins;
       for (Value *argument : arguments) {
         incoming.clear();
         Value *first = nullptr;
@@ -845,7 +845,7 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
         if (first && agree && same_kind(*first, *argument)) {
           leader = first;
         } else if (arguments.size() != 1) {
-          std::vector<Value *> &same = joins[incoming];
+          SmallVector<Value *, 2> &same = joins[incoming];
           auto it = find_if(same, [&](Value *other) { return same_kind(*other, *argument); });
           if (it != same.end())
             leader = *it;
@@ -859,10 +859,10 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
     }
     if (changed)
       continue;
-    std::vector<std::pair<Value *, Value *>> result;
+    OwnedVec<EqualArgument> result;
     for (auto &[argument, leader] : numbers)
       if (leader != argument)
-        result.push_back({argument, leader});
+        result.push({argument, leader});
     return result;
   }
   return {};
@@ -930,14 +930,14 @@ static void joinArbitraryArguments(Block &b) {
 // remove it; whether any went. What only fed a removed argument is left
 // without a use.
 static bool mergeEqualArguments(MIFunction &f, const CSEPolicy &policy) {
-  std::vector<std::pair<Value *, Value *>> leaders =
+  OwnedVec<EqualArgument> leaders =
       equalArguments(f, [&](const Value &v) { return policy.getMoved(v); }, hasFixedArguments);
   for (auto [argument, leader] : leaders) {
     argument->replaceAllUsesWith(*leader);
     f.addTwin(*argument, *leader);
   }
-  for (auto &entry : leaders)
-    removeBlockArgument(*entry.first);
+  for (auto [argument, leader] : leaders)
+    removeBlockArgument(*argument);
   return !leaders.empty();
 }
 

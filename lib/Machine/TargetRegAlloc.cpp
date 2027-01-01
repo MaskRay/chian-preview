@@ -173,17 +173,18 @@ static DenseSet<const Value *> findNarrowReads(const RegisterMoves &moves, MIFun
   auto is_whole_register = [&](const Value &v) {
     return v.type.isRegister() && !v.type.sub_reg && !isArbitrary(&v) && getCopyClass(moves, v) == moves.general_class;
   };
-  std::vector<const Value *> order;
+  Temp &temp = f.alloc.temp;
+  Vec<const Value *> order;
   for (Block *b : f.blocks) {
     if (b != f.blocks.back())
       for (Value *argument : b->arguments)
         // Parameters without a reader are only there for debuggers.
         if (is_whole_register(*argument) && argument->hasUses())
-          order.push_back(argument);
+          order.push(temp, argument);
     for (Operation *op : b->operations)
       for (Value *r : op->results)
         if (is_whole_register(*r))
-          order.push_back(r);
+          order.push(temp, r);
   }
   insert_range(candidates, order);
   auto is_read_narrow = [&](const Value &v) {
@@ -200,19 +201,18 @@ static DenseSet<const Value *> findNarrowReads(const RegisterMoves &moves, MIFun
     return true;
   };
   // Take out what is read whole, then what reaches an argument taken out.
-  std::vector<const Value *> wide;
+  Vec<const Value *> wide;
   for (const Value *v : order)
     if (!is_read_narrow(*v))
-      wide.push_back(v);
+      wide.push(temp, v);
   while (!wide.empty()) {
-    const Value *v = wide.back();
-    wide.pop_back();
+    const Value *v = wide.pop();
     if (!candidates.erase(v))
       continue;
     if (auto *b = dyn_cast<Block>(v->owner))
       for (BlockEdge *edge : b->ins)
         if (const Value *in = edge->operands[v->number]->get(); candidates.count(in))
-          wide.push_back(in);
+          wide.push(temp, in);
   }
   return candidates;
 }

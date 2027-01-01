@@ -32,14 +32,15 @@ Liveness::Liveness(const MIFunction &f, size_t max_size) {
     Block *b;
     bool at_end;
   };
-  std::vector<Use> uses;
+  OwnedVec<Use> uses;
   unsigned num_values = f.getNumValueIds();
   unsigned num_blocks = f.getNumBlockNumbers();
-  std::vector<unsigned> uses_begin(num_values + 1);
+  OwnedVec<unsigned> uses_begin;
+  uses_begin.assign(num_values + 1, 0);
   auto add_use = [&](Value *v, Block *b, bool at_end) {
     if (!v || (!at_end && v->getBlock() == b) || isArbitrary(v))
       return;
-    uses.push_back({v, b, at_end});
+    uses.push({v, b, at_end});
     ++uses_begin[v->id + 1];
   };
   // Every block: traps, closed cycles and disconnected parts too.
@@ -53,19 +54,23 @@ Liveness::Liveness(const MIFunction &f, size_t max_size) {
   }
   for (unsigned i = 0; i != num_values; ++i)
     uses_begin[i + 1] += uses_begin[i];
-  std::vector<unsigned> by_value(uses.size());
+  OwnedVec<unsigned> by_value;
+  by_value.extend(uses.size());
   {
-    std::vector<unsigned> next(uses_begin.begin(), uses_begin.end() - 1);
+    OwnedVec<unsigned> next;
+    next.append({uses_begin.begin(), num_values});
     for (unsigned i = 0, e = uses.size(); i != e; ++i)
       by_value[next[uses[i].v->id]++] = i;
   }
 
   // Per use, the boundaries that it makes its value live at, as in begin.
-  std::vector<unsigned> &found = blocks_of;
-  blocks_begin.resize(num_values + 1);
-  std::vector<unsigned> found_begin(uses.size()), found_end(uses.size());
+  OwnedVec<unsigned> &found = blocks_of;
+  blocks_begin.assign(num_values + 1, 0);
+  OwnedVec<unsigned> found_begin, found_end;
+  found_begin.extend(uses.size()), found_end.extend(uses.size());
   // The last value, above 0, found live at each boundary.
-  std::vector<unsigned> marks(2 * num_blocks);
+  OwnedVec<unsigned> marks;
+  marks.assign(2 * num_blocks, 0);
   begin.assign(2 * num_blocks + 1, 0);
   SmallVector<Block *, 16> pending;
   for (unsigned id = 0; id != num_values; ++id) {
@@ -79,7 +84,7 @@ Liveness::Liveness(const MIFunction &f, size_t max_size) {
           return false;
         marks[at] = id + 1;
         ++begin[at + 1];
-        found.push_back(at);
+        found.push(at);
         return true;
       };
       auto leave = [&](Block *b) __attribute__((always_inline)) {
@@ -104,8 +109,9 @@ Liveness::Liveness(const MIFunction &f, size_t max_size) {
   // By boundary, in the order of the uses.
   for (unsigned i = 0; i != 2 * num_blocks; ++i)
     begin[i + 1] += begin[i];
-  values.resize(found.size());
-  std::vector<unsigned> next(begin.begin(), begin.end() - 1);
+  values.extend(found.size());
+  OwnedVec<unsigned> next;
+  next.append({begin.begin(), 2 * num_blocks});
   for (unsigned i = 0, e = uses.size(); i != e; ++i)
     for (unsigned at = found_begin[i]; at != found_end[i]; ++at)
       values[next[found[at]]++] = uses[i].v;

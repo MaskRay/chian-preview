@@ -91,7 +91,7 @@ public:
 
 // The states of the blocks, by number.
 class BlockStates {
-  std::vector<const AllocState *> states;
+  OwnedVec<const AllocState *> states;
   unsigned count = 0;
 
 public:
@@ -108,12 +108,16 @@ public:
 
 // Which blocks read each value, by the position of the block in a LoopTree.
 class BlockReads {
-  std::vector<unsigned> begin, positions;
+  OwnedVec<unsigned> begin, positions;
 
 public:
   // Reads holds the values with the positions that read them, ascending.
   BlockReads() = default;
-  BlockReads(unsigned num_values, ArrayRef<std::pair<const Value *, unsigned>> reads);
+  struct Read {
+    const Value *v;
+    unsigned position;
+  };
+  BlockReads(unsigned num_values, ArrayRef<Read> reads);
   // Whether a block of l reads v.
   bool isReadIn(const Value &v, const Loop &l) const;
 };
@@ -149,7 +153,7 @@ struct Allocator;
 // What a loop entry may still admit, per pressure bank: the registers left
 // beside the demand of the loop.
 struct LoopEntryBudget {
-  std::vector<int> remaining;
+  SmallVector<int, 2> remaining;
 
   bool fits(Allocator &a, ArrayRef<unsigned> banks, const FlowCursor &next_uses, Value *v) const;
   void consume(ArrayRef<unsigned> banks);
@@ -196,9 +200,9 @@ struct Allocator {
   // The reads as they were before the walk; empty without loops.
   BlockReads reads_before;
   // The units some operation of each loop overwrites, by number.
-  std::vector<RegUnits> loop_clobbers;
+  OwnedVec<RegUnits> loop_clobbers;
   // The same of each block.
-  std::vector<RegUnits> block_clobbers;
+  OwnedVec<RegUnits> block_clobbers;
   // Scratch space of markLastUses().
   IdSet seen_below;
   // One slot per value the function had before allocation.
@@ -206,9 +210,9 @@ struct Allocator {
   // Values that an argument connects and that do not interfere share a slot.
   // Null for one that shares no slot.
   IdMap<Value *> spill_leader;
-  DenseMap<Value *, std::vector<Value *>> spill_groups;
+  DenseMap<Value *, OwnedVec<Value *>> spill_groups;
   // Where each value left its register, in allocation order.
-  MapVector<Value *, std::vector<SpillPoint>> spill_points;
+  MapVector<Value *, OwnedVec<SpillPoint>> spill_points;
   MapVector<Value *, StackObject *> local_reloads;
   // The value that each value allocation made stands in for.
   IdMap<Value *> origins;
@@ -220,11 +224,11 @@ struct Allocator {
   // entry states it was computed from.
   DenseMap<Value *, std::pair<unsigned, SmallVector<FlowHint, 2>>> onward_preferences;
   // What feeds a block argument that went to memory, per edge.
-  MapVector<BlockEdge *, std::vector<Transfer>> pending_transfers;
-  std::vector<Value *> demoted_arguments;
+  MapVector<BlockEdge *, OwnedVec<Transfer>> pending_transfers;
+  OwnedVec<Value *> demoted_arguments;
   // Values a boundary turned out of their register: stored at the definition.
   IdSet displaced;
-  MapVector<Value *, std::vector<SpillPoint>> displaced_edges;
+  MapVector<Value *, OwnedVec<SpillPoint>> displaced_edges;
   // The position of each value in the function, to break ties by.
   IdMap<unsigned> value_order;
   // Per block, the arguments that name the values living through it at its
@@ -235,7 +239,7 @@ struct Allocator {
     BlockEdge *edge;
     Value *v, *name;
   };
-  std::vector<RestoredValue> restored;
+  OwnedVec<RestoredValue> restored;
   // The peak demand of each loop per pressure bank, nested loops included;
   // empty where it is not known.
   std::vector<SmallVector<unsigned, 2>> loop_pressure;
@@ -246,7 +250,7 @@ struct Allocator {
   DenseMap<Block *, DenseMap<Value *, double>> dispatch_reads;
   // The calls of each block by position, as they were before the walk, and the
   // reads of each value.
-  std::vector<std::vector<unsigned>> calls_of;
+  std::vector<OwnedVec<unsigned>> calls_of;
   struct Read {
     Block *b;
     unsigned position;
@@ -269,14 +273,14 @@ struct Allocator {
     FutureReloads reloads;
   };
   // Per value asked for, in postorder.
-  DenseMap<Value *, std::vector<EntryReloads>> entry_reloads;
+  DenseMap<Value *, OwnedVec<EntryReloads>> entry_reloads;
   // Those of the value for which entryReloads() runs, by block number.
-  std::vector<FutureReloads> reloads_of_block;
+  OwnedVec<FutureReloads> reloads_of_block;
   // The blocks by postorder.
-  std::vector<Block *> postorder;
-  std::vector<unsigned> postorder_of;
+  OwnedVec<Block *> postorder;
+  OwnedVec<unsigned> postorder_of;
   // Whether an edge from a block that is not later in postorder leads there, by block number.
-  std::vector<bool> is_reentered;
+  OwnedVec<bool> is_reentered;
   // The blocks with a call, or with one in a block reachable from them.
   IdSet calls_ahead;
 
@@ -399,8 +403,8 @@ struct Allocator {
   static ArrayRef<Read> readsIn(const Block &b, const Read *first, const Read *end);
   template <class Entry> double reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsigned position, Entry entry);
   template <class Entry> FutureReloads successorReloads(Block &b, Entry entry);
-  FutureReloads lookupReloads(const std::vector<EntryReloads> &entries, const Block &b) const;
-  const std::vector<EntryReloads> &entryReloads(Value *v);
+  FutureReloads lookupReloads(ArrayRef<EntryReloads> entries, const Block &b) const;
+  ArrayRef<EntryReloads> entryReloads(Value *v);
   void findCalls();
   void displaceRegister(RegAllocState &s, unsigned reg, Operation &before);
   void maybeFreeUnusedValue(RegAllocState &s, Value *v);
@@ -488,7 +492,7 @@ struct Allocator {
     Value *v;
   };
   std::optional<StorePlace> dominatingTop(Value *v, ArrayRef<SpillPoint> needs);
-  std::vector<SpillPoint> firstNeeds(ArrayRef<SpillPoint> needs);
+  SmallVector<SpillPoint, 8> firstNeeds(ArrayRef<SpillPoint> needs);
   void emitDeferredSpills();
   bool pointAvailable(Value *v, const SpillPoint &point);
   const AllocState *snapshot(const RegAllocState &s);

@@ -147,7 +147,7 @@ void Allocator::run() {
   findCallerValues();
   coalesceSpillSlots();
 
-  std::vector<BlockEdge *> edges;
+  Vec<BlockEdge *> edges;
   for (Block *b : reverse_post_order) {
     current_block = b;
     FlowCursor next_uses = cursor(*b);
@@ -155,7 +155,7 @@ void Allocator::run() {
     // Each edge is recorded once, when both of its ends are allocated.
     for (BlockEdge *edge : b->ins)
       if (exitState(*edge->source))
-        edges.push_back(edge);
+        edges.push(f.alloc.temp, edge);
 
     RegAllocState state(*this, *b, unallocatable_units, next_uses);
     seedState(state, entry);
@@ -165,7 +165,7 @@ void Allocator::run() {
     exit_states.set(*b, snapshot(state));
     for (BlockEdge *edge : b->outs)
       if (exitState(*edge->dest))
-        edges.push_back(edge);
+        edges.push(f.alloc.temp, edge);
   }
 
   for (BlockEdge *edge : edges)
@@ -197,5 +197,8 @@ void Allocator::run() {
     removeDeadCode(f);
 }
 
-void allocateRegisters(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target) { Allocator(f, cfg, target).run(); }
+void allocateRegisters(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target) {
+  Allocator(f, cfg, target).run();
+  f.alloc.temp.reset();
+}
 } // namespace lamvil::mir

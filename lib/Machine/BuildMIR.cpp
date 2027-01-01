@@ -34,7 +34,7 @@ void MIRBuilder::placeRecords(Operation &op) {
     return;
   op.records = f.records.size() + 1;
   pending_records.back().is_last = true;
-  f.records.insert(f.records.end(), pending_records.begin(), pending_records.end());
+  f.records.append({pending_records.begin(), pending_records.end()});
   pending_records.clear();
 }
 
@@ -138,20 +138,25 @@ AddressMode MIRBuilder::address(const MMem &a, Value *&base, Value *&index, bool
 // Blocks
 //===----------------------------------------------------------------------===//
 
-std::vector<uint32_t> MIRBuilder::reversePostOrder() const {
-  std::vector<uint32_t> order;
-  std::vector<bool> seen(in.blocks.size());
-  std::vector<std::pair<uint32_t, uint32_t>> stack{{0, 0}};
+OwnedVec<uint32_t> MIRBuilder::reversePostOrder() const {
+  struct Visit {
+    uint32_t block, next;
+  };
+  Temp &temp = f.alloc.temp;
+  OwnedVec<uint32_t> order;
+  Vec<bool> seen(temp, in.blocks.size(), false);
+  Vec<Visit> stack;
+  stack.push(temp, {0, 0});
   seen[0] = true;
   while (!stack.empty()) {
     auto &[b, next] = stack.back();
     std::span<const MSucc> succs = in.succsOf(in.blocks[b]);
     if (next == succs.size()) {
-      order.push_back(b);
-      stack.pop_back();
+      order.push(b);
+      stack.pop();
     } else if (uint32_t to = succs[next++].block; !seen[to]) {
       seen[to] = true;
-      stack.push_back({to, 0});
+      stack.push(temp, {to, 0});
     }
   }
   std::reverse(order.begin(), order.end());
@@ -164,9 +169,9 @@ void MIRBuilder::createBlocks() {
     slot.rank = x.rank;
     slot.has_incoming_offset = x.is_fixed;
     slot.incoming_offset = x.offset + traits.return_address_bytes;
-    slots.push_back(&slot);
+    slots.push(&slot);
   }
-  pad_blocks.resize(in.pads.size());
+  pad_blocks.assign(in.pads.size(), 0);
   for (uint32_t b : in.layout) {
     if (!blocks[b])
       continue;
@@ -191,13 +196,13 @@ void MIRBuilder::createBlocks() {
     if (!insts.empty() && return_regs.empty())
       if (const MInst &last = in.insts[insts.back()]; last.opc == MOpcode::RET)
         for (const MOperand &x : in.operandsOf(last).subspan(1))
-          return_regs.push_back(x);
+          return_regs.push(x);
   }
   Block &entry = f.getEntry();
   for (Reg r : in.live_ins)
     phys[physReg(r)] = &entry.addArgument(Constraint::fixedReg(physReg(r)));
   exit = &f.createBlock();
-  source_of.push_back(~0u);
+  source_of.push(~0u);
   exit->addArgument(Constraint::state());
   for (const MOperand &x : return_regs)
     exit->addArgument(Constraint::fixedReg(physReg(x.index)));
@@ -538,7 +543,7 @@ void MIRBuilder::tableJump(const MInst &i) {
         table = in.mems[x.index].base;
   SmallVector<unsigned, 32> entries;
   const MJumpTable &t = in.jump_tables[table];
-  std::vector<unsigned> edge_of(blocks.size());
+  Vec<unsigned> edge_of(f.alloc.temp, blocks.size(), 0);
   for (unsigned j = 0; j != succs.size(); ++j)
     edge_of[succs[j].block] = j;
   for (uint32_t to : in.table_blocks.slice(t.first, t.num_blocks))
@@ -649,11 +654,12 @@ void MIRBuilder::buildBlock(uint32_t b) {
 std::string MIRBuilder::run() {
   uint32_t num_blocks = in.blocks.size();
   f.tracks_values = in.has_value_records || (in.describes_calls && (in.has_calls || in.has_tail_calls));
-  vregs.resize(in.vregs.size());
-  blocks.resize(num_blocks);
-  end_states.resize(num_blocks), end_stack_pointers.resize(num_blocks), stack_arguments.resize(num_blocks);
+  vregs.assign(in.vregs.size(), nullptr);
+  blocks.assign(num_blocks, nullptr);
+  end_states.assign(num_blocks, nullptr), end_stack_pointers.assign(num_blocks, nullptr);
+  stack_arguments.assign(num_blocks, nullptr);
   // The definitions of a register come before its uses, but for those of a phi.
-  std::vector<uint32_t> order = reversePostOrder();
+  OwnedVec<uint32_t> order = reversePostOrder();
   Block placeholder(f, 0);
   for (uint32_t b : order)
     blocks[b] = &placeholder;
@@ -667,7 +673,7 @@ std::string MIRBuilder::run() {
     fillEdges(b);
   if (in.has_dynamic_stack)
     removeEqualStackPointers();
-  f.blocks.push_back(exit);
+  f.blocks.push(exit);
   sortIntoDefinitionOrder(f);
   return failure;
 }

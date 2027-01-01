@@ -56,8 +56,8 @@ protected:
   }
   Block &addBlock() {
     Block &b = f.createBlock();
-    f.blocks.push_back(&b);
-    source_of.push_back(number);
+    f.blocks.push(&b);
+    source_of.push(number);
     return b;
   }
 
@@ -78,7 +78,7 @@ protected:
   }
   AddressMode address(const MMem &a, Value *&base, Value *&index, bool &in_frame);
 
-  std::vector<uint32_t> reversePostOrder() const;
+  OwnedVec<uint32_t> reversePostOrder() const;
   void createBlocks();
   void buildBlock(uint32_t b);
   void build(const MInst &i);
@@ -105,17 +105,17 @@ protected:
   MIFunction &f;
   const Traits traits;
   std::string failure;
-  std::vector<Value *> vregs;
-  std::vector<StackObject *> slots;
+  OwnedVec<Value *> vregs;
+  OwnedVec<StackObject *> slots;
   // By numbers of blocks of the MFunction.
-  std::vector<Block *> blocks;
-  std::vector<Value *> end_states, end_stack_pointers;
-  std::vector<uint32_t> pad_blocks;
+  OwnedVec<Block *> blocks;
+  OwnedVec<Value *> end_states, end_stack_pointers;
+  OwnedVec<uint32_t> pad_blocks;
   // The block of the MFunction that each block belongs to, by Block::Number.
-  std::vector<uint32_t> source_of;
+  OwnedVec<uint32_t> source_of;
   Block *exit = nullptr;
-  std::vector<MOperand> return_regs;
-  std::vector<Value *> stack_arguments;
+  OwnedVec<MOperand> return_regs;
+  OwnedVec<Value *> stack_arguments;
 
   // Of the current block.
   uint32_t number = 0, loc = 0;

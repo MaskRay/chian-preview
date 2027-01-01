@@ -60,7 +60,7 @@ const DenseMap<Value *, double> &Allocator::dispatchReads(Block &b) {
   for (BlockEdge *edge : b.outs)
     total += edgeWeight(*edge);
   // The values each block reads, once each, by block number.
-  std::vector<std::optional<std::vector<Value *>>> read_by(f.getNumBlockNumbers());
+  std::vector<std::optional<OwnedVec<Value *>>> read_by(f.getNumBlockNumbers());
   IdSet known;
   auto get_reads = [&](Block &reader) -> ArrayRef<Value *> {
     auto &values = read_by[reader.number];
@@ -71,7 +71,7 @@ const DenseMap<Value *, double> &Allocator::dispatchReads(Block &b) {
     auto add = [&](ArrayRef<Operand *> operands) {
       for (Operand *o : operands)
         if (Value *v = origin(o->get()); v && known.insert(v))
-          values->push_back(v);
+          values->push(v);
     };
     for (Operation *op : reader.operations)
       add(op->operands);
@@ -82,17 +82,16 @@ const DenseMap<Value *, double> &Allocator::dispatchReads(Block &b) {
   DenseMap<Value *, double> shares;
   // What the rounds behind one successor read, and the values with a sum.
   IdMap<double> read(f.getNumValueIds());
-  std::vector<Value *> summed;
+  Vec<Value *> summed;
   IdSet seen;
-  std::vector<Block *> pending;
+  SmallVector<Block *, 16> pending;
   for (BlockEdge *edge : b.outs) {
     double entry = weight(*edge->dest);
     seen.clear();
     seen.insert(&b);
     pending.push_back(edge->dest);
     while (!pending.empty()) {
-      Block *current = pending.back();
-      pending.pop_back();
+      Block *current = pending.pop_back_val();
       if (!seen.insert(current))
         continue;
       for (BlockEdge *out : current->outs)
@@ -103,7 +102,7 @@ const DenseMap<Value *, double> &Allocator::dispatchReads(Block &b) {
       for (Value *v : get_reads(*current)) {
         double &sum = read[v];
         if (sum == 0)
-          summed.push_back(v);
+          summed.push(f.alloc.temp, v);
         sum = std::min(sum + reads, 1.0);
       }
     }

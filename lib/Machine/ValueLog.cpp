@@ -5,7 +5,7 @@ namespace lamvil::mir {
 // Gives the results of copies the names of what they copy.
 void ValueLog::findCopies() {
   // By Value::id of leaders: whether a record of more than 32 bits needs the zeros above them.
-  std::vector<bool> needs_zeros(f.getNumValueIds());
+  Vec<bool> needs_zeros(f.alloc.temp, f.getNumValueIds(), false);
   for (const RecordPlace &x : f.records)
     if (x.value != ~0u && x.is_zero_extended && bytesOfRecord(x) > 4)
       needs_zeros[f.leaderOf(x.value)] = true;
@@ -25,8 +25,8 @@ void ValueLog::start(const MFunction &in) {
   source = in.source, module = in.module;
   findCopies();
   block_of.assign(f.getNumOperationIds(), no_block);
-  names.resize(f.getNumValueIds());
-  slices.resize(f.getNumBlockNumbers());
+  names.assign(f.getNumValueIds(), {});
+  slices.assign(f.getNumBlockNumbers(), {});
   history.leaders.assign(in.source->numOps(), OpId::None);
   for (const RecordPlace &x : f.records) {
     if (x.value == ~0u)
@@ -52,7 +52,7 @@ void ValueLog::start(const MFunction &in) {
     return name;
   };
   SmallVector<Passed, 8> passed;
-  std::vector<bool> is_passed(f.getNumValueIds());
+  Vec<bool> is_passed(f.alloc.temp, f.getNumValueIds(), false);
   for (const Block *b : f.blocks)
     for (const Operation *op : b->operations) {
       findPassed(*op, passed);
@@ -82,8 +82,7 @@ void ValueLog::start(const MFunction &in) {
         if (def && isWhole(name, *v) &&
             std::ranges::none_of(def->operands, [](const Operand *o) { return o->get()->type.isRegister(); }))
           name.definition = def;
-        block_links.push_back({b, name.first_block});
-        name.first_block = block_links.size() - 1;
+        name.first_block = block_links.push({b, name.first_block});
       }
   };
   for (const Block *b : f.blocks) {

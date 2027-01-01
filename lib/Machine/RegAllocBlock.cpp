@@ -239,7 +239,7 @@ std::optional<Allocator::StorePlace> Allocator::dominatingTop(Value *v, ArrayRef
 }
 
 // The needs whose block the block of no other need strictly dominates.
-std::vector<SpillPoint> Allocator::firstNeeds(ArrayRef<SpillPoint> needs) {
+SmallVector<SpillPoint, 8> Allocator::firstNeeds(ArrayRef<SpillPoint> needs) {
   // In the preorder of the tree, what a block dominates follows it.
   SmallVector<Block *, 8> blocks;
   for (const SpillPoint &need : needs)
@@ -251,7 +251,7 @@ std::vector<SpillPoint> Allocator::firstNeeds(ArrayRef<SpillPoint> needs) {
     if (!num_first || !dominators.dominates(blocks[num_first - 1], b))
       blocks[num_first++] = b;
   blocks.truncate(num_first);
-  std::vector<SpillPoint> first;
+  SmallVector<SpillPoint, 8> first;
   for (const SpillPoint &need : needs) {
     const unsigned position = dominators.getNode(need.b)->getPosition();
     Block *const *it =
@@ -277,19 +277,20 @@ std::vector<SpillPoint> Allocator::firstNeeds(ArrayRef<SpillPoint> needs) {
 // edge into its block brings the slot filled, else only the definition and
 // the dominating top remain.
 void Allocator::emitDeferredSpills() {
-  std::vector<Value *> values;
+  Temp &temp = f.alloc.temp;
+  Vec<Value *> values;
   for (auto &entry : spill_points)
-    values.push_back(entry.first);
+    values.push(temp, entry.first);
   unsigned num_spilled = values.size();
   for (auto &entry : spill_infos) {
     Value *v = entry.first;
     if (displaced.contains(v) && !spill_points.contains(v) && !filled_on_entry.contains(v))
-      values.push_back(v);
+      values.push(temp, v);
   }
   std::sort(values.begin() + num_spilled, values.end(),
             [&](Value *l, Value *r) { return value_order.lookup(l) < value_order.lookup(r); });
 
-  using Positions = std::vector<std::pair<Operation *, Value *>>;
+  using Positions = SmallVector<std::pair<Operation *, Value *>, 2>;
   struct Choice {
     double weight;
     // A later position has a lower number.
@@ -309,18 +310,19 @@ void Allocator::emitDeferredSpills() {
     return sum;
   };
   for (Value *v : values) {
-    std::vector<SpillPoint> points;
+    ArrayRef<SpillPoint> points, edges;
     auto points_it = spill_points.find(v);
     if (points_it != spill_points.end())
       points = points_it->second;
-    std::vector<SpillPoint> edges;
     if (displaced.contains(v)) {
       auto edges_it = displaced_edges.find(v);
       if (edges_it != displaced_edges.end())
         edges = edges_it->second;
     }
+    SmallVector<SpillPoint, 8> needs(points);
+    append_range(needs, edges);
     bool available_points = all_of(points, [&](const SpillPoint &point) { return pointAvailable(v, point); });
-    std::vector<Choice> choices;
+    SmallVector<Choice, 4> choices;
     choices.push_back({weight(*v->getBlock()), 3, {{&afterDefinition(v), v}}});
     // A carried argument and its entering value have the same bits: where
     // they share a slot, filling it at the entering definition serves every
@@ -340,16 +342,12 @@ void Allocator::emitDeferredSpills() {
     } else if (available_points && !points.empty() && !edges.empty()) {
       // Below the definition only when strictly less frequent: the factor
       // keeps sums of rounded weights from winning a tie.
-      std::vector<SpillPoint> needs = points;
-      append_range(needs, edges);
-      std::vector<SpillPoint> first = firstNeeds(needs);
+      const SmallVector<SpillPoint, 8> first = firstNeeds(needs);
       choices.push_back({weight_of(first) * (1 + 1e-9), 4, places_of(first)});
     } else if (available_points && points.size() > 1 && edges.empty()) {
       // A store where each need arises.
       choices.push_back({weight_of(points), 1, places_of(points)});
     }
-    std::vector<SpillPoint> needs = points;
-    append_range(needs, edges);
     if (!needs.empty())
       if (auto top = dominatingTop(v, needs))
         choices.push_back({top->weight, 2, {{top->at, top->v}}});
@@ -479,7 +477,7 @@ void Allocator::foldAllocatedReloads() {
 bool Allocator::foldAllocatedConstants() {
   bool folded = false;
   for (Block *b : f.blocks) {
-    std::vector<Operation *> operations(b->operations.begin(), b->operations.end());
+    SmallVector<Operation *, 32> operations(b->operations.begin(), b->operations.end());
     for (Operation *op : operations) {
       if (op->parent != b)
         continue;
@@ -506,9 +504,13 @@ bool Allocator::foldAllocatedConstants() {
 void Allocator::coalesceSpillSlots() {
   // A carried argument goes first into the slot of the value it stands in
   // for: the same bits, and the slot is filled before the loop.
-  std::vector<std::pair<Value *, Value *>> pairs;
+  struct Pair {
+    Value *first, *second;
+  };
+  Temp &temp = f.alloc.temp;
+  Vec<Pair> pairs;
   for (auto &[argument, carried_argument] : carried)
-    pairs.push_back({carried_argument.v, argument});
+    pairs.push(temp, {carried_argument.v, argument});
   for (Block *b : f.blocks)
     for (BlockEdge *edge : b->outs)
       for (unsigned i = 0, e = edge->operands.size(); i != e; ++i) {
@@ -517,37 +519,35 @@ void Allocator::coalesceSpillSlots() {
         if (source != argument && !carried.contains(argument) && source->type.kind == Constraint::RegClass &&
             argument->type.kind == Constraint::RegClass && source->type.reg_class == argument->type.reg_class &&
             !isRematerializable(source))
-          pairs.push_back({source, argument});
+          pairs.push(temp, {source, argument});
       }
   if (pairs.empty())
     return;
   // Number the candidates in the order of the pairs.
   IdMap<unsigned> numbers(f.getNumValueIds(), ~0u);
-  std::vector<Value *> candidates;
+  Vec<Value *> candidates;
   for (auto &[first, second] : pairs)
     for (Value *v : {first, second})
       if (numbers.lookup(v) == ~0u) {
-        numbers[v] = candidates.size();
-        candidates.push_back(v);
+        numbers[v] = candidates.push(temp, v);
       }
 
   // The pairs of candidates of which one is defined while the other is live,
   // the lower number first.
   DenseSet<std::pair<unsigned, unsigned>> conflicts;
-  std::vector<unsigned> live_numbers, places(candidates.size(), ~0u);
+  Vec<unsigned> live_numbers, places(temp, candidates.size(), ~0u);
   auto enter = [&](Value *v) {
     unsigned n = numbers.lookup(v);
     if (n == ~0u || places[n] != ~0u)
       return;
-    places[n] = live_numbers.size();
-    live_numbers.push_back(n);
+    places[n] = live_numbers.push(temp, n);
   };
   auto leave = [&](unsigned n) {
     if (places[n] == ~0u)
       return;
     live_numbers[places[n]] = live_numbers.back();
     places[live_numbers.back()] = places[n];
-    live_numbers.pop_back();
+    live_numbers.pop();
     places[n] = ~0u;
   };
   auto define = [&](ArrayRef<Value *> definitions) {
@@ -580,7 +580,7 @@ void Allocator::coalesceSpillSlots() {
     conflicts.erase(std::minmax(n, other));
   }
 
-  std::vector<unsigned> leaders(candidates.size());
+  Vec<unsigned> leaders(temp, candidates.size(), 0);
   std::vector<SmallVector<unsigned, 4>> groups(candidates.size());
   for (unsigned i = 0, e = candidates.size(); i != e; ++i) {
     leaders[i] = i;
@@ -604,7 +604,7 @@ void Allocator::coalesceSpillSlots() {
     // in the order of the pairs: the slot of the first largest member is
     // made.
     if (groups[leaders[i]].size() > 1)
-      spill_groups[leader].push_back(candidates[i]);
+      spill_groups[leader].push(candidates[i]);
   }
 }
 
@@ -628,12 +628,13 @@ void Allocator::computeValueOrder() {
 // stays while both do: only when one of them is replaced is it looked at
 // again.
 void Allocator::simplifyBoundaryParameters() {
-  std::vector<Value *> pending;
+  Temp &temp = f.alloc.temp;
+  Vec<Value *> pending;
   IdSet added(f.getNumValueIds());
   for (Block *b : reverse_post_order)
     for (auto &[v, parameter] : boundary_parameters[b->number])
       if (entryState(*b)->current.contains(v)) {
-        pending.push_back(parameter);
+        pending.push(temp, parameter);
         added.insert(parameter);
       }
   if (pending.empty())
@@ -649,11 +650,10 @@ void Allocator::simplifyBoundaryParameters() {
   };
   // Per argument, those to look at again when it is replaced.
   DenseMap<Value *, SmallVector<Value *, 4>> watching;
-  std::vector<Value *> removed;
+  Vec<Value *> removed;
   std::reverse(pending.begin(), pending.end());
   while (!pending.empty()) {
-    Value *parameter = pending.back();
-    pending.pop_back();
+    Value *parameter = pending.pop();
     if (replacements.lookup(parameter))
       continue;
     Value *only = nullptr, *another = nullptr;
@@ -676,10 +676,10 @@ void Allocator::simplifyBoundaryParameters() {
     if (!only)
       continue;
     replacements[parameter] = only;
-    removed.push_back(parameter);
+    removed.push(temp, parameter);
     auto waiting = watching.find(parameter);
     if (waiting != watching.end()) {
-      append_range(pending, waiting->second);
+      pending.append(temp, {waiting->second.begin(), waiting->second.end()});
       watching.erase(waiting);
     }
   }

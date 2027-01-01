@@ -579,7 +579,7 @@ std::string Verifier::run() {
     if (!blocks_of_function.insert(b).second)
       return "bb" + str(b->number) + " is listed twice";
   for (Block *b : f.blocks) {
-    checkBlock(*b, b == f.blocks.back());
+    checkBlock(*b, b == &f.getExit());
     if (!problem.empty())
       break;
   }

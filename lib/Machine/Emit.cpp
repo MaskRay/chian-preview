@@ -11,9 +11,9 @@ namespace lamvil::mir {
 //===----------------------------------------------------------------------===//
 
 void Emitter::findFrameUses() {
-  uses_frame.resize(f.getNumBlockNumbers()), uses_objects.resize(f.getNumBlockNumbers());
-  has_live_out_flags.resize(f.getNumBlockNumbers());
-  objects.resize(f.num_stack_objects), object_uses.resize(f.num_stack_objects);
+  uses_frame.assign(f.getNumBlockNumbers(), false), uses_objects.assign(f.getNumBlockNumbers(), false);
+  has_live_out_flags.assign(f.getNumBlockNumbers(), false);
+  objects.assign(f.num_stack_objects, nullptr), object_uses.assign(f.num_stack_objects, 0);
   RegUnits used;
   for (Block *b : f.blocks) {
     double weight = cfg.frequencies.get(*b);
@@ -54,16 +54,16 @@ void Emitter::findFrameUses() {
 
 // The most used ones for their size get the shortest addresses.
 void Emitter::placeObjects() {
-  std::vector<StackObject *> sorted;
+  Vec<StackObject *> sorted;
   for (StackObject *x : objects)
     if (x)
-      sorted.push_back(x);
+      sorted.push(f.alloc.temp, x);
   std::stable_sort(sorted.begin(), sorted.end(), [&](StackObject *a, StackObject *b) {
     if (a->rank != b->rank)
       return a->rank < b->rank;
     return object_uses[a->id] * std::max<uint64_t>(b->size, 1) > object_uses[b->id] * std::max<uint64_t>(a->size, 1);
   });
-  object_offsets.resize(objects.size());
+  object_offsets.assign(objects.size(), 0);
   // What aligning an object left free.
   SmallVector<std::pair<uint64_t, uint64_t>, 8> gaps;
   uint64_t end = 0;
@@ -145,8 +145,7 @@ uint32_t Emitter::outgoingSize(const Block &b) const {
 uint32_t Emitter::tableSymbol(const Block &b) {
   uint32_t &table = table_of[b.number];
   if (table == ~0u) {
-    table = tables.size();
-    tables.push_back(&b);
+    table = tables.push(&b);
   }
   return first_table_symbol + table;
 }
@@ -165,7 +164,7 @@ void Emitter::makeOutgoing(const Operation &op) {
 
 // Blocks without code but for a jump.
 void Emitter::findForwards() {
-  forwards.resize(f.getNumBlockNumbers());
+  forwards.assign(f.getNumBlockNumbers(), nullptr);
   for (Block *b : f.blocks)
     forwards[b->number] = b;
   auto is_empty = [&](Block &b) {
@@ -199,7 +198,7 @@ uint32_t Emitter::padFor(const Block &pad) {
 }
 
 void Emitter::branchTo(uint8_t condition, uint32_t label) {
-  branches.push_back({.offset = buffer.offset(), .condition = condition, .to = label});
+  branches.push({.offset = buffer.offset(), .condition = condition, .to = label});
   buffer.code.push(0);
 }
 
@@ -210,7 +209,7 @@ bool Emitter::onlyReturns(const Block &b) const {
 }
 
 void Emitter::findSharedEpilogues() {
-  epilogue_owner.resize(f.getNumBlockNumbers());
+  epilogue_owner.assign(f.getNumBlockNumbers(), nullptr);
   if (!save_block)
     return;
   for (size_t i = 0; i != layout.order.size(); ++i) {
@@ -271,7 +270,7 @@ void Emitter::emitTerminator(Block &b, Block *next) {
 
 void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
   if (alignment != 1) {
-    branches.push_back({.offset = buffer.offset(), .alignment = alignment});
+    branches.push({.offset = buffer.offset(), .alignment = alignment});
     buffer.code.push(0);
     out.align = std::max<uint32_t>(out.align, alignment);
   }
@@ -282,9 +281,9 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
     if (const auto it = find_if(b.operations, [](const Operation *op) { return op->loc != 0; });
         it != b.operations.end())
       setLoc(**it);
-  for (auto it = std::ranges::lower_bound(inlined_call_entries, std::pair(b.number, 0u));
-       it != inlined_call_entries.end() && it->first == b.number; ++it)
-    event(CodeEvent::InlinedCallEntry, it->second);
+  for (auto it = std::ranges::lower_bound(inlined_call_entries, InlinedCallEntry{b.number, 0});
+       it != inlined_call_entries.end() && it->block == b.number; ++it)
+    event(CodeEvent::InlinedCallEntry, it->call);
   const size_t first_branch = branches.size(), first_unit = units.size();
   current = &b;
   for (auto [number, n] : pads_at[b.number])
@@ -299,7 +298,7 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
   outgoing = 0;
   prepareBlock(b);
   for (next_op = 1; next_op != b.operations.size(); ++next_op) {
-    units.push_back(buffer.offset());
+    units.push(buffer.offset());
     const size_t first = next_op - 1;
     values.before(*b.operations[first], buffer.offset());
     emitNext(*b.operations[first], *b.operations[next_op]);
@@ -308,7 +307,7 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
       values.before(*b.operations[next_op - 1], buffer.offset()),
           values.after(*b.operations[next_op - 1], buffer.offset());
   }
-  units.push_back(buffer.offset());
+  units.push(buffer.offset());
   values.before(*b.operations.back(), buffer.offset());
   emitTerminator(b, next);
   values.end(b, buffer.offset());
@@ -335,23 +334,23 @@ void Emitter::addTail(const Block &b, const Block *next, size_t first_branch, si
     return;
   const uint32_t end = buffer.offset() - is_jump;
   // Operations without code.
-  units.erase(std::unique(units.begin() + first_unit, units.end()), units.end());
+  units.shrink(std::unique(units.begin() + first_unit, units.end()) - units.begin());
   if (units.back() == end)
-    units.pop_back();
+    units.pop();
   if (units.size() == first_unit) {
     if (is_jump && begins[b.number] == end && pads_at[b.number].empty())
-      jump_blocks.push_back({.label = b.number, .branch = uint32_t(first_branch), .was_reached = was_reached});
+      jump_blocks.push({.label = b.number, .branch = uint32_t(first_branch), .was_reached = was_reached});
     return;
   }
-  tails.push_back({.block = &b,
-                   .to = is_jump ? branches.back().to : next->number,
-                   .first_unit = uint32_t(first_unit),
-                   .end_unit = uint32_t(units.size()),
-                   .end = end,
-                   .branch = is_jump ? uint32_t(first_branch) : ~0u,
-                   .is_movable = units[first_unit] == begins[b.number] && pads_at[b.number].empty(),
-                   .was_reached = was_reached,
-                   .is_cold = cfg.frequencies.get(b) <= cfg.frequencies.get(f.getEntry())});
+  tails.push({.block = &b,
+              .to = is_jump ? branches.back().to : next->number,
+              .first_unit = uint32_t(first_unit),
+              .end_unit = uint32_t(units.size()),
+              .end = end,
+              .branch = is_jump ? uint32_t(first_branch) : ~0u,
+              .is_movable = units[first_unit] == begins[b.number] && pads_at[b.number].empty(),
+              .was_reached = was_reached,
+              .is_cold = cfg.frequencies.get(b) <= cfg.frequencies.get(f.getEntry())});
 }
 
 // The first item of `items` at `offset` or behind.
@@ -410,24 +409,26 @@ bool Emitter::isSameUnit(uint32_t a, uint32_t b, uint32_t size, bool starts_bloc
 // they execute no jump more.
 void Emitter::mergeTails() {
   constexpr uint32_t min_shared = 3, max_units = 64;
-  std::vector<uint8_t> num_tails(begins.size());
+  Temp &temp = f.alloc.temp;
+  Vec<uint8_t> num_tails(temp, begins.size(), 0);
   for (const Tail &t : tails)
     num_tails[t.to] += num_tails[t.to] != 2;
-  std::erase_if(tails, [&](const Tail &t) { return num_tails[t.to] == 1; });
+  tails.shrink(std::remove_if(tails.begin(), tails.end(), [&](const Tail &t) { return num_tails[t.to] == 1; }) -
+               tails.begin());
   if (tails.empty())
     return;
   auto end_of = [&](const Tail &t, uint32_t i) { return i + 1 == t.end_unit ? t.end : units[i + 1]; };
   // Equal units have equal numbers. The hashes themselves depend on the numbers of symbols, and the order of the tails
   // must not.
   DenseMap<uint64_t, uint32_t> number_of;
-  std::vector<uint32_t> numbers;
+  Vec<uint32_t> numbers;
   for (Tail &t : tails) {
     t.first_number = numbers.size(), t.num_numbers = std::min(t.end_unit - t.first_unit, max_units);
     for (uint32_t i = t.end_unit; i-- != t.end_unit - t.num_numbers;)
-      numbers.push_back(number_of.try_emplace(hashUnit(units[i], end_of(t, i)), number_of.size()).first->second);
+      numbers.push(temp, number_of.try_emplace(hashUnit(units[i], end_of(t, i)), number_of.size()).first->second);
   }
   // Ends that are alike become neighbours, behind the one that falls through.
-  auto numbers_of = [&](const Tail &t) { return std::span(numbers).subspan(t.first_number, t.num_numbers); };
+  auto numbers_of = [&](const Tail &t) { return numbers.slice(t.first_number, t.num_numbers); };
   std::sort(tails.begin(), tails.end(), [&](const Tail &a, const Tail &b) {
     if (a.to != b.to || (a.branch == ~0u) != (b.branch == ~0u))
       return a.to != b.to ? a.to < b.to : a.branch == ~0u;
@@ -480,14 +481,14 @@ void Emitter::mergeTails() {
     if (!t.host)
       continue;
     const uint32_t to = begins.size();
-    begins.push_back(units[t.host->end_unit - t.num_shared]);
-    labels.push_back(to);
+    begins.push(units[t.host->end_unit - t.num_shared]);
+    labels.push(to);
     Branch &b = branches[t.branch];
     b.to = to;
     b.offset = units[t.end_unit - t.num_shared];
     b.num_replaced = t.end - b.offset;
     if (t.is_movable && t.num_shared == t.end_unit - t.first_unit)
-      jump_blocks.push_back({.label = t.block->number, .branch = t.branch, .was_reached = t.was_reached});
+      jump_blocks.push({.label = t.block->number, .branch = t.branch, .was_reached = t.was_reached});
   }
 
   if (loc)
@@ -531,13 +532,14 @@ void Emitter::mergeTailLocs() {
   };
   // Returns where the last `n` units of `t` start, and for 0 where its jump is.
   auto start = [&](const Tail &t, uint32_t n) { return n ? units[t.end_unit - n] : t.end; };
-  std::vector<CodeEvent> added;
+  Vec<CodeEvent> added;
   auto share = [&](uint32_t begin, uint32_t end, uint32_t other) {
     const int32_t loc = loc_at(begin), other_loc = loc_at(other);
     if (loc && other_loc && loc != other_loc)
-      added.insert(added.end(), {{begin, CodeEvent::Loc, 0, loc},
-                                 {begin, CodeEvent::OtherLoc, 0, other_loc},
-                                 {end, CodeEvent::Loc, 0, loc_at(end)}});
+      for (const CodeEvent &x :
+           {CodeEvent{begin, CodeEvent::Loc, 0, loc}, CodeEvent{begin, CodeEvent::OtherLoc, 0, other_loc},
+            CodeEvent{end, CodeEvent::Loc, 0, loc_at(end)}})
+        added.push(f.alloc.temp, x);
   };
   for (const Tail &t : tails) {
     const Tail *host = t.host;
@@ -567,7 +569,7 @@ void Emitter::findInlinedCallEntries() {
     const Block *block;
     bool has_others;
   };
-  std::vector<Entry> entries(source.inlined_calls.size());
+  Vec<Entry> entries(f.alloc.temp, source.inlined_calls.size(), {});
   for (const Block *b : cfg.dominators.getPreorder()) {
     if (forwards[b->number] != b)
       continue;
@@ -589,13 +591,13 @@ void Emitter::findInlinedCallEntries() {
   }
   for (uint32_t call = 0; call != entries.size(); ++call)
     if (entries[call].has_others)
-      inlined_call_entries.push_back({entries[call].block->number, call});
+      inlined_call_entries.push({entries[call].block->number, call});
   std::ranges::sort(inlined_call_entries);
 }
 
 // Lets what goes to a block that is only a jump go where that leads.
 void Emitter::skipJumps() {
-  std::vector<uint32_t> jump_at(begins.size(), ~0u);
+  Vec<uint32_t> jump_at(f.alloc.temp, begins.size(), ~0u);
   for (const JumpBlock &x : jump_blocks)
     jump_at[x.label] = x.branch;
   for (const JumpBlock &x : jump_blocks) {
@@ -619,7 +621,7 @@ void Emitter::skipJumps() {
 // Replaces the bytes that stand for branches, by short ones where they reach.
 void Emitter::finishCode() {
   std::stable_sort(labels.begin(), labels.end(), [&](uint32_t a, uint32_t b) { return begins[a] < begins[b]; });
-  std::vector<uint32_t> addresses(begins.size()), ends(branches.size());
+  Vec<uint32_t> addresses(f.alloc.temp, begins.size(), 0), ends(f.alloc.temp, branches.size(), 0);
   for (bool changed = true; changed;) {
     changed = false;
     uint32_t added = 0;
@@ -732,7 +734,7 @@ std::optional<ValuePlace> Emitter::resultOf(const Operation &op) const {
 // Blocks that jumps pass by and blocks that end like others have no code of their own, but what they say about values
 // holds: it comes behind the code, between the jumps to them and from them.
 void Emitter::arrangeValueEvents() {
-  std::vector<const Tail *> tail_of(f.getNumBlockNumbers());
+  Vec<const Tail *> tail_of(f.alloc.temp, f.getNumBlockNumbers(), nullptr);
   // By block: those that jump into its end.
   std::vector<SmallVector<const Tail *, 2>> guests(f.getNumBlockNumbers());
   for (const Tail &t : tails)
@@ -771,8 +773,8 @@ void Emitter::arrangeValueEvents() {
 std::string Emitter::run() {
   out.clear();
   unsigned num_blocks = f.getNumBlockNumbers();
-  pads_at.resize(num_blocks), outgoing_before.resize(num_blocks), begins.resize(2 * num_blocks);
-  table_of.resize(num_blocks, ~0u);
+  pads_at.resize(num_blocks), outgoing_before.assign(num_blocks, 0), begins.assign(2 * num_blocks, 0);
+  table_of.assign(num_blocks, ~0u);
   out.actions.append(in.actions.slice(0, in.actions.size()));
   out.catch_types.append(in.catch_types.slice(0, in.catch_types.size()));
   out.filters.append(in.filters.slice(0, in.filters.size()));
@@ -797,7 +799,7 @@ std::string Emitter::run() {
   layout = layOutBlocks(f, cfg, forwards, in.recursive_symbol);
   findSharedEpilogues();
   findInlinedCallEntries();
-  const std::vector<Block *> &order = layout.order;
+  ArrayRef<Block *> order = layout.order;
   // Pads have to be known where their blocks begin.
   for (Block *b : order)
     if (b->operations.back()->name->shape == ControlFlow::Invoke)

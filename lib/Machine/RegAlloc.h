@@ -207,19 +207,19 @@ private:
   IdMap<RegUnits> domains;
   IdMap<int32_t> positions;
   // By block number.
-  std::vector<BlockInfo> blocks;
-  std::vector<Slot> slots;
-  std::vector<Event> events;
+  OwnedVec<BlockInfo> blocks;
+  OwnedVec<Slot> slots;
+  OwnedVec<Event> events;
   // Per block, the events of each of its slots together.
-  std::vector<unsigned> event_lists;
-  std::vector<Record> records;
+  OwnedVec<unsigned> event_lists;
+  OwnedVec<Record> records;
   // The slots of each value, in the order in which the blocks were collected.
   struct SlotRef {
     unsigned block;
     unsigned slot;
   };
-  std::vector<SlotRef> slot_refs;
-  std::vector<Slice> refs_of;
+  OwnedVec<SlotRef> slot_refs;
+  OwnedVec<Slice> refs_of;
 
   class Collector;
   // An edge into the block that the solver looks at.
@@ -333,7 +333,7 @@ public:
   RegUnits unallocatable;
   SmallVector<unsigned, 2> unallocatable_modeled;
   // Banks to measure the demand of a loop in.
-  std::vector<PressureBank> pressure_banks;
+  SmallVector<PressureBank, 2> pressure_banks;
   // A copy of v for a register of Class, or of the class of v with NoClass.
   virtual Value &makeCopy(Operation &before, Value &v, unsigned reg_class) = 0;
   // Recreate the rematerializable v without writing the other results of its

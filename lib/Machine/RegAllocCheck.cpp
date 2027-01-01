@@ -72,7 +72,7 @@ struct FlowState {
 // operation: removing one that nothing reads clears it.
 struct Recipe {
   CSEKey properties;
-  std::vector<Value *> results;
+  OwnedVec<Value *> results;
 };
 
 // How an added value got its contents, to trace a loss back with.
@@ -141,7 +141,7 @@ static bool isInvariant(const Operation &op) {
 struct ValueFlowCheck::Snapshot {
   // Per operation, the value each operand referred to; null where that is no
   // register or arbitrary.
-  MapVector<const Operation *, std::vector<Value *>> operands;
+  MapVector<const Operation *, OwnedVec<Value *>> operands;
   DenseMap<const Operation *, SmallVector<std::pair<unsigned, unsigned>, 2>> commutable;
   // The operation that defined each register result, and each other result:
   // a replacement takes the results over.
@@ -151,7 +151,7 @@ struct ValueFlowCheck::Snapshot {
   // Per edge, the value it fed into each register argument of its target,
   // where that was not arbitrary.
   DenseMap<const BlockEdge *, DenseMap<const Value *, Value *>> incoming;
-  DenseMap<const Block *, std::vector<Value *>> arguments;
+  DenseMap<const Block *, OwnedVec<Value *>> arguments;
   DenseMap<const Value *, Block *> argument_blocks;
   DenseMap<const OperationName *, std::vector<Recipe>> invariant;
   // The operations that may disappear.
@@ -163,7 +163,7 @@ struct ValueFlowCheck::Snapshot {
   DenseMap<uint64_t, Contents> register_constants;
   // The results of the original narrow moves, by what they move, how many
   // bits and the opcode: an added move of the same computes the same.
-  TreeMap<std::tuple<const Value *, unsigned, const OperationName *>, std::vector<Value *>> narrow_moves;
+  TreeMap<std::tuple<const Value *, unsigned, const OperationName *>, OwnedVec<Value *>> narrow_moves;
   // What each of those results was moved from, and how many bits.
   DenseMap<const Value *, Held> narrow_sources;
   // For the results of operations that compute the same from the same values,
@@ -255,10 +255,10 @@ ValueFlowCheck::ValueFlowCheck(MIFunction &f, RegAllocTarget &target)
 
   DenseSet<const Value *> any_bits = arbitraryArguments(f);
   for (Block *b : f.blocks) {
-    std::vector<Value *> &arguments = s.arguments[b];
+    OwnedVec<Value *> &arguments = s.arguments[b];
     for (Value *argument : b->arguments)
       if (isRegisterValue(argument)) {
-        arguments.push_back(argument);
+        arguments.push(argument);
         s.argument_blocks[argument] = b;
       }
     for (BlockEdge *edge : b->ins) {
@@ -268,9 +268,9 @@ ValueFlowCheck::ValueFlowCheck(MIFunction &f, RegAllocTarget &target)
           incoming[argument] = v;
     }
     for (Operation *op : b->operations) {
-      std::vector<Value *> &operands = s.operands[op];
+      OwnedVec<Value *> &operands = s.operands[op];
       for (Operand *o : op->operands)
-        operands.push_back(isRegisterValue(o->get()) && !any_bits.contains(o->get()) ? o->get() : nullptr);
+        operands.push(isRegisterValue(o->get()) && !any_bits.contains(o->get()) ? o->get() : nullptr);
       s.operation_names[op] = op->name;
       bool register_result = false;
       for (Value *result : op->results) {
@@ -289,7 +289,7 @@ ValueFlowCheck::ValueFlowCheck(MIFunction &f, RegAllocTarget &target)
       if (target.classify(*op, transfer) && transfer.kind == ValueTransfer::Move && transfer.bits)
         for (auto [operand, result] : transfer.moves) {
           Value *source = op->operands[operand]->get();
-          s.narrow_moves[{source, transfer.bits, op->name}].push_back(op->results[result]);
+          s.narrow_moves[{source, transfer.bits, op->name}].push(op->results[result]);
           s.narrow_sources[op->results[result]] = {source, transfer.bits};
         }
       // Without an effect an operation may go once nothing reads it; a read
@@ -301,7 +301,7 @@ ValueFlowCheck::ValueFlowCheck(MIFunction &f, RegAllocTarget &target)
         continue;
       Recipe &r = s.invariant[op->name].emplace_back();
       r.properties.addProperties(*op);
-      r.results.assign(op->results.begin(), op->results.end());
+      r.results.append({op->results.begin(), op->results.end()});
       insert_range(s.invariant_values, op->results);
       ConstantKey key;
       uint64_t constant;
@@ -356,8 +356,8 @@ ValueFlowCheck::ValueFlowCheck(MIFunction &f, RegAllocTarget &target)
   for (auto &[key, results] : s.narrow_moves) {
     auto [v, bits, name] = key;
     auto it = s.leaders.find(v);
-    std::vector<Value *> &same = moves[{it == s.leaders.end() ? v : it->second, bits, name}];
-    same.insert(same.end(), results.begin(), results.end());
+    OwnedVec<Value *> &same = moves[{it == s.leaders.end() ? v : it->second, bits, name}];
+    same.append(results);
   }
   s.narrow_moves = std::move(moves);
 }
@@ -384,7 +384,8 @@ static DenseMap<const Block *, DenseSet<Value *>> computeLiveIns(MIFunction &f) 
         read(o->get());
     live_in[b];
   }
-  std::deque<Block *> worklist(f.blocks.rbegin(), f.blocks.rend());
+  const auto backwards = reverse(f.blocks);
+  std::deque<Block *> worklist(backwards.begin(), backwards.end());
   DenseSet<Block *> queued;
   insert_range(queued, f.blocks);
   while (!worklist.empty()) {
@@ -776,7 +777,7 @@ struct Checker {
   }
 
   void rematerialized(Operation &op, FlowState &state) {
-    std::vector<const Recipe *> candidates;
+    SmallVector<const Recipe *, 8> candidates;
     if (isInvariant(op)) {
       CSEKey properties;
       properties.addProperties(op);
@@ -1161,7 +1162,7 @@ struct Checker {
         if (!s.operands.count(op) && target.classify(*op, transfer) && transfer.kind != ValueTransfer::Move)
           slots.insert(transfer.slot);
       }
-    std::vector<Block *> order = reversePostOrder(f);
+    OwnedVec<Block *> order = reversePostOrder(f);
     std::deque<Block *> worklist(order.begin(), order.end());
     DenseSet<Block *> queued;
     insert_range(queued, order);

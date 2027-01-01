@@ -131,22 +131,24 @@ class EdgeMoveMotion {
   double largest = 0;
   // By block number: whether the block uses the frame or a callee-saved
   // register, which shrink-wrapping saves around.
-  std::vector<bool> uses_frame;
+  OwnedVec<bool> uses_frame;
   // Whether any block does, and where shrink-wrapping saves: null for the
   // entry, or where it cannot.
   Block *save = nullptr;
   // By block number.
-  std::vector<Transfer> transfers;
-  std::vector<RegUnits> live_in;
+  OwnedVec<Transfer> transfers;
+  OwnedVec<RegUnits> live_in;
+  // Of solve(), all false outside of it.
+  OwnedVec<bool> in_queue;
 
   // The blocks that may be hoisted, by index, and for each block the
   // candidates it judges: a candidate that failed can only succeed once its
   // block, its predecessor or a successor of that changed. The first that
   // succeeds in function order goes first.
-  std::vector<Block *> candidates;
+  OwnedVec<Block *> candidates;
   DenseMap<const Block *, SmallVector<unsigned, 4>> dependents;
   std::priority_queue<unsigned, std::vector<unsigned>, std::greater<unsigned>> queue;
-  std::vector<bool> queued;
+  OwnedVec<bool> queued;
 
   RegUnits units(const Value *v) const {
     unsigned reg = v ? v->type.assignedReg() : 0;
@@ -271,7 +273,6 @@ EdgeMoveMotion::Transfer EdgeMoveMotion::getTransfer(const Block &b) const {
 }
 
 void EdgeMoveMotion::solve(std::deque<Block *> pending) {
-  std::vector<bool> in_queue(f.getNumBlockNumbers());
   for (Block *b : pending)
     in_queue[b->number] = true;
   while (!pending.empty()) {
@@ -887,15 +888,17 @@ bool EdgeMoveMotion::sink(Block &header, const Block &latch, SmallVectorImpl<Blo
 void EdgeMoveMotion::run() {
   for (Block *b : f.blocks)
     largest = std::max(largest, frequencies.get(*b));
-  transfers.resize(f.getNumBlockNumbers());
-  live_in.resize(f.getNumBlockNumbers());
-  uses_frame.resize(f.getNumBlockNumbers());
+  transfers.assign(f.getNumBlockNumbers(), {});
+  live_in.assign(f.getNumBlockNumbers(), {});
+  uses_frame.assign(f.getNumBlockNumbers(), false);
+  in_queue.assign(f.getNumBlockNumbers(), false);
   for (Block *b : f.blocks) {
     transfers[b->number] = getTransfer(*b);
     uses_frame[b->number] = usesFrame(*b);
   }
   updateSave();
-  solve(std::deque<Block *>(f.blocks.rbegin(), f.blocks.rend()));
+  const auto backwards = reverse(f.blocks);
+  solve(std::deque<Block *>(backwards.begin(), backwards.end()));
 
   SmallVector<Block *, 8> changed;
   for (Block *b : f.blocks) {
@@ -914,7 +917,7 @@ void EdgeMoveMotion::run() {
     if (!p || !isMovable(*b, copying.is_reload))
       continue;
     unsigned index = candidates.size();
-    candidates.push_back(b);
+    candidates.push(b);
     SmallVector<const Block *, 4> judged_by = {b, p};
     for (Block *s : p->successors())
       judged_by.push_back(s);

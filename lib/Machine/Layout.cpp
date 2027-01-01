@@ -34,13 +34,13 @@ struct LayoutEdge {
 constexpr uint32_t none = ~0u;
 
 class BlockLayout {
-  using Order = std::vector<Block *>;
+  using Order = OwnedVec<Block *>;
 
   MIFunction &f;
   Temp &temp;
   const CFGInfo &cfg;
   const LoopTree &loops;
-  const std::vector<Block *> &forwards;
+  ArrayRef<Block *> forwards;
   uint32_t symbol;
 
   // By source, in reverse postorder, and the last of a block first: the one
@@ -86,7 +86,7 @@ class BlockLayout {
   void align(Layout &layout) const;
 
 public:
-  BlockLayout(MIFunction &f, const CFGInfo &cfg, const std::vector<Block *> &forwards, uint32_t symbol)
+  BlockLayout(MIFunction &f, const CFGInfo &cfg, ArrayRef<Block *> forwards, uint32_t symbol)
       : f(f), temp(f.alloc.temp), cfg(cfg), loops(cfg.loops), forwards(forwards), symbol(symbol) {}
   Layout run();
 };
@@ -329,7 +329,7 @@ BlockLayout::Order BlockLayout::place(size_t num_blocks) {
   uint32_t num_found = 0;
   for (Block *b = &f.getEntry(); b;) {
     is_placed[b->number] = true;
-    placed.push_back(b);
+    placed.push(b);
     for (BlockEdge *e : b->outs) {
       Block *to = target(*e), *head = to;
       if (to == &f.getExit() || is_placed[to->number])
@@ -443,15 +443,14 @@ BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
     Order &order = orders[i];
     ends.clear();
     for (uint32_t j = 0; j != pending.size(); ++j)
-      heads[(pending[j].block ? pending[j].block : orders[pending[j].loop->number].front())->number] = {i, j};
+      heads[(pending[j].block ? pending[j].block : orders[pending[j].loop->number][0])->number] = {i, j};
     for (uint32_t first = 0, chosen = none;;) {
       while (first != pending.size() && pending[first].is_taken)
         ++first;
       if (first == pending.size())
         break;
       if (chosen == none) {
-        const Block &front =
-            pending[first].block ? *pending[first].block : *orders[pending[first].loop->number].front();
+        const Block &front = pending[first].block ? *pending[first].block : *orders[pending[first].loop->number][0];
         const Block *start = &front;
         if (order.empty() || fallFrequency(order.back(), front) < 0)
           start = runInto(front, [&](const Block &b) {
@@ -463,9 +462,9 @@ BlockLayout::Order BlockLayout::compactLoops(const Order &placed) {
       Member &m = pending[chosen];
       m.is_taken = true;
       if (m.block)
-        order.push_back(m.block);
+        order.push(m.block);
       else
-        order.insert(order.end(), orders[m.loop->number].begin(), orders[m.loop->number].end());
+        order.append(orders[m.loop->number]);
       ends.push(temp, order.size());
 
       // What the last block falls into is next, unless the block in front of it
@@ -638,8 +637,11 @@ Layout BlockLayout::run() {
       blocks.push(temp, b);
     }
   if (blocks.size() == 1) {
+    Layout layout;
+    layout.order.push(&f.getEntry());
+    layout.alignments.push(1);
     temp.reset();
-    return {{&f.getEntry()}, {1}};
+    return layout;
   }
 
   is_recursive.assign(temp, loops.getNumLoops(), false);
@@ -665,7 +667,7 @@ Layout BlockLayout::run() {
   return layout;
 }
 
-Layout layOutBlocks(MIFunction &f, const CFGInfo &cfg, const std::vector<Block *> &forwards, uint32_t symbol) {
+Layout layOutBlocks(MIFunction &f, const CFGInfo &cfg, ArrayRef<Block *> forwards, uint32_t symbol) {
   return BlockLayout(f, cfg, forwards, symbol).run();
 }
 } // namespace lamvil::mir

@@ -405,7 +405,8 @@ Block &splitEdge(MIFunction &f, BlockEdge &edge) {
   fresh.ins.push_back(f.alloc, replacement);
   edge.source = &fresh;
   fresh.outs.push_back(f.alloc, &edge);
-  f.blocks.insert(find(reverse(f.blocks), &source).base(), &fresh);
+  f.blocks.push(&fresh);
+  std::rotate(find(reverse(f.blocks), &source).base(), f.blocks.end() - 1, f.blocks.end());
 
   // It is read on the edge alone and stays uncommitted in the block of its
   // reader.
@@ -424,10 +425,10 @@ Block &splitEdge(MIFunction &f, BlockEdge &edge) {
 void splitCriticalEdges(MIFunction &f, const OperationName &jump) {
   // Refilled block by block, so that the blocks of a source's edges go in at
   // the end of the list.
-  std::vector<Block *> blocks = std::move(f.blocks);
-  f.blocks.clear();
+  OwnedVec<Block *> blocks;
+  blocks.swap(f.blocks);
   for (Block *b : blocks) {
-    f.blocks.push_back(b);
+    f.blocks.push(b);
     if (b->outs.size() <= 1)
       continue;
     SmallVector<BlockEdge *, 8> critical;

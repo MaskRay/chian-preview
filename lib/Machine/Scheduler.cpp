@@ -284,7 +284,7 @@ class FlagRepair {
   MapVector<Operation *, Value *> cleanup;
   // Readers that reach the start of their block with the producer in its
   // only predecessor.
-  std::vector<std::pair<Block *, std::vector<Operand *>>> deferred;
+  SmallVector<std::pair<Block *, SmallVector<Operand *, 8>>, 2> deferred;
   // The first value that could not be computed again.
   std::string problem;
 
@@ -446,7 +446,7 @@ void FlagRepair::restore(ArrayRef<Operand *> uses, Block &b, Operation *after) {
 // identity of the current operation.
 void FlagRepair::repair(Block &b, PhysReg reg) {
   const RegUnits &units = getUnits(reg);
-  std::vector<Operand *> pending;
+  SmallVector<Operand *, 8> pending;
   for (int index = int(b.operations.size()) - 1; index >= 0;) {
     Operation &op = *b.operations[index];
     if (!pending.empty()) {

@@ -98,7 +98,7 @@ void Test::add(const OperationName &name, unsigned variant, unsigned shape) {
 
 void Test::run() {
   Block &exit = f.createBlock();
-  f.blocks = {&b, &exit};
+  f.blocks.append({{&b, &exit}});
   for (unsigned r = 1; r <= X86::EFLAGS; ++r) {
     values[r] = &b.addArgument(r == X86::EFLAGS ? Constraint::fixedReg(r)
                                                 : Constraint::regClass(r < X86::XMM0 ? X86::GR64 : X86::VR128));

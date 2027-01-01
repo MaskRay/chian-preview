@@ -590,12 +590,12 @@ public:
   Arena alloc;
   unsigned properties = 0;
   // Entry first, exit last.
-  std::vector<Block *> blocks;
+  OwnedVec<Block *> blocks;
   unsigned num_stack_objects = 0;
 
   // Whether debug records name values. If not, the vectors stay empty.
   bool tracks_values = false;
-  std::vector<RecordPlace> records;
+  OwnedVec<RecordPlace> records;
   // By Value::id: the id of one that is the same wherever both are there, or ~0.
   OwnedVec<uint32_t> twins;
 
@@ -606,8 +606,8 @@ public:
   MIFunction(const MIFunction &) = delete;
 
   bool hasProperty(unsigned p) const { return properties & p; }
-  Block &getEntry() const { return *blocks.front(); }
-  Block &getExit() const { return *blocks.back(); }
+  Block &getEntry() const { return *blocks[0]; }
+  Block &getExit() const { return *blocks[blocks.size() - 1]; }
   // Above every Block::Number.
   unsigned getNumBlockNumbers() const { return num_block_numbers; }
   // Above every Operation::Id.

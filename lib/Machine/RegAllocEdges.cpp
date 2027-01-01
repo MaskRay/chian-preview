@@ -105,8 +105,8 @@ struct EdgeReconciler {
   Operation &at;
   RegUnits reserved_units;
 
-  std::vector<Transfer> stores, memory_moves;
-  std::vector<std::pair<Transfer, unsigned>> loads;
+  SmallVector<Transfer, 4> stores, memory_moves;
+  SmallVector<std::pair<Transfer, unsigned>, 4> loads;
   RegTransfers moves;
   // Values that are in the register the target wants them in already.
   RegTransfers in_place;
@@ -158,7 +158,7 @@ struct EdgeReconciler {
         // the register.
         SpillPoint point = pointInFront();
         point.v = source.representative(t.source);
-        a.displaced_edges[t.source].push_back(point);
+        a.displaced_edges[t.source].push(point);
       }
       return;
     }
@@ -172,7 +172,7 @@ struct EdgeReconciler {
       a.displaced.insert(t.source);
       SpillPoint point = pointInFront();
       point.v = source.representative(t.source);
-      a.displaced_edges[t.source].push_back(point);
+      a.displaced_edges[t.source].push(point);
       return;
     }
     if (source_reg)
@@ -205,7 +205,7 @@ struct EdgeReconciler {
     if (t.edge_operand)
       t.edge_operand->set(loaded);
     else
-      a.restored.push_back({&edge, t.source, loaded});
+      a.restored.push({&edge, t.source, loaded});
   }
 
   // Preserve a register source without overwriting another value of the
@@ -626,12 +626,13 @@ void Allocator::nameRestoredValues() {
     for (Value *parameter : added)
       for (BlockEdge *edge : cast<Block>(parameter->owner)->ins)
         edge->operands[parameter->number]->set(name_in(edge->source));
-    erase_if(restored, [&](const RestoredValue &r) {
+    auto set_name = [&](const RestoredValue &r) {
       if (!is_same(r))
         return false;
       r.edge->operands[names.lookup(r.edge->dest)->number]->set(r.name);
       return true;
-    });
+    };
+    restored.shrink(std::remove_if(restored.begin(), restored.end(), set_name) - restored.begin());
   }
 }
 
@@ -646,10 +647,10 @@ void Allocator::demoteArgument(Block &b, Value *argument) {
     Value *passed = edge->operands[index]->get();
     if (isArbitrary(passed))
       continue;
-    pending_transfers[edge].push_back({passed, argument});
+    pending_transfers[edge].push({passed, argument});
   }
   removeBlockArgument(*argument);
-  demoted_arguments.push_back(argument);
+  demoted_arguments.push(argument);
   // Incoming transfers define this value in memory.
   filled_on_entry.insert(argument);
 }
@@ -677,7 +678,7 @@ BlockEdge &Allocator::joinModelEdge(Block &b, ArrayRef<Value *> live_ins) {
     double weight;
     BlockEdge *representative;
   };
-  std::vector<Bundle> bundles;
+  SmallVector<Bundle, 4> bundles;
   for (BlockEdge *edge : edges) {
     const AllocState &incoming = *exitState(*edge->source);
     SmallVector<std::pair<unsigned, bool>, 16> locations;

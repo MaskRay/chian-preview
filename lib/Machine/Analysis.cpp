@@ -11,9 +11,10 @@ namespace lamvil::mir {
 // Cooper, Harvey and Kennedy: A Simple, Fast Dominance Algorithm.
 DomTree::DomTree(ArrayRef<Block *> reverse_post_order) {
   Block *entry = reverse_post_order[0];
-  nodes.resize(entry->getFunction().getNumBlockNumbers());
-  std::vector<unsigned> order(nodes.size());
-  std::vector<unsigned> i_doms(reverse_post_order.size(), ~0u);
+  nodes.assign(entry->getFunction().getNumBlockNumbers(), {});
+  OwnedVec<unsigned> order, i_doms;
+  order.assign(nodes.size(), 0);
+  i_doms.assign(reverse_post_order.size(), ~0u);
   for (unsigned i = 0, e = reverse_post_order.size(); i != e; ++i) {
     order[reverse_post_order[i]->number] = i;
     nodes[reverse_post_order[i]->number].b = reverse_post_order[i];
@@ -36,7 +37,8 @@ DomTree::DomTree(ArrayRef<Block *> reverse_post_order) {
     }
   }
   // Children in reverse postorder, as lists.
-  std::vector<unsigned> first(reverse_post_order.size(), ~0u), next(reverse_post_order.size(), ~0u);
+  OwnedVec<unsigned> first, next;
+  first.assign(reverse_post_order.size(), ~0u), next.assign(reverse_post_order.size(), ~0u);
   for (unsigned i = reverse_post_order.size(); --i;) {
     next[i] = first[i_doms[i]];
     first[i_doms[i]] = i;
@@ -45,7 +47,7 @@ DomTree::DomTree(ArrayRef<Block *> reverse_post_order) {
   unsigned clock = 0;
   for (unsigned i = 0;;) {
     Node &n = nodes[reverse_post_order[i]->number];
-    preorder.push_back(n.b);
+    preorder.push(n.b);
     n.in = clock++;
     if (i) {
       n.i_dom = &nodes[reverse_post_order[i_doms[i]]->number];
@@ -188,7 +190,7 @@ LoopTree::LoopTree(MIFunction &f) {
       const auto blocks = ArrayRef<Block *>(members.begin() + begin, begins[i] - begin);
       Block *header = blocks.front();
       if (blocks.size() == 1 && !is_contained(header->successors(), header)) {
-        parent->members.push_back(header);
+        parent->members.push(header);
         block_loops[header->number] = parent;
         continue;
       }
@@ -196,8 +198,8 @@ LoopTree::LoopTree(MIFunction &f) {
       l.depth = parent->depth + 1;
       l.parent = parent;
       l.number = loops.size() - 1;
-      l.members.push_back(header);
-      parent->members.push_back(&l);
+      l.members.push(header);
+      parent->members.push(&l);
       block_loops[header->number] = &l;
       worklist.push(temp, {&l, waiting.size()});
       waiting.append(temp, std::span<Block *const>(blocks.begin() + 1, blocks.end()));
@@ -217,7 +219,7 @@ LoopTree::LoopTree(MIFunction &f) {
     } else {
       Block *b = l->members[next - 1].b;
       positions[b->number] = nested.size();
-      nested.push_back(b);
+      nested.push(b);
     }
   }
 }
@@ -276,21 +278,21 @@ BlockFrequencies::BlockFrequencies(const LoopTree &lt, const BranchProbabilities
   // header, and for each loop per run of the one around it. An entry anywhere
   // else in an irreducible loop counts as one at the header.
   frequencies.assign(lt.getRoot().getHeader()->getFunction().getNumBlockNumbers(), 0.0);
-  std::vector<double> loop_frequencies(lt.getNumLoops(), 0.0);
+  OwnedVec<double> loop_frequencies, scales;
+  loop_frequencies.assign(lt.getNumLoops(), 0.0), scales.assign(lt.getNumLoops(), 1.0);
   std::vector<SmallVector<std::pair<Block *, double>, 2>> exits(lt.getNumLoops());
   auto frequency_of = [&](Loop::Member m) -> double & {
     return m.l ? loop_frequencies[m.l->number] : frequencies[m.b->number];
   };
-  std::vector<double> scales(lt.getNumLoops(), 1.0);
   for (unsigned number = lt.getNumLoops(); number--;) {
     const Loop &l = lt.getLoop(number);
-    frequency_of(l.members.front()) = 1.0;
+    frequency_of(l.members[0]) = 1.0;
     double escape = 0.0;
     for (Loop::Member m : l.members) {
       double frequency = frequency_of(m);
       auto leave = [&](Block *target, double probability) {
         if (Loop::Member owner = lt.getMember(l, *target)) {
-          if (owner != l.members.front())
+          if (owner != l.members[0])
             frequency_of(owner) += frequency * probability;
           return;
         }
@@ -323,14 +325,14 @@ BlockFrequencies::BlockFrequencies(const LoopTree &lt, const BranchProbabilities
   }
 }
 
-std::vector<Block *> reversePostOrder(const MIFunction &f) {
+OwnedVec<Block *> reversePostOrder(const MIFunction &f) {
   OwnedVec<bool> seen;
   seen.assign(f.getNumBlockNumbers(), false);
-  std::vector<Block *> order;
+  OwnedVec<Block *> order;
   Block *entry = &f.getEntry();
   walkBlocks(
       ArrayRef<Block *>(&entry, 1), [](Block &) { return true; }, seen, [](Block *) {},
-      [&](Block *b) { order.push_back(b); });
+      [&](Block *b) { order.push(b); });
   std::reverse(order.begin(), order.end());
   return order;
 }

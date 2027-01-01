@@ -12,7 +12,7 @@
 
 namespace lamvil::mir {
 // Of the blocks that the entry reaches.
-std::vector<Block *> reversePostOrder(const MIFunction &f);
+OwnedVec<Block *> reversePostOrder(const MIFunction &f);
 
 class DomTree {
 public:
@@ -34,8 +34,8 @@ public:
 
 private:
   // By block number.
-  std::vector<Node> nodes;
-  std::vector<Block *> preorder;
+  OwnedVec<Node> nodes;
+  OwnedVec<Block *> preorder;
 
 public:
   explicit DomTree(ArrayRef<Block *> reverse_post_order);
@@ -70,24 +70,24 @@ struct Loop {
   // The blocks outside the child loops and the child loops: the header or
   // entry first, then each behind those with a way to it that avoids the
   // header.
-  std::vector<Member> members;
+  OwnedVec<Member> members;
   // Loops are numbered from 0, the root, each behind those around it.
   unsigned number = 0;
   // The positions of its blocks, those of the child loops included.
   unsigned begin = 0;
   unsigned end = 0;
 
-  Block *getHeader() const { return members.front().b; }
+  Block *getHeader() const { return members[0].b; }
 };
 
 class LoopTree {
   std::deque<Loop> loops;
   // By block number.
-  std::vector<Loop *> block_loops;
+  OwnedVec<Loop *> block_loops;
   // The blocks by position, the blocks of each loop next to each
   // other, and the position of each block by number.
-  std::vector<Block *> nested;
-  std::vector<unsigned> positions;
+  OwnedVec<Block *> nested;
+  OwnedVec<unsigned> positions;
 
 public:
   explicit LoopTree(MIFunction &f);
@@ -122,10 +122,11 @@ public:
 
 // Expected visits of each block per call under BranchProbabilities.
 class BlockFrequencies {
-  std::vector<double> frequencies;
+  OwnedVec<double> frequencies;
 
 public:
   BlockFrequencies(const LoopTree &lt, const BranchProbabilities &bp);
+  BlockFrequencies(const BlockFrequencies &other) { frequencies.append(other.frequencies); }
   double get(const Block &b) const { return get(b.number); }
   double get(unsigned number) const { return frequencies[number]; }
   void set(const Block &b, double frequency) { frequencies[b.number] = frequency; }
@@ -135,7 +136,7 @@ public:
 // behind the splitting of critical edges move, add and remove operations and
 // block arguments only, so they share one.
 struct CFGInfo {
-  std::vector<Block *> reverse_post_order;
+  OwnedVec<Block *> reverse_post_order;
   DomTree dominators;
   LoopTree loops;
   BranchProbabilities probabilities;

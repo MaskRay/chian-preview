@@ -68,9 +68,9 @@ void Allocator::spillValue(RegAllocState &s, Value *original, Operation &before)
       auto point = s.preservation_points.find(original);
       Block *b = before.parent;
       unsigned index = indexOf(before);
-      spill_points[original].push_back(point != s.preservation_points.end()
-                                           ? point->second
-                                           : SpillPoint{b, index ? b->operations[index - 1] : nullptr, v});
+      spill_points[original].push(point != s.preservation_points.end()
+                                      ? point->second
+                                      : SpillPoint{b, index ? b->operations[index - 1] : nullptr, v});
     }
     s.in_memory.insert(original);
   }
@@ -132,14 +132,15 @@ bool Allocator::doomed(RegAllocState &s, Value *v) {
   return clobbered(ahead.local_before_use, s.getRegister(v));
 }
 
-BlockReads::BlockReads(unsigned num_values, ArrayRef<std::pair<const Value *, unsigned>> reads) {
+BlockReads::BlockReads(unsigned num_values, ArrayRef<Read> reads) {
   begin.assign(num_values + 1, 0);
   for (auto &[v, position] : reads)
     ++begin[v->id + 1];
   for (unsigned i = 0; i != num_values; ++i)
     begin[i + 1] += begin[i];
-  positions.resize(reads.size());
-  std::vector<unsigned> next(begin.begin(), begin.end() - 1);
+  positions.extend(reads.size());
+  OwnedVec<unsigned> next;
+  next.append({begin.begin(), num_values});
   for (auto &[v, position] : reads)
     positions[next[v->id]++] = position;
 }
@@ -153,15 +154,16 @@ bool BlockReads::isReadIn(const Value &v, const Loop &l) const {
 }
 
 void Allocator::collectReads() {
-  std::vector<std::pair<const Value *, unsigned>> reads;
+  Temp &temp = f.alloc.temp;
+  Vec<BlockReads::Read> reads;
   ArrayRef<Block *> blocks = loops.getBlocks(loops.getRoot());
   for (unsigned i = 0, e = blocks.size(); i != e; ++i) {
     for (Operation *op : blocks[i]->operations)
       for (Operand *o : op->operands)
-        reads.push_back({o->get(), i});
+        reads.push(temp, {o->get(), i});
     for (BlockEdge *edge : blocks[i]->outs)
       for (Operand *o : edge->operands)
-        reads.push_back({o->get(), i});
+        reads.push(temp, {o->get(), i});
   }
   reads_before = BlockReads(f.getNumValueIds(), reads);
 }
@@ -581,7 +583,7 @@ double Allocator::laterReloads(RegAllocState &s, Value *v, Operation &op) {
   int position = positions.lookup(&op);
   if (position < 0)
     return 0.0;
-  const std::vector<EntryReloads> &entries = entryReloads(v);
+  ArrayRef<EntryReloads> entries = entryReloads(v);
   auto entry = [&](const Block &b) { return lookupReloads(entries, b); };
   ArrayRef<unsigned> calls = calls_of[s.b.number];
   if (calls.empty() || calls.back() < unsigned(position))
@@ -639,23 +641,23 @@ template <class Entry> Allocator::FutureReloads Allocator::successorReloads(Bloc
   return result;
 }
 
-Allocator::FutureReloads Allocator::lookupReloads(const std::vector<EntryReloads> &entries, const Block &b) const {
+Allocator::FutureReloads Allocator::lookupReloads(ArrayRef<EntryReloads> entries, const Block &b) const {
   const unsigned at = postorder_of[b.number];
   auto it = partition_point(entries, [&](const EntryReloads &e) { return e.postorder < at; });
   return it != entries.end() && it->postorder == at ? it->reloads : FutureReloads();
 }
 
 // What the reloads of v cost from the entry of each block on that it is live into. Edges read it in its slot.
-const std::vector<Allocator::EntryReloads> &Allocator::entryReloads(Value *v) {
+ArrayRef<Allocator::EntryReloads> Allocator::entryReloads(Value *v) {
   auto [it, fresh] = entry_reloads.try_emplace(v);
-  std::vector<EntryReloads> &entries = it->second;
+  OwnedVec<EntryReloads> &entries = it->second;
   if (!fresh)
     return entries;
   bool is_cyclic = false;
   live->forEachLiveIn(*v, [&](unsigned number) {
     if (postorder_of[number] == ~0u)
       return;
-    entries.push_back({postorder_of[number], {}});
+    entries.push({postorder_of[number], {}});
     is_cyclic |= is_reentered[number];
   });
   sort(entries, [](const EntryReloads &l, const EntryReloads &r) { return l.postorder < r.postorder; });
@@ -702,12 +704,12 @@ const std::vector<Allocator::EntryReloads> &Allocator::entryReloads(Value *v) {
 void Allocator::findCalls() {
   positions = IdMap<int>(f.getNumOperationIds(), -1);
   calls_of.resize(f.getNumBlockNumbers());
-  std::vector<Block *> pending;
+  SmallVector<Block *, 16> pending;
   for (Block *b : f.blocks) {
     for (unsigned i = 0, e = b->operations.size(); i != e; ++i) {
       positions[b->operations[i]] = i;
       if (b->operations[i]->hasTrait(Trait::Call))
-        calls_of[b->number].push_back(i);
+        calls_of[b->number].push(i);
     }
     if (!calls_of[b->number].empty()) {
       calls_ahead.insert(b);
@@ -717,14 +719,13 @@ void Allocator::findCalls() {
   if (pending.empty())
     return;
   while (!pending.empty()) {
-    Block *b = pending.back();
-    pending.pop_back();
+    Block *b = pending.pop_back_val();
     for (BlockEdge *edge : b->ins)
       if (calls_ahead.insert(edge->source))
         pending.push_back(edge->source);
   }
-  postorder.assign(std::make_reverse_iterator(reverse_post_order.end()),
-                   std::make_reverse_iterator(reverse_post_order.begin()));
+  postorder.append({reverse_post_order.begin(), reverse_post_order.end()});
+  std::reverse(postorder.begin(), postorder.end());
   postorder_of.assign(f.getNumBlockNumbers(), ~0u);
   for (unsigned i = 0, e = postorder.size(); i != e; ++i)
     postorder_of[postorder[i]->number] = i;

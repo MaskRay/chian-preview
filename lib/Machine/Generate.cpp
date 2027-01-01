@@ -13,8 +13,8 @@ std::string MachineGenerator::schedule(MIFunction &f, const CFGInfo &cfg) const 
   RegUnits units;
   for (PhysReg reg : reserved)
     units |= getUnits(reg);
-  const std::vector<PressureBank> banks = {{getClassUnits(traits.moves.general_class) & ~units},
-                                           {getClassUnits(traits.moves.vector_class)}};
+  const SmallVector<PressureBank, 2> banks = {{getClassUnits(traits.moves.general_class) & ~units},
+                                              {getClassUnits(traits.moves.vector_class)}};
   auto recompute = [&](Operation &op, Operation &before) { return recomputeFlags(op, before); };
   auto prepare = [&](Value &flags) { return prepareFlags(flags); };
   ScheduleOptions options;

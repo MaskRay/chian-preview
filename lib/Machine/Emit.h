@@ -106,7 +106,7 @@ protected:
   void branch(uint8_t condition, Block &to) { branchTo(condition, to.number); }
   void branchTo(uint8_t condition, uint32_t label);
   void place(uint32_t label) {
-    labels.push_back(label);
+    labels.push(label);
     begins[label] = buffer.offset();
   }
   // The epilogue in front of a jump to `b`, which has no frame.
@@ -150,12 +150,12 @@ protected:
   std::string failure;
 
   // By Block::Number: whether it needs the frame, but for its objects.
-  std::vector<bool> uses_frame, uses_objects;
+  OwnedVec<bool> uses_frame, uses_objects;
   bool has_calls = false, has_frame_pointer = false, has_red_zone = false;
   // By StackObject::Id.
-  std::vector<StackObject *> objects;
-  std::vector<double> object_uses;
-  std::vector<int32_t> object_offsets;
+  OwnedVec<StackObject *> objects;
+  OwnedVec<double> object_uses;
+  OwnedVec<int32_t> object_offsets;
   uint32_t outgoing_size = 0, frame_align;
   bool saves_registers = false;
   // The bytes of what is above the objects.
@@ -167,21 +167,21 @@ protected:
   Block *save_block = nullptr;
   bool flags_live_across_blocks = false;
   // By Block::number: whether the flags are live out of the block.
-  std::vector<bool> has_live_out_flags;
+  OwnedVec<bool> has_live_out_flags;
 
   ValueLog values;
 
   // By Block::Number.
-  std::vector<Block *> forwards;
+  OwnedVec<Block *> forwards;
   std::vector<SmallVector<std::pair<uint32_t, uint32_t>, 1>> pads_at;
-  std::vector<uint32_t> table_of;
-  std::vector<const Block *> tables;
+  OwnedVec<uint32_t> table_of;
+  OwnedVec<const Block *> tables;
   // What the call before left between the stack pointer and the allocas.
-  std::vector<uint32_t> outgoing_before;
+  OwnedVec<uint32_t> outgoing_before;
 
   // By Block::Number: of the blocks that leave the frame for it, the one with
   // the epilogue that the colder ones jump to.
-  std::vector<const Block *> epilogue_owner;
+  OwnedVec<const Block *> epilogue_owner;
 
   // Of the current block.
   Block *current = nullptr;
@@ -195,14 +195,14 @@ protected:
     return b.alignment ? -address & (b.alignment - 1) : branchSize(b);
   }
   Layout layout;
-  std::vector<Branch> branches;
+  OwnedVec<Branch> branches;
   // Block::Number or epilogueLabel(), in the order of the code.
-  std::vector<uint32_t> labels;
+  OwnedVec<uint32_t> labels;
   // By label.
-  std::vector<uint32_t> begins;
+  OwnedVec<uint32_t> begins;
 
   // Where the code of each operation begins.
-  std::vector<uint32_t> units;
+  OwnedVec<uint32_t> units;
   // The end of a block that only goes to `to`.
   struct Tail {
     const Block *block;
@@ -217,15 +217,19 @@ protected:
     const Tail *host = nullptr;
     uint32_t num_shared = 0;
   };
-  std::vector<Tail> tails;
+  OwnedVec<Tail> tails;
   // A block that is only the jump `branch`.
   struct JumpBlock {
     uint32_t label, branch;
     bool was_reached;
   };
-  std::vector<JumpBlock> jump_blocks;
+  OwnedVec<JumpBlock> jump_blocks;
   // The inlined calls with code in several blocks, and the number of the block where each begins. Sorted by block.
-  std::vector<std::pair<uint32_t, uint32_t>> inlined_call_entries;
+  struct InlinedCallEntry {
+    uint32_t block, call;
+    auto operator<=>(const InlinedCallEntry &) const = default;
+  };
+  OwnedVec<InlinedCallEntry> inlined_call_entries;
   // Whether the code so far continues in the next block. The caller goes into the first one.
   bool falls_through = true;
 };

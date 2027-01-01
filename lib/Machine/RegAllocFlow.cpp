@@ -110,7 +110,7 @@ class FlowInfo::Collector {
   // Those that may be in the same registers.
   struct Bank {
     RegUnits domain;
-    std::vector<LiveValue> values;
+    OwnedVec<LiveValue> values;
   };
 
   FlowInfo &flow;
@@ -122,16 +122,15 @@ class FlowInfo::Collector {
     int bank = -1;
     unsigned index = 0;
   };
-  std::vector<Place> places;
+  OwnedVec<Place> places;
   unsigned first_slot = 0;
 
   unsigned getSlot(const Value *v) {
     int &slot = slot_of[v];
     if (slot < 0) {
-      slot = flow.slots.size();
-      flow.slots.emplace_back();
-      flow.slots.back().v = v;
-      places.emplace_back();
+      slot = flow.slots.push({});
+      flow.slots[slot].v = v;
+      places.push({});
     }
     return slot;
   }
@@ -158,17 +157,17 @@ void FlowInfo::Collector::read(const Value *v) {
   if (at.bank == int(banks.size()))
     banks.push_back({domain, {}});
   at.index = banks[at.bank].values.size();
-  banks[at.bank].values.push_back({slot, RegUnits()});
+  banks[at.bank].values.push({slot, RegUnits()});
 }
 
 void FlowInfo::Collector::end(unsigned slot) {
   Place &at = places[slot - first_slot];
   if (at.bank < 0)
     return;
-  std::vector<LiveValue> &values = banks[at.bank].values;
+  OwnedVec<LiveValue> &values = banks[at.bank].values;
   values[at.index] = values.back();
   places[values.back().slot - first_slot].index = at.index;
-  values.pop_back();
+  values.pop();
   at.bank = -1;
 }
 
@@ -187,7 +186,7 @@ void FlowInfo::Collector::clobber(int64_t position, const RegUnits &units, const
       if (!set)
         set = flow.sets.get(units);
       s.clobbered = flow.sets.unite(s.clobbered, set);
-      flow.events.push_back({l.slot, int32_t(position), Event::Clobber, set, 0, -1});
+      flow.events.push({l.slot, int32_t(position), Event::Clobber, set, 0, -1});
     }
   }
 }
@@ -217,7 +216,7 @@ void FlowInfo::Collector::run(const Block &b, const Liveness &live) {
         unsigned slot = getSlot(r);
         end(slot);
         flow.slots[slot].defined = true;
-        flow.events.push_back({slot, position + 3, Event::Define, 0, 0, -1});
+        flow.events.push({slot, position + 3, Event::Define, 0, 0, -1});
       }
     const RegUnits &clobbers = getClobberedUnits(*op);
     clobber(position + 2, clobbers);
@@ -245,7 +244,7 @@ void FlowInfo::Collector::run(const Block &b, const Liveness &live) {
         }
       }
       flow.slots[slot].changes_hints |= fixed || tied >= 0;
-      flow.events.push_back({slot, position + 1, Event::Use, 0, fixed, tied});
+      flow.events.push({slot, position + 1, Event::Use, 0, fixed, tied});
     }
     for (auto [reader, reg] : fixed_reads)
       clobber(position, getUnits(reg), reader);
@@ -262,8 +261,8 @@ void FlowInfo::Collector::run(const Block &b, const Liveness &live) {
   info.events_end = flow.events.size();
 
   // Group the events by slot.
-  std::span<Slot> slots(flow.slots.data() + info.slots_begin, info.slots_end - info.slots_begin);
-  ArrayRef<Event> block_events(flow.events.data() + info.events_begin, info.events_end - info.events_begin);
+  const std::span<Slot> slots = flow.slots.slice(info.slots_begin, info.slots_end - info.slots_begin);
+  ArrayRef<Event> block_events(flow.events.begin() + info.events_begin, info.events_end - info.events_begin);
   for (const Event &e : block_events) {
     Slot &s = flow.slots[e.slot];
     ++s.events_end;
@@ -277,7 +276,7 @@ void FlowInfo::Collector::run(const Block &b, const Liveness &live) {
     s.events_end = s.events_begin;
     slot_of[s.v] = -1;
   }
-  flow.event_lists.resize(info.events_end);
+  flow.event_lists.extend(info.events_end - info.events_begin);
   for (unsigned i = info.events_begin; i != info.events_end; ++i)
     flow.event_lists[flow.slots[flow.events[i].slot].events_end++] = i;
 }
@@ -300,7 +299,7 @@ int64_t FlowInfo::getPenalty(const Block &source, const Block &target) const {
 int FlowInfo::findSlot(const Block &b, const Value &v) const {
   if (v.id >= refs_of.size())
     return -1;
-  ArrayRef<SlotRef> refs(slot_refs.data() + refs_of[v.id].begin, refs_of[v.id].size);
+  ArrayRef<SlotRef> refs(slot_refs.begin() + refs_of[v.id].begin, refs_of[v.id].size);
   // By the order in which the blocks were collected.
   unsigned order = blocks[b.number].slots_begin;
   const SlotRef *it =
@@ -432,7 +431,8 @@ void FlowInfo::solve(ArrayRef<Block *> reverse_post_order) {
     unsigned place;
     int first = -1, last = -1;
   };
-  std::vector<Queue> pending(blocks.size());
+  OwnedVec<Queue> pending;
+  pending.assign(blocks.size(), {});
   std::priority_queue<unsigned> worklist;
   auto push = [&](Queue &q, int index) {
     if (slots[index].next_pending != not_pending)
@@ -512,7 +512,7 @@ void FlowInfo::record(const BlockInfo &info) {
       if (records.size() != s.records_begin && records.back().position == e.position)
         records.back().a = a;
       else
-        records.push_back({e.position, a});
+        records.push({e.position, a});
     }
     s.records_end = records.size();
     std::reverse(records.begin() + s.records_begin, records.end());
@@ -522,7 +522,8 @@ void FlowInfo::record(const BlockInfo &info) {
 FlowInfo::FlowInfo(const MIFunction &f, const Liveness &live, const CFGInfo &cfg,
                    function_ref<unsigned(const Value &)> copy_class)
     : loops(cfg.loops), frequencies(cfg.frequencies), domains(f.getNumValueIds()),
-      positions(f.getNumOperationIds(), -1), blocks(f.getNumBlockNumbers()) {
+      positions(f.getNumOperationIds(), -1) {
+  blocks.assign(f.getNumBlockNumbers(), {});
   // A fixed result fixes its definition, not every later representative:
   // include the registers a copy may use, so that it sees their clobbers too.
   auto add_domain = [&](const Value *v) {
@@ -590,14 +591,14 @@ FlowInfo::FlowInfo(const MIFunction &f, const Liveness &live, const CFGInfo &cfg
     events.run(*b, live);
   }
 
-  refs_of.resize(f.getNumValueIds());
+  refs_of.assign(f.getNumValueIds(), {});
   for (const Slot &s : slots)
     ++refs_of[s.v->id].size;
   for (unsigned next = 0; Slice &refs : refs_of) {
     refs.begin = next;
     next += std::exchange(refs.size, 0);
   }
-  slot_refs.resize(slots.size());
+  slot_refs.extend(slots.size());
   for (Block *b : f.blocks) {
     const BlockInfo &info = blocks[b->number];
     for (unsigned i = info.slots_begin; i != info.slots_end; ++i) {
@@ -630,7 +631,7 @@ FlowSummary FlowInfo::lookahead(const Block &b, int64_t position, const Value &v
   if (index < 0)
     return summarize(Ahead(), position);
   const Slot &s = slots[index];
-  ArrayRef<Record> list(records.data() + s.records_begin, s.records_end - s.records_begin);
+  ArrayRef<Record> list(records.begin() + s.records_begin, s.records_end - s.records_begin);
   const Record *at = partition_point(list, [&](const Record &r) { return r.position < position; });
   FlowSummary result = summarize(at != list.end() ? at->a : s.exit, position);
   if (s.v != &v)

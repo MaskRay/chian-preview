@@ -235,7 +235,7 @@ bool carryLoopInvariants(MIFunction &f, const Liveness &live, const RegisterPres
     bool recipe;
     BlockEdge *entry;
   };
-  std::vector<Choice> chosen, left_out;
+  SmallVector<Choice, 8> chosen, left_out;
   // The values that each loop or a loop around it carries.
   DenseMap<const Loop *, DenseSet<const Value *>> carried_in;
   DenseMap<const Loop *, RegUnits> loop_clobbers;

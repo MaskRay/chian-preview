@@ -37,11 +37,11 @@ void constrainOperandClasses(MIFunction &f, MakeCopy copy, CopyRegisterClass cop
                              unsigned min_registers) {
   IdMap<int> positions(f.getNumOperationIds());
   for (Block *b : f.blocks) {
-    std::vector<Operation *> operations(b->operations.begin(), b->operations.end());
+    SmallVector<Operation *, 32> operations(b->operations.begin(), b->operations.end());
     for (unsigned i = 0, e = operations.size(); i != e; ++i)
       positions[operations[i]] = 2 * i;
     int block_end = 2 * operations.size();
-    std::vector<Range> ranges;
+    SmallVector<Range, 16> ranges;
 
     // Where v lives in b; false if it lives beyond it.
     auto local_range = [&](const Value &v, Range &live) {
