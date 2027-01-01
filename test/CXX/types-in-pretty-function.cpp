@@ -49,6 +49,7 @@ template <class T, int N = 3> struct A {
   void named(Own, typename Id<T>::type, Inner, A, A<T *, N + 1> *);
   Size sized(Size, const Size *) { SHOW; return 0; }
   T bounds(T (&)[N], T[N], int (&)[N + 1], decltype(T()) = {}) const & { SHOW; return T(); }
+  void alignment(int (*)[alignof(T)], int (*)[__alignof__(T)]) { SHOW; }
   static A *members(T A::*, void (A::*)(T)) { SHOW; return nullptr; }
   template <class U, int M> auto deduced(U, T (&)[M]) { SHOW; return U(); }
   auto trailing(T t) -> decltype(t) { SHOW; return t; }
@@ -80,7 +81,7 @@ int main() {
   declared("", array, array), decayed(array, &array, array, four, 0, 0, 0, 0), qualified(&x, 0, 1, s, 0);
   of_types(0, 0, {}, 1), array_result(0), function_result(), trailing(), deduced(x), reference(x);
   A<int> a, b(1, a);
-  a.named(1, 1, {}, a, nullptr), a.bounds(array, array, four), a.members(0, 0), a.sized(1, nullptr), a.deduced(1L, array), a.trailing(1);
+  a.named(1, 1, {}, a, nullptr), a.bounds(array, array, four), a.alignment(0, 0), a.members(0, 0), a.sized(1, nullptr), a.deduced(1L, array), a.trailing(1);
   a.operator int *(), friendly(a, 1), A<int>::Inner().both(1L, 1, {});
   A<int *, 7>().partial({}, 1), A<char, 1>().full({}, "");
   Pack<int, char>().f<long>(1L, 1, 'c', nullptr, nullptr), templates(Id<char>(), Id<int>());

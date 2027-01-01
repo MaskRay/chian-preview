@@ -735,6 +735,9 @@ QualType Types::ofFunction(const Cx &outer, const TypeTree &t, Frame &frame, boo
 //===----------------------------------------------------------------------===//
 
 std::string_view spellingOf(const Token &t) {
+  // __alignof__ can have another value than alignof.
+  if (t.is(Tok::Alignof))
+    return t.ident->name.starts_with("__") ? "__alignof" : t.ident->name;
   return isPunctuator(t.kind) || isKeyword(t.kind) ? std::string_view(spelling(t.kind)) : textOf(t);
 }
 

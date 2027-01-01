@@ -104,7 +104,15 @@ template <class R, class C> struct Pointer<R C::*> {
   void f(R, C, C *) {}
   void g(R C::*, R C::*, C) {}
 };
+// The GNU spellings have a name of their own.
+template <class T> void align1(T, char (*)[alignof(T)]) {}
+template <class T> void align1(T, char (*)[__alignof__(T)], int = 0) {}
+template <class T> void align2(T, char (*)[__alignof(T) + 1], T *) {}
+template <class T> void align3(T t, decltype(char(__alignof__(t))) *, decltype(char(__alignof__(3))) *, T *) {}
 int main() {
+  int i = 0;
+  char c, c4[4], c5[5];
+  align1(1, &c4, 1), align2(1, &c5, &i), align3(1, &c, &c, &i);
   Call<int, int &> call{Callee()};
   call.variable(1), call.deduced(1), call.size(1);
   f1(1), f2(1), f3(1), f4(1), f5(1), f6(1), f7(1), f8(1), f9(1), f10(1), f11(1), f12(1), f13(1), f14(1), f15(1);

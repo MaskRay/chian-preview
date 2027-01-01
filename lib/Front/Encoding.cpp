@@ -181,13 +181,26 @@ std::vector<EncodedPart> Encoder::construct(const ExprTree &e, std::span<ExprTre
 // sizeof, alignof, typeid and noexcept
 std::vector<EncodedPart> Encoder::query(const ExprTree &e) {
   const bool is_sizeof = e.op == Tok::Sizeof, is_typeid = e.op == Tok::Typeid;
+  // __alignof__ and __alignof: u11__alignof__ with a template argument.
+  const bool is_gnu = e.op == Tok::Alignof && cx.base[e.extent.first].ident->name.starts_with("__");
+  auto gnu_alignof = [&](const Parts &operand, bool is_primary) {
+    return is_primary ? operation("u11__alignof__", operand, {part("E")})
+                      : operation("u11__alignof__X", operand, {part("EE")});
+  };
   if (!e.type && (is_sizeof || e.op == Tok::Alignof) && !Expressions::isDependent(cx, e.mask))
     return constant(e);
+  if (is_gnu && !e.type) {
+    const Parts operand = expression(*e.a());
+    return gnu_alignof(operand, operand.size() &&
+                                    (operand[0].arg.kind == TemplateArg::Integer || operand[0].text.starts_with("L")));
+  }
   if (!e.type)
     return operation(is_sizeof ? "sz" : is_typeid ? "te" : e.op == Tok::Alignof ? "az" : "nx", expression(*e.a()));
   QualType t = u.type_trees.of(cx, *e.type);
   if (!t)
     return fail();
+  if (t->is_dependent && is_gnu)
+    return gnu_alignof({part(TemplateArg::ofType(t))}, true);
   if (t->is_dependent || is_typeid)
     return {part(is_sizeof ? "st" : is_typeid ? "ti" : "at"), part(TemplateArg::ofType(t))};
   t = t->isReference() ? t.element() : t;
