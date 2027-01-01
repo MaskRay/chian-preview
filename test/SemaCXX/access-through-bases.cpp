@@ -144,3 +144,21 @@ void test(Out<int> o) {
   o.g(); // expected-error {{'g' is a private member of 'using_chains::B'}}
 }
 } // namespace using_chains
+
+// A friend may convert to a protected base of a base, as Boost.MultiIndex does.
+namespace friends_and_bases {
+struct B {};
+struct Protected : protected B {};
+struct Private : private B {};
+struct C : Protected {
+  friend struct F;
+  friend B &convert(C &c);
+};
+struct D : Private { friend struct F; };
+struct F {
+  static B &c(C &c) { return c; }
+  static B &d(D &d) { return d; } // expected-error {{to its private base class}}
+};
+B &convert(C &c) { return c; }
+B &other(C &c) { return c; } // expected-error {{base class}}
+} // namespace friends_and_bases

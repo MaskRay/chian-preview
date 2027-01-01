@@ -517,6 +517,14 @@ bool Operators::mayAccess(const Cx &cx, const Record &owner, Access access, cons
   return false;
 }
 
+// Whether the members of `base` are members of `r` that have an access there: no base behind the direct one is private.
+static bool isInheritedBase(const Record &r, const Record &base, bool is_direct) {
+  return std::ranges::any_of(r.bases, [&](const BaseClass &b) {
+    return (is_direct || b.access != Access::Private) &&
+           (b.record == &base || isInheritedBase(*b.record, base, /*is_direct=*/false));
+  });
+}
+
 bool Operators::mayUseBase(const Cx &cx, const Record &derived, const Record &base) {
   auto find = [&](auto &self, const Record &r) -> bool {
     if (&r == &base)
@@ -525,7 +533,8 @@ bool Operators::mayUseBase(const Cx &cx, const Record &derived, const Record &ba
       if (isDerivedFrom(*b.record, base) || b.record == &base)
         if ((b.access == Access::Public || mayAccess(cx, r, b.access)) && self(self, *b.record))
           return true;
-    return false;
+    // A member or friend of `r` may use what is a private or protected member of `r`.
+    return isInheritedBase(r, base, /*is_direct=*/true) && mayAccess(cx, r, Access::Private);
   };
   return cx.ignores_base_access || &derived == &base || !isDerivedFrom(derived, base) || find(find, derived);
 }
