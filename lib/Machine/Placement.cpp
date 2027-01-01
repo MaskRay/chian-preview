@@ -52,7 +52,7 @@ struct Placement {
   // move.
   IdSet parked;
   // The block whose code Operation::loc of each operation is from.
-  IdMap<const Block *> loc_blocks;
+  IdMap<Block *> loc_blocks;
 
   Placement(MIFunction &f, const CFGInfo &cfg, const RegUnits &unspillable)
       : f(f), unspillable(unspillable), dt(cfg.dominators), frequencies(cfg.frequencies),
@@ -298,7 +298,11 @@ public:
     Block *early = op.parent, *best = leastFrequent(early, late, unspillable);
     if (best == early || unspillable || p.frequency(best) <= min_gain * p.frequency(early) || !p.shortensOperands(op))
       return best;
-    return early;
+    // hoist() may have moved it up past a branch that it was behind.
+    Block *from = p.loc_blocks.lookup(&op);
+    return from && p.frequency(from) <= p.frequency(early) && p.dt.dominates(early, from) && p.dt.dominates(from, late)
+               ? from
+               : early;
   }
 
 private:
@@ -489,7 +493,7 @@ Operation *PlacementCSE::mergeWithLoc(Operation &existing, Operation &fresh) {
   if (!survivor)
     return nullptr;
   const Operation &dropped = survivor == &existing ? fresh : existing;
-  const Block *&from = p.loc_blocks[survivor], *other = p.loc_blocks.lookup(&dropped);
+  Block *&from = p.loc_blocks[survivor], *other = p.loc_blocks.lookup(&dropped);
   if (from != other && p.dt.dominates(other, from))
     from = other, survivor->loc = dropped.loc;
   return survivor;

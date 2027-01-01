@@ -80,10 +80,30 @@ N unsigned many() {
   return sum;
 }
 
+// The product is the last use of two values, too, but it is not needed if the loop ends.
+// CHECK-LABEL: <_Z7guardedPKiS0_d>:
+// CHECK:         cmpl $0x7,
+// CHECK-NEXT:    jg
+// CHECK:         addsd
+// CHECK-NEXT:    mulsd
+N void use(double x) {
+  if (x == 1000)
+    throw x;
+}
+N void guarded(const int *p, const int *end, double scale) {
+  for (; p != end; ++p) {
+    if (*p > 7)
+      break;
+    use((*p + 0.5) * scale);
+  }
+}
+
 int main() {
   unsigned sum = 0;
   for (int i = 100; i < 900; ++i)
     sum = sum * 3 + next(i);
+  const int numbers[] = {1, 9};
+  guarded(numbers, numbers + 2, 2);
   // OUT: 0 31 1
   printf("%d %d %d\n", tests(), cleanups(), many() == sum);
 }
