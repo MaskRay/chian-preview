@@ -383,7 +383,7 @@ NodeId Initialization::convertByFunction(const Cx &cx, NodeId e, const Conversio
   if (f.function_kind == FunctionKind::Constructor) {
     if (!u.classes.checkConcrete(cx, type, loc))
       return Bad;
-    const NodeId value = constructWith(cx, f, type.unqualified(), {&e, 1}, loc);
+    const NodeId value = constructWith(cx, f, type.unqualified(), {&e, 1}, loc, /*is_base=*/false, cx.locOf(e));
     placeConversion(cx, loc, e);
     return value;
   }
@@ -616,7 +616,8 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
     const bool is_constructor = c.function->function_kind == FunctionKind::Constructor;
     if (is_constructor && !u.classes.checkConcrete(cx, target, loc))
       return Bad;
-    NodeId value = is_constructor ? constructWith(cx, *c.function, u.types.unqualified(target), {&e, 1}, loc)
+    NodeId value = is_constructor ? constructWith(cx, *c.function, u.types.unqualified(target), {&e, 1}, loc,
+                                                  /*is_base=*/false, cx.locOf(e))
                                   : u.operators.buildCall(cx, *c.function, e, {}, loc);
     placeConversion(cx, loc, e);
     if (cx.failed())
@@ -755,9 +756,11 @@ NodeId Initialization::variadicArgument(const Cx &cx, NodeId e) {
 }
 
 NodeId Initialization::constructWith(const Cx &cx, Function &f, QualType type, std::span<const NodeId> args,
-                                     SourceLoc loc, bool is_base) {
+                                     SourceLoc loc, bool is_base, SourceLoc call_loc) {
   if (std::ranges::find(args, Bad) != args.end())
     return Bad;
+  if (!call_loc)
+    call_loc = loc;
   if (f.is_deleted)
     return u.operators.failDeleted(cx, f, loc);
   if (!u.operators.checkAccess(cx, f, loc))
@@ -785,7 +788,7 @@ NodeId Initialization::constructWith(const Cx &cx, Function &f, QualType type, s
     }
   }
   SmallVector<NodeId> converted;
-  if (!convertArguments(cx, f, args, converted, loc))
+  if (!convertArguments(cx, f, args, converted, call_loc))
     return Bad;
   // A conversion function makes the object that is copied.
   if (f.is_trivial && args.size() == 1 && cx.typeOf(args[0])->isRecord() && f.type->params[0]->isReference()) {
@@ -796,7 +799,8 @@ NodeId Initialization::constructWith(const Cx &cx, Function &f, QualType type, s
     return Bad;
   const uint32_t first = cx.body().lists.extend(converted.size());
   std::copy(converted.begin(), converted.end(), cx.body().lists.begin() + first);
-  NodeId r = u.nodes.add(cx, NodeKind::Construct, type.unqualified(), loc, NodeId(first), NodeId(converted.size()));
+  NodeId r =
+      u.nodes.add(cx, NodeKind::Construct, type.unqualified(), call_loc, NodeId(first), NodeId(converted.size()));
   cx.node(r).decl =
       f.inherited() && converted.size() > f.type->params.size() ? &u.classes.passingOn(cx, f, converted) : &f;
   return u.operators.isImmediateCall(cx, f) ? u.constants.evaluateImmediate(cx, r, loc) : r;
@@ -843,7 +847,8 @@ NodeId Initialization::constructFrom(const Cx &cx, QualType type, std::span<cons
   if (!f || cx.failed())
     return Bad;
   std::optional<Cx> changed;
-  return constructWith(u.overloading.argumentsOf(cx, *f, args, with_explicit, changed), *f, type, args, loc, is_base);
+  return constructWith(u.overloading.argumentsOf(cx, *f, args, with_explicit, changed), *f, type, args, loc, is_base,
+                       with_explicit || args.empty() ? loc : cx.locOf(args[0]));
 }
 
 Function *Initialization::listConstructor(const Cx &cx, Record &r, NodeId list, bool with_explicit, bool &is_ambiguous,
@@ -1762,7 +1767,8 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     const std::span<const NodeId> args = takes_list ? std::span<const NodeId>(&list, 1) : items;
     std::optional<Cx> changed;
     const NodeId value =
-        constructWith(u.overloading.argumentsOf(cx, *f, args, kind == InitKind::Direct, changed), *f, type, args, loc);
+        constructWith(u.overloading.argumentsOf(cx, *f, args, kind == InitKind::Direct, changed), *f, type, args, loc,
+                      /*is_base=*/false, kind == InitKind::Direct ? loc : cx.locOf(list));
     if (kind == InitKind::Copy)
       placeConversion(cx, loc, list);
     return value;
