@@ -829,12 +829,18 @@ static bool isFoldOperator(Tok k) {
 ExprTree *Parser::parseFold(const Token *open) {
   const Token *const close = after(open) - 1;
   const Token *dots = nullptr;
-  for (const Token *p = open + 1; p < close && !dots; p = after(p))
+  // The operands of a fold are cast-expressions, so a "<" that is open here is one of template arguments, which ">" and
+  // ">>" close, as in "C<V<A<T>>...>>", and are no operators. `before` counts those in front of the previous token.
+  int angles = 0, before = 0;
+  for (const Token *p = open + 1; p < close && !dots; p = after(p)) {
     if (p->is(Tok::Ellipsis) &&
         (p == open + 1 ? isFoldOperator(p[1].kind)
-                       : !(p[-1].is(Tok::Greater) && p[1].is(Tok::Greater)) && isFoldOperator(p[-1].kind) &&
-                             (p + 1 == close || p[1].kind == p[-1].kind)))
+                       : isFoldOperator(p[-1].kind) && (p + 1 == close || p[1].kind == p[-1].kind) &&
+                             !(before > 0 && (p[-1].is(Tok::Greater) || p[-1].is(Tok::GreaterGreater)))))
       dots = p;
+    before = angles;
+    angles += p->is(Tok::Less) - p->is(Tok::Greater) - 2 * p->is(Tok::GreaterGreater);
+  }
   if (!dots)
     return nullptr;
   next();

@@ -1,5 +1,5 @@
 // Where the expansion of a parameter pack can be.
-// RUN: %S/Inputs/compare.sh %s %t
+// RUN: env CXXFLAGS=-Wno-parentheses %S/Inputs/compare.sh %s %t
 extern "C" int printf(const char *, ...);
 #include <initializer_list>
 
@@ -143,6 +143,17 @@ template <class... T> constexpr int small() { return (left<is_small<T>...>()); }
 static_assert(left<true, false, true, true>() == 7 && right<true, false, true, true>() == 11);
 static_assert(small<char, int, char &>() == 8);
 
+// The ">>" that closes two lists of template arguments on both sides of "..." makes no fold, and ">" and ">>" that
+// are operators do.
+template <class> constexpr bool any_type = true;
+template <class...> struct List {};
+template <class T> struct Identity { using type = T; };
+template <class T> using Same = typename Identity<T>::type;
+template <class... T> constexpr bool nested() { return (any_type<List<Same<Same<T>>...>> && true); }
+template <class... V> int shifted(V... v) { return (v >> ... >> 1) * 100 + (1024 >> ... >> v); }
+template <class... V> int greater(V... v) { return (v > ... > 0) * 10 + (5 > ... > v); }
+static_assert(nested<int, char>());
+
 // The parentheses of a fold do not make its only element an lvalue for decltype.
 template <class... T> decltype(auto) sum(T... t) { return (t + ...); }
 template <class... T> decltype(auto) parenthesized(T &...t) { return ((t) + ...); }
@@ -197,6 +208,7 @@ int main() {
   printf("lists %d\n", lists::run());
   printf("types %d\n", types::run());
   printf("folds %d\n", folds::run());
+  printf("%d %d\n", shifted(12, 2), greater(3, 0));
   printf("%d %d\n", not_last<2, int, double>(1, 2.5, 4, "a"), not_last<3>(5, "b"));
   printf("%d\n", Derived<int>().sum<1, 2>());
 }
