@@ -772,7 +772,7 @@ void AArch64InstructionSelector::selectWideShift(OpId op) {
   const MReg from = reg(l, from_part), to = reg(l, !from_part);
   auto fill = [&] { return opc == Opcode::AShr ? shift(opc, from, 63, true) : intConstant(0, true); };
   auto shift_by = [&](unsigned n) { return is_left ? shiftLeft(from, n, true) : shift(opc, from, n, true); };
-  if (std::optional<uint64_t> k = constInt(f->operand(op, 1))) {
+  if (std::optional<uint64_t> k = lowConstInt(f->operand(op, 1))) {
     const unsigned n = *k & 127;
     if (n >= 64) {
       define(op, shift_by(n - 64), !from_part);

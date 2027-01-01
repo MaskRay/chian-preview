@@ -623,8 +623,8 @@ void X86InstructionSelector::selectWide(OpId op) {
     MReg from = reg(l, from_part), to = reg(l, !from_part);
     auto fill = [&] { return is_arith ? make(c, MOpcode::SAR64ri, {use(from), imm(63)}) : intConstant(0, true); };
     MOpcode by_imm = is_left ? MOpcode::SHL64ri : is_arith ? MOpcode::SAR64ri : MOpcode::SHR64ri;
-    if ((*f)[r].opc == Opcode::ConstInt) {
-      unsigned n = f->constBits(r) & 127;
+    if (std::optional<uint64_t> k = lowConstInt(r)) {
+      const unsigned n = *k & 127;
       if (n >= 64) {
         copy(result(op, !from_part), use(n == 64 ? from : make(c, by_imm, {use(from), imm(n - 64)})));
         return copy(result(op, from_part), use(fill()));

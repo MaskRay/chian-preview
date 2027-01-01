@@ -86,6 +86,17 @@ N int parts(int a, int b, int *p) { int q = a / b, r = a % b; if (*p > 2) *p = q
 // Division by constants: multipliers of 31 to 33 and 63 to 65 bits, and powers of two.
 #define QUOTIENTS(T) N T sum_##T(T x) { return x / 3 + x / 7 * 3 + x / 10 * 5 + x % 14 * 7 + x / 8 * 9 + x % 2 * 11 + x / 641 * 13 + x / (T)-7 * 15; }
 typedef unsigned u32; QUOTIENTS(int) QUOTIENTS(u32) QUOTIENTS(long) QUOTIENTS(u64)
+// Shifts of two registers by a constant.
+// ROTATE-LABEL: <upper>:
+// ROTATE-NEXT:  movq %rsi, %rax
+// ROTATE-NEXT:  retq
+N long upper(__int128 x) { return x >> 64; }
+// ROTATE-LABEL: <nearer>:
+// ROTATE-NOT:   %cl
+// ROTATE:       shrdq $7,
+// ROTATE:       sarq $7,
+// ROTATE:       retq
+N __int128 nearer(__int128 x) { return x >> 7; }
 N int wide(__int128 a, long b) { return (int)(a >> 64) + (int)((a * b) >> 64); }
 
 // Addresses without a base, and sizes of memset.
@@ -171,7 +182,7 @@ int main(void) {
   printf("%ld %ld\n", (char *)behind((void *)zero, 3) - (char *)zero, behind_one((char *)zero, 9) - (char *)zero);
   vectors(); printf("%g %g\n", variadic(0, 9, 1., 1, 2., 2, 3., 3, 4., 4, 5., 5, 6., 6, 7., 7, 8., 8, 9., 9), variadic(1, 0)); printf("%g\n", library(-1.5, 2.5, 7));
   int part = 1, part3 = 3; printf("%d %d\n", parts(-17, 5, &part), parts(-17, 5, &part3));
-  printf("%d %d %d\n", quotient(-17, 5), quotient(100, 7), wide((__int128)5 << 64 | 3, 1l << 62)); printf("%d\n", word(0) == (long)__builtin_thread_pointer()); printf("%lu %ld %ld %d %d %d %d\n", largest(3), scaled(3), shifted(3), choose(0), choose(1), choose9(2), choose9(3));
+  printf("%d %d %d\n", quotient(-17, 5), quotient(100, 7), wide((__int128)5 << 64 | 3, 1l << 62)); printf("%ld %lx\n", upper((__int128)-5 << 64), (long)nearer((__int128)-5 << 64 | 3)); printf("%d\n", word(0) == (long)__builtin_thread_pointer()); printf("%lu %ld %ld %d %d %d %d\n", largest(3), scaled(3), shifted(3), choose(0), choose(1), choose9(2), choose9(3));
   for (int i = 0; i < 64; i += 7) for (int k = -1; k < 2; k++) { u64 x = (1ul << i) + k; printf("%d %d %u %lu %ld %ld\n", sum_int(x), sum_int(-x), sum_u32(x), sum_u64(x), sum_long(x), sum_long(-x)); }
   struct Bytes b; short zeros[52]; clear(zeros); printf("%d %d\n", zeros[0], zeros[51]); fill(&b, 0x81); unsigned h = 0; for (int i = 0; i < 45; i++) h = h * 31 + b.c[i]; printf("%u\n", h);
   double x[] = {1, 2, -0., 0, NAN}; for (int i = 0; i < 5; i++) for (int k = 0; k < 5; k++) printf("%g %g %g %d %d\n", least(x[i], x[k]), most(x[i], x[k]), positive(x[i] - x[k]), order(x[i], x[k]), branch(x[i], x[k]));

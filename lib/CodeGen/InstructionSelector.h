@@ -83,6 +83,8 @@ protected:
   bool isZeroOrOne(OpId v, unsigned depth = 2) const;
   bool isNonNegative(OpId v);
   std::optional<uint64_t> constInt(OpId v);
+  // Of an integer with two parts: the lower one.
+  std::optional<uint64_t> lowConstInt(OpId v);
   uint32_t frameIndex(OpId v) const { return out->frame_index[v]; }
   bool isFrameObject(OpId v) const { return uint32_t(v) < out->frame_index.size() && frameIndex(v) != ~0u; }
   // Makes `r`, which this op has just computed, a part of its result.

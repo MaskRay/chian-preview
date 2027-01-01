@@ -54,6 +54,17 @@ std::optional<uint64_t> InstructionSelector::constInt(OpId v) {
   return f->constBits(v);
 }
 
+std::optional<uint64_t> InstructionSelector::lowConstInt(OpId v) {
+  const Op &def = (*f)[v];
+  if (def.opc == Opcode::ConstInt)
+    return f->constBits(v);
+  if (def.opc != Opcode::ConstOpaque || !m.symbols[def.extra].data || m.symbols[def.extra].num_relocs)
+    return std::nullopt;
+  uint64_t bits;
+  memcpy(&bits, m.symbols[def.extra].data, 8);
+  return bits;
+}
+
 InstructionSelector::Part InstructionSelector::resolve(OpId v, unsigned part, bool *is_only_use) {
   for (;;) {
     if (is_only_use)

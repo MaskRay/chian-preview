@@ -14,6 +14,12 @@ int leaf(int);
 // CHECK-NEXT:  sub w0, w0, w1, lsl #4
 int shifted(int a, int b) { return a - (b << 4); }
 
+// CHECK-LABEL: _nearer:
+// CHECK-NEXT:  extr x0, x1, x0, #0x7
+// CHECK-NEXT:  asr x1, x1, #7
+// CHECK-NEXT:  ret
+__int128 nearer(__int128 x) { return x >> 7; }
+
 // CHECK-LABEL: _field:
 // CHECK-NEXT:  ubfx w0, w0, #5, #8
 unsigned field(unsigned a) { return a >> 5 & 255; }
