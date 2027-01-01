@@ -171,6 +171,7 @@ static bool isIgnored(std::string_view arg) {
       "-felide-constructors",
       "-felide-type",
       "-fno-elide-type",
+      "-fextended-identifiers",
       "-finline",
       "-fno-fast-math",
       "-fno-finite-math-only",
