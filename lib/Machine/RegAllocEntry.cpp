@@ -169,8 +169,12 @@ EntryLocations Allocator::computeEntryState(Block &b, const FlowCursor &next_use
     return next_entry == entries.size() ? nullptr : entries[next_entry++];
   };
   auto displace = [&](const std::pair<Value *, unsigned> &displaced) {
-    state.reg_of.erase(displaced.first);
-    yieldRegister(state, displaced.first);
+    if (displaced.first) {
+      state.reg_of.erase(displaced.first);
+      yieldRegister(state, displaced.first);
+    } else {
+      save(b, displaced.second);
+    }
     assigned_units &= ~units(displaced.second);
   };
   auto keep_slot = [&](Value *argument) {
@@ -390,7 +394,8 @@ LoopEntryBudget Allocator::loopEntryBudgets(Block &b, ArrayRef<Value *> entries)
     });
     int peak_count = peak.empty() ? 0 : int(peak[bank]);
     int internal = std::max(0, peak_count - incoming);
-    budgets.remaining.push_back(std::max(0, int(pb.getCapacity()) - internal));
+    const int num_unsaved = std::popcount((pb.registers & unsaved).bits);
+    budgets.remaining.push_back(std::max(0, int(pb.getCapacity()) - num_unsaved - internal));
   }
   return budgets;
 }

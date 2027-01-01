@@ -51,7 +51,6 @@ std::string MachineGenerator::allocate(const MFunction &in, MIFunction &f, const
     before = makeRegAlloc(f);
     flow.emplace(f, *before);
   }
-  const unsigned num_arguments = f.getEntry().arguments.size();
   const SmallVector<PhysReg, 3> reserved = reservedIn(f);
   SmallVector<PhysReg, 18> registers;
   RegUnits callee_saved;
@@ -64,15 +63,12 @@ std::string MachineGenerator::allocate(const MFunction &in, MIFunction &f, const
     if (is_kept && !is_contained(reserved, reg) && (!saves_all || reg == traits.frame_pointer))
       registers.push_back(reg);
   }
-  addCallerValues(f, registers);
   std::unique_ptr<TargetRegAlloc> target = makeRegAlloc(f);
   target->prepare();
-  allocateRegisters(f, cfg, *target);
+  allocateRegisters(f, cfg, *target, registers);
   f.properties |= FunctionProperty::RegistersAssigned;
   const RegisterMoves &moves = traits.moves;
   auto copy = [&](Operation &before, Value &v, unsigned reg) -> Value & { return copyInto(f, moves, before, v, reg); };
-  if (!removeCallerValues(f, num_arguments, *target, copy))
-    return "value of a register of the caller";
   if (verify)
     if (std::string problem = verifyFunction(f); !problem.empty())
       return "verifier: after allocation: " + problem;

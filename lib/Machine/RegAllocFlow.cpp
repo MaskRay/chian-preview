@@ -541,45 +541,6 @@ FlowInfo::FlowInfo(const MIFunction &f, const Liveness &live, const CFGInfo &cfg
       for (Value *r : op->results)
         add_domain(r);
   }
-  // The caller's values of one class differ only in the register that the exit
-  // wants them in, unless the function uses one of these registers itself: the
-  // first one has slots for all of them.
-  RegUnits fixed;
-  for (const Block *b : f.blocks)
-    for (const Operation *op : b->operations) {
-      if (op->hasTrait(Trait::Clobbers))
-        fixed |= getClobberMask(*op);
-      for (const Value *r : op->results)
-        if (r->type.kind == Constraint::FixedReg)
-          fixed |= getUnits(r->type.reg);
-      for (const Operand *o : op->operands)
-        if (o->c.kind == Constraint::FixedReg)
-          fixed |= getUnits(o->c.reg);
-    }
-  const Block &exit = f.getExit();
-  auto is_callers = [&](const Value &v) {
-    return v.type.kind == Constraint::FixedReg && !getUnits(v.type.reg).intersects(fixed) &&
-           v.getNumUses() == exit.ins.size() && all_of(v.uses(), [&](Operand &use) {
-             const BlockEdge *edge = use.getEdge();
-             if (!edge || edge->dest != &exit)
-               return false;
-             const Constraint &wanted = exit.arguments[use.number]->type;
-             return wanted.kind == Constraint::FixedReg && wanted.reg == v.type.reg;
-           });
-  };
-  SmallVector<const Value *, 2> leaders;
-  SmallVector<std::pair<const Value *, const Value *>, 16> followers;
-  for (const Value *v : f.getEntry().arguments) {
-    if (!is_callers(*v))
-      continue;
-    auto it = find_if(leaders, [&](const Value *l) { return domains[l] == domains[v]; });
-    if (it == leaders.end()) {
-      leaders.push_back(v);
-    } else {
-      followers.push_back({v, *it});
-      domains[v] = RegUnits();
-    }
-  }
   // Most values that live into a block live out of it or of one in front.
   size_t num_slots = f.getNumValueIds();
   for (Block *b : f.blocks)
@@ -607,9 +568,6 @@ FlowInfo::FlowInfo(const MIFunction &f, const Liveness &live, const CFGInfo &cfg
       slot_refs[slots[i].ref] = {b->number, i};
     }
   }
-  for (auto [v, leader] : followers)
-    refs_of[v->id] = refs_of[leader->id];
-
   solve(cfg.reverse_post_order);
   records.reserve(this->events.size());
   for (Block *b : f.blocks)
@@ -633,8 +591,5 @@ FlowSummary FlowInfo::lookahead(const Block &b, int64_t position, const Value &v
   const Slot &s = slots[index];
   ArrayRef<Record> list(records.begin() + s.records_begin, s.records_end - s.records_begin);
   const Record *at = partition_point(list, [&](const Record &r) { return r.position < position; });
-  FlowSummary result = summarize(at != list.end() ? at->a : s.exit, position);
-  if (s.v != &v)
-    result.hints = result.hints.forRegister(v.type.reg);
-  return result;
+  return summarize(at != list.end() ? at->a : s.exit, position);
 }

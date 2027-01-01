@@ -307,7 +307,7 @@ struct Allocator {
   const AllocState *exitState(Block &b) { return exit_states.get(b); }
   const RegUnits &loopClobbers(const Loop &l) const { return loop_clobbers[l.number]; }
 
-  void run();
+  void run(ArrayRef<PhysReg> callee_saved);
 
   // By the file that defines them, in the order of their definitions.
   // RegAlloc.cpp
@@ -368,25 +368,28 @@ struct Allocator {
                          double max_cost = HUGE_VAL);
   double clobberWeight(RegAllocState &s, Value *v, unsigned reg);
   double twoPartCost(RegAllocState &s, Value *v, int64_t distance);
-  void findCallerValues();
-  // Whether v is a value of the caller that waits in its register for the
-  // return.
-  bool waitsForReturn(const Value *v) const { return caller_values.contains(v); }
-  bool paysForCallerValue(RegAllocState &s, Value *waiting, double cost);
-  uint64_t saveOf(const Value *v) const { return uint64_t(1) << target.getSave(v->type.reg); }
-  // Whether v is a value of the caller that the function saves already, or
-  // that it saves with the same instruction as another one.
-  bool isSavedForFree(Value *v) const { return waitsForReturn(v) && saves & saveOf(v); }
-  double callerValueCost(RegAllocState &s, Value *v);
-  void noteCallerValueSpill(Block &b, Value *v);
+  void findUnsaved(ArrayRef<PhysReg> callee_saved);
+  uint64_t saveOf(unsigned reg) const { return uint64_t(1) << target.getSave(reg); }
+  double saveCost(Block &b, unsigned reg);
+  struct Unsaved {
+    unsigned reg = 0;
+    double cost = HUGE_VAL;
+  };
+  Unsaved cheapestUnsaved(Block &b, unsigned reg_class, const RegUnits &avoid_units);
+  void save(Block &b, unsigned reg);
+  unsigned saveHere(RegAllocState &s, unsigned reg);
+  bool paysForSave(Block &b, unsigned reg, double cost);
   void noteFrameUse(Block &b);
   Block &aboveLoops(Block &b);
-  // What the function has spent on turning out other values since a caller's
-  // value was last turned out.
-  double spent_beside_caller = 0.0;
-  DenseSet<const Value *> caller_values;
-  // The instructions that save the caller's values that were turned out, a bit for each, and the block that dominates
-  // each place where one was.
+  // The callee-saved registers that the function does not save so far. Their units are also in unallocatable_units: to
+  // take one costs its store and its reload, once, and then it is free everywhere.
+  RegUnits unsaved;
+  // The registers that were unsaved at first, in the order of preference.
+  SmallVector<PhysReg, 18> callee_saved;
+  // What the function has spent on turning out values since it last took an unsaved register.
+  double spent_beside_saves = 0.0;
+  // The instructions that save registers, a bit for each, and the block that dominates each place where one was taken
+  // or the frame is used. Null without callee-saved registers.
   uint64_t saves = 0;
   Block *save_region = nullptr;
   // The block being allocated.
@@ -397,8 +400,8 @@ struct Allocator {
   double spillRestoreCost(RegAllocState &s, Value *v);
   bool tryPreserve(RegAllocState &s, Value *original, Operation &before, unsigned preferred = 0,
                    unsigned reg_class = no_class);
-  unsigned exchangeEntryValue(RegAllocState &s, Operation &before, unsigned reg_class, const RegUnits &forbidden,
-                              function_ref<double()> get_benefit);
+  unsigned takeUnsaved(RegAllocState &s, unsigned reg_class, const RegUnits &forbidden,
+                       function_ref<double()> get_benefit);
   double laterReloads(RegAllocState &s, Value *v, Operation &op);
   static ArrayRef<Read> readsIn(const Block &b, const Read *first, const Read *end);
   template <class Entry> double reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsigned position, Entry entry);
@@ -459,6 +462,7 @@ struct Allocator {
   unsigned loopEntryRegister(ArrayRef<unsigned> candidates, const RegUnits &avoid_units,
                              const DenseMap<unsigned, double> &uses, const SmallScanMap<unsigned, double> &incoming,
                              const RegUnits &reserved_units);
+  // The value is null for an unsaved register.
   std::optional<std::pair<Value *, unsigned>> displacedLiveIn(EntryLocations &state, const FlowCursor &next_uses,
                                                               unsigned reg_class, const RegUnits &assigned_units,
                                                               const RegUnits &avoid_units, int64_t distance,

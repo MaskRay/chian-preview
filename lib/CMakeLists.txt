@@ -184,7 +184,6 @@ add_library(lamvil-machine STATIC
   Machine/Analysis.cpp
   Machine/BuildMIR.cpp
   Machine/CSE.cpp
-  Machine/CallerValues.cpp
   Machine/ClassConstraints.cpp
   Machine/DeadCode.cpp
   Machine/EdgeMoves.cpp

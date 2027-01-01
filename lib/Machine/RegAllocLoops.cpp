@@ -292,8 +292,8 @@ unsigned Allocator::loopEntryRegister(ArrayRef<unsigned> candidates, const RegUn
 // distance from here: the value used furthest away yields, and only when it
 // is used further away than the one that asks for its register. Among
 // values not needed before the loop is left, one in a register the asker
-// arrives in yields first, and among the caller's values, one that is saved
-// along with another.
+// arrives in yields first. An unsaved register counts as one whose value is
+// used furthest away.
 std::optional<std::pair<Value *, unsigned>> Allocator::displacedLiveIn(EntryLocations &state,
                                                                        const FlowCursor &next_uses, unsigned reg_class,
                                                                        const RegUnits &assigned_units,
@@ -303,7 +303,7 @@ std::optional<std::pair<Value *, unsigned>> Allocator::displacedLiveIn(EntryLoca
   for (auto &[v, reg] : state.reg_of)
     occupants[reg] = v;
   std::optional<std::pair<Value *, unsigned>> victim;
-  std::tuple<bool, int64_t, bool, int64_t> best;
+  std::tuple<bool, int64_t, unsigned> best;
   for (PhysReg reg : getMembers(reg_class)) {
     if (clobbered(avoid_units, reg))
       continue;
@@ -316,15 +316,17 @@ std::optional<std::pair<Value *, unsigned>> Allocator::displacedLiveIn(EntryLoca
     int64_t value_distance = nextUseDistance(next_uses, v);
     if (value_distance <= distance)
       continue;
-    int64_t order = value_order.lookup(v);
-    std::tuple<bool, int64_t, bool, int64_t> key(value_distance >= FlowInfo::loop_exit_penalty &&
-                                                     clobbered(preferred_units, reg),
-                                                 value_distance, isSavedForFree(v), waitsForReturn(v) ? -order : order);
+    std::tuple<bool, int64_t, unsigned> key(value_distance >= FlowInfo::loop_exit_penalty &&
+                                                clobbered(preferred_units, reg),
+                                            value_distance, value_order.lookup(v));
     if (!victim || key > best) {
       best = key;
       victim = {v, reg};
     }
   }
+  if (!victim || !std::get<0>(best))
+    if (const Unsaved u = cheapestUnsaved(const_cast<Block &>(next_uses.getBlock()), reg_class, avoid_units); u.reg)
+      return std::pair<Value *, unsigned>(nullptr, u.reg);
   return victim;
 }
 
@@ -351,8 +353,6 @@ double Allocator::argumentMemoryCost(Block &b, Value *argument, const FlowCursor
 // its store, unless it has a stack copy, and its restores behind the loop,
 // or the recreation of a constant.
 double Allocator::dormantEvictionCost(Block &b, EntryLocations &state, const FlowCursor &next_uses, Value *v) {
-  if (isSavedForFree(v))
-    return 0.0;
   FlowSummary ahead = next_uses.lookahead(*v);
   if (isRematerializable(v))
     return ahead.use_weight;
@@ -364,7 +364,8 @@ double Allocator::dormantEvictionCost(Block &b, EntryLocations &state, const Flo
 // where that costs less than keeping the argument in memory. The budget of
 // the loop entry leaves no room for another value that is only needed behind
 // the loop, but such a value holds a register already: exchanging the two
-// does not add to the pressure of the loop. Returns the register, or 0.
+// does not add to the pressure of the loop. An unsaved register may cost less.
+// Returns the register, or 0.
 unsigned Allocator::exchangeDormantLiveIn(Block &b, EntryLocations &state, const FlowCursor &next_uses, Value *argument,
                                           unsigned reg_class, const RegUnits &assigned_units) {
   double cost = argumentMemoryCost(b, argument, next_uses);
@@ -392,6 +393,11 @@ unsigned Allocator::exchangeDormantLiveIn(Block &b, EntryLocations &state, const
       victim = v;
       victim_reg = reg;
     }
+  }
+  if (const Unsaved u = cheapestUnsaved(b, reg_class, avoid_units);
+      u.reg && u.cost < cost && (!victim || u.cost <= best.first)) {
+    save(b, u.reg);
+    return u.reg;
   }
   if (!victim)
     return 0;
@@ -498,8 +504,6 @@ void Allocator::exchangeLoopEntryRegisters(Block &b, EntryLocations &state, cons
 void Allocator::yieldRegister(EntryLocations &state, Value *v) {
   if (isRematerializable(v))
     return;
-  if (waitsForReturn(v))
-    noteCallerValueSpill(*current_block, v);
   state.in_memory.insert(v);
   displaced.insert(v);
   stackObject(v);

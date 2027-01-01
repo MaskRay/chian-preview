@@ -39,15 +39,12 @@ struct FlowHint {
 class FlowHints {
   const FlowHint *data = nullptr;
   unsigned num_hints = 0;
-  // Read instead of the register of the hint, unless it is 0.
-  unsigned reg = 0;
   int64_t shift = 0;
 
 public:
   class iterator {
     const FlowHint *h;
     int64_t shift;
-    unsigned reg;
 
   public:
     using iterator_category = std::input_iterator_tag;
@@ -55,31 +52,24 @@ public:
     using difference_type = ptrdiff_t;
     using pointer = const FlowHint *;
     using reference = FlowHint;
-    iterator(const FlowHint *h, int64_t shift, unsigned reg) : h(h), shift(shift), reg(reg) {}
+    iterator(const FlowHint *h, int64_t shift) : h(h), shift(shift) {}
     inline FlowHint operator*() const;
     iterator &operator++() {
       ++h;
       return *this;
     }
-    iterator operator++(int) { return iterator(h++, shift, reg); }
+    iterator operator++(int) { return iterator(h++, shift); }
     bool operator==(const iterator &rhs) const { return h == rhs.h; }
     bool operator!=(const iterator &rhs) const { return h != rhs.h; }
   };
   FlowHints() = default;
   FlowHints(const FlowHint *data, unsigned num_hints, int64_t shift) : data(data), num_hints(num_hints), shift(shift) {}
-  iterator begin() const { return iterator(data, shift, reg); }
-  iterator end() const { return iterator(data + num_hints, shift, reg); }
+  iterator begin() const { return iterator(data, shift); }
+  iterator end() const { return iterator(data + num_hints, shift); }
   bool empty() const { return num_hints == 0; }
   unsigned size() const { return num_hints; }
   // The same hints from a place n positions further up.
   FlowHints shifted(int64_t n) const { return FlowHints(data, num_hints, shift + n); }
-  // At most one hint, for r.
-  FlowHints forRegister(unsigned r) const {
-    assert(num_hints <= 1);
-    FlowHints result = *this;
-    result.reg = r;
-    return result;
-  }
   bool operator==(const FlowHints &rhs) const {
     return num_hints == rhs.num_hints &&
            ((data == rhs.data && shift == rhs.shift) || std::equal(begin(), end(), rhs.begin()));
@@ -110,7 +100,7 @@ struct FlowSummary {
 };
 
 inline FlowHint FlowHints::iterator::operator*() const {
-  return {reg ? reg : h->reg, std::min(h->distance + shift, FlowSummary::never), h->weight};
+  return {h->reg, std::min(h->distance + shift, FlowSummary::never), h->weight};
 }
 
 // The lookahead of a whole function. Within a block it is kept by position
@@ -434,19 +424,9 @@ public:
   std::vector<std::string> check();
 };
 
-// Have the entry of f take, and its exit take back, the caller's value of each
-// of registers that is not an argument or a result, so that allocation knows
-// what it costs to use one.
-void addCallerValues(MIFunction &f, ArrayRef<PhysReg> registers);
-// Copy v, allocated, into reg in front of before.
-using CopyIntoRegister = function_ref<Value &(Operation &before, Value &v, unsigned reg)>;
-// Take out of the allocated f the caller's values, which are the arguments of
-// the entry from num_arguments on, with the code that keeps them. False if
-// something else reads one, which is not to happen.
-bool removeCallerValues(MIFunction &f, unsigned num_arguments, RegAllocTarget &target, CopyIntoRegister copy);
-
 // Give every register value of the scheduled f a register, with the copies,
 // spills and reloads that takes. Critical edges have to be split and the
-// lives of unspillable values repaired.
-void allocateRegisters(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target);
+// lives of unspillable values repaired. The function has to save each of
+// `callee_saved` that it writes, except for those that are arguments or results.
+void allocateRegisters(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target, ArrayRef<PhysReg> callee_saved);
 } // namespace lamvil::mir

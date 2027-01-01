@@ -8,7 +8,7 @@
 //
 // Register allocation: copies, spill slots, what an eviction costs and whom
 // it turns out, preservation of a value across a clobber, and the exchange
-// of a caller's value for one that lives across calls.
+// of an unsaved register for one that lives across calls.
 //
 //===----------------------------------------------------------------------===//
 
@@ -59,9 +59,7 @@ void Allocator::spillValue(RegAllocState &s, Value *original, Operation &before)
   Value *v = s.current.find(original)->second;
   unsigned reg = v->type.reg;
   if (!isRematerializable(original)) {
-    if (waitsForReturn(original))
-      noteCallerValueSpill(s.b, original);
-    else if (!caller_values.empty())
+    if (!callee_saved.empty())
       noteFrameUse(s.b);
     if (!s.in_memory.contains(original)) {
       stackObject(original);
@@ -301,9 +299,8 @@ double Allocator::spillStoreCost(RegAllocState &s, Value *v) {
 // used further away than that go, and only for a work of max_cost at most.
 unsigned Allocator::evictRegister(RegAllocState &s, unsigned reg_class, Operation &before, const SortedValueSet &keep,
                                   const RegUnits &avoid_units, int64_t farther_than, const Loop *l, double max_cost) {
-  Value *victim = nullptr, *waiting = nullptr;
-  unsigned victim_reg = 0, waiting_reg = 0;
-  double waiting_cost = 0.0;
+  Value *victim = nullptr;
+  unsigned victim_reg = 0;
   std::tuple<bool, bool, double, int64_t> victim_key;
   if (!l)
     l = getLoop(s.b);
@@ -317,16 +314,9 @@ unsigned Allocator::evictRegister(RegAllocState &s, unsigned reg_class, Operatio
     bool is_doomed = doomed(s, occupant);
     if (!is_doomed && distance <= farther_than)
       continue;
-    bool waits = waitsForReturn(occupant);
-    double save_cost = waits ? callerValueCost(s, occupant) : 0.0;
-    if (waits && (!waiting || save_cost < waiting_cost)) {
-      waiting = occupant;
-      waiting_reg = reg;
-      waiting_cost = save_cost;
-    }
     bool dormant = l && l->depth > 0 && !reads_before.isReadIn(*occupant, *l) &&
                    !is_contained(demoted_arguments, occupant) && !loops.contains(*l, *occupant->getBlock());
-    double cost = is_doomed ? 0.0 : waits ? save_cost : twoPartCost(s, occupant, distance);
+    double cost = is_doomed ? 0.0 : twoPartCost(s, occupant, distance);
     std::tuple<bool, bool, double, int64_t> key(is_doomed, dormant, -cost, distance);
     if (!victim || key > victim_key) {
       victim = occupant;
@@ -334,13 +324,17 @@ unsigned Allocator::evictRegister(RegAllocState &s, unsigned reg_class, Operatio
       victim_key = key;
     }
   }
+  // A value that is lost anyway goes first. Otherwise take an unsaved register if that is cheaper, also compared with
+  // what turning out values has cost so far.
+  if (!victim || !std::get<0>(victim_key))
+    if (Unsaved u = cheapestUnsaved(s.b, reg_class, avoid_units); u.reg && u.cost <= max_cost) {
+      const bool is_dormant = l && l->depth > 0;
+      if (!victim || std::pair(is_dormant, -u.cost) >= std::pair(std::get<1>(victim_key), std::get<2>(victim_key)) ||
+          paysForSave(s.b, u.reg, spillRestoreCost(s, victim) / 2.0))
+        return saveHere(s, u.reg);
+    }
   if (!victim || (!std::get<0>(victim_key) && spillRestoreCost(s, victim) > max_cost))
     return 0;
-  if (waiting && victim != waiting && !std::get<0>(victim_key) &&
-      paysForCallerValue(s, waiting, spillRestoreCost(s, victim) / 2.0)) {
-    victim = waiting;
-    victim_reg = waiting_reg;
-  }
   // A free register that the victim can stay in is cheaper than its slot.
   unsigned bank = target.getCopyClass(*s.current.find(victim)->second);
   RegUnits avoid = loopLocalClobbers(s, avoidUnits(s, victim));
@@ -353,17 +347,14 @@ unsigned Allocator::evictRegister(RegAllocState &s, unsigned reg_class, Operatio
 
 // What an eviction costs: the store in full, since it is paid once whatever
 // comes next, and the restores per instruction of distance to the next use.
-// The recreation of a constant is divided like a restore. A value that only
-// waits for the return pays for the place where the function saves those. The
-// distance divides without its loop exit penalties.
+// The recreation of a constant is divided like a restore. The distance divides
+// without its loop exit penalties.
 double Allocator::twoPartCost(RegAllocState &s, Value *v, int64_t distance) {
   if (distance < no_next_use)
     distance %= FlowInfo::loop_exit_penalty;
   double divisor = double(std::max<int64_t>(distance, 1));
   if (isRematerializable(v))
     return rematerializationCost(s, v) / divisor;
-  if (waitsForReturn(v))
-    return callerValueCost(s, v);
   FlowSummary ahead = s.next_uses.lookahead(*v);
   return 2.0 * (spillStoreCost(s, v) + ahead.use_weight / divisor);
 }
@@ -376,31 +367,46 @@ static bool usesFrame(const Operation &op) {
   return any_of(props, [](const Property &p) { return p.address.has_address && p.address.address.object; });
 }
 
-// Find the arguments of the entry that nothing reads but the edges into the
-// exit: the caller's values in callee-saved registers. Before allocation, which
-// makes the reads of other arguments read their copies.
-void Allocator::findCallerValues() {
-  for (Value *v : f.getEntry().arguments)
-    if (v->hasUses() &&
-        all_of(v->uses(), [](Operand &use) { return use.getEdge() && use.getEdge()->dest->outs.empty(); }))
-      caller_values.insert(v);
-  if (caller_values.empty())
+// Find the callee-saved registers that cost a save. The function saves those that an operation writes anyway.
+void Allocator::findUnsaved(ArrayRef<PhysReg> registers) {
+  // Nothing to keep in a function that does not return.
+  if (f.getExit().ins.empty())
     return;
+  RegUnits taken;
+  for (const Block *b : {&f.getEntry(), &f.getExit()})
+    for (const Value *v : b->arguments)
+      if (v->type.kind == Constraint::FixedReg)
+        taken |= units(v->type.reg);
+  for (Block *b : f.blocks)
+    for (Operation *op : b->operations) {
+      taken |= operationClobbers(*op);
+      for (const Value *v : op->results)
+        if (v->type.kind == Constraint::FixedReg)
+          taken |= units(v->type.reg);
+    }
+  for (PhysReg reg : registers)
+    if (!clobbered(taken, reg)) {
+      unsaved |= units(reg);
+      callee_saved.push_back(reg);
+    }
+  if (callee_saved.empty())
+    return;
+  unallocatable_units |= unsaved;
   for (Block *b : f.blocks)
     if (any_of(b->operations, [](const Operation *op) { return usesFrame(*op); }))
       noteFrameUse(*b);
 }
 
-// Whether to turn out waiting, a caller's value, rather than a value for which
-// that costs cost. Each time the other value may be the cheaper one, but its
-// register is free only until its next use, and the caller's for good. So
-// once the function has spent as much on others as the store and the reload
-// of the caller's value cost, that one goes.
-bool Allocator::paysForCallerValue(RegAllocState &s, Value *waiting, double cost) {
-  spent_beside_caller += cost;
-  if (spent_beside_caller < callerValueCost(s, waiting))
+// Whether to take an unsaved register rather than to turn out a value for
+// which that costs cost. Each time the value may be the cheaper one, but its
+// register is free only until its next use, and the unsaved one for good. So
+// once the function has spent as much on values as the save costs, take the
+// register.
+bool Allocator::paysForSave(Block &b, unsigned reg, double cost) {
+  spent_beside_saves += cost;
+  if (spent_beside_saves < saveCost(b, reg))
     return false;
-  spent_beside_caller = 0.0;
+  spent_beside_saves = 0.0;
   return true;
 }
 
@@ -470,8 +476,7 @@ double Allocator::spillRestoreCost(RegAllocState &s, Value *v) {
 // value.
 bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before, unsigned preferred,
                             unsigned reg_class) {
-  // The function saves the caller's values in memory.
-  if (isRematerializable(original) || waitsForReturn(original))
+  if (isRematerializable(original))
     return false;
   Value *current = s.current.find(original)->second;
   if (reg_class == no_class)
@@ -481,13 +486,14 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
   // A reload may be in any register, also in one that does not keep all of a vector during a call.
   reg_class = reloadClass(original, reg_class);
   // Dead inputs and unused outputs may have been freed already.
-  RegUnits forbidden = unallocatable_units | operationClobbers(before);
+  RegUnits forbidden_by_op = operationClobbers(before);
   for (Operand *o : before.operands)
     if (unsigned reg = o->get()->type.assignedReg())
-      forbidden |= units(reg);
+      forbidden_by_op |= units(reg);
   for (Value *result : before.results)
     if (unsigned reg = result->type.assignedReg())
-      forbidden |= units(reg);
+      forbidden_by_op |= units(reg);
+  const RegUnits forbidden = forbidden_by_op | unallocatable_units;
   unsigned reg;
   if (preferred) {
     reg = preferred;
@@ -498,7 +504,7 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
     reg = availableFromClass(forbidden | s.assigned_units, reg_class, avoid_units);
     // A register that a call ahead overwrites would take another copy.
     if (reg ? clobbered(avoid_units, reg) && calls_ahead.contains(&s.b) : before.hasTrait(Trait::Call))
-      if (unsigned saved = exchangeEntryValue(s, before, reg_class, forbidden | (reg ? avoid_units : RegUnits()), [&] {
+      if (unsigned saved = takeUnsaved(s, reg_class, forbidden_by_op | (reg ? avoid_units : RegUnits()), [&] {
             return spillStoreCost(s, original) + laterReloads(s, original, before) - weight(s.b);
           }))
         reg = saved;
@@ -519,35 +525,16 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
   return true;
 }
 
-// A register of Class that calls preserve, made by spilling the caller's value
-// that waits in it for the return, if the store of that and its restore on the
-// way out cost no more than what a value saves that lives there: its own store
-// and a reload after each call that it is read after. The cheapest register
-// goes. Most calls find none, and get_benefit is slow.
-unsigned Allocator::exchangeEntryValue(RegAllocState &s, Operation &before, unsigned reg_class,
-                                       const RegUnits &forbidden, function_ref<double()> get_benefit) {
-  Value *cheapest = nullptr;
-  double least = HUGE_VAL;
-  unsigned result = 0;
-  for (PhysReg reg : getMembers(reg_class)) {
-    if (clobbered(forbidden, reg))
-      continue;
-    Value *victim = registerOccupant(s, reg);
-    if (!victim || !waitsForReturn(victim))
-      continue;
-    if (!available(s.assigned_units & ~units(s.getRegister(victim)), reg))
-      continue;
-    double cost = callerValueCost(s, victim);
-    if (cost < least) {
-      least = cost;
-      cheapest = victim;
-      result = reg;
-    }
-  }
-  if (!cheapest || least > get_benefit())
+// An unsaved register of Class, if its store and its restore on the way out
+// cost no more than what a value saves that lives there: its own store and a
+// reload after each call that it is read after. The cheapest register goes.
+// Most calls find none, and get_benefit is slow.
+unsigned Allocator::takeUnsaved(RegAllocState &s, unsigned reg_class, const RegUnits &forbidden,
+                                function_ref<double()> get_benefit) {
+  const Unsaved u = cheapestUnsaved(s.b, reg_class, forbidden);
+  if (!u.reg || u.cost > get_benefit())
     return 0;
-  spillValue(s, cheapest, before);
-  return result;
+  return saveHere(s, u.reg);
 }
 
 // Where code that is to run once for b goes: in front of every loop.
@@ -562,28 +549,48 @@ Block &Allocator::aboveLoops(Block &b) {
   return above ? *above->getBlock() : *header;
 }
 
-void Allocator::noteCallerValueSpill(Block &b, Value *v) {
-  saves |= saveOf(v);
+// Have the function save the unsaved register reg, which a value of b is to take.
+void Allocator::save(Block &b, unsigned reg) {
+  saves |= saveOf(reg);
+  unsaved &= ~units(reg);
+  unallocatable_units &= ~units(reg);
   noteFrameUse(b);
 }
 
-// The function saves the caller's values where it sets up its frame.
+// Have the function save the unsaved register reg, and make it free in the block of s. Returns reg.
+unsigned Allocator::saveHere(RegAllocState &s, unsigned reg) {
+  save(s.b, reg);
+  s.assigned_units &= ~units(reg);
+  return reg;
+}
+
+// The function saves registers where it sets up its frame.
 void Allocator::noteFrameUse(Block &b) {
   save_region = &aboveLoops(save_region ? *dominators.findNearestCommonDominator(save_region, &b) : b);
 }
 
-// What turning out the caller's value v here costs: its store and its reload.
+// What taking the unsaved register reg in b costs: its store and its reload.
 // The function saves all of them in one place, so if that
 // has to move up for this one, the others cost more as well.
 // A push and a pop count less than two accesses to a slot: they are shorter.
-double Allocator::callerValueCost(RegAllocState &s, Value *v) {
-  Block &region = aboveLoops(save_region ? *dominators.findNearestCommonDominator(save_region, &s.b) : s.b);
+double Allocator::saveCost(Block &b, unsigned reg) {
+  Block &region = aboveLoops(save_region ? *dominators.findNearestCommonDominator(save_region, &b) : b);
   double cost = 0.0;
   if (save_region)
     cost = std::popcount(saves) * (weight(region) - weight(*save_region));
-  if (!isSavedForFree(v))
+  if (!(saves & saveOf(reg)))
     cost += weight(region);
   return 1.4 * std::max(0.0, cost);
+}
+
+// The unsaved register of Class outside avoid_units that costs least to take in b. Its number is 0 if there is none.
+Allocator::Unsaved Allocator::cheapestUnsaved(Block &b, unsigned reg_class, const RegUnits &avoid_units) {
+  Unsaved best;
+  for (PhysReg reg : callee_saved)
+    if (clobbered(unsaved, reg) && contains(reg_class, reg) && !clobbered(avoid_units, reg))
+      if (const double cost = saveCost(b, reg); cost < best.cost)
+        best = {reg, cost};
+  return best;
 }
 
 // What reloads of v cost from op on, which is a call or defines v, if v is only

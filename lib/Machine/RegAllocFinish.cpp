@@ -123,7 +123,7 @@ Allocator::Allocator(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target)
       loops(cfg.loops), probabilities(cfg.probabilities), frequencies(cfg.frequencies),
       unallocatable_units(target.unallocatable), unallocatable_modeled(target.unallocatable_modeled) {}
 
-void Allocator::run() {
+void Allocator::run(ArrayRef<PhysReg> callee_saved) {
   assert(f.hasProperty(FunctionProperty::Scheduled));
   live = std::make_unique<Liveness>(f);
   std::optional<RegisterPressure> pressure;
@@ -144,7 +144,7 @@ void Allocator::run() {
   exit_states.reset(f.getNumBlockNumbers());
   prepareLoopCosts(pressure ? &*pressure : nullptr);
   findCalls();
-  findCallerValues();
+  findUnsaved(callee_saved);
   coalesceSpillSlots();
 
   Vec<BlockEdge *> edges;
@@ -197,8 +197,8 @@ void Allocator::run() {
     removeDeadCode(f);
 }
 
-void allocateRegisters(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target) {
-  Allocator(f, cfg, target).run();
+void allocateRegisters(MIFunction &f, const CFGInfo &cfg, RegAllocTarget &target, ArrayRef<PhysReg> callee_saved) {
+  Allocator(f, cfg, target).run(callee_saved);
   f.alloc.temp.reset();
 }
 } // namespace lamvil::mir

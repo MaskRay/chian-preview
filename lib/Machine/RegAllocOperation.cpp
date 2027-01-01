@@ -514,11 +514,9 @@ void Allocator::assignResults(RegAllocState &s, Operation &op, ArrayRef<Value *>
           reg = availableFromClass(s.assigned_units | homes, type.reg_class, avoid_units);
         if (reg && clobbered(avoid_units, reg))
           reg = 0;
-        // A copy each round costs more than to save one of the caller's
-        // values.
+        // A copy each round costs more than to save a register.
         if (!reg)
-          reg = exchangeEntryValue(s, op, type.reg_class, unallocatable_units | avoid_units | homes,
-                                   [&] { return weight(s.b); });
+          reg = takeUnsaved(s, type.reg_class, avoid_units | homes, [&] { return weight(s.b); });
       }
       if (!reg)
         reg = reuse(RegUnits());
