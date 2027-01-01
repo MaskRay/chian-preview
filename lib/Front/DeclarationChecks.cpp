@@ -628,8 +628,7 @@ bool Declarations::checkTypedef(const Cx &cx, Alias &a) {
   if (!o || (is_cxx && ((o->is_templated && !o->is_local) || a.type->is_dependent || u.diags.sources.isSystem(a.loc))))
     return true;
   Class *const c = a.scope && a.scope->kind == DeclScope::Class ? as<Class>(a.scope->owner) : nullptr;
-  const Decl *const d =
-      u.lookup.entityOf(cx, const_cast<Symbol &>(targetOf(*o)), &targetOf(*o) == o ? c : o->target_class());
+  const Decl *const d = u.lookup.entityOf(cx, const_cast<Symbol &>(targetOf(*o)), classOfTarget(o, c));
   if (!d || (d->kind == DeclKind::Typedef && !typed(const_cast<Alias &>(as<Alias>(*d)))) || !d->type ||
       u.overloading.isSame(a.type, d->type) || d->type->is_dependent || isVariablyModified(a.type)) {
     if (is_member && d && d->kind == DeclKind::Typedef && d->type && !d->type->is_dependent)

@@ -520,7 +520,10 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
       as<ClassTree>(target->scope->owner)->has_hidden_member = true;
     const bool is_type = target->kind == SymbolKind::Class || target->kind == SymbolKind::Enum || namesType(target);
     Symbol::Rare &rare = s->ownRare(arena);
-    rare.target = is_type || !n->symbol->prev ? target : n->symbol, rare.target_class = n->in();
+    if (is_type || !n->symbol->prev)
+      rare.target = target, rare.target_class = classOfTarget(n->symbol, n->in());
+    else
+      rare.target = n->symbol, rare.target_class = n->in();
     s->is_templated = n->mask & ~UsesFrame;
     if (!trial_depth && target && !checkConflicts(*s, word))
       return !is_failed;

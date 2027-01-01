@@ -681,7 +681,7 @@ std::string Parser::ambiguity(const Identifier &name, const Found &found) {
 bool Parser::checkConflicts(Symbol &s, const Token *at) {
   auto fail_for = [&](Symbol &old, std::string message) {
     Symbol::Rare &rare = s.ownRare(arena);
-    rare.target = targetOf(&old), rare.target_class = old.target_class();
+    rare.target = targetOf(&old), rare.target_class = classOfTarget(&old, nullptr);
     return complain(at, std::move(message)), false;
   };
   auto scope_of = [](const Symbol &u) {

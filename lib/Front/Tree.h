@@ -186,6 +186,13 @@ inline Symbol *targetOf(Symbol *s) {
   return s;
 }
 
+// The class that has targetOf(s), or null if that is no class member. `in`: the class that has `s`.
+inline Class *classOfTarget(const Symbol *s, Class *in) {
+  for (; s && s->kind == SymbolKind::Using && s->target(); s = s->target())
+    in = s->target_class();
+  return in;
+}
+
 // A growing array in an Arena, which runs no destructors.
 template <class T> class ArenaList {
   T *data = nullptr;

@@ -221,3 +221,32 @@ template <class T> struct C : T {
 namespace N { struct N {}; }
 using typename N::N;
 } // namespace typename_using
+
+// A using-declaration can name another one, whose target is a member of an instance.
+namespace using_of_using {
+template <class T> struct A {
+  struct c { T i; };
+  using t = T;
+  template <class U> struct p { T t; U u; };
+  enum { e = sizeof(T) };
+  static constexpr int s = sizeof(T);
+  T f;
+  static T g(T);
+};
+struct B : A<int> {
+  using A<int>::c; using A<int>::t; using A<int>::p; using A<int>::e; using A<int>::s; using A<int>::f; using A<int>::g;
+};
+struct C : B {
+  using B::c; using B::t; using B::p; using B::e; using B::s; using B::f; using B::g;
+  t i;
+};
+template <class T> struct D : C {
+  using C::c; using C::e;
+  c i;
+  int h() { return e; }
+};
+static_assert(sizeof(C::c) == 4 && sizeof(C::t) == 4 && sizeof(C::p<int>) == 8 && C::e == 4 && C::s == 4 &&
+              sizeof(C::f) == 4 && sizeof(C::g(1)) == 4 && sizeof(C().i) == 4);
+static_assert(sizeof(typename D<char>::c) == 4 && sizeof(D<char>().i) == 4 && D<char>::e == 4);
+int i = D<char>().h();
+} // namespace using_of_using

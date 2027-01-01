@@ -717,7 +717,10 @@ Symbol *Parser::importIn(Class &c, Symbol *s) {
     return s;
   auto *known = u.arena.create<Symbol>(*s);
   Symbol::Rare &rare = known->ownRare(u.arena);
-  rare.target = target.symbol->prev && !namesType(target) ? target : targetOf(target), rare.target_class = target.in;
+  if (target.symbol->prev && !namesType(target))
+    rare.target = target, rare.target_class = target.in;
+  else
+    rare.target = targetOf(target), rare.target_class = classOfTarget(target, target.in);
   return known;
 }
 
