@@ -2178,6 +2178,23 @@ constexpr char *p = &s[9].a;
 static_assert(__builtin_object_size(p, 0) == 40);
 } // namespace object_sizes_in_constants
 #endif
+// The arms behind __builtin_constant_p are folded, so that they can have a reinterpret_cast.
+namespace folded_arms {
+#define FOLD(x) (__builtin_constant_p(x) ? (x) : (x))
+struct S { int a, b; };
+constexpr S s{};
+static_assert(FOLD((char *)&s.b - (char *)&s) == 4, "");
+struct F { constexpr int operator()(int i) const { return i + 1; } };
+constexpr int k = 0;
+template <class T> constexpr const T &from() { return FOLD(reinterpret_cast<const T &>(k)); }
+constexpr const F &f = from<F>();
+int t() { return f(3); }
+// Only the arm is: what follows it still has to be a constant expression.
+template <class T, int = (FOLD((int)(long)(char *)7), (int)(long)(char *)sizeof(T))> constexpr int g(int) { return 1; }
+template <class T> constexpr int g(long) { return 2; }
+static_assert(g<int>(0) == 2, "");
+}
+
 // Bit-fields that share bytes with a mutable one are constants.
 namespace beside_mutable_bit_fields {
 struct S { int a : 3 = 2; mutable int m : 4 = 1; int b : 5 = 7; };
@@ -2280,5 +2297,6 @@ int main() {
   CHECK(unused_immediate_invocations::t() == 23);
   CHECK(placeholders_in_anonymous_unions::t() == 73);
   CHECK(lists_of_new_in_parentheses::t() == 35);
+  CHECK(folded_arms::t() == 4);
   return fails;
 }

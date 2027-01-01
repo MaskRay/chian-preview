@@ -85,6 +85,22 @@ bool Interpreter::condition(NodeId id, bool &out) {
   return scalar(id, v) && isTrue(v, n.type, out, n.loc);
 }
 
+// Evaluates the condition of a Conditional and calls `fn` with the chosen arm.
+template <class Fn> bool Interpreter::conditional(const Node &n, Fn fn) {
+  const NodeId a = n.b, b = n.c;
+  const bool is_folded = n.extra && !is_gnu_folding;
+  bool is_true;
+  if (!condition(n.a, is_true))
+    return false;
+  if (!is_folded)
+    return fn(is_true ? a : b);
+  const bool was_beyond_rules = is_beyond_rules;
+  is_gnu_folding = true;
+  const bool is_known = fn(is_true ? a : b);
+  is_gnu_folding = false, is_beyond_rules = was_beyond_rules;
+  return is_known;
+}
+
 //===----------------------------------------------------------------------===//
 // Objects
 //===----------------------------------------------------------------------===//
@@ -265,8 +281,7 @@ bool Interpreter::place(NodeId id, Place &out) {
   case NodeKind::Conditional: {
     if (!n.isLValue())
       return aggregate(id, out);
-    bool is_true;
-    return condition(n.a, is_true) && place(is_true ? n.b : n.c, out);
+    return conditional(n, [&](NodeId arm) { return place(arm, out); });
   }
   case NodeKind::Update: {
     ConstantValue v;
@@ -386,10 +401,8 @@ bool Interpreter::initialize(const Place &to, NodeId id) {
     return discard(n.a) && initialize(to, n.b);
   case NodeKind::StatementExpr:
     return statementExpression(n, [&](NodeId e) { return initialize(to, e); });
-  case NodeKind::Conditional: {
-    bool is_true;
-    return condition(n.a, is_true) && initialize(to, is_true ? n.b : n.c);
-  }
+  case NodeKind::Conditional:
+    return conditional(n, [&](NodeId arm) { return initialize(to, arm); });
   case NodeKind::Load:
   case NodeKind::Member:
   case NodeKind::CompoundLiteral:
@@ -1126,13 +1139,10 @@ bool Interpreter::scalarByRules(NodeId id, ConstantValue &out) {
     out = {.kind = ConstantValue::Complex, .bits = a.bits, .imaginary = b.bits};
     return true;
   }
-  case NodeKind::Conditional: {
-    bool is_true;
-    if (!condition(n.a, is_true))
-      return false;
-    const NodeId arm = is_true ? n.b : n.c;
-    return typeOf(arm)->isVoid() ? discard(arm) && fail(n.loc, "no value") : scalar(arm, out);
-  }
+  case NodeKind::Conditional:
+    return conditional(n, [&](NodeId arm) {
+      return typeOf(arm)->isVoid() ? discard(arm) && fail(n.loc, "no value") : scalar(arm, out);
+    });
   case NodeKind::ConditionalOrValue: {
     ConstantValue v;
     bool is_true;
@@ -1212,10 +1222,8 @@ bool Interpreter::discard(NodeId id) {
     break;
   case NodeKind::Comma:
     return discard(n.a) && discard(n.b);
-  case NodeKind::Conditional: {
-    bool is_true;
-    return condition(n.a, is_true) && discard(is_true ? n.b : n.c);
-  }
+  case NodeKind::Conditional:
+    return conditional(n, [&](NodeId arm) { return discard(arm); });
   case NodeKind::StatementExpr:
     return statementExpression(n, [&](NodeId e) { return discard(e); });
   case NodeKind::Call:

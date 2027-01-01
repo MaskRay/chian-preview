@@ -237,6 +237,7 @@ private:
   bool libraryCall(Builtin id, const Node &n, ConstantValue &out);
   bool newObject(const Node &n, ConstantValue &out);
   bool deleteObject(const Node &n);
+  template <class Fn> bool conditional(const Node &n, Fn fn);
   template <class Fn> bool fullExpression(const Node &n, Fn fn);
   template <class Fn> bool statementExpression(const Node &n, Fn fn);
 

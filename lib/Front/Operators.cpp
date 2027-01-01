@@ -1790,7 +1790,7 @@ Var *Operators::keepAddress(const Cx &cx, NodeId object, NodeId &store, SourceLo
   return v;
 }
 
-NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc) {
+NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc, bool is_folded) {
   if (c == Bad || anyBad(a, b))
     return Bad;
   if (cx.typeOf(c)->isVector())
@@ -1806,12 +1806,13 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     // Whether the other one names an object depends on what reads the value: Nodes::rvalue.
     if (u.nodes.isIntConst(cx, c) && (!type->isRecord() || flags) && (!flags || cx.state->named_constants.empty()))
       // One that throws has no value of the type.
-      if (const NodeId chosen = cx.node(c).int_value ? a : b; type->isVoid() || !cx.typeOf(chosen)->isVoid()) {
+      if (const NodeId chosen = cx.node(c).int_value ? a : b;
+          (type->isVoid() || !cx.typeOf(chosen)->isVoid()) && (!is_folded || u.nodes.isIntConst(cx, chosen))) {
         cx.node(chosen).flags |= Node::Paren;
         return chosen;
       }
     NodeId r = u.nodes.add(cx, NodeKind::Conditional, type, loc, c, a, b);
-    cx.node(r).flags = flags;
+    cx.node(r).flags = flags, cx.node(r).extra = is_folded;
     return r;
   };
   QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
@@ -1922,7 +1923,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
   if (ta->isRecord() || tb->isRecord()) {
     if (!u.overloading.isSame(ta, tb)) {
       if (u.overloading.convertConditional(cx, a, b, loc))
-        return conditionalCXX(cx, c, a, b, loc);
+        return conditionalCXX(cx, c, a, b, loc, is_folded);
       if (cx.failed())
         return Bad;
       return cx.fail(loc, "incompatible operand types ('" + u.print(ta) + "' and '" + u.print(tb) + "')");

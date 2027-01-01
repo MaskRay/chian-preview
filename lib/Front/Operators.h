@@ -212,7 +212,8 @@ struct Operators : Part {
   // A variable that `store` sets to the address of `object`, for expressions that name the object several times. Null
   // after an error.
   Var *keepAddress(const Cx &cx, NodeId object, NodeId &store, SourceLoc loc);
-  NodeId conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc);
+  // `is_folded`: constant expressions fold the chosen operand, as in GNU C++ behind __builtin_constant_p.
+  NodeId conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc loc, bool is_folded = false);
 
   // Operators.cpp: <=> and comparisons with "= default"
   // A class of <compare>; null after an error.

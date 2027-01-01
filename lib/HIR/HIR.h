@@ -67,6 +67,7 @@ enum class NodeKind : uint8_t {
   PointerDiff,
   LogicalAnd,
   LogicalOr,
+  // extra: 1 if constant expressions fold the chosen arm: __builtin_constant_p(x) ? x : 0.
   Conditional,
   // a ?: b. c: Opaque for the value of a, d: it as a condition.
   ConditionalOrValue,

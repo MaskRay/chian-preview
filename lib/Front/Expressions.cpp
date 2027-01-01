@@ -76,6 +76,15 @@ bool Expressions::checkOperands(const Cx &outer, const ExprTree &e) {
   return result;
 }
 
+// Whether the expression is a call of __builtin_constant_p.
+static bool isConstantP(const ExprTree &e) {
+  const ExprTree *call = &e;
+  while (call->kind == ExprKind::Paren)
+    call = call->a();
+  return call->kind == ExprKind::Call && call->a()->kind == ExprKind::Name && call->a()->name->id &&
+         Builtin(call->a()->name->id->builtin) == Builtin::constant_p;
+}
+
 NodeId Expressions::check(const Cx &cx, const ExprTree &e) {
   const SourceLoc loc = cx.loc(e.extent);
   if (isDependent(cx, e.mask))
@@ -145,7 +154,7 @@ NodeId Expressions::check(const Cx &cx, const ExprTree &e) {
     if (!e.b())
       return u.operators.conditionalOrObject(cx, c, check(cx, *e.c), loc);
     const NodeId a = check(cx, *e.b());
-    return a == Bad ? Bad : u.operators.conditionalCXX(cx, c, a, check(cx, *e.c), loc);
+    return a == Bad ? Bad : u.operators.conditionalCXX(cx, c, a, check(cx, *e.c), loc, isConstantP(*e.a()));
   }
   case ExprKind::Call: {
     // A destructor is called by its name alone.
