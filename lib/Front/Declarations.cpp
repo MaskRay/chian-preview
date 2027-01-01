@@ -3004,6 +3004,8 @@ void Declarations::defineC(Var &v, const VariableTree &t) {
     v.is_defined = true;
     // In C23, "thread_local int i;" is a definition.
     v.is_tentative = v.tls == TLSKind::None || !u.since(LangOptions::C23);
+    if (!v.is_tentative && v.type->isArray() && v.type->is_unbounded)
+      return u.loud.report(v.loc, "definition of variable with array type needs an explicit size or an initializer");
     u.addDefinition(v);
   } else if (v.tls != TLSKind::None && u.since(LangOptions::C23)) {
     fail_again();

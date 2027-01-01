@@ -20,6 +20,7 @@ thread_local int defined_once;
 extern thread_local int defined_once;
 thread_local int defined_twice;
 thread_local int defined_twice; // expected-error {{redefinition of 'defined_twice'}}
+thread_local int without_size[]; // expected-error {{needs an explicit size or an initializer}}
 
 // An array is qualified as its elements are.
 _Static_assert(_Generic(1 ? (const int (*)[3])&i : (void *)&i, const void *: 1));

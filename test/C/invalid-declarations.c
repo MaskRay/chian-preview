@@ -79,3 +79,8 @@ void repeated(int n) {
 // Only a "gnu_inline" definition can be replaced.
 inline int twice(void) { return 1; }
 int twice(void) { return 2; } // expected-error {{redefinition of 'twice'}}
+
+void weak_in_block(void) {
+  extern __attribute__((weak)) int global;
+  __attribute__((weak)) int local; // expected-error {{weak declaration cannot have internal linkage}}
+}

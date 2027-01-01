@@ -2179,6 +2179,9 @@ Var *Statements::declareVariable(const Cx &cx, VariableTree &t) {
   if (attrs.is_weakref)
     return cx.fail(loc, "weakref declaration of '" + std::string(t.name->name) + "' must be in a global context"),
            nullptr;
+  // In C++, a static variable of an inline function has a symbol.
+  if (attrs.weak && !(is_static && u.options.lang.isCXX()))
+    return cx.fail(loc, "weak declaration cannot have internal linkage"), nullptr;
   if (!t.asm_name().empty())
     v->attrs.ownRare(u.arena).asm_name = t.asm_name();
   // Several "_" in a block have no name that is of use.
