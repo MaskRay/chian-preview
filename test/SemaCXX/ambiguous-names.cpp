@@ -197,3 +197,15 @@ void h() {
   d.e = 1; // expected-error {{member 'e' found in multiple base classes of different types}}
 }
 } // namespace same_class_in_two_virtual_bases
+
+// d.B::i converts d to B, which is ambiguous, although there is only one A::i.
+namespace ambiguous_class_in_front_of_the_name {
+struct A { int i; static int s; void f(); };
+struct B : virtual A {};
+struct C : B {};
+struct D : B, C {
+  void g() { B::f(); } // expected-error {{ambiguous conversion from derived class}}
+};
+int h(D &d) { return d.i + d.A::i + d.B::s; }
+int k(D &d) { return d.B::i; } // expected-error {{ambiguous conversion from derived class}}
+} // namespace ambiguous_class_in_front_of_the_name

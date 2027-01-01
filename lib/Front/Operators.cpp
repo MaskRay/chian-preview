@@ -898,9 +898,13 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     if (whole == Bad || !is_qualified || !o.naming || !ownerOf(member))
       return whole;
     const Record &from = *cx.typeOf(whole)->record, &named = *o.naming;
-    SmallVector<uint32_t> path;
-    const bool is_ambiguous =
-        &named != &from && isDerivedFrom(from, named) && findBasePath(from, *namedOwnerOf(member), path) > 1;
+    auto is_ambiguous_base = [&](const Record &base) {
+      SmallVector<uint32_t> path;
+      return findBasePath(from, base, path) > 1;
+    };
+    // The class in front of the name must be one subobject, even if the member is in a virtual base of it.
+    const bool is_ambiguous = &named != &from && isDerivedFrom(from, named) &&
+                              (is_ambiguous_base(*namedOwnerOf(member)) || is_ambiguous_base(named));
     if (!is_ambiguous)
       return whole;
     // make().B::m()
