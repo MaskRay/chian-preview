@@ -1,4 +1,5 @@
 // RUN: %S/Inputs/verify.py %s -std=c++20
+// RUN: not lamvil++ -fno-clang -std=c++20 -ferror-limit=0 -DLAMVIL_ONLY -c %s -o /dev/null 2>&1 | FileCheck %s
 // Conversion functions: access, using-declarations, explicit calls.
 namespace access {
 struct P0 {
@@ -632,3 +633,25 @@ void test(const Movable &m, Source s) {
   extend(s);
 }
 } // namespace copies_of_results
+
+#ifdef LAMVIL_ONLY
+// [dcl.init.ref]/5.4.1: if an rvalue reference can bind to no result, all functions compete for the temporary. g++ refuses
+// both initializations, too. clang accepts them, as it leaves out the functions that return a reference.
+namespace temporaries_of_rvalue_references {
+struct Ambiguous {
+  operator double &&() const;
+  operator long() const;
+};
+struct LValue {
+  operator double &() const;
+  operator int() const;
+};
+void f(Ambiguous a, LValue l) {
+  // CHECK: :[[@LINE+1]]:{{.*}} error: reference initialization of type 'int &&' {{.*}} is ambiguous
+  int &&r = a;
+  // The best function gives an lvalue of the type itself, which an rvalue reference does not bind to.
+  // CHECK: :[[@LINE+1]]:{{.*}} error: no viable conversion from {{.*}} to 'double'
+  double &&d = l;
+}
+} // namespace temporaries_of_rvalue_references
+#endif

@@ -312,7 +312,7 @@ void test() {
   Explicit e;
   int &&copied = c;
   i = 5;
-  printf("%d %d %d ", f(v), g(static_cast<Value &&>(v)), static_cast<const int &>(v));
+  printf("%d %d ", f(v), static_cast<const int &>(v));
   printf("%d %d %d ", f(r), g(static_cast<Reference &&>(r)), f(b));
   printf("%d %d %d\n", copied, static_cast<const int &>(e), static_cast<int &&>(e));
 }

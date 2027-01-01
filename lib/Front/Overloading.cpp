@@ -636,6 +636,9 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
   };
   if (!to->isReference())
     add_constructors(with_explicit);
+  // Whether an rvalue reference to a number or pointer is initialized. By [dcl.init.ref]/5.4 it binds to a temporary if
+  // no function gives an rvalue that it can bind to. Functions that return lvalues compete for the temporary, too.
+  const bool is_rvalue = to->kind == TypeKind::RValueReference && !is_for_const && target->isScalar();
   // Whether a function gives an lvalue of the type or a const object, which an rvalue reference does not bind to.
   bool is_left_out = false;
   if (n.type->isRecord() && u.decls.complete(as<Class>(*n.type->record))) {
@@ -668,20 +671,19 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
           !(isSimilar(value, target) && addsQualifiers(value.unqualified(), target.with(QualType::Const))))
         continue;
       Candidate c{.function = f};
-      const bool is_bound = to->isReference() && isReferenceCompatible(target, value);
+      const bool is_bound =
+          to->isReference() && isReferenceCompatible(target, value) && !(is_rvalue && type->isLValueReference());
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        // [dcl.init.ref]/5: a reference that the function returns must bind directly to an rvalue reference, without an
-        // lvalue-to-rvalue conversion. Array-to-pointer and function-to-pointer conversions are allowed.
-        const bool is_read = !is_bound && type->isReference() && !is_for_const;
         const bool is_pointer = value->isFunction() || (value->isArray() && target->isPointer());
-        if (to->isLValueReference() ? !gives_lvalue : (gives_lvalue || is_read) && !is_pointer) {
+        if (to->isLValueReference() ? !gives_lvalue : gives_lvalue && !is_pointer && !is_rvalue) {
           is_left_out |= isReferenceRelated(target, value);
           continue;
         }
         // As in clang, those for a temporary with a converted value compete with the others.
-        if (!is_bound && (!target->isScalar() || (type->isReference() && isReferenceRelated(target, value)) ||
-                          (to->isLValueReference() && topQuals(target) != QualType::Const))) {
+        if (!is_bound &&
+            (!target->isScalar() || (type->isReference() && isReferenceRelated(target, value) && !is_rvalue) ||
+             (to->isLValueReference() && topQuals(target) != QualType::Const))) {
           is_left_out |= target->isRecord() && isReferenceRelated(target, value);
           continue;
         }
@@ -710,6 +712,18 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       candidates.push_back(std::move(c));
     }
   }
+  // [over.match.ref]: if the reference can bind to what a function gives, functions for a temporary are no candidates.
+  // Two kinds of them still compete, as in clang and g++: those that return an array for a pointer, and those that
+  // return a value if no function returns an rvalue reference to bind to.
+  auto binds = [](const Candidate &c) { return c.result.is_reference; };
+  if (is_rvalue && std::ranges::any_of(candidates, binds)) {
+    const bool has_reference = std::ranges::any_of(
+        candidates, [&](const Candidate &c) { return binds(c) && c.function->type.element()->isReference(); });
+    erase_if(candidates, [&](const Candidate &c) {
+      const QualType type = c.function->type.element();
+      return !binds(c) && (type->isReference() ? !type.element()->isArray() : has_reference);
+    });
+  }
   if (candidates.empty() && !is_left_out)
     return result;
   // They also compete with functions for the temporary that a reference binds to.
@@ -719,6 +733,11 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
     return result;
   bool is_ambiguous = false;
   const Candidate *best = bestCandidate(candidates, is_ambiguous);
+  // [dcl.init.ref]/5.4: an rvalue reference does not bind to a copy of an lvalue of its type.
+  if (best && is_rvalue)
+    if (const QualType type = best->function->type.element();
+        type->isReference() && !best->result.is_reference && isReferenceRelated(target, type.element()))
+      return result;
   result.kind = Conversion::User;
   result.is_ambiguous = !best;
   if (best) {
