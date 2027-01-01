@@ -637,19 +637,18 @@ bool Operators::mayUseMember(const Cx &cx, const Record &r, const Decl &d, const
     access = access.value_or(&d == &owner ? Access::Public : memberWithAccess(d).access);
     return *access == Access::Public || mayAccess(cx, r, *access, object);
   }
+  bool is_usable_in_base = false;
   for (const BaseClass &b : r.bases) {
     if (b.record != &owner && !isDerivedFrom(*b.record, owner))
       continue;
     std::optional<Access> inner;
-    if (mayUseMember(cx, *b.record, d, owner, object, inner) &&
-        (b.access == Access::Public || mayAccess(cx, r, b.access, object)))
-      return true;
+    is_usable_in_base |= mayUseMember(cx, *b.record, d, owner, object, inner) &&
+                         (b.access == Access::Public || mayAccess(cx, r, b.access, object));
+    // [class.paths]: the path that gives most access decides.
     if (inner && *inner != Access::Private)
-      access = std::max(b.access, *inner);
-    if (access && *access != Access::Public && mayAccess(cx, r, *access, object))
-      return true;
+      access = std::min(access.value_or(Access::Private), std::max(b.access, *inner));
   }
-  return false;
+  return is_usable_in_base || (access && (*access == Access::Public || mayAccess(cx, r, *access, object)));
 }
 
 std::string Operators::nameOf(const Decl &d) {

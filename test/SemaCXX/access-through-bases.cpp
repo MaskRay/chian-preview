@@ -272,3 +272,28 @@ class C : B {
 };
 int A::f() { return static_cast<C *>(static_cast<void *>(this))->i; }
 } // namespace elaborated
+
+// A friend of D names a member that is public in A and protected in C.
+namespace protected_base_of_base {
+struct A { int a; static int s; };
+struct B : A {};
+struct C : protected B {};
+class D : public C { friend int f(D &); };
+int f(D &d) { return d.a + D::s; }
+int g(D &d) { return d.a; } // expected-error {{'a' is a protected member of}}
+} // namespace protected_base_of_base
+
+// [class.paths]: the path that gives most access decides, in any order of the bases.
+namespace several_paths {
+struct A { int a; };
+struct B : virtual A {};
+struct C1 : protected B, private virtual A {};
+struct C2 : private virtual A, protected B {};
+struct C3 : private B, private virtual A {};
+class D1 : public C1 { friend int f(D1 &); };
+class D2 : public C2 { friend int f(D2 &); };
+class D3 : public C3 { friend int f(D3 &); };
+int f(D1 &d) { return d.a; }
+int f(D2 &d) { return d.a; }
+int f(D3 &d) { return d.a; } // expected-error {{'a' is a private member of}}
+} // namespace several_paths
