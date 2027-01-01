@@ -139,8 +139,12 @@ static Class *createClass(Unit &u, const Cx &cx, ClassTree &t, const Env *env, D
     const Fn *f = cx.state ? cx.function() : nullptr;
     c->is_local = true, c->function = f;
     // Its members can name constants of the function.
-    if (f)
+    if (f) {
       cx.function()->keeps_body = true;
+      // A local class or closure type can be in the name of another entity, as a template argument or a parameter type.
+      // That name has the clauses of this function, but lowering only prepares the functions around the named entity.
+      u.encoding.constraintsOf(*f);
+    }
     c->members.parent = !f ? &u.global_names : f->parent ? &f->parent->members : f->scope;
     if (!t.is_lambda)
       c->local_number = u.emission.nextLocalNumber(f, t.name ? t.name : u.lookup.special("{unnamed}"));
@@ -184,6 +188,9 @@ static EnumDecl *createEnum(Unit &u, const Cx &cx, EnumTree &t, const Env *env, 
   } else {
     const Fn *f = cx.state ? cx.function() : nullptr;
     e->function = f;
+    // As for local classes.
+    if (f)
+      u.encoding.constraintsOf(*f);
     e->members.parent = !f ? &u.global_names : f->parent ? &f->parent->members : f->scope;
     e->local_number = u.emission.nextLocalNumber(f, t.name ? t.name : u.lookup.special("{unnamed}"));
   }

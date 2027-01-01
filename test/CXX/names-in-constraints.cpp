@@ -206,6 +206,33 @@ int test() {
   return f1(1) + f5(2) + f6(3) + f2(&i) + f3(1) + !f4(1, 'c') + m.plain() + m.g(1) + int(c) + unsigned(m) + !text;
 }
 } // namespace placeholders
+// A local type of a constrained function in the name of another entity: the name of the function there has the constraint,
+// although nothing else names the function.
+struct Makes {
+  template <class T>
+    requires Is<T, 1>
+  auto closure(T x) const { return [x] { return x; }; }
+  template <class T>
+  auto trailing(T x) const requires Is<T, 1> { return [x] { return x; }; }
+  template <class T>
+    requires Is<T, 1>
+  static auto local(T x) {
+    struct X {
+      T v;
+    };
+    return X{x};
+  }
+  template <class T>
+  auto enumeration(T) const requires Is<T, 1> {
+    enum E { e };
+    return e;
+  }
+};
+int takes_closure(decltype(Makes().closure(0)) *) { return 1; }
+int takes_trailing(decltype(Makes().trailing(0)) *) { return 1; }
+int takes_local(decltype(Makes::local(0)) *) { return 1; }
+int takes_enumeration(decltype(Makes().enumeration(0)) *) { return 1; }
+
 int main() {
   printf("%d\n", placeholders::test());
   Current<int>::a(1), Current<int>::b(), Current<int>::c<OpenBase>(), WithOpenBase<int>::a();
@@ -268,5 +295,6 @@ int main() {
   sum += [](int x, Valid<decltype(x)> auto... y) { return (x + ... + y); }(1, 2, 3l);
   sum += q.f(1);
   sum += q.k(1);
+  sum += takes_closure(nullptr) + takes_trailing(nullptr) + takes_local(nullptr) + takes_enumeration(nullptr);
   printf("%d\n", sum);
 }
