@@ -3329,6 +3329,12 @@ TemplateParamTree *Parser::parseTemplateParam(uint32_t index) {
       return nullptr;
     p->param_kind = SymbolKind::ValueParam;
     p->type = d.type, p->name = d.name, p->is_pack = d.is_pack;
+    const TypeTree *type = d.type;
+    while (type->kind == TypeTreeKind::Qualified)
+      type = type->element;
+    if (type->kind == TypeTreeKind::Deduced && !u.since(LangOptions::CXX20))
+      complain(&tokens[base + type->extent.at],
+               "use of class template '" + wordsOf(*type->name) + "' requires template arguments before C++20");
     p->extent.at = rel(d.id ? d.at : t);
   }
   // Its own default value does not see it, but nothing asks for that.

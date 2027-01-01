@@ -1,5 +1,9 @@
 // Packs, default arguments and types of values in the parameters of templates.
 // RUN: %S/Inputs/verify.py %s -std=c++20
+// Only C++20 deduces the arguments of a class template that is the type of a parameter.
+// RUN: echo 'template <class> struct F {}; template <const F f> struct G {};' > %t.cpp
+// RUN: lamvil -fno-clang -std=c++20 -fsyntax-only %t.cpp
+// RUN: not lamvil -fno-clang -std=c++17 -fsyntax-only %t.cpp 2>&1 | grep "'F' requires template arguments before C++20"
 template <class T = int, class U> struct A1; // expected-error {{template parameter missing a default argument}}
 template <class... T, class U> struct A2; // expected-error {{template parameter pack must be the last template parameter}}
 template <class... T, class U> void a3(U);
