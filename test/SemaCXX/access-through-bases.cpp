@@ -297,3 +297,13 @@ int f(D1 &d) { return d.a; }
 int f(D2 &d) { return d.a; }
 int f(D3 &d) { return d.a; } // expected-error {{'a' is a private member of}}
 } // namespace several_paths
+
+// C has two subobjects A, so c is converted to B before the call. The access still depends on the class of c.
+namespace call_with_several_subobjects {
+struct A { int m() const; };
+struct B : A { protected: using A::m; };
+struct C : A, protected B { friend int f(const C &); };
+int f(const C &c) { return c.B::m(); }
+struct D : private A, protected B { friend int h(const D &); };
+int h(const D &d) { return d.B::m() + static_cast<const B &>(d).B::m(); } // expected-error {{'m' is a protected member of}}
+} // namespace call_with_several_subobjects

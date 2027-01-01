@@ -898,7 +898,14 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     SmallVector<uint32_t> path;
     const bool is_ambiguous =
         &named != &from && isDerivedFrom(from, named) && findBasePath(from, *namedOwnerOf(member), path) > 1;
-    return is_ambiguous ? u.overloading.toBase(cx, whole, named, loc) : whole;
+    if (!is_ambiguous)
+      return whole;
+    const NodeId base = u.overloading.toBase(cx, whole, named, loc);
+    // Implicit: the access to a protected member depends on the class of `whole`.
+    if (base != Bad)
+      for (NodeId i = base; i != whole; i = cx.node(i).a)
+        cx.node(i).flags |= Node::Implicit;
+    return base;
   };
   // Whether `own`, the class of *this, is or is derived from the class in front of the name: in a member of a base B of
   // D, D::x does not mean this->D::x.

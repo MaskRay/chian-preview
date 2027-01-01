@@ -188,13 +188,14 @@ NodeId Operators::buildCall(const Cx &cx, Function &f, NodeId object, std::span<
   if (object == Bad || anyBad(args))
     return Bad;
   const Record *const of = object != NodeId::None ? cx.typeOf(object)->record : nullptr;
-  // B::f() converts the object to B in advance if it has several bases with f.
-  const bool is_converted = of && is_qualified && cx.node(object).is(NodeKind::ToBase);
+  // x.B::f() converts x to B in advance if its class has several bases with f.
+  const Record *whole = of;
+  for (NodeId i = object; of && cx.node(i).is(NodeKind::ToBase) && cx.node(i).flags & Node::Implicit;)
+    i = cx.node(i).a, whole = cx.typeOf(i)->record;
   if (!naming || !is_qualified)
     naming = of ? of : naming;
-  if (!noteUse(cx, f, loc, naming, is_converted ? nullptr : of) ||
-      (of && of != naming && !f.is_static_member && isDerivedFrom(*of, *naming) &&
-       !checkBaseAccess(cx, *of, *naming, loc)))
+  if (!noteUse(cx, f, loc, naming, whole) || (of && of != naming && !f.is_static_member &&
+                                              isDerivedFrom(*of, *naming) && !checkBaseAccess(cx, *of, *naming, loc)))
     return Bad;
   if (object != NodeId::None && f.hasExplicitObject())
     return callMember(cx, f, object, args, loc);
