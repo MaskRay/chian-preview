@@ -2334,7 +2334,8 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
     return u.addNotes(notes), Bad;
   }
   // What the class gives is not converted again, so a null pointer does not become one to an object.
-  if (!best->function && (op == Tok::Star || op == Tok::Plus || op == Tok::Minus || op == Tok::LBracket))
+  if (!best->function && (is_relational || op == Tok::Spaceship || op == Tok::Star || op == Tok::Plus ||
+                          op == Tok::Minus || op == Tok::LBracket))
     for (const Conversion &c : best->conversions)
       if (c.function && c.function->type.element()->kind == TypeKind::NullPtr)
         return cx.fail(loc, std::string("invalid operand of type '") + u.print(c.function->type.element()) + "' for '" +

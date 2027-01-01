@@ -100,3 +100,12 @@ void f(A a, const char *p) {
   (void)(p - a);
 }
 } // namespace conversions_to_all_pointers
+// [over.match.oper]/11: the null pointer that a class converts to does not become a pointer to be compared with < or <=>.
+namespace null_pointers {
+struct Null { operator decltype(nullptr)(); };
+struct Pointer { operator const int *(); };
+void equal(Null n, Pointer p, int *q) { (void)(n == n), (void)(n == p), (void)(p != n), (void)(q == n); }
+bool less1(Null n, Pointer p) { return n < p; } // expected-error {{invalid operand}}
+bool less2(Null n, int *q) { return q >= n; } // expected-error {{invalid operand}}
+bool less3(Null n) { return n > n; } // expected-error {{invalid operand}}
+} // namespace null_pointers
