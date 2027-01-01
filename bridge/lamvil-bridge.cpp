@@ -17,6 +17,7 @@
 #include "llvm/CodeGen/CommandFlags.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/TargetPassConfig.h"
+#include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
@@ -223,6 +224,8 @@ void Compiler::addEncoded(Function *f, EncodedFunction &&e, LocationMap &locatio
     if (x.kind == lamvil::CodeEvent::Loc) {
       e.locations.push_back(locations.get(x.value));
       x.value = e.locations.size() - 1;
+    } else if (x.kind == lamvil::CodeEvent::OtherLoc) {
+      e.locations.back() = DILocation::getMergedLocation(e.locations.back(), locations.get(x.value));
     }
   encoded.try_emplace(f, std::move(e));
 }

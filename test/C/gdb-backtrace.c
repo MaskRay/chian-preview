@@ -8,7 +8,7 @@
 // CHECK-NEXT: #1 scale (value=3, factor=10) at a.c:12
 // CHECK-NEXT: #2 both (p={x = 3, y = 4}, factor=10) at a.c:17
 // CHECK-NEXT: #3 outer (p={{.*}}, factor=10, ratio=2.5) at a.c:32
-// CHECK-NEXT: #4 main () at a.c:41
+// CHECK-NEXT: #4 main () at a.c:60
 // CHECK:      stop(1);
 // O0-NEXT:    scaled = 30
 // O2-NEXT:    scaled = {{30$|<optimized out>}}
@@ -39,6 +39,21 @@
 // CHECK-NEXT: values = {95, 10, 3}
 // O0-NEXT:    total = 108
 // O2-NEXT:    total = {{108$|<optimized out>}}
+
+// CHECK:      #0 stop (where=4)
+// O0-NEXT:    #1 helperA
+// O2-NEXT:    #1 {{helperA|two}} (
+// CHECK:      #0 stop (where=5)
+// CHECK-NEXT: #1 calc (n={{4|<optimized out>}})
+// O0-NEXT:    #2 helperA (v=3)
+// CHECK-NEXT: two (
+// CHECK:      #0 stop (where=6)
+// O0-NEXT:    #1 helperB
+// O2-NEXT:    #1 {{helperB|two}} (
+// CHECK:      #0 stop (where=5)
+// CHECK-NEXT: #1 calc
+// O0-NEXT:    #2 helperB (w=4)
+// CHECK-NEXT: two (
 // CHECK:      exited normally
 
 //--- commands
@@ -93,7 +108,26 @@ NOINLINE int outer(struct point *p, int factor, double ratio) {
   return total + (int)ratio;
 }
 
+NOINLINE int calc(int n) {
+  stop(5);
+  return n * 5;
+}
+
+static inline int helperA(int v) { stop(4); return calc(v + 1); }
+static inline int helperB(int w) { stop(6); return calc(w + 1); }
+
+// At -O2, both helpers share the code of their calls, which then belongs to two().
+NOINLINE int two(int k, int n) {
+  int r = n;
+  if (__builtin_expect(k == 1, 0))
+    r = helperA(n);
+  else if (__builtin_expect(k == 2, 0))
+    r = helperB(n);
+  sink = r;
+  return r;
+}
+
 int main(void) {
   struct point p = {3, 4};
-  return outer(&p, 10, 2.5) == 110 ? 0 : 1;
+  return outer(&p, 10, 2.5) == 110 && two(1, 3) == 20 && two(2, 4) == 25 ? 0 : 1;
 }

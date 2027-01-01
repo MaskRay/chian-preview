@@ -220,6 +220,9 @@ bool EncodedFunctionsPass::runOnMachineFunction(MachineFunction &mf) {
     case CodeEvent::Loc:
       loc = DebugLoc(it->second.locations[x.value]);
       break;
+    // Compiler::addEncoded() has merged it with the Loc in front.
+    case CodeEvent::OtherLoc:
+      break;
     case CodeEvent::Invoke:
       invoke_begin = mf.getContext().createTempSymbol();
       invoke_pad = x.value;

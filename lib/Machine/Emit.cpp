@@ -475,6 +475,8 @@ void Emitter::mergeTails() {
       jump_blocks.push_back({.label = t.block->number, .branch = t.branch, .was_reached = t.was_reached});
   }
 
+  if (loc)
+    mergeTailLocs();
   // What the code behind relies on stays: the location and the frame.
   uint32_t num_fixups = 0, num_events = 0, i = 0;
   size_t next = 0;
@@ -502,6 +504,35 @@ void Emitter::mergeTails() {
     out.events[num_events++] = x;
   }
   out.events.shrink(num_events);
+}
+
+// Adds an OtherLoc to each unit that mergeTails() shares between code of different locations.
+void Emitter::mergeTailLocs() {
+  auto loc_at = [&](uint32_t offset) {
+    for (const CodeEvent *x = firstAt(out.events, offset + 1); x != out.events.begin();)
+      if ((--x)->kind == CodeEvent::Loc)
+        return x->value;
+    return 0;
+  };
+  std::vector<CodeEvent> added;
+  for (const Tail &t : tails)
+    for (uint32_t n = 1; t.host && n <= t.num_shared; ++n) {
+      // A host can share its own end with another one.
+      const Tail *host = t.host;
+      while (host->host && n <= host->num_shared)
+        host = host->host;
+      const uint32_t i = host->end_unit - n, begin = units[i], end = n == 1 ? host->end : units[i + 1];
+      const int32_t host_loc = loc_at(begin), other_loc = loc_at(units[t.end_unit - n]);
+      if (host_loc && other_loc && host_loc != other_loc)
+        added.insert(added.end(), {{begin, CodeEvent::Loc, 0, host_loc},
+                                   {begin, CodeEvent::OtherLoc, 0, other_loc},
+                                   {end, CodeEvent::Loc, 0, loc_at(end)}});
+    }
+  for (const CodeEvent &x : added)
+    out.events.push(x);
+  std::stable_sort(out.events.begin(), out.events.end(), [](const CodeEvent &a, const CodeEvent &b) {
+    return std::pair(a.offset, a.kind == CodeEvent::OtherLoc) < std::pair(b.offset, b.kind == CodeEvent::OtherLoc);
+  });
 }
 
 // Lets what goes to a block that is only a jump go where that leads.

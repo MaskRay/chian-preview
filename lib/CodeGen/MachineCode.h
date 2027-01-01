@@ -10,6 +10,8 @@ struct CodeEvent {
   enum KindTy : uint8_t {
     // The code from here on has the location `value`, as Attachment::loc.
     Loc,
+    // The code from here to the next Loc also replaces code at the location `value`.
+    OtherLoc,
     // Call frame information; `reg` is a DWARF number.
     DefCfa,
     DefCfaRegister,

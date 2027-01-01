@@ -48,10 +48,11 @@ void DebugWriter::addFunction(const FunctionInfo &info, uint32_t symbol, uint64_
     variables.push(v);
   }
   bool has_body = false;
+  InlinedLoc l{};
   for (const CodeEvent &x : code.events) {
-    if (x.kind != CodeEvent::Loc)
+    if (x.kind != CodeEvent::Loc && x.kind != CodeEvent::OtherLoc)
       continue;
-    const InlinedLoc l = f.getInlinedLoc(x.value);
+    l = x.kind == CodeEvent::Loc ? f.getInlinedLoc(x.value) : f.mergeLoc(l, x.value);
     // Without a location, the code belongs to the line before.
     if (!l.loc || !m.locations[l.loc].line)
       continue;

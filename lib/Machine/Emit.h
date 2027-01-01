@@ -113,6 +113,7 @@ protected:
   uint64_t hashUnit(uint32_t begin, uint32_t end) const;
   bool isSameUnit(uint32_t a, uint32_t b, uint32_t size, bool starts_block) const;
   void mergeTails();
+  void mergeTailLocs();
   void skipJumps();
 
   // Where variables are.
