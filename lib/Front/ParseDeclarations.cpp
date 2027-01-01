@@ -1444,6 +1444,10 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
     if (outer != v && old->kind == DeclTreeKind::Template && !d.has_scope && !trial_depth && is_defined &&
         (s.storage != Storage::Extern || at(Tok::Equal)))
       return reject(d.at, "redefinition of " + quoted(d.name)), nullptr;
+    // [class.static.data]/3: a member that is defined in its class can only be declared again if it is constexpr.
+    if (d.has_scope && scope->kind == Scope::Class && !trial_depth && !old_variable->specifiers->is_constexpr &&
+        (old_variable->specifiers->is_inline || (old_variable->definition && v->is_templated)))
+      return reject(d.at, "redefinition of " + quoted(d.name)), nullptr;
     if (d.has_scope && scope->kind == Scope::Class && old_variable->style != InitStyle::None &&
         (at(Tok::Equal) || at(Tok::LBrace) || at(Tok::LParen)) &&
         !complain(d.at, "static data member '" + std::string(d.name->name) + "' already has an initializer"))

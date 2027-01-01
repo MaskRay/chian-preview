@@ -319,3 +319,32 @@ struct S {
   operator long() &&;
 };
 } // namespace ref_qualifiers
+
+// [class.static.data]/3: a constexpr static data member can be declared again, any other inline one cannot.
+namespace inline_members {
+struct S {
+  static inline int i;
+  static inline const int j = 1;
+  static constexpr int k = 1;
+  static const int l = 1;
+  static int m;
+};
+int S::i;              // expected-error {{redefinition of 'i'}}
+inline const int S::j; // expected-error {{redefinition of 'j'}}
+constexpr int S::k;
+const int S::k;
+const int S::l;
+inline int S::m = 2;
+template <class T> struct Tmpl {
+  static inline T i;
+  static T m;
+  template <class U> static inline U u;
+};
+template <class T> T Tmpl<T>::i; // expected-error {{redefinition of 'i'}}
+template <class T> T Tmpl<T>::m;
+template <class T> T Tmpl<T>::m; // expected-error {{redefinition of 'm'}}
+template <class T> template <class U> U Tmpl<T>::u; // expected-error {{redefinition of 'u'}}
+template <> int Tmpl<int>::i = 2;
+template <class T> struct Tmpl<T *> { static T m; };
+template <class T> T Tmpl<T *>::m;
+} // namespace inline_members
