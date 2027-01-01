@@ -835,13 +835,18 @@ void AArch64InstructionSelector::selectFloat(OpId op, PartTy ty) {
 
 // a * b + c, where negations are parts of the instruction.
 void AArch64InstructionSelector::selectFMA(OpId op, OpId a, OpId b, OpId c) {
-  const PartTy ty = scalarTy(op);
+  const bool is_vector = isVector128(op);
+  const PartTy ty = is_vector ? PartTy{} : scalarTy(op);
   if (failed())
     return;
   bool negates_product = false;
   for (OpId *x : {&a, &b})
     if (folds(*x, Opcode::FNeg))
       *x = f->operand(*x, 0), negates_product = !negates_product;
+  if (is_vector) {
+    const uint32_t word = (negates_product ? 0x4ea0cc00 : 0x4e20cc00) | uint32_t(elementSize(op) == 8) << 22;
+    return emit(MOpcode::NEONtvv, {definition(result(op)), use(reg(c)), use(reg(a)), use(reg(b)), imm(word)});
+  }
   const bool negates_sum = !negates_product && folds(c, Opcode::FNeg);
   if (negates_sum)
     c = f->operand(c, 0);

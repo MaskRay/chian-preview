@@ -338,6 +338,54 @@ OpId FunctionLowering::multiplyAdd(OpId a, OpId b, bool is_sub) {
   return OpId::None;
 }
 
+static uint32_t numUses(const Func &f, OpId v) {
+  uint32_t n = 0;
+  for ([[maybe_unused]] UseRef u : f.uses(v))
+    ++n;
+  return n;
+}
+
+// `a` * `b`. A sum with the product can still become a fused operation.
+OpId FunctionLowering::vectorMultiply(OpId a, OpId b, QualType type) {
+  std::vector<std::pair<OpId, OpId>> factors;
+  auto multiply = [&](OpId x, OpId y) {
+    factors.push_back({x, y});
+    return append(Opcode::FMul, f[x].type, 0, {x, y});
+  };
+  const OpId product =
+      vectorPartType(type)
+          ? makeVectorOfParts(type,
+                              [&](uint64_t i) { return multiply(vectorPart(a, type, i), vectorPart(b, type, i)); })
+          : makeVector(type,
+                       [&](uint64_t i) { return multiply(vectorElement(a, type, i), vectorElement(b, type, i)); });
+  vector_products[uint32_t(product)] = {std::move(factors), numUses(f, product)};
+  return product;
+}
+
+// The same as multiplyAdd() for vectors, whose products are in memory.
+OpId FunctionLowering::vectorMultiplyAdd(OpId a, OpId b, QualType type, bool is_sub) {
+  for (const bool is_second : {false, true}) {
+    const auto it = vector_products.find(uint32_t(is_second ? b : a));
+    // An assignment of the product uses it, too, and rounds it.
+    if (it == vector_products.end() || numUses(f, OpId(it->first)) != it->second.num_uses)
+      continue;
+    const OpId other = is_second ? a : b;
+    const bool has_parts = bool(vectorPartType(type));
+    size_t i = 0;
+    auto add = [&](uint64_t at) {
+      auto [x, y] = it->second.factors[i++];
+      OpId z = has_parts ? vectorPart(other, type, at) : vectorElement(other, type, at);
+      if (is_sub) {
+        OpId &negated = is_second ? x : z;
+        negated = append(Opcode::FNeg, f[negated].type, 0, {negated});
+      }
+      return intrinsic(Intrinsic::FMulAdd, f[x].type, {x, y, z});
+    };
+    return has_parts ? makeVectorOfParts(type, add) : makeVector(type, add);
+  }
+  return OpId::None;
+}
+
 static Opcode operatorOpcode(NodeKind op, QualType type) {
   const bool is_float = type->isFloat(), is_signed = isSigned(type);
   switch (op) {
@@ -367,6 +415,14 @@ static Opcode operatorOpcode(NodeKind op, QualType type) {
 // `a`, `b`: of the type, except for the count of a shift.
 OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap) {
   if (type->isVector()) {
+    const HK element = type.element()->kind;
+    if (l.contracts && l.m.target.isAArch64() && (element == HK::Float || element == HK::Double)) {
+      if (op == NodeKind::Mul)
+        return vectorMultiply(a, b, type);
+      if (op == NodeKind::Add || op == NodeKind::Sub)
+        if (const OpId sum = vectorMultiplyAdd(a, b, type, op == NodeKind::Sub); sum != OpId::None)
+          return sum;
+    }
     const bool is_quotient = op == NodeKind::Rem || (op == NodeKind::Div && !type.element()->isFloat());
     if (const auto part = vectorPartType(type); part && !is_quotient)
       return makeVectorOfParts(type, [&](uint64_t offset) {

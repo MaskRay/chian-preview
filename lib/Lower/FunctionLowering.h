@@ -174,6 +174,13 @@ class FunctionLowering {
   Target break_target{}, continue_target{};
   std::vector<SwitchState> switches;
   std::vector<OpaqueValue> opaque_values;
+  // For vectorMultiplyAdd(): the factors of each part or element of a vector product, by the op of its address, and the
+  // number of uses that the address had when the product was complete.
+  struct VectorProduct {
+    std::vector<std::pair<OpId, OpId>> factors;
+    uint32_t num_uses = 0;
+  };
+  DenseMap<uint32_t, VectorProduct> vector_products;
   // The number of cleanups where each label of the source was placed.
   DenseMap<const Label *, uint32_t> label_cleanups;
 
@@ -339,6 +346,8 @@ class FunctionLowering {
   OpId binary(const Node &n);
   OpId binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap = false);
   OpId multiplyAdd(OpId a, OpId b, bool is_sub);
+  OpId vectorMultiply(OpId a, OpId b, QualType type);
+  OpId vectorMultiplyAdd(OpId a, OpId b, QualType type, bool is_sub);
   OpId comparison(const Node &n);
   OpId vectorComparison(const Node &n);
   // The masks are elements of the type, too.
