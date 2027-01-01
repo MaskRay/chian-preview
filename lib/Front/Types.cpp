@@ -558,6 +558,9 @@ bool Types::parameters(const Cx &cx, const FunctionTypeTree &f, Frame &frame, bo
       }
       if (c.failed())
         return nullptr;
+      // In an instance, clang and g++ accept a type that an argument gives.
+      if (type->isFunction() && (type->method_quals || type->ref_qualifier) && !c.is_instance)
+        return c.fail(loc, "non-member function of type '" + u.print(type) + "' cannot have a qualifier"), nullptr;
       type = adjustParameter(type);
       if (p->type->kind == TypeTreeKind::Array)
         type = type.with(type.quals() | p->type->bracket_quals);

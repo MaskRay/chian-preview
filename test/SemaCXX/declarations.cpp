@@ -155,3 +155,11 @@ struct WrittenEnd : QuietBase { ThrowingEnd t; ~WrittenEnd() override; }; // exp
 struct QuietEnd : QuietBase { ThrowingEnd t; ~QuietEnd() noexcept; };
 template <class T> struct EndOf : QuietBase { T t; };
 EndOf<QuietBase> quiet_end;
+
+// Only a member function has a cv-qualifier or ref-qualifier, so a parameter cannot be a pointer to such a function.
+using ConstFunction = int() const;
+void qualified_parameter(ConstFunction); // expected-error {{non-member function of type}}
+struct QualifiedParameter { void f(int() &&); }; // expected-error {{non-member function}}
+template <class T> void unqualified_parameter(T);
+template <class T> using WithParameter = void(T);
+WithParameter<ConstFunction> *with_parameter = &unqualified_parameter<ConstFunction>;
