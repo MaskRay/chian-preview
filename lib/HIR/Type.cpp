@@ -233,6 +233,14 @@ QualType TypeTable::templateParam(unsigned depth, unsigned index, bool is_pack, 
   return unique(p);
 }
 
+QualType TypeTable::constrainedAuto(TypeKind kind, const Decl *constraint, std::span<const TemplateArg> args) {
+  Type p;
+  p.kind = kind;
+  p.decl = constraint;
+  p.args = args;
+  return unique(p);
+}
+
 QualType TypeTable::templateId(const Decl *t, std::span<const TemplateArg> args, QualType aliased) {
   Type p;
   p.element = aliased;
@@ -778,6 +786,11 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
     return with_name(t->name->name.find('"') == std::string_view::npos ? std::string(t->name->name) : unknown_type);
   case TypeKind::PackExpansion:
     return print(t.element(), inner, is_cxx, has_types) + "...";
+  case TypeKind::Auto:
+  case TypeKind::DecltypeAuto: {
+    const std::string args = t->args.empty() ? "" : print(t->args);
+    return with_name((t->decl ? std::string(t->decl->name->name) + args + " " : "") + names[unsigned(t->kind)]);
+  }
   default:
     return with_name(is_cxx && t->kind == TypeKind::Bool ? "bool" : names[unsigned(t->kind)]);
   }

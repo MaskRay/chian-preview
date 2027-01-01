@@ -365,7 +365,8 @@ bool Templates::addParams(const Cx &cx, TemplateParamTrees trees, Env &own, unsi
       const QualType type = u.type_trees.of(c, *tree.type);
       if (!type)
         return false;
-      p.type = u.type_trees.adjustParameter(type).unqualified();
+      // The concept of "C auto" is in concept_decl.
+      p.type = type->isAuto() ? u.types.get(type->kind) : u.type_trees.adjustParameter(type).unqualified();
       if (!checkValueParam(c, p.type, p.loc))
         return false;
     } else if (p.kind == TemplateParam::Template) {

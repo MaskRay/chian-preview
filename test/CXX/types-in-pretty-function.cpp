@@ -34,6 +34,7 @@ int (*array_result(Pointer))[3] { SHOW; return nullptr; }
 Function *function_result() { SHOW; return nullptr; }
 auto trailing() -> Pointer { SHOW; return nullptr; }
 decltype(auto) deduced(int &x) { SHOW; return (x); }
+std::same_as<int> decltype(auto) placeholder(int x, std::integral auto) { SHOW; return x; }
 const auto &reference(const int &x) { SHOW; return x; }
 } // namespace plain
 
@@ -79,7 +80,7 @@ int main() {
   S s(1);
   s.operator Pointer(), s.result({}, &s), S::fixed(s, 1), static_cast<S &&>(s).quals(&x), s.later<int>(1, {}, nullptr);
   declared("", array, array), decayed(array, &array, array, four, 0, 0, 0, 0), qualified(&x, 0, 1, s, 0);
-  of_types(0, 0, {}, 1), array_result(0), function_result(), trailing(), deduced(x), reference(x);
+  of_types(0, 0, {}, 1), array_result(0), function_result(), trailing(), deduced(x), placeholder(x, 1), reference(x);
   A<int> a, b(1, a);
   a.named(1, 1, {}, a, nullptr), a.bounds(array, array, four), a.alignment(0, 0), a.members(0, 0), a.sized(1, nullptr), a.deduced(1L, array), a.trailing(1);
   a.operator int *(), friendly(a, 1), A<int>::Inner().both(1L, 1, {});

@@ -1506,6 +1506,10 @@ void Mangler::type(QualType t) {
     return remember({t.raw(), quals});
   }
   if (t->kind <= TypeKind::Dependent) {
+    if (t->isAuto() && t->decl) {
+      out += t->kind == TypeKind::Auto ? "Dk" : "DK";
+      return t->args.empty() ? name(*t->decl) : typeConstraint(*t->decl, t->args);
+    }
     out += names[unsigned(t->kind)];
     return;
   }

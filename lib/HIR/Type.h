@@ -46,7 +46,8 @@ enum class TypeKind : uint8_t {
   BFloat16,
   MFloat8,
   NullPtr,
-  // The type that an initializer gives; Decltype: as decltype(auto) does.
+  // The type that an initializer gives; Decltype: as decltype(auto) does. decl: the concept in front, or null; args:
+  // those of the concept.
   Auto,
   DecltypeAuto,
   // Of expressions that get a type only where they are used: names of functions, and lists in braces.
@@ -294,6 +295,8 @@ public:
   TypeTable(Arena &arena, const Triple &target);
 
   QualType get(TypeKind builtin) const { return &builtins[unsigned(builtin)]; }
+  // Returns the placeholder type `kind` with a concept in front: C<int> auto.
+  QualType constrainedAuto(TypeKind kind, const Decl *constraint, std::span<const TemplateArg> args);
   QualType pointerTo(QualType t);
   // Collapses references to references.
   QualType referenceTo(QualType t, bool is_rvalue);

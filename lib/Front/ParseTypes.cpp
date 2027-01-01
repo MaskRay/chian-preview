@@ -974,8 +974,8 @@ TypeTree *Parser::parseAuto(NameTree *constraint) {
     TypeTree *type = parseDecltype(true);
     if (type && type->kind != TypeTreeKind::Auto)
       return complain(t, "expected 'auto' or 'decltype(auto)' after concept name"), invalidType(first);
-    if (type)
-      type->name = constraint;
+    if (type && constraint)
+      type->name = constraint, type->mask = constraint->mask;
     return type;
   }
   next();

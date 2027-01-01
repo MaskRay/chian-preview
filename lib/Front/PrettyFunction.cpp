@@ -500,7 +500,9 @@ std::string PrettyPrinter::written(QualType t, const TypeTree &tree, std::string
   case TypeTreeKind::Transform:
     return with_name(textOf(tokens, tree.extent));
   case TypeTreeKind::Auto:
-    return with_name(tree.builtin == TypeKind::DecltypeAuto ? "decltype(auto)" : auto_with(tree.name));
+    // std::integral auto => integral auto, but not in a parameter.
+    return with_name((tree.name ? textOf(tokens, {tree.name->extent.at, tree.name->extent.last}) + " " : "") +
+                     (tree.builtin == TypeKind::DecltypeAuto ? "decltype(auto)" : "auto"));
   case TypeTreeKind::Qualified:
     if (tree.num_attributes)
       break;

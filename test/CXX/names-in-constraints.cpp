@@ -179,7 +179,30 @@ template <class T> struct WithOpenBase : OpenBase<T>, KnownBase {
 };
 template <template <class> class X, class T> int member(T) requires(X<T>::ok && X<T>::f()) { return 1; }
 template <template <class> class X, class T> requires(X<T>::Self::ok) int member(T *) { return 1; }
+// The concept in front of auto is a part of the type, by which templates differ.
+namespace placeholders {
+template <class T> concept Any = true;
+template <class T, class U> concept With = true;
+template <class T> auto f(T) { return 1; }
+template <class T> Any auto f(T) { return 2; }
+template <class T> With<int> auto f1(T) { return 1; }
+template <class T> const With<T *> auto &f2(T *p) { return *p; }
+template <class T> Any decltype(auto) f3(T) { return 1; }
+template <class T, class... U> auto f4(T, U...) -> placeholders::With<U...> auto * { return (T *)nullptr; }
+auto f5(int i) -> With<decltype(i)> decltype(auto) { return i; }
+inline auto f6 = [](auto x) -> With<decltype(x)> decltype(auto) { return x; };
+template <class T> struct Member {
+  Any auto plain() { return 1; }
+  template <class U> With<T> auto g(U) { return 1; }
+};
+int test() {
+  int i = 1;
+  Member<char> m;
+  return f1(1) + f5(2) + f6(3) + f2(&i) + f3(1) + !f4(1, 'c') + m.plain() + m.g(1);
+}
+} // namespace placeholders
 int main() {
+  printf("%d\n", placeholders::test());
   Current<int>::a(1), Current<int>::b(), Current<int>::c<OpenBase>(), WithOpenBase<int>::a();
   member<Current>(1), member<Current>((int *)nullptr);
 

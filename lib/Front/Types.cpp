@@ -224,8 +224,14 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
   const SourceLoc loc = cx.loc(t.extent);
   auto fail = [&](std::string message) { return cx.fail(loc, std::move(message)), QualType(); };
   switch (t.kind) {
-  case TypeTreeKind::Builtin:
   case TypeTreeKind::Auto:
+    if (t.name) {
+      ArgList args;
+      const Tmpl *const constraint = u.templates.conceptOf(cx, *t.name, args);
+      return constraint ? u.types.constrainedAuto(t.builtin, constraint, args) : QualType();
+    }
+    [[fallthrough]];
+  case TypeTreeKind::Builtin:
     return u.types.get(t.builtin);
   case TypeTreeKind::BitInt:
     return cx.unsupported(loc, "'_BitInt'"), QualType();
