@@ -901,10 +901,10 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
       d.type = s->type, d.at = t;
     } else {
       // "auto" in the parameters makes a template, or adds to the parameters of one.
-      bool has_auto = false;
-      if (lang.isCXX() && !isLocalScope())
-        for (const Token *p = t; !p->is(Tok::Semi) && !p->is(Tok::LBrace) && !p->is(Tok::Equal) && !p->is(Tok::Comma) &&
-                                 !p->is(Tok::Eof) && !p->is(Tok::RParen) && !p->is(Tok::RBrace) && !p->is(Tok::Colon);
+      auto has_auto_params = [&](auto &self, const Token *first) -> bool {
+        for (const Token *p = first;
+             !p->is(Tok::Semi) && !p->is(Tok::LBrace) && !p->is(Tok::Equal) && !p->is(Tok::Comma) && !p->is(Tok::Eof) &&
+             !p->is(Tok::RParen) && !p->is(Tok::RBrace) && !p->is(Tok::Colon);
              p = after(p)) {
           // Nor does the symbol of "operator=(auto)" or "operator,(auto)".
           if (p->is(Tok::Operator) && !p[1].is(Tok::LParen)) {
@@ -912,13 +912,21 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
             continue;
           }
           // The comma in A<T, U>::f(auto) ends no declarator.
-          if (p->is(Tok::Less) && p != t && p[-1].is(Tok::Identifier))
+          if (p->is(Tok::Less) && p != first && p[-1].is(Tok::Identifier))
             if (const Token *const behind = afterArgs(p))
               p = behind - 1;
-          if (p->is(Tok::LParen) && (p == t || (!p[-1].is(Tok::Decltype) && !p[-1].is(Tok::Noexcept))))
-            for (const Token *q = p + 1; !q->is(Tok::RParen) && !q->is(Tok::Eof); q = after(q))
-              has_auto |= q->is(Tok::Auto);
+          if (!p->is(Tok::LParen) || (p != first && (p[-1].is(Tok::Decltype) || p[-1].is(Tok::Noexcept))))
+            continue;
+          for (const Token *q = p + 1; !q->is(Tok::RParen) && !q->is(Tok::Eof); q = after(q))
+            if (q->is(Tok::Auto))
+              return true;
+          // int (&f(auto))[3];
+          if ((p == first || p[-1].is(Tok::Star) || p[-1].is(Tok::Amp) || p[-1].is(Tok::AmpAmp)) && self(self, p + 1))
+            return true;
         }
+        return false;
+      };
+      const bool has_auto = lang.isCXX() && !isLocalScope() && has_auto_params(has_auto_params, t);
       // The lists of a member that is defined outside of its class can all be those of classes.
       for (bool is_new = own.empty() || own.back().params.empty(), is_again = has_auto; is_again;) {
         is_again = false, params.clear();
