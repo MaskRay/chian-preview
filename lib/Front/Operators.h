@@ -177,7 +177,8 @@ struct Operators : Part {
   NodeId moveIfPossible(const Cx &cx, QualType type, NodeId e, SourceLoc loc);
   QualType typeInfoType(const Cx &cx, SourceLoc loc);
   // One of the operands is null.
-  NodeId typeidOf(const Cx &cx, const TypeTree *type, const ExprTree *operand, SourceLoc loc);
+  // `has_lambda`: the operand may have one.
+  NodeId typeidOf(const Cx &cx, const TypeTree *type, const ExprTree *operand, bool has_lambda, SourceLoc loc);
   NodeId noexceptOf(const Cx &cx, const ExprTree &operand, SourceLoc loc);
   // The nodes from `start` on are in an operand that is not evaluated.
   void markUnevaluated(const Cx &cx, uint32_t start);

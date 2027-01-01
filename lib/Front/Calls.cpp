@@ -965,7 +965,8 @@ QualType Operators::typeInfoType(const Cx &cx, SourceLoc loc) {
   return d->type.with(QualType::Const);
 }
 
-NodeId Operators::typeidOf(const Cx &cx, const TypeTree *tree, const ExprTree *operand, SourceLoc loc) {
+NodeId Operators::typeidOf(const Cx &cx, const TypeTree *tree, const ExprTree *operand, bool has_lambda,
+                           SourceLoc loc) {
   if (!u.options.rtti)
     return cx.fail(loc, "use of typeid requires -frtti");
   const QualType info = typeInfoType(cx, loc);
@@ -976,25 +977,33 @@ NodeId Operators::typeidOf(const Cx &cx, const TypeTree *tree, const ExprTree *o
   if (tree) {
     type = u.type_trees.of(cx, *tree);
   } else {
-    // Only an object of a polymorphic class is evaluated.
-    const unsigned outer_temporaries = cx.state->num_temporaries;
-    const uint32_t first_node = cx.body().nodes.size();
-    SourceLoc member = 0;
-    Cx inner = cx;
-    inner.member_without_object = &member;
-    const NodeId e = resolveName(cx, u.exprs.check(inner, *operand));
-    if (e == Bad)
+    // Only a glvalue of a polymorphic class is evaluated. What has a lambda is checked once, as if it was evaluated:
+    // each check makes a closure type, which counts for the mangled names of others.
+    bool is_evaluated = has_lambda;
+    auto check = [&](const Cx &c) {
+      const NodeId e = resolveName(c, u.exprs.check(c, *operand));
+      if (e == Bad)
+        return false;
+      type = c.typeOf(e);
+      is_evaluated = c.node(e).isLValue() && type->isRecord() && u.decls.complete(classOf(*type->record)) &&
+                     type->record->is_polymorphic;
+      // The type of an object that is named is known.
+      if (is_evaluated && !c.node(e).is(NodeKind::DeclRef))
+        object = e;
+      return true;
+    };
+    if (!has_lambda && !check(UnevaluatedOperand(*this, cx).cx))
       return Bad;
-    type = cx.typeOf(e);
-    // The type of an object that is named is known.
-    if (cx.node(e).isLValue() && !cx.node(e).is(NodeKind::DeclRef) && type->isRecord() &&
-        u.decls.complete(classOf(*type->record)) && type->record->is_polymorphic) {
-      object = e;
-      if (member && !cx.is_unevaluated)
-        return cx.fail(member, "invalid use of non-static data member");
-    } else {
-      cx.state->num_temporaries = outer_temporaries;
-      markUnevaluated(cx, first_node);
+    if (is_evaluated) {
+      object = NodeId::None;
+      const unsigned outer_temporaries = cx.state->num_temporaries;
+      const uint32_t first_node = cx.body().nodes.size();
+      if (!check(cx))
+        return Bad;
+      if (!is_evaluated) {
+        cx.state->num_temporaries = outer_temporaries;
+        markUnevaluated(cx, first_node);
+      }
     }
   }
   if (!type)

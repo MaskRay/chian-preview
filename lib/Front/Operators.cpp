@@ -987,9 +987,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
                  : access(u.classes.thisObject(cx, loc));
     if (!check_subobject(f))
       return Bad;
-    if (cx.is_unevaluated || cx.member_without_object) {
-      if (!cx.is_unevaluated)
-        *cx.member_without_object = loc;
+    if (cx.is_unevaluated) {
       // sizeof(S::x)
       const NodeId any = u.nodes.opaque(cx, u.types.pointerTo(named->type), loc);
       return access(u.nodes.dereference(cx, any, loc));

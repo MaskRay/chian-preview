@@ -627,6 +627,7 @@ ExprTree *Parser::parseQuery(Tok op) {
   }
   ExprTree *e = exprTree(ExprKind::Query, first, first, a);
   e->op = op, e->type = type;
+  e->is_list = is_typeid && std::any_of(first, t, [](const Token &word) { return word.is(Tok::LBrace); });
   if (type)
     e->mask |= type->mask;
   return e;

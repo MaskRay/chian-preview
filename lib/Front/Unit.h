@@ -478,9 +478,6 @@ struct Cx {
   const Record *initialized_base = nullptr;
   // The variable whose initializer is analyzed.
   const Decl *initialized_variable = nullptr;
-  // In the operand of typeid: is set to the location of a member that is named without an object, which is only valid
-  // if the operand is not evaluated.
-  SourceLoc *member_without_object = nullptr;
   // The class that a constructor copies an object of. If the argument of the constructor needs such a copy first, the
   // recursion would not end.
   const Record *copied_class = nullptr;

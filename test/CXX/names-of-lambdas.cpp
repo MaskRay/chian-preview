@@ -1,5 +1,6 @@
 // What a lambda demands of its template arguments is part of its name.
 // RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t
+#include <typeinfo>
 template <class T>
 concept C = true;
 template <class T, class U>
@@ -31,6 +32,13 @@ inline int counted() {
   auto b = []<class T>(T) {};
   auto c = []<C T>(T) {};
   return name(a) + name(b) + name(c);
+}
+// What typeid does not evaluate counts as well, once.
+inline int inTypeid(int n) {
+  auto a = [] {};
+  const std::type_info &type = typeid([n] { return n; });
+  auto b = [] {};
+  return name(a) + name(b) + !type.name();
 }
 // In an instance, the constraints name the parameters of the templates around the lambda, not their arguments.
 template <class T> struct Has { static constexpr bool value = true; static constexpr int number = 2; };
@@ -81,5 +89,5 @@ int main() {
   a(1, 2, 3, 4), b(1), b(1, 2, 'a'), c(Value<1>()), c(Value<1>(), Value<'a'>());
   d(Two<int, char>(), Many<int>()), e(1), f(1);
   int (*p)(int) = e, (*q)(int) = f;
-  p(1), q(1), counted();
+  p(1), q(1), counted(), inTypeid(1);
 }

@@ -421,7 +421,7 @@ QualType Expressions::evaluateOperand(const Cx &cx, const ExprTree &e, NodeId n,
 // sizeof, alignof, _Countof, typeid, noexcept.
 NodeId Expressions::query(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   if (e.op == Tok::Typeid)
-    return u.operators.typeidOf(cx, e.type, e.a(), loc);
+    return u.operators.typeidOf(cx, e.type, e.a(), e.is_list, loc);
   if (e.op == Tok::Noexcept)
     return u.operators.noexceptOf(cx, *e.a(), loc);
   const bool is_alignof = e.op == Tok::Alignof, is_countof = e.op == Tok::Countof;

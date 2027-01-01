@@ -558,6 +558,7 @@ enum class ExprKind : uint8_t {
   // In a BracedList: .word = a, or [b] = a, [b ... c] = a.
   Designated,
   // op: Sizeof, Alignof, Typeid or Noexcept; type or a.
+  // is_list: an operand of typeid with braces, which can be those of a lambda.
   Query,
   // sizeof...(name)
   PackSize,
