@@ -115,7 +115,11 @@ static const char *decodeEscape(const char *p, const char *end, TextLiteral &out
   }
   case 'u':
   case 'U': {
-    uint32_t value = number(16, c == 'u' ? 4 : 8);
+    const char *const digits = p;
+    const unsigned num_digits = c == 'u' ? 4 : 8;
+    uint32_t value = number(16, num_digits);
+    if (!out.error && *digits != '{' && p - digits != num_digits)
+      out.error = "incomplete universal character name";
     if (value > 0x10ffff || (value >= 0xd800 && value < 0xe000))
       out.error = "invalid universal character";
     appendCodePoint(value, out);

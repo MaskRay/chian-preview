@@ -387,7 +387,8 @@ void Lexer::lexIdentifierWithUCN(Token &t, const char *start) {
     const char *q = p + 2, *last = q + (p[1] == 'u' ? 4 : 8);
     for (; q != last && isxdigit(uint8_t(*q)); ++q)
       c = c * 16 + (*q <= '9' ? *q - '0' : (*q | 32) - 'a' + 10);
-    if (q != last)
+    // [lex.charset]: no surrogates, and here none of the basic characters. GNU: $.
+    if (q != last || (c < 0xa0 && c != '$') || (c >= 0xd800 && c < 0xe000) || c > 0x10ffff)
       break;
     p = q;
     if (c < 0x80) {
