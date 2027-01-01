@@ -31,3 +31,16 @@ constexpr int countdown(int n) { return n ? countdown(n - 1) : 1 / n; }
 // CHECK-NEXT:    note: (skipping 1 calls in backtrace)
 // CHECK-COUNT-5: note: in call to 'countdown'
 static_assert(countdown(10));
+struct Reciprocal {
+  int value;
+  constexpr Reciprocal(int n) : value(1 / n) {}
+  constexpr operator int() const { return 1 / value; }
+};
+// CHECK:      [[#@LINE+3]]:{{.*}} 'zero' {{.*}} (division by zero)
+// CHECK-NEXT: note: division by zero
+// CHECK-NEXT: :[[#@LINE+1]]:22: note: in call to 'Reciprocal::Reciprocal'
+constexpr Reciprocal zero(0);
+// CHECK:      [[#@LINE+3]]:{{.*}} 'converted' {{.*}} (division by zero)
+// CHECK-NEXT: note: division by zero
+// CHECK-NEXT: :[[#@LINE+1]]:{{.*}}: note: in call to 'Reciprocal::operator int'
+constexpr int converted = Reciprocal(2);

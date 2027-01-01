@@ -860,6 +860,13 @@ std::string qualifiedName(const Decl &d, bool has_types) {
   std::string s;
   if (d.scope && d.scope->owner)
     s = qualifiedName(*d.scope->owner, has_types) + "::";
+  if (const Function *f = d.kind == DeclKind::Function ? &as<Function>(d) : nullptr) {
+    if (f->function_kind == FunctionKind::Conversion)
+      return s + "operator " + print(f->type.element(), /*is_cxx=*/true, has_types);
+    if (f->parent && f->parent->name &&
+        (f->function_kind == FunctionKind::Constructor || f->function_kind == FunctionKind::Destructor))
+      return s + (f->function_kind == FunctionKind::Destructor ? "~" : "") + std::string(f->parent->name->name);
+  }
   const bool is_lambda = d.kind == DeclKind::Record && as<Record>(d).is_lambda;
   s += d.name                          ? d.name->name
        : d.kind == DeclKind::Namespace ? "(anonymous namespace)"

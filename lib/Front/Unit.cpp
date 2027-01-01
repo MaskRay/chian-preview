@@ -142,12 +142,9 @@ std::string Unit::instantiationNotes() {
     }
     if (!is_instance || !r->loc)
       continue;
-    std::string name = hir::qualifiedName(*d);
-    if (d->kind != DeclKind::Record) {
-      const Decl *const owner = d->scope ? d->scope->owner : nullptr;
-      name = (owner ? hir::qualifiedName(*owner) + "::" : "") + operators.nameOf(*d) +
-             (instance && instance->from ? hir::print(instance->args) : "");
-    }
+    const std::string name =
+        hir::qualifiedName(*d) +
+        (d->kind != DeclKind::Record && instance && instance->from ? hir::print(instance->args) : "");
     notes.push_back(diags.place(r->loc) + "note: in instantiation of " + kind + " '" + name + "' requested here\n");
   }
   std::string text;
