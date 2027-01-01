@@ -396,7 +396,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
     if (SmallVector<uint32_t> path; g && g->parent != &m && findBasePath(m, *g->parent, path) > 1)
       is_trivial = false;
     if (g && !g->type.isNoexcept() && !g->attrs.nothrow) {
-      const bool is_unknown = hasOpenNoexcept(*g) || (g->is_defaulted && !g->is_exception_known);
+      const bool is_unknown = hasOpenNoexcept(*g) || ((g->is_defaulted || g->inherited()) && !g->is_exception_known);
       (is_unknown ? is_open : throws) = true;
     }
     // The implicit one would take a non-const reference, whatever overload resolution finds for a const source,

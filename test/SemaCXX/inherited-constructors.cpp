@@ -130,3 +130,9 @@ D d(1); E e(1, 2);
 struct B1 : A { using A::A; }; struct B2 : A { using A::A; }; struct F : B1, B2 { using B1::B1; using B2::B2; F(); };
 static_assert(!__is_constructible(F, int));
 }
+namespace default_exceptions {
+struct A { A(int = 1) noexcept; }; struct B : A { using A::A; template <class... T> B(T...); }; struct D : B {}; struct E { B b; E() = default; };
+static_assert(noexcept(B()) && noexcept(D()) && noexcept(E()));
+struct F { F(int = 1); }; struct G : F { using F::F; template <class... T> G(T...) noexcept; }; struct H : G {};
+static_assert(!noexcept(G()) && !noexcept(H()));
+}
