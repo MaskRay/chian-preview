@@ -133,7 +133,8 @@ static bool foldFloat(Builtin id, std::span<const ConstantValue> args, FloatForm
   case Builtin::fminl: {
     const bool is_max = id == Builtin::fmax || id == Builtin::fmaxf || id == Builtin::fmaxl;
     const int order = f.compare(v, args[1].bits);
-    const bool is_second = order == 2 ? f.isNaN(v) : order == (is_max ? -1 : 1);
+    // +0 is greater than -0.
+    const bool is_second = order == 2 ? f.isNaN(v) : !order ? f.isNegative(v) == is_max : order == (is_max ? -1 : 1);
     out = {.kind = ConstantValue::Float, .bits = is_second ? args[1].bits : v};
     return true;
   }

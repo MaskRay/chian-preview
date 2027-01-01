@@ -265,3 +265,12 @@ const int asked = ask(count);
 char asked_elements[asked];
 #endif
 } // namespace folded_through_variables
+
+// A complex number that is compared with a real one, zeros with signs, and the start of a literal.
+static_assert(1.0 == 1.0 + 0.0i && 1.0 != 1.0 + 2.0i && 1 != 1 + 2i && 2i - 2i == 0);
+constexpr double sign(double x) { return __builtin_copysign(1, x); }
+static_assert(sign(__builtin_fmax(-0.0, 0.0)) == 1 && sign(__builtin_fmax(0.0, -0.0)) == 1);
+static_assert(sign(__builtin_fmin(-0.0, 0.0)) == -1 && sign(__builtin_fmin(0.0, -0.0)) == -1);
+constexpr bool isKnown(const char *p) { return __builtin_constant_p(p); }
+constexpr char array[] = "a";
+static_assert(isKnown("a") && !isKnown(&"ab"[1]) && !isKnown(array));

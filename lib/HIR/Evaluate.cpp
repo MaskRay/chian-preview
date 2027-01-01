@@ -225,6 +225,21 @@ bool foldBinary(NodeKind op, const ConstantValue &a, const ConstantValue &b, Qua
                 ConstantValue &out) {
   const bool is_comparison = op >= NodeKind::Less && op <= NodeKind::NotEqual;
   if (a.kind == ConstantValue::Complex || b.kind == ConstantValue::Complex) {
+    if (is_comparison) {
+      // A real operand has no imaginary part.
+      const QualType element = type->isComplex() ? type.element() : type;
+      const ConstantValue::Kind kind = element->isFloat() ? ConstantValue::Float : ConstantValue::Int;
+      const Int ai = a.kind == ConstantValue::Complex ? a.imaginary : Int(0),
+                bi = b.kind == ConstantValue::Complex ? b.imaginary : Int(0);
+      ConstantValue real, imaginary;
+      if (!foldBinary(NodeKind::Equal, {.kind = kind, .bits = a.bits}, {.kind = kind, .bits = b.bits}, element, result,
+                      real) ||
+          !foldBinary(NodeKind::Equal, {.kind = kind, .bits = ai}, {.kind = kind, .bits = bi}, element, result,
+                      imaginary))
+        return false;
+      out = {.bits = (real.bits && imaginary.bits) == (op == NodeKind::Equal)};
+      return true;
+    }
     QualType element = result.element();
     if (op == NodeKind::Mul && element->isFloat()) {
       SoftFloat f(formatOf(element));

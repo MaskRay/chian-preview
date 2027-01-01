@@ -665,17 +665,6 @@ static std::string whyUndefined(const Node &n, QualType type, const ConstantValu
 bool Interpreter::arithmetic(const Node &n, QualType type, QualType result, const ConstantValue &a,
                              const ConstantValue &b, ConstantValue &out) {
   const bool is_comparison = n.kind >= NodeKind::Less && n.kind <= NodeKind::NotEqual;
-  if (a.kind == ConstantValue::Complex && is_comparison) {
-    const QualType element = type.element();
-    ConstantValue real, imaginary;
-    const Kind kind = element->isFloat() ? ConstantValue::Float : ConstantValue::Int;
-    auto part = [&](Int bits) { return ConstantValue{.kind = kind, .bits = bits}; };
-    if (!foldBinary(NodeKind::Equal, part(a.bits), part(b.bits), element, result, real) ||
-        !foldBinary(NodeKind::Equal, part(a.imaginary), part(b.imaginary), element, result, imaginary))
-      return fail(n.loc, "comparison of complex numbers");
-    out = {.bits = (real.bits && imaginary.bits) == n.is(NodeKind::Equal)};
-    return true;
-  }
   if (!foldBinary(n.kind, a, b, type, result, out))
     return fail(n.loc, whyUndefined(n, type, b));
   if (out.kind == ConstantValue::Float && isUndefined(n.kind, b, out, type) && !(is_folding && foldBeyondRules(n.loc)))
@@ -1385,7 +1374,8 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
     const std::string outer_reason = reason;
     const bool is_known = scalar(argument(n, 0), out);
     reason = outer_reason;
-    out = {.bits = is_known && !out.isBase() && !out.object};
+    const bool is_text = out.object && out.object->kind == ConstantObject::String && !out.bits;
+    out = {.bits = is_known && !out.isBase() && (!out.object || is_text)};
     return num_steps < max_steps || fail(n.loc, "the evaluation has too many steps");
   }
   case Builtin::object_size:
