@@ -547,20 +547,15 @@ Preprocessor::Value Preprocessor::binary(Token &t, unsigned min_precedence, bool
 
 Preprocessor::Value Preprocessor::number(const Token &t) {
   std::string_view s = textOf(t);
-  unsigned base = 10;
-  size_t i = 0;
-  if (s.size() > 1 && s[0] == '0') {
-    char c = s[1] | 32;
-    base = c == 'x' ? 16 : c == 'b' ? 2 : 8;
-    i = base == 8 ? 1 : 2;
-  }
+  const unsigned prefix = prefixBase(s), base = prefix ? prefix : s[0] == '0' ? 8 : 10;
+  size_t i = prefix ? 2 : 0;
   uint64_t value = 0;
   bool overflows = false;
   for (; i != s.size(); ++i) {
     char c = s[i];
     if (c == '\'') {
       // 0x'1
-      overflows |= i == 2 && (base == 16 || base == 2);
+      overflows |= i == 2 && prefix;
       continue;
     }
     unsigned d = c >= '0' && c <= '9' ? c - '0' : isxdigit(uint8_t(c)) ? (c | 32) - 'a' + 10 : 99;
@@ -577,7 +572,7 @@ Preprocessor::Value Preprocessor::number(const Token &t) {
   const bool is_unsigned = int64_t(value) < 0 || has_u;
   const bool is_valid = is_bit_int || suffix.empty() || suffix == "l" || suffix == "L" || suffix == "ll" ||
                         suffix == "LL" || (options.lang.isCXX() && (suffix == "z" || suffix == "Z"));
-  if (overflows || !is_valid || (i == 2 && (base == 16 || base == 2)))
+  if (overflows || !is_valid || (i == 2 && prefix))
     fail(t.loc, "invalid number in a preprocessor condition");
   return {value, is_unsigned};
 }

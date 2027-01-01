@@ -7,12 +7,6 @@ namespace lamvil::front {
 // Numbers
 //===----------------------------------------------------------------------===//
 
-// 16 or 2 behind "0x" and "0b".
-static unsigned prefixBase(std::string_view text) {
-  const char c = text.size() > 1 && text[0] == '0' ? text[1] | 32 : 0;
-  return c == 'x' ? 16 : c == 'b' ? 2 : 0;
-}
-
 static unsigned baseOf(std::string_view text) {
   const unsigned base = prefixBase(text);
   return base ? base : text[0] == '0' ? 8 : 10;
@@ -71,11 +65,12 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   if (const size_t i = text.find('i'); e.name && i != text.npos && u.since(LangOptions::CXX14))
     if (const std::string suffix = text.substr(i); suffix == "i" || suffix == "il" || suffix == "if")
       return invalid();
-  const bool is_hex = prefixBase(text) == 16, is_binary = prefixBase(text) == 2;
+  const unsigned prefix = prefixBase(text);
+  const bool is_hex = prefix == 16, is_binary = prefix == 2;
   const bool is_float = text.find('.') != text.npos || (is_hex      ? text.find_first_of("pP")
                                                         : is_binary ? text.npos
                                                                     : text.find_first_of("eE")) != text.npos;
-  size_t end = is_hex || is_binary ? 2 : 0;
+  size_t end = prefix ? 2 : 0;
   if (is_float) {
     for (; end != text.size(); ++end) {
       const char c = text[end];

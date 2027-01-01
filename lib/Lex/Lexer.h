@@ -63,4 +63,11 @@ const char *spliceEnd(const char *p);
 bool isIdentifierBody(char c);
 // Whether it is the suffix of a _BitInt: wb, or __wb in C++, with at most one u before, in or behind it.
 bool isBitIntSuffix(std::string_view suffix, bool is_cxx);
+// 16, 2 or 8 if the number begins with "0x", "0b" or "0o", otherwise 0.
+inline unsigned prefixBase(std::string_view number) {
+  const char c = number.size() > 1 && number[0] == '0' ? number[1] | 32 : 0;
+  // 0o17 is of C2y and an extension before. A suffix may begin with "o", too.
+  const bool is_octal = c == 'o' && number.size() > 2 && number[2] >= '0' && number[2] <= '7';
+  return c == 'x' ? 16 : c == 'b' ? 2 : is_octal ? 8 : 0;
+}
 } // namespace lamvil

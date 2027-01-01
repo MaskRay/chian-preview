@@ -1,4 +1,4 @@
-// A character constant with a prefix has one character, and none has one of several units.
+// Characters and numbers. A character constant with a prefix has one character, and none has one of several units.
 // RUN: %S/Inputs/verify.py %s -std=c++20
 // RUN: %S/Inputs/verify.py %s -xc -std=c23
 // A byte that is no UTF-8 is a character, as in old files.
@@ -21,3 +21,12 @@ int o1 = '\o{41}' + '\o';    // expected-error {{expected '{' after '\o'}}
 unused(\u12)
 int a\u00e9; int a$ = sizeof(aé + a\u00E9);
 int b\u0020c; // expected-error 1+ {{}}
+// Octal numbers of C2y.
+#if 0o17 != 15 || 0O1'0u != 8 || 0o0 != 0
+#error
+#endif
+int n1[0o17 == 15 && 0O7'7ll == 63 && sizeof 0o37777777777 == 4 ? 1 : -1];
+int n2 = 0o8; // expected-error {{invalid suffix 'o8'}}
+// A delimited name of a character in an identifier, also in front of a line splice.
+int a\u{c1}b, \u{0000000c9}; const int *p1 = &a\u00c1\
+b, *p2 = &aÁb, *p3 = &É;

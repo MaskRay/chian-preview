@@ -403,12 +403,18 @@ void Lexer::lexIdentifierWithUCN(Token &t, const char *start) {
       name.push_back(*p++);
       continue;
     }
+    if (*p == '\\' && spliceEnd(p))
+      return lexSpliced(t, start);
     if (*p != '\\' || (p[1] != 'u' && p[1] != 'U'))
       break;
     uint32_t c = 0;
-    const char *q = p + 2, *last = q + (p[1] == 'u' ? 4 : 8);
-    for (; q != last && isxdigit(uint8_t(*q)); ++q)
+    // \u{c1}, with any number of digits
+    const bool is_braced = p[1] == 'u' && p[2] == '{';
+    const char *q = p + 2 + is_braced, *last = q + (p[1] == 'u' ? 4 : 8);
+    for (; (is_braced ? c <= 0x10ffff : q != last) && isxdigit(uint8_t(*q)); ++q)
       c = c * 16 + (*q <= '9' ? *q - '0' : (*q | 32) - 'a' + 10);
+    if (is_braced && *q == '}')
+      last = ++q;
     // [lex.charset]: no surrogates, and here none of the basic characters. GNU: $.
     if (q != last || (c < 0xa0 && c != '$') || (c >= 0xd800 && c < 0xe000) || c > 0x10ffff)
       break;
