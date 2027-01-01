@@ -1,5 +1,6 @@
 // What can be instantiated explicitly, and where.
 // RUN: %S/Inputs/verify.py %s -std=c++20
+// RUN: not lamvil -fno-clang -std=c++20 -DLAMVIL_ONLY -ferror-limit=0 -c %s -o /dev/null 2>&1 | FileCheck %s
 namespace a {
 template <class T> struct A { void f(); };
 template <class T> void A<T>::f() {}
@@ -113,3 +114,31 @@ template constexpr int A<int>::size;
 template constexpr int is_same<long, long>; // expected-error {{type 'const int' of explicit instantiation of 'is_same' does not match expected type 'const bool'}}
 template bool is_same<char, int>; // expected-error {{type 'bool' of explicit instantiation of 'is_same' does not match expected type 'const bool'}}
 } // namespace constexpr_variables
+namespace types_of_static_members {
+template <class T> struct A {
+  static int i;
+  static T t;
+  static const int c;
+  static int a[2];
+};
+template <class T> int A<T>::i;
+template <class T> T A<T>::t;
+template <class T> const int A<T>::c = 1;
+template <class T> int A<T>::a[2];
+template int A<int>::i;
+template int A<int>::t;
+template const int A<int>::c;
+template int A<int>::a[];
+template int A<char>::a[2];
+#ifdef LAMVIL_ONLY
+// clang accepts other types than those of the members.
+// CHECK: :[[#@LINE+1]]:{{.*}} error: type 'long' of explicit instantiation of 'i' does not match expected type 'int'
+template long A<long>::i;
+// CHECK: :[[#@LINE+1]]:{{.*}} error: type 'int' of explicit instantiation of 't' does not match expected type 'long'
+template int A<long>::t;
+// CHECK: :[[#@LINE+1]]:{{.*}} error: type 'int' of explicit instantiation of 'c' does not match expected type 'const int'
+template int A<long>::c;
+// CHECK: :[[#@LINE+1]]:{{.*}} error: type 'int[3]' of explicit instantiation of 'a' does not match expected type 'int[2]'
+template int A<long>::a[3];
+#endif
+} // namespace types_of_static_members

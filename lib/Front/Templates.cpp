@@ -2388,6 +2388,12 @@ static std::string nameOf(Unit &u, const Fn &f) {
          (f.function_kind != FunctionKind::Conversion && f.instance && f.instance->from ? print(f.instance->args) : "");
 }
 
+// Whether a variable of type `known` can be declared again with `type`: the same type, or an array type of which one
+// has no bound.
+static bool canRedeclare(Unit &u, QualType known, QualType type) {
+  return u.types.composite(known, type) && u.overloading.isSame(elementOf(known), elementOf(type));
+}
+
 Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, DeclScope *scope) {
   Cx cx = outer;
   cx.ignores_access = true;
@@ -2789,8 +2795,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
   // Its linkage and its instance are needed below, and nothing may have asked for them.
   if (!u.decls.typed(*v))
     return false;
-  // As clang does, a static data member can have another type.
-  if (const auto &t = *as<VariableTree>(d); t.type && v->instance && v->instance->from) {
+  if (const auto &t = *as<VariableTree>(d); t.type) {
     QualType type = u.type_trees.of(cx, *t.type);
     if (!type)
       return false;
@@ -2798,8 +2803,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
       type = u.types.qualified(type, QualType::Const);
     // The initializer tells what auto is.
     const bool is_known = !u.init.containsAuto(v->type) || (u.decls.initialize(*v) && !u.init.containsAuto(v->type));
-    if (is_known && !u.init.containsAuto(type) && !type->isArray() && !type->is_dependent &&
-        !u.overloading.isSame(type, v->type))
+    if (is_known && !u.init.containsAuto(type) && !type->is_dependent && !canRedeclare(u, v->type, type))
       return cx.failTo(loc, "type '" + u.print(type) + "' of explicit instantiation of '" + std::string(v->name->name) +
                                 "' does not match expected type '" + u.print(v->type) + "'");
   }
