@@ -430,8 +430,15 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
   if (!f.is_defaulted)
     return;
   f.is_deleted |= is_deleted;
-  if (kind == SpecialMember::DefaultConstructor && !is_deleted && r.is_union && !r.has_field_initializer)
+  if (kind == SpecialMember::DefaultConstructor && !is_deleted && r.is_union && !r.has_field_initializer &&
+      !r.fields.empty())
     is_constexpr = u.since(LangOptions::CXX20);
+  // [dcl.fct.def.default]/3: the function can only be declared constexpr if the implicit one would be.
+  const auto *const tree = as<Fn>(f).tree;
+  if (tree && !f.is_implicit && !is_later && !is_deleted && !is_constexpr && !isInTemplate(r) &&
+      (tree->specifiers->is_constexpr || tree->specifiers->is_consteval) &&
+      !u.since(r.virtual_bases.empty() ? LangOptions::CXX23 : LangOptions::CXX26))
+    cx.fail(f.loc, "defaulted " + Operators::nameOf(kind) + " of '" + u.print(r.type) + "' cannot be constexpr");
   f.is_constexpr |= is_constexpr && !is_deleted && !is_later;
   if (!f.type.isNoexcept() && !hasOpenNoexcept(f) && !f.is_exception_known && (throws || !is_open)) {
     f.is_exception_known = true;
@@ -1534,12 +1541,13 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
   if (hasPlain(c, SpecialMember::DefaultConstructor)) {
     // Before C++20 a constexpr constructor initializes everything.
     c.has_constexpr_constructor =
-        is_cxx20 || (!c.is_union && std::ranges::all_of(c.bases, [](const BaseClass &b) {
-          return b.record->has_constexpr_constructor;
-        }) && std::ranges::all_of(c.fields, [](const Field *f) {
-          const QualType type = elementOf(f->type);
-          return isUnnamedBitField(*f) || (type->isRecord() && type->record->has_constexpr_constructor);
-        }));
+        is_cxx20 ||
+        ((!c.is_union || c.fields.empty()) &&
+         std::ranges::all_of(c.bases, [](const BaseClass &b) { return b.record->has_constexpr_constructor; }) &&
+         std::ranges::all_of(c.fields, [](const Field *f) {
+           const QualType type = elementOf(f->type);
+           return isUnnamedBitField(*f) || (type->isRecord() && type->record->has_constexpr_constructor);
+         }));
   }
   for (const Identifier *name : {u.lookup.id_ctor, u.lookup.id_assign})
     for (Function *f : functionsOf(u, c, name)) {

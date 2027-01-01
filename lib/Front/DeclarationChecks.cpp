@@ -272,7 +272,8 @@ bool Declarations::checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualTy
     return cx.failTo(start, "type '" + u.print(type) + "' cannot be used prior to '::' because it has no members");
   if (!type || !type->isRecord())
     return true;
-  if (namesEnumerator(t))
+  // Before C++20 only one of a base class.
+  if (namesEnumerator(t) && (u.since(LangOptions::CXX20) || isDerivedFrom(c, *type->record)))
     return c.is_open || checkUsedNames(cx, t, type);
   if (type->record == &c)
     return cx.failTo(start, "using declaration refers to its own class");
@@ -580,7 +581,8 @@ bool Declarations::checkConstexpr(const Cx &cx, const Fn &f, const FunctionTree 
   if (!f.tree)
     return true;
   const Specifiers &was = *f.tree->specifiers, &is = *t.specifiers;
-  if ((was.is_constexpr == is.is_constexpr && was.is_consteval == is.is_consteval) || f.is_defaulted)
+  if ((was.is_constexpr == is.is_constexpr && was.is_consteval == is.is_consteval) ||
+      (f.is_defaulted && !f.is_defaulted_later))
     return true;
   return cx.failTo(cx.loc(t.extent), std::string(kind_of(is)) + " declaration of " + "'" + u.operators.nameOf(f) + "'" +
                                          " follows " + kind_of(was) + " declaration");

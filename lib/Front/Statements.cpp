@@ -227,6 +227,16 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
     if (p->type->isRecord() && p->type->record->isDestroyedByCallee())
       u.classes.useDestructor(cx, *p->type->record, p->loc);
   }
+  if ((f.is_constexpr || f.is_consteval) && !cx.is_instance && !u.since(LangOptions::CXX26) &&
+      (f.function_kind == FunctionKind::Constructor || f.function_kind == FunctionKind::Destructor) &&
+      !f.parent->virtual_bases.empty()) {
+    cx.fail(f.loc, std::string("constexpr ") +
+                       (f.function_kind == FunctionKind::Constructor ? "constructor" : "destructor") +
+                       " not allowed in a class with a virtual base class");
+    is_valid = false;
+    if (!cx.errors->goOn())
+      return Bad;
+  }
   const QualType result = f.type.element();
   const bool is_deduced = u.init.containsAuto(result);
   if (!result->isVoid() && !is_deduced && !result->isReference() &&
