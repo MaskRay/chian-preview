@@ -70,7 +70,7 @@ void operandNames(int i, int j) {
 int nullConstants(int i) {
   _Static_assert(IS_NULL(0) && IS_NULL(0 && 1) && IS_NULL(0 || 0) && IS_NULL(1 ? 0 : 2) && IS_NULL(0 * sizeof(i)), "");
   _Static_assert(!IS_NULL(0 && i) && !IS_NULL(0 && generic(i)) && !IS_NULL(1 ? 0 : i) && !IS_NULL(0 ? i : 0), "");
-  _Static_assert(!IS_NULL(!(1 || i)) && !IS_NULL((long)(0 && i) * 3), "");
+  _Static_assert(!IS_NULL(!(1 || i)) && !IS_NULL(0 && 1.5) && !IS_NULL(!1.5) && !IS_NULL((long)(0 && i) * 3), "");
   _Static_assert(__builtin_constant_p(0 && i) && (1 || i), "");
   return sizeof(int[1 || i]);
 }
@@ -140,4 +140,6 @@ void composite(int n, int (*unknown)[], int (*known)[3], int (*variable)[n], int
 void qualifiers(int n, const int (*constant)[3], const int (*unknown)[], void *v, const int *c, long *l) {
   _Static_assert(_Generic(n ? constant : constant, const int (*)[3]: 1) && _Generic(n ? unknown : constant, const int (*)[3]: 1), "");
   _Static_assert(_Generic(n ? c : l, void *: 1), "");
+  // A cast of a pointer is no null pointer constant.
+  _Static_assert(_Generic(n ? c : (void *)(void *)0, const void *: 1) && _Generic(n ? c : (void *)0, const int *: 1), "");
 }

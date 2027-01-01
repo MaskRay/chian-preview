@@ -565,6 +565,9 @@ NodeId Nodes::explicitCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc)
   NodeId result = cast(cx, e, type, false);
   if (result == Bad)
     return Bad;
+  // (void *)(void *)0 is no null pointer constant of C: its operand is no integer constant expression.
+  if (!from->isArithmetic() && !isCXX() && cx.node(result).is(NodeKind::IntConst))
+    cx.node(result).flags |= Node::Folded;
   // It is no bit-field any more.
   if (result == e && promotedType(cx, e)->canonical != type->canonical && type->isInteger() && widthOf(type) >= 32)
     return add(cx, NodeKind::Cast, type.unqualified(), loc, e);
@@ -1217,13 +1220,13 @@ NodeId Nodes::pointerDifference(const Cx &cx, NodeId a, NodeId b, SourceLoc loc)
   return add(cx, NodeKind::PointerDiff, long_type, loc, a, b);
 }
 
-// Returns `value`, the constant that an expression has whose operand `other` is not evaluated, or is a constant too. If
-// `other` is not constant, `value` is no integer constant expression: (void *)(0 && x) is no null pointer constant of
-// C.
+// Returns `value`, the constant that an expression has whose operand `other` is constant, too, or is not evaluated.
+// Only if `other` is an integer constant expression, `value` is one: (void *)(0 && x) is no null pointer constant of C,
+// nor is (void *)!1.5.
 static NodeId foldedWith(const Cx &cx, NodeId value, NodeId other) {
   const Node &o = cx.node(other);
   if (Node &n = cx.node(value); n.is(NodeKind::IntConst))
-    n.flags |= o.is(NodeKind::IntConst) ? o.flags & Node::Folded : o.is(NodeKind::FloatConst) ? 0 : Node::Folded;
+    n.flags |= o.is(NodeKind::IntConst) ? o.flags & Node::Folded : Node::Folded;
   return value;
 }
 
