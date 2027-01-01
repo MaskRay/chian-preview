@@ -51,6 +51,7 @@ class Encoder {
   const Decl *currentMember(const NameTree &n);
   const Template *templateOf(const NameTree &n);
   Parts plainName(const NameTree &n);
+  Parts unresolvedName(const NameTree &n);
   Parts named(const ExprTree &e);
   Parts allocation(const Allocation &a);
   bool isParenthesized(const ExprTree &callee, const Parts &encoded);
@@ -379,7 +380,12 @@ std::vector<EncodedPart> Encoder::lastName(const NameTree &n) {
     all = {part("on"), part(operatorCode(n.op, false, n.is_array_operator))};
   else if (n.function_kind == FunctionKind::Plain && n.id)
     all = {name(n.id)};
-  else
+  else if (n.function_kind == FunctionKind::Destructor && n.type()) {
+    // A <simple-id>, or an <unresolved-type> if it is a parameter.
+    const NameTree *const of = n.type()->kind == TypeTreeKind::Name ? n.type()->name : nullptr;
+    return operation("dn",
+                     of && of->symbol && of->symbol->kind != SymbolKind::TypeParam ? lastName(*of) : type(*n.type()));
+  } else
     return fail();
   if (n.has_args)
     arguments(all, n.args());
@@ -519,6 +525,54 @@ std::vector<EncodedPart> Encoder::plainName(const NameTree &n) {
   return {};
 }
 
+// A name that only an instance finds, with what is before it.
+std::vector<EncodedPart> Encoder::unresolvedName(const NameTree &n) {
+  std::vector<const NameTree *> scopes;
+  for (const NameTree *s = n.scope(); s; s = s->scope())
+    scopes.push_back(s);
+  std::ranges::reverse(scopes);
+  const NameTree &first = scopes.empty() ? n : *scopes[0];
+  Parts all, own_type, qualifiers;
+  if (first.scope_type())
+    own_type = type(*first.scope_type());
+  for (const NameTree *s : scopes) {
+    // The first one can be a parameter.
+    if (s == &first && s->has_args && s->symbol && s->symbol->kind == SymbolKind::TemplateParam) {
+      const QualType specialization = u.type_trees.ofName(cx, *s);
+      if (!specialization)
+        return fail();
+      own_type = {part(TemplateArg::ofType(specialization))};
+      continue;
+    }
+    if (TemplateArg a; s == &first && !s->isQualified() && s->symbol && s->symbol->kind == SymbolKind::TypeParam) {
+      if (!u.templates.argOfParam(cx, *s->symbol, a))
+        return fail();
+      // clang ends the name of a template's specialization twice, as if it was in a scope.
+      const Parts scope = scopeName(a);
+      add(scope[0].arg.kind == TemplateArg::None ? qualifiers : own_type, scope);
+      continue;
+    }
+    const size_t end = qualifiers.size() + 1;
+    add(qualifiers, lastName(*s));
+    if (const Template *t = templateOf(*s))
+      for (size_t i = 0; i != end && i < qualifiers.size(); ++i)
+        qualifiers[i].means = t;
+  }
+  if (first.is_global)
+    all.push_back(part("gs"));
+  if (!qualifiers.empty() || !own_type.empty())
+    all.push_back(part(!own_type.empty() && !qualifiers.empty() ? "srN" : "sr"));
+  add(all, own_type), add(all, qualifiers);
+  if (!qualifiers.empty())
+    all.push_back(part("E"));
+  const size_t end = all.size() + 1;
+  add(all, lastName(n));
+  if (const Template *t = templateOf(n))
+    for (size_t i = 0; i != end && i < all.size(); ++i)
+      all[i].means = t;
+  return all;
+}
+
 // The name `e`, or that of what the call `e` calls, with what is before it.
 std::vector<EncodedPart> Encoder::named(const ExprTree &e) {
   const bool is_call = e.kind == ExprKind::Call;
@@ -568,60 +622,18 @@ std::vector<EncodedPart> Encoder::named(const ExprTree &e) {
     return {part(TemplateArg::ofInteger(u.types.get(TypeKind::Long), 0))};
   if (is_call && !is_dependent && n.id && n.id->name.starts_with("__builtin_"))
     return {part("L_Z"), name(n.id), part("E")};
-  std::vector<const NameTree *> scopes;
-  for (const NameTree *s = n.scope(); s; s = s->scope())
-    scopes.push_back(s);
-  std::ranges::reverse(scopes);
-  const NameTree &first = scopes.empty() ? n : *scopes[0];
-  Parts all, own_type, qualifiers;
-  if (first.scope_type())
-    own_type = type(*first.scope_type());
-  for (const NameTree *s : scopes) {
-    // The first one can be a parameter.
-    if (s == &first && s->has_args && s->symbol && s->symbol->kind == SymbolKind::TemplateParam) {
-      const QualType specialization = u.type_trees.ofName(cx, *s);
-      if (!specialization)
-        return fail();
-      own_type = {part(TemplateArg::ofType(specialization))};
-      continue;
-    }
-    if (TemplateArg a; s == &first && !s->isQualified() && s->symbol && s->symbol->kind == SymbolKind::TypeParam) {
-      if (!u.templates.argOfParam(cx, *s->symbol, a))
-        return fail();
-      // clang ends the name of a template's specialization twice, as if it was in a scope.
-      const Parts scope = scopeName(a);
-      add(scope[0].arg.kind == TemplateArg::None ? qualifiers : own_type, scope);
-      continue;
-    }
-    const size_t end = qualifiers.size() + 1;
-    add(qualifiers, lastName(*s));
-    if (const Template *t = templateOf(*s))
-      for (size_t i = 0; i != end && i < qualifiers.size(); ++i)
-        qualifiers[i].means = t;
-  }
-  if (first.is_global)
-    all.push_back(part("gs"));
-  if (!qualifiers.empty() || !own_type.empty())
-    all.push_back(part(!own_type.empty() && !qualifiers.empty() ? "srN" : "sr"));
-  add(all, own_type), add(all, qualifiers);
-  if (!qualifiers.empty())
-    all.push_back(part("E"));
-  const size_t end = all.size() + 1;
-  add(all, lastName(n));
-  if (const Template *t = templateOf(n))
-    for (size_t i = 0; i != end && i < all.size(); ++i)
-      all[i].means = t;
-  return all;
+  return unresolvedName(n);
 }
 
 // new T(...)
 std::vector<EncodedPart> Encoder::allocation(const Allocation &a) {
-  if (a.is_array)
-    return fail();
-  Parts all{part(a.is_global ? "gsnw" : "nw")};
+  Parts all{part(std::string(a.is_global ? "gs" : "") + (a.is_array ? "na" : "nw"))};
   list(all, a.placement);
   all.push_back(part("_"));
-  add(all, type(*a.type));
+  // clang leaves the first bound of an array out.
+  TypeTree array{.kind = TypeTreeKind::Array, .mask = a.type->mask | (a.count ? a.count->mask : 0)};
+  array.extent = a.type->extent, array.element = a.type, array.value = a.count;
+  add(all, type(a.is_array ? array : *a.type));
   if (a.has_init) {
     all.push_back(part(a.is_list ? "il" : "pi"));
     list(all, a.is_list ? a.init[0]->list() : ShortSpan<ExprTree *const>(a.init));
@@ -690,9 +702,7 @@ std::vector<EncodedPart> Encoder::expression(const ExprTree &e) {
                ? operation("ix", expression(*e.a()), expression(*e.list()[0]))
                : fail();
   case ExprKind::Member:
-    if (e.name->isQualified())
-      return fail();
-    return operation(e.op == Tok::Dot ? "dt" : "pt", expression(*e.a()), lastName(*e.name));
+    return operation(e.op == Tok::Dot ? "dt" : "pt", expression(*e.a()), unresolvedName(*e.name));
   case ExprKind::Cast:
     return operation("cv", castType(*e.type), expression(*e.a()));
   case ExprKind::NamedCast:

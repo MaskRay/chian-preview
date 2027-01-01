@@ -163,6 +163,25 @@ template <class T> auto j3(T t) -> decltype(call::pointer(t)) { return 0; }
 // CHECK-DAG: _Z2j4IiEDTclL_ZN4call5templIiEEEfp_EET_
 template <class T> auto j4(T t) -> decltype(call::templ<int>(t)) { return 0; }
 
+// Names of members with a scope, destructors, and new-expressions for arrays. clang leaves out the first bound.
+struct Scoped {
+  using Self = Scoped;
+  int m;
+  int g(int);
+};
+// CHECK-DAG: _Z2k1I6ScopedEDtdtfp_srT_1mES1_
+template <class T> auto k1(T t) -> decltype(t.T::m) { return 0; }
+// CHECK-DAG: _Z2k2I6ScopedEDTclptfp_srNT_4SelfE1gLi1EEEPS1_
+template <class T> auto k2(T *t) -> decltype(t->T::Self::g(1)) { return 0; }
+// CHECK-DAG: _Z2k3I6ScopedEDTcldtfp_dnT_EES1_
+template <class T> auto k3(T t) -> decltype(t.~T()) {}
+// CHECK-DAG: _Z2k4I6ScopedEDTcldtfp_dn6ScopedEET_
+template <class T> auto k4(T t) -> decltype(t.~Scoped()) {}
+// CHECK-DAG: _Z2l1IiLi3EEDTna_AT0__T_EES0_
+template <class T, int N> auto l1(T) -> decltype(new T[N]) { return nullptr; }
+// CHECK-DAG: _Z2l2IiEDTgsna_A2_T_ilLi1EEES0_
+template <class T> auto l2(T) -> decltype(::new T[2]{1}) { return nullptr; }
+
 void use(int i, Function<int> &f) {
   a1(1), a2(1), a3(1), b1(1), b2(1), c1(1), c2(i), d1(M::f), d2(&M::g), f(1);
   int five[5];
@@ -170,4 +189,6 @@ void use(int i, Function<int> &f) {
   f1<Nested>({}), f2<Nested>({}), f3(&i), Static::g1(short(1)), g2(short(1)), g3(short(1)), h1<Array, 1>({});
   i1<int>({}), i2<int>({}), i3<int>({}), i4<int>({}), i5<int>({}), i6<int>({}), i7<int>({});
   Caller().j1(1), j2(1), j3(1), j4(1);
+  Scoped s;
+  k1(s), k2(&s), k3(s), k4(s), l1<int, 3>(1), l2(1);
 }
