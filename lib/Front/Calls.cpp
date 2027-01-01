@@ -298,7 +298,9 @@ NodeId Operators::callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &ar
         (!u.lookup.findMembers(cx, classOf(*type->record), u.lookup.special("operator()"), found, loc) && cx.failed()))
       return Bad;
     SmallVector<Candidate> candidates;
-    u.overloading.addCandidates(cx, found, callee, args, {}, false, candidates);
+    SmallVector<Decl *> visible;
+    u.overloading.collectOverloads(found, visible);
+    u.overloading.addCandidates(cx, visible, callee, args, {}, false, candidates);
     const bool has_surrogate = u.overloading.addSurrogates(cx, callee, args, candidates);
     if (cx.failed())
       return Bad;

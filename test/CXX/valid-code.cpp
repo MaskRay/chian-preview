@@ -1599,6 +1599,18 @@ typedef R<long> RealLong;
 template <> inline RealLong::R(const long &x) : v(x + 1) {}
 int t() { return n::S(3).v * 100 + int(RealLong(4L).v); }
 } // namespace constructors_through_typedefs
+// A call operator hides the one with the same parameters that a using-declaration names, as in CGAL's criteria.
+namespace hidden_call_operators {
+struct B {
+  int operator()(int) const { return 1; }
+  int operator()(int, int) const { return 2; }
+};
+struct D : B {
+  using B::operator();
+  int operator()(int) const { return 3; }
+};
+int t() { return D()(0) * 10 + D()(0, 0); }
+} // namespace hidden_call_operators
 
 int main() {
   CHECK(partial_specializations::t() == 222);
@@ -1659,5 +1671,6 @@ int main() {
   CHECK(unused_constraint::f<int>() == 10);
   CHECK(global_scope_in_signatures::t() == 214);
   CHECK(constructors_through_typedefs::t() == 305);
+  CHECK(hidden_call_operators::t() == 32);
   return fails;
 }
