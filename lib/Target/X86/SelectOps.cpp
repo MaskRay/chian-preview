@@ -1190,6 +1190,7 @@ void X86InstructionSelector::storeChunk(MReg r, const MMem &a) {
 
 void X86InstructionSelector::copyMemory(const MMem &to, const MMem &from, uint64_t size) {
   // All loads come first, so the two may overlap.
+  assert(size <= max_copy);
   MReg regs[16];
   unsigned n = 0;
   forEachChunk(size, [&](uint64_t offset, uint64_t bytes) { regs[n++] = loadChunk(offsetMem(from, offset, bytes)); });
@@ -1201,7 +1202,7 @@ void X86InstructionSelector::copyMemory(const MMem &to, const MMem &from, uint64
 bool X86InstructionSelector::selectSmallMemory(const CallInfo &call, std::span<const OpId> args) {
   std::optional<uint64_t> size = constInt(args[2]);
   bool is_set = call.kind == Intrinsic::Memset;
-  if (!size || *size > (is_set ? 256 : 128))
+  if (!size || *size > (is_set ? 256 : max_copy))
     return false;
   if (!*size)
     return true;

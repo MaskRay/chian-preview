@@ -72,6 +72,8 @@ private:
   // Of the size of the access.
   MReg loadChunk(const MMem &a);
   void storeChunk(MReg r, const MMem &a);
+  // The bytes that copyMemory() can have in registers.
+  static constexpr uint32_t max_copy = 128;
   void copyMemory(const MMem &to, const MMem &from, uint64_t size);
   bool selectSmallMemory(const CallInfo &call, std::span<const OpId> args);
 

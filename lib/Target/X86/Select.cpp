@@ -511,7 +511,7 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
       num_fp += p.ty.is_fp;
       copies.push({p.reg, argument(p)});
     } else if (p.is_byval) {
-      if (p.size > 128)
+      if (p.size > 512)
         return fail("large argument in memory");
       objects.push(address(args[p.value], p.size, 0));
     } else if (std::optional<int64_t> c = p.ty.is_fp || p.part ? std::nullopt : immOperand(args[p.value], p.ty.is64());
@@ -568,7 +568,11 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
         continue;
       MMem a{.base_kind = MMem::Reg, .base = sp, .disp = int32_t(p.stack_offset), .align = 3, .size = p.size};
       if (p.is_byval) {
-        copyMemory(a, objects[next_object++], p.size);
+        const MMem &object = objects[next_object++];
+        for (uint32_t offset = 0; offset < p.size; offset += max_copy) {
+          const uint32_t size = std::min(p.size - offset, max_copy);
+          copyMemory(offsetMem(a, offset, size), offsetMem(object, offset, size), size);
+        }
         continue;
       }
       a.size = std::max<uint32_t>(p.ty.size, 4);
