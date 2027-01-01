@@ -845,7 +845,8 @@ Parser::Found Parser::lookup(const Identifier *id, Want want) {
         if (const Found known = findInClass(*here->instance(), id, want))
           return {known.symbol, known.in, local_class};
       if (found) {
-        found.is_ambiguous = found.in_two_bases && isAmbiguousIn({ScopeRef::Tree, nullptr, &c}, id, want);
+        if (found.in_two_bases)
+          chooseBase({ScopeRef::Tree, nullptr, &c}, id, want, found);
         return found;
       }
       if (found.may_be_in_base && !c.is_templated && !local_class)
@@ -917,7 +918,8 @@ Parser::Found Parser::lookupIn(const ScopeRef &r, const Identifier *id, Want wan
   case ScopeRef::Tree:
   case ScopeRef::Instance: {
     Found found = r.kind == ScopeRef::Tree ? findInTree(*r.tree, id, want) : findInClass(*r.cls, id, want);
-    found.is_ambiguous = found.in_two_bases && isAmbiguousIn(r, id, want);
+    if (found.in_two_bases)
+      chooseBase(r, id, want, found);
     return found;
   }
   case ScopeRef::Enum: {

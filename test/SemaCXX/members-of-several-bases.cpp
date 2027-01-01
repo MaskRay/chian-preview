@@ -22,3 +22,16 @@ void t13(Q5 &v) { v.p = 1; } // expected-error {{member 'p' found in multiple ba
 template <class T> struct H1 : T { int p; }; template <class T> struct H2 : H1<T>, T {};
 struct H3 : H1<P>, P1 {}; void t14(H3 &v) { v.p = 1; } // expected-error {{member 'p' found in multiple base classes of different types}}
 struct R1 : virtual P1 {}; struct R2 : R1 { int p; }; struct R3 : R1 {}; struct R4 : R2, R3 {}; void t15(R4 &r) { r.p = 1; }
+
+// B::t, B::s and B::i hide the members of the virtual base A, also if A comes first.
+namespace hidden_in_virtual_base {
+struct A { using t = char; static constexpr int s = 1; char i; template <class> struct u; };
+struct B : virtual A { using t = int; static constexpr int s = 2; int i; template <class T> struct u { T i; }; };
+struct C : virtual A, B {
+  t i2;
+  static_assert(s == 2);
+};
+template <class T, class M> constexpr int sizeOfMember(M T::*) { return sizeof(M); }
+static_assert(sizeof(C::t) == 4 && sizeof(C().i2) == 4 && C::s == 2 && sizeof(C::i) == 4 && sizeOfMember(&C::i) == 4);
+static_assert(sizeof(C::u<short>) == 2);
+} // namespace hidden_in_virtual_base

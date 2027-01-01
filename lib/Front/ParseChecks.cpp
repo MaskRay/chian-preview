@@ -655,14 +655,21 @@ bool Parser::isAmbiguous(std::span<Symbol *const> found) {
   return is_different;
 }
 
-// The class `r` has bases with two members of that name. One can hide the other in a virtual base.
-bool Parser::isAmbiguousIn(const ScopeRef &r, const Identifier *id, Want want) {
+// `found`: the first of two members with that name in bases of the class `r`. The other one can hide it, if it is in a
+// virtual base: struct C : virtual A, B {}, where B has the virtual base A. Sets `is_ambiguous` if none hides the
+// other.
+void Parser::chooseBase(const ScopeRef &r, const Identifier *id, Want want, Found &found) {
   Errors errors(u);
   Scratch scratch;
   Cx cx;
   cx.state = &scratch.state, cx.errors = &errors, cx.base = &tokens[base], cx.ignores_access = true;
   Class *const c = r.kind == ScopeRef::Tree ? u.lookup.classOfTree(cx, *r.tree) : r.cls;
-  return c && !errors.has_failed && !u.lookup.placeOf(cx, *c, id, want != Want::Any, 0).owner && errors.has_failed;
+  if (!c || errors.has_failed)
+    return;
+  const Lookup::Place place = u.lookup.placeOf(cx, *c, id, want != Want::Any, 0);
+  found.is_ambiguous = !place.owner && errors.has_failed;
+  if (Symbol *const s = place.symbol ? visible(place.symbol, want) : nullptr; s && s != found.symbol)
+    found.symbol = importIn(*place.owner, s), found.in = place.owner->is_open ? nullptr : place.owner;
 }
 
 std::string Parser::ambiguity(const Identifier &name, const Found &found) {

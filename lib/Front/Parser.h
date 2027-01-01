@@ -664,7 +664,7 @@ private:
   bool checkUsing(const NameTree &n, const Token *at, const Token *word, bool is_typename);
   void checkAlignas(AttributeTrees attributes, const char *place);
   bool isAmbiguous(std::span<Symbol *const> found);
-  bool isAmbiguousIn(const ScopeRef &r, const Identifier *id, Want want);
+  void chooseBase(const ScopeRef &r, const Identifier *id, Want want, Found &found);
   static std::string ambiguity(const Identifier &name, const Found &found);
   bool checkConflicts(Symbol &s, const Token *at);
   // The message for a name that finds nothing, and for a qualified one.
