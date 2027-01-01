@@ -150,7 +150,13 @@ AsmArgument Assembler::argument() {
   }
   Mem mem;
   if (const std::string_view fs = has_operands ? "%%fs:" : "%fs:"; text.substr(at).starts_with(fs)) {
-    at += fs.size();
+    const size_t address = at += fs.size();
+    if (peek() == '%') {
+      a = reference();
+      if (a.kind == Memory)
+        return a.mem.is_fs = true, a.is_indirect = is_indirect, a;
+      at = address;
+    }
     mem.is_fs = true;
   } else if (peek() == '%') {
     a = reference();

@@ -40,6 +40,8 @@ NOINLINE long address(long *p, long i) { long r; __asm__("leaq 8(%1,%2,8), %0; m
 // Labels, comments, constants.
 NOINLINE long loop(long n) { long s = 0; __asm__("1:\n\taddq %1, %0 # sum\n\tdecq %1\n\tjnz 1b\n" : "+r"(s), "+r"(n)); return s; }
 NOINLINE int absolute(int x) { __asm__("testl %0,%0\n jns 2f\n negl %0\n2:" : "+r"(x)); return x; }
+// An operand in memory with a segment, as mimalloc reads the slots of a thread: the address is an offset.
+NOINLINE long thread(size_t at, long v) { long r; __asm__("movq %%fs:%1, %0" : "=r"(r) : "m"(*(long *)at)); __asm__("movq %1,%%fs:%0" : "=m"(*(long *)at) : "rn"(v)); return r; }
 enum { shift = 2 };
 NOINLINE int constant(int x) { __asm__("addl %1, %0; shll %2, %0; subl $%c1+(1), %0" : "+r"(x) : "i"(sizeof(long) * 4), "ri"(shift)); return x; }
 // A constant out of the range of a letter goes to a register: btq takes an immediate modulo 64.
@@ -132,5 +134,9 @@ int main(void) {
   u64 bits[8] = {1UL << 63, 1UL << 5, 1UL << 6 | 2, 1, 0, 1, 0};
   printf("%x\n", ranges(bits));
   printf("%lx %ld %d %d\n", clobbers(1, 2, 3, 4, 5.5), across(1, 2, 3, 4), many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), hide());
+  static __thread long slot = 11;
+  const size_t at = (char *)&slot - (char *)__builtin_thread_pointer();
+  const long before = thread(at, 12);
+  printf("%ld %ld\n", before, slot);
   printf("%ld %ld\n", IN_REGISTER("rbx"), IN_REGISTER("r15"));
 }
