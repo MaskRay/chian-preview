@@ -2534,7 +2534,23 @@ Decl *Templates::declareSpecialization(const Cx &outer, TemplateTree &tree, Decl
       return fail("redefinition of '" + std::string(v->name->name) + "'");
     if (v->instance && v->instance->is_explicit_instantiation && !v->instance->is_explicit_specialization)
       return fail("explicit specialization of '" + std::string(v->name->name) + "' after instantiation");
-    if (!u.decls.typed(*v) || !u.decls.specializeAttributes(cx, *v, *own, g.attributes(), loc))
+    if (!u.decls.typed(*v))
+      return nullptr;
+    QualType known = v->type;
+    if (known->isArray() && !known->is_unbounded) {
+      // The bound can be that of the definition of the template, which the specialization replaces.
+      Cx there = cx;
+      there.env = v->env, there.base = &u.tokens[v->tree->base];
+      const QualType in_class = u.type_trees.of(there, *v->tree->type);
+      if (!in_class)
+        return nullptr;
+      if (in_class->isArray() && in_class->is_unbounded)
+        known = u.types.unboundedArrayOf(known.element());
+    }
+    if (!u.init.containsAuto(known) && !u.init.containsAuto(own->type) && !canRedeclare(u, known, own->type))
+      return fail("redeclaration of '" + std::string(v->name->name) + "' with a different type: '" +
+                  u.print(own->type) + "' vs '" + u.print(known) + "'");
+    if (!u.decls.specializeAttributes(cx, *v, *own, g.attributes(), loc))
       return nullptr;
     specialized(v->instance, v->attrs.own_visibility);
     v->tree = &g, v->merged = nullptr, v->env = cx.env, v->type = own->type;

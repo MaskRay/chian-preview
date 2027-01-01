@@ -130,6 +130,30 @@ template int A<int>::t;
 template const int A<int>::c;
 template int A<int>::a[];
 template int A<char>::a[2];
+template <class T> struct Unbounded {
+  static int a[];
+  static int b[][2];
+  static const T c[];
+};
+template <class T> int Unbounded<T>::a[1];
+template <class T> int Unbounded<T>::b[1][2];
+template <class T> const T Unbounded<T>::c[] = {1};
+template <> int Unbounded<int>::a[2];
+static_assert(sizeof(Unbounded<int>::a) == 2 * sizeof(int));
+template <> int Unbounded<int>::b[3][2];
+static_assert(sizeof(Unbounded<int>::b) == 6 * sizeof(int));
+template <> const int Unbounded<int>::c[] = {1, 2};
+static_assert(sizeof(Unbounded<int>::c) == 2 * sizeof(int));
+template <> long Unbounded<char>::a[1];   // expected-error {{redeclaration of 'a' with a different type: 'long[1]' vs 'int[]'}}
+template <> int Unbounded<char>::b[1][3]; // expected-error {{redeclaration of 'b' with a different type: 'int[1][3]' vs 'int[][2]'}}
+template <> int A<short>::i = 1;
+template <> short A<short>::t = 1;
+template <> const int A<short>::c = 2;
+template <> int A<short>::a[] = {1, 2};
+template <> long A<char>::i = 1;  // expected-error {{redeclaration of 'i' with a different type: 'long' vs 'int'}}
+template <> int A<char>::t = 1;   // expected-error {{redeclaration of 't' with a different type: 'int' vs 'char'}}
+template <> int A<char>::c = 1;   // expected-error {{redeclaration of 'c' with a different type: 'int' vs 'const int'}}
+template <> int A<char *>::a[3];  // expected-error {{redeclaration of 'a' with a different type: 'int[3]' vs 'int[2]'}}
 #ifdef LAMVIL_ONLY
 // clang accepts other types than those of the members.
 // CHECK: :[[#@LINE+1]]:{{.*}} error: type 'long' of explicit instantiation of 'i' does not match expected type 'int'
