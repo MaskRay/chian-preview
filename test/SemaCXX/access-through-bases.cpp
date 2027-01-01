@@ -217,3 +217,23 @@ void test(C &c, Public &p) {
   delete &p;
 }
 } // namespace converted_objects
+
+// [basic.stc.dynamic.deallocation]/3: the parameters of a destroying operator delete.
+namespace std {
+enum class align_val_t : decltype(sizeof 0) {};
+} // namespace std
+namespace destroying_parameters {
+using size_t = decltype(sizeof 0);
+struct Other;
+struct A {
+  void operator delete(A *, std::destroying_delete_t, size_t, std::align_val_t);
+  void operator delete(A *, std::destroying_delete_t, std::align_val_t);
+  void operator delete(A *, std::destroying_delete_t, int);                      // expected-error {{can have only an optional size and optional alignment parameter}}
+  void operator delete(A *, std::destroying_delete_t, std::align_val_t, size_t); // expected-error {{can have only an optional size and optional alignment parameter}}
+  void operator delete(Other *, std::destroying_delete_t);                       // expected-error {{1st parameter of destroying 'operator delete' must have type}}
+};
+template <class T> struct B {
+  void operator delete(B *, std::destroying_delete_t, size_t);
+};
+B<int> b;
+} // namespace destroying_parameters

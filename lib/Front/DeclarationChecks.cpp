@@ -90,6 +90,20 @@ static bool checkAllocation(Unit &u, const Cx &cx, const Fn &f) {
   if (!is_new && !is_destroying && !first->is_dependent &&
       (!first->isPointer() || !first.element()->isVoid() || first.element().quals()))
     return cx.failTo(f.loc, "1st parameter of " + name() + " must have type 'void *'");
+  if (is_destroying && !is_new) {
+    if (!first->is_dependent && !(first->isPointer() && !first.element().quals() && first.element()->isRecord() &&
+                                  first.element()->record == f.parent))
+      return cx.failTo(f.loc,
+                       "1st parameter of destroying " + name() + " must have type '" + u.print(f.parent->type) + " *'");
+    // [basic.stc.dynamic.deallocation]/3: a size and an alignment can follow, in this order.
+    size_t i = 2;
+    i += i < params.size() && u.overloading.isSame(params[i], u.types.sizeType());
+    i += i < params.size() && params[i]->isEnum() && params[i]->enumeration->name &&
+         params[i]->enumeration->name->name == "align_val_t";
+    if (i != params.size())
+      return cx.failTo(f.loc, "destroying operator delete can have only an optional size and optional alignment "
+                              "parameter");
+  }
   return true;
 }
 
