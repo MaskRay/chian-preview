@@ -2012,6 +2012,12 @@ template <class T> int converted(T x) {
 }
 int t() { return captured(0) * 100 + pack(1, 2, 3) * 10 + converted(Flag{4}); }
 } // namespace assumptions
+namespace deduced_surrogates {
+struct S {
+  operator auto() const { return +[](int i) { return i + 1; }; }
+};
+int t() { return S()(4); }
+} // namespace deduced_surrogates
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2095,5 +2101,6 @@ int main() {
   CHECK(values_in_parentheses::t() == 33);
   CHECK(deduced_bases::t() == 3436);
   CHECK(assumptions::t() == 134);
+  CHECK(deduced_surrogates::t() == 5);
   return fails;
 }

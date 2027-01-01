@@ -1570,6 +1570,9 @@ bool Overloading::addSurrogates(const Cx &cx, NodeId object, std::span<const Nod
     if (d->kind != DeclKind::Function || !u.decls.typed(as<Fn>(*d)))
       continue;
     auto &f = as<Fn>(*d);
+    // operator auto() { return &g; }
+    if (!f.is_explicit && u.init.containsAuto(f.type.element()) && !u.decls.result(f, cx, cx.locOf(object)))
+      continue;
     QualType to = f.type.element();
     if (to->isReference())
       to = to.element();
