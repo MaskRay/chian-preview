@@ -6,8 +6,7 @@ struct Object {
   Object();
   ~Object();
 };
-// CHECK:      movq %rdi, -0x10(%rbp)
-// CHECK-NEXT: movq %rdi, -0x8(%rbp)
+// CHECK:      movq %rdi, -0x8(%rbp)
 // CHECK:      R_X86_64_PLT32 _ZN6ObjectC1Ev
 Object make() {
   Object o;

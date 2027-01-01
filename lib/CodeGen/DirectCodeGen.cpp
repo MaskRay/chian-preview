@@ -947,18 +947,24 @@ void DirectCodeGen::computeOrder() {
       }
   auto can_follow = [&](BlockId b) { return unplaced[b] && f->numPreds(b) == 1; };
   order.clear();
+  chain.assign(f->numBlocks(), BlockId::None);
   uint32_t it = 0;
   for (BlockId b = BlockId(0); b != BlockId::None;) {
     unplaced[b] = false;
     order.push(b);
+    if (chain[b] == BlockId::None)
+      chain[b] = b;
     while (it != f->numBlocks() && !unplaced[BlockId(it)])
       ++it;
     BlockId next = it != f->numBlocks() ? BlockId(it) : BlockId::None;
     BlockRange succs = f->succs(b);
     Opcode opc = (*f)[f->last(b)].opc;
     if (opc == Opcode::Br || opc == Opcode::Invoke) {
-      if (can_follow(succs[0]))
+      if (can_follow(succs[0])) {
         next = succs[0];
+        if (opc == Opcode::Br)
+          chain[next] = chain[b];
+      }
     } else if (opc == Opcode::CondBr && succs[0] != next && succs[1] != next) {
       for (BlockId s : succs)
         if (can_follow(s) && (*f)[f->last(s)].opc != Opcode::Unreachable) {
@@ -1082,7 +1088,7 @@ void DirectCodeGen::analyze() {
     Value &value = values[v];
     if (value.uses != max_uses)
       ++value.uses;
-    if (b != (def.opc == Opcode::Arg ? BlockId(0) : def.block)) {
+    if (chain[b] != chain[def.opc == Opcode::Arg ? BlockId(0) : def.block]) {
       value.is_global = true;
       value.stored = 3;
     }
@@ -1230,6 +1236,8 @@ void DirectCodeGen::compileBlock(BlockId b) {
   }
   if (f->succs(b).empty())
     valueEvent(ValueEvent::End);
+  if (next_block != BlockId::None && chain[next_block] == chain[b])
+    return;
   // Phis have used the others on the edges.
   for (OpId v : block_spills)
     if (values[v].uses)

@@ -10,11 +10,12 @@ void takes(int, ...);
 
 // Up to four numbers of one size have registers, or are all on the stack without padding.
 // CHECK-LABEL: _floats:
-// CHECK:       stur d6, [x29
 // CHECK:       ldr s{{[0-9]+}}, [x29, #0x10]
 // CHECK:       ldr s{{[0-9]+}}, [x29, #0x14]
 // CHECK:       ldr s{{[0-9]+}}, [x29, #0x18]
 // CHECK:       ldr s{{[0-9]+}}, [x29, #0x1c]
+// CHECK:       stur d3, [x29
+// CHECK:       stur s6, [x29
 float floats(struct Mixed m, struct Floats f, struct Floats on_stack, float after) { return on_stack.c + after; }
 
 // CHECK-LABEL: _mixed:
@@ -36,8 +37,8 @@ int packed(int a, __int128 b, struct Two c, long d, long e, struct Wide f, char 
 
 // A struct of more than 16 bytes is a pointer to a copy, and x8 is the address of such a result.
 // CHECK-LABEL: _big:
-// CHECK:       stur x8, [x29
 // CHECK:       stur x0, [x29
+// CHECK:       str q16, [x8]
 struct Big big(struct Big b) { b.v[1] = 2; return b; }
 
 // Unnamed arguments are on the stack, in 8 bytes at least.
@@ -80,7 +81,7 @@ struct Vectors vectors(struct Vectors v) { return v; }
 // The library returns the parts of complex numbers in two registers, and has no functions for long double.
 // CHECK-LABEL: _quotient:
 // CHECK:       bl ___divsc3
-// CHECK-NEXT:  stur d1,
+// CHECK-NEXT:  fmov d0, d1
 float quotient(float _Complex a, float _Complex b) { return __imag__(a / b); }
 // CHECK-LABEL: _library:
 // CHECK:       bl ___muldc3

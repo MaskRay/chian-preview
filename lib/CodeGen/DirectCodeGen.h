@@ -386,6 +386,9 @@ protected:
   OpId sret_arg = OpId::None;
 
   OwnedVec<BlockId> order;
+  // The first of the blocks that run one after the other up to this one: each is the only successor of the one before,
+  // and has no other predecessor. Registers stay valid within them.
+  OwnedVec<BlockId, BlockId> chain;
   OwnedVec<uint32_t, BlockId> block_offsets;
   // The block laid out after the current one, or None.
   BlockId next_block = BlockId::None;
