@@ -209,6 +209,9 @@ bool Operators::captureConstants(const Cx &cx) {
   return true;
 }
 
+// Whether a constant of the type is not one ConstantValue, so that it is read from its object.
+static bool hasNoSingleValue(QualType t) { return t->isAggregate() || t->isVector() || isMethodPointer(t); }
+
 NodeId Operators::readConstant(const Cx &cx, NodeId load) {
   if (load == Bad)
     return Bad;
@@ -228,7 +231,7 @@ NodeId Operators::readConstant(const Cx &cx, NodeId load) {
     return load;
   const SourceLoc loc = cx.locOf(load);
   ConstantValue value;
-  bool is_known = u.constants.evaluate(cx, cx.body(), load, value) && value.kind != ConstantValue::Complex;
+  bool is_known = u.constants.evaluate(cx, cx.body(), load, value);
   // A string can be a node of the other body.
   if (is_known && value.isBase())
     value = {}, is_known = u.constants.interpreter.evaluate(cx.body(), load, value) && !cx.failed() &&
@@ -237,9 +240,8 @@ NodeId Operators::readConstant(const Cx &cx, NodeId load) {
     erase(named, root);
     return u.constants.constantNode(cx, value, cx.typeOf(load), loc);
   }
-  // Which part it is depends on an index: the function gets a copy of the object.
   auto &v = const_cast<Variable &>(as<Variable>(*cx.node(root).decl));
-  ConstantObject *o = v.type->isAggregate() ? u.constants.interpreter.constantVariable(v) : nullptr;
+  ConstantObject *o = hasNoSingleValue(v.type) ? u.constants.interpreter.constantVariable(v) : nullptr;
   const NodeId init =
       o && !u.constants.interpreter.lacks_layout ? u.constants.objectNode(cx, *o, v.type, loc) : NodeId::None;
   if (init == Bad)
@@ -247,6 +249,9 @@ NodeId Operators::readConstant(const Cx &cx, NodeId load) {
   if (init == NodeId::None)
     return load;
   erase(named, root);
+  if (isMethodPointer(v.type))
+    return init;
+  // A vector, or which part it is depends on an index: the function gets a copy of the object.
   auto *copy = u.create<Var>(DeclKind::Variable, loc, v.name, v.type);
   copy->typed = copy->initialized = State::Known;
   copy->linkage = Linkage::None;
@@ -407,7 +412,7 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
         cx.node(object).type = typeInContext(v, cx);
       return object;
     }
-    if (u.constants.constantOf(v, value) || (v.is_constexpr && v.type->isAggregate())) {
+    if (u.constants.constantOf(v, value) || (v.is_constexpr && hasNoSingleValue(v.type))) {
       is_named_constant = cx.function();
     } else if (isInLambda(cx)) {
       return captureVariable(cx, v, loc);

@@ -1,0 +1,56 @@
+// Lambdas without captures and local classes read constants of a function around them: the value, not the object, is
+// used, so this is no odr-use ([basic.def.odr]/5).
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t output
+#include <cstdio>
+struct S {
+  int i = 3;
+  int f() { return i; }
+  virtual int g() { return i + 1; }
+};
+struct Other {
+  int j = 7;
+};
+struct Derived : Other, S {
+  int g() override { return i + 2; }
+};
+typedef int Vector __attribute__((vector_size(16)));
+template <class T> void inTemplate() {
+  constexpr int (T::*f)() = &T::f;
+  auto plain = [] { return f ? 1 : 2; };
+  auto generic = [](auto x) { return (x.*f)(); };
+  printf("%d %d\n", plain(), generic(T()));
+}
+int main() {
+  constexpr int (S::*f)() = &S::f, (S::*g)() = &S::g, (S::*null)() = nullptr;
+  constexpr int (Derived::*derived)() = &S::f;
+  auto call = [](S &s) { return (s.*f)() * 10 + (s.*g)(); };
+  auto call_derived = [](Derived *d) { return (d->*derived)() * 10 + (d->*g)(); };
+  auto test = [] { return !f * 100 + (g == nullptr) * 10 + !null; };
+  auto choose = [](bool b) { return b ? f : null; };
+  auto converted = [] {
+    int (Derived::*p)() = f;
+    return p;
+  };
+  struct Local {
+    int (S::*function())() { return g; }
+  };
+  S s;
+  Derived d;
+  printf("%d %d %03d\n", call(s), call_derived(&d), test());
+  printf("%d %d %d\n", choose(true) == &S::f, choose(false) == nullptr, (d.*converted())());
+  printf("%d\n", (d.*Local().function())());
+
+  constexpr _Complex double c = 1.5;
+  auto complex = [] { return c + 2.0; };
+  printf("%g %g\n", __real__ complex(), __imag__ complex());
+
+  constexpr Vector v = {1, 2, 3, 4};
+  auto vector = [] { return v; };
+  printf("%d %d\n", vector()[0], vector()[3]);
+  inTemplate<S>();
+
+  // A closure has no copy of what is only read.
+  auto reads = [=] { return f ? c : c + 1.0; };
+  auto takes_address = [=] { return &f; };
+  printf("%zu %zu\n", sizeof(reads), sizeof(takes_address));
+}
