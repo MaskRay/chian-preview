@@ -2606,7 +2606,7 @@ bool Statements::mayBind(const Cx &cx, QualType type, const BoundParts &parts, S
     if (!u.operators.checkAccess(attempt, *f, loc, type->record, type->record))
       may_use = quiet.is_silent ? (cx.errors->silence(), false)
                                 : cx.failTo(loc, std::string("cannot bind ") +
-                                                     (f->access == Access::Private ? "private" : "protected") +
+                                                     (f->access == Access::Protected ? "protected" : "private") +
                                                      " member '" + std::string(f->name->name) + "' of " + name);
   }
   return may_use;

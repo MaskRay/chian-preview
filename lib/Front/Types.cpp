@@ -125,8 +125,8 @@ QualType Types::ofName(const Cx &cx, const NameTree &n) {
       return {};
     const bool is_injected = n.symbol && n.symbol->is_injected && d->kind == DeclKind::Record;
     const Class *const of = is_injected ? as<Class>(d) : Templates::classAround(d->scope);
-    // What is public in a private base is private.
-    if (d->access != Access::Public || (of && of->is_hidden_base)) {
+    // What is public in a private base is private, and a using-declaration can make it private, too.
+    if (d->access != Access::Public || (of && (of->is_hidden_base || (of->tree && of->tree->has_hidden_member)))) {
       QualType owner = scope;
       if (n.isQualified() && !owner && !u.lookup.scopeType(cx, n, owner))
         return {};

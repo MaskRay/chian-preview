@@ -159,6 +159,11 @@ Decl *Lookup::create(const Cx &outer, Symbol &s, const Env *env, DeclScope *scop
       };
       if (i->tree->is_expansion ? !u.exprs.expand(cx, *i->tree->target, find_one) : !find_one(cx))
         return nullptr;
+      // The parser does not know the class for "using typename T::type;".
+      if (s.access != Access::Public)
+        for (const Decl *x : found)
+          if (const Class *const of = Templates::classAround(x->scope); of && of->tree)
+            of->tree->has_hidden_member = true;
     }
     if (found.empty())
       return nullptr;

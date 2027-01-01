@@ -1008,6 +1008,10 @@ struct ClassTree : DeclTree {
   bool is_elaborated = false;
   // There are definitions of friend functions in it.
   bool defines_friends = false;
+  // A using-declaration in it is not public.
+  bool has_hidden_using = false;
+  // Such a using-declaration in another class names a member of this one.
+  bool has_hidden_member = false;
   // A member with an error was reported: it can lack members and friends.
   bool has_broken_member = false;
   std::span<const BaseTree> bases = {};

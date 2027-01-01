@@ -510,10 +510,14 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
   if (n->function_kind == FunctionKind::Plain)
     checkShadow(n->id, word);
   Symbol *s = declare(SymbolKind::Using, n->id, d);
+  if (s->scope->kind == Scope::Class && s->access != Access::Public)
+    as<ClassTree>(s->scope->owner)->has_hidden_using = true;
   has_local_operators |= n->function_kind == FunctionKind::Operator && declarationScope()->kind == Scope::Block;
   if (n->symbol) {
     // Other functions can be in front of a using-declaration.
     Symbol *const target = targetOf(n->symbol);
+    if (s->scope->kind == Scope::Class && s->access != Access::Public && target->scope->kind == Scope::Class)
+      as<ClassTree>(target->scope->owner)->has_hidden_member = true;
     const bool is_type = target->kind == SymbolKind::Class || target->kind == SymbolKind::Enum || namesType(target);
     Symbol::Rare &rare = s->ownRare(arena);
     rare.target = is_type || !n->symbol->prev ? target : n->symbol, rare.target_class = n->in();

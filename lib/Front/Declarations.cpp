@@ -1587,7 +1587,7 @@ bool Declarations::completeBases(Class &c) {
     if (std::ranges::any_of(bases, [&](const BaseClass &o) { return o.record == &base; }))
       return cx.failTo(loc, "base class '" + u.print(type) + "' specified more than once as a direct base class");
     bases.push_back({&base, b.is_virtual, b.access, 0, is_in_template && b.type->mask});
-    c.has_hidden_base |= b.access != Access::Public || base.has_hidden_base;
+    c.has_hidden_base |= b.access != Access::Public || base.has_hidden_base || Operators::hasHiddenUsing(base);
     if (b.access != Access::Public)
       hideBase(base);
     return true;

@@ -541,6 +541,13 @@ bool Operators::mayUseBase(const Cx &cx, const Record &derived, const Record &ba
   return cx.ignores_base_access || &derived == &base || !isDerivedFrom(derived, base) || find(find, derived);
 }
 
+// [class.access.base]/5: whether code here is in a member or friend of `object`, or of a base of it, that has the
+// protected members of its base `owner`.
+bool Operators::mayUseAsDerived(const Cx &cx, const Record &object, const Record &owner) {
+  return (isInheritedBase(object, owner, /*is_direct=*/true) && mayAccess(cx, object, Access::Private)) ||
+         std::ranges::any_of(object.bases, [&](const BaseClass &b) { return mayUseAsDerived(cx, *b.record, owner); });
+}
+
 bool Operators::checkBaseAccess(const Cx &cx, const Record &derived, const Record &base, SourceLoc loc) {
   return mayUseBase(cx, derived, base) ||
          cx.failTo(loc, "cannot cast '" + u.print(derived.type) + "' to its private base class '" + u.print(base.type) +
@@ -586,6 +593,11 @@ static bool namesDecl(const Symbol *s, const Decl &d) {
         return true;
   }
   return false;
+}
+
+bool Operators::hasHiddenUsing(const Class &c) {
+  const ClassTree *const definition = c.tree ? c.tree->definition : nullptr;
+  return definition && definition->has_hidden_using;
 }
 
 // Whether code here may use the member `d` of `owner` by the name of the class `r`.
@@ -696,7 +708,7 @@ bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Re
   if (!owner)
     return true;
   const bool has_path = naming && naming != owner && isDerivedFrom(*naming, *owner);
-  if (own == Access::Public && !(has_path && naming->has_hidden_base))
+  if (own == Access::Public && !(has_path && (naming->has_hidden_base || hasHiddenUsing(classOf(*naming)))))
     return true;
   ++u.num_access_checks;
   std::optional<Access> access;
@@ -706,7 +718,9 @@ bool Operators::checkAccess(const Cx &cx, const Decl &d, SourceLoc loc, const Re
   else if ((f && f->is_static_member) || cx.is_base_assignment)
     object = nullptr;
   auto may_use = [&] {
-    return has_path ? mayUseMember(cx, *naming, d, *owner, object, access) : mayAccess(cx, *owner, own, object);
+    return has_path ? mayUseMember(cx, *naming, d, *owner, object, access)
+                    : mayAccess(cx, *owner, own, object) ||
+                          (own == Access::Protected && object && mayUseAsDerived(cx, *object, *owner));
   };
   if (owner->is_lambda || may_use())
     return true;
@@ -879,7 +893,9 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
         &named != &from && isDerivedFrom(from, named) && findBasePath(from, *namedOwnerOf(member), path) > 1;
     return is_ambiguous ? u.overloading.toBase(cx, whole, named, loc) : whole;
   };
-  const Record *const naming = has_object ? cx.typeOf(object)->record : is_qualified ? o.naming : namingClassOf(cx, *d);
+  // [class.access.base]/5: the class in front of the name, otherwise that of the object.
+  const Record *const whole = has_object ? cx.typeOf(object)->record : nullptr;
+  const Record *const naming = is_qualified && (o.naming || !whole) ? o.naming : whole ? whole : namingClassOf(cx, *d);
   switch (target->kind) {
   case DeclKind::EnumConstant:
     // A using-declaration gives it an access of its own.
@@ -896,7 +912,11 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     return with_object(nameVariable(cx, as<Variable>(*target), loc));
   case DeclKind::Field: {
     const Field &f = as<Field>(*target);
-    if (!checkAccess(cx, f, loc, naming, has_object || is_member_address ? naming : nullptr))
+    if (!checkAccess(cx, f, loc, naming,
+                     whole               ? whole
+                     : is_member_address ? naming
+                                         : nullptr) ||
+        (whole && naming != whole && isDerivedFrom(*whole, *naming) && !checkBaseAccess(cx, *whole, *naming, loc)))
       return Bad;
     // In a template that is no instance, the object has no record.
     const Record &owner = *ownerOf(f);

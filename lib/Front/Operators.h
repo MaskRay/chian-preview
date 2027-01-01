@@ -63,8 +63,11 @@ struct Operators : Part {
   // `object`: the class of the object whose protected member is used. A class derived from the owner needs one of its
   // own.
   bool mayAccess(const Cx &cx, const Record &owner, Access access, const Record *object = nullptr);
+  // Whether a using-declaration in the class is not public, so that it can take access to a member of a base away.
+  static bool hasHiddenUsing(const Class &c);
   bool mayUseMember(const Cx &cx, const Record &r, const Decl &d, const Record &owner, const Record *object,
                     std::optional<Access> &access);
+  bool mayUseAsDerived(const Cx &cx, const Record &object, const Record &owner);
   // Whether an implicit conversion to the base is allowed; casts of C do not ask.
   bool mayUseBase(const Cx &cx, const Record &derived, const Record &base);
   bool checkBaseAccess(const Cx &cx, const Record &derived, const Record &base, SourceLoc loc);

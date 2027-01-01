@@ -190,7 +190,11 @@ NodeId Operators::buildCall(const Cx &cx, Function &f, NodeId object, std::span<
   const Record *const of = object != NodeId::None ? cx.typeOf(object)->record : nullptr;
   // B::f() converts the object to B in advance if it has several bases with f.
   const bool is_converted = of && is_qualified && cx.node(object).is(NodeKind::ToBase);
-  if (!noteUse(cx, f, loc, of ? of : naming, is_converted ? nullptr : of))
+  if (!naming || !is_qualified)
+    naming = of ? of : naming;
+  if (!noteUse(cx, f, loc, naming, is_converted ? nullptr : of) ||
+      (of && of != naming && !f.is_static_member && isDerivedFrom(*of, *naming) &&
+       !checkBaseAccess(cx, *of, *naming, loc)))
     return Bad;
   if (object != NodeId::None && f.hasExplicitObject())
     return callMember(cx, f, object, args, loc);
@@ -263,7 +267,7 @@ NodeId Operators::buildCall(const Cx &cx, Function &f, NodeId object, std::span<
 NodeId Operators::callMember(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, SourceLoc loc,
                              bool is_qualified, const Record *naming) {
   if (!f.is_static_member)
-    return buildCall(cx, f, object, args, loc, is_qualified);
+    return buildCall(cx, f, object, args, loc, is_qualified, naming);
   if (!f.hasExplicitObject() || object == NodeId::None) {
     const NodeId r = buildCall(cx, f, NodeId::None, args, loc, false, naming);
     if (object == NodeId::None || r == Bad || cx.is_unevaluated || cx.node(object).is(NodeKind::DeclRef))
@@ -526,7 +530,7 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
     cx.follow(loc, "no suitable 'operator delete' for '" + u.print(type) + "'", {name, type});
     return nullptr;
   }
-  return noteUse(cx, *best, loc) ? best : nullptr;
+  return noteUse(cx, *best, loc, type->isRecord() ? type->record : nullptr) ? best : nullptr;
 }
 
 uint32_t Operators::cookieSize(const Cx &cx, QualType type) {
@@ -703,7 +707,8 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   if (cx.failed())
     return Bad;
   Function *allocate = u.overloading.resolve(cx, found, NodeId::None, args, {}, false, name->name, loc);
-  if (!allocate || !noteUse(cx, *allocate, loc))
+  const Record *const naming = owner && owner->isRecord() ? owner->record : nullptr;
+  if (!allocate || !noteUse(cx, *allocate, loc, naming))
     return Bad;
   SmallVector<NodeId> converted;
   if (!u.init.convertArguments(cx, *allocate, args, converted, loc))
@@ -765,7 +770,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
     if (!has_plain)
       return cx.fail(loc, "'new' expression with placement arguments refers to non-placement 'operator delete'");
   }
-  if (info.free && is_placement && !noteUse(cx, const_cast<Function &>(*info.free), loc))
+  if (info.free && is_placement && !noteUse(cx, const_cast<Function &>(*info.free), loc, naming))
     return Bad;
   if (!may_throw)
     info.free = nullptr;

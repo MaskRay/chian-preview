@@ -196,7 +196,7 @@ struct Record : Decl {
   bool is_class_keyword = false, is_empty = false, is_polymorphic = false, is_abstract = false, is_final = false;
   // Has a pointer to a virtual table, its own or that of the primary base.
   bool is_dynamic = false;
-  // A base, direct or not, that is not public.
+  // A base, direct or not, is not public or has a using-declaration that is not.
   bool has_hidden_base = false;
   // Of C++03, for the layout.
   bool is_pod = true, is_aggregate = true, is_standard_layout = true, is_cxx11_standard_layout = true;
