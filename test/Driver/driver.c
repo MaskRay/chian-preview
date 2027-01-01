@@ -188,6 +188,6 @@ int main(void) {
 }
 
 // Options that change nothing in clang either, or only permit something, do not need it.
-// RUN: lamvil -fno-clang -Werror -O2 -fno-plt -fpermissive -finline-functions -fno-tree-vectorize -fno-gcse -finline-limit=100 -fmax-errors=5 -mfpmath=sse -mcmodel=small -fhosted -fno-branch-count-reg -fno-signed-zeros -ffp-contract=fast -c b.c
+// RUN: lamvil -fno-clang -Werror -O2 -fno-plt -fpermissive -finline-functions -fno-tree-vectorize -fno-gcse -finline-limit=100 -fmax-errors=5 -mfpmath=sse -mcmodel=small -fhosted -fno-branch-count-reg -fno-signed-zeros -ffp-contract=fast -mtls-dialect=gnu2 -c b.c
 // RUN: not lamvil -fno-clang -fno-weby -c b.c 2>&1 | FileCheck %s --check-prefix=UNKNOWN
 // UNKNOWN: -fno-weby is not supported

@@ -228,6 +228,8 @@ static bool isIgnored(std::string_view arg) {
       "-mfpmath=sse",
       "-mharden-sls=none",
       "-mno-retpoline",
+      "-mtls-dialect=gnu",
+      "-mtls-dialect=gnu2",
       "-fstrict-overflow",
       "-fno-strict-overflow",
       "-fthreadsafe-statics",
