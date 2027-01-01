@@ -1285,12 +1285,23 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
   for (Function *f : own)
     if (!u.decls.typed(as<Fn>(*f)))
       return false;
+  Lookup::Found found, own_templates;
+  u.lookup.constructorsOf(c, own_templates);
+  erase_if(own_templates, [&](const Decl *d) {
+    return d->kind != DeclKind::Template || d->scope != &c.members || inheritedBy(*as<Template>(d));
+  });
+  // [class.default.ctor]/1: template <class... T> A(T...); is a default constructor, too.
+  auto is_default = [&](const Decl *d) {
+    const Function *const f = d->kind == DeclKind::Template ? u.overloading.signatureOf(*d) : nullptr;
+    return f && !f->num_required;
+  };
+  const bool has_default_template = std::ranges::any_of(own_templates, is_default);
   for (Function *g : functionsOf(u, base, u.lookup.id_ctor)) {
     if (g->special != SpecialMember::None && g->special != SpecialMember::DefaultConstructor)
       continue;
     // CWG2799: the class gets an implicit one.
-    c.inherits_default_constructor |= g->special == SpecialMember::DefaultConstructor;
-    if (g->type->params.empty() && !g->type->is_variadic)
+    c.inherits_default_constructor |= g->special == SpecialMember::DefaultConstructor && !has_default_template;
+    if (g->type->params.empty() && !g->type->is_variadic && !has_default_template)
       continue;
     // The class has its own instead of the inherited one.
     if (std::ranges::any_of(own, [&](const Function *f) { return u.overloading.hidesInherited(*f, *g); }))
@@ -1301,12 +1312,8 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
     else
       c.implicit.push_back(inheritConstructor(c, *g, loc), u.arena);
   }
-  Lookup::Found found, own_templates;
   u.lookup.constructorsOf(base, found);
-  u.lookup.constructorsOf(c, own_templates);
-  erase_if(own_templates, [&](const Decl *d) {
-    return d->kind != DeclKind::Template || d->scope != &c.members || inheritedBy(*as<Template>(d));
-  });
+  c.inherits_default_constructor |= !has_default_template && std::ranges::any_of(found, is_default);
   for (Decl *d : found)
     if (d->kind == DeclKind::Template &&
         std::ranges::none_of(c.inherited_templates,

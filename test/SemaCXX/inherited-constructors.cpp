@@ -101,3 +101,15 @@ static_assert(!__is_constructible(D, int));
 struct V1 : virtual L { using L::L; }; struct V2 : virtual L { using L::L; }; struct E : V1, V2 { using V1::V1; using V2::V2; E(); };
 static_assert(__is_constructible(E, int));
 }
+// A template can be a default constructor: of the class, so that it gets no implicit one, or of the base.
+namespace default_templates {
+struct A { A(int); protected: A(); };
+struct B : A { using A::A; template <class... T> B(T...); };
+struct D : A { using A::A; template <class T> D(T, T); };
+static_assert(!__is_constructible(B) && __is_constructible(D));
+B b; // expected-error {{calling a protected constructor of class}}
+struct E { protected: template <class... T> explicit E(T...); };
+struct F : E { using E::E; F(int *); };
+static_assert(__is_constructible(F) && !__is_constructible(F, int));
+F f = {};
+}
