@@ -7,6 +7,7 @@
 #include <wchar.h>
 struct P { int x, y; }; struct Q { struct P p[3]; char name[8]; const char *s; union { int i; double d; } u; }; 
 struct Q g = {.p[1] = {3, 4}, .p[2].y = 9, .name = "hey", .s = "str" + 1, .u.d = 2.5}; int arr[] = {[5] = 1, 2, [0] = 7, 8}; int *ip = &arr[3]; char *cp = (char *)&g + offsetof(struct Q, name); long diff = (long)&((struct Q *)0)->u; 
+static const char page[(1 << 21) + 1] = "page";
 int (*fn)(const char *, ...) = printf; const wchar_t ws[] = L"w\u00e9"; unsigned short u16[] = u"\U0001F600"; char multi[2][3][2] = {{{1, 2}, {3}}, {{4}, 5, 6}}; struct Flex { int n; int d[]; } fl = {2, {11, 22}}; struct P *pp = &(struct P){5, 6}; double dd = 1 / 3.0; float fa[3] = {1, 2.5}; _Bool bb = 5; char esc[] = "a\0b\x41\101"; struct P pa[] = {{1}, {2, 3}, 4, 5};
 // What const variables and strings contain.
 const int five = 5, small[] = {1, 2}; const double two = 2; int *const at = &arr[1]; const struct { int a, b[2]; const char *s; } k = {1, {2, 3}, "in k"};
@@ -50,4 +51,5 @@ int main(void) {
   int n = cnt() + cnt(); struct Q q = {.p = {{n, 2}, {.y = n}}, .name = {'a', 'b'}, .u = {n}}; struct Q q2 = q; q.p[0].x = 0; printf("%d %d %d %s %d\n", q2.p[0].x, q2.p[1].y, q2.p[2].x, q2.name, q2.u.i); int la[6] = {n, [4] = 2}; printf("%d%d%d%d\n", la[0], la[1], la[4], la[5]); char ls[10] = "abc"; printf("%s %d\n", ls, ls[9]); const char *t[] = {"x", "yy", "zzz"}; printf("%s\n", t[n % 3]);
   int s = 0; for (int i = 0; i < 100; i++) s += big[i]; struct P arrp[2] = {q2.p[0], {.x = 1}}; printf("%d %d %d\n", s, arrp[0].y, arrp[1].x); struct P cl = n > 3 ? (struct P){1, 2} : (struct P){3, 4}; printf("%d %d\n", cl.x, (cl = arrp[1], cl).x); int z[3] = {}; printf("%d\n", z[2]); int tbl[] = {3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 9}; for (int i = 0; i < 12; i++) s += tbl[i] * i; printf("%d %s\n", s, __func__);
   printf("%d %d %d %d %d %d\n", range.p[4].y, range.p[2].x, range.p[0].y, jump(3), jump(4), locals(5));
+  printf("%s %d %zu\n", page, page[cnt()] + page[1 << 21], sizeof page);
 }

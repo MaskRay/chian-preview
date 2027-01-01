@@ -385,7 +385,7 @@ NodeId InitializerReader::stringInitializer(QualType &type, NodeId string) {
     type = u.types.arrayOf(type.element(), count);
   if (count == type->count)
     return string;
-  if (type->count > 1 << 20)
+  if (type->count > 1 << 26)
     return cx.unsupported(cx.locOf(string), "string in a large array");
   std::vector<uint8_t> bytes(literal.bytes.begin(), literal.bytes.end());
   bytes.resize(type->count * literal.char_size);
