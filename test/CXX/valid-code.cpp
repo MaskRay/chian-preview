@@ -2137,6 +2137,23 @@ struct U : S {
 };
 int t() { return S().x * 10 + U()._; }
 } // namespace placeholders_in_anonymous_unions
+namespace lists_of_new_in_parentheses {
+struct S {
+  int v;
+  S(int v) : v(v) {}
+};
+int t() {
+  S *const p = new S[](1, 2, {3}), *const q = new S[2](4, 5);
+  const int r = p[2].v * 10 + q[1].v;
+  delete[] p;
+  delete[] q;
+#ifdef __lamvil__
+  // clang does not accept it. [expr.new]/7: no elements.
+  delete[] new int[]();
+#endif
+  return r;
+}
+} // namespace lists_of_new_in_parentheses
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2230,5 +2247,6 @@ int main() {
   CHECK(offsets_of_references::t() == 16);
   CHECK(unused_immediate_invocations::t() == 23);
   CHECK(placeholders_in_anonymous_unions::t() == 73);
+  CHECK(lists_of_new_in_parentheses::t() == 35);
   return fails;
 }

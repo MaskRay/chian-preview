@@ -647,14 +647,14 @@ static bool initializeElements(Unit &u, const Cx &cx, const Allocated &a, QualTy
     if (is_deduced_count)
       count = u.nodes.constant(cx, info.num_inits, u.types.sizeType(), loc);
     const bool is_known = u.nodes.isIntConst(cx, count);
-    if (!a.is_list || !is_known || cx.node(count).int_value > info.num_inits)
+    if (!is_known || cx.node(count).int_value > info.num_inits)
       info.filler = u.init.initializeRest(cx, type, a.is_list, loc);
-    if (a.is_list && is_known && cx.node(count).int_value < info.num_inits)
+    if (is_known && cx.node(count).int_value < info.num_inits)
       return cx.failTo(loc, "excess elements in array initializer");
   }
-  // Without an initializer for new T[] there is none.
+  // [expr.new]/7: new T[]() has no initial elements.
   if (count == NodeId::None)
-    count = u.nodes.constant(cx, ~0ull, u.types.sizeType(), loc);
+    count = u.nodes.constant(cx, 0, u.types.sizeType(), loc);
   return info.filler != Bad;
 }
 

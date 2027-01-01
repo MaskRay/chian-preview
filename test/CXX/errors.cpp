@@ -1,5 +1,5 @@
 // Wrong programs, and names that could mean a skipped template.
-// RUN: seq 89 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
+// RUN: seq 90 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
 namespace a { int x; int f(int); }
 namespace b { int x; int f(int); }
 template <class T> T twice(T x) { return x + x; }
@@ -240,4 +240,7 @@ struct Q { union { int _; }; int _; Q() : _(1) {} };
 #elif N == 89
 struct Q { int _, _; } q{._ = 1};
 // CHECK: 89: ambiguous reference to placeholder '_'
+#elif N == 90
+int *p = new int[1](1, 2);
+// CHECK: 90: excess elements in array initializer
 #endif
