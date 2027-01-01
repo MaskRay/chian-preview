@@ -1119,6 +1119,36 @@ OpId FunctionLowering::builtin(const Node &n) {
       return append(Opcode::Trunc, l.i16, 0, {arithmetic(Opcode::LShr, product, integer(l.i32, 16))});
     });
   }
+  case Builtin::__builtin_ia32_pmaddwd128:
+  case Builtin::__builtin_ia32_psadbw128: {
+    const QualType from = type_of(0);
+    const bool is_products = id == Builtin::__builtin_ia32_pmaddwd128;
+    const OpId a = arg(0), b = arg(1);
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        return intrinsic(is_products ? Intrinsic::PMAddWD : Intrinsic::PSADBW, *part,
+                         {vectorPart(a, from, 0), vectorPart(b, from, 0)});
+      });
+    if (!is_products)
+      return makeVector(n.type, [&](uint64_t i) {
+        OpId sum = longInteger(0);
+        for (uint64_t j = 8 * i; j != 8 * i + 8; ++j) {
+          auto extended = [&](OpId v) { return append(Opcode::ZExt, l.i64, 0, {vectorElement(v, from, j)}); };
+          const OpId x = arithmetic(Opcode::Sub, extended(a), extended(b));
+          sum =
+              arithmetic(Opcode::Add, sum,
+                         select(compare(Pred::SLT, x, longInteger(0)), arithmetic(Opcode::Sub, longInteger(0), x), x));
+        }
+        return sum;
+      });
+    return makeVector(n.type, [&](uint64_t i) {
+      auto product = [&](uint64_t j) {
+        auto extended = [&](OpId v) { return append(Opcode::SExt, l.i32, 0, {vectorElement(v, from, j)}); };
+        return arithmetic(Opcode::Mul, extended(a), extended(b));
+      };
+      return arithmetic(Opcode::Add, product(2 * i), product(2 * i + 1));
+    });
+  }
   case Builtin::__builtin_ia32_packsswb128:
   case Builtin::__builtin_ia32_packssdw128:
   case Builtin::__builtin_ia32_packuswb128: {

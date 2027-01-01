@@ -1908,6 +1908,10 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return selectPacked(op, MOpcode::PACKSSDWrr, args[0], args[1]);
   case Intrinsic::PackUSWB:
     return selectPacked(op, MOpcode::PACKUSWBrr, args[0], args[1]);
+  case Intrinsic::PMAddWD:
+    return selectPacked(op, MOpcode::PMADDWDrr, args[0], args[1]);
+  case Intrinsic::PSADBW:
+    return selectPacked(op, MOpcode::PSADBWrr, args[0], args[1]);
   case Intrinsic::RcpPS:
     return packed(MOpcode::RCPPSr);
   case Intrinsic::RSqrtPS:

@@ -1,4 +1,4 @@
-// Products and saturating conversions of integers: one instruction each.
+// Products, sums of differences and saturating conversions of integers: one instruction each.
 // RUN: mkdir -p %t && cd %t
 // RUN: lamvil -fno-clang -O2 -w -c %s -o a.o && llvm-objdump -d --no-show-raw-insn a.o | FileCheck %s
 // RUN: clang -O0 -w %s -o clang && ./clang > expected
@@ -21,6 +21,14 @@ N __m128i mulhi_epu16(__m128i a, __m128i *b) { return _mm_mulhi_epu16(a, *b); }
 // CHECK-NEXT:  pmuludq %xmm1, %xmm0
 // CHECK-NEXT:  retq
 N __m128i mul_epu32(__m128i a, __m128i b) { return _mm_mul_epu32(a, b); }
+// CHECK-LABEL: <madd_epi16>:
+// CHECK-NEXT:  pmaddwd (%rdi), %xmm0
+// CHECK-NEXT:  retq
+N __m128i madd_epi16(__m128i a, __m128i *b) { return _mm_madd_epi16(a, *b); }
+// CHECK-LABEL: <sad_epu8>:
+// CHECK-NEXT:  psadbw %xmm1, %xmm0
+// CHECK-NEXT:  retq
+N __m128i sad_epu8(__m128i a, __m128i b) { return _mm_sad_epu8(a, b); }
 // CHECK-LABEL: <packs_epi16>:
 // CHECK-NEXT:  packsswb %xmm1, %xmm0
 // CHECK-NEXT:  retq
@@ -49,6 +57,6 @@ int main() {
     for (int j = 0; j < 4; j++) {
       __m128i a = _mm_loadu_si128((const __m128i *)v[i]), b = _mm_loadu_si128((const __m128i *)v[j]);
       show(mulhi_epi16(a, &b)), show(mulhi_epu16(a, &b)), show(mul_epu32(a, b));
-      show(packs_epi16(a, b)), show(packs_epi32(a, b)), show(packus_epi16(a, b));
+      show(madd_epi16(a, &b)), show(sad_epu8(a, b)), show(packs_epi16(a, b)), show(packs_epi32(a, b)), show(packus_epi16(a, b));
     }
 }
