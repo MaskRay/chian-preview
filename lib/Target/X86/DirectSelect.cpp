@@ -1191,6 +1191,8 @@ void X86DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<const Op
   const InlineAsm &a = m.assembly[call.assembly];
   if (a.text.empty())
     return;
+  // It may push.
+  has_calls = true;
   std::vector<RegLock> held;
   for (uint64_t regs = assignAsmRegisters(a).clobbered; regs; regs &= regs - 1)
     held.push_back(claim(std::countr_zero(regs)));

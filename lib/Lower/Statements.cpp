@@ -537,7 +537,8 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     if (!n.is(NodeKind::DeclRef) || n.decl->kind != DeclKind::Variable)
       return {};
     const Variable &v = *as<Variable>(n.decl);
-    const std::string_view name = v.storage == Storage::Register ? v.attrs.rare->asm_name : std::string_view();
+    const std::string_view name =
+        v.storage == Storage::Register && v.is_local ? v.attrs.rare->asm_name : std::string_view();
     return name.substr(name.starts_with('%'));
   };
   const bool may_jump = !s.labels.empty() && has_text;
@@ -556,6 +557,13 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   };
 
   for (const AsmOperand &o : s.outputs) {
+    // "+r" (sp) says that the text calls a function.
+    if (isStackPointer(body[o.value])) {
+      if (o.constraint != "+r" && o.constraint != "=r")
+        return refuse("constraint '" + std::string(o.constraint) + "'");
+      add({.kind = Operand::StackPointer}, body[o.value].type.unqualified());
+      continue;
+    }
     const Place to = lvalue(o.value);
     const QualType type = to.type.unqualified();
     const bool is_flag = o.constraint.starts_with("=@cc");

@@ -1361,6 +1361,11 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
 // Scalars
 //===----------------------------------------------------------------------===//
 
+bool hir::isStackPointer(const Node &n) {
+  const Variable *v = n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable ? as<Variable>(n.decl) : nullptr;
+  return v && v->storage == Storage::Register && !v->is_local;
+}
+
 OpId FunctionLowering::scalar(NodeId id) {
   const AtNode at(*this, body[id].loc);
   const Node &n = body[id];
@@ -1377,8 +1382,12 @@ OpId FunctionLowering::scalar(NodeId id) {
       requireBlock();
       return f.getConst(Opcode::ConstNull, l.ptr, 0);
     }
-    // The value that was just assigned.
     const Node &object = body[n.a];
+    if (isStackPointer(object)) {
+      const OpId sp = intrinsic(Intrinsic::StackSave, l.ptr, {}, true);
+      return n.type->isPointer() ? sp : append(Opcode::PtrToInt, l.i64, 0, {sp});
+    }
+    // The value that was just assigned.
     const bool is_plain = object.isLValue() && !object.type.isVolatile() && object.type->kind != HK::Atomic;
     if (is_plain && object.is(NodeKind::Assign) && !isInMemory(object.type))
       return assign(object).real;

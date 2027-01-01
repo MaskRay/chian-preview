@@ -25,5 +25,5 @@ unsigned long *address(void) { return &current_stack_pointer; } // ERR-NEXT: add
 register double number asm("rsp"); // ERR-NEXT: variable in a register is not supported
 #elif ERRORS == 7
 // Not a symbol with the name "rsp".
-unsigned long read(void) { return current_stack_pointer; } // ERR-NEXT: variable in a register is not supported
+void write(void) { current_stack_pointer = 0; } // ERR-NEXT: variable in a register is not supported
 #endif

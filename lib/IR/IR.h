@@ -416,6 +416,8 @@ struct InlineAsm {
       Tied,
       // The condition `name` after the text.
       Flag,
+      // rsp. The text may call functions, but leaves it unchanged.
+      StackPointer,
     } kind;
     bool is_read = false, is_written = false;
     // In bytes.

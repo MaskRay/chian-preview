@@ -43,6 +43,8 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
       argument.kind = AsmArgument::Immediate, argument.value = o.value;
     } else if (o.kind == Operand::Tied) {
       argument = arguments[o.value];
+    } else if (o.kind == Operand::StackPointer) {
+      argument.kind = AsmArgument::Register, argument.reg = RSP;
     } else if (o.kind == Operand::Memory) {
       argument.kind = AsmArgument::Memory, argument.mem = {.base = r};
       e.inst(x86::MOVrm, 8, r, memory(i));

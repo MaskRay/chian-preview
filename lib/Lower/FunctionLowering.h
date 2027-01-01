@@ -35,6 +35,9 @@ struct ComplexValue {
   OpId real = OpId::None, imaginary = OpId::None;
 };
 
+// Whether `n` names a variable of the file in rsp: register unsigned long sp asm("rsp"). It has no address.
+bool isStackPointer(const Node &n);
+
 class FunctionLowering {
   enum class LabelId : uint32_t { None = ~0u };
   // The index in Module::loop_facts.
