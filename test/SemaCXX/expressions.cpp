@@ -193,3 +193,16 @@ int c = take(1, object<Copied>());    // expected-error {{cannot pass object of 
 int d = take(1, make<Destroyed>());   // expected-error {{cannot pass object of non-trivial type 'variadic::Destroyed' through variadic function}}
 int e = take(1, object<AllDeleted>()); // expected-error {{call to deleted constructor of 'variadic::AllDeleted'}}
 } // namespace variadic
+
+// [expr.const.cast]/3: the bounds of arrays have to be the same, also if one is unknown.
+namespace const_casts {
+int a[2];
+const int (&unbounded)[] = a;
+auto b = const_cast<const int (*)[2]>(&a);
+auto c = const_cast<int (*)[]>(&unbounded);
+auto d = const_cast<int (*)[2]>(&unbounded); // expected-error {{is not allowed}}
+auto &e = const_cast<const int (&)[]>(a);    // expected-error {{is not allowed}}
+auto f = (int (*)[2])&unbounded;
+template <class T, class U> concept Casts = requires(U u) { const_cast<T>(u); };
+static_assert(Casts<int (*)[2], const int (*)[2]> && !Casts<int (*)[2], const int (*)[]>);
+} // namespace const_casts

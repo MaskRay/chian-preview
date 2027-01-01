@@ -14,7 +14,7 @@ struct Overloading : Part {
   bool isSame(QualType a, QualType b);
   bool isSameUnqualified(QualType a, QualType b);
   // Whether they differ only in qualifiers, at any level.
-  bool isSimilar(QualType a, QualType b);
+  bool isSimilar(QualType a, QualType b, bool with_bounds = false);
   // Whether a pointer to `from` converts to one to `to` by adding qualifiers. Both are similar.
   bool addsQualifiers(QualType from, QualType to);
   bool isBaseOf(QualType base, QualType derived);

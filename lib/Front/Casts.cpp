@@ -190,13 +190,15 @@ NodeId Operators::constCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc
   e = resolveName(cx, e);
   if (e == Bad)
     return Bad;
-  if (type->isReference() && cx.node(e).isLValue() && u.overloading.isSimilar(type.element(), cx.typeOf(e)) &&
+  if (type->isReference() && cx.node(e).isLValue() &&
+      u.overloading.isSimilar(type.element(), cx.typeOf(e), /*with_bounds=*/true) &&
       (type->kind == TypeKind::RValueReference || !cx.node(e).isXValue())) {
     const NodeId r = u.init.referTo(cx, u.nodes.cast(cx, u.init.addressOfObject(cx, e, loc), type), loc);
     return type->kind == TypeKind::RValueReference ? asXValue(cx, r) : r;
   }
   // [expr.const.cast]/4: of the values only objects of classes and arrays.
-  if (type->kind == TypeKind::RValueReference && u.overloading.isSimilar(type.element(), cx.typeOf(e)) &&
+  if (type->kind == TypeKind::RValueReference &&
+      u.overloading.isSimilar(type.element(), cx.typeOf(e), /*with_bounds=*/true) &&
       (is_c_style || cx.typeOf(e)->isRecord() || cx.typeOf(e)->isArray())) {
     const NodeId object = u.init.materialize(cx, e, loc);
     if (object != Bad)
@@ -214,7 +216,8 @@ NodeId Operators::constCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc
   const NodeId value = u.nodes.rvalue(cx, e);
   if (value == Bad)
     return Bad;
-  return u.overloading.isSimilar(type, cx.typeOf(value)) ? u.nodes.cast(cx, value, type, false) : NodeId::None;
+  return u.overloading.isSimilar(type, cx.typeOf(value), /*with_bounds=*/true) ? u.nodes.cast(cx, value, type, false)
+                                                                               : NodeId::None;
 }
 
 // Whether a pointer or reference to an object with qualifiers becomes one to an object without them, at any level.

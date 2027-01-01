@@ -26,18 +26,20 @@ bool Overloading::isSameUnqualified(QualType a, QualType b) {
   return u.types.unqualified(a)->canonical == u.types.unqualified(b)->canonical;
 }
 
-bool Overloading::isSimilar(QualType a, QualType b) {
+bool Overloading::isSimilar(QualType a, QualType b, bool with_bounds) {
   if (a->canonical == b->canonical)
     return true;
   if (a->kind != b->kind)
     return false;
   switch (a->kind) {
   case TypeKind::Pointer:
-    return isSimilar(a.element(), b.element());
+    return isSimilar(a.element(), b.element(), with_bounds);
   case TypeKind::MemberPointer:
-    return a->params[0]->canonical == b->params[0]->canonical && isSimilar(a.element(), b.element());
+    return a->params[0]->canonical == b->params[0]->canonical && isSimilar(a.element(), b.element(), with_bounds);
   case TypeKind::Array:
-    return (a->is_unbounded || b->is_unbounded || a->count == b->count) && isSimilar(a.element(), b.element());
+    return (with_bounds ? a->is_unbounded == b->is_unbounded && a->count == b->count
+                        : a->is_unbounded || b->is_unbounded || a->count == b->count) &&
+           isSimilar(a.element(), b.element(), with_bounds);
   default:
     return false;
   }
