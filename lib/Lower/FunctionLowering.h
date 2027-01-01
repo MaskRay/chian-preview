@@ -476,6 +476,7 @@ class FunctionLowering {
   void runCleanup(const Cleanup &c);
   Cleanup &pushCleanup(Cleanup c);
   // The object in the slot lives from here to the end of the scope or full-expression.
+  void markLifetime(OpId slot, uint32_t call);
   void beginLifetime(OpId slot);
   void pushDestroy(QualType type, Address address, bool is_normal, const Variable *variable = nullptr);
   OpId pushDestroyElements(QualType element, OpId begin, OpId count);
@@ -597,7 +598,10 @@ class FunctionLowering {
   void returnValue(const Node &n);
   void returnCall(const Node &call);
   void leaveScopes(size_t num_kept, bool is_return = false, bool keeps_result = false);
+  // The alignment of the block of InlineAsm. Without SSE, no operand is a vector, and the kernel aligns its stack to 8.
+  uint32_t asmAlign() const { return l.options.no_sse ? 8 : 16; }
   OpId newAsmBlock(size_t num_operands, uint32_t save_size, bool is_at_top);
+  void endAsmBlock(OpId block);
   void assembly(std::string_view text, OpId address, uint32_t size, std::vector<std::string> clobbers = {});
   SmallVector<OpId> assembly(std::string_view text, std::vector<InlineAsm::Operand> operands,
                              std::span<const OpId> inputs, std::span<const TypeId> outputs);

@@ -77,6 +77,17 @@ void aligned8(void) {
   use(&b);
 }
 
+// The stack of the kernel is small: the operands of both statements have one place.
+// CHECK:      operands:
+// CHECK:      sub rsp, {{[0-9][0-9]$}}
+// CHECK-NOT:  and rsp
+int operands(int a, int b) {
+  asm volatile("addl %1, %0" : "+r"(a) : "r"(b));
+  use(0);
+  asm volatile("subl %1, %0" : "+r"(a) : "r"(b));
+  return a;
+}
+
 // CHECK:      variadic:
 // CHECK-NOT:  test al, al
 // CHECK:      ret

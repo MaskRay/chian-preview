@@ -474,14 +474,22 @@ static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string 
 
 // Returns the block of InlineAsm for `num_operands` operands and `save_size` bytes for registers that the text changes.
 OpId FunctionLowering::newAsmBlock(size_t num_operands, uint32_t save_size, bool is_at_top) {
-  const OpId block = newSlot(m.getBytesType(16 * num_operands + save_size), 16);
+  const OpId block = newSlot(m.getBytesType(16 * num_operands + save_size), asmAlign());
   if (is_at_top && f[block].opc == Opcode::Alloca) {
     f[block].flags |= AtTop;
     // The direct generator gives the first slot the highest address.
     if (const OpId first = f.first(BlockId(0)); first != block)
       f.moveBefore(first, block);
   }
+  if (l.lifetime_start != ~0u && f[block].opc == Opcode::Alloca)
+    markLifetime(block, l.lifetime_start);
   return block;
+}
+
+// Behind the last use of the block, so that all blocks of a function can share their place.
+void FunctionLowering::endAsmBlock(OpId block) {
+  if (l.lifetime_end != ~0u && f[block].opc == Opcode::Alloca)
+    markLifetime(block, l.lifetime_end);
 }
 
 // Runs an instruction whose only operand is the memory at `address`, written %0 in `text`.
@@ -494,6 +502,7 @@ void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t si
   storeValue(address, block, 8);
   intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());
   m.assembly.push_back(std::move(a));
+  endAsmBlock(block);
 }
 
 // Runs `text`, which reads `inputs` and writes `outputs`, and then returns the values of the outputs. The first input
@@ -507,13 +516,14 @@ SmallVector<OpId> FunctionLowering::assembly(std::string_view text, std::vector<
   size_t num_inputs = 0;
   for (size_t i = 0; i != operands.size(); ++i)
     if (operands[i].is_read)
-      storeValue(inputs[num_inputs++], slot(i), 16);
+      storeValue(inputs[num_inputs++], slot(i), asmAlign());
   a.operands = std::move(operands);
   intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());
   m.assembly.push_back(std::move(a));
   SmallVector<OpId> results;
   for (size_t i = 0; i != outputs.size(); ++i)
-    results.push_back(loadValue(outputs[i], slot(i), 16));
+    results.push_back(loadValue(outputs[i], slot(i), asmAlign()));
+  endAsmBlock(block);
   return results;
 }
 
@@ -550,7 +560,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   const bool may_jump = !s.labels.empty() && has_text;
   const OpId block = newAsmBlock(s.outputs.size() + s.inputs.size() + may_jump, save_size, !is_empty);
   std::vector<OpId> args{block};
-  auto place_of = [&](size_t i, QualType type) { return Place{{block, int64_t(16 * i)}, type, 16}; };
+  auto place_of = [&](size_t i, QualType type) { return Place{{block, int64_t(16 * i)}, type, asmAlign()}; };
   auto add = [&](Operand o, QualType type) {
     o.size = sizeOf(type);
     a.operands.push_back(std::move(o));
@@ -674,8 +684,9 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   for (const Output &o : outputs)
     store(o.to, load(o.from));
   if (!may_jump)
-    return;
-  std::vector<OpId> operands{loadValue(l.i32, materialize({block, int64_t(16 * target)}), 16)};
+    return endAsmBlock(block);
+  std::vector<OpId> operands{loadValue(l.i32, materialize({block, int64_t(16 * target)}), asmAlign())};
+  endAsmBlock(block);
   const LabelId next = newLabel();
   std::vector<LabelId> targets{next};
   for (size_t i = 0; i != s.labels.size(); ++i)

@@ -2016,7 +2016,7 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     if (a.text.empty())
       return;
     out->has_calls = true;
-    const MMem block = address(args[0], a.blockSize(), 4, /*is_volatile=*/true);
+    const MMem block = address(args[0], a.blockSize(), m.no_sse ? 3 : 4, /*is_volatile=*/true);
     return emit(MOpcode::INLINE_ASM, {mem(block), imm(call.assembly)});
   }
   default:

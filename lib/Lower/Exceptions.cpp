@@ -221,10 +221,15 @@ FunctionLowering::Cleanup &FunctionLowering::pushCleanup(Cleanup c) {
   return cleanups.back();
 }
 
+// `call`: Lowering::lifetime_start or lifetime_end.
+void FunctionLowering::markLifetime(OpId slot, uint32_t call) {
+  append(Opcode::Call, l.void_type, 0, {slot, f.getConst(Opcode::ConstPoison, l.ptr, 0)}, call);
+}
+
 void FunctionLowering::beginLifetime(OpId slot) {
   if (l.lifetime_start == ~0u || block == BlockId::None || f[slot].opc != Opcode::Alloca)
     return;
-  append(Opcode::Call, l.void_type, 0, {slot, f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.lifetime_start);
+  markLifetime(slot, l.lifetime_start);
   // Without a flag in one arm of a conditional operator: the end does no harm to what has not begun.
   Cleanup c{.kind = Cleanup::EndLifetime, .scope = scope};
   c.value = slot;
@@ -345,7 +350,7 @@ void FunctionLowering::runCleanup(const Cleanup &c) {
     runtimeCall("__cxa_guard_abort", l.void_type, {c.value});
     break;
   case Cleanup::EndLifetime:
-    append(Opcode::Call, l.void_type, 0, {c.value, f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.lifetime_end);
+    markLifetime(c.value, l.lifetime_end);
     break;
   case Cleanup::LeaveCoroutine: {
     const LabelId done = newLabel();
