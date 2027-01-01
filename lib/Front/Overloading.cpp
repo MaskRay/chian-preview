@@ -1182,9 +1182,10 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   for (size_t i = 0; i != count; ++i) {
     is_deprecated |= a.conversions[i].standard.is_deprecated;
     is_other_deprecated |= b.conversions[i].standard.is_deprecated;
-    // The object of a static function does not count.
+    // [over.best.ics.general]/8: the object of a static function is neither better nor worse than other standard
+    // conversions, but better than a user-defined one to an explicit object parameter.
     if (i == 0 && a.function && b.function && a.function->parent && b.function->parent &&
-        (is_static(*a.function) || is_static(*b.function)) &&
+        a.conversions[0].kind == b.conversions[0].kind && (is_static(*a.function) || is_static(*b.function)) &&
         (a.conversions[0].standard.is_plain_object || b.conversions[0].standard.is_plain_object))
       continue;
     const int c = compareConversions(a.conversions[i], b.conversions[i]);

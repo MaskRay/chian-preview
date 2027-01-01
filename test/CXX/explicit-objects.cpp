@@ -194,7 +194,24 @@ void testHiding() {
   testImplicitExplicit(), testImplicitValue(), testValueImplicit(), testConstExplicit(), testRvalueExplicit();
   testTemplates(), testStaticTemplate(), testHeads();
 }
+// The object of a static function is as good as any standard conversion, and better than a user-defined one.
+struct FromAny {
+  template <class T> FromAny(const T &) {}
+};
+struct BesideStatic {
+  int f(this FromAny, int = 5) { return 1; }
+  static int f() { return 2; }
+  int g(this FromAny, int) { return 1; }
+  static int g(auto &&) { return 2; }
+  int h(this const BesideStatic &, int) { return 1; }
+  static int h(long) { return 2; }
+};
+void testBesideStatic() {
+  BesideStatic c;
+  printf("%d %d %d\n", c.f(), c.g(1), c.h(1));
+}
 int main() {
+  testBesideStatic();
   testHiding();
   testUsing();
   testOrdered();
