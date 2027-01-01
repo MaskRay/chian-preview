@@ -517,7 +517,9 @@ NodeId Statements::check(const Cx &cx, const StmtTree &s) {
     if (s.value == state.last_value)
       return lastValue(cx, *s.value);
     const NodeId e = u.exprs.check(cx, *s.value);
-    return e == Bad || isOpen(cx, e) || !u.options.lang.isCXX() ? e : u.init.fullExpression(cx, u.nodes.toVoid(cx, e));
+    if (e != Bad && !u.options.lang.isCXX())
+      return !cx.typeOf(e)->isRecord() || u.nodes.requireComplete(cx, cx.typeOf(e), cx.locOf(e)) ? e : Bad;
+    return e == Bad || isOpen(cx, e) ? e : u.init.fullExpression(cx, u.nodes.toVoid(cx, e));
   }
   case StmtKind::Declaration: {
     SmallVector<NodeId> statements;

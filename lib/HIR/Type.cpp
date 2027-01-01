@@ -457,6 +457,11 @@ QualType TypeTable::corresponding(QualType t, bool is_signed) const {
   return get(TypeKind(unsigned(TypeKind::SChar) + ((k & ~1u) | !is_signed)));
 }
 
+// Whether the default argument promotions change the type.
+static bool isPromotedArgument(QualType t) {
+  return t->kind == TypeKind::Float || (t->isBuiltinInteger() && widthOf(t) < 32);
+}
+
 QualType TypeTable::composite(QualType a, QualType b) {
   if (a.quals() != b.quals())
     return {};
@@ -501,7 +506,8 @@ QualType TypeTable::composite(QualType a, QualType b) {
       const Type *with = a->has_prototype ? a.operator->() : b.operator->();
       if (!with->has_prototype)
         return function(result, {}, false, false, is_noreturn);
-      if (with->is_variadic)
+      // The arguments of a function without a prototype are promoted.
+      if (with->is_variadic || std::ranges::any_of(with->params, isPromotedArgument))
         return {};
       return function(result, with->params, true, with->is_variadic, is_noreturn);
     }

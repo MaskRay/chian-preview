@@ -730,6 +730,9 @@ bool Declarations::mergeType(Fn &f, const FunctionTree &t, const Env *env, Error
     composite = type;
   const bool is_old_style = t.is_definition && !type->has_prototype,
              was_old_style = !f.type->has_prototype && !f.params.empty();
+  // GNU: "int f(char); int f(c) char c; { }"
+  if (!composite && is_old_style && f.type->has_prototype && u.types.areCompatible(f.type.element(), type.element()))
+    composite = f.type;
   if (!composite || (is_old_style && composite->has_prototype && !fitsPrototype(u.types, composite, params)) ||
       (was_old_style && type->has_prototype && !fitsPrototype(u.types, type, f.params)))
     return cx.failTo(loc,
@@ -1167,7 +1170,8 @@ bool Declarations::typed(Fn &f) {
         f.type = u.type_trees.withNoReturn(f.type);
       // "double ceil();" declares it with the parameters that are known, a definition has its own.
       if (!f.type->has_prototype && !t.is_definition)
-        if (const QualType own = u.types.composite(f.type, u.builtins.builtinType(builtinInfo(id))))
+        if (const QualType own = u.builtins.builtinType(builtinInfo(id));
+            !own->is_variadic && u.types.areCompatible(own.element(), f.type.element()))
           f.type = own;
     }
   if (!update(f))

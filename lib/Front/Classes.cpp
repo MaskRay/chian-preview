@@ -1715,7 +1715,8 @@ bool Classes::finishC(const Cx &cx, Class &c, std::span<Field *const> fields, co
     } else if (type->isFunction() || !u.nodes.tryComplete(type)) {
       return cx.failTo(f.loc, "field has incomplete type '" + u.print(type) + "'");
     }
-    c.has_const_field |= type.isConst() || (type->isRecord() && type->record->has_const_field);
+    const QualType element = elementOf(type);
+    c.has_const_field |= element.isConst() || (element->isRecord() && element->record->has_const_field);
     c.has_flexible_array |= type->isRecord() && type->record->has_flexible_array;
   }
   c.fields = u.arena.copy(fields);

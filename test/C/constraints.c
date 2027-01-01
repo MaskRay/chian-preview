@@ -98,3 +98,32 @@ int of_weak = weak; // expected-error {{initializer element is not a compile-tim
 
 _Thread_local int thread_once;
 _Thread_local int thread_once;
+
+// A function without a prototype gets promoted arguments.
+int promoted();
+int promoted(int, double, char *, unsigned);
+int not_promoted();
+int not_promoted(char); // expected-error {{conflicting types for 'not_promoted'}}
+int old_style(float, short);
+int old_style(a, b) float a; short b; { return a + b; }
+int old_style_first(a) _Bool a; { return a; }
+int old_style_first(_Bool); // expected-error {{conflicting types for 'old_style_first'}}
+// A builtin function has its own parameters: this passes a float.
+double floor(); float sqrtf(); int toupper();
+_Static_assert(__builtin_types_compatible_p(int(int), int()) && !__builtin_types_compatible_p(int(char), int()), "");
+
+struct ConstArray { const int a[2]; int b; };
+struct DeepConst { struct { union { const int i; } u; } s; };
+void assign(struct ConstArray *p, struct DeepConst *q) {
+  struct ConstArray copied = *p;
+  p->b = copied.b;
+  *p = copied; // expected-error {{cannot assign to lvalue with const-qualified data member 'a'}}
+  *q = *q; // expected-error {{cannot assign to lvalue with nested const-qualified data member 'i'}}
+}
+
+struct Incomplete;
+void discard(struct Incomplete *p, void *q) {
+  &*p, (void)p, (void)*q;
+  *p; // expected-error {{incomplete type 'struct Incomplete'}}
+  (void)*p; // expected-error {{incomplete type 'struct Incomplete'}}
+}

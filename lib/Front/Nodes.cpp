@@ -673,6 +673,8 @@ NodeId Nodes::toVoid(const Cx &cx, NodeId e) {
     e = u.init.materialize(cx, e, cx.locOf(e));
   if (e == Bad)
     return Bad;
+  if (!isCXX() && cx.typeOf(e)->isRecord() && !requireComplete(cx, cx.typeOf(e), cx.locOf(e)))
+    return Bad;
   // An object is not read, unless it is volatile.
   if (isCXX() ? isReadIfDiscarded(cx, e) : cx.node(e).isLValue() && cx.typeOf(e).isVolatile())
     e = rvalue(cx, e);
@@ -1500,8 +1502,9 @@ static const Field *constMember(const Record &r, bool &is_nested) {
     for (const Field *f : records[i]->fields) {
       if (Classes::isTopConst(f->type))
         return is_nested = i, f;
-      if (f->type->isRecord() && std::ranges::find(records, f->type->record) == records.end())
-        records.push_back(f->type->record);
+      if (const QualType t = elementOf(f->type);
+          t->isRecord() && std::ranges::find(records, t->record) == records.end())
+        records.push_back(t->record);
     }
   return nullptr;
 }
