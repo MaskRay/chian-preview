@@ -37,7 +37,7 @@ std::string reg(Reg r, unsigned size) {
 }
 
 std::string mem(const Mem &m) {
-  std::string s = m.is_fs ? "%fs:" : "";
+  std::string s = m.segment == Segment::FS ? "%fs:" : m.segment == Segment::GS ? "%gs:" : "";
   if (m.disp || m.base == NoReg)
     s += std::to_string(m.disp);
   if (m.base == NoReg)
@@ -225,8 +225,9 @@ void Test::run() {
     }
   mems.push_back({.base = RAX, .index = R9, .scale = 2});
   mems.push_back({.base = RAX, .index = R9, .scale = 8});
-  mems.push_back({.is_fs = true, .disp = 40});
-  mems.push_back({.base = R11, .is_fs = true, .disp = 8});
+  mems.push_back({.segment = Segment::FS, .disp = 40});
+  mems.push_back({.base = R11, .segment = Segment::FS, .disp = 8});
+  mems.push_back({.base = RAX, .segment = Segment::GS, .disp = 8});
   for (const Row &row : rows) {
     using F = X86Form;
     F f = row.inst.form;

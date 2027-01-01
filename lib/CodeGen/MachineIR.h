@@ -50,8 +50,7 @@ struct MMem {
   uint8_t scale = 1;
   // How the target extends an index of 32 bits, or 0.
   uint8_t extension = 0;
-  // Relative to the thread pointer.
-  bool is_fs = false;
+  Segment segment = Segment::None;
   Reloc reloc = Reloc::None;
   // A register, or the number of the frame object, symbol, constant or table.
   uint32_t base = 0;

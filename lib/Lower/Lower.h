@@ -48,6 +48,9 @@ struct LowerOptions {
   Visibility visibility = Visibility::Default;
   TLSKind tls_model = TLSKind::GeneralDynamic;
   StackProtector stack_protector = StackProtector::None;
+  // ModuleInfo::guard_segment, and the name of ModuleInfo::stack_guard or "".
+  Segment guard_segment = Segment::FS;
+  std::string_view stack_guard;
   FramePointer frame_pointer = FramePointer::None;
   // ModuleInfo::cf_protection.
   uint8_t cf_protection = 0;

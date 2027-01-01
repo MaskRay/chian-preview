@@ -71,7 +71,7 @@ void ProtectStack::findExits(const Func &f) {
 }
 
 OpId ProtectStack::readGuard(Func &f, OpId before) {
-  if (m.stack_guard != ~0u)
+  if (m.guard_segment == Segment::None)
     return f.insert(before, Opcode::Load, pointer, Volatile | 3,
                     {f.getConst(Opcode::ConstSymbol, pointer, uint64_t(m.stack_guard) << 32)});
   CallInfo info;

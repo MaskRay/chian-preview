@@ -226,7 +226,7 @@ void MachineExporter::addMem(MachineInstrBuilder &mi, const lamvil::MMem &a) {
   default:
     mi.addImm(a.disp);
   }
-  mi.addReg(a.is_fs ? X86::FS : 0);
+  mi.addReg(a.segment == lamvil::Segment::FS ? X86::FS : a.segment == lamvil::Segment::GS ? X86::GS : 0);
   if (!a.size)
     return;
   const MCInstrDesc &desc = mi->getDesc();

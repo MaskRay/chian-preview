@@ -1645,7 +1645,7 @@ void X86InstructionSelector::selectRound(OpId op, Intrinsic kind, OpId v) {
 }
 
 // The first word of a thread's block is its own address.
-static constexpr MMem thread_pointer{.is_fs = true, .align = 3, .is_invariant = true, .size = 8};
+static constexpr MMem thread_pointer{.segment = Segment::FS, .align = 3, .is_invariant = true, .size = 8};
 
 void X86InstructionSelector::selectThreadLocalAddress(OpId op, OpId v) {
   if ((*f)[v].opc != Opcode::ConstSymbol || f->symbolOffset(v))
@@ -1943,9 +1943,12 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return selectThreadLocalAddress(op, args[0]);
   case Intrinsic::ThreadPointer:
     return emit(MOpcode::MOV64rm, {definition(result(op)), mem(thread_pointer)});
-  case Intrinsic::StackGuard:
-    return emit(MOpcode::MOV64rm,
-                {definition(result(op)), mem({.is_fs = true, .disp = 40, .align = 3, .is_volatile = true, .size = 8})});
+  case Intrinsic::StackGuard: {
+    MMem guard{.segment = m.guard_segment, .disp = 40, .align = 3, .is_volatile = true, .size = 8};
+    if (m.stack_guard != ~0u)
+      guard.base_kind = MMem::Symbol, guard.base = m.stack_guard, guard.disp = 0;
+    return emit(MOpcode::MOV64rm, {definition(result(op)), mem(guard)});
+  }
   case Intrinsic::Prefetch:
     if (!f->constBits(args[3]))
       return fail("instruction prefetch");

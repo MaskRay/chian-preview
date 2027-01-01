@@ -84,7 +84,7 @@ void CSEKey::addProperties(const Operation &op) {
     const Property &p = op.props[i];
     const AddressMode &address = p.address;
     add(p.integer);
-    add(p.is_address | address.has_address << 1 | address.is_fs << 2 | p.condition_code << 8 |
+    add(p.is_address | address.has_address << 1 | unsigned(address.segment) << 2 | p.condition_code << 8 |
         unsigned(address.address.relocation) << 16 | unsigned(address.address.symbol_kind) << 24 |
         uint64_t(address.address.symbol) << 32);
     if (p.is_address || address.has_address || op.name->fields[i].kind == PropertyKind::Address) {

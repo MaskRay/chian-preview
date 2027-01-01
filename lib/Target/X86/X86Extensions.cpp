@@ -122,7 +122,7 @@ static unsigned bitLength(uint64_t v) { return 64 - std::countl_zero(v); }
 // each term is below two to the bits of the widest, and each further term can
 // carry one bit more.
 std::optional<unsigned> KnownExtensions::leaZeroBits(const Operation &op, const AddressMode &mode, unsigned width) {
-  if (mode.is_fs ||
+  if (mode.segment != Segment::None ||
       (mode.has_address && (mode.address.symbol_kind != ConstantAddress::NoSymbol || mode.address.offset < 0)))
     return std::nullopt;
   SmallVector<unsigned, 3> terms;

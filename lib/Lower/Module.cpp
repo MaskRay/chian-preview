@@ -715,8 +715,11 @@ void Lowering::finish(const TranslationUnit &unit) {
   m.no_sse = options.no_sse, m.no_x87 = options.no_x87, m.stack_align = options.stack_align;
   if (options.stack_protector != StackProtector::None) {
     m.stack_check_fail = librarySymbol("__stack_chk_fail");
-    if (m.target.isAArch64())
+    m.guard_segment = options.guard_segment;
+    if (m.guard_segment == Segment::None)
       m.stack_guard = librarySymbol("__stack_chk_guard");
+    else if (!options.stack_guard.empty())
+      m.stack_guard = librarySymbol(options.stack_guard);
   }
   for (std::string_view text : unit.assembler) {
     // ".globl name": libstdc++ requires a symbol this way.

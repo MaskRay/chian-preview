@@ -331,6 +331,10 @@ struct SymbolInfo {
 // overflow, or all.
 enum class StackProtector : uint8_t { None, Strong, All };
 
+// On x86, what a memory operand is relative to: fs is the thread pointer, and the Linux kernel finds the data of a CPU
+// with gs.
+enum class Segment : uint8_t { None, FS, GS };
+
 // The functions that keep a frame pointer although they do not need it. On arm64, all that make calls do anyway.
 enum class FramePointer : uint8_t { None, NonLeaf, All };
 
@@ -487,9 +491,10 @@ public:
   // Tag 0 is none.
   OwnedVec<TBAATag> tbaa_tags;
   uint32_t errno_tag = 0;
-  // Symbols of the stack protector: the function that reports, and the guard value or ~0 if it is relative to the
-  // thread pointer.
+  // Symbols of the stack protector: the function that reports, and the guard value or ~0 if it is at offset 40.
   uint32_t stack_check_fail = ~0u, stack_guard = ~0u;
+  // What the address of the guard value is relative to.
+  Segment guard_segment = Segment::FS;
   // Set by the front end or the bridge if the module calls llvm.expect or llvm.expect.with.probability.
   bool has_expect = false;
   // What the metadata of the branches back says about their loops, by

@@ -190,7 +190,7 @@ void X86Emitter::setCFA(bool in_frame) {
 
 Mem X86Emitter::memOf(const Operation &op, const AddressMode &mode) {
   const ConstantAddress &a = mode.address;
-  Mem m{.is_fs = mode.is_fs, .reloc = a.relocation, .symbol = a.symbol, .disp = a.offset};
+  Mem m{.segment = mode.segment, .reloc = a.relocation, .symbol = a.symbol, .disp = a.offset};
   if (mode.base >= 0)
     m.base = regOf(*op.operands[mode.base]->get());
   if (mode.index >= 0) {
@@ -702,8 +702,8 @@ static const Operand *getBase(const Operation &op, int64_t &addend) {
   case MOpcode::LEA64r: {
     const AddressMode &mode = op.props[op.name->findSpec(OperandSpec::Address)->field].address;
     addend = mode.address.offset;
-    const bool has_others =
-        mode.index >= 0 || mode.is_fs || mode.address.object || mode.address.symbol_kind != ConstantAddress::NoSymbol;
+    const bool has_others = mode.index >= 0 || mode.segment != Segment::None || mode.address.object ||
+                            mode.address.symbol_kind != ConstantAddress::NoSymbol;
     return mode.base < 0 || has_others ? nullptr : op.operands[mode.base];
   }
   default:

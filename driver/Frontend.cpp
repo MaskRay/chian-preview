@@ -645,6 +645,12 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       if (!std::has_single_bit(align) || align > 4096)
         skip(arg);
       lowering.function_align = align ? std::countr_zero(align) : 0;
+    } else if (arg == "-mstack-protector-guard=global") {
+      lowering.guard_segment = Segment::None;
+    } else if (arg == "-mstack-protector-guard-reg=fs" || arg == "-mstack-protector-guard-reg=gs") {
+      lowering.guard_segment = arg.ends_with("=fs") ? Segment::FS : Segment::GS;
+    } else if (arg.starts_with("-mstack-protector-guard-symbol=")) {
+      lowering.stack_guard = arg.substr(strlen("-mstack-protector-guard-symbol="));
     } else if (arg == "-funwind-tables") {
       // Every function has them. clang also writes __eh_frame with the second option on macOS.
     } else if (target.isMacOS() && arg == "-stdlib=libc++") {
@@ -734,6 +740,14 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   this->target.has_high_addresses = predefine.is_kernel_model;
   if (lowering.no_sse && target.isAArch64())
     skip("-mno-sse");
+  // With PIC, the address of the symbol can be in the GOT.
+  if (!lowering.stack_guard.empty() && predefine.pic_level)
+    skip("-mstack-protector-guard-symbol= with -fPIC");
+  if (target.isAArch64()) {
+    if (lowering.guard_segment != Segment::FS || !lowering.stack_guard.empty())
+      skip("-mstack-protector-guard");
+    lowering.guard_segment = Segment::None;
+  }
   if (no_sse2 && !lowering.no_sse)
     skip("-mno-sse2");
   if (needs_no_x87 && !lowering.no_x87)

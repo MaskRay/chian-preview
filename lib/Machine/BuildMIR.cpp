@@ -94,7 +94,7 @@ void MIRBuilder::define(const MOperand &x, Value &v) {
 
 AddressMode MIRBuilder::address(const MMem &a, Value *&base, Value *&index, bool &in_frame) {
   AddressMode mode;
-  mode.is_fs = a.is_fs, mode.is_volatile = a.is_volatile;
+  mode.segment = a.segment, mode.is_volatile = a.is_volatile;
   mode.address.offset = a.disp;
   auto reg = [&](MReg r) { return r == no_mreg ? nullptr : valueOf({.kind = MOperand::Use, .index = r}); };
   index = reg(a.index);

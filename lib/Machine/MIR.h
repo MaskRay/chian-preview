@@ -538,8 +538,7 @@ struct AddressMode {
   unsigned scale = 0;
   // MMem::extension.
   uint8_t extension = 0;
-  // Relative to fs, the thread pointer.
-  bool is_fs = false;
+  Segment segment = Segment::None;
   bool is_volatile = false;
 };
 

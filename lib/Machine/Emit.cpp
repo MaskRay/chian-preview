@@ -758,7 +758,7 @@ std::optional<ValuePlace> Emitter::resultOf(const Operation &op) const {
   if (a.object && has_known_frame && objects[a.object->id])
     return ValuePlace{ValuePlace::FrameAddress, false,
                       int32_t(values.frame_begin + object_offsets[a.object->id] + a.offset), 0};
-  if (a.symbol_kind == ConstantAddress::Global && !mode.is_fs)
+  if (a.symbol_kind == ConstantAddress::Global && mode.segment == Segment::None)
     return ValuePlace{ValuePlace::Symbol, false, int32_t(a.symbol), a.offset};
   return {};
 }

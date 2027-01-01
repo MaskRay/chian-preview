@@ -92,8 +92,8 @@ uint8_t *X86Encoder::writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned i
 
 uint8_t *X86Encoder::writeRegMem(uint8_t *p, X86Inst i, unsigned size, unsigned rex, unsigned reg, const Mem &m,
                                  unsigned imm_size) {
-  if (m.is_fs)
-    *p++ = 0x64;
+  if (m.segment != Segment::None)
+    *p++ = m.segment == Segment::FS ? 0x64 : 0x65;
   rex |= reg >> 1 & 4;
   if (m.base != NoReg && m.base != RIP)
     rex |= m.base >> 3 & 1;

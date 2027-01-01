@@ -48,8 +48,10 @@ std::string describe(const Operation &op) {
       forEachUnit(p.units, [&](unsigned reg) { text += std::string(" ") + op.getFunction().register_names[reg]; });
     } else if (op.name->fields[i].kind == PropertyKind::Address) {
       auto reg = [&](int n) { return n < 0 ? std::string() : " + #" + std::to_string(n); };
-      text += std::string(p.address.is_fs ? " fs:[" : " [") + mir::describe(p.address.address) + reg(p.address.base) +
-              reg(p.address.index);
+      text += std::string(p.address.segment == Segment::FS   ? " fs:["
+                          : p.address.segment == Segment::GS ? " gs:["
+                                                             : " [") +
+              mir::describe(p.address.address) + reg(p.address.base) + reg(p.address.index);
       text += p.address.index < 0 ? "]"
                                   : " * " + std::to_string(p.address.scale) +
                                         (p.address.extension ? " ext" + std::to_string(p.address.extension) : "") + "]";

@@ -1,7 +1,7 @@
 //===- CodeBuffer.h - Machine code and its relocations ----------*- C++ -*-===//
 #pragma once
 
-#include "Support/Vec.h"
+#include "IR/IR.h"
 #include <span>
 #include <string>
 #include <vector>
@@ -60,8 +60,7 @@ struct Mem {
   uint8_t scale = 1;
   // MMem::extension.
   uint8_t extension = 0;
-  // Relative to fs, the thread pointer.
-  bool is_fs = false;
+  Segment segment = Segment::None;
   Reloc reloc = Reloc::None;
   uint32_t symbol = 0;
   int64_t disp = 0;

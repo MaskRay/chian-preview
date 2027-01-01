@@ -491,7 +491,8 @@ Operation *foldX86Lea(Operation &op, unsigned index, const ConstantAddress &addr
   const AddressMode &lea = op.props[op.name->findSpec(OperandSpec::Address)->field].address;
   // The sum of two registers and nothing else.
   if (op.operands.size() != 2 || op.results.size() != 1 || index > 1 ||
-      !((lea.base == 0 && lea.index == 1) || (lea.base == 1 && lea.index == 0)) || lea.scale != 0 || lea.is_fs ||
+      !((lea.base == 0 && lea.index == 1) || (lea.base == 1 && lea.index == 0)) || lea.scale != 0 ||
+      lea.segment != Segment::None ||
       (lea.has_address && (lea.address.offset != 0 || lea.address.symbol_kind != ConstantAddress::NoSymbol)))
     return nullptr;
   // The addition overwrites the other register, which has to die here, and

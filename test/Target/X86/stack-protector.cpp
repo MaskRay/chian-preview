@@ -11,6 +11,20 @@
 // RUN: %t.O2 8 | FileCheck %s --check-prefix=OUTPUT
 // RUN: not --crash %t.O0 40 2>&1 | FileCheck %s --check-prefix=SMASHED
 // RUN: not --crash %t.O2 40 2>&1 | FileCheck %s --check-prefix=SMASHED
+// The guard value of the Linux kernel, with one CPU and with more.
+// RUN: lamvil++ -fno-clang -fno-pic -O0 -fstack-protector-strong -mstack-protector-guard-reg=gs -mstack-protector-guard-symbol=guard -S %s -o - | FileCheck %s --check-prefix=GUARD
+// RUN: lamvil++ -fno-clang -fno-pic -O2 -fstack-protector-strong -mstack-protector-guard-reg=gs -mstack-protector-guard-symbol=guard -S %s -o - | FileCheck %s --check-prefix=GUARD
+// RUN: lamvil++ -fno-clang -fno-pic -O0 -fstack-protector-strong -mstack-protector-guard-reg=gs -S %s -o - | FileCheck %s --check-prefix=OFFSET
+// RUN: lamvil++ -fno-clang -fno-pic -O2 -fstack-protector-strong -mstack-protector-guard-reg=gs -S %s -o - | FileCheck %s --check-prefix=OFFSET
+// RUN: lamvil++ -fno-clang -fno-pic -O2 -fstack-protector-strong -mstack-protector-guard=global -S %s -o - | FileCheck %s --check-prefix=GLOBAL
+// RUN: not lamvil++ -fno-clang -fPIC -mstack-protector-guard-symbol=guard -S %s -o - 2>&1 | grep -q "guard-symbol= with -fPIC"
+// GUARD-LABEL:  escapes:
+// GUARD-COUNT-2: qword ptr gs:[rip + "guard"]
+// GUARD:        __stack_chk_fail
+// OFFSET-LABEL: escapes:
+// OFFSET-COUNT-2: qword ptr gs:[40]
+// GLOBAL-LABEL: escapes:
+// GLOBAL-COUNT-2: qword ptr [rip + "__stack_chk_guard"]
 // RUN: lamvil++ -fno-clang -E -dM -fstack-protector-strong -x c++ /dev/null | FileCheck %s --check-prefix=MACRO
 // NONE: escapes
 // MACRO: #define __SSP_STRONG__ 2

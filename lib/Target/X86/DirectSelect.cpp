@@ -1136,7 +1136,7 @@ void X86DirectCodeGen::compileThreadLocalAddress(OpId op, OpId v) {
   if ((*f)[v].opc != Opcode::ConstSymbol || f->symbolOffset(v))
     return fail("thread-local address");
   uint32_t symbol = (*f)[v].extra;
-  Mem thread_pointer{.is_fs = true};
+  Mem thread_pointer{.segment = Segment::FS};
   switch (m.symbols[symbol].tls) {
   case TLSModel::None:
     return fail("thread-local address");
@@ -1437,7 +1437,12 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
   case Intrinsic::ThreadPointer:
   case Intrinsic::StackGuard: {
     RegLock r = allocGP(hint(op));
-    e.inst(x86::MOVrm, 8, r, Mem{.is_fs = true, .disp = call.kind == Intrinsic::StackGuard ? 40 : 0});
+    Mem address{.segment = Segment::FS};
+    if (call.kind == Intrinsic::StackGuard && m.stack_guard != ~0u)
+      address = {.base = RIP, .segment = m.guard_segment, .reloc = Reloc::PC32, .symbol = m.stack_guard};
+    else if (call.kind == Intrinsic::StackGuard)
+      address = {.segment = m.guard_segment, .disp = 40};
+    e.inst(x86::MOVrm, 8, r, address);
     return define(op, std::move(r));
   }
   case Intrinsic::Prefetch: {
