@@ -296,8 +296,8 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
   constexpr RegClass c = RegClass::VR128;
   const OpId a = f->operand(op, 0);
   OpId b = f->operand(op, 1);
-  const std::span<const uint32_t> mask = f->words(op);
-  const uint32_t n = mask.size(), size = elementSize(op), log2 = log2Of(size);
+  std::span<const uint32_t> mask = f->words(op);
+  uint32_t n = mask.size(), size = elementSize(op);
   if (!isVector128(a)) {
     // Joins two halves.
     for (uint32_t i = 0; i != n; ++i)
@@ -325,6 +325,24 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
   }
   if (isUndef((*f)[b].opc))
     b = a;
+  // <4 x i32> <0, 1, 6, 7> => <2 x i64> <0, 3>
+  uint32_t wide_mask[8];
+  for (; size != 8; n /= 2, size *= 2) {
+    uint32_t i = 0;
+    for (; i != n / 2; ++i) {
+      const uint32_t low = mask[2 * i], high = mask[2 * i + 1], start = low != ~0u ? low : high - 1;
+      if (low == ~0u && high == ~0u)
+        wide_mask[i] = ~0u;
+      else if (start % 2 || (high != ~0u && high != start + 1))
+        break;
+      else
+        wide_mask[i] = start / 2;
+    }
+    if (i != n / 2)
+      break;
+    mask = {wide_mask, n / 2};
+  }
+  const uint32_t log2 = log2Of(size);
   // Whether element i is number want(i) of both operands, or any will do. An element
   // of both is that of the first.
   auto takes = [&](auto want) {
@@ -339,9 +357,10 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
   if (takes([&](uint32_t) { return mask[first]; })) {
     const OpId from = mask[first] < n ? a : b;
     const uint32_t lane = mask[first] % n;
-    const OpId x = (*f)[from].opc == Opcode::InsertElement && constInt(f->operand(from, 2)) == lane
-                       ? f->operand(from, 1)
-                       : OpId::None;
+    const OpId x =
+        (*f)[from].opc == Opcode::InsertElement && constInt(f->operand(from, 2)) == lane && size == elementSize(from)
+            ? f->operand(from, 1)
+            : OpId::None;
     if (x != OpId::None && !isFloatVector(op))
       return emit(size == 8 ? MOpcode::DUPvX : MOpcode::DUPvW,
                   {definition(result(op)), use(reg(x)), imm(laneImm(size))});
@@ -377,6 +396,12 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
       return is_all ? rotate(x, x, half) : copy(result(op), use(x));
     }
   }
+  // All but one element stay where they are.
+  for (const OpId base : {a, b})
+    for (uint32_t i = 0; i != n; ++i)
+      if (mask[i] != ~0u && takes([&](uint32_t j) { return j == i ? mask[i] : j + n * (base != a); }))
+        return emit(MOpcode::INSvlane, {definition(result(op)), use(reg(base)), use(reg(mask[i] < n ? a : b)),
+                                        imm(laneImm(size, i) | mask[i] % n * size << 11)});
   // By a table of the bytes of each operand. A number above 15 gives 0.
   auto look_up = [&](MReg x, uint32_t base) {
     uint8_t bytes[16];

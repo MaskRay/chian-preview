@@ -12,6 +12,14 @@ typedef float f32x2 __attribute__((vector_size(8)));
 // CHECK-NEXT:  zip2.8h v0, v0, v1
 // CHECK-NEXT:  ret
 u16x8 zip(u16x8 a, u16x8 b) { return __builtin_shufflevector(a, b, 4, 12, 5, 13, 6, 14, 7, 15); }
+// CHECK-LABEL: _join:
+// CHECK-NEXT:  zip1.2d v0, v0, v1
+// CHECK-NEXT:  ret
+u16x8 join(u16x8 a, u16x8 b) { return __builtin_shufflevector(a, b, 0, 1, 2, 3, 8, 9, 10, 11); }
+// CHECK-LABEL: _replace:
+// CHECK-NEXT:  mov.h v0[6], v1[2]
+// CHECK-NEXT:  ret
+u16x8 replace(u16x8 a, u16x8 b) { return __builtin_shufflevector(a, b, 0, 1, 2, 3, 4, 5, 10, 7); }
 // CHECK-LABEL: _element16:
 // CHECK-NEXT:  umov.h w0, v0[3]
 // CHECK-NEXT:  sxth w0, w0
