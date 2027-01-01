@@ -235,7 +235,28 @@ template <class T> struct Instance {
 };
 template struct Instance<int>;
 
+// The type of a variable that a lambda initializes is not known while the function is parsed. A type or a template in
+// angle brackets still says that the name behind "decltype(s)::" is a template.
+namespace closure_members {
+template <class... T> struct List { static const int size = sizeof...(T); };
+template <class F> struct Holder {
+  template <template <class...> class X> using types = X<int, long>;
+  template <int N> static int get() { return N; }
+  static const int count = 1;
+};
+struct Wrap {
+  template <class F> friend Holder<F> operator|(Wrap, F) { return {}; }
+};
+int run() {
+  auto h = Wrap() | [] { return 1; };
+  decltype(h)::types<List> list;
+  static_assert(decltype(h)::types<List>::size == 2, "");
+  return list.size * 100 + decltype(h)::get<3>() * 10 + (decltype(h)::count < 2);
+}
+} // namespace closure_members
+
 int main() {
+  printf("closure_members %d\n", closure_members::run());
   printf("defaulted %d\n", defaulted::run());
   printf("from_template %d\n", from_template::run());
   printf("inherited %d\n", inherited::run());
