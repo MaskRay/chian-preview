@@ -40,6 +40,11 @@ struct ConstantObject {
   const Decl *decl = nullptr;
   StringLiteral literal = {};
   Subobject table = {};
+  // VTable: the object whose layout says where virtual bases are, and where the one of table.record is in it. They are
+  // the same object, except while a constructor or destructor of a base runs.
+  Subobject complete = {};
+  // VTable: where the pointer to it is in the complete object.
+  uint64_t place = 0;
   // As it was declared, if that is known. Heap: of an element.
   QualType type;
   std::unique_ptr<uint8_t[]> storage;
@@ -102,7 +107,7 @@ private:
     QualType type;
     Place place;
     // It outlives the full-expression.
-    bool is_extended = false, is_part = false;
+    bool is_extended = false, is_part = false, is_base = false;
     // __attribute__((cleanup(function))), which is called before the destructor.
     const Function *function = nullptr;
   };
@@ -189,8 +194,10 @@ private:
   bool setZero(const Place &to, uint64_t size, QualType type, SourceLoc loc);
   static ConstantValue pointerTo(const Place &p);
   bool pointee(const ConstantValue &v, Place &out, SourceLoc loc);
-  // The class and the part of it whose table the object points to.
-  bool dynamicType(const Place &p, Subobject &out, SourceLoc loc);
+  // Returns the table that the object points to, or null after an error.
+  const ConstantObject *dynamicType(const Place &p, SourceLoc loc);
+  // Goes from an object to its virtual base.
+  bool toVirtualBase(Place &p, const Record &base, SourceLoc loc);
 
   // Expressions
   bool scalar(NodeId id, ConstantValue &out);
@@ -240,8 +247,8 @@ private:
                      std::vector<ConstantObject *> &out);
   bool invoke(const Function &f, const ConstantValue *self, std::span<ConstantObject *const> args, const Place *to,
               ConstantValue *out, SourceLoc loc);
-  bool destroy(QualType type, const Place &p, SourceLoc loc);
-  bool destroyObject(const Function &destructor, const Place &p, bool is_virtual, SourceLoc loc);
+  bool destroy(QualType type, const Place &p, SourceLoc loc, bool is_base = false);
+  bool destroyObject(const Function &destructor, const Place &p, bool is_virtual, SourceLoc loc, bool is_base = false);
   bool leave(size_t num_kept, SourceLoc loc);
 
   // Statements
@@ -253,6 +260,7 @@ private:
   Flow switchOn(const Node &n);
   Flow returnValue(const Node &n);
   bool declare(const Node &n);
+  bool partOfObject(const Node &n, Place &out);
   bool setTablePointers(SourceLoc loc);
 
 public:
@@ -282,8 +290,13 @@ public:
     Place place;
     const Record &record;
     const Transition *&innermost, *const outer;
-    Transition(Interpreter &in, const Place &p, const Record &r)
-        : place(p), record(r), innermost(in.transitions), outer(in.transitions) {
+    // The object that this one is a base of, or this one: its constructor and destructor care for the virtual bases.
+    const Record &complete;
+    int64_t complete_offset;
+    Transition(Interpreter &in, const Place &p, const Record &r, bool is_base)
+        : place(p), record(r), innermost(in.transitions), outer(in.transitions),
+          complete(is_base && outer ? outer->complete : r),
+          complete_offset(is_base && outer ? outer->complete_offset : p.offset) {
       innermost = this;
     }
     ~Transition() { innermost = outer; }
@@ -294,6 +307,8 @@ public:
   bool reads_const = true;
   // C++23: references without a known target and "this" can be used, see Foreign.
   bool has_foreign = false;
+  // C++26: objects of classes with virtual bases can be constructed.
+  bool has_virtual_bases = false;
   // In the call of a consteval function, "this" of the constructor around it can be used in the same way before C++23.
   bool has_foreign_this = false;
 

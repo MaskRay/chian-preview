@@ -207,7 +207,8 @@ struct Constants final : Part, InterpreterHost {
   bool failTo(const Cx &cx, SourceLoc loc, std::string message) const;
   NodeId evaluateImmediate(const Cx &cx, NodeId e, SourceLoc loc);
   NodeId constantNode(const Cx &cx, const ConstantValue &value, QualType type, SourceLoc loc);
-  bool collectParts(const Cx &cx, ConstantObject &o, QualType type, uint64_t at, std::vector<Init> &out, SourceLoc loc);
+  bool collectParts(const Cx &cx, ConstantObject &o, QualType type, uint64_t at, std::vector<Init> &out, SourceLoc loc,
+                    bool is_base = false);
   // None if it has parts that the object file cannot have.
   NodeId objectNode(const Cx &cx, ConstantObject &o, QualType type, SourceLoc loc);
   bool isUsableInConstants(Variable &v);

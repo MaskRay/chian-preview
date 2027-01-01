@@ -329,7 +329,7 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
   bool is_trivial = !r.is_dynamic || (kind == SpecialMember::Destructor && !f.is_virtual), is_deleted = false;
   if ((!r.virtual_bases.empty() && kind != SpecialMember::Destructor) || f.type->is_variadic)
     is_trivial = false;
-  bool is_constexpr = r.virtual_bases.empty();
+  bool is_constexpr = r.virtual_bases.empty() || u.since(LangOptions::CXX26);
   // Before C++20 a constexpr constructor initializes everything.
   const bool needs_values = kind == SpecialMember::DefaultConstructor && !u.since(LangOptions::CXX20);
   // What can throw is looked at when somebody asks: a default initializer or the operand of noexcept need not even fit.

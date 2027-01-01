@@ -176,10 +176,10 @@ bool Interpreter::place(NodeId id, Place &out) {
     QualType type = node(n.b).type;
     if (n.a != NodeId::None) {
       Place object;
-      Subobject dynamic;
-      if (!place(n.a, object) || !dynamicType(object, dynamic, n.loc))
+      const ConstantObject *const table = place(n.a, object) ? dynamicType(object, n.loc) : nullptr;
+      if (!table)
         return false;
-      type = dynamic.record->type;
+      type = table->table.record->type;
     }
     out = {&typeInfoObject(type), 0};
     return true;
@@ -234,13 +234,8 @@ bool Interpreter::place(NodeId id, Place &out) {
     if (!isInObject(out, typeOf(n.a)))
       return fail(n.loc, "base class of a pointer past the end");
     const BaseClass &b = typeOf(n.a)->record->bases[uint32_t(n.b)];
-    if (b.is_virtual) {
-      Subobject dynamic;
-      if (!dynamicType(out, dynamic, n.loc))
-        return false;
-      out.offset += int64_t(findVirtualBase(*dynamic.record, b.record)->offset) - int64_t(dynamic.offset);
-      return true;
-    }
+    if (b.is_virtual)
+      return toVirtualBase(out, *b.record, n.loc);
     out.offset += int64_t(b.offset);
     return true;
   }
@@ -491,7 +486,7 @@ bool Interpreter::initializeList(const Place &to, const Node &n) {
     return false;
   std::optional<Transition> transition;
   if (n.type->isRecord())
-    transition.emplace(*this, to, *n.type->record);
+    transition.emplace(*this, to, *n.type->record, /*is_base=*/false);
   // Until it is initialized, a part has no value for those before it.
   ConstantObject &o = *to.object;
   for (const Init &init : std::span(frame->body.inits.begin() + uint32_t(n.b), uint32_t(n.c)))
@@ -893,38 +888,42 @@ bool Interpreter::dynamicCast(const Node &n, ConstantValue &out) {
   if (v.kind != ConstantValue::Address)
     return true;
   Place p;
-  Subobject dynamic;
-  if (!pointee(v, p, n.loc) || !dynamicType(p, dynamic, n.loc))
+  const ConstantObject *const table = pointee(v, p, n.loc) ? dynamicType(p, n.loc) : nullptr;
+  if (!table)
     return false;
-  const int64_t whole = p.offset - int64_t(dynamic.offset);
+  const Record &dynamic = *table->table.record;
+  const int64_t whole = p.offset - int64_t(table->place), start = int64_t(table->complete.offset);
   const QualType to = n.type.element();
   if (to->isVoid()) {
-    out = pointerTo({p.object, whole});
+    out = pointerTo({p.object, whole + start});
     return true;
   }
-  if (!dynamic.record->virtual_bases.empty())
-    return fail(n.loc, "a class with virtual bases");
   // Calls `fn` with where each object of the class `wanted` is in one of `r`, and whether all bases on the way are
-  // public.
-  auto visit = [](auto &self, const Record &r, int64_t at, const Record &wanted, bool is_public, auto fn) -> void {
+  // public. A virtual base is visited once for each way.
+  auto visit = [&](auto &self, const Record &r, int64_t at, const Record &wanted, bool is_public, auto fn) -> void {
     if (&r == &wanted)
       return fn(at, is_public);
     for (const BaseClass &b : r.bases)
-      self(self, *b.record, at + int64_t(b.offset), wanted, is_public && b.access == Access::Public, fn);
+      self(self, *b.record,
+           b.is_virtual ? int64_t(findVirtualBase(*table->complete.record, b.record)->offset) : at + int64_t(b.offset),
+           wanted, is_public && b.access == Access::Public, fn);
   };
   // First the one around this object, then any other of the whole.
   const Record &from = *typeOf(n.a).element()->record;
   unsigned num_around = 0, count = 0;
   bool is_known = false, is_base = false, is_other = false;
   int64_t found = 0, other = 0;
-  visit(visit, *dynamic.record, 0, *to->record, true, [&](int64_t at, bool is_public) {
-    ++count, other = at, is_other = is_public;
+  visit(visit, dynamic, start, *to->record, true, [&](int64_t at, bool is_public) {
+    is_other = is_public || (is_other && count && other == at);
+    count += !count || other != at, other = at;
     visit(visit, *to->record, at, from, true, [&](int64_t part, bool is_part_public) {
-      if (whole + part == p.offset)
-        ++num_around, found = at, is_known = is_part_public;
+      if (whole + part != p.offset)
+        return;
+      is_known = is_part_public || (is_known && found == at);
+      num_around += !num_around || found != at, found = at;
     });
   });
-  visit(visit, *dynamic.record, 0, from, true,
+  visit(visit, dynamic, start, from, true,
         [&](int64_t at, bool is_public) { is_base |= is_public && whole + at == p.offset; });
   if (num_around == 1 && is_known)
     out = pointerTo({p.object, whole + found});

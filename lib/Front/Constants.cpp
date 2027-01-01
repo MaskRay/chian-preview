@@ -6,6 +6,7 @@ Constants::Constants(Unit &u) : Part(u), interpreter(*this, u.options.max_conste
   interpreter.wraps = u.options.wrapv;
   interpreter.reads_const = u.options.lang.isCXX();
   interpreter.has_foreign = u.since(LangOptions::CXX23);
+  interpreter.has_virtual_bases = u.since(LangOptions::CXX26);
 }
 
 const Body *Constants::bodyOf(const Function &cf) {
@@ -271,7 +272,7 @@ NodeId Constants::constantNode(const Cx &cx, const ConstantValue &value, QualTyp
 // Appends the subobjects of the `type` object at offset `at` in `o` whose value is not 0, and all pointers to members.
 // Returns false if a value cannot be a constant.
 bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uint64_t at, std::vector<Init> &out,
-                             SourceLoc loc) {
+                             SourceLoc loc, bool is_base) {
   if (type->kind == TypeKind::Atomic)
     type = type.element();
   const uint64_t size = std::min(sizeOf(type), o.size - at);
@@ -368,8 +369,12 @@ bool Constants::collectParts(const Cx &cx, ConstantObject &o, QualType type, uin
         return false;
     }
     for (const BaseClass &b : r.bases)
-      if (b.is_virtual || !collectParts(cx, o, b.record->type, at + b.offset, out, loc))
+      if (!b.is_virtual && !collectParts(cx, o, b.record->type, at + b.offset, out, loc, /*is_base=*/true))
         return false;
+    if (!is_base)
+      for (const VirtualBase &b : r.virtual_bases)
+        if (!collectParts(cx, o, b.record->type, at + b.offset, out, loc, /*is_base=*/true))
+          return false;
     for (const Field *f : r.fields) {
       if (f->is_bit_field)
         add_bits(*f);

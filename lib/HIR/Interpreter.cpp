@@ -207,7 +207,7 @@ ConstantObject &Interpreter::tableObject(const Record &r, Subobject base) {
   std::unique_ptr<ConstantObject> &o = tables[{&r, base.offset}];
   if (!o) {
     o = std::make_unique<ConstantObject>(ConstantObject::VTable);
-    o->is_own = false, o->table = {&r, base.offset};
+    o->is_own = false, o->table = {&r, base.offset}, o->complete = {&r, 0}, o->place = base.offset;
   }
   return *o;
 }
@@ -255,9 +255,17 @@ bool Interpreter::isInObject(const Place &p, QualType type) {
          !sizeOf(type);
 }
 
+// Whether `fn` holds for a base class subobject of an object of the class; `fn` gets its class and offset.
+// `is_base`: the object is itself a base, so that its virtual bases belong to the complete object.
+template <class Fn> static bool anyBase(const Record &r, bool is_base, Fn fn) {
+  return std::ranges::any_of(r.bases, [&](const BaseClass &b) { return !b.is_virtual && fn(*b.record, b.offset); }) ||
+         (!is_base &&
+          std::ranges::any_of(r.virtual_bases, [&](const VirtualBase &b) { return fn(*b.record, b.offset); }));
+}
+
 // Whether the bytes [begin, end) of an object of type `t` overlap a mutable member. For an array, the bytes can be in
 // several elements.
-static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end) {
+static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end, bool is_base = false) {
   while (t->isArray())
     t = t.element();
   if (!t->isRecord() || !t->record->has_mutable_field)
@@ -266,15 +274,15 @@ static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end) {
     end -= begin - begin % size, begin %= size;
   else
     begin = 0, end = size;
-  auto has_it = [&](uint64_t first, uint64_t last, QualType part, bool is_mutable) {
+  auto has_it = [&](uint64_t first, uint64_t last, QualType part, bool is_mutable, bool is_base = false) {
     const uint64_t from = std::max(begin, first), to = std::min(end, last);
-    return from < to && (is_mutable || overlapsMutable(part, from - first, to - first));
+    return from < to && (is_mutable || overlapsMutable(part, from - first, to - first, is_base));
   };
   const Record &r = *t->record;
-  return std::ranges::any_of(r.bases,
-                             [&](const BaseClass &b) {
-                               return has_it(b.offset, b.offset + b.record->data_size, b.record->type, false);
-                             }) ||
+  return anyBase(r, is_base,
+                 [&](const Record &b, uint64_t offset) {
+                   return has_it(offset, offset + std::min(b.data_size, b.nonvirtual_size), b.type, false, true);
+                 }) ||
          std::ranges::any_of(r.fields, [&](const Field *f) {
            return f->is_bit_field
                       ? has_it(f->bit_offset / 8, (f->bit_offset + f->bit_width + 7) / 8, f->type, f->is_mutable)
@@ -345,7 +353,7 @@ bool hir::mayHaveNumber(QualType whole, uint64_t at, QualType type) {
   const Record &r = *whole->record;
   auto has_it = [&](uint64_t offset, QualType part) { return at >= offset && mayHaveNumber(part, at - offset, type); };
   return std::ranges::any_of(r.fields, [&](const Field *f) { return f->is_bit_field || has_it(f->offset, f->type); }) ||
-         std::ranges::any_of(r.bases, [&](const BaseClass &b) { return has_it(b.offset, b.record->type); });
+         anyBase(r, false, [&](const Record &b, uint64_t offset) { return has_it(offset, b.type); });
 }
 
 // Whether the bytes of a number are in a member of a union, and not in the active one.
@@ -587,7 +595,7 @@ bool hir::mayHaveObject(QualType whole, uint64_t at, const Record &r) {
     return at >= offset && at <= offset + sizeOf(part) && mayHaveObject(part, at - offset, r);
   };
   return (!at && whole->record == &r) ||
-         std::ranges::any_of(whole->record->bases, [&](auto &b) { return has_it(b.offset, b.record->type); }) ||
+         anyBase(*whole->record, false, [&](const Record &b, uint64_t offset) { return has_it(offset, b.type); }) ||
          std::ranges::any_of(whole->record->fields,
                              [&](auto *f) { return !f->is_bit_field && has_it(f->offset, f->type); });
 }
@@ -608,7 +616,7 @@ bool Interpreter::isConst(const Place &p, QualType type) const {
   const uint64_t offset = uint64_t(p.offset);
   QualType t = o.type;
   uint64_t at = o.is_array && sizeOf(t) ? offset / sizeOf(t) * sizeOf(t) : 0;
-  for (bool is_const = false;;) {
+  for (bool is_const = false, is_base = false;;) {
     bool is_declared_const = t.isConst();
     for (; t->isArray(); is_declared_const |= t.isConst()) {
       t = t.element();
@@ -620,13 +628,15 @@ bool Interpreter::isConst(const Place &p, QualType type) const {
       return is_const;
     const Record &r = *t->record;
     auto has_it = [&](uint64_t begin, uint64_t size) { return offset >= at + begin && offset < at + begin + size; };
-    if (auto b = std::find_if(r.bases.begin(), r.bases.end(),
-                              [&](const BaseClass &b) {
-                                return !b.is_virtual && !b.record->is_empty && has_it(b.offset, b.record->data_size);
-                              });
-        b != r.bases.end() &&
-        !(p.bit_field && std::find(r.fields.begin(), r.fields.end(), p.bit_field) != r.fields.end())) {
-      at += b->offset, t = b->record->type;
+    auto enter_base = [&](const Record &b, uint64_t offset) {
+      if (b.is_empty || !has_it(offset, std::min(b.data_size, b.nonvirtual_size)))
+        return false;
+      at += offset, t = b.type;
+      return true;
+    };
+    if (!(p.bit_field && std::find(r.fields.begin(), r.fields.end(), p.bit_field) != r.fields.end()) &&
+        anyBase(r, is_base, enter_base)) {
+      is_base = true;
       continue;
     }
     auto f = std::find_if(r.fields.begin(), r.fields.end(), [&](const Field *f) {
@@ -638,7 +648,7 @@ bool Interpreter::isConst(const Place &p, QualType type) const {
       is_const = false;
     if (p.bit_field)
       return is_const || (*f)->type.isConst();
-    at += (*f)->offset, t = (*f)->type;
+    at += (*f)->offset, t = (*f)->type, is_base = false;
   }
 }
 
@@ -673,8 +683,8 @@ static bool isPermanent(const ConstantObject &o) {
 }
 
 // Whether all parts of an object of the type have a value.
-static bool hasValue(ConstantObject &o, uint64_t offset, QualType type) {
-  const uint64_t size = sizeOf(type);
+static bool hasValue(ConstantObject &o, uint64_t offset, QualType type, bool is_base = false) {
+  const uint64_t size = is_base ? type->record->nonvirtual_size : sizeOf(type);
   if (!size || offset + size > o.size || !memchr(o.is_set + offset, 0, size))
     return true;
   if (type->isArray()) {
@@ -694,8 +704,8 @@ static bool hasValue(ConstantObject &o, uint64_t offset, QualType type) {
     const Field *const f = o.activeMember(offset, r);
     return !f || f->is_bit_field || hasValue(o, offset, f->type);
   }
-  return std::ranges::all_of(r.bases,
-                             [&](const BaseClass &b) { return hasValue(o, offset + b.offset, b.record->type); }) &&
+  return !anyBase(r, is_base,
+                  [&](const Record &b, uint64_t at) { return !hasValue(o, offset + at, b.type, /*is_base=*/true); }) &&
          std::ranges::all_of(r.fields, [&](const Field *f) {
            return !f->is_bit_field ? hasValue(o, offset + f->offset, f->type) || hasNoValue(f->type)
                                    : !f->name || o.is_set[offset + f->bit_offset / 8];
@@ -894,17 +904,42 @@ bool Interpreter::invoke(const Function &f, const ConstantValue *self, std::span
   return true;
 }
 
-bool Interpreter::dynamicType(const Place &p, Subobject &out, SourceLoc loc) {
+// Whether `part` is at its offset in an object of the class without its virtual bases.
+static bool hasNonvirtual(const Record &r, Subobject part) {
+  return (&r == part.record && !part.offset) || std::ranges::any_of(r.bases, [&](const BaseClass &b) {
+           return !b.is_virtual && part.offset >= b.offset &&
+                  hasNonvirtual(*b.record, {part.record, part.offset - b.offset});
+         });
+}
+
+// Where the part of an object of table.record is in the complete object.
+static uint64_t placeOf(const ConstantObject &table, Subobject part) {
+  if (!hasNonvirtual(*table.table.record, part))
+    for (const VirtualBase &b : table.table.record->virtual_bases)
+      if (part.offset >= b.offset && hasNonvirtual(*b.record, {part.record, part.offset - b.offset}))
+        return findVirtualBase(*table.complete.record, b.record)->offset + part.offset - b.offset;
+  return table.complete.offset + part.offset;
+}
+
+const ConstantObject *Interpreter::dynamicType(const Place &p, SourceLoc loc) {
   // Assignments can change the value of a mutable member, but not its dynamic type.
   const QualType mutable_in = std::exchange(p.object->mutable_in, QualType());
   const bool is_known = access(p, 8, false, loc);
   p.object->mutable_in = mutable_in;
   if (!is_known)
-    return false;
+    return nullptr;
   auto r = p.object->firstFrom(p.offset);
-  if (r == p.object->relocations.end() || r->offset != uint64_t(p.offset) || r->base->kind != ConstantObject::VTable)
-    return fail(loc, "use of an object whose dynamic type is not known");
-  out = r->base->table;
+  if (r != p.object->relocations.end() && r->offset == uint64_t(p.offset) && r->base->kind == ConstantObject::VTable)
+    return r->base;
+  fail(loc, "use of an object whose dynamic type is not known");
+  return nullptr;
+}
+
+bool Interpreter::toVirtualBase(Place &p, const Record &base, SourceLoc loc) {
+  const ConstantObject *const table = dynamicType(p, loc);
+  if (!table)
+    return false;
+  p.offset += int64_t(findVirtualBase(*table->complete.record, &base)->offset) - int64_t(table->place);
   return true;
 }
 
@@ -948,9 +983,10 @@ bool Interpreter::call(const Node &n, const Place *to, ConstantValue *out) {
       object.offset += int64_t(readBytes(method.object->bytes + method.offset + 8, 8));
     }
     if (f->is_virtual) {
-      Subobject dynamic;
-      if (!dynamicType(object, dynamic, n.loc))
+      const ConstantObject *const table = dynamicType(object, n.loc);
+      if (!table)
         return false;
+      const Subobject dynamic = table->table;
       const Overrider o = finalOverrider(*dynamic.record, *f, {f->parent, dynamic.offset});
       if (!o.function || o.function->is_pure)
         return fail(n.loc, "call of a pure virtual function");
@@ -958,7 +994,7 @@ bool Interpreter::call(const Node &n, const Place *to, ConstantValue *out) {
       if (wanted->canonical != given->canonical && !wanted->isVoid())
         overridden = f;
       f = o.function;
-      object.offset += int64_t(o.offset) - int64_t(dynamic.offset);
+      object.offset += int64_t(placeOf(*table, {o.function->parent, o.offset})) - int64_t(table->place);
     }
     self = pointerTo(object);
   }
@@ -1014,9 +1050,15 @@ bool Interpreter::convertResult(const Function &f, const Function &overridden, C
     return fail(loc, "a result that is adjusted for the overridden function");
   for (const uint32_t i : path) {
     const BaseClass &b = from->bases[i];
-    if (b.is_virtual)
-      return fail(loc, "a result that is adjusted for the overridden function");
-    v.bits += b.offset, from = b.record;
+    Place p;
+    if (b.is_virtual) {
+      if (!pointee(v, p, loc) || !toVirtualBase(p, *b.record, loc))
+        return false;
+      v = pointerTo(p);
+    } else {
+      v.bits += b.offset;
+    }
+    from = b.record;
   }
   return true;
 }
@@ -1037,13 +1079,16 @@ bool Interpreter::construct(const Node &n, const Place &to) {
     return scalar(frame->body.lists[uint32_t(n.a)], from) && pointee(from, source, n.loc) &&
            copyObject(to, source, n.type, n.loc);
   }
-  if (!f.parent->virtual_bases.empty())
+  if (!has_virtual_bases && !f.parent->virtual_bases.empty())
     return fail(n.loc, "construction of a class with virtual bases");
   std::vector<ConstantObject *> args;
   if (!passArguments(n, 0, count, true, f, args))
     return false;
   const ConstantValue self = pointerTo(to);
-  const Transition transition(*this, to, *f.parent);
+  // A constructor can only construct the whole object at its own place by delegation.
+  const Transition *const t = transitions;
+  const bool is_delegated = t && t->place.object == to.object && t->place.offset == to.offset && &t->record == f.parent;
+  const Transition transition(*this, to, *f.parent, is_base || is_delegated);
   return invoke(f, &self, args, nullptr, nullptr, n.loc);
 }
 
@@ -1051,25 +1096,26 @@ bool Interpreter::construct(const Node &n, const Place &to) {
 // The end of objects
 //===----------------------------------------------------------------------===//
 
-bool Interpreter::destroyObject(const Function &destructor, const Place &p, bool is_virtual, SourceLoc loc) {
+bool Interpreter::destroyObject(const Function &destructor, const Place &p, bool is_virtual, SourceLoc loc,
+                                bool is_base) {
   const Function *f = &destructor;
   Place object = p;
   if (is_virtual) {
-    Subobject dynamic;
-    if (!dynamicType(p, dynamic, loc))
+    const ConstantObject *const table = dynamicType(p, loc);
+    if (!table)
       return false;
-    f = dynamic.record->destructor;
-    object.offset -= int64_t(dynamic.offset);
+    f = table->table.record->destructor;
+    object.offset += int64_t(table->complete.offset) - int64_t(table->place);
   }
   if (!f || f->parent->has_trivial_destructor)
     return true;
   const ConstantValue self = pointerTo(object);
-  const Transition transition(*this, object, *f->parent);
+  const Transition transition(*this, object, *f->parent, is_base);
   return invoke(*f, &self, {}, nullptr, nullptr, loc);
 }
 
 // From the last element to the first.
-bool Interpreter::destroy(QualType type, const Place &p, SourceLoc loc) {
+bool Interpreter::destroy(QualType type, const Place &p, SourceLoc loc, bool is_base) {
   if (type->isArray()) {
     const uint64_t size = sizeOf(type.element());
     for (uint64_t i = type->count; i--;)
@@ -1079,7 +1125,7 @@ bool Interpreter::destroy(QualType type, const Place &p, SourceLoc loc) {
   }
   if (!type->isRecord() || type->record->has_trivial_destructor || !type->record->destructor)
     return true;
-  return destroyObject(*type->record->destructor, p, false, loc);
+  return destroyObject(*type->record->destructor, p, false, loc, is_base);
 }
 
 bool Interpreter::hasConstantDestruction(const ConstantObject &object, QualType type, SourceLoc loc,
@@ -1119,7 +1165,7 @@ bool Interpreter::leave(size_t num_kept, SourceLoc loc) {
           !invoke(*c.function, nullptr, {&argument, 1}, nullptr, nullptr, loc))
         return false;
     }
-    if (c.type && !destroy(c.type, c.place, loc))
+    if (c.type && !destroy(c.type, c.place, loc, c.is_base))
       return false;
     if (!c.is_part)
       c.place.object->is_alive = false;
@@ -1284,6 +1330,16 @@ Interpreter::Flow Interpreter::returnValue(const Node &n) {
   return is_done ? Flow::Return : Flow::Fail;
 }
 
+// The object that a constructor or destructor initializes or destroys with the statement. Returns false if that fails.
+bool Interpreter::partOfObject(const Node &n, Place &out) {
+  if (!(n.extra & OfVirtualBase))
+    return place(n.a, out);
+  // There is no table yet that says where it is.
+  const Transition &t = *transitions;
+  out = {t.place.object, t.complete_offset + int64_t(findVirtualBase(t.complete, typeOf(n.a)->record)->offset)};
+  return true;
+}
+
 // For the class of the function.
 bool Interpreter::setTablePointers(SourceLoc loc) {
   const Function &f = *frame->function;
@@ -1292,14 +1348,25 @@ bool Interpreter::setTablePointers(SourceLoc loc) {
   ConstantValue v;
   if (!load(frame->locals[0].place, f.this_param->type, v, loc) || !pointee(v, self, loc))
     return false;
-  // While a base is constructed the object is one of its class.
+  // While a base is constructed the object is one of its class, with the virtual bases of the complete object.
+  const Transition &t = *transitions;
   for (const VTablePointer &p : vtablePointers(r)) {
+    Place to{self.object, self.offset + int64_t(p.base.offset)};
     if (p.nearest_virtual)
-      return fail(loc, "a class with virtual bases");
-    const Place to{self.object, self.offset + int64_t(p.base.offset)};
+      to.offset = t.complete_offset + int64_t(findVirtualBase(t.complete, p.nearest_virtual)->offset) +
+                  int64_t(p.offset_from_virtual);
     if (!access(to, 8, true, loc))
       return false;
-    setRelocation(*to.object, to.offset, 8, &tableObject(r, p.base));
+    ConstantObject *table;
+    if (&t.complete == &r || r.virtual_bases.empty()) {
+      table = &tableObject(r, p.base);
+    } else {
+      table = create(ConstantObject::VTable, 0);
+      table->table = {&r, p.base.offset};
+      table->complete = {&t.complete, uint64_t(self.offset - t.complete_offset)};
+      table->place = uint64_t(to.offset - t.complete_offset);
+    }
+    setRelocation(*to.object, to.offset, 8, table);
     std::fill_n(to.object->bytes + to.offset, 8, 0);
     std::fill_n(to.object->is_set + to.offset, 8, 1);
   }
@@ -1384,9 +1451,9 @@ Interpreter::Flow Interpreter::statement(NodeId id) {
       return done(v.storage == Storage::Extern || isUsable(v) || fail(n.loc, "a variable with static storage"));
   case NodeKind::Initialize: {
     Place part;
-    if (n.extra & OfVirtualBase)
-      return done(fail(n.loc, "a class with virtual bases"));
-    if (!place(n.a, part) || !initialize(part, n.b))
+    if (n.extra & OfVirtualBase && &transitions->complete != &transitions->record)
+      return Flow::Normal;
+    if (!partOfObject(n, part) || !initialize(part, n.b))
       return Flow::Fail;
     activate(n.a, part);
     return Flow::Normal;
@@ -1394,15 +1461,14 @@ Interpreter::Flow Interpreter::statement(NodeId id) {
   case NodeKind::SetVPtrs:
     return done(setTablePointers(n.loc));
   case NodeKind::DestroyLater: {
-    if (n.extra & OfVirtualBase)
-      return done(fail(n.loc, "a class with virtual bases"));
     // In a constructor only exceptions need it.
-    if (frame->function->function_kind != FunctionKind::Destructor)
+    if (frame->function->function_kind != FunctionKind::Destructor ||
+        (n.extra & OfVirtualBase && &transitions->complete != &transitions->record))
       return Flow::Normal;
     Place part;
-    if (!place(n.a, part))
+    if (!partOfObject(n, part))
       return Flow::Fail;
-    frame->cleanups.push_back({typeOf(n.a), part, false, true});
+    frame->cleanups.push_back({typeOf(n.a), part, false, /*is_part=*/true, bool(n.extra & OfBase)});
     return Flow::Normal;
   }
   default:
