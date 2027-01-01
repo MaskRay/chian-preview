@@ -156,6 +156,9 @@ bool Parser::expectSemicolon(Ending ending) {
     return true;
   if (is_failed || trial_depth || t == tokens.begin())
     return expect(Tok::Semi);
+  // GNU C: struct S { int i };
+  if (ending == Ending::Member && !lang.isCXX() && at(Tok::RBrace))
+    return true;
   if (ending != Ending::Skips && (at(Tok::RParen) || at(Tok::RBracket)) && peek().is(Tok::Semi)) {
     if (!note(t, std::string("extraneous '") + spelling(t->kind) + "' before ';'"))
       return false;
@@ -475,6 +478,10 @@ bool Parser::checkSpecifiersInC(const Specifiers &s, const Declarator *d, const 
     return false;
   if (is_function && s.storage == Storage::Typedef && at(Tok::LBrace))
     return fail(d->at, "function definition declared 'typedef'"), false;
+  if (s.is_thread && is_function) {
+    const Token *const word = wordOf(s, {Tok::Thread, Tok::ThreadLocal});
+    return note(word, "'" + std::string(textOf(*word)) + "' is only allowed on variable declarations");
+  }
   if (s.is_thread && d && !is_function && isLocalScope() && s.storage != Storage::Static &&
       s.storage != Storage::Extern) {
     const Token *word = first;

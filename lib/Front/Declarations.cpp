@@ -2816,6 +2816,12 @@ bool Declarations::initialize(Var &v) {
     return v.initialized = State::Known, true;
   if (type != declared && !u.type_trees.checkAlignas(cx, *t, type))
     return fail();
+  if (type != declared && !v.instance) {
+    if (const std::pair key(&spec, v.env); std::exchange(deduced_in, key) != key)
+      deduced = {};
+    if (!u.init.checkSameAuto(cx, deduced, declared, *t, type))
+      return fail();
+  }
   if (!u.options.lang.isCXX()) {
     v.setFlexibleEnd(state.flexible_end, u.arena);
     if (!v.is_constexpr && value != NodeId::None && !u.constants.foldStatic(cx, value))
@@ -2823,12 +2829,6 @@ bool Declarations::initialize(Var &v) {
     v.init = value, v.body = &globals;
     v.initialized = State::Known;
     return !v.is_constexpr || u.constants.checkConstant(cx, v) || fail();
-  }
-  if (type != declared && !v.instance) {
-    if (const std::pair key(&spec, v.env); std::exchange(deduced_in, key) != key)
-      deduced = {};
-    if (!u.init.checkSameAuto(cx, deduced, declared, *t, type))
-      return fail();
   }
   const bool is_in_class = v.is_static_member && !t->qualified();
   if (!is_in_class || v.is_inline) {

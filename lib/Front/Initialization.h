@@ -266,6 +266,8 @@ struct Initialization : Part {
   NodeId retypeString(const Cx &cx, NodeId e, QualType element);
   // An array from a string literal; one without a size gets it.
   NodeId stringInitializer(const Cx &cx, QualType &type, NodeId string);
+  // Reports that a string literal with characters of the type `own` cannot initialize an array of `element`.
+  NodeId failString(const Cx &cx, QualType element, QualType own, SourceLoc loc);
   void addEntry(const Cx &cx, AggregateState &s, uint64_t offset, const Field *bit_field, NodeId value);
   // One element or member from the next items; it may take several without braces of its own.
   // Whether the item is the value of a whole part of the type, not of its first member.

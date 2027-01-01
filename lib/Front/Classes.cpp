@@ -1703,7 +1703,10 @@ bool Classes::finishC(const Cx &cx, Class &c, std::span<Field *const> fields, co
     if (f.is_bit_field && f.bit_width > widthOf(type))
       return cx.failTo(f.loc, "invalid bit-field");
     if (type->isArray() && type->is_unbounded) {
-      // GNU allows it in a union and before the end.
+      // GNU allows it in a union.
+      if (i + 1 != fields.size() && !c.is_union)
+        return cx.failTo(f.loc, "flexible array member '" + std::string(f.name->name) + "' with type '" +
+                                    u.print(type) + "' is not at the end of struct");
       if (!u.nodes.requireComplete(cx, type.element(), f.loc, "field has incomplete type"))
         return false;
       c.has_flexible_array = true;

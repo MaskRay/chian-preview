@@ -41,6 +41,8 @@ struct Nodes : Part {
 
   // The value of an expression: loads objects, turns arrays and functions into pointers.
   NodeId rvalue(const Cx &cx, NodeId e);
+  // Returns the pointer to the first element.
+  NodeId decay(const Cx &cx, NodeId array);
   uint32_t bitWidthOf(const Cx &cx, NodeId e);
   NodeId promote(const Cx &cx, NodeId e);
   // The type of an integer after promotion.

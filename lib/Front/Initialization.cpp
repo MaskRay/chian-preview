@@ -1058,6 +1058,16 @@ NodeId Initialization::initialize(const Cx &cx, QualType &type, NodeId e, InitKi
   return value;
 }
 
+NodeId Initialization::failString(const Cx &cx, QualType element, QualType own, SourceLoc loc) {
+  if (!element->isBuiltinInteger() || element->isBool())
+    return cx.fail(loc, "array initializer must be an initializer list");
+  if (sizeOf(element) == 1)
+    return cx.fail(loc, own->kind == TypeKind::Char ? "initializing 'char8_t' array with plain string literal"
+                                                    : "initializing char array with wide string literal");
+  return cx.fail(loc, sizeOf(own) == 1 ? "initializing wide char array with non-wide string literal"
+                                       : "initializing wide char array with incompatible wide string literal");
+}
+
 NodeId Initialization::initializeArray(const Cx &cx, QualType &type, NodeId e, SourceLoc loc, bool is_braced) {
   if (e == Bad)
     return Bad;
@@ -1072,15 +1082,8 @@ NodeId Initialization::initializeArray(const Cx &cx, QualType &type, NodeId e, S
     if (n.type->isArray() && !n.isLValue())
       return e;
     const QualType element = type.element();
-    if (n.is(NodeKind::String) && element->isBuiltinInteger() && !element->isBool()) {
-      const TypeKind own = n.type.element()->kind;
-      if (sizeOf(element) == 1)
-        return cx.fail(loc, own == TypeKind::Char ? "initializing 'char8_t' array with plain string literal"
-                                                  : "initializing char array with wide string literal");
-      return cx.fail(loc, own == TypeKind::Char || own == TypeKind::Char8
-                              ? "initializing wide char array with non-wide string literal"
-                              : "initializing wide char array with incompatible wide string literal");
-    }
+    if (n.is(NodeKind::String))
+      return failString(cx, element, n.type.element(), loc);
     return cx.fail(loc, "array initializer must be an initializer list" +
                             std::string(element->isInteger() && sizeOf(element) == 1 ? " or string literal" : ""));
   }

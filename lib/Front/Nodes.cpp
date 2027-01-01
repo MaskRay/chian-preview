@@ -274,6 +274,12 @@ void Nodes::failIncomplete(const Cx &cx, QualType type, SourceLoc loc, const cha
                      u.print(type) + "'");
 }
 
+NodeId Nodes::decay(const Cx &cx, NodeId array) {
+  const QualType type = cx.typeOf(array);
+  return add(cx, NodeKind::Decay, u.types.pointerTo(u.types.qualified(type.element(), type.quals())), cx.locOf(array),
+             array);
+}
+
 NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
   if (e == Bad)
     return Bad;
@@ -322,8 +328,12 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
       return cx.typeOf(n.a)->isReference() ? cast(cx, n.a, u.types.pointerTo(n.type)) : n.a;
     return add(cx, NodeKind::Decay, u.types.pointerTo(n.type), n.loc, e);
   }
-  if (n.type->isArray())
-    return add(cx, NodeKind::Decay, u.types.pointerTo(u.types.qualified(n.type.element(), n.type.quals())), n.loc, e);
+  if (n.type->isArray()) {
+    if (!isCXX() && n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable &&
+        as<Variable>(*n.decl).storage == Storage::Register)
+      return cx.fail(n.loc, "address of register variable requested");
+    return decay(cx, e);
+  }
   // As in clang, ++v is the new value of a volatile v, which is not read again, but (v += 1) reads it.
   if (n.is(NodeKind::Update) && n.extra && n.type.isVolatile()) {
     cx.node(e).flags &= ~Node::LValue, cx.node(e).type = n.type.unqualified();
@@ -1240,11 +1250,26 @@ NodeId Nodes::logical(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc l
 // Unary operators, members
 //===----------------------------------------------------------------------===//
 
+// Whether `e` is a part of a variable of C that is declared with register.
+static bool isInRegister(const Cx &cx, NodeId e) {
+  for (;; e = cx.node(e).a) {
+    const Node n = cx.node(e);
+    if (n.is(NodeKind::DeclRef))
+      return n.decl->kind == DeclKind::Variable && as<Variable>(*n.decl).storage == Storage::Register;
+    // a[i] is *(a + i).
+    if (n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::PointerAdd))
+      e = cx.node(n.a).a;
+    if (!cx.node(e).is(NodeKind::Member) && !cx.node(e).is(NodeKind::Decay) && !cx.node(e).is(NodeKind::Real) &&
+        !cx.node(e).is(NodeKind::Imag))
+      return false;
+  }
+}
+
 NodeId Nodes::unary(const Cx &cx, Tok op, NodeId e, SourceLoc loc) {
   if (e == Bad)
     return Bad;
   if (op == Tok::Amp)
-    return addressOf(cx, e, loc);
+    return isInRegister(cx, e) ? cx.fail(loc, "address of register variable requested") : addressOf(cx, e, loc);
   if (op == Tok::Real || op == Tok::Imag) {
     NodeKind kind = op == Tok::Real ? NodeKind::Real : NodeKind::Imag;
     QualType type = cx.typeOf(e);
@@ -1360,7 +1385,9 @@ NodeId Nodes::subscript(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
     cx.node(r).flags = cx.node(a).flags & (Node::LValue | Node::XValue);
     return r;
   }
-  a = rvalue(cx, a), b = rvalue(cx, b);
+  // As in gcc, an array in a register has elements.
+  auto value_of = [&](NodeId e) { return cx.typeOf(e)->isArray() ? decay(cx, e) : rvalue(cx, e); };
+  a = value_of(a), b = value_of(b);
   if (anyBad(a, b))
     return Bad;
   const bool is_swapped = cx.typeOf(a)->isInteger();
@@ -1669,6 +1696,9 @@ QualType Nodes::conditionalType(const Cx &cx, NodeId &a, NodeId &b, SourceLoc lo
   }
   if (ta->isRecord())
     return u.types.areCompatible(ta, tb) ? ta.unqualified() : QualType();
+  // C23: 0 is a null pointer constant only for a pointer.
+  if (!isCXX() && (ta->kind == TypeKind::NullPtr ? tb->isInteger() : tb->kind == TypeKind::NullPtr && ta->isInteger()))
+    return {};
   QualType type;
   if (ta->isPointerLike() && isNullConstant(cx, b) && !(isNullConstant(cx, a) && tb->isPointer())) {
     type = ta;

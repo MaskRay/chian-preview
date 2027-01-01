@@ -1,0 +1,52 @@
+// What a C program must not do, and GNU extensions beside it.
+// RUN: %S/../SemaCXX/Inputs/verify.py %s -std=gnu17
+
+// String literals for arrays.
+char narrow[] = L"a"; // expected-error {{initializing char array with wide string literal}}
+int wide[] = "ab"; // expected-error {{initializing wide char array with non-wide string literal}}
+unsigned other[] = L"ab"; // expected-error {{initializing wide char array with incompatible wide string literal}}
+float floats[] = "ab"; // expected-error {{array initializer must be an initializer list}}
+_Bool flags[] = "ab"; // expected-error {{array initializer must be an initializer list}}
+const unsigned char u8[] = "ab"; volatile int w[] = L"ab"; unsigned short u16[] = u"ab"; unsigned u32[] = U"ab";
+enum E { A }; enum E enums[] = U"ab";
+struct { char a[3]; int b[3]; } members = {"ab", L"cd"};
+
+// Registers have no addresses.
+void registers(register int param) {
+  register int a[2], i;
+  register struct { int n, a[2]; } s;
+  register int (*p)[2];
+  int *q = &i; // expected-error {{address of register variable requested}}
+  q = &param; // expected-error {{address of register variable requested}}
+  q = a; // expected-error {{address of register variable requested}}
+  q = a + 1; // expected-error {{address of register variable requested}}
+  q = &s.n; // expected-error {{address of register variable requested}}
+  q = &s.a[1]; // expected-error {{address of register variable requested}}
+  q = *p, q = &(*p)[1];
+  i = sizeof a + s.a[1];
+}
+
+// Flexible array members.
+struct Middle { int n; int a[]; int i; }; // expected-error {{flexible array member 'a' with type 'int[]' is not at the end of struct}}
+struct End { int n; int a[]; }; union Any { int a[]; int i; };
+struct Nested { struct End e; int i; };
+
+// GNU: the last member needs no semicolon.
+struct Open { int i, j } open = {1, 2};
+
+// Brackets of parameters.
+void brackets(int a[static 2][3], int b[const static 2], int c[restrict], void (*)(int[static 2]));
+void inner(int (*a)[static 2]); // expected-error {{'static' used in non-outermost array type derivation}}
+int outside[static 2]; // expected-error {{'static' used in array declarator outside of function prototype}}
+int qualified[const 2]; // expected-error {{type qualifier used in array declarator outside of function prototype}}
+int oldStyle(a) int a[static 2]; { return a[0]; }
+
+void comma(int ...); // expected-error {{C requires a comma prior to the ellipsis in a variadic function type}}
+_Thread_local void thread(void); // expected-error {{is only allowed on variable declarations}}
+
+int generic(int x) {
+  _Generic(x, int: 1, default: 2, default: 3); // expected-error {{duplicate default generic association}}
+  _Generic(x, long: 1, long: 2, int: 3); // expected-error {{type 'long' in generic association compatible with previously specified type 'long'}}
+  _Generic(x, int(*)[]: 1, int(*)[2]: 2, default: 3); // expected-error {{type 'int (*)[2]' in generic association compatible with previously specified type 'int (*)[]'}}
+  return _Generic(x, int *: 1, int[2]: 2, default: 3);
+}

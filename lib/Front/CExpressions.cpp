@@ -375,6 +375,10 @@ bool InitializerReader::hasElementsOf(QualType type, const ExprTree &string) con
 NodeId InitializerReader::stringInitializer(QualType &type, NodeId string) {
   if (string == Bad)
     return Bad;
+  const QualType element = u.types.unqualified(type.element()), own = u.types.unqualified(cx.typeOf(string).element());
+  if (!element->isInteger() || element->isBool() ||
+      (sizeOf(element) == 1 ? sizeOf(own) != 1 : !u.types.areCompatible(element, own)))
+    return u.init.failString(cx, element, own, cx.locOf(string));
   const StringLiteral literal = cx.body().strings[uint32_t(cx.node(string).a)];
   const uint64_t count = literal.bytes.size() / literal.char_size;
   if (type->is_unbounded)
@@ -981,8 +985,8 @@ NodeId Expressions::initializerInC(const Cx &cx, QualType &type, const ExprTree 
     const NodeId value = u.nodes.rvalue(cx, check(cx, e));
     if (value == Bad)
       return Bad;
-    type = u.types.qualified(cx.typeOf(value).unqualified(), type.quals());
-    return reader.convert(value, type);
+    type = u.init.deduceAuto(cx, type, value, loc);
+    return type ? reader.convert(value, type) : Bad;
   }
   const NodeId value = reader.read(type, e, loc);
   cx.state->flexible_end = reader.flexible_end;

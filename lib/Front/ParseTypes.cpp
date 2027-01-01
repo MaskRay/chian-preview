@@ -1412,21 +1412,24 @@ TypeTree *Parser::parseArray(TypeTree *element, uint32_t declared) {
   const Token *const first = t;
   next();
   ExprTree *bound = nullptr;
-  bool is_star = false;
+  bool is_star = false, is_static = false;
   unsigned quals = 0;
   {
     const InBrackets brackets(*this);
     quals = parseQualifiers();
     const Token *const static_at = at(Tok::Static) ? t : nullptr;
     if (static_at) {
-      next();
+      next(), is_static = true;
       quals |= parseQualifiers();
     }
     if (at(Tok::Star) && peek().is(Tok::RBracket) && !lang.isCXX())
       next(), is_star = true;
     else if (!at(Tok::RBracket) && !(bound = lang.isCXX() ? parseConditional() : parseAssignment()))
       return nullptr;
-    if (static_at && !bound)
+    if (lang.isCXX() && (static_at || quals))
+      complain(first + 1, std::string(static_at ? "static array size" : "qualifier in array size") +
+                              " is a C99 feature, not permitted in C++");
+    else if (static_at && !bound)
       complain(static_at, is_star ? "'static' may not be used with an unspecified variable length array size"
                                   : "'static' may not be used without an array size");
   }
@@ -1440,7 +1443,8 @@ TypeTree *Parser::parseArray(TypeTree *element, uint32_t declared) {
   if (is_failed)
     return nullptr;
   TypeTree *type = typeTree(TypeTreeKind::Array, first, element);
-  type->value = bound, type->is_star = is_star, type->bracket_quals = quals, type->slot = declared;
+  type->value = bound, type->is_star = is_star, type->is_static = is_static, type->bracket_quals = quals,
+  type->slot = declared;
   if (bound)
     type->mask |= bound->mask;
   return type;
@@ -1558,6 +1562,9 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
     checkPacks(q);
   }
   p->name = d.name;
+  // C forbids to take the address.
+  if (specifiers.storage == Storage::Register && !lang.isCXX())
+    p->specifiers = arena.create<Specifiers>(specifiers);
   attributes.insert(attributes.end(), specifiers.attributes.begin(), specifiers.attributes.end());
   attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
   parseAttributes(attributes);
@@ -1695,7 +1702,10 @@ bool Parser::parseParams(FunctionTree &f, FunctionTypeTree &type, Typename rule)
         return false;
       next();
     }
-    if (accept(Tok::Ellipsis)) {
+    if (at(Tok::Ellipsis)) {
+      if (!lang.isCXX() && !complain(t, "C requires a comma prior to the ellipsis in a variadic function type"))
+        return false;
+      next();
       type.is_variadic = true;
       break;
     }

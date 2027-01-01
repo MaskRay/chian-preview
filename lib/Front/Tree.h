@@ -475,6 +475,8 @@ struct TypeTree {
   bool is_atomic_specifier : 1 = false;
   // Array: [*], and the qualifiers in [const n], which are those of the pointer.
   bool is_star : 1 = false;
+  // Array: [static n].
+  bool is_static : 1 = false;
   uint8_t bracket_quals : 3 = 0;
   union {
     // Array: 1 + the token of the name that has the type, or 0.

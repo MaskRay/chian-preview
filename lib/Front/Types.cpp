@@ -272,6 +272,11 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
     return u.exprs.enterElement(element, *t.element->name, *t.value, loc) ? of(element, *t.element) : QualType();
   }
   case TypeTreeKind::Array:
+    // [dcl.array] and C 6.7.7.3: only for the outermost array of a parameter, which is no array type.
+    if (t.is_static || t.bracket_quals)
+      return fail((t.is_static ? "'static'" : "type qualifier") + std::string(" used in ") +
+                  (cx.bounds == Bounds::OfParameter ? "non-outermost array type derivation"
+                                                    : "array declarator outside of function prototype"));
     return arrayOf(cx, t);
   case TypeTreeKind::Function: {
     std::vector<Variable *> params;
@@ -538,8 +543,10 @@ bool Types::parameters(const Cx &cx, const FunctionTypeTree &f, Frame &frame, bo
     QualType known;
     // Returns null after an error, or void for f(V) where V stands for that.
     auto add = [&](const Cx &c, bool is_expansion) -> Var * {
-      const bool is_array = p->type->kind == TypeTreeKind::Array && u.options.lang.isCXX();
-      QualType type = is_array ? arrayOf(c, *p->type, /*is_parameter=*/true) : known ? known : of(c, *p->type);
+      const bool is_array = p->type->kind == TypeTreeKind::Array;
+      QualType type = is_array ? arrayOf(c, *p->type, /*is_parameter=*/u.options.lang.isCXX())
+                      : known  ? known
+                               : of(c, *p->type);
       if (!type || !checkLocalVLA(c, type, loc))
         return nullptr;
       Attributes attrs;

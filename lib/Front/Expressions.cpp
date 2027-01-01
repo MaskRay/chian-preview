@@ -535,18 +535,27 @@ NodeId Expressions::generic(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return Bad;
   }
   NodeId result = NodeId::None, other = NodeId::None;
+  SmallVector<QualType> types;
   for (const GenericChoice &choice : e.choices()) {
     const QualType candidate = choice.type ? u.type_trees.of(cx, *choice.type) : QualType();
     const NodeId value = choice.type && !candidate ? Bad : check(cx, *choice.value);
     if (value == Bad)
       return Bad;
     if (!choice.type) {
+      if (other != NodeId::None)
+        return cx.fail(loc, "duplicate default generic association");
       other = value;
-    } else if (u.types.composite(candidate, type)) {
-      if (result != NodeId::None)
-        return cx.fail(loc, "two associations of _Generic have compatible types");
-      result = value;
+      continue;
     }
+    const SourceLoc type_loc = cx.loc(choice.type->extent);
+    for (const QualType t : types)
+      if (u.types.composite(candidate, t))
+        return cx.fail(type_loc, "type '" + u.print(candidate) +
+                                     "' in generic association compatible with previously specified type '" +
+                                     u.print(t) + "'");
+    types.push_back(candidate);
+    if (u.types.composite(candidate, type))
+      result = value;
   }
   result = result == NodeId::None ? other : result;
   return result != NodeId::None
