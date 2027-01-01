@@ -1168,7 +1168,8 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   }
   if (is_better != is_worse)
     return is_better ? 1 : -1;
-  // As in clang, an operator is not ambiguous with its own reversed form.
+  // `a == b` with a member `bool operator==(const A &)` that is not const is ambiguous with its reversed form in C++20.
+  // Like clang and g++, use the form that is not reversed, as an extension.
   if (is_better && !areReversed(a, b))
     return 0;
   if (a.result && b.result)
@@ -1266,7 +1267,8 @@ bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
                                        haveCorrespondingObjects(*f, *g) && Declarations::sameParams(f->type, g->type));
   if (!f->is_static_member && !g->is_static_member && !haveCorrespondingObjects(*f, *g))
     return false;
-  // As in clang, the parameters of the templates count only if they have constraints.
+  // [namespace.udecl]/11 only hides templates with equivalent template-heads. C++11 to C++20 do not mention the
+  // template parameters, so they count only if one template has constraints, as in clang.
   auto &x = u.templates.templateOf(own), &y = u.templates.templateOf(other);
   if ((x.has_constraint || x.has_requires_clause || y.has_constraint || y.has_requires_clause) &&
       !u.templates.isSameParams(x, y))
@@ -2204,7 +2206,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
     result = u.operators.buildCall(cx, f, NodeId::None, operands, loc);
   if (result == Bad)
     return Bad;
-  // As in clang, another integer than bool is only wrong in a constraint.
+  // [over.match.oper]/10 requires bool. Other integers are an extension, as in clang, but not in a constraint.
   if (const QualType type = f.type.element(); best->is_rewritten && base == Tok::EqualEqual && !type->isBool() &&
                                               (!type->isInteger() || cx.rejectsExtensions()))
     return cx.fail(loc, "return type '" + u.print(type) + "' of selected 'operator==' function for rewritten '" +
