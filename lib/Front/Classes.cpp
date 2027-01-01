@@ -391,6 +391,10 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
                       // A template can be chosen although the part has a trivial copy.
                       : (is_const && !is_mutable && has_trivial && (!g || g->special == kind)) ||
                             (g && (g->is_trivial || (is_lambda_assignment && g->is_deleted)));
+    // A using-declaration can name an operator of a base that `m` has twice. A definition that calls it is ill-formed, so
+    // it has to be written and cannot be trivial.
+    if (SmallVector<uint32_t> path; g && g->parent != &m && findBasePath(m, *g->parent, path) > 1)
+      is_trivial = false;
     if (g && !g->type.isNoexcept() && !g->attrs.nothrow) {
       const bool is_unknown = hasOpenNoexcept(*g) || (g->is_defaulted && !g->is_exception_known);
       (is_unknown ? is_open : throws) = true;

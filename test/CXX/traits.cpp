@@ -38,6 +38,10 @@ struct NonConstCopy {
 struct ConstOfBase : NonConstCopy { ConstOfBase(); ConstOfBase(const ConstOfBase &) = default; };
 struct ConstOfMember { mutable NonConstCopy m; ConstOfMember(const ConstOfMember &) = default; ConstOfMember &operator=(const ConstOfMember &) = default; };
 NO(__is_constructible(ConstOfBase, const ConstOfBase &)) NO(__is_constructible(ConstOfMember, const ConstOfMember &)) NO(__is_assignable(ConstOfMember &, const ConstOfMember &))
+// A using-declaration of a base that a member has twice: the assignment of the class is declared, but is not trivial.
+struct Once { int x; }; struct Again : Once {}; struct Twice : Once, Again { Twice &operator=(const Twice &) &&; using Once::operator=; };
+struct OfTwice { Twice m; };
+YES(__is_assignable(OfTwice &, OfTwice &)) NO(__is_trivially_assignable(OfTwice &, OfTwice &)) NO(__is_trivially_copyable(OfTwice))
 // A member fills the tail padding of a base or of another member.
 struct Loose { private: int i; public: char c; }; struct Fills : Loose { char d[3]; }; struct Gap : Loose { short s; }; struct Overlaps { [[no_unique_address]] Loose p; char d[3]; };
 YES(__has_unique_object_representations(Fills)) YES(__has_unique_object_representations(Overlaps)) YES(__has_unique_object_representations(Fills[2])) NO(__has_unique_object_representations(Loose)) NO(__has_unique_object_representations(Gap))
