@@ -659,6 +659,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   predefine.no_inline |= !predefine.opt_level;
   lowering.no_inline = predefine.no_inline, lowering.math_errno = predefine.math_errno;
   predefine.lang = parser.lang = lang;
+  parser.tracks_branches = lowering.cf_protection & 1;
   preprocessor.target = predefine.target = parser.target = target;
   if (!is_cxx)
     preprocessor.exceptions = c_exceptions;

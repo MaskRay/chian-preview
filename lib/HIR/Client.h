@@ -23,6 +23,8 @@ struct ParserOptions {
   // -fstrict-flex-arrays=: which arrays at the end of a struct can go on behind it for __builtin_object_size, 0 to 3.
   unsigned strict_flex_arrays = 0;
   bool rtti = true, exceptions = true;
+  // Indirect branches are checked, which nocf_check turns off.
+  bool tracks_branches = false;
   // Signed arithmetic that overflows is no error.
   bool wrapv = false;
   // Of the interpreter of constant expressions, which takes several for what clang counts as one.

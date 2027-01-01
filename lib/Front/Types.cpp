@@ -1115,6 +1115,9 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     cx.fail(loc, "'common' attribute is not supported in C++");
   } else if (name == "availability") {
     a.weak_import |= isIntroducedLater(cx.base + t.extent.first, cx.base + t.extent.last + 1, u.options.target);
+  } else if (name == "nocf_check") {
+    if (u.options.tracks_branches)
+      cx.unsupported(loc, "attribute 'nocf_check'");
   } else if (name == "optimize") {
     a.no_strict_aliasing |=
         std::ranges::any_of(std::span(cx.base + t.extent.first, cx.base + t.extent.last + 1), [&](const Token &x) {
