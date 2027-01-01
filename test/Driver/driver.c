@@ -115,13 +115,17 @@
 // RUN: not lamvil -fno-clang -fsyntax-only a.c b.c 2>&1 | FileCheck %s --check-prefix=SEVERAL
 // SEVERAL: lamvil: error: -fsyntax-only with several files or -MD is not supported yet
 
-// Nothing here falls back to LLVM or clang. clang does -S and all
-// that has LLVM options.
+// Nothing here falls back to LLVM or clang. clang does all that has LLVM options.
 // RUN: lamvil -O0 -stats -time -c a.c 2>&1 | FileCheck %s --check-prefix=DIRECT
 // RUN: lamvil -O2 -stats -time -c a.c 2>&1 | FileCheck %s --check-prefix=DIRECT
 // RUN: lamvil -O0 -fclang -stats -time -c a.c 2>&1 | FileCheck %s --check-prefixes=REPORT,BRIDGE
 // RUN: lamvil -O2 -codegen-limit=9 -stats -time -report=report -c a.c && FileCheck %s --check-prefixes=REPORT,LLVM < report
-// RUN: lamvil -stats -S a.c 2>&1 | FileCheck %s --check-prefix=CLANG && FileCheck %s --check-prefix=ASM < a.s
+// RUN: lamvil -fno-clang -c -S -MD a.c b.c && FileCheck %s --check-prefix=ASM < a.s && ls b.s && FileCheck %s --check-prefix=DEP-S < a.d
+// clang has the syntax of AT&T, and lamvil writes no assembly for macOS.
+// RUN: lamvil -stats -S -masm=att a.c -o - 2>&1 | FileCheck %s --check-prefix=ATT
+// RUN: not lamvil -fno-clang -S --target=arm64-apple-macos b.c 2>&1 | FileCheck %s --check-prefix=MACOS
+// RUN: lamvil -O2 -S -emit-llvm a.c -o - | FileCheck %s --check-prefix=IR
+// RUN: lamvil -O2 -fclang -S -emit-llvm a.c -o - | FileCheck %s --check-prefix=IR
 // DIRECT:      a.c	time	preprocessor	{{[0-9.]+$}}
 // DIRECT-NEXT: a.c	time	parser and lowering	{{[0-9.]+$}}
 // DIRECT-NEXT: a.c	time	passes	{{[0-9.]+$}}
@@ -143,9 +147,13 @@
 // LLVM-NEXT:   a.c	time	code generation	{{[0-9.]+$}}
 // REPORT-NOT:  {{.}}
 // RUN: lamvil -O2 -stats -mllvm -enable-vplan-native-path -c a.c 2>&1 | FileCheck %s --check-prefix=MLLVM
-// CLANG: a.c	stats	file: -S	1
 // MLLVM: a.c	stats	file: -mllvm	1
+// ASM: .intel_syntax noprefix
 // ASM: main:
+// DEP-S: a.o: a.c
+// ATT: front end: -masm
+// ATT: %rbp
+// MACOS: lamvil: error: -S for macOS is not supported yet
 
 // RUN: lamvil -O2 -emit-llvm a.c -o - | FileCheck %s --check-prefix=IR
 // RUN: lamvil -O1 -emit-llvm a.c -o - | FileCheck %s --check-prefix=IR

@@ -5,16 +5,29 @@
 #include "Object/ObjectWriter.h"
 
 namespace lamvil {
-class ElfObjectWriter final : public ObjectWriter {
+class ElfObjectWriter : public ObjectWriter {
 public:
   ElfObjectWriter(ModuleInfo &m, const ObjectOptions &options);
   void addFunction(const Definition &d, const Func &f, const FunctionCode &code) override;
   ByteWriter finish(std::string &error) override;
 
-private:
+protected:
   using Section = ElfWriter::Section;
   Section &section(uint32_t n) { return elf.sections[n]; }
+  // Section and offset of the exception table of a function.
+  struct Place {
+    uint32_t section, offset;
+  };
+  // A pointer to `symbol` in writable memory, for a reference from read-only
+  // memory: a symbol and an offset.
+  Fixup indirectReference(uint32_t symbol);
+  // Adds everything that is no function.
+  void complete(std::string &error);
 
+  ElfWriter elf;
+  uint32_t eh_frame = ~0u;
+
+private:
   void syncSymbols();
   uint32_t groupOf(uint32_t comdat);
   uint32_t textSection(const Definition &d);
@@ -31,25 +44,16 @@ private:
   void addDataRelocs(uint32_t section, uint64_t offset, std::span<const DataReloc> relocs);
 
   // Unwinding.
-  // Section and offset of the exception table of a function.
-  struct Place {
-    uint32_t section, offset;
-  };
   Place addExceptionTable(const Definition &d, const FunctionCode &code);
   uint32_t cieFor(uint32_t personality);
   // `table`: null if the function has none.
   void addFrame(const FunctionInfo &info, uint32_t text, uint64_t offset, const FunctionCode &code, const Place *table);
-  // A pointer to `symbol` in writable memory, for a reference from read-only
-  // memory: a symbol and an offset.
-  Fixup indirectReference(uint32_t symbol);
 
   void addDebugSections();
   void addAssembler(std::string &error);
 
-  ElfWriter elf;
   // By index in ModuleInfo::comdats; ~0 is none yet.
   OwnedVec<uint32_t> groups;
-  uint32_t eh_frame = ~0u;
   // Offsets of the CIEs, by symbol of the personality function + 1.
   struct CIE {
     uint32_t personality, offset;

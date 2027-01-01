@@ -29,6 +29,7 @@ public:
   std::array<Section, num_sections> sections;
 
 private:
+  friend class AsmWriter;
   friend class DebugInfoWriter;
   struct Row {
     uint32_t offset, location;

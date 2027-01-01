@@ -20,6 +20,7 @@ lamvil is a research project. It compiles CTMark, SQLite, Lua, and hundreds of s
   file for Apple's linker and libc++. lamvil compiled this way also runs on macOS; its CMake build there is not tested.
   `-g` has no effect there, and inline assembly is not supported.
 - **Options** are those of Clang: `-O0`, `-O1`, `-O2`, `-g` (line tables only), `-fPIC`, `-ffunction-sections`, and so on.
+  For x86-64, `-S` writes Intel syntax.
 - **Fallback**: a file that lamvil cannot compile goes to clang. `-fno-clang` makes that an error, and `-stats` reports
   it. Linking also goes through clang.
 

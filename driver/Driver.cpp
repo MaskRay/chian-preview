@@ -240,7 +240,7 @@ static bool isClangOnly(std::string_view arg) {
                                "-fveclib",
                                "-ftrap-function",
                                "-fenable-matrix"}) ||
-         isOneOf(arg, {"-m32", "-mllvm", "-mx32", "-m16", "-S", "-pg", "-fno-use-init-array", "-fdebug-types-section"});
+         isOneOf(arg, {"-m32", "-mllvm", "-mx32", "-m16", "-pg", "-fno-use-init-array", "-fdebug-types-section"});
 }
 
 int Driver::keepInput() {
@@ -371,6 +371,7 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     output = arg == "-o" ? value : arg.substr(2);
   } else if (isOneOf(arg, {"-c", "-S"})) {
     compile_only = true;
+    backend.object.is_text |= arg == "-S";
   } else if (isOneOf(arg, {"-v", "-###"})) {
     verbose = true;
     only_prints |= arg == "-###";
@@ -647,13 +648,14 @@ int Driver::compile(size_t i, const std::string &object) {
   if (!has_codegen_limit && !uses_clang)
     if (int code = compileSource(i, object); code != exit_unsupported)
       return code;
-  // The bridge is only for x86-64, and built only if LLVM is there.
-  if (target.isAArch64() || access(bridge.c_str(), X_OK))
+  // The bridge is only for x86-64, writes no assembly, and is built only if LLVM is there.
+  if (target.isAArch64() || (backend.object.is_text && !emit_ir) || access(bridge.c_str(), X_OK))
     return exit_unsupported;
   Args args = {clang_args[0]};
   addArgsFor(i, args);
   std::string bitcode = temp.add(std::to_string(i) + ".bc");
-  if (!compile_only)
+  std::erase(args, "-S");
+  if (!compile_only || backend.object.is_text)
     args.insert(args.end(), {"-c", "-Qunused-arguments"});
   args.insert(args.end(), {"-emit-llvm", "-Xclang", "-disable-llvm-passes", "-o", bitcode});
   // clang derives these from the output, which is not the one of the user.
@@ -773,6 +775,8 @@ int Driver::run() {
   };
   if (!clang_only.empty())
     return fall_back(clang_only);
+  if (backend.object.is_text && !emit_ir && target.isMacOS())
+    return fall_back("-S for macOS");
   if (only_checks) {
     if (sources.size() != 1 || (has_dep_output && !prints_references))
       return fall_back("-fsyntax-only with several files or -MD");
@@ -790,9 +794,9 @@ int Driver::run() {
   }
   Args link_args = clang_args;
   link_args[0] = linker;
+  const std::string_view extension = emit_ir ? ".ll" : backend.object.is_text ? ".s" : ".o";
   for (size_t i = 0; i != sources.size(); ++i) {
-    const std::string object =
-        !compile_only && !emit_ir ? temp.add(std::to_string(i) + ".o") : outputOf(i, emit_ir ? ".ll" : ".o");
+    const std::string object = !compile_only && !emit_ir ? temp.add(std::to_string(i) + ".o") : outputOf(i, extension);
     int code = compile(i, object);
     // The bridge has counted this file and does not support it.
     if (code == exit_unsupported)

@@ -67,6 +67,7 @@ public:
   ByteWriter write(std::string_view source_name);
 
 private:
+  friend class AsmWriter;
   struct Group {
     uint32_t symbol;
     bool is_comdat;

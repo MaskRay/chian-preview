@@ -586,7 +586,7 @@ void ElfObjectWriter::addAssembler(std::string &error) {
     error = "assembler outside of functions: " + reason;
 }
 
-ByteWriter ElfObjectWriter::finish(std::string &error) {
+void ElfObjectWriter::complete(std::string &error) {
   syncSymbols();
   // An empty .text is what tools expect.
   elf.getSection(".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR);
@@ -618,5 +618,9 @@ ByteWriter ElfObjectWriter::finish(std::string &error) {
     for (Fixup &x : s.relocs)
       if (x.symbol < elf.symbols.size() && !elf.symbols[x.symbol].name)
         elf.symbols[x.symbol].name = elf.addString(m.symbols[x.symbol].name);
+}
+
+ByteWriter ElfObjectWriter::finish(std::string &error) {
+  complete(error);
   return elf.write(m.source_name);
 }

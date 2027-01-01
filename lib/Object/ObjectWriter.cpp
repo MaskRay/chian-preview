@@ -1,11 +1,13 @@
 //===- ObjectWriter.cpp - What all object files have in common ------------===//
-#include "Object/ElfObjectWriter.h"
+#include "Object/AsmWriter.h"
 #include "Object/MachObjectWriter.h"
 
 namespace lamvil {
 std::unique_ptr<ObjectWriter> ObjectWriter::create(ModuleInfo &m, const ObjectOptions &options) {
   if (m.target.isMacOS())
     return std::make_unique<MachObjectWriter>(m);
+  if (options.is_text)
+    return std::make_unique<AsmWriter>(m, options);
   return std::make_unique<ElfObjectWriter>(m, options);
 }
 

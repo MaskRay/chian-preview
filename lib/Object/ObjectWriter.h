@@ -13,6 +13,8 @@ namespace lamvil {
 struct ObjectOptions {
   // -ffunction-sections, -fdata-sections.
   bool function_sections = false, data_sections = false;
+  // -S. Only for ELF.
+  bool is_text = false;
 };
 
 // Encodings of pointers in unwind tables.

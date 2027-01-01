@@ -174,7 +174,8 @@ add_library(lamvil-codegen STATIC
   Target/X86/X86Assembler.cpp
   Target/X86/X86DirectCodeGen.cpp
   Target/X86/X86Encoder.cpp
-  Target/X86/X86InlineAsm.cpp)
+  Target/X86/X86InlineAsm.cpp
+  Target/X86/X86Printer.cpp)
 target_link_libraries(lamvil-codegen PUBLIC lamvil-ir)
 add_library(lamvil-machine STATIC
   Machine/Analysis.cpp
@@ -224,6 +225,7 @@ target_link_libraries(lamvil-machine PUBLIC lamvil-codegen)
 add_library(lamvil-object STATIC
   Object/DebugInfo.cpp
   Object/DebugLine.cpp
+  Object/AsmWriter.cpp
   Object/ElfObjectWriter.cpp
   Object/ElfWriter.cpp
   Object/MachObjectWriter.cpp
