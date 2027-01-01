@@ -139,6 +139,16 @@ NOINLINE long kinds(double d, short s, _Bool b, signed char c, long l, float *f)
   *f = g;
   return (long)d + s * 3 + b * 11 + i * 13 + high * 17 + wide * 1000 + less * 2000 + low * 19;
 }
+typedef int V __attribute__((vector_size(16)));
+NOINLINE V vectors(V a, V b, int *n) {
+  int i; double d = 2.5; V c;
+  __asm__("paddd %1, %0" : "+x"(a) : "x"(b));
+  __asm__("movd %2, %0; movdqa %2, %1; paddd %2, %2" : "=r"(i), "=x"(c), "+x"(b));
+  __asm__("addsd %1, %0" : "+x"(d) : "x"((double)i));
+  __asm__("" : "+x"(a));
+  *n = i * 100 + (int)d;
+  return a * b - c;
+}
 NOINLINE int hide(void) { struct S s = {1, 2, 3}; int x = 4, y[2] = {5, 6}; __asm__ volatile("" : "+m,m"(s), "+r,r"(x), "+m,r"(y)); __asm__ volatile("" : : "r,m"(s) : "memory"); return s.a + s.b + s.c + x + y[1]; }
 
 // As a garbage collector, looks for registers of the callers above a variable.
@@ -205,6 +215,9 @@ int main(void) {
   printf("%lx %x\n", low, tied_by_name(-2));
   u64 bits[8] = {1UL << 63, 1UL << 5, 1UL << 6 | 2, 1, 0, 1, 0};
   printf("%x\n", ranges(bits));
+  int n;
+  V v = vectors((V){1, 2, 3, 4}, (V){50, 60, 70, 80}, &n);
+  printf("%d %d %d %d %d\n", v[0], v[1], v[2], v[3], n);
   float four = 4;
   printf("%ld %d %d %d\n", kinds(2.5, -3, 1, -7, 9, &four), hidden(3, 7), hidden_goto(4, 8), hidden_goto(4, 9));
   printf("%g\n", four);

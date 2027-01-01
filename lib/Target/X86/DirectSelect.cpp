@@ -1203,8 +1203,14 @@ void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span
   uint64_t others = a.text.empty() ? 0 : registers.clobbered;
   for (size_t i = 0; i != a.operands.size(); ++i)
     if (const InlineAsm::Operand &o = a.operands[i]; o.argument && o.kind != InlineAsm::Operand::Constant) {
-      held.push_back(useIn(args[o.argument], 0, registers.regs[i]));
-      others &= ~bit(registers.regs[i]);
+      const OpId v = args[o.argument];
+      const Reg r = registers.regs[i];
+      // Vectors are in memory.
+      if (typeOf(v).in_memory)
+        held.push_back(claim(r)), load(r, v128, valueAddress(v).mem);
+      else
+        held.push_back(useIn(v, 0, r));
+      others &= ~bit(r);
     }
   for (; others; others &= others - 1)
     held.push_back(claim(std::countr_zero(others)));
@@ -1218,9 +1224,18 @@ void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span
   for (size_t i = 0; i != a.operands.size(); ++i)
     if (const uint32_t n = a.operands[i].result)
       results[n - 1] = take(registers.regs[i]);
-  for (unsigned part = 0; part != 2; ++part)
-    if (results[part] != NoReg)
-      define(op, std::move(results[part]), false, part);
+  const TypeInfo &type = m.types[(*f)[op].type];
+  for (unsigned i = 0; i != 2; ++i) {
+    if (results[i] == NoReg)
+      continue;
+    if (!typeOf(op).in_memory) {
+      define(op, std::move(results[i]), false, i);
+      continue;
+    }
+    // A vector, or a struct that has one.
+    const Field field = type.kind == TypeKind::Struct ? m.fields[type.first_field + i] : Field{(*f)[op].type, 0};
+    store(results[i], typeOf(field.type).parts[0], frame(slotFor(op)).at(field.offset));
+  }
 }
 
 void X86DirectCodeGen::compileAtomicLoop(OpId op, AtomicOp kind, OpId p, OpId v, PartTy ty) {
