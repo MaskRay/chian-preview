@@ -1466,8 +1466,9 @@ void Parser::refuseInFriend(Specifiers &s) {
 }
 
 void Parser::refuseRegister(const Specifiers &s) {
-  if (s.storage == Storage::Register && lang.isCXX() && lang.standard >= LangOptions::CXX17 &&
-      !u.diags.sources.isSystem(tokens[base + s.extent.first].loc))
+  if (const SourceLoc loc = tokens[base + s.extent.first].loc;
+      s.storage == Storage::Register && lang.isCXX() && lang.standard >= LangOptions::CXX17 &&
+      !u.diags.sources.isSystem(loc) && !u.diags.sources.ignores(RegisterVariables, loc))
     complain(storageOf(s), "ISO C++17 does not allow 'register' storage class specifier");
 }
 

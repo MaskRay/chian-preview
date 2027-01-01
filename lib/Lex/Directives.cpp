@@ -1038,8 +1038,29 @@ void Preprocessor::pragma(SourceLoc loc) {
         return fail(loc, is_valid ? text : "#pragma GCC " + std::string(second) + " takes a string");
       warnings.emplace_back(loc, text);
     } else if (second == "diagnostic") {
-      lexer->lex(t), lexer->lex(t);
+      lexer->lex(t);
+      const std::string_view kind = t.is(Tok::Identifier) ? t.ident->name : "";
+      lexer->lex(t);
       const std::string_view option = t.is(Tok::String) ? textOf(t) : "";
+      // Behind the directive, or the macro that has a _Pragma.
+      const Lexer &file = frames.back().lexer;
+      const SourceLoc behind = file.loc(file.pos);
+      const uint32_t before = sources.ignoredErrors(behind);
+      uint32_t ignored = before;
+      if (kind == "push") {
+        ignored_errors.push_back(ignored);
+      } else if (kind == "pop" && !ignored_errors.empty()) {
+        ignored = ignored_errors.back();
+        ignored_errors.pop_back();
+      } else if (option.starts_with("\"-W")) {
+        const uint32_t mask = ignorableErrors(option.substr(3, option.size() - 4), options.lang);
+        if (kind == "ignored" || kind == "warning")
+          ignored |= mask;
+        else if (kind == "error" || kind == "fatal")
+          ignored &= ~mask;
+      }
+      // All pragmas in a macro have its place. What they ignore is ignored in all of it.
+      sources.setIgnoredErrors(ignored & ~before ? loc : behind, ignored);
       has_diagnostic_pragma |=
           !frames.back().file->is_system &&
           std::ranges::any_of(std::initializer_list<std::string_view>{"-Wall", "-Wextra", "-Wmost", "-Weverything",
@@ -1078,7 +1099,7 @@ void Preprocessor::pragmaOperator(const Token &name) {
   Lexer *outer = std::exchange(lexer, &line);
   std::vector<Replacement> rest = std::move(replacements);
   replacements.clear();
-  pragma(name.loc);
+  pragma(expansion_loc);
   replacements = std::move(rest);
   lexer = outer;
 }

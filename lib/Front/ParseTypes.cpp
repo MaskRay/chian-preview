@@ -838,8 +838,8 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
   const bool has_modifier = is_signed || is_unsigned || is_short || num_long;
   if (type) {
     // It is what the declaration has.
-  } else if (basic == Tok::Eof && !has_modifier && !is_complex && u.options.implicit_int && !is_type_only &&
-             !lang.isCXX() && declarationScope()->kind != Scope::Class &&
+  } else if (basic == Tok::Eof && !has_modifier && !is_complex && u.diags.sources.ignores(ImplicitInts, first->loc) &&
+             !is_type_only && !lang.isCXX() && declarationScope()->kind != Scope::Class &&
              (trial_depth || !(at(Tok::Identifier) && isUnknownTypeAhead()))) {
     type = builtinType(TypeKind::Int, first);
   } else if (basic == Tok::BitInt) {
@@ -1750,7 +1750,8 @@ bool Parser::parseOldStyleParams(FunctionTree &f) {
       return false;
   }
   for (const ParamTree *p : f.params)
-    if (!u.options.implicit_int && std::ranges::find(declared, p) == declared.end() &&
+    if (!u.diags.sources.ignores(ImplicitInts, tokens[base + p->extent.at].loc) &&
+        std::ranges::find(declared, p) == declared.end() &&
         !note(&tokens[base + p->extent.at],
               "parameter '" + std::string(p->name->name) + "' was not declared, defaults to 'int'"))
       return false;

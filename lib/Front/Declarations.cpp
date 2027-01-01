@@ -2290,8 +2290,9 @@ bool Declarations::complete(EnumDecl &e) {
       if (__int128 known = 0, given = 0;
           n != Bad && (fixed ? u.constants.constantInteger(cx, n, known) : u.constants.foldedInteger(cx, n, known))) {
         value = known;
-        if (fixed && from->isInteger() && u.options.lang.isCXX() && !u.options.narrowing &&
-            u.constants.constantInteger(cx, whole, given) && given != known)
+        if (fixed && from->isInteger() && u.options.lang.isCXX() &&
+            !u.diags.sources.ignores(NarrowingConversions, at) && u.constants.constantInteger(cx, whole, given) &&
+            given != known)
           n = cx.fail(at, "enumerator value evaluates to " + std::to_string((long long)given) +
                               ", which cannot be narrowed to type '" + u.print(fixed) + "'");
       } else if (n != Bad) {

@@ -51,7 +51,7 @@ NodeId Expressions::nameInC(const Cx &cx, NameTree &n, SourceLoc loc, bool is_ca
   }
   auto word = [&] { return "'" + std::string(n.id->name) + "'"; };
   if (!n.symbol) {
-    const bool is_reserved = n.id->name.starts_with("__"), is_allowed = u.options.implicit_functions;
+    const bool is_reserved = n.id->name.starts_with("__"), is_allowed = u.diags.sources.ignores(ImplicitFunctions, loc);
     if (u.isBroken(n.id))
       return cx.follow(loc, {});
     if (!is_callee)

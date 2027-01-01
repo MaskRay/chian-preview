@@ -871,8 +871,8 @@ NodeId Statements::caseValue(const Cx &cx, const ExprTree &tree) {
     return u.constants.failTo(cx, loc, "case value is not a constant expression"), Bad;
   const NodeId result = u.nodes.constant(cx, value, type, loc);
   __int128 converted = 0;
-  if (u.options.lang.isCXX() && !u.options.narrowing && u.constants.constantInteger(cx, result, converted) &&
-      converted != value) {
+  if (u.options.lang.isCXX() && !u.diags.sources.ignores(NarrowingConversions, loc) &&
+      u.constants.constantInteger(cx, result, converted) && converted != value) {
     cx.fail(loc,
             "case value evaluates to " + decimal(value) + ", which cannot be narrowed to type '" + u.print(to) + "'");
     return cx.errors->goOn() ? result : Bad;
@@ -1589,7 +1589,7 @@ NodeId Statements::returnValue(const Cx &cx, NodeId e, SourceLoc loc) {
   if (!u.options.lang.isCXX()) {
     const QualType type = f.type.element();
     if (e == NodeId::None) {
-      if (!type->isVoid() && !u.options.implicit_functions)
+      if (!type->isVoid() && !u.diags.sources.ignores(ImplicitFunctions, loc))
         return cx.fail(loc, "non-void function '" + std::string(f.name->name) + "' should return a value");
       return u.classes.statement(cx, NodeKind::Return, loc);
     }

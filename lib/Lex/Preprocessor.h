@@ -141,6 +141,8 @@ private:
   Lexer *lexer = nullptr;
   std::vector<Replacement> replacements;
   std::vector<Conditional> conditionals;
+  // By #pragma GCC diagnostic push.
+  std::vector<uint32_t> ignored_errors;
   std::unordered_map<std::string, SourceText *> found_files;
   DenseMap<Identifier *, std::vector<Macro *>> pushed_macros;
   OwnedVec<uint32_t> open_brackets;

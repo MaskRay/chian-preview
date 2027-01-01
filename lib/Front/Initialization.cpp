@@ -1876,7 +1876,7 @@ bool Initialization::checkNarrowing(const Cx &cx, NodeId e, QualType type, bool 
   ConstantValue v;
   auto narrows = [&](Narrowing n) {
     // Headers of the system may, but then a template with it does not fit either.
-    if (!cx.errors->isQuiet() && (u.options.narrowing || u.diags.sources.isSystem(loc)))
+    if (!cx.errors->isQuiet() && (u.diags.sources.ignores(NarrowingConversions, loc) || u.diags.sources.isSystem(loc)))
       return true;
     const std::string to = "'" + u.print(type) + "'", source = "'" + u.print(from.unqualified()) + "'";
     if (is_pointer || (from->isFloat() && type->isInteger()))

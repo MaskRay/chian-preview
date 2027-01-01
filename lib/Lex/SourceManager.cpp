@@ -9,6 +9,32 @@ using namespace lamvil;
 // The lexer reads up to 16 bytes at a time.
 constexpr size_t padding = 16;
 
+namespace lamvil {
+uint32_t ignorableErrors(std::string_view name, const LangOptions &lang) {
+  static constexpr uint32_t Implicit = ImplicitFunctions | ImplicitInts;
+  static constexpr std::pair<std::string_view, uint32_t> names[] = {
+      {"all", ChainedComparisons | Implicit},
+      {"c++11-narrowing", NarrowingConversions},
+      {"everything", ~0u},
+      {"implicit", Implicit},
+      {"implicit-function-declaration", ImplicitFunctions},
+      {"implicit-int", ImplicitInts},
+      {"incompatible-function-pointer-types", IncompatibleFunctions},
+      {"incompatible-pointer-types", IncompatiblePointers | IncompatibleFunctions},
+      {"int-conversion", IntConversions},
+      {"most", Implicit},
+      {"narrowing", NarrowingConversions},
+      {"parentheses", ChainedComparisons},
+      {"register", RegisterVariables},
+  };
+  const auto *const it = std::ranges::find(names, name, &std::pair<std::string_view, uint32_t>::first);
+  if (it == std::end(names))
+    return 0;
+  // Since C23 there is nothing implicit in C.
+  return lang.isCXX() || lang.standard == LangOptions::C23 ? it->second & ~Implicit : it->second;
+}
+} // namespace lamvil
+
 SourceText *SourceManager::open(const std::string &path) {
   auto [it, is_new] = files_by_path.try_emplace(path, nullptr);
   if (!is_new)
@@ -111,6 +137,28 @@ void SourceManager::changeLine(SourceLoc loc, uint32_t line, std::string_view fi
   if (file.empty() && !changes.empty())
     file = changes.back().file;
   changes.push_back({loc, line, is_system, file});
+}
+
+uint32_t SourceManager::ignoredErrors(SourceLoc loc) const {
+  while (changes_ignored_errors && loc) {
+    const Entry &e = entryOf(loc);
+    const auto it = std::ranges::upper_bound(e.ignored_errors, loc, {}, &std::pair<SourceLoc, uint32_t>::first);
+    if (it != e.ignored_errors.begin())
+      return it[-1].second;
+    loc = e.included_at;
+  }
+  return ignored_errors;
+}
+
+void SourceManager::setIgnoredErrors(SourceLoc loc, uint32_t mask) {
+  auto &changes = const_cast<Entry &>(entryOf(loc)).ignored_errors;
+  // Those of an earlier _Pragma in the same macro can be behind `loc`.
+  while (!changes.empty() && changes.back().first >= loc)
+    changes.pop_back();
+  if (ignoredErrors(loc) == mask)
+    return;
+  changes.push_back({loc, mask});
+  changes_ignored_errors = true;
 }
 
 bool SourceManager::isSystem(SourceLoc loc) const {

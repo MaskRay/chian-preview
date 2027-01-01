@@ -27,6 +27,25 @@ struct SourceText {
   uint32_t last_line = 1;
 };
 
+// Errors that belong to a warning: -Wno-NAME, -Wno-error=NAME and #pragma GCC diagnostic turn them off.
+enum IgnorableErrors : uint32_t {
+  // a < b < c
+  ChainedComparisons = 1,
+  // C++17: register int i;
+  RegisterVariables = 2,
+  // Narrowing stays an error in templates, where it decides what fits.
+  NarrowingConversions = 4,
+  // C: a call without a declaration, a return statement without a value, and a declaration without a type.
+  ImplicitFunctions = 8,
+  ImplicitInts = 16,
+  // C: pointers convert to those of other types, or only those to functions, and to integers and back.
+  IncompatiblePointers = 32,
+  IncompatibleFunctions = 64,
+  IntConversions = 128,
+};
+// The bits of a warning or a group of warnings.
+uint32_t ignorableErrors(std::string_view name, const LangOptions &lang);
+
 struct IncludeDirectory {
   std::string path;
   bool is_system;
@@ -53,6 +72,8 @@ class SourceManager {
     SourceText *file;
     SourceLoc included_at;
     std::vector<LineChange> changes;
+    // The errors that are ignored from a place on, sorted by it.
+    std::vector<std::pair<SourceLoc, uint32_t>> ignored_errors;
     // A header that an earlier compilation has checked, by the table of known headers.
     bool is_known = false;
   };
@@ -66,6 +87,7 @@ class SourceManager {
   DenseMap<std::pair<uint64_t, uint64_t>, SourceText *> files_by_inode;
   SourceLoc next = 1;
   const DenseMap<SourceLoc, SourceLoc> *arguments = nullptr;
+  bool changes_ignored_errors = false;
 
   static uint32_t lineOf(SourceText &file, uint32_t offset);
   const Entry &entryOf(SourceLoc loc) const;
@@ -74,6 +96,8 @@ public:
   // Whether the source is the output of a preprocessor, and the file in the line marker that it starts with.
   bool is_preprocessed = false;
   std::string_view original_name;
+  // By options.
+  uint32_t ignored_errors = 0;
 
   // Null if there is no such file.
   SourceText *open(const std::string &path);
@@ -83,6 +107,14 @@ public:
   SourceLoc enter(SourceText *file, SourceLoc included_at);
   // `file` stays as it is if that is empty.
   void changeLine(SourceLoc loc, uint32_t line, std::string_view file, bool is_system);
+
+  // The errors that are ignored at `loc`.
+  uint32_t ignoredErrors(SourceLoc loc) const;
+  bool ignores(IgnorableErrors error, SourceLoc loc) const {
+    return (changes_ignored_errors ? ignoredErrors(loc) : ignored_errors) & error;
+  }
+  // From `loc` on to the next change or the end of its file.
+  void setIgnoredErrors(SourceLoc loc, uint32_t mask);
 
   SourceText &fileOf(SourceLoc loc) const { return *entryOf(loc).file; }
   bool isSystem(SourceLoc loc) const;

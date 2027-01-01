@@ -641,15 +641,15 @@ NodeId Nodes::convert(const Cx &cx, NodeId e, QualType type, const char *what) {
     return cast(cx, e, type);
   if (type->isBool() && from->isPointerLike())
     return cast(cx, e, type);
+  auto ignores = [&](IgnorableErrors error) { return u.diags.sources.ignores(error, loc); };
   if (type->isPointer() && from->isPointer() &&
-      (u.options.incompatible_pointers ||
-       (u.options.incompatible_functions && type.element()->isFunction() && from.element()->isFunction()) ||
-       (isAssignablePointee(u.types, type.element(), from.element()) &&
+      ((isAssignablePointee(u.types, type.element(), from.element()) &&
         // GNU: a function that returns is no function that does not.
-        (!type.element()->is_noreturn || from.element()->is_noreturn || !from.element()->isFunction()))))
+        (!type.element()->is_noreturn || from.element()->is_noreturn || !from.element()->isFunction())) ||
+       ignores(type.element()->isFunction() && from.element()->isFunction() ? IncompatibleFunctions
+                                                                            : IncompatiblePointers)))
     return cast(cx, e, type);
-  if (u.options.int_conversions &&
-      ((type->isPointer() && from->isInteger()) || (type->isInteger() && from->isPointer())))
+  if (ignores(IntConversions) && ((type->isPointer() && from->isInteger()) || (type->isInteger() && from->isPointer())))
     return cast(cx, e, type);
   if (type->isVector() && (from->isVector() ? sizeOf(type) == sizeOf(from) : type->is_ext && from->isReal()))
     return cast(cx, e, type);

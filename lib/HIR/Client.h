@@ -16,14 +16,6 @@ struct ParserOptions {
   bool builtin = true;
   // The names of -fno-builtin-NAME, each with a space on both sides.
   std::string not_builtin;
-  // A call without a declaration, and a declaration without a type, is no error although the standard has none.
-  bool implicit_functions = false, implicit_int = false;
-  // C: pointers convert to those of other types, or only those to functions, and to integers and back.
-  bool incompatible_pointers = false, incompatible_functions = false, int_conversions = false;
-  // Narrowing is an error only in templates, where it decides what fits.
-  bool narrowing = false;
-  // a < b < c is no error.
-  bool chained_comparisons = false;
   // The client gets the used functions that another file defines too.
   bool inline_definitions = false;
   // The global operator delete gets the size.

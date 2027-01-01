@@ -95,10 +95,12 @@ bool Preprocessor::leaveFile() {
     f.file->guard = f.guard;
   if (records_inclusions)
     inclusions[f.inclusion].end_token = tokens.size();
+  const uint32_t ignored_errors = sources.ignoredErrors(lexer->loc(lexer->pos));
   frames.pop_back();
   if (frames.empty())
     return false;
   lexer = &frames.back().lexer;
+  sources.setIgnoredErrors(lexer->loc(lexer->pos), ignored_errors);
   return true;
 }
 

@@ -348,7 +348,7 @@ static bool isRelational(Tok op) {
 // a < b < c compares the result of a < b. Operators of classes and enumerations can mean something else.
 static void checkChained(Unit &u, const Cx &cx, const ExprTree &first, const ExprTree &second) {
   const SourceLoc loc = cx.loc(second.extent);
-  if (!u.options.chained_comparisons && !cx.errors->isQuiet() && !u.diags.sources.isSystem(loc))
+  if (!u.diags.sources.ignores(ChainedComparisons, loc) && !cx.errors->isQuiet() && !u.diags.sources.isSystem(loc))
     cx.errors->note(loc, "chained comparison 'X " + std::string(spellingOf(cx.base[first.extent.at])) + " Y " +
                              std::string(spellingOf(cx.base[second.extent.at])) +
                              " Z' does not behave the same as a mathematical expression");
@@ -624,7 +624,7 @@ bool Expressions::checkConvertedBool(const Cx &cx, NodeId e, SourceLoc loc, cons
   if (!u.constants.constantInteger(cx, e, value))
     return u.constants.failTo(cx, loc,
                               std::string(what) + " is not a constant expression" + u.constants.evaluationNote());
-  return value == 0 || value == 1 || u.options.narrowing ||
+  return value == 0 || value == 1 || u.diags.sources.ignores(NarrowingConversions, loc) ||
          cx.failTo(loc, std::string(what) + " evaluates to " + std::to_string((long long)value) +
                             ", which cannot be narrowed to type 'bool'");
 }

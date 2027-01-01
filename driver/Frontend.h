@@ -39,6 +39,8 @@ struct FrontendOptions {
   // Masks of the warnings that options have named: to be shown, as an error, as no error with -Werror.
   unsigned shown = 0, errors = 0, never_errors = 0;
   bool warnings_are_errors = false;
+  // IgnorableErrors.
+  uint32_t ignored_errors = 0;
   hir::LowerOptions lowering;
   bool has_debug_info = false;
   // -print-references=all.

@@ -27,7 +27,7 @@ included = set(re.findall(r'#include "(\S+)"', texts[path.name])) | {path.name}
 code, err = run("clang" + cxx, "-fsyntax-only", "-ferror-limit=0", "-Xclang", "-verify", "-Xclang",
                 "-verify-ignore-unexpected=note,warning", *flags, path)
 wrong = [f"clang: {err}"] if code else []
-code, err = run("lamvil" + cxx, "-fno-clang", "-ferror-limit=0", "-Wno-everything", "-c", "-o", "/dev/null", *flags, path)
+code, err = run("lamvil" + cxx, "-fno-clang", "-ferror-limit=0", "-Wno-return-type", "-c", "-o", "/dev/null", *flags, path)
 came = collections.defaultdict(list)
 for file, line, message in ERROR.findall(err):
     came[Path(file).name, int(line)].append(message)

@@ -297,11 +297,16 @@ void FrontendOptions::warningOption(std::string_view option) {
   const bool is_on = !option.starts_with("no-");
   option.remove_prefix(is_on ? 0 : 3);
   const bool is_about_error = option.starts_with("error=");
-  const unsigned mask = warningsNamed(option.substr(is_about_error ? 6 : 0));
-  if (is_about_error && option != "error=everything") {
+  const std::string_view name = option.substr(is_about_error ? 6 : 0);
+  const unsigned mask = warningsNamed(name);
+  if (is_about_error && name != "everything") {
     errors = is_on ? errors | mask : errors & ~mask;
     never_errors = is_on ? never_errors & ~mask : never_errors | mask;
   }
+  if (const uint32_t named = option == "error=everything" ? 0 : ignorableErrors(name, {}); !is_on)
+    ignored_errors |= named;
+  else if (is_about_error)
+    ignored_errors &= ~named;
   if (is_on && option != "error=everything")
     shown |= mask;
   else if (!is_about_error)
@@ -458,22 +463,6 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                                                     : 2;
       }
       predefine.pthread |= arg == "-pthread";
-      if (arg == "-Wno-implicit-function-declaration" || arg == "-Wno-error=implicit-function-declaration" ||
-          arg == "-Wno-implicit")
-        parser.implicit_functions = true;
-      if (isOneOf(arg, {"-Wno-implicit-int", "-Wno-error=implicit-int", "-Wno-implicit"}))
-        parser.implicit_int = true;
-      if (arg == "-Wno-incompatible-pointer-types" || arg == "-Wno-error=incompatible-pointer-types")
-        parser.incompatible_pointers = true;
-      if (arg == "-Wno-incompatible-function-pointer-types" || arg == "-Wno-error=incompatible-function-pointer-types")
-        parser.incompatible_functions = true;
-      if (arg == "-Wno-int-conversion" || arg == "-Wno-error=int-conversion")
-        parser.int_conversions = true;
-      if (arg == "-Wno-narrowing" || arg == "-Wno-c++11-narrowing" || arg == "-Wno-error=narrowing" ||
-          arg == "-Wno-error=c++11-narrowing")
-        parser.narrowing = true;
-      if (arg == "-Wno-parentheses" || arg == "-Wno-error=parentheses" || arg == "-Wparentheses")
-        parser.chained_comparisons = arg != "-Wparentheses";
       flag("-fexceptions", preprocessor.exceptions), flag("-fexceptions", c_exceptions);
       flag("-frtti", preprocessor.rtti);
       if (arg.ends_with("sized-deallocation"))
@@ -606,8 +595,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   if (is_cxx && !target.isMacOS())
     preprocessor.predefines += "#define _GNU_SOURCE 1\n";
   option_hash = hashText(option_hash, preprocessor.predefines);
-  for (bool *option : {&parser.implicit_functions, &parser.implicit_int})
-    *option &= !is_cxx && lang.standard != LangOptions::C23;
+  ignored_errors &= ignorableErrors("everything", lang);
   parser.inline_definitions = lowering.opt_level > 0;
   // The generator of -O0 and -O1 always has one.
   if (!omits_frame_pointer)
@@ -833,6 +821,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   // Tokens, types and declarations; nothing in `m` refers to it.
   Arena parser_arena;
   SourceManager sources;
+  sources.ignored_errors = options.ignored_errors;
   Diagnostics diags(sources);
   diags.limit = options.error_limit;
   diags.keeps_going = options.parser.has_references;
