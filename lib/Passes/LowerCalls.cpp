@@ -155,20 +155,24 @@ bool LowerCalls::splitReturn(Func &f, BlockId b) {
   return changed;
 }
 
-// Replaces `op` by `v`, and the ops that then have a known value.
+// Replaces `op` by `v`, and then its users that simplify.
 static void replaceByConstant(Func &f, const ModuleInfo &m, OpId op, OpId v) {
-  SmallVector<std::pair<OpId, OpId>, 8> worklist{{op, v}};
-  while (!worklist.empty()) {
-    const auto [old, known] = worklist.pop_back_val();
-    SmallVector<OpId, 8> users;
+  SmallVector<OpId, 8> worklist;
+  auto replace = [&](OpId old, OpId known) {
     for (UseRef u : f.uses(old))
-      if (f[u.user].opc == Opcode::ICmp || f[u.user].opc == Opcode::ZExt)
-        users.push_back(u.user);
+      if (const Opcode opc = f[u.user].opc; opc != Opcode::Phi && opc != Opcode::Call)
+        worklist.push_back(u.user);
     f.replaceAllUses(old, known);
     f.erase(old);
-    for (OpId user : users)
-      if (const OpId same = simplify(f, m, user); same != OpId::None)
-        worklist.push_back({user, same});
+  };
+  replace(op, v);
+  while (!worklist.empty()) {
+    const OpId user = worklist.pop_back_val();
+    // It is in the list once for each operand.
+    if (f[user].opc == Opcode::Dead)
+      continue;
+    if (const OpId same = simplify(f, m, user); same != OpId::None && same != user)
+      replace(user, same);
   }
 }
 
@@ -211,8 +215,14 @@ bool LowerCalls::run(Func &f, const FunctionInfo &info, bool optimizes) {
     }
   // Whatever is no constant by now is none.
   for (OpId op : is_constant) {
-    f.replaceAllUses(op, f.getConst(Opcode::ConstInt, f[op].type, 0));
-    f.erase(op);
+    const OpId known = f.getConst(Opcode::ConstInt, f[op].type, 0);
+    if (optimizes) {
+      // A branch to a function that does not exist, as of BUILD_BUG_ON of the Linux kernel, has to go.
+      replaceByConstant(f, m, op, known);
+    } else {
+      f.replaceAllUses(op, known);
+      f.erase(op);
+    }
   }
   bool changed = !is_constant.empty();
   if (!optimizes)
