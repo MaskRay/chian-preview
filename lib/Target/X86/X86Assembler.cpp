@@ -243,25 +243,27 @@ bool Assembler::encode(X86Inst i, unsigned size, std::span<const AsmArgument> ar
 
   const bool has_reg = f == F::RM || f == F::MR || f == F::WRM || f == F::WMR || f == F::MRI8 || f == F::MRCL ||
                        f == F::X8 || f == F::X16 || f == F::X32 || f == F::VV || f == F::VVS || f == F::VVI8 ||
-                       f == F::VG || f == F::GV || f == F::GVS;
+                       f == F::VG || f == F::GV || f == F::GVS || f == F::GX;
   if (args.size() != 1 + has_reg)
     return false;
   const bool reg_is_source = f == F::MR || f == F::WMR || f == F::MRI8 || f == F::MRCL || f == F::VVS || f == F::GVS;
   const AsmArgument &rm = args[has_reg && reg_is_source];
   const AsmArgument reg = has_reg ? args[!reg_is_source] : AsmArgument{};
   const bool reg_is_xmm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::VG || f == F::GVS;
-  const bool rm_is_xmm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::GV;
+  const bool rm_is_xmm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::GV || f == F::GX;
   if (has_reg && !(reg_is_xmm ? is_xmm(reg) : is_reg(reg)))
     return false;
   if (rm.kind != Memory && !(rm_is_xmm ? is_xmm(rm) : is_reg(rm)))
     return false;
   if ((f == F::MEM || f == F::WMEM || (i.byte == x86::LEA.byte && !i.map)) && rm.kind != Memory)
     return false;
+  if (f == F::GX && (rm.kind == Memory || reg.size < 4))
+    return false;
   if ((f == F::CTL) != (rm.is_indirect))
     return false;
 
   const unsigned rm_size = f == F::X8 ? 1 : f == F::X16 ? 2 : f == F::X32 ? 4 : 0;
-  if (f == F::MEM || f == F::WMEM || f == F::VV || f == F::VVS || f == F::VVI8 || f == F::CTL) {
+  if (f == F::MEM || f == F::WMEM || f == F::VV || f == F::VVS || f == F::VVI8 || f == F::GX || f == F::CTL) {
     if (size && f != F::CTL)
       return false;
     size = 8;

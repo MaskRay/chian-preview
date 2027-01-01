@@ -38,6 +38,7 @@ static bool usesRexW(X86Form f) {
   case X86Form::VV:
   case X86Form::VVS:
   case X86Form::VVI8:
+  case X86Form::GX:
   case X86Form::EXT:
   case X86Form::NONE:
     return false;

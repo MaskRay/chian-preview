@@ -3,6 +3,7 @@
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && lamvil -w -fno-clang -verify -O2 %s -o %t.O2
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 // RUN: not lamvil -w -fno-clang -c -DSIZE %s -o %t.o 2>&1 | grep "instruction 'movq'"
+// RUN: not lamvil -w -fno-clang -c -DMASK %s -o %t.o 2>&1 | grep "instruction 'pmovmskb'"
 // RUN: not lamvil -w -fno-clang -c -DLABEL %s -o %t.o 2>&1 | grep "jump to 'main'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".cfi_sections .x"' %s -o %t.o 2>&1 | grep "assembler outside of functions: directive '.cfi_sections'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".weak main"' %s -o %t.o 2>&1 | grep "directive '.weak'"
@@ -99,6 +100,8 @@ NOINLINE int roots(long inverted) { long top[2]; __asm__ volatile("" : : : "rbx"
 
 #ifdef SIZE
 void size(int x) { __asm__("movq %0, %%rax" : : "r"(x) : "rax"); }
+#elif defined MASK
+void mask(void) { __asm__("pmovmskb (%rax), %eax"); }
 #elif defined LABEL
 void label(void) { __asm__("jmp main"); }
 #endif

@@ -93,13 +93,13 @@ void Test::one(const Row &row, unsigned size) {
   using F = X86Form;
   F f = row.inst.form;
   bool vector_reg = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::VG || f == F::GVS;
-  bool vector_rm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::GV;
+  bool vector_rm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::GV || f == F::GX;
   bool has_reg = !(f == F::M || f == F::MCL || f == F::MI || f == F::MI8 || f == F::WMI8 || f == F::CTL ||
                    f == F::MEM || f == F::WMEM);
   bool reg_is_source = f == F::MR || f == F::WMR || f == F::MRI8 || f == F::MRCL || f == F::VVS || f == F::GVS;
   unsigned rm_size = f == F::X8 ? 1 : f == F::X16 ? 2 : f == F::X32 ? 4 : f == F::CTL ? 8 : size;
   std::string op = row.text;
-  if (f == F::MEM || f == F::WMEM)
+  if (f == F::MEM || f == F::WMEM || f == F::GX)
     ;
   else if (f == F::CTL)
     op += "q *";
@@ -136,7 +136,7 @@ void Test::one(const Row &row, unsigned size) {
   bool is_load_of_address = row.text == "lea";
   // movImm and movsd are shorter than these.
   bool skip_reg = f == F::MEM || f == F::WMEM || is_load_of_address || (f == F::MI && row.text == "mov" && size < 8);
-  bool skip_mem = (f == F::VG || f == F::GVS) && row.text == "movd";
+  bool skip_mem = f == F::GX || ((f == F::VG || f == F::GVS) && row.text == "movd");
   for (Reg n = 0; n != 16 && !skip_reg; ++n)
     for (Reg r = 0; r != (has_reg ? 16 : 1); ++r) {
       Reg rm = vector_rm ? XMM0 + n : n;
@@ -242,7 +242,8 @@ void Test::run() {
     for (unsigned size : {1, 2, 4, 8}) {
       if (no_size ? size != 8 : from_vector ? size < 4 : size == 1 && !hasByteSize(f))
         continue;
-      if ((f == F::X16 && size == 2) || (f == F::X32 && size != 8) || (row.text == "lea" && size == 2))
+      if ((f == F::X16 && size == 2) || (f == F::GX && size != 4) || (f == F::X32 && size != 8) ||
+          (row.text == "lea" && size == 2))
         continue;
       one(row, size);
     }
