@@ -120,14 +120,19 @@ static Fn *functionWith(Unit &u, const GuideParams &params, size_t num_required,
   return f;
 }
 
-static void addGuide(Unit &u, Tmpl &t, std::span<const TemplateParam> params, Fn &f, bool is_aggregate) {
+static Tmpl *createGuide(Unit &u, const Tmpl &t, std::span<const TemplateParam> params, Fn &f) {
   Tmpl *guide = u.create<Tmpl>(DeclKind::Template, f.loc, f.name, {});
   guide->template_kind = Template::Function;
   guide->params = u.arena.copy(params);
   guide->scope = t.scope, guide->env = t.env, guide->own = t.own;
   guide->typed = State::Known;
-  guide->is_implicit_guide = true, guide->is_aggregate_guide = is_aggregate;
   guide->function = &f;
+  return guide;
+}
+
+static void addGuide(Unit &u, Tmpl &t, std::span<const TemplateParam> params, Fn &f, bool is_aggregate) {
+  Tmpl *guide = createGuide(u, t, params, f);
+  guide->is_implicit_guide = true, guide->is_aggregate_guide = is_aggregate;
   guide->next_guide = t.guides;
   t.guides = guide;
 }
@@ -416,9 +421,10 @@ static void matchEach(Deducer &d, std::span<const TemplateArg> pattern, std::spa
 
 // [over.match.class.deduct]/3: the function of a guide of the program for the alias `t` of `pattern`, whose arguments
 // the parameters take: A(T) -> A<T> has the parameter const T for "template <class T> using L = A<const T>".
+// `compared`: set with `result` to the guide of the alias, which the ordering of templates compares.
 // False if the arguments do not tell those of the alias.
 static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl &guide, std::span<const NodeId> args,
-                         SourceLoc loc, Fn *&result) {
+                         SourceLoc loc, Fn *&result, const Tmpl *&compared) {
   auto args_of_result = [](const Function &f) -> std::span<const TemplateArg> {
     const QualType made = f.type.element();
     return made->isRecord() && made->record->instance ? made->record->instance->args : made->args;
@@ -482,6 +488,7 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
     if (!is_known[i])
       own.slots[i] = d.slots[count + i];
   result = finish(u, cx, own, guide, args);
+  compared = createGuide(u, t, params, *f);
   return true;
 }
 
@@ -494,10 +501,11 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
   Cx cx = outer;
   cx.errors = &quiet;
   Fn *f = nullptr;
+  const Tmpl *compared = &guide;
   QualType result;
   if (!guide.is_implicit_guide) {
     if (t.template_kind != Template::Alias || guide.params.empty() ||
-        !callForAlias(u, cx, t, pattern, guide, args, loc, f))
+        !callForAlias(u, cx, t, pattern, guide, args, loc, f, compared))
       f = u.deduction.call(cx, guide, {}, NodeId::None, args);
     if (!f)
       return {};
@@ -566,7 +574,7 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
   if (!u.overloading.makeCandidate(cx, *f, NodeId::None, args, c))
     return {};
   if (!guide.params.empty())
-    c.guide = &guide;
+    c.guide = compared;
   if (guide.is_implicit_guide && !guide.is_aggregate_guide && t.template_kind != Template::Alias)
     c.guide_class = &t;
   candidates.push_back(std::move(c));

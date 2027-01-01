@@ -129,6 +129,12 @@ template <class T> struct N { N(...) {} };
 template <class T> N(T) -> N<int>;
 template <class T> using Same = N<T>;
 static_assert(__is_same(decltype(Same('c')), N<int>));
+// Of the guide of the alias, C(const long &), and the constructor C(long) neither is more specialized.
+template <class T> struct Id { using Type = T; };
+template <class T, class U> struct C { C(U) {} };
+template <class T> C(const T &) -> C<typename Id<T>::Type, T>;
+template <class T = int> using WithLong = C<T, long>;
+static_assert(__is_same(decltype(WithLong(5L)), C<long, long>));
 }
 
 int main() {
