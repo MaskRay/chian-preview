@@ -62,6 +62,7 @@ public:
   Encoder(Unit &u, const Cx &cx) : u(u), cx(cx) {}
   Parts expression(const ExprTree &e);
   void argument(Parts &to, const TemplateArg &a);
+  bool valueArgument(Parts &to, const ExprTree &e);
   Parts typeConstraint(const NameTree &n);
 };
 } // namespace
@@ -146,12 +147,30 @@ void Encoder::argument(Parts &to, const TemplateArg &a) {
     to.push_back(part("E"));
 }
 
+// Adds the template argument f<1 + 2> as it is written, not its value. Returns false if the expression has no encoding.
+bool Encoder::valueArgument(Parts &to, const ExprTree &e) {
+  const Parts value = expression(e);
+  if (std::exchange(has_failed, false) || value.empty())
+    return false;
+  const EncodedPart &first = value[0];
+  const bool is_name = first.arg.kind == TemplateArg::Address && first.arg.type->isReference();
+  const bool is_literal = first.arg.kind == TemplateArg::Integer || first.text.starts_with("L");
+  const bool is_primary = is_name || is_literal;
+  to.push_back(part(is_primary ? "" : "X"));
+  add(to, value);
+  to.push_back(part(is_primary ? "" : "E"));
+  return true;
+}
+
 void Encoder::arguments(Parts &to, std::span<const ArgTree> trees) {
   to.push_back(part("I"));
   for (const ArgTree &tree : trees) {
     ArgList args;
     Attempt attempt(cx);
     if (u.templates.argsOf(attempt.cx, {&tree, 1}, args) && attempt.keep()) {
+      if (tree.value && args.size() == 1 && args[0].kind == TemplateArg::Integer && !has_failed &&
+          valueArgument(to, *tree.value))
+        continue;
       for (const TemplateArg &a : args)
         argument(to, a);
     } else if (tree.value) {

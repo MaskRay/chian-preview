@@ -109,6 +109,27 @@ template <class T> void align1(T, char (*)[alignof(T)]) {}
 template <class T> void align1(T, char (*)[__alignof__(T)], int = 0) {}
 template <class T> void align2(T, char (*)[__alignof(T) + 1], T *) {}
 template <class T> void align3(T t, decltype(char(__alignof__(t))) *, decltype(char(__alignof__(3))) *, T *) {}
+// Template arguments have the expression that is written, not its value.
+template <int N, class T> T same(T t) { return t; }
+template <int... N> int several(...) { return 0; }
+template <class T, int N> struct Array {
+  static constexpr int value = N;
+  template <int M> static int get(T) { return M; }
+};
+constexpr int size = 7;
+constexpr int square(int i) { return i * i; }
+enum Number { four = 4 };
+template <class T> void written1(T t, decltype(same<1 + 2>(t)) * = nullptr) {}
+template <class T> void written1(T t, decltype(same<3>(t)) * = nullptr, int = 0) {}
+template <class T> void written2(T t, decltype(same<size>(t)) *, decltype(same<-1>(t)) *) {}
+template <class T> void written3(T t, decltype(same<square(2)>(t)) *, decltype(same<four>(t)) *) {}
+template <class T> void written4(T t, decltype(Array<T, 1>::template get<1 + 2>(t)) *) {}
+template <class T> void written5(T, char (*)[Array<T, 1 + 2>::value]) {}
+template <class T> void written6(T t, decltype(several<1 + 1, 2, size>(t)) *) {}
+template <class T> void written7(T t, decltype(same<Array<int, 2>::value>(t)) *) {}
+template <class T, int N> struct Written {
+  template <class U> void f(U u, decltype(same<N + 1>(u)) *, decltype(same<sizeof(T)>(u)) *) {}
+};
 int main() {
   int i = 0;
   char c, c4[4], c5[5];
@@ -121,4 +142,6 @@ int main() {
   m.m13(1), m.m14(1), m.m15(1), m.m16(1), m.m17(1), m.m18(1), m.m19(1), m.m20(1), m.m21(1), m.m22(1);
   Pointer<int (Base::*)(int)> p;
   p.f(nullptr, m, nullptr), p.g(nullptr, nullptr, m);
+  written1<int>(1, &i, 1), written2(1, &i, &i), written3(1, &i, &i), written4(1, &i), written5(1, nullptr);
+  written6(1, &i), written7(1, &i), Written<int, 2>().f(1, &i, &i);
 }
