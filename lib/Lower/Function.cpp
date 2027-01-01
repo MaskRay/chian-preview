@@ -132,7 +132,13 @@ void FunctionLowering::connectBlocks() {
 void FunctionLowering::addParameter(const Variable &v, QualType type, const PassInfo &pass, uint32_t first_arg) {
   if (pass.kind == PassInfo::Memory || pass.kind == PassInfo::Reference) {
     v.slot = first_arg;
-    return;
+    // The caller does not know the alignment of the variable or of a typedef.
+    const uint32_t align = std::max(pass.kind == PassInfo::Memory ? 8u : 1u, alignOf(type->canonical));
+    if (alignOfSlot(v) <= align || (type->isRecord() && !type->record->is_passed_as_bytes))
+      return;
+    const Place from{{OpId(first_arg), 0}, v.type, align};
+    v.slot = uint32_t(newSlot(slotType(v.type), alignOfSlot(v)));
+    return copyObject({{OpId(v.slot), 0}, v.type, alignOfSlot(v)}, from);
   }
   Place slot{{}, v.type, alignOfSlot(v)};
   if (pass.kind == PassInfo::Parts) {
@@ -235,7 +241,7 @@ std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
     if (p.kind == PassInfo::Memory) {
       const QualType object = v ? v->type : type;
       const uint64_t size = sizeOf(object);
-      const uint8_t align = std::countr_zero(std::max(8u, alignOf(object)));
+      const uint8_t align = std::countr_zero(std::max(8u, alignOf(object->canonical)));
       add_arg(l.ptr, align | NoAlias | ByVal, size);
       params.push_back({l.ptr, Extension::None, false, uint32_t(size), align});
       continue;

@@ -125,7 +125,8 @@ void FunctionLowering::passArgument(NodeId id, bool is_variable, ArgRegs &regs, 
     if (pass.kind == PassInfo::Parts)
       return passParts(p, pass, out);
     if (pass.kind == PassInfo::Memory) {
-      const uint8_t align = std::countr_zero(std::max(8u, alignOf(type)));
+      // The alignment of a typedef does not count: `typedef struct S T __attribute__((aligned(32)))`.
+      const uint8_t align = std::countr_zero(std::max(8u, alignOf(type->canonical)));
       out.has_object = true;
       out.values.push_back(materialize(p.address));
       out.params.push_back({l.ptr, Extension::None, false, uint32_t(sizeOf(type)), align});
@@ -502,10 +503,9 @@ OpId FunctionLowering::vaArg(const Node &n) {
   const QualType type = n.type;
   ArgRegs regs;
   const PassInfo pass = l.classifyArgument(type, regs);
-  // The caller does not see the alignment of a typedef of a number or vector:
-  // `typedef __int128 T __attribute__((aligned(8)))`. No class is smaller than its alignment.
+  // The caller does not see the alignment of a typedef: `typedef __int128 T __attribute__((aligned(8)))`.
   const uint64_t size = sizeOf(type);
-  const uint64_t align = pass.kind == PassInfo::Direct ? size : std::min<uint64_t>(alignOf(type), size);
+  const uint64_t align = pass.kind == PassInfo::Direct ? size : alignOf(type->canonical);
   const unsigned num_gp = ArgRegs().num_gp - regs.num_gp, num_fp = ArgRegs().num_fp - regs.num_fp;
   OpId list = scalar(n.a);
   if (pass.kind == PassInfo::Ignore)
