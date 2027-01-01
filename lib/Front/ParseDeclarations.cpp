@@ -2842,6 +2842,16 @@ void Parser::parseMember(std::vector<DeclTree *> &out) {
     next();
     if (at(Tok::Identifier)) // slots of Qt
       next();
+    // As clang, accept annotate here and ignore it. Tools that read Qt headers define the signals with it.
+    if (at(Tok::Attribute)) {
+      std::vector<AttributeTree> annotations;
+      parseAttributes(annotations, 0, /*takes_lists=*/false);
+      for (const AttributeTree &a : annotations)
+        if (a.name && a.name->name != "annotate" && a.name->name != "__annotate__") {
+          complain(&tokens[base + a.extent.at], "access specifier can only have annotation attributes");
+          break;
+        }
+    }
     if (!accept(Tok::Colon) && note(t, "expected ':'"))
       accept(Tok::ColonColon);
     return;

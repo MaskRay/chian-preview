@@ -137,6 +137,13 @@ struct Semicolons {
 };
 int members = Semicolons().b[0] + Semicolons().m() + Semicolons().c;
 
+// Only annotations can stand behind an access specifier.
+struct Annotated {
+  public __attribute__((annotate("qt_signal"), __annotate__("y"))): int a;
+  protected __attribute__((unused)): int b; // expected-error {{access specifier can only have annotation attributes}}
+};
+int annotated = Annotated().a;
+
 int not_closed(int a; // expected-error {{expected ')'}}
 void brackets(int x) {
   int i = not_closed(x; // expected-error {{expected ')'}}
