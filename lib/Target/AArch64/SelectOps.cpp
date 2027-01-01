@@ -933,7 +933,9 @@ void AArch64InstructionSelector::selectCast(OpId op) {
     copy(result(op, 0), use(lo));
     return define(op, is_signed ? shift(Opcode::AShr, lo, 63, true) : intConstant(0, true), 1);
   }
-  const PartTy from = scalarTy(src), to = scalarTy(op);
+  // A vector of 64 bits is in a register like a double.
+  const bool is_bit_cast = def.opc == Opcode::BitCast && from_ty.isScalar() && to_ty.isScalar();
+  const PartTy from = is_bit_cast ? from_ty.parts[0] : scalarTy(src), to = is_bit_cast ? to_ty.parts[0] : scalarTy(op);
   if (failed())
     return;
   if ((from.is_fp && from.size != 4 && from.size != 8) || (to.is_fp && to.size != 4 && to.size != 8))

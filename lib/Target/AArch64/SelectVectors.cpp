@@ -289,7 +289,7 @@ MReg AArch64InstructionSelector::halfVector(OpId v, bool &is_high) {
   is_high = isHalf(v, true);
   if (is_high || isHalf(v, false))
     return reg(f->operand(v, 0));
-  return make(RegClass::VR128, MOpcode::COPY, {use(reg(v))});
+  return vectorReg(v);
 }
 
 void AArch64InstructionSelector::selectShuffle(OpId op) {
@@ -396,6 +396,11 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
   emit(MOpcode::ORRv, {definition(result(op)), use(x), use(look_up(reg(b), n))});
 }
 
+// The register of `v`, a vector of 128 or 64 bits. The upper half of the smaller one has any value.
+MReg AArch64InstructionSelector::vectorReg(OpId v) {
+  return isVector128(v) ? reg(v) : make(RegClass::VR128, MOpcode::COPY, {use(reg(v))});
+}
+
 void AArch64InstructionSelector::selectVectorInsert(OpId op) {
   if (const std::optional<Bits128> bits = vectorConstant(op))
     return defineConstant(result(op), *bits);
@@ -403,7 +408,7 @@ void AArch64InstructionSelector::selectVectorInsert(OpId op) {
   const std::optional<uint64_t> index = constInt(f->operand(op, 2));
   const unsigned size = elementSize(op);
   const bool is_undef = isUndef((*f)[base].opc), is_fp = isFloatVector(op);
-  if (!index || *index >= 16 / size || (is_fp && size < 4))
+  if (!index || *index >= m.types[(*f)[op].type].size / size || (is_fp && size < 4))
     return fail("vector element");
   if (is_undef && !*index) {
     // The other elements may have any value.
@@ -414,20 +419,23 @@ void AArch64InstructionSelector::selectVectorInsert(OpId op) {
                 use(is_fp ? reg(x) : make(c, size == 8 ? MOpcode::FMOVXDr : MOpcode::FMOVWSr, {use(reg(x))})));
   }
   const uint32_t lane = laneImm(size, *index);
-  if (!is_fp)
-    return emit(size == 8 ? MOpcode::INSvX : MOpcode::INSvW,
-                {definition(result(op)), use(reg(base)), use(reg(x)), imm(lane)});
-  const MReg v = make(RegClass::VR128, MOpcode::COPY, {use(reg(x))});
-  emit(MOpcode::INSvlane, {definition(result(op)), use(reg(base)), use(v), imm(lane)});
+  const MReg r = isVector128(op) ? result(op) : newReg(RegClass::VR128), v = vectorReg(base);
+  if (is_fp)
+    emit(MOpcode::INSvlane,
+         {definition(r), use(v), use(make(RegClass::VR128, MOpcode::COPY, {use(reg(x))})), imm(lane)});
+  else
+    emit(size == 8 ? MOpcode::INSvX : MOpcode::INSvW, {definition(r), use(v), use(reg(x)), imm(lane)});
+  if (!isVector128(op))
+    copy(result(op), use(r));
 }
 
 void AArch64InstructionSelector::selectVectorExtract(OpId op) {
   const OpId from = f->operand(op, 0);
   const std::optional<uint64_t> index = constInt(f->operand(op, 1));
   const unsigned size = elementSize(from);
-  if (!index || *index >= 16 / size)
+  if (!index || *index >= m.types[(*f)[from].type].size / size)
     return fail("vector element");
-  const MReg v = reg(from), r = result(op);
+  const MReg v = vectorReg(from), r = result(op);
   if (isFloatVector(from))
     return copy(r, use(*index ? make(RegClass::VR128, MOpcode::DUPvlane, {use(v), imm(laneImm(size, *index))}) : v));
   emit(size == 8 ? MOpcode::UMOVXv : MOpcode::UMOVWv, {definition(r), use(v), imm(laneImm(size, *index))});
@@ -514,9 +522,9 @@ bool AArch64InstructionSelector::selectVector(OpId op) {
   case Opcode::ShuffleVector:
     return selectShuffle(op), true;
   case Opcode::InsertElement:
-    return is_vector && (selectVectorInsert(op), true);
+    return typeOf(op).isScalar() && (selectVectorInsert(op), true);
   case Opcode::ExtractElement:
-    return isVector128(f->operand(op, 0)) && (selectVectorExtract(op), true);
+    return typeOf(f->operand(op, 0)).isScalar() && (selectVectorExtract(op), true);
   default:
     return false;
   }
