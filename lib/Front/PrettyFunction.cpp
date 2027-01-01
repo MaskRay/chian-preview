@@ -15,8 +15,8 @@ class PrettyPrinter {
 
   std::string place(const char *what, SourceLoc loc) {
     const PresumedLoc at = u.diags.sources.presumed(loc);
-    return "(" + std::string(what) + " at " + std::string(at.file) + ":" + std::to_string(at.line) + ":" +
-           std::to_string(at.column) + ")";
+    return "(" + std::string(what) + " at " + remapPath(u.diags.sources.macro_prefixes, at.file) + ":" +
+           std::to_string(at.line) + ":" + std::to_string(at.column) + ")";
   }
   std::string qualifiersOf(unsigned quals);
   std::string suffixOf(const Type &t);

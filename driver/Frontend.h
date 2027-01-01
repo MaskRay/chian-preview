@@ -41,6 +41,9 @@ struct FrontendOptions {
   bool warnings_are_errors = false;
   // IgnorableErrors.
   uint32_t ignored_errors = 0;
+  PrefixMap macro_prefixes;
+  // The directory in the debug information; empty: the current one.
+  std::string compilation_dir;
   hir::LowerOptions lowering;
   bool has_debug_info = false;
   // -print-references=all.

@@ -392,15 +392,15 @@ bool Preprocessor::expandBuiltin(Token &t, BuiltinMacro kind) {
   auto number = [&](uint64_t n) { t = literal(Tok::Number, std::to_string(n), at); };
   switch (kind) {
   case File:
-    t = literal(Tok::String, quoted(sources.presumed(t.loc).file), at);
+    t = literal(Tok::String, quoted(remapPath(sources.macro_prefixes, sources.presumed(t.loc).file)), at);
     return false;
   case FileName: {
     std::string_view path = sources.presumed(t.loc).file;
-    t = literal(Tok::String, quoted(path.substr(path.rfind('/') + 1)), at);
+    t = literal(Tok::String, quoted(remapPath(sources.macro_prefixes, path.substr(path.rfind('/') + 1))), at);
     return false;
   }
   case BaseFile:
-    t = literal(Tok::String, quoted(main_file->path), at);
+    t = literal(Tok::String, quoted(remapPath(sources.macro_prefixes, main_file->path)), at);
     return false;
   case Line:
     number(sources.presumed(t.loc).line);

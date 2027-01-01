@@ -600,20 +600,22 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
 uint32_t Lowering::fileId(std::string_view path) {
   if (path.data() == last_path.data() && path.size() == last_path.size())
     return last_file;
+  last_path = path;
+  const std::string mapped = remapPath(options.debug_prefixes, path);
+  path = mapped;
   const uint32_t new_id = m.files.size(), id = file_ids.findOrAdd(std::hash<std::string_view>()(path), new_id,
                                                                   [&](uint32_t i) { return m.files[i].name == path; });
   if (id == new_id)
     m.files.push({m.files[0].dir, arena.save(path), {}, false});
-  last_path = path;
   return last_file = id;
 }
 
 void Lowering::describeSource(std::string_view path, std::string_view directory, const WrittenTypes &written,
                               uint32_t language) {
+  const std::string name = remapPath(options.debug_prefixes, path);
   m.locations.push({});
-  m.files.push({directory, arena.save(path), {}, false});
-  last_path = m.files[0].name;
-  file_ids.findOrAdd(std::hash<std::string_view>()(path), 0, [](uint32_t) { return false; });
+  m.files.push({arena.save(remapPath(options.debug_prefixes, directory)), arena.save(name), {}, false});
+  file_ids.findOrAdd(std::hash<std::string_view>()(name), 0, [](uint32_t) { return false; });
   m.unit = {"lamvil", 0, uint16_t(language), 5};
   m.debug_entries.push({.kind = DebugEntry::Unit});
   debug = std::make_unique<DebugInfo>(m, arena, written, options.is_cxx);

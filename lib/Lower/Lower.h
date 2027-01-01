@@ -55,6 +55,8 @@ struct LowerOptions {
   bool tail_calls = true;
   // Inline functions without an attribute are hidden.
   bool hides_inlines = false;
+  // Of the paths in the debug information.
+  PrefixMap debug_prefixes;
 };
 
 // The registers for arguments that are left.

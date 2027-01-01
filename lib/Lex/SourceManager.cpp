@@ -10,6 +10,13 @@ using namespace lamvil;
 constexpr size_t padding = 16;
 
 namespace lamvil {
+std::string remapPath(const PrefixMap &map, std::string_view path) {
+  for (const auto &[from, to] : map)
+    if (path.starts_with(from))
+      return to + std::string(path.substr(from.size()));
+  return std::string(path);
+}
+
 uint32_t ignorableErrors(std::string_view name, const LangOptions &lang) {
   static constexpr uint32_t Implicit = ImplicitFunctions | ImplicitInts;
   static constexpr std::pair<std::string_view, uint32_t> names[] = {

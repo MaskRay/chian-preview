@@ -574,6 +574,18 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     } else if (arg.starts_with("-fstrict-flex-arrays=") && arg.size() == strlen("-fstrict-flex-arrays=N") &&
                arg.back() >= '0' && arg.back() <= '3') {
       parser.strict_flex_arrays = arg.back() - '0';
+    } else if (startsWithOneOf(arg, {"-ffile-prefix-map=", "-fdebug-prefix-map=", "-fmacro-prefix-map="}) &&
+               arg.find('=', arg.find('=') + 1) != arg.npos) {
+      const size_t from = arg.find('=') + 1, to = arg.find('=', from);
+      const std::pair prefix(std::string(arg.substr(from, to - from)), std::string(arg.substr(to + 1)));
+      // As in clang: the last option that matches counts for debug information, and the longest prefix for macros.
+      if (!arg.starts_with("-fmacro"))
+        lowering.debug_prefixes.insert(lowering.debug_prefixes.begin(), prefix);
+      if (!arg.starts_with("-fdebug"))
+        macro_prefixes.insert(std::ranges::find_if(macro_prefixes, [&](auto &p) { return p.first <= prefix.first; }),
+                              prefix);
+    } else if (startsWithOneOf(arg, {"-ffile-compilation-dir=", "-fdebug-compilation-dir="})) {
+      compilation_dir = arg.substr(arg.find('=') + 1);
     } else if (arg.starts_with("-fvisibility=")) {
       value = arg.substr(strlen("-fvisibility="));
       lowering.visibility = value == "hidden"      ? Visibility::Hidden
@@ -872,6 +884,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   Arena parser_arena;
   SourceManager sources;
   sources.ignored_errors = options.ignored_errors;
+  sources.macro_prefixes = options.macro_prefixes;
   Diagnostics diags(sources);
   diags.limit = options.error_limit;
   diags.keeps_going = options.parser.has_references;
@@ -911,13 +924,16 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   const std::string name = sources.original_name.empty() ? source : std::string(sources.original_name);
   unit.name = name;
   m.source_name = arena.save(name);
-  char directory[4096];
-  if (options.has_debug_info && getcwd(directory, sizeof(directory))) {
+  char current[4096];
+  const char *const directory = !options.compilation_dir.empty() ? options.compilation_dir.c_str()
+                                : options.has_debug_info         ? getcwd(current, sizeof(current))
+                                                                 : nullptr;
+  if (options.has_debug_info && directory) {
     unit.written = std::make_unique<hir::WrittenTypes>();
     // As clang, which has no numbers for later standards.
     enum : uint32_t { c99 = 0x0c, cxx11 = 0x1a, c11 = 0x1d, cxx14 = 0x21 };
     const auto standard = options.parser.lang.standard;
-    lowering.describeSource(name, arena.save(directory), *unit.written,
+    lowering.describeSource(name, directory, *unit.written,
                             standard == LangOptions::C99     ? c99
                             : standard < LangOptions::CXX11  ? c11
                             : standard == LangOptions::CXX11 ? cxx11
@@ -962,6 +978,7 @@ FrontendResult preprocess(const std::string &source, const std::string &output, 
     return {false, options.unsupported, "", 0};
   Arena arena;
   SourceManager sources;
+  sources.macro_prefixes = options.macro_prefixes;
   Diagnostics diags(sources);
   Preprocessor pp(options.preprocessor, diags, sources, arena);
   hir::addBuiltins(pp.identifiers, options.preprocessor.lang);

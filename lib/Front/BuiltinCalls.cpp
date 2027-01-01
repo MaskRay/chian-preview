@@ -700,6 +700,8 @@ NodeId Builtins::placeText(const Cx &cx, Builtin id, SourceLoc loc) {
                                            : u.diags.sources.presumed(cx.default_loc ? cx.default_loc : loc).file);
   if (id == Builtin::FILE_NAME)
     text = text.substr(text.rfind('/') + 1);
+  if (id != Builtin::FUNCTION)
+    text = remapPath(u.diags.sources.macro_prefixes, text);
   return u.nodes.stringNode(cx, {reinterpret_cast<const uint8_t *>(text.c_str()), text.size() + 1},
                             u.types.charType().with(QualType::Const), loc);
 }
