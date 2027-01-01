@@ -113,7 +113,32 @@ int Ordered::first() { return 1; }
 int Overrides::second() { return 4; }
 int Overrides::first() { return 3; }
 
+// {} calls the constructor of a class whose base class has a virtual base: such a class is not an aggregate.
+struct Initialized {
+  int i = 93;
+};
+struct Between : virtual Initialized {
+  int b = 80;
+};
+struct Indirect : Between {
+  int n = 49;
+};
+struct Holder {
+  Indirect member;
+  int last;
+};
+Indirect of_file{};
+void testIndirect() {
+  static_assert(!__is_aggregate(Indirect) && __is_aggregate(Holder));
+  const Indirect local{};
+  Indirect array[2]{}, *allocated = new Indirect{};
+  Holder holder{{}, 6}, empty{};
+  printf("%d %d %d %d %d %d\n", local.i, local.b, local.n, array[1].i, allocated->i, of_file.i);
+  printf("%d %d %d %d\n", holder.member.i, holder.last, empty.member.i, empty.last);
+  delete allocated;
+}
 int main() {
+  testIndirect();
   {
     G2 g;
     F2 f;

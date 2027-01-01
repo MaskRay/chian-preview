@@ -1508,9 +1508,9 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     if (f->special == SpecialMember::CopyAssignment)
       c.is_pod &= !isUsers(*f);
   c.is_aggregate = !(is_cxx20 ? c.has_user_constructor : has_user_provided_constructor) && !has_inherited_constructor &&
-                   !has_nonpublic && !has_virtual && !c.is_lambda && !c.is_polymorphic;
+                   !has_nonpublic && !has_virtual && !c.is_lambda && !c.is_polymorphic && c.virtual_bases.empty();
   for (const BaseClass &b : c.bases)
-    c.is_aggregate &= is_cxx17 && !b.is_virtual && b.access == Access::Public;
+    c.is_aggregate &= is_cxx17 && b.access == Access::Public;
   if (!u.since(LangOptions::CXX14) && c.has_field_initializer)
     c.is_aggregate = false;
 
