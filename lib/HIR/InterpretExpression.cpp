@@ -648,6 +648,16 @@ bool Interpreter::binary(const Node &n, ConstantValue &out) {
   return arithmetic(n, type, n.type, a, b, out);
 }
 
+// Why foldBinary() has no result for the operator of `n` with the right operand `b`.
+static std::string whyUndefined(const Node &n, QualType type, const ConstantValue &b) {
+  if (n.is(NodeKind::Div) || n.is(NodeKind::Rem))
+    return b.bits || b.imaginary ? "overflow of a signed number" : "division by zero";
+  if (n.is(NodeKind::Shl) || n.is(NodeKind::Shr))
+    return "shift count " + std::to_string(int64_t(b.bits)) + " for a type of " + std::to_string(8 * sizeOf(type)) +
+           " bits";
+  return "undefined arithmetic";
+}
+
 // `n`: which operator on numbers of the type `type`.
 bool Interpreter::arithmetic(const Node &n, QualType type, QualType result, const ConstantValue &a,
                              const ConstantValue &b, ConstantValue &out) {
@@ -664,7 +674,7 @@ bool Interpreter::arithmetic(const Node &n, QualType type, QualType result, cons
     return true;
   }
   if (!foldBinary(n.kind, a, b, type, result, out))
-    return fail(n.loc, n.is(NodeKind::Div) || n.is(NodeKind::Rem) ? "division by zero" : "undefined arithmetic");
+    return fail(n.loc, whyUndefined(n, type, b));
   if (out.kind == ConstantValue::Float && isUndefined(n.kind, b, out, type) && !(is_folding && foldBeyondRules(n.loc)))
     return fail(n.loc, n.is(NodeKind::Div) && !SoftFloat(formatOf(type)).isNaN(b.bits)
                            ? "division by zero"

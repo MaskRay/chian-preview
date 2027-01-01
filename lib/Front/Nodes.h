@@ -194,6 +194,8 @@ struct Constants final : Part, InterpreterHost {
   bool foldedInteger(const Cx &cx, NodeId e, __int128 &value);
   // Why the last evaluation failed, for messages.
   std::string evaluationNote() const;
+  // If the last evaluation failed in a function: where, and the calls that led there.
+  std::string callNotes() const;
   bool isUnknown() const;
   // Reports that it did, unless it met something with an error that was reported.
   bool failTo(const Cx &cx, SourceLoc loc, std::string message) const;

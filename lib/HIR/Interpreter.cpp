@@ -36,8 +36,12 @@ public:
 };
 
 bool Interpreter::fail(SourceLoc loc, std::string message) {
-  if (reason.empty())
+  if (reason.empty()) {
     reason = std::move(message), reason_loc = loc;
+    reason_calls.clear();
+    for (const Frame *f = frame; f && f->function; f = f->caller)
+      reason_calls.push({f->function, f->loc});
+  }
   return false;
 }
 
@@ -848,7 +852,7 @@ bool Interpreter::invoke(const Function &f, const ConstantValue *self, std::span
   const Body *body = host.bodyOf(f);
   if (!body)
     return fail(loc, "call of a function that is not defined: '" + qualifiedName(f) + "'");
-  Frame callee{*body, &f, frame};
+  Frame callee{*body, &f, frame, loc};
   if (to)
     callee.result = *to;
   callee.locals.reserve(args.size() + 4);

@@ -21,7 +21,7 @@ template <class T> struct Member { T t = T::init; };
 // CHECK:      :7:30: error: no type named 'type' in 'A'
 // CHECK-NEXT: :[[#@LINE+1]]:13: note: in instantiation of member class 'S<A>::Inner' requested here
 S<A>::Inner inner;
-// CHECK:      :11:32: error: {{.*}} (undefined arithmetic)
+// CHECK:      :11:32: error: {{.*}} (shift count 40 for a type of 32 bits)
 // CHECK-NEXT: :[[#@LINE+1]]:9: note: in instantiation of variable template specialization 'shifted<40>' requested here
 int s = shifted<40>;
 // CHECK:      :12:46: error: no type named 'type' in 'A'

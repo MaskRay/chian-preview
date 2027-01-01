@@ -150,8 +150,6 @@ std::string Unit::instantiationNotes() {
     }
     notes.push_back(diags.place(r->loc) + "note: in instantiation of " + kind + " '" + name + "' requested here\n");
   }
-  // As many as clang shows.
-  constexpr size_t max_notes = 10;
   std::string text;
   for (size_t i = 0; i != notes.size(); ++i) {
     if (notes.size() > max_notes && i == max_notes / 2) {

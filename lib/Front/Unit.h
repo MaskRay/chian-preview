@@ -1707,6 +1707,8 @@ public:
     Analysis(const Analysis &) = delete;
     ~Analysis() { u.analyzed = outer; }
   };
+  // How many notes of a kind an error has at most, as with clang.
+  static constexpr size_t max_notes = 10;
   // Returns a note for each instance that `analyzed` is in, the innermost first.
   std::string instantiationNotes();
   // Why a function cannot be called. Only recorded while Overloading::explain() looks at it again after an error.

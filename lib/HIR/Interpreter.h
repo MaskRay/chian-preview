@@ -108,6 +108,8 @@ private:
     const Body &body;
     const Function *function = nullptr;
     Frame *caller = nullptr;
+    // Where the function was called.
+    SourceLoc loc = 0;
     std::vector<Local> locals = {};
     std::vector<Cleanup> cleanups = {};
     std::vector<std::pair<NodeId, ConstantValue>> opaques = {};
@@ -253,6 +255,12 @@ public:
   // Why the last evaluation failed.
   std::string reason;
   SourceLoc reason_loc = 0;
+  // The functions that it was in then, from the innermost, and where they were called.
+  struct Call {
+    const Function *function;
+    SourceLoc loc;
+  };
+  OwnedVec<Call> reason_calls;
   // Constants of floating point and what is undefined for them, too, though the language does not say so.
   bool is_folding = false;
   // Of the current evaluation: foldBeyondRules() was called, and is_constant_evaluated() gave true.

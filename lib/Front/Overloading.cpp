@@ -1390,12 +1390,11 @@ std::string Overloading::explain(const Cx &cx, std::span<Decl *const> found, Nod
                    (rejection.reason.empty() ? "" : ": " + rejection.reason) + "\n" + rejection.details);
   }
   notes.insert(notes.end(), with_wrong_count.begin(), with_wrong_count.end());
-  constexpr size_t max_notes = 10;
   std::string text;
-  for (size_t i = 0; i != std::min(notes.size(), max_notes); ++i)
+  for (size_t i = 0; i != std::min(notes.size(), Unit::max_notes); ++i)
     text += notes[i];
-  if (notes.size() > max_notes)
-    text += "note: " + std::to_string(notes.size() - max_notes) + " more candidates are not shown\n";
+  if (notes.size() > Unit::max_notes)
+    text += "note: " + std::to_string(notes.size() - Unit::max_notes) + " more candidates are not shown\n";
   return text;
 }
 
