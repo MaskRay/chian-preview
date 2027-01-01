@@ -1775,11 +1775,17 @@ void Overloading::addCandidates(const Cx &cx, std::span<Decl *const> found, Node
   if (has_open) {
     // One that is better whatever the open conversions are makes them unnecessary.
     const std::span<Candidate> added = std::span(candidates.data(), candidates.size()).subspan(first);
+    // [over.ics.rank]/3.2.3: the object of a function without a ref-qualifier is as good as any reference. A third
+    // function can be better than `k`, such as the one that is not reversed, and bind a worse reference than `o`.
+    auto beats = [&](const Candidate &k, const Candidate &o) {
+      return !is_open(k) && k.conversions[0].standard.is_plain_object == o.conversions[0].standard.is_plain_object &&
+             compareCandidates(k, o) > 0;
+    };
     SmallVector<Candidate *> needed;
     for (Candidate &o : added) {
       if (!is_open(o))
         continue;
-      if (std::ranges::any_of(added, [&](const Candidate &k) { return !is_open(k) && compareCandidates(k, o) > 0; }))
+      if (std::ranges::any_of(added, [&](const Candidate &k) { return beats(k, o); }))
         o.function = nullptr;
       else
         needed.push_back(&o);
