@@ -733,6 +733,7 @@ std::string predefinedMacros(const PredefineOptions &o) {
           define(macro);
         pos = end + 1;
       }
+  define("__lamvil__ 1");
   bool is_cxx = o.lang.isCXX();
   if (is_cxx && o.lang.gnu && !o.target.isMacOS())
     define("__GLIBCXX_BITSIZE_INT_N_0 128"), define("__GLIBCXX_TYPE_INT_N_0 __int128");
