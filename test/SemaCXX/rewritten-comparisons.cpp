@@ -157,3 +157,16 @@ struct Valid {
 };
 static_assert(Different<Valid>);
 } // namespace defaulted_and_ambiguous
+
+// A deleted member operator== is a candidate for != too. Here it is better than the one of the base.
+namespace deleted_for_not_equal {
+struct Base {
+  Base(int);
+  friend bool operator==(Base, Base);
+};
+struct Derived : Base {
+  Derived(int i) : Base(i) {}
+  bool operator==(const Derived &) const = delete; // expected-note 0+{{}}
+};
+bool test(Derived d) { return d != 2; } // expected-error {{deleted}}
+} // namespace deleted_for_not_equal

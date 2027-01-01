@@ -2325,8 +2325,6 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       size_t first = candidates.size();
       if (base != op) {
         named_in = collectOperators(cx, base, args[0], args, false, base_members, base_others);
-        if (base == Tok::EqualEqual)
-          erase_if(base_members, [&](Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_deleted; });
         add_members(base_members, args[0], all.subspan(1));
         add_others(base_others, all);
       }
