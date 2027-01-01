@@ -250,3 +250,19 @@ static_assert(sizeof(C::c) == 4 && sizeof(C::t) == 4 && sizeof(C::p<int>) == 8 &
 static_assert(sizeof(typename D<char>::c) == 4 && sizeof(D<char>().i) == 4 && D<char>::e == 4);
 int i = D<char>().h();
 } // namespace using_of_using
+
+// A class in front of "::" can come from a using-declaration, too.
+namespace using_as_scope {
+template <class T> struct A {
+  struct N {
+    using t = T;
+    T f;
+  };
+};
+struct B : A<int> {
+  using A<int>::N;
+  struct M : N { using N::f; using N::t; };
+};
+struct C : B::N { using B::N::f; using B::N::t; };
+static_assert(sizeof(C::f) == 4 && sizeof(C::t) == 4 && sizeof(B::M::f) == 4 && sizeof(B::M::t) == 4);
+} // namespace using_as_scope

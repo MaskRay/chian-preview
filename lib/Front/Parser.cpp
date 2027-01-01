@@ -1261,6 +1261,7 @@ Parser::ScopeRef Parser::scopeOf(const NameTree &n) {
   if (n.is_global && !n.id)
     return {ScopeRef::Namespace, &u.global};
   Symbol *s = targetOf(n.symbol);
+  Class *const in = classOfTarget(n.symbol, n.in());
   if (n.has_args && is_own_name)
     s = behindAlias(s);
   if (!s || (n.has_args && n.mask & HasError)) {
@@ -1273,14 +1274,14 @@ Parser::ScopeRef Parser::scopeOf(const NameTree &n) {
   case SymbolKind::Namespace:
     return {ScopeRef::Namespace, s->members()};
   case SymbolKind::Enum:
-    if (n.in() && !u.special_enums.empty())
+    if (in && !u.special_enums.empty())
       of_type();
     if (r.kind == ScopeRef::None)
       r.kind = ScopeRef::Enum, r.enumeration = as<EnumTree>(s->tree);
     return r;
   case SymbolKind::Typedef: {
     // A member of an instance: the instance decides.
-    if (n.in()) {
+    if (in) {
       of_type();
       return r;
     }
@@ -1315,8 +1316,8 @@ Parser::ScopeRef Parser::scopeOf(const NameTree &n) {
         tree = ownTree(*s, n.args());
     }
     // The tree shows best what a class has that is not complete yet; of an instance only the instance knows it.
-    if (n.in() && s->is_templated)
-      tree = s->kind == SymbolKind::Template && n.has_args && is_own_name ? ownTreeIn(*n.in(), *s, n.args()) : nullptr;
+    if (in && s->is_templated)
+      tree = s->kind == SymbolKind::Template && n.has_args && is_own_name ? ownTreeIn(*in, *s, n.args()) : nullptr;
     if (tree) {
       r.kind = ScopeRef::Tree, r.tree = tree;
       return r;
@@ -1349,7 +1350,7 @@ Parser::ScopeRef Parser::scopeOf(const NameTree &n) {
   }
   case SymbolKind::Using:
     // using typename A<T>::type; in an instance.
-    if (n.in() || (n.symbol->kind == SymbolKind::Using && n.symbol->target_class()))
+    if (in)
       of_type();
     [[fallthrough]];
   case SymbolKind::TypeParam:
