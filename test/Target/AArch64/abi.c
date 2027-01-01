@@ -49,6 +49,16 @@ struct Big big(struct Big b) { b.v[1] = 2; return b; }
 // CHECK:       bl _takes
 void variadic(void) { takes(1, 2, 3.0, 4.0L); }
 
+// The caller aligns doubles to 8 bytes also in a struct with more, but numbers to 16.
+// CHECK-LABEL: _next_doubles:
+// CHECK-NOT:   #0xfffffffffffffff0
+// CHECK-LABEL: _next_longs:
+// CHECK:       and x{{[0-9]+}}, x{{[0-9]+}}, #0xfffffffffffffff0
+struct Doubles { double a, b; } __attribute__((aligned(16)));
+struct Longs { long a, b; } __attribute__((aligned(16)));
+double next_doubles(__builtin_va_list l) { return __builtin_va_arg(l, struct Doubles).b; }
+long next_longs(__builtin_va_list l) { return __builtin_va_arg(l, struct Longs).b; }
+
 // The caller extends small arguments, the callee the result.
 // CHECK-LABEL: _extended:
 // CHECK:       sxtb x0,

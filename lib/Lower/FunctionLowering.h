@@ -423,7 +423,7 @@ class FunctionLowering {
   OpId call(const Node &n, const Place *to, bool must_tail = false);
   Place callForObject(const Node &n, const Place *to);
   OpId vaArg(const Node &n);
-  OpId nextArgument(OpId list, QualType type, const PassInfo &pass);
+  OpId nextArgument(OpId list, QualType type, uint64_t align, const PassInfo &pass);
   void storeParts(OpId v, const PassInfo &pass, const Place &to);
   // `is_pure`: it neither reads nor writes memory.
   OpId libraryCall(std::string_view name, TypeId result, std::span<const OpId> args, bool is_pure = true);

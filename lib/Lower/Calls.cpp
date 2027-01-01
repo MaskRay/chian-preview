@@ -455,11 +455,12 @@ OpId FunctionLowering::libraryCall(std::string_view name, TypeId result, std::sp
 }
 
 // Returns where the next argument is. A va_list of Apple is a pointer to the arguments, which are on the stack.
-OpId FunctionLowering::nextArgument(OpId list, QualType type, const PassInfo &pass) {
+OpId FunctionLowering::nextArgument(OpId list, QualType type, uint64_t align, const PassInfo &pass) {
   const bool is_reference = pass.kind == PassInfo::Reference;
   const uint64_t size = is_reference ? 8 : sizeOf(type);
   OpId address = loadValue(l.ptr, list, 8);
-  if (!is_reference && alignOf(type) > 8)
+  // The caller aligns the numbers of a class of floats or doubles, not the class: alignas(16) has no effect.
+  if (!is_reference && align > 8 && m.types[pass.parts[0]].kind != IK::Float)
     address = intrinsic(Intrinsic::PtrMask, l.ptr, {pointerOffset(address, 15), longInteger(-16)});
   storeValue(pointerOffset(address, (size + 7) & -8), list, 8);
   return is_reference ? loadValue(l.ptr, address, 8) : address;
@@ -469,7 +470,9 @@ OpId FunctionLowering::nextArgument(OpId list, QualType type, const PassInfo &pa
 // reg_save_area.
 OpId FunctionLowering::vaArg(const Node &n) {
   const QualType type = n.type;
-  const uint64_t size = sizeOf(type), align = alignOf(type);
+  // The caller does not see the alignment of `typedef long T __attribute__((aligned(16)))`. No class is smaller than
+  // its alignment.
+  const uint64_t size = sizeOf(type), align = std::min<uint64_t>(alignOf(type), size);
   ArgRegs regs;
   const PassInfo pass = l.classifyArgument(type, regs);
   const unsigned num_gp = ArgRegs().num_gp - regs.num_gp, num_fp = ArgRegs().num_fp - regs.num_fp;
@@ -477,7 +480,7 @@ OpId FunctionLowering::vaArg(const Node &n) {
   if (pass.kind == PassInfo::Ignore)
     return temporary(type).address.base;
   if (m.target.isMacOS())
-    return nextArgument(list, type, pass);
+    return nextArgument(list, type, align, pass);
 
   OwnedVec<Incoming> places;
   const LabelId on_stack = newLabel(), end = newLabel();

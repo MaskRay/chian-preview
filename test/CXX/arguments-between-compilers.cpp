@@ -31,6 +31,8 @@ struct Aligned {
 struct Large {
   long a[3];
 };
+// The alignment of a typedef has no effect on where the caller puts it.
+typedef long AlignedLong __attribute__((aligned(16)));
 void onStack(int, int, int, int, int, int, Large l, LowHalf a, int i, HighHalf b, LowHalf c);
 void variable(int n, ...);
 #ifndef CALLER
@@ -47,7 +49,9 @@ void variable(int n, ...) {
     auto c = va_arg(l, HighFloat);
     auto d = va_arg(l, LowHalf);
     auto e = va_arg(l, Aligned);
-    printf("%ld %g, %ld, %g, %g %d, %ld %ld\n", (long)a.p, a.d, b.n, c.d, d.f, d.s, e.a, e.b);
+    auto f = va_arg(l, AlignedLong);
+    auto g = va_arg(l, AlignedLong);
+    printf("%ld %g, %ld, %g, %g %d, %ld %ld, %ld %ld\n", (long)a.p, a.d, b.n, c.d, d.f, d.s, e.a, e.b, f, g);
   }
   va_end(l);
 }
@@ -59,6 +63,6 @@ int main() {
   HighFloat c{{}, 4.5};
   LowHalf d{5.5, 6};
   Aligned e{7, 8};
-  variable(3, a, b, c, d, e, a, b, c, d, e, a, b, c, d, e);
+  variable(3, a, b, c, d, e, 9L, 10L, a, b, c, d, e, 11L, 12L, a, b, c, d, e, 13L, 14L);
 }
 #endif
