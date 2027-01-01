@@ -179,6 +179,13 @@ AsmArgument Assembler::reference() {
   AsmArgument a = registerNamed(name);
   if (a.kind != AsmArgument::None)
     return a;
+  static constexpr std::string_view segments[] = {"es", "cs", "ss", "ds", "fs", "gs"};
+  for (uint8_t i = 0; i != std::size(segments); ++i)
+    if (name == segments[i])
+      return a.kind = AsmArgument::Segment, a.reg = i, a;
+  const bool is_control = name.starts_with("cr");
+  if ((is_control || name.starts_with("db") || name.starts_with("dr")) && name.size() == 3 && isDigit(name[2]))
+    return a.kind = is_control ? AsmArgument::Control : AsmArgument::Debug, a.reg = name[2] - '0', a;
   fail("register '" + std::string(name) + "'");
   return a;
 }
@@ -444,10 +451,111 @@ bool Assembler::encodeSpecial(std::string_view name, unsigned size, std::span<co
   return false;
 }
 
+// Instructions for operating systems that have operands.
+bool Assembler::encodeSystem(std::string_view name, unsigned size, std::span<const AsmArgument> args) {
+  using enum AsmArgument::KindTy;
+  using F = X86Form;
+  if (args.empty())
+    return false;
+  const AsmArgument &a = args[0], &b = args.back();
+  auto is_general = [](const AsmArgument &x) { return x.kind == Register && !isXMM(x.reg); };
+  auto emit = [&](const X86Inst &i, unsigned size, Reg reg, const AsmArgument &rm) {
+    rm.kind == Memory ? e.inst(i, size, reg, rm.mem) : e.inst(i, size, reg, rm.reg);
+    return true;
+  };
+  if (args.size() == 2) {
+    if (name == "mov" && is_general(b) && b.size == 8 && (a.kind == Control || a.kind == Debug))
+      return e.raw({F::NONE, 0, 1, uint8_t(a.kind == Control ? 0x20 : 0x21), 0}, 0, a.reg, b.reg), true;
+    if (name == "mov" && is_general(a) && a.size == 8 && (b.kind == Control || b.kind == Debug))
+      return e.raw({F::NONE, 0, 1, uint8_t(b.kind == Control ? 0x22 : 0x23), 0}, 0, b.reg, a.reg), true;
+    // Only the size of a register that is written matters.
+    if (name == "mov" && a.kind == Segment && (b.kind == Memory || (is_general(b) && b.size > 1)))
+      return emit({F::WRM, 0, 0, 0x8c, a.reg}, b.kind == Memory ? 4 : b.size, NoReg, b);
+    if (name == "mov" && b.kind == Segment && (a.kind == Memory || (is_general(a) && a.size > 1)))
+      return emit({F::WRM, 0, 0, 0x8e, b.reg}, 4, NoReg, a);
+    if ((name == "lar" || name == "lsl") && is_general(b) && b.size > 1 && (a.kind == Memory || is_general(a)))
+      return emit({F::WRM, 0, 1, uint8_t(name == "lar" ? 2 : 3), 0}, b.size, b.reg, a);
+    if (name == "movnti" && is_general(a) && a.size >= 4 && b.kind == Memory && (!size || size == a.size))
+      return emit({F::WRM, 0, 1, 0xc3, 0}, a.size, a.reg, b);
+    if (name == "invpcid" && a.kind == Memory && is_general(b) && b.size == 8)
+      return emit({F::MEM, 0x66, 2, 0x82, 0}, 8, b.reg, a);
+    const bool is_in = name == "in";
+    if (!is_in && name != "out")
+      return false;
+    const AsmArgument &port = is_in ? a : b, &value = is_in ? b : a;
+    const bool has_number = port.kind == Immediate && port.symbol == ~0u && port.value == uint8_t(port.value);
+    if (!is_general(value) || value.reg != RAX || value.is_high || value.size == 8 || (size && size != value.size) ||
+        !(has_number || (is_general(port) && port.reg == RDX && port.size == 2)))
+      return false;
+    if (value.size == 2)
+      e.imm(0x66, 1);
+    e.imm((has_number ? 0xe4 : 0xec) | (is_in ? 0 : 2) | (value.size != 1), 1);
+    if (has_number)
+      e.imm(port.value, 1);
+    return true;
+  }
+  if (args.size() != 1)
+    return false;
+  if ((name == "ljmp" || name == "lcall") && a.is_indirect && a.kind == Memory && size != 1)
+    return emit({F::WRM, 0, 0, 0xff, uint8_t(name == "ljmp" ? 5 : 3)}, size ? size : 4, NoReg, a);
+  struct Unary {
+    std::string_view name;
+    uint8_t prefix, byte, ext;
+    enum { Sized, Long, Word, Store } kind;
+  };
+  // Sized: a register of 2 to 8 bytes. Long: of 4 or 8. Word: 2 bytes, also in memory. Store: a register of 2 to 8
+  // bytes, or 2 bytes in memory.
+  static constexpr Unary unary[] = {
+      {"rdrand", 0, 0xc7, 6, Unary::Sized},     {"rdseed", 0, 0xc7, 7, Unary::Sized},
+      {"rdfsbase", 0xf3, 0xae, 0, Unary::Long}, {"rdgsbase", 0xf3, 0xae, 1, Unary::Long},
+      {"wrfsbase", 0xf3, 0xae, 2, Unary::Long}, {"wrgsbase", 0xf3, 0xae, 3, Unary::Long},
+      {"lldt", 0, 0, 2, Unary::Word},           {"ltr", 0, 0, 3, Unary::Word},
+      {"verr", 0, 0, 4, Unary::Word},           {"verw", 0, 0, 5, Unary::Word},
+      {"sldt", 0, 0, 0, Unary::Store},          {"str", 0, 0, 1, Unary::Store},
+  };
+  for (const Unary &u : unary) {
+    if (name != u.name)
+      continue;
+    const bool is_memory = a.kind == Memory, is_word = u.kind == Unary::Word;
+    if (is_memory ? !is_word && u.kind != Unary::Store
+                  : !is_general(a) || (size && size != a.size) || (is_word ? a.size != 2 : a.size < 2) ||
+                        (u.kind == Unary::Long && a.size == 2))
+      return false;
+    return emit({F::WRM, u.prefix, 1, u.byte, u.ext}, is_memory || is_word ? 4 : a.size, NoReg, a);
+  }
+  // Has no REX.W for its 64 bits.
+  if (name == "rdpid" && is_general(a) && a.size == 8)
+    return emit({F::WRM, 0xf3, 1, 0xc7, 7}, 4, NoReg, a);
+  return false;
+}
+
+// The table has operands in the names of x87 instructions.
+bool Assembler::encodeWithStack(std::string_view name) {
+  auto without_spaces = [](std::string_view s) {
+    std::string r;
+    for (const char c : s)
+      if (c != ' ' && c != '\t')
+        r += c;
+    return r;
+  };
+  for (const Row &r : rows) {
+    const size_t space = r.name.find(' ');
+    if (space == r.name.npos || r.name.substr(0, space) != name)
+      continue;
+    const size_t begin = at;
+    while (!atEnd())
+      ++at;
+    if (without_spaces(text.substr(begin, at - begin)) == without_spaces(r.name.substr(space)))
+      return e.inst(r.inst), true;
+    at = begin;
+  }
+  return false;
+}
+
 bool Assembler::encodeNamed(std::string_view name, unsigned size, std::span<const AsmArgument> args) {
   if (name == "sal")
     name = "shl";
-  if (encodeSpecial(name, size, args))
+  if (encodeSpecial(name, size, args) || encodeSystem(name, size, args))
     return true;
   for (const Row &r : rows)
     if (r.name == name && encode(r.inst, size, args))
@@ -492,6 +600,8 @@ void Assembler::instruction(std::string_view name) {
     cc >= 0 ? e.imm(0x800f | cc << 8, 2) : e.imm(is_call ? 0xe8 : 0xe9, 1);
     return relativeTo(v);
   }
+  if (encodeWithStack(name))
+    return;
   SmallVector<AsmArgument, 4> args;
   while (error.empty() && !atEnd()) {
     args.push_back(argument());

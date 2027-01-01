@@ -10,7 +10,11 @@ struct AsmArgument {
     None,
     Register,
     Memory,
-    Immediate
+    Immediate,
+    // `reg` is the number of a control, debug or segment register.
+    Control,
+    Debug,
+    Segment
   } kind = None;
   // In bytes; 0: not known.
   uint8_t size = 0;
@@ -44,6 +48,8 @@ class Assembler final : public AsmReader {
   void relativeTo(const AsmValue &v);
   bool encode(X86Inst i, unsigned size, std::span<const AsmArgument> args);
   bool encodeSpecial(std::string_view name, unsigned size, std::span<const AsmArgument> args);
+  bool encodeSystem(std::string_view name, unsigned size, std::span<const AsmArgument> args);
+  bool encodeWithStack(std::string_view name);
   bool encodeNamed(std::string_view name, unsigned size, std::span<const AsmArgument> args);
   int64_t constantOperand() override;
   void instruction(std::string_view name) override;
