@@ -23,7 +23,8 @@ class Printer {
   std::string s;
   // Of intrinsics and undefined functions, by name.
   TreeMap<std::string, std::string> declarations;
-  std::vector<bool> is_defined;
+  // `is_repeated`: an earlier symbol has the same name, as with two static variables of one function.
+  std::vector<bool> is_defined, is_repeated;
 
   std::string str(TypeId t) const;
   std::string symbolName(uint32_t n) const;
@@ -43,7 +44,11 @@ class Printer {
   std::string intrinsicName(const Func &f, OpId op, Intrinsic k) const;
 
 public:
-  Printer(const ModuleInfo &m) : m(m), is_defined(m.symbols.size()) {}
+  Printer(const ModuleInfo &m) : m(m), is_defined(m.symbols.size()), is_repeated(m.symbols.size()) {
+    TreeMap<std::string_view, uint32_t> first;
+    for (uint32_t i = 0; i != m.symbols.size(); ++i)
+      is_repeated[i] = !m.symbols[i].name.empty() && !first.try_emplace(m.symbols[i].name, i).second;
+  }
   std::string run(const std::vector<Func> &functions, const OwnedVec<bool> &is_dead);
 };
 } // namespace
@@ -99,14 +104,16 @@ static std::string quote(std::string_view name) {
 }
 
 std::string Printer::symbolName(uint32_t n) const {
-  std::string_view name = m.symbols[n].name;
+  std::string name(m.symbols[n].name);
   if (name.empty())
     return "@.constant." + std::to_string(n);
+  if (is_repeated[n])
+    name += "." + std::to_string(n);
   bool is_plain = !(name[0] >= '0' && name[0] <= '9') && std::all_of(name.begin(), name.end(), [](char ch) {
     return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || ch == '.' ||
            ch == '$' || ch == '-';
   });
-  return is_plain ? "@" + std::string(name) : "@" + quote(name);
+  return is_plain ? "@" + name : "@" + quote(name);
 }
 
 std::string Printer::address(uint32_t symbol, int64_t offset) const {
@@ -147,6 +154,8 @@ std::string Printer::number(uint64_t v, TypeId t) const {
   const TypeInfo &type = m.types[t];
   if (type.kind == TypeKind::Int)
     return std::to_string(type.bits == 1 ? int64_t(v) : signExtend(v, type.bits));
+  if (type.kind == TypeKind::Ptr)
+    return "inttoptr (i64 " + std::to_string(int64_t(v)) + " to ptr)";
   if (type.bits == 32)
     v = std::bit_cast<uint64_t>(double(std::bit_cast<float>(uint32_t(v))));
   return "0x" + hex(v, 16);
@@ -404,7 +413,7 @@ void Printer::printCall(const Func &f, OpId op) {
     s += (i ? ", " : "") + str(f[operands[i]].type) + attributes(abi, i) + " " + value(f, operands[i]);
     types += (i ? ", " : "") + str(f[operands[i]].type);
   }
-  s += ")";
+  s += info.returns_twice ? ") returns_twice" : ")";
   if (info.is_intrinsic)
     declarations["@" + intrinsicName(f, op, info.kind)] = "declare " + str(f[op].type) + " " + name + "(" + types + ")";
 }
@@ -514,9 +523,17 @@ void Printer::printOp(const Func &f, OpId op) {
       s += "br " + typed_operand(0) + ", " + label(0) + ", " + label(1);
       break;
     case Opcode::Switch:
-      s += "switch " + typed_operand(0) + ", " + label(0) + " [";
-      for (uint32_t i = 1; i != def.numOperands(); ++i)
-        s += " " + typed_operand(i) + ", " + label(i);
+      // That of a computed goto has a pointer, which LLVM does not allow.
+      if (const OpId v = f.operand(op, 0); m.types[f[v].type].kind == TypeKind::Ptr) {
+        const std::string number = "%v" + std::to_string(uint32_t(op)) + ".label";
+        s += number + " = ptrtoint " + typed_operand(0) + " to i64\n  switch i64 " + number + ", " + label(0) + " [";
+        for (uint32_t i = 1; i != def.numOperands(); ++i)
+          s += " i64 " + std::to_string(f.constBits(f.operand(op, i))) + ", " + label(i);
+      } else {
+        s += "switch " + typed_operand(0) + ", " + label(0) + " [";
+        for (uint32_t i = 1; i != def.numOperands(); ++i)
+          s += " " + typed_operand(i) + ", " + label(i);
+      }
       s += " ]";
       break;
     default:
@@ -569,7 +586,7 @@ std::string Printer::run(const std::vector<Func> &functions, const OwnedVec<bool
   s += '\n';
   for (uint32_t i = 0; i != m.symbols.size(); ++i) {
     const SymbolInfo &sym = m.symbols[i];
-    if (is_defined[i])
+    if (is_defined[i] || sym.is_dead)
       continue;
     if (sym.name.empty()) {
       if (!sym.data)
