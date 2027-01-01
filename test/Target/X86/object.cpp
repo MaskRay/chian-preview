@@ -148,6 +148,6 @@ int main() {
 }
 
 // Assembler outside of functions that fills sections, such as the gdb scripts of Boost.
-asm(".pushsection \".debug_gdb_scripts\", \"MS\",%progbits,1\n.ascii \"\\4x\\n\"\n.byte 0\n"
+asm(".pushsection \".debug_gdb_scripts\", \"MS\",%progbits,1\n.ascii \"\\4x\\n\"\n.byte /* a\n */ 0 /**/\n"
     ".pushsection .data.asm, \"aw\", @progbits; .asciz \"a#;\\\"\\101\", \"b\"; .popsection # comment\n"
     ".short 2+3; .popsection");

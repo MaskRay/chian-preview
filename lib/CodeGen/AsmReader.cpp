@@ -10,8 +10,16 @@ bool AsmReader::accept(char c) {
 }
 
 void AsmReader::skipSpace() {
-  while (peek() == ' ' || peek() == '\t')
-    ++at;
+  for (;;) {
+    while (peek() == ' ' || peek() == '\t')
+      ++at;
+    if (!text.substr(at).starts_with("/*"))
+      return;
+    const size_t end = text.find("*/", at + 2);
+    if (end == text.npos)
+      return;
+    at = end + 2;
+  }
 }
 
 std::string_view AsmReader::word() {
