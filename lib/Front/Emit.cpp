@@ -218,9 +218,8 @@ void Emission::findDynamicInitializers(size_t &num_done) {
             (!w->type.isConst() || u.constants.needsDynamicInitialization(*w)))
           w->is_used = true, u.client.first_uses.push_back(w);
     }
-  while (!named_variables.empty() && !u.loud.has_failed) {
-    Var &v = *named_variables.back();
-    named_variables.pop_back();
+  for (; num_initialized_names != named_variables.size() && !u.loud.has_failed; ++num_initialized_names) {
+    Var &v = *named_variables[num_initialized_names];
     if (!v.is_used && !v.is_defined && hasDefinition(v) && u.decls.initialize(v) &&
         (u.constants.needsDynamicInitialization(v) || needsInitializer(v)))
       v.is_used = true, u.client.first_uses.push_back(&v);
@@ -334,7 +333,8 @@ bool Emission::emitInitializers() {
   for (const auto &[priority, nodes] : statements)
     defineInitializer(cx, nodes, priority);
   if (!unordered.empty()) {
-    // Clang and g++ initialize first what the initializer of another one names.
+    // Clang and g++ initialize these in the order in which the source names them, which programs rely on, and first
+    // what the initializer of another one names.
     std::unordered_map<const Decl *, NodeId> waiting;
     for (NodeId n : unordered)
       waiting.emplace(cx.node(n).decl, n);
@@ -351,6 +351,9 @@ bool Emission::emitInitializers() {
         self(self, v);
       sorted.push_back(n);
     };
+    for (const Var *v : named_variables)
+      visit(visit, v);
+    // Those that no expression names, as with an explicit instantiation.
     for (NodeId n : unordered)
       visit(visit, cx.node(n).decl);
     defineInitializer(cx, sorted, 65535);

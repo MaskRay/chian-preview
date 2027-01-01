@@ -202,8 +202,10 @@ struct Emission : Part {
 private:
   friend class Unit;
   void findDynamicInitializers(size_t &num_done);
-  // The variables of templates that expressions name.
+  // The variables of templates that expressions name, in the order of first naming: that of their initializers.
   std::vector<Var *> named_variables;
+  // Those at the start of it have been looked at.
+  size_t num_initialized_names = 0;
   bool emitInitializers();
   void defineInitializer(const Cx &cx, const SmallVector<NodeId> &statements, uint32_t priority);
   void defineThreadInitializer(const Cx &cx, const SmallVector<NodeId> &variables, bool has_guard = true);

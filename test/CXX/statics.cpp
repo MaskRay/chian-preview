@@ -26,6 +26,8 @@ struct Q { int i; constexpr Q(int i) : i(i) {} ~Q() { printf("~Q%d ", i); } }; c
 // The initializer of a variable of a template reads another one, which comes first, also if it is used later.
 int identity(int i) { return i; } template <int N> int chain = identity(chain<N - 1> + 1); template <> int chain<0> = 7; template <int N> struct Chain { static int i; }; template <int N> int Chain<N>::i = identity(chain<N> + Chain<N - 1>::i); template <> struct Chain<0> { static inline int i = 100; };
 template <int N> const int fixed = identity(N); template <int N> const int known_fixed = N; template <int N> int of_fixed = identity(fixed<N> + known_fixed<N>); int from_chain = chain<5>;
+// They run in the order in which the source names the variables, which type counters rely on.
+int ticks; template <int N> int ticket = ticks++; template <int N> struct Ticket { static int i; }; template <int N> int Ticket<N>::i = ticks++; int third_ticket() { return ticket<3>; } Ticket<5> fifth; Ticket<6> sixth;
 // An instance of a static member is weak also if something uses it before the definition.
 template <class T> struct Late { static int used, instantiated; };
 extern template struct Late<long>;
@@ -69,6 +71,7 @@ int main() {
 #endif
   static Fields local_fields = {6, (long)&object}; printf("%d %d %d %d\n", fields.low == (signed char)(long)&object, int(fields.high), field_array[1].high == (long)&object, local_fields.high == (long)&object);
   printf("%d %d %d %d %d\n", chain<3>, Chain<2>::i, chain<4>, of_fixed<3>, from_chain);
+  printf("%d %d %d %d %d %d\n", ticket<1>, ticket<2>, third_ticket(), ticket<4>, Ticket<6>::i, Ticket<5>::i);
   printf("%d %d %d %d %d %d %d %d\n", q.i, converted_q.i, in_member.q.i, in_both.q.i, in_function(), in_function(), Y::X::z.i, Y::many[1].i + Y::zero);
   printf("\nmain %d %d %d %d %d %d %ld %s\n", number, constant, *pointer, ref, copied, small, converted, text); printf("%s %s %s %d %d\n", kept.name, internal.name, moved.name, shared_number, shared_constant);
   { Pair local = {T("one"), T("two")}; static Pair fixed{T("five"), first}; T t[2] = {T("six"), "seven"}; printf("%s %s %s %s\n", local.b.name, pair.b.name, two[1].a.name, fixed.a.name); const T constant("constant"); }
