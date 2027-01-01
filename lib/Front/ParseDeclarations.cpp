@@ -885,6 +885,11 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
         for (const Token *p = t; !p->is(Tok::Semi) && !p->is(Tok::LBrace) && !p->is(Tok::Equal) && !p->is(Tok::Comma) &&
                                  !p->is(Tok::Eof) && !p->is(Tok::RParen) && !p->is(Tok::RBrace) && !p->is(Tok::Colon);
              p = after(p)) {
+          // Nor does the symbol of "operator=(auto)" or "operator,(auto)".
+          if (p->is(Tok::Operator) && !p[1].is(Tok::LParen)) {
+            ++p;
+            continue;
+          }
           // The comma in A<T, U>::f(auto) ends no declarator.
           if (p->is(Tok::Less) && p != t && p[-1].is(Tok::Identifier))
             if (const Token *const behind = afterArgs(p))

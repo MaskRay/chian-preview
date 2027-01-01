@@ -3884,6 +3884,24 @@ template <class T> int h(T, N<sizeof(T) + sizeof("a\0c") + 1>) { return 5; }
 template <class T> int h(T, N<sizeof(T) + sizeof("a\0b")>) { return 4; }
 int t() { return g('1', N<'1' + 'b'>()) != 1 || h('1', N<5>()) != 4 || h('1', N<6>()) != 5; }
 } // namespace literals_in_signatures
+namespace operators_with_auto_parameters {
+struct S {
+  constexpr int operator=(auto x) const { return x(); }
+  constexpr int operator+=(auto x) { return x + 1; }
+  constexpr int operator,(auto x) const { return x + 2; }
+};
+struct T {
+  int operator=(auto x);
+};
+int T::operator=(auto x) { return x + 3; }
+constexpr int operator|=(S, auto x) { return x + 4; }
+int t() {
+  S s;
+  T u;
+  return (s = [] { return 1; }) + (s += 1) + (s, 1) + (u = 1) + (s |= 1) - 1 - 2 - 3 - 4 - 5;
+}
+} // namespace operators_with_auto_parameters
+
 int main() {
   int fails = 0;
 #define RUN(x)                                                                                                         \
@@ -4125,5 +4143,6 @@ int main() {
   RUN(lists_as_template_arguments);
   RUN(operands_of_decltype);
   RUN(literals_in_signatures);
+  RUN(operators_with_auto_parameters);
   return fails;
 }
