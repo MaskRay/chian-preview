@@ -30,3 +30,20 @@ static_assert(__is_aggregate(A1), "a1"); static_assert(__is_aggregate(A2), "a2")
 struct E1 {}; struct E2 {}; struct S1 { [[no_unique_address]] E1 e; }; struct S2 : S1 { [[no_unique_address]] E2 e; }; struct S3 : S1 {}; struct S4 : S3 { int i; }; static_assert(__is_standard_layout(S1), "s1"); static_assert(!__is_standard_layout(S2), "s2"); static_assert(__is_standard_layout(S3), "s3"); static_assert(!__is_standard_layout(S4), "s4");
 NO((s<D &, B &>)); NO((s<D &&, B>)); struct Q : B {}; YES((s<Q *, B *>)); YES((s<Q &, B &>)); static_assert(sizeof((D *)(B *)0) == 8, ""); extern Abs &rr; static_assert(noexcept(typeid(rr)), "typeid ref");
 DD *pd = new DD(); struct P0 { ~P0() = delete; int x; }; P0 *pp = new P0{3}; 
+
+// (A()) is a value in front of an operator that is never unary, not the type of a function.
+namespace values_in_parentheses {
+struct A {
+  int d;
+  int operator->*(int A::*);
+  A &operator+=(int);
+  A &operator>>=(int);
+};
+int a = (A()).*&A::d, b = (A())->*&A::d;
+void f() {
+  (A()) += 1;
+  (A()) >>= 1;
+}
+template <class T> int g() { return (T()).*&T::d; }
+int c = g<A>();
+} // namespace values_in_parentheses

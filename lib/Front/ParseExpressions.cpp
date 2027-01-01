@@ -460,13 +460,15 @@ ExprTree *Parser::parseCast() {
     case Tok::Question:
     case Tok::Dot:
     case Tok::Arrow:
-    case Tok::Equal:
+    case Tok::DotStar:
+    case Tok::ArrowStar:
     case Tok::EqualEqual:
     case Tok::ExclaimEqual:
     case Tok::Less:
     case Tok::Greater:
     case Tok::LessEqual:
     case Tok::GreaterEqual:
+    case Tok::Spaceship:
     case Tok::PipePipe:
     case Tok::Pipe:
     case Tok::Slash:
@@ -479,6 +481,8 @@ ExprTree *Parser::parseCast() {
     case Tok::Eof:
       return parseUnary();
     default:
+      if (isAssignment(follows->kind))
+        return parseUnary();
       break;
     }
   }
