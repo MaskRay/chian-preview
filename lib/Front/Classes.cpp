@@ -307,6 +307,9 @@ void Classes::finishDefaulted(const Cx &cx, Function &f) {
   // Whether a constructor of `r` is deleted for the destructor of a part. As in clang, a deleted destructor of a union
   // member does not count if a member has a default initializer.
   auto lacks_destructor = [&](const Record &m, const Field *field) {
+    // Nothing calls the destructor of an anonymous union. Its constructors look at those of the variant members.
+    if (field && field->is_anonymous && m.is_union)
+      return false;
     if (!m.destructor || m.destructor->is_deleted)
       return kind != SpecialMember::DefaultConstructor || !r.is_union || !r.has_field_initializer;
     return !isAccessibleFrom(*m.destructor, r, field);

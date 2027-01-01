@@ -1612,6 +1612,44 @@ struct D : B {
 int t() { return D()(0) * 10 + D()(0, 0); }
 } // namespace hidden_call_operators
 
+// An anonymous union with a member that has a destructor does not delete the constructors of its class, although its
+// own destructor, which nothing calls, is deleted.
+namespace anonymous_unions_with_destructors {
+struct M {
+  int v;
+  ~M() {}
+};
+struct Made {
+  M m;
+};
+struct Plain {
+  union { M m; int i; };
+  int k = 1;
+  ~Plain() {}
+};
+struct Initialized {
+  union { M m{7}; int i; };
+  ~Initialized() {}
+};
+struct Nested {
+  union { Made s; int i = 2; };
+  ~Nested() {}
+};
+union InUnion {
+  union { M m{7}; int i; };
+  ~InUnion() {}
+};
+int t() {
+  Plain a;
+  a.i = 30;
+  Plain b = a, c = static_cast<Plain &&>(a);
+  Initialized d, e = d;
+  Nested n;
+  InUnion u;
+  return b.i + c.i + b.k + e.m.v + n.i + u.m.v;
+}
+}
+
 int main() {
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
@@ -1672,5 +1710,6 @@ int main() {
   CHECK(global_scope_in_signatures::t() == 214);
   CHECK(constructors_through_typedefs::t() == 305);
   CHECK(hidden_call_operators::t() == 32);
+  CHECK(anonymous_unions_with_destructors::t() == 77);
   return fails;
 }
