@@ -517,7 +517,7 @@ NodeId Initialization::copyClass(const Cx &cx, QualType type, NodeId e, SourceLo
   if (n.type->record == &r && !r.has_user_constructor && r.is_trivially_copyable && r.is_passed_as_bytes) {
     const SpecialMember kind = n.isXValue() ? SpecialMember::MoveConstructor : SpecialMember::CopyConstructor;
     const Function *f = u.classes.selectSpecial(cx, r, kind, n.type.isConst());
-    if (f && f->is_trivial && !n.type.isVolatile()) {
+    if (f && f->is_trivial && !f->is_deleted && !n.type.isVolatile()) {
       u.operators.noteDropped(cx, *f, loc);
       return u.nodes.add(cx, NodeKind::Load, type.unqualified(), loc, e);
     }

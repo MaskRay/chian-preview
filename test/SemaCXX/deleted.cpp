@@ -71,6 +71,15 @@ struct T {
   A a;
   T() {} // expected-error {{call to deleted constructor of 'A'}}
 };
+// The copy constructor of a class with an rvalue reference is trivial but deleted, and its move constructor is not.
+struct RValue { int &&r; };
+RValue copy(RValue &v, RValue &&w) {
+  RValue moved(static_cast<RValue &&>(v)), list{static_cast<RValue &&>(w)};
+  RValue a = v; // expected-error {{call to implicitly-deleted copy constructor of 'RValue'}}
+  RValue b{w}; // expected-error {{call to implicitly-deleted copy constructor of 'RValue'}}
+  auto c = [v] {}; // expected-error {{call to implicitly-deleted copy constructor of 'RValue'}}
+  return v; // expected-error {{call to implicitly-deleted copy constructor of 'RValue'}}
+}
 void sd1() = delete, sd2(); // expected-error {{'= delete' is a function definition and must occur in a standalone declaration}}
 void sd3(), sd4() = delete; // expected-error {{'= delete' is a function definition and must occur in a standalone declaration}}
 struct StandaloneDefault {
