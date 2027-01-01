@@ -20,6 +20,7 @@ struct ConstantObject {
   // Heap: from new[], and from std::allocator.
   bool is_array = false, is_raw = false;
   uint64_t size = 0;
+  // Null for Foreign, and for a variable that was not evaluated.
   uint8_t *bytes = nullptr;
   // 1 for each byte that has a value.
   uint8_t *is_set = nullptr;
@@ -45,6 +46,8 @@ struct ConstantObject {
   QualType mutable_in;
 
   explicit ConstantObject(Kind kind, uint64_t size = 0);
+  // Makes `bytes` and `is_set` for `size`.
+  void allocate();
   // The first relocation at or after the offset.
   std::vector<Relocation>::iterator firstFrom(uint64_t offset);
   std::vector<ActiveMember>::iterator firstActiveFrom(uint64_t offset);
@@ -268,7 +271,11 @@ public:
   ConstantObject *evaluateVariable(const Variable &v);
   // The value of a variable that is a constant, or null.
   ConstantObject *constantVariable(const Variable &v);
+  // Of a variable that the evaluation did not create. It has no bytes until its initializer is evaluated, so that the
+  // address of a large one costs nothing.
   ConstantObject &variableObject(const Variable &v);
+  // Gives the object of a variable its bytes. Fails if it is too large.
+  bool beginEvaluation(ConstantObject &o, SourceLoc loc);
   // The value at a place that has one. For what uses the results.
   bool read(ConstantObject &o, uint64_t offset, QualType type, ConstantValue &out);
   bool readObject(const Place &p, QualType type, ConstantValue &out);

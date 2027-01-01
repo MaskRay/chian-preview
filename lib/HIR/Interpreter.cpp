@@ -40,10 +40,13 @@ bool Interpreter::step(SourceLoc loc) {
 //===----------------------------------------------------------------------===//
 
 ConstantObject::ConstantObject(Kind kind, uint64_t size) : kind(kind), size(size) {
-  if (size) {
-    storage = std::make_unique<uint8_t[]>(2 * size);
-    bytes = storage.get(), is_set = bytes + size;
-  }
+  if (size)
+    allocate();
+}
+
+void ConstantObject::allocate() {
+  storage = std::make_unique<uint8_t[]>(2 * size);
+  bytes = storage.get(), is_set = bytes + size;
 }
 
 std::vector<ConstantObject::Relocation>::iterator ConstantObject::firstFrom(uint64_t offset) {
@@ -122,12 +125,25 @@ ConstantObject &Interpreter::stringObject(const StringLiteral &s) {
 ConstantObject &Interpreter::variableObject(const Variable &v) {
   std::unique_ptr<ConstantObject> &o = shared[&v];
   if (!o) {
-    const uint64_t size = isComplete(v.type) && !isVariable(v.type) ? std::max(sizeOf(v.type), v.flexible_end()) : 0;
-    o = std::make_unique<ConstantObject>(ConstantObject::Variable, std::min(size, max_object));
+    o = std::make_unique<ConstantObject>(ConstantObject::Variable);
     o->is_own = false, o->decl = &v, o->type = o->mutable_in = v.type;
     o->state = ConstantObject::Unknown;
   }
+  // The type may be completed after something names the variable.
+  if (!o->size && isComplete(v.type) && !isVariable(v.type))
+    o->size = std::max(sizeOf(v.type), v.flexible_end());
   return *o;
+}
+
+bool Interpreter::beginEvaluation(ConstantObject &o, SourceLoc loc) {
+  if (o.size > max_object) {
+    o.state = ConstantObject::Failed;
+    return fail(loc, "an object is too large");
+  }
+  if (!o.bytes)
+    o.allocate();
+  o.state = ConstantObject::Evaluating;
+  return true;
 }
 
 uint64_t Interpreter::sizeOfForeign(QualType type) const {
@@ -674,26 +690,23 @@ ConstantObject *Interpreter::constantVariable(const Variable &v) {
 }
 
 ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
-  // A type that was not complete when something named the variable.
-  if (ConstantObject &o = variableObject(v); !o.size && isComplete(v.type) && !isVariable(v.type)) {
-    ConstantObject whole(ConstantObject::Variable, std::min(std::max(sizeOf(v.type), v.flexible_end()), max_object));
-    o.size = whole.size, o.bytes = whole.bytes, o.is_set = whole.is_set, o.storage = std::move(whole.storage);
-  }
   ConstantObject &o = variableObject(v);
   if (o.state == ConstantObject::Known)
     return &o;
   if (o.state == ConstantObject::Evaluating)
     return nullptr;
-  if (v.init == NodeId::None || !v.body) {
-    if (!v.is_constexpr)
-      return nullptr;
+  const bool has_init = v.init != NodeId::None && v.body;
+  if (!has_init && !v.is_constexpr)
+    return nullptr;
+  if (!beginEvaluation(o, v.loc))
+    return nullptr;
+  if (!has_init) {
     std::fill_n(o.is_set, o.size, 1);
     o.state = ConstantObject::Known;
     return &o;
   }
   Frame f{*v.body};
   const Evaluation evaluation(*this, f);
-  o.state = ConstantObject::Evaluating;
   bool is_known = initialize({&o, 0}, v.init) && leave(0, v.loc);
   if (is_known && num_heap)
     is_known = fail(v.loc, "allocated memory that is not freed");

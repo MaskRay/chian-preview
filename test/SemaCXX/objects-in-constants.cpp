@@ -172,3 +172,19 @@ struct List { int n; constexpr List(std::initializer_list<Item<int>> l) : n(l.p[
 constexpr List list = {1, 2};
 static_assert(list.n == 722);
 } // namespace growing_body
+
+// The interpreter keeps no bytes for a variable that only an address names.
+namespace large_objects {
+extern char large[3000000000];
+struct S {
+  char a[3000000000];
+  int b;
+};
+extern S s;
+constexpr const char *at(const char *p, long i) { return p + i; }
+constexpr const int *after(const int *p, int i) { return p + i; }
+static_assert(at(large, 3000000000) - at(large, 1) == 2999999999);
+constexpr const char *outside = at(large, 3000000001); // expected-error {{must be initialized by a constant expression}}
+constexpr const int *end = after(&s.b, 1);
+constexpr const int *behind = after(&s.b, 2); // expected-error {{must be initialized by a constant expression}}
+} // namespace large_objects

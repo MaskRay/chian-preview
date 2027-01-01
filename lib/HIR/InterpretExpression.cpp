@@ -100,7 +100,8 @@ bool Interpreter::temporaryObject(const Node &n, Place &out) {
     out = {&o, 0};
     if (o.state != ConstantObject::Unknown)
       return o.state != ConstantObject::Failed || fail(n.loc, "a temporary that is no constant");
-    o.state = ConstantObject::Evaluating;
+    if (!beginEvaluation(o, n.loc))
+      return false;
     const bool is_known = initialize(out, n.a);
     o.state = is_known ? ConstantObject::Known : ConstantObject::Failed;
     return is_known;
