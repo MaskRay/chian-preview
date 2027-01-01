@@ -49,6 +49,7 @@ TypeId Lowering::integerType(unsigned bits) {
     return i128;
   default:
     // An argument or result of 3, 5, 6 or 7 bytes that is passed in a register.
+    assert(bits < 64 && "wider integers are of TypeKind::WideInt");
     return m.getIntType(bits);
   }
 }
