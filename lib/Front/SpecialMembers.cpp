@@ -706,12 +706,11 @@ bool Classes::compareMembers(const Cx &outer, Fn &f, SmallVector<NodeId> &statem
     return !cx.failed();
   };
   if (f.op != Tok::EqualEqual && f.op != Tok::Spaceship) {
-    // By way of == or <=>.
-    const NodeId x = a(), y = b();
-    if (f.op == Tok::ExclaimEqual)
-      return add_result(u.operators.unaryCXX(cx, Tok::Exclaim, compare(Tok::EqualEqual, x, y), loc));
-    const NodeId order = compare(Tok::Spaceship, x, y);
-    return order != Bad && add_result(compare(f.op, order, zero()));
+    // [class.compare.secondary]: it is deleted unless "x < y" chooses a rewritten candidate, as (x <=> y) < 0.
+    NodeId args[] = {a(), b()};
+    bool is_rewritten = false;
+    const NodeId value = u.overloading.overloadedOperator(cx, f.op, args, loc, false, true, &is_rewritten);
+    return is_rewritten ? add_result(value) : !cx.failed() && cx.failTo(loc, "no rewritten operator to compare with");
   }
   // Each pair of parts, elements of arrays one by one.
   std::vector<std::pair<NodeId, NodeId>> parts;

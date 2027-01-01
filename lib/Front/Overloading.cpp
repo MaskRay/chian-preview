@@ -2114,6 +2114,9 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       }
     }
   }
+  // [class.compare.default]: the comparison whose body is made is no candidate.
+  if (const Fn *const own = cx.state ? cx.state->function : nullptr; own && own->is_defaulted)
+    erase_if(candidates, [&](const Candidate &c) { return &as<Fn>(c.function)->entity() == &own->entity(); });
   if (cx.failed())
     return Bad;
   const bool has_builtin = op != Tok::LParen && op != Tok::CoAwait && op != Tok::Arrow && op != Tok::Comma &&

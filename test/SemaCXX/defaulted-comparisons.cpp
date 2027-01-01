@@ -24,3 +24,24 @@ struct ByValue {
   int a;
   friend bool operator==(ByValue, ByValue) = default;
 };
+
+// A defaulted secondary comparison is deleted unless it is rewritten.
+namespace defaulted_secondary {
+struct Hidden {
+  int operator<=>(const Hidden &) const;
+  friend bool operator>(const Hidden &, const Hidden &);
+  bool operator>(const Hidden &) const = default;
+  bool operator<(const Hidden &) const = default;
+};
+bool hidden(const Hidden &a) {
+  return a.operator<(a) && a.operator>(a); // expected-error {{delete}}
+}
+struct Compared {
+  operator bool() const;
+  int operator<=>(const Compared &) const;
+  bool operator==(const Compared &) const;
+  bool operator>(const Compared &) const = default;
+  bool operator!=(const Compared &) const = default;
+};
+bool compared(const Compared &a) { return a > a && a != a; }
+} // namespace defaulted_secondary
