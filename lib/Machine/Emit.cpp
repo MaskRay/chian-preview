@@ -514,7 +514,7 @@ void Emitter::mergeTails() {
   out.events.shrink(num_events);
 }
 
-// Adds an OtherLoc to each unit that mergeTails() shares between code of different locations.
+// Adds an OtherLoc to the code that mergeTails() shares between tails of different locations.
 void Emitter::mergeTailLocs() {
   auto loc_at = [&](uint32_t offset) {
     for (const CodeEvent *x = firstAt(out.events, offset + 1); x != out.events.begin();)
@@ -522,20 +522,28 @@ void Emitter::mergeTailLocs() {
         return x->value;
     return 0;
   };
+  // Returns where the last `n` units of `t` start, and for 0 where its jump is.
+  auto start = [&](const Tail &t, uint32_t n) { return n ? units[t.end_unit - n] : t.end; };
   std::vector<CodeEvent> added;
-  for (const Tail &t : tails)
-    for (uint32_t n = 1; t.host && n <= t.num_shared; ++n) {
+  auto share = [&](uint32_t begin, uint32_t end, uint32_t other) {
+    const int32_t loc = loc_at(begin), other_loc = loc_at(other);
+    if (loc && other_loc && loc != other_loc)
+      added.insert(added.end(), {{begin, CodeEvent::Loc, 0, loc},
+                                 {begin, CodeEvent::OtherLoc, 0, other_loc},
+                                 {end, CodeEvent::Loc, 0, loc_at(end)}});
+  };
+  for (const Tail &t : tails) {
+    const Tail *host = t.host;
+    for (uint32_t n = t.num_shared; n; --n) {
       // A host can share its own end with another one.
-      const Tail *host = t.host;
-      while (host->host && n <= host->num_shared)
+      while (n <= host->num_shared)
         host = host->host;
-      const uint32_t i = host->end_unit - n, begin = units[i], end = n == 1 ? host->end : units[i + 1];
-      const int32_t host_loc = loc_at(begin), other_loc = loc_at(units[t.end_unit - n]);
-      if (host_loc && other_loc && host_loc != other_loc)
-        added.insert(added.end(), {{begin, CodeEvent::Loc, 0, host_loc},
-                                   {begin, CodeEvent::OtherLoc, 0, other_loc},
-                                   {end, CodeEvent::Loc, 0, loc_at(end)}});
+      share(start(*host, n), start(*host, n - 1), start(t, n));
+      // The jump of the host is behind its last unit, in place of what it shares itself.
+      if (n == host->num_shared + 1 && host->branch != ~0u)
+        share(start(*host, n - 1), host->end + 1, start(t, n - 1));
     }
+  }
   for (const CodeEvent &x : added)
     out.events.push(x);
   std::stable_sort(out.events.begin(), out.events.end(), [](const CodeEvent &a, const CodeEvent &b) {

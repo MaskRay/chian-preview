@@ -438,7 +438,9 @@ void splitCriticalEdges(MIFunction &f, const OperationName &jump) {
         critical.push_back(edge);
     for (BlockEdge *edge : critical) {
       Block &fresh = splitEdge(f, *edge);
-      insertAtEnd(fresh, f.createOperation(jump));
+      Operation &op = f.createOperation(jump);
+      op.loc = b->getTerminator()->loc;
+      insertAtEnd(fresh, op);
     }
   }
   sortIncomingEdges(f);
