@@ -421,8 +421,13 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
       from = a->decl, args = a->args;
     if (!from)
       return false;
-    if (tmpl.template_kind != Template::Param)
-      return from == p->decl && matchList(p->args, args, &tmpl);
+    if (tmpl.template_kind != Template::Param) {
+      // The values in it have the types of their parameters, also where those of a specialization are converted.
+      const bool outer = std::exchange(converts_values, false);
+      const bool result = from == p->decl && matchList(p->args, args, &tmpl);
+      converts_values = outer;
+      return result;
+    }
     Tmpl &other = u->templates.templateOf(*from);
     TemplateArg t = TemplateArg::ofTemplate(from);
     t.value = other.template_kind == Template::Param;

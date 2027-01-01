@@ -117,6 +117,7 @@ template <unsigned long N> void take(Value<N>) {}
 template <class T> struct Which { static const int v = 0; };
 template <int N> struct Which<Value<N>> { static const int v = 3; };
 template <auto N> struct Which<Value<N>> { static const int v = 4; };
-void run() { take(Value<2ul>()); printf("%d %d\n", Name<char[3]>::v, Which<Value<3>>::v); }
+// "int N" takes no unsigned long from Value<auto>.
+void run() { take(Value<2ul>()); printf("%d %d %d\n", Name<char[3]>::v, Which<Value<3>>::v, Which<Value<3ul>>::v); }
 }
 int main() { printf("%d\n", c1::run()); references::run(); bound_types::run(); }

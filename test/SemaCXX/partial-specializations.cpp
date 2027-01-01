@@ -267,3 +267,14 @@ template <class... T> struct C;
 template <class T> struct C<T> {};
 template <class T, class... U> struct C<T, U...> {};
 } // namespace packs_for_one_parameter
+
+// [temp.deduct.type]/20: "size_t N" is not deduced from the "int" of array. clang deduces it in a class template, so it
+// does not see this.
+#ifdef __lamvil__
+namespace other_value_types {
+template <class, int> struct array;
+template <class T> struct size {};
+template <class T, decltype(sizeof 0) N> struct size<array<T, N>> { static const int value = N; };
+int n = size<array<int, 3>>::value; // expected-error {{no member named 'value' in 'other_value_types::size<other_value_types::array<int, 3>>'}}
+} // namespace other_value_types
+#endif
