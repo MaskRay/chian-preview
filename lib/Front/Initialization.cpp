@@ -7,13 +7,19 @@ namespace lamvil::front {
 // Lists in braces
 //===----------------------------------------------------------------------===//
 
-NodeId Initialization::bracedList(const Cx &cx, std::span<const NodeId> items, SourceLoc loc) {
+NodeId Initialization::bracedList(const Cx &cx, std::span<const NodeId> items, SourceLoc loc, SourceLoc end) {
   if (std::ranges::find(items, Bad) != items.end())
     return Bad;
   const uint32_t first = cx.body().lists.extend(items.size());
   std::copy(items.begin(), items.end(), cx.body().lists.begin() + first);
   return u.nodes.add(cx, NodeKind::BracedList, u.types.get(TypeKind::BracedList), loc, NodeId::None, NodeId(first),
-                     NodeId(items.size()));
+                     NodeId(items.size()), NodeId(end));
+}
+
+// Returns the location of the closing brace of `list`, or `loc` if it has none.
+static SourceLoc endOf(const Cx &cx, NodeId list, SourceLoc loc) {
+  const Node &n = cx.node(list);
+  return n.is(NodeKind::BracedList) && uint32_t(n.d) ? SourceLoc(n.d) : loc;
 }
 
 NodeId Initialization::designator(const Cx &cx, Identifier *name, NodeId value, SourceLoc loc) {
@@ -1081,6 +1087,7 @@ NodeId Initialization::initializeArray(const Cx &cx, QualType &type, NodeId e, S
     return u.nodes.add(cx, NodeKind::InitList, type.unqualified(), loc, NodeId::None, NodeId(cx.body().inits.size()),
                        NodeId(0));
   AggregateState s;
+  s.end = endOf(cx, e, loc);
   s.is_braced = s.checks_narrowing = is_braced;
   size_t index = 0;
   std::span<const NodeId> parts = items;
@@ -1367,7 +1374,7 @@ void Initialization::aggregatePart(const Cx &cx, AggregateState &s, QualType typ
       index = end;
     } else {
       // A list of its own: the whole object is destroyed if a later part throws.
-      AggregateState part{.type = u.types.unqualified(type), .checks_narrowing = s.checks_narrowing};
+      AggregateState part{.type = u.types.unqualified(type), .end = s.end, .checks_narrowing = s.checks_narrowing};
       aggregateElements(cx, part, type, 0, items, index, /*has_braces=*/false, loc);
       if (!cx.failed())
         addEntry(cx, s, offset, nullptr,
@@ -1413,7 +1420,7 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       const QualType last = elementOf(element);
       if (i == end || !(last->isRecord() || hasMemberPointer(last) || last->isReference()))
         return;
-      NodeId value = initializeRest(cx, element, s.is_braced, loc);
+      NodeId value = initializeRest(cx, element, s.is_braced, s.end);
       if (value == Bad || (cx.node(value).is(NodeKind::InitList) && !uint32_t(cx.node(value).c)))
         return;
       s.entries.push_back(
@@ -1472,7 +1479,7 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
       else if (index != items.size() && !item.is(NodeKind::Designator))
         aggregatePart(cx, s, b.record->type, offset + b.offset, nullptr, items, index, loc);
       else
-        addEntry(cx, s, offset + b.offset, nullptr, initializeRest(cx, b.record->type, s.is_braced, loc));
+        addEntry(cx, s, offset + b.offset, nullptr, initializeRest(cx, b.record->type, s.is_braced, s.end));
       if (cx.failed())
         return;
     }
@@ -1524,19 +1531,19 @@ void Initialization::aggregateElements(const Cx &cx, AggregateState &s, QualType
     if (r.is_union) {
       // The default value of a member, if nothing else is given.
       if (Classes::hasInitializer(*f) && index == items.size() && !has_value) {
-        addEntry(cx, s, at_offset, bits, memberOfAggregate(cx, s, *f, loc));
+        addEntry(cx, s, at_offset, bits, memberOfAggregate(cx, s, *f, s.end));
         set_member(*f);
         has_value = true;
       }
       continue;
     }
     if (Classes::hasInitializer(*f))
-      addEntry(cx, s, at_offset, bits, memberOfAggregate(cx, s, *f, loc));
+      addEntry(cx, s, at_offset, bits, memberOfAggregate(cx, s, *f, s.end));
     else if (f->type->isReference())
       cx.fail(loc, "reference member of type '" + u.print(f->type) + "' uninitialized");
     else if (!f->type->isArray() || !f->type->is_unbounded)
       if (f->type->isAggregate() || f->type->isMemberPointer())
-        addEntry(cx, s, at_offset, nullptr, initializeRest(cx, f->type, s.is_braced, loc));
+        addEntry(cx, s, at_offset, nullptr, initializeRest(cx, f->type, s.is_braced, s.end));
   }
   // One item more than the parts in front of it take: it was for this one.
   if (has_braces && index != items.size() && cx.node(items[index]).is(NodeKind::Designator))
@@ -1580,8 +1587,10 @@ NodeId Initialization::initializeRest(const Cx &cx, QualType type, bool is_brace
 }
 
 NodeId Initialization::aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc,
-                                     bool is_braced, bool checks_narrowing, bool is_static_variable, bool is_ranking) {
+                                     SourceLoc end, bool is_braced, bool checks_narrowing, bool is_static_variable,
+                                     bool is_ranking) {
   AggregateState s;
+  s.end = end;
   s.is_static_variable = is_static_variable;
   s.type = u.types.unqualified(type);
   s.is_braced = is_braced, s.checks_narrowing = checks_narrowing;
@@ -1608,7 +1617,7 @@ bool Initialization::canInitializeAggregate(const Cx &cx, QualType type, std::sp
   Attempt attempt(cx);
   attempt.cx.initialized_variable = nullptr;
   attempt.cx.is_ranking_list = true;
-  return aggregateList(attempt.cx, type, items, 0, /*is_braced=*/true, /*checks_narrowing=*/false,
+  return aggregateList(attempt.cx, type, items, 0, 0, /*is_braced=*/true, /*checks_narrowing=*/false,
                        /*is_static_variable=*/false, /*is_ranking=*/true) != Bad &&
          !attempt.failed();
 }
@@ -1690,7 +1699,7 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     if (r.is_aggregate && (!element || items.empty() || cx.node(items[0]).is(NodeKind::Designator))) {
       const auto *v = r.has_flexible_array && is_whole_variable ? as<Variable>(cx.initialized_variable) : nullptr;
       const NodeId value =
-          aggregateList(cx, type, items, loc, /*is_braced=*/true, /*checks_narrowing=*/true,
+          aggregateList(cx, type, items, loc, endOf(cx, list, loc), /*is_braced=*/true, /*checks_narrowing=*/true,
                         /*is_static_variable=*/v && !v->is_local && v->type->isRecord() && v->type->record == &r);
       if (v)
         const_cast<Variable *>(v)->setFlexibleEnd(std::exchange(cx.state->flexible_end, 0), u.arena);
@@ -1939,7 +1948,7 @@ NodeId Initialization::initializeDirect(const Cx &cx, QualType type, std::span<c
       constructorsOf(*type->record, constructors);
       u.overloading.addCandidates(cx, constructors, NodeId::None, args, {}, true, candidates);
       if (candidates.empty() && !cx.failed())
-        return aggregateList(cx, type, args, loc, /*is_braced=*/false, /*checks_narrowing=*/false);
+        return aggregateList(cx, type, args, loc, loc, /*is_braced=*/false, /*checks_narrowing=*/false);
     }
     return constructFrom(cx, type, args, /*with_explicit=*/true, loc, is_base);
   }

@@ -148,6 +148,8 @@ struct Initialization : Part {
     QualType type;
     std::vector<Init> entries = {};
     uint64_t num_elements = 0;
+    // Set by who makes it: where elements without an initializer are initialized, the closing brace if there is one.
+    SourceLoc end = 0;
     // Opaque for its address, if a default initializer uses it.
     NodeId object = NodeId::None;
     bool uses_object = false;
@@ -161,7 +163,7 @@ struct Initialization : Part {
   };
 
   // A list in braces from its elements.
-  NodeId bracedList(const Cx &cx, std::span<const NodeId> items, SourceLoc loc);
+  NodeId bracedList(const Cx &cx, std::span<const NodeId> items, SourceLoc loc, SourceLoc end = 0);
   // .name = value, in such a list; and [first ... last] = value.
   NodeId designator(const Cx &cx, Identifier *name, NodeId value, SourceLoc loc);
   NodeId designator(const Cx &cx, uint32_t first, uint32_t last, NodeId value, SourceLoc loc);
@@ -282,8 +284,8 @@ struct Initialization : Part {
   NodeId failExplicit(const Cx &cx, QualType type, SourceLoc loc);
   // Initializes an element without an initializer of its own: from {} in a braced list, else by value-initialization.
   NodeId initializeRest(const Cx &cx, QualType type, bool is_braced, SourceLoc loc);
-  NodeId aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc, bool is_braced,
-                       bool checks_narrowing, bool is_static_variable = false, bool is_ranking = false);
+  NodeId aggregateList(const Cx &cx, QualType type, std::span<const NodeId> items, SourceLoc loc, SourceLoc end,
+                       bool is_braced, bool checks_narrowing, bool is_static_variable = false, bool is_ranking = false);
   // Whether a list may initialize an aggregate, for overload resolution.
   bool canInitializeAggregate(const Cx &cx, QualType type, std::span<const NodeId> items);
   // The object of a std::initializer_list, which refers to an array.

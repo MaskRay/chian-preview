@@ -97,7 +97,7 @@ enum class NodeKind : uint8_t {
   // decl: the first declaration of the name, a: the object it is a member of, or None, b: the number of the
   // set in the front end. extra: OverloadFlags.
   OverloadSet,
-  // b, c: the values in Body::lists.
+  // b, c: the values in Body::lists. d: the location of the closing brace, or 0 if the source has none.
   BracedList,
   // In a BracedList: a: the value, name: the field; see Initialization::DesignatorKind for others.
   Designator,

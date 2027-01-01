@@ -161,7 +161,9 @@ NodeId Expressions::check(const Cx &cx, const ExprTree &e) {
     SmallVector<NodeId> args;
     if (callee == Bad || !checkList(cx, e.list(), args))
       return Bad;
-    const SourceLoc callee_loc = cx.locOf(callee);
+    // A call is where its callee begins, but that of a member is at the name of the member.
+    const SourceLoc callee_loc =
+        named->kind == ExprKind::Name && cx.base ? cx.base[e.a()->extent.first].loc : cx.locOf(callee);
     return u.operators.callCXX(cx, callee, args, callee_loc ? callee_loc : loc);
   }
   case ExprKind::Subscript: {
@@ -204,7 +206,7 @@ NodeId Expressions::check(const Cx &cx, const ExprTree &e) {
   }
   case ExprKind::BracedList: {
     SmallVector<NodeId> items;
-    return checkList(cx, e.list(), items) ? u.init.bracedList(cx, items, loc) : Bad;
+    return checkList(cx, e.list(), items) ? u.init.bracedList(cx, items, loc, cx.base[e.extent.last].loc) : Bad;
   }
   case ExprKind::Designated: {
     const NodeId value = check(cx, *e.a());

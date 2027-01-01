@@ -59,6 +59,35 @@ int run() {
 }
 } // namespace placement
 
+// A call is where its callee begins, also if the name is qualified or in parentheses. Members without an initializer
+// are initialized at the closing brace.
+namespace lines_and_columns {
+struct Place { int line, column; static Place current(int l = __builtin_LINE(), int c = __builtin_COLUMN()) { return {l, c}; } };
+struct Class { Place p; Class(Place p = Place::current()) : p(p) {} Place get(Place p = Place::current()) { return p; } };
+struct Inner { int i; Place p = lines_and_columns::Place::current(); };
+struct Outer { int i; Inner inner; Place p = Place::current(); Class c; };
+void show(Place p) { printf("%d:%d ", p.line, p.column); }
+void run() {
+  show(Place::current()), show(lines_and_columns::
+      Place::current()), show((Place::current)()), show(Class()
+      .get());
+  Outer a{
+      1,
+      {
+          2,
+      },
+  };
+  show(a.inner.p), show(a.p), show(a.c.p);
+  Inner b[2] = {
+      {1},
+  }, c{}, d{.i =
+      2
+  };
+  show(b[0].p), show(b[1].p), show(c.p), show(d.p);
+  printf("\n");
+}
+} // namespace lines_and_columns
+
 // __func__ is the function whose body it is in, not one that is declared there or that uses a default argument.
 namespace names {
 #define SHOW(x) printf("%s ", x)
@@ -100,6 +129,7 @@ void run() {
 
 int main() {
   names::run();
+  lines_and_columns::run();
   printf("places %d\n", places::run());
   printf("attributes %d\n", attributes::run());
   printf("placement %d\n", placement::run());
