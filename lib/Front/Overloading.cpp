@@ -459,7 +459,7 @@ StandardConversion Overloading::standardConversion(const Cx &cx, NodeId e, QualT
       return c;
     const QualType a = from.element(), b = to.element();
     if (isSimilar(a, b)) {
-      // As in C++98: a string literal can still become a "char *".
+      // An extension, see compareCandidates(): a string literal can still become a "char *", as in C++98.
       c.is_deprecated = n.is(NodeKind::String) && !topQuals(b) &&
                         (b->kind == TypeKind::Char || b->kind == TypeKind::WChar) &&
                         !cx.body().strings[uint32_t(n.a)].is_utf8;
@@ -734,6 +734,7 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
     result.standard = best->result;
     if (!result.standard)
       result.standard = {.rank = StandardConversion::Exact, .from = to, .to = to};
+    result.standard.is_deprecated = best->conversions.size() == 1 && best->conversions[0].standard.is_deprecated;
   }
   return result;
 }
@@ -1155,9 +1156,11 @@ static bool areReversed(const Candidate &a, const Candidate &b) {
 
 int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   auto is_static = [](const Function &f) { return f.is_static_member && !f.hasExplicitObject(); };
-  bool is_better = false, is_worse = false;
+  bool is_better = false, is_worse = false, is_deprecated = false, is_other_deprecated = false;
   const size_t count = std::min(a.conversions.size(), b.conversions.size());
   for (size_t i = 0; i != count; ++i) {
+    is_deprecated |= a.conversions[i].standard.is_deprecated;
+    is_other_deprecated |= b.conversions[i].standard.is_deprecated;
     // The object of a static function does not count.
     if (i == 0 && a.function && b.function && a.function->parent && b.function->parent &&
         (is_static(*a.function) || is_static(*b.function)) &&
@@ -1166,6 +1169,9 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
     const int c = compareConversions(a.conversions[i], b.conversions[i]);
     is_better |= c > 0, is_worse |= c < 0;
   }
+  // A function that takes a string literal as "char *" is not viable since C++11, and only called if no other one is.
+  if (is_deprecated != is_other_deprecated)
+    return is_other_deprecated ? 1 : -1;
   if (is_better != is_worse)
     return is_better ? 1 : -1;
   // `a == b` with a member `bool operator==(const A &)` that is not const is ambiguous with its reversed form in C++20.

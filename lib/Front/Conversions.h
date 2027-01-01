@@ -12,7 +12,8 @@ struct StandardConversion {
   bool is_reference = false, is_rvalue_reference = false, binds_rvalue = false, binds_function = false;
   // The object of a member function without & or &&: it may be both.
   bool is_plain_object = false;
-  // From a string literal to a pointer that is not const.
+  // From a string literal to a pointer that is not const. Also set if the constructor of a user-defined conversion takes
+  // the literal like this.
   bool is_deprecated = false;
   // Of an enumeration with a fixed type: to that type, not to what it is promoted to.
   bool is_to_underlying = false;
