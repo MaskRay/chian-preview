@@ -1791,7 +1791,16 @@ static_assert(sizeof(int([3])) == 3 * sizeof(int), "");
 int value = 3, from_cast((value)), cast = int((value));
 }
 
+namespace compound_literals {
+template <class T, class U> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+struct P { int a; };
+static_assert(same<decltype((P){1}), P> && same<decltype(((int){1})), int>);
+int t() { return (P){3}.a + (int){4}; }
+}
+
 int main() {
+  CHECK(compound_literals::t() == 7);
   CHECK(abstract_declarators::from_cast == 3 && abstract_declarators::cast == 3);
   CHECK(constructors_that_ask_for_conversions::t() == 12);
   CHECK(bound_of_outer_member::C().f() == 8 && bound_of_outer_member::C().g() == 5);

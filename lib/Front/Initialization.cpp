@@ -108,6 +108,9 @@ NodeId Initialization::objectOf(const Cx &cx, NodeId e, SourceLoc loc) {
 }
 
 NodeId Initialization::literalObject(const Cx &cx, QualType type, NodeId e, SourceLoc loc) {
+  // In C++, a compound literal is a prvalue. An array needs an object, as its elements can be used.
+  if (e != Bad && !cx.node(e).is(NodeKind::String) && (!type->isArray() || cx.is_decltype_operand))
+    return e;
   // (char[4]){"abc"} is no string literal.
   const NodeId object = e != Bad && cx.node(e).is(NodeKind::String) ? materialize(cx, e, loc) : objectOf(cx, e, loc);
   // default_loc: a default argument or initializer of a member is outside of functions, too.
