@@ -15,6 +15,11 @@ int8x16_t load(const void *p) { return __builtin_neon_vld1q_v(p, 50); }
 // CHECK-LABEL: @store(
 // CHECK: store <8 x i8> %{{.*}}, ptr %{{.*}}, align 1
 void store(void *p, int8x8_t v) { __builtin_neon_vst1_v(p, v, 0); }
+// An intrinsic that exists for many types.
+// CHECK-LABEL: @add_product(
+// CHECK: call <4 x float> @llvm.fmuladd.v4f32(<4 x float>
+typedef __attribute__((neon_vector_type(4))) float float32x4_t;
+float32x4_t add_product(float32x4_t a, float32x4_t b, float32x4_t c) { return a * b + c; }
 __attribute__((target("v8.3a,neon"))) int targeted(void) { return 0; }
 // __fp16 is float in arithmetic.
 _Static_assert(sizeof(float16_t) == 2 && sizeof(+(float16_t)0) == 4 && sizeof(float16x4_t) == 8, "");

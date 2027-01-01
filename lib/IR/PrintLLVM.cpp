@@ -276,11 +276,14 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
     if (ch == '_' && !name.starts_with("va_"))
       ch = '.';
   auto suffix = [&](TypeId t) {
+    std::string count;
+    if (const TypeInfo &type = m.types[t]; type.kind == TypeKind::Vector)
+      count = "v" + std::to_string(type.size / m.types[type.element].size), t = type.element;
     const TypeInfo &type = m.types[t];
-    return type.kind == TypeKind::Ptr     ? "p0"
-           : type.kind == TypeKind::X87   ? "f80"
-           : type.kind == TypeKind::Float ? "f" + std::to_string(type.bits)
-                                          : str(t);
+    return count + (type.kind == TypeKind::Ptr     ? "p0"
+                    : type.kind == TypeKind::X87   ? "f80"
+                    : type.kind == TypeKind::Float ? "f" + std::to_string(type.bits)
+                                                   : str(t));
   };
   TypeId first = f[f.operand(op, 0)].type;
   switch (k) {
