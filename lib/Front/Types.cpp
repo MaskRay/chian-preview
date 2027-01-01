@@ -827,6 +827,15 @@ static bool isNeonElement(QualType type, NeonKind neon) {
   }
 }
 
+// Alignments are stored in 32 bits. Returns false after an error.
+static bool checkAlignment(const Cx &cx, uint64_t align, SourceLoc loc) {
+  if (!std::has_single_bit(align))
+    return cx.failTo(loc, "the alignment is not a power of 2");
+  if (align > 1u << 31)
+    return cx.failTo(loc, "the alignment is greater than 2147483648");
+  return true;
+}
+
 // alignas(4), alignas(T), alignas(T...).
 void Types::alignmentOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
   const SourceLoc loc = cx.loc(t.extent);
@@ -859,9 +868,7 @@ void Types::alignmentOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
                                       : !add(cx, e))
       return;
   }
-  if (align && !std::has_single_bit(align))
-    cx.fail(loc, "the alignment is not a power of 2");
-  else
+  if (!align || checkAlignment(cx, align, loc))
     a.align = std::max<uint64_t>(a.align, align);
 }
 
@@ -1017,9 +1024,8 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     } else if (!t.args.empty()) {
       align = number();
     }
-    if (!cx.failed() && (!std::has_single_bit(align) || align > 1u << 28))
-      cx.fail(loc, "the alignment is not a power of 2");
-    a.align = std::max<uint32_t>(a.align, align);
+    if (!cx.failed() && checkAlignment(cx, align, loc))
+      a.align = std::max<uint32_t>(a.align, align);
   } else if (name == "vector_size" || name == "ext_vector_type" || name == "neon_vector_type" ||
              name == "neon_polyvector_type") {
     if (name.starts_with("neon_")) {

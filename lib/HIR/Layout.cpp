@@ -350,14 +350,14 @@ void LayoutBuilder::layOutBitField(Field &f) {
     return;
   }
   uint64_t align_bits = (is_packed || f.is_packed) && f.bit_width ? 1 : 8 * type_align;
-  align_bits = std::max<uint64_t>(align_bits, 8 * f.align);
+  align_bits = std::max<uint64_t>(align_bits, 8ull * f.align);
   // The pragma wins over the attribute "packed".
   if (pack && f.bit_width)
     align_bits = 8 * std::min<uint64_t>(std::max<uint64_t>(type_align, f.align), pack);
   if (!f.bit_width || (!pack && (offset & (align_bits - 1)) + f.bit_width > bits))
     offset = alignTo(offset, align_bits);
   else if (f.align && (!pack || f.align <= pack))
-    offset = alignTo(offset, 8 * f.align);
+    offset = alignTo(offset, 8ull * f.align);
   f.bit_offset = offset;
   f.offset = offset / 8;
   data_size = std::max(r.is_union ? data_size : 0, offset + f.bit_width);
