@@ -1720,14 +1720,18 @@ QualType Nodes::conditionalType(const Cx &cx, NodeId &a, NodeId &b, SourceLoc lo
   } else if (tb->isPointerLike() && isNullConstant(cx, a)) {
     type = tb;
   } else if (ta->isPointer() && tb->isPointer()) {
-    QualType pa = ta.element(), pb = tb.element();
-    unsigned quals = pa.quals() | pb.quals();
+    const QualType pa = ta.element(), pb = tb.element();
+    unsigned quals = elementOf(pa).quals() | elementOf(pb).quals();
     QualType common = u.types.composite(u.types.unqualified(pa), u.types.unqualified(pb));
-    // clang warns about types that do not agree and uses void *.
-    if (!common || pa->isVoid() || pb->isVoid())
+    if (!common) {
+      // clang warns about types that do not agree, or a function and void, and uses void *.
+      if (!(pa->isVoid() && !pb->isFunction()) && !(pb->isVoid() && !pa->isFunction()))
+        quals = 0;
+      // [C17 6.7.3]/9: only the elements of an array are qualified; since C23, also the array.
+      else if (u.options.lang.standard < LangOptions::C23)
+        quals = pa.quals() | pb.quals();
       common = u.types.voidType();
-    if (pa->isArray() || pb->isArray())
-      common = common->isVoid() ? common : pa;
+    }
     type = u.types.pointerTo(u.types.qualified(common, quals));
   } else if (ta->isPointer() && tb->isInteger()) {
     type = ta;

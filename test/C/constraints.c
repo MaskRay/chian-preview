@@ -127,3 +127,17 @@ void discard(struct Incomplete *p, void *q) {
   *p; // expected-error {{incomplete type 'struct Incomplete'}}
   (void)*p; // expected-error {{incomplete type 'struct Incomplete'}}
 }
+
+// The conditional operator has the composite type of two pointers.
+void composite(int n, int (*unknown)[], int (*known)[3], int (*variable)[n], int (*unproto)(), int (*proto)(int *)) {
+  _Static_assert(sizeof *(n ? unknown : known) == 12 && sizeof *(0 ? known : unknown) == 12, "");
+  _Static_assert(_Generic(n ? variable : known, int (*)[3]: 1) && _Generic(n ? unproto : proto, int (*)(int *): 1), "");
+  (void)sizeof *(n ? unknown : variable);
+  (void)sizeof *unknown; // expected-error {{incomplete type 'int[]'}}
+}
+
+// Qualifiers of an array are those of its elements. Types that do not agree give void *.
+void qualifiers(int n, const int (*constant)[3], const int (*unknown)[], void *v, const int *c, long *l) {
+  _Static_assert(_Generic(n ? constant : constant, const int (*)[3]: 1) && _Generic(n ? unknown : constant, const int (*)[3]: 1), "");
+  _Static_assert(_Generic(n ? c : l, void *: 1), "");
+}
