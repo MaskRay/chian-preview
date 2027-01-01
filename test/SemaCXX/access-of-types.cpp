@@ -71,3 +71,17 @@ template <class T> struct B {
 B<int> is_friend;
 B<char> is_none; // expected-note {{in instantiation of}}
 } // namespace friends_among_instances
+
+// The using-declarations hide members of A, which was declared before its definition.
+namespace declared_before {
+struct A;
+struct A { using t = int; using u = int; };
+template <class T> struct B : T {
+private:
+  using typename T::u;
+};
+class C : public A { using A::t; };
+C::t i; // expected-error {{'t' is a private member of}}
+int j = sizeof(B<A>::u); // expected-error {{'u' is a private member of}}
+A::t k;
+} // namespace declared_before
