@@ -41,8 +41,10 @@ public:
   bool matchTypes(std::span<const QualType> p, std::span<const QualType> a);
   // `is_exact`: false where the argument may be converted by adding qualifiers.
   bool match(QualType p, QualType a, bool is_exact = true);
-  // Calls `fn` for `count` elements of the expansion of `pattern`.
-  bool matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn);
+  // Calls `fn` for `count` elements of the expansion of `pattern`. `has_open_end`: the last one is an expansion itself,
+  // of a pack of the other template in the ordering.
+  bool matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn,
+                      bool has_open_end = false);
   // The parameters of the function and the arguments of a call.
   bool matchOperand(QualType p, NodeId e);
   bool matchCall(const Function &f, std::span<const NodeId> args);

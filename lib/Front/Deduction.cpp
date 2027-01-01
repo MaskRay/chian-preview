@@ -134,7 +134,9 @@ bool Deducer::set(unsigned index, const TemplateArg &a) {
   }
   if (slot->kind == TemplateArg::Integer && a.kind == TemplateArg::Integer)
     return slot->value == a.value;
-  return *slot == a;
+  TemplateArg known = *slot, given = a;
+  known.is_expansion = given.is_expansion = false;
+  return known == given;
 }
 
 // All packs of `params` that an expansion of the pattern goes through, also those in arguments of templates.
@@ -163,7 +165,8 @@ static std::vector<unsigned> packsOf(const TemplateArg &pattern, TemplateParams 
   return packs;
 }
 
-bool Deducer::matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn) {
+bool Deducer::matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn,
+                             bool has_open_end) {
   const std::vector<unsigned> packs = packsOf(pattern, params);
   for (unsigned i : packs)
     if ((slots[i].is_pack_known && slots[i].pack.size() != count) || slots[i].num_explicit > count)
@@ -178,6 +181,8 @@ bool Deducer::matchExpansion(const TemplateArg &pattern, size_t count, const std
   for (unsigned i : packs) {
     slots[i].is_pack_known = true;
     slots[i].pack.resize(count);
+    if (has_open_end)
+      slots[i].pack.back().is_expansion = true;
   }
   return is_valid;
 }
@@ -293,7 +298,9 @@ bool Deducer::matchList(std::span<const TemplateArg> pattern, std::span<const Te
   size_t num_done = 0;
   for (const TemplateArg &x : p) {
     if (x.is_expansion)
-      return matchExpansion(x, a.size() - num_done, [&](size_t i) { return matchArg(x, a[num_done + i]); });
+      return matchExpansion(
+          x, a.size() - num_done, [&](size_t i) { return matchArg(x, a[num_done + i]); },
+          is_ordering && num_done != a.size() && a.back().is_expansion);
     if (num_done == a.size() || a[num_done].is_expansion ||
         !(is_same_value(num_done, x, a[num_done]) || matchArg(x, a[num_done])))
       return false;
@@ -317,11 +324,15 @@ bool Deducer::matchTypes(std::span<const QualType> p, std::span<const QualType> 
       if (i + 1 != p.size())
         return true;
       // The const of "const T..." is not part of the function type, but still in that of the pack.
-      return matchExpansion(TemplateArg::ofType(p[i]), a.size() - num_done, [&](size_t k) {
-        const QualType x = a[num_done + k];
-        return match_one(p[i].element().unqualified(),
-                         x->kind == TypeKind::PackExpansion ? x.element().unqualified() : x);
-      });
+      const bool has_open_end = is_ordering && num_done != a.size() && a.back()->kind == TypeKind::PackExpansion;
+      return matchExpansion(
+          TemplateArg::ofType(p[i]), a.size() - num_done,
+          [&](size_t k) {
+            const QualType x = a[num_done + k];
+            return match_one(p[i].element().unqualified(),
+                             x->kind == TypeKind::PackExpansion ? x.element().unqualified() : x);
+          },
+          has_open_end);
     }
     if (num_done == a.size() || a[num_done]->kind == TypeKind::PackExpansion || !match_one(p[i], a[num_done]))
       return false;
@@ -931,7 +942,8 @@ bool Deductions::pattern(Tmpl &partial, std::span<const TemplateArg> args, ArgLi
 
 // For the ordering, where some of `own` are parameters of another partial specialization: whether the arguments behind
 // the name can be `args`. One that only names known parameters has a value: !X<T>::value for T = int. One that names
-// known and open ones is not computed as far as it could be, so that it may be any.
+// known and open ones is not computed as far as it could be, so that it may be any. An expansion and what is behind it
+// are not compared.
 static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg> own,
                              std::span<const TemplateArg> args) {
   Tmpl &primary = u.templates.templateOf(*partial.primary);
@@ -941,8 +953,9 @@ static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg
   ArgList closed(own.begin(), own.end());
   for (TemplateArg &a : closed)
     if (a.isDependent() && a.kind != TemplateArg::Template)
-      a = a.kind == TemplateArg::Type ? TemplateArg::ofType(u.types.voidType())
-                                      : TemplateArg::ofInteger(u.types.intType(), 0);
+      a = a.kind == TemplateArg::Type   ? TemplateArg::ofType(u.types.voidType())
+          : a.kind == TemplateArg::Pack ? u.templates.packOf({})
+                                        : TemplateArg::ofInteger(u.types.intType(), 0);
   Errors quiet(u);
   Cx start, open, known;
   start.errors = &quiet;
@@ -952,8 +965,11 @@ static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg
   ArgList given, all, flat_all, flat_args;
   std::vector<bool> may_differ;
   for (const ArgTree &tree : trees) {
-    if (tree.is_expansion)
-      return true;
+    if (tree.is_expansion) {
+      if (!u.templates.argsOf(open, trees.subspan(may_differ.size()), given, &primary))
+        return false;
+      break;
+    }
     bool names_open = false, names_known = false;
     NameWalker walker;
     walker.name = [&](const NameTree &n) {
@@ -973,9 +989,9 @@ static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg
     return false;
   const std::span<const TemplateArg> p = flattened(all, flat_all), a = flattened(args, flat_args);
   for (size_t i = 0; i != std::min(p.size(), a.size()); ++i)
-    if (!isSameTarget(p[i], a[i]) && i < trees.size() && !may_differ[i])
+    if (i < may_differ.size() && !isSameTarget(p[i], a[i]) && !may_differ[i])
       return false;
-  return p.size() == a.size();
+  return may_differ.size() != trees.size() || p.size() == a.size();
 }
 
 // Whether `b` fits everything that `a` does.
@@ -992,26 +1008,26 @@ bool Deductions::isMoreSpecializedPattern(Tmpl &a, Tmpl &b) {
     bool has_dropped_args = false;
     explicit operator bool() const { return is_deduced && (is_same || has_dropped_args); }
   };
-  auto fit = [&](Tmpl &partial, std::span<const TemplateArg> own, std::span<const TemplateArg> args,
-                 const Tmpl &other) -> Fit {
+  auto fit = [&](Tmpl &partial, std::span<const TemplateArg> own, std::span<const TemplateArg> args) -> Fit {
     // [temp.deduct.type]/9: an expansion that nothing corresponds to is ignored.
     const bool is_shorter = args.size() == own.size() + 1 && has_last_pack(args) && !has_last_pack(own);
     Deducer d(u, cx, partial.params);
     d.converts_values = d.is_ordering = true;
-    Fit result{.is_deduced = d.matchList(own, is_shorter ? args.first(own.size()) : args)};
+    const std::span<const TemplateArg> given = is_shorter ? args.first(own.size()) : args;
+    Fit result{.is_deduced = d.matchList(own, given)};
     result.has_dropped_args = d.has_dropped_args;
     // Arguments that nothing is deduced from can still differ: <T, I, I + 2> does not fit <T, 1, I>.
-    bool is_complete = result.is_deduced && !partial.is_simple && !is_shorter;
+    bool is_complete = result.is_deduced && !partial.is_simple;
     for (size_t i = 0; i != d.params.size(); ++i)
-      is_complete &= !d.params[i].is_pack && d.slots[i].arg.kind != TemplateArg::None;
+      is_complete &= d.params[i].is_pack ? d.isComplete(i) : d.slots[i].arg.kind != TemplateArg::None;
     if (is_complete)
-      result.is_same = canGiveArguments(u, partial, d.found(0, d.params.size()), other.pattern);
+      result.is_same = canGiveArguments(u, partial, d.found(0, d.params.size()), given);
     return result;
   };
-  const Fit x = fit(b, args_b, args_a, a);
+  const Fit x = fit(b, args_b, args_a);
   if (!x)
     return false;
-  const Fit y = fit(a, args_a, args_b, b);
+  const Fit y = fit(a, args_a, args_b);
   if (!y || x.is_same != y.is_same)
     return x.is_same || !y;
   if (has_last_pack(args_a) != has_last_pack(args_b))

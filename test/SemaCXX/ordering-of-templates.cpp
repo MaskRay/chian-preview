@@ -358,4 +358,32 @@ template <class T> struct K<T> { static constexpr bool is_chosen = true; };
 static_assert(K<int>::is_chosen);
 template <class T, class U, class... R> struct K<T, U, R...> {};
 K<int, int> k;
+
+// A pack among the parameters does not keep the other arguments from being compared.
+template <class... T> struct P;
+template <class T, class... R> struct P<T, typename T::x, R...> {};
+template <class T> struct P<T, int> {};
+P<V<int>, int> p1; // expected-error {{ambiguous partial specializations}}
+P<V<int>, int, int> p2;
+template <class T, class U> struct Q;
+template <class T, class... R> struct Q<T, List<typename T::x, R...>> {};
+template <class T, class... R> struct Q<T, List<int, R...>> {};
+Q<V<int>, List<int, char>> q; // expected-error {{ambiguous partial specializations}}
+
+// The pack of one pattern is an element for the pack of the other, also in what is not deduced.
+template <class T> struct Id { using type = T; };
+template <class T, class U> struct R;
+template <class... A> struct R<List<A...>, List<typename Id<A>::type...>> {};
+template <class B, class... A> struct R<List<B, A...>, List<typename Id<B>::type, typename Id<A>::type...>> {
+  static constexpr bool is_chosen = true;
+};
+static_assert(R<List<int, char>, List<int, char>>::is_chosen);
+template <class T, int... N> struct Array {};
+template <int...> struct Ints {};
+template <class T, class I> struct S;
+template <class T, int... N, class... A, int... I> struct S<Array<T (*)(A...), N...>, Ints<I...>> {};
+template <class T, class... A, int... I> struct S<Array<T (*)(A...)>, Ints<I...>> {
+  static constexpr bool is_chosen = true;
+};
+static_assert(S<Array<void (*)(int, char)>, Ints<0>>::is_chosen);
 } // namespace partial
