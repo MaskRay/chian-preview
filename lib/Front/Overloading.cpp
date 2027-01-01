@@ -566,7 +566,8 @@ bool Overloading::isHiddenConversion(Decl &d, std::span<Decl *const> members) {
          });
 }
 
-void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found) {
+void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found,
+                                 bool with_templates) {
   SmallVector<Decl *> own;
   u.lookup.ownMembers(as<Class>(const_cast<Record &>(r)), u.lookup.id_conversion, own);
   auto add = [&](Decl *d) {
@@ -579,14 +580,16 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   const size_t num_found = found.size();
   for (Decl *d : own) {
     Decl *const target = targetOf(d);
-    if (target->kind == DeclKind::Template)
-      add(u.deduction.conversion(cx, u.templates.templateOf(*target), NodeId::None, to));
-    else if (target->kind == DeclKind::Function && !isHiddenConversion(*d, own))
+    if (target->kind == DeclKind::Template) {
+      if (with_templates)
+        add(u.deduction.conversion(cx, u.templates.templateOf(*target), NodeId::None, to));
+    } else if (target->kind == DeclKind::Function && !isHiddenConversion(*d, own))
       add(target);
   }
-  if (found.size() == num_found)
-    for (const BaseClass &b : r.bases)
-      findConversion(cx, *b.record, to, found);
+  for (const bool takes_templates : {false, true})
+    if (found.size() == num_found && (with_templates || !takes_templates))
+      for (const BaseClass &b : r.bases)
+        findConversion(cx, *b.record, to, found, takes_templates);
 }
 
 Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values,

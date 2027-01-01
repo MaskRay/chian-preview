@@ -548,3 +548,14 @@ char *choose(...);
 char *text = choose(ToDerived());
 Base &&initialized = ToDerived();
 } // namespace constructors_and_bindings
+
+// [class.member.lookup]: in a base, templates only count if no function has the type.
+namespace templates_in_bases {
+struct Base {
+  template <class T> operator T();
+  constexpr operator long() const { return 3; }
+};
+struct Derived : Base {};
+static_assert(Derived().operator long() == 3);
+static_assert(Derived().Base::operator long() == 3); // expected-error {{static assertion expression is not an integral constant expression}}
+} // namespace templates_in_bases
