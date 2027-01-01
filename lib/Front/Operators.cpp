@@ -1739,7 +1739,8 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     }
   }
   // One side may become the other one, by a conversion that a class has or by qualifiers.
-  if (!u.overloading.isSame(ta, tb) && (ta->isRecord() || tb->isRecord())) {
+  bool is_converted = u.overloading.isSame(ta, tb);
+  if (!is_converted && (ta->isRecord() || tb->isRecord())) {
     bool is_ambiguous = false;
     auto is_usable = [&](const Conversion &k) {
       is_ambiguous |= k && k.is_ambiguous;
@@ -1769,8 +1770,12 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
           (x.type->record == y.type->record || u.overloading.isBaseOf(y.type, x.type) ||
            u.overloading.isBaseOf(x.type, y.type))) {
         if ((x.type->record == y.type->record || u.overloading.isBaseOf(y.type, x.type)) &&
-            !(x.type.quals() & ~y.type.quals()))
-          return y.type;
+            !(x.type.quals() & ~y.type.quals())) {
+          // The copy constructor can be explicit or deleted.
+          Attempt attempt(cx);
+          if (u.init.convertCopy(attempt.cx, y.type, from, "converting to", loc) != Bad)
+            return y.type;
+        }
         return {};
       }
       const Conversion k = u.overloading.conversionTo(cx, from, value);
@@ -1784,7 +1789,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     if (ab && ba && !u.overloading.isSameUnqualified(ta, tb))
       return cx.fail(loc, "conditional expression is ambiguous; '" + u.print(ta) + "' can be converted to '" +
                               u.print(tb) + "' and vice versa");
-    if (ab || ba) {
+    if ((is_converted = ab || ba)) {
       NodeId &value = ab ? a : b;
       const QualType to = ab ? ab : ba;
       // An xvalue that is only converted to a more qualified type stays an xvalue, as in clang.
@@ -1804,7 +1809,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     return finish(ta, category(a));
   // Bit-fields and arrays of one type.
   if (ta->isRecord() || tb->isRecord()) {
-    if (!u.overloading.isSameUnqualified(ta, tb)) {
+    if (!is_converted) {
       if (u.overloading.convertConditional(cx, a, b, loc))
         return conditionalCXX(cx, c, a, b, loc);
       if (cx.failed())

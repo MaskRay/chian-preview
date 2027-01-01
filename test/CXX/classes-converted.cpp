@@ -13,6 +13,8 @@ struct D { explicit D(Raw) {} }; struct E { explicit E(Raw) {} E(const D &) = de
 struct F { explicit F(Raw) {} F(const D &) { n(5); } operator D &() const = delete; };
 // The template fits better than the copy constructor that the other one deletes.
 struct M { M() {} template <class U> M(U &&) { n(8); } M(M &&) { n(9); } };
+// No operand can be copied to the type of the other one, so that both become int.
+struct X { X() {} explicit X(const X &) { n(10); } operator int() const { return n(11); } }; struct XD : X {}; struct NC { NC() {} NC(const NC &) = delete; operator int() const { return n(12); } };
 void run() {
   const C c{Raw()}; Moves m; Refers r; D d{Raw()}; E e{Raw()}; F f{Raw()}; const int i = 3; ToInt t; bool yes = true, no = false;
   P(yes ? c : m); P(no ? c : m); P(yes ? c : r); P(no ? c : r); P(yes ? e : d); P(no ? e : d); P(yes ? f : d); P(no ? f : d);
@@ -21,6 +23,8 @@ void run() {
   P(T(yes ? moved(o) : co)); P(T(no ? moved(o) : co)); P(T(yes ? co : moved(o))); P(T(no ? co : moved(o))); P(T(yes ? moved(o) : o)); P(T(yes ? moved(o) : moved(co)));
   M p; const M cp;
   P(yes ? moved(cp) : p); P(no ? moved(cp) : p); P(yes ? p : moved(cp)); P(no ? p : moved(cp));
+  X x; const X cx; XD xd; const XD cxd; NC nc; const NC cnc;
+  P(yes ? x : cx); P(no ? x : cx); P(yes ? moved(cx) : x); P(no ? moved(cx) : x); P(yes ? xd : cx); P(no ? xd : moved(cx)); P(yes ? cxd : x); P(no ? cnc : nc); P(yes ? moved(cnc) : nc);
 }
 } // namespace conditional
 namespace lists {
