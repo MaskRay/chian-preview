@@ -109,14 +109,14 @@ C(std::initializer_list<long>) -> C<long>;
 C() -> C<char>;
 static_assert(same<decltype(A{}), A<int>> && same<decltype(B{}), B<long>> && same<decltype(C{}), C<char>>);
 } // namespace empty_lists
-// A string is the value of an array of characters, but the first element of T a[2].
+// A string is the value of an array of characters. For T a[2] see SemaCXX/strings-in-aggregate-deduction.cpp.
 namespace strings_in_arrays {
 template <class T> struct A { T a[2]; };
 template <class T> struct B { const T a[2]; int n; };
 template <class T> struct C { char a[3]; T n; };
 template <class T, int N> struct D { T a[N]; };
-static_assert(same<decltype(A{"x"}), A<const char *>> && same<decltype(A{"x", "yz"}), A<const char *>>);
-static_assert(same<decltype(B{"x", "y", 1}), B<const char *>> && same<decltype(C{"xy", 1}), C<int>>);
+static_assert(same<decltype(A{{"x", "yz"}}), A<const char *>>);
+static_assert(same<decltype(B{{"x", "y"}, 1}), B<const char *>> && same<decltype(C{"xy", 1}), C<int>>);
 static_assert(same<decltype(D{"xy"}), D<char, 3>> && same<decltype(D("xy")), D<char, 3>>);
 } // namespace strings_in_arrays
 int main() {

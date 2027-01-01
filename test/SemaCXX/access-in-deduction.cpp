@@ -52,11 +52,6 @@ template <class T, int N> struct Outer {
   T last;
 };
 template <class T> using OuterOfTwo = Outer<T, 2>;
-template <class T, class U> struct Pair {
-  T elements[3];
-  U other;
-};
-template <class U> using CharPair = Pair<char, U>;
 template <class T, class U> constexpr bool is_same = false;
 template <class T> constexpr bool is_same<T, T> = true;
 static_assert(is_same<decltype(Three{"ab"}), Array<char, 3>> && is_same<decltype(Chars{"ab"}), Array<char, 3>>);
@@ -65,7 +60,6 @@ static_assert(is_same<decltype(OuterOfTwo{{1, 2}, 3}), Outer<int, 2>>);
 Three wrong_length{"abc"}; // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'Three'}}
 Three without_braces{1, 2, 3}; // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'Three'}}
 OuterOfTwo elided{1, 2, 3}; // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'OuterOfTwo'}}
-CharPair string_as_element{"ab", 1}; // expected-error {{no viable constructor or deduction guide for deduction of template arguments of 'CharPair'}}
 } // namespace aggregates_with_arrays
 
 // The result of a guide gives the arguments of an alias, before their default arguments.
