@@ -1130,23 +1130,35 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
   }
   SmallVector<Decl *> found;
   Class *naming = &r;
-  // What is before "::" is looked up in the class first.
-  const NameTree *const scope =
-      n.scope() && !n.scope()->isQualified() && (!n.scope()->has_args || !n.scope()->symbol) ? n.scope() : nullptr;
+  // The first name before "::" is looked up in the class first: w.W::W::n, where w is a W<int>.
+  SmallVector<const NameTree *> scopes;
+  for (const NameTree *s = n.scope(); s; s = s->scope())
+    scopes.insert(scopes.begin(), s);
+  const NameTree *scope = !scopes.empty() && !scopes[0]->isQualified() && (!scopes[0]->has_args || !scopes[0]->symbol)
+                              ? scopes[0]
+                              : nullptr;
+  auto type_of = [&](const NameTree &s, const Lookup::Place &place) {
+    Decl *const d = place.symbol ? u.lookup.entityOf(cx, *place.symbol, place.owner) : nullptr;
+    if (!d || !s.has_args)
+      return d ? u.type_trees.ofDecl(cx, d) : QualType();
+    NameTree known = s;
+    known.symbol = place.symbol, known.setIn(place.owner, u.arena);
+    return u.type_trees.ofName(cx, known);
+  };
   const Lookup::Place place =
       scope ? u.lookup.placeOf(cx, r, scope->id, /*is_type=*/true, loc, scope->has_args) : Lookup::Place();
   if (cx.failed())
     return Bad;
   if (scope && (place.symbol || !scope->symbol)) {
-    Decl *const d = place.symbol ? u.lookup.entityOf(cx, *place.symbol, place.owner) : nullptr;
+    QualType named = type_of(*scope, place);
+    for (const NameTree *s : std::span(scopes).subspan(1)) {
+      if (!named || !named->isRecord())
+        break;
+      scope = s;
+      named = type_of(*s, u.lookup.placeOf(cx, classOf(*named->record), s->id, /*is_type=*/true, loc, s->has_args));
+    }
     if (cx.failed())
       return Bad;
-    QualType named = d && !scope->has_args ? u.type_trees.ofDecl(cx, d) : QualType();
-    if (d && scope->has_args) {
-      NameTree known = *scope;
-      known.symbol = place.symbol, known.setIn(place.owner, u.arena);
-      named = u.type_trees.ofName(cx, known);
-    }
     if (named && named->isEnum()) {
       auto &e = as<EnumDecl>(*named->enumeration);
       u.decls.complete(e);

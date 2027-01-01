@@ -111,3 +111,18 @@ struct C {
 };
 void C::h() const __restrict { static_assert(__is_same(decltype(this), const C *__restrict)); }
 } // namespace restrict_methods
+// The first name before "::" is looked up in the class of the object.
+namespace names_in_the_object {
+struct Base {
+  int n;
+  void f();
+};
+template <class T> struct Box : Base {
+  using Own = Box;
+};
+template <class U> int test(Box<int> b, Box<U> *p) {
+  b.Box::Base::f(), b.Box::Own::Box::f();
+  return b.Box::Box::n + p->Box::Box::Base::n;
+}
+int n = test(Box<int>(), new Box<char>());
+} // namespace names_in_the_object
