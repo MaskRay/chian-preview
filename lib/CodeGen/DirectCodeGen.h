@@ -422,6 +422,11 @@ protected:
   OwnedVec<OpId> block_spills;
   // Slots for the inputs of phis that edge() copies.
   OwnedVec<int32_t> copy_slots;
+  // The edge that edge() saw last, by its place among the predecessors of `succ`.
+  struct {
+    BlockId succ = BlockId::None;
+    uint32_t index = 0;
+  } last_edge;
 
   // Bytes without outgoing arguments.
   uint64_t frame_size = 0;

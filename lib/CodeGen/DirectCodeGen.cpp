@@ -580,9 +580,12 @@ void DirectCodeGen::reserveForEdges() {
 void DirectCodeGen::edge(BlockId pred, BlockId succ) {
   if (!hasPhis(succ))
     return;
-  uint32_t n = 0;
-  while (f->preds(succ)[n] != pred)
-    ++n;
+  // Blocks that end in the same one often follow each other in its list.
+  const auto preds = f->preds(succ);
+  uint32_t n = last_edge.succ == succ ? last_edge.index : 0;
+  while (preds[n] != pred)
+    n = n + 1 == preds.size() ? 0 : n + 1;
+  last_edge = {succ, n};
   struct Move {
     OpId phi, in;
     int32_t copy;
@@ -1430,6 +1433,7 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   alloca_sums.clear();
   has_dynamic_stack = has_calls = on_edge = shares_slots = returns_twice = false;
   copy_slots.clear();
+  last_edge = {};
   free_slots.clear();
   block_spills.clear();
   history.clear();
