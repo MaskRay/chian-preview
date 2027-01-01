@@ -4,6 +4,7 @@
 #include "Support/Arena.h"
 #include "Support/Vec.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,7 +52,7 @@ using SourceLoc = uint32_t;
   X(BuiltinAvailable, "__builtin_available", All)                                                                     \
   X(True, "true", CXXOrC23) X(False, "false", CXXOrC23) X(Nullptr, "nullptr", CXXOrC23)                             \
   X(Constexpr, "constexpr", CXXOrC23) X(BoolCXX, "bool", CXXOrC23)                                                    \
-  X(WChar, "wchar_t", CXX) X(Char8, "char8_t", CXX20) X(Char16, "char16_t", CXX) X(Char32, "char32_t", CXX)       \
+  X(WChar, "wchar_t", CXX) X(Char8, "char8_t", CXXChar8) X(Char16, "char16_t", CXX) X(Char32, "char32_t", CXX)       \
   X(Catch, "catch", CXX) X(Class, "class", CXX) X(ConstCast, "const_cast", CXX) X(Delete, "delete", CXX)              \
   X(DynamicCast, "dynamic_cast", CXX) X(Explicit, "explicit", CXX) X(Export, "export", CXX) X(Friend, "friend", CXX)  \
   X(Mutable, "mutable", CXX) X(Namespace, "namespace", CXX) X(New, "new", CXX) X(Operator, "operator", CXX)           \
@@ -234,7 +235,13 @@ struct LangOptions {
   enum Standard : uint8_t { C99, C11, C17, C23, CXX11, CXX14, CXX17, CXX20, CXX23, CXX26 };
   Standard standard = C17;
   bool gnu = true;
+  // -f[no-]char8_t and -f[no-]aligned-new. Without them the standard decides.
+  std::optional<bool> char8, aligned_new;
   bool isCXX() const { return standard >= CXX11; }
+  // char8_t is a type, which u8 literals have.
+  bool hasChar8() const { return isCXX() && char8.value_or(standard >= CXX20); }
+  // `new` and `delete` pass a std::align_val_t for types with an alignment of more than 16.
+  bool hasAlignedNew() const { return isCXX() && aligned_new.value_or(standard >= CXX17); }
   bool hasRawStrings() const { return gnu || isCXX(); }
 };
 

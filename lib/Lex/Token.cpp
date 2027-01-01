@@ -58,7 +58,7 @@ void addKeywords(IdentifierTable &table, const LangOptions &lang) {
   const unsigned All = ~0u, C = from(L::C99, L::C23), CXX = from(L::CXX11, L::CXX26);
   const unsigned C23 = from(L::C23, L::C23), Inline = C | CXX | gnu;
   const unsigned GnuOrCXX = CXX | gnu, GnuOrC23 = C23 | gnu, CXXOrC23 = CXX | C23;
-  const unsigned CXX20 = from(L::CXX20, L::CXX26);
+  const unsigned CXX20 = from(L::CXX20, L::CXX26), CXXChar8 = lang.hasChar8() ? CXX : 0;
   const unsigned mask = 1u << lang.standard | (lang.gnu ? gnu : 0);
 #define X(name, text, languages)                                                                                       \
   if (mask & (languages))                                                                                              \

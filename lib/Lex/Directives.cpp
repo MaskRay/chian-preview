@@ -594,10 +594,10 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
       fail(t.loc, c.error);
     if (!c.suffix.empty())
       fail(t.loc, "character constant with a suffix in a preprocessor condition");
-    // 'ab' is an int. u8'a' is a char in C++17, but not in C23 and C++20.
-    const bool is_char = c.encoding == Encoding::None ? c.units.size() == 1
-                                                      : c.encoding == Encoding::UTF8 && options.lang.isCXX() &&
-                                                            options.lang.standard < LangOptions::CXX20;
+    // 'ab' is an int. u8'a' is a char in C++ without char8_t, but not in C23.
+    const bool is_char = c.encoding == Encoding::None
+                             ? c.units.size() == 1
+                             : c.encoding == Encoding::UTF8 && options.lang.isCXX() && !options.lang.hasChar8();
     uint64_t value = characterValue(c, options.unsigned_char);
     if (is_char && !options.unsigned_char)
       value = int8_t(value);

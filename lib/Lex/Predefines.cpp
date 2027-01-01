@@ -620,7 +620,6 @@ __UINT_LEAST8_FMTB__ "hhB"
 __UINT_LEAST8_FMTb__ "hhb"
 )"},
 {0xf03c0, R"(__cpp_aggregate_bases 201603L
-__cpp_aligned_new 201606L
 __cpp_capture_star_this 201603L
 __cpp_deduction_guides 201703L
 __cpp_enumerator_attributes 201411L
@@ -639,7 +638,6 @@ __cpp_template_auto 201606L
 __cpp_variadic_using 201611L
 )"},
 {0xe0380, R"(__cpp_aggregate_paren_init 201902L
-__cpp_char8_t 202207L
 __cpp_concepts 202002
 __cpp_conditional_explicit 201806L
 __cpp_consteval 202211L
@@ -680,9 +678,6 @@ __UINT_FAST64_FMTB__ "llB"
 __UINT_FAST64_FMTb__ "llb"
 __UINT_LEAST64_FMTB__ "llB"
 __UINT_LEAST64_FMTb__ "llb"
-)"},
-{0xe2388, R"(__CLANG_ATOMIC_CHAR8_T_LOCK_FREE 2
-__GCC_ATOMIC_CHAR8_T_LOCK_FREE 2
 )"},
 {0x4010, R"(__cplusplus 201103L
 __cpp_constexpr 200704
@@ -774,6 +769,12 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__cpp_exceptions 199711L");
   if (is_cxx && o.rtti)
     define("__GXX_RTTI 1"), define("__cpp_rtti 199711L");
+  if (o.lang.hasChar8())
+    define("__cpp_char8_t 202207L");
+  if (o.lang.hasChar8() || o.lang.standard == LangOptions::C23)
+    define("__CLANG_ATOMIC_CHAR8_T_LOCK_FREE 2"), define("__GCC_ATOMIC_CHAR8_T_LOCK_FREE 2");
+  if (o.lang.hasAlignedNew())
+    define("__cpp_aligned_new 201606L");
   if (o.sized_deallocation)
     define("__cpp_sized_deallocation 201309L");
   if (o.unsigned_char)

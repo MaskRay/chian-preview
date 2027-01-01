@@ -89,7 +89,7 @@ TypeKind Nodes::characterType(lamvil::Encoding e, bool is_c23) const {
     return isCXX() ? TypeKind::Char32 : TypeKind::UInt;
   case lamvil::Encoding::UTF8:
     if (isCXX())
-      return u.options.lang.standard >= LangOptions::CXX20 ? TypeKind::Char8 : TypeKind::Char;
+      return u.options.lang.hasChar8() ? TypeKind::Char8 : TypeKind::Char;
     return is_c23 ? TypeKind::UChar : TypeKind::Char;
   case lamvil::Encoding::None:
     break;

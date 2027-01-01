@@ -501,8 +501,9 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
   while (type->isArray())
     type = type.element();
   // The aligned ones are only declared when something needs them.
-  const bool is_aligned = !type->isVoid() && !is_frame && u.nodes.tryComplete(type) && alignOf(type) > 16;
-  if (is_aligned && u.since(LangOptions::CXX17))
+  const bool is_aligned =
+      u.options.lang.hasAlignedNew() && !type->isVoid() && !is_frame && u.nodes.tryComplete(type) && alignOf(type) > 16;
+  if (is_aligned)
     u.builtins.alignmentType();
   SmallVector<Decl *> found;
   const bool is_member = findAllocation(cx, is_global ? QualType() : type, name, found, loc);
@@ -698,7 +699,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   QualType object = type;
   while (object->isArray())
     object = object.element();
-  const bool is_aligned = alignOf(type) > 16 && u.since(LangOptions::CXX17);
+  const bool is_aligned = alignOf(type) > 16 && u.options.lang.hasAlignedNew();
   const QualType alignment = is_aligned ? u.builtins.alignmentType() : QualType();
   const QualType owner = a.is_global ? QualType() : object;
   SmallVector<Decl *> found;

@@ -130,6 +130,12 @@ static bool isIgnored(std::string_view arg) {
       "-fno-rtti",
       "-fsized-deallocation",
       "-fno-sized-deallocation",
+      "-fchar8_t",
+      "-fno-char8_t",
+      "-faligned-new",
+      "-fno-aligned-new",
+      "-faligned-allocation",
+      "-fno-aligned-allocation",
       "-funsigned-char",
       "-fsigned-char",
       "-pthread",
@@ -461,6 +467,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-frtti", preprocessor.rtti);
       if (arg.ends_with("sized-deallocation"))
         sized_deallocation = arg == "-fsized-deallocation";
+      if (arg.ends_with("char8_t"))
+        lang.char8 = arg == "-fchar8_t";
+      if (arg.ends_with("aligned-new") || arg.ends_with("aligned-allocation"))
+        lang.aligned_new = !arg.starts_with("-fno-");
       flag("-fgnu89-inline", parser.gnu89_inline);
       flag("-fcommon", parser.common);
       flag("-fstrict-aliasing", lowering.strict_aliasing);
