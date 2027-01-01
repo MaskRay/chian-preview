@@ -179,4 +179,6 @@ inline int all() { return adapt("B"); }
 // "final" makes no variable of this definition, which would wait for a use of that name.
 template <class T> struct Outer { struct Member; };
 template <class T> struct Outer<T>::Member final { int n = 8; };
+static constexpr struct Doubles final { constexpr int operator()(int i) const { return 2 * i; } } doubles{};
+static_assert(doubles(5) == 10);
 }

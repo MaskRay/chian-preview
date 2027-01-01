@@ -577,6 +577,9 @@ const Token *Outliner::readDeclaration(const Token *p, const Identifier *own, Ou
           q = behind + 1;
         }
         p = afterTypeName(p);
+        // "struct A<T>::B final {" and "struct C final {} c;" define classes: "final" is no variable that could wait.
+        if (p && p->is(Tok::Identifier) && p->ident->name == "final" && (p[1].is(Tok::LBrace) || p[1].is(Tok::Colon)))
+          return nullptr;
         if (!p || !(p->is(Tok::Identifier) || p->is(Tok::Star) || p->is(Tok::Amp) || p->is(Tok::AmpAmp) ||
                     p->is(Tok::Const) || p->is(Tok::Volatile) || p->is(Tok::Operator) || p->is(Tok::Auto) ||
                     p->is(Tok::Attribute) || p->is(Tok::LBracket) || p->is(Tok::Constexpr) || p->is(Tok::Inline) ||
@@ -640,9 +643,6 @@ OutlineEntry Outliner::read(const Token *p, const Identifier *own) const {
     if (!end) {
       e.name = nullptr;
       end = readDeclaration(p, own, e);
-      // "struct A<T>::B final {" declares no variable "final", and nothing waits for a member class.
-      if (e.name && e.name->name == "final")
-        e.name = nullptr;
     }
     break;
   case Tok::Typedef:
