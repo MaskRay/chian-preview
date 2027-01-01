@@ -219,13 +219,19 @@ NodeId Statements::functionBody(const Cx &cx, Fn &f, const FunctionTree &tree) {
       if (!cx.errors->goOn())
         return Bad;
     }
+    if (p->type->isRecord() && !u.classes.checkConcrete(cx, p->type, p->loc, "parameter")) {
+      is_valid = false;
+      if (!cx.errors->goOn())
+        return Bad;
+    }
     if (p->type->isRecord() && p->type->record->isDestroyedByCallee())
       u.classes.useDestructor(cx, *p->type->record, p->loc);
   }
   const QualType result = f.type.element();
   const bool is_deduced = u.init.containsAuto(result);
   if (!result->isVoid() && !is_deduced && !result->isReference() &&
-      !u.nodes.requireComplete(cx, result, f.loc, "incomplete result type"))
+      (!u.nodes.requireComplete(cx, result, f.loc, "incomplete result type") ||
+       !u.classes.checkConcrete(cx, result, f.loc, "return")))
     return Bad;
   if (!is_deduced && check_literal && f.function_kind != FunctionKind::Constructor &&
       f.function_kind != FunctionKind::Destructor && is_non_literal(result)) {

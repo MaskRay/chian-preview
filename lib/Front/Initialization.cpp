@@ -381,6 +381,8 @@ NodeId Initialization::convertByFunction(const Cx &cx, NodeId e, const Conversio
     return cx.fail(loc, "conversion from '" + u.print(cx.typeOf(e)) + "' to '" + u.print(type) + "' is ambiguous");
   Function &f = *c.function;
   if (f.function_kind == FunctionKind::Constructor) {
+    if (!u.classes.checkConcrete(cx, type, loc))
+      return Bad;
     const NodeId value = constructWith(cx, f, type.unqualified(), {&e, 1}, loc);
     placeConversion(cx, loc, e);
     return value;
@@ -611,9 +613,11 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
     if (c.is_ambiguous || !c.function)
       return cx.fail(loc, "reference initialization of type '" + u.print(type) + "' with initializer of type '" +
                               u.print(from) + "' is ambiguous");
-    NodeId value = c.function->function_kind == FunctionKind::Constructor
-                       ? constructWith(cx, *c.function, u.types.unqualified(target), {&e, 1}, loc)
-                       : u.operators.buildCall(cx, *c.function, e, {}, loc);
+    const bool is_constructor = c.function->function_kind == FunctionKind::Constructor;
+    if (is_constructor && !u.classes.checkConcrete(cx, target, loc))
+      return Bad;
+    NodeId value = is_constructor ? constructWith(cx, *c.function, u.types.unqualified(target), {&e, 1}, loc)
+                                  : u.operators.buildCall(cx, *c.function, e, {}, loc);
     placeConversion(cx, loc, e);
     if (cx.failed())
       return Bad;
