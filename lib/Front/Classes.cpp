@@ -170,6 +170,12 @@ static void setNoexcept(Unit &u, Function &f, bool is_noexcept) {
   f.type = u.types.method(f.type, f.type->method_quals, f.type->ref_qualifier, is_noexcept);
 }
 
+// Record::loc is that of the first declaration.
+static SourceLoc placeOfDefinition(Unit &u, const Record &r) {
+  const ClassTree *const tree = as<Class>(r).tree ? as<Class>(r).tree->definition : nullptr;
+  return tree ? u.tokens[tree->base + tree->extent.at].loc : r.loc;
+}
+
 // For the constructors of a class that has a part of the class `r`.
 static bool hasUsableDestructor(const Record &r) {
   return r.destructor && !r.destructor->is_deleted && r.destructor->access == Access::Public;
@@ -782,6 +788,7 @@ Fn *Classes::declareImplicit(const Cx &cx, Class &c, SpecialMember kind, bool is
   if (!is_destructor && kind != SpecialMember::DefaultConstructor)
     params.push_back(u.types.referenceTo(is_const ? c.type.with(QualType::Const) : c.type, is_move));
   const QualType result = is_assignment ? u.types.referenceTo(c.type, false) : u.types.voidType();
+  const SourceLoc loc = placeOfDefinition(u, c);
   Fn *f = createMember(u, c,
                        is_destructor   ? FunctionKind::Destructor
                        : is_assignment ? FunctionKind::Operator
@@ -789,8 +796,8 @@ Fn *Classes::declareImplicit(const Cx &cx, Class &c, SpecialMember kind, bool is
                        is_destructor   ? u.lookup.special("~")
                        : is_assignment ? u.lookup.id_assign
                                        : u.lookup.id_ctor,
-                       u.types.function(result, params, true, false), c.loc);
-  f->first_loc = c.loc;
+                       u.types.function(result, params, true, false), loc);
+  f->first_loc = loc;
   f->op = is_assignment ? Tok::Equal : Tok::Eof;
   f->special = kind;
   f->order = 1;
@@ -805,7 +812,7 @@ Fn *Classes::declareImplicit(const Cx &cx, Class &c, SpecialMember kind, bool is
 }
 
 void Classes::createOther(Function &f) {
-  Variable *other = createParameter(u, f, sourceType(f), "{other}", f.loc);
+  Variable *other = createParameter(u, f, sourceType(f), "<other>", f.loc);
   f.params = u.arena.copy(std::span<Variable *const>(&other, 1));
 }
 
@@ -1005,7 +1012,7 @@ Fn &Classes::createLambdaConversion(Class &c, Function &op) {
   u.decls.makeParameters(as<Fn>(op));
   std::vector<Variable *> params;
   for (const Variable *p : op.params)
-    params.push_back(createParameter(u, *invoke, p->type, "{argument}", p->loc));
+    params.push_back(createParameter(u, *invoke, p->type, "<argument>", p->loc));
   invoke->params = u.arena.copy(std::span<Variable *const>(params));
   invoke->num_required = params.size();
   invoke->is_static_member = true;
@@ -1069,7 +1076,7 @@ Function &Classes::passingOn(const Cx &cx, Function &f, std::span<const NodeId> 
   copy->type = u.types.method(u.types.function(f.type.element(), types, true, false), 0, 0, f.type.isNoexcept());
   std::vector<Variable *> params(copy->params.begin(), copy->params.end());
   for (size_t i = num_named; i != types.size(); ++i)
-    params.push_back(createParameter(u, *copy, types[i], "{argument}", f.loc));
+    params.push_back(createParameter(u, *copy, types[i], "<argument>", f.loc));
   copy->params = u.arena.copy(std::span<Variable *const>(params));
   // The name must differ from that of an inherited constructor with these parameters.
   static constexpr std::string_view tag[] = {"va"};
