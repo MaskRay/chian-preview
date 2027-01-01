@@ -313,9 +313,21 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
   case Intrinsic::MovMskPS:
   case Intrinsic::RcpPS:
   case Intrinsic::RSqrtPS:
+  case Intrinsic::CvtPS2DQ:
+  case Intrinsic::CvttPS2DQ:
+  case Intrinsic::CvtPD2DQ:
+  case Intrinsic::CvttPD2DQ:
+  case Intrinsic::CvtPD2PS:
   case Intrinsic::MovMskPD:
   case Intrinsic::ReturnAddress:
   case Intrinsic::Assume:
+    break;
+  case Intrinsic::CvtSS2SI:
+  case Intrinsic::CvttSS2SI:
+  case Intrinsic::CvtSD2SI:
+  case Intrinsic::CvttSD2SI:
+    if (m.types[f[op].type].bits == 64)
+      name += "64";
     break;
   case Intrinsic::StackSave:
   case Intrinsic::ThreadPointer:

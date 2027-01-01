@@ -639,6 +639,36 @@ OpId FunctionLowering::builtin(const Node &n) {
     const OpId zeros = to_int(count_zeros(Intrinsic::Ctlz, v, is_zero_undefined));
     return unused ? arithmetic(Opcode::Sub, zeros, integer(l.i32, unused)) : zeros;
   };
+  // The vector `v` of type n.type with `first` as its first element.
+  auto replace_first = [&](OpId v, OpId first) {
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        return append(Opcode::InsertElement, *part, 0, {vectorPart(v, n.type, 0), first, longInteger(0)});
+      });
+    return makeVector(n.type, [&](uint64_t i) { return i ? vectorElement(v, n.type, i) : first; });
+  };
+  // An instruction of x86-64 with the vector `v` as its operand. No other operations give its result for each operand.
+  auto instruction = [&](Intrinsic kind, std::string name, OpId v) {
+    const QualType from = type_of(0);
+    const TypeId type = l.valueType(n.type->isVector() ? n.type.element() : n.type);
+    if (vectorPartType(from) && !body.is_strict_fp) {
+      if (!n.type->isVector())
+        return intrinsic(kind, type, {vectorPart(v, from, 0)});
+      return makeVectorOfParts(
+          n.type, [&](uint64_t) { return intrinsic(kind, *vectorPartType(n.type), {vectorPart(v, from, 0)}); });
+    }
+    const OpId slot = newSlot(from);
+    const uint64_t size = sizeOf(from.element());
+    for (uint64_t i = 0; i != from->count; ++i)
+      storeValue(vectorElement(v, from, i), pointerOffset(slot, size * i), size);
+    if (!n.type->isVector()) {
+      const bool is64 = widthOf(n.type) == 64;
+      assembly(name + (is64 ? " %0, %%rax; movq %%rax, %0" : " %0, %%eax; movl %%eax, %0"), slot, 16, {"rax"});
+      return loadValue(type, slot, sizeOf(n.type));
+    }
+    assembly(name + " %0, %%xmm0; movups %%xmm0, %0", slot, 16, {"xmm0"});
+    return makeVector(n.type, [&](uint64_t i) { return loadValue(type, pointerOffset(slot, 4 * i), 4); });
+  };
   auto library_name = [&](const char *f32, const char *f64, const char *x87) {
     return n.type->kind == HK::Float ? f32 : n.type->kind == HK::LongDouble ? x87 : f64;
   };
@@ -1054,11 +1084,7 @@ OpId FunctionLowering::builtin(const Node &n) {
     const bool is_min = id == Builtin::__builtin_ia32_minss || id == Builtin::__builtin_ia32_minsd;
     const OpId a = arg(0), b = arg(1);
     const OpId first = lesserOrGreater(is_min, vectorElement(a, n.type, 0), vectorElement(b, n.type, 0));
-    if (const auto part = vectorPartType(n.type))
-      return makeVectorOfParts(n.type, [&](uint64_t) {
-        return append(Opcode::InsertElement, *part, 0, {vectorPart(a, n.type, 0), first, longInteger(0)});
-      });
-    return makeVector(n.type, [&](uint64_t i) { return i ? vectorElement(a, n.type, i) : first; });
+    return replace_first(a, first);
   }
   case Builtin::__builtin_ia32_pmuludq128: {
     // (a & 0xffffffff) * (b & 0xffffffff), with elements of 64 bits
@@ -1140,25 +1166,38 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::__builtin_ia32_rsqrtps:
   case Builtin::__builtin_ia32_rsqrtss: {
     const bool is_root = id == Builtin::__builtin_ia32_rsqrtps || id == Builtin::__builtin_ia32_rsqrtss;
-    const bool is_scalar = id == Builtin::__builtin_ia32_rcpss || id == Builtin::__builtin_ia32_rsqrtss;
     const OpId a = arg(0);
-    if (const auto part = vectorPartType(n.type))
-      return makeVectorOfParts(n.type, [&](uint64_t) {
-        const OpId v = vectorPart(a, n.type, 0);
-        const OpId r = intrinsic(is_root ? Intrinsic::RSqrtPS : Intrinsic::RcpPS, *part, {v});
-        if (!is_scalar)
-          return r;
-        const OpId first = append(Opcode::ExtractElement, l.f32, 0, {r, longInteger(0)});
-        return append(Opcode::InsertElement, *part, 0, {v, first, longInteger(0)});
-      });
-    // No other instruction gives the same approximation.
-    const OpId slot = newSlot(n.type);
-    for (uint64_t i = 0; i != 4; ++i)
-      storeValue(vectorElement(a, n.type, i), pointerOffset(slot, 4 * i), 4);
-    assembly(std::string(is_root ? "rsqrtps" : "rcpps") + " %0, %%xmm0; movups %%xmm0, %0", slot, 16, {"xmm0"});
-    return makeVector(n.type, [&](uint64_t i) {
-      return is_scalar && i ? vectorElement(a, n.type, i) : loadValue(l.f32, pointerOffset(slot, 4 * i), 4);
-    });
+    const OpId r = instruction(is_root ? Intrinsic::RSqrtPS : Intrinsic::RcpPS, is_root ? "rsqrtps" : "rcpps", a);
+    return id == Builtin::__builtin_ia32_rcpps || id == Builtin::__builtin_ia32_rsqrtps
+               ? r
+               : replace_first(a, vectorElement(r, n.type, 0));
+  }
+  case Builtin::__builtin_ia32_cvtps2dq:
+    return instruction(Intrinsic::CvtPS2DQ, "cvtps2dq", arg(0));
+  case Builtin::__builtin_ia32_cvttps2dq:
+    return instruction(Intrinsic::CvttPS2DQ, "cvttps2dq", arg(0));
+  case Builtin::__builtin_ia32_cvtpd2dq:
+    return instruction(Intrinsic::CvtPD2DQ, "cvtpd2dq", arg(0));
+  case Builtin::__builtin_ia32_cvttpd2dq:
+    return instruction(Intrinsic::CvttPD2DQ, "cvttpd2dq", arg(0));
+  case Builtin::__builtin_ia32_cvtpd2ps:
+    return instruction(Intrinsic::CvtPD2PS, "cvtpd2ps", arg(0));
+  case Builtin::__builtin_ia32_cvtss2si:
+  case Builtin::__builtin_ia32_cvtss2si64:
+    return instruction(Intrinsic::CvtSS2SI, "cvtss2si", arg(0));
+  case Builtin::__builtin_ia32_cvttss2si:
+  case Builtin::__builtin_ia32_cvttss2si64:
+    return instruction(Intrinsic::CvttSS2SI, "cvttss2si", arg(0));
+  case Builtin::__builtin_ia32_cvtsd2si:
+  case Builtin::__builtin_ia32_cvtsd2si64:
+    return instruction(Intrinsic::CvtSD2SI, "cvtsd2si", arg(0));
+  case Builtin::__builtin_ia32_cvttsd2si:
+  case Builtin::__builtin_ia32_cvttsd2si64:
+    return instruction(Intrinsic::CvttSD2SI, "cvttsd2si", arg(0));
+  case Builtin::__builtin_ia32_cvtsd2ss: {
+    const QualType from = type_of(1);
+    const OpId a = arg(0), b = arg(1);
+    return replace_first(a, cast(vectorElement(b, from, 0), from.element(), n.type.element()));
   }
   case Builtin::__builtin_ia32_pause:
   case Builtin::_mm_pause:

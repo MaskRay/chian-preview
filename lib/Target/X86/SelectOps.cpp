@@ -1795,6 +1795,15 @@ void X86InstructionSelector::selectAtomic(OpId op, const CallInfo &call, std::sp
 
 void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std::span<const OpId> args) {
   const TypeId type = (*f)[op].type;
+  auto packed = [&](MOpcode opc) {
+    bool is_mem;
+    const MOperand v = vectorOperand(args[0], is_mem);
+    emit(at(opc, is_mem), {definition(result(op)), v});
+  };
+  auto convert_first = [&](MOpcode opc, RegClass from) {
+    const MReg v = fromVector(reg(args[0]), from);
+    emit(at(opc, m.types[type].bits == 64 ? 4 : 0), {definition(result(op)), use(v)});
+  };
   if (call.kind == Intrinsic::Floor || call.kind == Intrinsic::Ceil || call.kind == Intrinsic::FTrunc)
     return selectRound(op, call.kind, args[0]);
   switch (call.kind) {
@@ -1900,12 +1909,27 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
   case Intrinsic::PackUSWB:
     return selectPacked(op, MOpcode::PACKUSWBrr, args[0], args[1]);
   case Intrinsic::RcpPS:
-  case Intrinsic::RSqrtPS: {
-    bool is_mem;
-    const MOperand v = vectorOperand(args[0], is_mem);
-    return emit(at(call.kind == Intrinsic::RcpPS ? MOpcode::RCPPSr : MOpcode::RSQRTPSr, is_mem),
-                {definition(result(op)), v});
-  }
+    return packed(MOpcode::RCPPSr);
+  case Intrinsic::RSqrtPS:
+    return packed(MOpcode::RSQRTPSr);
+  case Intrinsic::CvtPS2DQ:
+    return packed(MOpcode::CVTPS2DQrr);
+  case Intrinsic::CvttPS2DQ:
+    return packed(MOpcode::CVTTPS2DQrr);
+  case Intrinsic::CvtPD2DQ:
+    return packed(MOpcode::CVTPD2DQrr);
+  case Intrinsic::CvttPD2DQ:
+    return packed(MOpcode::CVTTPD2DQrr);
+  case Intrinsic::CvtPD2PS:
+    return packed(MOpcode::CVTPD2PSrr);
+  case Intrinsic::CvtSS2SI:
+    return convert_first(MOpcode::CVTSS2SIrr, RegClass::FR32);
+  case Intrinsic::CvttSS2SI:
+    return convert_first(MOpcode::CVTTSS2SIrr, RegClass::FR32);
+  case Intrinsic::CvtSD2SI:
+    return convert_first(MOpcode::CVTSD2SIrr, RegClass::FR64);
+  case Intrinsic::CvttSD2SI:
+    return convert_first(MOpcode::CVTTSD2SIrr, RegClass::FR64);
   case Intrinsic::MovMskPS:
     return emit(MOpcode::MOVMSKPSrr, {definition(result(op)), use(reg(args[0]))});
   case Intrinsic::MovMskPD:
