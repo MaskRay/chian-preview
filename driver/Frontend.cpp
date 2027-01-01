@@ -246,6 +246,8 @@ static bool isIgnored(std::string_view arg) {
       "-fthreadsafe-statics",
       "-fno-threadsafe-statics",
       "-fzero-initialized-in-bss",
+      "-mcx16",
+      "-mno-cx16",
       "-mfxsr",
       "-mmmx",
       "-mno-avx",
@@ -552,6 +554,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         lowering.stack_protector = is_all ? StackProtector::All : StackProtector::Strong;
       }
       flag("-fstack-clash-protection", lowering.probes_stack);
+      if (arg.ends_with("cx16"))
+        predefine.cx16 = arg == "-mcx16";
       if (arg.starts_with("-fcf-protection"))
         predefine.cf_protection = lowering.cf_protection = arg.ends_with("=none")     ? 0
                                                            : arg.ends_with("=branch") ? 1
@@ -670,6 +674,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   // clang refuses it for arm64.
   if (target.isAArch64() && predefine.cf_protection)
     skip("-fcf-protection");
+  if (target.isAArch64() && predefine.cx16)
+    skip("-mcx16");
+  if (predefine.cx16)
+    parser.max_atomic_size = lowering.max_atomic_size = 16;
   // clang ignores it for macOS.
   lowering.probes_stack &= !target.isMacOS();
   if (lang.short_wchar && (is_cxx || target.isAArch64()))

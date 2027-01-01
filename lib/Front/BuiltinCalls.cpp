@@ -1360,7 +1360,8 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
     if (args.empty() || !u.nodes.isIntConst(cx, args[0]))
       return invalid();
     Int size = cx.node(args[0]).int_value;
-    return u.nodes.constant(cx, size && size <= 8 && std::has_single_bit(uint64_t(size)), bool_type, loc);
+    return u.nodes.constant(cx, size && size <= u.options.max_atomic_size && std::has_single_bit(uint64_t(size)),
+                            bool_type, loc);
   }
   if (args.empty() || !cx.typeOf(args[0])->isPointer())
     return invalid();
@@ -1373,7 +1374,7 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   if (!u.nodes.tryComplete(type))
     return invalid();
   const uint64_t size = sizeOf(type);
-  if (size > 8 || !std::has_single_bit(size)) {
+  if (size > u.options.max_atomic_size || !std::has_single_bit(size) || (size > 8 && alignOf(type) < size)) {
     static constexpr std::pair<Builtin, size_t> functions[] = {{Builtin::__atomic_load, 3},
                                                                {Builtin::__atomic_store, 3},
                                                                {Builtin::__atomic_exchange, 4},
@@ -1411,7 +1412,7 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
     if (!type->isInteger() && !type->isPointer() && !(is_c11 && op == AtomicOperation::Exchange) &&
         !(type->isFloat() && is_float_operation))
       return invalid();
-    if (size > 8 && op != AtomicOperation::Exchange)
+    if (size > (type->isInteger() ? 16 : 8) && op != AtomicOperation::Exchange)
       return cx.unsupported(loc, "atomic arithmetic on " + std::to_string(size) + " bytes");
     if (type->isPointer() && op != AtomicOperation::Exchange) {
       operand = u.nodes.cast(cx, operand, u.types.get(TypeKind::Long));
@@ -1504,7 +1505,7 @@ NodeId Builtins::atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &ar
   case Builtin::__sync_val_compare_and_swap: {
     if (!need(3) || (!type->isInteger() && !type->isPointer()))
       return invalid();
-    if (size > 8)
+    if (size > 16)
       return cx.unsupported(loc, "atomic compare and exchange of " + std::to_string(size) + " bytes");
     NodeId expected = u.nodes.explicitCast(cx, args[1], type, loc),
            desired = u.nodes.explicitCast(cx, args[2], type, loc);

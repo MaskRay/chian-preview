@@ -386,9 +386,17 @@ OpId FunctionLowering::overflowBuiltin(const Node &n, std::span<const NodeId> ar
 static AtomicInfo orderOf(uint32_t order) { return {AtomicOp::Other, order >= 5}; }
 
 OpId FunctionLowering::atomicLoad(TypeId type, OpId address, uint32_t order) {
-  const uint64_t size = m.types[type].size;
-  if (size > 8)
-    return fail("atomic object of more than 8 bytes", type);
+  if (m.types[type].size > l.options.max_atomic_size) {
+    const OpId old = newSlot(type, 16);
+    wideAtomicFunction(Builtin::__atomic_load, address, {old, integer(l.i32, order)});
+    return loadValue(type, old, 16);
+  }
+  if (type == l.i128) {
+    // Writes 0 if the object is 0, and otherwise nothing.
+    const OpId zero = integer(type, 0);
+    OpId is_equal;
+    return compareExchange(address, zero, zero, is_equal);
+  }
   return intrinsic(Intrinsic::AtomicLoad, type, {address}, true, orderOf(order));
 }
 
@@ -410,15 +418,57 @@ void FunctionLowering::withOrder(Intrinsic id, std::initializer_list<OpId> opera
 }
 
 void FunctionLowering::atomicStore(OpId v, OpId address, OpId order) {
-  const uint64_t size = m.types[f[v].type].size;
-  if (size > 8)
-    return l.fail("atomic object of more than 8 bytes");
-  withOrder(Intrinsic::AtomicStore, {v, address}, order);
+  const TypeId type = f[v].type;
+  if (m.types[type].size > l.options.max_atomic_size) {
+    const OpId p = newSlot(type, 16);
+    storeValue(v, p, 16);
+    wideAtomicFunction(Builtin::__atomic_store, address, {p, order});
+  } else if (type == l.i128) {
+    atomicExchange(address, v);
+  } else {
+    withOrder(Intrinsic::AtomicStore, {v, address}, order);
+  }
+}
+
+// Returns what was there. `v` is an integer.
+OpId FunctionLowering::atomicExchange(OpId address, OpId v) {
+  const TypeId type = f[v].type;
+  if (type == l.i128)
+    return atomicLoop(type, address, [&](OpId) { return v; });
+  return intrinsic(Intrinsic::AtomicRMW, type, {address, v}, true, {AtomicOp::Xchg, true});
 }
 
 // Returns what was there. The values are integers.
 OpId FunctionLowering::compareExchange(OpId address, OpId expected, OpId desired, OpId &is_equal) {
   const TypeId type = f[expected].type;
+  if (m.types[type].size > l.options.max_atomic_size) {
+    const OpId seen = newSlot(type, 16), p = newSlot(type, 16);
+    storeValue(expected, seen, 16), storeValue(desired, p, 16);
+    const OpId order = integer(l.i32, 5);
+    is_equal = wideAtomicFunction(Builtin::__atomic_compare_exchange, address, {seen, p, order, order});
+    return loadValue(type, seen, 16);
+  }
+  if (type == l.i128) {
+    using Operand = InlineAsm::Operand;
+    auto low = [&](OpId v) { return append(Opcode::Trunc, l.i64, 0, {v}); };
+    auto high = [&](OpId v) { return low(arithmetic(Opcode::LShr, v, integer(type, 64))); };
+    auto fixed = [](const char *name, bool is_written) {
+      return Operand{.kind = Operand::Fixed, .is_read = true, .is_written = is_written, .size = 8, .name = name};
+    };
+    const OpId inputs[] = {low(expected), high(expected), low(desired), high(desired), address};
+    const TypeId outputs[] = {l.i8, l.i64, l.i64};
+    const SmallVector<OpId> v = assembly("lock; cmpxchg16b %5",
+                                         {{.kind = Operand::Flag, .is_written = true, .size = 1, .name = "e"},
+                                          fixed("rax", true),
+                                          fixed("rdx", true),
+                                          fixed("rbx", false),
+                                          fixed("rcx", false),
+                                          {.kind = Operand::Memory, .is_read = true, .size = 16}},
+                                         inputs, outputs);
+    is_equal = append(Opcode::Trunc, l.i1, 0, {v[0]});
+    return arithmetic(Opcode::Or, append(Opcode::ZExt, type, 0, {v[1]}),
+                      arithmetic(Opcode::Shl, append(Opcode::ZExt, type, 0, {v[2]}), integer(type, 64)));
+  }
   OpId v = intrinsic(Intrinsic::CmpXchg, l.pairType(type, l.i1), {address, expected, desired}, true, orderOf(5));
   is_equal = extract(v, 1, l.i1);
   return extract(v, 0, type);
@@ -431,13 +481,21 @@ OpId FunctionLowering::atomicFunction(Builtin function, std::span<const OpId> ar
   return has_result ? append(Opcode::Trunc, l.i1, 0, {v}) : v;
 }
 
+// For an object of 16 bytes.
+OpId FunctionLowering::wideAtomicFunction(Builtin function, OpId address, std::initializer_list<OpId> rest) {
+  std::vector<OpId> operands{longInteger(16), address};
+  operands.insert(operands.end(), rest);
+  return atomicFunction(function, operands);
+}
+
 // An operation on an object whose value is not in one register, by copies that have the size of the object. A class or
 // a complex number as the result is given by its address.
 OpId FunctionLowering::atomicInMemory(const Node &n, std::span<const NodeId> args) {
   const QualType object = body[args[0]].type.element();
   const QualType type = (object->kind == HK::Atomic ? object.element() : object).unqualified();
   const uint64_t size = sizeOf(object);
-  const bool has_instruction = size <= 8 && std::has_single_bit(size) && alignOf(object) >= size;
+  const bool has_instruction =
+      size <= l.options.max_atomic_size && std::has_single_bit(size) && alignOf(object) >= size;
   const TypeId bits = has_instruction ? l.integerType(8 * size) : l.void_type;
   const uint32_t order = uint32_t(body[args[1]].int_value);
   const OpId address = scalar(args[0]), order_operand = scalar(args[1]);
@@ -490,8 +548,7 @@ OpId FunctionLowering::atomicInMemory(const Node &n, std::span<const NodeId> arg
     const OpId v = copy(args[4]);
     const Place old = temporary(object);
     if (has_instruction)
-      storeValue(intrinsic(Intrinsic::AtomicRMW, bits, {address, load_bits(v)}, true, {AtomicOp::Xchg, true}),
-                 old.address.base, old.align);
+      storeValue(atomicExchange(address, load_bits(v)), old.address.base, old.align);
     else
       call(Builtin::__atomic_exchange, {v, old.address.base, order_operand});
     return result(old);
@@ -535,7 +592,7 @@ OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args
   type = type.unqualified();
   if (type->isBitInt())
     return fail("atomic operation of a _BitInt", l.valueType(type));
-  if (size > 8 || !is_aligned || isInMemory(type) || type->isComplex() || type->isVector())
+  if (size > (type->isInteger() ? 16 : 8) || !is_aligned || isInMemory(type) || type->isComplex() || type->isVector())
     return atomicInMemory(n, args);
   const uint32_t order = uint32_t(body[args[1]].int_value);
   const OpId address = scalar(args[0]);
@@ -562,23 +619,27 @@ OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args
     }
     // The operand of an addition to a pointer is an integer.
     operand = f[operand].type == bits ? operand : to_bits(operand);
-    OpId old = intrinsic(Intrinsic::AtomicRMW, bits, {address, operand}, true, {op, true});
-    if (!body[args[3]].int_value)
-      return from_bits(old);
-    switch (op) {
-    case AtomicOp::Add:
-      return from_bits(append(Opcode::Add, bits, 0, {old, operand}));
-    case AtomicOp::Sub:
-      return from_bits(append(Opcode::Sub, bits, 0, {old, operand}));
-    case AtomicOp::Or:
-      return from_bits(append(Opcode::Or, bits, 0, {old, operand}));
-    case AtomicOp::Xor:
-      return from_bits(append(Opcode::Xor, bits, 0, {old, operand}));
-    default: {
-      OpId v = append(Opcode::And, bits, 0, {old, operand});
-      return from_bits(op == AtomicOp::Nand ? append(Opcode::Xor, bits, 0, {v, integer(bits, ~0ull)}) : v);
-    }
-    }
+    auto update = [&](OpId old) {
+      switch (op) {
+      case AtomicOp::Xchg:
+        return operand;
+      case AtomicOp::Add:
+        return append(Opcode::Add, bits, 0, {old, operand});
+      case AtomicOp::Sub:
+        return append(Opcode::Sub, bits, 0, {old, operand});
+      case AtomicOp::Or:
+        return append(Opcode::Or, bits, 0, {old, operand});
+      case AtomicOp::Xor:
+        return append(Opcode::Xor, bits, 0, {old, operand});
+      default: {
+        OpId v = append(Opcode::And, bits, 0, {old, operand});
+        return op == AtomicOp::Nand ? append(Opcode::Xor, bits, 0, {v, integer(bits, ~0ull)}) : v;
+      }
+      }
+    };
+    const OpId old = bits == l.i128 ? atomicLoop(bits, address, update)
+                                    : intrinsic(Intrinsic::AtomicRMW, bits, {address, operand}, true, {op, true});
+    return from_bits(body[args[3]].int_value ? update(old) : old);
   }
   case Builtin::AtomicCompareExchange: {
     OpId expected = scalar(args[2]), desired = to_bits(scalar(args[3])), is_equal;

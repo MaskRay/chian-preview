@@ -61,6 +61,8 @@ struct LowerOptions {
   bool threadsafe_statics = true;
   // Local variables without an initializer and the memory of alloca are zero, as is the padding of variables.
   bool zeroes_locals = false;
+  // In bytes, of objects that one instruction can change: 16 with -mcx16.
+  uint32_t max_atomic_size = 8;
   // Of the paths in the debug information.
   PrefixMap debug_prefixes;
 };

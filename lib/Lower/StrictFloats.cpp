@@ -11,27 +11,6 @@
 namespace lamvil::hir {
 using Operand = InlineAsm::Operand;
 
-// Runs `text`, which reads `inputs` and writes `outputs`, and then returns the values of the outputs. The first input
-// is in the register of the first output if that is_read.
-SmallVector<OpId> FunctionLowering::strictAssembly(std::string_view text, std::vector<Operand> operands,
-                                                   std::span<const OpId> inputs, std::span<const TypeId> outputs) {
-  InlineAsm a;
-  a.text = text, a.has_operands = true, a.save_size = asmSaveSize(m.target);
-  const OpId block = newAsmBlock(operands.size(), a.save_size, true);
-  auto slot = [&](size_t i) { return materialize({block, int64_t(16 * i)}); };
-  size_t num_inputs = 0;
-  for (size_t i = 0; i != operands.size(); ++i)
-    if (operands[i].is_read)
-      storeValue(inputs[num_inputs++], slot(i), 16);
-  a.operands = std::move(operands);
-  intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());
-  m.assembly.push_back(std::move(a));
-  SmallVector<OpId> results;
-  for (size_t i = 0; i != outputs.size(); ++i)
-    results.push_back(loadValue(outputs[i], slot(i), 16));
-  return results;
-}
-
 // Returns false and fails if the operands are not float or double of x86-64.
 bool FunctionLowering::hasStrict(TypeId type) {
   if (!m.target.isAArch64() && (type == l.f32 || type == l.f64))
@@ -71,7 +50,7 @@ OpId FunctionLowering::strictCompare(unsigned predicate, OpId a, OpId b, bool is
   const std::string text =
       std::string(is_signaling ? "comis" : "ucomis") + (is_double ? "d %" : "s %") + second + ", %" + first;
   const OpId inputs[] = {a, b};
-  const SmallVector<OpId> flags = strictAssembly(text, std::move(operands), inputs, types);
+  const SmallVector<OpId> flags = assembly(text, std::move(operands), inputs, types);
   const OpId r = flags.size() == 1 ? flags[0] : append(is_equal ? Opcode::And : Opcode::Or, l.i8, 0, flags);
   return append(Opcode::Trunc, l.i1, 0, {r});
 }
@@ -84,7 +63,7 @@ OpId FunctionLowering::strictFloat(Opcode opc, TypeId type, std::span<const OpId
     const std::vector<Operand> operands{
         {.kind = kind, .is_written = true, .size = uint32_t(m.types[to].size)},
         {.kind = input_kind, .is_read = true, .size = uint32_t(m.types[f[input].type].size)}};
-    return strictAssembly(text, operands, {&input, 1}, {&to, 1})[0];
+    return assembly(text, operands, {&input, 1}, {&to, 1})[0];
   };
   switch (opc) {
   case Opcode::FAdd:
@@ -98,10 +77,10 @@ OpId FunctionLowering::strictFloat(Opcode opc, TypeId type, std::span<const OpId
                              : opc == Opcode::FMul ? "muls"
                                                    : "divs";
     const uint32_t size = m.types[type].size;
-    return strictAssembly(name + (type == l.f64 ? "d" : "s") + " %1, %0",
-                          {{.kind = Operand::Vector, .is_read = true, .is_written = true, .size = size},
-                           {.kind = Operand::Vector, .is_read = true, .size = size}},
-                          v, {&type, 1})[0];
+    return assembly(name + (type == l.f64 ? "d" : "s") + " %1, %0",
+                    {{.kind = Operand::Vector, .is_read = true, .is_written = true, .size = size},
+                     {.kind = Operand::Vector, .is_read = true, .size = size}},
+                    v, {&type, 1})[0];
   }
   case Opcode::FPExt:
   case Opcode::FPTrunc:

@@ -760,6 +760,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     constexpr const char *names[] = {"__SSP__ 1", "__SSP_STRONG__ 2", "__SSP_ALL__ 3"};
     define(names[level - 1]);
   }
+  if (o.cx16)
+    define("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1");
   if (o.cf_protection)
     define("__CET__ " + std::to_string(o.cf_protection));
   if (o.pic_level)

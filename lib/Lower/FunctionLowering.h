@@ -391,6 +391,7 @@ class FunctionLowering {
   // `object`: gets where the object is.
   ComplexValue assign(const Node &n, Place *object = nullptr);
   ComplexValue update(const Node &n, Place *object = nullptr);
+  OpId atomicLoop(TypeId type, OpId address, const std::function<OpId(OpId)> &update);
   std::pair<OpId, OpId> atomicLoop(QualType type, OpId address, const std::function<OpId(OpId)> &update);
   ComplexValue atomicUpdate(const Node &n, const Place &p);
   ComplexValue value(NodeId n);
@@ -555,6 +556,8 @@ class FunctionLowering {
   OpId atomicLoad(TypeId type, OpId address, uint32_t order);
   void withOrder(Intrinsic id, std::initializer_list<OpId> operands, OpId order);
   void atomicStore(OpId v, OpId address, OpId order);
+  OpId atomicExchange(OpId address, OpId v);
+  OpId wideAtomicFunction(Builtin function, OpId address, std::initializer_list<OpId> rest);
   OpId compareExchange(OpId address, OpId expected, OpId desired, OpId &is_equal);
   OpId isFPClass(OpId v, QualType type, unsigned classes);
   OpId signBit(OpId v, QualType type);
@@ -593,11 +596,11 @@ class FunctionLowering {
   void leaveScopes(size_t num_kept, bool is_return = false, bool keeps_result = false);
   OpId newAsmBlock(size_t num_operands, uint32_t save_size, bool is_at_top);
   void assembly(std::string_view text, OpId address, uint32_t size, std::vector<std::string> clobbers = {});
+  SmallVector<OpId> assembly(std::string_view text, std::vector<InlineAsm::Operand> operands,
+                             std::span<const OpId> inputs, std::span<const TypeId> outputs);
   void assembly(const AsmStatement &s);
 
   // StrictFloats.cpp
-  SmallVector<OpId> strictAssembly(std::string_view text, std::vector<InlineAsm::Operand> operands,
-                                   std::span<const OpId> inputs, std::span<const TypeId> outputs);
   bool hasStrict(TypeId type);
   OpId strictCompare(unsigned predicate, OpId a, OpId b, bool is_signaling);
   OpId strictFloat(Opcode opc, TypeId type, std::span<const OpId> v);

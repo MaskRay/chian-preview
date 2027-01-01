@@ -493,6 +493,27 @@ void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t si
   m.assembly.push_back(std::move(a));
 }
 
+// Runs `text`, which reads `inputs` and writes `outputs`, and then returns the values of the outputs. The first input
+// is in the register of the first output if that is_read.
+SmallVector<OpId> FunctionLowering::assembly(std::string_view text, std::vector<InlineAsm::Operand> operands,
+                                             std::span<const OpId> inputs, std::span<const TypeId> outputs) {
+  InlineAsm a;
+  a.text = text, a.has_operands = true, a.save_size = asmSaveSize(m.target);
+  const OpId block = newAsmBlock(operands.size(), a.save_size, true);
+  auto slot = [&](size_t i) { return materialize({block, int64_t(16 * i)}); };
+  size_t num_inputs = 0;
+  for (size_t i = 0; i != operands.size(); ++i)
+    if (operands[i].is_read)
+      storeValue(inputs[num_inputs++], slot(i), 16);
+  a.operands = std::move(operands);
+  intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());
+  m.assembly.push_back(std::move(a));
+  SmallVector<OpId> results;
+  for (size_t i = 0; i != outputs.size(); ++i)
+    results.push_back(loadValue(outputs[i], slot(i), 16));
+  return results;
+}
+
 void FunctionLowering::assembly(const AsmStatement &s) {
   using Operand = InlineAsm::Operand;
   struct Output {

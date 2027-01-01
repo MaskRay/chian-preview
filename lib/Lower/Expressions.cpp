@@ -784,24 +784,35 @@ ComplexValue FunctionLowering::update(const Node &n, Place *object) {
   return result;
 }
 
-// Tries until no other thread has changed the object in between. Returns the old value and the new one.
-std::pair<OpId, OpId> FunctionLowering::atomicLoop(QualType type, OpId address,
-                                                   const std::function<OpId(OpId)> &update) {
-  const TypeId integer_type = l.integerType(8 * sizeOf(type));
-  OpId first = atomicLoad(integer_type, address, 5);
+// Tries until no other thread has changed the object in between. Returns the old value. `type`: an integer.
+OpId FunctionLowering::atomicLoop(TypeId type, OpId address, const std::function<OpId(OpId)> &update) {
+  OpId first = atomicLoad(type, address, 5);
   const LabelId loop = newLabel(), done = newLabel();
   BlockId before = block;
   branch(loop);
   place(loop, true);
-  OpId seen = f.createPhi(integer_type, 0, 2);
+  OpId seen = f.createPhi(type, 0, 2);
   f.append(block, seen);
   incoming.push({seen, before, first});
-  OpId old = fromMemoryType(bitCast(seen, l.memoryType(type)), type);
-  OpId v = update(old), is_equal;
-  OpId now = compareExchange(address, seen, bitCast(toMemoryType(v, type), integer_type), is_equal);
+  const OpId v = update(seen);
+  OpId is_equal;
+  OpId now = compareExchange(address, seen, v, is_equal);
   incoming.push({seen, block, now});
   branch(is_equal, done, loop);
   place(done);
+  return seen;
+}
+
+// Returns the old value and the new one.
+std::pair<OpId, OpId> FunctionLowering::atomicLoop(QualType type, OpId address,
+                                                   const std::function<OpId(OpId)> &update) {
+  const TypeId bits = l.integerType(8 * sizeOf(type));
+  OpId old, v;
+  atomicLoop(bits, address, [&](OpId seen) {
+    old = fromMemoryType(bitCast(seen, l.memoryType(type)), type);
+    v = update(old);
+    return bitCast(toMemoryType(v, type), bits);
+  });
   return {old, v};
 }
 
@@ -811,7 +822,7 @@ ComplexValue FunctionLowering::atomicUpdate(const Node &n, const Place &p) {
     const OpId part = fail("atomic update of a complex number", l.memoryType(type.element()));
     return {part, part};
   }
-  if (sizeOf(type) > 8 || p.bit_field)
+  if (sizeOf(type) > (type->isInteger() && !type->isBitInt() ? 16 : 8) || p.bit_field)
     return {fail("atomic update of this type", l.memoryType(type)), OpId::None};
   const auto [old, v] = atomicLoop(type, materialize(p.address), [&](OpId value) {
     opaque_values.push_back({n.d, {value, OpId::None}});
