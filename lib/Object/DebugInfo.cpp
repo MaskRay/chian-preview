@@ -611,8 +611,14 @@ void DebugInfoWriter::writeCalls(uint32_t sequence) {
     std::span<const CallArgument> arguments = w.call_arguments.slice(call.first_argument, call.num_arguments);
     const CallArgument *target = call.has_target ? &arguments[0] : nullptr;
     arguments = arguments.subspan(call.has_target);
-    const bool has_children =
-        std::ranges::any_of(arguments, [&](const CallArgument &a) { return isDescribed(a.value); });
+    const auto rows = w.rows.slice(s.first_row, s.num_rows);
+    const auto row = std::ranges::lower_bound(rows, call.return_offset, {}, &DebugWriter::Row::offset);
+    const bool is_inlined = row != rows.begin() && row[-1].call;
+    auto is_known = [&](const CallArgument &a) {
+      // The same fault of gdb as in PlaceFinder::knownValue(), if this function inlined the code with the call.
+      return isDescribed(a.value) && !(is_inlined && a.value.kind == ValuePlace::EntryValue);
+    };
+    const bool has_children = std::ranges::any_of(arguments, is_known);
     begin(tag_call_site, has_children);
     address(at_call_return_pc, addAddress(s.symbol, s.addend + call.return_offset));
     if (call.is_tail)
@@ -621,7 +627,7 @@ void DebugInfoWriter::writeCalls(uint32_t sequence) {
       if (!std::exchange(is_called[call.symbol], true))
         callees.push(call.symbol);
       reference(at_call_origin, m.debug_entries.size() + call.symbol);
-    } else if (target && isDescribed(target->value)) {
+    } else if (target && is_known(*target)) {
       value.bytes.clear();
       describeAddress(value, target->value);
       expression(at_call_target, value);
@@ -630,7 +636,7 @@ void DebugInfoWriter::writeCalls(uint32_t sequence) {
     if (!has_children)
       continue;
     for (const CallArgument &a : arguments) {
-      if (!isDescribed(a.value))
+      if (!is_known(a))
         continue;
       location.bytes.clear(), value.bytes.clear();
       describeRegister(location, dwarfRegister(a.reg));

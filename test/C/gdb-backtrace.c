@@ -8,7 +8,7 @@
 // CHECK-NEXT: #1 scale (value=3, factor=10) at a.c:12
 // CHECK-NEXT: #2 both (p={x = 3, y = 4}, factor=10) at a.c:17
 // CHECK-NEXT: #3 outer (p={{.*}}, factor=10, ratio=2.5) at a.c:32
-// CHECK-NEXT: #4 main () at a.c:72
+// CHECK-NEXT: #4 main () at a.c:93
 // CHECK:      stop(1);
 // O0-NEXT:    scaled = 30
 // O2-NEXT:    scaled = {{30$|<optimized out>}}
@@ -62,6 +62,16 @@
 // CHECK:      #0 stop (where=7)
 // CHECK-NEXT: #1 lost (constant=8, kept=2, address={{.*}}, text="other", ratio=1.5) at
 // CHECK-NEXT: #2 main () at
+// gdb evaluates entry values of inlined calls in the wrong frame.
+// CHECK:      #0 stop (where=9)
+// CHECK-NEXT: #1 inner (n={{12|<optimized out>}}) at
+// CHECK-NEXT: #2 around (n={{12|<optimized out>}}) at
+// CHECK-NEXT: #3 keep (n=12) at
+// CHECK:      #0 stop (where=8)
+// CHECK-NEXT: #1 leaf (n={{12|<optimized out>}}) at
+// CHECK-NEXT: #2 inlined (n={{12|<optimized out>}}) at
+// CHECK-NEXT: #3 middle (n={{12|<optimized out>}}) at
+// CHECK-NEXT: #4 keep (n=12) at
 // CHECK:      exited normally
 
 //--- commands
@@ -148,6 +158,27 @@ NOINLINE void pass(long kept, const char *text) {
   sink = here.x;
 }
 
+// The caller has the argument in a register, which has another value in the frame of an inlined call.
+NOINLINE int leaf(int n) {
+  __asm__ volatile("" ::: "rdi");
+  stop(8);
+  return sink;
+}
+
+static inline int inner(int n) {
+  __asm__ volatile("" ::: "rdi", "rbx");
+  stop(9);
+  return sink;
+}
+
+static inline int inlined(int n) { return leaf(n) + 1; }
+
+NOINLINE int around(int n) { return inner(n) + 1; }
+
+NOINLINE int middle(int n) { return inlined(n) + 1; }
+
+NOINLINE int keep(int n) { return around(n) + middle(n) + n; }
+
 int main(void) {
   struct point p = {3, 4};
   if (outer(&p, 10, 2.5) != 110 || two(1, 3) != 20 || two(2, 4) != 25)
@@ -156,5 +187,7 @@ int main(void) {
   void (*volatile pointer)(int, long, struct point *, const char *, double) = lost;
   void (*function)(int, long, struct point *, const char *, double) = pointer;
   function(8, 2, &p, "other", 1.5);
-  return sink != 7 || function != lost;
+  if (sink != 7 || function != lost)
+    return 2;
+  return keep(sink + 5) != 32;
 }

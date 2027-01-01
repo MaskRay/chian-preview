@@ -133,8 +133,14 @@ class PlaceFinder {
   }
   // The place of the value of record `i` that does not depend on the code, or null. Expressions have 8 bytes.
   const ValuePlace *knownValue(uint32_t i) const {
-    const uint32_t k = bytesOfValue(f, m, f.allRecords()[i]) <= 8 ? known_of[values[i]] : none;
-    return k != none ? &history.known[k].place : nullptr;
+    const DebugRecord &r = f.allRecords()[i];
+    const uint32_t k = bytesOfValue(f, m, r) <= 8 ? known_of[values[i]] : none;
+    // For a variable of an inlined call, gdb 18 evaluates what the caller passed in the frame of this function and not
+    // in that of the caller (push_dwarf_reg_entry_value()), which gives a wrong value.
+    if (k == none ||
+        (history.known[k].place.kind == ValuePlace::EntryValue && callOf(f.instance(r.instance).loc) != none))
+      return nullptr;
+    return &history.known[k].place;
   }
   bool hasValue(const ValueEvent &x) const { return x.value != OpId::None && is_recorded[x.value]; }
   uint32_t callOf(uint32_t loc) const {
