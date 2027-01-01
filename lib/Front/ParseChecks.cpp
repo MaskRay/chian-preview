@@ -705,11 +705,11 @@ void Parser::findMembers(const ScopeRef &r, const Identifier *id, Want want, con
       findMembers(base, id, want, is_virtual ? base : virtual_base, found);
     return;
   }
-  const auto known = std::ranges::find_if(found, [&](const BaseMember &m) { return isSameClass(m.in, r); });
-  if (known == found.end())
+  if (std::ranges::none_of(found, [&](const BaseMember &m) {
+        return isSameClass(m.in, r) && m.virtual_base.kind == virtual_base.kind &&
+               (virtual_base.kind == ScopeRef::None || isSameClass(m.virtual_base, virtual_base));
+      }))
     found.push_back({r.kind == ScopeRef::Instance ? importIn(*r.cls, s) : s, r, virtual_base});
-  else if (virtual_base.kind == ScopeRef::None)
-    known->virtual_base = {};
 }
 
 // `found`: the first of two members with that name in bases of the class `r`. The other one can hide it, if it is in a

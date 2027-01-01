@@ -496,11 +496,9 @@ void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Pl
       }
     }
   if (s || (!is_type && hasImplicit(c, id))) {
-    const auto known = std::ranges::find(found, &c, &Place::owner);
-    if (known == found.end())
+    // A class can be a subobject of several virtual bases, of which only some are hidden.
+    if (std::ranges::none_of(found, [&](const Place &p) { return p.owner == &c && p.virtual_base == virtual_base; }))
       found.push_back({&c, s, virtual_base});
-    else if (!virtual_base)
-      known->virtual_base = nullptr;
     return;
   }
   if (u.decls.completeBases(c))
@@ -540,6 +538,8 @@ Lookup::Place Lookup::placeOf(const Cx &cx, Class &c, const Identifier *id, bool
   if (found.empty())
     return {};
   for (const Place &p : std::span(found).subspan(1)) {
+    if (p.owner == found[0].owner)
+      continue;
     Decl *const a = found[0].symbol ? targetOf(entityOf(cx, *found[0].symbol, found[0].owner)) : nullptr;
     Decl *const b = p.symbol ? targetOf(entityOf(cx, *p.symbol, p.owner)) : nullptr;
     // One with an error, or whose declaration is just read.

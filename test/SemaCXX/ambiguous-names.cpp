@@ -178,3 +178,22 @@ template <class T> int g(T t) {
 }
 int h() { return g(1); }
 } // namespace valid
+
+// A is a virtual base of D, which B::e hides, and a second subobject in the virtual base C, which nothing hides.
+namespace same_class_in_two_virtual_bases {
+struct A { int e; };
+struct B : virtual A { long e; };
+struct C : A, B {};
+struct D : virtual A, virtual C {};
+int f(D &d) { return d.e; } // expected-error {{member 'e' found in multiple base classes of different types}}
+struct E : virtual A, B {};
+long g(E &e) { return e.e; }
+void h() {
+  struct A { int e; };
+  struct B : virtual A { long e; };
+  struct C : A, B {};
+  struct D : virtual A, virtual C {};
+  D d;
+  d.e = 1; // expected-error {{member 'e' found in multiple base classes of different types}}
+}
+} // namespace same_class_in_two_virtual_bases
