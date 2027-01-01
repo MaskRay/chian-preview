@@ -127,3 +127,33 @@ struct B : virtual A {
 template <class T, class U> concept Different = requires(T t, U u) { t != u; };
 static_assert(!Different<B &, B> && !Different<B &, const B &>);
 } // namespace named_and_rewritten
+
+// A defaulted comparison is deleted if its operator is ambiguous with the reversed form.
+namespace defaulted_and_ambiguous {
+template <class T> concept Equal = requires(T &a, const T &b) { a == b; };
+template <class T> concept Different = requires(T &a, const T &b) { a != b; };
+struct Member {
+  bool operator==(const Member &);
+};
+struct ByValue {
+  Member m;
+  friend bool operator==(ByValue, ByValue) = default; // expected-warning 0+{{implicitly deleted}} expected-note 0+{{}}
+};
+static_assert(!Equal<ByValue>);
+struct Secondary {
+  friend bool operator==(Secondary &, const Secondary &);
+  friend bool operator!=(Secondary, Secondary) = default; // expected-warning 0+{{implicitly deleted}} expected-note 0+{{}}
+};
+static_assert(Equal<Secondary> && !Different<Secondary>);
+struct Converted {
+  operator bool() const;
+  friend bool operator!=(Converted, Converted) = default; // expected-warning 0+{{implicitly deleted}} expected-note 0+{{}}
+};
+bool operator==(const Converted &, const int &); // expected-note 0+{{}}
+bool test(Converted a, Converted b) { return a != b; } // expected-error {{deleted}}
+struct Valid {
+  friend bool operator==(const Valid &, const Valid &);
+  friend bool operator!=(Valid, Valid) = default;
+};
+static_assert(Different<Valid>);
+} // namespace defaulted_and_ambiguous

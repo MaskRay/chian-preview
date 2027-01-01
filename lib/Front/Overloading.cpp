@@ -2151,7 +2151,9 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
     }
   }
   // [class.compare.default]: the comparison whose body is made is no candidate.
-  if (const Fn *const own = cx.state ? cx.state->function : nullptr; own && own->is_defaulted)
+  const Fn *const own = cx.state ? cx.state->function : nullptr;
+  const bool is_in_defaulted = own && own->is_defaulted;
+  if (is_in_defaulted)
     erase_if(candidates, [&](const Candidate &c) { return &as<Fn>(c.function)->entity() == &own->entity(); });
   if (cx.failed())
     return Bad;
@@ -2180,8 +2182,10 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
   }
   bool is_ambiguous;
   const Candidate *best = bestCandidate(candidates, is_ambiguous);
-  // But a constraint is not satisfied then.
-  if (best && !best->is_reversed && cx.rejectsExtensions() && std::ranges::any_of(candidates, [&](const Candidate &c) {
+  // An operator that is ambiguous with its reversed form does not satisfy a constraint, and a defaulted comparison that
+  // needs it is deleted.
+  if (best && !best->is_reversed && (is_in_defaulted || cx.rejectsExtensions()) &&
+      std::ranges::any_of(candidates, [&](const Candidate &c) {
         return areReversed(c, *best) && (compareConversions(c.conversions[0], best->conversions[0]) > 0 ||
                                          compareConversions(c.conversions[1], best->conversions[1]) > 0);
       }))
