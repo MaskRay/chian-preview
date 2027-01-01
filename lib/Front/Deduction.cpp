@@ -694,7 +694,8 @@ ArgList Deducer::found(size_t first, size_t count) const {
   return args;
 }
 
-Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const NodeId> args) {
+// Returns false and gives the reason if a parameter has neither an argument nor a default argument.
+static bool hasAllArguments(Unit &u, const Deducer &d, Tmpl &t) {
   for (size_t i = 0; i != d.params.size(); ++i)
     if (!d.isComplete(i) ||
         (!d.params[i].is_pack && d.slots[i].arg.kind == TemplateArg::None && !u.templates.hasDefault(t, i))) {
@@ -702,8 +703,14 @@ Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const Nod
         const Identifier *const name = d.params[i].name;
         return "couldn't infer template argument" + (name ? " '" + std::string(name->name) + "'" : "");
       });
-      return nullptr;
+      return false;
     }
+  return true;
+}
+
+Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const NodeId> args) {
+  if (!hasAllArguments(u, d, t))
+    return nullptr;
   Errors quiet(u);
   Cx own = cx;
   own.errors = &quiet;
@@ -794,6 +801,9 @@ Fn *Deductions::call(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explici
   ArgList own;
   if (!u.templates.expandArgs(cx, t, explicit_args, own) || !d.addExplicitArgs(explicit_args) ||
       !d.matchCall(*t.function, args))
+    return nullptr;
+  // [temp.deduct.general]: a conversion can instantiate something, which has to wait until deduction succeeds.
+  if (!hasAllArguments(u, d, t))
     return nullptr;
   // Constraints come before the conversions that classes have, which can instantiate something.
   bool needs_class = false;

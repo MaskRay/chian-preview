@@ -418,3 +418,14 @@ static_assert(f(j, &j) == 1 && g(i, &j) == 1 && g(j, &j) == 2);
 // Neither of const and volatile is more qualified, so the parameter pack decides.
 static_assert(__is_same(decltype(h(j)), int));
 } // namespace by_qualifiers
+
+// Nothing deduces V, so the conversion to OnlyLong<int> is not looked at, which would instantiate the class.
+namespace missing_argument {
+template <class T> struct OnlyLong {
+  static_assert(sizeof(T) > 4);
+  OnlyLong(int);
+};
+template <class V> void f(int, OnlyLong<int> &&);
+int f(long, int);
+int i = f(1, 1);
+} // namespace missing_argument
