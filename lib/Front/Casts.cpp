@@ -206,8 +206,8 @@ NodeId Operators::constCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc
       cx.node(object).type = type.element();
     return object;
   }
-  if (!is_c_style && !type->isReference() && !(type->isPointer() && !type.element()->isFunction()) &&
-      !type->isMemberPointer())
+  if (!is_c_style && !type->isReference() &&
+      !((type->isPointer() || type->isMemberPointer()) && !type.element()->isFunction()))
     return cx.fail(loc, type->isPointer()
                             ? "const_cast to '" + u.print(type) + "', which is a pointer to function"
                             : "const_cast to '" + u.print(type) +

@@ -142,6 +142,14 @@ void pointers(int *p, char *c, S s, void *v, const int *cp, I *inc, int i, doubl
   extern int ae[];
   sizeof(ae); // expected-error {{invalid application of 'sizeof' to an incomplete type 'int[]'}}
 }
+
+struct Members {
+  void f();
+  int i;
+};
+auto cast_f = (void (Members::*)())&Members::f;
+auto cast_i = const_cast<const int Members::*>(&Members::i);
+auto cast_f2 = const_cast<void (Members::*)()>(&Members::f); // expected-error {{const_cast to 'void (Members::*)()', which is not a reference, pointer-to-object, or pointer-to-data-member}}
 namespace bound_functions {
 struct M { int f(); };
 struct Any { template <class T> Any(T); };
