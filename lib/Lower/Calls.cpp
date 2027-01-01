@@ -426,6 +426,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
                                                         true, type->convention)
                                         : info.abi;
   info.may_unwind = l.options.exceptions && !type.isNoexcept();
+  info.no_cf_check = type->no_cf_check;
   bool is_noreturn = type->is_noreturn;
   if (function) {
     const EntityAttributes &a = function->attrs;

@@ -91,9 +91,9 @@ uint64_t hashOf(std::span<const TemplateArg> args) {
 static uint32_t hashOfType(const Type &t) {
   uint64_t h = uint64_t(t.kind) | uint64_t(t.is_variadic) << 8 | uint64_t(t.has_prototype) << 9 |
                uint64_t(t.is_noreturn) << 10 | uint64_t(t.is_unbounded) << 11 | uint64_t(t.may_alias) << 12 |
-               uint64_t(t.is_noexcept) << 13 | uint64_t(t.is_ext) << 14 | uint64_t(t.convention) << 30 |
-               uint64_t(t.method_quals) << 16 | uint64_t(t.ref_qualifier) << 20 | uint64_t(t.neon) << 24 |
-               uint64_t(t.align) << 32;
+               uint64_t(t.is_noexcept) << 13 | uint64_t(t.is_ext) << 14 | uint64_t(t.convention) << 28 |
+               uint64_t(t.no_cf_check) << 31 | uint64_t(t.method_quals) << 16 | uint64_t(t.ref_qualifier) << 20 |
+               uint64_t(t.neon) << 24 | uint64_t(t.align) << 32;
   auto mix = [&](uint64_t v) { h = std::rotl((h ^ v) * factor, 29); };
   mix(t.element.opaque());
   mix(t.count);
@@ -107,11 +107,12 @@ static uint32_t hashOfType(const Type &t) {
 
 static bool isSame(const Type &a, const Type &b) {
   return a.kind == b.kind && a.is_variadic == b.is_variadic && a.has_prototype == b.has_prototype &&
-         a.is_noreturn == b.is_noreturn && a.convention == b.convention && a.is_unbounded == b.is_unbounded &&
-         a.may_alias == b.may_alias && a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext &&
-         a.is_unsigned == b.is_unsigned && a.neon == b.neon && a.method_quals == b.method_quals &&
-         a.ref_qualifier == b.ref_qualifier && a.align == b.align && a.element == b.element && a.count == b.count &&
-         a.decl == b.decl && std::equal(a.args.begin(), a.args.end(), b.args.begin(), b.args.end()) &&
+         a.is_noreturn == b.is_noreturn && a.convention == b.convention && a.no_cf_check == b.no_cf_check &&
+         a.is_unbounded == b.is_unbounded && a.may_alias == b.may_alias && a.is_noexcept == b.is_noexcept &&
+         a.is_ext == b.is_ext && a.is_unsigned == b.is_unsigned && a.neon == b.neon &&
+         a.method_quals == b.method_quals && a.ref_qualifier == b.ref_qualifier && a.align == b.align &&
+         a.element == b.element && a.count == b.count && a.decl == b.decl &&
+         std::equal(a.args.begin(), a.args.end(), b.args.begin(), b.args.end()) &&
          std::equal(a.params.begin(), a.params.end(), b.params.begin(), b.params.end());
 }
 
@@ -454,6 +455,15 @@ QualType TypeTable::withNoReturn(QualType f) {
   return unique(p);
 }
 
+QualType TypeTable::withoutCFCheck(QualType f) {
+  if (f->no_cf_check)
+    return f;
+  Type p = *f.raw();
+  p.canonical = nullptr;
+  p.no_cf_check = true;
+  return unique(p);
+}
+
 QualType TypeTable::attributed(QualType t, uint32_t align, bool may_alias) {
   Type p;
   p.kind = TypeKind::Attributed;
@@ -580,14 +590,15 @@ QualType TypeTable::composite(QualType a, QualType b) {
     return arrayOf(element, a->is_unbounded ? b->count : a->count);
   }
   case TypeKind::Function: {
-    if (a->convention != b->convention)
+    if (a->convention != b->convention || a->no_cf_check != b->no_cf_check)
       return {};
     QualType result = composite(a.element().unqualified(), b.element().unqualified());
     if (!result)
       return {};
     auto make = [&](std::span<const QualType> params, bool has_prototype, bool is_variadic) {
-      const QualType f = function(result, params, has_prototype, is_variadic, a->is_noreturn && b->is_noreturn);
-      return withConvention(f, a->convention);
+      QualType f = function(result, params, has_prototype, is_variadic, a->is_noreturn && b->is_noreturn);
+      f = withConvention(f, a->convention);
+      return a->no_cf_check ? withoutCFCheck(f) : f;
     };
     if (!a->has_prototype || !b->has_prototype) {
       const Type *with = a->has_prototype ? a.operator->() : b.operator->();
@@ -860,6 +871,8 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
       inner += " __attribute__((noreturn))";
     if (t->convention != CallConv::Default)
       inner += " __attribute__((" + std::string(nameOf(t->convention)) + "))";
+    if (t->no_cf_check)
+      inner += " __attribute__((nocf_check))";
     return print(t.element(), inner, is_cxx, has_types);
   }
   case TypeKind::Record:

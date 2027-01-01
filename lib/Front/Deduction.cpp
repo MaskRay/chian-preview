@@ -366,7 +366,7 @@ static bool isSameTarget(const TemplateArg &a, const TemplateArg &b) {
     case TypeKind::Function:
       if (s->count != t->count || s->is_unbounded != t->is_unbounded || s->is_variadic != t->is_variadic ||
           s->method_quals != t->method_quals || s->ref_qualifier != t->ref_qualifier ||
-          s->is_noexcept != t->is_noexcept || s->convention != t->convention ||
+          s->is_noexcept != t->is_noexcept || s->convention != t->convention || s->no_cf_check != t->no_cf_check ||
           !std::ranges::equal(s->args, t->args))
         return false;
       [[fallthrough]];
@@ -438,7 +438,7 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
            match(p.element().with(p.quals()), a.element().with(a.quals()), is_exact) && match_count();
   case TypeKind::Function: {
     if (!a->isFunction() || p->is_variadic != a->is_variadic || p->method_quals != a->method_quals ||
-        p->ref_qualifier != a->ref_qualifier || p->convention != a->convention)
+        p->ref_qualifier != a->ref_qualifier || p->convention != a->convention || p->no_cf_check != a->no_cf_check)
       return false;
     if (!p->args.empty()) {
       if (!matchBound(p->args[0],

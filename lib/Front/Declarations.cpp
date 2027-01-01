@@ -974,6 +974,8 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
     return cx.failTo(loc, "'noreturn' attribute does not appear on the first declaration");
   if (&t != f.tree && attrs.convention && !checkConvention(cx, f, *attrs.convention, loc, /*is_explicit=*/true))
     return false;
+  if (attrs.no_cf_check && !f.type->no_cf_check)
+    return cx.failTo(loc, "conflicting types for '" + u.operators.nameOf(f) + "'");
   if (!mergeAttributes(u, cx, f, attrs, t.attributes(), loc, &t != f.tree))
     return false;
   // "#pragma GCC visibility" is about a later declaration, too, if none before has said it.

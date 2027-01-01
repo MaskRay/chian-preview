@@ -368,6 +368,8 @@ struct Attributes : AttributeFlags, RareAttributes {
   std::string_view mode;
   // Of preserve_none, ms_abi, sysv_abi or cdecl.
   std::optional<CallConv> convention;
+  // Type::no_cf_check
+  bool no_cf_check = false;
   // The message, perhaps an empty one.
   std::optional<std::string_view> unavailable;
 };

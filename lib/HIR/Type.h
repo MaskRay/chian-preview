@@ -190,6 +190,9 @@ struct Type {
   bool is_noreturn = false;
   // Of a function.
   CallConv convention = CallConv::Default;
+  // Of a function, by the attribute nocf_check with -fcf-protection=branch: it has no endbr64, so indirect calls of it
+  // are not checked.
+  bool no_cf_check = false;
   // Function of C++: does not throw; the qualifiers of its object; 1 for &, 2 for &&.
   bool is_noexcept = false;
   uint8_t method_quals = 0, ref_qualifier = 0;
@@ -328,6 +331,7 @@ public:
   QualType functionLike(QualType f, QualType result, std::span<const QualType> params);
   QualType withConvention(QualType f, CallConv convention);
   QualType withNoReturn(QualType f);
+  QualType withoutCFCheck(QualType f);
   // The function type `f` with other properties that only C++ has.
   QualType method(QualType f, unsigned quals, unsigned ref_qualifier, bool is_noexcept);
   QualType withoutNoexcept(QualType t) {

@@ -1130,8 +1130,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
   } else if (name == "availability") {
     a.weak_import |= isIntroducedLater(cx.base + t.extent.first, cx.base + t.extent.last + 1, u.options.target);
   } else if (name == "nocf_check") {
-    if (u.options.tracks_branches)
-      cx.unsupported(loc, "attribute 'nocf_check'");
+    a.no_cf_check |= u.options.tracks_branches;
   } else if (name == "optimize") {
     a.no_strict_aliasing |=
         std::ranges::any_of(std::span(cx.base + t.extent.first, cx.base + t.extent.last + 1), [&](const Token &x) {
@@ -1203,15 +1202,16 @@ bool Types::checkAlignas(const Cx &cx, const VariableTree &t, QualType type) {
   return checkAlignas(cx, a, type);
 }
 
-// The attribute preserve_none or ms_abi applies to the outermost function: to f and the function that p points to in
+// The attributes preserve_none, ms_abi and nocf_check apply to the outermost function: to f and the function that p
+// points to in
 //   PN void (*f())();
 //   PN void (*p)();
-QualType Types::withConvention(QualType t, CallConv convention) {
+static QualType changeFunction(TypeTable &types, QualType t, auto change) {
   if (t->isFunction())
-    return u.types.withConvention(t, convention);
+    return change(t);
   if (!t->isPointer() && !t->isReference() && !t->isMemberPointer() && (!t->isArray() || t->is_dependent))
     return t;
-  return u.types.withElement(t, withConvention(t.element(), convention));
+  return types.withElement(t, changeFunction(types, t.element(), change));
 }
 
 QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, SourceLoc loc) {
@@ -1285,7 +1285,9 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
                                 : u.types.vectorOf(type, count->value, neon == NeonKind::None, neon);
   }
   if (a.convention)
-    type = withConvention(type, *a.convention);
+    type = changeFunction(u.types, type, [&](QualType f) { return u.types.withConvention(f, *a.convention); });
+  if (a.no_cf_check)
+    type = changeFunction(u.types, type, [&](QualType f) { return u.types.withoutCFCheck(f); });
   // In C++, only the function has it.
   if (a.is_noreturn && !u.options.lang.isCXX()) {
     const QualType f = type->isPointer() ? type.element() : type;

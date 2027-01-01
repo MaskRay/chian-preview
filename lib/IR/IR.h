@@ -253,6 +253,8 @@ struct CallInfo {
   bool must_tail = false;
   // Must stay in its function, whose frame it accesses, or have no copy.
   bool is_pinned = false;
+  // The callee may have FunctionInfo::no_cf_check: an indirect call needs the prefix notrack.
+  bool no_cf_check = false;
   // Like setjmp: what lives after the call lives until the function returns.
   bool returns_twice = false;
   // The type and the convention; ~0 for what is not a call.
@@ -365,6 +367,8 @@ struct FunctionInfo {
   uint32_t subprogram = ~0u;
   // No pointer leads to it, so that it needs no endbr64 for ModuleInfo::tracksBranches().
   bool is_only_called = false;
+  // The attribute nocf_check, with ModuleInfo::tracksBranches(): it has no endbr64 at its entry.
+  bool no_cf_check = false;
 };
 
 // Whether vectors of 128 bits have registers. The arguments are LLVM's triple

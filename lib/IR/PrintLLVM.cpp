@@ -446,6 +446,7 @@ void Printer::printCall(const Func &f, OpId op) {
     types += (i ? ", " : "") + str(f[operands[i]].type);
   }
   s += info.returns_twice ? ") returns_twice" : ")";
+  s += info.no_cf_check ? " nocf_check" : "";
   if (info.is_intrinsic)
     declarations["@" + intrinsicName(f, op, info.kind)] = "declare " + str(f[op].type) + " " + name + "(" + types + ")";
 }
@@ -590,6 +591,7 @@ void Printer::printFunction(const Definition &d, const Func &f) {
   s += ")";
   s += info.no_inline ? " noinline" : info.always_inline ? " alwaysinline" : "";
   s += info.has_unwind_table ? " uwtable" : "";
+  s += info.no_cf_check ? " nocf_check" : "";
   s += d.section.empty() ? "" : " section " + quote(d.section);
   s += info.personality ? " personality ptr " + symbolName(info.personality - 1) : "";
   s += " {\n";

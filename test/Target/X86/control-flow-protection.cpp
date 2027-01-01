@@ -14,9 +14,7 @@
 // RUN: llvm-objdump -d --no-show-raw-insn --no-addresses %t.O2 | FileCheck %s --check-prefix=LOCAL
 // RUN: lamvil++ -fno-clang -fcf-protection -E -dM -x c++ /dev/null | FileCheck %s --check-prefix=MACRO
 // RUN: not lamvil++ -fno-clang --target=arm64-apple-macosx15 -fcf-protection -c %s -o %t.arm64 2>&1 | FileCheck %s --check-prefix=ARM64
-// clang compiles files with functions that are exempt from the checks.
 // RUN: echo 'void f(void (*p)() __attribute__((nocf_check))) { p(); }' > %t.cpp && lamvil -fno-clang -fcf-protection=return -c %t.cpp -o %t.o
-// RUN: not lamvil -fno-clang -fcf-protection=branch -c %t.cpp -o %t.o 2>&1 | grep "attribute 'nocf_check' is not supported"
 // FULL: x86 feature: IBT, SHSTK
 // BRANCH: x86 feature: IBT{{$}}
 // RETURN: x86 feature: SHSTK{{$}}
