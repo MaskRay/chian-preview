@@ -226,6 +226,9 @@ bool Lowering::classifyRecord(QualType t, uint64_t offset, uint8_t classes[3]) c
     return classifyRecord(t.element(), offset, classes);
   if (t->isComplex())
     return classifyRecord(t.element(), offset, classes) && classifyRecord(t.element(), offset + size / 2, classes);
+  // GCC and clang pass a vector of one double in memory.
+  if (t->isVector() && size == 8 && t.element()->kind == HK::Double)
+    return false;
   const unsigned n = offset / 8;
   classes[2] |= t->kind == HK::Float ? 1 << offset / 4 : 16 << n;
   if (t->isVector() && size > 4) {

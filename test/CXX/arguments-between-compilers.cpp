@@ -35,6 +35,11 @@ struct Large {
 typedef long AlignedLong __attribute__((aligned(16)));
 void onStack(int, int, int, int, int, int, Large l, LowHalf a, int i, HighHalf b, LowHalf c);
 void variable(int n, ...);
+// In memory on x86-64, although a vector of two floats is in a register.
+struct OneDouble {
+  double v __attribute__((vector_size(8)));
+};
+void vectorOfOne(OneDouble a, double b);
 #ifndef CALLER
 void onStack(int, int, int, int, int, int, Large l, LowHalf a, int i, HighHalf b, LowHalf c) {
   printf("%ld, %g %d, %d, %ld, %g %d\n", l.a[2], a.f, a.s, i, b.n, c.f, c.s);
@@ -55,6 +60,7 @@ void variable(int n, ...) {
   }
   va_end(l);
 }
+void vectorOfOne(OneDouble a, double b) { printf("%g %g\n", a.v[0], b); }
 #else
 int main() {
   onStack(1, 2, 3, 4, 5, 6, {1, 2, 3}, {4.5, 5}, 6, {{}, 7}, {8.5, 9});
@@ -64,5 +70,6 @@ int main() {
   LowHalf d{5.5, 6};
   Aligned e{7, 8};
   variable(3, a, b, c, d, e, 9L, 10L, a, b, c, d, e, 11L, 12L, a, b, c, d, e, 13L, 14L);
+  vectorOfOne({{1.5}}, 2.5);
 }
 #endif
