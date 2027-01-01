@@ -553,3 +553,18 @@ template <Small T> constexpr int f(T) { return 2; }
 template <class R, class A> constexpr int g(R (*p)(A)) { return p(0); }
 static_assert(g(f<int>) == 2 && g(f<long>) == 1);
 } // namespace same_types
+
+// Templates whose results differ in const are different ones, also as members.
+namespace const_results {
+template <class T> constexpr int f(T) { return 1; }
+template <class T> constexpr const int f(T) { return 2; }
+constexpr int (*p)(int) = f;
+constexpr const int (*q)(int) = f;
+static_assert(p(0) == 1 && q(0) == 2);
+struct S {
+  template <class T> T g(T);
+  template <class T> const T g(T);
+};
+template <class T> const T S::g(T x) { return x; }
+template <class T> T S::g(T x) { return x; }
+} // namespace const_results

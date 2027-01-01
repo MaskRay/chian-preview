@@ -1432,8 +1432,7 @@ bool Declarations::isSameClause(Fn &a, Fn &b) {
 
 bool Declarations::isSame(Tmpl &a, Tmpl &b) {
   return typed(a) && typed(b) && a.function && b.function && isSame(as<Fn>(*a.function), as<Fn>(*b.function)) &&
-         a.function->type.element()->canonical == b.function->type.element()->canonical &&
-         u.templates.isSameParams(a, b);
+         u.overloading.isSame(a.function->type.element(), b.function->type.element()) && u.templates.isSameParams(a, b);
 }
 
 bool Declarations::isSameFunction(const FunctionTree &a, const Env *a_env, const FunctionTree &b, const Env *b_env,
