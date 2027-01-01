@@ -483,6 +483,55 @@ int constants(int i) {
 int t() { return inner::Outer().g() * 1000 + C().g() * 100 + constants(5); }
 } // namespace unused_bodies
 
+// A::operator= and A::operator== are the implicit ones of A, not those of its base or its template.
+namespace implicit_operators {
+struct B {
+  int b = 1;
+  B &operator=(const B &o) { return b = o.b, *this; }
+  bool operator==(const B &) const { return true; }
+};
+struct A : B { int x = 1; };
+struct Any : B {
+  int x = 1;
+  template <class T> Any &operator=(const T &) { return x = -1, *this; }
+};
+struct Ordered : B {
+  int x = 1;
+  auto operator<=>(const Ordered &) const = default;
+};
+struct G : Ordered {
+  bool isEqual(const G &o) const { return Ordered::operator==(o); }
+};
+template <class T> struct D : T {
+  D &operator=(const D &o) { return T::operator=(o), *this; }
+};
+struct E : A {
+  E &operator=(const E &o) { return A::operator=(o), *this; }
+};
+struct F : Any {
+  F &operator=(const F &o) { return Any::operator=(static_cast<const Any &>(o)), *this; }
+  void set() { Any::operator=<int>(3); }
+};
+struct Friend { friend A &A::operator=(const A &); };
+template <class T> int copied() {
+  T a, b;
+  b.x = 5;
+  a = b;
+  return a.x;
+}
+int t() {
+  F f;
+  f.set();
+  A &(A::*assign)(const A &) = &A::operator=;
+  A a, b;
+  b.x = 7;
+  (a.*assign)(b);
+  G g, h;
+  h.x = 2;
+  return copied<E>() * 10000 + copied<D<A>>() * 1000 + copied<F>() * 100 + a.x * 10 + (f.x == -1) + g.isEqual(h);
+}
+} // namespace implicit_operators
+
 // For the ordering, sizeof... is known where the number of elements of its pack is, whatever they are.
 namespace pack_length {
 template <bool> struct Only {};
@@ -1749,6 +1798,7 @@ int main() {
   CHECK(late_qualified_names::t() == 121531);
   CHECK((pack_length::View<pack_length::Get<int>, pack_length::Exclude<>>::n == 2));
   CHECK((pack_length::View<pack_length::Get<int, int>, pack_length::Exclude<>>::n == 1));
+  CHECK(implicit_operators::t() == 55571);
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
   CHECK(inline_first::t() == 4);

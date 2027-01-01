@@ -287,6 +287,10 @@ bool Parser::parseLastName(NameTree &n, const ScopeRef &r, NameUse use, bool is_
     // Behind "." and "->" only "<" asks: a lookup reads the members that wait, which can need this name.
     else if (is_member_access ? at(Tok::Less) : use != NameUse::Declarator || !isNewName())
       found = lookup(n.id, Want::Any);
+    // Only the analysis knows the implicit members.
+    if (use == NameUse::Expression && (r.kind == ScopeRef::Tree || r.kind == ScopeRef::Instance) &&
+        (n.id == id_assign || n.id == id_equal) && !at(Tok::Less))
+      found = {};
     n.symbol = found, n.setIn(found.in, arena);
     if (found.local_class)
       n.ownRare(arena).local_class = found.local_class, n.mask |= UsesFrame;

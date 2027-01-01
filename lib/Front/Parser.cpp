@@ -739,6 +739,9 @@ Parser::Found Parser::findInClass(Class &c, const Identifier *id, Want want) {
   if (tree && tree->inner)
     if (Symbol *s = visible(newestIn(*tree->inner, id), want))
       return {importIn(c, s), &c};
+  // Each class has an operator=, which hides those of its bases.
+  if (id == id_assign)
+    return {};
   Found found;
   if (u.decls.completeBases(c))
     for (const BaseClass &b : c.bases)
@@ -765,7 +768,7 @@ Parser::Found Parser::findInTree(ClassTree &c, const Identifier *id, Want want, 
     return {};
   if (Symbol *s = visible(newestIn(*tree->inner, id), want))
     return {s};
-  if (tree->is_searched)
+  if (tree->is_searched || id == id_assign)
     return {};
   const Restore<bool> searched(tree->is_searched, true);
   Found found;
