@@ -742,10 +742,16 @@ void Outliner::findNamesInC(const OutlineEntry &e, std::vector<Identifier *> &na
     const bool is_enum = p->is(Tok::Enum);
     const Token *q = afterAttributes(p + 1);
     if (q->is(Tok::Identifier)) {
-      (q[1].is(Tok::LBrace) ? tags : mentioned).push_back(q->ident);
+      (q[1].is(Tok::LBrace) || (is_enum && q[1].is(Tok::Colon)) ? tags : mentioned).push_back(q->ident);
       ++q;
     }
-    if (!is_enum || !q->is(Tok::LBrace))
+    if (!is_enum)
+      continue;
+    // The underlying type: "enum E : long {a}".
+    if (q->is(Tok::Colon))
+      while (q < end && !q->is(Tok::LBrace) && !q->is(Tok::Semi) && !q->is(Tok::Comma) && !q->is(Tok::RParen))
+        q = q->is(Tok::LParen) ? afterBracket(q) : q + 1;
+    if (!q->is(Tok::LBrace))
       continue;
     for (const Token *const close = afterBracket(q) - 1; q < close;) {
       ++q;

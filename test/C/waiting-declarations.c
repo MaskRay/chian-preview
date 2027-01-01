@@ -22,6 +22,7 @@ int Outer(void) { return 9; }
 int other_name(int a) { return a * 11; }
 int replaced_inline(void) { return 13; }
 int main() {
+  _Static_assert(wide_value + narrow_value == 12, "enumerators");
   time_t t = 0;
   struct tm *tm = gmtime(&t);
   // CHECK: 4 7 5 6 5 9 8 6 1 11 70 12 13

@@ -67,3 +67,6 @@ int unread(void);
 GNU_INLINE int unread(void) { return undeclared; }
 #endif
 #define ONE addOne(0)
+// An underlying type is between the tag of an enumeration and its enumerators.
+enum Wide : long { wide_value = 9 };
+typedef enum : char { narrow_value = 3 } Narrow;
