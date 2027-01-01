@@ -13,6 +13,8 @@
 // RUN: lamvil -fno-clang -S n.c && clang -c n.s && llvm-nm n.o | grep -c 'f\.s' | grep 2
 // Both name the source without its directory, in a symbol of type FILE.
 // RUN: lamvil -fno-clang -S %t/n.c && clang -c n.s && lamvil -fno-clang -c %t/n.c -o n2.o && llvm-readelf -s n.o n2.o | grep -c ' FILE .* n\.c$' | grep 2
+// A file without functions has a line table, as .debug_info refers to its files.
+// RUN: echo 'int x;' > v.c && lamvil -fno-clang -g -S v.c && clang -c v.s && llvm-dwarfdump v.o | grep 'DW_AT_decl_file.*v\.c'
 extern "C" int printf(const char *, ...);
 
 // OUT: ~parse caught 5

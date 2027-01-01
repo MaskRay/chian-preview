@@ -276,7 +276,8 @@ void AsmWriter::readLineTable() {
 }
 
 void AsmWriter::printFiles() {
-  if (rows.empty())
+  // Without functions there are no rows, but .debug_info refers to the files.
+  if (std::ranges::find(section_names, ".debug_line") == section_names.end())
     return;
   std::vector<uint32_t> order(m.files.size());
   for (uint32_t i = 0; i != m.files.size(); ++i)
