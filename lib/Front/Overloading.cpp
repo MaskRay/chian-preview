@@ -396,8 +396,8 @@ StandardConversion Overloading::standardConversion(const Cx &cx, NodeId e, QualT
     const Function *f = to->isBool() ? onlyFunction(cx, e) : functionOfType(cx, e, to);
     if (!f)
       return c;
-    from = f->parent && !f->is_static_member ? u.types.memberPointerTo(f->type, f->parent->type)
-                                             : u.types.pointerTo(f->type);
+    const QualType type = u.decls.typeOf(*f);
+    from = f->parent && !f->is_static_member ? u.types.memberPointerTo(type, f->parent->type) : u.types.pointerTo(type);
   }
   if (from->kind == TypeKind::BracedList || from->kind == TypeKind::Dependent)
     return c;
@@ -993,7 +993,7 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
   if (from->kind == TypeKind::Overload) {
     if (Function *f = target->isFunction() ? functionOfType(cx, e, target) : nullptr) {
       c.kind = Conversion::Standard;
-      c.standard = {.rank = StandardConversion::Exact, .is_reference = true, .from = f->type, .to = target};
+      c.standard = {.rank = StandardConversion::Exact, .is_reference = true, .from = u.decls.typeOf(*f), .to = target};
       c.standard.is_rvalue_reference = !is_lvalue_reference, c.standard.binds_function = true;
       return c;
     }
@@ -1153,9 +1153,12 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
     return 0;
   }
   auto to_function = [](QualType t) { return (t->isPointer() || t->isMemberPointer()) && t.element()->isFunction(); };
-  if (u.types.has_noexcept_types && a.rank == StandardConversion::Exact && !is_null(a.from) && to_function(a.to) &&
-      to_function(b.to) && a.to.element().isNoexcept() != b.to.element().isNoexcept())
-    return a.to.element().isNoexcept() ? 1 : -1;
+  // Two targets for the address of an overload set can choose different functions.
+  auto drops_noexcept = [&](const StandardConversion &c) {
+    return to_function(c.from) && to_function(c.to) && c.from.element().isNoexcept() && !c.to.element().isNoexcept();
+  };
+  if (u.types.has_noexcept_types && a.rank == StandardConversion::Exact && drops_noexcept(a) != drops_noexcept(b))
+    return drops_noexcept(b) ? 1 : -1;
   if (((a.to->isPointer() && b.to->isPointer()) || (a.to->isMemberPointer() && b.to->isMemberPointer())) &&
       !is_null(a.from) && !is_null(b.from) && !isSameUnqualified(a.to, b.to) && isSimilar(a.to, b.to)) {
     const bool ab = addsQualifiers(a.to.element(), b.to.element()), ba = addsQualifiers(b.to.element(), a.to.element());

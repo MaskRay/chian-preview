@@ -455,3 +455,16 @@ template <class T> constexpr int f(T *) { return 2; }
 constexpr int (*p)(int *) noexcept = f, (*q)(int *) = f;
 static_assert(p(nullptr) == 1 && q(nullptr) == 2);
 } // namespace noexcept_targets
+
+// A conversion that removes noexcept is worse than one that does not. Two targets can choose different functions.
+namespace removed_noexcept {
+int f(int *);
+int f(long) noexcept;
+int g(int (*)(int *)); // expected-note {{candidate function}}
+int g(int (*)(long) noexcept); // expected-note {{candidate function}}
+int a = g(f); // expected-error {{call to 'g' is ambiguous}}
+template <class T> int h(T) noexcept(sizeof(T) > 1);
+char k(int (*)(int));
+long k(int (*)(int) noexcept);
+static_assert(sizeof(k(h)) == sizeof(long));
+} // namespace removed_noexcept
