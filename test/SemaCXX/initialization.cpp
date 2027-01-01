@@ -494,6 +494,15 @@ int ambiguous = two({{1000}}); // expected-error {{call to 'two' is ambiguous}}
 int by_constructor = constructor({{1000}}); // expected-error {{call to 'constructor' is ambiguous}}
 template <class T> concept Callable = requires(T t) { one({{t}}); };
 static_assert(Callable<char> && !Callable<int>);
+// The default member initializer is not used except for the ranking.
+struct Bool { bool m; };
+struct Default {
+  long l;
+  Bool b{l}; // expected-error {{cannot be narrowed from type 'long' to 'bool'}} expected-note 0+{{}}
+};
+int unused(Default);
+int unused(const int *);
+int size = sizeof(unused({}));
 } // namespace narrowing_in_nested_lists
 
 // Unnamed bit-fields are not members ([class.bit]/2).

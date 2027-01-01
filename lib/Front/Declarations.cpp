@@ -2648,7 +2648,8 @@ NodeId Declarations::fieldInitializer(const Cx &outer, FieldDecl &f, SourceLoc l
   const NodeId value = u.exprs.initializer(cx, type, t.style, t.init, loc, t.type);
   f.is_evaluating = false;
   f.has_error = value == Bad && !cx.errors->isQuiet();
-  f.is_checked = value != Bad;
+  // The ranking of candidates ignores narrowing, so checkUnused has to look at the initializer again.
+  f.is_checked |= value != Bad && !outer.is_ranking_list;
   return value;
 }
 
