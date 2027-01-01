@@ -535,13 +535,16 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   const auto asmOperand = is_aarch64 ? asmOperandOfAArch64 : asmOperandOfX86;
   const uint32_t save_size = is_empty ? 0 : asmSaveSize(m.target);
   // Of `register long x asm("r10")`.
-  auto register_of = [&](NodeId e) -> std::string_view {
+  auto register_variable = [&](NodeId e) -> const Variable * {
     const Node &n = body[body[e].is(NodeKind::Load) ? body[e].a : e];
     if (!n.is(NodeKind::DeclRef) || n.decl->kind != DeclKind::Variable)
-      return {};
+      return nullptr;
     const Variable &v = *as<Variable>(n.decl);
-    const std::string_view name =
-        v.storage == Storage::Register && v.is_local ? v.attrs.rare->asm_name : std::string_view();
+    return v.storage == Storage::Register && v.is_local && !v.attrs.rare->asm_name.empty() ? &v : nullptr;
+  };
+  auto register_of = [&](NodeId e) {
+    const Variable *const v = register_variable(e);
+    const std::string_view name = v ? v->attrs.rare->asm_name : std::string_view();
     return name.substr(name.starts_with('%'));
   };
   const bool may_jump = !s.labels.empty() && has_text;
@@ -599,9 +602,12 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     if (tied < 0)
       kind = asmOperand(c, type, n.is(NodeKind::IntConst) ? std::optional(int64_t(n.int_value)) : std::nullopt,
                         register_of(i.value));
-    // One register for an output and an input is a tie, too.
+    // One register for an output and an input is a tie, too. An output that is read has to have the value of the input:
+    // asm("..." : "+r"(r11) : "r"(r11))
     for (size_t j = 0; j != s.outputs.size() && kind && kind->kind == Operand::Fixed; ++j)
-      if (a.operands[j].kind == Operand::Fixed && a.operands[j].name == kind->name && !a.operands[j].is_read)
+      if (a.operands[j].kind == Operand::Fixed && a.operands[j].name == kind->name &&
+          (!a.operands[j].is_read ||
+           (register_variable(i.value) && register_variable(i.value) == register_variable(s.outputs[j].value))))
         tied = j, kind.reset();
     if (tied >= 0) {
       const bool is_known = size_t(tied) < s.outputs.size() && a.operands[tied].kind < Operand::Memory;

@@ -138,6 +138,13 @@ int variants(int x) {
   return x;
 }
 
+// As call_on_stack() of the Linux kernel.
+long read_twice(long v) {
+  register long r asm("r11") = v;
+  asm volatile("lea 1(%[in]), %[in]" : "+r"(r) : [in] "r"(r));
+  return r;
+}
+
 int main(void) {
   printf("%d\n", cpuid());
   fflush(stdout);
@@ -168,7 +175,7 @@ int main(void) {
   const long before = thread(at, 12);
   printf("%ld %ld\n", before, slot);
   printf("%ld %ld\n", IN_REGISTER("rbx"), IN_REGISTER("r15"));
-  printf("%ld %d\n", negative(10000), variants(5));
+  printf("%ld %ld %d\n", negative(10000), read_twice(41), variants(5));
   const int after = jumps(1, &x), at_five = jumps(3, &x), above = jumps(5, &x);
   printf("%d %d %d %d\n", after, at_five, above, x);
 }
