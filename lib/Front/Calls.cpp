@@ -77,9 +77,9 @@ bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *
   }
   if (f.has_deduced_result && u.init.containsAuto(f.type.element()) && !u.decls.result(fn, cx, loc))
     return invalid();
+  if (f.inherited() && !u.classes.checkInherited(cx, f, loc))
+    return false;
   if (!cx.is_unevaluated) {
-    if (f.inherited() && !u.classes.checkInherited(cx, f, loc))
-      return false;
     // [basic.def.odr]: only a qualified call uses the body of a pure virtual function.
     if (!f.is_pure)
       noteBody(cx, fn);

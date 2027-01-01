@@ -95,3 +95,9 @@ template <class T> struct G : F<T> { using F<T>::F; explicit G(T) requires Small
 template <class T> struct H : F<T> { using F<T>::F; explicit H(T); };
 static_assert(!__is_convertible(int, G<int>) && __is_convertible(int, H<int>) && !__is_convertible(long, H<long>));
 }
+namespace several_subobjects {
+struct B : L { using L::L; }; struct D : L, B { using L::L; using B::B; D(); };
+static_assert(!__is_constructible(D, int));
+struct V1 : virtual L { using L::L; }; struct V2 : virtual L { using L::L; }; struct E : V1, V2 { using V1::V1; using V2::V2; E(); };
+static_assert(__is_constructible(E, int));
+}
