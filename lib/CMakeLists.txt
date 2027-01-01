@@ -104,6 +104,7 @@ add_library(lamvil-lower STATIC
   Lower/AArch64AsmConstraints.cpp)
 target_link_libraries(lamvil-lower PUBLIC lamvil-front lamvil-ir)
 add_library(lamvil-passes STATIC
+  Passes/ArgumentRecords.cpp
   Passes/CallEffects.cpp
   Passes/CallGraph.cpp
   Passes/ConvertSelects.cpp

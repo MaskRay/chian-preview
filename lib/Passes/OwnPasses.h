@@ -23,6 +23,9 @@ public:
 // were any. With `keeps_arguments`, not those behind an argument, which can be known once the function is inlined.
 bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments);
 
+// Adds debug records for the parameters that have a slot, with the value until the slot has it.
+void recordArguments(Func &f, const ModuleInfo &m);
+
 // Calls that are only expanded when no pass follows: __builtin_constant_p, and
 // sqrt with errno.
 class LowerCalls : Pass {
@@ -44,8 +47,8 @@ public:
   bool run(Func &f, const FunctionInfo &info, bool optimizes);
 };
 
-// -fstack-protector: stores the guard value above the slots that may overflow and checks it where the function returns or
-// throws. A call in front of a check is no tail call.
+// -fstack-protector: stores the guard value above the slots that may overflow and checks it where the function returns
+// or throws. A call in front of a check is no tail call.
 class ProtectStack : Pass {
   struct Address {
     OpId op;

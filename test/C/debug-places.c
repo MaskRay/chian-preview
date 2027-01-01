@@ -114,6 +114,8 @@ int late(int n) {
   return tripled;
 }
 double converted(double old, int n) { return n; }
+long read_long(long *);
+long in_memory(long n) { return read_long(&n); }
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -226,3 +228,9 @@ double converted(double old, int n) { return n; }
 // O2:      DW_AT_name ("old")
 // O2:        [0x[[#CONVERTED]], 0x[[#CONVERTED+3]]): DW_OP_reg17 XMM0
 // O2-NEXT:   DW_OP_entry_value(DW_OP_reg17 XMM0), DW_OP_stack_value)
+// The scheduler moves the address in front of the store of the argument, and a breakpoint can stop between them.
+// O2:      DW_AT_name ("in_memory")
+// O2:      DW_AT_low_pc (0x[[#%.16x,IN_MEMORY:]])
+// O2:      DW_AT_name ("n")
+// O2:        [0x[[#IN_MEMORY]], 0x[[#%.16x,STORED:]]): DW_OP_reg5 RDI
+// O2-NEXT:   [0x[[#STORED]], {{.*}}): DW_OP_fbreg -16)

@@ -21,6 +21,8 @@ std::vector<std::string> getDefaultPasses(unsigned level) {
     passes.insert(passes.end() - 1, {"lower-vectors", "loop-vectorize"});
     passes.insert(std::ranges::find(passes, "indvar-widen"), "jump-threading");
     passes.push_back("reassociate");
+    // The code generator of -O1 keeps the order of stores and other ops.
+    passes.push_back("argument-records");
   }
   return passes;
 }
@@ -107,6 +109,7 @@ constexpr NamedPass all_passes[] = {
          SimplifyCFG(c).run(f);
      }},
     {"reassociate", run<Reassociate>},
+    {"argument-records", [](PassContext &c, Func &f) { recordArguments(f, c.m); }},
     {"split-copies", run<SplitCopies>},
     {"memory-records", run<MemoryRecords>},
     {"merge-accesses", run<MergeAccesses>},
