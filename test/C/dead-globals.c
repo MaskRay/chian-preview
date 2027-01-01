@@ -28,3 +28,8 @@ int call(void) { return called(&reached); }
 static int used(int i) { return i; }
 __attribute__((used)) static const struct Ops used_table = {used};
 __attribute__((constructor)) static void start(void) { exported.next = 0; }
+
+// A function that is only passed to an inlined one is inlined itself.
+static int dead_compare(const int *a, const int *b) { return *a - *b; }
+static inline int apply(int (*f)(const int *, const int *), int *a) { return f(a, a + 1); }
+int passes_function(int *a) { return apply(dead_compare, a); }

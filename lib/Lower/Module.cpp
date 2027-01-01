@@ -860,8 +860,10 @@ void Lowering::findUses() {
         const Op &v = f[operands[i]];
         if (v.opc != Opcode::ConstSymbol)
           continue;
-        if (callee == ~0u || i + 1 != operands.size())
+        if (!isCall(opc))
           keep(v.extra);
+        else if (const uint32_t function = m.symbols[v.extra].function; function != ~0u && i + 1 != operands.size())
+          f.addImportedArgument(function);
         if (SymbolInfo &symbol = m.symbols[v.extra]; symbol.is_uncaptured)
           symbol.is_uncaptured = !captures(f, m, {op, i});
       }

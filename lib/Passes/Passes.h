@@ -568,6 +568,9 @@ struct InlineSummary {
     float frequency;
     // The calls that were inlined to get a copied call.
     uint32_t history;
+    // Whether the functions among the arguments are finished before the function that has the call. In a summary:
+    // whether no argument is a function.
+    bool args_are_final;
   };
   // It has something that cannot be copied.
   bool is_fixed = false;
@@ -579,7 +582,7 @@ struct InlineSummary {
   uint64_t stack_size = 0;
   // In reverse post-order.
   OwnedVec<BlockId> blocks;
-  // The calls that may be inlined.
+  // The calls that may be inlined, also those of a parameter.
   OwnedVec<Site> sites;
   // One for each parameter.
   OwnedVec<Saving> savings;
@@ -606,7 +609,7 @@ public:
   OwnedVec<uint32_t> order, position;
   // Whether a function is on a cycle of calls.
   OwnedVec<bool> is_recursive;
-  // Those of an earlier function, which must be finished before the caller.
+  // Those of an earlier function, which must be finished before the caller. Also functions that are passed to a call.
   OwnedVec<Call> calls;
   std::vector<InlineSummary> summaries;
   // The infos of the calls of a function, unless its body may not be what runs,
@@ -699,6 +702,7 @@ class Inliner : Pass {
   InlineSummary::Saving savingOf(const Func &f, OpId arg);
   bool evaluate(const Func &f, OpId call, const Func &g, const InlineSummary &s, int cost, int limit,
                 bool decides_branches = true);
+  template <class Fn> bool allArguments(const Func &f, OpId call, Fn is_final) const;
   bool isWorthwhile(const Func &f, const Site &site, uint32_t callee, const InlineSummary &s);
 
   void findLivePreds(const Func &g, BlockId b);

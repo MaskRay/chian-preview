@@ -659,7 +659,8 @@ void Bridge::declare(ArrayRef<Function *> functions) {
     i.is_discardable = f->isDiscardableIfUnused() && (!f->hasComdat() || f->getComdat()->getUsers().size() == 1) &&
                        all_of(f->uses(), [&](const Use &u) {
                          auto *cb = dyn_cast<CallBase>(u.getUser());
-                         return cb && cb->isCallee(&u) && imported.contains(cb->getFunction());
+                         return cb && (cb->isCallee(&u) || cb->isArgOperand(&u)) &&
+                                imported.contains(cb->getFunction());
                        });
     if (tm) {
       info.probes_stack |= f->hasFnAttribute("probe-stack");
@@ -1158,6 +1159,11 @@ OpId Importer::importInst(Instruction &i) {
     OpId call = create(isa<InvokeInst>(i) ? Opcode::Invoke : Opcode::Call, i, flags, b.callInfoId(*cb));
     if (uint32_t callee = calleeOf(out, b.info, call); callee != ~0u)
       out.addImportedCallee(callee);
+    const OperandRange range = out.operands(call);
+    for (const OpId v : range.first(range.size() - 1))
+      if (const Op &def = out[v]; def.opc == Opcode::ConstSymbol)
+        if (const uint32_t function = b.info.symbols[def.extra].function; function != ~0u)
+          out.addImportedArgument(function);
     return call;
   }
   for (Value *v : i.operands())
