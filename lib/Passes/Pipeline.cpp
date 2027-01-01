@@ -256,8 +256,12 @@ PipelineResult Pipeline::run() {
   if (graph && result.error.empty()) {
     graph->findDead(result.is_dead);
     // At -O0 debuggers show the variables.
-    if (!only_inlines)
+    if (!only_inlines) {
+      const OwnedVec<uint32_t> dead = findDeadGlobals(m, funcs, result.is_dead);
       graph->removeUnreadStores(funcs, result.is_dead);
+      for (const uint32_t symbol : dead)
+        m.symbols[symbol].is_dead = true;
+    }
     result.inlined.assign(context.inlined.begin(), context.inlined.end());
     for (auto [caller, callee] : result.inlined)
       if (!m.functions[caller].unsupported)

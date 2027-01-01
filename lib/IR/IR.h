@@ -300,8 +300,10 @@ struct SymbolInfo {
   // and only to access it.
   bool is_uncaptured;
   // Set by CallGraph::removeUnreadStores() for an uncaptured variable that no live function reads. The stores to it are
-  // erased.
+  // erased. Also set for the variables that findDeadGlobals() returns.
   bool is_dead = false;
+  // Set by the front end: only this module refers to it, and without a reference it can go.
+  bool is_discardable = false;
   // Log2 of the alignment.
   uint8_t align;
   // Number of bytes that can be loaded.

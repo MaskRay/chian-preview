@@ -560,6 +560,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
       f.is_available_externally ||
       ((info.is_local || linkage == DataLinkage::LinkOnce) && !f.attrs.used && !f.attrs.is_constructor &&
        !f.attrs.is_destructor && !(f.instance && f.instance->is_explicit_instantiation));
+  m.symbols[symbol].is_discardable = info.is_discardable;
   if (f.attrs.is_constructor)
     m.structors.push({symbol, f.attrs.rare->constructor_priority, ~0u, false});
   // What an initializer uses was found after it, but runs before.
@@ -805,7 +806,9 @@ void Lowering::addDefinition(uint32_t symbol) {
     // The copies of what is weak because it is in several files are equal.
     if (s.is_constant && !(e && e->attrs.weak))
       s.data = g.bytes, s.first_reloc = g.first_reloc, s.num_relocs = g.num_relocs;
-    s.is_uncaptured = s.linkage == lamvil::Linkage::Internal && e && !e->attrs.used && !e->attrs.retain;
+    s.is_discardable = (s.linkage == lamvil::Linkage::Internal || s.linkage == lamvil::Linkage::Private) &&
+                       !(e && (e->attrs.used || e->attrs.retain));
+    s.is_uncaptured = s.linkage == lamvil::Linkage::Internal && e && s.is_discardable;
   }
   m.definitions.push(d);
 }

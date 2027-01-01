@@ -8,6 +8,10 @@ namespace lamvil {
 // were any. With `keeps_arguments`, not those behind an argument, which can be known once the function is inlined.
 bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments);
 
+// Sets the elements of the functions that no live function or variable refers to, and returns the symbols of such
+// variables. CallGraph::findDead() keeps each function that some initializer refers to.
+OwnedVec<uint32_t> findDeadGlobals(const ModuleInfo &m, std::span<const Func> funcs, OwnedVec<bool> &is_dead);
+
 // Adds debug records for the parameters that have a slot, with the value until the slot has it.
 void recordArguments(Func &f, const ModuleInfo &m);
 
