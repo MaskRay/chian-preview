@@ -60,7 +60,7 @@ Options that only lamvil has:
 | Option | Meaning |
 |---|---|
 | `-fno-clang` | Do not use clang to compile |
-| `-fskip-unused-declarations` | Do not look for errors in what nothing uses; saves up to 10% of the time at `-O0` |
+| `-fskip-unused-declarations` | Do not look for errors in what nothing uses; saves up to 10% of the time at `-O0`. An initializer of a template's variable that only an unused function names is not run |
 | `-fknown-headers=FILE` | Look for errors in what nothing uses in a header only once for all compilations that share FILE |
 | `-time`, `-stats` | Print the time of each phase, and what went to clang |
 | `-emit-llvm` | Print the optimized IR as LLVM IR |
