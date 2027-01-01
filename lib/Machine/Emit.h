@@ -212,7 +212,7 @@ protected:
     // Its label can lead elsewhere if none of its code is left.
     bool is_movable, was_reached, is_cold;
     // Of the last units, the last one first.
-    uint32_t first_hash = 0, num_hashes = 0;
+    uint32_t first_number = 0, num_numbers = 0;
     // Has the last `num_shared` units for this one.
     const Tail *host = nullptr;
     uint32_t num_shared = 0;

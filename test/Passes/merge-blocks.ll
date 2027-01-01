@@ -6,6 +6,9 @@ declare void @use(i32)
 declare i32 @personality(...)
 @a = external global i32
 @b = external global i32
+declare void @fa()
+declare void @fb()
+declare void @fc()
 
 ; The two calls with the same arguments become one, whether these are constants, an argument or computed there.
 ; CHECK-LABEL: define void @merged(
@@ -252,6 +255,72 @@ f2:
     #dbg_value(i32 2, !11, !DIExpression(), !8)
   call void @fail(ptr @a, i32 1)
   unreachable
+}
+
+; The order of the merges, which the phi shows, does not depend on the numbers of the callees.
+; CHECK-LABEL: define i32 @order(
+; CHECK:         phi i32 [ 3, {{.*}} ], [ 2, {{.*}} ], [ 1, {{.*}} ]
+define i32 @order(i32 %x) {
+  switch i32 %x, label %a1 [
+    i32 1, label %b1
+    i32 2, label %c1
+    i32 3, label %a2
+    i32 4, label %b2
+    i32 5, label %c2
+  ]
+a1:
+  call void @fa()
+  br label %end
+b1:
+  call void @fb()
+  br label %end
+c1:
+  call void @fc()
+  br label %end
+a2:
+  call void @fa()
+  br label %end
+b2:
+  call void @fb()
+  br label %end
+c2:
+  call void @fc()
+  br label %end
+end:
+  %r = phi i32 [ 1, %a2 ], [ 2, %b2 ], [ 3, %c2 ], [ 1, %a1 ], [ 2, %b1 ], [ 3, %c1 ]
+  ret i32 %r
+}
+; CHECK-LABEL: define i32 @other_callees(
+; CHECK:         phi i32 [ 3, {{.*}} ], [ 2, {{.*}} ], [ 1, {{.*}} ]
+define i32 @other_callees(i32 %x) {
+  switch i32 %x, label %a1 [
+    i32 1, label %b1
+    i32 2, label %c1
+    i32 3, label %a2
+    i32 4, label %b2
+    i32 5, label %c2
+  ]
+a1:
+  call void @fb()
+  br label %end
+b1:
+  call void @fc()
+  br label %end
+c1:
+  call void @fa()
+  br label %end
+a2:
+  call void @fb()
+  br label %end
+b2:
+  call void @fc()
+  br label %end
+c2:
+  call void @fa()
+  br label %end
+end:
+  %r = phi i32 [ 1, %a2 ], [ 2, %b2 ], [ 3, %c2 ], [ 1, %a1 ], [ 2, %b1 ], [ 3, %c1 ]
+  ret i32 %r
 }
 
 !llvm.dbg.cu = !{!5}

@@ -417,24 +417,28 @@ void Emitter::mergeTails() {
   if (tails.empty())
     return;
   auto end_of = [&](const Tail &t, uint32_t i) { return i + 1 == t.end_unit ? t.end : units[i + 1]; };
-  std::vector<uint64_t> hashes;
+  // Equal units have equal numbers. The hashes themselves depend on the numbers of symbols, and the order of the tails
+  // must not.
+  DenseMap<uint64_t, uint32_t> number_of;
+  std::vector<uint32_t> numbers;
   for (Tail &t : tails) {
-    t.first_hash = hashes.size(), t.num_hashes = std::min(t.end_unit - t.first_unit, max_units);
-    for (uint32_t i = t.end_unit; i-- != t.end_unit - t.num_hashes;)
-      hashes.push_back(hashUnit(units[i], end_of(t, i)));
+    t.first_number = numbers.size(), t.num_numbers = std::min(t.end_unit - t.first_unit, max_units);
+    for (uint32_t i = t.end_unit; i-- != t.end_unit - t.num_numbers;)
+      numbers.push_back(number_of.try_emplace(hashUnit(units[i], end_of(t, i)), number_of.size()).first->second);
   }
   // Ends that are alike become neighbours, behind the one that falls through.
-  auto hashes_of = [&](const Tail &t) { return std::span(hashes).subspan(t.first_hash, t.num_hashes); };
+  auto numbers_of = [&](const Tail &t) { return std::span(numbers).subspan(t.first_number, t.num_numbers); };
   std::sort(tails.begin(), tails.end(), [&](const Tail &a, const Tail &b) {
     if (a.to != b.to || (a.branch == ~0u) != (b.branch == ~0u))
       return a.to != b.to ? a.to < b.to : a.branch == ~0u;
-    const auto x = hashes_of(a), y = hashes_of(b);
+    const auto x = numbers_of(a), y = numbers_of(b);
     const auto order = std::lexicographical_compare_three_way(x.begin(), x.end(), y.begin(), y.end());
     return order != 0 ? order < 0 : a.end < b.end;
   });
   auto common = [&](const Tail &a, const Tail &b) {
     uint32_t n = 0;
-    for (; n != a.num_hashes && n != b.num_hashes && hashes[a.first_hash + n] == hashes[b.first_hash + n]; ++n) {
+    for (; n != a.num_numbers && n != b.num_numbers && numbers[a.first_number + n] == numbers[b.first_number + n];
+         ++n) {
       const uint32_t x = a.end_unit - 1 - n, y = b.end_unit - 1 - n;
       const uint32_t size = end_of(a, x) - units[x];
       if (size != end_of(b, y) - units[y] ||

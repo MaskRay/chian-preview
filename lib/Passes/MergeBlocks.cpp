@@ -1,5 +1,6 @@
 //===- MergeBlocks.cpp - Merge equal blocks -----------------------------===//
 #include "Passes/OwnPasses.h"
+#include "Support/DenseMap.h"
 #include "Support/IdTable.h"
 #include <algorithm>
 
@@ -86,7 +87,6 @@ bool MergeBlocks::run(Func &f) {
   struct Entry {
     uint64_t hash;
     BlockId block;
-    auto operator<=>(const Entry &) const = default;
   };
   Vec<Entry> entries;
   place.extend(temp, f.numOps());
@@ -98,25 +98,26 @@ bool MergeBlocks::run(Func &f) {
     }
   if (entries.size() < 2)
     return false;
-  std::ranges::sort(entries);
   bool changed = false, is_decided = false;
-  const Entry *kept = entries.begin();
+  // The last block with each hash. The hashes depend on the numbers of callees, and the order of the merges must not.
+  DenseMap<uint64_t, BlockId> blocks;
   for (const Entry &e : entries) {
-    if (&e == kept)
+    const auto [it, is_new] = blocks.try_emplace(e.hash, e.block);
+    const BlockId kept = it->second;
+    if (is_new)
       continue;
-    if (e.hash != kept->hash || !isEqual(f, kept->block, e.block) || isReadOutside(f, kept->block) ||
-        isReadOutside(f, e.block)) {
-      kept = &e;
+    if (!isEqual(f, kept, e.block) || isReadOutside(f, kept) || isReadOutside(f, e.block)) {
+      it->second = e.block;
       continue;
     }
-    for (OpId a = f.first(kept->block), b = f.first(e.block); a != OpId::None; a = f.next(a), b = f.next(b))
+    for (OpId a = f.first(kept), b = f.first(e.block); a != OpId::None; a = f.next(a), b = f.next(b))
       f.attachments[a].loc = f.mergeLocs(f.attachments[a].loc, f.attachments[b].loc);
     if (f.hasRecords())
-      for (BlockId b : {kept->block, e.block})
-        forgetVariables(f, b, kept->block);
+      for (BlockId b : {kept, e.block})
+        forgetVariables(f, b, kept);
     while (uint32_t n = f.numPreds(e.block)) {
       const Edge edge = f.predEdge(e.block, n - 1);
-      f.addPred(kept->block, edge, 0);
+      f.addPred(kept, edge, 0);
       f.removePred(e.block, n - 1);
       const BlockRange succs = f.succs(edge.block);
       is_decided |= std::ranges::all_of(succs, [&](BlockId s) { return s == succs[0]; });
