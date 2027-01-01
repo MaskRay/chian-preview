@@ -1827,7 +1827,17 @@ template <class... T> int g(Tag<T...>, T..., T...) { return sizeof...(T); }
 int t() { return f(Tag<int, int>(), 1, 2, 30, 4, 5) + f(Tag<>(), 100) + g(Tag<int, int>(), 1, 2, 3, 4) * 1000; }
 }
 
+namespace increments_in_parentheses {
+struct X {
+  int v = 0;
+  X &operator++() { v += 1; return *this; }
+  X operator++(int) { v += 10; return *this; }
+};
+int t() { return ((X())++ ++).v; }
+}
+
 int main() {
+  CHECK(increments_in_parentheses::t() == 20);
   CHECK(packs_from_earlier_arguments::t() == 2133);
   CHECK(defaults_of_member_templates::t() == 4411);
   CHECK(lambdas_without_this::S().in_member == 2);

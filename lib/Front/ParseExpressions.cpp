@@ -446,10 +446,10 @@ ExprTree *Parser::parseCast() {
   if (after(t - 0)[-2].is(Tok::RParen)) {
     const Token *follows = after(t);
     // (T())++ if nothing follows that has a value.
-    if (follows->is(Tok::PlusPlus) || follows->is(Tok::MinusMinus))
-      ++follows;
-    else if (follows->is(Tok::LParen) && follows[1].is(Tok::RParen))
+    if (follows->is(Tok::LParen) && follows[1].is(Tok::RParen))
       return parseUnary();
+    while (follows->is(Tok::PlusPlus) || follows->is(Tok::MinusMinus))
+      ++follows;
     switch (follows->kind) {
     case Tok::RParen:
     case Tok::RBracket:
