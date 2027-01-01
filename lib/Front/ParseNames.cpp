@@ -82,11 +82,11 @@ bool Parser::parseTemplateArgs(NameTree &n) {
 bool Parser::parseArg(ArgTree &a) {
   auto is_end = [&] { return at(Tok::Comma) || at(Tok::Greater) || at(Tok::Ellipsis) || at(Tok::GreaterGreater); };
   const Token *const first = t;
-  if (at(Tok::Identifier) || at(Tok::ColonColon)) {
-    // The name of a template, without arguments.
+  {
     Trial trial(*this);
-    NameTree *n = parseName(NameUse::Type);
-    if (n && !n->has_args && is_end()) {
+    const TypeStart start = startsType(/*is_typename_implied=*/false, /*is_kept=*/true);
+    // The name of a template, without arguments.
+    if (NameTree *const n = start.name; n && !n->has_args && is_end()) {
       const Symbol *s = targetOf(n->symbol);
       const bool is_template = s ? s->kind == SymbolKind::TemplateParam ||
                                        (s->kind == SymbolKind::Template && namesTemplate(n->symbol, true))
@@ -94,12 +94,11 @@ bool Parser::parseArg(ArgTree &a) {
       if (is_template && trial.keep())
         a.tmpl = n;
     }
-  }
-  if (!a.tmpl && startsType(/*is_typename_implied=*/false)) {
-    Trial trial(*this);
-    TypeTree *type = parseTypeName(/*is_new=*/false, "a type specifier", Typename::Needed);
-    if (type && is_end() && trial.keep())
-      a.type = type;
+    if (!a.tmpl && start) {
+      TypeTree *type = parseTypeName(/*is_new=*/false, "a type specifier", Typename::Needed, start.name);
+      if (type && is_end() && trial.keep())
+        a.type = type;
+    }
   }
   const TypeTree *part = a.type;
   while (part && part->element)
@@ -679,7 +678,7 @@ bool isStorageWord(Tok k) {
 }
 
 // Whether a type begins at t. `is_typename_implied`: a dependent name is one, too.
-Parser::TypeStart Parser::startsType(bool is_typename_implied) {
+Parser::TypeStart Parser::startsType(bool is_typename_implied, bool is_kept) {
   if (isTypeWord(t->kind))
     return {true};
   switch (t->kind) {
@@ -717,45 +716,41 @@ Parser::TypeStart Parser::startsType(bool is_typename_implied) {
     // C++ takes a storage class for the beginning of a type that has no use for it.
     return {lang.isCXX() && isStorageWord(t->kind)};
   }
-  if (atConcept())
-    return {true};
-  if (at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
+  const Tok second = peek().kind;
+  if (!is_kept && at(Tok::Identifier) && second != Tok::ColonColon && second != Tok::Less && second != Tok::Auto &&
+      second != Tok::Decltype) {
     Symbol *const s = lookupWord(t);
     return {s && s->kind != SymbolKind::Invalid && namesType(s)};
   }
-  Trial trial(*this);
-  const NameTree *n = parseName(NameUse::Type);
+  std::optional<Trial> trial;
+  if (!is_kept)
+    trial.emplace(*this);
+  NameTree *const n = parseName(NameUse::Type);
+  auto answer = [&](bool is_type) { return TypeStart{.is_type = is_type, .name = n}; };
   if (!n || n->function_kind != FunctionKind::Plain)
-    return {false};
+    return answer(false);
+  if (namesConcept(*n) && (at(Tok::Auto) || at(Tok::Decltype)))
+    return answer(true);
   if (n->symbol)
-    return {namesType(n->symbol) && !(n->has_args && targetOf(n->symbol)->kind == SymbolKind::Typedef)};
+    return answer(namesType(n->symbol) && !(n->has_args && targetOf(n->symbol)->kind == SymbolKind::Typedef));
   if (n->is_type_of_pattern || !n->isQualified())
-    return {n->is_type_of_pattern};
+    return answer(n->is_type_of_pattern);
   // A<decltype(v)>::type x; where v is a local variable needs no typename, but only the analysis knows A.
   if (!(n->mask & ~UsesFrame))
-    return {n->mask && (is_typename_implied || at(Tok::Identifier))};
+    return answer(n->mask && (is_typename_implied || at(Tok::Identifier)));
   if (!is_typename_implied) {
     const bool is_lacking =
         !n->has_args && (at(Tok::Identifier) || (!at(Tok::ColonColon) && !at(Tok::Attribute) && startsType()));
     // What the class around does not have is no type.
     const bool names_dependent = !(n->mask & HasError) && !(n->scope() && scopeOf(*n->scope()).kind == ScopeRef::Tree);
-    return {false, names_dependent, names_dependent && is_lacking};
+    return {false, names_dependent, names_dependent && is_lacking, n};
   }
-  return {true};
+  return answer(true);
 }
 
-// Whether the name of a concept and then auto or decltype(auto) follow.
-bool Parser::atConcept() {
-  if (!at(Tok::Identifier) && !at(Tok::ColonColon))
-    return false;
-  if (lang.standard < LangOptions::CXX20)
-    return false;
-  Trial trial(*this);
-  const NameTree *n = parseName(NameUse::Type);
-  if (!n || !n->symbol)
-    return false;
-  const Symbol *s = targetOf(n->symbol);
-  return s->kind == SymbolKind::Template && as<TemplateTree>(s->tree)->value && (at(Tok::Auto) || at(Tok::Decltype));
+bool Parser::namesConcept(const NameTree &n) {
+  const Symbol *const s = n.symbol ? targetOf(n.symbol) : nullptr;
+  return s && s->kind == SymbolKind::Template && as<TemplateTree>(s->tree)->value;
 }
 
 // Null, without an error, if no concept is at t.
@@ -764,11 +759,12 @@ NameTree *Parser::parseConcept() {
     return nullptr;
   Trial trial(*this);
   NameTree *n = parseName(NameUse::Type);
-  if (!n || !n->symbol)
-    return nullptr;
-  const Symbol *s = targetOf(n->symbol);
-  if (s->kind != SymbolKind::Template || !as<TemplateTree>(s->tree)->value || !trial.keep())
-    return nullptr;
+  return n && namesConcept(*n) && trial.keep() ? checkConcept(n) : nullptr;
+}
+
+// `n` names a concept and constrains a type.
+NameTree *Parser::checkConcept(NameTree *n) {
+  const Symbol *const s = targetOf(n->symbol);
   const auto &concept_ = *as<TemplateTree>(s->tree);
   const Token *const word = &tokens[base + n->extent.at];
   if (concept_.params.empty() || concept_.has_param_error)
@@ -794,9 +790,9 @@ std::string Parser::constructorAsType(const Identifier &name, bool has_args) {
          (has_args ? "a template name" : "a type") + " in this context";
 }
 
-TypeTree *Parser::parseTypeOfName(bool is_typename, NameUse use) {
-  const Token *const first = t;
-  NameTree *n = parseName(use);
+TypeTree *Parser::parseTypeOfName(bool is_typename, NameUse use, NameTree *read) {
+  const Token *const first = read ? &tokens[base + read->extent.first] : t;
+  NameTree *const n = read ? read : parseName(use);
   if (!n)
     return nullptr;
   n->is_typename = is_typename;

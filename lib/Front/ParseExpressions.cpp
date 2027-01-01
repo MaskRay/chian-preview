@@ -425,34 +425,21 @@ ExprTree *Parser::parseBracedList() {
 // Casts and unary operators
 //===----------------------------------------------------------------------===//
 
-// Whether the parentheses have a type.
-bool Parser::isCast(const Token *open) {
-  const Restore<const Token *> here(t, open + 1);
-  const Restore<bool> half(is_half_read, false);
-  if (!startsType(/*is_typename_implied=*/false))
-    return false;
-  if (!lang.isCXX())
-    return true;
+// Whether the parentheses at t have a type.
+bool Parser::isCast() {
   Trial trial(*this);
-  const InBrackets brackets(*this);
-  const TypeTree *type = parseTypeName();
-  return type && at(Tok::RParen);
+  next();
+  return parseTypeInParens();
 }
 
 // The type between "(" and ")", or null if an expression is there.
 TypeTree *Parser::parseTypeInParens() {
-  if (!startsType(/*is_typename_implied=*/false))
-    return nullptr;
-  if (!lang.isCXX())
-    return parseTypeName();
-  Trial trial(*this);
   const InBrackets brackets(*this);
-  TypeTree *type = parseTypeName();
-  return type && at(Tok::RParen) && trial.keep() ? type : nullptr;
+  return parseTypeBefore({Tok::RParen});
 }
 
 ExprTree *Parser::parseCast() {
-  if (!at(Tok::LParen) || !isCast(t))
+  if (!at(Tok::LParen))
     return parseUnary();
   const Token *const first = t;
   // "(T())" and "(T(x))" in parentheses can also be values: only what follows tells.
@@ -496,13 +483,11 @@ ExprTree *Parser::parseCast() {
     }
   }
   next();
-  TypeTree *type;
-  {
-    const InBrackets brackets(*this);
-    type = parseTypeName();
-    if (!type || !expect(Tok::RParen))
-      return nullptr;
-  }
+  TypeTree *const type = parseTypeInParens();
+  if (!type && !is_failed)
+    return t = first, parseUnary();
+  if (!type || !expect(Tok::RParen))
+    return nullptr;
   if (at(Tok::LBrace)) {
     ExprTree *list = parseBracedList();
     if (!list)
@@ -650,7 +635,7 @@ ExprTree *Parser::parseNew(const Token *first, bool is_global) {
   {
     const InBrackets brackets(*this);
     // "new (T(x)) U" has an argument there.
-    bool is_type_in_parens = at(Tok::LParen) && isCast(t);
+    bool is_type_in_parens = at(Tok::LParen) && isCast();
     if (is_type_in_parens) {
       const Restore<const Token *> here(t, after(t));
       is_type_in_parens = !startsType(/*is_typename_implied=*/true);
@@ -1153,19 +1138,8 @@ ExprTree *Parser::parseGeneric() {
     return nullptr;
   const InBrackets brackets(*this);
   // C2y: the type itself. T{} is an expression.
-  TypeTree *type = nullptr;
-  if (!lang.isCXX() && startsType()) {
-    if (!(type = parseTypeName()))
-      return nullptr;
-  } else if (startsType(/*is_typename_implied=*/false)) {
-    Trial trial(*this);
-    type = parseTypeName();
-    if (type && at(Tok::Comma))
-      trial.keep();
-    else
-      type = nullptr;
-  }
-  ExprTree *a = type ? nullptr : parseAssignment();
+  TypeTree *const type = parseTypeBefore({Tok::Comma});
+  ExprTree *a = type || is_failed ? nullptr : parseAssignment();
   if (!type && !a)
     return nullptr;
   std::vector<GenericChoice> choices;

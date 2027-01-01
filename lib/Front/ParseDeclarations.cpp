@@ -3189,7 +3189,7 @@ TemplateParamTree *Parser::parseTemplateParam(uint32_t index) {
       parse_word(SymbolKind::TypeParam);
     }
   } else if (at(Tok::Identifier) || at(Tok::ColonColon)) {
-    if (!atConcept())
+    if (!startsType())
       if (NameTree *constraint = parseConcept()) {
         is_type = true;
         p->constraint = constraint;

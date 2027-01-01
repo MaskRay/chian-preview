@@ -45,3 +45,5 @@ template <class T> struct Id {
 #define TYPE(x) typename Id<typename Id<typename Id<typename Id<x>::type>::type>::type>::type
 template <class T> TYPE(TYPE(TYPE(TYPE(TYPE(TYPE(TYPE(TYPE(T)))))))) same(T);
 static_assert(__is_same(decltype(same(1L)), long));
+#define CAST(x) (decltype((decltype((decltype((decltype(x))1))1))1))1
+int casts = CAST(CAST(CAST(CAST(CAST(CAST(CAST(CAST(1))))))));

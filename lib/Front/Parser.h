@@ -463,25 +463,31 @@ private:
     bool is_type;
     // A dependent name that is no type without "typename", and behind it something that only a declaration has there.
     bool names_dependent = false, lacks_typename = false;
+    // The name that was read for the answer, also if it is that of no type.
+    NameTree *name = nullptr;
     operator bool() const { return is_type; }
   };
-  TypeStart startsType(bool is_typename_implied = false);
+  // With `is_kept` the parser is behind TypeStart::name afterwards, and the caller has a Trial to go back.
+  TypeStart startsType(bool is_typename_implied = false, bool is_kept = false);
   // __fp16 of a typedef for a vector, whose elements do the same as those of _Float16. Others are promoted.
   bool atHalfVector(const Specifiers &s) const;
   TypeTree *builtinType(TypeKind kind, const Token *first);
-  TypeTree *parseTypeOfName(bool is_typename, NameUse use = NameUse::Type);
+  // `read`: the name at the beginning if it was read before, as in parseSpecifiers() and parseTypeName().
+  TypeTree *parseTypeOfName(bool is_typename, NameUse use = NameUse::Type, NameTree *read = nullptr);
   static std::string constructorAsType(const Identifier &name, bool has_args);
+  static bool namesConcept(const NameTree &n);
   NameTree *parseConcept();
-  bool atConcept();
+  NameTree *checkConcept(NameTree *n);
 
   // ParseTypes.cpp
   TypeTree *typeTree(TypeTreeKind kind, const Token *first, TypeTree *element = nullptr);
   std::string specifierOf(const TypeTree *type, Tok basic) const;
   bool parseSpecifiers(Specifiers &s, bool is_type_only = false, bool may_lack_type = false,
-                       Typename rule = Typename::ByScope, bool is_single = false);
+                       Typename rule = Typename::ByScope, bool is_single = false, NameTree *read = nullptr);
   // `rule`: for the parameters of a function type.
   TypeTree *parseTypeName(bool is_new = false, const char *place = "a type specifier",
-                          Typename rule = Typename::ByScope);
+                          Typename rule = Typename::ByScope, NameTree *read = nullptr);
+  TypeTree *parseTypeBefore(std::initializer_list<Tok> ends);
   TypeTree *withAttributes(TypeTree *of, const Specifiers &s, const Declarator &d, const Token *first);
   TypeTree *parseAuto(NameTree *constraint);
   // decltype(e), or T...[e].
@@ -602,7 +608,7 @@ private:
   ExprTree *parseKnownName();
   ExprTree *parseParenthesized();
   ExprTree *parseFold(const Token *open);
-  bool isCast(const Token *open);
+  bool isCast();
   TypeTree *parseTypeInParens();
   ExprTree *parseQuery(Tok op);
   ExprTree *parseNamedCast();

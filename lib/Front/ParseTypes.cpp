@@ -223,13 +223,7 @@ void Parser::readAttributes(std::vector<AttributeTree> &out, uint32_t place, boo
       if (!expect(Tok::LParen))
         return;
       const InBrackets brackets(*this);
-      if (startsType(/*is_typename_implied=*/false)) {
-        Trial trial(*this);
-        a.type = parseTypeName();
-        if (!a.type || !(at(Tok::RParen) || at(Tok::Ellipsis)) || !trial.keep())
-          a.type = nullptr;
-      }
-      if (!a.type) {
+      if (!(a.type = parseTypeBefore({Tok::RParen, Tok::Ellipsis}))) {
         ExprTree *e = parseAssignment();
         if (!e)
           return;
@@ -470,8 +464,9 @@ std::string Parser::specifierOf(const TypeTree *type, Tok basic) const {
 }
 
 // `may_lack_type`: constructors, conversions and destructors have none.
-bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_type, Typename rule, bool is_single) {
-  const Token *const first = t;
+bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_type, Typename rule, bool is_single,
+                             NameTree *read) {
+  const Token *const first = read ? &tokens[base + read->extent.first] : t;
   const char *const place = std::exchange(place_of_type, nullptr);
   unsigned quals = 0, num_long = 0;
   // Where the first of these words is, for errors.
@@ -523,6 +518,11 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
     if (list)
       complain(std::exchange(list, nullptr), "an attribute list cannot appear here");
   };
+  auto type_of = [&](NameTree *n) {
+    return namesConcept(*n) ? parseAuto(checkConcept(n)) : parseTypeOfName(false, NameUse::Type, n);
+  };
+  if (read)
+    type = type_of(read);
   for (bool goes_on = true; goes_on && !is_failed;) {
     if (is_single)
       goes_on = false;
@@ -789,20 +789,17 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
         type = builtinType(TypeKind::Float16, t - 1);
         continue;
       }
-      if (atConcept()) {
-        NameTree *constraint = parseConcept();
-        type = parseAuto(constraint);
-        continue;
-      }
       const bool is_implied =
           is_type_only || (rule == Typename::ByScope ? num_param_lists || !isLocalScope() : rule == Typename::Implied);
-      const TypeStart start = startsType(is_implied);
-      if (!start && !(start.names_dependent && (start.lacks_typename || t != first || rule == Typename::Needed))) {
+      const Token *const name = t;
+      Trial trial(*this);
+      const TypeStart start = startsType(is_implied, /*is_kept=*/true);
+      if (!start && !(start.names_dependent && (start.lacks_typename || name != first || rule == Typename::Needed))) {
         goes_on = false;
         continue;
       }
-      const Token *const name = t;
-      type = parseTypeOfName(false);
+      trial.keep();
+      type = type_of(start.name);
       if (type && !start)
         complain(name, "missing 'typename' prior to dependent type name '" + wordsOf(*type) + "'");
       continue;
@@ -1065,20 +1062,11 @@ TypeTree *Parser::parseTypeof() {
   }
   next();
   const InBrackets brackets(*this);
-  TypeTree *type = nullptr;
-  if (startsType() && !lang.isCXX()) {
-    if (TypeTree *element = parseTypeName())
-      type = typeTree(TypeTreeKind::TypeofType, first, element);
-    else
-      return nullptr;
-  } else if (startsType()) {
-    Trial trial(*this);
-    TypeTree *element = parseTypeName();
-    if (element && at(Tok::RParen) && trial.keep())
-      type = typeTree(TypeTreeKind::TypeofType, first, element);
-  }
-  if (!type) {
-    ExprTree *e = parseExpression();
+  TypeTree *type;
+  if (TypeTree *const element = parseTypeBefore({Tok::RParen})) {
+    type = typeTree(TypeTreeKind::TypeofType, first, element);
+  } else {
+    ExprTree *e = is_failed ? nullptr : parseExpression();
     if (!e)
       return nullptr;
     type = typeTree(TypeTreeKind::Typeof, first);
@@ -1090,12 +1078,25 @@ TypeTree *Parser::parseTypeof() {
   return type;
 }
 
-TypeTree *Parser::parseTypeName(bool is_new, const char *place, Typename rule) {
-  const Token *const first = t;
+// Reads a type with one of `ends` behind it. Otherwise goes back and returns null, without an error. In C, what begins
+// like a type is one, and it is not read in a trial, as it can declare structures.
+TypeTree *Parser::parseTypeBefore(std::initializer_list<Tok> ends) {
+  if (!lang.isCXX())
+    return startsType() ? parseTypeName() : nullptr;
+  Trial trial(*this);
+  const TypeStart start = startsType(/*is_typename_implied=*/false, /*is_kept=*/true);
+  TypeTree *const type =
+      start ? parseTypeName(/*is_new=*/false, "a type specifier", Typename::ByScope, start.name) : nullptr;
+  return type && std::ranges::find(ends, t->kind) != ends.end() && trial.keep() ? type : nullptr;
+}
+
+TypeTree *Parser::parseTypeName(bool is_new, const char *place, Typename rule, NameTree *read) {
+  const Token *const first = read ? &tokens[base + read->extent.first] : t;
   Specifiers s;
-  refuseLists();
+  if (!read)
+    refuseLists();
   place_of_type = is_new ? "" : place;
-  if (!parseSpecifiers(s, /*is_type_only=*/true))
+  if (!parseSpecifiers(s, /*is_type_only=*/true, /*may_lack_type=*/false, Typename::ByScope, /*is_single=*/false, read))
     return nullptr;
   Declarator d;
   d.is_type_only = true, d.rule = rule;
