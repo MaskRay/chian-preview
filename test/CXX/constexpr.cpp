@@ -81,4 +81,20 @@ void either_type() {
   Both both; Right right; short three = 3; Small small{5}; printf("%ld %g %d\n", three ?: 5L, three ?: 1.5, small.u ?: -1); int (Right::*none)() const = nullptr; int (Both::*get)() const = &Both::get;
   printf("%d %d ", (once((Both *)nullptr) ?: &right)->r, (once(&both) ?: &right)->r); printf("%d %d ", (once((Right *)nullptr) ?: &both)->r, (both.*(once(none) ?: get))()); printf("%d\n", num_evaluated);
 }
+// The type of a constexpr reference is not const.
+namespace references {
+template <class T, class U> constexpr bool is_same = false;
+template <class T> constexpr bool is_same<T, T> = true;
+long g;
+constexpr long &a = g;
+constexpr const long &b = 1;
+constexpr long &&c{};
+struct S { static constexpr long &m = g; };
+template <class T> constexpr T &v = g;
+static_assert(is_same<decltype(a), long &> && is_same<decltype(b), const long &> && is_same<decltype(c), long &&>);
+static_assert(is_same<decltype(S::m), long &> && is_same<decltype(v<long>), long &>);
+template <class T> int local() { constexpr T &r = g; static_assert(is_same<decltype(r), T &>); return sizeof(r); }
+template int local<long>();
+} // namespace references
+
 int main() { values(); objects(); either_type(); }

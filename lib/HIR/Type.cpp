@@ -399,7 +399,8 @@ QualType TypeTable::enumeration(Enum *e) {
 }
 
 QualType TypeTable::qualified(QualType t, unsigned quals) {
-  if (!quals)
+  // constexpr int &r => int &, not int &const.
+  if (!quals || t->isReference())
     return t;
   if (!t->isArray())
     return t.with(quals);

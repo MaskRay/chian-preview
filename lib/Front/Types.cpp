@@ -329,8 +329,7 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
         return fail("pointer to function type '" + u.print(pointer.element()) + "' may not be 'restrict' qualified");
     }
     // Those that an alias or a parameter of a template brings to a reference or function mean nothing.
-    const QualType type =
-        element->isReference() || element->isFunction() ? element : u.types.qualified(element, t.quals);
+    const QualType type = element->isFunction() ? element : u.types.qualified(element, t.quals);
     Attributes attrs;
     return t.attributes().empty() ? type : withAttributes(cx, type, t.attributes(), attrs);
   }
