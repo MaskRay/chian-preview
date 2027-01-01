@@ -1820,7 +1820,15 @@ template <> template <class U> int S<int>::f(U, int a, int b) { return a * 10 + 
 int t() { return S<int>('a').v * 1000 + S<int>::f('a') * 10 + S<int>::f('a', 0); }
 }
 
+namespace packs_from_earlier_arguments {
+template <class... T> struct Tag {};
+template <class... T> int f(Tag<T...>, T... a, int b, T...) { return b + (0 + ... + a); }
+template <class... T> int g(Tag<T...>, T..., T...) { return sizeof...(T); }
+int t() { return f(Tag<int, int>(), 1, 2, 30, 4, 5) + f(Tag<>(), 100) + g(Tag<int, int>(), 1, 2, 3, 4) * 1000; }
+}
+
 int main() {
+  CHECK(packs_from_earlier_arguments::t() == 2133);
   CHECK(defaults_of_member_templates::t() == 4411);
   CHECK(lambdas_without_this::S().in_member == 2);
   CHECK(compound_literals::t() == 7);

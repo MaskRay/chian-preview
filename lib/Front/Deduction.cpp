@@ -668,9 +668,10 @@ bool Deducer::matchCall(const Function &f, std::span<const NodeId> args) {
       continue;
     }
     if (i + 1 != types.size()) {
-      // Such a pack only has the elements that are written.
+      // Such a pack only has the elements that are written or come from earlier arguments:
+      // template <class... T> void f(tuple<T...>, T..., int);
       const std::vector<unsigned> packs = packsOf(TemplateArg::ofType(p), params);
-      num_done += packs.empty() ? 0 : slots[packs[0]].num_explicit;
+      num_done += packs.empty() ? 0 : slots[packs[0]].pack.size();
       continue;
     }
     if (!matchExpansion(TemplateArg::ofType(p), args.size() - std::min(num_done, args.size()), [&](size_t k) {
