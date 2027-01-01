@@ -50,3 +50,6 @@ int generic(int x) {
   _Generic(x, int(*)[]: 1, int(*)[2]: 2, default: 3); // expected-error {{type 'int (*)[2]' in generic association compatible with previously specified type 'int (*)[]'}}
   return _Generic(x, int *: 1, int[2]: 2, default: 3);
 }
+
+struct Copied { int i; } source = {1};
+struct Copied copy = source; // expected-error {{initializer element is not a compile-time constant}}

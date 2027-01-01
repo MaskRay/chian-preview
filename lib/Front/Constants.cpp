@@ -119,10 +119,18 @@ bool Constants::foldStatic(const Cx &cx, NodeId &id) {
     return true;
   }
   ConstantValue v;
+  auto fail = [&] { return cx.failTo(n.loc, "initializer element is not a compile-time constant"); };
+  if (n.is(NodeKind::Load) && n.type->isAggregate() && cx.node(n.a).is(NodeKind::DeclRef)) {
+    // GNU: the value of a const object.
+    auto &source = const_cast<Variable &>(as<Variable>(*cx.node(n.a).decl));
+    findInitializer(source);
+    return (source.type.isConst() && !source.type.isVolatile() && !source.attrs.weak && source.init != NodeId::None) ||
+           fail();
+  }
   if (!n.type->isScalar() || Evaluator(body).evaluate(id, v))
     return true;
   if (!foldConst(cx, id, v))
-    return cx.failTo(n.loc, "initializer element is not a compile-time constant");
+    return fail();
   id = constantNode(cx, v, n.type.unqualified(), n.loc);
   return true;
 }

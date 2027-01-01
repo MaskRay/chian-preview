@@ -256,7 +256,9 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
       if (object.is(NodeKind::CompoundLiteral))
         return writeImage(body, object.a, type, at, nullptr, out);
       if (object.is(NodeKind::DeclRef) && object.decl->kind == DeclKind::Variable)
-        if (auto *v = as<Variable>(object.decl); v->is_constexpr && v->init != NodeId::None)
+        if (auto *v = as<Variable>(object.decl);
+            v->init != NodeId::None &&
+            (v->is_constexpr || (!options.is_cxx && v->type.isConst() && !v->type.isVolatile() && !v->attrs.weak)))
           return writeImage(*v->body, v->init, type, at, nullptr, out);
       return false;
     }

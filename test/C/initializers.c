@@ -23,7 +23,21 @@ static unsigned negative = -1.0;
 static unsigned long all = __builtin_inf();
 enum { Largest = (int)3e9 };
 
+// GNU: the value of a const object is a constant.
+struct Copy { int a; const char *p; };
+extern const struct Copy later; const struct Copy first = {3, "g"}, later = {6, "l"};
+struct Copy copied = first, copied_later = later; struct { struct Copy s[2]; int b; } copies = {{first, {4, "u"}}, 5};
+const union { int i; float f; } copied_union = {.f = 1.5f}; __typeof__(copied_union) second_union = copied_union;
+struct Copy variable = {1, "m"};
+static void copy(int n) {
+  static const struct Copy s = {7, "x"}; static struct Copy t = s; const struct Copy dynamic = {n, "d"};
+  struct Copy a[4] = {s, dynamic, variable, {9, "nine"}}; t.a++, variable.a++;
+  printf("%d%s %d%s %d%s %d%s %d%s %g\n", copied.a, copied.p, copied_later.a, copied_later.p, copies.s[0].a, copies.s[0].p, copies.s[1].a, copies.s[1].p, t.a, t.p, second_union.f);
+  for (int i = 0; i < 4; i++) printf("%d%s ", a[i].a, a[i].p);
+}
+
 int main(void) {
+  copy(1), copy(2);
   printf("%d %d %d %d %u %lu %d\n", tiny, large, sum, no_number, negative, all, Largest);
   printf("%d %d %d %s %s %g\n", g.p[1].x, g.p[2].y, g.p[0].x, g.name, g.s, g.u.d); for (int i = 0; i < sizeof arr / 4; i++) printf("%d ", arr[i]); printf("%s %ld %d\n", cp, diff, (int)(ip - arr)); fn("%d %d %x %x %d\n", (int)sizeof ws, ws[1], u16[0], u16[1], (int)sizeof u16);
   for (int i = 0; i < 12; i++) printf("%d", ((char *)multi)[i]); printf(" %d %d %d %g %g %d %d %d %d\n", fl.d[1], pp->y, pa[2].y, dd, fa[1], bb, (int)sizeof esc, esc[3], esc[4]);
