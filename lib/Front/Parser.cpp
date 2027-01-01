@@ -1092,9 +1092,9 @@ DepthMask Parser::maskOf(const Symbol *declared) const {
                           ? listsBelow(s->depth)
                           : 0) |
                      (s->is_broken ? HasError : 0);
-    // Parameters with a type of the last list need no other list than the type does.
+    // Function parameters need no other list than their types do.
     if (mask && s->tree && s->tree->kind == DeclTreeKind::Param)
-      if (const DepthMask of_type = as<ParamTree>(s->tree)->type->mask; of_type & listAt(s->depth - 1))
+      if (const DepthMask of_type = as<ParamTree>(s->tree)->type->mask; of_type & listsBelow(s->depth))
         mask = (mask & HasError) | (of_type & ~HasPack);
     if (s->is_local || (!mask && s->is_templated))
       mask |= UsesFrame | (s->is_pack ? HasPack : 0);

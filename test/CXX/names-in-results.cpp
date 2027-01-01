@@ -167,3 +167,16 @@ template <class T> void qualified3(T (*)[sizeof(typename Const<T>::x)]) {}
 template void qualified1<Scope>(int);
 template void qualified2<Scope>(Scope::y<int>);
 template void qualified3<Scope>(Scope (*)[4]);
+
+// In Outer<int>, the type of `t` depends on nothing.
+int any(...);
+template <class T, class... P> struct Outer {
+  template <class U> static auto known1(T t, U) -> decltype(any(t)) { return 0; }
+  template <class U> static auto known2(U, T t) -> decltype(t + 1) { return 0; }
+  template <class U> static auto known3(U, P... p) -> decltype(any(p...)) { return 0; }
+  template <class U> static auto unknown(U u, T t) -> decltype(u, any(t)) { return 0; }
+};
+template int Outer<int>::known1<char>(int, char);
+template int Outer<int>::known2<char>(char, int);
+template int Outer<int, int, long>::known3<char>(char, int, long);
+template int Outer<int>::unknown<char>(char, int);
