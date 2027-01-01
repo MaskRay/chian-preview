@@ -3,6 +3,16 @@
 struct L { L(int) {} }; struct R { R(int) {} }; struct NoD { ~NoD() = delete; }; struct Ok { Ok(); };
 struct P { template <class T> P(T) {} }; struct LC { constexpr LC(int) {} }; struct NC { NC(); };
 template <class T> concept C = requires { T(1); };
+// Constraints only compare constructors of the same class.
+namespace constraints {
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> struct A1 { int v; constexpr A1(T) requires Small<T> : v(1) {} constexpr A1() : v(0) {} };
+template <class T> struct A2 { constexpr A2(T) {} constexpr A2() {} };
+template <class T> struct B : A1<T>, A2<T> { using A1<T>::A1; using A2<T>::A2; };
+static_assert(!__is_constructible(B<int>, int) && __is_constructible(B<long>, long));
+template <class T> struct D : A1<T> { using A1<T>::A1; constexpr D(T) {} };
+static_assert(D<int>(1).v == 0);
+}
 namespace n0 { struct D : L, R { using L::L; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}
 namespace n1 { struct D : L, Ok { using L::L; }; static_assert(C<D>); D d(1); }
 namespace n2 { struct D : L { using L::L; const int x; }; static_assert(!C<D>); D d(1); } // expected-error {{constructor inherited by '}}

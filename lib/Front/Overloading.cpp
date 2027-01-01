@@ -1273,10 +1273,17 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   // [temp.func.order]: neither of "operator T()" and "operator const T &()" is better by its constraints.
   const bool has_same_result =
       !are_templates || f.function_kind != FunctionKind::Conversion || isSame(f.type.element(), g.type.element());
-  // Functions that are not made from templates have to be members of the same class. The parameters of templates have
-  // to be equivalent, also those that no parameter of the function names.
+  auto class_of = [](const Function *f) {
+    while (f->inherited())
+      f = f->inherited();
+    return f->parent;
+  };
+  // Functions that are not made from templates have to be direct members of the same class, which an inherited
+  // constructor is not. The parameters of templates have to be equivalent, also those that no parameter of the function
+  // names.
   if (has_same_object && has_same_result &&
-      (are_templates ? std::ranges::equal(x->params, y->params, Templates::isEquivalentParam) : f.parent == g.parent) &&
+      (are_templates ? std::ranges::equal(x->params, y->params, Templates::isEquivalentParam)
+                     : class_of(&f) == class_of(&g)) &&
       std::ranges::equal(p, q, [&](QualType s, QualType u) { return isSame(s, u); }))
     if (const int c = u.deduction.compareConstraints(*a.function, *b.function, a.guide_class, b.guide_class))
       return c;
@@ -1287,11 +1294,6 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   // [over.match.best.general]/2.7: a constructor is better than one of a base with the same parameters. All of them are
   // members of the class if it inherits them.
   if (a.function->function_kind == FunctionKind::Constructor && b.function->parent) {
-    auto class_of = [](const Function *f) {
-      while (f->inherited())
-        f = f->inherited();
-      return f->parent;
-    };
     const Record *const c = class_of(a.function), *const d = class_of(b.function);
     const bool is_derived = c != d && isDerivedFrom(*c, *d);
     if (is_derived || (c != d && isDerivedFrom(*d, *c))) {
