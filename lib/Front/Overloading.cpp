@@ -1756,6 +1756,18 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
   std::vector<QualType> a, b;
   const bool a_has_template = operandTypes(cx, args[0], false, a);
   const bool b_has_template = args.size() == 2 && operandTypes(cx, args[1], false, b);
+  // There are operators for all pointers, and "template <class T> operator T *()" converts to each. const T * next to
+  // the T * of a function that is no template is enough to make them ambiguous.
+  auto add_pointer = [&](std::vector<QualType> &to) {
+    const auto p = std::ranges::find_if(
+        to, [](QualType t) { return t->isPointer() && !t.element()->isFunction() && !t.element().isConst(); });
+    if (p != to.end())
+      to.push_back(u.types.pointerTo(p->element().with(QualType::Const)));
+  };
+  if (a_has_template && cx.typeOf(args[0])->isRecord())
+    add_pointer(a);
+  if (b_has_template && cx.typeOf(args[1])->isRecord())
+    add_pointer(b);
   // There are operators for all types of numbers. What a template converts to may be each of them, or the pointer that
   // the other operand is, and several conversions can be equally good for one.
   auto is_number = [](QualType t) { return t->isArithmetic(); };
@@ -1842,8 +1854,10 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
           const QualType first[] = {x, x}, second[] = {y, y}, own[] = {x, y};
           if (op == Tok::Minus) {
             // The operands keep their own types: builtinBinary refuses `Derived *` - `Base *`.
-            if (u.operators.commonPointer(x, y))
-              add_candidate(own);
+            if (const QualType common = u.operators.commonPointer(x, y)) {
+              const QualType both[] = {common, common};
+              add_candidate(isSameUnqualified(x.element(), y.element()) ? both : own);
+            }
           } else if (op == Tok::ArrowStar) {
             if (x->isPointer() && y->isMemberPointer() &&
                 (isSameUnqualified(y->params[0], x.element()) || isBaseOf(y->params[0], x.element())))

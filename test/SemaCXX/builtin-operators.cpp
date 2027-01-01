@@ -85,3 +85,18 @@ void test(Any any, bool b) {
   (void)(any == &overloaded); // expected-error {{}}
 }
 } // namespace addresses_of_functions
+
+// [over.built]: there are operators for all pointers, and the template converts to each.
+namespace conversions_to_all_pointers {
+struct A {
+  template <class T> operator T *() const;
+  operator char *() const;
+};
+void f(A a, const char *p) {
+  (void)(a < a); // expected-error {{ambiguous}}
+  (void)*a; // expected-error {{ambiguous}}
+  (void)a[1]; // expected-error {{ambiguous}}
+  (void)(a == p);
+  (void)(p - a);
+}
+} // namespace conversions_to_all_pointers
