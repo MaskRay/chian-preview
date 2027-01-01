@@ -326,7 +326,7 @@ class InitializerReader {
   // From the part `index` on.
   bool elements(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first, uint64_t index = 0);
   bool members(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first, size_t index = 0);
-  bool flexible(QualType type, uint64_t offset, Items &items);
+  bool flexible(const Field &f, uint64_t offset, Items &items);
   // An object that a designator goes through, and the part of it that it names.
   struct Level {
     QualType type;
@@ -345,6 +345,9 @@ class InitializerReader {
   // Without the items behind. Adds to `levels` those that are gone through, of the last element of each range.
   bool designation(QualType type, uint64_t offset, const Field *bit_field, Items &items, SmallVector<Level> &levels,
                    uint64_t num_more, uint64_t stride);
+
+  // The class of the object that read() initializes, or null.
+  const Record *whole = nullptr;
 
 public:
   uint64_t flexible_end = 0;
@@ -674,13 +677,19 @@ bool InitializerReader::list(QualType type, uint64_t offset, const ExprTree &e) 
   return true;
 }
 
-// The array at the end of a structure, whose length the initializer gives.
-bool InitializerReader::flexible(QualType type, uint64_t offset, Items &items) {
+// The array `f` at the end of a structure, whose length the initializer gives. In a structure that is a part of another
+// object there is no place for elements.
+bool InitializerReader::flexible(const Field &f, uint64_t offset, Items &items) {
+  const QualType type = f.type;
+  const SourceLoc loc = items.here ? cx.loc(items.here->extent) : 0;
   num_elements = 0;
   if (!object(type, offset, nullptr, items))
     return false;
   if (!entries.empty() && cx.typeOf(entries.back().value)->isArray())
     num_elements = cx.typeOf(entries.back().value)->count;
+  const bool is_last_of_whole = whole && f.index < whole->fields.size() && whole->fields[f.index] == &f;
+  if (num_elements && !is_last_of_whole)
+    return fail(loc, "initialization of flexible array member is not allowed");
   flexible_end = offset + num_elements * sizeOf(type.element());
   return true;
 }
@@ -722,7 +731,7 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
       levels.erase(levels.begin());
       items.here = e.a();
       if (inner->isArray() && inner->is_unbounded && !items.atDesignator()
-              ? !flexible(inner, at_offset, items)
+              ? !flexible(*path.back(), at_offset, items)
               : !designated(inner, at_offset, bits, items, levels))
         return false;
     } else {
@@ -741,7 +750,7 @@ bool InitializerReader::members(QualType type, uint64_t offset, bool has_braces,
         return false;
       u.operators.checkAvailable(cx, *f, items.here ? cx.loc(items.here->extent) : cx.locOf(first));
       const bool is_valid = f->type->isArray() && f->type->is_unbounded
-                                ? flexible(f->type, offset + f->offset, items)
+                                ? flexible(*f, offset + f->offset, items)
                                 : object(f->type, offset + (f->is_bit_field ? 0 : f->offset),
                                          f->is_bit_field ? f : nullptr, items, first);
       if (!is_valid)
@@ -847,6 +856,7 @@ bool InitializerReader::designation(QualType type, uint64_t offset, const Field 
     changes = &own_changes, std::swap(own, entries), std::swap(outer_members, active_members);
   const SourceLoc start = cx.loc(items.here->extent);
   const size_t first_level = levels.size();
+  const Field *member = nullptr;
   bool has_value = false;
   while (items.atDesignator() && !has_value) {
     const ExprTree &e = *items.here;
@@ -862,6 +872,7 @@ bool InitializerReader::designation(QualType type, uint64_t offset, const Field 
         u.references->choose(cx, loc, *path.back());
       if (!enter(path, type, offset, bit_field, levels))
         return false;
+      member = path.back();
     } else {
       uint64_t begin = 0, end = 0;
       if (!type->isArray())
@@ -879,7 +890,8 @@ bool InitializerReader::designation(QualType type, uint64_t offset, const Field 
       }
     }
   }
-  if (!has_value && !object(type, offset, bit_field, items))
+  const bool is_flexible = member && type->isArray() && type->is_unbounded;
+  if (!has_value && !(is_flexible ? flexible(*member, offset, items) : object(type, offset, bit_field, items)))
     return false;
   if (num_more) {
     changes = outer_changes, std::swap(own, entries), std::swap(outer_members, active_members);
@@ -921,6 +933,7 @@ bool InitializerReader::designation(QualType type, uint64_t offset, const Field 
 NodeId InitializerReader::read(QualType &type, const ExprTree &e, SourceLoc loc) {
   const bool is_list = e.kind == ExprKind::BracedList;
   has_designator = is_list && hasDesignator(e);
+  whole = type->isRecord() ? type->record : nullptr;
   if (type->kind == TypeKind::Atomic)
     return u.nodes.convert(cx, u.exprs.check(cx, e), type, "initializing");
   if (!type->isAggregate() && !type->isVector()) {

@@ -143,3 +143,17 @@ void qualifiers(int n, const int (*constant)[3], const int (*unknown)[], void *v
   // A cast of a pointer is no null pointer constant.
   _Static_assert(_Generic(n ? c : (void *)(void *)0, const void *: 1) && _Generic(n ? c : (void *)0, const int *: 1), "");
 }
+
+// Elements of a flexible array have a place only behind the whole object.
+struct Flexible { int n; int d[]; } flexible = {1, {2, 3}}, *literal;
+struct Flexible flexible_elements[2] = {{1, {}}, {2}};
+struct Flexible overlapping[2] = {{1, {2}}, {3}}; // expected-error {{initialization of flexible array member is not allowed}}
+struct Flexible designated[2] = {[0].d = {1}}; // expected-error {{initialization of flexible array member is not allowed}}
+struct { int i; struct Flexible f; } holds_flexible = {1, {2}}, overruns = {1, .f.d = {2}}; // expected-error {{initialization of flexible array member is not allowed}}
+
+void labels(int i) {
+  if (i) in_if: int j; // expected-error {{expected expression}}
+  switch (i) case 1: default: int j; // expected-error {{expected expression}}
+  while (i) { in_block: int j; }
+  do in_loop: i--; while (i);
+}
