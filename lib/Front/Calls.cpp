@@ -732,7 +732,7 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
   info.may_return_null = u.decls.isNoexcept(*allocate);
   // Placement new of the library returns its argument, and nothing has to be remembered.
   if (!is_member && placement.size() == 1 && allocate->type->params.size() == 2 &&
-      allocate->type->params[1]->isPointer()) {
+      allocate->type->params[1]->canonical == u.types.pointerTo(u.types.voidType())->canonical) {
     info.cookie = 0;
     info.may_return_null = false;
   }
