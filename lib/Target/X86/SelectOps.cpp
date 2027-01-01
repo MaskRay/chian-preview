@@ -1021,7 +1021,7 @@ void X86InstructionSelector::selectSelect(OpId op) {
       return selectAbs(op, reg(x));
   std::optional<uint64_t> ct = is_scalar ? constInt(t) : std::nullopt, ce = is_scalar ? constInt(e) : std::nullopt;
   if (is_scalar && part.bits == 1) {
-    if (ct && ce) {
+    if (ct && ce && *ct != *ce) {
       Cond c = condition(cond);
       return setCC(result(op), *ct ? c : invert(c));
     }
