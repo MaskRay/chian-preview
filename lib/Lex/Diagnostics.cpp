@@ -3,14 +3,16 @@
 
 using namespace lamvil;
 
+std::string Diagnostics::place(SourceLoc loc) const {
+  const PresumedLoc p = sources.presumed(loc);
+  return p.line ? std::string(p.file) + ":" + std::to_string(p.line) + ":" + std::to_string(p.column) + ": " : "";
+}
+
 void Diagnostics::error(SourceLoc loc, std::string message) {
   if (has_failed)
     return;
   has_failed = true;
-  PresumedLoc p = sources.presumed(loc);
-  if (p.line)
-    text = std::string(p.file) + ":" + std::to_string(p.line) + ":" + std::to_string(p.column) + ": ";
-  text += "error: " + message + "\n";
+  text = place(loc) + "error: " + message + "\n";
 }
 
 void Diagnostics::unsupported(SourceLoc loc, std::string feature) {
@@ -24,8 +26,8 @@ void Diagnostics::unsupported(SourceLoc loc, std::string feature) {
 bool Diagnostics::goOn() {
   if (!unsupported_reason.empty() || num_earlier + 1 == limit)
     return false;
-  // Two instances of a template can have the same one.
-  if (earlier.find(text) == earlier.npos)
+  // Two instances of a template can have the same one, with other notes.
+  if (earlier.find(text.substr(0, text.find('\n') + 1)) == earlier.npos)
     earlier += text, ++num_earlier;
   text.clear();
   has_failed = false;

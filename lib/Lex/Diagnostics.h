@@ -21,6 +21,8 @@ public:
   unsigned num_earlier = 0, limit = 1;
 
   explicit Diagnostics(const SourceManager &sources) : sources(sources) {}
+  // "FILE:LINE:COLUMN: ", or empty if `loc` is in no file.
+  std::string place(SourceLoc loc) const;
   void error(SourceLoc loc, std::string message);
   void unsupported(SourceLoc loc, std::string feature);
   // Puts the error to the earlier ones. Returns whether to look for others.

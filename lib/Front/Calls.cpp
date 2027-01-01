@@ -56,6 +56,8 @@ void Operators::noteBody(const Cx &cx, Function &f) {
 bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *naming, const Record *object) {
   auto &fn = as<Fn>(f);
   auto invalid = [&] { return cx.followTo(loc, "the declaration of function '" + nameOf(f) + "' is invalid"); };
+  if (!fn.request.loc)
+    u.setRequest(fn.request, loc);
   if (u.references)
     u.references->choose(cx, loc, f);
   if (fn.tree && !u.decls.typed(fn))

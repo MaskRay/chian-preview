@@ -860,7 +860,11 @@ std::string qualifiedName(const Decl &d, bool has_types) {
   std::string s;
   if (d.scope && d.scope->owner)
     s = qualifiedName(*d.scope->owner, has_types) + "::";
-  s += d.name ? d.name->name : d.kind == DeclKind::Namespace ? "(anonymous namespace)" : "(unnamed)";
+  const bool is_lambda = d.kind == DeclKind::Record && as<Record>(d).is_lambda;
+  s += d.name                          ? d.name->name
+       : d.kind == DeclKind::Namespace ? "(anonymous namespace)"
+       : is_lambda                     ? "(lambda)"
+                                       : "(unnamed)";
   if (d.kind == DeclKind::Record && as<Record>(d).instance)
     s += print(as<Record>(d).instance->args, has_types);
   return s;

@@ -356,6 +356,8 @@ static bool isStatic(const Decl &d) {
 NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) {
   auto &v = const_cast<Var &>(as<Var>(cv));
   auto invalid = [&] { return cx.follow(loc, "the declaration of " + quotedName(v) + " is invalid"); };
+  if (!v.request.loc)
+    u.setRequest(v.request, loc);
   // A default argument has only variables of lambdas in it.
   auto refers_to_static = [&](ConstantValue &value) {
     return v.type->isReference() && v.init != NodeId::None && v.init != Bad && v.body &&

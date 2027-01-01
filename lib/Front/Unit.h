@@ -102,8 +102,19 @@ struct Frame {
 // Entities: the declarations of HIR with their tree and Env
 //===----------------------------------------------------------------------===//
 
+// What asked for an instance, for the notes of errors in it.
+struct Request {
+  // 0 if it is not known.
+  SourceLoc loc = 0;
+  // The instance is being analyzed, or has been.
+  bool is_final = false;
+  // The entity that was being analyzed then, or null.
+  const Decl *by = nullptr;
+};
+
 struct Class : Record {
   ClassTree *tree = nullptr;
+  Request request;
   const Env *env = nullptr;
   // The Env of the members: OfClass for this class, then `env`.
   const Env *inner = nullptr;
@@ -147,6 +158,7 @@ struct Fn : Function {
   // The first declaration; what a definition elsewhere says is in tree->definition.
   FunctionTree *tree = nullptr;
   const Env *env = nullptr;
+  Request request;
   State typed = State::Unknown, checked = State::Unknown, exception_known = State::Unknown;
   // An explicit specialization or instantiation: names in the declaration are not checked for access.
   bool ignores_access = false;
@@ -180,6 +192,7 @@ struct Fn : Function {
 struct Var : Variable {
   VariableTree *tree = nullptr;
   const Env *env = nullptr;
+  Request request;
   State typed = State::Unknown, initialized = State::Unknown;
   bool ignores_access = false, is_noted = false;
   // Has been added to Emission::named_variables.
@@ -1667,6 +1680,29 @@ public:
   bool readDefinitions(const DeclTree *t);
   // Reports an error, unless the message contains the type of an expression with an earlier error.
   void error(SourceLoc loc, std::string message);
+  // The class, function or variable whose definition is being analyzed.
+  const Decl *analyzed = nullptr;
+  // Notes that the code at `loc` needs an instance.
+  void setRequest(Request &r, SourceLoc loc) {
+    if (!r.is_final)
+      r.loc = loc, r.by = analyzed;
+  }
+  // The lifetime of the analysis of a definition. A Request does not change after it began, so that following
+  // Request::by ends.
+  class Analysis {
+    Unit &u;
+    const Decl *const outer;
+
+  public:
+    Analysis(Unit &u, const Decl &d, Request &r) : u(u), outer(std::exchange(u.analyzed, &d)) {
+      if (!std::exchange(r.is_final, true) && !r.loc)
+        r.by = outer;
+    }
+    Analysis(const Analysis &) = delete;
+    ~Analysis() { u.analyzed = outer; }
+  };
+  // Returns a note for each instance that `analyzed` is in, the innermost first.
+  std::string instantiationNotes();
   void unsupported(SourceLoc loc, std::string feature);
   // Names of entities that are not declared because of an error, and of functions and classes that are declared but
   // have an error.

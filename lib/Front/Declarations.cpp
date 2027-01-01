@@ -1512,6 +1512,7 @@ bool Declarations::completeBases(Class &c) {
   // The parser is still in front of the brace.
   if (!t || !t->inner)
     return false;
+  const Unit::Analysis analysis(u, c, c.request);
   c.bases_known = State::InProgress;
   Scratch scratch;
   Errors quiet(u);
@@ -1912,6 +1913,7 @@ bool Declarations::complete(Class &c) {
       c.completed = State::Failed;
     return false;
   }
+  const Unit::Analysis analysis(u, c, c.request);
   c.completed = State::InProgress, c.is_being_defined = true;
   c.is_final = t->is_final, c.is_class_keyword = t->key == Tok::Class;
   Scratch scratch;
@@ -2421,6 +2423,7 @@ bool Declarations::checkBody(Fn &f, bool is_pattern) {
     return f.checked == State::Known;
   if (f.is_deleted)
     return false;
+  const Unit::Analysis analysis(u, f, f.request);
   if (f.is_defaulted || f.inherited() || (!f.tree && f.parent && f.parent->is_lambda))
     return u.classes.synthesizeBody(f) && (u.checkUnused(f), true);
   const auto [t, env] = u.templates.definitionOf(f);
@@ -2733,6 +2736,7 @@ bool Declarations::initialize(Var &v) {
     if (v.initialized != State::Unknown)
       return v.initialized == State::Known;
   }
+  const Unit::Analysis analysis(u, v, v.request);
   v.initialized = State::InProgress;
   const uint32_t place = u.placeOf(*t, /*sees_class=*/false);
   const Restore seen(u.seen_order, place);

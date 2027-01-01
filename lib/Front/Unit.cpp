@@ -111,7 +111,55 @@ bool Unit::isAnyBroken(Subjects about, bool is_lookup) const {
 void Unit::error(SourceLoc loc, std::string message) {
   if (hasErrors() && message.find(unknown_type) != message.npos)
     return loud.silence();
+  if (diags.has_failed)
+    return;
   diags.error(loc, std::move(message));
+  diags.text += instantiationNotes();
+}
+
+std::string Unit::instantiationNotes() {
+  std::vector<std::string> notes;
+  const Request *r;
+  for (const Decl *d = analyzed; d; d = r->by) {
+    const Instance *instance;
+    bool is_instance;
+    const char *kind;
+    if (d->kind == DeclKind::Record) {
+      const auto &c = as<Class>(*d);
+      r = &c.request, instance = c.instance, is_instance = Classes::isInTemplate(c);
+      kind = instance && instance->from ? "template class" : "member class";
+    } else if (d->kind == DeclKind::Function) {
+      const auto &f = as<Fn>(*d);
+      r = &f.request, instance = f.instance, is_instance = Classes::isInTemplate(f);
+      kind = instance && instance->from ? "function template specialization" : "member function";
+    } else {
+      const auto &v = as<Var>(*d);
+      const Class *const c = Templates::classAround(v.scope);
+      r = &v.request, instance = v.instance;
+      is_instance = instance ? !instance->is_explicit_specialization : c && Classes::isInTemplate(*c);
+      kind = instance && instance->from ? "variable template specialization" : "static data member";
+    }
+    if (!is_instance || !r->loc)
+      continue;
+    std::string name = hir::qualifiedName(*d);
+    if (d->kind != DeclKind::Record) {
+      const Decl *const owner = d->scope ? d->scope->owner : nullptr;
+      name = (owner ? hir::qualifiedName(*owner) + "::" : "") + operators.nameOf(*d) +
+             (instance && instance->from ? hir::print(instance->args) : "");
+    }
+    notes.push_back(diags.place(r->loc) + "note: in instantiation of " + kind + " '" + name + "' requested here\n");
+  }
+  // As many as clang shows.
+  constexpr size_t max_notes = 10;
+  std::string text;
+  for (size_t i = 0; i != notes.size(); ++i) {
+    if (notes.size() > max_notes && i == max_notes / 2) {
+      text += "note: (skipping " + std::to_string(notes.size() - max_notes) + " contexts in backtrace)\n";
+      i = notes.size() - max_notes / 2;
+    }
+    text += notes[i];
+  }
+  return text;
 }
 
 void Unit::unsupported(SourceLoc loc, std::string feature) {

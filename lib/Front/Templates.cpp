@@ -2040,6 +2040,7 @@ Class *Templates::classOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
   // The definition is chosen when somebody needs more than the name.
   c->instance = createInstance(cx, &t, env->args), c->tmpl = &t;
   c->name = t.name, c->loc = t.loc ? t.loc : loc;
+  u.setRequest(c->request, loc);
   c->is_union = t.is_union;
   c->access = t.access, c->abi_tags = t.abi_tags;
   if (t.visibility.type)
@@ -2227,6 +2228,7 @@ Var *Templates::variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
   i->pattern = p;
   v->instance = i, v->tmpl = &t;
   v->name = t.name, v->loc = t.loc, v->access = t.access;
+  u.setRequest(v->request, loc);
   // Its initializer can name it.
   t.instances[{known}] = v;
   if (!u.decls.typed(*v)) {
@@ -2690,7 +2692,7 @@ bool Templates::instantiateMembers(Class &c) {
       // One that is defaulted in the class is made where something uses it.
       if (!f.is_deleted && (!f.is_defaulted || f.is_defaulted_later) && !f.attrs.is_not_instantiated &&
           definitionOf(f).tree && u.deduction.satisfiesConstraints(f))
-        noteExplicitInstantiation(f, /*is_extern=*/false);
+        u.setRequest(f.request, c.request.loc), noteExplicitInstantiation(f, /*is_extern=*/false);
     } else if (d->kind == DeclKind::Variable) {
       auto &v = as<Var>(*d);
       u.readDefinitions(v.tree);
@@ -2764,6 +2766,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     if (i.is_extern && u.num_readers)
       return true;
     const Record *const of = i.from ? nullptr : classAround(c.scope);
+    u.setRequest(c.request, loc);
     if (!u.decls.complete(c))
       return i.is_extern || cx.failed() ? !cx.failed()
              : of ? cx.failTo(cx.base[tree.extent.first].loc, "explicit instantiation of undefined member class '" +
@@ -2807,7 +2810,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     if (!f->is_deleted)
       noteExplicitInstantiation(*f, tree.is_extern, visibilityIn(cx, *d));
     if (!f->is_deleted && !tree.is_extern)
-      u.instantiated.push({f, loc});
+      u.setRequest(f->request, loc), u.instantiated.push({f, loc});
     return true;
   }
   Lookup::Found found;
@@ -2845,7 +2848,7 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
     return false;
   noteExplicitInstantiation(*v, tree.is_extern, visibilityIn(cx, *d));
   if (!tree.is_extern)
-    u.instantiated.push({v, loc});
+    u.setRequest(v->request, loc), u.instantiated.push({v, loc});
   return true;
 }
 

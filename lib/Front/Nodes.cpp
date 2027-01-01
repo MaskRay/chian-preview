@@ -228,6 +228,8 @@ static bool isUndefinedTemplate(QualType element) {
 
 bool Nodes::requireComplete(const Cx &cx, QualType type, SourceLoc loc, const char *problem) {
   const bool had_failed = cx.failed();
+  if (const QualType t = elementOf(type); t->isRecord())
+    u.setRequest(as<Class>(*t->record).request, loc);
   if ((tryComplete(type) && !(cx.errors->isQuiet() && u.endsLater(type))) || (type->isArray() && type->is_variable))
     return true;
   // There is a message about the class itself.
