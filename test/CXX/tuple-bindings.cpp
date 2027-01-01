@@ -1,5 +1,6 @@
 // Structured bindings through std::tuple_size, std::tuple_element and get.
 // RUN: %S/Inputs/compare.sh %s %t output
+// RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t.20 output
 #include <map>
 #include <string>
 #include <tuple>
@@ -32,6 +33,37 @@ template <> struct tuple_element<1, P> {
   using type = long;
 };
 } // namespace std
+#if __cplusplus >= 202002L
+// The index deduces the class of the parameter of get(). An overload for whose class it cannot be is no candidate.
+template <class T> struct Index {
+  T value;
+  constexpr Index(T value) : value(value) {}
+};
+struct Name {
+  constexpr Name(const char (&)[2]) {}
+};
+struct Indexed {
+  template <Index I> int get() const { return 10 + int(I.value); }
+};
+struct Named {
+  template <unsigned long I> int get() const { return 20 + int(I); }
+  template <Name N> int get() const { return 0; }
+};
+namespace std {
+template <> struct tuple_size<Indexed> {
+  static constexpr int value = 2;
+};
+template <> struct tuple_size<Named> {
+  static constexpr int value = 2;
+};
+template <size_t I> struct tuple_element<I, Indexed> {
+  using type = int;
+};
+template <size_t I> struct tuple_element<I, Named> {
+  using type = int;
+};
+} // namespace std
+#endif
 std::tuple<int, std::string> make() { return {7, "seven"}; }
 auto [ga, gb] = make();
 static auto &[ha, hb] = ga == 7 ? *new P{1, 2} : *new P{3, 4};
@@ -104,6 +136,11 @@ int main() {
   struct R { int &a; const int b; } object{i, 1};
   auto &[ma, mb] = object;
   static_assert(__is_same(decltype(ma), int &) && __is_same(decltype(mb), const int));
+#if __cplusplus >= 202002L
+  auto [da, db] = Indexed();
+  auto [na, nb] = Named();
+  printf("%d %d %d %d\n", da, db, na, nb);
+#endif
   const int &kept = second();
   printf("%d %d %d %d %d\n", va.n, vb.n, vc, vd, kept);
 }

@@ -1419,6 +1419,19 @@ bool Templates::convertArgument(const Cx &outer, const TemplateParam &p, QualTyp
   }
   const bool is_value =
       a.kind == TemplateArg::Integer || a.kind == TemplateArg::Address || a.kind == TemplateArg::Object;
+  // An integer that has no expression, as that of a structured binding, deduces the class as one does. No class for
+  // "0" removes get<fixed_string S>() from the candidates.
+  if (a.kind == TemplateArg::Integer && Initialization::isDeducedClass(type)) {
+    Scratch scratch;
+    Cx cx = outer.unevaluated();
+    cx.state = &scratch.state;
+    Attempt attempt(cx);
+    TemplateArg converted;
+    if (!valueArg(attempt.cx, valueOf(attempt.cx, a, 0), &p, converted, 0) || attempt.failed())
+      return false;
+    a = converted;
+    return true;
+  }
   if (!is_value || type->is_dependent)
     return is_value;
   if (const Decl *object = a.kind == TemplateArg::Integer ? std::exchange(a.decl, nullptr) : nullptr;
