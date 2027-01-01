@@ -210,6 +210,14 @@ void testBesideStatic() {
   BesideStatic c;
   printf("%d %d %d\n", c.f(), c.g(1), c.h(1));
 }
+// The object of one template does not correspond to the parameter of the other.
+struct ObjectOrParameter {
+  int f(this auto) { return 1; }
+  int f(auto) { return 2; }
+  template <class T> int g(T) { return 3; }
+  template <class T> int g(this T) { return 4; }
+};
+
 int main() {
   testBesideStatic();
   testHiding();
@@ -217,4 +225,6 @@ int main() {
   testOrdered();
   operators(), special_members(), conversions(), mixed();
   SHOW(InLambdas{4}.all());
+  ObjectOrParameter object;
+  SHOW(object.f() * 1000 + object.f(1) * 100 + object.g(1) * 10 + object.g());
 }

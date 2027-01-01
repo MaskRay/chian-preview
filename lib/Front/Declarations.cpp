@@ -1461,6 +1461,35 @@ static bool mayBeSame(const FunctionTree &a, const FunctionTree &b) {
          mayHaveSameParams(a, b);
 }
 
+// `s`: the symbol of the member function template `t` of `c`. Returns false if an earlier one corresponds to it.
+bool Declarations::checkOverload(const Cx &cx, Class &c, Tmpl &t, const Symbol &s) {
+  const FunctionTree *const own = patternOf(s.tree);
+  for (Symbol *o = own ? s.prev : nullptr; o; o = o->prev) {
+    const FunctionTree *const old = o->tree && o->tree->kind == DeclTreeKind::Template ? patternOf(o->tree) : nullptr;
+    if (!old || o->is_hidden || !mayBeSame(*old, *own))
+      continue;
+    Decl *const d = u.lookup.memberAt(c, *o);
+    if (!d || d->kind != DeclKind::Template || !typed(as<Tmpl>(*d)) || !typed(t) || !t.function ||
+        !as<Tmpl>(*d).function)
+      continue;
+    Fn &f = as<Fn>(*t.function), &g = as<Fn>(*as<Tmpl>(*d).function);
+    // The explicit object of g(this T) does not correspond to the parameter of g(T).
+    if (f.hasExplicitObject() != g.hasExplicitObject())
+      continue;
+    // [basic.scope.scope]/4: the objects only count if neither is static.
+    if (f.is_static_member != g.is_static_member) {
+      if (sameParams(f.type, g.type) && u.overloading.isSame(f.type.element(), g.type.element()) &&
+          isSameClause(f, g) && u.templates.isSameParams(t, as<Tmpl>(*d)))
+        return cx.failTo(t.loc, "static and non-static member functions with the same parameter types cannot be "
+                                "overloaded");
+    } else if (isSame(t, as<Tmpl>(*d))) {
+      return cx.failTo(t.loc, f.function_kind == FunctionKind::Constructor ? "constructor cannot be redeclared"
+                                                                           : "class member cannot be redeclared");
+    }
+  }
+  return true;
+}
+
 Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
   const FunctionTree &t = *patternOf(&later);
   if (!u.options.lang.isCXX()) {
@@ -2124,6 +2153,10 @@ bool Declarations::complete(Class &c) {
     if (m->kind == DeclTreeKind::Template && is_in_template && !c.is_open &&
         !u.templates.checkOuterParams(cx, as<TemplateTree>(m)->params))
       go_on();
+    if (m->kind == DeclTreeKind::Template && m->symbol && m->symbol->prev && !is_in_template &&
+        !as<TemplateTree>(m)->is_specialization)
+      if (Decl *const d = u.lookup.memberAt(c, *m->symbol); d && d->kind == DeclKind::Template)
+        checkOverload(cx, c, as<Tmpl>(*d), *m->symbol);
     if (!m->symbol || m->kind == DeclTreeKind::Template)
       continue;
     // The member that this declares, and not a class of somewhere else.
@@ -2475,6 +2508,10 @@ void Declarations::checkPattern(ClassTree &t) {
   for (const DeclTree *const m : t.members) {
     if (u.loud.has_failed && !u.loud.goOn())
       return;
+    if (m->kind == DeclTreeKind::Template && c && c->is_open && m->symbol && m->symbol->prev &&
+        !as<TemplateTree>(m)->is_specialization)
+      if (Decl *const d = u.lookup.memberAt(*c, *m->symbol); d && d->kind == DeclKind::Template)
+        checkOverload(outer, *c, as<Tmpl>(*d), *m->symbol);
     const bool is_other = m->kind == DeclTreeKind::Using || m->kind == DeclTreeKind::Template;
     Decl *const d = c && c->is_open && m->symbol && m->name && !is_other ? u.lookup.memberAt(*c, *m->symbol) : nullptr;
     if (!d)

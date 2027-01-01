@@ -924,6 +924,7 @@ private:
   bool checkUsingInInstance(const Cx &cx, Class &c, const UsingTree &t);
   bool checkFriendParams(const Cx &cx, const FriendTree &t);
   bool checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s);
+  bool checkOverload(const Cx &cx, Class &c, Tmpl &t, const Symbol &s);
   bool checkDefaulted(const Cx &cx, Fn &f);
   bool checkStaticMember(const Cx &cx, const Var &v);
   bool checkConstexpr(const Cx &cx, const Fn &f, const FunctionTree &t);

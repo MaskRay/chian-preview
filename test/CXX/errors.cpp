@@ -1,5 +1,5 @@
 // Wrong programs, and names that could mean a skipped template.
-// RUN: seq 92 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
+// RUN: seq 94 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
 namespace a { int x; int f(int); }
 namespace b { int x; int f(int); }
 template <class T> T twice(T x) { return x + x; }
@@ -249,4 +249,10 @@ struct Q { bool operator==(const Q &) const; bool operator==(int) const &&; oper
 #elif N == 92
 struct P { P(int = 0); }; struct Q : virtual P {}; struct R : virtual P, Q { R() : P(1) {} }; struct T : P, Q { T() : P(1) {} };
 // CHECK: 92: base class initializer 'P' names both a direct base class and an inherited virtual base class
+#elif N == 93
+struct Q { template <class T> int f(T *); template <class T> long f(T); template <class T> int f(T); template <class U> int f(U); };
+// CHECK: 93: class member cannot be redeclared
+#elif N == 94
+template <class X> struct Q { template <class T> int f(T *) const; template <class T> int f(T) const; template <class T> static int f(T); };
+// CHECK: 94: static and non-static member functions with the same parameter types cannot be overloaded
 #endif
