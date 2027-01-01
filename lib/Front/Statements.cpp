@@ -2444,10 +2444,22 @@ bool Statements::bind(const Cx &cx, const BindingTree &t, NodeId value, SmallVec
 }
 
 // The value is known before the names get theirs from the elements of a tuple.
-bool Statements::decide(const Cx &cx, const Var &object, Decision &d, SmallVector<NodeId> &out) {
+bool Statements::decide(const Cx &cx, const Var &object, Decision &d, SmallVector<NodeId> &out,
+                        SmallVector<Step> *steps) {
   if (object.type->isArray())
     return cx.failTo(object.loc, "an array type is not allowed here");
-  d.value = conditionOf(cx, u.operators.nameVariable(cx, object, object.loc), d.is_switch);
+  NodeId e = u.operators.nameVariable(cx, object, object.loc);
+  if (steps && e != Bad && !isOpen(cx, e)) {
+    e = d.is_switch ? u.operators.contextualInteger(cx, e, /*is_switch=*/true) : u.init.contextualBool(cx, e);
+    if (e == Bad)
+      return false;
+    Var *const v = u.init.createLocal(cx, cx.typeOf(e).unqualified(), nullptr, object.loc);
+    v->function = cx.function();
+    steps->push_back({v, u.nodes.rvalue(cx, e)});
+    d.value = u.nodes.rvalue(cx, u.operators.nameVariable(cx, *v, object.loc));
+    return d.value != Bad;
+  }
+  d.value = conditionOf(cx, e, d.is_switch);
   if (d.value == Bad || isOpen(cx, d.value) || d.statement.is_constexpr)
     return d.value != Bad;
   const Var *const v = declareHidden(cx, cx.typeOf(d.value), d.value, object.loc, out);
@@ -2530,6 +2542,22 @@ bool Statements::bindObject(const Cx &cx, const BindingTree &t, NodeId value, Sm
       return false;
     value = u.init.initialize(inner, type, value, InitKind::Copy, loc);
   }
+  if (value == Bad)
+    return false;
+  if (const QualType bound = type->isReference() ? type.element() : type;
+      object->is_local && !t.specifiers->is_constexpr && !(decision && decision->statement.is_constexpr) &&
+      bound->isRecord()) {
+    const std::optional<int64_t> tuple_size = u.deduction.tupleSize(cx, bound, loc);
+    if (!tuple_size)
+      return false;
+    if (*tuple_size > 0) {
+      object->type = type, object->init = value, object->body = &cx.body();
+      SmallVector<Step> steps{{object, value}};
+      return u.type_trees.checkAlignas(cx, attrs, type) &&
+             (!decision || decide(cx, *object, *decision, *out, &steps)) &&
+             bindParts(cx, t, *object, out, scope, &steps) && declareTogether(cx, steps, *out);
+    }
+  }
   if (value != NodeId::None)
     value = u.init.fullExpression(inner, value);
   if (value == Bad)
@@ -2537,6 +2565,36 @@ bool Statements::bindObject(const Cx &cx, const BindingTree &t, NodeId value, Sm
   object->type = type;
   return u.type_trees.checkAlignas(cx, attrs, type) && initializeBinding(cx, t, *object, value, out) &&
          (!decision || decide(cx, *object, *decision, *out)) && bindParts(cx, t, *object, out, scope);
+}
+
+bool Statements::declareTogether(const Cx &cx, std::span<const Step> steps, SmallVector<NodeId> &out) {
+  NodeId before = NodeId::None;
+  for (auto [v, init] : steps) {
+    if (cx.state->num_temporaries) {
+      if (v != steps.back().variable) {
+        // For the debugger.
+        if (!u.init.needsDestructor(v->type))
+          out.push_back(declareNode(cx, v, NodeId::None, v->loc));
+        // An extended temporary is destroyed at the end of the scope.
+        v->is_temporary = !v->type->isReference(), v->is_extended = true;
+        cx.state->extends_destroyed |= u.init.needsDestructor(v->type);
+        init = u.nodes.add(cx, NodeKind::CompoundLiteral, v->type, v->loc, init);
+        cx.node(init).decl = v;
+        cx.node(init).flags = Node::LValue;
+        init = u.nodes.toVoid(cx, init);
+      }
+      if (before != NodeId::None)
+        init = u.nodes.add(cx, NodeKind::Comma, cx.typeOf(init), v->loc, before, init);
+      before = init;
+      if (v != steps.back().variable)
+        continue;
+    }
+    v->init = init = u.init.fullExpression(cx, init);
+    if (init == Bad)
+      return false;
+    out.push_back(declareNode(cx, v, init, v->loc));
+  }
+  return true;
 }
 
 // Not unnamed bit-fields.
@@ -2630,8 +2688,8 @@ bool Statements::mayBind(const Cx &cx, QualType type, const BoundParts &parts, S
   return may_use;
 }
 
-bool Statements::bindParts(const Cx &cx, const BindingTree &t, Var &object, SmallVector<NodeId> *out,
-                           DeclScope *scope) {
+bool Statements::bindParts(const Cx &cx, const BindingTree &t, Var &object, SmallVector<NodeId> *out, DeclScope *scope,
+                           SmallVector<Step> *steps) {
   const SourceLoc loc = object.loc;
   const QualType type = object.type->isReference() ? object.type.element() : object.type;
   const std::optional<BoundParts> parts = partsOf(cx, type, loc);
@@ -2707,6 +2765,12 @@ bool Statements::bindParts(const Cx &cx, const BindingTree &t, Var &object, Smal
       init = u.init.initialize(of_name, type, init, InitKind::Copy, loc);
       if (init == Bad)
         return false;
+      if (steps) {
+        v->init = init, v->body = &cx.body();
+        steps->push_back({v, init});
+        declare(i, v);
+        continue;
+      }
       if (!initializeBinding(cx, t, *v, u.init.fullExpression(cx, init), out))
         return false;
       declare(i, v);

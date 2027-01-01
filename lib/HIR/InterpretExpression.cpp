@@ -108,6 +108,9 @@ bool Interpreter::temporaryObject(const Node &n, Place &out) {
   }
   out = {create(ConstantObject::Temporary, sizeOf(n.type)), 0};
   out.object->decl = &v, out.object->type = v.type;
+  // A variable of a structured binding declaration has a name.
+  if (v.is_extended)
+    frame->locals.push_back({&v, out});
   if (!initialize(out, n.a))
     return false;
   QualType element = v.type;

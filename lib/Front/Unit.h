@@ -1334,7 +1334,13 @@ struct Statements : Part {
   bool mayBind(const Cx &cx, QualType type, const BoundParts &parts, SourceLoc loc);
   bool bindObject(const Cx &cx, const BindingTree &t, NodeId value, SmallVector<NodeId> *out, DeclScope *scope,
                   Decision *decision);
-  bool decide(const Cx &cx, const Var &object, Decision &d, SmallVector<NodeId> &out);
+  // A variable of a structured binding declaration and its initializer.
+  struct Step {
+    Var *variable;
+    NodeId init;
+  };
+  bool decide(const Cx &cx, const Var &object, Decision &d, SmallVector<NodeId> &out,
+              SmallVector<Step> *steps = nullptr);
   // Sets the entity of a symbol, in the Frame of the current function or, if that does not have the symbol, in the
   // symbol itself.
   void setEntity(const Cx &cx, Symbol &s, Decl *d);
@@ -1427,7 +1433,12 @@ private:
   bool initializeBinding(const Cx &cx, const BindingTree &t, Var &v, NodeId value, SmallVector<NodeId> *out);
   // Declares a pack, whose elements are still to be set.
   std::span<Decl *> createPack(const Cx &cx, Symbol &s, size_t count, SourceLoc loc);
-  bool bindParts(const Cx &cx, const BindingTree &t, Var &object, SmallVector<NodeId> *out, DeclScope *scope);
+  // Declares local variables in this order. The temporaries of all initializers live until the last one is done
+  // (CWG2867).
+  bool declareTogether(const Cx &cx, std::span<const Step> steps, SmallVector<NodeId> &out);
+  // `steps`: gets the variables of a tuple-like class for declareTogether(), or null to declare each by itself.
+  bool bindParts(const Cx &cx, const BindingTree &t, Var &object, SmallVector<NodeId> *out, DeclScope *scope,
+                 SmallVector<Step> *steps = nullptr);
 };
 
 // Coroutines.cpp: Body::coroutine is set in the body of a coroutine. Its promise is null if that depends on parameters
