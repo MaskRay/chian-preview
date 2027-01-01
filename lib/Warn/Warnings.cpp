@@ -45,6 +45,8 @@ class Walker {
   std::vector<uint32_t> loops;
   uint32_t num_loops = 0;
   bool has_labels = false;
+  // The label that the step of the loop around jumps to, as long as no other jump to it is reachable.
+  const Decl *step_label = nullptr;
 
   void read(const Node &n);
   void write(const Decl *d);
@@ -62,6 +64,7 @@ class Walker {
       end();
   }
   std::optional<bool> condition(NodeId id);
+  const Decl *jumpOf(NodeId step) const;
   void loop(NodeId condition, NodeId step, NodeId inner, bool is_do);
   void switchOn(const Node &n);
   bool coversEnumeration(const Node &n) const;
@@ -197,7 +200,26 @@ std::optional<bool> Walker::condition(NodeId id) {
   return body[id].is(NodeKind::IntConst) ? body[id].int_value != 0 : Evaluator(body).asCondition(id);
 }
 
+// The label that `step` only jumps to, as "({ goto l; })" does, or null.
+const Decl *Walker::jumpOf(NodeId step) const {
+  while (step != NodeId::None) {
+    const Node &n = body[step];
+    if (n.is(NodeKind::Goto))
+      return n.decl;
+    if (n.is(NodeKind::Block) && body.list(n).size() == 1)
+      step = body.list(n)[0];
+    else if (n.is(NodeKind::StatementExpr) || n.is(NodeKind::Cast) || n.is(NodeKind::FullExpr))
+      step = n.a;
+    else
+      return nullptr;
+  }
+  return nullptr;
+}
+
 void Walker::loop(NodeId test, NodeId step, NodeId inner, bool is_do) {
+  // scoped_cond_guard() of Linux jumps from the step of a "for" to a "break" in the body. The step runs only if the body
+  // completes, so that jump alone does not make the label reachable.
+  const Decl *const outer_step_label = std::exchange(step_label, jumpOf(step));
   loops.push_back(++num_loops);
   std::optional<bool> c = true;
   if (!is_do && test != NodeId::None)
@@ -211,8 +233,10 @@ void Walker::loop(NodeId test, NodeId step, NodeId inner, bool is_do) {
     c = condition(test);
     leaves = is_live && c != true;
   }
+  const bool steps = step_label && is_live;
   operand(step);
-  is_live = leaves || breaks.back().is_break_reached;
+  is_live = leaves || steps || breaks.back().is_break_reached;
+  step_label = outer_step_label;
   breaks.pop_back(), continues.pop_back();
   loops.pop_back();
 }
@@ -309,7 +333,8 @@ void Walker::statement(NodeId id) {
   }
   case NodeKind::LabelStatement:
     // A goto that comes later can lead here.
-    if (auto *l = as<Label>(n.decl); l->is_used || (l->is_address_taken && body.has_computed_goto))
+    if (auto *l = as<Label>(n.decl);
+        (l->is_used && l != step_label) || (l->is_address_taken && body.has_computed_goto))
       is_live = has_labels = true;
     return statement(n.a);
   case NodeKind::IndirectGoto:
@@ -317,6 +342,8 @@ void Walker::statement(NodeId id) {
     is_live = false;
     return;
   case NodeKind::Goto:
+    if (is_live && n.decl == step_label)
+      step_label = nullptr;
     is_live = false;
     return;
   case NodeKind::Break:

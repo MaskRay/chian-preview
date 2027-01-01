@@ -118,6 +118,8 @@ int b7(int k) { switch (k) { case 1: use(1); case 2: use(2); [[fallthrough]]; ca
 // expected-error@-1 {{unannotated fall-through between switch labels}}
 int b7a(int k) { switch (k) { case 1: use(1); [[__fallthrough__]]; case 2: use(2); [[__gnu__::__fallthrough__]]; case 3: use(3); __attribute__((__fallthrough__)); case 4: return 4; } return 0; }
 int b7b(int k) { switch (k) { case 1: if (k > 0) { [[fallthrough]]; } else { return 1; } case 2: return 2; } return 0; }
+// The jump in the step of a "for" is never made if the step is never reached, as in scoped_cond_guard() of Linux.
+int b7c(int k) { for (;; ({ goto done; })) if (!k) { return -1; done: break; } else return k; }
 int b8() { int x; throw x; } // expected-error {{variable 'x' is uninitialized when used here}}
 int b9() { int x; new int(x); return 0; } // expected-error {{variable 'x' is uninitialized when used here}}
 int c1() { int x; if (int y = cond()) x = y; else throw 1; return x; }
