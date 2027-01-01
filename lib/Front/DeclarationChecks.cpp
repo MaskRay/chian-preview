@@ -261,10 +261,16 @@ bool Declarations::checkUsing(const Cx &cx, Class &c, const UsingTree &t, QualTy
     return true;
   const SourceLoc loc = cx.loc(t.extent);
   Lookup::Found found;
-  if (t.target->function_kind == FunctionKind::Conversion && t.symbol && !u.lookup.memberAt(c, *t.symbol))
+  if (t.target->function_kind == FunctionKind::Conversion && t.symbol) {
+    // All conversion functions have one name, and only those to the written type count.
+    Decl *const d = u.lookup.memberAt(c, *t.symbol);
+    if (!d)
+      return false;
+    found.append(as<Import>(*d).found.begin(), as<Import>(*d).found.end());
+  } else if (!u.lookup.find(cx, *t.target, found, t.may_be_missing)) {
     return false;
-  return u.lookup.find(cx, *t.target, found, t.may_be_missing) &&
-         std::ranges::all_of(found, [&](const Decl *d) { return u.operators.checkAccess(cx, *d, loc, type->record); });
+  }
+  return std::ranges::all_of(found, [&](const Decl *d) { return u.operators.checkAccess(cx, *d, loc, type->record); });
 }
 
 // The same in an instance, where two of the declarations can name different things.

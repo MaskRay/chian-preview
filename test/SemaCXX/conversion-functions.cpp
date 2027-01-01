@@ -559,3 +559,25 @@ struct Derived : Base {};
 static_assert(Derived().operator long() == 3);
 static_assert(Derived().Base::operator long() == 3); // expected-error {{static assertion expression is not an integral constant expression}}
 } // namespace templates_in_bases
+
+// A using-declaration checks the access of the conversion functions to its type, not of the others.
+namespace access_of_named_conversions {
+struct A {
+  operator long() const;
+
+private:
+  operator int() const;
+  template <class T> operator T *() const;
+};
+struct B : A {
+  using A::operator long;
+};
+long l = B();
+template <class T> struct C : T {
+  using T::operator long;
+};
+long m = C<A>();
+struct D : A {
+  using A::operator int; // expected-error {{'operator int' is a private member of 'access_of_named_conversions::A'}}
+};
+} // namespace access_of_named_conversions
