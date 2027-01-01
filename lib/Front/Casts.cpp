@@ -103,6 +103,8 @@ NodeId Operators::staticCast(const Cx &cx, NodeId e, QualType type, SourceLoc lo
     if (cx.node(e).isLValue() || cx.typeOf(e)->isFunction()) {
       if (type->kind == TypeKind::RValueReference && !target->isFunction() &&
           u.overloading.isReferenceCompatible(target, from)) {
+        if (target->isRecord() && !checkBaseAccess(cx, *from->record, *target->record, loc))
+          return Bad;
         NodeId object = u.init.toXValue(cx, e, loc);
         if (object != Bad && u.init.isBitField(cx, object))
           object =

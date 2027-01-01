@@ -808,6 +808,13 @@ NodeId Operators::deleteObject(const Cx &cx, NodeId e, bool is_array, bool is_gl
   Function *f = findDelete(cx, type, is_array, is_global, flags, loc);
   if (!f)
     return Bad;
+  // The object is passed as a pointer to the class that declares a destroying operator delete.
+  if (object->isRecord() && (flags & DeleteDestroying)) {
+    const QualType param = f->type->params[0];
+    if (!checkBaseAccess(cx, *object->record, *param.element()->record, loc) ||
+        u.overloading.pointerToBase(cx, u.nodes.opaque(cx, u.types.pointerTo(object), loc), param, loc) == Bad)
+      return Bad;
+  }
   // A destroying operator delete calls the destructor itself.
   if (const Function *d = object->isRecord() ? object->record->destructor : nullptr;
       d && (!(flags & DeleteDestroying) || d->is_virtual)) {

@@ -190,3 +190,30 @@ struct F {
 B &convert(C &c) { return c; }
 B &other(C &c) { return c; } // expected-error {{base class}}
 } // namespace friends_and_bases
+
+// A cast of an lvalue to an rvalue reference converts to the base, and so does the argument of a destroying delete.
+namespace std {
+struct destroying_delete_t {};
+} // namespace std
+namespace converted_objects {
+struct A {
+  void operator delete(A *, std::destroying_delete_t);
+};
+struct Public : A {};
+struct C : private A {
+  using A::operator delete;
+  void ofMember() {
+    static_cast<A &&>(*this);
+    delete this;
+  }
+};
+template <class T> concept Moves = requires(T t) { static_cast<A &&>(t); };
+static_assert(Moves<Public> && !Moves<C>);
+void test(C &c, Public &p) {
+  static_cast<A &&>(c); // expected-error {{to its private base class}}
+  (void)(A &&)c;
+  static_cast<A &&>(p);
+  delete &c; // expected-error {{private base class}}
+  delete &p;
+}
+} // namespace converted_objects
