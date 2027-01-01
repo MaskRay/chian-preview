@@ -2124,7 +2124,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       size_t first = candidates.size();
       if (base != op) {
         m.clear(), o.clear();
-        named_in = collectOperators(cx, base, args[0], args, false, m, o);
+        collectOperators(cx, base, args[0], args, false, m, o);
         if (base == Tok::EqualEqual)
           erase_if(m, [&](Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_deleted; });
         add_members(m, args[0], all.subspan(1));
@@ -2133,14 +2133,11 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       for (size_t i = first; i != candidates.size(); ++i)
         candidates[i].is_rewritten = true;
       first = candidates.size();
-      named_in = collectOperators(cx, base, args[1], reversed, false, rm, ro);
+      collectOperators(cx, base, args[1], reversed, false, rm, ro);
       if (base == Tok::EqualEqual) {
-        // An == with a corresponding != is not reversed. As in clang, one that a using-declaration names always is.
-        erase_if(rm, [&](Decl *d) {
-          const Function *f = signatureOf(*d);
-          return f && (!named_in || f->parent == named_in) && hasMatchingNotEqual(cx, d, args[1]);
-        });
-        erase_if(ro, [&](Decl *d) { return hasMatchingNotEqual(cx, d, args[1]); });
+        // An == with a corresponding != is not reversed.
+        for (SmallVector<Decl *> *found : {&rm, &ro})
+          erase_if(*found, [&](Decl *d) { return hasMatchingNotEqual(cx, d, args[1]); });
       }
       add_members(rm, args[1], std::span(reversed).subspan(1));
       add_others(ro, reversed);
@@ -2246,8 +2243,6 @@ bool Overloading::hasMatchingNotEqual(const Cx &cx, Decl *equal, NodeId object) 
       u.lookup.add(cx, newest, nullptr, found, /*with_hidden=*/true);
   }
   return std::ranges::any_of(found, [&](Decl *d) {
-    if (f->parent && targetOf(d) != d)
-      return false;
     d = targetOf(d);
     const Function *g = isFunctionLike(d) && d->kind == equal->kind ? signatureOf(*d) : nullptr;
     return g && std::ranges::equal(g->type->canonical->params, f->type->canonical->params) &&

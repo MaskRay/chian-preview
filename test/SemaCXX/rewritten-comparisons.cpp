@@ -76,7 +76,7 @@ struct Using : Base {
   bool operator!=(int) const;
 };
 static_assert(Comparable<int, Without> && !Comparable<int, NotEqual>);
-static_assert(Comparable<int, Hidden> && Comparable<int, Using>);
+static_assert(Comparable<int, Hidden>);
 // The heads of the two templates differ.
 static_assert(Comparable<int *, NotEqual>);
 struct AnyBase {
@@ -88,4 +88,28 @@ struct AnyNotEqual : AnyBase {
 };
 // Constraints do not accept that an operator is ambiguous with its reversed form.
 static_assert(!Comparable<AnyWithout, AnyWithout> && Comparable<AnyNotEqual, AnyNotEqual>);
+struct WithNotEqual {
+  bool operator==(int) const;
+  bool operator!=(int) const;
+};
+struct UsingEqual : WithNotEqual {
+  using WithNotEqual::operator==;
+};
+struct UsingNotEqual : WithNotEqual {
+  using WithNotEqual::operator!=;
+  bool operator==(int) const;
+};
+struct UsingWithout : Without {
+  using Without::operator==;
+};
+struct UsingHidden : WithNotEqual {
+  using WithNotEqual::operator==;
+  bool operator!=(char) const;
+};
+static_assert(Comparable<int, UsingWithout> && Comparable<int, UsingHidden>);
+#ifdef __lamvil__
+// The search in the class finds what a using-declaration names, and the members of a base. clang ignores the former and
+// reverses each == that a using-declaration names.
+static_assert(!Comparable<int, Using> && !Comparable<int, UsingEqual> && !Comparable<int, UsingNotEqual>);
+#endif
 } // namespace corresponding_in_derived_class
