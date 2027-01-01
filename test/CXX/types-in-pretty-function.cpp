@@ -89,6 +89,8 @@ constexpr int table[4]{};
 void function() {}
 struct Pointers { const int *p; int *q; int Holds::*m; void (Holds::*g)(); void (*f)(); decltype(nullptr) z; };
 struct References { int &a; const int &b; };
+struct Empty {};
+struct Overlaps { int i; [[no_unique_address]] Empty e; };
 template <class T> extern const T external;
 struct Named { int member; };
 template <class T> union Storage { char none; T value; constexpr Storage() : value() {} };
@@ -99,6 +101,8 @@ void run() {
   show<values::U{.f = 1.5f}>(), show<values::U{}>(), show<values::F{1.5, 2.25f, -4, 5u}>(), show<values::Q{}>(), show<values::Pointers{}>();
   show<values::Pointers{&table[2], &global, &Holds::b, &Holds::member, function, nullptr}>();
   show<values::References{global, table[1]}>(), show<values::References{global, external<Named>.member}>();
+  // The first member at the offset is not what is pointed to: "e" overlaps "i".
+  show<&external<Overlaps>.e>(), show<&external<Overlaps>.i>();
   // The first member of the union is not what is pointed to.
   show<values::Pointers{&storage<Holds>.value.b}>(), show<values::Pointers{&storage<Holds>.value.a}>();
 }

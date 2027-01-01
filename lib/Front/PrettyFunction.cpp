@@ -115,17 +115,16 @@ static bool hasObjectAt(QualType t, uint64_t at, QualType to) {
          });
 }
 
-// The field of `r` or of its bases that has the byte at `at` in it, or with `is_end` the array that ends there. Of the
-// members of a union the first one with an object of type `to` there. Sets the class that declares it and where it
-// starts.
+// The field of `r` or of its bases that has the byte at `at` in it, or with `is_end` the array that ends there. Of
+// fields that overlap, such as those of a union and empty ones, the first with an object of type `to` there. Sets the
+// class that declares it and where it starts.
 static const Field *fieldAt(const Record &r, uint64_t at, QualType to, bool is_end, const Record *&in,
                             uint64_t &start) {
   const Field *found = nullptr;
   for (const Field *f : r.fields)
     if (!f->is_bit_field && at >= f->offset &&
         (is_end ? f->type->isArray() && at == f->offset + sizeOf(f->type) : at < f->offset + sizeOf(f->type)) &&
-        (!found ||
-         (r.is_union && !hasObjectAt(found->type, at - found->offset, to) && hasObjectAt(f->type, at - f->offset, to))))
+        (!found || (!hasObjectAt(found->type, at - found->offset, to) && hasObjectAt(f->type, at - f->offset, to))))
       found = f, in = &r, start = f->offset;
   for (size_t i = 0; !found && i != r.bases.size(); ++i)
     if (const BaseClass &b = r.bases[i]; at >= b.offset)
