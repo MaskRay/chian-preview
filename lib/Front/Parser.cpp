@@ -1559,7 +1559,7 @@ void Parser::parsePragma(PragmaPlace place) {
         is_strict_fp = word() == "ON";
       if (is_strict_fp && function)
         function->is_strict_fp = true;
-    } else if (word() == "ON" && name != "CX_LIMITED_RANGE") {
+    } else if (name == "FENV_ROUND" || (word() == "ON" && name != "CX_LIMITED_RANGE")) {
       // CX_LIMITED_RANGE only allows to calculate less exactly.
       u.unsupported(first->loc, "#pragma STDC " + std::string(name));
     }
