@@ -107,6 +107,7 @@ add_library(lamvil-passes STATIC
   Passes/ArgumentRecords.cpp
   Passes/CallEffects.cpp
   Passes/CallGraph.cpp
+  Passes/ComparisonsToSwitch.cpp
   Passes/ConvertSelects.cpp
   Passes/DeadStores.cpp
   Passes/ExpandStrcmp.cpp

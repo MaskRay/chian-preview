@@ -4,21 +4,6 @@
 #include "Passes/Passes.h"
 
 namespace lamvil {
-// Compares a string with a short constant one byte by byte, if only equality
-// matters. Jump threading then removes the comparison of the result.
-class ExpandStrcmp : Pass {
-  static constexpr uint64_t max_bytes = 4;
-
-  Vec<OpId> calls;
-
-  uint64_t numBytes(const Func &f, OpId call, OpId string) const;
-  void expand(Func &f, OpId call, OpId x, OpId string, uint64_t num_bytes);
-
-public:
-  using Pass::Pass;
-  bool run(Func &f);
-};
-
 // Replaces the sizes of objects that are not known by -1, or by 0 if the least one is asked for. Returns whether there
 // were any. With `keeps_arguments`, not those behind an argument, which can be known once the function is inlined.
 bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments);

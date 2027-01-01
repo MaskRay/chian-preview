@@ -110,6 +110,7 @@ constexpr NamedPass all_passes[] = {
      }},
     {"reassociate", run<Reassociate>},
     {"argument-records", [](PassContext &c, Func &f) { recordArguments(f, c.m); }},
+    {"comparisons-to-switch", run<ComparisonsToSwitch>},
     {"split-copies", run<SplitCopies>},
     {"memory-records", run<MemoryRecords>},
     {"merge-accesses", run<MergeAccesses>},

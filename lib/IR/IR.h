@@ -660,6 +660,8 @@ class Func {
   Vec<RecordList, OpId> records_after_op;
   Vec<RecordList, BlockId> records_at_start;
   void appendRecords(RecordList list, OpId after, BlockId b);
+  // Returns the number of a copy of `r` that has no place yet.
+  uint32_t createRecord(DebugRecord r);
   void moveRecordsUp(OpId op);
   void eraseRecords(RecordList &list);
   void linkToValue(uint32_t record);
@@ -940,7 +942,7 @@ public:
   const VariableInstance &instance(uint32_t i) const { return instances[i]; }
   uint32_t numInstances() const { return instances.size(); }
   // Adds `r` as the last record of a place and returns its number.
-  uint32_t addRecord(DebugRecord r, OpId after, BlockId b);
+  uint32_t addRecord(const DebugRecord &r, OpId after, BlockId b);
   // Adds `r` as the first record of a place.
   void prependRecord(const DebugRecord &r, OpId after, BlockId b);
   // Returns the number of the last record before the end of `b` that overlaps the fragment of `r`. The search follows
@@ -975,6 +977,7 @@ public:
   // `get_copy` returns the copy of a value.
   template <class Fn, class InstanceFn = std::identity>
   void copyRecords(const Func &from, uint32_t list, OpId after, BlockId b, Fn get_copy, InstanceFn get_instance = {}) {
+    RecordList copies;
     for (uint32_t i = list; i != ~0u; i = from.record_links[i].next_in_place) {
       DebugRecord r = from.records[i];
       if (r.is_erased)
@@ -982,8 +985,12 @@ public:
       if (r.value != OpId::None)
         r.value = get_copy(r.value);
       r.instance = get_instance(r.instance);
-      addRecord(r, after, b);
+      const uint32_t copy = createRecord(r);
+      (copies.first == ~0u ? copies.first : record_links[copies.last].next_in_place) = copy;
+      copies.last = copy;
     }
+    if (copies.first != ~0u)
+      appendRecords(copies, after, b);
   }
   // Sets the entry of each record to its block.
   void findRecordBlocks(Temp &temp, Vec<BlockId> &block_of) const;
@@ -1080,13 +1087,6 @@ enum class Pred : uint8_t { EQ, NE, UGT, UGE, ULT, ULE, SGT, SGE, SLT, SLE };
 // Predicates of FCmp in LLVM's order.
 enum FPred : unsigned { FFalse, OEQ, OGT, OGE, OLT, OLE, ONE, ORD, UNO, UEQ, UGT, UGE, ULT, ULE, UNE, FTrue };
 
-// Slots with a larger one are at higher addresses. As overflows go up, arrays are above others that may overflow.
-inline uint8_t rankOfSlot(const Op &alloca) {
-  if (alloca.flags & AtTop)
-    return 3;
-  return !(alloca.flags & MayOverflow) ? 0 : alloca.flags & HasArray ? 2 : 1;
-}
-
 inline Pred getPred(const Op &def) { return Pred(def.flags >> PredShift); }
 inline unsigned predFlags(Pred p) { return unsigned(p) << PredShift; }
 constexpr bool isSigned(Pred p) { return p >= Pred::SGT; }
@@ -1101,6 +1101,13 @@ constexpr Pred flipStrictness(Pred p) { return Pred((int(p) - 2 ^ 1) + 2); }
 static_assert(invertPred(Pred::UGT) == Pred::ULE && invertPred(Pred::SGE) == Pred::SLT);
 static_assert(swapPred(Pred::UGE) == Pred::ULE && swapPred(Pred::SLT) == Pred::SGT);
 static_assert(flipStrictness(Pred::ULE) == Pred::ULT && flipStrictness(Pred::SGT) == Pred::SGE);
+
+// Slots with a larger one are at higher addresses. As overflows go up, arrays are above others that may overflow.
+inline uint8_t rankOfSlot(const Op &alloca) {
+  if (alloca.flags & AtTop)
+    return 3;
+  return !(alloca.flags & MayOverflow) ? 0 : alloca.flags & HasArray ? 2 : 1;
+}
 
 // Lets the uses of `v` that `is_moved` accepts read it through a phi in `b`, which
 // has one predecessor.

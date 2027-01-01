@@ -473,13 +473,17 @@ OpId Simplifier::simplifyLoad(OpId op) {
   return f.getConst(t.kind == TypeKind::Int ? Opcode::ConstInt : Opcode::ConstFP, f[op].type, v);
 }
 
-// Functions of the C library that read constant data.
+// Functions of the C library that read constant data, and llvm.is.constant, which llc takes for false if the argument
+// never becomes a constant.
 OpId Simplifier::simplifyCall(OpId op) {
   Intrinsic kind = m.calls[f[op].extra].kind;
+  if (kind == Intrinsic::IsConstant) {
+    const Opcode opc = f[f.operand(op, 0)].opc;
+    return isConstant(opc) && opc <= Opcode::ConstNull ? getInt(f[op].type, 1) : OpId::None;
+  }
   if (kind == Intrinsic::Strlen) {
-    std::span<const uint8_t> data = getData(f.operand(op, 0));
-    auto nul = std::ranges::find(data, 0);
-    return nul == data.end() ? OpId::None : getInt(f[op].type, nul - data.begin());
+    const std::optional<uint64_t> length = stringLength(f, m, f.operand(op, 0));
+    return length ? getInt(f[op].type, *length) : OpId::None;
   }
   if (kind != Intrinsic::Strcmp && kind != Intrinsic::Strncmp && kind != Intrinsic::Memcmp)
     return OpId::None;

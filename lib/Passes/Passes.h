@@ -392,19 +392,37 @@ public:
   bool run(Func &f);
 };
 
+// Replaces strcmp and strncmp with a short constant string by comparisons of bytes, if only equality matters. Jump
+// threading then branches on them directly.
+class ExpandStrcmp : Pass {
+  // With the null byte.
+  static constexpr uint64_t max_bytes = 4;
+
+  uint64_t numBytes(const Func &f, OpId call, OpId string) const;
+  void expand(Func &f, OpId call, OpId x, OpId string, uint64_t num_bytes);
+
+public:
+  using Pass::Pass;
+  bool run(Func &f);
+};
+
 // Lets the predecessors for which a branch is decided skip it. Those that lead
 // to one successor share a copy of the block.
 class JumpThreading : Pass {
   // LLVM's jump-threading-threshold.
   static constexpr uint32_t max_size = 6;
   struct Threaded {
-    uint32_t blocks_end, num_live_outs;
+    uint32_t first_block, num_blocks, first_value, num_live_outs;
   };
 
   SSARepair repair{dt, temp};
   Vec<bool, BlockId> is_header;
-  // Whether a block has copies since the dominator tree was computed.
-  Vec<bool, BlockId> is_threaded;
+  // Index in threaded if a block has copies since the dominator tree was computed, or none.
+  Vec<uint32_t, BlockId> threaded_index;
+  // Whether all predecessors of a block skip it since then.
+  Vec<bool, BlockId> is_dead;
+  // By op: its number among the live-outs of its block, if that is threaded.
+  Vec<uint32_t, OpId> live_out_index;
   // By predecessor of the current block: the successor, or none.
   Vec<uint32_t> ways;
   // By op of the current block: its value in the current copy.
@@ -419,6 +437,7 @@ class JumpThreading : Pass {
   OpId getCopy(const Func &f, BlockId b, OpId v) const { return f[v].block == b ? copies[v] : v; }
   bool mayBeKnown(const Func &f, BlockId b, OpId v) const;
   bool mayFold(const Func &f, BlockId b, OpId v, unsigned depth) const;
+  OpId readCopy(const Func &f, OpId v, BlockId p) const;
   OpId lookUp(Func &f, BlockId b, OpId v, BlockId p) const;
   OpId evaluate(Func &f, BlockId b, OpId v, uint32_t i, unsigned depth);
   bool collect(const Func &f, BlockId b);
@@ -458,6 +477,37 @@ class TailRecursion : Pass {
 
   bool canReuseFrame(const Func &f);
   bool findCall(const Func &f, BlockId b);
+
+public:
+  using Pass::Pass;
+  bool run(Func &f);
+};
+
+// Merges a chain of branches on comparisons of a value with constants into a switch, which the code generator turns
+// into a range check, a test of bits or a tree of comparisons. It runs late, as the other passes learn from
+// comparisons.
+class ComparisonsToSwitch : Pass {
+  // Code for a switch with two cases is not better than two branches. The time is quadratic in the number of cases.
+  static constexpr uint32_t min_cases = 3, max_cases = 64;
+  struct Test {
+    OpId x = OpId::None;
+    // The ICmp or the Switch.
+    OpId op = OpId::None;
+    // The successor if `x` is not one of the constants.
+    uint32_t other = 0;
+  };
+  struct Case {
+    OpId constant;
+    Edge edge;
+  };
+
+  Vec<BlockId> chain;
+  Vec<Case> cases;
+
+  Test findTest(const Func &f, BlockId b) const;
+  bool hasOtherValues(const Func &f, Edge edge) const;
+  bool addCases(const Func &f, BlockId b, Test test);
+  bool visit(Func &f, BlockId b);
 
 public:
   using Pass::Pass;

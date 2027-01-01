@@ -3,6 +3,7 @@
 
 #include "IR/IR.h"
 #include <optional>
+#include <span>
 
 namespace lamvil {
 bool evaluate(Pred p, uint64_t a, uint64_t b, unsigned bits);
@@ -41,16 +42,17 @@ struct ValueRange {
   }
 };
 
+// Returns the constant data from `ptr` to the end of its variable or to the next address in it, or an empty span.
+std::span<const uint8_t> constantData(const Func &f, const ModuleInfo &m, OpId ptr);
+// Returns the length of the constant string at `ptr`, or nullopt.
+std::optional<uint64_t> stringLength(const Func &f, const ModuleInfo &m, OpId ptr);
+
 // An existing value or a constant that equals the result of `op`, or None.
 // The operands of `op` are not replaced by other values already.
 OpId simplify(Func &f, const ModuleInfo &m, OpId op);
 
 // OwnFolds.cpp: what miniopt's simplify() does not know about casts, loads and calls.
 OpId simplifyMore(Func &f, const ModuleInfo &m, OpId op);
-// The constant data from `ptr` on, up to the next address in it.
-std::span<const uint8_t> constantData(const Func &f, const ModuleInfo &m, OpId ptr);
-// The length of the constant string at `ptr`.
-std::optional<uint64_t> stringLength(const Func &f, const ModuleInfo &m, OpId ptr);
 // Whether all uses of the integer `v` are comparisons with 0 by == or !=.
 bool isTestedForZero(const Func &f, OpId v);
 // Inserts a call that reverses the bytes of the integer `v`.

@@ -166,9 +166,6 @@ OpId simplifyMore(Func &f, const ModuleInfo &m, OpId op) {
     }
     return OpId::None;
   case Opcode::Call:
-    if (m.calls[def.extra].kind == Intrinsic::IsConstant &&
-        (f[x].opc == Opcode::ConstInt || f[x].opc == Opcode::ConstFP || f[x].opc == Opcode::ConstNull))
-      return f.getConst(Opcode::ConstInt, def.type, 1);
     if (m.calls[def.extra].kind == Intrinsic::ObjectSize)
       if (const auto size = objectSize(f, m, x, 0, f.constBits(f.operand(op, 1)), 8))
         return f.getConst(Opcode::ConstInt, def.type, *size);
