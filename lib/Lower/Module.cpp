@@ -347,9 +347,15 @@ bool Lowering::copyImage(const Variable &v, uint64_t offset, uint64_t size, uint
   if (!whole.bytes)
     return true;
   memcpy(out.bytes + at, whole.bytes + offset, size);
-  for (const DataReloc &r : whole.relocs)
-    if (r.offset >= offset && r.offset < offset + size)
-      out.relocs.push_back({uint32_t(r.offset - offset + at), r.symbol, r.addend});
+  const uint64_t end = offset + size;
+  for (const DataReloc &r : whole.relocs) {
+    if (r.offset + 8 <= offset || r.offset >= end)
+      continue;
+    // *(const struct S *)((const char *)&s + 4) can have a part of a pointer.
+    if (r.offset < offset || r.offset + 8 > end)
+      return false;
+    out.relocs.push_back({uint32_t(r.offset - offset + at), r.symbol, r.addend});
+  }
   out.is_zero &= whole.is_zero;
   return true;
 }
