@@ -1196,9 +1196,9 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
     bool is_own = named && !named->isQualified() && named->id == r.name;
     if (is_own && named->has_args) {
       ArgList args;
-      if (!named->symbol && !u.templates.argsOf(cx, named->args(), args))
+      if (!u.templates.argsOf(cx, named->args(), args))
         return Bad;
-      is_own = !named->symbol && r.instance && std::ranges::equal(args, r.instance->args);
+      is_own = r.instance && std::ranges::equal(args, r.instance->args);
     }
     // ~C and B::~C can name a member of the class, too.
     const bool is_member = named && !is_own && !named->isQualified() && (!n.scope() || !n.scope()->isQualified());

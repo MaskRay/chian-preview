@@ -456,6 +456,14 @@ StandardConversion Overloading::standardConversion(const Cx &cx, NodeId e, QualT
       c.rank = StandardConversion::ComplexToReal;
       return c;
     }
+    if (from->isComplex()) {
+      const QualType a = from.element(), b = to.element();
+      if ((a->kind == TypeKind::Float && b->kind == TypeKind::Double) ||
+          (a->isInteger() && a->kind < TypeKind::Int && b->kind == TypeKind::Int)) {
+        c.rank = StandardConversion::Promotion;
+        return c;
+      }
+    }
     return conversion();
   }
   if (to->isVector() && to->is_ext && from->isArithmetic())
@@ -1838,6 +1846,8 @@ bool Overloading::operandTypes(const Cx &cx, NodeId e, bool with_explicit_bool, 
       t = u.types.pointerTo(u.types.qualified(t.element(), t.quals()));
     if (t->isFunction())
       t = u.types.pointerTo(t);
+    if (t->kind == TypeKind::Atomic)
+      t = t.element();
     t = t.unqualified();
     if (std::none_of(out.begin(), out.end(), [&](QualType o) { return o->canonical == t->canonical; }))
       out.push_back(t);

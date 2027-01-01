@@ -28,3 +28,46 @@ template <class T> struct C {
 };
 static_assert(same<decltype(&C<double>::k), long (*)()>);
 } // namespace addresses
+
+namespace ranks {
+int f(_Complex double);
+long f(_Complex long double);
+int g(_Complex int);
+long g(_Complex long);
+_Complex float x;
+_Complex short y;
+static_assert(same<decltype(f(x)), int> && same<decltype(g(y)), int>);
+} // namespace ranks
+
+// The class around a template that is an argument is associated.
+namespace associated {
+template <template <class> class> struct C {};
+struct M {
+  template <class T> struct Z {};
+  friend int g(C<Z>);
+};
+} // namespace associated
+int i = g(associated::C<associated::M::Z>());
+
+template <class T> struct G { ~G(); };
+namespace destroyed {
+template <class T> struct G { ~G(); };
+void t(G<int> *p) { p->~G<int>(); }
+} // namespace destroyed
+void t(destroyed::G<int> *p) { p->~G<int>(); }
+
+namespace atomic {
+struct Int { operator int() const; } n;
+_Atomic(int) a;
+static_assert(same<decltype(a + n), int> && same<decltype(a == n), bool>);
+void t() { a += n, a |= n, a <<= n; }
+} // namespace atomic
+
+enum E { e };
+struct S {
+  int i;
+  void f();
+};
+static_assert(__builtin_classify_type(e) == 3 && __builtin_classify_type(true) == 4 &&
+              __builtin_classify_type(nullptr) == -1 && __builtin_classify_type(&S::i) == 7 &&
+              __builtin_classify_type(&S::f) == 12);

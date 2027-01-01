@@ -847,7 +847,7 @@ struct Associated {
       else if (a.kind == TemplateArg::Pack)
         add(a.elements());
       else if (a.kind == TemplateArg::Template)
-        add(a.decl->scope);
+        addAround(a.decl->scope), add(a.decl->scope);
     }
   }
   // An instance that is only an argument of a template need not be complete; without these it would change nothing.
