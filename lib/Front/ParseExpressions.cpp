@@ -1418,12 +1418,12 @@ ExprTree *Parser::parseRequires() {
     r->params = type.params;
     if (type.is_variadic)
       complain(t - 2, "varargs not allowed in requires expression");
+    refuseAuto(type.params, "requires expression parameter");
     for (const ParamTree *p : type.params) {
       if (p->is_object)
         complain(&tokens[base + p->extent.first], "a requires expression cannot have an explicit object parameter");
       if (!p->init.empty())
         complain(&tokens[base + p->extent.at], "default arguments not allowed for parameters of a requires expression");
-      refuseAuto(p->type, "requires expression parameter");
       mask |= p->type->mask;
     }
   }
@@ -1686,6 +1686,7 @@ ExprTree *Parser::parseLambda() {
     const size_t num_written = params.size();
     if (!parseParams(*f, *type))
       return nullptr;
+    refuseAuto(type->params, "lambda parameter", TypeKind::DecltypeAuto);
     checkObjectIsFirst(f->params, "lambda");
     if (lang.standard < LangOptions::CXX14 && params.size() > num_written)
       complain(&tokens[base + params[num_written]->extent.first],

@@ -722,6 +722,12 @@ void Parser::refuseAuto(const TypeTree *type, const char *place) {
                    std::string(" not allowed in ") + place);
 }
 
+void Parser::refuseAuto(std::span<ParamTree *const> params, const char *place, TypeKind only) {
+  for (ParamTree *p : params)
+    if (const TypeTree *type = autoIn(p->type); type && (only == TypeKind::Void || type->builtin == only))
+      refuseAuto(type, place), p->type = invalidType(&tokens[base + type->extent.at]);
+}
+
 // C++26: friend A, T...; `s` has the first type.
 void Parser::parseFriendTypes(Specifiers &s, const Token *first, std::vector<DeclTree *> *out) {
   for (Specifiers *one = &s;;) {

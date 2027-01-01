@@ -85,3 +85,15 @@ bool e5 = requires (decltype(auto) a) { a; }; // expected-error {{'decltype(auto
 bool e6 = requires { requires { 1; }; }; // expected-error {{requires expression in requirement body}}
 bool e7 = requires { requires (int i) { i; }; }; // expected-error {{requires expression in requirement body}}
 } // namespace requires_expr
+// [dcl.spec.auto]: a parameter can have the type auto, but not decltype(auto).
+namespace decltype_auto {
+void ok1(int x = [](int y) -> decltype(auto) { return y; }(1), int z = *new decltype(auto)(1));
+void ok2(decltype([](auto x) -> decltype(auto) { return x; }) *);
+auto ok3(auto x) -> decltype(auto) { return x; }
+int ok = ok3(1);
+void e1(decltype(auto) a) { a; } // expected-error {{'decltype(auto)' not allowed in function prototype}}
+struct S { void e2(int, decltype(auto)); }; // expected-error {{'decltype(auto)' not allowed in function prototype}}
+template <class T> void e3(T, C decltype(auto)); // expected-error {{'decltype(auto)' not allowed in function prototype}}
+void e4(decltype(auto) (*)()); // expected-error {{'decltype(auto)' not allowed in function prototype}}
+auto e5 = [](decltype(auto) a) { return a; }; // expected-error {{'decltype(auto)' not allowed in lambda parameter}}
+} // namespace decltype_auto

@@ -518,6 +518,9 @@ private:
   static bool isAutoType(const TypeTree *type);
   // `type` is that of a typedef or an alias.
   void refuseAuto(const TypeTree *type, const char *place);
+  // A parameter whose type has a placeholder gets another type after the error. `only`: Auto or DecltypeAuto to refuse
+  // one of them, Void for both.
+  void refuseAuto(std::span<ParamTree *const> params, const char *place, TypeKind only = TypeKind::Void);
   // The name of a template without arguments in `type`, or null.
   static const NameTree *templateIn(const TypeTree *type);
   // Complains about `name` if it is one.

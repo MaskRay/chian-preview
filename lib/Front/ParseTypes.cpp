@@ -1827,6 +1827,7 @@ TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct)
     const Restore<decltype(invented)> own(invented, d.is_param ? nullptr : invented);
     if (!parseParams(*f, *type, is_free ? Typename::Needed : Typename::ByScope))
       return nullptr;
+    refuseAuto(type->params, "function prototype", TypeKind::DecltypeAuto);
   }
   // The type says what is wrong with the function: int f()(), int f()[3].
   if (is_direct && d.id && result && !trial_depth &&
