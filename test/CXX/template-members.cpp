@@ -260,7 +260,22 @@ int run() {
 }
 } // namespace closure_members
 
+// A member template names through the class a member that a using-declaration has from a dependent base, as Eigen's
+// MatrixBase does.
+namespace using_of_dependent_base {
+template <class S, int N> struct Matrix { static const int n = N; };
+struct Float { typedef float S; };
+template <class D> struct Dense { enum { Rows = 3 }; };
+template <class D> struct Base : Dense<D> {
+  typedef Dense<D> Own;
+  using Own::Rows;
+  template <class O> struct Cross { typedef Matrix<typename O::S, Base::Rows> type; };
+  int run() { return Cross<Float>::type::n * 10 + Rows; }
+};
+} // namespace using_of_dependent_base
+
 int main() {
+  printf("using_of_dependent_base %d\n", using_of_dependent_base::Base<int>().run());
   printf("closure_members %d\n", closure_members::run());
   printf("defaulted %d\n", defaulted::run());
   printf("from_template %d\n", from_template::run());

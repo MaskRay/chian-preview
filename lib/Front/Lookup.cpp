@@ -139,7 +139,11 @@ Decl *Lookup::create(const Cx &outer, Symbol &s, const Env *env, DeclScope *scop
         auto *a = u.create<Alias>(DeclKind::Typedef, i->loc, s.name, u.types.dependentName(of, id, {}));
         a->typed = State::Known, open = a;
       } else {
-        open = u.init.createLocal(cx, u.types.get(TypeKind::Dependent), s.name, i->loc);
+        // An object that stands for the member, in no body.
+        Scratch scratch;
+        Cx own = cx;
+        own.state = &scratch.state;
+        open = u.init.createLocal(own, u.types.get(TypeKind::Dependent), s.name, i->loc);
       }
       found.push_back(open);
     } else if (s.target()) {
