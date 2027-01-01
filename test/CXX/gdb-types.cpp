@@ -1,4 +1,5 @@
-// gdb shows types and values as with clang. At -O2 a value may be lost, but not wrong.
+// gdb shows types and values as with clang. Its versions print short enumerations and template arguments differently.
+// At -O2 a value may be lost, but not wrong.
 // REQUIRES: gdb
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: lamvil++ -std=c++17 -fno-clang -g -O0 a.cpp -o O0 && %gdb -x commands O0 | FileCheck %s --check-prefixes=CHECK,O0
@@ -19,13 +20,12 @@
 // CHECK-NEXT:   virtual int area(void) const;
 // CHECK-NEXT: }
 // CHECK-NEXT: type = enum class shapes::Color : unsigned char {
-// CHECK-NEXT:   shapes::Color::Red = 0,
-// CHECK-NEXT:   shapes::Color::Green = 5
-// CHECK-NEXT: }
-// CHECK-NEXT: $4 = 2
+// CHECK:        shapes::Color::Red
+// CHECK:        shapes::Color::Green = 5
+// CHECK:      $4 = 2
 
 // CHECK-NEXT: $5 = (Array<short, 3> &) {{.*}}: {items = {7, 8, 9}}
-// CHECK-NEXT: type = struct Array<short, 3> [with T = short, N = 3] {
+// CHECK-NEXT: type = struct Array<short, 3> [with T = short{{.*}}] {
 // CHECK-NEXT:   T items[3];
 // CHECK:      type = Tuple<int, char> &
 // CHECK-NEXT: $6 = (Tuple<int, char> &) {{.*}}: {<Tuple<char>> = {<Tuple<>> = {<No data fields>}, value = 99 'c'}, value = 6}
