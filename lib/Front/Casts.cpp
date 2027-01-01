@@ -295,6 +295,9 @@ NodeId Operators::castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc) 
     return Bad;
   if (type->isVoid())
     return u.nodes.toVoid(cx, resolveName(cx, e));
+  // (int[])(42) and (int[2])x initialize an array, like static_cast.
+  if (type->isArray() && u.since(LangOptions::CXX20))
+    return u.init.initializeDirect(cx, type, {&e, 1}, loc);
   const Node n = cx.node(e);
   if (!n.is(NodeKind::OverloadSet) && !n.is(NodeKind::BracedList) && !type->isReference() && !type->isRecord() &&
       !n.type->isRecord()) {

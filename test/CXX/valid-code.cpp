@@ -597,6 +597,15 @@ int t() {
 }
 }
 
+// A C-style cast initializes an array, as static_cast does.
+namespace casts_to_arrays {
+int t() {
+  int (&&r)[1] = (int[])(42);
+  int (&&s)[2] = (int[2])(7);
+  return r[0] * 100 + s[0] + s[1];
+}
+}
+
 namespace partial_specializations {
 template <int X, int Y, int (*P)[Y]> struct A { int n = 1; };
 int array[5];
@@ -2243,6 +2252,7 @@ int main() {
   CHECK(template_assigns_member::t() == 7);
   CHECK(template_beats_volatile_copy::t() == 1);
   CHECK(decltype_qualified_members::t() == 10550);
+  CHECK(casts_to_arrays::t() == 4207);
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
   CHECK(inline_first::t() == 4);
