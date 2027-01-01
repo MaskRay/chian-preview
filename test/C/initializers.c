@@ -17,6 +17,9 @@ static int cnt(void) { static int n = 3; return n++; } int big[100] = {[50 ... 6
 struct R { struct P p[5]; } range = {.p = {[0 ... 4] = (struct P){.y = 2}}};
 static int jump(int i) { static const void *const to[] = {[0 ... 3] = &&some, [4] = &&last}; goto *to[i]; some: return 1; last: return 2; }
 static int locals(int n) { struct P p[] = {[0 ... 2] = (struct P){n, 7}, [1].y = n}; return p[0].y + 10 * p[1].y + 100 * p[2].x; }
+// clang limits the amount of a shift.
+enum { Shifted = 1 << 32, Backwards = 8 >> -2, None = 0 << 1000 };
+long shifts[] = {1 << 40, 1 << -1, 7 >> 99, 1ul << 64, Shifted, Backwards, None};
 // A number that does not fit becomes the nearest one, that of NaN is 0.
 static signed char tiny = 1e3;
 static int large = 3e9, sum = (int)-1e30L + 1, no_number = __builtin_nan("");
@@ -44,6 +47,7 @@ static void copy(int n) {
 
 int main(void) {
   copy(1), copy(2);
+  for (int i = 0; i < 7; ++i) printf("%ld ", shifts[i]);
   printf("%d %d %d %d %u %lu %d\n", tiny, large, sum, no_number, negative, all, Largest);
   printf("%d %d %d %s %s %g\n", g.p[1].x, g.p[2].y, g.p[0].x, g.name, g.s, g.u.d); for (int i = 0; i < sizeof arr / 4; i++) printf("%d ", arr[i]); printf("%s %ld %d\n", cp, diff, (int)(ip - arr)); fn("%d %d %x %x %d\n", (int)sizeof ws, ws[1], u16[0], u16[1], (int)sizeof u16);
   for (int i = 0; i < 12; i++) printf("%d", ((char *)multi)[i]); printf(" %d %d %d %g %g %d %d %d %d\n", fl.d[1], pp->y, pa[2].y, dd, fa[1], bb, (int)sizeof esc, esc[3], esc[4]);

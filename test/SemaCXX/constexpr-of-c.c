@@ -55,3 +55,8 @@ void knr(knr_p) // expected-error {{unknown type name 'knr_p'}} expected-error {
   int knr_p;
 void no_params();
 void no_params_def() {}
+
+// A shift by too much is a constant, but not for these.
+constexpr int shifted = 1 << 32; // expected-error {{must be initialized by a constant expression}}
+constexpr int shifted_back = 8 >> -2; // expected-error {{must be initialized by a constant expression}}
+enum { Shifted = 1 << 32 };

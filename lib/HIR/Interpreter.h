@@ -115,6 +115,8 @@ private:
     std::vector<Local> locals = {};
     std::vector<Cleanup> cleanups = {};
     std::vector<std::pair<NodeId, ConstantValue>> opaques = {};
+    // The initializer of a constexpr object.
+    bool is_constexpr = false;
     // The place of a result in memory, and other results.
     Place result = {};
     ConstantValue value = {};

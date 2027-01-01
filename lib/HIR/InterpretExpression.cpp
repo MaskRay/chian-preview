@@ -665,6 +665,14 @@ static std::string whyUndefined(const Node &n, QualType type, const ConstantValu
 bool Interpreter::arithmetic(const Node &n, QualType type, QualType result, const ConstantValue &a,
                              const ConstantValue &b, ConstantValue &out) {
   const bool is_comparison = n.kind >= NodeKind::Less && n.kind <= NodeKind::NotEqual;
+  // C: a shift by too much is a constant all the same, as in clang, but not for constexpr objects:
+  // 1 << 32 => 1 << 31, 8 >> -2 => 8 << 2.
+  if ((n.is(NodeKind::Shl) || n.is(NodeKind::Shr)) && !reads_const && !frame->is_constexpr && b.bits >= widthOf(type)) {
+    const bool is_negative = __int128(b.bits) < 0;
+    ConstantValue count = b;
+    count.bits = std::min<Int>(is_negative ? -b.bits : b.bits, widthOf(type) - 1);
+    return foldBinary(n.is(NodeKind::Shl) != is_negative ? NodeKind::Shl : NodeKind::Shr, a, count, type, result, out);
+  }
   if (!foldBinary(n.kind, a, b, type, result, out))
     return fail(n.loc, whyUndefined(n, type, b));
   if (out.kind == ConstantValue::Float && isUndefined(n.kind, b, out, type) && !(is_folding && foldBeyondRules(n.loc)))

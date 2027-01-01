@@ -744,6 +744,7 @@ ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
     return &o;
   }
   Frame f{*v.body};
+  f.is_constexpr = v.is_constexpr;
   const Evaluation evaluation(*this, f);
   // The value must not depend on whether an array bound or the initialization of the variable needs it first.
   is_folding |= std::exchange(is_gnu_folding, false);
