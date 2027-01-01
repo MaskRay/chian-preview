@@ -12,6 +12,23 @@ Sf3 ff3(Sf3 a) { a.z = a.x + a.y; return a; } S24 f24(S24 a, int k) { a.c = a.a 
 Sfid ffid(Sfid a) { a.d = a.f + a.i; return a; } Ufi fu(Ufi a) { a.i++; return a; } S16 f16(int x, S16 a) { a.v += x; return a; }
 long many(int a, S12 b, Sdi c, S24 d, S12 e, S12 f, float g, long double h, char i, S3 j, E k, __int128 l) { return a + b.a + c.d + d.b + e.c + f.b + g + h + i + j.a + (long)l; }
 long va(int n, ...) { va_list ap, aq; va_start(ap, n); long s = 0; va_copy(aq, ap); for (int i = 0; i < n; i++) { s = s * 3 + va_arg(ap, int); s += va_arg(ap, double); S12 x = va_arg(ap, S12); s += x.c; s += va_arg(ap, long double); Sdi y = va_arg(ap, Sdi); s += y.d + y.i; s += va_arg(ap, S24).b; s += va_arg(ap, __int128); s += va_arg(ap, Sf3).z; s += *va_arg(ap, char *); s += va_arg(ap, S7).c[6]; } s += va_arg(aq, int); va_end(ap); va_end(aq); return s; }
+// The typedefs do not change where the argument is: always at a multiple of 16.
+typedef __int128 Low128 __attribute__((aligned(8)));
+typedef long double LowX87 __attribute__((aligned(8)));
+typedef int LowVector __attribute__((vector_size(16), aligned(4)));
+void low_alignment(int n, ...) {
+  va_list ap;
+  va_start(ap, n);
+  for (int i = 0; i < 9; i++)
+    va_arg(ap, double), va_arg(ap, long);
+  Low128 a = va_arg(ap, Low128);
+  long b = va_arg(ap, long);
+  LowX87 c = va_arg(ap, LowX87);
+  long d = va_arg(ap, long);
+  LowVector e = va_arg(ap, LowVector);
+  printf("%ld %ld %Lg %ld %d %ld\n", (long)a, b, c, d, e[3], va_arg(ap, long));
+  va_end(ap);
+}
 int kr(a, b, c) char a; float b; short c; { return a + b * 2 + c; }
 int noproto();
 // After an old-style definition a pointer to the function fits all parameters, but calls still convert to the prototype.
@@ -39,6 +56,9 @@ int main(void) {
   char ch = 9; 
 #define V(q) q, 2.5 * q, c, 1.25L, d, f, (__int128)q, e, &ch, h
   printf("%ld %ld\n", va(1, V(1)), va(3, V(1), V(2), V(3)));
+  LowVector low = {0, 0, 0, 5};
+#define PAIRS 1.0, 2l, 1.0, 2l, 1.0, 2l
+  low_alignment(0, PAIRS, PAIRS, PAIRS, (Low128)1, 2l, (LowX87)3, 4l, low, 6l);
   printf("%d %d\n", kr('a', 1.5f, 7), noproto(1, 2.5, 'c'));
   renamed(2.5, -5, 3);
   long n = 5;

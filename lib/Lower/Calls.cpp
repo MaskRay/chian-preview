@@ -70,9 +70,12 @@ void FunctionLowering::pushUntilCall(QualType type, const Address &address, Pass
   pushDestroy(type, address, /*is_normal=*/false);
 }
 
-void FunctionLowering::passArgument(NodeId id, ArgRegs &regs, PassedArgs &out) {
+void FunctionLowering::passArgument(NodeId id, bool is_variable, ArgRegs &regs, PassedArgs &out) {
   const QualType type = body[id].type;
-  const PassInfo pass = l.classifyArgument(type, regs);
+  PassInfo pass = l.classifyArgument(type, regs);
+  // va_arg expects a packed struct of vectors at the alignment of the struct, not at that of its parts.
+  if (is_variable && m.target.isMacOS() && pass.kind == PassInfo::Parts && pass.stride == 16 && alignOf(type) < 16)
+    pass.kind = PassInfo::Memory;
   if (pass.kind == PassInfo::Reference && body[id].is(NodeKind::Load) && body[id].extra) {
     // Whoever made it destroys it.
     out.values.push_back(materialize(lvalue(body[id].a).address));
@@ -350,7 +353,7 @@ size_t FunctionLowering::passArguments(std::span<const NodeId> source, size_t nu
       if (const NodeId pointer = body.list(body[a])[0]; body[pointer].is(NodeKind::Opaque))
         if (const auto i = std::ranges::find(source, body[pointer].a); i != source.end())
           opaque_values.push_back({pointer, {out.values[first_values[i - source.begin()]], OpId::None}});
-    passArgument(a, regs, out);
+    passArgument(a, first_values.size() > num_params, regs, out);
     if (first_values.size() == num_params)
       end = out.params.size();
     requireBlock();
@@ -390,10 +393,10 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   if (callee.assignment && callee.object == OpId::None && source.size() > 1) {
     ArgRegs rest = regs;
     l.classifyArgument(body[source[0]].type, rest);
-    passArguments(source.subspan(1), 0, rest, last);
+    passArguments(source.subspan(1), source.size(), rest, last);
     source = source.first(1);
   }
-  if (const size_t end = passArguments(source, type->params.size(), regs, args))
+  if (const size_t end = passArguments(source, type->has_prototype ? type->params.size() : source.size(), regs, args))
     num_fixed = end;
   args.values.append(last.values.begin(), last.values.end());
   args.params.append(last.params.begin(), last.params.end());
@@ -493,11 +496,12 @@ OpId FunctionLowering::nextArgument(OpId list, QualType type, uint64_t align, co
 // reg_save_area.
 OpId FunctionLowering::vaArg(const Node &n) {
   const QualType type = n.type;
-  // The caller does not see the alignment of `typedef long T __attribute__((aligned(16)))`. No class is smaller than
-  // its alignment.
-  const uint64_t size = sizeOf(type), align = std::min<uint64_t>(alignOf(type), size);
   ArgRegs regs;
   const PassInfo pass = l.classifyArgument(type, regs);
+  // The caller does not see the alignment of a typedef of a number or vector:
+  // `typedef __int128 T __attribute__((aligned(8)))`. No class is smaller than its alignment.
+  const uint64_t size = sizeOf(type);
+  const uint64_t align = pass.kind == PassInfo::Direct ? size : std::min<uint64_t>(alignOf(type), size);
   const unsigned num_gp = ArgRegs().num_gp - regs.num_gp, num_fp = ArgRegs().num_fp - regs.num_fp;
   OpId list = scalar(n.a);
   if (pass.kind == PassInfo::Ignore)

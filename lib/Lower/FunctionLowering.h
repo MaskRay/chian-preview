@@ -406,7 +406,8 @@ class FunctionLowering {
     bool has_object = false;
   };
   void pushUntilCall(QualType type, const Address &address, PassedArgs &out);
-  void passArgument(NodeId n, ArgRegs &regs, PassedArgs &out);
+  // `is_variable`: it belongs to the "..." of the function.
+  void passArgument(NodeId n, bool is_variable, ArgRegs &regs, PassedArgs &out);
   // Returns the size of out.params behind the argument with the number `num_params`, or 0 if there are fewer.
   size_t passArguments(std::span<const NodeId> source, size_t num_params, ArgRegs &regs, PassedArgs &out);
   void passParts(const Place &from, const PassInfo &pass, PassedArgs &out);

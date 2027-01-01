@@ -60,6 +60,24 @@ struct Longs { long a, b; } __attribute__((aligned(16)));
 double next_doubles(__builtin_va_list l) { return __builtin_va_arg(l, struct Doubles).b; }
 long next_longs(__builtin_va_list l) { return __builtin_va_arg(l, struct Longs).b; }
 
+// The caller aligns a packed struct of vectors to 8 bytes, as va_arg does.
+// CHECK-LABEL: _next_packed:
+// CHECK-NOT:   #0xfffffffffffffff0
+// CHECK-LABEL: _pass_packed:
+// CHECK-DAG:   stur q{{[0-9]+}}, [sp, #0x8]
+// CHECK-DAG:   stur q{{[0-9]+}}, [sp, #0x18]
+// CHECK-DAG:   str x{{[0-9]+}}, [sp, #0x28]
+// CHECK:       bl _takes
+typedef int Ints __attribute__((vector_size(16)));
+struct __attribute__((packed)) Packed { Ints v[2]; };
+int next_packed(__builtin_va_list l) { return __builtin_va_arg(l, struct Packed).v[1][0]; }
+void pass_packed(struct Packed *p) { takes(1, 7l, *p, 8l); }
+// The alignment of the typedef has no effect.
+// CHECK-LABEL: _next_low:
+// CHECK:       and x{{[0-9]+}}, x{{[0-9]+}}, #0xfffffffffffffff0
+typedef Ints LowInts __attribute__((aligned(4)));
+int next_low(__builtin_va_list l) { return __builtin_va_arg(l, LowInts)[0]; }
+
 // The caller extends small arguments, the callee the result.
 // CHECK-LABEL: _extended:
 // CHECK:       sxtb x0,
