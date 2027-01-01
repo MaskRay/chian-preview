@@ -148,6 +148,9 @@ struct Class : Record {
   uint8_t plain_members = 0, waiting_members = 0;
   // Functions and function templates that friend declarations in the class name. Argument-dependent lookup finds them.
   ArenaList<Decl *> friend_functions;
+  // For the closure type of a lambda outside of functions: whether "this" is known there, as in the initializer of a
+  // non-static member. Set by Lambdas::createClass.
+  bool is_with_this = false;
   // For the closure type of a lambda in a pack expansion: the index of the element, see Cx::pack_index. Otherwise -1.
   int32_t pack_index = -1;
 };

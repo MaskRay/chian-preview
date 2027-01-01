@@ -1799,7 +1799,18 @@ static_assert(same<decltype((P){1}), P> && same<decltype(((int){1})), int>);
 int t() { return (P){3}.a + (int){4}; }
 }
 
+namespace lambdas_without_this {
+struct S {
+  static void f(auto) requires(false) {}
+  int f(int) { return 1; }
+  static constexpr bool in_static = [](auto v) { return requires { f(v); }; }(0);
+  int in_member = [this](auto v) { return requires { f(v); } + f(v); }(0);
+};
+static_assert(!S::in_static);
+}
+
 int main() {
+  CHECK(lambdas_without_this::S().in_member == 2);
   CHECK(compound_literals::t() == 7);
   CHECK(abstract_declarators::from_cast == 3 && abstract_declarators::cast == 3);
   CHECK(constructors_that_ask_for_conversions::t() == 12);

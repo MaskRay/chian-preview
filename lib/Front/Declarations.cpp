@@ -17,7 +17,8 @@ static Cx contextIn(Unit &u, const DeclTree &t, const Env *env, BodyState *state
   cx.ignores_access = std::ranges::any_of(
       t.attributes(), [](const AttributeTree &a) { return a.rule && a.rule->name == "unavailable"; });
   // "this" in a lambda is that of the function or class around it.
-  bool is_in_lambda = false, has_this = false;
+  const Class *lambda = nullptr;
+  bool has_this = false;
   for (const Env *e = env; e; e = e->outer) {
     if (e->kind != Env::OfClass && e->kind != Env::OfFrame)
       continue;
@@ -28,14 +29,15 @@ static Cx contextIn(Unit &u, const DeclTree &t, const Env *env, BodyState *state
     if (f && !cx.access_function)
       cx.access_function = f;
     if (e->kind == Env::OfClass && e->cls->is_lambda) {
-      is_in_lambda = true;
+      lambda = e->cls;
     } else if (f && !has_this && !(f->parent && f->parent->is_lambda)) {
       has_this = true;
       if (f->parent && !f->is_static_member && f->type)
         cx.this_type = u.types.pointerTo(f->parent->type.with(f->type->method_quals));
-    } else if (e->kind == Env::OfClass && is_in_lambda && !has_this) {
+    } else if (e->kind == Env::OfClass && lambda && !has_this) {
       has_this = true;
-      cx.this_type = u.types.pointerTo(e->cls->type);
+      if (lambda->is_with_this)
+        cx.this_type = u.types.pointerTo(e->cls->type);
     }
     if (e->kind == Env::OfClass && !cx.access_class)
       cx.access_class = e->cls;

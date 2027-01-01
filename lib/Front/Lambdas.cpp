@@ -53,6 +53,7 @@ Class *Lambdas::createClass(const Cx &cx, const LambdaTree &l, const Env *env, S
   r->bases_known = State::Known, r->completed = State::InProgress;
   r->pack_index = cx.pack_index;
   r->function = f;
+  r->is_with_this = !f && u.operators.thisTypeIn(cx);
   if (owner) {
     // Other files name it by the parameter or the field.
     if (!cx.is_in_capture && (!param || isInParameterOfClass(l)))
