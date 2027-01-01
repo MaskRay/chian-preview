@@ -1350,7 +1350,7 @@ OpId FunctionLowering::builtin(const Node &n) {
     if (!body[args[0]].is(NodeKind::IntConst) || body[args[0]].int_value > 0xffff)
       return fail("the address of a distant frame", l.ptr);
     return intrinsic(id == Builtin::return_address ? Intrinsic::ReturnAddress : Intrinsic::FrameAddress, l.ptr,
-                     {arg(0)}, true);
+                     {arg(0)}, /*has_effect=*/body[args[0]].int_value != 0);
   // A frame begins with the functions that resume and destroy the coroutine. The first is null at the last suspension.
   // The promise is behind them.
   case Builtin::coro_resume:

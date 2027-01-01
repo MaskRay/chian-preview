@@ -635,8 +635,9 @@ OpId FunctionLowering::intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> 
   call.may_not_return = call.may_unwind = false;
   call.atomic = atomic;
   call.assembly = assembly;
-  if (kind == Intrinsic::VaStart || kind == Intrinsic::FrameAddress || kind == Intrinsic::ReturnAddress)
-    call.is_pinned = true;
+  // __builtin_return_address() and __builtin_frame_address() can be inlined, as in clang and GCC: they are then those
+  // of the caller.
+  call.is_pinned = kind == Intrinsic::VaStart;
   if (kind == Intrinsic::ObjectSize)
     call.no_capture = 1;
   // FPSR.QC is memory that loads cannot reach.
