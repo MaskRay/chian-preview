@@ -1740,4 +1740,14 @@ declare i1 @llvm.is.constant.i32(i32)
 declare i1 @llvm.is.constant.f64(double)
 declare i1 @llvm.is.constant.p0(ptr)
 
+; CHECK-LABEL: @element_of_integer
+; CHECK-NEXT:  %2 = lshr i64 %0, 32
+; CHECK-NEXT:  %3 = trunc i64 %2 to i16
+; CHECK-NEXT:  ret i16 %3
+define i16 @element_of_integer(i64 %0) {
+  %v = bitcast i64 %0 to <4 x i16>
+  %e = extractelement <4 x i16> %v, i64 2
+  ret i16 %e
+}
+
 ; CHECK: ![[SWAPPED]] = !{!"branch_weights", i32 1610612736, i32 536870912}

@@ -864,6 +864,8 @@ bool InstCombine::fold(Func &f, OpId op) {
     remove(f, op);
     return true;
   }
+  case Opcode::ExtractElement:
+    return foldMore(f, op);
   default:
     return false;
   }

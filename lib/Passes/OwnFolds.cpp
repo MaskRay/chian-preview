@@ -459,7 +459,7 @@ bool InstCombine::extendBefore(Func &f, OpId op) {
   return change(f, op, ExtendBefore, inner.opc, NSW, {wide[0], wide[1]});
 }
 
-// What miniopt has no folds for. `op` is a binary op, a cast, a comparison or a call.
+// What miniopt has no folds for. `op` is a binary op, a cast, a comparison, a call or an extractelement.
 bool InstCombine::foldMore(Func &f, OpId op) {
   const Op def = f[op];
   const OpId x = f.operand(op, 0), y = def.numOperands() > 1 ? f.operand(op, 1) : OpId::None;
@@ -469,6 +469,18 @@ bool InstCombine::foldMore(Func &f, OpId op) {
     return has_const && foldMoreICmp(f, op, f.constBits(y));
   case Opcode::SExt:
     return extendBefore(f, op);
+  case Opcode::ExtractElement: {
+    // SROA reads the parts of a slot of 8 bytes so.
+    if (!has_const || f[x].opc != Opcode::BitCast || !isInt(def.type) || !isInt(f[f.operand(x, 0)].type))
+      return false;
+    const OpId whole = f.operand(x, 0);
+    const uint64_t shift = f.constBits(y) * m.types[def.type].bits;
+    if (shift >= width(f, whole))
+      return false;
+    const OpId v =
+        shift ? f.insert(op, Opcode::LShr, f[whole].type, 0, {whole, getInt(f, f[whole].type, shift)}) : whole;
+    return change(f, op, ElementOfInteger, Opcode::Trunc, 0, {v});
+  }
   case Opcode::Call:
     if (const Intrinsic kind = m.calls[def.extra].kind; kind == Intrinsic::Memcmp) {
       return foldMemcmp(f, op);

@@ -19,6 +19,7 @@ FOLD(NotOfCompare)    // !(X < Y) -> X >= Y
 FOLD(OffsetOfOffset)  // GEP (GEP X, C), C -> GEP X, C
 FOLD(ConstantScale)   // GEP X, C * S -> GEP X, C
 FOLD(CastOfCast)
+FOLD(ElementOfInteger) // extractelement (bitcast X), N -> trunc (X >> bits * N)
 FOLD(ExtendBefore)    // sext (ext X - ext Y) -> ext X - ext Y
 FOLD(MaskOfTrunc)     // zext (trunc X) -> X & C
 FOLD(StrictPredicate) // X <= C -> X < C, X < 1 -> X == 0
