@@ -127,27 +127,21 @@ bool Parser::isDeclaration(bool is_condition) {
   }
   if (!at(Tok::LParen))
     return true;
-  Declarator d;
-  // "T(x)()->y;" is an expression, too, unless T is auto. So is "T(A<int>());".
-  if (!parseDeclarator(s.type, d) || (d.id && d.id->has_args) ||
-      (d.type->kind == TypeTreeKind::Function && d.type->function->has_trailing_result && !isAutoType(s.type)))
-    return false;
-  switch (t->kind) {
-  case Tok::Semi:
-  case Tok::Equal:
-  case Tok::Comma:
-  case Tok::LBrace:
-  case Tok::Colon:
-  case Tok::RParen:
-  case Tok::Attribute:
-    return true;
-  case Tok::LParen: {
+  // "T(x), y;" declares x and y, "T(x), y++;" is an expression.
+  for (;; next()) {
+    Declarator d;
+    // "T(x)()->y;" is an expression, too, unless T is auto. So is "T(A<int>());".
+    if (!parseDeclarator(s.type, d) || (d.id && d.id->has_args) ||
+        (d.type->kind == TypeTreeKind::Function && d.type->function->has_trailing_result && !isAutoType(s.type)))
+      return false;
     // "T(x)(1)(2);" is an expression.
-    const Token *const end = after(t);
-    return end->is(Tok::Semi) || end->is(Tok::Comma);
-  }
-  default:
-    return false;
+    const bool has_arguments = at(Tok::LParen);
+    if (has_arguments)
+      t = after(t);
+    if (at(Tok::Comma))
+      continue;
+    return at(Tok::Semi) || (!has_arguments && (at(Tok::Equal) || at(Tok::LBrace) || at(Tok::Colon) ||
+                                                at(Tok::RParen) || at(Tok::Attribute)));
   }
 }
 
