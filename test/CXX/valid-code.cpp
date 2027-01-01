@@ -1869,7 +1869,48 @@ struct C : B { using B::B; };
 int t() { return C(0).v * 10 + C("").v; }
 }
 
+// What moves a part whose own move operations are deleted, missing or hidden.
+namespace moved_by_templates {
+struct Reference { int &r; };
+int n;
+struct Deleted : Reference {
+  int by = 0;
+  Deleted() : Reference{n} {}
+  Deleted(const Deleted &) = default;
+  Deleted &operator=(Deleted &&) = default;
+  template <class T> Deleted &operator=(T &&) { by = 1; return *this; }
+};
+struct Mutable {
+  int by = 0;
+  Mutable() {}
+  Mutable(Mutable &) {}
+  template <class T> Mutable(T &&) : by(2) {}
+};
+struct Base {
+  int by = 0;
+  Base &operator=(const Base &) = delete;
+  template <class T> Base &operator=(T &&) { by = 4; return *this; }
+};
+struct Imported : Base {
+  Imported &operator=(const Imported &) = delete;
+  using Base::operator=;
+};
+template <class T> struct Derived : T {};
+template <class T> struct Member { T t; };
+template <class T> int assign() {
+  T a, b;
+  a = static_cast<T &&>(b);
+  return a.by;
+}
+int t() {
+  Derived<Mutable> a, b = static_cast<Derived<Mutable> &&>(a);
+  Member<Mutable> c, d = static_cast<Member<Mutable> &&>(c), e = c;
+  return assign<Derived<Deleted>>() + assign<Derived<Imported>>() + b.by * 10 + d.t.by * 100 + e.t.by * 1000;
+}
+}
+
 int main() {
+  CHECK(moved_by_templates::t() == 225);
   CHECK(constructors_inherited_twice::t() == 34);
   CHECK(conditions_of_noexcept_functions::t(true) == 12 && conditions_of_noexcept_functions::t(false) == 21);
   CHECK(templates_found_by_arguments::i == 4);

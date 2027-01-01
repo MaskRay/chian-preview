@@ -189,6 +189,7 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
   if (kind == SpecialMember::Destructor)
     return r.destructor;
   const bool is_assignment = assigns(kind);
+  const bool is_move = kind == SpecialMember::MoveConstructor || kind == SpecialMember::MoveAssignment;
   const Function *copy = nullptr, *exact = nullptr;
   bool is_ambiguous = false;
   unsigned num_defaults = 0;
@@ -220,7 +221,7 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
       continue;
     const QualType p = sourceType(*f);
     const bool takes_const = !p->isReference() || p.element().isConst();
-    if ((is_const || kind == SpecialMember::MoveConstructor || kind == SpecialMember::MoveAssignment) && !takes_const)
+    if (((is_const || is_move) && !takes_const) || (is_move && p->isReference() && p.element().isVolatile()))
       continue;
     // The one with fewer qualifiers is better.
     const unsigned own = quals_of(*f), other = copy ? quals_of(*copy) : own;
@@ -243,13 +244,13 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
       return best ? best->function : nullptr;
     }
   }
-  const bool is_move = kind == SpecialMember::MoveConstructor || kind == SpecialMember::MoveAssignment;
-  // A(T &), A(B<U> &&) and the like can fit better than what is const.
+  // A(T &), A(B<U> &&) and the like can fit better than what is const, and than A(A &) for a move.
   const Function *const best = exact ? exact : is_ambiguous ? nullptr : copy;
-  if (kind != SpecialMember::DefaultConstructor && best &&
-      (exact ? quals_of(*exact) : is_move || (!is_const && quals_of(*copy)))) {
+  if (kind != SpecialMember::DefaultConstructor &&
+      (exact ? quals_of(*exact) : is_move || (best && !is_const && quals_of(*copy)))) {
     Lookup::Found all = membersOf(u, r, is_assignment ? u.lookup.id_assign : u.lookup.id_ctor);
-    if (std::ranges::any_of(all, [](const Decl *d) { return d->kind == DeclKind::Template; })) {
+    erase_if(all, [](const Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_hidden; });
+    if (std::ranges::any_of(all, [](const Decl *d) { return d->kind != DeclKind::Function; })) {
       Attempt attempt(cx);
       const QualType type = is_const ? r.type.with(QualType::Const) : r.type;
       const NodeId other = u.traits.valueOfType(attempt.cx, u.types.referenceTo(type, is_move), 0);
