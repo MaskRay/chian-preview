@@ -1371,7 +1371,7 @@ std::string Overloading::explain(const Cx &cx, std::span<Decl *const> found, Nod
       continue;
     SmallVector<Candidate> candidates;
     // This can be a part of another conversion, whose nesting goes on.
-    Unit::Rejection rejection = std::exchange(u.rejection, {.is_wanted = true, .may_retry = true});
+    Unit::Rejection rejection = std::exchange(u.rejection, {.is_wanted = true, .may_retry = true, .keeps_error = true});
     {
       Attempt attempt(cx);
       addCandidates(attempt.cx, {&d, 1}, object, args, explicit_args, with_explicit, candidates, is_address);
@@ -1387,7 +1387,7 @@ std::string Overloading::explain(const Cx &cx, std::span<Decl *const> found, Nod
         .push_back(u.diags.place(d->loc) + "note: candidate " +
                    (rejection.is_ignored ? "template ignored" : kind + (is_template ? " template" : "")) +
                    (is_ambiguous || rejection.is_ignored ? "" : " not viable") +
-                   (rejection.reason.empty() ? "" : ": " + rejection.reason) + "\n");
+                   (rejection.reason.empty() ? "" : ": " + rejection.reason) + "\n" + rejection.details);
   }
   notes.insert(notes.end(), with_wrong_count.begin(), with_wrong_count.end());
   constexpr size_t max_notes = 10;
@@ -1420,10 +1420,8 @@ bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::s
       if (!conversionTo(cx, args[i], f.type.raw()->params[i]))
         return rejectConversion(cx, args[i], f.type.raw()->params[i], i), false;
     }
-  if (!u.deduction.satisfiesConstraints(f)) {
-    u.reject(false, [] { return "constraints not satisfied"; });
-    return false;
-  }
+  if (!u.deduction.satisfiesConstraints(f))
+    return u.templates.rejectUnsatisfied(false, [&] { u.deduction.satisfiesConstraints(f); }), false;
   if (f.inherited() && args.size() == 1 && num_params && f.type->params[0]->isReference()) {
     // An inherited constructor does not copy objects of the derived class.
     const QualType p = f.type->params[0].element();

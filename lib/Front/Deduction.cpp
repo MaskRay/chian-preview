@@ -677,10 +677,8 @@ Fn *finish(Unit &u, const Cx &cx, const Deducer &d, Tmpl &t, std::span<const Nod
   Fn *f = nullptr;
   if (u.templates.complete(own, t, d.found(0, d.params.size()), all, t.loc)) {
     if (!args.empty()) {
-      if (!u.templates.satisfiesParams(own, t, all)) {
-        u.reject(true, [] { return "constraints not satisfied"; });
-        return nullptr;
-      }
+      if (!u.templates.satisfiesParams(own, t, all))
+        return u.templates.rejectUnsatisfied(true, [&] { u.templates.satisfiesParams(own, t, all); }), nullptr;
       if (!u.deduction.fitsPlainParams(cx, *t.function, args))
         return nullptr;
     }

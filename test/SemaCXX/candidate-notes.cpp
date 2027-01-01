@@ -54,6 +54,7 @@ int main() {
   // CHECK:      :17:25: note: candidate template ignored: substitution failure: member reference base type 'int'
   big(1);
   // CHECK:      :18:23: note: candidate template ignored: constraints not satisfied
+  // CHECK-COUNT-2: note: because
   // CHECK-NEXT: :19:25: note: candidate function template not viable: requires 2 arguments, but 1 was provided
   pointer(1, 2);
   // CHECK:      :20:25: note: candidate template ignored: could not match 'int' with the type of the parameter for 2nd argument

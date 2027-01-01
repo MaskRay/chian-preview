@@ -10,7 +10,7 @@ void Errors::report(SourceLoc at, std::string text) {
     return;
   if (!is_quiet)
     u->error(written(at), std::move(text));
-  else if (u->rejection.is_wanted)
+  else if (u->rejection.keeps_error)
     u->rejection.error = std::move(text);
 }
 

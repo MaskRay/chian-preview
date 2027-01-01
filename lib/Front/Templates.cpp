@@ -1897,8 +1897,11 @@ QualType Templates::typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> g
   if (t.builtin)
     return is_dependent ? u.types.templateId(&t, all) : typeOfBuiltinTemplate(cx, t, all, loc);
   if (!is_dependent && (t.has_requires_clause || t.has_constraint) && !satisfiesParams(cx, t, all)) {
-    if (!cx.failed())
+    if (!cx.failed()) {
+      const std::string notes = cx.errors->isQuiet() ? "" : whyUnsatisfied([&] { satisfiesParams(cx, t, all); });
       cx.fail(loc, unsatisfied(t, all));
+      u.addNotes(notes);
+    }
     return {};
   }
   // One of a class with open parameters is open, too.
@@ -2183,10 +2186,8 @@ Fn *Templates::functionOf(const Cx &outer, Tmpl &t, std::span<const TemplateArg>
   start.errors = &quiet;
   if (!enter(start, t, env, cx))
     return nullptr;
-  if ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(start, t, own)) {
-    u.reject(true, [] { return "constraints not satisfied"; });
-    return nullptr;
-  }
+  if ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(start, t, own))
+    return rejectUnsatisfied(true, [&] { satisfiesParams(start, t, own); }), nullptr;
   f = declareInstance(cx, t, env, outer);
   if (!f)
     return nullptr;
@@ -2215,8 +2216,11 @@ Var *Templates::variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
   if (auto it = t.instances.find({all}); it != t.instances.end())
     return as<Var>(it->second);
   if ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(cx, t, all)) {
-    if (!cx.failed())
+    if (!cx.failed()) {
+      const std::string notes = cx.errors->isQuiet() ? "" : whyUnsatisfied([&] { satisfiesParams(cx, t, all); });
       cx.fail(loc, unsatisfied(t, all));
+      u.addNotes(notes);
+    }
     return nullptr;
   }
   Tmpl *p = choosePattern(t, all, cx.instance_depth, own, loc);

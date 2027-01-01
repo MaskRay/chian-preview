@@ -1048,6 +1048,12 @@ struct Templates : Part {
   std::optional<bool> holds(const Cx &cx, const ExprTree &e);
   // `self`: the class that a partial specialization is for.
   bool satisfiesParams(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, const Record *self = nullptr);
+  // Calls `check` again, whose result was false, and returns notes that say why.
+  template <class F> std::string whyUnsatisfied(F check);
+  // Unit::reject() for a function whose constraints are not satisfied, as `check` has found.
+  template <class F> void rejectUnsatisfied(bool is_ignored, F check);
+  // The same for a static assertion: of its condition, only the concepts are looked at.
+  void explainCondition(const Cx &cx, const ExprTree &e);
   // Whether the arguments satisfy the type-constraints of the parameters. `names_params`: checks those of "auto"
   // parameters that name function parameters, otherwise all others.
   bool satisfiesEach(const Cx &inner, const Tmpl &t, std::span<const TemplateArg> args, bool names_params);
@@ -1714,7 +1720,10 @@ public:
     // How many candidates and conversions are being looked at, each for the one before. Only the outermost matters.
     unsigned depth = 0;
     std::string reason;
-    // The last error that was reported to a quiet Errors.
+    // The notes behind the reason.
+    std::string details;
+    // The last error that was reported to a quiet Errors, if `keeps_error`.
+    bool keeps_error = false;
     std::string error;
   };
   class Nesting {
@@ -1726,6 +1735,18 @@ public:
     ~Nesting() { --depth; }
   };
   Rejection rejection;
+  // Null, or where Templates::holds() writes why a constraint is not satisfied, see Templates::whyUnsatisfied().
+  std::string *because = nullptr;
+  void addBecause(SourceLoc loc, const std::string &reason) {
+    if (because)
+      *because += diags.place(loc) + "note: because " + reason + "\n";
+  }
+  // The same for code that makes no sense, which the last error is about.
+  void addInvalid(SourceLoc loc, const Token *base, const Extent &e) {
+    if (because)
+      addBecause(loc, "'" + textOf(base, e) + "' would be invalid" +
+                          (rejection.error.empty() ? "" : ": " + rejection.error));
+  }
   // Adds notes to the error that was just reported, unless that was left out as the consequence of another one.
   void addNotes(const std::string &notes) {
     if (diags.has_failed)
@@ -1856,5 +1877,21 @@ template <class Tree, class F> bool Expressions::expand(const Cx &cx, const Tree
     if (!fn(cx.withPack(int32_t(from_last ? count - 1 - i : i))))
       return false;
   return true;
+}
+
+template <class F> std::string Templates::whyUnsatisfied(F check) {
+  std::string notes;
+  std::string *const outer = std::exchange(u.because, &notes);
+  const bool kept_error = std::exchange(u.rejection.keeps_error, true);
+  check();
+  u.because = outer, u.rejection.keeps_error = kept_error;
+  return notes;
+}
+
+template <class F> void Templates::rejectUnsatisfied(bool is_ignored, F check) {
+  u.reject(is_ignored, [&] {
+    u.rejection.details = whyUnsatisfied(check);
+    return "constraints not satisfied";
+  });
 }
 } // namespace lamvil::front

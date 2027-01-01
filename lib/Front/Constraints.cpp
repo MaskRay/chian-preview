@@ -23,8 +23,13 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
   if (e.kind == ExprKind::Paren)
     return holds(cx, *e.a());
   if (isConjunction(e) || isDisjunction(e)) {
+    const size_t size = u.because ? u.because->size() : 0;
     const std::optional<bool> a = holds(cx, *e.a());
-    return !a || *a == isDisjunction(e) ? a : holds(cx, *e.b());
+    const std::optional<bool> value = !a || *a == isDisjunction(e) ? a : holds(cx, *e.b());
+    // That one side of || is not satisfied does not matter then.
+    if (value.value_or(false) && u.because)
+      u.because->resize(size);
+    return value;
   }
   Scratch scratch;
   Cx own = cx.unevaluated();
@@ -38,19 +43,31 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
     Tmpl *t = conceptOf(x, *name, args, /*allows_invalid=*/true);
     return t && isSatisfied(x, *t, args, cx.loc(e.extent)) && !attempt.failed();
   }
+  // What the expression uses has constraints of its own, but the requirements of a requires-expression belong to it.
+  std::string *const because = u.because;
+  const bool is_requires = e.kind == ExprKind::Requires;
+  if (!is_requires)
+    u.because = nullptr;
+  u.rejection.error.clear();
   NodeId value = u.exprs.check(x, e);
   if (value != Bad)
     value = u.operators.resolveName(x, value);
   const NodeId loaded = value == Bad ? Bad : u.nodes.rvalue(x, value);
+  u.because = because;
   // What does not make sense with these arguments is false.
-  if (loaded == Bad || attempt.failed())
+  if (loaded == Bad || attempt.failed()) {
+    if (!is_requires)
+      u.addInvalid(cx.loc(e.extent), cx.base, e.extent);
     return false;
+  }
   std::string message;
   if (const QualType type = x.typeOf(loaded); !type->isBool())
     message = "atomic constraint must be of type 'bool' (found '" + u.print(type) + "')";
-  else if (__int128 number = 0; u.constants.constantInteger(x, value, number))
+  else if (__int128 number = 0; u.constants.constantInteger(x, value, number)) {
+    if (!number && because && !is_requires)
+      u.addBecause(cx.loc(e.extent), "'" + textOf(cx.base, e.extent) + "' evaluated to false");
     return number != 0;
-  else if (u.constants.isUnknown())
+  } else if (u.constants.isUnknown())
     return false;
   else
     message = "a constraint is not a constant expression" + u.constants.evaluationNote();
@@ -59,6 +76,15 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
     u.loud.report(loc, message);
   cx.fail(loc, message);
   return {};
+}
+
+void Templates::explainCondition(const Cx &cx, const ExprTree &e) {
+  if (e.kind == ExprKind::Paren)
+    return explainCondition(cx, *e.a());
+  if (isConjunction(e) || isDisjunction(e))
+    return explainCondition(cx, *e.a()), explainCondition(cx, *e.b());
+  if (conceptIn(e) || e.kind == ExprKind::Requires)
+    holds(cx, e);
 }
 
 bool Templates::enterPattern(const Tmpl &t, BodyState &state, Errors &errors, Cx &out) {
@@ -112,13 +138,20 @@ bool Templates::isSatisfied(const Cx &cx, Tmpl &t, std::span<const TemplateArg> 
   ArgList all;
   if (!complete(cx, t, args, all, loc))
     return false;
-  if (auto it = t.values.find({all}); it != t.values.end())
+  if (auto it = t.values.find({all}); it != t.values.end() && (it->second.value || !u.because))
     return it->second.value;
   Cx own;
   const Env *env = bind(t.env, depthOf(t), all);
   if (!enter(cx, t, env, own))
     return false;
+  const size_t size = u.because ? u.because->size() : 0;
+  if (u.because)
+    u.addBecause(loc, all.size() == 1 && all[0].type
+                          ? "'" + u.print(all[0].type) + "' does not satisfy '" + std::string(t.name->name) + "'"
+                          : "'" + std::string(t.name->name) + print(all) + "' is not satisfied");
   const std::optional<bool> value = holds(own, *t.tree->value);
+  if (value.value_or(false) && u.because)
+    u.because->resize(size);
   if (!value)
     return false;
   t.values[{env->args}] = TemplateArg::ofInteger(u.types.get(TypeKind::Bool), *value);
@@ -173,7 +206,7 @@ bool Deductions::satisfiesConstraints(const Function &cf) {
   Tmpl *const t = f.instance && f.instance->from ? &u.templates.templateOf(*f.instance->from) : nullptr;
   if (!clause && !(t && t->has_constraint))
     return true;
-  if (!f.is_constraint_known) {
+  if (!f.is_constraint_known || (!f.is_constraint_satisfied && u.because)) {
     // The clause looks for functions and finds the one that it constrains.
     if (f.is_constraint_pending) {
       u.loud.report(f.loc, "satisfaction of the constraint of '" + u.operators.nameOf(f) + "' depends on itself");
@@ -274,7 +307,9 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
       if (!value || attempt.failed())
         break;
       if (r.kind == Requirement::Type) {
-        value = bool(u.type_trees.of(c, *r.type));
+        u.rejection.error.clear();
+        if (!(value = bool(u.type_trees.of(c, *r.type))))
+          u.addInvalid(c.loc(r.type->extent), c.base, r.type->extent);
         continue;
       }
       if (r.kind == Requirement::Nested) {
@@ -283,12 +318,21 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
       }
       const uint32_t first_node = c.body().nodes.size();
       c.accepts_extensions = !(r.value->mask & ~(UsesFrame | HasError));
+      std::string *const because = std::exchange(u.because, nullptr);
+      u.rejection.error.clear();
       NodeId e = u.exprs.check(c, *r.value);
       if (e != Bad)
         e = u.operators.resolveName(c, e);
       value = e != Bad && u.operators.checkTemporaries(c, first_node);
-      if (value && r.is_noexcept)
+      u.because = because;
+      const SourceLoc at = c.loc(r.value->extent);
+      if (!value || attempt.failed())
+        u.addInvalid(at, c.base, r.value->extent);
+      if (value && r.is_noexcept) {
         value = !u.classes.canAnyThrow(c.body(), first_node) && u.operators.isDestroyedQuietly(c, e);
+        if (because && !value)
+          u.addBecause(at, "'" + textOf(c.base, r.value->extent) + "' may throw an exception");
+      }
       if (value && r.constraint) {
         const Node n = c.node(e);
         const QualType type = n.isXValue()                           ? u.types.referenceTo(n.type, true)
