@@ -36,7 +36,7 @@ struct Overloading : Part {
   int compareInstances(const Function &f, const Function &g, size_t num_explicit);
   Function *functionOfType(const Cx &cx, NodeId e, QualType type, bool is_any_class = false);
   // Whether `f` is better than all others of its type that the name `e` stands for.
-  bool checkAddress(const Cx &cx, const Function &f, NodeId e, SourceLoc loc);
+  bool checkAddress(const Cx &cx, const Function &f, NodeId e, QualType type, SourceLoc loc);
   // The only function of an overloaded name, or null.
   Function *onlyFunction(const Cx &cx, NodeId e);
   // The type of `e` for an error: of a name with a single function, the type of that.
@@ -324,6 +324,7 @@ struct Initialization : Part {
   // The type of a variable or result that is declared with "auto" and gets the value `e`; null after an error.
   // `declared`: as the source has it, for a concept in front of auto.
   QualType deduceAuto(const Cx &cx, QualType type, NodeId e, SourceLoc loc, const TypeTree *declared = nullptr);
+  Function *onlyFunctionFor(const Cx &cx, QualType type, NodeId e);
   // Whether what auto stands for satisfies the concept in front of it.
   bool checkDeduced(const Cx &cx, const TypeTree *declared, QualType with);
   // Whether the type satisfies a concept with its other arguments: C or C<args>.

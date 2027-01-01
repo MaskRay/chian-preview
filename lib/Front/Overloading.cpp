@@ -308,7 +308,7 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
   return is_noexcept && !u.decls.isNoexcept(*best) ? nullptr : best;
 }
 
-bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, SourceLoc loc) {
+bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, QualType type, SourceLoc loc) {
   if (u.references)
     u.references->choose(cx, cx.locOf(e), f);
   const bool is_from_template = f.instance && f.instance->from;
@@ -320,7 +320,11 @@ bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, Source
   };
   SmallVector<Decl *> found;
   collectOverloads(o.decls, found);
-  auto is_worse = [&](Function &g) { return compareEnableIf(f, g) > 0 || !isEnabled(cx, g, {}, /*is_call=*/false); };
+  const bool is_noexcept = u.types.has_noexcept_types && (type->isFunction() ? type : type.element()).isNoexcept();
+  auto is_worse = [&](Function &g) {
+    return compareEnableIf(f, g) > 0 || (is_noexcept && !u.decls.isNoexcept(g)) ||
+           !isEnabled(cx, g, {}, /*is_call=*/false);
+  };
   // clang does not compare the operator of a lambda with other templates if its object is explicit.
   auto is_of_lambda = [](const Function &g) { return g.parent && g.parent->is_lambda && g.hasExplicitObject(); };
   if (is_from_template) {
@@ -349,7 +353,7 @@ Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
   const Overloads &o = overloadsOf(cx, e);
   SmallVector<Decl *> found;
   collectOverloads(o.decls, found);
-  Function *only = nullptr;
+  SmallVector<Function *> candidates;
   for (Decl *d : found) {
     Function *f = nullptr;
     // Without arguments a template can be any function.
@@ -360,16 +364,15 @@ Function *Overloading::onlyFunction(const Cx &cx, NodeId e) {
     else if (d->kind == DeclKind::Template)
       f = u.deduction.specialize(cx, u.templates.templateOf(*d), o.args);
     // Only a call can pass the sizes.
-    if (!f || as<Fn>(f)->numSizes() || (f != only && !u.deduction.satisfiesConstraints(*f)) ||
-        !isEnabled(cx, *f, {}, /*is_call=*/false))
-      continue;
-    const int order = only ? u.deduction.compareConstraints(*f, *only) : 1;
-    if (!order)
-      return nullptr;
-    if (order > 0)
-      only = f;
+    if (f && !as<Fn>(f)->numSizes() && std::ranges::find(candidates, f) == candidates.end() &&
+        u.deduction.satisfiesConstraints(*f) && isEnabled(cx, *f, {}, /*is_call=*/false))
+      candidates.push_back(f);
   }
-  return only;
+  const auto only = std::ranges::find_if(candidates, [&](const Function *f) {
+    return std::ranges::all_of(candidates,
+                               [&](const Function *g) { return f == g || u.deduction.compareConstraints(*f, *g) > 0; });
+  });
+  return only == candidates.end() ? nullptr : *only;
 }
 
 QualType Overloading::shownType(const Cx &cx, NodeId e) {

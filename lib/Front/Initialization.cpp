@@ -333,7 +333,7 @@ NodeId Initialization::applyStandard(const Cx &cx, NodeId e, QualType to, Source
   bool throws = true;
   if (cx.node(e).is(NodeKind::OverloadSet)) {
     Function *f = to->isBool() ? u.overloading.onlyFunction(cx, e) : u.overloading.functionOfType(cx, e, to);
-    if (f && !to->isBool() && !u.overloading.checkAddress(cx, *f, e, loc))
+    if (f && !to->isBool() && !u.overloading.checkAddress(cx, *f, e, to, loc))
       return Bad;
     if (!f || cx.failed())
       return cx.failed() ? Bad
@@ -633,7 +633,7 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
     if (target->isFunction()) {
       Function *f = u.overloading.functionOfType(cx, e, target);
       const NodeId pointer =
-          u.overloading.checkAddress(cx, *f, e, loc) ? u.operators.addressOfFunction(cx, *f, e, loc) : Bad;
+          u.overloading.checkAddress(cx, *f, e, target, loc) ? u.operators.addressOfFunction(cx, *f, e, loc) : Bad;
       return pointer == Bad ? Bad : u.nodes.cast(cx, pointer, type);
     }
     return address(materialize(cx, convertByFunction(cx, e, c, u.types.unqualified(target), loc), loc));
@@ -2102,6 +2102,29 @@ bool Initialization::checkDeduced(const Cx &cx, const TypeTree *declared, QualTy
                                                 textOf(cx.base, constraint.extent) + "'");
 }
 
+// auto (*p)(int) = &f: the only function of several that fits `type`, or null. [temp.deduct.call]/6.
+Function *Initialization::onlyFunctionFor(const Cx &cx, QualType type, NodeId e) {
+  SmallVector<Decl *> found;
+  u.overloading.collectOverloads(u.overloading.overloadsOf(cx, e).decls, found);
+  Function *only = nullptr;
+  for (Decl *d : found) {
+    Function *const f = d->kind == DeclKind::Function ? u.overloading.signatureOf(*d) : nullptr;
+    if (!f)
+      return nullptr;
+    if (!u.deduction.satisfiesConstraints(*f))
+      continue;
+    const QualType own = f->parent && !f->is_static_member ? u.types.memberPointerTo(f->type, f->parent->type)
+                         : type->isReference()             ? f->type
+                                                           : u.types.pointerTo(f->type);
+    if (!typeOfParameter(type->isReference() ? type.element() : type.unqualified(), own))
+      continue;
+    if (only)
+      return nullptr;
+    only = f;
+  }
+  return only;
+}
+
 QualType Initialization::deduceAuto(const Cx &cx, QualType type, NodeId e, SourceLoc loc, const TypeTree *declared) {
   if (e == Bad)
     return {};
@@ -2121,6 +2144,8 @@ QualType Initialization::deduceAuto(const Cx &cx, QualType type, NodeId e, Sourc
   }
   if (cx.node(e).is(NodeKind::OverloadSet)) {
     Function *f = u.overloading.onlyFunction(cx, e);
+    if (!f && !cx.failed())
+      f = onlyFunctionFor(cx, type, e);
     if (!f) {
       if (!cx.failed())
         cx.fail(loc, "reference to overloaded function could not be resolved");
