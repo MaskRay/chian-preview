@@ -953,7 +953,9 @@ NodeId Operators::moveIfPossible(const Cx &cx, QualType type, NodeId e, SourceLo
       !u.classes.selectSpecial(cx, *type->record, SpecialMember::MoveConstructor, cx.typeOf(e).isConst()))
     return e;
   const NodeId moved = u.init.toXValue(cx, e, loc);
-  return moved != Bad && u.overloading.conversionTo(cx, moved, type) ? moved : e;
+  const Conversion c = moved == Bad ? Conversion() : u.overloading.conversionTo(cx, moved, type);
+  // An ambiguous overload resolution fails, too, and the second one takes an lvalue.
+  return c && !c.is_ambiguous ? moved : e;
 }
 
 QualType Operators::typeInfoType(const Cx &cx, SourceLoc loc) {

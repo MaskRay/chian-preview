@@ -2053,6 +2053,22 @@ struct S {
 };
 int t() { return S().t(); }
 } // namespace unqualified_addresses_of_members
+namespace ambiguous_moves {
+struct A {};
+struct B {};
+struct C : A, B {};
+struct D {
+  int v;
+  D(A &&) : v(1) {}
+  D(B &&) : v(2) {}
+  D(C &) : v(3) {}
+};
+D f() {
+  C c;
+  return c;
+}
+int t() { return f().v; }
+} // namespace ambiguous_moves
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2140,5 +2156,6 @@ int main() {
   CHECK(names_of_later_parameters::t() == 215316);
   CHECK(conversion_templates_to_derived_classes::t() == 1);
   CHECK(unqualified_addresses_of_members::t() == 2);
+  CHECK(ambiguous_moves::t() == 3);
   return fails;
 }
