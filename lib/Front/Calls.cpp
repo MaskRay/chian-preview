@@ -583,6 +583,8 @@ static bool initializeElements(Unit &u, const Cx &cx, const Allocated &a, QualTy
   if (!u.nodes.requireComplete(cx, type, loc, "allocation of incomplete type"))
     return false;
   if (!a.has_init) {
+    if (is_deduced_count)
+      return cx.failTo(loc, "array size must be specified in new expression with no initializer");
     info.filler = u.init.initializeDefault(cx, type, loc);
     if (info.filler != Bad && Classes::isTopConst(type) && !u.init.hasDefaultValue(cx, type))
       return cx.failTo(loc, "default initialization of an object of const type '" + u.print(type) + "'");
