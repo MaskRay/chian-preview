@@ -639,6 +639,9 @@ void PlaceFinder::addCall(const ValueEvent &x) {
   }
   site.num_arguments = code.call_arguments.size() - site.first_argument;
   code.calls.push(site);
+  // Debuggers show a frame for a tail call, too, and look at the last byte of the jump for its variables.
+  if (call.is_tail)
+    clear(0, holder_begin[num_registers + words.size()], none, x.offset);
 }
 
 // Ends the facts from `begin` to `end`, but for `kept`.

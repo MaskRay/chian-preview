@@ -93,6 +93,10 @@ int shared(int c, int n) {
 
 // The frame is gone, and with it all but constants and what the caller knows.
 // CHECK:      DW_AT_name ("tail")
+// Debuggers look at the last byte of the jump for the variables of this frame.
+// CHECK:      DW_AT_high_pc (0x[[#%.16x,TAIL_END:]])
+// CHECK:        0x[[#TAIL_END-1]]): DW_OP_reg5 RDI
+// CHECK-NEXT:   [0x[[#TAIL_END-1]], 0x[[#TAIL_END]]): DW_OP_entry_value(DW_OP_reg5 RDI), DW_OP_stack_value)
 // CHECK:      DW_TAG_call_site{{$}}
 // CHECK-NEXT: DW_AT_call_return_pc
 // CHECK-NEXT: DW_AT_call_tail_call (true)
