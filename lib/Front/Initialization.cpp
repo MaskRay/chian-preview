@@ -1663,6 +1663,9 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     return Bad;
   if (type->isReference())
     return bindReference(cx, type, list, loc, /*with_explicit=*/kind == InitKind::Direct);
+  // using F = int(int); F &&f = {};
+  if (type->isFunction())
+    return cx.fail(loc, "illegal initializer type '" + u.print(type) + "'");
   if (type->isArray()) {
     QualType array = type;
     return initializeArray(cx, array, list, loc);

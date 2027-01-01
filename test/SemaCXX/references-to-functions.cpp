@@ -38,3 +38,14 @@ void accepted() {
 template <class T> int which(const T &&);
 char which(int (&)(int));
 static_assert(sizeof(which(&one)) == 4 && sizeof(which(one)) == 1);
+
+// No function is a temporary that a list could initialize.
+namespace lists {
+using F = int(int);
+F &&empty{}; // expected-error {{illegal initializer type}}
+F &&returned() { return {}; } // expected-error {{illegal initializer type}}
+int known(int);
+F &&one{known}, &two = {known};
+template <class T> concept Listed = requires { T{}; };
+static_assert(!Listed<F> && !Listed<F &&> && !Listed<F &> && Listed<int &&>);
+} // namespace lists
