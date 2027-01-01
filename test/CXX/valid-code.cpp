@@ -1151,6 +1151,8 @@ struct Undestroyed {
 #define YES(T) static_assert(__builtin_is_implicit_lifetime(T));
 #define NO(T) static_assert(!__builtin_is_implicit_lifetime(T));
 YES(Moves) YES(Assigns) YES(Undestroyed) NO(Copies) NO(Fixed)
+typedef int Vector __attribute__((vector_size(16)));
+YES(Vector) YES(_Complex float) YES(int Fixed::*) YES(Fixed[2]) NO(int &) NO(void()) NO(const void)
 } // namespace implicit_lifetime
 
 // Moves of parts that have a copy but no move.

@@ -820,7 +820,7 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
                  return f && f->is_trivial && !f->is_deleted && u.deduction.satisfiesConstraints(*f);
                }));
     } else {
-      value = !cx.failed() && (a->isArray() || (a->isScalar() && !a->isReference()));
+      value = !cx.failed() && !a->isReference() && !a->isFunction() && !a->isVoid();
     }
     break;
   }
