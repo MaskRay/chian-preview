@@ -1888,7 +1888,7 @@ TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct)
   if (type->noexcept_value)
     tree->mask |= type->noexcept_value->mask;
   // The conditions that are read later can depend on everything around.
-  else if (type->has_noexcept && delayed)
+  else if (type->is_noexcept_waiting)
     tree->mask |= listsBelow(depth);
   f->type = tree;
   return tree;
