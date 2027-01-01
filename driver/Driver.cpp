@@ -372,7 +372,7 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
   } else if (arg == "-fsyntax-only") {
     only_checks = true;
   } else if (isOneOf(arg, {"-C", "-CC", "-dD", "-dI", "-dN", "-dU"}) ||
-             startsWithOneOf(arg, {"-dump", "-print-", "--print-", "--help"}) ||
+             startsWithOneOf(arg, {"-dump", "-print-", "--print-", "--help", "-working-directory"}) ||
              isOneOf(arg, {"-M", "-MM", "--version", "-###", "--precompile"})) {
     is_other_action = true;
   } else if (arg.starts_with("-x")) {
@@ -696,6 +696,9 @@ int Driver::run() {
   if (std::ranges::find(sources, "-") != sources.end())
     if (const int code = keepInput())
       return code;
+  for (const std::string &source : sources)
+    if (source != "-" && access(source.c_str(), R_OK))
+      return fail(source + ": " + strerror(errno));
   if (is_preprocessing)
     return sources.size() == 1 ? preprocess() : runClang();
   // Without a fallback there is no output that is silently not lamvil's.

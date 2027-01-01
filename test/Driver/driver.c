@@ -42,6 +42,11 @@
 // RUN: not lamvil -c b.c -o 2>&1 | FileCheck %s --check-prefix=NO-VALUE
 // NO-VALUE: argument to '-o' is missing
 
+// lamvil itself says that a source is missing, also if clang would compile it.
+// RUN: not lamvil b.c missing.c -o x 2>&1 | FileCheck %s --check-prefix=MISSING --implicit-check-not=error
+// RUN: not lamvil -S missing.c 2>&1 | FileCheck %s --check-prefix=MISSING --implicit-check-not=error
+// MISSING: lamvil: error: missing.c: No such file or directory
+
 // RUN: printf '#warning  hey 1\nchar t[] = __DATE__ __TIME__;\n' > w.c
 // RUN: env SOURCE_DATE_EPOCH=86400 lamvil -fno-clang -E w.c 2>&1 | FileCheck %s --check-prefixes=EPOCH,WARNING
 // EPOCH-DAG: "Jan  2 1970" "00:00:00"
