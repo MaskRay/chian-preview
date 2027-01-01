@@ -161,3 +161,16 @@ struct S {
   static const int overflow = 1000000 * 1000000; // expected-error {{in-class initializer for static data member is not a constant expression}}
 };
 } // namespace folded_only
+
+// [class.static.data]/4: the initializer is a constant expression. That its value can be computed is not enough.
+namespace folded_in_class {
+const double floating = 7.5;
+struct A {
+  static const int from_literal = (int)7.5;
+  static const int from_variable = (int)floating; // expected-error {{in-class initializer for static data member is not a constant expression}}
+};
+template <class T> struct B {
+  static const T member = (T)floating; // expected-error {{in-class initializer for static data member is not a constant expression}}
+};
+int use = B<int>::member; // expected-note 0+{{}}
+} // namespace folded_in_class

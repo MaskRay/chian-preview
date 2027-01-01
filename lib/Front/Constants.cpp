@@ -497,7 +497,7 @@ bool Constants::hasConstantDestruction(const Variable &v) {
 
 bool Constants::checkInClass(const Cx &cx, Variable &v) {
   interpreter.reason.clear();
-  return v.init == NodeId::None || foldsInitializer(v) ||
+  return v.init == NodeId::None || foldInitializer(v) ||
          failTo(cx, cx.locOf(v.init),
                 "in-class initializer for static data member is not a constant expression" + evaluationNote());
 }
