@@ -375,6 +375,8 @@ protected:
                  bool may_throw, uint32_t pad, bool is_tail);
   // Calls the address in `callee` or, if it is NoReg, `symbol`.
   virtual void call(Reg callee, uint32_t symbol) = 0;
+  // Allows indirect jumps to lead to this place, if ModuleInfo::tracksBranches().
+  virtual void markJumpTarget() {}
   // Copies an argument that is on the stack itself.
   virtual void copyByVal(const Addr &dst, OpId v, uint64_t size) { copyMemory(dst, address(v), size); }
   void callLibrary(std::string_view name, std::span<const OpId> args, OpId op, TypeId result);

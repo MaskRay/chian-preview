@@ -296,10 +296,11 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
   for (auto [number, n] : pads_at[b.number])
     event(CodeEvent::LandingPad, n);
   in_frame = hasFrame(b);
+  setCFA(in_frame && &b != save_block);
+  if (&b == &f.getEntry() ? !info.is_only_called : !pads_at[b.number].empty())
+    markJumpTarget();
   if (&b == save_block)
-    setCFA(false), emitPrologue();
-  else
-    setCFA(in_frame);
+    emitPrologue();
   if (uint32_t size = outgoing_before[b.number])
     moveStackPointer(size);
   outgoing = 0;

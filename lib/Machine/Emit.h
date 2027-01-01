@@ -60,6 +60,8 @@ protected:
   // The code from here on is reached with or without the frame, whatever the
   // code in front has.
   virtual void setCFA(bool in_frame) = 0;
+  // Allows indirect jumps to lead to this place, if ModuleInfo::tracksBranches().
+  virtual void markJumpTarget() {}
   // Adds `size` to the stack pointer.
   virtual void moveStackPointer(int64_t size) = 0;
   virtual void emit(const Operation &op) = 0;

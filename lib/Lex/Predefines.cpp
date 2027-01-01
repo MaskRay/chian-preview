@@ -761,6 +761,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     constexpr const char *names[] = {"__SSP__ 1", "__SSP_STRONG__ 2", "__SSP_ALL__ 3"};
     define(names[level - 1]);
   }
+  if (o.cf_protection)
+    define("__CET__ " + std::to_string(o.cf_protection));
   if (o.pic_level)
     for (const char *name : {"__pic__ ", "__PIC__ ", "__pie__ ", "__PIE__ "})
       if (o.is_pie || name[4] == 'c' || name[4] == 'C')

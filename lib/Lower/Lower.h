@@ -49,6 +49,8 @@ struct LowerOptions {
   TLSKind tls_model = TLSKind::GeneralDynamic;
   StackProtector stack_protector = StackProtector::None;
   FramePointer frame_pointer = FramePointer::None;
+  // ModuleInfo::cf_protection.
+  uint8_t cf_protection = 0;
   // Whether a call in front of a return may be a jump, as without -fno-optimize-sibling-calls.
   bool tail_calls = true;
   // Inline functions without an attribute are hidden.

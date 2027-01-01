@@ -35,6 +35,37 @@ std::string readModuleFile(const std::string &path, std::vector<uint8_t> &bytes,
   return readModule(bytes, arena, m, functions) ? "" : "lamvil and lamvil-bridge are of different builds";
 }
 
+// Sets FunctionInfo::is_only_called of the local functions that nothing uses but direct calls.
+static void findOnlyCalled(ModuleInfo &m, const std::vector<Func> &functions, const OwnedVec<bool> &is_dead) {
+  // The text can use any function.
+  if (!m.assembler.empty())
+    return;
+  for (const SymbolInfo &s : m.symbols)
+    if (s.function != ~0u)
+      m.functions[s.function].is_only_called = s.linkage == Linkage::Internal;
+  auto use = [&](uint32_t symbol) {
+    if (const uint32_t function = m.symbols[symbol].function; function != ~0u)
+      m.functions[function].is_only_called = false;
+  };
+  for (const DataReloc &x : m.data_relocs)
+    use(x.symbol);
+  for (const Structor &x : m.structors)
+    use(x.symbol);
+  for (const Func &f : functions) {
+    if (is_dead[f.index])
+      continue;
+    for (uint32_t b = 0; b != f.numBlocks(); ++b)
+      for (OpId op : f.ops(BlockId(b))) {
+        const OperandRange operands = f.operands(op);
+        // At -O0, a tail call is an indirect jump.
+        const bool is_call = isCall(f[op].opc) && !m.calls[f[op].extra].must_tail;
+        for (uint32_t i = 0; i != operands.size(); ++i)
+          if (f[operands[i]].opc == Opcode::ConstSymbol && !(is_call && i + 1 == operands.size()))
+            use(f[operands[i]].extra);
+      }
+  }
+}
+
 BackendResult compileModule(Arena &arena, ModuleInfo &m, std::vector<Func> &functions, const std::string &output,
                             const BackendOptions &options, Report *times) {
   double last_time = cpuTimeMs();
@@ -74,6 +105,8 @@ BackendResult compileModule(Arena &arena, ModuleInfo &m, std::vector<Func> &func
       result.error = output + ": " + strerror(errno);
     return result;
   }
+  if (m.tracksBranches())
+    findOnlyCalled(m, functions, passes.is_dead);
   const std::unique_ptr<CodeGenerator> generator = CodeGenerator::create(m);
   const std::unique_ptr<ObjectWriter> object = ObjectWriter::create(m, options.object);
   FunctionCode code;

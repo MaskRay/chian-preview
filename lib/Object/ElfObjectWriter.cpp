@@ -608,6 +608,16 @@ void ElfObjectWriter::complete(std::string &error) {
     s.content.u8(0);
     s.content.string(m.ident);
   }
+  if (m.cf_protection) {
+    Section &s = section(elf.getSection(".note.gnu.property", SHT_NOTE, SHF_ALLOC));
+    s.align = 8;
+    constexpr uint32_t NT_GNU_PROPERTY_TYPE_0 = 5, GNU_PROPERTY_X86_FEATURE_1_AND = 0xc0000002;
+    for (const uint32_t x : {4u, 16u, NT_GNU_PROPERTY_TYPE_0})
+      s.content.u32(x);
+    s.content.string("GNU");
+    for (const uint32_t x : {GNU_PROPERTY_X86_FEATURE_1_AND, 4u, uint32_t(m.cf_protection), 0u})
+      s.content.u32(x);
+  }
   elf.getSection(".note.GNU-stack", SHT_PROGBITS, 0);
   for (uint32_t n : m.required_symbols) {
     elf.symbols[n].is_required = true;

@@ -283,6 +283,8 @@ struct PredefineOptions {
   bool sized_deallocation = false;
   // The value of __SSP__, __SSP_STRONG__ or __SSP_ALL__, or 0. macOS has __SSP__ without an option.
   int stack_protector = -1;
+  // The value of __CET__, or 0.
+  unsigned cf_protection = 0;
   // TARGET_OS_MAC and others, for macOS.
   bool target_os = true;
   // Clang compiles the files that lamvil refuses.

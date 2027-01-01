@@ -164,6 +164,11 @@ static bool isIgnored(std::string_view arg) {
       "-fstack-protector",
       "-fstack-protector-strong",
       "-fstack-protector-all",
+      "-fcf-protection",
+      "-fcf-protection=full",
+      "-fcf-protection=branch",
+      "-fcf-protection=return",
+      "-fcf-protection=none",
       "-fno-ident",
       "-fexpensive-optimizations",
       "-fno-ipa-cp",
@@ -202,7 +207,6 @@ static bool isIgnored(std::string_view arg) {
       "-fno-strict-overflow",
       "-fthreadsafe-statics",
       "-fzero-initialized-in-bss",
-      "-fcf-protection=none",
       "-mfxsr",
       "-mmmx",
       "-mno-avx",
@@ -492,6 +496,11 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         predefine.stack_protector = is_all ? 3 : arg.ends_with("-strong") ? 2 : 1;
         lowering.stack_protector = is_all ? StackProtector::All : StackProtector::Strong;
       }
+      if (arg.starts_with("-fcf-protection"))
+        predefine.cf_protection = lowering.cf_protection = arg.ends_with("=none")     ? 0
+                                                           : arg.ends_with("=branch") ? 1
+                                                           : arg.ends_with("=return") ? 2
+                                                                                      : 3;
       if (arg.starts_with("-ffp-contract="))
         lowering.contracts = arg == "-ffp-contract=on";
       flag("-fbuiltin", parser.builtin);
@@ -576,6 +585,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       skip("-std=" + std::string(standard));
   }
 
+  // clang refuses it for arm64.
+  if (target.isAArch64() && predefine.cf_protection)
+    skip("-fcf-protection");
   // main is an ordinary function then, with a mangled name.
   if (is_cxx && !predefine.hosted)
     skip("-ffreestanding");

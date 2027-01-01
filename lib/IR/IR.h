@@ -362,6 +362,8 @@ struct FunctionInfo {
   const char *unsupported = nullptr;
   // Index in ModuleInfo::subprograms, or ~0.
   uint32_t subprogram = ~0u;
+  // No pointer leads to it, so that it needs no endbr64 for ModuleInfo::tracksBranches().
+  bool is_only_called = false;
 };
 
 // Whether vectors of 128 bits have registers. The arguments are LLVM's triple
@@ -449,6 +451,10 @@ public:
   OwnedVec<ABIInfo> abis;
   // Whether an element of `abis` has preserves_none.
   bool uses_preserve_none = false;
+  // -fcf-protection, as in __CET__ and GNU_PROPERTY_X86_FEATURE_1_AND: 1 for indirect branches, 2 for returns.
+  uint8_t cf_protection = 0;
+  // Indirect calls and jumps without the prefix notrack have to lead to an endbr64.
+  bool tracksBranches() const { return cf_protection & 1; }
   OwnedVec<ParamInfo> params;
   std::vector<InlineAsm> assembly;
   OwnedVec<TBAAType> tbaa_types;

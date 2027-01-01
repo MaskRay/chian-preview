@@ -142,7 +142,14 @@ bool X86DirectCodeGen::foldsLoad(OpId user, OpId load) {
 // Frame
 //===----------------------------------------------------------------------===//
 
+void X86DirectCodeGen::markJumpTarget() {
+  if (m.tracksBranches())
+    e.inst(x86::ENDBR64);
+}
+
 void X86DirectCodeGen::prologue() {
+  if (!info->is_only_called)
+    markJumpTarget();
   e.push(RBP);
   event(CodeEvent::DefCfaOffset, 16);
   event(CodeEvent::Offset, -16, dwarf_rbp);

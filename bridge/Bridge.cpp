@@ -43,6 +43,8 @@ static const char *unsupportedModuleFlag(const Module &m) {
                                         "debugger-tuning",
                                         "direct-access-external-data",
                                         "debug-info-assignment-tracking",
+                                        "cf-protection-branch",
+                                        "cf-protection-return",
                                         "UnifiedLTO"};
   SmallVector<Module::ModuleFlagEntry, 8> flags;
   m.getModuleFlagsMetadata(flags);
@@ -56,6 +58,9 @@ Bridge::Bridge(Module &m, const TargetMachine *tm) : m(m), dl(m.getDataLayout())
   typeId(Type::getVoidTy(m.getContext())); // void_type
   if (tm)
     unsupported_module = unsupportedModuleFlag(m);
+  for (auto [flag, bit] : {std::pair("cf-protection-branch", 1), std::pair("cf-protection-return", 2)})
+    if (m.getModuleFlag(flag))
+      info.cf_protection |= bit;
   info.tbaa_tags.push({~0u, ~0u, 0});
   if (NamedMDNode *n = m.getNamedMetadata("llvm.errno.tbaa"); n && n->getNumOperands() == 1)
     info.errno_tag = tagId(n->getOperand(0));

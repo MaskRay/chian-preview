@@ -17,6 +17,10 @@ private:
   void emitPrologue() override;
   void emitEpilogue(bool returns) override;
   void setCFA(bool in_frame) override;
+  void markJumpTarget() override {
+    if (in.module->tracksBranches())
+      e.inst(x86::ENDBR64);
+  }
   void moveStackPointer(int64_t size) override {
     e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RSP, .disp = size});
   }
@@ -462,6 +466,11 @@ void X86Emitter::emit(const Operation &op) {
     return e.setcc(CC(op.props[0].condition_code & 15), regOf(*op.results[0]));
   case MOpcode::VASTART_SAVE_XMM_REGS:
     return saveVarargs(op);
+  case MOpcode::JMP64r:
+    // notrack: a jump table leads only to blocks of this function, which have no endbr64.
+    if (in.module->tracksBranches())
+      e.imm(0x3e, 1);
+    break;
   default:
     break;
   }

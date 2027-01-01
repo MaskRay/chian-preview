@@ -66,7 +66,7 @@ class Printer {
   bool is_cut = false;
 
   // Prefixes.
-  bool has_66 = false, has_fs = false, is_locked = false;
+  bool has_66 = false, has_fs = false, is_locked = false, is_notrack = false;
   // Whether the instruction writes memory in a way that allows the lock prefix.
   bool uses_lock = false;
   // 0xf2, 0xf3 or 0.
@@ -621,7 +621,11 @@ PrintedInstruction Printer::run() {
   out.is_exact = true;
   for (bool is_prefix = true; is_prefix;) {
     const uint8_t x = at < bytes.size() ? bytes[at] : 0;
-    bool *const flag = x == 0x66 ? &has_66 : x == 0x64 ? &has_fs : x == 0xf0 ? &is_locked : nullptr;
+    bool *const flag = x == 0x66   ? &has_66
+                       : x == 0x64 ? &has_fs
+                       : x == 0xf0 ? &is_locked
+                       : x == 0x3e ? &is_notrack
+                                   : nullptr;
     is_prefix = flag ? !std::exchange(*flag, true) : (x == 0xf2 || x == 0xf3) && !repeat;
     if (is_prefix && !flag)
       repeat = x;
@@ -649,10 +653,14 @@ PrintedInstruction Printer::run() {
   const bool is_padded = map == 0 && (opcode == 0x8d || opcode == 0xe8);
   if (is_padded && rex == 0x48 && !(used_rex & 8))
     out.text.insert(0, "rex64 "), used_rex |= 8;
+  const bool is_indirect_jump = map == 0 && opcode == 0xff && out.text.starts_with("jmp ");
+  if (is_indirect_jump && is_notrack)
+    out.text.insert(0, "notrack ");
   if (is_padded && has_66 && !uses_66)
     out.text.insert(0, "data16 "), uses_66 = true;
-  if ((has_66 && !uses_66) || (repeat && !uses_repeat) || (is_locked && !uses_lock) || (has_fs && address.empty()) ||
-      (rex & ~used_rex & 0xf) || (rex == 0x40 && !(used_rex & 0x40)))
+  if ((has_66 && !uses_66) || (repeat && !uses_repeat) || (is_locked && !uses_lock) ||
+      (is_notrack && !is_indirect_jump) || (has_fs && address.empty()) || (rex & ~used_rex & 0xf) ||
+      (rex == 0x40 && !(used_rex & 0x40)))
     return {};
   return std::move(out);
 }

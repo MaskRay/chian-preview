@@ -825,6 +825,9 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
       history.events.push({offset() + 1, ValueEvent::Jump, OpId::None, padLabel(pad)});
   }
   call(target, library);
+  // longjmp returns with a jump.
+  if (isCall((*f)[op].opc) && m.calls[(*f)[op].extra].returns_twice)
+    markJumpTarget();
   if (pad != no_pad)
     event(CodeEvent::InvokeEnd);
   for (RegLock &l : held.locks)
@@ -923,6 +926,7 @@ void DirectCodeGen::compileInvokeEdges(OpId op, uint32_t pad) {
   dropRegisters();
   event(CodeEvent::LandingPad, pad);
   valueEvent(ValueEvent::Label, padLabel(pad));
+  markJumpTarget();
   RegLock pointer = take(regs.exception), selector = take(regs.selector);
   // The next block is not reached from here, so do not cache values for it.
   on_edge = true;
@@ -936,8 +940,10 @@ void DirectCodeGen::compileLandingPad(OpId op) {
   if (ty.num_parts != 2 || ty.parts[0].is_fp || ty.parts[1].is_fp)
     return fail("landing pad type");
   // No invoke compiled so far may unwind to it, but a later one can.
-  if (const BlockId b = (*f)[op].block; !hasPhis(b))
+  if (const BlockId b = (*f)[op].block; !hasPhis(b)) {
     event(CodeEvent::LandingPad, padFor(b)), valueEvent(ValueEvent::Label, padLabel(padFor(b)));
+    markJumpTarget();
+  }
   RegLock pointer = take(regs.exception), selector = take(regs.selector);
   define(op, std::move(pointer), false, 0);
   define(op, std::move(selector), false, 1);

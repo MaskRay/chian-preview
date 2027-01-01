@@ -56,6 +56,7 @@ private:
   std::optional<int64_t> immOperand(OpId v, bool is64, bool is_signed = true);
 
   bool foldsLoad(OpId user, OpId load) override;
+  void markJumpTarget() override;
   void prologue() override;
   void epilogue(Reg callee) override;
   void finish() override;
