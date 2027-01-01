@@ -214,7 +214,8 @@ template <class T> struct C2 {
 } // namespace specs
 namespace misc {
 typedef int A;
-int &&(&ar) = 0; // expected-error {{non-const lvalue reference to type 'int' cannot bind to a temporary of type 'int}}
+typedef int &&RRef;
+RRef &ar = 0; // expected-error {{non-const lvalue reference to type 'int' cannot bind to a temporary of type 'int}}
   int x;
 extern inline int not_defined;
 int use() { return not_defined; }

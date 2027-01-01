@@ -1338,8 +1338,9 @@ TypeTree *Parser::parseDirect(TypeTree *type, Declarator &d, bool is_abstract_al
     t = open + 1;
     const InBrackets brackets(*this);
     parseAttributes(d.attributes);
-    // As clang does, int &(&r) is taken.
-    d.reference = nullptr;
+    // int &(&r) is a reference to a reference, int &(&r)(int) is none.
+    if (element != d.reference)
+      d.reference = nullptr;
     // A name in parentheses only: the parameters are its own.
     if (!parseDeclarator(element, d, is_abstract_allowed) || !expect(Tok::RParen))
       return nullptr;

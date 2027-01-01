@@ -1,8 +1,23 @@
 // Concepts in front of parameters, references to references, sizes of arrays, scopes of declarations
 // RUN: %S/Inputs/verify.py %s -std=c++20
+// RUN: not lamvil -fno-clang -std=c++20 -DLAMVIL_ONLY -ferror-limit=0 -c %s -o /dev/null 2>&1 | FileCheck %s
 int a;
 int &&&r1 = a; // expected-error {{'r1' declared as a reference to a reference}}
-int &(&r2) = a;
+int &(&r2)(int) = *(int &(*)(int))nullptr;
+int &(r3) = a;
+typedef int &Ref;
+Ref(&r4) = a;
+#ifdef LAMVIL_ONLY
+// clang accepts references to references with parentheses between them.
+// CHECK: :[[#@LINE+1]]:{{.*}} error: 'r5' declared as a reference to a reference
+int &(&r5) = a;
+// CHECK: :[[#@LINE+1]]:{{.*}} error: 'r6' declared as a reference to a reference
+int &&(&r6) = a;
+// CHECK: :[[#@LINE+1]]:{{.*}} error: type name declared as a reference to a reference
+void f0(int &(&&));
+// CHECK: :[[#@LINE+1]]:{{.*}} error: 'r' declared as a reference to a reference
+template <class T> void f0(T &(&r));
+#endif
 void f1(int &&&); // expected-error {{type name declared as a reference to a reference}}
 void f2(int &&&p); // expected-error {{'p' declared as a reference to a reference}}
 using T1 = int &;
