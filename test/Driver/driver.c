@@ -42,6 +42,27 @@
 // RUN: not lamvil -c b.c -o 2>&1 | FileCheck %s --check-prefix=NO-VALUE
 // NO-VALUE: argument to '-o' is missing
 
+// -### prints the commands and runs none: lamvil compiles in its own process, and clang says how it links.
+// RUN: lamvil -fno-clang -### '-DX="$"' a.c b.c -lm -o no 2>&1 | FileCheck %s --check-prefix=COMMANDS && not ls no
+// COMMANDS:      {{^}} (in-process){{$}}
+// COMMANDS-NEXT: {{^}} "{{.*}}lamvil" "-fno-clang" "-DX=\"\$\"" "a.c" "-lm" "-c" "-o" "[[A:.*]]"{{$}}
+// COMMANDS-NEXT: {{^}} (in-process){{$}}
+// COMMANDS-NEXT: "b.c" "-lm" "-c" "-o" "[[B:.*]]"{{$}}
+// COMMANDS-NOT:  search starts here
+// COMMANDS:      {{ld|lld}}{{.*}}" {{.*}}"-o" "no" {{.*}}"[[A]]" "[[B]]" "-lm"
+// RUN: lamvil -fno-clang -### -E a.c 2>&1 | count 2 && lamvil -### -fclang -c a.c -o no.o 2>&1 | grep '"-cc1"' && not ls no.o
+// -v also runs them, and prints where headers are searched in the form that CMake reads.
+// RUN: mkdir inc && lamvil -fno-clang -v -iquote . -I inc -I none -E b.c 2>&1 >/dev/null | FileCheck %s --check-prefix=SEARCH
+// SEARCH:      "-E" "b.c"{{$}}
+// SEARCH-NEXT: {{^}}#include "..." search starts here:{{$}}
+// SEARCH-NEXT: {{^}} .{{$}}
+// SEARCH-NEXT: {{^}}#include <...> search starts here:{{$}}
+// SEARCH-NEXT: {{^}} inc{{$}}
+// SEARCH-NOT:  none
+// SEARCH:      {{^}} /usr/include{{$}}
+// SEARCH-NEXT: {{^}}End of search list.{{$}}
+// RUN: lamvil -fno-clang -v -c b.c -o v.o 2>&1 | grep 'End of search list' && ls v.o
+
 // lamvil itself says that a source is missing, also if clang would compile it.
 // RUN: not lamvil b.c missing.c -o x 2>&1 | FileCheck %s --check-prefix=MISSING --implicit-check-not=error
 // RUN: not lamvil -S missing.c 2>&1 | FileCheck %s --check-prefix=MISSING --implicit-check-not=error

@@ -56,6 +56,8 @@ class Driver {
   std::string bridge;
   // All arguments but those that only lamvil has.
   Args clang_args;
+  // The name of the command and the arguments that only lamvil has.
+  Args own_args;
   // For lamvil-bridge.
   Args bridge_args;
   // Leave the functions after the first N to LLVM's code generator.
@@ -83,6 +85,8 @@ class Driver {
   // Clang is the front end for all files.
   bool uses_clang = false;
   bool compile_only = false, emit_ir = false, verbose = false, stats = false, time = false;
+  // -###: the commands are printed, but not run.
+  bool only_prints = false;
   bool skips_unused = false, prints_references = false, prints_system_references = false, lazy_declarations = true;
   std::string known_headers;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
@@ -104,6 +108,10 @@ class Driver {
     if (input_start >= 0)
       lseek(STDIN_FILENO, input_start, SEEK_SET);
   }
+  // Prints what this process does for source `i` as a command, and where it looks for headers.
+  void printOwnCommand(size_t i, const std::string &object, const lamvil::FrontendOptions &options) const;
+  // Appends the arguments of clang for source `i` alone, without the output.
+  void addArgsFor(size_t i, Args &args) const;
   // `messages`: a file for its stderr.
   int runProcess(const Args &args, double *ms = nullptr, const char *messages = nullptr) const;
   // Has clang do what the whole command says.
@@ -254,17 +262,31 @@ int Driver::keepInput() {
   return 0;
 }
 
+static void printCommand(const Args &args) {
+  for (const std::string &arg : args) {
+    fputs(" \"", stderr);
+    for (const char c : arg) {
+      if (c == '"' || c == '\\' || c == '$')
+        fputc('\\', stderr);
+      fputc(c, stderr);
+    }
+    fputc('"', stderr);
+  }
+  fputc('\n', stderr);
+}
+
 // Returns the exit code; a signal gives 128 + its number.
 int Driver::runProcess(const Args &args, double *ms, const char *messages) const {
+  // clang prints its own commands if it gets -###.
+  const bool clang_prints = only_prints && std::ranges::find(args, "-###") != args.end();
+  if (verbose && !clang_prints)
+    printCommand(args);
+  if (only_prints && !clang_prints)
+    return 0;
   rewindInput();
   std::vector<char *> argv;
-  for (const std::string &arg : args) {
+  for (const std::string &arg : args)
     argv.push_back(const_cast<char *>(arg.c_str()));
-    if (verbose)
-      fprintf(stderr, " \"%s\"", arg.c_str());
-  }
-  if (verbose)
-    fputc('\n', stderr);
   argv.push_back(nullptr);
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
@@ -349,8 +371,9 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     output = arg == "-o" ? value : arg.substr(2);
   } else if (isOneOf(arg, {"-c", "-S"})) {
     compile_only = true;
-  } else if (arg == "-v") {
+  } else if (isOneOf(arg, {"-v", "-###"})) {
     verbose = true;
+    only_prints |= arg == "-###";
   } else if (arg.starts_with("-O")) {
     char level = arg.size() == 2 ? '1' : arg[2];
     opt_level = level == '0' ? '0' : level == '1' || level == 'g' ? '1' : '2';
@@ -373,7 +396,7 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     only_checks = true;
   } else if (isOneOf(arg, {"-C", "-CC", "-dD", "-dI", "-dN", "-dU"}) ||
              startsWithOneOf(arg, {"-dump", "-print-", "--print-", "--help", "-working-directory"}) ||
-             isOneOf(arg, {"-M", "-MM", "--version", "-###", "--precompile"})) {
+             isOneOf(arg, {"-M", "-MM", "--version", "--precompile"})) {
     is_other_action = true;
   } else if (arg.starts_with("-x")) {
     std::string_view language = arg == "-x" ? value : arg.substr(2);
@@ -420,6 +443,7 @@ Driver::Driver(std::span<char *> argv_of_main) {
   if (name.ends_with("++"))
     linker += "++";
   clang_args.push_back(LAMVIL_CLANG);
+  own_args.push_back(argv[0]);
 #ifdef __linux__
   char exe[4096];
   ssize_t size = readlink("/proc/self/exe", exe, sizeof(exe));
@@ -430,8 +454,10 @@ Driver::Driver(std::span<char *> argv_of_main) {
   bool has_language = false;
   for (size_t i = 1; i != argv.size(); ++i) {
     std::string_view arg = argv[i];
-    if (parseOwnOption(arg))
+    if (parseOwnOption(arg)) {
+      own_args.emplace_back(arg);
       continue;
+    }
     bool is_input = arg == "-" || !arg.starts_with('-');
     if (is_input && (has_language || isSource(arg))) {
       sources.emplace_back(arg);
@@ -482,6 +508,47 @@ std::string Driver::outputOf(size_t i, std::string_view extension) const {
   return output.empty() ? replaceExtension(sources[i].substr(sources[i].rfind('/') + 1), extension) : output;
 }
 
+void Driver::addArgsFor(size_t i, Args &args) const {
+  for (size_t j = 1; j != clang_args.size(); ++j) {
+    if (clang_args[j] == "-o") {
+      ++j;
+      continue;
+    }
+    // The other inputs. Those that are no sources are for the linker.
+    bool is_option = clang_args[j].starts_with("-") && clang_args[j] != "-";
+    if (!is_option && j != source_indices[i])
+      continue;
+    if (clang_args[j].starts_with("-o") && !clang_args[j].starts_with("-object"))
+      continue;
+    args.push_back(clang_args[j]);
+    if (is_option && takesValue(clang_args[j]) && j + 1 != clang_args.size())
+      args.push_back(clang_args[++j]);
+  }
+}
+
+void Driver::printOwnCommand(size_t i, const std::string &object, const lamvil::FrontendOptions &options) const {
+  Args args = own_args;
+  addArgsFor(i, args);
+  std::erase_if(args, [](const std::string &arg) { return isOneOf(arg, {"-v", "-###"}); });
+  if (!compile_only && !emit_ir && !is_preprocessing && !only_checks)
+    args.push_back("-c");
+  if (!object.empty())
+    args.insert(args.end(), {"-o", object});
+  fputs(" (in-process)\n", stderr);
+  printCommand(args);
+  if (only_prints)
+    return;
+  // CMake and others read the list in this form.
+  fputs("#include \"...\" search starts here:\n", stderr);
+  for (const std::string &d : options.preprocessor.quote_directories)
+    fprintf(stderr, " %s\n", d.c_str());
+  fputs("#include <...> search starts here:\n", stderr);
+  for (const lamvil::IncludeDirectory &d : options.preprocessor.directories)
+    if (!access(d.path.c_str(), X_OK))
+      fprintf(stderr, " %s%s\n", d.path.c_str(), d.is_framework ? " (framework directory)" : "");
+  fputs("End of search list.\n", stderr);
+}
+
 int Driver::compileSource(size_t n, const std::string &object) {
   rewindInput();
   lamvil::Report report(sources[n], report_file);
@@ -499,6 +566,10 @@ int Driver::compileSource(size_t n, const std::string &object) {
   options.lowering.whole_vectors &= uses_vectors;
   if (!options.unsupported.empty())
     return give_up(options.unsupported);
+  if (verbose)
+    printOwnCommand(n, object, options);
+  if (only_prints)
+    return 0;
   options.parser.reads_all = !skips_unused;
   options.parser.has_references = prints_references;
   options.prints_system_references = prints_system_references;
@@ -579,22 +650,8 @@ int Driver::compile(size_t i, const std::string &object) {
   // The bridge is only for x86-64, and built only if LLVM is there.
   if (target.isAArch64() || access(bridge.c_str(), X_OK))
     return exit_unsupported;
-  Args args;
-  for (size_t j = 0; j != clang_args.size(); ++j) {
-    if (clang_args[j] == "-o") {
-      ++j;
-      continue;
-    }
-    // The other inputs. Those that are no sources are for the linker.
-    bool is_option = clang_args[j].starts_with("-") && clang_args[j] != "-";
-    if (j && !is_option && j != source_indices[i])
-      continue;
-    if (clang_args[j].starts_with("-o") && !clang_args[j].starts_with("-object"))
-      continue;
-    args.push_back(clang_args[j]);
-    if (is_option && takesValue(clang_args[j]) && j + 1 != clang_args.size())
-      args.push_back(clang_args[++j]);
-  }
+  Args args = {clang_args[0]};
+  addArgsFor(i, args);
   std::string bitcode = temp.add(std::to_string(i) + ".bc");
   if (!compile_only)
     args.insert(args.end(), {"-c", "-Qunused-arguments"});
@@ -633,7 +690,7 @@ int Driver::compileDirectly(const std::string &source, const std::string &bitcod
   for (const std::string &arg : bridge_args)
     if (arg.starts_with("-report"))
       args.push_back(arg);
-  if (int code = runProcess(args))
+  if (int code = runProcess(args); code || only_prints)
     return code;
   std::vector<uint8_t> bytes;
   lamvil::Arena arena;
@@ -669,6 +726,11 @@ void Driver::reportFallbacks(const std::string &source, const std::string &messa
 int Driver::preprocess() {
   lamvil::FrontendOptions options(std::span(clang_args).subspan(1), sources[0], target);
   setDefaultDeps(options, outputOf(0, ".o"));
+  if (verbose && options.unsupported.empty()) {
+    printOwnCommand(0, output, options);
+    if (only_prints)
+      return 0;
+  }
   lamvil::FrontendResult result = lamvil::preprocess(sources[0], output, !only_counts_tokens, options);
   if (!result.unsupported.empty()) {
     if (no_clang || only_counts_tokens)
@@ -737,6 +799,9 @@ int Driver::run() {
       return emit_ir ? fail("the file needs a feature that is not supported yet") : runClang();
     if (code)
       return code;
+    // clang does not print a command with a missing file.
+    if (only_prints && !compile_only && !emit_ir)
+      std::ofstream{object};
     link_args[source_indices[i]] = object;
   }
   if (compile_only || emit_ir)

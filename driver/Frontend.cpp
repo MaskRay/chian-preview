@@ -111,6 +111,7 @@ static bool isIgnored(std::string_view arg) {
       "-P",
       "-dM",
       "-v",
+      "-###",
       "-w",
       "-m64",
       "-march=x86-64",
