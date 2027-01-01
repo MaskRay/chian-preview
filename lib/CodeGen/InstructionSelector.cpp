@@ -877,6 +877,13 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
     finish();
   if (abi_parts.size() == size + sig.num_args + sig.num_results)
     abi_parts.shrink(size);
+  // Arguments and results are in registers with a fixed number.
+  auto is_vector = [&](const MOperand &x) {
+    return x.kind <= MOperand::ImplicitUse && x.index != no_mreg &&
+           (x.index >= first_virtual ? out->vregs[x.index - first_virtual] >= RegClass::FR32 : isFP(x.index));
+  };
+  if (m.no_sse && failure.empty() && std::ranges::any_of(out->operands, is_vector))
+    return "-mno-sse with floating-point or vector values";
   return failure;
 }
 

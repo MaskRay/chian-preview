@@ -35,6 +35,8 @@ PartTy DirectCodeGen::scalarTy(OpId v) {
 
 DirectCodeGen::RegLock DirectCodeGen::take(Reg r) {
   assert(!(used & bit(r)) && "register in use");
+  if (isFP(r) && m.no_sse)
+    fail("-mno-sse with floating-point or vector values");
   used |= bit(r);
   zero_extended &= ~bit(r);
   valueEvent(ValueEvent::Register, r);
@@ -459,13 +461,14 @@ DirectCodeGen::Addr DirectCodeGen::valueAddress(OpId v) {
 }
 
 void DirectCodeGen::clearMemory(const Addr &dst, uint64_t size) {
-  RegLock zero = alloc(true);
-  moveFPImm(zero, 0, f64);
+  RegLock zero;
+  if (!m.no_sse)
+    zero = alloc(true), moveFPImm(zero, 0, f64);
   for (uint64_t offset = 0; offset != size;) {
     const uint64_t left = size - offset;
-    const unsigned n = left >= 16 ? 16 : std::bit_floor(left);
-    const PartTy ty{uint8_t(n), uint8_t(8 * n), n >= 4};
-    if (n >= 4)
+    const unsigned widest = m.no_sse ? 8 : 16, n = left >= widest ? widest : std::bit_floor(left);
+    const PartTy ty{uint8_t(n), uint8_t(8 * n), n >= 4 && !m.no_sse};
+    if (ty.is_fp)
       store(zero, ty, dst.at(offset));
     else
       storeImm(0, ty, dst.at(offset));
@@ -476,7 +479,7 @@ void DirectCodeGen::clearMemory(const Addr &dst, uint64_t size) {
 void DirectCodeGen::copyMemory(const Addr &dst, const Addr &src, uint64_t size) {
   for (uint64_t offset = 0; offset != size;) {
     uint64_t left = size - offset;
-    unsigned n = left >= 16 ? 16 : std::bit_floor(left);
+    unsigned widest = m.no_sse ? 8 : 16, n = left >= widest ? widest : std::bit_floor(left);
     RegLock r = alloc(n == 16);
     PartTy ty{uint8_t(n), uint8_t(8 * n), n == 16};
     load(r, ty, src.at(offset));
@@ -1106,7 +1109,7 @@ bool DirectCodeGen::allocateObject(OpId op) {
       return false;
     size *= f->constBits(count);
   }
-  if (align > 16)
+  if (align > m.stack_align)
     return false;
   if (size > 1u << 28) {
     fail("alloca size");
@@ -1237,6 +1240,8 @@ void DirectCodeGen::assignArguments() {
       value.stored = 1;
       continue;
     }
+    if (p.ty.is_fp && m.no_sse)
+      return fail("-mno-sse with floating-point or vector values");
     RegLock r = p.reg == NoReg ? alloc(p.ty.is_fp) : RegLock(*this, p.reg);
     if (p.reg == NoReg)
       load(r, stackTy(p), frame(incoming(p)).mem);
@@ -1429,7 +1434,7 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   branches.clear();
   sret_arg = OpId::None;
   frame_size = max_call_frame = last_loc = 0;
-  stack_align = 16;
+  stack_align = m.stack_align;
   alloca_sums.clear();
   has_dynamic_stack = has_calls = on_edge = shares_slots = returns_twice = false;
   copy_slots.clear();

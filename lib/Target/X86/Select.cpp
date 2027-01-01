@@ -466,7 +466,7 @@ void X86InstructionSelector::selectArguments() {
     copy(r, use(arg_gp[i]));
     emit(MOpcode::MOV64mr, {mem(frameMem(reg_save_area, 8 * i, 8)), use(r)});
   }
-  if (num_fp == 8)
+  if (num_fp == 8 || m.no_sse)
     return;
   live_in(RAX);
   MReg al = newReg(RegClass::GR8);
@@ -646,9 +646,9 @@ InstructionSelector::Cond X86InstructionSelector::testBit(uint64_t mask, MReg bi
 
 void X86InstructionSelector::jumpToTable(uint32_t table, MReg index) {
   MMem at{.base_kind = MMem::JumpTable, .base = table};
-  // Without PIC, an entry is the 32-bit address of a block: movl table(,%rdi,4), %eax; jmpq *%rax. With PIC, it is
-  // relative to the table.
-  if (m.target.has_fixed_addresses) {
+  // An entry is the 32-bit address of a block: movl table(,%rdi,4), %eax; jmpq *%rax. With PIC and for the kernel, it
+  // is relative to the table.
+  if (m.target.hasLowAddresses()) {
     at.scale = 4, at.index = index, at.reloc = Reloc::Abs32S, at.align = 2, at.size = 4;
     emit(MOpcode::JMP64r, {use(zeroExtend32(make(RegClass::GR32, MOpcode::MOV32rm, {mem(at)})))});
     return;

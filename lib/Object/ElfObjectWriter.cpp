@@ -80,7 +80,7 @@ uint32_t ElfObjectWriter::addJumpTables(const Definition &d, const FunctionCode 
   uint32_t n = group != ~0u || options.function_sections
                    ? elf.addSection(".rodata", m.symbols[d.symbol].name, SHT_PROGBITS, SHF_ALLOC, 0, group)
                    : elf.getSection(".rodata", SHT_PROGBITS, SHF_ALLOC);
-  const bool is_absolute = m.target.has_fixed_addresses;
+  const bool is_absolute = m.target.hasLowAddresses();
   for (const MJumpTable &t : code.jump_tables) {
     uint64_t begin = section(n).begin(2);
     places.push(begin);

@@ -163,6 +163,7 @@ static uint64_t sizeOfReferenced(QualType t) {
 
 std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
   result_type = fn.type.element();
+  f.is_null_valid = l.options.is_null_valid;
   result_info = l.classifyResult(result_type);
   SmallVector<Param, 8> params;
   ArgRegs regs;

@@ -209,7 +209,7 @@ static bool isSource(std::string_view file) {
 // Whether the chain would drop or ignore what `arg` asks for.
 static bool isClangOnly(std::string_view arg) {
   // The objects from C say so without it, and clang assembles the other sources.
-  if (isOneOf(arg, {"-Wa,--noexecstack", "-mcmodel=small", "-gz=none"}))
+  if (isOneOf(arg, {"-Wa,--noexecstack", "-mcmodel=small", "-mcmodel=kernel", "-gz=none"}))
     return false;
   return startsWithOneOf(arg, {"-fsanitize",
                                "-flto",
@@ -564,6 +564,7 @@ int Driver::compileSource(size_t n, const std::string &object) {
   for (const std::string &option : options.skipped)
     fprintf(stderr, "lamvil: warning: %s: %s is not supported yet and is left out of the index\n", sources[n].c_str(),
             option.c_str());
+  uses_vectors &= !options.lowering.no_sse;
   options.lowering.whole_vectors &= uses_vectors;
   if (!options.unsupported.empty())
     return give_up(options.unsupported);

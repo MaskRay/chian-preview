@@ -723,7 +723,12 @@ std::string predefinedMacros(const PredefineOptions &o) {
       for (size_t pos = 0; pos != g.macros.size();) {
         size_t end = g.macros.find('\n', pos);
         const std::string_view macro = g.macros.substr(pos, end - pos);
-        if (o.target_os || !macro.starts_with("TARGET_"))
+        const bool is_absent = (!o.target_os && macro.starts_with("TARGET_")) ||
+                               (o.no_sse && (macro.starts_with("__SSE") || macro.starts_with("__FLT16_"))) ||
+                               (o.no_mmx && macro == "__MMX__ 1") ||
+                               (o.is_kernel_model && macro == "__code_model_small__ 1") ||
+                               (!o.unwind_tables && macro == "__GCC_HAVE_DWARF2_CFI_ASM 1");
+        if (!is_absent)
           define(macro);
         pos = end + 1;
       }
@@ -760,6 +765,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     constexpr const char *names[] = {"__SSP__ 1", "__SSP_STRONG__ 2", "__SSP_ALL__ 3"};
     define(names[level - 1]);
   }
+  if (o.is_kernel_model)
+    define("__code_model_kernel__ 1");
   if (o.cx16)
     define("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1");
   if (o.cf_protection)

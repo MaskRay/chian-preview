@@ -1206,7 +1206,7 @@ void X86InstructionSelector::copyMemory(const MMem &to, const MMem &from, uint64
 bool X86InstructionSelector::selectSmallMemory(const CallInfo &call, std::span<const OpId> args) {
   std::optional<uint64_t> size = constInt(args[2]);
   bool is_set = call.kind == Intrinsic::Memset;
-  if (!size || *size > (is_set ? 256 : max_copy))
+  if (!size || *size > (m.no_sse ? 64 : is_set ? 256 : max_copy))
     return false;
   if (!*size)
     return true;
@@ -1226,7 +1226,7 @@ bool X86InstructionSelector::selectSmallMemory(const CallInfo &call, std::span<c
              : make(RegClass::GR64, MOpcode::IMUL64rr,
                     {use(extend(args[1], false, 64)), use(intConstant(0x0101010101010101, true))});
   }
-  if (*size >= 16) {
+  if (*size >= 16 && !m.no_sse) {
     if (c && !*c) {
       vector = make(RegClass::VR128, MOpcode::V_SET0, {});
     } else {

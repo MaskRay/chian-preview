@@ -538,7 +538,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   }
   g.is_retained = f.attrs.retain;
   g.section = arena.save(f.attrs.rare->section);
-  g.align = f.attrs.align ? std::countr_zero(f.attrs.align) : 0;
+  g.align = std::max<unsigned>(f.attrs.align ? std::countr_zero(f.attrs.align) : 0, options.function_align);
   FunctionInfo info{};
   info.subprogram = subprogramOf(f, symbol, body);
   const DataLinkage linkage = linkageOf(f);
@@ -551,7 +551,8 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   info.is_exact = linkage != DataLinkage::LinkOnce && !f.attrs.weak && !f.is_available_externally;
   info.inline_hint = f.has_inline_keyword;
   info.is_cold = f.attrs.cold;
-  info.has_unwind_table = true;
+  info.no_red_zone = options.no_red_zone;
+  info.has_unwind_table = options.unwind_tables;
   info.frame_pointer = options.frame_pointer;
   info.no_tail_calls = !options.tail_calls || f.attrs.rare->disable_tail_calls;
   info.stack_protector = f.attrs.no_stack_protector ? StackProtector::None : options.stack_protector;
@@ -711,6 +712,7 @@ void Lowering::finish(const TranslationUnit &unit) {
   for (const Structor &x : exit_registrations)
     m.structors.push(x);
   m.cf_protection = options.cf_protection, m.probes_stack = options.probes_stack;
+  m.no_sse = options.no_sse, m.no_x87 = options.no_x87, m.stack_align = options.stack_align;
   if (options.stack_protector != StackProtector::None) {
     m.stack_check_fail = librarySymbol("__stack_chk_fail");
     if (m.target.isAArch64())

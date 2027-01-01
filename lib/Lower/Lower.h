@@ -53,6 +53,16 @@ struct LowerOptions {
   uint8_t cf_protection = 0;
   // ModuleInfo::probes_stack.
   bool probes_stack = false;
+  // The fields of ModuleInfo with these names.
+  bool no_sse = false, no_x87 = false;
+  uint8_t stack_align = 16;
+  bool no_red_zone = false;
+  // -fno-delete-null-pointer-checks.
+  bool is_null_valid = false;
+  // log2 of -falign-functions=.
+  uint8_t function_align = 0;
+  // -fasynchronous-unwind-tables, or exceptions can pass through functions.
+  bool unwind_tables = true;
   // Whether a call in front of a return may be a jump, as without -fno-optimize-sibling-calls.
   bool tail_calls = true;
   // Inline functions without an attribute are hidden.

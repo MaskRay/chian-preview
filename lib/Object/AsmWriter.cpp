@@ -554,7 +554,7 @@ void AsmWriter::printFunction(const Function &f, bool has_end_labels) {
       print("\t.cfi_lsda 27, " + label({f.table.section, f.table.offset}));
     }
   }
-  const auto event_slice = std::span(events).subspan(f.first_event, f.num_events);
+  const auto event_slice = std::span(events).subspan(f.first_event, f.has_frame ? f.num_events : 0);
   const auto row_list = rows.find({f.section, f.offset});
   const std::span<const Row> row_slice = row_list == rows.end() ? std::span<const Row>() : row_list->second;
   auto event = event_slice.begin();

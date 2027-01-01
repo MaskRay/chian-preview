@@ -283,6 +283,8 @@ struct PredefineOptions {
   bool sized_deallocation = false, threadsafe_statics = true, cx16 = false;
   // The value of __SSP__, __SSP_STRONG__ or __SSP_ALL__, or 0. macOS has __SSP__ without an option.
   int stack_protector = -1;
+  // -mno-sse, -mno-mmx, -mcmodel=kernel and -fno-asynchronous-unwind-tables.
+  bool no_sse = false, no_mmx = false, is_kernel_model = false, unwind_tables = true;
   // The value of __CET__, or 0.
   unsigned cf_protection = 0;
   // TARGET_OS_MAC and others, for macOS.

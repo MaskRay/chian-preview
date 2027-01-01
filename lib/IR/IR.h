@@ -457,6 +457,10 @@ public:
   bool tracksBranches() const { return cf_protection & 1; }
   // -fstack-clash-protection: the stack pointer does not move over a page of the stack that was not touched.
   bool probes_stack = false;
+  // -mno-sse and -mno-80387: nothing may use those registers.
+  bool no_sse = false, no_x87 = false;
+  // -mstack-alignment=8: the alignment of the stack pointer before the call of a function.
+  uint8_t stack_align = 16;
   OwnedVec<ParamInfo> params;
   std::vector<InlineAsm> assembly;
   OwnedVec<TBAAType> tbaa_types;

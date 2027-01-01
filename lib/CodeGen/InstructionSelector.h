@@ -162,10 +162,11 @@ protected:
   uint32_t frameObject(uint64_t size, unsigned align);
   // Calls `visit(offset, size)` for the accesses that cover `size` bytes. The
   // last two may overlap.
-  template <class F> static void forEachChunk(uint64_t size, F visit) {
+  template <class F> void forEachChunk(uint64_t size, F visit) const {
+    const uint64_t widest = m.no_sse ? 8 : 16;
     for (uint64_t offset = 0; offset != size;) {
-      uint64_t left = size - offset, n = left >= 16 ? 16 : std::bit_floor(left);
-      if (n != left && n < 16 && size >= 2 * n && offset) {
+      uint64_t left = size - offset, n = left >= widest ? widest : std::bit_floor(left);
+      if (n != left && n < widest && size >= 2 * n && offset) {
         // One access to the end instead of two or more.
         n = std::bit_ceil(left);
         visit(size - n, n);

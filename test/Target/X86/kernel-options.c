@@ -1,0 +1,112 @@
+// The options that the Linux kernel is compiled with.
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387 -mno-fp-ret-in-387 -mno-red-zone -mstack-alignment=8 -mskip-rax-setup -fno-asynchronous-unwind-tables -fno-delete-null-pointer-checks -falign-functions=32 -O2 -S a.c -o - | FileCheck a.c --implicit-check-not=.cfi --implicit-check-not=xmm
+// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -mno-red-zone -mstack-alignment=8 -O0 -S a.c -o - | FileCheck a.c --check-prefix=O0 --implicit-check-not=xmm
+
+// Addresses in the last 2 GB do not fit into an unsigned number of 32 bits.
+// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -O2 -c a.c -o a.o && llvm-readelf -r a.o > a.rel && not grep "R_X86_64_32 " a.rel
+
+// What needs the registers or the alignment goes to clang.
+// RUN: seq 4 | xargs -I{} sh -c 'lamvil -fno-clang -mno-sse -mno-80387 -O0 -DN={} -c b.c; lamvil -fno-clang -mno-sse -mno-80387 -O2 -DN={} -c b.c; true' 2>&1 | FileCheck b.c
+// RUN: printf "%%s\\n" -mno-sse2 -mstack-alignment=8 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
+//--- a.c
+// ERR:      -mno-sse2 is not supported
+// ERR-NEXT: -mstack-alignment=8 is not supported
+// ERR-NEXT: -mcmodel=kernel is not supported
+// ERR-NEXT: -mno-fp-ret-in-387 is not supported
+#ifdef __SSE2__
+#error
+#endif
+struct S { long a[5]; };
+int v;
+void use(void *);
+
+// CHECK:      .p2align 5
+// CHECK:      copy:
+// CHECK-COUNT-5: mov qword ptr [rdi
+void copy(struct S *p, struct S *q) { *p = *q; }
+
+// CHECK:      clear:
+// CHECK-COUNT-5: mov qword ptr [rdi{{.*}}], 0
+void clear(struct S *p) { __builtin_memset(p, 0, sizeof *p); }
+
+// The address is an immediate operand only with a sign.
+// CHECK:      address:
+// CHECK:      lea rax, [rip + "v"]
+void *address(void) { return &v; }
+
+// The check stays.
+// CHECK:      null:
+// CHECK:      test rdi, rdi
+int null(int *p) {
+  v = *p;
+  return p != 0;
+}
+
+// CHECK:      leaf:
+// CHECK-NEXT: push rax
+int leaf(int i) {
+  volatile int a = i;
+  return a;
+}
+
+// The stack pointer is aligned for 16, but not for 8.
+// CHECK:      aligned16:
+// CHECK:      and rsp, -16
+// O0:         aligned16:
+// O0:         and rsp, -16
+void aligned16(void) {
+  __attribute__((aligned(16))) char c[16];
+  use(c);
+}
+// CHECK:      aligned8:
+// CHECK-NEXT: sub rsp, 16
+// CHECK-NOT:  and rsp
+// CHECK:      ret
+void aligned8(void) {
+  long a, b;
+  use(&a);
+  use(&b);
+}
+
+// CHECK:      variadic:
+// CHECK-NOT:  test al, al
+// CHECK:      ret
+int variadic(int n, ...) {
+  __builtin_va_list l;
+  __builtin_va_start(l, n);
+  int r = __builtin_va_arg(l, int);
+  __builtin_va_end(l);
+  return r;
+}
+
+// The table has distances.
+// CHECK:      table:
+// CHECK:      movsxd
+int table(int i) {
+  switch (i) {
+  case 0: use(&v); return 4;
+  case 1: return v;
+  case 2: use(0); return v + 2;
+  case 3: v = 3; return 1;
+  case 4: use(&i); return 9;
+  case 5: v = i; return 7;
+  }
+  return 0;
+}
+//--- b.c
+// CHECK-COUNT-2: -mno-sse with floating-point or vector values is not supported
+// CHECK-COUNT-2: -mno-sse with floating-point or vector values is not supported
+// CHECK-COUNT-2: -mno-sse with floating-point or vector values is not supported
+// CHECK-COUNT-2: -mno-80387 with long double is not supported
+#if N == 1
+double f(double x) { return x + 1; }
+#elif N == 2
+int f(float *p) { return *p > 0; }
+#elif N == 3
+typedef int V __attribute__((vector_size(16)));
+void g(V);
+void f(V *p) { g(*p); }
+#else
+void f(long double *p) { *p += 1; }
+#endif

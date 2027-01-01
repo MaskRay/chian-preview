@@ -64,7 +64,7 @@ bool X86DirectCodeGen::storeImm(int64_t imm, PartTy ty, const Mem &a) {
 void X86DirectCodeGen::lea(Reg dst, const Mem &a) {
   if (a.base != RIP && !a.disp && a.index == NoReg)
     return move(dst, a.base);
-  e.lea(dst, a, m.target.has_fixed_addresses);
+  e.lea(dst, a, m.target.hasLowAddresses());
 }
 
 void X86DirectCodeGen::move(Reg dst, Reg src) {
@@ -715,7 +715,11 @@ void X86DirectCodeGen::compileDynamicAlloca(OpId op) {
 // x87
 //===----------------------------------------------------------------------===//
 
-void X86DirectCodeGen::pushX87(OpId v) { e.inst(x86::FLDt, 4, valueAddress(v).mem); }
+void X86DirectCodeGen::pushX87(OpId v) {
+  if (m.no_x87)
+    fail("-mno-80387 with long double");
+  e.inst(x86::FLDt, 4, valueAddress(v).mem);
+}
 void X86DirectCodeGen::popX87(OpId op) { e.inst(x86::FSTPt, 4, frame(slotFor(op)).mem); }
 
 void X86DirectCodeGen::compileX87(OpId op) {

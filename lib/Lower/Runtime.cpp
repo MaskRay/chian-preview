@@ -240,7 +240,8 @@ void Lowering::defineHelper(uint32_t symbol, const Function &f,
   FunctionInfo info{};
   info.is_local = linkageOf(f) == DataLinkage::Internal;
   info.no_inline = options.no_inline;
-  info.has_unwind_table = true;
+  info.no_red_zone = options.no_red_zone;
+  info.has_unwind_table = options.unwind_tables;
   info.frame_pointer = options.frame_pointer;
   info.no_tail_calls = !options.tail_calls;
   info.stack_protector = options.stack_protector;

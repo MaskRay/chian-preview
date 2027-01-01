@@ -189,6 +189,7 @@ static bool isIgnored(std::string_view arg) {
       "-fno-semantic-interposition",
       // What clang does without them.
       "-fdelete-null-pointer-checks",
+      "-fno-delete-null-pointer-checks",
       "-felide-constructors",
       "-felide-type",
       "-fno-elide-type",
@@ -237,6 +238,7 @@ static bool isIgnored(std::string_view arg) {
       "-fno-split-machine-functions",
       "-fno-whole-program-vtables",
       "-mcmodel=small",
+      "-mcmodel=kernel",
       "-mfpmath=sse",
       "-mharden-sls=none",
       "-mno-retpoline",
@@ -251,10 +253,23 @@ static bool isIgnored(std::string_view arg) {
       "-mno-cx16",
       "-mfxsr",
       "-mmmx",
+      "-mno-mmx",
+      "-mno-3dnow",
       "-mno-avx",
+      "-mno-sse4a",
       "-mred-zone",
+      "-mno-red-zone",
       "-msse",
+      "-mno-sse",
       "-msse2",
+      "-mno-sse2",
+      "-m80387",
+      "-mno-80387",
+      "-mno-fp-ret-in-387",
+      // What it leaves out does no harm.
+      "-mskip-rax-setup",
+      "-mstack-alignment=8",
+      "-mstack-alignment=16",
       "-fno-lto",
       "-fno-unroll-loops",
       "-funroll-loops",
@@ -403,6 +418,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   bool omits_frame_pointer = true, omits_leaf_frame_pointer = false;
   // C has none without the option: only those of other languages that pass its functions.
   bool c_exceptions = false;
+  bool no_sse2 = false, needs_no_x87 = false;
   // Without an option: since C++14.
   std::optional<bool> sized_deallocation;
   bool has_target = false, is_behind_source = false, is_silent = false;
@@ -555,6 +571,27 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         lowering.stack_protector = is_all ? StackProtector::All : StackProtector::Strong;
       }
       flag("-fstack-clash-protection", lowering.probes_stack);
+      if (arg == "-fdelete-null-pointer-checks" || arg == "-fno-delete-null-pointer-checks")
+        lowering.is_null_valid = arg == "-fno-delete-null-pointer-checks";
+      const bool is_machine_off = arg.starts_with("-mno-");
+      if (const std::string_view name = arg.substr(is_machine_off ? 5 : 2); arg.starts_with("-m")) {
+        if (name == "sse")
+          lowering.no_sse = is_machine_off;
+        else if (name == "sse2")
+          no_sse2 = is_machine_off;
+        else if (name == "mmx")
+          predefine.no_mmx = is_machine_off;
+        else if (name == "80387")
+          lowering.no_x87 = is_machine_off;
+        else if (name == "fp-ret-in-387")
+          needs_no_x87 = is_machine_off;
+        else if (name == "red-zone")
+          lowering.no_red_zone = is_machine_off;
+        else if (name.starts_with("stack-alignment="))
+          lowering.stack_align = name.ends_with("=8") ? 8 : 16;
+        else if (name.starts_with("cmodel="))
+          predefine.is_kernel_model = name.ends_with("=kernel");
+      }
       if (arg.ends_with("cx16"))
         predefine.cx16 = arg == "-mcx16";
       if (arg.starts_with("-fcf-protection"))
@@ -596,7 +633,16 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
             "JCVT", "PAUTH", "RCPC", "SHA2", "SHA3", "SHA512", "ATOMICS"})
         (preprocessor.command_line += "#undef __ARM_FEATURE_").append(feature) += "\n";
       preprocessor.command_line += "#define __ARM_FEATURE_ATOMICS 1\n";
-    } else if (arg == "-funwind-tables" || (arg == "-fasynchronous-unwind-tables" && !target.isMacOS())) {
+    } else if (!target.isMacOS() && isOneOf(arg, {"-fasynchronous-unwind-tables", "-fno-asynchronous-unwind-tables"})) {
+      lowering.unwind_tables = arg == "-fasynchronous-unwind-tables";
+    } else if (arg.starts_with("-falign-loops=")) {
+      // Alignment is only for speed.
+    } else if (arg.starts_with("-falign-functions=")) {
+      const unsigned align = atoi(std::string(arg.substr(strlen("-falign-functions="))).c_str());
+      if (!std::has_single_bit(align) || align > 4096)
+        skip(arg);
+      lowering.function_align = align ? std::countr_zero(align) : 0;
+    } else if (arg == "-funwind-tables") {
       // Every function has them. clang also writes __eh_frame with the second option on macOS.
     } else if (target.isMacOS() && arg == "-stdlib=libc++") {
       // There is no other.
@@ -680,6 +726,24 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     skip("-mcx16");
   if (predefine.cx16)
     parser.max_atomic_size = lowering.max_atomic_size = 16;
+  if (predefine.is_kernel_model && (target.isAArch64() || predefine.pic_level))
+    skip("-mcmodel=kernel");
+  this->target.has_high_addresses = predefine.is_kernel_model;
+  if (lowering.no_sse && target.isAArch64())
+    skip("-mno-sse");
+  if (no_sse2 && !lowering.no_sse)
+    skip("-mno-sse2");
+  if (needs_no_x87 && !lowering.no_x87)
+    skip("-mno-fp-ret-in-387");
+  // Instructions of SSE rely on 16.
+  if (lowering.stack_align == 8 && !lowering.no_sse)
+    skip("-mstack-alignment=8");
+  predefine.no_sse = lowering.no_sse;
+  // Exceptions need the tables, and a debugger would find .debug_frame instead.
+  lowering.unwind_tables |= is_cxx ? preprocessor.exceptions : c_exceptions;
+  if (!lowering.unwind_tables && has_debug_info)
+    skip("-fno-asynchronous-unwind-tables with -g");
+  predefine.unwind_tables = lowering.unwind_tables;
   // clang ignores it for macOS.
   lowering.probes_stack &= !target.isMacOS();
   if (lang.ms_members && is_cxx)

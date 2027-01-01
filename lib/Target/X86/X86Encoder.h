@@ -124,7 +124,7 @@ public:
   void movImm(Reg dst, uint64_t imm);
   // `dst` = the address of `m`. With fixed addresses that of a symbol is an immediate, which is shorter. A linker needs
   // that also to give a function of a shared library the same address in all files.
-  void lea(Reg dst, const Mem &m, bool has_fixed_addresses);
+  void lea(Reg dst, const Mem &m, bool has_low_addresses);
   void setcc(CC c, Reg dst);
   void cmov(CC c, unsigned size, Reg dst, Reg src);
   void cmov(CC c, unsigned size, Reg dst, const Mem &src);

@@ -164,17 +164,19 @@ void X86DirectCodeGen::prologue() {
   }
   sub_rsp = offset();
   e.instImm({X86Form::MI, 0, 0, 0x81, uint8_t(AluOp::SUB)}, 8, NoReg, RSP, 0);
-  if (stack_align > 16 && m.probes_stack) {
+  if (stack_align > m.stack_align && m.probes_stack) {
     move(R10, RSP);
     e.aluImm(AluOp::AND, 8, R10, -int64_t(stack_align));
     e.moveStackTo(R10);
-  } else if (stack_align > 16) {
+  } else if (stack_align > m.stack_align) {
     e.aluImm(AluOp::AND, 8, RSP, -int64_t(stack_align));
   }
   if (m.abis[info->abi].is_vararg) {
     reg_save_area = allocFrame(176, 16);
     for (unsigned i = 0; i != std::size(arg_gp); ++i)
       store(arg_gp[i], i64, frame(reg_save_area + 8 * i).mem);
+    if (m.no_sse)
+      return;
     e.inst(x86::TESTmr, 1, RAX, RAX);
     uint32_t skip = jumpIf({Cond::One, CC::E}, BlockId::None);
     for (unsigned i = 0; i != 8; ++i)

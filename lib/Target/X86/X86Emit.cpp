@@ -122,7 +122,7 @@ void X86Emitter::emitPrologue() {
     if (!has_frame_pointer)
       event(CodeEvent::DefCfaOffset, cfa + size);
   }
-  if (has_frame_pointer && frame_align > 16) {
+  if (has_frame_pointer && frame_align > in.module->stack_align) {
     const bool probes = in.module->probes_stack;
     const lamvil::Reg to = probes ? lamvil::R10 : lamvil::RSP;
     if (probes)
@@ -501,7 +501,7 @@ void X86Emitter::emit(const Operation &op) {
   case MOpcode::LEA64r:
     if (!shrinkLea(op))
       e.lea(regOf(*op.results[0]), memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address),
-            in.module->target.has_fixed_addresses);
+            in.module->target.hasLowAddresses());
     return;
   case MOpcode::SETCC32r:
     return e.setcc(CC(op.props[0].condition_code & 15), regOf(*op.results[0]));

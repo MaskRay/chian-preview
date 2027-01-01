@@ -92,7 +92,8 @@ std::string MachineGenerator::allocate(const MFunction &in, MIFunction &f, const
 std::string MachineGenerator::generate(const MFunction &in, const FunctionInfo &info, bool verify,
                                        FunctionCode &out) const {
   MIFunction f(traits.register_names);
-  bool is_aligned = std::any_of(in.frame.begin(), in.frame.end(), [](auto &x) { return x.align > 4; });
+  const bool is_aligned = std::any_of(in.frame.begin(), in.frame.end(),
+                                      [&](auto &x) { return !x.is_fixed && 1u << x.align > in.module->stack_align; });
   // It takes one register to find the arguments and another for the objects.
   if (in.has_dynamic_stack && is_aligned)
     return "aligned object besides allocas";

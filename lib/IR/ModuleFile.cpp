@@ -94,7 +94,7 @@ struct Reader {
 // elements, which only say whether something follows.
 template <class V> static void visit(V &v, ModuleInfo &m, std::vector<Func> &functions) {
   v(m.types), v(m.fields), v(m.calls), v(m.symbols), v(m.data_relocs), v(m.functions), v(m.abis), v(m.params),
-      v(m.uses_preserve_none), v(m.cf_protection), v(m.probes_stack);
+      v(m.uses_preserve_none), v(m.cf_protection), v(m.probes_stack), v(m.no_sse), v(m.no_x87), v(m.stack_align);
   v(m.tbaa_types), v(m.tbaa_fields), v(m.tbaa_tags), v(m.errno_tag);
   v(m.definitions), v(m.comdats), v(m.structors), v(m.required_symbols), v(m.source_name), v(m.ident);
   v(m.unit), v(m.files), v(m.locations), v(m.subprograms), v(m.debug_entries);

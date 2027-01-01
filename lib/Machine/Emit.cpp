@@ -95,15 +95,16 @@ void Emitter::placeObjects() {
   for (const auto &x : in.frame)
     if (!x.size)
       frame_align = std::max(frame_align, 1u << x.align);
+  const uint32_t entry_align = in.module->stack_align;
   if (has_calls)
-    frame_align = std::max(frame_align, 16u);
+    frame_align = std::max(frame_align, entry_align);
   if (in.has_dynamic_stack)
     outgoing_size = 0;
-  if (frame_align > 16)
+  if (frame_align > entry_align)
     outgoing_size = alignTo(outgoing_size, frame_align);
   const uint32_t total = end + outgoing_size;
-  frame_size = alignTo(above + total, std::min(frame_align, 16u)) - above;
-  if (frame_align > 16)
+  frame_size = alignTo(above + total, std::min(frame_align, entry_align)) - above;
+  if (frame_align > entry_align)
     frame_size = alignTo(frame_size, frame_align);
 }
 
@@ -815,7 +816,7 @@ std::string Emitter::run() {
   if (!failure.empty())
     return failure;
   // After aligning the stack pointer, the distance is not known.
-  has_known_frame = !has_frame_pointer || frame_align <= 16;
+  has_known_frame = !has_frame_pointer || frame_align <= in.module->stack_align;
   values.frame_offsets = has_known_frame ? &object_offsets : nullptr;
   values.frame_begin = -int64_t(above) - frame_size;
   findForwards();

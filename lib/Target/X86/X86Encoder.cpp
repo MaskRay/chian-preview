@@ -228,8 +228,8 @@ void X86Encoder::movImm(Reg dst, uint64_t imm) {
   end(p + (is_wide ? 8 : 4));
 }
 
-void X86Encoder::lea(Reg dst, const Mem &m, bool has_fixed_addresses) {
-  if (!has_fixed_addresses || m.reloc != Reloc::PC32 || m.disp < 0)
+void X86Encoder::lea(Reg dst, const Mem &m, bool has_low_addresses) {
+  if (!has_low_addresses || m.reloc != Reloc::PC32 || m.disp < 0)
     return inst(x86::LEA, 8, dst, m);
   uint8_t *p = begin();
   if (dst >> 3)
