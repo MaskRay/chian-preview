@@ -318,9 +318,10 @@ static Var *createVariable(Unit &u, const Cx &cx, VariableTree &t, const Env *en
   return v;
 }
 
-bool Declarations::sameParams(QualType a, QualType b) {
+bool Declarations::sameParams(QualType a, QualType b, bool skips_a, bool skips_b) {
   return a->is_variadic == b->is_variadic &&
-         std::ranges::equal(a->params, b->params, [](QualType p, QualType q) { return p->canonical == q->canonical; });
+         std::ranges::equal(a->params.subspan(skips_a), b->params.subspan(skips_b),
+                            [](QualType p, QualType q) { return p->canonical == q->canonical; });
 }
 
 Decl *Declarations::createExternalC(const Cx &cx, DeclTree &t) {
@@ -1422,7 +1423,8 @@ bool Declarations::isSame(Tmpl &a, Tmpl &b) {
          u.templates.isSameParams(a, b);
 }
 
-bool Declarations::isSameFunction(const FunctionTree &a, const Env *a_env, const FunctionTree &b, const Env *b_env) {
+bool Declarations::isSameFunction(const FunctionTree &a, const Env *a_env, const FunctionTree &b, const Env *b_env,
+                                  bool skips_a, bool skips_b) {
   auto type_of = [&](const FunctionTree &t, const Env *env) {
     Errors quiet(u);
     const Cx cx = contextIn(u, t, env, nullptr, quiet);
@@ -1432,7 +1434,7 @@ bool Declarations::isSameFunction(const FunctionTree &a, const Env *a_env, const
     return u.type_trees.ofFunction(cx, *t.type, *createFrame(u, t, &own), /*is_declaration=*/true, params, packs);
   };
   const QualType x = type_of(a, a_env), y = type_of(b, b_env);
-  return x && y && sameParams(x, y);
+  return x && y && sameParams(x, y, skips_a, skips_b);
 }
 
 static const FunctionTree *patternOf(const DeclTree *t) {

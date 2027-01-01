@@ -152,7 +152,50 @@ void testUsing() {
   printf("%d %d %d\n", n(1), o(1), p(1));
   printf("%d %d %d\n", n = 1, n.Naming::f(1), n.inside());
 }
+// A function of the class hides one that a using-declaration names if the parameters without the objects are the same
+// and the objects correspond, or one of the functions is static.
+template <class T, class... A> char called(T &&t, A... args) {
+  if constexpr (requires { static_cast<T &&>(t).f(args...); })
+    return '0' + static_cast<T &&>(t).f(args...);
+  else
+    return '-';
+}
+#define HIDING(NAME, INHERITED, OWN, ...)                                                                              \
+  struct NAME##Base {                                                                                                  \
+    using C = NAME##Base;                                                                                              \
+    INHERITED { return 1; }                                                                                            \
+  };                                                                                                                   \
+  struct NAME : NAME##Base {                                                                                           \
+    using C = NAME;                                                                                                    \
+    using NAME##Base::f;                                                                                               \
+    OWN { return 2; }                                                                                                  \
+  };                                                                                                                   \
+  void test##NAME() {                                                                                                  \
+    NAME a;                                                                                                            \
+    const NAME b{};                                                                                                    \
+    printf(#NAME " %c%c%c\n", called(a __VA_OPT__(, ) __VA_ARGS__), called(b __VA_OPT__(, ) __VA_ARGS__),              \
+           called(NAME() __VA_OPT__(, ) __VA_ARGS__));                                                                 \
+  }
+HIDING(StaticConst, static int f(), int f() const)
+HIDING(StaticRvalue, static int f(), int f() &&)
+HIDING(ConstStatic, int f() const, static int f())
+HIDING(StaticExplicit, static int f(), int f(this C &))
+HIDING(ExplicitStatic, int f(this const C &), static int f())
+HIDING(ImplicitExplicit, int f(), int f(this C &&))
+HIDING(ImplicitValue, int f(), int f(this C))
+HIDING(ValueImplicit, int f(this C), int f())
+HIDING(ConstExplicit, int f() const, int f(this C &))
+HIDING(RvalueExplicit, int f() &&, int f(this C &))
+HIDING(Templates, template <class T> int f(T) const, template <class T> int f(this const C &, T), 1)
+HIDING(StaticTemplate, template <class T> static int f(T), template <class T> int f(this C, T), 1)
+HIDING(Heads, int f(auto) const, int f(this auto), 1)
+void testHiding() {
+  testStaticConst(), testStaticRvalue(), testConstStatic(), testStaticExplicit(), testExplicitStatic();
+  testImplicitExplicit(), testImplicitValue(), testValueImplicit(), testConstExplicit(), testRvalueExplicit();
+  testTemplates(), testStaticTemplate(), testHeads();
+}
 int main() {
+  testHiding();
   testUsing();
   testOrdered();
   operators(), special_members(), conversions(), mixed();

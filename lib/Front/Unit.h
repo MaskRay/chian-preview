@@ -836,7 +836,8 @@ struct Declarations : Part {
   bool isSame(Tmpl &a, Tmpl &b);
   // Whether the functions have the same trailing requires-clause.
   bool isSameClause(Fn &a, Fn &b);
-  bool isSameFunction(const FunctionTree &a, const Env *a_env, const FunctionTree &b, const Env *b_env);
+  bool isSameFunction(const FunctionTree &a, const Env *a_env, const FunctionTree &b, const Env *b_env,
+                      bool skips_a = false, bool skips_b = false);
   // Checks that a later declaration of `f` has the same exception specification: `t`, or the tree of `later`.
   bool checkExceptions(const Cx &cx, const Fn &f, const FunctionTree &t);
   bool checkExceptions(const Fn &f, const Fn &later, Errors &errors);
@@ -911,7 +912,7 @@ private:
   bool checkSameResult(const Cx &cx, const Decl &old, const Decl &d);
 
 public:
-  static bool sameParams(QualType a, QualType b);
+  static bool sameParams(QualType a, QualType b, bool skips_a = false, bool skips_b = false);
   // Looks for errors in the instance `c` and in those of its members that nothing names.
   bool checkInstance(Class &c);
 };

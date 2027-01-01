@@ -524,10 +524,28 @@ static bool hasSameObject(const Function &a, const Function &b) {
 }
 
 // [basic.scope.scope]: whether they cannot be overloaded for their objects. One without a ref-qualifier takes both
-// kinds.
+// kinds. `b` can be a member of a base class that a using-declaration in the class of `a` names.
 static bool haveCorrespondingObjects(const Function &a, const Function &b) {
-  return a.type->method_quals == b.type->method_quals &&
-         (a.type->ref_qualifier == b.type->ref_qualifier || !a.type->ref_qualifier || !b.type->ref_qualifier);
+  if (!a.hasExplicitObject() && !b.hasExplicitObject())
+    return a.type->method_quals == b.type->method_quals &&
+           (a.type->ref_qualifier == b.type->ref_qualifier || !a.type->ref_qualifier || !b.type->ref_qualifier);
+  auto takes_both = [](const Function &f) { return !f.hasExplicitObject() && !f.type->ref_qualifier; };
+  // `type` is null for the class of `a`, which implicit objects of `b` have, too.
+  struct Object {
+    TypeKind reference;
+    const Type *type;
+    unsigned quals;
+  };
+  auto object_of = [&](const Function &f) -> Object {
+    if (!f.hasExplicitObject())
+      return {f.type->ref_qualifier == 2 ? TypeKind::RValueReference : TypeKind::LValueReference, nullptr,
+              unsigned(f.type->method_quals)};
+    const QualType t = f.type->params[0], value = t->isReference() ? t.element() : t;
+    return {t->isReference() ? t->kind : TypeKind::Void,
+            value->isRecord() && value->record == a.parent ? nullptr : value->canonical, value.quals()};
+  };
+  const Object x = object_of(a), y = object_of(b);
+  return x.type == y.type && x.quals == y.quals && (takes_both(a) != takes_both(b) || x.reference == y.reference);
 }
 
 void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<Decl *> &found) {
@@ -1271,19 +1289,20 @@ bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
   if (own.kind != other.kind || !f || !g ||
       !u.decls.isSameClause(const_cast<Fn &>(as<Fn>(*f)), const_cast<Fn &>(as<Fn>(*g))))
     return false;
-  if (own.kind == DeclKind::Function)
-    return isSameSignature(*f, *g) || (!f->is_static_member && !g->is_static_member &&
-                                       haveCorrespondingObjects(*f, *g) && Declarations::sameParams(f->type, g->type));
-  if (!f->is_static_member && !g->is_static_member && !haveCorrespondingObjects(*f, *g))
+  // [basic.scope.scope]/4: the objects only count if neither is static.
+  const bool skips_f = f->hasExplicitObject(), skips_g = g->hasExplicitObject();
+  if ((skips_f || !f->is_static_member) && (skips_g || !g->is_static_member) && !haveCorrespondingObjects(*f, *g))
     return false;
+  if (own.kind == DeclKind::Function)
+    return Declarations::sameParams(f->type, g->type, skips_f, skips_g);
   // [namespace.udecl]/11 only hides templates with equivalent template-heads. C++11 to C++20 do not mention the
-  // template parameters, so they count only if one template has constraints, as in clang.
+  // template parameters, so they count only if one template has constraints or an explicit object, as in clang.
   auto &x = u.templates.templateOf(own), &y = u.templates.templateOf(other);
-  if ((x.has_constraint || x.has_requires_clause || y.has_constraint || y.has_requires_clause) &&
+  if ((x.has_constraint || x.has_requires_clause || y.has_constraint || y.has_requires_clause || skips_f || skips_g) &&
       !u.templates.isSameParams(x, y))
     return false;
   const FunctionTree *a = as<Fn>(f)->tree, *b = as<Fn>(g)->tree;
-  return a && b && u.decls.isSameFunction(*a, as<Fn>(f)->env, *b, as<Fn>(g)->env);
+  return a && b && u.decls.isSameFunction(*a, as<Fn>(f)->env, *b, as<Fn>(g)->env, skips_f, skips_g);
 }
 
 void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using) {
