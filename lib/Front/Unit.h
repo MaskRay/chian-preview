@@ -258,6 +258,9 @@ struct Tmpl : Template {
   const Env *env = nullptr;
   // The Env in which the parameters are open, in addition to those that are open in `env`.
   const Env *own = nullptr;
+  // For a member function template that is specialized for an instance of its class: the one of the class template, if
+  // that has default arguments. Set by Templates::specializeMember.
+  Tmpl *with_defaults = nullptr;
   State typed = State::Unknown;
   // The number of elements of TemplateTree::partials that are in `partials`.
   uint32_t num_partials = 0;

@@ -2229,6 +2229,8 @@ Fn *Templates::makeFunction(const Cx &outer, Tmpl &t, const Env *env) {
   f = declareInstance(cx, t, env, outer);
   if (!f)
     return nullptr;
+  if (const Fn *const g = t.with_defaults ? functionOf(outer, *t.with_defaults, own, t.loc) : nullptr)
+    f->ownRare(u.arena).primary = g, f->num_required = g->num_required;
   f->special = SpecialMember::None;
   f->is_extern_c = false;
   if (const Specifiers *s = f->tree->specifiers; s && s->explicit_value) {
@@ -2426,8 +2428,14 @@ void Templates::specializeMember(const Cx &cx, TemplateTree &tree) {
       addPartials(t);
       addPartial(t, tree);
     } else {
+      const Function *const f = t.function;
+      const uint32_t num_required = f ? f->num_required : 0;
+      if (f && num_required != f->type->params.size())
+        t.with_defaults = &templateFor(cx, *t.tree, t.env, t.scope);
       replaceTree(t, tree);
       t.env = c.inner, t.is_defined = hasBody(tree);
+      if (t.with_defaults && u.decls.typed(t) && u.decls.typed(*t.with_defaults))
+        t.function->num_required = num_required;
     }
     tree.symbol->entity = tree.pattern->kind == DeclTreeKind::Class ? &t : tree.symbol->entity;
     return;

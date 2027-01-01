@@ -1809,7 +1809,19 @@ struct S {
 static_assert(!S::in_static);
 }
 
+namespace defaults_of_member_templates {
+template <class T> struct S {
+  template <class U> S(U, int = sizeof(T));
+  template <class U> static int f(U, int = sizeof(T), int = sizeof(U));
+  int v;
+};
+template <> template <class U> S<int>::S(U, int a) : v(a) {}
+template <> template <class U> int S<int>::f(U, int a, int b) { return a * 10 + b; }
+int t() { return S<int>('a').v * 1000 + S<int>::f('a') * 10 + S<int>::f('a', 0); }
+}
+
 int main() {
+  CHECK(defaults_of_member_templates::t() == 4411);
   CHECK(lambdas_without_this::S().in_member == 2);
   CHECK(compound_literals::t() == 7);
   CHECK(abstract_declarators::from_cast == 3 && abstract_declarators::cast == 3);
