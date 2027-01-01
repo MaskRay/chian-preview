@@ -236,8 +236,23 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
     [[fallthrough]];
   case TypeTreeKind::Builtin:
     return u.types.get(t.builtin);
-  case TypeTreeKind::BitInt:
-    return cx.unsupported(loc, "'_BitInt'"), QualType();
+  case TypeTreeKind::BitInt: {
+    if (Expressions::isDependent(cx, t.value->mask)) {
+      const TemplateArg width = u.encoding.of(cx, *t.value);
+      if (width.kind != TemplateArg::Integer)
+        return width.kind == TemplateArg::None ? QualType() : u.types.dependentBitInt(width, t.is_unsigned_bit_int);
+    }
+    Scratch scratch;
+    __int128 width;
+    if (!u.exprs.constant(withState(cx, scratch), *t.value, width, "the width of a _BitInt"))
+      return {};
+    if (width < (t.is_unsigned_bit_int ? 1 : 2))
+      return fail(t.is_unsigned_bit_int ? "unsigned _BitInt must have a bit size of at least 1"
+                                        : "signed _BitInt must have a bit size of at least 2");
+    if (width > 128)
+      return cx.unsupported(loc, "'_BitInt' of more than 128 bits"), QualType();
+    return u.types.bitInt(width, t.is_unsigned_bit_int);
+  }
   case TypeTreeKind::Name:
   case TypeTreeKind::Deduced:
     return ofName(cx, *t.name);
@@ -1229,6 +1244,8 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
     }
     if (type->is_dependent || (size->isDependent() && type->isReal()))
       return u.types.dependentVectorOf(type, *size, /*is_ext=*/false).with(type.quals());
+    if (type->isBitInt())
+      return cx.unsupported(loc, "vector of _BitInt"), type;
     if (!(type->isReal() || type->kind == TypeKind::BFloat16) || type->isBool() || size->value % sizeOf(type)) {
       cx.fail(loc, "invalid vector element type '" + u.print(type) + "'");
       return type;
@@ -1245,6 +1262,8 @@ QualType Types::applyAttributes(const Cx &cx, QualType type, Attributes &a, Sour
       cx.unsupported(loc, "attribute 'neon_vector_type' on this type");
       return type;
     }
+    if (type->isBitInt())
+      return cx.unsupported(loc, "vector of _BitInt"), type;
     if (!type->is_dependent && !(neon == NeonKind::None ? type->isReal() : isNeonElement(type, neon))) {
       cx.fail(loc, "invalid vector element type '" + u.print(type) + "'");
       return type;

@@ -51,6 +51,7 @@ uint32_t Lowering::builtinAliasType(HK kind) {
   case HK::SChar:
   case HK::UChar:
   case HK::NullPtr:
+  case HK::BitInt:
     return alias_char;
   case HK::UShort:
     kind = HK::Short;

@@ -261,7 +261,18 @@ OpId FunctionLowering::toMemoryType(OpId v, QualType type) {
 OpId FunctionLowering::fromMemoryType(OpId v, QualType type) {
   // Reading a bool that is neither 0 nor 1 is undefined. At -O0 only its low bit
   // counts, as with clang.
-  return type->isBool() ? append(Opcode::Trunc, l.i1, l.options.opt_level ? NUW : 0, {v}) : v;
+  return type->isBool() ? append(Opcode::Trunc, l.i1, l.options.opt_level ? NUW : 0, {v}) : extend(v, type);
+}
+
+OpId FunctionLowering::extendBitInt(OpId v, QualType type) {
+  const unsigned unused = registerWidthOf(type) - widthOf(type);
+  if (!unused)
+    return v;
+  const TypeId t = l.valueType(type);
+  if (!isSigned(type) && widthOf(type) <= 64)
+    return arithmetic(Opcode::And, v, integer(t, maskOf(widthOf(type))));
+  const OpId count = integer(t, unused);
+  return arithmetic(isSigned(type) ? Opcode::AShr : Opcode::LShr, arithmetic(Opcode::Shl, v, count), count);
 }
 
 OpId FunctionLowering::load(const Place &p) {
@@ -509,7 +520,7 @@ void FunctionLowering::copyObject(const Place &to, const Place &from) {
 
 OpId FunctionLowering::loadBitField(const Place &p) {
   const Field &field = *p.bit_field;
-  const unsigned width = field.bit_width, bits = widthOf(p.type);
+  const unsigned width = field.bit_width, bits = registerWidthOf(p.type);
   const bool is_signed = isSigned(p.type);
   const TypeId type = l.valueType(p.type);
   if (width > 64)
@@ -551,7 +562,7 @@ OpId FunctionLowering::loadBitField(const Place &p) {
 
 OpId FunctionLowering::storeBitField(const Place &p, OpId v) {
   const Field &field = *p.bit_field;
-  const unsigned width = field.bit_width, bits = widthOf(p.type);
+  const unsigned width = field.bit_width, bits = registerWidthOf(p.type);
   if (width > 64)
     return fail("bit-field of more than 64 bits", l.valueType(p.type));
   auto resize = [&](OpId x, unsigned from, unsigned to) {

@@ -132,7 +132,10 @@ void FunctionLowering::passArgument(NodeId id, bool is_variable, ArgRegs &regs, 
     }
     return;
   }
-  out.values.push_back(scalar(id));
+  OpId v = scalar(id);
+  if (type->isBitInt() && f[v].type != pass.parts[0])
+    v = append(isSigned(type) ? Opcode::SExt : Opcode::ZExt, pass.parts[0], 0, {v});
+  out.values.push_back(v);
   out.params.push_back({pass.parts[0], pass.ext, false, 0, 0});
 }
 

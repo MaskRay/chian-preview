@@ -20,12 +20,11 @@
 // RUN: not lamvil++ -std=c++20 -DUNION -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=UNION
 // UNION: template argument with a value of this type is not supported yet
 // RUN: lamvil++ -DBITINT -stats %s -o %t5 2>&1 | FileCheck %s --check-prefix=BITINT && %t5
-// BITINT: stats	front end: '_BitInt'	1
-// RUN: echo 'int main(void) { return 5uwb - 5; }' | lamvil -std=c23 -xc - -o %t6 && %t6
+// BITINT: stats	front end: '_BitInt' of more than 128 bits	1
 // Nor is it a failed substitution.
 // RUN: not lamvil++ -std=c++20 -DREQUIRES -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=UNION
 // RUN: not lamvil++ -DDECLTYPE -fno-clang -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=NO-BITINT
-// NO-BITINT: '_BitInt' is not supported yet
+// NO-BITINT: '_BitInt' of more than 128 bits is not supported yet
 // A template that nothing uses needs no support for it.
 // RUN: lamvil++ -DUNUSED_BITINT -fno-clang -c %s -o /dev/null
 
@@ -78,9 +77,9 @@ Task task(int &x) {
 void task(int &x) { x = 1; }
 #endif
 #ifdef BITINT
-unsigned _BitInt(9) bits = (unsigned _BitInt(9))-1;
+unsigned _BitInt(200) bits = (unsigned _BitInt(200))-1;
 template <int N> int size(_BitInt(N) = 0) { return N; }
-int bit_int = size<17>();
+int bit_int = size<170>();
 #endif
 #ifdef REQUIRES
 union Number { int i; float f; };
@@ -90,7 +89,7 @@ template <class T> concept HasNumber = requires { typename With<Member{T(&Number
 static_assert(!HasNumber<int Number::*>);
 #endif
 #ifdef DECLTYPE
-template <class T> auto chosen(T x) -> decltype((_BitInt(9))x) { return 1; }
+template <class T> auto chosen(T x) -> decltype((_BitInt(200))x) { return 1; }
 long chosen(...) { return 0; }
 long l = chosen(1);
 #endif

@@ -137,8 +137,17 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   }
   std::string own_suffix = text.substr(end);
   std::erase_if(own_suffix, [](char c) { return c == 'u' || c == 'U'; });
-  if (!u.options.lang.isCXX() && (own_suffix == "wb" || own_suffix == "WB"))
-    return cx.unsupported(loc, "'_BitInt'");
+  // 5wb, or 5__wb in C++.
+  std::string_view bit_int_suffix = own_suffix;
+  if (u.options.lang.isCXX())
+    bit_int_suffix = bit_int_suffix.starts_with("__") ? bit_int_suffix.substr(2) : "";
+  if (bit_int_suffix == "wb" || bit_int_suffix == "WB") {
+    if (is_too_large)
+      return cx.unsupported(loc, "'_BitInt' literal of more than 64 bits");
+    const bool is_unsigned = own_suffix.size() != text.size() - end;
+    const unsigned width = std::bit_width(uint64_t(value)) + !is_unsigned;
+    return u.nodes.literal(cx, value, u.types.bitInt(std::max(width, is_unsigned ? 1u : 2u), is_unsigned), loc);
+  }
   // An operator can take the digits.
   if (is_too_large && !(end != text.size() && text[end] == '_'))
     return cx.fail(loc, "integer literal is too large to be represented in any integer type");

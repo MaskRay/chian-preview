@@ -328,6 +328,9 @@ class FunctionLowering {
   OpId bitCast(OpId v, TypeId to);
   OpId toMemoryType(OpId v, QualType type);
   OpId fromMemoryType(OpId v, QualType type);
+  // Of an operation or from memory => the value of the _BitInt: its bits, extended to the register. Other types: `v`.
+  OpId extend(OpId v, QualType type) { return type->isBitInt() ? extendBitInt(v, type) : v; }
+  OpId extendBitInt(OpId v, QualType type);
   OpId extract(OpId aggregate, uint32_t i, TypeId type);
   OpId structOf(TypeId type, std::span<const OpId> fields);
   OpId pair(TypeId type, OpId a, OpId b) { return structOf(type, std::array{a, b}); }

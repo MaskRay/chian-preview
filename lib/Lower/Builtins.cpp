@@ -186,6 +186,8 @@ OpId FunctionLowering::elementwiseBuiltin(const Node &n, std::span<const NodeId>
   const Builtin id = Builtin(n.extra);
   const QualType type = n.type->isVector() ? n.type.element() : n.type;
   const TypeId element = l.valueType(type);
+  if (type->isBitInt())
+    return fail("elementwise operation of a _BitInt", element);
   const bool is_signed = type->isInteger() && isSigned(type), is_float = type->isFloat();
   OpId a = scalar(args[0]), b = args.size() == 2 ? scalar(args[1]) : OpId::None;
   auto compute = [&](OpId x, OpId y) {
@@ -320,8 +322,11 @@ OpId FunctionLowering::overflowBuiltin(const Node &n, std::span<const NodeId> ar
   // The exact result of the operands as numbers of this type is right, or the intrinsic says that it is not.
   bool is_signed = false;
   unsigned width = 0;
-  for (QualType t : types)
+  for (QualType t : types) {
+    if (t->isBitInt())
+      return fail("overflow of a _BitInt", l.i1);
     is_signed |= isSigned(t);
+  }
   for (QualType t : types)
     width = std::max(width, widthOf(t) + (is_signed && !isSigned(t)));
   width = std::max(8u, std::bit_ceil(width));
@@ -528,6 +533,8 @@ OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args
   if (type->kind == HK::Atomic)
     type = type.element();
   type = type.unqualified();
+  if (type->isBitInt())
+    return fail("atomic operation of a _BitInt", l.valueType(type));
   if (size > 8 || !is_aligned || isInMemory(type) || type->isComplex() || type->isVector())
     return atomicInMemory(n, args);
   const uint32_t order = uint32_t(body[args[1]].int_value);
@@ -626,6 +633,12 @@ OpId FunctionLowering::builtin(const Node &n) {
     second = arithmetic(Opcode::Add, second, longInteger(64));
     return select(compare(0, first, longInteger(64)), second, first);
   };
+  // Those of an unsigned _BitInt are fewer than those of its register.
+  auto leading_zeros = [&](OpId v, bool is_zero_undefined) {
+    const unsigned unused = registerWidthOf(type_of(0)) - widthOf(type_of(0));
+    const OpId zeros = to_int(count_zeros(Intrinsic::Ctlz, v, is_zero_undefined));
+    return unused ? arithmetic(Opcode::Sub, zeros, integer(l.i32, unused)) : zeros;
+  };
   auto library_name = [&](const char *f32, const char *f64, const char *x87) {
     return n.type->kind == HK::Float ? f32 : n.type->kind == HK::LongDouble ? x87 : f64;
   };
@@ -723,7 +736,7 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::clzl:
   case Builtin::clzll:
   case Builtin::clzs:
-    return to_int(count_zeros(Intrinsic::Ctlz, arg(0), true));
+    return leading_zeros(arg(0), true);
   case Builtin::ctz:
   case Builtin::ctzl:
   case Builtin::ctzll:
@@ -733,7 +746,7 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::ctzg: {
     // The second argument is the result for 0.
     OpId v = arg(0), other = arg(1);
-    OpId zeros = to_int(count_zeros(id == Builtin::clzg ? Intrinsic::Ctlz : Intrinsic::Cttz, v, false));
+    OpId zeros = id == Builtin::clzg ? leading_zeros(v, false) : to_int(count_zeros(Intrinsic::Cttz, v, false));
     return select(compare(0, v, integer(f[v].type, 0)), other, zeros);
   }
   case Builtin::clrsb:

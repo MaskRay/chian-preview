@@ -254,16 +254,16 @@ OpId FunctionLowering::cast(OpId v, QualType from, QualType to) {
     if (to->isPointerLike())
       return v;
     v = append(Opcode::PtrToInt, l.i64, 0, {v});
-    if (widthOf(to) == 64)
-      return v;
-    return append(widthOf(to) < 64 ? Opcode::Trunc : Opcode::ZExt, type, 0, {v});
+    if (registerWidthOf(to) != 64)
+      v = append(registerWidthOf(to) < 64 ? Opcode::Trunc : Opcode::ZExt, type, 0, {v});
+    return extend(v, to);
   }
   if (from->isInteger()) {
-    const unsigned width = widthOf(from);
+    const unsigned width = registerWidthOf(from);
     const bool is_signed = isSigned(from);
     if (to->isFloat())
       return append(is_signed ? Opcode::SIToFP : Opcode::UIToFP, type, 0, {v});
-    const unsigned to_width = to->isPointerLike() ? 64 : widthOf(to);
+    const unsigned to_width = to->isPointerLike() ? 64 : registerWidthOf(to);
     if (f[v].opc == Opcode::ConstInt && to_width <= 64) {
       const uint64_t bits = f.constBits(v);
       v = integer(l.integerType(to_width), is_signed ? uint64_t(int64_t(bits << (64 - width)) >> (64 - width)) : bits);
@@ -273,7 +273,7 @@ OpId FunctionLowering::cast(OpId v, QualType from, QualType to) {
                                   : Opcode::ZExt,
                  l.integerType(to_width), 0, {v});
     }
-    return to->isPointerLike() ? append(Opcode::IntToPtr, l.ptr, 0, {v}) : v;
+    return to->isPointerLike() ? append(Opcode::IntToPtr, l.ptr, 0, {v}) : extend(v, to);
   }
   if (!from->isFloat())
     return fail("conversion of a value", type);
@@ -330,8 +330,9 @@ OpId FunctionLowering::negate(OpId v, QualType type) {
     return append(Opcode::FPTrunc, l.f16, 0, {append(Opcode::FNeg, l.f32, 0, {widen(v)})});
   if (type->isFloat())
     return append(Opcode::FNeg, f[v].type, 0, {v});
-  return arithmetic(Opcode::Sub, integer(f[v].type, 0), v,
-                    isSigned(type) && widthOf(type) >= 32 && !l.options.wrapv ? NSW : 0);
+  return extend(arithmetic(Opcode::Sub, integer(f[v].type, 0), v,
+                           isSigned(type) && widthOf(type) >= 32 && !l.options.wrapv ? NSW : 0),
+                type);
 }
 
 // a + b or a - b with one rounding if one of them is a product that has no use yet, which is one of the same
@@ -463,7 +464,7 @@ OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool c
   case NodeKind::Add:
   case NodeKind::Sub:
   case NodeKind::Mul:
-    return arithmetic(opc, a, b, isSigned(type) && !can_wrap && !l.options.wrapv ? NSW : 0);
+    return extend(arithmetic(opc, a, b, isSigned(type) && !can_wrap && !l.options.wrapv ? NSW : 0), type);
   case NodeKind::Div:
   case NodeKind::Rem:
     return append(opc, f[a].type, 0, {a, b});
@@ -471,14 +472,14 @@ OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool c
   case NodeKind::Shr:
     if (f[b].opc == Opcode::ConstInt) {
       // Undefined, but it must not become a shift that the IR does not have.
-      const uint64_t count = f.constBits(b), width = widthOf(type);
+      const uint64_t count = f.constBits(b), width = registerWidthOf(type);
       b = integer(f[a].type, count & (width - 1));
     } else if (f[b].type != f[a].type) {
       b = append(m.types[f[b].type].size > m.types[f[a].type].size ? Opcode::Trunc : Opcode::ZExt, f[a].type, 0, {b});
     }
     [[fallthrough]];
   default:
-    return arithmetic(opc, a, b);
+    return extend(arithmetic(opc, a, b), type);
   }
 }
 
@@ -1427,7 +1428,7 @@ OpId FunctionLowering::scalar(NodeId id) {
     if (is_vector)
       return load(vectorPlace(v, n.type));
     if (!n.type->isVector())
-      return bitCast(v, l.valueType(n.type));
+      return extend(bitCast(v, l.valueType(n.type)), n.type);
     const Place p = temporary(n.type);
     storeValue(v, p.address.base, p.align);
     return p.address.base;
@@ -1454,7 +1455,7 @@ OpId FunctionLowering::scalar(NodeId id) {
     OpId v = scalar(n.a);
     auto invert = [&](OpId x) { return arithmetic(Opcode::Xor, x, integer(f[x].type, ~0ull)); };
     if (!n.type->isVector())
-      return invert(v);
+      return extend(invert(v), n.type);
     if (const auto part = vectorPartType(n.type))
       return makeVectorOfParts(n.type, [&](uint64_t offset) {
         const uint64_t ones = ~0ull >> (64 - 8 * sizeOf(n.type.element()));
@@ -1536,7 +1537,7 @@ OpId FunctionLowering::scalar(NodeId id) {
   case NodeKind::Update:
     return update(n).real;
   case NodeKind::Call:
-    return n.type->isVector() ? callForObject(n, nullptr).address.base : call(n, nullptr);
+    return n.type->isVector() ? callForObject(n, nullptr).address.base : extend(call(n, nullptr), n.type);
   case NodeKind::BuiltinCall:
     return builtin(n);
   case NodeKind::VAArg: {

@@ -313,12 +313,12 @@ void FunctionLowering::switchOn(const Node &n) {
     if (block != BlockId::None) {
       OpId distance = arithmetic(Opcode::Sub, v, constant(r.low, type));
       const LabelId next = newLabel();
-      branch(compare(5, distance, constant(wrap(r.distance, type), type)), r.label, next);
+      branch(compare(5, distance, constant(r.distance, type)), r.label, next);
       place(next);
     }
   if (block != BlockId::None) {
     if (f[v].opc == Opcode::ConstInt) {
-      const uint64_t mask = ~0ull >> (64 - std::min(64u, widthOf(type)));
+      const uint64_t mask = ~0ull >> (64 - std::min(64u, registerWidthOf(type)));
       size_t i = 0;
       while (i != values.size() && (values[i] & mask) != f.constBits(v))
         ++i;

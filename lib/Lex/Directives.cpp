@@ -574,6 +574,9 @@ Preprocessor::Value Preprocessor::number(const Token &t) {
   if (has_u)
     suffix = (suffix[0] | 32) == 'u' ? suffix.substr(1) : suffix.substr(0, suffix.size() - 1);
   const bool is_unsigned = int64_t(value) < 0 || has_u;
+  // Of a _BitInt.
+  if (suffix == (options.lang.isCXX() ? "__wb" : "wb") || suffix == (options.lang.isCXX() ? "__WB" : "WB"))
+    suffix = {};
   const bool is_valid = suffix.empty() || suffix == "l" || suffix == "L" || suffix == "ll" || suffix == "LL" ||
                         (options.lang.isCXX() && (suffix == "z" || suffix == "Z"));
   if (overflows || !is_valid || (i == 2 && (base == 16 || base == 2)))

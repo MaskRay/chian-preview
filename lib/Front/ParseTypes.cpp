@@ -844,7 +844,7 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
     type = builtinType(TypeKind::Int, first);
   } else if (basic == Tok::BitInt) {
     type = typeTree(TypeTreeKind::BitInt, first);
-    type->value = bit_width, type->mask = bit_width->mask;
+    type->value = bit_width, type->mask = bit_width->mask, type->is_unsigned_bit_int = is_unsigned;
   } else if (basic == Tok::Eof && !has_modifier && !is_complex) {
     if (!trial_depth && (at(Tok::Identifier) || at(Tok::ColonColon)) && (!may_lack_type || !isConstructorAhead()) &&
         isUnknownTypeAhead()) {

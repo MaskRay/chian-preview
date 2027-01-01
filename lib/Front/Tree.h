@@ -412,7 +412,7 @@ enum class TypeTreeKind : uint8_t {
   Deduced,
   // T...[value]; element: T.
   PackElement,
-  // value: the width. Not supported, but only an error where the type is needed.
+  // value: the width.
   BitInt,
 };
 
@@ -484,6 +484,7 @@ struct TypeTree {
   bool is_star : 1 = false;
   // Array: [static n].
   bool is_static : 1 = false;
+  bool is_unsigned_bit_int : 1 = false;
   uint8_t bracket_quals : 3 = 0;
   union {
     // Array: 1 + the token of the name that has the type, or 0.

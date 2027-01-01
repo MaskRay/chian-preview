@@ -1496,9 +1496,9 @@ void Mangler::dependentType(const Identifier &id) {
 }
 
 void Mangler::type(QualType t) {
-  static constexpr const char *names[] = {"v", "b", "Du",    "Ds",       "Di", "w",  "c",  "a",     "h",  "s", "t", "i",
-                                          "j", "l", "m",     "x",        "y",  "n",  "o",  "DF16_", "Dh", "f", "d", "e",
-                                          "e", "g", "DF16b", "u6__mfp8", "Dn", "Da", "Dc", "Da",    "Da", "Da"};
+  static constexpr const char *names[] = {
+      "v", "b", "Du",    "Ds", "Di", "w", "c", "a", "h", "s",     "t",        "i",  "j",  "l",  "m",  "x",  "y", "n",
+      "o", "",  "DF16_", "Dh", "f",  "d", "e", "e", "g", "DF16b", "u6__mfp8", "Dn", "Da", "Dc", "Da", "Da", "Da"};
   t = QualType(t.raw()->canonical, t.quals());
   if (t->kind == TypeKind::TemplateId && t->element)
     return type(t->element.with(t.quals()));
@@ -1511,7 +1511,7 @@ void Mangler::type(QualType t) {
     type(t.unqualified());
     return remember({t.raw(), quals});
   }
-  if (t->kind <= TypeKind::Dependent) {
+  if (t->kind <= TypeKind::Dependent && !t->isBitInt()) {
     if (t->isAuto() && t->decl) {
       out += t->kind == TypeKind::Auto ? "Dk" : "DK";
       return t->args.empty() ? name(*t->decl) : typeConstraint(*t->decl, t->args);
@@ -1539,6 +1539,14 @@ void Mangler::type(QualType t) {
   case TypeKind::Complex:
     out += 'C';
     type(t.element());
+    break;
+  case TypeKind::BitInt:
+    out += t->is_unsigned ? "DU" : "DB";
+    if (t->args.empty())
+      number(t->count);
+    else
+      expression(t->args[0]);
+    out += '_';
     break;
   case TypeKind::Vector:
     if (t->neon != NeonKind::None) {

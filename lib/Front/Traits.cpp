@@ -280,6 +280,8 @@ static uint64_t uniqueBits(QualType t, bool needs_copy) {
     const uint64_t bits = uniqueBits(t.element(), needs_copy);
     return bits == ~0ull ? bits : bits * t->count;
   }
+  if (t->isBitInt())
+    return widthOf(t);
   if (t->isInteger() || t->isPointer() || t->isMemberPointer())
     return 8 * sizeOf(t);
   if (!t->isRecord() || (needs_copy && !t->record->is_trivially_copyable))

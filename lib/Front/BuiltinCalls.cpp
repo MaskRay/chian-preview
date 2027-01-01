@@ -1157,6 +1157,8 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     QualType type = cx.typeOf(a);
     return u.nodes.constant(cx,
                             type->isVoid()          ? 0
+                            : type->isBitInt()      ? 18
+                            : type->isVector()      ? 19
                             : type->isInteger()     ? 1
                             : type->isPointerLike() ? 5
                             : type->isFloat()       ? 8
@@ -1279,8 +1281,8 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     if (!type->isInteger())
       return cx.fail(loc, "1st argument must be a scalar integer type (was '" + u.print(type) + "')");
     const uint64_t size = sizeOf(type);
-    if (size == 16)
-      return cx.unsupported(loc, "'" + std::string(name) + "' of 128 bits");
+    if (size == 16 || type->isBitInt())
+      return cx.unsupported(loc, "'" + std::string(name) + "' of '" + u.print(type) + "'");
     const bool swaps = id == Builtin::bswapg;
     if (type->isBool() || (swaps && size == 1))
       return args[0];
@@ -1304,6 +1306,9 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       return Bad;
     if (!cx.typeOf(args[0])->isInteger())
       return cx.unsupported(loc, "this form of '" + std::string(name) + "'");
+    if (isSigned(cx.typeOf(args[0])))
+      return cx.fail(loc,
+                     "1st argument must be a scalar unsigned integer type (was '" + u.print(cx.typeOf(args[0])) + "')");
     if (args.size() == 2)
       return builtinNode(cx, id, int_type, args, loc);
     return builtinNode(cx,

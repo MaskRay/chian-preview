@@ -2152,8 +2152,8 @@ bool Declarations::complete(Class &c) {
 std::string Declarations::underlyingError(QualType given, QualType old) {
   if (!given || !old || given->is_dependent)
     return {};
-  if (!given->isBuiltinInteger())
-    return "non-integral type '" + u.print(given) + "' is an invalid underlying type";
+  if (!given->isBuiltinInteger() || given->isBitInt())
+    return (given->isBitInt() ? "'" : "non-integral type '") + u.print(given) + "' is an invalid underlying type";
   return old->is_dependent || given->canonical == old->canonical
              ? ""
              : "enumeration redeclared with different underlying type '" + u.print(given) + "' (was '" + u.print(old) +

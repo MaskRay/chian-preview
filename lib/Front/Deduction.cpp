@@ -439,6 +439,8 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
     return a->isVector() && a->is_ext == p->is_ext && a->neon == p->neon &&
            ((!p->is_ext && !p->args.empty() && !p->args[0].isDependent()) || match_count()) &&
            match(p.element(), a.element());
+  case TypeKind::BitInt:
+    return a->isBitInt() && a->is_unsigned == p->is_unsigned && match_count();
   case TypeKind::Complex:
     return a->isComplex() && match(p.element(), a.element());
   case TypeKind::Atomic:

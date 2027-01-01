@@ -155,10 +155,14 @@ TypeId Lowering::valueType(QualType t) {
     // The address of a temporary that does not change any more.
     return ptr;
   case HK::Atomic:
+    if (t.element()->isBitInt())
+      fail("_Atomic _BitInt");
     return valueType(t.element());
   case HK::Float128:
     fail("type " + print(t, options.is_cxx));
     return f64;
+  case HK::BitInt:
+    return integerType(registerWidthOf(t));
   default:
     if (t->isInteger())
       return integerType(widthOf(t));
@@ -361,7 +365,14 @@ static PassInfo classify(Lowering &l, QualType t, bool is_result, auto aggregate
     p.parts[0] = l.memoryType(t);
     return p;
   }
+  // On the stack, its alignment is not that of __int128.
+  if (t->isBitInt() && sizeOf(t) > 8 && !is_aapcs64)
+    l.fail("_BitInt of more than 64 bits as an argument or result");
   p.parts[0] = l.valueType(t);
+  // Apple's arm64 packs the arguments on the stack, where clang gives four bytes to each _BitInt(N) with N < 32 that no
+  // other integer type has.
+  if (t->isBitInt() && l.m.target.isMacOS() && !is_result && widthOf(t) < 16 && widthOf(t) != 8)
+    p.parts[0] = l.i32;
   if (t->isInteger() && widthOf(t) < 32 && (!is_aapcs64 || l.m.target.isMacOS()))
     p.ext = isSigned(t) ? Extension::Sign : Extension::Zero;
   return p;

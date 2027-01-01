@@ -401,8 +401,8 @@ QualType Nodes::promotedType(const Cx &cx, NodeId e) {
   if (n.type->isEnum() && n.type->enumeration->promoted)
     return n.type->enumeration->promoted;
   QualType type = underlying(n.type);
-  if (!type->isBuiltinInteger())
-    return type;
+  if (!type->isBuiltinInteger() || type->isBitInt())
+    return type.unqualified();
   // A bit-field counts with its own width.
   const uint32_t width = isCXX() && n.type->isEnum() ? 0 : bitWidthOf(cx, e);
   if (width && width <= 32)
@@ -420,6 +420,18 @@ NodeId Nodes::promote(const Cx &cx, NodeId e) {
   if (!cx.typeOf(e)->isInteger())
     return e;
   return cast(cx, e, promotedType(cx, e));
+}
+
+// C23 6.3.1.1: a _BitInt has a higher rank than narrower types, and a lower one than a standard type of its width.
+static QualType commonInteger(TypeTable &types, QualType a, QualType b) {
+  if (isSigned(a) == isSigned(b))
+    return widthOf(a) > widthOf(b) || (widthOf(a) == widthOf(b) && b->isBitInt()) ? a : b;
+  if (isSigned(b))
+    std::swap(a, b);
+  // `a` is signed.
+  return widthOf(a) > widthOf(b)                                       ? a
+         : widthOf(a) == widthOf(b) && !a->isBitInt() && b->isBitInt() ? types.corresponding(a, false)
+                                                                       : b;
 }
 
 static TypeKind commonInteger(TypeKind a, TypeKind b) {
@@ -447,6 +459,8 @@ QualType Nodes::usualArithmetic(const Cx &cx, NodeId &a, NodeId &b) {
     QualType ra = real(ta), rb = real(tb);
     auto integer = [](QualType t) { return std::max(underlying(t)->kind, TypeKind::Int); };
     QualType common = ra;
+    if (!ra->isFloat() && !rb->isFloat() && (ra->isBitInt() || rb->isBitInt()))
+      return a = cx.unsupported(cx.locOf(a), "complex integer with a _BitInt"), QualType();
     if (!ra->isFloat() && !rb->isFloat())
       common = u.types.get(commonInteger(integer(ra), integer(rb)));
     else if (!ra->isFloat() || (rb->isFloat() && rb->kind > ra->kind))
@@ -462,7 +476,8 @@ QualType Nodes::usualArithmetic(const Cx &cx, NodeId &a, NodeId &b) {
     b = cast(cx, b, tb->isComplex() ? complex : common);
     return complex;
   }
-  QualType common = u.types.get(commonInteger(ta->kind, tb->kind));
+  QualType common = ta->isBitInt() || tb->isBitInt() ? commonInteger(u.types, ta, tb)
+                                                     : u.types.get(commonInteger(ta->kind, tb->kind));
   a = cast(cx, a, common), b = cast(cx, b, common);
   return common;
 }

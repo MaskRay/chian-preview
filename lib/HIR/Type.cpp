@@ -10,6 +10,7 @@ constexpr uint8_t builtin_sizes[] = {
     1, 1, 1,                // Char, SChar, UChar
     2, 2, 4, 4,             // Short, Int
     8, 8, 8, 8, 16, 16,     // Long, LongLong, Int128
+    0,                      // BitInt, which is no type without its width
     2, 2, 4, 8, 8,  16, 16, // Float16 to Float128
     2, 1,                   // BFloat16, MFloat8
     8, 1, 1, 1, 1,  1,      // NullPtr, and those without values
@@ -18,7 +19,8 @@ static_assert(std::size(builtin_sizes) == unsigned(TypeKind::Dependent) + 1);
 } // namespace
 
 TypeTable::TypeTable(Arena &arena, const Triple &target, bool is_char_unsigned)
-    : arena(arena), max_vector_align(target.isAArch64() ? 16 : UINT32_MAX) {
+    : arena(arena), max_vector_align(target.isAArch64() ? 16 : UINT32_MAX),
+      max_bit_int_align(target.isAArch64() ? 16 : 8) {
   table.assign(1024, nullptr);
   for (unsigned i = 0; i != std::size(builtins); ++i) {
     builtins[i].kind = TypeKind(i);
@@ -105,7 +107,7 @@ static uint32_t hashOfType(const Type &t) {
 static bool isSame(const Type &a, const Type &b) {
   return a.kind == b.kind && a.is_variadic == b.is_variadic && a.has_prototype == b.has_prototype &&
          a.is_noreturn == b.is_noreturn && a.is_unbounded == b.is_unbounded && a.may_alias == b.may_alias &&
-         a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext && a.neon == b.neon &&
+         a.is_noexcept == b.is_noexcept && a.is_ext == b.is_ext && a.is_unsigned == b.is_unsigned && a.neon == b.neon &&
          a.method_quals == b.method_quals && a.ref_qualifier == b.ref_qualifier && a.align == b.align &&
          a.element == b.element && a.count == b.count && a.decl == b.decl &&
          std::equal(a.args.begin(), a.args.end(), b.args.begin(), b.args.end()) &&
@@ -285,6 +287,23 @@ QualType TypeTable::dependentVectorOf(QualType element, const TemplateArg &size,
   return unique(p);
 }
 
+QualType TypeTable::bitInt(uint64_t width, bool is_unsigned) {
+  Type p;
+  p.kind = TypeKind::BitInt;
+  p.count = width, p.is_unsigned = is_unsigned;
+  p.align = std::min<uint64_t>(std::bit_ceil((width + 7) / 8), max_bit_int_align);
+  return unique(p);
+}
+
+QualType TypeTable::dependentBitInt(const TemplateArg &width, bool is_unsigned) {
+  Type p;
+  p.kind = TypeKind::BitInt;
+  p.args = {&width, 1};
+  p.is_unsigned = is_unsigned;
+  p.is_dependent = true;
+  return unique(p);
+}
+
 QualType TypeTable::dependentTokens(Identifier *text) {
   Type p;
   p.kind = TypeKind::DependentTokens;
@@ -438,7 +457,7 @@ QualType TypeTable::integer(uint64_t size, bool is_signed) const {
   return get(is_signed ? k : TypeKind(unsigned(k) + 1));
 }
 
-QualType TypeTable::corresponding(QualType t, bool is_signed) const {
+QualType TypeTable::corresponding(QualType t, bool is_signed) {
   switch (t->kind) {
   case TypeKind::Char:
     return get(is_signed ? TypeKind::SChar : TypeKind::UChar);
@@ -451,6 +470,8 @@ QualType TypeTable::corresponding(QualType t, bool is_signed) const {
     return integer(sizeOf(t), is_signed);
   case TypeKind::Enum:
     return corresponding(underlying(t), is_signed);
+  case TypeKind::BitInt:
+    return bitInt(t->count, !is_signed);
   default:
     break;
   }
@@ -460,7 +481,7 @@ QualType TypeTable::corresponding(QualType t, bool is_signed) const {
 
 // Whether the default argument promotions change the type.
 static bool isPromotedArgument(QualType t) {
-  return t->kind == TypeKind::Float || (t->isBuiltinInteger() && widthOf(t) < 32);
+  return t->kind == TypeKind::Float || (t->isBuiltinInteger() && !t->isBitInt() && widthOf(t) < 32);
 }
 
 QualType TypeTable::composite(QualType a, QualType b) {
@@ -579,6 +600,8 @@ uint64_t sizeOf(QualType t) {
     return 8;
   case TypeKind::MemberPointer:
     return t.element()->isFunction() ? 16 : 8;
+  case TypeKind::BitInt:
+    return ((t->count + 7) / 8 + t->align - 1) / t->align * t->align;
   case TypeKind::Array:
     return t->count * sizeOf(t.element());
   case TypeKind::Function:
@@ -606,6 +629,8 @@ uint32_t alignOf(QualType t) {
     return alignOf(t.element());
   case TypeKind::Vector:
     return t->align ? t->align : sizeOf(t);
+  case TypeKind::BitInt:
+    return t->align;
   case TypeKind::Pointer:
   case TypeKind::LValueReference:
   case TypeKind::RValueReference:
@@ -627,11 +652,14 @@ uint32_t alignOf(QualType t) {
   }
 }
 
-unsigned widthOf(QualType t) { return t->isBool() ? 1 : t->isEnum() ? widthOf(underlying(t)) : 8 * sizeOf(t); }
+unsigned widthOf(QualType t) {
+  return t->isBool() ? 1 : t->isBitInt() ? t->count : t->isEnum() ? widthOf(underlying(t)) : 8 * sizeOf(t);
+}
 
 bool isSigned(QualType t) {
   switch (t->kind) {
   case TypeKind::Char:
+  case TypeKind::BitInt:
     return !t->is_unsigned;
   case TypeKind::SChar:
   case TypeKind::Short:
@@ -654,9 +682,13 @@ unsigned __int128 wrap(unsigned __int128 v, QualType t) {
   t = underlying(t);
   if (t->isBool())
     return v != 0;
-  const unsigned width = t->isInteger() ? 8 * builtin_sizes[unsigned(t->kind)] : 64;
+  const unsigned width = t->isBitInt() ? t->count : t->isInteger() ? 8 * builtin_sizes[unsigned(t->kind)] : 64;
   if (width == 128)
     return v;
+  if (width > 64) {
+    v <<= 128 - width;
+    return isSigned(t) ? (unsigned __int128)(__int128(v) >> (128 - width)) : v >> (128 - width);
+  }
   const unsigned shift = 64 - width;
   const uint64_t high = uint64_t(v) << shift;
   return isSigned(t) ? (unsigned __int128)(int64_t(high) >> shift) : high >> shift;
@@ -698,6 +730,7 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
                                           "unsigned long long",
                                           "__int128",
                                           "unsigned __int128",
+                                          "_BitInt",
                                           "_Float16",
                                           "__fp16",
                                           "float",
@@ -785,6 +818,9 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
                        "vector_type(" + std::to_string(t->count) + "))) " + print(t.element(), "", is_cxx, has_types));
     return with_name("__attribute__((vector_size(" + (t->args.empty() ? std::to_string(sizeOf(t)) : "?") + "))) " +
                      print(t.element(), "", is_cxx, has_types));
+  case TypeKind::BitInt:
+    return with_name((t->is_unsigned ? "unsigned _BitInt(" : "_BitInt(") +
+                     (t->args.empty() ? std::to_string(t->count) : "?") + ")");
   case TypeKind::Attributed:
     return "?";
   case TypeKind::TemplateParam:

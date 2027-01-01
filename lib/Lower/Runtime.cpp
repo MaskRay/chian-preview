@@ -491,7 +491,7 @@ void Lowering::defineTableOfTables(const Record &r) {
 static bool isInLibrary(QualType t) {
   if (t->isPointer() && !(t.element().quals() & ~unsigned(QualType::Const)))
     t = t.element().unqualified();
-  return t->isVoid() || t->isBuiltinInteger() || t->isFloat() || t->isNullPtr();
+  return t->isVoid() || (t->isBuiltinInteger() && !t->isBitInt()) || t->isFloat() || t->isNullPtr();
 }
 
 static bool containsIncompleteClass(Lowering &l, QualType t) {

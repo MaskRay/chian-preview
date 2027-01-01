@@ -33,6 +33,8 @@ enum class TypeKind : uint8_t {
   ULongLong,
   Int128,
   UInt128,
+  // _BitInt(count).
+  BitInt,
   Float16,
   // __fp16: float in arithmetic.
   Half,
@@ -193,13 +195,13 @@ struct Type {
   bool is_unbounded = false, is_variable = false;
   // Vector: that of OpenCL (ext_vector_type), with names for its elements and conversions from numbers.
   bool is_ext = false;
-  // Char: it is unsigned, as with -funsigned-char. It is a type apart from "unsigned char" either way.
+  // BitInt. Char: as with -funsigned-char; it is a type apart from "unsigned char" either way.
   bool is_unsigned = false;
   // Vector: a type of its own for arm_neon.h.
   NeonKind neon = NeonKind::None;
   // Attributed: accesses may alias those of any type.
   bool may_alias = false;
-  // Attributed: in bytes; 0 if it is that of the element. Vector: 0 if it is the size.
+  // Attributed: in bytes; 0 if it is that of the element. Vector: 0 if it is the size. BitInt: in bytes.
   uint32_t align = 0;
   // Function, canonical.
   mutable NameReach name_reach = {};
@@ -211,10 +213,10 @@ struct Type {
   const Type *canonical = nullptr;
   // Pointee, element, result or underlying type.
   QualType element = {};
-  // Array, Vector.
+  // Array, Vector: of elements. BitInt: of bits.
   uint64_t count = 0;
   std::span<const QualType> params = {};
-  // Array, Vector: the number of elements if it depends on parameters.
+  // Array, Vector, BitInt: `count` if it depends on parameters.
   std::span<const TemplateArg> args = {};
   union {
     Record *record = nullptr;
@@ -243,8 +245,9 @@ struct Type {
   bool isComplex() const { return kind == TypeKind::Complex; }
   bool isEnum() const { return kind == TypeKind::Enum; }
   bool isBool() const { return kind == TypeKind::Bool; }
+  bool isBitInt() const { return kind == TypeKind::BitInt; }
   // Not enumerations.
-  bool isBuiltinInteger() const { return kind >= TypeKind::Bool && kind <= TypeKind::UInt128; }
+  bool isBuiltinInteger() const { return kind >= TypeKind::Bool && kind <= TypeKind::BitInt; }
   bool isInteger() const { return isBuiltinInteger() || isEnum(); }
   bool isFloat() const { return kind >= TypeKind::Float16 && kind <= TypeKind::Float128; }
   bool isReal() const { return isInteger() || isFloat(); }
@@ -278,7 +281,7 @@ inline bool QualType::isNoexcept() const {
 // Owns the types. Equal ones are one object, except records, enumerations and variable arrays.
 class TypeTable {
   Arena &arena;
-  const uint32_t max_vector_align;
+  const uint32_t max_vector_align, max_bit_int_align;
   // Open addressing; the size is a power of two.
   OwnedVec<Type *> table;
   uint32_t count = 0;
@@ -305,6 +308,8 @@ public:
   QualType memberPointerTo(QualType member, QualType record);
   QualType complexOf(QualType t);
   QualType atomicOf(QualType t);
+  QualType bitInt(uint64_t width, bool is_unsigned);
+  QualType dependentBitInt(const TemplateArg &width, bool is_unsigned);
   QualType vectorOf(QualType element, uint64_t count, bool is_ext = false, NeonKind neon = NeonKind::None);
   // The type of a comparison of such vectors.
   QualType maskOf(QualType vector);
@@ -340,7 +345,7 @@ public:
   QualType sizeType() const { return get(TypeKind::ULong); }
   // The integer type of that size in bytes.
   QualType integer(uint64_t size, bool is_signed) const;
-  QualType corresponding(QualType t, bool is_signed) const;
+  QualType corresponding(QualType t, bool is_signed);
 
   // The type of both declarations; null if they do not agree.
   QualType composite(QualType a, QualType b);
@@ -358,6 +363,8 @@ uint64_t sizeOf(QualType t);
 uint32_t alignOf(QualType t);
 // Integers: the bits of a value. Bool: 1.
 unsigned widthOf(QualType t);
+// The bits of the integer that has a value of `t` in a register: of a _BitInt, those of its object.
+inline unsigned registerWidthOf(QualType t) { return t->isBitInt() ? 8 * sizeOf(t) : widthOf(t); }
 bool isSigned(QualType t);
 // The type of the innermost elements of an array, else `t`.
 inline QualType elementOf(QualType t) {

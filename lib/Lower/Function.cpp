@@ -142,6 +142,8 @@ void FunctionLowering::addParameter(const Variable &v, QualType type, const Pass
     OpId arg = OpId(first_arg);
     if (type->isComplex() || type->isVector())
       return storeValue(arg, slot.address.base, slot.align);
+    if (type->isBitInt() && f[arg].type != l.valueType(type))
+      arg = append(Opcode::Trunc, l.valueType(type), 0, {arg});
     // A parameter of a definition without prototype was promoted.
     store(slot, cast(arg, type, v.type));
   }
@@ -212,7 +214,8 @@ std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
     if (has_prototype)
       type = fn.type.raw()->canonical->params[i];
     p = l.classifyArgument(type, regs);
-    if (!has_prototype && (type->isInteger() ? widthOf(type) < 32 : type->kind == TypeKind::Float)) {
+    if (!has_prototype &&
+        (type->isInteger() ? !type->isBitInt() && widthOf(type) < 32 : type->kind == TypeKind::Float)) {
       p.parts[0] = type->isInteger() ? l.i32 : l.f64;
       p.ext = Extension::None;
       type = {};
