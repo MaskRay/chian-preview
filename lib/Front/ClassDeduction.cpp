@@ -464,18 +464,39 @@ static bool callForAlias(Unit &u, const Cx &cx, Tmpl &t, QualType pattern, Tmpl 
   Deducer made_for(u, cx, t.params);
   made_for.is_ordering = true;
   matchEach(made_for, pattern->args, args_of_result(*f));
+  // Whether only the class tells a parameter of the alias: that of L<T> = A<T, int> for A(T, U) -> A<Id<T>, U>.
+  bool is_open = false;
   for (size_t i = 0; i != count; ++i) {
     const TemplateArg &arg = made_for.slots[i].arg;
-    if (params[i].is_pack || d.slots[i].arg.kind != TemplateArg::None || arg.kind == TemplateArg::None)
+    if (params[i].is_pack || d.slots[i].arg.kind != TemplateArg::None)
       continue;
+    if (arg.kind == TemplateArg::None) {
+      is_open |= !u.templates.hasDefault(t, i);
+      continue;
+    }
     if (!arg.isDependent()) {
       d.slots[i].arg = arg;
       continue;
     }
-    if (!(arg == t.own->args[i]))
-      return false;
+    if (!(arg == t.own->args[i])) {
+      is_open = true;
+      continue;
+    }
     if (!u.templates.hasDefault(t, i))
       return true;
+  }
+  if (is_open) {
+    for (size_t i = 0; i != known.size(); ++i) {
+      if (!is_known[i])
+        own.slots[i] = d.slots[count + i];
+      else if (guide.params[i].is_pack || known[i].isDependent())
+        return false;
+      else
+        own.slots[i].arg = known[i];
+    }
+    result = finish(u, cx, own, guide, args);
+    compared = createGuide(u, t, params, *f);
+    return true;
   }
   for (size_t i = 0; i != count; ++i)
     if (!d.isComplete(i) ||
