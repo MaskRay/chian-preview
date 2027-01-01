@@ -1,6 +1,8 @@
 // Each N is an error that clang and gcc have, too.
-// RUN: seq 19 | xargs -I{} sh -c 'lamvil -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --implicit-check-not=accepted
+// RUN: seq 23 | xargs -I{} sh -c 'lamvil -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --implicit-check-not=accepted
+// RUN: seq 30 39 | xargs -I{} sh -c 'lamvil -x c++ -std=c++20 -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --check-prefix=CXX --implicit-check-not=accepted
 // RUN: lamvil -fsyntax-only -fno-clang %s 2>&1 | FileCheck %s --check-prefix=VALID --implicit-check-not=error:
+// RUN: lamvil -x c++ -std=c++17 -fsyntax-only -fno-clang %s 2>&1 | FileCheck %s --check-prefix=VALID --implicit-check-not=error:
 // RUN: printf 'int a;\n/* x\nint b;' > %t.c && not lamvil -fsyntax-only -fno-clang %t.c 2>&1 | FileCheck %s --check-prefix=COMMENT
 // COMMENT: c:2:1: error: unterminated /* comment
 #define STR(x) #x
@@ -76,7 +78,73 @@ int a = CALL(P);
 // CHECK: c:[[@LINE-1]]:13: error: attempt to use a poisoned identifier
 #endif
 #endif
+#elif N == 20
+#if 0x
+// CHECK: c:[[@LINE-1]]:5: error: invalid number in a preprocessor condition
+#endif
+#elif N == 21
+#if 1lul
+// CHECK: c:[[@LINE-1]]:5: error: invalid number in a preprocessor condition
+#endif
+#elif N == 22
+#if 1lL
+// CHECK: c:[[@LINE-1]]:5: error: invalid number in a preprocessor condition
+#endif
+#elif N == 23
+#if 1z
+// CHECK: c:[[@LINE-1]]:5: error: invalid number in a preprocessor condition
+#endif
+#elif N == 30
+#define and
+// CXX: c:[[@LINE-1]]:9: error: expected the name of a macro
+#elif N == 31
+#undef and
+// CXX: c:[[@LINE-1]]:8: error: expected the name of a macro
+#elif N == 32
+#ifdef and
+// CXX: c:[[@LINE-1]]:8: error: expected the name of a macro
+#endif
+#elif N == 33
+#if 0
+#elifdef and
+// CXX: c:[[@LINE-1]]:10: error: expected the name of a macro
+#endif
+#elif N == 34
+#if defined(and)
+// CXX: c:[[@LINE-1]]:13: error: expected the name of a macro
+#endif
+#elif N == 35
+#if or
+// CXX: c:[[@LINE-1]]:5: error: expected a value in a preprocessor condition
+#endif
+#elif N == 36
+#if 'a'_x
+// CXX: c:[[@LINE-1]]:5: error: character constant with a suffix in a preprocessor condition
+#endif
+#elif N == 37
+#if 0x'1
+// CXX: c:[[@LINE-1]]:5: error: invalid number in a preprocessor condition
+#endif
+#elif N == 38
+#if u8'\1' - 2 < 0
+#else
+#error char8_t is unsigned
+// CXX: c:[[@LINE-1]]:1: error: #error char8_t is unsigned
+#endif
+#elif N == 39
+#if 1z == 1 && 1uz == 1
+#error a suffix of C++
+// CXX: c:[[@LINE-1]]:1: error: #error a suffix of C++
+#endif
 #elif !defined(N)
+#if (1 ? 2, 3 : 4) != 3 || 1ull - 2 < 0 || 1LLU - 2 < 0 || 1Lu - 2 < 0
+#error
+#endif
+#ifdef __cplusplus
+#if u8'\1' - 2 > 0 || u8'\xff' > 0
+#error u8 characters are signed in C++17
+#endif
+#endif
 #define BEFORE(a) int OLD = a;
 #pragma GCC poison OLD
 BEFORE(1)
@@ -89,5 +157,5 @@ struct S {
   char c;
   int i;
 };
-_Static_assert(sizeof(struct S) == 8, "");
+int is_8[sizeof(struct S) == 8 ? 1 : -1];
 #endif

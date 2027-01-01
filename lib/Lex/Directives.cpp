@@ -40,14 +40,11 @@ void Preprocessor::directive(const Token &hash) {
   auto macro_name = [&]() __attribute__((always_inline)) {
     Token n;
     lexer->lex(n);
-    if (n.is(Tok::Identifier)) {
-      checkPoison(n);
-      if (record && n.ident->macro)
-        noteUse(*n.ident, n.loc);
-      return n.ident;
-    }
-    fail(n.loc, "expected the name of a macro");
-    return id_defined;
+    if (!checkMacroName(n))
+      return id_defined;
+    if (record && n.ident->macro)
+      noteUse(*n.ident, n.loc);
+    return n.ident;
   };
   if (options.is_preprocessed && (name == "define" || name == "undef")) {
     // clang -dD writes these, whose macros are expanded already.
@@ -150,9 +147,10 @@ void Preprocessor::recordDefinition(const Identifier &name, const Macro &m, Sour
 void Preprocessor::define() {
   Token name;
   lexer->lex(name);
-  if (!name.is(Tok::Identifier) || name.ident == id_defined)
-    return fail(name.loc, "expected the name of a macro");
-  checkPoison(name);
+  if (!checkMacroName(name))
+    return;
+  if (name.ident == id_defined)
+    return fail(name.loc, "'defined' cannot be used as a macro name");
   Macro *m = arena.create<Macro>();
   m->is_function = *lexer->pos == '(';
   m->text = lexer->pos;
@@ -372,7 +370,7 @@ void Preprocessor::skipGroups(SourceLoc from) {
         } else {
           Token t;
           lexer->lex(t);
-          value = t.is(Tok::Identifier) && bool(t.ident->macro) == (name == "elifdef");
+          value = checkMacroName(t) && bool(t.ident->macro) == (name == "elifdef");
           if (record && t.is(Tok::Identifier) && t.ident->macro)
             noteUse(*t.ident, t.loc);
         }
@@ -436,12 +434,21 @@ static unsigned precedence(Tok k) {
   }
 }
 
+// Begins behind `t`, with the operands of commas, and ends at the token that closes it.
+Preprocessor::Value Preprocessor::enclosed(Token &t, bool is_evaluated) {
+  Value v;
+  do {
+    nextExpanded(t);
+    v = conditional(t, is_evaluated);
+  } while (t.is(Tok::Comma));
+  return v;
+}
+
 Preprocessor::Value Preprocessor::conditional(Token &t, bool is_evaluated) {
   Value c = binary(t, 1, is_evaluated);
   if (!t.is(Tok::Question))
     return c;
-  nextExpanded(t);
-  Value a = conditional(t, is_evaluated && c.bits);
+  Value a = enclosed(t, is_evaluated && c.bits);
   if (!t.is(Tok::Colon)) {
     fail(t.loc, "expected ':'");
     return {};
@@ -551,21 +558,25 @@ Preprocessor::Value Preprocessor::number(const Token &t) {
   bool overflows = false;
   for (; i != s.size(); ++i) {
     char c = s[i];
-    if (c == '\'')
+    if (c == '\'') {
+      // 0x'1
+      overflows |= i == 2 && (base == 16 || base == 2);
       continue;
+    }
     unsigned d = c >= '0' && c <= '9' ? c - '0' : isxdigit(uint8_t(c)) ? (c | 32) - 'a' + 10 : 99;
     if (d >= base)
       break;
     overflows |= __builtin_mul_overflow(value, uint64_t(base), &value) || __builtin_add_overflow(value, d, &value);
   }
-  bool is_unsigned = int64_t(value) < 0;
-  for (; i != s.size(); ++i) {
-    char c = s[i] | 32;
-    is_unsigned |= c == 'u';
-    if (c != 'u' && c != 'l' && c != 'z')
-      overflows = true;
-  }
-  if (overflows)
+  // u before or after l, ll or z
+  std::string_view suffix = s.substr(i);
+  const bool has_u = suffix.find_first_of("uU") != suffix.npos;
+  if (has_u)
+    suffix = (suffix[0] | 32) == 'u' ? suffix.substr(1) : suffix.substr(0, suffix.size() - 1);
+  const bool is_unsigned = int64_t(value) < 0 || has_u;
+  const bool is_valid = suffix.empty() || suffix == "l" || suffix == "L" || suffix == "ll" || suffix == "LL" ||
+                        (options.lang.isCXX() && (suffix == "z" || suffix == "Z"));
+  if (overflows || !is_valid || (i == 2 && (base == 16 || base == 2)))
     fail(t.loc, "invalid number in a preprocessor condition");
   return {value, is_unsigned};
 }
@@ -581,15 +592,20 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
     const TextLiteral c = decodeCharacter(textOf(t));
     if (c.error)
       fail(t.loc, c.error);
-    v = {uint64_t(characterValue(c, options.unsigned_char)),
-         c.encoding == Encoding::UTF16 || c.encoding == Encoding::UTF32};
+    if (!c.suffix.empty())
+      fail(t.loc, "character constant with a suffix in a preprocessor condition");
+    // 'ab' is an int. u8'a' is a char in C++17, but not in C23 and C++20.
+    const bool is_char = c.encoding == Encoding::None ? c.units.size() == 1
+                                                      : c.encoding == Encoding::UTF8 && options.lang.isCXX() &&
+                                                            options.lang.standard < LangOptions::CXX20;
+    uint64_t value = characterValue(c, options.unsigned_char);
+    if (is_char && !options.unsigned_char)
+      value = int8_t(value);
+    v = {value, is_char ? options.unsigned_char : c.encoding != Encoding::None && c.encoding != Encoding::Wide};
     break;
   }
   case Tok::LParen:
-    do {
-      nextExpanded(t);
-      v = conditional(t, is_evaluated);
-    } while (t.is(Tok::Comma));
+    v = enclosed(t, is_evaluated);
     if (!t.is(Tok::RParen))
       fail(t.loc, "expected ')' in a preprocessor condition");
     break;
@@ -611,7 +627,8 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
     v = {1};
     break;
   default:
-    if (!t.is(Tok::Identifier)) {
+    // In C++ "and" and its like are operators.
+    if (!t.is(Tok::Identifier) || isPunctuator(kind)) {
       fail(t.loc, "expected a value in a preprocessor condition");
       return {};
     }
@@ -622,11 +639,8 @@ Preprocessor::Value Preprocessor::unary(Token &t, bool is_evaluated) {
       bool is_open = t.is(Tok::LParen);
       if (is_open)
         next(t);
-      if (!t.is(Tok::Identifier)) {
-        fail(t.loc, "expected the name of a macro");
+      if (!checkMacroName(t))
         return {};
-      }
-      checkPoison(t);
       v = {t.ident->macro != nullptr};
       if (record && t.ident->macro)
         noteUse(*t.ident, t.loc);

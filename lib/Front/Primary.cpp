@@ -152,7 +152,7 @@ NodeId Expressions::number(const Cx &cx, const ExprTree &e, SourceLoc loc) {
       num_long = end + 1 != text.size() && text[end + 1] == text[end] ? (++end, 2) : 1;
     else if ((c == 'i' || c == 'j') && !is_imaginary)
       is_imaginary = true;
-    else if (c == 'z' && !num_long && (u.options.lang.isCXX() || u.since(LangOptions::C23)))
+    else if (c == 'z' && !num_long && u.options.lang.isCXX())
       num_long = 1;
     else
       return invalid();

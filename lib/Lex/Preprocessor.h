@@ -206,6 +206,7 @@ private:
     bool is_unsigned = false;
   };
   bool condition();
+  Value enclosed(Token &t, bool is_evaluated);
   Value conditional(Token &t, bool is_evaluated);
   Value binary(Token &t, unsigned min_precedence, bool is_evaluated);
   Value unary(Token &t, bool is_evaluated);
@@ -222,6 +223,14 @@ private:
   void checkPoison(const Token &name) {
     if (name.ident->macro == &poisoned) [[unlikely]]
       fail(name.loc, "attempt to use a poisoned identifier");
+  }
+  // Reports what cannot be the name of a macro and returns false.
+  [[gnu::always_inline]] bool checkMacroName(const Token &name) {
+    // In C++ "and" and its like are operators.
+    if (!name.is(Tok::Identifier) || isPunctuator(name.ident->kind)) [[unlikely]]
+      return fail(name.loc, "expected the name of a macro"), false;
+    checkPoison(name);
+    return true;
   }
   bool collectArguments(Macro &m, const Token &name, Arguments &args);
   void preexpand(const Tokens &arg, Tokens &out);
