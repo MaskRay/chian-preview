@@ -236,6 +236,8 @@ A64OP(SSHRvi, unaryImm(VR128), 0x4f000400, InPlace)
 A64OP(USHRvi, unaryImm(VR128), 0x6f000400, InPlace)
 A64OP(SSRAvi, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0x4f001400, Tied)
 A64OP(USRAvi, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0x6f001400, Tied)
+A64OP(SRIvi, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0x6f004400, Tied)
+A64OP(SLIvi, withResult().read(VR128).read(VR128).imm().write(VR128, 0, 0), 0x6f005400, Tied)
 // The low half of the source extended, and the high one.
 A64OP(SSHLLvi, unaryImm(VR128), 0x0f00a400, InPlace)
 A64OP(SSHLL2vi, unaryImm(VR128), 0x4f00a400, InPlace)

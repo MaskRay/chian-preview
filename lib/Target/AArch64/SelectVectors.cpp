@@ -74,6 +74,39 @@ bool AArch64InstructionSelector::selectBitSelect(OpId op) {
   return false;
 }
 
+// y << 25 | x >> 7 and (y & 0xfe000000) | x >> 7 => SRI, and with the shifts reversed => SLI
+bool AArch64InstructionSelector::selectShiftInsert(OpId op) {
+  const unsigned bits = 8 * elementSize(op);
+  const uint64_t all = ~0ull >> (64 - bits);
+  for (uint32_t i = 0; i != 2; ++i) {
+    const OpId shifted = f->operand(op, !i), other = f->operand(op, i);
+    const bool is_left = folds(shifted, Opcode::Shl);
+    if (!is_left && !folds(shifted, Opcode::LShr))
+      continue;
+    const std::optional<uint64_t> n = splatInt(f->operand(shifted, 1));
+    if (!n || !*n || *n >= bits)
+      continue;
+    // The instruction keeps the bits that the shift fills with zeros.
+    const uint64_t kept = is_left ? ~(all << *n) & all : ~(all >> *n) & all;
+    const Opcode opc = (*f)[other].opc;
+    OpId into = other;
+    if (opc == Opcode::And && splatInt(f->operand(other, 1)) == kept) {
+      into = f->operand(other, 0);
+    } else if (opc == (is_left ? Opcode::LShr : Opcode::Shl)) {
+      const std::optional<uint64_t> k = splatInt(f->operand(other, 1));
+      if (!k || *k >= bits || *k + *n < bits)
+        continue;
+    } else {
+      continue;
+    }
+    emit(is_left ? MOpcode::SLIvi : MOpcode::SRIvi,
+         {definition(result(op)), use(reg(into)), use(reg(f->operand(shifted, 0))),
+          imm((is_left ? bits + *n : 2 * bits - *n) << 16)});
+    return true;
+  }
+  return false;
+}
+
 void AArch64InstructionSelector::selectVectorShift(OpId op) {
   const Opcode opc = (*f)[op].opc;
   const OpId by = f->operand(op, 1);
@@ -174,7 +207,7 @@ void AArch64InstructionSelector::selectVectorBinary(OpId op) {
     return selectPacked(op, at(MOpcode::SUBv16i8, n), l, r);
   case Opcode::And:
   case Opcode::Or:
-    if (opc == Opcode::Or && selectBitSelect(op))
+    if (opc == Opcode::Or && (selectBitSelect(op) || selectShiftInsert(op)))
       return;
     if (is_not(l))
       std::swap(l, r);

@@ -150,6 +150,7 @@ private:
   void selectPacked(OpId op, MOpcode opc, OpId l, OpId r);
   void selectVectorBinary(OpId op);
   bool selectBitSelect(OpId op);
+  bool selectShiftInsert(OpId op);
   void selectVectorShift(OpId op);
   void selectVectorProduct(OpId op);
   void selectVectorCompare(OpId op, MReg to);

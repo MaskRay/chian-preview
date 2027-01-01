@@ -11,6 +11,14 @@ typedef unsigned long u64x2 __attribute__((vector_size(16)));
 typedef short i16x4 __attribute__((vector_size(8)));
 typedef unsigned u32x2 __attribute__((vector_size(8)));
 typedef float f32x2 __attribute__((vector_size(8)));
+// CHECK-LABEL: _rotate7:
+// CHECK-NEXT:  ushr.4s v1, v0, #0x7
+// CHECK-NEXT:  sli.4s v1, v0, #0x19
+u32x4 rotate7(u32x4 x) { return x >> 7 | x << 25; }
+// CHECK-LABEL: _insert_shifted:
+// CHECK-NEXT:  sli.8h v0, v1, #0x4
+// CHECK-NEXT:  ret
+u16x8 insert_shifted(u16x8 a, u16x8 b) { return (a & 15) | b << 4; }
 // CHECK-LABEL: _rotate8:
 // CHECK:       tbl.16b
 // CHECK-NEXT:  ret
