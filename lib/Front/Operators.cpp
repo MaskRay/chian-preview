@@ -1748,8 +1748,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     }
   }
   // One side may become the other one, by a conversion that a class has or by qualifiers.
-  bool is_converted = u.overloading.isSame(ta, tb);
-  if (!is_converted && (ta->isRecord() || tb->isRecord())) {
+  if (!u.overloading.isSame(ta, tb) && (ta->isRecord() || tb->isRecord())) {
     bool is_ambiguous = false;
     auto is_usable = [&](const Conversion &k) {
       is_ambiguous |= k && k.is_ambiguous;
@@ -1773,19 +1772,17 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
                               u.overloading.isReferenceCompatible(y.type, k.function->type.element().element())))
           return reference;
       }
-      const QualType value =
-          y.type->isArray() || y.type->isFunction() ? cx.typeOf(u.nodes.rvalue(cx, to)) : y.type.unqualified();
+      const QualType value = y.type->isArray() || y.type->isFunction() ? cx.typeOf(u.nodes.rvalue(cx, to))
+                             : y.type->isRecord()                      ? y.type
+                                                                       : y.type.unqualified();
       if (x.type->isRecord() && y.type->isRecord() &&
           (x.type->record == y.type->record || u.overloading.isBaseOf(y.type, x.type) ||
            u.overloading.isBaseOf(x.type, y.type))) {
-        if ((x.type->record == y.type->record || u.overloading.isBaseOf(y.type, x.type)) &&
-            !(x.type.quals() & ~y.type.quals())) {
-          // The copy constructor can be explicit or deleted.
-          Attempt attempt(cx);
-          if (u.init.convertCopy(attempt.cx, y.type, from, "converting to", loc) != Bad)
-            return y.type;
-        }
-        return {};
+        // [expr.cond]/4.3: there is a conversion even if the copy constructor is explicit or deleted. That is an error.
+        const bool is_base = u.overloading.isBaseOf(y.type, x.type);
+        if ((x.type->record == y.type->record || is_base) && !(x.type.quals() & ~y.type.quals()))
+          return y.type;
+        return is_base ? y.type.unqualified().with(x.type.quals()) : QualType();
       }
       const Conversion k = u.overloading.conversionTo(cx, from, value);
       return is_usable(k) ? value : QualType();
@@ -1798,7 +1795,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     if (ab && ba && !u.overloading.isSameUnqualified(ta, tb))
       return cx.fail(loc, "conditional expression is ambiguous; '" + u.print(ta) + "' can be converted to '" +
                               u.print(tb) + "' and vice versa");
-    if ((is_converted = ab || ba)) {
+    if (ab || ba) {
       NodeId &value = ab ? a : b;
       const QualType to = ab ? ab : ba;
       // An xvalue that is only converted to a more qualified type stays an xvalue, as in clang.
@@ -1818,7 +1815,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
     return finish(ta, category(a));
   // Bit-fields and arrays of one type.
   if (ta->isRecord() || tb->isRecord()) {
-    if (!is_converted) {
+    if (!u.overloading.isSame(ta, tb)) {
       if (u.overloading.convertConditional(cx, a, b, loc))
         return conditionalCXX(cx, c, a, b, loc);
       if (cx.failed())
