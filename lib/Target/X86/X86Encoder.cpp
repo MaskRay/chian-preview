@@ -16,20 +16,6 @@ static uint8_t *writeImm(uint8_t *p, int64_t imm, unsigned size) {
   return p + size;
 }
 
-bool hasByteSize(X86Form f) {
-  switch (f) {
-  case X86Form::RM:
-  case X86Form::MR:
-  case X86Form::M:
-  case X86Form::MCL:
-  case X86Form::MI:
-  case X86Form::MI8:
-    return true;
-  default:
-    return false;
-  }
-}
-
 // Whether `size`, where it is 8, needs REX.W.
 static bool usesRexW(X86Form f) {
   switch (f) {

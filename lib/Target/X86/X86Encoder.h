@@ -55,7 +55,19 @@ enum class X86Form : uint8_t {
   NONE
 };
 // Whether the lowest bit of the opcode is clear for 8 bits.
-bool hasByteSize(X86Form f);
+constexpr bool hasByteSize(X86Form f) {
+  switch (f) {
+  case X86Form::RM:
+  case X86Form::MR:
+  case X86Form::M:
+  case X86Form::MCL:
+  case X86Form::MI:
+  case X86Form::MI8:
+    return true;
+  default:
+    return false;
+  }
+}
 struct X86Inst {
   X86Form form;
   uint8_t prefix, map, byte, ext;

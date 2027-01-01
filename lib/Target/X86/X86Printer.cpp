@@ -3,6 +3,7 @@
 #include "Support/Containers.h"
 #include "Target/X86/X86Encoder.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 
@@ -16,6 +17,32 @@ constexpr Row rows[] = {
 #define INST(Name, Text, Form, Prefix, Map, Byte, Ext) {Text, {X86Form::Form, Prefix, Map, Byte, Ext}},
 #include "Target/X86/X86Insts.def"
 };
+
+constexpr unsigned num_keys = 4 * 256;
+// The numbers of the rows for map << 8 | opcode: those in `list` from begin[key] to begin[key + 1], in their order.
+struct RowIndex {
+  uint16_t begin[num_keys + 1] = {};
+  uint16_t list[2 * std::size(rows)] = {};
+};
+constexpr RowIndex row_index = [] {
+  RowIndex index;
+  auto for_each_key = [](auto use) {
+    for (unsigned n = 0; n != std::size(rows); ++n) {
+      const X86Inst &i = rows[n].inst;
+      const unsigned key = i.map << 8 | i.byte;
+      use(key, n);
+      if (hasByteSize(i.form) && key & 1)
+        use(key - 1, n);
+    }
+  };
+  for_each_key([&](unsigned key, unsigned) { ++index.begin[key + 1]; });
+  for (unsigned key = 0; key != num_keys; ++key)
+    index.begin[key + 1] += index.begin[key];
+  uint16_t end[num_keys] = {};
+  std::copy_n(index.begin, num_keys, end);
+  for_each_key([&](unsigned key, unsigned n) { index.list[end[key]++] = n; });
+  return index;
+}();
 
 constexpr std::string_view alu_names[] = {"add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"};
 constexpr std::string_view conditions[] = {"o", "no", "b", "ae", "e", "ne", "be", "a",
@@ -588,12 +615,12 @@ bool Printer::printRow(const Row &row) {
 bool Printer::printFromTable(uint8_t map, uint8_t opcode) {
   const uint8_t modrm = at < bytes.size() ? bytes[at] : 0;
   const Row *found = nullptr;
-  for (const Row &row : rows) {
+  const unsigned key = map << 8 | opcode;
+  for (unsigned n = row_index.begin[key]; n != row_index.begin[key + 1]; ++n) {
+    const Row &row = rows[row_index.list[n]];
     const X86Inst &i = row.inst;
     using F = X86Form;
     const F f = i.form;
-    if (i.map != map || (i.byte != opcode && !(hasByteSize(f) && (i.byte & ~1) == opcode)))
-      continue;
     // Prefixes that choose the instruction.
     if (i.prefix == 0x48 ? !(rex & 8) : i.prefix == 0x66 ? !has_66 : i.prefix && i.prefix != repeat)
       continue;
