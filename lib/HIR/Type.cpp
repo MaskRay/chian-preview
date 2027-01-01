@@ -17,7 +17,7 @@ constexpr uint8_t builtin_sizes[] = {
 static_assert(std::size(builtin_sizes) == unsigned(TypeKind::Dependent) + 1);
 } // namespace
 
-TypeTable::TypeTable(Arena &arena, const Triple &target)
+TypeTable::TypeTable(Arena &arena, const Triple &target, bool is_char_unsigned)
     : arena(arena), max_vector_align(target.isAArch64() ? 16 : UINT32_MAX) {
   table.assign(1024, nullptr);
   for (unsigned i = 0; i != std::size(builtins); ++i) {
@@ -25,6 +25,7 @@ TypeTable::TypeTable(Arena &arena, const Triple &target)
     builtins[i].canonical = &builtins[i];
   }
   builtins[unsigned(TypeKind::Dependent)].is_dependent = true;
+  builtins[unsigned(TypeKind::Char)].is_unsigned = is_char_unsigned;
   if (target.isMacOS())
     builtins[unsigned(TypeKind::LongDouble)].kind = TypeKind::LongDouble64;
 }
@@ -631,6 +632,7 @@ unsigned widthOf(QualType t) { return t->isBool() ? 1 : t->isEnum() ? widthOf(un
 bool isSigned(QualType t) {
   switch (t->kind) {
   case TypeKind::Char:
+    return !t->is_unsigned;
   case TypeKind::SChar:
   case TypeKind::Short:
   case TypeKind::Int:

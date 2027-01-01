@@ -189,8 +189,6 @@ NodeId Expressions::character(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     return cx.fail(loc, literal.error);
   const bool is_plain = literal.encoding == lamvil::Encoding::None;
   TypeKind kind = is_plain && literal.units.size() > 1 ? TypeKind::Int : u.nodes.characterType(literal.encoding, true);
-  if (kind == TypeKind::Char && u.options.unsigned_char)
-    kind = TypeKind::UChar;
   const NodeId c = u.nodes.constant(cx, characterValue(literal), u.types.get(kind), loc);
   return literal.suffix.empty() ? c : literalOperator(cx, e, literal.suffix, {&c, 1}, loc);
 }
@@ -309,8 +307,7 @@ NodeId Expressions::literalOperator(const Cx &cx, const ExprTree &e, std::string
     erase_if(found, [&](Decl *d) {
       const Function *f = d->kind == DeclKind::Function ? u.overloading.signatureOf(*d) : nullptr;
       const QualType p = f && !f->type->params.empty() ? f->type->params[0] : QualType();
-      return p && !u.overloading.isSame(p.unqualified(), character) &&
-             !(p->kind == TypeKind::Char && character->kind == TypeKind::UChar);
+      return p && !u.overloading.isSame(p.unqualified(), character);
     });
   if (found.empty())
     return cx.follow(loc, "no matching literal operator for a literal with the suffix '" + std::string(suffix) + "'",

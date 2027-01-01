@@ -193,6 +193,8 @@ struct Type {
   bool is_unbounded = false, is_variable = false;
   // Vector: that of OpenCL (ext_vector_type), with names for its elements and conversions from numbers.
   bool is_ext = false;
+  // Char: it is unsigned, as with -funsigned-char. It is a type apart from "unsigned char" either way.
+  bool is_unsigned = false;
   // Vector: a type of its own for arm_neon.h.
   NeonKind neon = NeonKind::None;
   // Attributed: accesses may alias those of any type.
@@ -292,7 +294,7 @@ public:
   // compatible.
   std::function<bool(QualType, QualType)> is_same_tag;
 
-  TypeTable(Arena &arena, const Triple &target);
+  TypeTable(Arena &arena, const Triple &target, bool is_char_unsigned);
 
   QualType get(TypeKind builtin) const { return &builtins[unsigned(builtin)]; }
   // Returns the placeholder type `kind` with a concept in front: C<int> auto.

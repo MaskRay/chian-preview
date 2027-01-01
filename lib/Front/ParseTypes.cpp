@@ -891,8 +891,6 @@ bool Parser::parseSpecifiers(Specifiers &s, bool is_type_only, bool may_lack_typ
       break;
     case Tok::CharType:
       kind = is_signed ? TypeKind::SChar : is_unsigned ? TypeKind::UChar : TypeKind::Char;
-      if (u.options.unsigned_char && kind == TypeKind::Char)
-        kind = TypeKind::UChar;
       break;
     case Tok::Int128:
       kind = is_unsigned ? TypeKind::UInt128 : TypeKind::Int128;

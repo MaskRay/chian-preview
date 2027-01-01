@@ -75,7 +75,7 @@ Attempt::~Attempt() {
 Unit::Unit(const ParserOptions &options, Diagnostics &diags, Arena &arena, IdentifierTable &identifiers,
            const OwnedVec<Token> &tokens, Client &client, TranslationUnit &unit)
     : options(options), diags(diags), arena(arena), identifiers(identifiers), client(client), tokens(tokens),
-      types(arena, options.target), unit(unit), loud(this), global{Scope::Namespace} {
+      types(arena, options.target, options.unsigned_char), unit(unit), loud(this), global{Scope::Namespace} {
   types.has_noexcept_types = since(LangOptions::CXX17);
   if (!options.lang.isCXX() && since(LangOptions::C23))
     types.is_same_tag = [this](QualType a, QualType b) { return decls.isSameTag(a, b, /*is_anonymous=*/false); };
