@@ -113,3 +113,17 @@ static_assert(Comparable<int, UsingWithout> && Comparable<int, UsingHidden>);
 static_assert(!Comparable<int, Using> && !Comparable<int, UsingEqual> && !Comparable<int, UsingNotEqual>);
 #endif
 } // namespace corresponding_in_derived_class
+
+// For the ranking, a function that a using-declaration names is a member of the derived class, also if it is rewritten.
+namespace named_and_rewritten {
+struct A {
+  bool operator==(A) const;
+  operator int() const;
+};
+struct B : virtual A {
+  using A::operator==;
+  B(int);
+};
+template <class T, class U> concept Different = requires(T t, U u) { t != u; };
+static_assert(!Different<B &, B> && !Different<B &, const B &>);
+} // namespace named_and_rewritten

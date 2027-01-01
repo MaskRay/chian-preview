@@ -23,11 +23,24 @@ struct G : F {
   using F::operator==;
 };
 bool operator==(const F &, const F &) { printf("other "); return true; }
+struct H {
+  int key;
+  template <class T> bool operator==(const T &o) const { printf("%d==%d ", key, o.key); return key == o.key; }
+};
+struct I : H {
+  int key;
+  using H::operator==;
+};
 void test() {
   D d;
   E e;
   G g;
   printf("%d %d %d\n", d <= d, e <=> e, g == g);
+  // Neither != takes the reversed form.
+  const I i{{3}, 0};
+  const H h{0};
+  printf("%d\n", i != h);
+  printf("%d\n", h != i);
 }
 } // namespace named_members
 

@@ -2090,6 +2090,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
     operands.push_back(u.nodes.literal(cx, 0, u.types.intType(), loc));
   SmallVector<Candidate> candidates;
   const std::span<const NodeId> all(operands);
+  // Reads `named_in`, which each call of collectOperators sets for its members.
   auto add_members = [&](std::span<Decl *const> list, NodeId object, std::span<const NodeId> values) {
     const size_t first = candidates.size();
     addCandidates(cx, list, object, values, {}, false, candidates);
@@ -2126,7 +2127,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       size_t first = candidates.size();
       if (base != op) {
         m.clear(), o.clear();
-        collectOperators(cx, base, args[0], args, false, m, o);
+        named_in = collectOperators(cx, base, args[0], args, false, m, o);
         if (base == Tok::EqualEqual)
           erase_if(m, [&](Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_deleted; });
         add_members(m, args[0], all.subspan(1));
@@ -2135,7 +2136,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       for (size_t i = first; i != candidates.size(); ++i)
         candidates[i].is_rewritten = true;
       first = candidates.size();
-      collectOperators(cx, base, args[1], reversed, false, rm, ro);
+      named_in = collectOperators(cx, base, args[1], reversed, false, rm, ro);
       if (base == Tok::EqualEqual) {
         // An == with a corresponding != is not reversed.
         for (SmallVector<Decl *> *found : {&rm, &ro})
