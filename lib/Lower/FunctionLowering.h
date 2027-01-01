@@ -342,6 +342,7 @@ class FunctionLowering {
   OpId comparison(const Node &n);
   OpId vectorComparison(const Node &n);
   // The masks are elements of the type, too.
+  OpId lesserOrGreater(bool is_min, OpId a, OpId b);
   OpId compareFloatVectors(unsigned predicate, OpId a, OpId b, QualType type);
   OpId negate(OpId v, QualType type);
   OpId makeVector(QualType type, const std::function<OpId(uint64_t)> &element);

@@ -99,6 +99,11 @@ static unsigned floatPredicateOf(Builtin id) {
   }
 }
 
+// As MINSS and MAXSS do, returns `b` if one of them is a NaN or both are zeros.
+OpId FunctionLowering::lesserOrGreater(bool is_min, OpId a, OpId b) {
+  return select(compareFloat(is_min ? OLT : OGT, a, b, /*is_signaling=*/true), a, b);
+}
+
 // Element i is element index(i) of the vectors `a` and `b` of type `from`, and undefined for ~0.
 OpId FunctionLowering::shuffle(OpId a, OpId b, QualType from, QualType to,
                                const std::function<uint32_t(uint64_t)> &index) {
@@ -949,6 +954,35 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::__builtin_ia32_cmpordps:
   case Builtin::__builtin_ia32_cmpordpd:
     return compareFloatVectors(floatPredicateOf(id), arg(0), arg(1), type_of(0));
+  case Builtin::__builtin_ia32_minps:
+  case Builtin::__builtin_ia32_minpd:
+  case Builtin::__builtin_ia32_maxps:
+  case Builtin::__builtin_ia32_maxpd: {
+    const bool is_min = id == Builtin::__builtin_ia32_minps || id == Builtin::__builtin_ia32_minpd;
+    const OpId a = arg(0), b = arg(1);
+    if (vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        const OpId x = vectorPart(a, n.type, 0), y = vectorPart(b, n.type, 0);
+        const OpId c = append(Opcode::FCmp, l.maskType(n.type->count), (is_min ? OLT : OGT) << PredShift, {x, y});
+        return select(c, x, y);
+      });
+    return makeVector(n.type, [&](uint64_t i) {
+      return lesserOrGreater(is_min, vectorElement(a, n.type, i), vectorElement(b, n.type, i));
+    });
+  }
+  case Builtin::__builtin_ia32_minss:
+  case Builtin::__builtin_ia32_minsd:
+  case Builtin::__builtin_ia32_maxss:
+  case Builtin::__builtin_ia32_maxsd: {
+    const bool is_min = id == Builtin::__builtin_ia32_minss || id == Builtin::__builtin_ia32_minsd;
+    const OpId a = arg(0), b = arg(1);
+    const OpId first = lesserOrGreater(is_min, vectorElement(a, n.type, 0), vectorElement(b, n.type, 0));
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        return append(Opcode::InsertElement, *part, 0, {vectorPart(a, n.type, 0), first, longInteger(0)});
+      });
+    return makeVector(n.type, [&](uint64_t i) { return i ? vectorElement(a, n.type, i) : first; });
+  }
   case Builtin::__builtin_ia32_pmovmskb128:
   case Builtin::__builtin_ia32_movmskps:
   case Builtin::__builtin_ia32_movmskpd: {
