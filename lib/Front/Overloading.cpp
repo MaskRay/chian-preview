@@ -514,7 +514,8 @@ bool Overloading::isReferenceRelated(QualType to, QualType from) {
 bool Overloading::isReferenceCompatible(QualType to, QualType from) {
   if (to->canonical != from->canonical && isSimilar(to, from))
     return addsQualifiers(from, to);
-  return isReferenceRelated(to, from) && !(topQuals(from) & ~topQuals(to));
+  return isReferenceRelated(to, from) && !(topQuals(from) & ~topQuals(to)) &&
+         (!(from.quals() & QualType::Restrict) || to.quals() & QualType::Restrict);
 }
 
 // Returns whether the implicit object parameters have the same type: `C &` without a ref-qualifier and with "&".
@@ -1941,6 +1942,13 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
   auto changed = [&](QualType x) {
     return cx.typeOf(args[0])->isRecord() ? u.types.referenceTo(x, /*is_rvalue=*/false) : x;
   };
+  // A conversion function can also give a reference to a restrict pointer: int *__restrict &.
+  auto add_pointer_operator = [&](QualType p[]) {
+    if (add_candidate({p, args.size()}) || !p[0]->isReference() || !p[0].element()->isPointer())
+      return;
+    p[0] = u.types.referenceTo(p[0].element().with(QualType::Restrict), /*is_rvalue=*/false);
+    add_candidate({p, args.size()});
+  };
   if (op == Tok::Equal && cx.typeOf(args[0])->isRecord())
     return;
   // Whether there is such an operator for one operand of the type.
@@ -1954,8 +1962,8 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
   if (args.size() == 1) {
     for (QualType x : a)
       if (!x->isRecord() && !(x->isEnum() && x->enumeration->is_scoped) && has_unary(x)) {
-        const QualType p[] = {op == Tok::PlusPlus || op == Tok::MinusMinus ? changed(x) : promoted(x)};
-        add_candidate(p);
+        QualType p[] = {op == Tok::PlusPlus || op == Tok::MinusMinus ? changed(x) : promoted(x)};
+        add_pointer_operator(p);
       }
     return;
   }
@@ -2028,13 +2036,13 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
             if (given && !(given->isReference() ? given.element() : given)->isInteger())
               continue;
           }
-          const QualType p[] = {px              ? (is_assignment ? changed(x) : x)
-                                : is_comparison ? y
-                                                : index,
-                                py              ? y
-                                : is_comparison ? x
-                                                : index};
-          add_candidate(p);
+          QualType p[] = {px              ? (is_assignment ? changed(x) : x)
+                          : is_comparison ? y
+                                          : index,
+                          py              ? y
+                          : is_comparison ? x
+                                          : index};
+          add_pointer_operator(p);
         }
       } else if (op != Tok::LBracket && (x->isVector() || y->isVector())) {
         const QualType p[] = {x, y};

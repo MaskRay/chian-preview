@@ -530,3 +530,23 @@ struct PaddedMixed { int n; char c; private: int m : 3; };
 struct DerivedMixed : PaddedMixed { char t; };
 static_assert(sizeof(PaddedMixed) == 8 && sizeof(DerivedMixed) == 8 && __builtin_offsetof(DerivedMixed, t) == 6);
 } // namespace unnamed_bit_fields
+
+// [dcl.init.ref]: a reference to an object that is restrict has to be one to a restrict type.
+namespace restrict_references {
+int *p;
+int *__restrict rp;
+int *__restrict &a = p;
+int *const &b = rp; // expected-error {{'int *const'}}
+int *&&c = rp;      // expected-error {{'int *'}}
+int *const &d = static_cast<int *>(rp);
+void take(int *&);
+int take(...);
+int e = take(rp);
+template <class T> int deduce(T *const &);
+template <class T> char *deduce(T &);
+char *f = deduce(rp);
+struct ToRestrict {
+  operator int *__restrict &();
+} g;
+int *h = ++g, *i = g += 1;
+} // namespace restrict_references
