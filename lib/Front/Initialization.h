@@ -100,6 +100,8 @@ struct Overloading : Part {
   std::string explain(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                       std::span<const TemplateArg> explicit_args, bool with_explicit, bool is_address,
                       bool is_ambiguous);
+  std::string explainTie(const Cx &cx, std::span<const Candidate> candidates, std::string_view op = {},
+                         SourceLoc loc = {});
   // Null after an error. `constructed`: the class if these are constructors.
   Function *resolve(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
                     std::span<const TemplateArg> explicit_args, bool with_explicit, std::string_view name,
