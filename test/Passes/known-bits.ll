@@ -692,3 +692,43 @@ define void @compare_shifts(i32 %0, ptr %1) {
   store volatile i1 %c6, ptr %1
   ret void
 }
+
+; No bit of the mask can be set.
+; CHECK-LABEL: @empty_mask(
+; CHECK-NEXT:    ret i64 0
+define i64 @empty_mask(i1 %0) {
+  %a = select i1 %0, i32 4, i32 1
+  %b = or i32 %a, 256
+  %c = sext i32 %b to i64
+  %d = and i64 %c, 98304
+  ret i64 %d
+}
+
+; CHECK-LABEL: @bits_of_constants(
+; CHECK-NEXT:    store volatile i64 49, ptr %0
+; CHECK-NEXT:    store volatile i16 16, ptr %0
+; CHECK-NEXT:    store volatile i32 5, ptr %0
+; CHECK-NEXT:    store volatile i32 8, ptr %0
+; CHECK-NEXT:    store volatile i16 13330, ptr %0
+; CHECK-NEXT:    store volatile i64 -1167088121787636991, ptr %0
+define void @bits_of_constants(ptr %0) {
+  %a = call i64 @llvm.ctlz.i64(i64 32767, i1 true)
+  store volatile i64 %a, ptr %0
+  %b = call i16 @llvm.ctlz.i16(i16 0, i1 false)
+  store volatile i16 %b, ptr %0
+  %c = call i32 @llvm.cttz.i32(i32 -32, i1 true)
+  store volatile i32 %c, ptr %0
+  %d = call i32 @llvm.ctpop.i32(i32 -16777216)
+  store volatile i32 %d, ptr %0
+  %e = call i16 @llvm.bswap.i16(i16 4660)
+  store volatile i16 %e, ptr %0
+  %f = call i64 @llvm.bswap.i64(i64 81985529216486895)
+  store volatile i64 %f, ptr %0
+  ret void
+}
+declare i64 @llvm.ctlz.i64(i64, i1)
+declare i16 @llvm.ctlz.i16(i16, i1)
+declare i32 @llvm.cttz.i32(i32, i1)
+declare i32 @llvm.ctpop.i32(i32)
+declare i16 @llvm.bswap.i16(i16)
+declare i64 @llvm.bswap.i64(i64)

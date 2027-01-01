@@ -126,6 +126,22 @@ static std::optional<uint64_t> objectSize(const Func &f, const ModuleInfo &m, Op
   }
 }
 
+// The result of an intrinsic that looks at the bits of the constant `v`.
+static std::optional<uint64_t> bitsOfCall(Intrinsic kind, uint64_t v, unsigned bits) {
+  switch (kind) {
+  case Intrinsic::Ctlz:
+    return std::countl_zero(v) - (64 - bits);
+  case Intrinsic::Cttz:
+    return std::min<unsigned>(std::countr_zero(v), bits);
+  case Intrinsic::Ctpop:
+    return std::popcount(v);
+  case Intrinsic::Bswap:
+    return __builtin_bswap64(v) >> (64 - bits);
+  default:
+    return std::nullopt;
+  }
+}
+
 OpId simplifyMore(Func &f, const ModuleInfo &m, OpId op) {
   const Op &def = f[op];
   const OpId x = def.numOperands() ? f.operand(op, 0) : OpId::None;
@@ -169,6 +185,9 @@ OpId simplifyMore(Func &f, const ModuleInfo &m, OpId op) {
     if (m.calls[def.extra].kind == Intrinsic::ObjectSize)
       if (const auto size = objectSize(f, m, x, 0, f.constBits(f.operand(op, 1)), 8))
         return f.getConst(Opcode::ConstInt, def.type, *size);
+    if (f[x].opc == Opcode::ConstInt && to.kind == TypeKind::Int)
+      if (const auto bits = bitsOfCall(m.calls[def.extra].kind, f.constBits(x), to.bits))
+        return f.getConst(Opcode::ConstInt, def.type, *bits);
     return OpId::None;
   default:
     return OpId::None;
@@ -508,8 +527,12 @@ bool InstCombine::foldMore(Func &f, OpId op) {
     if (!has_const)
       return false;
     break;
-  case Opcode::Trunc:
   case Opcode::And:
+    // (c ? 4 : 1) & 2 => 0
+    if (has_const && isInt(def.type) && !(possibleBits(f, x) & f.constBits(y)))
+      return replace(f, op, EmptyMask, getInt(f, def.type, 0));
+    break;
+  case Opcode::Trunc:
   case Opcode::LShr:
     break;
   default:
