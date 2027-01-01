@@ -1234,17 +1234,26 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
     opaque_values.push_back({list.a, {materialize(to.address), OpId::None}});
   uint32_t num_constants = 0;
   bool is_complete = true, has_padding = false;
-  uint64_t end = 0;
+  const QualType element = elementOf(list.type);
+  // A base or a [[no_unique_address]] member is written up to its data size: its tail padding can have other members.
+  auto end_of = [&](const Init &i) {
+    const QualType type = body[i.value].type;
+    const bool is_element = list.type->isArray() && type->canonical == element->canonical;
+    return i.offset + (type->isVoid() ? 0 : is_element ? sizeOf(type) : dataSizeOf(type));
+  };
+  uint64_t end = 0, written_end = 0;
   for (const Init &i : inits) {
     const Node &v = body[i.value];
     num_constants += v.is(NodeKind::IntConst) || v.is(NodeKind::FloatConst) || v.is(NodeKind::String) ||
                      v.is(NodeKind::Decay) || v.is(NodeKind::Cast);
-    is_complete &= i.offset >= end && !i.bit_field && !v.type->isVoid() && l.isPadding(list.type, end, i.offset);
+    is_complete &=
+        i.offset >= written_end && !i.bit_field && !v.type->isVoid() && l.isPadding(list.type, written_end, i.offset);
     has_padding |= i.offset > end;
     end = i.offset + (v.type->isVoid() ? 0 : sizeOf(v.type));
+    written_end = end_of(i);
   }
   has_padding |= size > end;
-  is_complete &= l.isPadding(list.type, end, size);
+  is_complete &= l.isPadding(list.type, written_end, size);
   // This can be the value of a constructor that has zeroed the padding, too.
   if (is_complete && has_padding && std::ranges::all_of(inits, [&](const Init &i) { return isConstantInit(i.value); }))
     is_complete = false;
@@ -1270,7 +1279,6 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
       nullMemberPointers(to, list.type);
   }
   const bool may_leave = l.options.is_cxx && canLeaveExpressions() && inits.size() > 1;
-  const QualType element = elementOf(list.type);
   // How many elements of the array exist. They have one cleanup, which runs after those of all temporaries.
   OpId num_done = OpId::None;
   if (may_leave && list.type->isArray() && needsDestructor(element)) {

@@ -24,8 +24,26 @@ void growing_bodies() {
   static Refs refs[] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}, {13, 14, 15, 16}, {17, 18, 19, 20}};
   printf("%d %d %d\n", refs[0].a.n, refs[2].b.n, refs[4].d.n);
 }
+// The members behind a base or a [[no_unique_address]] member can be in its tail padding. They are zeroed, too.
+namespace tail_padding {
+struct Initialized { int i; const char *s = "s"; int j{i}; };
+struct Constructed { long l; int i; Constructed(int i) : l(i), i(i) {} };
+struct A : Initialized { char c[3]; };
+struct B : Constructed { char c[3]; };
+struct C { [[no_unique_address]] Constructed m; char c[3]; };
+template <class T> [[gnu::noinline]] void show(const T &t) { printf("%d %d %d %d\n", int(sizeof(T)), t.c[0], t.c[1], t.c[2]); }
+[[gnu::noinline]] void fill() { volatile char bytes[256]; for (volatile char &c : bytes) c = -4; }
+template <class T> [[gnu::noinline]] void test() { T t{300}; show(t); }
+void run() {
+  fill(), test<A>();
+  fill(), test<B>();
+  fill(), test<C>();
+  static_assert(sizeof(A) == 24 && sizeof(B) == 16 && sizeof(C) == 16);
+}
+} // namespace tail_padding
 int main() {
   growing_bodies();
+  tail_padding::run();
   print(global); print(Outer{2, 3}); Outer o[2] = {{1}, {2, 4, {5}}}; print(o[0]), print(o[1]); auto *p = new Outer{6}; print(*p); delete p; printf("%ld %d %d %d %d\n", number.l, given.c, constants[0], constants[1], Unnamed{}.after); { Held h{1}; printf("%d %d\n", h.n, h.b.i); } printf("\n");
   static_assert(noexcept(Late().f()) && noexcept(Late().g(1)) && __is_same(decltype(Late().h()), const int *)); Late l{}; printf("%d\n", l.p() + (l.m() == &l));
   { const int &r = Derived().i[1]; printf("part%d ", r); T &&t = static_cast<Derived &&>(Derived()).t; const T &own = Derived().own; printf("%d\n", own.i); } printf("\n"); { static const int &r = Derived().t.i; printf("%d\n", r); }
