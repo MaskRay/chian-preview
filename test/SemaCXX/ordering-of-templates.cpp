@@ -228,3 +228,21 @@ template <class A = int, class... B> int h(typename Id<A>::type, B...);
 template <class A = int> int h(typename Id<A>::type);
 int (*h1)(int) = h; // expected-error {{ambiguous}}
 } // namespace trailing_packs
+
+// The constraints tell which template an explicit specialization or instantiation belongs to, in any order.
+namespace specializations {
+template <class T> concept Small = sizeof(T) < 8;
+template <class A> requires Small<A> constexpr int f(A) { return 1; }
+template <class A> constexpr int f(A) { return 2; }
+template <> constexpr int f(int) { return 3; }
+static_assert(f(0) == 3);
+struct S {
+  template <class A> requires Small<A> constexpr int m(A) const { return 1; }
+  template <class A> constexpr int m(A) const { return 2; }
+};
+template <> constexpr int S::m(int) const { return 3; }
+static_assert(S().m(0) == 3);
+template <class A> int g(A);
+template <class A, class... B> int g(A);
+template <> int g(int); // expected-error {{ambiguous}}
+} // namespace specializations

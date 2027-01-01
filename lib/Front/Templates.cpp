@@ -2258,7 +2258,7 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
       if (!f || !u.decls.hasSameResult(*f, wanted))
         continue;
       fitting.push_back(f);
-      if (!best || u.deduction.isMoreSpecialized(templateOf(*f->instance->from), templateOf(*best->instance->from)))
+      if (!best || u.overloading.compareInstances(*f, *best) > 0)
         best = f;
     }
   };
@@ -2273,8 +2273,7 @@ Fn *Templates::findSpecialized(const Cx &cx, const NameTree *name, Symbol *prima
       find_fitting();
   }
   for (Fn *f : fitting)
-    if (f != best &&
-        !u.deduction.isMoreSpecialized(templateOf(*best->instance->from), templateOf(*f->instance->from))) {
+    if (f != best && u.overloading.compareInstances(*best, *f) <= 0) {
       cx.fail(loc, "'" + u.operators.nameOf(*f) +
                        "' ambiguously refers to more than one function template; explicitly specify additional "
                        "template arguments to identify a particular function template");
