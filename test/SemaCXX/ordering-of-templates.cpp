@@ -496,3 +496,16 @@ template <class T> constexpr auto h(T) { return 2; }
 constexpr int (*r)(int) = h;
 static_assert(r(0) == 1);
 } // namespace results
+
+// Arguments within a template-id that are not deduced have values in the partial ordering: T::n is 4 here.
+namespace computed_arguments {
+template <class T, int N> struct Z { static constexpr int n = N; };
+template <class A, class B> struct X;
+template <class T, int N> struct X<Z<void, 4>, Z<T, N>> {}; // expected-note {{matches}}
+template <class T, class U> struct X<T, Z<U, T::n>> {}; // expected-note {{matches}}
+X<Z<void, 4>, Z<void, 4>> a; // expected-error {{ambiguous partial specializations}}
+template <class A, class B> struct Y;
+template <class T> struct Y<Z<void, 4>, Z<T, 4>> { static constexpr int v = 1; };
+template <class T, class U> struct Y<T, Z<U, T::n>> { static constexpr int v = 2; };
+static_assert(Y<Z<void, 4>, Z<void, 4>>::v == 1);
+} // namespace computed_arguments

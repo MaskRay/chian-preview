@@ -1016,9 +1016,10 @@ static NamedParams namedParams(const ArgTree &tree, std::span<const TemplateArg>
 }
 
 // Whether `p`, which `tree` gives for the deduced arguments `own`, can be `a`. Within a template-id, an argument that
-// names a known parameter can be any.
-static bool canBeSame(const ArgTree &tree, const TemplateArg &p, const TemplateArg &a, std::span<const TemplateArg> own,
-                      uint32_t depth) {
+// only names known parameters is computed in `known`: typename Id<T>::type is char for T = char. One that also names
+// open parameters can be any.
+static bool canBeSame(Unit &u, const Cx &known, const ArgTree &tree, const TemplateArg &p, const TemplateArg &a,
+                      std::span<const TemplateArg> own, uint32_t depth) {
   if (isSameTarget(p, a))
     return true;
   if (!tree.type || tree.type->kind != TypeTreeKind::Name || p.kind != TemplateArg::Type || a.kind != TemplateArg::Type)
@@ -1031,12 +1032,20 @@ static bool canBeSame(const ArgTree &tree, const TemplateArg &p, const TemplateA
   if (!x || x != y || !pattern || pattern->kind != DeclTreeKind::Class)
     return true;
   ArgList flat_given, flat_other;
-  const std::span<const TemplateArg> u = flattened(given, flat_given), v = flattened(other, flat_other);
+  const std::span<const TemplateArg> s = flattened(given, flat_given), t = flattened(other, flat_other);
   const std::span<const ArgTree> trees = tree.type->name->args();
-  for (size_t i = 0; i != std::min({trees.size(), u.size(), v.size()}) && !trees[i].is_expansion; ++i)
-    if (namedParams(trees[i], own, depth).has_known ? !canBeSame(trees[i], u[i], v[i], own, depth)
-                                                    : !isSameTarget(u[i], v[i]))
+  for (size_t i = 0; i != std::min({trees.size(), s.size(), t.size()}) && !trees[i].is_expansion; ++i) {
+    const auto [names_open, names_known] = namedParams(trees[i], own, depth);
+    if (names_known && !names_open && !known.env->open) {
+      // The number of arguments before it says for which parameter it is.
+      ArgList values(s.begin(), s.begin() + i);
+      if (!u.templates.argsOf(known, trees.subspan(i, 1), values, &u.templates.templateOf(*x)) ||
+          values.size() != i + 1 || !isSameTarget(values[i], t[i]))
+        return false;
+    } else if (names_known ? !canBeSame(u, known, trees[i], s[i], t[i], own, depth) : !isSameTarget(s[i], t[i])) {
       return false;
+    }
+  }
   return true;
 }
 
@@ -1091,7 +1100,7 @@ static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg
   const std::span<const TemplateArg> p = flattened(all, flat_all), a = flattened(args, flat_args);
   for (size_t i = 0; i != std::min(p.size(), a.size()); ++i)
     if (i < may_differ.size() &&
-        !(may_differ[i] ? canBeSame(trees[i], p[i], a[i], own, depth) : isSameTarget(p[i], a[i])))
+        !(may_differ[i] ? canBeSame(u, known, trees[i], p[i], a[i], own, depth) : isSameTarget(p[i], a[i])))
       return false;
   return may_differ.size() != trees.size() || p.size() == a.size();
 }
