@@ -300,9 +300,10 @@ static void elideBraces(Unit &u, const Cx &cx, GuideParams &params, std::span<co
     if (i >= values.size() || cx.node(values[i]).is(NodeKind::BracedList)) {
       // It stays as it is.
     } else if (part->isArray() && form->isArray()) {
-      // For T a[2], a string is the first element.
+      // In braces, a string is the first element of T a[2].
       if (u.overloading.isStringForArray(cx, form, values[i]) ||
-          (!form->args.empty() && cx.node(values[i]).is(NodeKind::String) && !form.element()->isArray())) {
+          ((!form->args.empty() || !is_list) && cx.node(values[i]).is(NodeKind::String) &&
+           !form.element()->isArray())) {
         type = u.types.referenceTo(u.types.qualified(part, QualType::Const), false);
       } else if (is_list && form->args.empty() && !part->is_unbounded) {
         for (uint64_t n = 0; n != part->count && result.size() < values.size(); ++n)
