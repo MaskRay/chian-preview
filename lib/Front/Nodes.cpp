@@ -184,7 +184,7 @@ bool Nodes::isNullConstant(const Cx &cx, NodeId n) {
     return true;
   if (!e.is(NodeKind::IntConst) || e.int_value)
     return false;
-  if (isCXX() && !(e.flags & Node::Literal))
+  if (isCXX() ? !(e.flags & Node::Literal) : bool(e.flags & Node::Folded))
     return false;
   return e.type->isInteger() || (e.type->isPointer() && e.type.element()->isVoid() && !e.type.element().quals());
 }
@@ -1213,6 +1213,16 @@ NodeId Nodes::pointerDifference(const Cx &cx, NodeId a, NodeId b, SourceLoc loc)
   return add(cx, NodeKind::PointerDiff, long_type, loc, a, b);
 }
 
+// Returns `value`, the constant that an expression has whose operand `other` is not evaluated, or is a constant too. If
+// `other` is not constant, `value` is no integer constant expression: (void *)(0 && x) is no null pointer constant of
+// C.
+static NodeId foldedWith(const Cx &cx, NodeId value, NodeId other) {
+  const Node &o = cx.node(other);
+  if (Node &n = cx.node(value); n.is(NodeKind::IntConst))
+    n.flags |= o.is(NodeKind::IntConst) ? o.flags & Node::Folded : o.is(NodeKind::FloatConst) ? 0 : Node::Folded;
+  return value;
+}
+
 NodeId Nodes::logical(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc loc) {
   if (anyBad(a, b))
     return Bad;
@@ -1239,9 +1249,9 @@ NodeId Nodes::logical(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc l
   QualType type = u.types.get(isCXX() ? TypeKind::Bool : TypeKind::Int);
   if (cx.node(a).is(NodeKind::IntConst) || cx.node(a).is(NodeKind::FloatConst)) {
     if (isZero(cx, a) != is_or)
-      return constant(cx, is_or, type, loc);
+      return foldedWith(cx, foldedWith(cx, constant(cx, is_or, type, loc), a), b);
     if (cx.node(b).is(NodeKind::IntConst) || cx.node(b).is(NodeKind::FloatConst))
-      return constant(cx, !isZero(cx, b), type, loc);
+      return foldedWith(cx, foldedWith(cx, constant(cx, !isZero(cx, b), type, loc), a), b);
   }
   return add(cx, op, type, loc, a, b);
 }
@@ -1306,7 +1316,7 @@ NodeId Nodes::unary(const Cx &cx, Tok op, NodeId e, SourceLoc loc) {
     if (e == Bad)
       return Bad;
     if (cx.node(e).is(NodeKind::IntConst) || cx.node(e).is(NodeKind::FloatConst))
-      return constant(cx, isZero(cx, e), u.types.intType(), loc);
+      return foldedWith(cx, constant(cx, isZero(cx, e), u.types.intType(), loc), e);
     return add(cx, NodeKind::LogicalNot, u.types.intType(), loc, e);
   }
   bool is_valid = type->isVector()   ? op != Tok::Tilde || type.element()->isInteger()
@@ -1740,7 +1750,7 @@ NodeId Nodes::conditional(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc 
     return cx.fail(loc,
                    "incompatible operand types ('" + u.print(cx.typeOf(a)) + "' and '" + u.print(cx.typeOf(b)) + "')");
   if (cx.node(c).is(NodeKind::IntConst) || cx.node(c).is(NodeKind::FloatConst))
-    return isZero(cx, c) ? b : a;
+    return isZero(cx, c) ? foldedWith(cx, foldedWith(cx, b, c), a) : foldedWith(cx, foldedWith(cx, a, c), b);
   return add(cx, NodeKind::Conditional, type, loc, c, a, b);
 }
 

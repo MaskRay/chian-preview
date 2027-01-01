@@ -64,3 +64,13 @@ void countof(int a[2], struct Copied s) {
 void operandNames(int i, int j) {
   __asm__("" : [a] "=r"(i) : [b] "r"(j), [a] "r"(j)); // expected-error {{duplicate use of asm operand name "a"}}
 }
+
+// A variable or a call in an operand that is not evaluated makes no null pointer constant.
+#define IS_NULL(e) _Generic(1 ? &source : (void *)(e), struct Copied *: 1, void *: 0)
+int nullConstants(int i) {
+  _Static_assert(IS_NULL(0) && IS_NULL(0 && 1) && IS_NULL(0 || 0) && IS_NULL(1 ? 0 : 2) && IS_NULL(0 * sizeof(i)), "");
+  _Static_assert(!IS_NULL(0 && i) && !IS_NULL(0 && generic(i)) && !IS_NULL(1 ? 0 : i) && !IS_NULL(0 ? i : 0), "");
+  _Static_assert(!IS_NULL(!(1 || i)) && !IS_NULL((long)(0 && i) * 3), "");
+  _Static_assert(__builtin_constant_p(0 && i) && (1 || i), "");
+  return sizeof(int[1 || i]);
+}
