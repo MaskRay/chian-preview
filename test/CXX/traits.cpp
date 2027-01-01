@@ -68,3 +68,5 @@ NO(__is_trivially_constructible(Call, int)) YES(__is_trivially_constructible(Cal
 NO(__is_trivially_constructible(Allocation, int)) NO(__is_trivially_constructible(Constructed[2], Constructed))
 #endif
 } // namespace aggregates
+union Later;
+NO(__is_empty(Later)) NO(__is_polymorphic(Later)) NO(__is_abstract(Later))

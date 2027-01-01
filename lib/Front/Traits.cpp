@@ -620,15 +620,15 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
     value = (a->isArray() ? isComplete(a) : u.nodes.tryComplete(a)) && !u.endsLater(a);
     break;
   case Trait::Empty:
-    if (const Record *r = a->isRecord() ? need_record() : nullptr)
-      value = r->is_empty && !r->is_union;
+    if (const Record *r = a->isRecord() && !a->record->is_union ? need_record() : nullptr)
+      value = r->is_empty;
     break;
   case Trait::Polymorphic:
-    if (const Record *r = a->isRecord() ? need_record() : nullptr)
+    if (const Record *r = a->isRecord() && !a->record->is_union ? need_record() : nullptr)
       value = r->is_polymorphic;
     break;
   case Trait::Abstract:
-    if (const Record *r = a->isRecord() ? need_record() : nullptr)
+    if (const Record *r = a->isRecord() && !a->record->is_union ? need_record() : nullptr)
       value = r->is_abstract;
     break;
   case Trait::Final:
