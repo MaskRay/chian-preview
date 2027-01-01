@@ -1,12 +1,17 @@
-// Elements of vectors of the program on arm64.
+// Shuffles and elements of vectors of the program on arm64.
 // REQUIRES: aarch64-objdump
 // RUN: lamvil -fno-clang -verify -stats -O2 --target=arm64-apple-macosx15 -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=STATS
 // RUN: %aarch64-objdump --macho -d --no-show-raw-insn %t.o | FileCheck %s --implicit-check-not=sp
 // STATS-NOT: select:
 // STATS-NOT: encode:
+typedef unsigned short u16x8 __attribute__((vector_size(16)));
 typedef short i16x4 __attribute__((vector_size(8)));
 typedef unsigned u32x2 __attribute__((vector_size(8)));
 typedef float f32x2 __attribute__((vector_size(8)));
+// CHECK-LABEL: _zip:
+// CHECK-NEXT:  zip2.8h v0, v0, v1
+// CHECK-NEXT:  ret
+u16x8 zip(u16x8 a, u16x8 b) { return __builtin_shufflevector(a, b, 4, 12, 5, 13, 6, 14, 7, 15); }
 // CHECK-LABEL: _element16:
 // CHECK-NEXT:  umov.h w0, v0[3]
 // CHECK-NEXT:  sxth w0, w0

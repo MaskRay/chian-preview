@@ -1050,6 +1050,13 @@ void LowerVectors::lowerShuffle(OpId op) {
       return define(op, result);
     }
   }
+  // The code generator for arm64 has all shuffles of whole vectors, by a table if need be.
+  if (has_neon && bits * count == 128 && numElements((*f)[from].type) == count) {
+    const OpId y = partsOf(f->operand(op, 1))[0];
+    Parts result;
+    result.push(temp, emit(Opcode::ShuffleVector, type, {x[0], y}, n, f->addWords({mask.begin(), mask.size()})));
+    return define(op, result);
+  }
   if (is_source && !has_neon && bits >= 32)
     return define(op, permute(x[0], partsOf(f->operand(op, 1))[0], {mask.begin(), mask.size()}));
   Vec<OpId> elements;
