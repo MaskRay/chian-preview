@@ -1488,9 +1488,10 @@ void Mangler::dependentType(const Identifier &id) {
       first.starts_with("DT"))
     return text(id);
   // Names and members are told from other expressions.
-  const bool is_name = (e && !e->parts.empty() && e->parts[0].is_param) || first.starts_with("fp") ||
-                       first.starts_with("fL") || first.starts_with("sr") || first == "dt" || first == "pt" ||
-                       (!first.empty() && isdigit(first[0]));
+  const bool is_name =
+      (e && !e->parts.empty() && (e->parts[0].is_param || (e->parts.size() == 1 && e->parts[0].arg.param))) ||
+      first.starts_with("fp") || first.starts_with("sr") || first == "dt" || first == "pt" ||
+      (!first.empty() && isdigit(first[0]));
   out += is_name ? "Dt" : "DT";
   text(id);
   out += 'E';

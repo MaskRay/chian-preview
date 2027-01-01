@@ -182,3 +182,11 @@ template int Outer<int>::known2<char>(char, int);
 template int Outer<int, int, long>::known3<char>(char, int, long);
 template auto Outer<int>::known4<char>(char, int (*)(int) noexcept) -> int (*)(int) noexcept;
 template int Outer<int>::unknown<char>(char, int);
+
+// decltype of an id-expression is told from that of another expression.
+template <class T, T N> void kinds1(decltype(N), decltype((N)), decltype(N + 1)) {}
+template <class T, int... N> void kinds2(T, decltype(N)...) {}
+template <class... T> void kinds3(decltype((0 + ... + int(sizeof(T)))), decltype((int(sizeof(T)) + ... + 0))) {}
+template void kinds1<int, 1>(int, int, int);
+template void kinds2<int, 1, 2>(int, int, int);
+template void kinds3<char, int>(int, int);
