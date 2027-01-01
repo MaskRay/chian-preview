@@ -18,7 +18,7 @@ void operator delete(void *p, size_t) noexcept { blocks -= p != nullptr; free(p)
 void operator delete[](void *p, size_t) noexcept { blocks -= p != nullptr; free(p); }
 void run(int);
 int main() {
-  for (int k = 0; k < 10; ++k)
+  for (int k = 0; k < 11; ++k)
     for (int n = 0;; ++n) {
       left = n, order = 0;
       bool done = true;
@@ -41,6 +41,10 @@ struct T {
 struct Two { T a, b; Two() : a(1), b(2) { step(); } };
 struct Agg { T a; int i; T b; };
 struct Arr { T t[3]; T u; };
+// A constructor destroys the variant members that it has initialized, which the destructor does not.
+struct Variants { union { T m; int i; }; T other; Variants() : m(1), other(2) { step(); } ~Variants() { m.~T(); } };
+union Either { T t; int i; Either() : t(3) { step(); } ~Either() { t.~T(); } };
+struct Initialized { union { T t[2] = {4, 5}; }; T u; ~Initialized() { t[1].~T(); t[0].~T(); } };
 T make(int v) { T t(v); step(); return t; }
 int use(T a, const T &b, T c) { step(); return a.v + b.v + c.v; }
 int choose(bool b) { return (b ? T(1) : make(2)).v + (b && T(3).v ? 1 : 0); }
@@ -56,6 +60,7 @@ void run(int k) {
   case 6: { Arr a; Arr b = a; break; }
   case 7: choose(true); choose(false); break;
   case 9: { Agg a[2] = {{1, make(2).v, 3}, {T(4), T(5).v, 6}}; T b[2][2] = {{7, make(8).v}, {T(9), T(10).v}}; break; }
+  case 10: { Variants v; Either e; Initialized i; break; }
   case 8: for (int i = 0; i < 3; ++i) { T t(i); const T &r = make(i); if (i == 1) continue; step(); (void)r; } break;
   }
 }

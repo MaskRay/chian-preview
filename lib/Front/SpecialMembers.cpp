@@ -294,8 +294,9 @@ bool Classes::initializeFields(const Cx &cx, const Record &r, NodeId object, con
                                    "the constructed object");
     if (value != NodeId::None)
       out.push_back(initializeStatement(cx, part, value, 0, at_loc));
-    // An array without elements destroys nothing.
-    const bool is_destroyed = !r.is_union && sizeOf(type);
+    // An array without elements destroys nothing. The destructor of a union does not destroy variant members, but the
+    // cleanup of a constructor does, [except.ctor]p3.
+    const bool is_destroyed = sizeOf(type);
     if (is_destroyed && u.init.needsDestructor(type))
       out.push_back(destroyLater(cx, u.nodes.member(cx, object, f, loc), 0, at_loc));
     else if (is_destroyed && elementOf(type)->isRecord())
