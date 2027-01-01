@@ -11,6 +11,7 @@ using namespace nominated_later;
 static_assert(sizeof(n::WithKind) == 2);
 static_assert(aliased_value == 4 && sizeof(AliasedClass) == sizeof(ConstClass));
 NamedByAlias *by_alias;
+static_assert(braced_value == 2);
 static_assert(sizeof(TypedefDerived) == 8 && sizeof(TypedefFinal) == 12);
 #ifdef TEMPLATE
 template <template <class> class A> struct OfInt {

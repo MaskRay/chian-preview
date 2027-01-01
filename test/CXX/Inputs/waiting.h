@@ -352,3 +352,5 @@ using EnumAlias = enum AliasedEnum { aliased_value = 4 };
 using ClassAlias = struct AliasedClass { int i; };
 typedef const struct ConstClass { int i; } ConstAlias;
 using Elaborated = class NamedByAlias;
+// The braces of an underlying type do not open the list of enumerators.
+enum Braced : decltype(int{1}) { braced_value = 2 };

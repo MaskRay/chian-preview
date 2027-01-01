@@ -707,7 +707,7 @@ void Outliner::findNames(const OutlineEntry &e, std::vector<Identifier *> &names
   }
   if (p->is(Tok::Enum) && !p[1].is(Tok::Class) && !p[1].is(Tok::Struct)) {
     while (p != end && !p->is(Tok::LBrace))
-      ++p;
+      p = p->is(Tok::LParen) ? afterBracket(p) : p + 1;
     if (p == end)
       return;
     for (const Token *close = afterBracket(p) - 1; p < close;) {
