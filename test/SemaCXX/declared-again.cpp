@@ -378,3 +378,19 @@ template <> thread_local int Tmpl<int>::j;  // expected-error {{thread-local dec
 template <class T> thread_local T v;
 template <> int v<int>;
 } // namespace threads
+
+// [dcl.fct.default]/4: a later declaration does not make a constructor a special member function.
+namespace added_defaults {
+struct A {
+  A(int);
+  A(A &, int);
+  A(A &&, int);
+  A(int, int, int);
+  void f(int);
+};
+A::A(int = 0) {}        // expected-error {{addition of default argument on redeclaration makes this constructor a default constructor}}
+A::A(A &, int = 0) {}   // expected-error {{addition of default argument on redeclaration makes this constructor a copy constructor}}
+A::A(A &&, int = 0) {}  // expected-error {{addition of default argument on redeclaration makes this constructor a move constructor}}
+A::A(int, int, int = 0) {}
+void A::f(int = 0) {}
+} // namespace added_defaults

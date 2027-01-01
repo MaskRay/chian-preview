@@ -1008,6 +1008,7 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
     f.type = u.types.method(f.type, f.type->method_quals, f.type->ref_qualifier, true);
 
   // Default arguments come from all declarations; packs have none.
+  const uint32_t num_required = f.num_required;
   size_t index = 0, num_packs = 0;
   for (const ParamTree *p : t.params) {
     if (p->is_pack && num_packs < f.packs().size()) {
@@ -1020,6 +1021,16 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
     }
     ++index;
   }
+  // [dcl.fct.default]/4: the class is complete without the constructor that this would make.
+  if (&t != f.tree && f.num_required < num_required && f.function_kind == FunctionKind::Constructor)
+    if (const SpecialMember kind = f.num_required ? Classes::specialMember(f) : SpecialMember::DefaultConstructor;
+        kind != f.special && kind != SpecialMember::None)
+      return cx.failTo(cx.loc(t.extent),
+                       std::string("addition of default argument on redeclaration makes this constructor a ") +
+                           (kind == SpecialMember::DefaultConstructor ? "default"
+                            : kind == SpecialMember::CopyConstructor  ? "copy"
+                                                                      : "move") +
+                           " constructor");
   if (u.options.lang.isCXX() && &t != f.tree && !f.tmpl && !f.instance && !is_instance && t.specifiers &&
       !errors.isQuiet() &&
       (!checkExceptions(cx, f, t) || !checkConstexpr(cx, f, t) || (t.is_defaulted && !checkDefaulted(cx, f))))
