@@ -2251,9 +2251,12 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
       if (const Node &m = n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::Load) ? cx.node(cx.node(n.a).a) : n;
           m.is(NodeKind::Member))
         for (const Capture &c : u.operators.currentCaptures(cx))
-          if (c.field == m.decl && c.variable)
-            return c.variable->is_binding ? decltypeOf(cx, u.operators.nameBinding(cx, *c.variable, n.loc))
-                                          : c.variable->type;
+          if (c.field == m.decl && c.variable) {
+            if (c.variable->is_binding)
+              return decltypeOf(cx, u.operators.nameBinding(cx, *c.variable, n.loc));
+            const QualType element = as<Var>(c.variable)->tuple_element();
+            return element ? element : c.variable->type;
+          }
     if (n.is(NodeKind::DeclRef) || n.is(NodeKind::Member))
       return n.is(NodeKind::Member) && !(n.flags & Node::Binding) ? n.decl->type : n.type;
     // The object of a reference.

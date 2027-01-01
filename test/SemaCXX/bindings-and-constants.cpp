@@ -97,3 +97,31 @@ struct YA {
   mutable ACA a;
 };
 void ya(YA x, YA y) { x = y; } // expected-error {{object of type 'YA' cannot be assigned because its copy assignment operator is implicitly deleted}}
+// A captured binding of a tuple-like class has the type that std::tuple_element gives.
+namespace std {
+template <class T> struct tuple_size;
+template <decltype(sizeof(0)) I, class T> struct tuple_element;
+}
+struct Pair {
+  int value = 1;
+  template <int I> int &get() { return value; }
+};
+template <> struct std::tuple_size<Pair> {
+  static constexpr int value = 2;
+};
+template <> struct std::tuple_element<0, Pair> {
+  using type = int;
+};
+template <> struct std::tuple_element<1, Pair> {
+  using type = int &;
+};
+template <class T> void captured_elements(T pair) {
+  auto &[v, r] = pair;
+  [&v, &r] { static_assert(is_same<decltype(v), int> && is_same<decltype(r), int &>); }();
+  [&v] {
+    static_assert(is_same<decltype((v)), int &>);
+    return [&v] { static_assert(is_same<decltype(v), int>); };
+  }()();
+  [v, r] { static_assert(is_same<decltype(v), int> && is_same<decltype(r), int &>); }();
+}
+template void captured_elements(Pair);
