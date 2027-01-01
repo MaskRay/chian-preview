@@ -193,6 +193,7 @@ bool Traits::isConstructible(const Cx &outer, QualType type, std::span<const Qua
       SmallVector<Decl *> constructors;
       u.init.constructorsOf(*element->record, constructors);
       Function *f = nullptr;
+      bool needs_constructor = true;
       // The members of an aggregate, or an explicit conversion function.
       if ((element->record->is_aggregate && args.size() > 0 && u.since(LangOptions::CXX20)) ||
           (args.size() == 1 && cx.typeOf(args[0])->isRecord() && cx.typeOf(args[0])->record != element->record)) {
@@ -202,14 +203,14 @@ bool Traits::isConstructible(const Cx &outer, QualType type, std::span<const Qua
           return args.size() == 1 && c.conversions[0].kind == Conversion::User;
         });
         if (!cx.failed() && converts) {
-          is_trivial = false;
+          needs_constructor = false;
           u.init.initializeDirect(cx, type, args, loc);
         }
       }
-      if (is_trivial && !cx.failed())
+      if (needs_constructor && !cx.failed())
         f = u.overloading.resolve(cx, constructors, NodeId::None, args, {}, /*with_explicit=*/true, "", loc);
       if (f && u.operators.noteUse(cx, *f, loc)) {
-        is_trivial = f->is_trivial && element->record->has_trivial_destructor;
+        is_trivial = f->is_trivial;
         throws = !u.decls.isNoexcept(*f);
         u.init.constructWith(cx, *f, element, args, loc);
       }
@@ -224,9 +225,14 @@ bool Traits::isConstructible(const Cx &outer, QualType type, std::span<const Qua
     is_noexcept = !throws && !u.classes.canAnyThrow(cx.body(), start) &&
                   (type->isReference() || !element->isRecord() || is_conversion ||
                    u.decls.isNoexcept(*element->record->destructor));
-    if (!element->isRecord() || type->isReference())
-      for (uint32_t i = first; i != cx.body().nodes.size(); ++i)
-        is_trivial &= !cx.node(NodeId(i)).is(NodeKind::Call) && !cx.node(NodeId(i)).is(NodeKind::Construct);
+    if (element->isRecord() && !type->isReference())
+      is_trivial &= element->record->has_trivial_destructor;
+    for (uint32_t i = first; i != cx.body().nodes.size() && is_trivial; ++i) {
+      const Node &n = cx.node(NodeId(i));
+      if (!(n.flags & Node::Unevaluated))
+        is_trivial = !n.is(NodeKind::Call) && !n.is(NodeKind::New) &&
+                     (!n.is(NodeKind::Construct) || as<Function>(*n.decl).is_trivial);
+    }
   }
   return !trial.failed();
 }

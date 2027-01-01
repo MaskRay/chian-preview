@@ -46,3 +46,25 @@ YES(order<int, int> == 0) YES(order<int, long> == -1) YES(order<long, int> == 1)
 // A member without a size shares its address with a base wherever it is.
 struct EmptyLater { char c; [[no_unique_address]] Empty e; }; struct WithBase : Empty { EmptyLater m; }; struct WithBoth : Empty { char c; EmptyLater m; };
 YES(__is_standard_layout(EmptyLater)) NO(__is_standard_layout(WithBase)) YES(__is_standard_layout(WithBoth))
+
+// Aggregates that are initialized from the values in parentheses.
+namespace aggregates {
+struct Convertible { operator int() const noexcept; };
+struct Initializer { int i; int j = 2, size = sizeof(new int); };
+struct Member { Initializer first; int &&reference; };
+struct Destroyed { ~Destroyed(); int i; };
+struct Constructed { Constructed(int) noexcept; Constructed(); int i; };
+struct Holder { int i; Constructed c; };
+YES(__is_trivially_constructible(Initializer, int, long)) YES(__is_trivially_constructible(Member, Initializer, int))
+YES(__is_trivially_constructible(Convertible[2], Convertible)) NO(__is_trivially_constructible(Initializer, Convertible))
+NO(__is_trivially_constructible(Destroyed, int)) NO(__is_trivially_constructible(Destroyed[2], Destroyed))
+NO(__is_trivially_constructible(Holder, int, int)) YES(__is_trivially_constructible(Holder, int, Constructed))
+#ifdef __lamvil__
+// The initializers of members and the constructors of the other elements are called, too. clang does not count them.
+int call() noexcept;
+struct Call { int i; int j = call(); };
+struct Allocation { int i; int *p = new int; };
+NO(__is_trivially_constructible(Call, int)) YES(__is_trivially_constructible(Call, int, int))
+NO(__is_trivially_constructible(Allocation, int)) NO(__is_trivially_constructible(Constructed[2], Constructed))
+#endif
+} // namespace aggregates
