@@ -55,10 +55,28 @@ template <class T> struct Member {
   friend int friendly(Member) { return []() requires C<T> { return 1; }(); }
 };
 template <class T> struct Member<T *> { int f() { return []() requires C<T> { return 1; }(); } };
+// Later lambdas of an initializer substitute the prefix of the first one.
+struct Callables {
+  template <class T, class U> Callables(T, U) {}
+};
+template <class T> struct WithCallables {
+  Callables c{[] {}, [] {}};
+};
+int inLocalClass() {
+  struct Local {
+    struct Inner {
+      Callables c{[] {}, [] {}};
+    } inner;
+    Callables c{[] {}, [] {}}, d{inner, Inner()};
+  } local;
+  return 1;
+}
 template <class T> inline auto variable = []<class U>(U) requires C2<T, U> { return 1; };
 int main() {
   plain(1), generic<int, 2>(), packs<Has, int, char>(), Member<int>().f('a'), Member<int>().g(), friendly(Member<int>());
   Member<int *>().f(), variable<int>('a');
+  WithCallables<int> w;
+  inLocalClass();
 
   a(1, 2, 3, 4), b(1), b(1, 2, 'a'), c(Value<1>()), c(Value<1>(), Value<'a'>());
   d(Two<int, char>(), Many<int>()), e(1), f(1);

@@ -774,19 +774,19 @@ void Mangler::prefix(const Decl *d) {
 // The scope of `d`, and the variable around a lambda.
 void Mangler::prefixOf(const Decl &d) {
   const Decl *variable = initializedBy(d);
-  if (!variable || !substitute({variable, 0})) {
-    if (!variable)
-      return prefix(scopeOf(d));
-    if (const Instance *i = instanceOf(*variable); i && i->from) {
-      templatePrefix(*i->from);
-      templateArgs(i->args, i->from);
-    } else {
-      prefix(scopeOf(d));
-      unqualifiedName(*variable);
-    }
-    remember({variable, 0});
+  if (!variable)
+    return prefix(scopeOf(d));
+  if (substitute({variable, 0}))
+    return;
+  if (const Instance *i = instanceOf(*variable); i && i->from) {
+    templatePrefix(*i->from);
+    templateArgs(i->args, i->from);
+  } else {
+    prefix(scopeOf(d));
+    unqualifiedName(*variable);
   }
   out += 'M';
+  remember({variable, 0});
 }
 
 void Mangler::templateTags(const Template &t) {
@@ -921,16 +921,16 @@ void Mangler::name(const Decl &d) {
       if (d.kind == DeclKind::Function)
         methodQualifiers(as<Function>(d));
       auto add = [&](auto &self, const Decl *e) -> void {
-        if (e != outer)
-          self(self, scopeOf(*e));
         if (e != &d && substitute({e, 0}))
           return;
-        if (const Decl *field = initializedBy(*e)) {
-          if (!substitute({field, 0})) {
-            unqualifiedName(*field);
-            remember({field, 0});
-          }
+        const Decl *const field = initializedBy(*e);
+        const bool has_prefix = field && substitute({field, 0});
+        if (e != outer && !has_prefix)
+          self(self, scopeOf(*e));
+        if (field && !has_prefix) {
+          unqualifiedName(*field);
           out += 'M';
+          remember({field, 0});
         }
         unqualifiedName(*e);
         if (const Instance *i = instanceOf(*e); i && i->from) {
