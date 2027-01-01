@@ -46,6 +46,9 @@ __attribute__((noinline)) void integers(_Atomic T *a, T x) {
 __attribute__((noinline)) void builtins(T *a, T x) {
   show("sync", __sync_val_compare_and_swap(a, *a, x)); printf("%d\n", __sync_bool_compare_and_swap(a, x + 1, 0));
   show("nand", __sync_nand_and_fetch(a, BIG(3, 3))); show("new", __atomic_add_fetch(a, x, __ATOMIC_RELAXED));
+  // With a size in the name, which the pointer decides, not the name.
+  show("sized", __sync_fetch_and_add_16(a, 1)); show("swap", __sync_val_compare_and_swap_16(a, *a, x));
+  int n = 5; printf("%d %d %zu\n", __sync_add_and_fetch_4(&n, 1), __sync_bool_compare_and_swap_8(a, x, 2), sizeof __sync_fetch_and_or_1(&n, 0));
   T v = x, old; __atomic_exchange(a, &v, &old, 5); show("old", old); __atomic_store(a, &old, 5); __atomic_load(a, &v, 5); show("load", v);
 }
 

@@ -46,6 +46,11 @@ Identifier &IdentifierTable::add(std::string_view name, uint32_t hash, uint32_t 
   slots[slot] = {hash, uint32_t(name.size()), id};
   if (++count * 2 > slots.size())
     grow();
+  // __sync_fetch_and_add_4 is the builtin __sync_fetch_and_add: as in clang, the pointer gives the size, not the name.
+  if (name.size() > 8 && name[2] == 's' && name.starts_with("__sync_")) [[unlikely]]
+    for (const std::string_view size : {"_1", "_2", "_4", "_8", "_16"})
+      if (name.ends_with(size))
+        id->builtin = get(name.substr(0, name.size() - size.size())).builtin;
   return *id;
 }
 
