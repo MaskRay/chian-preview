@@ -1,15 +1,24 @@
-// Shuffles and elements of vectors of the program on arm64.
+// Shuffles and elements of vectors of the program on arm64. Casts of vectors leave no slot on the stack.
 // REQUIRES: aarch64-objdump
 // RUN: lamvil -fno-clang -verify -stats -O2 --target=arm64-apple-macosx15 -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=STATS
 // RUN: %aarch64-objdump --macho -d --no-show-raw-insn %t.o | FileCheck %s --implicit-check-not=sp
 // STATS-NOT: select:
 // STATS-NOT: encode:
+typedef unsigned char u8x16 __attribute__((vector_size(16)));
 typedef unsigned short u16x8 __attribute__((vector_size(16)));
 typedef unsigned u32x4 __attribute__((vector_size(16)));
 typedef unsigned long u64x2 __attribute__((vector_size(16)));
 typedef short i16x4 __attribute__((vector_size(8)));
 typedef unsigned u32x2 __attribute__((vector_size(8)));
 typedef float f32x2 __attribute__((vector_size(8)));
+// CHECK-LABEL: _rotate8:
+// CHECK:       tbl.16b
+// CHECK-NEXT:  ret
+u32x4 rotate8(u32x4 x) { return (u32x4)__builtin_shufflevector((u8x16)x, (u8x16)x, 1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12); }
+// CHECK-LABEL: _rotate16:
+// CHECK:       tbl.16b
+// CHECK-NEXT:  ret
+u32x4 rotate16(u32x4 x) { return (u32x4)__builtin_shufflevector((u16x8)x, (u16x8)x, 1, 0, 3, 2, 5, 4, 7, 6); }
 // CHECK-LABEL: _zip:
 // CHECK-NEXT:  zip2.8h v0, v0, v1
 // CHECK-NEXT:  ret
