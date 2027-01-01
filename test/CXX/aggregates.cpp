@@ -34,10 +34,28 @@ struct C { [[no_unique_address]] Constructed m; char c[3]; };
 template <class T> [[gnu::noinline]] void show(const T &t) { printf("%d %d %d %d\n", int(sizeof(T)), t.c[0], t.c[1], t.c[2]); }
 [[gnu::noinline]] void fill() { volatile char bytes[256]; for (volatile char &c : bytes) c = -4; }
 template <class T> [[gnu::noinline]] void test() { T t{300}; show(t); }
+// The call returns the object in registers.
+struct Padded { int i; short s; char a; Padded() : i(1), s(2), a(3) {} };
+struct Wide { long l; char a[5]; Wide() : l(1), a{1, 2, 3, 4, 5} {} };
+// On arm64, the register pair is one value, of which 13 bytes are stored.
+struct Overaligned { alignas(16) long l; int i; char a = 9; Overaligned() : l(1L << 40), i(7) {} };
+struct Short { alignas(16) int i; Short() : i(7) {} };
+template <class T> [[gnu::noinline]] T make() { T t; volatile char zero = 0; return zero ? T() : t; }
+template <class T> struct D { [[no_unique_address]] T m; char c[3]; };
+template <class T> struct E { [[no_unique_address]] T m = make<T>(); char c[3]; E() = default; };
+template <class T> [[gnu::noinline]] void testCall() { D<T> t{make<T>()}; show(t); }
+template <class T> [[gnu::noinline]] void testAligned() { D<T> t{make<T>()}; show(t), printf("%d\n", t.m.i); }
+template <class T> [[gnu::noinline]] void testDefault() { E<T> t = E<T>(); show(t); }
 void run() {
   fill(), test<A>();
   fill(), test<B>();
   fill(), test<C>();
+  fill(), testCall<Padded>();
+  fill(), testCall<Wide>();
+  fill(), testDefault<Padded>();
+  fill(), testDefault<Wide>();
+  fill(), testAligned<Overaligned>();
+  fill(), testAligned<Short>();
   static_assert(sizeof(A) == 24 && sizeof(B) == 16 && sizeof(C) == 16);
 }
 } // namespace tail_padding

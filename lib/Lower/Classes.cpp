@@ -538,8 +538,10 @@ OpId FunctionLowering::newObject(const Node &n) {
     }
   }
   if (!is_array) {
+    Place p{{object, 0}, info.type, align};
+    p.is_whole_object = info.placement.empty();
     if (info.init != NodeId::None)
-      initialize({{object, 0}, info.type, align}, info.init);
+      initialize(p, info.init);
   } else {
     const size_t elements = cleanups.size();
     OpId done = OpId::None;

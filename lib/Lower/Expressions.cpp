@@ -888,6 +888,7 @@ Place FunctionLowering::lvalue(NodeId id) {
     const Variable &v = *as<Variable>(n.decl);
     p.align = alignOfSlot(v);
     p.address.base = v.is_local ? slotOf(v) : entityAddress(v);
+    p.is_whole_object = true;
     if (v.is_temporary)
       initializeTemporary(n, p);
     else if (v.is_local)

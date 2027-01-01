@@ -23,6 +23,9 @@ struct Place {
   // It is a part of an object of this class, which begins outer_offset bytes before it; null: not known.
   const Record *outer = nullptr;
   uint64_t outer_offset = 0;
+  // Set for variables, temporaries, results in registers and objects of a new without placement: no other object is in
+  // the tail padding, and registers can be stored in full.
+  bool is_whole_object = false;
 
   bool isAtomic() const { return type->kind == TypeKind::Atomic; }
 };
@@ -317,6 +320,7 @@ class FunctionLowering {
   void copyMemory(OpId to, OpId from, uint64_t size, uint32_t to_align, uint32_t from_align, bool is_volatile = false);
   void setMemory(OpId to, OpId byte, OpId size, uint32_t align, bool is_volatile = false);
   uint64_t dataSizeOf(QualType type) const;
+  uint64_t writableSizeOf(const Place &p) const;
   void copyObject(const Place &to, const Place &from);
   OpId intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> args, bool has_effect = false, AtomicInfo atomic = {},
                  uint32_t assembly = ~0u);

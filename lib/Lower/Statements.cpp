@@ -153,7 +153,9 @@ void FunctionLowering::declare(const Node &n) {
     // A jump into the scope passes the declaration in C, but in C++ only one that does nothing.
     if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && (l.options.is_cxx || !has_labels))
       beginLifetime(slotOf(v));
-    initialize({{slotOf(v), 0}, v.type, alignOfSlot(v), v.type.isVolatile()}, n.a);
+    Place p{{slotOf(v), 0}, v.type, alignOfSlot(v), v.type.isVolatile()};
+    p.is_whole_object = !v.is_result || result_info.kind != PassInfo::Memory;
+    initialize(p, n.a);
   } else if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !has_labels) {
     beginLifetime(slotOf(v));
   }

@@ -9,13 +9,16 @@ using HK = hir::TypeKind;
 // The type of part `i` in an object of `size` bytes. The register can be wider.
 TypeId FunctionLowering::partInMemory(const PassInfo &pass, unsigned i, uint64_t size) {
   const uint64_t rest = size - pass.offsetOf(i);
-  return pass.parts[i] == l.i64 && rest < 8 ? l.integerType(8 * rest) : pass.parts[i];
+  const bool is_shorter = (pass.parts[i] == l.i64 && rest < 8) || (pass.parts[i] == l.i128 && rest <= 8);
+  return is_shorter ? l.integerType(8 * rest) : pass.parts[i];
 }
 
-// Whether the last part has more bytes than are left of an object of `size` bytes.
+// Whether a part has more bytes than are left of an object of `size` bytes. Parts behind the object do not count.
 bool FunctionLowering::isLargerThan(const PassInfo &pass, uint64_t size) {
-  const unsigned last = pass.num_parts - 1;
-  return m.types[partInMemory(pass, last, size)].bits > 8 * (size - pass.offsetOf(last));
+  for (unsigned i = 0; i != pass.num_parts && pass.offsetOf(i) < size; ++i)
+    if (m.types[partInMemory(pass, i, size)].accessSize() > size - pass.offsetOf(i))
+      return true;
+  return false;
 }
 
 OpId FunctionLowering::loadPart(const Place &from, const PassInfo &pass, unsigned i) {
@@ -26,8 +29,11 @@ OpId FunctionLowering::loadPart(const Place &from, const PassInfo &pass, unsigne
 }
 
 void FunctionLowering::storePart(OpId v, const PassInfo &pass, unsigned i, const Place &to) {
+  // The part is padding: alignas(16) int i;
+  if (pass.offsetOf(i) >= writableSizeOf(to))
+    return;
   const Place p = part(to, to.type, pass.offsetOf(i));
-  const TypeId type = partInMemory(pass, i, sizeOf(to.type));
+  const TypeId type = partInMemory(pass, i, writableSizeOf(to));
   if (type != pass.parts[i])
     v = append(Opcode::Trunc, type, 0, {v});
   storeValue(v, materialize(p.address), p.align, p.is_volatile);
@@ -45,9 +51,10 @@ void FunctionLowering::passParts(const Place &from, const PassInfo &pass, Passed
   }
 }
 
+// Does not write to the tail padding of `to`, which can have other members if `to` is a part of an object.
 void FunctionLowering::storeParts(OpId v, const PassInfo &pass, const Place &to) {
   Place p = to;
-  const bool is_large = isLargerThan(pass, sizeOf(to.type));
+  const bool is_large = isLargerThan(pass, writableSizeOf(to));
   if (is_large)
     p = temporary(to.type);
   for (unsigned i = 0; i != pass.num_parts; ++i)
@@ -434,9 +441,9 @@ Place FunctionLowering::callForObject(const Node &n, const Place *to) {
   const PassInfo pass = l.classifyResult(n.type);
   const Place p = to ? *to : temporary(n.type);
   OpId v = call(n, &p);
-  if (pass.kind == PassInfo::Direct)
+  if (pass.kind == PassInfo::Direct && writableSizeOf(p) == sizeOf(n.type))
     storeValue(v, materialize(p.address), p.align);
-  else if (pass.kind == PassInfo::Parts)
+  else if (pass.kind == PassInfo::Direct || pass.kind == PassInfo::Parts)
     storeParts(v, pass, p);
   return p;
 }

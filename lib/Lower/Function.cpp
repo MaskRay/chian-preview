@@ -134,6 +134,7 @@ void FunctionLowering::addParameter(const Variable &v, QualType type, const Pass
     // Whole registers are stored.
     v.slot = uint32_t(newSlot(m.getBytesType((sizeOf(v.type) + 7) & -8), slot.align));
     slot.address.base = OpId(v.slot);
+    slot.is_whole_object = true;
     for (unsigned i = 0; i != pass.num_parts; ++i)
       storePart(OpId(first_arg + i), pass, i, slot);
   } else if (pass.kind == PassInfo::Direct) {

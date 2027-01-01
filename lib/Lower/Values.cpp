@@ -390,6 +390,7 @@ Place FunctionLowering::part(const Place &p, QualType type, uint64_t offset) {
   Place result = p;
   result.address.offset += offset;
   result.type = type;
+  result.is_whole_object = false;
   result.align = offset ? std::min<uint64_t>(p.align, offset & -offset) : p.align;
   result.is_volatile |= type.isVolatile();
   if (p.type->isRecord()) {
@@ -429,14 +430,19 @@ Place FunctionLowering::permanentSlot(QualType type) {
   // Whole registers are stored to it.
   const uint64_t size = (sizeOf(type) + 7) & -8;
   const uint32_t align = std::max(8u, alignOf(type));
-  return {{markArray(newSlot(m.getBytesType(size), align), type), 0}, type.unqualified(), align};
+  Place p{{markArray(newSlot(m.getBytesType(size), align), type), 0}, type.unqualified(), align};
+  p.is_whole_object = true;
+  return p;
 }
 
 // Where a result goes that is not one value.
 Place FunctionLowering::resultPlace() {
   if (result_slot == OpId::None)
     result_slot = permanentSlot(result_type).address.base;
-  return {{result_slot, 0}, result_type.unqualified(), alignOf(result_type)};
+  Place p{{result_slot, 0}, result_type.unqualified(), alignOf(result_type)};
+  // A result in memory can be a part of an object of the caller.
+  p.is_whole_object = result_info.kind != PassInfo::Memory;
+  return p;
 }
 
 void FunctionLowering::copyMemory(OpId to, OpId from, uint64_t size, uint32_t to_align, uint32_t from_align,
@@ -472,6 +478,11 @@ uint64_t FunctionLowering::dataSizeOf(QualType type) const {
   if (l.options.is_cxx && type->isRecord())
     return type->record->is_empty ? 0 : type->record->data_size;
   return sizeOf(type);
+}
+
+// Returns how many bytes of `p` can be written without changing another object.
+uint64_t FunctionLowering::writableSizeOf(const Place &p) const {
+  return p.is_whole_object ? sizeOf(p.type) : dataSizeOf(p.type);
 }
 
 void FunctionLowering::copyObject(const Place &to, const Place &from) {
