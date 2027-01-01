@@ -905,6 +905,7 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     case Builtin::abs:
     case Builtin::labs:
     case Builtin::llabs:
+    case Builtin::isdigit:
     case Builtin::ffs:
     case Builtin::ffsl:
     case Builtin::ffsll:

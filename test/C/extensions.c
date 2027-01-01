@@ -2,6 +2,8 @@
 // RUN: clang -w %s -o %t.ref -lm -latomic
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 -lm -latomic && lamvil -w -fno-clang -verify -O2 %s -o %t.O2 -lm -latomic
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
+// Needs no function of the library, which the Linux kernel does not have.
+// RUN: echo 'int f(int c) { return __builtin_isdigit(c); }' | lamvil -fno-clang -O2 -S -emit-llvm -xc - -o - | grep 'icmp ult i32 .*, 10'
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>

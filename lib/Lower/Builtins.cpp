@@ -820,6 +820,10 @@ OpId FunctionLowering::builtin(const Node &n) {
     OpId v = arg(0), negative = negate(v, n.type);
     return select(compare(8, v, integer(f[v].type, 0)), negative, v);
   }
+  case Builtin::isdigit:
+    // The Linux kernel has no function for __builtin_isdigit().
+    return append(Opcode::ZExt, l.i32, 0,
+                  {compare(4, arithmetic(Opcode::Sub, arg(0), integer(l.i32, '0')), integer(l.i32, 10))});
   case Builtin::ffs:
   case Builtin::ffsl:
   case Builtin::ffsll: {
