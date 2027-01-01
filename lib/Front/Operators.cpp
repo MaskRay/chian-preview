@@ -953,7 +953,9 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     const Record *own = this_type && this_type.element()->isRecord() ? this_type.element()->record : nullptr;
     const Record *named = namedOwnerOf(f, own);
     if (own && (own == named || isDerivedFrom(*own, *named)) && has_named(*own))
-      return access(u.classes.thisObject(cx, loc));
+      return is_qualified && o.naming && own != o.naming && !checkBaseAccess(cx, *own, *o.naming, loc)
+                 ? Bad
+                 : access(u.classes.thisObject(cx, loc));
     if (!check_subobject(f))
       return Bad;
     if (cx.is_unevaluated || cx.member_without_object) {
@@ -1205,13 +1207,22 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
       scope ? u.lookup.placeOf(cx, r, scope->id, /*is_type=*/true, loc, scope->has_args) : Lookup::Place();
   if (cx.failed())
     return Bad;
+  // The type of a name in front of "::", a member of the class `of`; null after an error. The injected-class-name of a
+  // private base is inaccessible, too.
+  auto named_in = [&](const NameTree &s, const Lookup::Place &at, const Class &of) {
+    const QualType t = type_of(s, at);
+    const Decl *const d = t && at.symbol ? u.lookup.entityOf(cx, *at.symbol, at.owner) : nullptr;
+    return !d || checkNamedType(cx, *d, loc, &of, at.symbol->is_injected && d->kind == DeclKind::Record) ? t
+                                                                                                         : QualType();
+  };
   if (scope && (place.symbol || !scope->symbol)) {
-    QualType named = type_of(*scope, place);
+    QualType named = named_in(*scope, place, r);
     for (const NameTree *s : std::span(scopes).subspan(1)) {
       if (!named || !named->isRecord())
         break;
       scope = s;
-      named = type_of(*s, u.lookup.placeOf(cx, classOf(*named->record), s->id, /*is_type=*/true, loc, s->has_args));
+      Class &of = classOf(*named->record);
+      named = named_in(*s, u.lookup.placeOf(cx, of, s->id, /*is_type=*/true, loc, s->has_args), of);
     }
     if (cx.failed())
       return Bad;

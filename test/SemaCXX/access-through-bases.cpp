@@ -237,3 +237,25 @@ template <class T> struct B {
 };
 B<int> b;
 } // namespace destroying_parameters
+
+// A name in front of "::" is looked up in the class of the object, where it is a member with an access.
+namespace qualified_members {
+struct A { int i; static int s; };
+using T = A;
+class B : A {
+  using N = T;
+  friend int of_friend(B b) { return b.A::s + b.A::i; }
+};
+int f(B b) {
+  return b.::qualified_members::A::s + b.T::s +
+         b.A::s; // expected-error {{'A' is a private member of}}
+}
+int g(B b) { return b.N::s; } // expected-error {{'N' is a private member of}}
+// The implicit "this->" has to be converted to the class in front of the name.
+struct C : B {
+  int g() {
+    return T::s +
+           T::i; // expected-error {{to its private base class}}
+  }
+};
+} // namespace qualified_members
