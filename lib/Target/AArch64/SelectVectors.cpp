@@ -429,18 +429,20 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
   // <4 x i32> <0, 1, 6, 7> => <2 x i64> <0, 3>
   uint32_t wide_mask[8];
   for (; size != 8; n /= 2, size *= 2) {
-    uint32_t i = 0;
+    // `mask` can be `wide_mask` and has to stay as it is if a pair does not fit.
+    uint32_t pairs[8], i = 0;
     for (; i != n / 2; ++i) {
       const uint32_t low = mask[2 * i], high = mask[2 * i + 1], start = low != ~0u ? low : high - 1;
       if (low == ~0u && high == ~0u)
-        wide_mask[i] = ~0u;
+        pairs[i] = ~0u;
       else if (start % 2 || (high != ~0u && high != start + 1))
         break;
       else
-        wide_mask[i] = start / 2;
+        pairs[i] = start / 2;
     }
     if (i != n / 2)
       break;
+    std::copy_n(pairs, n / 2, wide_mask);
     mask = {wide_mask, n / 2};
   }
   const uint32_t log2 = log2Of(size);

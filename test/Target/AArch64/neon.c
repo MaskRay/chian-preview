@@ -2,6 +2,7 @@
 // REQUIRES: aarch64-objdump
 // RUN: lamvil -fno-clang -verify -stats -O2 --target=arm64-apple-macosx15 -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=STATS
 // RUN: %aarch64-objdump --macho -d --no-show-raw-insn %t.o | FileCheck %s --implicit-check-not=sp
+// RUN: %aarch64-objdump -s --section=__literal16 %t.o | FileCheck %s --check-prefix=TABLES
 // STATS-NOT: select:
 // STATS-NOT: encode:
 typedef unsigned char u8x16 __attribute__((vector_size(16)));
@@ -147,6 +148,16 @@ i16x8 zip_and_join(i16x4 a, i16x4 b) { return __builtin_shufflevector(a, b, 2, 6
 // CHECK-NEXT:  shrn.8b v0, v0, #{{8|0x8}}
 // CHECK-NEXT:  ret
 u8x8 high_bytes(u16x8 a) { return __builtin_convertvector(a >> 8, u8x8); }
+// The elements in pairs are <4, 5, 1, 6>, and those not in pairs again. The tables are checked.
+// CHECK-LABEL: _blend_pairs:
+// CHECK:       tbl.16b
+// CHECK:       tbl.16b
+// CHECK:       orr.16b
+// TABLES:      {{^}}{{.*}} ffffffff 04050607 ffff0a0b 0c0d0e0f
+// TABLES-NEXT: {{^}}{{.*}} 00010203 ffffffff 0809ffff ffffffff
+u8x16 blend_pairs(u8x16 a, u8x16 b) {
+  return __builtin_shufflevector(a, b, 16, 17, 18, 19, 4, 5, 6, 7, 24, 25, 10, 11, 12, 13, 14, 15);
+}
 // XTN
 // CHECK-LABEL: _narrow:
 // CHECK-NEXT:  uzp1.8h v0, v0, v0
