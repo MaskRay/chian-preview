@@ -611,7 +611,7 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
 }
 
 Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values,
-                                       bool is_for_const, bool is_ranking) {
+                                       bool is_ranking) {
   Conversion result;
   const Node n = cx.node(e);
   SmallVector<Candidate> candidates;
@@ -636,9 +636,10 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
   };
   if (!to->isReference())
     add_constructors(with_explicit);
-  // Whether an rvalue reference to a number or pointer is initialized. By [dcl.init.ref]/5.4 it binds to a temporary if
-  // no function gives an rvalue that it can bind to. Functions that return lvalues compete for the temporary, too.
-  const bool is_rvalue = to->kind == TypeKind::RValueReference && !is_for_const && target->isScalar();
+  // Whether an rvalue reference to a number or pointer is initialized, also one that stands for a const lvalue
+  // reference. By [dcl.init.ref]/5.4 it binds to a temporary if no function gives an rvalue that it can bind to.
+  // Functions that return lvalues compete for the temporary, too.
+  const bool is_rvalue = to->kind == TypeKind::RValueReference && target->isScalar();
   // Whether a function gives an lvalue of the type or a const object, which an rvalue reference does not bind to.
   bool is_left_out = false;
   if (n.type->isRecord() && u.decls.complete(as<Class>(*n.type->record))) {
@@ -675,15 +676,11 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
           to->isReference() && isReferenceCompatible(target, value) && !(is_rvalue && type->isLValueReference());
       if (to->isReference()) {
         const bool gives_lvalue = type->isLValueReference() || value->isFunction();
-        const bool is_pointer = value->isFunction() || (value->isArray() && target->isPointer());
-        if (to->isLValueReference() ? !gives_lvalue : gives_lvalue && !is_pointer && !is_rvalue) {
+        if (to->isLValueReference() ? !gives_lvalue : gives_lvalue && !value->isFunction() && !is_rvalue) {
           is_left_out |= isReferenceRelated(target, value);
           continue;
         }
-        // As in clang, those for a temporary with a converted value compete with the others.
-        if (!is_bound &&
-            (!target->isScalar() || (type->isReference() && isReferenceRelated(target, value) && !is_rvalue) ||
-             (to->isLValueReference() && topQuals(target) != QualType::Const))) {
+        if (!is_bound && !is_rvalue) {
           is_left_out |= target->isRecord() && isReferenceRelated(target, value);
           continue;
         }
@@ -712,18 +709,10 @@ Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool
       candidates.push_back(std::move(c));
     }
   }
-  // [over.match.ref]: if the reference can bind to what a function gives, functions for a temporary are no candidates.
-  // Two kinds of them still compete, as in clang and g++: those that return an array for a pointer, and those that
-  // return a value if no function returns an rvalue reference to bind to.
+  // [over.match.ref]: if the reference can bind to what a function gives, only such functions are candidates.
   auto binds = [](const Candidate &c) { return c.result.is_reference; };
-  if (is_rvalue && std::ranges::any_of(candidates, binds)) {
-    const bool has_reference = std::ranges::any_of(
-        candidates, [&](const Candidate &c) { return binds(c) && c.function->type.element()->isReference(); });
-    erase_if(candidates, [&](const Candidate &c) {
-      const QualType type = c.function->type.element();
-      return !binds(c) && (type->isReference() ? !type.element()->isArray() : has_reference);
-    });
-  }
+  if (is_rvalue && std::ranges::any_of(candidates, binds))
+    erase_if(candidates, [&](const Candidate &c) { return !binds(c); });
   if (candidates.empty() && !is_left_out)
     return result;
   // They also compete with functions for the temporary that a reference binds to.
@@ -994,11 +983,11 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
   if (!is_related && from->isRecord() && !cx.is_nested_conversion) {
     if (may_be_open)
       return {.kind = Conversion::User, .is_open = true};
-    c = userConversion(cx, e, to, cx.is_copied_directly, /*only_values=*/false, /*is_for_const=*/false,
+    c = userConversion(cx, e, to, cx.is_copied_directly, /*only_values=*/false,
                        /*is_ranking=*/true);
     if (!c && is_lvalue_reference && topQuals(target) == QualType::Const) {
       c = userConversion(cx, e, u.types.referenceTo(target, true), cx.is_copied_directly, /*only_values=*/false,
-                         /*is_for_const=*/true, /*is_ranking=*/true);
+                         /*is_ranking=*/true);
       c.standard.is_rvalue_reference = false, c.standard.binds_rvalue = true;
     }
     // [over.ics.ref]: here only what the reference binds to itself counts, a value for a temporary does not.

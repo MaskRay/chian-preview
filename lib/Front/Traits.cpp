@@ -155,8 +155,7 @@ bool Traits::bindsDirectly(const Cx &outer, QualType type, QualType from, bool w
     return false;
   Conversion c = u.overloading.userConversion(cx, e, type, with_explicit);
   if (!c && type->isLValueReference() && type.element().isConst())
-    c = u.overloading.userConversion(cx, e, u.types.referenceTo(type.element(), true), with_explicit,
-                                     /*only_values=*/false, /*is_for_const=*/true);
+    c = u.overloading.userConversion(cx, e, u.types.referenceTo(type.element(), true), with_explicit);
   return c.function && c.function->type.element()->isReference() &&
          u.overloading.isReferenceRelated(type.element(), c.function->type.element().element());
 }

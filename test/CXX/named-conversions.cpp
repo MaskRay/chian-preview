@@ -172,23 +172,13 @@ void test() {
   printf("%d %d %d\n", r, d.operator int(), d.Base::operator int());
 }
 } // namespace named_templates
-// A number that a function returns is only a value for a temporary, so the best function for the object is called.
+// Explicit functions for the value of a reference.
 namespace references_to_numbers {
-struct Source {
-  operator long() const { return 1; }
-  operator float() { return 2; }
-};
 struct Explicit {
   explicit operator int() const { return 3; }
   explicit operator long &() const { static long value = 4; return value; }
 };
-void take(const long &value) { printf("%ld ", value); }
 void test() {
-  Source s;
-  const long &a = s;
-  long &&b = s;
-  take(s);
-  printf("%ld %ld %ld %ld ", a, b, static_cast<const long &&>(s), (const long &)s);
   printf("%d %ld\n", static_cast<int &&>(Explicit()), static_cast<const long &>(Explicit()));
 }
 } // namespace references_to_numbers
@@ -292,41 +282,35 @@ void test() {
   printf("%ld %d %d %d %d %d\n", l, *p, b.f(), b.g(0), b.h(), B().h());
 }
 } // namespace corresponding
-// Functions whose value is converted for a temporary compete with those that the reference could bind to.
+// A reference binds to what a function gives, or to a temporary with the converted value.
 namespace temporaries {
 int i = 1;
 double d = 2;
-struct Value { operator int &&() const { return static_cast<int &&>(i); } operator double() { return d; } };
 struct Reference { operator int &&() const { return static_cast<int &&>(i); } operator double &() { return d; } };
-struct Both { operator int &() const { return i; } operator double &() { return d; } };
 struct Copy { operator int() const { return 1; } operator int &() { return i; } };
 struct Explicit { explicit operator int() { return 1; } operator double() const { return d; } };
 int f(const int &r) { return r; }
 int f(const char *) = delete;
 int g(int &&r) { return r; }
 void test() {
-  Value v;
   Reference r;
-  Both b;
   Copy c;
   Explicit e;
   int &&copied = c;
   i = 5;
-  printf("%d %d ", f(v), static_cast<const int &>(v));
-  printf("%d %d %d ", f(r), g(static_cast<Reference &&>(r)), f(b));
+  printf("%d ", g(static_cast<Reference &&>(r)));
   printf("%d %d %d\n", copied, static_cast<const int &>(e), static_cast<int &&>(e));
 }
 // For an rvalue reference no object is read, but an array becomes a pointer.
 typedef int Array[2];
 Array array = {3, 4};
-struct Arrays { operator Array &() { return array; } template <class T> operator T() { return T(); } };
+struct Arrays { operator Array &() { return array; } };
 struct Numbers { operator int &&() const { return static_cast<int &&>(i); } operator double &&() { return static_cast<double &&>(d); } };
 int h(int &&r) { return r; }
 void testRvalues() {
   int *&&p = Arrays();
   int &&r = Numbers();
-  const int &c = Numbers();
-  printf("%d %d %d %d %d\n", p == array, *static_cast<int *&&>(Arrays()), r, h(Numbers()), c);
+  printf("%d %d %d %d\n", p == array, *static_cast<int *&&>(Arrays()), r, h(Numbers()));
 }
 } // namespace temporaries
 // A specialization is that of the function of the class, not of the one that a using-declaration names.

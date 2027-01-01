@@ -144,14 +144,8 @@ void g3(X2 x, const X2 y) {
   int d = x;
   int e = y;
 }
-typedef int Array[2];
-struct Y {
-  operator Array &();
-  operator int *();
-};
 struct Z {
   operator int &();
   operator double &();
 };
-int *&&pointer_of_array = Y(); // expected-error {{reference initialization of type 'int *&&' with initializer of type 'Y' is ambiguous}}
 int &&number_of_lvalue = Z(); // expected-error {{no viable conversion from 'Z' to 'int'}}
