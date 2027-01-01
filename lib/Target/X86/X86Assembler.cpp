@@ -143,7 +143,9 @@ std::string expandOperands(std::string_view text, std::span<const AsmArgument> o
       s += modifier == 'a' ? "(%" + nameOf(a) + ")" : "%" + nameOf(a);
     } else if (a.kind == Memory) {
       is_valid = !modifier;
-      s += "(%" + nameOf({.size = 8, .reg = a.mem.base}) + ")";
+      s += a.symbol == ~0u
+               ? "(%" + nameOf({.size = 8, .reg = a.mem.base}) + ")"
+               : '\1' + std::to_string(a.symbol) + '\1' + (a.value ? "+" + std::to_string(a.value) : "") + "(%rip)";
     } else if (a.kind == Immediate) {
       const bool has_symbol = a.symbol != ~0u;
       const bool is_bare = modifier && strchr("cPpna", modifier);

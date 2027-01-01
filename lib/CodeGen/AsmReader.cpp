@@ -796,13 +796,29 @@ std::string AsmReader::run() {
 // Operands
 //===----------------------------------------------------------------------===//
 
+// The address `v` if it is that of an object in the same module plus a constant, or the symbol ~0.
+static AsmConstant constantAddress(const ModuleInfo &m, const Func &f, OpId v) {
+  int64_t offset = 0;
+  for (; f[v].opc == Opcode::GEP && f[f.operand(v, 1)].opc == Opcode::ConstInt; v = f.operand(v, 0))
+    offset += int64_t(f.constBits(f.operand(v, 1))) * f[v].extra;
+  if (f[v].opc != Opcode::ConstSymbol)
+    return {};
+  const SymbolInfo &s = m.symbols[f[v].extra];
+  offset += f.symbolOffset(v);
+  // An address far from the object may be out of the reach of a relocation.
+  const bool is_near = offset > -(1 << 24) && offset < 1 << 24;
+  return s.is_dso_local && s.tls == TLSModel::None && is_near ? AsmConstant{f[v].extra, offset} : AsmConstant{};
+}
+
 bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, std::span<const OpId> args,
                       OwnedVec<AsmConstant> &constants) {
   for (const InlineAsm::Operand &o : a.operands) {
+    AsmConstant &c = constants[constants.push({})];
+    OpId v = args[o.argument];
+    if (o.kind == InlineAsm::Operand::Memory && o.argument)
+      c = constantAddress(m, f, v);
     if (o.kind != InlineAsm::Operand::Constant)
       continue;
-    AsmConstant c;
-    OpId v = args[o.argument];
     while (f[v].opc == Opcode::PtrToInt || f[v].opc == Opcode::IntToPtr)
       v = f.operand(v, 0);
     if (f[v].opc == Opcode::ConstSymbol)
@@ -811,7 +827,6 @@ bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, st
       c.value = bits == 1 ? f.constBits(v) : int64_t(f.constBits(v) << (64 - bits)) >> (64 - bits);
     else if (f[v].opc != Opcode::ConstNull)
       return false;
-    constants.push(c);
   }
   return true;
 }

@@ -2038,13 +2038,16 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     const MMem block = (*f)[args[0]].opc == Opcode::ConstNull
                            ? MMem{.is_volatile = true}
                            : address(args[0], a.blockSize(), m.no_sse ? 3 : 4, /*is_volatile=*/true);
-    const bool has_constants = out->asm_constants.size() != first_constant;
     OwnedVec<MOperand> operands;
-    operands.push(mem(block)), operands.push(imm(call.assembly | (has_constants ? first_constant << 32 : 0)));
+    operands.push(mem(block)), operands.push(imm(call.assembly | first_constant << 32));
     // The code of an argument can use the registers, so that the copies are behind all of it.
     OwnedVec<MReg> values;
-    for (const InlineAsm::Operand &o : a.operands)
-      values.push(o.argument && o.kind != InlineAsm::Operand::Constant ? reg(args[o.argument]) : no_mreg);
+    for (size_t i = 0; i != a.operands.size(); ++i) {
+      const InlineAsm::Operand &o = a.operands[i];
+      const bool is_constant =
+          o.kind == InlineAsm::Operand::Constant || out->asm_constants[first_constant + i].symbol != ~0u;
+      values.push(o.argument && !is_constant ? reg(args[o.argument]) : no_mreg);
+    }
     for (size_t i = 0; i != a.operands.size(); ++i)
       if (const MReg r = values[i]; r != no_mreg) {
         copy(registers.regs[i], use(r));

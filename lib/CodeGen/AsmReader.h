@@ -144,7 +144,8 @@ public:
   std::string run();
 };
 
-// Appends the values of the constant operands of a call, in their order. Returns false if an argument is no constant.
+// Appends an AsmConstant for each operand of a call: the value of a Constant one, and the address of a Memory one or
+// the symbol ~0 if that has to be in a register. Returns false if the argument of a Constant operand is no constant.
 bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, std::span<const OpId> args,
                       OwnedVec<AsmConstant> &constants);
 

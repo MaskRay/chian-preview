@@ -2,6 +2,8 @@
 // RUN: clang -w -mno-red-zone %s -o %t.ref
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && lamvil -w -fno-clang -verify -O2 %s -o %t.O2
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
+// RUN: lamvil -w -fno-clang -O1 -S %s -o - | grep 'call qword ptr .rip + "ops"+8.'
+// RUN: lamvil -w -fno-clang -O2 -S %s -o - | grep 'call qword ptr .rip + "ops"+8.'
 // RUN: not lamvil -w -fno-clang -c -DSIZE %s -o %t.o 2>&1 | grep "instruction 'movq'"
 // RUN: not lamvil -w -fno-clang -c -DMASK %s -o %t.o 2>&1 | grep "instruction 'pmovmskb'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".cfi_sections .x"' %s -o %t.o 2>&1 | grep "assembler outside of functions: directive '.cfi_sections'"
@@ -149,6 +151,18 @@ NOINLINE V vectors(V a, V b, int *n) {
   *n = i * 100 + (int)d;
   return a * b - c;
 }
+// Variables are operands without a register.
+struct Ops { long pad; int (*add)(int, int); int a[4]; } ops;
+static int add(int a, int b) { return a + b; }
+static int s = 5;
+static __thread int local = 9;
+NOINLINE int memory(int i, int j) {
+  int r;
+  ops = (struct Ops){1, add, {1, 2, 3, 4}};
+  __asm__ volatile("call *%[f]" : "=a"(r), "+D"(i), "+S"(j) : [f] "m"(ops.add) : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc");
+  __asm__("addl %1, %0; addl %2, %0; addl $7, %3; addl %4, %0; addl %5, %0" : "+&r"(r) : "m"((&ops.a[3])[-1]), "m"(s), "m"(ops.a[1]), "m"(ops.a[j]), "m"(local) : "cc");
+  return r * 100 + ops.a[1];
+}
 // Without a text, results are in registers that other values may have.
 NOINLINE int empty(int *p, int i) { int a, s = i * 3; __asm__("" : "=a"(a) : "0"(p[0] + s)); __asm__("" : "=r"(*p) : "0"(p[1])); return a * 100 + s + p[0] + i; }
 NOINLINE int hide(void) { struct S s = {1, 2, 3}; int x = 4, y[2] = {5, 6}; __asm__ volatile("" : "+m,m"(s), "+r,r"(x), "+m,r"(y)); __asm__ volatile("" : : "r,m"(s) : "memory"); return s.a + s.b + s.c + x + y[1]; }
@@ -224,7 +238,7 @@ int main(void) {
   printf("%ld %d %d %d\n", kinds(2.5, -3, 1, -7, 9, &four), hidden(3, 7), hidden_goto(4, 8), hidden_goto(4, 9));
   printf("%g\n", four);
   printf("%lx %ld %d %d\n", clobbers(1, 2, 3, 4, 5.5), across(1, 2, 3, 4), many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), hide());
-  printf("%d\n", empty((int[]){3, 4}, 5));
+  printf("%d %d\n", empty((int[]){3, 4}, 5), memory(4, 3));
   static __thread long slot = 11;
   const size_t at = (char *)&slot - (char *)__builtin_thread_pointer();
   const long before = thread(at, 12);

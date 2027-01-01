@@ -40,16 +40,18 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
       argument.kind = AsmArgument::Immediate, argument.value = o.value;
     } else if (o.kind == Operand::Constant) {
       argument.kind = AsmArgument::Immediate;
-      argument.symbol = constants[0].symbol, argument.value = constants[0].value;
-      constants = constants.subspan(1);
+      argument.symbol = constants[i].symbol, argument.value = constants[i].value;
     } else if (o.kind == Operand::Tied) {
       argument = arguments[o.value];
     } else if (o.kind == Operand::StackPointer) {
       argument.kind = AsmArgument::Register, argument.reg = RSP;
     } else if (o.kind == Operand::Memory) {
       argument.kind = AsmArgument::Memory, argument.mem = {.base = r};
-      if (!o.argument)
+      if (!o.argument) {
         e.inst(x86::MOVrm, 8, r, memory(i));
+      } else {
+        argument.symbol = constants[i].symbol, argument.value = constants[i].value;
+      }
     } else if (r != NoReg) {
       argument.kind = AsmArgument::Register, argument.reg = r;
       if (!o.is_read || o.argument)
