@@ -1332,10 +1332,11 @@ bool Declarations::typed(Alias &a) {
   u.operators.noteUnavailable(a, attrs);
   if (type && Initialization::isDeducedClass(type))
     type = u.type_trees.failDeduced(cx, type, cx.locOfType(*t.type), " not allowed in typedef");
-  a.type = type;
-  a.typed = type ? State::Known : State::Failed;
+  // While the alias is not known: in "using A = typename X::A;" the second A is that of a base.
   if (type && u.unit.written)
     u.type_trees.noteWritten(cx, a, *t.type, type);
+  a.type = type;
+  a.typed = type ? State::Known : State::Failed;
   if (type && t.symbol && t.symbol->prev && !checkTypedef(cx, a))
     return a.typed = State::Failed, false;
   // typedef struct { } X; gives the class its name.

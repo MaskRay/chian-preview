@@ -85,6 +85,12 @@ struct Final : Trailing<Final> { int f(Token<int> t) { return t.i; } } final_obj
 template <class T> struct Has { struct Name { T t; }; };
 template <class T> struct Of : Has<T> { typedef typename Of::Name Name; Name *name; };
 Of<int> of;
+template <class T> struct WithRef { using Ref = const T &; };
+template <class T> struct Again : WithRef<T> { using Ref = typename Again::Ref; Ref ref; };
+int referenced;
+Again<int> again{{}, referenced};
 } // namespace in_bases
 // CHECK:      DW_AT_name ("Name")
 // CHECK-NEXT: DW_AT_type ({{.*}} "in_bases::Has<int>::Name")
+// CHECK:      DW_AT_name ("Ref")
+// CHECK-NEXT: DW_AT_type ({{.*}} "in_bases::WithRef<int>::Ref")
