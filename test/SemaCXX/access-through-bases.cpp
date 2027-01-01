@@ -259,3 +259,16 @@ struct C : B {
   }
 };
 } // namespace qualified_members
+
+// An elaborated-type-specifier names the class itself, not the injected-class-name of an inaccessible base.
+namespace elaborated {
+struct A { int f(); };
+struct B : private A {};
+class C : B {
+  friend struct A;
+  struct A *a;
+  A *b; // expected-error {{'A' is a private member of}}
+  int i;
+};
+int A::f() { return static_cast<C *>(static_cast<void *>(this))->i; }
+} // namespace elaborated

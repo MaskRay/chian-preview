@@ -2139,9 +2139,13 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
 
   if (!is_declaration) {
     // struct A x;
-    const Found found = findTag(n, key_name, s.is_friend);
+    Found found = findTag(n, key_name, s.is_friend);
     if (found.is_ambiguous)
       return note(word, ambiguity(*name, found)) ? invalidType(first) : nullptr;
+    // `struct A` in a class whose base has the private base A names it, as for clang and g++, but `A` does not.
+    if (const Symbol *const e = found.symbol; !n && e && e->is_injected && !e->is_templated)
+      if (const auto *c = as<ClassTree>(e->tree); !c->tmpl)
+        found = {.symbol = c->symbol};
     if (!lang.isCXX() && found && !isTagOf(*found, key))
       return fail(first, "use of " + quoted(name) + wrong_tag);
     if (found && refusesTag(*targetOf(found), key, first, word, n && n->has_args))
