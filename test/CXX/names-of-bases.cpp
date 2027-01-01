@@ -62,6 +62,16 @@ struct Outer {
   }
 };
 
+// The class in front of a name chooses one of two bases, also in a temporary.
+struct A {
+  int v;
+  constexpr int m() const { return v; }
+};
+struct B : A {};
+struct TwoBases : A, B {};
+static_assert(TwoBases{{1}, {{2}}}.B::m() == 2 && TwoBases{{1}, {{2}}}.B::v == 2, "");
+TwoBases make(int a, int b) { return {{a}, {{b}}}; }
+
 int main() {
   int i = 7;
   // CHECK: 41 8
@@ -71,4 +81,7 @@ int main() {
   Outer o;
   // CHECK-NEXT: 5 6 7 678
   printf("%d %d %d %d\n", *o.i.p, o.i.b, o.i.c, o.f());
+  const int &r = make(5, 6).B::v;
+  // CHECK-NEXT: 2 4 6
+  printf("%d %d %d\n", make(1, 2).B::m(), make(3, 4).B::v, r);
 }

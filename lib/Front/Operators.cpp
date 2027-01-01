@@ -900,6 +900,9 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
         &named != &from && isDerivedFrom(from, named) && findBasePath(from, *namedOwnerOf(member), path) > 1;
     if (!is_ambiguous)
       return whole;
+    // make().B::m()
+    if (!cx.node(whole).isLValue())
+      whole = u.init.materialize(cx, whole, loc);
     const NodeId base = u.overloading.toBase(cx, whole, named, loc);
     // Implicit: the access to a protected member depends on the class of `whole`.
     if (base != Bad)
