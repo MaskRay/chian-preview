@@ -63,9 +63,13 @@ void Preprocessor::next(Token &t) {
 }
 
 void Preprocessor::nextExpanded(Token &t) {
-  do
+  // The space in front of a macro that expands to nothing stays: "x E()y" => "x y", which # shows.
+  next(t);
+  while (t.is(Tok::Identifier) && t.ident->macro && !t.has(Token::NoExpand) && expand(t)) {
+    const uint8_t space = t.has(Token::LeadingSpace | Token::StartOfLine) ? Token::LeadingSpace : 0;
     next(t);
-  while (t.is(Tok::Identifier) && t.ident->macro && !t.has(Token::NoExpand) && expand(t));
+    t.flags |= space;
+  }
 }
 
 Token Preprocessor::literal(Tok kind, std::string_view text, const Token &at) {
@@ -160,14 +164,25 @@ void Preprocessor::substitute(const Macro &m, std::span<const Token> body, Argum
     }
     return args.expanded[n];
   };
+  // Whether body[first..last] gave no token: the operands of ##, or one parameter that is expanded already.
+  auto is_missing = [&](size_t first, size_t last) {
+    return std::all_of(&body[first], &body[last] + 1, [&](const Token &t) {
+      return t.is(Tok::Param) && !t.has(Token::Stringify) &&
+             (args.tokens[t.length].empty() ||
+              (first == last && args.is_expanded[t.length] && args.expanded[t.length].empty()));
+    });
+  };
   // pastes: out ends with the left operand of a ##; after_paste: there was a ##, maybe after nothing.
   bool pastes = false, after_paste = false;
+  // That of parameters in front that gave no token.
+  uint8_t space = 0;
   Tokens inner;
   for (size_t i = 0; i != body.size() && !diags.has_failed; ++i) {
     const Token &t = body[i];
     bool pastes_next = t.has(Token::PasteNext);
     std::span<const Token> items(&t, 1);
     Token string;
+    bool lacks_last = false;
     if (t.is(Tok::VAOpt)) {
       inner.clear();
       Tokens &rest = expanded(m.params.size() - 1);
@@ -177,6 +192,17 @@ void Preprocessor::substitute(const Macro &m, std::span<const Token> body, Argum
       if (t.has(Token::Stringify)) {
         string = stringify(items, 0);
         items = {&string, 1};
+      }
+      if (!t.has(Token::Stringify) && !inner.empty()) {
+        // What is missing at the ends leaves a placemarker there, so __VA_OPT__(a r) ## b => a b, if r is empty.
+        size_t first = i + 1, last = i + t.match;
+        while (body[first].has(Token::PasteNext))
+          ++first;
+        while (last != i + 1 && body[last - 1].has(Token::PasteNext))
+          --last;
+        if (is_missing(i + 1, first))
+          pastes = false, space |= inner[0].flags & Token::LeadingSpace;
+        lacks_last = is_missing(last, i + t.match);
       }
       i += t.match;
     } else if (t.is(Tok::Param)) {
@@ -207,13 +233,16 @@ void Preprocessor::substitute(const Macro &m, std::span<const Token> body, Argum
         paste(out.back(), item);
       } else {
         if (is_first)
-          item.flags = (item.flags & (Token::NoExpand | Token::FromBody)) | (t.flags & Token::LeadingSpace);
+          item.flags = (item.flags & (Token::NoExpand | Token::FromBody)) | (t.flags & Token::LeadingSpace) |
+                       std::exchange(space, 0);
         // From an argument it is no operator.
         out.push(item);
       }
       is_first = false;
     }
-    pastes = pastes_next && (!items.empty() || pastes) && !out.empty();
+    if (items.empty() && !after_paste)
+      space |= t.flags & Token::LeadingSpace;
+    pastes = pastes_next && (!items.empty() || pastes) && !out.empty() && !lacks_last;
     after_paste = pastes_next;
   }
 }

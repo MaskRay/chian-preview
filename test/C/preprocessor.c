@@ -52,7 +52,23 @@
 #define N(args...) p(args)
 #define O(x, ...) p(x __VA_OPT__(, [__VA_ARGS__] x ## x))
 5: V(a) V(a, b, c) V(a,) N() N(1, 2) O(1) O(1, 2, 3) O(1,)
-// CHECK: 5: p(a) p(a, b, c) p(a,) p() p(1, 2) p(1) p(1 , [2, 3] 11) p(1)
+// CHECK: 5: p(a) p(a, b, c) p(a,) p() p(1, 2) p(1 ) p(1 , [2, 3] 11) p(1 )
+
+// What gives no token at the ends of __VA_OPT__ is not an operand of ## outside.
+#define LAST(x, y, ...) __VA_OPT__(a x) ## y __VA_OPT__(a y ## y) ## b
+#define FIRST(x, y, ...) y ## __VA_OPT__(x a) b ## __VA_OPT__(y ## y a)
+#define ALL(x, ...) b ## __VA_OPT__(x) ## c
+VA_OPT: LAST(, , 1) LAST(, c, 1) LAST(1, c, 1) | FIRST(, , 1) FIRST(, c, 1) FIRST(1, c, 1) | ALL(, 1) ALL(1, 1) ALL(1)
+// CHECK: VA_OPT: a a b a c a ccb a 1c a ccb | a b a c a bcc a c1 a bcc a | bc b1c bc
+
+// # shows the white space in front of what gives no token.
+#define SHOW(...) SHOW_TEXT(__VA_ARGS__)
+#define SHOW_TEXT(...) #__VA_ARGS__
+#define EMPTY
+#define NOTHING()
+#define EMPTY_PARAMS(p, q) SHOW(int p q*x p, q[p ## q][ p ## q])
+SPACE: SHOW(int EMPTY*x) SHOW(int NOTHING() NOTHING()*x) SHOW(EMPTY x EMPTY) EMPTY_PARAMS(, ) SHOW([EMPTY])
+// CHECK: SPACE: "int *x" "int *x" "x" "int *x , [][ ]" "[]"
 
 // The end of a name is no prefix of a raw string.
 #if 0
