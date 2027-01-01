@@ -1595,8 +1595,16 @@ bool Templates::usesPackForOne(std::span<const TemplateParam> params, std::span<
 bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const TemplateParam &p, Tmpl &a, SourceLoc loc) {
   if (a.template_kind == Template::Param || !u.decls.typed(a) || a.params.empty() || p.params.empty())
     return true;
-  auto check_value = [&](const TemplateParam &given, QualType to) {
-    const QualType from = given.type;
+  auto check_value = [&](const TemplateParam &given, const TemplateParam &target) {
+    const QualType from = given.type, to = target.type;
+    // template <class T, T V> does not fit template <class, int>, as T is not known. The same for T * and int *.
+    QualType own = to, other = from;
+    while (own.element() && other.element() && own->kind == other->kind)
+      own = own.element(), other = other.element();
+    // In template <class B, template <template <B> class> class C>, B is a parameter of another template: the argument
+    // made for template <B> class has no tree.
+    if (a.tree && !from->is_dependent && own->kind == TypeKind::TemplateParam && own->count >> 32 == levelOf(a.env))
+      return cx.failTo(target.loc, "conflicting deduction of a type against '" + u.print(other) + "' for parameter");
     if (from->is_dependent || to->is_dependent || u.init.containsAuto(from) || u.init.containsAuto(to) ||
         u.overloading.isSame(from, to) || from->isRecord() || to->isRecord())
       return true;
@@ -1630,7 +1638,7 @@ bool Templates::checkTemplateArgument(const Cx &cx, const Tmpl &t, const Templat
       return checkTemplateArgument(cx, a, to, inner, given.loc);
     }
     if (given.kind == to.kind)
-      return to.kind == TemplateParam::Type || check_value(given, to.type);
+      return to.kind == TemplateParam::Type || check_value(given, to);
     if (to.kind == TemplateParam::Type && given.kind == TemplateParam::Template)
       return cx.failTo(given.loc, "use of template template parameter '" +
                                       std::string(given.name ? given.name->name : "template-parameter-0-0") +

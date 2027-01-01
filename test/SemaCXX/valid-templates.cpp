@@ -479,3 +479,24 @@ template <const int *> struct Pointer {};
 template <template <const int *> class C> constexpr int pointer(C<&object>) { return 1; }
 static_assert(pointer(Pointer<&object>()) == 1);
 } // namespace values_for_template_template_parameters
+
+// The type of the parameter of Z is a parameter of the template around it, not one of the argument for C.
+namespace types_of_nested_parameters {
+template <class B, template <template <B> class Z> class C> struct X {};
+template <template <int> class> struct A {};
+X<int, A> x;
+template <class B> struct Partial;
+template <class B, template <template <B> class> class C> struct Partial<X<B, C>> {};
+Partial<X<int, A>> partial;
+template <class B> struct Outer {
+  template <class D> struct Inner {
+    template <template <template <B, D> class> class C> struct Y {};
+    template <template <int, long> class> struct M {};
+    Y<M> y;
+  };
+};
+Outer<int>::Inner<long> inner;
+template <class B, template <template <B> class> class C, template <B> class D> constexpr int f(C<D>, B) { return 1; }
+template <int> struct T {};
+static_assert(f(A<T>(), 1) == 1);
+} // namespace types_of_nested_parameters

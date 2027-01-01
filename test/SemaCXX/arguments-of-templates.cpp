@@ -174,3 +174,23 @@ template <const Base *> int pick();
 template <const Derived *> void pick();
 void t() { pick<&d>(); }
 } // namespace converted_addresses
+
+// The type of the value is a parameter of the argument itself.
+namespace values_of_own_types {
+template <class T, T> struct Own {}; // expected-error {{against 'int' for parameter}}
+template <class T, T *...> struct Pointers {}; // expected-error {{against 'int' for parameter}}
+template <template <class, int> class> struct Int {};
+Int<Own> a1;
+template <template <class, int *...> class> struct IntPointers {};
+IntPointers<Pointers> a2;
+template <template <class T, T> class> struct Same {};
+Same<Own> a3;
+template <class> constexpr int v = 0;
+template <template <class, int> class C, class T> constexpr int v<C<T, 1>> = 1;
+static_assert(v<Own<int, 1>> == 0);
+template <class T> struct Outer {
+  template <class U, T> struct Inner {};
+  Int<Inner> a4;
+};
+Outer<int> a5;
+} // namespace values_of_own_types
