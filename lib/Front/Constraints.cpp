@@ -317,6 +317,8 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
       if (!value || attempt.cx.failed())
         break;
       if (r.kind == Requirement::Type) {
+        // A template argument in it is checked in a substitution, also in the body of a function.
+        c.accepts_extensions = !(r.type->mask & ~(UsesFrame | HasError));
         u.rejection.error.clear();
         if (!(value = bool(u.type_trees.of(c, *r.type))))
           u.addInvalid(c.loc(r.type->extent), c.base, r.type->extent);

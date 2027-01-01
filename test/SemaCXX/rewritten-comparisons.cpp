@@ -170,3 +170,18 @@ struct Derived : Base {
 };
 bool test(Derived d) { return d != 2; } // expected-error {{deleted}}
 } // namespace deleted_for_not_equal
+
+// A type requirement checks its template arguments in a substitution, also in the body of a function, where the
+// ambiguity with the reversed operator is not accepted.
+namespace type_requirement {
+template <bool B> struct Bool {};
+struct Ambiguous {
+  constexpr Ambiguous(int) {}
+  constexpr bool operator==(int) const { return true; }
+  constexpr operator int() const { return 0; }
+};
+template <class T> void f() {
+  static_assert(!requires { typename Bool<(static_cast<void>(T(1) == T(2)), true)>; });
+}
+template void f<Ambiguous>();
+} // namespace type_requirement
