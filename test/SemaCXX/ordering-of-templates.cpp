@@ -480,6 +480,12 @@ template <class T> constexpr bool casts = requires { (T)(f<int>); };
 static_assert(!casts<long (*)(long)> && casts<int (*)(int *)>);
 constexpr auto p = g<int>;
 static_assert(p(0) == 2);
+struct S {
+  template <class T> int f(T);
+  template <Small T> int f(T) const;
+};
+template <class T> constexpr bool casts_member = requires { (T)(&S::f<int>); };
+static_assert(!casts_member<long (S::*)()> && casts_member<int (S::*)(int)>);
 } // namespace constraints_without_target
 
 // The result is a part of the function types that the partial ordering compares for an address.

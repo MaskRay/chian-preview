@@ -221,6 +221,8 @@ int Overloading::compareAddressConstraints(const Function &f, const Function &g)
   // [temp.func.order]: constraints only count if each template takes the function type of the other.
   if (f.instance && g.instance && !isSame(x.type.element(), y.type.element()))
     return 0;
+  if (f.type->method_quals != g.type->method_quals || f.type->ref_qualifier != g.type->ref_qualifier)
+    return 0;
   const std::vector<QualType> p = u.deduction.comparedParams(x, y, ~size_t(0), true),
                               q = u.deduction.comparedParams(y, x, ~size_t(0), true);
   return std::ranges::equal(p, q, [&](QualType s, QualType t) { return isSame(s, t); })
