@@ -342,6 +342,7 @@ private:
   bool foldTrunc(Func &f, OpId op);
   bool foldBinary(Func &f, OpId op);
   bool foldCast(Func &f, OpId op);
+  bool foldOpOfSelect(Func &f, OpId op);
   bool foldICmp(Func &f, OpId op);
   bool foldICmpConstant(Func &f, OpId op);
   bool foldRangeTests(Func &f, OpId op, OpId a, OpId b, bool is_and);
@@ -630,7 +631,7 @@ public:
 class Inliner : Pass {
   // LLVM's numbers.
   static constexpr int inst_cost = 5, call_penalty = 25, last_call_bonus = 15000, indirect_call_bonus = 100;
-  static constexpr int threshold = 175, hint_threshold = 275, cold_threshold = 45;
+  static constexpr int threshold = 175, size_threshold = 50, hint_threshold = 275, cold_threshold = 45;
   static constexpr uint64_t max_recursive_stack = 1024;
   // Runs of a block per call of its function.
   static constexpr float cold_frequency = 0.02, loop_iterations = 32;
@@ -804,7 +805,8 @@ class LoopUnroll : Pass {
   Vec<LiveOut> live_outs;
   Vec<Exit> exits;
   Vec<OpId> exit_values;
-  uint32_t size, num_copied;
+  // size_limit: of the ops that stay.
+  uint32_t size, num_copied, size_limit;
   // In the current iteration, by block and value.
   Vec<BlockId> copy_of;
   // The only successor that the copy of a block has, or ~0 if it has all.

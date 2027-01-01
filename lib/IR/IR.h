@@ -364,6 +364,8 @@ struct FunctionInfo {
   bool no_tail_recursion = false;
   // It must not use vector registers, or must stay small.
   bool no_vectorize = false;
+  // optsize or minsize: passes that copy code have lower limits.
+  bool optimizes_size = false;
   bool has_unwind_table = true;
   StackProtector stack_protector = StackProtector::None;
   FramePointer frame_pointer = FramePointer::None;

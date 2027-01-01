@@ -671,6 +671,7 @@ void Bridge::declare(ArrayRef<Function *> functions) {
     i.no_red_zone = f->hasFnAttribute(Attribute::NoRedZone);
     i.no_tail_calls = i.no_tail_recursion = f->isVarArg() || f->getFnAttribute("disable-tail-calls").getValueAsBool();
     i.no_jump_tables = f->getFnAttribute("no-jump-tables").getValueAsBool();
+    i.optimizes_size = f->hasOptSize();
     i.no_vectorize = f->hasFnAttribute(Attribute::NoImplicitFloat) || f->hasOptSize() ||
                      f->hasFnAttribute(Attribute::OptimizeNone) ||
                      !hasVectorRegisters(f->getParent()->getTargetTriple().str(),
