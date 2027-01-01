@@ -30,6 +30,10 @@ extern inline __attribute__((gnu_inline)) int replaced(void) { return 1; }
 int replaced(void) { return 2; }
 extern inline __attribute__((gnu_inline)) int inline_only(void) { return 1; }
 extern inline int inline_only(void) { return 2; }
+extern inline __attribute__((gnu_inline)) int only_declared(void);
+int only_declared(void) { return 3; }
+extern inline __attribute__((gnu_inline)) int now_static(void) { return 4; }
+static int now_static(void) { return 5; }
 // No other file has to have a weak one, so it is defined here if it is used.
 __attribute__((weak)) inline int inline_weak(void) { return 6; }
 __attribute__((weak)) inline int inline_unused(void) { return 6; }
@@ -74,5 +78,6 @@ int main() {
   printf("%d %d %d\n", tags(&s, 0), in_member(), x);
   { int h = hidden(); printf("%d %d %d %d %d %d\n", h, composite[2], known(), twice(4), undeclared(), declared_now()); }
   printf("%d %d %d %d %d\n", scopes(1), variable(2), deduced(), replaced(), inline_weak());
+  printf("%d %d\n", only_declared(), now_static());
   return 0;
 }

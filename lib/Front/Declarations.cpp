@@ -737,6 +737,9 @@ bool Declarations::mergeType(Fn &f, const FunctionTree &t, const Env *env, Error
       (was_old_style && type->has_prototype && !fitsPrototype(u.types, type, f.params)))
     return cx.failTo(loc,
                      "conflicting types for '" + name + "': '" + u.print(type) + "' and '" + u.print(f.type) + "'");
+  // GNU: a static function can replace an "extern inline" one.
+  if (t.is_static && f.is_inline && !f.is_gnu_external && (u.options.gnu89_inline || f.attrs.gnu_inline))
+    f.linkage = Linkage::Internal;
   if (!checkStatic(cx, f, t.is_static, loc))
     return false;
   // composite() keeps noreturn only if both have it; a function has it if one of its declarations does.
@@ -982,12 +985,12 @@ bool Declarations::merge(Fn &f, const FunctionTree &t, const Env *env, Errors &e
     f.is_virtual |= s->is_virtual;
   }
   if (!u.options.lang.isCXX()) {
-    // C99: one declaration without inline or with extern makes the definition external. GNU: one with inline and
-    // without extern does.
+    // C99: one declaration without inline or with extern makes the definition external. GNU: a definition that is not
+    // "extern inline" is external, and so it is by a declaration with inline and without extern.
     const bool has_inline = t.specifiers && t.specifiers->is_inline;
     const bool has_extern = t.specifiers && t.specifiers->storage == Storage::Extern;
     f.is_extern_inline |= !has_inline || has_extern;
-    f.is_gnu_external |= has_inline && !has_extern;
+    f.is_gnu_external |= has_inline ? !has_extern : t.is_definition;
     f.has_inline_keyword |= has_inline;
   }
   f.is_override |= t.is_override, f.is_final |= t.is_final, f.is_pure |= t.is_pure;
@@ -2952,8 +2955,6 @@ void Declarations::defineC(Fn &f, const FunctionTree &t) {
   if ((f.checked != State::Unknown || f.is_deferred) && !replaces)
     return u.loud.report(f.loc, "redefinition of '" + std::string(f.name->name) + "'");
   if (replaces) {
-    // Unless the new one is "extern inline", too, it is external: the old "inline" does not count.
-    f.is_gnu_external |= !(t.specifiers && t.specifiers->is_inline && t.specifiers->storage == Storage::Extern);
     f.is_available_externally = false;
     u.deferred.shrink(uint32_t(std::remove(u.deferred.begin(), u.deferred.end(), &f) - u.deferred.begin()));
     delete std::exchange(f.body, nullptr);
