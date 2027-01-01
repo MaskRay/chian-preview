@@ -647,9 +647,11 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       lowering.function_align = align ? std::countr_zero(align) : 0;
     } else if (arg.starts_with("-fpatchable-function-entry=")) {
       unsigned total = 0, before = 0;
+      int size = 0;
       const std::string value(arg.substr(strlen("-fpatchable-function-entry=")));
-      // Nops behind the entry are not supported yet.
-      if (sscanf(value.c_str(), "%u,%u", &total, &before); total != before || total > UINT16_MAX)
+      // Nops behind the entry are not supported yet, and clang reports what is invalid.
+      if (sscanf(value.c_str(), "%u,%u%n", &total, &before, &size) != 2 || size_t(size) != value.size() ||
+          total != before || total > UINT16_MAX)
         skip(arg);
       lowering.num_entry_nops = total;
     } else if (arg == "-mretpoline-external-thunk") {

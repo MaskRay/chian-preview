@@ -18,6 +18,7 @@
 // RUN: lamvil -fno-clang -verify -O2 -fno-PIE -no-pie -falign-functions=16 -fpatchable-function-entry=16,16 entry.c -o entry && ./entry
 // RUN: lamvil -fno-clang -O2 -fpatchable-function-entry=16,16 -c entry.c -o entry.o && llvm-readelf -S entry.o | grep -A8 -E " \.text|\.init" | grep -E " \.text|\.init|patchable" | FileCheck entry.c
 // RUN: not lamvil -fno-clang -fpatchable-function-entry=5,2 -c entry.c 2>&1 | grep "function-entry=5,2 is not supported"
+// RUN: not lamvil -fno-clang -fpatchable-function-entry=2,2x -c entry.c 2>&1 | grep "function-entry=2,2x is not supported"
 // RUN: not lamvil -fno-clang -fpatchable-function-entry=16,16 -S entry.c -o - 2>&1 | grep "function-entry= with -S"
 
 // What needs the registers or the alignment goes to clang.
