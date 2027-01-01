@@ -99,6 +99,9 @@ static_assert(!HasType<A> && !has_y<A> && !S<A>::b);
 static_assert(!requires { requires false; } && !requires { requires HasType<A>; });
 static_assert(!requires(A a) { { a.x } -> Small; } && !requires(A a) { { a.f() } noexcept; });
 void ok() { f(A()), local<A>(); }
+// As in functions, a variable length array is an extension.
+constexpr bool has_array = requires(int i) { sizeof(int[i]); };
+static_assert(has_array);
 bool e1 = requires { typename A::type; }; // expected-error {{no type named 'type' in}}
 bool e2 = requires(A a) { a.y; }; // expected-error {{no member named 'y' in}}
 bool e3 = requires(A::type a) { a; }; // expected-error {{no type named 'type' in}}

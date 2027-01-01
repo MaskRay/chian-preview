@@ -308,6 +308,9 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
     if (!tree.tree->is_templated)
       attempt.cx.errors = cx.errors;
     Cx c;
+    // A variable length array in the operand of sizeof is an extension that functions accept as well.
+    if (!tree.tree->is_templated && !cx.function())
+      attempt.cx.bounds = Bounds::OfParameter;
     std::vector<const Var *> params;
     value = enterRequires(attempt.cx, tree, loc, c, params);
     for (const Requirement &r : tree.requirements) {
