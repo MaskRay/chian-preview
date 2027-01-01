@@ -1,6 +1,7 @@
 // Sections, symbols, groups and unwind tables of the object writer.
 // RUN: lamvil++ -O0 -stats -g -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=STATS
 // RUN: readelf -SWg %t.o | FileCheck %s --check-prefix=SEC
+// RUN: readelf -p .data.asm -x .debug_gdb_scripts %t.o | FileCheck %s --check-prefix=ASM
 // RUN: readelf -sW %t.o | FileCheck %s --check-prefix=SYM
 // RUN: readelf -rW %t.o | FileCheck %s --check-prefix=REL
 // RUN: llvm-dwarfdump --verify %t.o | FileCheck %s --check-prefix=DWARF
@@ -33,7 +34,13 @@
 // SEC-DAG: .eh_frame X86_64_UNWIND {{.*}} A
 // SEC-DAG: .note.GNU-stack PROGBITS
 // SEC-DAG: .data.kept PROGBITS {{.*}} WAR
+// SEC-DAG: .debug_gdb_scripts PROGBITS {{.*}} 01 MS 0
+// SEC-DAG: .data.asm PROGBITS {{.*}} 00 WA
 // SEC:     COMDAT group section {{.*}} [_Z6squareIiET_S0_]
+
+// ASM-DAG: [ 0] a#;"A{{$}}
+// ASM-DAG: [ 6] b{{$}}
+// ASM-DAG: 0x00000000 04780a00 0500
 
 // SYM-DAG: 4 TLS GLOBAL DEFAULT {{.*}} counter
 // SYM-DAG: 4 OBJECT GLOBAL DEFAULT {{.*}} in_section
@@ -139,3 +146,8 @@ int main() {
     results[i] = dispatch(i);
   printf("%g %g %g %g %g\n", results[0], results[1], results[2], results[3], results[4]);
 }
+
+// Assembler outside of functions that fills sections, such as the gdb scripts of Boost.
+asm(".pushsection \".debug_gdb_scripts\", \"MS\",%progbits,1\n.ascii \"\\4x\\n\"\n.byte 0\n"
+    ".pushsection .data.asm, \"aw\", @progbits; .asciz \"a#;\\\"\\101\", \"b\"; .popsection # comment\n"
+    ".short 2+3; .popsection");

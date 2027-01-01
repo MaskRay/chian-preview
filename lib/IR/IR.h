@@ -470,6 +470,8 @@ public:
   OwnedVec<Structor> structors;
   // Undefined symbols without a reference, which the linker must find anyway.
   OwnedVec<uint32_t> required_symbols;
+  // Assembler outside of functions, without what only requires a symbol.
+  OwnedVec<std::string_view> assembler;
   std::string_view source_name, ident;
   CompileUnit unit;
   OwnedVec<SourceFile> files;

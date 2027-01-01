@@ -547,6 +547,8 @@ void Printer::printFunction(const Definition &d, const Func &f) {
 std::string Printer::run(const std::vector<Func> &functions, const OwnedVec<bool> &is_dead) {
   s = "source_filename = " + quote(m.source_name) + "\ntarget triple = \"" +
       (m.target.isMacOS() ? "arm64-apple-macosx" : "x86_64-unknown-linux-gnu") + "\"\n\n";
+  for (std::string_view text : m.assembler)
+    s += "module asm " + quote(text) + "\n";
   for (const Definition &d : m.definitions)
     is_defined[d.symbol] = true;
   for (const Definition &d : m.definitions)

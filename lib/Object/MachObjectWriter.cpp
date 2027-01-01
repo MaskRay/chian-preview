@@ -319,6 +319,8 @@ std::string MachObjectWriter::nameOf(uint32_t n) const {
 }
 
 ByteWriter MachObjectWriter::finish(std::string &message) {
+  if (!m.assembler.empty())
+    message = "assembler outside of functions";
   getSection("__TEXT", "__text", S_ATTR_TEXT);
   for (const Definition &d : m.definitions)
     if (d.kind == Definition::Variable)

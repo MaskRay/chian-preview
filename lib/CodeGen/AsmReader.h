@@ -23,7 +23,6 @@ class AsmReader {
   OwnedVec<Label> jumps;
 
   void defineLabel(unsigned number);
-  void directive(std::string_view name);
   bool atComment() const;
 
 protected:
@@ -54,6 +53,7 @@ protected:
   // The offset of 1b; none for 1f, which resolve() gets later for the jump.
   std::optional<uint32_t> target(std::string_view label, uint32_t jump);
 
+  virtual void directive(std::string_view name);
   // The operand at a %, which has to be a constant.
   virtual int64_t constantOperand() = 0;
   virtual void instruction(std::string_view name) = 0;

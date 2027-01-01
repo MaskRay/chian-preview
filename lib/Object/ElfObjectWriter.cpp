@@ -1,5 +1,6 @@
 //===- ElfObjectWriter.cpp - The ELF file of a module for x86-64 ----------===//
 #include "Object/ElfObjectWriter.h"
+#include "CodeGen/AsmReader.h"
 #include <numeric>
 
 using namespace lamvil;
@@ -275,6 +276,144 @@ void ElfObjectWriter::addDebugSections() {
     }
 }
 
+namespace {
+// Reads assembler outside of functions that fills sections with data.
+class SectionReader final : public AsmReader {
+  ElfWriter &elf;
+  CodeBuffer &data;
+  // Those that .pushsection left, and the current one. The first is none.
+  std::vector<uint32_t> sections = {~0u};
+
+  void addData();
+  std::string string();
+  uint32_t section();
+  void directive(std::string_view name) override;
+  int64_t constantOperand() override { return fail("expression"), 0; }
+  void instruction(std::string_view name) override { fail("instruction '" + std::string(name) + "'"); }
+  void resolve(uint32_t, uint32_t) override {}
+
+public:
+  SectionReader(const ModuleInfo &m, ElfWriter &elf, CodeBuffer &data, std::string_view text)
+      : AsmReader(m, data, text, '#'), elf(elf), data(data) {}
+  std::string read() {
+    run();
+    addData();
+    return error;
+  }
+};
+} // namespace
+
+// Moves the data read so far to the current section.
+void SectionReader::addData() {
+  if (data.code.empty())
+    return;
+  if (sections.back() == ~0u)
+    return fail("data without a section");
+  elf.sections[sections.back()].content.append(data.code.begin(), data.code.size());
+  data.code.clear();
+}
+
+std::string SectionReader::string() {
+  skipSpace();
+  std::string s;
+  if (!accept('"'))
+    fail("string");
+  while (error.empty() && !accept('"')) {
+    char c = peek();
+    if (at++ >= text.size())
+      fail("string");
+    if (c == '\\') {
+      c = peek(), ++at;
+      if (c >= '0' && c <= '7') {
+        unsigned value = c - '0';
+        for (int i = 0; i != 2 && peek() >= '0' && peek() <= '7'; ++i)
+          value = 8 * value + (text[at++] - '0');
+        c = char(value);
+      } else if (const size_t i = std::string_view("bfnrt").find(c); i != std::string_view::npos) {
+        c = "\b\f\n\r\t"[i];
+      } else if (c != '"' && c != '\\') {
+        fail("string");
+      }
+    }
+    s += c;
+  }
+  return s;
+}
+
+// Reads the operands of .section: NAME, "FLAGS", @TYPE, ENTRY_SIZE.
+uint32_t SectionReader::section() {
+  std::string name;
+  if (peek() == '"')
+    name = string();
+  else
+    while (!atEnd() && !strchr(" \t,", peek()))
+      name += text[at++];
+  skipSpace();
+  if (name.empty() || !accept(','))
+    return fail("section '" + name + "' without flags"), 0;
+  uint64_t flags = 0;
+  for (const char c : string()) {
+    constexpr std::string_view letters = "awxMSTR";
+    constexpr uint64_t values[] = {SHF_ALLOC,   SHF_WRITE, SHF_EXECINSTR, SHF_MERGE,
+                                   SHF_STRINGS, SHF_TLS,   SHF_GNU_RETAIN};
+    const size_t i = letters.find(c);
+    if (i == letters.npos)
+      return fail("section flag"), 0;
+    flags |= values[i];
+  }
+  uint32_t type = sectionType(name), entry_size = 0;
+  skipSpace();
+  if (accept(',')) {
+    skipSpace();
+    if (!accept('@') && !accept('%'))
+      fail("section type");
+    const std::string_view t = word();
+    type = t == "note" ? SHT_NOTE : SHT_PROGBITS;
+    if (t != "note" && t != "progbits")
+      fail("section type");
+    skipSpace();
+  }
+  if (flags & SHF_MERGE && (!accept(',') || !(entry_size = expression())))
+    fail("section without a size of entries");
+  return error.empty() ? elf.getSection(name, type, flags, entry_size) : 0;
+}
+
+void SectionReader::directive(std::string_view name) {
+  if (name == ".pushsection" || name == ".section") {
+    addData();
+    const uint32_t n = section();
+    if (name == ".section")
+      sections.pop_back();
+    sections.push_back(n);
+  } else if (name == ".popsection") {
+    addData();
+    if (sections.size() == 1)
+      return fail("directive '.popsection'");
+    sections.pop_back();
+  } else if (name == ".ascii" || name == ".asciz" || name == ".string") {
+    do {
+      const std::string s = string();
+      for (const char c : s)
+        data.code.push(c);
+      if (name != ".ascii")
+        data.code.push(0);
+    } while (accept(','));
+  } else if (name.ends_with("align")) {
+    fail("directive '" + std::string(name) + "'");
+  } else {
+    AsmReader::directive(name);
+  }
+}
+
+void ElfObjectWriter::addAssembler(std::string &error) {
+  std::string text;
+  for (std::string_view s : m.assembler)
+    text.append(s) += '\n';
+  CodeBuffer data;
+  if (const std::string reason = SectionReader(m, elf, data, text).read(); !reason.empty())
+    error = "assembler outside of functions: " + reason;
+}
+
 ByteWriter ElfObjectWriter::finish(std::string &error) {
   syncSymbols();
   // An empty .text is what tools expect.
@@ -291,6 +430,7 @@ ByteWriter ElfObjectWriter::finish(std::string &error) {
   if (eh_frame != ~0u)
     section(eh_frame).content.align(8);
   addDebugSections();
+  addAssembler(error);
   if (!m.ident.empty()) {
     Section &s = section(elf.getSection(".comment", SHT_PROGBITS, SHF_MERGE | SHF_STRINGS, 1));
     s.content.u8(0);

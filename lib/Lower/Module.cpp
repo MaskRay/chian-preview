@@ -694,7 +694,7 @@ void Lowering::finish(const TranslationUnit &unit) {
     if ((directive == ".globl" || directive == ".global") && text.find_first_of(" \t\n,;#\"", space + 1) == text.npos)
       m.required_symbols.push(librarySymbol(text.substr(space + 1)));
     else if (!text.empty())
-      fail("assembler outside of functions");
+      m.assembler.push(arena.save(text));
   }
   defineThreadWrappers();
   for (uint32_t s = 0; s != entities.size(); ++s)

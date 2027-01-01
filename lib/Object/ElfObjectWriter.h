@@ -44,6 +44,7 @@ private:
   Fixup indirectReference(uint32_t symbol);
 
   void addDebugSections();
+  void addAssembler(std::string &error);
 
   ElfWriter elf;
   // By index in ModuleInfo::comdats; ~0 is none yet.
