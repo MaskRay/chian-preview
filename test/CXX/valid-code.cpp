@@ -1988,6 +1988,30 @@ int t() {
 }
 }
 
+namespace assumptions {
+int n;
+int next() { return ++n; }
+struct Flag {
+  int v;
+  explicit operator bool() const { return v; }
+};
+// By [dcl.attr.assume]/2 the operand is potentially evaluated: it captures i.
+int captured(int i) {
+  auto f = [=] { [[assume(i == 0)]]; };
+  return sizeof(f) / sizeof(int);
+}
+template <class... T> int pack(T... i) {
+  auto f = [=] { [[assume((... && (i > 0))), assume(sizeof...(i) == 3)]]; };
+  return sizeof(f) / sizeof(int);
+}
+template <class T> int converted(T x) {
+  [[assume(x)]];
+  [[assume(next() == 7)]];
+  [[assume(x)]] asm("");
+  return x.v + n;
+}
+int t() { return captured(0) * 100 + pack(1, 2, 3) * 10 + converted(Flag{4}); }
+} // namespace assumptions
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2070,5 +2094,6 @@ int main() {
   CHECK(arguments_of_constraints::t() == 2134);
   CHECK(values_in_parentheses::t() == 33);
   CHECK(deduced_bases::t() == 3436);
+  CHECK(assumptions::t() == 134);
   return fails;
 }

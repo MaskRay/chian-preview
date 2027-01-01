@@ -1326,6 +1326,7 @@ struct StmtTree {
   ShortSpan<Identifier *const> labels = {};
   StmtTree *init = nullptr;
   ConditionTree condition = {};
+  // Null: the operand of [[assume(x)]], or null. `body` is then the statement for the previous assumption, or null.
   ExprTree *value = nullptr;
   union {
     // Case.

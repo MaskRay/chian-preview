@@ -683,6 +683,8 @@ static bool isMustTail(const AttributeTree &a) { return a.rule && a.rule->name =
 
 static bool isFallthrough(const AttributeTree &a) { return a.rule && a.rule->name == "fallthrough"; }
 
+static bool isAssumption(const AttributeTree &a) { return a.rule && a.rule->name == "assume"; }
+
 static Likelihood likelihoodOf(std::span<const AttributeTree> attributes) {
   for (const AttributeTree &a : attributes)
     if (a.rule && (a.rule->name == "likely" || a.rule->name == "unlikely"))
@@ -715,6 +717,11 @@ StmtTree *Parser::parseStatement() {
       complain(first, error);
     if (isMustTail(a) && !at(Tok::Return))
       complain(first, "'musttail' attribute only applies to return statements");
+    if (isAssumption(a) && !at(Tok::Semi) && !at(Tok::Asm) &&
+        !complain(first, "'assume' attribute only applies to empty statements"))
+      return nullptr;
+    if (isAssumption(a) && a.args.size() != 1 && !complain(first, "'assume' attribute takes one argument"))
+      return nullptr;
     if (isFallthrough(a) && !at(Tok::Semi) &&
         !complain(first, "'fallthrough' attribute only applies to empty statements"))
       return nullptr;
@@ -742,8 +749,19 @@ StmtTree *Parser::parseStatement() {
   case Tok::Semi: {
     next();
     StmtTree *s = stmtTree(StmtKind::Null, first);
-    for (const AttributeTree &a : attributes)
+    for (const AttributeTree &a : attributes) {
       s->is_fallthrough |= isFallthrough(a);
+      if (!isAssumption(a) || a.args.size() != 1)
+        continue;
+      // [[assume(a), assume(b)]]; => { [[assume(a)]]; [[assume(b)]]; }
+      if (s->value) {
+        StmtTree *const previous = finish(s);
+        s = stmtTree(StmtKind::Null, first);
+        s->body = previous;
+      }
+      checkPacks(a.args[0]);
+      s->value = a.args[0];
+    }
     return finish(s);
   }
   case Tok::If:

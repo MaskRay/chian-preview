@@ -137,6 +137,7 @@ bool Parser::parseAttribute(std::vector<AttributeTree> &out, const Identifier *s
                                                        "destructor",
                                                        "init_priority",
                                                        "enable_if",
+                                                       "assume",
                                                        "visibility",
                                                        "section",
                                                        "alias",

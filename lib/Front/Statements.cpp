@@ -503,6 +503,11 @@ NodeId Statements::check(const Cx &cx, const StmtTree &s) {
     // clang does not check the place of [[fallthrough]] in system headers. libc++ relies on that in <variant>.
     if (s.is_fallthrough && !u.diags.sources.isSystem(loc) && !checkFallthrough(cx, s))
       return Bad;
+    if (s.body && check(cx, *s.body) == Bad)
+      return Bad;
+    // The operand of [[assume(x)]] is checked and captures variables, but is not evaluated.
+    if (const NodeId e = s.value ? loopCondition(cx, *s.value) : NodeId::None; e == Bad || (s.value && isOpen(cx, e)))
+      return e;
     const NodeId n = u.classes.statement(cx, NodeKind::Null, loc);
     cx.node(n).extra = s.is_fallthrough;
     return n;
