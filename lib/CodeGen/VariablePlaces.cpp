@@ -78,6 +78,8 @@ class PlaceFinder {
   OwnedVec<bool, OpId> is_recorded;
   // By value: one of ValueHistory::known, or none.
   OwnedVec<uint32_t, OpId> known_of;
+  // By value: one of ValueHistory::sums, or none.
+  OwnedVec<uint32_t, OpId> sum_of;
 
   // By inlined call: where its code ends, or 0 if it has none.
   OwnedVec<uint32_t> call_ends;
@@ -311,6 +313,9 @@ void PlaceFinder::dropEvents() {
   known_of.assign(history.num_values, none);
   for (uint32_t i = history.known.size(); i--;)
     known_of[history.known[i].value] = i;
+  sum_of.assign(history.num_values, none);
+  for (uint32_t i = 0; i != history.sums.size(); ++i)
+    sum_of[history.sums[i].value] = i;
   struct ScopeEnd {
     uint32_t offset, instance;
   };
@@ -623,14 +628,8 @@ ValuePlace PlaceFinder::placeOfHolder(uint32_t holder) const {
 void PlaceFinder::addCall(const ValueEvent &x) {
   const ValueHistory::Call &call = history.calls[x.place];
   CallSite site{x.offset + 1, call.symbol, call.is_tail, false, code.call_arguments.size(), 0};
-  for (uint32_t i = 0; i != call.num_registers; ++i) {
-    const Reg r = history.registers[call.first_register + i];
-    uint32_t held = holder_begin[r];
-    while (held != holder_begin[r + 1] && !isSet(held))
-      ++held;
-    if (held == holder_begin[r + 1])
-      continue;
-    const OpId v = holdings[held].value;
+  // Returns where the caller still has `v` during the call.
+  auto find_kept = [&](OpId v) {
     const ValuePlace *constant = known_of[v] != none ? &history.known[known_of[v]].place : nullptr;
     std::optional<ValuePlace> place;
     for (uint32_t h = holdings_of[v]; h != none && !place && !call.is_tail; h = holdings[h].next)
@@ -640,6 +639,22 @@ void PlaceFinder::addCall(const ValueEvent &x) {
     // Of an entry value, a debugger has to ask the next caller.
     if (constant && (!place || constant->kind != ValuePlace::EntryValue))
       place = *constant;
+    return place;
+  };
+  for (uint32_t i = 0; i != call.num_registers; ++i) {
+    const Reg r = history.registers[call.first_register + i];
+    uint32_t held = holder_begin[r];
+    while (held != holder_begin[r + 1] && !isSet(held))
+      ++held;
+    if (held == holder_begin[r + 1])
+      continue;
+    const OpId v = holdings[held].value;
+    std::optional<ValuePlace> place = find_kept(v);
+    if (const uint32_t s = sum_of[v]; !place && s != none) {
+      place = find_kept(history.sums[s].base);
+      if (place)
+        place->offset += history.sums[s].addend;
+    }
     if (!place || (call.is_tail && place->kind == ValuePlace::FrameAddress))
       continue;
     site.has_target |= !i && call.has_target;

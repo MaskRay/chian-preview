@@ -47,6 +47,12 @@ struct ValueHistory {
     ValuePlace place;
   };
   OwnedVec<Known> known;
+  // Values of calls that are another value plus a constant.
+  struct Sum {
+    OpId value, base;
+    int64_t addend;
+  };
+  OwnedVec<Sum> sums;
   // Above all that events name: some are no ops of the function.
   uint32_t num_values = 0;
   struct Call {
@@ -63,7 +69,7 @@ struct ValueHistory {
   OwnedVec<Reg> registers;
 
   void clear() {
-    events.clear(), leaders.clear(), known.clear(), calls.clear(), registers.clear();
+    events.clear(), leaders.clear(), known.clear(), sums.clear(), calls.clear(), registers.clear();
     num_values = 0;
   }
 };

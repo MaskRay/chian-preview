@@ -8,7 +8,7 @@
 // CHECK-NEXT: #1 scale (value=3, factor=10) at a.c:12
 // CHECK-NEXT: #2 both (p={x = 3, y = 4}, factor=10) at a.c:17
 // CHECK-NEXT: #3 outer (p={{.*}}, factor=10, ratio=2.5) at a.c:32
-// CHECK-NEXT: #4 main () at a.c:108
+// CHECK-NEXT: #4 main () at a.c:114
 // CHECK:      stop(1);
 // O0-NEXT:    scaled = 30
 // O2-NEXT:    scaled = {{30$|<optimized out>}}
@@ -72,6 +72,10 @@
 // CHECK-NEXT: #2 inlined (n={{12|<optimized out>}}) at
 // CHECK-NEXT: #3 middle (n={{12|<optimized out>}}) at
 // CHECK-NEXT: #4 keep (n=12) at
+// The caller has only what it adds the constants to.
+// CHECK:      #0 stop (where=10)
+// CHECK-NEXT: #1 sums (a=-4, b=-4, text="def", c=-1) at
+// CHECK-NEXT: #2 add (n=-5, m=3, text="abcdef", k={{0|<optimized out>}}) at
 // The breakpoint stops in each call.
 // CHECK:      #0 length (type={{20|<optimized out>}}) at
 // CHECK-NEXT: #0 length (type={{3|<optimized out>}}) at
@@ -191,6 +195,12 @@ NOINLINE int middle(int n) { return inlined(n) + 1; }
 
 NOINLINE int keep(int n) { return around(n) + middle(n) + n; }
 
+NOINLINE int sums(int a, long b, const char *text, int c) {
+  stop(10);
+  return 1;
+}
+NOINLINE int add(int n, long m, const char *text, int k) { return sums(n + 1, m - 7, text + 3, k - 1) + n + m + text[0]; }
+
 // The code of the call that runs first is laid out behind the other one.
 static const unsigned char sizes[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 static inline unsigned length(unsigned type) {
@@ -218,6 +228,8 @@ int main(void) {
     return 2;
   if (keep(sink + 5) != 32)
     return 3;
+  if (add(-5, 3, "abcdef", 0) != 96)
+    return 4;
   const unsigned types[] = {20, 3, 30, 5};
   return total(types, 4) != 23;
 }

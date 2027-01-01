@@ -613,6 +613,39 @@ static RegUnits calleeSaved() {
   return units;
 }
 
+// See Emitter::Traits::get_base.
+static const Operand *getBase(const Operation &op, int64_t &addend) {
+  switch (op.name->opcode) {
+  case MOpcode::INC32r:
+  case MOpcode::INC64r:
+    addend = 1;
+    return op.operands[0];
+  case MOpcode::DEC32r:
+  case MOpcode::DEC64r:
+    addend = -1;
+    return op.operands[0];
+  case MOpcode::ADD32ri:
+  case MOpcode::ADD64ri32:
+  case MOpcode::SUB32ri:
+  case MOpcode::SUB64ri32: {
+    const bool is_add = op.name->opcode == MOpcode::ADD32ri || op.name->opcode == MOpcode::ADD64ri32;
+    addend = int32_t(op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer);
+    addend = is_add ? addend : -addend;
+    return op.operands[0];
+  }
+  case MOpcode::LEA64_32r:
+  case MOpcode::LEA64r: {
+    const AddressMode &mode = op.props[op.name->findSpec(OperandSpec::Address)->field].address;
+    addend = mode.address.offset;
+    const bool has_others =
+        mode.index >= 0 || mode.is_fs || mode.address.object || mode.address.symbol_kind != ConstantAddress::NoSymbol;
+    return mode.base < 0 || has_others ? nullptr : op.operands[mode.base];
+  }
+  default:
+    return nullptr;
+  }
+}
+
 X86Emitter::X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
                        FunctionCode &out, const RegisterMoves &moves)
     : Emitter(in, f, cfg, info, out, e,
@@ -629,7 +662,8 @@ X86Emitter::X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, c
                      return opc == MOpcode::FsFLD0SS || opc == MOpcode::FsFLD0SD ||
                             getX86RegisterConstant(op, constant);
                    },
-               .address = MOpcode::LEA64r}) {}
+               .address = MOpcode::LEA64r,
+               .get_base = getBase}) {}
 
 uint32_t X86Emitter::chooseSaved(const RegUnits &used) {
   for (lamvil::Reg r : callee_saved)

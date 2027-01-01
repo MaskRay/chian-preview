@@ -41,19 +41,39 @@ void ValueLog::start(const MFunction &in) {
     name.is_wide |= bytes > 4 && !x.is_zero_extended;
   }
   history.num_values = in.source->numOps();
+  auto need = [&](const Value &v, uint8_t bytes, bool is_wide) -> const Name & {
+    Name &name = names[f.leaderOf(v.id)];
+    // What records need decides which registers and slots count.
+    const bool is_new = name.op == OpId::None;
+    if (is_new)
+      name.op = OpId(history.num_values++);
+    if (is_new || uint32_t(name.op) >= in.source->numOps() || bytes <= 4)
+      name.bytes = std::max(name.bytes, bytes), name.is_wide |= is_wide;
+    return name;
+  };
   SmallVector<Passed, 8> passed;
+  std::vector<bool> is_passed(f.getNumValueIds());
   for (const Block *b : f.blocks)
     for (const Operation *op : b->operations) {
       findPassed(*op, passed);
-      for (const Passed &x : passed) {
-        Name &name = names[f.leaderOf(x.value->id)];
-        // What records need decides which registers and slots count.
-        const bool is_new = name.op == OpId::None;
-        if (is_new)
-          name.op = OpId(history.num_values++);
-        if (is_new || uint32_t(name.op) >= in.source->numOps() || x.bytes <= 4)
-          name.bytes = std::max(name.bytes, x.bytes), name.is_wide |= x.is_wide;
-      }
+      for (const Passed &x : passed)
+        need(*x.value, x.bytes, x.is_wide), is_passed[f.leaderOf(x.value->id)] = true;
+    }
+  for (const Block *b : f.blocks)
+    for (const Operation *op : b->operations) {
+      int64_t addend;
+      if (op->results.empty() || !is_passed[f.leaderOf(op->results[0]->id)])
+        continue;
+      const Operand *base = get_base(*op, addend);
+      if (!base)
+        continue;
+      const bool is_wide = op->results[0]->type.sub_reg == sub_none;
+      const Name sum = names[f.leaderOf(op->results[0]->id)];
+      if (sum.bytes > 4 && !is_wide)
+        continue;
+      if (const Name &name = need(*base->get(), sum.bytes, is_wide && sum.bytes > 4);
+          name.bytes >= sum.bytes && (name.is_wide || sum.bytes <= 4))
+        history.sums.push({sum.op, name.op, addend});
     }
   auto add_block = [&](const Block *b, ArrayRef<Value *> values) {
     for (const Value *v : values)

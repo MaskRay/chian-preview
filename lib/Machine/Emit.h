@@ -27,11 +27,13 @@ protected:
     bool (*get_constant)(const Operation &op, uint64_t &constant);
     // The instruction that computes an address.
     MOpcode address;
+    // If `op` adds only a constant to a register, sets `addend` and returns that operand, otherwise null.
+    const Operand *(*get_base)(const Operation &op, int64_t &addend);
   };
   Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info, FunctionCode &out,
           CodeBuffer &buffer, const Traits &traits)
       : in(in), f(f), cfg(cfg), info(info), out(out), traits(traits), buffer(buffer), frame_align(traits.frame_align),
-        values(f, cfg, traits.moves, traits.callee_saved, traits.number) {}
+        values(f, cfg, traits.moves, traits.callee_saved, traits.number, traits.get_base) {}
 
   static constexpr uint8_t always = 16;
   struct Branch {

@@ -722,7 +722,13 @@ AArch64Emitter::AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo
                      constant = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
                      return true;
                    },
-               .address = MOpcode::MOVXaddr}) {
+               .address = MOpcode::MOVXaddr,
+               .get_base = [](const Operation &op, int64_t &addend) -> const Operand * {
+                 if (op.name->opcode != MOpcode::ADDWri && op.name->opcode != MOpcode::ADDXri)
+                   return nullptr;
+                 addend = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
+                 return op.operands[0];
+               }}) {
   for (const Block *b : f.blocks)
     for (const Operation *op : b->operations)
       if (const std::optional<uint64_t> field = fieldOf(*op))

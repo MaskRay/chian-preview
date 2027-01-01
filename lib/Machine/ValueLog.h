@@ -14,6 +14,8 @@ class ValueLog {
   const RegisterMoves &moves;
   const RegUnits callee_saved;
   Reg (*const number)(PhysReg);
+  // See Emitter::Traits.
+  const Operand *(*const get_base)(const Operation &op, int64_t &addend);
 
   // By Value::id of the leader of twins.
   struct Name {
@@ -102,8 +104,9 @@ class ValueLog {
   }
 
 public:
-  ValueLog(MIFunction &f, const CFGInfo &cfg, const RegisterMoves &moves, RegUnits callee_saved, Reg (*number)(PhysReg))
-      : f(f), cfg(cfg), moves(moves), callee_saved(callee_saved), number(number) {}
+  ValueLog(MIFunction &f, const CFGInfo &cfg, const RegisterMoves &moves, RegUnits callee_saved, Reg (*number)(PhysReg),
+           const Operand *(*get_base)(const Operation &op, int64_t &addend))
+      : f(f), cfg(cfg), moves(moves), callee_saved(callee_saved), number(number), get_base(get_base) {}
 
   ValueHistory history;
   // Of objects by StackObject::id, from `frame_begin` on, which is relative to the base of the frame. Null if that is
