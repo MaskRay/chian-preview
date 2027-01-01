@@ -1,9 +1,17 @@
-// Operands of sizeof and typeof that are evaluated, alignments of typedefs, and sizes of objects, against clang.
+// Operands of sizeof, _Countof and typeof that are evaluated, alignments of typedefs, and sizes of objects, against clang.
 // RUN: clang -w -std=gnu17 %s -o %t.ref && lamvil -w -std=gnu17 -fno-clang -verify %s -o %t.O0
 // RUN: lamvil -w -std=gnu17 -fno-clang -verify -O2 %s -o %t.O2
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 int printf(const char *, ...);
 static int used(void) { return 1; }
+static void countof(void) {
+  int n = 3, k = 0, v[n++][2], w[7][n];
+  _Static_assert(_Countof(w) == 7 && _Countof *v == 2 && _Countof("abc") == 4 && _Countof(int[3][4]) == 3, "");
+  int sizes[] = {_Countof(v), _Countof w, _Countof(*w), _Countof(int[k++ + 2]), _Countof(int[5][k++]), k};
+  for (int i = 0; i != _Countof(sizes); i++) printf("%d ", sizes[i]);
+}
+// The counts are unknown outside a function.
+void unknown_counts(int n, int a[_Countof(int[n])], int (*b)[*][5], int c[_Countof(*b)]);
 static void operands(void) {
   int n = 3, i = 0, j = 0; int (*t)[n]; char b[2][n + 3]; int d[3][n];
   sizeof(b[i++ + sizeof(j++)]); printf("%d %d\n", i, j);
@@ -58,6 +66,7 @@ struct A object; char s[10]; int m[3][4]; struct Deep { int k; struct One o; } d
 // In a trailing array behind an unknown pointer more can follow.
 #define S(p) printf(#p " %ld %ld %ld %ld\n", (long)__builtin_object_size(p, 0), (long)__builtin_object_size(p, 1), (long)__builtin_object_size(p, 2), (long)__builtin_object_size(p, 3))
 int main(int argc, char **argv) {
+  countof();
   operands(), types_in_operands(), alignments();
   // For clang the lower bound is 0.
   printf("%d %d\n", (int)__builtin_object_size(fl.c, 0), (int)__builtin_object_size(&fl.c[1], 1));

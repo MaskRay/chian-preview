@@ -53,3 +53,10 @@ int generic(int x) {
 
 struct Copied { int i; } source = {1};
 struct Copied copy = source; // expected-error {{initializer element is not a compile-time constant}}
+
+void countof(int a[2], struct Copied s) {
+  _Countof(a); // expected-error {{'_Countof' requires an argument of array type; 'int *' invalid}}
+  _Countof s; // expected-error {{'_Countof' requires an argument of array type; 'struct Copied' invalid}}
+  _Countof(int[]); // expected-error {{invalid application of '_Countof' to an incomplete type 'int[]'}}
+  _Countof(countof); // expected-error {{invalid application of '_Countof' to a function type}}
+}

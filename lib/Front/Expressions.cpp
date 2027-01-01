@@ -413,13 +413,13 @@ QualType Expressions::evaluateOperand(const Cx &cx, const ExprTree &e, NodeId n,
   return cx.typeOf(value);
 }
 
-// sizeof, alignof, typeid, noexcept.
+// sizeof, alignof, _Countof, typeid, noexcept.
 NodeId Expressions::query(const Cx &cx, const ExprTree &e, SourceLoc loc) {
   if (e.op == Tok::Typeid)
     return u.operators.typeidOf(cx, e.type, e.a(), loc);
   if (e.op == Tok::Noexcept)
     return u.operators.noexceptOf(cx, *e.a(), loc);
-  const bool is_alignof = e.op == Tok::Alignof;
+  const bool is_alignof = e.op == Tok::Alignof, is_countof = e.op == Tok::Countof;
   SmallVector<NodeId> &sizes = cx.state->pending_sizes;
   const size_t first_size = sizes.size();
   std::optional<UnevaluatedOperand> operand(std::in_place, u.operators, cx);
@@ -452,13 +452,28 @@ NodeId Expressions::query(const Cx &cx, const ExprTree &e, SourceLoc loc) {
       align = as<Entity>(n.decl)->attrs.align;
     }
     operand.reset();
-    if (!is_alignof && cx.function() && isVariable(type) && !(type = evaluateOperand(cx, *e.a(), a, start)))
+    if (!is_alignof && cx.function() && (is_countof ? type->is_variable : isVariable(type)) &&
+        !(type = evaluateOperand(cx, *e.a(), a, start)))
       return Bad;
   }
-  if (!isVariable(type))
+  if (is_countof ? !type->is_variable : !isVariable(type))
     sizes.resize(first_size);
   if (type->isReference())
     type = type.element();
+  auto with_sizes = [&](NodeId value) {
+    for (size_t i = sizes.size(); i-- != first_size && value != Bad;)
+      value = u.nodes.add(cx, NodeKind::Comma, cx.typeOf(value), cx.locOf(value), sizes[i], value);
+    sizes.resize(first_size);
+    return value;
+  };
+  if (is_countof) {
+    if (type->isArray() && !type->is_unbounded)
+      return with_sizes(u.nodes.countOf(cx, type, loc));
+    return cx.fail(loc, type->isFunction() ? "invalid application of '_Countof' to a function type"
+                        : type->isArray() || !isComplete(type)
+                            ? "invalid application of '_Countof' to an incomplete type '" + u.print(type) + "'"
+                            : "'_Countof' requires an argument of array type; '" + u.print(type) + "' invalid");
+  }
   // GNU C counts bytes. In C++ it makes a template not viable.
   const bool is_counted = !u.options.lang.isCXX() && (type->isVoid() || type->isFunction());
   if (!is_counted && (type->isVoid() || type->isFunction()))
@@ -468,11 +483,7 @@ NodeId Expressions::query(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     if (!is_counted && !isVariable(type) &&
         !u.nodes.requireComplete(cx, type, loc, "invalid application of 'sizeof' to an incomplete type"))
       return Bad;
-    NodeId size = u.nodes.sizeOfNode(cx, type, loc);
-    for (size_t i = sizes.size(); i-- != first_size && size != Bad;)
-      size = u.nodes.add(cx, NodeKind::Comma, cx.typeOf(size), cx.locOf(size), sizes[i], size);
-    sizes.resize(first_size);
-    return size;
+    return with_sizes(u.nodes.sizeOfNode(cx, type, loc));
   }
   sizes.resize(first_size);
   if (is_counted)

@@ -1845,6 +1845,11 @@ NodeId Nodes::call(const Cx &cx, NodeId callee, SmallVector<NodeId> &args, Sourc
 }
 
 NodeId Nodes::countOf(const Cx &cx, QualType array, SourceLoc loc) {
+  // [*] has no count, and what is computed from it is no constant.
+  if (array->is_variable && !array->size_variable) {
+    const NodeId one = constant(cx, 1, u.types.sizeType(), loc);
+    return add(cx, NodeKind::Comma, u.types.sizeType(), loc, one, one);
+  }
   return array->is_variable ? rvalue(cx, u.operators.nameVariable(cx, *array->size_variable, loc))
                             : constant(cx, array->count, u.types.sizeType(), loc);
 }
@@ -1856,11 +1861,6 @@ NodeId Nodes::sizeOfNode(const Cx &cx, QualType type, SourceLoc loc) {
     return requireComplete(cx, type, loc, "invalid application of 'sizeof' to an incomplete type")
                ? constant(cx, sizeOf(type), u.types.sizeType(), loc)
                : Bad;
-  }
-  // [*] has no size, and what is computed from it is no constant.
-  if (type->is_variable && !type->size_variable) {
-    const NodeId one = constant(cx, 1, u.types.sizeType(), loc);
-    return add(cx, NodeKind::Comma, u.types.sizeType(), loc, one, one);
   }
   NodeId element = sizeOfNode(cx, type.element(), loc);
   return arithmetic(cx, NodeKind::Mul, countOf(cx, type, loc), element, u.types.sizeType(), loc);

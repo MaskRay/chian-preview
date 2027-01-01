@@ -38,6 +38,7 @@ using SourceLoc = uint32_t;
   X(Inline, "inline", Inline) X(Restrict, "restrict", C) X(Asm, "asm", GnuOrCXX) X(Typeof, "typeof", GnuOrC23)      \
   X(TypeofUnqual, "typeof_unqual", C23)                                                                               \
   X(Alignas, "_Alignas", All) X(Alignof, "_Alignof", All) X(Atomic, "_Atomic", All) X(Bool, "_Bool", C)               \
+  X(Countof, "_Countof", C)                                                                                           \
   X(Complex, "_Complex", All) X(Imaginary, "_Imaginary", All) X(Generic, "_Generic", All)                             \
   X(Noreturn, "_Noreturn", All) X(StaticAssert, "_Static_assert", All) X(ThreadLocal, "_Thread_local", All)           \
   X(BitInt, "_BitInt", All) X(Float16, "_Float16", All) X(BFloat16, "__bf16", All) X(Float128, "__float128", All) X(Int128, "__int128", All)     \

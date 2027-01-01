@@ -538,6 +538,7 @@ ExprTree *Parser::parseUnary() {
     return e;
   }
   case Tok::Sizeof:
+  case Tok::Countof:
   case Tok::Alignof:
   case Tok::Noexcept:
     return parseQuery(t->kind);
