@@ -1,15 +1,16 @@
 // The builtins of arm_neon.h that are single instructions: each shape of operands.
 // REQUIRES: aarch64-objdump
 // RUN: lamvil -fno-clang -verify -stats -O2 --target=arm64-apple-macosx15 -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=STATS --allow-empty
-// RUN: %aarch64-objdump --macho -d --no-show-raw-insn --no-print-imm-hex %t.o | FileCheck %s --check-prefixes=CHECK,O2
+// RUN: %aarch64-objdump --macho -d --mattr=+all --no-show-raw-insn --no-print-imm-hex %t.o | FileCheck %s --check-prefixes=CHECK,O2
 // RUN: lamvil -fno-clang -verify -O0 --target=arm64-apple-macosx15 -c %s -o %t.O0.o
-// RUN: %aarch64-objdump --macho -d --no-show-raw-insn --no-print-imm-hex %t.O0.o | FileCheck %s
+// RUN: %aarch64-objdump --macho -d --mattr=+all --no-show-raw-insn --no-print-imm-hex %t.O0.o | FileCheck %s
 // RUN: not lamvil -fno-clang -O2 --target=arm64-apple-macosx15 -emit-llvm %s -o - 2>&1 | FileCheck %s --check-prefix=IR
 // STATS-NOT: select:
 // STATS-NOT: encode:
 // IR: error: LLVM IR for the instructions behind arm_neon.h is not supported
 typedef __attribute__((neon_vector_type(8))) signed char int8x8_t;
 typedef __attribute__((neon_vector_type(16))) signed char int8x16_t;
+typedef __attribute__((neon_vector_type(4))) unsigned uint32x4_t;
 typedef __attribute__((neon_vector_type(2))) float float32x2_t;
 typedef __attribute__((neon_vector_type(4))) float float32x4_t;
 // CHECK-LABEL: _one_source:
@@ -63,6 +64,32 @@ float sum(float32x4_t a) { return __builtin_neon_vaddvq_f32(a); }
 // CHECK-LABEL: _by_lane:
 // CHECK:       sqrdmulh.8h v{{[0-9]+}}, v{{[0-9]+}}, v{{[0-9]+}}
 int8x16_t by_lane(int8x16_t a, int8x8_t b) { return __builtin_neon_vqrdmulhq_lane_v(a, b, 3, 33); }
+// Words with bit 31 set.
+// CHECK-LABEL: _sha3:
+// CHECK:       xar.2d v{{[0-9]+}}, v{{[0-9]+}}, v{{[0-9]+}}, #63
+// CHECK:       sha512h.2d q{{[0-9]+}}, q{{[0-9]+}}, v{{[0-9]+}}
+int8x16_t sha3(int8x16_t a, int8x16_t b) {
+  return __builtin_neon_vsha512hq_u64(a, __builtin_neon_vxarq_u64(a, b, 63, 51), b, 51);
+}
+// A scalar between vectors.
+// CHECK-LABEL: _sha1:
+// CHECK:       sha1h s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK:       sha1c.4s q{{[0-9]+}}, s{{[0-9]+}}, v{{[0-9]+}}
+int8x16_t sha1(uint32x4_t a, unsigned b, uint32x4_t c) {
+  return (int8x16_t)__builtin_neon_vsha1cq_u32(a, __builtin_neon_vsha1h_u32(b), c);
+}
+// CHECK-LABEL: _dot:
+// CHECK:       udot.2s v{{[0-9]+}}, v{{[0-9]+}}, v{{[0-9]+}}
+int8x8_t dot(int8x8_t s, int8x8_t a, int8x8_t b) { return __builtin_neon_vdot_u32(s, a, b, 18); }
+// CHECK-LABEL: _rotated:
+// CHECK:       fcmla.2d v{{[0-9]+}}, v{{[0-9]+}}, v{{[0-9]+}}, #180
+// CHECK:       fcadd.4s v{{[0-9]+}}, v{{[0-9]+}}, v{{[0-9]+}}, #270
+int8x16_t rotated(int8x16_t s, int8x16_t a, int8x16_t b) {
+  return __builtin_neon_vcaddq_rot270_f32(__builtin_neon_vcmlaq_rot180_f64(s, a, b, 42), a, 41);
+}
+// CHECK-LABEL: _product:
+// CHECK:       pmull.1q v{{[0-9]+}}, v{{[0-9]+}}, v{{[0-9]+}}
+unsigned __int128 product(unsigned long a, unsigned long b) { return __builtin_neon_vmull_p64(a, b); }
 
 // The flag of saturating instructions is read after them, also if their result is used later.
 // O2-LABEL: _saturates:

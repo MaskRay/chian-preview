@@ -587,7 +587,7 @@ OpId FunctionLowering::intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> 
   if (kind == Intrinsic::ObjectSize)
     call.no_capture = 1;
   // FPSR.QC is memory that loads cannot reach.
-  if (kind == Intrinsic::NeonInstruction && f.constBits(args[0]) >> 32 & 1)
+  if (kind == Intrinsic::NeonInstruction && f.constBits(args[0]) >> 33 & 1)
     call.writes_hidden = true, call.speculatable = false;
   if (kind == Intrinsic::NeonLoad || kind == Intrinsic::NeonStore) {
     (kind == Intrinsic::NeonLoad ? call.reads : call.writes) = true;

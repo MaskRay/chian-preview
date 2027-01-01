@@ -10,9 +10,9 @@ struct Neon {
   std::string_view name;
   std::span<const NodeId> args;
   SourceLoc loc;
-  // The element that the last argument of a function names.
+  // The element that the last argument of a function names, if `has_code`.
   QualType element = {};
-  bool is_signed = false, is_poly = false;
+  bool is_signed = false, is_poly = false, has_code = false;
 
   bool readElement(__int128 code);
   // The constant args[i].
@@ -141,14 +141,21 @@ bool Neon::number(size_t i, __int128 low, __int128 high, unsigned &value) {
 constexpr InstructionInfo instructions[] = {
     {"vabd", 0x0e207400, 0x2ea0d400, Sign},
     {"vabs", 0x0e20b800, 0x0ea0f800, VectorOnly},
+    {"vaesd", 0x4e285800, 0, Tied | Sizeless},
+    {"vaese", 0x4e284800, 0, Tied | Sizeless},
+    {"vaesimc", 0x4e287800, 0, Sizeless},
+    {"vaesmc", 0x4e286800, 0, Sizeless},
     {"vbsl", 0x2e601c00, 0, Tied | Sizeless},
+    {"vcadd", 0, 0x2e80e400, 0},
     {"vcage", 0, 0x2e20ec00, 0},
     {"vcagt", 0, 0x2ea0ec00, 0},
     {"vcale", 0, 0x2e20ec00, Swapped},
     {"vcalt", 0, 0x2ea0ec00, Swapped},
     {"vcls", 0x0e204800, 0, 0},
     {"vclz", 0x2e204800, 0, 0},
+    {"vcmla", 0, 0x2e80c400, Tied},
     {"vcnt", 0x0e205800, 0, Sizeless},
+    {"vdot", 0x0e809400, 0, Sign | Tied | Sizeless},
     {"vfma", 0, 0x0e20cc00, Tied | VectorOnly},
     {"vhadd", 0x0e200400, 0, Sign},
     {"vhsub", 0x0e202400, 0, Sign},
@@ -174,6 +181,8 @@ constexpr InstructionInfo instructions[] = {
     {"vqmovn", 0x0e214800, 0, Sign},
     {"vqmovun", 0x2e212800, 0, 0},
     {"vqneg", 0x2e207800, 0, 0},
+    {"vqrdmlah", 0x2e008400, 0, Tied},
+    {"vqrdmlsh", 0x2e008c00, 0, Tied},
     {"vqrdmulh", 0x2e20b400, 0, 0},
     {"vqrshl", 0x0e205c00, 0, Sign},
     {"vqrshrn", 0x0f009c00, 0, Sign | Right},
@@ -184,11 +193,17 @@ constexpr InstructionInfo instructions[] = {
     {"vqshrn", 0x0f009400, 0, Sign | Right},
     {"vqshrun", 0x2f008400, 0, Right},
     {"vqsub", 0x0e202c00, 0, Sign},
+    {"vrax1", 0xce608c00, 0, Sizeless},
     {"vrbit", 0x2e605800, 0, Sizeless},
     {"vrecpe", 0x0ea1c800, 0x0ea1d800, Sizeless},
     {"vrecps", 0, 0x0e20fc00, 0},
+    {"vrecpx", 0, 0x0ea1f800, 0},
     {"vrhadd", 0x0e201400, 0, Sign},
     {"vrnd", 0, 0x0ea19800, VectorOnly},
+    {"vrnd32x", 0, 0x2e21e800, VectorOnly},
+    {"vrnd32z", 0, 0x0e21e800, VectorOnly},
+    {"vrnd64x", 0, 0x2e21f800, VectorOnly},
+    {"vrnd64z", 0, 0x0e21f800, VectorOnly},
     {"vrnda", 0, 0x2e218800, VectorOnly},
     {"vrndi", 0, 0x2ea19800, VectorOnly},
     {"vrndm", 0, 0x0e219800, VectorOnly},
@@ -200,6 +215,19 @@ constexpr InstructionInfo instructions[] = {
     {"vrsqrte", 0x2ea1c800, 0x2ea1d800, Sizeless},
     {"vrsqrts", 0, 0x0ea0fc00, 0},
     {"vrsra", 0x0f003400, 0, Sign | Tied | Right},
+    {"vsha1c", 0x5e000000, 0, Tied | Sizeless},
+    {"vsha1m", 0x5e002000, 0, Tied | Sizeless},
+    {"vsha1p", 0x5e001000, 0, Tied | Sizeless},
+    {"vsha1su0", 0x5e003000, 0, Tied | Sizeless},
+    {"vsha1su1", 0x5e281800, 0, Tied | Sizeless},
+    {"vsha256h", 0x5e004000, 0, Tied | Sizeless},
+    {"vsha256h2", 0x5e005000, 0, Tied | Sizeless},
+    {"vsha256su0", 0x5e282800, 0, Tied | Sizeless},
+    {"vsha256su1", 0x5e006000, 0, Tied | Sizeless},
+    {"vsha512h", 0xce608000, 0, Tied | Sizeless},
+    {"vsha512h2", 0xce608400, 0, Tied | Sizeless},
+    {"vsha512su0", 0xcec08000, 0, Tied | Sizeless},
+    {"vsha512su1", 0xce608800, 0, Tied | Sizeless},
     {"vshl", 0x0e204400, 0, Sign},
     {"vsqadd", 0x2e203800, 0, Tied},
     {"vsqrt", 0, 0x2ea1f800, VectorOnly},
@@ -218,7 +246,7 @@ NodeId Neon::instruction(uint64_t word, QualType type, std::span<const NodeId> s
 
 // A builtin of the table, or a conversion.
 NodeId Neon::singleInstruction(QualType result) {
-  const bool is_scalar = !name.ends_with("_v");
+  const bool is_scalar = !result->isVector();
   std::string_view op = name.substr(name.find("_v") + 1);
   const bool has_lane = op.find("_lane") != op.npos, has_shift = op.find("_n_") != op.npos;
   // Conversions have the letter of the rounding mode and types in their names.
@@ -226,7 +254,7 @@ NodeId Neon::singleInstruction(QualType result) {
   op = op.substr(0, op.find('_'));
   if (is_scalar || op.ends_with('q'))
     op.remove_suffix(1);
-  const size_t count = args.size() - !is_scalar - has_lane - has_shift;
+  const size_t count = args.size() - has_code - has_lane - has_shift;
   unsigned bits = is_scalar ? 8 * sizeOf(result) : width(), size = sizeOf(result);
   for (const NodeId e : args.first(count - has_lane)) {
     size = std::min<unsigned>(size, sizeOf(cx.typeOf(e)));
@@ -276,11 +304,16 @@ NodeId Neon::singleInstruction(QualType result) {
   }
   if (flags & Sign && !is_float && !is_signed)
     word |= 1 << 29;
+  // The angle that a factor is rotated by, in multiples of 90 degrees: FCADD has 1 and 3.
+  if (const size_t at = name.find("_rot"); at != name.npos) {
+    const unsigned turns = name[at + 4] == '9' ? 1 : name[at + 4] == '1' ? 2 : 3;
+    word |= op == "vcadd" ? (turns == 3) << 12 : turns << 11;
+  }
   if (flags & Tied)
-    word |= 1ull << 31;
+    word |= 1ull << 32;
   // The saturating instructions set FPSR.QC.
   if (op == "vuqadd" || op == "vsqadd" || op.starts_with("vq"))
-    word |= 1ull << 32;
+    word |= 1ull << 33;
 
   // A single element, which is also what a vector of one has.
   const bool is_one = is_scalar || (size == 8 && bits == 64 && (is_float || is_conversion || !(flags & Sizeless)));
@@ -302,7 +335,7 @@ NodeId Neon::singleInstruction(QualType result) {
       if (!number(count, 0, cx.typeOf(e)->count - 1, n))
         return Bad;
       e = splatLane(e, n, is_one ? scalar_size : sizeOf(result));
-    } else if (is_scalar) {
+    } else if (!type->isVector()) {
       e = u.nodes.splat(cx, e, u.types.vectorOf(type, scalar_size / sizeOf(type)), loc);
     } else if (has_copies) {
       e = splatLane(vector(e, element), 0, 16);
@@ -419,14 +452,18 @@ NodeId Neon::compareElements() {
 NodeId Neon::make(Builtin id, QualType result) {
   using enum Builtin;
   unsigned n = 0;
-  if (!name.ends_with("_v")) {
-    if (name.find("_lane") != name.npos &&
-        (name.find("_vget") != name.npos || name.find("_vset") != name.npos || name.find("_vdup") != name.npos))
-      return typedLane(result);
+  if (!name.ends_with("_v") && name.find("_lane") != name.npos &&
+      (name.find("_vget") != name.npos || name.find("_vset") != name.npos || name.find("_vdup") != name.npos))
+    return typedLane(result);
+  has_code = name.ends_with("_v") || (result->isVector() && cx.typeOf(args.back())->isInteger());
+  if (!has_code) {
     if (args.size() == 1 && cx.typeOf(args[0])->isVector() && !result->isVector())
       return reduce(result);
     // A scalar is a vector of one element.
-    element = cx.typeOf(args[0]).unqualified(), is_signed = isSigned(element);
+    element = cx.typeOf(args[0]).unqualified();
+    if (element->isVector())
+      element = element.element();
+    is_signed = element->isInteger() && isSigned(element);
   } else if (!number(args.size() - 1, 0, 63, n) || !readElement(n)) {
     return Bad;
   }
@@ -524,6 +561,30 @@ NodeId Neon::make(Builtin id, QualType result) {
     return u.nodes.vectorBinary(cx, is_sum ? NodeKind::Add : NodeKind::Sub, vector(args[0], type),
                                 vector(args[1], type), loc);
   }
+  case __builtin_neon_vnegd_s64: {
+    const QualType type = u.types.vectorOf(u.types.integer(8, false), 1);
+    return u.nodes.vectorBinary(cx, NodeKind::Sub, zero(type), vector(args[0], type.element()), loc);
+  }
+  // Sums of polynomials.
+  case __builtin_neon_vadd_v:
+  case __builtin_neon_vaddq_v:
+    return u.nodes.vectorBinary(cx, NodeKind::Xor, args[0], args[1], loc);
+  case __builtin_neon_vaddq_p128:
+    return u.nodes.binary(cx, NodeKind::Xor, args[0], args[1], loc);
+  case __builtin_neon_vldrq_p128:
+    return u.nodes.rvalue(cx, memory(result));
+  case __builtin_neon_vstrq_p128:
+    return store(args[1]);
+  case __builtin_neon_vmull_p64: {
+    const QualType half = u.types.integer(8, false);
+    const NodeId sources[] = {vector(args[0], half), vector(args[1], half)};
+    return lane(vector(instruction(0x0ee0e000, u.types.vectorOf(half, 2), sources), result), 0);
+  }
+  case __builtin_neon_vxarq_u64: {
+    if (!number(2, 0, 63, n))
+      return Bad;
+    return instruction(0xce800000 | n << 10, u.types.vectorOf(element, 2), args.first(2));
+  }
   case __builtin_neon_vmovn_v:
     return converted(vector(args[0], wide()), element);
   // These name the elements of the result.
@@ -559,6 +620,12 @@ NodeId Neon::make(Builtin id, QualType result) {
   default:
     break;
   }
+  // a ^ b ^ c and a ^ (b & ~c)
+  if (const bool is_xor = name.find("_veor3") != name.npos; is_xor || name.find("_vbcax") != name.npos) {
+    const NodeId c = is_xor ? args[2] : with(NodeKind::Xor, args[2], -1);
+    return u.nodes.vectorBinary(cx, NodeKind::Xor, args[0],
+                                u.nodes.vectorBinary(cx, is_xor ? NodeKind::Xor : NodeKind::And, args[1], c, loc), loc);
+  }
   if (const size_t at = name.find("_vc"); at != name.npos)
     for (const std::string_view op : {"eq", "ge", "gt", "le", "lt"})
       if (name.substr(at + 3).starts_with(op))
@@ -582,6 +649,11 @@ NodeId Neon::make(Builtin id, QualType result) {
   }
   case __builtin_neon_vmul_n_f64:
     return u.nodes.vectorBinary(cx, NodeKind::Mul, args[0], u.nodes.splat(cx, args[1], cx.typeOf(args[0]), loc), loc);
+  case __builtin_neon_vsha1h_u32: {
+    const QualType type = u.types.vectorOf(element, 2);
+    const NodeId v = u.nodes.splat(cx, args[0], type, loc);
+    return lane(instruction(0x5e280800, type, {&v, 1}), 0);
+  }
   case __builtin_neon_vcvtxd_f32_f64: {
     const NodeId v = u.nodes.splat(cx, args[0], u.types.vectorOf(cx.typeOf(args[0]).unqualified(), 1), loc);
     return lane(instruction(0x7e616800, u.types.vectorOf(result, 2), {&v, 1}), 0);

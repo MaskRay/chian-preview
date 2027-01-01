@@ -461,17 +461,17 @@ MReg AArch64InstructionSelector::vectorReg(OpId v) {
 
 void AArch64InstructionSelector::selectNeon(OpId op, std::span<const OpId> args) {
   const uint64_t word = f->constBits(args[0]);
-  const bool is_tied = word >> 31 & 1;
-  if (word >> 33)
+  const bool is_tied = word >> 32 & 1;
+  if (word >> 34)
     return selectNeonTable(op, word, args.subspan(1));
   // Calls before and after it can access FPSR.QC.
-  out->accesses_float_environment |= word >> 32;
+  out->accesses_float_environment |= word >> 33;
   const bool is_whole = isVector128(op);
   const MReg r = is_whole ? result(op) : newReg(RegClass::VR128);
   MOperand operands[5] = {definition(r)};
   for (size_t i = 1; i != args.size(); ++i)
     operands[i] = use(vectorReg(args[i]));
-  operands[args.size()] = imm(word & 0x7fffffff);
+  operands[args.size()] = imm(uint32_t(word));
   constexpr MOpcode opcodes[2][3] = {{MOpcode::NEONv, MOpcode::NEONvv, MOpcode::NEONvv},
                                      {MOpcode::NEONtv, MOpcode::NEONtv, MOpcode::NEONtvv}};
   emit(opcodes[is_tied][args.size() - 2], std::span<const MOperand>(operands, args.size() + 1));
@@ -492,15 +492,15 @@ void AArch64InstructionSelector::copyToSequence(std::span<const OpId> vectors, M
 
 // `vectors`: the result for other indices if the word is tied, the table, the indices.
 void AArch64InstructionSelector::selectNeonTable(OpId op, uint64_t word, std::span<const OpId> vectors) {
-  const bool is_tied = word >> 31 & 1, is_whole = isVector128(op);
+  const bool is_tied = word >> 32 & 1, is_whole = isVector128(op);
   const MReg r = is_whole ? result(op) : newReg(RegClass::VR128);
   MOperand operands[8] = {definition(r)};
   size_t n = 1;
   if (is_tied)
     operands[n++] = use(vectorReg(vectors[0]));
   operands[n++] = use(vectorReg(vectors.back()));
-  operands[n++] = imm((word & 0x7fffffff) | (V16 & 31) << 5);
-  const std::span<const OpId> table = vectors.subspan(is_tied, (word >> 33 & 3) + 1);
+  operands[n++] = imm(uint32_t(word) | (V16 & 31) << 5);
+  const std::span<const OpId> table = vectors.subspan(is_tied, (word >> 34) + 1);
   copyToSequence(table, operands + n);
   emit(is_tied ? MOpcode::NEONtbx : MOpcode::NEONtbl, std::span<const MOperand>(operands, n + table.size()));
   if (!is_whole)

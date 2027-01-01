@@ -762,9 +762,9 @@ std::string textOf(const Token *base, const Extent &e) {
 static bool isPlainTarget(std::string_view features) {
   // Not fma: expressions would be contracted. Not avx: vectors would be passed in other registers.
   static constexpr std::string_view plain_ones[] = {
-      "mmx",   "sse",  "sse2",    "sse3",     "ssse3",   "sse4.1", "sse4.2", "crc32",  "popcnt", "bmi",  "bmi2",
-      "lzcnt", "adx",  "aes",     "movbe",    "pclmul",  "prfchw", "rdrnd",  "rdseed", "sha",    "cx16", "neon",
-      "sha2",  "sha3", "dotprod", "fullfp16", "fp16fml", "v8.1a",  "v8.2a",  "v8.3a",  "v8.4a"};
+      "mmx",   "sse",  "sse2",    "sse3",     "ssse3",   "sse4.1", "sse4.2", "crc32",  "popcnt", "bmi",   "bmi2",
+      "lzcnt", "adx",  "aes",     "movbe",    "pclmul",  "prfchw", "rdrnd",  "rdseed", "sha",    "cx16",  "neon",
+      "sha2",  "sha3", "dotprod", "fullfp16", "fp16fml", "v8.1a",  "v8.2a",  "v8.3a",  "v8.4a",  "v8.5a"};
   while (!features.empty()) {
     const size_t end = std::min(features.find(','), features.size());
     if (std::ranges::find(plain_ones, features.substr(0, end)) == std::end(plain_ones))

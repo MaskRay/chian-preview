@@ -75,7 +75,7 @@ void FunctionLowering::neonAccess(const Node &n, std::span<const NodeId> args) {
 
 // See Builtin::NeonTable.
 OpId FunctionLowering::neonTable(const Node &n, std::span<const NodeId> args) {
-  constexpr uint32_t TBL = 0x0e000000, TBX = 0x8e001000, CMHI = 0x2e203400, BSL = 0xae601c00, ZIP1 = 0x4ec03800;
+  constexpr uint64_t TBL = 0x0e000000, TBX = 0x10e001000, CMHI = 0x2e203400, BSL = 0x12e601c00, ZIP1 = 0x4ec03800;
   const bool keeps = body[args[0]].int_value;
   const TypeId bytes = l.vectorType(l.i8, sizeOf(n.type)), half = l.vectorType(l.i8, 8), whole = l.vectorType(l.i8, 16);
   auto instruction = [&](uint64_t word, TypeId type, std::vector<OpId> operands) {
@@ -110,9 +110,9 @@ OpId FunctionLowering::neonTable(const Node &n, std::span<const NodeId> args) {
     operands.erase(operands.begin());
     result = instruction(BSL, bytes,
                          {instruction(CMHI, bytes, {copies(8 * table.size()), index}),
-                          instruction(TBL | num << 13 | num << 33, bytes, operands), other});
+                          instruction(TBL | num << 13 | num << 34, bytes, operands), other});
   } else {
-    result = instruction((keeps ? TBX : TBL) | num << 13 | num << 33, bytes, operands);
+    result = instruction((keeps ? TBX : TBL) | num << 13 | num << 34, bytes, operands);
   }
   const Place p = temporary(n.type);
   storeValue(result, p.address.base, p.align);

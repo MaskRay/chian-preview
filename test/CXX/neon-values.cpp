@@ -56,6 +56,12 @@ static_assert(__builtin_neon_vcgtd_u64(-1, 1) == -1ul && __builtin_neon_vcgtd_s6
 static_assert(__builtin_neon_vcltzd_f64(-0.5) == -1ul && __builtin_neon_vceqs_f32(1, __builtin_nanf("")) == 0);
 static_assert(__builtin_neon_vtstd_s64(6, 8) == 0 && __builtin_neon_vtstd_s64(6, 4) == -1ul);
 static_assert(__builtin_neon_vsrad_n_s64(1, -16, 2) == -3 && __builtin_neon_vslid_n_u64(5, 1, 2) == 5);
+// Exclusive or, which is also the sum of polynomials, and a ^ (b & ~c).
+static_assert(__builtin_neon_vaddq_p128(~(unsigned __int128)0, 5) == ~(unsigned __int128)5);
+static_assert(__builtin_bit_cast(long, __builtin_neon_vadd_v(low, low, 4)) == 0);
+static_assert(is(__builtin_neon_veor3q_u32(i, j, i, 50), 0xf0000000, 6, 7, 8));
+static_assert(is(__builtin_neon_vbcaxq_u32(i, j, j, 50), 0x80000001, 0xffff, 3, 4));
+static_assert(__builtin_neon_vnegd_s64(-__LONG_MAX__ - 1) == -__LONG_MAX__ - 1);
 
 // Both vectors of the result behind a pointer.
 struct Pair { uint32x4_t val[2]; };

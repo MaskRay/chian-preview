@@ -157,8 +157,8 @@ enum class Intrinsic : uint8_t {
   // An intrinsic that is not in the list.
   Unknown,
   // An instruction of AArch64 whose result and operands are vectors of 64 or 128 bits. The first argument is the
-  // constant word without registers, with bit 31 set if the first vector is in the register of the result, and bit 32
-  // if it sets FPSR.QC. Bits 33 and 34: one less than the number of vectors of the table, for TBL and TBX.
+  // constant word without registers, with bit 32 set if the first vector is in the register of the result, and bit 33
+  // if it sets FPSR.QC. Bits 34 and 35: one less than the number of vectors of the table, for TBL and TBX.
   NeonInstruction,
   // LD3 and LD4 of whole vectors. Arguments: the word, with the number of the vector that the call returns from bit 32
   // on, and the pointer. The instruction selector makes one instruction of calls that differ only in this number.

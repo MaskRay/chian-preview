@@ -863,10 +863,10 @@ void AArch64DirectCodeGen::defineVector(OpId op, RegLock r) {
 
 void AArch64DirectCodeGen::compileNeon(OpId op, std::span<const OpId> args) {
   const uint64_t bits = f->constBits(args[0]);
-  if (bits >> 33)
+  if (bits >> 34)
     return compileNeonTable(op, bits, args.subspan(1));
-  const bool is_tied = bits >> 31 & 1;
-  uint32_t word = bits & 0x7fffffff;
+  const bool is_tied = bits >> 32 & 1;
+  uint32_t word = bits;
   RegLock regs[3];
   for (size_t i = 1; i != args.size(); ++i) {
     regs[i - 1] = alloc(true);
@@ -881,9 +881,9 @@ void AArch64DirectCodeGen::compileNeon(OpId op, std::span<const OpId> args) {
 
 // See AArch64InstructionSelector::selectNeonTable().
 void AArch64DirectCodeGen::compileNeonTable(OpId op, uint64_t word, std::span<const OpId> vectors) {
-  const bool is_tied = word >> 31 & 1;
+  const bool is_tied = word >> 32 & 1;
   RegLock table[4];
-  for (uint32_t i = 0; i <= (word >> 33 & 3); ++i) {
+  for (uint32_t i = 0; i <= word >> 34; ++i) {
     table[i] = claim(Reg(V16 + i));
     readVector(table[i], vectors[i + is_tied]);
   }
@@ -892,7 +892,7 @@ void AArch64DirectCodeGen::compileNeonTable(OpId op, uint64_t word, std::span<co
   if (is_tied)
     readVector(r, vectors[0]);
   readVector(index, vectors.back());
-  e.word(uint32_t(word & 0x7fffffff) | (index & 31) << 16 | (V16 & 31) << 5 | (r & 31));
+  e.word(uint32_t(word) | (index & 31) << 16 | (V16 & 31) << 5 | (r & 31));
   defineVector(op, std::move(r));
 }
 
