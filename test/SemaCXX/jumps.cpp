@@ -52,6 +52,9 @@ g1:;
   goto h; // expected-error {{cannot jump from this goto statement to its label}}
   int arr[2] = {};
 h:;
+  asm goto("" : : : : asm1); // expected-error {{cannot jump from this asm goto statement to one of its possible targets}}
+  int after_asm = 1;
+asm1:;
   goto i; // expected-error {{cannot jump from this goto statement to its label}}
   {
     int k = 1;

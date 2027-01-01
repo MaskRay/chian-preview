@@ -109,6 +109,21 @@ NOINLINE int roots(long inverted) { long top[2]; __asm__ volatile("" : : : "rbx"
 #define IN_REGISTER(R) ({ long r; __asm__ volatile("movq %1, %%" R "; notq %1; movq %1, %%rdi; subq $128, %%rsp; call roots; addq $128, %%rsp; movslq %%eax, %0" \
   : "=&d"(r), "+S"(*(long[]){0x123456789abcdef1}) : : "rax", "rcx", "rdi", "r8", "r9", "r10", "r11", R, "memory"); r; })
 
+// Output operands have their values at the labels, too. The numbers of labels count x twice.
+NOINLINE int jumps(int x, int *p) {
+  for (int i = 0; i != 3; ++i) {
+    char array[i + 1];
+    asm goto("incl %0; addl $2, %1; cmpl $5, %0; je %l4; jg %l[out]" : "+r"(x), "+m"(*p) : : "cc" : five, out);
+    array[i] = x;
+    __asm__ volatile("" : : "r"(array) : "memory");
+  }
+  return x;
+five:
+  return -x;
+out:
+  return x * 100;
+}
+
 #ifdef SIZE
 void size(int x) { __asm__("movq %0, %%rax" : : "r"(x) : "rax"); }
 #elif defined MASK
@@ -148,4 +163,6 @@ int main(void) {
   printf("%ld %ld\n", before, slot);
   printf("%ld %ld\n", IN_REGISTER("rbx"), IN_REGISTER("r15"));
   printf("%ld\n", negative(10000));
+  const int after = jumps(1, &x), at_five = jumps(3, &x), above = jumps(5, &x);
+  printf("%d %d %d %d\n", after, at_five, above, x);
 }

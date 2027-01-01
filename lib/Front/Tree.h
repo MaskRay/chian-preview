@@ -1285,7 +1285,7 @@ struct AsmStmtTree {
   std::span<const AsmOperandTree> outputs = {}, inputs = {};
   std::span<const std::string_view> clobbers = {};
   std::span<Identifier *const> labels = {};
-  bool is_goto = false, is_basic = false;
+  bool is_basic = false;
 };
 
 // An expansion statement, "template for". The loop variable and the body are in an implicit template, whose only

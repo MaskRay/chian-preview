@@ -69,7 +69,8 @@ bool Statements::checkJumps(const Cx &cx, bool has_error) {
     while (r > j.label->region)
       r = cx.state->regions[r].outer;
     if (j.label->is_defined && r != j.label->region) {
-      cx.fail(j.loc, "cannot jump from this goto statement to its label");
+      cx.fail(j.loc, j.is_asm ? "cannot jump from this asm goto statement to one of its possible targets"
+                              : "cannot jump from this goto statement to its label");
       is_valid = false;
       if (!cx.errors->goOn())
         break;
@@ -1892,11 +1893,15 @@ NodeId Statements::asmStatement(const Cx &cx, const AsmStmtTree &a, SourceLoc lo
       return cx.fail(cx.loc(t.value->extent), "invalid input constraint '" + std::string(t.constraint) + "' in asm");
   if (!asmOperands(cx, a.inputs, false, inputs))
     return Bad;
-  for (Identifier *name : a.labels)
-    labelNamed(cx, name, loc);
+  std::vector<const Label *> labels;
+  for (Identifier *name : a.labels) {
+    labels.push_back(labelNamed(cx, name, loc));
+    cx.state->jumps.push({labels.back(), cx.state->region, loc, /*is_asm=*/true});
+  }
   AsmStatement s{};
   s.text = a.text;
-  s.is_goto = a.is_goto, s.is_basic = a.is_basic;
+  s.labels = u.arena.copy(std::span<const Label *const>(labels));
+  s.is_basic = a.is_basic;
   s.outputs = u.arena.copy(std::span<const AsmOperand>(outputs));
   s.inputs = u.arena.copy(std::span<const AsmOperand>(inputs));
   s.clobbers = u.arena.copy(a.clobbers);

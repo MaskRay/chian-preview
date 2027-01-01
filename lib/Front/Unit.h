@@ -391,6 +391,7 @@ struct BodyState {
     const Label *label;
     uint32_t region;
     SourceLoc loc;
+    bool is_asm = false;
   };
   OwnedVec<Jump> jumps = {};
   uint32_t num_labels = 0;

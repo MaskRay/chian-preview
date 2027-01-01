@@ -572,7 +572,6 @@ StmtTree *Parser::parseAsmStatement() {
                                          : "inline") +
                       "'");
   }
-  a->is_goto = has_goto;
   if (!expect(Tok::LParen))
     return nullptr;
   const InBrackets brackets(*this);

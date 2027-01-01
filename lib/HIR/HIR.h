@@ -349,7 +349,8 @@ struct AsmStatement {
   std::string_view text;
   std::span<AsmOperand> outputs, inputs;
   std::span<std::string_view> clobbers;
-  bool is_goto;
+  // Of asm goto: where the text may jump to.
+  std::span<const Label *> labels;
   // Only the text, in which % has no meaning.
   bool is_basic;
 
@@ -363,6 +364,16 @@ struct AsmStatement {
         ++i;
       }
     return -1;
+  }
+  // The index in `labels` of %l[name] and of %l followed by `number`, or -1. An output with "+" counts twice.
+  int labelNamed(std::string_view name) const {
+    auto it = std::ranges::find_if(labels, [&](const Label *l) { return l->name->name == name; });
+    return it == labels.end() ? -1 : it - labels.begin();
+  }
+  int labelNumbered(size_t number) const {
+    const size_t first = outputs.size() + inputs.size() +
+                         std::ranges::count_if(outputs, [](const AsmOperand &o) { return o.constraint[0] == '+'; });
+    return number - first < labels.size() ? int(number - first) : -1;
   }
 };
 

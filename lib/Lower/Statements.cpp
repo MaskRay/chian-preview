@@ -405,7 +405,11 @@ void FunctionLowering::returnValue(const Node &n) {
   leaveFunction(result, n.extra);
 }
 
-// Names of operands become their numbers. On x86, only the first of {AT&T|Intel} is left. False: there is no such name.
+// The labels of asm goto in the text are this number and above. The number itself is the label at the end of the text.
+constexpr unsigned first_asm_label = 900000;
+
+// Names of operands become their numbers, and %l1 and %l[name] of asm goto the number of a local label. On x86, only
+// the first of {AT&T|Intel} is left. False: there is no such name.
 static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string &text) {
   bool is_skipped = false;
   for (size_t i = 0; i != s.text.size(); ++i) {
@@ -419,6 +423,20 @@ static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string 
     text += c;
     if (c != '%' || i + 1 == s.text.size())
       continue;
+    if (s.text[i + 1] == 'l' && !s.labels.empty() && i + 2 != s.text.size()) {
+      const bool has_name = s.text[i + 2] == '[';
+      const size_t start = i + 2 + has_name;
+      const size_t end =
+          std::min(has_name ? s.text.find(']', start) : s.text.find_first_not_of("0123456789", start), s.text.size());
+      const std::string_view name = s.text.substr(start, end - start);
+      const int label = has_name ? s.labelNamed(name) : s.labelNumbered(atoi(std::string(name).c_str()));
+      if (label < 0 || name.empty() || (has_name && end == s.text.size()))
+        return false;
+      text.pop_back();
+      text += std::to_string(first_asm_label + 1 + label) + "f";
+      i = end - !has_name;
+      continue;
+    }
     text += s.text[++i];
     if (isalpha(uint8_t(s.text[i])) && i + 1 < s.text.size() && s.text[i + 1] == '[')
       ++i;
@@ -477,8 +495,6 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   const bool is_aarch64 = m.target.isAArch64();
   const auto asmOperand = is_aarch64 ? asmOperandOfAArch64 : asmOperandOfX86;
   const uint32_t save_size = is_empty ? 0 : asmSaveSize(m.target);
-  if (s.is_goto && !is_empty)
-    return refuse("goto");
   // Of `register long x asm("r10")`.
   auto register_of = [&](NodeId e) -> std::string_view {
     const Node &n = body[body[e].is(NodeKind::Load) ? body[e].a : e];
@@ -488,7 +504,8 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     const std::string_view name = v.storage == Storage::Register ? v.attrs.rare->asm_name : std::string_view();
     return name.substr(name.starts_with('%'));
   };
-  const OpId block = newAsmBlock(s.outputs.size() + s.inputs.size(), save_size, !is_empty);
+  const bool may_jump = !s.labels.empty() && has_text;
+  const OpId block = newAsmBlock(s.outputs.size() + s.inputs.size() + may_jump, save_size, !is_empty);
   std::vector<OpId> args{block};
   auto place_of = [&](size_t i, QualType type) { return Place{{block, int64_t(16 * i)}, type, 16}; };
   auto add = [&](Operand o, QualType type) {
@@ -579,10 +596,38 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     a.text = s.text;
   else if (!expandAsmText(s, !is_aarch64, a.text))
     return refuse("name of an operand");
+  const uint32_t target = a.operands.size();
+  if (may_jump) {
+    // The number of the label that the text jumped to, or 0:
+    //   text; mov $0, %k2; jmp 900000f; 900001: mov $1, %k2; jmp 900000f; 900002: mov $2, %k2; 900000:
+    const std::string number = std::to_string(target), end = std::to_string(first_asm_label);
+    a.operands.push_back({.kind = Operand::General, .is_written = true, .size = 4});
+    for (size_t i = 0; i <= s.labels.size(); ++i) {
+      if (i)
+        a.text += (is_aarch64 ? "\n\tb " : "\n\tjmp ") + end + "f\n" + std::to_string(first_asm_label + i) + ":";
+      a.text += is_aarch64 ? "\n\tmov %w" + number + ", #" + std::to_string(i)
+                           : "\n\tmovl $" + std::to_string(i) + ", %k" + number;
+    }
+    a.text += "\n" + end + ":\n";
+  }
   intrinsic(Intrinsic::InlineAsm, l.void_type, std::move(args), true, {}, m.assembly.size());
   m.assembly.push_back(std::move(a));
   for (const Output &o : outputs)
     store(o.to, load(o.from));
+  if (!may_jump)
+    return;
+  std::vector<OpId> operands{loadValue(l.i32, materialize({block, int64_t(16 * target)}), 16)};
+  const LabelId next = newLabel();
+  std::vector<LabelId> targets{next};
+  for (size_t i = 0; i != s.labels.size(); ++i)
+    operands.push_back(integer(l.i32, i + 1)), targets.push_back(newLabel());
+  append(Opcode::Switch, l.void_type, 0, operands);
+  setSuccessors(targets);
+  for (size_t i = 0; i != s.labels.size(); ++i) {
+    place(targets[i + 1]);
+    gotoLabel(*s.labels[i]);
+  }
+  place(next);
 }
 
 //===----------------------------------------------------------------------===//

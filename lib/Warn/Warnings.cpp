@@ -365,7 +365,7 @@ void Walker::statement(NodeId id) {
       expression(i.value);
     for (const AsmOperand &o : s.outputs)
       object(o.value, false);
-    has_labels |= s.is_goto;
+    has_labels |= !s.labels.empty();
     return;
   }
   case NodeKind::ForScope:

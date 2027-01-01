@@ -179,4 +179,16 @@ double rounded(double a, double b) {
   __asm__ volatile("msr fpcr, %0" : : "r"(0l));
   return result;
 }
+// CHECK-LABEL: <_jump>:
+// CHECK:      cbz w{{[0-9]+}}, 0x[[AT_ZERO:[0-9a-f]+]]
+// CHECK-NEXT: mov w[[NUMBER:[0-9]+]], #0x0
+// CHECK-NEXT: b 0x[[AT_END:[0-9a-f]+]]
+// CHECK-NEXT: [[AT_ZERO]]: {{ *}}mov w[[NUMBER]], #0x1
+// CHECK-NEXT: [[AT_END]]:
+int jump(int x) {
+  asm goto("cbz %w0, %l[zero]" : : "r"(x) : : zero);
+  return x;
+zero:
+  return 7;
+}
 #endif
