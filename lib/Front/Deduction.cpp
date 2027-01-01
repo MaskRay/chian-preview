@@ -341,6 +341,15 @@ bool Deducer::matchTypes(std::span<const QualType> p, std::span<const QualType> 
   return num_done == a.size();
 }
 
+// Returns the class template and the arguments of a simple-template-id, or null for another type.
+static std::pair<const Decl *, std::span<const TemplateArg>> templateOf(QualType t) {
+  if (t->kind == TypeKind::TemplateId)
+    return {t->decl, t->args};
+  if (t->isRecord() && t->record->instance)
+    return {t->record->instance->from, t->record->instance->args};
+  return {};
+}
+
 // Whether two arguments are the same if void_t<...> counts as void.
 static bool isSameTarget(const TemplateArg &a, const TemplateArg &b) {
   if (a.kind == TemplateArg::Pack && b.kind == TemplateArg::Pack)
@@ -350,15 +359,8 @@ static bool isSameTarget(const TemplateArg &a, const TemplateArg &b) {
   const QualType s = Templates::targetOfAlias(a.type), t = Templates::targetOfAlias(b.type);
   if (s.quals() != t.quals() || s->canonical == t->canonical)
     return s.quals() == t.quals();
-  auto template_of = [](QualType x) -> std::pair<const Decl *, std::span<const TemplateArg>> {
-    if (x->kind == TypeKind::TemplateId)
-      return {x->decl, x->args};
-    if (x->isRecord() && x->record->instance)
-      return {x->record->instance->from, x->record->instance->args};
-    return {};
-  };
-  const auto [x, given] = template_of(s);
-  const auto [y, other] = template_of(t);
+  const auto [x, given] = templateOf(s);
+  const auto [y, other] = templateOf(t);
   return x && x == y && std::ranges::equal(given, other, isSameTarget);
 }
 
@@ -940,9 +942,54 @@ bool Deductions::pattern(Tmpl &partial, std::span<const TemplateArg> args, ArgLi
          u.templates.satisfiesParams(cx, partial, out, self);
 }
 
+struct NamedParams {
+  bool has_open = false, has_known = false;
+};
+
+// For the ordering: which parameters of the template at `depth` the argument names. `own` are the deduced arguments; a
+// parameter is open if its argument depends on those of the other partial specialization.
+static NamedParams namedParams(const ArgTree &tree, std::span<const TemplateArg> own, uint32_t depth) {
+  NamedParams result;
+  NameWalker walker;
+  walker.name = [&](const NameTree &n) {
+    const Symbol *const symbol = n.symbol;
+    if (symbol && symbol->depth == depth && symbol->slot < own.size() &&
+        (symbol->kind == SymbolKind::TypeParam || symbol->kind == SymbolKind::ValueParam ||
+         symbol->kind == SymbolKind::TemplateParam))
+      (own[symbol->slot].isDependent() ? result.has_open : result.has_known) = true;
+  };
+  walker.walk(tree);
+  return result;
+}
+
+// Whether `p`, which `tree` gives for the deduced arguments `own`, can be `a`. Within a template-id, an argument that
+// names a known parameter can be any.
+static bool canBeSame(const ArgTree &tree, const TemplateArg &p, const TemplateArg &a, std::span<const TemplateArg> own,
+                      uint32_t depth) {
+  if (isSameTarget(p, a))
+    return true;
+  if (!tree.type || tree.type->kind != TypeTreeKind::Name || p.kind != TemplateArg::Type || a.kind != TemplateArg::Type)
+    return true;
+  const Symbol *const symbol = tree.type->name->symbol;
+  const DeclTree *const pattern = symbol ? patternOf(*symbol) : nullptr;
+  const auto [x, given] = templateOf(p.type);
+  const auto [y, other] = templateOf(a.type);
+  // The arguments of an alias template are not those of the type.
+  if (!x || x != y || !pattern || pattern->kind != DeclTreeKind::Class)
+    return true;
+  ArgList flat_given, flat_other;
+  const std::span<const TemplateArg> u = flattened(given, flat_given), v = flattened(other, flat_other);
+  const std::span<const ArgTree> trees = tree.type->name->args();
+  for (size_t i = 0; i != std::min({trees.size(), u.size(), v.size()}) && !trees[i].is_expansion; ++i)
+    if (namedParams(trees[i], own, depth).has_known ? !canBeSame(trees[i], u[i], v[i], own, depth)
+                                                    : !isSameTarget(u[i], v[i]))
+      return false;
+  return true;
+}
+
 // For the ordering, where some of `own` are parameters of another partial specialization: whether the arguments behind
 // the name can be `args`. One that only names known parameters has a value: !X<T>::value for T = int. One that names
-// known and open ones is not computed as far as it could be, so that it may be any. An expansion and what is behind it
+// known and open ones is not computed as far as it could be, see canBeSame. An expansion and what is behind it
 // are not compared.
 static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg> own,
                              std::span<const TemplateArg> args) {
@@ -970,16 +1017,7 @@ static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg
         return false;
       break;
     }
-    bool names_open = false, names_known = false;
-    NameWalker walker;
-    walker.name = [&](const NameTree &n) {
-      const Symbol *const symbol = n.symbol;
-      if (symbol && symbol->depth == depth && symbol->slot < own.size() &&
-          (symbol->kind == SymbolKind::TypeParam || symbol->kind == SymbolKind::ValueParam ||
-           symbol->kind == SymbolKind::TemplateParam))
-        (own[symbol->slot].isDependent() ? names_open : names_known) = true;
-    };
-    walker.walk(tree);
+    const auto [names_open, names_known] = namedParams(tree, own, depth);
     const bool is_known = names_known && !names_open && !known.env->open;
     may_differ.push_back(names_known && !is_known);
     if (!u.templates.argsOf(is_known ? known : open, {&tree, 1}, given, &primary))
@@ -989,7 +1027,8 @@ static bool canGiveArguments(Unit &u, Tmpl &partial, std::span<const TemplateArg
     return false;
   const std::span<const TemplateArg> p = flattened(all, flat_all), a = flattened(args, flat_args);
   for (size_t i = 0; i != std::min(p.size(), a.size()); ++i)
-    if (i < may_differ.size() && !isSameTarget(p[i], a[i]) && !may_differ[i])
+    if (i < may_differ.size() &&
+        !(may_differ[i] ? canBeSame(trees[i], p[i], a[i], own, depth) : isSameTarget(p[i], a[i])))
       return false;
   return may_differ.size() != trees.size() || p.size() == a.size();
 }

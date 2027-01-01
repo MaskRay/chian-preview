@@ -386,4 +386,19 @@ template <class T, class... A, int... I> struct S<Array<T (*)(A...)>, Ints<I...>
   static constexpr bool is_chosen = true;
 };
 static_assert(S<Array<void (*)(int, char)>, Ints<0>>::is_chosen);
+
+// An argument that names a known and an open parameter.
+template <class T, class U> struct W;
+template <class T, class... R> struct W<T, List<typename T::x, R...>> {};
+template <class T> struct W<T, List<int>> {};
+W<V<int>, List<int>> w; // expected-error {{ambiguous partial specializations}}
+template <int M, int N> using Swap = Ints<N, M>;
+template <class T, class U> struct X;
+template <class T, class U> struct X<List<T, U>, List<typename T::x, List<typename U::x>>> {};
+template <class T> struct X<List<T, V<int>>, List<typename T::x, List<int>>> { static constexpr bool is_chosen = true; };
+template <class T, class U> struct X<List<T, U>, Swap<T::n, sizeof(U)>> {};
+template <class T> struct X<List<T, char>, Ints<1, T::n>> { static constexpr bool is_chosen = true; };
+struct Two { static constexpr int n = 2; };
+static_assert(X<List<V<int>, V<int>>, List<int, List<int>>>::is_chosen);
+static_assert(X<List<Two, char>, Ints<1, 2>>::is_chosen);
 } // namespace partial
