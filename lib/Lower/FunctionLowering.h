@@ -600,7 +600,7 @@ class FunctionLowering {
   void leaveScopes(size_t num_kept, bool is_return = false, bool keeps_result = false);
   // The alignment of the block of InlineAsm. Without SSE, no operand is a vector, and the kernel aligns its stack to 8.
   uint32_t asmAlign() const { return l.options.no_sse ? 8 : 16; }
-  OpId newAsmBlock(size_t num_operands, uint32_t save_size, bool is_at_top);
+  OpId newAsmBlock(size_t num_operands);
   void endAsmBlock(OpId block);
   void assembly(std::string_view text, OpId address, uint32_t size, std::vector<std::string> clobbers = {});
   SmallVector<OpId> assembly(std::string_view text, std::vector<InlineAsm::Operand> operands,

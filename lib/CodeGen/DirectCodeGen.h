@@ -235,7 +235,12 @@ protected:
   //===--------------------------------------------------------------------===//
 
   static constexpr uint32_t no_pad = ~0u;
-  bool callsPreserveNone() const;
+  // Whether the function calls one of preserve_none, or has inline assembly that changes a callee-saved register.
+  bool clobbersCalleeSaved() const;
+  // One bit for each register that `a` changes, without those that are never allocated.
+  virtual uint64_t asmClobbers(const InlineAsm &a) const = 0;
+  // The locks are for the time in which the code of `a` is made.
+  std::vector<RegLock> claimForAsm(const InlineAsm &a);
   // The prologue saves regs.callee_saved at the top of the frame.
   bool saves_registers = false;
   uint32_t offset() const { return buffer.offset(); }

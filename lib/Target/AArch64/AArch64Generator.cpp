@@ -44,9 +44,9 @@ private:
     if (i.opc != MOpcode::INLINE_ASM64)
       return traits.caller_saved;
     RegUnits units = getUnits(A64::NZCV);
-    // Without x16 and x17, which nothing is allocated to.
+    // Nothing is allocated to x16, x17 and x30.
     const InlineAsm &a = in.module->assembly[in.operandsOf(i)[1].imm];
-    for (uint64_t r = assignAArch64AsmRegisters(a).clobbered & ~(3ull << a64::X16); r; r &= r - 1)
+    for (uint64_t r = assignAArch64AsmRegisters(a).clobbered & ~(3ull << a64::X16 | 1ull << a64::X30); r; r &= r - 1)
       units |= getUnits(registerOfA64(std::countr_zero(r)));
     return units;
   }

@@ -93,10 +93,9 @@ int leaf(int x) {
 
 // The registers of the callers get on the stack, although the text is empty.
 // CHECK-LABEL: <scan_stack>:
-// CHECK-DAG:   movq %rbx, {{.*}}(%rsp)
-// CHECK-DAG:   movq %r12, {{.*}}(%rsp)
-// CHECK-DAG:   movq %r15, {{.*}}(%rsp)
-// CHECK:       callq
+// CHECK-NEXT:  pushq %r15
+// CHECK-NEXT:  pushq %r12
+// CHECK-NEXT:  pushq %rbx
 void scan_stack(void) {
   int top;
   __asm__ volatile("" ::: "%rbx", "r12", "r15", "memory", "cc");

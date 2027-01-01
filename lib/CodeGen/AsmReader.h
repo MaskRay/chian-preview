@@ -152,10 +152,8 @@ bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, st
 struct AsmRegisters {
   // Of each operand, or of its address if it is in memory; NoReg without one.
   OwnedVec<Reg> regs;
-  // One bit for each register that the code uses and that it does not save.
+  // One bit for each register that the code uses, also if a function must not change it.
   uint64_t clobbered = 0;
-  // Those that a function must not change.
-  OwnedVec<Reg> saved;
   // Why there are none, or empty.
   std::string error;
 };
@@ -166,8 +164,6 @@ struct AsmRegisterInfo {
   // Those for operands, in this order.
   std::span<const Reg> general;
   uint8_t num_vectors;
-  // One bit for each register that a function must not change.
-  uint64_t callee_saved;
   // Those that Operand::HighByte may have.
   uint64_t with_high_byte;
 };

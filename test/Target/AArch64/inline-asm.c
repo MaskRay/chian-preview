@@ -154,13 +154,13 @@ long labels(long x) {
 }
 // An array in memory, a zero register, a constant, a register that a function must not change and the link register.
 // CHECK-LABEL: <_operands>:
-// CHECK:      {{stu?r}} d8, [
+// CHECK:      {{stp d9,|stur}} d8, [
 // CHECK:      ldr x[[#R:]], [x[[#]]]
 // CHECK-NEXT: add x[[#R]], xzr, x[[#R]]
 // CHECK-NEXT: add x[[#R]], x[[#R]], #0xfff
 // CHECK-NEXT: fmov d8, x[[#R]]
 // CHECK-NEXT: mov x30, x[[#R]]
-// CHECK:      {{ldu?r}} d8, [
+// CHECK:      {{ldp d9,|ldur}} d8, [
 // CHECK:      ret
 long operands(char *p) {
   long r;

@@ -356,13 +356,26 @@ void DirectCodeGen::consumeOperands(OpId op) {
 // Memory
 //===----------------------------------------------------------------------===//
 
-bool DirectCodeGen::callsPreserveNone() const {
+bool DirectCodeGen::clobbersCalleeSaved() const {
+  uint64_t callee_saved = 0;
+  for (const Reg r : regs.callee_saved)
+    callee_saved |= bit(r);
   for (uint32_t b = 0; b != f->numBlocks(); ++b)
     for (OpId op : f->ops(BlockId(b)))
-      if (const Op &def = (*f)[op]; def.opc == Opcode::Call || def.opc == Opcode::Invoke)
-        if (m.abis[m.calls[def.extra].abi].preserves_none)
+      if (const Op &def = (*f)[op]; def.opc == Opcode::Call || def.opc == Opcode::Invoke) {
+        const CallInfo &call = m.calls[def.extra];
+        if (m.abis[call.abi].preserves_none || (call.kind == Intrinsic::InlineAsm && call.assembly != ~0u &&
+                                                asmClobbers(m.assembly[call.assembly]) & callee_saved))
           return true;
+      }
   return false;
+}
+
+std::vector<DirectCodeGen::RegLock> DirectCodeGen::claimForAsm(const InlineAsm &a) {
+  std::vector<RegLock> held;
+  for (uint64_t r = asmClobbers(a); r; r &= r - 1)
+    held.push_back(claim(std::countr_zero(r)));
+  return held;
 }
 
 void DirectCodeGen::leave(Reg callee) {
@@ -1446,8 +1459,10 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   block_offsets.assign(f->numBlocks(), 0);
   pad_index.assign(f->numBlocks(), no_pad);
 
-  // A function that calls one of preserve_none has to keep the registers that the callee does not.
-  saves_registers = m.uses_preserve_none && !m.abis[info->abi].preserves_none && callsPreserveNone();
+  // The place is above all variables: a garbage collector that scans the stack from a local variable on finds the
+  // registers of the callers.
+  saves_registers =
+      (m.uses_preserve_none || !m.assembly.empty()) && !m.abis[info->abi].preserves_none && clobbersCalleeSaved();
   if (saves_registers)
     allocFrame(8 * regs.callee_saved.size(), 8);
   arg_types.clear();

@@ -71,8 +71,7 @@ enum : unsigned {
   HasArray = 1 << 6,
   // Alloca: what accesses it may overflow. Set by the stack protector.
   MayOverflow = 1 << 7,
-  // Alloca: above all others. The guard of the stack protector, or the registers that an asm saves, which a garbage
-  // collector finds from the address of a variable on.
+  // Alloca: above all others. The guard of the stack protector.
   AtTop = 1 << 8,
   // Call: does not access the slots of this function. Known after the last pass.
   Tail = 1 << 0,
@@ -400,7 +399,7 @@ struct TBAATag {
 // What the functions of a module share, and threads that run passes. The bridge
 // fills the tables and creates LLVM's object for each entry that a pass appends.
 // Operand `i` is in a register only while the text runs: before and after it, it has 16 bytes at offset 16 * i of a
-// block, which hold its value, or the address of a Memory operand. After them is place to save registers.
+// block, which hold its value, or the address of a Memory operand.
 struct InlineAsm {
   struct Operand {
     enum KindTy : uint8_t {
@@ -433,9 +432,7 @@ struct InlineAsm {
   std::vector<Operand> operands;
   // Names of registers and flags.
   std::vector<std::string> clobbers;
-  // In bytes, of the place to save registers.
-  uint32_t save_size;
-  uint32_t blockSize() const { return 16 * operands.size() + save_size; }
+  uint32_t blockSize() const { return 16 * operands.size(); }
 };
 
 class ModuleInfo {

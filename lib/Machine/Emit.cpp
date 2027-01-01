@@ -33,8 +33,8 @@ void Emitter::findFrameUses() {
         }
       if (op->hasTrait(Trait::Call)) {
         has_calls = uses_frame[b->number] = true;
-        if (!in.preserve_none_calls.empty())
-          used |= getClobberMask(*op) & traits.callee_saved;
+        // Inline assembly and calls of preserve_none also change callee-saved registers.
+        used |= getClobberMask(*op) & traits.callee_saved;
       }
       const OperandSpec *spec = op->name->findSpec(OperandSpec::Address);
       if (!spec)

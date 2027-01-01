@@ -861,11 +861,7 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info)
   for (size_t i = 0; i != a.operands.size(); ++i)
     if (const auto k = a.operands[i].kind; k == Operand::General || k == Operand::Vector || k == Operand::Memory)
       assign(i);
-  for (uint64_t r = reserved & info.callee_saved; r; r &= r - 1)
-    result.saved.push(std::countr_zero(r));
-  if (8 * result.saved.size() > a.save_size)
-    result.error = "more registers to save than places";
-  result.clobbered = reserved & ~info.callee_saved;
+  result.clobbered = reserved;
   return result;
 }
 

@@ -1185,6 +1185,8 @@ void X86DirectCodeGen::compileVaStart(OpId v) {
   store(t, i64, list.at(16));
 }
 
+uint64_t X86DirectCodeGen::asmClobbers(const InlineAsm &a) const { return assignAsmRegisters(a).clobbered; }
+
 void X86DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<const OpId> args) {
   if (call.assembly == ~0u)
     return fail("inline asm of LLVM");
@@ -1193,9 +1195,7 @@ void X86DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<const Op
     return;
   // It may push.
   has_calls = true;
-  std::vector<RegLock> held;
-  for (uint64_t regs = assignAsmRegisters(a).clobbered; regs; regs &= regs - 1)
-    held.push_back(claim(std::countr_zero(regs)));
+  const std::vector<RegLock> held = claimForAsm(a);
   // The block is a frame object.
   OwnedVec<AsmConstant> constants;
   if (!findAsmConstants(m, *f, a, args, constants))

@@ -15,7 +15,6 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a) {
           },
       .general = order,
       .num_vectors = 16,
-      .callee_saved = 1 << RBX | 1 << R12 | 1 << R13 | 1 << R14 | 1 << R15,
       .with_high_byte = 1 << RAX | 1 << RCX | 1 << RDX | 1 << RBX,
   };
   return assignAsmRegisters(a, info);
@@ -31,9 +30,6 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
     mem.disp += 16 * i;
     return mem;
   };
-  Mem save = memory(a.operands.size());
-  for (Reg r : registers.saved)
-    e.inst(x86::MOVmr, 8, r, save), save.disp += 8;
   OwnedVec<AsmArgument> arguments;
   for (size_t i = 0; i != a.operands.size(); ++i) {
     const Operand &o = a.operands[i];
@@ -87,8 +83,6 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
       e.inst(x86::MOVmr, o.size, r, memory(i));
     }
   }
-  for (size_t i = registers.saved.size(); i--;)
-    save.disp -= 8, e.inst(x86::MOVrm, 8, registers.saved[i], save);
   return {};
 }
 } // namespace lamvil

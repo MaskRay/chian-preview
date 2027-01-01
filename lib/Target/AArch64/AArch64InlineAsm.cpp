@@ -975,7 +975,6 @@ void AArch64Assembler::instruction(std::string_view name) {
 AsmRegisters assignAArch64AsmRegisters(const InlineAsm &a) {
   static constexpr Reg order[] = {9, 10, 11, 12, 13, 14, 15, 0,  1,  2,  3,  4,  5,
                                   6, 7,  8,  19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
-  // x19 to x28, x30 and the lower halves of v8 to v15.
   static constexpr AsmRegisterInfo info = {
       .named =
           [](std::string_view name) {
@@ -984,7 +983,6 @@ AsmRegisters assignAArch64AsmRegisters(const InlineAsm &a) {
           },
       .general = order,
       .num_vectors = 32,
-      .callee_saved = 0x3ffull << 19 | 1ull << X30 | 0xffull << (V0 + 8),
       .with_high_byte = 0,
   };
   return assignAsmRegisters(a, info);
@@ -1007,9 +1005,6 @@ std::string encodeInlineAsm(const ModuleInfo &m, AArch64Encoder &e, const Inline
     }
     e.access(kind, r, size, mem);
   };
-  const int64_t save = 16 * a.operands.size();
-  for (size_t i = 0; i != registers.saved.size(); ++i)
-    access(Access::Store, registers.saved[i], 8, save + 8 * i);
   OwnedVec<Argument> arguments;
   for (size_t i = 0; i != a.operands.size(); ++i) {
     const Operand &o = a.operands[i];
@@ -1047,8 +1042,6 @@ std::string encodeInlineAsm(const ModuleInfo &m, AArch64Encoder &e, const Inline
       e.select(CSINC, false, X16, XZR, XZR, *cc ^ 1);
       e.access(Access::Store, X16, 1, mem);
     }
-  for (size_t i = 0; i != registers.saved.size(); ++i)
-    access(Access::Load, registers.saved[i], 8, save + 8 * i);
   return {};
 }
 } // namespace lamvil

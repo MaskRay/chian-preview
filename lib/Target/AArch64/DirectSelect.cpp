@@ -830,6 +830,11 @@ void AArch64DirectCodeGen::compileAtomic(OpId op, const CallInfo &call, std::spa
   }
 }
 
+uint64_t AArch64DirectCodeGen::asmClobbers(const InlineAsm &a) const {
+  // The epilogue restores x30.
+  return assignAArch64AsmRegisters(a).clobbered & ~(3ull << X16 | 1ull << X30);
+}
+
 void AArch64DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<const OpId> args) {
   if (call.assembly == ~0u)
     return fail("inline asm of LLVM");
@@ -837,10 +842,7 @@ void AArch64DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<cons
   // Without text, it only keeps the compiler from moving code.
   if (a.text.empty())
     return;
-  std::vector<RegLock> held;
-  // x16 and x17 are never allocated.
-  for (uint64_t regs = assignAArch64AsmRegisters(a).clobbered & ~(3ull << X16); regs; regs &= regs - 1)
-    held.push_back(claim(std::countr_zero(regs)));
+  const std::vector<RegLock> held = claimForAsm(a);
   // The block is a frame object.
   if (std::string error = encodeInlineAsm(m, e, a, address(args[0]).mem); !error.empty())
     fail(("inline asm: " + error).c_str());

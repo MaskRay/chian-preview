@@ -86,9 +86,7 @@ bool ProtectStack::run(Func &f, StackProtector kind) {
   bool is_protected = kind == StackProtector::All;
   for (uint32_t b = 0; b != f.numBlocks(); ++b)
     for (OpId op : f.ops(BlockId(b)))
-      if (f[op].opc == Opcode::Alloca && f[op].flags & AtTop) {
-        slots.push(temp, op);
-      } else if (f[op].opc == Opcode::Alloca && mayOverflow(f, op)) {
+      if (f[op].opc == Opcode::Alloca && mayOverflow(f, op)) {
         is_protected = true;
         f[op].flags |= f[op].numOperands() ? HasArray | MayOverflow : MayOverflow;
         if (b == 0 && hasKnownSize(f, op))

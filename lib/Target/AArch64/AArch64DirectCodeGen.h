@@ -78,6 +78,7 @@ private:
   void compileNeonAccess(OpId op, std::span<const OpId> args);
   void compileCopySign(OpId op, std::span<const OpId> args);
   void compileThreadLocalAddress(OpId op, OpId v);
+  uint64_t asmClobbers(const InlineAsm &a) const override;
   void compileInlineAsm(const CallInfo &call, std::span<const OpId> args);
   void compileAtomic(OpId op, const CallInfo &info, std::span<const OpId> args);
   void compileAtomicRMW(OpId op, AtomicOp kind, OpId v, PartTy ty, Reg address);
