@@ -284,6 +284,11 @@ NodeId Expressions::check(const Cx &cx, const ExprTree &e) {
       return cx.failed()
                  ? Bad
                  : cx.fail(loc, "the first argument of __builtin_choose_expr is no integer constant expression");
+    if (!u.options.lang.isCXX()) {
+      const UnevaluatedOperand operand(u.operators, cx);
+      if (check(cx.unevaluated(), value ? *e.c : *e.b()) == Bad)
+        return Bad;
+    }
     return check(cx, value ? *e.b() : *e.c);
   }
   case ExprKind::LabelAddress:

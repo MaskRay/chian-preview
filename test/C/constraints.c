@@ -144,6 +144,10 @@ void qualifiers(int n, const int (*constant)[3], const int (*unknown)[], void *v
   _Static_assert(_Generic(n ? c : (void *)(void *)0, const void *: 1) && _Generic(n ? c : (void *)0, const int *: 1), "");
 }
 
+// Both operands are checked.
+int neither = __builtin_choose_expr(1, 2, &3); // expected-error {{cannot take the address}}
+int subscripted(int f(void)) { return f[0]; } // expected-error {{subscript of pointer to function type 'int (void)'}}
+
 // Elements of a flexible array have a place only behind the whole object.
 struct Flexible { int n; int d[]; } flexible = {1, {2, 3}}, *literal;
 struct Flexible flexible_elements[2] = {{1, {}}, {2}};
