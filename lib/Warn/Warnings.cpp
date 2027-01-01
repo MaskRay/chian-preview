@@ -336,6 +336,9 @@ void Walker::statement(NodeId id) {
     if (auto *l = as<Label>(n.decl);
         (l->is_used && l != step_label) || (l->is_address_taken && body.has_computed_goto))
       is_live = has_labels = true;
+    // As clang, do not warn about the fall-through into "label: case 1:".
+    if (!switches.empty() && (body[n.a].is(NodeKind::Case) || body[n.a].is(NodeKind::LabelStatement)))
+      switches.back().is_after_label = true;
     return statement(n.a);
   case NodeKind::IndirectGoto:
     expression(n.a);
