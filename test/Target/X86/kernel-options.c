@@ -14,6 +14,12 @@
 // RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mindirect-branch-cs-prefix -S thunks.c -o - | FileCheck thunks.c --implicit-check-not="call {{r|qword}}" --implicit-check-not="jmp {{r|qword}}"
 // RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mfunction-return=keep -S thunks.c -o - | FileCheck thunks.c --check-prefix=KEEP
 
+// Nops in front of functions, and their addresses for each section.
+// RUN: lamvil -fno-clang -verify -O2 -fno-PIE -no-pie -falign-functions=16 -fpatchable-function-entry=16,16 entry.c -o entry && ./entry
+// RUN: lamvil -fno-clang -O2 -fpatchable-function-entry=16,16 -c entry.c -o entry.o && llvm-readelf -S entry.o | grep -A8 -E " \.text|\.init" | grep -E " \.text|\.init|patchable" | FileCheck entry.c
+// RUN: not lamvil -fno-clang -fpatchable-function-entry=5,2 -c entry.c 2>&1 | grep "function-entry=5,2 is not supported"
+// RUN: not lamvil -fno-clang -fpatchable-function-entry=16,16 -S entry.c -o - 2>&1 | grep "function-entry= with -S"
+
 // What needs the registers or the alignment goes to clang.
 // RUN: seq 4 | xargs -I{} sh -c 'lamvil -fno-clang -mno-sse -mno-80387 -O0 -DN={} -c b.c; lamvil -fno-clang -mno-sse -mno-80387 -O2 -DN={} -c b.c; true' 2>&1 | FileCheck b.c
 // RUN: printf "%%s\\n" -mno-sse2 -mstack-alignment=8 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
@@ -189,4 +195,24 @@ int main(void) {
   struct Ops o = {0, inc};
   const int sum = member(&o) + tail(inc, 4) + high((long (*)(long, ...))last, 10) + table(2);
   return !(sum == 5 + 5 + 17 + 36 && calls == 3 && returns >= 6);
+}
+//--- entry.c
+// CHECK:      .init.text
+// CHECK-NEXT: [[#%u,N:]]] __patchable_function_entries PROGBITS {{.*}} 000008 00 WAL
+// CHECK:      .text
+// CHECK-NEXT: __patchable_function_entries PROGBITS {{.*}} 000010 00 WAL
+extern unsigned char *__start___patchable_function_entries[], *__stop___patchable_function_entries[];
+__attribute__((section(".init.text"), noinline)) int init(void) { return 1; }
+__attribute__((noinline)) int first(void) { return 2; }
+int main(void) {
+  // Those of this file are behind others, if the C library has any.
+  unsigned char **p = __stop___patchable_function_entries;
+  int found = 0;
+  for (; p-- != __start___patchable_function_entries;) {
+    for (int i = 0; i < 16; i++)
+      if ((*p)[i] != 0x90)
+        return 1;
+    found += *p + 16 == (unsigned char *)init || *p + 16 == (unsigned char *)first || *p + 16 == (unsigned char *)main;
+  }
+  return found + (unsigned long)first % 16 + init() + first() - 6;
 }

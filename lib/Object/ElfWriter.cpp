@@ -210,6 +210,7 @@ ByteWriter ElfWriter::write(std::string_view source_name) {
     Elf64_Shdr h{};
     h.sh_name = s.name, h.sh_type = s.type, h.sh_addralign = s.align, h.sh_entsize = s.entry_size;
     h.sh_flags = s.flags | (s.group != ~0u ? SHF_GROUP : 0);
+    h.sh_link = s.linked_to != ~0u ? header_of[s.linked_to] : 0;
     add_content(header, h, s.content.bytes.begin(), s.content.size());
     if (s.type == SHT_NOBITS)
       headers[header].sh_size = s.nobits_size;

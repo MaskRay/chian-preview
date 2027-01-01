@@ -502,6 +502,9 @@ public:
   // Calls and jumps to thunks have the prefix cs, which does nothing: the Linux kernel replaces them by instructions
   // that are one byte longer.
   bool pads_thunks = false;
+  // -fpatchable-function-entry=N,N: how many nops of one byte are in front of each function. Their addresses are in
+  // the section __patchable_function_entries.
+  uint16_t num_entry_nops = 0;
   // Set by the front end or the bridge if the module calls llvm.expect or llvm.expect.with.probability.
   bool has_expect = false;
   // What the metadata of the branches back says about their loops, by

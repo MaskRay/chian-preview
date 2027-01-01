@@ -35,6 +35,8 @@ private:
   // returns the section. `places`: gets the offsets.
   uint32_t addJumpTables(const Definition &d, const FunctionCode &code, uint32_t text, uint64_t offset,
                          OwnedVec<uint64_t> &places);
+  // Adds the address of the nops at `offset` of `text` to the section __patchable_function_entries for `text`.
+  void addPatchableEntry(uint32_t text, uint64_t offset, uint32_t group);
   uint32_t dataSection(const Definition &d);
   uint32_t addDefinition(const Definition &d, uint32_t section, uint64_t offset, uint64_t size);
   void addVariable(const Definition &d);
@@ -63,6 +65,8 @@ private:
   std::vector<Assembly> assembly;
   // By index in ModuleInfo::comdats; ~0 is none yet.
   OwnedVec<uint32_t> groups;
+  // By text section: its __patchable_function_entries, or ~0.
+  OwnedVec<uint32_t> entry_sections;
   // Offsets of the CIEs, by symbol of the personality function + 1.
   struct CIE {
     uint32_t personality, offset;

@@ -31,6 +31,7 @@ enum : uint32_t {
   SHF_MERGE = 1 << 4,
   SHF_STRINGS = 1 << 5,
   SHF_INFO_LINK = 1 << 6,
+  SHF_LINK_ORDER = 1 << 7,
   SHF_GROUP = 1 << 9,
   SHF_TLS = 1 << 10,
   SHF_GNU_RETAIN = 1 << 21,

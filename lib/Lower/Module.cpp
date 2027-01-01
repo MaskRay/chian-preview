@@ -727,7 +727,7 @@ void Lowering::finish(const TranslationUnit &unit) {
       m.indirect_thunks.push(librarySymbol(std::string("__x86_indirect_thunk_") + r));
   if (options.has_return_thunk)
     m.return_thunk = librarySymbol("__x86_return_thunk");
-  m.pads_thunks = options.pads_thunks;
+  m.pads_thunks = options.pads_thunks, m.num_entry_nops = options.num_entry_nops;
   for (std::string_view text : unit.assembler) {
     // ".globl name": libstdc++ requires a symbol this way.
     text.remove_prefix(std::min(text.find_first_not_of(" \t\n"), text.size()));

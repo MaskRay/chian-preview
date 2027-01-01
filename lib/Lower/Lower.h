@@ -53,6 +53,7 @@ struct LowerOptions {
   std::string_view stack_guard;
   // -mretpoline-external-thunk, -mfunction-return=thunk-extern, and ModuleInfo::pads_thunks.
   bool has_indirect_thunks = false, has_return_thunk = false, pads_thunks = false;
+  uint16_t num_entry_nops = 0;
   FramePointer frame_pointer = FramePointer::None;
   // ModuleInfo::cf_protection.
   uint8_t cf_protection = 0;

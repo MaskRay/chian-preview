@@ -98,6 +98,21 @@ uint32_t ElfObjectWriter::addJumpTables(const Definition &d, const FunctionCode 
   return n;
 }
 
+void ElfObjectWriter::addPatchableEntry(uint32_t text, uint64_t offset, uint32_t group) {
+  uint32_t n = text < entry_sections.size() ? entry_sections[text] : ~0u;
+  if (n == ~0u) {
+    n = elf.addSection("__patchable_function_entries", "", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_LINK_ORDER, 0,
+                       group);
+    section(n).linked_to = text;
+    while (entry_sections.size() != elf.sections.size())
+      entry_sections.push(~0u);
+    entry_sections[text] = n;
+  }
+  const uint64_t at = section(n).begin(3);
+  section(n).content.fill(8);
+  section(n).relocate(at, ElfWriter::first_section_symbol + text, offset, Reloc::Abs64);
+}
+
 void ElfObjectWriter::addFunction(const Definition &d, const Func &f, FunctionCode &code) {
   OwnedVec<uint32_t> constant_symbols;
   for (const MConstant &c : code.constants)
@@ -109,7 +124,14 @@ void ElfObjectWriter::addFunction(const Definition &d, const Func &f, FunctionCo
   s.begin(d.align);
   unsigned align = std::max<unsigned>(d.align, std::countr_zero(code.align));
   uint64_t offset = s.begin(std::max(align, std::min<unsigned>(size_align, d.preferred_align)));
-  s.content.append(code.bytes.begin(), code.bytes.size());
+  if (m.num_entry_nops) {
+    static constexpr uint8_t nop = 0x90;
+    for (unsigned i = 0; i != m.num_entry_nops; ++i)
+      s.content.append(&nop, 1);
+    addPatchableEntry(n, offset, groupOf(d.comdat));
+    offset += m.num_entry_nops;
+  }
+  section(n).content.append(code.bytes.begin(), code.bytes.size());
   OwnedVec<uint64_t> tables;
   uint32_t table_section = code.jump_tables.empty() ? 0 : addJumpTables(d, code, n, offset, tables);
   // What assembly defines is known at the end.

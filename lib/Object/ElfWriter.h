@@ -20,6 +20,8 @@ public:
     uint32_t align = 1, entry_size = 0;
     // Index in groups, or ~0.
     uint32_t group = ~0u;
+    // With SHF_LINK_ORDER, the section whose place determines the place of this one.
+    uint32_t linked_to = ~0u;
     // SHT_NOBITS has a size, and no bytes.
     ByteWriter content;
     uint64_t nobits_size = 0;

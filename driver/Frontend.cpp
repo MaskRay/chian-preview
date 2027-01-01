@@ -645,6 +645,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       if (!std::has_single_bit(align) || align > 4096)
         skip(arg);
       lowering.function_align = align ? std::countr_zero(align) : 0;
+    } else if (arg.starts_with("-fpatchable-function-entry=")) {
+      unsigned total = 0, before = 0;
+      const std::string value(arg.substr(strlen("-fpatchable-function-entry=")));
+      // Nops behind the entry are not supported yet.
+      if (sscanf(value.c_str(), "%u,%u", &total, &before); total != before || total > UINT16_MAX)
+        skip(arg);
+      lowering.num_entry_nops = total;
     } else if (arg == "-mretpoline-external-thunk") {
       lowering.has_indirect_thunks = lowering.no_jump_tables = true;
     } else if (arg == "-mfunction-return=thunk-extern" || arg == "-mfunction-return=keep") {
@@ -749,6 +756,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   // With PIC, the address of the symbol can be in the GOT.
   if (!lowering.stack_guard.empty() && predefine.pic_level)
     skip("-mstack-protector-guard-symbol= with -fPIC");
+  if (target.isAArch64() && lowering.num_entry_nops)
+    skip("-fpatchable-function-entry=");
   if (target.isAArch64() && (lowering.has_indirect_thunks || lowering.has_return_thunk || lowering.pads_thunks))
     skip("-mretpoline-external-thunk, -mfunction-return= or -mindirect-branch-cs-prefix");
   if (target.isAArch64()) {

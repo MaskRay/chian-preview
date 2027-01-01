@@ -733,6 +733,8 @@ ByteWriter AsmWriter::finish(std::string &error) {
     assembler.append(s) += '\n';
   m.assembler.clear();
   complete(error);
+  if (m.num_entry_nops)
+    error = "-fpatchable-function-entry= with -S";
   for (Section &s : elf.sections)
     std::ranges::stable_sort(s.relocs, {}, &Fixup::offset);
   nameSections();
