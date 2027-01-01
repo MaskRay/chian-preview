@@ -73,10 +73,39 @@ void asm_constraints(int x) {
   __asm__("" : "r"(x)); // expected-error {{invalid output constraint 'r' in asm}}
   __asm__("" : : ""(x)); // expected-error {{invalid input constraint '' in asm}}
   __asm__("" : : "=r"(x)); // expected-error {{invalid input constraint '=r' in asm}}
+  __asm__("" : "=r"(x) : "1"(x)); // expected-error {{invalid input constraint '1' in asm}}
+  __asm__("" : "+r"(x) : "0"(x)); // expected-error {{invalid input constraint '0' in asm}}
+  __asm__("" : : "m"(x + 1)); // expected-error {{invalid lvalue in asm input for constraint 'm'}}
   __asm__("" : : "[missing]"(x)); // expected-error {{invalid input constraint '[missing]' in asm}}
   __asm__("" : [rw] "+r"(x) : "[rw]"(x)); // expected-error {{invalid input constraint '[rw]' in asm}}
   __asm__("" : "=ir"(x), "=nr"(x), "+&r"(x), "=&m"(x));
   __asm__("" : "=,g"(x));
   __asm__("" : "=r,=m"(x) : "r,r"(x));
   __asm__("" : [out] "=r"(x) : "[out]"(x));
+}
+
+// The operands that the text of an asm statement names.
+void asm_text(int x) {
+  __asm__("%0 %q1 %cc1 %k[y] %[z] %%3 %= %{|%}" : [y] "+r"(x) : [z] "r"(x));
+  __asm__ goto("%2 %l2 %l[a] %l3" : "+r"(x) : : : a, b);
+  __asm__("%9 %[y] %");
+  __asm__("%2" : "+r"(x)); // expected-error {{invalid operand number in inline asm string}}
+  __asm__("%99999999999999999999" : "+r"(x)); // expected-error {{invalid operand number in inline asm string}}
+  __asm__("%[x]" : [y] "+r"(x)); // expected-error {{unknown symbolic operand name in inline assembly string}}
+  __asm__("%[]" : [y] "+r"(x)); // expected-error {{empty symbolic operand name in inline assembly string}}
+  __asm__("%[y" : [y] "+r"(x)); // expected-error {{unterminated symbolic operand name in inline assembly string}}
+  __asm__("%" :); // expected-error {{invalid % escape in inline assembly string}}
+  __asm__("%k" : "+r"(x)); // expected-error {{invalid % escape in inline assembly string}}
+  __asm__("%$0" : "+r"(x)); // expected-error {{invalid % escape in inline assembly string}}
+  __asm__("" : [y] "=r"(x) : [y] "r"(x)); // expected-error {{duplicate use of asm operand name "y"}}
+  __asm__ goto("" : : [a] "r"(x) : : a); // expected-error {{duplicate use of asm operand name "a"}}
+  __asm__ goto("" : : : : b, b); // expected-error {{duplicate use of asm operand name "b"}}
+a:
+b:;
+}
+void asm_goto_without_labels(int x) {
+  __asm__ goto("" : : : "memory"); // expected-error {{expected ':'}}
+}
+void asm_goto_without_label(int x) {
+  __asm__ goto("" : : : :); // expected-error {{expected identifier}}
 }

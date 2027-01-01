@@ -558,6 +558,47 @@ std::string_view Parser::parseText(bool is_asm) {
   return u.arena.save(std::string_view(std::string(literal.units.begin(), literal.units.end())));
 }
 
+// The error for the operands that the text of an asm statement names, such as "%0", "%b1" and "%[name]", or "".
+static std::string_view checkAsmText(const AsmStmtTree &a) {
+  const std::string_view s = a.text;
+  auto has = [](std::span<const AsmOperandTree> operands, std::string_view name) {
+    return std::ranges::find(operands, name, &AsmOperandTree::name) != operands.end();
+  };
+  auto is_digit = [&](size_t i) { return i < s.size() && s[i] >= '0' && s[i] <= '9'; };
+  // An output with "+" is also an input.
+  const size_t n = a.outputs.size() + a.inputs.size() + a.labels.size() +
+                   std::ranges::count_if(a.outputs, [](const auto &o) { return o.constraint.starts_with('+'); });
+  for (size_t i = s.find('%'); i < s.size(); i = s.find('%', i)) {
+    if (++i < s.size() && std::string_view("%{|}=").find(s[i]) != std::string_view::npos) {
+      ++i;
+      continue;
+    }
+    if (i < s.size() && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z')))
+      i += s.substr(i).starts_with("cc") ? 2 : 1;
+    if (const size_t digits = i; is_digit(i)) {
+      size_t number = 0;
+      for (; is_digit(i) && i - digits < 9; ++i)
+        number = number * 10 + (s[i] - '0');
+      if (number >= n)
+        return "invalid operand number in inline asm string";
+    } else if (i < s.size() && s[i] == '[') {
+      const size_t end = s.find(']', ++i);
+      if (end == s.npos)
+        return "unterminated symbolic operand name in inline assembly string";
+      if (end == i)
+        return "empty symbolic operand name in inline assembly string";
+      const std::string_view name = s.substr(i, end - i);
+      if (!has(a.outputs, name) && !has(a.inputs, name) &&
+          std::ranges::none_of(a.labels, [&](const Identifier *l) { return l->name == name; }))
+        return "unknown symbolic operand name in inline assembly string";
+      i = end;
+    } else {
+      return "invalid % escape in inline assembly string";
+    }
+  }
+  return {};
+}
+
 StmtTree *Parser::parseAsmStatement() {
   const Token *const first = t;
   next();
@@ -575,25 +616,33 @@ StmtTree *Parser::parseAsmStatement() {
   if (!expect(Tok::LParen))
     return nullptr;
   const InBrackets brackets(*this);
+  const Token *const text = t;
   a->text = parseText(/*is_asm=*/true);
   std::vector<AsmOperandTree> operands[2];
   std::vector<std::string_view> clobbers;
   std::vector<Identifier *> labels;
+  // Operands and labels share their names.
+  auto check_name = [&](std::string_view name) {
+    auto is_known = [&](const auto &known) {
+      return std::ranges::find(known, name, &AsmOperandTree::name) != known.end();
+    };
+    return (std::ranges::none_of(operands, is_known) &&
+            std::ranges::none_of(labels, [&](const Identifier *l) { return l->name == name; })) ||
+           complain(t, "duplicate use of asm operand name \"" + std::string(name) + "\"");
+  };
   unsigned section = 0;
-  while (!is_failed && (at(Tok::Colon) || at(Tok::ColonColon))) {
+  while (!is_failed && section < 3u + has_goto && (at(Tok::Colon) || at(Tok::ColonColon))) {
     section += at(Tok::ColonColon) ? 2 : 1;
     next();
-    while (!is_failed && !at(Tok::Colon) && !at(Tok::ColonColon) && !at(Tok::RParen)) {
+    while (!is_failed && !at(Tok::Colon) && !at(Tok::ColonColon) && (section == 4 || !at(Tok::RParen))) {
       if (section <= 2) {
         AsmOperandTree o{};
         if (accept(Tok::LBracket)) {
           if (!at(Tok::Identifier))
             return expected("the name of an operand");
           o.name = t->ident->name;
-          for (const auto &known : operands)
-            if (std::ranges::find(known, o.name, &AsmOperandTree::name) != known.end() &&
-                !complain(t, "duplicate use of asm operand name \"" + std::string(o.name) + "\""))
-              return nullptr;
+          if (!check_name(o.name))
+            return nullptr;
           next();
           if (!expect(Tok::RBracket))
             return nullptr;
@@ -606,7 +655,9 @@ StmtTree *Parser::parseAsmStatement() {
         clobbers.push_back(parseText(/*is_asm=*/true));
       } else {
         if (!at(Tok::Identifier))
-          return expected("a label");
+          return fail(t, "expected identifier"), nullptr;
+        if (!check_name(t->ident->name))
+          return nullptr;
         labels.push_back(t->ident);
         next();
       }
@@ -614,11 +665,15 @@ StmtTree *Parser::parseAsmStatement() {
         break;
     }
   }
-  if (is_failed || !expect(Tok::RParen) || !expectSemicolon(Ending::Stays))
+  if (is_failed || (has_goto && section && section < 4 && !expect(Tok::Colon)) || !expect(Tok::RParen) ||
+      !expectSemicolon(Ending::Stays))
     return nullptr;
   a->is_basic = !section;
   a->outputs = save(operands[0]), a->inputs = save(operands[1]);
   a->clobbers = save(clobbers), a->labels = save(labels);
+  if (const std::string_view error = a->is_basic ? "" : checkAsmText(*a);
+      !error.empty() && !complain(text, std::string(error)))
+    return nullptr;
   StmtTree *s = stmtTree(StmtKind::Asm, first);
   s->assembly = a;
   return s;

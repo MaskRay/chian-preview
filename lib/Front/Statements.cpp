@@ -1838,6 +1838,13 @@ static bool isValidAsmInput(std::string_view c, std::span<const AsmOperandTree> 
       if (it == outputs.end() || it->constraint.starts_with('+'))
         return false;
       i = end;
+    } else if (c[i] >= '0' && c[i] <= '9') {
+      size_t number = 0;
+      for (; i < c.size() && c[i] >= '0' && c[i] <= '9' && number <= outputs.size(); ++i)
+        number = number * 10 + (c[i] - '0');
+      if (number >= outputs.size() || outputs[number].constraint.starts_with('+'))
+        return false;
+      --i;
     }
   return !c.empty();
 }
@@ -1864,6 +1871,9 @@ bool Statements::asmOperands(const Cx &cx, std::span<const AsmOperandTree> trees
     } else if (c.find_first_of("inIJKLMNOeZg") != c.npos && cx.typeOf(e)->isInteger() &&
                u.constants.constantInteger(cx, e, value)) {
       e = u.nodes.constant(cx, value, cx.typeOf(e), cx.locOf(e));
+    } else if (!cx.node(e).isLValue() && cx.typeOf(e)->kind != TypeKind::Overload && !Nodes::isOpen(cx, e) &&
+               c.find_first_not_of("moV,%*?!") == c.npos) {
+      return cx.failTo(cx.locOf(e), "invalid lvalue in asm input for constraint '" + std::string(c) + "'");
     } else if (!is_memory || !cx.node(e).isLValue()) {
       e = u.nodes.rvalue(cx, e);
     } else if (!cx.typeOf(e)->isFunction() &&
