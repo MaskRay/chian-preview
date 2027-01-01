@@ -974,10 +974,14 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
   }
   case DeclKind::Function: {
     unsigned flags = is_qualified ? unsigned(Qualified) : 0;
+    const Record *const owner = ownerOf(*target);
+    const auto num_static =
+        owner ? std::ranges::count_if(o.decls, [](Decl *x) { return isStaticFunction(*targetOf(x)); }) : 0;
     if (has_object) {
-      object = to_named(object, *target);
-    } else if (const Record *owner = ownerOf(*target)) {
-      const auto num_static = std::ranges::count_if(o.decls, [](Decl *x) { return isStaticFunction(*targetOf(x)); });
+      // A static function does not need to know which base is meant.
+      if (num_static != ptrdiff_t(o.decls.size()))
+        object = to_named(object, *target);
+    } else if (owner) {
       const QualType type = thisTypeIn(cx);
       const Record *own = type && type.element()->isRecord() ? type.element()->record : nullptr;
       if (num_static != ptrdiff_t(o.decls.size()) && own && (own == owner || isDerivedFrom(*own, *owner)) &&

@@ -180,3 +180,16 @@ template <class T, class U> struct V6 : T, U {
 };
 void instance(V6<V1, V2> two, V6<V1, V> one) { two.k(); }
 } // namespace Shared
+
+// A static member of a base does not need to know which of the subobjects is meant.
+namespace static_members {
+struct A { static constexpr int f(int i) { return i; } int g(); };
+struct B : A {};
+struct C : A {};
+struct D : B, C {
+  constexpr int h() const { return this->A::f(2); }
+};
+constexpr D d;
+static_assert(d.A::f(1) + d.h() == 3);
+int i = D().A::g(); // expected-error {{ambiguous conversion from derived class}}
+} // namespace static_members
