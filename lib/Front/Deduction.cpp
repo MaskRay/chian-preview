@@ -359,6 +359,26 @@ static bool isSameTarget(const TemplateArg &a, const TemplateArg &b) {
   const QualType s = Templates::targetOfAlias(a.type), t = Templates::targetOfAlias(b.type);
   if (s.quals() != t.quals() || s->canonical == t->canonical)
     return s.quals() == t.quals();
+  auto are_same = [](QualType x, QualType y) { return isSameTarget(TemplateArg::ofType(x), TemplateArg::ofType(y)); };
+  if (s->kind == t->kind)
+    switch (s->kind) {
+    case TypeKind::Array:
+    case TypeKind::Function:
+      if (s->count != t->count || s->is_unbounded != t->is_unbounded || s->is_variadic != t->is_variadic ||
+          s->method_quals != t->method_quals || s->ref_qualifier != t->ref_qualifier ||
+          s->is_noexcept != t->is_noexcept || s->convention != t->convention ||
+          !std::ranges::equal(s->args, t->args))
+        return false;
+      [[fallthrough]];
+    case TypeKind::Pointer:
+    case TypeKind::LValueReference:
+    case TypeKind::RValueReference:
+    case TypeKind::MemberPointer:
+    case TypeKind::PackExpansion:
+      return are_same(s.element(), t.element()) && std::ranges::equal(s->params, t->params, are_same);
+    default:
+      break;
+    }
   const auto [x, given] = templateOf(s);
   const auto [y, other] = templateOf(t);
   return x && x == y && std::ranges::equal(given, other, isSameTarget);

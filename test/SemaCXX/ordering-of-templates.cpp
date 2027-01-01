@@ -429,3 +429,21 @@ template <class V> void f(int, OnlyLong<int> &&);
 int f(long, int);
 int i = f(1, 1);
 } // namespace missing_argument
+
+// In the partial ordering, int_t<T> is int also within other types.
+namespace aliases_in_compound_types {
+template <class T> using int_t = int;
+struct S;
+template <class T, class P, class U> struct X;
+template <class T, class U> struct X<T, int_t<T> *, U> { static constexpr int v = 1; };
+template <class T> struct X<T, int *, int> { static constexpr int v = 2; };
+template <class T, class U> struct X<T, int_t<T> S::*, U> { static constexpr int v = 1; };
+template <class T> struct X<T, int S::*, int> { static constexpr int v = 3; };
+template <class T, class U> struct X<T, const int_t<T> (&)[3], U> { static constexpr int v = 1; };
+template <class T> struct X<T, const int (&)[3], int> { static constexpr int v = 4; };
+template <class T, class U> struct X<T, int_t<T>(int_t<T>, char), U> { static constexpr int v = 1; };
+template <class T> struct X<T, int(int, char), int> { static constexpr int v = 5; };
+static_assert(X<char, int *, int>::v == 2 && X<char, int *, char>::v == 1);
+static_assert(X<char, int S::*, int>::v == 3 && X<char, const int (&)[3], int>::v == 4);
+static_assert(X<char, int(int, char), int>::v == 5);
+} // namespace aliases_in_compound_types
