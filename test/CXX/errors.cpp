@@ -1,5 +1,5 @@
 // Wrong programs, and names that could mean a skipped template.
-// RUN: seq 86 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
+// RUN: seq 89 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
 namespace a { int x; int f(int); }
 namespace b { int x; int f(int); }
 template <class T> T twice(T x) { return x + x; }
@@ -231,4 +231,13 @@ struct B { B(short); }; struct C : B { using B::B; C(long); } c(0);
 #elif N == 86
 consteval int f(int i) { return i / (i - 1); } struct Q { int a = f(1); Q() {} } q;
 // CHECK: 86: call to consteval function is not a constant expression
+#elif N == 87
+struct Q { int _, _; } q; int i = q._;
+// CHECK: 87: ambiguous reference to placeholder '_'
+#elif N == 88
+struct Q { union { int _; }; int _; Q() : _(1) {} };
+// CHECK: 88: ambiguous reference to placeholder '_'
+#elif N == 89
+struct Q { int _, _; } q{._ = 1};
+// CHECK: 89: ambiguous reference to placeholder '_'
 #endif

@@ -956,7 +956,8 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     return with_object(nameVariable(cx, as<Variable>(*target), loc));
   case DeclKind::Field: {
     const Field &f = as<Field>(*target);
-    if (!checkAccess(cx, f, loc, naming,
+    if (!u.lookup.checkPlaceholder(cx, f, loc) ||
+        !checkAccess(cx, f, loc, naming,
                      whole               ? whole
                      : is_member_address ? naming
                                          : nullptr) ||

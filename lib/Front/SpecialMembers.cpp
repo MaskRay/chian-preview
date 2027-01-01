@@ -74,6 +74,8 @@ bool Classes::findTargets(const Cx &cx, Record &r, std::span<const MemberInitTre
     const bool is_unknown = !name.symbol && !name.mask && !name.isQualified() && !name.has_args;
     auto add_target = [&](const Cx &cx) {
       if (field) {
+        if (!u.lookup.checkPlaceholder(cx, as<Field>(*field), loc))
+          return false;
         if (inits.find(field))
           return cx.failTo(loc, "multiple initializations given for non-static member '" +
                                     std::string(field->name->name) + "'");

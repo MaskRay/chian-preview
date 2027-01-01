@@ -654,6 +654,8 @@ struct Lookup : Part {
   bool findMembers(const Cx &cx, Class &c, const Identifier *id, Found &out, SourceLoc loc, Class **owner = nullptr);
   // Finds the members of a name in the class itself, not in its bases.
   void ownMembers(Class &c, const Identifier *id, Found &out);
+  // Reports the use of a member "_" if its class has several, also in anonymous unions. Returns false then.
+  bool checkPlaceholder(const Cx &cx, const Field &f, SourceLoc loc);
   bool hasImplicit(const Class &c, const Identifier *id) const;
   void constructorsOf(Class &c, Found &out);
   static bool hasNoMembers(QualType scope);

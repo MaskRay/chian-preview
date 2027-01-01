@@ -1239,6 +1239,8 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
     if (!u.nodes.findField(*t->record, n.name, path))
       return cx.failTo(n.loc, "field designator '" + std::string(n.name->name) + "' does not refer to a field in '" +
                                   u.print(t) + "'");
+    if (!u.lookup.checkPlaceholder(cx, *path.back(), n.loc))
+      return false;
     if (u.references)
       u.references->choose(cx, n.loc, *path.back());
     u.operators.checkAvailable(cx, *path.back(), n.loc);

@@ -463,6 +463,27 @@ void Lookup::ownMembers(Class &c, const Identifier *id, Found &out) {
       addOnce(out, f);
 }
 
+bool Lookup::checkPlaceholder(const Cx &cx, const Field &f, SourceLoc loc) {
+  const VariableTree *const tree = f.name && f.name->name == "_" ? as<FieldDecl>(f).tree : nullptr;
+  const ClassTree *inner = nullptr;
+  for (const Scope *s = tree ? tree->scope : nullptr; s && s->kind == Scope::Class; s = s->parent) {
+    unsigned num_fields = 0;
+    bool is_shown = !inner;
+    for (const Symbol *o = s->find(f.name); o; o = o->prev) {
+      const ClassTree *const from = o->kind == SymbolKind::Using ? o->through() : nullptr;
+      num_fields += from || o->kind == SymbolKind::Field;
+      is_shown |= from && from == inner;
+    }
+    // A named member around an unnamed class does not show its members.
+    if (!is_shown)
+      break;
+    if (num_fields > 1)
+      return cx.failTo(loc, "ambiguous reference to placeholder '_', which is defined multiple times");
+    inner = as<ClassTree>(s->owner);
+  }
+  return true;
+}
+
 void Lookup::constructorsOf(Class &c, Found &out) {
   ownMembers(c, id_ctor, out);
   for (Tmpl *t : c.inherited_templates)

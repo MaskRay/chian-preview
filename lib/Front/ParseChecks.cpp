@@ -110,7 +110,10 @@ void Parser::checkRedeclared(Symbol &s, const Token *at) {
       return true;
     // Placeholders: nothing can name them then.
     const bool is_object = s.kind == SymbolKind::Variable || s.kind == SymbolKind::Field;
-    if (is_object && o.kind == s.kind && s.name->name == "_" && in.kind != Scope::Namespace)
+    // [basic.scope.scope]/5: the members of an anonymous union are none.
+    const bool is_data = s.kind == SymbolKind::Field || (is_inner && s.through()->key != Tok::Union);
+    if (((is_object && o.kind == s.kind) || (is_field && is_data)) && s.name->name == "_" &&
+        in.kind != Scope::Namespace)
       return true;
     if ((o.kind == SymbolKind::Function && o.kind == s.kind) || (isExtern(o) && isExtern(s)))
       return false;

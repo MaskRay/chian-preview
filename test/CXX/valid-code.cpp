@@ -2087,6 +2087,21 @@ template <class T> struct U {
 };
 int t() { return S{2}.a * 10 + U<int>{3}.a; }
 } // namespace unused_immediate_invocations
+namespace placeholders_in_anonymous_unions {
+struct S {
+  union {
+    int _ = 2;
+  };
+  int _ = 1;
+  struct {
+    int _, x = 7;
+  };
+};
+struct U : S {
+  int _ = 3;
+};
+int t() { return S().x * 10 + U()._; }
+} // namespace placeholders_in_anonymous_unions
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2177,5 +2192,6 @@ int main() {
   CHECK(ambiguous_moves::t() == 3);
   CHECK(offsets_of_references::t() == 16);
   CHECK(unused_immediate_invocations::t() == 23);
+  CHECK(placeholders_in_anonymous_unions::t() == 73);
   return fails;
 }
