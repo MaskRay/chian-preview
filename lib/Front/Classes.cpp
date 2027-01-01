@@ -1210,6 +1210,12 @@ static bool hasFields(const Record &r) {
   return !r.fields.empty() || std::ranges::any_of(r.bases, [](const BaseClass &b) { return hasFields(*b.record); });
 }
 
+// Like hasFields, but unnamed bit-fields do not count.
+static bool hasMembers(const Record &r) {
+  return !std::ranges::all_of(r.fields, [](const Field *f) { return Classes::isUnnamedBitField(*f); }) ||
+         std::ranges::any_of(r.bases, [](const BaseClass &b) { return hasMembers(*b.record); });
+}
+
 static void addBases(const Record &r, SmallVectorImpl<const Record *> &out) {
   for (const BaseClass &b : r.bases)
     out.push_back(b.record), addBases(*b.record, out);
@@ -1311,6 +1317,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
   c.is_empty = true;
   c.is_polymorphic = c.is_dynamic = has_virtual;
   const Record *first_with_fields = nullptr;
+  bool has_base_with_members = false;
   for (const BaseClass &b : c.bases) {
     for (const VirtualBase &v : b.record->virtual_bases)
       add_virtual(v.record);
@@ -1325,8 +1332,11 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     c.is_cxx11_standard_layout &= b.record->is_cxx11_standard_layout && !b.is_virtual;
     if (!b.record->is_empty || hasFields(*b.record)) {
       c.is_standard_layout &= !first_with_fields;
-      c.is_cxx11_standard_layout &= !first_with_fields;
       first_with_fields = b.record;
+    }
+    if (hasMembers(*b.record)) {
+      c.is_cxx11_standard_layout &= !has_base_with_members;
+      has_base_with_members = true;
     }
   }
   if (c.is_standard_layout && c.bases.size() > 1) {
@@ -1373,7 +1383,10 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
     }
   }
   if (first_with_fields && !c.fields.empty())
-    c.is_standard_layout = c.is_cxx11_standard_layout = false;
+    c.is_standard_layout = false;
+  // In C++11, unnamed bit-fields of a base do not count: struct B { char : 1; }; struct D : B { int i; };
+  if (has_base_with_members && first_member != c.fields.end())
+    c.is_cxx11_standard_layout = false;
   c.is_standard_layout &= !c.is_dynamic;
   c.is_cxx11_standard_layout &= !c.is_dynamic;
 

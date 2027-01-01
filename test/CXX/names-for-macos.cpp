@@ -1,5 +1,6 @@
 // Mangled names for macOS are those of the Itanium C++ ABI, also where Apple clang has the ones of clang 6.
 // lamvil has tables of Left that nothing uses.
+// RUN: clang++ --target=arm64-apple-macosx15.2 -std=c++20 -w -fsyntax-only %s
 // RUN: clang++ --target=x86_64-apple-macosx15.2 -std=c++20 -w -c %s -o %t.ref.o
 // RUN: llvm-nm -j --defined-only %t.ref.o | grep __Z | sort > %t.ref
 // RUN: lamvil++ --target=arm64-apple-macosx15.2 -fno-clang -std=c++20 -w -c %s -o %t.o
@@ -80,3 +81,22 @@ void test() {
   use(Members::member), use(MemberTemplate<int>::member);
   n::Derived<int> derived;
 }
+
+// The tail padding of a POD is not reused. Classes of C++11 with standard layout count, and unnamed bit-fields are no
+// members.
+namespace tail_padding {
+struct Bits { char : 1; };
+struct Zero { int : 0; };
+struct Member { int i; };
+struct A : Bits { int n; char c; };
+struct B : Zero { int n; char c; };
+struct C : Member { char c; };
+struct D { int n; char c; private: int : 3; };
+struct DA : A { char d; };
+struct DB : B { char d; };
+struct DC : C { char d; };
+struct DD : D { char d; };
+#ifdef __aarch64__
+static_assert(sizeof(DA) == 16 && sizeof(DB) == 12 && sizeof(DC) == 8 && sizeof(DD) == 12);
+#endif
+} // namespace tail_padding
