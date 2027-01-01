@@ -589,6 +589,11 @@ OpId FunctionLowering::intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> 
   // FPSR.QC is memory that loads cannot reach.
   if (kind == Intrinsic::NeonInstruction && f.constBits(args[0]) >> 32 & 1)
     call.writes_hidden = true, call.speculatable = false;
+  if (kind == Intrinsic::NeonLoad || kind == Intrinsic::NeonStore) {
+    (kind == Intrinsic::NeonLoad ? call.reads : call.writes) = true;
+    call.arg_mem_only = true, call.speculatable = false;
+    call.no_capture = 1 << 1;
+  }
   args.push_back(f.getConst(Opcode::ConstPoison, l.ptr, 0));
   return append(Opcode::Call, type, 0, args, l.callId(call));
 }

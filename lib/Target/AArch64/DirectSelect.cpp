@@ -846,28 +846,69 @@ void AArch64DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<cons
     fail(("inline asm: " + error).c_str());
 }
 
+// `v` has 64 or 128 bits.
+void AArch64DirectCodeGen::readVector(Reg r, OpId v) {
+  if (typeOf(v).in_memory)
+    load(r, v128, valueAddress(v).mem);
+  else
+    e.fp(FMOV, true, r, use(v), 0, 0);
+}
+
+void AArch64DirectCodeGen::defineVector(OpId op, RegLock r) {
+  if (typeOf(op).in_memory)
+    store(r, v128, frame(slotFor(op)).mem);
+  else
+    define(op, std::move(r));
+}
+
 void AArch64DirectCodeGen::compileNeon(OpId op, std::span<const OpId> args) {
-  uint32_t word = f->constBits(args[0]);
-  const bool is_tied = word >> 31 & 1;
-  word &= 0x7fffffff;
+  const uint64_t bits = f->constBits(args[0]);
+  if (bits >> 33)
+    return compileNeonTable(op, bits, args.subspan(1));
+  const bool is_tied = bits >> 31 & 1;
+  uint32_t word = bits & 0x7fffffff;
   RegLock regs[3];
   for (size_t i = 1; i != args.size(); ++i) {
-    const ValueTy ty = typeOf(args[i]);
     regs[i - 1] = alloc(true);
-    if (ty.in_memory)
-      load(regs[i - 1], v128, valueAddress(args[i]).mem);
-    else
-      e.fp(FMOV, true, regs[i - 1], use(args[i]), 0, 0);
+    readVector(regs[i - 1], args[i]);
     if (i > is_tied)
       word |= (regs[i - 1] & 31) << (i == 1u + is_tied ? 5 : 16);
   }
   // The result takes the register of the first source.
-  const RegLock &r = regs[0];
-  e.word(word | (r & 31));
-  if (typeOf(op).in_memory)
-    store(r, v128, frame(slotFor(op)).mem);
-  else
-    define(op, std::move(regs[0]));
+  e.word(word | (regs[0] & 31));
+  defineVector(op, std::move(regs[0]));
+}
+
+// See AArch64InstructionSelector::selectNeonTable().
+void AArch64DirectCodeGen::compileNeonTable(OpId op, uint64_t word, std::span<const OpId> vectors) {
+  const bool is_tied = word >> 31 & 1;
+  RegLock table[4];
+  for (uint32_t i = 0; i <= (word >> 33 & 3); ++i) {
+    table[i] = claim(Reg(V16 + i));
+    readVector(table[i], vectors[i + is_tied]);
+  }
+  RegLock r = alloc(true);
+  const RegLock index = alloc(true);
+  if (is_tied)
+    readVector(r, vectors[0]);
+  readVector(index, vectors.back());
+  e.word(uint32_t(word & 0x7fffffff) | (index & 31) << 16 | (V16 & 31) << 5 | (r & 31));
+  defineVector(op, std::move(r));
+}
+
+void AArch64DirectCodeGen::compileNeonAccess(OpId op, std::span<const OpId> args) {
+  const uint64_t word = f->constBits(args[0]);
+  RegLock regs[4];
+  for (uint32_t i = 0; i != numNeonVectors(word); ++i) {
+    regs[i] = claim(Reg(V16 + i));
+    if (args.size() != 2)
+      readVector(regs[i], args[2 + i]);
+  }
+  const RegLock pointer = allocGP();
+  lea(pointer, address(args[1]).mem);
+  e.word(uint32_t(word) | pointer << 5 | (V16 & 31));
+  if (args.size() == 2)
+    defineVector(op, std::move(regs[word >> 32]));
 }
 
 void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span<const OpId> args) {
@@ -966,6 +1007,9 @@ void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::
     return compileAtomic(op, call, args);
   case Intrinsic::NeonInstruction:
     return compileNeon(op, args);
+  case Intrinsic::NeonLoad:
+  case Intrinsic::NeonStore:
+    return compileNeonAccess(op, args);
   case Intrinsic::InlineAsm:
     return compileInlineAsm(call, args);
   default:

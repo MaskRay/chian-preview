@@ -29,6 +29,8 @@ enum class Fields : uint8_t {
   InPlace,
   // The same, but the first source is the result, and the others are rn and rm.
   Tied,
+  // The last source is rm, and the immediate is a part of the word.
+  TableIndex,
   Load,
   LoadSigned,
   LoadSigned32,
@@ -571,6 +573,8 @@ void AArch64Emitter::emit(const Operation &op) {
     return e.word(word | regs | imm);
   case Fields::Tied:
     return e.word(word | ra << 16 | rm << 5 | rd | imm);
+  case Fields::TableIndex:
+    return e.word(word | (x.num_sources == 2 ? rm : rn) << 16 | rd | imm);
   case Fields::Load:
     return emitAccess(op, Access::Load, word, x.to);
   case Fields::LoadSigned:

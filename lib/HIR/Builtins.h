@@ -21,6 +21,14 @@ enum class Builtin : uint16_t {
   ConvertVector,
   // See Intrinsic::NeonInstruction. Arguments: the constant word, then the vectors.
   NeonInstruction,
+  // Arguments: constants for the NeonForm, the lane and the number of vectors, a pointer to the first one of the
+  // result, a pointer to the memory, and for NeonLane the vectors whose other elements stay.
+  NeonLoad,
+  // Arguments: the constants, a pointer to the memory with the type of a pointer to a vector, the vectors.
+  NeonStore,
+  // Arguments: a constant that says whether elements whose index is outside the table are those of the next argument,
+  // or else 0; that vector, the one to four vectors of the table, the indices.
+  NeonTable,
   // Arguments: the address and the order, as __ATOMIC_RELAXED and its like, then the operands.
   AtomicLoad,
   AtomicStore,
@@ -35,6 +43,9 @@ enum class Builtin : uint16_t {
   AtomicLibraryCall,
 };
 
+// Which elements of the memory the vectors have: element i of vector k is number i * n + k, or k, or k for only one
+// lane, or the vectors follow each other.
+enum NeonForm : uint8_t { NeonWhole, NeonCopies, NeonLane, NeonConsecutive };
 enum class AtomicOperation : uint8_t { Exchange, Add, Sub, And, Nand, Or, Xor };
 
 struct BuiltinInfo {

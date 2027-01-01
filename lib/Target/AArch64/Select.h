@@ -158,6 +158,10 @@ private:
   void selectShuffle(OpId op);
   MReg vectorReg(OpId v);
   void selectNeon(OpId op, std::span<const OpId> args);
+  void selectNeonTable(OpId op, uint64_t word, std::span<const OpId> vectors);
+  void selectNeonLoad(OpId op, std::span<const OpId> args);
+  void selectNeonStore(std::span<const OpId> args);
+  void copyToSequence(std::span<const OpId> vectors, MOperand *uses);
   void selectVectorInsert(OpId op);
   void selectVectorExtract(OpId op);
   void selectVectorCast(OpId op);

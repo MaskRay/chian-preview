@@ -23,6 +23,8 @@ enum : Reg {
   SP = 31,
   XZR = 31,
   V0 = first_fp_reg,
+  // The first of up to four consecutive registers of a table, LD3 and the like. Arguments and results are in others.
+  V16 = V0 + 16,
 };
 
 // Condition codes by their numbers. The lowest bit inverts one.

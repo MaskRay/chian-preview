@@ -1438,6 +1438,10 @@ void AArch64InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, 
     return selectAtomic(op, call, args);
   case Intrinsic::NeonInstruction:
     return selectNeon(op, args);
+  case Intrinsic::NeonLoad:
+    return selectNeonLoad(op, args);
+  case Intrinsic::NeonStore:
+    return selectNeonStore(args);
   case Intrinsic::InlineAsm: {
     if (call.assembly == ~0u)
       return fail("inline asm of LLVM");

@@ -462,6 +462,8 @@ MReg AArch64InstructionSelector::vectorReg(OpId v) {
 void AArch64InstructionSelector::selectNeon(OpId op, std::span<const OpId> args) {
   const uint64_t word = f->constBits(args[0]);
   const bool is_tied = word >> 31 & 1;
+  if (word >> 33)
+    return selectNeonTable(op, word, args.subspan(1));
   // Calls before and after it can access FPSR.QC.
   out->accesses_float_environment |= word >> 32;
   const bool is_whole = isVector128(op);
@@ -475,6 +477,71 @@ void AArch64InstructionSelector::selectNeon(OpId op, std::span<const OpId> args)
   emit(opcodes[is_tied][args.size() - 2], std::span<const MOperand>(operands, args.size() + 1));
   if (!is_whole)
     copy(result(op), use(r));
+}
+
+// Copies the vectors to V16 and the registers behind it, and sets `uses` to these registers.
+void AArch64InstructionSelector::copyToSequence(std::span<const OpId> vectors, MOperand *uses) {
+  MReg from[4];
+  for (size_t i = 0; i != vectors.size(); ++i)
+    from[i] = vectorReg(vectors[i]);
+  for (uint32_t i = 0; i != vectors.size(); ++i) {
+    copy(V16 + i, use(from[i]));
+    uses[i] = {.kind = MOperand::ImplicitUse, .index = V16 + i};
+  }
+}
+
+// `vectors`: the result for other indices if the word is tied, the table, the indices.
+void AArch64InstructionSelector::selectNeonTable(OpId op, uint64_t word, std::span<const OpId> vectors) {
+  const bool is_tied = word >> 31 & 1, is_whole = isVector128(op);
+  const MReg r = is_whole ? result(op) : newReg(RegClass::VR128);
+  MOperand operands[8] = {definition(r)};
+  size_t n = 1;
+  if (is_tied)
+    operands[n++] = use(vectorReg(vectors[0]));
+  operands[n++] = use(vectorReg(vectors.back()));
+  operands[n++] = imm((word & 0x7fffffff) | (V16 & 31) << 5);
+  const std::span<const OpId> table = vectors.subspan(is_tied, (word >> 33 & 3) + 1);
+  copyToSequence(table, operands + n);
+  emit(is_tied ? MOpcode::NEONtbx : MOpcode::NEONtbl, std::span<const MOperand>(operands, n + table.size()));
+  if (!is_whole)
+    copy(result(op), use(r));
+}
+
+void AArch64InstructionSelector::selectNeonLoad(OpId op, std::span<const OpId> args) {
+  const uint32_t word = f->constBits(args[0]);
+  // The closest call before or after `x` that returns another vector of the same instruction, or None.
+  auto find = [&](OpId x, bool is_forward) {
+    for (unsigned n = 0; n != 8; ++n) {
+      x = is_forward ? f->next(x) : f->prev(x);
+      if (x == OpId::None || epoch[x] != epoch[op])
+        break;
+      if (const Op &def = (*f)[x]; def.opc == Opcode::Call && m.calls[def.extra].kind == Intrinsic::NeonLoad &&
+                                   uint32_t(f->constBits(f->operand(x, 0))) == word && f->operand(x, 1) == args[1])
+        return x;
+    }
+    return OpId::None;
+  };
+  // The first of the calls, which is selected last, becomes the instruction.
+  if (const OpId x = find(op, false); x != OpId::None)
+    return void(reg(x));
+  const uint32_t num = numNeonVectors(word);
+  MOperand operands[6] = {use(reg(args[1])), imm(word | (V16 & 31))};
+  for (uint32_t i = 0; i != num; ++i)
+    operands[2 + i] = {.kind = MOperand::ImplicitDef, .index = V16 + i};
+  emit(MOpcode::NEONld, std::span<const MOperand>(operands, 2 + num));
+  for (OpId x = op; x != OpId::None; x = find(x, true)) {
+    if (!isRequested(x))
+      continue;
+    const MOperand from = use(V16 + uint32_t(f->constBits(f->operand(x, 0)) >> 32));
+    copy(result(x), isVector128(x) ? from : use(make(RegClass::VR128, MOpcode::COPY, {from})));
+  }
+}
+
+void AArch64InstructionSelector::selectNeonStore(std::span<const OpId> args) {
+  const uint32_t word = f->constBits(args[0]), num = numNeonVectors(word);
+  MOperand operands[6] = {use(reg(args[1])), imm(word | (V16 & 31))};
+  copyToSequence(args.subspan(2, num), operands + 2);
+  emit(MOpcode::NEONst, std::span<const MOperand>(operands, 2 + num));
 }
 
 void AArch64InstructionSelector::selectVectorInsert(OpId op) {

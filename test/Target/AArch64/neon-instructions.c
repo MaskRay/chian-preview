@@ -74,3 +74,50 @@ int8x16_t saturates(int8x16_t a, int8x16_t b, int *p) {
   *p = flag();
   return r;
 }
+
+// Registers of a table or a structure are consecutive.
+typedef struct { int8x16_t val[2]; } Two;
+typedef struct { int8x16_t val[3]; } Three;
+// O2-LABEL: _load2:
+// O2:       ldp q0, q1, [x2]
+// O2-NEXT:  uzp1.4s
+// O2-NEXT:  uzp2.4s
+void load2(Two *r, const int **p) { __builtin_neon_vld2q_v(r, (*p)++, 50); }
+// CHECK-LABEL: _load3:
+// CHECK:       ld3.4s { v16, v17, v18 }, [x{{[0-9]+}}]
+// O2-NOT:   ld3
+// O2:       ret
+void load3(Three *r, const int *p) { __builtin_neon_vld3q_v(r, p, 50); }
+// The store between them makes two instructions of these.
+// O2-LABEL: _load3_twice:
+// O2:       ld3.16b { v16, v17, v18 }, [x1]
+// O2:       str w2, [x1]
+// O2:       ld3.16b { v16, v17, v18 }, [x1]
+void load3_twice(Three *r, int *p, int x) {
+  __builtin_neon_vld3q_v(r, p, 48);
+  *p = x;
+  __builtin_neon_vld3q_v(r + 1, p, 48);
+}
+// CHECK-LABEL: _store4:
+// CHECK:       st4.4h { v16, v17, v18, v19 }, [x{{[0-9]+}}]
+void store4(short *p, int8x8_t a, int8x8_t b) { __builtin_neon_vst4_v(p, a, b, b, a, 17); }
+// O2-LABEL: _store_lane:
+// O2:       str {{[sw][0-9]+}}, [x0]
+// O2:       str {{[sw][0-9]+}}, [x0, #4]
+void store_lane(int *p, int8x16_t a, int8x16_t b) { __builtin_neon_vst2q_lane_v(p, a, b, 1, 50); }
+// CHECK-LABEL: _table:
+// CHECK:       tbl.16b v{{[0-9]+}}, { v16, v17 }, v{{[0-9]+}}
+int8x16_t table(int8x16_t a, int8x16_t b, int8x16_t i) { return __builtin_neon_vqtbl2q_v(a, b, i, 48); }
+// CHECK-LABEL: _table_or:
+// CHECK:       tbx.16b v{{[0-9]+}}, { v16, v17, v18 }, v{{[0-9]+}}
+int8x16_t table_or(int8x16_t r, int8x16_t a, int8x16_t b, int8x16_t i) {
+  return __builtin_neon_vqtbx3q_v(r, a, b, a, i, 48);
+}
+// Three vectors of 64 bits are not a whole number of registers: indices from 24 on give elements of r.
+// CHECK-LABEL: _table_of_halves:
+// CHECK:       tbl.8b v{{[0-9]+}}, { v16, v17 }, v{{[0-9]+}}
+// O2:       cmhi.8b
+// CHECK:       bsl.8b
+int8x8_t table_of_halves(int8x8_t r, int8x8_t a, int8x8_t b, int8x8_t i) {
+  return __builtin_neon_vtbx3_v(r, a, b, a, i, 16);
+}

@@ -836,6 +836,12 @@ OpId FunctionLowering::builtin(const Node &n) {
       return cast(vectorElement(v, type_of(0), i), type_of(0).element(), n.type.element());
     });
   }
+  case Builtin::NeonLoad:
+  case Builtin::NeonStore:
+    neonAccess(n, args);
+    return OpId::None;
+  case Builtin::NeonTable:
+    return neonTable(n, args);
   case Builtin::NeonInstruction: {
     auto vector_type = [&](QualType t) { return l.vectorType(l.valueType(t.element()), t->count); };
     std::vector<OpId> operands{constant(body[args[0]].int_value, type_of(0))};

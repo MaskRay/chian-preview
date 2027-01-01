@@ -83,6 +83,8 @@ struct Neon {
   NodeId instruction(uint64_t word, QualType type, std::span<const NodeId> sources) const;
   NodeId singleInstruction(QualType result);
   NodeId reduce(QualType result);
+  NodeId access(QualType result);
+  NodeId lookUp(QualType result);
 };
 
 enum : uint8_t {
@@ -355,6 +357,40 @@ NodeId Neon::reduce(QualType result) {
   return lane(instruction(word, u.types.vectorOf(part, 8 / sizeOf(part)), {&v, 1}), 0);
 }
 
+// vld2 to vld4 and vst2 to vst4, and the forms with _x2 to _x4 of vld1 and vst1.
+NodeId Neon::access(QualType result) {
+  const bool is_load = name.find("_vld") != name.npos, is_whole = name.find("q_") != name.npos;
+  const QualType type = u.types.vectorOf(element, (is_whole ? 16 : 8) / sizeOf(element));
+  unsigned form = hir::NeonWhole, lane = 0, count = name[name.find("_v") + 4] - '0';
+  if (const size_t at = name.find("_x"); at != name.npos)
+    form = hir::NeonConsecutive, count = name[at + 2] - '0';
+  else if (name.find("_dup") != name.npos)
+    form = hir::NeonCopies;
+  else if (name.find("_lane") != name.npos)
+    form = hir::NeonLane;
+  if (form == hir::NeonLane && !number(args.size() - 2, 0, type->count - 1, lane))
+    return Bad;
+  SmallVector<NodeId> list;
+  for (const unsigned i : {form, lane, count})
+    list.push_back(u.nodes.constant(cx, i, u.types.intType(), loc));
+  list.push_back(u.nodes.cast(cx, args[0], u.types.pointerTo(type)));
+  if (is_load)
+    list.push_back(args[1]);
+  if (!is_load || form == hir::NeonLane)
+    for (unsigned i = 0; i != count; ++i)
+      list.push_back(vector(args[i + 1 + is_load], element));
+  return u.builtins.builtinNode(cx, is_load ? Builtin::NeonLoad : Builtin::NeonStore, result, list, loc);
+}
+
+// vtbl, vtbx, vqtbl and vqtbx.
+NodeId Neon::lookUp(QualType result) {
+  const bool keeps = name.find("tbx") != name.npos;
+  SmallVector<NodeId> list{u.nodes.constant(cx, keeps, u.types.intType(), loc)};
+  for (const NodeId e : args.first(args.size() - 1))
+    list.push_back(e);
+  return u.builtins.builtinNode(cx, Builtin::NeonTable, result, list, loc);
+}
+
 // vget_lane, vset_lane and vdup_lane, whose names end with the type of the element.
 NodeId Neon::typedLane(QualType result) {
   const bool sets = result->isVector();
@@ -551,7 +587,9 @@ NodeId Neon::make(Builtin id, QualType result) {
     return lane(instruction(0x7e616800, u.types.vectorOf(result, 2), {&v, 1}), 0);
   }
   default:
-    return singleInstruction(result);
+    if (name.find("_vld") != name.npos || name.find("_vst") != name.npos)
+      return access(result);
+    return name.find("tb") != name.npos ? lookUp(result) : singleInstruction(result);
   }
   const unsigned count = sizeOf(cx.typeOf(args[1])) / sizeOf(element);
   switch (id) {

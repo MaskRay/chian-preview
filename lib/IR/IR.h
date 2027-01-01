@@ -158,8 +158,13 @@ enum class Intrinsic : uint8_t {
   Unknown,
   // An instruction of AArch64 whose result and operands are vectors of 64 or 128 bits. The first argument is the
   // constant word without registers, with bit 31 set if the first vector is in the register of the result, and bit 32
-  // if it sets FPSR.QC.
+  // if it sets FPSR.QC. Bits 33 and 34: one less than the number of vectors of the table, for TBL and TBX.
   NeonInstruction,
+  // LD3 and LD4 of whole vectors. Arguments: the word, with the number of the vector that the call returns from bit 32
+  // on, and the pointer. The instruction selector makes one instruction of calls that differ only in this number.
+  NeonLoad,
+  // ST3 and ST4 of whole vectors. Arguments: the word, the pointer, the vectors.
+  NeonStore,
   // Memory operations of these kinds have no callee; see AtomicInfo.
   AtomicLoad,
   AtomicStore,
@@ -178,6 +183,9 @@ enum class Intrinsic : uint8_t {
 };
 inline bool isLifetimeMarker(Intrinsic k) { return k == Intrinsic::LifetimeStart || k == Intrinsic::LifetimeEnd; }
 inline bool isMemIntrinsic(Intrinsic k) { return k >= Intrinsic::Memcpy && k <= Intrinsic::Memset; }
+inline bool isNeon(Intrinsic k) { return k >= Intrinsic::NeonInstruction && k <= Intrinsic::NeonStore; }
+// Of LD3, LD4, ST3 or ST4.
+inline unsigned numNeonVectors(uint64_t word) { return word & 0x4000 ? 3 : 4; }
 inline bool isLibraryFunction(Intrinsic k) { return k >= Intrinsic::Pow; }
 inline bool isStringFunction(Intrinsic k) { return k > Intrinsic::Pow; }
 

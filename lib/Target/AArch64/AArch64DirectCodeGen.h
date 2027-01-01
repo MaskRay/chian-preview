@@ -71,7 +71,11 @@ private:
   void compileBitCount(OpId op, Intrinsic kind, OpId v);
   void compileFunnelShift(OpId op, bool is_left, std::span<const OpId> args);
   void compileFPClass(OpId op, OpId v, unsigned mask);
+  void readVector(Reg r, OpId v);
+  void defineVector(OpId op, RegLock r);
   void compileNeon(OpId op, std::span<const OpId> args);
+  void compileNeonTable(OpId op, uint64_t word, std::span<const OpId> vectors);
+  void compileNeonAccess(OpId op, std::span<const OpId> args);
   void compileCopySign(OpId op, std::span<const OpId> args);
   void compileThreadLocalAddress(OpId op, OpId v);
   void compileInlineAsm(const CallInfo &call, std::span<const OpId> args);
