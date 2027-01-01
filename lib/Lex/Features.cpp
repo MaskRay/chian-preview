@@ -171,8 +171,8 @@ constexpr NameList c_attributes[] = {
 
 // Builtins that some target or constant expressions do not support, so that a header had better take its other path.
 static bool isPartlySupported(std::string_view name) {
-  static constexpr std::string_view prefixes[] = {"__builtin_ia32_", "__builtin_neon_",        "_mm_",
-                                                  "__rdtsc",         "__builtin_elementwise_", "__builtin_reduce_"};
+  static constexpr std::string_view prefixes[] = {"__builtin_ia32_", "_mm_", "__rdtsc", "__builtin_elementwise_",
+                                                  "__builtin_reduce_"};
   static constexpr std::string_view names[] = {"__builtin_char_memchr", "__builtin_eh_return", "__builtin_issignaling",
                                                "__builtin_longjmp",     "__builtin_setjmp",    "__builtin_unwind_init"};
   return std::ranges::any_of(prefixes, [&](std::string_view p) { return name.starts_with(p); }) ||
@@ -204,6 +204,8 @@ uint32_t hasFeature(const PreprocessorOptions &options, BuiltinMacro kind, std::
   }
   if (kind == HasBuiltin) {
     const uint32_t value = find(builtins);
+    if (name.starts_with("__builtin_neon_"))
+      return is_builtin && options.target.isAArch64();
     return value ? value : is_builtin && !isPartlySupported(name);
   }
   if (kind == HasAttribute)

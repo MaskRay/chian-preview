@@ -53,6 +53,7 @@ struct Macro {
 };
 
 struct PreprocessorOptions {
+  Triple target;
   LangOptions lang;
   // Defines and undefines of the command line, as directives.
   std::string predefines, command_line;
