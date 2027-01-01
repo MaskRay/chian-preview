@@ -1474,12 +1474,9 @@ void Parser::parsePragma(PragmaPlace place) {
       value = strtoul(textOf(*t).data(), nullptr, 0);
       next();
     }
-    if (!at(Tok::RParen))
+    // clang and gcc warn of a value that is no alignment and ignore the line.
+    if (!at(Tok::RParen) || (value && (*value > 16 || (*value && !std::has_single_bit(*value)))))
       return skip_line();
-    if (value && (*value > 16 || (*value && !std::has_single_bit(*value)))) {
-      fail(first, "invalid value of #pragma pack");
-      return;
-    }
     if (action == "push") {
       pack_stack.push_back({name, pack});
     } else if (action == "pop") {

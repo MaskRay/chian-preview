@@ -82,4 +82,12 @@ int a = CALL(P);
 BEFORE(1)
 #pragma GCC warning "w" VALUE(1)
 // VALID: c:[[@LINE-1]]:1: warning: w1
+// A value that is no alignment is ignored.
+#pragma pack(3)
+#pragma pack(push, 5)
+struct S {
+  char c;
+  int i;
+};
+_Static_assert(sizeof(struct S) == 8, "");
 #endif
