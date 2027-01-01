@@ -509,6 +509,36 @@ static bool checkElement(Unit &u, const Cx &cx, QualType element, SourceLoc loc)
                             ") isn't a multiple of its alignment (" + bytes(alignOf(element)) + ")");
 }
 
+// The usual deallocation function that [expr.delete]/9 selects, or null. Sets `flags` to the parameters it has.
+static Function *selectDelete(Unit &u, std::span<Decl *const> found, bool is_aligned, bool wants_size,
+                              unsigned &flags) {
+  Function *best = nullptr;
+  int best_score = -1;
+  for (Decl *d : found) {
+    if (d->kind != DeclKind::Function)
+      continue;
+    auto &f = as<Function>(*d);
+    const std::span<const QualType> p = f.type->params;
+    if (p.empty() || !p[0]->isPointer())
+      continue;
+    unsigned own = 0;
+    size_t i = 1;
+    if (isDestroying(d))
+      own |= DeleteDestroying, ++i;
+    if (i != p.size() && p[i]->canonical == u.types.sizeType()->canonical)
+      own |= DeleteSized, ++i;
+    if (i != p.size() && isAlignmentType(p[i]))
+      own |= DeleteAligned, ++i;
+    if (i != p.size())
+      continue;
+    const int score = (bool(own & DeleteDestroying) << 2) + ((bool(own & DeleteAligned) == is_aligned) << 1) +
+                      (bool(own & DeleteSized) == wants_size);
+    if (score > best_score)
+      best = &f, best_score = score, flags = own;
+  }
+  return best;
+}
+
 Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool is_global, unsigned &flags,
                                 SourceLoc loc, bool may_destroy, bool is_frame) {
   const Identifier *name = u.lookup.special(is_array ? "operator delete[]" : "operator delete");
@@ -526,30 +556,7 @@ Function *Operators::findDelete(const Cx &cx, QualType type, bool is_array, bool
   const bool wants_size = is_member ? is_frame
                                     : u.options.sized_deallocation && u.nodes.tryComplete(type) && !type->isVoid() &&
                                           (!is_array || cookieSize(cx, type));
-  Function *best = nullptr;
-  int best_score = -1;
-  for (Decl *d : found) {
-    if (d->kind != DeclKind::Function)
-      continue;
-    auto &f = as<Function>(*d);
-    const std::span<const QualType> p = f.type->params;
-    if (p.empty() || !p[0]->isPointer())
-      continue;
-    unsigned own = is_array ? unsigned(DeleteArray) : 0;
-    size_t i = 1;
-    if (isDestroying(d))
-      own |= DeleteDestroying, ++i;
-    if (i != p.size() && p[i]->canonical == u.types.sizeType()->canonical)
-      own |= DeleteSized, ++i;
-    if (i != p.size() && isAlignmentType(p[i]))
-      own |= DeleteAligned, ++i;
-    if (i != p.size())
-      continue;
-    const int score = (bool(own & DeleteDestroying) << 2) + ((bool(own & DeleteAligned) == is_aligned) << 1) +
-                      (bool(own & DeleteSized) == wants_size);
-    if (score > best_score)
-      best = &f, best_score = score, flags = own;
-  }
+  Function *best = selectDelete(u, found, is_aligned, wants_size, flags);
   // If a constructor throws, the memory is not freed then.
   if (!best && !may_destroy)
     return nullptr;
@@ -568,16 +575,14 @@ uint32_t Operators::cookieSize(const Cx &cx, QualType type) {
   const Record &r = *type->record;
   bool needs_size = !r.has_trivial_destructor;
   if (!needs_size) {
+    // If the functions of several bases are ambiguous, only ::delete[] can free the array, and it needs no cookie.
+    Attempt attempt(cx);
     SmallVector<Decl *> found;
-    u.lookup.findMembers(cx, classOf(r), u.lookup.special("operator delete[]"), found, 0);
-    bool has_plain = false;
-    for (const Decl *f : found)
-      if (f->kind == DeclKind::Function && u.overloading.signatureOf(*f)) {
-        const std::span<const QualType> p = f->type->params;
-        needs_size |= p.size() == 2 && p[1]->canonical == u.types.sizeType()->canonical;
-        has_plain |= p.size() == 1;
-      }
-    needs_size &= !has_plain;
+    unsigned flags = 0;
+    needs_size = findAllocation(attempt.cx, type, u.lookup.special("operator delete[]"), found, 0) &&
+                 !attempt.cx.failed() &&
+                 selectDelete(u, found, u.options.lang.hasAlignedNew() && alignOf(type) > 16, false, flags) &&
+                 (flags & DeleteSized);
   }
   // The ABI of Arm has the size of an element in it, too.
   return needs_size ? std::max(u.options.target.isMacOS() ? 16u : 8u, alignOf(type)) : 0;
