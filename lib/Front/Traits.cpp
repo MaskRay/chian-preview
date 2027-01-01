@@ -460,6 +460,16 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
       return nullptr;
     return u.nodes.requireComplete(cx, element, loc) && !cx.failed() ? element->record : nullptr;
   };
+  // [meta.unary.prop]: an array of unknown bound may have elements of incomplete type.
+  auto need_complete = [&] {
+    return std::ranges::all_of(args, [&](QualType type) {
+      if (type->isArray() && type->is_unbounded)
+        return true;
+      while (type->isArray())
+        type = type.element();
+      return !type->isRecord() || (u.nodes.requireComplete(cx, type, loc) && !cx.failed());
+    });
+  };
   auto has_only_trivial = [](const Record &r, SpecialMember kind) {
     return (r.trivial_members & bitOf(kind)) && !(r.nontrivial_members & bitOf(kind));
   };
@@ -732,28 +742,29 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
             (a->isEnum() || hasUniqueRepresentation(a, /*needs_copy=*/false));
     break;
   case Trait::Destructible:
-    value = isDestructible(a);
+    value = need_complete() && isDestructible(a);
     break;
   case Trait::NothrowDestructible:
-    value = isDestructible(a) && (!element->isRecord() || u.decls.isNoexcept(*element->record->destructor));
+    value = need_complete() && isDestructible(a) &&
+            (!element->isRecord() || u.decls.isNoexcept(*element->record->destructor));
     break;
   case Trait::Constructible:
-    value = isConstructible(cx, a, rest, false, is_trivial, is_noexcept, loc);
+    value = need_complete() && isConstructible(cx, a, rest, false, is_trivial, is_noexcept, loc);
     break;
   case Trait::NothrowConstructible:
-    value = isConstructible(cx, a, rest, false, is_trivial, is_noexcept, loc) && is_noexcept;
+    value = need_complete() && isConstructible(cx, a, rest, false, is_trivial, is_noexcept, loc) && is_noexcept;
     break;
   case Trait::TriviallyConstructible:
-    value = isConstructible(cx, a, rest, false, is_trivial, is_noexcept, loc) && is_trivial;
+    value = need_complete() && isConstructible(cx, a, rest, false, is_trivial, is_noexcept, loc) && is_trivial;
     break;
   case Trait::Assignable:
-    value = isAssignable(cx, a, b, is_trivial, is_noexcept, loc);
+    value = need_complete() && isAssignable(cx, a, b, is_trivial, is_noexcept, loc);
     break;
   case Trait::NothrowAssignable:
-    value = isAssignable(cx, a, b, is_trivial, is_noexcept, loc) && is_noexcept;
+    value = need_complete() && isAssignable(cx, a, b, is_trivial, is_noexcept, loc) && is_noexcept;
     break;
   case Trait::TriviallyAssignable:
-    value = isAssignable(cx, a, b, is_trivial, is_noexcept, loc) && is_trivial;
+    value = need_complete() && isAssignable(cx, a, b, is_trivial, is_noexcept, loc) && is_trivial;
     break;
   case Trait::Convertible:
   case Trait::NothrowConvertible:
@@ -767,6 +778,8 @@ NodeId Traits::check(const Cx &cx, uint16_t trait, std::span<const QualType> arg
   case Trait::ReferenceConvertsFromTemporary:
   case Trait::ReferenceConstructsFromTemporary:
   case Trait::ReferenceBindsToTemporary:
+    if (!need_complete())
+      return Bad;
     if (a->isReference() && !a.element()->isFunction() &&
         isConstructible(cx, a, {&b, 1}, info.id == Trait::ReferenceConvertsFromTemporary, is_trivial, is_noexcept,
                         loc)) {
