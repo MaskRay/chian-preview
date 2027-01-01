@@ -198,7 +198,8 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
     return p->isReference() ? p.element().quals() : 0;
   };
   for (const Function *f : functionsOf(u, r, is_assignment ? u.lookup.id_assign : u.lookup.id_ctor)) {
-    if (f->is_hidden || bool(f->type->method_quals & QualType::Const) != on_const ||
+    // A base or member that is assigned to is an lvalue, for which operator=() && is no candidate.
+    if (f->is_hidden || bool(f->type->method_quals & QualType::Const) != on_const || f->type->ref_qualifier == 2 ||
         !u.deduction.satisfiesConstraints(*f))
       continue;
     num_defaults += kind == SpecialMember::DefaultConstructor && !f->inherited() && !f->num_required;
