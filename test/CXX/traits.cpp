@@ -18,6 +18,9 @@ YES(__is_const(const int)) YES(__is_const(const int[3])) NO(__is_const(const int
 // Classes.
 YES(__is_trivial(Plain)) NO(__is_trivial(Copies)) YES(__is_trivially_copyable(U)) NO(__is_trivially_copyable(Moves)) NO(__is_trivially_copyable(Fixed)) NO(__is_assignable(Fixed &, Fixed)) NO(__is_trivially_copyable(Virtual)) YES(__is_standard_layout(Plain)) NO(__is_standard_layout(Private)) YES(__is_standard_layout(Derived)) NO(__is_standard_layout(Both)) NO(__is_standard_layout(First)) NO(__is_standard_layout(Final)) YES(__is_pod(Tight)) NO(__is_pod(Copies)) YES(__is_literal_type(int &)) YES(__is_literal_type(Plain))
 YES(__is_empty(Empty)) NO(__is_empty(Plain)) NO(__is_empty(int)) YES(__is_polymorphic(Final)) YES(__is_abstract(Virtual)) NO(__is_abstract(Final)) YES(__is_final(Final)) YES(__is_aggregate(Both)) YES(__is_aggregate(int[2])) NO(__is_aggregate(Private)) NO(__is_aggregate(Copies)) YES(__has_virtual_destructor(Final)) NO(__has_virtual_destructor(Copies))
+// Inherited constructors make no aggregate, also where there is nothing but a move constructor to inherit.
+struct OnlyMoves { OnlyMoves(OnlyMoves &&); }; struct Heir : OnlyMoves { using OnlyMoves::OnlyMoves; }; struct OnlyCopies { OnlyCopies(const OnlyCopies &) = default; }; struct Heir2 : OnlyCopies { using OnlyCopies::OnlyCopies; };
+NO(__is_aggregate(Heir)) NO(__is_aggregate(Heir2))
 // A member fills the tail padding of a base or of another member.
 struct Loose { private: int i; public: char c; }; struct Fills : Loose { char d[3]; }; struct Gap : Loose { short s; }; struct Overlaps { [[no_unique_address]] Loose p; char d[3]; };
 YES(__has_unique_object_representations(Fills)) YES(__has_unique_object_representations(Overlaps)) YES(__has_unique_object_representations(Fills[2])) NO(__has_unique_object_representations(Loose)) NO(__has_unique_object_representations(Gap))

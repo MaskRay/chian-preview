@@ -1239,6 +1239,7 @@ Function *Classes::inheritedFor(const Function &f, const Record &base) {
 }
 
 bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc loc) {
+  c.inherits_constructors = true;
   if (!u.decls.complete(base))
     return u.nodes.failIncomplete(cx, base.type, loc, "base class"), false;
   // Those of two bases are ambiguous, unless they are the one of a virtual base.
@@ -1496,8 +1497,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
   c.is_cxx11_standard_layout &= !c.is_dynamic;
 
   // Without the user's constructors a list initializes the members.
-  bool has_user_provided_constructor = false,
-       has_inherited_constructor = c.inherits_default_constructor || !c.inherited_templates.empty();
+  bool has_user_provided_constructor = false;
   for (const Decl *d : constructors) {
     if (d->kind == DeclKind::Template) {
       const FunctionTree *f = as<FunctionTree>(as<Tmpl>(d)->tree->pattern);
@@ -1508,13 +1508,12 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       const auto &f = as<Function>(*d);
       has_user_provided_constructor |= isUsers(f) || (is_cxx17 && f.is_explicit);
       c.is_pod &= !isUsers(f);
-      has_inherited_constructor |= f.inherited() != nullptr;
     }
   }
   for (const Function *f : functionsOf(u, c, u.lookup.id_assign))
     if (f->special == SpecialMember::CopyAssignment)
       c.is_pod &= !isUsers(*f);
-  c.is_aggregate = !(is_cxx20 ? c.has_user_constructor : has_user_provided_constructor) && !has_inherited_constructor &&
+  c.is_aggregate = !(is_cxx20 ? c.has_user_constructor : has_user_provided_constructor) && !c.inherits_constructors &&
                    !has_nonpublic && !has_virtual && !c.is_lambda && !c.is_polymorphic && c.virtual_bases.empty();
   for (const BaseClass &b : c.bases)
     c.is_aggregate &= is_cxx17 && b.access == Access::Public;

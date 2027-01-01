@@ -142,6 +142,9 @@ struct Class : Record {
   // Inherited constructor templates, which have no symbol either.
   ArenaList<Tmpl *> inherited_templates;
   bool inherits_default_constructor = false;
+  // A using-declaration names constructors of a base, also if all of them are copy or move constructors, which the
+  // class does not get.
+  bool inherits_constructors = false;
   // Sets of SpecialMember, without the destructor. plain_members: implicit and not deleted, and the same is true for
   // all bases and members, so that nothing needs to look at those. waiting_members: not in `implicit` yet, see
   // Classes::declareWaiting().
