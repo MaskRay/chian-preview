@@ -130,6 +130,17 @@ template <class T> void written7(T t, decltype(same<Array<int, 2>::value>(t)) *)
 template <class T, int N> struct Written {
   template <class U> void f(U u, decltype(same<N + 1>(u)) *, decltype(same<sizeof(T)>(u)) *) {}
 };
+// A class whose arguments are deduced is named as the template.
+namespace n {
+template <class T> struct Nested {
+  Nested(T) {}
+};
+}
+template <class T> struct Deduced {
+  Deduced(T) {}
+};
+template <class T> void deduced1(T t, decltype(Deduced(t)) *, decltype(Deduced{t}, n::Nested(t)) *, Deduced<T>) {}
+template <class T> void deduced2(T t, decltype(n::Nested(t), n::Nested<T>(t)) *, decltype(new Deduced(t))) {}
 int main() {
   int i = 0;
   char c, c4[4], c5[5];
@@ -144,4 +155,5 @@ int main() {
   p.f(nullptr, m, nullptr), p.g(nullptr, nullptr, m);
   written1<int>(1, &i, 1), written2(1, &i, &i), written3(1, &i, &i), written4(1, &i), written5(1, nullptr);
   written6(1, &i), written7(1, &i), Written<int, 2>().f(1, &i, &i);
+  deduced1(1, nullptr, nullptr, Deduced<int>(1)), deduced2(1, nullptr, nullptr);
 }

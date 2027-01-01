@@ -1604,8 +1604,12 @@ void Mangler::type(QualType t) {
     const bool is_nested = as<Template>(t->decl)->template_kind != Template::Param && scope && !isStd(scope);
     out += is_nested ? "N" : "";
     templatePrefix(as<Template>(*t->decl));
-    templateArgs(t->args);
+    if (!t->args.empty())
+      templateArgs(t->args);
     out += is_nested ? "E" : "";
+    // A in A(x), which deduces the arguments, is the template.
+    if (t->args.empty())
+      return;
     break;
   }
   case TypeKind::DependentName:
