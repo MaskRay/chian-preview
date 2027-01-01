@@ -98,6 +98,12 @@ static_assert(!__is_convertible(int, G<int>) && __is_convertible(int, H<int>) &&
 namespace several_subobjects {
 struct B : L { using L::L; }; struct D : L, B { using L::L; using B::B; D(); };
 static_assert(!__is_constructible(D, int));
+// Also if a base has the two subobjects.
+struct B1 : L { using L::L; }; struct B2 : L { using L::L; }; struct F : B1, B2 { using B1::B1; using B2::B2; F(); }; struct G : F { using F::F; }; struct H : G { using G::G; };
+#ifdef __lamvil__
+// clang only looks at the last class.
+static_assert(!C<G> && !C<H>);
+#endif
 struct V1 : virtual L { using L::L; }; struct V2 : virtual L { using L::L; }; struct E : V1, V2 { using V1::V1; using V2::V2; E(); };
 static_assert(__is_constructible(E, int));
 }
@@ -116,4 +122,11 @@ F f = {};
 namespace virtual_bases {
 struct A { A(); A(int) noexcept; }; struct B : virtual A { using A::A; }; struct D : B { using B::B; };
 static_assert(noexcept(B(1)) && noexcept(D(1)) && !noexcept(D()));
+}
+namespace several_templates {
+struct A { template <class T> A(T); template <class T> A(T, T); };
+struct V1 : virtual A { using A::A; }; struct V2 : virtual A { using A::A; }; struct D : V1, V2 { using V1::V1; using V2::V2; }; struct E : D { using D::D; };
+D d(1); E e(1, 2);
+struct B1 : A { using A::A; }; struct B2 : A { using A::A; }; struct F : B1, B2 { using B1::B1; using B2::B2; F(); };
+static_assert(!__is_constructible(F, int));
 }

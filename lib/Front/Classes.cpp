@@ -1255,7 +1255,7 @@ size_t Classes::countInherited(const Function &f, SmallVector<const Record *> &k
 
 bool Classes::checkInherited(const Cx &cx, const Function &f, SourceLoc loc) {
   SmallVector<const Record *> known;
-  return !u.also_inherited.contains(&f) || countInherited(f, known) <= 1 ||
+  return u.also_inherited.empty() || countInherited(f, known) <= 1 ||
          cx.failTo(loc, "constructor of '" + std::string(originOf(&f)->parent->name->name) +
                             "' inherited from multiple base class subobjects");
 }
@@ -1326,10 +1326,14 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
   c.inherits_default_constructor |= !has_default_template && std::ranges::any_of(found, is_default);
   for (Decl *d : found)
     if (d->kind == DeclKind::Template &&
-        std::ranges::none_of(c.inherited_templates,
-                             [&](const Tmpl *t) { return originOf<Template>(t) == originOf<Template>(as<Tmpl>(d)); }) &&
-        std::ranges::none_of(own_templates, [&](const Decl *t) { return u.overloading.hidesInherited(*t, *d); }))
-      c.inherited_templates.push_back(&u.templates.inheritTemplate(c, as<Tmpl>(*d)), u.arena);
+        std::ranges::none_of(own_templates, [&](const Decl *t) { return u.overloading.hidesInherited(*t, *d); })) {
+      const auto same = std::ranges::find(c.inherited_templates, originOf<Template>(as<Tmpl>(d)),
+                                          [](const Tmpl *t) { return originOf<Template>(t); });
+      if (same != c.inherited_templates.end())
+        u.also_inherited_templates.emplace(*same, as<Tmpl>(d));
+      else
+        c.inherited_templates.push_back(&u.templates.inheritTemplate(c, as<Tmpl>(*d)), u.arena);
+    }
   return true;
 }
 

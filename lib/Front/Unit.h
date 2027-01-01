@@ -1578,6 +1578,7 @@ public:
   std::unordered_multimap<const Decl *, const Record *> friend_owners;
   // Constructors that a class inherits through one more of its bases.
   std::unordered_multimap<const Function *, Function *> also_inherited;
+  std::unordered_multimap<const Template *, Tmpl *> also_inherited_templates;
   // The copies that Classes::passingOn made of inherited constructors.
   std::unordered_multimap<const Function *, Function *> variadic_copies;
   // Maps a function or template to the friend declaration in an instance that defines it and has an Env of its own, if

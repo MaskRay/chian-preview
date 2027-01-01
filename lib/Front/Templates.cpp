@@ -2215,6 +2215,9 @@ Fn *Templates::makeFunction(const Cx &outer, Tmpl &t, const Env *env) {
     f = g ? u.classes.inheritConstructor(*classAround(t.scope), *g, t.loc) : nullptr;
     if (f)
       f->instance = createInstance(outer, &t, own);
+    for (auto [it, end] = u.also_inherited_templates.equal_range(&t); f && it != end; ++it)
+      if (Fn *const also = functionOf(outer, *it->second, own, t.loc))
+        u.also_inherited.emplace(f, also);
     if (f && f->parent->is_complete)
       u.classes.finishDefaulted(outer, *f);
     return as<Fn>(t.instances[{own}] = f);
