@@ -45,6 +45,22 @@ static void copy(int n) {
   printf("%d\n", zero_part.i + zero_part.j);
 }
 
+// Later initializers replace addresses: nothing of those may stay in the object.
+int target_1, target_2;
+struct Addresses { struct { int *p; long x; } s; int *t[4]; } replaced[] = {
+    {.s = {&target_1, 1}, .s = {.x = 2}, .t = {[0 ... 3] = &target_2}, .t[2] = 0},
+    {.t = {[3] = &target_1, [1] = &target_2}, .s.p = &target_1, .s.p = 0, .t[3] = &target_2},
+    [3] = {{&target_1, 1}}, [2] = {{&target_2, 2}, {&target_1, &target_1, 0, &target_2}}, [3].s.p = 0, [3].s.x = 7};
+union { int *p; char c[8]; } shared = {.p = &target_1, .c = {1, 2}};
+void showAddresses(void) {
+  for (int i = 0; i < 4; i++) {
+    printf("%d %ld", (replaced[i].s.p == &target_1) + 2 * (replaced[i].s.p == &target_2), replaced[i].s.x);
+    for (int j = 0; j < 4; j++)
+      printf(" %d", (replaced[i].t[j] == &target_1) + 2 * (replaced[i].t[j] == &target_2) + 4 * !replaced[i].t[j]);
+    printf("\n");
+  }
+  printf("%d %d %d %d\n", shared.c[0], shared.c[1], shared.c[2], shared.c[7]);
+}
 int main(void) {
   copy(1), copy(2);
   for (int i = 0; i < 7; ++i) printf("%ld ", shifts[i]);
@@ -56,4 +72,5 @@ int main(void) {
   int s = 0; for (int i = 0; i < 100; i++) s += big[i]; struct P arrp[2] = {q2.p[0], {.x = 1}}; printf("%d %d %d\n", s, arrp[0].y, arrp[1].x); struct P cl = n > 3 ? (struct P){1, 2} : (struct P){3, 4}; printf("%d %d\n", cl.x, (cl = arrp[1], cl).x); int z[3] = {}; printf("%d\n", z[2]); int tbl[] = {3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 9}; for (int i = 0; i < 12; i++) s += tbl[i] * i; printf("%d %s\n", s, __func__);
   printf("%d %d %d %d %d %d\n", range.p[4].y, range.p[2].x, range.p[0].y, jump(3), jump(4), locals(5));
   printf("%s %d %zu\n", page, page[cnt()] + page[1 << 21], sizeof page);
+  showAddresses();
 }

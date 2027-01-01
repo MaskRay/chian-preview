@@ -170,9 +170,6 @@ uint32_t Lowering::typeInfoList(std::span<const QualType> types) {
 //===----------------------------------------------------------------------===//
 
 void Lowering::writeInteger(uint64_t at, Int v, unsigned size, Image &out) {
-  // A later initializer replaces an address.
-  if (!out.relocs.empty())
-    std::erase_if(out.relocs, [&](const DataReloc &r) { return r.offset < at + size && r.offset + 8 > at; });
   memcpy(out.bytes + at, &v, size);
   out.is_zero &= !v;
 }
@@ -200,7 +197,6 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
     std::span<const uint8_t> bytes = body.strings[uint32_t(n.a)].bytes;
     if (bytes.empty())
       return true;
-    writeInteger(at, 0, 0, out);
     memcpy(out.bytes + at, bytes.data(), bytes.size());
     out.is_zero &= std::all_of(bytes.begin(), bytes.end(), [](uint8_t c) { return !c; });
     return true;
