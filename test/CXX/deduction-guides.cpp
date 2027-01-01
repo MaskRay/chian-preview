@@ -242,6 +242,13 @@ int run() {
 }
 } // namespace loop
 
+// The first parameter does not fit, so that the class of the second one is not instantiated.
+namespace no_needless_instances {
+template <class T> struct Invalid { typename T::type member; Invalid(int); };
+template <class T> struct A { A(const int *, Invalid<int> &&); A(T, int) {} };
+struct S {}; int function(int i) { return i; }
+A of_function(function, 1); A of_class(S(), 1);
+}
 int main() {
   printf("inherited %d\n", inherited::run());
   printf("kinds %d\n", kinds::run());

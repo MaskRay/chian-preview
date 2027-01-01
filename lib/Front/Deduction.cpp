@@ -703,9 +703,16 @@ bool Deductions::fitsPlainParams(const Cx &cx, const Function &f, std::span<cons
     return f.function_kind != FunctionKind::Constructor || (types[i]->isScalar() && cx.typeOf(args[i])->isScalar());
   };
   Attempt attempt(cx);
+  bool is_any_skipped = false;
   for (size_t i = 0; i != std::min(args.size(), types.size()) && types[i]->kind != TypeKind::PackExpansion; ++i) {
-    if (types[i]->is_dependent || !may_ask(i) || types[i]->canonical == cx.typeOf(args[i])->canonical)
+    if (types[i]->is_dependent || types[i]->canonical == cx.typeOf(args[i])->canonical)
       continue;
+    const QualType to = types[i]->isReference() ? types[i].element() : types[i];
+    // f(const int *, A<int>) with a function as the first argument: A<int> is not instantiated, as f cannot be called.
+    if (!may_ask(i) || (is_any_skipped && to->isRecord())) {
+      is_any_skipped = true;
+      continue;
+    }
     if (needs_class && mayNeedClass(u, cx, cx.typeOf(args[i]), types[i]))
       *needs_class = true;
     else if (!u.overloading.conversionTo(attempt.cx, args[i], types[i]))
