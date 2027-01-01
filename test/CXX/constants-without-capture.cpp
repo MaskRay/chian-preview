@@ -49,6 +49,13 @@ int main() {
   printf("%d %d\n", vector()[0], vector()[3]);
   inTemplate<S>();
 
+  // Casts in functional and in C notation.
+  using Function = int (S::*)();
+  auto casts = [](S &s, Derived &d) {
+    return (s.*Function(f))() * 100 + (s.*(Function)f)() * 10 + (d.*(int (Derived::*)())f)() + bool(null);
+  };
+  printf("%d\n", casts(s, d));
+
   // A closure has no copy of what is only read.
   auto reads = [=] { return f ? c : c + 1.0; };
   auto takes_address = [=] { return &f; };

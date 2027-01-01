@@ -330,6 +330,8 @@ NodeId Operators::castCXX(const Cx &cx, NodeId e, QualType type, SourceLoc loc) 
         return withRule(cx, r, u.since(LangOptions::CXX26) ? AnyCast : CastFromVoid);
       return from->isPointer() && u.overloading.isSimilar(type, from) ? r : withRule(cx, r, ReinterpretCast);
     }
+    // A constant of another function can only be read once.
+    e = value;
   }
   auto drop_quals = [&] {
     if (type->isReference() && cx.node(e).isLValue() && cx.typeOf(e).quals() & ~type.element().quals()) {
