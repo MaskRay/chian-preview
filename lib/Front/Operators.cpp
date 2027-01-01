@@ -893,6 +893,11 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
         &named != &from && isDerivedFrom(from, named) && findBasePath(from, *namedOwnerOf(member), path) > 1;
     return is_ambiguous ? u.overloading.toBase(cx, whole, named, loc) : whole;
   };
+  // Whether `own`, the class of *this, is or is derived from the class in front of the name: in a member of a base B of
+  // D, D::x does not mean this->D::x.
+  auto has_named = [&](const Record &own) {
+    return !is_qualified || !o.naming || &own == o.naming || isDerivedFrom(own, *o.naming);
+  };
   // [class.access.base]/5: the class in front of the name, otherwise that of the object.
   const Record *const whole = has_object ? cx.typeOf(object)->record : nullptr;
   const Record *const naming = is_qualified && (o.naming || !whole) ? o.naming : whole ? whole : namingClassOf(cx, *d);
@@ -935,7 +940,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
       return access(u.classes.thisObject(cx, loc));
     const Record *own = this_type && this_type.element()->isRecord() ? this_type.element()->record : nullptr;
     const Record *named = namedOwnerOf(f, own);
-    if (own && (own == named || isDerivedFrom(*own, *named)))
+    if (own && (own == named || isDerivedFrom(*own, *named)) && has_named(*own))
       return access(u.classes.thisObject(cx, loc));
     if (cx.is_unevaluated || cx.member_without_object) {
       if (!cx.is_unevaluated)
@@ -985,7 +990,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
       const QualType type = thisTypeIn(cx);
       const Record *own = type && type.element()->isRecord() ? type.element()->record : nullptr;
       if (num_static != ptrdiff_t(o.decls.size()) && own && (own == owner || isDerivedFrom(*own, *owner)) &&
-          !is_member_address) {
+          has_named(*own) && !is_member_address) {
         // What is called decides whether a lambda captures this.
         object = to_named(num_static && isInLambda(cx) ? u.nodes.dereference(cx, u.nodes.opaque(cx, type, loc), loc)
                                                        : u.classes.thisObject(cx, loc),

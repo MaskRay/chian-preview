@@ -193,3 +193,15 @@ constexpr D d;
 static_assert(d.A::f(1) + d.h() == 3);
 int i = D().A::g(); // expected-error {{ambiguous conversion from derived class}}
 } // namespace static_members
+
+// In a member of a base, D::x does not mean this->D::x.
+namespace named_derived_class {
+struct B { int i; int f(); int g(); int h(); static int s; };
+struct D : B {};
+int B::f() { return D::i; } // expected-error {{invalid use of non-static data member 'i'}}
+int B::g() { return D::g(); } // expected-error {{call to non-static member function}}
+int B::h() { return sizeof(D::i) + sizeof(&D::i) + D::s; }
+template <class T> struct Base { int f(); int g() { return T::f(); } }; // expected-error {{call to non-static member function}}
+struct Derived : Base<Derived> {};
+int i = Derived().g(); // expected-note {{in instantiation of}}
+} // namespace named_derived_class
