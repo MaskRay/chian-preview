@@ -1854,7 +1854,23 @@ int t(bool b) {
 }
 }
 
+namespace constructors_inherited_twice {
+struct A {
+  int v;
+  A(int, int = 0) : v(1) {}
+  template <class T> A(T *, int = 0) : v(2) {}
+};
+struct B : A {
+  using A::A;
+  B(int, long = 0) : A(0) { v = 3; }
+  template <class T> B(T *) : A(0) { v = 4; }
+};
+struct C : B { using B::B; };
+int t() { return C(0).v * 10 + C("").v; }
+}
+
 int main() {
+  CHECK(constructors_inherited_twice::t() == 34);
   CHECK(conditions_of_noexcept_functions::t(true) == 12 && conditions_of_noexcept_functions::t(false) == 21);
   CHECK(templates_found_by_arguments::i == 4);
   CHECK(increments_in_parentheses::t() == 20);

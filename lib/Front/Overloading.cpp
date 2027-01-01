@@ -1269,15 +1269,22 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
     return b.is_rewritten ? 1 : -1;
   if (a.is_reversed != b.is_reversed)
     return b.is_reversed ? 1 : -1;
-  // An inherited constructor is worse than one of the class.
-  if (!a.function->inherited() != !b.function->inherited())
-    return a.function->inherited() ? -1 : 1;
-  if (a.function->function_kind == FunctionKind::Constructor && b.function->parent &&
-      a.function->parent != b.function->parent) {
-    if (isDerivedFrom(*a.function->parent, *b.function->parent))
-      return 1;
-    if (isDerivedFrom(*b.function->parent, *a.function->parent))
-      return -1;
+  // [over.match.best.general]/2.7: a constructor is better than one of a base with the same parameters. All of them are
+  // members of the class if it inherits them.
+  if (a.function->function_kind == FunctionKind::Constructor && b.function->parent) {
+    auto class_of = [](const Function *f) {
+      while (f->inherited())
+        f = f->inherited();
+      return f->parent;
+    };
+    const Record *const c = class_of(a.function), *const d = class_of(b.function);
+    const bool is_derived = c != d && isDerivedFrom(*c, *d);
+    if (is_derived || (c != d && isDerivedFrom(*d, *c))) {
+      const std::span<const QualType> s = a.function->type->params, t = b.function->type->params;
+      const auto are_same = [&](QualType x, QualType y) { return isSame(x, y); };
+      if (std::ranges::equal(s.first(std::min(count, s.size())), t.first(std::min(count, t.size())), are_same))
+        return is_derived ? 1 : -1;
+    }
   }
   if (a.guide_rank != b.guide_rank)
     return a.guide_rank > b.guide_rank ? 1 : -1;
