@@ -2,7 +2,7 @@
 #include "Front/Unit.h"
 
 namespace lamvil::front {
-Constants::Constants(Unit &u) : Part(u), checks_overflow(u.options.lang.isCXX() && !u.options.wrapv) {
+Constants::Constants(Unit &u) : Part(u), interpreter(*this, u.options.max_constexpr_steps), checks_overflow(u.options.lang.isCXX() && !u.options.wrapv) {
   interpreter.wraps = u.options.wrapv;
   interpreter.reads_const = u.options.lang.isCXX();
   interpreter.has_foreign = u.since(LangOptions::CXX23);

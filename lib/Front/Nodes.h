@@ -170,7 +170,7 @@ struct Builtins : Part {
 
 // Constants.cpp: values that the compiler has to know, and the nodes for them
 struct Constants final : Part, InterpreterHost {
-  Interpreter interpreter{*this};
+  Interpreter interpreter;
   // An overflow is no constant.
   const bool checks_overflow;
   explicit Constants(Unit &u);

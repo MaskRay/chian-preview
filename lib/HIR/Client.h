@@ -25,6 +25,8 @@ struct ParserOptions {
   bool rtti = true, exceptions = true;
   // Signed arithmetic that overflows is no error.
   bool wrapv = false;
+  // Of the interpreter of constant expressions, which takes several for what clang counts as one.
+  uint32_t max_constexpr_steps = 1 << 22;
   // In the end, reads for errors what nothing used: declarations that wait and bodies of inline functions.
   bool reads_all = true;
   // The client gets the declarations and references.

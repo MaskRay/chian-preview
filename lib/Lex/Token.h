@@ -79,9 +79,9 @@ using SourceLoc = uint32_t;
   X(Real, "__real", All) X(Imag, "__imag", All)                                                                      \
   X(Decltype, "__decltype", CXX) X(Nullptr, "__nullptr", CXX)                                                         \
   X(Char16, "__char16_t", CXX) X(Char32, "__char32_t", CXX)                                                           \
-  X(AmpAmp, "and", CXX) X(AmpEqual, "and_eq", CXX) X(Amp, "bitand", CXX) X(Pipe, "bitor", CXX)                        \
-  X(Tilde, "compl", CXX) X(Exclaim, "not", CXX) X(ExclaimEqual, "not_eq", CXX) X(PipePipe, "or", CXX)                 \
-  X(PipeEqual, "or_eq", CXX) X(Caret, "xor", CXX) X(CaretEqual, "xor_eq", CXX)
+  X(AmpAmp, "and", Names) X(AmpEqual, "and_eq", Names) X(Amp, "bitand", Names) X(Pipe, "bitor", Names)                \
+  X(Tilde, "compl", Names) X(Exclaim, "not", Names) X(ExclaimEqual, "not_eq", Names) X(PipePipe, "or", Names)         \
+  X(PipeEqual, "or_eq", Names) X(Caret, "xor", Names) X(CaretEqual, "xor_eq", Names)
 // clang-format on
 
 enum class Tok : uint8_t {
@@ -237,6 +237,8 @@ struct LangOptions {
   bool gnu = true;
   // -f[no-]char8_t and -f[no-]aligned-new. Without them the standard decides.
   std::optional<bool> char8, aligned_new;
+  // `and`, `or` and the like are operators in C++.
+  bool operator_names = true;
   bool isCXX() const { return standard >= CXX11; }
   // char8_t is a type, which u8 literals have.
   bool hasChar8() const { return isCXX() && char8.value_or(standard >= CXX20); }

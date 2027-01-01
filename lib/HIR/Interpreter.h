@@ -135,7 +135,7 @@ private:
   void forgetProvisional();
   DenseMap<std::pair<const Record *, uint64_t>, std::unique_ptr<ConstantObject>> tables;
   DenseMap<const Variable *, std::unique_ptr<ConstantObject>> foreign;
-  static constexpr uint32_t max_steps = 1 << 22;
+  const uint32_t max_steps;
   uint32_t num_steps = 0, depth = 0, num_heap = 0;
 
   bool fail(SourceLoc loc, std::string message);
@@ -255,7 +255,7 @@ private:
   bool setTablePointers(SourceLoc loc);
 
 public:
-  explicit Interpreter(InterpreterHost &host) : host(host) {}
+  Interpreter(InterpreterHost &host, uint32_t max_steps) : host(host), max_steps(max_steps) {}
   // Why the last evaluation failed.
   std::string reason;
   SourceLoc reason_loc = 0;

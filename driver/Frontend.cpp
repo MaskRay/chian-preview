@@ -106,7 +106,8 @@ static bool isIgnored(std::string_view arg) {
                             "-fcaret-diagnostics-max-lines=",
                             "-fspell-checking-limit=",
                             "-finline-limit=",
-                            "-fmax-errors="}))
+                            "-fmax-errors=",
+                            "-fbracket-depth="}))
     return true;
   static constexpr std::string_view names[] = {
       "-c",
@@ -196,7 +197,6 @@ static bool isIgnored(std::string_view arg) {
       "-finline",
       "-fno-fast-math",
       "-fno-finite-math-only",
-      "-fno-merge-all-constants",
       "-fno-rounding-math",
       "-fno-short-enums",
       "-fno-stack-check",
@@ -204,7 +204,6 @@ static bool isIgnored(std::string_view arg) {
       "-fno-unsafe-math-optimizations",
       "-falign-functions",
       "-fassume-sane-operator-new",
-      "-fcoroutines",
       "-fdollars-in-identifiers",
       "-ffor-scope",
       "-fhosted",
@@ -215,11 +214,13 @@ static bool isIgnored(std::string_view arg) {
       "-fno-gnu89-inline",
       "-fno-implicit-modules",
       "-fno-modules",
+      "-fno-ms-extensions",
       "-fno-profile-generate",
       "-fno-profile-use",
       "-fno-split-stack",
       "-fno-unsigned-char",
       "-foperator-names",
+      "-fno-operator-names",
       "-fsigned-bitfields",
       "-fuse-cxa-atexit",
       "-integrated-as",
@@ -227,10 +228,10 @@ static bool isIgnored(std::string_view arg) {
       "-mfpmath=sse",
       "-mharden-sls=none",
       "-mno-retpoline",
-      "-fsigned-zeros",
       "-fstrict-overflow",
       "-fno-strict-overflow",
       "-fthreadsafe-statics",
+      "-fno-threadsafe-statics",
       "-fzero-initialized-in-bss",
       "-mfxsr",
       "-mmmx",
@@ -248,6 +249,7 @@ static bool isIgnored(std::string_view arg) {
       "-fgnu89-inline",
       "-ffp-contract=off",
       "-ffp-contract=on",
+      "-ffp-contract=fast",
       "-nostdinc",
       "-nostdinc++",
   };
@@ -255,13 +257,14 @@ static bool isIgnored(std::string_view arg) {
     return true;
   // -fNAME and -fno-NAME, which clang ignores, too, or which only permit something.
   static constexpr std::string_view flags =
-      " align-jumps align-labels align-loops branch-count-reg caller-saves defer-pop "
+      " addrsig align-jumps align-labels align-loops ansi-escape-codes approx-func associative-math autolink "
+      "branch-count-reg caller-saves caret-diagnostics coroutines defer-pop discard-value-names "
       "eliminate-unused-debug-types expensive-optimizations fat-lto-objects gcse gcse-after-reload gcse-las gcse-sm "
-      "inline-functions ivopts limit-debug-info merge-constants modulo-sched peel-loops permissive plt "
-      "prefetch-loop-arrays rename-registers reorder-blocks schedule-insns schedule-insns2 "
-      "show-column slp-vectorize standalone-debug strength-reduce strict-enums tracer tree-dce tree-slp-vectorize "
-      "tree-ter tree-vectorize tree-vrp unit-at-a-time unroll-all-loops unswitch-loops var-tracking vect-cost-model "
-      "verbose-asm web ";
+      "inline-functions ivopts limit-debug-info merge-all-constants merge-constants modulo-sched peel-loops "
+      "permissive plt prefetch-loop-arrays reciprocal-math rename-registers reorder-blocks schedule-insns "
+      "schedule-insns2 show-column signed-zeros slp-vectorize spell-checking standalone-debug strength-reduce "
+      "strict-enums strict-vtable-pointers temp-file tracer tree-dce tree-slp-vectorize tree-ter tree-vectorize "
+      "tree-vrp unit-at-a-time unroll-all-loops unswitch-loops var-tracking vect-cost-model verbose-asm web ";
   if (!arg.starts_with("-f"))
     return false;
   arg.remove_prefix(arg.starts_with("-fno-") ? 5 : 2);
@@ -540,9 +543,12 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                            : arg.ends_with("=return") ? 2
                                                                                       : 3;
       if (arg.starts_with("-ffp-contract="))
-        lowering.contracts = arg == "-ffp-contract=on";
+        lowering.contracts = arg != "-ffp-contract=off";
       flag("-fbuiltin", parser.builtin);
       flag("-fdeclspec", preprocessor.declspec);
+      flag("-foperator-names", lang.operator_names);
+      flag("-fthreadsafe-statics", predefine.threadsafe_statics);
+      lowering.threadsafe_statics = predefine.threadsafe_statics;
       flag("-fdefine-target-os-macros", predefine.target_os);
       if (arg == "-g0")
         has_debug_info = false;
@@ -586,6 +592,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                               prefix);
     } else if (startsWithOneOf(arg, {"-ffile-compilation-dir=", "-fdebug-compilation-dir="})) {
       compilation_dir = arg.substr(arg.find('=') + 1);
+    } else if (arg.starts_with("-fconstexpr-steps=")) {
+      uint32_t steps = 0;
+      std::from_chars(arg.data() + arg.find('=') + 1, arg.data() + arg.size(), steps);
+      // 0 is no limit.
+      steps = steps ? steps : ~0u;
+      parser.max_constexpr_steps =
+          std::max<uint64_t>(parser.max_constexpr_steps, std::min<uint64_t>(4ull * steps, ~0u));
     } else if (arg.starts_with("-fvisibility=")) {
       value = arg.substr(strlen("-fvisibility="));
       lowering.visibility = value == "hidden"      ? Visibility::Hidden

@@ -584,7 +584,6 @@ __cpp_rvalue_references 200610L
 __cpp_static_assert 202306L
 __cpp_static_call_operator 202207L
 __cpp_template_template_args 201611L
-__cpp_threadsafe_static_init 200806L
 __cpp_unicode_characters 200704L
 __cpp_unicode_literals 200710L
 __cpp_user_defined_literals 200809L
@@ -773,6 +772,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__cpp_exceptions 199711L");
   if (is_cxx && o.rtti)
     define("__GXX_RTTI 1"), define("__cpp_rtti 199711L");
+  if (is_cxx && o.threadsafe_statics)
+    define("__cpp_threadsafe_static_init 200806L");
   if (o.lang.hasChar8())
     define("__cpp_char8_t 202207L");
   if (o.lang.hasChar8() || o.lang.standard == LangOptions::C23)

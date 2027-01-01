@@ -280,7 +280,7 @@ struct PredefineOptions {
   unsigned opt_level = 0, pic_level = 2;
   bool is_pie = true, exceptions = true, rtti = true, unsigned_char = false, fast_math = false, gnu89_inline = false;
   bool pthread = false, no_inline = false, optimizes_size = false, math_errno = true, hosted = true;
-  bool sized_deallocation = false;
+  bool sized_deallocation = false, threadsafe_statics = true;
   // The value of __SSP__, __SSP_STRONG__ or __SSP_ALL__, or 0. macOS has __SSP__ without an option.
   int stack_protector = -1;
   // The value of __CET__, or 0.

@@ -55,6 +55,8 @@ struct LowerOptions {
   bool tail_calls = true;
   // Inline functions without an attribute are hidden.
   bool hides_inlines = false;
+  // Two threads may run the first initialization of a local static variable.
+  bool threadsafe_statics = true;
   // Of the paths in the debug information.
   PrefixMap debug_prefixes;
 };

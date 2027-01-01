@@ -381,7 +381,7 @@ void FunctionLowering::guardedInit(const Node &n) {
   OpId guard = symbolAddress(l.guardSymbol(v));
   if (is_thread)
     guard = intrinsic(Intrinsic::ThreadLocalAddress, l.ptr, {guard});
-  const bool uses_lock = is_local && !is_thread;
+  const bool uses_lock = is_local && !is_thread && l.options.threadsafe_statics;
   const LabelId first = newLabel(), start = newLabel(), end = newLabel();
   OpId state = uses_lock ? atomicLoad(l.i8, guard, 2) : loadValue(l.i8, guard, 8);
   branch(compare(Pred::EQ, state, integer(l.i8, 0)), first, end);
