@@ -1,5 +1,5 @@
 // Wrong programs, and names that could mean a skipped template.
-// RUN: seq 85 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
+// RUN: seq 86 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
 namespace a { int x; int f(int); }
 namespace b { int x; int f(int); }
 template <class T> T twice(T x) { return x + x; }
@@ -228,4 +228,7 @@ int operator""_x(const char *); template <char...> int operator""_x(); int i = 1
 #elif N == 85
 struct B { B(short); }; struct C : B { using B::B; C(long); } c(0);
 // CHECK: 85: call to constructor of 'C' is ambiguous
+#elif N == 86
+consteval int f(int i) { return i / (i - 1); } struct Q { int a = f(1); Q() {} } q;
+// CHECK: 86: call to consteval function is not a constant expression
 #endif

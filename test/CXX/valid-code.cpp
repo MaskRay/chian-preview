@@ -2077,6 +2077,16 @@ struct S {
 const int offset = __builtin_offsetof(S, r);
 int t() { return __builtin_offsetof(S, r) + offset; }
 } // namespace offsets_of_references
+namespace unused_immediate_invocations {
+consteval int f(int i) { return i / (i - 1); }
+struct S {
+  int a = f(1);
+};
+template <class T> struct U {
+  T a = f(1);
+};
+int t() { return S{2}.a * 10 + U<int>{3}.a; }
+} // namespace unused_immediate_invocations
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2166,5 +2176,6 @@ int main() {
   CHECK(unqualified_addresses_of_members::t() == 2);
   CHECK(ambiguous_moves::t() == 3);
   CHECK(offsets_of_references::t() == 16);
+  CHECK(unused_immediate_invocations::t() == 23);
   return fails;
 }

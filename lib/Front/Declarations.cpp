@@ -2490,6 +2490,8 @@ void Declarations::checkPattern(ClassTree &t) {
         check_all(as<VariableTree>(m)->init);
     } else if (m->kind == DeclTreeKind::Field && d->kind == DeclKind::Field) {
       cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(c->type), d->loc);
+      // Only a constructor needs the value of a consteval function.
+      cx.is_immediate = true;
       check_all(as<VariableTree>(m)->init);
     } else if (m->kind == DeclTreeKind::Function && d->kind == DeclKind::Function && typed(as<Fn>(*d))) {
       if (m->symbol->prev && !checkOverload(cx, *c, as<Fn>(*d), *m->symbol))
@@ -2794,6 +2796,8 @@ void Declarations::checkUnused(Decl &d) {
     if (is_trusted || f.is_checked || f.tree->init.empty())
       return;
     cx.initialized_object = u.nodes.opaque(cx, u.types.pointerTo(as<Class>(f.scope->owner)->type), f.loc);
+    // [class.mem.general]: only a constructor needs the value of a consteval function.
+    cx.is_immediate = true;
     fieldInitializer(cx, f, f.loc);
     return;
   }
