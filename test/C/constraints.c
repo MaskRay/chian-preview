@@ -144,6 +144,16 @@ void qualifiers(int n, const int (*constant)[3], const int (*unknown)[], void *v
   _Static_assert(_Generic(n ? c : (void *)(void *)0, const void *: 1) && _Generic(n ? c : (void *)0, const int *: 1), "");
 }
 
+// The value of a bit-field is promoted by its width, and is no bit-field behind an operator.
+struct Bits { unsigned u3 : 3, u32 : 32; unsigned long u40 : 40; } bits;
+_Static_assert(_Generic(bits.u3 ?: 1, int: 1) && _Generic(bits.u32 ?: 1, unsigned: 1), "");
+__typeof__(+bits.u32) plus;
+__typeof__(1 ? bits.u40 : 0ul) chosen;
+__typeof__(bits.u40) bit_field; // expected-error {{'typeof' to bit-field}}
+
+// A cast can name an atomic type.
+_Static_assert(sizeof((_Atomic int)1) == 4, "");
+
 // Both operands are checked.
 int neither = __builtin_choose_expr(1, 2, &3); // expected-error {{cannot take the address}}
 int subscripted(int f(void)) { return f[0]; } // expected-error {{subscript of pointer to function type 'int (void)'}}

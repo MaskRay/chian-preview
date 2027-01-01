@@ -1332,7 +1332,8 @@ void Mangler::result(QualType f) {
 void Mangler::parameters(QualType f) {
   const bool outer = std::exchange(is_in_result, false);
   ++function_depth;
-  if (f->params.empty() && !f->is_variadic)
+  // Of overloadable functions of C: a function type without a prototype has no parameters, not even "v".
+  if (f->params.empty() && !f->is_variadic && f->has_prototype)
     out += 'v';
   for (QualType p : f->params)
     type(p);

@@ -366,6 +366,11 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
   return e == Bad || cx.state->named_constants.empty() ? e : u.operators.readConstant(cx, e);
 }
 
+// Returns `e` as a value that is no bit-field any more.
+NodeId Nodes::withoutBitField(const Cx &cx, NodeId e) {
+  return bitWidthOf(cx, e) ? add(cx, NodeKind::Cast, cx.typeOf(e).unqualified(), cx.locOf(e), e) : e;
+}
+
 // The width of the bit-field that `e` is or has the value of, or 0.
 uint32_t Nodes::bitWidthOf(const Cx &cx, NodeId e) {
   if (e == NodeId::None || e == Bad)
@@ -546,6 +551,9 @@ NodeId Nodes::explicitCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc)
       if (u.types.areCompatible(f->type, cx.typeOf(e)))
         return add(cx, NodeKind::ToUnion, type.unqualified(), loc, e);
   }
+  // The value of an atomic type has the type without _Atomic.
+  if (type->kind == TypeKind::Atomic)
+    type = type.element();
   e = rvalue(cx, e);
   if (e == Bad)
     return Bad;
@@ -568,10 +576,9 @@ NodeId Nodes::explicitCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc)
   // (void *)(void *)0 is no null pointer constant of C: its operand is no integer constant expression.
   if (!from->isArithmetic() && !isCXX() && cx.node(result).is(NodeKind::IntConst))
     cx.node(result).flags |= Node::Folded;
-  // It is no bit-field any more.
-  if (result == e && promotedType(cx, e)->canonical != type->canonical && type->isInteger() && widthOf(type) >= 32)
-    return add(cx, NodeKind::Cast, type.unqualified(), loc, e);
-  if (result != e && cx.node(result).loc)
+  if (result == e)
+    return withoutBitField(cx, e);
+  if (cx.node(result).loc)
     cx.node(result).loc = loc;
   return result;
 }
@@ -1336,7 +1343,7 @@ NodeId Nodes::unary(const Cx &cx, Tok op, NodeId e, SourceLoc loc) {
     return Bad;
   type = cx.typeOf(e);
   if (op == Tok::Plus)
-    return e;
+    return withoutBitField(cx, e);
   if (op == Tok::Tilde && type->isComplex())
     return add(cx, NodeKind::Conj, type, loc, e);
   const Int value = isIntConst(cx, e) ? cx.node(e).int_value : 0;
@@ -1763,8 +1770,10 @@ NodeId Nodes::conditional(const Cx &cx, NodeId c, NodeId a, NodeId b, SourceLoc 
   if (!type)
     return cx.fail(loc,
                    "incompatible operand types ('" + u.print(cx.typeOf(a)) + "' and '" + u.print(cx.typeOf(b)) + "')");
-  if (cx.node(c).is(NodeKind::IntConst) || cx.node(c).is(NodeKind::FloatConst))
+  if (cx.node(c).is(NodeKind::IntConst) || cx.node(c).is(NodeKind::FloatConst)) {
+    a = withoutBitField(cx, a), b = withoutBitField(cx, b);
     return isZero(cx, c) ? foldedWith(cx, foldedWith(cx, b, c), a) : foldedWith(cx, foldedWith(cx, a, c), b);
+  }
   return add(cx, NodeKind::Conditional, type, loc, c, a, b);
 }
 
@@ -1781,6 +1790,7 @@ NodeId Nodes::conditionalOrValue(const Cx &cx, NodeId a, NodeId b, SourceLoc loc
     return Bad;
   // The value is evaluated once and used twice.
   NodeId value = opaque(cx, cx.typeOf(a), loc);
+  cx.node(value).extra = bitWidthOf(cx, a);
   if (isIntConst(cx, a))
     value = a;
   NodeId test = value;
@@ -1791,7 +1801,7 @@ NodeId Nodes::conditionalOrValue(const Cx &cx, NodeId a, NodeId b, SourceLoc loc
     return cx.fail(loc,
                    "incompatible operand types ('" + u.print(cx.typeOf(a)) + "' and '" + u.print(cx.typeOf(b)) + "')");
   if (isIntConst(cx, a))
-    return isZero(cx, a) ? b : value;
+    return isZero(cx, a) ? withoutBitField(cx, b) : value;
   // The value as the result, with the opaque node inside.
   NodeId r = add(cx, NodeKind::ConditionalOrValue, type, loc, a, b, value, test);
   return r;

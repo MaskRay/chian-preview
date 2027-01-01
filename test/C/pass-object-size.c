@@ -36,7 +36,15 @@ static int variadic(void *const SIZE(0) a, char *const SIZE(1) b, ...) {
   return SIZE_OF(a, 0) * 1000 + SIZE_OF(b, 1) * 10 + sum;
 }
 
+// The mangled name of a type without a prototype has no parameters, not even "v".
+#define STRING(x) #x
+#define NAME(prefix, name) __asm__(STRING(prefix) name)
+OVERLOADABLE int call(int (*f)()) { return f(3); }
+int call_by_name(int (*f)()) NAME(__USER_LABEL_PREFIX__, "_Z4callPFiE");
+static int twice(int n) { return 2 * n; }
+
 int main(void) {
+  printf("%d\n", call_by_name(twice));
   char b[8];
   struct { char c[4]; int i; } s;
   printf("%d %d %d\n", copy(s.c, ""), copy(b + 3, ""), address(b, ""));
