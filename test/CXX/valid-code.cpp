@@ -561,6 +561,24 @@ int t() {
 }
 }
 
+// The member's template takes a const source as it is, and so beats the copy constructor that also takes volatile.
+namespace template_beats_volatile_copy {
+int made;
+struct Member {
+  Member() = default;
+  Member(const volatile Member &) = delete;
+  template <class U> Member(const U &) { ++made; }
+};
+struct Holder {
+  Member m;
+};
+int t() {
+  Holder a;
+  Holder b(a);
+  return made;
+}
+}
+
 namespace partial_specializations {
 template <int X, int Y, int (*P)[Y]> struct A { int n = 1; };
 int array[5];
@@ -2139,6 +2157,7 @@ int main() {
   CHECK((pack_length::View<pack_length::Get<int, int>, pack_length::Exclude<>>::n == 1));
   CHECK(implicit_operators::t() == 55571);
   CHECK(template_assigns_member::t() == 7);
+  CHECK(template_beats_volatile_copy::t() == 1);
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
   CHECK(inline_first::t() == 4);

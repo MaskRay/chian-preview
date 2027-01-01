@@ -267,9 +267,11 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
     return nullptr;
   // A(T &), A(B<U> &&) and the like can fit better than what is const, and than A(A &) for a move.
   const Function *const best = exact ? exact : is_ambiguous ? nullptr : copy;
-  // One can also be the only candidate, where no operator=(const A &) is viable.
+  // One can also be the only candidate, where no operator=(const A &) is viable. It beats a copy that adds qualifiers
+  // to those of the source, as A(const volatile A &) does to a const source.
+  const unsigned source = is_const ? unsigned(QualType::Const) : 0;
   if (kind != SpecialMember::DefaultConstructor &&
-      (exact ? quals_of(*exact) : is_move || (!best && !is_ambiguous) || (best && !is_const && quals_of(*copy)))) {
+      (exact ? quals_of(*exact) : is_move || (!best && !is_ambiguous) || (best && quals_of(*copy) != source))) {
     Lookup::Found all = membersOf(u, r, is_assignment ? u.lookup.id_assign : u.lookup.id_ctor);
     erase_if(all, [](const Decl *d) { return d->kind == DeclKind::Function && as<Function>(d)->is_hidden; });
     if (std::ranges::any_of(all, [](const Decl *d) { return d->kind != DeclKind::Function; })) {
@@ -386,7 +388,8 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
     const bool is_variant = r.is_union && field;
     is_trivial &= kind == SpecialMember::DefaultConstructor || kind == SpecialMember::Destructor
                       ? has_trivial
-                      : (is_const && !is_mutable && has_trivial) ||
+                      // A template can be chosen although the part has a trivial copy.
+                      : (is_const && !is_mutable && has_trivial && (!g || g->special == kind)) ||
                             (g && (g->is_trivial || (is_lambda_assignment && g->is_deleted)));
     if (g && !g->type.isNoexcept() && !g->attrs.nothrow) {
       const bool is_unknown = hasOpenNoexcept(*g) || (g->is_defaulted && !g->is_exception_known);
