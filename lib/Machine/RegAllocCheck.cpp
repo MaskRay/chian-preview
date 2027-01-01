@@ -33,8 +33,8 @@
 
 #include "Machine/MIRText.h"
 #include "Machine/RegAlloc.h"
+#include "Support/TreeMap.h"
 #include <deque>
-#include <map>
 #include <set>
 
 using namespace lamvil;
@@ -159,11 +159,11 @@ struct ValueFlowCheck::Snapshot {
   DenseSet<const Value *> invariant_values;
   // The register results of the invariant loads from constant memory and of
   // the invariant operations that make an integer.
-  std::map<ConstantKey, Contents> constant_reads;
-  std::map<uint64_t, Contents> register_constants;
+  TreeMap<ConstantKey, Contents> constant_reads;
+  DenseMap<uint64_t, Contents> register_constants;
   // The results of the original narrow moves, by what they move, how many
   // bits and the opcode: an added move of the same computes the same.
-  std::map<std::tuple<const Value *, unsigned, const OperationName *>, std::vector<Value *>> narrow_moves;
+  TreeMap<std::tuple<const Value *, unsigned, const OperationName *>, std::vector<Value *>> narrow_moves;
   // What each of those results was moved from, and how many bits.
   DenseMap<const Value *, Held> narrow_sources;
   // For the results of operations that compute the same from the same values,
@@ -184,7 +184,7 @@ static void findTwins(MIFunction &f, ValueFlowCheck::Snapshot &s) {
     return it == s.leaders.end() ? v : it->second;
   };
   using Input = std::pair<const Value *, unsigned>;
-  std::map<std::tuple<const OperationName *, std::vector<uint64_t>, std::vector<Input>>, SmallVector<Operation *, 2>>
+  TreeMap<std::tuple<const OperationName *, std::vector<uint64_t>, std::vector<Input>>, SmallVector<Operation *, 2>>
       groups;
   for (Block *b : f.blocks)
     for (Operation *op : b->operations) {

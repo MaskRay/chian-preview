@@ -1,9 +1,9 @@
 //===- PrintLLVM.cpp - A module as text of LLVM IR ------------------------===//
 #include "IR/PrintLLVM.h"
+#include "Support/TreeMap.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <map>
 
 namespace lamvil {
 static const char *getLLVMName(Intrinsic k) {
@@ -22,7 +22,7 @@ class Printer {
   const ModuleInfo &m;
   std::string s;
   // Of intrinsics and undefined functions, by name.
-  std::map<std::string, std::string> declarations;
+  TreeMap<std::string, std::string> declarations;
   std::vector<bool> is_defined;
 
   std::string str(TypeId t) const;

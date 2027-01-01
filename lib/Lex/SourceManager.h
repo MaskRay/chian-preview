@@ -4,7 +4,6 @@
 #include "Lex/Token.h"
 #include "Support/DenseMap.h"
 #include <deque>
-#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -64,7 +63,7 @@ class SourceManager {
   // Whether they exist, of those in which a file was not found.
   std::unordered_map<std::string, bool> directories;
   // By device and number.
-  std::map<std::pair<uint64_t, uint64_t>, SourceText *> files_by_inode;
+  DenseMap<std::pair<uint64_t, uint64_t>, SourceText *> files_by_inode;
   SourceLoc next = 1;
   const DenseMap<SourceLoc, SourceLoc> *arguments = nullptr;
 

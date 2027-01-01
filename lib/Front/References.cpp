@@ -275,6 +275,14 @@ static bool isForwarding(const Function &f) {
   return s && s->kind == SymbolKind::TypeParam && s->tree && s->tree->depth + 1 == tree->depth;
 }
 
+References::Choice *References::chosenAt(SourceLoc loc, const Identifier *name) {
+  if (const auto it = choices.find(loc); it != choices.end())
+    for (Choice &c : it->second)
+      if (c.name == name)
+        return &c;
+  return nullptr;
+}
+
 void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess) {
   // What has no place, as the value of a template parameter in an instance, leaves the name to the tree.
   if (!loc || !d.name || !locOf(d))
@@ -287,12 +295,15 @@ void References::choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_gues
   const Identifier *const unspelled = is_unspelled ? writtenName(*f) : nullptr;
   // All constructors have one name, and A(S(n)) calls two of them at one place.
   const bool is_constructor = unspelled && f->function_kind == FunctionKind::Constructor;
-  Choice &c = choices[{loc, is_constructor ? &u.identifiers.get("{ctor} " + std::string(unspelled->name)) : d.name}];
+  const Identifier *const name = is_constructor ? &u.identifiers.get("{ctor} " + std::string(unspelled->name)) : d.name;
   // The variables of parameters are those of the first declaration of the function.
   is_guess |=
       d.kind == DeclKind::Variable ? !as<Variable>(d).is_static_member : isFunctionLike(&d) && cx.errors->isQuiet();
-  if (!c.declared || (c.is_guess && !is_guess))
-    c = {locOf(d), is_guess, isFunctionLike(&d), f && f->is_virtual, unspelled};
+  const Choice chosen = {name, locOf(d), is_guess, isFunctionLike(&d), f && f->is_virtual, unspelled};
+  if (Choice *const c = chosenAt(loc, name); !c)
+    choices[loc].push_back(chosen);
+  else if (c->is_guess && !is_guess)
+    *c = chosen;
   if (f && isForwarding(*f)) {
     // In a forwarding function, the call is a link of the chain and not where the object is asked for. Constructors are
     // links only, for make_shared: a construction that is written has its own reference.
@@ -312,26 +323,20 @@ void References::placeConversion(const Cx &cx, SourceLoc loc, SourceLoc at) {
   loc = cx.errors->written(loc), at = cx.errors->written(at);
   if (!at || at == loc)
     return;
-  for (auto it = choices.lower_bound({loc, nullptr}); it != choices.end() && it->first.first == loc;)
-    // Only constructors and conversion functions have no name in the source.
-    if (it->second.unspelled) {
-      choices.try_emplace({at, it->first.second}, it->second);
-      it = choices.erase(it);
-    } else {
-      ++it;
-    }
+  const auto it = choices.find(loc);
+  if (it == choices.end())
+    return;
+  // Only constructors and conversion functions have no name in the source.
+  for (const Choice &c : std::exchange(it->second, Choices()))
+    if (const SourceLoc place = c.unspelled ? at : loc; !chosenAt(place, c.name))
+      choices[place].push_back(c);
 }
 
 void References::placeElement(const Cx &cx, SourceLoc loc, SourceLoc at) {
+  if (Choice *const c = chosenAt(cx.errors->written(loc), u.lookup.special("operator*")))
+    c->unspelled = c->name;
   // The conversion of the element to the type of the variable is there, too.
   placeConversion(cx, loc, at);
-  const Identifier *const name = u.lookup.special("operator*");
-  if (const auto it = choices.find({cx.errors->written(loc), name}); it != choices.end()) {
-    Choice c = it->second;
-    c.unspelled = name;
-    choices.erase(it);
-    choices.try_emplace({cx.errors->written(at), name}, c);
-  }
 }
 
 void References::nameClass(const Cx &cx, SourceLoc loc, const Decl &c) {
@@ -385,27 +390,26 @@ static bool isVirtualFunction(const Symbol &s) {
 
 void References::addName(SourceLoc loc, const NameTree &n, const Symbol *s, const Symbol *likely, DepthMask mask,
                          uint8_t roles) {
-  const auto it = choices.find({loc, n.id});
+  const Choice *const c = chosenAt(loc, n.id);
   // An instance knows which function a name means, but its class can be a specialization that has other members.
   const bool is_overloaded = !s || (s->prev && declaresFunction(*s)) || s->kind == SymbolKind::Set;
   const bool is_open = !is_overloaded && !n.symbol && mask & ~UsesFrame;
-  const bool is_chosen = it != choices.end() && !is_open && (!it->second.is_guess || !n.symbol);
+  const bool is_chosen = c && !is_open && (!c->is_guess || !n.symbol);
   // What names a class in another way is not the base, except a member of an unknown class.
   if (s &&
       ((s->kind == SymbolKind::Typedef && !(n.isQualified() && mask & ~UsesFrame)) || s->kind == SymbolKind::TypeParam))
     roles &= ~Reference::Base;
   // A call that returns a reference is read at the name of the function, which is not.
   const bool is_value =
-      is_chosen ? !it->second.is_function : !s || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Field;
+      is_chosen ? !c->is_function : !s || s->kind == SymbolKind::Variable || s->kind == SymbolKind::Field;
   if (is_value && std::ranges::binary_search(reads, loc))
     roles |= Reference::Read;
   // As to clang, also if the class of the object is known.
-  if (roles & Reference::Call && !n.isQualified() &&
-      (is_chosen ? it->second.is_virtual : likely && isVirtualFunction(*likely)))
+  if (roles & Reference::Call && !n.isQualified() && (is_chosen ? c->is_virtual : likely && isVirtualFunction(*likely)))
     roles |= Reference::Dynamic;
   // Where the arguments are dependent, the name is that of the primary template.
   const SourceLoc special = n.has_args && !(mask & ~UsesFrame) ? specializationAt(loc) : 0;
-  add(loc, n.id, special ? special : is_chosen ? it->second.declared : likely ? declarationOf(*likely) : 0, roles);
+  add(loc, n.id, special ? special : is_chosen ? c->declared : likely ? declarationOf(*likely) : 0, roles);
 }
 
 // The function that an operator calls, unless that depends on the types of an instance.
@@ -439,14 +443,16 @@ bool References::addOperator(const ExprTree &e, uint32_t base) {
   }
   if (e.mask & ~UsesFrame)
     return false;
-  const SourceLoc loc = u.tokens[base + chosen].loc;
+  const auto it = choices.find(u.tokens[base + chosen].loc);
+  if (it == choices.end())
+    return false;
   bool is_found = false;
-  for (auto it = choices.lower_bound({loc, nullptr}); it != choices.end() && it->first.first == loc; ++it)
+  for (const Choice &c : it->second)
     // No conversion function and no operator new.
-    if (const Identifier *id = it->first.second;
+    if (const Identifier *const id = c.name;
         wanted ? id == wanted
                : id->name.starts_with("operator") && id->name[8] != ' ' && id != u.lookup.special("operator()"))
-      add(u.tokens[base + at].loc, id, it->second.declared, Reference::Call), is_found = true;
+      add(u.tokens[base + at].loc, id, c.declared, Reference::Call), is_found = true;
   return is_found;
 }
 
@@ -774,14 +780,14 @@ void References::addBodyNames() {
 // The constructors and conversions that were chosen, each in the innermost span around it.
 void References::addUnspelled(OwnedVec<Span> &spans) {
   OwnedVec<hir::Reference> calls;
-  for (const auto &[key, c] : choices) {
-    SourceLoc loc = key.first;
-    if (!c.unspelled || !c.declared || constructors.contains(loc))
+  for (const auto &[place, list] : choices) {
+    if (constructors.contains(place))
       continue;
-    if (const auto it = places.find(loc); it != places.end())
-      loc = it->second;
-    if (c.declared != loc)
-      calls.push({loc, c.declared, 0, c.unspelled, Reference::Call | Reference::Implicit});
+    const auto it = places.find(place);
+    const SourceLoc loc = it != places.end() ? it->second : place;
+    for (const Choice &c : list)
+      if (c.unspelled && c.declared != loc)
+        calls.push({loc, c.declared, 0, c.unspelled, Reference::Call | Reference::Implicit});
   }
   // The calls of constructors that forwarding functions make for their callers.
   for (const ForwardingCall &call : forwarding_calls) {
@@ -885,8 +891,8 @@ void References::send() {
     notePlaces(e, base);
     if (e.kind == ExprKind::Designated && !e.b()) {
       const Token &first = u.tokens[base + e.extent.at];
-      if (const auto it = choices.find({first.loc, e.word}); it != choices.end())
-        add((&first)[first.is(Tok::Dot)].loc, e.word, it->second.declared);
+      if (const Choice *const c = chosenAt(first.loc, e.word))
+        add((&first)[first.is(Tok::Dot)].loc, e.word, c->declared);
     } else if (e.kind == ExprKind::Member && !e.name->symbol && !e.name->scope()) {
       members[e.name] = {memberOf(e), e.mask};
     }

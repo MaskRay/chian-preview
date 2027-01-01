@@ -21,8 +21,8 @@
 
 #include "Machine/IdMap.h"
 #include "Machine/Passes.h"
+#include "Support/TreeMap.h"
 #include <cmath>
-#include <map>
 
 namespace lamvil::mir {
 namespace {
@@ -800,7 +800,7 @@ std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &f, function_
     for (auto &[b, arguments] : joined) {
       // The arguments that receive the same on every edge; null stands for an
       // edge whose source no walk has numbered yet.
-      std::map<std::vector<Value *>, std::vector<Value *>> joins;
+      TreeMap<std::vector<Value *>, std::vector<Value *>> joins;
       for (Value *argument : arguments) {
         incoming.clear();
         Value *first = nullptr;

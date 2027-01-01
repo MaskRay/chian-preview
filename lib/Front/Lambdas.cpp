@@ -491,7 +491,7 @@ NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
     env.outer = cx.env, env.open = cx.env ? cx.env->open : 0;
     own.env = &env;
   }
-  const std::tuple key(cx.default_of, &l, cx.pack_index);
+  const std::pair key(std::pair(cx.default_of, &l), cx.pack_index);
   const auto known = cx.default_of ? u.default_lambdas.find(key) : u.default_lambdas.end();
   const bool is_known = known != u.default_lambdas.end();
   Class *const created = is_known ? known->second : createClass(cx, l, own.env, loc);

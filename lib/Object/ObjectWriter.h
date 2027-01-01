@@ -5,8 +5,8 @@
 #include "IR/IR.h"
 #include "Object/DebugWriter.h"
 #include "Support/ByteWriter.h"
+#include "Support/TreeMap.h"
 #include <functional>
-#include <map>
 #include <memory>
 
 namespace lamvil {
@@ -52,6 +52,6 @@ protected:
 
 private:
   // ModuleInfo::symbols refers to the keys.
-  std::map<MConstant, uint32_t> constants;
+  TreeMap<MConstant, uint32_t> constants;
 };
 } // namespace lamvil

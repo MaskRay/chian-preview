@@ -1,6 +1,7 @@
 //===- Emit.cpp - What the client gets, and when --------------------------===//
 #include "Front/Unit.h"
 #include "HIR/Operands.h"
+#include "Support/TreeMap.h"
 
 namespace lamvil::front {
 //===----------------------------------------------------------------------===//
@@ -288,7 +289,7 @@ void Emission::defineThreadInitializer(const Cx &cx, const SmallVector<NodeId> &
 
 // The functions that run before main, one for each priority. Returns whether there were new variables.
 bool Emission::emitInitializers() {
-  std::map<uint32_t, SmallVector<NodeId>> statements;
+  TreeMap<uint32_t, SmallVector<NodeId>> statements;
   // Variables of templates have no order with others, but those may use them.
   SmallVector<NodeId> unordered, inline_variables, of_threads, of_templates;
   Body &globals = u.unit.globals;

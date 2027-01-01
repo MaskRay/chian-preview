@@ -2,7 +2,8 @@
 #pragma once
 
 #include "Object/ElfObjectWriter.h"
-#include <map>
+#include "Support/DenseMap.h"
+#include "Support/TreeMap.h"
 #include <set>
 
 namespace lamvil {
@@ -79,7 +80,7 @@ private:
   // By section: indices in functions.
   std::vector<std::vector<uint32_t>> functions_of;
   std::vector<CodeEvent> events;
-  std::map<Position, ExceptionTable> tables;
+  TreeMap<Position, ExceptionTable> tables;
   std::vector<std::string> section_names;
   // By section: no earlier one has the same name and group.
   std::vector<bool> is_first_section;
@@ -92,8 +93,8 @@ private:
   std::set<uint32_t> with_local_label;
   // By section, sorted by offset.
   std::vector<std::vector<uint32_t>> symbols_of;
-  std::map<Position, std::string> labels;
-  std::map<Position, std::vector<Row>> rows;
+  TreeMap<Position, std::string> labels;
+  DenseMap<Position, std::vector<Row>> rows;
   // In the function that is printed: offsets where the assembler can save bytes, and the sum of these bytes up to
   // there.
   std::vector<std::pair<uint64_t, uint64_t>> savings;

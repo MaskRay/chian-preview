@@ -1,5 +1,6 @@
 //===- Initialization.cpp - How objects of C++ get their values -----------===//
 #include "Front/References.h"
+#include "Support/TreeMap.h"
 
 namespace lamvil::front {
 //===----------------------------------------------------------------------===//
@@ -1161,7 +1162,7 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
     bool is_whole;
   };
   // By the number of the first part: bases, then fields.
-  std::map<uint64_t, Run> runs;
+  TreeMap<uint64_t, Run> runs;
   auto num_bases = [](QualType t) { return t->isRecord() && !t->record->is_union ? t->record->bases.size() : 0; };
   auto num_parts = [&](QualType t) {
     return t->isRecord() ? num_bases(t) + t->record->fields.size() : t->is_unbounded ? ~uint64_t(0) : t->count;
@@ -1264,7 +1265,7 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       if (cx.failed())
         return false;
       SmallVector<NodeId> list;
-      if (auto old = runs.upper_bound(first); old != runs.begin() && (--old)->second.last >= first) {
+      if (const auto old = runs.floor(first); old != runs.end() && old->second.last >= first) {
         Run &r = old->second;
         if (old->first != first || r.last != first || (r.is_whole && !cx.node(r.items[0]).is(NodeKind::BracedList)))
           return unsupported(item);
@@ -1276,9 +1277,8 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
     }
     if (is_strict && !is_added && !runs.empty()) {
       // A list that initializes a part twice, or two members of a union, does not fit either.
-      const auto next = runs.upper_bound(last);
-      if ((type->isRecord() && type->record->is_union) ||
-          (next != runs.begin() && std::prev(next)->second.last >= first))
+      const auto before = runs.floor(last);
+      if ((type->isRecord() && type->record->is_union) || (before != runs.end() && before->second.last >= first))
         return cx.failTo(cx.locOf(item), "initializer overrides prior initialization of this subobject");
     }
     if (type->isRecord() && type->record->is_union) {
@@ -1295,24 +1295,24 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       runs.clear();
     }
     // What it replaces.
-    auto next = runs.lower_bound(first);
-    if (next != runs.begin())
-      if (auto &[begin, r] = *std::prev(next); r.last >= first) {
-        if (r.last > last)
-          next = runs.emplace_hint(next, last + 1, Run{r.last, r.items, r.is_whole});
-        r.last = first - 1;
-      }
-    while (next != runs.end() && next->first <= last) {
+    if (const auto before = first ? runs.floor(first - 1) : runs.end();
+        before != runs.end() && before->second.last >= first) {
+      Run &r = before->second;
+      if (r.last > last)
+        runs.try_emplace(last + 1, r);
+      r.last = first - 1;
+    }
+    for (auto next = runs.lower_bound(first); next != runs.end() && next->first <= last;) {
       if (next->second.items.size() > 1)
         return unsupported(item);
       if (next->second.last > last)
-        runs.emplace(last + 1, next->second);
+        runs.try_emplace(last + 1, next->second);
       next = runs.erase(next);
     }
     const bool is_whole = first >= num_parts(type) || isWhole(cx, type_of(type, first), value);
     if (cx.failed())
       return false;
-    current = &runs.emplace_hint(next, first, Run{last, {value}, is_whole})->second;
+    current = &runs.try_emplace(first, Run{last, {value}, is_whole}).first->second;
     at = last + 1;
   }
   for (const auto &[first, r] : runs) {

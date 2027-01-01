@@ -8,13 +8,15 @@ namespace lamvil::front {
 // that. A template is one tree with its instances, so names in it need no instance.
 class References {
   struct Choice {
-    SourceLoc declared = 0;
+    const Identifier *name;
+    SourceLoc declared;
     // Overload resolution or an instance can still say something else.
-    bool is_guess = true;
-    bool is_function = false, is_virtual = false;
+    bool is_guess;
+    bool is_function, is_virtual;
     // Of a constructor or conversion function: the name of the reference that no name in the source makes.
-    const Identifier *unspelled = nullptr;
+    const Identifier *unspelled;
   };
+  using Choices = SmallVector<Choice, 1>;
   // The analysis places an expression by the token that messages point to, or by the "return" or "new" around it.
   // To clang's index it is where its first token or the type is.
   std::unordered_map<SourceLoc, SourceLoc> places;
@@ -27,7 +29,7 @@ class References {
   Unit &u;
   // What the analysis finds: members of objects, and one of several functions. Calls that nobody wrote are at the
   // place of another name.
-  std::map<std::pair<SourceLoc, const Identifier *>, Choice> choices;
+  DenseMap<SourceLoc, Choices> choices;
   OwnedVec<hir::Reference> found;
   OwnedVec<hir::Declaration> declarations;
   // Of the specializations seen so far, what they declare: each is apart from its primary template.
@@ -95,6 +97,9 @@ class References {
   const ClassTree *classOf(const TypeTree *t);
   const TypeTree *typeOf(const Symbol *s);
   const TypeTree *typeOf(const ExprTree &e);
+
+  // What was chosen for `name` at `loc`; null if nothing was.
+  Choice *chosenAt(SourceLoc loc, const Identifier *name);
 
   SourceLoc locOf(const DeclTree &t) const;
   SourceLoc locOf(const Decl &d) const;

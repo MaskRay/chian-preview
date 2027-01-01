@@ -16,7 +16,6 @@
 #include "Support/Containers.h"
 #include "Support/DenseMap.h"
 #include <deque>
-#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -1511,14 +1510,14 @@ public:
   std::unordered_map<const Decl *, const Decl *> friend_definitions;
   // The templates that stand for template template parameters in signatures, by Template::index.
   std::unordered_map<uint64_t, Tmpl *> param_templates;
-  std::map<std::pair<const Type *, std::string>, Variable *> argument_objects;
+  DenseMap<std::pair<const Type *, const Identifier *>, Variable *> argument_objects;
   // The conditions of the attribute enable_if, as functions with the same parameters.
   std::unordered_map<const Function *, Fn *> enable_conditions;
   // For each function in `enable_conditions`, the declaration with the attribute, which has the parameters.
   std::unordered_map<const Function *, const FunctionTree *> condition_trees;
-  std::map<std::pair<const Decl *, const Identifier *>, uint32_t> local_numbers;
+  DenseMap<std::pair<const Decl *, const Identifier *>, uint32_t> local_numbers;
   // The classes of lambdas by Cx::default_of and Cx::pack_index: all uses of a default argument have the same.
-  std::map<std::tuple<const Decl *, const LambdaTree *, int32_t>, Class *> default_lambdas;
+  DenseMap<std::pair<std::pair<const Decl *, const LambdaTree *>, int32_t>, Class *> default_lambdas;
   // Functions and variables of the file that only blocks declare, and builtin functions that a call has declared.
   std::unordered_map<const Identifier *, Entity *> block_externals;
   // Definitions of extern "C" functions: a declaration in another namespace is the same function.

@@ -10,10 +10,15 @@
 #include "Lower/Globals.h"
 #include "Support/DenseMap.h"
 #include "Support/IdTable.h"
+#include "Support/TreeMap.h"
 #include <deque>
 #include <functional>
-#include <map>
 #include <unordered_map>
+
+template <> struct lamvil::DenseMapInfo<lamvil::hir::Variant> {
+  static unsigned getHashValue(hir::Variant v) { return unsigned(v); }
+  static bool isEqual(hir::Variant a, hir::Variant b) { return a == b; }
+};
 
 namespace lamvil::hir {
 struct LowerOptions {
@@ -134,7 +139,7 @@ class Lowering final : public Client {
   // Types of functions without their noexcept, and of arrays without the qualifiers of their elements.
   std::deque<Type> plain_types;
   // Those of constructors and destructors that are not in Entity::symbol.
-  std::map<std::pair<const Function *, Variant>, uint32_t> variants;
+  DenseMap<std::pair<const Function *, Variant>, uint32_t> variants;
   // Whose definitions are decided at the end of the file. defined_names has their symbols, and those of helpers.
   std::vector<const Record *> pending_tables, pending_table_tables;
   std::unordered_map<const Record *, VTableGroup> groups;
@@ -193,11 +198,11 @@ class Lowering final : public Client {
   // By depth - 1: any pointer of that depth.
   std::vector<uint32_t> any_pointers;
   // By what is at the end, and the depth.
-  std::map<std::pair<uint64_t, unsigned>, uint32_t> pointer_alias_types;
+  DenseMap<std::pair<uint64_t, unsigned>, uint32_t> pointer_alias_types;
   // C: by the name and the parts.
-  std::map<std::pair<const Identifier *, std::vector<std::pair<uint64_t, uint32_t>>>, uint32_t> struct_alias_types;
+  TreeMap<std::pair<const Identifier *, std::vector<std::pair<uint64_t, uint32_t>>>, uint32_t> struct_alias_types;
   DenseMap<uint32_t, uint32_t> plain_tags;
-  std::map<std::tuple<const Record *, uint64_t, uint32_t>, uint32_t> part_tags;
+  DenseMap<std::pair<std::pair<const Record *, uint64_t>, uint32_t>, uint32_t> part_tags;
   void initAliasTypes();
   uint32_t newAliasType(uint32_t parent);
   uint32_t plainTag(uint32_t type);

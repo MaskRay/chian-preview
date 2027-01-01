@@ -7,7 +7,7 @@ import lit.formats
 config.name = "lamvil"
 config.test_format = lit.formats.ShTest()
 config.suffixes = [".ll", ".c", ".cpp", ".test"]
-config.excludes = ["encoder-test.cpp", "instructions-test.cpp", "Inputs"]
+config.excludes = ["encoder-test.cpp", "instructions-test.cpp", "tree-map-test.cpp", "Inputs"]
 config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = lit_config.params["build"] + "/test"
 for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):

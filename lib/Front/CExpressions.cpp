@@ -1,6 +1,7 @@
 //===- CExpressions.cpp - Expressions whose rules in C are others ---------===//
 #include "Front/References.h"
 #include "Support/SoftFloat.h"
+#include "Support/TreeMap.h"
 
 namespace lamvil::front {
 // The expression behind the assignments to the sizes that its types need, from `first` on.
@@ -282,7 +283,7 @@ class InitializerReader {
   // Those of the value of a range, for its other elements.
   OwnedVec<Change> *changes = nullptr;
   // By the place and the type of the union.
-  std::map<std::pair<uint64_t, const Record *>, const Field *> active_members;
+  TreeMap<std::pair<uint64_t, const Record *>, const Field *> active_members;
   // The structures whose value from one expression is in parts now, without those that are inside another one.
   SmallVector<Change, 1> split_values;
   // The number of elements of the outermost array, for one without a size.
@@ -513,8 +514,7 @@ bool InitializerReader::replaceValue(QualType type, uint64_t offset, const Field
   if (type->isAggregate())
     for (auto i = active_members.lower_bound({offset, nullptr});
          i != active_members.end() && i->first.first < offset + size;)
-      i = i->first.second->size < size || containsAtStart(type, *i->first.second) ? active_members.erase(i)
-                                                                                  : std::next(i);
+      i = i->first.second->size < size || containsAtStart(type, *i->first.second) ? active_members.erase(i) : ++i;
   return remove(offset, size, bit_field);
 }
 

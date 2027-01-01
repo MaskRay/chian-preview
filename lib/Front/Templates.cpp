@@ -842,7 +842,7 @@ bool Templates::objectArgument(const Cx &cx, NodeId e, TemplateArg &a) {
     if (ConstantValue x; u.constants.evaluate(global, globals, globals.inits[uint32_t(init.b) + i].value, x) && x.decl)
       is_external &= hasExternalName(*x.decl);
   const std::string symbol = mangleObject(*v);
-  Variable *&known = u.argument_objects[{type.raw()->canonical, symbol}];
+  Variable *&known = u.argument_objects[{type.raw()->canonical, &u.identifiers.get(symbol)}];
   if (!known) {
     known = v;
     v->attrs.ownRare(u.arena).asm_name = u.arena.save(std::string_view(symbol));

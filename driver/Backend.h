@@ -4,7 +4,7 @@
 #include "Object/ObjectWriter.h"
 #include "Passes/Pipeline.h"
 #include "Support/Report.h"
-#include <map>
+#include "Support/TreeMap.h"
 
 namespace lamvil {
 struct BackendOptions {
@@ -26,7 +26,7 @@ struct BackendResult {
   bool has_vectors = false;
   uint32_t num_functions = 0;
   // At -O2, the functions that the direct generator had to compile, by reason.
-  std::map<std::string, uint32_t> not_optimized;
+  TreeMap<std::string, uint32_t> not_optimized;
 };
 
 // Fills `m` and `functions`, which refer to `bytes` from then on. Returns an

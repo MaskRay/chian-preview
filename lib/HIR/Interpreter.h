@@ -4,7 +4,6 @@
 #include "HIR/Evaluate.h"
 #include "HIR/VTable.h"
 #include "Support/DenseMap.h"
-#include <map>
 #include <memory>
 
 namespace lamvil::hir {
@@ -125,7 +124,7 @@ private:
   Frame *frame = nullptr;
   std::vector<std::unique_ptr<ConstantObject>> own;
   DenseMap<const void *, std::unique_ptr<ConstantObject>> shared;
-  std::map<std::pair<const Record *, uint64_t>, std::unique_ptr<ConstantObject>> tables;
+  DenseMap<std::pair<const Record *, uint64_t>, std::unique_ptr<ConstantObject>> tables;
   DenseMap<const Variable *, std::unique_ptr<ConstantObject>> foreign;
   static constexpr uint32_t max_steps = 1 << 22;
   uint32_t num_steps = 0, depth = 0, num_heap = 0;

@@ -168,7 +168,7 @@ std::string AsmWriter::reference(const Fixup &x, int64_t bias, const Position *p
     if (!(elf.sections[n].flags & SHF_EXECINSTR))
       return label({n, uint64_t(x.addend)}) + "-.";
     // The entry of a jump table is relative to the start of the table.
-    const auto table = --labels.upper_bound(*place);
+    const auto table = labels.floor(*place);
     return label({n, x.addend - (place->second - table->first.second)}) + "-" + table->second;
   }
   is_referenced[x.symbol] = true;
@@ -217,7 +217,7 @@ void AsmWriter::readLineTable() {
     ByteReader in{data, 12 + readNumber(data + 8, 4)};
     const int line_base = int8_t(data[15]);
     const unsigned line_range = data[16], opcode_base = data[17];
-    std::map<uint32_t, const Fixup *> addresses;
+    DenseMap<uint32_t, const Fixup *> addresses;
     for (const Fixup &x : s.relocs)
       if (x.type == Reloc::Abs64)
         addresses[x.offset] = &x;
@@ -237,7 +237,7 @@ void AsmWriter::readLineTable() {
       case 0: {
         const uint64_t size = in.uleb();
         if (in.u8() == 2) { // DW_LNE_set_address
-          const Fixup &x = *addresses.at(in.at);
+          const Fixup &x = *addresses.lookup(in.at);
           list = &rows[{x.symbol - ElfWriter::first_section_symbol, uint64_t(x.addend)}];
           row = start;
         }

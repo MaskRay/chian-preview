@@ -173,7 +173,7 @@ uint32_t Lowering::aliasTag(QualType t, const Record *outer, uint64_t offset) {
     return 0;
   if (!outer || !hasAliasParts(*outer))
     return plainTag(access);
-  auto [it, is_new] = part_tags.try_emplace({outer, offset, access});
+  auto [it, is_new] = part_tags.try_emplace({{outer, offset}, access});
   if (!is_new)
     return it->second;
   // The path must lead to this type. Unions on it make the access alias everything, and arrays end it.

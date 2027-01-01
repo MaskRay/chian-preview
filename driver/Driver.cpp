@@ -5,6 +5,7 @@
 #include "Backend.h"
 #include "Frontend.h"
 #include "Support/Report.h"
+#include "Support/TreeMap.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -12,7 +13,6 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
-#include <map>
 #include <optional>
 #include <span>
 #include <spawn.h>
@@ -710,7 +710,7 @@ int Driver::compileDirectly(const std::string &source, const std::string &bitcod
 // Counts the reports of LLVM's code generators about functions that they leave
 // to the older path, "<generator>: <function>: <reason>", and prints the rest.
 void Driver::reportFallbacks(const std::string &source, const std::string &messages) const {
-  std::map<std::string, unsigned> counts;
+  lamvil::TreeMap<std::string, unsigned> counts;
   std::ifstream in(messages);
   for (std::string line; std::getline(in, line);) {
     size_t function = line.find(": "), reason = line.find(": ", function + 2);

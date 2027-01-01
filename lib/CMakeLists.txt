@@ -3,7 +3,8 @@
 add_library(lamvil-support STATIC
   Support/KeyTable.cpp
   Support/Report.cpp
-  Support/SoftFloat.cpp)
+  Support/SoftFloat.cpp
+  Support/TreeMap.cpp)
 add_library(lamvil-lex STATIC
   Lex/Diagnostics.cpp
   Lex/Directives.cpp
