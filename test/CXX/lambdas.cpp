@@ -75,7 +75,15 @@ void constants() {
 #define LOCAL4(x) LOCAL2(LOCAL2(x))
 #define THIRTY_TWO(X, x) X(X(X(X(X(X(X(X(x))))))))
 int nested(int i) { return THIRTY_TWO(NEST4, i) + THIRTY_TWO(LOCAL4, 0); }
+#if __cplusplus >= 201703L
+// The conversion to a pointer has the exception specification of the lambda, also a dependent one.
+template <bool N> struct Holds { int (*plain)(int) noexcept(N) = nullptr; int (*generic)(int) noexcept(N) = nullptr; Holds() { plain = [](int i) noexcept(N) { return i + 1; }; generic = [](auto i) noexcept(N) { return i + 2; }; static_assert(noexcept(plain(0)) == N); } };
+void specified() { Holds<true> t; Holds<false> f; printf("%d %d %d %d\n", t.plain(1), t.generic(1), f.plain(1), f.generic(1)); }
+#else
+void specified() {}
+#endif
 int main() {
+  specified();
   printf("%d\n", nested(5)); constants(); printf("%d\n", defaults()); Free().run(); printf("%d\n", refer<int &>() == &global);
   captures(); { S s; printf("%d %d %d\n", s.get(1), s.value, S::constant()); } nesting(); conversions(); throwing(); printf("%d %d\n", shared(1), shared(2)); Inline i; i.h(); printf("%d %d %d\n", Inline::f(3), i.g()(0) == &i, i.d); Overloaded o{at_file}; printf("%d %d\n", o(1), o("a"));
 }

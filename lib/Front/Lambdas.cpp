@@ -607,7 +607,7 @@ static Fn &createConversion(Unit &u, Class &c, Function &op) {
   };
   const QualType type =
       u.types.method(u.types.function(op.type.element(), op.type.raw()->params, true, op.type->is_variadic), 0, 0,
-                     op.type.isNoexcept());
+                     u.decls.typeOf(op).isNoexcept());
   Fn *invoke = create(FunctionKind::Plain, "__invoke", type);
   u.decls.makeParameters(as<Fn>(op));
   std::vector<Variable *> params;

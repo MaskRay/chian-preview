@@ -1000,7 +1000,7 @@ bool Classes::declareImplicitMembers(const Cx &cx, Class &c, SmallVector<Functio
 Fn &Classes::createLambdaConversion(Class &c, Function &op) {
   const QualType type =
       u.types.method(u.types.function(op.type.element(), op.type.raw()->params, true, op.type->is_variadic), 0, 0,
-                     op.type.isNoexcept());
+                     u.decls.typeOf(op).isNoexcept());
   Fn *invoke = createMember(u, c, FunctionKind::Plain, u.lookup.special("__invoke"), type, op.loc);
   u.decls.makeParameters(as<Fn>(op));
   std::vector<Variable *> params;
