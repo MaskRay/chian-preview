@@ -64,6 +64,8 @@ struct LowerOptions {
   uint8_t stack_align = 16;
   bool no_red_zone = false;
   bool no_jump_tables = false;
+  // -Os or -Oz.
+  bool optimizes_size = false;
   // -fno-delete-null-pointer-checks.
   bool is_null_valid = false;
   // log2 of -falign-functions=.
