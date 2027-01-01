@@ -176,6 +176,9 @@ struct Constants final : Part, InterpreterHost {
 
   // Reads the initializer of a variable that has one, if that was not done.
   void findInitializer(Variable &v);
+  // Whether the last evaluation gave a value of the type that stays: not if it is a pointer to a data member of a class
+  // that has no layout yet.
+  bool hasOffset(QualType type) const { return !interpreter.lacks_layout || !type->isMemberPointer(); }
   // Says what the object of an address is without the interpreter. Returns false if it does not live long enough.
   bool settle(Body &b, ConstantValue &value);
   bool evaluate(const Cx &cx, const Body &b, NodeId n, ConstantValue &value);

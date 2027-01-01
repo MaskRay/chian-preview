@@ -1057,6 +1057,7 @@ bool Interpreter::scalarByRules(NodeId id, ConstantValue &out) {
     if (!n.decl)
       return true;
     const auto &field = as<Field>(*targetOf(const_cast<Decl *>(n.decl)));
+    lacks_layout |= !memberClass(field).first->is_complete;
     out.bits = Int(__int128(int64_t(memberClass(field).second) + int32_t(uint32_t(n.b))));
     return true;
   }

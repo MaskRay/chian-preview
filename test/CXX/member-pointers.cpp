@@ -35,7 +35,30 @@ void anonymous() {
 struct InUnion { union { char c = 0; int A::*p; struct { int A::*q[2]; } s; }; };
 constexpr InUnion unionOf(int k) { InUnion u; if (k) u.p = nullptr; else u.s = {{&A::b, nullptr}}; return u; }
 constexpr InUnion null_member = unionOf(1); constinit InUnion null_element = unionOf(0);
+// A class inside of another one is complete in front of it, where the members of the outer one have no offsets yet.
+// As glaze describes a type.
+template <class P> struct Names { P first, second; };
+template <class P> constexpr Names<P> names(P a, P b) { return {a, b}; }
+template <class T> constexpr auto pointerToTwo() { return &T::two; }
+struct Described {
+  int one, two;
+  struct Meta {
+    static constexpr auto direct = Names<int Described::*>{&Described::one, &Described::two};
+    static constexpr auto made = names(&Described::two, &Described::one);
+    // Nor do they where a function makes the pointer, or where the value of another variable is read.
+    static constexpr auto called = pointerToTwo<Described>();
+    static constexpr auto copied = called;
+    static constexpr Names<int Described::*> part = {&Described::one, called};
+    static constexpr auto of_part = part.second;
+    static constexpr int count = called ? 3 : 4;
+    int array[count];
+  };
+  static constexpr auto inside = pointerToTwo<Described>();
+};
+void described() { const Described d{10, 20}; printf("%d %d %d %d\n", d.*Described::Meta::direct.first, d.*Described::Meta::direct.second, d.*Described::Meta::made.first, d.*Described::Meta::made.second);
+  printf("%d %d %d %d %d %d\n", d.*Described::Meta::called, d.*Described::Meta::copied, d.*Described::Meta::part.second, d.*Described::Meta::of_part, int(sizeof(Described::Meta::array) / sizeof(int)), d.*Described::inside); }
 int main() {
+  described();
   printf("%d %d %d\n", null_member.p == nullptr, null_element.s.q[0] == &A::b, null_element.s.q[1] == nullptr);
   anonymous();
   printf("%d%d%d%d\n", is_defined, is_true, is_same, &Weak::defined != nullptr);

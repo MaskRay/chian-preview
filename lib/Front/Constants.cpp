@@ -89,7 +89,7 @@ bool Constants::evaluate(const Cx &, const Body &b, NodeId n, ConstantValue &val
   if (!b[n].type->isScalar() || isMethodPointer(b[n].type))
     return false;
   value = {};
-  return interpreter.evaluate(b, n, value) && settle(const_cast<Body &>(b), value);
+  return interpreter.evaluate(b, n, value) && hasOffset(b[n].type) && settle(const_cast<Body &>(b), value);
 }
 
 bool Constants::foldConst(const Cx &cx, NodeId n, ConstantValue &v) {
@@ -413,7 +413,8 @@ bool Constants::constantOf(Variable &v, ConstantValue &value) {
   v.is_evaluating = true;
   ConstantObject *o = interpreter.constantVariable(v);
   v.is_evaluating = false;
-  return o && interpreter.read(*o, 0, v.type, value) && settle(*const_cast<Body *>(v.body), value);
+  return o && hasOffset(v.type) && interpreter.read(*o, 0, v.type, value) &&
+         settle(*const_cast<Body *>(v.body), value);
 }
 
 // Replaces the initializer by its value. Returns false if it is not constant.
@@ -421,6 +422,9 @@ bool Constants::foldInitializer(Variable &v) {
   ConstantObject *o = interpreter.evaluateVariable(v);
   if (!o)
     return false;
+  // It is folded where it is used, when the class is complete.
+  if (interpreter.lacks_layout)
+    return true;
   // As a number, a member of a union would be any of them.
   if (v.init == NodeId::None || (*v.body)[v.init].is(NodeKind::MemberConstant))
     return true;

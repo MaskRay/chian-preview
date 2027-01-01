@@ -24,7 +24,10 @@ public:
       : i(i), outer(std::exchange(i.frame, &frame)), num_own(i.own.size()), num_steps(std::exchange(i.num_steps, 0)),
         num_heap(std::exchange(i.num_heap, 0)), is_beyond_rules(std::exchange(i.is_beyond_rules, false)),
         asks_if_constant(std::exchange(i.asks_if_constant, false)), is_folding(i.is_folding),
-        is_gnu_folding(i.is_gnu_folding), is_in_pointer(std::exchange(i.is_in_pointer, false)) {}
+        is_gnu_folding(i.is_gnu_folding), is_in_pointer(std::exchange(i.is_in_pointer, false)) {
+    if (!outer)
+      i.forgetProvisional();
+  }
   ~Evaluation() {
     i.frame = outer, i.own.resize(num_own), i.num_steps = num_steps, i.num_heap = num_heap;
     i.is_beyond_rules = is_beyond_rules, i.asks_if_constant = asks_if_constant;
@@ -129,7 +132,15 @@ ConstantObject &Interpreter::stringObject(const StringLiteral &s) {
   return *o;
 }
 
+void Interpreter::forgetProvisional() {
+  for (ConstantObject *const o : provisional)
+    o->state = ConstantObject::Unknown;
+  provisional.clear(), lacks_layout = false;
+}
+
 ConstantObject &Interpreter::variableObject(const Variable &v) {
+  if (!frame)
+    forgetProvisional();
   std::unique_ptr<ConstantObject> &o = shared[&v];
   if (!o) {
     o = std::make_unique<ConstantObject>(ConstantObject::Variable);
@@ -147,7 +158,10 @@ bool Interpreter::beginEvaluation(ConstantObject &o, SourceLoc loc) {
     o.state = ConstantObject::Failed;
     return fail(loc, "an object is too large");
   }
-  if (!o.bytes)
+  // An evaluation before this one can have left a value.
+  if (o.bytes)
+    std::fill_n(o.bytes, 2 * o.size, 0), o.relocations.clear(), o.active_members.clear(), o.max_union_size = 0;
+  else
     o.allocate();
   o.state = ConstantObject::Evaluating;
   return true;
@@ -744,6 +758,8 @@ ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
   }
   o.state = is_known ? ConstantObject::Known : is_folding ? ConstantObject::Failed : ConstantObject::NotStrict;
   o.is_folded = is_beyond_rules;
+  if (lacks_layout)
+    provisional.push(&o);
   if (!is_known)
     o.relocations.clear();
   return is_known ? &o : nullptr;

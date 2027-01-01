@@ -124,6 +124,9 @@ private:
   Frame *frame = nullptr;
   std::vector<std::unique_ptr<ConstantObject>> own;
   DenseMap<const void *, std::unique_ptr<ConstantObject>> shared;
+  // Variables whose values were found while `lacks_layout` was set. The next evaluation forgets them.
+  OwnedVec<ConstantObject *> provisional;
+  void forgetProvisional();
   DenseMap<std::pair<const Record *, uint64_t>, std::unique_ptr<ConstantObject>> tables;
   DenseMap<const Variable *, std::unique_ptr<ConstantObject>> foreign;
   static constexpr uint32_t max_steps = 1 << 22;
@@ -254,6 +257,9 @@ public:
   bool is_folding = false;
   // Of the current evaluation: foldBeyondRules() was called, and is_constant_evaluated() gave true.
   bool is_beyond_rules = false, asks_if_constant = false;
+  // The last evaluation has formed a pointer to a data member of a class that is not complete, where the offset is 0:
+  //   struct S { int a, b; struct M { static constexpr auto p = &S::b; }; };
+  bool lacks_layout = false;
   // Set by scalar() for the operands of a pointer, so that only the whole is tried as an offset from a null pointer.
   bool is_in_pointer = false;
   // GNU constant folding in C++: reads non-constexpr const objects with constant initializers.

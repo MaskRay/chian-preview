@@ -240,7 +240,8 @@ NodeId Operators::readConstant(const Cx &cx, NodeId load) {
   // Which part it is depends on an index: the function gets a copy of the object.
   auto &v = const_cast<Variable &>(as<Variable>(*cx.node(root).decl));
   ConstantObject *o = v.type->isAggregate() ? u.constants.interpreter.constantVariable(v) : nullptr;
-  const NodeId init = o ? u.constants.objectNode(cx, *o, v.type, loc) : NodeId::None;
+  const NodeId init =
+      o && !u.constants.interpreter.lacks_layout ? u.constants.objectNode(cx, *o, v.type, loc) : NodeId::None;
   if (init == Bad)
     return Bad;
   if (init == NodeId::None)
