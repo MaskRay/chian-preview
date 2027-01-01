@@ -960,6 +960,11 @@ NodeId Operators::typeidOf(const Cx &cx, const TypeTree *tree, const ExprTree *o
   type = u.types.unqualified(type);
   if (type->isRecord() && !u.nodes.requireComplete(cx, type, loc))
     return Bad;
+  if (isVariablyModified(type))
+    return cx.fail(loc, "'typeid' of variably modified type '" + u.print(type) + "'");
+  // [dcl.fct]/6: typeid is not among the places for a function type with a cv-qualifier-seq or a ref-qualifier.
+  if (type->isFunction() && (type->method_quals || type->ref_qualifier))
+    return cx.fail(loc, "type operand '" + u.print(type) + "' of 'typeid' cannot have qualifiers");
   const NodeId r = u.nodes.add(cx, NodeKind::TypeInfoOf, info, loc, object, u.nodes.opaque(cx, type, loc));
   cx.node(r).flags = Node::LValue;
   return r;
