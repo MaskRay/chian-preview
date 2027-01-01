@@ -598,6 +598,9 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
 //===----------------------------------------------------------------------===//
 
 uint32_t Lowering::fileId(std::string_view path) {
+  // Code that the source does not have, such as the function that runs initializers, belongs to the main file.
+  if (path.empty())
+    return 0;
   if (path.data() == last_path.data() && path.size() == last_path.size())
     return last_file;
   last_path = path;
