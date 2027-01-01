@@ -898,6 +898,16 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
   auto has_named = [&](const Record &own) {
     return !is_qualified || !o.naming || &own == o.naming || isDerivedFrom(own, *o.naming);
   };
+  // Returns false after an error: &D::x and sizeof(D::x), where D has more than one base with the member x.
+  auto check_subobject = [&](const Decl &member) {
+    SmallVector<uint32_t> path;
+    const Record *const owner = is_qualified && o.naming && d == target ? namedOwnerOf(member) : nullptr;
+    if (!owner || owner == o.naming || findBasePath(*o.naming, *owner, path) < 2)
+      return true;
+    cx.fail(loc, "non-static member '" + nameOf(member) + "' found in multiple base-class subobjects of type '" +
+                     u.print(owner->type) + "'");
+    return false;
+  };
   // [class.access.base]/5: the class in front of the name, otherwise that of the object.
   const Record *const whole = has_object ? cx.typeOf(object)->record : nullptr;
   const Record *const naming = is_qualified && (o.naming || !whole) ? o.naming : whole ? whole : namingClassOf(cx, *d);
@@ -933,6 +943,8 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     };
     if (has_object)
       return access(object);
+    if (is_member_address && !check_subobject(f))
+      return Bad;
     if (is_member_address)
       return f.is_bit_field ? cx.fail(loc, "address of bit-field requested") : memberConstant(cx, f, loc);
     const QualType this_type = thisTypeIn(cx);
@@ -942,6 +954,8 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     const Record *named = namedOwnerOf(f, own);
     if (own && (own == named || isDerivedFrom(*own, *named)) && has_named(*own))
       return access(u.classes.thisObject(cx, loc));
+    if (!check_subobject(f))
+      return Bad;
     if (cx.is_unevaluated || cx.member_without_object) {
       if (!cx.is_unevaluated)
         *cx.member_without_object = loc;
@@ -996,6 +1010,8 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
                                                        : u.classes.thisObject(cx, loc),
                           *target);
         flags |= ImplicitObject;
+      } else if (num_static != ptrdiff_t(o.decls.size()) && !check_subobject(*target)) {
+        return Bad;
       }
     }
     if (object == Bad)

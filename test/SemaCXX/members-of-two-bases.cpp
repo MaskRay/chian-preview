@@ -205,3 +205,16 @@ template <class T> struct Base { int f(); int g() { return T::f(); } }; // expec
 struct Derived : Base<Derived> {};
 int i = Derived().g(); // expected-note {{in instantiation of}}
 } // namespace named_derived_class
+
+// A name without an object can be a member of more than one subobject.
+namespace names_without_objects {
+struct A { int i; void f(); static int s; };
+struct B : A {};
+struct C : A {};
+struct D : B, C {};
+struct E : B, C { using B::i; };
+auto p = &D::i; // expected-error {{non-static member 'i' found in multiple base-class subobjects of type}}
+auto q = &D::f; // expected-error {{non-static member 'f' found in multiple base-class subobjects of type}}
+bool n = noexcept(D::i); // expected-error {{non-static member 'i' found in multiple base-class subobjects of type}}
+int valid = sizeof(&D::s) + sizeof(&E::i) + sizeof(&D::B::i) + sizeof(D::A::i);
+} // namespace names_without_objects
