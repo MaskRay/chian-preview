@@ -124,6 +124,14 @@ long after_load(long n, char *text) {
   left--;
   return n ? read_long(row) + n : 0;
 }
+static inline void fill(int *to, int count, int key) {
+  for (int i = 0; i < count; ++i)
+    to[i] ^= key;
+}
+int filled(int *to, int count, int key) {
+  fill(to, count, key);
+  return g(key);
+}
 // An argument is in its register until the call, whose callee can change that, and in the frame if it is used later.
 // CHECK:      DW_AT_name ("f")
 // CHECK:      DW_AT_name ("n")
@@ -253,3 +261,8 @@ long after_load(long n, char *text) {
 // O2:      DW_AT_name ("left")
 // O2:        [0x[[#AFTER_LOAD]], 0x[[#AFTER_LOAD+4]]): DW_OP_reg5 RDI
 // O2-NEXT:   DW_OP_breg5 RDI-1, DW_OP_stack_value
+// The code of the inlined call ends with the jump back to the head of a loop.
+// O2:      DW_AT_name ("filled")
+// O2:      DW_TAG_inlined_subroutine
+// O2:      DW_AT_abstract_origin ({{.*}} "to")
+// O2-NEXT: DW_AT_location (DW_OP_reg5 RDI)

@@ -357,8 +357,10 @@ void PlaceFinder::dropEvents() {
     case ValueEvent::EndOfScope:
       break;
     }
-    // Behind the labels there, to which the code may jump.
-    for (; num_ended != ends.size() && ends[num_ended].offset <= x.offset && x.kind != ValueEvent::Label; ++num_ended)
+    // Behind the labels there, to which the code may jump, and behind its last jump, which may lead back into it.
+    for (; num_ended != ends.size() && x.kind != ValueEvent::Label &&
+           ends[num_ended].offset + (x.kind == ValueEvent::Jump) <= x.offset;
+         ++num_ended)
       kept.push({x.offset, ValueEvent::EndOfScope, OpId::None, int32_t(ends[num_ended].instance)});
     if (x.kind == ValueEvent::Frame || x.kind == ValueEvent::Register) {
       uint32_t i = none;
