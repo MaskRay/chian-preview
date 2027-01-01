@@ -9,7 +9,8 @@
 #include "Target/X86/X86DirectCodeGen.h"
 
 namespace lamvil {
-constexpr Reg gp_order[] = {RAX, R10, R11, R9, R8, RCX, RDX, RSI, RDI};
+// R8 to R11 need a prefix in instructions of 32 bits. RSI and RDI are mostly needed for arguments.
+constexpr Reg gp_order[] = {RAX, RCX, RDX, R10, R11, R9, R8, RSI, RDI};
 constexpr Reg fp_order[] = {XMM0 + 7, XMM0 + 6, XMM0 + 5,  XMM0 + 4,  XMM0 + 3,  XMM0 + 2,  XMM0 + 1,  XMM0,
                             XMM0 + 8, XMM0 + 9, XMM0 + 10, XMM0 + 11, XMM0 + 12, XMM0 + 13, XMM0 + 14, XMM0 + 15};
 constexpr DirectCodeGen::SpecialRegs X86DirectCodeGen::special_regs = {
