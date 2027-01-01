@@ -826,6 +826,18 @@ NodeId Operators::accessField(const Cx &cx, NodeId object, const Field &f, Sourc
   return object == Bad ? Bad : memberOf(cx, object, f, loc);
 }
 
+// object.value => (void)object, value
+NodeId Operators::evaluateObject(const Cx &cx, NodeId object, NodeId value, SourceLoc loc) {
+  if (object == NodeId::None || value == Bad || cx.node(object).is(NodeKind::DeclRef) || cx.is_unevaluated)
+    return value;
+  const Node v = cx.node(value);
+  const NodeId r = u.nodes.add(cx, NodeKind::Comma, v.type, loc, u.nodes.toVoid(cx, object), value);
+  // Implicit: for decltype, p->s is a name and no comma expression.
+  if (r != Bad)
+    cx.node(r).flags = (v.flags & (Node::LValue | Node::XValue)) | Node::Implicit;
+  return r;
+}
+
 NodeId Operators::overloadSet(const Cx &cx, const Overloads &o, NodeId object, unsigned flags, SourceLoc loc) {
   const auto number = NodeId(uint32_t(u.overloads.size()));
   u.overloads.push_back(o);
@@ -880,16 +892,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     u.references->choose(cx, loc, *target, /*is_guess=*/isFunctionLike(target));
   const bool has_object = object != NodeId::None;
   const bool is_member_address = cx.is_address_operand && is_qualified;
-  auto with_object = [&](NodeId value) {
-    if (!has_object || value == Bad || cx.node(object).is(NodeKind::DeclRef) || cx.is_unevaluated)
-      return value;
-    const Node v = cx.node(value);
-    const NodeId r = u.nodes.add(cx, NodeKind::Comma, v.type, loc, u.nodes.toVoid(cx, object), value);
-    // Implicit: for decltype, p->s is a name and no comma expression.
-    if (r != Bad)
-      cx.node(r).flags = (v.flags & (Node::LValue | Node::XValue)) | Node::Implicit;
-    return r;
-  };
+  auto with_object = [&](NodeId value) { return evaluateObject(cx, object, value, loc); };
   // The class in front of the name says which base is meant if there are more of them.
   auto to_named = [&](NodeId whole, const Decl &member) {
     if (whole == Bad || !is_qualified || !o.naming || !ownerOf(member))

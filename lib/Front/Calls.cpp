@@ -105,10 +105,16 @@ NodeId Operators::addressOfFunction(const Cx &cx, Function &f, unsigned flags, S
   return u.nodes.add(cx, NodeKind::Decay, u.types.pointerTo(f.type), loc, u.nodes.reference(cx, &f, loc));
 }
 
+NodeId Operators::addressOfFunction(const Cx &cx, Function &f, NodeId set, SourceLoc loc) {
+  const Node n = cx.node(set);
+  const NodeId address = addressOfFunction(cx, f, n.extra, loc, u.overloading.overloadsOf(cx, set).naming);
+  return evaluateObject(cx, n.extra & ImplicitObject ? NodeId::None : n.a, address, loc);
+}
+
 NodeId Operators::functionValue(const Cx &cx, Function &f, NodeId set, SourceLoc loc) {
+  if (cx.node(set).extra & AddressTaken)
+    return addressOfFunction(cx, f, set, loc);
   const Record *const naming = u.overloading.overloadsOf(cx, set).naming;
-  if (const unsigned flags = cx.node(set).extra; flags & AddressTaken)
-    return addressOfFunction(cx, f, flags, loc, naming);
   if (f.is_deleted)
     return cx.fail(loc, "attempt to use a deleted function");
   if (!noteUse(cx, f, loc, naming))
@@ -116,7 +122,12 @@ NodeId Operators::functionValue(const Cx &cx, Function &f, NodeId set, SourceLoc
   u.decls.isNoexcept(f);
   if (f.parent && (!f.is_static_member || f.hasExplicitObject()))
     return cx.fail(loc, "reference to non-static member function must be called");
-  return u.nodes.reference(cx, &f, loc);
+  const Node n = cx.node(set);
+  const NodeId function = u.nodes.reference(cx, &f, loc);
+  if (n.a == NodeId::None || n.extra & ImplicitObject)
+    return function;
+  const NodeId pointer = evaluateObject(cx, n.a, u.nodes.rvalue(cx, function), loc);
+  return cx.node(pointer).is(NodeKind::Comma) ? u.nodes.dereference(cx, pointer, loc) : function;
 }
 
 // Nothing has the name, and it is not called with arguments whose types know it.

@@ -98,6 +98,7 @@ struct Operators : Part {
   // A member as an object, or what it refers to.
   NodeId memberOf(const Cx &cx, NodeId object, const Field &f, SourceLoc loc);
   NodeId accessField(const Cx &cx, NodeId object, const Field &f, SourceLoc loc);
+  NodeId evaluateObject(const Cx &cx, NodeId object, NodeId value, SourceLoc loc);
   NodeId overloadSet(const Cx &cx, const Overloads &o, NodeId object, unsigned flags, SourceLoc loc);
   NodeId memberConstant(const Cx &cx, const Decl &d, SourceLoc loc);
   // What found declarations mean as an expression. `object`: what the member belongs to, or None. The name
@@ -119,7 +120,8 @@ struct Operators : Part {
   void noteBody(const Cx &cx, Function &f);
   // A pointer to the function, or to the member. `flags`: OverloadFlags.
   NodeId addressOfFunction(const Cx &cx, Function &f, unsigned flags, SourceLoc loc, const Record *naming = nullptr);
-  // `set`: an OverloadSet, for which `f` was chosen.
+  // `set`: the OverloadSet of which `f` was chosen. Its object is evaluated, as in take(make().f) with a static f.
+  NodeId addressOfFunction(const Cx &cx, Function &f, NodeId set, SourceLoc loc);
   NodeId functionValue(const Cx &cx, Function &f, NodeId set, SourceLoc loc);
   // The function that an overloaded name must stand for, as nothing says which one is meant. Others stay.
   NodeId resolveName(const Cx &cx, NodeId e);
