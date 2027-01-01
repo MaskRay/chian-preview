@@ -786,10 +786,11 @@ Parser::Found Parser::findInTree(ClassTree &c, const Identifier *id, Want want, 
   return found;
 }
 
-// A defaulted operator<=> of the class or a base declares an operator==, too.
+// A defaulted operator<=> of the class or a base declares an operator==, too. True also if a using-declaration names it.
 bool Parser::hasDefaultedOrder(ClassTree &c) {
   const Symbol *s = findInTree(c, id_spaceship, Want::Any);
-  while (s && !(s->kind == SymbolKind::Function && as<FunctionTree>(s->tree)->is_defaulted))
+  while (s && s->kind != SymbolKind::Using &&
+         !(s->kind == SymbolKind::Function && as<FunctionTree>(s->tree)->is_defaulted))
     s = s->prev;
   return s;
 }

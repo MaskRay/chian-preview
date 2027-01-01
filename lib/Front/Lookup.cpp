@@ -146,6 +146,11 @@ Decl *Lookup::create(const Cx &outer, Symbol &s, const Env *env, DeclScope *scop
         open = u.init.createLocal(own, u.types.get(TypeKind::Dependent), s.name, i->loc);
       }
       found.push_back(open);
+    } else if (QualType of; s.target() && i->tree && i->tree->target->function_kind == FunctionKind::Operator &&
+                            scopeType(cx, *i->tree->target, of) && of && of->isRecord()) {
+      // The parser does not know the implicit members.
+      if (!findMembers(cx, as<Class>(*of->record), s.name, found, i->loc))
+        return nullptr;
     } else if (s.target()) {
       add(cx, s.target(), s.target_class(), found);
       if (i->tree && i->tree->target->function_kind == FunctionKind::Conversion &&

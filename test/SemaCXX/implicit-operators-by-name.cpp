@@ -108,3 +108,48 @@ struct Const {
 void outside() {
   operator=(1); // expected-error {{use of undeclared}}
 }
+
+// A using-declaration names the implicit operators, too.
+namespace using_declarations {
+struct B {
+  int i = 1;
+  constexpr B &operator=(int n) {
+    i = n;
+    return *this;
+  }
+  template <class T> constexpr B &operator=(const T &) {
+    i = -1;
+    return *this;
+  }
+};
+struct D : B {
+  using B::operator=;
+};
+template <class T> struct InTemplate : B {
+  using B::operator=;
+  constexpr InTemplate &set(const B &b) {
+    operator=(b);
+    return *this;
+  }
+};
+constexpr B from(int i) {
+  B b;
+  b = i;
+  return b;
+}
+constexpr int assign(int i) {
+  D d;
+  d = from(i);
+  return d.i;
+}
+static_assert(assign(5) == 5 && InTemplate<int>().set(from(6)).i == 6);
+struct Ordered {
+  int i;
+  auto operator<=>(const Ordered &) const = default;
+};
+struct Import : Ordered {
+  using Ordered::operator<=>;
+  constexpr bool equals(const Import &o) const { return operator==(o); }
+};
+static_assert(Import{{1}}.equals({{1}}) && !Import{{1}}.equals({{2}}));
+} // namespace using_declarations
