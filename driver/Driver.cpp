@@ -707,15 +707,15 @@ int Driver::compileDirectly(const std::string &source, const std::string &bitcod
   return generateCode(arena, m, functions, object, report);
 }
 
-// Counts the reports of LLVM's code generators about functions that they leave
-// to the older path, "<generator>: <function>: <reason>", and prints the rest.
+// Counts the reports of LLVM's -direct-codegen about functions that it leaves to
+// the older path, "direct-codegen: <function>: <reason>", and prints the rest.
 void Driver::reportFallbacks(const std::string &source, const std::string &messages) const {
   lamvil::TreeMap<std::string, unsigned> counts;
   std::ifstream in(messages);
   for (std::string line; std::getline(in, line);) {
     size_t function = line.find(": "), reason = line.find(": ", function + 2);
     std::string generator = line.substr(0, function);
-    if ((generator == "direct-codegen" || generator == "lindwurm") && reason != std::string::npos)
+    if (generator == "direct-codegen" && reason != std::string::npos)
       ++counts[generator + line.substr(reason)];
     else
       fprintf(stderr, "%s\n", line.c_str());

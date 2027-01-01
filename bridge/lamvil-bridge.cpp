@@ -418,11 +418,11 @@ int main(int argc, char **argv) {
     return fail("the optimization level is not 0, 1 or 2");
 
   SmallVector<const char *> llvm_args{argv[0]};
-  std::string generator = options.opt_level < 2 ? "-direct-codegen" : "-x86-lindwurm",
-              report_arg = generator + "-report";
-  llvm_args.push_back(generator.c_str());
-  if (options.report_stats)
-    llvm_args.push_back(report_arg.c_str());
+  if (options.opt_level < 2) {
+    llvm_args.push_back("-direct-codegen");
+    if (options.report_stats)
+      llvm_args.push_back("-direct-codegen-report");
+  }
   StringSaver saver(allocator);
   for (StringRef arg : options.mllvm)
     llvm_args.push_back(saver.save(arg).data());
