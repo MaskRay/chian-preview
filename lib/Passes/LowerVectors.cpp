@@ -1314,16 +1314,27 @@ void LowerVectors::runOnSource(Func &func) {
         return OpId::None;
     return f->operand(v, 0);
   };
-  for (uint32_t i = 0, n = f->numOps(); i != n; ++i) {
-    const OpId op = OpId(i);
-    if ((*f)[op].block == BlockId::None || !isVector(op) || m.types[(*f)[op].type].bits != 128)
-      continue;
-    const OpId half = low_half_of(op);
-    if (half == OpId::None || m.types[(*f)[half].type].bits != 64)
-      continue;
-    if (const OpId v = low_half_of(half); v != OpId::None && (*f)[v].type == (*f)[op].type)
-      f->replaceAllUses(op, v);
-  }
+  auto is_cast = [&](OpId v) { return (*f)[v].opc == Opcode::BitCast && isVector(f->operand(v, 0)); };
+  dt.compute(func);
+  for (BlockId b : dt.rpo)
+    for (OpId op : f->ops(b)) {
+      if (!isVector(op) || m.types[(*f)[op].type].bits != 128)
+        continue;
+      // What `op` has the bits of: another cast's operand, or what was narrowed, perhaps with a cast in between.
+      OpId from = OpId::None;
+      if (is_cast(op)) {
+        from = is_cast(f->operand(op, 0)) ? f->operand(f->operand(op, 0), 0) : OpId::None;
+      } else if (OpId half = low_half_of(op); half != OpId::None && m.types[(*f)[half].type].bits == 64) {
+        while (is_cast(half))
+          half = f->operand(half, 0);
+        from = low_half_of(half);
+      }
+      if (from == OpId::None || m.types[(*f)[from].type].bits != 128)
+        continue;
+      if ((*f)[from].type != (*f)[op].type)
+        from = f->insert(op, Opcode::BitCast, (*f)[op].type, 0, {from});
+      f->replaceAllUses(op, from);
+    }
   f->removeDead(m);
   const uint32_t num_ops = f->numOps();
   is_source = true;

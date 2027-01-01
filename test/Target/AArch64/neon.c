@@ -24,7 +24,7 @@ u16x8 insert_shifted(u16x8 a, u16x8 b) { return (a & 15) | b << 4; }
 // CHECK-NEXT:  ret
 u32x4 rotate8(u32x4 x) { return (u32x4)__builtin_shufflevector((u8x16)x, (u8x16)x, 1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12); }
 // CHECK-LABEL: _rotate16:
-// CHECK:       tbl.16b
+// CHECK-NEXT:  rev32.8h v0, v0
 // CHECK-NEXT:  ret
 u32x4 rotate16(u32x4 x) { return (u32x4)__builtin_shufflevector((u16x8)x, (u16x8)x, 1, 0, 3, 2, 5, 4, 7, 6); }
 // CHECK-LABEL: _zip:
@@ -103,6 +103,50 @@ u32x2 replace_element(u32x2 a, u32x2 b) { return __builtin_shufflevector(a, b, 0
 // CHECK-NEXT:  ret
 typedef long i64x1 __attribute__((vector_size(8)));
 i64x1 only_element(long x) { i64x1 v = {x}; return v + v; }
+// The high half of x[8], ..., x[15], undefined ones, which has elements of another size.
+// CHECK-LABEL: _add_high:
+// CHECK-NEXT:  uaddl2.8h v0, v0, v1
+// CHECK-NEXT:  ret
+typedef unsigned char u8x8 __attribute__((vector_size(8)));
+static u8x8 high_half(u8x16 a) { u64x2 b = (u64x2)a; return (u8x8)__builtin_shufflevector(b, b, 1); }
+u16x8 add_high(u8x16 a, u8x16 b) {
+  return __builtin_convertvector(high_half(a), u16x8) + __builtin_convertvector(high_half(b), u16x8);
+}
+// CHECK-LABEL: _add_wide:
+// CHECK-NEXT:  uaddw.8h v0, v0, v1
+// CHECK-NEXT:  ret
+u16x8 add_wide(u16x8 a, u8x8 b) { return a + __builtin_convertvector(b, u16x8); }
+// CHECK-LABEL: _subtract_wide:
+// CHECK-NEXT:  usubw.8h v0, v0, v1
+// CHECK-NEXT:  ret
+u16x8 subtract_wide(u16x8 a, u8x8 b) { return a - __builtin_convertvector(b, u16x8); }
+// CHECK-LABEL: _subtract_long:
+// CHECK-NEXT:  usubl.2d v0, v0, v1
+// CHECK-NEXT:  ret
+u64x2 subtract_long(u32x2 a, u32x2 b) { return __builtin_convertvector(a, u64x2) - __builtin_convertvector(b, u64x2); }
+// CHECK-LABEL: _subtract_product:
+// CHECK-NEXT:  umlsl.2d v0, v1, v2
+// CHECK-NEXT:  ret
+u64x2 subtract_product(u64x2 c, u32x2 a, u32x2 b) { return c - __builtin_convertvector(a, u64x2) * __builtin_convertvector(b, u64x2); }
+// CHECK-LABEL: _has_bits:
+// CHECK-NEXT:  cmtst.4s v0, v0, v1
+// CHECK-NEXT:  ret
+u32x4 has_bits(u32x4 a, u32x4 b) { return (u32x4)((a & b) != 0); }
+// CHECK-LABEL: _high_zip:
+// CHECK-NEXT:  zip1.8h v0, v0, v1
+// CHECK-NEXT:  dup.2d v0, v0[1]
+// CHECK-NEXT:  ret
+i16x4 high_zip(i16x4 a, i16x4 b) { return __builtin_shufflevector(a, b, 2, 6, 3, 7); }
+// With other elements behind those of ZIP2.
+// CHECK-LABEL: _zip_and_join:
+// CHECK-NEXT:  zip1.2d
+// CHECK:       tbl.16b
+typedef short i16x8 __attribute__((vector_size(16)));
+i16x8 zip_and_join(i16x4 a, i16x4 b) { return __builtin_shufflevector(a, b, 2, 6, 3, 7, 0, 1, 4, 5); }
+// CHECK-LABEL: _high_bytes:
+// CHECK-NEXT:  shrn.8b v0, v0, #{{8|0x8}}
+// CHECK-NEXT:  ret
+u8x8 high_bytes(u16x8 a) { return __builtin_convertvector(a >> 8, u8x8); }
 // XTN
 // CHECK-LABEL: _narrow:
 // CHECK-NEXT:  uzp1.8h v0, v0, v0

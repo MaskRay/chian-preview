@@ -167,9 +167,11 @@ private:
   void selectVectorCast(OpId op);
   // The register of 128 bits that has the vector `v` of 64 bits in its low half,
   // or in the high one if `is_high` is set.
-  bool isHalf(OpId v, bool is_high) const;
+  OpId halfOf(OpId v, bool &is_high) const;
   MReg halfVector(OpId v, bool &is_high);
-  bool selectWideProduct(OpId op, OpId product, OpId sum);
+  bool selectWideProduct(OpId op, OpId product, OpId sum, bool is_sub = false);
+  bool selectWideSum(OpId op);
+  bool isHighHalf(OpId v) const;
 
   void selectIntrinsic(OpId op, const CallInfo &call, std::span<const OpId> args) override;
   void selectMinMax(OpId op, Intrinsic kind, std::span<const OpId> args);

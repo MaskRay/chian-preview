@@ -141,6 +141,7 @@ bool Neon::number(size_t i, __int128 low, __int128 high, unsigned &value) {
 constexpr InstructionInfo instructions[] = {
     {"vabd", 0x0e207400, 0x2ea0d400, Sign},
     {"vabs", 0x0e20b800, 0x0ea0f800, VectorOnly},
+    {"vaddhn", 0x0e204000, 0, 0},
     {"vaesd", 0x4e285800, 0, Tied | Sizeless},
     {"vaese", 0x4e284800, 0, Tied | Sizeless},
     {"vaesimc", 0x4e287800, 0, Sizeless},
@@ -193,6 +194,7 @@ constexpr InstructionInfo instructions[] = {
     {"vqshrn", 0x0f009400, 0, Sign | Right},
     {"vqshrun", 0x2f008400, 0, Right},
     {"vqsub", 0x0e202c00, 0, Sign},
+    {"vraddhn", 0x2e204000, 0, 0},
     {"vrax1", 0xce608c00, 0, Sizeless},
     {"vrbit", 0x2e605800, 0, Sizeless},
     {"vrecpe", 0x0ea1c800, 0x0ea1d800, Sizeless},
@@ -212,9 +214,11 @@ constexpr InstructionInfo instructions[] = {
     {"vrndx", 0, 0x2e219800, VectorOnly},
     {"vrshl", 0x0e205400, 0, Sign},
     {"vrshr", 0x0f002400, 0, Sign | Right},
+    {"vrshrn", 0x0f008c00, 0, Right},
     {"vrsqrte", 0x2ea1c800, 0x2ea1d800, Sizeless},
     {"vrsqrts", 0, 0x0ea0fc00, 0},
     {"vrsra", 0x0f003400, 0, Sign | Tied | Right},
+    {"vrsubhn", 0x2e206000, 0, 0},
     {"vsha1c", 0x5e000000, 0, Tied | Sizeless},
     {"vsha1m", 0x5e002000, 0, Tied | Sizeless},
     {"vsha1p", 0x5e001000, 0, Tied | Sizeless},
@@ -231,6 +235,7 @@ constexpr InstructionInfo instructions[] = {
     {"vshl", 0x0e204400, 0, Sign},
     {"vsqadd", 0x2e203800, 0, Tied},
     {"vsqrt", 0, 0x2ea1f800, VectorOnly},
+    {"vsubhn", 0x0e206000, 0, 0},
     {"vuqadd", 0x0e203800, 0, Tied},
 };
 
@@ -532,38 +537,22 @@ NodeId Neon::make(Builtin id, QualType result) {
     return u.nodes.vectorBinary(cx, NodeKind::Or, with(NodeKind::And, old, all & ~written),
                                 is_left ? with(NodeKind::Shl, moved, n) : shiftRight(moved, n), loc);
   }
-  // The high halves of sums and differences, and of elements that are shifted. The forms with r round.
-  case __builtin_neon_vaddhn_v:
-  case __builtin_neon_vraddhn_v:
-  case __builtin_neon_vsubhn_v:
-  case __builtin_neon_vrsubhn_v:
   case __builtin_neon_vshrn_n_v:
-  case __builtin_neon_vrshrn_n_v: {
-    const bool is_shift = id == __builtin_neon_vshrn_n_v || id == __builtin_neon_vrshrn_n_v;
-    const bool is_sum = id == __builtin_neon_vaddhn_v || id == __builtin_neon_vraddhn_v;
-    n = bits;
-    if (is_shift && !number(1, 1, bits, n))
-      return Bad;
-    const QualType type = u.types.integer(bits / 4, false);
-    NodeId v = vector(args[0], type);
-    if (!is_shift)
-      v = u.nodes.vectorBinary(cx, is_sum ? NodeKind::Add : NodeKind::Sub, v, vector(args[1], type), loc);
-    if (name.find("_vr") != name.npos)
-      v = with(NodeKind::Add, v, 1ull << (n - 1));
-    return converted(with(NodeKind::Shr, v, n), element);
-  }
+    return number(1, 1, bits, n)
+               ? converted(with(NodeKind::Shr, vector(args[0], u.types.integer(bits / 4, false)), n), element)
+               : Bad;
   case __builtin_neon_vaddd_s64:
   case __builtin_neon_vaddd_u64:
   case __builtin_neon_vsubd_s64:
   case __builtin_neon_vsubd_u64: {
     const bool is_sum = id == __builtin_neon_vaddd_s64 || id == __builtin_neon_vaddd_u64;
     const QualType type = u.types.integer(8, false);
-    return u.nodes.vectorBinary(cx, is_sum ? NodeKind::Add : NodeKind::Sub, vector(args[0], type),
-                                vector(args[1], type), loc);
+    return u.nodes.binary(cx, is_sum ? NodeKind::Add : NodeKind::Sub, u.nodes.cast(cx, args[0], type),
+                          u.nodes.cast(cx, args[1], type), loc);
   }
   case __builtin_neon_vnegd_s64: {
-    const QualType type = u.types.vectorOf(u.types.integer(8, false), 1);
-    return u.nodes.vectorBinary(cx, NodeKind::Sub, zero(type), vector(args[0], type.element()), loc);
+    const QualType type = u.types.integer(8, false);
+    return u.nodes.binary(cx, NodeKind::Sub, u.nodes.constant(cx, 0, type, loc), u.nodes.cast(cx, args[0], type), loc);
   }
   // Sums of polynomials.
   case __builtin_neon_vadd_v:
@@ -601,7 +590,9 @@ NodeId Neon::make(Builtin id, QualType result) {
       return a;
     if (id == __builtin_neon_vmull_v)
       return u.nodes.vectorBinary(cx, NodeKind::Mul, a, converted(vector(args[1], narrow), element), loc);
-    return number(1, 0, bits / 2, n) ? with(NodeKind::Shl, a, n) : Bad;
+    if (!number(1, 0, bits / 2, n))
+      return Bad;
+    return n ? with(NodeKind::Shl, a, n) : a;
   }
   case __builtin_neon_vtst_v:
   case __builtin_neon_vtstq_v:

@@ -128,8 +128,13 @@ void AArch64InstructionSelector::selectVectorShift(OpId op) {
        {definition(result(op)), use(x), use(count)});
 }
 
-// Selects `product` of two extended halves of vectors, and adds it to `sum` unless that is None.
-bool AArch64InstructionSelector::selectWideProduct(OpId op, OpId product, OpId sum) {
+bool AArch64InstructionSelector::isHighHalf(OpId v) const {
+  bool is_high = false;
+  return halfOf(v, is_high) != OpId::None && is_high;
+}
+
+// Selects `product` of two extended halves of vectors, and adds it to or subtracts it from `sum` unless that is None.
+bool AArch64InstructionSelector::selectWideProduct(OpId op, OpId product, OpId sum, bool is_sub) {
   const OpId l = f->operand(product, 0), r = f->operand(product, 1);
   const Opcode opc = (*f)[l].opc;
   if ((opc != Opcode::SExt && opc != Opcode::ZExt) || !folds(l, opc) || !folds(r, opc))
@@ -137,7 +142,7 @@ bool AArch64InstructionSelector::selectWideProduct(OpId op, OpId product, OpId s
   const OpId a = f->operand(l, 0), b = f->operand(r, 0);
   const unsigned size = elementSize(a);
   if ((*f)[a].type != (*f)[b].type || 2 * size != elementSize(op) || m.types[(*f)[a].type].bits != 64 ||
-      isHalf(a, true) != isHalf(b, true))
+      isHighHalf(a) != isHighHalf(b))
     return false;
   const bool is_signed = opc == Opcode::SExt;
   bool is_high;
@@ -146,8 +151,39 @@ bool AArch64InstructionSelector::selectWideProduct(OpId op, OpId product, OpId s
   if (sum == OpId::None)
     emit(at(is_signed ? MOpcode::SMULLv8i8 : MOpcode::UMULLv8i8, n), {definition(result(op)), use(x), use(y)});
   else
-    emit(at(is_signed ? MOpcode::SMLALv8i8 : MOpcode::UMLALv8i8, n),
+    emit(at(is_sub      ? is_signed ? MOpcode::SMLSLv8i8 : MOpcode::UMLSLv8i8
+            : is_signed ? MOpcode::SMLALv8i8
+                        : MOpcode::UMLALv8i8,
+            n),
          {definition(result(op)), use(reg(sum)), use(x), use(y)});
+  return true;
+}
+
+// Selects a sum or difference whose second operand, or both, are extended halves of vectors.
+bool AArch64InstructionSelector::selectWideSum(OpId op) {
+  const bool is_sub = (*f)[op].opc == Opcode::Sub;
+  auto is_extended = [&](OpId v) {
+    return (folds(v, Opcode::SExt) || folds(v, Opcode::ZExt)) &&
+           m.types[(*f)[f->operand(v, 0)].type].kind == TypeKind::Vector &&
+           m.types[(*f)[f->operand(v, 0)].type].bits == 64 && 2 * elementSize(f->operand(v, 0)) == elementSize(op);
+  };
+  OpId l = f->operand(op, 0), r = f->operand(op, 1);
+  if (!is_sub && !is_extended(r))
+    std::swap(l, r);
+  if (!is_extended(r))
+    return false;
+  const OpId b = f->operand(r, 0);
+  const Opcode opc = (*f)[r].opc;
+  const bool is_long = is_extended(l) && (*f)[l].opc == opc && isHighHalf(f->operand(l, 0)) == isHighHalf(b);
+  const unsigned kind = 2 * is_sub + (opc == Opcode::ZExt);
+  static constexpr MOpcode long_ones[] = {MOpcode::SADDLv8i8, MOpcode::UADDLv8i8, MOpcode::SSUBLv8i8,
+                                          MOpcode::USUBLv8i8};
+  static constexpr MOpcode wide_ones[] = {MOpcode::SADDWv8i8, MOpcode::UADDWv8i8, MOpcode::SSUBWv8i8,
+                                          MOpcode::USUBWv8i8};
+  bool is_high;
+  const MReg x = is_long ? halfVector(f->operand(l, 0), is_high) : reg(l), y = halfVector(b, is_high);
+  emit(at((is_long ? long_ones : wide_ones)[kind], 2 * log2Of(elementSize(b)) + is_high),
+       {definition(result(op)), use(x), use(y)});
   return true;
 }
 
@@ -192,6 +228,8 @@ void AArch64InstructionSelector::selectVectorBinary(OpId op) {
         if (!is_double)
           return accumulate(MOpcode::MLAv16i8, sum, v);
       }
+    if (selectWideSum(op))
+      return;
     for (OpId v : {r, l})
       for (Opcode shift : {Opcode::AShr, Opcode::LShr})
         if (std::optional<uint64_t> by; folds(v, shift) && (by = splatInt(f->operand(v, 1))) && *by && *by < 8 * size)
@@ -200,8 +238,12 @@ void AArch64InstructionSelector::selectVectorBinary(OpId op) {
                        imm((16 * size - *by) << 16)});
     return selectPacked(op, at(MOpcode::ADDv16i8, n), l, r);
   case Opcode::Sub:
+    if (folds(r, Opcode::Mul) && selectWideProduct(op, r, l, /*is_sub=*/true))
+      return;
     if (!is_double && folds(r, Opcode::Mul))
       return accumulate(MOpcode::MLSv16i8, l, r);
+    if (selectWideSum(op))
+      return;
     if (splatInt(l) == 0)
       return emit(at(MOpcode::NEGv16i8, n), {definition(result(op)), use(reg(r))});
     return selectPacked(op, at(MOpcode::SUBv16i8, n), l, r);
@@ -215,6 +257,15 @@ void AArch64InstructionSelector::selectVectorBinary(OpId op) {
       return selectPacked(op, opc == Opcode::And ? MOpcode::BICv : MOpcode::ORNv, l, f->operand(r, 0));
     return selectPacked(op, opc == Opcode::And ? MOpcode::ANDv : MOpcode::ORRv, l, r);
   case Opcode::Xor:
+    // ~(x == 0) => x & x, where a bit is set.
+    if (is_not(op) && folds(l, Opcode::SExt))
+      if (const OpId cmp = f->operand(l, 0); (*f)[cmp].opc == Opcode::ICmp && getPred((*f)[cmp]) == Pred::EQ &&
+                                             isVector128(f->operand(cmp, 0)) && splatInt(f->operand(cmp, 1)) == 0) {
+        const OpId x = f->operand(cmp, 0);
+        const bool is_and = folds(x, Opcode::And);
+        return selectPacked(op, at(MOpcode::CMTSTv16i8, n), is_and ? f->operand(x, 0) : x,
+                            is_and ? f->operand(x, 1) : x);
+      }
     if (is_not(op))
       return emit(MOpcode::NOTv, {definition(result(op)), use(reg(l))});
     return selectPacked(op, MOpcode::EORv, l, r);
@@ -306,23 +357,40 @@ void AArch64InstructionSelector::selectVectorMinMax(OpId op) {
 // Elements
 //===----------------------------------------------------------------------===//
 
-// Whether `v`, a vector of 64 bits, is the low or high half of a vector.
-bool AArch64InstructionSelector::isHalf(OpId v, bool is_high) const {
+// The vector of which `v`, a vector of 64 bits, is the low or high half, or None.
+OpId AArch64InstructionSelector::halfOf(OpId v, bool &is_high) const {
   if (!folds(v, Opcode::ShuffleVector) || !isVector128(f->operand(v, 0)))
-    return false;
-  const std::span<const uint32_t> mask = f->words(v);
-  for (uint32_t i = 0; i != mask.size(); ++i)
-    if (mask[i] != i + mask.size() * is_high)
-      return false;
-  return true;
+    return OpId::None;
+  uint32_t n = f->words(v).size();
+  auto takes_half = [&](OpId shuffle, uint32_t first) {
+    const std::span<const uint32_t> mask = f->words(shuffle);
+    for (uint32_t i = 0; i != n; ++i)
+      if (mask[i] != first + i)
+        return false;
+    return true;
+  };
+  const OpId from = f->operand(v, 0);
+  is_high = takes_half(v, n);
+  if (is_high)
+    return from;
+  if (!takes_half(v, 0))
+    return OpId::None;
+  // The low half of <x[2], x[3], undef, undef>, also if x has elements of another size there.
+  OpId high = from;
+  while (folds(high, Opcode::BitCast) && isVector128(f->operand(high, 0)))
+    high = f->operand(high, 0);
+  if (!folds(high, Opcode::ShuffleVector) || !isVector128(f->operand(high, 0)))
+    return from;
+  n = f->words(high).size() / 2;
+  is_high = takes_half(high, n);
+  return is_high ? f->operand(high, 0) : from;
 }
 
 // The register of which `v` is the low or high half.
 MReg AArch64InstructionSelector::halfVector(OpId v, bool &is_high) {
-  is_high = isHalf(v, true);
-  if (is_high || isHalf(v, false))
-    return reg(f->operand(v, 0));
-  return vectorReg(v);
+  is_high = false;
+  const OpId from = halfOf(v, is_high);
+  return from == OpId::None ? vectorReg(v) : reg(from);
 }
 
 void AArch64InstructionSelector::selectShuffle(OpId op) {
@@ -411,6 +479,14 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
       {MOpcode::TRN1v16i8, [](uint32_t i, uint32_t n) { return i / 2 * 2 + i % 2 * n; }},
       {MOpcode::TRN2v16i8, [](uint32_t i, uint32_t n) { return i / 2 * 2 + 1 + i % 2 * n; }},
   };
+  // The low halves of x[i] >> by, where x has elements of twice the size.
+  if (a == b && size < 8 && folds(a, Opcode::BitCast) && takes([](uint32_t i) { return 2 * i; }) &&
+      std::all_of(mask.begin() + n / 2, mask.end(), [](uint32_t i) { return i == ~0u; }))
+    if (const OpId shifted = f->operand(a, 0); isVector128(shifted) && elementSize(shifted) == 2 * size &&
+                                               (folds(shifted, Opcode::LShr) || folds(shifted, Opcode::AShr)))
+      if (const std::optional<uint64_t> by = splatInt(f->operand(shifted, 1)); by && *by && *by <= 8 * size)
+        return emit(MOpcode::SHRNv,
+                    {definition(result(op)), use(reg(f->operand(shifted, 0))), imm((16 * size - *by) << 16)});
   for (const Pattern &p : patterns)
     if (takes([&](uint32_t i) { return p.index(i, n); }))
       return selectPacked(op, at(p.opc, log2), a, b);
@@ -428,6 +504,11 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
       const MReg x = make(c, at(MOpcode::REV64v16i8, log2), {use(reg(a))});
       return is_all ? rotate(x, x, half) : copy(result(op), use(x));
     }
+    // Within each 4 or 2 bytes.
+    if (size < 4 && takes([&](uint32_t i) { return i ^ (4 / size - 1); }))
+      return emit(at(MOpcode::REV32v16i8, log2), {definition(result(op)), use(reg(a))});
+    if (size == 1 && takes([](uint32_t i) { return i ^ 1; }))
+      return emit(MOpcode::REV16v16i8, {definition(result(op)), use(reg(a))});
   }
   // All but one element stay where they are.
   for (const OpId base : {a, b})

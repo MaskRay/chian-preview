@@ -117,6 +117,21 @@ OpId FunctionLowering::shuffle(OpId a, OpId b, QualType from, QualType to,
         if (const uint32_t j = index(first + i); j != ~0u)
           mask[i] = j < count ? j : size + j - count;
       OpId x = vectorPart(a, from, 0), y = vectorPart(b, from, 0);
+      // ZIP2 of two vectors of 8 bytes is the high half of ZIP1.
+      const uint32_t half = count / 2;
+      bool is_zip2 = count != size && half;
+      for (uint32_t i = 0; i != size; ++i)
+        is_zip2 &= mask[i] == (i < count ? half + i / 2 + i % 2 * size : ~0u);
+      if (is_zip2) {
+        SmallVector<uint32_t, 16> zip1, high;
+        for (uint32_t i = 0; i != size; ++i) {
+          zip1.push_back(i / 2 + i % 2 * size);
+          high.push_back(i < count ? count + i : ~0u);
+        }
+        x = append(Opcode::ShuffleVector, *part, size, {x, y}, f.addWords(zip1));
+        return append(Opcode::ShuffleVector, *part, size, {x, f.getConst(Opcode::ConstPoison, *part, 0)},
+                      f.addWords(high));
+      }
       // Two vectors of 8 bytes are one of 16, unless ZIP1, TRN1 or TRN2 takes elements from both or INS replaces some.
       const bool is_in_pairs = mask[0] < 2 && mask[1] == size + mask[0];
       bool has_second = false, is_replaced = true;
@@ -861,7 +876,8 @@ OpId FunctionLowering::builtin(const Node &n) {
         std::vector<uint32_t> mask(2 * n.type->count, ~0u);
         for (uint32_t i = 0; i != n.type->count; ++i)
           mask[i] = 2 * i;
-        return append(Opcode::ShuffleVector, part, mask.size(), {x, x}, f.addWords(mask));
+        return append(Opcode::ShuffleVector, part, mask.size(), {x, f.getConst(Opcode::ConstPoison, part, 0)},
+                      f.addWords(mask));
       });
     return makeVector(n.type, [&](uint64_t i) {
       return cast(vectorElement(v, type_of(0), i), type_of(0).element(), n.type.element());
