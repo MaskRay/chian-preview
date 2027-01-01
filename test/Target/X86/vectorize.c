@@ -162,6 +162,13 @@ int main() {
   }
   printf("overlap %lx\n", hash);
 }
+// "null" is only valid for pointers.
+// CHECK-LABEL: define {{.*}}@clear(
+// CHECK: store [16 x i8] zeroinitializer, ptr
+void clear(char *p) {
+  for (int i = 0; i != 16; ++i)
+    p[i] = 0;
+}
 // CHECK-LABEL: define {{.*}}@add_i32(
 // CHECK: load <4 x i32>
 // CHECK-LABEL: define {{.*}}@counted(

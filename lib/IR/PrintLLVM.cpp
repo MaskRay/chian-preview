@@ -159,7 +159,7 @@ std::string Printer::value(const Func &f, OpId op) const {
   case Opcode::ConstFP:
     return number(f.constBits(op), def.type);
   case Opcode::ConstNull:
-    return m.types[def.type].kind == TypeKind::Vector ? "zeroinitializer" : "null";
+    return m.types[def.type].kind == TypeKind::Ptr ? "null" : "zeroinitializer";
   case Opcode::ConstSplat:
     return "splat (" + str(m.types[def.type].element) + " " + number(f.constBits(op), m.types[def.type].element) + ")";
   case Opcode::ConstUndef:
