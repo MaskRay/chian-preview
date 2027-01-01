@@ -524,6 +524,15 @@ void Unit::finish() {
       has_changed = false;
     } else {
       emission.findDynamicInitializers(num_examined);
+      // The order of the variables is that of their symbols in the object file and of their initializers. One whose
+      // declaration nothing looked at before its first use was defined there, and takes its place in the source. Those
+      // of templates are unordered and keep their order behind the others.
+      auto place = [](const Entity *e) {
+        const auto *v = e->kind == DeclKind::Variable ? &as<Var>(*e) : nullptr;
+        return v && v->definition && !isOfTemplate(*v) ? v->definition : UINT32_MAX;
+      };
+      if (!std::ranges::is_sorted(unit.definitions, {}, place))
+        std::ranges::stable_sort(unit.definitions, {}, place);
       has_changed = client.defineVariables(unit);
     }
     // What was used may use more.

@@ -10,7 +10,7 @@ template <class T> int special = 1; template <class T> struct Special { static i
 template <> inline int special<long> = g(14); template <> inline T special<T>{"special"}; template <class U> int special<U *> = 2; template <> inline int special<char *> = g(15); template <> inline int Special<int>::member = g(16); template <> template <> inline int Special<int>::of<int> = g(17);
 struct Z { int i = 5; Z() { printf("Z "); } }; struct Y { struct X { static inline Z z; }; static inline Z z, many[2]; static inline int zero; }; // No initializer, but a constructor.
 T last __attribute__((init_priority(300))) = T("priority 300"); T before __attribute__((init_priority(200))) = T("priority 200");
-T first("first"); int number = g(1); static int unused = g(2); static const int constant = g(3); T many[3] = {"a", T("b"), "c"}; int known = 5, *pointer = &known; const int &ref = known; int copied = known + number;
+T first("first"); template <> int Special<short>::member = g(18); int number = g(1); static int unused = g(2); static const int constant = g(3); T many[3] = {"a", T("b"), "c"}; int known = 5, *pointer = &known; const int &ref = known; int copied = known + number;
 const T &kept = T("kept"); static const T &internal = T("internal"); const int &small = 7; const long &converted = known; T &&moved = T("moved"); struct Pair { const T &a, &b; }; const char *text = &"text"[g(0)]; Pair pair = {T("one"), T("two")}; static Pair two[2] = {{first, T("three")}, {T("four"), first}};
 struct Plain { int i; ~Plain() { printf("~Plain%d ", i); } }; Plain plain = {4}; static Plain hidden[2] = {{1}, {2}};
 namespace n { T outer("outer"); namespace { T unnamed("unnamed"); } }

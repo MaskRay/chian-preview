@@ -131,8 +131,8 @@ int main() {
   auto same = [](int x) { return x; };
   return !(lib::twice(b.get()) + lib::count(lib::Green) + lib::shared + b.as<long>() + lib::Box::zero() + b.later() +
                late.n + same(half(u.get())) + lib::Virtual().f() + lib::num_runs +
-               lib::Overloaded::map(0) + holds.a + late::all() + late::Outer<int>::Member().n ==
-           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3 + 7 + 4 + 66 + 8);
+               lib::Overloaded::map(0) + holds.a + late::all() + late::Outer<int>::Member().n + late::twice_of(5) ==
+           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3 + 7 + 4 + 66 + 8 + 10);
 }
 lib::Converts::operator Int() const { return n; }
 lib::Destroyed::~Destroyed() {}
@@ -181,4 +181,7 @@ template <class T> struct Outer { struct Member; };
 template <class T> struct Outer<T>::Member final { int n = 8; };
 static constexpr struct Doubles final { constexpr int operator()(int i) const { return 2 * i; } } doubles{};
 static_assert(doubles(5) == 10);
+// Made when main looks it up, and still in front of lib::shared, as in the source.
+struct Twice { int operator()(int i) const { return 2 * i; } };
+inline constexpr Twice twice_of{};
 }
