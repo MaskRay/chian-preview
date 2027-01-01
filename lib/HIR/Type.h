@@ -177,10 +177,10 @@ struct TemplateArg {
 };
 uint64_t hashOf(std::span<const TemplateArg> args);
 
-// Of a vector: attribute neon_vector_type, neon_polyvector_type.
 // Of the attributes preserve_none and ms_abi.
 enum class CallConv : uint8_t { Default, PreserveNone, MS };
 std::string_view nameOf(CallConv convention);
+// Of a vector: attribute neon_vector_type, neon_polyvector_type.
 enum class NeonKind : uint8_t { None, Vector, Poly };
 
 struct Type {
