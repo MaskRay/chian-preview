@@ -663,7 +663,9 @@ void Mangler::unqualifiedName(const Decl &d) {
         out += 'E';
         return;
       }
-      type((f.instance && f.instance->from ? f.instance->from->function->type : f.type).element());
+      type(f.instance && f.instance->from ? f.instance->from->function->type.element()
+           : f.rare->written_result       ? f.rare->written_result
+                                          : f.type.element());
       return addTags(f.attrs.rare->abi_tags);
     case FunctionKind::Operator:
       operatorName(f);

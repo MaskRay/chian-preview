@@ -194,11 +194,16 @@ inline auto f6 = [](auto x) -> With<decltype(x)> decltype(auto) { return x; };
 template <class T> struct Member {
   Any auto plain() { return 1; }
   template <class U> With<T> auto g(U) { return 1; }
+  operator Any auto() const { return 1; }
+  operator auto *() const { return ""; }
+  operator decltype(auto)() { return 2u; }
 };
 int test() {
   int i = 1;
   Member<char> m;
-  return f1(1) + f5(2) + f6(3) + f2(&i) + f3(1) + !f4(1, 'c') + m.plain() + m.g(1);
+  const Member<char> &c = m;
+  const char *text = c;
+  return f1(1) + f5(2) + f6(3) + f2(&i) + f3(1) + !f4(1, 'c') + m.plain() + m.g(1) + int(c) + unsigned(m) + !text;
 }
 } // namespace placeholders
 int main() {

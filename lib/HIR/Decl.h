@@ -536,6 +536,8 @@ struct Function : Entity {
     Function *lambda_link = nullptr;
     // The constructor of a base that it stands for.
     Function *inherited = nullptr;
+    // A conversion function to auto: that type, by which it is named. Set when the result is deduced.
+    QualType written_result = {};
     // The class that declares it as a friend, if a constraint makes it another function for each instance of that.
     const Record *friend_of = nullptr;
     // A virtual destructor: what frees the object after it, and its DeleteFlags.

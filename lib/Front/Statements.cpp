@@ -1613,9 +1613,11 @@ NodeId Statements::returnValue(const Cx &cx, NodeId e, SourceLoc loc) {
     }
     if (!type)
       return Bad;
-    if (is_first)
+    if (is_first) {
+      if (f.function_kind == FunctionKind::Conversion)
+        f.ownRare(u.arena).written_result = state.result_pattern;
       u.classes.setResultType(f, type);
-    else if (!u.overloading.isSame(f.type.element(), type->isRecord() ? type : type.unqualified()))
+    } else if (!u.overloading.isSame(f.type.element(), type->isRecord() ? type : type.unqualified()))
       return cx.fail(loc, "'auto' in return type deduced as '" + u.print(type) + "' here but deduced as '" +
                               u.print(f.type.element()) + "' in earlier return statement");
   }
