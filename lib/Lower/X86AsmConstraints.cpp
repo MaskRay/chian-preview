@@ -46,7 +46,7 @@ std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, Q
   };
   if (value)
     value = extendImmediate(*value, size);
-  std::optional<Operand> memory;
+  std::optional<Operand> memory, constant;
   for (;;) {
     const size_t end = constraint.find(',');
     bool is_free = false;
@@ -62,11 +62,13 @@ std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, Q
       is_free |= std::string_view("rqRlgX").find(c) != std::string_view::npos;
       if (std::string_view("moVgX").find(c) != std::string_view::npos)
         memory = {.kind = Operand::Memory};
+      if ((c == 'i' || c == 'n') && is_general)
+        constant = {.kind = Operand::Constant};
     }
     if (is_free && is_general)
       return in_register(Operand::General);
     if (end == constraint.npos)
-      return memory;
+      return memory ? memory : constant;
     constraint.remove_prefix(end + 1);
   }
 }

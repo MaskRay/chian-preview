@@ -27,7 +27,7 @@ std::optional<InlineAsm::Operand> asmOperandOfAArch64(std::string_view constrain
     value = extendImmediate(*value, size);
   const bool is_value = !type->isAggregate() && !type->isComplex();
   const bool is_general = is_value && size <= 8, is_vector = is_value && size >= 4 && size <= 16;
-  std::optional<Operand> memory;
+  std::optional<Operand> memory, constant;
   for (;;) {
     const size_t end = constraint.find(',');
     const std::string_view letters = constraint.substr(0, end);
@@ -41,9 +41,11 @@ std::optional<InlineAsm::Operand> asmOperandOfAArch64(std::string_view constrain
       }
       if (std::string_view("moVQgX").find(c) != std::string_view::npos)
         memory = {.kind = Operand::Memory};
+      if ((c == 'i' || c == 'n') && is_general)
+        constant = {.kind = Operand::Constant};
     }
     if (end == constraint.npos)
-      return memory;
+      return memory ? memory : constant;
     constraint.remove_prefix(end + 1);
   }
 }

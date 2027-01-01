@@ -629,6 +629,12 @@ void FunctionLowering::assembly(const AsmStatement &s) {
       a.operands.push_back(*kind);
       continue;
     }
+    // static inline __attribute__((always_inline)) void f(int i) { asm("# %0" : : "i"(i)); }
+    if (kind->kind == Operand::Constant) {
+      a.operands.push_back({.kind = Operand::Constant, .size = uint32_t(sizeOf(type)), .value = int64_t(args.size())});
+      args.push_back(scalar(i.value));
+      continue;
+    }
     kind->is_read = true;
     if (kind->kind == Operand::Memory && (n.isLValue() || n.is(NodeKind::Load))) {
       add_memory(lvalue(n.isLValue() ? i.value : n.a));

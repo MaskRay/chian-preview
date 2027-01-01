@@ -412,6 +412,8 @@ struct InlineAsm {
       Fixed,
       Memory,
       Immediate,
+      // Argument `value` of the call, a constant after inlining.
+      Constant,
       // In the register of operand `value`.
       Tied,
       // The condition `name` after the text.

@@ -13,6 +13,31 @@
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".data; .p2align 2,1"' %s -o %t.o 2>&1 | grep "alignment"
 // RUN: lamvil -w -fno-clang -emit-llvm -DFILE_SCOPE='".byte 1"' %s -o - | grep 'module asm ".byte 1"'
 // RUN: echo 'void f(int *p) { asm volatile("" : : "r"(p) : "memory"); }' | lamvil -fno-clang -O2 -emit-llvm -S -xc - -o %t.ll && clang -c %t.ll -o /dev/null
+// An operand that is a constant after inlining. Each copy has its own.
+// RUN: lamvil -w -fno-clang -O2 -emit-llvm -S -DCONSTANTS %s -o - | grep -o 'asm sideeffect "[#].*' | FileCheck %s
+#ifdef CONSTANTS
+struct Key {
+  int a, b;
+} key;
+#define INLINE static inline __attribute__((always_inline))
+INLINE void branch(struct Key *const k, const _Bool b) { asm volatile("# branch %c0 %c1" : : "i"(k), "n"(b)); }
+INLINE void either(int *p, int n) {
+  if (__builtin_constant_p(n))
+    asm volatile("# constant %1, %0" : "+m"(*p) : "i"(n));
+  else
+    asm volatile("# register %1, %0" : "+m"(*p) : "ri"(n));
+}
+void constants(int *p, int n) {
+  // CHECK: # branch %c0 %c1", {{.*}}, ptr @key, i1 1)
+  branch(&key, 1);
+  // CHECK-NEXT: # branch %c0 %c1", {{.*}}, ptr getelementptr (i8, ptr @key, i64 4), i1 0)
+  branch((struct Key *)&key.b, 0);
+  // CHECK-NEXT: # constant %1, %0", {{.*}}, i32 9)
+  either(p, 9);
+  // CHECK-NEXT: # register %1, %0", "{{[^"]*}}"(ptr %{{[^,]*}})
+  either(p, n);
+}
+#else
 #ifdef FILE_SCOPE
 asm(FILE_SCOPE);
 #endif
@@ -179,3 +204,4 @@ int main(void) {
   const int after = jumps(1, &x), at_five = jumps(3, &x), above = jumps(5, &x);
   printf("%d %d %d %d\n", after, at_five, above, x);
 }
+#endif
