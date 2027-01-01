@@ -37,6 +37,12 @@ static_assert(is_plain<&addressed<int>> == 1);
 char only(int);
 long only(char n) ENABLE(n);
 static_assert(__is_same(decltype(&only), char (*)(int)));
+// An argument that is no constant may allocate before that shows, which leaves nothing behind.
+constexpr bool allocates(const int &v) { int *p = new int(1); const bool equal = *p == v; delete p; return equal; }
+char constant_or_not(bool b) ENABLE(__builtin_constant_p(b));
+long constant_or_not(bool b) ENABLE(!__builtin_constant_p(b));
+int source() { return 1; }
+void pass_one() { const int n = source(); static_assert(sizeof(constant_or_not(allocates(n))) == sizeof(long)); }
 
 // Attributes before a deduction guide, with a common prefix, and between the parameters and noexcept.
 template <class T> struct Box {

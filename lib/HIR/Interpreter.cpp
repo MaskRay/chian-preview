@@ -827,11 +827,16 @@ bool Interpreter::passArguments(const Node &n, uint32_t first, uint32_t count, b
     ConstantObject *o = create(ConstantObject::Variable, type->isVoid() ? 0 : sizeOf(type));
     if (const uint32_t param = is_reversed ? 1 - i : i; param < f.type->params.size())
       o->type = f.type->params[param];
+    const size_t num_cleanups = frame->cleanups.size();
+    const uint32_t num_allocated = num_heap;
     if (is_in_place || !initialize({o, 0}, a)) {
       // The condition of enable_if may not need this parameter.
       if (!f.is_condition)
         return false;
       std::fill_n(o->is_set, o->size, 0), o->relocations.clear();
+      // What the argument had made and allocated until then goes with it.
+      frame->cleanups.resize(num_cleanups);
+      num_heap = num_allocated;
     }
     out.push_back(o);
   }
