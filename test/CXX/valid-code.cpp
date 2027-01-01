@@ -1909,7 +1909,24 @@ int t() {
 }
 }
 
+namespace pure_functions_with_bodies {
+template <class T> struct S {
+  virtual int f() = 0;
+  int g() { return f(); }
+};
+template <class T> int S<T>::f() { return T::nothing(); }
+struct D : S<int> {
+  int f() override { return 2; }
+};
+int t() {
+  D d;
+  S<int> &s = d;
+  return s.f() * 100 + (s.*&S<int>::f)() * 10 + s.g();
+}
+}
+
 int main() {
+  CHECK(pure_functions_with_bodies::t() == 222);
   CHECK(moved_by_templates::t() == 225);
   CHECK(constructors_inherited_twice::t() == 34);
   CHECK(conditions_of_noexcept_functions::t(true) == 12 && conditions_of_noexcept_functions::t(false) == 21);

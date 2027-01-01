@@ -406,9 +406,9 @@ bool Classes::initializeMembers(const Cx &cx, Fn &f, std::span<const MemberInitT
     if (!b.is_virtual && !add_or_go_on(*b.record, OfBase))
       return false;
   if (r.is_dynamic) {
-    // The tables need them.
+    // The tables need them, but have __cxa_pure_virtual for pure ones.
     for (const Function *v : r.virtual_functions)
-      if (v->parent == &r)
+      if (v->parent == &r && !v->is_pure)
         u.operators.noteBody(cx, const_cast<Function &>(*v));
     out.push_back(statement(cx, NodeKind::SetVPtrs, loc, thisObject(cx, loc)));
   }

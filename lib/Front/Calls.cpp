@@ -80,7 +80,9 @@ bool Operators::noteUse(const Cx &cx, Function &f, SourceLoc loc, const Record *
   if (!cx.is_unevaluated) {
     if (f.inherited() && !u.classes.checkInherited(cx, f, loc))
       return false;
-    noteBody(cx, fn);
+    // [basic.def.odr]: only a qualified call uses the body of a pure virtual function.
+    if (!f.is_pure)
+      noteBody(cx, fn);
     // The lowering wants to know.
     u.decls.isNoexcept(f);
   }
@@ -208,6 +210,8 @@ NodeId Operators::buildCall(const Cx &cx, Function &f, NodeId object, std::span<
   if (!noteUse(cx, f, loc, naming, whole) || (of && of != naming && !f.is_static_member &&
                                               isDerivedFrom(*of, *naming) && !checkBaseAccess(cx, *of, *naming, loc)))
     return Bad;
+  if (f.is_pure && is_qualified)
+    noteBody(cx, f);
   if (object != NodeId::None && f.hasExplicitObject())
     return callMember(cx, f, object, args, loc);
   SmallVector<NodeId> converted;
