@@ -212,8 +212,10 @@ bool Lowering::classifyRecord(QualType t, uint64_t offset, uint8_t classes[3]) c
       if (!f->is_bit_field) {
         if (f->type->isArray() && f->type->is_unbounded)
           return false;
-        // Fields of packed records can be anywhere.
-        if ((offset + f->offset) & (alignOf(f->type) - 1) || !classifyRecord(f->type, offset + f->offset, own))
+        // Fields of packed records can be anywhere. The alignment of a typedef does not count:
+        //   typedef long L __attribute__((aligned(1))); struct __attribute__((packed)) { char c; L l; };
+        if ((offset + f->offset) & (alignOf(f->type->canonical) - 1) ||
+            !classifyRecord(f->type, offset + f->offset, own))
           return false;
       } else if (f->name) {
         for (uint64_t bit : {8 * offset + f->bit_offset, 8 * offset + f->bit_offset + f->bit_width - 1})
