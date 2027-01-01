@@ -540,7 +540,7 @@ static QualType classOfGuide(Unit &u, const Cx &outer, Tmpl &t, QualType pattern
       return {};
   } else {
     Deducer d(u, cx, guide.params);
-    d.num_class_params = t.params.size();
+    d.num_class_params = t.params.size(), d.is_aggregate = guide.is_aggregate_guide;
     if (!d.matchCall(*guide.function, args) || !u.deduction.fitsPlainParams(cx, *guide.function, args))
       return {};
     const ArgList all = d.found(0, t.params.size());

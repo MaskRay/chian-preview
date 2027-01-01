@@ -21,6 +21,9 @@ public:
   };
   TemplateParams params;
   SmallVector<Slot, 4> slots;
+  // For the guide of an aggregate: packs at the end can have more elements than are left, if other values have them.
+  //   template <class... T> struct S : A<T...>, T... {}; S s = {A<X, Y>(), X()};
+  bool is_aggregate = false;
   // The element of the packs in the expansion that is matched, or -1.
   int64_t element = -1;
   // Of the class in front of those of its constructor.

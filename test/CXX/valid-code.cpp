@@ -1940,6 +1940,54 @@ int t() {
 }
 }
 
+// The arguments of constraints are the same if they are after the conversion to the type of the parameter.
+namespace arguments_of_constraints {
+template <class T, int N>
+concept Sized = sizeof(T) == N;
+template <class T> struct A {
+  template <Sized<sizeof(T)> U> int f(U) { return 1; }
+};
+constexpr int n = 4;
+template <> template <Sized<n> U> int A<int>::f(U) { return 2; }
+template <Sized<n> U> int g(U);
+template <Sized<4> U> int g(U) { return 3; }
+template <Sized<sizeof(int)> U> struct S;
+template <Sized<4> U> struct S {
+  int i = 4;
+};
+int t() { return A<int>().f(1) * 1000 + A<long>().f(1l) * 100 + g(1) * 10 + S<int>().i; }
+}
+
+// A qualified name in parentheses is a value behind the name of a variable, also of a template.
+namespace values_in_parentheses {
+struct Three {
+  typedef int type;
+  static const int value = 3;
+};
+namespace inner {
+template <class T> extern typename T::type v;
+}
+struct S {
+  template <class T> static typename T::type v;
+};
+template <class T> typename T::type inner::v(T::value);
+template <class T> typename T::type S::v(T::value);
+int t() { return inner::v<Three> * 10 + S::v<Three>; }
+}
+
+// [over.match.class.deduct]: bases of a pack without a value, whose types other values have.
+namespace deduced_bases {
+template <class... T> struct Types {};
+template <class... T> struct S : Types<T...>, T... {};
+struct X { int x = 1; };
+struct Y { int y = 2; };
+struct Z { int z = 3; };
+int t() {
+  S a = {Types<X, Y, Z>{}, {}, {}}, b = {Types<X, Y, Z>{}, X{4}}, c = {Types<X, Y, Z>{}, X{5}, Y{6}};
+  return a.z * 1000 + b.x * 100 + b.z * 10 + c.y;
+}
+}
+
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);
@@ -2019,5 +2067,8 @@ int main() {
   CHECK(constructors_through_typedefs::t() == 305);
   CHECK(hidden_call_operators::t() == 32);
   CHECK(anonymous_unions_with_destructors::t() == 77);
+  CHECK(arguments_of_constraints::t() == 2134);
+  CHECK(values_in_parentheses::t() == 33);
+  CHECK(deduced_bases::t() == 3436);
   return fails;
 }

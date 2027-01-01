@@ -1394,14 +1394,18 @@ TypeTree *Parser::parseSuffixes(TypeTree *type, Declarator &d, bool is_direct) {
   // Members and parameters have no value in parentheses, but a template argument can be bool(T::value).
   const bool is_member =
       (declarationScope()->kind == Scope::Class && !d.has_scope && d.rule != Typename::Needed) || d.is_param;
-  // int A<T>::x(B<T>::y); where x is known to be a variable.
+  // int A<T>::x(B<T>::y); where x is known to be a variable or the template of one.
   const Symbol *const known = d.has_scope ? targetOf(d.id->symbol) : nullptr;
+  auto is_variable = [](const Symbol &o) {
+    const DeclTree *const pattern =
+        o.kind == SymbolKind::Template && o.tree ? as<TemplateTree>(o.tree)->pattern : nullptr;
+    return o.kind == SymbolKind::Variable || (pattern && pattern->kind == DeclTreeKind::Variable);
+  };
   // A x(x); refers to x itself.
   const bool is_itself = d.name && !d.has_scope && peek().is(Tok::Identifier) && peek().ident == d.name;
-  const Typename rule = !d.id || isLocalScope() || is_itself || (known && known->kind == SymbolKind::Variable)
-                            ? Typename::ByScope
-                        : d.id->isQualified() ? Typename::Implied
-                                              : Typename::Needed;
+  const Typename rule = !d.id || isLocalScope() || is_itself || (known && is_variable(*known)) ? Typename::ByScope
+                        : d.id->isQualified()                                                  ? Typename::Implied
+                                                                                               : Typename::Needed;
   if (at(Tok::LParen) && (is_member || !lang.isCXX() || isParameterClause(t, rule)))
     return parseFunction(type, d, is_direct || !d.function);
   return type;

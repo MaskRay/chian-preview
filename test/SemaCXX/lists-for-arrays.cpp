@@ -41,3 +41,11 @@ void only(const NoDefault (&)[2]);
 void test() {
   only({}); // expected-error {{no matching function for call to 'only'}}
 }
+// The values of a pack at the end agree with the types that others give, in their order.
+template <class... T> struct Types {};
+template <class... T> struct OfTypes : Types<T...>, T... {};
+struct X {}; struct Y {}; struct ToY { operator Y(); };
+OfTypes o1 = {Types<X, Y>{}, X{}}, o2 = {Types<X, Y>{}, X{}, Y{}};
+OfTypes o3 = {Types<X, Y>{}, X{}, ToY{}}; // expected-error {{no viable constructor or deduction guide}}
+OfTypes o4 = {Types<X, Y>{}, Y{}}; // expected-error {{no viable constructor or deduction guide}}
+OfTypes o5 = {Types<X>{}, X{}, Y{}}; // expected-error {{no viable constructor or deduction guide}}

@@ -602,6 +602,19 @@ bool Templates::isSameParam(const TemplateParam &a, const TemplateParam &b) {
          (a.kind != TemplateParam::Template || std::ranges::equal(a.params, b.params, isSameParam));
 }
 
+// Whether C<T, a...> and C<T, b...> are the same. A number gets the type of the parameter: C<T, 4>, C<T, sizeof(int)>.
+static bool isSameArgs(Unit &u, Tmpl &t, const ArgList &a, const ArgList &b) {
+  if (a.size() != b.size() || !u.decls.typed(t))
+    return false;
+  for (size_t i = 0; i != a.size(); ++i) {
+    const QualType type = t.params[std::min(i + 1, t.params.size() - 1)].type;
+    if (!(a[i] == b[i]) && (a[i].kind != TemplateArg::Integer || b[i].kind != TemplateArg::Integer ||
+                            a[i].value != b[i].value || !type || u.init.containsAuto(type)))
+      return false;
+  }
+  return true;
+}
+
 bool Templates::isSameParams(Tmpl &a, Tmpl &b) {
   if (!u.decls.typed(a) || !u.decls.typed(b) || !std::ranges::equal(a.params, b.params, isSameParam))
     return false;
@@ -618,7 +631,10 @@ bool Templates::isSameParams(Tmpl &a, Tmpl &b) {
       return false;
     // C auto and D auto are the same type.
     ArgList p_args, q_args;
-    if (p && (conceptOf(x, *p, p_args) != conceptOf(y, *q, q_args) || quiet.has_failed || p_args != q_args))
+    if (!p)
+      continue;
+    Tmpl *const t = conceptOf(x, *p, p_args);
+    if (t != conceptOf(y, *q, q_args) || quiet.has_failed || !isSameArgs(u, *t, p_args, q_args))
       return false;
   }
   return isSameConstraint(x, a.tree->requires_clause, y, b.tree->requires_clause);
@@ -784,7 +800,8 @@ std::string Templates::differenceOf(Symbol &s, TemplateTree &later, const Token 
     const NameTree *c = constraintOf(*a->tree->params[i]), *d = constraintOf(tree);
     ArgList c_args, d_args;
     if (!c != !d || p.concept_decl != q.concept_decl ||
-        (c && argsOf(x, c->args(), c_args) && argsOf(y, d->args(), d_args) && c_args != d_args &&
+        (c && argsOf(x, c->args(), c_args) && argsOf(y, d->args(), d_args) &&
+         !isSameArgs(u, *as<Tmpl>(const_cast<Decl *>(p.concept_decl)), c_args, d_args) &&
          !looksSame(u, *a->tree, c->extent, later, d->extent))) {
       at = &u.tokens[tree.base + (d ? d->extent.first : tree.extent.first)];
       return "type constraint differs in template redeclaration";

@@ -674,8 +674,13 @@ bool Deducer::matchCall(const Function &f, std::span<const NodeId> args) {
       num_done += packs.empty() ? 0 : slots[packs[0]].pack.size();
       continue;
     }
-    if (!matchExpansion(TemplateArg::ofType(p), args.size() - std::min(num_done, args.size()), [&](size_t k) {
-          return matchOperand(p.element(), args[num_done + k]) ||
+    const size_t count = args.size() - std::min(num_done, args.size());
+    size_t num_known = 0;
+    if (is_aggregate)
+      for (const unsigned k : packsOf(TemplateArg::ofType(p), params))
+        num_known = std::max(num_known, slots[k].is_pack_known ? slots[k].pack.size() : 0);
+    if (!matchExpansion(TemplateArg::ofType(p), std::max(count, num_known), [&](size_t k) {
+          return k >= count || matchOperand(p.element(), args[num_done + k]) ||
                  (u->overloading.rejectMatch(*cx, args[num_done + k], num_done + k), false);
         }))
       return false;

@@ -40,3 +40,5 @@ static_assert(S::a == 3);
 int S::b = S::a;
 int n::v = S::b;
 void S::m() { S::b = 2; }
+struct WithEnum { enum Kind { kind }; WithEnum(Kind); };
+void declaresEnumerator() { WithEnum(WithEnum::kind); } // expected-error {{definition or redeclaration of 'kind' not allowed inside a function}}

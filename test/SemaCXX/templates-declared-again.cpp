@@ -54,6 +54,10 @@ template <class T> struct E2; template <C T> struct E2; // expected-error {{type
 template <C T> struct E3; template <C U> struct E3;
 template <D<int> T> struct E4; template <D<int> T> struct E4;
 template <D<int> T> struct E5; template <D<long> T> struct E5; // expected-error {{type constraint differs in template redeclaration}}
+template <class T, int N> concept OfInt = sizeof(T) >= N; template <class T, auto N> concept OfAuto = sizeof(T) >= N;
+template <OfInt<4> T> struct SizedAgain1; template <OfInt<sizeof(int)> T> struct SizedAgain1;
+template <OfInt<4> T> struct SizedAgain2; template <OfInt<5> T> struct SizedAgain2; // expected-error {{type constraint differs in template redeclaration}}
+template <OfAuto<4> T> struct SizedAgain3; template <OfAuto<4u> T> struct SizedAgain3; // expected-error {{type constraint differs in template redeclaration}}
 template <class T, D<T> U> struct E6; template <class U, D<U> T> struct E6;
 template <class T> requires C<T> struct F1; template <class U> requires C<U> struct F1;
 template <class T> requires C<T> struct F2; template <class U> requires (sizeof(U) > 1) struct F2; // expected-error {{requires clause differs in template redeclaration}}
