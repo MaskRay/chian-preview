@@ -31,6 +31,26 @@ const Token *Parser::afterArgs(const Token *open) {
   return nullptr;
 }
 
+void Parser::skipDelayed() {
+  if (!at(Tok::Identifier) || (!peek().is(Tok::Less) && !peek().is(Tok::ColonColon))) {
+    t = after(t);
+    return;
+  }
+  const Token *end = nullptr;
+  if (peek().is(Tok::Less))
+    // Members can be declared later.
+    if (Symbol *of = lookup(t->ident, Want::Any); !of || namesTemplate(of))
+      end = afterArgs(t + 1);
+  // The qualifier says where the last name is looked up: "d::empty<T, 2>" is not about a member "empty".
+  if (peek().is(Tok::ColonColon) || (end && end->is(Tok::ColonColon))) {
+    Trial trial(*this);
+    if (parseName(NameUse::Expression))
+      end = t;
+  }
+  t = end ? end : t + 1;
+  is_half_read = false;
+}
+
 bool Parser::isTemplateIdAhead(const NameTree &n, const ScopeRef &r) {
   if (!at(Tok::Less))
     return false;

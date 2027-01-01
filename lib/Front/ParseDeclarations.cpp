@@ -1521,15 +1521,8 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
     const bool is_list = at(Tok::LBrace);
     if (is_list)
       t = after(t);
-    while (!is_list && !is_failed && !at(Tok::Semi) && !at(Tok::Comma) && !at(Tok::Eof)) {
-      if (at(Tok::Identifier) && peek().is(Tok::Less)) {
-        Symbol *of = lookup(t->ident, Want::Any);
-        const Token *const end = !of || namesTemplate(of) ? afterArgs(t + 1) : nullptr;
-        t = end ? end : t + 1;
-        continue;
-      }
-      t = after(t);
-    }
+    while (!is_list && !is_failed && !at(Tok::Semi) && !at(Tok::Comma) && !at(Tok::Eof))
+      skipDelayed();
   } else if (is_init) {
     if (!parseInitializer(*v))
       return nullptr;

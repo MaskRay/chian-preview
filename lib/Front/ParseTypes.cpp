@@ -1593,17 +1593,8 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
       p->style = InitStyle::Copy;
       // (int n = 0...) has an ellipsis behind the argument.
       while (!is_failed && !at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof) &&
-             !(at(Tok::Ellipsis) && peek().is(Tok::RParen))) {
-        if (at(Tok::Identifier) && peek().is(Tok::Less)) {
-          Symbol *of = lookup(t->ident, Want::Any);
-          // Members can be declared later.
-          const Token *const end = !of || namesTemplate(of) ? afterArgs(t + 1) : nullptr;
-          t = end ? end : t + 1;
-          is_half_read = false;
-          continue;
-        }
-        t = after(t);
-      }
+             !(at(Tok::Ellipsis) && peek().is(Tok::RParen)))
+        skipDelayed();
     } else {
       const Restore<bool> greater(is_greater_end, false);
       ExprTree *e = parseClause();

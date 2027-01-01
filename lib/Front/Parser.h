@@ -443,6 +443,9 @@ private:
   bool parseArg(ArgTree &a);
   void checkArgs(NameTree &n, unsigned num_in_front = 0);
   const Token *afterArgs(const Token *open);
+  // Moves over a token of an expression that is read later, or over a name with its template arguments, whose commas end
+  // nothing.
+  void skipDelayed();
   const Token *afterAccessDeclaration();
   const Token *lastOf(const Token *name);
   bool isTemplateIdAhead(const NameTree &n, const ScopeRef &r);

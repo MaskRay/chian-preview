@@ -1650,7 +1650,32 @@ int t() {
 }
 }
 
+// In a member initializer or default argument, which is read at the end of the class, the template arguments of a
+// qualified name have commas that end nothing, although the last name is also that of a member that is no template.
+namespace late_qualified_names {
+namespace d {
+template <class T, int B> const int empty = B;
+template <int A, int B> int sum() { return A + B; }
+} // namespace d
+template <class T> struct S {
+  template <int A, int B> static int two() { return A * B; }
+  static const int value = 1;
+};
+struct V {
+  bool empty() const;
+  int sum, two;
+  int x = d::empty<int, 1>, y = ::late_qualified_names::d::empty<int, 2>;
+  int z = d::sum<1, 2>() + S<int>::two<3, 4>(), less = S<int>::value < 3, more = S<int>::value > 2;
+  int add(int a = d::empty<int, 5>, int b = 6) { return a + b; }
+};
+int t() {
+  V v{};
+  return v.x * 100000 + v.y * 10000 + v.z * 100 + v.less * 20 + v.more + v.add();
+}
+}
+
 int main() {
+  CHECK(late_qualified_names::t() == 121531);
   CHECK(partial_specializations::t() == 222);
   CHECK(unused_bodies::t() == 1231);
   CHECK(inline_first::t() == 4);
