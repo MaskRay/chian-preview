@@ -57,12 +57,12 @@ struct PresumedLoc {
   uint32_t line = 0, column = 0;
 };
 
-// Owns the texts of files. Each time that one is entered it gets a range of
-// locations of its own.
 // From -ffile-prefix-map= and the like: pairs of a prefix and what replaces it. The first that matches is used.
 using PrefixMap = std::vector<std::pair<std::string, std::string>>;
 std::string remapPath(const PrefixMap &map, std::string_view path);
 
+// Owns the texts of files. Each time that one is entered it gets a range of
+// locations of its own.
 class SourceManager {
   // #line or a line marker: the line after `loc` is `line` of `file`, which may be one of the system.
   struct LineChange {
