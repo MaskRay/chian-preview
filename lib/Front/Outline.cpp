@@ -640,6 +640,9 @@ OutlineEntry Outliner::read(const Token *p, const Identifier *own) const {
     if (!end) {
       e.name = nullptr;
       end = readDeclaration(p, own, e);
+      // "struct A<T>::B final {" declares no variable "final", and nothing waits for a member class.
+      if (e.name && e.name->name == "final")
+        e.name = nullptr;
     }
     break;
   case Tok::Typedef:

@@ -131,8 +131,8 @@ int main() {
   auto same = [](int x) { return x; };
   return !(lib::twice(b.get()) + lib::count(lib::Green) + lib::shared + b.as<long>() + lib::Box::zero() + b.later() +
                late.n + same(half(u.get())) + lib::Virtual().f() + lib::num_runs +
-               lib::Overloaded::map(0) + holds.a + late::all() ==
-           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3 + 7 + 4 + 66);
+               lib::Overloaded::map(0) + holds.a + late::all() + late::Outer<int>::Member().n ==
+           40 + 2 + 3 + 20 + 0 + 21 + 1 + 2 + 6 + 3 + 7 + 4 + 66 + 8);
 }
 lib::Converts::operator Int() const { return n; }
 lib::Destroyed::~Destroyed() {}
@@ -176,4 +176,7 @@ template <class T> Adapted adapt(T *p) { return adapt(p, p + 1); }
 struct Holds { Adapted a = 4; };
 template <class I> int adapt(I first, I) { return *first; }
 inline int all() { return adapt("B"); }
+// "final" makes no variable of this definition, which would wait for a use of that name.
+template <class T> struct Outer { struct Member; };
+template <class T> struct Outer<T>::Member final { int n = 8; };
 }
