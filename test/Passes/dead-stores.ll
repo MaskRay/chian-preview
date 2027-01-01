@@ -18,6 +18,23 @@ define void @overwritten(ptr %0) {
   ret void
 }
 
+; An x86_fp80 has 10 bytes, an i72 has 9, and a <3 x float> has 12. The bytes behind them stay zero.
+; CHECK-LABEL: @has_padding
+; CHECK-COUNT-3: call void @llvm.memset
+; CHECK-NOT:     memset
+; CHECK:         ret void
+define void @has_padding(ptr noalias %0, ptr noalias %1, ptr noalias %2, ptr noalias %3, x86_fp80 %x, i72 %y, <3 x float> %z) {
+  call void @llvm.memset.p0.i64(ptr %0, i8 0, i64 16, i1 false)
+  store x86_fp80 %x, ptr %0, align 16
+  call void @llvm.memset.p0.i64(ptr %1, i8 0, i64 16, i1 false)
+  store i72 %y, ptr %1, align 16
+  call void @llvm.memset.p0.i64(ptr %2, i8 0, i64 16, i1 false)
+  store <3 x float> %z, ptr %2, align 16
+  call void @llvm.memset.p0.i64(ptr %3, i8 0, i64 10, i1 false)
+  store x86_fp80 %x, ptr %3, align 16
+  ret void
+}
+
 ; Only a part is overwritten; volatile.
 ; CHECK-LABEL: @stays
 ; CHECK-COUNT-4: store

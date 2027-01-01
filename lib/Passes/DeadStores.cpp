@@ -10,14 +10,30 @@ static bool isOverwritten(std::span<const MemoryRef> later, const MemoryRef &ref
          });
 }
 
+// Returns how many bytes a store of the type writes, or 0 if that is not known: accessSize() can count padding, and a
+// <3 x float>, which is TypeKind::Other, has 16 bytes but writes 12.
+static uint64_t exactSize(const TypeInfo &type) {
+  switch (type.kind) {
+  case TypeKind::Int:
+  case TypeKind::Float:
+  case TypeKind::Ptr:
+  case TypeKind::Vector:
+    return type.accessSize();
+  case TypeKind::WideInt:
+    return (type.num_fields + 7) / 8;
+  case TypeKind::X87:
+    return 10;
+  default:
+    return 0;
+  }
+}
+
 // The memory that `op` always writes. The size is 0 if it is not known or the access is volatile.
 MemoryRef DeadStores::getWritten(const Func &f, OpId op) const {
   const Op &def = f[op];
   if (def.opc == Opcode::Store && !(def.flags & Volatile)) {
     // A load behind an earlier store of its own type may read that, whatever the type of this one is.
-    MemoryRef ref = aa.getRef(op);
-    ref.tag = 0;
-    return ref;
+    return aa.getRef(f.operand(op, 1), exactSize(m.types[f[f.operand(op, 0)].type]), 0);
   }
   if (def.opc == Opcode::Call && isMemIntrinsic(m.calls[def.extra].kind))
     if (const OpId size = f.operand(op, 2); f[size].opc == Opcode::ConstInt && !f.constBits(f.operand(op, 3)))
