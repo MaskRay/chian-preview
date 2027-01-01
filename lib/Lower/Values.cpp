@@ -1,5 +1,6 @@
 //===- Values.cpp - Constants, memory and simple operations ---------------===//
 #include "Lower/FunctionLowering.h"
+#include <numeric>
 
 using namespace lamvil;
 using namespace lamvil::hir;
@@ -295,7 +296,7 @@ void FunctionLowering::store(const Place &p, OpId v) {
 OpId FunctionLowering::makeVector(QualType type, const std::function<OpId(uint64_t)> &element) {
   if (const auto part = vectorPartType(type))
     return makeVectorOfParts(type, [&](uint64_t offset) {
-      const uint64_t count = 16 / sizeOf(type.element());
+      const uint64_t count = std::min<uint64_t>(16 / sizeOf(type.element()), type->count);
       OpId v = f.getConst(Opcode::ConstPoison, *part, 0);
       for (uint64_t i = 0; i != count; ++i) {
         const OpId x = element(offset / 16 * count + i);
@@ -322,7 +323,8 @@ OpId FunctionLowering::makeVector(QualType type, const std::function<OpId(uint64
 std::optional<TypeId> FunctionLowering::vectorPartType(QualType type) {
   const QualType element = type.element();
   const uint64_t size = sizeOf(element);
-  if (!l.options.whole_vectors || sizeOf(type) % 16 || type->count * size != sizeOf(type) || size > 8 ||
+  const bool is_half = sizeOf(type) == 8 && m.target.isAArch64();
+  if (!l.options.whole_vectors || (sizeOf(type) % 16 && !is_half) || type->count * size != sizeOf(type) || size > 8 ||
       element->isBool() || (element->isFloat() && size < 4))
     return std::nullopt;
   m.has_vector_operators = true;
@@ -331,13 +333,32 @@ std::optional<TypeId> FunctionLowering::vectorPartType(QualType type) {
 
 OpId FunctionLowering::makeVectorOfParts(QualType type, const std::function<OpId(uint64_t)> &compute) {
   const Place p = temporary(type);
-  for (uint64_t offset = 0, size = sizeOf(type); offset != size; offset += 16)
-    storeValue(compute(offset), pointerOffset(p.address.base, offset), std::min(p.align, 16u));
+  const TypeId stored = storedPartType(type);
+  for (uint64_t offset = 0, size = sizeOf(type); offset < size; offset += 16) {
+    OpId v = compute(offset);
+    if (f[v].type != stored)
+      v = resizeVector(v, stored, type->count, type->count);
+    storeValue(v, pointerOffset(p.address.base, offset), std::min(p.align, 16u));
+  }
   return p.address.base;
 }
 
+// The type of a part in memory, where it can have 8 bytes.
+TypeId FunctionLowering::storedPartType(QualType type) {
+  return l.vectorType(l.valueType(type.element()), std::min<uint64_t>(type->count, 16 / sizeOf(type.element())));
+}
+
+// The elements 0 to `num_used` - 1 of `v` as a vector of the type `to` with `count` elements.
+OpId FunctionLowering::resizeVector(OpId v, TypeId to, uint32_t count, uint32_t num_used) {
+  std::vector<uint32_t> mask(count, ~0u);
+  std::iota(mask.begin(), mask.begin() + num_used, 0);
+  return append(Opcode::ShuffleVector, to, count, {v, f.getConst(Opcode::ConstPoison, f[v].type, 0)}, f.addWords(mask));
+}
+
 OpId FunctionLowering::vectorPart(OpId v, QualType type, uint64_t offset) {
-  return loadValue(*vectorPartType(type), pointerOffset(v, offset), std::min(alignOf(type), 16u));
+  const TypeId part = *vectorPartType(type), stored = storedPartType(type);
+  const OpId r = loadValue(stored, pointerOffset(v, offset), std::min(alignOf(type), 16u));
+  return stored == part ? r : resizeVector(r, part, 2 * type->count, type->count);
 }
 
 OpId FunctionLowering::splat(OpId v, TypeId part) {
@@ -456,12 +477,12 @@ uint64_t FunctionLowering::dataSizeOf(QualType type) const {
 void FunctionLowering::copyObject(const Place &to, const Place &from) {
   const uint64_t size = dataSizeOf(to.type);
   const bool is_volatile = to.is_volatile || from.is_volatile;
-  if (const auto part = to.type->isVector() && !is_volatile ? vectorPartType(to.type) : std::nullopt) {
+  if (to.type->isVector() && !is_volatile && vectorPartType(to.type)) {
     // SROA cannot tell from a memcpy that the slot holds vectors.
     const OpId dst = materialize(to.address), src = materialize(from.address);
-    for (uint64_t offset = 0; offset != size; offset += 16)
-      storeValue(loadValue(*part, pointerOffset(src, offset), std::min(from.align, 16u)), pointerOffset(dst, offset),
-                 std::min(to.align, 16u));
+    for (uint64_t offset = 0; offset < size; offset += 16)
+      storeValue(loadValue(storedPartType(to.type), pointerOffset(src, offset), std::min(from.align, 16u)),
+                 pointerOffset(dst, offset), std::min(to.align, 16u));
     return;
   }
   if (size == 8 && l.hasPointerAt(to.type, 0))

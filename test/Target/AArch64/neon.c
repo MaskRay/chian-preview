@@ -60,14 +60,54 @@ u64x2 high_product(u64x2 c, u32x4 a, u32x4 b) { return c + (u64x2){a[2], a[3]} *
 // CHECK-NEXT:  sxth w0, w0
 // CHECK-NEXT:  ret
 short element16(i16x4 v) { return v[3]; }
+// Vectors of 64 bits use the instructions for 128 bits, whose other half does not matter.
 // CHECK-LABEL: _add_float:
-// CHECK:       fadd s2, s0, s1
-// CHECK:       mov.s v2[1], v0[0]
+// CHECK-NEXT:  fadd.4s v0, v0, v1
+// CHECK-NEXT:  ret
 f32x2 add_float(f32x2 a, f32x2 b) { return a + b; }
-// CHECK-LABEL: _add32:
-// CHECK:       mov.s w0, v0[1]
-// CHECK:       mov.s v0[1], w0
-u32x2 add32(u32x2 a, u32x2 b) { return a + b; }
+// CHECK-LABEL: _shift_right:
+// CHECK-NEXT:  ushr.4s v0, v0, #{{(0x)?}}3
+// CHECK-NEXT:  ret
+u32x2 shift_right(u32x2 a) { return a >> 3; }
+// CHECK-LABEL: _copies:
+// CHECK-NEXT:  dup.8h v0, w0
+// CHECK-NEXT:  ret
+i16x4 copies(short x) { return (i16x4){x, x, x, x}; }
+// CHECK-LABEL: _mask:
+// CHECK-NEXT:  movi.16b v1, #{{(0x)?[0-9a-f]+}}
+// CHECK-NEXT:  and.16b v0, v0, v1
+// CHECK-NEXT:  ret
+i16x4 mask(i16x4 a) { return a & 0x0f0f; }
+// Two of them are one of 128 bits.
+// CHECK-LABEL: _rotate:
+// CHECK-NEXT:  zip1.2d v0, v0, v1
+// CHECK-NEXT:  ext.16b v0, v0, v0, #{{(0x)?}}2
+// CHECK-NEXT:  ret
+i16x4 rotate(i16x4 a, i16x4 b) { return __builtin_shufflevector(a, b, 1, 2, 3, 4); }
+// CHECK-LABEL: _join_halves:
+// CHECK-NEXT:  zip1.2d v0, v0, v1
+// CHECK-NEXT:  ret
+u32x4 join_halves(u32x2 a, u32x2 b) { return __builtin_shufflevector(a, b, 0, 1, 2, 3); }
+// CHECK-LABEL: _high:
+// CHECK-NEXT:  dup.2d v0, v0[1]
+// CHECK-NEXT:  ret
+u32x2 high(u32x4 a) { return __builtin_shufflevector(a, a, 2, 3); }
+// CHECK-LABEL: _replace_element:
+// CHECK-NEXT:  zip1.4s v0, v0, v1
+// CHECK-NEXT:  ret
+u32x2 replace_element(u32x2 a, u32x2 b) { return __builtin_shufflevector(a, b, 0, 2); }
+// A vector of one element.
+// CHECK-LABEL: _only_element:
+// CHECK-NEXT:  dup.2d v0, x0
+// CHECK-NEXT:  add.2d v0, v0, v0
+// CHECK-NEXT:  ret
+typedef long i64x1 __attribute__((vector_size(8)));
+i64x1 only_element(long x) { i64x1 v = {x}; return v + v; }
+// XTN
+// CHECK-LABEL: _narrow:
+// CHECK-NEXT:  uzp1.8h v0, v0, v0
+// CHECK-NEXT:  ret
+i16x4 narrow(u32x4 a) { return __builtin_convertvector(a, i16x4); }
 // CHECK-LABEL: _bits:
 // CHECK-NEXT:  fmov x0, d0
 // CHECK-NEXT:  ret

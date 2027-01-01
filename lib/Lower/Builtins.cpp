@@ -108,13 +108,32 @@ OpId FunctionLowering::lesserOrGreater(bool is_min, OpId a, OpId b) {
 OpId FunctionLowering::shuffle(OpId a, OpId b, QualType from, QualType to,
                                const std::function<uint32_t(uint64_t)> &index) {
   const uint64_t count = from->count;
-  if (const auto part = vectorPartType(from); part && sizeOf(from) == 16 && count == to->count) {
-    std::vector<uint32_t> mask;
-    for (uint64_t i = 0; i != count; ++i)
-      mask.push_back(index(i));
-    return makeVectorOfParts(to, [&](uint64_t) {
-      const OpId x = vectorPart(a, from, 0), y = vectorPart(b, from, 0);
-      return append(Opcode::ShuffleVector, *part, count, {x, y}, f.addWords(mask));
+  if (const auto part = vectorPartType(from); part && sizeOf(from) <= 16 && vectorPartType(to)) {
+    // The number of elements of a part, where those of `b` begin.
+    const uint32_t size = 16 / sizeOf(from.element());
+    return makeVectorOfParts(to, [&](uint64_t offset) {
+      std::vector<uint32_t> mask(size, ~0u);
+      for (uint64_t i = 0, first = offset / 16 * size; i != size && first + i < to->count; ++i)
+        if (const uint32_t j = index(first + i); j != ~0u)
+          mask[i] = j < count ? j : size + j - count;
+      OpId x = vectorPart(a, from, 0), y = vectorPart(b, from, 0);
+      // Two vectors of 8 bytes are one of 16, unless ZIP1, TRN1 or TRN2 takes elements from both or INS replaces some.
+      const bool is_in_pairs = mask[0] < 2 && mask[1] == size + mask[0];
+      bool has_second = false, is_replaced = true;
+      for (uint32_t i = 0; i != size; ++i)
+        if (mask[i] != ~0u)
+          has_second |= mask[i] >= size, is_replaced &= mask[i] == i || mask[i] >= size;
+      if (count != size && has_second && !is_in_pairs && !is_replaced) {
+        std::vector<uint32_t> halves(size);
+        for (uint32_t i = 0; i != size; ++i)
+          halves[i] = i < count ? i : size + i - count;
+        x = append(Opcode::ShuffleVector, *part, size, {x, y}, f.addWords(halves));
+        y = f.getConst(Opcode::ConstPoison, *part, 0);
+        for (uint32_t &j : mask)
+          if (j != ~0u && j >= size)
+            j -= size - count;
+      }
+      return append(Opcode::ShuffleVector, *part, size, {x, y}, f.addWords(mask));
     });
   }
   return makeVector(to, [&](uint64_t i) {
@@ -832,6 +851,18 @@ OpId FunctionLowering::builtin(const Node &n) {
   }
   case Builtin::ConvertVector: {
     OpId v = arg(0);
+    // Integers of half the size are the even elements of the same bytes: XTN on arm64.
+    const QualType from = type_of(0), element = n.type.element();
+    if (from.element()->isInteger() && element->isInteger() && sizeOf(from) == 16 && sizeOf(n.type) == 8 &&
+        vectorPartType(from) && vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        const TypeId part = *vectorPartType(n.type);
+        const OpId x = append(Opcode::BitCast, part, 0, {vectorPart(v, from, 0)});
+        std::vector<uint32_t> mask(2 * n.type->count, ~0u);
+        for (uint32_t i = 0; i != n.type->count; ++i)
+          mask[i] = 2 * i;
+        return append(Opcode::ShuffleVector, part, mask.size(), {x, x}, f.addWords(mask));
+      });
     return makeVector(n.type, [&](uint64_t i) {
       return cast(vectorElement(v, type_of(0), i), type_of(0).element(), n.type.element());
     });

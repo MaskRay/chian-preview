@@ -179,6 +179,7 @@ class FunctionLowering {
   struct VectorProduct {
     std::vector<std::pair<OpId, OpId>> factors;
     uint32_t num_uses = 0;
+    bool is_negated = false;
   };
   DenseMap<uint32_t, VectorProduct> vector_products;
   // The number of cleanups where each label of the source was placed.
@@ -346,6 +347,7 @@ class FunctionLowering {
   OpId binary(const Node &n);
   OpId binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap = false);
   OpId multiplyAdd(OpId a, OpId b, bool is_sub);
+  const VectorProduct *unusedProduct(OpId v) const;
   OpId vectorMultiply(OpId a, OpId b, QualType type);
   OpId vectorMultiplyAdd(OpId a, OpId b, QualType type, bool is_sub);
   OpId comparison(const Node &n);
@@ -355,8 +357,11 @@ class FunctionLowering {
   OpId compareFloatVectors(unsigned predicate, OpId a, OpId b, QualType type);
   OpId negate(OpId v, QualType type);
   OpId makeVector(QualType type, const std::function<OpId(uint64_t)> &element);
-  // Of 16 bytes, for operators on whole vectors. None if they have to compute each element on its own.
+  // Of 16 bytes, for operators on whole vectors. None if they have to compute each element on its own. On arm64, the
+  // elements of a vector of 8 bytes are the first ones of its only part, and the others are undefined.
   std::optional<TypeId> vectorPartType(QualType type);
+  TypeId storedPartType(QualType type);
+  OpId resizeVector(OpId v, TypeId to, uint32_t count, uint32_t num_used);
   // `compute` gets the offset of a part, as vectorPart does.
   OpId makeVectorOfParts(QualType type, const std::function<OpId(uint64_t)> &compute);
   OpId vectorPart(OpId v, QualType type, uint64_t offset);

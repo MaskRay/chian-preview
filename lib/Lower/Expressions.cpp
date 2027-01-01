@@ -292,15 +292,39 @@ ComplexValue FunctionLowering::castComplex(ComplexValue v, QualType from, QualTy
 // Operators
 //===----------------------------------------------------------------------===//
 
+static uint32_t numUses(const Func &f, OpId v) {
+  uint32_t n = 0;
+  for ([[maybe_unused]] UseRef u : f.uses(v))
+    ++n;
+  return n;
+}
+
+// The factors of `v`, if it is the product of vectors and nothing else uses it: an assignment does, and rounds it.
+const FunctionLowering::VectorProduct *FunctionLowering::unusedProduct(OpId v) const {
+  const auto it = vector_products.find(uint32_t(v));
+  return it != vector_products.end() && numUses(f, v) == it->second.num_uses ? &it->second : nullptr;
+}
+
 OpId FunctionLowering::negate(OpId v, QualType type) {
   if (type->isVector()) {
-    if (const auto part = vectorPartType(type))
-      return makeVectorOfParts(type, [&](uint64_t offset) {
-        const OpId x = vectorPart(v, type, offset);
-        return type.element()->isFloat() ? append(Opcode::FNeg, *part, 0, {x})
-                                         : append(Opcode::Sub, *part, 0, {f.getConst(Opcode::ConstSplat, *part, 0), x});
-      });
-    return makeVector(type, [&](uint64_t i) { return negate(vectorElement(v, type, i), type.element()); });
+    const VectorProduct *const product = unusedProduct(v);
+    // The map moves it when it gets the new one.
+    VectorProduct negated = product ? *product : VectorProduct();
+    const auto part = vectorPartType(type);
+    const OpId r =
+        part ? makeVectorOfParts(type,
+                                 [&](uint64_t offset) {
+                                   const OpId x = vectorPart(v, type, offset);
+                                   if (type.element()->isFloat())
+                                     return append(Opcode::FNeg, *part, 0, {x});
+                                   return append(Opcode::Sub, *part, 0, {f.getConst(Opcode::ConstSplat, *part, 0), x});
+                                 })
+             : makeVector(type, [&](uint64_t i) { return negate(vectorElement(v, type, i), type.element()); });
+    if (product) {
+      negated.is_negated ^= true, negated.num_uses = numUses(f, r);
+      vector_products[uint32_t(r)] = std::move(negated);
+    }
+    return r;
   }
   if (type->kind == HK::Float16)
     return append(Opcode::FPTrunc, l.f16, 0, {append(Opcode::FNeg, l.f32, 0, {widen(v)})});
@@ -338,13 +362,6 @@ OpId FunctionLowering::multiplyAdd(OpId a, OpId b, bool is_sub) {
   return OpId::None;
 }
 
-static uint32_t numUses(const Func &f, OpId v) {
-  uint32_t n = 0;
-  for ([[maybe_unused]] UseRef u : f.uses(v))
-    ++n;
-  return n;
-}
-
 // `a` * `b`. A sum with the product can still become a fused operation.
 OpId FunctionLowering::vectorMultiply(OpId a, OpId b, QualType type) {
   std::vector<std::pair<OpId, OpId>> factors;
@@ -358,27 +375,26 @@ OpId FunctionLowering::vectorMultiply(OpId a, OpId b, QualType type) {
                               [&](uint64_t i) { return multiply(vectorPart(a, type, i), vectorPart(b, type, i)); })
           : makeVector(type,
                        [&](uint64_t i) { return multiply(vectorElement(a, type, i), vectorElement(b, type, i)); });
-  vector_products[uint32_t(product)] = {std::move(factors), numUses(f, product)};
+  vector_products[uint32_t(product)] = {.factors = std::move(factors), .num_uses = numUses(f, product)};
   return product;
 }
 
 // The same as multiplyAdd() for vectors, whose products are in memory.
 OpId FunctionLowering::vectorMultiplyAdd(OpId a, OpId b, QualType type, bool is_sub) {
   for (const bool is_second : {false, true}) {
-    const auto it = vector_products.find(uint32_t(is_second ? b : a));
-    // An assignment of the product uses it, too, and rounds it.
-    if (it == vector_products.end() || numUses(f, OpId(it->first)) != it->second.num_uses)
+    const VectorProduct *const product = unusedProduct(is_second ? b : a);
+    if (!product)
       continue;
     const OpId other = is_second ? a : b;
     const bool has_parts = bool(vectorPartType(type));
     size_t i = 0;
     auto add = [&](uint64_t at) {
-      auto [x, y] = it->second.factors[i++];
+      auto [x, y] = product->factors[i++];
       OpId z = has_parts ? vectorPart(other, type, at) : vectorElement(other, type, at);
-      if (is_sub) {
-        OpId &negated = is_second ? x : z;
-        negated = append(Opcode::FNeg, f[negated].type, 0, {negated});
-      }
+      if (product->is_negated != (is_sub && is_second))
+        x = append(Opcode::FNeg, f[x].type, 0, {x});
+      if (is_sub && !is_second)
+        z = append(Opcode::FNeg, f[z].type, 0, {z});
       return intrinsic(Intrinsic::FMulAdd, f[x].type, {x, y, z});
     };
     return has_parts ? makeVectorOfParts(type, add) : makeVector(type, add);
@@ -1399,6 +1415,9 @@ OpId FunctionLowering::scalar(NodeId id) {
   }
   case NodeKind::Element: {
     OpId v = scalar(n.a), index = scalar(n.b);
+    const QualType vector = body[n.a].type;
+    if (f[index].opc == Opcode::ConstInt && vectorPartType(vector) && f.constBits(index) < vector->count)
+      return vectorElement(v, vector, f.constBits(index));
     const uint32_t size = sizeOf(n.type);
     return loadValue(l.memoryType(n.type), append(Opcode::GEP, l.ptr, InBounds, {v, index}, size), size);
   }

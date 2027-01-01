@@ -900,7 +900,9 @@ LowerVectors::Parts LowerVectors::convertInts(const Parts &x, uint32_t count, Ty
 
 // The number that all elements of `v` copy, or None.
 OpId LowerVectors::splatOf(OpId v) const {
-  if ((*f)[v].opc != Opcode::ShuffleVector || (*f)[f->operand(v, 0)].opc != Opcode::InsertElement)
+  // In the source, <1 x i64> can be the low half of <2 x i64>, with the same mask.
+  if ((*f)[v].opc != Opcode::ShuffleVector || (*f)[f->operand(v, 0)].opc != Opcode::InsertElement ||
+      (is_source && m.types[(*f)[v].type].bits < 128))
     return OpId::None;
   const std::span<const uint32_t> mask = f->words(v);
   const OpId insert = f->operand(v, 0), index = f->operand(insert, 2);
@@ -929,8 +931,17 @@ void LowerVectors::lowerInsert(OpId op) {
     if (x == OpId::None)
       x = f->operand(base, 1), ++num_inserted;
   }
-  if (isUndef((*f)[base].opc))
+  if (isUndef((*f)[base].opc)) {
+    // The elements of a vector of 64 bits again in the other half, if that makes copies or a simpler constant.
+    const uint32_t half = elements.size() / 2;
+    auto is_simple = [&](OpId x) {
+      return x != OpId::None && (x == elements[0] || (isConstant((*f)[x].opc) && isConstant((*f)[elements[0]].opc)));
+    };
+    if (has_neon && is_source && num_inserted == half &&
+        std::all_of(elements.begin(), elements.begin() + half, is_simple))
+      std::copy_n(elements.begin(), half, elements.begin() + half);
     return define(op, build(element, {elements.begin(), elements.size()}));
+  }
   if (num_inserted == 1 && elements[0] != OpId::None && (bits >= 32 || has_neon || isConstant((*f)[base].opc))) {
     // The start of a reduction.
     Parts parts = partsOf(base);
@@ -1242,7 +1253,8 @@ bool LowerVectors::needsLowering(OpId op) const {
     return true;
   return isVector(op) && m.types[def.type].bits == 128 &&
          (isBinary(def.opc) || def.opc == Opcode::Select || def.opc == Opcode::InsertElement ||
-          def.opc == Opcode::ShuffleVector);
+          // One of vectors of 64 bits only makes a part of them, for arm64.
+          (def.opc == Opcode::ShuffleVector && m.types[(*f)[operands[0]].type].bits == 128));
 }
 
 // `op`: a new vector operation, or one of the source.
@@ -1290,6 +1302,29 @@ void LowerVectors::run(Func &func, uint32_t first_op) {
 // Replaces the operations of the source on vectors of 128 bits that a target may not have.
 void LowerVectors::runOnSource(Func &func) {
   f = &func;
+  // A vector of 128 bits whose low half is made a vector of 64 bits, and that one the low half of another.
+  auto low_half_of = [&](OpId v) {
+    const Op &def = (*f)[v];
+    if (def.opc != Opcode::ShuffleVector)
+      return OpId::None;
+    const std::span<const uint32_t> mask = f->words(v);
+    const size_t n = m.types[def.type].bits == 128 ? mask.size() / 2 : mask.size();
+    for (size_t i = 0; i != mask.size(); ++i)
+      if (mask[i] != ~0u && (i >= n || mask[i] != i))
+        return OpId::None;
+    return f->operand(v, 0);
+  };
+  for (uint32_t i = 0, n = f->numOps(); i != n; ++i) {
+    const OpId op = OpId(i);
+    if ((*f)[op].block == BlockId::None || !isVector(op) || m.types[(*f)[op].type].bits != 128)
+      continue;
+    const OpId half = low_half_of(op);
+    if (half == OpId::None || m.types[(*f)[half].type].bits != 64)
+      continue;
+    if (const OpId v = low_half_of(half); v != OpId::None && (*f)[v].type == (*f)[op].type)
+      f->replaceAllUses(op, v);
+  }
+  f->removeDead(m);
   const uint32_t num_ops = f->numOps();
   is_source = true;
   int64_type = m.getIntType(64);

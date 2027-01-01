@@ -34,6 +34,15 @@ D update(D a, D b, D c) { a += b * c; return a; }
 // CHECK-NEXT:  fmla.4s v0, v1, v2
 // CHECK-NEXT:  ret
 V products(V a, V b, V c) { return b * c + a * c; }
+// CHECK-LABEL: _negated_product:
+// CHECK-NEXT:  fmls.4s v0, v1, v2
+// CHECK-NEXT:  ret
+V negated_product(V a, V b, V c) { return a + -(b * c); }
+// CHECK-LABEL: _half:
+// CHECK-NEXT:  fmla.4s v0, v1, v2
+// CHECK-NEXT:  ret
+typedef __attribute__((neon_vector_type(2))) float V2;
+V2 half(V2 a, V2 b, V2 c) { return a + b * c; }
 // Assignments round the product.
 // CHECK-LABEL: _variable:
 // CHECK-NEXT:  fmul.4s v1, v1, v2
