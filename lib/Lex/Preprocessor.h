@@ -60,6 +60,8 @@ struct PreprocessorOptions {
   std::vector<std::string> includes, quote_directories, embed_directories;
   std::vector<IncludeDirectory> directories;
   bool exceptions = true, rtti = true, declspec = false;
+  // The source is the output of a preprocessor: no name is a macro.
+  bool is_preprocessed = false;
 };
 
 class Preprocessor {

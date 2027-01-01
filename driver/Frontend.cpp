@@ -547,9 +547,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         }))
       reject("-include-pch");
   std::string_view extension = source.substr(std::min(source.rfind('.'), source.size()));
-  bool is_cxx = language.empty() || language == "none" ? extension != ".c" && extension != ".i" : language == "c++";
-  if (extension == ".i" || extension == ".ii" || language.ends_with("cpp-output"))
-    reject("preprocessed input");
+  const bool has_language = !language.empty() && language != "none";
+  const bool is_cxx = has_language ? language.starts_with("c++") : extension != ".c" && extension != ".i";
+  preprocessor.is_preprocessed =
+      has_language ? language.ends_with("cpp-output") : extension == ".i" || extension == ".ii";
   if (getenv(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH"))
     reject(is_cxx ? "CPLUS_INCLUDE_PATH" : "C_INCLUDE_PATH");
   lang.standard = is_cxx ? LangOptions::CXX17 : LangOptions::C17;
@@ -675,7 +676,7 @@ public:
     lowering.define_class = [this](const hir::Record &r) { define_class(r); };
     lowering.prepare_name = [this](const hir::Entity &e) { prepare_name(e); };
   }
-  bool isInHeader(SourceLoc loc) const override { return sources.includedAt(loc); }
+  bool isInHeader(SourceLoc loc) const override { return sources.isInHeader(loc); }
   void check(const hir::Function &f, const hir::Body &body) override {
     if (options.any() && !sources.isSystem(f.loc))
       hir::findWarnings(f, body, options, warnings);
@@ -841,14 +842,15 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
       pp.has_diagnostic_pragma ? hir::WarningOptions{.return_type = false} : options.warnings;
   BodyClient client(lowering, warning_options, sources, options.prints_system_references);
   hir::TranslationUnit unit;
-  unit.name = source;
+  const std::string name = sources.original_name.empty() ? source : std::string(sources.original_name);
+  unit.name = name;
   char directory[4096];
   if (options.has_debug_info && getcwd(directory, sizeof(directory))) {
     unit.written = std::make_unique<hir::WrittenTypes>();
     // As clang, which has no numbers for later standards.
     enum : uint32_t { c99 = 0x0c, cxx11 = 0x1a, c11 = 0x1d, cxx14 = 0x21 };
     const auto standard = options.parser.lang.standard;
-    lowering.describeSource(source, arena.save(directory), *unit.written,
+    lowering.describeSource(name, arena.save(directory), *unit.written,
                             standard == LangOptions::C99     ? c99
                             : standard < LangOptions::CXX11  ? c11
                             : standard == LangOptions::CXX11 ? cxx11

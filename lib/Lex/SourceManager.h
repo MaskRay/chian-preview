@@ -71,6 +71,10 @@ class SourceManager {
   const Entry &entryOf(SourceLoc loc) const;
 
 public:
+  // Whether the source is the output of a preprocessor, and the file in the line marker that it starts with.
+  bool is_preprocessed = false;
+  std::string_view original_name;
+
   // Null if there is no such file.
   SourceText *open(const std::string &path);
   // open() for a directory in which many names are looked up.
@@ -89,6 +93,10 @@ public:
   // `begin`: that of an inclusion.
   void setKnown(SourceLoc begin) { const_cast<Entry &>(entryOf(begin)).is_known = true; }
   SourceLoc includedAt(SourceLoc loc) const { return entryOf(loc).included_at; }
+  // In a preprocessed source, line markers tell. Without them everything can be that of a header.
+  bool isInHeader(SourceLoc loc) const {
+    return includedAt(loc) || (is_preprocessed && (original_name.empty() || presumed(loc).file != original_name));
+  }
   // PreprocessingRecord::arguments, once the preprocessor is through: its own messages are where the tokens are.
   void setArguments(const DenseMap<SourceLoc, SourceLoc> &map) { arguments = &map; }
   // The place that messages have for `loc`: for a token in a macro argument, that of the macro's name.

@@ -48,7 +48,9 @@ void Preprocessor::directive(const Token &hash) {
     fail(n.loc, "expected the name of a macro");
     return id_defined;
   };
-  if (name == "define") {
+  if (options.is_preprocessed && (name == "define" || name == "undef")) {
+    // clang -dD writes these, whose macros are expanded already.
+  } else if (name == "define") {
     define();
   } else if (name == "ifdef") {
     beginConditional(hash.loc, macro_name()->macro);
@@ -907,6 +909,8 @@ void Preprocessor::lineDirective(const Token &first) {
     nextExpanded(t);
     is_system |= t.is(Tok::Number) && textOf(t) == "3";
   }
+  if (options.is_preprocessed && num_directives == 1 && tokens.empty())
+    sources.original_name = file;
   sources.changeLine(lexer->loc(lexer->pos), line, file, is_system);
 }
 

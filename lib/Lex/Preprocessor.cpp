@@ -39,7 +39,7 @@ Preprocessor::Preprocessor(const PreprocessorOptions &options, Diagnostics &diag
       {"__building_module", BuildingModule},
   };
   for (auto [name, kind] : builtins) {
-    if (kind == Declspec && !options.declspec)
+    if (kind == Declspec ? !options.declspec : options.is_preprocessed)
       continue;
     Macro *m = arena.create<Macro>();
     m->builtin = kind;
@@ -61,7 +61,8 @@ void Preprocessor::enterFile(SourceText *file, SourceLoc included_at) {
   // A byte order mark.
   if (!strncmp(lexer->pos, "\xef\xbb\xbf", 3))
     lexer->pos += 3;
-  if (options.lang.gnu || options.lang.standard == LangOptions::C23 || options.lang.standard >= LangOptions::CXX17)
+  if (options.lang.gnu || options.is_preprocessed || options.lang.standard == LangOptions::C23 ||
+      options.lang.standard >= LangOptions::CXX17)
     return;
   for (const char *p = file->begin; (p = static_cast<const char *>(memmem(p, file->end - p, "?\?", 2))); ++p) {
     if (!p[2] || !strchr("=/'()!<>-", p[2]))
@@ -159,15 +160,18 @@ void Preprocessor::noteUse(const Identifier &name, SourceLoc loc) {
 
 void Preprocessor::run(SourceText *main) {
   main_file = main;
+  sources.is_preprocessed = options.is_preprocessed;
   // Memory that is not used costs nothing, but growing copies.
   tokens.reserve(1 << 22);
   // Entered in reverse, so that the first is read first.
   enterFile(main, 0);
-  std::string includes;
-  for (const std::string &name : options.includes)
-    includes += "#include \"" + name + "\"\n";
-  enterFile(sources.addText("<command line>", options.command_line + includes), 0);
-  enterFile(sources.addText("<built-in>", options.predefines), 0);
+  if (!options.is_preprocessed) {
+    std::string includes;
+    for (const std::string &name : options.includes)
+      includes += "#include \"" + name + "\"\n";
+    enterFile(sources.addText("<command line>", options.command_line + includes), 0);
+    enterFile(sources.addText("<built-in>", options.predefines), 0);
+  }
   Token t;
   for (;;) {
     if (!replacements.empty())
