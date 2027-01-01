@@ -197,13 +197,16 @@ bool Parser::parseOperator(NameTree &n, NameUse use) {
     return expect(is_call ? Tok::RParen : Tok::RBracket);
   }
   case Tok::String: {
-    const std::string_view text = textOf(*t);
     n.function_kind = FunctionKind::Literal;
-    next();
-    std::string suffix(text.substr(text.rfind('"') + 1));
-    for (; at(Tok::String); next())
+    std::string suffix;
+    for (; at(Tok::String); next()) {
+      TextLiteral text;
+      decodeLiteral(textOf(*t), text);
+      if (const char c = textOf(*t)[0]; !text.units.empty() || (c != '"' && c != 'R'))
+        return fail(t, "string literal after 'operator' must be '\"\"'"), false;
       if (suffix.empty())
-        suffix = textOf(*t).substr(textOf(*t).rfind('"') + 1);
+        suffix = text.suffix;
+    }
     if (suffix.empty()) {
       if (!at(Tok::Identifier) && !isKeyword(t->kind))
         return expected("the suffix of a literal operator"), false;

@@ -16,6 +16,7 @@ int a7 = L'ab';         // expected-error {{wide character literals may not cont
 const void *s1 = u8"é\u00e9\xff", *s2 = u"\U0001F600", *s3 = "é";
 const void *t1 = "\u12";    // expected-error {{incomplete universal character name}}
 int t2 = '\U0001F60';       // expected-error {{incomplete universal character name}}
+int o1 = '\o{41}' + '\o';    // expected-error {{expected '{' after '\o'}}
 #define unused(x)
 unused(\u12)
 int a\u00e9; int a$ = sizeof(aé + a\u00E9);

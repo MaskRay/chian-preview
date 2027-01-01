@@ -110,7 +110,10 @@ static const char *decodeEscape(const char *p, const char *end, TextLiteral &out
     return unit(value);
   }
   case 'o': {
+    const bool has_brace = p != end && *p == '{';
     uint32_t value = number(8, ~0u);
+    if (!has_brace)
+      out.error = "expected '{' after '\\o' escape sequence";
     return unit(value);
   }
   case 'u':

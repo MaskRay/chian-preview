@@ -248,7 +248,7 @@ const char *Lexer::string(Token &t, const char *start, const char *quote) {
 // Behind the raw string with this quote, without a suffix; null if it does not end.
 const char *Lexer::afterRawString(const char *quote) const {
   const char *open = quote + 1;
-  while (*open != '(' && open - quote <= 17 && !is(*open, Space) && *open != '\n' && *open != ')' && *open != '\\')
+  while (*open != '(' && open - quote <= 16 && !is(*open, Space) && *open != '\n' && *open != ')' && *open != '\\')
     ++open;
   std::string_view delimiter(quote + 1, open - quote - 1);
   for (const char *p = open; *open == '(' && (p = static_cast<const char *>(memchr(p, ')', end - p))); ++p) {

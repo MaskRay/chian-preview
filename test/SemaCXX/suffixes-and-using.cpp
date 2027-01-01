@@ -68,3 +68,12 @@ template <int I> void fi() {}
 void ui(int n) {
   fi<int>(); // expected-error {{no matching function for call to 'fi}}
 }
+
+// The string behind "operator" is empty and has no prefix.
+int operator""/**/ "" _e1(const char *);
+int operator"a"_e2(const char *);   // expected-error {{string literal after 'operator'}}
+int operator"" "a"_e3(const char *); // expected-error {{string literal after 'operator'}}
+int operator L""_e4(const char *);  // expected-error {{string literal after 'operator'}}
+int operator u8""_e5(const char *); // expected-error {{string literal after 'operator'}}
+auto raw_16 = R"1234567890123456()1234567890123456";
+auto raw_17 = R"12345678901234567()12345678901234567"; // expected-error 1+ {{}}
