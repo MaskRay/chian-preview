@@ -132,6 +132,12 @@ void mask(void) { __asm__("pmovmskb (%rax), %eax"); }
 void label(void) { __asm__("jmp main"); }
 #endif
 
+// Outside of braces, | and } are text.
+int variants(int x) {
+  asm("{addl $1, %0|add %0, 1%}}\n\taddl $2, %0 # a|b }\n\taddl ${100|200}, %0" : "+r"(x));
+  return x;
+}
+
 int main(void) {
   printf("%d\n", cpuid());
   fflush(stdout);
@@ -162,7 +168,7 @@ int main(void) {
   const long before = thread(at, 12);
   printf("%ld %ld\n", before, slot);
   printf("%ld %ld\n", IN_REGISTER("rbx"), IN_REGISTER("r15"));
-  printf("%ld\n", negative(10000));
+  printf("%ld %d\n", negative(10000), variants(5));
   const int after = jumps(1, &x), at_five = jumps(3, &x), above = jumps(5, &x);
   printf("%d %d %d %d\n", after, at_five, above, x);
 }

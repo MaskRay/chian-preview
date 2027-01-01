@@ -426,15 +426,18 @@ constexpr unsigned first_asm_label = 900000;
 // Names of operands become their numbers, and %l1 and %l[name] of asm goto the number of a local label. On x86, only
 // the first of {AT&T|Intel} is left. False: there is no such name.
 static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string &text) {
-  bool is_skipped = false;
+  bool is_in_braces = false, is_skipped = false;
   for (size_t i = 0; i != s.text.size(); ++i) {
     const char c = s.text[i];
-    if (has_variants && (c == '{' || c == '|' || c == '}')) {
-      is_skipped = c == '|';
+    // The assembler also knows `|`: .long 1 | 2
+    if (has_variants && (c == '{' || (is_in_braces && (c == '|' || c == '}')))) {
+      is_in_braces = c != '}', is_skipped = c == '|';
       continue;
     }
-    if (is_skipped)
+    if (is_skipped) {
+      i += c == '%';
       continue;
+    }
     text += c;
     if (c != '%' || i + 1 == s.text.size())
       continue;
