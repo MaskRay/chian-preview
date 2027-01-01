@@ -646,11 +646,13 @@ InstructionSelector::Cond X86InstructionSelector::testBit(uint64_t mask, MReg bi
 
 void X86InstructionSelector::jumpToTable(uint32_t table, MReg index) {
   MMem at{.base_kind = MMem::JumpTable, .base = table};
-  // An entry is the 32-bit address of a block: movl table(,%rdi,4), %eax; jmpq *%rax. With PIC and for the kernel, it
-  // is relative to the table.
-  if (m.target.hasLowAddresses()) {
+  // An entry is the 32-bit address of a block: movl table(,%rdi,4), %eax; jmpq *%rax. The addresses of the kernel have
+  // a sign: movslq table(,%rdi,4), %rax. With PIC, an entry is relative to the table.
+  if (m.target.has_fixed_addresses) {
     at.scale = 4, at.index = index, at.reloc = Reloc::Abs32S, at.align = 2, at.size = 4;
-    emit(MOpcode::JMP64r, {use(zeroExtend32(make(RegClass::GR32, MOpcode::MOV32rm, {mem(at)})))});
+    emit(MOpcode::JMP64r,
+         {use(m.target.has_high_addresses ? make(RegClass::GR64, MOpcode::MOVSX64rm32, {mem(at)})
+                                          : zeroExtend32(make(RegClass::GR32, MOpcode::MOV32rm, {mem(at)})))});
     return;
   }
   MReg base = make(RegClass::GR64, MOpcode::LEA64r, {mem(at)});

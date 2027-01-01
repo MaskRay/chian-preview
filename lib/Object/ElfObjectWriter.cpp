@@ -80,7 +80,7 @@ uint32_t ElfObjectWriter::addJumpTables(const Definition &d, const FunctionCode 
   uint32_t n = group != ~0u || options.function_sections
                    ? elf.addSection(".rodata", m.symbols[d.symbol].name, SHT_PROGBITS, SHF_ALLOC, 0, group)
                    : elf.getSection(".rodata", SHT_PROGBITS, SHF_ALLOC);
-  const bool is_absolute = m.target.hasLowAddresses();
+  const bool is_absolute = m.target.has_fixed_addresses;
   for (const MJumpTable &t : code.jump_tables) {
     uint64_t begin = section(n).begin(2);
     places.push(begin);
@@ -89,7 +89,9 @@ uint32_t ElfObjectWriter::addJumpTables(const Definition &d, const FunctionCode 
     for (uint32_t i = 0; i != t.num_blocks; ++i)
       section(n).relocate(begin + 4 * i, ElfWriter::first_section_symbol + text,
                           offset + code.table_targets[t.first + i] + (is_absolute ? 0 : 4 * i),
-                          is_absolute ? Reloc::Abs32 : Reloc::PC32);
+                          !is_absolute                  ? Reloc::PC32
+                          : m.target.has_high_addresses ? Reloc::Abs32S
+                                                        : Reloc::Abs32);
   }
   return n;
 }
@@ -142,8 +144,8 @@ static uint32_t sectionType(std::string_view name) {
 
 uint32_t ElfObjectWriter::dataSection(const Definition &d) {
   bool is_zero = !d.data && !d.num_relocs && !d.is_constant, is_tls = m.symbols[d.symbol].tls != TLSModel::None;
-  // Constants with addresses are written by the dynamic linker.
-  bool is_writable = !d.is_constant || d.num_relocs || is_tls;
+  // With PIC, the dynamic linker writes constants with addresses.
+  bool is_writable = !d.is_constant || (d.num_relocs && !m.target.has_fixed_addresses) || is_tls;
   uint64_t flags =
       SHF_ALLOC | (is_writable ? SHF_WRITE : 0) | (is_tls ? SHF_TLS : 0) | (d.is_retained ? SHF_GNU_RETAIN : 0);
   uint32_t group = groupOf(d.comdat);
@@ -167,7 +169,7 @@ uint32_t ElfObjectWriter::dataSection(const Definition &d) {
       entry_size = d.char_size;
       flags |= SHF_MERGE | SHF_STRINGS;
       name += ".str" + std::to_string(entry_size) + "." + std::to_string(1u << d.align);
-    } else if (d.is_mergeable && d.size >= 4 && d.size <= 32 && std::has_single_bit(d.size)) {
+    } else if (d.is_mergeable && !d.num_relocs && d.size >= 4 && d.size <= 32 && std::has_single_bit(d.size)) {
       entry_size = d.size;
       flags |= SHF_MERGE;
       name += ".cst" + std::to_string(entry_size);

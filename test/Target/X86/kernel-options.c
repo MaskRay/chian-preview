@@ -6,6 +6,8 @@
 // Addresses in the last 2 GB do not fit into an unsigned number of 32 bits.
 // RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -O2 -c a.c -o a.o && llvm-readelf -r a.o > a.rel && not grep "R_X86_64_32 " a.rel
 
+// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -fno-jump-tables -O2 -S a.c -o a.s && not grep "jmp rax" a.s
+
 // What needs the registers or the alignment goes to clang.
 // RUN: seq 4 | xargs -I{} sh -c 'lamvil -fno-clang -mno-sse -mno-80387 -O0 -DN={} -c b.c; lamvil -fno-clang -mno-sse -mno-80387 -O2 -DN={} -c b.c; true' 2>&1 | FileCheck b.c
 // RUN: printf "%%s\\n" -mno-sse2 -mstack-alignment=8 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
@@ -29,6 +31,12 @@ void copy(struct S *p, struct S *q) { *p = *q; }
 // CHECK:      clear:
 // CHECK-COUNT-5: mov qword ptr [rdi{{.*}}], 0
 void clear(struct S *p) { __builtin_memset(p, 0, sizeof *p); }
+
+// The stores are merged into one of 32 bytes.
+// CHECK:      merged:
+// CHECK-COUNT-4: mov qword ptr [rdi{{.*}}], 0
+// CHECK-NEXT: ret
+void merged(struct S *p) { p->a[0] = 0, p->a[1] = 0, p->a[2] = 0, p->a[3] = 0; }
 
 // The address is an immediate operand only with a sign.
 // CHECK:      address:
@@ -80,9 +88,10 @@ int variadic(int n, ...) {
   return r;
 }
 
-// The table has distances.
+// The table has numbers with a sign.
 // CHECK:      table:
-// CHECK:      movsxd
+// CHECK:      movsxd rax, dword ptr [4*rax + {{.*}}]
+// CHECK-NEXT: jmp rax
 int table(int i) {
   switch (i) {
   case 0: use(&v); return 4;
@@ -94,6 +103,10 @@ int table(int i) {
   }
   return 0;
 }
+
+// CHECK:      .rodata,"a"
+// CHECK:      pointer:
+int *const pointer = &v;
 //--- b.c
 // CHECK-COUNT-2: -mno-sse with floating-point or vector values is not supported
 // CHECK-COUNT-2: -mno-sse with floating-point or vector values is not supported

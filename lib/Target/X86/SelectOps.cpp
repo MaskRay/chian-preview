@@ -1351,7 +1351,7 @@ void X86InstructionSelector::selectStore(OpId op) {
     if (ty.size > 128)
       return failType("store of a", (*f)[v].type);
     MMem a = address(f->operand(op, 1), ty.size, op_i.flags & AlignMask, op_i.flags & Volatile);
-    MReg zero = ty.size >= 16 ? make(RegClass::VR128, MOpcode::V_SET0, {}) : no_mreg;
+    MReg zero = ty.size >= 16 && !m.no_sse ? make(RegClass::VR128, MOpcode::V_SET0, {}) : no_mreg;
     return forEachChunk(ty.size, [&](uint64_t offset, uint64_t n) {
       MMem at_n = offsetMem(a, offset, n);
       n == 16 ? storeChunk(zero, at_n) : emit(at(MOpcode::MOV8mi, log2Of(n)), {mem(at_n), imm(0)});

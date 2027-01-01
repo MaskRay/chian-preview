@@ -214,6 +214,7 @@ static bool isIgnored(std::string_view arg) {
       "-fhosted",
       "-fident",
       "-fjump-tables",
+      "-fno-jump-tables",
       "-fno-check-new",
       "-fno-delayed-template-parsing",
       "-fno-gnu89-inline",
@@ -570,6 +571,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         predefine.stack_protector = is_all ? 3 : arg.ends_with("-strong") ? 2 : 1;
         lowering.stack_protector = is_all ? StackProtector::All : StackProtector::Strong;
       }
+      if (arg == "-fjump-tables" || arg == "-fno-jump-tables")
+        lowering.no_jump_tables = arg == "-fno-jump-tables";
       flag("-fstack-clash-protection", lowering.probes_stack);
       if (arg == "-fdelete-null-pointer-checks" || arg == "-fno-delete-null-pointer-checks")
         lowering.is_null_valid = arg == "-fno-delete-null-pointer-checks";

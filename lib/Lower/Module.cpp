@@ -551,7 +551,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   info.is_exact = linkage != DataLinkage::LinkOnce && !f.attrs.weak && !f.is_available_externally;
   info.inline_hint = f.has_inline_keyword;
   info.is_cold = f.attrs.cold;
-  info.no_red_zone = options.no_red_zone;
+  info.no_red_zone = options.no_red_zone, info.no_jump_tables = options.no_jump_tables;
   info.has_unwind_table = options.unwind_tables;
   info.frame_pointer = options.frame_pointer;
   info.no_tail_calls = !options.tail_calls || f.attrs.rare->disable_tail_calls;
