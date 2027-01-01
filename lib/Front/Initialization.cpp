@@ -2222,6 +2222,9 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
   if (n.is(NodeKind::MemberAccess) && u.operators.resolveName(cx, e) == Bad)
     return {};
   if (!(n.flags & Node::Paren)) {
+    // p->s, where s is a static member, a variable template or an enumerator.
+    if (n.is(NodeKind::Comma) && n.flags & Node::Implicit)
+      return decltypeOf(cx, n.b);
     if (n.is(NodeKind::OverloadSet)) {
       Function *f = u.overloading.onlyFunction(cx, e);
       if (!f) {

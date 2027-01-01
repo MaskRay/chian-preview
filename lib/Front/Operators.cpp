@@ -886,8 +886,9 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
       return value;
     const Node v = cx.node(value);
     const NodeId r = u.nodes.add(cx, NodeKind::Comma, v.type, loc, u.nodes.toVoid(cx, object), value);
+    // Implicit: for decltype, p->s is a name and no comma expression.
     if (r != Bad)
-      cx.node(r).flags = v.flags & (Node::LValue | Node::XValue);
+      cx.node(r).flags = (v.flags & (Node::LValue | Node::XValue)) | Node::Implicit;
     return r;
   };
   // The class in front of the name says which base is meant if there are more of them.
