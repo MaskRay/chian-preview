@@ -260,3 +260,17 @@ namespace n288 { void f(int n) { int a[n]; [a] {}; [&a] {}; [=] { return a[0]; }
 namespace n289 { void f(int n) { int a[n]; [] { return a[0]; }; } } // expected-error {{variable 'a' cannot be implicitly captured in a lambda with no capture-default specified}}
 namespace n290 { struct S { int k = 3; int f = [&](auto z) { return z + k; }(1); }; }
 namespace n291 { struct S { int k = 3; int f = [&](auto z) { return z + k; }(1); }; int g() { S s{1}; return s.f; } }
+
+// decltype(auto) takes the declared type of a name, also of a reference to an object with static storage.
+namespace declared_types_of_references {
+struct S {} object;
+void f() {
+  S &lvalue = object;
+  S &&rvalue = static_cast<S &&>(object);
+  [=] { decltype(auto) r = lvalue; }(); // expected-error {{drops 'const' qualifier}}
+  [=]() -> decltype(auto) { return lvalue; }(); // expected-error {{drops 'const' qualifier}}
+  [&] { decltype(auto) r = rvalue; }(); // expected-error {{cannot bind to lvalue}}
+  [=]() mutable { decltype(auto) r = lvalue; static_assert(__is_same(decltype(r), S &)); }();
+  [=] { decltype(auto) r = (lvalue); static_assert(__is_same(decltype(r), const S &)); }();
+}
+} // namespace declared_types_of_references

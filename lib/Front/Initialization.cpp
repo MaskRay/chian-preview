@@ -2229,6 +2229,10 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
       const QualType element = d->kind == DeclKind::Variable ? as<Var>(d)->tuple_element() : QualType();
       return element ? element : cx.typeOf(n.a);
     }
+    // nameVariable() replaces a reference to an object with static storage by its value.
+    if (n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::Cast) && cx.typeOf(n.a)->isReference() &&
+        !n.type->isFunction())
+      return cx.typeOf(n.a);
     // An element of an array.
     if (n.flags & Node::Binding)
       return n.type;
