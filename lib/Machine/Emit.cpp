@@ -609,8 +609,22 @@ void Emitter::skipJumps() {
     if (jump_at[to] != ~0u)
       continue;
     begins[x.label] = begins[to];
-    if (x.was_reached)
+    if (x.was_reached) {
+      // jcc next; jmp to; next: => jncc to; next:
+      if (!x.branch)
+        continue;
+      Branch &front = branches[x.branch - 1];
+      uint32_t next = b.offset + b.num_replaced + 1;
+      if (x.branch + 1 != branches.size() && branches[x.branch + 1].alignment && branches[x.branch + 1].offset == next)
+        ++next;
+      if (!front.alignment && front.condition != always && front.offset + front.num_replaced + 1 == b.offset &&
+          jump_at[front.to] == ~0u && begins[front.to] == next) {
+        front.condition ^= 1, front.word ^= uint32_t(front.word != 0) << 24;
+        front.to = to;
+        b.alignment = 1;
+      }
       continue;
+    }
     // Nothing is left.
     b.alignment = 1;
     if (x.branch && branches[x.branch - 1].alignment && branches[x.branch - 1].offset + 1 == b.offset)
