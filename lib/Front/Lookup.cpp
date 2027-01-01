@@ -473,6 +473,13 @@ void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Pl
             s->kind == SymbolKind::Typedef && s->slot < c.slots.size() ? c.slots[s->slot] : nullptr;
         if (known && as<Alias>(known)->typed == State::InProgress)
           continue;
+        // So is B in "using A = typename X::B; using B = int;", as the instantiation has not come to B.
+        if (s->kind == SymbolKind::Typedef && (!known || as<Alias>(known)->typed == State::Unknown) &&
+            std::ranges::any_of(c.slots, [&](const Decl *d) {
+              return d && d->kind == DeclKind::Typedef && as<Alias>(d)->typed == State::InProgress &&
+                     d->order < s->order;
+            }))
+          continue;
         if (isTag(*s) || s->kind == SymbolKind::Typedef || (s->kind == SymbolKind::Template && !isFunctionLike(*s)))
           break;
       } else if (Decl *d = memberAt(c, *s); !s->through() && d && isTypeDecl(d)) {

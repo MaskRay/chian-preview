@@ -205,3 +205,16 @@ template struct E<int>;
 template <class T> void destroy(B<T> *b) { b->template B<T>::~B(); }
 template void destroy(B<int> *);
 } // namespace template_keyword
+// The members of an instance are declared in order, so that what is behind the one that asks is not there yet.
+namespace members_behind {
+template <class, class> struct Same { static constexpr bool value = false; };
+template <class T> struct Same<T, T> { static constexpr bool value = true; };
+template <class T> struct Base { using a = T; using b = T *; };
+template <class T> struct Crossed : Base<T> { using a = typename Crossed::b; using b = typename Crossed::a; };
+static_assert(Same<Crossed<int>::a, int *>::value && Same<Crossed<int>::b, int *>::value);
+static_assert(Same<Crossed<char>::b, char *>::value && Same<Crossed<char>::a, char *>::value);
+template <class T, class = void> struct Has { static constexpr int value = 0; };
+template <class T> struct Has<T, decltype(void(sizeof(typename T::later)))> { static constexpr int value = 1; };
+template <class T> struct Asks { using array = int[Has<Asks>::value + 1]; using later = int; };
+static_assert(sizeof(Asks<int>::array) == sizeof(int));
+} // namespace members_behind
