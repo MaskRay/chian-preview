@@ -267,7 +267,8 @@ X86DirectCodeGen::Cond X86DirectCodeGen::compare(OpId op) {
   if (ty.hasExactSize()) {
     Addr hold;
     std::optional<int64_t> imm = immOperand(r, is64);
-    if (imm || slotOnly(l) != no_slot) {
+    auto is_in_memory = [&](OpId v) { return isDeferred(v, Value::Load) || slotOnly(v) != no_slot; };
+    if (imm || is_in_memory(l)) {
       if (std::optional<Mem> mem = memOperand(l, hold)) {
         if (imm)
           e.aluImm(AluOp::CMP, ty.size, *mem, signExtend(*imm, 8 * ty.size));
@@ -276,7 +277,7 @@ X86DirectCodeGen::Cond X86DirectCodeGen::compare(OpId op) {
         return c;
       }
     }
-    if (!imm && slotOnly(r) != no_slot) {
+    if (!imm && is_in_memory(r)) {
       RegLock a = use(l);
       if (std::optional<Mem> mem = memOperand(r, hold)) {
         e.alu(AluOp::CMP, ty.size, a, *mem);

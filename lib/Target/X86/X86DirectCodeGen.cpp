@@ -116,8 +116,7 @@ bool X86DirectCodeGen::foldsLoad(OpId user, OpId load) {
   switch (def.opc) {
   case Opcode::ICmp:
     // The compare must not move past another op either.
-    return f->operand(user, 0) == load && immOperand(f->operand(user, 1), ty.parts[0].is64()) &&
-           (!defersCompare(user) || (*f->uses(user)).user == f->next(user));
+    return !defersCompare(user) || (*f->uses(user)).user == f->next(user);
   case Opcode::SExt:
     return typeOf(user).isScalar();
   case Opcode::Add:
