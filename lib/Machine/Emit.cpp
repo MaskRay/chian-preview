@@ -88,6 +88,10 @@ void Emitter::placeObjects() {
       return;
     }
   }
+  // An empty object has no uses: it is there for the alignment of arguments on the stack.
+  for (const auto &x : in.frame)
+    if (!x.size)
+      frame_align = std::max(frame_align, 1u << x.align);
   if (has_calls)
     frame_align = std::max(frame_align, 16u);
   if (in.has_dynamic_stack)

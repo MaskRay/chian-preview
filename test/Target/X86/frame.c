@@ -253,3 +253,15 @@ int ring(int **rows, int n, int m) {
   }
   return -1;
 }
+
+// The argument on the stack is aligned, also if the function has no object.
+// CHECK-LABEL: <aligned_argument>:
+// CHECK:     movq %rsp, %rbp
+// CHECK:     andq $-0x40, %rsp
+// CHECK:     callq
+struct Aligned { _Alignas(64) long a[8]; } aligned;
+void variadic(int, ...);
+int aligned_argument(void) {
+  variadic(1, aligned);
+  return 0;
+}
