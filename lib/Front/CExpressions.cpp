@@ -128,9 +128,9 @@ NodeId Expressions::checkInC(const Cx &cx, const ExprTree &e, SourceLoc loc) {
     const ExprTree *named = e.a();
     while (named->kind == ExprKind::Paren)
       named = named->a();
-    // (f)(x) does not declare f.
-    const bool is_named =
-        named->kind == ExprKind::Name && !isDependent(cx, named->mask) && (named == e.a() || named->name->symbol);
+    // (f)(x) does not declare f, if it is no builtin.
+    const bool is_named = named->kind == ExprKind::Name && !isDependent(cx, named->mask) &&
+                          (named == e.a() || named->name->symbol || named->name->id->builtin);
     const SourceLoc named_loc = cx.loc(named->extent);
     SmallVector<NodeId> args;
     if (is_named && isOverloaded(named->name->symbol)) {

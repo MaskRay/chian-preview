@@ -1156,15 +1156,19 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       return Bad;
     QualType type = cx.typeOf(a);
     return u.nodes.constant(cx,
-                            type->isVoid()          ? 0
-                            : type->isBitInt()      ? 18
-                            : type->isVector()      ? 19
-                            : type->isInteger()     ? 1
-                            : type->isPointerLike() ? 5
-                            : type->isFloat()       ? 8
-                            : type->isComplex()     ? 9
-                            : type->isRecord()      ? 12 + type->record->is_union
-                                                    : -1,
+                            type->isVoid()                             ? 0
+                            : type->isEnum() && u.options.lang.isCXX() ? 3
+                            : type->kind == TypeKind::Bool             ? 4
+                            : type->kind == TypeKind::NullPtr          ? -1
+                            : type->isBitInt()                         ? 18
+                            : type->isVector()                         ? 19
+                            : type->isInteger()                        ? 1
+                            : type->isPointerLike()                    ? 5
+                            : type->isMemberPointer()                  ? (type.element()->isFunction() ? 12 : 7)
+                            : type->isFloat()                          ? 8
+                            : type->isComplex()                        ? 9
+                            : type->isRecord()                         ? 12 + type->record->is_union
+                                                                       : -1,
                             int_type, loc);
   }
   case Builtin::va_start:
