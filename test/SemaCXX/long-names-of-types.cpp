@@ -26,3 +26,16 @@ template <class T> concept Takes = requires(T t) { take(t); };
 static_assert(!can_add<D> && !can_call<D> && !has_type<D> && !HasNone<D> && !Takes<D>);
 static_assert(!__is_constructible(D &, const D &) && !__is_convertible(D, int) && !__is_assignable(D &, int));
 int i = Deep<12>::type().none; // expected-error {{no member named 'none' in 'P<}}
+
+// Each level is read and looked up once, not once for each way to read it.
+template <class T> struct Of;
+#define OF(x) Of<void(Of<void(Of<void(Of<void(x)>)>)>)>
+OF(OF(OF(OF(OF(OF(OF(int))))))) * functions;
+#define SIZE(x) sizeof(decltype(sizeof(decltype(sizeof(decltype(sizeof(decltype(x))))))))
+static_assert(SIZE(SIZE(SIZE(SIZE(SIZE(SIZE(SIZE(SIZE('a')))))))) == sizeof(sizeof(int)));
+template <int N> struct V {
+  static constexpr int v = N;
+};
+#define VALUE(x) V<V<V<V<x>::v>::v>::v>::v
+template <int N> constexpr int value() { return VALUE(VALUE(VALUE(VALUE(VALUE(VALUE(VALUE(VALUE(N)))))))); }
+static_assert(value<7>() == 7);

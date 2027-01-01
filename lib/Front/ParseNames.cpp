@@ -328,16 +328,20 @@ NameTree *Parser::parseName(NameUse use) {
       n->mask = maskOf(n->symbol);
     return n;
   }
-  const uint32_t order = u.num_orders;
+  const uint32_t order = u.num_orders, num_lasting = u.num_lasting;
+  // Each trial enters another scope for the same parameters. An empty one hides nothing.
+  const Scope *in = scope;
+  while (in->kind == Scope::Params && !in->count && !in->has_waiting_params && in->nominated().empty())
+    in = in->parent;
   ReadName &r = read_names[((first - tokens.begin()) * 2 + (use == NameUse::Expression)) % read_names.size()];
   // Outside of a trial an error is read again, to report it.
-  if (r.first == first && r.scope == scope && r.own_lists == own_lists && r.base == base && r.order == order &&
+  if (r.first == first && r.scope == in && r.own_lists == own_lists && r.base == base && r.order == order &&
       r.use == use && r.is_own_name == is_own_name && (trial_depth || (!r.failed_at && r.findings.empty()))) {
     if (r.failed_at)
       return stop(r.failed_at);
     if (!r.findings.empty())
       findings.insert(findings.end(), r.findings.begin(), r.findings.end());
-    t = r.end, is_half_read = r.is_half_read;
+    t = r.end, is_half_read = r.is_half_read, u.num_orders = r.end_order;
     return arena.create<NameTree>(r.name);
   }
   const size_t num_findings = findings.size();
@@ -345,14 +349,13 @@ NameTree *Parser::parseName(NameUse use) {
   if (!trial_depth)
     return n;
   if (is_failed) {
-    // What it has declared goes with it, so the numbers that it has taken change no lookup: it is filed under the last
-    // one, which the next read here has.
-    r.first = first, r.scope = scope, r.own_lists = own_lists, r.base = base, r.order = u.num_orders, r.use = use;
+    r.first = first, r.scope = in, r.own_lists = own_lists, r.base = base, r.order = order, r.use = use;
     r.is_own_name = is_own_name, r.failed_at = failed_at;
-  } else if (n && u.num_orders == order) {
+  } else if (n && u.num_lasting == num_lasting) {
     // Not with a lambda in it, whose declarations are of one tree.
     std::vector<Finding> found(findings.begin() + num_findings, findings.end());
-    r = {first, t, scope, own_lists, base, order, use, is_own_name, is_half_read, nullptr, std::move(found), *n};
+    r = {first, t, in, own_lists, base, order, u.num_orders, use, is_own_name, is_half_read, nullptr, std::move(found),
+         *n};
     // The copy points into the arena if it has arguments, or an error: the symbol of an ambiguous name is new.
     if (n->rare != &NameTree::no_rare || !r.findings.empty())
       u.keepTrees();

@@ -439,6 +439,18 @@ bool Parser::isCast(const Token *open) {
   return type && at(Tok::RParen);
 }
 
+// The type between "(" and ")", or null if an expression is there.
+TypeTree *Parser::parseTypeInParens() {
+  if (!startsType(/*is_typename_implied=*/false))
+    return nullptr;
+  if (!lang.isCXX())
+    return parseTypeName();
+  Trial trial(*this);
+  const InBrackets brackets(*this);
+  TypeTree *type = parseTypeName();
+  return type && at(Tok::RParen) && trial.keep() ? type : nullptr;
+}
+
 ExprTree *Parser::parseCast() {
   if (!at(Tok::LParen) || !isCast(t))
     return parseUnary();
@@ -589,28 +601,28 @@ ExprTree *Parser::parseQuery(Tok op) {
     return e;
   }
   const bool is_typeid = op == Tok::Typeid;
+  const Token *const open = t;
+  TypeTree *type = nullptr;
   if (op == Tok::Noexcept || is_typeid) {
     if (!expect(Tok::LParen))
       return nullptr;
-  } else if (!at(Tok::LParen) || !isCast(t)) {
+  } else if (!accept(Tok::LParen) || !(type = parseTypeInParens())) {
+    if (is_failed)
+      return nullptr;
+    t = open;
     ExprTree *a = parseUnary();
     if (!a)
       return nullptr;
     ExprTree *e = exprTree(ExprKind::Query, first, first, a);
     e->op = op;
     return e;
-  } else {
-    next();
   }
   const InBrackets brackets(*this);
-  TypeTree *type = nullptr;
+  if (is_typeid)
+    type = parseTypeInParens();
   ExprTree *a = nullptr;
-  if (op != Tok::Noexcept && isCast(t - 1)) {
-    if (!(type = parseTypeName()))
-      return nullptr;
-  } else if (!(a = parseExpression())) {
+  if (!type && (is_failed || !(a = parseExpression())))
     return nullptr;
-  }
   if (!expect(Tok::RParen))
     return nullptr;
   if (type && at(Tok::LBrace) && !is_typeid) {

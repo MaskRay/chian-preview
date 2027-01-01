@@ -358,8 +358,8 @@ Parser::Trial::Trial(Parser &p)
       function(p.function), slots(p.function ? p.function->num_slots : 0), cls(p.cls), depth(p.depth),
       delayed(p.delayed), num_delayed(delayed ? delayed->size() : 0), num_findings(p.findings.size()),
       invented(p.invented), num_invented(invented ? invented->size() : 0), trees(p.arena.mark()),
-      num_kept(p.u.num_kept), num_lasting(p.u.num_lasting), open_visibility(p.open_visibility),
-      visibility(p.visibility) {
+      num_kept(p.u.num_kept), num_lasting(p.u.num_lasting), num_orders(p.u.num_orders),
+      open_visibility(p.open_visibility), visibility(p.visibility) {
   ++p.trial_depth;
 }
 
@@ -388,8 +388,14 @@ Parser::Trial::~Trial() {
     delayed->shrink(num_delayed);
   if (invented)
     invented->resize(num_invented);
-  if (p.u.num_lasting != num_lasting)
+  // Nothing is left of what it has declared, so the next read of the same tokens takes the same numbers.
+  if (p.u.num_lasting == num_lasting)
+    p.u.num_orders = num_orders;
+  else
     p.u.keepTrees();
+  // Its scopes are freed, and others can get their addresses.
+  if (p.found_word.scope != scope)
+    p.found_word.word = nullptr;
   p.arena.rewind(num_kept == p.u.num_kept ? trees : p.u.kept);
 }
 

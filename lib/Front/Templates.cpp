@@ -1223,9 +1223,11 @@ bool Templates::argOf(const Cx &cx, const ArgTree &tree, const TemplateParam *p,
     a = u.encoding.of(cx, *tree.value);
     return a.kind != TemplateArg::None;
   }
-  // decltype(x)::A: the parser does not know the types of local variables.
+  // decltype(x)::A: the parser does not know the types of local variables. A name that depends on parameters is a value
+  // without "typename"; looking it up twice would take exponential time for V<V<N>::v>::v.
   const NameTree *const n = tree.value->kind == ExprKind::Name ? tree.value->name : nullptr;
-  if (n && !n->symbol && (n->scope_type() || (n->isQualified() && n->mask)) && u.lookup.isType(cx, *n)) {
+  if (n && !n->symbol && !(n->mask & ~UsesFrame) && (n->scope_type() || (n->isQualified() && n->mask)) &&
+      u.lookup.isType(cx, *n)) {
     const QualType type = u.type_trees.ofName(cx, *n);
     a = type ? TemplateArg::ofType(type) : a;
     return bool(type);

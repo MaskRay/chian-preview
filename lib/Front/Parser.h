@@ -183,7 +183,8 @@ private:
     const std::vector<TemplateList> *own_lists;
     // What its tokens are counted from: a declaration without its ";" looks at the next one.
     uint32_t base;
-    uint32_t order;
+    // Unit::num_orders in front of it and behind it.
+    uint32_t order, end_order;
     NameUse use;
     bool is_own_name, is_half_read;
     const Token *failed_at = nullptr;
@@ -232,7 +233,7 @@ private:
     std::vector<TemplateParamTree *> *const invented;
     const size_t num_invented;
     const Arena::Mark trees;
-    const uint32_t num_kept, num_lasting, open_visibility;
+    const uint32_t num_kept, num_lasting, num_orders, open_visibility;
     // A lazy read sets this without opening it.
     const hir::Visibilities visibility;
     bool is_over = false;
@@ -595,6 +596,7 @@ private:
   ExprTree *parseParenthesized();
   ExprTree *parseFold(const Token *open);
   bool isCast(const Token *open);
+  TypeTree *parseTypeInParens();
   ExprTree *parseQuery(Tok op);
   ExprTree *parseNamedCast();
   ExprTree *parseConstruct(TypeTree *type, const Token *first);
