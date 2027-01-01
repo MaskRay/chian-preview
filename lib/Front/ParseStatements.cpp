@@ -261,6 +261,9 @@ bool Parser::parseCondition(StmtTree &s, bool may_init) {
     while (!p->is(Tok::RParen) && !p->is(Tok::Semi) && !p->is(Tok::Eof))
       p = after(p);
     if (p->is(Tok::Semi) && p < after(t - 1)) {
+      if (!lang.isCXX() && !isDeclaration(/*is_condition=*/true) &&
+          !complain(t, "first clause in condition must be a declaration"))
+        return false;
       if (at(Tok::Semi)) {
         next();
       } else if (isDeclaration(/*is_condition=*/true)) {
@@ -279,7 +282,8 @@ bool Parser::parseCondition(StmtTree &s, bool may_init) {
         return false;
     }
   }
-  if (hasInitializer() && isDeclaration(/*is_condition=*/true)) {
+  // C2y, and before that an extension: if (int i = f()), also with switch, but not in a loop or behind a semicolon.
+  if ((lang.isCXX() || (may_init && !s.init)) && hasInitializer() && isDeclaration(/*is_condition=*/true)) {
     std::vector<DeclTree *> decls;
     place_of_type = "a condition";
     parseSimple(&decls, {}, t, /*is_condition=*/true);

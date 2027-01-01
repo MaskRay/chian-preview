@@ -15,7 +15,18 @@ static int out_of(int n) { static void *t[] = {&&a, &&b}; int i = 0; a:; { int v
 // The declaration of the array is not reached, the label behind it neither.
 static int dead(int n) { switch (15) { case 6: { int v[n]; again: v[0] = n; if (v[0] & 1) goto again; return v[0]; } } if (0) { int w[n]; more: w[0] = 1; if (w[0] == n) goto more; } return n; }
 int glob; int side(int x) { glob += x; return x; }
+// C2y, and an extension before.
+static void conditions(void) {
+  for (int k = 0; k < 4; ++k) {
+    if (int i = k & 1) printf("%d ", i); else printf("none %d ", i);
+    switch (int i = k) { case 2: printf("two %d ", i); int i = 5; printf("%d ", i); break; default: printf("default %d ", i); }
+    if (char *p = k & 1 ? "odd" : 0) printf("%s ", p);
+    if (int i = k; i > 1) printf("> %d ", i);
+  }
+  printf("\n");
+}
 int main(void) {
+  conditions();
   for (int i = -1; i < 22; i++) printf("%d ", sw(i)); printf("%d %d\n", sw(5000), sw(9001));
   for (int i = 1; i < 9; i++) printf("%d ", duff(i));
   printf("%d %d %d %d %d\n", gt(7), cg(0), cg(1), cg(2), nest());

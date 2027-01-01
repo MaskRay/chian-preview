@@ -630,7 +630,7 @@ NodeId Statements::conditionOf(const Cx &cx, NodeId e, bool is_switch) {
 
 // The value; a declaration goes to `out`.
 NodeId Statements::condition(const Cx &cx, const StmtTree &s, bool is_switch, SmallVector<NodeId> &out) {
-  if (!u.options.lang.isCXX()) {
+  if (!u.options.lang.isCXX() && !s.condition.variable) {
     if (!s.condition.value)
       return cx.fail(cx.loc(s.extent), "expected expression");
     return is_switch ? u.nodes.orOpen(cx, u.nodes.rvalue(cx, u.exprs.check(cx, *s.condition.value)), cx.loc(s.extent))
@@ -659,6 +659,8 @@ NodeId Statements::condition(const Cx &cx, const StmtTree &s, bool is_switch, Sm
     if (!initializeVariable(cx, *v, t, NodeId::None, out))
       return u.nodes.orOpen(cx, Bad, loc);
     e = u.operators.nameVariable(cx, *v, loc);
+    if (!u.options.lang.isCXX() && e != Bad)
+      return is_switch ? u.nodes.rvalue(cx, e) : u.nodes.condition(cx, e);
   } else {
     e = u.operators.resolveName(cx, u.exprs.check(cx, *s.condition.value));
   }
