@@ -605,7 +605,7 @@ void X86InstructionSelector::lowerCall(const Signature &s, std::span<const OpId>
   for (const ABIPart &p : resultsOf(s))
     operands.push({.kind = MOperand::ImplicitDef, .sub = subOf(classOf(p.ty)), .index = p.reg});
   out->has_calls = true;
-  if (s.preserves_none)
+  if (s.convention == CallConv::PreserveNone)
     out->preserve_none_calls.push(out->insts.size());
   emit(opc, operands);
   emit(MOpcode::ADJCALLSTACKUP64, {imm(stack_size), imm(0)});

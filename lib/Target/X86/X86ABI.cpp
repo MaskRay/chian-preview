@@ -8,10 +8,11 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
   s.first = abi_parts.size();
   s.is_known = true;
   s.unsupported = abi.unsupported;
-  s.preserves_none = abi.preserves_none;
-  if (abi.preserves_none && abi.is_vararg)
+  s.convention = abi.convention;
+  const bool preserves_none = abi.convention == CallConv::PreserveNone;
+  if (preserves_none && abi.is_vararg)
     s.unsupported = "variadic preserve_none";
-  const std::span<const Reg> gp = abi.preserves_none ? std::span<const Reg>(preserve_none_arg_gp) : arg_gp;
+  const std::span<const Reg> gp = preserves_none ? std::span<const Reg>(preserve_none_arg_gp) : arg_gp;
   unsigned num_gp = 0, num_fp = 0;
   auto on_stack = [&](ABIPart &p, uint64_t size, uint64_t align) {
     p.stack_offset = alignTo(s.stack_size, align);

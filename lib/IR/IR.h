@@ -2,6 +2,7 @@
 #pragma once
 
 #include "IR/Definitions.h"
+#include "Support/CallConv.h"
 #include "Support/Triple.h"
 #include "Support/Vec.h"
 #include <algorithm>
@@ -217,8 +218,7 @@ struct ABIInfo {
   uint32_t first_param = 0, num_params = 0;
   Extension result = Extension::None;
   bool is_vararg = false;
-  // The attribute preserve_none: the callee keeps only the frame pointer, and takes arguments in other registers.
-  bool preserves_none = false;
+  CallConv convention = CallConv::Default;
   // What the code generators cannot do, or null.
   const char *unsupported = nullptr;
 };
@@ -464,7 +464,7 @@ public:
   OwnedVec<DataReloc> data_relocs;
   OwnedVec<FunctionInfo> functions;
   OwnedVec<ABIInfo> abis;
-  // Whether an element of `abis` has preserves_none.
+  // Whether an element of `abis` has CallConv::PreserveNone.
   bool uses_preserve_none = false;
   // -fcf-protection, as in __CET__ and GNU_PROPERTY_X86_FEATURE_1_AND: 1 for indirect branches, 2 for returns.
   uint8_t cf_protection = 0;

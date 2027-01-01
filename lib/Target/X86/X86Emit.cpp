@@ -663,8 +663,8 @@ void X86Emitter::appendNops(uint32_t size) {
   }
 }
 
-static RegUnits calleeSaved(bool preserves_none) {
-  if (preserves_none)
+static RegUnits calleeSaved(CallConv convention) {
+  if (convention == CallConv::PreserveNone)
     return getUnits(X86::RBP);
   RegUnits units;
   for (PhysReg r : {X86::RBX, X86::RBP, X86::R12, X86::R13, X86::R14, X86::R15})
@@ -708,7 +708,7 @@ static const Operand *getBase(const Operation &op, int64_t &addend) {
 X86Emitter::X86Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
                        FunctionCode &out, const RegisterMoves &moves)
     : Emitter(in, f, cfg, info, out, e,
-              {.callee_saved = calleeSaved(in.preserves_none),
+              {.callee_saved = calleeSaved(in.convention),
                .flags = X86::EFLAGS,
                .frame_align = 8,
                .aligns_loops = true,

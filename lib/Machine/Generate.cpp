@@ -57,7 +57,7 @@ std::string MachineGenerator::allocate(const MFunction &in, MIFunction &f, const
   // A function that calls one of preserve_none saves all the same, so that using them costs nothing.
   const bool saves_all = !in.preserve_none_calls.empty();
   for (PhysReg reg : traits.callee_saved) {
-    const bool is_kept = !in.preserves_none || reg == traits.frame_pointer;
+    const bool is_kept = in.convention != CallConv::PreserveNone || reg == traits.frame_pointer;
     if (is_kept)
       callee_saved |= getUnits(reg);
     if (is_kept && !is_contained(reserved, reg) && (!saves_all || reg == traits.frame_pointer))

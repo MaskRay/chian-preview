@@ -819,7 +819,7 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
   out->source = f->allRecords().empty() && !out->describes_calls ? nullptr : f;
   out->has_value_records = needsValueEvents(*f);
   out->is_vararg = abi.is_vararg;
-  out->preserves_none = abi.preserves_none;
+  out->convention = abi.convention;
   for (uint32_t a = 0; a != std::min(f->num_args, abi.num_params); ++a)
     if (m.params[abi.first_param + a].is_sret)
       sret_arg = OpId(a);
@@ -1273,7 +1273,8 @@ bool InstructionSelector::isTailCall(OpId op, OpId ret) {
     return false;
   const ABIInfo &abi = m.abis[call.abi], &own = m.abis[info->abi];
   // The callee may not change registers that this function has to keep.
-  if (abi.result != own.result || abi.unsupported || (abi.preserves_none && !own.preserves_none))
+  if (abi.result != own.result || abi.unsupported ||
+      (abi.convention != own.convention && own.convention != CallConv::PreserveNone))
     return false;
   // A result in memory goes where the caller of this function wants its own.
   OpId sret = OpId::None;

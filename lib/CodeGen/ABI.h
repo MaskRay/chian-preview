@@ -59,8 +59,8 @@ struct Signature {
   uint32_t stack_align = 16;
   const char *unsupported = nullptr;
   bool is_known = false;
-  // ABIInfo::preserves_none
-  bool preserves_none = false;
+  // ABIInfo::convention
+  CallConv convention = CallConv::Default;
 };
 
 // The types and signatures of a module.

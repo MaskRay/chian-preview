@@ -9,7 +9,8 @@ Signature ABITable::computeAArch64Signature(TypeId result, const ABIInfo &abi, u
   s.first = abi_parts.size();
   s.is_known = true;
   s.unsupported = abi.unsupported;
-  s.preserves_none = abi.preserves_none;
+  s.convention = abi.convention;
+  const bool preserves_none = abi.convention == CallConv::PreserveNone;
   const bool is_apple = m.target.isMacOS();
   unsigned num_gp = 0, num_fp = 0;
   // Of the attribute preserve_none: x20 to x28, and then x0 to x7, which are the only ones for 8 and 16 bits. The
@@ -33,7 +34,7 @@ Signature ABITable::computeAArch64Signature(TypeId result, const ABIInfo &abi, u
     const ValueTy ty = typeOf(arg_types[i]);
     const bool is_variable = is_apple && i >= num_named;
     ABIPart p{.value = i, .ty = i64, .extension = param.extension, .in_memory = ty.in_memory};
-    if (param.is_sret && !abi.preserves_none) {
+    if (param.is_sret && !preserves_none) {
       p.reg = a64::X8;
       abi_parts.push(p);
       continue;
@@ -51,7 +52,7 @@ Signature ABITable::computeAArch64Signature(TypeId result, const ABIInfo &abi, u
       s.unsupported = "argument type";
     // Other than Apple, AAPCS64 puts an i128 in registers from an even one on.
     const bool is_wide = m.types[arg_types[i]].kind == TypeKind::WideInt && ty.num_parts == 2;
-    if (is_wide && !is_apple && !abi.preserves_none)
+    if (is_wide && !is_apple && !preserves_none)
       num_gp += num_gp & 1;
     // What does not fit into the registers that are left takes them all away.
     const unsigned num_needed = std::max<unsigned>(ty.num_parts, param.num_grouped);
@@ -65,12 +66,12 @@ Signature ABITable::computeAArch64Signature(TypeId result, const ABIInfo &abi, u
       p.reg = NoReg;
       if (p.ty.bits == 1 && p.extension == Extension::None)
         p.extension = Extension::Zero;
-      if (abi.preserves_none && !p.ty.is_fp && (p.reg = preserve_none_register(p.ty)) != NoReg) {
+      if (preserves_none && !p.ty.is_fp && (p.reg = preserve_none_register(p.ty)) != NoReg) {
         abi_parts.push(p);
         continue;
       }
       unsigned &num = p.ty.is_fp ? num_fp : num_gp;
-      if (!is_variable && num < num_arg_regs && (p.ty.is_fp || !abi.preserves_none)) {
+      if (!is_variable && num < num_arg_regs && (p.ty.is_fp || !preserves_none)) {
         p.reg = (p.ty.is_fp ? a64::V0 : a64::X0) + num++;
       } else {
         p.is_packed = p.ty.size < 8 && std::has_single_bit(p.ty.size) &&
@@ -85,7 +86,7 @@ Signature ABITable::computeAArch64Signature(TypeId result, const ABIInfo &abi, u
     }
   }
   s.num_args = abi_parts.size() - s.first;
-  if (abi.preserves_none && (s.stack_size || abi.is_vararg))
+  if (preserves_none && (s.stack_size || abi.is_vararg))
     s.unsupported = "preserve_none with arguments on the stack";
 
   const ValueTy ty = typeOf(result);

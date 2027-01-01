@@ -705,7 +705,7 @@ void AArch64Emitter::writeBranch(const Branch &b, int32_t distance) {
 AArch64Emitter::AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
                                FunctionCode &out, const RegisterMoves &moves)
     : Emitter(in, f, cfg, info, out, e,
-              {.callee_saved = in.preserves_none ? RegUnits() : calleeSaved(),
+              {.callee_saved = in.convention == CallConv::PreserveNone ? RegUnits() : calleeSaved(),
                .flags = A64::NZCV,
                .frame_align = 16,
                .aligns_loops = false,

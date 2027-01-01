@@ -482,7 +482,7 @@ uint32_t Bridge::addABI(lamvil::ABIInfo abi, ArrayRef<lamvil::ParamInfo> params)
   while (!params.empty() && is_plain(params.back()))
     params = params.drop_back();
   if (params.empty() && abi.result == lamvil::Extension::None && !abi.is_vararg && !abi.unsupported &&
-      !abi.preserves_none)
+      abi.convention != lamvil::CallConv::PreserveNone)
     return 0;
   abi.first_param = info.params.size(), abi.num_params = params.size();
   for (const lamvil::ParamInfo &p : params)
@@ -524,9 +524,11 @@ uint32_t Bridge::abiId(const CallBase &cb) {
   lamvil::ABIInfo abi;
   abi.is_vararg = cb.getFunctionType()->isVarArg();
   abi.result = getExtension([&](Attribute::AttrKind k) { return cb.hasRetAttr(k); });
-  abi.preserves_none = cb.getCallingConv() == CallingConv::PreserveNone;
-  info.uses_preserve_none |= abi.preserves_none;
-  if (cb.getCallingConv() != CallingConv::C && !abi.preserves_none)
+  if (cb.getCallingConv() == CallingConv::PreserveNone) {
+    abi.convention = lamvil::CallConv::PreserveNone;
+    info.uses_preserve_none = true;
+  }
+  if (cb.getCallingConv() != CallingConv::C && cb.getCallingConv() != CallingConv::PreserveNone)
     abi.unsupported = "call kind";
   else if (hasUnsupportedParamAttr(cb.getAttributes(), cb.arg_size()))
     abi.unsupported = "call attribute";
@@ -613,7 +615,8 @@ static const char *unsupportedByCodeGen(const Function &f) {
 uint32_t Bridge::abiId(const Function &f) {
   lamvil::ABIInfo abi;
   abi.is_vararg = f.isVarArg();
-  abi.preserves_none = f.getCallingConv() == CallingConv::PreserveNone;
+  if (f.getCallingConv() == CallingConv::PreserveNone)
+    abi.convention = lamvil::CallConv::PreserveNone;
   abi.result = getExtension([&](Attribute::AttrKind k) { return f.hasRetAttribute(k); });
   SmallVector<lamvil::ParamInfo, 8> params;
   for (const Argument &a : f.args()) {

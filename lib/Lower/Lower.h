@@ -326,7 +326,7 @@ public:
   PassInfo classifyArgument(QualType t, ArgRegs &regs);
   PassInfo classifyResult(QualType t);
   uint32_t signatureId(std::span<const Param> params, const Param &result, bool is_vararg,
-                       hir::CallConv convention = {});
+                       CallConv convention = {});
   uint32_t callId(const CallInfo &call);
   // Of the calls that mark lifetimes, or ~0 at -O0.
   uint32_t lifetime_start = ~0u, lifetime_end = ~0u;

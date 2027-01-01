@@ -364,8 +364,9 @@ bool DirectCodeGen::clobbersCalleeSaved() const {
     for (OpId op : f->ops(BlockId(b)))
       if (const Op &def = (*f)[op]; def.opc == Opcode::Call || def.opc == Opcode::Invoke) {
         const CallInfo &call = m.calls[def.extra];
-        if (m.abis[call.abi].preserves_none || (call.kind == Intrinsic::InlineAsm && call.assembly != ~0u &&
-                                                asmClobbers(m.assembly[call.assembly]) & callee_saved))
+        if (m.abis[call.abi].convention == CallConv::PreserveNone ||
+            (call.kind == Intrinsic::InlineAsm && call.assembly != ~0u &&
+             asmClobbers(m.assembly[call.assembly]) & callee_saved))
           return true;
       }
   return false;
@@ -800,7 +801,7 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
     if ((*f)[callee].opc == Opcode::ConstSymbol && !f->symbolOffset(callee) && !is_tail) {
       library = (*f)[callee].extra;
     } else {
-      target = s.preserves_none ? regs.preserve_none_callee : regs.callee;
+      target = s.convention == CallConv::PreserveNone ? regs.preserve_none_callee : regs.callee;
       held.push(useIn(callee, 0, target));
     }
   }
@@ -907,7 +908,8 @@ void DirectCodeGen::compileCall(OpId op) {
   // Nothing may be on the stack, and what it returns is where the caller returns it.
   if (call.must_tail &&
       (def.opc != Opcode::Call || (*f)[f->next(op)].opc != Opcode::Ret || s.stack_size ||
-       abi.result != m.abis[info->abi].result || (abi.preserves_none && !m.abis[info->abi].preserves_none)))
+       abi.result != m.abis[info->abi].result ||
+       (abi.convention != m.abis[info->abi].convention && m.abis[info->abi].convention != CallConv::PreserveNone)))
     return fail("tail call");
   uint32_t pad = def.opc == Opcode::Invoke ? padFor(f->succs(def.block)[1]) : no_pad;
   lowerCall(s, args, callee, 0, op, abi.is_vararg, call.may_unwind, pad, call.must_tail);
@@ -1461,8 +1463,8 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
 
   // The place is above all variables: a garbage collector that scans the stack from a local variable on finds the
   // registers of the callers.
-  saves_registers =
-      (m.uses_preserve_none || !m.assembly.empty()) && !m.abis[info->abi].preserves_none && clobbersCalleeSaved();
+  saves_registers = (m.uses_preserve_none || !m.assembly.empty()) &&
+                    m.abis[info->abi].convention != CallConv::PreserveNone && clobbersCalleeSaved();
   if (saves_registers)
     allocFrame(8 * regs.callee_saved.size(), 8);
   arg_types.clear();

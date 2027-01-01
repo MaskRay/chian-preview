@@ -505,8 +505,7 @@ uint32_t Lowering::signatureId(std::span<const Param> params, const Param &resul
                                CallConv convention) {
   if (convention == CallConv::MS)
     fail("attribute 'ms_abi' of a function that is called or defined");
-  const bool preserves_none = convention == CallConv::PreserveNone;
-  uint64_t hash = is_vararg | preserves_none << 1;
+  uint64_t hash = is_vararg | unsigned(convention) << 1;
   auto mix = [&](const Param &p) {
     const uint64_t word = uint64_t(p.type) << 32 ^ uint64_t(p.by_val_size) << 12 ^ p.by_val_align << 4 ^
                           unsigned(p.ext) << 1 ^ p.is_sret ^ uint64_t(p.num_grouped) << 24;
@@ -519,13 +518,13 @@ uint32_t Lowering::signatureId(std::span<const Param> params, const Param &resul
   auto first_of = [&](uint32_t id) { return m.abis[id].first_param + id - 1; };
   const uint32_t new_id = m.abis.size(), id = signature_ids.findOrAdd(hash, new_id, [&](uint32_t i) {
     const Param *stored = &signature_params[first_of(i)];
-    return m.abis[i].is_vararg == is_vararg && m.abis[i].preserves_none == preserves_none &&
+    return m.abis[i].is_vararg == is_vararg && m.abis[i].convention == convention &&
            m.abis[i].num_params == params.size() && *stored == result &&
            std::equal(params.begin(), params.end(), stored + 1);
   });
   if (id == new_id) {
-    m.abis.push({m.params.size(), uint32_t(params.size()), result.ext, is_vararg, preserves_none});
-    m.uses_preserve_none |= preserves_none;
+    m.abis.push({m.params.size(), uint32_t(params.size()), result.ext, is_vararg, convention});
+    m.uses_preserve_none |= convention == CallConv::PreserveNone;
     signature_params.push(result);
     for (const Param &p : params) {
       m.params.push({p.ext, p.is_sret, p.by_val_size != 0, p.by_val_align, p.by_val_size, p.num_grouped});
