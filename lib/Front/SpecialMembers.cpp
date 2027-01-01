@@ -92,8 +92,12 @@ bool Classes::findTargets(const Cx &cx, Record &r, std::span<const MemberInitTre
                                   (type ? u.print(type) : std::string(name.id ? name.id->name : "")) +
                                   "' does not name a non-static data member or base class");
       const Record *b = type->record;
-      if (b != &r && !findVirtualBase(r, b) &&
-          std::ranges::none_of(r.bases, [&](const BaseClass &c) { return c.record == b; })) {
+      const bool is_virtual = findVirtualBase(r, b);
+      const auto direct = std::ranges::find(r.bases, b, &BaseClass::record);
+      if (is_virtual && direct != r.bases.end() && !direct->is_virtual)
+        return cx.failTo(loc, "base class initializer '" + u.print(type) +
+                                  "' names both a direct base class and an inherited virtual base class");
+      if (b != &r && !is_virtual && direct == r.bases.end()) {
         // Only an instance says what is wrong with an initializer that depends on parameters.
         SmallVector<NodeId> args;
         if (!u.exprs.checkList(cx, tree.args, args))
