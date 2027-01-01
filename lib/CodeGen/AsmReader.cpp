@@ -802,7 +802,7 @@ bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, st
     if (o.kind != InlineAsm::Operand::Constant)
       continue;
     AsmConstant c;
-    OpId v = args[o.value];
+    OpId v = args[o.argument];
     while (f[v].opc == Opcode::PtrToInt || f[v].opc == Opcode::IntToPtr)
       v = f.operand(v, 0);
     if (f[v].opc == Opcode::ConstSymbol)
@@ -859,17 +859,10 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info)
     if (a.operands[i].kind == Operand::HighByte)
       assign(i);
   for (size_t i = 0; i != a.operands.size(); ++i)
-    if (const auto k = a.operands[i].kind; k == Operand::General || k == Operand::Vector || k == Operand::Memory)
+    if (const auto k = a.operands[i].kind; k == Operand::General || k == Operand::Vector || k == Operand::Memory ||
+                                           (k == Operand::Flag && a.operands[i].result))
       assign(i);
   result.clobbered = reserved;
   return result;
-}
-
-unsigned asmOperandSize(const InlineAsm &a, size_t i) {
-  unsigned size = a.operands[i].size;
-  for (const InlineAsm::Operand &o : a.operands)
-    if (o.kind == InlineAsm::Operand::Tied && size_t(o.value) == i)
-      size = std::max(size, o.size);
-  return size;
 }
 } // namespace lamvil

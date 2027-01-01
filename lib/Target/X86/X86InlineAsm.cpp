@@ -35,7 +35,7 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
     const Operand &o = a.operands[i];
     const Reg r = registers.regs[i];
     AsmArgument argument;
-    const unsigned size = asmOperandSize(a, i);
+    const unsigned size = a.registerSize(i);
     if (o.kind == Operand::Immediate) {
       argument.kind = AsmArgument::Immediate, argument.value = o.value;
     } else if (o.kind == Operand::Constant) {
@@ -48,10 +48,11 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
       argument.kind = AsmArgument::Register, argument.reg = RSP;
     } else if (o.kind == Operand::Memory) {
       argument.kind = AsmArgument::Memory, argument.mem = {.base = r};
-      e.inst(x86::MOVrm, 8, r, memory(i));
+      if (!o.argument)
+        e.inst(x86::MOVrm, 8, r, memory(i));
     } else if (r != NoReg) {
       argument.kind = AsmArgument::Register, argument.reg = r;
-      if (!o.is_read)
+      if (!o.is_read || o.argument)
         ;
       else if (isXMM(r))
         e.inst(size == 4 ? x86::MOVSSrm : size == 8 ? x86::MOVSDrm : x86::MOVUPSrm, 4, r, memory(i));
@@ -74,8 +75,9 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
       const int cc = conditionNamed(o.name);
       if (cc < 0)
         return "condition '" + o.name + "'";
-      e.inst(X86Inst{X86Form::X8, 0, 1, uint8_t(0x90 | cc), 0}, 4, memory(i));
-    } else if (!o.is_written) {
+      const X86Inst set{X86Form::X8, 0, 1, uint8_t(0x90 | cc), 0};
+      o.result ? e.inst(set, 1, r) : e.inst(set, 4, memory(i));
+    } else if (!o.is_written || o.result) {
       continue;
     } else if (isXMM(r)) {
       e.inst(o.size == 4 ? x86::MOVSSmr : o.size == 8 ? x86::MOVSDmr : x86::MOVUPSmr, 4, r, memory(i));

@@ -98,7 +98,7 @@ private:
   void compileVaStart(OpId list);
   void compileAtomic(OpId op, const CallInfo &info, std::span<const OpId> args);
   uint64_t asmClobbers(const InlineAsm &a) const override;
-  void compileInlineAsm(const CallInfo &call, std::span<const OpId> args);
+  void compileInlineAsm(OpId op, const CallInfo &call, std::span<const OpId> args);
   void compileAtomicLoop(OpId op, AtomicOp kind, OpId p, OpId v, PartTy ty);
 
   // Values of the x87 type are only in memory.

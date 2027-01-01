@@ -486,6 +486,65 @@ void FunctionLowering::endAsmBlock(OpId block) {
     markLifetime(block, l.lifetime_end);
 }
 
+// Returns the type of a value of `size` bytes in the register of `o`, or void if none has the size.
+TypeId FunctionLowering::typeInRegister(const InlineAsm::Operand &o, uint32_t size) {
+  using Operand = InlineAsm::Operand;
+  if (o.kind == Operand::Memory)
+    return l.ptr;
+  if (o.kind == Operand::Vector || (o.kind == Operand::Fixed && o.name.starts_with("xmm")))
+    return size == 4 ? l.f32 : size == 8 ? l.f64 : size == 16 ? l.vectorType(l.i8, 16) : l.void_type;
+  return size == 1 || size == 2 || size == 4 || size == 8 ? l.integerType(8 * size) : l.void_type;
+}
+
+// Runs `a`, whose operands are in `args[0]`, a block. Values in registers become arguments and results, so that the
+// passes can remove the block.
+void FunctionLowering::callAssembly(InlineAsm a, std::vector<OpId> args) {
+  using Operand = InlineAsm::Operand;
+  // The code generators have two registers for the parts of a value.
+  constexpr uint32_t max_results = 2;
+  const OpId block = args[0];
+  TypeId types[max_results];
+  size_t written[max_results];
+  uint32_t num_results = 0;
+  bool is_block_used = false;
+  auto slot = [&](size_t i) { return materialize({block, int64_t(16 * i)}); };
+  for (size_t i = 0; i != a.operands.size(); ++i) {
+    Operand &o = a.operands[i];
+    if (o.kind == Operand::Immediate || o.kind == Operand::Constant || o.kind == Operand::Tied ||
+        o.kind == Operand::StackPointer)
+      continue;
+    const bool is_flag = o.kind == Operand::Flag, is_memory = o.kind == Operand::Memory;
+    const bool is_written = is_flag || (o.is_written && !is_memory);
+    const TypeId type = typeInRegister(o, a.registerSize(i)), written_type = typeInRegister(o, is_flag ? 1 : o.size);
+    if (m.target.isAArch64() || type == l.void_type || written_type == l.void_type ||
+        (is_written && num_results == max_results)) {
+      is_block_used = true;
+      continue;
+    }
+    if (is_memory || (o.is_read && !is_flag)) {
+      OpId v = loadValue(type, slot(i), asmAlign());
+      if (type == l.i8 || type == l.i16)
+        v = append(Opcode::ZExt, l.i32, 0, {v});
+      o.argument = args.size();
+      args.push_back(v);
+    }
+    if (is_written)
+      types[num_results] = written_type, written[num_results] = i, o.result = ++num_results;
+  }
+  if (!is_block_used)
+    args[0] = f.getConst(Opcode::ConstNull, l.ptr, 0);
+  const TypeId type = !num_results ? l.void_type : num_results == 1 ? types[0] : l.pairType(types[0], types[1]);
+  const OpId call = intrinsic(Intrinsic::InlineAsm, type, std::move(args), true, {}, m.assembly.size());
+  for (uint32_t i = 0; i != num_results; ++i) {
+    OpId v = num_results == 1 ? call : extract(call, i, types[i]);
+    // The instruction writes only the lowest byte.
+    if (const Operand &o = a.operands[written[i]]; o.kind == Operand::Flag && o.size != 1)
+      v = append(Opcode::ZExt, l.integerType(8 * o.size), 0, {v});
+    storeValue(v, slot(written[i]), asmAlign());
+  }
+  m.assembly.push_back(std::move(a));
+}
+
 // Runs an instruction whose only operand is the memory at `address`, written %0 in `text`.
 void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t size, std::vector<std::string> clobbers) {
   InlineAsm a;
@@ -494,8 +553,7 @@ void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t si
   a.clobbers = std::move(clobbers);
   const OpId block = newAsmBlock(1);
   storeValue(address, block, 8);
-  intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());
-  m.assembly.push_back(std::move(a));
+  callAssembly(std::move(a), {block});
   endAsmBlock(block);
 }
 
@@ -512,8 +570,7 @@ SmallVector<OpId> FunctionLowering::assembly(std::string_view text, std::vector<
     if (operands[i].is_read)
       storeValue(inputs[num_inputs++], slot(i), asmAlign());
   a.operands = std::move(operands);
-  intrinsic(Intrinsic::InlineAsm, l.void_type, {block}, true, {}, m.assembly.size());
-  m.assembly.push_back(std::move(a));
+  callAssembly(std::move(a), {block});
   SmallVector<OpId> results;
   for (size_t i = 0; i != outputs.size(); ++i)
     results.push_back(loadValue(outputs[i], slot(i), asmAlign()));
@@ -561,8 +618,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   };
   auto add_memory = [&](const Place &p) {
     const Place pointer = add({.kind = Operand::Memory}, p.type.unqualified());
-    const OpId address = materialize(p.address);
-    is_empty ? args.push_back(address) : storeValue(address, materialize(pointer.address), 8);
+    storeValue(materialize(p.address), materialize(pointer.address), 8);
   };
 
   for (const AsmOperand &o : s.outputs) {
@@ -634,7 +690,8 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     }
     // static inline __attribute__((always_inline)) void f(int i) { asm("# %0" : : "i"(i)); }
     if (kind->kind == Operand::Constant) {
-      a.operands.push_back({.kind = Operand::Constant, .size = uint32_t(sizeOf(type)), .value = int64_t(args.size())});
+      a.operands.push_back(
+          {.kind = Operand::Constant, .size = uint32_t(sizeOf(type)), .argument = uint32_t(args.size())});
       args.push_back(scalar(i.value));
       continue;
     }
@@ -650,6 +707,10 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     }
   }
 
+  // An operand with a + has a second number, behind the inputs: "addl %1, %0" : "+r"(i)
+  for (uint32_t i = 0; i != s.outputs.size(); ++i)
+    if (s.outputs[i].constraint.starts_with('+'))
+      a.operands.push_back({.kind = Operand::Tied, .size = a.operands[i].size, .value = i});
   a.has_operands = !s.is_basic;
   if (!has_text)
     a.text = is_empty ? "" : "\n";
@@ -671,8 +732,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     }
     a.text += "\n" + end + ":\n";
   }
-  intrinsic(Intrinsic::InlineAsm, l.void_type, std::move(args), true, {}, m.assembly.size());
-  m.assembly.push_back(std::move(a));
+  callAssembly(std::move(a), std::move(args));
   for (const Output &o : outputs)
     store(o.to, load(o.from));
   if (!may_jump)

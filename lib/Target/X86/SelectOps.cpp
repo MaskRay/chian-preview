@@ -1,6 +1,6 @@
 //===- SelectOps.cpp - Instructions of the operations for -O2 -------------===//
-#include "CodeGen/AsmReader.h"
 #include "Target/X86/Select.h"
+#include "Target/X86/X86InlineAsm.h"
 #include <cmath>
 
 using namespace lamvil;
@@ -2014,15 +2014,49 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     if (call.assembly == ~0u)
       return fail("inline asm of LLVM");
     const InlineAsm &a = m.assembly[call.assembly];
-    if (a.text.empty())
+    // Without a text, `a` only hides values from the passes: asm("" : "+r"(x)). Only a result that no argument is
+    // tied to, which has any value, takes the way below.
+    if (a.text.empty() &&
+        std::ranges::none_of(a.operands, [](const InlineAsm::Operand &o) { return o.result && !o.argument; })) {
+      for (const InlineAsm::Operand &o : a.operands)
+        if (o.result && regOf(op, o.result - 1)) {
+          const MReg to = result(op, o.result - 1), from = reg(args[o.argument]);
+          copy(to, classOf(to) == classOf(from) ? use(from) : low(from, 4));
+        }
       return;
-    out->has_calls = true;
+    }
+    const AsmRegisters registers = assignAsmRegisters(a);
+    if (!registers.error.empty())
+      return fail("inline asm: registers");
+    out->has_calls |= !a.text.empty();
     const uint64_t first_constant = out->asm_constants.size();
     if (!findAsmConstants(m, *f, a, args, out->asm_constants))
       return fail("inline asm: operand that is not constant");
-    const MMem block = address(args[0], a.blockSize(), m.no_sse ? 3 : 4, /*is_volatile=*/true);
+    const MMem block = (*f)[args[0]].opc == Opcode::ConstNull
+                           ? MMem{.is_volatile = true}
+                           : address(args[0], a.blockSize(), m.no_sse ? 3 : 4, /*is_volatile=*/true);
     const bool has_constants = out->asm_constants.size() != first_constant;
-    return emit(MOpcode::INLINE_ASM, {mem(block), imm(call.assembly | (has_constants ? first_constant << 32 : 0))});
+    OwnedVec<MOperand> operands;
+    operands.push(mem(block)), operands.push(imm(call.assembly | (has_constants ? first_constant << 32 : 0)));
+    // The code of an argument can use the registers, so that the copies are behind all of it.
+    OwnedVec<MReg> values;
+    for (const InlineAsm::Operand &o : a.operands)
+      values.push(o.argument && o.kind != InlineAsm::Operand::Constant ? reg(args[o.argument]) : no_mreg);
+    for (size_t i = 0; i != a.operands.size(); ++i)
+      if (const MReg r = values[i]; r != no_mreg) {
+        copy(registers.regs[i], use(r));
+        operands.push({.kind = MOperand::ImplicitUse, .sub = subOf(classOf(r)), .index = registers.regs[i]});
+      }
+    const ValueTy &ty = typeOf(op);
+    for (size_t i = 0; i != a.operands.size(); ++i)
+      if (const uint32_t n = a.operands[i].result)
+        operands.push(
+            {.kind = MOperand::ImplicitDef, .sub = subOf(classOf(ty.parts[n - 1])), .index = registers.regs[i]});
+    emit(MOpcode::INLINE_ASM, operands);
+    for (size_t i = 0; i != a.operands.size(); ++i)
+      if (const uint32_t n = a.operands[i].result; n && regOf(op, n - 1))
+        copy(result(op, n - 1), use(registers.regs[i]));
+    return;
   }
   default:
     break;

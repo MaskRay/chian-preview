@@ -165,7 +165,7 @@ NOINLINE int two(int k, int n) {
 // The caller's registers are needed for other values.
 NOINLINE void lost(int constant, long kept, struct point *address, const char *text, double ratio) {
   __asm__ volatile("" ::: "rbx", "r12", "r13", "r14", "r15");
-  stop(7);
+  stop(7), ({ __asm__ volatile(""); }); // No tail call.
 }
 
 NOINLINE void pass(long kept, const char *text) {

@@ -1020,7 +1020,7 @@ std::string encodeInlineAsm(const ModuleInfo &m, AArch64Encoder &e, const Inline
     } else if (r != NoReg) {
       argument.kind = Argument::Register, argument.reg = r;
       if (o.is_read)
-        access(Access::Load, r, asmOperandSize(a, i), 16 * i);
+        access(Access::Load, r, a.registerSize(i), 16 * i);
     }
     arguments.push(argument);
   }

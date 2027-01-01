@@ -172,7 +172,7 @@ enum class Intrinsic : uint8_t {
   AtomicRMW,
   CmpXchg,
   Fence,
-  // The first argument is the block of InlineAsm; others are objects that the text may access.
+  // The first argument is the block of InlineAsm, or null if no operand is in it.
   InlineAsm,
   // Functions of the C library; pow is the one with double.
   Pow,
@@ -400,8 +400,8 @@ struct TBAATag {
 
 // What the functions of a module share, and threads that run passes. The bridge
 // fills the tables and creates LLVM's object for each entry that a pass appends.
-// Operand `i` is in a register only while the text runs: before and after it, it has 16 bytes at offset 16 * i of a
-// block, which hold its value, or the address of a Memory operand.
+// Operand `i` is an argument, a result or both of the call. An operand that is neither has 16 bytes at offset 16 * i of
+// a block, which hold its value, or the address of a Memory operand, before and after the text.
 struct InlineAsm {
   struct Operand {
     enum KindTy : uint8_t {
@@ -413,7 +413,7 @@ struct InlineAsm {
       Fixed,
       Memory,
       Immediate,
-      // Argument `value` of the call, a constant after inlining.
+      // A constant after inlining.
       Constant,
       // In the register of operand `value`.
       Tied,
@@ -427,6 +427,10 @@ struct InlineAsm {
     uint32_t size = 0;
     int64_t value = 0;
     std::string name{};
+    // Index of the argument of the call, which is the address of a Memory operand. 0: none.
+    uint32_t argument = 0;
+    // Number of the result of the call, from 1 on. 0: none.
+    uint32_t result = 0;
   };
   // Operands are % and their number. Empty for what only hides values from the passes.
   std::string text;
@@ -435,6 +439,14 @@ struct InlineAsm {
   // Names of registers and flags.
   std::vector<std::string> clobbers;
   uint32_t blockSize() const { return 16 * operands.size(); }
+  // The size of the value in the register of operand `i`: an operand that is tied to it can be wider.
+  uint32_t registerSize(size_t i) const {
+    uint32_t size = operands[i].size;
+    for (const Operand &o : operands)
+      if (o.kind == Operand::Tied && size_t(o.value) == i)
+        size = std::max(size, o.size);
+    return size;
+  }
 };
 
 class ModuleInfo {

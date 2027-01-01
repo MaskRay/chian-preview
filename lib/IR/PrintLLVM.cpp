@@ -405,12 +405,25 @@ void Printer::printCall(const Func &f, OpId op) {
   OpId callee = operands.back();
   operands = operands.first(operands.size() - 1);
   if (info.kind == Intrinsic::InlineAsm && info.assembly != ~0u) {
-    // Without a text, the constraints are right: the operands are addresses that only have to be known.
+    // Right only without a text, as an operand of the text can have another number.
+    const InlineAsm &a = m.assembly[info.assembly];
+    std::vector<std::string> inputs(operands.size(), "r");
     std::string constraints, args;
-    for (OpId v : operands)
-      constraints += "r,", args += (args.empty() ? "" : ", ") + typed(f, v);
-    s += "call void asm sideeffect \"" + m.assembly[info.assembly].text + "\", \"" + constraints + "~{memory}\"(" +
-         args + ")";
+    for (const InlineAsm::Operand &o : a.operands) {
+      const bool is_float = o.kind == InlineAsm::Operand::Vector;
+      const std::string in_register = o.kind == InlineAsm::Operand::Fixed ? "{" + o.name + "}" : is_float ? "x" : "r";
+      if (o.result)
+        constraints += "=" + in_register + ",";
+      if (o.argument)
+        inputs[o.argument] = o.kind == InlineAsm::Operand::Constant ? "i"
+                             : o.result                             ? std::to_string(o.result - 1)
+                                                                    : in_register;
+    }
+    for (size_t i = 0; i != operands.size(); ++i)
+      if (i || f[operands[i]].opc != Opcode::ConstNull)
+        constraints += inputs[i] + ",", args += (args.empty() ? "" : ", ") + typed(f, operands[i]);
+    s += "call " + str(f[op].type) + " asm sideeffect \"" + a.text + "\", \"" + constraints + "~{memory}\"(" + args +
+         ")";
     return;
   }
   const ABIInfo &abi = m.abis[info.abi];

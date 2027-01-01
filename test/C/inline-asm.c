@@ -11,7 +11,7 @@
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"main: ret"' %s -o %t.o 2>&1 | grep "second definition of 'main'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".data; .p2align 2,1"' %s -o %t.o 2>&1 | grep "alignment"
 // RUN: lamvil -w -fno-clang -emit-llvm -DFILE_SCOPE='".byte 1"' %s -o - | grep 'module asm ".byte 1"'
-// RUN: echo 'void f(int *p) { asm volatile("" : : "r"(p) : "memory"); }' | lamvil -fno-clang -O2 -emit-llvm -S -xc - -o %t.ll && clang -c %t.ll -o /dev/null
+// RUN: echo 'double f(int *p, double d, unsigned char c, long e, long *q) { int i; asm volatile("" : "+r"(c), "+x"(d) : "r"(p) : "memory"); asm("" : "+a"(*q)); asm("" : "=r"(i) : "0"(e)); return c + d + i; }' | lamvil -fno-clang -O2 -emit-llvm -S -xc - -o %t.ll && clang -c %t.ll -o /dev/null
 // An operand that is a constant after inlining. Each copy has its own.
 // RUN: lamvil -w -fno-clang -O2 -emit-llvm -S -DCONSTANTS %s -o - | grep -o 'asm sideeffect "[#].*' | FileCheck %s
 #ifdef CONSTANTS
@@ -27,13 +27,13 @@ INLINE void either(int *p, int n) {
     asm volatile("# register %1, %0" : "+m"(*p) : "ri"(n));
 }
 void constants(int *p, int n) {
-  // CHECK: # branch %c0 %c1", {{.*}}, ptr @key, i1 1)
+  // CHECK: # branch %c0 %c1", "i,i,~{memory}"(ptr @key, i1 1)
   branch(&key, 1);
-  // CHECK-NEXT: # branch %c0 %c1", {{.*}}, ptr getelementptr (i8, ptr @key, i64 4), i1 0)
+  // CHECK-NEXT: # branch %c0 %c1", "i,i,~{memory}"(ptr getelementptr (i8, ptr @key, i64 4), i1 0)
   branch((struct Key *)&key.b, 0);
-  // CHECK-NEXT: # constant %1, %0", {{.*}}, i32 9)
+  // CHECK-NEXT: # constant %1, %0", "i,r,~{memory}"(i32 9, ptr %{{[^,]*}})
   either(p, 9);
-  // CHECK-NEXT: # register %1, %0", "{{[^"]*}}"(ptr %{{[^,]*}})
+  // CHECK-NEXT: # register %1, %0", "r,r,~{memory}"(ptr %{{[^,]*}}, i32 %{{[^,]*}})
   either(p, n);
 }
 #else
@@ -125,6 +125,20 @@ NOINLINE int many(int a, int b, int c, int d, int e, int f, int g, int h, int i,
 }
 // Nothing but a barrier: the values are not known after it.
 struct S { int a, b, c; };
+// The input of a "+r" has a number behind the other inputs.
+NOINLINE int hidden(int i, int j) { int c; __asm__("# %0 %1" : "+r"(c)); __asm__("addl %2, %0; addl %3, %1; incl %4" : "+r"(i), "+m"(j) : "r"(100)); return i * 1000 + j; }
+NOINLINE int hidden_goto(int i, int j) { __asm__ goto("addl %2, %0; cmpl %1, %0; je %l3" : "+r"(i) : "r"(j) : : out); return i; out: return -i; }
+// Values in registers of another kind or size, more outputs than results, and a condition.
+NOINLINE long kinds(double d, short s, _Bool b, signed char c, long l, float *f) {
+  int i, high; _Bool less; long wide; unsigned char low; float g = *f;
+  __asm__("addq %1, %0; xorb $1, %b2" : "+r"(d), "+r"(l), "+q"(b));
+  __asm__("addw $7, %0" : "+r"(s));
+  __asm__("cltd" : "=a"(i), "=d"(high) : "0"((long)c));
+  __asm__("cmpl %2, %1; movb %b1, %b3" : "=@ccl"(wide), "+r"(i), "+r"(high), "=q"(low), "=@ccl"(less));
+  __asm__("addss %1, %0" : "+x"(g) : "x"(1.5f));
+  *f = g;
+  return (long)d + s * 3 + b * 11 + i * 13 + high * 17 + wide * 1000 + less * 2000 + low * 19;
+}
 NOINLINE int hide(void) { struct S s = {1, 2, 3}; int x = 4, y[2] = {5, 6}; __asm__ volatile("" : "+m,m"(s), "+r,r"(x), "+m,r"(y)); __asm__ volatile("" : : "r,m"(s) : "memory"); return s.a + s.b + s.c + x + y[1]; }
 
 // As a garbage collector, looks for registers of the callers above a variable.
@@ -191,6 +205,9 @@ int main(void) {
   printf("%lx %x\n", low, tied_by_name(-2));
   u64 bits[8] = {1UL << 63, 1UL << 5, 1UL << 6 | 2, 1, 0, 1, 0};
   printf("%x\n", ranges(bits));
+  float four = 4;
+  printf("%ld %d %d %d\n", kinds(2.5, -3, 1, -7, 9, &four), hidden(3, 7), hidden_goto(4, 8), hidden_goto(4, 9));
+  printf("%g\n", four);
   printf("%lx %ld %d %d\n", clobbers(1, 2, 3, 4, 5.5), across(1, 2, 3, 4), many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), hide());
   static __thread long slot = 11;
   const size_t at = (char *)&slot - (char *)__builtin_thread_pointer();

@@ -77,15 +77,26 @@ void aligned8(void) {
   use(&b);
 }
 
-// The stack of the kernel is small: the operands of both statements have one place.
+// The stack of the kernel is small. Operands are in registers, except for the third output and those behind it, whose
+// place the statements share.
 // CHECK:      operands:
-// CHECK:      sub rsp, {{[0-9][0-9]$}}
-// CHECK-NOT:  and rsp
+// CHECK-NOT:  sub rsp
+// CHECK:      add eax, ecx
+// CHECK:      ret
 int operands(int a, int b) {
   asm volatile("addl %1, %0" : "+r"(a) : "r"(b));
   use(0);
-  asm volatile("subl %1, %0" : "+r"(a) : "r"(b));
   return a;
+}
+// CHECK:      outputs:
+// CHECK:      sub rsp, {{[0-9][0-9]$}}
+// CHECK-NOT:  and rsp
+// CHECK:      ret
+int outputs(int *p) {
+  asm volatile("cpuid" : "=a"(p[0]), "=b"(p[1]), "=c"(p[2]), "=d"(p[3]) : "a"(0));
+  use(0);
+  asm volatile("cpuid" : "=a"(p[4]), "=b"(p[5]), "=c"(p[6]), "=d"(p[7]) : "a"(1));
+  return p[0];
 }
 
 // CHECK:      variadic:

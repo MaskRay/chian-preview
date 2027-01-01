@@ -1187,21 +1187,40 @@ void X86DirectCodeGen::compileVaStart(OpId v) {
 
 uint64_t X86DirectCodeGen::asmClobbers(const InlineAsm &a) const { return assignAsmRegisters(a).clobbered; }
 
-void X86DirectCodeGen::compileInlineAsm(const CallInfo &call, std::span<const OpId> args) {
+void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span<const OpId> args) {
   if (call.assembly == ~0u)
     return fail("inline asm of LLVM");
   const InlineAsm &a = m.assembly[call.assembly];
-  if (a.text.empty())
-    return;
-  // It may push.
-  has_calls = true;
-  const std::vector<RegLock> held = claimForAsm(a);
-  // The block is a frame object.
+  const AsmRegisters registers = assignAsmRegisters(a);
+  if (!registers.error.empty())
+    return fail(("inline asm: " + registers.error).c_str());
   OwnedVec<AsmConstant> constants;
   if (!findAsmConstants(m, *f, a, args, constants))
     return fail("inline asm: operand that is not constant");
-  if (std::string error = encodeInlineAsm(m, e, a, address(args[0]).mem, constants); !error.empty())
+  // The text may push.
+  has_calls |= !a.text.empty();
+  std::vector<RegLock> held;
+  uint64_t others = a.text.empty() ? 0 : registers.clobbered;
+  for (size_t i = 0; i != a.operands.size(); ++i)
+    if (const InlineAsm::Operand &o = a.operands[i]; o.argument && o.kind != InlineAsm::Operand::Constant) {
+      held.push_back(useIn(args[o.argument], 0, registers.regs[i]));
+      others &= ~bit(registers.regs[i]);
+    }
+  for (; others; others &= others - 1)
+    held.push_back(claim(std::countr_zero(others)));
+  // The block is a frame object, whose address needs no register.
+  const Mem block = (*f)[args[0]].opc == Opcode::ConstNull ? Mem() : address(args[0]).mem;
+  if (std::string error = encodeInlineAsm(m, e, a, block, constants); !error.empty())
     fail(("inline asm: " + error).c_str());
+  held.clear();
+  // Take all registers first, as define() may not use them.
+  RegLock results[2];
+  for (size_t i = 0; i != a.operands.size(); ++i)
+    if (const uint32_t n = a.operands[i].result)
+      results[n - 1] = take(registers.regs[i]);
+  for (unsigned part = 0; part != 2; ++part)
+    if (results[part] != NoReg)
+      define(op, std::move(results[part]), false, part);
 }
 
 void X86DirectCodeGen::compileAtomicLoop(OpId op, AtomicOp kind, OpId p, OpId v, PartTy ty) {
@@ -1453,7 +1472,7 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
   case Intrinsic::Fence:
     return compileAtomic(op, call, args);
   case Intrinsic::InlineAsm:
-    return compileInlineAsm(call, args);
+    return compileInlineAsm(op, call, args);
   default:
     return DirectCodeGen::compileIntrinsic(op, call, args);
   }

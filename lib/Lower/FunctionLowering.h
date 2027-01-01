@@ -602,6 +602,8 @@ class FunctionLowering {
   uint32_t asmAlign() const { return l.options.no_sse ? 8 : 16; }
   OpId newAsmBlock(size_t num_operands);
   void endAsmBlock(OpId block);
+  TypeId typeInRegister(const InlineAsm::Operand &o, uint32_t size);
+  void callAssembly(InlineAsm a, std::vector<OpId> args);
   void assembly(std::string_view text, OpId address, uint32_t size, std::vector<std::string> clobbers = {});
   SmallVector<OpId> assembly(std::string_view text, std::vector<InlineAsm::Operand> operands,
                              std::span<const OpId> inputs, std::span<const TypeId> outputs);

@@ -168,6 +168,4 @@ struct AsmRegisterInfo {
   uint64_t with_high_byte;
 };
 AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info);
-// The size of the value in the register of operand i: one that is tied to it can be wider.
-unsigned asmOperandSize(const InlineAsm &a, size_t i);
 } // namespace lamvil
