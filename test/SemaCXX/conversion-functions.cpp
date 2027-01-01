@@ -605,3 +605,30 @@ void test(const A &a, const B &b, const C &c) {
   const int *p = c;
 }
 } // namespace constrained_conversions
+
+// The constructor that copies the result of a conversion function takes no second conversion.
+namespace copies_of_results {
+struct Value {};
+struct Width {
+  Width(int);
+};
+struct Movable {
+  Movable(Movable &);
+  Movable(const Value &);
+  operator Value() const;
+};
+struct Extended {
+  Extended(const Extended &, Width = 1);
+};
+struct Source {
+  operator const Movable &() const;
+  operator const Extended &() const;
+};
+void take(Movable);
+void extend(Extended);
+void test(const Movable &m, Source s) {
+  take(m);
+  take(s); // expected-error {{constructor}}
+  extend(s);
+}
+} // namespace copies_of_results

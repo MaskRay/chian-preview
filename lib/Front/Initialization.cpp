@@ -384,8 +384,12 @@ NodeId Initialization::convertByFunction(const Cx &cx, NodeId e, const Conversio
   placeConversion(cx, loc, e);
   if (value == Bad || type->isReference())
     return value;
-  if (type->isRecord())
-    return initializeDirect(cx, type, {&value, 1}, loc);
+  if (type->isRecord()) {
+    // [over.best.ics]: the constructor that copies the result takes no other user-defined conversion.
+    Cx nested = cx;
+    nested.is_nested_conversion = true;
+    return initializeDirect(nested, type, {&value, 1}, loc);
+  }
   return applyStandard(cx, value, type, loc);
 }
 
