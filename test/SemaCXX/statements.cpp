@@ -285,3 +285,34 @@ void local(int n) {
   void inner(int (&)[({ 1; })]);
 }
 } // namespace statement_expressions_in_headers
+
+// Handlers.
+struct OnlyDeclared;
+void catchPointers() {
+  try {
+  } catch (OnlyDeclared *) { // expected-error {{cannot catch pointer to incomplete type 'OnlyDeclared'}}
+  }
+  try {
+  } catch (OnlyDeclared (*)[2]) { // expected-error {{cannot catch pointer to incomplete type 'OnlyDeclared[2]'}}
+  }
+  try {
+  } catch (OnlyDeclared **) {
+  } catch (const void *) {
+  }
+}
+// [basic.scope.block]/2
+void tried(int i, int j, int k) try { // expected-note 3 {{previous definition is here}}
+} catch (int j) { // expected-error {{redefinition of 'j'}}
+} catch (char) {
+  int i; // expected-error {{redefinition of 'i'}}
+  { int k; }
+} catch (...) {
+  using k = int; // expected-error {{redefinition of 'k' as different kind of symbol}}
+  for (int i = 0;;) { int j; }
+}
+void inner(int i) {
+  try {
+  } catch (...) {
+    int i;
+  }
+}

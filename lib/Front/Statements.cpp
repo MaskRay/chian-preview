@@ -1545,6 +1545,9 @@ NodeId Statements::handlers(const Cx &cx, const StmtTree &s, NodeId tried, bool 
       if (!u.nodes.requireComplete(cx, caught, variable_loc, "cannot catch incomplete type") ||
           (!type->isReference() && !u.classes.checkConcrete(cx, type, variable_loc)))
         return Bad;
+      if (type->isPointer() && (type.element()->isRecord() || type.element()->isArray()) &&
+          !u.nodes.requireComplete(cx, type.element(), variable_loc, "cannot catch pointer to incomplete type"))
+        return Bad;
       Var *v = u.init.createLocal(cx, type, t->name, variable_loc);
       v->tree = t, v->env = cx.env;
       if (u.unit.written)

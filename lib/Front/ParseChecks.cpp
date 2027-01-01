@@ -147,11 +147,16 @@ void Parser::checkRedeclared(Symbol &s, const Token *at) {
       return;
   if (!in.is_body)
     return;
-  for (Symbol *o = in.parent->findKnown(s.name); o; o = o->prev)
-    if (!visit(*o))
-      return;
+  // The block of a handler of a function-try-block is in the scope of the handler, which is in that of the parameters.
+  const Scope *outer = &in;
+  while (outer->is_body) {
+    outer = outer->parent;
+    for (Symbol *o = outer->findKnown(s.name); o; o = o->prev)
+      if (!visit(*o))
+        return;
+  }
   // The captures with an initializer are in a scope around the class of the lambda.
-  const DeclTree *const f = in.parent->kind == Scope::Params ? in.parent->owner : nullptr;
+  const DeclTree *const f = outer->kind == Scope::Params ? outer->owner : nullptr;
   const ClassTree *const of = f && f->kind == DeclTreeKind::Function ? as<FunctionTree>(f)->owner : nullptr;
   if (of && of->lambda && of->lambda->own)
     if (Symbol *o = of->inner->parent->findKnown(s.name))
