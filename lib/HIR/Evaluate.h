@@ -68,14 +68,9 @@ bool isPure(const Body &body, NodeId n);
 // The value of __builtin_object_size for an object that is not known.
 uint64_t unknownObjectSize(const Body &body, const Node &call);
 
-// Evaluates nodes without side effects.
+// Evaluates nodes without side effects. The rules of C++ for constant expressions are only in Interpreter.
 class Evaluator {
   const Body &body;
-  // C++: numbers with a sign that overflow are no constant, and neither are the results of reinterpret_cast and
-  // addresses outside of an object.
-  const bool checks_overflow;
-  // What __builtin_constant_p does not know yet is no constant.
-  const bool is_final;
   // GNU C: names of const variables are their values.
   const bool reads_const;
 
@@ -88,8 +83,7 @@ class Evaluator {
   bool binary(const Node &n, ConstantValue &out);
 
 public:
-  explicit Evaluator(const Body &body, bool checks_overflow = false, bool is_final = false, bool reads_const = false)
-      : body(body), checks_overflow(checks_overflow), is_final(is_final), reads_const(reads_const) {}
+  explicit Evaluator(const Body &body, bool reads_const = false) : body(body), reads_const(reads_const) {}
   // Of a scalar or complex type. Returns false if it is not constant.
   bool evaluate(NodeId n, ConstantValue &out);
   // The address of an object.

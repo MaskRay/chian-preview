@@ -396,8 +396,7 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
   if (is_of_function && v.function && v.function != cx.function() && !is_own_param && !cx.is_unevaluated &&
       (!cx.is_discarded || is_in_open)) {
     ConstantValue value;
-    if (v.type->isReference() && v.init != NodeId::None &&
-        Evaluator(*v.body, u.constants.checks_overflow).evaluate(v.init, value) && value.decl &&
+    if (v.type->isReference() && v.init != NodeId::None && Evaluator(*v.body).evaluate(v.init, value) && value.decl &&
         isStatic(*value.decl)) {
       const NodeId object = u.init.referTo(cx, u.constants.constantNode(cx, value, v.type, loc), loc);
       // It is not captured, but has the type of the copy.

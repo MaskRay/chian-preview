@@ -48,6 +48,13 @@ struct Holds { Counts c; int i = 0; };
 const Counts counts, counts_array[2]; const Holds holds;
 void quiet_locals() { static Quiet a{0}, b{2}; static AtRunTime c{0}; static const AtRunTime d{0}; thread_local Quiet e{0}; thread_local AtRunTime f{0}; static const Counts g; g.n = 6; }
 #endif
+// Values that are no constant expressions, but are known before any code runs.
+namespace folded {
+struct S { int a, b; } s; typedef unsigned long Address; void function() {}
+extern Address number, member, code, offset; extern int *pointer, overflow; extern const char *behind; char chars[4];
+struct Early { Early() { printf("%d %d %d %lu %d %d %d\n", number == (Address)&s + 1, member == (Address)&s.b, code == (Address)function, offset, pointer == &s.b, overflow, behind == (char *)((Address)chars + 9)); } } early;
+Address number = (Address)&s + 1, member = (Address)&s.b, code = (Address)function, offset = (Address)&((S *)0)->b; int *pointer = (int *)((Address)&s + 4), overflow = 2147483647 + 1; const char *behind = chars + 9;
+}
 int main() {
 #if __cplusplus >= 202002L
   quiet_locals(); counts.n = 3; counts_array[1].n = 4; holds.c.n = 5;

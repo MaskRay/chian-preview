@@ -20,16 +20,6 @@ FloatFormat formatOf(QualType t) {
   }
 }
 
-// Whether an object of type `part` can be at the address, as far as the size of the whole one is known: not at its
-// end, unless the part has no size.
-static bool isInObject(const Body &body, const ConstantValue &v, QualType part) {
-  const QualType type = v.literal != NodeId::None                      ? body[v.literal].type
-                        : v.decl && v.decl->kind == DeclKind::Variable ? v.decl->type
-                                                                       : QualType();
-  return !type || !isComplete(type) || isVariable(type) || uint64_t(v.bits) < sizeOf(type) || !sizeOf(part) ||
-         (type->isRecord() && type->record->has_flexible_array);
-}
-
 bool Evaluator::lvalue(NodeId id, ConstantValue &out) {
   const Node &n = body[id];
   switch (n.kind) {
@@ -52,12 +42,9 @@ bool Evaluator::lvalue(NodeId id, ConstantValue &out) {
     out = {.kind = ConstantValue::Address, .literal = id};
     return true;
   case NodeKind::Deref:
-    return evaluate(n.a, out) &&
-           (checks_overflow ? out.kind == ConstantValue::Address : out.kind <= ConstantValue::Address) && !out.minus;
+    return evaluate(n.a, out) && (out.kind == ConstantValue::Int || out.kind == ConstantValue::Address) && !out.minus;
   case NodeKind::Member:
     if (!lvalue(n.a, out))
-      return false;
-    if (checks_overflow && out.kind == ConstantValue::Address && !isInObject(body, out, body[n.a].type))
       return false;
     out.bits += as<Field>(n.decl)->offset;
     return true;
@@ -187,15 +174,7 @@ bool Evaluator::binary(const Node &n, ConstantValue &out) {
     }
     return false;
   }
-  if (!foldBinary(n.kind, a, b, type, n.type, out))
-    return false;
-  if (!checks_overflow || is_comparison)
-    return true;
-  if (out.kind == ConstantValue::Float)
-    return !isUndefined(n.kind, b, out, type);
-  if (n.is(NodeKind::Shl) && losesBits(n, a, b, type))
-    return false;
-  return a.kind != ConstantValue::Int || !n.type->isInteger() || !isSigned(n.type) || !overflows(n.kind, a, b, out);
+  return foldBinary(n.kind, a, b, type, n.type, out);
 }
 
 bool isUndefined(NodeKind op, const ConstantValue &b, const ConstantValue &out, QualType type) {
@@ -437,32 +416,18 @@ std::optional<bool> Evaluator::asCondition(NodeId id) {
 }
 
 Evaluator::Evaluator(const Variable &v, const Evaluator &outer)
-    : body(*v.body), checks_overflow(outer.checks_overflow), is_final(false), reads_const(outer.reads_const),
-      variable(&v), outer(&outer) {}
-
-// Whether an address is in an object or at its end, as far as the size of that is known.
-static bool isInBounds(const Body &body, const ConstantValue &v) {
-  const QualType type = v.literal != NodeId::None                      ? body[v.literal].type
-                        : v.decl && v.decl->kind == DeclKind::Variable ? v.decl->type
-                                                                       : QualType();
-  return !type || !isComplete(type) || isVariable(type) || uint64_t(v.bits) <= sizeOf(type) ||
-         (type->isRecord() && type->record->has_flexible_array);
-}
+    : body(*v.body), reads_const(outer.reads_const), variable(&v), outer(&outer) {}
 
 bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
   const Node &n = body[id];
   switch (n.kind) {
   case NodeKind::IntConst:
     out = {.bits = n.int_value};
-    return !checks_overflow || !n.type->isPointer() || !n.int_value;
+    return true;
   case NodeKind::FloatConst:
     out = {.kind = ConstantValue::Float, .bits = n.int_value};
     return true;
   case NodeKind::Decay:
-    if (!lvalue(n.a, out))
-      return false;
-    return !checks_overflow || out.kind != ConstantValue::Address || !body[n.a].type->isArray() ||
-           body[n.a].type->is_unbounded || isInObject(body, out, body[n.a].type);
   case NodeKind::AddressOf:
     return lvalue(n.a, out);
   case NodeKind::LabelAddress:
@@ -487,7 +452,7 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
   }
   case NodeKind::Cast: {
     ConstantValue v;
-    if (n.type->isVoid() || (checks_overflow && n.extra) || !evaluate(n.a, v))
+    if (n.type->isVoid() || !evaluate(n.a, v))
       return false;
     return castValue(v, body[n.a].type, n.type, out);
   }
@@ -506,9 +471,6 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
       out.bits = wrap(~v.bits, n.type);
     else if (n.is(NodeKind::Neg))
       out.bits = negate(v.bits);
-    if (checks_overflow && n.is(NodeKind::Neg) && element->isInteger() && isSigned(element) && v.bits &&
-        out.bits == v.bits)
-      return false;
     if (!n.is(NodeKind::Not) && n.type->isComplex())
       out.imaginary = negate(v.imaginary);
     return true;
@@ -557,7 +519,7 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
       return false;
     QualType pointee = n.type.element();
     out.bits += index.bits * (pointee->isVoid() ? 1 : sizeOf(pointee));
-    return !checks_overflow || !index.bits || isInBounds(body, out);
+    return true;
   }
   case NodeKind::PointerDiff: {
     ConstantValue a, b;
@@ -578,11 +540,6 @@ bool Evaluator::evaluate(NodeId id, ConstantValue &out) {
     out = {.bits = Int(__int128(int64_t(a.bits - b.bits) / size))};
     return true;
   }
-  case NodeKind::BuiltinCall:
-    out = {};
-    if (Builtin(n.extra) == Builtin::object_size)
-      out.bits = unknownObjectSize(body, n);
-    return is_final && (Builtin(n.extra) == Builtin::constant_p || Builtin(n.extra) == Builtin::object_size);
   default:
     if (n.kind >= NodeKind::Mul && n.kind <= NodeKind::NotEqual && !n.type->isVector())
       return binary(n, out);

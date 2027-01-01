@@ -150,3 +150,14 @@ template void fn_static_vla<int>();
 template <class T> using AliasVla = T[int(d2)]; // expected-error {{variable length array declaration not allowed at file scope}}
 AliasVla<int> alias_vla;
 } // namespace folded_const_objects
+
+// Folding knows these values, but the rules of constant expressions do not allow them.
+namespace folded_only {
+extern const int weak __attribute__((weak)) = 10;
+static_assert(weak == 10); // expected-error {{static assertion expression is not an integral constant expression}}
+constexpr int copy = weak; // expected-error {{constexpr variable 'copy' must be initialized by a constant expression}}
+constexpr long self = (long)&self; // expected-error {{constexpr variable 'self' must be initialized by a constant expression}}
+struct S {
+  static const int overflow = 1000000 * 1000000; // expected-error {{in-class initializer for static data member is not a constant expression}}
+};
+} // namespace folded_only

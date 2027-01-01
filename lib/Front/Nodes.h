@@ -202,6 +202,8 @@ struct Constants final : Part, InterpreterHost {
   bool isUsableInConstants(Variable &v);
   bool constantOf(Variable &v, ConstantValue &value);
   bool foldInitializer(Variable &v);
+  // foldInitializer(), but also for what is no constant expression, like the value of a const double.
+  bool foldsInitializer(Variable &v);
   bool checkConstexprType(const Cx &cx, QualType type, SourceLoc loc);
   bool checkConstant(const Cx &cx, Variable &v);
   // `v`: a const static data member with an initializer in its class.

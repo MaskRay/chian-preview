@@ -84,7 +84,7 @@ bool Constants::settle(Body &b, ConstantValue &value) {
 bool Constants::evaluate(const Cx &, const Body &b, NodeId n, ConstantValue &value) {
   if (n == Bad)
     return false;
-  if (Evaluator(b, checks_overflow).evaluate(n, value))
+  if ((!u.options.lang.isCXX() || b[n].type->isComplex()) && Evaluator(b).evaluate(n, value))
     return true;
   if (!b[n].type->isScalar() || isMethodPointer(b[n].type))
     return false;
@@ -95,7 +95,7 @@ bool Constants::evaluate(const Cx &, const Body &b, NodeId n, ConstantValue &val
 bool Constants::foldConst(const Cx &cx, NodeId n, ConstantValue &v) {
   if (n == Bad)
     return false;
-  if (Evaluator(cx.body(), false, false, /*reads_const=*/true).evaluate(n, v))
+  if (Evaluator(cx.body(), /*reads_const=*/true).evaluate(n, v))
     return true;
   if (!cx.typeOf(n)->isScalar())
     return false;
@@ -406,7 +406,7 @@ bool Constants::constantOf(Variable &v, ConstantValue &value) {
   v.is_evaluating = false;
   if (v.init == NodeId::None || !v.body)
     return false;
-  if (Evaluator(*v.body, checks_overflow).evaluate(v.init, value))
+  if (!u.options.lang.isCXX() && Evaluator(*v.body).evaluate(v.init, value))
     return true;
   if (isMethodPointer(v.type))
     return false;
@@ -461,9 +461,6 @@ bool Constants::checkConstant(const Cx &cx, Variable &v) {
     return false;
   if (const QualType element = elementOf(v.type); v.is_constexpr && element->isRecord() && !element->record->is_literal)
     return cx.failTo(v.loc, "constexpr variable cannot have non-literal type '" + u.print(v.type) + "'");
-  ConstantValue value;
-  if (!isEvaluatedInMemory(v.type) && Evaluator(*v.body, checks_overflow || !is_cxx).evaluate(v.init, value))
-    return true;
   if (foldInitializer(v)) {
     const ConstantObject *const o = v.is_constexpr && !v.is_static_member && u.init.needsDestructor(v.type)
                                         ? interpreter.constantVariable(v)
@@ -483,12 +480,14 @@ bool Constants::needsDynamicInitialization(Variable &v) {
   // The code for a temporary is in the initializer of its reference.
   if (v.is_temporary && u.init.needsDestructor(v.type))
     return true;
-  if (v.init == NodeId::None || isConstantInitializer(*v.body, v.init))
-    return false;
+  return v.init != NodeId::None && !isConstantInitializer(*v.body, v.init) && !foldsInitializer(v);
+}
+
+bool Constants::foldsInitializer(Variable &v) {
   interpreter.is_folding = true;
   const bool is_constant = foldInitializer(v);
   interpreter.is_folding = false;
-  return !is_constant;
+  return is_constant;
 }
 
 bool Constants::hasConstantDestruction(const Variable &v) {
@@ -498,7 +497,7 @@ bool Constants::hasConstantDestruction(const Variable &v) {
 
 bool Constants::checkInClass(const Cx &cx, Variable &v) {
   interpreter.reason.clear();
-  return !needsDynamicInitialization(v) ||
+  return v.init == NodeId::None || foldsInitializer(v) ||
          failTo(cx, cx.locOf(v.init),
                 "in-class initializer for static data member is not a constant expression" + evaluationNote());
 }
@@ -512,8 +511,7 @@ bool Constants::isConstantInitializer(const Body &b, NodeId id) {
              // No relocation writes an address into a bit-field.
              ConstantValue bits;
              return isConstantInitializer(b, i.value) &&
-                    !(i.bit_field && Evaluator(b, checks_overflow).evaluate(i.value, bits) &&
-                      bits.kind == ConstantValue::Address);
+                    !(i.bit_field && Evaluator(b).evaluate(i.value, bits) && bits.kind == ConstantValue::Address);
            });
   case NodeKind::String:
   case NodeKind::VTableAddress:
@@ -527,6 +525,6 @@ bool Constants::isConstantInitializer(const Body &b, NodeId id) {
     break;
   }
   ConstantValue value;
-  return !n.type->isAggregate() && !n.type->isVoid() && Evaluator(b, checks_overflow).evaluate(id, value);
+  return !n.type->isAggregate() && !n.type->isVoid() && Evaluator(b).evaluate(id, value);
 }
 } // namespace lamvil::front
