@@ -133,6 +133,59 @@ bool AArch64InstructionSelector::isHighHalf(OpId v) const {
   return halfOf(v, is_high) != OpId::None && is_high;
 }
 
+// The lane of which all elements of `v` are copies, and in `from` the vector that has it, or nothing.
+std::optional<uint32_t> AArch64InstructionSelector::copiedLane(OpId v, OpId &from) const {
+  if ((*f)[v].opc != Opcode::ShuffleVector || !isVector128(v) || !isVector128(f->operand(v, 0)))
+    return std::nullopt;
+  const std::span<const uint32_t> mask = f->words(v);
+  const uint32_t n = mask.size(), lane = *std::min_element(mask.begin(), mask.end());
+  if (lane == ~0u || std::any_of(mask.begin(), mask.end(), [&](uint32_t i) { return i != lane && i != ~0u; }))
+    return std::nullopt;
+  from = f->operand(v, lane >= n);
+  return lane % n;
+}
+
+// Whether both are low halves or both high ones, or one of them is a half of copies, which is the same in both. For
+// <0, undef, undef, undef>, selectShuffle() makes no copies.
+bool AArch64InstructionSelector::haveSameHalf(OpId a, OpId b) const {
+  const bool is_high = isHighHalf(a);
+  if (is_high == isHighHalf(b))
+    return true;
+  bool is_low;
+  const OpId low = halfOf(is_high ? b : a, is_low);
+  OpId from;
+  if (low == OpId::None || !copiedLane(low, from))
+    return false;
+  const std::span<const uint32_t> mask = f->words(low);
+  for (uint32_t i = 0; i != mask.size(); ++i)
+    if (mask[i] != ~0u && mask[i] % mask.size() != i)
+      return true;
+  return false;
+}
+
+// Selects an instruction that multiplies `a` or `b` by an element of a vector: for a * b, or with `sum` tied to the
+// result. `word`: for vectors of 32 bits.
+bool AArch64InstructionSelector::selectByLane(OpId op, uint32_t word, OpId sum, OpId a, OpId b) {
+  const unsigned size = elementSize(op);
+  for (const bool is_second : {true, false}) {
+    const OpId v = is_second ? b : a;
+    OpId from;
+    if (size < 4 || !folds(v, Opcode::ShuffleVector))
+      continue;
+    const std::optional<uint32_t> lane = copiedLane(v, from);
+    if (!lane)
+      continue;
+    word |= size == 8 ? 1 << 22 | *lane << 11 : (*lane & 1) << 21 | (*lane >> 1) << 11;
+    const MReg x = reg(is_second ? a : b), y = reg(from);
+    if (sum == OpId::None)
+      emit(MOpcode::NEONvv, {definition(result(op)), use(x), use(y), imm(word)});
+    else
+      emit(MOpcode::NEONtvv, {definition(result(op)), use(reg(sum)), use(x), use(y), imm(word)});
+    return true;
+  }
+  return false;
+}
+
 // Selects `product` of two extended halves of vectors, and adds it to or subtracts it from `sum` unless that is None.
 bool AArch64InstructionSelector::selectWideProduct(OpId op, OpId product, OpId sum, bool is_sub) {
   const OpId l = f->operand(product, 0), r = f->operand(product, 1);
@@ -142,11 +195,11 @@ bool AArch64InstructionSelector::selectWideProduct(OpId op, OpId product, OpId s
   const OpId a = f->operand(l, 0), b = f->operand(r, 0);
   const unsigned size = elementSize(a);
   if ((*f)[a].type != (*f)[b].type || 2 * size != elementSize(op) || m.types[(*f)[a].type].bits != 64 ||
-      isHighHalf(a) != isHighHalf(b))
+      !haveSameHalf(a, b))
     return false;
-  const bool is_signed = opc == Opcode::SExt;
-  bool is_high;
-  const MReg x = halfVector(a, is_high), y = halfVector(b, is_high);
+  const bool is_signed = opc == Opcode::SExt, is_high = isHighHalf(a) || isHighHalf(b);
+  bool is_own;
+  const MReg x = halfVector(a, is_own), y = halfVector(b, is_own);
   const unsigned n = 2 * log2Of(size) + is_high;
   if (sum == OpId::None)
     emit(at(is_signed ? MOpcode::SMULLv8i8 : MOpcode::UMULLv8i8, n), {definition(result(op)), use(x), use(y)});
@@ -193,6 +246,8 @@ void AArch64InstructionSelector::selectVectorProduct(OpId op) {
   const unsigned size = elementSize(op);
   if (selectWideProduct(op, op, OpId::None))
     return;
+  if (size == 4 && selectByLane(op, 0x4f808000, OpId::None, l, r))
+    return;
   if (size != 8)
     return selectPacked(op, at(MOpcode::MULv16i8, log2Of(size)), l, r);
   // The sum of the products of a low and a high half, above that of the low ones.
@@ -215,8 +270,10 @@ void AArch64InstructionSelector::selectVectorBinary(OpId op) {
   };
   // Of a sum and a product.
   auto accumulate = [&](MOpcode first, OpId sum, OpId product) {
-    emit(at(first, n),
-         {definition(result(op)), use(reg(sum)), use(reg(f->operand(product, 0))), use(reg(f->operand(product, 1)))});
+    const uint32_t word = first == MOpcode::MLAv16i8 ? 0x6f800000 : 0x6f804000;
+    if (size != 4 || !selectByLane(op, word, sum, f->operand(product, 0), f->operand(product, 1)))
+      emit(at(first, n),
+           {definition(result(op)), use(reg(sum)), use(reg(f->operand(product, 0))), use(reg(f->operand(product, 1)))});
   };
   switch (opc) {
   case Opcode::Add:
@@ -274,6 +331,8 @@ void AArch64InstructionSelector::selectVectorBinary(OpId op) {
   case Opcode::FSub:
     return selectPacked(op, at(MOpcode::FSUBv4f32, is_double), l, r);
   case Opcode::FMul:
+    if (selectByLane(op, 0x4f809000, OpId::None, l, r))
+      return;
     return selectPacked(op, at(MOpcode::FMULv4f32, is_double), l, r);
   case Opcode::FDiv:
     return selectPacked(op, at(MOpcode::FDIVv4f32, is_double), l, r);
@@ -547,6 +606,9 @@ void AArch64InstructionSelector::selectNeon(OpId op, std::span<const OpId> args)
   const bool is_tied = word >> 32 & 1;
   if (word >> 34)
     return selectNeonTable(op, word, args.subspan(1));
+  // FMLA can also negate a factor or take an element of it.
+  if ((uint32_t(word) & ~(1u << 22)) == 0x4e20cc00)
+    return selectFMA(op, args[2], args[3], args[1]);
   // Calls before and after it can access FPSR.QC.
   out->accesses_float_environment |= word >> 33;
   const bool is_whole = isVector128(op);

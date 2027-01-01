@@ -158,6 +158,41 @@ u8x8 high_bytes(u16x8 a) { return __builtin_convertvector(a >> 8, u8x8); }
 u8x16 blend_pairs(u8x16 a, u8x16 b) {
   return __builtin_shufflevector(a, b, 16, 17, 18, 19, 4, 5, 6, 7, 24, 25, 10, 11, 12, 13, 14, 15);
 }
+// Both halves of copies are the same.
+// CHECK-LABEL: _scale_high:
+// CHECK-NEXT:  dup.4s v1, w0
+// CHECK-NEXT:  umull2.2d v0, v0, v1
+// CHECK-NEXT:  ret
+u64x2 scale_high(u32x4 a, unsigned b) {
+  return __builtin_convertvector(__builtin_shufflevector(a, a, 2, 3), u64x2) * __builtin_convertvector((u32x2){b, b}, u64x2);
+}
+// This has no copies in the register of b.
+// CHECK-LABEL: _scale_partly:
+// CHECK-NOT:   umull2
+// CHECK:       ret
+u64x2 scale_partly(u32x4 a, u32x4 b) {
+  return __builtin_convertvector(__builtin_shufflevector(a, a, 2, 3), u64x2) *
+         __builtin_convertvector(__builtin_shufflevector(b, b, 0, -1), u64x2);
+}
+// An element as a factor.
+typedef float f32x4 __attribute__((vector_size(16)));
+typedef double f64x2 __attribute__((vector_size(16)));
+// CHECK-LABEL: _by_number:
+// CHECK-NEXT:  fmul.4s v0, v0, v1[0]
+// CHECK-NEXT:  ret
+f32x4 by_number(f32x4 a, float b) { return a * b; }
+// CHECK-LABEL: _by_element:
+// CHECK-NEXT:  fmla.4s v0, v1, v2[3]
+// CHECK-NEXT:  ret
+f32x4 by_element(f32x4 r, f32x4 a, f32x4 b) { return r + a * __builtin_shufflevector(b, b, 3, 3, 3, 3); }
+// CHECK-LABEL: _by_double:
+// CHECK-NEXT:  fmls.2d v0, v1, v2[1]
+// CHECK-NEXT:  ret
+f64x2 by_double(f64x2 r, f64x2 a, f64x2 b) { return r - __builtin_shufflevector(b, b, 1, 1) * a; }
+// CHECK-LABEL: _by_integer:
+// CHECK-NEXT:  mls.4s v0, v1, v2[2]
+// CHECK-NEXT:  ret
+u32x4 by_integer(u32x4 r, u32x4 a, u32x4 b) { return r - a * __builtin_shufflevector(b, b, 2, 2, 2, 2); }
 // XTN
 // CHECK-LABEL: _narrow:
 // CHECK-NEXT:  uzp1.8h v0, v0, v0

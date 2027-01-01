@@ -844,6 +844,8 @@ void AArch64InstructionSelector::selectFMA(OpId op, OpId a, OpId b, OpId c) {
     if (folds(*x, Opcode::FNeg))
       *x = f->operand(*x, 0), negates_product = !negates_product;
   if (is_vector) {
+    if (selectByLane(op, negates_product ? 0x4f805000 : 0x4f801000, c, a, b))
+      return;
     const uint32_t word = (negates_product ? 0x4ea0cc00 : 0x4e20cc00) | uint32_t(elementSize(op) == 8) << 22;
     return emit(MOpcode::NEONtvv, {definition(result(op)), use(reg(c)), use(reg(a)), use(reg(b)), imm(word)});
   }

@@ -172,6 +172,9 @@ private:
   bool selectWideProduct(OpId op, OpId product, OpId sum, bool is_sub = false);
   bool selectWideSum(OpId op);
   bool isHighHalf(OpId v) const;
+  bool haveSameHalf(OpId a, OpId b) const;
+  std::optional<uint32_t> copiedLane(OpId v, OpId &from) const;
+  bool selectByLane(OpId op, uint32_t word, OpId sum, OpId a, OpId b);
 
   void selectIntrinsic(OpId op, const CallInfo &call, std::span<const OpId> args) override;
   void selectMinMax(OpId op, Intrinsic kind, std::span<const OpId> args);
