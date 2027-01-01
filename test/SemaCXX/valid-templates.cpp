@@ -462,3 +462,20 @@ template <class T, Tag<0> V> struct DeducedOrder<T, T, V> { static constexpr int
 Tag<0> tag;
 static_assert(DeducedOrder<float, float, tag>::v == 2);
 } // namespace order_of_auto_specializations
+
+// The type of the value in C<T, 1> is that of the parameter of C, but the deduced type has the value as it is written.
+namespace values_for_template_template_parameters {
+template <class T, unsigned long N> struct Array {};
+template <class T, auto N> struct Any {};
+template <class T> constexpr int v = 0;
+template <template <class, unsigned long> class C, class T> constexpr int v<C<T, 1>> = 1;
+static_assert(v<Array<int, 1>> == 1 && v<Array<int, 2>> == 0);
+static_assert(v<Any<int, 1>> == 1 && v<Any<int, 1ul>> == 0);
+template <class T> constexpr int w = 0;
+template <template <class, int> class C, class T> constexpr int w<C<T, 1l>> = 1;
+static_assert(w<Any<int, 1l>> == 1 && w<Any<int, 1>> == 0);
+int object;
+template <const int *> struct Pointer {};
+template <template <const int *> class C> constexpr int pointer(C<&object>) { return 1; }
+static_assert(pointer(Pointer<&object>()) == 1);
+} // namespace values_for_template_template_parameters

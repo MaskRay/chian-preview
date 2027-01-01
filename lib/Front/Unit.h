@@ -959,8 +959,8 @@ struct Templates : Part {
   // Appends the arguments as they are written, with packs expanded. `t`: the template that they are for, or null if it
   // is unknown.
   bool argsOf(const Cx &cx, std::span<const ArgTree> args, ArgList &out, Tmpl *t = nullptr);
-  // Adds the default arguments of a template template parameter, and makes those for its pack one if `t` is a
-  // parameter.
+  // Adds the default arguments of a template template parameter. If `t` is a parameter, converts the arguments to the
+  // types of its parameters, and makes those for its pack one.
   bool completeForParam(const Cx &cx, const Symbol &param, const Tmpl &t, ArgList &args);
   bool convertArgument(const Cx &cx, const TemplateParam &p, QualType type, TemplateArg &a);
   bool isStructural(QualType type);

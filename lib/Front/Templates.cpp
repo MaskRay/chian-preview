@@ -1511,10 +1511,11 @@ bool Templates::completeForParam(const Cx &outer, const Symbol &param, const Tmp
   if (!env || std::ranges::any_of(args | std::views::take(num_single), &TemplateArg::is_expansion))
     return true;
   Cx cx = outer;
-  for (size_t i = args.size(); i < params.size() && params[i]->has_default; ++i) {
-    const TemplateParamTree &tree = *params[i];
-    cx.env = bind(env, env->depth + 1, args), cx.base = &u.tokens[tree.base];
-    TemplateParam p;
+  TemplateParam p;
+  // Sets `p` to a parameter of A that has the arguments `known` before it. Returns false if its type is invalid.
+  auto set_param = [&](const TemplateParamTree &tree, std::span<const TemplateArg> known) {
+    cx.env = bind(env, env->depth + 1, known), cx.base = &u.tokens[tree.base];
+    p = {};
     p.kind = tree.param_kind == SymbolKind::TypeParam    ? TemplateParam::Type
              : tree.param_kind == SymbolKind::ValueParam ? TemplateParam::Value
                                                          : TemplateParam::Template;
@@ -1524,6 +1525,29 @@ bool Templates::completeForParam(const Cx &outer, const Symbol &param, const Tmp
         return false;
       p.type = u.type_trees.adjustParameter(type).unqualified();
     }
+    return true;
+  };
+  // template <template <class, unsigned long> class A> void f(A<int, 3>): 3 has the type unsigned long.
+  // The type is unknown if it names a pack: template <T> class... A.
+  for (size_t i = 0; t.template_kind == Template::Param && i != args.size() && !params.empty(); ++i) {
+    const TemplateParamTree &tree = *params[std::min(i, params.size() - 1)];
+    if ((args[i].kind != TemplateArg::Integer && args[i].kind != TemplateArg::Address) ||
+        tree.param_kind != SymbolKind::ValueParam)
+      continue;
+    Errors quiet(u);
+    const Restore<Errors *> errors(cx.errors, &quiet);
+    TemplateArg a = args[i];
+    if (!set_param(tree, std::span(args).first(std::min(i, num_single))))
+      continue;
+    if (p.type->kind == TypeKind::PackExpansion)
+      p.type = p.type.element();
+    if (convertArgument(cx, p, p.type, a))
+      args[i] = a;
+  }
+  for (size_t i = args.size(); i < params.size() && params[i]->has_default; ++i) {
+    const TemplateParamTree &tree = *params[i];
+    if (!set_param(tree, args))
+      return false;
     TemplateArg a;
     if (!argOf(cx, tree.default_arg, &p, a))
       return false;

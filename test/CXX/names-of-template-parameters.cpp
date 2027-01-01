@@ -27,11 +27,20 @@ template <template <class T, T> class TT> void own_type(TT<int, 1>) {}
 template <class T, template <T> class TT> void outer_type(TT<1>) {}
 template <template <template <class> class> class TT> void lists(TT<Constrained> *) {}
 template <template <class...> class... TT> void packs(TT<int>...) {}
+// The values have the types of the parameters of TT.
+template <class, unsigned long> struct Sized {};
+template <class, long...> struct Longs {};
+template <template <class, unsigned long> class TT> void converted(TT<int, 3>) {}
+template <template <class, unsigned long> class TT, class T> TT<T, 1> converted_result(T) { return {}; }
+template <template <class, long...> class TT> void converted_pack(TT<int, 1, true>) {}
 template <class... T> struct Fixed {
   template <T... N> void values() {}
   template <template <T> class... TT> void templates(TT<1>...) {}
 };
 int main() {
+  converted(Sized<int, 3>());
+  converted_result<Sized>(1);
+  converted_pack(Longs<int, 1, 1>());
   one(Many<int>(), Many<>());
   nested((Many<char> *)0, (Many<Many<char>, char> *)0, (Many<char> *)0);
   behind(First<int>(), First<int, char, long>());

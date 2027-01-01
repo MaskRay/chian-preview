@@ -270,6 +270,12 @@ bool Deducer::matchBound(const TemplateArg &p, const TemplateArg &a) {
 bool Deducer::matchList(std::span<const TemplateArg> pattern, std::span<const TemplateArg> args, const Template *of) {
   // template <class T, T v = 0> struct A; The value in A<T> has its type only when T is known.
   auto is_same_value = [&](size_t i, const TemplateArg &p, const TemplateArg &a) {
+    // The parameter of the template that A stands for can have another type.
+    if (of && of->template_kind == Template::Param && a.kind == p.kind &&
+        (p.kind == TemplateArg::Integer || p.kind == TemplateArg::Address)) {
+      has_dropped_args = true;
+      return p.decl == a.decl && p.value == a.value;
+    }
     const QualType type = of && i < of->params.size() ? of->params[i].type : QualType();
     if (!type || !type->is_dependent || of->params[i].is_pack || u->init.containsAuto(type) ||
         p.kind != TemplateArg::Integer)
@@ -445,7 +451,7 @@ bool Deducer::match(QualType p, QualType a, bool is_exact) {
     };
     if (!own.empty() && !own.back().is_expansion && given.size() > own.size() && may_drop())
       given = given.first(own.size()), has_dropped_args = true;
-    return matchList(own, given);
+    return matchList(own, given, &tmpl);
   }
   default:
     // The rest does not take part.
