@@ -309,7 +309,7 @@ void FrontendOptions::warningOption(std::string_view option) {
 }
 
 FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target,
-                                 bool for_index)
+                                 bool has_fallback, bool for_index)
     : target(target) {
   auto reject = [&](std::string_view what) {
     if (unsupported.empty())
@@ -326,6 +326,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     error_limit = 0;
   LangOptions &lang = preprocessor.lang;
   PredefineOptions predefine;
+  predefine.has_fallback = has_fallback;
   predefine.pic_level = 2, predefine.is_pie = !target.isMacOS(), predefine.math_errno = !target.isMacOS();
   std::string_view standard, language;
   std::string sdk;

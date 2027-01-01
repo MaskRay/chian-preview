@@ -60,8 +60,9 @@ struct FrontendOptions {
   // Headers that an earlier compilation has checked, or null.
   const KeyTable *known_headers = nullptr;
 
-  // `args`: those of the command, without the name.
-  FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target, bool for_index = false);
+  // `args`: those of the command, without the name. `has_fallback`: see PredefineOptions.
+  FrontendOptions(std::span<const std::string> args, std::string_view source, Triple target, bool has_fallback,
+                  bool for_index = false);
 
 private:
   // "all", "no-all", "error=all" or "no-error=all".

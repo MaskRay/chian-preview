@@ -7,6 +7,8 @@
 // RUN: lamvil -fno-clang -O2 -fno-inline -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NOINLINE --implicit-check-not=always
 // lamvil defines __lamvil__, and clang does not for the files that lamvil leaves to it.
 // RUN: echo 'int a[__lamvil__];' > %t.c && lamvil -fno-clang -c %t.c -o %t.o && not lamvil -fclang -c %t.c -o %t.o
+// Without clang, wider types are refused.
+// RUN: lamvil -E -dM %s | grep '__BITINT_MAXWIDTH__ 8388608' && lamvil -fno-clang -E -dM %s | grep '__BITINT_MAXWIDTH__ 128'
 // RUN: lamvil -fno-clang -E -dM -O2 -fno-inline %s | grep '__NO_INLINE__ 1'
 // RUN: lamvil -fno-clang -E -dM -O2 -fno-inline -finline %s | not grep __NO_INLINE__
 // RUN: lamvil -fno-clang -O2 -fno-math-errno -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=ERRNO --implicit-check-not=sqrt

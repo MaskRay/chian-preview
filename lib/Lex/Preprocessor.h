@@ -283,6 +283,8 @@ struct PredefineOptions {
   int stack_protector = -1;
   // TARGET_OS_MAC and others, for macOS.
   bool target_os = true;
+  // Clang compiles the files that lamvil refuses.
+  bool has_fallback = true;
 };
 std::string predefinedMacros(const PredefineOptions &options);
 

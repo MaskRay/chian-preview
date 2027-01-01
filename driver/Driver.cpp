@@ -560,7 +560,7 @@ int Driver::compileSource(size_t n, const std::string &object) {
       report.add("stats", "front end: " + reason, "1");
     return exit_unsupported;
   };
-  lamvil::FrontendOptions options(std::span{clang_args}.subspan(1), sources[n], target, prints_references);
+  lamvil::FrontendOptions options(std::span{clang_args}.subspan(1), sources[n], target, !no_clang, prints_references);
   for (const std::string &option : options.skipped)
     fprintf(stderr, "lamvil: warning: %s: %s is not supported yet and is left out of the index\n", sources[n].c_str(),
             option.c_str());
@@ -726,7 +726,7 @@ void Driver::reportFallbacks(const std::string &source, const std::string &messa
 }
 
 int Driver::preprocess() {
-  lamvil::FrontendOptions options(std::span{clang_args}.subspan(1), sources[0], target);
+  lamvil::FrontendOptions options(std::span{clang_args}.subspan(1), sources[0], target, !no_clang);
   setDefaultDeps(options, outputOf(0, ".o"));
   if (verbose && options.unsupported.empty()) {
     printOwnCommand(0, output, options);
@@ -819,7 +819,7 @@ int Driver::run() {
   link_args.push_back("-Qunused-arguments");
   const int code = runProcess(link_args);
   if (code || !target.isMacOS() ||
-      !lamvil::FrontendOptions(std::span(clang_args).subspan(1), sources[0], target).has_debug_info)
+      !lamvil::FrontendOptions(std::span(clang_args).subspan(1), sources[0], target, !no_clang).has_debug_info)
     return code;
   // Debuggers look into the objects, which are temporary.
   const std::string program = output.empty() ? "a.out" : output;

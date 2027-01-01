@@ -18,7 +18,7 @@ SAME(_BitInt(4), 5wb);
 SAME(_BitInt(2), 0wb);
 SAME(unsigned _BitInt(3), 5uwb);
 SAME(unsigned _BitInt(1), 0UWB);
-#if 2wb - 3uwb < 0 || __BITINT_MAXWIDTH__ < 128
+#if 2wb - 3uwb < 0 || __BITINT_MAXWIDTH__ != 128
 #error
 #endif
 _Static_assert((unsigned _BitInt(9))-1 == 511 && (_BitInt(9))511 == -1);

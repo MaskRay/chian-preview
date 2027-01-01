@@ -22,7 +22,6 @@ __ATOMIC_CONSUME 1
 __ATOMIC_RELAXED 0
 __ATOMIC_RELEASE 3
 __ATOMIC_SEQ_CST 5
-__BITINT_MAXWIDTH__ 8388608
 __BOOL_WIDTH__ 1
 __BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__
 __CHAR16_TYPE__ unsigned short
@@ -730,6 +729,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
         pos = end + 1;
       }
   define("__lamvil__ 1");
+  // Code asks for the width before it uses a wider type, which only clang has.
+  define(o.has_fallback ? "__BITINT_MAXWIDTH__ 8388608" : "__BITINT_MAXWIDTH__ 128");
   bool is_cxx = o.lang.isCXX();
   if (is_cxx && o.lang.gnu && !o.target.isMacOS())
     define("__GLIBCXX_BITSIZE_INT_N_0 128"), define("__GLIBCXX_TYPE_INT_N_0 __int128");
