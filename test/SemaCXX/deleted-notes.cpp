@@ -76,3 +76,25 @@ void f(A a, HasNoCopy &h, Reference r, Const c, RValue &v, Moved &m, Later &l, C
 // CHECK:      :[[#@LINE+2]]:25: error: attempt to use a deleted function
 // CHECK-NEXT: :9:23: note: '~NoDestructor' has been explicitly marked deleted here
 void g() { NoDestructor n = {}; }
+
+// A deleted destructor overrides none that is not deleted, also if it is not declared.
+struct Base { virtual ~Base(); };
+struct Deleted { virtual ~Deleted() = delete; };
+struct OfDeleted : Deleted { NoDestructor n; };
+// CHECK:      :[[#@LINE+3]]:8: error: deleted function '~Implicit' cannot override a non-deleted function
+// CHECK-NEXT: :[[#@LINE+2]]:39: note: destructor of 'Implicit' is implicitly deleted because field 'n' has a deleted destructor
+// CHECK-NEXT: :9:23: note: '~NoDestructor' has been explicitly marked deleted here
+struct Implicit : Base { NoDestructor n; };
+// CHECK:      :[[#@LINE+3]]:{{.*}}: error: deleted function '~Defaulted' cannot override a non-deleted function
+// CHECK-NEXT: note: explicitly defaulted function was implicitly deleted here
+// CHECK-NEXT: note: destructor of 'Defaulted' is implicitly deleted because field 'p' has an inaccessible destructor
+struct Defaulted : Base { Private p; ~Defaulted() = default; };
+struct NoDelete { virtual ~NoDelete(); void operator delete(void *) = delete; };
+// CHECK:      :[[#@LINE+2]]:8: error: deleted function '~OfNoDelete' cannot override a non-deleted function
+// CHECK-NEXT: note: destructor of 'OfNoDelete' is implicitly deleted because no 'operator delete' can be called for it
+struct OfNoDelete : NoDelete {};
+struct Assigned;
+struct WithAssignment { virtual Assigned &operator=(const Assigned &); };
+// CHECK:      :[[#@LINE+2]]:8: error: deleted function 'operator=' cannot override a non-deleted function
+// CHECK-NEXT: :[[#@LINE+1]]:41: note: copy assignment operator of 'Assigned' is implicitly deleted because field 'r' is of reference type 'int &'
+struct Assigned : WithAssignment { int &r; };

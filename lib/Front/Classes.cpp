@@ -663,6 +663,23 @@ bool Classes::refuseSpecifier(const Cx &cx, const Fn &f, std::string_view word) 
                                        : "only virtual member functions can be " + marked);
 }
 
+// Calls `fn` with the functions of the bases of `r` that `f` overrides, until it returns false. Returns whether it
+// never does.
+template <class F> static bool visitOverridden(const Function &f, const Record &r, F fn) {
+  for (const BaseClass &b : r.bases) {
+    if (!b.record->is_polymorphic)
+      continue;
+    const Function *found = nullptr;
+    for (const std::span<Function *const> functions : {b.record->virtual_functions, b.record->immediate_functions})
+      for (const Function *g : functions)
+        if (g->parent == b.record && isSameSignature(f, *g))
+          found = g;
+    if (found ? !fn(*found) : !visitOverridden(f, *b.record, fn))
+      return false;
+  }
+  return true;
+}
+
 bool Classes::findOverridden(const Cx &cx, Function &f) {
   if (f.is_static_member || f.function_kind == FunctionKind::Constructor || (f.instance && f.instance->from))
     return true;
@@ -732,24 +749,12 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
     return true;
   };
   bool overrides = false;
-  auto visit = [&](auto &self, const Record &r) -> bool {
-    for (const BaseClass &b : r.bases) {
-      if (!b.record->is_polymorphic)
-        continue;
-      const Function *found = nullptr;
-      for (const std::span<Function *const> functions : {b.record->virtual_functions, b.record->immediate_functions})
-        for (const Function *g : functions)
-          if (g->parent == b.record && isSameSignature(f, *g))
-            found = g;
-      overrides |= found != nullptr;
-      if (found && u.references)
-        u.references->addOverride(f, *found);
-      if (found ? !check(*found) : !self(self, *b.record))
-        return false;
-    }
-    return true;
-  };
-  if (!visit(visit, *f.parent))
+  if (!visitOverridden(f, *f.parent, [&](const Function &g) {
+        overrides = true;
+        if (u.references)
+          u.references->addOverride(f, g);
+        return check(g);
+      }))
     return false;
   if (overrides)
     f.is_virtual = true;
@@ -1632,6 +1637,15 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       if ((f->is_defaulted || f->inherited()) && f->is_deleted)
         f->is_deleted = f->inherited() && f->inherited()->is_deleted, finishDefaulted(cx, *f);
   }
+  // [class.virtual]/17, where findOverridden() does not know yet whether a defaulted function is deleted.
+  for (const Function *f : c.virtual_functions)
+    if (f->parent == &c && f->is_deleted && f->is_defaulted &&
+        !visitOverridden(*f, c, [](const Function &g) { return g.is_deleted; })) {
+      const std::string notes = explainDeleted(cx, *f);
+      cx.fail(f->loc, "deleted function '" + u.operators.nameOf(*f) + "' cannot override a non-deleted function");
+      u.addNotes(notes);
+      break;
+    }
   if (!isInTemplate(c))
     for (const Function *f : functions)
       if (!c.key_function && isKeyFunction(u, *f, u.options.target.isMacOS()))
