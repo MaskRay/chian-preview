@@ -426,7 +426,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     const EntityAttributes &a = function->attrs;
     is_noreturn |= a.is_noreturn;
     info.may_unwind &= !a.nothrow && !function->type.isNoexcept();
-    if ((a.is_const || a.is_pure) && !body.is_strict_fp && !info.may_unwind && !is_noreturn) {
+    if ((a.is_const || a.is_pure) && !body.is_strict_fp && !is_noreturn) {
       info.writes = info.writes_hidden = info.may_free = info.may_not_return = false;
       info.reads = !a.is_const || pass.kind == PassInfo::Memory;
       if (pass.kind == PassInfo::Memory)
