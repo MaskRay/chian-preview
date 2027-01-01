@@ -457,12 +457,44 @@ PassInfo Lowering::classifyAAPCS64(QualType t, bool is_result) {
   return p;
 }
 
-PassInfo Lowering::classifyResult(QualType t) {
+// The convention of Windows on x86-64: a record of 1, 2, 4 or 8 bytes is an integer, others are in memory.
+PassInfo Lowering::classifyMS(QualType t, bool is_result) {
+  PassInfo p;
+  if (t->kind == HK::Atomic)
+    t = t.element();
+  if (t->isVoid())
+    return p;
+  if (t->isRecord() && !t->record->is_complete)
+    define_class(*t->record);
+  const uint64_t size = sizeOf(t);
+  if (!isInMemory(t) && !t->isComplex()) {
+    if (size > 8 || t->isVector())
+      fail("argument or result of this type with the attribute 'ms_abi'");
+    p.kind = PassInfo::Direct, p.num_parts = 1, p.parts[0] = valueType(t);
+    // clang and GCC do not rely on the extension of other types.
+    if (t->isBool())
+      p.ext = Extension::Zero;
+    return p;
+  }
+  if (size > 8 || !std::has_single_bit(size) || (t->isRecord() && !t->record->is_passed_as_bytes)) {
+    p.kind = is_result ? PassInfo::Memory : PassInfo::Reference;
+    return p;
+  }
+  p.kind = PassInfo::Parts, p.num_parts = 1;
+  p.parts[0] = hasPointerAt(t, 0) ? ptr : integerType(8 * size);
+  return p;
+}
+
+PassInfo Lowering::classifyResult(QualType t, CallConv convention) {
+  if (convention == CallConv::MS)
+    return classifyMS(t, true);
   return classify(*this, t, true,
                   [&] { return m.target.isAArch64() ? classifyAAPCS64(t, true) : classifyAggregate(t, true); });
 }
 
 PassInfo Lowering::classifyArgument(QualType t, ArgRegs &regs) {
+  if (regs.convention == CallConv::MS)
+    return classifyMS(t, false);
   if (m.target.isAArch64())
     return classify(*this, t, false, [&] { return classifyAAPCS64(t, false); });
   PassInfo p = classify(*this, t, false, [&] {
@@ -503,8 +535,6 @@ PassInfo Lowering::classifyArgument(QualType t, ArgRegs &regs) {
 
 uint32_t Lowering::signatureId(std::span<const Param> params, const Param &result, bool is_vararg,
                                CallConv convention) {
-  if (convention == CallConv::MS)
-    fail("attribute 'ms_abi' of a function that is called or defined");
   uint64_t hash = is_vararg | unsigned(convention) << 1;
   auto mix = [&](const Param &p) {
     const uint64_t word = uint64_t(p.type) << 32 ^ uint64_t(p.by_val_size) << 12 ^ p.by_val_align << 4 ^

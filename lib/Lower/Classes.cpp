@@ -456,7 +456,7 @@ static bool isPlacementNew(const Function &f) {
 // Calls operator new. `align`: 0 if it does not get that. `out`: all that it gets.
 OpId FunctionLowering::allocate(const Function &function, OpId bytes, uint32_t align, std::span<const NodeId> placement,
                                 PassedArgs &out) {
-  ArgRegs regs;
+  ArgRegs regs{.convention = function.type->convention};
   --regs.num_gp;
   out.values.push_back(bytes);
   out.params.push_back({l.i64, Extension::None, false, 0, 0});

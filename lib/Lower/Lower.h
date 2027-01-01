@@ -80,6 +80,8 @@ struct LowerOptions {
 
 // The registers for arguments that are left.
 struct ArgRegs {
+  CallConv convention = CallConv::Default;
+  // Not for CallConv::MS.
   unsigned num_gp = 6, num_fp = 8;
 };
 
@@ -94,7 +96,9 @@ struct PassInfo {
     Parts,
     // An argument: a copy on the stack. A result: where the caller says.
     Memory,
-    // The address of an object that the caller makes: a class with a copy constructor of its own.
+    // The address of an object that the caller makes: a class with a copy constructor of its own, or with ms_abi a
+    // value
+    // that does not fit into a register.
     Reference,
   } kind = Ignore;
   Extension ext = Extension::None;
@@ -240,6 +244,7 @@ class Lowering final : public Client {
   PassInfo classifyAggregate(QualType t, bool is_result);
   bool addFloats(QualType t, QualType &element, uint64_t &count) const;
   PassInfo classifyAAPCS64(QualType t, bool is_result);
+  PassInfo classifyMS(QualType t, bool is_result);
 
 public:
   ModuleInfo &m;
@@ -324,7 +329,7 @@ public:
 
   uint32_t aliasTag(QualType t, const Record *outer, uint64_t offset);
   PassInfo classifyArgument(QualType t, ArgRegs &regs);
-  PassInfo classifyResult(QualType t);
+  PassInfo classifyResult(QualType t, CallConv convention = {});
   uint32_t signatureId(std::span<const Param> params, const Param &result, bool is_vararg,
                        CallConv convention = {});
   uint32_t callId(const CallInfo &call);

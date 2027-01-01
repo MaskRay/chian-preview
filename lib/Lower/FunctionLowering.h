@@ -446,6 +446,7 @@ class FunctionLowering {
   // Returns the result as a value, or stores it to `to`.
   OpId call(Callee callee, std::span<const NodeId> args, QualType result, const Place *to);
   OpId call(const Node &n, const Place *to, bool must_tail = false);
+  PassInfo classifyResultOf(const Node &n) const;
   Place callForObject(const Node &n, const Place *to);
   OpId vaArg(const Node &n);
   OpId nextArgument(OpId list, QualType type, uint64_t align, const PassInfo &pass);

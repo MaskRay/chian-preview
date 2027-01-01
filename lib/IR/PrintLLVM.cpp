@@ -6,6 +6,10 @@
 #include <cstring>
 
 namespace lamvil {
+static const char *getLLVMName(CallConv convention) {
+  return convention == CallConv::PreserveNone ? "preserve_nonecc " : convention == CallConv::MS ? "win64cc " : "";
+}
+
 static const char *getLLVMName(Intrinsic k) {
   switch (k) {
 #define INTRINSIC(Name, LLVMName)                                                                                      \
@@ -428,7 +432,7 @@ void Printer::printCall(const Func &f, OpId op) {
   }
   const ABIInfo &abi = m.abis[info.abi];
   s += f[op].opc == Opcode::Invoke ? "invoke " : info.must_tail ? "musttail call " : "call ";
-  s += abi.convention == CallConv::PreserveNone ? "preserve_nonecc " : "";
+  s += getLLVMName(abi.convention);
   if (abi.result != Extension::None)
     s += abi.result == Extension::Sign ? "signext " : "zeroext ";
   s += str(f[op].type) + " ";
@@ -575,7 +579,7 @@ void Printer::printFunction(const Definition &d, const Func &f) {
   const SymbolInfo &sym = m.symbols[d.symbol];
   const FunctionInfo &info = m.functions[d.function];
   const ABIInfo &abi = m.abis[info.abi];
-  s += "\ndefine " + linkage(sym, true) + (abi.convention == CallConv::PreserveNone ? "preserve_nonecc " : "");
+  s += "\ndefine " + linkage(sym, true) + getLLVMName(abi.convention);
   if (abi.result != Extension::None)
     s += abi.result == Extension::Sign ? "signext " : "zeroext ";
   s += str(info.result) + " " + symbolName(d.symbol) + "(";

@@ -379,9 +379,9 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
       operands.push_back(scalar(a));
     return intrinsic(*same, l.valueType(result_type), operands);
   }
-  const PassInfo pass = l.classifyResult(result_type);
+  const PassInfo pass = l.classifyResult(result_type, type->convention);
   PassedArgs args;
-  ArgRegs regs;
+  ArgRegs regs{.convention = type->convention};
   if (pass.kind == PassInfo::Memory) {
     args.values.push_back(materialize(to->address));
     args.params.push_back({l.ptr, Extension::None, true, 0, 0});
@@ -461,9 +461,13 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   return v;
 }
 
+PassInfo FunctionLowering::classifyResultOf(const Node &n) const {
+  return l.classifyResult(n.type, n.is(NodeKind::Call) ? body[n.a].type.element()->convention : CallConv::Default);
+}
+
 // The result is a record or a complex number.
 Place FunctionLowering::callForObject(const Node &n, const Place *to) {
-  const PassInfo pass = l.classifyResult(n.type);
+  const PassInfo pass = classifyResultOf(n);
   const Place p = to ? *to : temporary(n.type);
   OpId v = call(n, &p);
   if (pass.kind == PassInfo::Direct && writableSizeOf(p) == sizeOf(n.type))

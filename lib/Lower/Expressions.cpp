@@ -1330,7 +1330,7 @@ void FunctionLowering::initializeList(const Place &to, const Node &list) {
     const uint64_t tail = end_of(i), tail_end = std::min(i.offset + sizeOf(v.type), size);
     Place saved;
     if (has_values && tail < tail_end && !(list.type->isRecord() && list.type->record->is_union) &&
-        !v.is(NodeKind::Construct) && l.classifyResult(v.type).kind == PassInfo::Memory &&
+        !v.is(NodeKind::Construct) && classifyResultOf(v).kind == PassInfo::Memory &&
         !l.isPadding(list.type, tail, tail_end)) {
       saved = temporary(v.type);
       copyMemory(materialize(saved.address), materialize(part(to, v.type, tail).address), tail_end - tail, 1, 1);

@@ -170,9 +170,12 @@ static uint64_t sizeOfReferenced(QualType t) {
 std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
   result_type = fn.type.element();
   f.is_null_valid = l.options.is_null_valid;
-  result_info = l.classifyResult(result_type);
+  const CallConv convention = fn.type->convention;
+  if (convention == CallConv::MS && fn.type->is_variadic)
+    l.fail("variadic function with the attribute 'ms_abi'");
+  result_info = l.classifyResult(result_type, convention);
   SmallVector<Param, 8> params;
-  ArgRegs regs;
+  ArgRegs regs{.convention = convention};
   Param result{l.void_type, Extension::None, false, 0, 0};
   auto add_arg = [&](TypeId type, unsigned flags, uint64_t size) {
     OpId id = f.create(Opcode::Arg, type, flags, {}, params.size());
@@ -256,7 +259,7 @@ std::vector<FunctionLowering::Passed> FunctionLowering::addArguments() {
     }
   }
   f.num_args = params.size();
-  info.abi = info.signature = l.signatureId(params, result, fn.type->is_variadic, fn.type->convention);
+  info.abi = info.signature = l.signatureId(params, result, fn.type->is_variadic, convention);
   info.result = result.type;
   info.no_tail_recursion = fn.type->is_variadic || info.no_tail_calls;
   return passed;

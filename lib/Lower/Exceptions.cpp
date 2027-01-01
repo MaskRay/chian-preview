@@ -310,7 +310,7 @@ void FunctionLowering::runCleanup(const Cleanup &c) {
     const Function &function = *c.variable->attrs.rare->cleanup;
     CallInfo call;
     const Param param{l.ptr, Extension::None, false, 0, 0};
-    const PassInfo pass = l.classifyResult(function.type.element());
+    const PassInfo pass = l.classifyResult(function.type.element(), function.type->convention);
     if (pass.kind != PassInfo::Ignore && pass.kind != PassInfo::Direct)
       l.fail("result of a cleanup function");
     const TypeId type = pass.kind == PassInfo::Direct ? pass.parts[0] : l.void_type;
