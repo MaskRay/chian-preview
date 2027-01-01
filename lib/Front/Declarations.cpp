@@ -1462,31 +1462,42 @@ static bool mayBeSame(const FunctionTree &a, const FunctionTree &b) {
          mayHaveSameParams(a, b);
 }
 
+static bool hasObject(const FunctionTree &t) { return !t.params.empty() && t.params[0]->is_object; }
+
 // `s`: the symbol of the member function template `t` of `c`. Returns false if an earlier one corresponds to it.
 bool Declarations::checkOverload(const Cx &cx, Class &c, Tmpl &t, const Symbol &s) {
   const FunctionTree *const own = patternOf(s.tree);
   for (Symbol *o = own ? s.prev : nullptr; o; o = o->prev) {
     const FunctionTree *const old = o->tree && o->tree->kind == DeclTreeKind::Template ? patternOf(o->tree) : nullptr;
-    if (!old || o->is_hidden || !mayBeSame(*old, *own))
+    if (!old || o->is_hidden)
+      continue;
+    // An explicit object is one parameter more.
+    if (const bool has_object = hasObject(*own);
+        has_object == hasObject(*old)
+            ? !mayBeSame(*old, *own)
+            : old->op != own->op || old->params.size() + has_object != own->params.size() + !has_object)
       continue;
     Decl *const d = u.lookup.memberAt(c, *o);
     if (!d || d->kind != DeclKind::Template || !typed(as<Tmpl>(*d)) || !typed(t) || !t.function ||
         !as<Tmpl>(*d).function)
       continue;
     Fn &f = as<Fn>(*t.function), &g = as<Fn>(*as<Tmpl>(*d).function);
-    // The explicit object of g(this T) does not correspond to the parameter of g(T).
-    if (f.hasExplicitObject() != g.hasExplicitObject())
-      continue;
     // [basic.scope.scope]/4: the objects only count if neither is static.
-    const bool is_static_too = f.is_static_member != g.is_static_member;
-    if (is_static_too || bool(f.type->ref_qualifier) != bool(g.type->ref_qualifier)) {
-      if (!sameParams(f.type, g.type) || !u.overloading.isSame(f.type.element(), g.type.element()) ||
+    const bool is_mixed = f.hasExplicitObject() != g.hasExplicitObject();
+    const bool is_static_too =
+        is_mixed ? f.is_static_member && g.is_static_member : f.is_static_member != g.is_static_member;
+    if (is_mixed || is_static_too || bool(f.type->ref_qualifier) != bool(g.type->ref_qualifier)) {
+      if (!(is_mixed ? f.hasExplicitObject() ? hasSameObject(c, f, g) : hasSameObject(c, g, f)
+                     : sameParams(f.type, g.type)) ||
+          !u.overloading.isSame(f.type.element(), g.type.element()) ||
           f.attrs.rare->enable_if_hash != g.attrs.rare->enable_if_hash || !isSameClause(f, g) ||
           !u.templates.isSameParams(t, as<Tmpl>(*d)))
         continue;
       if (is_static_too)
         return cx.failTo(t.loc, "static and non-static member functions with the same parameter types cannot be "
                                 "overloaded");
+      if (is_mixed)
+        return cx.failTo(t.loc, "class member cannot be redeclared");
       if (!checkRefQualifiers(cx, f, g))
         return false;
     } else if (isSame(t, as<Tmpl>(*d))) {

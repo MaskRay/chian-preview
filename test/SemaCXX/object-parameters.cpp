@@ -37,3 +37,18 @@ struct OtherQualifiers {
   void g() const &;
   void g();
 };
+// An explicit object and an implicit one of the same type do not tell member templates apart.
+struct Templates {
+  template <class T> void a(this Templates &, T);
+  template <class T> void a(T) &; // expected-error {{class member cannot be redeclared}}
+  template <class T> void b(T) const;
+  template <class T> void b(this const Templates &, T); // expected-error {{class member cannot be redeclared}}
+  template <class T> static void c(T);
+  template <class T> void c(this Templates &, T); // expected-error {{static and non-static member functions with the same parameter types cannot be overloaded}}
+  template <class T> void d(this Templates &, T);
+  template <class T> void d(T) &&;
+  template <class T> void d(T) const;
+  template <class T> void d(T *);
+  template <class T> int d(T);
+  void d(this auto &, int);
+};

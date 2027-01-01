@@ -365,7 +365,7 @@ bool Declarations::checkInstance(Class &c) {
 }
 
 // Whether the objects of two member functions of `c` do not tell them apart, of which `f` declares its own.
-static bool hasSameObject(const Class &c, const Fn &f, const Fn &g) {
+bool Declarations::hasSameObject(const Class &c, const Fn &f, const Fn &g) {
   const std::span<const QualType> params = f.type->params;
   const auto is_same = [](QualType a, QualType b) { return a->canonical == b->canonical; };
   if (f.type->is_variadic != g.type->is_variadic || !std::ranges::equal(params.subspan(1), g.type->params, is_same))
