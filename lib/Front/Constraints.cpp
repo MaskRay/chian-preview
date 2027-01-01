@@ -138,7 +138,11 @@ bool Templates::isSatisfied(const Cx &cx, Tmpl &t, std::span<const TemplateArg> 
   ArgList all;
   if (!complete(cx, t, args, all, loc))
     return false;
-  if (auto it = t.values.find({all}); it != t.values.end() && (it->second.value || !u.because))
+  // An unsatisfied concept is evaluated again for its notes. The limit keeps C1<T> || C1<T *>, where C1 is such a
+  // disjunction of another concept and so on, from taking exponential time.
+  constexpr size_t max_size = 1 << 14;
+  if (auto it = t.values.find({all});
+      it != t.values.end() && (it->second.value || !u.because || u.because->size() > max_size))
     return it->second.value;
   Cx own;
   const Env *env = bind(t.env, depthOf(t), all);
