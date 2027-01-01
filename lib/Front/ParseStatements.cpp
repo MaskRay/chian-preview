@@ -421,7 +421,8 @@ StmtTree *Parser::parseFor(bool is_expansion) {
         Declarator d;
         if (!parseDeclarator(specifiers->type, d) ||
             (d.has_scope &&
-             !fail(d.at, "definition or redeclaration of " + quoted(d.name) + " not allowed inside a function")) ||
+             (fail(d.at, "definition or redeclaration of " + quoted(d.name) + " not allowed inside a function"),
+              true)) ||
             !expect(Tok::Colon) || !(s->value = parseRange()))
           return nullptr;
         if (!specifiers->isPlain())
@@ -482,7 +483,7 @@ bool Parser::parseHandlers(StmtTree &s) {
       refuseSpecifiers(*specifiers, SpecifierPlace::TypeName);
       Declarator d;
       if (!parseDeclarator(specifiers->type, d, /*is_abstract_allowed=*/true) ||
-          (d.has_scope && !fail(d.at, "exception declarator cannot be qualified")))
+          (d.has_scope && (fail(d.at, "exception declarator cannot be qualified"), true)))
         return false;
       auto *v = declTree<VariableTree>(start, d.at, d.name);
       v->specifiers = specifiers, v->type = d.type;

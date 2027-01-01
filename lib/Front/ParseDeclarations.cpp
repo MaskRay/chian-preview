@@ -134,7 +134,7 @@ void Parser::parseTopLevel() {
 
 NameTree *Parser::parseNamespaceName() {
   // An error before has declared the name.
-  const Symbol *const s = at(Tok::Identifier) ? lookup(t->ident, Want::Any) : nullptr;
+  const Symbol *const s = at(Tok::Identifier) ? lookup(t->ident, Want::Any).symbol : nullptr;
   if (s && s->kind == SymbolKind::Invalid)
     return expected("namespace name");
   NameTree *const n = parseName(NameUse::Namespace);

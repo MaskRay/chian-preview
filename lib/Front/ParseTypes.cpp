@@ -366,7 +366,7 @@ bool Parser::isUnknownDeclaration() {
          ((p->is(Tok::ColonColon) && p[1].is(Tok::Identifier)) || p->is(Tok::Star) || p->is(Tok::Amp) ||
           p->is(Tok::AmpAmp)))
     p += p->is(Tok::ColonColon) ? 2 : 1;
-  const Symbol *s = p && p->is(Tok::Identifier) ? lookup(t->ident, Want::Any) : nullptr;
+  const Symbol *s = p && p->is(Tok::Identifier) ? lookup(t->ident, Want::Any).symbol : nullptr;
   if (!p || !p->is(Tok::Identifier) || (s && s->kind != SymbolKind::Invalid && s->kind != SymbolKind::Template))
     return false;
   if (!s || p == t + 1 || !(p[-1].is(Tok::Star) || p[-1].is(Tok::Amp) || p[-1].is(Tok::AmpAmp)))
@@ -1461,7 +1461,7 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
   if (!start && !start.names_dependent) {
     // What is said about an unknown type is better if the clause is read.
     const bool is_name = rule != Typename::ByScope && at(Tok::Identifier);
-    const Symbol *s = is_name ? lookup(t->ident, Want::Any) : nullptr;
+    const Symbol *s = is_name ? lookup(t->ident, Want::Any).symbol : nullptr;
     return is_name && (!s || s->kind == SymbolKind::Invalid);
   }
   // "T(x)" and "T{}" can be values, "T x" can not.
