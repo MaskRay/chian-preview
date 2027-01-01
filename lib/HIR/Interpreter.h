@@ -103,6 +103,8 @@ private:
     Place place;
     // It outlives the full-expression.
     bool is_extended = false, is_part = false;
+    // __attribute__((cleanup(function))), which is called before the destructor.
+    const Function *function = nullptr;
   };
   struct Frame {
     const Body &body;

@@ -1112,6 +1112,12 @@ bool Interpreter::leave(size_t num_kept, SourceLoc loc) {
   while (frame->cleanups.size() > num_kept) {
     const Cleanup c = frame->cleanups.back();
     frame->cleanups.pop_back();
+    if (c.function) {
+      ConstantObject *const argument = create(ConstantObject::Variable, 8);
+      if (!store({argument, 0}, c.function->type->params[0], pointerTo(c.place), loc) ||
+          !invoke(*c.function, nullptr, {&argument, 1}, nullptr, nullptr, loc))
+        return false;
+    }
     if (c.type && !destroy(c.type, c.place, loc))
       return false;
     if (!c.is_part)
@@ -1134,7 +1140,7 @@ Interpreter::Flow Interpreter::block(const Node &n) {
 
 bool Interpreter::declare(const Node &n) {
   const Variable &v = *as<Variable>(n.decl);
-  if (isVariable(v.type) || v.attrs.rare->cleanup)
+  if (isVariable(v.type))
     return fail(n.loc, "a variable of this kind");
   Place p;
   p.object = create(ConstantObject::Variable, sizeOf(v.type));
@@ -1147,6 +1153,7 @@ bool Interpreter::declare(const Node &n) {
   if (n.a != NodeId::None && !initialize(p, n.a))
     return false;
   frame->cleanups.push_back({needsDestructor(v.type) ? v.type : QualType(), p});
+  frame->cleanups.back().function = v.attrs.rare->cleanup;
   return true;
 }
 
