@@ -550,3 +550,23 @@ struct ToRestrict {
 } g;
 int *h = ++g, *i = g += 1;
 } // namespace restrict_references
+
+// [dcl.init.general]/16: a list in parentheses initializes objects of classes, not scalars or references.
+namespace lists_in_parentheses {
+struct A {
+  int x;
+};
+struct S {
+  int i;
+  A a;
+  S() : i({1}), a({1}) {} // expected-error {{cannot initialize non-class type 'int' with a parenthesized initializer list}}
+};
+int i({0});        // expected-error {{cannot initialize non-class type 'int' with a parenthesized initializer list}}
+int *p = new int({0}); // expected-error {{cannot initialize non-class type 'int' with a parenthesized initializer list}}
+const A &r({1});   // expected-error {{' with a parenthesized initializer list}}
+A a({1});
+const A &b{1};
+int j{0}, k = int{};
+template <class T> concept FromList = requires { T({}); };
+static_assert(FromList<A> && !FromList<int> && !FromList<const int &>);
+} // namespace lists_in_parentheses

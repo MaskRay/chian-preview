@@ -1923,6 +1923,10 @@ NodeId Initialization::initializeDirect(const Cx &cx, QualType type, std::span<c
     return u.nodes.open(cx, loc);
   if (args.empty())
     return initializeValue(cx, type, loc);
+  // [dcl.init.general]/16: only objects of classes and elements of arrays are initialized with a list in parentheses.
+  if (args.size() == 1 && cx.node(args[0]).is(NodeKind::BracedList) && !type->isRecord() && !type->isArray())
+    return cx.fail(loc, std::string("cannot initialize ") + (type->isReference() ? "reference" : "non-class") +
+                            " type '" + u.print(type) + "' with a parenthesized initializer list");
   if (type->isReference() && args.size() == 1) {
     NodeId value = bindReference(cx, type, args[0], loc, /*with_explicit=*/true);
     if (value != Bad && cx.initialized_variable)
