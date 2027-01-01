@@ -21,6 +21,14 @@ namespace lamvil::mir {
    {a64_forms::form_##Name.fields, a64_forms::form_##Name.num_fields}},
 #include "Target/AArch64/AArch64Operations.def"
 };
+static_assert(
+    [] {
+      for (uint32_t i = 0; i != std::size(operations); ++i)
+        if (operations[i].opcode != MOpcode(i))
+          return false;
+      return true;
+    }(),
+    "run tools/x86-instructions.py");
 
 void Operand::set(Value *fresh) {
   if (v) {

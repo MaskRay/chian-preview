@@ -787,7 +787,7 @@ constexpr PropertyField fields[] = {
     {PropertyKind::Clobbers, 0},
 };
 // The caller ends the table.
-const OperationName operations[] = {
+constexpr OperationName operations[] = {
     {.name = "NONE", .opcode = MOpcode::NONE},
     {"ADD8rr", MOpcode::ADD8rr, 0, ControlFlow::None, {specs + 0, 4}, {}, MOpcode::NONE, {Encoding::DestReg, 0x00, 0, 0x00, 0, 0, 0, 0}},
     {"ADD16rr", MOpcode::ADD16rr, 0, ControlFlow::None, {specs + 4, 4}, {}, MOpcode::NONE, {Encoding::DestReg, 0x66, 0, 0x01, 0, 0, 0, 0}},
