@@ -390,6 +390,8 @@ bool Classes::initializeMembers(const Cx &cx, Fn &f, std::span<const MemberInitT
       out.push_back(initializeStatement(cx, object, value, flags, loc));
     if (!cx.failed() && !b.has_trivial_destructor)
       out.push_back(destroyLater(cx, u.overloading.toPart(cx, thisObject(cx, loc), b, is_virtual, loc), flags, loc));
+    else if (!cx.failed())
+      useDestructor(cx, b, loc, "base class");
     return !cx.failed();
   };
   bool is_valid = !inits.has_error;
@@ -498,19 +500,34 @@ bool Classes::destroyMembers(const Cx &cx, Fn &f, SmallVector<NodeId> &out) {
   if (r.is_dynamic && !r.is_final && !isDestructorEmpty(r, false))
     out.push_back(statement(cx, NodeKind::SetVPtrs, loc, thisObject(cx, loc)));
   // No object is only of an abstract class: another destructor destroys its virtual bases.
-  for (const VirtualBase &b : r.virtual_bases)
-    if (!b.record->has_trivial_destructor && !r.is_abstract)
+  // A destructor that does nothing is potentially invoked too, [class.dtor], so its access is checked.
+  for (const VirtualBase &b : r.virtual_bases) {
+    if (r.is_abstract)
+      break;
+    if (b.record->has_trivial_destructor)
+      useDestructor(cx, *b.record, loc, "inherited virtual base class");
+    else
       out.push_back(destroyLater(cx, u.overloading.toPart(cx, thisObject(cx, loc), *b.record, true, loc),
                                  OfVirtualBase | OfBase, loc));
-  for (const BaseClass &b : r.bases)
-    if (!b.is_virtual && !b.record->has_trivial_destructor)
+  }
+  for (const BaseClass &b : r.bases) {
+    if (b.is_virtual)
+      continue;
+    if (b.record->has_trivial_destructor)
+      useDestructor(cx, *b.record, loc, "base class");
+    else
       out.push_back(
           destroyLater(cx, u.overloading.toPart(cx, thisObject(cx, loc), *b.record, false, loc), OfBase, loc));
+  }
   if (!r.is_union)
-    for (const Field *field : r.fields)
-      if (sizeOf(field->type) && u.init.needsDestructor(field->type) &&
-          !(field->is_anonymous && field->type->record->is_union))
+    for (const Field *field : r.fields) {
+      if (!sizeOf(field->type) || (field->is_anonymous && field->type->record->is_union))
+        continue;
+      if (u.init.needsDestructor(field->type))
         out.push_back(destroyLater(cx, u.nodes.member(cx, thisObject(cx, loc), field, loc), 0, loc));
+      else if (elementOf(field->type)->isRecord())
+        useDestructor(cx, *elementOf(field->type)->record, loc, "field of type");
+    }
   return !cx.failed();
 }
 
