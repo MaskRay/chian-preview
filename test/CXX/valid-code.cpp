@@ -1711,7 +1711,27 @@ template <bool B> struct Engine {
 int t() { return Engine<false>(Seed()).which * 10 + Engine<true>(Seed()).which; }
 }
 
+// Parentheses around an abstract declarator, which can begin with an attribute, parentheses or a bracket.
+namespace abstract_declarators {
+typedef int T;
+template <class A, class B> struct same { static const bool value = false; };
+template <class A> struct same<A, A> { static const bool value = true; };
+int with_attribute(int(__attribute__((unused))(int)));
+int type_with_attribute(int(__attribute__((unused))(T)));
+int nested(int((int))), nested_empty(int(())), nested_type(int((T)));
+int array(int([3])), nested_array(int(([3])));
+static_assert(same<decltype(with_attribute), int(int (*)(int))>::value, "");
+static_assert(same<decltype(type_with_attribute), decltype(with_attribute)>::value, "");
+static_assert(same<decltype(nested), decltype(with_attribute)>::value, "");
+static_assert(same<decltype(nested_type), decltype(with_attribute)>::value, "");
+static_assert(same<decltype(nested_empty), int(int (*)())>::value, "");
+static_assert(same<decltype(array), int(int *)>::value && same<decltype(nested_array), decltype(array)>::value, "");
+static_assert(sizeof(int([3])) == 3 * sizeof(int), "");
+int value = 3, from_cast((value)), cast = int((value));
+}
+
 int main() {
+  CHECK(abstract_declarators::from_cast == 3 && abstract_declarators::cast == 3);
   CHECK(constructors_that_ask_for_conversions::t() == 12);
   CHECK(bound_of_outer_member::C().f() == 8 && bound_of_outer_member::C().g() == 5);
   CHECK(late_qualified_names::t() == 121531);

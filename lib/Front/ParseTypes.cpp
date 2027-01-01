@@ -1297,9 +1297,10 @@ bool Parser::isNestedDeclarator(const Token *p, bool is_abstract_allowed) {
   case Tok::ColonColon:
     return isMemberPointer(p) || !is_abstract_allowed;
   case Tok::LParen:
-    return !is_abstract_allowed || isNestedDeclarator(p + 1, true);
+    return true;
   case Tok::LBracket:
-    return !lang.isCXX();
+    // "int ([[maybe_unused]] int x)" has a parameter.
+    return !p[1].is(Tok::LBracket);
   case Tok::Ellipsis:
     return p[1].is(Tok::Identifier);
   default:
