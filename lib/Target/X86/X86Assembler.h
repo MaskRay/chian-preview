@@ -32,7 +32,8 @@ class Assembler final : public AsmReader {
 
   AsmArgument reference();
   AsmArgument argument();
-  void jump(int cc, std::string_view label);
+  uint32_t function();
+  void jump(int cc);
   bool encode(X86Inst i, unsigned size, std::span<const AsmArgument> args);
   bool encodeSpecial(std::string_view name, unsigned size, std::span<const AsmArgument> args);
   bool encodeNamed(std::string_view name, unsigned size, std::span<const AsmArgument> args);
@@ -42,7 +43,7 @@ class Assembler final : public AsmReader {
 
 public:
   Assembler(const ModuleInfo &m, X86Encoder &e, std::string_view text, std::span<const AsmArgument> operands,
-            bool has_operands)
-      : AsmReader(m, e, text, '#'), e(e), operands(operands), has_operands(has_operands) {}
+            bool has_operands, AsmFile *file = nullptr)
+      : AsmReader(m, e, text, '#', file), e(e), operands(operands), has_operands(has_operands) {}
 };
 } // namespace lamvil

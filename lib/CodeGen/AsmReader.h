@@ -10,10 +10,23 @@
 #include <string_view>
 
 namespace lamvil {
+class AsmReader;
+
+// What assembler outside of functions has in addition: labels with names, and directives for sections and symbols.
+class AsmFile {
+public:
+  virtual uint32_t symbol(std::string_view name) = 0;
+  virtual void defineLabel(AsmReader &r, std::string_view name) = 0;
+  // Returns false for a directive that it does not know.
+  virtual bool directive(AsmReader &r, std::string_view name) = 0;
+  virtual void finish(AsmReader &r) = 0;
+
+protected:
+  ~AsmFile() = default;
+};
+
 // Reads statements: labels that are numbers, data directives, and instructions, which the target encodes.
 class AsmReader {
-  CodeBuffer &out;
-
   struct Label {
     unsigned number;
     uint32_t offset;
@@ -24,18 +37,35 @@ class AsmReader {
 
   void defineLabel(unsigned number);
   bool atComment() const;
+  void directive(std::string_view name);
 
 protected:
   const ModuleInfo &m;
-  std::string_view text;
   // Starts a comment up to the end of the line. Another character than ';' leaves that one to separate statements.
   char comment;
+  // Null for inline assembly in a function.
+  AsmFile *file;
+
+  AsmReader(const ModuleInfo &m, CodeBuffer &out, std::string_view text, char comment, AsmFile *file = nullptr)
+      : m(m), comment(comment), file(file), out(out), text(text) {}
+  ~AsmReader() = default;
+
+  uint32_t symbol(std::string_view name);
+  void statement();
+  // The offset of 1b; none for 1f, which resolve() gets later for the jump.
+  std::optional<uint32_t> target(std::string_view label, uint32_t jump);
+
+  // The operand at a %, which has to be a constant.
+  virtual int64_t constantOperand() = 0;
+  virtual void instruction(std::string_view name) = 0;
+  // Makes the jump at an offset, as target() got it, one to `to`.
+  virtual void resolve(uint32_t jump, uint32_t to) = 0;
+
+public:
+  CodeBuffer &out;
+  std::string_view text;
   size_t at = 0;
   std::string error;
-
-  AsmReader(const ModuleInfo &m, CodeBuffer &out, std::string_view text, char comment)
-      : out(out), m(m), text(text), comment(comment) {}
-  ~AsmReader() = default;
 
   void fail(std::string what) {
     if (error.empty())
@@ -47,20 +77,9 @@ protected:
   std::string_view word();
   // A sum of numbers and operands.
   int64_t expression();
-  uint32_t symbol(std::string_view name);
   bool atEnd() const { return at >= text.size() || peek() == '\n' || peek() == ';' || atComment(); }
-  void statement();
-  // The offset of 1b; none for 1f, which resolve() gets later for the jump.
-  std::optional<uint32_t> target(std::string_view label, uint32_t jump);
-
-  virtual void directive(std::string_view name);
-  // The operand at a %, which has to be a constant.
-  virtual int64_t constantOperand() = 0;
-  virtual void instruction(std::string_view name) = 0;
-  // Makes the jump at an offset, as target() got it, one to `to`.
-  virtual void resolve(uint32_t jump, uint32_t to) = 0;
-
-public:
+  // Before `out` is emptied: forgets the labels that are numbers, and fails if a jump waits for one.
+  void forgetLabels();
   // Appends the code. The result says what is not supported, or is empty.
   std::string run();
 };

@@ -1,7 +1,8 @@
 //===- ElfObjectWriter.cpp - The ELF file of a module for x86-64 ----------===//
 #include "Object/ElfObjectWriter.h"
-#include "CodeGen/AsmReader.h"
+#include "Target/X86/X86Assembler.h"
 #include <numeric>
+#include <unordered_set>
 
 using namespace lamvil;
 
@@ -277,12 +278,19 @@ void ElfObjectWriter::addDebugSections() {
 }
 
 namespace {
-// Reads assembler outside of functions that fills sections with data or changes symbols.
-class SectionReader final : public AsmReader {
+// Sections and symbols for assembler outside of functions.
+class ElfAsmFile final : public AsmFile {
   ElfWriter &elf;
-  CodeBuffer &data;
-  // Those that .pushsection left, and the current one. The first is none.
-  std::vector<uint32_t> sections = {~0u};
+  // The sections that .pushsection left, and the current one.
+  std::vector<uint32_t> sections;
+  // Indices in ElfWriter::symbols by name, also of the symbols of the module.
+  std::unordered_map<std::string, uint32_t> symbols;
+  // The symbols that labels define.
+  std::vector<uint32_t> labels;
+  // All symbols of the text, with repetitions.
+  std::vector<uint32_t> named;
+  // The operands of .globl and .weak. Without them, a label is local.
+  std::unordered_set<uint32_t> declared;
   // The operands of .symver.
   struct Version {
     uint32_t symbol;
@@ -290,59 +298,86 @@ class SectionReader final : public AsmReader {
   };
   std::vector<Version> versions;
 
-  void addData();
-  std::string string();
-  std::string name();
-  uint32_t section();
-  bool changeSymbols(std::string_view directive);
-  void addVersions();
-  void directive(std::string_view name) override;
-  int64_t constantOperand() override { return fail("expression"), 0; }
-  void instruction(std::string_view name) override { fail("instruction '" + std::string(name) + "'"); }
-  void resolve(uint32_t, uint32_t) override {}
+  ElfWriter::Section &current() { return elf.sections[sections.back()]; }
+  uint64_t offset(const AsmReader &r) { return current().content.size() + r.out.offset(); }
+  void addContent(AsmReader &r);
+  std::string string(AsmReader &r);
+  std::string name(AsmReader &r);
+  uint32_t section(AsmReader &r);
+  void align(AsmReader &r, bool is_log2);
+  void setSize(AsmReader &r);
+  bool changeSymbols(AsmReader &r, std::string_view directive);
+  void addVersions(AsmReader &r);
 
 public:
-  SectionReader(const ModuleInfo &m, ElfWriter &elf, CodeBuffer &data, std::string_view text)
-      : AsmReader(m, data, text, '#'), elf(elf), data(data) {}
-  std::string read() {
-    run();
-    addData();
-    addVersions();
-    return error;
-  }
+  ElfAsmFile(const ModuleInfo &m, ElfWriter &elf);
+  uint32_t symbol(std::string_view name) override;
+  void defineLabel(AsmReader &r, std::string_view name) override;
+  bool directive(AsmReader &r, std::string_view name) override;
+  void finish(AsmReader &r) override;
 };
 } // namespace
 
-// Moves the data read so far to the current section.
-void SectionReader::addData() {
-  if (data.code.empty())
-    return;
-  if (sections.back() == ~0u)
-    return fail("data without a section");
-  elf.sections[sections.back()].content.append(data.code.begin(), data.code.size());
-  data.code.clear();
+ElfAsmFile::ElfAsmFile(const ModuleInfo &m, ElfWriter &elf)
+    : elf(elf), sections{elf.getSection(".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR)},
+      declared(m.required_symbols.begin(), m.required_symbols.end()) {
+  for (uint32_t i = 0; i != m.symbols.size(); ++i)
+    symbols.try_emplace(std::string(m.symbols[i].name), i);
 }
 
-std::string SectionReader::string() {
-  skipSpace();
+// Creates an undefined symbol if there is none with this name.
+uint32_t ElfAsmFile::symbol(std::string_view name) {
+  const auto [it, is_new] = symbols.try_emplace(std::string(name), elf.symbols.size());
+  if (is_new)
+    elf.symbols.push({});
+  ElfWriter::Symbol &s = elf.symbols[it->second];
+  if (!s.name)
+    s.name = elf.addString(name);
+  if (is_new && name.starts_with(".L"))
+    s.binding = STB_LOCAL, s.is_private = true;
+  named.push_back(it->second);
+  return it->second;
+}
+
+void ElfAsmFile::defineLabel(AsmReader &r, std::string_view name) {
+  const uint32_t n = symbol(name);
+  ElfWriter::Symbol &s = elf.symbols[n];
+  if (s.section != ElfWriter::undefined)
+    return r.fail("second definition of '" + std::string(name) + "'");
+  s.section = sections.back(), s.value = offset(r);
+  labels.push_back(n);
+}
+
+// Moves the code and data read so far to the current section.
+void ElfAsmFile::addContent(AsmReader &r) {
+  r.forgetLabels();
+  ElfWriter::Section &s = current();
+  for (const Fixup &x : r.out.fixups)
+    s.relocate(s.content.size() + x.offset, x.symbol, x.addend, x.type);
+  s.content.append(r.out.code.begin(), r.out.code.size());
+  r.out.code.clear(), r.out.fixups.clear();
+}
+
+std::string ElfAsmFile::string(AsmReader &r) {
+  r.skipSpace();
   std::string s;
-  if (!accept('"'))
-    fail("string");
-  while (error.empty() && !accept('"')) {
-    char c = peek();
-    if (at++ >= text.size())
-      fail("string");
+  if (!r.accept('"'))
+    r.fail("string");
+  while (r.error.empty() && !r.accept('"')) {
+    char c = r.peek();
+    if (r.at++ >= r.text.size())
+      r.fail("string");
     if (c == '\\') {
-      c = peek(), ++at;
+      c = r.peek(), ++r.at;
       if (c >= '0' && c <= '7') {
         unsigned value = c - '0';
-        for (int i = 0; i != 2 && peek() >= '0' && peek() <= '7'; ++i)
-          value = 8 * value + (text[at++] - '0');
+        for (int i = 0; i != 2 && r.peek() >= '0' && r.peek() <= '7'; ++i)
+          value = 8 * value + (r.text[r.at++] - '0');
         c = char(value);
       } else if (const size_t i = std::string_view("bfnrt").find(c); i != std::string_view::npos) {
         c = "\b\f\n\r\t"[i];
       } else if (c != '"' && c != '\\') {
-        fail("string");
+        r.fail("string");
       }
     }
     s += c;
@@ -351,71 +386,74 @@ std::string SectionReader::string() {
 }
 
 // Reads a name, which can have quotes, and the space around it.
-std::string SectionReader::name() {
-  skipSpace();
+std::string ElfAsmFile::name(AsmReader &r) {
+  r.skipSpace();
   std::string s;
-  if (peek() == '"')
-    s = string();
+  if (r.peek() == '"')
+    s = string(r);
   else
-    while (!atEnd() && !strchr(" \t,", peek()))
-      s += text[at++];
-  skipSpace();
+    while (!r.atEnd() && !strchr(" \t,", r.peek()))
+      s += r.text[r.at++];
+  r.skipSpace();
   return s;
 }
 
 // Returns false if `directive` is none for symbols.
-bool SectionReader::changeSymbols(std::string_view directive) {
+bool ElfAsmFile::changeSymbols(AsmReader &r, std::string_view directive) {
   if (directive == ".symver") {
-    const uint32_t n = symbol(name());
-    if (!accept(','))
-      fail("directive '.symver'");
-    versions.push_back({n, name()});
+    const uint32_t n = symbol(name(r));
+    if (!r.accept(','))
+      r.fail("directive '.symver'");
+    versions.push_back({n, name(r)});
     return true;
   }
   if (directive == ".type") {
-    const uint32_t n = symbol(name());
-    const std::string type = accept(',') ? name() : "";
+    const uint32_t n = symbol(name(r));
+    r.accept(',');
+    const std::string type = name(r);
     if (type.size() < 2 || !strchr("@%", type[0]))
-      fail("directive '.type'");
+      r.fail("directive '.type'");
     else if (type.substr(1) == "function" || type.substr(1) == "object")
       elf.symbols[n].type = type[1] == 'f' ? STT_FUNC : STT_OBJECT;
     else if (type.substr(1) == "gnu_indirect_function")
       elf.symbols[n].type = STT_GNU_IFUNC;
     else
-      fail("symbol type '" + type + "'");
+      r.fail("symbol type '" + type + "'");
     return true;
   }
   const bool is_weak = directive == ".weak", is_global = directive == ".globl" || directive == ".global";
   if (!is_weak && !is_global && directive != ".hidden" && directive != ".protected")
     return false;
   do {
-    const uint32_t n = symbol(name());
-    if (!error.empty())
+    const uint32_t n = symbol(name(r));
+    if (!r.error.empty())
       break;
     ElfWriter::Symbol &s = elf.symbols[n];
     // clang refuses the change of a strong definition.
     if (is_weak && s.section != ElfWriter::undefined && s.binding != STB_WEAK)
-      return fail("directive '.weak'"), true;
+      return r.fail("directive '.weak'"), true;
+    if (is_weak || is_global)
+      declared.insert(n), s.is_required = true;
     if (is_weak)
       s.binding = STB_WEAK;
     else if (!is_global)
       s.visibility = directive == ".hidden" ? STV_HIDDEN : STV_PROTECTED;
     else if (s.binding == STB_LOCAL)
       s.binding = STB_GLOBAL, s.is_private = false;
-  } while (accept(','));
+  } while (r.accept(','));
   return true;
 }
 
 // .symver SYMBOL, NAME@VERSION gives a definition a second name, and an undefined symbol a new one.
-void SectionReader::addVersions() {
+void ElfAsmFile::addVersions(AsmReader &r) {
   for (const Version &v : versions) {
     const size_t version = v.name.find('@');
-    if (!error.empty() || version == v.name.npos || v.name.find("@@@") != v.name.npos)
-      return fail("version '" + v.name + "'");
+    if (!r.error.empty() || version == v.name.npos || v.name.find("@@@") != v.name.npos)
+      return r.fail("version '" + v.name + "'");
     ElfWriter::Symbol s = elf.symbols[v.symbol];
     const bool is_undefined = s.section == ElfWriter::undefined;
     if (s.section == ElfWriter::common || (is_undefined && v.name[version + 1] == '@'))
-      return fail("version '" + v.name + "'");
+      return r.fail("version '" + v.name + "'");
     s.name = elf.addString(v.name);
     if (is_undefined)
       elf.symbols[v.symbol] = s;
@@ -425,71 +463,126 @@ void SectionReader::addVersions() {
 }
 
 // Reads the operands of .section: NAME, "FLAGS", @TYPE, ENTRY_SIZE.
-uint32_t SectionReader::section() {
-  const std::string name = this->name();
-  if (name.empty() || !accept(','))
-    return fail("section '" + name + "' without flags"), 0;
+uint32_t ElfAsmFile::section(AsmReader &r) {
+  const std::string name = this->name(r);
+  if (name.empty() || !r.accept(','))
+    return r.fail("section '" + name + "' without flags"), 0;
   uint64_t flags = 0;
-  for (const char c : string()) {
+  for (const char c : string(r)) {
     constexpr std::string_view letters = "awxMSTR";
     constexpr uint64_t values[] = {SHF_ALLOC,   SHF_WRITE, SHF_EXECINSTR, SHF_MERGE,
                                    SHF_STRINGS, SHF_TLS,   SHF_GNU_RETAIN};
     const size_t i = letters.find(c);
     if (i == letters.npos)
-      return fail("section flag"), 0;
+      return r.fail("section flag"), 0;
     flags |= values[i];
   }
   uint32_t type = sectionType(name), entry_size = 0;
-  skipSpace();
-  if (accept(',')) {
-    skipSpace();
-    if (!accept('@') && !accept('%'))
-      fail("section type");
-    const std::string_view t = word();
+  r.skipSpace();
+  if (r.accept(',')) {
+    r.skipSpace();
+    if (!r.accept('@') && !r.accept('%'))
+      r.fail("section type");
+    const std::string_view t = r.word();
     type = t == "note" ? SHT_NOTE : SHT_PROGBITS;
     if (t != "note" && t != "progbits")
-      fail("section type");
-    skipSpace();
+      r.fail("section type");
+    r.skipSpace();
   }
-  if (flags & SHF_MERGE && (!accept(',') || !(entry_size = expression())))
-    fail("section without a size of entries");
-  return error.empty() ? elf.getSection(name, type, flags, entry_size) : 0;
+  if (flags & SHF_MERGE && (!r.accept(',') || !(entry_size = r.expression())))
+    r.fail("section without a size of entries");
+  return r.error.empty() ? elf.getSection(name, type, flags, entry_size) : 0;
 }
 
-void SectionReader::directive(std::string_view name) {
-  if (name == ".pushsection" || name == ".section") {
-    addData();
-    const uint32_t n = section();
-    if (name == ".section")
+// Reads the operands of .p2align or .balign: ALIGNMENT, VALUE, MAX. The padding of code is always nops, and MAX, which
+// is only for speed, is ignored.
+void ElfAsmFile::align(AsmReader &r, bool is_log2) {
+  const uint64_t n = r.expression();
+  const uint64_t alignment = is_log2 && n < 32 ? uint64_t(1) << n : n;
+  const bool is_code = current().flags & SHF_EXECINSTR;
+  if (!std::has_single_bit(alignment) || alignment > 4096 || (!is_code && r.peek() == ','))
+    return r.fail("alignment");
+  while (!r.atEnd())
+    ++r.at;
+  current().align = std::max(current().align, uint32_t(alignment));
+  while (offset(r) % alignment)
+    r.out.code.push(is_code ? 0x90 : 0);
+}
+
+// Reads the operands of .size: NAME, NUMBER or NAME, .-LABEL.
+void ElfAsmFile::setSize(AsmReader &r) {
+  const uint32_t n = symbol(name(r));
+  uint64_t size = 0;
+  if (!r.accept(','))
+    r.fail("directive '.size'");
+  r.skipSpace();
+  if (r.accept('.')) {
+    r.skipSpace();
+    if (!r.accept('-'))
+      r.fail("directive '.size'");
+    const ElfWriter::Symbol &start = elf.symbols[symbol(name(r))];
+    if (start.section != sections.back())
+      r.fail("directive '.size'");
+    size = offset(r) - start.value;
+  } else {
+    size = r.expression();
+  }
+  elf.symbols[n].size = size;
+}
+
+bool ElfAsmFile::directive(AsmReader &r, std::string_view name) {
+  const bool is_text = name == ".text", is_push = name == ".pushsection";
+  if (is_text || is_push || name == ".data" || name == ".section") {
+    addContent(r);
+    const uint32_t n = is_push || name == ".section"
+                           ? section(r)
+                           : elf.getSection(name, SHT_PROGBITS, SHF_ALLOC | (is_text ? SHF_EXECINSTR : SHF_WRITE));
+    if (!is_push)
       sections.pop_back();
     sections.push_back(n);
   } else if (name == ".popsection") {
-    addData();
+    addContent(r);
     if (sections.size() == 1)
-      return fail("directive '.popsection'");
+      return r.fail("directive '.popsection'"), true;
     sections.pop_back();
   } else if (name == ".ascii" || name == ".asciz" || name == ".string") {
     do {
-      const std::string s = string();
+      const std::string s = string(r);
       for (const char c : s)
-        data.code.push(c);
+        r.out.code.push(c);
       if (name != ".ascii")
-        data.code.push(0);
-    } while (accept(','));
-  } else if (changeSymbols(name)) {
+        r.out.code.push(0);
+    } while (r.accept(','));
   } else if (name.ends_with("align")) {
-    fail("directive '" + std::string(name) + "'");
+    align(r, name == ".p2align");
+  } else if (name == ".size") {
+    setSize(r);
   } else {
-    AsmReader::directive(name);
+    return changeSymbols(r, name);
   }
+  return true;
+}
+
+void ElfAsmFile::finish(AsmReader &r) {
+  addContent(r);
+  for (const uint32_t n : labels)
+    if (elf.symbols[n].binding == STB_GLOBAL && !declared.contains(n))
+      elf.symbols[n].binding = STB_LOCAL;
+  for (const uint32_t n : named)
+    if (elf.symbols[n].binding == STB_LOCAL && elf.symbols[n].section == ElfWriter::undefined)
+      r.fail("local symbol without a definition");
+  addVersions(r);
 }
 
 void ElfObjectWriter::addAssembler(std::string &error) {
+  if (m.assembler.empty())
+    return;
   std::string text;
   for (std::string_view s : m.assembler)
     text.append(s) += '\n';
-  CodeBuffer data;
-  if (const std::string reason = SectionReader(m, elf, data, text).read(); !reason.empty())
+  X86Encoder code;
+  ElfAsmFile file(m, elf);
+  if (const std::string reason = Assembler(m, code, text, {}, /*has_operands=*/false, &file).run(); !reason.empty())
     error = "assembler outside of functions: " + reason;
 }
 

@@ -57,6 +57,8 @@ int64_t AsmReader::expression() {
 }
 
 uint32_t AsmReader::symbol(std::string_view name) {
+  if (file && !name.empty())
+    return file->symbol(name);
   for (uint32_t i = 0; i != m.symbols.size(); ++i)
     if (m.symbols[i].name == name)
       return i;
@@ -99,7 +101,15 @@ std::optional<uint32_t> AsmReader::target(std::string_view label, uint32_t jump)
   return std::nullopt;
 }
 
+void AsmReader::forgetLabels() {
+  if (!jumps.empty())
+    fail("label");
+  labels.clear();
+}
+
 void AsmReader::directive(std::string_view name) {
+  if (file && file->directive(*this, name))
+    return;
   // Alignment is only for speed.
   if (name == ".align" || name == ".p2align" || name == ".balign") {
     while (!atEnd())
@@ -130,9 +140,12 @@ void AsmReader::statement() {
   if (name.empty())
     return;
   if (accept(':')) {
-    if (!isLabelNumber(name))
+    if (isLabelNumber(name))
+      defineLabel(atoi(std::string(name).c_str()));
+    else if (file)
+      file->defineLabel(*this, name);
+    else
       return fail("label '" + std::string(name) + "'");
-    defineLabel(atoi(std::string(name).c_str()));
     return statement();
   }
   skipSpace();
@@ -148,8 +161,9 @@ std::string AsmReader::run() {
     if (at < text.size() && !accept('\n') && !accept(';'))
       fail("text");
   }
-  if (!jumps.empty())
-    fail("label");
+  forgetLabels();
+  if (file && error.empty())
+    file->finish(*this);
   return error;
 }
 

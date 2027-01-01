@@ -154,7 +154,7 @@ AsmArgument Assembler::argument() {
   }
   a = {};
   a.kind = Memory, a.is_indirect = is_indirect;
-  if (isalpha(uint8_t(peek())) || peek() == '_') {
+  if (isalpha(uint8_t(peek())) || peek() == '_' || peek() == '.') {
     mem.symbol = symbol(word());
     if (peek() == '+' || peek() == '-')
       mem.disp = expression();
@@ -386,7 +386,23 @@ void Assembler::resolve(uint32_t jump, uint32_t to) {
   memcpy(&e.code[jump - 4], &distance, 4);
 }
 
-void Assembler::jump(int cc, std::string_view label) {
+// Reads the name of a function, for which the linker makes a PLT entry also without @PLT.
+uint32_t Assembler::function() {
+  const uint32_t n = symbol(word());
+  if (text.substr(at).starts_with("@PLT"))
+    at += 4;
+  return n;
+}
+
+void Assembler::jump(int cc) {
+  if (file && !isDigit(peek())) {
+    if (cc < 0)
+      return e.branch(/*is_call=*/false, function());
+    e.imm(0x800f | cc << 8, 2);
+    e.fixups.push({e.offset(), function(), -4, Reloc::PLT32});
+    return e.imm(0, 4);
+  }
+  const std::string_view label = word();
   cc >= 0 ? e.imm(0x800f | cc << 8, 2) : e.imm(0xe9, 1);
   const uint32_t end = e.offset() + 4;
   e.imm(int64_t(target(label, end).value_or(end)) - end, 4);
@@ -398,10 +414,10 @@ void Assembler::instruction(std::string_view name) {
     if (name == p.name)
       return e.imm(p.byte, 1), statement();
   if ((name == "call" || name == "callq") && peek() != '*')
-    return e.branch(/*is_call=*/true, symbol(word()));
+    return e.branch(/*is_call=*/true, function());
   if (name[0] == 'j' && peek() != '*')
     if (const int cc = name == "jmp" ? -1 : conditionNamed(name.substr(1)); cc >= 0 || name == "jmp")
-      return jump(cc, word());
+      return jump(cc);
   SmallVector<AsmArgument, 4> args;
   while (error.empty() && !atEnd()) {
     args.push_back(argument());

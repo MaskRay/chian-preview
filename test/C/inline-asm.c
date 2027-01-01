@@ -6,8 +6,10 @@
 // RUN: not lamvil -w -fno-clang -c -DLABEL %s -o %t.o 2>&1 | grep "jump to 'main'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".cfi_sections .x"' %s -o %t.o 2>&1 | grep "assembler outside of functions: directive '.cfi_sections'"
 // RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".weak main"' %s -o %t.o 2>&1 | grep "directive '.weak'"
-// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".section .data,\"aw\"; nop"' %s -o %t.o 2>&1 | grep "instruction 'nop'"
-// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".byte 1"' %s -o %t.o 2>&1 | grep "data without a section"
+// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"jmp 1f; .data; 1:"' %s -o %t.o 2>&1 | grep "label"
+// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"jmp .Lnone"' %s -o %t.o 2>&1 | grep "local symbol without a definition"
+// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='"main: ret"' %s -o %t.o 2>&1 | grep "second definition of 'main'"
+// RUN: not lamvil -w -fno-clang -c -DFILE_SCOPE='".data; .p2align 2,1"' %s -o %t.o 2>&1 | grep "alignment"
 // RUN: lamvil -w -fno-clang -emit-llvm -DFILE_SCOPE='".byte 1"' %s -o - | grep 'module asm ".byte 1"'
 #ifdef FILE_SCOPE
 asm(FILE_SCOPE);
