@@ -13,3 +13,10 @@ void null(int c, int *p) {
   c ? nullptr : 0; // expected-error {{incompatible}}
   c ? c : nullptr; // expected-error {{incompatible}}
 }
+
+// A declaration of a thread-local variable without extern is a definition.
+extern thread_local int defined_once;
+thread_local int defined_once;
+extern thread_local int defined_once;
+thread_local int defined_twice;
+thread_local int defined_twice; // expected-error {{redefinition of 'defined_twice'}}

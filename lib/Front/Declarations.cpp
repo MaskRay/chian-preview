@@ -2980,11 +2980,14 @@ void Declarations::defineC(Fn &f, const FunctionTree &t) {
 }
 
 void Declarations::defineC(Var &v, const VariableTree &t) {
+  auto fail_again = [&] {
+    u.loud.report(u.tokens[t.base + t.extent.at].loc, "redefinition of '" + std::string(v.name->name) + "'");
+  };
   if (t.style != InitStyle::None) {
     if (definesAlias(u, v, t))
       return;
     if (v.is_defined && !v.is_tentative)
-      return u.loud.report(u.tokens[t.base + t.extent.at].loc, "redefinition of '" + std::string(v.name->name) + "'");
+      return fail_again();
     if (!initialize(v))
       return;
     v.is_defined = true, v.is_tentative = false;
@@ -2993,8 +2996,12 @@ void Declarations::defineC(Var &v, const VariableTree &t) {
     if (!v.attrs.rare->alias.empty())
       u.addDefinition(v);
   } else if (!v.is_defined) {
-    v.is_defined = v.is_tentative = true;
+    v.is_defined = true;
+    // In C23, "thread_local int i;" is a definition.
+    v.is_tentative = v.tls == TLSKind::None || !u.since(LangOptions::C23);
     u.addDefinition(v);
+  } else if (v.tls != TLSKind::None && u.since(LangOptions::C23)) {
+    fail_again();
   }
 }
 

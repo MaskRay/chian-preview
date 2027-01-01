@@ -74,3 +74,27 @@ int nullConstants(int i) {
   _Static_assert(__builtin_constant_p(0 && i) && (1 || i), "");
   return sizeof(int[1 || i]);
 }
+
+int ellipsis(void, ...); // expected-error {{'void' must be the first and only parameter if specified}}
+void casts(int i) { (enum Later)i; } // expected-error {{cast to incomplete type 'enum Later'}}
+enum Later { later };
+
+int classify(int i, float f) {
+  __builtin_isnan(i); // expected-error {{floating point classification requires}}
+  __builtin_signbit(i); // expected-error {{floating point classification requires}}
+  return __builtin_isnan(f) + __builtin_signbitf(i);
+}
+
+void alignments(int i) {
+  __builtin_alloca_with_align(i, 64), __builtin_alloca_with_align(i, 8 * sizeof(i));
+  __builtin_alloca_with_align(i, i); // expected-error {{argument to '__builtin_alloca_with_align' must be a constant integer}}
+  __builtin_alloca_with_align(i, 48); // expected-error {{requested alignment}}
+  __builtin_alloca_with_align(i, 4); // expected-error {{requested alignment}}
+}
+
+// Another definition can replace it.
+const int weak __attribute__((weak)) = 1;
+int of_weak = weak; // expected-error {{initializer element is not a compile-time constant}}
+
+_Thread_local int thread_once;
+_Thread_local int thread_once;

@@ -560,6 +560,8 @@ NodeId Nodes::explicitCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc)
     return cx.fail(loc, "cannot cast an object of type '" + u.print(from) + "' to '" + u.print(type) + "'");
   if (!valid)
     return cx.fail(loc, "invalid cast from '" + u.print(from) + "' to '" + u.print(type) + "'");
+  if (type->isEnum() && !requireComplete(cx, type, loc, "cast to incomplete type"))
+    return Bad;
   NodeId result = cast(cx, e, type, false);
   if (result == Bad)
     return Bad;

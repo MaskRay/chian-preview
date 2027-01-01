@@ -580,7 +580,7 @@ bool Types::parameters(const Cx &cx, const FunctionTypeTree &f, Frame &frame, bo
     // A symbol without a slot is newer than the frame: another instance has read the body meanwhile.
     Decl *&slot = p->symbol && p->symbol->slot < frame.slots.size() ? frame.slots[p->symbol->slot] : unnamed;
     if (!p->is_pack) {
-      if (f.params.size() == 1 && !p->name && !p->is_object && p->type->kind != TypeTreeKind::Array) {
+      if (f.params.size() == 1 && !f.is_variadic && !p->name && !p->is_object && p->type->kind != TypeTreeKind::Array) {
         known = of(cx, *p->type);
         if (known && meansNoParameters(*p, known))
           return true;

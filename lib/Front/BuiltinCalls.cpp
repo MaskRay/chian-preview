@@ -550,7 +550,8 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
     if (!need(1))
       return Bad;
     QualType type = cx.typeOf(args[0]);
-    if (type->isInteger())
+    // Only finite() of the library has a parameter that an integer is converted to.
+    if (type->isInteger() && id == Builtin::finite)
       args[0] = u.nodes.cast(cx, args[0], u.types.get(TypeKind::Double)), type = cx.typeOf(args[0]);
     if (!type->isFloat())
       return cx.fail(loc, "floating point classification requires an argument of floating point type");
@@ -615,7 +616,7 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
   case Builtin::isinf_sign:
     if (!need(1))
       return Bad;
-    if (cx.typeOf(args[0])->isInteger())
+    if (cx.typeOf(args[0])->isInteger() && (id == Builtin::signbitf || id == Builtin::signbitl))
       args[0] = u.nodes.cast(cx, args[0], u.types.get(TypeKind::Double));
     if (!cx.typeOf(args[0])->isFloat())
       return cx.fail(loc, "floating point classification requires an argument of floating point type");
@@ -961,6 +962,17 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     case Builtin::nanl:
       return builtinNode(cx, id, result, args, loc);
     // Whether to write and the locality are constants: literals for the lowering.
+    case Builtin::alloca_with_align: {
+      __int128 bits;
+      if (args.size() != 2 || args[1] == Bad)
+        break;
+      if (!u.constants.foldedInteger(cx, args[1], bits))
+        return cx.fail(loc, "argument to '__builtin_alloca_with_align' must be a constant integer");
+      if (bits < 8 || bits > int64_t(1) << 31 || !std::has_single_bit(uint64_t(bits)))
+        return cx.fail(loc, "requested alignment is not a power of 2 between 8 and 2147483648");
+      args[1] = u.nodes.constant(cx, bits, u.types.sizeType(), loc);
+      break;
+    }
     case Builtin::prefetch:
       if (args.size() > 3)
         return cx.fail(loc, "too many arguments to '__builtin_prefetch'");
