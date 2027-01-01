@@ -581,6 +581,10 @@ StmtTree *Parser::parseAsmStatement() {
           if (!at(Tok::Identifier))
             return expected("the name of an operand");
           o.name = t->ident->name;
+          for (const auto &known : operands)
+            if (std::ranges::find(known, o.name, &AsmOperandTree::name) != known.end() &&
+                !complain(t, "duplicate use of asm operand name \"" + std::string(o.name) + "\""))
+              return nullptr;
           next();
           if (!expect(Tok::RBracket))
             return nullptr;

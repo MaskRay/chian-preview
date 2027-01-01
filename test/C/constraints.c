@@ -60,3 +60,7 @@ void countof(int a[2], struct Copied s) {
   _Countof(int[]); // expected-error {{invalid application of '_Countof' to an incomplete type 'int[]'}}
   _Countof(countof); // expected-error {{invalid application of '_Countof' to a function type}}
 }
+
+void operandNames(int i, int j) {
+  __asm__("" : [a] "=r"(i) : [b] "r"(j), [a] "r"(j)); // expected-error {{duplicate use of asm operand name "a"}}
+}
