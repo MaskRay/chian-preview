@@ -447,3 +447,11 @@ static_assert(X<char, int *, int>::v == 2 && X<char, int *, char>::v == 1);
 static_assert(X<char, int S::*, int>::v == 3 && X<char, const int (&)[3], int>::v == 4);
 static_assert(X<char, int(int, char), int>::v == 5);
 } // namespace aliases_in_compound_types
+
+// A target that is noexcept only takes functions that are, before the more specialized one is chosen.
+namespace noexcept_targets {
+template <class T> constexpr int f(T) noexcept { return 1; }
+template <class T> constexpr int f(T *) { return 2; }
+constexpr int (*p)(int *) noexcept = f, (*q)(int *) = f;
+static_assert(p(nullptr) == 1 && q(nullptr) == 2);
+} // namespace noexcept_targets

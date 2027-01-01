@@ -295,7 +295,7 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
   for (Decl *d : found)
     if (d->kind == DeclKind::Template)
       if (Function *f = u.deduction.fromType(cx, u.templates.templateOf(*d), o.args, wanted);
-          f && fits(*f) && isEnabled(cx, *f, {}, /*is_call=*/false))
+          f && fits(*f) && isEnabled(cx, *f, {}, /*is_call=*/false) && (!is_noexcept || u.decls.isNoexcept(*f)))
         instances.push_back(f);
   if (instances.empty())
     return match;
@@ -303,9 +303,7 @@ Function *Overloading::functionOfType(const Cx &cx, NodeId e, QualType type, boo
   for (Function *f : instances)
     if (f != best && compare(*f, *best) > 0)
       best = f;
-  if (match && compareEnableIf(*best, *match) <= 0)
-    return match;
-  return is_noexcept && !u.decls.isNoexcept(*best) ? nullptr : best;
+  return match && compareEnableIf(*best, *match) <= 0 ? match : best;
 }
 
 bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, QualType type, SourceLoc loc) {
