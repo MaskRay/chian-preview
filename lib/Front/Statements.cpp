@@ -325,8 +325,8 @@ static bool checkFallthrough(const Cx &cx, const StmtTree &s) {
   if (switches.empty())
     return cx.failTo(cx.loc(s.extent), "fallthrough annotation is outside switch statement");
   const Token *next = cx.base + s.extent.last + 1, *const end = switches.back().end;
-  // Skip declarations without code: [[fallthrough]]; static_assert(true); default:
-  while (next->is(Tok::StaticAssert)) {
+  // Skip empty statements and declarations without code: [[fallthrough]];; static_assert(true); default:
+  while (next->is(Tok::Semi) || next->is(Tok::StaticAssert)) {
     while (!next->is(Tok::Semi))
       ++next;
     ++next;

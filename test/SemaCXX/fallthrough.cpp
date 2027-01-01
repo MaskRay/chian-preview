@@ -61,6 +61,15 @@ void f3(int n) {
   default:;
   }
 }
+// Empty statements may follow, as behind a macro that ends in ";".
+void f6(int n) {
+  switch (n) {
+  case 1:
+    __attribute__((fallthrough));;
+    static_assert(true);;
+  default:;
+  }
+}
 # 1 "system.h" 1 3
 inline void f4(int n) {
   switch (n) {

@@ -264,9 +264,10 @@ void Walker::statement(NodeId id) {
   const bool is_after_label = !switches.empty() && std::exchange(switches.back().is_after_label, false);
   switch (n.kind) {
   case NodeKind::Null:
-    // [[fallthrough]]
     if (!switches.empty())
-      switches.back().is_after_label = n.extra || is_after_label;
+      switches.back().is_after_label = is_after_label;
+    // [[fallthrough]] ends the path: the next label is where it means to go, also out of a branch of an "if".
+    is_live &= !n.extra;
     return;
   case NodeKind::Block:
     for (NodeId s : body.list(n))
