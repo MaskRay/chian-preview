@@ -344,10 +344,9 @@ StmtTree *Parser::parseFor(bool is_expansion) {
     return unsupported(first, "'for co_await'");
   if (!expect(Tok::LParen))
     return nullptr;
-  const Restore<Scope *> outer(scope, scope);
+  const Restore<ParserPlace> outer(*this);
   enter(Scope::Block);
   StmtTree *s = stmtTree(StmtKind::For, first);
-  const Restore<unsigned> outer_depth(depth, depth);
   uint32_t first_slot = 0;
   {
     const InBrackets brackets(*this);
@@ -459,7 +458,7 @@ StmtTree *Parser::parseFor(bool is_expansion) {
     return nullptr;
   if (is_expansion)
     s->expansion = arena.create<ExpansionTree>(
-        ExpansionTree{function, outer_depth.value(), first_slot, function->num_slots - first_slot});
+        ExpansionTree{function, outer.value().depth, first_slot, function->num_slots - first_slot});
   s->extent = extent(first);
   return s;
 }
@@ -832,21 +831,13 @@ StmtTree *Parser::parseStatement() {
 
 // From the colon, "try" or brace on.
 void Parser::parseFunctionBody(FunctionTree &f) {
-  const Restore<Scope *> outer(scope, f.params_scope);
-  const Restore<FunctionTree *> outer_function(function, &f);
+  const bool is_strict = is_strict_fp;
+  // All flags are those of a new parser.
+  const Restore<ParserState> outer(*this, {{f.params_scope, &f, f.owner, f.depth}});
   const Restore<const FunctionTree *> outer_body(body, &f);
   const Restore<bool> outer_operators(has_local_operators, has_local_operators);
-  const Restore<ClassTree *> outer_class(cls, f.owner);
-  const Restore<decltype(delayed)> outer_delayed(delayed, nullptr);
-  const Restore<decltype(invented)> outer_auto(invented, nullptr);
-  const Restore<const std::vector<TemplateList> *> no_lists(pending_lists, nullptr);
-  const Restore<uint32_t> lists(num_param_lists, 0);
-  const Restore<unsigned> outer_depth(depth, f.depth);
-  const Restore<Access> outer_access(access, Access::Public);
-  const Restore<bool> evaluated(is_unevaluated, false);
-  const Restore<bool> outer_fp(is_strict_fp, is_strict_fp || f.is_strict_fp);
-  f.is_strict_fp = is_strict_fp;
-  const InBrackets brackets(*this);
+  f.is_strict_fp |= is_strict;
+  is_strict_fp = f.is_strict_fp;
   const Token *const first = t;
   createSymbolsOfParams();
   f.order = u.num_orders;

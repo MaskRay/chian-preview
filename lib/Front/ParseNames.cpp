@@ -180,8 +180,7 @@ bool Parser::parseOperator(NameTree &n, NameUse use) {
   n.op = Tok::Eof;
   n.id = id_conversion;
   // Names of the class are visible in "A::operator B".
-  const Restore<Scope *> outer(scope, scope);
-  const Restore<ClassTree *> outer_class(cls, cls);
+  const Restore<ParserPlace> outer(*this);
   if (n.scope() && use == NameUse::Declarator) {
     enterDeclaratorScope(n);
   } else if (n.scope()) {

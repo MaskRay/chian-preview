@@ -1470,11 +1470,12 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
       !second.is(Tok::Less) && !second.is(Tok::ColonColon))
     return true;
   Trial trial(*this);
-  const Restore<FunctionTree *> around(function, function ? function : arena.create<FunctionTree>());
+  const Restore<ParserState> outer(*this);
+  if (!function)
+    function = arena.create<FunctionTree>();
   enter(Scope::Params);
-  const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
   std::vector<TemplateParamTree *> autos;
-  const Restore<decltype(invented)> own(invented, &autos);
+  invented = &autos, ++num_param_lists;
   Specifiers specifiers;
   if (!parseSpecifiers(specifiers, /*is_type_only=*/false, /*may_lack_type=*/false, Typename::Needed))
     return p->is(Tok::Typename);
@@ -1578,7 +1579,7 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
     next();
     if (delayed && !trial_depth) {
       createSymbolsOfParams();
-      delayed->push({Delayed::Default, t, scope, function, cls, depth, p});
+      delayed->push({Delayed::Default, t, *this, p});
       p->style = InitStyle::Copy;
       // (int n = 0...) has an ellipsis behind the argument.
       while (!is_failed && !at(Tok::Comma) && !at(Tok::RParen) && !at(Tok::Eof) &&
@@ -1715,8 +1716,7 @@ bool Parser::parseParams(FunctionTree &f, FunctionTypeTree &type, Typename rule)
 
 // The declarations between the names of the parameters and the body.
 bool Parser::parseOldStyleParams(FunctionTree &f) {
-  const Restore<Scope *> params_scope(scope, f.params_scope);
-  const Restore<FunctionTree *> own_function(function, &f);
+  const Restore<ParserPlace> outer(*this, {f.params_scope, &f, cls, depth});
   std::vector<const ParamTree *> declared;
   while (!is_failed && !at(Tok::LBrace)) {
     const Token *const first = t;
@@ -1762,7 +1762,7 @@ bool Parser::parseNoexcept(FunctionTypeTree &type) {
     if (delayed) {
       type.is_noexcept_waiting = true;
       createSymbolsOfParams();
-      delayed->push({Delayed::Noexcept, t + 1, scope, function, cls, depth, nullptr, &type});
+      delayed->push({Delayed::Noexcept, t + 1, *this, nullptr, &type});
       t = after(t);
       return true;
     }
@@ -1785,7 +1785,7 @@ bool Parser::parseNoexcept(FunctionTypeTree &type) {
         next();
         return parseThrown(type);
       }
-      delayed->push({Delayed::Noexcept, t + 1, scope, function, cls, depth, nullptr, &type});
+      delayed->push({Delayed::Noexcept, t + 1, *this, nullptr, &type});
     }
     t = after(t);
   }
@@ -1819,8 +1819,8 @@ TypeTree *Parser::parseFunction(TypeTree *result, Declarator &d, bool is_direct)
   // C++20 needs no typename in the parameters of members and of functions with a qualified name.
   const bool is_free = result && (d.rule == Typename::Needed || (!d.is_param && d.id && !d.id->isQualified() &&
                                                                  declarationScope()->kind != Scope::Class));
-  const Restore<Scope *> outer(scope, scope);
-  const Restore<FunctionTree *> outer_function(function, f);
+  const Restore<ParserPlace> outer(*this);
+  function = f;
   enter(Scope::Params, f);
   f->params_scope = scope;
   {

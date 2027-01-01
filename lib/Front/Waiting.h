@@ -8,14 +8,20 @@
 namespace lamvil::front {
 class Unit;
 
+// Where the parser is.
+struct ParserPlace {
+  Scope *scope;
+  FunctionTree *function = nullptr;
+  ClassTree *cls = nullptr;
+  // The lists of template parameters around.
+  unsigned depth = 0;
+};
+
 // Tokens in a class that see all of it: read behind the outermost one.
 struct Delayed {
   enum Kind : uint8_t { Body, Default, Field, Noexcept } kind;
   const Token *at;
-  Scope *scope;
-  FunctionTree *function;
-  ClassTree *cls;
-  unsigned depth;
+  ParserPlace place;
   // Its initializer or default argument waits.
   ValueTree *value = nullptr;
   FunctionTypeTree *type = nullptr;

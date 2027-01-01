@@ -849,10 +849,8 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
   attributes.insert(attributes.end(), s->attributes.begin(), s->attributes.end());
   s->attributes = save(attributes);
 
-  Scope *const outer_scope = scope;
-  ClassTree *const outer_class = cls;
-  const unsigned outer_depth = depth;
-  auto leave = [&] { scope = outer_scope, cls = outer_class, depth = outer_depth; };
+  const ParserPlace outer = *this;
+  auto leave = [&] { ParserPlace::operator=(outer); };
   const Scope &home = *declarationScope();
   const Scope::Kind place = home.kind;
   const Ending ending = place == Scope::Class ? Ending::Member : Ending::Declaration;
@@ -934,10 +932,9 @@ void Parser::parseSimple(std::vector<DeclTree *> *out, const std::vector<Templat
     parseAttributesBehind(d.attributes);
     if (at(Tok::Requires) && d.type && d.type->kind == TypeTreeKind::Function) {
       next();
-      const Restore<Scope *> params_scope(scope, d.function->params_scope);
-      const Restore<FunctionTree *> own_function(function, d.function);
+      const Restore<ParserState> outer(*this);
       // As clang counts them, the parameters of a requirement here are inside of the function's list.
-      const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
+      scope = d.function->params_scope, function = d.function, ++num_param_lists;
       ExprTree *e = parseConstraint();
       if (!e)
         return;
@@ -1491,7 +1488,7 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
     return nullptr;
   if (is_init && is_member && delayed && !trial_depth && is_field) {
     v->style = at(Tok::Equal) ? peek().is(Tok::LBrace) ? InitStyle::CopyList : InitStyle::Copy : InitStyle::List;
-    delayed->push({Delayed::Field, t, scope, function, cls, depth, v});
+    delayed->push({Delayed::Field, t, *this, v});
     // Up to the comma or semicolon behind it.
     const bool is_list = at(Tok::LBrace);
     if (is_list)
@@ -1905,7 +1902,7 @@ DeclTree *Parser::declareFunction(Specifiers &s, Declarator &d, const std::vecto
     if (f.is_templated && !function && !trial_depth)
       u.patterns.push(&f);
     if (delayed && !trial_depth) {
-      delayed->push({Delayed::Body, t, f.params_scope, &f, cls, depth, nullptr, nullptr, &f});
+      delayed->push({Delayed::Body, t, {f.params_scope, &f, cls, depth}, nullptr, nullptr, &f});
       f.body_token = rel(t);
       if (!skipBody())
         return nullptr;
@@ -1997,10 +1994,8 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
   std::vector<TemplateList> lists;
   if (pending_lists && !is_type_only)
     lists = *pending_lists;
-  const Restore<const std::vector<TemplateList> *> pending(pending_lists, nullptr);
-  const Restore<Scope *> outer_scope(scope, scope);
-  const Restore<ClassTree *> outer_class(cls, cls);
-  const Restore<bool> greater(is_greater_end, false);
+  const Restore<ParserState> outer(*this);
+  pending_lists = nullptr, is_greater_end = false;
 
   Identifier *name = nullptr;
   NameTree *n = nullptr;
@@ -2576,19 +2571,16 @@ void Parser::parseBases(ClassTree &c) {
 
 // From the colon or brace on.
 void Parser::parseClassBody(ClassTree &c) {
-  const Restore<Scope *> outer_scope(scope, scope);
-  const Restore<ClassTree *> outer_class(cls, &c);
-  const Restore<Access> outer_access(access, c.key == Tok::Class ? Access::Private : Access::Public);
-  const Restore<uint32_t> lists(num_param_lists, 0);
-  const Restore<decltype(invented)> outer_auto(invented, nullptr);
+  const Restore<ParserState> outer(*this);
+  access = c.key == Tok::Class ? Access::Private : Access::Public, num_param_lists = 0, invented = nullptr;
   if (accept(Tok::Colon)) {
-    const Restore<ClassTree *> not_inside(cls, outer_class.value());
     if (c.key == Tok::Union && !complain(t - 1, "unions cannot have base classes"))
       return;
     parseBases(c);
     if (c.key == Tok::Union)
       c.bases = {};
   }
+  cls = &c;
   if (!at(Tok::LBrace) && !trial_depth && !is_failed) {
     if (!note(t - 1, "expected '{' after base class list"))
       return;
@@ -2614,7 +2606,8 @@ void Parser::parseClassBody(ClassTree &c) {
   }
   OwnedVec<Delayed> list;
   const bool is_outermost = !delayed;
-  const Restore<decltype(delayed)> outer_delayed(delayed, is_outermost ? &list : delayed);
+  if (is_outermost)
+    delayed = &list;
   std::vector<DeclTree *> members;
   const size_t first_open = open_classes.size();
   const bool is_whole = parseMembers(c, members);
@@ -2693,10 +2686,7 @@ bool Parser::skipBody() {
 void Parser::readDelayed(OwnedVec<Delayed> &list) {
   const Token *const end = t;
   for (const Delayed &d : list) {
-    const Restore<Scope *> outer_scope(scope, d.scope);
-    const Restore<FunctionTree *> outer_function(function, d.function);
-    const Restore<ClassTree *> outer_class(cls, d.cls);
-    const Restore<unsigned> outer_depth(depth, d.depth);
+    const Restore<ParserPlace> outer(*this, d.place);
     const InBrackets brackets(*this);
     t = d.at, is_half_read = false;
     Recovery recovery(*this);
@@ -2838,9 +2828,8 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   bool is_scoped = accept(Tok::Class) || accept(Tok::Struct);
   std::vector<AttributeTree> attributes;
   parseAttributes(attributes, AttributePlaces::OnEnum);
-  const Restore<Scope *> outer_scope(scope, scope);
-  const Restore<ClassTree *> outer_class(cls, cls);
-  const InBrackets brackets(*this);
+  const Restore<ParserState> outer(*this);
+  is_greater_end = false;
   NameTree *n = nullptr;
   Identifier *name = nullptr;
   const Token *word = first;
@@ -3176,8 +3165,7 @@ TemplateParamTree *Parser::parseTemplateParam(uint32_t index) {
     TemplateList inner;
     inner.is_inner = true;
     {
-      const Restore<Scope *> outer(scope, scope);
-      const Restore<unsigned> outer_depth(depth, depth);
+      const Restore<ParserPlace> outer(*this);
       if (!parseTemplateParams(inner))
         return nullptr;
     }
@@ -3344,8 +3332,7 @@ bool Parser::parseTemplateParams(TemplateList &list) {
 
 void Parser::parseTemplate(std::vector<DeclTree *> *out) {
   const Token *const first = t;
-  const Restore<Scope *> outer_scope(scope, scope);
-  const Restore<unsigned> outer_depth(depth, depth);
+  const Restore<ParserPlace> outer(*this);
   std::vector<TemplateList> lists;
   // The depth behind the last list that has parameters.
   unsigned last_depth = depth;
@@ -3360,7 +3347,7 @@ void Parser::parseTemplate(std::vector<DeclTree *> *out) {
       last_depth = depth;
     lists.push_back(list);
   }
-  if (outer_scope.value()->kind == Scope::Class && cls->function && !at(Tok::Friend) &&
+  if (outer.value().scope->kind == Scope::Class && cls->function && !at(Tok::Friend) &&
       !complain(first, "templates cannot be declared inside of a local class"))
     return;
   depth = last_depth;
@@ -3504,8 +3491,7 @@ void Parser::parseInstantiation(bool is_extern, const Token *first) {
   if (defined)
     return void(reject(defined, no_definition));
   const Scope *const here = scope;
-  const Restore<Scope *> outer_scope(scope, scope);
-  const Restore<ClassTree *> outer_class(cls, cls);
+  const Restore<ParserPlace> outer(*this);
   auto *s = arena.create<Specifiers>();
   const Token *const start = t;
   if (!parseSpecifiers(*s, /*is_type_only=*/false, /*may_lack_type=*/true))

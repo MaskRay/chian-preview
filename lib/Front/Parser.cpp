@@ -43,7 +43,7 @@ void Scope::remove(const Symbol &s) {
 }
 
 Parser::Parser(Unit &u)
-    : u(u), arena(u.trees), tokens(u.tokens), lang(u.options.lang), t(u.tokens.begin()), scope(&u.global),
+    : ParserState{{&u.global}}, u(u), arena(u.trees), tokens(u.tokens), lang(u.options.lang), t(u.tokens.begin()),
       id_final(&u.identifiers.get("final")), id_override(&u.identifiers.get("override")),
       id_ctor(&u.identifiers.get("{ctor}")), id_dtor(&u.identifiers.get("{dtor}")),
       id_conversion(&u.identifiers.get("operator type")), id_assign(&u.identifiers.get("operator=")),
@@ -344,11 +344,10 @@ bool Parser::Recovery::recover() {
 }
 
 Parser::Trial::Trial(Parser &p)
-    : p(p), start(p.t), half(p.is_half_read), failed(p.is_failed), outer_greater(p.is_greater_end), scope(p.scope),
-      function(p.function), slots(p.function ? p.function->num_slots : 0), cls(p.cls), depth(p.depth),
-      delayed(p.delayed), num_delayed(delayed ? delayed->size() : 0), num_findings(p.findings.size()),
-      invented(p.invented), num_invented(invented ? invented->size() : 0), trees(p.arena.mark()),
-      num_kept(p.u.num_kept), num_lasting(p.u.num_lasting), num_orders(p.u.num_orders),
+    : p(p), start(p.t), half(p.is_half_read), failed(p.is_failed), outer_greater(p.is_greater_end), place(p),
+      slots(p.function ? p.function->num_slots : 0), delayed(p.delayed), num_delayed(delayed ? delayed->size() : 0),
+      num_findings(p.findings.size()), invented(p.invented), num_invented(invented ? invented->size() : 0),
+      trees(p.arena.mark()), num_kept(p.u.num_kept), num_lasting(p.u.num_lasting), num_orders(p.u.num_orders),
       open_visibility(p.open_visibility), visibility(p.visibility) {
   ++p.trial_depth;
 }
@@ -368,12 +367,12 @@ Parser::Trial::~Trial() {
     return;
   --p.trial_depth;
   p.t = start, p.is_half_read = half, p.is_failed = failed, p.is_greater_end = outer_greater;
-  p.scope = scope, p.function = function, p.cls = cls, p.depth = depth;
+  p.ParserPlace::operator=(place);
   p.findings.resize(num_findings);
   p.open_visibility = open_visibility, p.visibility = visibility;
   // A class that the trial was the first to name keeps its slot.
-  if (function && p.u.num_lasting == num_lasting)
-    function->num_slots = slots;
+  if (place.function && p.u.num_lasting == num_lasting)
+    place.function->num_slots = slots;
   if (delayed)
     delayed->shrink(num_delayed);
   if (invented)
@@ -384,7 +383,7 @@ Parser::Trial::~Trial() {
   else
     p.u.keepTrees();
   // Its scopes are freed, and others can get their addresses.
-  if (p.found_word.scope != scope)
+  if (p.found_word.scope != place.scope)
     p.found_word.word = nullptr;
   p.arena.rewind(num_kept == p.u.num_kept ? trees : p.u.kept);
 }

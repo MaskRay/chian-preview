@@ -52,6 +52,7 @@ template <class T> class Restore {
   const T old;
 
 public:
+  explicit Restore(T &variable) : variable(variable), old(variable) {}
   Restore(T &variable, T value) : variable(variable), old(std::exchange(variable, value)) {}
   Restore(const Restore &) = delete;
   ~Restore() { variable = old; }

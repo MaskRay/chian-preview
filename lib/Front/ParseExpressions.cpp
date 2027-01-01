@@ -1429,7 +1429,6 @@ ExprTree *Parser::parseConstraint() {
 }
 
 ExprTree *Parser::parseRequires() {
-  const Restore<bool> operand(is_unevaluated, true);
   const Token *const first = t;
   next();
   auto *r = arena.create<RequiresTree>();
@@ -1437,12 +1436,12 @@ ExprTree *Parser::parseRequires() {
   ++u.num_lasting;
   f->depth = depth, f->base = base, f->is_templated = depth, f->scope = scope, f->owner = cls;
   r->tree = f;
-  const Restore<Scope *> outer(scope, scope);
+  const Restore<ParserState> outer(*this);
+  is_unevaluated = true, invented = nullptr;
   // Lambdas and types in it are of the function around.
   enter(Scope::Params, f);
   f->params_scope = scope;
   DepthMask mask = 0;
-  const Restore<decltype(invented)> no_auto(invented, nullptr);
   if (accept(Tok::LParen)) {
     r->has_params = true;
     FunctionTypeTree type;
@@ -1549,12 +1548,8 @@ ExprTree *Parser::parseLambda() {
   const Token *const first = t;
   auto *l = arena.create<LambdaTree>();
   ++u.num_lasting;
-  const Restore<Scope *> outer_scope(scope, scope);
-  const Restore<decltype(invented)> outer_auto(invented, nullptr);
-  const Restore<decltype(delayed)> outer_delayed(delayed, nullptr);
-  const Restore<unsigned> outer_depth(depth, depth);
-  const Restore<const std::vector<TemplateList> *> no_lists(pending_lists, nullptr);
-  const InBrackets brackets(*this);
+  const Restore<ParserState> outer(*this);
+  invented = nullptr, delayed = nullptr, pending_lists = nullptr, is_greater_end = false;
   // What it declares is in scopes of its own, also if a Trial reads it.
   const Restore<unsigned> no_trial(trial_depth, 0);
   const Restore<uint32_t> outer_order(lambda_order, u.num_orders);
@@ -1682,7 +1677,7 @@ ExprTree *Parser::parseLambda() {
   record->definition = record, record->lambda = l, record->function = around;
   record->inner = enter(Scope::Class, record);
   l->record = record;
-  const Restore<ClassTree *> outer_class(cls, record);
+  cls = record;
 
   // Parameters of a template: written ones, and those of "auto".
   TemplateList list{{}, nullptr, nullptr, t};
@@ -1715,7 +1710,7 @@ ExprTree *Parser::parseLambda() {
   f->name = &u.identifiers.get("operator()"), f->function_kind = FunctionKind::Operator, f->op = Tok::LParen;
   f->specifiers = arena.create<Specifiers>();
   l->call = f;
-  const Restore<FunctionTree *> outer_function(function, f);
+  function = f;
   enter(Scope::Params, f);
   f->params_scope = scope;
   std::vector<AttributeTree> attributes;
@@ -1741,7 +1736,7 @@ ExprTree *Parser::parseLambda() {
     return nullptr;
   parseAttributes(attributes, AttributePlaces::OnChunk);
   // What follows is inside of the parameter list, as in a function declarator.
-  const Restore<uint32_t> lists(num_param_lists, num_param_lists + 1);
+  ++num_param_lists;
   TypeTree *result;
   if (accept(Tok::Arrow)) {
     type->has_trailing_result = true;

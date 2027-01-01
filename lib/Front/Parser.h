@@ -9,9 +9,37 @@ constexpr const char *no_list = "template specialization requires 'template<>'";
 constexpr const char *no_forward_enum = "ISO C++ forbids forward references to 'enum' types";
 inline std::string quoted(const Identifier *name) { return "'" + std::string(name ? name->name : "") + "'"; }
 
+struct TemplateList {
+  TemplateParamTrees params = {};
+  Scope *scope = nullptr;
+  ExprTree *requires_clause = nullptr;
+  const Token *first = nullptr, *keyword = nullptr;
+  // In a parameter.
+  bool has_error = false;
+  // Of a template template parameter.
+  bool is_inner = false;
+};
+
+// What the parser changes for a part of the tokens and sets back behind it. There are copies, like of Cx.
+struct ParserState : ParserPlace {
+  uint32_t num_param_lists = 0;
+  Access access = Access::Public;
+  // ">" ends the arguments of a template.
+  bool is_greater_end = false;
+  // In the operand of sizeof, decltype, ... or in a requires-expression.
+  bool is_unevaluated = false;
+  // #pragma STDC FENV_ACCESS ON: until the end of the block.
+  bool is_strict_fp = false;
+  // "auto" in parameters: where the parameters of the template that it makes go.
+  std::vector<TemplateParamTree *> *invented = nullptr;
+  OwnedVec<Delayed> *delayed = nullptr;
+  // Those in front of the declaration whose specifiers are read: a class in them is what they are for.
+  const std::vector<TemplateList> *pending_lists = nullptr;
+};
+
 // Reads the tokens once and binds each name to the declarations that it sees. It asks the analysis only for what a
 // class that depends on nothing has as members, and whether two declarations are of one function.
-class Parser {
+class Parser : ParserState {
 public:
   explicit Parser(Unit &u);
   void run();
@@ -94,16 +122,6 @@ private:
     TypeTree *reference = nullptr;
     const Token *second_reference = nullptr;
   };
-  struct TemplateList {
-    TemplateParamTrees params = {};
-    Scope *scope = nullptr;
-    ExprTree *requires_clause = nullptr;
-    const Token *first = nullptr, *keyword = nullptr;
-    // In a parameter.
-    bool has_error = false;
-    // Of a template template parameter.
-    bool is_inner = false;
-  };
 
   Unit &u;
   Arena &arena;
@@ -111,15 +129,10 @@ private:
   const LangOptions &lang;
   const Token *t;
   uint32_t base = 0;
-  Scope *scope;
-  FunctionTree *function = nullptr;
   // The function whose body this is; `function` can be one that is being declared in it.
   const FunctionTree *body = nullptr;
   // Constructor whose function-try handler is being parsed.
   FunctionTree *ctor_catch = nullptr;
-  ClassTree *cls = nullptr;
-  // The lists of template parameters around.
-  unsigned depth = 0;
   bool is_failed = false;
   // The token with the error. Null: the declaration around it declares nothing.
   const Token *failed_at = nullptr;
@@ -128,22 +141,13 @@ private:
   // A class without its closing brace ends here.
   const Token *cut_at = nullptr;
   unsigned trial_depth = 0;
-  // ">" ends the arguments of a template; the first half of the >> at t was read.
-  bool is_greater_end = false, is_half_read = false;
+  // The first half of the >> at t was read.
+  bool is_half_read = false;
   bool is_extern_c = false, is_single_linkage = false;
   // In the initializer of a field.
   bool has_object = false;
-  // In the operand of sizeof, decltype, ... or in a requires-expression.
-  bool is_unevaluated = false;
   // A block of the function has using-directives or names operators.
   bool has_local_operators = false;
-  // #pragma STDC FENV_ACCESS ON: until the end of the block.
-  bool is_strict_fp = false;
-  Access access = Access::Public;
-  uint32_t num_param_lists = 0;
-  // "auto" in parameters: where the parameters of the template that it makes go.
-  std::vector<TemplateParamTree *> *invented = nullptr;
-  OwnedVec<Delayed> *delayed = nullptr;
   // Classes with members that wait, in the outermost one, and what is delayed of those that something needs before its
   // end: a trial may go back in the other list.
   OwnedVec<Waiting *> open_classes;
@@ -151,8 +155,6 @@ private:
   // Where the specifiers are that are read next, if they define no type in C++: "a condition". In an empty place "{" is
   // not part of the type.
   const char *place_of_type = nullptr;
-  // Those in front of the declaration whose specifiers are read: a class in them is what they are for.
-  const std::vector<TemplateList> *pending_lists = nullptr;
   // The lists of the declaration being read, and whether t is in the name of what it declares: there A<T> is the
   // template A, not one of its instances.
   const std::vector<TemplateList> *own_lists = nullptr;
@@ -230,11 +232,8 @@ private:
     Parser &p;
     const Token *const start;
     const bool half, failed, outer_greater;
-    Scope *const scope;
-    FunctionTree *const function;
+    const ParserPlace place;
     const uint32_t slots;
-    ClassTree *const cls;
-    const unsigned depth;
     OwnedVec<Delayed> *const delayed;
     const size_t num_delayed, num_findings;
     std::vector<TemplateParamTree *> *const invented;
@@ -260,18 +259,15 @@ private:
   protected:
     Parser &p;
     const Token *const start;
-    Scope *const scope;
-    FunctionTree *const function;
-    ClassTree *const cls;
-    const unsigned depth;
+    const ParserPlace place;
     // To the state at the beginning, without the token.
     void goBack() {
       p.is_failed = p.is_half_read = false;
-      p.scope = scope, p.function = function, p.cls = cls, p.depth = depth;
+      p.ParserPlace::operator=(place);
     }
 
   public:
-    explicit Part(Parser &p) : p(p), start(p.t), scope(p.scope), function(p.function), cls(p.cls), depth(p.depth) {}
+    explicit Part(Parser &p) : p(p), start(p.t), place(p) {}
     Part(const Part &) = delete;
     // Goes to `at`, or to the comma or the closing bracket `end` behind the part. False if it was the last error to
     // look for, or without such a token.
