@@ -1333,13 +1333,30 @@ bool Overloading::hidesInherited(const Decl &own, const Decl &other) {
   return a && b && u.decls.isSameFunction(*a, as<Fn>(f)->env, *b, as<Fn>(g)->env, skips_f, skips_g);
 }
 
+static bool isExternC(const Decl &d) { return d.kind == DeclKind::Function && as<Function>(d).is_extern_c; }
+
 bool Overloading::isSameEntity(const Decl &d, const Decl &e) {
   if (&d == &e)
     return true;
-  if (d.kind != DeclKind::Function || e.kind != DeclKind::Function || !as<Function>(d).is_extern_c ||
-      !as<Function>(e).is_extern_c)
-    return false;
-  return signatureOf(d) && signatureOf(e) && isSame(d.type, e.type);
+  return isExternC(d) && isExternC(e) && signatureOf(d) && signatureOf(e) && isSame(d.type, e.type);
+}
+
+void Overloading::addOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using) {
+  size_t n = out.size();
+  for (Decl *d : out)
+    targetOf(d)->is_listed = true;
+  for (Decl *named : found)
+    if (Decl *const d = targetOf(named); isFunctionLike(d) && !std::exchange(d->is_listed, true))
+      out.push_back(keeps_using ? named : d);
+  for (Decl *d : out)
+    targetOf(d)->is_listed = false;
+  for (size_t i = n; i != out.size(); ++i) {
+    const Decl *const d = targetOf(out[i]);
+    auto is_same = [&](Decl *o) { return isSameEntity(*targetOf(o), *d); };
+    if (!isExternC(*d) || std::none_of(out.begin(), out.begin() + n, is_same))
+      out[n++] = out[i];
+  }
+  out.resize(n);
 }
 
 void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using) {
@@ -1352,11 +1369,12 @@ void Overloading::collectOverloads(std::span<Decl *const> found, SmallVector<Dec
     return d->kind == DeclKind::Function && as<Function>(d)->function_kind == FunctionKind::Conversion;
   };
   // Each function counts, unless it is hidden or using-declarations or namespaces repeat some.
-  if (std::ranges::none_of(found, [](Decl *d) {
-        return targetOf(d) != d || !isFunctionLike(d) || d->is_hidden ||
-               (d->kind == DeclKind::Function && as<Function>(d)->is_extern_c);
-      }))
+  if (std::ranges::none_of(
+          found, [](Decl *d) { return targetOf(d) != d || !isFunctionLike(d) || d->is_hidden || isExternC(*d); }))
     return Lookup::addNew(out, found);
+  // Only members hide others.
+  if (std::ranges::none_of(found, [&](Decl *d) { return parent_of(targetOf(d)); }))
+    return addOverloads(found, out, keeps_using);
   for (Decl *named : found) {
     Decl *const d = targetOf(named);
     // An implicit function that moves and is deleted does not count.

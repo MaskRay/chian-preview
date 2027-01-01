@@ -947,9 +947,9 @@ void Lookup::byArguments(const Cx &cx, const Identifier *id, std::span<const Nod
     Found found;
     if (newest)
       add(cx, newest, nullptr, found);
-    for (Decl *d : found)
-      if (hir::isFunctionLike(d))
-        addOnce(out, d);
+    // Functions or one other declaration.
+    if (!found.empty() && hir::isFunctionLike(found[0]))
+      addNew(out, found);
     for (const Nominated &n : s.nominated())
       if (!n.order && n.scope->is_inline)
         self(self, *n.scope);

@@ -399,9 +399,7 @@ NodeId Operators::callCXX(const Cx &cx, NodeId callee, SmallVector<NodeId> &args
     u.lookup.byArguments(cx, *o.name, args, by_args);
     if (cx.failed())
       return Bad;
-    for (Decl *d : by_args)
-      if (std::ranges::none_of(found, [&](Decl *o) { return u.overloading.isSameEntity(*targetOf(o), *targetOf(d)); }))
-        found.push_back(targetOf(d));
+    u.overloading.addOverloads(by_args, found);
   }
   if (found.empty())
     return failUndeclared(cx, o, loc);

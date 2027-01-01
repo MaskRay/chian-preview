@@ -79,6 +79,8 @@ struct Overloading : Part {
   // The functions and templates of functions in `found`, each once, without those that others hide.
   // `keeps_using`: write the using-declarations that name them, for addCandidates, which needs their classes.
   void collectOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using = false);
+  // Adds the functions and templates of functions in `found` to `out`, each once.
+  void addOverloads(std::span<Decl *const> found, SmallVector<Decl *> &out, bool keeps_using = false);
   // What enable_if says about a call or, without `is_call`, about the address, for which it has to hold for all
   // arguments.
   bool isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args, bool is_call = true);
