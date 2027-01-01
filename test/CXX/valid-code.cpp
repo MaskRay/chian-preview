@@ -2178,6 +2178,14 @@ constexpr char *p = &s[9].a;
 static_assert(__builtin_object_size(p, 0) == 40);
 } // namespace object_sizes_in_constants
 #endif
+// Bit-fields that share bytes with a mutable one are constants.
+namespace beside_mutable_bit_fields {
+struct S { int a : 3 = 2; mutable int m : 4 = 1; int b : 5 = 7; };
+struct T : S {};
+constexpr T t[2];
+static_assert(t[1].a == 2 && t[1].b == 7, "");
+}
+
 int main() {
   CHECK(declarators_in_conditions::t() == 3);
   CHECK(pure_functions_with_bodies::t() == 222);

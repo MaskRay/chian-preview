@@ -264,8 +264,8 @@ template <class Fn> static bool anyBase(const Record &r, bool is_base, Fn fn) {
 }
 
 // Whether the bytes [begin, end) of an object of type `t` overlap a mutable member. For an array, the bytes can be in
-// several elements.
-static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end, bool is_base = false) {
+// several elements. `bit_field`: the member that is accessed, which can share bytes with mutable ones, or null.
+static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end, const Field *bit_field, bool is_base = false) {
   while (t->isArray())
     t = t.element();
   if (!t->isRecord() || !t->record->has_mutable_field)
@@ -276,7 +276,7 @@ static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end, bool is_ba
     begin = 0, end = size;
   auto has_it = [&](uint64_t first, uint64_t last, QualType part, bool is_mutable, bool is_base = false) {
     const uint64_t from = std::max(begin, first), to = std::min(end, last);
-    return from < to && (is_mutable || overlapsMutable(part, from - first, to - first, is_base));
+    return from < to && (is_mutable || overlapsMutable(part, from - first, to - first, bit_field, is_base));
   };
   const Record &r = *t->record;
   return anyBase(r, is_base,
@@ -285,7 +285,8 @@ static bool overlapsMutable(QualType t, uint64_t begin, uint64_t end, bool is_ba
                  }) ||
          std::ranges::any_of(r.fields, [&](const Field *f) {
            return f->is_bit_field
-                      ? has_it(f->bit_offset / 8, (f->bit_offset + f->bit_width + 7) / 8, f->type, f->is_mutable)
+                      ? (!bit_field || f == bit_field) &&
+                            has_it(f->bit_offset / 8, (f->bit_offset + f->bit_width + 7) / 8, f->type, f->is_mutable)
                       : has_it(f->offset, f->offset + sizeOf(f->type), f->type, f->is_mutable);
          });
 }
@@ -325,7 +326,7 @@ bool Interpreter::access(const Place &p, uint64_t size, bool is_write, SourceLoc
   if (p.offset < 0 || uint64_t(p.offset) > o.size || size > o.size - uint64_t(p.offset))
     return fail(loc, "access outside of the bounds of an object");
   if (o.mutable_in && o.state != ConstantObject::Evaluating &&
-      overlapsMutable(o.mutable_in, uint64_t(p.offset), uint64_t(p.offset) + size))
+      overlapsMutable(o.mutable_in, uint64_t(p.offset), uint64_t(p.offset) + size, p.bit_field))
     return fail(loc, "access to a mutable member");
   return true;
 }
@@ -386,7 +387,7 @@ bool Interpreter::load(const Place &p, QualType type, ConstantValue &out, Source
   if (p.bit_field) {
     const Field &f = *p.bit_field;
     const uint64_t begin = f.bit_offset / 8, end = (f.bit_offset + f.bit_width + 7) / 8;
-    const Place unit{p.object, p.offset + int64_t(begin)};
+    const Place unit{p.object, p.offset + int64_t(begin), p.bit_field};
     if (!access(unit, end - begin, false, loc))
       return false;
     if (std::find(&o.is_set[unit.offset], &o.is_set[unit.offset] + (end - begin), 0) !=
