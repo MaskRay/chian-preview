@@ -1161,6 +1161,21 @@ OpId FunctionLowering::builtin(const Node &n) {
     assembly("ldmxcsr %0", slot, 4);
     return OpId::None;
   }
+  case Builtin::cpu_init:
+    if (m.target.isAArch64())
+      return fail("__builtin_cpu_init for AArch64", l.void_type);
+    return libraryCall("__cpu_indicator_init", l.void_type, {});
+  case Builtin::cpu_is: {
+    const OpId field = symbolAddress(l.cpuModelSymbol("__cpu_model"), body[args[0]].int_value);
+    return append(Opcode::ZExt, l.i32, 0, {compare(Pred::EQ, loadValue(l.i32, field, 4), arg(1))});
+  }
+  case Builtin::cpu_supports: {
+    const uint32_t feature = body[args[0]].int_value, word = feature / 32;
+    const OpId address = word ? symbolAddress(l.cpuModelSymbol("__cpu_features2"), 4 * (word - 1))
+                              : symbolAddress(l.cpuModelSymbol("__cpu_model"), 12);
+    const OpId bit = append(Opcode::LShr, l.i32, 0, {loadValue(l.i32, address, 4), integer(l.i32, feature % 32)});
+    return append(Opcode::And, l.i32, 0, {bit, integer(l.i32, 1)});
+  }
   case Builtin::flt_rounds: {
     // [C 5.2.4.2.2]: 1 is to nearest, 0 toward zero, 2 upward, 3 downward. The registers number the modes differently:
     // bits 13 and 14 of MXCSR: to nearest, downward, upward, toward zero => 1, 3, 2, 0: 0x2d, with two bits each

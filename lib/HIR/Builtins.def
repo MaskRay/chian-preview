@@ -350,6 +350,10 @@ BUILTIN(powi, "ddi")
 BUILTIN(powif, "ffi")
 BUILTIN(powil, "eei")
 BUILTIN(flt_rounds, "i")
+// The last two have numbers in the tree: see CpuModelField and findCpuFeature().
+BUILTIN(cpu_init, "v")
+BUILTIN(cpu_is, "")
+BUILTIN(cpu_supports, "")
 // Whether the program runs on this version of macOS, see parseMacOSVersion(), or a newer one.
 BUILTIN(available, "bi")
 BUILTIN(complex, "")

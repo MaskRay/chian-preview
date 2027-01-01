@@ -125,6 +125,12 @@ uint32_t Lowering::handleSymbol() {
   return symbol;
 }
 
+uint32_t Lowering::cpuModelSymbol(std::string_view name) {
+  const uint32_t symbol = librarySymbol(name);
+  m.symbols[symbol].is_dso_local = true;
+  return symbol;
+}
+
 // The group with the name of the symbol.
 uint32_t Lowering::comdatOf(uint32_t symbol) {
   auto [it, is_new] = comdats.try_emplace(symbol);

@@ -1,5 +1,6 @@
 //===- BuiltinCalls.cpp - Calls of functions that the compiler knows ------===//
 #include "Front/Unit.h"
+#include "HIR/X86CpuModel.h"
 
 namespace lamvil::front {
 using Int = unsigned __int128;
@@ -1099,6 +1100,33 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     if (isVariable(object))
       return cx.unsupported(loc, "'__builtin_clear_padding' of a variable array");
     return builtinNode(cx, id, u.types.voidType(), {&p, 1}, loc);
+  }
+  case Builtin::cpu_is:
+  case Builtin::cpu_supports: {
+    if (!need(1))
+      return Bad;
+    if (u.options.target.isAArch64())
+      return cx.unsupported(loc, "'" + std::string(name) + "' for AArch64");
+    std::string text;
+    const NodeId literal = u.nodes.rvalue(cx, args[0]);
+    if (literal == Bad)
+      return Bad;
+    if (!literalText(cx.body(), literal, text))
+      return cx.fail(loc, "expression is not a string literal");
+    if (id == Builtin::cpu_supports) {
+      // No CPU is known to have another feature.
+      const std::optional<uint32_t> feature = findCpuFeature(text.c_str());
+      if (!feature)
+        return u.nodes.constant(cx, 0, int_type, loc);
+      const NodeId number = u.nodes.constant(cx, *feature, int_type, loc);
+      return builtinNode(cx, id, int_type, {&number, 1}, loc);
+    }
+    const std::optional<CpuModelField> field = findCpuModel(text.c_str());
+    if (!field)
+      return cx.fail(loc, "invalid cpu name for builtin");
+    const NodeId numbers[] = {u.nodes.constant(cx, field->offset, int_type, loc),
+                              u.nodes.constant(cx, field->number, int_type, loc)};
+    return builtinNode(cx, id, int_type, numbers, loc);
   }
   case Builtin::FILE:
   case Builtin::FILE_NAME:

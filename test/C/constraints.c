@@ -171,3 +171,6 @@ void labels(int i) {
   while (i) { in_block: int j; }
   do in_loop: i--; while (i);
 }
+
+int cpu_name(void) { return __builtin_cpu_is("cyrix"); } // expected-error {{invalid cpu name for builtin}}
+int cpu_variable(const char *p) { return __builtin_cpu_supports(p); } // expected-error {{expression is not a string literal}}

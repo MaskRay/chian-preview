@@ -313,6 +313,8 @@ public:
   uint32_t namedSymbol(const std::string &name);
   // __dso_handle
   uint32_t handleSymbol();
+  // Of a variable of libgcc or compiler-rt, which is in the same executable or shared object.
+  uint32_t cpuModelSymbol(std::string_view name);
   void defineData(uint32_t symbol, std::span<const TableWord> words, DataLinkage linkage);
   // Whether other files share the entity or may refer to it.
   DataLinkage linkageOf(const Entity &e);

@@ -74,6 +74,7 @@ add_library(lamvil-front STATIC
   HIR/Mangle.cpp
   HIR/Type.cpp
   HIR/VTable.cpp
+  HIR/X86CpuModel.cpp
   Warn/Warnings.cpp)
 target_link_libraries(lamvil-front PUBLIC lamvil-lex)
 add_library(lamvil-ir STATIC
