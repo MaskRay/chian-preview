@@ -45,3 +45,42 @@ struct Compared {
 };
 bool compared(const Compared &a) { return a > a && a != a; }
 } // namespace defaulted_secondary
+
+// A class with references or variant members has no defaulted comparison.
+namespace no_member_to_compare {
+struct Reference {
+  int &r;
+  bool operator==(const Reference &) const = default;
+};
+struct Variant {
+  struct {
+    union { int i; };
+  };
+  bool operator==(const Variant &) const = default;
+};
+union Union {
+  int i;
+  friend bool operator==(const Union &, const Union &) = default;
+};
+union Empty {
+  bool operator==(const Empty &) const = default;
+};
+struct Part {
+  Variant v;
+  bool operator==(const Part &) const = default;
+};
+template <class T> constexpr bool can_compare = requires(const T &t) { t == t; };
+static_assert(!can_compare<Reference> && !can_compare<Variant> && !can_compare<Union> && !can_compare<Part>);
+static_assert(can_compare<Empty>);
+struct Anonymous {
+  struct {
+    int i;
+    struct { int a[2]; };
+  };
+  int : 3, j;
+  constexpr Anonymous(int i, int a, int j) : i(i), a{0, a}, j(j) {}
+  bool operator==(const Anonymous &) const = default;
+};
+static_assert(Anonymous(1, 2, 3) == Anonymous(1, 2, 3) && Anonymous(1, 2, 3) != Anonymous(0, 2, 3));
+static_assert(Anonymous(1, 2, 3) != Anonymous(1, 0, 3) && Anonymous(1, 2, 3) != Anonymous(1, 2, 0));
+} // namespace no_member_to_compare

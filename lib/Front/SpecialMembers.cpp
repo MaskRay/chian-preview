@@ -735,11 +735,25 @@ bool Classes::compareMembers(const Cx &outer, Fn &f, SmallVector<NodeId> &statem
     const NodeId x = u.overloading.toPart(cx, a(), *base.record, base.is_virtual, loc);
     parts.push_back({x, u.overloading.toPart(cx, b(), *base.record, base.is_virtual, loc)});
   }
-  for (const Field *field : r->fields)
-    if (field->name) {
-      const NodeId x = u.operators.memberOf(cx, a(), *field, loc);
-      add_part(add_part, x, u.operators.memberOf(cx, b(), *field, loc));
+  // [class.compare.default]/2: it is deleted for a class with references or variant members.
+  auto add_fields = [&](auto &self, const Record &of, NodeId x, NodeId y) -> void {
+    for (const Field *field : of.fields) {
+      const bool is_anonymous = !field->name && field->type->isRecord();
+      if (cx.failed() || (!field->name && !is_anonymous))
+        continue;
+      if (of.is_union || field->type->isReference()) {
+        cx.fail(loc,
+                "class '" + u.print(r->type) + "' has " + (of.is_union ? "variant members" : "a reference member"));
+        return;
+      }
+      const NodeId x_part = u.operators.memberOf(cx, x, *field, loc), y_part = u.operators.memberOf(cx, y, *field, loc);
+      if (is_anonymous)
+        self(self, *field->type->record, x_part, y_part);
+      else
+        add_part(add_part, x_part, y_part);
     }
+  };
+  add_fields(add_fields, *r, a(), b());
   if (cx.failed())
     return false;
   if (f.op == Tok::EqualEqual) {
