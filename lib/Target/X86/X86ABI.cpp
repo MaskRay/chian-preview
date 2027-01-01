@@ -8,6 +8,10 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
   s.first = abi_parts.size();
   s.is_known = true;
   s.unsupported = abi.unsupported;
+  s.preserves_none = abi.preserves_none;
+  if (abi.preserves_none && abi.is_vararg)
+    s.unsupported = "variadic preserve_none";
+  const std::span<const Reg> gp = abi.preserves_none ? std::span<const Reg>(preserve_none_arg_gp) : arg_gp;
   unsigned num_gp = 0, num_fp = 0;
   auto on_stack = [&](ABIPart &p, uint64_t size, uint64_t align) {
     p.stack_offset = alignTo(s.stack_size, align);
@@ -34,7 +38,7 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
       s.unsupported = "argument type";
     // An i128 is not split between registers and the stack.
     bool is_split = m.types[arg_types[i]].kind == TypeKind::WideInt && ty.num_parts == 2;
-    bool fits = !is_split || num_gp + 2 <= std::size(arg_gp);
+    bool fits = !is_split || num_gp + 2 <= gp.size();
     if (!fits)
       s.stack_size = alignTo(s.stack_size, 16);
     for (unsigned j = 0; j != ty.num_parts; ++j) {
@@ -43,8 +47,8 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
       p.reg = NoReg;
       if (p.ty.bits == 1 && p.extension == Extension::None)
         p.extension = Extension::Zero;
-      if (p.ty.is_fp ? num_fp < 8 : fits && num_gp < std::size(arg_gp))
-        p.reg = p.ty.is_fp ? XMM0 + num_fp++ : arg_gp[num_gp++];
+      if (p.ty.is_fp ? num_fp < 8 : fits && num_gp < gp.size())
+        p.reg = p.ty.is_fp ? XMM0 + num_fp++ : gp[num_gp++];
       else
         on_stack(p, p.ty.size == 16 ? 16 : 8, p.ty.size == 16 ? 16 : 8);
       abi_parts.push(p);

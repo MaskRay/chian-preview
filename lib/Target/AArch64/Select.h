@@ -17,6 +17,7 @@ public:
                                 .selector = a64::X1,
                                 .sret_result = NoReg,
                                 .max_tail_call_args = 8,
+                                .callee_saved = 0x3ffull << 19,
                                 .max_parts = 4}) {}
 
 private:

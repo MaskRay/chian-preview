@@ -37,8 +37,10 @@ protected:
     Reg exception, selector;
     // Returns the address that an sret argument has, or NoReg.
     Reg sret_result;
-    // The integer arguments that leave a register for the address of a tail call.
+    // The integer arguments that leave a register for the address of a tail call, without those in the next ones.
     unsigned max_tail_call_args;
+    // By register. The address of a tail call cannot be in them.
+    uint64_t callee_saved;
     // Registers of one value.
     unsigned max_parts;
   };

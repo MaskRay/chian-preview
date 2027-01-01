@@ -31,8 +31,11 @@ void Emitter::findFrameUses() {
               flags_live_across_blocks = has_live_out_flags[p->number] = true;
             }
         }
-      if (op->hasTrait(Trait::Call))
+      if (op->hasTrait(Trait::Call)) {
         has_calls = uses_frame[b->number] = true;
+        if (!in.preserve_none_calls.empty())
+          used |= getClobberMask(*op) & traits.callee_saved;
+      }
       const OperandSpec *spec = op->name->findSpec(OperandSpec::Address);
       if (!spec)
         continue;

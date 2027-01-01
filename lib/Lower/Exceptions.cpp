@@ -309,7 +309,8 @@ void FunctionLowering::runCleanup(const Cleanup &c) {
     if (pass.kind != PassInfo::Ignore && pass.kind != PassInfo::Direct)
       l.fail("result of a cleanup function");
     const TypeId type = pass.kind == PassInfo::Direct ? pass.parts[0] : l.void_type;
-    call.abi = call.signature = l.signatureId({&param, 1}, {type, pass.ext, false, 0, 0}, false);
+    call.abi = call.signature =
+        l.signatureId({&param, 1}, {type, pass.ext, false, 0, 0}, false, function.type->preserves_none);
     call.may_unwind = l.options.exceptions;
     callOrInvoke(type, std::array{slotOf(*c.variable), entityAddress(function)}, call);
     break;
@@ -327,7 +328,8 @@ void FunctionLowering::runCleanup(const Cleanup &c) {
     std::vector<Param> params{{l.ptr, Extension::None, false, 0, 0}};
     params.insert(params.end(), c.params.begin(), c.params.end());
     CallInfo call;
-    call.abi = call.signature = l.signatureId(params, {l.void_type, Extension::None, false, 0, 0}, false);
+    call.abi = call.signature =
+        l.signatureId(params, {l.void_type, Extension::None, false, 0, 0}, false, c.function->type->preserves_none);
     call.may_unwind = c.may_unwind;
     operands.push_back(entityAddress(*c.function));
     callOrInvoke(l.void_type, operands, call);

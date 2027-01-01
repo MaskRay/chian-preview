@@ -216,6 +216,8 @@ struct ABIInfo {
   uint32_t first_param = 0, num_params = 0;
   Extension result = Extension::None;
   bool is_vararg = false;
+  // The attribute preserve_none: the callee keeps only the frame pointer, and takes arguments in other registers.
+  bool preserves_none = false;
   // What the code generators cannot do, or null.
   const char *unsupported = nullptr;
 };
@@ -445,6 +447,8 @@ public:
   OwnedVec<DataReloc> data_relocs;
   OwnedVec<FunctionInfo> functions;
   OwnedVec<ABIInfo> abis;
+  // Whether an element of `abis` has preserves_none.
+  bool uses_preserve_none = false;
   OwnedVec<ParamInfo> params;
   std::vector<InlineAsm> assembly;
   OwnedVec<TBAAType> tbaa_types;

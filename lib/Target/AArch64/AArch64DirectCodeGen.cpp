@@ -10,17 +10,21 @@ constexpr Reg gp_order[] = {9, 10, 11, 12, 13, 14, 15, 8, 7, 6, 5, 4, 3, 2, 1, 0
 constexpr Reg fp_order[] = {V0 + 16, V0 + 17, V0 + 18, V0 + 19, V0 + 20, V0 + 21, V0 + 22, V0 + 23,
                             V0 + 24, V0 + 25, V0 + 26, V0 + 27, V0 + 28, V0 + 29, V0 + 30, V0 + 31,
                             V0 + 7,  V0 + 6,  V0 + 5,  V0 + 4,  V0 + 3,  V0 + 2,  V0 + 1,  V0};
+constexpr Reg callee_saved[] = {19, 20,     21,     22,      23,      24,      25,      26,      27,
+                                28, V0 + 8, V0 + 9, V0 + 10, V0 + 11, V0 + 12, V0 + 13, V0 + 14, V0 + 15};
 constexpr DirectCodeGen::SpecialRegs AArch64DirectCodeGen::special_regs = {
     .gp_order = gp_order,
     .fp_order = fp_order,
     .frame = X29,
     .stack = SP,
     .callee = X9,
+    .preserve_none_callee = X9,
     .num_fp_args = NoReg,
     .exception = X0,
     .selector = X1,
     .resumed = X0,
     .sret_result = NoReg,
+    .callee_saved = callee_saved,
 };
 
 //===----------------------------------------------------------------------===//

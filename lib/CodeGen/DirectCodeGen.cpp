@@ -354,6 +354,23 @@ void DirectCodeGen::consumeOperands(OpId op) {
 // Memory
 //===----------------------------------------------------------------------===//
 
+bool DirectCodeGen::callsPreserveNone() const {
+  for (uint32_t b = 0; b != f->numBlocks(); ++b)
+    for (OpId op : f->ops(BlockId(b)))
+      if (const Op &def = (*f)[op]; def.opc == Opcode::Call || def.opc == Opcode::Invoke)
+        if (m.abis[m.calls[def.extra].abi].preserves_none)
+          return true;
+  return false;
+}
+
+void DirectCodeGen::leave(Reg callee) {
+  for (unsigned i = 0; saves_registers && i != regs.callee_saved.size(); ++i) {
+    const Reg r = regs.callee_saved[i];
+    load(r, isFP(r) ? f64 : i64, frame(-8 * int(i + 1)).mem);
+  }
+  epilogue(callee);
+}
+
 int32_t DirectCodeGen::allocFrame(uint64_t size, uint64_t align) {
   frame_size = alignTo(frame_size + size, align);
   if (frame_size > 1u << 30)
@@ -764,8 +781,8 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
     if ((*f)[callee].opc == Opcode::ConstSymbol && !f->symbolOffset(callee) && !is_tail) {
       library = (*f)[callee].extra;
     } else {
-      held.push(useIn(callee, 0, regs.callee));
-      target = regs.callee;
+      target = s.preserves_none ? regs.preserve_none_callee : regs.callee;
+      held.push(useIn(callee, 0, target));
     }
   }
   unsigned num_fp = 0;
@@ -794,7 +811,7 @@ void DirectCodeGen::lowerCall(const Signature &s, std::span<const OpId> args, Op
   if (failed())
     return;
   if (is_tail)
-    return epilogue(target);
+    return leave(target);
   has_calls = true;
   max_call_frame = std::max(max_call_frame, s.stack_size);
   if (pad != no_pad)
@@ -866,8 +883,9 @@ void DirectCodeGen::compileCall(OpId op) {
       signatureOf(def.extra) = s;
   }
   // Nothing may be on the stack, and what it returns is where the caller returns it.
-  if (call.must_tail && (def.opc != Opcode::Call || (*f)[f->next(op)].opc != Opcode::Ret || s.stack_size ||
-                         abi.result != m.abis[info->abi].result))
+  if (call.must_tail &&
+      (def.opc != Opcode::Call || (*f)[f->next(op)].opc != Opcode::Ret || s.stack_size ||
+       abi.result != m.abis[info->abi].result || (abi.preserves_none && !m.abis[info->abi].preserves_none)))
     return fail("tail call");
   uint32_t pad = def.opc == Opcode::Invoke ? padFor(f->succs(def.block)[1]) : no_pad;
   lowerCall(s, args, callee, 0, op, abi.is_vararg, call.may_unwind, pad, call.must_tail);
@@ -1292,7 +1310,7 @@ void DirectCodeGen::compileRet(OpId op) {
   } else if (sret_arg != OpId::None) {
     held[0] = useIn(sret_arg, 0, regs.sret_result);
   }
-  epilogue();
+  leave();
 }
 
 //===----------------------------------------------------------------------===//
@@ -1413,6 +1431,10 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   block_offsets.assign(f->numBlocks(), 0);
   pad_index.assign(f->numBlocks(), no_pad);
 
+  // A function that calls one of preserve_none has to keep the registers that the callee does not.
+  saves_registers = m.uses_preserve_none && !m.abis[info->abi].preserves_none && callsPreserveNone();
+  if (saves_registers)
+    allocFrame(8 * regs.callee_saved.size(), 8);
   arg_types.clear();
   for (uint32_t a = 0; a != f->num_args; ++a)
     arg_types.push((*f)[OpId(a)].type);
@@ -1431,6 +1453,11 @@ std::string DirectCodeGen::compile(const Func &func, uint32_t i, FunctionCode &c
   if (!failed()) {
     next_block = order[0];
     prologue();
+    for (unsigned i = 0; saves_registers && i != regs.callee_saved.size(); ++i) {
+      const Reg r = regs.callee_saved[i];
+      store(r, isFP(r) ? f64 : i64, frame(-8 * int(i + 1)).mem);
+      event(CodeEvent::Offset, -16 - 8 * int(i + 1), dwarfNumber(r, m.target.isAArch64()));
+    }
     assignArguments();
   }
   for (uint32_t j = 0; j != order.size() && !failed(); ++j) {

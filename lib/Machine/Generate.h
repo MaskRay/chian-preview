@@ -66,6 +66,6 @@ protected:
   const Traits traits;
 
 private:
-  std::string allocate(MIFunction &f, const CFGInfo &cfg, bool verify) const;
+  std::string allocate(const MFunction &in, MIFunction &f, const CFGInfo &cfg, bool verify) const;
 };
 } // namespace lamvil::mir

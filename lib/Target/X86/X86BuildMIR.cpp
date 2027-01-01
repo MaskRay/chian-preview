@@ -48,6 +48,8 @@ X86MIRBuilder::X86MIRBuilder(const MFunction &in, MIFunction &f)
                   .exception = X86::RAX,
                   .selector = X86::RDX,
                   .caller_saved = callerSaved(),
+                  .callee_saved = getUnits(X86::RBX) | getUnits(X86::R12) | getUnits(X86::R13) | getUnits(X86::R14) |
+                                  getUnits(X86::R15),
                   .return_address_bytes = 8,
                   .move = MOpcode::MOV64rr,
                   .move32 = MOpcode::MOV32rr,

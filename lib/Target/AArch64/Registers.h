@@ -45,6 +45,12 @@ constexpr PhysReg callee_saved[] = {X19, X19 + 1, X19 + 2, X19 + 3, X19 + 4, X19
                                     X28, V8,      V8 + 1,  V8 + 2,  V8 + 3,  V8 + 4,  V8 + 5,  V8 + 6,  V15};
 } // namespace A64
 
+inline RegUnits calleeSaved() {
+  RegUnits units;
+  for (PhysReg r : A64::callee_saved)
+    units |= getUnits(r);
+  return units;
+}
 inline Reg encodingOfA64(PhysReg r) {
   assert(r && r < A64::NZCV);
   return r >= A64::V0    ? a64::V0 + (r - A64::V0)

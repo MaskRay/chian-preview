@@ -129,6 +129,9 @@ struct MFunction : EHTables {
   uint32_t tls_get_addr = 0;
   // The symbol of the function if it calls itself, or ~0.
   uint32_t recursive_symbol = ~0u;
+  // ABIInfo::preserves_none, and the calls of functions that have it: numbers in `insts`, in increasing order.
+  bool preserves_none = false;
+  OwnedVec<uint32_t> preserve_none_calls;
   bool has_calls = false, has_dynamic_stack = false, has_tail_calls = false, is_vararg = false;
   // Calls a function of <fenv.h>, or has inline assembly that names the register of the rounding mode.
   bool accesses_float_environment = false;

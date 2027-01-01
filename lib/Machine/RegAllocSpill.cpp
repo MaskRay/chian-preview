@@ -440,6 +440,16 @@ unsigned Allocator::takeRegister(RegAllocState &s, unsigned reg_class, Operation
   unsigned reg = evictRegister(s, reg_class, before, keep, avoid_units);
   if (!reg && avoid_units.any())
     reg = evictRegister(s, reg_class, before, keep);
+  if (!reg) {
+    // `keep` also has the values whose copies are in the fixed registers of a call already. A call with the arguments
+    // of preserve_none leaves four registers, and such values can be in all of them.
+    SortedValueSet read;
+    for (Value *v : before.results)
+      read.insert(v);
+    for (Operand *o : before.operands)
+      read.insert(origin(o->get()));
+    reg = evictRegister(s, reg_class, before, read);
+  }
   if (!reg)
     unreachable("no register can be freed");
   return reg;

@@ -412,7 +412,8 @@ void Printer::printCall(const Func &f, OpId op) {
     return;
   }
   const ABIInfo &abi = m.abis[info.abi];
-  s += f[op].opc == Opcode::Invoke ? "invoke " : "call ";
+  s += f[op].opc == Opcode::Invoke ? "invoke " : info.must_tail ? "musttail call " : "call ";
+  s += abi.preserves_none ? "preserve_nonecc " : "";
   if (abi.result != Extension::None)
     s += abi.result == Extension::Sign ? "signext " : "zeroext ";
   s += str(f[op].type) + " ";
@@ -559,7 +560,7 @@ void Printer::printFunction(const Definition &d, const Func &f) {
   const SymbolInfo &sym = m.symbols[d.symbol];
   const FunctionInfo &info = m.functions[d.function];
   const ABIInfo &abi = m.abis[info.abi];
-  s += "\ndefine " + linkage(sym, true);
+  s += "\ndefine " + linkage(sym, true) + (abi.preserves_none ? "preserve_nonecc " : "");
   if (abi.result != Extension::None)
     s += abi.result == Extension::Sign ? "signext " : "zeroext ";
   s += str(info.result) + " " + symbolName(d.symbol) + "(";

@@ -21,6 +21,7 @@ public:
                                 .selector = RDX,
                                 .sret_result = RAX,
                                 .max_tail_call_args = 5,
+                                .callee_saved = 1 << RBX | 1 << RBP | 0xf << R12,
                                 .max_parts = 2}) {}
   std::string select(const Func &f, uint32_t i, MFunction &out) {
     reg_save_area = ~0u;

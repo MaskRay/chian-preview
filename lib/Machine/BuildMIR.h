@@ -21,6 +21,8 @@ protected:
     PhysReg exception, selector;
     // The registers that a call may change.
     RegUnits caller_saved;
+    // Those that a call of a preserve_none function may change besides.
+    RegUnits callee_saved;
     // Between the arguments on the stack and the frame, when the function begins.
     unsigned return_address_bytes;
     // Moves of 64 bits, and of 32 that clears those above; the sum of an

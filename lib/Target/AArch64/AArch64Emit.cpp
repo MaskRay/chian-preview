@@ -702,17 +702,10 @@ void AArch64Emitter::writeBranch(const Branch &b, int32_t distance) {
   append(B | (words & 0x3ffffff));
 }
 
-static RegUnits calleeSaved() {
-  RegUnits units;
-  for (PhysReg r : A64::callee_saved)
-    units |= getUnits(r);
-  return units;
-}
-
 AArch64Emitter::AArch64Emitter(const MFunction &in, MIFunction &f, const CFGInfo &cfg, const FunctionInfo &info,
                                FunctionCode &out, const RegisterMoves &moves)
     : Emitter(in, f, cfg, info, out, e,
-              {.callee_saved = calleeSaved(),
+              {.callee_saved = in.preserves_none ? RegUnits() : calleeSaved(),
                .flags = A64::NZCV,
                .frame_align = 16,
                .aligns_loops = false,

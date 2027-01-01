@@ -43,13 +43,15 @@ protected:
     std::span<const Reg> gp_order, fp_order;
     Reg frame, stack;
     // Of a call through a pointer; not one for arguments.
-    Reg callee;
+    Reg callee, preserve_none_callee;
     // Gets the number of floating-point arguments of a variadic call, or NoReg.
     Reg num_fp_args;
     // What a landing pad gets, and _Unwind_Resume.
     Reg exception, selector, resumed;
     // Returns the address that an sret argument has, or NoReg.
     Reg sret_result;
+    // Without the frame pointer, in the order in which the compact unwind information of Mach-O has them.
+    std::span<const Reg> callee_saved;
   };
   // `buffer` is that of the encoder.
   DirectCodeGen(ModuleInfo &m, CodeBuffer &buffer, const SpecialRegs &regs) : ABITable(m), regs(regs), buffer(buffer) {}
@@ -97,9 +99,12 @@ protected:
   };
   // The locks of a call.
   struct LockList {
-    RegLock locks[20];
+    RegLock locks[26];
     unsigned count = 0;
-    void push(RegLock l) { locks[count++] = std::move(l); }
+    void push(RegLock l) {
+      assert(count != std::size(locks));
+      locks[count++] = std::move(l);
+    }
   };
 
   static constexpr uint32_t no_owner = ~0u;
@@ -230,6 +235,9 @@ protected:
   //===--------------------------------------------------------------------===//
 
   static constexpr uint32_t no_pad = ~0u;
+  bool callsPreserveNone() const;
+  // The prologue saves regs.callee_saved at the top of the frame.
+  bool saves_registers = false;
   uint32_t offset() const { return buffer.offset(); }
   void event(CodeEvent::KindTy kind, int32_t value = 0, uint8_t reg = 0) { events->push({offset(), kind, reg, value}); }
 
@@ -317,6 +325,8 @@ protected:
   virtual void prologue() = 0;
   // Returns, or jumps to the callee. What it returns or passes is in place.
   virtual void epilogue(Reg callee = NoReg) = 0;
+  // Returns or, if `callee` is a register, jumps to the function in it.
+  void leave(Reg callee = NoReg);
   // Completes the frame and the branches.
   virtual void finish() = 0;
   void assignArguments();

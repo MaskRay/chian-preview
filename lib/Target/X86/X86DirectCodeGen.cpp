@@ -13,17 +13,20 @@ namespace lamvil {
 constexpr Reg gp_order[] = {RAX, RCX, RDX, R10, R11, R9, R8, RSI, RDI};
 constexpr Reg fp_order[] = {XMM0 + 7, XMM0 + 6, XMM0 + 5,  XMM0 + 4,  XMM0 + 3,  XMM0 + 2,  XMM0 + 1,  XMM0,
                             XMM0 + 8, XMM0 + 9, XMM0 + 10, XMM0 + 11, XMM0 + 12, XMM0 + 13, XMM0 + 14, XMM0 + 15};
+constexpr Reg callee_saved[] = {RBX, R12, R13, R14, R15};
 constexpr DirectCodeGen::SpecialRegs X86DirectCodeGen::special_regs = {
     .gp_order = gp_order,
     .fp_order = fp_order,
     .frame = RBP,
     .stack = RSP,
     .callee = R11,
+    .preserve_none_callee = RBX,
     .num_fp_args = RAX,
     .exception = RAX,
     .selector = RDX,
     .resumed = RDI,
     .sret_result = RAX,
+    .callee_saved = callee_saved,
 };
 
 X86DirectCodeGen::Addr X86DirectCodeGen::symbolAddress(uint32_t symbol, int64_t offset) {

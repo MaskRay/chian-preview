@@ -388,7 +388,8 @@ CallInfo getCallInfo(const CallBase &cb) {
   info.returns_twice = cb.hasFnAttr(Attribute::ReturnsTwice);
   if (auto *ci = dyn_cast<CallInst>(&cb))
     info.no_tail = ci->isNoTailCall();
-  info.is_pinned = cb.isMustTailCall() || info.returns_twice || cb.cannotDuplicate() || isa<NoAliasScopeDeclInst>(cb) ||
+  info.must_tail = cb.isMustTailCall();
+  info.is_pinned = info.must_tail || info.returns_twice || cb.cannotDuplicate() || isa<NoAliasScopeDeclInst>(cb) ||
                    cb.getIntrinsicID() == llvm::Intrinsic::vastart ||
                    cb.getIntrinsicID() == llvm::Intrinsic::localescape;
   info.speculatable =
@@ -474,7 +475,8 @@ uint32_t Bridge::addABI(lamvil::ABIInfo abi, ArrayRef<lamvil::ParamInfo> params)
   };
   while (!params.empty() && is_plain(params.back()))
     params = params.drop_back();
-  if (params.empty() && abi.result == lamvil::Extension::None && !abi.is_vararg && !abi.unsupported)
+  if (params.empty() && abi.result == lamvil::Extension::None && !abi.is_vararg && !abi.unsupported &&
+      !abi.preserves_none)
     return 0;
   abi.first_param = info.params.size(), abi.num_params = params.size();
   for (const lamvil::ParamInfo &p : params)
@@ -516,7 +518,9 @@ uint32_t Bridge::abiId(const CallBase &cb) {
   lamvil::ABIInfo abi;
   abi.is_vararg = cb.getFunctionType()->isVarArg();
   abi.result = getExtension([&](Attribute::AttrKind k) { return cb.hasRetAttr(k); });
-  if (cb.getCallingConv() != CallingConv::C || cb.isMustTailCall())
+  abi.preserves_none = cb.getCallingConv() == CallingConv::PreserveNone;
+  info.uses_preserve_none |= abi.preserves_none;
+  if (cb.getCallingConv() != CallingConv::C && !abi.preserves_none)
     abi.unsupported = "call kind";
   else if (hasUnsupportedParamAttr(cb.getAttributes(), cb.arg_size()))
     abi.unsupported = "call attribute";
@@ -538,7 +542,8 @@ uint32_t Bridge::abiId(const CallBase &cb) {
 
 // What the code generators cannot do for `f`, or null.
 static const char *unsupportedByCodeGen(const Function &f) {
-  if (f.getCallingConv() != CallingConv::C || f.hasGC() || f.hasPrefixData() || f.hasPrologueData())
+  if ((f.getCallingConv() != CallingConv::C && f.getCallingConv() != CallingConv::PreserveNone) || f.hasGC() ||
+      f.hasPrefixData() || f.hasPrologueData())
     return "function kind";
   if (hasUnsupportedParamAttr(f.getAttributes(), f.arg_size()))
     return "parameter attribute";
@@ -601,6 +606,7 @@ static const char *unsupportedByCodeGen(const Function &f) {
 uint32_t Bridge::abiId(const Function &f) {
   lamvil::ABIInfo abi;
   abi.is_vararg = f.isVarArg();
+  abi.preserves_none = f.getCallingConv() == CallingConv::PreserveNone;
   abi.result = getExtension([&](Attribute::AttrKind k) { return f.hasRetAttribute(k); });
   SmallVector<lamvil::ParamInfo, 8> params;
   for (const Argument &a : f.args()) {

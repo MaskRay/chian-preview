@@ -1,7 +1,6 @@
 // RUN: lamvil -fno-clang -std=c17 -fsyntax-only %s
 // RUN: not lamvil -fno-clang -std=c17 -fsyntax-only -DBEHIND %s 2>&1 | FileCheck %s --check-prefix=BEHIND
 // RUN: not lamvil -fno-clang -std=c17 -fsyntax-only -DPOINTER %s 2>&1 | FileCheck %s --check-prefix=POINTER
-// RUN: not lamvil -fno-clang -std=c17 -fsyntax-only -DCALL %s 2>&1 | FileCheck %s --check-prefix=CALL
 #define PN __attribute__((preserve_none))
 #define HAS_TYPE(E, T) _Static_assert(_Generic(E, T: 1, default: 0), "")
 
@@ -26,8 +25,4 @@ PN int plain(int);
 #ifdef POINTER
 // POINTER: error: incompatible function pointer types
 int (*p)(int) = f;
-#endif
-#ifdef CALL
-// CALL: error: {{.*}}attribute 'preserve_none' is not supported yet
-int g(void) { return f(1); }
 #endif

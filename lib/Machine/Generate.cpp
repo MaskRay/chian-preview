@@ -44,7 +44,7 @@ std::string MachineGenerator::schedule(MIFunction &f, const CFGInfo &cfg) const 
 
 // Gives every register value a register, weighing what it costs to use one of
 // those that the function has to keep.
-std::string MachineGenerator::allocate(MIFunction &f, const CFGInfo &cfg, bool verify) const {
+std::string MachineGenerator::allocate(const MFunction &in, MIFunction &f, const CFGInfo &cfg, bool verify) const {
   std::unique_ptr<TargetRegAlloc> before;
   std::optional<ValueFlowCheck> flow;
   if (verify) {
@@ -55,9 +55,13 @@ std::string MachineGenerator::allocate(MIFunction &f, const CFGInfo &cfg, bool v
   const SmallVector<PhysReg, 3> reserved = reservedIn(f);
   SmallVector<PhysReg, 18> registers;
   RegUnits callee_saved;
+  // A function that calls one of preserve_none saves all the same, so that using them costs nothing.
+  const bool saves_all = !in.preserve_none_calls.empty();
   for (PhysReg reg : traits.callee_saved) {
-    callee_saved |= getUnits(reg);
-    if (!is_contained(reserved, reg))
+    const bool is_kept = !in.preserves_none || reg == traits.frame_pointer;
+    if (is_kept)
+      callee_saved |= getUnits(reg);
+    if (is_kept && !is_contained(reserved, reg) && (!saves_all || reg == traits.frame_pointer))
       registers.push_back(reg);
   }
   addCallerValues(f, registers);
@@ -122,7 +126,7 @@ std::string MachineGenerator::generate(const MFunction &in, const FunctionInfo &
     return reason;
   if (is_wrong("scheduling"))
     return problem;
-  if (std::string reason = allocate(f, cfg, verify); !reason.empty())
+  if (std::string reason = allocate(in, f, cfg, verify); !reason.empty())
     return reason;
   return emit(in, f, cfg, info, out);
 }

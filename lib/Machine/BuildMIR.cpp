@@ -429,7 +429,9 @@ Operation &MIRBuilder::buildInstruction(const MInst &i, MOpcode opc) {
   append(op);
 
   if (is_call) {
-    op.props[clobbersField(name)].units = clobbersOf(i);
+    RegUnits &clobbers = op.props[clobbersField(name)].units = clobbersOf(i);
+    if (std::ranges::binary_search(in.preserve_none_calls, uint32_t(&i - in.insts.begin())))
+      clobbers |= traits.callee_saved;
     std::fill(std::begin(phys), std::end(phys), nullptr);
   }
   for (const OperandSpec &spec : name.specs) {

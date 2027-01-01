@@ -116,7 +116,7 @@ raw: STR(RAW) RAW
     __has_builtin(__builtin_char_memchr) || __has_builtin(__builtin_ia32_pause) || \
     __has_builtin(__builtin_neon_vld1_v)
 #error builtins
-#elif __has_attribute(__packed__) != 1 || !__has_attribute(NAMED) || !defined __x86_64__ || __STDC_VERSION__ != 201710L || undefined
+#elif __has_attribute(__packed__) != 1 || !__has_attribute(NAMED) || !__has_attribute(musttail) || !__has_attribute(preserve_none) || !defined __x86_64__ || __STDC_VERSION__ != 201710L || undefined
 #error predefined
 #elifndef STR
 #error

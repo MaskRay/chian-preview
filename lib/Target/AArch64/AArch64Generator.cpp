@@ -26,6 +26,7 @@ public:
                     .exception = A64::X0,
                     .selector = A64::X1,
                     .caller_saved = callerSaved(),
+                    .callee_saved = calleeSaved(),
                     .return_address_bytes = 0,
                     .move = MOpcode::MOVXrr,
                     .move32 = MOpcode::MOVWrr,
