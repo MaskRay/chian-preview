@@ -403,6 +403,11 @@ NodeId Expressions::literalOperatorOfNumber(const Cx &cx, const ExprTree &e, con
   // As a string, or as the arguments of a template.
   for (Decl *d : found)
     if (const QualType p = parameter_of(d); p && p->isPointer()) {
+      // [lex.ext]/3: a raw literal operator or a numeric literal operator template, but not both.
+      if (std::ranges::any_of(found, [&](const Decl *o) {
+            return o->kind == DeclKind::Template && u.overloading.signatureOf(*o) && as<Template>(o)->params[0].is_pack;
+          }))
+        return cx.fail(loc, "call to 'operator\"\"" + suffix + "' is ambiguous");
       const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t *>(digits.c_str()), digits.size() + 1);
       const NodeId s = u.nodes.stringNode(cx, bytes, u.types.charType().with(QualType::Const), loc);
       return u.operators.buildCall(cx, as<Function>(*d), NodeId::None, {&s, 1}, loc);
