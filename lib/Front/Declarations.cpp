@@ -1438,8 +1438,13 @@ Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
   Decl *made = nullptr;
   Cx cx;
   Class *owner = nullptr;
+  auto is_extern_c = [](const FunctionTree &f) {
+    return f.specifiers && f.specifiers->is_extern_c && !f.is_static && !f.is_overloadable && !f.is_templated;
+  };
+  bool has_conflict = false;
   for (Symbol *s = in.find(t.name); s; s = s->prev) {
     const FunctionTree *old = s->tree && s->tree->kind == later.kind ? patternOf(s->tree) : nullptr;
+    has_conflict |= old && is_extern_c(*old);
     // The friends of a class template are others for each instance.
     if (!old || s->is_templated > later.is_templated || (s->is_hidden && s->is_templated) || !mayBeSame(*old, t))
       continue;
@@ -1464,6 +1469,7 @@ Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
       if (!typed(f)) {
         // The error is not in the later one.
         u.loud.goOn();
+        has_conflict = false;
         continue;
       }
       if (isSame(f, g)) {
@@ -1490,6 +1496,11 @@ Symbol *Declarations::previous(const Scope &in, DeclTree &later) {
       return s;
     }
   }
+  // [dcl.link]/6: both are the same function.
+  const SourceLoc loc = u.tokens[t.base + t.extent.at].loc;
+  if (has_conflict && later.kind == DeclTreeKind::Function && in.kind == Scope::Namespace && is_extern_c(t) &&
+      !u.diags.sources.isSystem(loc))
+    u.loud.report(loc, "conflicting types for '" + std::string(t.name->name) + "'");
   return nullptr;
 }
 

@@ -285,3 +285,14 @@ struct Q1 { static int a; struct I { static int b; }; void f(); };
 struct Q2 : Q1 {};
 int Q2::a; // expected-error {{no member named 'a' in 'Q2'}}
 int Q2::I::b;
+// [dcl.link]/6: functions with C language linkage are not overloaded.
+extern "C" int c_overload(int);
+extern "C" int c_overload(int) noexcept(false);
+int c_overload(char);
+extern "C" int c_overload(long); // expected-error {{conflicting types for 'c_overload'}}
+extern "C" int c_overload(short) __attribute__((overloadable));
+extern "C" {
+static int internal(int);
+static int internal(long);
+struct WithFriend { friend int c_overload(WithFriend); }; // expected-error {{conflicting types for 'c_overload'}}
+}
