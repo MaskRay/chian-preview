@@ -820,11 +820,8 @@ void Mangler::templatePrefix(const Template &t) {
 void Mangler::templateName(const Decl *d) {
   const Template &t = as<Template>(*d);
   const Decl *scope = scopeOf(t);
-  if (t.dependent) {
-    // Written as in an expression.
-    out += "sr";
-    return dependentScope(t.dependent);
-  }
+  if (t.dependent)
+    return type(t.dependent);
   if (t.template_kind == Template::Param || !scope || isStd(scope))
     return templatePrefix(t);
   if (standardName(t) || substitute({&t, 0}))
@@ -1407,7 +1404,7 @@ void Mangler::encodedText(const EncodedText &e) {
   for (const EncodedPart &p : e.parts)
     if (p.arg.kind == TemplateArg::Tokens)
       expression(p.arg);
-    else if (p.arg.kind == TemplateArg::Template)
+    else if (p.arg.kind == TemplateArg::Template && as<Template>(p.arg.decl)->template_kind == Template::Concept)
       name(*p.arg.decl);
     else if (p.arg.kind == TemplateArg::Type && p.arg.type->kind == TypeKind::TemplateId &&
              as<Template>(p.arg.type->decl)->template_kind == Template::Concept)
