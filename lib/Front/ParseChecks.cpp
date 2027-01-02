@@ -648,7 +648,9 @@ bool Parser::isAmbiguous(std::span<Symbol *const> found) {
     Symbol &y = *targetOf(s);
     if (y.kind == SymbolKind::Using || y.kind == SymbolKind::Invalid)
       return false;
-    if (&x == &y || is_different)
+    // An enumerator of an unscoped enumeration has a symbol in the enumeration, which `using enum` names, and one
+    // around.
+    if (&x == &y || is_different || (x.kind == SymbolKind::Enumerator && x.tree == y.tree))
       continue;
     if (is_type(x) && is_type(y)) {
       const QualType a = knownType(*nameOf(x, t)), b = knownType(*nameOf(y, t));

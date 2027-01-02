@@ -298,3 +298,8 @@ static_assert(g<char>() == 9);
 namespace n { using using_enum_of_instance::x; }
 static_assert(n::x == 2);
 } // namespace using_enum_of_instance
+
+// One enumerator, found in two ways.
+namespace n200 { enum E { a }; inline namespace i { using enum E; } int x = a; }
+namespace n201 { enum E { a }; namespace i { using enum E; } namespace k { using n201::a; } namespace l { using namespace i; using namespace k; } int x = l::a; }
+namespace n202 { enum E { a }; namespace i { enum F { a }; } namespace k { using enum i::F; } using namespace k; int x = a; } // expected-error {{reference to 'a' is ambiguous}}
