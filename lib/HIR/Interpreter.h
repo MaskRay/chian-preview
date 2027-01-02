@@ -185,7 +185,8 @@ private:
   bool store(const Place &p, QualType type, const ConstantValue &v, SourceLoc loc);
   bool copyBytes(const Place &to, const Place &from, uint64_t size, SourceLoc loc);
   bool copyObject(const Place &to, const Place &from, QualType type, SourceLoc loc);
-  void activate(NodeId id, Place &p);
+  // Returns false if an assignment cannot begin the lifetime of a member.
+  bool activate(NodeId id, Place &p, bool is_assignment);
   // Before a value of the type is given to an object that has one, or a new object takes its place.
   bool modify(const Place &p, QualType type, SourceLoc loc);
   bool isConst(const Place &p, QualType type) const;

@@ -563,7 +563,7 @@ bool Interpreter::copyObject(const Place &to, const Place &from, QualType type, 
 }
 
 // After a value was given to the object that the expression names: the members of unions on the way to it are active.
-void Interpreter::activate(NodeId id, Place &p) {
+bool Interpreter::activate(NodeId id, Place &p, bool is_assignment) {
   p.is_inactive = false;
   int64_t at = p.offset;
   Node n = node(id);
@@ -571,18 +571,26 @@ void Interpreter::activate(NodeId id, Place &p) {
     const Record &r = *typeOf(n.a)->record;
     if (n.is(NodeKind::ToBase)) {
       if (r.bases[uint32_t(n.b)].is_virtual)
-        return;
+        return true;
       at -= int64_t(r.bases[uint32_t(n.b)].offset);
       continue;
     }
     const auto &field = as<Field>(*n.decl);
     at -= field.is_bit_field ? 0 : int64_t(field.offset);
-    if (r.is_union)
-      p.object->setActive(uint64_t(at), r, field);
+    if (!r.is_union)
+      continue;
+    // [class.union.general]/5: an assignment only begins the lifetime of a class if its default constructor is trivial.
+    const QualType type = elementOf(field.type);
+    const Field *const active = p.object->activeMember(uint64_t(at), r);
+    if (is_assignment && active && active != &field && type->isRecord() &&
+        !(type->record->trivial_members & bitOf(SpecialMember::DefaultConstructor)))
+      return fail(n.loc, "assignment to a member of a union that is not active");
+    p.object->setActive(uint64_t(at), r, field);
   }
   // The array can be a member of a union, too.
   if (n.is(NodeKind::Deref) && node(n.a).is(NodeKind::PointerAdd) && node(node(n.a).a).is(NodeKind::Decay))
     p.object->forgetActive(uint64_t(p.offset), 1);
+  return true;
 }
 
 bool hir::mayHaveObject(QualType whole, uint64_t at, const Record &r) {
@@ -766,6 +774,9 @@ ConstantObject *Interpreter::evaluateVariable(const Variable &v) {
     is_known = fail(v.loc, "an address of an object that does not stay");
   if (is_known && !hasValue(o, 0, v.type))
     is_known = failIfStrict(v.loc, "a part of the object has no value");
+  // A template argument lists all its unions, also those without an active member.
+  if (!v.active_members().empty())
+    o.active_members.clear();
   for (const ActiveMember &m : v.active_members()) {
     if (m.field)
       o.setActive(m.offset, *m.record, *m.field);
@@ -1464,7 +1475,7 @@ Interpreter::Flow Interpreter::statement(NodeId id) {
       return Flow::Normal;
     if (!partOfObject(n, part) || !initialize(part, n.b))
       return Flow::Fail;
-    activate(n.a, part);
+    activate(n.a, part, /*is_assignment=*/false);
     return Flow::Normal;
   }
   case NodeKind::SetVPtrs:

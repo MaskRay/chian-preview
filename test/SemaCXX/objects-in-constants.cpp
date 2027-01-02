@@ -335,3 +335,52 @@ constexpr int extended() {
 }
 static_assert(extended() == 10);
 } // namespace temporaries
+
+// [class.union.general]/5: an assignment to a member begins its lifetime if it is trivially constructible.
+namespace members_of_unions {
+struct Trivial {
+  int a, b;
+};
+struct Initialized {
+  int n = 1;
+};
+union U {
+  int i;
+  char c;
+  Trivial t;
+  Initialized s;
+  constexpr U() : i(1) {}
+};
+constexpr int assignTrivial() {
+  U u;
+  u.t.a = 2;
+  return u.t.a;
+}
+static_assert(assignTrivial() == 2);
+constexpr int assignPart() {
+  U u;
+  u.s.n = 2;
+  return u.s.n;
+}
+constexpr int u1 = assignPart(); // expected-error {{must be initialized by a constant expression}}
+constexpr int assignWhole() {
+  U u;
+  u.s = Initialized();
+  return u.s.n;
+}
+constexpr int u2 = assignWhole(); // expected-error {{must be initialized by a constant expression}}
+union V {
+  int i;
+  char c;
+};
+constexpr int first() { return V{}.i; }
+static_assert(first() == 0);
+union Second {
+  int i;
+  char c = 3;
+};
+static_assert(Second{}.c == 3 && Second().c == 3);
+constexpr int second(bool is_read) { return is_read ? V{}.c : 0; }
+static_assert(second(false) == 0);
+constexpr int u3 = second(true); // expected-error {{must be initialized by a constant expression}}
+} // namespace members_of_unions

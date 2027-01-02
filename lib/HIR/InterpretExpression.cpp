@@ -315,11 +315,10 @@ bool Interpreter::aggregate(NodeId id, Place &out) {
     return discard(n.a) && aggregate(n.b, out);
   case NodeKind::Assign: {
     Place from;
-    if (!aggregate(n.b, from) || !place(n.a, out) || !modify(out, n.type, n.loc) ||
-        !copyObject(out, from, n.type, n.loc))
-      return false;
-    activate(n.a, out);
-    return true;
+    // The copy forgets which members of unions in these bytes are active.
+    return aggregate(n.b, from) && place(n.a, out) && modify(out, n.type, n.loc) &&
+           activate(n.a, out, /*is_assignment=*/true) && copyObject(out, from, n.type, n.loc) &&
+           activate(n.a, out, /*is_assignment=*/false);
   }
   case NodeKind::Opaque: {
     ConstantValue v;
@@ -508,6 +507,13 @@ bool Interpreter::initializeList(const Place &to, const Node &n) {
     if (const QualType type = typeOf(init.value); !init.bit_field && isComplete(type) && !type->isVoid())
       if (const uint64_t at = uint64_t(to.offset) + init.offset; at < o.size)
         std::fill_n(o.is_set + at, std::min(copiedSize(type), o.size - at), 0);
+  // {} gives a value to the first member.
+  if (n.type->isRecord() && n.type->record->is_union && !uint32_t(n.c)) {
+    const Record &r = *n.type->record;
+    const auto first = std::ranges::find_if(r.fields, [](const Field *f) { return f->name || f->is_anonymous; });
+    if (first != r.fields.end())
+      o.setActive(uint64_t(to.offset), r, **first);
+  }
   const bool has_union = hasUnion(n.type);
   // The values of a union's only member can be several.
   const bool has_parts = n.type->isRecord() && n.type->record->is_union && uint32_t(n.c) != 1;
@@ -843,9 +849,8 @@ bool Interpreter::assign(const Node &n, Place *object, ConstantValue &out) {
   Place to;
   if (!scalar(n.b, out) || !place(n.a, to))
     return false;
-  if (!modify(to, n.type, n.loc) || !store(to, n.type, out, n.loc))
+  if (!modify(to, n.type, n.loc) || !store(to, n.type, out, n.loc) || !activate(n.a, to, /*is_assignment=*/true))
     return false;
-  activate(n.a, to);
   if (object)
     *object = to;
   return !to.bit_field || load(to, n.type.unqualified(), out, n.loc);
