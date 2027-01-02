@@ -46,6 +46,16 @@ NOINLINE long two(struct S *s, long i) {
 }
 
 static struct S *get(void) { return &s; }
+// The prefix 0x67 makes the registers of an address have 32 bits.
+// CHECK-LABEL: <low_registers>:
+// CHECK:       leal 0x4(%ecx,%ecx,2), %eax
+// CHECK:       movups (%r9d), %xmm1
+NOINLINE int low_registers(int x) {
+  int r;
+  asm("leal 4(%1,%1,2), %0; jmp 1f; movups (%%r9d), %%xmm1; 1:" : "=a"(r) : "c"(x));
+  return r;
+}
+
 #ifdef MAIN
 int main(void) {
   indexed(&s, 2);

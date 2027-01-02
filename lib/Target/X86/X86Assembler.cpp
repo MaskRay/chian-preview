@@ -241,17 +241,19 @@ Mem Assembler::address() {
   }
   if (at_registers()) {
     accept('(');
+    unsigned size = 0;
     auto address_register = [&](Reg &r) {
       skipSpace();
       if (peek() != '%')
         return;
       if (text.substr(at).starts_with("%rip"))
         r = RIP, at += 4;
-      else if (const AsmArgument reg = reference();
-               reg.kind != AsmArgument::Register || reg.size != 8 || isXMM(reg.reg))
+      else if (const AsmArgument reg = reference(); reg.kind != AsmArgument::Register ||
+                                                    (size ? reg.size != size : reg.size != 4 && reg.size != 8) ||
+                                                    isXMM(reg.reg))
         failHere("address");
       else
-        r = reg.reg;
+        r = reg.reg, size = reg.size;
       skipSpace();
     };
     address_register(mem.base);
@@ -262,6 +264,9 @@ Mem Assembler::address() {
     }
     if (!accept(')') || !std::has_single_bit(mem.scale) || mem.scale > 8 || mem.index == RSP || mem.index == RIP)
       failHere("address");
+    // leal (%ecx,%ecx,2), %eax
+    if (size == 4)
+      e.imm(0x67, 1);
     if (mem.base == RIP && (mem.reloc == Reloc::TPOFF32 || mem.index != NoReg))
       failHere("address");
     // A number is the distance itself.
