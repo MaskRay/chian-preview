@@ -176,7 +176,7 @@ void MachObjectWriter::addFunction(const Definition &d, const Func &f, FunctionC
 
 uint32_t MachObjectWriter::dataSection(const Definition &d) {
   const Linkage linkage = m.symbols[d.symbol].linkage;
-  const bool is_weak = linkage == Linkage::Weak, is_zero = !d.data && !d.num_relocs;
+  const bool is_weak = linkage == Linkage::Weak, is_zero = isBSS(d);
   if (!d.section.empty())
     return customSection(d.section, false);
   // The dynamic linker writes constants with addresses.
@@ -226,8 +226,8 @@ void MachObjectWriter::addVariable(const Definition &d) {
     return;
   }
   // The symbol is that of a descriptor, which refers to the initial value.
-  const uint32_t values = !d.data && !d.num_relocs ? getSection("__DATA", "__thread_bss", S_THREAD_LOCAL_ZEROFILL)
-                                                   : getSection("__DATA", "__thread_data", S_THREAD_LOCAL_REGULAR);
+  const uint32_t values = isBSS(d) ? getSection("__DATA", "__thread_bss", S_THREAD_LOCAL_ZEROFILL)
+                                   : getSection("__DATA", "__thread_data", S_THREAD_LOCAL_REGULAR);
   const uint32_t value = addLocal(nameOf(d.symbol) + "$tlv$init", values, addData(values, d));
   const uint32_t n = getSection("__DATA", "__thread_vars", S_THREAD_LOCAL_VARIABLES);
   Section &s = section(n);

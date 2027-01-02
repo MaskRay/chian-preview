@@ -13,6 +13,8 @@ namespace lamvil {
 struct ObjectOptions {
   // -ffunction-sections, -fdata-sections.
   bool function_sections = false, data_sections = false;
+  // -fno-zero-initialized-in-bss turns it off: variables of zeros have their bytes in the file.
+  bool zeros_in_bss = true;
   // -S. Only for ELF.
   bool is_text = false;
   // The linker may replace loads from the GOT: R_X86_64_GOTPCRELX and R_X86_64_REX_GOTPCRELX.
@@ -41,6 +43,8 @@ public:
 
 protected:
   ObjectWriter(ModuleInfo &m, const ObjectOptions &options) : m(m), options(options), debug(m) {}
+  // Whether the variable `d` has only zeros, which take no space in the file.
+  bool isBSS(const Definition &d) const { return options.zeros_in_bss && !d.data && !d.num_relocs; }
   // The symbol of a constant that the code generator made.
   uint32_t constantSymbol(const MConstant &c);
   // Appends what the personality function reads. `relocate`: the 4 bytes at `at` become the distance to a pointer to

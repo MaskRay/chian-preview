@@ -5,7 +5,7 @@
 namespace lamvil {
 std::unique_ptr<ObjectWriter> ObjectWriter::create(ModuleInfo &m, const ObjectOptions &options) {
   if (m.target.isMacOS())
-    return std::make_unique<MachObjectWriter>(m);
+    return std::make_unique<MachObjectWriter>(m, options);
   if (options.is_text)
     return std::make_unique<AsmWriter>(m, options);
   return std::make_unique<ElfObjectWriter>(m, options);

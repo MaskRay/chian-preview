@@ -255,6 +255,7 @@ static bool isIgnored(std::string_view arg) {
       "-fthreadsafe-statics",
       "-fno-threadsafe-statics",
       "-fzero-initialized-in-bss",
+      "-fno-zero-initialized-in-bss",
       "-mcx16",
       "-mno-cx16",
       "-mfxsr",

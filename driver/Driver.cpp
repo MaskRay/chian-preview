@@ -386,6 +386,8 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     backend.object.function_sections = arg == "-ffunction-sections";
   } else if (isOneOf(arg, {"-fdata-sections", "-fno-data-sections"})) {
     backend.object.data_sections = arg == "-fdata-sections";
+  } else if (isOneOf(arg, {"-fzero-initialized-in-bss", "-fno-zero-initialized-in-bss"})) {
+    backend.object.zeros_in_bss = arg == "-fzero-initialized-in-bss";
   } else if (arg.starts_with("-Wa,-mrelax-relocations=")) {
     backend.object.relaxes_got_loads = arg.ends_with("=yes");
   } else if (isOneOf(arg, {"-MD", "-MMD"})) {
@@ -682,6 +684,8 @@ int Driver::compile(size_t i, const std::string &object) {
     args.push_back("-function-sections");
   if (backend.object.data_sections)
     args.push_back("-data-sections");
+  if (!backend.object.zeros_in_bss)
+    args.push_back("-mllvm=-nozero-initialized-in-bss");
   if (!stats)
     return runProcess(args);
   std::string messages = temp.add("messages");

@@ -190,8 +190,8 @@ uint32_t ElfObjectWriter::dataSection(const Definition &d) {
   }
   std::string name;
   uint32_t entry_size = 0;
+  is_zero = isBSS(d) && (is_tls || !d.is_constant);
   if (is_tls) {
-    is_zero = !d.data && !d.num_relocs;
     name = is_zero ? ".tbss" : ".tdata";
   } else if (is_zero) {
     name = ".bss";
