@@ -2,12 +2,16 @@
 // RUN: clang -w %s -o %t.ref -lm
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 -lm && lamvil -w -fno-clang -verify -O2 %s -o %t.O2 -lm
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
+// RUN: lamvil -fno-clang -fsyntax-only -Werror=return-type %s
 #include <stdio.h>
 static int sw(int x) { switch (x) { case 1: return 10; case 2: case 3: x += 5; break; case 10 ... 20: return 77; case 1000 ... 9000: return 88; default: x = -1; } return x; }
 static int duff(int n) { int c = 0; switch (n % 4) { case 0: do { c++; case 3: c++; case 2: c++; case 1: c++; } while ((n -= 4) > 0); } return c; }
 static int gt(int n) { int i = 0; again: if (i < n) { i += 2; goto again; } return i; }
 static int cg(int n) { static void *t[] = {&&a, &&b, &&c}; int r = 0; goto *t[n % 3]; a: r += 1; b: r += 10; c: r += 100; return r; }
 static int nest(void) { int s = 0; for (int i = 0; i < 10; i++) { if (i == 3) continue; for (int j = 0;; j++) { if (j > i) break; if (j == 5) goto out; s += j; } } out: return s; }
+// The ways through a body follow the value of a const variable, as in scoped_guard() of Linux.
+static const _Bool conditional = 0;
+static int guarded(int (*p)(void)) { for (; p() || !conditional; ({ goto done; })) if (0) { done: break; } else return 1; }
 // Computed goto beside a cleanup, and out of the scope of a variable array.
 static void gone(int *p) { printf("gone %d\n", *p); }
 static int beside(int n) { int o __attribute__((cleanup(gone))) = n; static void *t[] = {&&a, &&b}; goto *t[n % 2]; a: o += 10; b: o += 100; return o; }

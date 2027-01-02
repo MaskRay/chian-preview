@@ -120,6 +120,9 @@ int b7a(int k) { switch (k) { case 1: use(1); [[__fallthrough__]]; case 2: use(2
 int b7b(int k) { switch (k) { case 1: if (k > 0) { [[fallthrough]]; } else { return 1; } case 2: return 2; } return 0; }
 // The jump in the step of a "for" is never made if the step is never reached, as in scoped_cond_guard() of Linux.
 int b7c(int k) { for (;; ({ goto done; })) if (!k) { return -1; done: break; } else return k; }
+// One operand of "&&" or "||" can decide a condition.
+int b7e(int k) { if (k && false) return k; else return 1; }
+int b7f(int k) { while (cond() || true) return k; }
 int b7d(int k) { if (k > 5) goto other; switch (k) { case 1: return 1; other: case 2: k++; label: again: case 3: return k; } return 0; }
 int b8() { int x; throw x; } // expected-error {{variable 'x' is uninitialized when used here}}
 int b9() { int x; new int(x); return 0; } // expected-error {{variable 'x' is uninitialized when used here}}

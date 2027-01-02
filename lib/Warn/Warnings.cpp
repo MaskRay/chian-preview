@@ -64,6 +64,7 @@ class Walker {
       end();
   }
   std::optional<bool> condition(NodeId id);
+  std::optional<bool> logical(const Node &n);
   const Decl *jumpOf(NodeId step) const;
   void loop(NodeId condition, NodeId step, NodeId inner, bool is_do);
   void switchOn(const Node &n);
@@ -128,16 +129,9 @@ void Walker::expression(NodeId id) {
     object(n.a, true);
     return object(n.a, false);
   case NodeKind::LogicalAnd:
-  case NodeKind::LogicalOr: {
-    std::optional<bool> first = condition(n.a);
-    const bool is_left_enough = n.is(NodeKind::LogicalOr), was_live = is_live;
-    if (first == is_left_enough)
-      is_live = false;
-    expression(n.b);
-    if (first != !is_left_enough)
-      is_live = was_live;
+  case NodeKind::LogicalOr:
+    logical(n);
     return;
-  }
   case NodeKind::Conditional:
   case NodeKind::ConditionalOrValue: {
     std::optional<bool> c = condition(n.a);
@@ -196,8 +190,25 @@ void Walker::expression(NodeId id) {
 }
 
 std::optional<bool> Walker::condition(NodeId id) {
+  const Node &n = body[id];
+  if (n.is(NodeKind::LogicalAnd) || n.is(NodeKind::LogicalOr))
+    return logical(n);
   expression(id);
-  return body[id].is(NodeKind::IntConst) ? body[id].int_value != 0 : Evaluator(body).asCondition(id);
+  return n.is(NodeKind::IntConst) ? n.int_value != 0 : Evaluator(body, /*reads_const=*/true).asCondition(id);
+}
+
+// Returns the value of "&&" or "||" if it is known. One operand can decide it: "p() || true".
+std::optional<bool> Walker::logical(const Node &n) {
+  const std::optional<bool> left = condition(n.a);
+  const bool decisive = n.is(NodeKind::LogicalOr), was_live = is_live;
+  if (left == decisive)
+    is_live = false;
+  const std::optional<bool> right = condition(n.b);
+  if (left != !decisive)
+    is_live = was_live;
+  if (left == decisive || right == decisive)
+    return decisive;
+  return left && right ? std::optional(!decisive) : std::nullopt;
 }
 
 // The label that `step` only jumps to, as "({ goto l; })" does, or null.
