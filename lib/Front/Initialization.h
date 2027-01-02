@@ -132,6 +132,8 @@ struct Overloading : Part {
   // The operands of the call that an assignment is.
   void evaluateFromRight(const Cx &cx, NodeId e);
   void countAsMembers(const Cx &cx, std::span<Candidate> candidates, NodeId object, const Record *derived);
+  bool checkSubobject(const Cx &cx, const Record &c, const Record *owner, std::span<Decl *const> found,
+                      const std::string &name, SourceLoc loc);
   const Record *collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args, bool is_member_only,
                                  SmallVector<Decl *> &members, SmallVector<Decl *> &others);
   // None if the operator is a builtin one, after converting the operands to its types.

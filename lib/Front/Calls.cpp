@@ -319,8 +319,12 @@ NodeId Operators::callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &ar
   const QualType type = cx.typeOf(callee);
   if (type->isRecord()) {
     SmallVector<Decl *> found;
+    const std::string name = "operator()";
+    Class *owner = nullptr;
     if (!u.nodes.requireComplete(cx, type, loc) ||
-        (!u.lookup.findMembers(cx, classOf(*type->record), u.lookup.special("operator()"), found, loc) && cx.failed()))
+        (!u.lookup.findMembers(cx, classOf(*type->record), u.lookup.special(name), found, loc, &owner) &&
+         cx.failed()) ||
+        !u.overloading.checkSubobject(cx, *type->record, owner, found, name, loc))
       return Bad;
     SmallVector<Candidate> candidates;
     SmallVector<Decl *> visible;

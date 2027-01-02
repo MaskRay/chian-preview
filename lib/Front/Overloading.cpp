@@ -2235,6 +2235,25 @@ bool Overloading::isAssignment(Tok op) {
   }
 }
 
+// Returns false after an error: `found`, the operators `name` of the base `owner`, are not all static, and `c` has
+// several subobjects of that base.
+bool Overloading::checkSubobject(const Cx &cx, const Record &c, const Record *owner, std::span<Decl *const> found,
+                                 const std::string &name, SourceLoc loc) {
+  SmallVector<uint32_t> path;
+  if (!owner || owner == &c ||
+      std::ranges::all_of(found,
+                          [](Decl *d) {
+                            const auto *f =
+                                targetOf(d)->kind == DeclKind::Function ? as<Function>(targetOf(d)) : nullptr;
+                            return f && f->is_static_member && !f->hasExplicitObject();
+                          }) ||
+      findBasePath(c, *owner, path) < 2)
+    return true;
+  cx.fail(loc, "non-static member '" + name + "' found in multiple base-class subobjects of type '" +
+                   u.print(owner->type) + "'");
+  return false;
+}
+
 // Returns the class with using-declarations for some of the members, or null.
 const Record *Overloading::collectOperators(const Cx &cx, Tok op, NodeId object, std::span<const NodeId> args,
                                             bool is_member_only, SmallVector<Decl *> &members,
@@ -2252,16 +2271,8 @@ const Record *Overloading::collectOperators(const Cx &cx, Tok op, NodeId object,
     // [over.match.oper]/3: a complete class or one that is being defined.
     if ((u.decls.complete(c) || c.is_being_defined) &&
         u.lookup.findMembers(cx, c, name, found, cx.locOf(object), &owner)) {
-      SmallVector<uint32_t> path;
-      const bool is_static = std::ranges::all_of(found, [](Decl *d) {
-        const auto *f = targetOf(d)->kind == DeclKind::Function ? as<Function>(targetOf(d)) : nullptr;
-        return f && f->is_static_member && !f->hasExplicitObject();
-      });
-      if (owner && owner != &c && !is_static && findBasePath(c, *owner, path) > 1) {
-        cx.fail(cx.locOf(object), "non-static member '" + text + "' found in multiple base-class subobjects of type '" +
-                                      u.print(owner->type) + "'");
+      if (!checkSubobject(cx, c, owner, found, text, cx.locOf(object)))
         return nullptr;
-      }
       collectOverloads(found, members);
     }
     for (const Decl *d : found)

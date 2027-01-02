@@ -73,3 +73,18 @@ struct B : A {
 };
 struct C : A { void f(this C &, long); operator long(this C &); };
 } // namespace overriders
+
+// The object of a call needs no conversion to the base that it has twice, but the lookup of the operator is ambiguous.
+namespace call_of_repeated_base {
+struct A { int operator()(this auto &&) { return 1; } };
+struct S { static int operator()() { return 1; } };
+struct B : A, S { using A::operator(); };
+struct C1 : A {};
+struct C2 : A {};
+struct D : C1, C2 {};
+struct E1 : S {};
+struct E2 : S {};
+struct F : E1, E2 {};
+int i = D()(); // expected-error {{non-static member 'operator()' found in multiple base-class subobjects of type}}
+int j = F()() + B()();
+} // namespace call_of_repeated_base
