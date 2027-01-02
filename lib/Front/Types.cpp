@@ -616,7 +616,7 @@ bool Types::parameters(const Cx &cx, const FunctionTypeTree &f, Frame &frame, bo
       return false;
     SmallVector<Decl *> elements;
     // A<T, S>... where only T has elements already: S has as many. The name of a function would say so.
-    if (shape.is_open && shape.has_known && (frame.function || !shape.expansions.empty()))
+    if (shape.is_open && shape.has_known && !shape.expansions.empty())
       return cx.unsupported(loc, "expansion of a pack with elements and one without"), false;
     shape.is_open &= !shape.has_known;
     if (shape.is_open)

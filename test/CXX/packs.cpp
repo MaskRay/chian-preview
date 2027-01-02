@@ -200,6 +200,16 @@ template <class T> struct EnableIf<true, T> { using type = T; };
 template <int I, typename EnableIf<I == 0, int>::type...> int selected() { return 1; }
 template <int I, typename EnableIf<I != 0, int>::type...> int selected() { return 2; }
 
+// The known pack of the class is empty, so the expansion is, whatever U is deduced as. Only constants call the members,
+// as clang has no mangled name for them but _SUBSTPACK_.
+template <class T, class U> struct Pair {};
+template <class... T> struct Tuple {
+  int i;
+  template <class... U> constexpr Tuple(const Pair<T, U> &...x) : i(2 + sizeof...(x)) {}
+  template <class... U> static constexpr int count(int, Pair<T, U>...) { return sizeof...(U); }
+};
+static_assert(Tuple<>().i == 2 && Tuple<>(Tuple<>()).i == 2 && Tuple<>::count(1) == 0);
+
 int main() {
   printf("kinds %d %d\n", kinds<Kind::A, Kind::B>(Indices<0, 1, 2>()), all_kinds<Kind::B, Kind::B>());
   printf("values %d %d\n", count_values<void>(), count_values<int, 1, 2>());
