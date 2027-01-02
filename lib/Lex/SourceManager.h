@@ -109,6 +109,8 @@ public:
   SourceText *open(const std::string &path);
   // open() for a directory in which many names are looked up.
   SourceText *addText(std::string name, std::string_view text);
+  // open() returns `text` for `path`, which need not exist, and for other paths of the same file.
+  void remap(const std::string &path, std::string_view text);
   // Returns the location of its first character.
   SourceLoc enter(SourceText *file, SourceLoc included_at);
   // `file` stays as it is if that is empty.

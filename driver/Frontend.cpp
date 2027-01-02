@@ -1100,6 +1100,24 @@ static void addWarnings(FrontendResult &result, std::vector<hir::Warning> warnin
   }
 }
 
+// Returns null if there is no such file, which is then in `result`, or no contents for a remapped one.
+static SourceText *openSource(SourceManager &sources, const std::string &source, const FrontendOptions &options,
+                              FrontendResult &result) {
+  auto open = [&](const std::string &path) {
+    SourceText *const file = sources.open(path);
+    if (!file)
+      result = {true, "", "cannot read '" + path + "'\n", 0};
+    return file;
+  };
+  for (const auto &[from, to] : options.remapped_files) {
+    const SourceText *const file = open(to);
+    if (!file)
+      return nullptr;
+    sources.remap(from, {file->begin, size_t(file->end - file->begin)});
+  }
+  return open(source);
+}
+
 constexpr std::string_view cursor_name = "__lamvil_cursor";
 
 // The text with `cursor_name` in place of the identifier at `at`, a FILE:LINE:COLUMN of `source`, or an empty one.
@@ -1146,9 +1164,10 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   diags.keeps_going = options.parser.has_references;
   Preprocessor pp(options.preprocessor, diags, sources, parser_arena);
   hir::addBuiltins(pp.identifiers, options.preprocessor.lang);
-  SourceText *file = sources.open(source);
+  FrontendResult result;
+  SourceText *file = openSource(sources, source, options, result);
   if (!file)
-    return {true, "", "cannot read '" + source + "'\n", 0};
+    return result;
   std::string_view prefix;
   if (!options.completion_at.empty()) {
     const std::string text =
@@ -1226,7 +1245,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   if (!has_failed && lowering.unsupported.empty())
     lowering.finish(unit);
   end_phase("parser and lowering");
-  FrontendResult result = resultOf(diags);
+  result = resultOf(diags);
   // An index is complete without the code.
   if (!has_failed && !options.parser.has_references)
     result.unsupported = lowering.unsupported;
@@ -1256,11 +1275,12 @@ FrontendResult preprocess(const std::string &source, const std::string &output, 
   Preprocessor pp(options.preprocessor, diags, sources, arena);
   hir::addBuiltins(pp.identifiers, options.preprocessor.lang);
   pp.keep_pragmas = has_output;
-  SourceText *file = sources.open(source);
+  FrontendResult result;
+  SourceText *file = openSource(sources, source, options, result);
   if (!file)
-    return {true, "", "cannot read '" + source + "'\n", 0};
+    return result;
   pp.run(file);
-  FrontendResult result = resultOf(diags);
+  result = resultOf(diags);
   result.num_tokens = pp.tokens.size();
   if (diags.has_failed || !has_output)
     return result;

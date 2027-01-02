@@ -100,9 +100,15 @@ SourceText *SourceManager::addText(std::string name, std::string_view s) {
   return &files.back();
 }
 
+void SourceManager::remap(const std::string &path, std::string_view text) {
+  SourceText *const file = files_by_path[path] = addText(path, text);
+  if (struct stat st; !stat(path.c_str(), &st))
+    files_by_inode[{st.st_dev, st.st_ino}] = file;
+}
+
 SourceLoc SourceManager::enter(SourceText *file, SourceLoc included_at) {
   SourceLoc begin = next;
-  entries.push_back({begin, file, included_at, {}});
+  entries.push_back({begin, file, included_at, {}, {}});
   next += file->end - file->begin + 1;
   return begin;
 }

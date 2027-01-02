@@ -89,6 +89,7 @@ class Driver {
   bool only_prints = false;
   // FILE:LINE:COLUMN
   std::string completion_at;
+  std::vector<std::pair<std::string, std::string>> remapped_files;
   bool skips_unused = false, prints_references = false, prints_system_references = false, lazy_declarations = true;
   std::string known_headers;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
@@ -341,6 +342,10 @@ bool Driver::parseOwnOption(std::string_view arg) {
     prints_system_references |= arg.ends_with("=all");
   } else if (arg.starts_with("-code-completion-at=")) {
     completion_at = arg.substr(strlen("-code-completion-at="));
+  } else if (arg.starts_with("-remap-file=") && arg.find(';') != arg.npos) {
+    const std::string_view files = arg.substr(strlen("-remap-file="));
+    remapped_files.emplace_back(files.substr(0, files.find(';')), files.substr(files.find(';') + 1));
+    no_clang = true;
   } else if (arg == "-fno-lazy-declarations") {
     lazy_declarations = false;
   } else if (arg == "-emit-llvm") {
@@ -586,6 +591,7 @@ int Driver::compileSource(size_t n, const std::string &object) {
   options.parser.has_references = prints_references;
   options.prints_system_references = prints_system_references;
   options.completion_at = completion_at;
+  options.remapped_files = remapped_files;
   // What nothing uses in a system header is only read, and so indexed, without lazy declarations.
   options.parser.lazy_declarations = lazy_declarations && !prints_system_references;
   // Without the check of what is not used no header is checked.
@@ -741,6 +747,7 @@ void Driver::reportFallbacks(const std::string &source, const std::string &messa
 
 int Driver::preprocess() {
   lamvil::FrontendOptions options(std::span{clang_args}.subspan(1), sources[0], target, !no_clang);
+  options.remapped_files = remapped_files;
   setDefaultDeps(options, outputOf(0, ".o"));
   if (verbose && options.unsupported.empty()) {
     printOwnCommand(0, output, options);

@@ -48,6 +48,8 @@ struct FrontendOptions {
   bool has_debug_info = false;
   // -code-completion-at=FILE:LINE:COLUMN, the numbers from 1.
   std::string completion_at;
+  // -remap-file=FROM;TO: FROM has the contents of TO.
+  std::vector<std::pair<std::string, std::string>> remapped_files;
   // -print-references=all.
   bool prints_system_references = false;
   // How many errors are shown; 0: all, the default for an index.
