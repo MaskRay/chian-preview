@@ -218,3 +218,12 @@ auto q = &D::f; // expected-error {{non-static member 'f' found in multiple base
 bool n = noexcept(D::i); // expected-error {{non-static member 'i' found in multiple base-class subobjects of type}}
 int valid = sizeof(&D::s) + sizeof(&E::i) + sizeof(&D::B::i) + sizeof(D::A::i);
 } // namespace names_without_objects
+// A static function beside the other makes the lookup ambiguous, too.
+namespace with_static {
+struct A { int f(); static int f(int); static int s(); };
+struct B1 : A {}; struct B2 : A {};
+struct C : B1, B2 {};
+struct D : B1, B2 { using B1::f; };
+int c = C().f(1); // expected-error {{non-static member 'f' found in multiple base-class subobjects of type}}
+int d = D().f(1) + C().s() + C().B1::f();
+}

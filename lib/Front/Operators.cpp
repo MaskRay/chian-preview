@@ -930,11 +930,12 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
   auto has_named = [&](const Record &own) {
     return !is_qualified || !o.naming || &own == o.naming || isDerivedFrom(own, *o.naming);
   };
-  // Returns false after an error: &D::x and sizeof(D::x), where D has more than one base with the member x.
-  auto check_subobject = [&](const Decl &member) {
+  // Returns false after an error: &D::x, sizeof(D::x) and d.f(), where D, the class `in`, has more than one base with
+  // the member.
+  auto check_subobject = [&](const Decl &member, const Record *in) {
     SmallVector<uint32_t> path;
-    const Record *const owner = is_qualified && o.naming && d == target ? namedOwnerOf(member) : nullptr;
-    if (!owner || owner == o.naming || findBasePath(*o.naming, *owner, path) < 2)
+    const Record *const owner = in && d == target ? namedOwnerOf(member) : nullptr;
+    if (!owner || owner == in || findBasePath(*in, *owner, path) < 2)
       return true;
     cx.fail(loc, "non-static member '" + nameOf(member) + "' found in multiple base-class subobjects of type '" +
                      u.print(owner->type) + "'");
@@ -976,7 +977,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     };
     if (has_object)
       return access(object);
-    if (is_member_address && !check_subobject(f))
+    if (is_member_address && !check_subobject(f, o.naming))
       return Bad;
     if (is_member_address)
       return f.is_bit_field ? cx.fail(loc, "address of bit-field requested") : memberConstant(cx, f, loc);
@@ -989,7 +990,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
       return is_qualified && o.naming && own != o.naming && !checkBaseAccess(cx, *own, *o.naming, loc)
                  ? Bad
                  : access(u.classes.thisObject(cx, loc));
-    if (!check_subobject(f))
+    if (!check_subobject(f, is_qualified ? o.naming : nullptr))
       return Bad;
     if (cx.is_unevaluated) {
       // sizeof(S::x)
@@ -1043,11 +1044,13 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
                                                        : u.classes.thisObject(cx, loc),
                           *target);
         flags |= ImplicitObject;
-      } else if (num_static != ptrdiff_t(o.decls.size()) && !check_subobject(*target)) {
+      } else if (num_static != ptrdiff_t(o.decls.size()) &&
+                 !check_subobject(*target, is_qualified ? o.naming : nullptr)) {
         return Bad;
       }
     }
-    if (object == Bad)
+    if (object == Bad ||
+        (object != NodeId::None && num_static != ptrdiff_t(o.decls.size()) && !check_subobject(*target, naming)))
       return Bad;
     Overloads named = o;
     if (!named.naming)

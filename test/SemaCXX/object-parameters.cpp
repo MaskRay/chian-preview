@@ -52,3 +52,12 @@ struct Templates {
   template <class T> int d(T);
   void d(this auto &, int);
 };
+namespace two_bases {
+struct A { int f(this const auto &); };
+struct B1 : A {}; struct B2 : A {};
+struct C : B1, B2 {};
+int a = C().f(); // expected-error {{non-static member 'f' found in multiple base-class subobjects of type}}
+int b = C().B1::f();
+template <class T> concept HasF = requires (T t) { t.f(); };
+static_assert(!HasF<C> && HasF<B1>);
+}
