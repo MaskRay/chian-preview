@@ -632,12 +632,17 @@ double Allocator::laterReloads(RegAllocState &s, Value *v, Operation &op) {
     return 0.0;
   ArrayRef<EntryReloads> entries = entryReloads(v);
   auto entry = [&](const Block &b) { return lookupReloads(entries, b); };
+  FutureReloads of_arguments;
+  for (const PassedOn &p : passed_on.lookup(v))
+    if (p.edge->source == &s.b)
+      of_arguments += argumentReloads(p);
   ArrayRef<unsigned> calls = calls_of[s.b.number];
   if (calls.empty() || calls.back() < unsigned(position))
-    return successorReloads(s.b, entry).in_register;
+    return (successorReloads(s.b, entry) += of_arguments).in_register;
   ArrayRef<Read> all = reads.lookup(v);
   auto is_before = [&](const Read &r) { return postorder_of[r.b->number] < postorder_of[s.b.number]; };
-  return reloadsBehindCalls(s.b, readsIn(s.b, partition_point(all, is_before), all.end()), position, entry);
+  return reloadsBehindCalls(s.b, readsIn(s.b, partition_point(all, is_before), all.end()), position, of_arguments,
+                            entry);
 }
 
 // Those from first on that are in b.
@@ -649,9 +654,11 @@ ArrayRef<Allocator::Read> Allocator::readsIn(const Block &b, const Read *first, 
 }
 
 // What the reloads of a value cost behind the calls of b at position or later, of which there is at least one, and from
-// there on. `reads_in_b`: those of the value. `entry`: what they cost from the entry of a block on.
+// there on. `reads_in_b`: those of the value. `of_arguments`: what those of the arguments cost that b passes it to.
+// `entry`: what they cost from the entry of a block on.
 template <class Entry>
-double Allocator::reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsigned position, Entry entry) {
+double Allocator::reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsigned position, FutureReloads of_arguments,
+                                     Entry entry) {
   ArrayRef<unsigned> calls = calls_of[b.number];
   double total = 0.0;
   // An operand of the next call is read in front of it.
@@ -663,29 +670,38 @@ double Allocator::reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsign
         cost += r.reload_cost;
     total += std::min(cost, 1.0) * weight(b);
     if (is_last)
-      total += successorReloads(b, entry).at(cost != 0.0);
+      total += (successorReloads(b, entry) += of_arguments).at(cost != 0.0);
   }
   return total;
 }
 
-// What the reloads behind b cost, by where the value is at the end of b.
-template <class Entry> Allocator::FutureReloads Allocator::successorReloads(Block &b, Entry entry) {
+ArrayRef<Allocator::EdgeShare> Allocator::sharesOf(const Block &b) const {
+  const unsigned i = postorder_of[b.number];
+  return {shares.begin() + first_share[i], first_share[i + 1] - first_share[i]};
+}
+
+// What the reloads of a value cost behind b where it is live into, by where the value is at the end of b.
+template <class Entry> Allocator::FutureReloads Allocator::successorReloads(const Block &b, Entry entry) {
   FutureReloads result;
-  const double source_weight = weight(b);
-  ArrayRef<double> edge_probabilities = probabilities.get(b);
-  for (unsigned i = 0, e = b.outs.size(); i != e; ++i) {
-    const Block &dest = *b.outs[i]->dest;
-    FutureReloads behind = entry(dest);
-    if (behind.in_memory == 0 && behind.in_register == 0)
-      continue;
-    double dest_weight = weight(dest);
-    if (dest_weight <= 0)
-      continue;
-    double ratio = source_weight * edge_probabilities[i] / dest_weight;
-    result.in_memory += behind.in_memory * ratio;
-    result.in_register += behind.in_register * ratio;
+  for (const auto &[edge, share] : sharesOf(b)) {
+    const FutureReloads behind = entry(*edge->dest);
+    result.in_memory += behind.in_memory * share;
+    result.in_register += behind.in_register * share;
   }
   return result;
+}
+
+// What the reloads of the argument behind the edge cost. The argument is where the value is that is passed to it, as
+// they can share a slot.
+Allocator::FutureReloads Allocator::argumentReloads(const PassedOn &p) {
+  auto it = entry_reloads.find(p.argument);
+  if (it == entry_reloads.end())
+    return {};
+  FutureReloads result = lookupReloads(it->second, *p.edge->dest);
+  for (const auto &[edge, share] : sharesOf(*p.edge->source))
+    if (edge == p.edge)
+      return {result.in_memory * share, result.in_register * share};
+  return {};
 }
 
 Allocator::FutureReloads Allocator::lookupReloads(ArrayRef<EntryReloads> entries, const Block &b) const {
@@ -694,19 +710,29 @@ Allocator::FutureReloads Allocator::lookupReloads(ArrayRef<EntryReloads> entries
   return it != entries.end() && it->postorder == at ? it->reloads : FutureReloads();
 }
 
-// What the reloads of v cost from the entry of each block on that it is live into. Edges read it in its slot.
-ArrayRef<Allocator::EntryReloads> Allocator::entryReloads(Value *v) {
-  auto [it, fresh] = entry_reloads.try_emplace(v);
-  OwnedVec<EntryReloads> &entries = it->second;
-  if (!fresh)
-    return entries;
+// What the reloads of v cost from the entry of each block on that it is live into, or whose argument it is. `depth`:
+// how many arguments v has been passed on to. An argument that is passed on to itself has no cost in the next round.
+ArrayRef<Allocator::EntryReloads> Allocator::entryReloads(Value *v, unsigned depth) {
+  constexpr unsigned max_depth = 8;
+  if (auto [it, fresh] = entry_reloads.try_emplace(v); !fresh)
+    return it->second;
+  ArrayRef<PassedOn> passed = passed_on.lookup(v);
+  if (depth != max_depth)
+    for (const PassedOn &p : passed)
+      entryReloads(p.argument, depth + 1);
+  for (const PassedOn &p : passed)
+    reloads_of_arguments[p.edge->source->number] += argumentReloads(p);
+  OwnedVec<EntryReloads> &entries = entry_reloads[v];
   bool is_cyclic = false;
-  live->forEachLiveIn(*v, [&](unsigned number) {
+  auto add = [&](unsigned number) {
     if (postorder_of[number] == ~0u)
       return;
     entries.push({postorder_of[number], {}});
     is_cyclic |= is_reentered[number];
-  });
+  };
+  live->forEachLiveIn(*v, add);
+  if (!v->getDefiningOperation())
+    add(v->getBlock()->number);
   sort(entries, [](const EntryReloads &l, const EntryReloads &r) { return l.postorder < r.postorder; });
   ArrayRef<Read> all = reads.lookup(v);
   auto entry = [&](const Block &b) { return reloads_of_block[b.number]; };
@@ -722,6 +748,7 @@ ArrayRef<Allocator::EntryReloads> Allocator::entryReloads(Value *v) {
         ++next;
       ArrayRef<Read> reads_in_b = readsIn(b, next, all.end());
       ArrayRef<unsigned> calls = calls_of[b.number];
+      const FutureReloads of_arguments = reloads_of_arguments[b.number];
       double cost = 0.0;
       for (const Read &r : reads_in_b)
         if (calls.empty() || r.position <= calls.front())
@@ -729,9 +756,9 @@ ArrayRef<Allocator::EntryReloads> Allocator::entryReloads(Value *v) {
       cost = std::min(cost, 1.0) * weight(b);
       FutureReloads fresh;
       if (!calls.empty())
-        fresh.in_memory = fresh.in_register = reloadsBehindCalls(b, reads_in_b, 0, entry);
+        fresh.in_memory = fresh.in_register = reloadsBehindCalls(b, reads_in_b, 0, of_arguments, entry);
       else
-        fresh = successorReloads(b, entry), fresh.in_memory = fresh.at(cost != 0.0);
+        fresh = successorReloads(b, entry) += of_arguments, fresh.in_memory = fresh.at(cost != 0.0);
       fresh.in_memory += cost;
       FutureReloads &old = reloads_of_block[b.number];
       changed |= fresh.in_memory - old.in_memory > 1e-2 * fresh.in_memory ||
@@ -743,6 +770,8 @@ ArrayRef<Allocator::EntryReloads> Allocator::entryReloads(Value *v) {
   }
   for (EntryReloads &e : entries)
     e.reloads = std::exchange(reloads_of_block[postorder[e.postorder]->number], FutureReloads());
+  for (const PassedOn &p : passed)
+    reloads_of_arguments[p.edge->source->number] = {};
   return entries;
 }
 
@@ -777,8 +806,10 @@ void Allocator::findCalls() {
   for (unsigned i = 0, e = postorder.size(); i != e; ++i)
     postorder_of[postorder[i]->number] = i;
   reloads_of_block.assign(f.getNumBlockNumbers(), FutureReloads());
+  reloads_of_arguments.assign(f.getNumBlockNumbers(), FutureReloads());
   reads.reset(f.getNumValueIds());
-  for (Block *b : postorder)
+  passed_on.reset(f.getNumValueIds());
+  for (Block *b : postorder) {
     for (unsigned i = 0, e = b->operations.size(); i != e; ++i) {
       Operation *op = b->operations[i];
       for (Operand *o : op->operands) {
@@ -791,6 +822,25 @@ void Allocator::findCalls() {
         reads[o->get()].push_back({b, i, needs_register ? 1.0 : 0.5});
       }
     }
+    first_share.push(shares.size());
+    ArrayRef<double> edge_probabilities = probabilities.get(*b);
+    for (unsigned i = 0, e = b->outs.size(); i != e; ++i) {
+      const BlockEdge *const edge = b->outs[i];
+      const double dest_weight = weight(*edge->dest);
+      shares.push({edge, dest_weight > 0 ? weight(*b) * edge_probabilities[i] / dest_weight : 0.0});
+      for (Operand *o : edge->operands) {
+        Value *argument = edge->dest->arguments[o->number];
+        if (!o->get()->type.isRegister())
+          continue;
+        // The result of the function, for example.
+        if (argument->type.kind == Constraint::FixedReg)
+          reads[o->get()].push_back({b, unsigned(b->operations.size()), 0.5});
+        else if (argument->type.isRegister())
+          passed_on[o->get()].push_back({edge, argument});
+      }
+    }
+  }
+  first_share.push(shares.size());
   is_reentered.assign(f.getNumBlockNumbers(), false);
   for (Block *b : postorder)
     for (BlockEdge *edge : b->outs)

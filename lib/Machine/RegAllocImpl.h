@@ -259,6 +259,12 @@ struct Allocator {
   };
   // Those in one block are next to each other, and the blocks are in postorder.
   IdMap<SmallVector<Read, 2>> reads;
+  // The edges that pass each value to a block argument, as they were before the walk.
+  struct PassedOn {
+    const BlockEdge *edge;
+    Value *argument;
+  };
+  IdMap<SmallVector<PassedOn, 1>> passed_on;
   // The position of each operation, -1 for one that allocation added.
   IdMap<int> positions;
   // What the reloads of a value from some place on cost, if it is only in
@@ -266,6 +272,10 @@ struct Allocator {
   struct FutureReloads {
     double in_memory = 0.0, in_register = 0.0;
     double at(bool is_in_register) const { return is_in_register ? in_register : in_memory; }
+    FutureReloads &operator+=(const FutureReloads &o) {
+      in_memory += o.in_memory, in_register += o.in_register;
+      return *this;
+    }
   };
   // Those from the entry of a block on.
   struct EntryReloads {
@@ -274,8 +284,17 @@ struct Allocator {
   };
   // Per value asked for, in postorder.
   DenseMap<Value *, OwnedVec<EntryReloads>> entry_reloads;
-  // Those of the value for which entryReloads() runs, by block number.
-  OwnedVec<FutureReloads> reloads_of_block;
+  // By block number: those of the value for which entryReloads() runs, and of the arguments that the block passes it
+  // to.
+  OwnedVec<FutureReloads> reloads_of_block, reloads_of_arguments;
+  // How often an edge runs for each time that its destination runs.
+  struct EdgeShare {
+    const BlockEdge *edge;
+    double share;
+  };
+  // Of the edges out of each block: shares[first_share[i]..first_share[i + 1]] for the block postorder[i].
+  OwnedVec<EdgeShare> shares;
+  OwnedVec<unsigned> first_share;
   // The blocks by postorder.
   OwnedVec<Block *> postorder;
   OwnedVec<unsigned> postorder_of;
@@ -407,10 +426,14 @@ struct Allocator {
                        function_ref<double()> get_benefit);
   double laterReloads(RegAllocState &s, Value *v, Operation &op);
   static ArrayRef<Read> readsIn(const Block &b, const Read *first, const Read *end);
-  template <class Entry> double reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsigned position, Entry entry);
-  template <class Entry> FutureReloads successorReloads(Block &b, Entry entry);
+  template <class Entry>
+  double reloadsBehindCalls(Block &b, ArrayRef<Read> reads_in_b, unsigned position, FutureReloads of_arguments,
+                            Entry entry);
+  template <class Entry> FutureReloads successorReloads(const Block &b, Entry entry);
+  ArrayRef<EdgeShare> sharesOf(const Block &b) const;
+  FutureReloads argumentReloads(const PassedOn &p);
   FutureReloads lookupReloads(ArrayRef<EntryReloads> entries, const Block &b) const;
-  ArrayRef<EntryReloads> entryReloads(Value *v);
+  ArrayRef<EntryReloads> entryReloads(Value *v, unsigned depth = 0);
   void findCalls();
   void displaceRegister(RegAllocState &s, unsigned reg, Operation &before);
   void maybeFreeUnusedValue(RegAllocState &s, Value *v);

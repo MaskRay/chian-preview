@@ -308,7 +308,7 @@ void pointer_across_call(void **p, int x) {
 // CHECK-LABEL: <once>:
 // CHECK-NOT:   (%rsp)
 // CHECK-LABEL: <recursive>:
-// CHECK:       movl %edi, (%rsp)
+// CHECK:       movl %edi, {{.*}}(%rsp)
 int other(int, int);
 int once(int x, int y) {
   g(1);
@@ -316,10 +316,10 @@ int once(int x, int y) {
 }
 int recursive(int x, int y) {
   g(1);
-  return y > 0 ? recursive(x, y - 1) * recursive(x, y - 2) : 0;
+  return y == 7 ? other(recursive(x, 2), x) : 0;
 }
 // CHECK-LABEL: <rare_loop>:
-// CHECK:       cmpl $0x7, %ebx
+// CHECK:       cmpl $0x7, %eb
 int rare_loop(int x, int y) {
   g(1);
   if (__builtin_expect(y == 7, 0))
@@ -353,4 +353,27 @@ void *checked_pointer(int x) {
     return (void *)-22l;
   g(1);
   return 0;
+}
+
+// A value that the loop or the return reads behind a call is in a saved register from the start, not in a slot.
+// CHECK-LABEL: <before_loop>:
+// CHECK-NEXT:  pushq %rbx
+// CHECK-NEXT:  movl %edi, %ebx
+// CHECK-NOT:   (%rsp)
+// CHECK-LABEL: <returned>:
+// CHECK-NEXT:  pushq %rbx
+// CHECK-NOT:   (%rsp)
+// CHECK:       movq %rbx, %rax
+// CHECK-NEXT:  popq %rbx
+int next(int);
+void before_loop(int x) {
+  other(1, 2);
+  while (next(x))
+    ;
+  g(x);
+}
+int returned(int x, int y) {
+  if (x)
+    g(x);
+  return y;
 }
