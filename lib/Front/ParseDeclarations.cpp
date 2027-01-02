@@ -686,20 +686,20 @@ bool Parser::parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init
   const Restore<const std::vector<TemplateList> *> no_lists(pending_lists, nullptr);
   if (accept(Tok::Equal)) {
     const bool is_list = at(Tok::LBrace);
-    ExprTree *e = parseClause(/*is_initializer=*/true);
+    ExprTree *e = parseClause(/*is_initializer=*/true, {type, base});
     if (!e)
       return false;
     style = is_list ? InitStyle::CopyList : InitStyle::Copy;
     init = save(std::vector<ExprTree *>{e});
   } else if (atBracedList()) {
-    ExprTree *e = parseBracedList();
+    ExprTree *e = parseBracedList({type, base});
     if (!e)
       return false;
     style = InitStyle::List;
     init = save(std::vector<ExprTree *>{e});
   } else if (accept(Tok::LParen)) {
     SmallVector<ExprTree *> args;
-    if (!parseList(args, Tok::RParen, nullptr, type))
+    if (!parseList(args, Tok::RParen, nullptr, {type, base}))
       return false;
     style = InitStyle::Direct;
     init = save(args);

@@ -40,6 +40,8 @@ class Candidates {
   std::vector<Entry> entries;
 
 public:
+  // For a designator.
+  bool only_fields = false;
   // Of the next scope. A name hides those with a larger one.
   uint32_t level = 0;
 
@@ -128,6 +130,11 @@ static std::string declarationOf(const Unit &u, uint32_t base, const TypeTree &t
   }
 }
 
+// Of an aggregate. An unnamed bit-field is none.
+static bool isElement(const DeclTree &member) {
+  return member.kind == DeclTreeKind::Field && (member.name || !as<VariableTree>(&member)->bit_width);
+}
+
 // "int f(int a, char b = 'x')", as the first declaration of the function has it, without specifiers. `tree` is null for
 // an implicit function and a pointer to a function, `type` if it is not known.
 static hir::Signature describe(const Unit &u, const Function *f, const FunctionTree *tree, QualType type,
@@ -159,6 +166,29 @@ static hir::Signature describe(const Unit &u, const Function *f, const FunctionT
   for (auto &[first, last] : s.params)
     first += at, last += at;
   s.text = whole;
+  return s;
+}
+
+// "S(Base, int first, char second)", for S{args}. A union has only its first member.
+static hir::Signature describe(const Unit &u, const ClassTree &aggregate) {
+  hir::Signature s{nullptr, (aggregate.name ? std::string(aggregate.name->name) : "") + "(", {}, false};
+  auto add = [&](const std::string &element) {
+    s.text += s.params.empty() ? "" : ", ";
+    const uint32_t first = s.text.size();
+    s.text += element;
+    s.params.push_back({first, uint32_t(s.text.size())});
+  };
+  for (const BaseTree &b : aggregate.bases)
+    add(textOf(u, aggregate.base, b.type->extent));
+  for (const DeclTree *member : aggregate.members)
+    if (isElement(*member) && !(aggregate.key == Tok::Union && s.params.size())) {
+      const TypeTree &type = *as<ValueTree>(member)->type;
+      const std::string name = member->name ? std::string(member->name->name) : "";
+      const std::string declaration = declarationOf(u, member->base, type, name);
+      // An anonymous union, or a type that is not simple.
+      add(!declaration.empty() ? declaration : !name.empty() ? name : "{}");
+    }
+  s.text += ")";
   return s;
 }
 
@@ -231,6 +261,8 @@ std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, 
       if (j != i && !(e.symbol && declaresFunction(*targetOf(const_cast<Symbol *>(e.symbol)))))
         continue;
       hir::Completion c = e.symbol ? describe(u, *e.symbol) : hir::Completion{e.name, e.kind, "", false, false};
+      if (only_fields && c.kind != hir::Declaration::Field)
+        continue;
       c.is_inherited = is_member && e.level;
       if (e.symbol && e.symbol->access != Access::Public) {
         // Any class is taken for one that inherits a protected member.
@@ -275,7 +307,7 @@ static void addLikelyMembers(References &guess, const ClassTree &c, Candidates &
       found.add(*classes[i]->inner);
     ++found.level;
     for (const BaseTree &b : classes[i]->bases)
-      if (const ClassTree *const base = guess.likelyClassOf(b); base && !contains(classes, base))
+      if (const ClassTree *const base = guess.likelyClassOf(*b.type); base && !contains(classes, base))
         classes.push_back(base);
   }
 }
@@ -287,16 +319,41 @@ void Parser::complete(Candidates &found, bool is_member) {
   completeCall();
 }
 
+// S{.
+void Parser::completeDesignator(const TypeTree &type) {
+  Candidates found;
+  found.only_fields = true;
+  if (const ClassTree *const c = References(u).likelyClassOf(type); c && c->inner)
+    found.add(*c->inner);
+  complete(found, /*is_member=*/true);
+}
+
+// Of an array or aggregate: the type of what element `i` of a list in braces initializes, or null.
+Parser::Constructed Parser::elementOf(Constructed whole, size_t i) {
+  if (whole.type->kind == TypeTreeKind::Array)
+    return {whole.type->element, whole.base};
+  const ClassTree *const c = References(u).likelyClassOf(*whole.type);
+  if (!c)
+    return {};
+  if (i < c->bases.size())
+    return {c->bases[i].type, c->base};
+  i -= c->bases.size();
+  for (const DeclTree *member : c->members)
+    if (isElement(*member) && !i--)
+      return {as<ValueTree>(member)->type, member->base};
+  return {};
+}
+
 // A() : name(x): the type of the member or base.
-const TypeTree *Parser::initializedType(NameTree &name, const Token *first, const FunctionTree &constructor) {
+Parser::Constructed Parser::initializedType(NameTree &name, const Token *first, const FunctionTree &constructor) {
   const ClassTree *const c = constructor.owner ? constructor.owner->definition : nullptr;
   // Not name.symbol, which can be a parameter.
   const Symbol *const s = c && c->inner && !name.isQualified() ? c->inner->find(name.id) : nullptr;
   if (s && s->tree && s->tree->kind == DeclTreeKind::Field)
-    return as<ValueTree>(s->tree)->type;
-  TypeTree *const base = typeTree(TypeTreeKind::Name, first);
-  base->name = &name, base->mask = name.mask;
-  return base;
+    return {as<ValueTree>(s->tree)->type, s->tree->base};
+  TypeTree *const type = typeTree(TypeTreeKind::Name, first);
+  type->name = &name, type->mask = name.mask;
+  return {type, base};
 }
 
 // What the analysis finds for the call. Empty if it cannot know the functions, e.g. if they depend on parameters.
@@ -305,9 +362,10 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   Errors errors(u);
   Scratch scratch;
   Cx outline;
-  outline.state = &scratch.state, outline.errors = &errors, outline.base = &tokens[base];
+  outline.state = &scratch.state, outline.errors = &errors,
+  outline.base = &tokens[call.callee ? base : call.constructed.base];
   outline.ignores_access = true;
-  if ((call.callee ? call.callee->mask : call.constructed->mask) & ~UsesFrame ||
+  if ((call.callee ? call.callee->mask : call.constructed.type->mask) & ~UsesFrame ||
       (function && !u.decls.enterOutline(outline, *function)))
     return signatures;
   const UnevaluatedOperand operand(u.operators, outline);
@@ -344,8 +402,11 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
         u.lookup.findMembers(cx, as<Class>(*type->record), u.lookup.special("operator()"), members, loc);
       u.overloading.collectOverloads(members, found);
     }
-  } else if (const QualType whole = u.type_trees.of(cx, *call.constructed);
+  } else if (const QualType whole = u.type_trees.of(cx, *call.constructed.type);
              whole && whole->isRecord() && u.nodes.requireComplete(cx, whole, loc)) {
+    const Class &c = as<Class>(*whole->record);
+    if (call.is_list && c.is_aggregate && c.tree)
+      return {describe(u, *c.tree->definition)};
     u.init.constructorsOf(*whole->record, found);
   }
   for (const Decl *d : found) {
@@ -361,6 +422,8 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
     signatures.push_back(describe(u, f, as<Fn>(f)->tree, f->type,
                                   is_constructor ? std::string(f->parent->name->name) : u.operators.nameOf(*f),
                                   is_constructor));
+    // V{1, 2} for V(std::initializer_list<int>).
+    signatures.back().takes_more |= call.is_list && u.init.takesInitializerList(*f);
   }
   if (type && type->isPointer())
     type = type.element();
@@ -382,7 +445,7 @@ void Parser::completeCall() {
   if (signatures.empty()) {
     References guess(u);
     const auto functions =
-        call->callee ? guess.likelyFunctionsOf(*call->callee) : guess.likelyConstructorsOf(*call->constructed);
+        call->callee ? guess.likelyFunctionsOf(*call->callee) : guess.likelyConstructorsOf(*call->constructed.type);
     for (const FunctionTree *f : functions) {
       const Scope *in = f->scope;
       // A constructor template is in the scope of its parameters.
@@ -391,10 +454,16 @@ void Parser::completeCall() {
       const Identifier *const id = call->callee ? f->name : as<ClassTree>(in->owner)->name;
       signatures.push_back(describe(u, nullptr, f, {}, id ? std::string(id->name) : "", !call->callee));
     }
+    if (const ClassTree *const c = call->is_list ? guess.likelyClassOf(*call->constructed.type) : nullptr;
+        c && functions.empty())
+      signatures.push_back(describe(u, *c));
   }
   const size_t num_args = call->args.size();
   std::erase_if(signatures,
                 [&](const hir::Signature &s) { return num_args && num_args >= s.params.size() && !s.takes_more; });
+  if (call->is_list)
+    for (hir::Signature &s : signatures)
+      s.text[s.text.find('(')] = '{', s.text.back() = '}';
   u.client.overloads(signatures, num_args);
 }
 

@@ -291,13 +291,20 @@ private:
     // At its end. After an error in it the parser is behind it then; false if it was the last one to look for.
     bool goOn() { return (!p.is_failed && !p.u.loud.has_failed) || recover(); }
   };
+  // The type of an object that is being initialized, or null, and DeclTree::base of the declaration that has the tree.
+  struct Constructed {
+    const TypeTree *type;
+    uint32_t base;
+  };
   // The arguments that are being read, if there is a cursor.
   struct OpenCall {
-    // Null for an initialization of an object of the type `constructed`.
+    // Null for an initialization.
     const ExprTree *callee;
-    const TypeTree *constructed;
+    Constructed constructed;
     const SmallVectorImpl<ExprTree *> &args;
     const Token *begin;
+    // {args}
+    bool is_list = false;
   };
   const OpenCall *open_call = nullptr;
   // Brackets: ">" is an operator in them.
@@ -325,7 +332,9 @@ private:
   void completeMember(const ExprTree &object, bool is_arrow);
   void completeName(const ScopeRef *r);
   void completeCall();
-  const TypeTree *initializedType(NameTree &name, const Token *first, const FunctionTree &constructor);
+  void completeDesignator(const TypeTree &type);
+  Constructed elementOf(Constructed whole, size_t i);
+  Constructed initializedType(NameTree &name, const Token *first, const FunctionTree &constructor);
   std::vector<hir::Signature> signaturesOf(const OpenCall &call);
   void initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init, InitStyle &style);
   // Reports an error behind which the reader goes on. False if it has to stop.
@@ -633,10 +642,10 @@ private:
   ExprTree *parseQuery(Tok op);
   ExprTree *parseNamedCast();
   ExprTree *parseConstruct(TypeTree *type, const Token *first);
-  ExprTree *parseBracedList();
-  ExprTree *parseClause(bool is_initializer = false);
+  ExprTree *parseBracedList(Constructed constructed = {});
+  ExprTree *parseClause(bool is_initializer = false, Constructed constructed = {});
   bool parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTree *callee = nullptr,
-                 const TypeTree *constructed = nullptr);
+                 Constructed constructed = {});
   ExprTree *parseNew(const Token *first, bool is_global);
   ExprTree *parseDelete(const Token *first, bool is_global);
   ExprTree *parseLambda();

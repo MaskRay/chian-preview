@@ -174,7 +174,7 @@ public:
   explicit References(Unit &u) : u(u) {}
   // The class that E in "E." or "E->" most likely has if it depends on parameters, or null.
   const ClassTree *likelyClassOf(const ExprTree &object, bool is_arrow);
-  const ClassTree *likelyClassOf(const BaseTree &base);
+  const ClassTree *likelyClassOf(const TypeTree &type);
   // The functions that f( or E.f( can mean, and the constructors of a class.
   std::vector<const FunctionTree *> likelyFunctionsOf(const ExprTree &callee);
   std::vector<const FunctionTree *> likelyConstructorsOf(const TypeTree &type);

@@ -322,16 +322,15 @@ ExprTree *Parser::parseExpression() {
 }
 
 // An assignment-expression or a list in braces, which C only has in initializers.
-ExprTree *Parser::parseClause(bool is_initializer) {
-  return (is_initializer ? at(Tok::LBrace) : atBracedList()) ? parseBracedList() : parseAssignment();
+ExprTree *Parser::parseClause(bool is_initializer, Constructed constructed) {
+  return (is_initializer ? at(Tok::LBrace) : atBracedList()) ? parseBracedList(constructed) : parseAssignment();
 }
 
 // Behind the opening bracket; reads the closing one. `callee`, `constructed`: see OpenCall.
-bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTree *callee,
-                       const TypeTree *constructed) {
+bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTree *callee, Constructed constructed) {
   const InBrackets brackets(*this);
   const OpenCall call{callee, constructed, out, t};
-  const Restore<const OpenCall *> inner(open_call, u.cursor && (callee || constructed) ? &call : open_call);
+  const Restore<const OpenCall *> inner(open_call, u.cursor && (callee || constructed.type) ? &call : open_call);
   while (!is_failed && !at(close)) {
     const Token *const first = t;
     Part part(*this);
@@ -352,12 +351,14 @@ bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTr
   return !is_failed && expect(close);
 }
 
-ExprTree *Parser::parseBracedList() {
+ExprTree *Parser::parseBracedList(Constructed constructed) {
   const Token *const first = t;
   if (!expect(Tok::LBrace))
     return nullptr;
   const InBrackets brackets(*this);
-  std::vector<ExprTree *> list;
+  SmallVector<ExprTree *> list;
+  const OpenCall call{nullptr, constructed, list, t, true};
+  const Restore<const OpenCall *> inner(open_call, u.cursor && constructed.type ? &call : open_call);
   while (!is_failed && !at(Tok::RBrace)) {
     const Token *const start = t;
     ExprTree *e = nullptr;
@@ -370,6 +371,8 @@ ExprTree *Parser::parseBracedList() {
         if (accept(Tok::Dot)) {
           if (!at(Tok::Identifier))
             return expected("the name of a field");
+          if (t == u.cursor && constructed.type && parts.empty())
+            completeDesignator(*constructed.type);
           part->word = t->ident;
           next();
         } else {
@@ -406,7 +409,9 @@ ExprTree *Parser::parseBracedList() {
       }
       e = value;
     } else {
-      e = parseClause(/*is_initializer=*/true);
+      e = parseClause(/*is_initializer=*/true, u.cursor && constructed.type && at(Tok::LBrace)
+                                                   ? elementOf(constructed, list.size())
+                                                   : Constructed());
     }
     if (!e)
       return nullptr;
@@ -496,7 +501,7 @@ ExprTree *Parser::parseCast() {
   if (!type || !expect(Tok::RParen))
     return nullptr;
   if (at(Tok::LBrace)) {
-    ExprTree *list = parseBracedList();
+    ExprTree *list = parseBracedList({type, base});
     if (!list)
       return nullptr;
     ExprTree *e = exprTree(ExprKind::CompoundLiteral, first, first, list);
@@ -686,14 +691,14 @@ ExprTree *Parser::parseNew(const Token *first, bool is_global) {
   }
   mask |= n->type->mask;
   if (atBracedList()) {
-    ExprTree *list = parseBracedList();
+    ExprTree *list = parseBracedList({n->type, base});
     if (!list)
       return nullptr;
     n->has_init = n->is_list = true;
     n->init = save(std::vector<ExprTree *>{list});
   } else if (accept(Tok::LParen)) {
     SmallVector<ExprTree *> args;
-    if (!parseList(args, Tok::RParen, nullptr, n->type))
+    if (!parseList(args, Tok::RParen, nullptr, {n->type, base}))
       return nullptr;
     n->has_init = true, n->init = save(args);
   }
@@ -994,12 +999,12 @@ ExprTree *Parser::parseConstruct(TypeTree *type, const Token *first) {
   SmallVector<ExprTree *> args;
   const bool is_list = atBracedList();
   if (is_list) {
-    ExprTree *list = parseBracedList();
+    ExprTree *list = parseBracedList({type, base});
     if (!list)
       return nullptr;
     args.push_back(list);
   } else if (accept(Tok::LParen)) {
-    if (!parseList(args, Tok::RParen, nullptr, type))
+    if (!parseList(args, Tok::RParen, nullptr, {type, base}))
       return nullptr;
   } else {
     return expected("'(' for function-style cast or type construction");

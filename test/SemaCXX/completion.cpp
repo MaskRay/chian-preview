@@ -233,6 +233,54 @@ template <class T> struct Part : Wrapper<T> {
   Wrapper<int> pair;
 };
 
+// Lists in braces: the elements of an aggregate, or constructors.
+namespace std {
+template <class T> struct initializer_list {
+  const T *first;
+  decltype(sizeof(0)) count;
+};
+}
+struct Row : lib::Base {
+  const char *title;
+  int cells[sizeof(int)], : 3;
+  union {
+    int number;
+    float real;
+  };
+};
+struct Many {
+  Many(std::initializer_list<int> list);
+  Many(int count, int value);
+};
+struct Table {
+  Row row;
+  Table();
+};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):26 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=AGGREGATE --match-full-lines
+// AGGREGATE: OVERLOAD: Row{lib::Base, <const char *title>, int cells[sizeof(int)], {}}
+Table::Table() : row{{}, nullptr} {}
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):39 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=RETURNED --match-full-lines
+// RETURNED: OVERLOAD: Row{lib::Base, const char *title, int cells[sizeof(int)], <{}>}
+Row make_row() { return {{}, "", {1}, 2}; }
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):33 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=NESTED_LIST --match-full-lines
+// NESTED_LIST: OVERLOAD: Base{<int in_base>}
+const Row rows[] = {{{}, ""}, {{1}, ""}};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=MANY --match-full-lines
+// MANY: OVERLOAD: Many{std::initializer_list<int> list} OVERLOAD: Many{int count, <int value>}
+Many many{1, 2};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):41 %s | grep . | xargs -d '\n' | FileCheck %s --check-prefix=DESIGNATOR --match-full-lines
+// DESIGNATOR: COMPLETION: first : Item first COMPLETION: second : int second OVERLOAD: Pair{Item first, <int second>}
+auto pair_list = new Pair{.first = {}, .second = 1};
+template <class T> struct Link {
+  T value;
+  Link *next;
+};
+template <class T> Link<T> *append(T t) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):25 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIKELY_LIST --match-full-lines
+// LIKELY_LIST: OVERLOAD: Link{T value, <Link *next>}
+  return new Link<T>{t, nullptr};
+}
+
 // The end of an initializer is missing.
 #ifdef INITIALIZER
 struct Owner {

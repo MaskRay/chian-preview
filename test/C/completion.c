@@ -16,6 +16,9 @@ int member(ItemPtr item, struct Item items[]) {
   // ELEMENT: COMPLETION: inner : int inner COMPLETION: size : int size COMPLETION: weight : int weight
   return items[red].size;
 }
+// RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):40 %s | xargs | FileCheck %s --check-prefix=LIST --match-full-lines
+// LIST: COMPLETION: size : int size OVERLOAD: Item{int weight, <int size>, {}}
+struct Item list[] = {{.weight = 1, .size = 2}};
 // RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):11 %s | FileCheck %s --check-prefix=NAME --match-full-lines
 // NAME: COMPLETION: green : enumerator
 int i = gr;

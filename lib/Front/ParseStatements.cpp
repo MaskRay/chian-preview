@@ -858,7 +858,9 @@ StmtTree *Parser::parseStatement() {
     if (at(Tok::CoReturn))
       noteCoroutine(t);
     next();
-    if (!at(Tok::Semi) && !(s->value = at(Tok::LBrace) ? parseBracedList() : parseExpression()))
+    const Constructed result =
+        function && function->type ? Constructed{function->type->element, function->base} : Constructed();
+    if (!at(Tok::Semi) && !(s->value = at(Tok::LBrace) ? parseBracedList(result) : parseExpression()))
       return nullptr;
     if (!expectSemicolon(Ending::Skips))
       return nullptr;
@@ -968,15 +970,15 @@ void Parser::parseFunctionBody(FunctionTree &f) {
         continue;
       }
       const Token *const values = t;
+      const Constructed type = u.cursor ? initializedType(*m.name, start, f) : Constructed();
       if (atBracedList()) {
         m.is_list = true;
-        ExprTree *list = parseBracedList();
+        ExprTree *list = parseBracedList(type);
         if (!list)
           return;
         m.args = save(std::vector<ExprTree *>{list});
       } else {
         SmallVector<ExprTree *> args;
-        const TypeTree *const type = u.cursor ? initializedType(*m.name, start, f) : nullptr;
         if (!expect(Tok::LParen) || !parseList(args, Tok::RParen, nullptr, type))
           return;
         m.args = save(args);

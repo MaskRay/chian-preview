@@ -138,9 +138,9 @@ const ClassTree *References::likelyClassOf(const ExprTree &object, bool is_arrow
   return classOf(is_arrow ? elementOf(type) : type);
 }
 
-const ClassTree *References::likelyClassOf(const BaseTree &base) {
+const ClassTree *References::likelyClassOf(const TypeTree &type) {
   num_steps = max_steps;
-  return classOf(base.type);
+  return classOf(&type);
 }
 
 // Those that the symbol and the ones behind it in its scope declare, in the order of the source.
