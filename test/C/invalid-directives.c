@@ -1,6 +1,6 @@
 // Each N is an error that clang and gcc have, too.
 // RUN: seq 25 | xargs -I{} sh -c 'lamvil -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --implicit-check-not=accepted
-// RUN: seq 30 39 | xargs -I{} sh -c 'lamvil -x c++ -std=c++20 -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --check-prefix=CXX --implicit-check-not=accepted
+// RUN: seq 30 40 | xargs -I{} sh -c 'lamvil -x c++ -std=c++20 -fsyntax-only -fno-clang -DN={} %s 2>&1 | grep error: || echo {} is accepted' | sed 's/^[^ ]*c:/c:/' | FileCheck %s --check-prefix=CXX --implicit-check-not=accepted
 // RUN: lamvil -fsyntax-only -fno-clang %s 2>&1 | FileCheck %s --check-prefix=VALID --implicit-check-not=error:
 // RUN: lamvil -x c++ -std=c++17 -fsyntax-only -fno-clang %s 2>&1 | FileCheck %s --check-prefix=VALID --implicit-check-not=error:
 // RUN: printf 'int a;\n/* x\nint b;' > %t.c && not lamvil -fsyntax-only -fno-clang %t.c 2>&1 | FileCheck %s --check-prefix=COMMENT
@@ -141,6 +141,10 @@ int a = __has_embed(__FILE__);
 #if 1z == 1 && 1uz == 1
 #error a suffix of C++
 // CXX: c:[[@LINE-1]]:1: error: #error a suffix of C++
+#endif
+#elif N == 40
+#if 1'u
+// CXX: c:[[@LINE-1]]:5: error: invalid number in a preprocessor condition
 #endif
 #elif !defined(N)
 #define HAS(x) __has_include(x)

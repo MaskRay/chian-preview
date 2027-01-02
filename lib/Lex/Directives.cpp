@@ -554,8 +554,8 @@ Preprocessor::Value Preprocessor::number(const Token &t) {
   for (; i != s.size(); ++i) {
     char c = s[i];
     if (c == '\'') {
-      // 0x'1
-      overflows |= i == 2 && prefix;
+      // 0x'1 and 1'u
+      overflows |= (i == 2 && prefix) || !isxdigit(uint8_t(s[i + 1]));
       continue;
     }
     unsigned d = c >= '0' && c <= '9' ? c - '0' : isxdigit(uint8_t(c)) ? (c | 32) - 'a' + 10 : 99;
