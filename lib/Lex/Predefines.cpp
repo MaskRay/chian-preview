@@ -769,6 +769,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__code_model_kernel__ 1");
   if (o.cx16)
     define("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1");
+  if (o.shstk)
+    define("__SHSTK__ 1");
   if (o.cf_protection)
     define("__CET__ " + std::to_string(o.cf_protection));
   if (o.pic_level)

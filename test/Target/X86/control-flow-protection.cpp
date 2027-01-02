@@ -14,7 +14,7 @@
 // RUN: llvm-objdump -dr --no-show-raw-insn --no-addresses %t.bridge | FileCheck %s
 // RUN: llvm-objdump -d --no-show-raw-insn --no-addresses %t.O0 | FileCheck %s --check-prefix=LOCAL
 // RUN: llvm-objdump -d --no-show-raw-insn --no-addresses %t.O2 | FileCheck %s --check-prefix=LOCAL
-// RUN: lamvil++ -fno-clang -fcf-protection -E -dM -x c++ /dev/null | FileCheck %s --check-prefix=MACRO
+// RUN: lamvil++ -fno-clang -fcf-protection -mshstk -E -dM -x c++ /dev/null | FileCheck %s --check-prefix=MACRO
 // RUN: not lamvil++ -fno-clang --target=arm64-apple-macosx15 -fcf-protection -c %s -o %t.arm64 2>&1 | FileCheck %s --check-prefix=ARM64
 // RUN: echo 'void f(void (*p)() __attribute__((nocf_check))) { p(); }' > %t.cpp && lamvil -fno-clang -fcf-protection=return -c %t.cpp -o %t.o
 // FULL: x86 feature: IBT, SHSTK
@@ -23,6 +23,7 @@
 // NONE-NOT: {{endbr|property}}
 // ASM: notrack jmp r
 // MACRO: #define __CET__ 3
+// MACRO: #define __SHSTK__ 1
 // ARM64: -fcf-protection is not supported yet
 
 void f();

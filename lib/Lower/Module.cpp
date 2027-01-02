@@ -727,8 +727,10 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
     s.size = is_weak_reference || !isComplete(v->type) ? 0 : std::max(g.size, sizeOf(v->type));
   }
   const bool is_shared = options.pic_level && !options.is_pie;
+  const bool is_direct =
+      options.accesses_directly.value_or(!options.pic_level) && (!options.pic_level || (v && !g.is_tls));
   // Without a definition the address is 0, which is too far away from code in a PIE.
-  s.is_dso_local = (!options.pic_level && !is_weak_reference) || !is_external ||
+  s.is_dso_local = (is_direct && !is_shared && !is_weak_reference) || !is_external ||
                    (g.visibility != Visibility::Default && !is_weak_reference) ||
                    (is_definition && !is_shared && !isCoalesced(linkage));
   if (g.is_tls) {

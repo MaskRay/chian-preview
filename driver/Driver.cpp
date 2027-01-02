@@ -209,7 +209,8 @@ static bool isSource(std::string_view file) {
 // Whether the chain would drop or ignore what `arg` asks for.
 static bool isClangOnly(std::string_view arg) {
   // The objects from C say so without it, and clang assembles the other sources.
-  if (isOneOf(arg, {"-Wa,--noexecstack", "-mcmodel=small", "-mcmodel=kernel", "-gz=none"}))
+  if (isOneOf(arg, {"-Wa,--noexecstack", "-Wa,-mrelax-relocations=no", "-Wa,-mrelax-relocations=yes", "-mcmodel=small",
+                    "-mcmodel=kernel", "-gz=none"}))
     return false;
   return startsWithOneOf(arg, {"-fsanitize",
                                "-flto",
@@ -385,6 +386,8 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     backend.object.function_sections = arg == "-ffunction-sections";
   } else if (isOneOf(arg, {"-fdata-sections", "-fno-data-sections"})) {
     backend.object.data_sections = arg == "-fdata-sections";
+  } else if (arg.starts_with("-Wa,-mrelax-relocations=")) {
+    backend.object.relaxes_got_loads = arg.ends_with("=yes");
   } else if (isOneOf(arg, {"-MD", "-MMD"})) {
     has_dep_output = true;
   } else if (arg.starts_with("-MF")) {

@@ -13,6 +13,7 @@
 #include "Support/TreeMap.h"
 #include <deque>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 
 template <> struct lamvil::DenseMapInfo<lamvil::hir::Variant> {
@@ -27,6 +28,9 @@ struct LowerOptions {
   unsigned pic_level = 2;
   // The program is an executable: its definitions are not replaced.
   bool is_pie = true;
+  // -fdirect-access-external-data: an executable accesses the variables of others without the GOT, and the linker
+  // copies those of shared objects. None: unless the code is position-independent.
+  std::optional<bool> accesses_directly{};
   // Tentative definitions become common symbols.
   bool common = false;
   bool wrapv = false;

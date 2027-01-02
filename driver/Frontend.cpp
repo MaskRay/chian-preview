@@ -266,6 +266,10 @@ static bool isIgnored(std::string_view arg) {
       "-mno-sse",
       "-msse2",
       "-mno-sse2",
+      "-mshstk",
+      "-mno-shstk",
+      "-fdirect-access-external-data",
+      "-fno-direct-access-external-data",
       "-m80387",
       "-mno-80387",
       "-mno-fp-ret-in-387",
@@ -617,6 +621,10 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                            : arg.ends_with("=branch") ? 1
                                                            : arg.ends_with("=return") ? 2
                                                                                       : 3;
+      if (arg.ends_with("shstk"))
+        predefine.shstk = arg == "-mshstk";
+      if (arg.ends_with("direct-access-external-data") && !target.isMacOS())
+        lowering.accesses_directly = arg == "-fdirect-access-external-data";
       if (arg.starts_with("-ffp-contract="))
         lowering.contracts = arg != "-ffp-contract=off";
       flag("-fbuiltin", parser.builtin);

@@ -531,9 +531,12 @@ void ElfObjectWriter::complete(std::string &error) {
       elf.symbols[n].name = elf.addString(m.symbols[n].name);
   }
   for (Section &s : elf.sections)
-    for (Fixup &x : s.relocs)
+    for (Fixup &x : s.relocs) {
       if (x.symbol < elf.symbols.size() && !elf.symbols[x.symbol].name)
         elf.symbols[x.symbol].name = elf.addString(m.symbols[x.symbol].name);
+      if (!options.relaxes_got_loads && (x.type == Reloc::GOTPCRELX || x.type == Reloc::REX_GOTPCRELX))
+        x.type = Reloc::GOTPCREL;
+    }
 }
 
 ByteWriter ElfObjectWriter::finish(std::string &error) {

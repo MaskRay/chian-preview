@@ -287,6 +287,8 @@ struct PredefineOptions {
   bool no_sse = false, no_mmx = false, is_kernel_model = false, unwind_tables = true;
   // The value of __CET__, or 0.
   unsigned cf_protection = 0;
+  // -mshstk
+  bool shstk = false;
   // TARGET_OS_MAC and others, for macOS.
   bool target_os = true;
   // Clang compiles the files that lamvil refuses.

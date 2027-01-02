@@ -15,6 +15,8 @@ struct ObjectOptions {
   bool function_sections = false, data_sections = false;
   // -S. Only for ELF.
   bool is_text = false;
+  // The linker may replace loads from the GOT: R_X86_64_GOTPCRELX and R_X86_64_REX_GOTPCRELX.
+  bool relaxes_got_loads = true;
 };
 
 // Encodings of pointers in unwind tables.
