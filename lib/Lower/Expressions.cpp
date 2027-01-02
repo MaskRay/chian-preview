@@ -98,9 +98,11 @@ template <class Fn> ComplexValue FunctionLowering::select(const Node &n, Fn fn) 
   ComplexValue result;
   if (!real.empty())
     result.real = phi(f[real[0].value].type, {real.begin(), real.size()});
-  else if (n.isLValue() || (n.type->isScalar() && !(n.type->isMemberPointer() && n.type.element()->isFunction())))
-    // Every arm that is reached throws. Pointers to member functions are in memory.
-    result.real = undefined(n.isLValue() ? l.ptr : l.valueType(n.type->isComplex() ? n.type.element() : n.type));
+  else if (n.isLValue() || n.type->isVector() ||
+           (n.type->isScalar() && !(n.type->isMemberPointer() && n.type.element()->isFunction())))
+    // Every arm that is reached throws. Pointers to member functions are in memory, vectors are addresses.
+    result.real = undefined(
+        n.isLValue() || n.type->isVector() ? l.ptr : l.valueType(n.type->isComplex() ? n.type.element() : n.type));
   if (real.empty() && n.type->isComplex())
     result.imaginary = result.real;
   if (!imaginary.empty())

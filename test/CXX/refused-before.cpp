@@ -226,6 +226,8 @@ struct S {
 using MP = int (S::*)();
 MP choose(int i) { return i == 2 ? throw 3 : i ? &S::f : &S::g; }
 MP never() { return true ? throw 4 : &S::f; }
+typedef int Four __attribute__((vector_size(16)));
+int vectors(Four v) { const Four &r = true ? throw 5 : v + v; return r[0]; }
 int t() {
   S s;
   int n = (s.*choose(0))() * 10 + (s.*choose(1))();
@@ -236,6 +238,11 @@ int t() {
   }
   try {
     never();
+  } catch (int i) {
+    n = n * 10 + i;
+  }
+  try {
+    vectors({});
   } catch (int i) {
     n = n * 10 + i;
   }
@@ -473,7 +480,7 @@ int main() {
   CHECK(specialized::t() == 23);
   CHECK(numbers::t() == 46 && numbers::q.s[2] == 3);
   CHECK(qualifiers::t() == 48);
-  CHECK(member_functions::t() == 2134);
+  CHECK(member_functions::t() == 21345);
   CHECK(nested_members::t<int>() == 212 && nested_members::t<long>() == 212);
   CHECK(uninstantiated::t() == 15);
   constructors_and_lists::t();
