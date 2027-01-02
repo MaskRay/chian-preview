@@ -1217,7 +1217,10 @@ void X86InstructionSelector::copyMemory(const MMem &to, const MMem &from, uint64
 bool X86InstructionSelector::selectSmallMemory(const CallInfo &call, std::span<const OpId> args) {
   std::optional<uint64_t> size = constInt(args[2]);
   bool is_set = call.kind == Intrinsic::Memset;
-  if (!size || *size > (m.no_sse ? 64 : is_set ? 256 : max_copy))
+  // The limits are those of clang.
+  const unsigned max_chunks = (is_set ? 16 : 8) / (m.functions[f->index].optimizes_size ? 2 : 1);
+  const unsigned chunk_size = m.no_sse ? 8 : 16;
+  if (!size || *size > max_chunks * chunk_size)
     return false;
   if (!*size)
     return true;
@@ -1232,7 +1235,8 @@ bool X86InstructionSelector::selectSmallMemory(const CallInfo &call, std::span<c
     return true;
   uint64_t bytes = c ? *c * 0x0101010101010101 : 0;
   MReg wide = no_mreg, vector = no_mreg;
-  if (!c || (*c && *size >= 8)) {
+  // Stores of a register are 4 bytes shorter than those of a zero.
+  if (!c || (*c && *size >= 8) || (m.no_sse && *size >= 24)) {
     wide = c ? intConstant(bytes, true)
              : make(RegClass::GR64, MOpcode::IMUL64rr,
                     {use(extend(args[1], false, 64)), use(intConstant(0x0101010101010101, true))});
@@ -1249,7 +1253,7 @@ bool X86InstructionSelector::selectSmallMemory(const CallInfo &call, std::span<c
     MMem a = offsetMem(to, offset, n);
     if (n == 16)
       return storeChunk(vector, a);
-    if (wide != no_mreg && (n == 8 || !c))
+    if (wide != no_mreg)
       return storeChunk(wide, a);
     int64_t x = signExtend(bytes, 8 * n);
     if (!isInt32(x))
@@ -1362,10 +1366,17 @@ void X86InstructionSelector::selectStore(OpId op) {
     if (ty.size > 128)
       return failType("store of a", (*f)[v].type);
     MMem a = address(f->operand(op, 1), ty.size, op_i.flags & AlignMask, op_i.flags & Volatile);
-    MReg zero = ty.size >= 16 && !m.no_sse ? make(RegClass::VR128, MOpcode::V_SET0, {}) : no_mreg;
+    MReg zero = no_mreg;
+    if (m.no_sse && ty.size >= 24)
+      zero = intConstant(0, true);
+    else if (!m.no_sse && ty.size >= 16)
+      zero = make(RegClass::VR128, MOpcode::V_SET0, {});
     return forEachChunk(ty.size, [&](uint64_t offset, uint64_t n) {
       MMem at_n = offsetMem(a, offset, n);
-      n == 16 ? storeChunk(zero, at_n) : emit(at(MOpcode::MOV8mi, log2Of(n)), {mem(at_n), imm(0)});
+      if (n == 16 || (m.no_sse && zero != no_mreg))
+        storeChunk(zero, at_n);
+      else
+        emit(at(MOpcode::MOV8mi, log2Of(n)), {mem(at_n), imm(0)});
     });
   }
   if (ty.in_memory)

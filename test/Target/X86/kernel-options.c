@@ -3,6 +3,10 @@
 // RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387 -mno-fp-ret-in-387 -mno-red-zone -mstack-alignment=8 -mskip-rax-setup -fno-asynchronous-unwind-tables -fno-delete-null-pointer-checks -falign-functions=32 -O2 -S a.c -o - | FileCheck a.c --implicit-check-not=.cfi --implicit-check-not=xmm
 // RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -mno-red-zone -mstack-alignment=8 -O0 -S a.c -o - | FileCheck a.c --check-prefix=O0 --implicit-check-not=xmm
 
+// At most 16 stores for a memset and 8 loads and stores for a memcpy, half of that for size.
+// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -O2 -S memory.c -o - | FileCheck memory.c --check-prefixes=CHECK,SPEED
+// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -Os -S memory.c -o - | FileCheck memory.c --check-prefixes=CHECK,SIZE
+
 // Addresses in the last 2 GB do not fit into an unsigned number of 32 bits.
 // RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -O2 -c a.c -o a.o && llvm-readelf -r a.o > a.rel && not grep "R_X86_64_32 " a.rel
 
@@ -24,6 +28,30 @@
 // What needs the registers or the alignment goes to clang.
 // RUN: seq 4 | xargs -I{} sh -c 'lamvil -fno-clang -mno-sse -mno-80387 -O0 -DN={} -c b.c; lamvil -fno-clang -mno-sse -mno-80387 -O2 -DN={} -c b.c; true' 2>&1 | FileCheck b.c
 // RUN: printf "%%s\\n" -mno-sse2 -mstack-alignment=8 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
+//--- memory.c
+// CHECK-LABEL: set128:
+// SPEED-COUNT-16: mov qword ptr [rdi{{.*}}], rax
+// SPEED-NOT:      call
+// SIZE:           memset
+// CHECK-LABEL: set60:
+// CHECK-COUNT-7: mov qword ptr [rdi{{.*}}], rax
+// CHECK-NEXT:    mov dword ptr [rdi + 56], eax
+// CHECK-LABEL: set136:
+// CHECK:       memset
+// CHECK-LABEL: copy64:
+// SPEED-NOT:   memcpy
+// SIZE:        memcpy
+// CHECK-LABEL: copy32:
+// CHECK-NOT:   memcpy
+// CHECK-LABEL: copy72:
+// CHECK:       memcpy
+void set128(void *p) { __builtin_memset(p, 0, 128); }
+void set60(void *p) { __builtin_memset(p, 0, 60); }
+void set136(void *p) { __builtin_memset(p, 0, 136); }
+void copy64(void *p, void *q) { __builtin_memcpy(p, q, 64); }
+void copy32(void *p, void *q) { __builtin_memcpy(p, q, 32); }
+void copy72(void *p, void *q) { __builtin_memcpy(p, q, 72); }
+
 //--- a.c
 // ERR:      -mno-sse2 is not supported
 // ERR-NEXT: -mstack-alignment=8 is not supported
@@ -42,12 +70,12 @@ void use(void *);
 void copy(struct S *p, struct S *q) { *p = *q; }
 
 // CHECK:      clear:
-// CHECK-COUNT-5: mov qword ptr [rdi{{.*}}], 0
+// CHECK-COUNT-5: mov qword ptr [rdi{{.*}}], rax
 void clear(struct S *p) { __builtin_memset(p, 0, sizeof *p); }
 
 // The stores are merged into one of 32 bytes.
 // CHECK:      merged:
-// CHECK-COUNT-4: mov qword ptr [rdi{{.*}}], 0
+// CHECK-COUNT-4: mov qword ptr [rdi{{.*}}], rax
 // CHECK-NEXT: ret
 void merged(struct S *p) { p->a[0] = 0, p->a[1] = 0, p->a[2] = 0, p->a[3] = 0; }
 
