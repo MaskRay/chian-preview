@@ -175,10 +175,11 @@ NodeId Lambdas::captureValue(const Cx &cx, const Capture &c, SourceLoc loc) {
     return object == Bad ? Bad : u.classes.copyOfPart(cx, type, object, false, loc);
   }
   // An enclosing lambda captures it too, also a reference to an object with static storage duration, for which naming
-  // it needs no capture.
+  // it needs no capture. In an unevaluated operand or a discarded statement it captures nothing.
   const Variable &v = *c.variable;
+  const bool is_evaluated = !cx.is_unevaluated && (!cx.is_discarded || (cx.state->lambda && cx.state->lambda->is_open));
   const bool is_from_around =
-      v.type->isReference() && v.function && v.function != cx.function() && Operators::isInLambda(cx);
+      is_evaluated && v.type->isReference() && v.function && v.function != cx.function() && Operators::isInLambda(cx);
   const NodeId e = is_from_around ? u.operators.captureVariable(cx, v, loc) : u.operators.nameVariable(cx, v, loc);
   if (e == Bad)
     return Bad;
