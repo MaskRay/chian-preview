@@ -522,6 +522,10 @@ void X86Emitter::emit(const Operation &op) {
     if (areFlagsLive())
       failure = "flags behind an alloca with probes";
     return e.moveStackTo(regOf(*op.operands[0]->get()));
+  case MOpcode::MOVSX64rr32:
+    if (regOf(*op.results[0]) != lamvil::RAX || regOf(*op.operands[0]->get()) != lamvil::RAX)
+      break;
+    return e.inst(x86::CLTQ);
   case MOpcode::JMP64r:
     // notrack: a jump table leads only to blocks of this function, which have no endbr64.
     if (in.module->tracksBranches())

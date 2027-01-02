@@ -488,6 +488,10 @@ void reuseX86Flags(MIFunction &f) {
       if ((tested == 64 && opcode != MOpcode::TEST64rr) || test.operands[0]->get() != test.operands[1]->get())
         continue;
       Value &v = *test.operands[0]->get(), &flags = *test.results.back();
+      // The overflow flag is 0 behind it, but not behind the instruction that computes `v`.
+      for (Operand &use : flags.uses())
+        if (unsigned *cc = use.getOperation() ? getTestedCondition(*use.getOperation()) : nullptr)
+          *cc = *cc == X86Cond::Less ? X86Cond::Sign : *cc == X86Cond::GreaterEqual ? X86Cond::NotSign : *cc;
       Operation *op = v.getDefiningOperation();
       bool logic;
       if (!op || op->parent != b || !flagProducerKind(*op, logic, width) || width != tested ||
