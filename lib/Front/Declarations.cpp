@@ -2285,6 +2285,19 @@ std::string Declarations::underlyingError(QualType given, QualType old) {
                    "')";
 }
 
+// The type of an enumeration with values from `min` to `max` and without a fixed type. `is_short`: the smallest one.
+static TypeKind underlyingKind(__int128 min, __int128 max, bool is_short) {
+  if (min < 0)
+    return is_short && min >= INT8_MIN && max <= INT8_MAX     ? TypeKind::SChar
+           : is_short && min >= INT16_MIN && max <= INT16_MAX ? TypeKind::Short
+           : min >= INT32_MIN && max <= INT32_MAX             ? TypeKind::Int
+                                                              : TypeKind::Long;
+  return is_short && max <= UINT8_MAX    ? TypeKind::UChar
+         : is_short && max <= UINT16_MAX ? TypeKind::UShort
+         : max <= UINT32_MAX             ? TypeKind::UInt
+                                         : TypeKind::ULong;
+}
+
 bool Declarations::complete(EnumDecl &e) {
   if (e.completed == State::Known || !e.tree)
     return true;
@@ -2385,15 +2398,7 @@ bool Declarations::complete(EnumDecl &e) {
     noteUnavailable(cx, *c, e, *k);
   }
   if (!fixed) {
-    TypeKind kind = min < 0 ? (min >= INT32_MIN && max <= INT32_MAX ? TypeKind::Int : TypeKind::Long)
-                            : (max <= UINT32_MAX ? TypeKind::UInt : TypeKind::ULong);
-    if (attrs.packed)
-      kind = min < 0 ? (min >= -128 && max <= 127       ? TypeKind::SChar
-                        : min >= -32768 && max <= 32767 ? TypeKind::Short
-                                                        : kind)
-                     : (max <= 255     ? TypeKind::UChar
-                        : max <= 65535 ? TypeKind::UShort
-                                       : kind);
+    const TypeKind kind = underlyingKind(min, max, attrs.packed || u.options.lang.short_enums);
     e.underlying = u.types.get(kind);
     // An unsigned type only holds values that a signed one has as well: then that is what it is promoted to.
     const TypeKind promoted = kind < TypeKind::Int || (kind == TypeKind::UInt && max <= INT32_MAX) ? TypeKind::Int
@@ -2468,15 +2473,7 @@ bool Declarations::completeC(const Cx &cx, EnumDecl &e, const EnumTree &t, const
     noteUnavailable(cx, *c, e, *k);
   }
   if (!fixed) {
-    TypeKind kind = min < 0 ? (min >= INT32_MIN && max <= INT32_MAX ? TypeKind::Int : TypeKind::Long)
-                            : (max <= UINT32_MAX ? TypeKind::UInt : TypeKind::ULong);
-    if (attrs.packed)
-      kind = min < 0 ? (min >= -128 && max <= 127       ? TypeKind::SChar
-                        : min >= -32768 && max <= 32767 ? TypeKind::Short
-                                                        : kind)
-                     : (max <= 255     ? TypeKind::UChar
-                        : max <= 65535 ? TypeKind::UShort
-                                       : kind);
+    const TypeKind kind = underlyingKind(min, max, attrs.packed || u.options.lang.short_enums);
     e.underlying = u.types.get(kind);
     Attributes own = attrs;
     if (!attrs.mode.empty())

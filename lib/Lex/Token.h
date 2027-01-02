@@ -243,6 +243,8 @@ struct LangOptions {
   bool ms_members = false;
   // wchar_t is `unsigned short`, for EFI. Only in C.
   bool short_wchar = false;
+  // -fshort-enums: all enumerations without a fixed type are as with attribute packed.
+  bool short_enums = false;
   bool isCXX() const { return standard >= CXX11; }
   // char8_t is a type, which u8 literals have.
   bool hasChar8() const { return isCXX() && char8.value_or(standard >= CXX20); }

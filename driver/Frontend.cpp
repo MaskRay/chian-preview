@@ -107,6 +107,7 @@ static bool isIgnored(std::string_view arg) {
                             "-fspell-checking-limit=",
                             "-finline-limit=",
                             "-fmax-errors=",
+                            "-fmessage-length=",
                             "-fbracket-depth=",
                             "-fconstexpr-depth="}))
     return true;
@@ -202,6 +203,7 @@ static bool isIgnored(std::string_view arg) {
       "-fno-fast-math",
       "-fno-finite-math-only",
       "-fno-rounding-math",
+      "-fshort-enums",
       "-fno-short-enums",
       "-fno-stack-check",
       "-fno-unsafe-math-optimizations",
@@ -610,6 +612,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-faccess-control", parser.access_control);
       flag("-foperator-names", lang.operator_names);
       flag("-fshort-wchar", lang.short_wchar);
+      flag("-fshort-enums", lang.short_enums);
       flag("-fms-extensions", lang.ms_members);
       flag("-fthreadsafe-statics", predefine.threadsafe_statics);
       lowering.threadsafe_statics = predefine.threadsafe_statics;
