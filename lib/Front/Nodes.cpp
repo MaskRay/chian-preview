@@ -280,6 +280,13 @@ NodeId Nodes::decay(const Cx &cx, NodeId array) {
              array);
 }
 
+NodeId Nodes::constantChoice(const Cx &cx, const Node &n) {
+  if (!isCXX() || !n.is(NodeKind::Conditional) || !isIntConst(cx, n.a))
+    return NodeId::None;
+  const NodeId chosen = cx.node(n.a).int_value ? n.b : n.c;
+  return cx.typeOf(chosen)->isVoid() ? NodeId::None : chosen;
+}
+
 NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
   if (e == Bad)
     return Bad;
@@ -335,6 +342,8 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
     if (!isCXX() && n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable &&
         as<Variable>(*n.decl).storage == Storage::Register)
       return cx.fail(n.loc, "address of register variable requested");
+    if (const NodeId chosen = constantChoice(cx, n); chosen != NodeId::None)
+      return rvalue(cx, chosen);
     return decay(cx, e);
   }
   // As in clang, ++v is the new value of a volatile v, which is not read again, but (v += 1) reads it.
@@ -349,9 +358,8 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
     const NodeId a = rvalue(cx, n.b), b = rvalue(cx, n.c);
     if (anyBad(a, b))
       return Bad;
-    if (isIntConst(cx, n.a))
-      if (const NodeId chosen = cx.node(n.a).int_value ? a : b; !cx.typeOf(chosen)->isVoid())
-        return chosen;
+    if (const NodeId chosen = constantChoice(cx, n); chosen != NodeId::None)
+      return chosen == n.b ? a : b;
     return add(cx, NodeKind::Conditional, cx.typeOf(cx.typeOf(a)->isVoid() ? b : a), n.loc, n.a, a, b);
   }
   if (isCXX() && n.is(NodeKind::Comma)) {

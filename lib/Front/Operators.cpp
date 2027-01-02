@@ -1804,14 +1804,16 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
   auto finish = [&](QualType type, unsigned flags) {
     if (anyBad(a, b))
       return Bad;
-    // Whether the other one names an object depends on what reads the value: Nodes::rvalue. An object of a class is not
-    // replaced, as "return true ? x : y;" copies x.
-    if (u.nodes.isIntConst(cx, c) && !type->isRecord() && (!flags || cx.state->named_constants.empty()))
+    // Whether the other one names an object depends on what reads the value: Nodes::rvalue. An object of a class or an
+    // array is not replaced: "return true ? x : y;" copies x, and "true ? "a" : "b"" is no string literal.
+    if (u.nodes.isIntConst(cx, c) && !type->isRecord() && !type->isArray() &&
+        (!flags || cx.state->named_constants.empty()))
       // One that throws has no value of the type.
       if (const NodeId chosen = cx.node(c).int_value ? a : b;
           (type->isVoid() || !cx.typeOf(chosen)->isVoid()) && (!is_folded || u.nodes.isIntConst(cx, chosen))) {
         cx.node(chosen).flags |= Node::Paren;
-        return flags ? chosen : u.nodes.withoutBitField(cx, chosen);
+        // "true ? 0 : 1" is no null pointer constant.
+        return flags ? chosen : noLiteral(cx, u.nodes.withoutBitField(cx, chosen));
       }
     NodeId r = u.nodes.add(cx, NodeKind::Conditional, type, loc, c, a, b);
     cx.node(r).flags = flags, cx.node(r).extra = is_folded;

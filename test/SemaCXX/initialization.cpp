@@ -570,3 +570,16 @@ int j{0}, k = int{};
 template <class T> concept FromList = requires { T({}); };
 static_assert(FromList<A> && !FromList<int> && !FromList<const int &>);
 } // namespace lists_in_parentheses
+
+// A conditional with a constant condition is neither the literal 0 nor a string literal, but as constant as its operand.
+namespace constant_conditions {
+int *p = true ? 0 : 1; // expected-error {{cannot initialize a variable of type 'int *' with an rvalue of type 'int'}}
+char text[] = true ? "ab" : "cd"; // expected-error {{initializer}}
+int *q = false ? 0 : nullptr;
+constexpr char f(int *) { return 'p'; }
+constexpr int f(long) { return 'l'; }
+static_assert(f(true ? 0 : 1) == 'l' && sizeof(f(sizeof(int) == 4 ? 0 : 1)) == sizeof(int));
+constexpr const char *s = true ? "ab" : "cd";
+static_assert(s[1] == 'b' && __builtin_strlen(false ? "ab" : "cde") == 3 && sizeof(true ? "ab" : "cd") == 3);
+static_assert(__builtin_constant_p(__builtin_strlen(true ? "ab" : "cd")));
+} // namespace constant_conditions

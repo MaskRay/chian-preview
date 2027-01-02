@@ -41,6 +41,8 @@ struct Nodes : Part {
 
   // The value of an expression: loads objects, turns arrays and functions into pointers.
   NodeId rvalue(const Cx &cx, NodeId e);
+  // Returns the operand that gives the value of `n`, a conditional of C++ with a constant condition, or None.
+  NodeId constantChoice(const Cx &cx, const Node &n);
   // Returns the pointer to the first element.
   NodeId decay(const Cx &cx, NodeId array);
   uint32_t bitWidthOf(const Cx &cx, NodeId e);
