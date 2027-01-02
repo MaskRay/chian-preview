@@ -1416,9 +1416,11 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
     asks_if_constant = true;
     return !is_beyond_rules || foldBeyondRules(n.loc);
   case Builtin::constant_p: {
-    // Why the operand has no value does not matter.
+    // Why the operand has no value does not matter. It is folded, as by clang.
     const std::string outer_reason = reason;
+    const bool was_folding = std::exchange(is_folding, true);
     const bool is_known = scalar(argument(n, 0), out);
+    is_folding = was_folding;
     reason = outer_reason;
     const bool is_text = out.object && out.object->kind == ConstantObject::String && !out.bits;
     out = {.bits = is_known && !out.isBase() && (!out.object || is_text)};

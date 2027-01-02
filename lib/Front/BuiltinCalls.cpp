@@ -1377,10 +1377,15 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
     if (a == Bad)
       return Bad;
     auto is_text = [&] { return v.literal != NodeId::None && cx.node(v.literal).is(NodeKind::String) && !v.bits; };
-    const bool result = cx.typeOf(a)->isScalar() && Evaluator(cx.body()).evaluate(a, v) && (!v.isBase() || is_text());
-    // The parameters of a constexpr function may be constants when it is evaluated, and passes find others.
-    if (!result && cx.typeOf(a)->isScalar() && cx.function())
-      return builtinNode(cx, id, int_type, {&a, 1}, loc);
+    bool result = cx.typeOf(a)->isScalar() && Evaluator(cx.body()).evaluate(a, v) && (!v.isBase() || is_text());
+    if (!result && cx.typeOf(a)->isScalar()) {
+      const NodeId call = builtinNode(cx, id, int_type, {&a, 1}, loc);
+      // The parameters of a constexpr function may be constants when it is evaluated, and passes find others.
+      if (cx.function())
+        return call;
+      // const int i = 1; int a = __builtin_constant_p(i);
+      result = u.constants.foldConst(cx, call, v) && v.bits;
+    }
     return u.nodes.constant(cx, result, int_type, loc);
   }
   case Builtin::classify_type: {
