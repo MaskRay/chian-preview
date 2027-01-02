@@ -439,6 +439,11 @@ StandardConversion Overloading::standardConversion(const Cx &cx, NodeId e, QualT
   if (to->isBool()) {
     if (is_scoped)
       return c;
+    // enum E : bool
+    if (from->isEnum() && from->enumeration->is_fixed && from->enumeration->underlying->isBool()) {
+      c.rank = StandardConversion::Promotion, c.is_to_underlying = true;
+      return c;
+    }
     if (from->isPointer() || from->isMemberPointer()) {
       c.is_to_bool = true;
       return conversion();
