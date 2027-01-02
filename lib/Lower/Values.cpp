@@ -125,7 +125,7 @@ OpId FunctionLowering::slotOf(const Variable &v) {
   if (v.slot == ~0u) {
     // Its declaration is in code that is not reached, although there is a label behind it.
     if (isVariable(v.type))
-      return undefined(l.ptr);
+      return poison(l.ptr);
     if (v.is_result) {
       v.slot = uint32_t(resultPlace().address.base);
       return OpId(v.slot);
@@ -314,7 +314,7 @@ OpId FunctionLowering::makeVector(QualType type, const std::function<OpId(uint64
   if (const auto part = vectorPartType(type))
     return makeVectorOfParts(type, [&](uint64_t offset) {
       const uint64_t count = std::min<uint64_t>(16 / sizeOf(type.element()), type->count);
-      OpId v = f.getConst(Opcode::ConstPoison, *part, 0);
+      OpId v = poison(*part);
       for (uint64_t i = 0; i != count; ++i) {
         const OpId x = element(offset / 16 * count + i);
         v = append(Opcode::InsertElement, *part, 0, {v, x, longInteger(i)});
@@ -369,7 +369,7 @@ TypeId FunctionLowering::storedPartType(QualType type) {
 OpId FunctionLowering::resizeVector(OpId v, TypeId to, uint32_t count, uint32_t num_used) {
   std::vector<uint32_t> mask(count, ~0u);
   std::iota(mask.begin(), mask.begin() + num_used, 0);
-  return append(Opcode::ShuffleVector, to, count, {v, f.getConst(Opcode::ConstPoison, f[v].type, 0)}, f.addWords(mask));
+  return append(Opcode::ShuffleVector, to, count, {v, poison(f[v].type)}, f.addWords(mask));
 }
 
 OpId FunctionLowering::vectorPart(OpId v, QualType type, uint64_t offset) {
@@ -382,9 +382,8 @@ OpId FunctionLowering::splat(OpId v, TypeId part) {
   if (f[v].opc == Opcode::ConstInt || f[v].opc == Opcode::ConstFP)
     return f.getConst(Opcode::ConstSplat, part, f.constBits(v));
   const std::vector<uint32_t> mask(m.types[part].size / m.types[f[v].type].size, 0);
-  const OpId poison = f.getConst(Opcode::ConstPoison, part, 0);
-  const OpId first = append(Opcode::InsertElement, part, 0, {poison, v, longInteger(0)});
-  return append(Opcode::ShuffleVector, part, mask.size(), {first, poison}, f.addWords(mask));
+  const OpId first = append(Opcode::InsertElement, part, 0, {poison(part), v, longInteger(0)});
+  return append(Opcode::ShuffleVector, part, mask.size(), {first, poison(part)}, f.addWords(mask));
 }
 
 Place FunctionLowering::vectorPlace(OpId v, QualType type) { return {{v, 0}, type.unqualified(), alignOf(type)}; }
@@ -475,8 +474,7 @@ void FunctionLowering::moveMemory(Intrinsic kind, OpId to, OpId from, OpId size,
   call.writes_hidden = call.may_not_return = call.may_unwind = call.may_free = false;
   call.no_capture = 3;
   call.dst_align = std::countr_zero(to_align), call.src_align = std::countr_zero(from_align);
-  append(Opcode::Call, l.void_type, 0,
-         {to, from, size, integer(l.i1, is_volatile), f.getConst(Opcode::ConstPoison, l.ptr, 0)}, l.callId(call));
+  append(Opcode::Call, l.void_type, 0, {to, from, size, integer(l.i1, is_volatile), poison(l.ptr)}, l.callId(call));
 }
 
 void FunctionLowering::setMemory(OpId to, OpId byte, OpId size, uint32_t align, bool is_volatile, OpId before) {
@@ -486,8 +484,7 @@ void FunctionLowering::setMemory(OpId to, OpId byte, OpId size, uint32_t align, 
   call.arg_mem_only = call.is_intrinsic = true;
   call.no_capture = 1;
   call.dst_align = std::countr_zero(align);
-  const std::initializer_list<OpId> operands = {to, byte, size, integer(l.i1, is_volatile),
-                                                f.getConst(Opcode::ConstPoison, l.ptr, 0)};
+  const std::initializer_list<OpId> operands = {to, byte, size, integer(l.i1, is_volatile), poison(l.ptr)};
   if (before == OpId::None)
     append(Opcode::Call, l.void_type, 0, operands, l.callId(call));
   else
@@ -648,7 +645,7 @@ OpId FunctionLowering::intrinsic(Intrinsic kind, TypeId type, std::vector<OpId> 
     call.arg_mem_only = true, call.speculatable = false;
     call.no_capture = 1 << 1;
   }
-  args.push_back(f.getConst(Opcode::ConstPoison, l.ptr, 0));
+  args.push_back(poison(l.ptr));
   return append(Opcode::Call, type, 0, args, l.callId(call));
 }
 
@@ -674,7 +671,7 @@ OpId FunctionLowering::extract(OpId aggregate, uint32_t i, TypeId type) {
 }
 
 OpId FunctionLowering::structOf(TypeId type, std::span<const OpId> fields) {
-  OpId v = f.getConst(Opcode::ConstPoison, type, 0);
+  OpId v = poison(type);
   for (uint32_t i = 0; i != fields.size(); ++i)
     v = append(Opcode::InsertValue, type, 1, {v, fields[i]}, f.addWords({&i, 1}));
   return v;

@@ -278,7 +278,7 @@ class FunctionLowering {
   OpId integer(TypeId type, uint64_t v);
   OpId longInteger(int64_t v) { return integer(l.i64, v); }
   OpId constant(unsigned __int128 bits, QualType type);
-  OpId undefined(TypeId type) { return f.getConst(Opcode::ConstUndef, type, 0); }
+  OpId poison(TypeId type) { return f.getConst(Opcode::ConstPoison, type, 0); }
   OpId symbolAddress(uint32_t symbol, int64_t offset = 0);
   OpId entityAddress(const Entity &e, bool is_direct = false);
   OpId newSlot(TypeId type, uint32_t align);

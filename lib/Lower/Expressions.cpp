@@ -101,7 +101,7 @@ template <class Fn> ComplexValue FunctionLowering::select(const Node &n, Fn fn) 
   else if (n.isLValue() || n.type->isVector() ||
            (n.type->isScalar() && !(n.type->isMemberPointer() && n.type.element()->isFunction())))
     // Every arm that is reached throws. Pointers to member functions are in memory, vectors are addresses.
-    result.real = undefined(
+    result.real = poison(
         n.isLValue() || n.type->isVector() ? l.ptr : l.valueType(n.type->isComplex() ? n.type.element() : n.type));
   if (real.empty() && n.type->isComplex())
     result.imaginary = result.real;
@@ -732,7 +732,7 @@ ComplexValue FunctionLowering::complex(NodeId id) {
     return loadComplex({{builtin(n), 0}, n.type, alignOf(n.type)});
   default:
     fail("complex expression");
-    return {undefined(l.valueType(n.type.element())), undefined(l.valueType(n.type.element()))};
+    return {poison(l.valueType(n.type.element())), poison(l.valueType(n.type.element()))};
   }
 }
 
@@ -1068,7 +1068,7 @@ Place FunctionLowering::aggregate(NodeId id) {
     return to;
   }
   case NodeKind::StatementExpr: {
-    Place p{{undefined(l.ptr), 0}, n.type, 1};
+    Place p{{poison(l.ptr), 0}, n.type, 1};
     statementExpression(n, [&](NodeId result) {
       p = aggregate(result);
       p.address = {materialize(p.address), 0};

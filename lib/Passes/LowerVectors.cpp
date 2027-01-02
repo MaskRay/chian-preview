@@ -8,7 +8,6 @@
 #include <bit>
 
 namespace lamvil {
-static bool isUndef(Opcode opc) { return opc == Opcode::ConstUndef || opc == Opcode::ConstPoison; }
 
 OpId LowerVectors::emit(Opcode opc, TypeId type, std::initializer_list<OpId> operands, unsigned flags, uint32_t extra) {
   const OpId op = f->create(opc, type, flags, {operands.begin(), operands.size()}, extra);
@@ -39,7 +38,7 @@ OpId LowerVectors::cast(OpId v, TypeId element) {
   const Op def = (*f)[v];
   if (def.type == type)
     return v;
-  if (isUndef(def.opc))
+  if (def.opc == Opcode::ConstPoison)
     return f->getConst(def.opc, type, 0);
   if (def.opc == Opcode::ConstSplat) {
     uint64_t bits = f->constBits(v);
@@ -119,9 +118,9 @@ LowerVectors::Parts LowerVectors::partsOf(OpId v) {
   }
   if (!isConstant(def.opc))
     return copy(values[index_of[v]].parts);
-  const OpId c = isUndef(def.opc) ? getPoison(vectorOf(element))
-                                  : f->getConst(Opcode::ConstSplat, vectorOf(element),
-                                                def.opc == Opcode::ConstNull ? 0 : f->constBits(v));
+  const OpId c = def.opc == Opcode::ConstPoison ? getPoison(vectorOf(element))
+                                                : f->getConst(Opcode::ConstSplat, vectorOf(element),
+                                                              def.opc == Opcode::ConstNull ? 0 : f->constBits(v));
   Parts parts;
   for (uint32_t i = 0; i != count; ++i)
     parts.push(temp, c);
@@ -184,9 +183,10 @@ OpId LowerVectors::extract(OpId v, uint32_t i) {
   const Op &def = (*f)[v];
   const TypeId element = m.types[def.type].element;
   if (isConstant(def.opc))
-    return isUndef(def.opc) ? getPoison(element)
-                            : f->getConst(m.types[element].kind == TypeKind::Float ? Opcode::ConstFP : Opcode::ConstInt,
-                                          element, def.opc == Opcode::ConstNull ? 0 : f->constBits(v));
+    return def.opc == Opcode::ConstPoison
+               ? getPoison(element)
+               : f->getConst(m.types[element].kind == TypeKind::Float ? Opcode::ConstFP : Opcode::ConstInt, element,
+                             def.opc == Opcode::ConstNull ? 0 : f->constBits(v));
   const Parts parts = partsOf(v);
   const uint32_t n = 128 / m.types[element].bits;
   return emit(Opcode::ExtractElement, element, {parts[i / n], getInt(int64_type, i % n)});
@@ -931,7 +931,7 @@ void LowerVectors::lowerInsert(OpId op) {
     if (x == OpId::None)
       x = f->operand(base, 1), ++num_inserted;
   }
-  if (isUndef((*f)[base].opc)) {
+  if ((*f)[base].opc == Opcode::ConstPoison) {
     // The elements of a vector of 64 bits again in the other half, if that makes copies or a simpler constant.
     const uint32_t half = elements.size() / 2;
     auto is_simple = [&](OpId x) {

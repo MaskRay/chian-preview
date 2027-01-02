@@ -362,7 +362,7 @@ OpId FunctionLowering::evaluateResult(NodeId n) {
     const ComplexValue v = value(n);
     if (result_type->isComplex()) {
       const TypeId type = result_info.parts[0];
-      OpId x = append(Opcode::InsertElement, type, 0, {undefined(type), v.real, longInteger(0)});
+      OpId x = append(Opcode::InsertElement, type, 0, {poison(type), v.real, longInteger(0)});
       return append(Opcode::InsertElement, type, 0, {x, v.imaginary, longInteger(1)});
     }
     return result_type->isVector() ? loadValue(result_info.parts[0], v.real, alignOf(result_type)) : v.real;
@@ -414,7 +414,7 @@ void FunctionLowering::returnValue(const Node &n) {
   if (!n.extra && n.a != NodeId::None)
     result = evaluateResult(n.a);
   else if (result_info.kind == PassInfo::Direct)
-    result = undefined(result_info.parts[0]);
+    result = poison(result_info.parts[0]);
   leaveFunction(result, n.extra);
 }
 
@@ -539,7 +539,7 @@ void FunctionLowering::callAssembly(InlineAsm a, std::vector<OpId> args, const A
   info.writes_hidden = effects.is_volatile;
   info.may_free = effects.clobbers_memory;
   info.may_not_return = info.may_unwind = false;
-  args.push_back(f.getConst(Opcode::ConstPoison, l.ptr, 0));
+  args.push_back(poison(l.ptr));
   const OpId call = append(Opcode::Call, type, 0, args, l.callId(info));
   for (uint32_t i = 0; i != num_results; ++i) {
     OpId v = num_results == 1 ? call : extract(call, i, types[i]);

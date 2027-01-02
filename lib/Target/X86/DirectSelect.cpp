@@ -646,8 +646,8 @@ void X86DirectCodeGen::compileVectorElement(OpId op) {
     // The bits move through a general-purpose register.
     unsigned offset = f->constBits(index) * part.bits & 63;
     Opcode opc = (*f)[vector].opc;
-    bool is_undef = opc == Opcode::ConstUndef || opc == Opcode::ConstPoison;
-    if (part.is_fp && !offset && (!is_insert || is_undef))
+    bool is_poison = opc == Opcode::ConstPoison;
+    if (part.is_fp && !offset && (!is_insert || is_poison))
       return define(op, useMut(is_insert ? element : vector, 0, hint(op)));
     RegLock bits = allocGP(), r = alloc(true, hint(op));
     if (!is_insert) {
@@ -664,7 +664,7 @@ void X86DirectCodeGen::compileVectorElement(OpId op) {
       zero_extended &= ~bit(bits);
       zext(bits, word);
       shiftImm(x86::SHLi, 8, bits, offset);
-      if (!is_undef) {
+      if (!is_poison) {
         RegLock old = allocGP(), mask = allocGP();
         move(old, use(vector));
         e.movImm(mask, ~(((uint64_t(1) << part.bits) - 1) << offset));

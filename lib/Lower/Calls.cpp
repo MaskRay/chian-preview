@@ -115,7 +115,7 @@ void FunctionLowering::passArgument(NodeId id, bool is_variable, ArgRegs &regs, 
     } else {
       ComplexValue v = value(id);
       if (pass.kind == PassInfo::Direct) {
-        OpId x = append(Opcode::InsertElement, pass.parts[0], 0, {undefined(pass.parts[0]), v.real, longInteger(0)});
+        OpId x = append(Opcode::InsertElement, pass.parts[0], 0, {poison(pass.parts[0]), v.real, longInteger(0)});
         out.values.push_back(append(Opcode::InsertElement, pass.parts[0], 0, {x, v.imaginary, longInteger(1)}));
         out.params.push_back({pass.parts[0], Extension::None, false, 0, 0});
         return;
@@ -166,7 +166,7 @@ OpId FunctionLowering::call(const Node &n, const Place *to, bool must_tail) {
     callee.function = as<Function>(pointer.decl);
   if (pointer.is(NodeKind::MemberCallee) || (callee.function && isMethod(*callee.function))) {
     if (n.extra)
-      callee.object = undefined(l.ptr);
+      callee.object = poison(l.ptr);
     else
       setObject(n, callee);
     args = args.subspan(1);
@@ -466,7 +466,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   if (is_noreturn) {
     unreachable();
     requireBlock();
-    return undefined(result.type);
+    return poison(result.type);
   }
   return v;
 }

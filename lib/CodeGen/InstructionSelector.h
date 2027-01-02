@@ -274,7 +274,6 @@ protected:
   struct Bits128 {
     uint64_t lo, hi;
   };
-  static bool isUndef(Opcode opc) { return opc == Opcode::ConstUndef || opc == Opcode::ConstPoison; }
   bool isVector128(OpId v) const {
     const TypeInfo &type = m.types[(*f)[v].type];
     return type.kind == TypeKind::Vector && type.bits == 128;

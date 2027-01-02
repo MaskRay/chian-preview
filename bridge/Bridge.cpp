@@ -55,7 +55,28 @@ static const char *unsupportedModuleFlag(const Module &m) {
   return m.getCodeModel().value_or(CodeModel::Small) == CodeModel::Small ? nullptr : "code model";
 }
 
+// Returns `c` with zeros for the elements that are undef.
+static Constant *replaceUndef(Constant *c) {
+  if (isa<UndefValue>(c) && !isa<PoisonValue>(c))
+    return Constant::getNullValue(c->getType());
+  if (!isa<ConstantAggregate>(c))
+    return c;
+  SmallVector<Constant *> elements;
+  for (Use &u : c->operands())
+    elements.push_back(replaceUndef(cast<Constant>(u)));
+  if (std::ranges::equal(elements, c->operand_values()))
+    return c;
+  if (auto *t = dyn_cast<StructType>(c->getType()))
+    return ConstantStruct::get(t, elements);
+  if (auto *t = dyn_cast<ArrayType>(c->getType()))
+    return ConstantArray::get(t, elements);
+  return ConstantVector::get(elements);
+}
+
 Bridge::Bridge(Module &m, const TargetMachine *tm) : m(m), dl(m.getDataLayout()), tm(tm) {
+  for (GlobalVariable &v : m.globals())
+    if (v.hasInitializer())
+      v.setInitializer(replaceUndef(v.getInitializer()));
   typeId(Type::getVoidTy(m.getContext())); // void_type
   if (tm)
     unsupported_module = unsupportedModuleFlag(m);
@@ -1031,8 +1052,18 @@ OpId Importer::constant(Constant *c) {
     return out.getConst(Opcode::ConstNull, ty, 0);
   if (isa<PoisonValue>(c))
     return out.getConst(Opcode::ConstPoison, ty, 0);
-  if (isa<UndefValue>(c))
-    return out.getConst(Opcode::ConstUndef, ty, 0);
+  // undef => freeze poison, the same for all users of this type.
+  if (isa<UndefValue>(c)) {
+    const OpId poison = out.getConst(Opcode::ConstPoison, ty, 0);
+    const OpId id = out.create(Opcode::Freeze, ty, 0, {&poison, 1});
+    const BlockId entry = blockId(&f.getEntryBlock());
+    if (const OpId first = out.first(entry); first != OpId::None)
+      out.insertBefore(first, id);
+    else
+      out.append(entry, id);
+    return id;
+  }
+  c = replaceUndef(c);
   if (isa<GlobalValue>(c))
     return out.getConst(Opcode::ConstSymbol, ty, uint64_t(b.symbolId(c)) << 32);
   if (auto *gep = dyn_cast<GEPOperator>(c))
@@ -1426,8 +1457,6 @@ Value *Exporter::constant(OpId op) {
                ? ConstantInt::get(t, bits)
                : ConstantFP::get(t, APFloat(element->getFltSemantics(), APInt(element->getScalarSizeInBits(), bits)));
   }
-  case Opcode::ConstUndef:
-    return UndefValue::get(t);
   case Opcode::ConstPoison:
     return PoisonValue::get(t);
   case Opcode::ConstSymbol: {

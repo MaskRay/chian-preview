@@ -483,7 +483,7 @@ void AArch64InstructionSelector::selectShuffle(OpId op) {
         return fail("shuffle to a small vector");
     return copy(result(op), use(is_high ? make(c, MOpcode::DUPvlane, {use(reg(a)), imm(laneImm(8, 1))}) : reg(a)));
   }
-  if (isUndef((*f)[b].opc))
+  if ((*f)[b].opc == Opcode::ConstPoison)
     b = a;
   // <4 x i32> <0, 1, 6, 7> => <2 x i64> <0, 3>
   uint32_t wide_mask[8];
@@ -695,10 +695,10 @@ void AArch64InstructionSelector::selectVectorInsert(OpId op) {
   const OpId base = f->operand(op, 0), x = f->operand(op, 1);
   const std::optional<uint64_t> index = constInt(f->operand(op, 2));
   const unsigned size = elementSize(op);
-  const bool is_undef = isUndef((*f)[base].opc), is_fp = isFloatVector(op);
+  const bool is_poison = (*f)[base].opc == Opcode::ConstPoison, is_fp = isFloatVector(op);
   if (!index || *index >= m.types[(*f)[op].type].size / size || (is_fp && size < 4))
     return fail("vector element");
-  if (is_undef && !*index) {
+  if (is_poison && !*index) {
     // The other elements may have any value.
     const RegClass c = size == 8 ? RegClass::FR64 : RegClass::FR32;
     if (!is_fp && size >= 4 && foldsLoad(x))

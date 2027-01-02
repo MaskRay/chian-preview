@@ -78,7 +78,7 @@ void FunctionLowering::leaveDeadBlock() {
 
 OpId FunctionLowering::phi(TypeId type, std::span<const Incoming> values) {
   if (values.empty())
-    return undefined(type);
+    return poison(type);
   if (values.size() == 1)
     return values[0].value;
   OpId id = f.createPhi(type, 0, values.size());
@@ -90,7 +90,7 @@ OpId FunctionLowering::phi(TypeId type, std::span<const Incoming> values) {
 
 OpId FunctionLowering::fail(std::string_view reason, TypeId type) {
   l.fail(reason);
-  return undefined(type);
+  return poison(type);
 }
 
 // Gives the blocks their edges and the phis their operands.
@@ -383,9 +383,9 @@ void FunctionLowering::epilogue() {
     // The end of main returns 0.
     const bool is_main = fn.is_main && fn.linkage == hir::Linkage::External;
     if (result_info.kind == PassInfo::Direct && result_type->isInteger())
-      returned.push({OpId::None, block, is_main ? integer(result_info.parts[0], 0) : undefined(result_info.parts[0])});
+      returned.push({OpId::None, block, is_main ? integer(result_info.parts[0], 0) : poison(result_info.parts[0])});
     else if (result_info.kind == PassInfo::Direct)
-      returned.push({OpId::None, block, undefined(result_info.parts[0])});
+      returned.push({OpId::None, block, poison(result_info.parts[0])});
     if (return_label != LabelId::None)
       branch(return_label);
   }

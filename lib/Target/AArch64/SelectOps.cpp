@@ -1520,17 +1520,17 @@ void AArch64InstructionSelector::selectOp(OpId op) {
   case Opcode::Select:
     return selectSelect(op);
   case Opcode::Freeze: {
-    // Of a constant. If it is undef, all users must see the same value.
+    // Of poison: all users must see the same value.
     const OpId v = f->operand(op, 0);
-    const bool is_undef = (*f)[v].opc == Opcode::ConstUndef || (*f)[v].opc == Opcode::ConstPoison;
+    const bool is_poison = (*f)[v].opc == Opcode::ConstPoison;
     const ValueTy ty = typeOf(op);
     if (ty.in_memory)
       return failType("freeze of a", def.type);
     for (unsigned p = 0; p != ty.num_parts; ++p) {
       const MReg r = result(op, p);
-      if (!is_undef && ty.parts[p].bits == 1 && !isZeroOrOne(v))
+      if (!is_poison && ty.parts[p].bits == 1 && !isZeroOrOne(v))
         emit(MOpcode::ANDWri, {definition(r), use(reg(v)), imm(1)});
-      else if (!is_undef)
+      else if (!is_poison)
         copy(r, use(reg(v, p)));
       else if (ty.parts[p].is_fp)
         ty.parts[p].size == 16 ? defineConstant(r, {0, 0}) : defineFloat(r, 0);
@@ -1565,9 +1565,8 @@ void AArch64InstructionSelector::selectOp(OpId op) {
   case Opcode::Store: {
     const OpId v = f->operand(op, 0);
     const Opcode opc = (*f)[v].opc;
-    auto is_undef = [](Opcode opc) { return opc == Opcode::ConstUndef || opc == Opcode::ConstPoison; };
     const bool is_volatile = def.flags & Volatile;
-    if (!is_volatile && is_undef(opc))
+    if (!is_volatile && opc == Opcode::ConstPoison)
       return;
     const ValueTy ty = typeOf(v);
     if (ty.in_memory && (opc != Opcode::ConstNull || ty.size > 128))
@@ -1579,7 +1578,7 @@ void AArch64InstructionSelector::selectOp(OpId op) {
           emit(at(MOpcode::STRBBzero, log2Of(bytes)), {mem(legalize(offsetMem(a, offset + done, bytes), bytes))});
       });
     for (unsigned p = 0; p != ty.num_parts; ++p)
-      if (is_volatile || !is_undef((*f)[resolve(v, p).v].opc))
+      if (is_volatile || (*f)[resolve(v, p).v].opc != Opcode::ConstPoison)
         store(v, p, ty.parts[p], offsetMem(a, ty.offsets[p], ty.parts[p].size));
     return;
   }

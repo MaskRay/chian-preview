@@ -176,8 +176,6 @@ std::string Printer::value(const Func &f, OpId op) const {
     return m.types[def.type].kind == TypeKind::Ptr ? "null" : "zeroinitializer";
   case Opcode::ConstSplat:
     return "splat (" + str(m.types[def.type].element) + " " + number(f.constBits(op), m.types[def.type].element) + ")";
-  case Opcode::ConstUndef:
-    return "undef";
   case Opcode::ConstPoison:
     return "poison";
   case Opcode::ConstSymbol:
@@ -191,8 +189,7 @@ std::string Printer::value(const Func &f, OpId op) const {
         r += (r.empty() ? "ptr " : ", ptr ") + address(reloc.symbol, reloc.addend);
       return r.empty() ? "zeroinitializer" : "[" + r + "]";
     }
-    if (!bytes)
-      return "undef";
+    assert(bytes && "an opaque constant without a value");
     uint64_t low, high = 0;
     bool is_x87 = m.types[def.type].kind == TypeKind::X87;
     memcpy(&low, bytes, 8);

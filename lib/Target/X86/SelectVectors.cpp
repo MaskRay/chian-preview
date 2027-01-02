@@ -22,7 +22,7 @@ bool X86InstructionSelector::lanesFit(OpId v, unsigned width, unsigned bits, uns
         return false;
     return true;
   }
-  if (isUndef((*f)[v].opc))
+  if ((*f)[v].opc == Opcode::ConstPoison)
     return true;
   if (!depth || !isVector128(v))
     return false;
@@ -68,7 +68,7 @@ bool X86InstructionSelector::isSigned16(OpId v) {
 bool X86InstructionSelector::isMask(OpId v, unsigned width, unsigned depth) {
   while ((*f)[v].opc == Opcode::BitCast)
     v = f->operand(v, 0);
-  if (isUndef((*f)[v].opc))
+  if ((*f)[v].opc == Opcode::ConstPoison)
     return true;
   if (!depth || !isVector128(v))
     return false;
@@ -315,7 +315,7 @@ void X86InstructionSelector::selectShuffle(OpId op) {
       return fail("shuffle to a small vector");
     return copy(result(op), use(reg(a)));
   }
-  if (isUndef((*f)[b].opc))
+  if ((*f)[b].opc == Opcode::ConstPoison)
     b = a;
   // An element of both operands is that of the first.
   auto from = [&](uint32_t i) { return mask[i] == ~0u ? ~0u : a == b ? mask[i] % n : mask[i]; };
@@ -401,27 +401,27 @@ void X86InstructionSelector::selectVectorInsert(OpId op) {
   const OpId base = f->operand(op, 0), x = f->operand(op, 1);
   const std::optional<uint64_t> index = constInt(f->operand(op, 2));
   const unsigned size = elementSize(op);
-  const bool is_undef = isUndef((*f)[base].opc), is_fp = isFloatVector(op);
+  const bool is_poison = (*f)[base].opc == Opcode::ConstPoison, is_fp = isFloatVector(op);
   if (!index || *index >= 16 / size)
     return fail("vector element");
   if (size <= 2) {
-    if (size == 2 && !is_undef)
+    if (size == 2 && !is_poison)
       return emit(MOpcode::PINSRWrri,
                   {definition(result(op)), use(reg(base)), use(extend(x, /*is_signed=*/false)), imm(*index)});
-    if (*index || !is_undef)
+    if (*index || !is_poison)
       return fail("small vector element");
     return emit(MOpcode::MOVDI2PDIrr, {definition(result(op)), use(extend(x, /*is_signed=*/false))});
   }
   const MReg v =
       is_fp ? toVector(reg(x)) : make(c, size == 8 ? MOpcode::MOV64toPQIrr : MOpcode::MOVDI2PDIrr, {use(reg(x))});
   if (!*index) {
-    if (is_undef)
+    if (is_poison)
       return copy(result(op), use(v));
     return emit(size == 8 ? MOpcode::MOVSDrr : MOpcode::MOVSSrr, {definition(result(op)), use(reg(base)), use(v)});
   }
   if (size == 4)
     return fail("vector element");
-  emit(MOpcode::PUNPCKLQDQrr, {definition(result(op)), use(is_undef ? v : reg(base)), use(v)});
+  emit(MOpcode::PUNPCKLQDQrr, {definition(result(op)), use(is_poison ? v : reg(base)), use(v)});
 }
 
 void X86InstructionSelector::selectVectorExtract(OpId op) {

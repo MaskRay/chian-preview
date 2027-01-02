@@ -1006,10 +1006,10 @@ void X86InstructionSelector::selectVectorElement(OpId op) {
   MReg x = part.is_fp ? toVector(reg(element))
                       : make(c, part.is64() ? MOpcode::MOV64toPQIrr : MOpcode::MOVDI2PDIrr, {use(reg(element))});
   Opcode opc = (*f)[vector].opc;
-  bool is_undef = opc == Opcode::ConstUndef || opc == Opcode::ConstPoison;
+  bool is_poison = opc == Opcode::ConstPoison;
   if (offset)
-    x = make(c, MOpcode::UNPCKLPSrr, {use(is_undef ? x : toVector(reg(vector))), use(x)});
-  else if (!is_undef && !part.is64())
+    x = make(c, MOpcode::UNPCKLPSrr, {use(is_poison ? x : toVector(reg(vector))), use(x)});
+  else if (!is_poison && !part.is64())
     x = make(c, MOpcode::MOVSSrr, {use(toVector(reg(vector))), use(fromVector(x, RegClass::FR32))});
   define(op, fromVector(x, RegClass::FR64));
 }
@@ -1231,7 +1231,7 @@ bool X86InstructionSelector::selectSmallMemory(const CallInfo &call, std::span<c
     return true;
   }
   std::optional<uint64_t> c = constInt(args[1]);
-  if (!c && (*f)[args[1]].opc == Opcode::ConstUndef)
+  if (!c && (*f)[args[1]].opc == Opcode::ConstPoison)
     return true;
   uint64_t bytes = c ? *c * 0x0101010101010101 : 0;
   MReg wide = no_mreg, vector = no_mreg;
@@ -1357,7 +1357,7 @@ void X86InstructionSelector::selectStore(OpId op) {
   const Op &op_i = (*f)[op];
   OpId v = f->operand(op, 0);
   Opcode opc = (*f)[v].opc;
-  if (!(op_i.flags & Volatile) && (opc == Opcode::ConstUndef || opc == Opcode::ConstPoison))
+  if (!(op_i.flags & Volatile) && opc == Opcode::ConstPoison)
     return;
   if (selectUpdate(op))
     return;
@@ -1384,7 +1384,7 @@ void X86InstructionSelector::selectStore(OpId op) {
   MMem a = address(f->operand(op, 1), ty.size, op_i.flags & AlignMask, op_i.flags & Volatile);
   for (unsigned p = 0; p != ty.num_parts; ++p) {
     Opcode part = (*f)[resolve(v, p).v].opc;
-    if (ty.num_parts > 1 && (part == Opcode::ConstUndef || part == Opcode::ConstPoison) && !(op_i.flags & Volatile))
+    if (ty.num_parts > 1 && part == Opcode::ConstPoison && !(op_i.flags & Volatile))
       continue;
     store(v, p, ty.parts[p], offsetMem(a, ty.offsets[p], ty.parts[p].size));
   }
@@ -2167,16 +2167,16 @@ void X86InstructionSelector::selectOp(OpId op) {
   case Opcode::InsertElement:
     return selectVectorElement(op);
   case Opcode::Freeze: {
-    // Of a constant. If it is undef, all users must see the same value.
+    // Of poison: all users must see the same value.
     OpId v = f->operand(op, 0);
-    bool is_undef = (*f)[v].opc == Opcode::ConstUndef || (*f)[v].opc == Opcode::ConstPoison;
+    bool is_poison = (*f)[v].opc == Opcode::ConstPoison;
     const ValueTy ty = typeOf(op);
     for (unsigned p = 0; p != ty.num_parts && !ty.in_memory; ++p) {
       MReg r = result(op, p);
       RegClass c = classOf(r);
-      if (!is_undef && ty.parts[p].bits == 1 && !isZeroOrOne(v))
+      if (!is_poison && ty.parts[p].bits == 1 && !isZeroOrOne(v))
         emit(alu(AluOp::AND, RI, 1), {definition(r), use(reg(v)), imm(1)});
-      else if (!is_undef)
+      else if (!is_poison)
         copy(r, use(reg(v, p)));
       else if (c == RegClass::GR8)
         emit(MOpcode::MOV8ri, {definition(r), imm(0)});

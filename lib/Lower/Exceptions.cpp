@@ -223,7 +223,7 @@ FunctionLowering::Cleanup &FunctionLowering::pushCleanup(Cleanup c) {
 
 // `call`: Lowering::lifetime_start or lifetime_end.
 void FunctionLowering::markLifetime(OpId slot, uint32_t call) {
-  append(Opcode::Call, l.void_type, 0, {slot, f.getConst(Opcode::ConstPoison, l.ptr, 0)}, call);
+  append(Opcode::Call, l.void_type, 0, {slot, poison(l.ptr)}, call);
 }
 
 void FunctionLowering::beginLifetime(OpId slot) {

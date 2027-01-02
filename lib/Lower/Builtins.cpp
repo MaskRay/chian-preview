@@ -172,8 +172,7 @@ OpId FunctionLowering::shuffle(OpId a, OpId b, QualType from, QualType to,
           high.push_back(i < count ? count + i : ~0u);
         }
         x = append(Opcode::ShuffleVector, *part, size, {x, y}, f.addWords(zip1));
-        return append(Opcode::ShuffleVector, *part, size, {x, f.getConst(Opcode::ConstPoison, *part, 0)},
-                      f.addWords(high));
+        return append(Opcode::ShuffleVector, *part, size, {x, poison(*part)}, f.addWords(high));
       }
       // Two vectors of 8 bytes are one of 16, unless ZIP1, TRN1 or TRN2 takes elements from both or INS replaces some.
       const bool is_in_pairs = mask[0] < 2 && mask[1] == size + mask[0];
@@ -186,7 +185,7 @@ OpId FunctionLowering::shuffle(OpId a, OpId b, QualType from, QualType to,
         for (uint32_t i = 0; i != size; ++i)
           halves[i] = i < count ? i : size + i - count;
         x = append(Opcode::ShuffleVector, *part, size, {x, y}, f.addWords(halves));
-        y = f.getConst(Opcode::ConstPoison, *part, 0);
+        y = poison(*part);
         for (uint32_t &j : mask)
           if (j != ~0u && j >= size)
             j -= size - count;
@@ -196,7 +195,7 @@ OpId FunctionLowering::shuffle(OpId a, OpId b, QualType from, QualType to,
   }
   return makeVector(to, [&](uint64_t i) {
     const uint32_t j = index(i);
-    return j == ~0u ? undefined(l.valueType(from.element())) : vectorElement(j < count ? a : b, from, j % count);
+    return j == ~0u ? poison(l.valueType(from.element())) : vectorElement(j < count ? a : b, from, j % count);
   });
 }
 
@@ -1135,8 +1134,7 @@ OpId FunctionLowering::builtin(const Node &n) {
         std::vector<uint32_t> mask(2 * n.type->count, ~0u);
         for (uint32_t i = 0; i != n.type->count; ++i)
           mask[i] = 2 * i;
-        return append(Opcode::ShuffleVector, part, mask.size(), {x, f.getConst(Opcode::ConstPoison, part, 0)},
-                      f.addWords(mask));
+        return append(Opcode::ShuffleVector, part, mask.size(), {x, poison(part)}, f.addWords(mask));
       });
     return makeVector(n.type, [&](uint64_t i) {
       return cast(vectorElement(v, type_of(0), i), type_of(0).element(), n.type.element());

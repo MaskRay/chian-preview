@@ -70,13 +70,12 @@ void X86InstructionSelector::rematerialize(const Rematerialized &x) {
   if (isFrameObject(x.v))
     return emit(MOpcode::LEA64r, {definition(x.reg), mem(frameMem(frameIndex(x.v), 0, 0))});
   if (c == RegClass::VR128) {
-    if (def.opc == Opcode::ConstUndef || def.opc == Opcode::ConstPoison)
+    if (def.opc == Opcode::ConstPoison)
       return has_freeze ? defineConstant(x.reg, {0, 0}) : emit(MOpcode::IMPLICIT_DEF, {definition(x.reg)});
     const std::optional<Bits128> bits = vectorConstant(x.v, x.part);
     return bits ? defineConstant(x.reg, *bits) : fail("constant");
   }
   switch (def.opc) {
-  case Opcode::ConstUndef:
   case Opcode::ConstPoison:
     // Users of an i1 rely on 0 or 1, and those of a freeze behind a phi on one value.
     return c == RegClass::GR8 || has_freeze ? define(0) : emit(MOpcode::IMPLICIT_DEF, {definition(x.reg)});

@@ -153,7 +153,6 @@ int32_t DirectCodeGen::slotFor(OpId v, unsigned part) {
 void DirectCodeGen::constantInto(Reg r, OpId c, unsigned part) {
   const Op &def = (*f)[c];
   switch (def.opc) {
-  case Opcode::ConstUndef:
   case Opcode::ConstPoison:
     return;
   case Opcode::ConstInt:
@@ -479,7 +478,7 @@ DirectCodeGen::Addr DirectCodeGen::valueAddress(OpId v) {
     moveImm(r, bits);
     for (uint64_t offset = 0; offset != type.size; offset += 8)
       store(r, i64, a.at(offset));
-  } else if (def.opc != Opcode::ConstUndef && def.opc != Opcode::ConstPoison) {
+  } else if (def.opc != Opcode::ConstPoison) {
     fail("constant");
   }
   return a;
@@ -623,7 +622,7 @@ void DirectCodeGen::edge(BlockId pred, BlockId succ) {
   for (OpId phi : f->phis(succ)) {
     OpId in = f->operand(phi, n);
     Opcode opc = (*f)[in].opc;
-    if (!f->hasUses(phi) || in == phi || opc == Opcode::ConstUndef || opc == Opcode::ConstPoison)
+    if (!f->hasUses(phi) || in == phi || opc == Opcode::ConstPoison)
       continue;
     int32_t copy = no_slot;
     const int32_t slot = shares_slots ? values[in].slot : no_slot;
@@ -1743,7 +1742,7 @@ void DirectCodeGen::compileInsertValue(OpId op) {
   if (ty.in_memory) {
     Opcode opc = (*f)[agg].opc;
     Addr slot = frame(slotFor(op));
-    if (opc != Opcode::ConstUndef && opc != Opcode::ConstPoison)
+    if (opc != Opcode::ConstPoison)
       copyMemory(slot, valueAddress(agg), ty.size);
     return storeValue(v, slot, offset);
   }
@@ -1761,7 +1760,7 @@ void DirectCodeGen::compileInsertValue(OpId op) {
 
 void DirectCodeGen::compileStore(OpId v, const Addr &a, bool is_volatile) {
   const Op &def = (*f)[v];
-  if (!is_volatile && (def.opc == Opcode::ConstUndef || def.opc == Opcode::ConstPoison))
+  if (!is_volatile && def.opc == Opcode::ConstPoison)
     return;
   const ValueTy &ty = typeOf(v);
   if (def.opc == Opcode::ConstInt && ty.isScalar() &&

@@ -22,7 +22,7 @@ bool FunctionLowering::hasStrict(TypeId type) {
 // `is_signaling`: a quiet NaN raises FE_INVALID, too.
 OpId FunctionLowering::strictCompare(unsigned predicate, OpId a, OpId b, bool is_signaling) {
   if (!hasStrict(f[a].type))
-    return undefined(l.i1);
+    return poison(l.i1);
   // ucomisd sets CF if a < b, ZF if a == b, and CF, ZF and PF if one is a NaN.
   const bool swaps = predicate == OLT || predicate == OLE || predicate == UGT || predicate == UGE;
   if (swaps)
@@ -71,7 +71,7 @@ OpId FunctionLowering::strictFloat(Opcode opc, TypeId type, std::span<const OpId
   case Opcode::FMul:
   case Opcode::FDiv: {
     if (!hasStrict(type))
-      return undefined(type);
+      return poison(type);
     const std::string name = opc == Opcode::FAdd   ? "adds"
                              : opc == Opcode::FSub ? "subs"
                              : opc == Opcode::FMul ? "muls"
@@ -85,7 +85,7 @@ OpId FunctionLowering::strictFloat(Opcode opc, TypeId type, std::span<const OpId
   case Opcode::FPExt:
   case Opcode::FPTrunc:
     if (!hasStrict(type) || !hasStrict(from))
-      return undefined(type);
+      return poison(type);
     return run(opc == Opcode::FPExt ? "cvtss2sd %1, %0" : "cvtsd2ss %1, %0", type, v[0], Operand::Vector,
                Operand::Vector);
   case Opcode::SIToFP:
@@ -93,7 +93,7 @@ OpId FunctionLowering::strictFloat(Opcode opc, TypeId type, std::span<const OpId
     const unsigned width = m.types[from].bits;
     const bool is_signed = opc == Opcode::SIToFP;
     if (!hasStrict(type))
-      return undefined(type);
+      return poison(type);
     if (!is_number(from) || (width == 64 && !is_signed))
       break;
     OpId x = v[0];
@@ -107,7 +107,7 @@ OpId FunctionLowering::strictFloat(Opcode opc, TypeId type, std::span<const OpId
     const unsigned width = m.types[type].bits;
     const bool is_signed = opc == Opcode::FPToSI;
     if (!hasStrict(from))
-      return undefined(type);
+      return poison(type);
     if (!is_number(type) || (width == 64 && !is_signed))
       break;
     const TypeId wide = width < 32 || (width == 32 && is_signed) ? l.i32 : l.i64;

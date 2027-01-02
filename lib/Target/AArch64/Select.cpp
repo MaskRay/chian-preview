@@ -106,12 +106,12 @@ void AArch64InstructionSelector::rematerialize(const Rematerialized &x) {
   if (isFrameObject(x.v))
     return emit(MOpcode::MOVXaddr, {definition(x.reg), mem(frameMem(frameIndex(x.v), 0, 0))});
   if (c == RegClass::VR128) {
-    if (isUndef(def.opc))
+    if (def.opc == Opcode::ConstPoison)
       return has_freeze ? defineConstant(x.reg, {0, 0}) : emit(MOpcode::IMPLICIT_DEF, {definition(x.reg)});
     const std::optional<Bits128> bits = vectorConstant(x.v, x.part);
     return bits ? defineConstant(x.reg, *bits) : fail("vector constant");
   }
-  if (m.types[def.type].kind == TypeKind::Vector && !isUndef(def.opc))
+  if (m.types[def.type].kind == TypeKind::Vector && def.opc != Opcode::ConstPoison)
     return fail("vector constant");
   auto define = [&](uint64_t bits) {
     c == RegClass::FR32 || c == RegClass::FR64 ? defineFloat(x.reg, bits) : defineInt(x.reg, bits);
@@ -125,7 +125,6 @@ void AArch64InstructionSelector::rematerialize(const Rematerialized &x) {
     copy(x.reg, use(lea(a)));
   };
   switch (def.opc) {
-  case Opcode::ConstUndef:
   case Opcode::ConstPoison: {
     // Users of an i1 rely on 0 or 1, and those of a freeze behind a phi on one value.
     const ValueTy &ty = typeOf(x.v);
@@ -478,7 +477,7 @@ bool AArch64InstructionSelector::selectSmallMemory(const CallInfo &call, std::sp
     return true;
   }
   std::optional<uint64_t> c = constInt(args[1]);
-  if (!c && (*f)[args[1]].opc == Opcode::ConstUndef)
+  if (!c && (*f)[args[1]].opc == Opcode::ConstPoison)
     return true;
   const uint64_t ones = 0x0101010101010101;
   const MMem to = address(args[0], 0, call.dst_align, is_volatile);
