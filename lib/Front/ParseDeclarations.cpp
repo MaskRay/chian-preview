@@ -1579,6 +1579,8 @@ DeclTree *Parser::declareVariable(Specifiers &s, Declarator &d, const std::vecto
   if (is_init && is_member && delayed && !trial_depth && is_field) {
     v->style = at(Tok::Equal) ? peek().is(Tok::LBrace) ? InitStyle::CopyList : InitStyle::Copy : InitStyle::List;
     delayed->push({Delayed::Field, t, *this, v});
+    // Finding the end reads template arguments, where a lambda can have a capture-default, too.
+    const Restore<bool> own_object(has_object, true);
     // Up to the comma or semicolon behind it.
     const bool is_list = at(Tok::LBrace);
     if (is_list)

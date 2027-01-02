@@ -291,3 +291,14 @@ void f() {
   auto l4 = [c, &d, x = a] { return a + c + d + x; };
 }
 } // namespace bindings
+
+// A capture-default anywhere within a default member initializer, also in a template argument.
+namespace member_initializers {
+template <int N> struct Num { static constexpr int value = N; };
+struct A {
+  static constexpr int c = 2;
+  int a = Num<[&] { return c; }()>::value, b = Num<[=] { return 3; }()>::value;
+  static inline int d = Num<[&] { return 4; }()>::value; // expected-error {{non-local lambda expression cannot have a capture-default}}
+};
+static_assert(A().a == 2 && A().b == 3);
+} // namespace member_initializers
