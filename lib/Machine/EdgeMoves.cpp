@@ -467,7 +467,8 @@ bool EdgeMoveMotion::hoist(Block &b, SmallVectorImpl<Block *> &changed) {
     others.push_back(other);
     other_weight += getWeight(*other->dest);
   }
-  if (others.empty() || getWeight(b) < min_share * other_weight)
+  const bool is_for_size = f.hasProperty(FunctionProperty::OptimizesSize);
+  if (others.empty() || (!is_for_size && getWeight(b) < min_share * other_weight))
     return false;
   if (unsigned reloads = count_if(b.operations, [&](const Operation *op) { return copying.is_reload(*op); })) {
     // A reload costs the other path as much as the jump costs this one. One on
@@ -512,8 +513,8 @@ bool EdgeMoveMotion::hoist(Block &b, SmallVectorImpl<Block *> &changed) {
       reads.push_back(passed(o->get()));
   Operation &before = getInsertionPoint(*p, branch, reads, written);
   // Moves that cannot go in front of the flags producer stay out of its pair
-  // with the branch.
-  if (&before == &branch && policy && endsFusedPair(*p, branch))
+  // with the branch. Splitting the pair saves the jump, which counts for size.
+  if (!is_for_size && &before == &branch && policy && endsFusedPair(*p, branch))
     return false;
   // Keep b where the emitter merges it, or where the moves would widen the saves
   // of shrink-wrapping.

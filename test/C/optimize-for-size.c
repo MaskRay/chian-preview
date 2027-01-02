@@ -34,3 +34,22 @@ int rare(int a, int b) {
     c += use(b, c) * a;
   return c;
 }
+// The error code is set between "test" and the jump, so that it needs no block with a jump of its own.
+// SIZE-LABEL: error_code:
+// SIZE:       test eax, eax
+// SIZE-NEXT:  mov eax, -12
+// SIZE-NEXT:  je
+// SPEED-LABEL: error_code:
+// SPEED:       test eax, eax
+// SPEED-NEXT:  je
+int error_code(int x) {
+  int r;
+  if (!use(x, 1))
+    r = -12;
+  else if (!use(x, 2))
+    r = -22;
+  else
+    r = use(x, 3);
+  use(r, 4);
+  return r;
+}
