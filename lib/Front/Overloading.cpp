@@ -2020,6 +2020,8 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
       Conversion a;
       if (cx.typeOf(args[i])->isRecord()) {
         a = userConversion(cx, args[i], params[i], is_logical);
+      } else if (params[i]->isReference()) {
+        a = conversionTo(cx, args[i], params[i]);
       } else {
         a.standard = standardConversion(cx, args[i], params[i]);
         // [conv.bool]: only where a condition is wanted.
@@ -2096,9 +2098,13 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
       return t;
     return t->isInteger() ? u.nodes.promotedType(cx, u.nodes.opaque(cx, t, 0)) : t;
   };
-  // What changes is an lvalue; "=" does not convert to one.
+  // [over.built]: the operand that changes is a `VQ T &`. "=" does not convert to one.
   auto changed = [&](QualType x) {
-    return cx.typeOf(args[0])->isRecord() ? u.types.referenceTo(x, /*is_rvalue=*/false) : x;
+    const QualType type = cx.typeOf(args[0]);
+    if (type->kind == TypeKind::Atomic)
+      return x;
+    const unsigned quals = type->isRecord() ? 0 : topQuals(type) & ~QualType::Const;
+    return u.types.referenceTo(x.with(quals), /*is_rvalue=*/false);
   };
   // A conversion function can also give a reference to a restrict pointer: int *__restrict &.
   auto add_pointer_operator = [&](QualType p[]) {
@@ -2449,8 +2455,11 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
     return Bad;
   const bool has_builtin = op != Tok::LParen && op != Tok::CoAwait && op != Tok::Arrow && op != Tok::Comma &&
                            op != Tok::Amp && !(op == Tok::Equal && cx.typeOf(args[0])->isRecord());
+  // `double &` of the built-in operator can be better than the `const T &` of another candidate.
+  const bool changes_scalar = isAssignment(op) && !cx.typeOf(args[0])->isRecord();
   if ((has_builtin || (op == Tok::Amp && args.size() == 2)) &&
-      std::ranges::none_of(candidates, [&](const Candidate &c) { return beatsBuiltin(cx, args, c); }))
+      (changes_scalar ||
+       std::ranges::none_of(candidates, [&](const Candidate &c) { return beatsBuiltin(cx, args, c); })))
     addBuiltinCandidates(cx, op, args, candidates);
   if (cx.failed())
     return Bad;

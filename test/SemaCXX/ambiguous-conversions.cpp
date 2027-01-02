@@ -199,3 +199,22 @@ void call(S s, const S c) {
   m(+s.i), m(static_cast<S &&>(s).i), g(c.i, 1L);
 }
 } // namespace bit_fields
+
+// The left operand of a built-in assignment operator is a `VQ T &` ([over.built]/18, /21).
+namespace assignments {
+enum E { e };
+struct A { operator E() const; };
+struct B { operator int() const; };
+template <class T> int operator-=(const T &, E); // expected-note 0+ {{candidate}}
+template <class T> int operator+=(T &, E);
+int operator*=(const double &, B); // expected-note 0+ {{candidate}}
+struct S { int i : 5; };
+void assign(double d, const double c, int *p, volatile int v, int *__restrict r, _Atomic int a, S s) {
+  d -= A(); // expected-error {{use of overloaded operator '-=' is ambiguous}}
+  p -= A(); // expected-error {{use of overloaded operator '-=' is ambiguous}}
+  d *= B(); // expected-error {{use of overloaded operator '*=' is ambiguous}}
+  c -= A(), 1.5 -= A(), d += A();
+  c -= B(); // expected-error {{invalid operands to binary expression}}
+  v -= B(), r += B(), a -= B(), s.i <<= B();
+}
+} // namespace assignments
