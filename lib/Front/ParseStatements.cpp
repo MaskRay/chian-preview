@@ -308,6 +308,10 @@ bool Parser::parseConditionInParens(StmtTree &s, bool may_init) {
   Part part(*this);
   if (!parseCondition(s, may_init)) {
     const Token *const close = after(open) - 1;
+    // if (x y ||
+    //     a.
+    if (u.hasCursor(first, close) && cursorLine() > first)
+      return false;
     if (!close->is(Tok::RParen) || !part.skip(close))
       return false;
     s.init = nullptr, s.condition = {};
@@ -356,6 +360,7 @@ StmtTree *Parser::parseFor(bool is_expansion) {
   next();
   if (at(Tok::CoAwait))
     return unsupported(first, "'for co_await'");
+  const Token *const close = after(t) - 1;
   if (!expect(Tok::LParen))
     return nullptr;
   const Restore<ParserPlace> outer(*this);
@@ -398,7 +403,13 @@ StmtTree *Parser::parseFor(bool is_expansion) {
     // The range is outside of the list of an expansion statement.
     auto parseRange = [&] {
       const Restore<unsigned> outer_depth(depth, depth - is_expansion);
-      return at(Tok::LBrace) ? parseBracedList() : parseExpression();
+      const Token *const range = t;
+      Part part(*this);
+      ExprTree *const e = at(Tok::LBrace) ? parseBracedList() : parseExpression();
+      // for (A a : x y) { a.
+      return e || !u.cursor || u.hasCursor(range, close) || !close->is(Tok::RParen) || !part.skip(close)
+                 ? e
+                 : invalidTree(range);
     };
     if (!colon && is_expansion)
       return fail(first, "expansion statement must use the syntax of a range-based for loop");

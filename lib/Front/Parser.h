@@ -404,6 +404,7 @@ private:
   // Where the declaration or statement that begins at `p` probably ends.
   const Token *afterError(const Token *p) const;
   const Token *cursorLine() const;
+  bool leadsToCursor(const Token *p) const;
   bool at(Tok k) const { return t->kind == k; }
   const Token &peek(unsigned n = 1) const { return t + n < tokens.end() - 1 ? t[n] : tokens.end()[-1]; }
   // An error goes to the end of the file, where what reads on stays.

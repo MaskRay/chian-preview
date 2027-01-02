@@ -480,6 +480,24 @@ void left_out(Pair pair) {
 
 // An error on the line above.
 #ifdef ERRORS
+void broken_heads(Pair pair, int i, lib::List<Item> &items) {
+  for (Item &item : items.nothing(1 2)) {
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):10 %s | xargs | FileCheck %s --check-prefix=ERROR_IN_RANGE --match-full-lines
+// ERROR_IN_RANGE: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
+    item.size = 0;
+  }
+  if (pair.(1) ||
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):15 %s | xargs | FileCheck %s --check-prefix=ERROR_IN_CONDITION --match-full-lines
+// ERROR_IN_CONDITION: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+      || pair.first.size)
+    i = 1;
+  if (pair.second == i {
+    i = 2;
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):19 %s | xargs | FileCheck %s --check-prefix=ELSE_IF --match-full-lines
+// ELSE_IF: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+  } else if (pair.second) {
+  }
+}
 int broken_lines(Pair pair, int i) {
   Item item = ;
 // RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=ERROR_IN_INITIALIZER --match-full-lines

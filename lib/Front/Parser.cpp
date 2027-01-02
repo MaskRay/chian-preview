@@ -124,12 +124,24 @@ bool Parser::accept(Tok k) {
   return true;
 }
 
-// The first token of the line that has the cursor, or null. What is skipped after an error ends there.
+// Where the statement or expression in the line of the cursor probably begins, or null.
 const Token *Parser::cursorLine() const {
   const Token *line = u.cursor;
   while (line && line != tokens.begin() && !line->has(Token::StartOfLine))
     --line;
+  // || b.
+  // } else if (b.
+  while (line != u.cursor &&
+         (line->is(Tok::RBrace) || line->is(Tok::Else) || line->is(Tok::Colon) || line->is(Tok::Question) ||
+          line->is(Tok::Comma) || line->is(Tok::AmpAmp) || line->is(Tok::PipePipe) || line->is(Tok::Equal) ||
+          line->is(Tok::Plus) || line->is(Tok::LessLess)))
+    ++line;
   return line;
+}
+
+// What is skipped after an error ends at such a token.
+bool Parser::leadsToCursor(const Token *p) const {
+  return u.cursor && (p == cursorLine() || (p->is(Tok::LBrace) && u.hasCursor(p, after(p))));
 }
 
 bool Parser::expect(Tok k) {
@@ -144,7 +156,7 @@ bool Parser::expect(Tok k) {
   if (!note(t, std::move(message)))
     return false;
   while (!at(Tok::RParen) && !at(Tok::RBracket) && !at(Tok::RBrace) && !at(Tok::Semi) && !at(Tok::Eof) &&
-         t != cursorLine())
+         !leadsToCursor(t))
     t = after(t);
   accept(k);
   return true;
@@ -188,7 +200,7 @@ bool Parser::expectSemicolon(Ending ending) {
       (ending == Ending::Declaration && startsDeclaration()) ||
       (ending == Ending::Member && t->has(Token::StartOfLine) && startsDeclaration()))
     return true;
-  while (!at(Tok::Semi) && !at(Tok::RBrace) && !at(Tok::Eof) && t != cursorLine()) {
+  while (!at(Tok::Semi) && !at(Tok::RBrace) && !at(Tok::Eof) && !leadsToCursor(t)) {
     const bool is_end = ending == Ending::Declaration && at(Tok::LBrace);
     t = after(t);
     if (is_end)
