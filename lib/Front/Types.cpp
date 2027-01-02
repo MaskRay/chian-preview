@@ -1006,6 +1006,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
       {"nothrow", [](Attributes &x) { x.nothrow = true; }},
       {"fallthrough", [](Attributes &x) { x.fallthrough = true; }},
       {"no_unique_address", [](Attributes &x) { x.no_unique_address = true; }},
+      {"require_constant_initialization", [](Attributes &x) { x.is_constinit = true; }},
       {"trivial_abi", [](Attributes &x) { x.trivial_abi = true; }},
       {"exclude_from_explicit_instantiation", [](Attributes &x) { x.is_not_instantiated = true; }},
       {"internal_linkage", [](Attributes &x) { x.is_internal = true; }},

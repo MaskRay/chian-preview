@@ -2307,7 +2307,7 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
     v.init = value;
     v.body = &cx.body();
   }
-  if (((v.is_constexpr || t.specifiers->is_constinit) && !u.constants.checkConstant(cx, v)) ||
+  if (((v.is_constexpr || t.specifiers->is_constinit || v.attrs.is_constinit) && !u.constants.checkConstant(cx, v)) ||
       !u.emission.checkThread(cx, v, *t.specifiers))
     return false;
   if (v.is_local)

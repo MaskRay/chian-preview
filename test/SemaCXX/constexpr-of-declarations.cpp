@@ -100,6 +100,21 @@ struct S {
 template <class T> constexpr T dep(T x) { return x; }
 void use_dep() { (void)dep(NL{}); }
 } // namespace literal_types
+// The attribute is the same as constinit, also at another declaration.
+namespace require_constant_initialization {
+#define CONSTANT [[clang::require_constant_initialization]]
+int f();
+struct Literal { int v; constexpr Literal(int i) : v(i) {} ~Literal(); };
+CONSTANT int a, b = 1;
+CONSTANT Literal c(1);
+CONSTANT thread_local int d = f(); // expected-error {{variable does not have a constant initializer}}
+CONSTANT extern int e;
+int e = f(); // expected-error {{variable does not have a constant initializer}}
+struct S { CONSTANT static int v; };
+int S::v = f(); // expected-error {{variable does not have a constant initializer}}
+int g() { CONSTANT static int good = 1, bad = f(); return good + bad; } // expected-error {{variable does not have a constant initializer}}
+int i = f(), j [[clang::require_constant_initialization]] = 2;
+}
 // `constinit` at another declaration.
 int run_time();
 extern constinit int declared;
