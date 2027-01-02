@@ -367,6 +367,8 @@ bool Parser::skipInvalidName(NameTree &n) {
 NameTree *Parser::parseName(NameUse use) {
   const Token *const first = t;
   if (!lang.isCXX() && at(Tok::Identifier)) {
+    if (t == u.cursor && !u.has_completed && use != NameUse::Declarator) [[unlikely]]
+      completeName(nullptr);
     next();
     NameTree *n = make<NameTree>(first);
     n->id = first->ident, n->from = scope, n->order = u.num_orders;
@@ -463,6 +465,8 @@ NameTree *Parser::readName(NameUse use) {
       return n;
     }
     const Token *const word = t;
+    if (t == u.cursor && !u.has_completed && (is_qualified || use != NameUse::Declarator)) [[unlikely]]
+      completeName(is_qualified ? &r : nullptr);
     n->id = t->ident;
     n->extent.at = rel(t);
     next();
@@ -609,6 +613,8 @@ bool Parser::mayBeginArgs(const ExprTree &object, bool is_arrow, NameTree &n) {
 // Behind "." or "->".
 NameTree *Parser::parseMemberName(const ExprTree &object, bool is_arrow) {
   const Token *const first = t;
+  if (t == u.cursor && !u.has_completed) [[unlikely]]
+    completeMember(object, is_arrow);
   const bool has_keyword = accept(Tok::Template);
   // x.A::f, x.A<int>::f and x.decltype(x)::f
   const bool is_type = at(Tok::Decltype) || isPackElement(t);

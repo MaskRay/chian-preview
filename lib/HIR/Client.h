@@ -41,6 +41,9 @@ struct ParserOptions {
   bool has_references = false;
   // Declarations and bodies in headers are read when something uses them. An index wants all of them where they are.
   bool lazy_declarations = true;
+  // Completion: the identifier in the source that stands for the cursor. The client gets the names that fit there, and
+  // only what these need is read.
+  std::string_view cursor;
 };
 
 // Everything at file scope, in the order of the source.
@@ -163,6 +166,8 @@ public:
   // out, from the directive in front to the one behind.
   virtual void include(SourceLoc, SourceLoc, const std::string &) {}
   virtual void skipped(SourceLoc, SourceLoc) {}
+  // With ParserOptions::cursor: the names that fit there, sorted.
+  virtual void complete(std::span<const Identifier *const>) {}
   // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
   virtual void disableContraction() {}
   // Something in what was defined is not supported: another compiler takes the file.

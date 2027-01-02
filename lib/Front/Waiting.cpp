@@ -56,7 +56,8 @@ static uint32_t ordersOfAll(size_t num_tokens) { return 3 * ordersOf(num_tokens)
 
 // Whether nobody wants to know of errors in what is not used there.
 bool Unit::waitsAt(SourceLoc loc) const {
-  return options.lazy_declarations && (options.reads_all ? diags.sources.isChecked(loc) : client.isInHeader(loc));
+  return options.lazy_declarations &&
+         (cursor || (options.reads_all ? diags.sources.isChecked(loc) : client.isInHeader(loc)));
 }
 
 // In the namespace and those around it, without reading anything: whether it names a class by another name. Nobody asks
@@ -155,6 +156,8 @@ bool Parser::wait() {
   const hir::Outliner outliner(tokens, u.identifiers);
   hir::OutlineEntry e = outliner.read(t, nullptr);
   uint8_t attributes = 0;
+  if (u.cursor && u.hasCursor(t, &tokens[e.end])) [[unlikely]]
+    return false;
   if (!outliner.mayWait(e, &attributes) || (e.shape == hir::OutlineEntry::Function && !isFunction(outliner, e))) {
     // A definition that follows has the attribute, too, so it must not wait.
     if (attributes & hir::Outliner::Defines)
@@ -263,7 +266,7 @@ bool Parser::waitInClass(const ClassTree &c, [[maybe_unused]] std::vector<DeclTr
   hir::OutlineEntry e = outliner.read(t, c.name);
   // A body in the class makes it inline.
   e.is_inline = true;
-  if (!e.name || !e.end || !isPlainMember(outliner, e, tokens))
+  if (!e.name || !e.end || u.hasCursor(t, &tokens[e.end]) || !isPlainMember(outliner, e, tokens))
     return false;
   std::vector<Identifier *> others, mentioned;
   outliner.findNames(e, others, mentioned);
@@ -308,11 +311,22 @@ void Parser::endClasses(size_t first) {
 // be freed behind it.
 bool Parser::waitWithBody(FunctionTree &f) {
   if (trial_depth || (f.owner && f.owner->function) || !lang.isCXX() || !u.options.lazy_declarations ||
-      !u.client.isInHeader(t->loc))
+      !(u.cursor || u.client.isInHeader(t->loc)))
     return false;
   const Token *const first = t;
+  // At a cursor the end of an initializer can be missing: A() : a(x.
+  if (u.cursor && at(Tok::Colon)) {
+    const Token *const body =
+        std::find_if(t, tokens.end(), [&](const Token &p) { return &p == u.cursor || p.is(Tok::LBrace); });
+    if (body == u.cursor)
+      return false;
+  }
   if (!skipBody())
     return true;
+  if (u.hasCursor(first, t)) {
+    t = first;
+    return false;
+  }
   f.is_strict_fp = is_strict_fp;
   f.is_body_waiting = true, f.body_token = rel(first), f.order = u.num_orders + 1;
   u.num_orders += ordersOf(t - first);

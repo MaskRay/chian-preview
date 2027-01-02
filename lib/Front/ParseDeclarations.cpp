@@ -17,7 +17,7 @@ template ClassTree *Parser::declTree<ClassTree>(const Token *, const Token *, Id
 template TemplateParamTree *Parser::declTree<TemplateParamTree>(const Token *, const Token *, Identifier *);
 
 void Parser::run() {
-  while (!at(Tok::Eof) && !is_failed) {
+  while (!at(Tok::Eof) && !is_failed && !u.has_completed) {
     const Token *const start = t;
     Recovery recovery(*this);
     parseTopLevel();
@@ -31,7 +31,7 @@ void Parser::run() {
 }
 
 void Parser::finishDecl(DeclTree *d, std::vector<DeclTree *> *out) {
-  if (is_failed || trial_depth)
+  if (is_failed || trial_depth || u.has_completed)
     return;
   if (!out) {
     if (u.references)

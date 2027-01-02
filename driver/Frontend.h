@@ -46,6 +46,8 @@ struct FrontendOptions {
   std::string compilation_dir;
   hir::LowerOptions lowering;
   bool has_debug_info = false;
+  // -code-completion-at=FILE:LINE:COLUMN, the numbers from 1.
+  std::string completion_at;
   // -print-references=all.
   bool prints_system_references = false;
   // How many errors are shown; 0: all, the default for an index.

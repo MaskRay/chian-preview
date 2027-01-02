@@ -87,6 +87,8 @@ class Driver {
   bool compile_only = false, emit_ir = false, verbose = false, stats = false, time = false;
   // -###: the commands are printed, but not run.
   bool only_prints = false;
+  // FILE:LINE:COLUMN
+  std::string completion_at;
   bool skips_unused = false, prints_references = false, prints_system_references = false, lazy_declarations = true;
   std::string known_headers;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
@@ -337,6 +339,8 @@ bool Driver::parseOwnOption(std::string_view arg) {
   } else if (arg == "-print-references" || arg == "-print-references=all") {
     prints_references = true;
     prints_system_references |= arg.ends_with("=all");
+  } else if (arg.starts_with("-code-completion-at=")) {
+    completion_at = arg.substr(strlen("-code-completion-at="));
   } else if (arg == "-fno-lazy-declarations") {
     lazy_declarations = false;
   } else if (arg == "-emit-llvm") {
@@ -488,8 +492,8 @@ Driver::Driver(std::span<char *> argv_of_main) {
       lamvil::setMacOSVersion(std::string_view(arg).substr(arg.find('=') + 1), target);
     parseOption(arg, value);
   }
-  // An index comes from lamvil alone, and no code with it, so what only changes the code does not matter.
-  if (prints_references) {
+  // An index or completion comes from lamvil alone, and no code with it, so what only changes the code does not matter.
+  if (prints_references || !completion_at.empty()) {
     no_clang = only_checks = true;
     uses_clang = false;
     clang_only.clear();
@@ -565,7 +569,8 @@ int Driver::compileSource(size_t n, const std::string &object) {
       report.add("stats", "front end: " + reason, "1");
     return exit_unsupported;
   };
-  lamvil::FrontendOptions options(std::span{clang_args}.subspan(1), sources[n], target, !no_clang, prints_references);
+  lamvil::FrontendOptions options(std::span{clang_args}.subspan(1), sources[n], target, !no_clang,
+                                  prints_references || !completion_at.empty());
   for (const std::string &option : options.skipped)
     fprintf(stderr, "lamvil: warning: %s: %s is not supported yet and is left out of the index\n", sources[n].c_str(),
             option.c_str());
@@ -580,6 +585,7 @@ int Driver::compileSource(size_t n, const std::string &object) {
   options.parser.reads_all = !skips_unused;
   options.parser.has_references = prints_references;
   options.prints_system_references = prints_system_references;
+  options.completion_at = completion_at;
   // What nothing uses in a system header is only read, and so indexed, without lazy declarations.
   options.parser.lazy_declarations = lazy_declarations && !prints_system_references;
   // Without the check of what is not used no header is checked.

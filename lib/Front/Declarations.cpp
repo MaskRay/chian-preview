@@ -899,6 +899,12 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
     return;
   Cx own = cx.unevaluated();
   own.base = &u.tokens[s.tree->base];
+  // The parser does without them, but completion wants their types.
+  if (s.tree->kind == DeclTreeKind::Binding && u.cursor) {
+    SmallVector<NodeId> out;
+    u.stmts.bind(own, *as<BindingTree>(s.tree), NodeId::None, &out);
+    return;
+  }
   if (s.tree->kind == DeclTreeKind::Typedef) {
     if (const QualType type = u.type_trees.of(own, *as<TypedefTree>(s.tree)->type)) {
       Alias *const a = u.create<Alias>(DeclKind::Typedef, 0, s.name, type);
@@ -916,7 +922,7 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
   NameWalker walker;
   walker.name = [](const NameTree &) {};
   walker.expression = [&](const ExprTree &e) {
-    return !(declares |= e.kind == ExprKind::Lambda || e.kind == ExprKind::Statement);
+    return !(declares |= (e.kind == ExprKind::Lambda && !u.cursor) || e.kind == ExprKind::Statement);
   };
   walker.walk(t.type), walker.walk(t.init);
   Attributes attrs;
@@ -3063,6 +3069,9 @@ void Declarations::noteInline(Fn &f) {
 
 // The function has a body now.
 void Declarations::define(Fn &f, const FunctionTree &t) {
+  // Completion checks a body only if a deduced type or a constant needs it.
+  if (u.cursor)
+    return;
   // Of a class with an error.
   if (f.function_kind == FunctionKind::Destructor && !f.parent)
     return u.loud.follow(f.loc, "destructor must be a non-static member function");

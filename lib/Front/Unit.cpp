@@ -171,6 +171,10 @@ Unit::~Unit() {
 }
 
 void Unit::run() {
+  if (!options.cursor.empty())
+    cursor = std::ranges::find_if(tokens, [id = &identifiers.get(options.cursor)](const Token &t) {
+      return t.is(Tok::Identifier) && t.ident == id;
+    });
   builtins.addPredefined();
   builtins.declareOperatorsNew();
   templates.addBuiltinTemplates();
@@ -179,7 +183,7 @@ void Unit::run() {
   stack_size = getrlimit(RLIMIT_STACK, &limit) || limit.rlim_cur > (64 << 20) ? 7 << 20 : limit.rlim_cur / 8 * 7;
   Parser parser(*this);
   parser.run();
-  if (!parser.hasStopped())
+  if (!parser.hasStopped() && !cursor)
     finish();
   if (references)
     references->send();

@@ -953,6 +953,8 @@ class BodyClient final : public hir::Client {
 
 public:
   std::vector<hir::Warning> warnings;
+  // What is written in front of the cursor.
+  std::string_view completion_prefix;
 
   BodyClient(hir::Lowering &lowering, const hir::WarningOptions &options, const SourceManager &sources,
              bool prints_system)
@@ -973,6 +975,11 @@ public:
   void include(SourceLoc first, SourceLoc last, const std::string &path) override {
     if (!omits(first))
       printf("%s: include to %s of %s\n", placeOf(first).c_str(), placeOf(last).c_str(), path.c_str());
+  }
+  void complete(std::span<const Identifier *const> names) override {
+    for (const Identifier *id : names)
+      if (id->name.starts_with(completion_prefix))
+        printf("COMPLETION: %.*s\n", int(id->name.size()), id->name.data());
   }
   void skipped(SourceLoc first, SourceLoc last) override {
     if (!omits(first))
@@ -1079,6 +1086,33 @@ static void addWarnings(FrontendResult &result, std::vector<hir::Warning> warnin
   }
 }
 
+static constexpr std::string_view cursor_name = "__lamvil_cursor";
+
+// The text with `cursor_name` in place of the identifier at `at`, a FILE:LINE:COLUMN of `source`, or an empty one.
+// `prefix`: the part of the identifier in front of it.
+static std::string withCursor(std::string_view text, std::string_view at, const std::string &source,
+                              std::string_view &prefix) {
+  const size_t colon = at.rfind(':'), file_end = colon == at.npos ? at.npos : at.rfind(':', colon - 1);
+  if (file_end == at.npos || at.substr(0, file_end) != source)
+    return {};
+  const unsigned long line = strtoul(at.data() + file_end + 1, nullptr, 10),
+                      column = strtoul(at.data() + colon + 1, nullptr, 10);
+  size_t begin = 0;
+  for (unsigned long i = 1; i < line; ++i)
+    if (begin = text.find('\n', begin) + 1; !begin)
+      return {};
+  const size_t cursor = begin + column - 1;
+  if (!line || !column || cursor > std::min(text.find('\n', begin), text.size()))
+    return {};
+  size_t first = cursor, last = cursor;
+  while (first && isIdentifierBody(text[first - 1]))
+    --first;
+  while (last != text.size() && isIdentifierBody(text[last]))
+    ++last;
+  prefix = text.substr(first, cursor - first);
+  return std::string(text.substr(0, first)) + " " + std::string(cursor_name) + " " + std::string(text.substr(last));
+}
+
 FrontendResult parseSource(Arena &arena, const std::string &source, const FrontendOptions &options, ModuleInfo &m,
                            std::vector<Func> &functions, Report *times) {
   double last_time = cpuTimeMs();
@@ -1101,6 +1135,16 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   SourceText *file = sources.open(source);
   if (!file)
     return {true, "", "cannot read '" + source + "'\n", 0};
+  std::string_view prefix;
+  if (!options.completion_at.empty()) {
+    const std::string text =
+        withCursor({file->begin, size_t(file->end - file->begin)}, options.completion_at, source, prefix);
+    if (text.empty())
+      return {true, "", "no place '" + options.completion_at + "' in '" + source + "'\n", 0};
+    file = sources.addText(source, text);
+    pp.cursor = &pp.identifiers.get(cursor_name);
+    diags.keeps_going = true;
+  }
   pp.records_inclusions = options.known_headers;
   PreprocessingRecord preprocessing;
   if (options.parser.has_references)
@@ -1128,6 +1172,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   const hir::WarningOptions warning_options =
       pp.has_diagnostic_pragma ? hir::WarningOptions{.return_type = false} : options.warnings;
   BodyClient client(lowering, warning_options, sources, options.prints_system_references);
+  client.completion_prefix = prefix;
   hir::TranslationUnit unit;
   const std::string name = sources.original_name.empty() ? source : std::string(sources.original_name);
   unit.name = name;
@@ -1148,9 +1193,15 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
                                                              : cxx14);
   }
   // The client calls it until the end.
-  front::Unit front(options.parser, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
+  hir::ParserOptions parser_options = options.parser;
+  if (!options.completion_at.empty())
+    parser_options.cursor = cursor_name, parser_options.reads_all = false;
+  front::Unit front(parser_options, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
   front.preprocessing = pp.record;
   front.run();
+  // The text around the cursor is seldom valid.
+  if (!options.completion_at.empty())
+    return {false, "", "", 0};
   // What a cache of the index depends on, also the system headers.
   if (pp.record)
     for (const SourceText *file : sources.entered())

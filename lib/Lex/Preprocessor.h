@@ -238,6 +238,8 @@ private:
   bool collectArguments(Macro &m, const Token &name, Arguments &args);
   void preexpand(const Tokens &arg, Tokens &out);
   bool expandWith(Token &t, Macro &m, Arguments &args);
+  bool losesCursor(const Arguments &args) const;
+  void keepCall(const Token &name, Arguments &args, bool is_closed);
   void substitute(const Macro &m, std::span<const Token> body, Arguments &args, Tokens &out);
   void paste(Token &left, const Token &right);
   Token stringify(std::span<const Token> tokens, uint8_t flags);
@@ -260,6 +262,8 @@ public:
   bool keep_pragmas = false;
   // For the keys of known headers.
   bool records_inclusions = false;
+  // Completion: the identifier that stands for the cursor, or null.
+  const Identifier *cursor = nullptr;
   // Set for an index, before run().
   PreprocessingRecord *record = nullptr;
   std::vector<Inclusion> inclusions;

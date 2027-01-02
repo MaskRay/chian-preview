@@ -26,6 +26,7 @@ add_library(lamvil-front STATIC
   Front/Casts.cpp
   Front/ClassDeduction.cpp
   Front/Classes.cpp
+  Front/Completion.cpp
   Front/Constants.cpp
   Front/Constraints.cpp
   Front/Coroutines.cpp

@@ -131,6 +131,17 @@ const ClassTree *References::classOf(const TypeTree *t) {
                                                                               : nullptr;
 }
 
+const ClassTree *References::likelyClassOf(const ExprTree &object, bool is_arrow) {
+  num_steps = max_steps;
+  const TypeTree *const type = typeOf(object);
+  return classOf(is_arrow ? elementOf(type) : type);
+}
+
+const ClassTree *References::likelyClassOf(const BaseTree &base) {
+  num_steps = max_steps;
+  return classOf(base.type);
+}
+
 // Of a variable, or the result of a function.
 const TypeTree *References::typeOf(const Symbol *s) {
   s = targetOf(const_cast<Symbol *>(s));

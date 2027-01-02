@@ -262,6 +262,8 @@ bool Preprocessor::collectArguments(Macro &m, const Token &name, Arguments &args
   for (;;) {
     next(t);
     if (t.is(Tok::Eof) || diags.has_failed) {
+      if (cursor && !diags.has_failed)
+        break;
       fail(name.loc, "unterminated arguments of macro " + std::string(name.ident->name));
       break;
     }
@@ -282,7 +284,7 @@ bool Preprocessor::collectArguments(Macro &m, const Token &name, Arguments &args
   }
   is_collecting_arguments = was_collecting;
   arguments_end = t.loc;
-  return !diags.has_failed;
+  return t.is(Tok::RParen);
 }
 
 bool Preprocessor::expand(Token &t) {
@@ -332,6 +334,38 @@ bool Preprocessor::expand(Token &t) {
   return is_replaced;
 }
 
+// Whether the macro drops the argument with the cursor.
+bool Preprocessor::losesCursor(const Arguments &args) const {
+  auto has_cursor = [&](const Tokens &list) {
+    return std::ranges::any_of(list, [&](const Token &t) { return t.is(Tok::Identifier) && t.ident == cursor; });
+  };
+  return std::any_of(args.tokens.begin(), args.tokens.begin() + args.num, has_cursor) && !has_cursor(args.result);
+}
+
+// Completion: assert(p-> has no end, and with NDEBUG assert(p->x) drops the cursor. The parser gets a call of a
+// function instead, whose arguments it can read.
+void Preprocessor::keepCall(const Token &name, Arguments &args, bool is_closed) {
+  Tokens &out = args.result;
+  out.clear();
+  Token t = name;
+  t.flags |= Token::NoExpand;
+  out.push(t);
+  auto add = [&](Tok kind) {
+    Token p = name;
+    p.kind = kind, p.flags = 0, p.text = spelling(kind), p.length = 1;
+    out.push(p);
+  };
+  for (uint32_t i = 0; i != args.num; ++i) {
+    add(i ? Tok::Comma : Tok::LParen);
+    for (const Token &a : args.tokens[i])
+      out.push(a);
+  }
+  if (is_closed)
+    add(Tok::RParen);
+  const std::span<Token> copy = replacements_arena.copy(std::span<const Token>(out.begin(), out.size()));
+  replacements.push_back({copy.data(), copy.data() + copy.size(), arguments_end, nullptr, false});
+}
+
 bool Preprocessor::expandWith(Token &t, Macro &m, Arguments &args) {
   const uint8_t flags = t.flags & (Token::LeadingSpace | Token::StartOfLine);
   SourceLoc end = t.loc;
@@ -351,8 +385,11 @@ bool Preprocessor::expandWith(Token &t, Macro &m, Arguments &args) {
       is_call = lexer->isBeforeLParen();
     if (!is_call)
       return false;
-    if (!collectArguments(m, t, args))
+    if (!collectArguments(m, t, args)) {
+      if (!diags.has_failed)
+        keepCall(t, args, /*is_closed=*/false);
       return true;
+    }
     end = arguments_end;
     if (record)
       noteInvocation(*t.ident, t.loc, end);
@@ -372,6 +409,10 @@ bool Preprocessor::expandWith(Token &t, Macro &m, Arguments &args) {
   }
   Tokens &out = args.result;
   substitute(m, m.body, args, out);
+  if (cursor && losesCursor(args)) [[unlikely]] {
+    keepCall(t, args, /*is_closed=*/true);
+    return true;
+  }
   if (out.empty() || diags.has_failed)
     return true;
   out[0].flags = (out[0].flags & ~(Token::LeadingSpace | Token::StartOfLine)) | flags;

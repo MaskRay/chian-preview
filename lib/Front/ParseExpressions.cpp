@@ -1052,6 +1052,9 @@ ExprTree *Parser::parseBuiltin() {
     if (!type || !expect(Tok::Comma))
       return nullptr;
     ExprTree *a = exprTree(ExprKind::Object, first);
+    // Completion needs an object with a type: T()
+    if (u.hasCursor(t, std::find_if(t, tokens.end(), [](const Token &p) { return p.is(Tok::RParen); })))
+      a = exprTree(ExprKind::Construct, first), a->type = type;
     a->mask = type->mask;
     for (bool is_first = true; !is_failed; is_first = false) {
       const Token *const at_token = t;

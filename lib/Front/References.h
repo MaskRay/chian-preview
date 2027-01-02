@@ -172,6 +172,9 @@ public:
   OwnedVec<SourceLoc> reads;
 
   explicit References(Unit &u) : u(u) {}
+  // The class that E in "E." or "E->" most likely has if it depends on parameters, or null.
+  const ClassTree *likelyClassOf(const ExprTree &object, bool is_arrow);
+  const ClassTree *likelyClassOf(const BaseTree &base);
   void add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles = 0);
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
   // What was chosen at `loc` to convert an expression implicitly is at that one, `at`.

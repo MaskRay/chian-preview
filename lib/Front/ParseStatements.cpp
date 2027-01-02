@@ -260,7 +260,8 @@ bool Parser::parseCondition(StmtTree &s, bool may_init) {
     const Token *p = t;
     while (!p->is(Tok::RParen) && !p->is(Tok::Semi) && !p->is(Tok::Eof))
       p = after(p);
-    if (p->is(Tok::Semi) && p < after(t - 1)) {
+    // At a cursor the closing parenthesis can be missing.
+    if (p->is(Tok::Semi) && (p < after(t - 1) || p < u.cursor)) {
       if (!lang.isCXX() && !isDeclaration(/*is_condition=*/true) &&
           !complain(t, "first clause in condition must be a declaration"))
         return false;
@@ -437,6 +438,8 @@ StmtTree *Parser::parseFor(bool is_expansion) {
         if (as<BindingTree>(decl)->style != InitStyle::None)
           return expected("';' in 'for' statement specifier");
         t = end;
+        if (u.cursor)
+          initializeElement(s->value, as<BindingTree>(decl)->init, as<BindingTree>(decl)->style);
       } else {
         Declarator d;
         if (!parseDeclarator(specifiers->type, d) ||
@@ -455,6 +458,8 @@ StmtTree *Parser::parseFor(bool is_expansion) {
         attributes.insert(attributes.end(), d.attributes.begin(), d.attributes.end());
         v->setAttributes(save(attributes), arena);
         declare(SymbolKind::Variable, d.name, v, block);
+        if (u.cursor)
+          initializeElement(s->value, v->init, v->style);
         decl = v;
       }
       s->decls = save(std::vector<DeclTree *>{decl});

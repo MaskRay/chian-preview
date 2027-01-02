@@ -1567,6 +1567,10 @@ public:
   Errors loud;
   // Null unless the client wants references.
   std::unique_ptr<References> references;
+  // The identifier of ParserOptions::cursor, or null.
+  const Token *cursor = nullptr;
+  bool has_completed = false;
+  bool hasCursor(const Token *first, const Token *end) const { return cursor && cursor >= first && cursor < end; }
   // The record of the preprocessor that `references` reports from, or null if there is none.
   const PreprocessingRecord *preprocessing = nullptr;
 
