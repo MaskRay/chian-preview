@@ -181,6 +181,8 @@ struct Capture {
 
 struct Record : Decl {
   static bool isKind(DeclKind k) { return k == DeclKind::Record; }
+  // `loc` of the definition, or 0. `loc` itself is that of the first declaration.
+  SourceLoc definition_loc = 0;
   bool is_union = false, is_complete = false, is_being_defined = false;
   bool is_transparent_union = false, may_alias = false, has_const_field = false;
   // Also in a field that is a class.
@@ -269,6 +271,8 @@ struct Record : Decl {
 
 struct Enum : Decl {
   static bool isKind(DeclKind k) { return k == DeclKind::Enum; }
+  // As Record::definition_loc.
+  SourceLoc definition_loc = 0;
   bool is_complete = false, is_fixed = false;
   // C++: "enum class".
   bool is_scoped = false;

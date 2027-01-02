@@ -2095,6 +2095,7 @@ bool Declarations::complete(Class &c) {
   Cx cx = contextOf(c, scratch.state, u.loud);
   if (c.instance)
     cx.instance_depth = std::max(cx.instance_depth, c.instance->depth);
+  c.definition_loc = cx.loc(t->extent);
   Attributes attrs;
   u.type_trees.attributesOf(cx, t->attributes(), attrs);
   if (t != c.tree && !c.instance && !checkTags(cx, c.abi_tags, attrs.abi_tags, cx.loc(t->extent)))
@@ -2319,6 +2320,7 @@ bool Declarations::complete(EnumDecl &e) {
   e.slots = u.arena.array<Decl *>(t->enumerators.size());
   Scratch scratch;
   const Cx cx = contextIn(u, *t, e.env, &scratch.state, u.loud);
+  e.definition_loc = cx.loc(t->extent);
   Attributes attrs;
   u.type_trees.attributesOf(cx, t->attributes(), attrs);
   if (!u.options.lang.isCXX())
