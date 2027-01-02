@@ -594,3 +594,8 @@ Scoped b{Other::o}; // expected-error {{cannot initialize}}
 Scoped c{f}, d{1}, e{Scoped::s};
 Fixed g = Fixed(Scoped::s);
 } // namespace lists_for_enumerations
+
+// [expr.type.conv]/2: void{} has no operand.
+template <class... T> void void_list(T... t) { void{t...}; } // expected-error {{initializer type 'void'}}
+template void void_list<>();
+template void void_list(int); // expected-note {{requested here}}

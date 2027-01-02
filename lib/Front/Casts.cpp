@@ -465,6 +465,8 @@ NodeId Operators::construction(const Cx &outer, QualType type, std::span<const N
   if (!is_list && args.size() == 1 && !cx.node(args[0]).is(NodeKind::BracedList)) {
     value = castCXX(outer, args[0], type, loc);
   } else if (type->isVoid() && (is_list || args.empty())) {
+    if (is_list && !u.init.listOf(cx, args[0]).empty())
+      return cx.fail(loc, "illegal initializer type 'void'");
     return u.nodes.toVoid(cx, u.nodes.constant(cx, 0, u.types.intType(), loc));
   } else if (!checkConstructed(cx, type, !is_list && args.empty(), loc)) {
     return Bad;
