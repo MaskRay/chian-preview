@@ -784,8 +784,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                               prefix);
     } else if (startsWithOneOf(arg, {"-ffile-compilation-dir=", "-fdebug-compilation-dir="})) {
       compilation_dir = arg.substr(arg.find('=') + 1);
-    } else if (isOneOf(arg, {"-ftrivial-auto-var-init=zero", "-ftrivial-auto-var-init=uninitialized"})) {
-      lowering.zeroes_locals = arg.ends_with("=zero");
+    } else if (arg == "-ftrivial-auto-var-init=uninitialized") {
+      lowering.initial_byte.reset();
+    } else if (arg == "-ftrivial-auto-var-init=zero") {
+      lowering.initial_byte = 0;
+    } else if (arg == "-ftrivial-auto-var-init=pattern") {
+      // A pointer of these bytes points to no memory.
+      lowering.initial_byte = 0xaa;
     } else if (arg.starts_with("-fconstexpr-steps=")) {
       uint32_t steps = 0;
       std::from_chars(arg.data() + arg.find('=') + 1, arg.data() + arg.size(), steps);

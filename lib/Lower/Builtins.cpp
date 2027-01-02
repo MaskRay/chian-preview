@@ -970,8 +970,8 @@ OpId FunctionLowering::builtin(const Node &n) {
     const uint32_t align = args.size() > 1 ? std::max(16u, uint32_t(body[args[1]].int_value / 8)) : 16;
     const OpId size = arg(0);
     const OpId memory = append(Opcode::Alloca, l.ptr, std::countr_zero(align), {size}, uint32_t(l.i8));
-    if (l.options.zeroes_locals)
-      setMemory(memory, integer(l.i8, 0), size, align);
+    if (l.options.initial_byte)
+      setMemory(memory, integer(l.i8, *l.options.initial_byte), size, align);
     return memory;
   }
 

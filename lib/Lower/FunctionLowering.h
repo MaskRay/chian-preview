@@ -289,9 +289,9 @@ class FunctionLowering {
   OpId markArray(OpId slot, QualType type);
   OpId newSlot(QualType type);
   OpId slotOf(const Variable &v);
-  // For -ftrivial-auto-var-init=zero.
-  bool isZeroed(const Variable &v) const {
-    return l.options.zeroes_locals && !v.is_constexpr && !v.attrs.is_uninitialized;
+  // For -ftrivial-auto-var-init=.
+  bool isFilled(const Variable &v) const {
+    return l.options.initial_byte && !v.is_constexpr && !v.attrs.is_uninitialized;
   }
   bool isBypassed(const Variable &v) const { return v.is_bypassed || body.has_jump_into_block; }
   bool usesVariable(NodeId value, const Variable &v) const;

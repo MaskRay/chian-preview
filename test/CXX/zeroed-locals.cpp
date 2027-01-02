@@ -1,8 +1,10 @@
-// -ftrivial-auto-var-init=zero, in C++ and C. Each function runs on a stack full of other bytes.
+// -ftrivial-auto-var-init=zero and =pattern, in C++ and C. Each function runs on a stack full of other bytes.
 // RUN: lamvil++ -fno-clang -w -O0 -ftrivial-auto-var-init=zero %s -o %t && %t | FileCheck %s
 // RUN: lamvil++ -fno-clang -w -O2 -ftrivial-auto-var-init=zero %s -o %t && %t | FileCheck %s
 // RUN: lamvil -fno-clang -w -x c -O0 -ftrivial-auto-var-init=zero %s -o %t && %t | FileCheck %s
 // RUN: lamvil -fno-clang -w -x c -O2 -ftrivial-auto-var-init=zero %s -o %t && %t | FileCheck %s
+// RUN: lamvil++ -fno-clang -w -O0 -ftrivial-auto-var-init=pattern %s -o %t && %t | FileCheck %s --check-prefix=PATTERN
+// RUN: lamvil -fno-clang -w -x c -O2 -ftrivial-auto-var-init=pattern %s -o %t && %t | FileCheck %s --check-prefix=PATTERN
 // The last option counts.
 // RUN: lamvil -fno-clang -w -x c -O0 -S -ftrivial-auto-var-init=zero -ftrivial-auto-var-init=uninitialized %s -o %t.1
 // RUN: lamvil -fno-clang -w -x c -O0 -S %s -o %t.2 && cmp %t.1 %t.2
@@ -81,16 +83,28 @@ long constructor(int n) { return 1; }
 #define RUN(name) dirty(), printf(#name " %ld\n", name(8))
 int main() {
   RUN(scalar);          // CHECK: scalar 0
+                        // PATTERN: scalar 680
   RUN(long_double);     // CHECK-NEXT: long_double 0
+                        // PATTERN-NEXT: long_double 2720
   RUN(array);           // CHECK-NEXT: array 0
+                        // PATTERN-NEXT: array 17000
   RUN(record);          // CHECK-NEXT: record 0
+                        // PATTERN-NEXT: record 4080
   RUN(padding);         // CHECK-NEXT: padding 11
+                        // PATTERN-NEXT: padding 2221
   RUN(variable_array);  // CHECK-NEXT: variable_array 0
+                        // PATTERN-NEXT: variable_array 5440
   RUN(from_alloca);     // CHECK-NEXT: from_alloca 9
+                        // PATTERN-NEXT: from_alloca 1369
   RUN(itself);          // CHECK-NEXT: itself 1
+                        // PATTERN-NEXT: itself -1431655765
   RUN(unless_marked);   // CHECK-NEXT: unless_marked 8
+                        // PATTERN-NEXT: unless_marked 8
   RUN(by_goto);         // CHECK-NEXT: by_goto 0
+                        // PATTERN-NEXT: by_goto 4760
   RUN(by_switch);       // CHECK-NEXT: by_switch 0
+                        // PATTERN-NEXT: by_switch 4080
   RUN(again);           // CHECK-NEXT: again 0
+                        // PATTERN-NEXT: again 5440
   RUN(constructor);     // CHECK-NEXT: constructor 1
 }

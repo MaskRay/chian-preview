@@ -97,8 +97,8 @@ struct LowerOptions {
   bool hides_inlines = false;
   // Two threads may run the first initialization of a local static variable.
   bool threadsafe_statics = true;
-  // Local variables without an initializer and the memory of alloca are zero, as is the padding of variables.
-  bool zeroes_locals = false;
+  // What fills local variables without an initializer, the memory of alloca and the padding of variables.
+  std::optional<uint8_t> initial_byte;
   // In bytes, of objects that one instruction can change: 16 with -mcx16.
   uint32_t max_atomic_size = 8;
   // Of the paths in the debug information.
