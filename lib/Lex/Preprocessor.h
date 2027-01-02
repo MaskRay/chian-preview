@@ -264,6 +264,8 @@ public:
   bool records_inclusions = false;
   // Completion: the identifier that stands for the cursor, or null.
   const Identifier *cursor = nullptr;
+  // Its place in the text of the main file. A group of an #if that has it is not skipped.
+  const char *cursor_at = nullptr;
   // Set for an index, before run().
   PreprocessingRecord *record = nullptr;
   std::vector<Inclusion> inclusions;

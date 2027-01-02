@@ -165,6 +165,8 @@ void Preprocessor::noteUse(const Identifier &name, SourceLoc loc) {
 
 void Preprocessor::run(SourceText *main) {
   main_file = main;
+  if (cursor)
+    cursor_at = std::search(main->begin, main->end, cursor->name.begin(), cursor->name.end());
   sources.is_preprocessed = options.is_preprocessed;
   // Memory that is not used costs nothing, but growing copies.
   tokens.reserve(1 << 22);

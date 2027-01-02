@@ -320,11 +320,19 @@ void Preprocessor::skipGroups(SourceLoc from) {
     if (record)
       record->skipped.push({from, loc});
   };
-  const char *p = lexer->pos;
+  const char *p = lexer->pos, *group = p;
+  auto has_cursor = [&](const char *end) {
+    if (!cursor_at || cursor_at < group || cursor_at >= end)
+      return false;
+    conditionals.back().was_taken = true;
+    lexer->pos = group;
+    return true;
+  };
   for (;;) {
     // p is at the end of a line.
     if (*p != '\n') {
-      lexer->pos = p;
+      if (!has_cursor(p))
+        lexer->pos = p;
       return;
     }
     p = lexer->skipSpace(p + 1);
@@ -342,12 +350,16 @@ void Preprocessor::skipGroups(SourceLoc from) {
       depth += name == "if" || name == "ifdef" || name == "ifndef";
     } else if (name == "endif") {
       if (!depth) {
+        if (has_cursor(start))
+          return;
         lexer->pos = lexer->endOfLine(p);
         end_at(loc);
         return endConditional(loc);
       }
       --depth;
     } else if (!depth && name.starts_with("el")) {
+      if (has_cursor(start))
+        return;
       Conditional &c = conditionals.back();
       Frame &f = frames.back();
       if (conditionals.size() == f.num_conditionals + 1)
@@ -382,9 +394,10 @@ void Preprocessor::skipGroups(SourceLoc from) {
           conditionals.back().was_taken = true;
           return end_at(loc);
         }
-        p = lexer->pos;
+        group = p = lexer->pos;
         continue;
       }
+      group = lexer->endOfLine(p);
     }
     p = lexer->endOfLine(p);
   }

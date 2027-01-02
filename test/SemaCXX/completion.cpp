@@ -411,6 +411,24 @@ struct Owner {
 };
 #endif
 
+// Groups that are left out.
+void left_out(Pair pair) {
+#if 1
+  int local_group;
+#elif 0
+#if 0
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | xargs | FileCheck %s --check-prefix=LEFT_OUT --match-full-lines
+// LEFT_OUT: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
+  pair.first.size = 1;
+#endif
+#else
+  int other_group;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):16 %s | grep _group | xargs | FileCheck %s --check-prefix=ELSE --match-full-lines
+// ELSE: COMPLETION: local_group : int local_group COMPLETION: other_group : int other_group
+  pair.first = other_group;
+#endif
+}
+
 // An error on the line above.
 #ifdef ERRORS
 int broken_lines(Pair pair, int i) {
