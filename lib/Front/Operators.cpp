@@ -1806,8 +1806,9 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       return Bad;
     // Whether the other one names an object depends on what reads the value: Nodes::rvalue. An object of a class or an
     // array is not replaced: "return true ? x : y;" copies x, and "true ? "a" : "b"" is no string literal.
+    // [expr.cond]/5: an lvalue is a bit-field if one of the operands is.
     if (u.nodes.isIntConst(cx, c) && !type->isRecord() && !type->isArray() &&
-        (!flags || cx.state->named_constants.empty()))
+        (!flags || (cx.state->named_constants.empty() && u.init.isBitField(cx, a) == u.init.isBitField(cx, b))))
       // One that throws has no value of the type.
       if (const NodeId chosen = cx.node(c).int_value ? a : b;
           (type->isVoid() || !cx.typeOf(chosen)->isVoid()) && (!is_folded || u.nodes.isIntConst(cx, chosen))) {

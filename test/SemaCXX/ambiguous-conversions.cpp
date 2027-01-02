@@ -177,7 +177,7 @@ void subscript(Index i, Pointer p, Fraction x, int *q) {
 
 // [over.ics.ref]/4: a function with `int &` is viable for a bit-field, but cannot be called.
 namespace bit_fields {
-struct S { int i : 5; };
+struct S { int i : 5, j; };
 int f(int &);
 int f(const int &) = delete;
 int g(int &, int); // expected-note 0+ {{candidate}}
@@ -196,6 +196,8 @@ void call(S s, const S c) {
   k(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
   m(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
   R r(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
+  f(false ? s.i : s.j); // expected-error {{non-const reference cannot bind to bit-field}}
+  f(true ? s.j : s.j);
   m(+s.i), m(static_cast<S &&>(s).i), g(c.i, 1L);
 }
 // A related type with more qualifiers is refused, no temporary is made.
