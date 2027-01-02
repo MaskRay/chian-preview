@@ -910,8 +910,14 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
     return;
   Cx own = cx.unevaluated();
   own.base = &u.tokens[s.tree->base];
+  // Variables refer to their initializers in the body, but that of `cx` can be the one of an operand.
+  if (u.cursor)
+    own.state = &u.outline_bodies.emplace_back().state;
   // The parser does without them, but completion wants their types.
   if (s.tree->kind == DeclTreeKind::Binding && u.cursor) {
+    // In a lambda: the frame of the function around it.
+    while (own.env->kind != Env::OfFrame || !own.env->frame->has(s))
+      own.env = own.env->outer;
     SmallVector<NodeId> out;
     u.stmts.bind(own, *as<BindingTree>(s.tree), NodeId::None, &out);
     return;
@@ -965,7 +971,7 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
   if (value == Bad)
     return;
   v->type = type;
-  v->init = value, v->body = &cx.body(), v->initialized = State::Known;
+  v->init = value, v->body = &own.body(), v->initialized = State::Known;
 }
 
 bool Declarations::checkConvention(const Cx &cx, const Function &f, CallConv convention, SourceLoc loc,

@@ -1587,6 +1587,8 @@ public:
   Scope global;
   DeclScope global_names;
   std::deque<Env> envs;
+  // Completion: see Declarations::outlined().
+  std::deque<Scratch> outline_bodies;
   std::deque<Overloads> overloads;
   // Templates, which cannot be in `arena` as they have destructors.
   std::deque<Tmpl> owned;

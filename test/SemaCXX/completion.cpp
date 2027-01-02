@@ -484,6 +484,13 @@ void lambda_objects(Pair *pair) {
   };
 }
 
+void binding_in_lambda() {
+  auto [my_weight, my_size] = Item();
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):28 %s | grep my_[sw] | xargs | FileCheck %s --check-prefix=BINDING_IN_LAMBDA --match-full-lines
+// BINDING_IN_LAMBDA: COMPLETION: my_size : int my_size COMPLETION: my_weight : int my_weight
+  auto sum = [&] { return my_weight + my_size; };
+}
+
 // The constructors of a class without a name.
 struct {
   Item item;
