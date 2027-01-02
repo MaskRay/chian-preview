@@ -43,6 +43,42 @@ static std::optional<bool> guess(const Func &f, const ModuleInfo &m, OpId cond) 
   return std::nullopt;
 }
 
+// Whether `v` is a negative number or ERR_PTR() of one.
+static bool isErrorValue(const Func &f, const ModuleInfo &m, OpId v) {
+  const Op &def = f[v];
+  if (def.opc == Opcode::IntToPtr)
+    return isErrorValue(f, m, f.operand(v, 0));
+  const TypeInfo &type = m.types[def.type];
+  return def.opc == Opcode::ConstInt && type.kind == TypeKind::Int && type.bits >= 16 &&
+         signExtend(f.constBits(v), type.bits) < 0;
+}
+
+// Finds the blocks that return an error, and the edges on which a returned phi has one.
+void BranchWeights::findErrors(const Func &f, const ModuleInfo &m) {
+  returns_error.assign(rpo.size(), false);
+  error_successor.assign(rpo.size(), BlockId::None);
+  phis.clear();
+  // A returned phi may have others as operands. A few are enough.
+  auto add = [&](OpId v) {
+    if (f[v].opc == Opcode::Phi && phis.size() < 8 && std::find(phis.begin(), phis.end(), v) == phis.end())
+      phis.push(v);
+  };
+  for (uint32_t i = 0; i != rpo.size(); ++i)
+    if (const OpId t = f.last(rpo[i]); f[t].opc == Opcode::Ret && f[t].numOperands()) {
+      returns_error[i] = isErrorValue(f, m, f.operand(t, 0));
+      add(f.operand(t, 0));
+    }
+  for (uint32_t n = 0; n != phis.size(); ++n) {
+    const BlockId b = f[phis[n]].block;
+    for (uint32_t j = 0; j != f[phis[n]].numOperands(); ++j) {
+      const OpId v = f.operand(phis[n], j);
+      add(v);
+      if (const uint32_t p = number[f.preds(b)[j]]; p != ~0u && isErrorValue(f, m, v))
+        error_successor[p] = b;
+    }
+  }
+}
+
 void BranchWeights::compute(const Func &f, const ModuleInfo &m) {
   rpo = Vec<BlockId>();
   temp.reset();
@@ -96,6 +132,7 @@ void BranchWeights::compute(const Func &f, const ModuleInfo &m) {
     return false;
   };
 
+  findErrors(f, m);
   // Blocks from which the function does not go on.
   is_cold.assign(rpo.size(), false);
   first.assign(f.numBlocks(), 0);
@@ -114,6 +151,9 @@ void BranchWeights::compute(const Func &f, const ModuleInfo &m) {
     for (BlockId s : succs)
       all_cold &= cold(s);
     is_cold[i] = all_cold;
+    auto fails = [&](BlockId s) { return s == error_successor[i] || (number[s] > i && returns_error[number[s]]); };
+    const bool may_fail = std::any_of(succs.begin(), succs.end(), fails);
+    returns_error[i] = may_fail && std::all_of(succs.begin(), succs.end(), fails);
     std::optional<bool> guessed;
     if (f[t].opc == Opcode::CondBr)
       guessed = guess(f, m, f.operand(t, 0));
@@ -132,6 +172,8 @@ void BranchWeights::compute(const Func &f, const ModuleInfo &m) {
         w = always;
       else if (f[t].opc == Opcode::CondBr && f[t].extra)
         w = std::max((j ? invertProbability(f[t].extra) : f[t].extra) / (certain / always), 1u);
+      else if (may_fail && !returns_error[i])
+        w = fails(succs[j]) ? 1 : 31;
       else if (leaves)
         w = is_inside(number[succs[j]], loop) ? 124 : 4;
       else if (guessed)

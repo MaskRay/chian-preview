@@ -327,3 +327,30 @@ int rare_loop(int x, int y) {
       g(i);
   return y > 0 ? other(x, 1) * other(x, 2) : 0;
 }
+
+// Returning a negative constant or ERR_PTR() of one is unlikely, so that its code is behind the rest.
+// CHECK-LABEL: <checked>:
+// CHECK-NEXT:  testb $0x4, %dil
+// CHECK:       retq
+// CHECK-NEXT:  movl $0xffffffea, %eax
+// CHECK-NEXT:  retq
+// CHECK-NEXT:  movl $0xfffffffb, %eax
+// CHECK-LABEL: <checked_pointer>:
+// CHECK-NEXT:  testb $0x4, %dil
+// CHECK:       retq
+// CHECK-NEXT:  movq $-0x16, %rax
+int checked(int x) {
+  if (x & 4)
+    return -22;
+  g(1);
+  if (x & 8)
+    return -5;
+  g(2);
+  return 0;
+}
+void *checked_pointer(int x) {
+  if (x & 4)
+    return (void *)-22l;
+  g(1);
+  return 0;
+}
