@@ -14,6 +14,10 @@
 #include <string_view>
 
 namespace lamvil {
+namespace front {
+class Unit;
+}
+
 inline bool isOneOf(std::string_view s, std::initializer_list<std::string_view> list) {
   return std::find(list.begin(), list.end(), s) != list.end();
 }
@@ -76,6 +80,37 @@ struct FrontendOptions {
 private:
   // "all", "no-all", "error=all" or "no-error=all".
   void warningOption(std::string_view option);
+};
+
+// The analysis of a source file without code for it, e.g. for a language server:
+//   Analysis a(options);
+//   a.sources.remap("unsaved.h", text);
+//   if (a.preprocess("main.cpp"))
+//     a.parse(client);
+// Then diags.errors has the errors, whose places `sources` knows, like those that the client gets.
+class Analysis {
+  // Tokens, types and declarations.
+  Arena arena;
+  const FrontendOptions &options;
+
+public:
+  SourceManager sources;
+  Diagnostics diags;
+  Preprocessor pp;
+  // For an index.
+  PreprocessingRecord preprocessing;
+  // What is in front of the cursor in the identifier there.
+  std::string completion_prefix;
+  hir::TranslationUnit unit;
+  // Set by parse().
+  std::unique_ptr<front::Unit> front;
+
+  explicit Analysis(const FrontendOptions &options);
+  ~Analysis();
+  // Returns false after an error, which has no place if a file cannot be read or has no such cursor.
+  bool preprocess(const std::string &source);
+  // `client` is called until the end.
+  void parse(hir::Client &client);
 };
 
 struct FrontendResult {

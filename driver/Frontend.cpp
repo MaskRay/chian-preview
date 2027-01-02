@@ -1100,30 +1100,12 @@ static void addWarnings(FrontendResult &result, std::vector<hir::Warning> warnin
   }
 }
 
-// Returns null if there is no such file, which is then in `result`, or no contents for a remapped one.
-static SourceText *openSource(SourceManager &sources, const std::string &source, const FrontendOptions &options,
-                              FrontendResult &result) {
-  auto open = [&](const std::string &path) {
-    SourceText *const file = sources.open(path);
-    if (!file)
-      result = {true, "", "cannot read '" + path + "'\n", 0};
-    return file;
-  };
-  for (const auto &[from, to] : options.remapped_files) {
-    const SourceText *const file = open(to);
-    if (!file)
-      return nullptr;
-    sources.remap(from, {file->begin, size_t(file->end - file->begin)});
-  }
-  return open(source);
-}
-
 constexpr std::string_view cursor_name = "__lamvil_cursor";
 
 // The text with `cursor_name` in place of the identifier at `at`, a FILE:LINE:COLUMN of `source`, or an empty one.
 // `prefix`: the part of the identifier in front of it.
 static std::string withCursor(std::string_view text, std::string_view at, const std::string &source,
-                              std::string_view &prefix) {
+                              std::string &prefix) {
   const size_t colon = at.rfind(':'), file_end = colon == at.npos ? at.npos : at.rfind(':', colon - 1);
   if (file_end == at.npos || at.substr(0, file_end) != source)
     return {};
@@ -1145,6 +1127,61 @@ static std::string withCursor(std::string_view text, std::string_view at, const 
   return std::string(text.substr(0, first)) + " " + std::string(cursor_name) + " " + std::string(text.substr(last));
 }
 
+Analysis::Analysis(const FrontendOptions &options)
+    : options(options), diags(sources), pp(options.preprocessor, diags, sources, arena) {
+  sources.ignored_errors = options.ignored_errors;
+  sources.macro_prefixes = options.macro_prefixes;
+  diags.limit = options.error_limit;
+  diags.keeps_going = options.parser.has_references || !options.completion_at.empty();
+  hir::addBuiltins(pp.identifiers, options.preprocessor.lang);
+  if (options.parser.has_references)
+    pp.record = &preprocessing;
+}
+
+Analysis::~Analysis() = default;
+
+bool Analysis::preprocess(const std::string &source) {
+  auto open = [&](const std::string &path) {
+    SourceText *const file = sources.open(path);
+    if (!file)
+      diags.error(0, "cannot read '" + path + "'");
+    return file;
+  };
+  for (const auto &[from, to] : options.remapped_files) {
+    const SourceText *const file = open(to);
+    if (!file)
+      return false;
+    sources.remap(from, {file->begin, size_t(file->end - file->begin)});
+  }
+  SourceText *file = open(source);
+  if (!file)
+    return false;
+  if (!options.completion_at.empty()) {
+    const std::string text =
+        withCursor({file->begin, size_t(file->end - file->begin)}, options.completion_at, source, completion_prefix);
+    if (text.empty())
+      return diags.error(0, "no place '" + options.completion_at + "' in '" + source + "'"), false;
+    file = sources.addText(source, text);
+    pp.cursor = &pp.identifiers.get(cursor_name);
+  }
+  pp.run(file);
+  if (pp.record)
+    sources.setArguments(preprocessing.arguments);
+  return !diags.has_failed;
+}
+
+void Analysis::parse(hir::Client &client) {
+  hir::ParserOptions parser = options.parser;
+  if (!options.completion_at.empty())
+    parser.cursor = cursor_name, parser.reads_all = false;
+  front = std::make_unique<front::Unit>(parser, diags, arena, pp.identifiers, pp.tokens, client, unit);
+  front->preprocessing = pp.record;
+  front->run();
+  // The text around a cursor is seldom valid.
+  if (pp.unmatched && !diags.has_failed && !diags.num_earlier && options.completion_at.empty())
+    diags.error(pp.unmatched->loc, std::string("no match for '") + spelling(pp.unmatched->kind) + "'");
+}
+
 FrontendResult parseSource(Arena &arena, const std::string &source, const FrontendOptions &options, ModuleInfo &m,
                            std::vector<Func> &functions, Report *times) {
   double last_time = cpuTimeMs();
@@ -1154,40 +1191,16 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
       times->addTime(name, now - last_time);
     last_time = now;
   };
-  // Tokens, types and declarations; nothing in `m` refers to it.
-  Arena parser_arena;
-  SourceManager sources;
-  sources.ignored_errors = options.ignored_errors;
-  sources.macro_prefixes = options.macro_prefixes;
-  Diagnostics diags(sources);
-  diags.limit = options.error_limit;
-  diags.keeps_going = options.parser.has_references;
-  Preprocessor pp(options.preprocessor, diags, sources, parser_arena);
-  hir::addBuiltins(pp.identifiers, options.preprocessor.lang);
-  FrontendResult result;
-  SourceText *file = openSource(sources, source, options, result);
-  if (!file)
-    return result;
-  std::string_view prefix;
-  if (!options.completion_at.empty()) {
-    const std::string text =
-        withCursor({file->begin, size_t(file->end - file->begin)}, options.completion_at, source, prefix);
-    if (text.empty())
-      return {true, "", "no place '" + options.completion_at + "' in '" + source + "'\n", 0};
-    file = sources.addText(source, text);
-    pp.cursor = &pp.identifiers.get(cursor_name);
-    diags.keeps_going = true;
-  }
+  // Nothing in `m` refers to it.
+  Analysis analysis(options);
+  SourceManager &sources = analysis.sources;
+  Diagnostics &diags = analysis.diags;
+  Preprocessor &pp = analysis.pp;
   pp.records_inclusions = options.known_headers;
-  PreprocessingRecord preprocessing;
-  if (options.parser.has_references)
-    pp.record = &preprocessing;
-  pp.run(file);
+  const bool is_read = analysis.preprocess(source);
   end_phase("preprocessor");
-  if (diags.has_failed)
+  if (!is_read)
     return resultOf(diags);
-  if (pp.record)
-    sources.setArguments(preprocessing.arguments);
   std::vector<uint64_t> unknown_headers;
   if (options.known_headers) {
     for (const auto &[begin, key] : headerKeys(pp, sources, options.option_hash))
@@ -1205,8 +1218,8 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   const hir::WarningOptions warning_options =
       pp.has_diagnostic_pragma ? hir::WarningOptions{.return_type = false} : options.warnings;
   BodyClient client(lowering, warning_options, sources, options.prints_system_references);
-  client.completion_prefix = prefix;
-  hir::TranslationUnit unit;
+  client.completion_prefix = analysis.completion_prefix;
+  hir::TranslationUnit &unit = analysis.unit;
   const std::string name = sources.original_name.empty() ? source : std::string(sources.original_name);
   unit.name = name;
   m.source_name = arena.save(name);
@@ -1225,13 +1238,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
                             : standard == LangOptions::CXX11 ? cxx11
                                                              : cxx14);
   }
-  // The client calls it until the end.
-  hir::ParserOptions parser_options = options.parser;
-  if (!options.completion_at.empty())
-    parser_options.cursor = cursor_name, parser_options.reads_all = false;
-  front::Unit front(parser_options, diags, parser_arena, pp.identifiers, pp.tokens, client, unit);
-  front.preprocessing = pp.record;
-  front.run();
+  analysis.parse(client);
   // The text around the cursor is seldom valid.
   if (!options.completion_at.empty())
     return {false, "", "", 0};
@@ -1239,13 +1246,11 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   if (pp.record)
     for (const SourceText *file : sources.entered())
       printf("%s: file\n", file->path.c_str());
-  if (pp.unmatched && !diags.has_failed && !diags.num_earlier)
-    diags.error(pp.unmatched->loc, std::string("no match for '") + spelling(pp.unmatched->kind) + "'");
   const bool has_failed = diags.has_failed || diags.num_earlier;
   if (!has_failed && lowering.unsupported.empty())
     lowering.finish(unit);
   end_phase("parser and lowering");
-  result = resultOf(diags);
+  FrontendResult result = resultOf(diags);
   // An index is complete without the code.
   if (!has_failed && !options.parser.has_references)
     result.unsupported = lowering.unsupported;
@@ -1259,7 +1264,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
   // A header with a warning is not checked: it must warn again. A pragma can have turned warnings off. Nor is one
   // recorded if an unused function names a variable to initialize, as the next compilation has to find that again.
   if (!result.has_errors && result.messages.empty() && !(pp.has_diagnostic_pragma && options.warnings.any()) &&
-      !front.initializes_for_unused)
+      !analysis.front->initializes_for_unused)
     result.checked_headers = std::move(unknown_headers);
   return result;
 }
@@ -1268,21 +1273,14 @@ FrontendResult preprocess(const std::string &source, const std::string &output, 
                           const FrontendOptions &options) {
   if (!options.unsupported.empty())
     return {false, options.unsupported, "", 0};
-  Arena arena;
-  SourceManager sources;
-  sources.macro_prefixes = options.macro_prefixes;
-  Diagnostics diags(sources);
-  Preprocessor pp(options.preprocessor, diags, sources, arena);
-  hir::addBuiltins(pp.identifiers, options.preprocessor.lang);
+  Analysis analysis(options);
+  const SourceManager &sources = analysis.sources;
+  Preprocessor &pp = analysis.pp;
   pp.keep_pragmas = has_output;
-  FrontendResult result;
-  SourceText *file = openSource(sources, source, options, result);
-  if (!file)
-    return result;
-  pp.run(file);
-  result = resultOf(diags);
+  const bool is_read = analysis.preprocess(source);
+  FrontendResult result = resultOf(analysis.diags);
   result.num_tokens = pp.tokens.size();
-  if (diags.has_failed || !has_output)
+  if (!is_read || !has_output)
     return result;
   addWarnings(result, {}, pp, sources, options);
   const std::string text = options.prints_macros ? pp.printMacros() : printTokens(sources, pp.tokens, options.is_plain);
