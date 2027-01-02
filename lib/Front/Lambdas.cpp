@@ -367,6 +367,13 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
       ++nesting;
       walker.walk(*e.lambda);
       --nesting;
+      // Without a capture-default, the body can only use what the closure has.
+      if (!e.lambda->captures_by_copy && !e.lambda->captures_by_reference) {
+        const uint32_t behind = e.lambda->captures.empty() ? e.extent.first : e.lambda->captures.back().extent.last;
+        named.erase(
+            std::remove_if(named.begin() + first_of_body, named.end(), [&](const Named &n) { return n.at > behind; }),
+            named.end());
+      }
       // What no full-expression is around.
       for (size_t i = first_of_body; i != named.size(); ++i)
         if (!named[i].last)

@@ -71,4 +71,15 @@ int main() {
   auto of_function = [=] { return [function] { return function(""); }(); };
   auto generic = [=](auto x) { return [reference, function] { return reference; }() + x; };
   printf("%zu %zu %zu %zu %d\n", sizeof(by_copy), sizeof(by_reference), sizeof(of_function), sizeof(generic), generic(2));
+
+  // A lambda without a capture-default cannot capture what its body names, so the generic one around it does not either.
+  constexpr int bound = 3;
+  auto outer = [&](auto x) {
+    auto inner = [&x](auto y) {
+      int a[bound] = {bound};
+      return a[0] + x + y;
+    };
+    return inner(1) + number;
+  };
+  printf("%zu %d\n", sizeof(outer), outer(2));
 }
