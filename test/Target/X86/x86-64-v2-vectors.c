@@ -77,6 +77,11 @@ EXTENSION(int64, int32)
 LOOP(select_equal, int64_t, int64_t, b[i] == c[i] ? b[i] + 1 : c[i])
 LOOP(select_greater, int64_t, int64_t, b[i] > c[i] ? b[i] + 1 : c[i])
 
+// Not a blend by the signs of bytes.
+// CHECK-LABEL: min_with_zero:
+// CHECK: pminsd
+LOOP(min_with_zero, int32_t, int32_t, (b[i] < 0 ? b[i] : 0) + c[i])
+
 typedef int32_t Ints __attribute__((vector_size(16)));
 typedef int64_t Longs __attribute__((vector_size(16)));
 typedef uint8_t Bytes __attribute__((vector_size(16)));
@@ -99,7 +104,7 @@ int main(void) {
       mul_int8,        min_int8,        max_int8,          mul_uint16,       min_uint16,      max_uint16,
       mul_int32,       min_int32,       max_int32,         mul_uint32,       min_uint32,      max_uint32,
       int16_from_int8, int32_from_int8, uint32_from_uint8, int32_from_int16, int64_from_int8, int64_from_int16,
-      uint64_from_uint16, int64_from_int32, select_equal, select_greater, elements};
+      uint64_from_uint16, int64_from_int32, select_equal, select_greater, min_with_zero, elements};
   _Alignas(16) unsigned char l[256], r[256], result[512];
   for (unsigned i = 0, x = 1; i != 256; ++i) {
     x = x * 1103515245 + 12345;

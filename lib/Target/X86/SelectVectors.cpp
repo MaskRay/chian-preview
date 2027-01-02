@@ -276,8 +276,10 @@ void X86InstructionSelector::selectVectorCompare(OpId op, MReg to) {
 // The lesser or greater of two vectors, or the elements of one where a mask is set, and of the other elsewhere.
 void X86InstructionSelector::selectVectorSelect(OpId op) {
   const OpId cond = f->operand(op, 0), t = f->operand(op, 1), e = f->operand(op, 2);
+  // LowerVectors makes this of a mask. Of other numbers, only the minimum and the maximum with 0 are of this form:
+  // v < 0 ? v : 0
   if ((*f)[cond].opc == Opcode::ICmp && getPred((*f)[cond]) == Pred::SLT && splatInt(f->operand(cond, 1)) == 0 &&
-      has(x86_sse41)) {
+      splatInt(t) != 0 && splatInt(e) != 0 && has(x86_sse41)) {
     const OpId args[] = {e, t, f->operand(cond, 0)};
     return selectVectorInstruction(op, MOpcode::PBLENDVBrr0, args);
   }
