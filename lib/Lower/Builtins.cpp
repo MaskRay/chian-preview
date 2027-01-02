@@ -429,7 +429,9 @@ OpId FunctionLowering::overflowBuiltin(const Node &n, std::span<const NodeId> ar
   const Place to{pointer(args[2]), types[2], alignOf(types[2]), types[2].isVolatile()};
   const unsigned width_a = widthOf(types[0]), width_b = widthOf(types[1]);
   OpId result, overflow = integer(l.i1, 0);
-  if (is_mul ? width_a + width_b <= width
+  // The product of two unsigned numbers needs the bit of the sign, too: unsigned * unsigned in long.
+  const bool needs_sign = is_signed && !isSigned(types[0]) && !isSigned(types[1]);
+  if (is_mul ? width_a + width_b + needs_sign <= width
              : (is_signed || id != Builtin::SubWithOverflow) && std::max(width_a, width_b) < width) {
     result = append(is_mul                           ? Opcode::Mul
                     : id == Builtin::AddWithOverflow ? Opcode::Add
