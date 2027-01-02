@@ -611,3 +611,10 @@ struct HasNoCopy {
 };
 NoCopy no_copy({}); // expected-error {{call to deleted constructor of 'NoCopy'}}
 struct FromInt { FromInt(int = 0); FromInt(const FromInt &) = delete; } from_int({});
+
+// The elements behind a designator are not counted one by one.
+namespace long_arrays {
+struct A { int a[2000000000]; };
+int size(const A &);
+int n = size({.a[4] = 1, 2});
+} // namespace long_arrays

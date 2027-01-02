@@ -1279,6 +1279,9 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       return room;
     if (room < 0 || num_parts(t) > INT32_MAX)
       return -1;
+    const uint64_t rest = num_parts(t) - (last + 1);
+    if (!t->isRecord())
+      return rest && t.element()->isAggregate() ? -1 : room + int64_t(rest);
     for (uint64_t i = last + 1; i < num_parts(t); ++i, ++room)
       if (type_of(t, i)->isAggregate())
         return -1;
