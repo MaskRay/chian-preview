@@ -376,8 +376,22 @@ static std::optional<Immediate> immediateOf(Builtin id) {
   case Builtin::__builtin_ia32_palignr128:
     return Immediate{2, 255};
   case Builtin::__builtin_ia32_shufpd:
+  case Builtin::__builtin_ia32_blendpd:
     return Immediate{2, 3};
+  case Builtin::__builtin_ia32_blendps:
+  case Builtin::__builtin_ia32_roundss:
+  case Builtin::__builtin_ia32_roundsd:
+    return Immediate{2, 15};
+  case Builtin::__builtin_ia32_roundps:
+  case Builtin::__builtin_ia32_roundpd:
+    return Immediate{1, 15};
+  case Builtin::__builtin_ia32_pblendw128:
+    return Immediate{2, 255};
   case Builtin::__builtin_ia32_pclmulqdq128:
+  case Builtin::__builtin_ia32_dpps:
+  case Builtin::__builtin_ia32_dppd:
+  case Builtin::__builtin_ia32_mpsadbw128:
+  case Builtin::__builtin_ia32_insertps128:
     return Immediate{2, 0};
   default:
     return std::nullopt;

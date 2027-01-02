@@ -1189,11 +1189,17 @@ void X86DirectCodeGen::compileVaStart(OpId v) {
 uint64_t X86DirectCodeGen::asmClobbers(const InlineAsm &a) const { return assignAsmRegisters(a).clobbered; }
 
 void X86DirectCodeGen::compileVectorInstruction(OpId op, X86Inst inst, std::span<const OpId> args) {
+  const bool has_immediate = m.types[(*f)[args.back()].type].kind != TypeKind::Vector;
+  const size_t num_vectors = args.size() - has_immediate;
+  std::optional<RegLock> third;
+  if (num_vectors == 3)
+    load(third.emplace(claim(XMM0)), v128, valueAddress(args[2]).mem);
   RegLock a = alloc(true), b = alloc(true);
   load(a, v128, valueAddress(args[0]).mem);
-  load(b, v128, valueAddress(args[1]).mem);
-  if (args.size() > 2)
-    e.instImm(inst, 4, a, b, f->constBits(args[2]));
+  // An instruction of one vector reads it from b and writes a.
+  load(b, v128, valueAddress(args[num_vectors == 1 ? 0 : 1]).mem);
+  if (has_immediate)
+    e.instImm(inst, 4, a, b, f->constBits(args.back()));
   else
     e.inst(inst, 4, a, b);
   store(a, v128, valueAddress(op).mem);
@@ -1531,7 +1537,7 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
 #define X86_REGISTERS(Name, LLVMName)                                                                                  \
   case Intrinsic::Name:                                                                                                \
     return compileVectorInstruction(op, x86::Name, args);
-#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode)                                                                    \
+#define X86_VECTOR(Name, LLVMName, Inst, Opcode)                                                                       \
   case Intrinsic::Name:                                                                                                \
     return compileVectorInstruction(op, x86::Inst, args);
 #define X86_SCALAR(Name, LLVMName, Opcode)                                                                             \

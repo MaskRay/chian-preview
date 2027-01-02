@@ -739,6 +739,27 @@ static uint8_t requiredFeatures(Builtin id) {
     return x86_crc32;
   case Builtin::__builtin_ia32_pclmulqdq128:
     return x86_pclmul;
+  case Builtin::__builtin_ia32_blendpd:
+  case Builtin::__builtin_ia32_blendps:
+  case Builtin::__builtin_ia32_blendvpd:
+  case Builtin::__builtin_ia32_blendvps:
+  case Builtin::__builtin_ia32_dppd:
+  case Builtin::__builtin_ia32_dpps:
+  case Builtin::__builtin_ia32_insertps128:
+  case Builtin::__builtin_ia32_mpsadbw128:
+  case Builtin::__builtin_ia32_packusdw128:
+  case Builtin::__builtin_ia32_pblendvb128:
+  case Builtin::__builtin_ia32_pblendw128:
+  case Builtin::__builtin_ia32_phminposuw128:
+  case Builtin::__builtin_ia32_pmuldq128:
+  case Builtin::__builtin_ia32_ptestc128:
+  case Builtin::__builtin_ia32_ptestnzc128:
+  case Builtin::__builtin_ia32_ptestz128:
+  case Builtin::__builtin_ia32_roundpd:
+  case Builtin::__builtin_ia32_roundps:
+  case Builtin::__builtin_ia32_roundsd:
+  case Builtin::__builtin_ia32_roundss:
+    return x86_sse41;
   default:
     return 0;
   }
@@ -796,6 +817,8 @@ OpId FunctionLowering::builtin(const Node &n) {
                                 : loadValue(l.vectorType(l.valueType(type.element()), type->count), v,
                                             std::min(alignOf(type), 16u));
   };
+  // The last argument, as the immediate of an instruction.
+  auto immediate = [&](TypeId type) { return integer(type, body[args.back()].int_value & 0xff); };
   // The instruction of x86-64 that the builtin stands for.
   auto x86Instruction = [&](Intrinsic kind, TypeId type, std::vector<OpId> operands) {
     const OpId r = intrinsic(kind, type, std::move(operands));
@@ -1235,9 +1258,64 @@ OpId FunctionLowering::builtin(const Node &n) {
     return vectorInstruction(Intrinsic::PSIGNW, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psignd128:
     return vectorInstruction(Intrinsic::PSIGND, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_packusdw128:
+    return vectorInstruction(Intrinsic::PACKUSDW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_phminposuw128:
+    return vectorInstruction(Intrinsic::PHMINPOSUW, {wholeVector(0)});
+  case Builtin::__builtin_ia32_pblendvb128:
+    return vectorInstruction(Intrinsic::PBLENDVB, {wholeVector(0), wholeVector(1), wholeVector(2)});
+  case Builtin::__builtin_ia32_blendvps:
+    return vectorInstruction(Intrinsic::BLENDVPS, {wholeVector(0), wholeVector(1), wholeVector(2)});
+  case Builtin::__builtin_ia32_blendvpd:
+    return vectorInstruction(Intrinsic::BLENDVPD, {wholeVector(0), wholeVector(1), wholeVector(2)});
   case Builtin::__builtin_ia32_pclmulqdq128:
-    return vectorInstruction(Intrinsic::PCLMULQDQ,
-                             {wholeVector(0), wholeVector(1), integer(l.i8, body[args[2]].int_value & 0xff)});
+    return vectorInstruction(Intrinsic::PCLMULQDQ, {wholeVector(0), wholeVector(1), immediate(l.i8)});
+  case Builtin::__builtin_ia32_dpps:
+    return vectorInstruction(Intrinsic::DPPS, {wholeVector(0), wholeVector(1), immediate(l.i8)});
+  case Builtin::__builtin_ia32_dppd:
+    return vectorInstruction(Intrinsic::DPPD, {wholeVector(0), wholeVector(1), immediate(l.i8)});
+  case Builtin::__builtin_ia32_mpsadbw128:
+    return vectorInstruction(Intrinsic::MPSADBW, {wholeVector(0), wholeVector(1), immediate(l.i8)});
+  case Builtin::__builtin_ia32_insertps128:
+    return vectorInstruction(Intrinsic::INSERTPS, {wholeVector(0), wholeVector(1), immediate(l.i8)});
+  case Builtin::__builtin_ia32_roundss:
+    return vectorInstruction(Intrinsic::ROUNDSS, {wholeVector(0), wholeVector(1), immediate(l.i32)});
+  case Builtin::__builtin_ia32_roundsd:
+    return vectorInstruction(Intrinsic::ROUNDSD, {wholeVector(0), wholeVector(1), immediate(l.i32)});
+  case Builtin::__builtin_ia32_roundps:
+    return vectorInstruction(Intrinsic::ROUNDPS, {wholeVector(0), immediate(l.i32)});
+  case Builtin::__builtin_ia32_roundpd:
+    return vectorInstruction(Intrinsic::ROUNDPD, {wholeVector(0), immediate(l.i32)});
+  case Builtin::__builtin_ia32_blendpd:
+  case Builtin::__builtin_ia32_blendps:
+  case Builtin::__builtin_ia32_pblendw128: {
+    // Element i is that of `b` if bit i of the immediate is set.
+    const uint64_t which = body[args[2]].int_value, count = n.type->count;
+    const OpId a = arg(0), b = arg(1);
+    return shuffle(a, b, n.type, n.type, [&](uint64_t i) { return i + (which >> i & 1) * count; });
+  }
+  case Builtin::__builtin_ia32_ptestc128:
+  case Builtin::__builtin_ia32_ptestnzc128:
+  case Builtin::__builtin_ia32_ptestz128: {
+    const QualType type = type_of(0);
+    const OpId a = arg(0), b = arg(1);
+    // Whether no bit is set in both `b` and `a`, or `~a`.
+    auto is_disjoint = [&](Pred predicate, bool is_complement) {
+      OpId bits = longInteger(0);
+      for (uint64_t i = 0; i != type->count; ++i) {
+        OpId x = vectorElement(a, type, i);
+        if (is_complement)
+          x = arithmetic(Opcode::Xor, x, longInteger(~uint64_t(0)));
+        bits = arithmetic(Opcode::Or, bits, arithmetic(Opcode::And, x, vectorElement(b, type, i)));
+      }
+      return compare(predicate, bits, longInteger(0));
+    };
+    if (id == Builtin::__builtin_ia32_ptestz128)
+      return to_int(is_disjoint(Pred::EQ, false));
+    if (id == Builtin::__builtin_ia32_ptestc128)
+      return to_int(is_disjoint(Pred::EQ, true));
+    return to_int(arithmetic(Opcode::And, is_disjoint(Pred::NE, false), is_disjoint(Pred::NE, true)));
+  }
   case Builtin::__builtin_ia32_crc32qi:
     return x86Instruction(Intrinsic::CRC32B, l.i32, {arg(0), arg(1)});
   case Builtin::__builtin_ia32_crc32hi:
@@ -1416,20 +1494,28 @@ OpId FunctionLowering::builtin(const Node &n) {
     const OpId first = lesserOrGreater(is_min, vectorElement(a, n.type, 0), vectorElement(b, n.type, 0));
     return replace_first(a, first);
   }
+  case Builtin::__builtin_ia32_pmuldq128:
   case Builtin::__builtin_ia32_pmuludq128: {
-    // (a & 0xffffffff) * (b & 0xffffffff), with elements of 64 bits
+    // The low halves of the elements of 64 bits, zero or sign extended, multiplied.
+    const bool is_signed = id == Builtin::__builtin_ia32_pmuldq128;
     const OpId a = arg(0), b = arg(1);
+    auto product = [&](OpId x, OpId y, const std::function<OpId(uint64_t)> &element) {
+      auto low_half = [&](OpId v) {
+        v = arithmetic(Opcode::And, v, element(0xffffffff));
+        if (!is_signed)
+          return v;
+        return arithmetic(Opcode::Sub, arithmetic(Opcode::Xor, v, element(0x80000000)), element(0x80000000));
+      };
+      return arithmetic(Opcode::Mul, low_half(x), low_half(y));
+    };
     if (const auto part = vectorPartType(n.type))
       return makeVectorOfParts(n.type, [&](uint64_t) {
-        const OpId mask = splat(longInteger(0xffffffff), *part);
-        return arithmetic(Opcode::Mul, arithmetic(Opcode::And, vectorPart(a, n.type, 0), mask),
-                          arithmetic(Opcode::And, vectorPart(b, n.type, 0), mask));
+        return product(vectorPart(a, n.type, 0), vectorPart(b, n.type, 0),
+                       [&](uint64_t c) { return splat(longInteger(c), *part); });
       });
     return makeVector(n.type, [&](uint64_t i) {
-      auto low_half = [&](OpId v) {
-        return arithmetic(Opcode::And, vectorElement(v, n.type, i), longInteger(0xffffffff));
-      };
-      return arithmetic(Opcode::Mul, low_half(a), low_half(b));
+      return product(vectorElement(a, n.type, i), vectorElement(b, n.type, i),
+                     [&](uint64_t c) { return longInteger(c); });
     });
   }
   case Builtin::__builtin_ia32_pmulhw128:

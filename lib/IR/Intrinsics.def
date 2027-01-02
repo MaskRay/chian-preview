@@ -6,7 +6,7 @@
 #ifndef MATH
 #define MATH(Name, LLVMName, Function) INTRINSIC(Name, LLVMName)
 #endif
-// X86_PACKED(Name, LLVMName, Commutes), X86_REGISTERS(Name, LLVMName), X86_IMMEDIATE(Name, LLVMName, Inst, Opcode),
+// X86_PACKED(Name, LLVMName, Commutes), X86_REGISTERS(Name, LLVMName), X86_VECTOR(Name, LLVMName, Inst, Opcode),
 // X86_SCALAR(Name, LLVMName, Opcode): see below.
 #ifndef X86_PACKED
 #define X86_PACKED(Name, LLVMName, Commutes) INTRINSIC(Name, LLVMName)
@@ -14,8 +14,8 @@
 #ifndef X86_REGISTERS
 #define X86_REGISTERS(Name, LLVMName) INTRINSIC(Name, LLVMName)
 #endif
-#ifndef X86_IMMEDIATE
-#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode) INTRINSIC(Name, LLVMName)
+#ifndef X86_VECTOR
+#define X86_VECTOR(Name, LLVMName, Inst, Opcode) INTRINSIC(Name, LLVMName)
 #endif
 #ifndef X86_SCALAR
 #define X86_SCALAR(Name, LLVMName, Opcode) INTRINSIC(Name, LLVMName)
@@ -115,10 +115,25 @@ X86_REGISTERS(PSRLD, x86_sse2_psrl_d)
 X86_REGISTERS(PSRLQ, x86_sse2_psrl_q)
 X86_REGISTERS(PSRAW, x86_sse2_psra_w)
 X86_REGISTERS(PSRAD, x86_sse2_psra_d)
-// With an immediate as the third operand; `Inst` is the row of X86Insts.def and `Opcode` the MOpcode.
-X86_IMMEDIATE(CmpSS, x86_sse_cmp_ss, CMPSS, CMPSSrri_Int)
-X86_IMMEDIATE(CmpSD, x86_sse2_cmp_sd, CMPSD, CMPSDrri_Int)
-X86_IMMEDIATE(PCLMULQDQ, x86_pclmulqdq, PCLMULQDQ, PCLMULQDQrri)
+// Of any other shape: `Inst` is the row of X86Insts.def and `Opcode` the MOpcode. The operands are vectors, a third
+// one of which is in xmm0, and then a constant, which is the immediate.
+X86_VECTOR(CmpSS, x86_sse_cmp_ss, CMPSS, CMPSSrri_Int)
+X86_VECTOR(CmpSD, x86_sse2_cmp_sd, CMPSD, CMPSDrri_Int)
+X86_VECTOR(PCLMULQDQ, x86_pclmulqdq, PCLMULQDQ, PCLMULQDQrri)
+// SSE4.1.
+X86_PACKED(PACKUSDW, x86_sse41_packusdw, false)
+X86_VECTOR(PHMINPOSUW, x86_sse41_phminposuw, PHMINPOSUW, PHMINPOSUWrr)
+X86_VECTOR(DPPS, x86_sse41_dpps, DPPS, DPPSrri)
+X86_VECTOR(DPPD, x86_sse41_dppd, DPPD, DPPDrri)
+X86_VECTOR(MPSADBW, x86_sse41_mpsadbw, MPSADBW, MPSADBWrri)
+X86_VECTOR(INSERTPS, x86_sse41_insertps, INSERTPS, INSERTPSrri)
+X86_VECTOR(ROUNDSS, x86_sse41_round_ss, ROUNDSS, ROUNDSSri_Int)
+X86_VECTOR(ROUNDSD, x86_sse41_round_sd, ROUNDSD, ROUNDSDri_Int)
+X86_VECTOR(ROUNDPS, x86_sse41_round_ps, ROUNDPS, ROUNDPSri)
+X86_VECTOR(ROUNDPD, x86_sse41_round_pd, ROUNDPD, ROUNDPDri)
+X86_VECTOR(PBLENDVB, x86_sse41_pblendvb, PBLENDVB, PBLENDVBrr0)
+X86_VECTOR(BLENDVPS, x86_sse41_blendvps, BLENDVPS, BLENDVPSrr0)
+X86_VECTOR(BLENDVPD, x86_sse41_blendvpd, BLENDVPD, BLENDVPDrr0)
 // On general registers: the first operand is also the result, and `Opcode` is the MOpcode. CRC32 of the second
 // operand, of 1, 2, 4 or 8 bytes, into the first.
 X86_SCALAR(CRC32B, x86_sse42_crc32_32_8, CRC32r32r8)
@@ -166,5 +181,5 @@ MATH(FPow, pow, "pow")
 #undef MATH
 #undef X86_PACKED
 #undef X86_REGISTERS
-#undef X86_IMMEDIATE
+#undef X86_VECTOR
 #undef X86_SCALAR

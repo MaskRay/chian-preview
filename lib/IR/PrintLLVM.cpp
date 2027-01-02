@@ -324,7 +324,7 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
 #define INTRINSIC(Name, LLVMName)
 #define X86_PACKED(Name, LLVMName, Commutes) case Intrinsic::Name:
 #define X86_REGISTERS(Name, LLVMName) case Intrinsic::Name:
-#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode) case Intrinsic::Name:
+#define X86_VECTOR(Name, LLVMName, Inst, Opcode) case Intrinsic::Name:
 #define X86_SCALAR(Name, LLVMName, Opcode) case Intrinsic::Name:
 #include "IR/Intrinsics.def"
   case Intrinsic::ReturnAddress:
@@ -607,6 +607,7 @@ void Printer::printFunction(const Definition &d, const Func &f) {
   };
   name_features(x86_sse3, "+sse3");
   name_features(x86_ssse3, "+ssse3");
+  name_features(x86_sse41, "+sse4.1");
   name_features(x86_crc32, "+crc32");
   name_features(x86_pclmul, "+pclmul");
   if (!features.empty())

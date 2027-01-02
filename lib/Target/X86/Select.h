@@ -143,6 +143,8 @@ private:
   bool isMask(OpId v, unsigned width, unsigned depth = 6);
   MOperand vectorOperand(OpId v, bool &is_mem);
   void selectPacked(OpId op, MOpcode opc, OpId l, OpId r);
+  // The operands are vectors, a third one of which goes to xmm0, and then a constant, which is the immediate.
+  void selectVectorInstruction(OpId op, MOpcode opc, std::span<const OpId> args);
   bool selectVector(OpId op);
   void selectVectorBinary(OpId op);
   void selectVectorCompare(OpId op, MReg to);

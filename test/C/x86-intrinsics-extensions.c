@@ -3,9 +3,10 @@
 // RUN: clang -w %s -o %t.ref && %t.ref > %t.expected
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && %t.O0 | diff %t.expected -
 // RUN: lamvil -w -fno-clang -verify -O2 %s -o %t.O2 && %t.O2 | diff %t.expected -
-// RUN: lamvil -w -fno-clang -verify -O2 -mssse3 -mcrc32 -mpclmul %s -o %t.m && %t.m | diff %t.expected -
+// RUN: lamvil -w -fno-clang -verify -O2 -msse4.1 -mcrc32 -mpclmul %s -o %t.m && %t.m | diff %t.expected -
 #include <nmmintrin.h>
 #include <pmmintrin.h>
+#include <smmintrin.h>
 #include <stdio.h>
 #include <tmmintrin.h>
 #include <wmmintrin.h>
@@ -74,6 +75,37 @@ static __attribute__((target("pclmul"), noinline)) void products(__m128i a, cons
   SHOW(_mm_clmulepi64_si128(a, a, 0xff)); SHOW(_mm_clmulepi64_si128(a, *b, -1));
 }
 
+#define SSE41 __attribute__((target("sse4.1")))
+
+static SSE41 void selections(__m128i a, __m128i b, __m128i m) {
+  const __m128 x = _mm_castsi128_ps(a), y = _mm_castsi128_ps(b);
+  const __m128d u = _mm_castsi128_pd(a), v = _mm_castsi128_pd(b);
+  SHOW(_mm_blend_epi16(a, b, 0x00)); SHOW(_mm_blend_epi16(a, b, 0x5a)); SHOW(_mm_blend_epi16(a, b, 0xff));
+  SHOW(_mm_blend_ps(x, y, 0x0)); SHOW(_mm_blend_ps(x, y, 0x6)); SHOW(_mm_blend_ps(x, y, 0xf));
+  SHOW(_mm_blend_pd(u, v, 1)); SHOW(_mm_blend_pd(u, v, 2));
+  SHOW(_mm_blendv_epi8(a, b, m)); SHOW(_mm_blendv_ps(x, y, _mm_castsi128_ps(m)));
+  SHOW(_mm_blendv_pd(u, v, _mm_castsi128_pd(m)));
+  SHOW(_mm_packus_epi32(a, b)); SHOW(_mm_mul_epi32(a, b)); SHOW(_mm_mullo_epi32(a, b));
+  SHOW(_mm_minpos_epu16(a)); SHOW(_mm_mpsadbw_epu8(a, b, 0)); SHOW(_mm_mpsadbw_epu8(a, b, 5));
+  SHOW(_mm_testz_si128(a, b)); SHOW(_mm_testc_si128(a, b)); SHOW(_mm_testnzc_si128(a, b));
+  SHOW(_mm_testz_si128(a, _mm_xor_si128(a, a))); SHOW(_mm_testc_si128(a, a)); SHOW(_mm_testnzc_si128(a, m));
+  SHOW(_mm_test_all_ones(a)); SHOW(_mm_max_epi8(a, b)); SHOW(_mm_min_epu32(a, b)); SHOW(_mm_cmpeq_epi64(a, b));
+  SHOW(_mm_cvtepi8_epi32(a)); SHOW(_mm_cvtepu16_epi64(b)); SHOW(_mm_extract_epi8(a, 13));
+  SHOW(_mm_insert_epi32(a, 7, 2));
+}
+
+static SSE41 __attribute__((noinline)) void folded41(const __m128i *a, const __m128i *b) {
+  SHOW(_mm_packus_epi32(*a, *b)); SHOW(_mm_blendv_epi8(*a, *b, *a));
+}
+
+static SSE41 void rounding(__m128 a, __m128 b, __m128d c, __m128d d) {
+  SHOW(_mm_round_ps(a, 0)); SHOW(_mm_round_ps(a, 1)); SHOW(_mm_round_ps(a, 2)); SHOW(_mm_round_ps(a, 3));
+  SHOW(_mm_round_ps(a, 12)); SHOW(_mm_floor_pd(c)); SHOW(_mm_ceil_pd(c)); SHOW(_mm_round_pd(c, 8));
+  SHOW(_mm_round_ss(a, b, 1)); SHOW(_mm_round_sd(c, d, 2)); SHOW(_mm_floor_ss(a, b));
+  SHOW(_mm_dp_ps(a, b, 0xf1)); SHOW(_mm_dp_ps(a, b, 0x7f)); SHOW(_mm_dp_pd(c, d, 0x31));
+  SHOW(_mm_insert_ps(a, b, 0x00)); SHOW(_mm_insert_ps(a, b, 0x9a)); SHOW(_mm_extract_ps(a, 2));
+}
+
 // Values at the limits of saturation, then random ones.
 static unsigned long long next(void) {
   static const unsigned long long limits[] = {0x8000800080008000ull, 0x7fff7fff7fff7fffull, 0xffffffffffffffffull,
@@ -95,8 +127,15 @@ int main(void) {
     integers(a, b);
     folded(&a, &b, f, d);
     products(a, &b);
+    selections(a, b, _mm_set_epi64x(next(), next()));
+    selections(a, a, b);
+    folded41(&a, &b);
   }
   floats(f[0], f[1], d[0], d[1], bytes);
+  static __m128 r[2] = {{-2.5f, -0.5f, 0.5f, 2.5f}, {1e30f, -1.25f, 3, -0.0f}};
+  static __m128d q[2] = {{-2.5, 1.5}, {3.25, -1e300}};
+  rounding(r[0], r[1], q[0], q[1]);
+  rounding(r[1], r[0], q[1], q[0]);
   static unsigned long long words[16];
   for (int i = 0; i != 16; ++i)
     words[i] = next();

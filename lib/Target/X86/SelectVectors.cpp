@@ -101,6 +101,24 @@ MOperand X86InstructionSelector::vectorOperand(OpId v, bool &is_mem) {
   return is_mem ? mem(loadMem(v)) : use(reg(v));
 }
 
+void X86InstructionSelector::selectVectorInstruction(OpId op, MOpcode opc, std::span<const OpId> args) {
+  MOperand operands[4] = {definition(result(op))};
+  size_t n = 1;
+  std::optional<MReg> third;
+  for (size_t i = 0; i != args.size(); ++i) {
+    if (m.types[(*f)[args[i]].type].kind != TypeKind::Vector)
+      operands[n++] = imm(f->constBits(args[i]));
+    else if (i < 2)
+      operands[n++] = use(reg(args[i]));
+    else
+      third = reg(args[i]);
+  }
+  // The instruction reads it from xmm0.
+  if (third)
+    emit(MOpcode::COPY, {definition(XMM0), use(*third)});
+  emit(opc, std::span(operands, n));
+}
+
 // `opc` of two registers, or of a register and memory if that is possible.
 void X86InstructionSelector::selectPacked(OpId op, MOpcode opc, OpId l, OpId r) {
   bool is_mem;

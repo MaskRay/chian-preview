@@ -1,4 +1,4 @@
-// What -msse3, -mssse3, -mcrc32 and the attribute target allow.
+// What -m options for extensions and the attribute target allow.
 // RUN: lamvil -fno-clang -O2 -S %s -o - | FileCheck %s
 // RUN: lamvil -fno-clang -O2 -emit-llvm -S %s -o - | FileCheck %s --check-prefix=LLVM
 // RUN: not lamvil -fno-clang -c -DCALL %s -o %t.o 2>&1 | FileCheck %s --check-prefix=CALL
@@ -7,11 +7,15 @@
 // RUN: lamvil -mssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSSE3
 // RUN: lamvil -mssse3 -mno-ssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSE3
 // RUN: lamvil -msse3 -mno-sse3 -dM -E -xc %s | FileCheck %s --check-prefix=NONE
+// RUN: lamvil -msse4.1 -dM -E -xc %s | FileCheck %s --check-prefix=SSE41
+// RUN: lamvil -msse4.1 -mno-sse4 -dM -E -xc %s | FileCheck %s --check-prefix=SSSE3
 // RUN: lamvil -mcrc32 -mpclmul -mno-ssse3 -dM -E -xc %s | FileCheck %s --check-prefix=CRC
 #include <tmmintrin.h>
 
 // SSSE3-DAG: #define __SSE3__ 1
 // SSSE3-DAG: #define __SSSE3__ 1
+// SSE41-DAG: #define __SSE4_1__ 1
+// SSE41-DAG: #define __SSSE3__ 1
 // SSE3-NOT: __SSSE3__
 // SSE3: #define __SSE3__ 1
 // SSE3-NOT: __SSSE3__
@@ -58,7 +62,7 @@ void guarded(int has, int n, __m128i *out, __m128i a, __m128i b) {
 // sse4.2 includes CRC32.
 // CHECK-LABEL: checksum:
 // CHECK: crc32
-// LLVM: define {{.*}}@checksum({{.*}}) uwtable "target-features"="+sse3,+ssse3,+crc32"
+// LLVM: define {{.*}}@checksum({{.*}}) uwtable "target-features"="+sse3,+ssse3,+sse4.1,+crc32"
 __attribute__((target("sse4.2"))) unsigned checksum(unsigned c, unsigned x) { return __builtin_ia32_crc32si(c, x); }
 
 #ifdef CALL

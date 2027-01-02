@@ -15,7 +15,7 @@ opcodes = re.findall(r'@\s*(\+?)\s*(\w+)\s*@', opcodes)
 records = json.load(open(sys.argv[1]))
 
 REG64 = {'A': 'RAX', 'B': 'RBX', 'C': 'RCX', 'D': 'RDX'}
-FIXED = {'EFLAGS': ('EFLAGS', 0), 'RSI': ('RSI', 0), 'RDI': ('RDI', 0)}
+FIXED = {'EFLAGS': ('EFLAGS', 0), 'RSI': ('RSI', 0), 'RDI': ('RDI', 0), 'XMM0': ('XMM0', 0)}
 for letter, reg in REG64.items():
     FIXED[f'{letter}L'], FIXED[f'{letter}X'] = (reg, 'sub_8bit'), (reg, 'sub_16bit')
     FIXED[f'E{letter}X'], FIXED[f'R{letter}X'] = (reg, 'sub_32bit'), (reg, 0)

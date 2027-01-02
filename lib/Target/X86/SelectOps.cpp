@@ -1931,10 +1931,9 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
 #define X86_REGISTERS(Name, LLVMName)                                                                                  \
   case Intrinsic::Name:                                                                                                \
     return emit(MOpcode::Name##rr, {definition(result(op)), use(reg(args[0])), use(reg(args[1]))});
-#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode)                                                                    \
+#define X86_VECTOR(Name, LLVMName, Inst, Opcode)                                                                       \
   case Intrinsic::Name:                                                                                                \
-    return emit(MOpcode::Opcode,                                                                                       \
-                {definition(result(op)), use(reg(args[0])), use(reg(args[1])), imm(f->constBits(args[2]))});
+    return selectVectorInstruction(op, MOpcode::Opcode, args);
 #define X86_SCALAR(Name, LLVMName, Opcode)                                                                             \
   case Intrinsic::Name:                                                                                                \
     return emit(MOpcode::Opcode, {definition(result(op)), use(reg(args[0])), use(reg(args[1]))});

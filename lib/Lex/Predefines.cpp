@@ -773,6 +773,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__SSE3__ 1");
   if ((o.x86_features & x86_ssse3) == x86_ssse3)
     define("__SSSE3__ 1");
+  if ((o.x86_features & x86_sse41) == x86_sse41)
+    define("__SSE4_1__ 1");
   if (o.x86_features & x86_crc32)
     define("__CRC32__ 1");
   if (o.x86_features & x86_pclmul)
