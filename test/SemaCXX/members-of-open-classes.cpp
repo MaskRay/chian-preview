@@ -98,3 +98,17 @@ template <class T> struct Qualified {
   int T::*e, C::*f;
   friend void N::f();
 };
+
+// A pack can become any number of parameters.
+namespace packs_in_members {
+template <class... U> struct Pack {
+  int f(int, long) { return 1; } // expected-note 0+{{}}
+  int f(U...) { return 2; } // expected-error {{multiple overloads of 'f' instantiate to the same signature 'int (int, long)'}}
+};
+template <class T, class... U> struct Rest {
+  Rest(T); // expected-note 0+{{}}
+  Rest(T, const U &...); // expected-error {{multiple overloads of 'Rest' instantiate to the same signature 'void (int)'}}
+};
+int different = sizeof(Pack<int, int>) + sizeof(Pack<>) + sizeof(Rest<int, int>);
+int same = sizeof(Pack<int, long>) + sizeof(Rest<int>); // expected-note 2{{in instantiation of}}
+} // namespace packs_in_members

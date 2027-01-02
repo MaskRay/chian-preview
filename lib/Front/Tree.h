@@ -1136,11 +1136,13 @@ inline bool declaresVariable(const Symbol &s) {
   const DeclTree *of = patternOf(s);
   return s.kind == SymbolKind::Variable || (of && of->kind == DeclTreeKind::Variable);
 }
-// Whether the numbers of parameters allow the same type. They differ for f() and f(void), and a declaration by a
-// typedef ("F f;") has no parameters.
+// Whether the numbers of parameters allow the same type. They differ for f() and f(void), a declaration by a typedef
+// ("F f;") has no parameters, and a pack can become any number of them.
 inline bool mayHaveSameParams(const FunctionTree &a, const FunctionTree &b) {
-  return a.params.size() == b.params.size() || a.params.size() + b.params.size() == 1 || a.type->function->named ||
-         b.type->function->named;
+  const auto is_open = [](const FunctionTree &t) {
+    return t.type->function->named || std::ranges::any_of(t.params, [](const ParamTree *p) { return p->is_pack; });
+  };
+  return a.params.size() == b.params.size() || a.params.size() + b.params.size() == 1 || is_open(a) || is_open(b);
 }
 
 struct UsingTree : DeclTree {
