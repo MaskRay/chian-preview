@@ -14,13 +14,13 @@ Mach-O object files that it writes link with those of GCC and Clang and use the 
 
 lamvil is a research project. It compiles CTMark, SQLite, Lua, and hundreds of source files of LLVM.
 
-- **Languages**: C and C++20, including concepts, constant evaluation and exceptions. Modules, coroutines, `_BitInt` and
-  `_Float16` are not supported.
+- **Languages**: C99 to C23 and C++11 to C++26, including concepts, constant evaluation, exceptions and coroutines.
+  C++20 modules, `_Float16` and `_BitInt` of more than 128 bits are not supported.
 - **arm64 macOS**: `lamvil++ -fno-clang --target=arm64-apple-macosx15 -isysroot SDK -c a.cpp` on Linux writes a Mach-O
   file for Apple's linker and libc++. lamvil compiled this way also runs on macOS; its CMake build there is not tested.
-  `-g` has no effect there, and inline assembly is not supported.
-- **Options** are those of Clang: `-O0`, `-O1`, `-O2`, `-g` (line tables only), `-fPIC`, `-ffunction-sections`, and so on.
-  For x86-64, `-S` writes Intel syntax.
+  `-S` is not supported for this target.
+- **Options** are those of Clang: `-O0`, `-O1`, `-O2`, `-g` (DWARF 5, or 4 with `-gdwarf-4`), `-fPIC`,
+  `-march=x86-64-v2`, and so on. For x86-64, `-S` writes Intel syntax.
 - **Fallback**: a file that lamvil cannot compile goes to clang. `-fno-clang` makes that an error, and `-stats` reports
   it. Linking also goes through clang.
 
@@ -81,7 +81,7 @@ source -> Lex -> Front -> HIR -> Lower -> IR -> Passes -> Target -> Object
 | `lib/IR`, `lib/Passes` | SSA IR and its optimizations |
 | `lib/CodeGen`, `lib/Target` | Direct code generation for `-O0` and `-O1`; instruction selection for `-O2` |
 | `lib/Machine` | Scheduling, register allocation and layout for `-O2` |
-| `lib/Object` | Object files, unwind tables, line tables |
+| `lib/Object` | Object files, unwind tables, debug information |
 | `driver` | The commands `lamvil` and `lamvil++` |
 | `bridge` | `lamvil-bridge`, the only part that uses LLVM |
 
