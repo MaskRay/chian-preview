@@ -165,6 +165,50 @@ static std::vector<unsigned> packsOf(const TemplateArg &pattern, TemplateParams 
   return packs;
 }
 
+// Appends the packs of `params` that the argument names outside of expansions, also where nothing is deduced from it.
+static void findNamedPacks(const TemplateArg &a, TemplateParams params, std::vector<unsigned> &out) {
+  if (a.is_expansion)
+    return;
+  auto add_text = [&](const Identifier &text) {
+    if (const auto *const e = static_cast<const EncodedText *>(text.tag))
+      for (size_t i = 0; i != e->parts.size(); ++i)
+        // sizeof...(T) is no expansion of T.
+        if (!i || e->parts[i - 1].text != "sZ")
+          findNamedPacks(e->parts[i].arg, params, out);
+  };
+  if (a.kind == TemplateArg::Tokens && !a.param) {
+    add_text(*a.text);
+  } else if (a.kind == TemplateArg::Type) {
+    const QualType t = a.type;
+    if (!t->is_dependent || t->kind == TypeKind::PackExpansion)
+      return;
+    if (t->kind == TypeKind::DependentTokens)
+      add_text(*t->name);
+    if (t->kind == TypeKind::TemplateParam && t->is_variadic && t->count < params.size())
+      out.push_back(uint32_t(t->count));
+    if (t.element())
+      findNamedPacks(TemplateArg::ofType(t.element()), params, out);
+    for (const QualType p : t->params)
+      findNamedPacks(TemplateArg::ofType(p), params, out);
+    for (const TemplateArg &e : t->args)
+      findNamedPacks(e, params, out);
+  } else if (a.kind == TemplateArg::Pack) {
+    for (const TemplateArg &e : a.elements())
+      findNamedPacks(e, params, out);
+  } else {
+    findParamPacks(a, params, out);
+  }
+}
+
+size_t Deducer::knownLength(QualType pattern, bool is_explicit) const {
+  std::vector<unsigned> packs;
+  findNamedPacks(TemplateArg::ofType(pattern), params, packs);
+  size_t n = 0;
+  for (const unsigned i : packs)
+    n = std::max(n, is_explicit ? slots[i].num_explicit : slots[i].pack.size());
+  return n;
+}
+
 bool Deducer::matchExpansion(const TemplateArg &pattern, size_t count, const std::function<bool(size_t)> &fn,
                              bool has_open_end) {
   const std::vector<unsigned> packs = packsOf(pattern, params);
@@ -321,8 +365,15 @@ bool Deducer::matchTypes(std::span<const QualType> p, std::span<const QualType> 
   };
   for (size_t i = 0; i != p.size(); ++i) {
     if (p[i]->kind == TypeKind::PackExpansion) {
-      if (i + 1 != p.size())
-        return true;
+      if (i + 1 != p.size()) {
+        const size_t n = knownLength(p[i].element(), /*is_explicit=*/true);
+        if (!n)
+          return true;
+        if (n > a.size() - num_done)
+          return false;
+        num_done += n;
+        continue;
+      }
       // The const of "const T..." is not part of the function type, but still in that of the pack.
       const bool has_open_end = is_ordering && num_done != a.size() && a.back()->kind == TypeKind::PackExpansion;
       return matchExpansion(
@@ -697,8 +748,7 @@ bool Deducer::matchCall(const Function &f, std::span<const NodeId> args) {
     if (i + 1 != types.size()) {
       // Such a pack only has the elements that are written or come from earlier arguments:
       // template <class... T> void f(tuple<T...>, T..., int);
-      const std::vector<unsigned> packs = packsOf(TemplateArg::ofType(p), params);
-      num_done += packs.empty() ? 0 : slots[packs[0]].pack.size();
+      num_done += knownLength(p.element());
       continue;
     }
     const size_t count = args.size() - std::min(num_done, args.size());
@@ -869,17 +919,22 @@ Fn *Deductions::fromType(const Cx &cx, Tmpl &t, std::span<const TemplateArg> exp
       !d.addExplicitArgs(explicit_args))
     return nullptr;
   // With all arguments given nothing is deduced: "const T &" with "const int" for T is "const int &".
-  const bool is_complete = explicit_args.size() >= t.params.size() && !(t.params.size() && t.params.back().is_pack);
+  const bool is_complete =
+      explicit_args.size() >= t.params.size() && std::ranges::none_of(t.params, &TemplateParam::is_pack);
   // The same holds for a parameter that only names given arguments.
   auto is_given = [&](QualType x) { return !explicit_args.empty() && x->is_dependent && !d.hasDeducible(x); };
   if (!is_complete) {
     SmallVector<QualType> p, a(type->params.begin(), type->params.end());
     for (size_t i = 0; i != own->params.size(); ++i) {
-      if (own->params[i]->kind == TypeKind::PackExpansion) {
-        p.append(own->params.begin() + i, own->params.end());
-        break;
+      const bool is_expansion = own->params[i]->kind == TypeKind::PackExpansion;
+      if (is_expansion && i + 1 != own->params.size()) {
+        const size_t n = d.knownLength(own->params[i].element(), /*is_explicit=*/true);
+        if (p.size() + n > a.size())
+          return nullptr;
+        a.erase(a.begin() + p.size(), a.begin() + p.size() + n);
+        continue;
       }
-      if (p.size() < a.size() && is_given(own->params[i]))
+      if (!is_expansion && p.size() < a.size() && is_given(own->params[i]))
         a.erase(a.begin() + p.size());
       else
         p.push_back(own->params[i]);

@@ -51,6 +51,8 @@ public:
   // The parameters of the function and the arguments of a call.
   bool matchOperand(QualType p, NodeId e);
   bool matchCall(const Function &f, std::span<const NodeId> args);
+  // Returns the number of elements that the packs in the pattern of an expansion have so far, or that are written.
+  size_t knownLength(QualType pattern, bool is_explicit = false) const;
   // Each element of the pack is known.
   bool isComplete(size_t param) const;
   // Whether something can be deduced from the type that was not given.
