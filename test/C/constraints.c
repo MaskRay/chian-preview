@@ -174,3 +174,9 @@ void labels(int i) {
 
 int cpu_name(void) { return __builtin_cpu_is("cyrix"); } // expected-error {{invalid cpu name for builtin}}
 int cpu_variable(const char *p) { return __builtin_cpu_supports(p); } // expected-error {{expression is not a string literal}}
+
+// The old value of a bit-field is not known when its type is compared with that of the elements.
+typedef int V __attribute__((vector_size(16)));
+void add_vector(V v) {
+  bits.u40 += v; // expected-error {{type}}
+}

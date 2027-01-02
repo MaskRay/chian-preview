@@ -994,7 +994,8 @@ bool Interpreter::scalarByRules(NodeId id, ConstantValue &out) {
         out = frame->opaques[i].second;
         return true;
       }
-    if (!n.extra)
+    // The old value of a bit-field has its width in `extra`.
+    if (!n.extra || !n.type->isPointer())
       return fail(n.loc, "a value that is not known");
     out = foreignAddress(n.type);
     frame->opaques.push_back({id, out});
