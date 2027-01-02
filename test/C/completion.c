@@ -22,6 +22,9 @@ struct Item list[] = {{.weight = 1, .size = 2}};
 // RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):11 %s | FileCheck %s --check-prefix=NAME --match-full-lines
 // NAME: COMPLETION: green : enumerator
 int i = gr;
+// RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=TAG --match-full-lines
+// TAG: COMPLETION: Color : enum COMPLETION: Item : struct
+struct Item item;
 
 // RUN: not lamvil -fno-clang -code-completion-at=%s:900:1 %s 2>&1 | FileCheck %s --check-prefix=NOWHERE
 // NOWHERE: no place '{{.*}}:900:1' in

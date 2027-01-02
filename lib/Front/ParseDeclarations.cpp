@@ -2094,6 +2094,7 @@ TypeTree *Parser::parseClass(Specifiers &s, bool is_type_only, const char *place
   if (at(Tok::Identifier) || at(Tok::ColonColon)) {
     word = t;
     if (at(Tok::Identifier) && (!lang.isCXX() || (!peek().is(Tok::ColonColon) && !peek().is(Tok::Less)))) {
+      completeIfAtCursor(Wanted::Tags);
       name = t->ident;
       next();
     } else if (const char *other =
@@ -2966,6 +2967,7 @@ TypeTree *Parser::parseEnum(Specifiers &s, bool is_type_only, const char *place_
   if (at(Tok::Identifier) || at(Tok::ColonColon)) {
     word = t;
     if (at(Tok::Identifier) && !peek().is(Tok::ColonColon) && !peek().is(Tok::Less)) {
+      completeIfAtCursor(Wanted::Tags);
       name = t->ident;
       next();
     } else {

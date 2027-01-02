@@ -1603,6 +1603,7 @@ ExprTree *Parser::parseLambda() {
       return fail(t, "'this' cannot be captured by reference");
     if (!at(Tok::Identifier))
       return expected("variable name or 'this' in lambda capture list");
+    completeIfAtCursor(Wanted::Locals);
     const Token *const word = t;
     next();
     const bool has_init = at(Tok::Equal) || at(Tok::LParen) || at(Tok::LBrace);

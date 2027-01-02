@@ -411,6 +411,28 @@ struct Owner {
 };
 #endif
 
+// Behind a dependent type, and where only some names can be.
+template <class T> struct Holder {
+  using held = T;
+  static int shared;
+};
+namespace lib_alias = lib;
+template <class T> void wanted_names(int my_first) {
+  int my_second;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | xargs | FileCheck %s --check-prefix=DEPENDENT_SCOPE --match-full-lines
+// DEPENDENT_SCOPE: COMPLETION: Holder : struct COMPLETION: held : type-alias COMPLETION: shared : int shared
+  Holder<T>::shared = 1;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):13 %s | xargs | FileCheck %s --check-prefix=CAPTURE --match-full-lines
+// CAPTURE: COMPLETION: l : auto l COMPLETION: my_first : int my_first COMPLETION: my_second : int my_second
+  auto l = [my_first] {};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):19 %s | xargs | FileCheck %s --check-prefix=NAMESPACES --match-full-lines
+// NAMESPACES: COMPLETION: lib : namespace COMPLETION: lib_alias : namespace COMPLETION: shapes : namespace COMPLETION: std : namespace
+  using namespace lib;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):11 %s | xargs | FileCheck %s --check-prefix=TAG --match-full-lines
+// TAG: COMPLETION: Item : struct
+  struct It *tag;
+}
+
 // Groups that are left out.
 void left_out(Pair pair) {
 #if 1

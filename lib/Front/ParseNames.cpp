@@ -368,7 +368,7 @@ NameTree *Parser::parseName(NameUse use) {
   const Token *const first = t;
   if (!lang.isCXX() && at(Tok::Identifier)) {
     if (t == u.cursor && !u.has_completed && use != NameUse::Declarator) [[unlikely]]
-      completeName(nullptr);
+      completeName(Wanted::All);
     next();
     NameTree *n = make<NameTree>(first);
     n->id = first->ident, n->from = scope, n->order = u.num_orders;
@@ -465,8 +465,13 @@ NameTree *Parser::readName(NameUse use) {
       return n;
     }
     const Token *const word = t;
-    if (t == u.cursor && !u.has_completed && (is_qualified || use != NameUse::Declarator)) [[unlikely]]
-      completeName(is_qualified ? &r : nullptr);
+    if (t == u.cursor && !u.has_completed && (is_qualified || use != NameUse::Declarator)) [[unlikely]] {
+      const Wanted wanted = use == NameUse::Namespace ? Wanted::Namespaces : Wanted::All;
+      TypeTree *type = outer_type;
+      if (!type && outer && outer->id)
+        type = typeTree(TypeTreeKind::Name, first), type->name = outer, type->mask = outer->mask;
+      is_qualified ? completeIn(r, type, wanted) : completeName(wanted);
+    }
     n->id = t->ident;
     n->extent.at = rel(t);
     next();

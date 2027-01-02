@@ -40,9 +40,10 @@ class Candidates {
   };
   std::vector<Entry> entries;
 
+  bool isWanted(const Unit &u, const Entry &e) const;
+
 public:
-  // For a designator.
-  bool only_fields = false;
+  Wanted wanted = Wanted::All;
   // Of the next scope. A name hides those with a larger one.
   uint32_t level = 0;
 
@@ -302,9 +303,28 @@ static hir::Completion describe(const Unit &u, const Symbol &symbol) {
   return c;
 }
 
+bool Candidates::isWanted(const Unit &u, const Entry &e) const {
+  using enum hir::Declaration::Kind;
+  const hir::Declaration::Kind kind = e.symbol ? describe(u, *e.symbol).kind : e.kind;
+  switch (wanted) {
+  case Wanted::All:
+    return true;
+  case Wanted::Fields:
+    return kind == Field;
+  case Wanted::Locals:
+    return (kind == Variable || kind == Parameter) && e.symbol && e.symbol->is_local;
+  case Wanted::Tags:
+    return kind == Struct || kind == Class || kind == Union || kind == Enum || kind == Namespace;
+  case Wanted::Namespaces:
+    return kind == Namespace || kind == NamespaceAlias;
+  }
+}
+
 // `from`: the scope of the cursor. `is_member`: the levels are those of bases.
 std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, bool is_member,
                                               const std::function<QualType(Symbol &)> &deduced) {
+  if (wanted != Wanted::All)
+    std::erase_if(entries, [&](const Entry &e) { return !isWanted(u, e); });
   std::ranges::stable_sort(entries, [](const Entry &a, const Entry &b) {
     const int order = a.name == b.name ? 0 : a.name->name.compare(b.name->name);
     return order ? order < 0 : a.level != b.level ? a.level < b.level : !a.symbol < !b.symbol;
@@ -326,8 +346,9 @@ std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, 
           t && (t->kind == DeclTreeKind::Binding || (ValueTree::isKind(t->kind) && isDeduced(*as<ValueTree>(t)->type))))
         if (const QualType type = deduced(const_cast<Symbol &>(*e.symbol)))
           c.text = hir::printDeclaration(type, std::string(e.name->name), u.options.lang.isCXX());
-      if (only_fields && c.kind != hir::Declaration::Field)
-        continue;
+      // C: the name of `struct A` is "struct A".
+      if (wanted == Wanted::Tags && c.name->name.starts_with("struct "))
+        c.name = &u.identifiers.get(c.name->name.substr(7));
       c.is_inherited = is_member && e.level;
       if (e.symbol && e.symbol->access != Access::Public) {
         // Any class is taken for one that inherits a protected member.
@@ -401,7 +422,7 @@ const ClassTree *Parser::likelyClassOf(const Constructed &c) {
 // S{.
 void Parser::completeDesignator(const Constructed &whole) {
   Candidates found;
-  found.only_fields = true;
+  found.wanted = Wanted::Fields;
   if (const ClassTree *const c = likelyClassOf(whole); c && c->inner)
     found.add(*c->inner);
   complete(found, /*is_member=*/true);
@@ -665,44 +686,52 @@ void Parser::completeMember(const ExprTree &object, bool is_arrow) {
   complete(found, /*is_member=*/true);
 }
 
-// `r`: what is in front of "::", or null for a name without that.
-void Parser::completeName(const ScopeRef *r) {
+void Parser::addClass(const ClassTree &c, Class *instance, Candidates &found) {
+  Scratch scratch;
+  Errors errors(u);
+  Cx cx;
+  cx.state = &scratch.state, cx.errors = &errors;
+  References guess(u);
+  if (!instance && !c.is_templated)
+    instance = u.lookup.classOfTree(cx, c);
+  if (instance)
+    addMembers(*instance, found);
+  else
+    addLikelyMembers(guess, c.definition ? *c.definition : c, found);
+}
+
+// A::name. `type`: A, if it is a type.
+void Parser::completeIn(const ScopeRef &r, const TypeTree *type, Wanted wanted) {
+  Candidates found;
+  found.wanted = wanted;
+  std::vector<const Scope *> visited;
+  if (r.kind == ScopeRef::Namespace)
+    addNamespace(*r.space, found, visited);
+  else if (r.kind == ScopeRef::Instance)
+    addMembers(*r.cls, found);
+  else if (r.kind == ScopeRef::Enum && r.enumeration->definition && r.enumeration->definition->inner)
+    found.add(*r.enumeration->definition->inner);
+  else if (const ClassTree *const c = r.tree ? r.tree : type ? References(u).likelyClassOf(*type) : nullptr)
+    addClass(*c, nullptr, found);
+  complete(found, r.kind != ScopeRef::Namespace);
+}
+
+// A name without "::" in front of it.
+void Parser::completeName(Wanted wanted) {
   createSymbolsOfParams();
   Candidates found;
+  found.wanted = wanted;
   std::vector<const Scope *> visited;
-  References guess(u);
-  auto add_class = [&](const ClassTree &c, Class *instance) {
-    Scratch scratch;
-    Errors errors(u);
-    Cx cx;
-    cx.state = &scratch.state, cx.errors = &errors;
-    if (!instance && !c.is_templated)
-      instance = u.lookup.classOfTree(cx, c);
-    if (instance)
-      addMembers(*instance, found);
-    else
-      addLikelyMembers(guess, c.definition ? *c.definition : c, found);
-  };
-  if (r) {
-    if (r->kind == ScopeRef::Namespace)
-      addNamespace(*r->space, found, visited);
-    else if (r->kind == ScopeRef::Instance)
-      addMembers(*r->cls, found);
-    else if (r->kind == ScopeRef::Enum && r->enumeration->definition && r->enumeration->definition->inner)
-      found.add(*r->enumeration->definition->inner);
-    else if (r->tree)
-      add_class(*r->tree, nullptr);
-    return complete(found, r->kind != ScopeRef::Namespace);
-  }
   for (const Scope *s = scope; s; s = s->parent) {
     const Scope &in = s->real() ? *s->real() : *s;
     if (in.kind == Scope::Class && in.owner)
-      add_class(*as<ClassTree>(in.owner), s->instance());
+      addClass(*as<ClassTree>(in.owner), s->instance(), found);
     else
       addNamespace(in, found, visited);
     ++found.level;
   }
-  found.addMacros(u.identifiers);
+  if (wanted == Wanted::All)
+    found.addMacros(u.identifiers);
   complete(found, /*is_member=*/false);
 }
 

@@ -37,6 +37,10 @@ struct ParserState : ParserPlace {
   const std::vector<TemplateList> *pending_lists = nullptr;
 };
 
+// What can be at a cursor: fields behind a '.' in a list, local variables in a capture, tags behind "struct" and
+// "enum", namespaces behind "using namespace".
+enum class Wanted : uint8_t { All, Fields, Locals, Tags, Namespaces };
+
 // Reads the tokens once and binds each name to the declarations that it sees. It asks the analysis only for what a
 // class that depends on nothing has as members, and whether two declarations are of one function.
 class Parser : ParserState {
@@ -338,7 +342,13 @@ private:
   void addMembers(Class &c, class Candidates &found);
   void complete(class Candidates &found, bool is_member);
   void completeMember(const ExprTree &object, bool is_arrow);
-  void completeName(const ScopeRef *r);
+  void completeName(Wanted wanted);
+  void completeIfAtCursor(Wanted wanted) {
+    if (t == u.cursor && !u.has_completed) [[unlikely]]
+      completeName(wanted);
+  }
+  void completeIn(const ScopeRef &r, const TypeTree *type, Wanted wanted);
+  void addClass(const ClassTree &c, Class *instance, Candidates &found);
   void completeCall();
   const ClassTree *likelyClassOf(const Constructed &c);
   void completeInitialized(const ClassTree &c, std::span<const MemberInitTree> inits);
