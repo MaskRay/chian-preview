@@ -5,60 +5,62 @@
 #include <algorithm>
 
 namespace lamvil::front {
-// Adds the names that the scope declares, also in declarations that wait.
-static void addNames(const Scope &s, std::vector<const Identifier *> &names) {
-  for (const Symbol *newest : s.table)
-    for (const Symbol *symbol = newest; symbol; symbol = symbol->prev)
-      if (!symbol->is_hidden) {
-        names.push_back(symbol->name);
-        break;
-      }
-  if (s.waiting)
-    for (const auto &link : s.waiting->outline.links)
-      names.push_back(link.name);
-}
+// Constructors, conversion functions and the like have names of their own.
+static bool isWritten(const Identifier &id) { return !id.name.starts_with('{') && id.name != "operator type"; }
 
-// With those of inline namespaces and using-directives.
-static void addNamespace(const Scope &s, std::vector<const Identifier *> &names, std::vector<const Scope *> &visited) {
-  if (std::ranges::find(visited, &s) != visited.end())
-    return;
-  visited.push_back(&s);
-  addNames(s, names);
-  for (const Nominated &n : s.nominated())
-    addNamespace(*n.scope, names, visited);
-}
-
-void Parser::addMembers(Class &c, std::vector<const Identifier *> &names) {
-  u.decls.complete(c);
-  if (const ClassTree *const t = c.tree ? c.tree->definition : nullptr; t && t->inner)
-    addNames(*t->inner, names);
-  for (const hir::BaseClass &b : c.bases)
-    addMembers(as<Class>(*b.record), names);
-}
-
-// Those of a class that depends on parameters, and of its bases as far as they can be guessed.
-static void addLikelyMembers(References &guess, const ClassTree &c, std::vector<const Identifier *> &names) {
-  // template <class... T> struct S : S<T>... {}
-  std::vector<const ClassTree *> classes{&c};
-  for (size_t i = 0; i != classes.size(); ++i) {
-    if (classes[i]->inner)
-      addNames(*classes[i]->inner, names);
-    for (const BaseTree &b : classes[i]->bases)
-      if (const ClassTree *const base = guess.likelyClassOf(b); base && !contains(classes, base))
-        classes.push_back(base);
+// Of a name that the entry gives to its declaration.
+static hir::Declaration::Kind kindOf(const OutlineEntry &e, const Identifier *name) {
+  using enum hir::Declaration::Kind;
+  switch (e.shape) {
+  case OutlineEntry::Class:
+    return Class;
+  case OutlineEntry::Enum:
+    return name == e.name ? Enum : Enumerator;
+  case OutlineEntry::Typedef:
+  case OutlineEntry::Alias:
+    return TypeAlias;
+  case OutlineEntry::Function:
+    return Function;
+  case OutlineEntry::UsingName:
+    return Using;
+  default:
+    return Variable;
   }
 }
 
-void Parser::complete(std::vector<const Identifier *> &names) {
-  // Constructors, conversion functions and the like have names in braces.
-  std::erase_if(names, [](const Identifier *id) { return !id || id->name.starts_with('{'); });
-  std::ranges::sort(names, {}, &Identifier::name);
-  const auto rest = std::ranges::unique(names);
-  names.erase(rest.begin(), rest.end());
-  u.client.complete(names);
-  u.has_completed = true;
-  completeCall();
-}
+// What scopes declare, also in declarations that wait.
+class Candidates {
+  struct Entry {
+    const Identifier *name;
+    // Null if it waits.
+    const Symbol *symbol;
+    hir::Declaration::Kind kind;
+    uint32_t level;
+  };
+  std::vector<Entry> entries;
+
+public:
+  // Of the next scope. A name hides those with a larger one.
+  uint32_t level = 0;
+
+  // Members are read for what they are declared as, of which there are few compared with a namespace.
+  void add(const Scope &s) {
+    if (s.waiting && s.kind == Scope::Class)
+      for (const Outline::Link &link : s.waiting->outline.links)
+        s.find(link.name);
+    for (const Symbol *newest : s.table)
+      for (const Symbol *symbol = newest; symbol; symbol = symbol->prev)
+        if (!symbol->is_hidden && symbol->name && isWritten(*symbol->name))
+          entries.push_back({symbol->name, symbol, {}, level});
+    if (s.waiting)
+      for (const Outline::Link &link : s.waiting->outline.links)
+        // "int A::f() {}" has the name A.
+        if (const OutlineEntry &e = s.waiting->outline.entries[link.entry];
+            isWritten(*link.name) && e.shape != OutlineEntry::MemberDefinition)
+          entries.push_back({link.name, nullptr, kindOf(e, link.name), level});
+  }
+  std::vector<hir::Completion> list(const Unit &u, const Scope *from, bool is_member);
+};
 
 static std::string textOf(const Unit &u, uint32_t base, const Extent &extent) {
   std::string s;
@@ -70,26 +72,60 @@ static std::string textOf(const Unit &u, uint32_t base, const Extent &extent) {
   return s;
 }
 
-// As it is written, with a space behind a name, if it is a name or a builtin type with any * and &. Otherwise "".
-static std::string textOf(const Unit &u, uint32_t base, const TypeTree &type) {
-  const char *mark = type.kind == TypeTreeKind::Pointer           ? "*"
-                     : type.kind == TypeTreeKind::LValueReference ? "&"
-                     : type.kind == TypeTreeKind::RValueReference ? "&&"
-                                                                  : nullptr;
-  if (mark) {
-    const std::string element = textOf(u, base, *type.element);
-    return element.empty() ? "" : element + mark;
+// The parameters as they are written.
+static std::string textOf(const Unit &u, uint32_t base, std::span<ParamTree *const> params, bool is_variadic) {
+  std::string s;
+  for (const ParamTree *p : params)
+    s += (s.empty() ? "" : ", ") + textOf(u, base, p->extent);
+  return "(" + s + (!is_variadic ? ")" : s.empty() ? "...)" : ", ...)");
+}
+
+// The declaration of `name`, with names of types as they are written: "const size_type *name", "int (*name)(char c)".
+// "" if it has something else, e.g. decltype.
+static std::string declarationOf(const Unit &u, uint32_t base, const TypeTree &type, std::string name) {
+  auto of_element = [&] { return declarationOf(u, base, *type.element, std::move(name)); };
+  switch (type.kind) {
+  case TypeTreeKind::Pointer:
+  case TypeTreeKind::LValueReference:
+  case TypeTreeKind::RValueReference:
+    name.insert(0, type.kind == TypeTreeKind::Pointer ? "*" : type.kind == TypeTreeKind::LValueReference ? "&" : "&&");
+    if (type.element->kind == TypeTreeKind::Array || type.element->kind == TypeTreeKind::Function)
+      name = "(" + name + ")";
+    return of_element();
+  case TypeTreeKind::Array:
+    name += "[" + (type.value ? textOf(u, base, type.value->extent) : "") + "]";
+    return of_element();
+  case TypeTreeKind::Function:
+    name += textOf(u, base, type.function->params, type.function->is_variadic);
+    return of_element();
+  case TypeTreeKind::Qualified: {
+    if (type.quals != QualType::Const)
+      return "";
+    if (type.element->kind == TypeTreeKind::Pointer)
+      return name.insert(0, "const "), of_element();
+    const std::string s = of_element();
+    return s.empty() ? "" : "const " + s;
   }
-  if (type.kind == TypeTreeKind::Qualified && type.quals == QualType::Const) {
-    const std::string element = textOf(u, base, *type.element);
-    return element.empty() ? "" : element.back() == ' ' ? "const " + element : element + "const ";
+  case TypeTreeKind::Name:
+  case TypeTreeKind::Builtin:
+  case TypeTreeKind::Tag:
+  case TypeTreeKind::Auto: {
+    std::string s = type.quals & QualType::Const ? "const " : "";
+    if (type.kind == TypeTreeKind::Name)
+      s += textOf(u, base, type.extent);
+    else if (type.kind == TypeTreeKind::Auto)
+      s += type.builtin == TypeKind::DecltypeAuto ? "decltype(auto)" : "auto";
+    else if (type.kind == TypeTreeKind::Builtin && type.builtin != TypeKind::BitInt)
+      s += hir::print(u.types.get(type.builtin), u.options.lang.isCXX());
+    else if (type.kind == TypeTreeKind::Tag && type.decl->name)
+      s += type.decl->name->name;
+    else
+      return "";
+    return s + " " + name;
   }
-  const bool is_builtin = type.kind == TypeTreeKind::Builtin && type.builtin != TypeKind::BitInt;
-  if (type.kind != TypeTreeKind::Name && !is_builtin)
+  default:
     return "";
-  return std::string(type.quals & QualType::Const ? "const " : "") +
-         (is_builtin ? hir::print(u.types.get(type.builtin), u.options.lang.isCXX()) : textOf(u, base, type.extent)) +
-         " ";
+  }
 }
 
 // "int f(int a, char b = 'x')", as the first declaration of the function has it, without specifiers. `tree` is null for
@@ -111,17 +147,144 @@ static hir::Signature describe(const Unit &u, const Function *f, const FunctionT
     s.params.push_back({first, uint32_t(s.text.size())});
   }
   s.text += !is_variadic ? ")" : n ? ", ...)" : "...)";
+  if ((type ? type->method_quals : tree->type ? tree->type->function->quals : 0) & QualType::Const)
+    s.text += " const";
   if (is_constructor)
     return s;
   const TypeTree *const result = tree && tree->type ? tree->type->element : nullptr;
-  const std::string written = result ? textOf(u, tree->base, *result) : "";
-  const std::string whole = written.empty() && type ? hir::printDeclaration(type.element(), s.text, is_cxx)
-                                                    : (written.empty() ? "auto " : written) + s.text;
+  std::string whole = result ? declarationOf(u, tree->base, *result, s.text) : "";
+  if (whole.empty())
+    whole = type ? hir::printDeclaration(type.element(), s.text, is_cxx) : "auto " + s.text;
   const size_t at = whole.find(s.text);
   for (auto &[first, last] : s.params)
     first += at, last += at;
   s.text = whole;
   return s;
+}
+
+static hir::Completion describe(const Unit &u, const Symbol &symbol) {
+  using enum hir::Declaration::Kind;
+  const Symbol &s = *targetOf(const_cast<Symbol *>(&symbol));
+  const DeclTree *const t = patternOf(s);
+  const bool is_member = s.scope && s.scope->kind == Scope::Class;
+  const std::string name(symbol.name->name);
+  hir::Completion c{symbol.name, Variable, "", false, false};
+  switch (t ? t->kind : DeclTreeKind::Using) {
+  case DeclTreeKind::Function: {
+    const auto &f = *as<FunctionTree>(t);
+    const auto *const entity = s.entity && s.entity->kind == DeclKind::Function ? as<Fn>(s.entity) : nullptr;
+    c.kind = f.function_kind == FunctionKind::Destructor ? Destructor
+             : !is_member                                ? Function
+             : f.isStaticMember()                        ? StaticMethod
+                                                         : Method;
+    c.text = describe(u, entity, &f, entity ? entity->type : QualType(), name, false).text;
+    break;
+  }
+  case DeclTreeKind::Variable:
+  case DeclTreeKind::Param:
+  case DeclTreeKind::Field:
+    c.kind = t->kind == DeclTreeKind::Param   ? Parameter
+             : t->kind == DeclTreeKind::Field ? Field
+             : is_member                      ? StaticMember
+                                              : Variable;
+    c.text = declarationOf(u, t->base, *as<ValueTree>(t)->type, name);
+    break;
+  case DeclTreeKind::Class:
+    c.kind = as<ClassTree>(t)->key == Tok::Union ? Union : as<ClassTree>(t)->key == Tok::Class ? Class : Struct;
+    break;
+  case DeclTreeKind::Enum:
+    c.kind = Enum;
+    break;
+  case DeclTreeKind::Typedef:
+    c.kind = TypeAlias;
+    break;
+  default:
+    // Without a tree, e.g. what the compiler declares.
+    c.kind = s.kind == SymbolKind::Namespace       ? Namespace
+             : s.kind == SymbolKind::Class         ? Struct
+             : s.kind == SymbolKind::Typedef       ? TypeAlias
+             : s.kind == SymbolKind::Function      ? Function
+             : s.kind == SymbolKind::Enumerator    ? Enumerator
+             : s.kind == SymbolKind::TypeParam     ? TemplateTypeParameter
+             : s.kind == SymbolKind::ValueParam    ? NonTypeTemplateParameter
+             : s.kind == SymbolKind::TemplateParam ? TemplateTemplateParameter
+             : s.kind == SymbolKind::Template      ? Concept
+             : s.kind == SymbolKind::Using         ? Using
+                                                   : Variable;
+  }
+  return c;
+}
+
+// `from`: the scope of the cursor. `is_member`: the levels are those of bases.
+std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, bool is_member) {
+  std::ranges::stable_sort(entries, [](const Entry &a, const Entry &b) {
+    const int order = a.name == b.name ? 0 : a.name->name.compare(b.name->name);
+    return order ? order < 0 : a.level != b.level ? a.level < b.level : !a.symbol < !b.symbol;
+  });
+  std::vector<hir::Completion> out;
+  for (size_t i = 0, end; i != entries.size(); i = end) {
+    for (end = i + 1; end != entries.size() && entries[end].name == entries[i].name;)
+      ++end;
+    const size_t first = out.size();
+    for (size_t j = i; j != end && entries[j].level == entries[i].level; ++j) {
+      const Entry &e = entries[j];
+      if (j != i && !(e.symbol && declaresFunction(*targetOf(const_cast<Symbol *>(e.symbol)))))
+        continue;
+      hir::Completion c = e.symbol ? describe(u, *e.symbol) : hir::Completion{e.name, e.kind, "", false, false};
+      c.is_inherited = is_member && e.level;
+      if (e.symbol && e.symbol->access != Access::Public) {
+        // Any class is taken for one that inherits a protected member.
+        const Scope *s = from;
+        while (s && s != e.symbol->scope && !(s->kind == Scope::Class && e.symbol->access == Access::Protected))
+          s = s->parent;
+        c.is_hidden = !s;
+      }
+      out.push_back(std::move(c));
+    }
+    // The newest was first.
+    std::reverse(out.begin() + first, out.end());
+  }
+  return out;
+}
+
+// With those of inline namespaces and using-directives.
+static void addNamespace(const Scope &s, Candidates &found, std::vector<const Scope *> &visited) {
+  if (contains(visited, &s))
+    return;
+  visited.push_back(&s);
+  found.add(s);
+  for (const Nominated &n : s.nominated())
+    addNamespace(*n.scope, found, visited);
+}
+
+void Parser::addMembers(Class &c, Candidates &found) {
+  u.decls.complete(c);
+  if (const ClassTree *const t = c.tree ? c.tree->definition : nullptr; t && t->inner)
+    found.add(*t->inner);
+  ++found.level;
+  for (const hir::BaseClass &b : c.bases)
+    addMembers(as<Class>(*b.record), found);
+}
+
+// Those of a class that depends on parameters, and of its bases as far as they can be guessed.
+static void addLikelyMembers(References &guess, const ClassTree &c, Candidates &found) {
+  // template <class... T> struct S : S<T>... {}
+  std::vector<const ClassTree *> classes{&c};
+  for (size_t i = 0; i != classes.size(); ++i) {
+    if (classes[i]->inner)
+      found.add(*classes[i]->inner);
+    ++found.level;
+    for (const BaseTree &b : classes[i]->bases)
+      if (const ClassTree *const base = guess.likelyClassOf(b); base && !contains(classes, base))
+        classes.push_back(base);
+  }
+}
+
+// `is_member`: behind "." or "->", or the name of a class and "::".
+void Parser::complete(Candidates &found, bool is_member) {
+  u.client.complete(found.list(u, scope, is_member));
+  u.has_completed = true;
+  completeCall();
 }
 
 // What the analysis finds for the call. Empty if it cannot know the functions, e.g. if they depend on parameters.
@@ -236,25 +399,25 @@ void Parser::completeMember(const ExprTree &object, bool is_arrow) {
   QualType known = knownType(type);
   if (known && known->isReference())
     known = known.element();
-  std::vector<const Identifier *> names;
+  Candidates found;
   References guess(u);
   if (known && known->isRecord()) {
-    addMembers(as<Class>(*known->record), names);
+    addMembers(as<Class>(*known->record), found);
   } else if (object.kind == ExprKind::This) {
     const Scope *s = scope;
     while (s && !(s->kind == Scope::Class && !as<ClassTree>(s->owner)->is_lambda))
       s = s->parent;
     if (s)
-      addLikelyMembers(guess, *as<ClassTree>(s->owner), names);
+      addLikelyMembers(guess, *as<ClassTree>(s->owner), found);
   } else if (const ClassTree *const c = known ? nullptr : guess.likelyClassOf(object, is_arrow)) {
-    addLikelyMembers(guess, *c, names);
+    addLikelyMembers(guess, *c, found);
   }
-  complete(names);
+  complete(found, /*is_member=*/true);
 }
 
 // `r`: what is in front of "::", or null for a name without that.
 void Parser::completeName(const ScopeRef *r) {
-  std::vector<const Identifier *> names;
+  Candidates found;
   std::vector<const Scope *> visited;
   References guess(u);
   auto add_class = [&](const ClassTree &c, Class *instance) {
@@ -265,29 +428,30 @@ void Parser::completeName(const ScopeRef *r) {
     if (!instance && !c.is_templated)
       instance = u.lookup.classOfTree(cx, c);
     if (instance)
-      addMembers(*instance, names);
+      addMembers(*instance, found);
     else
-      addLikelyMembers(guess, c.definition ? *c.definition : c, names);
+      addLikelyMembers(guess, c.definition ? *c.definition : c, found);
   };
   if (r) {
     if (r->kind == ScopeRef::Namespace)
-      addNamespace(*r->space, names, visited);
+      addNamespace(*r->space, found, visited);
     else if (r->kind == ScopeRef::Instance)
-      addMembers(*r->cls, names);
+      addMembers(*r->cls, found);
     else if (r->kind == ScopeRef::Enum && r->enumeration->definition && r->enumeration->definition->inner)
-      addNames(*r->enumeration->definition->inner, names);
+      found.add(*r->enumeration->definition->inner);
     else if (r->tree)
       add_class(*r->tree, nullptr);
-    return complete(names);
+    return complete(found, r->kind != ScopeRef::Namespace);
   }
   for (const Scope *s = scope; s; s = s->parent) {
     const Scope &in = s->real() ? *s->real() : *s;
     if (in.kind == Scope::Class && in.owner)
       add_class(*as<ClassTree>(in.owner), s->instance());
     else
-      addNamespace(in, names, visited);
+      addNamespace(in, found, visited);
+    ++found.level;
   }
-  complete(names);
+  complete(found, /*is_member=*/false);
 }
 
 // for (auto &v : range) has no initializer: if the cursor is in the loop, v gets *range.begin(), or *range for an

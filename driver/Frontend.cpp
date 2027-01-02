@@ -935,6 +935,32 @@ static bool writeDependencies(const SourceManager &sources, const FrontendOption
   return f && (f == stdout || !fclose(f)) && ok;
 }
 
+// Of hir::Declaration::Kind, as clang's index names them.
+constexpr std::string_view kind_names[] = {"namespace",
+                                           "namespace-alias",
+                                           "struct",
+                                           "class",
+                                           "union",
+                                           "enum",
+                                           "enumerator",
+                                           "field",
+                                           "static-property",
+                                           "function",
+                                           "instance-method",
+                                           "static-method",
+                                           "constructor",
+                                           "destructor",
+                                           "conversion-func",
+                                           "variable",
+                                           "param",
+                                           "type-alias",
+                                           "concept",
+                                           "using",
+                                           "macro",
+                                           "template-type-param",
+                                           "non-type-template-param",
+                                           "template-template-param"};
+
 namespace {
 // The warnings, and then the lowering.
 class BodyClient final : public hir::Client {
@@ -976,10 +1002,12 @@ public:
     if (!omits(first))
       printf("%s: include to %s of %s\n", placeOf(first).c_str(), placeOf(last).c_str(), path.c_str());
   }
-  void complete(std::span<const Identifier *const> names) override {
-    for (const Identifier *id : names)
-      if (id->name.starts_with(completion_prefix))
-        printf("COMPLETION: %.*s\n", int(id->name.size()), id->name.data());
+  void complete(std::span<const hir::Completion> candidates) override {
+    for (const hir::Completion &c : candidates)
+      if (c.name->name.starts_with(completion_prefix))
+        printf("COMPLETION: %.*s : %s%s%s\n", int(c.name->name.size()), c.name->name.data(),
+               c.text.empty() ? kind_names[c.kind].data() : c.text.c_str(), c.is_inherited ? " (inherited)" : "",
+               c.is_hidden ? " (hidden)" : "");
   }
   // The parameter of the argument at the cursor is in <>.
   void overloads(std::span<const hir::Signature> functions, uint32_t num_args) override {
@@ -997,34 +1025,9 @@ public:
   void declare(const hir::Declaration &d) override {
     if (omits(d.loc))
       return;
-    // The names of clang's index.
-    static constexpr std::string_view kinds[] = {"namespace",
-                                                 "namespace-alias",
-                                                 "struct",
-                                                 "class",
-                                                 "union",
-                                                 "enum",
-                                                 "enumerator",
-                                                 "field",
-                                                 "static-property",
-                                                 "function",
-                                                 "instance-method",
-                                                 "static-method",
-                                                 "constructor",
-                                                 "destructor",
-                                                 "conversion-func",
-                                                 "variable",
-                                                 "param",
-                                                 "type-alias",
-                                                 "concept",
-                                                 "using",
-                                                 "macro",
-                                                 "template-type-param",
-                                                 "non-type-template-param",
-                                                 "template-template-param"};
     static constexpr std::string_view storage[] = {"", " [extern]", " [static]", " [auto]", " [register]", ""};
     printf("%s: %s: %s%s%s", placeOf(d.loc).c_str(), d.name ? std::string(d.name->name).c_str() : "",
-           std::string(kinds[d.kind]).c_str(), d.is_definition ? " definition" : "",
+           std::string(kind_names[d.kind]).c_str(), d.is_definition ? " definition" : "",
            std::string(storage[size_t(d.storage)]).c_str());
     if (d.declared != d.loc)
       printf(" -> %s", placeOf(d.declared).c_str());
@@ -1095,7 +1098,7 @@ static void addWarnings(FrontendResult &result, std::vector<hir::Warning> warnin
   }
 }
 
-static constexpr std::string_view cursor_name = "__lamvil_cursor";
+constexpr std::string_view cursor_name = "__lamvil_cursor";
 
 // The text with `cursor_name` in place of the identifier at `at`, a FILE:LINE:COLUMN of `source`, or an empty one.
 // `prefix`: the part of the identifier in front of it.

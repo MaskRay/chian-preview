@@ -32,46 +32,46 @@ struct Pair {
 
 void member(lib::Box<Item> box) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):7 %s | xargs | FileCheck %s --check-prefix=MEMBER --match-full-lines
-// MEMBER: COMPLETION: Base COMPLETION: Box COMPLETION: get COMPLETION: in_base COMPLETION: value
+// MEMBER: COMPLETION: Base : struct (inherited) COMPLETION: Box : struct COMPLETION: get : T *get() COMPLETION: in_base : int in_base (inherited) COMPLETION: value : T value
   box.value = {};
 }
 
 void prefix(lib::Box<Item> box) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):10 %s | xargs | FileCheck %s --check-prefix=PREFIX --match-full-lines
-// PREFIX: COMPLETION: in_base
+// PREFIX: COMPLETION: in_base : int in_base (inherited)
   box.in_base = 1;
 }
 
 void arrow(lib::Pointer<Item> p) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):6 %s | xargs | FileCheck %s --check-prefix=ARROW --match-full-lines
-// ARROW: COMPLETION: Item COMPLETION: size COMPLETION: weight
+// ARROW: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
   p->size = 1;
 }
 
 void loop(lib::List<Pair> list) {
   for (auto &e : list)
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):7 %s | xargs | FileCheck %s --check-prefix=LOOP --match-full-lines
-// LOOP: COMPLETION: Pair COMPLETION: first COMPLETION: second
+// LOOP: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
     e.second = 1;
 }
 
 void array(Pair (&list)[3]) {
   for (auto &e : list)
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):7 %s | xargs | FileCheck %s --check-prefix=ARRAY --match-full-lines
-// ARRAY: COMPLETION: Pair COMPLETION: first COMPLETION: second
+// ARRAY: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
     e.second = 1;
 }
 
 void binding(lib::List<Pair> list) {
   for (auto &[item, n] : list)
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):10 %s | xargs | FileCheck %s --check-prefix=BINDING --match-full-lines
-// BINDING: COMPLETION: Item COMPLETION: size COMPLETION: weight
+// BINDING: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
     item.size = 1;
 }
 
 template <class T> void dependent(lib::Box<T> box) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):7 %s | xargs | FileCheck %s --check-prefix=DEPENDENT --match-full-lines
-// DEPENDENT: COMPLETION: Base COMPLETION: Box COMPLETION: get COMPLETION: in_base COMPLETION: value
+// DEPENDENT: COMPLETION: Base : struct (inherited) COMPLETION: Box : struct COMPLETION: get : T *get() COMPLETION: in_base : int in_base (inherited) COMPLETION: value : T value
   box.value = T();
 }
 
@@ -80,22 +80,22 @@ template <class T> struct Parent {
 };
 template <class T> struct Derived : Parent<T> {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):20 %s | xargs | FileCheck %s --check-prefix=THIS --match-full-lines
-// THIS: COMPLETION: Derived COMPLETION: Parent COMPLETION: f COMPLETION: from_parent COMPLETION: late
+// THIS: COMPLETION: Derived : struct COMPLETION: Parent : struct (inherited) COMPLETION: f : void f() COMPLETION: from_parent : T from_parent (inherited) COMPLETION: late : T late
   void f() { this->from_parent = 1; }
   T late;
 };
 
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | xargs | FileCheck %s --check-prefix=NAMESPACE --match-full-lines
-// NAMESPACE: COMPLETION: Base COMPLETION: Box COMPLETION: Color COMPLETION: List COMPLETION: Pointer COMPLETION: alpha COMPLETION: delta COMPLETION: v1
+// NAMESPACE: COMPLETION: Base : struct COMPLETION: Box : struct COMPLETION: Color : enum COMPLETION: List : struct COMPLETION: Pointer : struct COMPLETION: alpha : int alpha COMPLETION: delta : function COMPLETION: v1 : namespace
 int i = lib::alpha;
 
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):24 %s | xargs | FileCheck %s --check-prefix=ENUM --match-full-lines
-// ENUM: COMPLETION: Green COMPLETION: Red
+// ENUM: COMPLETION: Green : enumerator COMPLETION: Red : enumerator
 auto red = lib::Color::Red;
 
 void macro(Pair pair) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):19 %s | xargs | FileCheck %s --check-prefix=MACRO --match-full-lines
-// MACRO: COMPLETION: Pair COMPLETION: first COMPLETION: second
+// MACRO: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
   int i = ID(pair.second);
 }
 
@@ -103,7 +103,7 @@ int name(int parameter) {
   struct local_class {};
   int local_variable = parameter;
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):13 %s | xargs | FileCheck %s --check-prefix=NAME --match-full-lines
-// NAME: COMPLETION: local_class COMPLETION: local_variable
+// NAME: COMPLETION: local_class : struct COMPLETION: local_variable : int local_variable
   return local;
   int local_later;
 }
@@ -112,19 +112,44 @@ int name(int parameter) {
 #define DROP(x)
 void dropped(Pair pair) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):13 %s | xargs | FileCheck %s --check-prefix=DROPPED --match-full-lines
-// DROPPED: COMPLETION: Pair COMPLETION: first COMPLETION: second
+// DROPPED: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
   DROP(pair.second);
 }
 
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):45 %s | xargs | FileCheck %s --check-prefix=OFFSETOF --match-full-lines
-// OFFSETOF: COMPLETION: Item COMPLETION: size COMPLETION: weight
+// OFFSETOF: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
 int offset = __builtin_offsetof(Pair, first.size);
 
 void of_lambda() {
   auto local = [] { return Item(); };
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):11 %s | xargs | FileCheck %s --check-prefix=LAMBDA --match-full-lines
-// LAMBDA: COMPLETION: Item COMPLETION: size COMPLETION: weight
+// LAMBDA: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
   local().size;
+}
+
+// Functions have a line for each overload. What is not public is hidden outside of the class.
+class Origin {
+  int own;
+
+protected:
+  int shared;
+
+public:
+  void hide(char);
+};
+struct Kinds : Origin {
+  int (*callback)(int code, ...);
+  const char *const names[3], *volatile other;
+  static decltype(nullptr) null;
+  enum Level { low } level;
+  void hide(int depth = 1) const;
+  template <class T> T &hide(T &);
+  operator int() const;
+};
+void of_kinds(Kinds kinds) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):9 %s | xargs -d '\n' | FileCheck %s --check-prefix=KINDS --match-full-lines
+// KINDS: COMPLETION: Kinds : struct COMPLETION: Level : enum COMPLETION: Origin : class (inherited) COMPLETION: callback : int (*callback)(int code, ...) COMPLETION: hide : void hide(int depth = 1) const COMPLETION: hide : T &hide(T &) COMPLETION: level : Level level COMPLETION: low : enumerator COMPLETION: names : const char *const names[3] COMPLETION: null : static-property COMPLETION: other : field COMPLETION: own : int own (inherited) (hidden) COMPLETION: shared : int shared (inherited) (hidden)
+  kinds.size;
 }
 
 // In the arguments of a call, the functions that it can mean come behind the names. <> is the parameter for the cursor.
@@ -142,10 +167,10 @@ void draw(const Shape &shape, int depth);
 void draw(int);
 void of_calls(shapes::Shape shape, const shapes::Shape fixed, int (*pointer)(int, char)) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=MEMBERS --match-full-lines
-// MEMBERS: OVERLOAD: size_type area(<size_type scale>) OVERLOAD: void area(<char>)
+// MEMBERS: OVERLOAD: size_type area(<size_type scale>) const OVERLOAD: void area(<char>)
   shape.area(1);
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=CONST --match-full-lines
-// CONST: OVERLOAD: size_type area(<size_type scale>)
+// CONST: OVERLOAD: size_type area(<size_type scale>) const
   fixed.area(1);
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):24 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=TEMPLATE --match-full-lines
 // TEMPLATE: OVERLOAD: T &as(T &to, <const T &other = T()>)
@@ -179,13 +204,13 @@ template <class T> struct Wrapper {
 template <class T> void of_likely_calls(Wrapper<T> w, Item item) {
   auto scale = [](T value, int by) { return value * by; };
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):9 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIKELY --match-full-lines
-// LIKELY: OVERLOAD: const T *get(<unsigned index>)
+// LIKELY: OVERLOAD: const T *get(<unsigned index>) const
   w.get(1);
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):29 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIKELY_NEW --match-full-lines
 // LIKELY_NEW: OVERLOAD: Wrapper(T *first, <int count = 1>) OVERLOAD: Wrapper(const U &from, <T *first>, T *last)
   Wrapper<T> other(nullptr, 2);
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):12 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIKELY_LAMBDA --match-full-lines
-// LIKELY_LAMBDA: OVERLOAD: auto operator()(T value, <int by>)
+// LIKELY_LAMBDA: OVERLOAD: auto operator()(T value, <int by>) const
   scale(1, 2);
 }
 
@@ -202,7 +227,7 @@ struct Owner {
   Owner(Pair pair);
 };
 // RUN: lamvil++ -DINITIALIZER -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):37 %s | xargs | FileCheck %s --check-prefix=INITIALIZER --match-full-lines
-// INITIALIZER: COMPLETION: Pair COMPLETION: first COMPLETION: second
+// INITIALIZER: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
 Owner::Owner(Pair pair) : item(pair. {}
 #endif
 
@@ -210,12 +235,12 @@ Owner::Owner(Pair pair) : item(pair. {}
 #ifdef CONDITION
 void unfinished() {
 // RUN: lamvil++ -DCONDITION -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):23 %s | xargs | FileCheck %s --check-prefix=UNFINISHED --match-full-lines
-// UNFINISHED: COMPLETION: Pair COMPLETION: first COMPLETION: second
+// UNFINISHED: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
   if (Pair pair; pair.
 }
 #else
 void unfinished_call(Pair pair) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):21 %s | xargs | FileCheck %s --check-prefix=CALL --match-full-lines
-// CALL: COMPLETION: Item COMPLETION: size COMPLETION: weight
+// CALL: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
   ID(ID(pair).first.
 #endif

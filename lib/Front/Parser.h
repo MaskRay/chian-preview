@@ -320,8 +320,8 @@ private:
   // The reason was reported before.
   std::nullptr_t failSilently();
   // Completion.cpp
-  void addMembers(Class &c, std::vector<const Identifier *> &names);
-  void complete(std::vector<const Identifier *> &names);
+  void addMembers(Class &c, class Candidates &found);
+  void complete(class Candidates &found, bool is_member);
   void completeMember(const ExprTree &object, bool is_arrow);
   void completeName(const ScopeRef *r);
   void completeCall();

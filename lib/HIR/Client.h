@@ -142,6 +142,18 @@ struct Declaration {
   uint64_t id = 0;
 };
 
+// For an editor: what a name at the cursor can be, one for each function of an overload set.
+struct Completion {
+  const Identifier *name;
+  Declaration::Kind kind;
+  // As "int f(int a, char b = 'x')" or "Item *first". Empty for types, and if the declaration has not been read.
+  std::string text;
+  // A member of a base.
+  bool is_inherited;
+  // A member that is not public, seen from outside of its class.
+  bool is_hidden;
+};
+
 // For an editor: a function as "int f(int a, char b)".
 struct Signature {
   // Null for a pointer to a function, and for what is only likely in a template.
@@ -177,8 +189,8 @@ public:
   // out, from the directive in front to the one behind.
   virtual void include(SourceLoc, SourceLoc, const std::string &) {}
   virtual void skipped(SourceLoc, SourceLoc) {}
-  // With ParserOptions::cursor: the names that fit there, sorted.
-  virtual void complete(std::span<const Identifier *const>) {}
+  // With ParserOptions::cursor: what fits there, sorted by name.
+  virtual void complete(std::span<const Completion>) {}
   // If the cursor is in the arguments of a call, the functions that it can mean, and how many arguments are in front.
   virtual void overloads(std::span<const Signature>, uint32_t) {}
   // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
