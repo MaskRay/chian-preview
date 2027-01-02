@@ -702,6 +702,8 @@ struct Lookup : Part {
     // The last virtual base on the path to `owner`, or null.
     const Class *virtual_base = nullptr;
   };
+  // Whether `base` is a virtual base of `c`, also an indirect one.
+  static bool hasVirtualBase(const Record &c, const Record &base);
   // Finds the class that has a member of the name. The result has no owner if there is none or after an error.
   // `has_args`: template arguments follow the name, so instances of one template in several bases are not ambiguous but
   // name the template.

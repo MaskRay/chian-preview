@@ -537,7 +537,7 @@ void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Pl
       search(as<Class>(*b.record), id, is_type, found, b.is_virtual ? as<Class>(b.record) : virtual_base, skips_others);
 }
 
-static bool hasVirtualBase(const Record &c, const Class &base) {
+bool Lookup::hasVirtualBase(const Record &c, const Record &base) {
   return std::ranges::any_of(c.bases, [&](const BaseClass &b) {
     return (b.is_virtual && b.record == &base) || hasVirtualBase(*b.record, base);
   });
@@ -812,7 +812,7 @@ bool Lookup::find(const Cx &cx, const NameTree &n, Found &out, bool may_be_missi
                                      ? u.type_trees.of(cx, *n.type())
                                      : QualType();
              to && !to->is_dependent) {
-    u.overloading.findConversion(cx, *c, to, out, /*with_templates=*/true, /*deduces=*/false);
+    u.overloading.findConversion(cx, *c, to, out, /*deduces=*/false);
   } else if (c) {
     findMembers(cx, *c, n.id, out, loc);
     if (out.size() == before)

@@ -399,8 +399,13 @@ struct C : A, B {
 };
 struct D : C { operator char() const { return 3; } using C::operator long; };
 template <class T> struct E : T { int f() { return T::operator long() * 10 + this->T::operator int(); } };
+// The function of G hides that of its virtual base.
+struct G : virtual A { operator int() const { return 4; } };
+struct H : virtual A, G {};
+struct I : G, virtual A { int f() { return operator int(); } };
 void run() {
   D d;
+  printf("%d %d %d\n", H().operator int(), H().H::operator int(), I().f());
   printf("%d %d %d %d %d\n", d.f(), int(d.C::operator long()), int(d.operator long()), d.operator int(), E<D>().f());
 }
 }

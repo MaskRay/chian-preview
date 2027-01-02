@@ -638,37 +638,57 @@ bool Overloading::isHiddenConversion(Decl &d, std::span<Decl *const> members) {
          });
 }
 
-void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found,
-                                 bool with_templates, bool deduces) {
-  SmallVector<Decl *> own;
-  u.lookup.ownMembers(as<Class>(const_cast<Record &>(r)), u.lookup.id_conversion, own);
-  auto add = [&](Decl *d) {
-    // Null if its type has an error.
-    const Function *const f = d ? signatureOf(*d) : nullptr;
-    if (f && isSame(f->type.element(), to) && (!f->instance || u.deduction.satisfiesConstraints(*f)) &&
-        std::ranges::find(found, d) == found.end())
-      found.push_back(d);
+void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found, bool deduces) {
+  // The functions of a class. `virtual_base`: the last virtual base on the path to it, or null.
+  struct Members {
+    const Record *owner, *virtual_base;
+    SmallVector<Decl *> decls;
   };
-  const size_t num_found = found.size();
-  for (Decl *d : own) {
-    Decl *const target = targetOf(d);
-    if (target->kind == DeclKind::Template) {
-      if (with_templates && !deduces) {
-        if (std::ranges::find(found, d) == found.end())
-          found.push_back(d);
-      } else if (with_templates) {
-        Tmpl &t = u.templates.templateOf(*target);
-        Fn *const f = u.deduction.conversion(cx, t, NodeId::None, to);
-        // operator int(this const auto &): the call deduces the type of the object.
-        add(f || !t.function || !t.function->hasExplicitObject() ? f : target);
-      }
-    } else if (target->kind == DeclKind::Function && !isHiddenConversion(*d, own))
-      add(target);
+  SmallVector<Members> all;
+  auto members_of = [&](const Record &c, bool with_templates) {
+    SmallVector<Decl *> own, decls;
+    u.lookup.ownMembers(as<Class>(const_cast<Record &>(c)), u.lookup.id_conversion, own);
+    auto add = [&](Decl *d) {
+      // Null if its type has an error.
+      const Function *const f = d ? signatureOf(*d) : nullptr;
+      if (f && isSame(f->type.element(), to) && (!f->instance || u.deduction.satisfiesConstraints(*f)))
+        decls.push_back(d);
+    };
+    for (Decl *d : own) {
+      Decl *const target = targetOf(d);
+      if (target->kind == DeclKind::Template) {
+        if (with_templates && !deduces) {
+          decls.push_back(d);
+        } else if (with_templates) {
+          Tmpl &t = u.templates.templateOf(*target);
+          Fn *const f = u.deduction.conversion(cx, t, NodeId::None, to);
+          // operator int(this const auto &): the call deduces the type of the object.
+          add(f || !t.function || !t.function->hasExplicitObject() ? f : target);
+        }
+      } else if (target->kind == DeclKind::Function && !isHiddenConversion(*d, own))
+        add(target);
+    }
+    return decls;
+  };
+  auto visit = [&](auto &self, const Record &c, const Record *virtual_base, bool with_templates) -> void {
+    if (auto decls = members_of(c, with_templates || &c == &r); !decls.empty())
+      all.push_back({&c, virtual_base, std::move(decls)});
+    else
+      for (const BaseClass &b : c.bases)
+        self(self, *b.record, b.is_virtual ? b.record : virtual_base, with_templates);
+  };
+  visit(visit, r, nullptr, false);
+  if (all.empty())
+    visit(visit, r, nullptr, true);
+  for (const Members &m : all) {
+    // struct A { operator int(); }; struct B : virtual A { operator int(); }; struct C : virtual A, B {};
+    const bool is_hidden = m.virtual_base && std::ranges::any_of(all, [&](const Members &o) {
+                             return o.owner != m.owner && Lookup::hasVirtualBase(*o.owner, *m.virtual_base);
+                           });
+    for (Decl *d : m.decls)
+      if (!is_hidden && std::ranges::find(found, d) == found.end())
+        found.push_back(d);
   }
-  for (const bool takes_templates : {false, true})
-    if (found.size() == num_found && (with_templates || !takes_templates))
-      for (const BaseClass &b : r.bases)
-        findConversion(cx, *b.record, to, found, takes_templates, deduces);
 }
 
 Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values,
