@@ -2378,12 +2378,13 @@ bool Declarations::complete(EnumDecl &e) {
       if (n == Bad && !cx.errors->goOn())
         return fail(loc, "enumerator value for '" + name + "' is not an integer constant");
       if (n != Bad && !fixed)
-        type = cx.typeOf(n)->isEnum() || cx.typeOf(n)->isBool() ? u.types.intType() : cx.typeOf(n);
-    } else if (!fixed && value > INT32_MAX) {
+        type = cx.typeOf(n)->isEnum() ? cx.typeOf(n)->enumeration->underlying : cx.typeOf(n).unqualified();
+    } else if (!fixed && !type->is_dependent && __int128(wrap(value, type)) != value) {
       const bool is_unsigned = !isSigned(type);
-      type = u.types.get(value <= UINT32_MAX && is_unsigned ? TypeKind::UInt
-                         : value > INT64_MAX                ? TypeKind::ULong
-                                                            : TypeKind::Long);
+      type = u.types.get(value <= INT32_MAX                   ? TypeKind::Int
+                         : value <= UINT32_MAX && is_unsigned ? TypeKind::UInt
+                         : value > INT64_MAX                  ? TypeKind::ULong
+                                                              : TypeKind::Long);
     } else if (fixed && !fixed->is_dependent && __int128(wrap(value, fixed)) != value) {
       cx.fail(loc, "enumerator value " + std::to_string((long long)value) +
                        " is not representable in the underlying type '" + u.print(fixed) + "'");
