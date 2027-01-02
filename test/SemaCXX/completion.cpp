@@ -491,6 +491,17 @@ void binding_in_lambda() {
   auto sum = [&] { return my_weight + my_size; };
 }
 
+struct Unique {
+  Unique(const Unique &) = delete;
+  int owned;
+};
+void copy_of_unique(lib::List<Unique> &uniques) {
+  auto copy = *uniques.begin();
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=NO_COPY --match-full-lines
+// NO_COPY: COMPLETION: Unique : struct COMPLETION: owned : int owned
+  copy.owned = 1;
+}
+
 // The constructors of a class without a name.
 struct {
   Item item;

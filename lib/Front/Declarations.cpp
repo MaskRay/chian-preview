@@ -965,9 +965,28 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
       u.init.containsAuto(type) || u.init.isDeducedClass(type) || (type->isArray() && type->is_unbounded);
   if (is_param || (!is_deduced && !Classes::isTopConst(type)))
     return;
-  const NodeId value = t.init.empty() ? Bad : u.exprs.initializer(own, type, t.style, t.init, 0, t.type);
-  if (value == Bad && is_deduced)
+  Errors quiet(u);
+  Cx init = own;
+  if (u.cursor)
+    init.errors = &quiet;
+  const NodeId value = t.init.empty() ? Bad : u.exprs.initializer(init, type, t.style, t.init, 0, t.type);
+  // Completion: auto a = b; of a class that cannot be copied.
+  if (value == Bad && is_deduced && u.cursor && v->type->kind == TypeKind::Auto && t.init.size() == 1) {
+    const ExprTree *e = t.init[0];
+    if (e->kind == ExprKind::BracedList && e->list().size() == 1)
+      e = e->list()[0];
+    Errors again(u);
+    init.errors = &again;
+    if (const QualType of = u.exprs.typeOf(init, *e, /*as_decltype=*/false)) {
+      v->type = u.traits.decay(of).unqualified().with(v->type.quals());
+      return;
+    }
+  }
+  if (value == Bad && is_deduced) {
     slot = nullptr;
+    if (u.cursor)
+      own.errors->silence();
+  }
   if (value == Bad)
     return;
   v->type = type;
