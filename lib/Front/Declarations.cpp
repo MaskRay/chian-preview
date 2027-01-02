@@ -2528,6 +2528,7 @@ void Declarations::checkPattern(FunctionTree &t) {
     d = u.templates.typed(as<Tmpl>(*d)) ? as<Tmpl>(*d).function : nullptr;
   if (!d || d->kind != DeclKind::Function || !typed(as<Fn>(*d)) || as<Fn>(*d).checked != State::Unknown)
     return;
+  isNoexcept(as<Fn>(*d));
   checkBody(as<Fn>(*d), /*is_pattern=*/true);
 }
 
@@ -2573,6 +2574,7 @@ void Declarations::checkPattern(ClassTree &t) {
       cx.is_immediate = true;
       for (const ParamTree *p : as<FunctionTree>(m)->params)
         check_all(p->init);
+      isNoexcept(as<Fn>(*d));
     }
   }
 }

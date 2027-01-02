@@ -161,3 +161,18 @@ inline void S<int>::f() { undeclared(); } // expected-error {{use of undeclared 
 template <> struct S<char>::I { void f(); };
 inline void S<char>::I::f() { undeclared(); } // expected-error {{use of undeclared identifier 'undeclared'}}
 } // namespace members_of_instances
+
+// A noexcept-specifier that depends on no template parameter is checked without an instance.
+namespace noexcept_specifiers {
+int deleted() = delete; // expected-note 0+{{}}
+int variable; // expected-note 0+{{}}
+template <class> struct S {
+  void f() noexcept(noexcept(deleted())); // expected-error {{call to deleted function 'deleted'}}
+  void g() noexcept(variable); // expected-error {{noexcept specifier argument is not a constant expression}} expected-note 0+{{}}
+  void h() noexcept(later);
+  int *p() noexcept(noexcept(this->m));
+  static constexpr bool later = true;
+  int m;
+};
+template <class> void f() noexcept("") {} // expected-error {{conversion from 'const char[1]' to 'bool'}}
+} // namespace noexcept_specifiers
