@@ -852,32 +852,46 @@ void Lowering::addDefinition(uint32_t symbol) {
   m.definitions.push(d);
 }
 
-// Whether operand u.n of `u.user`, an address, is used for more than accesses.
-static bool captures(const Func &f, const ModuleInfo &m, UseRef u) {
+namespace {
+// What is done with an address, in the order of how little is known afterwards.
+enum class AddressUse { Read, Written, Captured };
+} // namespace
+
+// How `u.user` uses its operand u.n, an address.
+static AddressUse useOfAddress(const Func &f, const ModuleInfo &m, UseRef u) {
+  using enum AddressUse;
   const Op &def = f[u.user];
   switch (def.opc) {
   case Opcode::Load:
-    return false;
+    return def.flags & Volatile ? Written : Read;
   case Opcode::Store:
-    return u.n != 1;
+    return u.n == 1 ? Written : Captured;
   case Opcode::Call: {
-    Intrinsic k = m.calls[def.extra].kind;
-    return k != Intrinsic::Memset && k != Intrinsic::Memcpy && k != Intrinsic::Memmove;
+    const Intrinsic k = m.calls[def.extra].kind;
+    if (k == Intrinsic::Memset)
+      return Written;
+    return k != Intrinsic::Memcpy && k != Intrinsic::Memmove ? Captured
+           : u.n == 1 && !f.constBits(f.operand(u.user, 3))  ? Read
+                                                             : Written;
   }
-  case Opcode::GEP:
+  case Opcode::GEP: {
+    AddressUse use = u.n ? Captured : Read;
     for (UseRef v : f.uses(u.user))
-      if (captures(f, m, v))
-        return true;
-    return u.n != 0;
+      if (use != Captured)
+        use = std::max(use, useOfAddress(f, m, v));
+    return use;
+  }
   default:
     // Also a comparison: GVN replaces equal values.
-    return true;
+    return Captured;
   }
 }
 
-// The calls whose callee is a function of the file; whether functions are used in another way, and whether the address
-// of a variable goes anywhere.
+// The calls whose callee is a function of the file; whether functions are used in another way, whether the address of a
+// variable goes anywhere, and whether nothing writes to it.
 void Lowering::findUses() {
+  OwnedVec<bool> is_written;
+  is_written.assign(m.symbols.size(), false);
   auto keep = [&](uint32_t symbol) {
     if (m.symbols[symbol].function != ~0u)
       m.functions[m.symbols[symbol].function].is_discardable = false;
@@ -902,10 +916,24 @@ void Lowering::findUses() {
           keep(v.extra);
         else if (const uint32_t function = m.symbols[v.extra].function; function != ~0u && i + 1 != operands.size())
           f.addImportedArgument(function);
-        if (SymbolInfo &symbol = m.symbols[v.extra]; symbol.is_uncaptured)
-          symbol.is_uncaptured = !captures(f, m, {op, i});
+        if (SymbolInfo &symbol = m.symbols[v.extra]; symbol.is_uncaptured) {
+          const AddressUse use = useOfAddress(f, m, {op, i});
+          symbol.is_uncaptured = use != AddressUse::Captured;
+          is_written[v.extra] |= use == AddressUse::Written;
+        }
       }
     }
+  }
+  if (!options.opt_level)
+    return;
+  // Other means than the functions of the file can change what is in a section of its own, as in Linux.
+  for (Definition &d : m.definitions) {
+    SymbolInfo &s = m.symbols[d.symbol];
+    if (!s.is_uncaptured || is_written[d.symbol] || !d.section.empty() || s.tls != TLSModel::None)
+      continue;
+    const Global &g = globals[d.symbol];
+    s.is_constant = d.is_constant = true;
+    s.data = g.bytes, s.first_reloc = g.first_reloc, s.num_relocs = g.num_relocs;
   }
 }
 } // namespace lamvil::hir
