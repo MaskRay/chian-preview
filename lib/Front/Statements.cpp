@@ -2310,6 +2310,10 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
   if (((v.is_constexpr || t.specifiers->is_constinit || v.attrs.is_constinit) && !u.constants.checkConstant(cx, v)) ||
       !u.emission.checkThread(cx, v, *t.specifiers))
     return false;
+  // [expr.const]: std::is_constant_evaluated() is true in the initializer if it is constant.
+  if (v.is_local && !v.is_constexpr && value != NodeId::None && !type->is_dependent &&
+      u.constants.isUsableInConstants(v) && u.constants.foldInitializer(v))
+    value = v.init;
   if (v.is_local)
     out.push_back(declareNode(cx, &v, v.is_constexpr ? v.init : value, loc));
   else
