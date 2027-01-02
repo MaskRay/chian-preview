@@ -2,6 +2,7 @@
 #include "Front/Parser.h"
 #include "Front/References.h"
 #include "Front/Waiting.h"
+#include "Lex/Preprocessor.h"
 #include <algorithm>
 
 namespace lamvil::front {
@@ -32,7 +33,7 @@ static hir::Declaration::Kind kindOf(const OutlineEntry &e, const Identifier *na
 class Candidates {
   struct Entry {
     const Identifier *name;
-    // Null if it waits.
+    // Null if it waits, and for a macro.
     const Symbol *symbol;
     hir::Declaration::Kind kind;
     uint32_t level;
@@ -60,6 +61,13 @@ public:
         if (const OutlineEntry &e = s.waiting->outline.entries[link.entry];
             isWritten(*link.name) && e.shape != OutlineEntry::MemberDefinition)
           entries.push_back({link.name, nullptr, kindOf(e, link.name), level});
+  }
+  // Those at the end of the file.
+  void addMacros(const IdentifierTable &identifiers) {
+    identifiers.forEach([&](const Identifier &id) {
+      if (id.macro)
+        entries.push_back({&id, nullptr, hir::Declaration::Macro, level});
+    });
   }
   // `deduced`: the type of a local variable.
   std::vector<hir::Completion> list(const Unit &u, const Scope *from, bool is_member,
@@ -309,6 +317,9 @@ std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, 
       if (j != i && !(e.symbol && declaresFunction(*targetOf(const_cast<Symbol *>(e.symbol)))))
         continue;
       hir::Completion c = e.symbol ? describe(u, *e.symbol) : hir::Completion{e.name, e.kind, "", false, false};
+      // "assert(expr)"
+      if (const Macro *const m = c.kind == hir::Declaration::Macro ? e.name->macro : nullptr; m && m->is_function)
+        c.text = std::string(e.name->name) + std::string(m->text, std::find(m->text, m->text_end, ')')) + ")";
       if (const DeclTree *const t = e.symbol && e.symbol->is_local ? e.symbol->tree : nullptr;
           t && (t->kind == DeclTreeKind::Binding || (ValueTree::isKind(t->kind) && isDeduced(*as<ValueTree>(t)->type))))
         if (const QualType type = deduced(const_cast<Symbol &>(*e.symbol)))
@@ -658,6 +669,7 @@ void Parser::completeName(const ScopeRef *r) {
       addNamespace(in, found, visited);
     ++found.level;
   }
+  found.addMacros(u.identifiers);
   complete(found, /*is_member=*/false);
 }
 

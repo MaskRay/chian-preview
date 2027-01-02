@@ -356,14 +356,16 @@ void lists(Pair pair, Stack<Pair> stack) {
 // LIST_ELEMENT: OVERLOAD: Pair{Item first, <int second>}
   stack = {{{}, 2}, {{}, 3}};
 }
-// Deduced types of local variables.
+// Deduced types of local variables, and macros.
+#define my_constant 1
+#define my_macro(a, ...) a
 template <class T> void deduced_types(lib::List<Item> my_list, T t) {
   auto my_dependent = t;
   auto [my_size, my_weight] = Item();
   for (const auto &my_item : my_list) {
     auto **my_pointer = &pointer;
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=DEDUCED_TYPES --match-full-lines
-// DEDUCED_TYPES: COMPLETION: my_dependent : auto my_dependent COMPLETION: my_item : const Item &my_item COMPLETION: my_list : lib::List<Item> my_list COMPLETION: my_pointer : int **my_pointer COMPLETION: my_size : int my_size COMPLETION: my_weight : int my_weight
+// DEDUCED_TYPES: COMPLETION: my_constant : macro COMPLETION: my_dependent : auto my_dependent COMPLETION: my_item : const Item &my_item COMPLETION: my_list : lib::List<Item> my_list COMPLETION: my_macro : my_macro(a, ...) COMPLETION: my_pointer : int **my_pointer COMPLETION: my_size : int my_size COMPLETION: my_weight : int my_weight
     my_;
   }
 }
