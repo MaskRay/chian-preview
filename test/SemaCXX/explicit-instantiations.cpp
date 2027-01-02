@@ -166,3 +166,23 @@ template int A<long>::c;
 template int A<long>::a[3];
 #endif
 } // namespace types_of_static_members
+
+// The explicit instantiation of a member is valid if the member is defaulted in its class and deleted.
+namespace deleted_members {
+struct Plain {};
+template <class T> struct InClass {
+  T &r;
+  InClass() = default;
+  InClass &operator=(const InClass &) = default;
+  bool operator==(const InClass &) const = default;
+};
+template InClass<int>::InClass();
+template InClass<int> &InClass<int>::operator=(const InClass<int> &);
+template bool InClass<int>::operator==(const InClass<int> &) const;
+template <class T> struct Compared {
+  T m;
+  bool operator==(const Compared &) const = default;
+};
+template bool Compared<Plain>::operator==(const Compared<Plain> &) const;
+void assign(InClass<int> &a) { a = a; } // expected-error {{cannot be assigned because its copy assignment operator is implicitly deleted}}
+} // namespace deleted_members

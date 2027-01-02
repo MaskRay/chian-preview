@@ -2873,6 +2873,18 @@ bool Templates::instantiate(const Cx &outer, InstantiationTree &tree) {
                        "explicit instantiation declaration of '" + u.operators.nameOf(*f) + "' with internal linkage");
     if (!checkAgain(cx, f->instance, nameOf(u, *f), tree.is_extern, loc))
       return false;
+    // template <class T> struct S { T &r; S &operator=(const S &) = default; }; can be instantiated although it is
+    // deleted. The complete class tells.
+    if (f->parent && f->is_defaulted && !f->is_defaulted_later) {
+      if (!u.decls.complete(as<Class>(*f->parent)))
+        return false;
+      if (u.classes.isDefaultedComparison(*f)) {
+        u.classes.checkDefaultedComparison(cx, *f, f->loc);
+        if (cx.failed())
+          return false;
+        u.classes.comparesMembers(*f);
+      }
+    }
     if (!f->is_deleted)
       noteExplicitInstantiation(*f, tree.is_extern, visibilityIn(cx, *d));
     if (!f->is_deleted && !tree.is_extern)
