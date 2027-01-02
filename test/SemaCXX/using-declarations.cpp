@@ -314,3 +314,8 @@ namespace k { using m::f; static_assert(f<n::C>(n::C()) == 1); }
 using namespace k;
 static_assert(f<n::C>(n::C()) == 1);
 } // namespace template_found_by_arguments
+
+// The implicit ::operator new beside a declared one.
+void *operator new(decltype(sizeof(0)), B *p) { return p; }
+using ::operator new;
+namespace implicit_functions { using ::operator new; using ::operator delete; }

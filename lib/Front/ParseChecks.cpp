@@ -33,12 +33,13 @@ bool Parser::conflicts(Symbol &a, Symbol &b) {
   if (!declaresFunction(*x) || !declaresFunction(*y))
     return !isExternC(*x) || !isExternC(*y);
   // The members of a class hide those that it names.
-  if (b.scope->kind == Scope::Class || y->kind != SymbolKind::Function)
+  // The implicit ::operator new has no tree.
+  if (b.scope->kind == Scope::Class || y->kind != SymbolKind::Function || !y->tree)
     return false;
   // In a block it declares the function of the namespace.
   const Scope *const home = b.scope->kind == Scope::Block ? namespaceAround(b.scope) : nullptr;
   for (const Symbol *f = x; f; f = targetOf(f->prev)) {
-    if (f->kind != SymbolKind::Function || f->is_hidden || f == y || f->scope == home)
+    if (f->kind != SymbolKind::Function || !f->tree || f->is_hidden || f == y || f->scope == home)
       continue;
     const auto &g = *as<FunctionTree>(f->tree), &h = *as<FunctionTree>(y->tree);
     const Token &word = tokens[g.base + g.extent.at];
