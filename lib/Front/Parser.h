@@ -354,6 +354,7 @@ private:
   }
   void completeIn(const ScopeRef &r, const TypeTree *type, Wanted wanted);
   void addClass(const ClassTree &c, Class *instance, Candidates &found);
+  void addOverrides(Candidates &found);
   void completeCall();
   const ClassTree *likelyClassOf(const Constructed &c);
   void completeInitialized(const ClassTree &c, std::span<const MemberInitTree> inits);

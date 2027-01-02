@@ -537,6 +537,32 @@ template <class T> void pointers(T t) {
   address->times = 1;
 }
 
+// The virtual functions that a class can override, without those that it or a base closer to it has.
+struct Shown {
+  virtual ~Shown();
+  virtual void show(int times, Item *item);
+  virtual int measure() const = 0;
+  virtual void visit(int *);
+  virtual void visit(char *);
+  virtual void finish() final;
+  void stay();
+};
+struct Closer : Shown {
+  void show(int n, Item *what) override;
+};
+template <class T> struct Taker {
+  virtual void take(T value);
+};
+struct Overrider : Closer, Taker<Item> {
+  void visit(char *other) override;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):11 %s | grep override | xargs | FileCheck %s --check-prefix=OVERRIDE --match-full-lines
+// OVERRIDE: COMPLETION: measure : int measure() const override COMPLETION: show : void show(int n, Item *what) override COMPLETION: take : void take(Item) override COMPLETION: visit : void visit(int *) override
+  virtual int number();
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):15 %s | FileCheck %s --check-prefix=BEHIND_EQUAL --implicit-check-not=override
+// BEHIND_EQUAL: COMPLETION: Item : struct
+  Item item = {};
+};
+
 // The constructors of a class without a name.
 struct {
   Item item;

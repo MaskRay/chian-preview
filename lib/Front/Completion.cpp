@@ -75,6 +75,8 @@ public:
         entries.push_back({&id, nullptr, hir::Declaration::Macro, level});
     });
   }
+  // See Parser::addOverrides().
+  std::vector<hir::Completion> overrides;
   // `deduced`: the type of a local variable.
   std::vector<hir::Completion> list(const Unit &u, const Scope *from, bool is_member,
                                     const std::function<QualType(Symbol &)> &deduced);
@@ -412,7 +414,10 @@ void Parser::complete(Candidates &found, bool is_member) {
     type.extent = type.value->extent;
     return knownType(type);
   };
-  u.client.complete(found.list(u, scope, is_member, deduced));
+  std::vector<hir::Completion> all = found.list(u, scope, is_member, deduced);
+  all.insert(all.end(), found.overrides.begin(), found.overrides.end());
+  std::ranges::stable_sort(all, {}, [](const hir::Completion &c) { return c.name->name; });
+  u.client.complete(all);
   u.has_completed = true;
   completeCall();
 }
@@ -780,6 +785,58 @@ void Parser::completeCase() {
     completeName(Wanted::All, as<EnumTree>(tree)->definition);
 }
 
+static bool isAccess(Tok t) { return t == Tok::Public || t == Tok::Protected || t == Tok::Private; }
+
+// Where a declaration of a member can begin: the virtual functions of the bases that the class does not declare yet.
+void Parser::addOverrides(Candidates &found) {
+  const ClassTree *const c = scope->kind == Scope::Class ? as<ClassTree>(scope->owner) : nullptr;
+  const Token *const before = u.cursor - 1;
+  if (!c || !(before->is(Tok::LBrace) || before->is(Tok::RBrace) || before->is(Tok::Semi) || before->is(Tok::Virtual) ||
+              (before->is(Tok::Colon) && isAccess(before[-1].kind))))
+    return;
+  struct Method {
+    const Identifier *name;
+    bool is_const;
+    SmallVector<const Type *> params;
+    bool operator==(const Method &) const = default;
+  };
+  auto canonical = [](QualType t) { return t ? t->canonical : nullptr; };
+  std::vector<Method> methods;
+  for (const Symbol *newest : scope->table)
+    for (const Symbol *s = newest; s; s = s->prev)
+      if (const DeclTree *const d = s->tree; d && d->kind == DeclTreeKind::Function && as<FunctionTree>(d)->type) {
+        const auto &f = *as<FunctionTree>(d);
+        Method m{s->name, bool(f.type->function->quals & QualType::Const), {}};
+        for (const ParamTree *p : f.params)
+          m.params.push_back(canonical(knownType(*p->type)));
+        methods.push_back(std::move(m));
+      }
+  auto add = [&](auto &add, const Record &r) -> void {
+    for (const Function *f : r.virtual_functions) {
+      Method m{f->name, bool(f->type->method_quals & QualType::Const), {}};
+      for (const QualType p : f->type->params)
+        m.params.push_back(canonical(p));
+      if (!f->name || !isWritten(*f->name) || f->function_kind == FunctionKind::Destructor || contains(methods, m))
+        continue;
+      methods.push_back(std::move(m));
+      if (f->is_final)
+        continue;
+      // The names of an instance mean nothing here.
+      const FunctionTree *const tree = as<Fn>(f)->tree;
+      const std::string text =
+          describe(u, f, tree && !tree->is_templated ? tree : nullptr, f->type, std::string(f->name->name)).text;
+      found.overrides.push_back({f->name, hir::Declaration::Method, text + " override", false, false});
+    }
+    for (const hir::BaseClass &b : r.bases)
+      add(add, *b.record);
+  };
+  for (const BaseTree &b : c->bases)
+    if (const QualType base = knownType(*b.type); base && base->isRecord()) {
+      u.decls.complete(as<Class>(*base->record));
+      add(add, *base->record);
+    }
+}
+
 // A name without "::" in front of it. `expected`: the enumeration whose enumerators are also offered, or null.
 void Parser::completeName(Wanted wanted, const EnumTree *expected) {
   createSymbolsOfParams();
@@ -798,8 +855,10 @@ void Parser::completeName(Wanted wanted, const EnumTree *expected) {
       addNamespace(in, found, visited);
     ++found.level;
   }
-  if (wanted == Wanted::All)
+  if (wanted == Wanted::All) {
+    addOverrides(found);
     found.addMacros(u.identifiers);
+  }
   complete(found, /*is_member=*/false);
 }
 
