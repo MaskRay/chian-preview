@@ -239,6 +239,8 @@ private:
   bool deleteObject(const Node &n);
   template <class Fn> bool conditional(const Node &n, Fn fn);
   template <class Fn> bool fullExpression(const Node &n, Fn fn);
+  // Ends the temporaries of a full-expression: the cleanups behind the first `num_kept`, without the extended ones.
+  bool endTemporaries(size_t num_kept, SourceLoc loc);
   template <class Fn> bool statementExpression(const Node &n, Fn fn);
 
   // Calls

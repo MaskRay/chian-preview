@@ -315,3 +315,23 @@ constexpr int deleteMember() {
 }
 constexpr int d4 = deleteMember(); // expected-error {{must be initialized by a constant expression}}
 } // namespace ends_of_objects
+
+// A temporary ends with the initializer, unless the reference extends its lifetime.
+namespace temporaries {
+constexpr const int &same(const int &i) { return i; }
+constexpr int dangling() {
+  const int &r = same(1);
+  return r;
+}
+constexpr int t1 = dangling(); // expected-error {{must be initialized by a constant expression}}
+struct Reference {
+  const int &r;
+};
+constexpr int extended() {
+  const int &r = 1, n = same(2);
+  Reference a{3}; // The list extends it.
+  const Reference &b = Reference{4};
+  return r + n + a.r + b.r;
+}
+static_assert(extended() == 10);
+} // namespace temporaries

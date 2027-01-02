@@ -16,14 +16,16 @@ using Kind = ConstantValue::Kind;
 // Temporaries end after it, but for those that belong to a variable.
 template <class Fn> bool Interpreter::fullExpression(const Node &n, Fn fn) {
   const size_t outer = frame->cleanups.size();
-  if (!fn(n.a))
-    return false;
+  return fn(n.a) && endTemporaries(outer, n.loc);
+}
+
+bool Interpreter::endTemporaries(size_t num_kept, SourceLoc loc) {
   std::vector<Cleanup> kept;
-  while (frame->cleanups.size() > outer) {
+  while (frame->cleanups.size() > num_kept) {
     if (frame->cleanups.back().is_extended) {
       kept.push_back(frame->cleanups.back());
       frame->cleanups.pop_back();
-    } else if (!leave(frame->cleanups.size() - 1, n.loc)) {
+    } else if (!leave(frame->cleanups.size() - 1, loc)) {
       return false;
     }
   }

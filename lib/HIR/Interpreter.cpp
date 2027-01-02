@@ -1204,7 +1204,9 @@ bool Interpreter::declare(const Node &n) {
     frame->locals.push_back({&v, p});
   else
     it->place = p;
-  if (n.a != NodeId::None && !initialize(p, n.a))
+  // The initializer is only a FullExpr if a temporary has a destructor.
+  const size_t outer = frame->cleanups.size();
+  if (n.a != NodeId::None && (!initialize(p, n.a) || !endTemporaries(outer, n.loc)))
     return false;
   frame->cleanups.push_back({needsDestructor(v.type) ? v.type : QualType(), p});
   frame->cleanups.back().function = v.attrs.rare->cleanup;
