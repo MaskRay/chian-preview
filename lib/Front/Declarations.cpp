@@ -272,6 +272,7 @@ static FieldDecl *createField(Unit &u, const Cx &outer, VariableTree &t, const E
     u.type_trees.noteWritten(cx, *f, *t.type, type);
   u.operators.noteUnavailable(*f, attrs);
   f->align = attrs.align, f->is_packed = attrs.packed, f->is_no_unique_address = attrs.no_unique_address;
+  f->counted_by = attrs.counted_by, f->counted_by_or_null = attrs.counted_by_or_null;
   f->is_mutable = t.specifiers && t.specifiers->is_mutable;
   f->is_anonymous = !t.name && !t.bit_width && type->isRecord();
   if (t.bit_width && !Expressions::isDependent(cx, t.bit_width->mask)) {

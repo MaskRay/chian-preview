@@ -1449,7 +1449,10 @@ NodeId Nodes::subscript(const Cx &cx, NodeId a, NodeId b, SourceLoc loc) {
                                                   : "subscripted value is not an array, pointer, or vector");
   if (cx.typeOf(a).element()->isFunction())
     return cx.fail(loc, "subscript of pointer to function type '" + u.print(cx.typeOf(a).element()) + "'");
-  return dereference(cx, pointerAdd(cx, a, b, false, loc, is_swapped), loc);
+  const NodeId p = pointerAdd(cx, a, b, false, loc, is_swapped);
+  if (p != Bad && cx.node(p).is(NodeKind::PointerAdd))
+    cx.node(p).flags |= Node::Subscript;
+  return dereference(cx, p, loc);
 }
 
 bool Nodes::findField(const Record &r, const Identifier *name, SmallVectorImpl<const Field *> &path) {

@@ -219,6 +219,8 @@ struct Node {
     Components = 2,
     // IntConst: written as a number.
     Literal = 2,
+    // PointerAdd: written as a subscript, which &*a[i] and a + i are not.
+    Subscript = 2,
     // Between parentheses, for warnings.
     Paren = 4,
     // A cast or a constant that the source did not write.

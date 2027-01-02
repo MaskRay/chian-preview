@@ -155,6 +155,13 @@ struct Builtins : Part {
   // Returns what a parameter with pass_object_size(mode) passes for the argument `pointer`, without evaluating it
   // again.
   NodeId passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, bool is_dynamic, SourceLoc loc);
+  // Returns the size behind `pointer` that the front end knows, from counted_by if `is_dynamic` or from the layout of
+  // the object, or None.
+  NodeId knownObjectSize(const Cx &cx, NodeId pointer, unsigned mode, bool is_dynamic, SourceLoc loc);
+  // Returns what __builtin_dynamic_object_size(pointer, mode) gets from the attribute counted_by, as in clang, or None
+  // if it says nothing about `pointer`, which has no side effects. `ignores_object` is set if `pointer` is computed
+  // from a member with the attribute: then the layout of the object does not give the size, even without a count.
+  NodeId countedSize(const Cx &cx, NodeId pointer, unsigned mode, bool &ignores_object, SourceLoc loc);
   // The parameter of the function around that has __builtin_object_size of its parameter `pointer`, or null.
   Variable *sizeParameter(const Cx &cx, NodeId pointer, unsigned mode);
   // Neon.cpp: `args` have the types of the parameters.

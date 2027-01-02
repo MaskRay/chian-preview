@@ -395,12 +395,177 @@ static bool sizeMode(Unit &u, const Fn &f, const ParamTree &p, unsigned &mode) {
   return true;
 }
 
+namespace {
+// The member whose attribute counted_by can give the size behind a pointer: that the pointer is the address of, or an
+// element of, or when `is_loaded`, that it is the value of.
+struct CountedAccess {
+  NodeId member = NodeId::None;
+  bool is_loaded = false;
+  // The subscript and the type of what it indexes, or None and null.
+  NodeId index = NodeId::None;
+  QualType indexed;
+};
+} // namespace
+
+// Follows `id` through casts, &, * and one subscript to a member, as clang does. A pointer such as p->a + 1 has none.
+static CountedAccess countedAccess(const Body &body, NodeId id) {
+  CountedAccess r;
+  for (bool is_address = false;;) {
+    const Node &n = body[id];
+    switch (n.kind) {
+    case NodeKind::Cast:
+    case NodeKind::Decay:
+      id = n.a;
+      break;
+    case NodeKind::AddressOf:
+      is_address = true, id = n.a;
+      break;
+    case NodeKind::Deref:
+      is_address = false, id = n.a;
+      break;
+    case NodeKind::PointerAdd:
+      if (!(n.flags & Node::Subscript) || r.index != NodeId::None)
+        return {};
+      r.index = n.b, r.indexed = body[n.a].type;
+      is_address = false, id = n.a;
+      break;
+    case NodeKind::Load:
+      if (body[n.a].is(NodeKind::Member))
+        r.member = n.a, r.is_loaded = true;
+      return r;
+    case NodeKind::Member:
+      // &p->array is the array as a whole.
+      if (!is_address || !n.type->isArray())
+        r.member = id;
+      return r;
+    default:
+      return {};
+    }
+  }
+}
+
+// Appends to `path` the members from `r` to the one named `name`, through anonymous ones.
+static bool findMember(const Record &r, const Identifier *name, SmallVector<const Field *> &path) {
+  for (const Field *f : r.fields) {
+    path.push_back(f);
+    if (f->name == name || (f->is_anonymous && findMember(*f->type->record, name, path)))
+      return true;
+    path.pop_back();
+  }
+  return false;
+}
+
+// Appends to `path` the members from `r` to its first flexible array, which may be in a member.
+static bool findFlexibleArray(const Record &r, SmallVector<const Field *> &path) {
+  for (const Field *f : r.fields) {
+    path.push_back(f);
+    if ((f->type->isArray() && !isComplete(f->type)) || (f->type->isRecord() && findFlexibleArray(*f->type->record, path)))
+      return true;
+    path.pop_back();
+  }
+  return false;
+}
+
+NodeId Builtins::countedSize(const Cx &cx, NodeId pointer, unsigned mode, bool &ignores_object, SourceLoc loc) {
+  ignores_object = false;
+  const CountedAccess access = countedAccess(cx.body(), pointer);
+  if (access.member == NodeId::None)
+    return NodeId::None;
+  const auto *field = as<Field>(cx.node(access.member).decl);
+  if (access.is_loaded && !(field->counted_by && field->type->isPointer()))
+    return NodeId::None;
+  ignores_object = field->counted_by != nullptr;
+  // The object that has the count, and the array or pointer that it counts.
+  NodeId object = cx.node(access.member).a;
+  const Field *counted = field;
+  // `field` is another member of a struct with a flexible array: its offset in the struct, and the size of that.
+  std::optional<uint64_t> offset;
+  uint64_t size = 0;
+  if (!access.is_loaded && !(field->type->isArray() && !isComplete(field->type))) {
+    // The struct is the one that `field` is written in.
+    offset = field->bit_offset / 8;
+    for (Node n = cx.node(object);
+         n.is(NodeKind::Member) && (as<Field>(n.decl)->is_anonymous || !n.type->record->name); n = cx.node(object)) {
+      *offset += as<Field>(n.decl)->bit_offset / 8;
+      object = n.a;
+    }
+    const Record &r = *cx.typeOf(object)->record;
+    SmallVector<const Field *> path;
+    if (!findFlexibleArray(r, path))
+      return NodeId::None;
+    size = r.size;
+    counted = path.back();
+    path.pop_back();
+    while (!path.empty() && path.back()->is_anonymous)
+      path.pop_back();
+    for (const Field *f : path)
+      object = u.nodes.member(cx, object, f, loc);
+  } else {
+    while (cx.node(object).is(NodeKind::Member) && as<Field>(cx.node(object).decl)->is_anonymous)
+      object = cx.node(object).a;
+  }
+  // clang refuses a use where the size of the elements is not known.
+  if (!counted->counted_by || (!counted->type.element()->isVoid() && !isComplete(counted->type.element())))
+    return NodeId::None;
+  SmallVector<const Field *> path;
+  // clang does not load a count that is a bit-field either.
+  if (!findMember(*cx.typeOf(object)->record, counted->counted_by, path) || path.back()->is_bit_field ||
+      !path.back()->type->isInteger())
+    return NodeId::None;
+  const QualType size_type = u.types.get(TypeKind::ULong), type = u.types.get(TypeKind::Long);
+  if (mode == 3)
+    return u.nodes.constant(cx, 0, size_type, loc);
+
+  NodeId count = object;
+  for (const Field *f : path)
+    count = u.nodes.member(cx, count, f, loc);
+  count = u.nodes.cast(cx, u.nodes.rvalue(cx, count), type);
+  auto number = [&](uint64_t n) { return u.nodes.constant(cx, n, type, loc); };
+  auto combine = [&](NodeKind op, NodeId a, NodeId b) { return u.nodes.arithmetic(cx, op, a, b, type, loc); };
+  auto choose = [&](NodeKind op, NodeId a, NodeId if_true, NodeId if_false) {
+    return u.nodes.conditional(cx, u.nodes.binary(cx, op, a, number(0), loc), if_true, if_false, loc);
+  };
+  // void has size 1.
+  auto element_size = [](QualType t) { return t.element()->isVoid() ? 1 : sizeOf(t.element()); };
+  if (counted->counted_by_or_null) {
+    const NodeId value = u.nodes.rvalue(cx, u.nodes.member(cx, object, counted, loc));
+    count = u.nodes.conditional(cx, value, count, number(0), loc);
+  }
+  NodeId result = combine(NodeKind::Mul, count, number(element_size(counted->type)));
+  NodeId index = NodeId::None;
+  if (access.index != NodeId::None) {
+    index = u.nodes.cast(cx, access.index, type);
+    const uint64_t step = access.indexed->isPointer() ? element_size(access.indexed) : element_size(field->type);
+    const NodeId bytes = combine(NodeKind::Mul, index, number(step));
+    result = combine(NodeKind::Sub, result, bytes);
+  }
+  if (offset)
+    result = combine(NodeKind::Add, result, number(size - *offset));
+  // A negative count or an index out of range leaves nothing.
+  result = choose(NodeKind::Less, result, number(0), result);
+  if (index != NodeId::None)
+    result = choose(NodeKind::Less, index, number(0), result);
+  return u.nodes.cast(cx, result, size_type);
+}
+
+NodeId Builtins::knownObjectSize(const Cx &cx, NodeId pointer, unsigned mode, bool is_dynamic, SourceLoc loc) {
+  bool ignores_object = false;
+  const NodeId counted = is_dynamic && isPure(cx.body(), pointer)
+                             ? countedSize(cx, pointer, mode, ignores_object, loc)
+                             : NodeId::None;
+  if (ignores_object)
+    return counted;
+  if (const std::optional<uint64_t> size = objectSize(cx.body(), pointer, mode, u.options.strict_flex_arrays))
+    return u.nodes.constant(cx, *size, u.types.get(TypeKind::ULong), loc);
+  return counted;
+}
+
 NodeId Builtins::passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, bool is_dynamic, SourceLoc loc) {
   const QualType type = u.types.get(TypeKind::ULong);
   if (Variable *v = sizeParameter(cx, pointer, mode))
     return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
-  if (const std::optional<uint64_t> size = objectSize(cx.body(), pointer, mode, u.options.strict_flex_arrays))
-    return u.nodes.constant(cx, *size, type, loc);
+  if (const NodeId size = knownObjectSize(cx, pointer, mode, is_dynamic, loc); size != NodeId::None)
+    return size;
   if (mode == 3 || !cx.function())
     return u.nodes.constant(cx, mode & 2 ? 0 : ~Int(0), type, loc);
   const NodeId value = u.nodes.opaque(cx, cx.typeOf(pointer), loc);
@@ -1061,8 +1226,9 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       const unsigned mode = cx.node(args[1]).int_value;
       if (Variable *v = sizeParameter(cx, args[0], mode & 3))
         return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
-      if (std::optional<uint64_t> size = objectSize(cx.body(), args[0], mode & 3, u.options.strict_flex_arrays))
-        return u.nodes.constant(cx, *size, result, loc);
+      const bool is_dynamic = id == Builtin::dynamic_object_size;
+      if (const NodeId size = knownObjectSize(cx, args[0], mode & 3, is_dynamic, loc); size != NodeId::None)
+        return size;
       // Passes may find it after inlining, but not of which member it is the least size.
       if ((mode & 3) != 3 && isPure(cx.body(), args[0]))
         return builtinNode(cx, id, result, args, loc);

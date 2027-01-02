@@ -1122,6 +1122,9 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     }
   } else if (name == "enable_if") {
     enableIf(cx, t, a);
+  } else if (name == "counted_by" || name == "counted_by_or_null") {
+    a.counted_by = t.word;
+    a.counted_by_or_null = name == "counted_by_or_null";
   } else if (name == "cleanup") {
     const NodeId e = t.args.empty() ? Bad : u.exprs.check(cx.unevaluated(), *t.args[0]);
     Errors quiet(u);

@@ -146,6 +146,11 @@ struct Field : Decl {
   uint64_t unit_offset = 0;
   uint32_t unit_size = 0;
   bool is_mutable = false, is_no_unique_address = false;
+  // The attribute counted_by_or_null: a null pointer has no elements.
+  bool counted_by_or_null = false;
+  // The argument of the attribute counted_by or counted_by_or_null, or null: the member that has the number of the
+  // elements of this array, or of those that this pointer points to.
+  const Identifier *counted_by = nullptr;
 };
 
 struct BaseClass {
@@ -376,6 +381,9 @@ struct Attributes : AttributeFlags, RareAttributes {
   std::optional<CallConv> convention;
   // Type::no_cf_check
   bool no_cf_check = false;
+  // Field::counted_by and counted_by_or_null.
+  bool counted_by_or_null = false;
+  const Identifier *counted_by = nullptr;
   // The message, perhaps an empty one.
   std::optional<std::string_view> unavailable;
 };
