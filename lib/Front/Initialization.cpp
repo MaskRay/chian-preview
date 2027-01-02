@@ -2252,10 +2252,11 @@ bool Initialization::deduceInitialized(const Cx &cx, QualType &type, std::span<c
   if (kind == InitKind::Direct && items.size() == 1)
     return set(deduceAuto(cx, type, items[0], loc, declared));
   const bool is_reference = type->isReference() && type.element()->isAuto();
-  if (items.empty() || (!is_reference && type.unqualified()->kind != TypeKind::Auto))
-    return cx.failTo(loc, "cannot deduce actual type for variable with type 'auto' from initializer list");
   QualType element;
   for (NodeId item : items) {
+    // [temp.deduct.call]/1: {2} in {S{1}, {2}} is not deduced from.
+    if (cx.node(item).is(NodeKind::BracedList))
+      continue;
     const QualType own = deduceAuto(cx, u.types.get(TypeKind::Auto), item, loc);
     if (!own)
       return false;
@@ -2263,9 +2264,9 @@ bool Initialization::deduceInitialized(const Cx &cx, QualType &type, std::span<c
       return cx.failTo(loc, "deduced conflicting types ('" + u.print(element) + "' vs '" + u.print(own) +
                                 "') for initializer list element type");
     element = own;
-    if (is_reference)
-      break;
   }
+  if (!element || (!is_reference && type.unqualified()->kind != TypeKind::Auto))
+    return cx.failTo(loc, "cannot deduce actual type for variable with type 'auto' from initializer list");
   const QualType list = u.templates.initializerListOf(cx, element, loc);
   return list && set(is_reference ? replaceAuto(type, list) : list.with(type.quals()));
 }

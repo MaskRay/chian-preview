@@ -219,4 +219,9 @@ int main() {
   printf("ranks %d\n", ranks::run());
   printf("kinds %d\n", kinds::run());
   printf("nested %d\n", nested::run());
+  // An item that is a list does not take part in the deduction.
+  struct Item { int i; };
+  auto items = {Item{1}, {2}};
+  for (const Item &x : items) printf("%d ", x.i);
+  for (Item x : {{3}, Item{4}, {}}) printf("%d ", x.i);
 }

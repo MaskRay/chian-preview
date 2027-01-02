@@ -130,6 +130,9 @@ void pointers(int *p, char *c, S s, void *v, const int *cp, I *inc, int i, doubl
   double &r6 = i; // expected-error {{non-const lvalue reference to type 'double' cannot bind to a value of unrelated type 'int'}}
   auto a1; // expected-error {{declaration of variable 'a1' with deduced type 'auto' requires an initializer}}
   auto a2 = {1, 2.0}; // expected-error {{deduced conflicting types ('int' vs 'double') for initializer list element type}}
+  auto &&a6 = {1, 2.0}; // expected-error {{deduced conflicting types ('int' vs 'double') for initializer list element type}}
+  for (int a7 : {0, 7L}) {} // expected-error {{deduced conflicting types ('int' vs 'long') for initializer list element type}}
+  auto a8 = {{}, {}}; // expected-error {{cannot deduce actual type for variable}}
   auto a3 = ri, a4 = 1; // expected-error {{'auto' deduced as 'int (*)(int)' in declaration of 'a3' and deduced as 'int' in declaration of 'a4'}}
   auto *a5 = i; // expected-error {{variable 'a5' with type 'auto *' has incompatible initializer of type 'int'}}
   void vv; // expected-error {{variable has incomplete type 'void'}}
