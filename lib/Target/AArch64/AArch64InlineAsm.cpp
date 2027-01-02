@@ -88,9 +88,9 @@ static constexpr Named cache_operations[] = {{"zva", systemRegister(1, 3, 7, 4, 
                                              {"cvau", systemRegister(1, 3, 7, 11, 1)},
                                              {"civac", systemRegister(1, 3, 7, 14, 1)},
                                              {"ivac", systemRegister(1, 0, 7, 6, 1)}};
-static constexpr Named float_two[] = {
-    {"fabs", FABS},     {"fneg", FNEG},     {"fsqrt", FSQRT},       {"frintn", 0x1e244000}, {"frintp", FRINTP},
-    {"frintm", FRINTM}, {"frintz", FRINTZ}, {"frinta", 0x1e264000}, {"frintx", 0x1e274000}, {"frinti", 0x1e27c000}};
+static constexpr Named float_two[] = {{"fabs", FABS},     {"fneg", FNEG},     {"fsqrt", FSQRT},   {"frintn", FRINTN},
+                                      {"frintp", FRINTP}, {"frintm", FRINTM}, {"frintz", FRINTZ}, {"frinta", FRINTA},
+                                      {"frintx", FRINTX}, {"frinti", FRINTI}};
 static constexpr Named float_three[] = {{"fadd", FADD},       {"fsub", FSUB},       {"fmul", FMUL},
                                         {"fdiv", FDIV},       {"fmaxnm", FMAXNM},   {"fminnm", FMINNM},
                                         {"fmax", 0x1e204800}, {"fmin", 0x1e205800}, {"fnmul", 0x1e208800}};

@@ -1323,6 +1323,14 @@ void AArch64InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, 
     return select_float(MOpcode::FRINTPSr);
   case Intrinsic::FTrunc:
     return select_float(MOpcode::FRINTZSr);
+  case Intrinsic::RoundEven:
+    return select_float(MOpcode::FRINTNSr);
+  case Intrinsic::Round:
+    return select_float(MOpcode::FRINTASr);
+  case Intrinsic::Rint:
+    return select_float(MOpcode::FRINTXSr);
+  case Intrinsic::NearbyInt:
+    return select_float(MOpcode::FRINTISr);
   case Intrinsic::FAbs:
     return select_float(MOpcode::FABSSr);
   case Intrinsic::MinNum:

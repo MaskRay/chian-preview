@@ -923,6 +923,14 @@ void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::
     return compileFP(op, FRINTP, args);
   case Intrinsic::FTrunc:
     return compileFP(op, FRINTZ, args);
+  case Intrinsic::RoundEven:
+    return compileFP(op, FRINTN, args);
+  case Intrinsic::Round:
+    return compileFP(op, FRINTA, args);
+  case Intrinsic::Rint:
+    return compileFP(op, FRINTX, args);
+  case Intrinsic::NearbyInt:
+    return compileFP(op, FRINTI, args);
   case Intrinsic::FAbs:
     return compileFP(op, FABS, args);
   case Intrinsic::MinNum:

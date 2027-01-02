@@ -81,9 +81,13 @@ enum Inst : uint32_t {
   FABS = 0x1e20c000,
   FNEG = 0x1e214000,
   FSQRT = 0x1e21c000,
+  FRINTN = 0x1e244000,
   FRINTP = 0x1e24c000,
   FRINTM = 0x1e254000,
   FRINTZ = 0x1e25c000,
+  FRINTA = 0x1e264000,
+  FRINTX = 0x1e274000,
+  FRINTI = 0x1e27c000,
   // To double and to single precision.
   FCVTds = 0x1e22c000,
   FCVTsd = 0x1e624000,
