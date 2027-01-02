@@ -776,6 +776,11 @@ bool Operators::checkMemberAccess(const Cx &cx, const Decl &d, SourceLoc loc) {
   return checkAccess(cx, d, loc, namingClassOf(cx, d));
 }
 
+// The class whose member the class or the function around it is, or null.
+static const Record *classAround(const Record &r) {
+  return !ownerOf(r) && r.function ? r.function->parent : ownerOf(r);
+}
+
 bool Operators::checkNamedType(const Cx &cx, const Decl &d, SourceLoc loc, const Record *naming, bool is_injected) {
   const Record *owner = is_injected ? as<Record>(&d) : ownerOf(d);
   if (!owner || cx.ignores_access)
@@ -784,7 +789,7 @@ bool Operators::checkNamedType(const Cx &cx, const Decl &d, SourceLoc loc, const
   for (const Record *r = cx.access_class ? cx.access_class
                          : f             ? f->parent
                                          : nullptr;
-       r && (!naming || d.access == Access::Protected); r = ownerOf(*r)) {
+       r && (!naming || d.access == Access::Protected); r = classAround(*r)) {
     u.decls.completeBases(classOf(*r));
     if (naming)
       continue;

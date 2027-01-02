@@ -85,3 +85,30 @@ C::t i; // expected-error {{'t' is a private member of}}
 int j = sizeof(B<A>::u); // expected-error {{'u' is a private member of}}
 A::t k;
 } // namespace declared_before
+
+// A lambda and a local class name types as the member function around them.
+namespace inside_members {
+struct First {
+  typedef int Type; // expected-note 0+{{}}
+};
+struct Second : private First {}; // expected-note 0+{{}}
+struct Third : Second {
+  int lambda() {
+    return [] { return int(sizeof(First)); }(); // expected-error {{'First' is a private member of}}
+  }
+  void localClass() {
+    struct Local {
+      Type member; // expected-error {{'Type' is a private member of}}
+    };
+  }
+};
+struct Protected : protected First {};
+struct Fourth : Protected {
+  int f() {
+    struct Local {
+      Type member;
+    };
+    return [] { return int(sizeof(First) + sizeof(Type)); }() + sizeof(Local);
+  }
+};
+} // namespace inside_members
