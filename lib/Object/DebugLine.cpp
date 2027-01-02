@@ -155,12 +155,15 @@ void DebugWriter::writeLineTable() {
   out.uleb(lnct_directory_index), out.uleb(form_udata);
   if (has_md5)
     out.uleb(lnct_md5), out.uleb(form_data16);
-  out.uleb(file_order.size());
-  for (uint32_t i = 0; i != file_order.size(); ++i) {
-    line_string(m.files[file_order[i]].name);
-    out.uleb(dir_of[i]);
+  // The file register of a line number program starts with 1, and BFD rejects a table without that file.
+  const uint32_t num_entries = std::max<uint32_t>(file_order.size(), 2);
+  out.uleb(num_entries);
+  for (uint32_t i = 0; i != num_entries; ++i) {
+    const uint32_t n = i % file_order.size();
+    line_string(m.files[file_order[n]].name);
+    out.uleb(dir_of[n]);
     if (has_md5)
-      out.append(m.files[file_order[i]].md5, 16);
+      out.append(m.files[file_order[n]].md5, 16);
   }
   out.set32(header_length, out.size() - header_length - 4);
 
