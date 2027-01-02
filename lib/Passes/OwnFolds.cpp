@@ -84,7 +84,7 @@ std::optional<Allocation> allocationOf(const Func &f, const ModuleInfo &m, OpId 
     std::string_view name = symbol.name;
     name.remove_prefix(m.target.isMacOS() && name.starts_with('_'));
     const auto a = std::ranges::find(allocators, name, &std::remove_cvref_t<decltype(allocators[0])>::name);
-    if (a == std::end(allocators) || symbol.function != ~0u)
+    if (a == std::end(allocators) || symbol.function != ~0u || symbol.is_not_library)
       return std::nullopt;
     size_at = a->size + 1, count_at = a->count != a->size ? a->count + 1 : 0;
   }

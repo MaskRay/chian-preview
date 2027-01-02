@@ -708,6 +708,8 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
 
   s.is_object = g.kind != GlobalKind::Alias;
   s.is_non_null = !is_weak_reference;
+  s.is_not_library =
+      e.kind == DeclKind::Function && e.name && e.name->builtin && !static_cast<const Function &>(e).builtin;
   if (const uint8_t n = e.attrs.rare->alloc_size; n && e.kind == DeclKind::Function) {
     const Function &f = static_cast<const Function &>(e);
     const uint8_t count = e.attrs.rare->alloc_count;

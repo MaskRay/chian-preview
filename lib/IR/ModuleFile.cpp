@@ -5,7 +5,7 @@ namespace lamvil {
 namespace {
 // Tells files of other builds apart as long as a changed struct has a new size.
 constexpr uint64_t magic = [] {
-  uint64_t h = 0x6e61696863;
+  uint64_t h = 0x6c69766d616c;
   for (size_t size :
        {sizeof(Op), sizeof(TypeInfo), sizeof(CallInfo), sizeof(SymbolInfo), sizeof(FunctionInfo), sizeof(ABIInfo),
         sizeof(Definition), sizeof(Func), sizeof(DebugEntry), size_t(Intrinsic::Strnlen)})

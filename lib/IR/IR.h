@@ -328,6 +328,9 @@ struct SymbolInfo {
   // References from code go to the definition in this module, although the
   // dynamic linker may bind the symbol to another one.
   bool is_bound_locally = false;
+  // Set by the front end: a function that has the name of one of the C library, but is another one because of
+  // -fno-builtin or its type.
+  bool is_not_library = false;
   // In the object file. Empty for constants.
   std::string_view name{};
 };
