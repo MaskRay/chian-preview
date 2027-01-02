@@ -26,7 +26,7 @@ std::optional<InlineAsm::Operand> asmOperandOfAArch64(std::string_view constrain
   if (value)
     value = extendImmediate(*value, size);
   const bool is_value = !type->isAggregate() && !type->isComplex();
-  const bool is_general = is_value && size <= 8, is_vector = is_value && size >= 4 && size <= 16;
+  const bool is_general = fitsGeneralRegister(type), is_vector = is_value && size >= 4 && size <= 16;
   std::optional<Operand> memory, constant;
   for (;;) {
     const size_t end = constraint.find(',');

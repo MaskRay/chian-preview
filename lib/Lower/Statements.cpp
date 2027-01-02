@@ -624,6 +624,19 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     a.operands.push_back(std::move(o));
     return place_of(a.operands.size() - 1, type);
   };
+  // Sets the slot of an operand in a register.
+  auto set = [&](const Place &slot, NodeId value) {
+    if (slot.type->isRecord())
+      initialize(slot, value);
+    else
+      store(slot, scalar(value));
+  };
+  auto copy = [&](const Place &to, const Place &from) {
+    if (to.type->isRecord())
+      copyObject(to, from);
+    else
+      store(to, load(from));
+  };
   auto add_memory = [&](const Place &p) {
     const Place pointer = add({.kind = Operand::Memory}, p.type.unqualified());
     storeValue(materialize(p.address), materialize(pointer.address), 8);
@@ -654,7 +667,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     kind->is_read = o.constraint.starts_with('+');
     const Place slot = add(*kind, type);
     if (kind->is_read)
-      store(slot, load(to));
+      copy(slot, to);
     // The instruction writes the lowest byte.
     if (is_flag)
       store(slot, constant(0, type));
@@ -680,7 +693,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
         tied = j, kind.reset();
     if (tied >= 0) {
       const bool is_known = size_t(tied) < s.outputs.size() && a.operands[tied].kind < Operand::Memory;
-      if (!is_known || type->isAggregate() || type->isComplex() ||
+      if (!is_known || (type->isAggregate() && !fitsGeneralRegister(type)) || type->isComplex() ||
           sizeOf(type) > std::max<uint64_t>(8, a.operands[tied].size))
         return refuse("constraint '" + std::string(c) + "'");
       a.operands[tied].is_read = true;
@@ -688,7 +701,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
       // The instruction reads as much as the output has.
       if (sizeOf(type) < a.operands[tied].size)
         storeValue(integer(l.i64, 0), materialize(slot.address), 8);
-      store(slot, scalar(i.value));
+      set(slot, i.value);
       a.operands.push_back({.kind = Operand::Tied, .size = uint32_t(sizeOf(type)), .value = tied});
       continue;
     }
@@ -714,7 +727,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
       initialize(p, i.value);
       add_memory(p);
     } else {
-      store(add(*kind, type), scalar(i.value));
+      set(add(*kind, type), i.value);
     }
   }
 
@@ -746,7 +759,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   }
   callAssembly(std::move(a), std::move(args), effects);
   for (const Output &o : outputs)
-    store(o.to, load(o.from));
+    copy(o.to, o.from);
   if (!may_jump)
     return endAsmBlock(block);
   std::vector<OpId> operands{loadValue(l.i32, materialize({block, int64_t(16 * target)}), asmAlign())};

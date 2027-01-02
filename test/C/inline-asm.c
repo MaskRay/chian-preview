@@ -207,6 +207,22 @@ long read_twice(long v) {
   return r;
 }
 
+// A class is in a register as an integer of its size, as pte_t of the Linux kernel.
+typedef struct { struct { u64 bits; } entry; } Entry;
+typedef struct { short x, y; } Point;
+typedef union { unsigned char c; } Byte;
+Entry exchange(Entry *p, Entry e) {
+  asm volatile("xchgq %q0, %1" : "+r"(e), "+m"(*p));
+  return e;
+}
+int classes(Point p, Point *out, Byte *last) {
+  int x;
+  asm("leal 1(%q1), %0" : "=r"(x) : "r"(p));
+  asm("addl $0x20001, %0" : "=r"(*out) : "0"(p));
+  asm("movb $7, %0" : "=q"(*last));
+  return x;
+}
+
 int main(void) {
   printf("%d\n", cpuid());
   fflush(stdout);
@@ -247,5 +263,10 @@ int main(void) {
   printf("%ld %ld %d\n", negative(10000), read_twice(41), variants(5));
   const int after = jumps(1, &x), at_five = jumps(3, &x), above = jumps(5, &x);
   printf("%d %d %d %d\n", after, at_five, above, x);
+  Entry entry = {{1UL << 40}}, old_entry = exchange(&entry, (Entry){{6}});
+  Point p[2] = {{3, 4}, {0, 0}};
+  Byte bytes[3] = {{1}, {2}, {3}};
+  const int point = classes(p[0], &p[1], &bytes[1]);
+  printf("%lx %lx %x %d %d %d %d %d\n", entry.entry.bits, old_entry.entry.bits, point, p[1].x, p[1].y, bytes[0].c, bytes[1].c, bytes[2].c);
 }
 #endif

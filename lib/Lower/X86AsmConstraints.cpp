@@ -1,5 +1,4 @@
 //===- X86AsmConstraints.cpp - Constraints of inline assembly -------------===//
-#include "HIR/Layout.h"
 #include "Lower/AsmConstraints.h"
 
 namespace lamvil {
@@ -83,7 +82,8 @@ static std::optional<InlineAsm::Operand> operandOf(std::string_view constraint, 
   static constexpr std::string_view registers = "abcdSD", names[] = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi"};
   const uint64_t size = sizeOf(type);
   const bool is_value = !type->isAggregate() && !type->isComplex() && type->kind != hir::TypeKind::LongDouble;
-  const bool is_general = is_value && size <= 8, is_vector = is_value && size >= 4 && size <= 16;
+  const bool is_general = fitsGeneralRegister(type) && type->kind != hir::TypeKind::LongDouble,
+             is_vector = is_value && size >= 4 && size <= 16;
   auto in_register = [&](Operand::KindTy kind) {
     return register_name.empty() ? Operand{.kind = kind}
                                  : Operand{.kind = Operand::Fixed, .name = std::string(register_name)};
