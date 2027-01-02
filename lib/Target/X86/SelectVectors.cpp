@@ -208,6 +208,8 @@ void X86InstructionSelector::selectVectorBinary(OpId op) {
       };
       return selectPacked(op, MOpcode::PMULUDQrr, without_mask(l), without_mask(r));
     }
+    if (size == 4 && has(x86_sse41))
+      return selectPacked(op, MOpcode::PMULLDrr, l, r);
     const MReg a = reg(l), b = reg(r);
     const MReg low = make(c, MOpcode::PMULUDQrr, {use(a), use(b)});
     if (size == 4) {
@@ -258,19 +260,27 @@ void X86InstructionSelector::selectVectorCompare(OpId op, MReg to) {
                 {definition(to), use(a), b, imm(sse[pred])});
   }
   const Pred pred = getPred((*f)[op]);
-  if (size == 8 || (pred != Pred::EQ && pred != Pred::SGT && pred != Pred::SLT))
+  if ((pred != Pred::EQ && pred != Pred::SGT && pred != Pred::SLT) ||
+      (size == 8 && !has(pred == Pred::EQ ? x86_sse41 : x86_sse42)))
     return fail("compare of vectors");
   if (pred == Pred::SLT)
     std::swap(l, r);
   const MReg a = reg(l);
   const MOperand b = vectorOperand(r, is_mem);
-  const MOpcode opc = at(pred == Pred::EQ ? MOpcode::PCMPEQBrr : MOpcode::PCMPGTBrr, 2 * log2Of(size) + is_mem);
+  const MOpcode opc = size == 8
+                          ? at(pred == Pred::EQ ? MOpcode::PCMPEQQrr : MOpcode::PCMPGTQrr, is_mem)
+                          : at(pred == Pred::EQ ? MOpcode::PCMPEQBrr : MOpcode::PCMPGTBrr, 2 * log2Of(size) + is_mem);
   emit(opc, {definition(to), use(a), b});
 }
 
-// The lesser or greater of two vectors.
-void X86InstructionSelector::selectVectorMinMax(OpId op) {
+// The lesser or greater of two vectors, or the elements of one where a mask is set, and of the other elsewhere.
+void X86InstructionSelector::selectVectorSelect(OpId op) {
   const OpId cond = f->operand(op, 0), t = f->operand(op, 1), e = f->operand(op, 2);
+  if ((*f)[cond].opc == Opcode::ICmp && getPred((*f)[cond]) == Pred::SLT && splatInt(f->operand(cond, 1)) == 0 &&
+      has(x86_sse41)) {
+    const OpId args[] = {e, t, f->operand(cond, 0)};
+    return selectVectorInstruction(op, MOpcode::PBLENDVBrr0, args);
+  }
   if (((*f)[cond].opc != Opcode::ICmp && (*f)[cond].opc != Opcode::FCmp) || f->operand(cond, 0) != t ||
       f->operand(cond, 1) != e)
     return fail("select of vectors");
@@ -282,11 +292,15 @@ void X86InstructionSelector::selectVectorMinMax(OpId op) {
     return selectPacked(op, at(pred == OLT ? MOpcode::MINPSrr : MOpcode::MAXPSrr, 2 * (size == 8)), t, e);
   }
   const Pred pred = getPred((*f)[cond]);
-  if (size == 2 && (pred == Pred::SLT || pred == Pred::SGT))
-    return selectPacked(op, pred == Pred::SLT ? MOpcode::PMINSWrr : MOpcode::PMAXSWrr, t, e);
-  if (size == 1 && (pred == Pred::ULT || pred == Pred::UGT))
-    return selectPacked(op, pred == Pred::ULT ? MOpcode::PMINUBrr : MOpcode::PMAXUBrr, t, e);
-  fail("select of vectors");
+  const bool is_signed = pred == Pred::SLT || pred == Pred::SGT, is_less = pred == Pred::SLT || pred == Pred::ULT;
+  if ((!is_signed && !is_less && pred != Pred::UGT) || size == 8 || (size != (is_signed ? 2 : 1) && !has(x86_sse41)))
+    return fail("select of vectors");
+  // By signedness, by whether it is the lesser one, and by size.
+  static constexpr MOpcode opcodes[2][2][3] = {{{MOpcode::PMAXUBrr, MOpcode::PMAXUWrr, MOpcode::PMAXUDrr},
+                                                {MOpcode::PMINUBrr, MOpcode::PMINUWrr, MOpcode::PMINUDrr}},
+                                               {{MOpcode::PMAXSBrr, MOpcode::PMAXSWrr, MOpcode::PMAXSDrr},
+                                                {MOpcode::PMINSBrr, MOpcode::PMINSWrr, MOpcode::PMINSDrr}}};
+  selectPacked(op, opcodes[is_signed][is_less][log2Of(size)], t, e);
 }
 
 void X86InstructionSelector::selectShuffle(OpId op) {
@@ -432,6 +446,12 @@ void X86InstructionSelector::selectVectorExtract(OpId op) {
   if (!index || *index >= 16 / size)
     return fail("vector element");
   const MReg v = reg(from), r = result(op);
+  const bool is_int = !isFloatVector(from);
+  if (has(x86_sse41) && is_int && *index && (size >= 4 || (size == 1 && *index & 1)))
+    return emit(size == 1   ? MOpcode::PEXTRBrri
+                : size == 4 ? MOpcode::PEXTRDrri
+                            : MOpcode::PEXTRQrri,
+                {definition(r), use(v), imm(*index)});
   if (size <= 2) {
     const MReg word = make(RegClass::GR32, MOpcode::PEXTRWrri, {use(v), imm(*index * size / 2)});
     return size == 1 && *index & 1 ? emit(MOpcode::SHR32ri, {definition(r), use(word), imm(8)}) : copy(r, use(word));
@@ -453,7 +473,20 @@ void X86InstructionSelector::selectVectorCast(OpId op) {
       return emit(opc, {definition(result(op)), use(v)});
     copy(result(op), use(make(RegClass::VR128, opc, {use(v)})));
   };
-  switch ((*f)[op].opc) {
+  const Opcode opc = (*f)[op].opc;
+  // The low elements of a vector.
+  if ((opc == Opcode::SExt || opc == Opcode::ZExt) && has(x86_sse41) && (*f)[from].opc == Opcode::ShuffleVector &&
+      isVector128(op) && isVector128(f->operand(from, 0))) {
+    const std::span<const uint32_t> mask = f->words(from);
+    for (uint32_t i = 0; i != mask.size(); ++i)
+      if (mask[i] != i)
+        return fail("cast of small vectors");
+    static constexpr int8_t first[] = {0, 3, 5};
+    const unsigned n = first[log2Of(from_size)] + log2Of(size / from_size) - 1;
+    return emit(at(opc == Opcode::SExt ? MOpcode::PMOVSXBWrr : MOpcode::PMOVZXBWrr, n),
+                {definition(result(op)), use(reg(f->operand(from, 0)))});
+  }
+  switch (opc) {
   case Opcode::BitCast:
     // From an integer of 128 bits.
     if (!isVector128(from))
@@ -500,7 +533,7 @@ bool X86InstructionSelector::selectVector(OpId op) {
     return true;
   }
   case Opcode::Select:
-    return is_vector && m.types[(*f)[f->operand(op, 0)].type].kind != TypeKind::Int && (selectVectorMinMax(op), true);
+    return is_vector && m.types[(*f)[f->operand(op, 0)].type].kind != TypeKind::Int && (selectVectorSelect(op), true);
   case Opcode::ShuffleVector:
     return selectShuffle(op), true;
   case Opcode::InsertElement:

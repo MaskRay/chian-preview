@@ -13,7 +13,7 @@
 //   VV     xmm = xmm/mem            VVS    xmm/mem = xmm
 //   VVI8   VV with imm8             VG     xmm = general/mem, sized
 //   GV     general = xmm/mem, sized
-//   GVS    general/mem = xmm, sized
+//   GVS    general/mem = xmm, sized      GVSI8  GVS with imm8
 //   GX     general = xmm, no size
 //   MEM    memory only, no size     WMEM   MEM with REX.W
 //   NONE   no operand               EXT    no operand, Ext follows Byte
@@ -197,6 +197,31 @@ INST(PXOR, "pxor", VV, 0x66, 1, 0xef, 0)
 INST(POR, "por", VV, 0x66, 1, 0xeb, 0)
 INST(PAND, "pand", VV, 0x66, 1, 0xdb, 0)
 INST(PSHUFB, "pshufb", VV, 0x66, 2, 0x00, 0)
+INST(PMINSB, "pminsb", VV, 0x66, 2, 0x38, 0)
+INST(PMINSD, "pminsd", VV, 0x66, 2, 0x39, 0)
+INST(PMINUW, "pminuw", VV, 0x66, 2, 0x3a, 0)
+INST(PMINUD, "pminud", VV, 0x66, 2, 0x3b, 0)
+INST(PMAXSB, "pmaxsb", VV, 0x66, 2, 0x3c, 0)
+INST(PMAXSD, "pmaxsd", VV, 0x66, 2, 0x3d, 0)
+INST(PMAXUW, "pmaxuw", VV, 0x66, 2, 0x3e, 0)
+INST(PMAXUD, "pmaxud", VV, 0x66, 2, 0x3f, 0)
+INST(PEXTRB, "pextrb", GVSI8, 0x66, 3, 0x14, 0)
+INST(PEXTRD, "pextrd", GVSI8, 0x66, 3, 0x16, 0)
+INST(PMULLD, "pmulld", VV, 0x66, 2, 0x40, 0)
+INST(PCMPGTQ, "pcmpgtq", VV, 0x66, 2, 0x37, 0)
+INST(PCMPEQQ, "pcmpeqq", VV, 0x66, 2, 0x29, 0)
+INST(PMOVSXBW, "pmovsxbw", VV, 0x66, 2, 0x20, 0)
+INST(PMOVSXBD, "pmovsxbd", VV, 0x66, 2, 0x21, 0)
+INST(PMOVSXBQ, "pmovsxbq", VV, 0x66, 2, 0x22, 0)
+INST(PMOVSXWD, "pmovsxwd", VV, 0x66, 2, 0x23, 0)
+INST(PMOVSXWQ, "pmovsxwq", VV, 0x66, 2, 0x24, 0)
+INST(PMOVSXDQ, "pmovsxdq", VV, 0x66, 2, 0x25, 0)
+INST(PMOVZXBW, "pmovzxbw", VV, 0x66, 2, 0x30, 0)
+INST(PMOVZXBD, "pmovzxbd", VV, 0x66, 2, 0x31, 0)
+INST(PMOVZXBQ, "pmovzxbq", VV, 0x66, 2, 0x32, 0)
+INST(PMOVZXWD, "pmovzxwd", VV, 0x66, 2, 0x33, 0)
+INST(PMOVZXWQ, "pmovzxwq", VV, 0x66, 2, 0x34, 0)
+INST(PMOVZXDQ, "pmovzxdq", VV, 0x66, 2, 0x35, 0)
 INST(SHA1NEXTE, "sha1nexte", VV, 0, 2, 0xc8, 0)
 INST(SHA1MSG1, "sha1msg1", VV, 0, 2, 0xc9, 0)
 INST(SHA1MSG2, "sha1msg2", VV, 0, 2, 0xca, 0)

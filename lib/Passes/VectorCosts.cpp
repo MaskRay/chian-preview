@@ -1,16 +1,19 @@
 //===- VectorCosts.cpp - How wide the vectors of a loop are ---------------===//
 #include "Passes/Passes.h"
+#include "Support/X86Features.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
 
 namespace lamvil {
-// Roughly the number of instructions for `op` on `lanes` values with SSE2 or NEON.
+// Roughly the number of instructions for `op` on `lanes` values.
 uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
   const Op &def = f[op];
   auto bits_of = [&](OpId v) { return m.types[f[v].type].bits; };
   auto regs = [&](uint32_t bits) { return std::max(1u, lanes * bits / 128); };
   const bool is_vector = lanes > 1, has_neon = m.target.isAArch64();
+  const uint16_t x86_features = f.index == ~0u ? 0 : m.functions[f.index].x86_features;
+  const bool has_sse41 = (x86_features & x86_sse41) == x86_sse41, has_sse42 = (x86_features & x86_sse42) == x86_sse42;
   uint32_t bits = def.opc == Opcode::Store ? bits_of(f.operand(op, 0)) : m.types[def.type].bits, n = regs(bits);
   bool is_int = m.types[def.type].kind == TypeKind::Int;
   auto by_width = [&](uint32_t c8, uint32_t c16, uint32_t c32, uint32_t c64) {
@@ -32,7 +35,7 @@ uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
   case Opcode::Phi:
     return is_vector && inductionOf(op) ? n : 0;
   case Opcode::Mul:
-    return has_neon ? by_width(1, 1, 1, 8) : by_width(12, 1, 6, 8);
+    return has_neon ? by_width(1, 1, 1, 8) : by_width(12, 1, has_sse41 ? 2 : 6, 8);
   case Opcode::Shl:
   case Opcode::LShr:
     if (!is_vector && is_rotated())
@@ -55,7 +58,8 @@ uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
       return n;
     Pred p = getPred(def);
     bool is_unsigned = p >= Pred::UGT && p <= Pred::ULE;
-    return p == Pred::EQ || p == Pred::NE ? by_width(1, 1, 1, 3) : by_width(1, 1, 1, 7) + 2 * n * is_unsigned;
+    return p == Pred::EQ || p == Pred::NE ? by_width(1, 1, 1, has_sse41 ? 1 : 3)
+                                          : by_width(1, 1, 1, has_sse42 ? 1 : 7) + 2 * n * is_unsigned;
   }
   case Opcode::FCmp:
     return is_vector ? regs(bits_of(f.operand(op, 0))) : 1;
@@ -67,7 +71,7 @@ uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
     if (OpId c = f.operand(op, 0); isInLoop(f, c) && (f[c].opc == Opcode::ICmp || f[c].opc == Opcode::FCmp))
       if (uint32_t from = bits_of(f.operand(c, 0)); from != bits)
         mask = std::max(regs(from), n) << !has_neon;
-    return (has_neon ? n : 3 * n) + mask;
+    return (has_neon ? 1 : has_sse41 ? 2 : 3) * n + mask;
   }
   case Opcode::Trunc:
     if (truncatedInduction(f, op))
@@ -78,7 +82,7 @@ uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
   case Opcode::ZExt:
     return n;
   case Opcode::SExt:
-    return is_vector && !has_neon ? 2 * n : n;
+    return is_vector && !has_neon && !has_sse41 ? 2 * n : n;
   case Opcode::SIToFP:
   case Opcode::UIToFP: {
     uint32_t from = bits_of(f.operand(op, 0));

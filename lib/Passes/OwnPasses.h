@@ -366,9 +366,11 @@ class LowerVectors : Pass {
     Slice parts;
   };
 
-  // Otherwise the instructions are those of SSE2.
+  // Otherwise the instructions are those of SSE2, or of the extensions that the function may use.
   const bool has_neon = m.target.isAArch64();
+  bool has_sse41 = false, has_sse42 = false;
   Func *f = nullptr;
+  void setFunction(Func &func);
   TypeId int64_type;
   // New ops are inserted before it.
   OpId at;

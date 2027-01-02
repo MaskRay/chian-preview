@@ -150,7 +150,7 @@ private:
   bool selectVector(OpId op);
   void selectVectorBinary(OpId op);
   void selectVectorCompare(OpId op, MReg to);
-  void selectVectorMinMax(OpId op);
+  void selectVectorSelect(OpId op);
   void selectShuffle(OpId op);
   void selectVectorInsert(OpId op);
   void selectVectorExtract(OpId op);

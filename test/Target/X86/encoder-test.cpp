@@ -92,11 +92,12 @@ public:
 void Test::one(const Row &row, unsigned size) {
   using F = X86Form;
   F f = row.inst.form;
-  bool vector_reg = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::VG || f == F::GVS;
+  bool vector_reg = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::VG || f == F::GVS || f == F::GVSI8;
   bool vector_rm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::GV || f == F::GX;
   bool has_reg = !(f == F::M || f == F::MCL || f == F::MI || f == F::MI8 || f == F::WMI8 || f == F::CTL ||
                    f == F::MEM || f == F::WMEM);
-  bool reg_is_source = f == F::MR || f == F::WMR || f == F::MRI8 || f == F::MRCL || f == F::VVS || f == F::GVS;
+  bool reg_is_source =
+      f == F::MR || f == F::WMR || f == F::MRI8 || f == F::MRCL || f == F::VVS || f == F::GVS || f == F::GVSI8;
   unsigned rm_size = f == F::X8 ? 1 : f == F::X16 ? 2 : f == F::X32 ? 4 : f == F::CTL ? 8 : size;
   std::string op = row.text;
   if (f == F::MEM || f == F::WMEM || f == F::GX)
@@ -105,6 +106,8 @@ void Test::one(const Row &row, unsigned size) {
     op += "q *";
   else if ((f == F::VG || f == F::GVS) && row.text == "movd")
     op = size == 8 ? "movq" : "movd";
+  else if (f == F::GVSI8)
+    op = size == 8 ? "pextrq" : row.text;
   else if (!vector_rm || f == F::GV)
     op += suffix(size);
   // Two encodings move between registers; .s names the one that is less common.
@@ -114,7 +117,7 @@ void Test::one(const Row &row, unsigned size) {
   std::vector<int64_t> imms{0};
   if (f == F::MI)
     imms = {5, size == 1 ? 100 : 1000, -3};
-  else if (f == F::MI8 || f == F::MRI8 || f == F::WMI8 || f == F::VVI8)
+  else if (f == F::MI8 || f == F::MRI8 || f == F::WMI8 || f == F::VVI8 || f == F::GVSI8)
     imms = {1, 5};
   bool has_imm = imms.size() > 1;
   auto emit = [&](Reg r, const std::string &rm, auto operand) {
@@ -239,12 +242,12 @@ void Test::run() {
       continue;
     }
     bool no_size = f == F::CTL || f == F::MEM || f == F::WMEM || f == F::VV || f == F::VVS || f == F::VVI8;
-    bool from_vector = f == F::VG || f == F::GV || f == F::GVS;
+    bool from_vector = f == F::VG || f == F::GV || f == F::GVS || f == F::GVSI8;
     for (unsigned size : {1, 2, 4, 8}) {
       if (no_size ? size != 8 : from_vector ? size < 4 : size == 1 && !hasByteSize(f))
         continue;
-      if ((f == F::X16 && size == 2) || (f == F::GX && size != 4) || (f == F::X32 && size != 8) ||
-          (row.text == "lea" && size == 2))
+      if ((f == F::X16 && size == 2) || (f == F::GX && size != 4) || (row.text == "pextrb" && size != 4) ||
+          (f == F::X32 && size != 8) || (row.text == "lea" && size == 2))
         continue;
       one(row, size);
     }

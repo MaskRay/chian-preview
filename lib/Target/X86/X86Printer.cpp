@@ -496,6 +496,11 @@ static unsigned vectorSize(std::string_view name) {
     const std::string_view from = name.substr(name.starts_with("cvtt") ? 4 : 3, 2);
     return from == "ss" ? 4 : from == "sd" ? 8 : 16;
   }
+  // pmovsxbd reads four elements of 8 bits.
+  if (name.starts_with("pmovsx") || name.starts_with("pmovzx")) {
+    auto size_of = [](char c) { return c == 'b' ? 1 : c == 'w' ? 2 : c == 'd' ? 4 : 8; };
+    return 16 * size_of(name[6]) / size_of(name[7]);
+  }
   // packssdw and the like are no scalar instructions.
   if (name[0] == 'p')
     return 16;
@@ -534,13 +539,13 @@ bool Printer::printRow(const Row &row) {
   if (f == F::EXT)
     return write(name), true;
 
-  const bool has_imm = f == F::MI || f == F::MI8 || f == F::WMI8 || f == F::MRI8 || f == F::VVI8;
+  const bool has_imm = f == F::MI || f == F::MI8 || f == F::WMI8 || f == F::MRI8 || f == F::VVI8 || f == F::GVSI8;
   unsigned size = 0;
   if (f == F::CTL)
     size = 8;
   else if (f == F::WMEM)
     isWide();
-  else if (f == F::VG || f == F::GV || f == F::GVS)
+  else if (f == F::VG || f == F::GV || f == F::GVS || f == F::GVSI8)
     size = isWide() ? 8 : 4;
   else if (f != F::MEM && f != F::VV && f != F::VVS && f != F::VVI8 && f != F::GX)
     size = sizeOfOperands(hasByteSize(f) && !(bytes[at - 2] & 1));
@@ -613,6 +618,10 @@ bool Printer::printRow(const Row &row) {
     const std::string other = operand(size, 0);
     name = is_move && size == 8 ? "movq" : name;
     return f == F::VG ? write(name, {xmm(r), other}) : write(name, {other, xmm(r)}), true;
+  }
+  case F::GVSI8: {
+    const std::string to = operand(name == "pextrb" && !is_reg ? 1 : size, 1);
+    return write(name == "pextrd" && size == 8 ? "pextrq" : name, {to, xmm(r), immediate(1, false)}), true;
   }
   case F::GV:
     return write(name, {registerName(r, size), vectorOperand(vectorSize(name), 0)}), true;

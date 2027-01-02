@@ -383,7 +383,7 @@ bool Assembler::encode(X86Inst i, unsigned size, std::span<const AsmArgument> ar
   auto is_reg = [](const AsmArgument &a) { return a.kind == Register && !isXMM(a.reg); };
   auto is_xmm = [](const AsmArgument &a) { return a.kind == Register && isXMM(a.reg); };
 
-  const bool has_imm = f == F::MI || f == F::MI8 || f == F::WMI8 || f == F::MRI8 || f == F::VVI8;
+  const bool has_imm = f == F::MI || f == F::MI8 || f == F::WMI8 || f == F::MRI8 || f == F::VVI8 || f == F::GVSI8;
   const bool has_cl = f == F::MCL || f == F::MRCL;
   int64_t imm = 1;
   // Shifts have a form without the count.
@@ -400,13 +400,14 @@ bool Assembler::encode(X86Inst i, unsigned size, std::span<const AsmArgument> ar
 
   const bool has_reg = f == F::RM || f == F::MR || f == F::WRM || f == F::WMR || f == F::MRI8 || f == F::MRCL ||
                        f == F::X8 || f == F::X16 || f == F::X32 || f == F::VV || f == F::VVS || f == F::VVI8 ||
-                       f == F::VG || f == F::GV || f == F::GVS || f == F::GX;
+                       f == F::VG || f == F::GV || f == F::GVS || f == F::GVSI8 || f == F::GX;
   if (args.size() != 1 + has_reg)
     return false;
-  const bool reg_is_source = f == F::MR || f == F::WMR || f == F::MRI8 || f == F::MRCL || f == F::VVS || f == F::GVS;
+  const bool reg_is_source =
+      f == F::MR || f == F::WMR || f == F::MRI8 || f == F::MRCL || f == F::VVS || f == F::GVS || f == F::GVSI8;
   const AsmArgument &rm = args[has_reg && reg_is_source];
   const AsmArgument reg = has_reg ? args[!reg_is_source] : AsmArgument{};
-  const bool reg_is_xmm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::VG || f == F::GVS;
+  const bool reg_is_xmm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::VG || f == F::GVS || f == F::GVSI8;
   const bool rm_is_xmm = f == F::VV || f == F::VVS || f == F::VVI8 || f == F::GV || f == F::GX;
   if (has_reg && !(reg_is_xmm ? is_xmm(reg) : is_reg(reg)))
     return false;
@@ -433,7 +434,7 @@ bool Assembler::encode(X86Inst i, unsigned size, std::span<const AsmArgument> ar
         return false;
       size = a->size;
     }
-    if (!size && (f == F::VG || f == F::GVS))
+    if (!size && (f == F::VG || f == F::GVS || f == F::GVSI8))
       size = 4;
     if (!size) {
       fail("size of an instruction");
@@ -817,7 +818,7 @@ void Assembler::instruction(std::string_view name) {
   const unsigned size = sizeOfSuffix(name.back());
   // Between a general and an xmm register, movq has the name of movd.
   if (!encodeNamed(name, 0, args) && !(size && encodeNamed(name.substr(0, name.size() - 1), size, args)) &&
-      !(name == "movq" && encodeNamed("movd", 8, args)))
+      !(name == "movq" && encodeNamed("movd", 8, args)) && !(name == "pextrq" && encodeNamed("pextrd", 8, args)))
     return fail("instruction '" + std::string(name) + "'");
   if (address.kind == AsmArgument::None)
     return;

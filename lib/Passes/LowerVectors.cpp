@@ -5,7 +5,9 @@
 // of the source have 128 bits already, but not each of their operations exists.
 #include "Passes/OwnPasses.h"
 #include "Support/Containers.h"
+#include "Support/X86Features.h"
 #include <bit>
+#include <numeric>
 
 namespace lamvil {
 
@@ -85,6 +87,11 @@ OpId LowerVectors::blend(OpId mask, OpId t, OpId e) {
   const TypeId type = (*f)[t].type, element = m.types[type].element, int_type = (*f)[mask].type;
   t = castToInt(t, elementBits(int_type)), e = castToInt(e, elementBits(int_type));
   auto is_zero = [&](OpId v) { return (*f)[v].opc == Opcode::ConstSplat && !f->constBits(v); };
+  if (has_sse41 && !is_zero(t) && !is_zero(e)) {
+    const OpId is_set = emit(Opcode::ICmp, m.getVectorType(m.getIntType(1), 128 / elementBits(int_type)),
+                             {mask, getSplat(elementBits(int_type), 0)}, predFlags(Pred::SLT));
+    return cast(emit(Opcode::Select, int_type, {is_set, t, e}), element);
+  }
   const OpId x = is_zero(t) ? OpId::None : emit(Opcode::And, int_type, {t, mask});
   const OpId y = is_zero(e) ? OpId::None : emit(Opcode::And, int_type, {e, invert(mask)});
   return cast(x == OpId::None   ? y == OpId::None ? t : y
@@ -478,7 +485,7 @@ OpId LowerVectors::compare(Opcode opc, unsigned flags, OpId a, OpId b) {
 // Whether a > b, or a == b, for signed integers.
 OpId LowerVectors::compareInts(bool is_equal, OpId a, OpId b) {
   const unsigned flags = predFlags(is_equal ? Pred::EQ : Pred::SGT);
-  if (elementBitsOf(a) != 64)
+  if (elementBitsOf(a) != 64 || (is_equal ? has_sse41 : has_sse42))
     return compare(Opcode::ICmp, flags, a, b);
   // From the comparisons of the halves.
   const TypeId half = vectorOf(m.getIntType(32));
@@ -574,7 +581,7 @@ bool LowerVectors::lowerMinMax(OpId op) {
   } else {
     const Pred p = swaps ? swapPred(getPred(def)) : getPred(def);
     const bool is_signed = p >= Pred::SGT;
-    if (p == Pred::EQ || p == Pred::NE || (has_neon ? bits == 64 : bits != (is_signed ? 16 : 8)))
+    if (p == Pred::EQ || p == Pred::NE || (has_neon || has_sse41 ? bits == 64 : bits != (is_signed ? 16 : 8)))
       return false;
     const bool is_less = p == Pred::ULT || p == Pred::ULE || p == Pred::SLT || p == Pred::SLE;
     flags = predFlags(is_less ? is_signed ? Pred::SLT : Pred::ULT : is_signed ? Pred::SGT : Pred::UGT);
@@ -706,6 +713,28 @@ LowerVectors::Parts LowerVectors::extend(const Parts &x, uint32_t from, uint32_t
   for (; has_neon && from != to; from *= 2)
     parts = widen(is_signed ? Opcode::SExt : Opcode::ZExt, parts, count, m.getIntType(2 * from));
   while (from != to) {
+    // PMOVSX and PMOVZX read the low elements. The unpacking instructions are as good for unsigned numbers of half the
+    // size.
+    if (has_sse41 && (is_signed || to >= 4 * from)) {
+      const uint32_t next = std::min(to, 4 * from), n = 128 / next, size = n * from;
+      Parts extended;
+      uint32_t low[8];
+      std::iota(low, low + n, 0);
+      for (uint32_t i = 0; i != std::max(1u, count * next / 128); ++i) {
+        OpId v = parts[i * size / 128];
+        if (const uint32_t first = i * size % 128 / 32) {
+          const OpId words = castToInt(v, 32);
+          const uint32_t second = size == 64 ? first + 1 : first;
+          v = castToInt(shuffle(words, getPoison((*f)[words].type), {first, second, first, second}), from);
+        }
+        const TypeId type = (*f)[v].type;
+        v = emit(Opcode::ShuffleVector, m.getVectorType(m.types[type].element, n), {v, getPoison(type)}, n,
+                 f->addWords({low, n}));
+        extended.push(temp, emit(is_signed ? Opcode::SExt : Opcode::ZExt, vectorOf(m.getIntType(next)), {v}));
+      }
+      parts = std::move(extended), from = next;
+      continue;
+    }
     Parts next;
     for (uint32_t i = 0; i != std::max(1u, count * 2 * from / 128); ++i) {
       const OpId v = parts[i / 2];
@@ -1284,8 +1313,14 @@ void LowerVectors::finish() {
 
 // Splits the ops on vectors from number `first_op` on, whose blocks are in an
 // order where definitions come before uses.
-void LowerVectors::run(Func &func, uint32_t first_op) {
+void LowerVectors::setFunction(Func &func) {
   f = &func;
+  const uint16_t features = func.index == ~0u ? 0 : m.functions[func.index].x86_features;
+  has_sse41 = (features & x86_sse41) == x86_sse41, has_sse42 = (features & x86_sse42) == x86_sse42;
+}
+
+void LowerVectors::run(Func &func, uint32_t first_op) {
+  setFunction(func);
   int64_type = m.getIntType(64);
   const uint32_t num_ops = f->numOps();
   index_of.assign(temp, num_ops, ~0u);
@@ -1301,7 +1336,7 @@ void LowerVectors::run(Func &func, uint32_t first_op) {
 
 // Replaces the operations of the source on vectors of 128 bits that a target may not have.
 void LowerVectors::runOnSource(Func &func) {
-  f = &func;
+  setFunction(func);
   // A vector of 128 bits whose low half is made a vector of 64 bits, and that one the low half of another.
   auto low_half_of = [&](OpId v) {
     const Op &def = (*f)[v];

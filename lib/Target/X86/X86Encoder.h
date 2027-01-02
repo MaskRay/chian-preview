@@ -51,6 +51,7 @@ enum class X86Form : uint8_t {
   VG,
   GV,
   GVS,
+  GVSI8,
   GX,
   EXT,
   NONE
