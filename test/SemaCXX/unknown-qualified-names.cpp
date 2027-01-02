@@ -69,3 +69,8 @@ n::Sequoia<int> e1; // expected-error {{no template named 'Sequoia' in namespace
 template <class T> void Teak<T>::g() {} // expected-error {{no template named 'Teak'}}
 template <class T> void S<T>::Willow::g() {} // expected-error {{no member named 'Willow' in 'S<T>'}}
 int after() { return n::v; }
+// The types of the arguments do not find a qualified name.
+template <class T> concept Ylang = requires (T t) { n::Yarrow(t); }; // expected-error {{no member named 'Yarrow' in namespace 'n'}}
+template <class T> auto y1(T t) -> decltype(::Yew(t)); // expected-error {{no member named 'Yew' in the global namespace}}
+template <class T> constexpr bool y2 = sizeof(n::M::Yucca(T())) == 1; // expected-error {{no member named 'Yucca' in 'n::M'}}
+template <class T> concept Zinnia = requires (T t) { zest(t); };

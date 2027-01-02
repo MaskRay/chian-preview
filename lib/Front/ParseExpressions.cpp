@@ -735,9 +735,10 @@ ExprTree *Parser::parsePostfix(ExprTree *e) {
         e->a()->name->has_known_operands =
             std::ranges::all_of(e->list(), [&](const ExprTree *arg) { return hasKnownType(*arg); }) &&
             !(e->a()->mask & ~UsesFrame);
-      // Nothing may ever make an instance that would say so.
+      // Nothing may ever make an instance that would say so. The types of arguments only lead to unqualified names.
       if (depth && e->a()->kind == ExprKind::Name && isUndeclared(*e->a()->name) &&
-          std::ranges::all_of(e->list(), [](const ExprTree *a) { return isPlainValue(*a); })) {
+          (e->a()->name->isQualified() || e->a()->name->is_global ||
+           std::ranges::all_of(e->list(), [](const ExprTree *a) { return isPlainValue(*a); }))) {
         if (!note(&tokens[base + e->a()->name->extent.at], missing(*e->a()->name)))
           return nullptr;
         e = invalidTree(first);
