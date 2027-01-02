@@ -959,10 +959,12 @@ void Classes::finishFunction(const Cx &cx, Function &f) {
       s = scopes[s].parent;
     return s == outer;
   };
-  // While the variable lives, nothing else is returned.
+  // While the variable lives, nothing else is returned. The variable of a handler is not elided by
+  // [class.copy.elision]/1.
   for (const BodyState::Returned &r : cx.state->returned) {
     const Variable *v = r.variable;
-    if (v && std::ranges::all_of(cx.state->returned, [&](const BodyState::Returned &other) {
+    if (v && std::ranges::find(cx.body().handlers, v, &HandlerInfo::variable) == cx.body().handlers.end() &&
+        std::ranges::all_of(cx.state->returned, [&](const BodyState::Returned &other) {
           return other.variable == v || uint32_t(other.statement) < v->first_node ||
                  !is_inside(other.scope, v->local_scope);
         })) {

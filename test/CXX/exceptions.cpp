@@ -48,6 +48,8 @@ void elided(int i) { try { Outer o = {1, i == 0 ? -1 : 1, 2, i == 1 ? -2 : 1, i 
 // The handlers see the parameter, so it is not moved.
 struct Moving { int i; Moving(int i) : i(i) {} Moving(const Moving &o) : i(o.i) { printf("copy%d ", i); } Moving(Moving &&o) : i(o.i) { printf("move%d ", i); o.i = 0; } };
 void whole(Moving m) try { Moving n(m.i + 1); if (n.i > 5) throw n; throw m; } catch (Moving &) { P(m.i); }
+// The variable of a handler is moved to the result, not made in its place, as the handler destroys it.
+Log handled() { try { throw Log("handled"); } catch (Log l) { return l; } }
 // Blocks that end alike, but unwind to other places.
 int seen, last; __attribute__((noinline)) void raise(int i) { printf("raise%d ", i); if (i == 4) throw i; }
 __attribute__((noinline)) int alike(int x) {
@@ -78,7 +80,7 @@ int main(int argc, char **) {
   cleanup(); P(noexcept(cleanup())); P(noexcept(loud())); P(noexcept(silent())); P(noexcept(throw 1)); P(noexcept(1 + argc)); P(noexcept(new int)); P(noexcept(Plain())); P(noexcept(Log("x"))); P(noexcept(loud_pointer())); P(noexcept(static_cast<decltype(argc + (loud(), 1))>(sizeof(new int)))); P(noexcept(static_cast<decltype(argc)>((loud(), 1)))); P(noexcept(Nothing(Nothing()))); P(noexcept(NoCopy(*(NoCopy *)0)));
   try { try { throw 1; } catch (int) { throw; } } catch (...) { printf("again\n"); }
   delete new (3) Placed(1); try { new (4) Placed(2); } catch (int) {} try { new (seven, 6) Placed(3); } catch (int) {}
-  whole(Moving(1)); whole(Moving(5));
+  whole(Moving(1)); whole(Moving(5)); { Log l = handled(); printf("\n"); }
   for (int i = 0; i < 6; ++i) P(alike(i));
   std::set_terminate(ends); try { throw Copy(99); } catch (Copy c) { P(c.i); }
 }
