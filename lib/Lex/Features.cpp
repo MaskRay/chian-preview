@@ -128,14 +128,15 @@ constexpr NameList attributes[] = {
      " abi_tag alias aligned alloc_align alloc_size always_inline artificial assume assume_aligned cdecl "
      "cleanup cold common const constructor convergent counted_by deprecated destructor diagnose_if "
      "disable_tail_calls enable_if error exclude_from_explicit_instantiation fallthrough "
-     "fastcall flatten format format_arg gnu_inline hot ifunc init_priority leaf lifetimebound malloc "
+     "fastcall flatten format format_arg gnu_inline hot ifunc init_priority internal_linkage leaf lifetimebound malloc "
      "may_alias minsize mode ms_abi musttail naked no_builtin no_caller_saved_registers no_destroy "
      "no_instrument_function no_profile_instrument_function no_sanitize no_sanitize_address no_sanitize_thread "
-     "no_specializations no_split_stack no_stack_protector nocf_check nodebug noderef noduplicate noescape "
-     "noinline nomerge nonnull nonstring noreturn nothrow optnone overloadable packed patchable_function_entry "
-     "preserve_none pure randomize_layout regparm retain returns_nonnull returns_twice section "
+     "no_specializations no_split_stack no_stack_protector nocf_check nocommon nodebug noderef noduplicate noescape "
+     "noinline nomerge nonnull nonstring noreturn not_tail_called nothrow optnone overloadable packed pass_dynamic_object_size "
+     "pass_object_size patchable_function_entry preserve_none pure randomize_layout regparm "
+     "require_constant_initialization retain returns_nonnull returns_twice section "
      "sentinel standalone_debug stdcall sysv_abi target target_clones tls_model transparent_union trivial_abi "
-     "type_visibility unavailable uninitialized unused used vector_size visibility warn_unused_result warning weak "
+     "type_visibility unavailable uninitialized unused used using_if_exists vector_size visibility warn_unused_result warning weak "
      "weak_import weakref zero_call_used_regs "},
 };
 // [[name]] in C++.

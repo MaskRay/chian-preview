@@ -3,6 +3,10 @@
 // RUN: %t.ref > %t.expected; %t.O0 | diff %t.expected - && %t.O2 | diff %t.expected -
 // RUN: not lamvil -fno-clang -ferror-limit=0 -DERRORS -fsyntax-only %s 2>&1 | FileCheck %s
 int printf(const char *, ...);
+// Linux leaves the attributes away without this.
+#if !__has_attribute(pass_object_size) || !__has_attribute(__pass_dynamic_object_size__)
+#error no pass_object_size
+#endif
 #define SIZE(mode) __attribute__((pass_object_size(mode)))
 #define OVERLOADABLE __attribute__((overloadable))
 #define SIZE_OF(p, mode) ((int)__builtin_object_size(p, mode))
