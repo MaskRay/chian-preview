@@ -2,6 +2,8 @@
 // RUN: clang -w -O2 -DREF=1 %s -o %t.ref && lamvil -w -fno-clang -verify -O2 -DREF=0 %s -o %t
 // RUN: %t.ref > %t.expected; %t | diff %t.expected -
 int printf(const char *, ...);
+char *strcpy(char *, const char *), *strcat(char *, const char *), *strncpy(char *, const char *, unsigned long);
+void *memcpy(void *, const void *, unsigned long), *memmove(void *, const void *, unsigned long), *memset(void *, int, unsigned long);
 void *malloc(unsigned long), *calloc(unsigned long, unsigned long);
 #define SIZE(p, mode) ((long)__builtin_dynamic_object_size(p, mode))
 #define SHOW(p) printf("%d: %ld %ld\n", __LINE__, SIZE(p, 0), SIZE(p, 2))
@@ -82,6 +84,14 @@ static __attribute__((noinline)) void stored(struct Holder *h, unsigned long n, 
   use(h->data);
 }
 
+// strcpy and the like return their first argument.
+static __attribute__((noinline)) void returned(unsigned long n) {
+  char local[24], *p = malloc(n);
+  SHOW(strcpy(local, "ab")), SHOW(strcat(strcpy(p, "cd"), "e")), SHOW((char *)memcpy(p + 2, global, 4));
+  SHOW((char *)memset(local + 3, 0, 5)), SHOW(strncpy(p, global, n)), SHOW((char *)memmove(p + 1, p, 3));
+  use(local), use(p);
+}
+
 static __attribute__((noinline)) void passed(char *const __attribute__((pass_dynamic_object_size(0))) p) { SHOW(p); }
 
 int main(int argc, char **argv) {
@@ -90,7 +100,7 @@ int main(int argc, char **argv) {
     joined(argc * 10, i), joined(argc * 25, i);
     repeated(argc * 32 + i), overflowing(argc * 8);
     struct Holder h;
-    stored(&h, argc * 24, global);
+    stored(&h, argc * 24, global), returned(argc * 40);
     char *p = malloc(argc * 50);
     passed(p + i), passed(global + i);
     use(p);

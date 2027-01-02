@@ -13,6 +13,9 @@ bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool is_early, bool keeps_
 // and no code if the size cannot be known at run time either.
 OpId emitObjectSize(Func &f, const ModuleInfo &m, OpId query);
 
+// The first argument of a call of memcpy, strcpy and the like, which the call returns, or None.
+OpId returnedArgument(const Func &f, const ModuleInfo &m, OpId call);
+
 // The operands of a call with the size of the object that it returns, and with the count of elements of that size, or
 // None.
 struct Allocation {

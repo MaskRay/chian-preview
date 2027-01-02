@@ -132,6 +132,8 @@ bool Evaluator::visit(OpId ptr, Extent *out) {
   }
   case Opcode::Call:
   case Opcode::Invoke: {
+    if (const OpId same = returnedArgument(f, m, ptr); same != OpId::None)
+      return visit(same, out);
     const std::optional<Allocation> a = allocationOf(f, m, ptr);
     if (!a)
       return false;

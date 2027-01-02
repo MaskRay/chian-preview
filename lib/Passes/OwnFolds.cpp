@@ -68,6 +68,21 @@ bool hasObjectSize(const ModuleInfo &m, uint32_t symbol, bool is_least) {
   return s.is_object && s.function == ~0u && s.linkage != Linkage::UndefinedWeak && (is_exact || is_least);
 }
 
+OpId returnedArgument(const Func &f, const ModuleInfo &m, OpId call) {
+  const Op &callee = f[f.operands(call).back()];
+  if (callee.opc != Opcode::ConstSymbol || f[call].numOperands() < 2)
+    return OpId::None;
+  const SymbolInfo &symbol = m.symbols[callee.extra];
+  if (symbol.function != ~0u || symbol.is_not_library)
+    return OpId::None;
+  std::string_view name = symbol.name;
+  name.remove_prefix(m.target.isMacOS() && name.starts_with('_'));
+  if (name.starts_with("__") && name.ends_with("_chk"))
+    name = name.substr(2, name.size() - 6);
+  static constexpr std::string_view names[] = {"memcpy", "memmove", "memset", "strcat", "strcpy", "strncat", "strncpy"};
+  return std::ranges::find(names, name) != std::end(names) ? f.operand(call, 0) : OpId::None;
+}
+
 std::optional<Allocation> allocationOf(const Func &f, const ModuleInfo &m, OpId call) {
   const Op &callee = f[f.operands(call).back()];
   if (callee.opc != Opcode::ConstSymbol)
@@ -129,6 +144,8 @@ static std::optional<uint64_t> objectSize(const Func &f, const ModuleInfo &m, Op
   }
   case Opcode::Call:
   case Opcode::Invoke: {
+    if (const OpId same = returnedArgument(f, m, ptr); same != OpId::None)
+      return objectSize(f, m, same, offset, is_least, depth - 1);
     const std::optional<Allocation> a = allocationOf(f, m, ptr);
     if (!a)
       return std::nullopt;
