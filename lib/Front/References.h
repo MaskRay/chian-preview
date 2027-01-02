@@ -185,6 +185,17 @@ public:
   // The class that E in "E." or "E->" most likely has if it depends on parameters, or null.
   const ClassTree *likelyClassOf(const ExprTree &object, bool is_arrow);
   const ClassTree *likelyClassOf(const TypeTree &type);
+  // What the constraints of a template parameter T say that T has, for E of this type in "E.", "E->" or, with
+  // `is_scope`, "T::". `clause`: another constraint, or null.
+  struct Demand {
+    const Identifier *name;
+    // f(1, 2), or null.
+    const ExprTree *call;
+    // DeclTree::base of the call.
+    uint32_t base;
+  };
+  std::vector<Demand> demandsOf(const ExprTree &object, bool is_arrow, const ExprTree *clause);
+  std::vector<Demand> demandsOf(const TypeTree &type, bool is_scope, const ExprTree *clause);
   // The type that the variable, member or function in `e` is declared with, or null. `e`, and a type that is not
   // declared, belong to `base`, which gets the DeclTree::base of the type.
   const TypeTree *declaredTypeOf(const ExprTree &e, uint32_t &base);

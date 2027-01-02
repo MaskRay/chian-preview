@@ -1,6 +1,7 @@
 //===- Parser.h - From tokens to trees --------------------------*- C++ -*-===//
 #pragma once
 
+#include "Front/References.h"
 #include "Front/Unit.h"
 #include "Front/Walk.h"
 
@@ -361,6 +362,11 @@ private:
   void completeIn(const ScopeRef &r, const TypeTree *type, Wanted wanted);
   void addClass(const ClassTree &c, Class *instance, Candidates &found);
   void addOverrides(Candidates &found);
+  // The requires-clause behind the declarator of the function, or null.
+  const ExprTree *ownClause() const {
+    return function && function->type ? function->type->function->requires_clause : nullptr;
+  }
+  void addDemands(std::span<const References::Demand> demands, Candidates &found);
   void completeCall();
   const ClassTree *likelyClassOf(const Constructed &c);
   void completeInitialized(const ClassTree &c, std::span<const MemberInitTree> inits);

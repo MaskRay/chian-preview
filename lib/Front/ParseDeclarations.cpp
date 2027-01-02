@@ -3465,6 +3465,10 @@ bool Parser::parseTemplateParams(TemplateList &list) {
   if (accept(Tok::Requires) && !(list.requires_clause = parseConstraint()))
     return false;
   checkPacks(list.requires_clause, "requires clause");
+  if (u.cursor)
+    for (TemplateParamTree *p : params)
+      if (p->param_kind == SymbolKind::TypeParam)
+        p->requires_clause = list.requires_clause;
   return !is_failed;
 }
 

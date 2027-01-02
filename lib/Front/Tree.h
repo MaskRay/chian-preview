@@ -1086,6 +1086,7 @@ struct TemplateParamTree : DeclTree {
   TypeTree *type = nullptr;
   // Template: the parameters of the template template parameter.
   std::span<TemplateParamTree *const> params = {};
+  // Template: its own. Type, with a cursor: that of the template which has the parameter.
   ExprTree *requires_clause = nullptr;
   bool has_default = false;
   uint32_t default_at = 0;

@@ -649,6 +649,28 @@ struct Drawer {
 // MEMBER_LIST: OVERLOAD: Ruler{int width, <int height>, int depth}
 Drawer drawer = {{1234, 5, 6}};
 
+// What the constraints of a template parameter say of it.
+template <class T, class U> concept Joined = requires(T *t, const U &u) {
+  t->join(u, 1);
+  u.width;
+};
+template <class> concept Unnamed = requires(Wheel w) { w.mass; };
+template <class T> concept Chained = Unnamed<T> && Joined<int, T> && (Joined<T, int> || sizeof(T) > 1) && requires {
+  typename T::link;
+  T::create();
+};
+template <class T> requires Chained<T> void use_constraints(T t, Joined<int> auto *joined) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):5 %s | xargs | FileCheck %s --check-prefix=REQUIRES_CLAUSE --match-full-lines
+// REQUIRES_CLAUSE: COMPLETION: join : join(u, 1) COMPLETION: width : width
+  t.width = 1;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):11 %s | xargs | FileCheck %s --check-prefix=PLACEHOLDER --match-full-lines
+// PLACEHOLDER: COMPLETION: join : join(u, 1)
+  joined->join(1, 2);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):6 %s | xargs | FileCheck %s --check-prefix=DEMANDED_SCOPE --match-full-lines
+// DEMANDED_SCOPE: COMPLETION: create : create() COMPLETION: link : link
+  T::create();
+}
+
 // The constructors of a class without a name.
 struct {
   Item item;

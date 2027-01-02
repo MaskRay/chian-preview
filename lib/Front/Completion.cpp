@@ -75,8 +75,8 @@ public:
         entries.push_back({&id, nullptr, hir::Declaration::Macro, level});
     });
   }
-  // See Parser::addOverrides().
-  std::vector<hir::Completion> overrides;
+  // Those that are no declarations in a scope.
+  std::vector<hir::Completion> extra;
   // `deduced`: the type of a local variable.
   std::vector<hir::Completion> list(const Unit &u, const Scope *from, bool is_member,
                                     const std::function<QualType(Symbol &)> &deduced);
@@ -415,7 +415,7 @@ void Parser::complete(Candidates &found, bool is_member) {
     return knownType(type);
   };
   std::vector<hir::Completion> all = found.list(u, scope, is_member, deduced);
-  all.insert(all.end(), found.overrides.begin(), found.overrides.end());
+  all.insert(all.end(), found.extra.begin(), found.extra.end());
   std::ranges::stable_sort(all, {}, [](const hir::Completion &c) { return c.name->name; });
   u.client.complete(all);
   u.has_completed = true;
@@ -823,8 +823,23 @@ void Parser::completeMember(const ExprTree &object, bool is_arrow) {
       addLikelyMembers(guess, *as<ClassTree>(s->owner), found);
   } else if (const ClassTree *const c = known ? nullptr : guess.likelyClassOf(object, is_arrow)) {
     addLikelyMembers(guess, *c, found);
+  } else if (!known) {
+    addDemands(guess.demandsOf(object, is_arrow, ownClause()), found);
   }
   complete(found, /*is_member=*/true);
+}
+
+// "run(1, 2)", as a concept has it.
+void Parser::addDemands(std::span<const References::Demand> demands, Candidates &found) {
+  for (const References::Demand &d : demands) {
+    std::string text(d.name->name);
+    if (d.call) {
+      const Extent &name = d.call->a()->name->extent;
+      text = textOf(u, d.base, {name.at, d.call->extent.last, name.at});
+    }
+    found.extra.push_back(
+        {d.name, d.call ? hir::Declaration::Method : hir::Declaration::Field, std::move(text), false, false});
+  }
 }
 
 void Parser::addClass(const ClassTree &c, Class *instance, Candidates &found) {
@@ -854,6 +869,8 @@ void Parser::completeIn(const ScopeRef &r, const TypeTree *type, Wanted wanted) 
     found.add(*r.enumeration->definition->inner);
   else if (const ClassTree *const c = r.tree ? r.tree : type ? References(u).likelyClassOf(*type) : nullptr)
     addClass(*c, nullptr, found);
+  else if (type)
+    addDemands(References(u).demandsOf(*type, /*is_scope=*/true, ownClause()), found);
   complete(found, r.kind != ScopeRef::Namespace);
 }
 
@@ -928,7 +945,7 @@ void Parser::addOverrides(Candidates &found) {
       const FunctionTree *const tree = as<Fn>(f)->tree;
       const std::string text =
           describe(u, f, tree && !tree->is_templated ? tree : nullptr, f->type, std::string(f->name->name)).text;
-      found.overrides.push_back({f->name, hir::Declaration::Method, text + " override", false, false});
+      found.extra.push_back({f->name, hir::Declaration::Method, text + " override", false, false});
     }
     for (const hir::BaseClass &b : r.bases)
       add(add, *b.record);

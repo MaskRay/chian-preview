@@ -155,6 +155,7 @@ struct Completion {
   // As "int f(int a, char b = 'x')" or "Item *first". Empty for types, and if the declaration has not been read.
   // Behind "case", an enumerator that its name alone does not find has its qualified name.
   // "void run(int n) override" for a virtual function of a base that the class can declare here.
+  // "run(1, 2)" for a member that a constraint of a template parameter names in this way.
   std::string text;
   // A member of a base.
   bool is_inherited;

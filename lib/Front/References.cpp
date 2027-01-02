@@ -2,7 +2,9 @@
 #include "Front/References.h"
 #include "Front/Initialization.h"
 #include "Front/Parser.h"
+#include "Front/Walk.h"
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace lamvil::front {
@@ -162,6 +164,79 @@ const TypeTree *References::declaredTypeOf(const ExprTree &e, uint32_t &base) {
 const ClassTree *References::likelyClassOf(const TypeTree &type) {
   num_steps = max_steps;
   return classOf(&type);
+}
+
+// The parameter T that a type is, or null.
+static const Symbol *typeParamOf(const TypeTree *type) {
+  type = withoutReference(type);
+  const Symbol *const s = type && type->kind == TypeTreeKind::Name ? type->name->symbol : nullptr;
+  return s && s->kind == SymbolKind::TypeParam ? s : nullptr;
+}
+
+std::vector<References::Demand> References::demandsOf(const ExprTree &object, bool is_arrow, const ExprTree *clause) {
+  num_steps = max_steps;
+  const TypeTree *const type = typeOf(object);
+  const TypeTree *const value = is_arrow ? elementOf(type) : type;
+  return value ? demandsOf(*value, /*is_scope=*/false, clause) : std::vector<Demand>();
+}
+
+std::vector<References::Demand> References::demandsOf(const TypeTree &type, bool is_scope, const ExprTree *clause) {
+  struct Constraint {
+    const ExprTree *value;
+    const Symbol *param;
+    uint32_t base;
+  };
+  std::vector<Constraint> constraints;
+  // C<args> for the parameter `i` of C.
+  auto add_concept = [&](const NameTree *n, size_t i) {
+    num_steps = max_steps;
+    const Symbol *const s = n ? targetOf(const_cast<Symbol *>(symbolOf(*n))) : nullptr;
+    const auto *const t = s && s->tree && s->tree->kind == DeclTreeKind::Template ? as<TemplateTree>(s->tree) : nullptr;
+    // A parameter without a name has no symbol.
+    if (t && t->value && i < t->params.size() && t->params[i]->symbol &&
+        std::ranges::find(constraints, t->params[i]->symbol, &Constraint::param) == constraints.end())
+      constraints.push_back({t->value, t->params[i]->symbol, t->base});
+  };
+  if (const TypeTree *const t = withoutReference(&type); t->kind == TypeTreeKind::Auto)
+    add_concept(t->name, 0);
+  if (const Symbol *const s = typeParamOf(&type)) {
+    const auto &p = *as<TemplateParamTree>(s->tree);
+    constraints.push_back({p.requires_clause, s, p.base});
+    constraints.push_back({clause, s, p.base});
+    add_concept(p.constraint, 0);
+  }
+  std::vector<Demand> demands;
+  for (size_t i = 0; i != constraints.size(); ++i) {
+    const Constraint c = constraints[i];
+    std::unordered_map<const NameTree *, const ExprTree *> calls;
+    auto add = [&](const NameTree &n) {
+      if (n.id && std::ranges::find(demands, n.id, &Demand::name) == demands.end())
+        demands.push_back({n.id, calls[&n], c.base});
+    };
+    NameWalker walker;
+    walker.name = [&](const NameTree &n) {
+      if (is_scope && n.scope() && n.scope()->symbol == c.param)
+        add(n);
+    };
+    walker.expression = [&](const ExprTree &e) {
+      num_steps = max_steps;
+      if (e.kind == ExprKind::Call && (e.a()->kind == ExprKind::Name || e.a()->kind == ExprKind::Member)) {
+        calls[e.a()->name] = &e;
+      } else if (e.kind == ExprKind::Member && !is_scope) {
+        const TypeTree *const object = typeOf(*e.a());
+        if (typeParamOf(e.op == Tok::Arrow ? elementOf(object) : object) == c.param)
+          add(*e.name);
+      } else if (e.kind == ExprKind::Name && e.name->has_args) {
+        const std::span<const ArgTree> args = e.name->args();
+        for (size_t k = 0; k != args.size(); ++k)
+          if (typeParamOf(args[k].type) == c.param)
+            add_concept(e.name, k);
+      }
+      return true;
+    };
+    walker.walk(c.value);
+  }
+  return demands;
 }
 
 // Those that the symbol and the ones behind it in its scope declare, in the order of the source.
