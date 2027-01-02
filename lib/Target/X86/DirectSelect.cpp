@@ -1529,6 +1529,10 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
     pushX87(args[0]);
     e.inst(x86::FABS);
     return popX87(op);
+  case Intrinsic::Fma:
+    if (!has(x86_fma) || isX87(op))
+      return DirectCodeGen::compileIntrinsic(op, call, args);
+    [[fallthrough]];
   case Intrinsic::FMulAdd: {
     if (isX87(op)) {
       pushX87(args[0]);
@@ -1542,6 +1546,18 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
     if (failed())
       return;
     RegLock a = useMut(args[0], 0, hint(op));
+    if (has(x86_fma)) {
+      // vfmadd213ss a, b, c
+      const RegLock b = use(args[1]), c = use(args[2]);
+      const VexFields v{.prefix = 0x66,
+                        .map = 2,
+                        .byte = 0xa9,
+                        .is_wide = is64,
+                        .reg = uint8_t(a - XMM0),
+                        .other = uint8_t(b - XMM0)};
+      e.vex(v, c - XMM0);
+      return define(op, std::move(a));
+    }
     instRV(is64 ? x86::MULSD : x86::MULSS, 4, a, args[1]);
     instRV(is64 ? x86::ADDSD : x86::ADDSS, 4, a, args[2]);
     return define(op, std::move(a));

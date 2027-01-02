@@ -1337,6 +1337,7 @@ void AArch64InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, 
     return select_float(MOpcode::FMINNMSrr);
   case Intrinsic::MaxNum:
     return select_float(MOpcode::FMAXNMSrr);
+  case Intrinsic::Fma:
   case Intrinsic::FMulAdd:
     return selectFMA(op, args[0], args[1], args[2]);
   case Intrinsic::CopySign:

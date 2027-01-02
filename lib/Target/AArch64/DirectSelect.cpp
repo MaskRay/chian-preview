@@ -937,6 +937,7 @@ void AArch64DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::
     return compileFP(op, FMINNM, args);
   case Intrinsic::MaxNum:
     return compileFP(op, FMAXNM, args);
+  case Intrinsic::Fma:
   case Intrinsic::FMulAdd:
     return compileFP(op, FMADD, args);
   case Intrinsic::CopySign:

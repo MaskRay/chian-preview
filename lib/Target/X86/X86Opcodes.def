@@ -271,6 +271,18 @@ X86OP(PEXTRQrri)
 PACKED(PCMPGTQ)
 // Of AVX.
 X86OP(VPBLENDVBrrr)
+
+// In the order of FusedForm.
+#define FUSED_TYPES(Name, Suffix) X86OP(Name##SS##Suffix) X86OP(Name##SD##Suffix) X86OP(Name##PS##Suffix) X86OP(Name##PD##Suffix)
+#define FUSED(Name)                                                                                                    \
+  FUSED_TYPES(Name##213, r) FUSED_TYPES(Name##213, m) FUSED_TYPES(Name##231, r) FUSED_TYPES(Name##231, m)              \
+  FUSED_TYPES(Name##132, m)
+FUSED(VFMADD)
+FUSED(VFMSUB)
+FUSED(VFNMADD)
+FUSED(VFNMSUB)
+#undef FUSED
+#undef FUSED_TYPES
 // By the size of a source element, and then by that of a result's.
 X86OP(PMOVSXBWrr)
 X86OP(PMOVSXBDrr)

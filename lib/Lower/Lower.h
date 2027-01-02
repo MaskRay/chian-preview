@@ -11,6 +11,7 @@
 #include "Support/DenseMap.h"
 #include "Support/IdTable.h"
 #include "Support/TreeMap.h"
+#include "Support/X86Features.h"
 #include <deque>
 #include <functional>
 #include <optional>
@@ -293,6 +294,8 @@ public:
   void defineVirtualTable(const Record &r) override { tableSymbol(r); }
   bool defineVariables(TranslationUnit &unit) override;
   void disableContraction() override { contracts = false; }
+  // Whether instructions multiply and add with one rounding.
+  bool hasFMA() const { return m.target.isAArch64() || (options.x86_features & x86_fma) == x86_fma; }
   // After the parser: what the whole file says about each symbol.
   void finish(const TranslationUnit &unit);
 

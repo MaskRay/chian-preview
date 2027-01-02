@@ -434,11 +434,16 @@ static Opcode operatorOpcode(NodeKind op, QualType type) {
   }
 }
 
+// Whether a product of `type` and a sum with it may become one instruction.
+bool FunctionLowering::canFuse(QualType type) const {
+  return l.contracts && l.hasFMA() &&
+         (type->kind == HK::Float || type->kind == HK::Double || type->kind == HK::LongDouble) && sizeOf(type) <= 8;
+}
+
 // `a`, `b`: of the type, except for the count of a shift.
 OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap) {
   if (type->isVector()) {
-    const HK element = type.element()->kind;
-    if (l.contracts && l.m.target.isAArch64() && (element == HK::Float || element == HK::Double)) {
+    if (canFuse(type.element())) {
       if (op == NodeKind::Mul)
         return vectorMultiply(a, b, type);
       if (op == NodeKind::Add || op == NodeKind::Sub)
@@ -459,7 +464,7 @@ OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool c
     const Opcode opc = operatorOpcode(op, type);
     if (type->kind == HK::Float16)
       return append(Opcode::FPTrunc, l.f16, 0, {append(opc, l.f32, 0, {widen(a), widen(b)})});
-    if (l.contracts && l.m.target.isAArch64() && (opc == Opcode::FAdd || opc == Opcode::FSub))
+    if (canFuse(type) && (opc == Opcode::FAdd || opc == Opcode::FSub))
       if (const OpId sum = multiplyAdd(a, b, opc == Opcode::FSub); sum != OpId::None)
         return sum;
     return append(opc, f[a].type, 0, {a, b});

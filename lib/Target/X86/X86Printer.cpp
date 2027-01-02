@@ -750,6 +750,18 @@ bool Printer::printVex() {
     if (r.prefixes & VexRow::VEX && r.map == map && r.byte == opcode && r.prefix == prefix &&
         ((r.operands != VexRow::Shift && r.operands != VexRow::Digit) || r.ext == digit))
       found = &r;
+  if (map == 2 && prefix == 0x66 && opcode >= 0x98 && opcode <= 0xbf && opcode & 8) {
+    // vfmadd213sd
+    constexpr std::string_view operations[] = {"vfmadd", "vfmsub", "vfnmadd", "vfnmsub"},
+                               orders[] = {"132", "213", "231"};
+    const bool is_scalar = opcode & 1;
+    std::string name(operations[opcode >> 1 & 3]);
+    name.append(orders[(opcode >> 4) - 9]).append(is_scalar ? "s" : "p").append(is_wide ? "d" : "s");
+    readModRM();
+    used_rex = 15;
+    const std::string from = mod == 3 ? xmm(rm) : memory(is_scalar ? size : 16, 0);
+    return write(name, {xmm(reg), xmm(n), from}), bytes == 16;
+  }
   if (!found)
     return bytes == 16 && printAvx(map, prefix, opcode, n);
   const VexRow &r = *found;

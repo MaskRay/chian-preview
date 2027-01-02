@@ -308,8 +308,11 @@ static std::optional<Intrinsic> libraryFunction(Builtin id) {
 }
 
 // An intrinsic that is the same as a function of the library.
-static std::optional<Intrinsic> intrinsicOf(Builtin id, bool has_errno) {
+static std::optional<Intrinsic> intrinsicOf(Builtin id, bool has_errno, bool has_fma) {
   switch (id) {
+  case Builtin::fma:
+  case Builtin::fmaf:
+    return has_fma ? std::optional(Intrinsic::Fma) : std::nullopt;
   case Builtin::sqrt:
   case Builtin::sqrtf:
     return has_errno ? std::nullopt : std::optional(Intrinsic::Sqrt);
@@ -378,7 +381,7 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
   const QualType type = callee.type;
   const Function *function = callee.function;
   const Builtin builtin = libraryFunction(function);
-  if (const auto same = intrinsicOf(builtin, l.options.math_errno);
+  if (const auto same = intrinsicOf(builtin, l.options.math_errno, l.hasFMA());
       same && type->has_prototype && !body.is_strict_fp) {
     std::vector<OpId> operands;
     for (NodeId a : source)

@@ -361,6 +361,7 @@ class FunctionLowering {
   ComplexValue castComplex(ComplexValue v, QualType from, QualType to);
   OpId binary(const Node &n);
   OpId binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap = false);
+  bool canFuse(QualType type) const;
   OpId multiplyAdd(OpId a, OpId b, bool is_sub);
   const VectorProduct *unusedProduct(OpId v) const;
   OpId vectorMultiply(OpId a, OpId b, QualType type);

@@ -99,6 +99,22 @@ static bool isCommutative(MOpcode opcode) {
   case MOpcode::MULPSrr:
   case MOpcode::MULPDrr:
     return true;
+    // The factors.
+#define FUSED(Name)                                                                                                    \
+  case MOpcode::Name##213SSr:                                                                                          \
+  case MOpcode::Name##213SDr:                                                                                          \
+  case MOpcode::Name##213PSr:                                                                                          \
+  case MOpcode::Name##213PDr:                                                                                          \
+  case MOpcode::Name##213SSm:                                                                                          \
+  case MOpcode::Name##213SDm:                                                                                          \
+  case MOpcode::Name##213PSm:                                                                                          \
+  case MOpcode::Name##213PDm:
+    FUSED(VFMADD)
+    FUSED(VFMSUB)
+    FUSED(VFNMADD)
+    FUSED(VFNMSUB)
+#undef FUSED
+    return true;
 #define INTRINSIC(Name, LLVMName)
 #define X86_PACKED(Name, LLVMName, Commutes)                                                                           \
   case MOpcode::Name##rr:                                                                                              \

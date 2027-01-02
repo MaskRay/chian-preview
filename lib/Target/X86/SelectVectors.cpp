@@ -135,6 +135,47 @@ void X86InstructionSelector::selectPacked(OpId op, MOpcode opc, OpId l, OpId r) 
   emit(at(opc, is_mem), {definition(result(op)), use(a), b});
 }
 
+// By what the result overwrites. The digits of the instructions say which operands are multiplied and added:
+// vfmadd213 a, b, c: a = b * a + c; vfmadd231: a = b * c + a; vfmadd132: a = a * c + b. Only c can be memory.
+enum FusedForm { Form213r, Form213m, Form231r, Form231m, Form132m };
+
+void X86InstructionSelector::selectFused(OpId op, OpId x, OpId y, OpId z) {
+  const bool is_vector = isVector128(op);
+  bool is_mem, negates_product = false, negates_sum = false;
+  for (OpId *v : {&x, &y, &z})
+    if ((*f)[*v].opc == Opcode::FNeg && !isRequested(*v))
+      *v = f->operand(*v, 0), (v == &z ? negates_sum : negates_product) ^= true;
+  auto is_memory = [&](OpId v) {
+    return foldsLoad(v) || (!is_vector && (*f)[v].opc == Opcode::ConstFP && f->constBits(v) && !isRequested(v));
+  };
+  auto memory = [&](OpId v) { return is_vector ? vectorOperand(v, is_mem) : floatOperand(v, is_mem); };
+  auto select = [&](FusedForm form, OpId a, OpId b, OpId c) {
+    const MOpcode opc = at(MOpcode::VFMADD213SSr, 40 * negates_product + 20 * negates_sum + 4 * form + 2 * is_vector +
+                                                      (is_vector ? elementSize(op) : scalarTy(op).size) / 8);
+    // Before the others, which can be the same constant and put it in a register.
+    const MOperand last = form != Form213r && form != Form231r ? memory(c) : use(reg(c));
+    emit(opc, {definition(result(op)), use(reg(a)), use(reg(b)), last});
+  };
+  // Whether `v` can share the register of the result.
+  auto ends = [&](OpId v) { return f->hasOneUse(v) && (*f)[v].block == (*f)[op].block; };
+  // Whether `v` is the phi that gets the result.
+  auto is_next = [&](OpId v) {
+    if ((*f)[v].opc == Opcode::Phi)
+      for (const UseRef u : f->uses(op))
+        if (u.user == v)
+          return true;
+    return false;
+  };
+  if (is_memory(x))
+    std::swap(x, y);
+  if (is_memory(z))
+    return select(Form213m, x, y, z);
+  const bool overwrites_sum = is_next(z) || (ends(z) && !is_next(x) && !is_next(y));
+  if (is_memory(y))
+    return overwrites_sum ? select(Form231m, z, x, y) : select(Form132m, x, z, y);
+  overwrites_sum ? select(Form231r, z, x, y) : select(Form213r, x, y, z);
+}
+
 void X86InstructionSelector::selectVectorBinary(OpId op) {
   constexpr RegClass c = RegClass::VR128;
   const Opcode opc = (*f)[op].opc;

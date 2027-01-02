@@ -2103,10 +2103,17 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
   }
   case Intrinsic::FAbs:
     return changeSign(op, MOpcode::ANDPSrm, args[0]);
+  case Intrinsic::Fma:
+    if (!has(x86_fma))
+      break;
+    [[fallthrough]];
   case Intrinsic::FMulAdd: {
-    PartTy ty = scalarTy(op);
+    const bool is_fused = has(x86_fma);
+    PartTy ty = is_fused && isVector128(op) ? PartTy{} : scalarTy(op);
     if (failed())
       return;
+    if (is_fused)
+      return selectFused(op, args[0], args[1], args[2]);
     bool is64 = ty.size == 8, is_mem;
     MOperand b = floatOperand(args[1], is_mem);
     MReg product = make(classOf(ty), at(MOpcode::MULSSrr, 2 * is_mem + is64), {use(reg(args[0])), b});
