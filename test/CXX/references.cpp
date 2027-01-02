@@ -243,6 +243,13 @@ template <class T> void elements(Both (&all)[2], Both one) {
   q[n];
 }
 
+template <class T> struct Linked { int value; Linked *next; };
+template <class T> int pointers(T t, Linked<T> *list) {
+  auto *made = new Linked<T>(t);
+  auto address = &list[t];
+  return made->value + address->next->value;
+}
+
 
 // CHECK: 10:5: Base -> 4:8
 // CHECK-NEXT: 10:11: s -> 6:14
@@ -581,6 +588,20 @@ template <class T> void elements(Both (&all)[2], Both one) {
 // CHECK-NEXT: 243:3: q -> 242:12 in 238:25
 // CHECK-NEXT: 243:4: operator[] -> 236:18 [call] in 238:25
 // CHECK-NEXT: 243:5: n -> 242:9 [read] in 238:25
+// CHECK-NEXT: 246:47: Linked -> 246:27 in 246:27
+// CHECK-NEXT: 247:33: T -> 247:17 in 247:24
+// CHECK-NEXT: 247:38: Linked -> 246:27 in 247:24
+// CHECK-NEXT: 247:45: T -> 247:17 in 247:24
+// CHECK-NEXT: 248:20: Linked -> 246:27 in 247:24
+// CHECK-NEXT: 248:27: T -> 247:17 in 247:24
+// CHECK-NEXT: 248:30: t -> 247:35 in 247:24
+// CHECK-NEXT: 249:19: list -> 247:49 in 247:24
+// CHECK-NEXT: 249:24: t -> 247:35 in 247:24
+// CHECK-NEXT: 250:10: made -> 248:9 in 247:24
+// CHECK-NEXT: 250:16: value -> 246:40 in 247:24
+// CHECK-NEXT: 250:24: address -> 249:8 in 247:24
+// CHECK-NEXT: 250:33: next -> 246:55 in 247:24
+// CHECK-NEXT: 250:39: value -> 246:40 in 247:24
 // CHECK-NOT: {{.}}
 
 // A class without a name has none for its destructor to refer to. The second error makes the exit status certain.

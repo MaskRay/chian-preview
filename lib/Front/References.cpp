@@ -198,6 +198,11 @@ const TypeTree *References::typeOf(const Symbol *s) {
 }
 
 const TypeTree *References::typeOf(const ExprTree &e) {
+  auto pointer_to = [&](const TypeTree *type) {
+    auto *const pointer = u.arena.create<TypeTree>();
+    pointer->kind = TypeTreeKind::Pointer, pointer->element = const_cast<TypeTree *>(type);
+    return pointer;
+  };
   switch (e.kind) {
   case ExprKind::Paren:
     return typeOf(*e.a());
@@ -208,11 +213,17 @@ const TypeTree *References::typeOf(const ExprTree &e) {
   case ExprKind::Call:
     return typeOf(*e.a());
   case ExprKind::Unary:
-    return e.op == Tok::Star ? elementOf(typeOf(*e.a())) : nullptr;
+    return e.op == Tok::Star  ? elementOf(typeOf(*e.a()))
+           : e.op == Tok::Amp ? pointer_to(withoutReference(typeOf(*e.a())))
+                              : nullptr;
   case ExprKind::Subscript:
     return elementOf(typeOf(*e.a()));
   case ExprKind::Conditional:
     return typeOf(*e.b());
+  case ExprKind::New: {
+    const TypeTree *const type = e.allocation->type;
+    return pointer_to(type && type->kind == TypeTreeKind::Array ? type->element : type);
+  }
   case ExprKind::Binary:
     return e.op == Tok::Comma ? typeOf(*e.b()) : e.op == Tok::Equal ? typeOf(*e.a()) : nullptr;
   case ExprKind::Cast:

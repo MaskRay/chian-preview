@@ -503,7 +503,9 @@ void copy_of_unique(lib::List<Unique> &uniques) {
 }
 
 // Only what takes the arguments before the cursor, or everything if nothing does.
-struct Chosen {};
+struct Chosen {
+  int times;
+};
 void choose(int *from, int *to);
 void choose(const Chosen &c, int times);
 template <class T> void choose(T *from, T *to, int step);
@@ -522,6 +524,17 @@ void call_choose(Chosen chosen, int *numbers, lib::List<int> &list) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):32 %s | grep -c OVERLOAD | FileCheck %s --check-prefix=CHOOSE_ANY --match-full-lines
 // CHOOSE_ANY: 3
   choose<Chosen, int, int>(chosen, 0);
+}
+
+template <class T> void pointers(T t) {
+  auto *made = new Chosen(t);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):9 %s | xargs | FileCheck %s --check-prefix=NEW --match-full-lines
+// NEW: COMPLETION: Chosen : struct COMPLETION: times : int times
+  made->times = 1;
+  auto address = &made[t];
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):12 %s | xargs | FileCheck %s --check-prefix=ADDRESS --match-full-lines
+// ADDRESS: COMPLETION: Chosen : struct COMPLETION: times : int times
+  address->times = 1;
 }
 
 // The constructors of a class without a name.
