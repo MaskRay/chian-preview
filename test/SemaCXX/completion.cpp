@@ -411,6 +411,14 @@ struct Owner {
 };
 #endif
 
+// Parameters in their list, and in a requires-expression.
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):51 %s | grep my_ | xargs | FileCheck %s --check-prefix=PARAMETERS --match-full-lines
+// PARAMETERS: COMPLETION: my_constant : macro COMPLETION: my_macro : my_macro(a, ...) COMPLETION: my_parameter : int my_parameter
+void with_parameter(int my_parameter, decltype(my_parameter) b);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):67 %s | grep my_ | xargs | FileCheck %s --check-prefix=CONSTRAINT --match-full-lines
+// CONSTRAINT: COMPLETION: my_constant : macro COMPLETION: my_macro : my_macro(a, ...) COMPLETION: my_parameter : T my_parameter
+template <class T> concept Measured = requires(T my_parameter) { { my_parameter.size }; };
+
 // Parentheses that are not closed.
 #ifdef CONDITION
 void unfinished() {

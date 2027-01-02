@@ -667,6 +667,7 @@ void Parser::completeMember(const ExprTree &object, bool is_arrow) {
 
 // `r`: what is in front of "::", or null for a name without that.
 void Parser::completeName(const ScopeRef *r) {
+  createSymbolsOfParams();
   Candidates found;
   std::vector<const Scope *> visited;
   References guess(u);
