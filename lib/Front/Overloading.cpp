@@ -1062,7 +1062,6 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
                   .to = target};
     return c;
   };
-  const bool is_bit_field = u.init.isBitField(cx, e);
   // [over.ics.ref]/4: that `int &` cannot bind to a bit-field does not matter here.
   if (is_lvalue_reference && is_lvalue && is_compatible)
     return bind();
@@ -1091,8 +1090,7 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
     return bind();
   // A temporary. One that is related would lose a qualifier, or hide that an lvalue is not moved. But it can have more
   // qualifiers inside, as for "const int *&&" and an int *.
-  const bool is_wrong = is_lvalue_reference ? !is_compatible && !is_bit_field
-                                            : is_lvalue || (topQuals(from) & ~topQuals(target));
+  const bool is_wrong = is_lvalue_reference ? !is_compatible : is_lvalue || (topQuals(from) & ~topQuals(target));
   if (is_related && is_wrong)
     return c;
   c = conversionTo(cx, e, u.types.unqualified(target), may_be_open);

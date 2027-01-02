@@ -198,6 +198,15 @@ void call(S s, const S c) {
   R r(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
   m(+s.i), m(static_cast<S &&>(s).i), g(c.i, 1L);
 }
+// A related type with more qualifiers is refused, no temporary is made.
+int copy(const int &) = delete;
+int copy(long);
+void call(volatile S v, bool b) {
+  const int &r = v.i; // expected-error {{reference}}
+  copy(v.i);
+  const int &t = b ? v.i : 1;
+  const long &l = v.i;
+}
 } // namespace bit_fields
 
 // The left operand of a built-in assignment operator is a `VQ T &` ([over.built]/18, /21).
