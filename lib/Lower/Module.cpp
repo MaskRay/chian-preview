@@ -745,6 +745,7 @@ void Lowering::finish(const TranslationUnit &unit) {
     m.structors.push(x);
   m.cf_protection = options.cf_protection, m.probes_stack = options.probes_stack;
   m.no_sse = options.no_sse, m.no_x87 = options.no_x87, m.stack_align = options.stack_align;
+  m.aligns_loops = options.aligns_loops;
   if (options.stack_protector != StackProtector::None) {
     m.stack_check_fail = librarySymbol("__stack_chk_fail");
     m.guard_segment = options.guard_segment;

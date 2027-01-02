@@ -1,6 +1,6 @@
 // The options that the Linux kernel is compiled with.
 // RUN: rm -rf %t && split-file %s %t && cd %t
-// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387 -mno-fp-ret-in-387 -mno-red-zone -mstack-alignment=8 -mskip-rax-setup -fno-asynchronous-unwind-tables -fno-delete-null-pointer-checks -falign-functions=32 -O2 -S a.c -o - | FileCheck a.c --implicit-check-not=.cfi --implicit-check-not=xmm
+// RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387 -mno-fp-ret-in-387 -mno-red-zone -mstack-alignment=8 -mskip-rax-setup -fno-asynchronous-unwind-tables -fno-delete-null-pointer-checks -falign-functions=32 -falign-loops=1 -O2 -S a.c -o - | FileCheck a.c --implicit-check-not=.cfi --implicit-check-not=xmm
 // RUN: lamvil -fno-clang -fno-PIE -mcmodel=kernel -mno-sse -mno-red-zone -mstack-alignment=8 -O0 -S a.c -o - | FileCheck a.c --check-prefix=O0 --implicit-check-not=xmm
 
 // At most 16 stores for a memset and 8 loads and stores for a memcpy, half of that for size.
@@ -133,6 +133,17 @@ void copy(struct S *p, struct S *q) { *p = *q; }
 // CHECK:      clear:
 // CHECK-COUNT-5: mov qword ptr [rdi{{.*}}], rax
 void clear(struct S *p) { __builtin_memset(p, 0, sizeof *p); }
+
+// CHECK:      count:
+// CHECK:      je
+// CHECK-NEXT: .LBB{{.*}}:
+// CHECK-NEXT: inc
+int count(struct S *p, long n) {
+  int i = 0;
+  for (; n; n = p->a[n])
+    i++;
+  return i;
+}
 
 // The stores are merged into one of 32 bytes.
 // CHECK:      merged:

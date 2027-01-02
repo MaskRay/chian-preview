@@ -679,7 +679,11 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     } else if (!target.isMacOS() && isOneOf(arg, {"-fasynchronous-unwind-tables", "-fno-asynchronous-unwind-tables"})) {
       lowering.unwind_tables = arg == "-fasynchronous-unwind-tables";
     } else if (arg.starts_with("-falign-loops=")) {
-      // Alignment is only for speed.
+      const unsigned align = atoi(std::string(arg.substr(strlen("-falign-loops="))).c_str());
+      if (align & (align - 1))
+        skip(arg);
+      // The layout chooses among the other alignments.
+      lowering.aligns_loops = align != 1;
     } else if (arg.starts_with("-falign-functions=")) {
       const unsigned align = atoi(std::string(arg.substr(strlen("-falign-functions="))).c_str());
       if (!std::has_single_bit(align) || align > 4096)

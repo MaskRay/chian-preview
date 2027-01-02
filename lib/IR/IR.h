@@ -505,6 +505,8 @@ public:
   bool no_sse = false, no_x87 = false;
   // -mstack-alignment=8: the alignment of the stack pointer before the call of a function.
   uint8_t stack_align = 16;
+  // Not with -falign-loops=1.
+  bool aligns_loops = true;
   OwnedVec<ParamInfo> params;
   std::vector<InlineAsm> assembly;
   OwnedVec<TBAAType> tbaa_types;

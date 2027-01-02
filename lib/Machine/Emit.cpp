@@ -861,7 +861,7 @@ std::string Emitter::run() {
       padFor(*b->outs[1]->dest);
   for (size_t i = 0; i != order.size(); ++i)
     emitBlock(*order[i], i + 1 != order.size() ? order[i + 1] : nullptr,
-              traits.aligns_loops ? layout.alignments[i] : 1);
+              traits.aligns_loops && in.module->aligns_loops ? layout.alignments[i] : 1);
   if (values.isActive())
     for (const Block *b : f.blocks)
       if (forwards[b->number] != b)

@@ -76,6 +76,8 @@ struct LowerOptions {
   bool optimizes_size = false;
   // -fno-delete-null-pointer-checks.
   bool is_null_valid = false;
+  // Not with -falign-loops=1.
+  bool aligns_loops = true;
   // log2 of -falign-functions=.
   uint8_t function_align = 0;
   // -fasynchronous-unwind-tables, or exceptions can pass through functions.
