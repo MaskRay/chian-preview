@@ -268,14 +268,14 @@ static Reloc gotRelocation(const Encoding &enc) {
 // The operands follow from the form and the order of those that the
 // description has.
 void X86Emitter::encode(const Operation &op, const Encoding &enc) {
-  lamvil::Reg regs[2] = {NoReg, NoReg};
-  bool is_byte[2] = {};
+  lamvil::Reg regs[3] = {NoReg, NoReg, NoReg};
+  bool is_byte[3] = {};
   unsigned num_regs = 0, condition = 0;
   const Property *address = nullptr, *immediate = nullptr;
   auto add = [&](const OperandSpec &spec, const Value &v) {
     if (spec.is_fixed_reg)
       return;
-    assert(num_regs != 2);
+    assert(num_regs != 3);
     regs[num_regs] = regOf(v);
     is_byte[num_regs++] = spec.reg_or_class == X86::GR8;
   };
@@ -340,6 +340,17 @@ void X86Emitter::encode(const Operation &op, const Encoding &enc) {
     e.imm(0x66, 1);
   auto number = [](lamvil::Reg r) { return isXMM(r) ? unsigned(r - lamvil::XMM0) : r; };
   bool is_mem = enc.form == Encoding::DestMem || enc.form == Encoding::SrcMem || enc.form == Encoding::DigitMem;
+  if (enc.vex) {
+    VexFields v{.prefix = enc.prefix, .map = enc.map, .byte = enc.byte, .is_wide = enc.wide};
+    v.reg = is_digit ? enc.digit_value : number(regs[0]);
+    // blsr has the result there.
+    const unsigned other = is_digit ? 0 : enc.vex == Encoding::VexFirst || is_mem ? 1 : 2;
+    if (enc.vex != Encoding::VexNone)
+      v.other = number(regs[other]);
+    assert(!imm_bytes && "a VEX instruction with an immediate");
+    return is_mem ? e.vex(v, memOf(op, address->address), 0)
+                  : e.vex(v, number(regs[is_digit || enc.vex != Encoding::VexFirst ? 1 : 2]));
+  }
   if (is_mem) {
     Mem m = memOf(op, address->address);
     if (m.reloc == Reloc::GOTPCREL)

@@ -102,6 +102,7 @@ private:
   void selectAnd(OpId op, PartTy ty);
   bool selectRotate(OpId op, PartTy ty);
   void rotate(OpId op, OpId v, OpId count, bool is_left);
+  MReg countRegister(OpId n, unsigned bits);
   void shiftCount(OpId n, unsigned bits);
   void selectShift(OpId op, PartTy ty);
   void selectMul(OpId op, PartTy ty);

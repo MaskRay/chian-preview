@@ -31,7 +31,7 @@ SYMBOLIC = {'MOV32ri', 'MOV64ri', 'MOV64ri32', 'MOV32mi', 'MOV64mi32', 'ADD64ri3
 # instead. Conversions between floating-point types and square roots are
 # missing: from memory they depend on what the register held before. So are
 # divisions, which have a state of their own.
-FOLDED = '''POPCNT32rr POPCNT64rr ADD32rr ADD64rr SUB32rr SUB64rr AND8rr OR8rr XOR8rr ADC32rr ADC64rr SBB32rr SBB64rr AND32rr AND64rr OR32rr
+FOLDED = '''POPCNT32rr POPCNT64rr LZCNT32rr LZCNT64rr TZCNT32rr TZCNT64rr ANDN32rr ANDN64rr ADD32rr ADD64rr SUB32rr SUB64rr AND8rr OR8rr XOR8rr ADC32rr ADC64rr SBB32rr SBB64rr AND32rr AND64rr OR32rr
 OR64rr XOR32rr XOR64rr IMUL32rr IMUL32rri IMUL64rr IMUL64rri32 MUL32r MUL64r IMUL32r IMUL64r CMOV32rr CMOV64rr
 MOVSX32rr8 MOVSX32rr16 MOVSX64rr8 MOVSX64rr16 MOVSX64rr32 MOVZX32rr8 MOVZX32rr16 CMP8rr CMP16rr CMP32rr CMP64rr CMP8ri
 CMP16ri CMP32ri CMP64ri32 TEST8ri TEST16ri TEST32ri TEST64ri32 ADDSSrr ADDSDrr SUBSSrr SUBSDrr MULSSrr MULSDrr DIVSSrr
@@ -191,6 +191,11 @@ def encoding(name):
         form, ext = 'Digit', 6
     elif m := re.fullmatch(r'MRM(\d)([rm])', form):
         form, ext = 'DigitMem' if m[2] == 'm' else 'Digit', int(m[1])
+    # The operand that only a VEX prefix has a place for.
+    vex = 'NoVex'
+    if field(r, 'OpEnc') == 'EncVEX':
+        vex = 'VexLast' if form.endswith('4VOp3') else 'VexFirst' if r['hasVEX_4V'] else 'VexNone'
+        form = form.removesuffix('4VOp3')
     form = {'MRMDestReg': 'DestReg', 'MRMDestMem': 'DestMem', 'MRMSrcReg': 'SrcReg', 'MRMSrcMem': 'SrcMem',
             'MRMSrcRegCC': 'SrcReg', 'MRMSrcMemCC': 'SrcMem', 'MRMXrCC': 'Digit', 'MRMXmCC': 'DigitMem',
             'AddRegFrm': 'AddReg', 'RawFrm': 'Raw'}.get(form, form)
@@ -206,7 +211,8 @@ def encoding(name):
             prefix = 0x66
     op_map = {'OB': 0, 'TB': 1, 'T8': 2, 'TA': 3}[field(r, 'OpMap')]
     return (f'{{Encoding::{form}, 0x{prefix:02x}, {op_map}, 0x{bits(r, "Opcode"):02x}, {ext}, '
-            f'{r["hasREX_W"] and 1 or 0}, {r["hasLockPrefix"] and 1 or 0}, {imm}{data16}}}')
+            f'{r["hasREX_W"] and 1 or 0}, {r["hasLockPrefix"] and 1 or 0}, {imm}{data16 or (vex != "NoVex" and ", 0" or "")}'
+            f'{vex != "NoVex" and ", Encoding::" + vex or ""}}}')
 
 
 # What LLVM does not have.

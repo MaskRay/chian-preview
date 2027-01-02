@@ -458,6 +458,10 @@ struct Encoding {
   uint8_t imm_bytes = 0;
   // 16-bit operands of an instruction with the prefix 0xf2 or 0xf3: 0x66 is in front of it.
   bool data16 = false;
+  // Whether the instruction has a VEX prefix, and which source register the prefix names, as ModRM has no place for it:
+  // none, the first or the last. With a digit it is the result.
+  enum VexTy : uint8_t { NoVex, VexNone, VexFirst, VexLast };
+  VexTy vex = NoVex;
 };
 
 struct OperationName {

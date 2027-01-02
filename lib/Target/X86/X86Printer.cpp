@@ -2,6 +2,7 @@
 #include "Target/X86/X86Printer.h"
 #include "Support/Containers.h"
 #include "Target/X86/X86Encoder.h"
+#include "Target/X86/X86VexRows.h"
 
 #include <algorithm>
 #include <cstring>
@@ -136,6 +137,7 @@ class Printer {
   bool printCRC32(uint8_t map, uint8_t opcode);
   bool printRow(const Row &row);
   bool printFromTable(uint8_t map, uint8_t opcode);
+  bool printVex();
 
 public:
   Printer(std::span<const uint8_t> bytes, const X86References &references) : bytes(bytes), references(references) {}
@@ -157,6 +159,8 @@ static std::string_view sizeName(unsigned size) {
     return "tbyte ptr ";
   case 16:
     return "xmmword ptr ";
+  case 32:
+    return "ymmword ptr ";
   default:
     return "";
   }
@@ -665,6 +669,60 @@ bool Printer::printFromTable(uint8_t map, uint8_t opcode) {
   return printRow(*found);
 }
 
+// The instruction with a VEX prefix, in which the bits of registers are inverted.
+bool Printer::printVex() {
+  const bool is_short = next() == 0xc5;
+  const uint8_t first = next(), second = is_short ? first : next();
+  const uint8_t map = is_short ? 1 : first & 31, other = ~second >> 3 & 15;
+  const bool is_wide = !is_short && second >> 7;
+  rex = (is_short ? ~first >> 5 & 4 : ~first >> 5 & 7) | is_wide << 3;
+  const unsigned bytes = second & 4 ? 32 : 16, size = is_wide ? 8 : 4;
+  const uint8_t opcode = next(), digit = at < this->bytes.size() ? this->bytes[at] >> 3 & 7 : 0;
+  constexpr uint8_t prefixes[] = {0, 0x66, 0xf3, 0xf2};
+  const uint8_t prefix = prefixes[second & 3];
+  const VexRow *found = nullptr;
+  for (const VexRow &r : vex_rows)
+    if (r.prefixes & VexRow::VEX && r.map == map && r.byte == opcode && r.prefix == prefix &&
+        ((r.operands != VexRow::Shift && r.operands != VexRow::Digit) || r.ext == digit))
+      found = &r;
+  if (!found)
+    return false;
+  const VexRow &r = *found;
+  if (r.operands == VexRow::None)
+    return write(r.name), bytes == 16;
+  readModRM();
+  used_rex = 15;
+  auto vector = [&](unsigned n, unsigned n_bytes) { return (n_bytes == 32 ? "ymm" : "xmm") + std::to_string(n); };
+  auto operand_of = [&](unsigned n_bytes, unsigned n_trailing) {
+    return mod == 3 ? vector(rm, n_bytes) : memory(n_bytes, n_trailing);
+  };
+  switch (r.operands) {
+  case VexRow::Load:
+    // Assemblers prefer the opcode of the store if that makes the prefix shorter.
+    out.is_exact &= mod != 3;
+    return write(r.name, {vector(reg, bytes), operand_of(bytes, 0)}), true;
+  case VexRow::Store:
+    return write(r.name, {operand_of(bytes, 0), vector(reg, bytes)}), true;
+  case VexRow::Part:
+    return write(r.name, {vector(reg, bytes), mod == 3 ? vector(rm, 16) : memory(r.size, 0)}), true;
+  case VexRow::Three:
+  case VexRow::Compare:
+    return write(r.name, {vector(reg, bytes), vector(other, bytes), operand_of(bytes, 0)}), true;
+  case VexRow::Shift: {
+    const std::string from = operand_of(bytes, 1);
+    return write(r.name, {vector(other, bytes), from, immediate(1, false)}), true;
+  }
+  case VexRow::General:
+    return write(r.name, {registerName(reg, size), registerName(other, size), operand(size, 0)}), true;
+  case VexRow::Count:
+    return write(r.name, {registerName(reg, size), operand(size, 0), registerName(other, size)}), true;
+  case VexRow::Digit:
+    return write(r.name, {registerName(other, size), operand(size, 0)}), true;
+  default:
+    return false;
+  }
+}
+
 PrintedInstruction Printer::run() {
   out.is_exact = true;
   for (bool is_prefix = true; is_prefix;) {
@@ -680,6 +738,11 @@ PrintedInstruction Printer::run() {
     if (is_prefix && !flag)
       repeat = x;
     at += is_prefix;
+  }
+  if (at < bytes.size() && (bytes[at] == 0xc4 || bytes[at] == 0xc5)) {
+    const bool is_known = !has_66 && !repeat && !is_locked && printVex() && !is_cut;
+    out.size = at;
+    return is_known ? std::move(out) : PrintedInstruction();
   }
   if (at < bytes.size() && bytes[at] >> 4 == 4)
     rex = bytes[at++];

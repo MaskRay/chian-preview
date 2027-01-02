@@ -375,9 +375,28 @@ bool X86InstructionSelector::selectSum(OpId op, PartTy ty) {
 void X86InstructionSelector::selectAnd(OpId op, PartTy ty) {
   OpId l = f->operand(op, 0);
   std::optional<uint64_t> c = constInt(f->operand(op, 1));
+  bool is64 = ty.is64();
+  if (!c && ty.bits >= 32 && has(x86_bmi))
+    for (uint32_t i : {0, 1}) {
+      const OpId v = f->operand(op, i), other = f->operand(op, !i);
+      const Op &def = (*f)[v];
+      if ((def.opc != Opcode::Xor && def.opc != Opcode::Add) || !f->hasOneUse(v) ||
+          constInt(f->operand(v, 1)) != ~uint64_t(0) >> (64 - ty.bits))
+        continue;
+      const OpId x = f->operand(v, 0);
+      // ~x & y
+      if (def.opc == Opcode::Xor) {
+        const MOperand inverted = use(reg(x));
+        const bool is_mem = ty.hasExactSize() && foldsLoad(other);
+        return emit(at(MOpcode::ANDN32rr, 2 * is_mem + is64),
+                    {definition(result(op)), inverted, is_mem ? mem(loadMem(other)) : use(reg(other))});
+      }
+      // x & (x - 1)
+      if (x == other)
+        return emit(at(MOpcode::BLSR32rr, is64), {definition(result(op)), use(reg(x))});
+    }
   if (!c || ty.bits < 32)
     return selectALU(op, ty, AluOp::AND);
-  bool is64 = ty.is64();
   auto widen = [&](MReg r) { define(op, is64 ? zeroExtend32(r) : r); };
   if (const unsigned bits = std::countr_one(*c); bits && bits < 32 && !(*c >> bits) && masksForFree(l, bits, 3))
     return widen(lowBits(l, bits));
@@ -414,18 +433,22 @@ void X86InstructionSelector::rotate(OpId op, OpId v, OpId count, bool is_left) {
   define(op, ty.size < 4 ? make(RegClass::GR32, MOpcode::ANYEXT, {use(r)}) : r);
 }
 
-// Puts the count `n` of a shift of `bits` bits into cl.
-void X86InstructionSelector::shiftCount(OpId n, unsigned bits) {
+// A register whose low bits are the count `n` of a shift of `bits` bits.
+MReg X86InstructionSelector::countRegister(OpId n, unsigned bits) {
   n = skipCountMask(n, bits);
   if (bits >= 32 && (*f)[n].opc == Opcode::Sub && f->hasOneUse(n)) {
     std::optional<uint64_t> c = constInt(f->operand(n, 0));
     if (c && *c && *c % bits == 0) {
       bool is64 = scalarTy(n).is64();
-      MReg r = make(is64 ? RegClass::GR64 : RegClass::GR32, at(MOpcode::NEG32r, is64), {use(reg(f->operand(n, 1)))});
-      return emit(MOpcode::COPY, {definition(RCX), low(r, 1)});
+      return make(is64 ? RegClass::GR64 : RegClass::GR32, at(MOpcode::NEG32r, is64), {use(reg(f->operand(n, 1)))});
     }
   }
-  MOperand r = low(n, 1);
+  return reg(n);
+}
+
+// Puts the count `n` of a shift of `bits` bits into cl.
+void X86InstructionSelector::shiftCount(OpId n, unsigned bits) {
+  const MOperand r = low(countRegister(n, bits), 1);
   emit(MOpcode::COPY, {definition(RCX), r});
 }
 
@@ -443,6 +466,16 @@ void X86InstructionSelector::selectShift(OpId op, PartTy ty) {
                 : bytes == 2 ? is64 ? MOpcode::MOVSX64rr16 : MOpcode::MOVSX32rr16
                              : MOpcode::MOVSX64rr32,
                 {definition(res), low(f->operand(l, 0), bytes)});
+  }
+  if (!c && has(x86_bmi2)) {
+    const MOpcode by_reg = opc == Opcode::Shl    ? MOpcode::SHLX32rr
+                           : opc == Opcode::LShr ? MOpcode::SHRX32rr
+                                                 : MOpcode::SARX32rr;
+    const bool is_mem = ty.hasExactSize() && ty.bits == width && foldsLoad(l);
+    const MOperand x =
+        is_mem ? mem(loadMem(l)) : use(opc == Opcode::Shl ? reg(l) : extend(l, opc == Opcode::AShr, width));
+    const MReg n = countRegister(r, width);
+    return emit(at(by_reg, 2 * is_mem + is64), {definition(res), x, is64 ? use(anyExtend32(n)) : low(n, 4)});
   }
   MReg x = opc == Opcode::Shl ? reg(l) : extend(l, opc == Opcode::AShr, width);
   MOpcode by_cl = opc == Opcode::Shl ? MOpcode::SHL32rCL : opc == Opcode::LShr ? MOpcode::SHR32rCL : MOpcode::SAR32rCL;
@@ -1572,9 +1605,15 @@ void X86InstructionSelector::selectBitCount(OpId op, bool is_leading, std::span<
                        : make(c, alu(AluOp::OR, RI, 4), {use(x), imm(int64_t(1) << ty.bits)});
       is_defined = false;
     }
+    if (has(x86_bmi))
+      return define(op, make(c, at(MOpcode::TZCNT32rr, is64), {use(x)}));
     return define(op, make(c, at(MOpcode::BSF32rr, is64), {use(fallback(width)), use(x)}));
   }
   MReg x = extend(args[0], false, width);
+  if (has(x86_lzcnt)) {
+    const MReg n = make(c, at(MOpcode::LZCNT32rr, is64), {use(x)});
+    return define(op, ty.bits == width ? n : make(c, alu(AluOp::SUB, RI, width / 8), {use(n), imm(width - ty.bits)}));
+  }
   // xor turns -1 into the width of the type if this is a mask, and x86 has bsr.
   MReg n = make(c, at(MOpcode::BSR32rr, is64), {use(fallback(2 * width - 1)), use(x)});
   n = make(c, alu(AluOp::XOR, RI, width / 8), {use(n), imm(width - 1)});
