@@ -1663,7 +1663,7 @@ NodeId Statements::returnValue(const Cx &cx, NodeId e, SourceLoc loc) {
     return Bad;
   const bool is_result = v && !v->is_parameter && !v->type->isReference() && type->isRecord() && v->type->isRecord() &&
                          v->type->record == type->record && !v->attrs.align && is_variable;
-  if (v && !is_xvalue && (type->isRecord() || type->kind == TypeKind::RValueReference || v->type->isRecord()))
+  if (v && !is_xvalue)
     e = u.operators.moveIfPossible(cx, type, e, loc);
   if (e == Bad)
     return Bad;

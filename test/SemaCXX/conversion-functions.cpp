@@ -667,3 +667,11 @@ void f(Ambiguous a, LValue l) {
 }
 } // namespace temporaries_of_rvalue_references
 #endif
+
+// A returned parameter is an xvalue only since C++23.
+namespace returned {
+struct T { operator int &&() &&; };
+T &&same(T &&x) { return x; } // expected-error {{cannot bind to lvalue of type}}
+int &&scalar(int &&x) { return x; } // expected-error {{rvalue reference to type 'int' cannot bind to lvalue of type 'int'}}
+T &&moved(T &&x) { return static_cast<T &&>(x); }
+} // namespace returned

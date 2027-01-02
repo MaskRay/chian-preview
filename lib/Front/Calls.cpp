@@ -941,10 +941,11 @@ const Variable *Operators::movableVariable(const Cx &cx, NodeId e) {
 }
 
 NodeId Operators::moveIfPossible(const Cx &cx, QualType type, NodeId e, SourceLoc loc) {
-  if (e == Bad || (!type->isRecord() && !cx.typeOf(e)->isRecord() && !type->isReference()))
+  // Only the overload resolution for a constructor takes an rvalue first.
+  if (e == Bad || !type->isRecord())
     return e;
   // Of its own class the constructor decides: A(A &) copies it only as an lvalue.
-  if (type->isRecord() && cx.typeOf(e)->isRecord() && type->record == cx.typeOf(e)->record &&
+  if (cx.typeOf(e)->isRecord() && type->record == cx.typeOf(e)->record &&
       !u.classes.selectSpecial(cx, *type->record, SpecialMember::MoveConstructor, cx.typeOf(e).isConst()))
     return e;
   const NodeId moved = u.init.toXValue(cx, e, loc);

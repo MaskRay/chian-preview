@@ -46,4 +46,12 @@ B make() { return B(); } struct C : B { int c; C() : B(make()), c(3) {} C(int) :
 struct From { operator B() { return make(); } explicit operator V() { return V(); } }; struct E : B { E() : B(From()) {} }; struct F : V { F() : V(From()) {} };
 void run() { { C c; printf("%d %d\n", c.b, c.c); } { C c(1); printf("%d\n", c.c); } { D d(true); printf("\n"); } { M m; printf("\n"); } { E e; printf("%d\n", e.b); } { F f; printf("\n"); } }
 }
-int main() { n0::run(); n1::run(); n2::run(); n3::run(); n4::run(); n5::run(); n6::run(); }
+// Before C++23, a returned variable is an rvalue only for a constructor of the result.
+namespace n7 {
+struct T { operator int() && { return 1; } operator int() & { return 2; } };
+struct U { int i; U(T &&) : i(3) {} U(T &) : i(4) {} };
+int scalar(T x) { return x; }
+U object(T x) { return x; }
+void run() { printf("%d %d\n", scalar(T()), object(T()).i); }
+}
+int main() { n0::run(); n1::run(); n2::run(); n3::run(); n4::run(); n5::run(); n6::run(); n7::run(); }
