@@ -209,3 +209,23 @@ void call() {
   f2<int>(); // expected-error {{no matching function for call to 'f2'}}
 }
 } // namespace broken_constraint_var
+
+// [temp.constr.atomic]/3: a constraint is not satisfied if an argument for a parameter that it names is invalid.
+namespace invalid_arguments {
+struct Plain {};
+struct Nested {
+  using type = int;
+  static constexpr int n = 1;
+};
+template <class T> concept NoMember = !requires { typename T::x; };
+template <class T> concept OfNested = NoMember<typename T::type>;
+template <class T> concept OfPointer = OfNested<T *> || false;
+static_assert(OfNested<Nested> && !OfNested<Plain> && !OfPointer<Nested>);
+template <int N> concept NoArray = !requires { new int[N - 2]; };
+template <class T> concept OfValue = NoArray<T::n>;
+static_assert(OfValue<Nested> && !OfValue<Plain>);
+template <class T, class U> concept NamesFirst = !(sizeof(T) == 99);
+static_assert(NamesFirst<int, int>);
+template <class T> concept OtherIsInvalid = NamesFirst<int, typename T::type>;
+static_assert(OtherIsInvalid<Plain>);
+} // namespace invalid_arguments

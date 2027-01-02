@@ -19,6 +19,26 @@ static const NameTree *conceptIn(const ExprTree &e) {
   return s && s->kind == SymbolKind::Template && s->tree && as<TemplateTree>(s->tree)->value ? e.name : nullptr;
 }
 
+// The parameter mapping of the atomic constraint `e`: the arguments for the template parameters that it names.
+static ArgList mappedArgs(Unit &u, const Cx &cx, const ExprTree &e) {
+  std::vector<const Symbol *> params;
+  NameWalker walker;
+  walker.name = [&](const NameTree &n) {
+    const Symbol *s = n.isQualified() ? nullptr : n.symbol;
+    if (s &&
+        (s->kind == SymbolKind::TypeParam || s->kind == SymbolKind::ValueParam ||
+         s->kind == SymbolKind::TemplateParam) &&
+        std::find(params.begin(), params.end(), s) == params.end())
+      params.push_back(s);
+  };
+  walker.walk(&e);
+  ArgList args;
+  for (const Symbol *s : params)
+    if (const Env *env = u.lookup.envOf(cx.env, *s); env && env->kind == Env::Args && s->slot < env->args.size())
+      args.push_back(env->args[s->slot]);
+  return args;
+}
+
 std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
   if (e.kind == ExprKind::Paren)
     return holds(cx, *e.a());
@@ -42,6 +62,15 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
     ArgList args;
     Tmpl *t = conceptOf(x, *name, args, /*allows_invalid=*/true);
     return t && isSatisfied(x, *t, args, cx.loc(e.extent)) && !attempt.failed();
+  }
+  // [temp.constr.atomic]/3: the constraint is false if an argument is invalid, also if it is the negation of a
+  // requires-expression.
+  auto is_invalid = [](const TemplateArg &a) { return a.kind == TemplateArg::Invalid; };
+  if (cx.env && cx.env->kind == Env::Args && std::ranges::any_of(cx.env->args, is_invalid) &&
+      std::ranges::any_of(mappedArgs(u, cx, e), is_invalid)) {
+    u.rejection.error.clear();
+    u.addInvalid(cx.loc(e.extent), cx.base, e.extent);
+    return false;
   }
   // What the expression uses has constraints of its own, but the requirements of a requires-expression belong to it.
   std::string *const because = u.because;
@@ -397,21 +426,7 @@ class Normalizer {
   std::vector<Atom> atoms;
 
   NormalForm atom(const Cx &cx, const ExprTree &e) {
-    std::vector<const Symbol *> params;
-    NameWalker walker;
-    walker.name = [&](const NameTree &n) {
-      const Symbol *s = n.isQualified() ? nullptr : n.symbol;
-      if (s &&
-          (s->kind == SymbolKind::TypeParam || s->kind == SymbolKind::ValueParam ||
-           s->kind == SymbolKind::TemplateParam) &&
-          std::find(params.begin(), params.end(), s) == params.end())
-        params.push_back(s);
-    };
-    walker.walk(&e);
-    Atom own{&e, {}};
-    for (const Symbol *s : params)
-      if (const Env *env = u.lookup.envOf(cx.env, *s); env && env->kind == Env::Args && s->slot < env->args.size())
-        own.args.push_back(env->args[s->slot]);
+    Atom own{&e, mappedArgs(u, cx, e)};
     const auto it = std::find(atoms.begin(), atoms.end(), own);
     const uint32_t number = it - atoms.begin();
     if (it == atoms.end())
