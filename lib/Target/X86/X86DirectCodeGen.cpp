@@ -182,8 +182,9 @@ void X86DirectCodeGen::prologue() {
       return;
     e.inst(x86::TESTmr, 1, RAX, RAX);
     uint32_t skip = jumpIf({Cond::One, CC::E}, BlockId::None);
+    // With -mstack-alignment=8, rbp is not always a multiple of 16.
     for (unsigned i = 0; i != 8; ++i)
-      e.inst(x86::MOVAPSmr, 4, XMM0 + i, frame(reg_save_area + 48 + 16 * i).mem);
+      e.inst(x86::MOVUPSmr, 4, XMM0 + i, frame(reg_save_area + 48 + 16 * i).mem);
     bindBranches(skip, skip + 1);
   }
 }

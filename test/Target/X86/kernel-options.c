@@ -37,7 +37,7 @@
 
 // What needs the registers or the alignment goes to clang.
 // RUN: seq 4 | xargs -I{} sh -c 'lamvil -fno-clang -mno-sse -mno-80387 -O0 -DN={} -c b.c; lamvil -fno-clang -mno-sse -mno-80387 -O2 -DN={} -c b.c; true' 2>&1 | FileCheck b.c
-// RUN: printf "%%s\\n" -mno-sse2 -mstack-alignment=8 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
+// RUN: printf "%%s\\n" -mno-sse2 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
 //--- fentry.c
 // The registers with arguments must survive.
 volatile int calls;
@@ -116,7 +116,6 @@ void copy72(void *p, void *q) { __builtin_memcpy(p, q, 72); }
 
 //--- a.c
 // ERR:      -mno-sse2 is not supported
-// ERR-NEXT: -mstack-alignment=8 is not supported
 // ERR-NEXT: -mcmodel=kernel is not supported
 // ERR-NEXT: -mno-fp-ret-in-387 is not supported
 #ifdef __SSE2__

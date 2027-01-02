@@ -803,9 +803,6 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     skip("-mno-sse2");
   if (needs_no_x87 && !lowering.no_x87)
     skip("-mno-fp-ret-in-387");
-  // Instructions of SSE rely on 16.
-  if (lowering.stack_align == 8 && !lowering.no_sse)
-    skip("-mstack-alignment=8");
   predefine.no_sse = lowering.no_sse;
   // Exceptions need the tables.
   lowering.unwind_tables |= is_cxx ? preprocessor.exceptions : c_exceptions;

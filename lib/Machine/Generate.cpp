@@ -92,8 +92,11 @@ std::string MachineGenerator::allocate(const MFunction &in, MIFunction &f, const
 std::string MachineGenerator::generate(const MFunction &in, const FunctionInfo &info, bool verify,
                                        FunctionCode &out) const {
   MIFunction f(traits.register_names);
-  const bool is_aligned = std::any_of(in.frame.begin(), in.frame.end(),
-                                      [&](auto &x) { return !x.is_fixed && 1u << x.align > in.module->stack_align; });
+  // Instructions read the slots of spilled vectors as operands, which have to be aligned.
+  const bool is_aligned =
+      std::any_of(in.frame.begin(), in.frame.end(),
+                  [&](auto &x) { return !x.is_fixed && 1u << x.align > in.module->stack_align; }) ||
+      (in.module->stack_align < 16 && std::ranges::find(in.vregs, RegClass::VR128) != in.vregs.end());
   // It takes one register to find the arguments and another for the objects.
   if (in.has_dynamic_stack && is_aligned)
     return "aligned object besides allocas";
