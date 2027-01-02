@@ -186,3 +186,11 @@ template <class T> struct Compared {
 template bool Compared<Plain>::operator==(const Compared<Plain> &) const;
 void assign(InClass<int> &a) { a = a; } // expected-error {{cannot be assigned because its copy assignment operator is implicitly deleted}}
 } // namespace deleted_members
+
+// The body of a member with a wrong declaration is not made.
+namespace wrong_results {
+template <class T> struct S {
+  S operator=(const S &) = default; // expected-error {{explicitly-defaulted copy assignment operator must return}}
+};
+template S<int> S<int>::operator=(const S<int> &);
+} // namespace wrong_results

@@ -2252,9 +2252,13 @@ bool Declarations::complete(Class &c) {
       auto &f = as<Fn>(*d);
       if (!typed(f))
         continue;
-      if ((m->symbol->prev && !is_in_template && !checkOverload(cx, c, f, *m->symbol)) ||
-          (f.is_defaulted && !checkDefaulted(cx, f)))
+      if (m->symbol->prev && !is_in_template && !checkOverload(cx, c, f, *m->symbol))
         continue;
+      if (f.is_defaulted && !checkDefaulted(cx, f)) {
+        // An explicit instantiation must not make the body of void operator=(const S &) = default;.
+        f.checked = State::Failed;
+        continue;
+      }
       if (f.function_kind == FunctionKind::Destructor)
         c.destructor = &f;
       if (!f.is_static_member)
