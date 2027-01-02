@@ -1143,6 +1143,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
                                                        "cpu_dispatch",
                                                        "cpu_specific",
                                                        "force_align_arg_pointer",
+                                                       "function_return",
                                                        "intel_ocl_bicc",
                                                        "interrupt",
                                                        "loader_uninitialized",

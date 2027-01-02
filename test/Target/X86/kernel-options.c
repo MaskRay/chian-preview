@@ -17,6 +17,7 @@
 // RUN: lamvil -fno-clang -verify -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mindirect-branch-cs-prefix thunks.c -o O2 && ./O2
 // RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mindirect-branch-cs-prefix -S thunks.c -o - | FileCheck thunks.c --implicit-check-not="call {{r|qword}}" --implicit-check-not="jmp {{r|qword}}"
 // RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mfunction-return=keep -S thunks.c -o - | FileCheck thunks.c --check-prefix=KEEP
+// RUN: echo '__attribute__((function_return("keep"))) void f(void) {}' | not lamvil -fno-clang -fsyntax-only -xc - 2>&1 | grep "'function_return' is not supported"
 
 // __fentry__ is called before the frame is there, and int3 follows each return and indirect jump.
 // RUN: lamvil -fno-clang -verify -O0 -pg -mfentry -mharden-sls=all fentry.c -o fentry0 && ./fentry0
