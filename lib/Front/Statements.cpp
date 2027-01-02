@@ -2297,7 +2297,7 @@ bool Statements::initializeVariable(const Cx &cx, Var &v, const VariableTree &t,
     return v.type = type, true;
   v.type = type;
   if (u.references)
-    u.references->noteType(t, type);
+    u.references->noteType(&t, type);
   if (is_deduced && !u.type_trees.checkAlignas(cx, t, type))
     return false;
   if (v.attrs.rare->cleanup && v.is_local && v.storage != Storage::Static && !checkCleanup(u, cx, v, loc))
@@ -2763,6 +2763,8 @@ bool Statements::bindParts(const Cx &cx, const BindingTree &t, Var &object, Smal
     if (u.unit.written)
       u.unit.written->bindings[&object].push_back(v);
     Symbol &s = *t.names[number_of(i)];
+    if (u.references)
+      u.references->noteType(&s, v->rare->tuple_element ? v->rare->tuple_element : v->type);
     v->is_repeated = out && s.name->name == "_" && s.prev && s.prev->kind == SymbolKind::Variable;
     if (s.is_pack)
       elements[i - pack] = v;

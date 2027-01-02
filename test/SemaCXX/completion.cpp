@@ -148,7 +148,7 @@ struct Kinds : Origin {
 };
 void of_kinds(Kinds kinds) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):9 %s | xargs -d '\n' | FileCheck %s --check-prefix=KINDS --match-full-lines
-// KINDS: COMPLETION: Kinds : struct COMPLETION: Level : enum COMPLETION: Origin : class (inherited) COMPLETION: callback : int (*callback)(int code, ...) COMPLETION: hide : void hide(int depth = 1) const COMPLETION: hide : T &hide(T &) COMPLETION: level : Level level COMPLETION: low : enumerator COMPLETION: names : const char *const names[3] COMPLETION: null : static-property COMPLETION: other : field COMPLETION: own : int own (inherited) (hidden) COMPLETION: shared : int shared (inherited) (hidden)
+// KINDS: COMPLETION: Kinds : struct COMPLETION: Level : enum COMPLETION: Origin : class (inherited) COMPLETION: callback : int (*callback)(int code, ...) COMPLETION: hide : void hide(int depth = 1) const COMPLETION: hide : T &hide(T &) COMPLETION: level : Level level COMPLETION: low : enumerator COMPLETION: names : const char *const names[3] COMPLETION: null : decltype(nullptr) null COMPLETION: other : const char *volatile other COMPLETION: own : int own (inherited) (hidden) COMPLETION: shared : int shared (inherited) (hidden)
   kinds.size;
 }
 

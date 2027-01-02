@@ -82,52 +82,67 @@ static std::string textOf(const Unit &u, uint32_t base, std::span<ParamTree *con
   return "(" + s + (!is_variadic ? ")" : s.empty() ? "...)" : ", ...)");
 }
 
+static std::string textOf(unsigned quals) {
+  return std::string(quals & QualType::Const ? "const " : "") + (quals & QualType::Volatile ? "volatile " : "") +
+         (quals & QualType::Restrict ? "__restrict " : "");
+}
+
 // The declaration of `name`, with names of types as they are written: "const size_type *name", "int (*name)(char c)".
-// "" if it has something else, e.g. decltype.
+// "" for an unnamed class or enumeration, and after an error.
 static std::string declarationOf(const Unit &u, uint32_t base, const TypeTree &type, std::string name) {
-  auto of_element = [&] { return declarationOf(u, base, *type.element, std::move(name)); };
+  const TypeTree *const element = type.element;
   switch (type.kind) {
   case TypeTreeKind::Pointer:
   case TypeTreeKind::LValueReference:
   case TypeTreeKind::RValueReference:
-    name.insert(0, type.kind == TypeTreeKind::Pointer ? "*" : type.kind == TypeTreeKind::LValueReference ? "&" : "&&");
-    if (type.element->kind == TypeTreeKind::Array || type.element->kind == TypeTreeKind::Function)
+  case TypeTreeKind::MemberPointer:
+    name.insert(0, type.kind == TypeTreeKind::MemberPointer     ? textOf(u, base, type.name->extent) + "::*"
+                   : type.kind == TypeTreeKind::Pointer         ? "*"
+                   : type.kind == TypeTreeKind::LValueReference ? "&"
+                                                                : "&&");
+    if (element && (element->kind == TypeTreeKind::Array || element->kind == TypeTreeKind::Function))
       name = "(" + name + ")";
-    return of_element();
+    break;
   case TypeTreeKind::Array:
     name += "[" + (type.value ? textOf(u, base, type.value->extent) : "") + "]";
-    return of_element();
+    break;
   case TypeTreeKind::Function:
     name += textOf(u, base, type.function->params, type.function->is_variadic);
-    return of_element();
+    name += type.function->quals & QualType::Const ? " const" : "";
+    break;
+  case TypeTreeKind::TypeofType:
+    break;
   case TypeTreeKind::Qualified: {
-    if (type.quals != QualType::Const)
-      return "";
-    if (type.element->kind == TypeTreeKind::Pointer)
-      return name.insert(0, "const "), of_element();
-    const std::string s = of_element();
-    return s.empty() ? "" : "const " + s;
+    const bool is_pointer =
+        element && (element->kind == TypeTreeKind::Pointer || element->kind == TypeTreeKind::MemberPointer);
+    const std::string s =
+        element ? declarationOf(u, base, *element, is_pointer ? textOf(type.quals) + name : name) : "";
+    return s.empty() || is_pointer ? s : textOf(type.quals) + s;
   }
-  case TypeTreeKind::Name:
-  case TypeTreeKind::Builtin:
-  case TypeTreeKind::Tag:
-  case TypeTreeKind::Auto: {
-    std::string s = type.quals & QualType::Const ? "const " : "";
-    if (type.kind == TypeTreeKind::Name)
-      s += textOf(u, base, type.extent);
-    else if (type.kind == TypeTreeKind::Auto)
-      s += type.builtin == TypeKind::DecltypeAuto ? "decltype(auto)" : "auto";
-    else if (type.kind == TypeTreeKind::Builtin && type.builtin != TypeKind::BitInt)
-      s += hir::print(u.types.get(type.builtin), u.options.lang.isCXX());
-    else if (type.kind == TypeTreeKind::Tag && type.decl->name)
-      s += type.decl->name->name;
+  default: {
+    std::string s;
+    if (type.kind == TypeTreeKind::Auto)
+      s = type.builtin == TypeKind::DecltypeAuto ? "decltype(auto)" : "auto";
+    else if (type.kind == TypeTreeKind::Builtin)
+      s = hir::print(u.types.get(type.builtin), u.options.lang.isCXX());
+    else if (type.kind != TypeTreeKind::Tag)
+      s = textOf(u, base, type.extent);
+    else if (type.decl->name)
+      s = type.decl->name->name;
     else
       return "";
-    return s + " " + name;
+    return textOf(type.quals) + s + " " + name;
   }
-  default:
-    return "";
   }
+  return element ? declarationOf(u, base, *element, std::move(name)) : "";
+}
+
+// Whether the analysis knows more than the source says.
+static bool isDeduced(const TypeTree &type) {
+  const TypeTree *t = &type;
+  while (t->element && t->kind != TypeTreeKind::Auto)
+    t = t->element;
+  return t->kind == TypeTreeKind::Auto || t->kind == TypeTreeKind::Decltype || t->kind == TypeTreeKind::Typeof;
 }
 
 // Of an aggregate. An unnamed bit-field is none.
@@ -138,7 +153,7 @@ static bool isElement(const DeclTree &member) {
 // "int f(int a, char b = 'x')", as the first declaration of the function has it, without specifiers. `tree` is null for
 // an implicit function and a pointer to a function, `type` if it is not known.
 static hir::Signature describe(const Unit &u, const Function *f, const FunctionTree *tree, QualType type,
-                               const std::string &name, bool is_constructor) {
+                               const std::string &name) {
   const bool is_cxx = u.options.lang.isCXX();
   // The parameters of a lambda or function that is being read belong to no type yet.
   const size_t n = type ? type->params.size() : tree->params.size();
@@ -156,10 +171,11 @@ static hir::Signature describe(const Unit &u, const Function *f, const FunctionT
   s.text += !is_variadic ? ")" : n ? ", ...)" : "...)";
   if ((type ? type->method_quals : tree->type ? tree->type->function->quals : 0) & QualType::Const)
     s.text += " const";
-  if (is_constructor)
+  const FunctionKind kind = tree ? tree->function_kind : f ? f->function_kind : FunctionKind::Plain;
+  if (kind == FunctionKind::Constructor || kind == FunctionKind::Destructor || kind == FunctionKind::Conversion)
     return s;
   const TypeTree *const result = tree && tree->type ? tree->type->element : nullptr;
-  std::string whole = result ? declarationOf(u, tree->base, *result, s.text) : "";
+  std::string whole = result && !(type && isDeduced(*result)) ? declarationOf(u, tree->base, *result, s.text) : "";
   if (whole.empty())
     whole = type ? hir::printDeclaration(type.element(), s.text, is_cxx) : "auto " + s.text;
   const size_t at = whole.find(s.text);
@@ -192,22 +208,49 @@ static hir::Signature describe(const Unit &u, const ClassTree &aggregate) {
   return s;
 }
 
+std::string describe(const Unit &u, const DeclTree &t, const Identifier *id) {
+  const std::string name = id ? std::string(id->name) : "";
+  const Decl *const d = t.symbol ? t.symbol->entity : nullptr;
+  if (t.kind == DeclTreeKind::Function) {
+    const Function *const f = d && d->kind == DeclKind::Function ? as<Function>(d) : nullptr;
+    return describe(u, f, as<FunctionTree>(&t), f ? f->type : QualType(), name).text;
+  }
+  const TypeTree *type = nullptr;
+  const void *variable = &t;
+  if (t.kind == DeclTreeKind::Binding) {
+    const auto &names = as<BindingTree>(&t)->names;
+    variable = *std::ranges::find(names, id, &Symbol::name);
+  } else if (t.kind == DeclTreeKind::Typedef) {
+    type = as<TypedefTree>(&t)->type;
+  } else if (ValueTree::isKind(t.kind)) {
+    type = as<ValueTree>(&t)->type;
+  } else {
+    return "";
+  }
+  std::string s = type ? declarationOf(u, t.base, *type, name) : "";
+  if (s.empty() || isDeduced(*type)) {
+    const bool has_type =
+        d && (d->kind == DeclKind::Variable || d->kind == DeclKind::Field || d->kind == DeclKind::Typedef);
+    const QualType known = has_type ? d->type : u.references ? u.references->typeOfVariable(variable) : QualType();
+    if (known)
+      s = hir::printDeclaration(known, name, u.options.lang.isCXX());
+  }
+  return (t.kind == DeclTreeKind::Typedef && !s.empty() ? "typedef " : "") + s;
+}
+
 static hir::Completion describe(const Unit &u, const Symbol &symbol) {
   using enum hir::Declaration::Kind;
   const Symbol &s = *targetOf(const_cast<Symbol *>(&symbol));
   const DeclTree *const t = patternOf(s);
   const bool is_member = s.scope && s.scope->kind == Scope::Class;
-  const std::string name(symbol.name->name);
   hir::Completion c{symbol.name, Variable, "", false, false};
   switch (t ? t->kind : DeclTreeKind::Using) {
   case DeclTreeKind::Function: {
     const auto &f = *as<FunctionTree>(t);
-    const auto *const entity = s.entity && s.entity->kind == DeclKind::Function ? as<Fn>(s.entity) : nullptr;
     c.kind = f.function_kind == FunctionKind::Destructor ? Destructor
              : !is_member                                ? Function
              : f.isStaticMember()                        ? StaticMethod
                                                          : Method;
-    c.text = describe(u, entity, &f, entity ? entity->type : QualType(), name, false).text;
     break;
   }
   case DeclTreeKind::Variable:
@@ -217,7 +260,6 @@ static hir::Completion describe(const Unit &u, const Symbol &symbol) {
              : t->kind == DeclTreeKind::Field ? Field
              : is_member                      ? StaticMember
                                               : Variable;
-    c.text = declarationOf(u, t->base, *as<ValueTree>(t)->type, name);
     break;
   case DeclTreeKind::Class:
     c.kind = as<ClassTree>(t)->key == Tok::Union ? Union : as<ClassTree>(t)->key == Tok::Class ? Class : Struct;
@@ -242,6 +284,7 @@ static hir::Completion describe(const Unit &u, const Symbol &symbol) {
              : s.kind == SymbolKind::Using         ? Using
                                                    : Variable;
   }
+  c.text = t && t->kind != DeclTreeKind::Typedef ? describe(u, *t, symbol.name) : "";
   return c;
 }
 
@@ -420,15 +463,14 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
         (object && has_object && object.quals() & ~f->type->method_quals))
       continue;
     signatures.push_back(describe(u, f, as<Fn>(f)->tree, f->type,
-                                  is_constructor ? std::string(f->parent->name->name) : u.operators.nameOf(*f),
-                                  is_constructor));
+                                  is_constructor ? std::string(f->parent->name->name) : u.operators.nameOf(*f)));
     // V{1, 2} for V(std::initializer_list<int>).
     signatures.back().takes_more |= call.is_list && u.init.takesInitializerList(*f);
   }
   if (type && type->isPointer())
     type = type.element();
   if (type && type->isFunction())
-    signatures.push_back(describe(u, nullptr, nullptr, type, "", false));
+    signatures.push_back(describe(u, nullptr, nullptr, type, ""));
   return signatures;
 }
 
@@ -452,7 +494,7 @@ void Parser::completeCall() {
       while (!call->callee && in->kind != Scope::Class)
         in = in->parent;
       const Identifier *const id = call->callee ? f->name : as<ClassTree>(in->owner)->name;
-      signatures.push_back(describe(u, nullptr, f, {}, id ? std::string(id->name) : "", !call->callee));
+      signatures.push_back(describe(u, nullptr, f, {}, id ? std::string(id->name) : ""));
     }
     if (const ClassTree *const c = call->is_list ? guess.likelyClassOf(*call->constructed.type) : nullptr;
         c && functions.empty())

@@ -7,6 +7,10 @@
 #include <memory>
 #include <string>
 
+namespace lamvil::front {
+struct DeclTree;
+}
+
 namespace lamvil::hir {
 struct ParserOptions {
   Triple target;
@@ -140,6 +144,8 @@ struct Declaration {
   // with one `declared`. What is internal, local or unnamed has presumed file names in it. Files disagree where they
   // first write a constant expression, deducible template arguments or a default that names a parameter differently.
   uint64_t id = 0;
+  // For Client::describe. Null for a macro.
+  const front::DeclTree *tree = nullptr;
 };
 
 // For an editor: what a name at the cursor can be, one for each function of an overload set.
@@ -176,6 +182,9 @@ public:
   std::function<void(const Record &)> define_class;
   // To be called before an entity gets its name: what the templates in it demand is part of it.
   std::function<void(const Entity &)> prepare_name;
+  // To be called in declare(): the declaration without specifiers and initializer, types as they are written, such as
+  // "int f(int a, char b = 'x')" or "Item *first". Empty for what has no type.
+  std::function<std::string(const Declaration &)> describe;
   virtual ~Client() = default;
   // Declarations there are only read when something uses them.
   virtual bool isInHeader(SourceLoc) const { return false; }

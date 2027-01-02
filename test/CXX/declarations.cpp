@@ -315,4 +315,12 @@ template <int M> struct Outside<M>::Inner {};
 // CHECK-NEXT: 141:42: Inner: struct -> 142:37 from 141:35 to 141:42 in 141:25
 // CHECK-NEXT: 142:15: M: non-type-template-param definition from 142:11 to 142:15
 // CHECK-NEXT: 142:37: Inner: struct definition from 142:18 to 142:44 in 141:25
+// The class of a structured binding.
+int bind(Two (&pairs)[1]) {
+  auto &[part] = pairs;
+  return sizeof(part);
+}
+// CHECK-NEXT: 319:5: bind: function definition from 319:1 to 322:1
+// CHECK-NEXT: 319:16: pairs: param definition from 319:10 to 319:24 in 319:5 of 49:8
+// CHECK-NEXT: 320:10: part: variable definition from 320:10 to 320:10 in 319:5 of 49:8
 // CHECK-NOT: {{.}}

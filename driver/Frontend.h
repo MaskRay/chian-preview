@@ -56,6 +56,8 @@ struct FrontendOptions {
   std::vector<std::pair<std::string, std::string>> remapped_files;
   // -print-references=all.
   bool prints_system_references = false;
+  // -print-references=text: declarations with their types.
+  bool describes_declarations = false;
   // How many errors are shown; 0: all, the default for an index.
   unsigned error_limit = 1;
   // -P: no line markers in the output of -E.

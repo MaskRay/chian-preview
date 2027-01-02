@@ -294,16 +294,20 @@ void References::befriend(const Cx &cx, const FunctionTree &f, const Decl &targe
   choose(cx, cx.loc(f.extent), target);
 }
 
-void References::noteType(const DeclTree &variable, QualType type) {
-  while (type->isPointer() || type->isReference() || type->isArray())
-    type = type.element();
+void References::noteType(const void *variable, QualType type) {
   if (type->is_dependent)
     return;
-  const Decl *const d = type->isRecord() ? static_cast<const Decl *>(type->record)
-                        : type->isEnum() ? static_cast<const Decl *>(type->enumeration)
-                                         : nullptr;
-  if (const auto [it, is_new] = variable_types.try_emplace(&variable, d); !is_new && it->second != d)
-    it->second = nullptr;
+  QualType named = type;
+  while (named->isPointer() || named->isReference() || named->isArray())
+    named = named.element();
+  const Decl *const d = named->isRecord() ? static_cast<const Decl *>(named->record)
+                        : named->isEnum() ? static_cast<const Decl *>(named->enumeration)
+                                          : nullptr;
+  const auto [it, is_new] = variable_types.try_emplace(variable, VariableType{type, d});
+  if (!is_new && it->second.type != type)
+    it->second.type = {};
+  if (!is_new && it->second.named != d)
+    it->second.named = nullptr;
 }
 
 // Whether the last parameter of `f` is Args &&... of a pack of its own list, as that of make_unique.
@@ -596,7 +600,7 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     out.declared = locOf(*target->second);
   else
     out.declared = specializations.contains(&of) || !symbol ? locOf(of) : declarationOf(*symbol);
-  out.is_definition = true;
+  out.is_definition = true, out.tree = &of;
   const bool is_member = scope && scope->kind == Scope::Class;
   // In C a tag that is declared in a class is of the scope around it, and yet a part of the class to an index.
   if (!u.options.lang.isCXX() && (of.kind == DeclTreeKind::Class || of.kind == DeclTreeKind::Enum) && container &&
@@ -606,8 +610,8 @@ void References::declare(const DeclTree &d, bool is_lambda) {
   case DeclTreeKind::Variable: {
     const auto &v = *as<VariableTree>(&of);
     out.type = typeNamed(v.type);
-    if (const auto it = variable_types.find(&of); !out.type && it != variable_types.end() && it->second)
-      out.type = locOf(*it->second);
+    if (const auto it = variable_types.find(&of); !out.type && it != variable_types.end() && it->second.named)
+      out.type = locOf(*it->second.named);
     out.kind = is_member ? Declaration::StaticMember : Declaration::Variable;
     const Specifiers *const s = v.specifiers;
     if (s)
@@ -633,6 +637,8 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     out.kind = Declaration::Variable;
     for (size_t i = 0; i != b.names.size(); ++i) {
       out.loc = out.declared = out.first = out.last = loc(b.places[i]), out.name = b.names[i]->name;
+      const auto it = variable_types.find(b.names[i]);
+      out.type = it != variable_types.end() && it->second.named ? locOf(*it->second.named) : 0;
       identify(out, d);
       declarations.push(out);
     }
@@ -681,15 +687,16 @@ void References::declare(const DeclTree &d, bool is_lambda) {
     if (f.is_definition)
       for (const ParamTree *p : f.params)
         if (p->name && !p->sized) {
-          const Declaration param = {loc(p->extent.at),
-                                     loc(p->extent.first),
-                                     loc(p->extent.last),
-                                     loc(p->extent.at),
-                                     is_lambda ? parentOf(nullptr) : out.declared,
-                                     typeNamed(p->type),
-                                     p->name,
-                                     Declaration::Parameter,
-                                     true};
+          Declaration param = {loc(p->extent.at),
+                               loc(p->extent.first),
+                               loc(p->extent.last),
+                               loc(p->extent.at),
+                               is_lambda ? parentOf(nullptr) : out.declared,
+                               typeNamed(p->type),
+                               p->name,
+                               Declaration::Parameter,
+                               true};
+          param.tree = p;
           identify(param, *p);
           declarations.push(param);
         }

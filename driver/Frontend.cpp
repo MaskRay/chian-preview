@@ -981,6 +981,7 @@ public:
   std::vector<hir::Warning> warnings;
   // What is written in front of the cursor.
   std::string_view completion_prefix;
+  bool describes_declarations = false;
 
   BodyClient(hir::Lowering &lowering, const hir::WarningOptions &options, const SourceManager &sources,
              bool prints_system)
@@ -1040,7 +1041,9 @@ public:
       printf(" in %s", placeOf(d.parent).c_str());
     if (d.type)
       printf(" of %s", placeOf(d.type).c_str());
-    printf(" id %016llx\n", static_cast<unsigned long long>(d.id));
+    printf(" id %016llx%s", static_cast<unsigned long long>(d.id), describes_declarations ? " " : "\n");
+    if (describes_declarations)
+      printf("'%s'\n", describe(d).c_str());
   }
   void refer(const hir::Reference &r) override {
     if (omits(r.loc))
@@ -1219,6 +1222,7 @@ FrontendResult parseSource(Arena &arena, const std::string &source, const Fronte
       pp.has_diagnostic_pragma ? hir::WarningOptions{.return_type = false} : options.warnings;
   BodyClient client(lowering, warning_options, sources, options.prints_system_references);
   client.completion_prefix = analysis.completion_prefix;
+  client.describes_declarations = options.describes_declarations;
   hir::TranslationUnit &unit = analysis.unit;
   const std::string name = sources.original_name.empty() ? source : std::string(sources.original_name);
   unit.name = name;

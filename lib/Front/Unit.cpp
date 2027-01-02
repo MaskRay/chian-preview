@@ -84,6 +84,7 @@ Unit::Unit(const ParserOptions &options, Diagnostics &diags, Arena &arena, Ident
     references = std::make_unique<References>(*this);
   client.prepare_name = [this](const Entity &e) { encoding.constraintsOf(e); };
   client.define_class = [this](const Record &r) { decls.complete(as<Class>(const_cast<Record &>(r))); };
+  client.describe = [this](const Declaration &d) { return d.tree ? front::describe(*this, *d.tree, d.name) : ""; };
   client.find_definition = [this](const Function &f) {
     Fn &fn = as<Fn>(const_cast<Function &>(f));
     decls.typed(fn);

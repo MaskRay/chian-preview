@@ -90,7 +90,8 @@ class Driver {
   // FILE:LINE:COLUMN
   std::string completion_at;
   std::vector<std::pair<std::string, std::string>> remapped_files;
-  bool skips_unused = false, prints_references = false, prints_system_references = false, lazy_declarations = true;
+  bool skips_unused = false, prints_references = false, prints_system_references = false,
+       describes_declarations = false, lazy_declarations = true;
   std::string known_headers;
   bool has_dep_output = false, has_dep_file = false, has_dep_target = false;
   char opt_level = '0';
@@ -337,9 +338,10 @@ bool Driver::parseOwnOption(std::string_view arg) {
     skips_unused = true;
   } else if (arg.starts_with("-fknown-headers=")) {
     known_headers = arg.substr(strlen("-fknown-headers="));
-  } else if (arg == "-print-references" || arg == "-print-references=all") {
+  } else if (isOneOf(arg, {"-print-references", "-print-references=all", "-print-references=text"})) {
     prints_references = true;
     prints_system_references |= arg.ends_with("=all");
+    describes_declarations |= arg.ends_with("=text");
   } else if (arg.starts_with("-code-completion-at=")) {
     completion_at = arg.substr(strlen("-code-completion-at="));
   } else if (arg.starts_with("-remap-file=") && arg.find(';') != arg.npos) {
@@ -590,6 +592,7 @@ int Driver::compileSource(size_t n, const std::string &object) {
   options.parser.reads_all = !skips_unused;
   options.parser.has_references = prints_references;
   options.prints_system_references = prints_system_references;
+  options.describes_declarations = describes_declarations;
   options.completion_at = completion_at;
   options.remapped_files = remapped_files;
   // What nothing uses in a system header is only read, and so indexed, without lazy declarations.

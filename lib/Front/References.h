@@ -4,6 +4,9 @@
 #include "Front/Unit.h"
 
 namespace lamvil::front {
+// See hir::Client::describe.
+std::string describe(const Unit &u, const DeclTree &t, const Identifier *id);
+
 // For ParserOptions::has_references. The declarations and names are read from the trees in the end, which all stay for
 // that. A template is one tree with its instances, so names in it need no instance.
 class References {
@@ -59,8 +62,13 @@ class References {
   // The class of the last friend declaration, and what the last explicit instantiation has.
   const DeclTree *befriended = nullptr, *instantiated = nullptr;
   std::unordered_map<const DeclTree *, const Decl *> friend_targets;
-  // The classes and enumerations that variables are of, by the analysis; null if it found several.
-  std::unordered_map<const DeclTree *, const Decl *> variable_types;
+  // By the analysis, each null if it found several: the type of a variable, and the class or enumeration in it.
+  struct VariableType {
+    QualType type;
+    const Decl *named;
+  };
+  // By DeclTree, or for a structured binding by Symbol.
+  std::unordered_map<const void *, VariableType> variable_types;
   // The values of enumerators and the offsets of fields by the analysis; empty if the instances of a template disagree.
   std::unordered_map<const DeclTree *, std::optional<__int128>> values;
   // Declaration::id by `declared`.
@@ -196,7 +204,13 @@ public:
   void specialize(const DeclTree &t, const Decl &d);
   // The friend declaration `f` means `target`, which overload resolution by name alone cannot tell.
   void befriend(const Cx &cx, const FunctionTree &f, const Decl &target);
-  void noteType(const DeclTree &variable, QualType type);
+  // `variable`: a DeclTree, or the Symbol of a structured binding.
+  void noteType(const void *variable, QualType type);
+  // Null if the analysis did not find the type, or several.
+  QualType typeOfVariable(const void *variable) const {
+    const auto it = variable_types.find(variable);
+    return it == variable_types.end() ? QualType() : it->second.type;
+  }
   // `d`: an enumerator or a field.
   void noteValue(const DeclTree &d, __int128 value) {
     if (const auto [it, is_new] = values.try_emplace(&d, value); !is_new && it->second != value)
