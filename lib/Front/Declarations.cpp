@@ -922,7 +922,9 @@ void Declarations::outlined(const Cx &cx, Symbol &s, Decl *&slot) {
     return;
   const auto &t = *as<ValueTree>(s.tree);
   const Specifiers *const spec = t.specifiers;
-  bool declares = !is_param && (!spec || spec->storage != Storage::None || spec->is_thread);
+  // Completion wants the types of static variables, too.
+  const bool is_static = spec && (spec->storage == Storage::Static || spec->is_thread);
+  bool declares = !is_param && (!spec || (is_static ? !u.cursor : spec->storage != Storage::None));
   NameWalker walker;
   walker.name = [](const NameTree &) {};
   walker.expression = [&](const ExprTree &e) {

@@ -460,6 +460,18 @@ void switches(lib::Shade shade, lib::Painted::Side side) {
   }
 }
 
+void static_binding() {
+  static Item items[2];
+  static auto &[my_weight, my_size] = items[1];
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):5 %s | xargs | FileCheck %s --check-prefix=STATIC_BINDING --match-full-lines
+// STATIC_BINDING: COMPLETION: my_constant : macro COMPLETION: my_macro : my_macro(a, ...) COMPLETION: my_size : int my_size COMPLETION: my_weight : int my_weight
+  my_size = 1;
+  static lib::List<Pair> list;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):17 %s | xargs | FileCheck %s --check-prefix=STATIC --match-full-lines
+// STATIC: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+  list.begin()->second = 1;
+}
+
 // The constructors of a class without a name.
 struct {
   Item item;

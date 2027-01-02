@@ -2419,7 +2419,8 @@ static std::string namesOf(const BindingTree &t) {
 Var *Statements::createBinding(const Cx &cx, const BindingTree &t, QualType type, Identifier *name, SourceLoc loc,
                                bool is_block, DeclScope *scope) {
   const Specifiers &spec = *t.specifiers;
-  if (is_block && spec.storage != Storage::Static && !spec.is_thread) {
+  // Without a function for its outline, where completion needs only the type.
+  if (is_block && ((spec.storage != Storage::Static && !spec.is_thread) || !cx.function())) {
     Var *v = u.init.createLocal(cx, type, name, loc);
     v->function = cx.function();
     return v;
