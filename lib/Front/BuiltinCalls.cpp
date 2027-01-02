@@ -337,6 +337,49 @@ struct Place {
 };
 } // namespace
 
+namespace {
+// An argument of a builtin that becomes the immediate of an instruction of x86, and the largest value it can have.
+struct Immediate {
+  uint8_t argument, max;
+};
+} // namespace
+
+static std::optional<Immediate> immediateOf(Builtin id) {
+  switch (id) {
+  case Builtin::__builtin_ia32_vec_ext_v2di:
+    return Immediate{1, 1};
+  case Builtin::__builtin_ia32_vec_ext_v4si:
+  case Builtin::__builtin_ia32_vec_ext_v4sf:
+  case Builtin::__builtin_ia32_vec_ext_v4hi:
+    return Immediate{1, 3};
+  case Builtin::__builtin_ia32_vec_ext_v8hi:
+    return Immediate{1, 7};
+  case Builtin::__builtin_ia32_vec_ext_v16qi:
+    return Immediate{1, 15};
+  case Builtin::__builtin_ia32_vec_set_v2di:
+    return Immediate{2, 1};
+  case Builtin::__builtin_ia32_vec_set_v4si:
+  case Builtin::__builtin_ia32_vec_set_v4hi:
+    return Immediate{2, 3};
+  case Builtin::__builtin_ia32_vec_set_v8hi:
+    return Immediate{2, 7};
+  case Builtin::__builtin_ia32_vec_set_v16qi:
+    return Immediate{2, 15};
+  case Builtin::__builtin_ia32_pshufd:
+  case Builtin::__builtin_ia32_pshuflw:
+  case Builtin::__builtin_ia32_pshufhw:
+  case Builtin::__builtin_ia32_pslldqi128_byteshift:
+  case Builtin::__builtin_ia32_psrldqi128_byteshift:
+    return Immediate{1, 255};
+  case Builtin::__builtin_ia32_shufps:
+    return Immediate{2, 255};
+  case Builtin::__builtin_ia32_shufpd:
+    return Immediate{2, 3};
+  default:
+    return std::nullopt;
+  }
+}
+
 static bool pointsTo(const Body &body, NodeId id, Place &p);
 static std::optional<uint64_t> objectSize(const Body &body, NodeId id, unsigned mode, unsigned strict_flex_arrays);
 
@@ -950,6 +993,16 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       return folded;
     if (name.starts_with("__builtin_neon_"))
       return neon(cx, id, args, result, loc);
+    if (const std::optional<Immediate> immediate = immediateOf(id)) {
+      NodeId &a = args[immediate->argument];
+      __int128 value;
+      if (!u.constants.foldedInteger(cx, a, value))
+        return cx.fail(loc, "argument to '" + std::string(name) + "' must be a constant integer");
+      if (value < 0 || value > immediate->max)
+        return cx.fail(loc, "argument value " + std::to_string(int64_t(value)) + " is outside the valid range [0, " +
+                                std::to_string(immediate->max) + "]");
+      a = u.nodes.constant(cx, value, cx.typeOf(a), loc);
+    }
     switch (id) {
     case Builtin::expect:
     case Builtin::expect_with_probability:
