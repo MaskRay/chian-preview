@@ -241,3 +241,7 @@ void call(int (&a)[3], const int (&c)[3], int (&u)[]) {
   f(c), f(u), g(a);
 }
 } // namespace arrays
+
+// [dcl.init.ref]/5.2: no temporary for a reference to a volatile type, also from a list.
+const volatile int &volatile_list = {}; // expected-error {{volatile lvalue reference to type 'const volatile int' cannot bind to an initializer list temporary}}
+volatile int &&volatile_rvalue = {1};

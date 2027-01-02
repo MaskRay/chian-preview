@@ -610,8 +610,9 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
              ? target->isFunction()
              : u.overloading.isReferenceRelated(target, cx.typeOf(items[0]))))
       return bindReference(cx, type, items[0], loc);
-    if (type->isLValueReference() && !Classes::isTopConst(target))
-      return cx.fail(loc, "non-const lvalue reference to type '" + u.print(target) +
+    if (type->isLValueReference() && (!Classes::isTopConst(target) || target.isVolatile()))
+      return cx.fail(loc, std::string(Classes::isTopConst(target) ? "volatile" : "non-const") +
+                              " lvalue reference to type '" + u.print(target) +
                               "' cannot bind to an initializer list temporary");
     QualType object_type = u.types.unqualified(target);
     NodeId value = initializeList(cx, object_type, e, with_explicit ? InitKind::Direct : InitKind::Copy, loc);
