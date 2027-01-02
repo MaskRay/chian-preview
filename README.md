@@ -28,8 +28,8 @@ Compile time on one thread, against a release build of clang:
 
 | File | clang `-O0` | lamvil `-O0` | clang `-O2` | lamvil `-O2` |
 |---|---:|---:|---:|---:|
-| sqlite3.c | 222 ms | 43 ms | 3210 ms | 612 ms |
-| tramp3d-v4.cpp | 1655 ms | 349 ms | 10411 ms | 1425 ms |
+| sqlite3.c | 222 ms | 47 ms | 3174 ms | 388 ms |
+| tramp3d-v4.cpp | 1673 ms | 304 ms | 10180 ms | 1050 ms |
 
 On nine programs of CTMark, the output of `lamvil -O2` takes 4% more cycles than that of `clang -O2`, and is 2% larger.
 On an Apple M4, 98 programs of the test suite's MultiSource/Benchmarks take 2% more cycles than with `clang -O2` (geometric
