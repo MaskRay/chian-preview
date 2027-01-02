@@ -301,10 +301,14 @@ struct PredefineOptions {
   bool target_os = true;
   // Clang compiles the files that lamvil refuses.
   bool has_fallback = true;
-  // -march=x86-64-v2 instead of -march=x86-64, which is K8. The features are in `cx16` and `x86_features`.
+  // -march= is x86-64-v2 or newer, not x86-64, which is K8. The features are in `cx16` and `x86_features`.
   bool is_x86_64_v2 = false;
   // Bits of X86Features.h, from -msse3 and the like.
   uint32_t x86_features = 0;
+  // A set of x86_intrinsic_extensions.
+  uint64_t x86_intrinsic_extensions = 0;
+  // X86Processor::macro
+  std::string_view x86_processor;
 };
 std::string predefinedMacros(const PredefineOptions &options);
 

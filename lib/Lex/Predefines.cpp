@@ -775,6 +775,16 @@ std::string predefinedMacros(const PredefineOptions &o) {
   for (const X86Extension &e : x86_extensions)
     if ((o.x86_features & e.bits) == e.bits)
       define(e.macro);
+  for (size_t i = 0; i != std::size(x86_intrinsic_extensions); ++i)
+    if (o.x86_intrinsic_extensions >> i & 1) {
+      std::string name(x86_intrinsic_extensions[i].name);
+      for (char &c : name)
+        c = c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
+      define("__" + name + "__ 1");
+    }
+  if (const std::string name(o.x86_processor); !name.empty())
+    for (const std::string &macro : {"__" + name, "__" + name + "__", "__tune_" + name + "__"})
+      define(macro + " 1");
   if (o.shstk)
     define("__SHSTK__ 1");
   if (o.cf_protection)

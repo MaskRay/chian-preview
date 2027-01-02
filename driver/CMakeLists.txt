@@ -15,7 +15,7 @@ function(lamvil_include_dirs language variable)
 endfunction()
 lamvil_include_dirs(c LAMVIL_C_INCLUDE_DIRS)
 lamvil_include_dirs(c++ LAMVIL_CXX_INCLUDE_DIRS)
-add_executable(lamvil Driver.cpp Backend.cpp Frontend.cpp)
+add_executable(lamvil Driver.cpp Backend.cpp Frontend.cpp X86Processors.cpp)
 target_compile_definitions(lamvil PRIVATE LAMVIL_CLANG="${LAMVIL_CLANG}"
   LAMVIL_C_INCLUDE_DIRS="${LAMVIL_C_INCLUDE_DIRS}" LAMVIL_CXX_INCLUDE_DIRS="${LAMVIL_CXX_INCLUDE_DIRS}")
 target_link_libraries(lamvil PRIVATE lamvil-lower lamvil-passes lamvil-machine lamvil-object)

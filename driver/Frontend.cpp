@@ -2,7 +2,7 @@
 #include "Frontend.h"
 #include "Front/Unit.h"
 #include "Lex/HeaderKeys.h"
-#include "Support/X86Features.h"
+#include "X86Processors.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -88,6 +88,13 @@ static const X86Extension *x86Option(std::string_view arg, bool &is_off) {
   return findX86Extension(name != "sse4" ? name : is_off ? "sse4.1" : "sse4.2");
 }
 
+// Returns the index of the intrinsic extension that `arg` turns on, or off with `is_off`, or -1.
+static int x86IntrinsicOption(std::string_view arg, bool &is_off) {
+  is_off = arg.starts_with("-mno-");
+  const uint64_t set = arg.starts_with("-m") ? x86IntrinsicExtensions(arg.substr(is_off ? 5 : 2)) : 0;
+  return set ? std::countr_zero(set) : -1;
+}
+
 // Changes nothing that the front end does.
 static bool isIgnored(std::string_view arg) {
   // It implies -ffast-math.
@@ -102,6 +109,7 @@ static bool isIgnored(std::string_view arg) {
                             "-fcolor",
                             "-fno-color",
                             "-mtune=",
+                            "-mprefer-vector-width=",
                             "--target=",
                             "-mmacosx-version-min=",
                             "-mmacos-version-min=",
@@ -135,8 +143,6 @@ static bool isIgnored(std::string_view arg) {
       "-w",
       "-m64",
       "-march=x86-64",
-      "-march=x86-64-v2",
-      "-march=x86-64-v3",
       "-pipe",
       "-fPIC",
       "-fpic",
@@ -306,7 +312,8 @@ static bool isIgnored(std::string_view arg) {
       "-nostdinc++",
   };
   bool is_off;
-  if (std::ranges::find(names, arg) != std::end(names) || x86Option(arg, is_off))
+  if (std::ranges::find(names, arg) != std::end(names) || x86Option(arg, is_off) ||
+      x86IntrinsicOption(arg, is_off) >= 0)
     return true;
   // -fNAME and -fno-NAME, which clang ignores, too, or which only permit something.
   static constexpr std::string_view flags =
@@ -322,9 +329,7 @@ static bool isIgnored(std::string_view arg) {
       "tree-vrp unit-at-a-time unroll-all-loops unswitch-loops var-tracking vect-cost-model verbose-asm web "
       "whole-program ";
   // -mno-NAME for extensions that the code of lamvil never needs.
-  static constexpr std::string_view extensions = " adx avx avx2 avx512f bmi bmi2 f16c fma fma4 fsgsbase lzcnt "
-                                                 "movbe prfchw rdrnd rdseed sahf "
-                                                 "shstk sse4a tbm xop xsave ";
+  static constexpr std::string_view extensions = " avx512f fma4 sahf tbm xop ";
   auto is_in = [](std::string_view name, std::string_view list) {
     return name.find(' ') == name.npos && list.find(" " + std::string(name) + " ") != list.npos;
   };
@@ -477,10 +482,14 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   };
   // The last -march= is the base of -mNAME and -mno-NAME, also of those in front of it.
   const auto march = std::find_if(args.rbegin(), args.rend(), [](const auto &a) { return a.starts_with("-march="); });
-  if (march != args.rend() && march->starts_with("-march=x86-64-v")) {
-    predefine.is_x86_64_v2 = predefine.cx16 = true;
-    predefine.x86_features = march->ends_with("v2") ? x86_64_v2 : x86_64_v3;
-  }
+  if (march != args.rend() && !target.isAArch64())
+    if (const std::optional<X86Processor> p = findX86Processor(std::string_view(*march).substr(7))) {
+      predefine.is_x86_64_v2 = predefine.cx16 = true;
+      predefine.x86_features = p->features;
+      predefine.x86_intrinsic_extensions = p->intrinsic_extensions;
+      predefine.x86_processor = p->macro;
+      predefine.shstk = p->shstk;
+    }
   // The bits of -mno-NAME.
   uint32_t x86_off = 0;
   for (size_t i = 0; i < args.size(); ++i) {
@@ -566,7 +575,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       // clang knows only ssp-buffer-size, which -fstack-protector-strong does not use.
     } else if (isLinkerOption(arg)) {
       i += arg == "-Xlinker";
-    } else if (isIgnored(arg)) {
+    } else if (isIgnored(arg) ||
+               (arg.starts_with("-march=") && !target.isAArch64() && findX86Processor(arg.substr(7)))) {
       is_plain |= arg == "-P";
       prints_macros |= arg == "-dM";
       is_silent |= arg == "-w";
@@ -650,6 +660,17 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         predefine.x86_features =
             is_off ? withoutX86Feature(predefine.x86_features, e->bits) : predefine.x86_features | e->bits;
         x86_off = is_off ? x86_off | e->bits : x86_off & ~e->bits;
+        for (size_t n = 0; is_off && n != std::size(x86_intrinsic_extensions); ++n)
+          if (x86_intrinsic_extensions[n].implied & std::bit_floor(e->bits))
+            predefine.x86_intrinsic_extensions &= ~(1ull << n);
+      }
+      bool removes;
+      if (const int n = x86IntrinsicOption(arg, removes); n >= 0) {
+        predefine.x86_intrinsic_extensions &= ~(1ull << n);
+        if (!removes) {
+          predefine.x86_intrinsic_extensions |= 1ull << n;
+          predefine.x86_features |= x86_intrinsic_extensions[n].implied;
+        }
       }
       if (arg.ends_with("direct-access-external-data") && !target.isMacOS())
         lowering.accesses_directly = arg == "-fdirect-access-external-data";

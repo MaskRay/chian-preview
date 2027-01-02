@@ -1,6 +1,7 @@
 #pragma once
 #include <bit>
 #include <cstdint>
+#include <iterator>
 #include <string_view>
 
 namespace lamvil {
@@ -39,6 +40,61 @@ constexpr const X86Extension *findX86Extension(std::string_view name) {
     if (e.name == name)
       return &e;
   return nullptr;
+}
+
+// Extensions whose instructions are only for intrinsics that lamvil does not have. It predefines their macros,
+// __NAME__, and generates the same code. A set of them has the bit `i` for the element `i`.
+struct X86IntrinsicExtension {
+  std::string_view name;
+  // Bits of other extensions that -mNAME turns on.
+  uint32_t implied = 0;
+};
+constexpr X86IntrinsicExtension x86_intrinsic_extensions[] = {
+    {"adx"},
+    {"avxvnni", x86_avx2},
+    {"clflushopt"},
+    {"clwb"},
+    {"clzero"},
+    {"fsgsbase"},
+    {"gfni"},
+    {"hreset"},
+    {"invpcid"},
+    {"kl"},
+    {"movdir64b"},
+    {"movdiri"},
+    {"mwaitx"},
+    {"pconfig"},
+    {"pku"},
+    {"prfchw"},
+    {"ptwrite"},
+    {"rdpid"},
+    {"rdpru"},
+    {"rdrnd"},
+    {"rdseed"},
+    {"serialize"},
+    {"sgx"},
+    {"sse4a", x86_sse3},
+    {"vaes", x86_avx2 | x86_aes},
+    {"vpclmulqdq", x86_avx | x86_pclmul},
+    {"waitpkg"},
+    {"wbnoinvd"},
+    {"widekl"},
+    {"xsavec", x86_xsave},
+    {"xsaveopt", x86_xsave},
+    {"xsaves", x86_xsave},
+};
+
+// The set of `names`, which spaces separate. Other names are ignored.
+constexpr uint64_t x86IntrinsicExtensions(std::string_view names) {
+  uint64_t set = 0;
+  while (!names.empty()) {
+    const size_t end = names.find(' ') == names.npos ? names.size() : names.find(' ');
+    for (size_t i = 0; i != std::size(x86_intrinsic_extensions); ++i)
+      if (x86_intrinsic_extensions[i].name == names.substr(0, end))
+        set |= 1ull << i;
+    names.remove_prefix(end == names.size() ? end : end + 1);
+  }
+  return set;
 }
 
 // The bits that the attribute target turns on for `name`; 0 if it has none.
