@@ -83,7 +83,20 @@ int run() {
 }
 } // namespace templates
 
+// The exponent of a hexadecimal number begins with p, and its digits are decimal.
+namespace hexadecimal {
+int operator""_f(long double x) { return x * 100; }
+int operator""_r(const char *s) { return printf("%s ", s); }
+int operator""_e1(unsigned long long) { return 1; }
+int operator""_e1(long double) { return 2; }
+int run() {
+  int length = 0x1.ap3_r + 0XA.Bp+1_r + 0x1e_r + 1e+1_r + 0x1p3_r;
+  return printf("%d %d %d %d %d %d\n", 0x1.ap3_f, 0x.8P+1_f, 0xc.ffp-2_f, length, 0xe_e1, 1._e1);
+}
+} // namespace hexadecimal
+
 int main() {
+  hexadecimal::run();
   printf("kinds %d\n", kinds::run());
   printf("templates %d\n", templates::run());
 }

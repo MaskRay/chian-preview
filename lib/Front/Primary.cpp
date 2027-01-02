@@ -16,20 +16,22 @@ static unsigned baseOf(std::string_view text) {
 static size_t endOfDigits(std::string_view text, bool &is_float) {
   const unsigned base = prefixBase(text);
   size_t i = base ? 2 : 0;
+  // The exponent is decimal: 0x1.ap3
+  bool has_exponent = false;
   for (; i != text.size(); ++i) {
     const char c = text[i];
     if (c == '\'')
       continue;
     if (c == '.') {
       is_float = true;
-    } else if ((c | 32) == (base == 16 ? 'p' : 'e')) {
+    } else if (!has_exponent && (c | 32) == (base == 16 ? 'p' : 'e')) {
       // An exponent has a digit.
       const size_t digit = i + 1 + (i + 1 < text.size() && (text[i + 1] == '+' || text[i + 1] == '-'));
       if (digit >= text.size() || !isdigit(text[digit]))
         break;
-      is_float = true;
+      is_float = has_exponent = true;
       i = digit;
-    } else if (!(base == 16 && !is_float ? isxdigit(c) : isdigit(c))) {
+    } else if (!(base == 16 && !has_exponent ? isxdigit(c) : isdigit(c))) {
       break;
     }
   }
