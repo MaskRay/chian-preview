@@ -540,6 +540,40 @@ static bool beginsWith(QualType type, const Record &r) {
          std::any_of(whole.fields.begin(), whole.fields.end(), [&](auto *f) { return has_it(*f, f->type); });
 }
 
+// Whether all parts of an object of the type have a value, or with `is_copied`, whether a copy reads only those that
+// do.
+static bool hasValue(ConstantObject &o, uint64_t offset, QualType type, bool is_base = false, bool is_copied = false) {
+  const uint64_t size = is_base ? type->record->nonvirtual_size : sizeOf(type);
+  if (!size || offset + size > o.size || !memchr(o.is_set + offset, 0, size))
+    return true;
+  if (type->isArray()) {
+    const uint64_t step = sizeOf(type.element());
+    for (uint64_t at = 0; at < size; at += step)
+      if (!hasValue(o, offset + at, type.element(), false, is_copied))
+        return false;
+    return true;
+  }
+  if (type->isVector())
+    return !memchr(o.is_set + offset, 0,
+                   type.element()->isBool() ? (type->count + 7) / 8 : type->count * sizeOf(type.element()));
+  // [basic.indet]/2: a copy of an unsigned char or std::byte without a value has none either.
+  if (is_copied && type->isInteger() && sizeOf(type) == 1 && !isSigned(type) && !type->isBool())
+    return true;
+  if (!type->isRecord())
+    return !memchr(o.is_set + offset, 0, bytesOf(type->isComplex() ? type.element() : type));
+  const Record &r = *type->record;
+  if (r.is_union) {
+    const Field *const f = o.activeMember(offset, r);
+    return !f || f->is_bit_field || hasValue(o, offset, f->type, false, is_copied);
+  }
+  return !anyBase(r, is_base, [&](const Record &b, uint64_t at) {
+    return !hasValue(o, offset + at, b.type, /*is_base=*/true, is_copied);
+  }) && std::ranges::all_of(r.fields, [&](const Field *f) {
+    return !f->is_bit_field ? hasValue(o, offset + f->offset, f->type, false, is_copied) || hasNoValue(f->type)
+                            : !f->name || o.is_set[offset + f->bit_offset / 8];
+  });
+}
+
 bool Interpreter::copyObject(const Place &to, const Place &from, QualType type, SourceLoc loc) {
   if (from.is_inactive)
     return fail(loc, "read of a member of a union that is not active");
@@ -547,6 +581,8 @@ bool Interpreter::copyObject(const Place &to, const Place &from, QualType type, 
   // This evaluates a variable, before which it has no active members.
   if (size && !access(from, size, false, loc))
     return false;
+  if (size && type->isRecord() && !hasValue(*from.object, begin, type, /*is_base=*/true, /*is_copied=*/true))
+    return fail(loc, "copy of an object with a member without a value");
   std::vector<ActiveMember> copied;
   const auto end = from.object->firstActiveFrom(begin + size);
   for (auto m = from.object->firstActiveFrom(begin); m != end; ++m)
@@ -689,36 +725,6 @@ bool Interpreter::setZero(const Place &to, uint64_t size, QualType type, SourceL
 // Whether nothing in the object refers to one that is gone after the evaluation.
 static bool isPermanent(const ConstantObject &o) {
   return std::none_of(o.relocations.begin(), o.relocations.end(), [](const auto &r) { return r.base->is_own; });
-}
-
-// Whether all parts of an object of the type have a value.
-static bool hasValue(ConstantObject &o, uint64_t offset, QualType type, bool is_base = false) {
-  const uint64_t size = is_base ? type->record->nonvirtual_size : sizeOf(type);
-  if (!size || offset + size > o.size || !memchr(o.is_set + offset, 0, size))
-    return true;
-  if (type->isArray()) {
-    const uint64_t step = sizeOf(type.element());
-    for (uint64_t at = 0; at < size; at += step)
-      if (!hasValue(o, offset + at, type.element()))
-        return false;
-    return true;
-  }
-  if (type->isVector())
-    return !memchr(o.is_set + offset, 0,
-                   type.element()->isBool() ? (type->count + 7) / 8 : type->count * sizeOf(type.element()));
-  if (!type->isRecord())
-    return !memchr(o.is_set + offset, 0, bytesOf(type->isComplex() ? type.element() : type));
-  const Record &r = *type->record;
-  if (r.is_union) {
-    const Field *const f = o.activeMember(offset, r);
-    return !f || f->is_bit_field || hasValue(o, offset, f->type);
-  }
-  return !anyBase(r, is_base,
-                  [&](const Record &b, uint64_t at) { return !hasValue(o, offset + at, b.type, /*is_base=*/true); }) &&
-         std::ranges::all_of(r.fields, [&](const Field *f) {
-           return !f->is_bit_field ? hasValue(o, offset + f->offset, f->type) || hasNoValue(f->type)
-                                   : !f->name || o.is_set[offset + f->bit_offset / 8];
-         });
 }
 
 // `o`: of a variable whose initializer is not evaluated yet.

@@ -384,3 +384,45 @@ constexpr int second(bool is_read) { return is_read ? V{}.c : 0; }
 static_assert(second(false) == 0);
 constexpr int u3 = second(true); // expected-error {{must be initialized by a constant expression}}
 } // namespace members_of_unions
+
+// An implicit copy reads each member. [basic.indet]/2 allows that without a value only for unsigned char and std::byte.
+namespace copies {
+template <class T> struct Pair {
+  T a, b;
+};
+template <class T> constexpr int construct(bool is_set) {
+  Pair<T> p;
+  p.a = 1;
+  if (is_set)
+    p.b = 2;
+  Pair<T> q = p;
+  return q.a;
+}
+template <class T> constexpr int assign(bool is_set) {
+  Pair<T> p, q;
+  p.a = 1;
+  if (is_set)
+    p.b = 2;
+  q = p;
+  return q.a;
+}
+static_assert(construct<int>(true) + assign<int>(true) == 2);
+constexpr int c1 = construct<int>(false); // expected-error {{must be initialized by a constant expression}}
+constexpr int c2 = assign<int>(false); // expected-error {{must be initialized by a constant expression}}
+#ifdef __lamvil__
+static_assert(construct<unsigned char>(false) + assign<unsigned char>(false) == 2);
+#endif
+struct WithUnion {
+  int a;
+  union {
+    int b;
+  };
+};
+constexpr int unionWithoutMember() {
+  WithUnion p;
+  p.a = 1;
+  WithUnion q = p;
+  return q.a;
+}
+static_assert(unionWithoutMember() == 1);
+} // namespace copies
