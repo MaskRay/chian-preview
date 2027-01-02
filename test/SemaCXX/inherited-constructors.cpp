@@ -136,3 +136,16 @@ static_assert(noexcept(B()) && noexcept(D()) && noexcept(E()));
 struct F { F(int = 1); }; struct G : F { using F::F; template <class... T> G(T...) noexcept; }; struct H : G {};
 static_assert(!noexcept(G()) && !noexcept(H()));
 }
+namespace constrained_defaults {
+struct A { int v; constexpr A() : v(1) {} constexpr A(int *) : v(2) {} };
+template <class X> struct B : A { using A::A; constexpr B() requires (sizeof(X) == 4) : A(nullptr) {} };
+static_assert(B<int>().v == 2 && B<char>().v == 1);
+template <class X> struct D : A { using A::A; constexpr D(int = 1) requires (sizeof(X) == 4) : A(nullptr) {} };
+static_assert(D<int>().v == 2 && D<char>().v == 1);
+template <class X> struct E : A { using A::A; int w; E() requires (sizeof(X) == 4) = default; };
+static_assert(E<int>().w == 0);
+#ifdef __lamvil__
+// clang zeroes the object at run time, but not in constant expressions.
+static_assert(E<char>().w == 0);
+#endif
+}

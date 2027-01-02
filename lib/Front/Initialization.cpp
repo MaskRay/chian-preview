@@ -1069,7 +1069,19 @@ NodeId Initialization::initializeValue(const Cx &cx, QualType type, SourceLoc lo
     return zeroValue(cx, type, loc);
   }
   NodeId value = constructFrom(cx, u.types.unqualified(type), {}, /*with_explicit=*/true, loc);
-  if (value != Bad && f && f->is_defaulted && !f->is_defaulted_later && cx.node(value).is(NodeKind::Construct))
+  // [dcl.init.general]/9: the object is zeroed if the class has a default constructor that is not user-provided, also
+  // if its constraints are not satisfied and that of a base is selected.
+  auto is_provided = [](const Function &g) { return !g.is_defaulted || g.is_defaulted_later; };
+  bool is_zeroed = f && !is_provided(*f);
+  if (f && f->inherited()) {
+    SmallVector<Decl *> constructors;
+    constructorsOf(r, constructors);
+    is_zeroed = std::ranges::any_of(constructors, [&](const Decl *d) {
+      const auto *const g = d->kind == DeclKind::Function ? as<Function>(d) : nullptr;
+      return g && !g->inherited() && g->special == SpecialMember::DefaultConstructor && !is_provided(*g);
+    });
+  }
+  if (value != Bad && is_zeroed && cx.node(value).is(NodeKind::Construct))
     cx.node(value).extra |= ZeroFirst;
   return value;
 }

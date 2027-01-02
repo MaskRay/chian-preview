@@ -1305,13 +1305,16 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
     const Function *const f = d->kind == DeclKind::Template ? u.overloading.signatureOf(*d) : nullptr;
     return f && !f->num_required;
   };
-  const bool has_default_template = std::ranges::any_of(own_templates, is_default);
+  // The class gets no implicit one then, so that an inherited one is a candidate: the own one can have constraints.
+  const bool has_default =
+      std::ranges::any_of(own_templates, is_default) ||
+      std::ranges::any_of(own, [](const Function *f) { return f->special == SpecialMember::DefaultConstructor; });
   for (Function *g : functionsOf(u, base, u.lookup.id_ctor)) {
     if (g->special != SpecialMember::None && g->special != SpecialMember::DefaultConstructor)
       continue;
     // CWG2799: the class gets an implicit one.
-    c.inherits_default_constructor |= g->special == SpecialMember::DefaultConstructor && !has_default_template;
-    if (g->type->params.empty() && !g->type->is_variadic && !has_default_template)
+    c.inherits_default_constructor |= g->special == SpecialMember::DefaultConstructor && !has_default;
+    if (g->type->params.empty() && !g->type->is_variadic && !has_default)
       continue;
     // The class has its own instead of the inherited one.
     if (std::ranges::any_of(own, [&](const Function *f) { return u.overloading.hidesInherited(*f, *g); }))
@@ -1323,7 +1326,7 @@ bool Classes::inheritConstructors(const Cx &cx, Class &c, Class &base, SourceLoc
       c.implicit.push_back(inheritConstructor(c, *g, loc), u.arena);
   }
   u.lookup.constructorsOf(base, found);
-  c.inherits_default_constructor |= !has_default_template && std::ranges::any_of(found, is_default);
+  c.inherits_default_constructor |= !has_default && std::ranges::any_of(found, is_default);
   for (Decl *d : found)
     if (d->kind == DeclKind::Template &&
         std::ranges::none_of(own_templates, [&](const Decl *t) { return u.overloading.hidesInherited(*t, *d); })) {
