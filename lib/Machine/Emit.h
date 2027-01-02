@@ -104,6 +104,7 @@ protected:
   void emitBlock(Block &b, Block *next, uint8_t alignment);
   void emitTerminator(Block &b, Block *next);
   bool onlyReturns(const Block &b) const;
+  bool isUnreached(const Block &b, ArrayRef<Block *> behind) const;
   void findSharedEpilogues();
   void jump(Block &to, Block *next) {
     if (&to != next && onlyReturns(to))

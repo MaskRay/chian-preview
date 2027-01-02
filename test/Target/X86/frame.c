@@ -360,6 +360,31 @@ void *checked_pointer(int x) {
   return 0;
 }
 
+// A block that only returns has no code if the jumps to it are returns themselves.
+// CHECK-LABEL: <return_only>:
+// CHECK:       retq
+// CHECK:       jmp
+// CHECK-NEXT:  R_X86_64_PLT32 g-0x4
+// CHECK-NEXT:  pushq
+void return_only(int x, int *p) {
+  switch (x) {
+  case 2:
+  case 128:
+    break;
+  default:
+    asm goto("jmp %l[slow]" : : : : slow);
+    return;
+  slow:
+    g(p[1]);
+    return;
+  }
+  g(1);
+  if (p[1] & 1 || x == 2)
+    return;
+  g(p[0]);
+  g(3);
+}
+
 // A value that the loop or the return reads behind a call is in a saved register from the start, not in a slot.
 // CHECK-LABEL: <before_loop>:
 // CHECK-NEXT:  pushq %rbx

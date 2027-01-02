@@ -220,6 +220,19 @@ bool Emitter::onlyReturns(const Block &b) const {
                      [](Operation *op) { return op->name->opcode == MOpcode::NONE || op->hasTrait(Trait::NoCode); });
 }
 
+// Whether nothing leads to `b`, the next block to write: it only returns, and the jumps to it are returns themselves.
+bool Emitter::isUnreached(const Block &b, ArrayRef<Block *> behind) const {
+  if (falls_through || !onlyReturns(b) || !pads_at[b.number].empty())
+    return false;
+  // A block with a frame returns behind its own epilogue.
+  auto leads_here = [&](const Block *from) {
+    return !hasFrame(*from) && any_of(from->outs, [&](const BlockEdge *e) { return forwards[e->dest->number] == &b; });
+  };
+  return none_of(branches, [&](const Branch &x) { return !x.alignment && x.to == b.number; }) &&
+         none_of(asm_labels, [&](const AsmLabel &x) { return x.to == b.number; }) && none_of(tables, leads_here) &&
+         none_of(behind, leads_here);
+}
+
 void Emitter::findSharedEpilogues() {
   epilogue_owner.assign(f.getNumBlockNumbers(), nullptr);
   if (!save_block)
@@ -859,9 +872,18 @@ std::string Emitter::run() {
   for (Block *b : order)
     if (b->operations.back()->name->shape == ControlFlow::Invoke)
       padFor(*b->outs[1]->dest);
-  for (size_t i = 0; i != order.size(); ++i)
+  size_t num_written = 0;
+  for (size_t i = 0; i != order.size(); ++i) {
+    if (isUnreached(*order[i], order.drop_front(i + 1))) {
+      if (values.isActive())
+        values.addWithoutCode(*order[i], buffer.offset());
+      continue;
+    }
+    layout.order[num_written++] = order[i];
     emitBlock(*order[i], i + 1 != order.size() ? order[i + 1] : nullptr,
               traits.aligns_loops && in.module->aligns_loops ? layout.alignments[i] : 1);
+  }
+  layout.order.shrink(num_written);
   if (values.isActive())
     for (const Block *b : f.blocks)
       if (forwards[b->number] != b)
