@@ -62,3 +62,15 @@ struct Second : Registered<Second> { // Nothing creates one.
 };
 
 int main() { printf("%x %x %x\n", bits[0], bits[1], bits[2]); }
+
+// An unevaluated operand does not need the initializer, which has an error, unless the value decides what is valid.
+namespace unevaluated {
+template <class T> constexpr int v = T::missing;
+template <class T> struct S { static constexpr int m = T::missing; };
+template <class T> constexpr int size = sizeof(T);
+struct C { char c; };
+static_assert(sizeof(v<int> + 1) == sizeof(int));
+static_assert(sizeof(decltype(S<int>::m + 1L)) == sizeof(long));
+static_assert(sizeof(char[size<int>]) == sizeof(int));
+static_assert(sizeof(C{size<int>}) == 1);
+} // namespace unevaluated

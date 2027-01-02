@@ -308,7 +308,9 @@ NodeId Nodes::rvalue(const Cx &cx, NodeId e) {
   if (u.references && n.isLValue() && !n.type->isFunction() && !n.type->isArray())
     u.references->reads.push(n.loc);
   if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Variable)
-    if (auto &v = const_cast<Variable &>(as<Variable>(*n.decl)); isCXX() || v.is_constexpr) {
+    // An unevaluated operand does not instantiate the initializer: decltype(v<int> + 1).
+    if (auto &v = const_cast<Variable &>(as<Variable>(*n.decl));
+        isCXX() ? !cx.is_unevaluated || as<Var>(v).initialized != State::Unknown : v.is_constexpr) {
       SmallVector<NodeId> &named = cx.state->named_constants;
       ConstantValue value;
       bool is_known = u.constants.constantOf(v, value) && value.kind != ConstantValue::Complex;
