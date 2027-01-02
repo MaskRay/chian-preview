@@ -440,6 +440,26 @@ template <class T> void dependent_pointer(Holder<T> *my_holder, bool b) {
     (b, p)->shared = 1;
 }
 
+// Enumerators of the value of a switch.
+namespace lib {
+enum class Shade { dark, light };
+struct Painted {
+  enum Side { side_left, side_right };
+};
+}
+void switches(lib::Shade shade, lib::Painted::Side side) {
+  switch (shade) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | grep Shade:: | xargs | FileCheck %s --check-prefix=SCOPED --match-full-lines
+// SCOPED: COMPLETION: dark : lib::Shade::dark COMPLETION: light : lib::Shade::light
+  case lib::Shade::dark:
+    switch (side) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):10 %s | grep side_ | xargs | FileCheck %s --check-prefix=UNSCOPED --match-full-lines
+// UNSCOPED: COMPLETION: side_left : lib::Painted::side_left COMPLETION: side_right : lib::Painted::side_right
+    case lib::Painted::side_left:;
+    }
+  }
+}
+
 // Groups that are left out.
 void left_out(Pair pair) {
 #if 1

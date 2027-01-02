@@ -153,6 +153,7 @@ struct Completion {
   const Identifier *name;
   Declaration::Kind kind;
   // As "int f(int a, char b = 'x')" or "Item *first". Empty for types, and if the declaration has not been read.
+  // Behind "case", an enumerator that its name alone does not find has its qualified name.
   std::string text;
   // A member of a base.
   bool is_inherited;

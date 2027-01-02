@@ -44,6 +44,8 @@ class Candidates {
 
 public:
   Wanted wanted = Wanted::All;
+  // What is in front of the names of level 0, e.g. "A::", or empty.
+  std::string qualifier;
   // Of the next scope. A name hides those with a larger one.
   uint32_t level = 0;
 
@@ -346,6 +348,8 @@ std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, 
           t && (t->kind == DeclTreeKind::Binding || (ValueTree::isKind(t->kind) && isDeduced(*as<ValueTree>(t)->type))))
         if (const QualType type = deduced(const_cast<Symbol &>(*e.symbol)))
           c.text = hir::printDeclaration(type, std::string(e.name->name), u.options.lang.isCXX());
+      if (!qualifier.empty() && !e.level)
+        c.text = qualifier + std::string(c.name->name);
       // C: the name of `struct A` is "struct A".
       if (wanted == Wanted::Tags && c.name->name.starts_with("struct "))
         c.name = &u.identifiers.get(c.name->name.substr(7));
@@ -716,11 +720,39 @@ void Parser::completeIn(const ScopeRef &r, const TypeTree *type, Wanted wanted) 
   complete(found, r.kind != ScopeRef::Namespace);
 }
 
-// A name without "::" in front of it.
-void Parser::completeName(Wanted wanted) {
+// What `scope` has to write in front of the names in `s`.
+static std::string qualifierOf(const Scope *s, const Scope *scope) {
+  std::string qualifier;
+  for (; s; s = s->parent) {
+    for (const Scope *p = scope; p; p = p->parent)
+      if (p == s || p->real() == s)
+        return qualifier;
+    const Identifier *const name = s->owner                       ? s->owner->name
+                                   : s->symbol() && !s->is_inline ? s->symbol()->name
+                                                                  : nullptr;
+    if (name && !(s->kind == Scope::Enum && !as<EnumTree>(s->owner)->is_scoped))
+      qualifier = std::string(name->name) + "::" + qualifier;
+  }
+  return qualifier;
+}
+
+// The enumerators of the value of the switch, and all else.
+void Parser::completeCase() {
+  const QualType type = switched && !u.has_completed ? knownTypeOf(*switched) : QualType();
+  const DeclTree *const tree = type && type->isEnum() ? treeOf(*type->enumeration) : nullptr;
+  if (tree && as<EnumTree>(tree)->definition)
+    completeName(Wanted::All, as<EnumTree>(tree)->definition);
+}
+
+// A name without "::" in front of it. `expected`: the enumeration whose enumerators are also offered, or null.
+void Parser::completeName(Wanted wanted, const EnumTree *expected) {
   createSymbolsOfParams();
   Candidates found;
   found.wanted = wanted;
+  if (expected && expected->inner)
+    found.qualifier = qualifierOf(expected->inner, scope);
+  if (!found.qualifier.empty())
+    found.add(*expected->inner), ++found.level;
   std::vector<const Scope *> visited;
   for (const Scope *s = scope; s; s = s->parent) {
     const Scope &in = s->real() ? *s->real() : *s;

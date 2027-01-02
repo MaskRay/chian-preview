@@ -785,7 +785,10 @@ StmtTree *Parser::parseStatement() {
     next();
     const Restore<Scope *> outer(scope, scope);
     enter(Scope::Block);
-    if (!parseConditionInParens(*s, is_switch) || !(s->body = parseControlled()))
+    if (!parseConditionInParens(*s, is_switch))
+      return nullptr;
+    const Restore<ExprTree *> outer_value(switched, u.cursor && is_switch ? s->condition.value : switched);
+    if (!(s->body = parseControlled()))
       return nullptr;
     return finish(s);
   }
@@ -806,6 +809,8 @@ StmtTree *Parser::parseStatement() {
     next();
     StmtTree *s = stmtTree(is_case ? StmtKind::Case : StmtKind::Default, first);
     if (is_case) {
+      if (t == u.cursor)
+        completeCase();
       if (!(s->value = parseConstant()) || (accept(Tok::Ellipsis) && !(s->value_end = parseConstant())))
         return nullptr;
       checkPacks(s->value), checkPacks(s->value_end);

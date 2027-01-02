@@ -319,6 +319,8 @@ private:
     const Identifier *field = nullptr;
   };
   const OpenCall *open_call = nullptr;
+  // Of the innermost switch statement, if there is a cursor: the value, or null.
+  ExprTree *switched = nullptr;
   // Brackets: ">" is an operator in them.
   struct InBrackets {
     Restore<bool> greater;
@@ -342,7 +344,8 @@ private:
   void addMembers(Class &c, class Candidates &found);
   void complete(class Candidates &found, bool is_member);
   void completeMember(const ExprTree &object, bool is_arrow);
-  void completeName(Wanted wanted);
+  void completeName(Wanted wanted, const EnumTree *expected = nullptr);
+  void completeCase();
   void completeIfAtCursor(Wanted wanted) {
     if (t == u.cursor && !u.has_completed) [[unlikely]]
       completeName(wanted);
