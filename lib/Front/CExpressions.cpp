@@ -329,6 +329,7 @@ class InitializerReader {
   // Initializes the object from `first`, or the next item, or as many as its parts take.
   bool object(QualType type, uint64_t offset, const Field *bit_field, Items &items, NodeId first = NodeId::None);
   bool list(QualType type, uint64_t offset, const ExprTree &e);
+  bool excess(Items &items);
   // From the part `index` on.
   bool elements(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first, uint64_t index = 0);
   bool members(QualType type, uint64_t offset, bool has_braces, Items &items, NodeId first, size_t index = 0);
@@ -609,6 +610,10 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
       items.next();
       if (type->isAggregate() || type->isVector())
         return replace(type, offset, nullptr) && list(type, offset, e);
+      for (const ExprTree *item : e.list())
+        if (item->kind == ExprKind::Designated)
+          return fail(cx.loc(item->extent), "initialization of non-aggregate type '" + u.print(type) +
+                                                "' with a designated initializer list");
       if (type->isComplex() && e.list().size() == 2) {
         // As an extension of clang: the real and the imaginary part.
         NodeId parts[2];
@@ -625,12 +630,7 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
       }
       // A scalar in braces.
       Items own(e.list());
-      if (own.here && !object(type, offset, bit_field, own))
-        return false;
-      for (; own.here; own.next())
-        if (u.exprs.check(cx, *own.here) == Bad)
-          return false;
-      return true;
+      return !own.here || (object(type, offset, bit_field, own) && excess(own));
     }
     items.next();
     first = u.exprs.check(cx, e);
@@ -676,7 +676,11 @@ bool InitializerReader::list(QualType type, uint64_t offset, const ExprTree &e) 
     return false;
   if (is_value && items.atDesignator())
     return fail(cx.loc(items.here->extent), "initialization of a vector with a designated initializer list");
-  // clang only warns about elements that are too many.
+  return excess(items);
+}
+
+// Elements that are too many, about which clang only warns.
+bool InitializerReader::excess(Items &items) {
   for (; items.here; items.next())
     if (items.here->kind != ExprKind::BracedList && !items.atDesignator() && u.exprs.check(cx, *items.here) == Bad)
       return false;
