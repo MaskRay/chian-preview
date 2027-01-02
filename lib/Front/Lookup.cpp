@@ -584,9 +584,16 @@ Lookup::Place Lookup::placeOf(const Cx &cx, Class &c, const Identifier *id, bool
       // A typedef with an error has no type.
       return !x || !y || u.overloading.isSame(x, y);
     };
-    // Also with one declaration, the objects that it is called for differ.
-    if (a && b && !(a == b && isInstanceMember(*a)) &&
-        (a == b || (isTypeLikeDecl(a) && isTypeLikeDecl(b) && is_same_type())))
+    // One can have functions beside those that using-declarations name in both. Also with the same functions, the
+    // objects that they are called for differ.
+    auto are_same_static = [&] {
+      Found x, y;
+      add(cx, found[0].symbol, found[0].owner, x), add(cx, p.symbol, p.owner, y);
+      auto target = [](Decl *d) { return targetOf(d); };
+      return std::ranges::is_permutation(x, y, {}, target, target) &&
+             std::ranges::none_of(x, [](Decl *d) { return isInstanceMember(*targetOf(d)); });
+    };
+    if (a && b && (a == b ? is_type || are_same_static() : isTypeLikeDecl(a) && isTypeLikeDecl(b) && is_same_type()))
       continue;
     cx.fail(loc, "member '" + std::string(id->name) + "' found in multiple base classes of different types");
     return {};

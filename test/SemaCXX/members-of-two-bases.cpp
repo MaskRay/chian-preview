@@ -285,3 +285,13 @@ namespace N2 { int i; }
 namespace N { using namespace N1; using namespace N2; }
 using N::i; // expected-error {{reference to 'i' is ambiguous}}
 } // namespace using_declarations
+
+// B2 has one more function than the using-declarations of both name.
+namespace more_functions {
+struct A { static int f(int); static int g(int); };
+struct B1 : virtual A { using A::f; using A::g; };
+struct B2 : virtual A { static int f(long); using A::f; using A::g; };
+struct C : B1, B2 {};
+int i = C::f(1L); // expected-error {{member 'f' found in multiple base classes of different types}}
+int j = C::g(1L);
+} // namespace more_functions
