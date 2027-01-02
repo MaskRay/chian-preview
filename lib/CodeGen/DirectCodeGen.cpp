@@ -471,7 +471,7 @@ DirectCodeGen::Addr DirectCodeGen::valueAddress(OpId v) {
   const TypeInfo &type = m.types[def.type];
   Addr a = frame(allocFrame(std::max<uint64_t>(type.size, 1), 16));
   if (def.opc == Opcode::ConstNull) {
-    clearMemory(a, type.size);
+    fillMemory(a, 0, type.size);
   } else if (def.opc == Opcode::ConstSplat && m.types[type.element].bits >= 8 && type.size % 8 == 0) {
     RegLock r = allocGP();
     moveImm(r, splatBits(m, *f, v));
@@ -483,16 +483,20 @@ DirectCodeGen::Addr DirectCodeGen::valueAddress(OpId v) {
   return a;
 }
 
-void DirectCodeGen::clearMemory(const Addr &dst, uint64_t size) {
-  RegLock zero;
-  if (!m.no_sse)
-    zero = alloc(true), moveFPImm(zero, 0, f64);
+void DirectCodeGen::fillMemory(const Addr &dst, uint8_t byte, uint64_t size) {
+  const bool in_vector = !byte && size >= 16 && !m.no_sse;
+  const uint64_t bits = 0x0101010101010101u * byte;
+  RegLock r;
+  if (in_vector)
+    r = alloc(true), moveFPImm(r, 0, f64);
+  else if (byte)
+    r = allocGP(), moveImm(r, size < 8 ? uint32_t(bits) : bits);
   for (uint64_t offset = 0; offset != size;) {
     const uint64_t left = size - offset;
-    const unsigned widest = m.no_sse ? 8 : 16, n = left >= widest ? widest : std::bit_floor(left);
-    const PartTy ty{uint8_t(n), uint8_t(8 * n), n >= 4 && !m.no_sse};
-    if (ty.is_fp)
-      store(zero, ty, dst.at(offset));
+    const unsigned widest = in_vector ? 16 : 8, n = left >= widest ? widest : std::bit_floor(left);
+    const PartTy ty{uint8_t(n), uint8_t(8 * n), in_vector && n >= 4};
+    if (byte || ty.is_fp)
+      store(r, ty, dst.at(offset));
     else
       storeImm(0, ty, dst.at(offset));
     offset += n;
@@ -516,7 +520,7 @@ void DirectCodeGen::storeValue(OpId v, const Addr &a, int64_t offset) {
   Addr dst;
   dst.mem = a.at(offset);
   if (ty.in_memory)
-    return (*f)[v].opc == Opcode::ConstNull ? clearMemory(dst, ty.size) : copyMemory(dst, valueAddress(v), ty.size);
+    return (*f)[v].opc == Opcode::ConstNull ? fillMemory(dst, 0, ty.size) : copyMemory(dst, valueAddress(v), ty.size);
   for (unsigned p = 0; p != ty.num_parts; ++p) {
     RegLock r = use(v, p);
     if (ty.parts[p].bits % 8)
@@ -1823,6 +1827,8 @@ void DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span<co
     uint64_t size = is_const ? f->constBits(args[2]) : ~0ull;
     if (call.kind == Intrinsic::Memcpy && size <= 64)
       return copyMemory(address(args[0]), address(args[1]), size);
+    if (call.kind == Intrinsic::Memset && size <= 64 && (*f)[args[1]].opc == Opcode::ConstInt)
+      return fillMemory(address(args[0]), f->constBits(args[1]), size);
     if (typeOf(args[2]).parts[0].bits != 64)
       return fail("memory intrinsic length type");
     return callLibrary(call.kind == Intrinsic::Memset    ? "memset"

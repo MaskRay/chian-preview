@@ -227,7 +227,7 @@ protected:
   virtual bool storeImm(int64_t imm, PartTy ty, const Mem &a) = 0;
   virtual void lea(Reg dst, const Mem &a) = 0;
   void copyMemory(const Addr &dst, const Addr &src, uint64_t size);
-  void clearMemory(const Addr &dst, uint64_t size);
+  void fillMemory(const Addr &dst, uint8_t byte, uint64_t size);
   // The value `v` to or from memory.
   void storeValue(OpId v, const Addr &a, int64_t offset = 0);
   void loadValue(OpId op, const Addr &a, int64_t offset = 0);
