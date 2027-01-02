@@ -202,6 +202,7 @@ static bool isIgnored(std::string_view arg) {
       "-fno-ipa-cp",
       "-fno-trapping-math",
       "-fno-math-errno",
+      "-ftrapv",
       "-fwrapv",
       "-fno-wrapv",
       "-fmath-errno",
@@ -605,6 +606,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       flag("-fgnu89-inline", parser.gnu89_inline);
       flag("-fcommon", parser.common);
       flag("-fstrict-aliasing", lowering.strict_aliasing);
+      lowering.trapv |= arg == "-ftrapv";
       flag("-fwrapv", parser.wrapv);
       parser.wrapv |= arg == "-fno-strict-overflow";
       flag("-fvisibility-inlines-hidden", lowering.hides_inlines);

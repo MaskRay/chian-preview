@@ -360,6 +360,7 @@ class FunctionLowering {
   OpId cast(OpId v, QualType from, QualType to);
   ComplexValue castComplex(ComplexValue v, QualType from, QualType to);
   OpId binary(const Node &n);
+  OpId signedArithmetic(Opcode opc, OpId a, OpId b, QualType type);
   OpId binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap = false);
   bool canFuse(QualType type) const;
   OpId multiplyAdd(OpId a, OpId b, bool is_sub);

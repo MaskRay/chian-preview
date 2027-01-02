@@ -335,8 +335,9 @@ OpId FunctionLowering::negate(OpId v, QualType type) {
     return append(Opcode::FPTrunc, l.f16, 0, {append(Opcode::FNeg, l.f32, 0, {widen(v)})});
   if (type->isFloat())
     return append(Opcode::FNeg, f[v].type, 0, {v});
-  return extend(arithmetic(Opcode::Sub, integer(f[v].type, 0), v,
-                           isSigned(type) && widthOf(type) >= 32 && !l.options.wrapv ? NSW : 0),
+  const OpId zero = integer(f[v].type, 0);
+  return extend(isSigned(type) && widthOf(type) >= 32 ? signedArithmetic(Opcode::Sub, zero, v, type)
+                                                      : arithmetic(Opcode::Sub, zero, v),
                 type);
 }
 
@@ -440,6 +441,33 @@ bool FunctionLowering::canFuse(QualType type) const {
          (type->kind == HK::Float || type->kind == HK::Double || type->kind == HK::LongDouble) && sizeOf(type) <= 8;
 }
 
+// Opcode::Add, Sub or Mul of operands of the signed `type`, whose overflow is undefined, wraps or traps.
+OpId FunctionLowering::signedArithmetic(Opcode opc, OpId a, OpId b, QualType type) {
+  if (!l.options.trapv)
+    return arithmetic(opc, a, b, l.options.wrapv ? 0 : NSW);
+  if (type->isBitInt())
+    return fail("-ftrapv with a _BitInt", f[a].type);
+  const TypeId int_type = f[a].type;
+  OpId result, overflow;
+  if (opc == Opcode::Mul && widthOf(type) == 128) {
+    result = arithmetic(opc, a, b);
+    overflow = productOverflow(a, b, int_type, true);
+  } else {
+    const Intrinsic kind = opc == Opcode::Add   ? Intrinsic::SAddOverflow
+                           : opc == Opcode::Sub ? Intrinsic::SSubOverflow
+                                                : Intrinsic::SMulOverflow;
+    const OpId both = intrinsic(kind, l.pairType(int_type, l.i1), {a, b});
+    result = extract(both, 0, int_type), overflow = extract(both, 1, l.i1);
+  }
+  const LabelId traps = newLabel(), next = newLabel();
+  branch(overflow, traps, next, Likelihood::Unlikely);
+  place(traps);
+  intrinsic(Intrinsic::Trap, l.void_type, {}, true);
+  unreachable();
+  place(next);
+  return result;
+}
+
 // `a`, `b`: of the type, except for the count of a shift.
 OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool can_wrap) {
   if (type->isVector()) {
@@ -474,7 +502,7 @@ OpId FunctionLowering::binary(NodeKind op, OpId a, OpId b, QualType type, bool c
   case NodeKind::Add:
   case NodeKind::Sub:
   case NodeKind::Mul:
-    return extend(arithmetic(opc, a, b, isSigned(type) && !can_wrap && !l.options.wrapv ? NSW : 0), type);
+    return extend(isSigned(type) && !can_wrap ? signedArithmetic(opc, a, b, type) : arithmetic(opc, a, b), type);
   case NodeKind::Div:
   case NodeKind::Rem:
     return append(opc, f[a].type, 0, {a, b});

@@ -34,7 +34,8 @@ struct LowerOptions {
   std::optional<bool> accesses_directly{};
   // Tentative definitions become common symbols.
   bool common = false;
-  bool wrapv = false;
+  // -fwrapv, and -ftrapv, which has precedence.
+  bool wrapv = false, trapv = false;
   // A product and the sum in the same expression may be rounded once if the target has an instruction for it.
   bool contracts = true;
   bool strict_aliasing = true;
