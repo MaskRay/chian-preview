@@ -68,7 +68,8 @@ bool Parser::isTemplateIdAhead(const NameTree &n, const ScopeRef &r) {
            (at(Tok::LParen) || (!probe.args().empty() &&
                                 std::ranges::none_of(probe.args(), [](const ArgTree &a) { return a.value; })));
   }
-  const bool is_function = n.symbol && (n.symbol->kind == SymbolKind::Function || n.symbol->kind == SymbolKind::Set);
+  const Symbol *const named = n.symbol ? targetOf(n.symbol) : nullptr;
+  const bool is_function = named && (named->kind == SymbolKind::Function || named->kind == SymbolKind::Set);
   if ((n.symbol && !is_function) || r.kind != ScopeRef::None)
     return false;
   // f<int>(x), where only the type of x finds the template.

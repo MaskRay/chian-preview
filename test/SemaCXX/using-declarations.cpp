@@ -303,3 +303,14 @@ static_assert(n::x == 2);
 namespace n200 { enum E { a }; inline namespace i { using enum E; } int x = a; }
 namespace n201 { enum E { a }; namespace i { using enum E; } namespace k { using n201::a; } namespace l { using namespace i; using namespace k; } int x = l::a; }
 namespace n202 { enum E { a }; namespace i { enum F { a }; } namespace k { using enum i::F; } using namespace k; int x = a; } // expected-error {{reference to 'a' is ambiguous}}
+
+// Arguments of a template that only the arguments of the call find, behind a function of a using-declaration.
+namespace template_found_by_arguments {
+namespace n { struct C {}; template <class T> constexpr int f(T) { return 1; } }
+namespace m { constexpr int f(int) { return 2; } }
+template <class T> constexpr int inBlock() { using m::f; return f<T>(T()); }
+static_assert(inBlock<n::C>() == 1);
+namespace k { using m::f; static_assert(f<n::C>(n::C()) == 1); }
+using namespace k;
+static_assert(f<n::C>(n::C()) == 1);
+} // namespace template_found_by_arguments
