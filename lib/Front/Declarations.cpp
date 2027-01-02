@@ -1620,7 +1620,7 @@ bool Declarations::completeBases(Class &c) {
   const ClassTree *t = c.tree->definition;
   // The parser is still in front of the brace.
   if (!t || !t->inner)
-    return false;
+    return ++num_unfinished, false;
   const Unit::Analysis analysis(u, c, c.request);
   c.bases_known = State::InProgress;
   const Restore counting(num_completing, num_completing + 1);
@@ -2074,7 +2074,7 @@ bool Declarations::complete(Class &c) {
   if (instance && (instance->instance->depth > Templates::max_depth || u.isStackLow()))
     return c.completed = State::Failed, u.templates.failDepth(u.loud, c.loc);
   if (!t || !t->is_read)
-    return false;
+    return ++num_unfinished, false;
   // The same for an argument that a member alias looks into: completing `c` completes it, and it can name a member that
   // `c` declares behind the alias.
   if (c.instance && c.instance->from && c.instance->pattern == c.instance->from && !num_completing) {
@@ -2674,6 +2674,7 @@ bool Declarations::result(Fn &f, const Cx &cx, SourceLoc loc) {
     return true;
   if (!f.is_body_pending)
     checkBody(f);
+  num_unfinished += u.init.containsAuto(f.type.element());
   if (f.checked == State::Failed)
     cx.follow(loc, "function '" + u.operators.nameOf(f) + "' has an error");
   else if (u.init.containsAuto(f.type.element()) && !cx.failed())

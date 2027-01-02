@@ -808,7 +808,8 @@ struct Declarations : Part {
   void completeLookedInto(const Class &c, const ClassTree &definition);
   // How many classes are being completed, or their bases.
   uint32_t num_completing = 0;
-  // How often something has asked to complete a class that is being completed.
+  // How often something needed a class or a deduced return type that is not complete yet. What failed for that reason
+  // can succeed later.
   uint32_t num_unfinished = 0;
   // Completes the class unless the type of a member is being computed, as the rest of the class may need that type.
   void completeUnlessTyping(Class &c);
