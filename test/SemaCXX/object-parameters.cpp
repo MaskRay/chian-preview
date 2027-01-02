@@ -53,11 +53,14 @@ struct Templates {
   void d(this auto &, int);
 };
 namespace two_bases {
-struct A { int f(this const auto &); };
-struct B1 : A {}; struct B2 : A {};
+struct A { int f(this const auto &); operator int(this const A &); operator long(this const auto &); };
+struct B1 : A {}; struct B2 : A {}; struct V : virtual A {};
 struct C : B1, B2 {};
+struct D : A, V {};
 int a = C().f(); // expected-error {{non-static member 'f' found in multiple base-class subobjects of type}}
 int b = C().B1::f();
 template <class T> concept HasF = requires (T t) { t.f(); };
 static_assert(!HasF<C> && HasF<B1>);
+int c = D().V::operator int(); // expected-error {{ambiguous conversion from derived class}}
+long d = D().V::operator long() + B1().operator long() + B1().A::operator long();
 }

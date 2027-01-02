@@ -1290,17 +1290,6 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
                  ? Bad
                  : cx.follow(loc, "no member named 'operator " + u.print(to) + "' in '" + u.print(naming->type) + "'",
                              {to, naming->type}, /*is_lookup=*/true);
-    if (!u.lookup.checkTemplateKeyword(cx, n, found))
-      return Bad;
-    Overloads o;
-    o.decls = u.arena.copy(std::span<Decl *const>(found));
-    o.naming = naming;
-    if (naming != &r) {
-      if (!cx.node(e).isLValue())
-        e = u.init.materialize(cx, e, loc);
-      e = u.overloading.toBase(cx, e, *naming, loc);
-    }
-    return e == Bad ? Bad : overloadSet(cx, o, e, n.isQualified() ? unsigned(Qualified) : 0, loc);
   }
   auto word = [&] { return "'" + std::string(n.id ? n.id->name : "") + "'"; };
   if (found.empty() && u.isBroken(n.id))

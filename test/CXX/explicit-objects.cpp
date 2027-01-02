@@ -232,6 +232,8 @@ struct A {
   int f(this auto self) { return self.id * 100 + self.counted.copies; }
   int f(int) { return v; }
   int g(this const auto &self) { return self.id; }
+  operator int(this const auto &self) { return self.id; }
+  operator long() const { return v; }
 };
 struct B : virtual A { static constexpr int id = 2; B() { v = 5; } };
 struct C : A, B {
@@ -248,6 +250,8 @@ void test() {
   SHOW(c.B::f(0));
   SHOW(C().B::g());
   SHOW(c.implicit());
+  SHOW(C().B::operator int());
+  SHOW(c.B::operator long());
 }
 } // namespace several_bases
 

@@ -651,8 +651,12 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   for (Decl *d : own) {
     Decl *const target = targetOf(d);
     if (target->kind == DeclKind::Template) {
-      if (with_templates)
-        add(u.deduction.conversion(cx, u.templates.templateOf(*target), NodeId::None, to));
+      if (with_templates) {
+        Tmpl &t = u.templates.templateOf(*target);
+        Fn *const f = u.deduction.conversion(cx, t, NodeId::None, to);
+        // operator int(this const auto &): the call deduces the type of the object.
+        add(f || !t.function || !t.function->hasExplicitObject() ? f : target);
+      }
     } else if (target->kind == DeclKind::Function && !isHiddenConversion(*d, own))
       add(target);
   }
