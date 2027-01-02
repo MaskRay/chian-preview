@@ -837,7 +837,8 @@ Conversion Overloading::objectConversion(const Cx &cx, NodeId object, const Func
     return c;
   }
   const Node &n = cx.node(object);
-  const QualType from = n.type;
+  // x.B::f() with more than one B::A in x: x is B already, but a function with an explicit object parameter takes x.
+  const QualType from = cx.typeOf(writtenObject(cx, object));
   QualType to = Classes::objectOf(f);
   if (!from->isRecord() || (from.quals() & ~to.quals() & ~unsigned(QualType::Restrict)))
     return c;
@@ -1897,7 +1898,7 @@ void Overloading::countAsMembers(const Cx &cx, std::span<Candidate> candidates, 
     if (derived && c.function->parent && c.function->parent != derived && !c.function->hasExplicitObject() &&
         c.conversions[0].standard.is_derived_to_base && isDerivedFrom(*derived, *c.function->parent)) {
       StandardConversion &s = c.conversions[0].standard;
-      s.is_derived_to_base = cx.typeOf(object)->record != derived;
+      s.is_derived_to_base = cx.typeOf(writtenObject(cx, object))->record != derived;
       s.rank = s.is_derived_to_base ? StandardConversion::Conversion : StandardConversion::Exact;
       s.to = derived->type.with(c.function->type->method_quals);
     }

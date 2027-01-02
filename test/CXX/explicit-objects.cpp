@@ -241,9 +241,24 @@ struct C : A, B {
   Counted counted;
   int implicit() { return B::g() * 10 + B::f(0); }
 };
+// The class of the object decides which function is better, not the class in front of the name.
+struct D {
+  int f(this auto &, auto) { return 1; }
+  int g(long) { return 2; }
+  int h(auto) { return 3; }
+};
+struct E : D {
+  using D::f, D::g, D::h;
+  int f(auto) { return 4; }
+  int g(int) { return 5; }
+  int h(this E, int) { return 6; }
+};
+struct F : D, E {};
 void test() {
   C c;
   SHOW(c.B::f());
+  F x;
+  SHOW(x.E::f(1) * 10000 + x.E::g(1) * 1000 + x.E::g(1l) * 100 + x.E::h(1) * 10 + static_cast<E &>(x).f(1));
   SHOW(C().B::f());
   SHOW(static_cast<C &&>(c).B::f());
   SHOW(static_cast<C &&>(C()).B::f());
