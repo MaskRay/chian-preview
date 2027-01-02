@@ -86,6 +86,14 @@ class Stream {
 } object;
 Stream &stream() { return object; }
 } // namespace incomplete
+// A prvalue is no bit-field and not promoted like one, also if the condition is a constant.
+namespace chosen_bit_field {
+struct S { unsigned u : 5; long l : 9; } s = {3, 4};
+void run() {
+  printf("%d %d %d ", -1 < (true ? s.u : 1u), -1 < (false ? 1u : s.u), -1 < (s.u ? s.u : 1u));
+  printf("%zu %zu\n", sizeof(+(true ? s.l : 1L)), sizeof(+s.l));
+}
+}
 int main() {
   n::V a = {1, 2}, b = {3, 4};
   n::V c = a + b - -a;
@@ -99,5 +107,6 @@ int main() {
   conditional::run(1);
   incomplete::run(false);
   conditional::objects(false);
+  chosen_bit_field::run();
   return 0;
 }

@@ -1802,7 +1802,7 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
       if (const NodeId chosen = cx.node(c).int_value ? a : b;
           (type->isVoid() || !cx.typeOf(chosen)->isVoid()) && (!is_folded || u.nodes.isIntConst(cx, chosen))) {
         cx.node(chosen).flags |= Node::Paren;
-        return chosen;
+        return flags ? chosen : u.nodes.withoutBitField(cx, chosen);
       }
     NodeId r = u.nodes.add(cx, NodeKind::Conditional, type, loc, c, a, b);
     cx.node(r).flags = flags, cx.node(r).extra = is_folded;
