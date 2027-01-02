@@ -509,7 +509,8 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
 //===----------------------------------------------------------------------===//
 
 NodeId Lambdas::check(const Cx &cx, const LambdaTree &l, SourceLoc loc) {
-  if (cx.is_unevaluated && !u.since(LangOptions::CXX20) && !cx.default_loc)
+  // Completion asks for the type of each object.
+  if (cx.is_unevaluated && !u.since(LangOptions::CXX20) && !cx.default_loc && !u.cursor)
     return cx.fail(loc, "lambda expression in an unevaluated operand");
   Cx own = cx;
   if (l.own) {

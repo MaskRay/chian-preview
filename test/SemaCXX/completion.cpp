@@ -472,6 +472,18 @@ void static_binding() {
   list.begin()->second = 1;
 }
 
+void lambda_objects(Pair *pair) {
+  auto deduced = [&] { return *pair; };
+// RUN: lamvil++ -std=c++17 -fno-clang -code-completion-at=%s:%(line+2):13 %s | xargs | FileCheck %s --check-prefix=DEDUCED_RESULT --match-full-lines
+// DEDUCED_RESULT: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+  deduced().second = 1;
+  auto with_init = [moved = pair] {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):12 %s | xargs | FileCheck %s --check-prefix=INIT_CAPTURE --match-full-lines
+// INIT_CAPTURE: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+    moved->second = 1;
+  };
+}
+
 // The constructors of a class without a name.
 struct {
   Item item;

@@ -875,6 +875,13 @@ bool Declarations::enterOutline(Cx &cx, const FunctionTree &t) {
                       std::ranges::any_of(l.captures, [](const CaptureTree &c) { return c.name && !c.by_reference; })))
       for (const Env *e = cx.env; e && e->kind == Env::OfFrame; e = e->outer)
         e->frame->is_hidden = true;
+    // [x = f()]
+    if (u.cursor && l.own) {
+      Env *const env = u.arena.create<Env>(Env::OfFrame);
+      env->outer = cx.env, env->frame = createFrame(u, *l.own, nullptr);
+      env->frame->is_outline = true;
+      cx.env = env;
+    }
   } else if (t.owner && !t.is_templated) {
     Class *const owner = u.lookup.classOfTree(cx, *t.owner);
     if (!owner)
