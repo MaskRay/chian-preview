@@ -257,7 +257,7 @@ bool Lowering::writeImage(const Body &body, NodeId id, QualType type, uint64_t a
       if (object.is(NodeKind::DeclRef) && object.decl->kind == DeclKind::Variable)
         if (auto *v = as<Variable>(object.decl); v->init != NodeId::None && v->is_constexpr)
           return writeImage(*v->body, v->init, type, at, nullptr, out);
-      if (uint64_t offset; !options.is_cxx && n.type->isAggregate())
+      if (uint64_t offset; !options.is_cxx)
         if (const Variable *v = constSource(body, n, offset); v && v->init != NodeId::None)
           return copyImage(*v, offset, sizeOf(n.type), at, out);
       return false;

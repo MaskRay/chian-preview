@@ -38,6 +38,9 @@ const union { int i; float f; } copied_union = {.f = 1.5f}; __typeof__(copied_un
 // Also that of a part of it.
 const struct { int i; struct Copy s, a[3]; struct { int i, j; } zero[2]; } whole = {1, {2, "two"}, {[1] = {3, "three"}, {4, "four"}}};
 struct Copy parts_of_whole[] = {whole.s, whole.a[1], *(whole.a + 2), *&first, whole.a[0]}; __typeof__(whole.zero[0]) zero_part = whole.zero[1];
+typedef int V4 __attribute__((vector_size(16)));
+const V4 vector = {1, 2, 3, 4}, vector_copy = vector; const struct { int i; V4 v[2]; } with_vectors = {1, {vector, {5, 6}}};
+V4 copied_vectors[] = {vector_copy, with_vectors.v[0], with_vectors.v[1]};
 struct Copy variable = {1, "m"};
 static void copy(int n) {
   static const struct Copy s = {7, "x"}; static struct Copy t = s; const struct Copy dynamic = {n, "d"};
@@ -45,7 +48,8 @@ static void copy(int n) {
   printf("%d%s %d%s %d%s %d%s %d%s %g\n", copied.a, copied.p, copied_later.a, copied_later.p, copies.s[0].a, copies.s[0].p, copies.s[1].a, copies.s[1].p, t.a, t.p, second_union.f);
   for (int i = 0; i < 4; i++) printf("%d%s ", a[i].a, a[i].p);
   for (int i = 0; i < 5; i++) printf("%d%s ", parts_of_whole[i].a, parts_of_whole[i].p ? parts_of_whole[i].p : "null");
-  printf("%d\n", zero_part.i + zero_part.j);
+  printf("%d ", zero_part.i + zero_part.j);
+  for (int i = 0; i < 12; i++) printf("%d%c", copied_vectors[i / 4][i % 4], " \n"[i == 11]);
 }
 
 // Later initializers replace addresses: nothing of those may stay in the object.
