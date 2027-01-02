@@ -74,7 +74,8 @@ protected:
   virtual void prepareBlock(Block &) {}
   // `op`, and with it `next` if one instruction does both, which moves next_op on.
   virtual void emitNext(const Operation &op, const Operation &) { emit(op); }
-  virtual void emitReturn() = 0;
+  // `op`: a RET.
+  virtual void emitReturn(const Operation &op) = 0;
   // A return or a tail call, behind the epilogue.
   virtual void emitExit(const Operation &op) = 0;
   // Goes to `taken` or `other`; `next` is the block behind this one.
@@ -108,7 +109,7 @@ protected:
   void findSharedEpilogues();
   void jump(Block &to, Block *next) {
     if (&to != next && onlyReturns(to))
-      emitReturn();
+      emitReturn(*to.operations.back());
     else if (&to != next)
       branch(always, to);
   }
@@ -155,6 +156,8 @@ protected:
   const FunctionInfo &info;
   FunctionCode &out;
   const Traits traits;
+  // By operations, without what calls change.
+  RegUnits used_registers;
   // That of the encoder.
   CodeBuffer &buffer;
   std::string failure;

@@ -131,6 +131,8 @@ public:
   void vex(const VexFields &v, const Mem &rm, unsigned imm_size);
 
   void alu(AluOp op, unsigned size, Reg dst, Reg src);
+  // Changes the flags.
+  void zero(Reg r);
   void alu(AluOp op, unsigned size, Reg dst, const Mem &src);
   void alu(AluOp op, unsigned size, const Mem &dst, Reg src);
   void aluImm(AluOp op, unsigned size, Reg dst, int64_t imm);

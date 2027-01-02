@@ -18,6 +18,14 @@ void Emitter::findFrameUses() {
   for (Block *b : f.blocks) {
     double weight = cfg.frequencies.get(*b);
     for (Operation *op : b->operations) {
+      for (const Value *v : op->results)
+        if (v->type.isRegister())
+          used_registers.set(v->type.reg);
+      for (const Operand *o : op->operands)
+        if (const Value *v = o->get(); v->type.isRegister())
+          used_registers.set(v->type.reg);
+      if (!op->hasTrait(Trait::Call) || !isCall(*op))
+        used_registers |= getClobberMask(*op);
       for (Value *v : op->results)
         if (v->type.isRegister() && traits.callee_saved.test(v->type.reg))
           used |= getUnits(v->type.reg), uses_frame[b->number] = true;

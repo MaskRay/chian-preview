@@ -735,6 +735,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
           total != before || total > UINT16_MAX)
         skip(arg);
       lowering.num_entry_nops = total;
+    } else if (arg.starts_with("-fzero-call-used-regs=")) {
+      const std::string_view kind = arg.substr(arg.find('=') + 1);
+      if (target.isAArch64() || (kind != "skip" && kind != "used-gpr" && kind != "used"))
+        skip(arg);
+      lowering.zeroed_registers = kind == "used"       ? ZeroedRegisters::All
+                                  : kind == "used-gpr" ? ZeroedRegisters::General
+                                                       : ZeroedRegisters::None;
     } else if (arg == "-mretpoline-external-thunk") {
       lowering.has_indirect_thunks = lowering.no_jump_tables = true;
     } else if (arg == "-mretpoline") {

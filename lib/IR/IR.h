@@ -342,6 +342,10 @@ struct SymbolInfo {
 // overflow, or all.
 enum class StackProtector : uint8_t { None, Strong, All };
 
+// -fzero-call-used-regs=: which registers that a function uses, and that it need not preserve, are zero when it
+// returns, except for those of the result: none, used-gpr or used.
+enum class ZeroedRegisters : uint8_t { None, General, All };
+
 // On x86, what a memory operand is relative to: fs is the thread pointer, and the Linux kernel finds the data of a CPU
 // with gs.
 enum class Segment : uint8_t { None, FS, GS };
@@ -504,6 +508,7 @@ public:
   bool tracksBranches() const { return cf_protection & 1; }
   // -fstack-clash-protection: the stack pointer does not move over a page of the stack that was not touched.
   bool probes_stack = false;
+  ZeroedRegisters zeroed_registers = ZeroedRegisters::None;
   // -mno-sse and -mno-80387: nothing may use those registers.
   bool no_sse = false, no_x87 = false;
   // -mstack-alignment=8: the alignment of the stack pointer before the call of a function.

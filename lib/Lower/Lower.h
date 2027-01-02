@@ -67,8 +67,9 @@ struct LowerOptions {
   FramePointer frame_pointer = FramePointer::None;
   // ModuleInfo::cf_protection.
   uint8_t cf_protection = 0;
-  // ModuleInfo::probes_stack.
+  // The fields of ModuleInfo with these names.
   bool probes_stack = false;
+  ZeroedRegisters zeroed_registers = ZeroedRegisters::None;
   // The fields of ModuleInfo with these names.
   bool no_sse = false, no_x87 = false;
   // Those of all functions: FunctionInfo::x86_features.

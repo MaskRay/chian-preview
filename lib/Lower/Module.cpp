@@ -744,6 +744,11 @@ void Lowering::finish(const TranslationUnit &unit) {
   for (const Structor &x : exit_registrations)
     m.structors.push(x);
   m.cf_protection = options.cf_protection, m.probes_stack = options.probes_stack;
+  m.zeroed_registers = options.zeroed_registers;
+  if (m.zeroed_registers != ZeroedRegisters::None && std::ranges::any_of(m.functions, [&](const FunctionInfo &f) {
+        return m.abis[f.abi].convention != CallConv::Default;
+      }))
+    fail("-fzero-call-used-regs= with other calling conventions");
   m.no_sse = options.no_sse, m.no_x87 = options.no_x87, m.stack_align = options.stack_align;
   m.aligns_loops = options.aligns_loops;
   if (options.stack_protector != StackProtector::None) {

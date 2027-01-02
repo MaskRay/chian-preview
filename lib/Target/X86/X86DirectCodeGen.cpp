@@ -198,8 +198,18 @@ void X86DirectCodeGen::epilogue(Reg callee, bool is_notrack) {
   event(CodeEvent::DefCfa, 8, dwarf_rsp);
   if (callee != NoReg)
     emitIndirectBranch(e, m, false, callee, is_notrack);
-  else
+  else {
+    // Any register may have been used.
+    if (m.zeroed_registers != ZeroedRegisters::None)
+      for (Reg r : {RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11})
+        if (!(used & bit(r)))
+          e.zero(r);
+    if (m.zeroed_registers == ZeroedRegisters::All && !m.no_sse)
+      for (Reg r = XMM0; r != XMM0 + 16; ++r)
+        if (!(used & bit(r)))
+          e.zero(r);
     emitReturn(e, m);
+  }
   if (next_block != BlockId::None)
     event(CodeEvent::DefCfa, 16, dwarf_rbp);
 }

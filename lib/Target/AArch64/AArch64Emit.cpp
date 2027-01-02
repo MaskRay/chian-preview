@@ -76,7 +76,7 @@ private:
     if (!foldTest(op, next) && !pairAccesses(op, next))
       emit(op);
   }
-  void emitReturn() override { e.word(RET); }
+  void emitReturn(const Operation &) override { e.word(RET); }
   void emitExit(const Operation &op) override;
   void emitConditional(Operation &op, Block &taken, Block &other, Block *next) override;
   uint32_t branchSize(const Branch &b) const override { return b.is_long && b.condition != always ? 8 : 4; }

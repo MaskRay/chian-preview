@@ -35,7 +35,7 @@ private:
     if (!foldCopy(op, next) && !foldVectorCopy(op, next) && !foldAsmGoto(op, next))
       emit(op);
   }
-  void emitReturn() override { lamvil::emitReturn(e, *in.module); }
+  void emitReturn(const Operation &op) override;
   void emitExit(const Operation &op) override;
   void emitConditional(Operation &op, Block &taken, Block &other, Block *next) override;
   uint32_t branchSize(const Branch &b) const override { return !b.is_long ? 2 : b.condition == always ? 5 : 6; }
@@ -162,7 +162,7 @@ void X86Emitter::emitEpilogue(bool returns) {
       e.lea(lamvil::RSP, Mem{.base = lamvil::RBP, .disp = -8 * int64_t(saved.size())}, false);
   } else if (size) {
     if (size == 8 && returns)
-      e.pop(lamvil::RCX);
+      e.pop(lamvil::RCX), used_registers.set(X86::RCX);
     else if (flags_live_across_blocks)
       e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RSP, .disp = size});
     else
@@ -831,10 +831,25 @@ void X86Emitter::branchToRegister(const Operation &op, bool is_call) {
   emitIndirectBranch(e, *in.module, is_call, regOf(*op.operands[callee->index]->get()), /*is_notrack=*/false);
 }
 
+void X86Emitter::emitReturn(const Operation &op) {
+  if (in.module->zeroed_registers != ZeroedRegisters::None) {
+    RegUnits kept = traits.callee_saved | getUnits(X86::RSP);
+    // The edge to the exit has the results.
+    for (const Operand *o : op.parent->outs[0]->operands)
+      if (const Value *v = o->get(); v->type.isRegister())
+        kept |= getUnits(v->type.reg);
+    const PhysReg last = in.module->zeroed_registers == ZeroedRegisters::All ? X86::XMM15 : X86::R15;
+    for (PhysReg r = X86::RAX; r <= last; ++r)
+      if (used_registers.test(r) && !kept.test(r))
+        e.zero(encodingOf(r));
+  }
+  lamvil::emitReturn(e, *in.module);
+}
+
 void X86Emitter::emitExit(const Operation &op) {
   switch (op.name->opcode) {
   case MOpcode::RET:
-    return emitReturn();
+    return emitReturn(op);
   case MOpcode::TCRETURNdi64:
     return branchToCallee(op, false);
   case MOpcode::TCRETURNri64:

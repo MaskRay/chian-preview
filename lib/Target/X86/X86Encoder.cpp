@@ -222,6 +222,13 @@ void X86Encoder::vex(const VexFields &v, const Mem &rm, unsigned imm_size) {
 static X86Inst aluMR(AluOp op) { return {X86Form::MR, 0, 0, uint8_t(uint8_t(op) * 8 + 1), 0}; }
 static X86Inst aluRM(AluOp op) { return {X86Form::RM, 0, 0, uint8_t(uint8_t(op) * 8 + 3), 0}; }
 
+void X86Encoder::zero(Reg r) {
+  if (isXMM(r))
+    inst(x86::XORPS, 4, r, r);
+  else
+    alu(AluOp::XOR, 4, r, r);
+}
+
 void X86Encoder::alu(AluOp op, unsigned size, Reg dst, Reg src) { inst(aluMR(op), size, src, dst); }
 void X86Encoder::alu(AluOp op, unsigned size, Reg dst, const Mem &src) { inst(aluRM(op), size, dst, src); }
 void X86Encoder::alu(AluOp op, unsigned size, const Mem &dst, Reg src) { inst(aluMR(op), size, src, dst); }
