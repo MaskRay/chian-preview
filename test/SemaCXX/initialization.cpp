@@ -618,3 +618,12 @@ struct A { int a[2000000000]; };
 int size(const A &);
 int n = size({.a[4] = 1, 2});
 } // namespace long_arrays
+
+// Designators with several indices are no lambdas.
+namespace array_designators {
+constexpr int matrix[2][2] = {[1][0] = 3, 4};
+static_assert(matrix[0][0] == 0 && matrix[1][0] == 3 && matrix[1][1] == 4);
+constexpr int cube[2][2][2] = {[0] = {{1}}, [1][0][1] = 5};
+static_assert(cube[0][0][0] == 1 && cube[1][0][1] == 5);
+struct Callback { int (*call)(int); } callbacks[] = {[] [[noreturn]] (int) -> int { throw 1; }, {[](int x) { return x; }}};
+} // namespace array_designators

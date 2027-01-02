@@ -1537,8 +1537,10 @@ bool Parser::isLambda() {
   case Tok::Static:
   case Tok::Requires:
   case Tok::Attribute:
-  case Tok::LBracket:
     return true;
+  case Tok::LBracket:
+    // [x] [[attribute]] {}, but not the designator [1][0] = 2.
+    return after(t)[1].is(Tok::LBracket);
   default:
     return false;
   }
