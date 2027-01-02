@@ -193,7 +193,8 @@ NodeId Operators::constCast(const Cx &cx, NodeId e, QualType type, SourceLoc loc
   e = resolveName(cx, e);
   if (e == Bad)
     return Bad;
-  if (type->isReference() && cx.node(e).isLValue() &&
+  // (const int &)x.bit_field is a static_cast, which makes a temporary.
+  if (type->isReference() && cx.node(e).isLValue() && !(is_c_style && u.init.isBitField(cx, e)) &&
       u.overloading.isSimilar(type.element(), cx.typeOf(e), /*with_bounds=*/true) &&
       (type->kind == TypeKind::RValueReference || !cx.node(e).isXValue())) {
     const NodeId r = u.init.referTo(cx, u.nodes.cast(cx, u.init.addressOfObject(cx, e, loc), type), loc);
