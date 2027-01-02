@@ -374,6 +374,14 @@ NodeId Expressions::literalOperatorOfNumber(const Cx &cx, const ExprTree &e, con
     return cx.fail(loc, "invalid suffix '" + suffix + "' on a literal");
   std::string plain = digits;
   std::erase(plain, '\'');
+  const unsigned base = baseOf(plain), prefix_size = prefixBase(plain) ? 2 : 0;
+  if (is_float && base == 16 && plain.find_first_of("pP") == plain.npos)
+    return cx.fail(loc, "hexadecimal floating literal requires an exponent");
+  if (!is_float && base < 10)
+    for (const char c : plain.substr(prefix_size))
+      if (unsigned(c - '0') >= base)
+        return cx.fail(loc,
+                       std::string("invalid digit '") + c + "' in " + (base == 8 ? "octal" : "binary") + " constant");
   // The only parameter of a function, or null.
   auto parameter_of = [&](const Decl *d) {
     const Function *f = d->kind == DeclKind::Function ? u.overloading.signatureOf(*d) : nullptr;
@@ -391,7 +399,7 @@ NodeId Expressions::literalOperatorOfNumber(const Cx &cx, const ExprTree &e, con
       value = u.nodes.floatConstant(cx, bits, wanted, loc);
     } else {
       errno = 0;
-      const uint64_t n = strtoull(plain.c_str() + (prefixBase(plain) ? 2 : 0), nullptr, baseOf(plain));
+      const uint64_t n = strtoull(plain.c_str() + prefix_size, nullptr, base);
       if (errno == ERANGE)
         return cx.fail(loc, "integer literal is too large to be represented in any integer type");
       value = u.nodes.constant(cx, n, wanted, loc);

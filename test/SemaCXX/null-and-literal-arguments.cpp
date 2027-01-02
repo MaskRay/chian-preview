@@ -30,3 +30,12 @@ template <class T> struct Outer { struct Undefined; struct Defined; };
 template <class T> struct Outer<T>::Defined {};
 extern template struct Outer<int>::Undefined; // expected-error {{explicit instantiation of undefined member class}}
 extern template struct Outer<int>::Defined;
+
+// The digits of a number have to be valid for any literal operator.
+int operator""_i(unsigned long long);
+int operator""_r(const char *);
+int octal = 018_i;     // expected-error {{invalid digit '8' in octal constant}}
+int raw = 09_r;        // expected-error {{invalid digit '9' in octal constant}}
+int binary = 0b12_i;    // expected-error {{invalid digit '2' in binary constant}}
+int exponent = 0x1.8_r; // expected-error {{hexadecimal floating literal requires an exponent}}
+int valid = 018.5_r + 08e1_r + 0x1.8p0_r + 017_i + 0b11_i + 0x1f_i;
