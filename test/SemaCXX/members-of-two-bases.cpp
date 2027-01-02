@@ -250,3 +250,18 @@ template <class X> struct Derived : X::t {};
 Derived<Object>::i i;
 #endif
 } // namespace hidden_types
+
+// Only the chosen function decides whether the object has to be converted to an ambiguous base.
+namespace chosen_static {
+struct A { static constexpr int f(long) { return 1; } constexpr int f(int) const { return 2; } };
+struct B : A {};
+struct C : A, B {
+  constexpr int g() const { return A::f(1L); }
+  constexpr int h() const { return A::f(1); } // expected-error {{ambiguous conversion from derived class}}
+};
+static_assert(C().g() == 1 && C().A::f(1L) == 1);
+template <class T> struct D : T {
+  constexpr int g() const { return A::f(1L) + [&] { return A::f(2L); }(); }
+};
+static_assert(D<C>().g() == 2);
+} // namespace chosen_static

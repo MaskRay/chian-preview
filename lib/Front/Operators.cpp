@@ -901,7 +901,8 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
   const bool is_member_address = cx.is_address_operand && is_qualified;
   auto with_object = [&](NodeId value) { return evaluateObject(cx, object, value, loc); };
   // The class in front of the name says which base is meant if there are more of them.
-  auto to_named = [&](NodeId whole, const Decl &member) {
+  // `may_be_static`: a static function can be chosen, so that an ambiguous base is no error yet.
+  auto to_named = [&](NodeId whole, const Decl &member, bool may_be_static = false) {
     if (whole == Bad || !is_qualified || !o.naming || !ownerOf(member))
       return whole;
     const Record &from = *cx.typeOf(whole)->record, &named = *o.naming;
@@ -912,7 +913,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     // The class in front of the name must be one subobject, even if the member is in a virtual base of it.
     const bool is_ambiguous = &named != &from && isDerivedFrom(from, named) &&
                               (is_ambiguous_base(*namedOwnerOf(member)) || is_ambiguous_base(named));
-    if (!is_ambiguous)
+    if (!is_ambiguous || (may_be_static && is_ambiguous_base(named) && is_ambiguous_base(*namedOwnerOf(member))))
       return whole;
     const NodeId written = whole;
     // make().B::m()
@@ -1033,7 +1034,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
     if (has_object) {
       // A static function does not need to know which base is meant.
       if (num_static != ptrdiff_t(o.decls.size()))
-        object = to_named(object, *target);
+        object = to_named(object, *target, num_static);
     } else if (owner) {
       const QualType type = thisTypeIn(cx);
       const Record *own = type && type.element()->isRecord() ? type.element()->record : nullptr;
@@ -1042,7 +1043,7 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
         // What is called decides whether a lambda captures this.
         object = to_named(num_static && isInLambda(cx) ? u.nodes.dereference(cx, u.nodes.opaque(cx, type, loc), loc)
                                                        : u.classes.thisObject(cx, loc),
-                          *target);
+                          *target, num_static);
         flags |= ImplicitObject;
       } else if (num_static != ptrdiff_t(o.decls.size()) &&
                  !check_subobject(*target, is_qualified ? o.naming : nullptr)) {
