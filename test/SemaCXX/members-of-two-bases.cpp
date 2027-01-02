@@ -265,3 +265,23 @@ template <class T> struct D : T {
 };
 static_assert(D<C>().g() == 2);
 } // namespace chosen_static
+
+namespace using_declarations {
+struct A { int m; void f(int); typedef int T; static int s; };
+struct B { int m; void f(long); typedef int T; typedef int s; };
+struct C : A, B {};
+struct D : C {
+  using C::m; // expected-error {{member 'm' found in multiple base classes of different types}}
+  using C::f; // expected-error {{member 'f' found in multiple base classes of different types}}
+  using C::s; // expected-error {{member 's' found in multiple base classes of different types}}
+  using C::T;
+  using C::A::m;
+};
+template <class X> struct E : C {
+  using C::f; // expected-error {{member 'f' found in multiple base classes of different types}}
+};
+namespace N1 { int i; }
+namespace N2 { int i; }
+namespace N { using namespace N1; using namespace N2; }
+using N::i; // expected-error {{reference to 'i' is ambiguous}}
+} // namespace using_declarations

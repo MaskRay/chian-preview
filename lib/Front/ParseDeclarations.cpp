@@ -496,6 +496,10 @@ bool Parser::parseUsingName(const Token *first, std::vector<DeclTree *> *out) {
     return false;
   if (n->function_kind == FunctionKind::Destructor)
     return fail(word, "using declaration cannot refer to a destructor"), false;
+  // parseName() ignores it, as the name of a declarator only has to match a declaration.
+  if (n->symbol && n->scope() && n->function_kind == FunctionKind::Plain)
+    if (const Found found = lookupIn(scopeOf(*n->scope()), n->id, Want::Any); found.is_ambiguous)
+      return complain(word, ambiguity(*n->id, found));
   auto *d = declTree<UsingTree>(first, word, n->id);
   d->target = n, d->is_typename = is_typename, d->is_expansion = expands(n->mask);
   std::vector<AttributeTree> attributes;
