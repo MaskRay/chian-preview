@@ -27,3 +27,7 @@ void f(S s) {
   s.operator int();
   operator int(); // expected-error {{use of undeclared 'operator int'}}
 }
+// Not operator int().
+template <class T> struct W : T {
+  int f() { return S::operator long(); } // expected-error {{no member named 'operator long' in 'S'}}
+};

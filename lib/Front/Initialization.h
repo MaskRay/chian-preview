@@ -53,9 +53,9 @@ struct Overloading : Part {
   bool isHiddenConversion(Decl &d, std::span<Decl *const> members);
   // Adds what `operator T` names in a class to `found`: functions and instances of templates that return `to`, or if
   // there are none, those of the bases. Templates of bases only count if no base has a function.
-  // `with_templates`: false for the search of bases that ignores templates.
+  // `with_templates`: false for the search of bases that ignores templates. `deduces`: false to add the templates.
   void findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found,
-                      bool with_templates = true);
+                      bool with_templates = true, bool deduces = true);
   // `to`: without a reference, or a reference that can bind to the result directly.
   // `only_values`: of the conversion functions, only those that return the type itself.
   // `is_ranking`: for the rank of an argument that a reference binds to directly, where constructors do not count.

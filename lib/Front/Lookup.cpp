@@ -784,6 +784,11 @@ bool Lookup::find(const Cx &cx, const NameTree &n, Found &out, bool may_be_missi
     *naming = c;
   if (is_bound) {
     add(cx, n.symbol, n.in(), out);
+  } else if (const QualType to = c && n.function_kind == FunctionKind::Conversion && n.type()
+                                     ? u.type_trees.of(cx, *n.type())
+                                     : QualType();
+             to && !to->is_dependent) {
+    u.overloading.findConversion(cx, *c, to, out, /*with_templates=*/true, /*deduces=*/false);
   } else if (c) {
     findMembers(cx, *c, n.id, out, loc);
     if (out.size() == before)
@@ -801,9 +806,12 @@ bool Lookup::find(const Cx &cx, const NameTree &n, Found &out, bool may_be_missi
     return checkTemplateKeyword(cx, n, std::span(out).subspan(before));
   if (may_be_missing)
     return true;
-  if (u.isBroken(n.id))
+  const QualType converted =
+      n.function_kind == FunctionKind::Conversion && n.type() ? u.type_trees.of(cx, *n.type()) : QualType();
+  if (!converted && u.isBroken(n.id))
     return cx.followTo(loc, {});
-  const std::string word = "'" + std::string(n.id ? n.id->name : "") + "'";
+  const std::string word =
+      converted ? "'operator " + u.print(converted) + "'" : "'" + std::string(n.id ? n.id->name : "") + "'";
   if (scope && hasNoMembers(scope))
     return failScope(cx, n, scope);
   if (!scope && !n.is_global)

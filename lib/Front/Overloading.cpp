@@ -630,14 +630,15 @@ bool Overloading::isHiddenConversion(Decl &d, std::span<Decl *const> members) {
   if (d.kind != DeclKind::Using)
     return false;
   const Decl *const target = targetOf(&d);
-  return target->kind == DeclKind::Function && std::ranges::any_of(members, [&](const Decl *o) {
-           return o->kind == DeclKind::Function && isSame(o->type.element(), target->type.element()) &&
+  return target->kind == DeclKind::Function && std::ranges::any_of(members, [&](Decl *o) {
+           return o->kind == DeclKind::Function && u.decls.typed(as<Fn>(*o)) &&
+                  isSame(o->type.element(), target->type.element()) &&
                   haveCorrespondingObjects(*as<Function>(o), *as<Function>(target));
          });
 }
 
 void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, SmallVector<Decl *> &found,
-                                 bool with_templates) {
+                                 bool with_templates, bool deduces) {
   SmallVector<Decl *> own;
   u.lookup.ownMembers(as<Class>(const_cast<Record &>(r)), u.lookup.id_conversion, own);
   auto add = [&](Decl *d) {
@@ -651,7 +652,10 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   for (Decl *d : own) {
     Decl *const target = targetOf(d);
     if (target->kind == DeclKind::Template) {
-      if (with_templates) {
+      if (with_templates && !deduces) {
+        if (std::ranges::find(found, d) == found.end())
+          found.push_back(d);
+      } else if (with_templates) {
         Tmpl &t = u.templates.templateOf(*target);
         Fn *const f = u.deduction.conversion(cx, t, NodeId::None, to);
         // operator int(this const auto &): the call deduces the type of the object.
@@ -663,7 +667,7 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
   for (const bool takes_templates : {false, true})
     if (found.size() == num_found && (with_templates || !takes_templates))
       for (const BaseClass &b : r.bases)
-        findConversion(cx, *b.record, to, found, takes_templates);
+        findConversion(cx, *b.record, to, found, takes_templates, deduces);
 }
 
 Conversion Overloading::userConversion(const Cx &cx, NodeId e, QualType to, bool with_explicit, bool only_values,

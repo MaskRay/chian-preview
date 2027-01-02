@@ -390,7 +390,22 @@ void test() {
   printf("%d %d\n", a.n, static_cast<Z>(s).n);
 }
 } // namespace direct_copies
+// The type is part of the name: functions with another one neither hide those of bases nor make them ambiguous.
+namespace several_bases {
+struct A { operator int() const { return 1; } };
+struct B { operator long() const { return 2; } };
+struct C : A, B {
+  int f() { return operator long() * 10 + C::operator int(); }
+};
+struct D : C { operator char() const { return 3; } using C::operator long; };
+template <class T> struct E : T { int f() { return T::operator long() * 10 + this->T::operator int(); } };
+void run() {
+  D d;
+  printf("%d %d %d %d %d\n", d.f(), int(d.C::operator long()), int(d.operator long()), d.operator int(), E<D>().f());
+}
+}
 int main() {
+  several_bases::run();
   I i;
   const I c;
   int two = 2;

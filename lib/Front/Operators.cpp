@@ -1103,7 +1103,7 @@ NodeId Operators::name(const Cx &cx, const NameTree &n, SourceLoc loc) {
       erase_if(conversions, is_instance);
     if (cx.is_address_operand && n.isQualified() && conversions.size() == 1)
       return addressOfFunction(cx, as<Function>(*targetOf(conversions[0])), AddressTaken | Qualified, loc, r);
-    if (!conversions.empty())
+    if (!conversions.empty() || (r && !type->is_dependent))
       found = std::move(conversions);
     if (found.empty() && object && object->is_dependent)
       return u.nodes.open(cx, loc);
@@ -1270,7 +1270,8 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
                  : cx.fail(loc, "use of undeclared identifier '" + std::string(scope->id ? scope->id->name : "") + "'");
     } else {
       naming = &classOf(*named->record);
-      if (!u.lookup.findMembers(cx, *naming, n.id, found, loc) && cx.failed())
+      if (n.function_kind != FunctionKind::Conversion && !u.lookup.findMembers(cx, *naming, n.id, found, loc) &&
+          cx.failed())
         return Bad;
     }
   } else if (n.isQualified() ? !u.lookup.find(cx, n, found, true, &naming)
@@ -1278,8 +1279,7 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
                                    !u.lookup.findMembers(cx, r, n.id, found, loc) && cx.failed()) {
     return Bad;
   }
-  if (n.function_kind == FunctionKind::Conversion && n.type() && naming &&
-      (naming == &r || isDerivedFrom(r, *naming))) {
+  if (n.function_kind == FunctionKind::Conversion && n.type() && naming) {
     const QualType to = u.type_trees.of(cx, *n.type());
     if (!to)
       return Bad;
