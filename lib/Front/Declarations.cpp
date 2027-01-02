@@ -2886,12 +2886,14 @@ void Declarations::checkUnused(Decl &d) {
     }
     // Only a call needs the value of a consteval function in a default argument.
     cx.is_immediate = true;
-    for (size_t i = 0; f.tree && !f.tree->is_templated && f.typed == State::Known && i != f.type->params.size(); ++i)
-      if (i < f.tree->params.size() && !f.tree->params[i]->is_pack && !f.tree->params[i]->init.empty()) {
-        defaultArgument(cx, f, i, contextIn(u, *f.tree, nullptr, nullptr, u.loud).loc(f.tree->params[i]->extent));
-        if (u.loud.has_failed && !u.loud.goOn())
-          return;
-      }
+    for (const FunctionTree *t = f.tree; t && !f.tree->is_templated && f.typed == State::Known;
+         t = t->next_declaration())
+      for (size_t i = 0; i != std::min(t->params.size(), f.type->params.size()); ++i)
+        if (!t->params[i]->is_pack && !t->params[i]->init.empty()) {
+          defaultArgument(cx, f, i, contextIn(u, *t, nullptr, nullptr, u.loud).loc(t->params[i]->extent));
+          if (u.loud.has_failed && !u.loud.goOn())
+            return;
+        }
     if (f.checked == State::Unknown && f.tree && f.tree->definition && (f.is_noted || !f.is_defaulted) &&
         !(f.instance && f.instance->is_extern && !f.is_inline) && u.deduction.satisfiesConstraints(f))
       checkBody(f);

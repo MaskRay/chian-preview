@@ -47,6 +47,18 @@ struct WithTemplate {
   template <class T> static T variable;
   template <> int variable<int>;
 };
+
+// Default arguments that redeclarations add.
+struct Redeclared {
+  static int count();
+  int member(int a, int b);
+  int valid(int a, int b);
+};
+int Redeclared::member(int a, int b = "b") { return a; } // expected-error {{cannot initialize a parameter of type 'int' with an lvalue of type 'const char[2]'}}
+int Redeclared::valid(int a, int b = count()) { return a; }
+int redeclared(int a, int b);
+int redeclared(int a, int b = Redeclared::count);
+// expected-error@-1 {{cannot initialize a parameter of type 'int' with an lvalue of type 'int ()'}}
 #endif
 //--- unused.h
 // Nothing in the file that includes it names any of this.
