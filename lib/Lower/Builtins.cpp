@@ -750,6 +750,19 @@ OpId FunctionLowering::builtin(const Node &n) {
       });
     return makeVector(n.type, [&](uint64_t i) { return i ? vectorElement(v, n.type, i) : first; });
   };
+  // The 16 bytes of a vector operand as one value, also where vectors are not kept whole.
+  auto wholeVector = [&](uint32_t i) {
+    const QualType type = type_of(i);
+    const OpId v = arg(i);
+    return vectorPartType(type) ? vectorPart(v, type, 0)
+                                : loadValue(l.vectorType(l.valueType(type.element()), type->count), v,
+                                            std::min(alignOf(type), 16u));
+  };
+  // An instruction whose result is a whole vector, as that of the builtin.
+  auto vectorInstruction = [&](Intrinsic kind, std::vector<OpId> operands) {
+    const OpId r = intrinsic(kind, l.vectorType(l.valueType(n.type.element()), n.type->count), std::move(operands));
+    return makeVectorOfParts(n.type, [&](uint64_t) { return r; });
+  };
   // An instruction of x86-64 with the vector `v` as its operand. No other operations give its result for each operand.
   auto instruction = [&](Intrinsic kind, std::string name, OpId v) {
     const QualType from = type_of(0);
@@ -1190,11 +1203,13 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::__builtin_ia32_cmpnlesd:
   case Builtin::__builtin_ia32_cmpordss:
   case Builtin::__builtin_ia32_cmpordsd: {
-    // All bits of the first element of the result say whether the comparison of the first elements holds.
-    const OpId a = arg(0), b = arg(1);
-    const OpId holds = compareFloat(floatPredicateOf(id), vectorElement(a, n.type, 0), vectorElement(b, n.type, 0));
-    const OpId bits = append(Opcode::SExt, l.integerType(8 * sizeOf(n.type.element())), 0, {holds});
-    return replace_first(a, bitCast(bits, l.valueType(n.type.element())));
+    // CMPSS and CMPSD take the predicate as an immediate.
+    static constexpr std::pair<unsigned, uint8_t> predicates[] = {{OEQ, 0}, {OLT, 1}, {OLE, 2}, {UNO, 3},
+                                                                 {UNE, 4}, {UGE, 5}, {UGT, 6}, {ORD, 7}};
+    const unsigned predicate = floatPredicateOf(id);
+    const uint8_t code = std::ranges::find(predicates, predicate, &std::pair<unsigned, uint8_t>::first)->second;
+    return vectorInstruction(n.type.element()->kind == HK::Float ? Intrinsic::CmpSS : Intrinsic::CmpSD,
+                             {wholeVector(0), wholeVector(1), integer(l.i8, code)});
   }
   case Builtin::__builtin_ia32_comieq:
   case Builtin::__builtin_ia32_comilt:
@@ -1228,48 +1243,25 @@ OpId FunctionLowering::builtin(const Node &n) {
     return append(Opcode::ZExt, l.i32, 0, {holds});
   }
   case Builtin::__builtin_ia32_pavgb128:
-  case Builtin::__builtin_ia32_pavgw128: {
-    // (a + b + 1) >> 1 without the sum: (a | b) - ((a ^ b) >> 1)
-    const OpId a = arg(0), b = arg(1);
-    const TypeId element = l.valueType(n.type.element());
-    auto average = [&](OpId x, OpId y, OpId one) {
-      const OpId half = arithmetic(Opcode::LShr, arithmetic(Opcode::Xor, x, y), one);
-      return arithmetic(Opcode::Sub, arithmetic(Opcode::Or, x, y), half);
-    };
-    if (const auto part = vectorPartType(n.type))
-      return makeVectorOfParts(n.type, [&](uint64_t) {
-        return average(vectorPart(a, n.type, 0), vectorPart(b, n.type, 0), splat(integer(element, 1), *part));
-      });
-    return makeVector(n.type, [&](uint64_t i) {
-      return average(vectorElement(a, n.type, i), vectorElement(b, n.type, i), integer(element, 1));
-    });
-  }
+    return vectorInstruction(Intrinsic::PAVGB, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_pavgw128:
+    return vectorInstruction(Intrinsic::PAVGW, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psllw128:
+    return vectorInstruction(Intrinsic::PSLLW, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_pslld128:
+    return vectorInstruction(Intrinsic::PSLLD, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psllq128:
+    return vectorInstruction(Intrinsic::PSLLQ, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psrlw128:
+    return vectorInstruction(Intrinsic::PSRLW, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psrld128:
+    return vectorInstruction(Intrinsic::PSRLD, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psrlq128:
+    return vectorInstruction(Intrinsic::PSRLQ, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psraw128:
-  case Builtin::__builtin_ia32_psrad128: {
-    // The count is the low 64 bits of the second operand.
-    const std::string_view name = builtinInfo(n.extra).name;
-    const OpId v = arg(0), b = arg(1);
-    OpId count;
-    if (vectorPartType(n.type)) {
-      const OpId pair = append(Opcode::BitCast, m.getVectorType(l.i64, 2), 0, {vectorPart(b, n.type, 0)});
-      count = append(Opcode::ExtractElement, l.i64, 0, {pair, longInteger(0)});
-    } else {
-      count = loadValue(l.i64, b, 8);
-    }
-    // shiftElements() takes an i32, and each count from the width on shifts all bits out.
-    const OpId width = longInteger(8 * sizeOf(n.type.element()));
-    count = select(compare(Pred::ULT, count, width), count, width);
-    return shiftElements(name.find("psll") != name.npos   ? Opcode::Shl
-                         : name.find("psrl") != name.npos ? Opcode::LShr
-                                                          : Opcode::AShr,
-                         v, n.type, append(Opcode::Trunc, l.i32, 0, {count}));
-  }
+    return vectorInstruction(Intrinsic::PSRAW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_psrad128:
+    return vectorInstruction(Intrinsic::PSRAD, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_maskmovdqu: {
     // Stores the bytes whose byte of the mask is negative, and does not touch the others.
     const QualType type = type_of(0);
@@ -1349,7 +1341,7 @@ OpId FunctionLowering::builtin(const Node &n) {
     const OpId a = arg(0), b = arg(1);
     if (const auto part = vectorPartType(n.type))
       return makeVectorOfParts(n.type, [&](uint64_t) {
-        return intrinsic(is_products ? Intrinsic::PMAddWD : Intrinsic::PSADBW, *part,
+        return intrinsic(is_products ? Intrinsic::PMADDWD : Intrinsic::PSADBW, *part,
                          {vectorPart(a, from, 0), vectorPart(b, from, 0)});
       });
     if (!is_products)
@@ -1379,9 +1371,9 @@ OpId FunctionLowering::builtin(const Node &n) {
     const OpId a = arg(0), b = arg(1);
     if (const auto part = vectorPartType(n.type))
       return makeVectorOfParts(n.type, [&](uint64_t) {
-        return intrinsic(id == Builtin::__builtin_ia32_packsswb128   ? Intrinsic::PackSSWB
-                         : id == Builtin::__builtin_ia32_packssdw128 ? Intrinsic::PackSSDW
-                                                                     : Intrinsic::PackUSWB,
+        return intrinsic(id == Builtin::__builtin_ia32_packsswb128   ? Intrinsic::PACKSSWB
+                         : id == Builtin::__builtin_ia32_packssdw128 ? Intrinsic::PACKSSDW
+                                                                     : Intrinsic::PACKUSWB,
                          *part, {vectorPart(a, from, 0), vectorPart(b, from, 0)});
       });
     const TypeId wide = l.valueType(from.element());

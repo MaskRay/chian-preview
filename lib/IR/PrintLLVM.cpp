@@ -311,11 +311,6 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
   case Intrinsic::DebugTrap:
   case Intrinsic::Pause:
   case Intrinsic::PMovMskB:
-  case Intrinsic::PackSSWB:
-  case Intrinsic::PackSSDW:
-  case Intrinsic::PackUSWB:
-  case Intrinsic::PMAddWD:
-  case Intrinsic::PSADBW:
   case Intrinsic::MovMskPS:
   case Intrinsic::RcpPS:
   case Intrinsic::RSqrtPS:
@@ -325,6 +320,11 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
   case Intrinsic::CvttPD2DQ:
   case Intrinsic::CvtPD2PS:
   case Intrinsic::MovMskPD:
+#define INTRINSIC(Name, LLVMName)
+#define X86_PACKED(Name, LLVMName, Commutes) case Intrinsic::Name:
+#define X86_REGISTERS(Name, LLVMName) case Intrinsic::Name:
+#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode) case Intrinsic::Name:
+#include "IR/Intrinsics.def"
   case Intrinsic::ReturnAddress:
   case Intrinsic::Assume:
     break;

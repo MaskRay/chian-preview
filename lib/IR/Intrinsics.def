@@ -6,6 +6,17 @@
 #ifndef MATH
 #define MATH(Name, LLVMName, Function) INTRINSIC(Name, LLVMName)
 #endif
+// X86_PACKED(Name, LLVMName, Commutes), X86_REGISTERS(Name, LLVMName), X86_IMMEDIATE(Name, LLVMName, Inst, Opcode):
+// see below.
+#ifndef X86_PACKED
+#define X86_PACKED(Name, LLVMName, Commutes) INTRINSIC(Name, LLVMName)
+#endif
+#ifndef X86_REGISTERS
+#define X86_REGISTERS(Name, LLVMName) INTRINSIC(Name, LLVMName)
+#endif
+#ifndef X86_IMMEDIATE
+#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode) INTRINSIC(Name, LLVMName)
+#endif
 
 INTRINSIC(LifetimeStart, lifetime_start)
 INTRINSIC(LifetimeEnd, lifetime_end)
@@ -50,11 +61,6 @@ INTRINSIC(Trap, trap)
 INTRINSIC(DebugTrap, debugtrap)
 INTRINSIC(Pause, x86_sse2_pause)
 INTRINSIC(PMovMskB, x86_sse2_pmovmskb_128)
-INTRINSIC(PackSSWB, x86_sse2_packsswb_128)
-INTRINSIC(PackSSDW, x86_sse2_packssdw_128)
-INTRINSIC(PackUSWB, x86_sse2_packuswb_128)
-INTRINSIC(PMAddWD, x86_sse2_pmadd_wd)
-INTRINSIC(PSADBW, x86_sse2_psad_bw)
 INTRINSIC(MovMskPS, x86_sse_movmsk_ps)
 INTRINSIC(RcpPS, x86_sse_rcp_ps)
 INTRINSIC(RSqrtPS, x86_sse_rsqrt_ps)
@@ -69,6 +75,27 @@ INTRINSIC(CvttSS2SI, x86_sse_cvttss2si)
 INTRINSIC(CvtSD2SI, x86_sse2_cvtsd2si)
 INTRINSIC(CvttSD2SI, x86_sse2_cvttsd2si)
 INTRINSIC(MovMskPD, x86_sse2_movmsk_pd)
+// The instructions of x86 on whole vectors, each of two of them. The back end of x86 expands these lists: a new
+// instruction is a line here and in X86Insts.def, and the generator. The opcodes are Name##rr, and with X86_PACKED
+// also Name##rm, whose second operand is in memory.
+X86_PACKED(PACKSSWB, x86_sse2_packsswb_128, false)
+X86_PACKED(PACKSSDW, x86_sse2_packssdw_128, false)
+X86_PACKED(PACKUSWB, x86_sse2_packuswb_128, false)
+X86_PACKED(PMADDWD, x86_sse2_pmadd_wd, true)
+X86_PACKED(PSADBW, x86_sse2_psad_bw, true)
+X86_PACKED(PAVGB, x86_sse2_pavg_b, true)
+X86_PACKED(PAVGW, x86_sse2_pavg_w, true)
+X86_REGISTERS(PSLLW, x86_sse2_psll_w)
+X86_REGISTERS(PSLLD, x86_sse2_psll_d)
+X86_REGISTERS(PSLLQ, x86_sse2_psll_q)
+X86_REGISTERS(PSRLW, x86_sse2_psrl_w)
+X86_REGISTERS(PSRLD, x86_sse2_psrl_d)
+X86_REGISTERS(PSRLQ, x86_sse2_psrl_q)
+X86_REGISTERS(PSRAW, x86_sse2_psra_w)
+X86_REGISTERS(PSRAD, x86_sse2_psra_d)
+// With an immediate as the third operand; `Inst` is the row of X86Insts.def and `Opcode` the MOpcode.
+X86_IMMEDIATE(CmpSS, x86_sse_cmp_ss, CMPSS, CMPSSrri_Int)
+X86_IMMEDIATE(CmpSD, x86_sse2_cmp_sd, CMPSD, CMPSDrri_Int)
 INTRINSIC(ThreadLocalAddress, threadlocal_address)
 INTRINSIC(ThreadPointer, thread_pointer)
 INTRINSIC(StackGuard, stackguard)
@@ -108,3 +135,6 @@ MATH(FPow, pow, "pow")
 
 #undef INTRINSIC
 #undef MATH
+#undef X86_PACKED
+#undef X86_REGISTERS
+#undef X86_IMMEDIATE

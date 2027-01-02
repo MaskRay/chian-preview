@@ -1188,6 +1188,17 @@ void X86DirectCodeGen::compileVaStart(OpId v) {
 
 uint64_t X86DirectCodeGen::asmClobbers(const InlineAsm &a) const { return assignAsmRegisters(a).clobbered; }
 
+void X86DirectCodeGen::compileVectorInstruction(OpId op, X86Inst inst, std::span<const OpId> args) {
+  RegLock a = alloc(true), b = alloc(true);
+  load(a, v128, valueAddress(args[0]).mem);
+  load(b, v128, valueAddress(args[1]).mem);
+  if (args.size() > 2)
+    e.instImm(inst, 4, a, b, f->constBits(args[2]));
+  else
+    e.inst(inst, 4, a, b);
+  store(a, v128, valueAddress(op).mem);
+}
+
 void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span<const OpId> args) {
   if (call.assembly == ~0u)
     return fail("inline asm of LLVM");
@@ -1503,6 +1514,17 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
     return compileAtomic(op, call, args);
   case Intrinsic::InlineAsm:
     return compileInlineAsm(op, call, args);
+#define INTRINSIC(Name, LLVMName)
+#define X86_PACKED(Name, LLVMName, Commutes)                                                                           \
+  case Intrinsic::Name:                                                                                                \
+    return compileVectorInstruction(op, x86::Name, args);
+#define X86_REGISTERS(Name, LLVMName)                                                                                  \
+  case Intrinsic::Name:                                                                                                \
+    return compileVectorInstruction(op, x86::Name, args);
+#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode)                                                                    \
+  case Intrinsic::Name:                                                                                                \
+    return compileVectorInstruction(op, x86::Inst, args);
+#include "IR/Intrinsics.def"
   default:
     return DirectCodeGen::compileIntrinsic(op, call, args);
   }

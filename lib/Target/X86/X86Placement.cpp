@@ -80,8 +80,6 @@ static bool isCommutative(MOpcode opcode) {
   case MOpcode::PMULHWrr:
   case MOpcode::PMULHUWrr:
   case MOpcode::PMULUDQrr:
-  case MOpcode::PMADDWDrr:
-  case MOpcode::PSADBWrr:
   case MOpcode::PMINSWrr:
   case MOpcode::PMAXSWrr:
   case MOpcode::PMINUBrr:
@@ -91,6 +89,13 @@ static bool isCommutative(MOpcode opcode) {
   case MOpcode::MULPSrr:
   case MOpcode::MULPDrr:
     return true;
+#define INTRINSIC(Name, LLVMName)
+#define X86_PACKED(Name, LLVMName, Commutes)                                                                           \
+  case MOpcode::Name##rr:                                                                                              \
+    return Commutes;
+#define X86_REGISTERS(Name, LLVMName)
+#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode)
+#include "IR/Intrinsics.def"
   default:
     return false;
   }

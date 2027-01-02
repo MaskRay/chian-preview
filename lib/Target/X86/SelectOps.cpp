@@ -1924,16 +1924,18 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     if (elementSize(op) != 2)
       return fail("high half of a product");
     return selectPacked(op, call.kind == Intrinsic::SMulH ? MOpcode::PMULHWrr : MOpcode::PMULHUWrr, args[0], args[1]);
-  case Intrinsic::PackSSWB:
-    return selectPacked(op, MOpcode::PACKSSWBrr, args[0], args[1]);
-  case Intrinsic::PackSSDW:
-    return selectPacked(op, MOpcode::PACKSSDWrr, args[0], args[1]);
-  case Intrinsic::PackUSWB:
-    return selectPacked(op, MOpcode::PACKUSWBrr, args[0], args[1]);
-  case Intrinsic::PMAddWD:
-    return selectPacked(op, MOpcode::PMADDWDrr, args[0], args[1]);
-  case Intrinsic::PSADBW:
-    return selectPacked(op, MOpcode::PSADBWrr, args[0], args[1]);
+#define INTRINSIC(Name, LLVMName)
+#define X86_PACKED(Name, LLVMName, Commutes)                                                                           \
+  case Intrinsic::Name:                                                                                                \
+    return selectPacked(op, MOpcode::Name##rr, args[0], args[1]);
+#define X86_REGISTERS(Name, LLVMName)                                                                                  \
+  case Intrinsic::Name:                                                                                                \
+    return emit(MOpcode::Name##rr, {definition(result(op)), use(reg(args[0])), use(reg(args[1]))});
+#define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode)                                                                    \
+  case Intrinsic::Name:                                                                                                \
+    return emit(MOpcode::Opcode,                                                                                       \
+                {definition(result(op)), use(reg(args[0])), use(reg(args[1])), imm(f->constBits(args[2]))});
+#include "IR/Intrinsics.def"
   case Intrinsic::RcpPS:
     return packed(MOpcode::RCPPSr);
   case Intrinsic::RSqrtPS:
