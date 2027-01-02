@@ -3,6 +3,7 @@
 // RUN: llvm-nm %t.ref.o | cut -c18- | sort > %t.expected && llvm-nm %t.o | cut -c18- | sort | diff %t.expected -
 // RUN: llvm-readelf -sW %t.o | FileCheck %s
 // RUN: llvm-objdump -dr %t.o | FileCheck %s --check-prefix=CALL
+// RUN: echo 'void f(void) {} __asm__(".local f");' | not lamvil -fno-clang -c -xc - -o /dev/null 2>&1 | grep "directive '.local'"
 // CHECK-DAG: FUNC GLOBAL DEFAULT [[#]] old_f
 // CHECK-DAG: FUNC GLOBAL DEFAULT [[#]] f@V1
 // CHECK-DAG: FUNC GLOBAL DEFAULT [[#]] f@@V2
@@ -13,6 +14,8 @@
 // CHECK-DAG: IFUNC GLOBAL DEFAULT [[#]] resolver
 // CHECK-DAG: NOTYPE GLOBAL HIDDEN UND hidden_ext
 // CHECK-DAG: NOTYPE WEAK DEFAULT UND weak_ext
+// CHECK-DAG: 4 OBJECT LOCAL DEFAULT [[#]] btf_id
+// CHECK-DAG: FUNC LOCAL DEFAULT [[#]] helper
 // CALL: R_X86_64_PLT32 memcpy@GLIBC_2.2.5-0x4
 int old_f(int x) { return x + 1; }
 int new_f(int x) { return x + 2; }
@@ -28,3 +31,8 @@ static int old_target(int x) { return x; }
 __attribute__((used)) int (*resolver(void))(int) { return old_target; }
 int data[2] = {1, 2};
 __asm__(".type data, @function; .type resolver,%gnu_indirect_function");
+// As BTF_ID() of Linux.
+__asm__(".pushsection .ids,\"a\"; .local btf_id; .type btf_id, STT_OBJECT; .size btf_id, 4; btf_id: .zero 4; .popsection;");
+extern const int btf_id;
+const int *id(void) { return &btf_id; }
+__asm__("helper: ret; .local helper; .type helper, STT_FUNC");

@@ -77,7 +77,7 @@ struct AsmSection {
 
 // A label with a name, or a directive that changes a symbol.
 struct AsmSymbolChange {
-  enum KindTy : uint8_t { Define, Set, Global, Weak, Hidden, Protected, Type, Size, Version } kind;
+  enum KindTy : uint8_t { Define, Set, Global, Weak, Local, Hidden, Protected, Type, Size, Version } kind;
   // `symbol` is defined at `target`, or set to it. Both are numbers as in Fixup::symbol.
   uint32_t symbol, target = 0;
   // Define and Set: the offset from `target`. Type: as in ELF. Size: the size.

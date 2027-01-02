@@ -17,7 +17,8 @@
 // RUN: lamvil++ -fno-clang -fno-pic -O0 -fstack-protector-strong -mstack-protector-guard-reg=gs -S %s -o - | FileCheck %s --check-prefix=OFFSET
 // RUN: lamvil++ -fno-clang -fno-pic -O2 -fstack-protector-strong -mstack-protector-guard-reg=gs -S %s -o - | FileCheck %s --check-prefix=OFFSET
 // RUN: lamvil++ -fno-clang -fno-pic -O2 -fstack-protector-strong -mstack-protector-guard=global -S %s -o - | FileCheck %s --check-prefix=GLOBAL
-// RUN: not lamvil++ -fno-clang -fPIC -mstack-protector-guard-symbol=guard -S %s -o - 2>&1 | grep -q "guard-symbol= with -fPIC"
+// RUN: not lamvil++ -fno-clang -fPIC -fstack-protector-strong -mstack-protector-guard-symbol=guard -S %s -o - 2>&1 | grep -q "guard-symbol= with -fPIC"
+// RUN: lamvil++ -fno-clang -fPIC -fstack-protector-strong -mstack-protector-guard-symbol=guard -fno-stack-protector -S %s -o - | not grep __stack_chk_fail
 // GUARD-LABEL:  escapes:
 // GUARD-COUNT-2: qword ptr gs:[rip + "guard"]
 // GUARD:        __stack_chk_fail

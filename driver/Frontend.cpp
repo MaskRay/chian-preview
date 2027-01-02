@@ -781,7 +781,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   if (lowering.no_sse && target.isAArch64())
     skip("-mno-sse");
   // With PIC, the address of the symbol can be in the GOT.
-  if (!lowering.stack_guard.empty() && predefine.pic_level)
+  if (lowering.stack_protector != StackProtector::None && !lowering.stack_guard.empty() && predefine.pic_level)
     skip("-mstack-protector-guard-symbol= with -fPIC");
   if (profiles && !lowering.calls_fentry)
     skip("-pg without -mfentry");

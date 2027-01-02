@@ -428,6 +428,13 @@ void ElfObjectWriter::addAssembly(std::string &error) {
           fail("directive '.weak'");
         declared.insert(n), s.is_required = true, s.binding = STB_WEAK;
         break;
+      case Change::Local:
+        // clang refuses it for other symbols than local ones of the source and labels.
+        if (declared.contains(n) ||
+            (is_defined && s.binding != STB_LOCAL && std::ranges::find(defined, n) == defined.end()))
+          fail("directive '.local'");
+        s.binding = STB_LOCAL;
+        break;
       case Change::Global:
         declared.insert(n), s.is_required = true;
         if (s.binding == STB_LOCAL)

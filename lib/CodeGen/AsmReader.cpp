@@ -306,6 +306,8 @@ bool AsmReader::changeSymbol(std::string_view directive) {
     kind = Change::Global;
   else if (directive == ".weak")
     kind = Change::Weak;
+  else if (directive == ".local")
+    kind = Change::Local;
   else if (directive == ".hidden")
     kind = Change::Hidden;
   else if (directive == ".protected")
@@ -331,11 +333,11 @@ bool AsmReader::changeSymbol(std::string_view directive) {
       const std::string type = name();
       constexpr uint8_t STT_OBJECT = 1, STT_FUNC = 2, STT_GNU_IFUNC = 10;
       const std::string_view t = std::string_view(type).substr(!type.empty() && strchr("@%", type[0]));
-      c.value = t == "function"                ? STT_FUNC
-                : t == "object"                ? STT_OBJECT
-                : t == "gnu_indirect_function" ? STT_GNU_IFUNC
-                                               : 0;
-      if (!c.value && t != "notype")
+      c.value = t == "function" || t == "STT_FUNC"                     ? STT_FUNC
+                : t == "object" || t == "STT_OBJECT"                   ? STT_OBJECT
+                : t == "gnu_indirect_function" || t == "STT_GNU_IFUNC" ? STT_GNU_IFUNC
+                                                                       : 0;
+      if (!c.value && t != "notype" && t != "STT_NOTYPE")
         fail("symbol type '" + type + "'");
     }
     out.extras.changes.push_back(std::move(c));
