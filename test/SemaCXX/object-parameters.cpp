@@ -64,3 +64,12 @@ static_assert(!HasF<C> && HasF<B1>);
 int c = D().V::operator int(); // expected-error {{ambiguous conversion from derived class}}
 long d = D().V::operator long() + B1().operator long() + B1().A::operator long();
 }
+
+namespace overriders {
+struct A { virtual void f(int) const; virtual operator int(); };
+struct B : A {
+  void f(this const B &, int); // expected-error {{an explicit object parameter cannot appear in a virtual function}}
+  operator int(this B &); // expected-error {{an explicit object parameter cannot appear in a virtual function}}
+};
+struct C : A { void f(this C &, long); operator long(this C &); };
+} // namespace overriders

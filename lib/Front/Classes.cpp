@@ -729,9 +729,34 @@ template <class F> static bool visitOverridden(const Function &f, const Record &
   return true;
 }
 
+// Whether `f`, a static function or one with an explicit object, has the name and parameters of a virtual function of a
+// base. Qualifiers of the object do not count.
+static bool hidesVirtual(const Function &f, const Record &r) {
+  const auto params = std::span(f.type->canonical->params).subspan(f.hasExplicitObject());
+  return std::ranges::any_of(r.bases, [&](const BaseClass &b) {
+    return b.record->is_polymorphic &&
+           (std::ranges::any_of(b.record->virtual_functions,
+                                [&](const Function *g) {
+                                  return g->name == f.name && g->function_kind == f.function_kind &&
+                                         g->type->is_variadic == f.type->is_variadic &&
+                                         (f.function_kind != FunctionKind::Conversion ||
+                                          g->type.element()->canonical == f.type.element()->canonical) &&
+                                         std::ranges::equal(g->type->canonical->params, params);
+                                }) ||
+            hidesVirtual(f, *b.record));
+  });
+}
+
 bool Classes::findOverridden(const Cx &cx, Function &f) {
-  if (f.is_static_member || f.function_kind == FunctionKind::Constructor || (f.instance && f.instance->from))
+  if (f.function_kind == FunctionKind::Constructor || (f.instance && f.instance->from))
     return true;
+  if (f.is_static_member || f.hasExplicitObject()) {
+    if (!f.type || !f.parent || !hidesVirtual(f, *f.parent))
+      return true;
+    return cx.failTo(f.loc, f.hasExplicitObject() ? "an explicit object parameter cannot appear in a virtual function"
+                                                  : "'static' member function '" + u.operators.nameOf(f) +
+                                                        "' overrides a virtual function in a base class");
+  }
   auto name = [&] { return "'" + u.operators.nameOf(f) + "'"; };
   // False after an error.
   auto check = [&](const Function &g) {

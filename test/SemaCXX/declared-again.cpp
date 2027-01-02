@@ -34,6 +34,18 @@ struct Also : DeletedByDefault {
 struct Not : DeletedByDefault {
   ~Not(); // expected-error {{non-deleted function '~Not' cannot override a deleted function}}
 };
+struct Static : A {
+  static void a(); // expected-error {{'static' member function 'a' overrides a virtual function in a base class}}
+  static void b(int);
+};
+template <class T> struct Parameter {
+  virtual void a(T) const;
+};
+template <class T> struct StaticInTemplate : Parameter<T> {
+  static void a(int); // expected-error {{'static' member function 'a' overrides a virtual function in a base class}}
+};
+template struct StaticInTemplate<long>;
+template struct StaticInTemplate<int>; // expected-note 0-1 {{requested here}}
 struct D1 {
   virtual ~D1();
 

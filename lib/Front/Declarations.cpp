@@ -2213,6 +2213,8 @@ bool Declarations::complete(Class &c) {
         c.destructor = &f;
       if (!f.is_static_member)
         functions.push_back(&f);
+      else if (!u.classes.findOverridden(cx, f))
+        go_on();
       // It is instantiated with the class, also if its definition comes later.
       if (f.attrs.used && !f.is_deleted && is_in_template && !c.is_open && !c.made_by_guide &&
           u.deduction.satisfiesConstraints(f))
