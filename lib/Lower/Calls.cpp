@@ -434,6 +434,8 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
                    : type->is_variadic  ? l.signatureId(std::span<const Param>(args.params).first(num_fixed), result,
                                                         true, type->convention)
                                         : info.abi;
+  for (size_t i = 0; i != args.params.size() && i != 32; ++i)
+    info.no_write |= uint32_t(args.params[i].by_val_size != 0) << i;
   info.may_unwind = l.options.exceptions && !type.isNoexcept();
   info.no_cf_check = type->no_cf_check;
   bool is_noreturn = type->is_noreturn;

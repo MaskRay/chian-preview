@@ -154,3 +154,10 @@ int products(const i16 *a, const i16 *b, int n) {
 // CHECK:       dup.2d v{{[0-9]+}}, v{{[0-9]+}}[1]
 // CHECK:       umov.b w0, v{{[0-9]+}}[0]
 u8 greatest(const u8 *a) { u8 s = 0; for (long i = 0; i < 256; i++) s = a[i] > s ? a[i] : s; return s; }
+// CHECK-LABEL: _scale:
+// CHECK:       fmla.4s
+// CHECK:       fmadd s
+void scale(f32 *restrict y, f32 *restrict x, f32 a, int n) {
+  for (int i = 0; i < n; i++)
+    y[i] += a * x[i];
+}

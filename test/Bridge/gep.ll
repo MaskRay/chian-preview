@@ -41,3 +41,11 @@ define ptr @overflow(ptr %0) {
   %3 = getelementptr i8, ptr %2, i64 9223372036854775807
   ret ptr %3
 }
+
+; An or whose operands have no bit in common is a sum.
+; CHECK-LABEL: define i32 @disjoint(
+; CHECK: add nuw nsw i32 %0, 3
+define i32 @disjoint(i32 %0) {
+  %2 = or disjoint i32 %0, 3
+  ret i32 %2
+}

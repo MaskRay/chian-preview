@@ -343,7 +343,7 @@ bool X86InstructionSelector::selectSum(OpId op, PartTy ty) {
     }
     const Op &def = (*f)[v];
     if (v == op || (depth && f->hasOneUse(v))) {
-      if (def.opc == Opcode::Add || (def.opc == Opcode::Or && def.flags & Disjoint)) {
+      if (def.opc == Opcode::Add) {
         Sum saved = sum;
         if (self(self, f->operand(v, 0), depth - 1) && self(self, f->operand(v, 1), depth - 1))
           return true;
@@ -733,7 +733,7 @@ void X86InstructionSelector::selectBinary(OpId op) {
   case Opcode::And:
     return selectAnd(op, ty);
   case Opcode::Or:
-    if (selectRotate(op, ty) || ((*f)[op].flags & Disjoint && ty.bits >= 32 && selectSum(op, ty)))
+    if (selectRotate(op, ty))
       return;
     return selectALU(op, ty, AluOp::OR);
   case Opcode::Xor:

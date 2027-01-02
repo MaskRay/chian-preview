@@ -180,6 +180,8 @@ protected:
   }
   // Whether `v` is a load that the current group can do instead.
   bool foldsLoad(OpId v);
+  // Which operand of the FAdd `op` is a product that one instruction may compute with the sum, or none.
+  std::optional<unsigned> fusedOperand(OpId op) const;
 
   //===--------------------------------------------------------------------===//
   // Operations

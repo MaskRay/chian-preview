@@ -71,6 +71,19 @@ double constant(double x) { return x * 0.1 + 0.1; }
 Floats vector(Floats x, Floats y, Floats z) { return x * y + z; }
 void vectors(Doubles *restrict r, Doubles *x, Doubles *y) { *r = *r - *x * *y; }
 
+// In the loop on vectors, too.
+// CHECK-LABEL: scale:
+// CHECK-NOT:   vmul
+// CHECK:       vfmadd{{[0-9]+}}ps xmm{{[0-9]+}}, xmm{{[0-9]+}}, xmmword ptr [
+// CHECK:       vfmadd{{[0-9]+}}ss
+// OFF-LABEL:   scale:
+// OFF-NOT:     vfmadd
+// OFF:         ret
+void scale(float *restrict y, float *restrict x, float a, int n) {
+  for (int i = 0; i < n; i++)
+    y[i] += a * x[i];
+}
+
 // CHECK-LABEL: function:
 // CHECK:       vfmadd213sd xmm0, xmm1, xmm2
 // O0-LABEL:    function:

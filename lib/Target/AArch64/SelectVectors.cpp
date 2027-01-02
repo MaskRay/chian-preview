@@ -327,6 +327,10 @@ void AArch64InstructionSelector::selectVectorBinary(OpId op) {
       return emit(MOpcode::NOTv, {definition(result(op)), use(reg(l))});
     return selectPacked(op, MOpcode::EORv, l, r);
   case Opcode::FAdd:
+    if (const auto i = fusedOperand(op)) {
+      const OpId product = f->operand(op, *i);
+      return selectFMA(op, f->operand(product, 0), f->operand(product, 1), f->operand(op, !*i));
+    }
     return selectPacked(op, at(MOpcode::FADDv4f32, is_double), l, r);
   case Opcode::FSub:
     return selectPacked(op, at(MOpcode::FSUBv4f32, is_double), l, r);

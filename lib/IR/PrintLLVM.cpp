@@ -468,10 +468,10 @@ void Printer::printOp(const Func &f, OpId op) {
   if (isBinary(def.opc)) {
     s += name + " ";
     if (def.opc >= Opcode::FAdd)
-      s += (def.flags & FMFMask) == FMFMask ? "fast " : "";
+      s += (def.flags & FMFMask) == FMFMask ? "fast " : def.flags & Contract ? "contract " : "";
     else
       s += std::string(def.flags & NUW ? "nuw " : "") + (def.flags & NSW ? "nsw " : "") +
-           (def.flags & Exact ? "exact " : "") + (def.flags & Disjoint ? "disjoint " : "");
+           (def.flags & Exact ? "exact " : "");
     s += typed_operand(0) + ", " + operand(1);
   } else if (isCast(def.opc)) {
     s += name + (def.opc == Opcode::Trunc && def.flags & NUW ? " nuw" : "") +

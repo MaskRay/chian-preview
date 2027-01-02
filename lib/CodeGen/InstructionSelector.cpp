@@ -367,6 +367,17 @@ bool InstructionSelector::foldsLoad(OpId v) {
   return ty.isScalar() && ty.parts[0].hasExactSize();
 }
 
+std::optional<unsigned> InstructionSelector::fusedOperand(OpId op) const {
+  for (unsigned i : {0u, 1u}) {
+    const OpId v = f->operand(op, i);
+    const Op &def = (*f)[v];
+    if (def.opc == Opcode::FMul && def.flags & (*f)[op].flags & Contract && f->hasOneUse(v) &&
+        def.block == (*f)[op].block)
+      return i;
+  }
+  return std::nullopt;
+}
+
 //===----------------------------------------------------------------------===//
 // Patterns
 //===----------------------------------------------------------------------===//

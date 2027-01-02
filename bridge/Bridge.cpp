@@ -425,8 +425,10 @@ CallInfo getCallInfo(const CallBase &cb) {
   // Copies of a scope would have to get new names.
   info.no_duplicate = cb.cannotDuplicate() || cb.isConvergent() || isa<NoAliasScopeDeclInst>(cb);
   for (unsigned i = 0; i != cb.arg_size() && i != 32; ++i)
-    if (cb.getArgOperand(i)->getType()->isPointerTy() && cb.doesNotCapture(i))
-      info.no_capture |= 1u << i;
+    if (cb.getArgOperand(i)->getType()->isPointerTy()) {
+      info.no_capture |= uint32_t(cb.doesNotCapture(i)) << i;
+      info.no_write |= uint32_t(cb.onlyReadsMemory(i)) << i;
+    }
   if (auto *mi = dyn_cast<MemIntrinsic>(&cb)) {
     info.dst_align = Log2(mi->getDestAlign().valueOrOne());
     if (auto *mt = dyn_cast<MemTransferInst>(mi))
@@ -882,8 +884,6 @@ static unsigned getFlags(const Instruction &i) {
     flags |= t->hasNoUnsignedWrap() * NUW | t->hasNoSignedWrap() * NSW;
   else if (auto *e = dyn_cast<PossiblyExactOperator>(&i))
     flags |= e->isExact() * Exact;
-  else if (auto *d = dyn_cast<PossiblyDisjointInst>(&i))
-    flags |= d->isDisjoint() * Disjoint;
   else if (auto *n = dyn_cast<PossiblyNonNegInst>(&i))
     flags |= n->hasNonNeg() * NNeg;
   return flags;
@@ -900,8 +900,6 @@ static void setFlags(Instruction &i, unsigned flags) {
     t->setHasNoSignedWrap(flags & NSW);
   } else if (isa<PossiblyExactOperator>(i)) {
     i.setIsExact(flags & Exact);
-  } else if (auto *d = dyn_cast<PossiblyDisjointInst>(&i)) {
-    d->setIsDisjoint(flags & Disjoint);
   } else if (isa<PossiblyNonNegInst>(i)) {
     i.setNonNeg(flags & NNeg);
   }
@@ -1230,6 +1228,9 @@ OpId Importer::importInst(Instruction &i) {
   case Instruction::LandingPad:
     return create(Opcode::LandingPad, i, cast<LandingPadInst>(i).isCleanup() * Cleanup, 0);
   default:
+    // or disjoint x, y => add nuw nsw x, y
+    if (const auto *d = dyn_cast<PossiblyDisjointInst>(&i); d && d->isDisjoint())
+      return create(Opcode::Add, i, NUW | NSW, 0);
     return create(toOpcode(i.getOpcode()), i, getFlags(i), 0);
   }
 }

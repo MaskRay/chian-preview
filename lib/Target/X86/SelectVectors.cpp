@@ -202,6 +202,10 @@ void X86InstructionSelector::selectVectorBinary(OpId op) {
   case Opcode::Xor:
     return selectPacked(op, MOpcode::XORPSrr, l, r);
   case Opcode::FAdd:
+    if (const auto i = fusedOperand(op); i && has(x86_fma)) {
+      const OpId product = f->operand(op, *i);
+      return selectFused(op, f->operand(product, 0), f->operand(product, 1), f->operand(op, !*i));
+    }
     return selectPacked(op, at(MOpcode::ADDPSrr, 2 * is_double), l, r);
   case Opcode::FSub:
     return selectPacked(op, at(MOpcode::SUBPSrr, 2 * is_double), l, r);

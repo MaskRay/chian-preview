@@ -49,11 +49,11 @@ enum : unsigned {
   NUW = 1 << 0,
   NSW = 1 << 1,
   Exact = 1 << 2,
-  Disjoint = 1 << 3,
-  InBounds = 1 << 4,
+  InBounds = 1 << 3,
   // ICmp
   SameSign = 1 << 0,
   // Floating-point operators: seven fast-math flags.
+  Contract = 1 << 5,
   FMFMask = (1 << 7) - 1,
   // ZExt, UIToFP
   NNeg = 1 << 7,
@@ -265,6 +265,9 @@ struct CallInfo {
   // Bit n: the callee does not keep argument n. Set for the first 32 only.
   uint32_t no_capture = 0;
   bool mayCapture(uint32_t n) const { return n >= 32 || !(no_capture >> n & 1); }
+  // Bit n: the callee does not write through argument n. Set for the first 32 only.
+  uint32_t no_write = 0;
+  bool mayWriteThrough(uint32_t n) const { return writes && (n >= 32 || !(no_write >> n & 1)); }
   // A pass made this entry; LLVM's attributes for it do not exist yet.
   bool created = false;
   // Memory intrinsics: log2 of the alignments.
