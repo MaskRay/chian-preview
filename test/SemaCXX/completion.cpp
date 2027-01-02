@@ -460,6 +460,14 @@ void switches(lib::Shade shade, lib::Painted::Side side) {
   }
 }
 
+// The constructors of a class without a name.
+struct {
+  Item item;
+} unnamed;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):31 %s | grep OVERLOAD | FileCheck %s --check-prefix=UNNAMED --match-full-lines
+// UNNAMED: OVERLOAD: ()
+auto copy = decltype(unnamed)(unnamed);
+
 // Groups that are left out.
 void left_out(Pair pair) {
 #if 1

@@ -588,8 +588,10 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
     if ((has_template_args && d->kind != DeclKind::Template) ||
         (object && has_object && object.quals() & ~f->type->method_quals))
       continue;
-    signatures.push_back(describe(u, f, as<Fn>(f)->tree, f->type,
-                                  is_constructor ? std::string(f->parent->name->name) : u.operators.nameOf(*f)));
+    const std::string name = !is_constructor   ? u.operators.nameOf(*f)
+                             : f->parent->name ? std::string(f->parent->name->name)
+                                               : "";
+    signatures.push_back(describe(u, f, as<Fn>(f)->tree, f->type, name));
     // V{1, 2} for V(std::initializer_list<int>).
     signatures.back().takes_more |= call.is_list && u.init.takesInitializerList(*f);
   }
