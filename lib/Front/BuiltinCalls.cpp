@@ -1491,17 +1491,20 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
   case Builtin::elementwise_min:
   case Builtin::elementwise_add_sat:
   case Builtin::elementwise_sub_sat:
-  case Builtin::elementwise_sqrt: {
-    if (!need(id == Builtin::elementwise_abs || id == Builtin::elementwise_sqrt ? 1 : 2))
+  case Builtin::elementwise_sqrt:
+  case Builtin::elementwise_fma: {
+    if (!need(id == Builtin::elementwise_abs || id == Builtin::elementwise_sqrt ? 1
+              : id == Builtin::elementwise_fma                                  ? 3
+                                                                                : 2))
       return Bad;
     if (!readAll(cx, u.nodes, args))
       return Bad;
     const QualType type = cx.typeOf(args[0]).unqualified(), element = type->isVector() ? type.element() : type;
-    const bool is_valid = id == Builtin::elementwise_sqrt ? element->isFloat()
+    const bool is_valid = id == Builtin::elementwise_sqrt || id == Builtin::elementwise_fma ? element->isFloat()
                           : id == Builtin::elementwise_add_sat || id == Builtin::elementwise_sub_sat
                               ? element->isInteger()
                               : element->isInteger() || element->isFloat();
-    if (!is_valid || cx.typeOf(args.back())->canonical != type->canonical)
+    if (!is_valid || std::ranges::any_of(args, [&](NodeId a) { return cx.typeOf(a)->canonical != type->canonical; }))
       return cx.fail(loc, "invalid operands of an elementwise builtin");
     return builtinNode(cx, id, type, args, loc);
   }

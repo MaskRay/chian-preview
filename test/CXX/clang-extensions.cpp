@@ -65,6 +65,10 @@ static_assert(ADD((signed char)100, (signed char)100) == 127);
 static_assert(ADD(~(unsigned __int128)0, (unsigned __int128)2) == ~(unsigned __int128)0);
 static_assert(__builtin_elementwise_max(-1, 1) == 1 && __builtin_elementwise_min(-1, 1) == -1);
 static_assert(__builtin_elementwise_max(~0u, 1u) == ~0u && __builtin_elementwise_abs(-5) == 5);
+template <class T, class U> concept HasFma = requires(T a, U b) { __builtin_elementwise_fma(a, b, a); };
+static_assert(HasFma<double, double> && HasFma<V<float, 4>, V<float, 4>>);
+static_assert(!HasFma<int, int> && !HasFma<V<float, 4>, float> && !HasFma<double, float>);
+static_assert(__is_same(decltype(__builtin_elementwise_fma(1.f, 2.f, 3.f)), float));
 
 int narrow(unsigned x) {
   unsigned char c{x};
