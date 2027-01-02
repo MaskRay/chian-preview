@@ -107,7 +107,9 @@ public:
   // Set by parse().
   std::unique_ptr<front::Unit> front;
 
+  // `options` has to live as long as the Analysis.
   explicit Analysis(const FrontendOptions &options);
+  explicit Analysis(FrontendOptions &&) = delete;
   ~Analysis();
   // Returns false after an error, which has no place if a file cannot be read or has no such cursor.
   bool preprocess(const std::string &source);
