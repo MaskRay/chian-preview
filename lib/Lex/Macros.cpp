@@ -284,7 +284,7 @@ bool Preprocessor::collectArguments(Macro &m, const Token &name, Arguments &args
   }
   is_collecting_arguments = was_collecting;
   arguments_end = t.loc;
-  return t.is(Tok::RParen);
+  return t.is(Tok::RParen) && !diags.has_failed;
 }
 
 bool Preprocessor::expand(Token &t) {
