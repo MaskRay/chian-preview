@@ -667,6 +667,25 @@ uint32_t Lowering::addDebugVariable(const Variable &v, uint32_t scope) {
 // The whole file
 //===----------------------------------------------------------------------===//
 
+uint8_t Lowering::operandOfParameter(const Function &f, unsigned n) {
+  ArgRegs regs{.convention = f.type->convention};
+  const bool has_object = isMethod(f);
+  const auto params = f.type.raw()->canonical->params;
+  // A function with alloc_size returns a pointer, so no operand is for the result.
+  if (n <= has_object || n - has_object > params.size())
+    return 0;
+  regs.num_gp -= has_object;
+  unsigned operand = has_object;
+  for (unsigned i = 0;; ++i) {
+    if (params[i]->isRecord() && !params[i]->record->is_complete)
+      return 0;
+    const PassInfo p = classifyArgument(params[i], regs);
+    if (i + 1 == n - has_object)
+      return p.kind == PassInfo::Direct && operand < UINT8_MAX ? operand + 1 : 0;
+    operand += p.kind == PassInfo::Parts ? p.num_parts : p.kind != PassInfo::Ignore;
+  }
+}
+
 void Lowering::describe(uint32_t symbol, const Entity &e) {
   Global &g = globals[symbol];
   SymbolInfo &s = m.symbols[symbol];
@@ -689,6 +708,15 @@ void Lowering::describe(uint32_t symbol, const Entity &e) {
 
   s.is_object = g.kind != GlobalKind::Alias;
   s.is_non_null = !is_weak_reference;
+  if (const uint8_t n = e.attrs.rare->alloc_size; n && e.kind == DeclKind::Function) {
+    const Function &f = static_cast<const Function &>(e);
+    const uint8_t count = e.attrs.rare->alloc_count;
+    s.alloc_size = operandOfParameter(f, n);
+    s.alloc_count = operandOfParameter(f, count);
+    // Without the count, the size alone says too little.
+    if (count && !s.alloc_count)
+      s.alloc_size = 0;
+  }
   if (v) {
     s.is_constant = isConstantStorage(*v);
     s.align = is_definition && g.kind != GlobalKind::Alias ? g.align

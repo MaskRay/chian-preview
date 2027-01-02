@@ -78,5 +78,7 @@ void EntityAttributes::merge(const Attributes &a, Arena &arena) {
     to.cleanup = a.cleanup;
   to.disable_tail_calls |= a.disable_tail_calls;
   to.not_tail_called |= a.not_tail_called;
+  if (a.alloc_size)
+    to.alloc_size = a.alloc_size, to.alloc_count = a.alloc_count;
 }
 } // namespace lamvil::hir

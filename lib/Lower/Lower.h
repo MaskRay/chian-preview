@@ -341,6 +341,9 @@ public:
 
   uint32_t aliasTag(QualType t, const Record *outer, uint64_t offset);
   PassInfo classifyArgument(QualType t, ArgRegs &regs);
+  // Returns the operand of a call of `f` that passes the parameter `n`, from 1 with `this`, + 1; 0 if no single
+  // operand does.
+  uint8_t operandOfParameter(const Function &f, unsigned n);
   PassInfo classifyResult(QualType t, CallConv convention = {});
   uint32_t signatureId(std::span<const Param> params, const Param &result, bool is_vararg,
                        CallConv convention = {});

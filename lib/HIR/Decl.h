@@ -345,13 +345,15 @@ struct RareAttributes {
   bool is_weakref = false;
   // disable_tail_calls: for the calls in the function; not_tail_called: for calls of it.
   bool disable_tail_calls = false, not_tail_called = false;
+  // alloc_size: the numbers of the parameters with the size and the count, from 1 with `this`; 0 for none.
+  uint8_t alloc_size = 0, alloc_count = 0;
   std::string_view section, alias, asm_name;
   Function *cleanup = nullptr;
 
   bool hasAny() const {
     return enable_if_token || !abi_tags.empty() || constructor_priority != 65535 || destructor_priority != 65535 ||
            init_priority != 65535 || !section.empty() || !alias.empty() || !asm_name.empty() || cleanup ||
-           disable_tail_calls || not_tail_called;
+           disable_tail_calls || not_tail_called || alloc_size;
   }
 };
 inline constexpr RareAttributes no_rare_attributes;

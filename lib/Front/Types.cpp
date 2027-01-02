@@ -952,12 +952,12 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
   if (t.rule)
     if (const std::string error = t.written().addTo(a.exclusive, *t.rule); !error.empty())
       return void(cx.fail(loc, error));
-  auto number = [&]() -> uint64_t {
+  auto number = [&](size_t i = 0) -> uint64_t {
     // The instances have the number.
     if (Expressions::isDependent(cx, t.mask))
       return 1;
     __int128 value = 0;
-    return !t.args.empty() && u.exprs.constant(cx, *t.args[0], value, "the argument of an attribute") ? value : 0;
+    return i < t.args.size() && u.exprs.constant(cx, *t.args[i], value, "the argument of an attribute") ? value : 0;
   };
   auto priority = [&]() -> uint64_t {
     if (!t.args.empty() && !Expressions::isDependent(cx, t.mask)) {
@@ -1015,6 +1015,13 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
   };
   if (const auto *f = std::ranges::find(flags, name, [](const auto &p) { return p.first; }); f != std::end(flags)) {
     f->second(a);
+  } else if (name == "alloc_size") {
+    // Lowering ignores a number of no parameter.
+    auto parameter = [&](size_t i) -> uint8_t {
+      const uint64_t value = number(i);
+      return value <= UINT8_MAX ? value : 0;
+    };
+    a.alloc_size = parameter(0), a.alloc_count = parameter(1);
   } else if (name == "malloc") {
     // With arguments it only names the function that frees.
     a.is_malloc |= !has_args;

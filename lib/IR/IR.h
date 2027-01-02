@@ -306,6 +306,8 @@ struct SymbolInfo {
   bool is_discardable = false;
   // Log2 of the alignment.
   uint8_t align;
+  // alloc_size: the operands of a call with the size of the new object and with the count, + 1; 0 for none.
+  uint8_t alloc_size = 0, alloc_count = 0;
   // Number of bytes that can be loaded.
   uint64_t size;
   // Their contents if they are constant and numbers, or null. ConstOpaque: the
