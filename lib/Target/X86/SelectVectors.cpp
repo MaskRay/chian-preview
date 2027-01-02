@@ -462,6 +462,32 @@ void X86InstructionSelector::selectShuffle(OpId op) {
   fail("shuffle");
 }
 
+// Computes an insertion into element 0 of `base` whose element `x` is base[0] + y, or with another operator, in one
+// instruction. Returns false if it is none.
+bool X86InstructionSelector::selectOnFirst(OpId op, OpId base, OpId x) {
+  const Opcode opc = (*f)[x].opc;
+  if ((opc != Opcode::FAdd && opc != Opcode::FSub && opc != Opcode::FMul && opc != Opcode::FDiv) || isRequested(x) ||
+      !f->hasOneUse(x) || (*f)[x].block != (*f)[op].block || (has(x86_fma) && fusedOperand(x)))
+    return false;
+  auto is_first = [&](OpId v) {
+    return (*f)[v].opc == Opcode::ExtractElement && f->operand(v, 0) == base && constInt(f->operand(v, 1)) == 0;
+  };
+  OpId y = f->operand(x, 1);
+  if (!is_first(f->operand(x, 0))) {
+    if ((opc != Opcode::FAdd && opc != Opcode::FMul) || !is_first(y))
+      return false;
+    y = f->operand(x, 0);
+  }
+  const MOpcode first = opc == Opcode::FAdd   ? MOpcode::ADDSSrr_Int
+                        : opc == Opcode::FSub ? MOpcode::SUBSSrr_Int
+                        : opc == Opcode::FMul ? MOpcode::MULSSrr_Int
+                                              : MOpcode::DIVSSrr_Int;
+  bool is_mem;
+  const MOperand by = floatOperand(y, is_mem);
+  emit(at(first, 2 * (elementSize(op) == 8) + is_mem), {definition(result(op)), use(reg(base)), by});
+  return true;
+}
+
 void X86InstructionSelector::selectVectorInsert(OpId op) {
   constexpr RegClass c = RegClass::VR128;
   if (const std::optional<Bits128> bits = vectorConstant(op))
@@ -486,8 +512,14 @@ void X86InstructionSelector::selectVectorInsert(OpId op) {
   }
   if (size == 1)
     return fail("small vector element");
+  if (!*index && is_fp && selectOnFirst(op, base, x))
+    return;
   const std::optional<Bits128> rest = vectorConstant(base);
   const bool is_zero = !*index && rest && !rest->lo && !rest->hi;
+  if (size == 8 && !is_poison && !is_zero && foldsLoad(x)) {
+    const MOperand from = mem(loadMem(x));
+    return emit(*index ? MOpcode::MOVHPDrm : MOpcode::MOVLPDrm, {definition(result(op)), use(reg(base)), from});
+  }
   const bool is_mem = is_zero && foldsLoad(x);
   const MReg v = is_mem  ? toVector(make(size == 8 ? RegClass::FR64 : RegClass::FR32,
                                          size == 8 ? MOpcode::MOVSDrm_alt : MOpcode::MOVSSrm_alt, {mem(loadMem(x))}))
@@ -497,6 +529,8 @@ void X86InstructionSelector::selectVectorInsert(OpId op) {
     // The instructions clear the other elements, except for a number that is in a vector register.
     if (is_poison || (is_zero && (is_mem || !is_fp)))
       return copy(result(op), use(v));
+    if (is_zero && size == 8)
+      return emit(MOpcode::MOVZPQILo2PQIrr, {definition(result(op)), use(v)});
     return emit(size == 8 ? MOpcode::MOVSDrr : MOpcode::MOVSSrr, {definition(result(op)), use(reg(base)), use(v)});
   }
   if (size == 4)

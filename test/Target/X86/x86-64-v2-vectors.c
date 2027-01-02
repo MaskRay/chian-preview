@@ -87,7 +87,7 @@ typedef int64_t Longs __attribute__((vector_size(16)));
 typedef uint8_t Bytes __attribute__((vector_size(16)));
 // CHECK-LABEL: elements:
 // CHECK-DAG: pextrd {{.*}}, 2
-// CHECK-DAG: pextrq {{.*}}, 1
+// CHECK-DAG: pextrq {{r[a-z]+}}, xmm{{[0-9]}}, 1
 // CHECK-DAG: pextrb {{.*}}, 7
 __attribute__((noinline)) void elements(void *restrict to, const void *restrict l, const void *restrict r, int n) {
   const Ints *a = l;
@@ -95,7 +95,7 @@ __attribute__((noinline)) void elements(void *restrict to, const void *restrict 
   const Bytes *c = l;
   int64_t *result = to;
   result[0] = (*a + 1)[2];
-  result[1] = (*b + 1)[1];
+  result[1] = (*b + 1)[1] + n;
   result[2] = (*c + 1)[7];
 }
 

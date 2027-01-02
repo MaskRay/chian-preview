@@ -155,6 +155,7 @@ private:
   void selectVectorCompare(OpId op, MReg to);
   void selectVectorSelect(OpId op);
   void selectShuffle(OpId op);
+  bool selectOnFirst(OpId op, OpId base, OpId x);
   void selectVectorInsert(OpId op);
   void selectVectorExtract(OpId op);
   void selectVectorCast(OpId op);

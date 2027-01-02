@@ -136,9 +136,8 @@ void Test::one(const Row &row, unsigned size) {
         e.inst(row.inst, size, has_reg ? r : Reg(NoReg), operand);
     }
   };
-  bool is_load_of_address = row.text == "lea";
   // movImm and movsd are shorter than these.
-  bool skip_reg = f == F::MEM || f == F::WMEM || is_load_of_address || (f == F::MI && row.text == "mov" && size < 8);
+  bool skip_reg = x86::needsMemory(row.inst) || (f == F::MI && row.text == "mov" && size < 8);
   bool skip_mem = f == F::GX || ((f == F::VG || f == F::GVS) && row.text == "movd");
   for (Reg n = 0; n != 16 && !skip_reg; ++n)
     for (Reg r = 0; r != (has_reg ? 16 : 1); ++r) {

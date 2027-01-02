@@ -1033,6 +1033,25 @@ void LowerVectors::lowerInsert(OpId op) {
     if (x == OpId::None)
       x = f->operand(base, 1), ++num_inserted;
   }
+  if (!has_neon && (*f)[base].opc == Opcode::ConstPoison) {
+    // {x[0], y, x[2], x[3]} => insertelement x, y, 1
+    OpId from = OpId::None;
+    uint32_t num_same = 0;
+    auto is_same = [&](uint32_t i) {
+      const OpId x = elements[i];
+      return x != OpId::None && (*f)[x].opc == Opcode::ExtractElement && f->constBits(f->operand(x, 1)) == i &&
+             (*f)[f->operand(x, 0)].type == type && (from == OpId::None || f->operand(x, 0) == from);
+    };
+    for (uint32_t i = 0; i != elements.size(); ++i)
+      if (is_same(i))
+        from = f->operand(elements[i], 0), ++num_same;
+    if (2 * num_same >= elements.size() && num_same != num_inserted) {
+      for (uint32_t i = 0; i != elements.size(); ++i)
+        if (is_same(i))
+          elements[i] = OpId::None;
+      base = from, num_inserted -= num_same;
+    }
+  }
   if ((*f)[base].opc == Opcode::ConstPoison) {
     // The elements of a vector of 64 bits again in the other half, if that makes copies or a simpler constant.
     const uint32_t half = elements.size() / 2;

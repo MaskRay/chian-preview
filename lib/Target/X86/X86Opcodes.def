@@ -216,6 +216,18 @@ X86OP(MOVPDI2DIrr)
 X86OP(MOVAPSrr)
 X86OP(MOVSSrr)
 X86OP(MOVSDrr)
+X86OP(MOVLPDrm)
+X86OP(MOVHPDrm)
+X86OP(MOVHPDmr)
+// Clears the upper half.
+X86OP(MOVZPQILo2PQIrr)
+// Operations on element 0. The other elements are those of the first operand.
+#define ON_FIRST(Name) X86OP(Name##SSrr_Int) X86OP(Name##SSrm_Int) X86OP(Name##SDrr_Int) X86OP(Name##SDrm_Int)
+ON_FIRST(ADD)
+ON_FIRST(SUB)
+ON_FIRST(MUL)
+ON_FIRST(DIV)
+#undef ON_FIRST
 X86OP(PINSRWrri)
 X86OP(PINSRWrmi)
 X86OP(PEXTRWrri)

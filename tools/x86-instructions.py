@@ -98,7 +98,7 @@ def describe(name):
     is_call = base.startswith(('CALL64', 'TLS_addr'))
     is_tail = base.startswith('TCRETURN')
     has_mem = any('mem' in t for t, _ in ins) and not base.startswith('LEA')
-    stores_only = re.match(r'MOV(SS|SD|APS|UPS|\d+)?m[ri]|SETCCm|VASTART', base)
+    stores_only = re.match(r'MOV(SS|SD|APS|UPS|HPD|\d+)?m[ri]|SETCCm|VASTART', base)
     loads_only = 'SrcMem' in form or re.match(r'(CMP|TEST|MUL|IMUL|DIV|IDIV)\d+m|TCRETURN', base)
     exchanges = base.startswith(('XCHG', 'LXADD', 'LCMPXCHG', 'LOCK_')) and has_mem
     load = has_mem and (exchanges or not stores_only)

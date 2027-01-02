@@ -78,6 +78,11 @@ namespace x86 {
 #define INST(Name, Text, Form, Prefix, Map, Byte, Ext)                                                                 \
   inline constexpr X86Inst Name{X86Form::Form, Prefix, Map, Byte, Ext};
 #include "Target/X86/X86Insts.def"
+// Whether the operand of ModRM cannot be a register.
+constexpr bool needsMemory(X86Inst i) {
+  const bool is_half = i.prefix == 0x66 && i.map == 1 && (i.byte == MOVLPDrm.byte || (i.byte & ~1) == MOVHPDrm.byte);
+  return i.form == X86Form::MEM || i.form == X86Form::WMEM || (i.byte == LEA.byte && !i.map) || is_half;
+}
 } // namespace x86
 
 // add r/m, r is opcode 8 * the number, and imm forms have it in the reg field.

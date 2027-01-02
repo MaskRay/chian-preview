@@ -1417,6 +1417,9 @@ void X86InstructionSelector::selectStore(OpId op) {
   if (ty.in_memory)
     return failType("store of a", (*f)[v].type);
   MMem a = address(f->operand(op, 1), ty.size, op_i.flags & AlignMask, op_i.flags & Volatile);
+  if (opc == Opcode::ExtractElement && ty.size == 8 && !isRequested(v) && constInt(f->operand(v, 1)) == 1 &&
+      isVector128(f->operand(v, 0)))
+    return emit(MOpcode::MOVHPDmr, {mem(a), use(reg(f->operand(v, 0)))});
   for (unsigned p = 0; p != ty.num_parts; ++p) {
     Opcode part = (*f)[resolve(v, p).v].opc;
     if (ty.num_parts > 1 && part == Opcode::ConstPoison && !(op_i.flags & Volatile))

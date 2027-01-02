@@ -507,7 +507,7 @@ bool Printer::printExtended(uint8_t opcode) {
 
 // The size of an operand in memory for an instruction with an xmm register.
 static unsigned vectorSize(std::string_view name) {
-  if (name == "cvtps2pd" || name == "cvtdq2pd" || name == "movq")
+  if (name == "cvtps2pd" || name == "cvtdq2pd" || name == "movq" || name == "movhpd" || name == "movlpd")
     return 8;
   if (name.starts_with("cvt")) {
     const std::string_view from = name.substr(name.starts_with("cvtt") ? 4 : 3, 2);

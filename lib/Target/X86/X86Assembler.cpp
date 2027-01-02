@@ -351,7 +351,7 @@ bool Assembler::encode(X86Inst i, unsigned size, std::span<const AsmArgument> ar
     return false;
   if (rm.kind != Memory && !(rm_is_xmm ? is_xmm(rm) : is_reg(rm)))
     return false;
-  if ((f == F::MEM || f == F::WMEM || (i.byte == x86::LEA.byte && !i.map)) && rm.kind != Memory)
+  if (x86::needsMemory(i) && rm.kind != Memory)
     return false;
   if (f == F::GX && (rm.kind == Memory || reg.size < 4))
     return false;
