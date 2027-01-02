@@ -327,6 +327,9 @@ protected:
   bool defersGEP(OpId op);
   // Whether `user` takes the value of `load` as a memory operand.
   virtual bool foldsLoad(OpId user, OpId load) = 0;
+  // The result of `op` if it compares the address of a function or variable with null. A program that only tests the
+  // address may lack the definition.
+  std::optional<bool> nullTest(OpId op) const;
   bool defersCompare(OpId op);
   void hintOperands(OpId op);
   bool isDead(OpId op) const;

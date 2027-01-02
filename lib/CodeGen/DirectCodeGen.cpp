@@ -1049,9 +1049,20 @@ void DirectCodeGen::computeOrder() {
   }
 }
 
+std::optional<bool> DirectCodeGen::nullTest(OpId op) const {
+  OpId a = f->operand(op, 0), b = f->operand(op, 1);
+  if ((*f)[a].opc == Opcode::ConstNull)
+    std::swap(a, b);
+  const Pred p = getPred((*f)[op]);
+  if ((*f)[op].opc != Opcode::ICmp || (p != Pred::EQ && p != Pred::NE) || (*f)[b].opc != Opcode::ConstNull ||
+      (*f)[a].opc != Opcode::ConstSymbol || f->symbolOffset(a) || !m.symbols[(*f)[a].extra].is_non_null)
+    return {};
+  return p == Pred::NE;
+}
+
 // Whether compare `op` is emitted where its only user needs the flags.
 bool DirectCodeGen::defersCompare(OpId op) {
-  if (!f->hasOneUse(op))
+  if (!f->hasOneUse(op) || nullTest(op))
     return false;
   UseRef u = *f->uses(op);
   const Op &user = (*f)[u.user];
@@ -1886,6 +1897,10 @@ void DirectCodeGen::compileOp(OpId op) {
     if (m.types[def.type].kind != TypeKind::Int)
       return failType("compare giving a", def.type);
     RegLock r = allocGP(hint(op));
+    if (const std::optional<bool> known = nullTest(op)) {
+      moveImm(r, *known);
+      return define(op, std::move(r), true);
+    }
     bool is_zext = setCC(r, compare(op));
     return define(op, std::move(r), is_zext);
   }
