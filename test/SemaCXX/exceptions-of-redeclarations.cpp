@@ -139,3 +139,12 @@ L4<char> l4;
 L4<int> l5; // expected-note {{in instantiation of}}
 struct L6 { virtual ~L6() noexcept(sizeof(int) == 4); };
 struct L7 : L6 { May m; }; // expected-error {{exception specification of overriding function is more lax than base version}}
+
+// Only a virtual destructor of an abstract class counts virtual bases.
+struct M1 : virtual May { virtual ~M1() = default; virtual void f() = 0; };
+static_assert(!noexcept(((M1 *)nullptr)->~M1()));
+struct M2 : virtual May { ~M2() = default; virtual void f() = 0; };
+#ifdef __lamvil__ // clang counts them for M2 too.
+static_assert(noexcept(((M2 *)nullptr)->~M2()));
+#endif
+struct M3 : virtual J1, virtual May, L { virtual void g() = 0; }; // expected-error {{exception specification of overriding function is more lax than base version}}

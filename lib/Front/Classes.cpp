@@ -398,7 +398,8 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
       is_trivial = false;
     if (g && !g->type.isNoexcept() && !g->attrs.nothrow) {
       const bool is_unknown = hasOpenNoexcept(*g) || ((g->is_defaulted || g->inherited()) && !g->is_exception_known);
-      (is_unknown ? is_open : throws) = true;
+      // An abstract class leaves its virtual bases out, but that it is abstract is found later.
+      (is_unknown || is_virtual ? is_open : throws) = true;
     }
     // The implicit one would take a non-const reference, whatever overload resolution finds for a const source,
     // [dcl.fct.def.default].
@@ -600,6 +601,10 @@ bool Classes::isImplicitNoexcept(Fn &f) {
       g = selectSpecial(cx, m, kind, is_const && !is_mutable);
     throws |= g && !u.decls.isNoexcept(*g);
   });
+  // [except.spec]/8: the virtual bases count for a virtual destructor, also if an abstract class does not destroy them.
+  if (f.is_virtual && kind == SpecialMember::Destructor && f.parent->is_abstract)
+    for (const VirtualBase &b : f.parent->virtual_bases)
+      throws |= b.record->destructor && !u.decls.isNoexcept(*b.record->destructor);
   if (!throws)
     setNoexcept(u, f, true);
   return !throws;
