@@ -329,7 +329,8 @@ bool Overloading::checkAddress(const Cx &cx, const Function &f, NodeId e, QualTy
 // Whether another function that `e` names fits `type` as well as `f`, which functionOfType() found.
 bool Overloading::isAmbiguousAddress(const Cx &cx, const Function &f, NodeId e, QualType type) {
   const bool is_from_template = f.instance && f.instance->from;
-  if (!is_from_template && (f.instance || f.parent))
+  const bool is_member = !is_from_template && f.parent;
+  if (is_member ? !f.has_requires_clause : !is_from_template && f.instance)
     return false;
   const Overloads &o = overloadsOf(cx, e);
   SmallVector<Decl *> found;
@@ -351,6 +352,16 @@ bool Overloading::isAmbiguousAddress(const Cx &cx, const Function &f, NodeId e, 
              compareInstances(f, *g, o.args.size()) <= 0;
     });
   }
+  // Member functions of a class with the same type only differ in their requires-clauses.
+  if (is_member)
+    return std::ranges::any_of(found, [&](Decl *d) {
+      if (d == &f || d->kind != DeclKind::Function || !signatureOf(*d))
+        return false;
+      auto &g = as<Function>(*d);
+      return g.parent == f.parent && g.is_static_member == f.is_static_member &&
+             isSame(u.types.withoutNoexcept(g.type), u.types.withoutNoexcept(f.type)) &&
+             u.deduction.satisfiesConstraints(g) && !is_worse(g) && u.deduction.compareConstraints(f, g) <= 0;
+    });
   for (const Decl *d : found)
     if (d != &f && d->kind == DeclKind::Function && signatureOf(*d) &&
         isSame(u.types.withoutNoexcept(d->type), u.types.withoutNoexcept(f.type)))

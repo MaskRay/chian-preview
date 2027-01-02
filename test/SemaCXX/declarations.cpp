@@ -173,3 +173,18 @@ template <int N> concept HasElements = requires { only_required<N>; };
 int *no_elements = elements<0>, *none = as_many<>;
 int *negative = elements<-1>; // expected-note {{in instantiation of}}
 static_assert(HasElements<1> && !HasElements<0>);
+
+// Member functions of a class with the same type differ in their requires-clauses.
+namespace constrained_members {
+template <class T> concept Any = true;
+template <class T> concept Four = sizeof(T) == 4;
+template <class T> struct A {
+  int f() requires Any<T>;
+  int f() requires Four<T>;
+  static int g() requires Any<T>;
+  static int g() requires (Any<T> && Four<T>);
+};
+int (A<int>::*ambiguous)() = &A<int>::f; // expected-error {{is ambiguous}}
+int (A<char>::*only)() = &A<char>::f;
+int (*more_constrained)() = &A<int>::g;
+} // namespace constrained_members
