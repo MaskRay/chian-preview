@@ -1026,7 +1026,11 @@ bool Templates::valueArg(const Cx &outer, const ExprTree &tree, const TemplatePa
   Cx cx = outer.unevaluated();
   if (!cx.state)
     cx.state = &scratch.state;
-  return valueArg(cx, u.exprs.check(cx, tree), p, a, cx.loc(tree.extent));
+  const uint32_t first_node = cx.body().nodes.size();
+  const bool is_valid = valueArg(cx, u.exprs.check(cx, tree), p, a, cx.loc(tree.extent));
+  // noexcept(A<f()>::x): what the argument calls does not count.
+  u.operators.markUnevaluated(cx, first_node);
+  return is_valid;
 }
 
 bool Templates::valueArg(const Cx &cx, NodeId e, const TemplateParam *p, TemplateArg &a, SourceLoc loc) {

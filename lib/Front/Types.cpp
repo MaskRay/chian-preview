@@ -448,6 +448,7 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
   Cx inner = cx;
   if (outer.bounds == Bounds::Folded)
     inner.bounds = Bounds::Plain;
+  const uint32_t first_node = cx.body().nodes.size();
   const NodeId size = is_cxx ? u.operators.contextualInteger(cx, u.exprs.check(inner, *t.value))
                              : u.nodes.rvalue(cx, u.exprs.check(inner, *t.value));
   if (size == Bad)
@@ -470,6 +471,7 @@ QualType Types::arrayOf(const Cx &outer, const TypeTree &t, bool is_parameter) {
                         outer.bounds != Bounds::Constant && (!is_in_function || outer.bounds == Bounds::Folded);
   if (is_cxx ? (may_fold ? u.constants.foldedInteger(cx, size, count) : u.constants.constantInteger(cx, size, count))
              : is_constant_in_c()) {
+    u.operators.markUnevaluated(cx, first_node);
     const bool has_size = !element->is_dependent && !isVariable(element) && isComplete(element);
     if (count < 0)
       return cx.fail(cx.base[t.value->extent.first].loc, t.slot ? "'" + std::string(textOf(cx.base[t.slot - 1])) +

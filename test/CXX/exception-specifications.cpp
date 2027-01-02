@@ -87,7 +87,18 @@ void nothing() throw() {
   Say s{"nothing"};
   raise(3);
 }
+// What a template argument or the bound of an array calls does not count for the operand of noexcept.
+namespace constant_operands {
+constexpr int f(int i) { return i; }
+template <int N> struct Num { static constexpr int value = N; static void g(int = f(N)) noexcept {} };
+template <class T> constexpr bool dependent = noexcept(Num<f(sizeof(T))>::value);
+void run() {
+  printf("%d %d %d %d\n", noexcept(Num<f(1)>::value), noexcept(Num<f(1)>::g(1)), noexcept(Num<f(1)>::g()), noexcept(Num<f(1)>()));
+  printf("%d %d %d\n", noexcept(static_cast<char (*)[f(2)]>(nullptr)), noexcept(new int[f(2)]), dependent<int>);
+}
+} // namespace constant_operands
 int main() {
+  constant_operands::run();
   std::set_unexpected(unexpected);
   for (int k = 0; k != 4; ++k)
     run("some", [=] { some(k); });
