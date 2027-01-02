@@ -390,6 +390,7 @@ private:
   DepthMask errorsSince(unsigned num_errors) const { return u.diags.num_earlier != num_errors ? HasError : 0; }
   // Where the declaration or statement that begins at `p` probably ends.
   const Token *afterError(const Token *p) const;
+  const Token *cursorLine() const;
   bool at(Tok k) const { return t->kind == k; }
   const Token &peek(unsigned n = 1) const { return t + n < tokens.end() - 1 ? t[n] : tokens.end()[-1]; }
   // An error goes to the end of the file, where what reads on stays.

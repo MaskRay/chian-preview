@@ -411,6 +411,32 @@ struct Owner {
 };
 #endif
 
+// An error on the line above.
+#ifdef ERRORS
+int broken_lines(Pair pair, int i) {
+  Item item = ;
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=ERROR_IN_INITIALIZER --match-full-lines
+// ERROR_IN_INITIALIZER: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
+  item.size = 0;
+  i = (1 + pair.second
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=NO_PARENTHESIS --match-full-lines
+// NO_PARENTHESIS: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+  pair.first.size = 1;
+  int count = pair.second
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=NO_SEMICOLON --match-full-lines
+// NO_SEMICOLON: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+  pair.first.size = 1;
+  takes_list(1, "x
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=NO_QUOTE --match-full-lines
+// NO_QUOTE: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+  pair.first.size = 1;
+  int list[] = {1, 2
+// RUN: lamvil++ -DERRORS -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=NO_BRACE --match-full-lines
+// NO_BRACE: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+  pair.first.size = 1;
+}
+#endif
+
 // Parameters in their list, and in a requires-expression.
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):51 %s | grep my_ | xargs | FileCheck %s --check-prefix=PARAMETERS --match-full-lines
 // PARAMETERS: COMPLETION: my_constant : macro COMPLETION: my_macro : my_macro(a, ...) COMPLETION: my_parameter : int my_parameter

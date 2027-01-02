@@ -124,6 +124,14 @@ bool Parser::accept(Tok k) {
   return true;
 }
 
+// The first token of the line that has the cursor, or null. What is skipped after an error ends there.
+const Token *Parser::cursorLine() const {
+  const Token *line = u.cursor;
+  while (line && line != tokens.begin() && !line->has(Token::StartOfLine))
+    --line;
+  return line;
+}
+
 bool Parser::expect(Tok k) {
   if (accept(k))
     return true;
@@ -135,7 +143,8 @@ bool Parser::expect(Tok k) {
   // Up to the bracket, or to a semicolon in front of it.
   if (!note(t, std::move(message)))
     return false;
-  while (!at(Tok::RParen) && !at(Tok::RBracket) && !at(Tok::RBrace) && !at(Tok::Semi) && !at(Tok::Eof))
+  while (!at(Tok::RParen) && !at(Tok::RBracket) && !at(Tok::RBrace) && !at(Tok::Semi) && !at(Tok::Eof) &&
+         t != cursorLine())
     t = after(t);
   accept(k);
   return true;
@@ -179,7 +188,7 @@ bool Parser::expectSemicolon(Ending ending) {
       (ending == Ending::Declaration && startsDeclaration()) ||
       (ending == Ending::Member && t->has(Token::StartOfLine) && startsDeclaration()))
     return true;
-  while (!at(Tok::Semi) && !at(Tok::RBrace) && !at(Tok::Eof)) {
+  while (!at(Tok::Semi) && !at(Tok::RBrace) && !at(Tok::Eof) && t != cursorLine()) {
     const bool is_end = ending == Ending::Declaration && at(Tok::LBrace);
     t = after(t);
     if (is_end)
@@ -251,7 +260,7 @@ bool Parser::Part::skip(Tok end) {
     if (is_double && angles == 1)
       return skip(q) && (p.is_half_read = true);
     angles -= is_double ? 2 : 0;
-    if (q->is(Tok::Semi) && end != Tok::Greater)
+    if ((q->is(Tok::Semi) && end != Tok::Greater) || (q != start && q == p.cursorLine()))
       return skip(q);
     if (q->is(Tok::Eof) || q->is(Tok::Semi) || q->is(Tok::RBrace) || q->is(Tok::RParen) || q->is(Tok::RBracket) ||
         q->is(Tok::LBrace))
@@ -312,7 +321,8 @@ void Parser::Recovery::declareNames(const Token *end) {
       continue;
     Symbol *const known = place->find(q->ident);
     p.u.setBroken(q->ident);
-    if (known && known->order <= order)
+    // At a cursor, A a = ; still has the type.
+    if (known && (known->order <= order || p.u.cursor))
       continue;
     Symbol *const s = p.arena.create<Symbol>();
     s->kind = SymbolKind::Invalid, s->name = q->ident, s->order = ++p.u.num_orders;
@@ -333,7 +343,12 @@ bool Parser::Recovery::recover() {
   p.is_greater_end = p.is_single_linkage = p.is_own_name = false;
   if (p.delayed)
     p.delayed->shrink(num_delayed);
-  const Token *const end = p.resume_at ? p.resume_at : p.afterError(start);
+  const Token *end = p.resume_at ? p.resume_at : p.afterError(start);
+  // f(1 2,
+  //   a.
+  if (p.u.hasCursor(start, end) && p.failed_at)
+    if (const Token *const line = p.cursorLine(); line > start && line >= p.failed_at)
+      end = line;
   p.resume_at = nullptr;
   declareNames(end);
   p.t = end;
