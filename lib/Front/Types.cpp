@@ -76,7 +76,7 @@ std::string Types::tagError(const DeclTree *d, Tok key, bool has_args) const {
   return fits ? "" : "use of " + name + wrong_tag;
 }
 
-QualType Types::ofName(const Cx &cx, const NameTree &n) {
+QualType Types::ofName(const Cx &cx, const NameTree &n, bool only_types) {
   if (!n.id)
     return n.scope_type() ? of(cx, *n.scope_type()) : n.scope() ? ofName(cx, *n.scope()) : QualType();
   const SourceLoc loc = cx.loc(n.extent);
@@ -109,7 +109,7 @@ QualType Types::ofName(const Cx &cx, const NameTree &n) {
       if (QualType around; (is_member || o->has_args) && !u.lookup.scopeType(cx, n, around))
         return {};
     }
-    d = u.lookup.findType(cx, n, scope);
+    d = u.lookup.findType(cx, n, scope, only_types || n.op != Tok::Eof);
     if (!d && !cx.failed() && open && Lookup::hasOpenBase(*open))
       return of_instance();
     if (!d && u.isBroken(n.id))
@@ -255,7 +255,7 @@ QualType Types::make(const Cx &cx, const TypeTree &t) {
   }
   case TypeTreeKind::Name:
   case TypeTreeKind::Deduced:
-    return ofName(cx, *t.name);
+    return ofName(cx, *t.name, /*only_types=*/false);
   case TypeTreeKind::Tag: {
     const DeclTree *tree = t.decl;
     Decl *d = tree->symbol ? u.lookup.entityOf(cx, *tree->symbol) : nullptr;

@@ -1635,7 +1635,9 @@ bool Declarations::completeBases(Class &c) {
   const bool is_in_template = Classes::isInTemplate(c);
   auto add = [&](const Cx &cx, const BaseTree &b) {
     const SourceLoc loc = cx.loc(b.extent);
-    const QualType type = u.type_trees.of(cx, *b.type);
+    // Members that are no types do not hide a base.
+    const bool is_name = b.type->kind == TypeTreeKind::Name && !(b.type->mask & HasError);
+    const QualType type = is_name ? u.type_trees.ofName(cx, *b.type->name) : u.type_trees.of(cx, *b.type);
     if (!type)
       return false;
     if (type->is_dependent && (c.is_open || isOpen(c.env)))

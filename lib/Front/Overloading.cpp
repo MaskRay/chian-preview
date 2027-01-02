@@ -629,8 +629,9 @@ void Overloading::collectConversions(const Cx &cx, const Record &r, SmallVector<
 bool Overloading::isHiddenConversion(Decl &d, std::span<Decl *const> members) {
   if (d.kind != DeclKind::Using)
     return false;
-  const Decl *const target = targetOf(&d);
-  return target->kind == DeclKind::Function && std::ranges::any_of(members, [&](Decl *o) {
+  Decl *const target = targetOf(&d);
+  return target->kind == DeclKind::Function && u.decls.typed(as<Fn>(*target)) &&
+         std::ranges::any_of(members, [&](Decl *o) {
            return o->kind == DeclKind::Function && u.decls.typed(as<Fn>(*o)) &&
                   isSame(o->type.element(), target->type.element()) &&
                   haveCorrespondingObjects(*as<Function>(o), *as<Function>(target));

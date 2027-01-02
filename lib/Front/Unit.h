@@ -691,7 +691,8 @@ struct Lookup : Part {
   // Returns the type, or the class or alias template, that the name stands for. Null if there is none or after an
   // error.
   // `scope`: what scopeType() returns for `n`, or null if the caller has not asked for it.
-  Decl *findType(const Cx &cx, const NameTree &n, QualType scope = {});
+  // `only_types`: other members do not hide types, as before "::".
+  Decl *findType(const Cx &cx, const NameTree &n, QualType scope = {}, bool only_types = true);
   // Returns the class that `s` is a member of.
   Class *classOfMember(const Cx &cx, const Symbol &s, Class *in);
   // The class that has a member of some name, and the symbol of the member, which is null for an implicit one.
@@ -704,13 +705,15 @@ struct Lookup : Part {
   // Finds the class that has a member of the name. The result has no owner if there is none or after an error.
   // `has_args`: template arguments follow the name, so instances of one template in several bases are not ambiguous but
   // name the template.
-  Place placeOf(const Cx &cx, Class &c, const Identifier *id, bool is_type, SourceLoc loc, bool has_args = false);
+  // `skips_others`: set to true if `is_type` ignores a member.
+  Place placeOf(const Cx &cx, Class &c, const Identifier *id, bool is_type, SourceLoc loc, bool has_args = false,
+                bool *skips_others = nullptr);
 
 private:
   bool selectConversions(const Cx &cx, const NameTree &n, Found &found);
   Decl *create(const Cx &cx, Symbol &s, const Env *env, DeclScope *scope);
   void search(Class &c, const Identifier *id, bool is_type, SmallVector<Place> &found,
-              const Class *virtual_base = nullptr);
+              const Class *virtual_base = nullptr, bool *skips_others = nullptr);
   void addImport(const Cx &cx, Symbol &s, Class *in, Found &out);
 };
 
@@ -721,7 +724,7 @@ struct Types : Part {
   using Part::Part;
   // Returns the type of a tree, or null after an error. "auto" is not deduced.
   QualType of(const Cx &cx, const TypeTree &t);
-  QualType ofName(const Cx &cx, const NameTree &n);
+  QualType ofName(const Cx &cx, const NameTree &n, bool only_types = true);
   const char *kindOf(const DeclTree &d) const;
   std::string tagError(const DeclTree *d, Tok key, bool has_args) const;
   // Returns the type that a declaration names, or null if it names none.

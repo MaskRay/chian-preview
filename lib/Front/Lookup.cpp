@@ -490,8 +490,8 @@ void Lookup::constructorsOf(Class &c, Found &out) {
     addOnce(out, t);
 }
 
-void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Place> &found,
-                    const Class *virtual_base) {
+void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Place> &found, const Class *virtual_base,
+                    bool *skips_others) {
   if (!u.templates.chooseDefinition(c))
     return;
   const ClassTree *tree = definitionOf(c);
@@ -520,7 +520,12 @@ void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Pl
       } else if (Decl *d = memberAt(c, *s); !s->through() && d && isTypeDecl(d)) {
         break;
       }
+      if (skips_others)
+        *skips_others = true;
     }
+  // struct t {}; void t();
+  if (s && is_type && skips_others && isTag(*s) && s->prev)
+    *skips_others = true;
   if (s || (!is_type && hasImplicit(c, id))) {
     // A class can be a subobject of several virtual bases, of which only some are hidden.
     if (std::ranges::none_of(found, [&](const Place &p) { return p.owner == &c && p.virtual_base == virtual_base; }))
@@ -529,7 +534,7 @@ void Lookup::search(Class &c, const Identifier *id, bool is_type, SmallVector<Pl
   }
   if (u.decls.completeBases(c))
     for (const BaseClass &b : c.bases)
-      search(as<Class>(*b.record), id, is_type, found, b.is_virtual ? as<Class>(b.record) : virtual_base);
+      search(as<Class>(*b.record), id, is_type, found, b.is_virtual ? as<Class>(b.record) : virtual_base, skips_others);
 }
 
 static bool hasVirtualBase(const Record &c, const Class &base) {
@@ -548,10 +553,10 @@ static bool isInstanceMember(const Decl &d) {
   return d.kind == DeclKind::Field;
 }
 
-Lookup::Place Lookup::placeOf(const Cx &cx, Class &c, const Identifier *id, bool is_type, SourceLoc loc,
-                              bool has_args) {
+Lookup::Place Lookup::placeOf(const Cx &cx, Class &c, const Identifier *id, bool is_type, SourceLoc loc, bool has_args,
+                              bool *skips_others) {
   SmallVector<Place> found;
-  search(c, id, is_type, found);
+  search(c, id, is_type, found, nullptr, skips_others);
   if (found.size() > 1) {
     // One of a class hides those of its bases. The way to one of a base that is not virtual does not lead past it.
     const SmallVector<Place> all = found;
@@ -724,7 +729,7 @@ void Lookup::completeWithoutMember(Class &c) {
     u.decls.completeUnlessTyping(c);
 }
 
-Decl *Lookup::findType(const Cx &cx, const NameTree &n, QualType scope) {
+Decl *Lookup::findType(const Cx &cx, const NameTree &n, QualType scope, bool only_types) {
   Decl *d = nullptr;
   if (isBound(cx, n)) {
     d = entityOf(cx, *n.symbol, n.in());
@@ -734,7 +739,19 @@ Decl *Lookup::findType(const Cx &cx, const NameTree &n, QualType scope) {
     Class *c = scope->isRecord() ? as<Class>(scope->record) : openClassIn(cx, scope);
     if (!c)
       return nullptr;
-    const Place p = placeOf(cx, *c, n.id, true, cx.loc(n.extent), n.has_args);
+    bool skips_others = false;
+    const Place p = placeOf(cx, *c, n.id, true, cx.loc(n.extent), n.has_args, &skips_others);
+    // struct A { using t = int; }; struct B : A { int t; }; typename B::t;
+    if (Found all; p.symbol && skips_others && !only_types) {
+      if (!findMembers(cx, *c, n.id, all, cx.loc(n.extent)))
+        return nullptr;
+      if (!all.empty() && !isTypeDecl(targetOf(all[0])))
+        return cx.follow(cx.loc(n.extent),
+                         "typename specifier refers to non-type member '" + std::string(n.id->name) + "' in '" +
+                             u.print(c->type) + "'",
+                         {c->type}, /*is_lookup=*/true),
+               nullptr;
+    }
     d = p.symbol ? entityOf(cx, *p.symbol, p.owner) : nullptr;
     if (!d)
       completeWithoutMember(*c);

@@ -227,3 +227,26 @@ struct D : B1, B2 { using B1::f; };
 int c = C().f(1); // expected-error {{non-static member 'f' found in multiple base-class subobjects of type}}
 int d = D().f(1) + C().s() + C().B1::f();
 }
+
+// A member that is no type hides types behind "typename", but not before "::", in base specifiers or behind "struct".
+namespace hidden_types {
+struct T { typedef int i; };
+struct A { typedef T t; template <class> struct m {}; struct s {}; };
+struct Object : A { int t; void m(); int s; };
+struct Function : A { void t(); enum { m }; };
+struct Other { void t(); struct m; };
+struct Both : A, Other {};
+struct Same { struct t {}; void t(); };
+template <class X> concept HasT = requires { typename X::t; };
+template <class X> concept HasM = requires { typename X::template m<int>; };
+static_assert(HasT<A> && !HasT<Object> && !HasT<Function> && !HasT<Both> && !HasT<Same>);
+static_assert(HasM<A> && !HasM<Object> && !HasM<Function> && !HasM<Both>);
+template <class X> typename X::t::i before_scope() { struct X::s s; return 1; }
+template int before_scope<Object>();
+template <class X> void f() { typename X::t t; } // expected-error {{typename specifier refers to non-type member 't' in}}
+template void f<Object>(); // expected-note 0-1 {{requested here}}
+#ifdef __lamvil__
+template <class X> struct Derived : X::t {};
+Derived<Object>::i i;
+#endif
+} // namespace hidden_types
