@@ -149,3 +149,10 @@ static_assert(E<int>().w == 0);
 static_assert(E<char>().w == 0);
 #endif
 }
+// The inherited A() and A(int) are equally good, so that no class can use B().
+namespace ambiguous_defaults {
+struct A { A(); A(int = 1); };
+struct B : A { using A::A; template <class... T> B(T...); };
+struct D : B {}; struct E { B b; }; struct F : B, L { using L::L; };
+static_assert(!__is_constructible(B) && !__is_constructible(D) && !__is_constructible(E) && !__is_constructible(F, int));
+}

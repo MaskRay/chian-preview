@@ -246,12 +246,13 @@ const Function *Classes::selectSpecial(const Cx &cx, const Record &r, SpecialMem
   }
   if (is_assignment && !on_const && !exact && !copy)
     return selectSpecial(cx, r, kind, is_const, true);
-  if (kind == SpecialMember::DefaultConstructor && (!exact || num_defaults > 1)) {
+  // An inherited one can be as good as another one: A(); A(int = 1);
+  if (kind == SpecialMember::DefaultConstructor && (!exact || exact->inherited() || num_defaults > 1)) {
     // A template with default arguments makes default constructors too, but none that copies.
     const Lookup::Found all = membersOf(u, r, u.lookup.id_ctor);
     SmallVector<Candidate> candidates;
-    if (!cx.failed() &&
-        (num_defaults > 1 || std::ranges::any_of(all, [](const Decl *d) { return d->kind == DeclKind::Template; })))
+    if (!cx.failed() && (exact || num_defaults > 1 ||
+                         std::ranges::any_of(all, [](const Decl *d) { return d->kind == DeclKind::Template; })))
       u.overloading.addCandidates(cx, all, NodeId::None, {}, {}, /*with_explicit=*/true, candidates);
     if (!candidates.empty()) {
       const Candidate *const best = u.overloading.bestCandidate(candidates, is_ambiguous);
