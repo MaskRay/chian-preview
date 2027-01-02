@@ -652,23 +652,38 @@ Symbol *Parser::newestIn(const Scope &s, const Identifier *id) const {
 
 void Parser::findInNamespace(Scope &s, const Identifier *id, Want want, SmallVectorImpl<Symbol *> &found,
                              SmallVectorImpl<Scope *> &visited, Within within) {
-  auto is_new = [&](Scope *scope) { return std::find(visited.begin(), visited.end(), scope) == visited.end(); };
-  if (!is_new(&s))
+  auto has = [](const SmallVectorImpl<Scope *> &scopes, const Scope *s) {
+    return std::ranges::find(scopes, s) != scopes.end();
+  };
+  if (has(visited, &s))
     return;
-  const size_t first = visited.size(), num_found = found.size();
-  visited.push_back(&s);
-  for (size_t i = first; i != visited.size(); ++i) {
-    if (Symbol *own = visible(newestIn(*visited[i], id), want))
-      found.push_back(own);
-    for (const Nominated &n : visited[i]->nominated())
-      if (!n.order && (within == Within::Unnamed || n.scope->is_inline) && is_new(n.scope))
-        visited.push_back(n.scope);
+  if (s.nominated().empty()) {
+    visited.push_back(&s);
+    if (Symbol *symbol = visible(newestIn(s, id), want))
+      found.push_back(symbol);
+    return;
+  }
+  const size_t num_found = found.size();
+  // For a qualified name, `visited` only has the namespaces of using-directives: an inline namespace that two of them
+  // enclose has the name for both.
+  SmallVector<Scope *> own;
+  SmallVectorImpl<Scope *> &searched = within == Within::Qualified ? own : visited;
+  const size_t first = searched.size();
+  searched.push_back(&s);
+  if (within == Within::Qualified)
+    visited.push_back(&s);
+  for (size_t i = first; i != searched.size(); ++i) {
+    if (Symbol *symbol = visible(newestIn(*searched[i], id), want))
+      found.push_back(symbol);
+    for (const Nominated &n : searched[i]->nominated())
+      if (!n.order && (within == Within::Unnamed || n.scope->is_inline) && !has(searched, n.scope))
+        searched.push_back(n.scope);
   }
   if (within != Within::Qualified || found.size() != num_found)
     return;
   // Neither it nor its inline namespaces have the name. An unnamed namespace is like one of a using-directive.
-  for (size_t i = first, end = visited.size(); i != end; ++i)
-    for (const Nominated &n : visited[i]->nominated())
+  for (const Scope *in : own)
+    for (const Nominated &n : in->nominated())
       if (n.order ? n.order <= u.num_orders : !n.scope->is_inline)
         findInNamespace(*n.scope, id, want, found, visited, Within::Qualified);
 }

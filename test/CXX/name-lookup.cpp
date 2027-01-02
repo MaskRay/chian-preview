@@ -298,7 +298,18 @@ namespace D { using namespace B; using namespace A; int run() { return f(1) * 10
 int run() { return C::run() * 100 + D::run(); }
 } // namespace beside_using
 
+// Two using-directives lead to the inline namespace, whose function hides that of the unnamed namespace.
+namespace nominated_twice {
+namespace { int f(int) { return 1; } }
+inline namespace I { int f(long) { return 2; } }
+namespace N { using namespace I; using namespace nominated_twice; }
+namespace M { using namespace nominated_twice; using namespace I; }
+namespace K { using namespace K; namespace { int g() { return 3; } } using namespace N; }
+int run() { return N::f(1) * 1000 + M::f(1) * 100 + K::f(1) * 10 + K::g(); }
+} // namespace nominated_twice
+
 int main() {
+  printf("nominated_twice %d\n", nominated_twice::run());
   printf("beside_using %d\n", beside_using::run());
   printf("hidden_by_using %d\n", hidden_by_using::run());
   printf("hide_using %d\n", hide_using::run());
