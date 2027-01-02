@@ -24,8 +24,27 @@ struct Made { Made(const Number &) {} };
 template <class T> int operator+(Made, T) { printf("null "); return 0; }
 void run() { printf("%d\n", Number() + nullptr); }
 } // namespace null_pointers
+// A built-in operator next to functions: for converted operands it is better than a reversed function and a
+// specialization of a template, and no built-in operator changes an enumeration.
+namespace beside_functions {
+struct Any { template <class T> Any(const T &) {} };
+struct Number { operator double() const { return 0; } };
+enum E { a, b };
+bool operator==(int, Any) { printf("function "); return false; }
+template <class T> bool operator<(Any, T) { printf("template "); return false; }
+bool operator>(E, E) { printf("enum "); return false; }
+E &operator|=(E &x, int) { printf("change "); return x; }
+void run() {
+  Number n;
+  E x = a;
+  printf("%d %d %d\n", n == 0, n < 1, b > a);
+  x |= 1;
+  printf("%d\n", x);
+}
+} // namespace beside_functions
 int main() {
   null_pointers::run();
+  beside_functions::run();
   int a[4] = {1, 2, 3, 4}, *p = a;
   Two two;
   decltype(nullptr) null = nullptr;

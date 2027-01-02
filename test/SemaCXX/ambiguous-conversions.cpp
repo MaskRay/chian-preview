@@ -149,3 +149,18 @@ struct Z {
   operator double &();
 };
 int &&number_of_lvalue = Z(); // expected-error {{no viable conversion from 'Z' to 'int'}}
+
+// Only a function with the same parameters hides a built-in operator.
+namespace builtin_operators {
+struct Any { template <class T> Any(const T &); };
+struct C { operator double() const; };
+bool operator+(Any, int); // expected-note {{candidate function}}
+enum E { a, b };
+bool operator==(const E &, const E &); // expected-note {{candidate function}}
+bool operator!=(E, E);
+void f(C c, E e) {
+  c + 1; // expected-error {{use of overloaded operator '+' is ambiguous}} expected-note 0+ {{built-in candidate}}
+  e == b; // expected-error {{use of overloaded operator '==' is ambiguous}} expected-note 0+ {{built-in candidate}}
+  e != b;
+}
+} // namespace builtin_operators

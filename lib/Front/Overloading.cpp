@@ -1269,12 +1269,20 @@ int Overloading::compareCandidates(const Candidate &a, const Candidate &b) {
   if (a.result && b.result)
     if (int c = compareStandard(a.result, b.result))
       return c;
-  // A builtin operator is worse than a function, but better than one of a template.
-  auto beats_builtin = [](const Candidate &c) {
-    return c.function && !(c.function->instance && c.function->instance->from);
+  // A built-in operator is better than a specialization of a template or a rewritten candidate. [over.match.oper]/3: it
+  // is no candidate next to a non-member function with the same parameters.
+  auto compare_with_builtin = [&](const Candidate &c, const Candidate &builtin) {
+    const Function &f = *c.function;
+    if (f.instance && f.instance->from)
+      return -1;
+    const std::span<const QualType> params = f.type->canonical->params;
+    bool is_hidden = !f.parent;
+    for (size_t i = 0; i != params.size() && is_hidden; ++i)
+      is_hidden = isSame(params[i], builtin.builtin[c.is_reversed ? params.size() - 1 - i : i]);
+    return is_hidden ? 1 : c.is_rewritten ? -1 : 0;
   };
   if (!a.function || !b.function)
-    return !a.function && !b.function ? 0 : (a.function ? beats_builtin(a) : !beats_builtin(b)) ? 1 : -1;
+    return a.function ? compare_with_builtin(a, b) : b.function ? -compare_with_builtin(b, a) : 0;
   if (a.is_direct != b.is_direct)
     return a.is_direct ? 1 : -1;
   if (const int c = comparePackUse(*a.function, *b.function))
@@ -2075,6 +2083,9 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
       if (const QualType type = u.types.get(k); !(is_integral && type->isFloat()))
         to.push_back(type);
   };
+  // [over.built] has no operators that change enumerations.
+  if (is_assignment || op == Tok::PlusPlus || op == Tok::MinusMinus)
+    std::erase_if(a, [](QualType t) { return t->isEnum(); });
   const std::vector<QualType> a_types = a;
   add_numbers(0, a, a_has_template, b);
   if (args.size() == 2)
