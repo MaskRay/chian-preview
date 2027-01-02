@@ -67,8 +67,7 @@ int get(int);
 // CHECK-NEXT: movq %[[A]], 0x[[#%x,SLOT:]](%rsp)
 // CHECK:      R_X86_64_PLT32 use
 // CHECK:      movq %fs:0x28, %[[B:r.*]]
-// CHECK-NEXT: movq 0x[[#SLOT]](%rsp), %[[C:r.*]]
-// CHECK-NEXT: cmpq %[[C]], %[[B]]
+// CHECK-NEXT: cmpq 0x[[#SLOT]](%rsp), %[[B]]
 // CHECK-NEXT: jne
 // CHECK:      retq
 // CHECK:      R_X86_64_PLT32 __stack_chk_fail

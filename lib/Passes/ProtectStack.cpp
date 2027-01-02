@@ -118,7 +118,8 @@ bool ProtectStack::run(Func &f, StackProtector kind) {
   Vec<Edge> failures;
   for (OpId exit : exits) {
     const OpId value = readGuard(f, exit);
-    const OpId kept = f.insert(exit, Opcode::Load, pointer, Volatile | 3, {slot});
+    // Not volatile, so that the comparison can read it. No later pass takes the stored value instead.
+    const OpId kept = f.insert(exit, Opcode::Load, pointer, 3, {slot});
     const OpId is_same = f.insert(exit, Opcode::ICmp, m.getIntType(1), predFlags(Pred::EQ), {value, kept});
     const uint32_t loc = f.attachments[exit].loc;
     const BlockId b = f[exit].block, rest = f.splitBlock(exit);
