@@ -1442,9 +1442,7 @@ std::optional<InstructionSelector::Bits128> InstructionSelector::vectorConstant(
   case Opcode::ConstNull:
     return Bits128{0, 0};
   case Opcode::ConstSplat: {
-    uint64_t bits = f->constBits(v);
-    for (unsigned n = 8 * elementSize(v); n < 64; n *= 2)
-      bits |= bits << n;
+    const uint64_t bits = splatBits(m, *f, v);
     return Bits128{bits, bits};
   }
   case Opcode::ConstOpaque: {

@@ -111,8 +111,6 @@ void AArch64InstructionSelector::rematerialize(const Rematerialized &x) {
     const std::optional<Bits128> bits = vectorConstant(x.v, x.part);
     return bits ? defineConstant(x.reg, *bits) : fail("vector constant");
   }
-  if (m.types[def.type].kind == TypeKind::Vector && def.opc != Opcode::ConstPoison)
-    return fail("vector constant");
   auto define = [&](uint64_t bits) {
     c == RegClass::FR32 || c == RegClass::FR64 ? defineFloat(x.reg, bits) : defineInt(x.reg, bits);
   };
@@ -136,6 +134,8 @@ void AArch64InstructionSelector::rematerialize(const Rematerialized &x) {
     return define(x.part ? 0 : f->constBits(x.v));
   case Opcode::ConstNull:
     return define(0);
+  case Opcode::ConstSplat:
+    return define(splatBits(m, *f, x.v) & lamvil::lowBits(typeOf(x.v).parts[x.part].bits));
   case Opcode::ConstSymbol:
     return define_symbol(def.extra, f->symbolOffset(x.v));
   default:

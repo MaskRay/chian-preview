@@ -115,4 +115,7 @@ private:
   OwnedVec<Signature> signatures;
   OwnedVec<uint32_t> library_symbols;
 };
+
+// The element of the ConstSplat `v`, repeated to 64 bits.
+uint64_t splatBits(const ModuleInfo &m, const Func &f, OpId v);
 } // namespace lamvil

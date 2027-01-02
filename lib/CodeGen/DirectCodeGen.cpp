@@ -163,6 +163,8 @@ void DirectCodeGen::constantInto(Reg r, OpId c, unsigned part) {
     return moveFPImm(r, f->constBits(c), typeOf(c).parts[0]);
   case Opcode::ConstNull:
     return isFP(r) ? moveFPImm(r, 0, f64) : moveImm(r, 0);
+  case Opcode::ConstSplat:
+    return isFP(r) ? moveFPImm(r, splatBits(m, *f, c), typeOf(c).parts[part]) : moveImm(r, splatBits(m, *f, c));
   case Opcode::ConstSymbol:
     return lea(r, address(c).mem);
   default:
@@ -471,11 +473,8 @@ DirectCodeGen::Addr DirectCodeGen::valueAddress(OpId v) {
   if (def.opc == Opcode::ConstNull) {
     clearMemory(a, type.size);
   } else if (def.opc == Opcode::ConstSplat && m.types[type.element].bits >= 8 && type.size % 8 == 0) {
-    uint64_t bits = f->constBits(v);
-    for (unsigned n = m.types[type.element].bits; n < 64; n *= 2)
-      bits |= bits << n;
     RegLock r = allocGP();
-    moveImm(r, bits);
+    moveImm(r, splatBits(m, *f, v));
     for (uint64_t offset = 0; offset != type.size; offset += 8)
       store(r, i64, a.at(offset));
   } else if (def.opc != Opcode::ConstPoison) {

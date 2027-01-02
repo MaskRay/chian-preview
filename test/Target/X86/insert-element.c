@@ -101,3 +101,32 @@ Bytes pair(char x, char y) { return (Bytes){0, 0, 0, 0, x, y}; }
 // CHECK-NEXT:  ret
 Ints only_first(int x) { return (Ints){x, 0, 0, 0}; }
 Longs only_loaded(long long *x) { return (Longs){*x, 0}; }
+
+// The variable stays in a register, also if a memset or smaller elements initialize it.
+// CHECK-LABEL: assigned:
+// CHECK:       xorps xmm0, xmm0
+// CHECK-NEXT:  pinsrw xmm0, edi, 3
+// CHECK-NEXT:  ret
+// CHECK-LABEL: filled:
+// CHECK:       movsd xmm0, qword ptr [rip
+// CHECK-NEXT:  ret
+// CHECK-LABEL: filled_four:
+// CHECK:       mov eax, 117901063
+// CHECK-NEXT:  ret
+Shorts assigned(short x) {
+  Shorts v = {};
+  v[3] = x;
+  return v;
+}
+typedef short Shorts4 __attribute__((vector_size(8)));
+Shorts4 filled(void) {
+  Shorts4 v;
+  __builtin_memset(&v, 1, sizeof v);
+  return v;
+}
+typedef char Bytes4 __attribute__((vector_size(4)));
+Bytes4 filled_four(void) {
+  Bytes4 v;
+  __builtin_memset(&v, 7, sizeof v);
+  return v;
+}

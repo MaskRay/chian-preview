@@ -94,4 +94,11 @@ uint32_t ABITable::librarySymbol(std::string_view name) {
   library_symbols.push(n);
   return n;
 }
+
+uint64_t splatBits(const ModuleInfo &m, const Func &f, OpId v) {
+  uint64_t bits = f.constBits(v);
+  for (unsigned n = m.types[m.types[f[v].type].element].bits; n < 64; n *= 2)
+    bits |= bits << n;
+  return bits;
+}
 } // namespace lamvil

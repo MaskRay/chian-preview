@@ -84,6 +84,8 @@ void X86InstructionSelector::rematerialize(const Rematerialized &x) {
     return define(x.part ? 0 : f->constBits(x.v));
   case Opcode::ConstNull:
     return define(0);
+  case Opcode::ConstSplat:
+    return define(splatBits(m, *f, x.v) & lamvil::lowBits(typeOf(x.v).parts[x.part].bits));
   case Opcode::ConstSymbol:
     return define_symbol(def.extra, f->symbolOffset(x.v));
   default:
