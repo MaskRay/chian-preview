@@ -376,7 +376,7 @@ struct FunctionInfo {
   StackProtector stack_protector = StackProtector::None;
   FramePointer frame_pointer = FramePointer::None;
   // The extensions it may use, as bits of X86Features.h. printLLVM() names them in target-features.
-  uint8_t x86_features = 0;
+  uint16_t x86_features = 0;
   // What the code generators cannot do for it or a function inlined into it.
   const char *unsupported = nullptr;
   // Index in ModuleInfo::subprograms, or ~0.

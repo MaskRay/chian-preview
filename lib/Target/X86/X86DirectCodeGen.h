@@ -91,6 +91,8 @@ private:
   void compileFunnelShift(OpId op, bool is_left, std::span<const OpId> args);
   void compileFPClass(OpId op, OpId v, unsigned mask);
   void compileX87Class(OpId op, OpId v, unsigned mask);
+  // Whether the function may use the extensions of `features`.
+  bool has(uint16_t features) const { return (info->x86_features & features) == features; }
   void compileRound(OpId op, Intrinsic kind, OpId v);
   void compileCopySign(OpId op, std::span<const OpId> args);
   void compileMinMaxNum(OpId op, bool is_min, std::span<const OpId> args);

@@ -300,8 +300,10 @@ struct PredefineOptions {
   bool target_os = true;
   // Clang compiles the files that lamvil refuses.
   bool has_fallback = true;
+  // -march=x86-64-v2 instead of -march=x86-64, which is K8. The features are in `cx16` and `x86_features`.
+  bool is_x86_64_v2 = false;
   // Bits of X86Features.h, from -msse3 and the like.
-  uint8_t x86_features = 0;
+  uint16_t x86_features = 0;
 };
 std::string predefinedMacros(const PredefineOptions &options);
 

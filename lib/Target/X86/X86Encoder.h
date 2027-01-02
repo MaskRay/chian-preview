@@ -90,10 +90,10 @@ inline CC invert(CC c) { return CC(uint8_t(c) ^ 1); }
 // numbers.
 struct VexFields {
   uint8_t prefix, map, byte;
-  bool is_evex, is_wide;
+  bool is_evex = false, is_wide = false;
   // The vectors have 16 << length bytes.
-  uint8_t length;
-  uint8_t reg, other = 0;
+  uint8_t length = 0;
+  uint8_t reg = 0, other = 0;
   // After EVEX, a displacement of 8 bits counts units of 1 << scale bytes.
   uint8_t scale = 0;
 };

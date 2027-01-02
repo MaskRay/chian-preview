@@ -331,6 +331,9 @@ static std::optional<Intrinsic> intrinsicOf(Builtin id, bool has_errno) {
   case Builtin::round:
   case Builtin::roundf:
     return Intrinsic::Round;
+  case Builtin::roundeven:
+  case Builtin::roundevenf:
+    return Intrinsic::RoundEven;
   case Builtin::fmin:
   case Builtin::fminf:
     return Intrinsic::MinNum;

@@ -381,6 +381,8 @@ static bool mergesIntoRegister(MOpcode opc) {
   case MOpcode::SQRTSDr:
   case MOpcode::SQRTSSm:
   case MOpcode::SQRTSDm:
+  case MOpcode::ROUNDSSri:
+  case MOpcode::ROUNDSDri:
     return true;
   default:
     return false;

@@ -955,8 +955,13 @@ void X86DirectCodeGen::compilePopCount(OpId op, OpId v) {
   PartTy ty = scalarTy(op);
   if (failed())
     return;
+  RegLock x = useExt(v, ty, /*is_signed=*/false, hint(op));
+  if (has(x86_popcnt)) {
+    e.inst(x86::POPCNT, 8, x, x);
+    return define(op, std::move(x), true);
+  }
   // Add up neighboring fields of 1, 2 and 4 bits, then all bytes.
-  RegLock x = useExt(v, ty, /*is_signed=*/false, hint(op)), t = allocGP(), mask = allocGP();
+  RegLock t = allocGP(), mask = allocGP();
   auto shifted = [&](unsigned n) {
     move(t, x);
     shiftImm(x86::SHRi, 8, t, n);
@@ -1420,6 +1425,14 @@ void X86DirectCodeGen::compileScalarSelect(OpId op) {
 
 void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span<const OpId> args) {
   // The others of the library are calls.
+  if (const int mode = roundingMode(call.kind);
+      mode >= 0 && has(x86_sse41) && !isX87(op) && (*f)[args[0]].opc != Opcode::ConstFP) {
+    RegLock r = alloc(true, hint(op));
+    // Not from memory: an address relative to the instruction would have to know of the immediate.
+    e.inst(scalarTy(op).size == 8 ? x86::ROUNDSD : x86::ROUNDSS, 4, r, use(args[0]));
+    e.imm(mode, 1);
+    return define(op, std::move(r));
+  }
   if (call.kind == Intrinsic::Floor || call.kind == Intrinsic::Ceil || call.kind == Intrinsic::FTrunc)
     return compileRound(op, call.kind, args[0]);
   if (call.kind == Intrinsic::Sqrt) {

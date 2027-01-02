@@ -707,7 +707,7 @@ OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args
 //===----------------------------------------------------------------------===//
 
 // The extensions of x86-64 that the instruction of the builtin `id` is from.
-static uint8_t requiredFeatures(Builtin id) {
+static uint16_t requiredFeatures(Builtin id) {
   switch (id) {
   case Builtin::__builtin_ia32_addsubpd:
   case Builtin::__builtin_ia32_addsubps:

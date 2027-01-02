@@ -166,6 +166,8 @@ private:
   void selectPopCount(OpId op, OpId v);
   void selectFunnelShift(OpId op, bool is_left, std::span<const OpId> args);
   void selectFPClass(OpId op, OpId v, unsigned mask);
+  // Whether the function may use the extensions of `features`.
+  bool has(uint16_t features) const { return (info->x86_features & features) == features; }
   void selectRound(OpId op, Intrinsic kind, OpId v);
   void selectThreadLocalAddress(OpId op, OpId v);
   void selectVaStart(OpId list);

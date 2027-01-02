@@ -84,8 +84,8 @@ static const X86Extension *x86Option(std::string_view arg, bool &is_off) {
     return nullptr;
   is_off = arg.starts_with("-mno-");
   const std::string_view name = arg.substr(is_off ? 5 : 2);
-  // Without SSE4 is without SSE4.1; SSE4.2 is off anyway.
-  return findX86Extension(is_off && name == "sse4" ? "sse4.1" : name);
+  // -msse4 is -msse4.2, and -mno-sse4 is -mno-sse4.1.
+  return findX86Extension(name != "sse4" ? name : is_off ? "sse4.1" : "sse4.2");
 }
 
 // Changes nothing that the front end does.
@@ -135,6 +135,7 @@ static bool isIgnored(std::string_view arg) {
       "-w",
       "-m64",
       "-march=x86-64",
+      "-march=x86-64-v2",
       "-pipe",
       "-fPIC",
       "-fpic",
@@ -321,8 +322,8 @@ static bool isIgnored(std::string_view arg) {
       "whole-program ";
   // -mno-NAME for extensions that the code of lamvil never needs.
   static constexpr std::string_view extensions = " adx avx avx2 avx512f bmi bmi2 f16c fma fma4 fsgsbase lzcnt "
-                                                 "movbe popcnt prfchw rdrnd rdseed sahf "
-                                                 "shstk sse4.2 sse4a tbm xop xsave ";
+                                                 "movbe prfchw rdrnd rdseed sahf "
+                                                 "shstk sse4a tbm xop xsave ";
   auto is_in = [](std::string_view name, std::string_view list) {
     return name.find(' ') == name.npos && list.find(" " + std::string(name) + " ") != list.npos;
   };
@@ -473,6 +474,14 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     preprocessor.command_line += "#define " + std::string(d.substr(0, equal)) + " " +
                                  (equal == d.npos ? "1" : std::string(d.substr(equal + 1))) + "\n";
   };
+  // The last -march= is the base of -mNAME and -mno-NAME, also of those in front of it.
+  const auto march = std::find_if(args.rbegin(), args.rend(), [](const auto &a) { return a.starts_with("-march="); });
+  if (march != args.rend() && *march == "-march=x86-64-v2") {
+    predefine.is_x86_64_v2 = predefine.cx16 = true;
+    predefine.x86_features = x86_sse42 | x86_with_sse42;
+  }
+  // The bits of -mno-NAME.
+  uint16_t x86_off = 0;
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg = args[i];
     if (!arg.starts_with('-') || arg == "-") {
@@ -636,9 +645,11 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                                                       : 3;
       if (arg.ends_with("shstk"))
         predefine.shstk = arg == "-mshstk";
-      if (bool is_off; const X86Extension *e = x86Option(arg, is_off))
+      if (bool is_off; const X86Extension *e = x86Option(arg, is_off)) {
         predefine.x86_features =
             is_off ? withoutX86Feature(predefine.x86_features, e->bits) : predefine.x86_features | e->bits;
+        x86_off = is_off ? x86_off | e->bits : x86_off & ~e->bits;
+      }
       if (arg.ends_with("direct-access-external-data") && !target.isMacOS())
         lowering.accesses_directly = arg == "-fdirect-access-external-data";
       if (arg.starts_with("-ffp-contract="))
@@ -803,6 +814,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     skip("-fcf-protection");
   if (target.isAArch64() && predefine.cx16)
     skip("-mcx16");
+  if ((predefine.x86_features & x86_sse42) == x86_sse42)
+    predefine.x86_features |= x86_with_sse42 & ~x86_off;
   if (target.isAArch64() && predefine.x86_features)
     skip("-msse3");
   lowering.x86_features = predefine.x86_features;

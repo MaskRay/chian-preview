@@ -726,6 +726,7 @@ std::string predefinedMacros(const PredefineOptions &o) {
         const bool is_absent = (!o.target_os && macro.starts_with("TARGET_")) ||
                                (o.no_sse && (macro.starts_with("__SSE") || macro.starts_with("__FLT16_"))) ||
                                (o.no_mmx && macro == "__MMX__ 1") ||
+                               (o.is_x86_64_v2 && macro.find("k8") != macro.npos) ||
                                (o.is_kernel_model && macro == "__code_model_small__ 1") ||
                                (!o.unwind_tables && macro == "__GCC_HAVE_DWARF2_CFI_ASM 1");
         if (!is_absent)
@@ -767,6 +768,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
   }
   if (o.is_kernel_model)
     define("__code_model_kernel__ 1");
+  if (o.is_x86_64_v2)
+    define("__LAHF_SAHF__ 1");
   if (o.cx16)
     define("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1");
   for (const X86Extension &e : x86_extensions)

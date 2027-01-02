@@ -1564,11 +1564,16 @@ void X86InstructionSelector::selectPopCount(OpId op, OpId v) {
   PartTy ty = scalarTy(op);
   if (failed())
     return;
-  // Add up neighboring fields of 1, 2 and 4 bits, then all bytes.
   bool is64 = ty.is64();
   RegClass c = is64 ? RegClass::GR64 : RegClass::GR32;
   unsigned size = is64 ? 8 : 4;
+  if (has(x86_popcnt)) {
+    const bool is_mem = ty.hasExactSize() && ty.size == size && foldsLoad(v);
+    return emit(at(MOpcode::POPCNT32rr, 2 * is_mem + is64),
+                {definition(result(op)), is_mem ? mem(loadMem(v)) : use(extend(v, false, 8 * size))});
+  }
   MReg x = extend(v, false, 8 * size);
+  // Add up neighboring fields of 1, 2 and 4 bits, then all bytes.
   auto shifted = [&](MReg r, unsigned n) { return make(c, at(MOpcode::SHR32ri, is64), {use(r), imm(n)}); };
   auto masked = [&](MReg r, uint64_t mask) {
     if (!is64)
@@ -1826,6 +1831,11 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     const MReg v = fromVector(reg(args[0]), from);
     emit(at(opc, m.types[type].bits == 64 ? 4 : 0), {definition(result(op)), use(v)});
   };
+  if (const int mode = roundingMode(call.kind);
+      mode >= 0 && has(x86_sse41) && m.types[type].bits <= 64 && (*f)[args[0]].opc != Opcode::ConstFP) {
+    const bool is64 = scalarTy(op).size == 8;
+    return emit(at(MOpcode::ROUNDSSri, is64), {definition(result(op)), use(reg(args[0])), imm(mode)});
+  }
   if (call.kind == Intrinsic::Floor || call.kind == Intrinsic::Ceil || call.kind == Intrinsic::FTrunc)
     return selectRound(op, call.kind, args[0]);
   switch (call.kind) {

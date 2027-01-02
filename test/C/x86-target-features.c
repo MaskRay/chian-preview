@@ -12,6 +12,11 @@
 // RUN: lamvil -msse4.1 -mno-ssse3 -mssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSSE3
 // RUN: lamvil -msse4.1 -mno-sse3 -mssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSSE3
 // RUN: lamvil -mcrc32 -mpclmul -maes -msha -mno-ssse3 -dM -E -xc %s | FileCheck %s --check-prefix=CRC
+// RUN: lamvil -march=x86-64-v2 -dM -E -xc %s | FileCheck %s --check-prefixes=V2,SSE42,POPCNT --implicit-check-not=__k8
+// The base is that of the last -march=, and the options change it from anywhere.
+// RUN: lamvil -mno-popcnt -march=x86-64 -march=x86-64-v2 -msse4.2 -dM -E -xc %s | FileCheck %s --check-prefixes=V2,SSE42 --implicit-check-not=__POPCNT__
+// RUN: lamvil -msse4 -dM -E -xc %s | FileCheck %s --check-prefixes=SSE42,POPCNT --implicit-check-not=__LAHF_SAHF__
+// RUN: lamvil -march=x86-64-v2 -mno-sse4.2 -dM -E -xc %s | FileCheck %s --check-prefixes=V2,CRC32,POPCNT --implicit-check-not=__SSE4_2__
 #include <tmmintrin.h>
 
 // SSSE3-DAG: #define __SSE3__ 1
@@ -28,6 +33,13 @@
 // CRC-DAG: #define __PCLMUL__ 1
 // CRC-DAG: #define __AES__ 1
 // CRC-DAG: #define __SHA__ 1
+// V2-DAG: #define __LAHF_SAHF__ 1
+// V2-DAG: #define __GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1
+// V2-DAG: #define __SSE4_1__ 1
+// SSE42-DAG: #define __SSE4_2__ 1
+// SSE42-DAG: #define __CRC32__ 1
+// CRC32-DAG: #define __CRC32__ 1
+// POPCNT-DAG: #define __POPCNT__ 1
 
 #define SSSE3 __attribute__((target("ssse3")))
 static SSSE3 __m128i shuffle(__m128i a, __m128i b) { return _mm_shuffle_epi8(a, b); }
@@ -67,7 +79,7 @@ void guarded(int has, int n, __m128i *out, __m128i a, __m128i b) {
 // sse4.2 includes CRC32.
 // CHECK-LABEL: checksum:
 // CHECK: crc32
-// LLVM: define {{.*}}@checksum({{.*}}) uwtable "target-features"="+sse3,+ssse3,+sse4.1,+crc32"
+// LLVM: define {{.*}}@checksum({{.*}}) uwtable "target-features"="+sse3,+ssse3,+sse4.1,+crc32,+popcnt,+sse4.2"
 __attribute__((target("sse4.2"))) unsigned checksum(unsigned c, unsigned x) { return __builtin_ia32_crc32si(c, x); }
 
 #ifdef CALL
