@@ -1424,6 +1424,7 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
     return num_steps < max_steps || fail(n.loc, "the evaluation has too many steps");
   }
   case Builtin::object_size:
+  case Builtin::dynamic_object_size:
     return objectSize(n, out);
   case Builtin::prefetch:
     out = {};

@@ -759,13 +759,15 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::MulWithOverflow:
     return overflowBuiltin(n, args);
 
-  case Builtin::object_size: {
+  case Builtin::object_size:
+  case Builtin::dynamic_object_size: {
     const bool is_least = body[args[1]].int_value & 2;
     if (!l.options.opt_level)
       return longInteger(is_least ? 0 : -1);
     m.has_object_sizes = true;
     return intrinsic(Intrinsic::ObjectSize, l.i64,
-                     {arg(0), integer(l.i1, is_least), integer(l.i1, 1), integer(l.i1, 0)});
+                     {arg(0), integer(l.i1, is_least), integer(l.i1, 1),
+                      integer(l.i1, Builtin(n.extra) == Builtin::dynamic_object_size)});
   }
   case Builtin::__memcpy_chk:
   case Builtin::__memmove_chk:

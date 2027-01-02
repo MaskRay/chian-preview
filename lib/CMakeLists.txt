@@ -122,6 +122,7 @@ add_library(lamvil-passes STATIC
   Passes/StrengthReduction.cpp
   Passes/Inliner.cpp
   Passes/InstCombine.cpp
+  Passes/ObjectSize.cpp
   Passes/OwnFolds.cpp
   Passes/JumpThreading.cpp
   Passes/LICM.cpp

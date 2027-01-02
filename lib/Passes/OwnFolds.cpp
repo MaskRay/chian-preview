@@ -1,5 +1,5 @@
 //===- OwnFolds.cpp - What miniopt's InstCombine and Simplify do not have -===//
-#include "Passes/Passes.h"
+#include "Passes/OwnPasses.h"
 #include "Passes/Simplify.h"
 #include <bit>
 #include <cmath>
@@ -61,31 +61,59 @@ static uint64_t rest(uint64_t size, int64_t offset) {
   return offset < 0 || uint64_t(offset) > size ? 0 : size - offset;
 }
 
+bool hasObjectSize(const ModuleInfo &m, uint32_t symbol, bool is_least) {
+  // The definition that the linker takes can be larger, if it is not this one.
+  const SymbolInfo &s = m.symbols[symbol];
+  const bool is_exact = s.linkage == Linkage::External || s.linkage >= Linkage::Internal;
+  return s.is_object && s.function == ~0u && s.linkage != Linkage::UndefinedWeak && (is_exact || is_least);
+}
+
+std::optional<Allocation> allocationOf(const Func &f, const ModuleInfo &m, OpId call) {
+  const Op &callee = f[f.operands(call).back()];
+  if (callee.opc != Opcode::ConstSymbol)
+    return std::nullopt;
+  // The operands, + 1.
+  const SymbolInfo &symbol = m.symbols[callee.extra];
+  uint32_t size_at = symbol.alloc_size, count_at = symbol.alloc_count;
+  static constexpr struct {
+    std::string_view name;
+    uint8_t size, count;
+  } allocators[] = {{"malloc", 0, 0},        {"calloc", 0, 1}, {"realloc", 1, 1}, {"reallocarray", 1, 2},
+                    {"aligned_alloc", 1, 1}, {"_Znwm", 0, 0},  {"_Znam", 0, 0}};
+  if (!size_at) {
+    std::string_view name = symbol.name;
+    name.remove_prefix(m.target.isMacOS() && name.starts_with('_'));
+    const auto a = std::ranges::find(allocators, name, &std::remove_cvref_t<decltype(allocators[0])>::name);
+    if (a == std::end(allocators) || symbol.function != ~0u)
+      return std::nullopt;
+    size_at = a->size + 1, count_at = a->count != a->size ? a->count + 1 : 0;
+  }
+  // The callee is the last operand.
+  if (f[call].numOperands() <= std::max(size_at, count_at))
+    return std::nullopt;
+  return Allocation{f.operand(call, size_at - 1), count_at ? f.operand(call, count_at - 1) : OpId::None};
+}
+
 // The size of the memory from `offset` behind `ptr` on, to the end of the object. The least or largest possible one.
 static std::optional<uint64_t> objectSize(const Func &f, const ModuleInfo &m, OpId ptr, int64_t offset, bool is_least,
                                           unsigned depth) {
   const Op &def = f[ptr];
-  auto constant = [&](uint32_t i) -> std::optional<uint64_t> {
-    const OpId v = f.operand(ptr, i);
+  auto constant = [&](OpId v) -> std::optional<uint64_t> {
     return f[v].opc == Opcode::ConstInt ? std::optional(f.constBits(v)) : std::nullopt;
   };
   if (!depth)
     return std::nullopt;
   switch (def.opc) {
   case Opcode::Alloca: {
-    const std::optional<uint64_t> count = def.numOperands() ? constant(0) : 1;
+    const std::optional<uint64_t> count = def.numOperands() ? constant(f.operand(ptr, 0)) : 1;
     return count ? std::optional(rest(*count * m.types[TypeId(def.extra)].size, offset)) : std::nullopt;
   }
-  case Opcode::ConstSymbol: {
-    // The definition that the linker takes can be larger, if it is not this one.
-    const SymbolInfo &s = m.symbols[def.extra];
-    const bool is_exact = s.linkage == Linkage::External || s.linkage >= Linkage::Internal;
-    if (!s.is_object || s.function != ~0u || s.linkage == Linkage::UndefinedWeak || !(is_exact || is_least))
+  case Opcode::ConstSymbol:
+    if (!hasObjectSize(m, def.extra, is_least))
       return std::nullopt;
-    return rest(s.size, f.symbolOffset(ptr) + offset);
-  }
+    return rest(m.symbols[def.extra].size, f.symbolOffset(ptr) + offset);
   case Opcode::GEP:
-    if (const auto index = constant(1))
+    if (const auto index = constant(f.operand(ptr, 1)))
       return objectSize(f, m, f.operand(ptr, 0), offset + int64_t(*index) * def.extra, is_least, depth - 1);
     return std::nullopt;
   case Opcode::Select:
@@ -101,29 +129,10 @@ static std::optional<uint64_t> objectSize(const Func &f, const ModuleInfo &m, Op
   }
   case Opcode::Call:
   case Opcode::Invoke: {
-    const Op &callee = f[f.operands(ptr).back()];
-    if (callee.opc != Opcode::ConstSymbol)
+    const std::optional<Allocation> a = allocationOf(f, m, ptr);
+    if (!a)
       return std::nullopt;
-    // The operands with a size and a count.
-    const SymbolInfo &symbol = m.symbols[callee.extra];
-    uint32_t size_at = symbol.alloc_size, count_at = symbol.alloc_count;
-    static constexpr struct {
-      std::string_view name;
-      uint8_t size, count;
-    } allocators[] = {{"malloc", 0, 0},        {"calloc", 0, 1}, {"realloc", 1, 1}, {"reallocarray", 1, 2},
-                      {"aligned_alloc", 1, 1}, {"_Znwm", 0, 0},  {"_Znam", 0, 0}};
-    if (!size_at) {
-      std::string_view name = symbol.name;
-      name.remove_prefix(m.target.isMacOS() && name.starts_with('_'));
-      const auto a = std::ranges::find(allocators, name, &std::remove_cvref_t<decltype(allocators[0])>::name);
-      if (a == std::end(allocators) || symbol.function != ~0u)
-        return std::nullopt;
-      size_at = a->size + 1, count_at = a->count != a->size ? a->count + 1 : 0;
-    }
-    // The callee is the last operand.
-    if (def.numOperands() <= std::max(size_at, count_at))
-      return std::nullopt;
-    const std::optional<uint64_t> size = constant(size_at - 1), count = count_at ? constant(count_at - 1) : 1;
+    const std::optional<uint64_t> size = constant(a->size), count = a->count != OpId::None ? constant(a->count) : 1;
     uint64_t product;
     if (!size || !count || __builtin_mul_overflow(*size, *count, &product) || int64_t(product) < 0)
       return std::nullopt;

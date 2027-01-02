@@ -8,6 +8,21 @@ namespace lamvil {
 // were any. With `keeps_arguments`, not those behind an argument, which can be known once the function is inlined.
 bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments);
 
+// Inserts code that computes the size that `query`, a call of Intrinsic::ObjectSize, asks for, and returns it; None
+// and no code if the size cannot be known at run time either.
+OpId emitObjectSize(Func &f, const ModuleInfo &m, OpId query);
+
+// The operands of a call with the size of the object that it returns, and with the count of elements of that size, or
+// None.
+struct Allocation {
+  OpId size, count;
+};
+// From alloc_size of the callee, or from its name.
+std::optional<Allocation> allocationOf(const Func &f, const ModuleInfo &m, OpId call);
+
+// Whether the size of `symbol` is that of the object at it, or with `is_least` at most it.
+bool hasObjectSize(const ModuleInfo &m, uint32_t symbol, bool is_least);
+
 // Sets the elements of the functions that no live function or variable refers to, and returns the symbols of such
 // variables. CallGraph::findDead() keeps each function that some initializer refers to.
 OwnedVec<uint32_t> findDeadGlobals(const ModuleInfo &m, std::span<const Func> funcs, OwnedVec<bool> &is_dead);

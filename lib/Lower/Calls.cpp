@@ -354,7 +354,8 @@ size_t FunctionLowering::passArguments(std::span<const NodeId> source, size_t nu
   for (NodeId a : source) {
     first_values.push_back(out.values.size());
     // For pass_object_size: the size of the object that an earlier argument points to.
-    if (body[a].is(NodeKind::BuiltinCall) && Builtin(body[a].extra) == Builtin::object_size)
+    if (body[a].is(NodeKind::BuiltinCall) && (Builtin(body[a].extra) == Builtin::object_size ||
+                                              Builtin(body[a].extra) == Builtin::dynamic_object_size))
       if (const NodeId pointer = body.list(body[a])[0]; body[pointer].is(NodeKind::Opaque))
         if (const auto i = std::ranges::find(source, body[pointer].a); i != source.end())
           opaque_values.push_back({pointer, {out.values[first_values[i - source.begin()]], OpId::None}});

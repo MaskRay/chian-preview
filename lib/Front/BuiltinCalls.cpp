@@ -351,7 +351,7 @@ static bool sizeMode(Unit &u, const Fn &f, const ParamTree &p, unsigned &mode) {
   return true;
 }
 
-NodeId Builtins::passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, SourceLoc loc) {
+NodeId Builtins::passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, bool is_dynamic, SourceLoc loc) {
   const QualType type = u.types.get(TypeKind::ULong);
   if (Variable *v = sizeParameter(cx, pointer, mode))
     return u.nodes.rvalue(cx, u.nodes.reference(cx, v, loc));
@@ -362,7 +362,7 @@ NodeId Builtins::passedObjectSize(const Cx &cx, NodeId pointer, unsigned mode, S
   const NodeId value = u.nodes.opaque(cx, cx.typeOf(pointer), loc);
   cx.node(value).a = pointer;
   const NodeId args[] = {value, u.nodes.constant(cx, mode, u.types.intType(), loc)};
-  return builtinNode(cx, Builtin::object_size, type, args, loc);
+  return builtinNode(cx, is_dynamic ? Builtin::dynamic_object_size : Builtin::object_size, type, args, loc);
 }
 
 bool Builtins::addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &args, size_t begin, SourceLoc loc) {
@@ -375,7 +375,8 @@ bool Builtins::addObjectSizes(const Cx &cx, const Fn &f, SmallVector<NodeId> &ar
     if (!sizeMode(u, f, *size->sized, mode))
       return false;
     const size_t i = std::ranges::find(params, size->sized) - params.begin();
-    args.push_back(passedObjectSize(cx, args[begin + i], mode, loc));
+    const bool is_dynamic = plainAttribute(sizeAttribute(*size->sized)->name->name) == "pass_dynamic_object_size";
+    args.push_back(passedObjectSize(cx, args[begin + i], mode, is_dynamic, loc));
   }
   return true;
 }
@@ -1010,7 +1011,7 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
         return u.nodes.constant(cx, *size, result, loc);
       // Passes may find it after inlining, but not of which member it is the least size.
       if ((mode & 3) != 3 && isPure(cx.body(), args[0]))
-        return builtinNode(cx, Builtin::object_size, result, args, loc);
+        return builtinNode(cx, id, result, args, loc);
       return u.nodes.constant(cx, mode & 2 ? 0 : ~Int(0), result, loc);
     }
     case Builtin::creal:

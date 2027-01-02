@@ -189,6 +189,9 @@ bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments) {
       object = f.operand(object, 0);
     if (v == OpId::None && keeps_arguments && f[object].opc == Opcode::Arg)
       continue;
+    // __builtin_dynamic_object_size
+    if (v == OpId::None && f.constBits(f.operand(op, 3)))
+      v = emitObjectSize(f, m, op);
     if (v == OpId::None)
       v = f.getConst(Opcode::ConstInt, f[op].type, f.constBits(f.operand(op, 1)) ? 0 : ~0ull);
     replaceByConstant(f, m, op, v);
