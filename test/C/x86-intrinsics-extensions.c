@@ -3,11 +3,12 @@
 // RUN: clang -w %s -o %t.ref && %t.ref > %t.expected
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && %t.O0 | diff %t.expected -
 // RUN: lamvil -w -fno-clang -verify -O2 %s -o %t.O2 && %t.O2 | diff %t.expected -
-// RUN: lamvil -w -fno-clang -verify -O2 -mssse3 -mcrc32 %s -o %t.m && %t.m | diff %t.expected -
+// RUN: lamvil -w -fno-clang -verify -O2 -mssse3 -mcrc32 -mpclmul %s -o %t.m && %t.m | diff %t.expected -
 #include <nmmintrin.h>
 #include <pmmintrin.h>
 #include <stdio.h>
 #include <tmmintrin.h>
+#include <wmmintrin.h>
 
 #define SSSE3 __attribute__((target("ssse3")))
 
@@ -66,6 +67,13 @@ static __attribute__((target("crc32"), noinline)) void checksums(const unsigned 
   SHOW(_mm_crc32_u8(a, ((const unsigned char *)p)[1])); SHOW(_mm_crc32_u16(b, ((const unsigned short *)p)[1]));
 }
 
+// Each half of each operand, with the second one in a register and in memory.
+static __attribute__((target("pclmul"), noinline)) void products(__m128i a, const __m128i *b) {
+  SHOW(_mm_clmulepi64_si128(a, *b, 0x00)); SHOW(_mm_clmulepi64_si128(a, *b, 0x01));
+  SHOW(_mm_clmulepi64_si128(a, *b, 0x10)); SHOW(_mm_clmulepi64_si128(*b, a, 0x11));
+  SHOW(_mm_clmulepi64_si128(a, a, 0xff)); SHOW(_mm_clmulepi64_si128(a, *b, -1));
+}
+
 // Values at the limits of saturation, then random ones.
 static unsigned long long next(void) {
   static const unsigned long long limits[] = {0x8000800080008000ull, 0x7fff7fff7fff7fffull, 0xffffffffffffffffull,
@@ -86,6 +94,7 @@ int main(void) {
     b = _mm_set_epi64x(next(), next());
     integers(a, b);
     folded(&a, &b, f, d);
+    products(a, &b);
   }
   floats(f[0], f[1], d[0], d[1], bytes);
   static unsigned long long words[16];

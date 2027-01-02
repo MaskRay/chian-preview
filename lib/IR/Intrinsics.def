@@ -118,6 +118,7 @@ X86_REGISTERS(PSRAD, x86_sse2_psra_d)
 // With an immediate as the third operand; `Inst` is the row of X86Insts.def and `Opcode` the MOpcode.
 X86_IMMEDIATE(CmpSS, x86_sse_cmp_ss, CMPSS, CMPSSrri_Int)
 X86_IMMEDIATE(CmpSD, x86_sse2_cmp_sd, CMPSD, CMPSDrri_Int)
+X86_IMMEDIATE(PCLMULQDQ, x86_pclmulqdq, PCLMULQDQ, PCLMULQDQrri)
 // On general registers: the first operand is also the result, and `Opcode` is the MOpcode. CRC32 of the second
 // operand, of 1, 2, 4 or 8 bytes, into the first.
 X86_SCALAR(CRC32B, x86_sse42_crc32_32_8, CRC32r32r8)

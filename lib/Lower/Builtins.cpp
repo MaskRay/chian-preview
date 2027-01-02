@@ -737,6 +737,8 @@ static uint8_t requiredFeatures(Builtin id) {
   case Builtin::__builtin_ia32_crc32si:
   case Builtin::__builtin_ia32_crc32di:
     return x86_crc32;
+  case Builtin::__builtin_ia32_pclmulqdq128:
+    return x86_pclmul;
   default:
     return 0;
   }
@@ -1233,6 +1235,9 @@ OpId FunctionLowering::builtin(const Node &n) {
     return vectorInstruction(Intrinsic::PSIGNW, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psignd128:
     return vectorInstruction(Intrinsic::PSIGND, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_pclmulqdq128:
+    return vectorInstruction(Intrinsic::PCLMULQDQ,
+                             {wholeVector(0), wholeVector(1), integer(l.i8, body[args[2]].int_value & 0xff)});
   case Builtin::__builtin_ia32_crc32qi:
     return x86Instruction(Intrinsic::CRC32B, l.i32, {arg(0), arg(1)});
   case Builtin::__builtin_ia32_crc32hi:

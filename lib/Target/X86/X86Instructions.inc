@@ -1441,6 +1441,7 @@ constexpr OperationName operations[] = {
     {"PSIGNDrm", MOpcode::PSIGNDrm, Trait::MayLoad | Trait::Extension, ControlFlow::None, {specs + 630, 5}, {fields + 0, 1}, MOpcode::NONE, {Encoding::SrcMem, 0x66, 2, 0x0a, 0, 0, 0, 0}},
     {"CMPSSrri_Int", MOpcode::CMPSSrri_Int, 0, ControlFlow::None, {specs + 635, 4}, {fields + 1, 1}, MOpcode::NONE, {Encoding::SrcReg, 0xf3, 1, 0xc2, 0, 0, 0, 1}},
     {"CMPSDrri_Int", MOpcode::CMPSDrri_Int, 0, ControlFlow::None, {specs + 635, 4}, {fields + 1, 1}, MOpcode::NONE, {Encoding::SrcReg, 0xf2, 1, 0xc2, 0, 0, 0, 1}},
+    {"PCLMULQDQrri", MOpcode::PCLMULQDQrri, Trait::Extension, ControlFlow::None, {specs + 635, 4}, {fields + 1, 1}, MOpcode::NONE, {Encoding::SrcReg, 0x66, 3, 0x44, 0, 0, 0, 1}},
     {"CRC32r32r8", MOpcode::CRC32r32r8, Trait::Extension, ControlFlow::None, {specs + 639, 3}, {}, MOpcode::NONE, {Encoding::SrcReg, 0xf2, 2, 0xf0, 0, 0, 0, 0}},
     {"CRC32r32r16", MOpcode::CRC32r32r16, Trait::Extension, ControlFlow::None, {specs + 642, 3}, {}, MOpcode::NONE, {Encoding::SrcReg, 0xf2, 2, 0xf1, 0, 0, 0, 0, 1}},
     {"CRC32r32r32", MOpcode::CRC32r32r32, Trait::Extension, ControlFlow::None, {specs + 8, 3}, {}, MOpcode::NONE, {Encoding::SrcReg, 0xf2, 2, 0xf1, 0, 0, 0, 0}},

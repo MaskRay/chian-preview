@@ -204,7 +204,7 @@ def encoding(name):
             data16 = ', 1'
         else:
             prefix = 0x66
-    op_map = {'OB': 0, 'TB': 1, 'T8': 2}[field(r, 'OpMap')]
+    op_map = {'OB': 0, 'TB': 1, 'T8': 2, 'TA': 3}[field(r, 'OpMap')]
     return (f'{{Encoding::{form}, 0x{prefix:02x}, {op_map}, 0x{bits(r, "Opcode"):02x}, {ext}, '
             f'{r["hasREX_W"] and 1 or 0}, {r["hasLockPrefix"] and 1 or 0}, {imm}{data16}}}')
 

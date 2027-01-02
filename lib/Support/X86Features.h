@@ -5,7 +5,7 @@
 namespace lamvil {
 // The extensions of x86-64 beyond SSE2 whose builtins are supported, as bits. A set has the bits of all that its
 // members imply.
-constexpr uint8_t x86_sse3 = 1, x86_ssse3 = 2 | x86_sse3, x86_crc32 = 4;
+constexpr uint8_t x86_sse3 = 1, x86_ssse3 = 2 | x86_sse3, x86_crc32 = 4, x86_pclmul = 8;
 
 // The extensions that `name` of -mNAME or of the attribute target turns on; 0 for any other.
 constexpr uint8_t x86FeaturesOf(std::string_view name) {
@@ -18,6 +18,8 @@ constexpr uint8_t x86FeaturesOf(std::string_view name) {
     return x86_ssse3 | x86_crc32;
   if (name == "crc32")
     return x86_crc32;
+  if (name == "pclmul")
+    return x86_pclmul;
   return 0;
 }
 } // namespace lamvil

@@ -338,7 +338,8 @@ struct Place {
 } // namespace
 
 namespace {
-// An argument of a builtin that becomes the immediate of an instruction of x86, and the largest value it can have.
+// An argument of a builtin that becomes the immediate of an instruction of x86, and the largest value it can have, or
+// 0 for any value.
 struct Immediate {
   uint8_t argument, max;
 };
@@ -376,6 +377,8 @@ static std::optional<Immediate> immediateOf(Builtin id) {
     return Immediate{2, 255};
   case Builtin::__builtin_ia32_shufpd:
     return Immediate{2, 3};
+  case Builtin::__builtin_ia32_pclmulqdq128:
+    return Immediate{2, 0};
   default:
     return std::nullopt;
   }
@@ -1175,7 +1178,7 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       __int128 value;
       if (!u.constants.foldedInteger(cx, a, value))
         return cx.fail(loc, "argument to '" + std::string(name) + "' must be a constant integer");
-      if (value < 0 || value > immediate->max)
+      if (immediate->max && (value < 0 || value > immediate->max))
         return cx.fail(loc, "argument value " + std::to_string(int64_t(value)) + " is outside the valid range [0, " +
                                 std::to_string(immediate->max) + "]");
       a = u.nodes.constant(cx, value, cx.typeOf(a), loc);
