@@ -627,3 +627,22 @@ constexpr int cube[2][2][2] = {[0] = {{1}}, [1][0][1] = 5};
 static_assert(cube[0][0][0] == 1 && cube[1][0][1] == 5);
 struct Callback { int (*call)(int); } callbacks[] = {[] [[noreturn]] (int) -> int { throw 1; }, {[](int x) { return x; }}};
 } // namespace array_designators
+
+// [over.ics.rank]/3.1: fewer elements are better in arrays of the same element type, which int and const int are not.
+namespace array_parameters {
+char fewer(int (&&)[3]);
+char (&fewer(int (&&)[1]))[2];
+static_assert(sizeof(fewer({1})) == 2);
+char no_template(int (&&)[3]);
+template <class T, unsigned long N> char (&no_template(const T (&)[N]))[2];
+static_assert(sizeof(no_template({1})) == 1 && sizeof(no_template({1, 2, 3, 4})) == 2);
+// clang ignores the const and takes the second function of each pair.
+#ifdef __lamvil__
+char rvalue(int (&&)[3]);
+char (&rvalue(const int (&)[1]))[2];
+static_assert(sizeof(rvalue({1})) == 1);
+int neither(int (&&)[3]);
+int neither(const int (&&)[1]);
+int i = neither({1}); // expected-error {{ambiguous}}
+#endif
+} // namespace array_parameters

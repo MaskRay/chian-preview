@@ -911,6 +911,9 @@ Conversion Overloading::listConversion(const Cx &cx, NodeId list, QualType to) {
     if (c)
       c.standard.is_reference = true, c.standard.is_rvalue_reference = !to->isLValueReference(),
       c.standard.binds_rvalue = true, c.standard.to = target;
+    // [over.ics.rank]/3.1 compares arrays of the same element type: not int with const int.
+    if (c.array)
+      c.array = target;
     return c;
   }
   if (!to->isArray() && !(to->isRecord() && u.decls.complete(as<Class>(*to->record)) && to->record->is_aggregate) &&
