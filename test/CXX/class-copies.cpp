@@ -54,4 +54,11 @@ int scalar(T x) { return x; }
 U object(T x) { return x; }
 void run() { printf("%d %d\n", scalar(T()), object(T()).i); }
 }
-int main() { n0::run(); n1::run(); n2::run(); n3::run(); n4::run(); n5::run(); n6::run(); n7::run(); }
+// A conditional is no name of a variable, also if its condition is a constant: it is copied.
+namespace n8 {
+struct T { int i; T(int i) : i(i) {} T(const T &o) : i(o.i) { printf("copy%d ", i); } T(T &&o) : i(o.i) { printf("move%d ", i); } ~T() {} };
+T parameter(T x) { return true ? x : x; }
+template <bool B> T variable() { T x(2), y(3); return B ? x : y; }
+void run() { parameter(1); variable<true>(); variable<false>(); printf("%d\n", (true ? T(4) : T(5)).i); }
+}
+int main() { n0::run(); n1::run(); n2::run(); n3::run(); n4::run(); n5::run(); n6::run(); n7::run(); n8::run(); }

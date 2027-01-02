@@ -1804,8 +1804,9 @@ NodeId Operators::conditionalCXX(const Cx &cx, NodeId c, NodeId a, NodeId b, Sou
   auto finish = [&](QualType type, unsigned flags) {
     if (anyBad(a, b))
       return Bad;
-    // Whether the other one names an object depends on what reads the value: Nodes::rvalue.
-    if (u.nodes.isIntConst(cx, c) && (!type->isRecord() || flags) && (!flags || cx.state->named_constants.empty()))
+    // Whether the other one names an object depends on what reads the value: Nodes::rvalue. An object of a class is not
+    // replaced, as "return true ? x : y;" copies x.
+    if (u.nodes.isIntConst(cx, c) && !type->isRecord() && (!flags || cx.state->named_constants.empty()))
       // One that throws has no value of the type.
       if (const NodeId chosen = cx.node(c).int_value ? a : b;
           (type->isVoid() || !cx.typeOf(chosen)->isVoid()) && (!is_folded || u.nodes.isIntConst(cx, chosen))) {
