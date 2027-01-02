@@ -266,6 +266,22 @@ template <class T> struct D : T {
 static_assert(D<C>().g() == 2);
 } // namespace chosen_static
 
+// A function of an ambiguous base beside those of the named class, which one subobject has.
+namespace beside_using {
+struct A { int n = 1; constexpr int f() const { return n; } constexpr operator int() const { return n; } };
+struct B : A {
+  constexpr B() : A{2} {}
+  template <class T> constexpr int f(T) const { return 3; }
+  using A::f;
+  template <class T> constexpr operator T() const { return 4; }
+  using A::operator int;
+};
+struct C : A, B {
+  constexpr int g() const { return B::f() * 100 + B::f(0) * 10 + B::operator int(); }
+};
+static_assert(C().g() == 232 && C().B::f() == 2);
+} // namespace beside_using
+
 namespace using_declarations {
 struct A { int m; void f(int); typedef int T; static int s; };
 struct B { int m; void f(long); typedef int T; typedef int s; };

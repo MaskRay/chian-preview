@@ -910,10 +910,17 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
       SmallVector<uint32_t> path;
       return findBasePath(from, base, path) > 1;
     };
+    // struct B : A { using A::f; void f(int); }; also finds functions of A.
+    auto has_ambiguous_owner = [&] {
+      return std::ranges::any_of(o.decls, [&](Decl *x) {
+        const Decl &member = *targetOf(x);
+        return ownerOf(member) && is_ambiguous_base(*namedOwnerOf(member));
+      });
+    };
     // The class in front of the name must be one subobject, even if the member is in a virtual base of it.
-    const bool is_ambiguous = &named != &from && isDerivedFrom(from, named) &&
-                              (is_ambiguous_base(*namedOwnerOf(member)) || is_ambiguous_base(named));
-    if (!is_ambiguous || (may_be_static && is_ambiguous_base(named) && is_ambiguous_base(*namedOwnerOf(member))))
+    const bool is_ambiguous =
+        &named != &from && isDerivedFrom(from, named) && (has_ambiguous_owner() || is_ambiguous_base(named));
+    if (!is_ambiguous || (may_be_static && is_ambiguous_base(named) && has_ambiguous_owner()))
       return whole;
     const NodeId written = whole;
     // make().B::m()
