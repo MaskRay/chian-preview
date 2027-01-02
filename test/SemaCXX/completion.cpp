@@ -433,6 +433,13 @@ template <class T> void wanted_names(int my_first) {
   struct It *tag;
 }
 
+template <class T> void dependent_pointer(Holder<T> *my_holder, bool b) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+3):13 %s | xargs | FileCheck %s --check-prefix=AUTO_POINTER --match-full-lines
+// AUTO_POINTER: COMPLETION: Holder : struct COMPLETION: held : type-alias COMPLETION: shared : int shared
+  if (auto *p = b ? my_holder : nullptr)
+    (b, p)->shared = 1;
+}
+
 // Groups that are left out.
 void left_out(Pair pair) {
 #if 1

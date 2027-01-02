@@ -190,7 +190,10 @@ const TypeTree *References::typeOf(const Symbol *s) {
   if (!ValueTree::isKind(t->kind))
     return nullptr;
   const auto &v = *as<ValueTree>(t);
-  const TypeTree *const type = withoutReference(v.type);
+  // auto *p = f();
+  const TypeTree *type = withoutReference(v.type);
+  while (type && type->kind == TypeTreeKind::Pointer)
+    type = withoutReference(type->element);
   return type && type->kind == TypeTreeKind::Auto && v.init.size() == 1 ? typeOf(*v.init[0]) : v.type;
 }
 
@@ -208,6 +211,10 @@ const TypeTree *References::typeOf(const ExprTree &e) {
     return e.op == Tok::Star ? elementOf(typeOf(*e.a())) : nullptr;
   case ExprKind::Subscript:
     return elementOf(typeOf(*e.a()));
+  case ExprKind::Conditional:
+    return typeOf(*e.b());
+  case ExprKind::Binary:
+    return e.op == Tok::Comma ? typeOf(*e.b()) : e.op == Tok::Equal ? typeOf(*e.a()) : nullptr;
   case ExprKind::Cast:
   case ExprKind::NamedCast:
   case ExprKind::Construct:
