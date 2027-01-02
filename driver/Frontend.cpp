@@ -807,11 +807,12 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   if (lowering.stack_align == 8 && !lowering.no_sse)
     skip("-mstack-alignment=8");
   predefine.no_sse = lowering.no_sse;
-  // Exceptions need the tables, and a debugger would find .debug_frame instead.
+  // Exceptions need the tables.
   lowering.unwind_tables |= is_cxx ? preprocessor.exceptions : c_exceptions;
-  if (!lowering.unwind_tables && has_debug_info)
+  lowering.has_debug_frame = !lowering.unwind_tables && has_debug_info;
+  if (lowering.has_debug_frame && target.isMacOS())
     skip("-fno-asynchronous-unwind-tables with -g");
-  predefine.unwind_tables = lowering.unwind_tables;
+  predefine.unwind_tables = lowering.unwind_tables || lowering.has_debug_frame;
   // clang ignores it for macOS.
   lowering.probes_stack &= !target.isMacOS();
   if (lang.ms_members && is_cxx)

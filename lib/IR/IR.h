@@ -505,6 +505,9 @@ public:
   OwnedVec<uint32_t> indirect_thunks;
   // The function that is jumped to instead of returning, or ~0.
   uint32_t return_thunk = ~0u;
+  // -g without FunctionInfo::has_unwind_table: .debug_frame has the unwind information of all functions instead of
+  // .eh_frame.
+  bool has_debug_frame = false;
   // -mharden-sls=return and -mharden-sls=indirect-jmp: int3 is behind each of them, which a processor may execute
   // speculatively.
   bool hardens_returns = false, hardens_jumps = false;

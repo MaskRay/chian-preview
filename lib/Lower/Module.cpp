@@ -732,6 +732,7 @@ void Lowering::finish(const TranslationUnit &unit) {
     m.return_thunk = librarySymbol("__x86_return_thunk");
   if (options.calls_fentry)
     m.fentry = librarySymbol("__fentry__");
+  m.has_debug_frame = options.has_debug_frame;
   m.hardens_returns = options.hardens_returns, m.hardens_jumps = options.hardens_jumps;
   m.pads_thunks = options.pads_thunks, m.num_entry_nops = options.num_entry_nops;
   for (std::string_view text : unit.assembler) {

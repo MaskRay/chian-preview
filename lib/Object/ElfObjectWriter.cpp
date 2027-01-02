@@ -158,7 +158,7 @@ void ElfObjectWriter::addFunction(const Definition &d, const Func &f, FunctionCo
   if (!code.pads.empty()) {
     Place table = addExceptionTable(d, code);
     addFrame(info, n, offset, code, &table);
-  } else if (info.has_unwind_table) {
+  } else if (info.has_unwind_table || m.has_debug_frame) {
     addFrame(info, n, offset, code, nullptr);
   }
   debug.addFunction(info, ElfWriter::first_section_symbol + n, offset, f, code);

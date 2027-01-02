@@ -1,4 +1,4 @@
-//===- Unwind.cpp - .eh_frame ---------------------------------------------===//
+//===- Unwind.cpp - .eh_frame and .debug_frame ----------------------------===//
 #include "Object/ElfObjectWriter.h"
 
 using namespace lamvil;
@@ -38,20 +38,25 @@ uint32_t ElfObjectWriter::cieFor(uint32_t personality) {
   uint32_t begin = out.size();
   cies.push({personality, begin});
   out.u32(0);
-  out.u32(0);
-  out.u8(1);
-  out.string(personality ? "zPLR" : "zR");
+  out.u32(m.has_debug_frame ? ~0u : 0);
+  out.u8(m.has_debug_frame ? 4 : 1);
+  out.string(m.has_debug_frame ? "" : personality ? "zPLR" : "zR");
+  // The sizes of an address and of a segment selector.
+  if (m.has_debug_frame)
+    out.u8(8), out.u8(0);
   out.uleb(1);
   out.sleb(data_alignment);
   out.uleb(16); // the return address
-  out.uleb(personality ? 7 : 1);
+  if (!m.has_debug_frame)
+    out.uleb(personality ? 7 : 1);
   if (personality) {
     out.u8(indirect | pcrel | sdata4);
     section(eh_frame).relocate(out.size(), target.symbol, target.addend, Reloc::PC32);
     out.u32(0);
     out.u8(pcrel | sdata4);
   }
-  out.u8(pcrel | sdata4);
+  if (!m.has_debug_frame)
+    out.u8(pcrel | sdata4);
   out.u8(cfa_def_cfa), out.uleb(dwarf_rsp), out.uleb(8);
   out.u8(cfa_offset | 16), out.uleb(1);
   out.align(8);
@@ -62,7 +67,8 @@ uint32_t ElfObjectWriter::cieFor(uint32_t personality) {
 void ElfObjectWriter::addFrame(const FunctionInfo &info, uint32_t text, uint64_t offset, const FunctionCode &code,
                                const Place *table) {
   if (eh_frame == ~0u) {
-    eh_frame = elf.getSection(".eh_frame", SHT_X86_64_UNWIND, SHF_ALLOC);
+    eh_frame = m.has_debug_frame ? elf.getSection(".debug_frame", SHT_PROGBITS, 0)
+                                 : elf.getSection(".eh_frame", SHT_X86_64_UNWIND, SHF_ALLOC);
     section(eh_frame).align = 8;
   }
   uint32_t cie = cieFor(table ? info.personality : 0);
@@ -70,11 +76,19 @@ void ElfObjectWriter::addFrame(const FunctionInfo &info, uint32_t text, uint64_t
   ByteWriter &out = s.content;
   uint32_t begin = out.size();
   out.u32(0);
-  out.u32(begin + 4 - cie);
-  s.relocate(out.size(), ElfWriter::first_section_symbol + text, offset, Reloc::PC32);
-  out.u32(0);
-  out.u32(code.bytes.size());
-  out.uleb(table ? 4 : 0);
+  if (m.has_debug_frame) {
+    s.relocate(out.size(), ElfWriter::first_section_symbol + eh_frame, cie, Reloc::Abs32);
+    out.u32(0);
+    s.relocate(out.size(), ElfWriter::first_section_symbol + text, offset, Reloc::Abs64);
+    out.u64(0);
+    out.u64(code.bytes.size());
+  } else {
+    out.u32(begin + 4 - cie);
+    s.relocate(out.size(), ElfWriter::first_section_symbol + text, offset, Reloc::PC32);
+    out.u32(0);
+    out.u32(code.bytes.size());
+    out.uleb(table ? 4 : 0);
+  }
   if (table) {
     s.relocate(out.size(), ElfWriter::first_section_symbol + table->section, table->offset, Reloc::PC32);
     out.u32(0);

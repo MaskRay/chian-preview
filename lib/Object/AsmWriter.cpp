@@ -83,8 +83,9 @@ void AsmWriter::addFunction(const Definition &d, const Func &f, FunctionCode &co
   ElfObjectWriter::addFunction(d, f, code);
   const ElfWriter::Symbol &s = elf.symbols[d.symbol];
   const FunctionInfo &info = m.functions[d.function];
-  Function x{s.section, s.value, code.bytes.size(),       !code.pads.empty() || info.has_unwind_table,
-             0,         {},      uint32_t(events.size()), 0};
+  Function x{
+      s.section, s.value, code.bytes.size(),       !code.pads.empty() || info.has_unwind_table || m.has_debug_frame,
+      0,         {},      uint32_t(events.size()), 0};
   if (!code.pads.empty()) {
     // The last reference of a frame is the one to its table.
     const Fixup &r = section(eh_frame).relocs.back();
@@ -749,6 +750,8 @@ ByteWriter AsmWriter::finish(std::string &error) {
     if (!m.source_name.empty())
       print("\t.file\t" + quote(m.source_name.substr(m.source_name.rfind('/') + 1)));
     printFiles();
+    if (m.has_debug_frame)
+      print("\t.cfi_sections .debug_frame");
     // The code comes first, as it creates the labels of jump tables.
     for (const bool is_code : {true, false})
       for (uint32_t i = 0; i != elf.sections.size(); ++i)

@@ -25,6 +25,7 @@ protected:
   void complete(std::string &error);
 
   ElfWriter elf;
+  // .eh_frame, or .debug_frame with ModuleInfo::has_debug_frame.
   uint32_t eh_frame = ~0u;
 
 private:

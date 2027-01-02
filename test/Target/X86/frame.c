@@ -2,6 +2,15 @@
 // RUN: lamvil -O2 -c %s -o %t.o
 // RUN: llvm-objdump -dr --no-show-raw-insn --no-addresses %t.o | FileCheck %s
 // RUN: llvm-dwarfdump --eh-frame %t.o | FileCheck %s --check-prefix=CFI
+// With -g, .debug_frame has the same frames if nothing else needs them.
+// RUN: lamvil -fno-clang -O2 -g -fno-asynchronous-unwind-tables -c %s -o %t.debug.o
+// RUN: lamvil -fno-clang -O2 -g -fno-asynchronous-unwind-tables -S %s -o %t.s && clang -c %t.s -o %t.s.o
+// RUN: llvm-dwarfdump --debug-frame %t.debug.o | FileCheck %s --check-prefixes=DEBUG,CFI
+// RUN: llvm-dwarfdump --debug-frame %t.s.o | FileCheck %s --check-prefixes=DEBUG,CFI
+// RUN: llvm-dwarfdump --verify %t.debug.o
+// DEBUG: {{^}}00000000 00000014 ffffffff CIE
+// DEBUG: Version: 4
+// DEBUG: FDE cie=00000000
 // RUN: lamvil -fno-clang -verify -O2 -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -c %s -o %t.fp.o
 // RUN: llvm-objdump -d --no-show-raw-insn --no-addresses %t.fp.o | FileCheck %s --check-prefixes=FP,ALL
 // RUN: lamvil -fno-clang -verify -O2 -fno-omit-frame-pointer -momit-leaf-frame-pointer -c %s -o %t.fp.o

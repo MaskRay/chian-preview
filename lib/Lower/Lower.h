@@ -74,6 +74,8 @@ struct LowerOptions {
   uint8_t function_align = 0;
   // -fasynchronous-unwind-tables, or exceptions can pass through functions.
   bool unwind_tables = true;
+  // ModuleInfo::has_debug_frame
+  bool has_debug_frame = false;
   // Whether a call in front of a return may be a jump, as without -fno-optimize-sibling-calls.
   bool tail_calls = true;
   // Inline functions without an attribute are hidden.
