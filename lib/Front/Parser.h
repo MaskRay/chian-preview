@@ -366,6 +366,7 @@ private:
   void completeInitialized(const ClassTree &c, std::span<const MemberInitTree> inits);
   void completeDesignator(const Constructed &whole);
   Constructed elementOf(const Constructed &whole, size_t i);
+  Constructed designatedBy(std::span<ExprTree *const> parts, Constructed whole);
   Constructed parameterOf(const OpenCall &call, size_t i);
   Constructed assignedType(ExprTree &left);
   ExprTree *valueOf(QualType type);

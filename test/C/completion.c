@@ -29,6 +29,18 @@ struct Item item;
 // RUN: not lamvil -fno-clang -code-completion-at=%s:900:1 %s 2>&1 | FileCheck %s --check-prefix=NOWHERE
 // NOWHERE: no place '{{.*}}:900:1' in
 
+// Behind several designators.
+struct Shelf {
+  struct Item items[2];
+  enum Color colors[2];
+};
+// RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):35 %s | xargs | FileCheck %s --check-prefix=DESIGNATORS --match-full-lines
+// DESIGNATORS: COMPLETION: size : int size OVERLOAD: Shelf{<struct Item items[2]>, enum Color colors[2]}
+struct Shelf shelf = {.items[1].size = 1};
+// RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):36 %s | grep enumerator | xargs | FileCheck %s --check-prefix=DESIGNATED_VALUE --match-full-lines
+// DESIGNATED_VALUE: COMPLETION: green : enumerator COMPLETION: red : enumerator
+struct Shelf other = {.colors[1] = green};
+
 // In directives: the macros that are defined up to there.
 // RUN: lamvil -fno-clang -code-completion-at=%s:%(line+3):15 %s | grep _LIMIT | xargs | FileCheck %s --check-prefix=IF --match-full-lines
 // IF: COMPLETION: LOW_LIMIT : macro

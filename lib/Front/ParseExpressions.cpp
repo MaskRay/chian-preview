@@ -376,8 +376,8 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
         if (accept(Tok::Dot)) {
           if (!at(Tok::Identifier))
             return expected("the name of a field");
-          if (t == u.cursor && constructed && parts.empty())
-            completeDesignator(constructed);
+          if (t == u.cursor)
+            completeDesignator(designatedBy(parts, constructed));
           part->word = t->ident;
           next();
         } else {
@@ -406,11 +406,8 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
       // .a = {b}, [0] = {b}
       const Identifier *const field = parts[0]->word;
       call.field = field;
-      ExprTree *value =
-          parseClause(/*is_initializer=*/true,
-                      !hasCursorInClause() || !constructed || parts.size() > 1
-                          ? Constructed()
-                          : offer(field ? fieldOf(likelyClassOf(constructed), field) : elementOf(constructed, 0)));
+      ExprTree *value = parseClause(/*is_initializer=*/true,
+                                    hasCursorInClause() ? offer(designatedBy(parts, constructed)) : Constructed());
       call.field = nullptr;
       if (!value)
         return nullptr;

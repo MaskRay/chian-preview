@@ -433,7 +433,7 @@ const ClassTree *Parser::likelyClassOf(const Constructed &c) {
 void Parser::completeDesignator(const Constructed &whole) {
   Candidates found;
   found.wanted = Wanted::Fields;
-  if (const ClassTree *const c = likelyClassOf(whole); c && c->inner)
+  if (const ClassTree *const c = whole ? likelyClassOf(whole) : nullptr; c && c->inner)
     found.add(*c->inner);
   complete(found, /*is_member=*/true);
 }
@@ -472,6 +472,16 @@ Parser::Constructed Parser::elementOf(const Constructed &whole, size_t i) {
     if (isElement(*member) && !i--)
       return {as<ValueTree>(member)->type, member->base};
   return {};
+}
+
+// .points[1].x in a list for `whole`.
+Parser::Constructed Parser::designatedBy(std::span<ExprTree *const> parts, Constructed whole) {
+  for (const ExprTree *part : parts) {
+    if (!whole)
+      break;
+    whole = part->b() ? elementOf(whole, 0) : fieldOf(likelyClassOf(whole), part->word);
+  }
+  return whole;
 }
 
 // By what the source says. Empty if it does not say what is called.
