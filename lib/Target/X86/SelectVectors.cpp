@@ -472,14 +472,20 @@ void X86InstructionSelector::selectVectorInsert(OpId op) {
   const bool is_poison = (*f)[base].opc == Opcode::ConstPoison, is_fp = isFloatVector(op);
   if (!index || *index >= 16 / size)
     return fail("vector element");
-  if (size <= 2) {
-    if (size == 2 && !is_poison)
-      return emit(MOpcode::PINSRWrri,
-                  {definition(result(op)), use(reg(base)), use(extend(x, /*is_signed=*/false)), imm(*index)});
-    if (*index || !is_poison)
-      return fail("small vector element");
+  if (size <= 2 && is_poison && !*index)
     return emit(MOpcode::MOVDI2PDIrr, {definition(result(op)), use(extend(x, /*is_signed=*/false))});
+  if (size == 2 || (has(x86_sse41) && (size == 1 || (size == 4 && *index)))) {
+    if (is_fp)
+      return emit(MOpcode::INSERTPSrri,
+                  {definition(result(op)), use(reg(base)), use(toVector(reg(x))), imm(*index << 4)});
+    const MOpcode opc = size == 1 ? MOpcode::PINSRBrri : size == 2 ? MOpcode::PINSRWrri : MOpcode::PINSRDrri;
+    const bool is_mem = foldsLoad(x);
+    // The instructions ignore the upper bits of a register.
+    const MOperand from = is_mem ? mem(loadMem(x)) : use(reg(x));
+    return emit(at(opc, is_mem), {definition(result(op)), use(reg(base)), from, imm(*index)});
   }
+  if (size == 1)
+    return fail("small vector element");
   const MReg v =
       is_fp ? toVector(reg(x)) : make(c, size == 8 ? MOpcode::MOV64toPQIrr : MOpcode::MOVDI2PDIrr, {use(reg(x))});
   if (!*index) {

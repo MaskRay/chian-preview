@@ -651,6 +651,17 @@ bool Printer::printRow(const Row &row) {
 
 // `opcode` is the last byte that was read.
 bool Printer::printFromTable(uint8_t map, uint8_t opcode) {
+  if (map == 3 && has_66 && (opcode == 0x20 || opcode == 0x22)) {
+    uses_66 = true;
+    readModRM();
+    const unsigned size = rex & 8 ? 8 : mod == 3 || opcode == 0x22 ? 4 : 1;
+    const std::string from = operand(size, 1);
+    return write(opcode == 0x20 ? "pinsrb"
+                 : size == 8    ? "pinsrq"
+                                : "pinsrd",
+                 {xmm(reg), from, immediate(1, false)}),
+           true;
+  }
   const uint8_t modrm = at < bytes.size() ? bytes[at] : 0;
   const Row *found = nullptr;
   const unsigned key = map << 8 | opcode;

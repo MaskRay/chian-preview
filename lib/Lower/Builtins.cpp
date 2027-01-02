@@ -1232,7 +1232,12 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::__builtin_ia32_vec_set_v4hi:
   case Builtin::__builtin_ia32_vec_set_v16qi: {
     const uint64_t at = body[args[2]].int_value & (n.type->count - 1);
-    OpId v = arg(0), x = arg(1);
+    const OpId v = arg(0), x = arg(1);
+    if (sizeOf(n.type) == 16 && vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        const OpId part = vectorPart(v, n.type, 0);
+        return append(Opcode::InsertElement, f[part].type, 0, {part, x, integer(l.i64, at)});
+      });
     return makeVector(n.type, [&](uint64_t i) { return i == at ? x : vectorElement(v, n.type, i); });
   }
   case Builtin::__builtin_ia32_pshufd:

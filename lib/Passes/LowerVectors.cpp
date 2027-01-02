@@ -945,6 +945,32 @@ OpId LowerVectors::splatOf(OpId v) const {
   return is_first ? f->operand(insert, 1) : OpId::None;
 }
 
+// `v` with `x` as element `i`.
+OpId LowerVectors::insertElement(OpId v, OpId x, uint32_t i) {
+  const TypeId type = (*f)[v].type;
+  const uint32_t bits = elementBits(type);
+  auto insert = [&](OpId to, OpId element, uint32_t at) {
+    return emit(Opcode::InsertElement, (*f)[to].type, {to, element, getInt(int64_type, at)});
+  };
+  if (has_neon || has_sse41 || bits == 64 || bits == 16 || (bits == 32 && !i))
+    return insert(v, x, i);
+  if (bits == 32) {
+    // {x, x, n, n}, where `n` is the other element of the same half.
+    const uint32_t n = 4 + (i ^ 1), a = i & 1 ? 2 : 0, b = 2 - a;
+    const OpId pair = shuffle(insert(getPoison(type), x, 0), v, {0, 0, n, n});
+    return i < 2 ? shuffle(pair, v, {a, b, 6, 7}) : shuffle(v, pair, {0, 1, 4 + a, 4 + b});
+  }
+  // SSE2 has no pinsrb: replace half of the element of 16 bits.
+  const TypeId int16 = m.getIntType(16);
+  const OpId wide = castToInt(v, 16);
+  const OpId other = emit(Opcode::ExtractElement, int16, {wide, getInt(int64_type, i / 2)});
+  x = emit(Opcode::ZExt, int16, {x});
+  if (i & 1)
+    x = emit(Opcode::Shl, int16, {x, getInt(int16, 8)});
+  x = emit(Opcode::Or, int16, {emit(Opcode::And, int16, {other, getInt(int16, i & 1 ? 0xff : 0xff00)}), x});
+  return castToInt(insert(wide, x, i / 2), 8);
+}
+
 void LowerVectors::lowerInsert(OpId op) {
   // The last one of a row does all.
   bool is_needed = false;
@@ -990,11 +1016,12 @@ void LowerVectors::lowerInsert(OpId op) {
     parts[0] = cast(emit(Opcode::InsertElement, (*f)[v].type, {v, x, getInt(int64_type, 0)}), element);
     return define(op, parts);
   }
-  if (has_neon && is_source) {
+  if (has_neon ? is_source : 2 * num_inserted <= elements.size()) {
     Parts parts = partsOf(base);
+    const uint32_t n = 128 / bits;
     for (uint32_t i = 0; i != elements.size(); ++i)
       if (elements[i] != OpId::None)
-        parts[0] = emit(Opcode::InsertElement, type, {parts[0], elements[i], getInt(int64_type, i)});
+        parts[i / n] = insertElement(parts[i / n], elements[i], i % n);
     return define(op, parts);
   }
   for (uint32_t i = 0; i != elements.size(); ++i)

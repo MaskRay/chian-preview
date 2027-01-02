@@ -428,6 +428,7 @@ class LowerVectors : Pass {
   OpId joinHalves(OpId a, OpId b);
   Parts convertInts(const Parts &x, uint32_t count, TypeId element);
   OpId reverse(OpId v, uint32_t count);
+  OpId insertElement(OpId v, OpId x, uint32_t i);
 
   void lowerAccess(OpId op);
   void lowerMaskLogic(OpId op);
