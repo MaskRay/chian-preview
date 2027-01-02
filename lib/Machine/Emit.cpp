@@ -301,6 +301,8 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
   setCFA(in_frame && &b != save_block);
   if (&b == &f.getEntry() ? !info.is_only_called && !info.no_cf_check : !pads_at[b.number].empty())
     markJumpTarget();
+  if (&b == &f.getEntry())
+    emitEntry();
   if (&b == save_block)
     emitPrologue();
   if (uint32_t size = outgoing_before[b.number])

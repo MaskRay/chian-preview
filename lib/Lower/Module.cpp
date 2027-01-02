@@ -557,6 +557,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   info.frame_pointer = options.frame_pointer;
   info.no_tail_calls = !options.tail_calls || f.attrs.rare->disable_tail_calls;
   info.stack_protector = f.attrs.no_stack_protector ? StackProtector::None : options.stack_protector;
+  info.calls_fentry = options.calls_fentry && !f.attrs.no_instrument_function;
   info.is_discardable =
       f.is_available_externally ||
       ((info.is_local || linkage == DataLinkage::LinkOnce) && !f.attrs.used && !f.attrs.is_constructor &&
@@ -729,6 +730,9 @@ void Lowering::finish(const TranslationUnit &unit) {
       m.indirect_thunks.push(librarySymbol(std::string("__x86_indirect_thunk_") + r));
   if (options.has_return_thunk)
     m.return_thunk = librarySymbol("__x86_return_thunk");
+  if (options.calls_fentry)
+    m.fentry = librarySymbol("__fentry__");
+  m.hardens_returns = options.hardens_returns, m.hardens_jumps = options.hardens_jumps;
   m.pads_thunks = options.pads_thunks, m.num_entry_nops = options.num_entry_nops;
   for (std::string_view text : unit.assembler) {
     // ".globl name": libstdc++ requires a symbol this way.

@@ -997,6 +997,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
       {"_Noreturn", [](Attributes &x) { x.is_noreturn = true; }},
       {"cold", [](Attributes &x) { x.cold = true; }},
       {"no_stack_protector", [](Attributes &x) { x.no_stack_protector = true; }},
+      {"no_instrument_function", [](Attributes &x) { x.no_instrument_function = true; }},
       {"disable_tail_calls", [](Attributes &x) { x.disable_tail_calls = true; }},
       {"not_tail_called", [](Attributes &x) { x.not_tail_called = true; }},
       {"const", [](Attributes &x) { x.is_const = true; }},

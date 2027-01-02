@@ -240,7 +240,7 @@ static bool isClangOnly(std::string_view arg) {
                                "-fveclib",
                                "-ftrap-function",
                                "-fenable-matrix"}) ||
-         isOneOf(arg, {"-m32", "-mllvm", "-mx32", "-m16", "-pg", "-fno-use-init-array", "-fdebug-types-section"});
+         isOneOf(arg, {"-m32", "-mllvm", "-mx32", "-m16", "-fno-use-init-array", "-fdebug-types-section"});
 }
 
 int Driver::keepInput() {

@@ -21,6 +21,10 @@ private:
     if (in.module->tracksBranches())
       e.inst(x86::ENDBR64);
   }
+  void emitEntry() override {
+    if (info.calls_fentry)
+      e.branch(/*is_call=*/true, in.module->fentry);
+  }
   void moveStackPointer(int64_t size) override;
   uint32_t dropPages(uint32_t size, uint32_t cfa);
   void emit(const Operation &op) override;
@@ -522,7 +526,10 @@ void X86Emitter::emit(const Operation &op) {
     // notrack: a jump table leads only to blocks of this function, which have no endbr64.
     if (in.module->tracksBranches())
       e.imm(0x3e, 1);
-    break;
+    encode(op, op.name->enc);
+    if (in.module->hardens_jumps)
+      e.inst(x86::INT3);
+    return;
   default:
     break;
   }
@@ -654,7 +661,9 @@ void X86Emitter::emitExit(const Operation &op) {
   case MOpcode::TCRETURNri64:
     return branchToRegister(op, false);
   default:
-    return encode(op, {.form = Encoding::DigitMem, .byte = 0xff, .digit_value = 4});
+    encode(op, {.form = Encoding::DigitMem, .byte = 0xff, .digit_value = 4});
+    if (in.module->hardens_jumps)
+      e.inst(x86::INT3);
   }
 }
 

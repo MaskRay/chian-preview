@@ -241,7 +241,6 @@ static bool isIgnored(std::string_view arg) {
       "-mcmodel=small",
       "-mcmodel=kernel",
       "-mfpmath=sse",
-      "-mharden-sls=none",
       "-mno-retpoline",
       "-mtls-dialect=gnu",
       "-mtls-dialect=gnu2",
@@ -420,6 +419,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   // C has none without the option: only those of other languages that pass its functions.
   bool c_exceptions = false;
   bool no_sse2 = false, needs_no_x87 = false;
+  // -pg
+  bool profiles = false;
   // Without an option: since C++14.
   std::optional<bool> sized_deallocation;
   bool has_target = false, is_behind_source = false, is_silent = false;
@@ -658,6 +659,15 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       lowering.has_indirect_thunks = lowering.no_jump_tables = true;
     } else if (arg == "-mfunction-return=thunk-extern" || arg == "-mfunction-return=keep") {
       lowering.has_return_thunk = arg.ends_with("extern");
+    } else if (arg == "-pg") {
+      profiles = true;
+    } else if (arg == "-mfentry") {
+      lowering.calls_fentry = true;
+    } else if (isOneOf(arg,
+                       {"-mharden-sls=none", "-mharden-sls=all", "-mharden-sls=return", "-mharden-sls=indirect-jmp"})) {
+      const bool is_all = arg.ends_with("=all");
+      lowering.hardens_returns = is_all || arg.ends_with("=return");
+      lowering.hardens_jumps = is_all || arg.ends_with("=indirect-jmp");
     } else if (arg == "-mindirect-branch-cs-prefix") {
       lowering.pads_thunks = true;
     } else if (arg == "-mstack-protector-guard=global") {
@@ -758,6 +768,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   // With PIC, the address of the symbol can be in the GOT.
   if (!lowering.stack_guard.empty() && predefine.pic_level)
     skip("-mstack-protector-guard-symbol= with -fPIC");
+  if (profiles && !lowering.calls_fentry)
+    skip("-pg without -mfentry");
+  if (target.isAArch64() && lowering.calls_fentry)
+    skip("-mfentry");
+  lowering.calls_fentry &= profiles;
+  if (target.isAArch64() && (lowering.hardens_returns || lowering.hardens_jumps))
+    skip("-mharden-sls=");
   if (target.isAArch64() && lowering.num_entry_nops)
     skip("-fpatchable-function-entry=");
   if (target.isAArch64() && (lowering.has_indirect_thunks || lowering.has_return_thunk || lowering.pads_thunks))

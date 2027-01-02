@@ -375,6 +375,8 @@ struct FunctionInfo {
   uint32_t subprogram = ~0u;
   // No pointer leads to it, so that it needs no endbr64 for ModuleInfo::tracksBranches().
   bool is_only_called = false;
+  // -pg -mfentry, without the attribute no_instrument_function.
+  bool calls_fentry = false;
   // The attribute nocf_check, with ModuleInfo::tracksBranches(): it has no endbr64 at its entry.
   bool no_cf_check = false;
 };
@@ -503,6 +505,11 @@ public:
   OwnedVec<uint32_t> indirect_thunks;
   // The function that is jumped to instead of returning, or ~0.
   uint32_t return_thunk = ~0u;
+  // -mharden-sls=return and -mharden-sls=indirect-jmp: int3 is behind each of them, which a processor may execute
+  // speculatively.
+  bool hardens_returns = false, hardens_jumps = false;
+  // __fentry__, or ~0. Functions with FunctionInfo::calls_fentry call it before they set up the frame.
+  uint32_t fentry = ~0u;
   // Calls and jumps to thunks have the prefix cs, which does nothing: the Linux kernel replaces them by instructions
   // that are one byte longer.
   bool pads_thunks = false;

@@ -151,6 +151,8 @@ void X86DirectCodeGen::markJumpTarget() {
 void X86DirectCodeGen::prologue() {
   if (!info->is_only_called && !info->no_cf_check)
     markJumpTarget();
+  if (info->calls_fentry)
+    e.branch(/*is_call=*/true, m.fentry);
   e.push(RBP);
   event(CodeEvent::DefCfaOffset, 16);
   event(CodeEvent::Offset, -16, dwarf_rbp);

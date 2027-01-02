@@ -54,6 +54,8 @@ struct LowerOptions {
   // -mretpoline-external-thunk, -mfunction-return=thunk-extern, and ModuleInfo::pads_thunks.
   bool has_indirect_thunks = false, has_return_thunk = false, pads_thunks = false;
   uint16_t num_entry_nops = 0;
+  // -pg -mfentry, ModuleInfo::hardens_returns and hardens_jumps.
+  bool calls_fentry = false, hardens_returns = false, hardens_jumps = false;
   FramePointer frame_pointer = FramePointer::None;
   // ModuleInfo::cf_protection.
   uint8_t cf_protection = 0;

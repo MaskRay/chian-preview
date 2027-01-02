@@ -113,11 +113,17 @@ void emitIndirectBranch(X86Encoder &e, const ModuleInfo &m, bool is_call, Reg ca
   if (is_notrack)
     e.imm(0x3e, 1);
   e.inst(is_call ? x86::CALL : x86::JMP, 8, callee);
+  if (!is_call && m.hardens_jumps)
+    e.inst(x86::INT3);
 }
 
 void emitReturn(X86Encoder &e, const ModuleInfo &m) {
-  if (m.return_thunk == ~0u)
-    return e.inst(x86::RET);
+  if (m.return_thunk == ~0u) {
+    e.inst(x86::RET);
+    if (m.hardens_returns)
+      e.inst(x86::INT3);
+    return;
+  }
   if (m.pads_thunks)
     e.imm(0x2e, 1);
   e.branch(/*is_call=*/false, m.return_thunk);

@@ -18,6 +18,15 @@
 // RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mindirect-branch-cs-prefix -S thunks.c -o - | FileCheck thunks.c --implicit-check-not="call {{r|qword}}" --implicit-check-not="jmp {{r|qword}}"
 // RUN: lamvil -fno-clang -O2 -mretpoline-external-thunk -mfunction-return=thunk-extern -mfunction-return=keep -S thunks.c -o - | FileCheck thunks.c --check-prefix=KEEP
 
+// __fentry__ is called before the frame is there, and int3 follows each return and indirect jump.
+// RUN: lamvil -fno-clang -verify -O0 -pg -mfentry -mharden-sls=all fentry.c -o fentry0 && ./fentry0
+// RUN: lamvil -fno-clang -verify -O2 -pg -mfentry -mharden-sls=all fentry.c -o fentry2 && ./fentry2
+// RUN: lamvil -fno-clang -O2 -fno-PIE -fcf-protection=branch -pg -mfentry -mharden-sls=all -S fentry.c -o - | FileCheck fentry.c --check-prefixes=CHECK,RET,JMP
+// RUN: lamvil -fno-clang -O2 -fno-PIE -fcf-protection=branch -pg -mfentry -mharden-sls=return -S fentry.c -o - | FileCheck fentry.c --check-prefixes=CHECK,RET,NOJMP
+// RUN: lamvil -fno-clang -O2 -fno-PIE -fcf-protection=branch -pg -mfentry -mharden-sls=indirect-jmp -S fentry.c -o - | FileCheck fentry.c --check-prefixes=CHECK,NORET,JMP
+// RUN: lamvil -fno-clang -O2 -mfentry -S fentry.c -o fentry.s && not grep int3 fentry.s && not grep "call.*__fentry__" fentry.s
+// RUN: not lamvil -fno-clang -pg -c fentry.c 2>&1 | grep "pg without -mfentry is not supported"
+
 // Nops in front of functions, and their addresses for each section.
 // RUN: lamvil -fno-clang -verify -O2 -fno-PIE -no-pie -falign-functions=16 -fpatchable-function-entry=16,16 entry.c -o entry && ./entry
 // RUN: lamvil -fno-clang -O2 -fpatchable-function-entry=16,16 -c entry.c -o entry.o && llvm-readelf -S entry.o | grep -A8 -E " \.text|\.init" | grep -E " \.text|\.init|patchable" | FileCheck entry.c
@@ -28,6 +37,58 @@
 // What needs the registers or the alignment goes to clang.
 // RUN: seq 4 | xargs -I{} sh -c 'lamvil -fno-clang -mno-sse -mno-80387 -O0 -DN={} -c b.c; lamvil -fno-clang -mno-sse -mno-80387 -O2 -DN={} -c b.c; true' 2>&1 | FileCheck b.c
 // RUN: printf "%%s\\n" -mno-sse2 -mstack-alignment=8 -mcmodel=kernel -mno-fp-ret-in-387 | xargs -I{} sh -c "lamvil -fno-clang {} -c a.c; true" 2>&1 | FileCheck a.c --check-prefix=ERR
+//--- fentry.c
+// The registers with arguments must survive.
+volatile int calls;
+__asm__(".text\n__fentry__: incl calls(%rip)\nret");
+#define NOINLINE __attribute__((noinline))
+// CHECK-LABEL: sum:
+// CHECK:       endbr64
+// CHECK-NEXT:  call "__fentry__"
+// RET:         ret
+// RET-NEXT:    int3
+// NORET:       ret
+// NORET-NOT:   int3
+// CHECK:       .cfi_endproc
+NOINLINE int sum(int a, int b, int c, int d, int e, int f, int g) { return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g; }
+struct Ops { int (*f)(int); } *ops;
+// CHECK-LABEL: through_pointer:
+// CHECK:       call "__fentry__"
+// JMP:         jmp {{rax|qword}}
+// JMP-NEXT:    int3
+// NOJMP:       jmp {{rax|qword}}
+// NOJMP-NOT:   int3
+// CHECK:       .cfi_endproc
+NOINLINE int through_pointer(int x) { return ops->f(x); }
+// CHECK-LABEL: table:
+// CHECK:       jmp r
+// JMP-NEXT:    int3
+// CHECK-NEXT:  .LBB
+NOINLINE int table(int x, int (*p)(int)) {
+  switch (x) {
+  case 0: return p(5);
+  case 1: return p(7) + 1;
+  case 2: return p(1) * 3;
+  case 3: return p(8) - 2;
+  case 4: return p(4) ^ 9;
+  default: return 0;
+  }
+}
+// The attribute holds for redeclarations.
+int not_traced(int);
+__attribute__((no_instrument_function)) int not_traced(int);
+// CHECK-LABEL: not_traced:
+// CHECK-NOT:   __fentry__
+// CHECK:       .cfi_endproc
+NOINLINE int not_traced(int x) { return x + 1; }
+int main(void) {
+  struct Ops o = {not_traced};
+  ops = &o;
+  if (calls != 1 || sum(1, 2, 3, 4, 5, 6, 7) != 140 || calls != 2)
+    return 1;
+  return through_pointer(4) != 5 || calls != 3 || table(2, not_traced) != 6 || calls != 4;
+}
+
 //--- memory.c
 // CHECK-LABEL: set128:
 // SPEED-COUNT-16: mov qword ptr [rdi{{.*}}], rax

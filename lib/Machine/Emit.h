@@ -62,6 +62,8 @@ protected:
   virtual void setCFA(bool in_frame) = 0;
   // Allows indirect jumps to lead to this place, if ModuleInfo::tracksBranches().
   virtual void markJumpTarget() {}
+  // Writes what is in front of the prologue.
+  virtual void emitEntry() {}
   // Adds `size` to the stack pointer.
   virtual void moveStackPointer(int64_t size) = 0;
   virtual void emit(const Operation &op) = 0;
