@@ -486,10 +486,16 @@ void X86InstructionSelector::selectVectorInsert(OpId op) {
   }
   if (size == 1)
     return fail("small vector element");
-  const MReg v =
-      is_fp ? toVector(reg(x)) : make(c, size == 8 ? MOpcode::MOV64toPQIrr : MOpcode::MOVDI2PDIrr, {use(reg(x))});
+  const std::optional<Bits128> rest = vectorConstant(base);
+  const bool is_zero = !*index && rest && !rest->lo && !rest->hi;
+  const bool is_mem = is_zero && foldsLoad(x);
+  const MReg v = is_mem  ? toVector(make(size == 8 ? RegClass::FR64 : RegClass::FR32,
+                                         size == 8 ? MOpcode::MOVSDrm_alt : MOpcode::MOVSSrm_alt, {mem(loadMem(x))}))
+                 : is_fp ? toVector(reg(x))
+                         : make(c, size == 8 ? MOpcode::MOV64toPQIrr : MOpcode::MOVDI2PDIrr, {use(reg(x))});
   if (!*index) {
-    if (is_poison)
+    // The instructions clear the other elements, except for a number that is in a vector register.
+    if (is_poison || (is_zero && (is_mem || !is_fp)))
       return copy(result(op), use(v));
     return emit(size == 8 ? MOpcode::MOVSDrr : MOpcode::MOVSSrr, {definition(result(op)), use(reg(base)), use(v)});
   }

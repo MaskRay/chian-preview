@@ -53,3 +53,51 @@ Floats number(Floats v, float x) {
 // CHECK:       punpcklqdq xmm0, xmm1
 Longs low(Longs v, long long x) { return __builtin_ia32_vec_set_v2di(v, x, 0); }
 Longs high(Longs v, long long x) { return __builtin_ia32_vec_set_v2di(v, x, 1); }
+
+// The constant elements are one load.
+// CHECK-LABEL: last:
+// CHECK:       mov{{[au]}}ps xmm0, xmmword ptr [rip + {{.*}}]
+// SSE41-NEXT:  pinsrd xmm0, edi, 3
+// SSE41-NEXT:  ret
+// CHECK-LABEL: halves:
+// CHECK:       xorps xmm0, xmm0
+// CHECK-NEXT:  pinsrw xmm0, edi, 1
+// CHECK-NEXT:  pinsrw xmm0, esi, 6
+// CHECK-NEXT:  ret
+// CHECK-LABEL: first:
+// CHECK:       xorps [[ZERO:xmm[0-9]+]], [[ZERO]]
+// CHECK-NEXT:  movss [[ZERO]], xmm0
+Ints last(int x) { return (Ints){1, 2, 3, x}; }
+Shorts halves(short x, short y) { return (Shorts){0, x, 0, 0, 0, 0, y, 0}; }
+Floats first(float x) { return (Floats){x, 0, 0, 0}; }
+
+// CHECK-LABEL: low_half:
+// SSE2:        punpckldq xmm0, xmm1
+// SSE2-NEXT:   xorps xmm1, xmm1
+// SSE2-NEXT:   punpcklqdq xmm0, xmm1
+// SSE41:       movd xmm0, edi
+// SSE41-NEXT:  pinsrd xmm0, esi, 1
+// CHECK-NEXT:  ret
+Ints low_half(int x, int y) { return (Ints){x, y, 0, 0}; }
+
+// Two bytes are one element of 16 bits for SSE2.
+// CHECK-LABEL: pair:
+// SSE2:        shl esi, 8
+// SSE2-NEXT:   or edi, esi
+// SSE2:        pinsrw xmm0, edi, 2
+// SSE41:       pinsrb xmm0, edi, 4
+// SSE41-NEXT:  pinsrb xmm0, esi, 5
+// CHECK-NEXT:  ret
+Bytes pair(char x, char y) { return (Bytes){0, 0, 0, 0, x, y}; }
+
+// movd, movq and the loads clear the other elements.
+// CHECK-LABEL: only_first:
+// CHECK-NEXT:  .cfi_startproc
+// CHECK-NEXT:  movd xmm0, edi
+// CHECK-NEXT:  ret
+// CHECK-LABEL: only_loaded:
+// CHECK-NEXT:  .cfi_startproc
+// CHECK-NEXT:  movsd xmm0, qword ptr [rdi]
+// CHECK-NEXT:  ret
+Ints only_first(int x) { return (Ints){x, 0, 0, 0}; }
+Longs only_loaded(long long *x) { return (Longs){*x, 0}; }

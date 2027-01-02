@@ -311,18 +311,52 @@ LowerVectors::Parts LowerVectors::build(TypeId element, std::span<const OpId> el
     auto is_const = [&](OpId v) {
       return v == OpId::None || (*f)[v].opc == Opcode::ConstInt || (*f)[v].opc == Opcode::ConstFP;
     };
-    if (std::all_of(x.begin(), x.end(), is_const)) {
-      uint64_t halves[2] = {};
-      for (uint32_t i = 0; i != x.size(); ++i)
-        if (x[i] != OpId::None)
-          halves[i * bits / 64] |= f->constBits(x[i]) << i * bits % 64;
+    const uint32_t num_variable = x.size() - std::count_if(x.begin(), x.end(), is_const);
+    const bool has_const = std::any_of(x.begin(), x.end(), [&](OpId v) { return v != OpId::None && is_const(v); });
+    uint64_t halves[2] = {};
+    for (uint32_t i = 0; i != x.size(); ++i)
+      if (x[i] != OpId::None && is_const(x[i]))
+        halves[i * bits / 64] |= f->constBits(x[i]) << i * bits % 64;
+    // {1, x, 2, 3} => insertelement {1, 0, 2, 3}, x, 1
+    const uint32_t max_inserted = bits == 16 || has_sse41 ? n / 2 : bits != 8;
+    if (!num_variable || (!has_neon && has_const && num_variable <= max_inserted)) {
       OpId v = f->getConst(Opcode::ConstSplat, vectorOf(int64_type), halves[0]);
       if (halves[0] != halves[1]) {
         v = getPoison(vectorOf(int64_type));
         for (uint32_t i : {0, 1})
           v = emit(Opcode::InsertElement, (*f)[v].type, {v, getInt(int64_type, halves[i]), getInt(int64_type, i)});
       }
-      parts.push(temp, cast(v, element));
+      v = cast(v, element);
+      for (uint32_t i = 0; i != x.size(); ++i)
+        if (!is_const(x[i]))
+          v = insertElement(v, x[i], i);
+      parts.push(temp, v);
+      continue;
+    }
+    if (bits == 8 && !has_neon && has_const && num_variable <= n / 4) {
+      // SSE2 has no pinsrb: join the bytes to elements of 16 bits.
+      const TypeId int16 = m.getIntType(16);
+      OpId pairs[8];
+      for (uint32_t i = 0; i != 8; ++i) {
+        uint64_t known = 0;
+        OpId v = OpId::None;
+        for (uint32_t j = 2 * i; j != 2 * i + 2 && j < x.size(); ++j) {
+          const uint32_t amount = j % 2 * 8;
+          if (x[j] == OpId::None)
+            continue;
+          if (is_const(x[j])) {
+            known |= f->constBits(x[j]) << amount;
+            continue;
+          }
+          OpId byte = emit(Opcode::ZExt, int16, {x[j]});
+          if (amount)
+            byte = emit(Opcode::Shl, int16, {byte, getInt(int16, amount)});
+          v = v == OpId::None ? byte : emit(Opcode::Or, int16, {v, byte});
+        }
+        const OpId rest = getInt(int16, known);
+        pairs[i] = v == OpId::None ? rest : known ? emit(Opcode::Or, int16, {v, rest}) : v;
+      }
+      parts.push(temp, castToInt(build(int16, pairs)[0], 8));
       continue;
     }
     if (x.size() == n && std::all_of(x.begin(), x.end(), [&](OpId v) { return v == x[0]; })) {
@@ -346,6 +380,14 @@ LowerVectors::Parts LowerVectors::build(TypeId element, std::span<const OpId> el
       v[i] = i < x.size() && x[i] != OpId::None
                  ? emit(Opcode::InsertElement, type, {getPoison(type), x[i], getInt(int64_type, 0)})
                  : OpId::None;
+    // A half of constants is one constant.
+    for (uint32_t i : {0, 1}) {
+      const std::span<OpId> half(v + i * n / 2, n / 2);
+      if (!std::all_of(half.begin(), half.end(), [&](OpId v) { return v != OpId::None && is_const(f->operand(v, 1)); }))
+        continue;
+      std::fill(half.begin(), half.end(), OpId::None);
+      half[0] = cast(f->getConst(Opcode::ConstSplat, vectorOf(int64_type), halves[i]), element);
+    }
     for (uint32_t size = bits, count = n; count != 1; size *= 2, count /= 2)
       for (uint32_t i = 0; i != count / 2; ++i) {
         const OpId a = v[2 * i], b = v[2 * i + 1];
@@ -1015,6 +1057,12 @@ void LowerVectors::lowerInsert(OpId op) {
     }
     parts[0] = cast(emit(Opcode::InsertElement, (*f)[v].type, {v, x, getInt(int64_type, 0)}), element);
     return define(op, parts);
+  }
+  if (!has_neon && (*f)[base].opc == Opcode::ConstSplat && m.types[type].bits == 128) {
+    const bool is_int = m.types[element].kind == TypeKind::Int;
+    const OpId x = f->getConst(is_int ? Opcode::ConstInt : Opcode::ConstFP, element, f->constBits(base));
+    std::replace(elements.begin(), elements.end(), OpId::None, x);
+    return define(op, build(element, {elements.begin(), elements.size()}));
   }
   if (has_neon ? is_source : 2 * num_inserted <= elements.size()) {
     Parts parts = partsOf(base);
