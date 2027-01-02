@@ -92,6 +92,8 @@ class References {
   // What is left of the steps to find one name: the types of templates can go in circles.
   static constexpr unsigned max_steps = 64;
   unsigned num_steps = 0;
+  // DeclTree::base of what typeOf() returned.
+  uint32_t type_base = 0;
 
   // What names in templates most likely mean, by the types that declarations have in the source: the primary template
   // is taken for each of its instances, and the default argument for a parameter.
@@ -183,6 +185,9 @@ public:
   // The class that E in "E." or "E->" most likely has if it depends on parameters, or null.
   const ClassTree *likelyClassOf(const ExprTree &object, bool is_arrow);
   const ClassTree *likelyClassOf(const TypeTree &type);
+  // The type that the variable, member or function in `e` is declared with, or null. `e`, and a type that is not
+  // declared, belong to `base`, which gets the DeclTree::base of the type.
+  const TypeTree *declaredTypeOf(const ExprTree &e, uint32_t &base);
   // The functions that f( or E.f( can mean, and the constructors of a class.
   std::vector<const FunctionTree *> likelyFunctionsOf(const ExprTree &callee);
   std::vector<const FunctionTree *> likelyConstructorsOf(const TypeTree &type);

@@ -514,7 +514,8 @@ Parser::Constructed Parser::parameterOf(const OpenCall &call, size_t i) {
 // left = {a}
 Parser::Constructed Parser::assignedType(ExprTree &left) {
   TypeTree *const type = typeTree(TypeTreeKind::Decltype, t);
-  type->value = &left, type->mask = left.mask | (function ? UsesFrame : 0);
+  ExprTree *const known = withKnownParts(left);
+  type->value = known ? known : &left, type->mask = type->value->mask | (function ? UsesFrame : 0);
   return {type, base};
 }
 
@@ -569,8 +570,9 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   outline.base = &tokens[call.constructed.type ? call.constructed.base : base];
   outline.ignores_access = true;
   const TypeTree *const written = call.constructed.type;
-  const DepthMask mask = call.callee ? call.callee->mask : written ? written->mask : 0;
-  if (mask & ~UsesFrame || (function && !u.decls.enterOutline(outline, *function)))
+  const ExprTree *const callee_tree = call.callee ? withKnownParts(const_cast<ExprTree &>(*call.callee)) : nullptr;
+  if ((call.callee && !callee_tree) || (written && written->mask & ~UsesFrame) ||
+      (function && !u.decls.enterOutline(outline, *function)))
     return signatures;
   const UnevaluatedOperand operand(u.operators, outline);
   const Cx &cx = operand.cx;
@@ -580,10 +582,12 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   bool has_template_args = false;
   std::span<const TemplateArg> explicit_args;
   SmallVector<NodeId> args;
-  for (ExprTree *arg : call.args)
-    args.push_back(arg->mask & ~UsesFrame ? Bad : u.exprs.check(cx, *arg));
+  for (ExprTree *arg : call.args) {
+    const ExprTree *const known = withKnownParts(*arg);
+    args.push_back(known ? u.exprs.check(cx, *known) : Bad);
+  }
   if (call.callee) {
-    const NodeId callee = u.exprs.check(cx, *call.callee);
+    const NodeId callee = u.exprs.check(cx, *callee_tree);
     if (callee == Bad)
       return signatures;
     const Node n = cx.node(callee);
@@ -696,12 +700,85 @@ ExprTree *Parser::memberCall(ExprTree &object, std::string_view name) {
   return exprTree(ExprKind::Call, t, t, callee);
 }
 
+// *(type *)nullptr
+ExprTree *Parser::valueOf(QualType type) {
+  TypeTree *const pointer = typeTree(TypeTreeKind::Pointer, t);
+  pointer->known = u.types.pointerTo(type);
+  ExprTree *const cast = exprTree(ExprKind::Cast, t, t, exprTree(ExprKind::Nullptr, t, t));
+  cast->type = pointer;
+  ExprTree *const value = exprTree(ExprKind::Unary, t, t, cast);
+  value->op = Tok::Star;
+  return value;
+}
+
+// In a template: `e` with a value of the declared type in place of each part whose type depends on no parameter, such
+// as this->items in this->items[0]. Null if the rest depends on one.
+ExprTree *Parser::withKnownParts(ExprTree &e, unsigned depth) {
+  auto is_open = [](DepthMask mask) { return bool(mask & ~UsesFrame); };
+  if (!is_open(e.mask))
+    return &e;
+  // auto x = x;
+  if (depth == 32)
+    return nullptr;
+  uint32_t type_base = base;
+  if (const TypeTree *const type = References(u).declaredTypeOf(e, type_base);
+      type && !is_open(type->mask) && (!type->mask || type_base == base) && !isDeduced(*type)) {
+    const Restore<uint32_t> other_base(base, type_base);
+    if (const QualType known = withoutReference(knownType(*type)); known && !known->isVoid())
+      return valueOf(known);
+  }
+  if (e.kind == ExprKind::Name) {
+    // auto &first = this->items[0];
+    const Symbol *const s = e.name->symbol;
+    DeclTree *const d = s && s->is_local ? s->tree : nullptr;
+    // auto &[key, item] : this->named
+    if (d && d->kind == DeclTreeKind::Binding && d->base == base && as<BindingTree>(d)->init.size() == 1) {
+      auto &b = *as<BindingTree>(d);
+      ExprTree *const init = withKnownParts(*b.init[0], depth + 1);
+      if (!init)
+        return nullptr;
+      b.init = save(std::vector<ExprTree *>{init});
+      ExprTree *const known = exprTree(ExprKind::Name, t, t);
+      known->name = nameOf(const_cast<Symbol &>(*s), t), known->mask = known->name->mask = UsesFrame;
+      return known;
+    }
+    if (!d || !ValueTree::isKind(d->kind) || d->base != base || as<ValueTree>(d)->init.size() != 1 ||
+        !isDeduced(*as<ValueTree>(d)->type))
+      return nullptr;
+    return withKnownParts(*as<ValueTree>(d)->init[0], depth + 1);
+  }
+  const bool has_list = e.kind == ExprKind::Call || e.kind == ExprKind::Subscript;
+  if (!has_list && e.kind != ExprKind::Member && e.kind != ExprKind::Paren && e.kind != ExprKind::Unary)
+    return nullptr;
+  ExprTree *const a = withKnownParts(*e.a(), depth + 1);
+  if (!a || (e.kind == ExprKind::Member && is_open(e.name->mask)))
+    return nullptr;
+  ExprTree *const known = exprTree(e.kind, t, t, a);
+  known->op = e.op, known->extent = e.extent, known->name = e.name;
+  if (has_list) {
+    std::vector<ExprTree *> list;
+    // make_unique<Item>(args...) is as good without them.
+    const bool has_types = a->kind == ExprKind::Name && a->name->has_args;
+    for (ExprTree *arg : e.list()) {
+      ExprTree *const value = withKnownParts(*arg, depth + 1);
+      if (!value && (has_types || arg->kind == ExprKind::Expansion))
+        continue;
+      // {} converts to nearly every parameter.
+      list.push_back(value ? value : exprTree(ExprKind::BracedList, t, t));
+      known->mask |= list.back()->mask;
+    }
+    known->setList(save(list));
+  }
+  return known;
+}
+
 // Without a reference. Null if the analysis cannot know it.
 QualType Parser::knownTypeOf(ExprTree &e) {
   TypeTree type;
-  type.kind = TypeTreeKind::Decltype, type.value = &e, type.extent = e.extent;
+  ExprTree *const known = withKnownParts(e);
+  type.kind = TypeTreeKind::Decltype, type.value = known ? known : &e, type.extent = e.extent;
   // f() can be a call of a member function, which needs the class of *this.
-  type.mask = e.mask | (function ? UsesFrame : 0);
+  type.mask = type.value->mask | (function ? UsesFrame : 0);
   return withoutReference(knownType(type));
 }
 

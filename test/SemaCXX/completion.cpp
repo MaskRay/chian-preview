@@ -14,6 +14,7 @@ template <class T> struct Box : Base {
 template <class T> struct List {
   T *begin();
   T *end();
+  T *at(int index);
 };
 template <class T> struct Pointer {
   T *operator->();
@@ -594,6 +595,47 @@ void paint(colors::Pen &pen, colors::Hue other = colors::Hue::Mint) {
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):33 %s | grep Mint | FileCheck %s --check-prefix=HUE_RETURN --match-full-lines
 // HUE_RETURN: COMPLETION: Mint : colors::Hue::Mint
 colors::Hue some_hue() { return colors::Hue::Mint; }
+
+// In a template, an object whose class depends on T can have members that do not.
+struct Wheel {
+  int mass;
+  Wheel *next(int count);
+};
+struct Couple {
+  Wheel *left;
+  int right;
+};
+template <class T> struct Machine {
+  lib::List<Wheel> parts;
+  Couple couple;
+  Machine &self();
+  void build(T t, Machine &other) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):26 %s | xargs | FileCheck %s --check-prefix=OWN_MEMBER --match-full-lines
+// OWN_MEMBER: COMPLETION: Wheel : struct COMPLETION: mass : int mass COMPLETION: next : Wheel *next(int count)
+    this->parts.begin()->mass = 1;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):31 %s | xargs | FileCheck %s --check-prefix=OTHER_MEMBER --match-full-lines
+// OTHER_MEMBER: COMPLETION: Wheel : struct COMPLETION: mass : int mass COMPLETION: next : Wheel *next(int count)
+    other.self().parts.at(t)->mass = 1;
+    auto &first = *this->parts.begin();
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):11 %s | xargs | FileCheck %s --check-prefix=DEDUCED_MEMBER --match-full-lines
+// DEDUCED_MEMBER: COMPLETION: Wheel : struct COMPLETION: mass : int mass COMPLETION: next : Wheel *next(int count)
+    first.mass = 1;
+    auto [left, right] = this->couple;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):11 %s | xargs | FileCheck %s --check-prefix=BOUND_MEMBER --match-full-lines
+// BOUND_MEMBER: COMPLETION: Wheel : struct COMPLETION: mass : int mass COMPLETION: next : Wheel *next(int count)
+    left->mass = 1;
+    Machine *declared = this->parts.begin();
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):15 %s | xargs | FileCheck %s --check-prefix=DECLARED_MEMBER --match-full-lines
+// DECLARED_MEMBER: COMPLETION: Machine : struct COMPLETION: build : void build(T t, Machine &other) COMPLETION: couple : Couple couple COMPLETION: parts : lib::List<Wheel> parts COMPLETION: self : Machine &self()
+    declared->couple = {};
+    auto loop = loop + t;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+1):10 %s | count 0
+    loop.mass = 1;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):16 %s | grep OVERLOAD | FileCheck %s --check-prefix=MEMBER_CALL --match-full-lines
+// MEMBER_CALL: OVERLOAD: Wheel *next(<int count>)
+    first.next(1);
+  }
+};
 
 // The constructors of a class without a name.
 struct {

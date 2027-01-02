@@ -368,6 +368,8 @@ private:
   Constructed elementOf(const Constructed &whole, size_t i);
   Constructed parameterOf(const OpenCall &call, size_t i);
   Constructed assignedType(ExprTree &left);
+  ExprTree *valueOf(QualType type);
+  ExprTree *withKnownParts(ExprTree &e, unsigned depth = 0);
   static Constructed fieldOf(const ClassTree *c, const Identifier *name);
   std::vector<const FunctionTree *> likelyFunctionsOf(const OpenCall &call);
   Constructed initializedType(NameTree &name, const Token *first, const FunctionTree &constructor);

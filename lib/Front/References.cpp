@@ -144,6 +144,21 @@ const ClassTree *References::likelyClassOf(const ExprTree &object, bool is_arrow
   return classOf(is_arrow ? elementOf(type) : type);
 }
 
+const TypeTree *References::declaredTypeOf(const ExprTree &e, uint32_t &base) {
+  num_steps = max_steps, type_base = base;
+  const ExprTree &named = e.kind == ExprKind::Call ? *e.a() : e;
+  const Symbol *const s = named.kind == ExprKind::Name     ? symbolOf(*named.name)
+                          : named.kind == ExprKind::Member ? memberOf(named)
+                                                           : nullptr;
+  const DeclTree *const t = s ? patternOf(*targetOf(const_cast<Symbol *>(s))) : nullptr;
+  // The result of a function, but not the type of its name.
+  if (t && (t->kind == DeclTreeKind::Function) != (e.kind == ExprKind::Call))
+    return nullptr;
+  const TypeTree *const type = typeOf(e);
+  base = type_base;
+  return type;
+}
+
 const ClassTree *References::likelyClassOf(const TypeTree &type) {
   num_steps = max_steps;
   return classOf(&type);
@@ -185,6 +200,7 @@ const TypeTree *References::typeOf(const Symbol *s) {
   if (!t || !num_steps)
     return nullptr;
   --num_steps;
+  type_base = t->base;
   if (t->kind == DeclTreeKind::Function)
     return as<FunctionTree>(t)->type->element;
   if (!ValueTree::isKind(t->kind))
