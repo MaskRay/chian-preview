@@ -47,8 +47,8 @@ enum class BuiltinMacro : uint8_t {
 struct Macro {
   // After the name; it is lexed when the macro is used for the first time.
   const char *text = nullptr, *text_end = nullptr;
-  std::span<Token> body;
-  std::span<Identifier *> params;
+  std::span<Token> body = {};
+  std::span<Identifier *> params = {};
   bool is_function = false, is_variadic = false, is_lexed = false;
   // While its replacement is read.
   bool is_disabled = false;

@@ -3100,7 +3100,7 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
   if (definesAlias(u, f, t))
     return;
   if (!u.options.lang.isCXX())
-    return defineC(f, t);
+    return defineC(f);
   if (!f.is_inline || !f.attrs.rare->asm_name.empty())
     u.addDefinition(f);
   if (!f.is_inline && !(f.attrs.is_target && f.linkage == Linkage::Internal)) {
@@ -3116,7 +3116,7 @@ void Declarations::define(Fn &f, const FunctionTree &t) {
     u.unchecked.push(&f);
 }
 
-void Declarations::defineC(Fn &f, const FunctionTree &t) {
+void Declarations::defineC(Fn &f) {
   // GNU: a definition replaces an "extern inline" one of gnu_inline, and no other.
   const bool replaces = f.is_available_externally && (u.options.gnu89_inline || f.attrs.gnu_inline);
   if ((f.checked != State::Unknown || f.is_deferred) && !replaces)

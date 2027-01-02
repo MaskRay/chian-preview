@@ -692,7 +692,8 @@ std::vector<EncodedPart> Encoder::allocation(const Allocation &a) {
   list(all, a.placement);
   all.push_back(part("_"));
   // clang leaves the first bound of an array out.
-  TypeTree array{.kind = TypeTreeKind::Array, .mask = a.type->mask | (a.count ? a.count->mask : 0)};
+  TypeTree array;
+  array.kind = TypeTreeKind::Array, array.mask = a.type->mask | (a.count ? a.count->mask : 0);
   array.extent = a.type->extent, array.element = a.type, array.value = a.count;
   add(all, type(a.is_array ? array : *a.type));
   if (a.has_init) {
