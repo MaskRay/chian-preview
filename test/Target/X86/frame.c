@@ -280,3 +280,16 @@ int second(int, int), third(int, int, int);
 int swap_arguments(int x, int y) { return second(y, x) + 1; }
 int call_argument(int (*f)(int), int x) { return f(x) + 1; }
 int rotate_arguments(int x, int y, int z) { return third(y, z, x) + 1; }
+
+// A save of rbx is shorter than a store and a reload.
+// CHECK-LABEL: <pointer_across_call>:
+// CHECK:     pushq %rbx
+// CHECK-NEXT: movq %rdi, %rbx
+// CHECK:     callq
+// CHECK:     movq $0x0, (%rbx)
+// CHECK-NEXT: popq %rbx
+void use(void **, int);
+void pointer_across_call(void **p, int x) {
+  use(p, x);
+  *p = 0;
+}

@@ -542,14 +542,19 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
   return true;
 }
 
+// A push and a pop count less than two accesses to a slot: they are shorter.
+constexpr double save_factor = 1.4;
+
 // An unsaved register of Class, if its store and its restore on the way out
 // cost no more than what a value saves that lives there: its own store and a
 // reload after each call that it is read after. The cheapest register goes.
+// The factor of saveCost() is only for evictions: without it, the code here is
+// shorter and as fast.
 // Most calls find none, and get_benefit is slow.
 unsigned Allocator::takeUnsaved(RegAllocState &s, unsigned reg_class, const RegUnits &forbidden,
                                 function_ref<double()> get_benefit) {
   const Unsaved u = cheapestUnsaved(s.b, reg_class, forbidden);
-  if (!u.reg || u.cost > get_benefit())
+  if (!u.reg || u.cost > save_factor * get_benefit())
     return 0;
   return saveHere(s, u.reg);
 }
@@ -589,7 +594,6 @@ void Allocator::noteFrameUse(Block &b) {
 // What taking the unsaved register reg in b costs: its store and its reload.
 // The function saves all of them in one place, so if that
 // has to move up for this one, the others cost more as well.
-// A push and a pop count less than two accesses to a slot: they are shorter.
 double Allocator::saveCost(Block &b, unsigned reg) {
   Block &region = aboveLoops(save_region ? *dominators.findNearestCommonDominator(save_region, &b) : b);
   double cost = 0.0;
@@ -597,7 +601,7 @@ double Allocator::saveCost(Block &b, unsigned reg) {
     cost = std::popcount(saves) * (weight(region) - weight(*save_region));
   if (!(saves & saveOf(reg)))
     cost += weight(region);
-  return 1.4 * std::max(0.0, cost);
+  return save_factor * std::max(0.0, cost);
 }
 
 // The unsaved register of Class outside avoid_units that costs least to take in b. Its number is 0 if there is none.
