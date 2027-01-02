@@ -446,13 +446,15 @@ bool Assembler::encodeSpecial(std::string_view name, unsigned size, std::span<co
         return e.imm(a.value, 1), true;
       }
   const bool is_reg = last.kind == Register && !isXMM(last.reg) && (!size || size == last.size);
+  // Programs replace the constant of a movabs, which has 64 bits whatever its value is.
+  if (args.size() == 2 && a.kind == Immediate && is_reg && last.size == 8 &&
+      (name == "movabs" || (name == "mov" && a.value != int32_t(a.value))))
+    return e.imm(0xb848 | last.reg >> 3 | (last.reg & 7) << 8, 2), e.imm(a.value, 8), true;
   // movImm clears a register with an instruction that changes the flags.
-  if ((name == "mov" || name == "movabs") && args.size() == 2 && a.kind == Immediate && is_reg && a.value) {
+  if (name == "mov" && args.size() == 2 && a.kind == Immediate && is_reg && a.value) {
     // Also ~N for a large N, whose upper bits are set.
     if (last.size == 4 && (fitsImm(a.value, 4, false) || a.value >> 32 == -1))
       return e.movImm(last.reg, uint32_t(a.value)), true;
-    if (last.size == 8 && a.value != int32_t(a.value))
-      return e.movImm(last.reg, a.value), true;
   }
   if (name == "imul" && a.kind == Immediate && args.size() > 1 && is_reg && last.size > 1 && args[1].kind == Register &&
       args[1].size == last.size)
@@ -750,7 +752,7 @@ void Assembler::instruction(std::string_view name) {
   }
   if (!error.empty())
     return;
-  // An address is encoded as a number of 32 bits, and a relocation replaces it.
+  // An address is encoded as a number of 32 bits, or 64 for movabs, and a relocation replaces it.
   constexpr int64_t placeholder = 0x7fffffff;
   AsmArgument address;
   if (!args.empty() && args[0].kind == AsmArgument::Immediate && args[0].symbol != ~0u)
@@ -762,11 +764,13 @@ void Assembler::instruction(std::string_view name) {
     return fail("instruction '" + std::string(name) + "'");
   if (address.kind == AsmArgument::None)
     return;
-  uint8_t *const number = e.code.end() - 4;
+  const bool is_wide = name.starts_with("movabs");
+  uint8_t *const number = e.code.end() - (is_wide ? 8 : 4);
   if (memcmp(number, &placeholder, 4))
     return fail("address as an operand of '" + std::string(name) + "'");
   memset(number, 0, 4);
   const bool is_unsigned = size == 4 || (args.size() == 2 && args[1].size == 4);
-  e.fixups.push({e.offset() - 4, address.symbol, address.value, is_unsigned ? Reloc::Abs32 : Reloc::Abs32S});
+  const Reloc reloc = is_wide ? Reloc::Abs64 : is_unsigned ? Reloc::Abs32 : Reloc::Abs32S;
+  e.fixups.push({e.offset() - (is_wide ? 8 : 4), address.symbol, address.value, reloc});
 }
 } // namespace lamvil

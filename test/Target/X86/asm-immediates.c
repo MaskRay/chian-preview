@@ -1,6 +1,6 @@
 // A constant is an immediate also if only inlining shows it, as long as the constraint allows its value.
 // RUN: lamvil -fno-clang -O0 -c %s -o %t.O0.o
-// RUN: lamvil -fno-clang -O2 -c %s -o %t.o && llvm-objdump -d --no-show-raw-insn --no-addresses %t.o | FileCheck %s
+// RUN: lamvil -fno-clang -O2 -c %s -o %t.o && llvm-objdump -dr --no-show-raw-insn --no-addresses %t.o | FileCheck %s
 #define INLINE static inline __attribute__((always_inline))
 INLINE void add(long v, long *p) { asm volatile("addq %1, %0" : "+m"(*p) : "er"(v)); }
 INLINE void and(int v, unsigned char *p) { asm volatile("andb %b1, %0" : "+m"(*p) : "iq"(v)); }
@@ -35,4 +35,14 @@ int constants(long *p, unsigned char *q, int *r) {
   move(0x80000030);
 #endif
   return in_out(8, r);
+}
+
+// The constant of a movabs has 64 bits, as another program may replace it.
+// CHECK-LABEL: <wide>:
+// CHECK:       movabsq $0x5, %rax
+// CHECK-NEXT:  movabsq $0x0, %r9
+// CHECK-NEXT:  R_X86_64_64 number+0x8
+void wide(void) {
+  extern int number;
+  asm("movabsq $5, %%rax; movabs $number+8, %%r9" ::: "rax", "r9");
 }
