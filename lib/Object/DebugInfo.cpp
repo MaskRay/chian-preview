@@ -775,8 +775,6 @@ void DebugInfoWriter::writeConstant(const Entry &e) {
 
 void DebugInfoWriter::writeVariable(uint32_t entry) {
   const Entry &e = m.debug_entries[entry];
-  if (e.line && !(e.flags & Entry::Artificial))
-    number(at_decl_file, w.file_number[e.file]), number(at_decl_line, e.line);
   if (e.flags & Entry::HasValue)
     return writeConstant(e);
   // That of a function that is inlined somewhere has places where there is code.
@@ -959,6 +957,8 @@ void DebugInfoWriter::writeEntry(uint32_t entry) {
               : e.kind == Entry::UsingNamespace ? at_import
                                                 : at_type,
               e.type);
+  if (e.line && !(e.flags & Entry::Artificial))
+    number(at_decl_file, w.file_number[e.file]), number(at_decl_line, e.line);
   switch (e.kind) {
   case Entry::Base:
     number(at_byte_size, e.value);

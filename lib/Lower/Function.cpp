@@ -290,7 +290,7 @@ void FunctionLowering::prologue() {
                                body.coroutine || (p->type->isRecord() && p->type->record->isDestroyedByCallee()));
     if (!is_used) {
       if (p && function_entry)
-        l.addDebugVariable(*p, scope);
+        l.debug->addLocal(*p, scope);
       continue;
     }
     const Variable &v = *p;
@@ -310,7 +310,7 @@ void FunctionLowering::prologue() {
 }
 
 void FunctionLowering::recordVariable(const Variable &v) {
-  const uint32_t entry = function_entry ? l.addDebugVariable(v, scope) : 0;
+  const uint32_t entry = function_entry ? l.debug->addLocal(v, scope) : 0;
   if (block == BlockId::None)
     return;
   OpId slot = slotOf(v);
@@ -334,7 +334,7 @@ void FunctionLowering::recordVariable(const Variable &v) {
   // alias: they are variables of their own.
   for (const Variable *b : l.debug->bindingsOf(v))
     if (const std::optional<uint64_t> offset = offsetInVariable(v, b->alias())) {
-      r.instance = f.addInstance({l.addDebugVariable(*b, scope), at});
+      r.instance = f.addInstance({l.debug->addLocal(*b, scope), at});
       r.is_indirect = !is_object || v.type->isReference();
       r.offset = r.is_indirect ? 0 : *offset, r.pointee_offset = r.is_indirect ? *offset : 0;
       f.addRecord(r, f.last(block), block);

@@ -39,6 +39,7 @@ int f(const Byte *const p, Row (&rows)[2], Refs refs) {
 // CHECK-NEXT: DW_AT_type ({{.*}} "Row (&)[2]")
 // CHECK:      DW_AT_name ("Byte")
 // CHECK-NEXT: DW_AT_type ({{.*}} "unsigned char")
+// CHECK:      DW_AT_decl_line (7)
 // CHECK:      DW_AT_name ("Row")
 // CHECK-NEXT: DW_AT_type ({{.*}} "Byte[4]")
 // CHECK:      DW_AT_name ("Pair")

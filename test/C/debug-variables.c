@@ -4,7 +4,7 @@
 // RUN: lamvil -fno-clang -g -O2 -c %s -o %t.o && llvm-dwarfdump --verify %t.o
 // RUN: llvm-dwarfdump --debug-info %t.o | FileCheck %s --check-prefix=O2
 
-struct opaque;
+struct opaque; struct list;
 struct list {
   struct list *next;
   int low : 5;
@@ -81,19 +81,26 @@ int f(struct list *restrict p, int n, int (*fn)(int, ...), struct { long a[4]; }
 // CHECK:      NULL
 // CHECK:      DW_TAG_structure_type
 // CHECK-NEXT: DW_AT_name ("list")
+// CHECK-NEXT: DW_AT_decl_file ("{{.*}}debug-variables.c")
+// CHECK-NEXT: DW_AT_decl_line (8)
 // CHECK-NEXT: DW_AT_byte_size (24)
 // CHECK:      DW_AT_name ("low")
+// CHECK:      DW_AT_decl_line (10)
 // CHECK:      DW_AT_data_bit_offset (64)
 // CHECK-NEXT: DW_AT_bit_size (5)
 // CHECK:      DW_AT_name ("rest")
 // CHECK:      DW_AT_data_bit_offset (69)
 // CHECK:      DW_TAG_member
 // CHECK-NEXT: DW_AT_type (0x[[UNION:[0-9a-f]*]]
+// CHECK-NEXT: DW_AT_decl_file
+// CHECK-NEXT: DW_AT_decl_line (12)
 // CHECK-NEXT: DW_AT_data_member_location (12)
 // CHECK:      0x[[RESTRICT]]: DW_TAG_restrict_type
 // CHECK:      0x[[VLA]]: DW_TAG_array_type
 // CHECK:      DW_AT_count (0x[[SIZE]])
 // CHECK:      DW_AT_name ("named")
+// CHECK-NEXT: DW_AT_decl_file ("{{.*}}named.h")
+// CHECK-NEXT: DW_AT_decl_line (1)
 // CHECK-NEXT: DW_AT_byte_size (8)
 // CHECK-NOT:  "unused"
 // CHECK-NOT:  "dropped"
@@ -106,9 +113,10 @@ int f(struct list *restrict p, int n, int (*fn)(int, ...), struct { long a[4]; }
 // CHECK:      DW_AT_name ("opaque")
 // CHECK-NEXT: DW_AT_declaration
 // CHECK:      DW_AT_name ("in_named")
-// CHECK-NEXT: DW_AT_byte_size (4)
+// CHECK:      DW_AT_byte_size (4)
 // CHECK:      DW_AT_name ("in_union")
 // CHECK:      DW_TAG_enumeration_type
+// CHECK:      DW_AT_decl_line (13)
 // CHECK:      DW_AT_const_value (-1)
 
 // O2:     DW_AT_name ("inner")

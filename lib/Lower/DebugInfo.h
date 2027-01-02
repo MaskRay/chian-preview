@@ -5,6 +5,7 @@
 #include "HIR/WrittenTypes.h"
 #include "IR/IR.h"
 #include "Support/DenseMap.h"
+#include <functional>
 #include <vector>
 
 namespace lamvil::hir {
@@ -14,6 +15,7 @@ class DebugInfo {
   Arena &arena;
   const WrittenTypes &written;
   const bool is_cxx;
+  const std::function<std::pair<uint32_t, uint32_t>(SourceLoc)> place_of;
   // By QualType::opaque() of the canonical type.
   DenseMap<uint64_t, uint32_t> types;
   // Pointers, references and qualified types, by kind << 32 | type.
@@ -38,6 +40,7 @@ class DebugInfo {
   std::vector<std::pair<uint32_t, const Function *>> local_types;
 
   uint32_t add(const DebugEntry &e) { return m.debug_entries.push(e); }
+  void setPlace(DebugEntry &e, SourceLoc loc);
   uint32_t typedefEntry(const Decl &alias);
   uint32_t qualified(uint32_t type, unsigned quals);
   uint32_t describe(QualType t, const WrittenType *w);
@@ -58,8 +61,10 @@ class DebugInfo {
   uint32_t scopeOfType(const Decl &d, const Function *f);
 
 public:
-  DebugInfo(ModuleInfo &m, Arena &arena, const WrittenTypes &written, bool is_cxx)
-      : m(m), arena(arena), written(written), is_cxx(is_cxx) {}
+  // `place_of` returns the index in ModuleInfo::files and the line.
+  DebugInfo(ModuleInfo &m, Arena &arena, const WrittenTypes &written, bool is_cxx,
+            std::function<std::pair<uint32_t, uint32_t>(SourceLoc)> place_of)
+      : m(m), arena(arena), written(written), is_cxx(is_cxx), place_of(std::move(place_of)) {}
   // Without scopes, but with the arguments of a template.
   std::string_view nameOf(const Decl &d, const Instance *instance = nullptr);
   std::string_view functionName(const Function &f);
@@ -68,9 +73,9 @@ public:
   uint32_t addFunction(const Function &f, const Body &body, uint32_t subprogram);
   // The entry of a scope in the last function. Its outermost block shares that of the parameters.
   uint32_t scopeEntry(uint32_t scope) const { return current.entry + (scope == current.outermost_block ? 0 : scope); }
-  uint32_t addLocal(const Variable &v, uint32_t scope, uint32_t file, uint32_t line);
+  uint32_t addLocal(const Variable &v, uint32_t scope);
   // `function`: that around a static variable, or null.
-  void addGlobal(const Variable &v, const Function *function, uint32_t symbol, uint32_t file, uint32_t line);
+  void addGlobal(const Variable &v, const Function *function, uint32_t symbol);
   std::span<const Variable *const> bindingsOf(const Variable &object) const {
     const auto it = written.bindings.find(&object);
     return it == written.bindings.end() ? std::span<const Variable *const>() : it->second;

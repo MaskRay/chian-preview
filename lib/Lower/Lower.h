@@ -299,7 +299,6 @@ public:
   uint32_t locationId(SourceLoc loc, uint32_t scope);
   // Index in ModuleInfo::subprograms, or ~0 without -g.
   uint32_t subprogramOf(const Function &f, uint32_t symbol, const Body &body);
-  uint32_t addDebugVariable(const Variable &v, uint32_t scope);
 
   void fail(std::string_view reason) {
     if (unsupported.empty())

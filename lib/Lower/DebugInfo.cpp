@@ -71,11 +71,17 @@ uint32_t DebugInfo::qualified(uint32_t type, unsigned quals) {
   return type;
 }
 
+void DebugInfo::setPlace(Entry &e, SourceLoc loc) {
+  if (loc)
+    std::tie(e.file, e.line) = place_of(loc);
+}
+
 uint32_t DebugInfo::typedefEntry(const Decl &alias) {
   if (auto it = typedefs.find(&alias); it != typedefs.end())
     return it->second;
   Entry e{.kind = Entry::Typedef, .parent = scopeOf(alias), .type = typeEntry(alias.type, written.of(alias))};
   e.name = nameOf(alias);
+  setPlace(e, alias.loc);
   return typedefs[&alias] = add(e);
 }
 
@@ -261,6 +267,7 @@ void DebugInfo::describeVirtualFunctions(const Record &r, uint32_t entry) {
     e.type = typeEntry(f->type.element(), w ? w->element : nullptr);
     e.extra = f->vtable_index / 8;
     e.name = functionName(*f);
+    setPlace(e, f->loc);
     const uint32_t function = members[f] = add(e);
     addParameterTypes(f->type, w, r.type, function);
   }
@@ -269,6 +276,8 @@ void DebugInfo::describeVirtualFunctions(const Record &r, uint32_t entry) {
 void DebugInfo::describeRecord(const Record &r, uint32_t entry) {
   m.debug_entries[entry].flags = !is_cxx ? 0 : r.is_passed_as_bytes ? Entry::PassedAsBytes : Entry::PassedByAddress;
   m.debug_entries[entry].value = r.size;
+  // A lambda has only `loc`.
+  setPlace(m.debug_entries[entry], r.definition_loc ? r.definition_loc : r.loc);
   if (r.instance)
     addTemplateArguments(*r.instance, entry);
   if (auto it = written.members.find(&r); it != written.members.end())
@@ -286,6 +295,7 @@ void DebugInfo::describeRecord(const Record &r, uint32_t entry) {
     for (const Capture &c : r.captures)
       if (c.field == f)
         e.name = c.is_this ? "this" : nameOf(*c.variable);
+    setPlace(e, f->loc);
     add(e);
   }
   if (auto it = written.static_members.find(&r); it != written.static_members.end())
@@ -298,6 +308,7 @@ uint32_t DebugInfo::declareStaticMember(const Variable &v, uint32_t record) {
   Entry e{.kind = Entry::Variable, .flags = Entry::Declaration | Entry::External, .parent = record};
   e.type = typeEntry(v.type, written.of(v));
   e.name = nameOf(v, v.instance);
+  setPlace(e, v.loc);
   ConstantValue value;
   if (v.type.isConst() && v.type->isInteger() && v.body && v.init != NodeId::None &&
       Evaluator(*v.body).evaluate(v.init, value) && value.kind == ConstantValue::Int)
@@ -309,6 +320,7 @@ void DebugInfo::describeEnum(const Enum &e, uint32_t entry) {
   const uint32_t type = typeEntry(e.underlying);
   m.debug_entries[entry].flags = e.is_scoped ? Entry::IsScoped : 0;
   m.debug_entries[entry].value = sizeOf(e.underlying);
+  setPlace(m.debug_entries[entry], e.definition_loc ? e.definition_loc : e.loc);
   m.debug_entries[entry].type = type;
   for (const EnumConstant *c : e.constants)
     add({.kind = Entry::Enumerator,
@@ -350,10 +362,10 @@ uint32_t DebugInfo::addFunction(const Function &f, const Body &body, uint32_t su
   return current.entry;
 }
 
-uint32_t DebugInfo::addLocal(const Variable &v, uint32_t scope, uint32_t file, uint32_t line) {
+uint32_t DebugInfo::addLocal(const Variable &v, uint32_t scope) {
   Entry e{.kind = v.is_parameter ? Entry::Parameter : Entry::Variable, .parent = scopeEntry(scope)};
   e.type = typeEntry(v.type, written.of(v));
-  e.file = file, e.line = line;
+  setPlace(e, v.loc);
   e.name = nameOf(v);
   e.extra = v.type->isReference() ? 8 : sizeOf(v.type);
   const uint32_t entry = add(e);
@@ -372,12 +384,13 @@ uint32_t DebugInfo::addLocal(const Variable &v, uint32_t scope, uint32_t file, u
   return entry;
 }
 
-void DebugInfo::addGlobal(const Variable &v, const Function *function, uint32_t symbol, uint32_t file, uint32_t line) {
+void DebugInfo::addGlobal(const Variable &v, const Function *function, uint32_t symbol) {
   if (v.is_static_member) {
     definitions.push_back({add({.kind = Entry::Variable, .value = symbol + 1}), &v});
     return;
   }
-  Entry e{.kind = Entry::Variable, .file = file, .line = line, .name = nameOf(v, v.instance), .value = symbol + 1};
+  Entry e{.kind = Entry::Variable, .name = nameOf(v, v.instance), .value = symbol + 1};
+  setPlace(e, v.loc);
   if (e.name.empty())
     return;
   if (function) {

@@ -60,6 +60,9 @@ using namespace outer;
 // CHECK:      DW_AT_type ({{.*}} "int Derived::*")
 // CHECK:      DW_AT_name ("Local")
 // CHECK:      DW_AT_type ({{.*}} "int &&")
+// CHECK:      DW_TAG_class_type
+// CHECK-NEXT: DW_AT_decl_file
+// CHECK-NEXT: DW_AT_decl_line (34)
 // CHECK:      DW_AT_name ("operator()")
 // CHECK:      DW_AT_name ("this")
 // CHECK-NEXT: DW_AT_type
@@ -83,6 +86,7 @@ using namespace outer;
 // CHECK:      DW_AT_artificial
 // CHECK:      0x[[ID:[0-9a-f]*]]: DW_TAG_subprogram
 // CHECK-NEXT: DW_AT_name ("id")
+// CHECK:      DW_AT_decl_line (22)
 // CHECK:      DW_AT_vtable_elem_location (DW_OP_constu 0x2)
 // CHECK-NEXT: DW_AT_declaration
 // CHECK:      0x[[BASE:[0-9a-f]*]]: DW_TAG_structure_type

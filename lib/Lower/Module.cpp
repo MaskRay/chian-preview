@@ -421,10 +421,8 @@ void Lowering::lowerVariable(const Variable &v, const Function *function) {
   if (function && !options.is_cxx && v.attrs.rare->asm_name.empty())
     g.name = arena.save(std::string(nameOf(*function)) + "." + std::string(nameOf(v)));
   defined_symbols.push(symbol);
-  if (debug) {
-    const PresumedLoc at = sources.presumed(v.loc);
-    debug->addGlobal(v, function, symbol, fileId(at.file), at.line);
-  }
+  if (debug)
+    debug->addGlobal(v, function, symbol);
 }
 
 // Returns false if it is not known what it stands for.
@@ -625,7 +623,10 @@ void Lowering::describeSource(std::string_view path, std::string_view directory,
   file_ids.findOrAdd(std::hash<std::string_view>()(name), 0, [](uint32_t) { return false; });
   m.unit = {"lamvil", 0, uint16_t(language), 5};
   m.debug_entries.push({.kind = DebugEntry::Unit});
-  debug = std::make_unique<DebugInfo>(m, arena, written, options.is_cxx);
+  debug = std::make_unique<DebugInfo>(m, arena, written, options.is_cxx, [this](SourceLoc loc) {
+    const PresumedLoc at = sources.presumed(loc);
+    return std::pair(fileId(at.file), at.line);
+  });
 }
 
 uint32_t Lowering::locationId(SourceLoc loc, uint32_t scope) {
@@ -657,11 +658,6 @@ uint32_t Lowering::subprogramOf(const Function &f, uint32_t symbol, const Body &
   p.is_external = linkageOf(f) != DataLinkage::Internal;
   p.entry = debug->addFunction(f, body, m.subprograms.size());
   return m.subprograms.push(p);
-}
-
-uint32_t Lowering::addDebugVariable(const Variable &v, uint32_t scope) {
-  const PresumedLoc at = sources.presumed(v.loc);
-  return debug->addLocal(v, scope, fileId(at.file), at.line);
 }
 
 //===----------------------------------------------------------------------===//
