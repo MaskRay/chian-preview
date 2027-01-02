@@ -671,6 +671,27 @@ template <class T> requires Chained<T> void use_constraints(T t, Joined<int> aut
   T::create();
 }
 
+// The parameters of a generic lambda most likely are the elements of the first argument in front of it.
+template <class Range, class F> void for_all(Range &&range, F f);
+template <class Iterator, class F> void for_all(Iterator first, Iterator last, F f);
+void guess_elements(lib::List<Wheel> &wheels, Wheel *first, Wheel (&all)[2]) {
+  for_all(wheels, [](const auto &wheel) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):11 %s | xargs | FileCheck %s --check-prefix=IN_RANGE --match-full-lines
+// IN_RANGE: COMPLETION: Wheel : struct COMPLETION: mass : int mass COMPLETION: next : Wheel *next(int count)
+    wheel.mass;
+  });
+  for_all(first, first + 2, [&](auto &a, auto &b) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):7 %s | xargs | FileCheck %s --check-prefix=BEHIND_ITERATOR --match-full-lines
+// BEHIND_ITERATOR: COMPLETION: Wheel : struct COMPLETION: mass : int mass COMPLETION: next : Wheel *next(int count)
+    b.mass = 1;
+  });
+  for_all(all, [](auto wheel) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):20 %s | xargs | FileCheck %s --check-prefix=IN_ARRAY --match-full-lines
+// IN_ARRAY: COMPLETION: Wheel : struct COMPLETION: mass : int mass COMPLETION: next : Wheel *next(int count)
+    wheel.next(1)->mass = 1;
+  });
+}
+
 // The constructors of a class without a name.
 struct {
   Item item;

@@ -1776,6 +1776,8 @@ ExprTree *Parser::parseLambda() {
     declare(SymbolKind::Function, f->name, f, record->inner);
   }
   record->members = save(std::vector<DeclTree *>{l->call_template ? static_cast<DeclTree *>(l->call_template) : f});
+  if (u.cursor && u.hasCursor(t, after(t)))
+    initializeParams(*f);
   parseFunctionBody(*f);
   if (is_failed)
     return nullptr;

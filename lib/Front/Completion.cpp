@@ -162,7 +162,10 @@ static bool isDeduced(const TypeTree &type) {
   const TypeTree *t = &type;
   while (t->element && t->kind != TypeTreeKind::Auto)
     t = t->element;
-  return t->kind == TypeTreeKind::Auto || t->kind == TypeTreeKind::Decltype || t->kind == TypeTreeKind::Typeof;
+  // "auto" in a parameter is the name of a template parameter.
+  const Symbol *const s = t->kind == TypeTreeKind::Name ? t->name->symbol : nullptr;
+  return t->kind == TypeTreeKind::Auto || t->kind == TypeTreeKind::Decltype || t->kind == TypeTreeKind::Typeof ||
+         (s && s->kind == SymbolKind::TypeParam && as<TemplateParamTree>(s->tree)->is_invented);
 }
 
 // Of an aggregate. An unnamed bit-field is none.
@@ -1000,10 +1003,28 @@ void Parser::initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init
   }
   if (!at(Tok::RParen) || !u.hasCursor(body, end))
     return;
-  const QualType known = knownTypeOf(*range);
-  ExprTree *value = known && known->isArray() ? range : memberCall(*range, "begin");
-  value = exprTree(ExprKind::Unary, t, t, value);
+  init = save(std::vector<ExprTree *>{firstOf(*range)}), style = InitStyle::Copy;
+}
+
+ExprTree *Parser::firstOf(ExprTree &range) {
+  const QualType known = knownTypeOf(range);
+  ExprTree *const value =
+      exprTree(ExprKind::Unary, t, t, known && known->isArray() ? &range : memberCall(range, "begin"));
   value->op = Tok::Star;
-  init = save(std::vector<ExprTree *>{value}), style = InitStyle::Copy;
+  return value;
+}
+
+// for_each(first, last, [](auto &x) {}) and for_each(range, [](auto &x) {}): a parameter most likely is an element.
+void Parser::initializeParams(const FunctionTree &lambda) {
+  if (!open_call || open_call->args.empty())
+    return;
+  ExprTree &first = *open_call->args[0];
+  ExprTree *value = exprTree(ExprKind::Unary, t, t, &first);
+  value->op = Tok::Star;
+  if (!knownTypeOf(*value))
+    value = firstOf(first);
+  for (ParamTree *p : lambda.params)
+    if (p->type && !p->is_pack && p->init.empty() && isDeduced(*p->type))
+      p->init = save(std::vector<ExprTree *>{value}), p->style = InitStyle::Copy;
 }
 } // namespace lamvil::front

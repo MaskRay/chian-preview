@@ -362,6 +362,9 @@ private:
   void completeIn(const ScopeRef &r, const TypeTree *type, Wanted wanted);
   void addClass(const ClassTree &c, Class *instance, Candidates &found);
   void addOverrides(Candidates &found);
+  // *range or *range.begin()
+  ExprTree *firstOf(ExprTree &range);
+  void initializeParams(const FunctionTree &lambda);
   // The requires-clause behind the declarator of the function, or null.
   const ExprTree *ownClause() const {
     return function && function->type ? function->type->function->requires_clause : nullptr;
