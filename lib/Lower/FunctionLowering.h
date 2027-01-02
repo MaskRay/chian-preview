@@ -567,6 +567,7 @@ class FunctionLowering {
   OpId compareExchange(OpId address, OpId expected, OpId desired, OpId &is_equal);
   OpId isFPClass(OpId v, QualType type, unsigned classes);
   OpId signBit(OpId v, QualType type);
+  OpId quietBit(OpId v, QualType type);
   OpId reverseBits(OpId v);
   OpId select(OpId condition, OpId a, OpId b) { return append(Opcode::Select, f[a].type, 0, {condition, a, b}); }
 

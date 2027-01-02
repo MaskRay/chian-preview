@@ -51,12 +51,15 @@ bool isUndefined(NodeKind op, const ConstantValue &b, const ConstantValue &out, 
 // Of LLVM's FPClassTest.
 enum : unsigned {
   SignalingNaN = 1,
+  QuietNaN = 2,
   AnyNaN = 3,
   AnyInfinity = 0x204,
   AnyNormal = 0x108,
   AnySubnormal = 0x90,
   AnyZero = 0x60,
+  AnyNegative = 0x3c,
 };
+// The one class of a value.
 unsigned classOf(FloatFormat format, unsigned __int128 v);
 // The value of a call with values as its arguments, which have `types`.
 bool foldCall(Builtin id, std::span<const ConstantValue> args, std::span<const QualType> types, QualType result,

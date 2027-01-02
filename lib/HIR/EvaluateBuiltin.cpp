@@ -7,11 +7,13 @@ using Int = unsigned __int128;
 
 unsigned classOf(FloatFormat format, Int v) {
   const SoftFloat f(format);
-  return f.isNaN(v)        ? AnyNaN
-         : f.isInfinite(v) ? AnyInfinity
-         : f.isZero(v)     ? AnyZero
-         : f.isNormal(v)   ? AnyNormal
-                           : AnySubnormal;
+  if (f.isNaN(v))
+    return v >> (format.precision - 2) & 1 ? QuietNaN : SignalingNaN;
+  const unsigned classes = f.isInfinite(v) ? AnyInfinity
+                           : f.isZero(v)   ? AnyZero
+                           : f.isNormal(v) ? AnyNormal
+                                           : AnySubnormal;
+  return classes & (f.isNegative(v) ? AnyNegative : ~AnyNegative);
 }
 
 // `v`: of a type of `width` bits, without the bits above.
@@ -139,8 +141,6 @@ static bool foldFloat(Builtin id, std::span<const ConstantValue> args, FloatForm
     return true;
   }
   case Builtin::IsFPClass:
-    if (args[1].bits == SignalingNaN)
-      return false;
     out = {.bits = (classOf(format, v) & unsigned(args[1].bits)) != 0};
     return true;
   case Builtin::isunordered:
@@ -209,7 +209,7 @@ bool foldCall(Builtin id, std::span<const ConstantValue> args, std::span<const Q
     if (args.size() != 6 || args[5].kind != ConstantValue::Float)
       return false;
     const unsigned c = classOf(formatOf(types[5]), args[5].bits);
-    out = args[c == AnyNaN ? 0 : c == AnyInfinity ? 1 : c == AnyNormal ? 2 : c == AnySubnormal ? 3 : 4];
+    out = args[c & AnyNaN ? 0 : c & AnyInfinity ? 1 : c & AnyNormal ? 2 : c & AnySubnormal ? 3 : 4];
     return true;
   }
   if (args[0].kind == ConstantValue::Float)

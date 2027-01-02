@@ -148,6 +148,9 @@ struct Builtins : Part {
   // `unread` gets the arguments that the result does not evaluate.
   NodeId atomicBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SmallVector<NodeId> &unread, SourceLoc loc);
   NodeId overflowBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);
+  // Replaces `a` by its value, which has to be a constant from 0 to `max`, or any constant if `max` is 0. Returns false
+  // after an error.
+  bool readImmediate(const Cx &cx, NodeId &a, std::string_view name, int64_t max, SourceLoc loc);
   // None if it is another one.
   NodeId classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc);
   // For the parameters with pass_object_size of `f`, whose first argument is args[begin]: adds what they pass.

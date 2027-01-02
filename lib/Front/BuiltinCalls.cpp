@@ -782,6 +782,17 @@ NodeId Builtins::foldBuiltin(const Cx &cx, Builtin id, std::span<const NodeId> a
   return foldCall(id, values, arg_types, type, v) ? u.constants.constantNode(cx, v, type, loc) : NodeId::None;
 }
 
+bool Builtins::readImmediate(const Cx &cx, NodeId &a, std::string_view name, int64_t max, SourceLoc loc) {
+  __int128 value;
+  if (!u.constants.foldedInteger(cx, a, value))
+    return cx.failTo(loc, "argument to '" + std::string(name) + "' must be a constant integer");
+  if (max && (value < 0 || value > max))
+    return cx.failTo(loc, "argument value " + std::to_string(int64_t(value)) + " is outside the valid range [0, " +
+                              std::to_string(max) + "]");
+  a = u.nodes.constant(cx, value, cx.typeOf(a), loc);
+  return true;
+}
+
 NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &args, SourceLoc loc) {
   QualType int_type = u.types.intType();
   auto need = [&](size_t n) {
@@ -798,7 +809,7 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
       args[0] = u.nodes.cast(cx, args[0], u.types.get(TypeKind::Double)), type = cx.typeOf(args[0]);
     if (!type->isFloat())
       return cx.fail(loc, "floating point classification requires an argument of floating point type");
-    if (cx.node(args[0]).is(NodeKind::FloatConst) && classes != SignalingNaN)
+    if (cx.node(args[0]).is(NodeKind::FloatConst))
       return u.nodes.constant(cx, (classOf(formatOf(type), cx.node(args[0]).int_value) & classes) != 0, int_type, loc);
     NodeId list[] = {args[0], u.nodes.constant(cx, classes, int_type, loc)};
     return builtinNode(cx, Builtin::IsFPClass, int_type, list, loc);
@@ -828,6 +839,15 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
     return test(AnyZero);
   case Builtin::issignaling:
     return test(SignalingNaN);
+  case Builtin::isfpclass: {
+    if (!need(2) || !readImmediate(cx, args[1], "__builtin_isfpclass", 0x3ff, loc))
+      return Bad;
+    const unsigned classes = cx.node(args[1]).int_value;
+    args.pop_back();
+    if (cx.typeOf(args[0])->isVector())
+      return cx.unsupported(loc, "__builtin_isfpclass of a vector");
+    return test(classes);
+  }
   case Builtin::isgreater:
     return compare(NodeKind::Greater);
   case Builtin::isgreaterequal:
@@ -885,7 +905,7 @@ NodeId Builtins::classifyBuiltin(const Cx &cx, Builtin id, SmallVector<NodeId> &
       return cx.fail(loc, "floating point classification requires an argument of floating point type");
     if (const Node &n = cx.node(args[5]); n.is(NodeKind::FloatConst)) {
       unsigned c = classOf(formatOf(n.type), n.int_value);
-      return args[c == AnyNaN ? 0 : c == AnyInfinity ? 1 : c == AnyNormal ? 2 : c == AnySubnormal ? 3 : 4];
+      return args[c & AnyNaN ? 0 : c & AnyInfinity ? 1 : c & AnyNormal ? 2 : c & AnySubnormal ? 3 : 4];
     }
     return builtinNode(cx, id, int_type, args, loc);
   }
@@ -1190,16 +1210,9 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       return folded;
     if (name.starts_with("__builtin_neon_"))
       return neon(cx, id, args, result, loc);
-    if (const std::optional<Immediate> immediate = immediateOf(id)) {
-      NodeId &a = args[immediate->argument];
-      __int128 value;
-      if (!u.constants.foldedInteger(cx, a, value))
-        return cx.fail(loc, "argument to '" + std::string(name) + "' must be a constant integer");
-      if (immediate->max && (value < 0 || value > immediate->max))
-        return cx.fail(loc, "argument value " + std::to_string(int64_t(value)) + " is outside the valid range [0, " +
-                                std::to_string(immediate->max) + "]");
-      a = u.nodes.constant(cx, value, cx.typeOf(a), loc);
-    }
+    if (const std::optional<Immediate> immediate = immediateOf(id);
+        immediate && !readImmediate(cx, args[immediate->argument], name, immediate->max, loc))
+      return Bad;
     switch (id) {
     case Builtin::expect:
     case Builtin::expect_with_probability:
@@ -1233,17 +1246,9 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       if (args.size() > 3)
         return cx.fail(loc, "too many arguments to '__builtin_prefetch'");
       for (size_t i = 1; i < args.size(); ++i) {
-        const NodeId a = u.nodes.convert(cx, args[i], int_type, "passing to a parameter of type");
-        if (a == Bad)
+        args[i] = u.nodes.convert(cx, args[i], int_type, "passing to a parameter of type");
+        if (args[i] == Bad || !readImmediate(cx, args[i], "__builtin_prefetch", i == 1 ? 1 : 3, loc))
           return Bad;
-        const int max = i == 1 ? 1 : 3;
-        __int128 value;
-        if (!u.constants.foldedInteger(cx, a, value))
-          return cx.fail(loc, "argument to '__builtin_prefetch' must be a constant integer");
-        if (value < 0 || value > max)
-          return cx.fail(loc, "argument value " + std::to_string(int64_t(value)) + " is outside the valid range [0, " +
-                                  std::to_string(max) + "]");
-        args[i] = u.nodes.constant(cx, value, int_type, loc);
       }
       break;
     // Hints: the operands are not evaluated.

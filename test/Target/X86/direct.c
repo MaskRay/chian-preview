@@ -1,7 +1,7 @@
 // The direct generator against clang.
 // RUN: clang -w %s -o %t.ref -lm && %t.ref > %t.expected
-// RUN: lamvil -w -O0 -stats %s -o %t.O0 -lm 2>&1 | FileCheck %s --implicit-check-not=direct: && %t.O0 | diff %t.expected -
-// RUN: lamvil -w -O1 -stats %s -o %t.O1 -lm 2>&1 | FileCheck %s --implicit-check-not=direct: && %t.O1 | diff %t.expected -
+// RUN: lamvil -w -fno-clang -O0 -stats %s -o %t.O0 -lm 2>&1 | FileCheck %s --implicit-check-not=direct: && %t.O0 | diff %t.expected -
+// RUN: lamvil -w -fno-clang -O1 -stats %s -o %t.O1 -lm 2>&1 | FileCheck %s --implicit-check-not=direct: && %t.O1 | diff %t.expected -
 // CHECK: stats
 #include <stdio.h>
 #include <stdarg.h>

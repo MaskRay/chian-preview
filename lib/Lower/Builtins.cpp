@@ -21,6 +21,20 @@ OpId FunctionLowering::signBit(OpId v, QualType type) {
   return compare(8, loadValue(l.i16, pointerOffset(slot, 8), 8), integer(l.i16, 0));
 }
 
+// Whether the highest bit behind the point is set, which makes a NaN a quiet one.
+OpId FunctionLowering::quietBit(OpId v, QualType type) {
+  TypeId bits = type->kind == HK::Float ? l.i32 : l.i64;
+  if (type->kind != HK::LongDouble) {
+    v = bitCast(v, bits);
+  } else {
+    const OpId slot = newSlot(l.x87, 16);
+    storeValue(v, slot, 16);
+    v = loadValue(bits, slot, 16);
+  }
+  const OpId mask = integer(bits, uint64_t(1) << (formatOf(type).precision - 2));
+  return compare(Pred::NE, arithmetic(Opcode::And, v, mask), integer(bits, 0));
+}
+
 // Exchanges ever larger groups of bits, then the bytes.
 OpId FunctionLowering::reverseBits(OpId v) {
   const TypeId type = f[v].type;
@@ -59,8 +73,24 @@ OpId FunctionLowering::isFPClass(OpId v, QualType type, unsigned classes) {
     OpId x = magnitude(), is_small = compareFloat(4, x, constant(least_normal, type));
     return append(Opcode::And, l.i1, 0, {is_small, compareFloat(2, x, constant(0, type))});
   }
-  default:
-    return fail("class of a floating-point value", l.i1);
+  default: {
+    OpId result = integer(l.i1, 0);
+    for (unsigned group : {nan, infinity, normal, subnormal, zero}) {
+      const unsigned part = classes & group;
+      if (!part)
+        continue;
+      OpId holds = isFPClass(v, type, group);
+      if (part != group) {
+        // Half of it: quiet or signaling, negative or positive.
+        OpId is_half = group == nan ? quietBit(v, type) : signBit(v, type);
+        if (part == 1 || (group != nan && !(part & 0x3c)))
+          is_half = arithmetic(Opcode::Xor, is_half, integer(l.i1, 1));
+        holds = arithmetic(Opcode::And, holds, is_half);
+      }
+      result = arithmetic(Opcode::Or, result, holds);
+    }
+    return result;
+  }
   }
 }
 

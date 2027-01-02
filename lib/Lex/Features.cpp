@@ -176,8 +176,8 @@ static bool isPartlySupported(std::string_view name, Triple target) {
     return true;
   static constexpr std::string_view prefixes[] = {"__builtin_ia32_", "_mm_", "__rdtsc", "__builtin_elementwise_",
                                                   "__builtin_reduce_"};
-  static constexpr std::string_view names[] = {"__builtin_char_memchr", "__builtin_eh_return", "__builtin_issignaling",
-                                               "__builtin_longjmp",     "__builtin_setjmp",    "__builtin_unwind_init"};
+  static constexpr std::string_view names[] = {"__builtin_char_memchr", "__builtin_eh_return", "__builtin_longjmp",
+                                               "__builtin_setjmp", "__builtin_unwind_init"};
   return std::ranges::any_of(prefixes, [&](std::string_view p) { return name.starts_with(p); }) ||
          std::ranges::find(names, name) != std::end(names);
 }
