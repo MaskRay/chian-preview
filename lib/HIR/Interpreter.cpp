@@ -30,6 +30,7 @@ public:
   }
   ~Evaluation() {
     i.frame = outer, i.own.resize(num_own), i.num_steps = num_steps, i.num_heap = num_heap;
+    i.has_asked_if_constant = i.asks_if_constant;
     i.is_beyond_rules = is_beyond_rules, i.asks_if_constant = asks_if_constant;
     i.is_folding = is_folding, i.is_gnu_folding = is_gnu_folding, i.is_in_pointer = is_in_pointer;
   }

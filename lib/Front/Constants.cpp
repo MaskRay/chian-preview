@@ -135,6 +135,7 @@ bool Constants::foldStatic(const Cx &cx, NodeId &id) {
 }
 
 bool Constants::constantInteger(const Cx &cx, NodeId e, __int128 &value) {
+  interpreter.has_asked_if_constant = false;
   e = u.nodes.rvalue(cx, e);
   if (e == Bad)
     return false;

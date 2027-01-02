@@ -648,8 +648,6 @@ static bool initializeElements(Unit &u, const Cx &cx, const Allocated &a, QualTy
     const bool is_known = u.nodes.isIntConst(cx, count);
     if (!is_known || cx.node(count).int_value > info.num_inits)
       info.filler = u.init.initializeRest(cx, type, a.is_list, loc);
-    if (is_known && cx.node(count).int_value < info.num_inits)
-      return cx.failTo(loc, "excess elements in array initializer");
   }
   // [expr.new]/7: new T[]() has no initial elements.
   if (count == NodeId::None)
@@ -708,8 +706,17 @@ NodeId Operators::allocate(const Cx &outer, const Allocated &a, SourceLoc loc) {
       return Bad;
     if (!cx.typeOf(count)->isInteger() || (cx.typeOf(count)->isEnum() && cx.typeOf(count)->enumeration->is_scoped))
       return cx.fail(loc, "array size expression has non-integer type '" + u.print(cx.typeOf(count)) + "'");
-    if (u.nodes.isIntConst(cx, count) && isSigned(cx.typeOf(count)) && __int128(cx.node(count).int_value) < 0)
-      return cx.fail(loc, "array size is negative");
+    // [expr.new]/8: an invalid length that is a constant expression is an error. The value must not replace the
+    // expression, in which std::is_constant_evaluated() is false. An unevaluated one instantiates nothing (CWG2392).
+    if (__int128 value; (!cx.is_unevaluated || u.nodes.isIntConst(cx, count)) &&
+                        u.constants.constantInteger(cx, count, value) && !u.constants.hasAskedIfConstant()) {
+      if (isSigned(cx.typeOf(count)) && value < 0)
+        return cx.fail(loc, "array size is negative");
+      if (value > INT64_MAX / std::max<__int128>(1, sizeOf(type)))
+        return cx.fail(loc, "the array is too large");
+      if (value < info.num_inits)
+        return cx.fail(loc, "excess elements in array initializer");
+    }
     info.count = u.nodes.cast(cx, u.nodes.promote(cx, count), u.types.sizeType());
     if (info.count == Bad)
       return Bad;

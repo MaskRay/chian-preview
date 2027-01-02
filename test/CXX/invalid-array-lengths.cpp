@@ -3,6 +3,7 @@
 // RUN: lamvil++ -fno-clang -std=c++20 %s -o %t && %t | FileCheck %s
 // RUN: lamvil++ -fno-clang -std=c++20 -O2 %s -o %t && %t | FileCheck %s
 // RUN: lamvil++ -fno-clang -std=c++20 -fno-exceptions -DNO_EXCEPTIONS -c %s -o %t.o && llvm-nm %t.o | FileCheck %s --check-prefix=NONE
+// RUN: not lamvil++ -fno-clang -std=c++20 -ferror-limit=0 -fsyntax-only -DERRORS %s 2>&1 | FileCheck %s --check-prefix=ERRORS --implicit-check-not=error:
 // NONE-NOT: __cxa_throw_bad_array_new_length
 #include <cstdio>
 #include <cstdlib>
@@ -27,7 +28,67 @@ void all(int n) {
   run("temporary", [&] { Temp t(1); int *volatile p = new int[Temp(n)]{Temp(5)}; delete[] p; return true; });
   run("placement", [&] { int *volatile p = new (buffer) int[n]{1}; return p != nullptr; });
 }
-int main() { all(-1); all(0); all(4); }
+struct Count {};
+void *operator new[](size_t n, Count) { printf("%zu\n", n / sizeof(long)); return buffer; }
+constexpr int capacity() { return __builtin_is_constant_evaluated() ? 2 : 3; }
+struct Length { int n; constexpr operator int() const { return __builtin_is_constant_evaluated() ? 1 : n; } };
+// The instances are made while a constant expression is evaluated.
+constexpr int changing() { return __builtin_is_constant_evaluated() ? -1 : 16; }
+template <class T> constexpr int inInstance(T n) {
+  if (__builtin_is_constant_evaluated())
+    return n;
+  delete[] new T[changing()];
+  return n + 1;
+}
+template <int N> int value() { return N; }
+const double two = 2.5;
+template <class T> constexpr int withArray(T n) { int a[(3, 4)] = {}; return n + a[0]; }
+// The cast of `two` is no constant expression for clang and lamvil, so that the initializer is dynamic.
+int dynamic = __builtin_is_constant_evaluated() * 100 + withArray(1) + (int)two;
+// CWG2392: an unevaluated length instantiates no function.
+template <class T = void> constexpr int noObject() { T t; return 1; }
+using Pointer = decltype(new int[noObject()]);
+int calls;
+int call() { return ++calls; }
+int main() {
+  all(-1); all(0); all(4);
+  // Lowering knows these lengths.
+  run("known", [&] { int *volatile p = new int[(call(), -1)]; delete[] p; return true; });
+  run("large", [&] { long *volatile p = new long[(call(), (1L << 61) + 1)]; delete[] p; return true; });
+  run("short", [&] { int *volatile p = new int[(call(), 1)]{1, 2, 3}; delete[] p; return true; });
+  run("valid", [&] { int *volatile p = new int[(call(), 3)]{1, 2, 3}; delete[] p; return true; });
+  run("null", [&] { Quiet *volatile p = new (1) Quiet[(call(), -1)]; delete[] p; return p != nullptr; });
+  printf("%d calls\n", calls);
+  // The length is not evaluated as a constant expression.
+  long *volatile p = new (Count{}) long[capacity()];
+  p = new (Count{}) long[capacity()]{1, 2, 3};
+  p = new (Count{}) long[__builtin_is_constant_evaluated() ? -1 : 4];
+  p = new (Count{}) long[Length{5}];
+  printf("%d %d\n", value<inInstance(7)>(), dynamic);
+}
+#endif
+#ifdef ERRORS
+// If the length is a constant expression, the program is ill-formed.
+int n;
+struct Negative { constexpr operator int() const { return -1; } };
+template <int N> int *dependent() { return new int[N]{1, 2, 3}; }
+void errors() {
+  // ERRORS: [[#@LINE+1]]:{{.*}} error: array size is negative
+  new int[(n, -1)];
+  // ERRORS: [[#@LINE+1]]:{{.*}} error: the array is too large
+  new int[1L << 62];
+  // ERRORS: [[#@LINE+1]]:{{.*}} error: the array is too large
+  new long[(n, (1L << 61) + 1)];
+  // ERRORS: [[#@LINE+1]]:{{.*}} error: excess elements in array initializer
+  new int[(n, 1)]{1, 2, 3};
+  // ERRORS: [[#@LINE+1]]:{{.*}} error: excess elements in array initializer
+  new char[(n, 2)]{"abc"};
+  new int[(n, 3)]{1, 2, 3};
+  // ERRORS: [[#@LINE+1]]:{{.*}} error: the array is too large
+  new int[Negative()];
+  // ERRORS: [[#@LINE-15]]:{{.*}} error: excess elements in array initializer
+  dependent<2>();
+}
 #endif
 // CHECK:      -1
 // CHECK-NEXT: int: length
@@ -50,3 +111,14 @@ int main() { all(-1); all(0); all(4); }
 // CHECK-NEXT: quiet: +1 quiet24,1 -1 object
 // CHECK-NEXT: temporary: +1 +4 +5 -5 -4 -1 object
 // CHECK-NEXT: placement: object
+// CHECK-NEXT: known: length
+// CHECK-NEXT: large: length
+// CHECK-NEXT: short: length
+// CHECK-NEXT: valid: object
+// CHECK-NEXT: null: null
+// CHECK-NEXT: 5 calls
+// CHECK-NEXT: 3
+// CHECK-NEXT: 3
+// CHECK-NEXT: 4
+// CHECK-NEXT: 5
+// CHECK-NEXT: 7 3

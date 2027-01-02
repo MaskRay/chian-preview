@@ -498,10 +498,11 @@ OpId FunctionLowering::newObject(const Node &n) {
   };
   if (is_array) {
     count = scalar(info.count);
-    if (f[count].opc == Opcode::ConstInt) {
+    const uint64_t most = (INT64_MAX - info.cookie) / std::max<uint64_t>(size, 1);
+    // The front end does not refuse an invalid length that is no constant expression: (f(), -1).
+    if (f[count].opc == Opcode::ConstInt && f.constBits(count) >= info.num_inits && f.constBits(count) <= most) {
       bytes = longInteger(f.constBits(count) * size + info.cookie);
     } else {
-      const uint64_t most = (INT64_MAX - info.cookie) / std::max<uint64_t>(size, 1);
       OpId is_invalid = compare(Pred::UGT, count, longInteger(most));
       if (info.num_inits)
         is_invalid = arithmetic(Opcode::Or, is_invalid, compare(Pred::ULT, count, longInteger(info.num_inits)));

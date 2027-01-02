@@ -282,6 +282,8 @@ public:
   bool is_folding = false;
   // Of the current evaluation: foldBeyondRules() was called, and is_constant_evaluated() gave true.
   bool is_beyond_rules = false, asks_if_constant = false;
+  // Of the evaluation that ended last: is_constant_evaluated() gave true.
+  bool has_asked_if_constant = false;
   // The last evaluation has formed a pointer to a data member of a class that is not complete, where the offset is 0:
   //   struct S { int a, b; struct M { static constexpr auto p = &S::b; }; };
   bool lacks_layout = false;
