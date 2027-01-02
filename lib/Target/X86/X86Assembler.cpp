@@ -455,11 +455,15 @@ bool Assembler::encodeSpecial(std::string_view name, unsigned size, std::span<co
   if (args.size() == 2 && a.kind == Immediate && is_reg && last.size == 8 &&
       (name == "movabs" || (name == "mov" && a.value != int32_t(a.value))))
     return e.imm(0xb848 | last.reg >> 3 | (last.reg & 7) << 8, 2), e.imm(a.value, 8), true;
-  // movImm clears a register with an instruction that changes the flags.
-  if (name == "mov" && args.size() == 2 && a.kind == Immediate && is_reg && a.value) {
-    // Also ~N for a large N, whose upper bits are set.
-    if (last.size == 4 && (fitsImm(a.value, 4, false) || a.value >> 32 == -1))
-      return e.movImm(last.reg, uint32_t(a.value)), true;
+  // X86Encoder::movImm() changes the flags to clear a register. 32 bits can also be ~N for a large N, whose upper bits
+  // are set.
+  if (name == "mov" && args.size() == 2 && a.kind == Immediate && is_reg && last.size < 8 &&
+      (fitsImm(a.value, last.size, false) || (last.size == 4 && a.value >> 32 == -1))) {
+    if (last.size == 2)
+      e.imm(0x66, 1);
+    if (last.reg >> 3 || (last.size == 1 && last.reg > 3 && !last.is_high))
+      e.imm(0x40 | last.reg >> 3, 1);
+    return e.imm((last.size == 1 ? 0xb0 : 0xb8) | (last.reg & 7), 1), e.imm(a.value, last.size), true;
   }
   if (name == "imul" && a.kind == Immediate && args.size() > 1 && is_reg && last.size > 1 && args[1].kind == Register &&
       args[1].size == last.size)
@@ -469,7 +473,7 @@ bool Assembler::encodeSpecial(std::string_view name, unsigned size, std::span<co
   if (name == "bswap" && is_reg && last.size >= 4)
     return e.bswap(last.size, last.reg), true;
   if (name == "int" && a.kind == Immediate)
-    return e.imm(0xcd | a.value << 8, 2), true;
+    return a.value == 3 ? e.imm(0xcc, 1) : e.imm(0xcd | a.value << 8, 2), true;
   if (name.starts_with("set"))
     if (int cc = conditionNamed(name.substr(3)); cc >= 0 && !size && (a.kind == Memory || (is_reg && a.size == 1))) {
       const X86Inst inst{a.is_high ? F::X32 : F::X8, 0, 1, uint8_t(0x90 | cc), 0};
@@ -483,7 +487,7 @@ bool Assembler::encodeSpecial(std::string_view name, unsigned size, std::span<co
   if (a.kind == Memory)
     return e.inst(is_push ? X86Inst{F::CTL, 0, 0, 0xff, 6} : X86Inst{F::CTL, 0, 0, 0x8f, 0}, 8, a.mem), true;
   if (a.kind == Immediate && is_push && a.value == int32_t(a.value))
-    return e.imm(0x68 | a.value << 8, 5), true;
+    return a.value == int8_t(a.value) ? e.imm(0x6a | a.value << 8, 2) : e.imm(0x68 | a.value << 8, 5), true;
   return false;
 }
 
@@ -774,7 +778,8 @@ void Assembler::instruction(std::string_view name) {
   if (memcmp(number, &placeholder, 4))
     return fail("address as an operand of '" + std::string(name) + "'");
   memset(number, 0, 4);
-  const bool is_unsigned = size == 4 || (args.size() == 2 && args[1].size == 4);
+  // The last letter of imul is no suffix.
+  const bool is_unsigned = (args.back().size ? args.back().size : size) == 4;
   const Reloc reloc = is_wide ? Reloc::Abs64 : is_unsigned ? Reloc::Abs32 : Reloc::Abs32S;
   e.fixups.push({e.offset() - (is_wide ? 8 : 4), address.symbol, address.value, reloc});
 }

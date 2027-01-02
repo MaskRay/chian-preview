@@ -1,6 +1,7 @@
 // A constant is an immediate also if only inlining shows it, as long as the constraint allows its value.
 // RUN: lamvil -fno-clang -O0 -c %s -o %t.O0.o
 // RUN: lamvil -fno-clang -O2 -c %s -o %t.o && llvm-objdump -dr --no-show-raw-insn --no-addresses %t.o | FileCheck %s
+// RUN: llvm-objdump -d --no-addresses %t.o | FileCheck %s --check-prefix=BYTES
 #define INLINE static inline __attribute__((always_inline))
 INLINE void add(long v, long *p) { asm volatile("addq %1, %0" : "+m"(*p) : "er"(v)); }
 INLINE void and(int v, unsigned char *p) { asm volatile("andb %b1, %0" : "+m"(*p) : "iq"(v)); }
@@ -45,4 +46,24 @@ int constants(long *p, unsigned char *q, int *r) {
 void wide(void) {
   extern int number;
   asm("movabsq $5, %%rax; movabs $number+8, %%r9" ::: "rax", "r9");
+}
+
+// The forms that other assemblers choose, whose length a program may rely on.
+// CHECK-LABEL: <short_forms>:
+// CHECK:       imulq $0x0, %rax, %rax
+// CHECK-NEXT:  R_X86_64_32S number
+// CHECK-NEXT:  ud2
+// BYTES-LABEL: <short_forms>:
+// BYTES:       {{^ *}}b8 00 00 00 00
+// BYTES-NEXT:  41 b9 05 00 00 00
+// BYTES-NEXT:  40 b6 01
+// BYTES-NEXT:  b4 01
+// BYTES-NEXT:  66 b8 01 00
+// BYTES-NEXT:  6a ff
+// BYTES-NEXT:  68 80 00 00 00
+// BYTES-NEXT:  cc
+// BYTES-NEXT:  cd 04
+void short_forms(void) {
+  asm("imul $number, %rax; ud2; movl $0, %eax; movl $5, %r9d; movb $1, %sil; movb $1, %ah; movw $1, %ax");
+  asm("push $-1; push $128; int $3; int $4");
 }
