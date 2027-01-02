@@ -187,4 +187,15 @@ template <class T> struct A {
 int (A<int>::*ambiguous)() = &A<int>::f; // expected-error {{is ambiguous}}
 int (A<char>::*only)() = &A<char>::f;
 int (*more_constrained)() = &A<int>::g;
+template <class T, class U> struct B {
+  void f() requires Any<T>;
+  void f() requires Any<U>;
+  void f() const requires Any<T>;
+  void f() requires Any<T>; // expected-error {{class member cannot be redeclared}}
+  B() requires Any<T>;
+  B();
+  B() requires Any<T>; // expected-error {{constructor cannot be redeclared}}
+};
+B<int, int> *same_after_substitution; // The clauses are still others.
+int size = sizeof(*same_after_substitution);
 } // namespace constrained_members

@@ -403,7 +403,8 @@ bool Declarations::checkRefQualifiers(const Cx &cx, const Fn &f, const Fn &g) {
 
 // `s`: the symbol of the member function `f`. Whether an earlier one of its name leaves room for it.
 bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s) {
-  if (f.has_requires_clause || f.attrs.is_target || f.tree->has_error)
+  // The requires-clauses of members of a class template are compared in the template.
+  if ((f.has_requires_clause && c.instance && !c.is_open) || f.attrs.is_target || f.tree->has_error)
     return true;
   const auto has_object = [](const FunctionTree &t) { return !t.params.empty() && t.params[0]->is_object; };
   for (Symbol *o = s.prev; o; o = o->prev) {
@@ -420,9 +421,10 @@ bool Declarations::checkOverload(const Cx &cx, Class &c, Fn &f, const Symbol &s)
       continue;
     auto &g = const_cast<Fn &>(as<Fn>(*d));
     const bool is_mixed = has_object(old) != has_object(*f.tree);
-    if (!typed(g) || g.function_kind != f.function_kind || g.has_requires_clause ||
+    if (!typed(g) || g.function_kind != f.function_kind || g.has_requires_clause != f.has_requires_clause ||
         g.attrs.rare->enable_if_hash != f.attrs.rare->enable_if_hash ||
-        !(is_mixed ? has_object(old) ? hasSameObject(c, g, f) : hasSameObject(c, f, g) : sameParams(f.type, g.type)))
+        !(is_mixed ? has_object(old) ? hasSameObject(c, g, f) : hasSameObject(c, f, g) : sameParams(f.type, g.type)) ||
+        !isSameClause(f, g))
       continue;
     const QualType is = f.type.element(), was = g.type.element();
     const bool has_same_result = hasSameResult(g, f);
