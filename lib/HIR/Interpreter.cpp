@@ -1112,7 +1112,13 @@ bool Interpreter::destroyObject(const Function &destructor, const Place &p, bool
     return true;
   const ConstantValue self = pointerTo(object);
   const Transition transition(*this, object, *f->parent, is_base);
-  return invoke(*f, &self, {}, nullptr, nullptr, loc);
+  if (!invoke(*f, &self, {}, nullptr, nullptr, loc))
+    return false;
+  // Nothing can read the object after its lifetime. The bytes of a base belong to the whole object, which ends with it.
+  if (const uint64_t size = copiedSize(f->parent->type), at = uint64_t(object.offset);
+      !is_base && at + size <= object.object->size)
+    std::fill_n(object.object->is_set + at, size, 0);
+  return true;
 }
 
 // From the last element to the first.

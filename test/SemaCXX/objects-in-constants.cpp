@@ -274,3 +274,44 @@ static_assert(sign(__builtin_fmin(-0.0, 0.0)) == -1 && sign(__builtin_fmin(0.0, 
 constexpr bool isKnown(const char *p) { return __builtin_constant_p(p); }
 constexpr char array[] = "a";
 static_assert(isKnown("a") && !isKnown(&"ab"[1]) && !isKnown(array));
+
+// Objects are gone after an explicit call of the destructor, and only what new gives can be deleted.
+namespace ends_of_objects {
+struct Number {
+  int n = 1;
+  constexpr ~Number() {}
+};
+constexpr int destroyed() {
+  Number a;
+  a.~Number();
+  return a.n;
+}
+constexpr int d1 = destroyed(); // expected-error {{must be initialized by a constant expression}}
+union Storage {
+  char c;
+  Number a;
+  constexpr Storage() : a() {}
+  constexpr ~Storage() {}
+};
+constexpr int destroyed_member(bool is_read) {
+  Storage s;
+  int n = s.a.n;
+  s.a.~Number();
+  return is_read ? s.a.n : n;
+}
+static_assert(destroyed_member(false) == 1);
+constexpr int d2 = destroyed_member(true); // expected-error {{must be initialized by a constant expression}}
+constexpr int deleteElement(int i) {
+  int *p = new int[3]{1, 2, 3};
+  delete[] (p + i);
+  return 1;
+}
+static_assert(deleteElement(0) == 1);
+constexpr int d3 = deleteElement(1); // expected-error {{must be initialized by a constant expression}}
+constexpr int deleteMember() {
+  Number *a = new Number;
+  delete &a->n;
+  return 1;
+}
+constexpr int d4 = deleteMember(); // expected-error {{must be initialized by a constant expression}}
+} // namespace ends_of_objects

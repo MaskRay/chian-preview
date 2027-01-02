@@ -1328,7 +1328,11 @@ bool Interpreter::deleteObject(const Node &n) {
   if (type->isRecord() && o.type && o.type->isRecord() && o.type->record != type->record &&
       (n.extra & DeleteArray || !type->record->destructor || !type->record->destructor->is_virtual))
     return fail(n.loc, "delete of an object of another class");
+  if (o.type && type->isRecord() != o.type->isRecord())
+    return fail(n.loc, "delete of a part of an object");
   if (n.extra & DeleteArray) {
+    if (p.offset)
+      return fail(n.loc, "delete of a part of an array");
     const uint64_t size = sizeOf(type);
     for (uint64_t i = size ? o.size / size : 0; i--;)
       if (!destroy(type, {&o, int64_t(i * size)}, n.loc))
