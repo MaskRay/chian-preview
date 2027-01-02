@@ -480,7 +480,10 @@ bool EdgeMoveMotion::hoist(Block &b, SmallVectorImpl<Block *> &changed) {
     other_weight += getWeight(*other->dest);
   }
   const bool is_for_size = f.hasProperty(FunctionProperty::OptimizesSize);
-  if (others.empty() || testsAssembly(branch) || (!is_for_size && getWeight(b) < min_share * other_weight))
+  // Outside of loops, one move more on the other path costs less than the size of the jump.
+  const bool is_short = others.size() == 1 && b.operations.size() == 2 && loops.getLoopFor(*p)->depth == 0;
+  if (others.empty() || testsAssembly(branch) ||
+      (!is_for_size && !is_short && getWeight(b) < min_share * other_weight))
     return false;
   if (unsigned reloads = count_if(b.operations, [&](const Operation *op) { return copying.is_reload(*op); })) {
     // A reload costs the other path as much as the jump costs this one. One on

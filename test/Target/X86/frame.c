@@ -328,17 +328,20 @@ int rare_loop(int x, int y) {
   return y > 0 ? other(x, 1) * other(x, 2) : 0;
 }
 
-// Returning a negative constant or ERR_PTR() of one is unlikely, so that its code is behind the rest.
+// Returning a negative constant or ERR_PTR() of one is unlikely, so that its code is behind the rest. A constant alone is
+// set in front of the branch, which saves a jump.
 // CHECK-LABEL: <checked>:
-// CHECK-NEXT:  testb $0x4, %dil
-// CHECK:       retq
 // CHECK-NEXT:  movl $0xffffffea, %eax
-// CHECK-NEXT:  retq
-// CHECK-NEXT:  movl $0xfffffffb, %eax
-// CHECK-LABEL: <checked_pointer>:
 // CHECK-NEXT:  testb $0x4, %dil
+// CHECK:       movl $0xfffffffb, %eax
+// CHECK-NEXT:  testb $0x8, %bl
 // CHECK:       retq
-// CHECK-NEXT:  movq $-0x16, %rax
+// CHECK-LABEL: <checked_pointer>:
+// CHECK:       testb $0x4, %dil
+// CHECK-NEXT:  jne
+// CHECK:       retq
+// CHECK:       movl $0x3, %edi
+// CHECK:       movq $-0x16, %rax
 int checked(int x) {
   if (x & 4)
     return -22;
@@ -349,8 +352,10 @@ int checked(int x) {
   return 0;
 }
 void *checked_pointer(int x) {
-  if (x & 4)
+  if (x & 4) {
+    g(3);
     return (void *)-22l;
+  }
   g(1);
   return 0;
 }
