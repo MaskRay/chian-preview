@@ -250,3 +250,17 @@ void call(int (&a)[3], const int (&c)[3], int (&u)[]) {
 // [dcl.init.ref]/5.2: no temporary for a reference to a volatile type, also from a list.
 const volatile int &volatile_list = {}; // expected-error {{volatile lvalue reference to type 'const volatile int' cannot bind to an initializer list temporary}}
 volatile int &&volatile_rvalue = {1};
+
+// [over.built]: T *operator+(T *, ptrdiff_t) exists only for object types.
+namespace other_pointers {
+struct Number {
+  operator int() const;
+};
+struct Any {
+  template <class T> Any(const T &);
+};
+int function();
+char operator+(Any, Any);
+static_assert(sizeof(Number() + function) == 1 && sizeof((void *)nullptr + Number()) == 1, "");
+static_assert(sizeof(Number() + (int *)nullptr) == sizeof(int *), "");
+} // namespace other_pointers

@@ -2154,8 +2154,11 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
                              op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::Spaceship;
   // Only pointers to objects are for arithmetic.
   auto is_operand = [&](NodeId e, QualType t) {
-    return is_comparison || op == Tok::ArrowStar || !cx.typeOf(e)->isRecord() || t->isArithmetic() || t->isVector() ||
-           (t->isPointer() && !t.element()->isVoid() && !t.element()->isFunction());
+    if (is_comparison || op == Tok::ArrowStar)
+      return true;
+    if (t->isPointer())
+      return !t.element()->isVoid() && !t.element()->isFunction();
+    return !cx.typeOf(e)->isRecord() || t->isArithmetic() || t->isVector();
   };
   for (QualType x : a)
     for (QualType y : b) {
