@@ -31,6 +31,11 @@ struct Pool {
   ALLOC(3, 4) void *grid(int, size_t n, size_t m) { return calloc(n, m); }
   static ALLOC(1) void *shared(size_t n) { return malloc(n); }
 };
+// As kmalloc_array() of Linux: null and the object join until the branch is known.
+__attribute__((alloc_size(1, 2))) static inline void *checked(size_t n, size_t m) {
+  size_t size;
+  return __builtin_mul_overflow(n, m, &size) ? nullptr : one(size);
+}
 
 int main(int argc, char **) {
   Pool pool;
@@ -52,6 +57,8 @@ int main(int argc, char **) {
   Tail *t = static_cast<Tail *>(one(sizeof(Tail) + 9)); SHOW(t->tail);
   p = argc > 1 ? one(20) : one(30); SHOW(p);
   p = one(argc * 10); SHOW(p);
+  p = checked(3, 11); SHOW(p);
+  p = checked(0, 11); SHOW(p);
   // The argument of a size that no register has.
   p = wide(argc); printf("%d\n", p != nullptr);
 }

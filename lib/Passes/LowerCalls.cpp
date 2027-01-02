@@ -187,8 +187,8 @@ bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool is_early, bool keeps_
     OpId v = simplify(f, m, op), object = f.operand(op, 0);
     while (f[object].opc == Opcode::GEP)
       object = f.operand(object, 0);
-    if (v == OpId::None &&
-        ((is_early && f[object].opc == Opcode::Load) || (keeps_arguments && f[object].opc == Opcode::Arg)))
+    if (v == OpId::None && ((is_early && (f[object].opc == Opcode::Load || f[object].opc == Opcode::Phi)) ||
+                            (keeps_arguments && f[object].opc == Opcode::Arg)))
       continue;
     // __builtin_dynamic_object_size
     if (v == OpId::None && f.constBits(f.operand(op, 3)))
