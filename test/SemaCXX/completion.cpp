@@ -127,6 +127,74 @@ void of_lambda() {
   local().size;
 }
 
+// In the arguments of a call, the functions that it can mean come behind the names. <> is the parameter for the cursor.
+namespace shapes {
+struct Shape {
+  using size_type = unsigned long;
+  Shape(int width, int height = 1);
+  size_type area(size_type scale) const;
+  void area(char);
+  template <class T> T &as(T &to, const T &other = T());
+  static int count(int (*filter)(char), ...);
+};
+void draw(const Shape &shape, int depth);
+} // namespace shapes
+void draw(int);
+void of_calls(shapes::Shape shape, const shapes::Shape fixed, int (*pointer)(int, char)) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=MEMBERS --match-full-lines
+// MEMBERS: OVERLOAD: size_type area(<size_type scale>) OVERLOAD: void area(<char>)
+  shape.area(1);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=CONST --match-full-lines
+// CONST: OVERLOAD: size_type area(<size_type scale>)
+  fixed.area(1);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):24 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=TEMPLATE --match-full-lines
+// TEMPLATE: OVERLOAD: T &as(T &to, <const T &other = T()>)
+  shape.as<int>(depth, 2);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):24 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=VARIADIC --match-full-lines
+// VARIADIC: OVERLOAD: int count(int (*filter)(char), ...)
+  shape.count(nullptr, 2);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):15 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=ADL --match-full-lines
+// ADL: OVERLOAD: void draw(const Shape &shape, <int depth>)
+  draw(shape, 2);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=POINTER --match-full-lines
+// POINTER: OVERLOAD: int (int, <char>)
+  pointer(1, 2);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):31 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=NESTED --match-full-lines
+// NESTED: OVERLOAD: void draw(<int>)
+  pointer(fixed.area(1), draw(1));
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):26 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=CONSTRUCTOR --match-full-lines
+// CONSTRUCTOR: OVERLOAD: Shape(int width, <int height = 1>)
+  shapes::Shape other(1, 2);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):20 %s | FileCheck %s --check-prefix=IN_LAMBDA
+// IN_LAMBDA-NOT: OVERLOAD
+  draw([] { return 1; }());
+}
+
+// What depends on a parameter comes from the primary template, and what the analysis cannot say from the source.
+template <class T> struct Wrapper {
+  Wrapper(T *first, int count = 1);
+  template <class U> Wrapper(const U &from, T *first, T *last);
+  const T *get(unsigned index) const;
+};
+template <class T> void of_likely_calls(Wrapper<T> w, Item item) {
+  auto scale = [](T value, int by) { return value * by; };
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):9 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIKELY --match-full-lines
+// LIKELY: OVERLOAD: const T *get(<unsigned index>)
+  w.get(1);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):29 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIKELY_NEW --match-full-lines
+// LIKELY_NEW: OVERLOAD: Wrapper(T *first, <int count = 1>) OVERLOAD: Wrapper(const U &from, <T *first>, T *last)
+  Wrapper<T> other(nullptr, 2);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):12 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIKELY_LAMBDA --match-full-lines
+// LIKELY_LAMBDA: OVERLOAD: auto operator()(T value, <int by>)
+  scale(1, 2);
+}
+
+// The class is deduced.
+int *pointer;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):24 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=DEDUCED --match-full-lines
+// DEDUCED: OVERLOAD: Wrapper(<T *first>, int count = 1) OVERLOAD: Wrapper(<const U &from>, T *first, T *last)
+auto deduced = Wrapper(pointer);
+
 // The end of an initializer is missing.
 #ifdef INITIALIZER
 struct Owner {

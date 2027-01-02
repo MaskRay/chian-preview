@@ -681,7 +681,7 @@ bool Parser::isConstructorAhead() {
 // Simple declarations
 //===----------------------------------------------------------------------===//
 
-bool Parser::parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init) {
+bool Parser::parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init, const TypeTree *type) {
   const InBrackets brackets(*this);
   const Restore<const std::vector<TemplateList> *> no_lists(pending_lists, nullptr);
   if (accept(Tok::Equal)) {
@@ -699,7 +699,7 @@ bool Parser::parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init
     init = save(std::vector<ExprTree *>{e});
   } else if (accept(Tok::LParen)) {
     SmallVector<ExprTree *> args;
-    if (!parseList(args, Tok::RParen))
+    if (!parseList(args, Tok::RParen, nullptr, type))
       return false;
     style = InitStyle::Direct;
     init = save(args);
@@ -712,7 +712,7 @@ bool Parser::parseInitializer(ValueTree &v) {
   const Restore<bool> own_object(has_object, v.kind == DeclTreeKind::Field);
   if (at(Tok::LParen) && peek().is(Tok::RParen) && !complain(t, "function cannot return function type"))
     return false;
-  if (!parseInitializer(v.style, v.init))
+  if (!parseInitializer(v.style, v.init, v.type))
     return false;
   for (ExprTree *e : v.init)
     checkPacks(e, v.style == InitStyle::Direct ? first : &tokens[base + e->extent.first], "initializer");

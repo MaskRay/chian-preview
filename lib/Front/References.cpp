@@ -46,7 +46,8 @@ const Symbol *References::memberOf(const ClassTree *c, const Identifier *id) {
   if (!c || !c->inner || !num_steps)
     return nullptr;
   --num_steps;
-  if (const Symbol *const s = c->inner->findKnown(id)) {
+  // Completion asks while the classes are read, the index at the end.
+  if (const Symbol *const s = u.cursor ? c->inner->find(id) : c->inner->findKnown(id)) {
     // using Base::id; of a base that depends on parameters.
     if (s->kind == SymbolKind::Using && !s->target() && s->tree && s->tree->kind == DeclTreeKind::Using)
       if (const NameTree *const named = as<UsingTree>(s->tree)->target; named && named->scope())
@@ -140,6 +141,35 @@ const ClassTree *References::likelyClassOf(const ExprTree &object, bool is_arrow
 const ClassTree *References::likelyClassOf(const BaseTree &base) {
   num_steps = max_steps;
   return classOf(base.type);
+}
+
+// Those that the symbol and the ones behind it in its scope declare, in the order of the source.
+static std::vector<const FunctionTree *> functionsOf(const Symbol *s) {
+  std::vector<const FunctionTree *> functions;
+  for (; s; s = s->prev)
+    if (const DeclTree *const t = patternOf(*targetOf(const_cast<Symbol *>(s))); t && t->kind == DeclTreeKind::Function)
+      functions.insert(functions.begin(), as<FunctionTree>(t));
+  return functions;
+}
+
+std::vector<const FunctionTree *> References::likelyFunctionsOf(const ExprTree &callee) {
+  num_steps = max_steps;
+  const Symbol *const s = callee.kind == ExprKind::Name     ? symbolOf(*callee.name)
+                          : callee.kind == ExprKind::Member ? memberOf(callee)
+                                                            : nullptr;
+  // auto f = [](int i) {};
+  if (const DeclTree *const t = s ? patternOf(*s) : nullptr; t && ValueTree::isKind(t->kind))
+    if (const auto &init = as<ValueTree>(t)->init; init.size() == 1 && init[0]->kind == ExprKind::Lambda) {
+      const LambdaTree &l = *init[0]->lambda;
+      return {l.call ? l.call : as<FunctionTree>(l.call_template->pattern)};
+    }
+  return functionsOf(s);
+}
+
+std::vector<const FunctionTree *> References::likelyConstructorsOf(const TypeTree &type) {
+  num_steps = max_steps;
+  const ClassTree *const c = classOf(&type);
+  return functionsOf(c && c->inner ? c->inner->find(u.lookup.id_ctor) : nullptr);
 }
 
 // Of a variable, or the result of a function.

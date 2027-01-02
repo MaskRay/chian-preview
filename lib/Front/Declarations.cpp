@@ -870,8 +870,9 @@ bool Declarations::enterOutline(Cx &cx, const FunctionTree &t) {
     const LambdaTree &l = *t.owner->lambda;
     if (std::ranges::any_of(l.captures, &CaptureTree::is_star_this))
       return false;
-    if (l.captures_by_copy ||
-        std::ranges::any_of(l.captures, [](const CaptureTree &c) { return c.name && !c.by_reference; }))
+    // Completion takes their types without that const.
+    if (!u.cursor && (l.captures_by_copy ||
+                      std::ranges::any_of(l.captures, [](const CaptureTree &c) { return c.name && !c.by_reference; })))
       for (const Env *e = cx.env; e && e->kind == Env::OfFrame; e = e->outer)
         e->frame->is_hidden = true;
   } else if (t.owner && !t.is_templated) {

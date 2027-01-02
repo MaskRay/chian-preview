@@ -981,6 +981,15 @@ public:
       if (id->name.starts_with(completion_prefix))
         printf("COMPLETION: %.*s\n", int(id->name.size()), id->name.data());
   }
+  // The parameter of the argument at the cursor is in <>.
+  void overloads(std::span<const hir::Signature> functions, uint32_t num_args) override {
+    for (const hir::Signature &f : functions) {
+      std::string text = f.text;
+      if (num_args < f.params.size())
+        text.insert(f.params[num_args].second, ">").insert(f.params[num_args].first, "<");
+      printf("OVERLOAD: %s\n", text.c_str());
+    }
+  }
   void skipped(SourceLoc first, SourceLoc last) override {
     if (!omits(first))
       printf("%s: skipped to %s\n", placeOf(first).c_str(), placeOf(last).c_str());

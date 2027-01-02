@@ -326,9 +326,12 @@ ExprTree *Parser::parseClause(bool is_initializer) {
   return (is_initializer ? at(Tok::LBrace) : atBracedList()) ? parseBracedList() : parseAssignment();
 }
 
-// Behind the opening bracket; reads the closing one.
-bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close) {
+// Behind the opening bracket; reads the closing one. `callee`, `constructed`: see OpenCall.
+bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTree *callee,
+                       const TypeTree *constructed) {
   const InBrackets brackets(*this);
+  const OpenCall call{callee, constructed, out, t};
+  const Restore<const OpenCall *> inner(open_call, u.cursor && (callee || constructed) ? &call : open_call);
   while (!is_failed && !at(close)) {
     const Token *const first = t;
     Part part(*this);
@@ -690,7 +693,7 @@ ExprTree *Parser::parseNew(const Token *first, bool is_global) {
     n->init = save(std::vector<ExprTree *>{list});
   } else if (accept(Tok::LParen)) {
     SmallVector<ExprTree *> args;
-    if (!parseList(args, Tok::RParen))
+    if (!parseList(args, Tok::RParen, nullptr, n->type))
       return nullptr;
     n->has_init = true, n->init = save(args);
   }
@@ -725,7 +728,7 @@ ExprTree *Parser::parsePostfix(ExprTree *e) {
     case Tok::LParen: {
       next();
       SmallVector<ExprTree *> args;
-      if (!parseList(args, Tok::RParen))
+      if (!parseList(args, Tok::RParen, e))
         return nullptr;
       const uint32_t callee_at = e->extent.at;
       e = exprTree(ExprKind::Call, first, first, e);
@@ -996,7 +999,7 @@ ExprTree *Parser::parseConstruct(TypeTree *type, const Token *first) {
       return nullptr;
     args.push_back(list);
   } else if (accept(Tok::LParen)) {
-    if (!parseList(args, Tok::RParen))
+    if (!parseList(args, Tok::RParen, nullptr, type))
       return nullptr;
   } else {
     return expected("'(' for function-style cast or type construction");

@@ -142,6 +142,17 @@ struct Declaration {
   uint64_t id = 0;
 };
 
+// For an editor: a function as "int f(int a, char b)".
+struct Signature {
+  // Null for a pointer to a function, and for what is only likely in a template.
+  const Function *function;
+  std::string text;
+  // Where each parameter begins and ends in `text`.
+  std::vector<std::pair<uint32_t, uint32_t>> params;
+  // It ends with an ellipsis or a pack.
+  bool takes_more;
+};
+
 // What becomes of the definitions. A body is only valid during the call unless Function::body has it.
 class Client {
 public:
@@ -168,6 +179,8 @@ public:
   virtual void skipped(SourceLoc, SourceLoc) {}
   // With ParserOptions::cursor: the names that fit there, sorted.
   virtual void complete(std::span<const Identifier *const>) {}
+  // If the cursor is in the arguments of a call, the functions that it can mean, and how many arguments are in front.
+  virtual void overloads(std::span<const Signature>, uint32_t) {}
   // #pragma STDC FP_CONTRACT OFF: no product of a later function is rounded together with a sum.
   virtual void disableContraction() {}
   // Something in what was defined is not supported: another compiler takes the file.

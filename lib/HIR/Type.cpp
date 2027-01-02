@@ -904,7 +904,8 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
   case TypeKind::Attributed:
     return "?";
   case TypeKind::TemplateParam:
-    return with_name(t->name ? std::string(t->name->name) : "auto");
+    // The canonical type has no name.
+    return with_name(t.raw()->name ? std::string(t.raw()->name->name) : "auto");
   case TypeKind::TemplateId:
     return with_name(std::string(t->decl->name->name) + print(t->args));
   case TypeKind::DependentName:
@@ -925,6 +926,9 @@ static std::string print(QualType t, std::string inner, bool is_cxx, bool has_ty
 }
 
 std::string print(QualType t, bool is_cxx, bool has_types) { return print(t, "", is_cxx, has_types); }
+std::string printDeclaration(QualType t, std::string name, bool is_cxx) {
+  return print(t, std::move(name), is_cxx, false);
+}
 
 // With its type, as demanglers write it.
 static std::string typedInteger(const TemplateArg &a) {

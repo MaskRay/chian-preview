@@ -392,6 +392,8 @@ QualType underlying(QualType t);
 // As messages and __PRETTY_FUNCTION__ name it: in C++ "bool" and "int ()" instead of "_Bool" and "int (void)".
 // `has_types`: as demanglers do, with the types of integers among the arguments of templates.
 std::string print(QualType t, bool is_cxx, bool has_types = false);
+// The declaration of `name`, as "int (*name)(char)".
+std::string printDeclaration(QualType t, std::string name, bool is_cxx);
 // What it prints for a type that is not known.
 inline constexpr const char unknown_type[] = "<dependent type>";
 std::string print(std::span<const TemplateArg> args, bool has_types = false);

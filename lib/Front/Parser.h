@@ -291,6 +291,15 @@ private:
     // At its end. After an error in it the parser is behind it then; false if it was the last one to look for.
     bool goOn() { return (!p.is_failed && !p.u.loud.has_failed) || recover(); }
   };
+  // The arguments that are being read, if there is a cursor.
+  struct OpenCall {
+    // Null for an initialization of an object of the type `constructed`.
+    const ExprTree *callee;
+    const TypeTree *constructed;
+    const SmallVectorImpl<ExprTree *> &args;
+    const Token *begin;
+  };
+  const OpenCall *open_call = nullptr;
   // Brackets: ">" is an operator in them.
   struct InBrackets {
     Restore<bool> greater;
@@ -315,6 +324,8 @@ private:
   void complete(std::vector<const Identifier *> &names);
   void completeMember(const ExprTree &object, bool is_arrow);
   void completeName(const ScopeRef *r);
+  void completeCall();
+  std::vector<hir::Signature> signaturesOf(const OpenCall &call);
   void initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init, InitStyle &style);
   // Reports an error behind which the reader goes on. False if it has to stop.
   bool note(const Token *at, std::string message);
@@ -623,7 +634,8 @@ private:
   ExprTree *parseConstruct(TypeTree *type, const Token *first);
   ExprTree *parseBracedList();
   ExprTree *parseClause(bool is_initializer = false);
-  bool parseList(SmallVectorImpl<ExprTree *> &out, Tok close);
+  bool parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTree *callee = nullptr,
+                 const TypeTree *constructed = nullptr);
   ExprTree *parseNew(const Token *first, bool is_global);
   ExprTree *parseDelete(const Token *first, bool is_global);
   ExprTree *parseLambda();
@@ -775,7 +787,7 @@ private:
   void parseSimple(std::vector<DeclTree *> *out, const std::vector<TemplateList> &lists, const Token *first,
                    bool is_condition = false, std::vector<AttributeTree> attributes = {});
   bool parseInitializer(ValueTree &v);
-  bool parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init);
+  bool parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init, const TypeTree *type = nullptr);
   DeclTree *declareFunction(Specifiers &s, Declarator &d, const std::vector<TemplateList> &lists, const Token *first);
   DeclTree *declareVariable(Specifiers &s, Declarator &d, const std::vector<TemplateList> &lists, const Token *first);
   void declareAnonymous(Specifiers &s, ClassTree &c, const Token *first, std::vector<DeclTree *> *out);

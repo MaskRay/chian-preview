@@ -175,6 +175,9 @@ public:
   // The class that E in "E." or "E->" most likely has if it depends on parameters, or null.
   const ClassTree *likelyClassOf(const ExprTree &object, bool is_arrow);
   const ClassTree *likelyClassOf(const BaseTree &base);
+  // The functions that f( or E.f( can mean, and the constructors of a class.
+  std::vector<const FunctionTree *> likelyFunctionsOf(const ExprTree &callee);
+  std::vector<const FunctionTree *> likelyConstructorsOf(const TypeTree &type);
   void add(SourceLoc loc, const Identifier *name, SourceLoc declared, uint8_t roles = 0);
   void choose(const Cx &cx, SourceLoc loc, const Decl &d, bool is_guess = false);
   // What was chosen at `loc` to convert an expression implicitly is at that one, `at`.
