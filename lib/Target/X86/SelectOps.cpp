@@ -1,5 +1,6 @@
 //===- SelectOps.cpp - Instructions of the operations for -O2 -------------===//
 #include "Target/X86/Select.h"
+#include "Target/X86/X86Assembler.h"
 #include "Target/X86/X86InlineAsm.h"
 #include <cmath>
 
@@ -2063,14 +2064,28 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
         operands.push({.kind = MOperand::ImplicitUse, .sub = subOf(classOf(r)), .index = registers.regs[i]});
       }
     const ValueTy &ty = typeOf(op);
+    bool has_flags = false;
+    for (const InlineAsm::Operand &o : a.operands)
+      if (o.kind == InlineAsm::Operand::Flag && o.result) {
+        if (conditionNamed(o.name) < 0)
+          return fail("inline asm: condition");
+        has_flags = true;
+      }
     for (size_t i = 0; i != a.operands.size(); ++i)
-      if (const uint32_t n = a.operands[i].result)
+      if (const uint32_t n = a.operands[i].result; n && a.operands[i].kind != InlineAsm::Operand::Flag)
         operands.push(
             {.kind = MOperand::ImplicitDef, .sub = subOf(classOf(ty.parts[n - 1])), .index = registers.regs[i]});
+    // The flags are the last result, as those of other instructions.
+    if (has_flags)
+      operands.push({.kind = MOperand::ImplicitDef, .index = EFLAGS});
     emit(MOpcode::INLINE_ASM, operands);
     for (size_t i = 0; i != a.operands.size(); ++i)
-      if (const uint32_t n = a.operands[i].result; n && regOf(op, n - 1))
-        copy(result(op, n - 1), use(registers.regs[i]));
+      if (const uint32_t n = a.operands[i].result; n && regOf(op, n - 1)) {
+        if (a.operands[i].kind == InlineAsm::Operand::Flag)
+          setCC(result(op, n - 1), {Cond::One, CC(conditionNamed(a.operands[i].name))});
+        else
+          copy(result(op, n - 1), use(registers.regs[i]));
+      }
     return;
   }
   default:

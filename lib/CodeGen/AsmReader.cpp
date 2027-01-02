@@ -802,8 +802,13 @@ std::string AsmReader::run() {
 // The address `v` if it is that of an object in the same module plus a constant, or the symbol ~0.
 static AsmConstant constantAddress(const ModuleInfo &m, const Func &f, OpId v) {
   int64_t offset = 0;
-  for (; f[v].opc == Opcode::GEP && f[f.operand(v, 1)].opc == Opcode::ConstInt; v = f.operand(v, 0))
-    offset += int64_t(f.constBits(f.operand(v, 1))) * f[v].extra;
+  // *(int *)(uintptr_t)&x has two casts.
+  auto is_cast = [&](OpId x) {
+    return f[x].opc == Opcode::PtrToInt ? m.types[f[x].type].bits == 64 : f[x].opc == Opcode::IntToPtr;
+  };
+  for (; is_cast(v) || (f[v].opc == Opcode::GEP && f[f.operand(v, 1)].opc == Opcode::ConstInt); v = f.operand(v, 0))
+    if (f[v].opc == Opcode::GEP)
+      offset += int64_t(f.constBits(f.operand(v, 1))) * f[v].extra;
   if (f[v].opc != Opcode::ConstSymbol)
     return {};
   const SymbolInfo &s = m.symbols[f[v].extra];
@@ -877,8 +882,7 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info)
     if (a.operands[i].kind == Operand::HighByte)
       assign(i);
   for (size_t i = 0; i != a.operands.size(); ++i)
-    if (const auto k = a.operands[i].kind; k == Operand::General || k == Operand::Vector || k == Operand::Memory ||
-                                           (k == Operand::Flag && a.operands[i].result))
+    if (const auto k = a.operands[i].kind; k == Operand::General || k == Operand::Vector || k == Operand::Memory)
       assign(i);
   result.clobbered = reserved;
   return result;

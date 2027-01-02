@@ -190,7 +190,7 @@ void copies(int x, int y, struct S *s) {
 // CHECK-LABEL: <flags>:
 // CHECK:      movl %edi, %[[SUM:.*]]
 // CHECK-NEXT: addl %esi, %[[SUM]]
-// CHECK-NEXT: seto
+// CHECK-NEXT: jno
 int flags(int x, int y) {
   int sum;
   if (__builtin_add_overflow(x, y, &sum))

@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
+#include "Target/X86/X86Assembler.h"
 #include "Target/X86/X86DirectCodeGen.h"
 #include "Target/X86/X86InlineAsm.h"
 #include <cmath>
@@ -1223,8 +1224,16 @@ void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span
   // Take all registers first, as define() may not use them.
   RegLock results[2];
   for (size_t i = 0; i != a.operands.size(); ++i)
-    if (const uint32_t n = a.operands[i].result)
+    if (const uint32_t n = a.operands[i].result; n && a.operands[i].kind != InlineAsm::Operand::Flag)
       results[n - 1] = take(registers.regs[i]);
+  for (const InlineAsm::Operand &o : a.operands)
+    if (o.result && o.kind == InlineAsm::Operand::Flag) {
+      const int cc = conditionNamed(o.name);
+      if (cc < 0)
+        return fail("inline asm: condition");
+      results[o.result - 1] = allocGP();
+      e.setcc(CC(cc), results[o.result - 1]);
+    }
   const TypeInfo &type = m.types[(*f)[op].type];
   for (unsigned i = 0; i != 2; ++i) {
     if (results[i] == NoReg)

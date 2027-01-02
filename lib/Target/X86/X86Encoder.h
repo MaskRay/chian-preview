@@ -22,6 +22,7 @@ enum : Reg {
   R14,
   R15,
   RIP,
+  EFLAGS,
   XMM0 = first_fp_reg,
 };
 inline bool isXMM(Reg r) { return isFP(r); }

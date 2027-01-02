@@ -437,11 +437,53 @@ static Operation *flagOfSetcc(Operation &op) {
   return nullptr;
 }
 
+// For `test` of a byte that a SETcc wrote, with itself or with 1: lets the readers test the condition of the SETcc.
+static bool reuseCondition(Operation &test) {
+  switch (test.name->opcode) {
+  case MOpcode::TEST8ri:
+  case MOpcode::TEST32ri:
+    if (immediateOf(test).is_address || immediateOf(test).integer != 1)
+      return false;
+    break;
+  case MOpcode::TEST8rr:
+  case MOpcode::TEST32rr:
+    if (test.operands[0]->get() != test.operands[1]->get())
+      return false;
+    break;
+  default:
+    return false;
+  }
+  Value *byte = test.operands[0]->get(), &tested = *test.results.back();
+  if (const Operation *op = byte->getDefiningOperation(); op && op->name->opcode == MOpcode::MOVZX32rr8)
+    byte = op->operands[0]->get();
+  Operation *setcc = byte->getDefiningOperation();
+  if (!setcc || setcc->parent != test.parent ||
+      (setcc->name->opcode != MOpcode::SETCCr && setcc->name->opcode != MOpcode::SETCC32r))
+    return false;
+  const unsigned condition = *getTestedCondition(*setcc);
+  Value &flags = *setcc->operands.back()->get();
+  const Operation *producer = flags.getDefiningOperation();
+  // Flags that cannot be computed again are kept in one byte, which has one condition.
+  if (condition >= X86Cond::Float || !producer || producer->parent != test.parent ||
+      (needsCapture(*producer) && conditionPair(flags) < 0) || conditionPair(tested) != int(X86Cond::Equal))
+    return false;
+  for (Operand &use : tested.uses()) {
+    unsigned &cc = *getTestedCondition(*use.getOperation());
+    cc = cc == X86Cond::NotEqual ? condition : condition ^ X86Cond::Negated;
+  }
+  tested.replaceAllUsesWith(flags);
+  return true;
+}
+
 void reuseX86Flags(MIFunction &f) {
   for (Block *b : f.blocks)
     for (unsigned i = b->operations.size(); i--;) {
       Operation &test = *b->operations[i];
       MOpcode opcode = test.name->opcode;
+      if (reuseCondition(test)) {
+        removeOperation(test);
+        continue;
+      }
       unsigned tested = opcode == MOpcode::TEST8rr ? 8 : opcode == MOpcode::TEST32rr ? 32 : 64, width;
       if ((tested == 64 && opcode != MOpcode::TEST64rr) || test.operands[0]->get() != test.operands[1]->get())
         continue;

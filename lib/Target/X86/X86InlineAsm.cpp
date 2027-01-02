@@ -73,12 +73,12 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
   for (size_t i = 0; i != a.operands.size(); ++i) {
     const Operand &o = a.operands[i];
     const Reg r = registers.regs[i];
-    if (o.kind == Operand::Flag) {
+    if (o.kind == Operand::Flag && !o.result) {
       const int cc = conditionNamed(o.name);
       if (cc < 0)
         return "condition '" + o.name + "'";
       const X86Inst set{X86Form::X8, 0, 1, uint8_t(0x90 | cc), 0};
-      o.result ? e.inst(set, 1, r) : e.inst(set, 4, memory(i));
+      e.inst(set, 4, memory(i));
     } else if (!o.is_written || o.result) {
       continue;
     } else if (isXMM(r)) {

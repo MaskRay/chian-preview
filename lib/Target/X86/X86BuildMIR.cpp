@@ -10,7 +10,7 @@ public:
   X86MIRBuilder(const MFunction &in, MIFunction &f);
 
 private:
-  PhysReg physReg(uint32_t r) const override { return isXMM(Reg(r)) ? X86::XMM0 + (r - XMM0) : X86::RAX + r; }
+  PhysReg physReg(uint32_t r) const override { return r == lamvil::EFLAGS ? PhysReg(X86::EFLAGS) : registerOf(Reg(r)); }
   uint8_t classNumber(RegClass c) const override {
     constexpr uint8_t numbers[] = {X86::GR8, X86::GR16, X86::GR32, X86::GR64, X86::FR32, X86::FR64, X86::VR128};
     return numbers[unsigned(c)];
