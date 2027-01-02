@@ -302,3 +302,18 @@ void pointer_across_call(void **p, int x) {
   use(p, x);
   *p = 0;
 }
+
+// Without loops, saves are cheaper than slots also where not each run needs the values. Recursion counts as a loop.
+// CHECK-LABEL: <once>:
+// CHECK-NOT:   (%rsp)
+// CHECK-LABEL: <recursive>:
+// CHECK:       movl %edi, (%rsp)
+int other(int, int);
+int once(int x, int y) {
+  g(1);
+  return y > 0 ? other(x, 1) * other(x, 2) : 0;
+}
+int recursive(int x, int y) {
+  g(1);
+  return y > 0 ? recursive(x, y - 1) * recursive(x, y - 2) : 0;
+}

@@ -39,6 +39,7 @@ void pages(void) {
 
 // The probes are not where the flags and r10 may be live.
 // CHECK-LABEL: <loop>:
+// CHECK-NEXT:  pushq %rbx
 // CHECK-NEXT:  leaq -0x18000(%rsp), %r10
 // CHECK-NEXT:  subq $0x1000, %rsp
 // CHECK-NEXT:  orq $0x0, (%rsp)

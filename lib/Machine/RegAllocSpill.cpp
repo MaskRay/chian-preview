@@ -542,9 +542,10 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
   return true;
 }
 
-// A push and a pop count less than two accesses to a slot: they are shorter. For size they are always better, however
-// rarely the accesses run, so that their cost only decides between registers.
-constexpr double save_factor = 1.4, save_factor_for_size = 1e-5;
+// What a push and a pop cost in comparison with two accesses to a slot. They are shorter, and a register has no
+// latency, so that a function without loops, which does not call itself, runs as fast with more of them. For size they
+// are always better, however rarely the accesses run, so that their cost only decides between registers.
+constexpr double save_factor = 1.4, save_factor_without_loops = 0.1, save_factor_for_size = 1e-5;
 
 // An unsaved register of Class, if its store and its restore on the way out
 // cost no more than what a value saves that lives there: its own store and a
@@ -602,7 +603,9 @@ double Allocator::saveCost(Block &b, unsigned reg) {
     cost = std::popcount(saves) * (weight(region) - weight(*save_region));
   if (!(saves & saveOf(reg)))
     cost += weight(region);
-  return (f.hasProperty(FunctionProperty::OptimizesSize) ? save_factor_for_size : save_factor) * std::max(0.0, cost);
+  const bool is_for_size = f.hasProperty(FunctionProperty::OptimizesSize);
+  const bool repeats = loops.getNumLoops() > 1 || f.hasProperty(FunctionProperty::CallsItself);
+  return (is_for_size ? save_factor_for_size : repeats ? save_factor : save_factor_without_loops) * std::max(0.0, cost);
 }
 
 // The unsaved register of Class outside avoid_units that costs least to take in b. Its number is 0 if there is none.

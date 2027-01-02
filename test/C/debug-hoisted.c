@@ -15,7 +15,7 @@ int compared(unsigned symbol) {
 }
 // CHECK-LABEL: <compared>:
 // CHECK:       debug-hoisted.c:12
-// CHECK-NEXT:  cmpl $0xd, (%rsp)
+// CHECK-NEXT:  cmpl $0xd, %ebx
 // CHECK-NEXT:  jb
 // CHECK:       debug-hoisted.c:6
 // CHECK-NEXT:  jne

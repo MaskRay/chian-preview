@@ -106,6 +106,8 @@ std::string MachineGenerator::generate(const MFunction &in, const FunctionInfo &
     f.properties |= FunctionProperty::FramePointer;
   if (info.optimizes_size)
     f.properties |= FunctionProperty::OptimizesSize;
+  if (in.recursive_symbol != ~0u)
+    f.properties |= FunctionProperty::CallsItself;
   if (std::string reason = build(in, f); !reason.empty())
     return reason;
   std::string problem;

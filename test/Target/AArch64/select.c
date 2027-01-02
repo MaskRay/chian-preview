@@ -631,8 +631,8 @@ int same_blocks(int *p, int a, int b) {
 
 // The same behind a return, where the state of the frame is set again.
 // CHECK-LABEL: _behind_return:
-// CHECK:       cbnz w1, 0x[[#%x,THREE:]]
-// CHECK:       cbnz w0, 0x[[#THREE]]
+// CHECK:       cbnz w0, 0x[[#%x,THREE:]]
+// CHECK:       cbnz w19, 0x[[#THREE]]
 // CHECK:       ret
 // CHECK-NEXT:  [[#THREE]]: mov x1, #0x3
 // CHECK-NEXT:  b

@@ -561,6 +561,8 @@ enum : unsigned {
   FramePointer = 1 << 2,
   // FunctionInfo::optimizes_size
   OptimizesSize = 1 << 3,
+  // MFunction::recursive_symbol
+  CallsItself = 1 << 4,
 };
 } // namespace FunctionProperty
 
