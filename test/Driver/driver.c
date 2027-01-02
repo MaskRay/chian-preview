@@ -188,6 +188,7 @@ int main(void) {
 }
 
 // Options that change nothing in clang either, or only permit something, do not need it.
-// RUN: lamvil -fno-clang -Werror -O2 -fno-plt -fpermissive -finline-functions -fno-tree-vectorize -fno-gcse -finline-limit=100 -fmax-errors=5 -mfpmath=sse -mcmodel=small -fhosted -fno-branch-count-reg -fno-signed-zeros -ffp-contract=fast -mtls-dialect=gnu2 -no-canonical-prefixes -fconstexpr-depth=1000 -gz=none -c b.c
+// RUN: lamvil -fno-clang -Werror -O2 -fno-plt -fpermissive -finline-functions -fno-tree-vectorize -fno-gcse -finline-limit=100 -fmax-errors=5 -mfpmath=sse -mcmodel=small -fhosted -fno-branch-count-reg -fno-signed-zeros -ffp-contract=fast -mtls-dialect=gnu2 -no-canonical-prefixes -fconstexpr-depth=1000 -gz=none -frandom-seed=b.c -ffile-reproducible -fwhole-program -fnew-alignment=16 -mno-avx -mno-sse4.1 -mno-popcnt -c b.c
+// RUN: lamvil -fno-clang -x c++ -std=c++14 -faligned-new=16 -dM -E /dev/null | grep "__cpp_aligned_new 201606L"
 // RUN: not lamvil -fno-clang -fno-weby -c b.c 2>&1 | FileCheck %s --check-prefix=UNKNOWN
 // UNKNOWN: -fno-weby is not supported

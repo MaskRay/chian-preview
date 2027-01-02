@@ -108,6 +108,7 @@ static bool isIgnored(std::string_view arg) {
                             "-finline-limit=",
                             "-fmax-errors=",
                             "-fmessage-length=",
+                            "-frandom-seed=",
                             "-fbracket-depth=",
                             "-fconstexpr-depth="}))
     return true;
@@ -142,6 +143,8 @@ static bool isIgnored(std::string_view arg) {
       "-fno-char8_t",
       "-faligned-new",
       "-fno-aligned-new",
+      "-faligned-new=16",
+      "-fnew-alignment=16",
       "-faligned-allocation",
       "-fno-aligned-allocation",
       "-funsigned-char",
@@ -257,8 +260,6 @@ static bool isIgnored(std::string_view arg) {
       "-mmmx",
       "-mno-mmx",
       "-mno-3dnow",
-      "-mno-avx",
-      "-mno-sse4a",
       "-mred-zone",
       "-mno-red-zone",
       "-msse",
@@ -292,17 +293,28 @@ static bool isIgnored(std::string_view arg) {
   static constexpr std::string_view flags =
       " addrsig align-jumps align-labels align-loops ansi-escape-codes approx-func associative-math autolink "
       "branch-count-reg caller-saves caret-diagnostics coroutines defer-pop discard-value-names "
-      "eliminate-unused-debug-types expensive-optimizations fat-lto-objects gcse gcse-after-reload gcse-las gcse-sm "
+      "eliminate-unused-debug-types expensive-optimizations fat-lto-objects file-reproducible gcse gcse-after-reload "
+      "gcse-las gcse-sm "
       "implicit-templates "
       "inline-functions ivopts limit-debug-info merge-all-constants merge-constants modulo-sched peel-loops "
       "permissive plt prefetch-loop-arrays reciprocal-math rename-registers reorder-blocks schedule-insns "
       "schedule-insns2 show-column signed-zeros slp-vectorize spell-checking standalone-debug strength-reduce "
       "strict-enums strict-vtable-pointers temp-file tracer tree-dce tree-slp-vectorize tree-ter tree-vectorize "
-      "tree-vrp unit-at-a-time unroll-all-loops unswitch-loops var-tracking vect-cost-model verbose-asm web ";
+      "tree-vrp unit-at-a-time unroll-all-loops unswitch-loops var-tracking vect-cost-model verbose-asm web "
+      "whole-program ";
+  // -mno-NAME for extensions that the code of lamvil never needs.
+  static constexpr std::string_view extensions = " adx aes avx avx2 avx512f bmi bmi2 f16c fma fma4 fsgsbase lzcnt "
+                                                 "movbe pclmul popcnt prfchw rdrnd rdseed sahf sha "
+                                                 "shstk sse3 sse4 sse4.1 sse4.2 sse4a ssse3 tbm xop xsave ";
+  auto is_in = [](std::string_view name, std::string_view list) {
+    return name.find(' ') == name.npos && list.find(" " + std::string(name) + " ") != list.npos;
+  };
+  if (arg.starts_with("-mno-"))
+    return is_in(arg.substr(5), extensions);
   if (!arg.starts_with("-f"))
     return false;
   arg.remove_prefix(arg.starts_with("-fno-") ? 5 : 2);
-  return arg.find(' ') == arg.npos && flags.find(" " + std::string(arg) + " ") != flags.npos;
+  return is_in(arg, flags);
 }
 
 static void addDirectories(const char *list, std::vector<IncludeDirectory> &dirs, bool is_system = true) {
@@ -551,7 +563,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         sized_deallocation = arg == "-fsized-deallocation";
       if (arg.ends_with("char8_t"))
         lang.char8 = arg == "-fchar8_t";
-      if (arg.ends_with("aligned-new") || arg.ends_with("aligned-allocation"))
+      if (arg.ends_with("aligned-new") || arg == "-faligned-new=16" || arg.ends_with("aligned-allocation"))
         lang.aligned_new = !arg.starts_with("-fno-");
       flag("-fgnu89-inline", parser.gnu89_inline);
       flag("-fcommon", parser.common);
