@@ -66,9 +66,14 @@ void Allocator::pinFixedAndTied(RegAllocState &s, Operation &op, unsigned num_co
       }
       Value *copy = copyValue(s, current_value, op);
       if (o.last_use) {
+        // Operands in front that are neither fixed nor tied have no register yet. They name the value as it was before
+        // a move out of a fixed register: call [t + 120], with t in rsi before and in rdx for the call
+        auto is_placed = [&](const Operand &other) {
+          return other.number < index && (other.c.kind != Constraint::RegClass || other.c.tied_to >= 0);
+        };
         Operand *remaining = nullptr;
         for (Operand *other : operands)
-          if (other != &o && (other->get() == current_value || (other->number > index && isRegisterOperand(other->c) &&
+          if (other != &o && (other->get() == current_value || (!is_placed(*other) && isRegisterOperand(other->c) &&
                                                                 origin(other->get()) == origin(current_value))))
             remaining = other;
         // Another operand may read the original, in place or later: it dies
