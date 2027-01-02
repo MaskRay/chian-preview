@@ -1,4 +1,5 @@
 //===- Completion.cpp - The names that fit at a cursor --------------------===//
+#include "Front/Deduction.h"
 #include "Front/Parser.h"
 #include "Front/References.h"
 #include "Front/Waiting.h"
@@ -524,6 +525,29 @@ Parser::Constructed Parser::initializedType(NameTree &name, const Token *first, 
   return {type, base};
 }
 
+// Whether the first parameters of the function or template `d` can take `args`, which are Bad if they are not known.
+static bool takesFirst(Unit &u, const Cx &cx, Decl &d, const Function &f, std::span<const TemplateArg> explicit_args,
+                       std::span<const NodeId> args) {
+  const std::span<const QualType> params = f.type.raw()->params.subspan(f.hasExplicitObject());
+  std::optional<Deducer> deducer;
+  if (d.kind == DeclKind::Template) {
+    Tmpl &t = u.templates.templateOf(d);
+    ArgList own;
+    deducer.emplace(u, cx, t.params);
+    if (!u.templates.expandArgs(cx, t, explicit_args, own) || !deducer->addExplicitArgs(explicit_args))
+      return false;
+  }
+  for (size_t i = 0; i != std::min(args.size(), params.size()); ++i) {
+    const QualType p = params[i];
+    if (p->kind == TypeKind::PackExpansion)
+      break;
+    if (args[i] != Bad && !(p->is_dependent ? !deducer || deducer->matchOperand(p, args[i])
+                                            : bool(u.overloading.conversionTo(cx, args[i], p))))
+      return false;
+  }
+  return true;
+}
+
 // What the analysis finds for the call. Empty if it cannot know the functions, e.g. if they depend on parameters.
 std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   std::vector<hir::Signature> signatures;
@@ -543,6 +567,10 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   SmallVector<Decl *> found;
   QualType type, object;
   bool has_template_args = false;
+  std::span<const TemplateArg> explicit_args;
+  SmallVector<NodeId> args;
+  for (ExprTree *arg : call.args)
+    args.push_back(arg->mask & ~UsesFrame ? Bad : u.exprs.check(cx, *arg));
   if (call.callee) {
     const NodeId callee = u.exprs.check(cx, *call.callee);
     if (callee == Bad)
@@ -551,15 +579,14 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
     if (n.is(NodeKind::OverloadSet)) {
       const Overloads o = u.overloads[uint32_t(n.b)];
       has_template_args = o.has_args;
+      explicit_args = o.args;
       object = n.a == NodeId::None ? QualType() : cx.typeOf(n.a);
       u.overloading.collectOverloads(o.decls, found);
       if (o.name && !(found.size() && found[0]->scope && found[0]->scope->kind == DeclScope::Class)) {
-        SmallVector<NodeId> args;
-        for (const ExprTree *arg : call.args)
-          if (const NodeId value = arg->mask & ~UsesFrame ? Bad : u.exprs.check(cx, *arg); value != Bad)
-            args.push_back(value);
+        SmallVector<NodeId> known;
+        std::ranges::copy_if(args, std::back_inserter(known), [](NodeId arg) { return arg != Bad; });
         SmallVector<Decl *> by_args;
-        u.lookup.byArguments(cx, *o.name, args, by_args);
+        u.lookup.byArguments(cx, *o.name, known, by_args);
         u.overloading.addOverloads(by_args, found);
       }
     } else if (n.is(NodeKind::DeclRef) && n.decl->kind == DeclKind::Function) {
@@ -578,7 +605,9 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
       return {describe(u, *c.tree->definition)};
     u.init.constructorsOf(*whole->record, found);
   }
-  for (const Decl *d : found) {
+  // Of those that do not take the arguments, all are shown if there is no other.
+  std::vector<hir::Signature> others;
+  for (Decl *d : found) {
     const Function *const f = u.overloading.signatureOf(*d);
     if (!f)
       continue;
@@ -591,10 +620,15 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
     const std::string name = !is_constructor   ? u.operators.nameOf(*f)
                              : f->parent->name ? std::string(f->parent->name->name)
                                                : "";
-    signatures.push_back(describe(u, f, as<Fn>(f)->tree, f->type, name));
+    hir::Signature signature = describe(u, f, as<Fn>(f)->tree, f->type, name);
     // V{1, 2} for V(std::initializer_list<int>).
-    signatures.back().takes_more |= call.is_list && u.init.takesInitializerList(*f);
+    const bool takes_list = call.is_list && u.init.takesInitializerList(*f);
+    signature.takes_more |= takes_list;
+    (takes_list || takesFirst(u, cx, *d, *f, explicit_args, args) ? signatures : others)
+        .push_back(std::move(signature));
   }
+  if (signatures.empty())
+    signatures = std::move(others);
   if (type && type->isPointer())
     type = type.element();
   if (type && type->isFunction())

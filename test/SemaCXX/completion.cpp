@@ -502,6 +502,28 @@ void copy_of_unique(lib::List<Unique> &uniques) {
   copy.owned = 1;
 }
 
+// Only what takes the arguments before the cursor, or everything if nothing does.
+struct Chosen {};
+void choose(int *from, int *to);
+void choose(const Chosen &c, int times);
+template <class T> void choose(T *from, T *to, int step);
+template <class T> void choose(lib::List<T> &list, T value);
+template <int N, class T> void choose(T value, T (&to)[N]);
+void call_choose(Chosen chosen, int *numbers, lib::List<int> &list) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):19 %s | grep OVERLOAD | xargs | FileCheck %s --check-prefix=CHOOSE_POINTER --match-full-lines
+// CHOOSE_POINTER: OVERLOAD: void choose(int *from, <int *to>) OVERLOAD: void choose(T *from, <T *to>, int step) OVERLOAD: void choose(T value, <T (&to)[N]>)
+  choose(numbers, 0);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):16 %s | grep OVERLOAD | xargs | FileCheck %s --check-prefix=CHOOSE_LIST --match-full-lines
+// CHOOSE_LIST: OVERLOAD: void choose(lib::List<T> &list, <T value>) OVERLOAD: void choose(T value, <T (&to)[N]>)
+  choose(list, 0);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):20 %s | grep OVERLOAD | xargs | FileCheck %s --check-prefix=CHOOSE_EXPLICIT --match-full-lines
+// CHOOSE_EXPLICIT: OVERLOAD: void choose(T value, <T (&to)[N]>)
+  choose<3>(chosen, 0);
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):32 %s | grep -c OVERLOAD | FileCheck %s --check-prefix=CHOOSE_ANY --match-full-lines
+// CHOOSE_ANY: 3
+  choose<Chosen, int, int>(chosen, 0);
+}
+
 // The constructors of a class without a name.
 struct {
   Item item;
