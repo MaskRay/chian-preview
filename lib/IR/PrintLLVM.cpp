@@ -506,8 +506,15 @@ void Printer::printOp(const Func &f, OpId op) {
       std::string mask;
       for (uint32_t i : f.words(op))
         mask += (mask.empty() ? "" : ", ") + (i == ~0u ? "i32 poison" : "i32 " + std::to_string(i));
+      // An unspecified element is poison in LLVM, and "and 0" would not make it 0.
+      const std::string result = "%v" + std::to_string(uint32_t(op));
+      const bool is_partial = std::ranges::find(f.words(op), ~0u) != f.words(op).end();
+      if (is_partial)
+        s.resize(s.size() - strlen(" = ")), s += ".lanes = ";
       s += name + " " + typed_operand(0) + ", " + typed_operand(1) + ", <" + std::to_string(f.words(op).size()) +
            " x i32> <" + mask + ">";
+      if (is_partial)
+        s += "\n  " + result + " = freeze " + str(def.type) + " " + result + ".lanes";
       break;
     }
     case Opcode::ExtractElement:
