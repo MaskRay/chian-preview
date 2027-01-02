@@ -1499,7 +1499,9 @@ bool Parser::isParameterClause(const Token *open, Typename rule, bool may_be_val
     return p->is(Tok::Typename);
   Declarator d;
   d.is_param = true, d.rule = Typename::Needed;
-  if (!parseDeclarator(specifiers.type, d, /*is_abstract_allowed=*/true) || (d.id && d.id->isQualified()))
+  // int i(int(v<char>)); converts a variable of a template, as v<char> cannot be the name of a parameter.
+  if (!parseDeclarator(specifiers.type, d, /*is_abstract_allowed=*/true) ||
+      (d.id && (d.id->isQualified() || d.id->has_args)))
     return false;
   const bool has_parens = std::any_of(p, t, [](const Token &x) { return x.is(Tok::LParen); });
   may_be_value |= !start;
@@ -1551,6 +1553,8 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
     return nullptr;
   if (d.id && d.id->isQualified())
     return fail(d.at, "parameter declarator cannot be qualified");
+  if (d.id && d.id->has_args)
+    return fail(d.at, "parameter name cannot have template arguments");
   if (d.id && d.id->function_kind != FunctionKind::Plain)
     return fail(d.at, "'" + wordsOf(*d.id) + "' cannot be the name of a parameter");
   if (d.function && !checkNoDefaultArguments(*d.function))

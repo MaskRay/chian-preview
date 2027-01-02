@@ -42,3 +42,8 @@ int n::v = S::b;
 void S::m() { S::b = 2; }
 struct WithEnum { enum Kind { kind }; WithEnum(Kind); };
 void declaresEnumerator() { WithEnum(WithEnum::kind); } // expected-error {{definition or redeclaration of 'kind' not allowed inside a function}}
+// A parameter has no template arguments either, so that this converts the value of a variable.
+template <class T> constexpr int ofTemplate = 3;
+constexpr int converted(int(ofTemplate<char>));
+static_assert(converted == 3);
+struct WithParameter { void f(int(ofTemplate<char>)); }; // expected-error {{parameter name cannot have template arguments}}
