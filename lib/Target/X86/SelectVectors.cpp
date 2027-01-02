@@ -225,6 +225,11 @@ void X86InstructionSelector::selectVectorBinary(OpId op) {
     if (const std::optional<uint64_t> bits = splatInt(r))
       return emit(shift, {definition(result(op)), use(reg(l)), imm(std::min<uint64_t>(*bits, 8 * size))});
     const OpId by = splatScalar(r);
+    if (by == OpId::None && has(x86_avx2) && size >= 4)
+      return selectPacked(op,
+                          opc == Opcode::AShr ? MOpcode::VPSRAVDrr
+                                              : at(MOpcode::VPSLLVDrr, 4 * (opc == Opcode::LShr) + 2 * is_double),
+                          l, r);
     if (by == OpId::None)
       return fail("shift of a vector");
     // The instruction reads 64 bits.

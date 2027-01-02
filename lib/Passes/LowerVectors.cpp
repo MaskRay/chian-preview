@@ -654,14 +654,19 @@ void LowerVectors::lowerShift(OpId op) {
     return define(op, x);
   }
   const OpId number = splatOf(by);
-  if (number == OpId::None || bits == 8)
+  const bool has_own_counts = number == OpId::None && has_avx2 && bits >= 32;
+  if (!has_own_counts && (number == OpId::None || bits == 8))
     return scalarize(op);
-  const OpId n = splatElements(number);
-  for (OpId &v : x)
+  const Parts counts = has_own_counts ? partsOf(by) : Parts{};
+  const OpId splat = has_own_counts ? OpId::None : splatElements(number);
+  for (uint32_t i = 0; i != x.size(); ++i) {
+    OpId &v = x[i];
+    const OpId n = has_own_counts ? counts[i] : splat;
     if (is_signed && bits == 64)
       v = shiftSigned(emit(Opcode::LShr, type, {v, n}), emit(Opcode::LShr, type, {getSplat(64, 1ull << 63), n}));
     else
       v = emit(def.opc, type, {v, n}, def.flags);
+  }
   define(op, x);
 }
 
@@ -1317,6 +1322,7 @@ void LowerVectors::setFunction(Func &func) {
   f = &func;
   const uint32_t features = func.index == ~0u ? 0 : m.functions[func.index].x86_features;
   has_sse41 = (features & x86_sse41) == x86_sse41, has_sse42 = (features & x86_sse42) == x86_sse42;
+  has_avx2 = (features & x86_avx2) == x86_avx2;
 }
 
 void LowerVectors::run(Func &func, uint32_t first_op) {

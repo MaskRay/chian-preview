@@ -784,8 +784,12 @@ bool Printer::printVex() {
   case VexRow::Part:
     return write(r.name, {vector(reg, bytes), mod == 3 ? vector(rm, 16) : memory(r.size, 0)}), true;
   case VexRow::Three:
-  case VexRow::Compare:
-    return write(r.name, {vector(reg, bytes), vector(n, bytes), operand_of(bytes, 0)}), true;
+  case VexRow::Compare: {
+    std::string name(r.name);
+    if (is_wide)
+      name.back() = 'q'; // vpsllvd => vpsllvq
+    return write(name, {vector(reg, bytes), vector(n, bytes), operand_of(bytes, 0)}), true;
+  }
   case VexRow::Shift: {
     const std::string from = operand_of(bytes, 1);
     return write(r.name, {vector(n, bytes), from, immediate(1, false)}), true;

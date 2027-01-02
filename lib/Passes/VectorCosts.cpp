@@ -13,7 +13,8 @@ uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
   auto regs = [&](uint32_t bits) { return std::max(1u, lanes * bits / 128); };
   const bool is_vector = lanes > 1, has_neon = m.target.isAArch64();
   const uint32_t x86_features = f.index == ~0u ? 0 : m.functions[f.index].x86_features;
-  const bool has_sse41 = (x86_features & x86_sse41) == x86_sse41, has_sse42 = (x86_features & x86_sse42) == x86_sse42;
+  const bool has_sse41 = (x86_features & x86_sse41) == x86_sse41, has_sse42 = (x86_features & x86_sse42) == x86_sse42,
+             has_avx2 = (x86_features & x86_avx2) == x86_avx2;
   uint32_t bits = def.opc == Opcode::Store ? bits_of(f.operand(op, 0)) : m.types[def.type].bits, n = regs(bits);
   bool is_int = m.types[def.type].kind == TypeKind::Int;
   auto by_width = [&](uint32_t c8, uint32_t c16, uint32_t c32, uint32_t c64) {
@@ -45,7 +46,7 @@ uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
     if (has_neon)
       return n << (is_vector && isInLoop(f, f.operand(op, 1)));
     if (isInLoop(f, f.operand(op, 1)))
-      return by_width(30, 14, 10, 4);
+      return has_avx2 ? by_width(30, 14, 1, def.opc == Opcode::AShr ? 4 : 1) : by_width(30, 14, 10, 4);
     return def.opc == Opcode::AShr ? by_width(4, 1, 1, 4) : by_width(2, 1, 1, 1);
   case Opcode::FDiv:
     return 4 * n;

@@ -271,6 +271,13 @@ X86OP(PEXTRQrri)
 PACKED(PCMPGTQ)
 // Of AVX.
 X86OP(VPBLENDVBrrr)
+// Of AVX2.
+#define SHIFTS(Name) X86OP(Name##Drr) X86OP(Name##Drm) X86OP(Name##Qrr) X86OP(Name##Qrm)
+SHIFTS(VPSLLV)
+SHIFTS(VPSRLV)
+#undef SHIFTS
+X86OP(VPSRAVDrr)
+X86OP(VPSRAVDrm)
 
 // In the order of FusedForm.
 #define FUSED_TYPES(Name, Suffix) X86OP(Name##SS##Suffix) X86OP(Name##SD##Suffix) X86OP(Name##PS##Suffix) X86OP(Name##PD##Suffix)

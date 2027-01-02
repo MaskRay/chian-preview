@@ -56,6 +56,10 @@ constexpr VexRow vex_rows[] = {
     {"vpcmpgtb", 0x66, 1, 0x64, 0, VexRow::Compare, VexRow::Both},
     {"vpcmpeqb", 0x66, 1, 0x74, 0, VexRow::Compare, VexRow::Both},
     {"vpblendvb", 0x66, 3, 0x4c, 0, VexRow::Blend, VexRow::VEX},
+    // And vpsllvq, vpsrlvq
+    {"vpsllvd", 0x66, 2, 0x47, 0, VexRow::Three, VexRow::VEX},
+    {"vpsrlvd", 0x66, 2, 0x45, 0, VexRow::Three, VexRow::VEX},
+    {"vpsravd", 0x66, 2, 0x46, 0, VexRow::Three, VexRow::VEX},
     {"vptest", 0x66, 2, 0x17, 0, VexRow::Load, VexRow::VEX},
     {"vpsraw", 0x66, 1, 0x71, 4, VexRow::Shift, VexRow::Both},
     {"vpsrlw", 0x66, 1, 0x71, 2, VexRow::Shift, VexRow::Both},
