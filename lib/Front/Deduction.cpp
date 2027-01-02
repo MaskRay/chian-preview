@@ -826,7 +826,7 @@ Fn *Deductions::call(const Cx &cx, Tmpl &t, std::span<const TemplateArg> explici
     return nullptr;
   SmallVector<NodeId> all;
   if (object != NodeId::None && t.function->hasExplicitObject()) {
-    all.push_back(object);
+    all.push_back(Overloading::writtenObject(cx, object));
     all.insert(all.end(), args.begin(), args.end());
     args = all;
   }

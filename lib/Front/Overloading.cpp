@@ -1520,13 +1520,24 @@ std::string Overloading::explainTie(const Cx &cx, std::span<const Candidate> can
   return text;
 }
 
+// Returns the object as written: x.B::f() converts x to B in advance if its class has several bases with f. If x is a
+// prvalue, the temporary for it is dropped, too.
+NodeId Overloading::writtenObject(const Cx &cx, NodeId object) {
+  auto is_added = [&](const Node &n) {
+    return (n.is(NodeKind::ToBase) || n.is(NodeKind::CompoundLiteral)) && n.flags & Node::Implicit;
+  };
+  while (is_added(cx.node(object)))
+    object = cx.node(object).a;
+  return object;
+}
+
 bool Overloading::makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                                 bool may_be_open) {
   const size_t num_params = f.type->params.size() - as<Fn>(f).numSizes();
   SmallVector<NodeId> all;
   const bool has_explicit_object = object != NodeId::None && f.hasExplicitObject();
   if (has_explicit_object) {
-    all.push_back(object);
+    all.push_back(writtenObject(cx, object));
     all.insert(all.end(), args.begin(), args.end());
     args = all;
   }

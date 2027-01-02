@@ -914,13 +914,14 @@ NodeId Operators::nameDecl(const Cx &cx, const Overloads &o, NodeId object, bool
                               (is_ambiguous_base(*namedOwnerOf(member)) || is_ambiguous_base(named));
     if (!is_ambiguous)
       return whole;
+    const NodeId written = whole;
     // make().B::m()
     if (!cx.node(whole).isLValue())
       whole = u.init.materialize(cx, whole, loc);
     const NodeId base = u.overloading.toBase(cx, whole, named, loc);
-    // Implicit: the access to a protected member depends on the class of `whole`.
+    // Implicit: the access to a protected member and an explicit object parameter depend on `written`.
     if (base != Bad)
-      for (NodeId i = base; i != whole; i = cx.node(i).a)
+      for (NodeId i = base; i != written; i = cx.node(i).a)
         cx.node(i).flags |= Node::Implicit;
     return base;
   };

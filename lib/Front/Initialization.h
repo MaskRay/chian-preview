@@ -87,6 +87,7 @@ struct Overloading : Part {
   // arguments.
   bool isEnabled(const Cx &cx, Function &f, std::span<const NodeId> args, bool is_call = true);
   // Whether the arguments fit; `object` is None for functions that are no members.
+  static NodeId writtenObject(const Cx &cx, NodeId object);
   bool makeCandidate(const Cx &cx, Function &f, NodeId object, std::span<const NodeId> args, Candidate &c,
                      bool may_be_open = false);
   // Of the arguments to the parameters of the type of a function. False if there is none.

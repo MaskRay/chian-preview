@@ -218,7 +218,41 @@ struct ObjectOrParameter {
   template <class T> int g(this T) { return 4; }
 };
 
+// x.B::f() passes x, also if its class has two bases with f. For an implicit object, B says which f is meant.
+#pragma GCC diagnostic ignored "-Winaccessible-base"
+namespace several_bases {
+struct Counted {
+  int copies = 0;
+  Counted() = default;
+  Counted(const Counted &o) : copies(o.copies + 1) {}
+  Counted(Counted &&o) : copies(o.copies + 10) {}
+};
+struct A {
+  int v = 0;
+  int f(this auto self) { return self.id * 100 + self.counted.copies; }
+  int f(int) { return v; }
+  int g(this const auto &self) { return self.id; }
+};
+struct B : virtual A { static constexpr int id = 2; B() { v = 5; } };
+struct C : A, B {
+  static constexpr int id = 3;
+  Counted counted;
+  int implicit() { return B::g() * 10 + B::f(0); }
+};
+void test() {
+  C c;
+  SHOW(c.B::f());
+  SHOW(C().B::f());
+  SHOW(static_cast<C &&>(c).B::f());
+  SHOW(static_cast<C &&>(C()).B::f());
+  SHOW(c.B::f(0));
+  SHOW(C().B::g());
+  SHOW(c.implicit());
+}
+} // namespace several_bases
+
 int main() {
+  several_bases::test();
   testBesideStatic();
   testHiding();
   testUsing();

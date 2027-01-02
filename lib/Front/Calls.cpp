@@ -201,10 +201,7 @@ NodeId Operators::buildCall(const Cx &cx, Function &f, NodeId object, std::span<
   if (object == Bad || anyBad(args))
     return Bad;
   const Record *const of = object != NodeId::None ? cx.typeOf(object)->record : nullptr;
-  // x.B::f() converts x to B in advance if its class has several bases with f.
-  const Record *whole = of;
-  for (NodeId i = object; of && cx.node(i).is(NodeKind::ToBase) && cx.node(i).flags & Node::Implicit;)
-    i = cx.node(i).a, whole = cx.typeOf(i)->record;
+  const Record *const whole = of ? cx.typeOf(Overloading::writtenObject(cx, object))->record : nullptr;
   if (!naming || !is_qualified)
     naming = of ? of : naming;
   if (!noteUse(cx, f, loc, naming, whole) || (of && of != naming && !f.is_static_member &&
@@ -295,7 +292,7 @@ NodeId Operators::callMember(const Cx &cx, Function &f, NodeId object, std::span
       cx.node(both).flags = v.flags & (Node::LValue | Node::XValue);
     return both;
   }
-  SmallVector<NodeId> all = {object};
+  SmallVector<NodeId> all = {Overloading::writtenObject(cx, object)};
   all.insert(all.end(), args.begin(), args.end());
   return buildCall(cx, f, NodeId::None, all, loc);
 }
