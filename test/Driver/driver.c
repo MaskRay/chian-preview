@@ -161,6 +161,11 @@
 // IR: define {{.*}}i32 @main
 // NOTYET: lamvil: error: -flto is not supported yet
 
+// RUN: echo 'export module m;' > m.cppm && lamvil++ -std=c++20 -c m.cppm
+// RUN: not lamvil++ -fno-clang -std=c++20 -c m.cppm 2>&1 | FileCheck %s --check-prefix=MODULE
+// RUN: not lamvil++ -fno-clang -std=c++20 --precompile -x c++-module m.cppm 2>&1 | FileCheck %s --check-prefix=MODULE
+// MODULE: lamvil: error: a module interface unit is not supported yet
+
 // Diagnostics and exit codes of clang.
 // RUN: not lamvil -c a.c -DBAD 2>&1 | FileCheck %s --check-prefix=ERROR
 // RUN: not lamvil -stats -c a.c -DBADASM 2>&1 | FileCheck %s --check-prefix=ASMERROR

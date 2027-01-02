@@ -77,6 +77,8 @@ class Driver {
 #endif
   // Options after which clang is no compiler, such as -E and --version.
   bool is_other_action = false;
+  // Whether an input is a module interface unit, which only clang compiles.
+  bool has_module_interface = false;
   // -E and -count-tokens.
   bool is_preprocessing = false, only_counts_tokens = false;
   bool only_checks = false;
@@ -208,6 +210,11 @@ static bool isSource(std::string_view file) {
   size_t dot = file.rfind('.');
   return dot != std::string_view::npos &&
          isOneOf(file.substr(dot), {".c", ".i", ".cc", ".cp", ".cpp", ".cxx", ".CPP", ".c++", ".C", ".ii"});
+}
+
+static bool isModuleInterface(std::string_view file) {
+  const size_t dot = file.rfind('.');
+  return dot != std::string_view::npos && isOneOf(file.substr(dot), {".cppm", ".ccm", ".cxxm", ".c++m", ".ixx"});
 }
 
 // Whether the chain would drop or ignore what `arg` asks for.
@@ -419,6 +426,7 @@ void Driver::parseOption(std::string_view arg, std::string_view value) {
     std::string_view language = arg == "-x" ? value : arg.substr(2);
     if (!isOneOf(language, {"c", "c++", "cpp-output", "c++-cpp-output", "none"}))
       is_other_action = true;
+    has_module_interface |= language == "c++-module";
   }
 }
 
@@ -480,6 +488,7 @@ Driver::Driver(std::span<char *> argv_of_main) {
       sources.emplace_back(arg);
       source_indices.push_back(clang_args.size());
     }
+    has_module_interface |= is_input && isModuleInterface(arg);
     clang_args.emplace_back(arg);
     if (is_input)
       continue;
@@ -779,6 +788,8 @@ int Driver::runClang() const {
 }
 
 int Driver::run() {
+  if (has_module_interface && no_clang)
+    return fail("a module interface unit is not supported yet");
   if (sources.empty() || is_other_action)
     return runClang();
   if (std::ranges::find(sources, "-") != sources.end())
