@@ -73,3 +73,10 @@ template <class T> void known(T t) {
   V<int>::type a = 1;
   V<V<int>>::type::type b = 1;
 }
+// The parameters of a pointer to a function in a type.
+template <class T> using Pointer = int (*)(int, T::type); // expected-error {{missing 'typename'}}
+template <class T> int size = sizeof(int (*const)(typename T::type, T::type)); // expected-error {{missing 'typename'}}
+#ifdef __lamvil__
+// [temp.res.general]/4 allows it for a parameter in the declaration of a member.
+template <class T> struct Pointers { using type = int (*)(T::type, T::type); };
+#endif

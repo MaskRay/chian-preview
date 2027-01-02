@@ -1408,7 +1408,11 @@ TypeTree *Parser::parseSuffixes(TypeTree *type, Declarator &d, bool is_direct) {
   const Typename rule = !d.id || isLocalScope() || is_itself || (known && is_variable(*known)) ? Typename::ByScope
                         : d.id->isQualified()                                                  ? Typename::Implied
                                                                                                : Typename::Needed;
-  if (at(Tok::LParen) && (is_member || !lang.isCXX() || isParameterClause(t, rule)))
+  bool has_parameters = is_member || !lang.isCXX();
+  // In a type, no value follows "(*)", so the first parameter is not read twice: (int (*)(decltype((int (*)(T))0)))0
+  if (!has_parameters && d.is_type_only && !is_direct)
+    has_parameters = true, d.rule = Typename::Needed;
+  if (at(Tok::LParen) && (has_parameters || isParameterClause(t, rule)))
     return parseFunction(type, d, is_direct || !d.function);
   return type;
 }

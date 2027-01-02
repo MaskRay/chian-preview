@@ -107,6 +107,10 @@ template <int N> struct V { static constexpr int v = N; };
 // An error that ends a reading, and one behind which it goes on.
 int a = V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<nope>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v; // expected-error {{use of undeclared identifier 'nope'}}
 int b = V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<V<1, 2>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v>::v; // expected-error {{too many template arguments}}
+// Nor are valid casts in the parameters of other casts.
+#define CAST(type, x) (type(decltype(x)))0
+#define CASTS(x) CAST(int (*), CAST(int (*const), CAST(int (V<1>::*), CAST(int (*(*)(int)), x))))
+static_assert(sizeof(CASTS(CASTS(CASTS(CASTS(CASTS(CASTS(0))))))) == sizeof(void *));
 } // namespace nested
 // A declaration of a system header that waits is outlined, which skips brackets: those behind __attribute__ and catch
 // need not be there, and one that is not closed ends behind the declaration. Nothing reads these, so the error behind
