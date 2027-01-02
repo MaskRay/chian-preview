@@ -300,6 +300,8 @@ static std::optional<Intrinsic> libraryFunction(Builtin id) {
     return Intrinsic::Strlen;
   case Builtin::strncmp:
     return Intrinsic::Strncmp;
+  case Builtin::strnlen:
+    return Intrinsic::Strnlen;
   default:
     return std::nullopt;
   }

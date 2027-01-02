@@ -431,6 +431,8 @@ CallInfo getCallInfo(const CallBase &cb) {
       info.kind = Intrinsic::Strlen;
     else if (is("strncmp", i32, {ptr, ptr, size}))
       info.kind = Intrinsic::Strncmp;
+    else if (is("strnlen", size, {ptr, size}))
+      info.kind = Intrinsic::Strnlen;
   }
   switch (cb.getIntrinsicID()) {
   case llvm::Intrinsic::not_intrinsic:

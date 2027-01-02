@@ -1488,3 +1488,71 @@ define void @clamped(i64 %0, i32 %1) {
   call void @use1(i1 %e)
   ret void
 }
+
+; The load becomes a value whose sign bit is clear. No instcombine follows.
+; CHECK-LABEL: @forwarded_bits(
+; CHECK:         call void @use1(i1 true)
+; CHECK-NEXT:    [[A:%.*]] = icmp sgt i32 {{.*}}, 2
+; CHECK-NEXT:    call void @use1(i1 [[A]])
+define void @forwarded_bits(ptr %p, i32 %0) {
+  %a = and i32 %0, 12
+  %b = lshr i32 %a, 2
+  store i32 %b, ptr %p
+  %l = load i32, ptr %p
+  %c = icmp sgt i32 %l, -1
+  call void @use1(i1 %c)
+  %d = icmp sgt i32 %l, 2
+  call void @use1(i1 %d)
+  ret void
+}
+
+; The minimum is an arm of another select, or an operand of a phi.
+; CHECK-LABEL: @clamped_twice(
+; CHECK:         call void @use1(i1 false)
+; CHECK-NEXT:    [[A:%.*]] = icmp ugt i32 {{.*}}, 127
+; CHECK-NEXT:    call void @use1(i1 [[A]])
+; CHECK:         call void @use1(i1 true)
+; CHECK-NEXT:    ret void
+define void @clamped_twice(i32 %0, i1 %1) {
+entry:
+  %c = icmp ult i32 %0, 128
+  %m = select i1 %c, i32 %0, i32 128
+  %n = select i1 %1, i32 1, i32 %m
+  %a = icmp ugt i32 %n, 128
+  call void @use1(i1 %a)
+  %b = icmp ugt i32 %n, 127
+  call void @use1(i1 %b)
+  br i1 %1, label %a1, label %b1
+a1:
+  br label %m1
+b1:
+  br label %m1
+m1:
+  %p = phi i32 [ %m, %a1 ], [ 1, %b1 ]
+  %d = icmp sgt i32 %p, -1
+  call void @use1(i1 %d)
+  ret void
+}
+
+; Only a block that one case leads to knows the value.
+; CHECK-LABEL: @case_value(
+; CHECK:         call void @use8(i8 %0)
+; CHECK:         call void @use8(i8 7)
+; CHECK:         call void @use8(i8 %0)
+; CHECK-NEXT:    ret void
+define void @case_value(i8 %0) {
+  switch i8 %0, label %d [
+    i8 1, label %two
+    i8 2, label %two
+    i8 7, label %one
+  ]
+two:
+  call void @use8(i8 %0)
+  ret void
+one:
+  call void @use8(i8 %0)
+  ret void
+d:
+  call void @use8(i8 %0)
+  ret void
+}

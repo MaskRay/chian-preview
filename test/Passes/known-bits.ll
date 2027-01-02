@@ -619,7 +619,8 @@ define i32 @carry(i32 %0, i32 %1) {
   ret i32 %f
 }
 
-; Comparisons of [0, 31] with constants outside it are known, the next two are not. If the sign bit may be set, only an unsigned one is.
+; Comparisons of [0, 31] with constants outside it are known, the next two are not and become unsigned. If the sign bit
+; may be set, only an unsigned one is known, and a signed one stays.
 ; CHECK-LABEL: @compare_range(
 ; CHECK-NEXT:    [[A:%.*]] = and i32 %0, 31
 ; CHECK-NEXT:    store volatile i1 false, ptr %1
@@ -629,7 +630,7 @@ define i32 @carry(i32 %0, i32 %1) {
 ; CHECK-NEXT:    store volatile i1 true, ptr %1
 ; CHECK-NEXT:    [[B:%.*]] = icmp ugt i32 [[A]], 30
 ; CHECK-NEXT:    store volatile i1 [[B]], ptr %1
-; CHECK-NEXT:    [[C:%.*]] = icmp slt i32 [[A]], 31
+; CHECK-NEXT:    [[C:%.*]] = icmp ult i32 [[A]], 31
 ; CHECK-NEXT:    store volatile i1 [[C]], ptr %1
 ; CHECK-NEXT:    [[D:%.*]] = and i32 %0, -2147483617
 ; CHECK-NEXT:    [[E:%.*]] = icmp slt i32 [[D]], 32
@@ -732,3 +733,23 @@ declare i32 @llvm.cttz.i32(i32, i1)
 declare i32 @llvm.ctpop.i32(i32)
 declare i16 @llvm.bswap.i16(i16)
 declare i64 @llvm.bswap.i64(i64)
+
+; No string is longer than half of the address space.
+; CHECK-LABEL: @string_lengths(
+; CHECK:         [[D:%.*]] = icmp ugt i64 %{{.*}}, -2
+; CHECK-NEXT:    call void @four(i1 false, i1 true, i1 false, i1 [[D]])
+define void @string_lengths(ptr %0, i64 %1) {
+  %a = call i64 @strlen(ptr %0)
+  %b = call i64 @strnlen(ptr %0, i64 %1)
+  %c = call i64 @other(ptr %0)
+  %a1 = icmp eq i64 %a, -1
+  %b1 = icmp sgt i64 %b, -1
+  %b2 = icmp ugt i64 %b, -2
+  %c1 = icmp ugt i64 %c, -2
+  call void @four(i1 %a1, i1 %b1, i1 %b2, i1 %c1)
+  ret void
+}
+declare i64 @strlen(ptr)
+declare i64 @strnlen(ptr, i64)
+declare i64 @other(ptr)
+declare void @four(i1, i1, i1, i1)

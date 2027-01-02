@@ -1473,6 +1473,43 @@ d:
   ret i32 0
 }
 
+; The phi becomes @unpassed when its function is inlined. No call passes @unpassed, so it may not be finished.
+; CHECK-LABEL: define i32 @unpassed(
+; CHECK-LABEL: define i32 @selects_function(
+; CHECK:         call i32 @unpassed(
+; CHECK-LABEL: define i32 @select_function(
+define i32 @unpassed(i32 %x) {
+  ret i32 %x
+}
+define i32 @selects_function(i32 %x) {
+  %r = call i32 @select_function(i32 %x, i1 true)
+  ret i32 %r
+}
+define i32 @select_function(i32 %x, i1 %c) {
+  br i1 %c, label %a, label %b
+a:
+  br label %b
+b:
+  %f = phi ptr [ undef, %0 ], [ @unpassed, %a ]
+  %r = call i32 @call_medium(i32 %x, ptr %f)
+  ret i32 %r
+}
+
+; A cast costs nothing, but SROA needs the constant.
+define internal void @fill_byte(ptr %0, i32 %1) {
+  %c = trunc i32 %1 to i8
+  call void @llvm.memset.p0.i64(ptr %0, i8 %c, i64 20, i1 false)
+  ret void
+}
+; CHECK-LABEL: @fills_byte(
+; CHECK-NEXT:    call void @llvm.memset.p0.i64(ptr %0, i8 1, i64 20, i1 false)
+; CHECK-NEXT:    ret void
+define void @fills_byte(ptr %0) {
+  call void @fill_byte(ptr %0, i32 257)
+  ret void
+}
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+
 ; CHECK: attributes #[[#NULL]] = { null_pointer_is_valid }
 ; CHECK-DAG:   [[B]] = !DILocation(line: 12, scope: !{{[0-9]+}}, inlinedAt: [[AT:![0-9]+]])
 ; CHECK-DAG:   [[LOOP]] = distinct !{[[LOOP]], [[S:![0-9]+]], [[E:![0-9]+]], [[P:![0-9]+]]}

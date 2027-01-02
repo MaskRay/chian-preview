@@ -8,7 +8,7 @@ constexpr uint64_t magic = [] {
   uint64_t h = 0x6e61696863;
   for (size_t size :
        {sizeof(Op), sizeof(TypeInfo), sizeof(CallInfo), sizeof(SymbolInfo), sizeof(FunctionInfo), sizeof(ABIInfo),
-        sizeof(Definition), sizeof(Func), sizeof(DebugEntry), size_t(Intrinsic::Strncmp)})
+        sizeof(Definition), sizeof(Func), sizeof(DebugEntry), size_t(Intrinsic::Strnlen)})
     h = h * 1000003 + size;
   return h;
 }();

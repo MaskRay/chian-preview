@@ -182,6 +182,7 @@ enum class Intrinsic : uint8_t {
   Strcpy,
   Strlen,
   Strncmp,
+  Strnlen,
 };
 inline bool isLifetimeMarker(Intrinsic k) { return k == Intrinsic::LifetimeStart || k == Intrinsic::LifetimeEnd; }
 inline bool isMemIntrinsic(Intrinsic k) { return k >= Intrinsic::Memcpy && k <= Intrinsic::Memset; }

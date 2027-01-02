@@ -292,7 +292,18 @@ class GVN : Pass {
   // The last fact about a value, or ~0.
   Vec<uint32_t, OpId> facts_of;
   bool isKnown(const Func &f, OpId v) const;
+  // A comparison with the constant `c`, and the values for which it is true and false.
+  struct Comparison {
+    Pred pred;
+    uint64_t c;
+    unsigned bits;
+    ValueRange is_true, is_false;
+    Comparison(Pred p, uint64_t c, unsigned bits)
+        : pred(p), c(c), bits(bits), is_true(p, c, bits), is_false(invertPred(p), c, bits) {}
+  };
   int decide(OpId x, const ValueRange &is_true, const ValueRange &is_false, uint32_t block) const;
+  int decide(const Func &f, const Comparison &cmp, OpId v, uint32_t block, unsigned depth = 2) const;
+  int decideIf(const Func &f, const Comparison &cmp, OpId v, OpId cond, bool holds) const;
   OpId decide(Func &f, OpId op, uint32_t block);
   void addEntries(const Func &f);
   OpId conditionOf(Func &f, OpId op, uint32_t block);
@@ -320,9 +331,6 @@ public:
 private:
   LoadSpeculation speculation{m, temp};
 
-  // How deep possibleBits() and canNarrow() look into operands.
-  static constexpr unsigned max_depth = 5;
-
   bool isInt(TypeId t) const { return m.types[t].kind == TypeKind::Int; }
   unsigned width(const Func &f, OpId v) const { return m.types[f[v].type].bits; }
   void eraseIfDead(Func &f, OpId v);
@@ -332,7 +340,6 @@ private:
               uint32_t extra = 0);
   OpId insertNot(Func &f, OpId before, OpId v);
 
-  uint64_t possibleBits(const Func &f, OpId v, unsigned depth = 0) const;
   struct Assumed {
     OpId phi;
     const Assumed *next;
@@ -563,15 +570,14 @@ struct InlineSummary {
     // At most, as it depends on the constant.
     int if_constant;
     int if_slot;
+    // Whether the constant may fold an op, also one without a cost, such as a cast.
+    bool has_folds;
   };
   struct Site {
     OpId call;
     float frequency;
     // The calls that were inlined to get a copied call.
     uint32_t history;
-    // Whether the functions among the arguments are finished before the function that has the call. In a summary:
-    // whether no argument is a function.
-    bool args_are_final;
   };
   // It has something that cannot be copied.
   bool is_fixed = false;
@@ -703,7 +709,6 @@ class Inliner : Pass {
   InlineSummary::Saving savingOf(const Func &f, OpId arg);
   bool evaluate(const Func &f, OpId call, const Func &g, const InlineSummary &s, int cost, int limit,
                 bool decides_branches = true);
-  template <class Fn> bool allArguments(const Func &f, OpId call, Fn is_final) const;
   bool isWorthwhile(const Func &f, const Site &site, uint32_t callee, const InlineSummary &s);
 
   void findLivePreds(const Func &g, BlockId b);

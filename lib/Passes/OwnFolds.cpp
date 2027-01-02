@@ -213,7 +213,7 @@ OpId InstCombine::skipUnread(const Func &f, OpId v, uint64_t mask) const {
       return v;
     // The lower bits of a sum carry into those in `mask`.
     const uint64_t read = def.opc == Opcode::Add ? lowBits(std::bit_width(mask)) : mask;
-    auto is_unread = [&](uint32_t i) { return !(possibleBits(f, f.operand(v, i), max_depth - 1) & read); };
+    auto is_unread = [&](uint32_t i) { return !(possibleBits(f, m, f.operand(v, i), max_depth - 1) & read); };
     if (is_unread(1))
       v = f.operand(v, 0);
     else if (is_unread(0))
