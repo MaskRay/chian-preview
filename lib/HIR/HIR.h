@@ -450,6 +450,8 @@ public:
   // Labels whose address is taken.
   OwnedVec<const Label *> taken_labels;
   bool has_computed_goto = false;
+  // A computed goto, or a goto back to a label in a block that it is not in: it may pass any declaration.
+  bool has_jump_into_block = false;
   // Jumps can leave expressions.
   bool has_statement_expression = false;
   // #pragma STDC FENV_ACCESS ON: operations on floating-point numbers depend on the rounding mode and set exception
@@ -471,7 +473,7 @@ public:
     nodes.clear(), lists.clear(), inits.clear(), strings.clear(), assembly.clear(), scopes.clear();
     news.clear(), handlers.clear(), awaits.clear();
     coroutine = nullptr;
-    taken_labels.clear(), has_computed_goto = false, has_statement_expression = false;
+    taken_labels.clear(), has_computed_goto = has_jump_into_block = has_statement_expression = false;
     is_strict_fp = false;
     thrown.clear(), limits_exceptions = false;
     root = NodeId::None;

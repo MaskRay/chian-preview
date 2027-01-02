@@ -175,8 +175,6 @@ class FunctionLowering {
   // The Construct that does the work of this constructor.
   const Node *delegate = nullptr;
   uint32_t scope = 0;
-  // A jump may enter the scope behind a declaration.
-  bool has_labels = false;
   Target break_target{}, continue_target{};
   std::vector<SwitchState> switches;
   std::vector<OpaqueValue> opaque_values;
@@ -295,6 +293,7 @@ class FunctionLowering {
   bool isZeroed(const Variable &v) const {
     return l.options.zeroes_locals && !v.is_constexpr && !v.attrs.is_uninitialized;
   }
+  bool isBypassed(const Variable &v) const { return v.is_bypassed || body.has_jump_into_block; }
   bool usesVariable(NodeId value, const Variable &v) const;
   uint32_t alignOfSlot(const Variable &v) const;
   OpId materialize(Address a);
@@ -574,11 +573,10 @@ class FunctionLowering {
   // The statements of a Block in a scope of its own; returns what leaveBlock needs.
   struct OuterBlock {
     uint32_t scope, num_cleanups;
-    bool has_labels;
     // Of the block inside.
     SourceLoc end_loc;
   };
-  OuterBlock enterBlock(const Node &n, bool has_labels = false);
+  OuterBlock enterBlock(const Node &n);
   void leaveBlock(OuterBlock outer);
   void declareObjects(const Variable &v, OpId size, NodeId value);
   void declare(const Node &n);

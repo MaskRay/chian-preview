@@ -26,9 +26,8 @@ void FunctionLowering::leaveScopes(size_t num_kept, bool is_return, bool keeps_r
   unwind_limit = outer_limit;
 }
 
-FunctionLowering::OuterBlock FunctionLowering::enterBlock(const Node &n, bool is_label_around) {
-  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels, SourceLoc(n.d)};
-  has_labels = is_label_around || n.flags & Node::HasLabel;
+FunctionLowering::OuterBlock FunctionLowering::enterBlock(const Node &n) {
+  const OuterBlock outer{scope, uint32_t(cleanups.size()), SourceLoc(n.d)};
   scope = uint32_t(n.a);
   for (NodeId s : body.list(n))
     statement(s);
@@ -38,7 +37,7 @@ FunctionLowering::OuterBlock FunctionLowering::enterBlock(const Node &n, bool is
 void FunctionLowering::leaveBlock(OuterBlock outer) {
   const AtNode at(*this, outer.end_loc);
   popCleanups(outer.num_cleanups);
-  scope = outer.scope, has_labels = outer.has_labels;
+  scope = outer.scope;
 }
 
 void FunctionLowering::jump(Target t) {
@@ -159,8 +158,8 @@ void FunctionLowering::declare(const Node &n) {
     else if (n.a != NodeId::None)
       setMemory(OpId(v.slot), integer(l.i8, 0), size, 16);
   } else if (n.a != NodeId::None) {
-    // A jump into the scope passes the declaration in C, but in C++ only one that does nothing.
-    if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && (l.options.is_cxx || !has_labels))
+    // No jump passes an initialization in C++.
+    if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && (l.options.is_cxx || !isBypassed(v)))
       beginLifetime(slotOf(v));
     // A constructor can leave members as they are. A scalar is only read before it has its value in `int x = x;`.
     if (isZeroed(v) && (isInMemory(v.type) || v.type->isArray() || usesVariable(n.a, v)))
@@ -169,7 +168,7 @@ void FunctionLowering::declare(const Node &n) {
     p.is_whole_object = !v.is_result || result_info.kind != PassInfo::Memory;
     initialize(p, n.a);
   } else {
-    if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !has_labels)
+    if (!v.is_result && (isInMemory(v.type) || v.type->isArray()) && !isBypassed(v))
       beginLifetime(slotOf(v));
     if (isZeroed(v))
       setMemory(slotOf(v), integer(l.i8, 0), longInteger(sizeOf(v.type)), alignOfSlot(v));
@@ -252,12 +251,11 @@ void FunctionLowering::loopBody(const Node &n) {
 
 void FunctionLowering::forLoop(NodeId id) {
   const Node &n = body[id];
-  const OuterBlock outer{scope, uint32_t(cleanups.size()), has_labels, 0};
-  has_labels = n.flags & Node::HasLabel;
+  const OuterBlock outer{scope, uint32_t(cleanups.size()), 0};
   scope = uint32_t(body[NodeId(uint32_t(id) + 1)].a);
   // Several declarations are a block, but live as long as the loop.
   if (n.a != NodeId::None && body[n.a].is(NodeKind::Block))
-    enterBlock(body[n.a], has_labels);
+    enterBlock(body[n.a]);
   else if (n.a != NodeId::None)
     statement(n.a);
   const LabelId head = newLabel(), start = newLabel(), next = newLabel(), end = newLabel();

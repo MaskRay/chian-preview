@@ -8,18 +8,19 @@ namespace {
 class BlockScope {
   BodyState &s;
   const uint32_t outer, region;
-  const size_t num_bounds;
+  const size_t num_bounds, num_variables;
 
 public:
   const uint32_t number;
   explicit BlockScope(BodyState &s)
       : s(s), outer(s.scope), region(s.region), num_bounds(s.outside_bounds.size()),
-        number(s.body.scopes.push({outer, s.body.scopes[outer].depth + 1})) {
+        num_variables(s.open_variables.size()), number(s.body.scopes.push({outer, s.body.scopes[outer].depth + 1})) {
     s.scope = number;
   }
   BlockScope(const BlockScope &) = delete;
   ~BlockScope() {
     s.scope = outer, s.region = region;
+    s.open_variables.shrink(num_variables);
     for (; s.outside_bounds.size() != num_bounds; s.outside_bounds.pop_back())
       s.outside_bounds.back().first->type = s.outside_bounds.back().second;
   }
@@ -37,6 +38,26 @@ void Statements::protect(BodyState &s, bool has_exit) {
     s.regions.push({0, false});
   s.regions.push({s.region, has_exit});
   s.region = s.regions.size() - 1;
+}
+
+// A jump from node number `from` to here passes the declarations in between whose scopes are open.
+static void markBypassed(BodyState &s, uint32_t from) {
+  for (size_t i = s.open_variables.size(); i-- && s.open_variables[i]->first_node >= from;)
+    s.open_variables[i]->is_bypassed = true;
+}
+
+void Statements::addJump(const Cx &cx, Label &label, SourceLoc loc, bool is_asm) {
+  BodyState &state = *cx.state;
+  state.jumps.push({&label, state.region, loc, is_asm});
+  const auto &scopes = state.body.scopes;
+  if (!label.is_defined) {
+    label.first_goto = std::min(label.first_goto, uint32_t(state.body.nodes.size()));
+    return;
+  }
+  uint32_t s = state.scope;
+  while (scopes[s].depth > scopes[label.scope].depth)
+    s = scopes[s].parent;
+  state.body.has_jump_into_block |= s != label.scope;
 }
 
 // A computed goto runs no destructors, as nobody knows where it leads.
@@ -562,6 +583,7 @@ NodeId Statements::check(const Cx &cx, const StmtTree &s) {
     label->loc = loc;
     label->scope = state.scope;
     label->region = state.region;
+    markBypassed(state, label->first_goto);
     ++state.num_labels;
     const NodeId part = labelledPart(cx, s, loc);
     if (part == Bad)
@@ -778,10 +800,11 @@ NodeId Statements::switchStatement(const Cx &cx, const StmtTree &s, SourceLoc lo
       return false;
     const QualType promoted = isOpen(cx, c) ? type : cx.typeOf(c);
     state.switches.push({promoted,
-                              isOpen(cx, c) ? cx.typeOf(c)
-                              : is_scoped   ? type
-                                            : promoted,
-                              NodeId::None, NodeId::None, false, state.region, cx.base + s.body->extent.last});
+                         isOpen(cx, c) ? cx.typeOf(c)
+                         : is_scoped   ? type
+                                       : promoted,
+                         NodeId::None, NodeId::None, false, state.region, cx.base + s.body->extent.last,
+                         cx.body().nodes.size()});
     const NodeId b = controlled(cx, *s.body);
     const bool cases_ok = isOpen(cx, c) || ((b != Bad || cx.errors->goOn()) && checkCases(cx));
     const bool is_valid = b != Bad && cases_ok;
@@ -917,6 +940,7 @@ NodeId Statements::caseStatement(const Cx &cx, const StmtTree &s, SourceLoc loc)
       return recover();
   }
   ++state.num_labels;
+  markBypassed(state, state.switches.back().first_node);
   const NodeId c = u.classes.statement(cx, NodeKind::Case, loc, NodeId::None, low, high);
   BodyState::Switch &around = state.switches.back();
   if (around.last_case == NodeId::None)
@@ -988,12 +1012,12 @@ NodeId Statements::gotoStatement(const Cx &cx, const StmtTree &s, SourceLoc loc)
         e = u.init.fullExpression(cx,
                                   u.nodes.convert(cx, e, u.types.pointerTo(u.types.voidType().with(QualType::Const)),
                                                   "a computed goto needs"));
-      cx.body().has_computed_goto = true;
+      cx.body().has_computed_goto = cx.body().has_jump_into_block = true;
       cx.state->jumps.push({nullptr, cx.state->region, loc});
       return e == Bad ? Bad : u.classes.statement(cx, NodeKind::IndirectGoto, loc, e);
     }
   }
-  cx.state->jumps.push({label, cx.state->region, loc});
+  addJump(cx, *label, loc);
   const NodeId n = u.classes.statement(cx, NodeKind::Goto, loc);
   cx.node(n).decl = label;
   return n;
@@ -1905,8 +1929,9 @@ NodeId Statements::asmStatement(const Cx &cx, const AsmStmtTree &a, SourceLoc lo
     return Bad;
   std::vector<const Label *> labels;
   for (Identifier *name : a.labels) {
-    labels.push_back(labelNamed(cx, name, loc));
-    cx.state->jumps.push({labels.back(), cx.state->region, loc, /*is_asm=*/true});
+    Label *const label = labelNamed(cx, name, loc);
+    labels.push_back(label);
+    addJump(cx, *label, loc, /*is_asm=*/true);
   }
   AsmStatement s{};
   s.text = a.text;

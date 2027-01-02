@@ -131,10 +131,10 @@ OpId FunctionLowering::slotOf(const Variable &v) {
       return OpId(v.slot);
     }
     v.slot = uint32_t(markArray(newSlot(slotType(v.type), alignOfSlot(v)), v.type));
-    // A jump may pass the declaration, which zeroes it.
-    if (has_labels && isZeroed(v)) {
+    // A jump can pass the declaration, which zeroes it.
+    if (isBypassed(v) && isZeroed(v)) {
       if (frame)
-        return fail("-ftrivial-auto-var-init=zero for a variable of a coroutine with labels", l.ptr);
+        return fail("-ftrivial-auto-var-init=zero for a variable of a coroutine that a jump bypasses", l.ptr);
       setMemory(OpId(v.slot), integer(l.i8, 0), longInteger(sizeOf(v.type)), alignOfSlot(v), false, f.last(BlockId(0)));
     }
   }

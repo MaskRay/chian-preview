@@ -73,6 +73,7 @@ Var *Initialization::createLocal(const Cx &cx, QualType type, Identifier *name, 
   v->is_local = true;
   v->local_scope = cx.state->scope;
   v->first_node = cx.body().nodes.size();
+  cx.state->open_variables.push(v);
   v->typed = v->initialized = State::Known;
   return v;
 }

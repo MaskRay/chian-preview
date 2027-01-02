@@ -298,6 +298,8 @@ struct Label : Decl {
   mutable uint32_t target = ~0u;
   // The innermost region that a jump may not enter, see Parser::protect.
   uint32_t region = 0;
+  // How many nodes the body had at the first goto in front of the label.
+  uint32_t first_goto = ~0u;
   // Its address: the number + 1 among the labels of the function whose address is taken.
   uint32_t number = 0;
 };
@@ -484,6 +486,8 @@ struct Variable : Entity {
   bool is_evaluating = false;
   // A structured binding, which a lambda captures without the rest of the object.
   bool is_binding = false;
+  // A jump may pass the declaration. Not set for the jumps of Body::has_jump_into_block.
+  bool is_bypassed = false;
   // Not the first "_" of its block: such variables have no name that can be used.
   bool is_repeated = false;
   // The scope that a local variable is in, and how many nodes the body had then.

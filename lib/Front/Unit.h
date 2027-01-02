@@ -380,8 +380,12 @@ struct BodyState {
     uint32_t region;
     // The last token.
     const Token *end;
+    // How many nodes the body had in front of its statement.
+    uint32_t first_node;
   };
   OwnedVec<Switch> switches = {};
+  // The local variables of the scopes around, in the order of their declarations.
+  OwnedVec<Var *> open_variables = {};
   // The innermost expansion statement around: the sizes of `switches` and `local_labels` in front of it.
   struct Expansion {
     size_t num_switches, num_labels;
@@ -1403,6 +1407,7 @@ private:
   bool checkLabels(const Cx &cx, const StmtTree &body, bool has_error);
   void flushSizes(const Cx &cx, SmallVector<NodeId> &out);
   Label *labelNamed(const Cx &cx, Identifier *name, SourceLoc loc, bool is_use = true);
+  void addJump(const Cx &cx, Label &label, SourceLoc loc, bool is_asm = false);
   NodeId labelled(const Cx &cx, NodeId s, uint32_t first_label);
   NodeId lastValue(const Cx &cx, const ExprTree &tree);
   NodeId blockItems(const Cx &cx, const StmtTree &b, uint32_t scope, NodeId *value);
