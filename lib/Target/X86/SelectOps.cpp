@@ -1934,6 +1934,9 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
 #define X86_VECTOR(Name, LLVMName, Inst, Opcode)                                                                       \
   case Intrinsic::Name:                                                                                                \
     return selectVectorInstruction(op, MOpcode::Opcode, args);
+#define X86_TEST(Name, LLVMName, Condition)                                                                            \
+  case Intrinsic::Name:                                                                                                \
+    return selectVectorTest(op, CC::Condition, args);
 #define X86_SCALAR(Name, LLVMName, Opcode)                                                                             \
   case Intrinsic::Name:                                                                                                \
     return emit(MOpcode::Opcode, {definition(result(op)), use(reg(args[0])), use(reg(args[1]))});

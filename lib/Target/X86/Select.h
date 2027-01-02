@@ -145,6 +145,8 @@ private:
   void selectPacked(OpId op, MOpcode opc, OpId l, OpId r);
   // The operands are vectors, a third one of which goes to xmm0, and then a constant, which is the immediate.
   void selectVectorInstruction(OpId op, MOpcode opc, std::span<const OpId> args);
+  // Whether the flags of PTEST of the two vectors satisfy `condition`.
+  void selectVectorTest(OpId op, CC condition, std::span<const OpId> args);
   bool selectVector(OpId op);
   void selectVectorBinary(OpId op);
   void selectVectorCompare(OpId op, MReg to);

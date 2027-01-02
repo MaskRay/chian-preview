@@ -1313,28 +1313,12 @@ OpId FunctionLowering::builtin(const Node &n) {
     const OpId a = arg(0), b = arg(1);
     return shuffle(a, b, n.type, n.type, [&](uint64_t i) { return i + (which >> i & 1) * count; });
   }
+  case Builtin::__builtin_ia32_ptestz128:
+    return x86Instruction(Intrinsic::PTESTZ, l.i32, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_ptestc128:
+    return x86Instruction(Intrinsic::PTESTC, l.i32, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_ptestnzc128:
-  case Builtin::__builtin_ia32_ptestz128: {
-    const QualType type = type_of(0);
-    const OpId a = arg(0), b = arg(1);
-    // Whether no bit is set in both `b` and `a`, or `~a`.
-    auto is_disjoint = [&](Pred predicate, bool is_complement) {
-      OpId bits = longInteger(0);
-      for (uint64_t i = 0; i != type->count; ++i) {
-        OpId x = vectorElement(a, type, i);
-        if (is_complement)
-          x = arithmetic(Opcode::Xor, x, longInteger(~uint64_t(0)));
-        bits = arithmetic(Opcode::Or, bits, arithmetic(Opcode::And, x, vectorElement(b, type, i)));
-      }
-      return compare(predicate, bits, longInteger(0));
-    };
-    if (id == Builtin::__builtin_ia32_ptestz128)
-      return to_int(is_disjoint(Pred::EQ, false));
-    if (id == Builtin::__builtin_ia32_ptestc128)
-      return to_int(is_disjoint(Pred::EQ, true));
-    return to_int(arithmetic(Opcode::And, is_disjoint(Pred::NE, false), is_disjoint(Pred::NE, true)));
-  }
+    return x86Instruction(Intrinsic::PTESTNZC, l.i32, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_crc32qi:
     return x86Instruction(Intrinsic::CRC32B, l.i32, {arg(0), arg(1)});
   case Builtin::__builtin_ia32_crc32hi:

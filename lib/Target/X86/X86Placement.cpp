@@ -96,6 +96,7 @@ static bool isCommutative(MOpcode opcode) {
 #define X86_REGISTERS(Name, LLVMName)
 #define X86_VECTOR(Name, LLVMName, Inst, Opcode)
 #define X86_SCALAR(Name, LLVMName, Opcode)
+#define X86_TEST(Name, LLVMName, Condition)
 #include "IR/Intrinsics.def"
   default:
     return false;

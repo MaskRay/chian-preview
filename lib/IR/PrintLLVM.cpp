@@ -326,6 +326,7 @@ std::string Printer::intrinsicName(const Func &f, OpId op, Intrinsic k) const {
 #define X86_REGISTERS(Name, LLVMName) case Intrinsic::Name:
 #define X86_VECTOR(Name, LLVMName, Inst, Opcode) case Intrinsic::Name:
 #define X86_SCALAR(Name, LLVMName, Opcode) case Intrinsic::Name:
+#define X86_TEST(Name, LLVMName, Condition) case Intrinsic::Name:
 #include "IR/Intrinsics.def"
   case Intrinsic::ReturnAddress:
   case Intrinsic::Assume:

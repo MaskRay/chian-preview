@@ -7,7 +7,7 @@
 #define MATH(Name, LLVMName, Function) INTRINSIC(Name, LLVMName)
 #endif
 // X86_PACKED(Name, LLVMName, Commutes), X86_REGISTERS(Name, LLVMName), X86_VECTOR(Name, LLVMName, Inst, Opcode),
-// X86_SCALAR(Name, LLVMName, Opcode): see below.
+// X86_SCALAR(Name, LLVMName, Opcode), X86_TEST(Name, LLVMName, Condition): see below.
 #ifndef X86_PACKED
 #define X86_PACKED(Name, LLVMName, Commutes) INTRINSIC(Name, LLVMName)
 #endif
@@ -19,6 +19,9 @@
 #endif
 #ifndef X86_SCALAR
 #define X86_SCALAR(Name, LLVMName, Opcode) INTRINSIC(Name, LLVMName)
+#endif
+#ifndef X86_TEST
+#define X86_TEST(Name, LLVMName, Condition) INTRINSIC(Name, LLVMName)
 #endif
 
 INTRINSIC(LifetimeStart, lifetime_start)
@@ -141,6 +144,10 @@ X86_PACKED(AESDEC, x86_aesni_aesdec, false)
 X86_PACKED(AESDECLAST, x86_aesni_aesdeclast, false)
 X86_VECTOR(AESIMC, x86_aesni_aesimc, AESIMC, AESIMCrr)
 X86_VECTOR(AESKEYGENASSIST, x86_aesni_aeskeygenassist, AESKEYGENASSIST, AESKEYGENASSISTrri)
+// PTEST of the two vectors: whether the flags satisfy the condition of CC, as 0 or 1.
+X86_TEST(PTESTZ, x86_sse41_ptestz, E)
+X86_TEST(PTESTC, x86_sse41_ptestc, B)
+X86_TEST(PTESTNZC, x86_sse41_ptestnzc, A)
 // On general registers: the first operand is also the result, and `Opcode` is the MOpcode. CRC32 of the second
 // operand, of 1, 2, 4 or 8 bytes, into the first.
 X86_SCALAR(CRC32B, x86_sse42_crc32_32_8, CRC32r32r8)
@@ -190,3 +197,4 @@ MATH(FPow, pow, "pow")
 #undef X86_REGISTERS
 #undef X86_VECTOR
 #undef X86_SCALAR
+#undef X86_TEST

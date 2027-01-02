@@ -119,6 +119,12 @@ void X86InstructionSelector::selectVectorInstruction(OpId op, MOpcode opc, std::
   emit(opc, std::span(operands, n));
 }
 
+void X86InstructionSelector::selectVectorTest(OpId op, CC condition, std::span<const OpId> args) {
+  emit(MOpcode::PTESTrr, {use(reg(args[0])), use(reg(args[1]))});
+  const MReg bit = make(RegClass::GR8, MOpcode::SETCCr, {imm(uint8_t(condition))});
+  emit(MOpcode::MOVZX32rr8, {definition(result(op)), use(bit)});
+}
+
 // `opc` of two registers, or of a register and memory if that is possible.
 void X86InstructionSelector::selectPacked(OpId op, MOpcode opc, OpId l, OpId r) {
   bool is_mem;

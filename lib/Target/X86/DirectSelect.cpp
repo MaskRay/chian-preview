@@ -1205,6 +1205,17 @@ void X86DirectCodeGen::compileVectorInstruction(OpId op, X86Inst inst, std::span
   store(a, v128, valueAddress(op).mem);
 }
 
+void X86DirectCodeGen::compileVectorTest(OpId op, CC condition, std::span<const OpId> args) {
+  RegLock a = alloc(true), b = alloc(true), r = allocGP(hint(op));
+  load(a, v128, valueAddress(args[0]).mem);
+  load(b, v128, valueAddress(args[1]).mem);
+  // Clears the bytes that setcc leaves, before the flags are set.
+  e.alu(AluOp::XOR, 4, r, r);
+  e.inst(x86::PTEST, 4, a, b);
+  e.setcc(condition, r);
+  define(op, std::move(r), /*is_zext=*/true);
+}
+
 void X86DirectCodeGen::compileCRC32(OpId op, std::span<const OpId> args) {
   const PartTy crc_type = scalarTy(args[0]), data_type = scalarTy(args[1]);
   if (failed())
@@ -1543,6 +1554,9 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
 #define X86_SCALAR(Name, LLVMName, Opcode)                                                                             \
   case Intrinsic::Name:                                                                                                \
     return compileCRC32(op, args);
+#define X86_TEST(Name, LLVMName, Condition)                                                                            \
+  case Intrinsic::Name:                                                                                                \
+    return compileVectorTest(op, CC::Condition, args);
 #include "IR/Intrinsics.def"
   default:
     return DirectCodeGen::compileIntrinsic(op, call, args);
