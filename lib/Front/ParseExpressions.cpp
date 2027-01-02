@@ -234,6 +234,9 @@ ExprTree *Parser::parseBinary(ExprTree *left, unsigned min_precedence) {
       break;
     const Token *const at = t, *const first = &tokens[base + left->extent.first];
     next();
+    if (t == u.cursor && (precedence == precedenceOf(Tok::EqualEqual) || precedence == precedenceOf(Tok::Less)))
+        [[unlikely]]
+      completeExpected(assignedType(*left));
     ExprTree *right = parseCast();
     while (right && precedenceOf(t->kind) > precedence && !peek().is(Tok::Ellipsis))
       right = parseBinary(right, precedence + 1);
@@ -298,7 +301,8 @@ ExprTree *Parser::parseAssignment() {
     return left;
   const Token *const at = t;
   next();
-  ExprTree *right = parseClause(/*is_initializer=*/false, hasCursorInList() ? assignedType(*left) : Constructed());
+  ExprTree *right =
+      parseClause(/*is_initializer=*/false, hasCursorInClause() ? offer(assignedType(*left)) : Constructed());
   if (!right)
     return nullptr;
   ExprTree *e = exprTree(ExprKind::Binary, first, at, left, right);
@@ -334,8 +338,8 @@ bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTr
   while (!is_failed && !at(close)) {
     const Token *const first = t;
     Part part(*this);
-    ExprTree *e =
-        parseClause(/*is_initializer=*/false, hasCursorInList() ? parameterOf(call, out.size()) : Constructed());
+    ExprTree *e = parseClause(/*is_initializer=*/false,
+                              hasCursorInClause() ? offer(parameterOf(call, out.size())) : Constructed());
     if (!e) {
       if (!part.skip(close))
         return false;
@@ -403,9 +407,10 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
       const Identifier *const field = parts[0]->word;
       call.field = field;
       ExprTree *value =
-          parseClause(/*is_initializer=*/true, !hasCursorInList() || !constructed || parts.size() > 1 ? Constructed()
-                                               : field ? fieldOf(likelyClassOf(constructed), field)
-                                                       : elementOf(constructed, 0));
+          parseClause(/*is_initializer=*/true,
+                      !hasCursorInClause() || !constructed || parts.size() > 1
+                          ? Constructed()
+                          : offer(field ? fieldOf(likelyClassOf(constructed), field) : elementOf(constructed, 0)));
       call.field = nullptr;
       if (!value)
         return nullptr;
@@ -417,7 +422,8 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
       }
       e = value;
     } else {
-      e = parseClause(/*is_initializer=*/true, hasCursorInList() ? parameterOf(call, list.size()) : Constructed());
+      e = parseClause(/*is_initializer=*/true,
+                      hasCursorInClause() ? offer(parameterOf(call, list.size())) : Constructed());
     }
     if (!e)
       return nullptr;

@@ -563,6 +563,38 @@ struct Overrider : Closer, Taker<Item> {
   Item item = {};
 };
 
+// The enumerators of an enumeration that is expected, with their qualifier.
+namespace colors {
+enum class Hue { Mint };
+struct Pen {
+  Hue hue;
+};
+void mix(int amount, const Hue &hue);
+} // namespace colors
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):50 %s | grep Mint | FileCheck %s --check-prefix=HUE_DEFAULT --match-full-lines
+// HUE_DEFAULT: COMPLETION: Mint : colors::Hue::Mint
+void paint(colors::Pen &pen, colors::Hue other = colors::Hue::Mint) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):13 %s | grep Mint | FileCheck %s --check-prefix=HUE_ASSIGN --match-full-lines
+// HUE_ASSIGN: COMPLETION: Mint : colors::Hue::Mint
+  pen.hue = other;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):21 %s | grep Mint | FileCheck %s --check-prefix=HUE_COMPARE --match-full-lines
+// HUE_COMPARE: COMPLETION: Mint : colors::Hue::Mint
+  while (pen.hue != other)
+    ;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):22 %s | grep Mint | FileCheck %s --check-prefix=HUE_DIRECT --match-full-lines
+// HUE_DIRECT: COMPLETION: Mint : colors::Hue::Mint
+  colors::Hue direct(other), copy = other;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):26 %s | grep Mint | FileCheck %s --check-prefix=HUE_LIST --match-full-lines
+// HUE_LIST: COMPLETION: Mint : colors::Hue::Mint
+  colors::Pen list[] = {{other}};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):18 %s | grep Mint | FileCheck %s --check-prefix=HUE_ARGUMENT --match-full-lines
+// HUE_ARGUMENT: COMPLETION: Mint : colors::Hue::Mint
+  colors::mix(1, other);
+}
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):33 %s | grep Mint | FileCheck %s --check-prefix=HUE_RETURN --match-full-lines
+// HUE_RETURN: COMPLETION: Mint : colors::Hue::Mint
+colors::Hue some_hue() { return colors::Hue::Mint; }
+
 // The constructors of a class without a name.
 struct {
   Item item;

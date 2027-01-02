@@ -820,8 +820,8 @@ StmtTree *Parser::parseStatement() {
     next();
     StmtTree *s = stmtTree(is_case ? StmtKind::Case : StmtKind::Default, first);
     if (is_case) {
-      if (t == u.cursor)
-        completeCase();
+      if (t == u.cursor && switched)
+        completeExpected(assignedType(*switched));
       if (!(s->value = parseConstant()) || (accept(Tok::Ellipsis) && !(s->value_end = parseConstant())))
         return nullptr;
       checkPacks(s->value), checkPacks(s->value_end);
@@ -875,7 +875,7 @@ StmtTree *Parser::parseStatement() {
       noteCoroutine(t);
     next();
     const Constructed result =
-        function && function->type ? Constructed{function->type->element, function->base} : Constructed();
+        offer(function && function->type ? Constructed{function->type->element, function->base} : Constructed());
     if (!at(Tok::Semi) && !(s->value = at(Tok::LBrace) ? parseBracedList(result) : parseExpression()))
       return nullptr;
     if (!expectSemicolon(Ending::Skips))

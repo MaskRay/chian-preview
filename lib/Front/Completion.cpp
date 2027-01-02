@@ -482,7 +482,7 @@ std::vector<const FunctionTree *> Parser::likelyFunctionsOf(const OpenCall &call
                                  : std::vector<const FunctionTree *>();
 }
 
-// f(a, {b}), S{a, {b}}: the class that argument `i` initializes, by the first function that has one.
+// f(a, {b}), S{a, {b}}: the class or enumeration that argument `i` initializes, by the first function that has one.
 Parser::Constructed Parser::parameterOf(const OpenCall &call, size_t i) {
   if (!call.callee && !call.constructed)
     return {};
@@ -494,11 +494,17 @@ Parser::Constructed Parser::parameterOf(const OpenCall &call, size_t i) {
       QualType type = withoutReference(f->type->params[is_list ? 0 : i]);
       type = is_list ? u.init.initializerListElement(type) : type;
       // Not S(const S &).
-      if (type && type->isRecord() && !(f->function_kind == FunctionKind::Constructor && type->record == f->parent))
+      if (type && (type->isRecord() || type->isEnum()) &&
+          !(f->function_kind == FunctionKind::Constructor && type->record == f->parent))
         return Constructed(type);
     }
+  if (const Constructed element = call.is_list ? elementOf(call.constructed, i) : Constructed())
+    return element;
+  // Shade s(a), t{a};
+  if (!call.callee && !i && !likelyClassOf(call.constructed))
+    return call.constructed;
   if (call.is_list)
-    return elementOf(call.constructed, i);
+    return {};
   for (const FunctionTree *f : likelyFunctionsOf(call))
     if (i < f->params.size() && References(u).likelyClassOf(*f->params[i]->type))
       return {f->params[i]->type, f->base};
@@ -777,10 +783,17 @@ static std::string qualifierOf(const Scope *s, const Scope *scope) {
   return qualifier;
 }
 
-// The enumerators of the value of the switch, and all else.
-void Parser::completeCase() {
-  const QualType type = switched && !u.has_completed ? knownTypeOf(*switched) : QualType();
-  const DeclTree *const tree = type && type->isEnum() ? treeOf(*type->enumeration) : nullptr;
+// Where a value of `type` is wanted: if it is an enumeration, its enumerators and all else.
+void Parser::completeExpected(const Constructed &type) {
+  if (u.has_completed || !type)
+    return;
+  QualType known = type.known;
+  if (type.type) {
+    const Restore<uint32_t> other_base(base, type.base);
+    known = knownType(*type.type);
+  }
+  known = withoutReference(known);
+  const DeclTree *const tree = known && known->isEnum() ? treeOf(*known->enumeration) : nullptr;
   if (tree && as<EnumTree>(tree)->definition)
     completeName(Wanted::All, as<EnumTree>(tree)->definition);
 }

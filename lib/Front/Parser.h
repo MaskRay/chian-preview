@@ -347,7 +347,13 @@ private:
   void complete(class Candidates &found, bool is_member);
   void completeMember(const ExprTree &object, bool is_arrow);
   void completeName(Wanted wanted, const EnumTree *expected = nullptr);
-  void completeCase();
+  void completeExpected(const Constructed &type);
+  // Returns `type`, for an expression or a list in braces here.
+  const Constructed &offer(const Constructed &type) {
+    if (t == u.cursor)
+      completeExpected(type);
+    return type;
+  }
   void completeIfAtCursor(Wanted wanted) {
     if (t == u.cursor && !u.has_completed) [[unlikely]]
       completeName(wanted);
@@ -424,7 +430,9 @@ private:
   bool isBehindFunction();
   const Token *after(const Token *open) const;
   bool atWord(std::string_view word) const { return at(Tok::Identifier) && t->ident->name == word; }
-  bool hasCursorInList() const { return u.cursor && at(Tok::LBrace) && u.hasCursor(t, after(t)); }
+  bool hasCursorInClause() const {
+    return u.cursor && (t == u.cursor || (at(Tok::LBrace) && u.hasCursor(t, after(t))));
+  }
   bool atBracedList() const { return at(Tok::LBrace) && lang.isCXX(); }
   bool expectGreater();
   uint32_t rel(const Token *p) const { return uint32_t(p - tokens.begin()) - base; }

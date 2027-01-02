@@ -686,7 +686,7 @@ bool Parser::parseInitializer(InitStyle &style, ShortSpan<ExprTree *const> &init
   const Restore<const std::vector<TemplateList> *> no_lists(pending_lists, nullptr);
   if (accept(Tok::Equal)) {
     const bool is_list = at(Tok::LBrace);
-    ExprTree *e = parseClause(/*is_initializer=*/true, {type, base});
+    ExprTree *e = parseClause(/*is_initializer=*/true, offer({type, base}));
     if (!e)
       return false;
     style = is_list ? InitStyle::CopyList : InitStyle::Copy;

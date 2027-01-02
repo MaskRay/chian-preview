@@ -1612,7 +1612,7 @@ ParamTree *Parser::parseParam(FunctionTree &f, Params &params, Typename rule) {
         skipDelayed();
     } else {
       const Restore<bool> greater(is_greater_end, false);
-      ExprTree *e = parseClause();
+      ExprTree *e = parseClause(/*is_initializer=*/false, offer({p->type, base}));
       if (!e)
         return nullptr;
       checkPacks(e, "default argument");
