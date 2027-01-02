@@ -670,6 +670,8 @@ NodeId Initialization::bindReference(const Cx &cx, QualType type, NodeId e, Sour
       return Bad;
     e = value;
   } else if (!u.overloading.isReferenceCompatible(target, from) || isBitField(cx, e)) {
+    if (type->isLValueReference() && (!Classes::isTopConst(target) || target.isVolatile()))
+      return failToBind(cx, type, e, loc);
     // A temporary with the converted value.
     NodeId value = convertCopy(cx, u.types.unqualified(target), e, "converting to", loc);
     return address(materialize(cx, value, loc));

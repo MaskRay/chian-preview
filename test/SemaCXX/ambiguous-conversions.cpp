@@ -174,3 +174,28 @@ void subscript(Index i, Pointer p, Fraction x, int *q) {
   q[static_cast<const Fraction &>(x)];
 }
 } // namespace builtin_operators
+
+// [over.ics.ref]/4: a function with `int &` is viable for a bit-field, but cannot be called.
+namespace bit_fields {
+struct S { int i : 5; };
+int f(int &);
+int f(const int &) = delete;
+int g(int &, int); // expected-note 0+ {{candidate}}
+int g(const int &, long); // expected-note 0+ {{candidate}}
+int h(int &);
+int h(...) = delete;
+int k(const volatile int &);
+template <class T> int m(T &&);
+struct R { R(int &); R(const int &) = delete; };
+template <class T> concept Binds = requires(T t) { f(t.i); };
+static_assert(!Binds<S>);
+void call(S s, const S c) {
+  f(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
+  g(s.i, 1L); // expected-error {{call to 'g' is ambiguous}}
+  h(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
+  k(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
+  m(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
+  R r(s.i); // expected-error {{non-const reference cannot bind to bit-field}}
+  m(+s.i), m(static_cast<S &&>(s).i), g(c.i, 1L);
+}
+} // namespace bit_fields

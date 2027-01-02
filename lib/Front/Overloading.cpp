@@ -1063,7 +1063,8 @@ Conversion Overloading::conversionTo(const Cx &cx, NodeId e, QualType to, bool m
     return c;
   };
   const bool is_bit_field = u.init.isBitField(cx, e);
-  if (is_lvalue_reference && is_lvalue && is_compatible && (!is_bit_field || topQuals(target) == QualType::Const))
+  // [over.ics.ref]/4: that `int &` cannot bind to a bit-field does not matter here.
+  if (is_lvalue_reference && is_lvalue && is_compatible)
     return bind();
   if (!is_related && from->isRecord() && !cx.is_nested_conversion) {
     if (may_be_open)
