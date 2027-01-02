@@ -17,3 +17,12 @@ int main() {
   constexpr V4 local = v + v; static constexpr I4 table[2] = {{1, 2, 3, 4}, sum((I4){1, 1, 1, 1}, 2)}; auto l = [] { return table[1][0]; }; const V4 k = local; show(local, 4), show(table[1], 4), show(k, 4);
   printf("%d %d\n", l(), (int)sizeof(l));
 }
+// The operands of && and || are compared with 0 by themselves. clang takes the bits of the second one, so -0.0 is true.
+typedef float F4 __attribute__((vector_size(16)));
+typedef signed char SC16 __attribute__((vector_size(16)));
+#ifdef __lamvil__
+constexpr I4 both = (I4){1, 1, 0, 1} && (F4){-0.0f, 2, 3, 0}, either = (F4){-0.0f, 2, 0, 0} || (I4){0, 0, 1, 0};
+static_assert(both[0] == 0 && both[1] == -1 && both[2] == 0 && both[3] == 0);
+static_assert(either[0] == 0 && either[1] == -1 && either[2] == -1 && either[3] == 0);
+#endif
+int positive(SC16 a, SC16 b) { return (a && (b > 0))[1]; }

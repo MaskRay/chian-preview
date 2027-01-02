@@ -1276,7 +1276,10 @@ NodeId Nodes::logical(const Cx &cx, NodeKind op, NodeId a, NodeId b, SourceLoc l
     if (isCXX() || vector->is_ext) {
       if (!matchVectors(cx, a, b, loc))
         return Bad;
-      if (cx.typeOf(a)->canonical == cx.typeOf(b)->canonical)
+      // Each operand of GCC's a && b is compared with 0 by itself, so the elements only need the same size.
+      const QualType ta = cx.typeOf(a), tb = cx.typeOf(b);
+      if (ta->canonical == tb->canonical ||
+          (!ta->is_ext && !tb->is_ext && ta->count == tb->count && sizeOf(ta) == sizeOf(tb)))
         return vectorBinary(cx, op == NodeKind::LogicalOr ? NodeKind::Or : NodeKind::And,
                             compareWithZero(cx, NodeKind::NotEqual, a, loc),
                             compareWithZero(cx, NodeKind::NotEqual, b, loc), loc);
