@@ -72,6 +72,17 @@ typedef int Ints __attribute__((vector_size(16)));
 struct __attribute__((packed)) Packed { Ints v[2]; };
 int next_packed(__builtin_va_list l) { return __builtin_va_arg(l, struct Packed).v[1][0]; }
 void pass_packed(struct Packed *p) { takes(1, 7l, *p, 8l); }
+// Vectors of 8 bytes are aligned like doubles, not like their struct.
+// CHECK-LABEL: _next_halves:
+// CHECK-NOT:   #0xfffffffffffffff0
+// CHECK-LABEL: _pass_halves:
+// CHECK-DAG:   str d{{[0-9]+}}, [sp, #0x8]
+// CHECK-DAG:   str d{{[0-9]+}}, [sp, #0x10]
+// CHECK:       bl _takes
+typedef int HalfInts __attribute__((vector_size(8)));
+struct __attribute__((aligned(16))) Halves { HalfInts v[2]; };
+int next_halves(__builtin_va_list l) { return __builtin_va_arg(l, struct Halves).v[1][0]; }
+void pass_halves(struct Halves *p) { takes(1, 7l, *p); }
 // The alignment of the typedef has no effect.
 // CHECK-LABEL: _next_low:
 // CHECK:       and x{{[0-9]+}}, x{{[0-9]+}}, #0xfffffffffffffff0

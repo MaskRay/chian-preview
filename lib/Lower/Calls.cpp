@@ -505,8 +505,10 @@ OpId FunctionLowering::nextArgument(OpId list, QualType type, uint64_t align, co
   const bool is_reference = pass.kind == PassInfo::Reference;
   const uint64_t size = is_reference ? 8 : sizeOf(type);
   OpId address = loadValue(l.ptr, list, 8);
-  // The caller aligns the numbers of a class of floats or doubles, not the class: alignas(16) has no effect.
-  if (!is_reference && align > 8 && m.types[pass.parts[0]].kind != IK::Float)
+  // The caller aligns the floats, doubles or vectors of 8 bytes of a class, not the class: alignas(16) has no effect.
+  const IK kind = m.types[pass.parts[0]].kind;
+  if (!is_reference && align > 8 && kind != IK::Float &&
+      !(kind == IK::Vector && pass.kind == PassInfo::Parts && pass.stride == 8))
     address = intrinsic(Intrinsic::PtrMask, l.ptr, {pointerOffset(address, 15), longInteger(-16)});
   storeValue(pointerOffset(address, (size + 7) & -8), list, 8);
   return is_reference ? loadValue(l.ptr, address, 8) : address;
