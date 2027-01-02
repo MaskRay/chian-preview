@@ -21,6 +21,7 @@ yes:
 // CHECK-NEXT:  xor eax, eax
 // CHECK-NOT:   cmp
 // CHECK:       [[YES]]:
+// CHECK-NEXT:  push rax
 // CHECK-NEXT:  call "twice"
 NOINLINE int twice(int x) { return 2 * x; }
 int branch(int x) {

@@ -32,9 +32,12 @@ void Emitter::findFrameUses() {
             }
         }
       if (op->hasTrait(Trait::Call)) {
-        has_calls = uses_frame[b->number] = true;
         // Inline assembly and calls of preserve_none also change callee-saved registers.
-        used |= getClobberMask(*op) & traits.callee_saved;
+        const RegUnits saved = getClobberMask(*op) & traits.callee_saved;
+        used |= saved;
+        const bool needs_alignment = isCall(*op);
+        has_calls |= needs_alignment, may_push = true;
+        uses_frame[b->number] = uses_frame[b->number] || needs_alignment || saved.any();
       }
       const OperandSpec *spec = op->name->findSpec(OperandSpec::Address);
       if (!spec)
@@ -110,7 +113,7 @@ void Emitter::placeObjects() {
 
 // Where all blocks that need the frame are below, and outside of loops.
 void Emitter::findSaveBlock() {
-  has_red_zone = !has_calls && !has_frame_pointer && !outgoing_size && frame_size <= 128 && !info.no_red_zone;
+  has_red_zone = !may_push && !has_frame_pointer && !outgoing_size && frame_size <= 128 && !info.no_red_zone;
   if (has_red_zone && !saves_registers)
     return;
   const DomTree &tree = cfg.dominators;

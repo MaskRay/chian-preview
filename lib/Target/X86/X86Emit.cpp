@@ -17,6 +17,7 @@ private:
   void emitPrologue() override;
   void emitEpilogue(bool returns) override;
   void setCFA(bool in_frame) override;
+  bool isCall(const Operation &op) const override;
   void markJumpTarget() override {
     if (in.module->tracksBranches())
       e.inst(x86::ENDBR64);
@@ -489,6 +490,17 @@ static std::optional<bool> holds(unsigned condition, int64_t x, int64_t y) {
     return std::nullopt;
   }
   return result != (condition & 1);
+}
+
+bool X86Emitter::isCall(const Operation &op) const {
+  if (op.name->opcode != MOpcode::INLINE_ASM)
+    return true;
+  const uint64_t n = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
+  const InlineAsm &a = in.module->assembly[uint32_t(n)];
+  // Linux marks assembly with calls by an operand for rsp.
+  return a.text.find("call") != a.text.npos || std::ranges::any_of(a.operands, [](const InlineAsm::Operand &o) {
+           return o.kind == InlineAsm::Operand::StackPointer;
+         });
 }
 
 // Lets the labels of an asm goto be the blocks that the comparison behind it leads to:

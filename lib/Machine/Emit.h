@@ -60,6 +60,8 @@ protected:
   // The code from here on is reached with or without the frame, whatever the
   // code in front has.
   virtual void setCFA(bool in_frame) = 0;
+  // False for inline assembly without a call, which needs no alignment of the stack.
+  virtual bool isCall(const Operation &) const { return true; }
   // Allows indirect jumps to lead to this place, if ModuleInfo::tracksBranches().
   virtual void markJumpTarget() {}
   // Writes what is in front of the prologue.
@@ -157,6 +159,8 @@ protected:
   // By Block::Number: whether it needs the frame, but for its objects.
   OwnedVec<bool> uses_frame, uses_objects;
   bool has_calls = false, has_frame_pointer = false, has_red_zone = false;
+  // Calls or inline assembly can write below the stack pointer.
+  bool may_push = false;
   // By StackObject::Id.
   OwnedVec<StackObject *> objects;
   OwnedVec<double> object_uses;
