@@ -2186,14 +2186,6 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
                    (is_comparison &&
                     (px ? u.nodes.isNullConstant(cx, args[1]) : u.nodes.isNullConstant(cx, args[0])))) {
           const QualType index = u.types.get(TypeKind::Long);
-          // [over.match.oper]: what the class gives is not converted again, so it has to be an integer.
-          const NodeId number = args[px];
-          if (!is_comparison && cx.typeOf(number)->isRecord()) {
-            const Conversion c = userConversion(cx, number, index, false);
-            const QualType given = c.function && !c.is_ambiguous ? c.function->type.element() : QualType();
-            if (given && !(given->isReference() ? given.element() : given)->isInteger())
-              continue;
-          }
           QualType p[] = {px              ? (is_assignment ? changed(x) : x)
                           : is_comparison ? y
                                           : index,
@@ -2508,6 +2500,22 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       if (c.function && c.function->type.element()->kind == TypeKind::NullPtr)
         return cx.fail(loc, std::string("invalid operand of type '") + u.print(c.function->type.element()) + "' for '" +
                                 spelling(op) + "'");
+  if (!best->function && args.size() == 2)
+    for (int i = 0; i != 2; ++i) {
+      // Nor does a floating-point number become an index.
+      QualType pointer = best->builtin[!i];
+      if (pointer->isReference())
+        pointer = pointer.element();
+      const Function *const f = best->conversions[i].function;
+      if (!f || !pointer->isPointer() || !best->builtin[i]->isArithmetic())
+        continue;
+      const QualType given = f->type.element();
+      if (!(given->isReference() ? given.element() : given)->isInteger())
+        return cx.fail(loc, op == Tok::LBracket
+                                ? "array subscript is not an integer"
+                                : "invalid operands to binary expression ('" + u.print(cx.typeOf(args[0])) + "' and '" +
+                                      u.print(cx.typeOf(args[1])) + "')");
+    }
   if (!best->function)
     return convertOperands(cx, op, args, *best, loc) ? NodeId::None : Bad;
   Function &f = *best->function;

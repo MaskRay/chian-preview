@@ -163,4 +163,14 @@ void f(C c, E e) {
   e == b; // expected-error {{use of overloaded operator '==' is ambiguous}} expected-note 0+ {{built-in candidate}}
   e != b;
 }
+// The index is checked when the operator is chosen.
+struct Index { operator int() const; operator double(); operator const int *() const; };
+struct Pointer { operator int *(); operator long() const; };
+struct Fraction { operator double(); operator int() const; };
+void subscript(Index i, Pointer p, Fraction x, int *q) {
+  p[i]; // expected-error {{is ambiguous}} expected-note 0+ {{built-in candidate}}
+  q[x]; // expected-error {{array subscript is not an integer}}
+  q += x; // expected-error {{invalid operands to binary expression}}
+  q[static_cast<const Fraction &>(x)];
+}
 } // namespace builtin_operators
