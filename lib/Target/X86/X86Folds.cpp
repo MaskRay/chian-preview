@@ -423,9 +423,9 @@ static std::pair<MOpcode, MOpcode> unfoldCommutative(MOpcode opcode) {
     UNFOLD(ADDSD, MOVSDrm_alt)
     UNFOLD(MULSS, MOVSSrm_alt)
     UNFOLD(MULSD, MOVSDrm_alt)
-    UNFOLD(ANDPS, MOVAPSrm)
-    UNFOLD(ORPS, MOVAPSrm)
-    UNFOLD(XORPS, MOVAPSrm)
+    UNFOLD(ANDPS, MOVUPSrm)
+    UNFOLD(ORPS, MOVUPSrm)
+    UNFOLD(XORPS, MOVUPSrm)
   default:
     return {MOpcode::NONE, MOpcode::NONE};
   }

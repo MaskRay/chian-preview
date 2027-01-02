@@ -21,6 +21,7 @@ struct VexRow {
     Shift,   // immediate, rm, other
     General, // Three with general registers
     Count,   // other, rm, reg: general registers
+    Blend,   // a register in a byte behind the instruction, rm, other, reg
   } operands;
   enum : uint8_t { VEX = 1, EVEX = 2, Both = 3 } prefixes;
   // EVEX.W
@@ -54,6 +55,7 @@ constexpr VexRow vex_rows[] = {
     {"vpshufb", 0x66, 2, 0x00, 0, VexRow::Three, VexRow::Both},
     {"vpcmpgtb", 0x66, 1, 0x64, 0, VexRow::Compare, VexRow::Both},
     {"vpcmpeqb", 0x66, 1, 0x74, 0, VexRow::Compare, VexRow::Both},
+    {"vpblendvb", 0x66, 3, 0x4c, 0, VexRow::Blend, VexRow::VEX},
     {"vptest", 0x66, 2, 0x17, 0, VexRow::Load, VexRow::VEX},
     {"vpsraw", 0x66, 1, 0x71, 4, VexRow::Shift, VexRow::Both},
     {"vpsrlw", 0x66, 1, 0x71, 2, VexRow::Shift, VexRow::Both},

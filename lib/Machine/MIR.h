@@ -459,8 +459,10 @@ struct Encoding {
   // 16-bit operands of an instruction with the prefix 0xf2 or 0xf3: 0x66 is in front of it.
   bool data16 = false;
   // Whether the instruction has a VEX prefix, and which source register the prefix names, as ModRM has no place for it:
-  // none, the first or the last. With a digit it is the result.
-  enum VexTy : uint8_t { NoVex, VexNone, VexFirst, VexLast };
+  // none, the first or the last. With a digit it is the result. VexMask: the first, and a byte behind the instruction
+  // has the third. Avx*: an instruction of SSE, which has the prefix only if AVX is allowed. With AvxFirst, the first
+  // source is then a register of its own instead of the one of the result.
+  enum VexTy : uint8_t { NoVex, VexNone, VexFirst, VexLast, VexMask, AvxNone, AvxFirst };
   VexTy vex = NoVex;
 };
 

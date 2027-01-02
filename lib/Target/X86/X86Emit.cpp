@@ -32,7 +32,7 @@ private:
   void branchToCallee(const Operation &op, bool is_call);
   void branchToRegister(const Operation &op, bool is_call);
   void emitNext(const Operation &op, const Operation &next) override {
-    if (!foldCopy(op, next) && !foldAsmGoto(op, next))
+    if (!foldCopy(op, next) && !foldVectorCopy(op, next) && !foldAsmGoto(op, next))
       emit(op);
   }
   void emitReturn() override { lamvil::emitReturn(e, *in.module); }
@@ -47,6 +47,7 @@ private:
   void encode(const Operation &op, const Encoding &enc);
   bool areFlagsLive();
   bool foldCopy(const Operation &copy, const Operation &op);
+  bool foldVectorCopy(const Operation &copy, const Operation &op);
   bool foldAsmGoto(const Operation &op, const Operation &compare);
   void shortenLastJump(uint32_t num_labels);
   bool shrinkLea(const Operation &op);
@@ -59,6 +60,9 @@ private:
   }
 
   X86Encoder e;
+  const bool has_avx = (info.x86_features & x86_avx) == x86_avx;
+  // The register that foldVectorCopy() reads instead of the copy, or NoReg.
+  lamvil::Reg copied_from = NoReg;
   // In the order of the pushes, without rbp if it is the frame pointer.
   SmallVector<lamvil::Reg, 6> saved;
   bool are_saves_known = false, cfa_in_frame = false;
@@ -268,14 +272,15 @@ static Reloc gotRelocation(const Encoding &enc) {
 // The operands follow from the form and the order of those that the
 // description has.
 void X86Emitter::encode(const Operation &op, const Encoding &enc) {
-  lamvil::Reg regs[3] = {NoReg, NoReg, NoReg};
-  bool is_byte[3] = {};
+  lamvil::Reg regs[4] = {NoReg, NoReg, NoReg, NoReg};
+  bool is_byte[4] = {};
   unsigned num_regs = 0, condition = 0;
+  bool is_tied = false;
   const Property *address = nullptr, *immediate = nullptr;
   auto add = [&](const OperandSpec &spec, const Value &v) {
     if (spec.is_fixed_reg)
       return;
-    assert(num_regs != 3);
+    assert(num_regs != 4);
     regs[num_regs] = regOf(v);
     is_byte[num_regs++] = spec.reg_or_class == X86::GR8;
   };
@@ -283,7 +288,9 @@ void X86Emitter::encode(const Operation &op, const Encoding &enc) {
     if (spec.kind == OperandSpec::WriteRegister)
       add(spec, *op.results[spec.index]);
   for (const OperandSpec &spec : op.name->specs) {
-    if (spec.kind == OperandSpec::ReadRegister && op.operands[spec.index]->c.tied_to < 0)
+    if (spec.kind == OperandSpec::ReadRegister && op.operands[spec.index]->c.tied_to >= 0)
+      is_tied = true;
+    else if (spec.kind == OperandSpec::ReadRegister)
       add(spec, *op.operands[spec.index]->get());
     else if (spec.kind == OperandSpec::Immediate)
       immediate = &op.props[spec.field];
@@ -340,16 +347,34 @@ void X86Emitter::encode(const Operation &op, const Encoding &enc) {
     e.imm(0x66, 1);
   auto number = [](lamvil::Reg r) { return isXMM(r) ? unsigned(r - lamvil::XMM0) : r; };
   bool is_mem = enc.form == Encoding::DestMem || enc.form == Encoding::SrcMem || enc.form == Encoding::DigitMem;
-  if (enc.vex) {
+  if (enc.vex && (enc.vex < Encoding::AvxNone || has_avx)) {
     VexFields v{.prefix = enc.prefix, .map = enc.map, .byte = enc.byte, .is_wide = enc.wide};
-    v.reg = is_digit ? enc.digit_value : number(regs[0]);
-    // blsr has the result there.
-    const unsigned other = is_digit ? 0 : enc.vex == Encoding::VexFirst || is_mem ? 1 : 2;
-    if (enc.vex != Encoding::VexNone)
-      v.other = number(regs[other]);
-    assert(!imm_bytes && "a VEX instruction with an immediate");
-    return is_mem ? e.vex(v, memOf(op, address->address), 0)
-                  : e.vex(v, number(regs[is_digit || enc.vex != Encoding::VexFirst ? 1 : 2]));
+    const bool is_store = enc.form == Encoding::DestReg;
+    unsigned rm = number(regs[is_digit || is_store ? 0 : 1]);
+    v.reg = is_digit ? enc.digit_value : number(regs[is_store]);
+    if (enc.vex == Encoding::AvxFirst) {
+      // The operand that SSE overwrites, or what the instruction leaves in the upper part of the result.
+      const unsigned first = number(copied_from != NoReg                   ? copied_from
+                                    : is_tied || is_mem || !isXMM(regs[1]) ? regs[0]
+                                                                           : regs[1]);
+      v.other = is_digit ? number(regs[0]) : first;
+      if (is_digit)
+        rm = first;
+    } else if (is_digit) {
+      // blsr has the result there.
+      v.other = number(regs[0]), rm = number(regs[1]);
+    } else if (enc.vex == Encoding::VexFirst || enc.vex == Encoding::VexMask) {
+      v.other = number(regs[1]), rm = number(regs[2]);
+    } else if (enc.vex == Encoding::VexLast) {
+      v.other = number(regs[is_mem ? 1 : 2]);
+    }
+    // The opcode of the store has a shorter prefix for movaps xmm0, xmm9.
+    if (op.name->opcode == MOpcode::MOVAPSrr && v.reg < 8 && rm >= 8)
+      ++v.byte, rm = std::exchange(v.reg, uint8_t(rm));
+    is_mem ? e.vex(v, memOf(op, address->address), imm_bytes) : e.vex(v, rm);
+    if (enc.vex == Encoding::VexMask)
+      e.imm(number(regs[3]) << 4, 1);
+    return imm_bytes ? e.imm(imm, imm_bytes) : void();
   }
   if (is_mem) {
     Mem m = memOf(op, address->address);
@@ -419,6 +444,28 @@ bool X86Emitter::areFlagsLive() {
       are_next_flags_read = has_live_out_flags[current->number];
   }
   return are_next_flags_read;
+}
+
+// Writes `copy` and the instruction of AVX `op` that overwrites the copy as one:
+// movaps xmm0, xmm1; addps xmm0, xmm2  =>  vaddps xmm0, xmm1, xmm2
+bool X86Emitter::foldVectorCopy(const Operation &copy, const Operation &op) {
+  if (!has_avx || copy.name->opcode != MOpcode::MOVAPSrr || op.name->enc.vex != Encoding::AvxFirst)
+    return false;
+  const lamvil::Reg to = regOf(*copy.results[0]);
+  bool overwrites = false;
+  for (const Operand *o : op.operands)
+    if (o->get()->type.isRegister() && regOf(*o->get()) == to) {
+      if (o->c.tied_to < 0)
+        return false;
+      overwrites = true;
+    }
+  if (!overwrites)
+    return false;
+  copied_from = regOf(*copy.operands[0]->get());
+  emit(op);
+  copied_from = NoReg;
+  ++next_op;
+  return true;
 }
 
 // Writes a copy and the addition or shift `op` in place of it, the operation
@@ -666,7 +713,9 @@ void X86Emitter::emit(const Operation &op) {
         to = regOf(*v);
     bool reads = false;
     for (Operand *o : op.operands)
-      reads |= o->get()->type.isRegister() && o->get()->type.reg == registerOf(to);
+      if (o->get()->type.isRegister())
+        // AVX takes the rest from the source.
+        reads |= o->get()->type.reg == registerOf(to) || (has_avx && isXMM(regOf(*o->get())));
     if (!reads) {
       clear(to);
       values.overwrite(to, buffer.offset());

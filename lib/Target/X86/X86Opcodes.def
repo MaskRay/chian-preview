@@ -269,6 +269,8 @@ X86OP(PEXTRDrri)
 X86OP(PEXTRQrri)
 // Of SSE4.2.
 PACKED(PCMPGTQ)
+// Of AVX.
+X86OP(VPBLENDVBrrr)
 // By the size of a source element, and then by that of a result's.
 X86OP(PMOVSXBWrr)
 X86OP(PMOVSXBDrr)

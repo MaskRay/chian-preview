@@ -304,7 +304,7 @@ struct PredefineOptions {
   // -march=x86-64-v2 instead of -march=x86-64, which is K8. The features are in `cx16` and `x86_features`.
   bool is_x86_64_v2 = false;
   // Bits of X86Features.h, from -msse3 and the like.
-  uint16_t x86_features = 0;
+  uint32_t x86_features = 0;
 };
 std::string predefinedMacros(const PredefineOptions &options);
 

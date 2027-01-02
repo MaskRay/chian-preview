@@ -12,7 +12,7 @@ uint32_t LoopVectorize::cost(const Func &f, OpId op, uint32_t lanes) const {
   auto bits_of = [&](OpId v) { return m.types[f[v].type].bits; };
   auto regs = [&](uint32_t bits) { return std::max(1u, lanes * bits / 128); };
   const bool is_vector = lanes > 1, has_neon = m.target.isAArch64();
-  const uint16_t x86_features = f.index == ~0u ? 0 : m.functions[f.index].x86_features;
+  const uint32_t x86_features = f.index == ~0u ? 0 : m.functions[f.index].x86_features;
   const bool has_sse41 = (x86_features & x86_sse41) == x86_sse41, has_sse42 = (x86_features & x86_sse42) == x86_sse42;
   uint32_t bits = def.opc == Opcode::Store ? bits_of(f.operand(op, 0)) : m.types[def.type].bits, n = regs(bits);
   bool is_int = m.types[def.type].kind == TypeKind::Int;

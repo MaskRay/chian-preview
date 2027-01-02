@@ -1315,7 +1315,7 @@ void LowerVectors::finish() {
 // order where definitions come before uses.
 void LowerVectors::setFunction(Func &func) {
   f = &func;
-  const uint16_t features = func.index == ~0u ? 0 : m.functions[func.index].x86_features;
+  const uint32_t features = func.index == ~0u ? 0 : m.functions[func.index].x86_features;
   has_sse41 = (features & x86_sse41) == x86_sse41, has_sse42 = (features & x86_sse42) == x86_sse42;
 }
 

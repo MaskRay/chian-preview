@@ -1,5 +1,6 @@
 //===- Types.cpp - Types of the IR and how the ABI passes values ----------===//
 #include "Lower/Lower.h"
+#include "Support/X86Features.h"
 
 using namespace lamvil;
 using namespace lamvil::hir;
@@ -273,6 +274,20 @@ bool Lowering::hasPointerAt(QualType t, uint64_t offset) const {
   return false;
 }
 
+// Whether `t` is a vector of 32 bytes or has one as its first member, which AVX passes in a register.
+static bool holdsWideVector(QualType t) {
+  if (sizeOf(t) != 32)
+    return false;
+  if (t->isVector())
+    return true;
+  if (t->isArray())
+    return holdsWideVector(t.element());
+  if (!t->isRecord())
+    return false;
+  return std::ranges::any_of(t->record->bases, [](const BaseClass &b) { return holdsWideVector(b.record->type); }) ||
+         std::ranges::any_of(t->record->fields, [](const hir::Field *f) { return holdsWideVector(f->type); });
+}
+
 // Of a record, a complex number, or a small vector.
 PassInfo Lowering::classifyAggregate(QualType t, bool is_result) {
   PassInfo p;
@@ -332,6 +347,8 @@ static PassInfo classify(Lowering &l, QualType t, bool is_result, auto aggregate
   p.kind = PassInfo::Direct, p.num_parts = 1;
   if (t->isRecord() && !t->record->is_complete)
     l.define_class(*t->record);
+  if (!is_aapcs64 && (l.options.x86_features & x86_avx) == x86_avx && holdsWideVector(t))
+    l.fail("vector of 32 bytes as an argument or result with -mavx");
   if (t->isRecord() && !t->record->is_passed_as_bytes) {
     p.kind = is_result ? PassInfo::Memory : PassInfo::Reference;
     p.num_parts = 0;

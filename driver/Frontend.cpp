@@ -481,7 +481,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     predefine.x86_features = x86_sse42 | x86_with_sse42;
   }
   // The bits of -mno-NAME.
-  uint16_t x86_off = 0;
+  uint32_t x86_off = 0;
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg = args[i];
     if (!arg.starts_with('-') || arg == "-") {

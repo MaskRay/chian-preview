@@ -97,7 +97,7 @@ MOperand X86InstructionSelector::vectorOperand(OpId v, bool &is_mem) {
   OpId load = v;
   while ((*f)[load].opc == Opcode::BitCast)
     load = f->operand(load, 0);
-  is_mem = foldsLoad(v) && ((*f)[load].flags & AlignMask) >= 4;
+  is_mem = foldsLoad(v) && (has(x86_avx) || ((*f)[load].flags & AlignMask) >= 4);
   return is_mem ? mem(loadMem(v)) : use(reg(v));
 }
 
@@ -113,6 +113,8 @@ void X86InstructionSelector::selectVectorInstruction(OpId op, MOpcode opc, std::
     else
       third = reg(args[i]);
   }
+  if (opc == MOpcode::PBLENDVBrr0 && has(x86_avx))
+    return emit(MOpcode::VPBLENDVBrrr, {operands[0], operands[1], operands[2], use(*third)});
   // The instruction reads it from xmm0.
   if (third)
     emit(MOpcode::COPY, {definition(XMM0), use(*third)});

@@ -103,6 +103,9 @@ class Printer {
   // The bits of the REX prefix that mean something, and 0x40 if the prefix itself does.
   uint8_t used_rex = 0;
   bool uses_66 = false, uses_repeat = false;
+  // For an instruction of SSE in its form of AVX. `other`: the register that only the VEX prefix has.
+  bool is_avx = false;
+  std::string other;
 
   // The ModRM byte.
   uint8_t mod = 0, reg = 0, rm = 0;
@@ -138,6 +141,7 @@ class Printer {
   bool printRow(const Row &row);
   bool printFromTable(uint8_t map, uint8_t opcode);
   bool printVex();
+  bool printAvx(uint8_t map, uint8_t prefix, uint8_t opcode, uint8_t n);
 
 public:
   Printer(std::span<const uint8_t> bytes, const X86References &references) : bytes(bytes), references(references) {}
@@ -296,12 +300,20 @@ void Printer::write(std::string_view name, std::initializer_list<std::string_vie
     out.text = "lock ";
   }
   out.text += form;
+  if (is_avx)
+    out.text += 'v';
   out.text += name;
   std::string_view separator = " ";
-  for (const std::string_view s : operands) {
+  auto add = [&](std::string_view s) {
     out.text += separator;
     out.text += s;
     separator = ", ";
+  };
+  for (const std::string_view s : operands) {
+    add(s);
+    // Behind the result: vaddps xmm0, xmm1, xmm2
+    if (!other.empty())
+      add(std::exchange(other, {}));
   }
 }
 
@@ -464,7 +476,8 @@ bool Printer::printExtended(uint8_t opcode) {
     if (!has_66 || mod != 3 || name.empty())
       return false;
     uses_66 = true;
-    return write(name, {xmm(rm), immediate(1, false)}), true;
+    const std::string from = xmm(rm), count = immediate(1, false);
+    return is_avx ? write(name, {std::exchange(other, {}), from, count}) : write(name, {from, count}), true;
   }
   case 0x80 ... 0x8f:
     return jump("j" + std::string(conditions[opcode & 15]), 4, 2), true;
@@ -669,11 +682,63 @@ bool Printer::printFromTable(uint8_t map, uint8_t opcode) {
   return printRow(*found);
 }
 
+// Whether the form of AVX of an instruction of SSE reads a register more than ModRM has.
+static bool hasThirdRegister(uint8_t map, uint8_t prefix, uint8_t opcode, bool is_mem) {
+  const bool is_scalar = prefix == 0xf2 || prefix == 0xf3;
+  auto is_in = [&](uint8_t first, uint8_t last) { return opcode >= first && opcode <= last; };
+  if (map == 2)
+    return !(opcode == 0x17 || is_in(0x1c, 0x1e) || is_in(0x20, 0x25) || opcode == 0x2a || is_in(0x30, 0x35) ||
+             opcode == 0x41 || opcode == 0xdb);
+  if (map == 3)
+    return !(is_in(0x08, 0x09) || is_in(0x14, 0x17) || is_in(0x60, 0x63) || opcode == 0xdf);
+  switch (opcode) {
+  case 0x10:
+  case 0x11:
+    return is_scalar && !is_mem;
+  case 0x12:
+  case 0x16:
+    return !is_scalar;
+  case 0x2a:
+  case 0x51 ... 0x53:
+  case 0x5a:
+    return is_scalar;
+  case 0x13:
+  case 0x17:
+  case 0x28 ... 0x29:
+  case 0x2b ... 0x2f:
+  case 0x50:
+  case 0x5b:
+  case 0x6e ... 0x70:
+  case 0x7e ... 0x7f:
+  case 0xc5:
+  case 0xd6 ... 0xd7:
+  case 0xe6 ... 0xe7:
+  case 0xf0:
+  case 0xf7:
+    return false;
+  default:
+    return true;
+  }
+}
+
+// An instruction of AVX by the row of SSE. `n`: the register in the prefix.
+bool Printer::printAvx(uint8_t map, uint8_t prefix, uint8_t opcode, uint8_t n) {
+  is_avx = true;
+  if (hasThirdRegister(map, prefix, opcode, at < bytes.size() && bytes[at] >> 6 != 3))
+    other = xmm(n);
+  has_66 = prefix == 0x66, repeat = prefix == 0x66 ? 0 : prefix;
+  const uint32_t behind_opcode = at;
+  if (map == 1 && printExtended(opcode))
+    return true;
+  at = behind_opcode;
+  return printFromTable(map, opcode);
+}
+
 // The instruction with a VEX prefix, in which the bits of registers are inverted.
 bool Printer::printVex() {
   const bool is_short = next() == 0xc5;
   const uint8_t first = next(), second = is_short ? first : next();
-  const uint8_t map = is_short ? 1 : first & 31, other = ~second >> 3 & 15;
+  const uint8_t map = is_short ? 1 : first & 31, n = ~second >> 3 & 15;
   const bool is_wide = !is_short && second >> 7;
   rex = (is_short ? ~first >> 5 & 4 : ~first >> 5 & 7) | is_wide << 3;
   const unsigned bytes = second & 4 ? 32 : 16, size = is_wide ? 8 : 4;
@@ -686,38 +751,43 @@ bool Printer::printVex() {
         ((r.operands != VexRow::Shift && r.operands != VexRow::Digit) || r.ext == digit))
       found = &r;
   if (!found)
-    return false;
+    return bytes == 16 && printAvx(map, prefix, opcode, n);
   const VexRow &r = *found;
   if (r.operands == VexRow::None)
     return write(r.name), bytes == 16;
   readModRM();
   used_rex = 15;
-  auto vector = [&](unsigned n, unsigned n_bytes) { return (n_bytes == 32 ? "ymm" : "xmm") + std::to_string(n); };
+  auto vector = [](unsigned r, unsigned r_bytes) { return (r_bytes == 32 ? "ymm" : "xmm") + std::to_string(r); };
   auto operand_of = [&](unsigned n_bytes, unsigned n_trailing) {
     return mod == 3 ? vector(rm, n_bytes) : memory(n_bytes, n_trailing);
   };
   switch (r.operands) {
   case VexRow::Load:
     // Assemblers prefer the opcode of the store if that makes the prefix shorter.
-    out.is_exact &= mod != 3;
+    out.is_exact &= mod != 3 || rm < 8 || reg >= 8;
     return write(r.name, {vector(reg, bytes), operand_of(bytes, 0)}), true;
   case VexRow::Store:
+    out.is_exact &= mod != 3 || (rm < 8 && reg >= 8);
     return write(r.name, {operand_of(bytes, 0), vector(reg, bytes)}), true;
   case VexRow::Part:
     return write(r.name, {vector(reg, bytes), mod == 3 ? vector(rm, 16) : memory(r.size, 0)}), true;
   case VexRow::Three:
   case VexRow::Compare:
-    return write(r.name, {vector(reg, bytes), vector(other, bytes), operand_of(bytes, 0)}), true;
+    return write(r.name, {vector(reg, bytes), vector(n, bytes), operand_of(bytes, 0)}), true;
   case VexRow::Shift: {
     const std::string from = operand_of(bytes, 1);
-    return write(r.name, {vector(other, bytes), from, immediate(1, false)}), true;
+    return write(r.name, {vector(n, bytes), from, immediate(1, false)}), true;
+  }
+  case VexRow::Blend: {
+    const std::string from = operand_of(bytes, 1);
+    return write(r.name, {vector(reg, bytes), vector(n, bytes), from, vector(next() >> 4, bytes)}), true;
   }
   case VexRow::General:
-    return write(r.name, {registerName(reg, size), registerName(other, size), operand(size, 0)}), true;
+    return write(r.name, {registerName(reg, size), registerName(n, size), operand(size, 0)}), true;
   case VexRow::Count:
-    return write(r.name, {registerName(reg, size), operand(size, 0), registerName(other, size)}), true;
+    return write(r.name, {registerName(reg, size), operand(size, 0), registerName(n, size)}), true;
   case VexRow::Digit:
-    return write(r.name, {registerName(other, size), operand(size, 0)}), true;
+    return write(r.name, {registerName(n, size), operand(size, 0)}), true;
   default:
     return false;
   }

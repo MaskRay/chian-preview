@@ -194,14 +194,19 @@ def encoding(name):
     # The operand that only a VEX prefix has a place for.
     vex = 'NoVex'
     if field(r, 'OpEnc') == 'EncVEX':
-        vex = 'VexLast' if form.endswith('4VOp3') else 'VexFirst' if r['hasVEX_4V'] else 'VexNone'
+        vex = 'VexMask' if field(r, 'ImmT') == 'Imm8Reg' else 'VexLast' if form.endswith('4VOp3') else 'VexFirst' if r['hasVEX_4V'] else 'VexNone'
         form = form.removesuffix('4VOp3')
+    # The form of AVX that differs in the prefix and maybe in a register that it reads instead of the result.
+    if (v := records.get('V' + name)) and field(v, 'OpEnc') == 'EncVEX' and field(r, 'Form') == field(v, 'Form'):
+        same = all(field(r, f) == field(v, f) for f in ('OpMap', 'ImmT')) and bits(r, 'Opcode') == bits(v, 'Opcode')
+        if same and r['hasREX_W'] == v['hasREX_W'] and field(r, 'OpPrefix').replace('NoPrfx', 'PS') == field(v, 'OpPrefix'):
+            vex = 'AvxFirst' if v['hasVEX_4V'] else 'AvxNone'
     form = {'MRMDestReg': 'DestReg', 'MRMDestMem': 'DestMem', 'MRMSrcReg': 'SrcReg', 'MRMSrcMem': 'SrcMem',
             'MRMSrcRegCC': 'SrcReg', 'MRMSrcMemCC': 'SrcMem', 'MRMXrCC': 'Digit', 'MRMXmCC': 'DigitMem',
             'AddRegFrm': 'AddReg', 'RawFrm': 'Raw'}.get(form, form)
     if form in ('Pseudo', 'AddCCFrm') or 'BranchTarget' in str(describe(name)[0].specs) or name.startswith('CALL64pc'):
         return '{}'
-    imm = {'NoImm': 0, 'Imm8': 1, 'Imm16': 2, 'Imm32': 4, 'Imm32S': 4, 'Imm64': 8}[field(r, 'ImmT')]
+    imm = {'NoImm': 0, 'Imm8Reg': 0, 'Imm8': 1, 'Imm16': 2, 'Imm32': 4, 'Imm32S': 4, 'Imm64': 8}[field(r, 'ImmT')]
     prefix = {'NoPrfx': 0, 'PS': 0, 'PD': 0x66, 'XS': 0xf3, 'XD': 0xf2}[field(r, 'OpPrefix')]
     data16 = ''
     if field(r, 'OpSize') == 'OpSize16':

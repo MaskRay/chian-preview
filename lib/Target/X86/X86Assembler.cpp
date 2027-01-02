@@ -599,7 +599,8 @@ bool Assembler::encodeVex(const VexRow &r, unsigned size, std::span<const AsmArg
     return args.empty() && !size && (e.imm(0x77f8c5, 3), true);
   const bool is_shift = r.operands == VexRow::Shift, has_three = r.operands >= VexRow::Three,
              is_count = r.operands == VexRow::Count, is_digit = r.operands == VexRow::Digit;
-  if (args.size() != (has_three ? 3 : 2) || std::ranges::any_of(args, &AsmArgument::is_indirect))
+  if (r.operands == VexRow::Blend || args.size() != (has_three ? 3 : 2) ||
+      std::ranges::any_of(args, &AsmArgument::is_indirect))
     return false;
   const AsmArgument &last = args.back();
   const AsmArgument &rm = r.operands == VexRow::Store ? last : args[is_shift || is_count];

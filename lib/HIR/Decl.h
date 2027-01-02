@@ -320,7 +320,7 @@ struct AttributeFlags {
   // It names instructions; not all processors have some of them.
   bool is_target : 1 = false, needs_extension : 1 = false;
   // The extensions that the attribute target turns on, as bits of X86Features.h.
-  uint16_t x86_features = 0;
+  uint32_t x86_features = 0;
   bool no_strict_aliasing : 1 = false;
   // exclude_from_explicit_instantiation
   bool is_not_instantiated : 1 = false;
