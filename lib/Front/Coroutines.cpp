@@ -366,6 +366,8 @@ bool Coroutines::allocation(const Cx &cx, const Fn &f, SourceLoc loc) {
       if (nothrow->kind != DeclKind::Variable)
         return cx.failTo(nothrow->loc, "std::nothrow must be a valid variable declaration");
       args.push_back(u.operators.nameVariable(cx, as<Var>(*nothrow), loc));
+      if (args.back() == Bad)
+        return false;
     }
     Attempt attempt(cx);
     allocate = u.overloading.resolve(attempt.cx, found, NodeId::None, args, {}, false, name->name, loc);
