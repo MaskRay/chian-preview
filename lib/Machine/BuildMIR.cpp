@@ -411,7 +411,7 @@ Operation &MIRBuilder::buildInstruction(const MInst &i, MOpcode opc) {
       if (x.kind == MOperand::Symbol) {
         p.is_address = true;
         p.address.address = {
-            .relocation = Reloc::Abs32S, .symbol_kind = ConstantAddress::Global, .symbol = x.index, .offset = x.imm};
+            .offset = x.imm, .relocation = Reloc::Abs32S, .symbol_kind = ConstantAddress::Global, .symbol = x.index};
       } else {
         p.integer = x.imm;
       }
