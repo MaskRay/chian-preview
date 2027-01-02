@@ -456,6 +456,12 @@ bool InstCombine::foldMoreICmp(Func &f, OpId op, uint64_t c) {
   // No value of the small type is as large.
   if (def.opc == Opcode::ZExt && isInt(f[f.operand(x, 0)].type) && c > lowBits(width(f, f.operand(x, 0))))
     return replace(f, op, CompareExtended, getInt(f, f[op].type, p == Pred::NE));
+  // The address of an object is not null: (uintptr_t)&x != 0
+  if (def.opc == Opcode::PtrToInt && !c && width(f, x) == 64) {
+    const OpId pointer = f.operand(x, 0);
+    return change(f, op, CompareExtended, Opcode::ICmp, predFlags(p),
+                  {pointer, f.getConst(Opcode::ConstNull, f[pointer].type, 0)});
+  }
   if (def.opc != Opcode::And || c || f[f.operand(x, 1)].opc != Opcode::ConstInt)
     return false;
   // GVN learns a range from the comparison. The sign alone is easier to test, and so are the high bits if the limit

@@ -41,6 +41,7 @@ class Pipeline {
   bool startRun(std::string_view pass, uint32_t function);
   std::string runOn(uint32_t function, std::span<const std::string> passes);
   std::string lowerCalls(uint32_t function);
+  std::string findConstants(uint32_t function);
 
 public:
   Pipeline(Arena &arena, ModuleInfo &m, std::span<Func> funcs, std::span<const std::string_view> names,
@@ -197,6 +198,29 @@ std::string Pipeline::runOn(uint32_t function, std::span<const std::string> pass
   return "";
 }
 
+static uint32_t countConstantQueries(const Func &f, const ModuleInfo &m) {
+  uint32_t n = 0;
+  for (uint32_t b = 0; b != f.numBlocks(); ++b)
+    for (OpId op = f.first(BlockId(b)); op != OpId::None; op = f.next(op))
+      n += f[op].opc == Opcode::Call && m.calls[f[op].extra].kind == Intrinsic::IsConstant;
+  return n;
+}
+
+// The branch that __builtin_constant_p() takes can decide what the next one returns:
+//   b[0] = 0; if (!(__builtin_constant_p(b[0]) ? b[0] & 1 : g(b))) b[0] |= 2; __builtin_constant_p(b[0])
+// Repeats passes as long as that is so.
+std::string Pipeline::findConstants(uint32_t function) {
+  const std::string passes[] = {"gvn", "simplifycfg", "sroa", "instcombine"};
+  for (uint32_t last = ~0u;;) {
+    const uint32_t n = countConstantQueries(funcs[function], context.m);
+    if (!n || n >= last)
+      return "";
+    last = n;
+    if (std::string error = runOn(function, passes); !error.empty())
+      return error;
+  }
+}
+
 std::string Pipeline::lowerCalls(uint32_t function) {
   for (const std::string_view pass : {"split-copies", "merge-accesses"}) {
     if (startRun(pass, function))
@@ -269,13 +293,19 @@ PipelineResult Pipeline::run() {
   }
   // Without simplifycfg, this is -O0 or a test of one pass.
   const bool lowers_calls = contains(passes, "simplifycfg");
+  bool has_constant_queries = false;
+  for (uint32_t i = 0; lowers_calls && i != m.calls.size(); ++i)
+    has_constant_queries |= m.calls[i].kind == Intrinsic::IsConstant;
   for (uint32_t i = 0; i != funcs.size() && result.error.empty(); ++i) {
     if (result.is_dead[i])
       continue;
     if (lowers_calls && m.has_object_sizes &&
         resolveObjectSizes(funcs[i], m, /*is_early=*/false, /*keeps_arguments=*/false))
       runPass("simplifycfg", funcs[i]);
-    result.error = runOn(i, passes.subspan(num_early));
+    if (has_constant_queries)
+      result.error = findConstants(i);
+    if (result.error.empty())
+      result.error = runOn(i, passes.subspan(num_early));
     if (m.functions[i].stack_protector != StackProtector::None && result.error.empty()) {
       ProtectStack(context).run(funcs[i], m.functions[i].stack_protector);
       context.arena.temp.reset();
