@@ -39,10 +39,6 @@ enum class C {
   r
 };
 C v = C::r;
-enum D {
-  big = 0xffffffffffffffff,
-  bigger
-};
 struct W {
   enum E2 : int {
     w = n // expected-error {{enumerator value is not a constant expression}}

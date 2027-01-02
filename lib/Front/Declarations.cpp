@@ -2404,6 +2404,8 @@ bool Declarations::complete(EnumDecl &e) {
     noteUnavailable(cx, *c, e, *k);
   }
   if (!fixed) {
+    if (max > (min < 0 ? __int128(INT64_MAX) : __int128(UINT64_MAX)))
+      cx.fail(e.loc, "no integral type can represent all the enumerator values");
     const TypeKind kind = underlyingKind(min, max, attrs.packed || u.options.lang.short_enums);
     e.underlying = u.types.get(kind);
     // An unsigned type only holds values that a signed one has as well: then that is what it is promoted to.

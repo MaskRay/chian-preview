@@ -1,5 +1,5 @@
 // Wrong programs, and names that could mean a skipped template.
-// RUN: seq 94 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
+// RUN: seq 96 | xargs -I{} sh -c 'lamvil -std=c++20 -w -fno-clang -DN={} -c %s -o /dev/null 2>&1 | grep -m1 error: | sed "s/.*error: /{}: /; s/ [^ ]*errors.cpp://"' | FileCheck %s
 namespace a { int x; int f(int); }
 namespace b { int x; int f(int); }
 template <class T> T twice(T x) { return x + x; }
@@ -255,4 +255,10 @@ struct Q { template <class T> int f(T *); template <class T> long f(T); template
 #elif N == 94
 template <class X> struct Q { template <class T> int f(T *) const; template <class T> int f(T) const; template <class T> static int f(T); };
 // CHECK: 94: static and non-static member functions with the same parameter types cannot be overloaded
+#elif N == 95
+enum Q { q = -1, r = ~0ul };
+// CHECK: 95: no integral type can represent all the enumerator values
+#elif N == 96
+enum Q { q = ~0ul, r };
+// CHECK: 96: no integral type can represent all the enumerator values
 #endif
