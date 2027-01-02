@@ -564,6 +564,11 @@ void Verifier::checkRegisterLifetimes() {
         forEachUnit(getClobberMask(*op) & occupied, [&](unsigned unit) {
           error("clobbers the live value in $" + regName(owners[unit]->type.assignedReg()));
         });
+      if (op->hasTrait(Trait::ReadsAfterClobbers))
+        for (const Operand *o : op->operands)
+          if (const unsigned reg = o->get()->type.assignedReg();
+              reg && o->c.kind == Constraint::RegClass && getClobberMask(*op).intersects(getUnits(reg)))
+            error("clobbers its operand in $" + regName(reg));
       for (const Operand *o : op->operands)
         add(o->get(), "in front of the operation");
     }

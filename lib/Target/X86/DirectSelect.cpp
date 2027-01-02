@@ -1192,19 +1192,19 @@ void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span
   if (call.assembly == ~0u)
     return fail("inline asm of LLVM");
   const InlineAsm &a = m.assembly[call.assembly];
-  const AsmRegisters registers = assignAsmRegisters(a);
-  if (!registers.error.empty())
-    return fail(("inline asm: " + registers.error).c_str());
   OwnedVec<AsmConstant> constants;
   if (!findAsmConstants(m, *f, a, args, constants))
     return fail("inline asm: operand that is not constant");
+  const AsmRegisters registers = assignAsmRegisters(a, constants);
+  if (!registers.error.empty())
+    return fail(("inline asm: " + registers.error).c_str());
   // The text may push.
   has_calls |= !a.text.empty();
   std::vector<RegLock> held;
   uint64_t others = registers.clobbered;
   for (size_t i = 0; i != a.operands.size(); ++i)
-    if (const InlineAsm::Operand &o = a.operands[i]; o.argument && o.kind != InlineAsm::Operand::Constant &&
-                                                     constants[i].symbol == ~0u && !constants[i].is_immediate) {
+    if (const InlineAsm::Operand &o = a.operands[i];
+        o.argument && o.kind != InlineAsm::Operand::Constant && constants[i].needsRegister()) {
       const OpId v = args[o.argument];
       const Reg r = registers.regs[i];
       // Vectors are in memory.

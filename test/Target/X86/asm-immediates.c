@@ -10,20 +10,19 @@ INLINE void plain(int v, int *p) { asm volatile("addl %1, %0" : "+m"(*p) : "r"(v
 INLINE int in_out(int v, int *p) { asm volatile("addl %0, %1" : "+r"(v), "+m"(*p)); return v; }
 
 // CHECK-LABEL: <constants>:
-// CHECK:       addq $0x5, (
-// CHECK:       addq $-0x1, (
 // CHECK:       movabsq $0x10000000000, [[R:%r..]]
-// CHECK-NEXT:  addq [[R]], (
-// CHECK:       andb $0x7f, (
-// CHECK:       orb $-0x38, (
-// CHECK:       shll $0x1f, (
-// CHECK:       movl $0x20, %ecx
-// CHECK-NEXT:  shll %cl, (
-// CHECK:       movl $0x9, [[E:%e..]]
-// CHECK:       addl [[E]], (
-// CHECK:       movl $0x8, [[O:%e..]]
-// CHECK:       addl [[O]], (
-// CHECK:       retq
+// CHECK-NEXT:  addq $0x5, (%rdi)
+// CHECK-NEXT:  addq $-0x1, (%rdi)
+// CHECK-NEXT:  addq [[R]], (%rdi)
+// CHECK-NEXT:  andb $0x7f, (%rsi)
+// CHECK-NEXT:  orb $-0x38, (%rsi)
+// CHECK-NEXT:  shll $0x1f, (%rdx)
+// CHECK-NEXT:  movl $0x20, %ecx
+// CHECK-NEXT:  shll %cl, (%rdx)
+// CHECK-NEXT:  movl $0x9, [[E:%e..]]
+// CHECK-NEXT:  addl [[E]], (%rdx)
+// CHECK-NEXT:  movl $0x8, [[O:%e..]]
+// CHECK-NEXT:  addl [[O]], (%rdx)
 int constants(long *p, unsigned char *q, int *r) {
   add(5, p), add(-1, p), add(1l << 40, p);
   and(~128, q), or(200, q);

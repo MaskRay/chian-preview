@@ -237,6 +237,7 @@ Allocator::resolveOperands(RegAllocState &s, Operation &op, unsigned num_constra
   // result, by origin: another operand that reads the same value reads that
   // register before the operation writes it.
   DenseMap<Value *, Value *> handed_over;
+  const RegUnits overwritten = op.hasTrait(Trait::ReadsAfterClobbers) ? getClobberMask(op) : RegUnits();
   for (unsigned index = 0; index != num_constraints; ++index) {
     Operand &o = *operands[index];
     const Constraint &c = o.c;
@@ -271,13 +272,13 @@ Allocator::resolveOperands(RegAllocState &s, Operation &op, unsigned num_constra
     unsigned reg_class = c.reg_class;
     if (!current_reg) {
       Value *original = origin(operand_value);
-      unsigned reload_reg = takeRegister(s, reloadClass(original, reg_class), op, pinned);
+      unsigned reload_reg = takeRegister(s, reloadClass(original, reg_class), op, pinned, overwritten);
       current_value = restoreValue(s, original, op, reload_reg);
       o.set(current_value);
       current_reg = reload_reg;
-    } else if (!contains(reg_class, current_reg)) {
+    } else if (!contains(reg_class, current_reg) || clobbered(overwritten, current_reg)) {
       std::tie(current_value, current_reg) =
-          copyIntoClass(s, op, operands, o, current_value, current_reg, reg_class, pinned, dying);
+          copyIntoClass(s, op, operands, o, current_value, current_reg, reg_class, pinned, dying, overwritten);
     }
 
     if (c.tied_to < 0) {

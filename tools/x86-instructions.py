@@ -219,7 +219,7 @@ def ownOperation(name):
         b.prop('Immediate', 'Int', 1)
         b.write('WriteState')
         b.fields.append(('Clobbers', '0'))
-        return b, ['Clobbers', 'Call', 'SideEffects', 'MayLoad', 'MayStore'], 'None'
+        return b, ['Clobbers', 'Call', 'ReadsAfterClobbers', 'SideEffects', 'MayLoad', 'MayStore'], 'None'
     if name == 'UNREACHABLE':
         b.read('ReadState')
         b.write('WriteState')

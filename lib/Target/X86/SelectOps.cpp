@@ -2049,25 +2049,40 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
         }
       return;
     }
-    const AsmRegisters registers = assignAsmRegisters(a);
-    if (!registers.error.empty())
-      return fail("inline asm: registers");
     out->has_calls |= !a.text.empty();
     const uint64_t first_constant = out->asm_constants.size();
     if (!findAsmConstants(m, *f, a, args, out->asm_constants))
       return fail("inline asm: operand that is not constant");
-    const MMem block = (*f)[args[0]].opc == Opcode::ConstNull
-                           ? MMem{.is_volatile = true}
-                           : address(args[0], a.blockSize(), m.no_sse ? 3 : 4, /*is_volatile=*/true);
+    const bool has_block = (*f)[args[0]].opc != Opcode::ConstNull;
+    MMem block =
+        has_block ? address(args[0], a.blockSize(), m.no_sse ? 3 : 4, /*is_volatile=*/true) : MMem{.is_volatile = true};
+    const std::span<AsmConstant> constants(out->asm_constants.begin() + first_constant, a.operands.size());
+    AsmRegisters registers = assignAsmRegisters(a, constants);
+    if (!has_block)
+      for (size_t i = 0; i != a.operands.size(); ++i)
+        if (const InlineAsm::Operand &o = a.operands[i];
+            o.kind == InlineAsm::Operand::Memory && o.argument && constants[i].needsRegister()) {
+          const MMem at = address(args[o.argument], 0, 0, /*is_volatile=*/true);
+          // The base and the index cannot be in a register that the assembly overwrites, and the values of the other
+          // operands can be in registers of their own.
+          constexpr uint64_t general = 0xffff & ~(uint64_t(1) << RSP | uint64_t(1) << RBP);
+          const size_t num_left = std::popcount(general & ~registers.clobbered);
+          if ((at.base_kind == MMem::Reg || at.base_kind == MMem::Frame) && at.segment == Segment::None &&
+              at.reloc == Reloc::None && num_left >= a.operands.size() + 3) {
+            block = at, constants[i].is_address = true;
+            registers = assignAsmRegisters(a, constants);
+          }
+          break;
+        }
+    if (!registers.error.empty())
+      return fail("inline asm: registers");
     OwnedVec<MOperand> operands;
     operands.push(mem(block)), operands.push(imm(call.assembly | first_constant << 32));
     // The code of an argument can use the registers, so that the copies are behind all of it.
     OwnedVec<MReg> values;
     for (size_t i = 0; i != a.operands.size(); ++i) {
       const InlineAsm::Operand &o = a.operands[i];
-      const bool is_constant = o.kind == InlineAsm::Operand::Constant ||
-                               out->asm_constants[first_constant + i].symbol != ~0u ||
-                               out->asm_constants[first_constant + i].is_immediate;
+      const bool is_constant = o.kind == InlineAsm::Operand::Constant || !constants[i].needsRegister();
       values.push(o.argument && !is_constant ? reg(args[o.argument]) : no_mreg);
     }
     for (size_t i = 0; i != a.operands.size(); ++i)

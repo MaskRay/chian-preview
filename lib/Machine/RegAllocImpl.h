@@ -316,7 +316,8 @@ struct Allocator {
   unsigned reloadClass(Value *original, unsigned reg_class);
   std::pair<Value *, unsigned> copyIntoClass(RegAllocState &s, Operation &op, ArrayRef<Operand *> operands, Operand &o,
                                              Value *v, unsigned reg, unsigned reg_class, SortedValueSet &pinned,
-                                             SmallVector<std::pair<Value *, unsigned>, 4> &dying);
+                                             SmallVector<std::pair<Value *, unsigned>, 4> &dying,
+                                             const RegUnits &avoid_units = RegUnits());
   void freeRegister(RegAllocState &s, Value *v, unsigned reg);
   void markLastUses(Block &b);
   // The register of a loop header argument that the block being allocated

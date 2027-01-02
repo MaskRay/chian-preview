@@ -60,7 +60,8 @@ RegUnits X86MIRBuilder::clobbersOf(const MInst &i) {
   if (i.opc != MOpcode::INLINE_ASM)
     return traits.caller_saved;
   RegUnits units = getUnits(X86::EFLAGS);
-  const uint64_t regs = assignAsmRegisters(in.module->assembly[uint32_t(in.operandsOf(i)[1].imm)]).clobbered;
+  const uint64_t n = in.operandsOf(i)[1].imm;
+  const uint64_t regs = assignAsmRegisters(in.module->assembly[uint32_t(n)], asmConstantsOf(in, n)).clobbered;
   for (uint64_t r = regs; r; r &= r - 1)
     units |= getUnits(physReg(std::countr_zero(r)));
   return units;

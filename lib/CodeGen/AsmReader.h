@@ -177,5 +177,7 @@ struct AsmRegisterInfo {
   // Those that Operand::HighByte may have.
   uint64_t with_high_byte;
 };
-AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info);
+// `constants`: those of findAsmConstants(). The operands that need a register have one without them.
+AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info,
+                                std::span<const AsmConstant> constants = {});
 } // namespace lamvil

@@ -1519,5 +1519,5 @@ constexpr OperationName operations[] = {
     {"CALL64r_INVOKE", MOpcode::CALL64r_INVOKE, Trait::Terminator | Trait::Clobbers | Trait::Call | Trait::MayLoad | Trait::MayStore, ControlFlow::Invoke, {specs + 663, 3}, {fields + 9, 1}, MOpcode::NONE, {}},
     {"CALL64m_INVOKE", MOpcode::CALL64m_INVOKE, Trait::Terminator | Trait::Clobbers | Trait::Call | Trait::MayLoad | Trait::MayStore, ControlFlow::Invoke, {specs + 281, 3}, {fields + 10, 2}, MOpcode::NONE, {}},
     {"SETCC32r", MOpcode::SETCC32r, 0, ControlFlow::None, {specs + 759, 4}, {fields + 5, 1}, MOpcode::NONE, {}},
-    {"INLINE_ASM", MOpcode::INLINE_ASM, Trait::Clobbers | Trait::Call | Trait::SideEffects | Trait::MayLoad | Trait::MayStore, ControlFlow::None, {specs + 763, 4}, {fields + 13, 3}, MOpcode::NONE, {}},
+    {"INLINE_ASM", MOpcode::INLINE_ASM, Trait::Clobbers | Trait::Call | Trait::ReadsAfterClobbers | Trait::SideEffects | Trait::MayLoad | Trait::MayStore, ControlFlow::None, {specs + 763, 4}, {fields + 13, 3}, MOpcode::NONE, {}},
     {"UNREACHABLE", MOpcode::UNREACHABLE, Trait::Terminator | Trait::NoCode | Trait::SideEffects | Trait::MayLoad, ControlFlow::NoReturn, {specs + 670, 2}, {}, MOpcode::NONE, {}},

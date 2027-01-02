@@ -350,6 +350,8 @@ enum : unsigned {
   MayStore = 1 << 11,
   // Takes longer to repeat than its result does to reload.
   SlowerThanReload = 1 << 12,
+  // Reads the operands of a register class also after it has overwritten the registers of its `clobbers`.
+  ReadsAfterClobbers = 1 << 13,
 };
 } // namespace Trait
 

@@ -86,13 +86,16 @@ struct AsmSymbolChange {
   std::string text{};
 };
 
-// The value of an InlineAsm::Operand::Constant.
+// What an operand of inline assembly is instead of a register.
 struct AsmConstant {
   // ~0: a number.
   uint32_t symbol = ~0u;
   int64_t value = 0;
   // An operand for a register is `value` instead.
   bool is_immediate = false;
+  // An InlineAsm::Operand::Memory has the address that the instruction has in place of the block.
+  bool is_address = false;
+  bool needsRegister() const { return symbol == ~0u && !is_immediate && !is_address; }
 };
 
 // What assembly yields besides code. Fixups refer to it by numbers from first_asm_label on.

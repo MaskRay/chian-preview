@@ -868,7 +868,8 @@ bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, st
   return true;
 }
 
-AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info) {
+AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info,
+                                std::span<const AsmConstant> constants) {
   using Operand = InlineAsm::Operand;
   AsmRegisters result;
   result.regs.assign(a.operands.size(), NoReg);
@@ -896,6 +897,8 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a, const AsmRegisterInfo &info)
       return refuse("register '" + name + "'");
   // Each operand has a register of its own, so that an early clobber needs nothing.
   auto assign = [&](size_t i) {
+    if (!constants.empty() && !constants[i].needsRegister())
+      return;
     const Operand::KindTy kind = a.operands[i].kind;
     for (unsigned j = 0; j != (kind == Operand::Vector ? info.num_vectors : info.general.size()); ++j) {
       const Reg r = kind == Operand::Vector ? first_fp_reg + j : info.general[j];

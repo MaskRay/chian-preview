@@ -150,8 +150,9 @@ unsigned Allocator::reloadClass(Value *original, unsigned reg_class) {
 std::pair<Value *, unsigned> Allocator::copyIntoClass(RegAllocState &s, Operation &op, ArrayRef<Operand *> operands,
                                                       Operand &o, Value *v, unsigned reg, unsigned reg_class,
                                                       SortedValueSet &pinned,
-                                                      SmallVector<std::pair<Value *, unsigned>, 4> &dying) {
-  unsigned target_reg = takeRegister(s, reg_class, op, pinned);
+                                                      SmallVector<std::pair<Value *, unsigned>, 4> &dying,
+                                                      const RegUnits &avoid_units) {
+  unsigned target_reg = takeRegister(s, reg_class, op, pinned, avoid_units);
   Value *copy = copyValue(s, v, op, reg_class);
   if (o.last_use) {
     // By origin: an operand in no register yet may name the value as it was

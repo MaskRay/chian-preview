@@ -496,8 +496,8 @@ static std::optional<bool> holds(unsigned condition, int64_t x, int64_t y) {
 bool X86Emitter::foldAsmGoto(const Operation &op, const Operation &compare) {
   if (op.name->opcode != MOpcode::INLINE_ASM)
     return false;
-  const InlineAsm &a =
-      in.module->assembly[uint32_t(op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer)];
+  const uint64_t n = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
+  const InlineAsm &a = in.module->assembly[uint32_t(n)];
   const bool is_test = compare.name->opcode == MOpcode::TEST32rr;
   if (!a.num_labels || (!is_test && compare.name->opcode != MOpcode::CMP32ri))
     return false;
@@ -507,7 +507,8 @@ bool X86Emitter::foldAsmGoto(const Operation &op, const Operation &compare) {
       return false;
   const Value &number = *compare.operands[0]->get();
   if (number.getDefiningOperation() != &op || number.getNumUses() != 1u + is_test ||
-      (is_test && compare.operands[1]->get() != &number) || regOf(number) != assignAsmRegisters(a).regs.back())
+      (is_test && compare.operands[1]->get() != &number) ||
+      regOf(number) != assignAsmRegisters(a, asmConstantsOf(in, n)).regs.back())
     return false;
   const Property *const other =
       is_test ? nullptr : &compare.props[compare.name->findSpec(OperandSpec::Immediate)->field];
@@ -630,8 +631,7 @@ void X86Emitter::emitAssembly(const Operation &op, bool leaves_labels) {
   const Mem block = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
   const uint64_t n = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
   const InlineAsm &a = in.module->assembly[uint32_t(n)];
-  const std::span<const AsmConstant> constants(in.asm_constants.begin(), in.asm_constants.size());
-  if (std::string error = encodeInlineAsm(*in.module, e, a, block, constants.subspan(n >> 32), leaves_labels);
+  if (std::string error = encodeInlineAsm(*in.module, e, a, block, asmConstantsOf(in, n), leaves_labels);
       !error.empty())
     failure = "inline asm: " + error;
 }

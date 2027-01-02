@@ -108,6 +108,13 @@ static std::string nameOf(const AsmArgument &a) {
   return a.size == 2 ? name : (a.size == 4 ? "e" : "r") + name;
 }
 
+// Of an address without a symbol: 8(%rax,%rcx,4). `has_offset`: also write an offset of 0, as 4+%0 needs one.
+static std::string textOf(const Mem &mem, bool has_offset) {
+  auto name = [](Reg r) { return r == NoReg ? "" : "%" + nameOf({.size = 8, .reg = r}); };
+  return (mem.disp || has_offset ? std::to_string(mem.disp) : "") + "(" + name(mem.base) +
+         (mem.index == NoReg ? "" : "," + name(mem.index) + "," + std::to_string(mem.scale)) + ")";
+}
+
 std::string expandOperands(std::string_view text, std::span<const AsmArgument> operands, std::string &error) {
   using enum AsmArgument::KindTy;
   std::string s;
@@ -144,7 +151,7 @@ std::string expandOperands(std::string_view text, std::span<const AsmArgument> o
     } else if (a.kind == Memory) {
       is_valid = !modifier;
       s += a.symbol == ~0u
-               ? "(%" + nameOf({.size = 8, .reg = a.mem.base}) + ")"
+               ? textOf(a.mem, s.ends_with('+'))
                : '\1' + std::to_string(a.symbol) + '\1' + (a.value ? "+" + std::to_string(a.value) : "") + "(%rip)";
     } else if (a.kind == Immediate) {
       const bool has_symbol = a.symbol != ~0u;

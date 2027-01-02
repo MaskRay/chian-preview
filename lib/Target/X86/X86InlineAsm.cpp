@@ -5,7 +5,7 @@
 namespace lamvil {
 using Operand = InlineAsm::Operand;
 
-AsmRegisters assignAsmRegisters(const InlineAsm &a) {
+AsmRegisters assignAsmRegisters(const InlineAsm &a, std::span<const AsmConstant> constants) {
   static constexpr Reg order[] = {RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, RBX, R12, R13, R14, R15};
   static constexpr AsmRegisterInfo info = {
       .named =
@@ -17,12 +17,17 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a) {
       .num_vectors = 16,
       .with_high_byte = 1 << RAX | 1 << RCX | 1 << RDX | 1 << RBX,
   };
-  return assignAsmRegisters(a, info);
+  return assignAsmRegisters(a, info, constants);
+}
+
+std::span<const AsmConstant> asmConstantsOf(const MFunction &in, uint64_t immediate) {
+  return std::span(in.asm_constants.begin(), in.asm_constants.size())
+      .subspan(immediate >> 32, in.module->assembly[uint32_t(immediate)].operands.size());
 }
 
 std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm &a, const Mem &block,
                             std::span<const AsmConstant> constants, bool leaves_labels) {
-  const AsmRegisters registers = assignAsmRegisters(a);
+  const AsmRegisters registers = assignAsmRegisters(a, constants);
   if (!registers.error.empty())
     return registers.error;
   auto memory = [&](size_t i) {
@@ -47,7 +52,13 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
       argument.kind = AsmArgument::Register, argument.reg = RSP;
     } else if (o.kind == Operand::Memory) {
       argument.kind = AsmArgument::Memory, argument.mem = {.base = r};
-      if (!o.argument) {
+      if (constants[i].is_address) {
+        // The text can have written a register of the results or of `clobbers` before it reads the address.
+        for (const Reg part : {block.base, block.index})
+          if (part != NoReg && part != RSP && registers.clobbered >> part & 1)
+            return "register of an address";
+        argument.mem = block;
+      } else if (!o.argument) {
         e.inst(x86::MOVrm, 8, r, memory(i));
       } else {
         argument.symbol = constants[i].symbol, argument.value = constants[i].value;
