@@ -436,10 +436,16 @@ NodeId Operators::nameVariable(const Cx &cx, const Variable &cv, SourceLoc loc) 
     v.is_noted = true, u.unchecked.push(&v);
   if (!v.is_constexpr && !cx.is_unevaluated && !cx.is_discarded && !cx.errors->isQuiet())
     u.emission.noteName(v);
-  const NodeId e = u.nodes.reference(cx, &v, loc);
+  NodeId e = u.nodes.reference(cx, &v, loc);
   if (is_named_constant)
     cx.state->named_constants.push_back(e);
-  return v.type->isReference() ? u.init.referTo(cx, u.nodes.add(cx, NodeKind::Load, v.type, loc, e), loc) : e;
+  if (v.type->isReference())
+    e = u.init.referTo(cx, u.nodes.add(cx, NodeKind::Load, v.type, loc, e), loc);
+  // [expr.prim.id.unqual]/4: in an unevaluated operand, the name has the type of the member that it would capture.
+  if (cx.is_unevaluated && is_of_function && v.function && v.function != cx.function() &&
+      (cx.state->lambda || isInLambda(cx)))
+    cx.node(e).type = typeInContext(v, cx);
+  return e;
 }
 
 //===----------------------------------------------------------------------===//

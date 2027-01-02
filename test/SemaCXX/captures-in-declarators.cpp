@@ -53,3 +53,39 @@ void of_functions() {
   auto c = [=] { return [=] { return &x; }; };
   static_assert(is_same<int (&)(), decltype(a())> && is_same<int (&)(), decltype(b())> && is_same<int (*)(), decltype(c()())>);
 }
+
+// [expr.prim.id.unqual]/4: a captured name has the type of the member in each part of an unevaluated operand, also if
+// nothing has captured it yet. For clang and GCC that is so only if the operand of decltype is the name itself.
+#ifdef __lamvil__
+struct Range {
+  int *begin();
+  const int *begin() const;
+};
+template <class T> void ofTemplate(T t, T &ref) {
+  [=](auto x) {
+    static_assert(__is_same(decltype(x ? t : ref), const T &));
+    static_assert(__is_same(decltype(t), T));
+    static_assert(!requires { t = x; });
+  }(1);
+}
+void namesInOperands(bool b) {
+  int i = 0, j = 1, &ref = i, a[2];
+  static int s;
+  const int k = 2;
+  Range r;
+  [=] {
+    static_assert(__is_same(decltype((b ? i : j)), const int &));
+    static_assert(__is_same(decltype(&i), const int *) && __is_same(decltype(&ref), const int *));
+    static_assert(__is_same(decltype((a[0])), const int &) && __is_same(decltype(&k), const int *));
+    static_assert(__is_same(decltype(&s), int *));
+    // The names alone have the types of the declarations.
+    static_assert(__is_same(decltype(i), int) && __is_same(decltype(ref), int &) && __is_same(decltype(a), int[2]));
+    for (decltype(r.begin()) p = r.begin(); p;)
+      p = nullptr;
+    [&] { static_assert(__is_same(decltype(r.begin()), const int *)); }();
+  }();
+  [=]() mutable { static_assert(__is_same(decltype(&i), int *)); }();
+  [&, j] { static_assert(__is_same(decltype(&i), int *) && __is_same(decltype(&j), const int *)); }();
+  ofTemplate(1, i);
+}
+#endif

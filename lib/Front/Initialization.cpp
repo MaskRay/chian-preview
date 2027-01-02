@@ -2388,7 +2388,7 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
             return element ? element : c.variable->type;
           }
     if (n.is(NodeKind::DeclRef) || n.is(NodeKind::Member))
-      return n.is(NodeKind::Member) && !(n.flags & Node::Binding) ? n.decl->type : n.type;
+      return n.decl->kind != DeclKind::Function && !(n.flags & Node::Binding) ? n.decl->type : n.type;
     // The object of a reference.
     if (n.is(NodeKind::Deref) && cx.node(n.a).is(NodeKind::Load) && cx.typeOf(n.a)->isReference() &&
         (cx.node(cx.node(n.a).a).is(NodeKind::DeclRef) || cx.node(cx.node(n.a).a).is(NodeKind::Member))) {
@@ -2413,8 +2413,6 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
       const bool is_in_lambda = cx.state->lambda || u.operators.isInLambda(cx);
       if (const QualType type = is_automatic && !is_in_lambda ? u.operators.typeInSignature(v, cx) : QualType())
         return u.types.referenceTo(type, false);
-      if (is_automatic && is_in_lambda && v.function != cx.function())
-        return u.types.referenceTo(u.operators.typeInContext(v, cx), false);
     }
   }
   if (n.isXValue())
