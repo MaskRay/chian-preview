@@ -66,6 +66,8 @@ public:
                                     const std::function<QualType(Symbol &)> &deduced);
 };
 
+static QualType withoutReference(QualType t) { return t && t->isReference() ? t.element() : t; }
+
 static std::string textOf(const Unit &u, uint32_t base, const Extent &extent) {
   std::string s;
   for (uint32_t i = extent.first; i <= extent.last; ++i) {
@@ -376,20 +378,31 @@ void Parser::complete(Candidates &found, bool is_member) {
   completeCall();
 }
 
+const ClassTree *Parser::likelyClassOf(const Constructed &c) {
+  if (!c.known)
+    return References(u).likelyClassOf(*c.type);
+  const ClassTree *const tree = c.known->isRecord() ? as<Class>(*c.known->record).tree : nullptr;
+  return tree ? tree->definition : nullptr;
+}
+
 // S{.
-void Parser::completeDesignator(const TypeTree &type) {
+void Parser::completeDesignator(const Constructed &whole) {
   Candidates found;
   found.only_fields = true;
-  if (const ClassTree *const c = References(u).likelyClassOf(type); c && c->inner)
+  if (const ClassTree *const c = likelyClassOf(whole); c && c->inner)
     found.add(*c->inner);
   complete(found, /*is_member=*/true);
 }
 
 // Of an array or aggregate: the type of what element `i` of a list in braces initializes, or null.
-Parser::Constructed Parser::elementOf(Constructed whole, size_t i) {
-  if (whole.type->kind == TypeTreeKind::Array)
+Parser::Constructed Parser::elementOf(const Constructed &whole, size_t i) {
+  if (whole.known)
+    if (const QualType element =
+            whole.known->isArray() ? whole.known.element() : u.init.initializerListElement(whole.known))
+      return Constructed(element);
+  if (whole.type && whole.type->kind == TypeTreeKind::Array)
     return {whole.type->element, whole.base};
-  const ClassTree *const c = References(u).likelyClassOf(*whole.type);
+  const ClassTree *const c = likelyClassOf(whole);
   if (!c)
     return {};
   if (i < c->bases.size())
@@ -399,6 +412,44 @@ Parser::Constructed Parser::elementOf(Constructed whole, size_t i) {
     if (isElement(*member) && !i--)
       return {as<ValueTree>(member)->type, member->base};
   return {};
+}
+
+// By what the source says. Empty if it does not say what is called.
+std::vector<const FunctionTree *> Parser::likelyFunctionsOf(const OpenCall &call) {
+  References guess(u);
+  return call.callee             ? guess.likelyFunctionsOf(*call.callee)
+         : call.constructed.type ? guess.likelyConstructorsOf(*call.constructed.type)
+                                 : std::vector<const FunctionTree *>();
+}
+
+// f(a, {b}), S{a, {b}}: the class that argument `i` initializes, by the first function that has one.
+Parser::Constructed Parser::parameterOf(const OpenCall &call, size_t i) {
+  if (!call.callee && !call.constructed)
+    return {};
+  for (const hir::Signature &s : signaturesOf(call))
+    if (const Function *const f = s.function) {
+      const bool is_list = call.is_list && u.init.takesInitializerList(*f);
+      if (!is_list && i >= f->type->params.size())
+        continue;
+      QualType type = withoutReference(f->type->params[is_list ? 0 : i]);
+      type = is_list ? u.init.initializerListElement(type) : type;
+      // Not S(const S &).
+      if (type && type->isRecord() && !(f->function_kind == FunctionKind::Constructor && type->record == f->parent))
+        return Constructed(type);
+    }
+  if (call.is_list)
+    return elementOf(call.constructed, i);
+  for (const FunctionTree *f : likelyFunctionsOf(call))
+    if (i < f->params.size() && References(u).likelyClassOf(*f->params[i]->type))
+      return {f->params[i]->type, f->base};
+  return {};
+}
+
+// left = {a}
+Parser::Constructed Parser::assignedType(ExprTree &left) {
+  TypeTree *const type = typeTree(TypeTreeKind::Decltype, t);
+  type->value = &left, type->mask = left.mask | (function ? UsesFrame : 0);
+  return {type, base};
 }
 
 // A() : name(x): the type of the member or base.
@@ -420,10 +471,11 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   Scratch scratch;
   Cx outline;
   outline.state = &scratch.state, outline.errors = &errors,
-  outline.base = &tokens[call.callee ? base : call.constructed.base];
+  outline.base = &tokens[call.constructed.type ? call.constructed.base : base];
   outline.ignores_access = true;
-  if ((call.callee ? call.callee->mask : call.constructed.type->mask) & ~UsesFrame ||
-      (function && !u.decls.enterOutline(outline, *function)))
+  const TypeTree *const written = call.constructed.type;
+  const DepthMask mask = call.callee ? call.callee->mask : written ? written->mask : 0;
+  if (mask & ~UsesFrame || (function && !u.decls.enterOutline(outline, *function)))
     return signatures;
   const UnevaluatedOperand operand(u.operators, outline);
   const Cx &cx = operand.cx;
@@ -459,7 +511,7 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
         u.lookup.findMembers(cx, as<Class>(*type->record), u.lookup.special("operator()"), members, loc);
       u.overloading.collectOverloads(members, found);
     }
-  } else if (const QualType whole = u.type_trees.of(cx, *call.constructed.type);
+  } else if (const QualType whole = withoutReference(written ? u.type_trees.of(cx, *written) : call.constructed.known);
              whole && whole->isRecord() && u.nodes.requireComplete(cx, whole, loc)) {
     const Class &c = as<Class>(*whole->record);
     if (call.is_list && c.is_aggregate && c.tree)
@@ -499,9 +551,7 @@ void Parser::completeCall() {
       return;
   std::vector<hir::Signature> signatures = signaturesOf(*call);
   if (signatures.empty()) {
-    References guess(u);
-    const auto functions =
-        call->callee ? guess.likelyFunctionsOf(*call->callee) : guess.likelyConstructorsOf(*call->constructed.type);
+    const auto functions = likelyFunctionsOf(*call);
     for (const FunctionTree *f : functions) {
       const Scope *in = f->scope;
       // A constructor template is in the scope of its parameters.
@@ -510,8 +560,7 @@ void Parser::completeCall() {
       const Identifier *const id = call->callee ? f->name : as<ClassTree>(in->owner)->name;
       signatures.push_back(describe(u, nullptr, f, {}, id ? std::string(id->name) : ""));
     }
-    if (const ClassTree *const c = call->is_list ? guess.likelyClassOf(*call->constructed.type) : nullptr;
-        c && functions.empty())
+    if (const ClassTree *const c = call->is_list ? likelyClassOf(call->constructed) : nullptr; c && functions.empty())
       signatures.push_back(describe(u, *c));
   }
   const size_t num_args = call->args.size();
@@ -538,8 +587,7 @@ QualType Parser::knownTypeOf(ExprTree &e) {
   type.kind = TypeTreeKind::Decltype, type.value = &e, type.extent = e.extent;
   // f() can be a call of a member function, which needs the class of *this.
   type.mask = e.mask | (function ? UsesFrame : 0);
-  const QualType known = knownType(type);
-  return known && known->isReference() ? known.element() : known;
+  return withoutReference(knownType(type));
 }
 
 // E. or E->

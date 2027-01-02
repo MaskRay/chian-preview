@@ -291,10 +291,16 @@ private:
     // At its end. After an error in it the parser is behind it then; false if it was the last one to look for.
     bool goOn() { return (!p.is_failed && !p.u.loud.has_failed) || recover(); }
   };
-  // The type of an object that is being initialized, or null, and DeclTree::base of the declaration that has the tree.
+  // The type of an object that is being initialized: as it is written, with DeclTree::base of the declaration that has
+  // the tree, or what the analysis knows. Empty if there is none.
   struct Constructed {
     const TypeTree *type;
     uint32_t base;
+    QualType known;
+    Constructed() : type(nullptr), base(0) {}
+    Constructed(const TypeTree *type, uint32_t base) : type(type), base(base) {}
+    explicit Constructed(QualType known) : type(nullptr), base(0), known(known) {}
+    explicit operator bool() const { return type || known; }
   };
   // The arguments that are being read, if there is a cursor.
   struct OpenCall {
@@ -332,8 +338,12 @@ private:
   void completeMember(const ExprTree &object, bool is_arrow);
   void completeName(const ScopeRef *r);
   void completeCall();
-  void completeDesignator(const TypeTree &type);
-  Constructed elementOf(Constructed whole, size_t i);
+  const ClassTree *likelyClassOf(const Constructed &c);
+  void completeDesignator(const Constructed &whole);
+  Constructed elementOf(const Constructed &whole, size_t i);
+  Constructed parameterOf(const OpenCall &call, size_t i);
+  Constructed assignedType(ExprTree &left);
+  std::vector<const FunctionTree *> likelyFunctionsOf(const OpenCall &call);
   Constructed initializedType(NameTree &name, const Token *first, const FunctionTree &constructor);
   std::vector<hir::Signature> signaturesOf(const OpenCall &call);
   void initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init, InitStyle &style);
@@ -392,6 +402,7 @@ private:
   bool isBehindFunction();
   const Token *after(const Token *open) const;
   bool atWord(std::string_view word) const { return at(Tok::Identifier) && t->ident->name == word; }
+  bool hasCursorInList() const { return u.cursor && at(Tok::LBrace) && u.hasCursor(t, after(t)); }
   bool atBracedList() const { return at(Tok::LBrace) && lang.isCXX(); }
   bool expectGreater();
   uint32_t rel(const Token *p) const { return uint32_t(p - tokens.begin()) - base; }

@@ -333,6 +333,29 @@ void handle(Handle h) {
 // HANDLE: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
   h->size = 0;
 }
+// Lists in braces as an argument, also in another one, and behind "=".
+void takes_list(int i, const Pair &pair);
+template <class T> struct Stack {
+  Stack(std::initializer_list<T> list);
+  void push(const T &value);
+};
+void lists(Pair pair, Stack<Pair> stack) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):22 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=ARGUMENT_LIST --match-full-lines
+// ARGUMENT_LIST: OVERLOAD: Pair{Item first, <int second>}
+  takes_list(1, {{}, 2});
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):22 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=ARGUMENT_INNER --match-full-lines
+// ARGUMENT_INNER: OVERLOAD: Item{int weight, <int size>}
+  takes_list(1, {{1, 2}, 2});
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):15 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=ASSIGNED_LIST --match-full-lines
+// ASSIGNED_LIST: OVERLOAD: Pair{Item first, <int second>}
+  pair = {{}, 2};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):19 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=PUSHED --match-full-lines
+// PUSHED: OVERLOAD: Pair{Item first, <int second>}
+  stack.push({{}, 2});
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):16 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=LIST_ELEMENT --match-full-lines
+// LIST_ELEMENT: OVERLOAD: Pair{Item first, <int second>}
+  stack = {{{}, 2}, {{}, 3}};
+}
 // Deduced types of local variables.
 template <class T> void deduced_types(lib::List<Item> my_list, T t) {
   auto my_dependent = t;

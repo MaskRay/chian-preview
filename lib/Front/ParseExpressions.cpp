@@ -298,7 +298,7 @@ ExprTree *Parser::parseAssignment() {
     return left;
   const Token *const at = t;
   next();
-  ExprTree *right = parseClause();
+  ExprTree *right = parseClause(/*is_initializer=*/false, hasCursorInList() ? assignedType(*left) : Constructed());
   if (!right)
     return nullptr;
   ExprTree *e = exprTree(ExprKind::Binary, first, at, left, right);
@@ -330,11 +330,12 @@ ExprTree *Parser::parseClause(bool is_initializer, Constructed constructed) {
 bool Parser::parseList(SmallVectorImpl<ExprTree *> &out, Tok close, const ExprTree *callee, Constructed constructed) {
   const InBrackets brackets(*this);
   const OpenCall call{callee, constructed, out, t};
-  const Restore<const OpenCall *> inner(open_call, u.cursor && (callee || constructed.type) ? &call : open_call);
+  const Restore<const OpenCall *> inner(open_call, u.cursor && (callee || constructed) ? &call : open_call);
   while (!is_failed && !at(close)) {
     const Token *const first = t;
     Part part(*this);
-    ExprTree *e = parseClause();
+    ExprTree *e =
+        parseClause(/*is_initializer=*/false, hasCursorInList() ? parameterOf(call, out.size()) : Constructed());
     if (!e) {
       if (!part.skip(close))
         return false;
@@ -358,7 +359,7 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
   const InBrackets brackets(*this);
   SmallVector<ExprTree *> list;
   const OpenCall call{nullptr, constructed, list, t, true};
-  const Restore<const OpenCall *> inner(open_call, u.cursor && constructed.type ? &call : open_call);
+  const Restore<const OpenCall *> inner(open_call, u.cursor && constructed ? &call : open_call);
   while (!is_failed && !at(Tok::RBrace)) {
     const Token *const start = t;
     ExprTree *e = nullptr;
@@ -371,8 +372,8 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
         if (accept(Tok::Dot)) {
           if (!at(Tok::Identifier))
             return expected("the name of a field");
-          if (t == u.cursor && constructed.type && parts.empty())
-            completeDesignator(*constructed.type);
+          if (t == u.cursor && constructed && parts.empty())
+            completeDesignator(constructed);
           part->word = t->ident;
           next();
         } else {
@@ -409,9 +410,7 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
       }
       e = value;
     } else {
-      e = parseClause(/*is_initializer=*/true, u.cursor && constructed.type && at(Tok::LBrace)
-                                                   ? elementOf(constructed, list.size())
-                                                   : Constructed());
+      e = parseClause(/*is_initializer=*/true, hasCursorInList() ? parameterOf(call, list.size()) : Constructed());
     }
     if (!e)
       return nullptr;
