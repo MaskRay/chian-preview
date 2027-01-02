@@ -746,6 +746,14 @@ static uint8_t requiredFeatures(Builtin id) {
   case Builtin::__builtin_ia32_aesimc128:
   case Builtin::__builtin_ia32_aeskeygenassist128:
     return x86_aes;
+  case Builtin::__builtin_ia32_sha1msg1:
+  case Builtin::__builtin_ia32_sha1msg2:
+  case Builtin::__builtin_ia32_sha1nexte:
+  case Builtin::__builtin_ia32_sha1rnds4:
+  case Builtin::__builtin_ia32_sha256msg1:
+  case Builtin::__builtin_ia32_sha256msg2:
+  case Builtin::__builtin_ia32_sha256rnds2:
+    return x86_sha;
   case Builtin::__builtin_ia32_blendpd:
   case Builtin::__builtin_ia32_blendps:
   case Builtin::__builtin_ia32_blendvpd:
@@ -1283,6 +1291,20 @@ OpId FunctionLowering::builtin(const Node &n) {
     return vectorInstruction(Intrinsic::AESDEC, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_aesdeclast128:
     return vectorInstruction(Intrinsic::AESDECLAST, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_sha1nexte:
+    return vectorInstruction(Intrinsic::SHA1NEXTE, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_sha1msg1:
+    return vectorInstruction(Intrinsic::SHA1MSG1, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_sha1msg2:
+    return vectorInstruction(Intrinsic::SHA1MSG2, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_sha256msg1:
+    return vectorInstruction(Intrinsic::SHA256MSG1, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_sha256msg2:
+    return vectorInstruction(Intrinsic::SHA256MSG2, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_sha1rnds4:
+    return vectorInstruction(Intrinsic::SHA1RNDS4, {wholeVector(0), wholeVector(1), immediate(l.i8)});
+  case Builtin::__builtin_ia32_sha256rnds2:
+    return vectorInstruction(Intrinsic::SHA256RNDS2, {wholeVector(0), wholeVector(1), wholeVector(2)});
   case Builtin::__builtin_ia32_aesimc128:
     return vectorInstruction(Intrinsic::AESIMC, {wholeVector(0)});
   case Builtin::__builtin_ia32_aeskeygenassist128:

@@ -602,16 +602,9 @@ void Printer::printFunction(const Definition &d, const Func &f) {
   s += info.no_inline ? " noinline" : info.always_inline ? " alwaysinline" : "";
   s += info.has_unwind_table ? " uwtable" : "";
   std::string features;
-  auto name_features = [&](uint8_t bits, const char *names) {
-    if ((info.x86_features & bits) == bits)
-      features += std::string(features.empty() ? "" : ",") + names;
-  };
-  name_features(x86_sse3, "+sse3");
-  name_features(x86_ssse3, "+ssse3");
-  name_features(x86_sse41, "+sse4.1");
-  name_features(x86_crc32, "+crc32");
-  name_features(x86_pclmul, "+pclmul");
-  name_features(x86_aes, "+aes");
+  for (const X86Extension &e : x86_extensions)
+    if ((info.x86_features & e.bits) == e.bits)
+      features += (features.empty() ? "+" : ",+") + std::string(e.name);
   if (!features.empty())
     s += " \"target-features\"=\"" + features + "\"";
   s += info.no_cf_check ? " nocf_check" : "";

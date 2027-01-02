@@ -78,6 +78,16 @@ static bool isLinkerOption(std::string_view arg) {
                        "-fno-use-linker-plugin"});
 }
 
+// Returns the extension of x86-64 that `arg` turns on, or off with `is_off`, or null.
+static const X86Extension *x86Option(std::string_view arg, bool &is_off) {
+  if (!arg.starts_with("-m"))
+    return nullptr;
+  is_off = arg.starts_with("-mno-");
+  const std::string_view name = arg.substr(is_off ? 5 : 2);
+  // Without SSE4 is without SSE4.1; SSE4.2 is off anyway.
+  return findX86Extension(is_off && name == "sse4" ? "sse4.1" : name);
+}
+
 // Changes nothing that the front end does.
 static bool isIgnored(std::string_view arg) {
   // It implies -ffast-math.
@@ -268,19 +278,6 @@ static bool isIgnored(std::string_view arg) {
       "-mno-sse",
       "-msse2",
       "-mno-sse2",
-      "-msse3",
-      "-mno-sse3",
-      "-mssse3",
-      "-mno-ssse3",
-      "-msse4.1",
-      "-mno-sse4.1",
-      "-mno-sse4",
-      "-mcrc32",
-      "-mno-crc32",
-      "-mpclmul",
-      "-mno-pclmul",
-      "-maes",
-      "-mno-aes",
       "-mshstk",
       "-mno-shstk",
       "-fdirect-access-external-data",
@@ -306,7 +303,8 @@ static bool isIgnored(std::string_view arg) {
       "-nostdinc",
       "-nostdinc++",
   };
-  if (std::ranges::find(names, arg) != std::end(names))
+  bool is_off;
+  if (std::ranges::find(names, arg) != std::end(names) || x86Option(arg, is_off))
     return true;
   // -fNAME and -fno-NAME, which clang ignores, too, or which only permit something.
   static constexpr std::string_view flags =
@@ -323,7 +321,7 @@ static bool isIgnored(std::string_view arg) {
       "whole-program ";
   // -mno-NAME for extensions that the code of lamvil never needs.
   static constexpr std::string_view extensions = " adx avx avx2 avx512f bmi bmi2 f16c fma fma4 fsgsbase lzcnt "
-                                                 "movbe popcnt prfchw rdrnd rdseed sahf sha "
+                                                 "movbe popcnt prfchw rdrnd rdseed sahf "
                                                  "shstk sse4.2 sse4a tbm xop xsave ";
   auto is_in = [](std::string_view name, std::string_view list) {
     return name.find(' ') == name.npos && list.find(" " + std::string(name) + " ") != list.npos;
@@ -638,22 +636,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                                                       : 3;
       if (arg.ends_with("shstk"))
         predefine.shstk = arg == "-mshstk";
-      if (arg == "-msse3" || arg == "-mssse3" || arg == "-msse4.1" || arg == "-mcrc32" || arg == "-mpclmul" ||
-          arg == "-maes")
-        predefine.x86_features |= x86FeaturesOf(arg.substr(2));
-      // Without an extension, those that include it are gone, too.
-      if (arg == "-mno-sse3")
-        predefine.x86_features &= ~x86_ssse3;
-      if (arg == "-mno-ssse3")
-        predefine.x86_features &= ~(x86_ssse3 ^ x86_sse3);
-      if (arg == "-mno-sse4.1" || arg == "-mno-sse4")
-        predefine.x86_features &= ~(x86_sse41 ^ x86_ssse3);
-      if (arg == "-mno-crc32")
-        predefine.x86_features &= ~x86_crc32;
-      if (arg == "-mno-pclmul")
-        predefine.x86_features &= ~x86_pclmul;
-      if (arg == "-mno-aes")
-        predefine.x86_features &= ~x86_aes;
+      if (bool is_off; const X86Extension *e = x86Option(arg, is_off))
+        predefine.x86_features =
+            is_off ? withoutX86Feature(predefine.x86_features, e->bits) : predefine.x86_features | e->bits;
       if (arg.ends_with("direct-access-external-data") && !target.isMacOS())
         lowering.accesses_directly = arg == "-fdirect-access-external-data";
       if (arg.starts_with("-ffp-contract="))

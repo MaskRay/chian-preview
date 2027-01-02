@@ -3,8 +3,9 @@
 // RUN: clang -w %s -o %t.ref && %t.ref > %t.expected
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && %t.O0 | diff %t.expected -
 // RUN: lamvil -w -fno-clang -verify -O2 %s -o %t.O2 && %t.O2 | diff %t.expected -
-// RUN: lamvil -w -fno-clang -verify -O2 -msse4.1 -mcrc32 -mpclmul -maes %s -o %t.m && %t.m | diff %t.expected -
+// RUN: lamvil -w -fno-clang -verify -O2 -msse4.1 -mcrc32 -mpclmul -maes -msha %s -o %t.m && %t.m | diff %t.expected -
 #include <nmmintrin.h>
+#include <immintrin.h>
 #include <pmmintrin.h>
 #include <smmintrin.h>
 #include <stdio.h>
@@ -113,6 +114,12 @@ static __attribute__((target("aes"), noinline)) void rounds(__m128i a, const __m
   SHOW(_mm_aeskeygenassist_si128(a, 0xff));
 }
 
+static __attribute__((target("sha"), noinline)) void hashes(__m128i a, __m128i b, __m128i k, const __m128i *m) {
+  SHOW(_mm_sha1rnds4_epu32(a, b, 0)); SHOW(_mm_sha1rnds4_epu32(a, *m, 3)); SHOW(_mm_sha1nexte_epu32(a, b));
+  SHOW(_mm_sha1msg1_epu32(a, b)); SHOW(_mm_sha1msg2_epu32(a, *m)); SHOW(_mm_sha256rnds2_epu32(a, b, k));
+  SHOW(_mm_sha256rnds2_epu32(b, *m, a)); SHOW(_mm_sha256msg1_epu32(a, b)); SHOW(_mm_sha256msg2_epu32(a, *m));
+}
+
 // Values at the limits of saturation, then random ones.
 static unsigned long long next(void) {
   static const unsigned long long limits[] = {0x8000800080008000ull, 0x7fff7fff7fff7fffull, 0xffffffffffffffffull,
@@ -135,6 +142,8 @@ int main(void) {
     folded(&a, &b, f, d);
     products(a, &b);
     rounds(a, &b);
+    if (__builtin_cpu_supports("sha"))
+      hashes(a, b, _mm_set_epi64x(next(), next()), &b);
     selections(a, b, _mm_set_epi64x(next(), next()));
     selections(a, a, b);
     folded41(&a, &b);

@@ -377,6 +377,7 @@ static std::optional<Immediate> immediateOf(Builtin id) {
     return Immediate{2, 255};
   case Builtin::__builtin_ia32_shufpd:
   case Builtin::__builtin_ia32_blendpd:
+  case Builtin::__builtin_ia32_sha1rnds4:
     return Immediate{2, 3};
   case Builtin::__builtin_ia32_blendps:
   case Builtin::__builtin_ia32_roundss:
