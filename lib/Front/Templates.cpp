@@ -72,6 +72,11 @@ bool Templates::enter(const Cx &cx, const Tmpl &t, const Env *env, Cx &out) {
   // The names of a friend and of an inherited constructor have the access of the class that declares it.
   if ((!out.access_class || t.inherited) && t.env && t.env->kind == Env::OfClass)
     out.access_class = t.env->cls;
+  // A friend in a class that is no template has no environment: class A { using I = int; template <class T, I = 0>
+  // friend void f(T) {} };
+  const Scope *const around = t.tree && t.tree->params_scope ? t.tree->params_scope->parent : nullptr;
+  if (!out.access_class && !t.env && around && around->kind == Scope::Class)
+    out.access_class = u.lookup.classOfTree(out, *as<ClassTree>(around->owner));
   if (const auto *c = as<Class>(out.access_class)) {
     // Of a lambda in an expansion.
     out.pack_index = c->pack_index;
