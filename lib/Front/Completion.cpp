@@ -62,7 +62,7 @@ public:
             isWritten(*link.name) && e.shape != OutlineEntry::MemberDefinition)
           entries.push_back({link.name, nullptr, kindOf(e, link.name), level});
   }
-  // Those at the end of the file.
+  // Adds the macros that are defined at the end of the file.
   void addMacros(const IdentifierTable &identifiers) {
     identifiers.forEach([&](const Identifier &id) {
       if (id.macro)
@@ -463,13 +463,19 @@ Parser::Constructed Parser::assignedType(ExprTree &left) {
   return {type, base};
 }
 
+Parser::Constructed Parser::fieldOf(const ClassTree *c, const Identifier *name) {
+  const Symbol *const s = c && c->inner ? c->inner->find(name) : nullptr;
+  if (!s || !s->tree || s->tree->kind != DeclTreeKind::Field)
+    return {};
+  return {as<ValueTree>(s->tree)->type, s->tree->base};
+}
+
 // A() : name(x): the type of the member or base.
 Parser::Constructed Parser::initializedType(NameTree &name, const Token *first, const FunctionTree &constructor) {
   const ClassTree *const c = constructor.owner ? constructor.owner->definition : nullptr;
   // Not name.symbol, which can be a parameter.
-  const Symbol *const s = c && c->inner && !name.isQualified() ? c->inner->find(name.id) : nullptr;
-  if (s && s->tree && s->tree->kind == DeclTreeKind::Field)
-    return {as<ValueTree>(s->tree)->type, s->tree->base};
+  if (const Constructed field = name.isQualified() ? Constructed() : fieldOf(c, name.id))
+    return field;
   TypeTree *const type = typeTree(TypeTreeKind::Name, first);
   type->name = &name, type->mask = name.mask;
   return {type, base};
@@ -574,7 +580,15 @@ void Parser::completeCall() {
     if (const ClassTree *const c = call->is_list ? likelyClassOf(call->constructed) : nullptr; c && functions.empty())
       signatures.push_back(describe(u, *c));
   }
-  const size_t num_args = call->args.size();
+  size_t num_args = call->args.size();
+  if (const ClassTree *const c = call->field ? likelyClassOf(call->constructed) : nullptr) {
+    num_args = c->bases.size();
+    for (const DeclTree *member : c->members) {
+      if (member->name == call->field)
+        break;
+      num_args += isElement(*member);
+    }
+  }
   std::erase_if(signatures,
                 [&](const hir::Signature &s) { return num_args && num_args >= s.params.size() && !s.takes_more; });
   if (call->is_list)

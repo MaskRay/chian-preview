@@ -333,6 +333,16 @@ void handle(Handle h) {
 // HANDLE: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
   h->size = 0;
 }
+// Values behind a designator.
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):32 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=FIELD_LIST --match-full-lines
+// FIELD_LIST: OVERLOAD: Item{int weight, <int size>}
+Pair field_list = {.first = {1, 2}, .second = 3};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):32 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=FIELD --match-full-lines
+// FIELD: OVERLOAD: Pair{Item first, <int second>}
+Pair field_value = {.second = 3};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):33 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=ELEMENT_LIST --match-full-lines
+// ELEMENT_LIST: OVERLOAD: Item{int weight, <int size>}
+Item item_array[3] = {[1] = {1, 2}};
 // Lists in braces as an argument, also in another one, and behind "=".
 void takes_list(int i, const Pair &pair);
 template <class T> struct Stack {

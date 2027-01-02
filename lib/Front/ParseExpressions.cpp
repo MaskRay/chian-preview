@@ -358,7 +358,7 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
     return nullptr;
   const InBrackets brackets(*this);
   SmallVector<ExprTree *> list;
-  const OpenCall call{nullptr, constructed, list, t, true};
+  OpenCall call{nullptr, constructed, list, t, true};
   const Restore<const OpenCall *> inner(open_call, u.cursor && constructed ? &call : open_call);
   while (!is_failed && !at(Tok::RBrace)) {
     const Token *const start = t;
@@ -399,7 +399,14 @@ ExprTree *Parser::parseBracedList(Constructed constructed) {
       } else if (!at(Tok::LBrace) && !(is_index && parts.size() == 1)) {
         return fail(t, "expected '=' or another designator");
       }
-      ExprTree *value = parseClause(/*is_initializer=*/true);
+      // .a = {b}, [0] = {b}
+      const Identifier *const field = parts[0]->word;
+      call.field = field;
+      ExprTree *value =
+          parseClause(/*is_initializer=*/true, !hasCursorInList() || !constructed || parts.size() > 1 ? Constructed()
+                                               : field ? fieldOf(likelyClassOf(constructed), field)
+                                                       : elementOf(constructed, 0));
+      call.field = nullptr;
       if (!value)
         return nullptr;
       for (size_t i = parts.size(); i--;) {

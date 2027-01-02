@@ -311,6 +311,8 @@ private:
     const Token *begin;
     // {args}
     bool is_list = false;
+    // {.field = value}, while the value is read.
+    const Identifier *field = nullptr;
   };
   const OpenCall *open_call = nullptr;
   // Brackets: ">" is an operator in them.
@@ -343,6 +345,7 @@ private:
   Constructed elementOf(const Constructed &whole, size_t i);
   Constructed parameterOf(const OpenCall &call, size_t i);
   Constructed assignedType(ExprTree &left);
+  static Constructed fieldOf(const ClassTree *c, const Identifier *name);
   std::vector<const FunctionTree *> likelyFunctionsOf(const OpenCall &call);
   Constructed initializedType(NameTree &name, const Token *first, const FunctionTree &constructor);
   std::vector<hir::Signature> signaturesOf(const OpenCall &call);
