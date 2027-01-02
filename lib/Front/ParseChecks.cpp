@@ -1577,7 +1577,7 @@ bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &ho
   const bool is_linked = s.storage == Storage::Extern || s.storage == Storage::Register || s.storage == Storage::Auto;
   if (!s.is_friend && !s.is_virtual && !s.is_explicit && !s.is_mutable && !s.is_inline && !s.is_noreturn &&
       !s.is_thread && !s.is_constinit && !s.is_consteval && !is_linked &&
-      !(s.is_constexpr && s.storage == Storage::Typedef))
+      !(s.is_constexpr && (s.storage == Storage::Typedef || lang.standard < LangOptions::CXX20)))
     return true;
   const bool is_function = d.function && d.type->kind == TypeTreeKind::Function;
   const bool is_in_class = home.kind == Scope::Class && !d.has_scope;
@@ -1595,7 +1595,8 @@ bool Parser::checkSpecifiers(Specifiers &s, const Declarator &d, const Scope &ho
     const std::string message = s.storage == Storage::Typedef    ? "typedef cannot be " + name
                                 : s.is_constinit && is_function  ? name + " can only be used in variable declarations"
                                 : s.is_consteval && !is_function ? name + " can only be used in function declarations"
-                                : s.is_consteval && d.id && d.id->function_kind == FunctionKind::Destructor
+                                : d.id && d.id->function_kind == FunctionKind::Destructor &&
+                                        (s.is_consteval || lang.standard < LangOptions::CXX20)
                                     ? "destructor cannot be declared " + name
                                     : "";
     if (!message.empty()) {

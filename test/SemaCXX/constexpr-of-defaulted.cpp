@@ -38,3 +38,5 @@ template <class T> struct EnumeratorsOf { enum E { e }; };
 struct FromBase : Enumerators { using Enumerators::e; };
 struct FromOther { using Enumerators::e; }; // expected-error {{which is not a base class of}}
 struct FromTemplate { using EnumeratorsOf<int>::e; }; // expected-error {{which is not a base class of}}
+struct WithDestructor { constexpr ~WithDestructor(); }; // expected-error {{destructor cannot be declared constexpr}}
+template <class T> struct Of { constexpr ~Of() {} }; // expected-error {{destructor cannot be declared constexpr}}
