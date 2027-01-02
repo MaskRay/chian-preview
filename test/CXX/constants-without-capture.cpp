@@ -60,4 +60,15 @@ int main() {
   auto reads = [=] { return f ? c : c + 1.0; };
   auto takes_address = [=] { return &f; };
   printf("%zu %zu\n", sizeof(reads), sizeof(takes_address));
+
+  // What the capture list of a nested lambda names is captured by the lambda around it, also a reference to an object with
+  // static storage duration.
+  static int number = 1;
+  int &reference = number;
+  int (&function)(const char *, ...) = printf;
+  auto by_copy = [=] { return [reference] { return reference; }(); };
+  auto by_reference = [&] { return [&reference] { return reference; }(); };
+  auto of_function = [=] { return [function] { return function(""); }(); };
+  auto generic = [=](auto x) { return [reference, function] { return reference; }() + x; };
+  printf("%zu %zu %zu %zu %d\n", sizeof(by_copy), sizeof(by_reference), sizeof(of_function), sizeof(generic), generic(2));
 }

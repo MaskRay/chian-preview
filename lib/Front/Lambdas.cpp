@@ -174,10 +174,14 @@ NodeId Lambdas::captureValue(const Cx &cx, const Capture &c, SourceLoc loc) {
     const NodeId object = u.classes.thisObject(cx, loc);
     return object == Bad ? Bad : u.classes.copyOfPart(cx, type, object, false, loc);
   }
-  const NodeId e = u.operators.nameVariable(cx, *c.variable, loc);
+  // An enclosing lambda captures it too, also a reference to an object with static storage duration, for which naming
+  // it needs no capture.
+  const Variable &v = *c.variable;
+  const bool is_from_around =
+      v.type->isReference() && v.function && v.function != cx.function() && Operators::isInLambda(cx);
+  const NodeId e = is_from_around ? u.operators.captureVariable(cx, v, loc) : u.operators.nameVariable(cx, v, loc);
   if (e == Bad)
     return Bad;
-  // An enclosing lambda captures it too.
   const SmallVector<NodeId> &named = cx.state->named_constants;
   if (!named.empty() && named.back() == e && !u.operators.captureConstant(cx, e))
     return Bad;
@@ -291,6 +295,8 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
     const ExprTree *call = nullptr;
     // The full-expression depends on parameters of the lambda.
     bool is_dependent = false;
+    // It is in the capture list of a lambda in the body.
+    bool is_captured = false;
     // In a lambda in the body: the full-expression, if it can be checked by itself.
     std::vector<const ExprTree *> alone = {};
   };
@@ -356,7 +362,7 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
           walker.name(*c.name);
       // The closure has what it captures by name.
       for (size_t i = first; i != named.size(); ++i)
-        named[i].last = named[i].at, named[i].is_dependent = true;
+        named[i].last = named[i].at, named[i].is_dependent = named[i].is_captured = true;
       const size_t first_of_body = named.size();
       ++nesting;
       walker.walk(*e.lambda);
@@ -405,7 +411,12 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
 
   // The members are in the order of clang: "this" (null) counts where it is named, a variable behind the
   // full-expression.
-  std::vector<std::pair<uint32_t, const Variable *>> used;
+  struct Use {
+    uint32_t at;
+    const Variable *variable;
+    bool is_captured = false;
+  };
+  SmallVector<Use> used;
   // Reading a constant needs no object. In an expression that depends on the parameters each name counts.
   State open_body = State::Unknown;
   std::vector<Capture> in_open_body;
@@ -430,7 +441,7 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
     auto &v = const_cast<Variable &>(as<Variable>(d));
     if ((v.is_local || v.is_parameter || v.alias() != NodeId::None) && !u.init.containsAuto(v.type) &&
         (n.is_dependent || needs_object(v, n.alone)))
-      used.push_back({std::max(n.at, n.last) * 2 + 1, &v});
+      used.push_back({std::max(n.at, n.last) * 2 + 1, &v, n.is_captured});
   };
   for (const Named &x : named) {
     const NameTree *const n = x.name;
@@ -475,11 +486,14 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
     if (is_member && u.operators.thisTypeIn(cx) && !(x.call && callsStatic(cx, *x.call, l, loc)))
       used.push_back({x.at * 2, nullptr});
   }
-  std::ranges::stable_sort(used, {}, [](const auto &x) { return x.first; });
+  std::ranges::stable_sort(used, {}, &Use::at);
   // An instance may use the address of a constant.
-  return std::ranges::all_of(used, [&](const auto &x) {
-    return x.second ? u.operators.nameVariable(inside, *x.second, loc) != Bad && u.operators.captureConstants(inside)
-                    : u.operators.captureThis(inside, loc) != Bad;
+  return std::ranges::all_of(used, [&](const Use &x) {
+    if (!x.variable)
+      return u.operators.captureThis(inside, loc) != Bad;
+    if (x.is_captured)
+      return u.operators.captureVariable(inside, *x.variable, loc) != Bad;
+    return u.operators.nameVariable(inside, *x.variable, loc) != Bad && u.operators.captureConstants(inside);
   });
 }
 
