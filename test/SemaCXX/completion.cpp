@@ -391,6 +391,26 @@ struct Owner {
 Owner::Owner(Pair pair) : item(pair. {}
 #endif
 
+// A constructor in a class has no body yet.
+#ifdef NO_BODY
+template <class T> struct Members : lib::List<T>, Item {
+  static int shared;
+  int first, second;
+// RUN: lamvil++ -DNO_BODY -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):25 %s | xargs | FileCheck %s --check-prefix=MEMBER_NAME --match-full-lines
+// MEMBER_NAME: COMPLETION: Item : struct COMPLETION: List : struct COMPLETION: first : int first COMPLETION: last : T last
+  Members() : second(1),
+  T last;
+};
+struct Owner {
+  Item item;
+  Owner(Pair pair)
+// RUN: lamvil++ -DNO_BODY -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):19 %s | xargs | FileCheck %s --check-prefix=NO_BODY --match-full-lines
+// NO_BODY: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second OVERLOAD: Item() OVERLOAD: Item(<const Item &>) OVERLOAD: Item(<Item &&>)
+      : item(pair.
+  void later();
+};
+#endif
+
 // Parentheses that are not closed.
 #ifdef CONDITION
 void unfinished() {

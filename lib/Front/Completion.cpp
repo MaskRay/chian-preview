@@ -62,6 +62,8 @@ public:
             isWritten(*link.name) && e.shape != OutlineEntry::MemberDefinition)
           entries.push_back({link.name, nullptr, kindOf(e, link.name), level});
   }
+  // `s`: null if it is not known.
+  void add(const Identifier &name, const Symbol *s) { entries.push_back({&name, s, hir::Declaration::Struct, level}); }
   // Adds the macros that are defined at the end of the file.
   void addMacros(const IdentifierTable &identifiers) {
     identifiers.forEach([&](const Identifier &id) {
@@ -403,6 +405,22 @@ void Parser::completeDesignator(const Constructed &whole) {
   if (const ClassTree *const c = likelyClassOf(whole); c && c->inner)
     found.add(*c->inner);
   complete(found, /*is_member=*/true);
+}
+
+// A() : a(1), name: the members and bases that are not in `inits`.
+void Parser::completeInitialized(const ClassTree &c, std::span<const MemberInitTree> inits) {
+  Candidates found;
+  auto add = [&](const Identifier &name, const Symbol *s) {
+    if (std::ranges::none_of(inits, [&](const MemberInitTree &m) { return m.name->id == &name; }))
+      found.add(name, s);
+  };
+  for (const BaseTree &b : c.bases)
+    if (b.type->kind == TypeTreeKind::Name && b.type->name->id)
+      add(*b.type->name->id, b.type->name->symbol);
+  for (const DeclTree *member : c.members)
+    if (isElement(*member) && member->name)
+      add(*member->name, member->symbol);
+  complete(found, /*is_member=*/false);
 }
 
 // Of an array or aggregate: the type of what element `i` of a list in braces initializes, or null.

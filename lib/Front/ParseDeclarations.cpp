@@ -2757,6 +2757,7 @@ bool Parser::parseMembers(ClassTree &c, std::vector<DeclTree *> &members) {
 
 // Goes behind the body of a function, with the initializers in front of it.
 bool Parser::skipBody() {
+  const Token *const first = t;
   const bool is_try = accept(Tok::Try);
   if (accept(Tok::Colon)) {
     for (;;) {
@@ -2772,12 +2773,22 @@ bool Parser::skipBody() {
         break;
     }
   }
-  if (!at(Tok::LBrace))
-    return expected("'{'"), false;
+  is_half_read = false;
+  if (!at(Tok::LBrace)) {
+    // A(B b) : x(b.
+    // void f();
+    // With a cursor behind "b.", go on behind its line.
+    const Token *const end =
+        std::find_if(first, tokens.end(), [&](const Token &p) { return &p == u.cursor || p.is(Tok::Semi); });
+    if (!u.cursor || end != u.cursor)
+      return expected("'{'"), false;
+    for (t = end + 1; !at(Tok::Eof) && !t->has(Token::StartOfLine);)
+      ++t;
+    return true;
+  }
   t = after(t);
   while (is_try && at(Tok::Catch))
     t = after(after(t + 1));
-  is_half_read = false;
   return true;
 }
 

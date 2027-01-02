@@ -341,6 +341,7 @@ private:
   void completeName(const ScopeRef *r);
   void completeCall();
   const ClassTree *likelyClassOf(const Constructed &c);
+  void completeInitialized(const ClassTree &c, std::span<const MemberInitTree> inits);
   void completeDesignator(const Constructed &whole);
   Constructed elementOf(const Constructed &whole, size_t i);
   Constructed parameterOf(const OpenCall &call, size_t i);

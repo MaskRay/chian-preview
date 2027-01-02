@@ -955,6 +955,8 @@ void Parser::parseFunctionBody(FunctionTree &f) {
           m.name = make<NameTree>(start);
           m.name->ownRare(arena).scope_type = of, m.name->mask = of->mask;
         }
+      } else if (t == u.cursor && f.owner && f.owner->definition) {
+        return completeInitialized(*f.owner->definition, inits);
       } else {
         m.name = parseName(NameUse::Type);
       }
