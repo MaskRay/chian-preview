@@ -509,19 +509,41 @@ void Parser::completeCall() {
   u.client.overloads(signatures, num_args);
 }
 
+// object.name()
+ExprTree *Parser::memberCall(ExprTree &object, std::string_view name) {
+  NameTree *const n = make<NameTree>(t, t);
+  n->id = &u.identifiers.get(name), n->from = scope, n->order = u.num_orders;
+  ExprTree *const callee = exprTree(ExprKind::Member, t, t, &object);
+  callee->op = Tok::Dot, callee->name = n;
+  return exprTree(ExprKind::Call, t, t, callee);
+}
+
+// Without a reference. Null if the analysis cannot know it.
+QualType Parser::knownTypeOf(ExprTree &e) {
+  TypeTree type;
+  type.kind = TypeTreeKind::Decltype, type.value = &e, type.extent = e.extent;
+  // f() can be a call of a member function, which needs the class of *this.
+  type.mask = e.mask | (function ? UsesFrame : 0);
+  const QualType known = knownType(type);
+  return known && known->isReference() ? known.element() : known;
+}
+
 // E. or E->
 void Parser::completeMember(const ExprTree &object, bool is_arrow) {
   auto *value = const_cast<ExprTree *>(&object);
   if (is_arrow) {
+    // The operator-> of a class can return another class that has one.
+    for (unsigned i = 0; i != 8; ++i) {
+      const QualType known = knownTypeOf(*value);
+      if (!known || !known->isRecord())
+        break;
+      value = memberCall(*value, "operator->");
+    }
     ExprTree *const e = exprTree(ExprKind::Unary, t, t, value);
     e->op = Tok::Star;
     value = e;
   }
-  TypeTree type;
-  type.kind = TypeTreeKind::Decltype, type.value = value, type.mask = value->mask, type.extent = value->extent;
-  QualType known = knownType(type);
-  if (known && known->isReference())
-    known = known.element();
+  const QualType known = knownTypeOf(*value);
   Candidates found;
   References guess(u);
   if (known && known->isRecord()) {
@@ -589,19 +611,8 @@ void Parser::initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init
   }
   if (!at(Tok::RParen) || !u.hasCursor(body, end))
     return;
-  TypeTree type;
-  type.kind = TypeTreeKind::Decltype, type.value = range, type.mask = range->mask, type.extent = range->extent;
-  QualType known = knownType(type);
-  if (known && known->isReference())
-    known = known.element();
-  ExprTree *value = range;
-  if (!known || !known->isArray()) {
-    NameTree *const n = make<NameTree>(t, t);
-    n->id = &u.identifiers.get("begin"), n->from = scope, n->order = u.num_orders;
-    value = exprTree(ExprKind::Member, t, t, range);
-    value->op = Tok::Dot, value->name = n;
-    value = exprTree(ExprKind::Call, t, t, value);
-  }
+  const QualType known = knownTypeOf(*range);
+  ExprTree *value = known && known->isArray() ? range : memberCall(*range, "begin");
   value = exprTree(ExprKind::Unary, t, t, value);
   value->op = Tok::Star;
   init = save(std::vector<ExprTree *>{value}), style = InitStyle::Copy;

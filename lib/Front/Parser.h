@@ -445,6 +445,8 @@ private:
   // `in`: the function that has the variables, or null for the one around the parser.
   QualType knownType(const TypeTree &type, const FunctionTree *in = nullptr);
   QualType knownType(const NameTree &name);
+  QualType knownTypeOf(ExprTree &e);
+  ExprTree *memberCall(ExprTree &object, std::string_view name);
   // `lists_in_front`: how much deeper the arguments are than the template.
   bool isOwnArgs(std::span<const ArgTree> args, TemplateParamTrees params, unsigned lists_in_front = 0);
   bool isOwnArgs(std::span<const ArgTree> args, const TemplateTree &tmpl);

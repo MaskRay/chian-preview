@@ -19,6 +19,9 @@ template <class T> struct Pointer {
   T *operator->();
   T &operator*();
 };
+template <class T> struct Reading {
+  Pointer<T> next_item();
+};
 enum class Color { Red, Green };
 } // namespace lib
 struct Item {
@@ -86,7 +89,7 @@ template <class T> struct Derived : Parent<T> {
 };
 
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):14 %s | xargs | FileCheck %s --check-prefix=NAMESPACE --match-full-lines
-// NAMESPACE: COMPLETION: Base : struct COMPLETION: Box : struct COMPLETION: Color : enum COMPLETION: List : struct COMPLETION: Pointer : struct COMPLETION: alpha : int alpha COMPLETION: delta : function COMPLETION: v1 : namespace
+// NAMESPACE: COMPLETION: Base : struct COMPLETION: Box : struct COMPLETION: Color : enum COMPLETION: List : struct COMPLETION: Pointer : struct COMPLETION: Reading : class COMPLETION: alpha : int alpha COMPLETION: delta : function COMPLETION: v1 : namespace
 int i = lib::alpha;
 
 // RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):24 %s | xargs | FileCheck %s --check-prefix=ENUM --match-full-lines
@@ -311,6 +314,24 @@ void result_of_lambda() {
 // RUN: lamvil++ -std=c++17 -fno-clang -code-completion-at=%s:%(line+2):12 %s | xargs | FileCheck %s --check-prefix=LAMBDA_RESULT --match-full-lines
 // LAMBDA_RESULT: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
   make(1)->size = 0;
+}
+// A member function of a base, before anything else needs the base.
+struct Reader : lib::Reading<Item> {
+  void read();
+};
+void Reader::read() {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):16 %s | xargs | FileCheck %s --check-prefix=OF_BASE --match-full-lines
+// OF_BASE: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
+  next_item()->size = 0;
+}
+// operator-> of a class that has no operator*, and returns another class.
+struct Handle {
+  lib::Pointer<Item> operator->();
+};
+void handle(Handle h) {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):6 %s | xargs | FileCheck %s --check-prefix=HANDLE --match-full-lines
+// HANDLE: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
+  h->size = 0;
 }
 
 // The end of an initializer is missing.
