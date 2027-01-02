@@ -215,9 +215,14 @@ void Preprocessor::substitute(const Macro &m, std::span<const Token> body, Argum
         // The comma of ", ## __VA_ARGS__" is not pasted, and goes away with missing arguments.
         if (pastes && m.is_variadic && t.length + 1 == m.params.size() && !out.empty() && out.back().is(Tok::Comma)) {
           bool is_strict_c = !options.lang.isCXX() && !options.lang.gnu;
-          if (!items.empty())
-            pastes = false;
-          else if (args.lacks_variadic && !(is_strict_c && m.params.size() < 2))
+          if (!items.empty()) {
+            // Keep the space at the call: S(a, ## __VA_ARGS__) with x => a,x and with " x" => a, x
+            for (const Token &item : items)
+              out.push(item);
+            pastes = after_paste = pastes_next;
+            continue;
+          }
+          if (args.lacks_variadic && !(is_strict_c && m.params.size() < 2))
             out.pop();
         }
       } else {

@@ -70,6 +70,13 @@ VA_OPT: LAST(, , 1) LAST(, c, 1) LAST(1, c, 1) | FIRST(, , 1) FIRST(, c, 1) FIRS
 SPACE: SHOW(int EMPTY*x) SHOW(int NOTHING() NOTHING()*x) SHOW(EMPTY x EMPTY) EMPTY_PARAMS(, ) SHOW([EMPTY])
 // CHECK: SPACE: "int *x" "int *x" "x" "int *x , [][ ]" "[]"
 
+// The space behind the comma of ", ## __VA_ARGS__" is that of the argument at the call.
+#define AS_CALLED(...) SHOW(a, ## __VA_ARGS__)
+#define CLOSE(...) SHOW(a,##__VA_ARGS__)
+COMMA: AS_CALLED(x) CLOSE( x) CLOSE(
+    x)
+// CHECK: COMMA: "a,x" "a, x" "a, x"
+
 // The end of a name is no prefix of a raw string.
 #if 0
 #define PATH DIR"it(" 'x'
