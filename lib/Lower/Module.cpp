@@ -758,6 +758,12 @@ void Lowering::finish(const TranslationUnit &unit) {
     for (const char *r :
          {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"})
       m.indirect_thunks.push(librarySymbol(std::string("__x86_indirect_thunk_") + r));
+  if (options.retpoline) {
+    m.retpoline_thunk = librarySymbol("__llvm_retpoline_r11");
+    globals[m.retpoline_thunk].binding = Binding::Weak, globals[m.retpoline_thunk].visibility = Visibility::Hidden;
+    if (m.uses_preserve_none)
+      fail("preserve_none, which has arguments in r11, with -mretpoline");
+  }
   if (options.has_return_thunk)
     m.return_thunk = librarySymbol("__x86_return_thunk");
   if (options.calls_fentry)

@@ -105,6 +105,11 @@ Signature ABITable::computeX86Signature(TypeId result, const ABIInfo &abi) {
 }
 
 void emitIndirectBranch(X86Encoder &e, const ModuleInfo &m, bool is_call, Reg callee, bool is_notrack) {
+  if (m.retpoline_thunk != ~0u) {
+    if (callee != R11)
+      e.inst(x86::MOVmr, 8, callee, R11);
+    return e.branch(is_call, m.retpoline_thunk);
+  }
   if (!m.indirect_thunks.empty()) {
     if (m.pads_thunks && callee >= R8)
       e.imm(0x2e, 1);

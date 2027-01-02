@@ -10,11 +10,12 @@ using namespace lamvil;
 
 ElfObjectWriter::ElfObjectWriter(ModuleInfo &m, const ObjectOptions &options) : ObjectWriter(m, options) {
   syncSymbols();
-  groups.assign(m.comdats.size(), ~0u);
 }
 
-// Gives the symbols that are new in the module the same index in the file.
+// Gives the symbols and groups that are new in the module the same index in the file.
 void ElfObjectWriter::syncSymbols() {
+  while (groups.size() < m.comdats.size())
+    groups.push(~0u);
   for (uint32_t i = elf.symbols.size(); i < m.symbols.size(); ++i) {
     const SymbolInfo &s = m.symbols[i];
     ElfWriter::Symbol e;

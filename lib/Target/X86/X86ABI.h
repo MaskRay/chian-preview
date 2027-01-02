@@ -38,8 +38,19 @@ constexpr int roundingMode(Intrinsic kind) {
 // As the callee of a call: the address is in r11, and the call needs the prefix notrack.
 constexpr uint32_t notrack_callee = ~0u;
 
-// A call of the address in `callee` or a jump to it, or to ModuleInfo::indirect_thunks.
+// A call of the address in `callee` or a jump to it, or to ModuleInfo::indirect_thunks or
+// retpoline_thunk.
 void emitIndirectBranch(X86Encoder &e, const ModuleInfo &m, bool is_call, Reg callee, bool is_notrack);
+// The code of ModuleInfo::retpoline_thunk: a jump to the address in r11 whose target the processor does not predict.
+constexpr uint8_t retpoline_code[] = {
+    0xe8, 0x0b, 0,    0,    0, // call 2f
+    0xf3, 0x90,                // 1: pause
+    0x0f, 0xae, 0xe8,          // lfence
+    0xeb, 0xf9,                // jmp 1b
+    0xcc, 0xcc, 0xcc, 0xcc,    // int3
+    0x4c, 0x89, 0x1c, 0x24,    // 2: mov qword ptr [rsp], r11
+    0xc3,                      // ret
+};
 // ret, or a jump to ModuleInfo::return_thunk.
 void emitReturn(X86Encoder &e, const ModuleInfo &m);
 } // namespace lamvil

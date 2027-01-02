@@ -737,6 +737,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
       lowering.num_entry_nops = total;
     } else if (arg == "-mretpoline-external-thunk") {
       lowering.has_indirect_thunks = lowering.no_jump_tables = true;
+    } else if (arg == "-mretpoline") {
+      lowering.retpoline = lowering.no_jump_tables = true;
     } else if (arg == "-mfunction-return=thunk-extern" || arg == "-mfunction-return=keep") {
       lowering.has_return_thunk = arg.ends_with("extern");
     } else if (arg == "-pg") {
@@ -864,6 +866,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     skip("-fpatchable-function-entry=");
   if (target.isAArch64() && (lowering.has_indirect_thunks || lowering.has_return_thunk || lowering.pads_thunks))
     skip("-mretpoline-external-thunk, -mfunction-return= or -mindirect-branch-cs-prefix");
+  if (lowering.retpoline && (target.isAArch64() || lowering.has_indirect_thunks || lowering.hardens_returns))
+    skip("-mretpoline");
   if (target.isAArch64()) {
     if (lowering.guard_segment != Segment::FS || !lowering.stack_guard.empty())
       skip("-mstack-protector-guard");

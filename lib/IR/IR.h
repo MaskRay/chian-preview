@@ -523,6 +523,9 @@ public:
   Segment guard_segment = Segment::FS;
   // By register, the function that calls and jumps go to instead of the address in this register, or empty.
   OwnedVec<uint32_t> indirect_thunks;
+  // -mretpoline: the function that calls and jumps go to with the address in r11, or ~0. Modules that need it define
+  // it.
+  uint32_t retpoline_thunk = ~0u;
   // The function that is jumped to instead of returning, or ~0.
   uint32_t return_thunk = ~0u;
   // -g without FunctionInfo::has_unwind_table: .debug_frame has the unwind information of all functions instead of

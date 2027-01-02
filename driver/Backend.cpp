@@ -3,6 +3,7 @@
 #include "IR/ModuleFile.h"
 #include "IR/PrintLLVM.h"
 #include "Target/CodeGenerator.h"
+#include "Target/X86/X86ABI.h"
 #include <cerrno>
 #include <cstdio>
 
@@ -110,6 +111,7 @@ BackendResult compileModule(Arena &arena, ModuleInfo &m, std::vector<Func> &func
   const std::unique_ptr<CodeGenerator> generator = CodeGenerator::create(m);
   const std::unique_ptr<ObjectWriter> object = ObjectWriter::create(m, options.object);
   FunctionCode code;
+  bool needs_retpoline = false;
   for (const Definition &d : m.definitions) {
     if (d.kind != Definition::Function || passes.is_dead[d.function])
       continue;
@@ -129,6 +131,20 @@ BackendResult compileModule(Arena &arena, ModuleInfo &m, std::vector<Func> &func
     }
     object->addFunction(d, functions[d.function], code);
     ++result.num_functions;
+    for (const Fixup &x : code.fixups)
+      needs_retpoline |= x.symbol == m.retpoline_thunk;
+  }
+  if (needs_retpoline) {
+    FunctionInfo info{};
+    info.has_unwind_table = false;
+    code.clear();
+    code.bytes.append(retpoline_code);
+    code.align = 16;
+    object->addFunction({.kind = Definition::Function,
+                         .symbol = m.retpoline_thunk,
+                         .function = m.functions.push(info),
+                         .comdat = m.comdats.push({m.retpoline_thunk, false})},
+                        Func(), code);
   }
   end_phase("code generation");
   ByteWriter bytes = object->finish(result.unsupported);

@@ -79,6 +79,8 @@ void FunctionLowering::gotoLabel(const Label &label) { jump({labelOf(label), num
 
 // The address of a label is a number.
 void FunctionLowering::indirectGoto(const Node &n) {
+  if (l.options.retpoline)
+    return void(fail("computed goto with -mretpoline", l.void_type));
   std::vector<OpId> operands{scalar(n.a)};
   const LabelId none = newLabel();
   std::vector<LabelId> targets{none};
