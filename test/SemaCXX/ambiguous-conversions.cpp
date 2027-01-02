@@ -228,6 +228,11 @@ void assign(double d, const double c, int *p, volatile int v, int *__restrict r,
   c -= B(); // expected-error {{invalid operands to binary expression}}
   v -= B(), r += B(), a -= B(), s.i <<= B();
 }
+// There is no `E &operator/=(E &, int)` either if the class has a conversion template.
+struct C { operator E &() const; template <class T> operator T() const; };
+struct FromInt { FromInt(int); };
+int operator/=(C, const FromInt &);
+int divide(C c) { return c /= e; }
 } // namespace assignments
 
 // [over.ics.rank]/3.2: a reference to an array can be better by fewer qualifiers, or by a known bound.

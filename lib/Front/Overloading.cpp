@@ -2070,13 +2070,14 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
   auto is_number = [](QualType t) { return t->isArithmetic(); };
   const bool has_numbers = std::ranges::any_of(a, is_number) || std::ranges::any_of(b, is_number);
   auto add_numbers = [&](size_t i, std::vector<QualType> &to, bool has_template, const std::vector<QualType> &other) {
+    const bool is_changed = !i && (is_assignment || op == Tok::PlusPlus || op == Tok::MinusMinus);
     if (has_template)
-      std::copy_if(other.begin(), other.end(), std::back_inserter(to),
-                   [](QualType x) { return x->isPointerLike() || x->isMemberPointer() || x->isEnum(); });
+      std::copy_if(other.begin(), other.end(), std::back_inserter(to), [&](QualType x) {
+        return x->isPointerLike() || x->isMemberPointer() || (x->isEnum() && !is_changed);
+      });
     // Next to a pointer there is only ptrdiff_t.
     if (has_template && !has_numbers && std::ranges::any_of(other, [](QualType x) { return x->isPointer(); }))
       to.push_back(u.types.get(TypeKind::Long));
-    const bool is_changed = !i && (is_assignment || op == Tok::PlusPlus || op == Tok::MinusMinus);
     if (has_template ? !has_numbers
                      : (is_changed || !cx.typeOf(args[i])->isRecord() || std::ranges::count_if(to, is_number) < 2))
       return;
