@@ -52,6 +52,9 @@ for line in open(sys.argv[1]):
     # Prefixes on their own, and what breaks the dependence on the old value of a register.
     while found.endswith('_PREFIX') or (found == 'XORPSrr' != name):
         found, got = next(decoded)
+    # A lea of a plain register is a move.
+    if name == 'LEA64r' and wanted[2:] == ['i1', 'r0', 'i0', 'r0']:
+        name, wanted = 'MOV64rr', wanted[:2]
     if re.search(r'\di\d+$', found):
         got = ['r1'] * (len(wanted) - 1) + got
     if re.search(r'\d[rm]1$', found):

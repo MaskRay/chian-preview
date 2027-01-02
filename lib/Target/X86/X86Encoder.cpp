@@ -265,6 +265,9 @@ void X86Encoder::movImm(Reg dst, uint64_t imm) {
 }
 
 void X86Encoder::lea(Reg dst, const Mem &m, bool has_low_addresses) {
+  // lea rax, [rsp] => mov rax, rsp
+  if (m.base != NoReg && m.index == NoReg && m.reloc == Reloc::None && !m.disp)
+    return inst(x86::MOVmr, 8, m.base, dst);
   if (!has_low_addresses || m.reloc != Reloc::PC32 || m.disp < 0)
     return inst(x86::LEA, 8, dst, m);
   uint8_t *p = begin();

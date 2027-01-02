@@ -154,7 +154,7 @@ void X86Emitter::emitEpilogue(bool returns) {
   uint32_t size = has_red_zone ? 0 : frame_size + outgoing_size;
   if (has_frame_pointer) {
     if (size || in.has_dynamic_stack)
-      e.inst(x86::LEA, 8, lamvil::RSP, Mem{.base = lamvil::RBP, .disp = -8 * int64_t(saved.size())});
+      e.lea(lamvil::RSP, Mem{.base = lamvil::RBP, .disp = -8 * int64_t(saved.size())}, false);
   } else if (size) {
     if (size == 8 && returns)
       e.pop(lamvil::RCX);
