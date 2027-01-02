@@ -227,3 +227,15 @@ void assign(double d, const double c, int *p, volatile int v, int *__restrict r,
   v -= B(), r += B(), a -= B(), s.i <<= B();
 }
 } // namespace assignments
+
+// [over.ics.rank]/3.2: a reference to an array can be better by fewer qualifiers, or by a known bound.
+namespace arrays {
+int f(const int (&)[3]); // expected-note 0+ {{candidate}}
+int f(int (&)[]); // expected-note 0+ {{candidate}}
+int g(const int (&)[3]) = delete;
+int g(int (&)[3]);
+void call(int (&a)[3], const int (&c)[3], int (&u)[]) {
+  f(a); // expected-error {{call to 'f' is ambiguous}}
+  f(c), f(u), g(a);
+}
+} // namespace arrays

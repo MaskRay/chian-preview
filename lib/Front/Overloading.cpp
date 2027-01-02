@@ -1187,7 +1187,8 @@ int Overloading::compareStandard(const StandardConversion &a, const StandardConv
   if (a.is_reference && b.is_reference) {
     if (isSameUnqualified(a.to, b.to) || isSimilar(a.to, b.to)) {
       const unsigned qa = topQuals(a.to), qb = topQuals(b.to);
-      if (qa != qb)
+      // Neither `const int (&)[3]` nor `int (&)[]` is better.
+      if (qa != qb && a.to->is_unbounded == b.to->is_unbounded)
         return !(qa & ~qb) ? 1 : !(qb & ~qa) ? -1 : 0;
       if (!isSame(u.types.unqualified(a.to), u.types.unqualified(b.to)) && !is_null(a.from)) {
         const bool ab = addsQualifiers(a.to, b.to), ba = addsQualifiers(b.to, a.to);
