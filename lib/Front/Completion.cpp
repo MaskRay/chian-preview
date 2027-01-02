@@ -61,7 +61,9 @@ public:
             isWritten(*link.name) && e.shape != OutlineEntry::MemberDefinition)
           entries.push_back({link.name, nullptr, kindOf(e, link.name), level});
   }
-  std::vector<hir::Completion> list(const Unit &u, const Scope *from, bool is_member);
+  // `deduced`: the type of a local variable.
+  std::vector<hir::Completion> list(const Unit &u, const Scope *from, bool is_member,
+                                    const std::function<QualType(Symbol &)> &deduced);
 };
 
 static std::string textOf(const Unit &u, uint32_t base, const Extent &extent) {
@@ -289,7 +291,8 @@ static hir::Completion describe(const Unit &u, const Symbol &symbol) {
 }
 
 // `from`: the scope of the cursor. `is_member`: the levels are those of bases.
-std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, bool is_member) {
+std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, bool is_member,
+                                              const std::function<QualType(Symbol &)> &deduced) {
   std::ranges::stable_sort(entries, [](const Entry &a, const Entry &b) {
     const int order = a.name == b.name ? 0 : a.name->name.compare(b.name->name);
     return order ? order < 0 : a.level != b.level ? a.level < b.level : !a.symbol < !b.symbol;
@@ -304,6 +307,10 @@ std::vector<hir::Completion> Candidates::list(const Unit &u, const Scope *from, 
       if (j != i && !(e.symbol && declaresFunction(*targetOf(const_cast<Symbol *>(e.symbol)))))
         continue;
       hir::Completion c = e.symbol ? describe(u, *e.symbol) : hir::Completion{e.name, e.kind, "", false, false};
+      if (const DeclTree *const t = e.symbol && e.symbol->is_local ? e.symbol->tree : nullptr;
+          t && (t->kind == DeclTreeKind::Binding || (ValueTree::isKind(t->kind) && isDeduced(*as<ValueTree>(t)->type))))
+        if (const QualType type = deduced(const_cast<Symbol &>(*e.symbol)))
+          c.text = hir::printDeclaration(type, std::string(e.name->name), u.options.lang.isCXX());
       if (only_fields && c.kind != hir::Declaration::Field)
         continue;
       c.is_inherited = is_member && e.level;
@@ -357,7 +364,14 @@ static void addLikelyMembers(References &guess, const ClassTree &c, Candidates &
 
 // `is_member`: behind "." or "->", or the name of a class and "::".
 void Parser::complete(Candidates &found, bool is_member) {
-  u.client.complete(found.list(u, scope, is_member));
+  auto deduced = [&](Symbol &s) {
+    TypeTree type;
+    type.kind = TypeTreeKind::Decltype, type.value = exprTree(ExprKind::Name, t, t);
+    type.value->name = nameOf(s, t), type.mask = type.value->mask = type.value->name->mask;
+    type.extent = type.value->extent;
+    return knownType(type);
+  };
+  u.client.complete(found.list(u, scope, is_member, deduced));
   u.has_completed = true;
   completeCall();
 }

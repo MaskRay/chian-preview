@@ -31,3 +31,5 @@ void f27(void) { union U; struct U *u; } // expected-error {{use of 'U' with tag
 void f28(void) { enum Empty {}; } // expected-error {{use of empty enum}}
 void f29(void) { enum EmptyFixed : int {}; } // expected-error {{use of empty enum}}
 void f30(void) { enum {}; } // expected-error {{use of empty enum}}
+// A builtin template of C++.
+int __type_pack_element;

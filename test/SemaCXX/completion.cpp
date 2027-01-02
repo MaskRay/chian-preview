@@ -333,6 +333,17 @@ void handle(Handle h) {
 // HANDLE: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
   h->size = 0;
 }
+// Deduced types of local variables.
+template <class T> void deduced_types(lib::List<Item> my_list, T t) {
+  auto my_dependent = t;
+  auto [my_size, my_weight] = Item();
+  for (const auto &my_item : my_list) {
+    auto **my_pointer = &pointer;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):8 %s | xargs | FileCheck %s --check-prefix=DEDUCED_TYPES --match-full-lines
+// DEDUCED_TYPES: COMPLETION: my_dependent : auto my_dependent COMPLETION: my_item : const Item &my_item COMPLETION: my_list : lib::List<Item> my_list COMPLETION: my_pointer : int **my_pointer COMPLETION: my_size : int my_size COMPLETION: my_weight : int my_weight
+    my_;
+  }
+}
 
 // The end of an initializer is missing.
 #ifdef INITIALIZER

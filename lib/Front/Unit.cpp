@@ -174,8 +174,10 @@ void Unit::run() {
       return t.is(Tok::Identifier) && t.ident == id;
     });
   builtins.addPredefined();
-  builtins.declareOperatorsNew();
-  templates.addBuiltinTemplates();
+  if (options.lang.isCXX()) {
+    builtins.declareOperatorsNew();
+    templates.addBuiltinTemplates();
+  }
   rlimit limit{};
   stack_begin = static_cast<const char *>(__builtin_frame_address(0));
   stack_size = getrlimit(RLIMIT_STACK, &limit) || limit.rlim_cur > (64 << 20) ? 7 << 20 : limit.rlim_cur / 8 * 7;
