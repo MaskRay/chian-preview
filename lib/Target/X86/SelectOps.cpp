@@ -690,6 +690,8 @@ void X86InstructionSelector::selectBinary(OpId op) {
       return opc == Opcode::URem || opc == Opcode::SRem ? emit(MOpcode::MOV8ri, {definition(result(op)), imm(0)})
                                                         : copy(result(op), use(reg(f->operand(op, 0))));
     }
+  if ((opc == Opcode::Sub || opc == Opcode::Xor) && selectHighestBit(op, ty))
+    return;
   switch (opc) {
   case Opcode::Add:
     return selectSum(op, ty) ? void() : selectALU(op, ty, AluOp::ADD);
@@ -1527,6 +1529,27 @@ InstructionSelector::Cond X86InstructionSelector::selectOverflow(OpId op) {
     emit(alu(alu_op, RR, ty.size), {definition(res), use(reg(l)), use(reg(r))});
   }
   return {Cond::One, is_signed ? CC::O : CC::B};
+}
+
+// The number of the highest bit: 31 - __builtin_clz(x), or 63 ^ __builtin_clzl(x). Returns false if it is something
+// else.
+bool X86InstructionSelector::selectHighestBit(OpId op, PartTy ty) {
+  const bool is_sub = (*f)[op].opc == Opcode::Sub;
+  OpId zeros = f->operand(op, is_sub);
+  if ((*f)[zeros].opc == Opcode::Trunc && f->hasOneUse(zeros))
+    zeros = f->operand(zeros, 0);
+  const Op &def = (*f)[zeros];
+  if (ty.bits < 32 || def.opc != Opcode::Call || m.calls[def.extra].kind != Intrinsic::Ctlz || !f->hasOneUse(zeros))
+    return false;
+  const OpId x = f->operand(zeros, 0);
+  const unsigned bits = m.types[(*f)[x].type].bits;
+  if ((bits != 32 && bits != 64) || constInt(f->operand(op, !is_sub)) != bits - 1 ||
+      constInt(f->operand(zeros, 1)) != 1)
+    return false;
+  const RegClass c = bits == 64 ? RegClass::GR64 : RegClass::GR32;
+  const MReg n = make(c, at(MOpcode::BSR32rr, bits == 64), {use(make(c, MOpcode::IMPLICIT_DEF, {})), use(reg(x))});
+  emit(MOpcode::COPY, {definition(result(op)), low(n, ty.is64() ? 8 : 4)});
+  return true;
 }
 
 void X86InstructionSelector::selectBitCount(OpId op, bool is_leading, std::span<const OpId> args) {
