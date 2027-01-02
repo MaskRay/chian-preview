@@ -456,6 +456,8 @@ struct Encoding {
   bool wide = false;
   bool lock = false;
   uint8_t imm_bytes = 0;
+  // 16-bit operands of an instruction with the prefix 0xf2 or 0xf3: 0x66 is in front of it.
+  bool data16 = false;
 };
 
 struct OperationName {

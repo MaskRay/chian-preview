@@ -732,6 +732,11 @@ static uint8_t requiredFeatures(Builtin id) {
   case Builtin::__builtin_ia32_psignd128:
   case Builtin::__builtin_ia32_psignw128:
     return x86_ssse3;
+  case Builtin::__builtin_ia32_crc32qi:
+  case Builtin::__builtin_ia32_crc32hi:
+  case Builtin::__builtin_ia32_crc32si:
+  case Builtin::__builtin_ia32_crc32di:
+    return x86_crc32;
   default:
     return 0;
   }
@@ -789,15 +794,21 @@ OpId FunctionLowering::builtin(const Node &n) {
                                 : loadValue(l.vectorType(l.valueType(type.element()), type->count), v,
                                             std::min(alignOf(type), 16u));
   };
-  // An instruction whose result is a whole vector, as that of the builtin.
-  auto vectorInstruction = [&](Intrinsic kind, std::vector<OpId> operands) {
-    const OpId r = intrinsic(kind, l.vectorType(l.valueType(n.type.element()), n.type->count), std::move(operands));
+  // The instruction of x86-64 that the builtin stands for.
+  auto x86Instruction = [&](Intrinsic kind, TypeId type, std::vector<OpId> operands) {
+    const OpId r = intrinsic(kind, type, std::move(operands));
     // No pass may move an instruction of an extension out of the code that runs if the processor has it.
     if (requiredFeatures(id)) {
       CallInfo call = m.calls[f[r].extra];
       call.speculatable = false;
       f[r].extra = l.callId(call);
     }
+    return r;
+  };
+  // An instruction whose result is a whole vector, as that of the builtin.
+  auto vectorInstruction = [&](Intrinsic kind, std::vector<OpId> operands) {
+    const OpId r =
+        x86Instruction(kind, l.vectorType(l.valueType(n.type.element()), n.type->count), std::move(operands));
     return makeVectorOfParts(n.type, [&](uint64_t) { return r; });
   };
   // An instruction of x86-64 with the vector `v` as its operand. No other operations give its result for each operand.
@@ -1222,6 +1233,14 @@ OpId FunctionLowering::builtin(const Node &n) {
     return vectorInstruction(Intrinsic::PSIGNW, {wholeVector(0), wholeVector(1)});
   case Builtin::__builtin_ia32_psignd128:
     return vectorInstruction(Intrinsic::PSIGND, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_crc32qi:
+    return x86Instruction(Intrinsic::CRC32B, l.i32, {arg(0), arg(1)});
+  case Builtin::__builtin_ia32_crc32hi:
+    return x86Instruction(Intrinsic::CRC32W, l.i32, {arg(0), arg(1)});
+  case Builtin::__builtin_ia32_crc32si:
+    return x86Instruction(Intrinsic::CRC32L, l.i32, {arg(0), arg(1)});
+  case Builtin::__builtin_ia32_crc32di:
+    return x86Instruction(Intrinsic::CRC32Q, l.i64, {arg(0), arg(1)});
   case Builtin::__builtin_ia32_lddqu: {
     const TypeId type = l.vectorType(l.valueType(n.type.element()), n.type->count);
     const OpId r = loadValue(type, arg(0), 1);

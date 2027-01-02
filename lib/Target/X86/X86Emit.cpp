@@ -335,6 +335,8 @@ void X86Emitter::encode(const Operation &op, const Encoding &enc) {
     }
   }
 
+  if (enc.data16)
+    e.imm(0x66, 1);
   auto number = [](lamvil::Reg r) { return isXMM(r) ? unsigned(r - lamvil::XMM0) : r; };
   bool is_mem = enc.form == Encoding::DestMem || enc.form == Encoding::SrcMem || enc.form == Encoding::DigitMem;
   if (is_mem) {

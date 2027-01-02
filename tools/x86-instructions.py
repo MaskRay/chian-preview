@@ -198,11 +198,15 @@ def encoding(name):
         return '{}'
     imm = {'NoImm': 0, 'Imm8': 1, 'Imm16': 2, 'Imm32': 4, 'Imm32S': 4, 'Imm64': 8}[field(r, 'ImmT')]
     prefix = {'NoPrfx': 0, 'PS': 0, 'PD': 0x66, 'XS': 0xf3, 'XD': 0xf2}[field(r, 'OpPrefix')]
+    data16 = ''
     if field(r, 'OpSize') == 'OpSize16':
-        prefix = 0x66
+        if prefix:
+            data16 = ', 1'
+        else:
+            prefix = 0x66
     op_map = {'OB': 0, 'TB': 1, 'T8': 2}[field(r, 'OpMap')]
     return (f'{{Encoding::{form}, 0x{prefix:02x}, {op_map}, 0x{bits(r, "Opcode"):02x}, {ext}, '
-            f'{r["hasREX_W"] and 1 or 0}, {r["hasLockPrefix"] and 1 or 0}, {imm}}}')
+            f'{r["hasREX_W"] and 1 or 0}, {r["hasLockPrefix"] and 1 or 0}, {imm}{data16}}}')
 
 
 # What LLVM does not have.

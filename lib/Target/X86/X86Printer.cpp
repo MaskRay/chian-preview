@@ -133,6 +133,7 @@ class Printer {
   bool printAlu(uint8_t opcode);
   bool printBase(uint8_t opcode);
   bool printExtended(uint8_t opcode);
+  bool printCRC32(uint8_t map, uint8_t opcode);
   bool printRow(const Row &row);
   bool printFromTable(uint8_t map, uint8_t opcode);
 
@@ -427,6 +428,17 @@ bool Printer::printBase(uint8_t opcode) {
 }
 
 // The same for those behind 0x0f.
+// crc32, whose two operands differ in size, so that it has no row in X86Insts.def.
+bool Printer::printCRC32(uint8_t map, uint8_t opcode) {
+  if (map != 2 || repeat != 0xf2 || (opcode != 0xf0 && opcode != 0xf1))
+    return false;
+  const unsigned size = sizeOfOperands(opcode == 0xf0), to = isWide() ? 8 : 4;
+  readModRM();
+  uses_repeat = true;
+  const std::string from = operand(size, 0);
+  return write("crc32", {registerName(reg, to), from}), true;
+}
+
 bool Printer::printExtended(uint8_t opcode) {
   switch (opcode) {
   case 0x1f: {
@@ -670,7 +682,7 @@ PrintedInstruction Printer::run() {
   }
   const uint32_t behind_opcode = at;
   const PrintedInstruction empty = out;
-  bool is_known = map == 0 ? printBase(opcode) : map == 1 && printExtended(opcode);
+  bool is_known = map == 0 ? printBase(opcode) : map == 1 ? printExtended(opcode) : printCRC32(map, opcode);
   if (!is_known && !is_cut) {
     at = behind_opcode, out = empty, form = {}, used_rex = 0, uses_66 = uses_repeat = uses_lock = false;
     is_known = printFromTable(map, opcode);

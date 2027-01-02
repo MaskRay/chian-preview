@@ -101,6 +101,8 @@ private:
   void compileInlineAsm(OpId op, const CallInfo &call, std::span<const OpId> args);
   // An instruction of SSE on vectors, whose first operand is also its result; a third argument is its immediate.
   void compileVectorInstruction(OpId op, X86Inst inst, std::span<const OpId> args);
+  // CRC32 of args[1], of 1 to 8 bytes, into args[0].
+  void compileCRC32(OpId op, std::span<const OpId> args);
   void compileAtomicLoop(OpId op, AtomicOp kind, OpId p, OpId v, PartTy ty);
 
   // Values of the x87 type are only in memory.

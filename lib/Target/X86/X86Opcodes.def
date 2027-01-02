@@ -242,6 +242,7 @@ PACKED(CVTPD2PS)
 #define X86_PACKED(Name, LLVMName, Commutes) PACKED(Name)
 #define X86_REGISTERS(Name, LLVMName)
 #define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode) X86OP(Opcode)
+#define X86_SCALAR(Name, LLVMName, Opcode) X86OP(Opcode)
 #include "IR/Intrinsics.def"
 #undef PACKED
 X86OP(RCPPSr)

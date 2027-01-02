@@ -6,8 +6,8 @@
 #ifndef MATH
 #define MATH(Name, LLVMName, Function) INTRINSIC(Name, LLVMName)
 #endif
-// X86_PACKED(Name, LLVMName, Commutes), X86_REGISTERS(Name, LLVMName), X86_IMMEDIATE(Name, LLVMName, Inst, Opcode):
-// see below.
+// X86_PACKED(Name, LLVMName, Commutes), X86_REGISTERS(Name, LLVMName), X86_IMMEDIATE(Name, LLVMName, Inst, Opcode),
+// X86_SCALAR(Name, LLVMName, Opcode): see below.
 #ifndef X86_PACKED
 #define X86_PACKED(Name, LLVMName, Commutes) INTRINSIC(Name, LLVMName)
 #endif
@@ -16,6 +16,9 @@
 #endif
 #ifndef X86_IMMEDIATE
 #define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode) INTRINSIC(Name, LLVMName)
+#endif
+#ifndef X86_SCALAR
+#define X86_SCALAR(Name, LLVMName, Opcode) INTRINSIC(Name, LLVMName)
 #endif
 
 INTRINSIC(LifetimeStart, lifetime_start)
@@ -115,6 +118,12 @@ X86_REGISTERS(PSRAD, x86_sse2_psra_d)
 // With an immediate as the third operand; `Inst` is the row of X86Insts.def and `Opcode` the MOpcode.
 X86_IMMEDIATE(CmpSS, x86_sse_cmp_ss, CMPSS, CMPSSrri_Int)
 X86_IMMEDIATE(CmpSD, x86_sse2_cmp_sd, CMPSD, CMPSDrri_Int)
+// On general registers: the first operand is also the result, and `Opcode` is the MOpcode. CRC32 of the second
+// operand, of 1, 2, 4 or 8 bytes, into the first.
+X86_SCALAR(CRC32B, x86_sse42_crc32_32_8, CRC32r32r8)
+X86_SCALAR(CRC32W, x86_sse42_crc32_32_16, CRC32r32r16)
+X86_SCALAR(CRC32L, x86_sse42_crc32_32_32, CRC32r32r32)
+X86_SCALAR(CRC32Q, x86_sse42_crc32_64_64, CRC32r64r64)
 INTRINSIC(ThreadLocalAddress, threadlocal_address)
 INTRINSIC(ThreadPointer, thread_pointer)
 INTRINSIC(StackGuard, stackguard)
@@ -157,3 +166,4 @@ MATH(FPow, pow, "pow")
 #undef X86_PACKED
 #undef X86_REGISTERS
 #undef X86_IMMEDIATE
+#undef X86_SCALAR

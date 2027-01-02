@@ -1,8 +1,10 @@
-// The intrinsic functions of SSE3 and SSSE3, against clang, with -mssse3 and with only the attribute target.
+// The intrinsic functions of the extensions beyond SSE2, against clang, with -m options and with only the attribute
+// target.
 // RUN: clang -w %s -o %t.ref && %t.ref > %t.expected
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && %t.O0 | diff %t.expected -
 // RUN: lamvil -w -fno-clang -verify -O2 %s -o %t.O2 && %t.O2 | diff %t.expected -
-// RUN: lamvil -w -fno-clang -verify -O2 -mssse3 %s -o %t.m && %t.m | diff %t.expected -
+// RUN: lamvil -w -fno-clang -verify -O2 -mssse3 -mcrc32 %s -o %t.m && %t.m | diff %t.expected -
+#include <nmmintrin.h>
 #include <pmmintrin.h>
 #include <stdio.h>
 #include <tmmintrin.h>
@@ -50,6 +52,20 @@ static SSSE3 __attribute__((noinline)) void folded(const __m128i *a, const __m12
   SHOW(_mm_addsub_pd(d[0], d[1])); SHOW(_mm_hadd_pd(d[0], d[1])); SHOW(_mm_hsub_pd(d[0], d[1]));
 }
 
+// Of each size, with operands in registers and in memory.
+static __attribute__((target("crc32"), noinline)) void checksums(const unsigned long long *p, int n) {
+  unsigned a = ~0u, b = 0, c = 1;
+  unsigned long long d = 0xffffffff00000000ull;
+  for (int i = 0; i != n; ++i) {
+    a = _mm_crc32_u8(a, p[i]);
+    b = _mm_crc32_u16(b, p[i] >> 8);
+    c = _mm_crc32_u32(c, ((const unsigned *)p)[i]);
+    d = _mm_crc32_u64(d, p[i]);
+  }
+  SHOW(a); SHOW(b); SHOW(c); SHOW(d);
+  SHOW(_mm_crc32_u8(a, ((const unsigned char *)p)[1])); SHOW(_mm_crc32_u16(b, ((const unsigned short *)p)[1]));
+}
+
 // Values at the limits of saturation, then random ones.
 static unsigned long long next(void) {
   static const unsigned long long limits[] = {0x8000800080008000ull, 0x7fff7fff7fff7fffull, 0xffffffffffffffffull,
@@ -72,4 +88,8 @@ int main(void) {
     folded(&a, &b, f, d);
   }
   floats(f[0], f[1], d[0], d[1], bytes);
+  static unsigned long long words[16];
+  for (int i = 0; i != 16; ++i)
+    words[i] = next();
+  checksums(words, 16);
 }

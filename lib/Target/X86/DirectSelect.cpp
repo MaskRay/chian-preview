@@ -1199,6 +1199,16 @@ void X86DirectCodeGen::compileVectorInstruction(OpId op, X86Inst inst, std::span
   store(a, v128, valueAddress(op).mem);
 }
 
+void X86DirectCodeGen::compileCRC32(OpId op, std::span<const OpId> args) {
+  const PartTy crc_type = scalarTy(args[0]), data_type = scalarTy(args[1]);
+  if (failed())
+    return;
+  RegLock crc = useMut(args[0], 0, hint(op)), data = useExt(args[1], data_type, /*is_signed=*/false);
+  // crc32 r, r/m, which has no row in X86Insts.def: the assembler takes its operands of two sizes by itself.
+  e.inst({X86Form::RM, 0xf2, 2, 0xf1, 0}, data_type.bits / 8, crc, data);
+  return define(op, std::move(crc), /*is_zext=*/crc_type.bits == 32);
+}
+
 void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span<const OpId> args) {
   if (call.assembly == ~0u)
     return fail("inline asm of LLVM");
@@ -1524,6 +1534,9 @@ void X86DirectCodeGen::compileIntrinsic(OpId op, const CallInfo &call, std::span
 #define X86_IMMEDIATE(Name, LLVMName, Inst, Opcode)                                                                    \
   case Intrinsic::Name:                                                                                                \
     return compileVectorInstruction(op, x86::Inst, args);
+#define X86_SCALAR(Name, LLVMName, Opcode)                                                                             \
+  case Intrinsic::Name:                                                                                                \
+    return compileCRC32(op, args);
 #include "IR/Intrinsics.def"
   default:
     return DirectCodeGen::compileIntrinsic(op, call, args);

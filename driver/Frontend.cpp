@@ -272,6 +272,8 @@ static bool isIgnored(std::string_view arg) {
       "-mno-sse3",
       "-mssse3",
       "-mno-ssse3",
+      "-mcrc32",
+      "-mno-crc32",
       "-mshstk",
       "-mno-shstk",
       "-fdirect-access-external-data",
@@ -629,13 +631,15 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                                                       : 3;
       if (arg.ends_with("shstk"))
         predefine.shstk = arg == "-mshstk";
-      if (arg == "-msse3" || arg == "-mssse3")
+      if (arg == "-msse3" || arg == "-mssse3" || arg == "-mcrc32")
         predefine.x86_features |= x86FeaturesOf(arg.substr(2));
       // Without an extension, those that include it are gone, too.
       if (arg == "-mno-sse3")
-        predefine.x86_features = 0;
+        predefine.x86_features &= ~x86_ssse3;
       if (arg == "-mno-ssse3")
-        predefine.x86_features &= x86_sse3;
+        predefine.x86_features &= ~(x86_ssse3 ^ x86_sse3);
+      if (arg == "-mno-crc32")
+        predefine.x86_features &= ~x86_crc32;
       if (arg.ends_with("direct-access-external-data") && !target.isMacOS())
         lowering.accesses_directly = arg == "-fdirect-access-external-data";
       if (arg.starts_with("-ffp-contract="))

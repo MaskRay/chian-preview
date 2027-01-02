@@ -1935,6 +1935,9 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
   case Intrinsic::Name:                                                                                                \
     return emit(MOpcode::Opcode,                                                                                       \
                 {definition(result(op)), use(reg(args[0])), use(reg(args[1])), imm(f->constBits(args[2]))});
+#define X86_SCALAR(Name, LLVMName, Opcode)                                                                             \
+  case Intrinsic::Name:                                                                                                \
+    return emit(MOpcode::Opcode, {definition(result(op)), use(reg(args[0])), use(reg(args[1]))});
 #include "IR/Intrinsics.def"
   case Intrinsic::RcpPS:
     return packed(MOpcode::RCPPSr);
