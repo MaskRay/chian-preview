@@ -127,3 +127,15 @@ template <int N> void k4(int) noexcept {}
 template <int N> int k5() noexcept(N + 1);
 template <int N> void k6(int) noexcept {}
 K<int> k; // expected-note {{in instantiation of}}
+
+// Defaulted functions that override. The members decide without a noexcept-specifier.
+struct L { virtual ~L(); virtual L &operator=(const struct L2 &) noexcept; };
+struct L1 : L { ~L1() noexcept(false) = default; }; // expected-error {{exception specification of overriding function is more lax than base version}}
+struct Assigned { Assigned &operator=(const Assigned &); };
+struct L2 : L { Assigned a; }; // expected-error {{exception specification of overriding function is more lax than base version}}
+struct L3 : L { ~L3() noexcept(true) = default; };
+template <class T> struct L4 : L { ~L4() noexcept(sizeof(T) == 1) = default; }; // expected-error {{exception specification of overriding function is more lax than base version}}
+L4<char> l4;
+L4<int> l5; // expected-note {{in instantiation of}}
+struct L6 { virtual ~L6() noexcept(sizeof(int) == 4); };
+struct L7 : L6 { May m; }; // expected-error {{exception specification of overriding function is more lax than base version}}

@@ -613,7 +613,7 @@ void Unit::finish() {
       return;
   }
   for (size_t i = 0; i != overriders.size(); ++i)
-    if (const auto [f, g] = overriders[i]; decls.isNoexcept(*g) && !decls.isNoexcept(*f)) {
+    if (const auto [f, g] = overriders[i]; !f->is_deleted && decls.isNoexcept(*g) && !decls.isNoexcept(*f)) {
       loud.report(f->loc, more_lax);
       if (!loud.goOn())
         return;

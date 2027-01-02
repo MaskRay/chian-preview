@@ -777,9 +777,10 @@ bool Classes::findOverridden(const Cx &cx, Function &f) {
       const FunctionTree *const t = as<Fn>(x).tree;
       return t && t->type->function->noexcept_value;
     };
-    // The class has to be complete for that.
-    if (!f.type.isNoexcept() && !f.is_implicit && !f.is_defaulted && !f.is_deleted &&
-        (has_condition(f) || has_condition(g)))
+    // The class has to be complete for a condition, and for what the members of a destructor or defaulted function
+    // throw.
+    if (!f.type.isNoexcept() && !f.is_deleted &&
+        (f.is_defaulted || f.function_kind == FunctionKind::Destructor || has_condition(f) || has_condition(g)))
       u.overriders.push({as<Fn>(&f), as<Fn>(&g)});
     QualType to = g.type.element();
     const QualType from = f.type.element();
@@ -1613,15 +1614,6 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
       !destructor.is_defaulted && destroysNoexcept(c))
     destructor.type = u.types.method(destructor.type, 0, 0, true);
   finishDefaulted(cx, destructor);
-  // findOverridden compares what is written. Without that the members decide.
-  const bool has_noexcept_base = destructor.is_virtual && std::ranges::any_of(c.bases, [](const BaseClass &b) {
-                                   const Function *f = b.record->destructor;
-                                   return f && f->is_virtual && f->type.isNoexcept();
-                                 });
-  if (has_noexcept_base && !destructor.is_deleted && !destructor.type.isNoexcept() && !hasOpenNoexcept(destructor) &&
-      !throwsMore(as<Fn>(destructor)) && !u.decls.isNoexcept(destructor) &&
-      !(cx.fail(destructor.loc, more_lax), cx.errors->goOn()))
-    return false;
   c.has_trivial_destructor = destructor.is_trivial && !destructor.is_deleted;
   auto count = [&](const Function &f) {
     (f.is_trivial ? c.trivial_members : c.nontrivial_members) |= bitOf(f.special);
