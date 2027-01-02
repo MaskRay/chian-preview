@@ -1219,6 +1219,9 @@ NodeId Builtins::builtinCall(const Cx &cx, uint16_t number, SmallVector<NodeId> 
       if (!cx.node(args[1]).is(NodeKind::IntConst))
         return u.nodes.add(cx, NodeKind::Comma, result, loc, u.nodes.toVoid(cx, args[1]), args[0]);
       break;
+    // A hint that only changes the code for a branch or select.
+    case Builtin::unpredictable:
+      return args[0];
     case Builtin::__atomic_signal_fence:
     case Builtin::__c11_atomic_signal_fence:
       if (!isPure(cx.body(), args[0]))

@@ -71,3 +71,16 @@ void pushes(int *p) {
   push<3>(p, 2);
 }
 void fill(int *p) { grow<3>(p); }
+
+// The hint changes no code. The value of the call is that of the argument as a long.
+// CHECK-LABEL: <_Z13unpredictablei>:
+// CHECK:         _Z5oftenv
+// CHECK:         _Z4rarev
+long unpredictable(int x) {
+  static_assert(__is_same(decltype(__builtin_unpredictable(x)), long));
+  if (__builtin_unpredictable(x > 3))
+    often();
+  else
+    rare();
+  return __builtin_unpredictable(x);
+}
