@@ -97,3 +97,10 @@ double function(double x, double y, double z) { return __builtin_fma(x, y, z); }
 // CHECK-LABEL: extended:
 // CHECK:       fmulp
 long double extended(long double x, long double y, long double z) { return x * y + z; }
+
+// Also the vectors of one call.
+// CHECK-LABEL: elementwise:
+// CHECK:       vfnmadd213ps xmm0, xmm1, xmm2
+// AVX-LABEL:   elementwise:
+// AVX-COUNT-4: call "fmaf"@PLT
+Floats elementwise(Floats x, Floats y, Floats z) { return __builtin_elementwise_fma(x, -y, z); }

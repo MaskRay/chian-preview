@@ -231,7 +231,22 @@ OpId FunctionLowering::elementwiseBuiltin(const Node &n, std::span<const NodeId>
   if (type->isBitInt())
     return fail("elementwise operation of a _BitInt", element);
   const bool is_signed = type->isInteger() && isSigned(type), is_float = type->isFloat();
-  OpId a = scalar(args[0]), b = args.size() == 2 ? scalar(args[1]) : OpId::None;
+  const OpId a = scalar(args[0]), b = args.size() > 1 ? scalar(args[1]) : OpId::None;
+  if (id == Builtin::elementwise_fma) {
+    const OpId c = scalar(args[2]);
+    if (type->kind == HK::Float16)
+      return fail("fma of _Float16", element);
+    auto fused = [&](OpId x, OpId y, OpId z) { return intrinsic(Intrinsic::Fma, f[x].type, {x, y, z}); };
+    if (!n.type->isVector())
+      return fused(a, b, c);
+    if (l.hasFMA() && vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t i) {
+        return fused(vectorPart(a, n.type, i), vectorPart(b, n.type, i), vectorPart(c, n.type, i));
+      });
+    return makeVector(n.type, [&](uint64_t i) {
+      return fused(vectorElement(a, n.type, i), vectorElement(b, n.type, i), vectorElement(c, n.type, i));
+    });
+  }
   auto compute = [&](OpId x, OpId y) {
     switch (id) {
     case Builtin::elementwise_abs:
@@ -1100,6 +1115,7 @@ OpId FunctionLowering::builtin(const Node &n) {
     return shuffle(a, b, type_of(0), n.type, [&](uint64_t i) { return uint32_t(body[args[2 + i]].int_value); });
   }
   case Builtin::elementwise_abs:
+  case Builtin::elementwise_fma:
   case Builtin::elementwise_max:
   case Builtin::elementwise_min:
   case Builtin::elementwise_add_sat:
