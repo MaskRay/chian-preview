@@ -147,9 +147,9 @@ void BranchWeights::compute(const Func &f, const ModuleInfo &m) {
       continue;
     }
     auto cold = [&](BlockId s) { return number[s] > i && is_cold[number[s]]; };
-    bool all_cold = true;
+    bool all_cold = true, any_cold = false;
     for (BlockId s : succs)
-      all_cold &= cold(s);
+      all_cold &= cold(s), any_cold |= cold(s);
     is_cold[i] = all_cold;
     auto fails = [&](BlockId s) { return s == error_successor[i] || (number[s] > i && returns_error[number[s]]); };
     const bool may_fail = std::any_of(succs.begin(), succs.end(), fails);
@@ -168,7 +168,7 @@ void BranchWeights::compute(const Func &f, const ModuleInfo &m) {
         w = j ? never : always;
       else if (!all_cold && cold(succs[j]))
         w = never;
-      else if (!all_cold && std::any_of(succs.begin(), succs.end(), cold))
+      else if (!all_cold && any_cold)
         w = always;
       else if (f[t].opc == Opcode::CondBr && f[t].extra)
         w = std::max((j ? invertProbability(f[t].extra) : f[t].extra) / (certain / always), 1u);

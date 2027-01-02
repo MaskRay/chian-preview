@@ -123,6 +123,9 @@ void replaceOperation(Operation &op, Operation &replacement) {
   removeOperation(op);
 }
 
+// How many merges of an operation the policy may reject. Each case of a large switch can compute the same expression.
+constexpr unsigned max_rejections = 32;
+
 void eliminateCommonSubexpressions(const DomTree &dt, ArrayRef<Block *> preorder, CSEPolicy &policy) {
   // The operations with a key, the latest of them first, by its hash.
   struct Entry {
@@ -151,12 +154,15 @@ void eliminateCommonSubexpressions(const DomTree &dt, ArrayRef<Block *> preorder
         hash = std::rotl((hash ^ word) * 0x9E3779B97F4A7C15, 29);
       Entry *&first = table[hash >> 1];
       bool merged = false;
-      for (Entry *e = first; e && !merged; e = e->next) {
+      unsigned num_rejections = 0;
+      for (Entry *e = first; e && !merged && num_rejections != max_rejections; e = e->next) {
         if (!(e->key == key.get()) || (e->op->parent != b && !dt.dominates(e->op->parent, b)))
           continue;
         if (Operation *survivor = policy.merge(*e->op, *op)) {
           e->op = survivor;
           merged = true;
+        } else {
+          ++num_rejections;
         }
       }
       if (!merged) {
