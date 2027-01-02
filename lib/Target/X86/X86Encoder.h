@@ -86,6 +86,18 @@ enum class AluOp : uint8_t { ADD, OR, ADC, SBB, AND, SUB, XOR, CMP };
 enum class CC : uint8_t { O, NO, B, AE, E, NE, BE, A, S, NS, P, NP, L, GE, LE, G };
 inline CC invert(CC c) { return CC(uint8_t(c) ^ 1); }
 
+// What an instruction with a VEX or EVEX prefix has in it. `reg`, `other` and the register in the r/m field are
+// numbers.
+struct VexFields {
+  uint8_t prefix, map, byte;
+  bool is_evex, is_wide;
+  // The vectors have 16 << length bytes.
+  uint8_t length;
+  uint8_t reg, other = 0;
+  // After EVEX, a displacement of 8 bits counts units of 1 << scale bytes.
+  uint8_t scale = 0;
+};
+
 // Appends instructions to `code` and relocations to `fixups`. `size` is the
 // operand size in bytes; forms without sizes ignore it.
 class X86Encoder : public CodeBuffer {
@@ -98,7 +110,8 @@ class X86Encoder : public CodeBuffer {
   }
   void end(uint8_t *p) { code.shrink(p - code.begin()); }
   uint8_t *writeOpcode(uint8_t *p, X86Inst i, unsigned size, unsigned rex);
-  uint8_t *writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned imm_size);
+  // A displacement of 8 bits counts units of 1 << scale bytes.
+  uint8_t *writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned imm_size, unsigned scale = 0);
   uint8_t *writeRegMem(uint8_t *p, X86Inst i, unsigned size, unsigned rex, unsigned reg, const Mem &rm,
                        unsigned imm_size);
 
@@ -113,6 +126,8 @@ public:
   void instImm(X86Inst i, unsigned size, Reg reg, Reg rm, int64_t imm);
   void instImm(X86Inst i, unsigned size, Reg reg, const Mem &rm, int64_t imm);
   void inst(X86Inst i, unsigned size = 4);
+  void vex(const VexFields &v, unsigned rm);
+  void vex(const VexFields &v, const Mem &rm, unsigned imm_size);
 
   void alu(AluOp op, unsigned size, Reg dst, Reg src);
   void alu(AluOp op, unsigned size, Reg dst, const Mem &src);

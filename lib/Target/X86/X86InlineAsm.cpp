@@ -11,7 +11,7 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a, std::span<const AsmConstant>
       .named =
           [](std::string_view name) {
             const Reg r = registerNamed(name).reg;
-            return r == RSP || r == RBP ? Reg(NoReg) : r;
+            return r == RSP || r == RBP || (isXMM(r) && r >= XMM0 + 16) ? Reg(NoReg) : r;
           },
       .general = order,
       .num_vectors = 16,

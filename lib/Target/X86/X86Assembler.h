@@ -16,7 +16,11 @@ struct AsmArgument {
     Debug,
     Segment,
     // mm0 to mm7
-    MMX
+    MMX,
+    // ymm, zmm and the xmm registers from 16 on, which only instructions with a VEX or EVEX prefix have.
+    Vector,
+    // k0 to k7
+    Mask
   } kind = None;
   // In bytes; 0: not known.
   uint8_t size = 0;
@@ -39,6 +43,7 @@ int conditionNamed(std::string_view name);
 // its number in place of its name: \1123\1. Sets `error` for what is not supported.
 std::string expandOperands(std::string_view text, std::span<const AsmArgument> operands, std::string &error);
 
+struct VexRow;
 // Encodes AT&T syntax: the instructions of X86Insts.def and a few others.
 class Assembler final : public AsmReader {
   X86Encoder &e;
@@ -51,6 +56,7 @@ class Assembler final : public AsmReader {
   bool encode(X86Inst i, unsigned size, std::span<const AsmArgument> args);
   bool encodeSpecial(std::string_view name, unsigned size, std::span<const AsmArgument> args);
   bool encodeSystem(std::string_view name, unsigned size, std::span<const AsmArgument> args);
+  bool encodeVex(const VexRow &r, unsigned size, std::span<const AsmArgument> args);
   bool encodeWithStack(std::string_view name);
   bool encodeNamed(std::string_view name, unsigned size, std::span<const AsmArgument> args);
   int64_t constantOperand() override;

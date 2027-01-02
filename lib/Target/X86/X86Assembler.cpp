@@ -4,6 +4,30 @@
 #include <tuple>
 
 namespace lamvil {
+// An instruction with a VEX or EVEX prefix. The operands are in the order of AT&T syntax.
+struct VexRow {
+  std::string_view name;
+  // `ext` is the reg field of a shift.
+  uint8_t prefix, map, byte, ext;
+  enum : uint8_t {
+    None,  // no operand
+    Load,  // rm, reg
+    Store, // reg, memory
+    Masks, // mask, reg
+    Part,  // memory or, for less than 16 bytes, an xmm register; reg
+    // These have three operands.
+    Three,   // rm, other, reg
+    Compare, // Three, whose result with EVEX is a mask
+    Shift,   // immediate, rm, other
+    General, // Three with general registers
+  } operands;
+  enum : uint8_t { VEX = 1, EVEX = 2, Both = 3 } prefixes;
+  // EVEX.W
+  bool is_wide = false;
+  // The bytes that are loaded, or 0 for a whole vector.
+  uint8_t size = 0;
+};
+
 namespace {
 struct Row {
   std::string_view name;
@@ -29,6 +53,45 @@ constexpr VectorShift vector_shifts[] = {
     {"pslld", 0x72, 6}, {"psrlq", 0x73, 2}, {"psllq", 0x73, 6}, {"psrldq", 0x73, 3}, {"pslldq", 0x73, 7},
 };
 constexpr std::string_view alu_names[] = {"add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"};
+constexpr VexRow vex_rows[] = {
+    {"vmovups", 0, 1, 0x10, 0, VexRow::Load, VexRow::Both},
+    {"vmovups", 0, 1, 0x11, 0, VexRow::Store, VexRow::Both},
+    {"vmovaps", 0, 1, 0x28, 0, VexRow::Load, VexRow::Both},
+    {"vmovaps", 0, 1, 0x29, 0, VexRow::Store, VexRow::Both},
+    {"vmovapd", 0x66, 1, 0x28, 0, VexRow::Load, VexRow::Both, true},
+    {"vmovapd", 0x66, 1, 0x29, 0, VexRow::Store, VexRow::Both, true},
+    {"vmovdqu", 0xf3, 1, 0x6f, 0, VexRow::Load, VexRow::VEX},
+    {"vmovdqu", 0xf3, 1, 0x7f, 0, VexRow::Store, VexRow::VEX},
+    {"vmovdqa", 0x66, 1, 0x6f, 0, VexRow::Load, VexRow::VEX},
+    {"vmovdqa", 0x66, 1, 0x7f, 0, VexRow::Store, VexRow::VEX},
+    {"vmovdqa64", 0x66, 1, 0x6f, 0, VexRow::Load, VexRow::EVEX, true},
+    {"vmovdqa64", 0x66, 1, 0x7f, 0, VexRow::Store, VexRow::EVEX, true},
+    {"vmovntdq", 0x66, 1, 0xe7, 0, VexRow::Store, VexRow::Both},
+    {"vmovntdqa", 0x66, 2, 0x2a, 0, VexRow::Load, VexRow::Both},
+    {"vxorps", 0, 1, 0x57, 0, VexRow::Three, VexRow::Both},
+    {"vpxor", 0x66, 1, 0xef, 0, VexRow::Three, VexRow::VEX},
+    {"vpxorq", 0x66, 1, 0xef, 0, VexRow::Three, VexRow::EVEX, true},
+    {"vpand", 0x66, 1, 0xdb, 0, VexRow::Three, VexRow::VEX},
+    {"vpandq", 0x66, 1, 0xdb, 0, VexRow::Three, VexRow::EVEX, true},
+    {"vpor", 0x66, 1, 0xeb, 0, VexRow::Three, VexRow::VEX},
+    {"vpaddb", 0x66, 1, 0xfc, 0, VexRow::Three, VexRow::Both},
+    {"vpshufb", 0x66, 2, 0x00, 0, VexRow::Three, VexRow::Both},
+    {"vpcmpgtb", 0x66, 1, 0x64, 0, VexRow::Compare, VexRow::Both},
+    {"vpcmpeqb", 0x66, 1, 0x74, 0, VexRow::Compare, VexRow::Both},
+    {"vptest", 0x66, 2, 0x17, 0, VexRow::Load, VexRow::VEX},
+    {"vpsraw", 0x66, 1, 0x71, 4, VexRow::Shift, VexRow::Both},
+    {"vpsrlw", 0x66, 1, 0x71, 2, VexRow::Shift, VexRow::Both},
+    {"vpsllw", 0x66, 1, 0x71, 6, VexRow::Shift, VexRow::Both},
+    {"vpmovm2b", 0xf3, 2, 0x28, 0, VexRow::Masks, VexRow::EVEX},
+    {"vpbroadcastb", 0x66, 2, 0x78, 0, VexRow::Part, VexRow::Both, false, 1},
+    {"vbroadcasti128", 0x66, 2, 0x5a, 0, VexRow::Part, VexRow::VEX, false, 16},
+    {"vbroadcasti64x2", 0x66, 2, 0x5a, 0, VexRow::Part, VexRow::EVEX, true, 16},
+    {"vzeroupper", 0, 1, 0x77, 0, VexRow::None, VexRow::VEX},
+    {"mulx", 0xf2, 2, 0xf6, 0, VexRow::General, VexRow::VEX},
+    {"andn", 0, 2, 0xf2, 0, VexRow::General, VexRow::VEX},
+    {"pdep", 0xf2, 2, 0xf5, 0, VexRow::General, VexRow::VEX},
+    {"pext", 0xf3, 2, 0xf5, 0, VexRow::General, VexRow::VEX},
+};
 struct Condition {
   std::string_view name;
   CC cc;
@@ -66,9 +129,13 @@ AsmArgument registerNamed(std::string_view name) {
       v = isDigit(c) && v != 99 ? 10 * v + (c - '0') : 99;
     return v;
   };
-  if (name.starts_with("xmm")) {
-    if (unsigned n = number(name.substr(3)); n < 16)
-      return make(XMM0 + n, 16);
+  if (name.size() > 3 && name.substr(1, 2) == "mm" && name[0] >= 'x') {
+    if (unsigned n = number(name.substr(3)); n < 32) {
+      AsmArgument a = make(XMM0 + n, 16 << (name[0] - 'x'));
+      if (n >= 16 || a.size != 16)
+        a.kind = AsmArgument::Vector;
+      return a;
+    }
   } else if (name.size() > 1 && name[0] == 'r' && isDigit(name[1])) {
     const unsigned size = sizeOfSuffix(name.back() == 'd' ? 'l' : name.back());
     if (unsigned n = number(name.substr(1, name.size() - 1 - (size != 0))); n >= 8 && n < 16)
@@ -187,7 +254,10 @@ int64_t Assembler::constantOperand() { return failHere("expression"), 0; }
 
 AsmArgument Assembler::reference() {
   accept('%');
-  const std::string_view name = word();
+  std::string name(word());
+  // %RAX
+  for (char &c : name)
+    c = tolower(uint8_t(c));
   AsmArgument a = registerNamed(name);
   if (a.kind != AsmArgument::None)
     return a;
@@ -197,10 +267,12 @@ AsmArgument Assembler::reference() {
       return a.kind = AsmArgument::Segment, a.reg = i, a;
   if (name.size() == 3 && name.starts_with("mm") && name[2] >= '0' && name[2] < '8')
     return a.kind = AsmArgument::MMX, a.reg = name[2] - '0', a;
+  if (name.size() == 2 && name[0] == 'k' && name[1] >= '0' && name[1] < '8')
+    return a.kind = AsmArgument::Mask, a.reg = name[1] - '0', a;
   const bool is_control = name.starts_with("cr");
   if ((is_control || name.starts_with("db") || name.starts_with("dr")) && name.size() == 3 && isDigit(name[2]))
     return a.kind = is_control ? AsmArgument::Control : AsmArgument::Debug, a.reg = name[2] - '0', a;
-  fail("register '" + std::string(name) + "'");
+  fail("register '" + name + "'");
   return a;
 }
 
@@ -581,6 +653,76 @@ bool Assembler::encodeSystem(std::string_view name, unsigned size, std::span<con
   return false;
 }
 
+// Whether the operands are those of the row.
+bool Assembler::encodeVex(const VexRow &r, unsigned size, std::span<const AsmArgument> args) {
+  using enum AsmArgument::KindTy;
+  if (r.operands == VexRow::None)
+    return args.empty() && !size && (e.imm(0x77f8c5, 3), true);
+  const bool is_shift = r.operands == VexRow::Shift, has_three = r.operands >= VexRow::Three;
+  if (args.size() != (has_three ? 3 : 2) || std::ranges::any_of(args, &AsmArgument::is_indirect))
+    return false;
+  const AsmArgument &last = args.back();
+  const AsmArgument &rm = r.operands == VexRow::Store ? last : args[is_shift];
+  VexFields v{.prefix = r.prefix, .map = r.map, .byte = r.byte};
+  auto emit = [&] {
+    rm.kind == Memory ? e.vex(v, rm.mem, is_shift) : e.vex(v, rm.reg >= XMM0 ? rm.reg - XMM0 : rm.reg);
+    return true;
+  };
+  if (r.operands == VexRow::General) {
+    auto fits = [&](const AsmArgument &a) { return a.kind == Register && !isXMM(a.reg) && a.size == last.size; };
+    if (!fits(last) || last.size < 4 || (size && size != last.size) || !fits(args[1]) ||
+        !(rm.kind == Memory || fits(rm)))
+      return false;
+    v.is_wide = last.size == 8, v.reg = last.reg, v.other = args[1].reg;
+    return emit();
+  }
+
+  // The operand that gives the size of the vectors.
+  const AsmArgument &vector = r.operands == VexRow::Store ? args[0] : r.operands == VexRow::Compare ? args[1] : last;
+  auto is_vector = [](const AsmArgument &a, unsigned bytes) {
+    return (a.kind == Vector || (a.kind == Register && isXMM(a.reg))) && a.size == bytes;
+  };
+  const unsigned bytes = vector.size;
+  if (size || bytes < 16 || !is_vector(vector, bytes))
+    return false;
+  v.is_evex = r.prefixes == VexRow::EVEX || bytes == 64 || last.kind == Mask ||
+              std::ranges::any_of(args, [](const AsmArgument &a) { return a.kind == Vector && a.reg >= XMM0 + 16; });
+  if (!(r.prefixes & (v.is_evex ? VexRow::EVEX : VexRow::VEX)))
+    return false;
+  if (rm.kind == Memory) {
+    if (is_shift && !v.is_evex)
+      return false;
+  } else if (r.operands == VexRow::Store || (r.operands == VexRow::Part && r.size == 16) ||
+             !(r.operands == VexRow::Masks ? rm.kind == Mask
+                                           : is_vector(rm, r.operands == VexRow::Part ? 16 : bytes))) {
+    return false;
+  }
+  if (r.size == 16 && bytes == 16)
+    return false;
+  if (is_shift) {
+    if (args[0].kind != Immediate || args[0].symbol != ~0u || args[0].value != uint8_t(args[0].value))
+      return false;
+    v.reg = r.ext, v.other = last.reg - XMM0;
+  } else {
+    const AsmArgument &reg = r.operands == VexRow::Store ? args[0] : last;
+    const bool is_mask = r.operands == VexRow::Compare && v.is_evex;
+    if (is_mask ? reg.kind != Mask : !is_vector(reg, bytes))
+      return false;
+    v.reg = is_mask ? reg.reg : reg.reg - XMM0;
+    if (has_three) {
+      if (!is_vector(args[1], bytes))
+        return false;
+      v.other = args[1].reg - XMM0;
+    }
+  }
+  v.length = std::countr_zero(bytes) - 4, v.is_wide = v.is_evex && r.is_wide,
+  v.scale = std::countr_zero(r.size ? r.size : bytes);
+  emit();
+  if (is_shift)
+    e.imm(args[0].value, 1);
+  return true;
+}
+
 // The table has operands in the names of x87 instructions.
 bool Assembler::encodeWithStack(std::string_view name) {
   auto without_spaces = [](std::string_view s) {
@@ -611,6 +753,9 @@ bool Assembler::encodeNamed(std::string_view name, unsigned size, std::span<cons
     return true;
   for (const Row &r : rows)
     if (r.name == name && encode(r.inst, size, args))
+      return true;
+  for (const VexRow &r : vex_rows)
+    if (r.name == name && encodeVex(r, size, args))
       return true;
   return name == "movabs" && encodeNamed("mov", 8, args);
 }

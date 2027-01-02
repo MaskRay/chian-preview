@@ -56,7 +56,7 @@ uint8_t *X86Encoder::writeOpcode(uint8_t *p, X86Inst i, unsigned size, unsigned 
 }
 
 // `imm_size`: the bytes that follow, which a pc-relative address counts from.
-uint8_t *X86Encoder::writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned imm_size) {
+uint8_t *X86Encoder::writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned imm_size, unsigned scale) {
   assert(m.disp == int32_t(m.disp));
   unsigned r = (reg & 7) << 3;
   auto fixup = [&](int64_t addend) {
@@ -73,7 +73,9 @@ uint8_t *X86Encoder::writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned i
     return m.reloc == Reloc::None ? write32(p, m.disp) : fixup(m.disp);
   }
   // rbp and r13 without a displacement mean something else.
-  unsigned mod = m.reloc != Reloc::None ? 2 : !m.disp && (m.base & 7) != RBP ? 0 : isInt8(m.disp) ? 1 : 2;
+  const int64_t units = m.disp >> scale;
+  const bool is_short = units << scale == m.disp && isInt8(units);
+  unsigned mod = m.reloc != Reloc::None ? 2 : !m.disp && (m.base & 7) != RBP ? 0 : is_short ? 1 : 2;
   if (m.index != NoReg || (m.base & 7) == RSP) {
     unsigned index = m.index == NoReg ? 4 : m.index & 7;
     *p++ = mod << 6 | r | 4;
@@ -84,7 +86,7 @@ uint8_t *X86Encoder::writeMem(uint8_t *p, unsigned reg, const Mem &m, unsigned i
   if (m.reloc != Reloc::None)
     return fixup(m.disp);
   if (mod == 1)
-    *p++ = m.disp;
+    *p++ = units;
   else if (mod == 2)
     p = write32(p, m.disp);
   return p;
@@ -181,6 +183,40 @@ void X86Encoder::inst(X86Inst i, unsigned size) {
   if (i.form == X86Form::EXT)
     *p++ = i.ext;
   end(p);
+}
+
+// The prefix and the opcode. `xb`: the bits X and B, which extend the operand in the r/m field.
+static uint8_t *writeVex(uint8_t *p, const VexFields &v, unsigned xb) {
+  const unsigned rxb = (v.reg >> 1 & 4) | xb;
+  const unsigned simd = v.prefix == 0x66 ? 1 : v.prefix == 0xf3 ? 2 : v.prefix == 0xf2 ? 3 : 0;
+  // The registers are inverted.
+  const unsigned last = (~v.other & 15) << 3 | simd;
+  if (v.is_evex) {
+    *p++ = 0x62;
+    *p++ = (~rxb & 7) << 5 | (~v.reg & 16) | v.map;
+    *p++ = v.is_wide << 7 | last | 4;
+    *p++ = v.length << 5 | (~v.other & 16) >> 1;
+  } else if (v.map == 1 && !xb && !v.is_wide) {
+    *p++ = 0xc5;
+    *p++ = (~rxb & 4) << 5 | v.length << 2 | last;
+  } else {
+    *p++ = 0xc4;
+    *p++ = (~rxb & 7) << 5 | v.map;
+    *p++ = v.is_wide << 7 | v.length << 2 | last;
+  }
+  *p++ = v.byte;
+  return p;
+}
+
+void X86Encoder::vex(const VexFields &v, unsigned rm) {
+  uint8_t *p = writeVex(begin(), v, rm >> 3);
+  *p++ = 0xc0 | (v.reg & 7) << 3 | (rm & 7);
+  end(p);
+}
+
+void X86Encoder::vex(const VexFields &v, const Mem &rm, unsigned imm_size) {
+  const unsigned b = rm.base != NoReg && rm.base != RIP ? rm.base >> 3 : 0, x = rm.index != NoReg ? rm.index >> 3 : 0;
+  end(writeMem(writeVex(begin(), v, x << 1 | b), v.reg, rm, imm_size, v.is_evex ? v.scale : 0));
 }
 
 static X86Inst aluMR(AluOp op) { return {X86Form::MR, 0, 0, uint8_t(uint8_t(op) * 8 + 1), 0}; }
