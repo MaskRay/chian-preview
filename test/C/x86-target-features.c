@@ -4,6 +4,11 @@
 // RUN: not lamvil -fno-clang -c -DCALL %s -o %t.o 2>&1 | FileCheck %s --check-prefix=CALL
 // RUN: not lamvil -fno-clang -c -DBUILTIN %s -o %t.o 2>&1 | FileCheck %s --check-prefix=BUILTIN
 // RUN: lamvil -fno-clang -mssse3 -fsyntax-only -DCALL -DBUILTIN %s
+// RUN: not lamvil -fno-clang -fsyntax-only -DAVX -DFMA %s 2>&1 | FileCheck %s --check-prefix=TARGET
+// RUN: not lamvil -fno-clang -mavx -fsyntax-only -DFMA %s 2>&1 | FileCheck %s --check-prefix=TARGET
+// RUN: lamvil -fno-clang -mavx -fsyntax-only -DAVX %s
+// RUN: lamvil -fno-clang -mfma -fsyntax-only -DAVX -DFMA %s
+// RUN: lamvil -fno-clang -O2 -mfma -S -DINTRINSICS %s -o - | FileCheck %s --check-prefix=INTRINSICS
 // RUN: lamvil -mssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSSE3
 // RUN: lamvil -mssse3 -mno-ssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSE3
 // RUN: lamvil -msse3 -mno-sse3 -dM -E -xc %s | FileCheck %s --check-prefix=NONE
@@ -104,4 +109,20 @@ __m128i call(__m128i a) { return _mm_shuffle_epi8(a, a); }
 typedef char V __attribute__((vector_size(16)));
 // BUILTIN: a builtin in a function without its target feature is not supported
 V builtin(V a) { return __builtin_ia32_pshufb128(a, a); }
+#endif
+
+// These change more than instructions, unless all functions have them.
+// TARGET: attribute 'target' is not supported yet
+#ifdef AVX
+__attribute__((target("avx"))) int with_avx(int x) { return x; }
+#endif
+#ifdef FMA
+__attribute__((target("avx,fma"))) double with_fma(double x, double y, double z) { return x * y + z; }
+#endif
+#ifdef INTRINSICS
+#include <immintrin.h>
+// INTRINSICS-LABEL: multiply_add:
+// INTRINSICS:       vfmadd213ps xmm0, xmm1, xmm2
+// INTRINSICS-NEXT:  ret
+__m128 multiply_add(__m128 x, __m128 y, __m128 z) { return _mm_fmadd_ps(x, y, z); }
 #endif

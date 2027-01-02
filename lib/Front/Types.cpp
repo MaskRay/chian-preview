@@ -790,15 +790,19 @@ std::string textOf(const Token *base, const Extent &e) {
 }
 
 // Whether code for the processor that is compiled for does the same as with all instructions of attribute target.
-static bool isPlainTarget(std::string_view features) {
-  // Not fma: expressions would be contracted. Not avx: vectors would be passed in other registers.
+static bool isPlainTarget(std::string_view features, uint32_t x86_features) {
+  // fma contracts expressions and avx passes vectors in other registers, unless `x86_features`, which all functions
+  // have, includes them.
   static constexpr std::string_view plain_ones[] = {
       "mmx",   "sse",  "sse2",    "sse3",     "ssse3",   "sse4.1", "sse4.2", "crc32",  "popcnt", "bmi",   "bmi2",
       "lzcnt", "adx",  "aes",     "movbe",    "pclmul",  "prfchw", "rdrnd",  "rdseed", "sha",    "cx16",  "neon",
       "sha2",  "sha3", "dotprod", "fullfp16", "fp16fml", "v8.1a",  "v8.2a",  "v8.3a",  "v8.4a",  "v8.5a"};
   while (!features.empty()) {
     const size_t end = std::min(features.find(','), features.size());
-    if (std::ranges::find(plain_ones, features.substr(0, end)) == std::end(plain_ones))
+    const std::string_view name = features.substr(0, end);
+    const X86Extension *const extension = findX86Extension(name);
+    if (std::ranges::find(plain_ones, name) == std::end(plain_ones) &&
+        !(extension && (extension->bits & ~x86_features) == 0))
       return false;
     features.remove_prefix(std::min(end + 1, features.size()));
   }
@@ -1113,7 +1117,7 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     if (const std::string_view target = text(); target == "default")
       cx.unsupported(loc, "several versions of a function");
     else {
-      a.needs_extension |= !isPlainTarget(target);
+      a.needs_extension |= !isPlainTarget(target, u.options.x86_features);
       for (std::string_view rest = target; !rest.empty();) {
         const size_t end = std::min(rest.find(','), rest.size());
         a.x86_features |= x86FeaturesOf(rest.substr(0, end));

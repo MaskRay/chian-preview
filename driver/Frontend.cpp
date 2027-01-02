@@ -819,7 +819,7 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     predefine.x86_features |= x86_with_sse42 & ~x86_off;
   if (target.isAArch64() && predefine.x86_features)
     skip("-msse3");
-  lowering.x86_features = predefine.x86_features;
+  lowering.x86_features = parser.x86_features = predefine.x86_features;
   if (predefine.cx16)
     parser.max_atomic_size = lowering.max_atomic_size = 16;
   if (predefine.is_kernel_model && (target.isAArch64() || predefine.pic_level))

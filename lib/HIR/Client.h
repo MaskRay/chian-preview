@@ -26,6 +26,8 @@ struct ParserOptions {
   bool sized_deallocation = false;
   // -fstrict-flex-arrays=: which arrays at the end of a struct can go on behind it for __builtin_object_size, 0 to 3.
   unsigned strict_flex_arrays = 0;
+  // Bits of X86Features.h, which all functions have.
+  uint32_t x86_features = 0;
   // In bytes, of objects that are always lock-free: 16 with -mcx16.
   uint32_t max_atomic_size = 8;
   bool rtti = true, exceptions = true;
