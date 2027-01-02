@@ -1,7 +1,7 @@
 // An index goes on behind what lamvil cannot do and behind errors, writes no code and does without the options that
 // change code.
 // RUN: rm -rf %t && mkdir -p %t && cd %t && cp %s m.c && printf '#if 0\n' > open.h
-// RUN: not lamvil -S m.c -o m.o -print-references -MD -mavx2 -fsanitize=address -std=c89 > out 2> err
+// RUN: not lamvil -S m.c -o m.o -print-references -MD -mavx512f -fsanitize=address -std=c89 > out 2> err
 // RUN: test ! -e m.o && test ! -e m.d
 // RUN: sed '/: file$/d; s/ id [0-9a-f]*$//' out | FileCheck %s --match-full-lines
 // RUN: FileCheck %s --check-prefix=ERR < err
@@ -24,7 +24,7 @@ int in_bad_if;
 int after;
 int mmx(int x) { asm("" : "+y"(x)); return x + after; }
 
-// ERR: warning: m.c: -mavx2 is not supported yet and is left out of the index
+// ERR: warning: m.c: -mavx512f is not supported yet and is left out of the index
 // ERR-NEXT: warning: m.c: -fsanitize is not supported yet and is left out of the index
 // ERR-NEXT: warning: m.c: -std=c89 is not supported yet and is left out of the index
 // ERR-NEXT: m.c:13:1: error: #assert is not supported yet

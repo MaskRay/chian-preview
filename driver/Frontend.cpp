@@ -136,6 +136,7 @@ static bool isIgnored(std::string_view arg) {
       "-m64",
       "-march=x86-64",
       "-march=x86-64-v2",
+      "-march=x86-64-v3",
       "-pipe",
       "-fPIC",
       "-fpic",
@@ -476,9 +477,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
   };
   // The last -march= is the base of -mNAME and -mno-NAME, also of those in front of it.
   const auto march = std::find_if(args.rbegin(), args.rend(), [](const auto &a) { return a.starts_with("-march="); });
-  if (march != args.rend() && *march == "-march=x86-64-v2") {
+  if (march != args.rend() && march->starts_with("-march=x86-64-v")) {
     predefine.is_x86_64_v2 = predefine.cx16 = true;
-    predefine.x86_features = x86_sse42 | x86_with_sse42;
+    predefine.x86_features = march->ends_with("v2") ? x86_64_v2 : x86_64_v3;
   }
   // The bits of -mno-NAME.
   uint32_t x86_off = 0;

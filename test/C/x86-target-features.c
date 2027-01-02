@@ -15,6 +15,8 @@
 // RUN: lamvil -march=x86-64-v2 -dM -E -xc %s | FileCheck %s --check-prefixes=V2,SSE42,POPCNT --implicit-check-not=__k8
 // The base is that of the last -march=, and the options change it from anywhere.
 // RUN: lamvil -mno-popcnt -march=x86-64 -march=x86-64-v2 -msse4.2 -dM -E -xc %s | FileCheck %s --check-prefixes=V2,SSE42 --implicit-check-not=__POPCNT__
+// RUN: lamvil -march=x86-64-v3 -dM -E -xc %s | FileCheck %s --check-prefixes=V2,SSE42,POPCNT,V3 --implicit-check-not=__k8
+// RUN: lamvil -march=x86-64-v3 -mno-avx -dM -E -xc %s | FileCheck %s --check-prefixes=V2,SSE42 --implicit-check-not='__{{AVX|AVX2|FMA|F16C}}__'
 // RUN: lamvil -msse4 -dM -E -xc %s | FileCheck %s --check-prefixes=SSE42,POPCNT --implicit-check-not=__LAHF_SAHF__
 // RUN: lamvil -march=x86-64-v2 -mno-sse4.2 -dM -E -xc %s | FileCheck %s --check-prefixes=V2,CRC32,POPCNT --implicit-check-not=__SSE4_2__
 #include <tmmintrin.h>
@@ -39,6 +41,14 @@
 // V2-DAG: #define __LAHF_SAHF__ 1
 // V2-DAG: #define __GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1
 // V2-DAG: #define __SSE4_1__ 1
+// V3-DAG: #define __AVX2__ 1
+// V3-DAG: #define __AVX__ 1
+// V3-DAG: #define __BMI2__ 1
+// V3-DAG: #define __BMI__ 1
+// V3-DAG: #define __F16C__ 1
+// V3-DAG: #define __FMA__ 1
+// V3-DAG: #define __LZCNT__ 1
+// V3-DAG: #define __MOVBE__ 1
 // SSE42-DAG: #define __SSE4_2__ 1
 // SSE42-DAG: #define __CRC32__ 1
 // CRC32-DAG: #define __CRC32__ 1
