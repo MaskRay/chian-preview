@@ -2305,8 +2305,12 @@ QualType Initialization::decltypeOf(const Cx &cx, NodeId e) {
           m.is(NodeKind::Member))
         for (const Capture &c : u.operators.currentCaptures(cx))
           if (c.field == m.decl && c.variable) {
-            if (c.variable->is_binding)
-              return decltypeOf(cx, u.operators.nameBinding(cx, *c.variable, n.loc));
+            if (c.variable->is_binding) {
+              // decltype(auto) y = x; only asks for the type: the object that x is a part of is not captured.
+              Cx unevaluated = cx;
+              unevaluated.is_unevaluated = true;
+              return decltypeOf(unevaluated, u.operators.nameBinding(unevaluated, *c.variable, n.loc));
+            }
             const QualType element = as<Var>(c.variable)->tuple_element();
             return element ? element : c.variable->type;
           }

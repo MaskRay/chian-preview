@@ -82,7 +82,21 @@ void specified() { Holds<true> t; Holds<false> f; printf("%d %d %d %d\n", t.plai
 #else
 void specified() {}
 #endif
+// The type of a captured binding does not need the object that the binding is a part of.
+struct Triple { int a, b; long c; };
+void bindings() {
+  Triple t{1, 2, 3};
+  auto [a, b, c] = t;
+  auto &[d, e, f] = t;
+  auto copied = [=]() -> decltype(auto) { return b; };
+  auto named = [a]() -> decltype(auto) { return a; };
+  auto variable = [=] { decltype(auto) x = e; return x; };
+  auto referred = [&]() -> decltype(auto) { return d; };
+  printf("%d %d %d %d\n", int(sizeof copied), int(sizeof named), int(sizeof variable), int(sizeof referred));
+  printf("%d %d %d %d\n", copied(), named(), variable(), referred());
+}
 int main() {
+  bindings();
   specified();
   printf("%d\n", nested(5)); constants(); printf("%d\n", defaults()); Free().run(); printf("%d\n", refer<int &>() == &global);
   captures(); { S s; printf("%d %d %d\n", s.get(1), s.value, S::constant()); } nesting(); conversions(); throwing(); printf("%d %d\n", shared(1), shared(2)); Inline i; i.h(); printf("%d %d %d\n", Inline::f(3), i.g()(0) == &i, i.d); Overloaded o{at_file}; printf("%d %d\n", o(1), o("a"));
