@@ -1844,9 +1844,10 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
   if (cx.node(items[0]).is(NodeKind::BracedList))
     return cx.rejectsExtensions() ? cx.fail(loc, "too many braces around scalar initializer")
                                   : initializeList(cx, type, items[0], kind, loc);
-  // C++17: a value of an enumeration from its number.
-  if (kind == InitKind::Direct && type->isEnum() && type->enumeration->is_fixed && cx.typeOf(items[0])->isInteger() &&
-      cx.typeOf(items[0])->canonical != type->canonical) {
+  // C++17: a value of an enumeration from its number. A scoped enumeration does not convert to one.
+  const QualType from = cx.typeOf(items[0]);
+  if (kind == InitKind::Direct && type->isEnum() && type->enumeration->is_fixed && from->isInteger() &&
+      from->canonical != type->canonical && !(from->isEnum() && from->enumeration->is_scoped)) {
     checkNarrowing(cx, items[0], type->enumeration->underlying);
     return cx.failed() ? Bad : u.nodes.cast(cx, u.nodes.rvalue(cx, items[0]), type);
   }

@@ -583,3 +583,14 @@ constexpr const char *s = true ? "ab" : "cd";
 static_assert(s[1] == 'b' && __builtin_strlen(false ? "ab" : "cde") == 3 && sizeof(true ? "ab" : "cd") == 3);
 static_assert(__builtin_constant_p(__builtin_strlen(true ? "ab" : "cd")));
 } // namespace constant_conditions
+
+// [dcl.init.list]/3.8: a list makes an enumeration from a value that converts to its type implicitly.
+namespace lists_for_enumerations {
+enum Fixed : short { f };
+enum class Scoped { s };
+enum class Other { o };
+Fixed a{Scoped::s}; // expected-error {{cannot initialize}}
+Scoped b{Other::o}; // expected-error {{cannot initialize}}
+Scoped c{f}, d{1}, e{Scoped::s};
+Fixed g = Fixed(Scoped::s);
+} // namespace lists_for_enumerations
