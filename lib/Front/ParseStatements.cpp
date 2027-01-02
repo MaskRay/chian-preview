@@ -976,7 +976,8 @@ void Parser::parseFunctionBody(FunctionTree &f) {
         m.args = save(std::vector<ExprTree *>{list});
       } else {
         SmallVector<ExprTree *> args;
-        if (!expect(Tok::LParen) || !parseList(args, Tok::RParen))
+        const TypeTree *const type = u.cursor ? initializedType(*m.name, start, f) : nullptr;
+        if (!expect(Tok::LParen) || !parseList(args, Tok::RParen, nullptr, type))
           return;
         m.args = save(args);
       }

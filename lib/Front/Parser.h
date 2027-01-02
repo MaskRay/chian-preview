@@ -325,6 +325,7 @@ private:
   void completeMember(const ExprTree &object, bool is_arrow);
   void completeName(const ScopeRef *r);
   void completeCall();
+  const TypeTree *initializedType(NameTree &name, const Token *first, const FunctionTree &constructor);
   std::vector<hir::Signature> signaturesOf(const OpenCall &call);
   void initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init, InitStyle &style);
   // Reports an error behind which the reader goes on. False if it has to stop.

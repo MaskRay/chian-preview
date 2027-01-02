@@ -287,6 +287,18 @@ void Parser::complete(Candidates &found, bool is_member) {
   completeCall();
 }
 
+// A() : name(x): the type of the member or base.
+const TypeTree *Parser::initializedType(NameTree &name, const Token *first, const FunctionTree &constructor) {
+  const ClassTree *const c = constructor.owner ? constructor.owner->definition : nullptr;
+  // Not name.symbol, which can be a parameter.
+  const Symbol *const s = c && c->inner && !name.isQualified() ? c->inner->find(name.id) : nullptr;
+  if (s && s->tree && s->tree->kind == DeclTreeKind::Field)
+    return as<ValueTree>(s->tree)->type;
+  TypeTree *const base = typeTree(TypeTreeKind::Name, first);
+  base->name = &name, base->mask = name.mask;
+  return base;
+}
+
 // What the analysis finds for the call. Empty if it cannot know the functions, e.g. if they depend on parameters.
 std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   std::vector<hir::Signature> signatures;

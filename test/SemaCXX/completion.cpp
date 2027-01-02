@@ -220,6 +220,19 @@ int *pointer;
 // DEDUCED: OVERLOAD: Wrapper(<T *first>, int count = 1) OVERLOAD: Wrapper(<const U &from>, T *first, T *last)
 auto deduced = Wrapper(pointer);
 
+// Initializers of a base and of a member with the name of a parameter, and a delegating constructor.
+template <class T> struct Part : Wrapper<T> {
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+4):40 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=BASE_INIT --match-full-lines
+// BASE_INIT: OVERLOAD: Wrapper(T *first, <int count = 1>) OVERLOAD: Wrapper(const U &from, <T *first>, T *last)
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):58 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=MEMBER_INIT --match-full-lines
+// MEMBER_INIT: OVERLOAD: Wrapper(T *first, <int count = 1>) OVERLOAD: Wrapper(const U &from, <T *first>, T *last)
+  Part(int pair) : Wrapper<T>(nullptr, 1), pair(nullptr, pair) {}
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):17 %s | grep OVERLOAD | xargs -d '\n' | FileCheck %s --check-prefix=DELEGATING --match-full-lines
+// DELEGATING: OVERLOAD: Part(<int pair>) OVERLOAD: Part()
+  Part() : Part(1) {}
+  Wrapper<int> pair;
+};
+
 // The end of an initializer is missing.
 #ifdef INITIALIZER
 struct Owner {
@@ -227,7 +240,7 @@ struct Owner {
   Owner(Pair pair);
 };
 // RUN: lamvil++ -DINITIALIZER -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):37 %s | xargs | FileCheck %s --check-prefix=INITIALIZER --match-full-lines
-// INITIALIZER: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second
+// INITIALIZER: COMPLETION: Pair : struct COMPLETION: first : Item first COMPLETION: second : int second OVERLOAD: Item() OVERLOAD: Item(<const Item &>) OVERLOAD: Item(<Item &&>)
 Owner::Owner(Pair pair) : item(pair. {}
 #endif
 
