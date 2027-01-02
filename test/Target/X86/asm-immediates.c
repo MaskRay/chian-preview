@@ -7,6 +7,7 @@ INLINE void and(int v, unsigned char *p) { asm volatile("andb %b1, %0" : "+m"(*p
 INLINE void or(unsigned char v, unsigned char *p) { asm volatile("orb %1, %0" : "+m"(*p) : "iq"(v)); }
 INLINE void shift(unsigned v, int *p) { asm volatile("shll %b1, %0" : "+m"(*p) : "Ic"(v)); }
 INLINE void plain(int v, int *p) { asm volatile("addl %1, %0" : "+m"(*p) : "r"(v)); }
+INLINE void move(unsigned long v) { asm volatile("movl %1, %%r8d; lfence" :: "r"(0), "g"(v) : "r8"); }
 INLINE int in_out(int v, int *p) { asm volatile("addl %0, %1" : "+r"(v), "+m"(*p)); return v; }
 
 // CHECK-LABEL: <constants>:
@@ -21,6 +22,8 @@ INLINE int in_out(int v, int *p) { asm volatile("addl %0, %1" : "+r"(v), "+m"(*p
 // CHECK-NEXT:  shll %cl, (%rdx)
 // CHECK-NEXT:  movl $0x9, [[E:%e..]]
 // CHECK-NEXT:  addl [[E]], (%rdx)
+// CHECK:       movl $0x80000030, %r8d
+// CHECK-NEXT:  lfence
 // CHECK-NEXT:  movl $0x8, [[O:%e..]]
 // CHECK-NEXT:  addl [[O]], (%rdx)
 int constants(long *p, unsigned char *q, int *r) {
@@ -28,5 +31,8 @@ int constants(long *p, unsigned char *q, int *r) {
   and(~128, q), or(200, q);
   shift(31, r), shift(32, r);
   plain(9, r);
+#ifdef __OPTIMIZE__
+  move(0x80000030);
+#endif
   return in_out(8, r);
 }

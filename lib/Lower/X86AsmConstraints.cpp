@@ -33,10 +33,10 @@ static bool allowsImmediate(char letter, int64_t value) {
   }
 }
 
-// Returns the operand for a register with the immediates that the constraint also allows. They are ranges around 0. No
-// instruction but a movabs takes one of more than 32 bits.
+// Returns the operand for a register with the immediates that the constraint also allows. They are ranges around 0. Few
+// instructions take one of more than 32 bits.
 static InlineAsm::Operand withImmediates(InlineAsm::Operand o, std::string_view constraint) {
-  auto add = [&](int32_t first, int32_t last) {
+  auto add = [&](int64_t first, int64_t last) {
     o.first_immediate = std::min(o.first_immediate, first), o.last_immediate = std::max(o.last_immediate, last);
   };
   for (const char c : constraint)
@@ -60,14 +60,16 @@ static InlineAsm::Operand withImmediates(InlineAsm::Operand o, std::string_view 
       add(0, INT8_MAX);
       break;
     case 'Z':
-      add(0, INT32_MAX);
+      add(0, UINT32_MAX);
       break;
     case 'e':
+      add(INT32_MIN, INT32_MAX);
+      break;
     case 'i':
     case 'n':
     case 'g':
     case 'X':
-      add(INT32_MIN, INT32_MAX);
+      add(INT32_MIN, UINT32_MAX);
       break;
     default:
       break;

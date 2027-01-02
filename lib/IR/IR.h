@@ -453,7 +453,7 @@ struct InlineAsm {
     uint32_t result = 0;
     // The constants from first_immediate to last_immediate can be immediates instead of in the register. Empty if the
     // constraint allows none.
-    int32_t first_immediate = 0, last_immediate = -1;
+    int64_t first_immediate = 0, last_immediate = -1;
   };
   // Operands are % and their number. Empty for what only hides values from the passes.
   std::string text;
