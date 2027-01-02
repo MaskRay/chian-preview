@@ -637,6 +637,18 @@ template <class T> struct Machine {
   }
 };
 
+// The number is a token of this declaration, and the type of the member one of another.
+struct Ruler {
+  Ruler(int width, int height, int depth);
+  Ruler(const char *name, int width);
+};
+struct Drawer {
+  Ruler ruler;
+};
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):25 %s | grep OVERLOAD | xargs | FileCheck %s --check-prefix=MEMBER_LIST --match-full-lines
+// MEMBER_LIST: OVERLOAD: Ruler{int width, <int height>, int depth}
+Drawer drawer = {{1234, 5, 6}};
+
 // The constructors of a class without a name.
 struct {
   Item item;

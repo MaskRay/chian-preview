@@ -592,9 +592,12 @@ std::vector<hir::Signature> Parser::signaturesOf(const OpenCall &call) {
   bool has_template_args = false;
   std::span<const TemplateArg> explicit_args;
   SmallVector<NodeId> args;
+  // The type can be of another declaration.
+  Cx of_args = cx;
+  of_args.base = &tokens[base];
   for (ExprTree *arg : call.args) {
     const ExprTree *const known = withKnownParts(*arg);
-    args.push_back(known ? u.exprs.check(cx, *known) : Bad);
+    args.push_back(known ? u.exprs.check(of_args, *known) : Bad);
   }
   if (call.callee) {
     const NodeId callee = u.exprs.check(cx, *callee_tree);
