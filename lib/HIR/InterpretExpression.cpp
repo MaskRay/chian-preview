@@ -1434,6 +1434,7 @@ bool Interpreter::builtin(const Node &n, ConstantValue &out) {
   case Builtin::memmove:
   case Builtin::memcpy_inline:
   case Builtin::strchr:
+  case Builtin::strlen:
   case Builtin::wcslen:
   case Builtin::wcscmp:
   case Builtin::wcsncmp:

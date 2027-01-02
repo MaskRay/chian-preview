@@ -726,10 +726,21 @@ NodeId Builtins::foldBuiltin(const Cx &cx, Builtin id, std::span<const NodeId> a
         SoftFloat(formatOf(type))
             .nan(strtoull(text.c_str(), nullptr, 0), id >= Builtin::nans && id <= Builtin::nansf128),
         type, loc);
-  case Builtin::strlen:
+  case Builtin::strlen: {
     if (literalText(cx.body(), args[0], text))
       return u.nodes.constant(cx, strlen(text.c_str()), type, loc);
-    return NodeId::None;
+    // In C, a call that can be evaluated is an integer constant expression, as in clang, which reads no signed char
+    // or unsigned char here.
+    NodeId s = args[0];
+    while (cx.node(s).is(NodeKind::Cast) && cx.typeOf(cx.node(s).a)->isPointer())
+      s = cx.node(s).a;
+    ConstantValue length;
+    if (u.options.lang.isCXX() || cx.typeOf(s).element().unqualified() != u.types.charType() ||
+        !u.constants.foldConst(cx, builtinNode(cx, id, type, args, loc), length) || length.kind != ConstantValue::Int ||
+        length.isBase())
+      return NodeId::None;
+    return u.nodes.constant(cx, length.bits, type, loc);
+  }
   case Builtin::LINE:
     return u.nodes.constant(cx, u.diags.sources.presumed(cx.default_loc ? cx.default_loc : loc).line, type, loc);
   case Builtin::COLUMN:
