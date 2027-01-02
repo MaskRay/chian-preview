@@ -167,7 +167,7 @@ struct CompileUnit {
   std::string_view producer;
   uint32_t file = 0;
   uint16_t language = 0;
-  // 0: no debug info.
+  // 4 or 5; 0: no debug info.
   uint8_t dwarf_version = 0;
 };
 } // namespace lamvil

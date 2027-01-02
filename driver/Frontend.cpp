@@ -42,9 +42,9 @@ static bool parseStandard(std::string_view name, LangOptions &lang) {
   return false;
 }
 
-// All mean a line table in DWARF 5.
+// Without a number they mean DWARF 5.
 static constexpr std::string_view debug_options[] = {
-    "-g", "-g1", "-g2", "-g3", "-ggdb", "-ggdb3", "-gdwarf", "-gdwarf-5", "-gline-tables-only"};
+    "-g", "-g1", "-g2", "-g3", "-ggdb", "-ggdb3", "-gdwarf", "-gdwarf-4", "-gdwarf-5", "-gline-tables-only"};
 
 // Only for the linker. The value of one may be the next argument.
 static bool isLinkerOption(std::string_view arg) {
@@ -659,6 +659,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         has_debug_info = true;
       else if (arg.starts_with("-gdwarf") || arg.starts_with("-ggdb"))
         skip(arg);
+      if (isOneOf(arg, {"-gdwarf-4", "-gdwarf-5"}))
+        lowering.dwarf_version = arg.back() - '0';
       if (arg.ends_with("signed-char"))
         parser.unsigned_char = arg == "-funsigned-char";
       std::string_view f = arg.substr(std::min<size_t>(2, arg.size()));

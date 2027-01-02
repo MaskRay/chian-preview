@@ -300,7 +300,7 @@ void ElfObjectWriter::addDebugSections() {
   for (uint32_t i = 0; i != DebugWriter::num_sections; ++i)
     if (debug.sections[i].content.size()) {
       const bool is_strings = i == DebugWriter::LineStr;
-      numbers[i] = elf.getSection(".debug_" + std::string(DebugWriter::names[i]), SHT_PROGBITS,
+      numbers[i] = elf.getSection(".debug_" + std::string(debug.nameOf(i)), SHT_PROGBITS,
                                   is_strings ? SHF_MERGE | SHF_STRINGS : 0, is_strings);
     }
   for (uint32_t i = 0; i != DebugWriter::num_sections; ++i)

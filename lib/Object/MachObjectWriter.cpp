@@ -295,7 +295,7 @@ void MachObjectWriter::addDebugSections() {
     DebugWriter::Section &from = debug.sections[i];
     if (!from.content.size())
       continue;
-    Section &s = section(getSection("__DWARF", "__debug_" + std::string(DebugWriter::names[i]), S_ATTR_DEBUG));
+    Section &s = section(getSection("__DWARF", "__debug_" + std::string(debug.nameOf(i)), S_ATTR_DEBUG));
     s.content = std::move(from.content);
     // The linker does not merge these sections, so an offset in one is a number.
     for (const Fixup &x : from.relocs)

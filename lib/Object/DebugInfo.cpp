@@ -4,8 +4,8 @@
 #include "Support/DenseMap.h"
 
 namespace lamvil {
-// Names and numbers of DWARF 5.
-enum : uint8_t {
+// Names and numbers of DWARF 5, and the GNU extensions that stand for some of them in DWARF 4.
+enum : uint16_t {
   tag_array_type = 0x01,
   tag_class_type = 0x02,
   tag_enumeration_type = 0x04,
@@ -40,6 +40,8 @@ enum : uint8_t {
   tag_atomic_type = 0x47,
   tag_call_site = 0x48,
   tag_call_site_parameter = 0x49,
+  tag_gnu_call_site = 0x4109,
+  tag_gnu_call_site_parameter = 0x410a,
 };
 enum : uint16_t {
   at_location = 0x02,
@@ -90,6 +92,10 @@ enum : uint16_t {
   at_loclists_base = 0x8c,
   at_export_symbols = 0x89,
   at_gnu_vector = 0x2107,
+  at_gnu_call_site_value = 0x2111,
+  at_gnu_call_site_target = 0x2113,
+  at_gnu_tail_call = 0x2115,
+  at_gnu_all_call_sites = 0x2117,
 };
 enum : uint8_t {
   form_addr = 0x01,
@@ -105,13 +111,12 @@ enum : uint8_t {
   form_addrx = 0x1b,
   form_loclistx = 0x22,
   form_rnglistx = 0x23,
-  rle_end_of_list = 0,
-  rle_base_addressx = 1,
+  // Both of .debug_rnglists and .debug_loclists.
+  list_end = 0,
+  list_base_addressx = 1,
+  list_offset_pair = 4,
   rle_startx_length = 3,
-  rle_offset_pair = 4,
-  lle_end_of_list = 0,
-  lle_base_addressx = 1,
-  lle_offset_pair = 4,
+  op_addr = 0x03,
   op_deref = 0x06,
   op_const8u = 0x0e,
   op_constu = 0x10,
@@ -134,6 +139,7 @@ enum : uint8_t {
   op_addrx = 0xa1,
   op_entry_value = 0xa3,
   op_gnu_push_tls_address = 0xe0,
+  op_gnu_entry_value = 0xf3,
   ut_compile = 1,
   inl_inlined = 1,
   virtuality_virtual = 1,
@@ -194,28 +200,53 @@ static void describeRegister(ByteWriter &out, uint8_t reg) {
     out.u8(op_regx), out.uleb(reg);
 }
 
+// Returns the GNU extension that DWARF 4 uses for `attribute`, or `attribute` itself: debuggers ignore what they do not
+// know.
+static uint16_t dwarf4Attribute(uint16_t attribute) {
+  switch (attribute) {
+  case at_call_all_calls:
+    return at_gnu_all_call_sites;
+  case at_call_return_pc:
+    return at_low_pc;
+  case at_call_value:
+    return at_gnu_call_site_value;
+  case at_call_origin:
+    return at_abstract_origin;
+  case at_call_tail_call:
+    return at_gnu_tail_call;
+  case at_call_target:
+    return at_gnu_call_site_target;
+  default:
+    return attribute;
+  }
+}
+
 // Entries with the same attributes and forms share an abbreviation.
 class DebugInfoWriter {
   DebugWriter &w;
   ModuleInfo &m;
   DebugWriter::Section &info, &addresses;
   ByteWriter &abbrevs;
-  // Whether there is .debug_loclists.
+  const bool is_dwarf4;
+  // Whether there is .debug_loclists or .debug_loc.
   const bool has_place_lists;
 
   // The abbreviation of the current entry without its number and end, and the values of the attributes.
   ByteWriter shape, values;
   // Fixup::offset is one in `values`.
   SmallVector<Fixup, 2> value_relocs;
+  // The relocations of the expression that is being built; Fixup::offset is relative to its begin. moveRelocs() empties
+  // it.
+  SmallVector<Fixup, 2> expression_relocs;
   // Offsets in `values`, and the entries whose offsets belong there.
   SmallVector<std::pair<uint32_t, uint32_t>, 2> value_references;
   std::unordered_map<std::string, uint32_t> codes;
 
   ByteWriter &add(uint16_t attribute, uint8_t form) {
-    shape.uleb(attribute), shape.uleb(form);
+    shape.uleb(is_dwarf4 ? dwarf4Attribute(attribute) : attribute), shape.uleb(form);
     return values;
   }
-  void begin(uint8_t tag, bool has_children) {
+  void begin(uint16_t tag, bool has_children) {
     shape.bytes.clear(), values.bytes.clear();
     shape.uleb(tag), shape.u8(has_children);
     value_relocs.clear();
@@ -224,8 +255,29 @@ class DebugInfoWriter {
   void string(uint16_t attribute, std::string_view s) { add(attribute, form_string).string(s); }
   void number(uint16_t attribute, uint64_t v) { add(attribute, form_udata).uleb(v); }
   void flag(uint16_t attribute) { add(attribute, form_flag_present); }
-  // `index`: in .debug_addr.
-  void address(uint16_t attribute, uint32_t index) { add(attribute, form_addrx).uleb(index); }
+  // `index`: a result of addAddress().
+  void address(uint16_t attribute, uint32_t index) {
+    if (!is_dwarf4)
+      return add(attribute, form_addrx).uleb(index);
+    ByteWriter &out = add(attribute, form_addr);
+    value_relocs.push_back(addresses.relocs[index]);
+    value_relocs.back().offset = out.size();
+    out.u64(0);
+  }
+  void describeIndexed(ByteWriter &out, uint32_t index) {
+    if (!is_dwarf4)
+      return out.u8(op_addrx), out.uleb(index);
+    out.u8(op_addr);
+    expression_relocs.push_back(addresses.relocs[index]);
+    expression_relocs.back().offset = out.size();
+    out.u64(0);
+  }
+  // Calls `add_to` for each relocation of the expression, which now begins at `offset`.
+  template <class T> void moveRelocs(uint32_t offset, T add_to) {
+    for (Fixup x : expression_relocs)
+      x.offset += offset, add_to(x);
+    expression_relocs.clear();
+  }
   void sectionOffset(uint16_t attribute, DebugWriter::SectionId section, uint32_t offset) {
     ByteWriter &out = add(attribute, form_sec_offset);
     value_relocs.push_back({out.size(), section, offset, Reloc::Abs32});
@@ -239,6 +291,7 @@ class DebugInfoWriter {
   void expression(uint16_t attribute, const ByteWriter &e) {
     ByteWriter &out = add(attribute, form_exprloc);
     out.uleb(e.size());
+    moveRelocs(out.size(), [&](const Fixup &x) { value_relocs.push_back(x); });
     out.append(e.bytes.begin(), e.size());
   }
   void end();
@@ -281,15 +334,41 @@ class DebugInfoWriter {
     uint32_t begin, end, next;
   };
   OwnedVec<Range> ranges;
-  // What is in .debug_rnglists and .debug_loclists behind the header and the offsets of the lists.
-  ByteWriter range_lists, place_lists;
+  // DWARF 5: what is behind the header and the offsets of the lists. DWARF 4: the whole section.
+  DebugWriter::Section range_lists, place_lists;
   OwnedVec<uint32_t> range_offsets, place_offsets;
-  uint32_t num_addresses = 0;
+  // Begins a list whose ranges are relative to a function.
+  void beginList(DebugWriter::Section &list, uint32_t sequence) {
+    ByteWriter &out = list.content;
+    if (!is_dwarf4)
+      return out.u8(list_base_addressx), out.uleb(sequence);
+    out.u64(~uint64_t(0));
+    list.relocate(w.sequences[sequence].symbol, w.sequences[sequence].addend, Reloc::Abs64);
+    out.u64(0);
+  }
+  void addRange(DebugWriter::Section &list, uint32_t begin, uint32_t end) {
+    ByteWriter &out = list.content;
+    if (is_dwarf4)
+      out.u64(begin), out.u64(end);
+    else
+      out.u8(list_offset_pair), out.uleb(begin), out.uleb(end);
+  }
+  void endList(DebugWriter::Section &list) { list.content.fill(is_dwarf4 ? 16 : 1, list_end); }
+  // `offset`: in range_lists or place_lists.
+  void listOffset(uint16_t attribute, uint32_t offset) {
+    const bool is_range = attribute == at_ranges;
+    if (is_dwarf4)
+      return sectionOffset(attribute, is_range ? DebugWriter::RngLists : DebugWriter::LocLists, offset);
+    OwnedVec<uint32_t> &offsets = is_range ? range_offsets : place_offsets;
+    add(attribute, is_range ? form_rnglistx : form_loclistx).uleb(offsets.size());
+    offsets.push(offset);
+  }
 
+  // Returns the index in .debug_addr. In DWARF 4, addresses.relocs is only a list, which never gets to the file.
   uint32_t addAddress(uint32_t symbol, int64_t addend) {
     addresses.relocate(symbol, addend, Reloc::Abs64);
     addresses.content.u64(0);
-    return num_addresses++;
+    return addresses.relocs.size() - 1;
   }
   uint32_t scopeOf(uint32_t call, uint32_t entry, uint32_t root);
   void findScopes();
@@ -338,7 +417,7 @@ class DebugInfoWriter {
 public:
   explicit DebugInfoWriter(DebugWriter &w)
       : w(w), m(w.m), info(w.sections[DebugWriter::Info]), addresses(w.sections[DebugWriter::Addr]),
-        abbrevs(w.sections[DebugWriter::Abbrev].content),
+        abbrevs(w.sections[DebugWriter::Abbrev].content), is_dwarf4(w.isDwarf4()),
         has_place_lists(std::ranges::any_of(
             w.variables, [](const VariablePlace &p) { return p.begin || p.end != VariablePlace::whole_function; })) {}
   void run();
@@ -512,17 +591,27 @@ void DebugInfoWriter::writeUnit() {
   string(at_comp_dir, file.dir);
   sectionOffset(at_stmt_list, DebugWriter::Line, 0);
   // The bases come before the first attribute that is an index.
-  sectionOffset(at_addr_base, DebugWriter::Addr, address_header);
-  if (!w.sequences.empty()) {
-    sectionOffset(at_rnglists_base, DebugWriter::RngLists, list_header);
+  if (!is_dwarf4) {
+    sectionOffset(at_addr_base, DebugWriter::Addr, address_header);
+    if (!w.sequences.empty())
+      sectionOffset(at_rnglists_base, DebugWriter::RngLists, list_header);
     if (has_place_lists)
       sectionOffset(at_loclists_base, DebugWriter::LocLists, list_header);
+  }
+  if (!w.sequences.empty()) {
     add(at_low_pc, form_addr).u64(0);
-    add(at_ranges, form_rnglistx).uleb(0);
-    range_offsets.push(range_lists.size());
-    for (uint32_t i = 0; i != w.sequences.size(); ++i)
-      range_lists.u8(rle_startx_length), range_lists.uleb(i), range_lists.uleb(w.sequences[i].size);
-    range_lists.u8(rle_end_of_list);
+    listOffset(at_ranges, 0);
+    ByteWriter &out = range_lists.content;
+    for (uint32_t i = 0; i != w.sequences.size(); ++i) {
+      const auto &s = w.sequences[i];
+      if (!is_dwarf4) {
+        out.u8(rle_startx_length), out.uleb(i), out.uleb(s.size);
+        continue;
+      }
+      for (const uint32_t offset : {0u, s.size})
+        range_lists.relocate(s.symbol, s.addend + offset, Reloc::Abs64), out.u64(0);
+    }
+    endList(range_lists);
   }
   end();
 }
@@ -619,7 +708,7 @@ void DebugInfoWriter::writeCalls(uint32_t sequence) {
       return isDescribed(a.value) && !(is_inlined && a.value.kind == ValuePlace::EntryValue);
     };
     const bool has_children = std::ranges::any_of(arguments, is_known);
-    begin(tag_call_site, has_children);
+    begin(is_dwarf4 ? tag_gnu_call_site : tag_call_site, has_children);
     address(at_call_return_pc, addAddress(s.symbol, s.addend + call.return_offset));
     if (call.is_tail)
       flag(at_call_tail_call);
@@ -639,10 +728,10 @@ void DebugInfoWriter::writeCalls(uint32_t sequence) {
       if (!is_known(a))
         continue;
       location.bytes.clear(), value.bytes.clear();
+      begin(is_dwarf4 ? tag_gnu_call_site_parameter : tag_call_site_parameter, /*has_children=*/false);
       describeRegister(location, dwarfRegister(a.reg));
-      describeAddress(value, a.value);
-      begin(tag_call_site_parameter, /*has_children=*/false);
       expression(at_location, location);
+      describeAddress(value, a.value);
       expression(at_call_value, value);
       end();
     }
@@ -681,12 +770,11 @@ bool DebugInfoWriter::declares(uint32_t block) const {
 }
 
 void DebugInfoWriter::describeRanges(uint32_t scope, uint32_t sequence) {
-  add(at_ranges, form_rnglistx).uleb(range_offsets.size());
-  range_offsets.push(range_lists.size());
-  range_lists.u8(rle_base_addressx), range_lists.uleb(sequence);
+  listOffset(at_ranges, range_lists.content.size());
+  beginList(range_lists, sequence);
   auto add_range = [&](uint32_t begin, uint32_t end) {
     if (begin != end)
-      range_lists.u8(rle_offset_pair), range_lists.uleb(begin), range_lists.uleb(end);
+      addRange(range_lists, begin, end);
   };
   const Scope &at = scopes[scope];
   const uint32_t last = at.last_range;
@@ -704,7 +792,7 @@ void DebugInfoWriter::describeRanges(uint32_t scope, uint32_t sequence) {
     if (r == last)
       break;
   }
-  range_lists.u8(rle_end_of_list);
+  endList(range_lists);
 }
 
 void DebugInfoWriter::writeInlinedCall(uint32_t scope, uint32_t sequence) {
@@ -802,7 +890,7 @@ void DebugInfoWriter::describeAddress(ByteWriter &out, const ValuePlace &p) {
   }
   case VariablePlace::EntryValue: {
     const uint8_t reg = dwarfRegister(p.place);
-    out.u8(op_entry_value), out.uleb(reg < 32 ? 1 : 2), describeRegister(out, reg);
+    out.u8(is_dwarf4 ? op_gnu_entry_value : op_entry_value), out.uleb(reg < 32 ? 1 : 2), describeRegister(out, reg);
     break;
   }
   case VariablePlace::Constant:
@@ -814,7 +902,7 @@ void DebugInfoWriter::describeAddress(ByteWriter &out, const ValuePlace &p) {
       out.u8(op_constu), out.uleb(p.offset);
     return;
   case VariablePlace::Symbol:
-    out.u8(op_addrx), out.uleb(addAddress(p.place, p.offset));
+    describeIndexed(out, addAddress(p.place, p.offset));
     return;
   }
   if (p.offset)
@@ -891,7 +979,7 @@ void DebugInfoWriter::writePlaces(std::span<const VariablePlace> all, uint32_t s
       expression(at_location, location);
     return;
   }
-  const uint32_t code_size = w.sequences[sequence].size, first = place_lists.size();
+  const uint32_t code_size = w.sequences[sequence].size, first = place_lists.content.size();
   bool has_place = false;
   uint32_t i = 0;
   for (uint32_t begin = all[0].begin; begin < code_size;) {
@@ -909,17 +997,19 @@ void DebugInfoWriter::writePlaces(std::span<const VariablePlace> all, uint32_t s
     }
     if (location.size()) {
       if (!std::exchange(has_place, true))
-        place_lists.u8(lle_base_addressx), place_lists.uleb(sequence);
-      place_lists.u8(lle_offset_pair), place_lists.uleb(begin), place_lists.uleb(end);
-      place_lists.uleb(location.size()), place_lists.append(location.bytes.begin(), location.size());
+        beginList(place_lists, sequence);
+      addRange(place_lists, begin, end);
+      ByteWriter &out = place_lists.content;
+      is_dwarf4 ? out.u16(location.size()) : out.uleb(location.size());
+      moveRelocs(out.size(), [&](const Fixup &x) { place_lists.relocs.push(x); });
+      out.append(location.bytes.begin(), location.size());
     }
     begin = end;
   }
   if (!has_place)
     return;
-  place_lists.u8(lle_end_of_list);
-  add(at_location, form_loclistx).uleb(place_offsets.size());
-  place_offsets.push(first);
+  endList(place_lists);
+  listOffset(at_location, first);
 }
 
 void DebugInfoWriter::writeLocation(uint32_t call, uint32_t entry, uint32_t sequence) {
@@ -930,18 +1020,17 @@ void DebugInfoWriter::writeLocation(uint32_t call, uint32_t entry, uint32_t sequ
              is_tls = has_address && m.symbols[symbol].tls != TLSModel::None;
   if (is_tls) {
     // The address of the descriptor, or the offset in the block of the module.
-    location.u8(op_const8u), location.u64(0);
+    location.u8(op_const8u);
+    expression_relocs.push_back({location.size(), symbol, 0, m.target.isMacOS() ? Reloc::Abs64 : Reloc::DTPOFF64});
+    location.u64(0);
     location.u8(m.target.isMacOS() ? op_form_tls_address : op_gnu_push_tls_address);
   } else if (has_address) {
-    location.u8(op_addrx), location.uleb(addAddress(symbol, 0));
+    describeIndexed(location, addAddress(symbol, 0));
   } else if (const std::span<const VariablePlace> all = placesOf(call, entry); !all.empty()) {
     return writePlaces(all, sequence);
   }
   if (location.size())
     expression(at_location, location);
-  if (is_tls)
-    value_relocs.push_back(
-        {values.size() - location.size() + 1, symbol, 0, m.target.isMacOS() ? Reloc::Abs64 : Reloc::DTPOFF64});
 }
 
 void DebugInfoWriter::writeEntry(uint32_t entry) {
@@ -1064,9 +1153,13 @@ void DebugInfoWriter::run() {
     addAddress(s.symbol, s.addend);
 
   ByteWriter &d = info.content;
-  d.u32(0), d.u16(5), d.u8(ut_compile), d.u8(8);
+  d.u32(0), d.u16(m.unit.dwarf_version);
+  if (!is_dwarf4)
+    d.u8(ut_compile), d.u8(8);
   info.relocate(DebugWriter::Abbrev, 0, Reloc::Abs32);
   d.u32(0);
+  if (is_dwarf4)
+    d.u8(8);
   writeUnit();
   for (uint32_t i = 0; i != w.sequences.size(); ++i)
     if (const uint32_t entry = m.subprograms[w.sequences[i].subprogram].entry; !entry || is_inlined[entry])
@@ -1079,6 +1172,12 @@ void DebugInfoWriter::run() {
   for (const auto &[offset, entry] : references)
     d.set32(offset, offsets[entry]);
   abbrevs.u8(0);
+  if (is_dwarf4) {
+    a.bytes.clear();
+    w.sections[DebugWriter::RngLists] = std::move(range_lists);
+    w.sections[DebugWriter::LocLists] = std::move(place_lists);
+    return;
+  }
   a.set32(0, a.size() - 4);
 
   auto write_lists = [&](DebugWriter::SectionId section, const OwnedVec<uint32_t> &offsets, const ByteWriter &lists) {
@@ -1089,9 +1188,9 @@ void DebugInfoWriter::run() {
       out.u32(4 * num_lists + offset);
     out.append(lists.bytes.begin(), lists.size());
   };
-  write_lists(DebugWriter::RngLists, range_offsets, range_lists);
+  write_lists(DebugWriter::RngLists, range_offsets, range_lists.content);
   if (has_place_lists)
-    write_lists(DebugWriter::LocLists, place_offsets, place_lists);
+    write_lists(DebugWriter::LocLists, place_offsets, place_lists.content);
 }
 
 void DebugWriter::write() {

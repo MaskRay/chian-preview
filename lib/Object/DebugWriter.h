@@ -10,9 +10,13 @@ namespace lamvil {
 // Collects the lines, inlined calls and variables of functions. What it writes does not depend on the object format.
 class DebugWriter {
 public:
+  // RngLists and LocLists are .debug_ranges and .debug_loc in DWARF 4, which has no LineStr and Addr.
   enum SectionId : uint32_t { LineStr, Line, Abbrev, RngLists, LocLists, Addr, Info, num_sections };
   // Without the prefix ".debug_" or "__debug_".
-  static constexpr std::string_view names[] = {"line_str", "line", "abbrev", "rnglists", "loclists", "addr", "info"};
+  std::string_view nameOf(uint32_t section) const {
+    static constexpr std::string_view names[] = {"line_str", "line", "abbrev", "rnglists", "loclists", "addr", "info"};
+    return !isDwarf4() ? names[section] : section == RngLists ? "ranges" : section == LocLists ? "loc" : names[section];
+  }
   struct Section {
     ByteWriter content;
     // Those of type Abs32 are offsets in section `symbol`. All others refer to what an object file has: a function as
@@ -62,6 +66,7 @@ private:
     bool has_cfa_places = false;
   };
   uint32_t addInlinedCall(const Func &f, uint32_t call);
+  bool isDwarf4() const { return m.unit.dwarf_version == 4; }
   void writeLineTable();
 
   ModuleInfo &m;
@@ -75,7 +80,8 @@ private:
   // CallSite::first_argument is in call_arguments here.
   OwnedVec<CallSite> calls;
   OwnedVec<CallArgument> call_arguments;
-  // By index in ModuleInfo::files: the number in the line table.
+  // By index in ModuleInfo::files: the number in the line table. File 1 is the first one in DWARF 4, and file 0 in
+  // DWARF 5.
   OwnedVec<uint32_t> file_number;
 };
 } // namespace lamvil

@@ -3,7 +3,7 @@
 
 using namespace lamvil;
 
-// Names and numbers of DWARF 5.
+// Names and numbers of DWARF 4 and 5.
 enum : uint8_t {
   form_udata = 0x0f,
   form_data16 = 0x1e,
@@ -113,10 +113,11 @@ void DebugWriter::writeLineTable() {
     strings.string(s);
     out.u32(0);
   };
+  const bool is_dwarf4 = isDwarf4();
   out.u32(0);
-  out.u16(5);
-  out.u8(8); // size of an address
-  out.u8(0);
+  out.u16(m.unit.dwarf_version);
+  if (!is_dwarf4)
+    out.u8(8), out.u8(0); // size of an address and of a segment selector
   uint32_t header_length = out.size();
   out.u32(0);
   out.u8(1); // smallest instruction
@@ -136,7 +137,7 @@ void DebugWriter::writeLineTable() {
   bool has_md5 = true;
   for (uint32_t i = 0; i != file_order.size(); ++i) {
     uint32_t n = file_order[i];
-    file_number[n] = i;
+    file_number[n] = i + is_dwarf4;
     has_md5 &= m.files[n].has_md5;
     uint32_t d = 0;
     while (d != dirs.size() && m.files[dirs[d]].dir != m.files[n].dir)
@@ -145,25 +146,38 @@ void DebugWriter::writeLineTable() {
       dirs.push(n);
     dir_of.push(d);
   }
-  out.u8(1);
-  out.uleb(lnct_path), out.uleb(form_line_strp);
-  out.uleb(dirs.size());
-  for (uint32_t n : dirs)
-    line_string(m.files[n].dir);
-  out.u8(has_md5 ? 3 : 2);
-  out.uleb(lnct_path), out.uleb(form_line_strp);
-  out.uleb(lnct_directory_index), out.uleb(form_udata);
-  if (has_md5)
-    out.uleb(lnct_md5), out.uleb(form_data16);
-  // The file register of a line number program starts with 1, and BFD rejects a table without that file.
-  const uint32_t num_entries = std::max<uint32_t>(file_order.size(), 2);
-  out.uleb(num_entries);
-  for (uint32_t i = 0; i != num_entries; ++i) {
-    const uint32_t n = i % file_order.size();
-    line_string(m.files[file_order[n]].name);
-    out.uleb(dir_of[n]);
+  if (is_dwarf4) {
+    // The directory of the unit is not in the list.
+    for (uint32_t i = 1; i != dirs.size(); ++i)
+      out.string(m.files[dirs[i]].dir);
+    out.u8(0);
+    for (uint32_t i = 0; i != file_order.size(); ++i) {
+      out.string(m.files[file_order[i]].name);
+      out.uleb(dir_of[i]);
+      out.u8(0), out.u8(0); // neither time nor size
+    }
+    out.u8(0);
+  } else {
+    out.u8(1);
+    out.uleb(lnct_path), out.uleb(form_line_strp);
+    out.uleb(dirs.size());
+    for (uint32_t n : dirs)
+      line_string(m.files[n].dir);
+    out.u8(has_md5 ? 3 : 2);
+    out.uleb(lnct_path), out.uleb(form_line_strp);
+    out.uleb(lnct_directory_index), out.uleb(form_udata);
     if (has_md5)
-      out.append(m.files[file_order[n]].md5, 16);
+      out.uleb(lnct_md5), out.uleb(form_data16);
+    // The file register of a line number program starts with 1, and BFD rejects a table without that file.
+    const uint32_t num_entries = std::max<uint32_t>(file_order.size(), 2);
+    out.uleb(num_entries);
+    for (uint32_t i = 0; i != num_entries; ++i) {
+      const uint32_t n = i % file_order.size();
+      line_string(m.files[file_order[n]].name);
+      out.uleb(dir_of[n]);
+      if (has_md5)
+        out.append(m.files[file_order[n]].md5, 16);
+    }
   }
   out.set32(header_length, out.size() - header_length - 4);
 

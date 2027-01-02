@@ -214,10 +214,11 @@ void AsmWriter::readLineTable() {
       continue;
     const Section &s = elf.sections[n];
     const uint8_t *data = s.content.bytes.begin();
-    // The length of the rest of the header is at 8, and what depends on it begins with the smallest instruction.
-    ByteReader in{data, 12 + readNumber(data + 8, 4)};
-    const int line_base = int8_t(data[15]);
-    const unsigned line_range = data[16], opcode_base = data[17];
+    // Behind the length of the rest of the header. DWARF 5 has two sizes in front of it.
+    const uint32_t at = m.unit.dwarf_version == 4 ? 10 : 12;
+    ByteReader in{data, at + readNumber(data + at - 4, 4)};
+    const int line_base = int8_t(data[at + 3]);
+    const unsigned line_range = data[at + 4], opcode_base = data[at + 5];
     DenseMap<uint32_t, const Fixup *> addresses;
     for (const Fixup &x : s.relocs)
       if (x.type == Reloc::Abs64)
@@ -280,13 +281,19 @@ void AsmWriter::printFiles() {
   // Without functions there are no rows, but .debug_info refers to the files.
   if (std::ranges::find(section_names, ".debug_line") == section_names.end())
     return;
+  // GNU as takes a directory of its own and a file 0 only for DWARF 5.
+  const bool is_dwarf4 = m.unit.dwarf_version == 4;
   std::vector<uint32_t> order(m.files.size());
   for (uint32_t i = 0; i != m.files.size(); ++i)
-    order[debug.file_number[i]] = i;
-  const bool has_md5 = std::ranges::all_of(m.files, [](const SourceFile &f) { return f.has_md5; });
+    order[debug.file_number[i] - is_dwarf4] = i;
+  const bool has_md5 = !is_dwarf4 && std::ranges::all_of(m.files, [](const SourceFile &f) { return f.has_md5; });
   for (uint32_t i = 0; i != order.size(); ++i) {
     const SourceFile &f = m.files[order[i]];
-    std::string line = "\t.file\t" + std::to_string(i) + " " + quote(f.dir) + " " + quote(f.name);
+    std::string line = "\t.file\t" + std::to_string(i + is_dwarf4) + " ";
+    if (is_dwarf4)
+      line += quote(f.name.starts_with('/') ? std::string(f.name) : std::string(f.dir) + "/" + std::string(f.name));
+    else
+      line += quote(f.dir) + " " + quote(f.name);
     if (has_md5) {
       line += " md5 0x";
       for (const uint8_t x : f.md5)

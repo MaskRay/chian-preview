@@ -621,7 +621,7 @@ void Lowering::describeSource(std::string_view path, std::string_view directory,
   m.locations.push({});
   m.files.push({arena.save(remapPath(options.debug_prefixes, directory)), arena.save(name), {}, false});
   file_ids.findOrAdd(std::hash<std::string_view>()(name), 0, [](uint32_t) { return false; });
-  m.unit = {"lamvil", 0, uint16_t(language), 5};
+  m.unit = {"lamvil", 0, uint16_t(language), options.dwarf_version};
   m.debug_entries.push({.kind = DebugEntry::Unit});
   debug = std::make_unique<DebugInfo>(m, arena, written, options.is_cxx, [this](SourceLoc loc) {
     const PresumedLoc at = sources.presumed(loc);

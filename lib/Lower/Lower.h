@@ -84,6 +84,8 @@ struct LowerOptions {
   bool unwind_tables = true;
   // ModuleInfo::has_debug_frame
   bool has_debug_frame = false;
+  // CompileUnit::dwarf_version if there is debug info: 4 or 5.
+  uint8_t dwarf_version = 5;
   // Whether a call in front of a return may be a jump, as without -fno-optimize-sibling-calls.
   bool tail_calls = true;
   // Inline functions without an attribute are hidden.
