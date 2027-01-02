@@ -1365,7 +1365,8 @@ bool Parser::checkDefaultArguments(const FunctionTree &f) {
     return false;
   };
   const DeclTree *first = f.symbol ? f.symbol->tree : nullptr;
-  if (first && first->kind == DeclTreeKind::Template)
+  const bool is_template = first && first->kind == DeclTreeKind::Template;
+  if (is_template)
     first = as<TemplateTree>(first)->pattern;
   if (first && first->kind != DeclTreeKind::Function)
     first = nullptr;
@@ -1378,6 +1379,10 @@ bool Parser::checkDefaultArguments(const FunctionTree &f) {
     const bool is_given = has(f, i);
     const Token *const at = &tokens[base + p.extent.at];
     if (is_known && is_given && !complain(at, "redefinition of default argument"))
+      return false;
+    // [dcl.fct.default]/4: only a function that is not a template gets more of them later.
+    if (is_template && first && first != &f && is_given && !is_known && !f.qualified() &&
+        !complain(at, "default arguments cannot be added to a function template that has already been declared"))
       return false;
     if (is_behind && !is_known && !is_given && !p.is_pack && !p.sized &&
         !complain(at, "missing default argument on parameter" + (p.name ? " " + quoted(p.name) : "")))

@@ -449,3 +449,14 @@ struct S {
 const int S::i;
 const auto S::j; // expected-error {{with deduced type 'const auto' requires an initializer}}
 } // namespace placeholders
+
+// A later declaration of a function template has no new default arguments, unlike one of a function.
+namespace later_default_arguments {
+template <class T> void f(T, int);
+template <class T> void f(T, int = 0); // expected-error {{default arguments cannot be added to a function template}}
+template <class T> void f(T, long = 0);
+template <class T> void g(T, int = 0);
+template <class T> void g(T, int);
+void h(int);
+void h(int = 0);
+} // namespace later_default_arguments
