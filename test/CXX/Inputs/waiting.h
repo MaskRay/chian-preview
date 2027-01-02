@@ -410,3 +410,16 @@ template <class T> struct Json {
   Iter<Json> first;
 };
 Json<int>::object unused_json();
+// NodeItem completes the list, but not its arguments. The type of iterator needs NodeOption<NodeBlock>, which must not
+// complete NodeBlock, as a friend of that has the same type.
+template <class T> struct NodeOption { static const bool value = true; };
+template <bool> struct PickLink { using type = long; };
+template <class T, class U> struct NodeList { using iterator = typename PickLink<NodeOption<U>::value>::type; };
+struct NodeBlock;
+struct NodeItem {
+  char size[sizeof(NodeList<NodeItem, NodeBlock>)];
+  NodeList<NodeItem, NodeBlock>::iterator erase();
+};
+struct NodeBlock {
+  friend NodeList<NodeItem, NodeBlock>::iterator NodeItem::erase();
+};

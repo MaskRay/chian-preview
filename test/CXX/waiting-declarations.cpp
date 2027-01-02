@@ -17,6 +17,7 @@ static_assert(sizeof(Referring<HoldsReferring>) == 8);
 static_assert(sizeof(Base<Owner<HoldsOwners>>) == 1);
 static_assert(sizeof(NamesLater) == 16);
 static_assert(sizeof(DerivesBeforeItsUser) == 8);
+static_assert(sizeof(((NodeItem *)nullptr)->erase()) == 8);
 // TODO: in a system header the member alias of Iter waits, and is not seen.
 #ifdef USER_HEADER
 static_assert(sizeof(Iter<Json<int>>) == 4);

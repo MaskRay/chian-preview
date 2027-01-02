@@ -1413,6 +1413,7 @@ bool Declarations::typed(Alias &a) {
   const TypedefTree &t = *a.tree;
   Errors quiet(u);
   const Class *const around = Templates::classAround(a.scope);
+  const Restore typing(num_typing_members, num_typing_members + (around != nullptr));
   Cx cx = contextIn(u, t, a.env, nullptr, around && around->made_by_guide ? quiet : u.loud);
   // One in a function that needs no frame: its statement checks the access, which the parser cannot yet.
   cx.ignores_access |= !a.env && t.symbol && t.symbol->scope && t.symbol->scope->kind == Scope::Block;
@@ -2102,7 +2103,8 @@ bool Declarations::complete(Class &c) {
   // As where every class is completed at its definition, before anything can ask for the specialization. Not within the
   // completion of a class, as one of the arguments can have a member of it:
   //   struct A { Ptr<B> b; };   struct B { A a; };
-  if (c.instance && c.completed == State::Unknown && !num_completing) {
+  // Nor while the type of a member alias is computed, as an argument can name that alias.
+  if (c.instance && c.completed == State::Unknown && !num_completing && !num_typing_members) {
     completeArguments(c.instance->args);
     if (c.is_complete)
       return true;
