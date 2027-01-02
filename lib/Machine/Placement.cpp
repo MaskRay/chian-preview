@@ -510,12 +510,11 @@ Operation *PlacementCSE::merge(Operation &existing, Operation &fresh) {
     separate += p.frequency(first);
   if (second)
     separate += p.frequency(second);
-  Block *merged = nullptr;
+  Block *merged = nullptr, *late = nullptr;
+  bool unspillable = false;
   if (p.isPinned(existing) || p.isPinned(fresh)) {
     merged = existing.parent;
   } else {
-    Block *late = nullptr;
-    bool unspillable = false;
     for (Operation *op : {&existing, &fresh}) {
       const Preview &its = previews.lookup(op);
       if (!its.late)
@@ -543,8 +542,14 @@ Operation *PlacementCSE::merge(Operation &existing, Operation &fresh) {
   append_range(stale, definitions(existing));
   append_range(stale, definitions(fresh));
   Operation *survivor = mergeWithLoc(existing, fresh);
-  if (survivor)
+  if (survivor) {
     invalidate(stale);
+    // predict() would walk all uses for `late`. Where it sinks to depends on the other readers of its operands, of
+    // which the dropped operation was one.
+    if (late)
+      merged = paths.sinkBelow(*survivor, late, unspillable);
+    previews[survivor] = {.known = true, .unspillable = unspillable, .target = merged, .late = late};
+  }
   return survivor;
 }
 

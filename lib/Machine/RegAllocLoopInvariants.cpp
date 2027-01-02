@@ -239,6 +239,11 @@ bool carryLoopInvariants(MIFunction &f, const Liveness &live, const RegisterPres
   // The values that each loop or a loop around it carries.
   DenseMap<const Loop *, DenseSet<const Value *>> carried_in;
   DenseMap<const Loop *, RegUnits> loop_clobbers;
+  // How often a loop reads each value that is live into it, in fixed registers and otherwise.
+  struct Reads {
+    double fixed = 0, other = 0;
+  };
+  IdMap<Reads> reads(f.getNumValueIds());
 
   // Outer loops choose first, of loops side by side the one nearest the
   // entry.
@@ -274,7 +279,22 @@ bool carryLoopInvariants(MIFunction &f, const Liveness &live, const RegisterPres
     SmallVector<Value *, 16> live_through;
     for (Value *v : live.getLiveIn(*header))
       if (v->type.isRegister())
-        live_through.push_back(v);
+        live_through.push_back(v), reads[v] = {};
+    for (const Block *member : members) {
+      const double member_weight = getWeight(frequencies, *member);
+      auto add = [&](const Operand *use) {
+        if (const Value *v = use->get()) {
+          Reads &r = reads[v];
+          (isFixed(*use) ? r.fixed : r.other) += member_weight;
+        }
+      };
+      for (const Operation *op : member->operations)
+        for (const Operand *use : op->operands)
+          add(use);
+      for (const BlockEdge *edge : member->outs)
+        for (const Operand *use : edge->operands)
+          add(use);
+    }
     RegUnits clobbered;
     for (const Block *member : members)
       for (const Operation *op : member->operations)
@@ -311,12 +331,9 @@ bool carryLoopInvariants(MIFunction &f, const Liveness &live, const RegisterPres
       if (recipe && around != loop_clobbers.end() && def && !loops.contains(*l->parent, *def->parent) &&
           target.isConstantPoolLoad(*def) && !class_units.intersects(around->second))
         continue;
-      double weight = 0;
-      for (Operand *use : getReads(*v, loops, *l))
-        // A read in a fixed register of a value with a recipe gets a copy or
-        // a definition of its own either way.
-        if (!recipe || !isFixed(*use))
-          weight += getWeight(frequencies, *use->getReaderBlock());
+      // A read in a fixed register of a value with a recipe gets a copy or
+      // a definition of its own either way.
+      const double weight = reads[v].other + (recipe ? 0 : reads[v].fixed);
       if (weight > entry_weight)
         candidates.push_back({weight, order.lookup(v), v, recipe});
     }

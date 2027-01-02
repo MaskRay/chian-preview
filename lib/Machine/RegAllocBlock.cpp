@@ -532,9 +532,16 @@ void Allocator::coalesceSpillSlots() {
         numbers[v] = candidates.push(temp, v);
       }
 
-  // The pairs of candidates of which one is defined while the other is live,
-  // the lower number first.
-  DenseSet<std::pair<unsigned, unsigned>> conflicts;
+  // By the number of a carried argument, that of the value it stands in for.
+  Vec<unsigned> carried_numbers(temp, candidates.size(), ~0u);
+  for (auto &[argument, carried_argument] : carried)
+    carried_numbers[numbers.lookup(argument)] = numbers.lookup(carried_argument.v);
+
+  // Two candidates of which `n` is defined while `other` is live, except for a carried argument and its value.
+  struct Conflict {
+    unsigned n, other;
+  };
+  Vec<Conflict> conflicts;
   Vec<unsigned> live_numbers, places(temp, candidates.size(), ~0u);
   auto enter = [&](Value *v) {
     unsigned n = numbers.lookup(v);
@@ -556,8 +563,8 @@ void Allocator::coalesceSpillSlots() {
     for (Value *v : definitions)
       if (unsigned n = numbers.lookup(v); n != ~0u)
         for (unsigned other : live_numbers)
-          if (other != n)
-            conflicts.insert(std::minmax(n, other));
+          if (other != n && carried_numbers[n] != other && carried_numbers[other] != n)
+            conflicts.push(temp, {n, other});
     for (Value *v : definitions)
       if (unsigned n = numbers.lookup(v); n != ~0u)
         leave(n);
@@ -574,25 +581,38 @@ void Allocator::coalesceSpillSlots() {
     while (!live_numbers.empty())
       leave(live_numbers.back());
   }
-  for (auto &[argument, carried_argument] : carried) {
-    unsigned n = numbers.lookup(argument);
-    unsigned other = numbers.lookup(carried_argument.v);
-    conflicts.erase(std::minmax(n, other));
-  }
+  // others[first_of[n]] up to others[first_of[n + 1]] have a conflict with n.
+  Vec<unsigned> first_of(temp, candidates.size() + 1, 0), others(temp, 2 * conflicts.size(), 0);
+  for (auto [n, other] : conflicts)
+    ++first_of[n], ++first_of[other];
+  for (unsigned i = 0, sum = 0; i != first_of.size(); ++i)
+    sum += first_of[i], first_of[i] = sum;
+  for (auto [n, other] : conflicts)
+    others[--first_of[n]] = other, others[--first_of[other]] = n;
 
-  Vec<unsigned> leaders(temp, candidates.size(), 0);
+  // By leader, how many candidates and conflicts a group has.
+  Vec<unsigned> leaders(temp, candidates.size(), 0), sizes(temp, candidates.size(), 0);
   std::vector<SmallVector<unsigned, 4>> groups(candidates.size());
   for (unsigned i = 0, e = candidates.size(); i != e; ++i) {
     leaders[i] = i;
     groups[i].push_back(i);
+    sizes[i] = 1 + first_of[i + 1] - first_of[i];
   }
+  auto interfere = [&](unsigned a, unsigned b) {
+    if (sizes[a] > sizes[b])
+      std::swap(a, b);
+    for (unsigned n : groups[a])
+      for (unsigned i = first_of[n]; i != first_of[n + 1]; ++i)
+        if (leaders[others[i]] == b)
+          return true;
+    return false;
+  };
   for (auto &[first, second] : pairs) {
     unsigned left = leaders[numbers.lookup(first)];
     unsigned right = leaders[numbers.lookup(second)];
-    if (left == right || any_of(groups[left], [&](unsigned n) {
-          return any_of(groups[right], [&](unsigned other) { return conflicts.contains(std::minmax(n, other)); });
-        }))
+    if (left == right || interfere(left, right))
       continue;
+    sizes[left] += sizes[right];
     for (unsigned n : groups[right])
       leaders[n] = left;
     append_range(groups[left], groups[right]);
