@@ -10,7 +10,7 @@ static bool anyBad(std::span<const NodeId> list) { return std::ranges::find(list
 //===----------------------------------------------------------------------===//
 
 NodeId Operators::failDeleted(const Cx &cx, const Function &f, SourceLoc loc) {
-  const std::string notes = u.classes.explainDeleted(cx, f);
+  const Notes notes = u.classes.explainDeleted(cx, f);
   reportDeleted(cx, f, loc);
   return u.addNotes(notes), Bad;
 }
@@ -339,10 +339,10 @@ NodeId Operators::callValue(const Cx &cx, NodeId callee, SmallVector<NodeId> &ar
     const Candidate *best = u.overloading.bestCandidate(candidates, is_ambiguous);
     if (!best) {
       const std::string object = "object of type '" + u.print(type) + "'";
-      const std::string notes = candidates.empty()
-                                    ? u.overloading.explain(cx, visible, callee, args, {}, /*with_explicit=*/false,
-                                                            /*is_address=*/false, /*is_ambiguous=*/false)
-                                    : u.overloading.explainTie(cx, candidates);
+      const Notes notes = candidates.empty()
+                              ? u.overloading.explain(cx, visible, callee, args, {}, /*with_explicit=*/false,
+                                                      /*is_address=*/false, /*is_ambiguous=*/false)
+                              : u.overloading.explainTie(cx, candidates);
       cx.follow(
           loc,
           (candidates.empty() ? "no matching function for call to " + object : "call to " + object + " is ambiguous") +

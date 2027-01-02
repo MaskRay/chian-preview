@@ -184,17 +184,17 @@ bool Constants::failTo(const Cx &cx, SourceLoc loc, std::string message) const {
   return false;
 }
 
-std::string Constants::callNotes() const {
+Notes Constants::callNotes() const {
   const auto &calls = interpreter.reason_calls;
   if (calls.empty() || !interpreter.reason_loc)
-    return "";
-  std::string notes = u.diags.place(interpreter.reason_loc) + "note: " + interpreter.reason + "\n";
+    return {};
+  Notes notes{{interpreter.reason_loc, interpreter.reason}};
   for (size_t i = 0; i != calls.size(); ++i) {
     if (calls.size() > Unit::max_notes && i == Unit::max_notes / 2) {
-      notes += "note: (skipping " + std::to_string(calls.size() - Unit::max_notes) + " calls in backtrace)\n";
+      notes.push_back({0, "(skipping " + std::to_string(calls.size() - Unit::max_notes) + " calls in backtrace)"});
       i = calls.size() - Unit::max_notes / 2;
     }
-    notes += u.diags.place(calls[i].loc) + "note: in call to '" + hir::qualifiedName(*calls[i].function) + "'\n";
+    notes.push_back({calls[i].loc, "in call to '" + hir::qualifiedName(*calls[i].function) + "'"});
   }
   return notes;
 }

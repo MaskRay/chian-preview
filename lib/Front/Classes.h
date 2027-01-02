@@ -107,7 +107,7 @@ struct Classes : Part {
   // With `why`, which gets the reason, `f` does not change.
   void finishDefaulted(const Cx &cx, Function &f, Deletion *why = nullptr);
   // The notes that say where a function is deleted, and why if it is defaulted. Empty if errors are not printed.
-  std::string explainDeleted(const Cx &cx, const Function &deleted);
+  Notes explainDeleted(const Cx &cx, const Function &deleted);
   // "= default" outside of the class.
   void finishDefaultedLater(const Cx &cx, Function &f, SourceLoc loc);
   // Whether the parts have what a defaulted comparison needs; it is deleted otherwise. Makes the body.

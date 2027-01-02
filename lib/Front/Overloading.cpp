@@ -1514,13 +1514,13 @@ static std::string describeCandidate(const Function &f) {
 
 // The notes for the candidates of a call that failed: why each cannot be called, or if the call is ambiguous, where
 // they are. Empty if errors are not printed.
-std::string Overloading::explain(const Cx &cx, std::span<Decl *const> found, NodeId object,
-                                 std::span<const NodeId> args, std::span<const TemplateArg> explicit_args,
-                                 bool with_explicit, bool is_address, bool is_ambiguous) {
+Notes Overloading::explain(const Cx &cx, std::span<Decl *const> found, NodeId object, std::span<const NodeId> args,
+                           std::span<const TemplateArg> explicit_args, bool with_explicit, bool is_address,
+                           bool is_ambiguous) {
   if (cx.errors->isQuiet() || cx.failed() || u.rejection.is_wanted)
-    return "";
+    return {};
   // Those with a wrong number of arguments come last.
-  std::vector<std::string> notes, with_wrong_count;
+  std::vector<Notes> candidate_notes, with_wrong_count;
   for (Decl *named : found) {
     Decl *const d = targetOf(named);
     const Function *const signature = isFunctionLike(d) ? signatureOf(*d) : nullptr;
@@ -1536,46 +1536,46 @@ std::string Overloading::explain(const Cx &cx, std::span<Decl *const> found, Nod
     std::swap(rejection, u.rejection);
     if (candidates.empty() == is_ambiguous)
       continue;
-    (rejection.has_wrong_count ? with_wrong_count : notes)
-        .push_back(u.diags.place(d->loc) + "note: candidate " +
-                   (rejection.is_ignored ? "template ignored" : describeCandidate(*signature)) +
-                   (is_ambiguous || rejection.is_ignored ? "" : " not viable") +
-                   (rejection.reason.empty() ? "" : ": " + rejection.reason) + "\n" + rejection.details);
+    Notes &notes = (rejection.has_wrong_count ? with_wrong_count : candidate_notes).emplace_back();
+    notes.push_back({d->loc, "candidate " +
+                                 (rejection.is_ignored ? "template ignored" : describeCandidate(*signature)) +
+                                 (is_ambiguous || rejection.is_ignored ? "" : " not viable") +
+                                 (rejection.reason.empty() ? "" : ": " + rejection.reason)});
+    notes.insert(notes.end(), rejection.details.begin(), rejection.details.end());
   }
-  notes.insert(notes.end(), with_wrong_count.begin(), with_wrong_count.end());
-  std::string text;
-  for (size_t i = 0; i != std::min(notes.size(), Unit::max_notes); ++i)
-    text += notes[i];
-  if (notes.size() > Unit::max_notes)
-    text += "note: " + std::to_string(notes.size() - Unit::max_notes) + " more candidates are not shown\n";
-  return text;
+  candidate_notes.insert(candidate_notes.end(), with_wrong_count.begin(), with_wrong_count.end());
+  Notes all;
+  for (size_t i = 0; i != std::min(candidate_notes.size(), Unit::max_notes); ++i)
+    all.insert(all.end(), candidate_notes[i].begin(), candidate_notes[i].end());
+  if (candidate_notes.size() > Unit::max_notes)
+    all.push_back({0, std::to_string(candidate_notes.size() - Unit::max_notes) + " more candidates are not shown"});
+  return all;
 }
 
 // The notes for an ambiguous call: the candidates that no other one beats. `op` names built-in operators, which are at
 // `loc`. Empty if errors are not printed.
-std::string Overloading::explainTie(const Cx &cx, std::span<const Candidate> candidates, std::string_view op,
-                                    SourceLoc loc) {
+Notes Overloading::explainTie(const Cx &cx, std::span<const Candidate> candidates, std::string_view op, SourceLoc loc) {
   if (cx.errors->isQuiet() || cx.failed() || u.rejection.is_wanted)
-    return "";
-  std::string text;
+    return {};
+  Notes notes;
   size_t n = 0;
   for (const Candidate &c : candidates) {
     if (std::ranges::any_of(candidates, [&](const Candidate &o) { return compareCandidates(o, c) > 0; }) ||
         ++n > Unit::max_notes)
       continue;
     if (c.function)
-      text += u.diags.place(c.function->loc) + "note: candidate " + describeCandidate(*c.function) +
-              (c.is_reversed ? " (with reversed parameter order)" : "") + "\n";
+      notes.push_back({c.function->loc, "candidate " + describeCandidate(*c.function) +
+                                            (c.is_reversed ? " (with reversed parameter order)" : "")});
     else if (c.builtin[0])
-      text += u.diags.place(loc) + "note: built-in candidate operator" + std::string(op) + "(" + u.print(c.builtin[0]) +
-              (c.builtin[1] ? ", " + u.print(c.builtin[1]) : "") + ")\n";
+      notes.push_back({loc, "built-in candidate operator" + std::string(op) + "(" + u.print(c.builtin[0]) +
+                                (c.builtin[1] ? ", " + u.print(c.builtin[1]) : "") + ")"});
     else
-      text += u.diags.place(c.conversions[0].function->loc) + "note: conversion candidate of type '" +
-              u.print(c.conversions[0].function->type.element()) + "'\n";
+      notes.push_back({c.conversions[0].function->loc,
+                       "conversion candidate of type '" + u.print(c.conversions[0].function->type.element()) + "'"});
   }
   if (n > Unit::max_notes)
-    text += "note: " + std::to_string(n - Unit::max_notes) + " more candidates are not shown\n";
-  return text;
+    notes.push_back({0, std::to_string(n - Unit::max_notes) + " more candidates are not shown"});
+  return notes;
 }
 
 // Returns the object as written: x.B::f() converts x to B in advance if its class has several bases with f. If x is a
@@ -1938,9 +1938,9 @@ Function *Overloading::resolve(const Cx &cx, std::span<Decl *const> found, NodeI
   const bool is_conversion =
       first && first->kind == DeclKind::Function && as<Function>(first)->function_kind == FunctionKind::Conversion;
   auto fail = [&](const char *for_constructor, const char *for_function, const char *behind) {
-    const std::string notes = candidates.empty() ? explain(cx, found, object, args, explicit_args, with_explicit,
-                                                           is_address, /*is_ambiguous=*/false)
-                                                 : explainTie(cx, candidates);
+    const Notes notes = candidates.empty() ? explain(cx, found, object, args, explicit_args, with_explicit, is_address,
+                                                     /*is_ambiguous=*/false)
+                                           : explainTie(cx, candidates);
     cx.follow(loc,
               (constructed ? for_constructor + u.print(constructed)
                            : for_function + (is_conversion ? u.operators.nameOf(*first) : std::string(name))) +
@@ -2502,13 +2502,16 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
     if (op == Tok::ArrowStar)
       return NodeId::None;
     auto type_of = [&](size_t i) { return "'" + u.print(cx.typeOf(args[i])) + "'"; };
+    Notes notes;
     auto explain_both = [&](std::span<Decl *const> in_class, std::span<Decl *const> outside) {
-      return explain(cx, in_class, operands[0], all.subspan(1), {}, /*with_explicit=*/false, /*is_address=*/false,
-                     /*is_ambiguous=*/false) +
-             explain(cx, outside, NodeId::None, all, {}, /*with_explicit=*/false, /*is_address=*/false,
-                     /*is_ambiguous=*/false);
+      for (const bool is_member : {true, false}) {
+        const Notes more = explain(cx, is_member ? in_class : outside, is_member ? operands[0] : NodeId::None,
+                                   all.subspan(is_member), {}, /*with_explicit=*/false, /*is_address=*/false,
+                                   /*is_ambiguous=*/false);
+        notes.insert(notes.end(), more.begin(), more.end());
+      }
     };
-    const std::string notes = explain_both(members, others) + explain_both(base_members, base_others);
+    explain_both(members, others), explain_both(base_members, base_others);
     cx.fail(loc, op == Tok::LBracket ? "type " + type_of(0) + " does not provide a subscript operator"
                  : op == Tok::PlusPlus || op == Tok::MinusMinus
                      ? std::string("cannot ") + (op == Tok::PlusPlus ? "increment" : "decrement") + " value of type " +
@@ -2529,7 +2532,7 @@ NodeId Overloading::overloadedOperator(const Cx &cx, Tok op, std::span<NodeId> a
       }))
     best = nullptr;
   if (!best || (!best->function && std::ranges::any_of(best->conversions, &Conversion::is_ambiguous))) {
-    const std::string notes = explainTie(cx, candidates, spelling(op), loc);
+    const Notes notes = explainTie(cx, candidates, spelling(op), loc);
     cx.fail(loc, std::string("use of overloaded operator '") + spelling(op) + "' is ambiguous with operands " +
                      describeArguments(cx, args));
     return u.addNotes(notes), Bad;

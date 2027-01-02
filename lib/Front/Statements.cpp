@@ -2124,8 +2124,9 @@ bool Statements::staticAssert(const Cx &cx, const StaticAssertTree &t) {
   std::string message;
   if (t.message && is_plain_message && !u.exprs.text(cx, *t.message, message))
     return false;
-  const std::string notes =
-      cx.errors->isQuiet() ? "" : u.templates.whyUnsatisfied([&] { u.templates.explainCondition(cx, *t.condition); });
+  const Notes notes = cx.errors->isQuiet()
+                          ? Notes()
+                          : u.templates.whyUnsatisfied([&] { u.templates.explainCondition(cx, *t.condition); });
   cx.fail(cx.loc(t.extent), "static assertion failed" + (message.empty() ? "" : ": " + message));
   return u.addNotes(notes), false;
 }

@@ -73,7 +73,7 @@ std::optional<bool> Templates::holds(const Cx &cx, const ExprTree &e) {
     return false;
   }
   // What the expression uses has constraints of its own, but the requirements of a requires-expression belong to it.
-  std::string *const because = u.because;
+  Notes *const because = u.because;
   const bool is_requires = e.kind == ExprKind::Requires;
   if (!is_requires)
     u.because = nullptr;
@@ -169,7 +169,7 @@ bool Templates::isSatisfied(const Cx &cx, Tmpl &t, std::span<const TemplateArg> 
     return false;
   // An unsatisfied concept is evaluated again for its notes. The limit keeps C1<T> || C1<T *>, where C1 is such a
   // disjunction of another concept and so on, from taking exponential time.
-  constexpr size_t max_size = 1 << 14;
+  constexpr size_t max_size = 128;
   if (auto it = t.values.find({all});
       it != t.values.end() && (it->second.value || !u.because || u.because->size() > max_size))
     return it->second.value;
@@ -359,7 +359,7 @@ NodeId Templates::requires_(const Cx &outer, const RequiresTree &tree, SourceLoc
       }
       const uint32_t first_node = c.body().nodes.size();
       c.accepts_extensions = !(r.value->mask & ~(UsesFrame | HasError));
-      std::string *const because = std::exchange(u.because, nullptr);
+      Notes *const because = std::exchange(u.because, nullptr);
       u.rejection.error.clear();
       NodeId e = u.exprs.check(c, *r.value);
       if (e != Bad)

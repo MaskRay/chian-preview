@@ -484,15 +484,15 @@ void Classes::finishDefaulted(const Cx &cx, Function &f, Deletion *why) {
     f.is_hidden = true;
 }
 
-std::string Classes::explainDeleted(const Cx &cx, const Function &deleted) {
+Notes Classes::explainDeleted(const Cx &cx, const Function &deleted) {
+  Notes notes;
   if (cx.errors->isQuiet() || cx.failed())
-    return "";
-  std::string notes;
+    return notes;
   const Function *f = &deleted;
   // That of an explicit specialization is where it is specialized.
   auto place_of = [&](const Function &g) {
     const FunctionTree *const t = as<Fn>(g).tree;
-    return u.diags.place(t && !g.is_implicit ? u.tokens[t->base + t->extent.at].loc : g.loc);
+    return t && !g.is_implicit ? u.tokens[t->base + t->extent.at].loc : g.loc;
   };
   for (size_t i = 0; f && i != Unit::max_notes; ++i) {
     if (f->inherited() && f->inherited()->is_deleted) {
@@ -501,9 +501,11 @@ std::string Classes::explainDeleted(const Cx &cx, const Function &deleted) {
     }
     const bool is_comparison = f->special == SpecialMember::None;
     if (!f->inherited() && !f->is_defaulted)
-      return notes + place_of(*f) + "note: '" + u.operators.nameOf(*f) + "' has been explicitly marked deleted here\n";
+      return notes.push_back(
+                 {place_of(*f), "'" + u.operators.nameOf(*f) + "' has been explicitly marked deleted here"}),
+             notes;
     if (!f->inherited() && !f->is_implicit)
-      notes += place_of(*f) + "note: explicitly defaulted function was implicitly deleted here\n";
+      notes.push_back({place_of(*f), "explicitly defaulted function was implicitly deleted here"});
     if (is_comparison && !f->inherited())
       return notes;
     const Record &r = *f->parent;
@@ -518,7 +520,7 @@ std::string Classes::explainDeleted(const Cx &cx, const Function &deleted) {
       why = {placeOfDefinition(u, r), "no 'operator delete' can be called for it"};
     if (why.reason.empty() && (kind == SpecialMember::CopyConstructor || kind == SpecialMember::CopyAssignment)) {
       if (r.is_lambda)
-        return notes + u.diags.place(r.loc) + "note: lambda expression begins here\n";
+        return notes.push_back({r.loc, "lambda expression begins here"}), notes;
       for (const Identifier *name : {u.lookup.id_ctor, u.lookup.id_assign})
         for (const Function *move : functionsOf(u, r, name))
           if (why.reason.empty() && !move->is_implicit &&
@@ -526,8 +528,7 @@ std::string Classes::explainDeleted(const Cx &cx, const Function &deleted) {
             why = {move->loc, "it has a user-declared " + Operators::nameOf(move->special)};
     }
     if (!why.reason.empty())
-      notes += u.diags.place(why.loc) + "note: " + what + " '" + u.print(r.type) + "' is implicitly deleted because " +
-               why.reason + "\n";
+      notes.push_back({why.loc, what + " '" + u.print(r.type) + "' is implicitly deleted because " + why.reason});
     f = why.by;
   }
   return notes;
@@ -1744,7 +1745,7 @@ bool Classes::finish(const Cx &cx, Class &c, std::span<Field *const> fields, std
   for (const Function *f : c.virtual_functions)
     if (f->parent == &c && f->is_deleted && f->is_defaulted &&
         !visitOverridden(*f, c, [](const Function &g) { return g.is_deleted; })) {
-      const std::string notes = explainDeleted(cx, *f);
+      const Notes notes = explainDeleted(cx, *f);
       cx.fail(f->loc, "deleted function '" + u.operators.nameOf(*f) + "' cannot override a non-deleted function");
       u.addNotes(notes);
       break;

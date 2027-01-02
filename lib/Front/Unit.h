@@ -1099,7 +1099,7 @@ struct Templates : Part {
   // `self`: the class that a partial specialization is for.
   bool satisfiesParams(const Cx &cx, Tmpl &t, std::span<const TemplateArg> args, const Record *self = nullptr);
   // Calls `check` again, whose result was false, and returns notes that say why.
-  template <class F> std::string whyUnsatisfied(F check);
+  template <class F> Notes whyUnsatisfied(F check);
   // Unit::reject() for a function whose constraints are not satisfied, as `check` has found.
   template <class F> void rejectUnsatisfied(bool is_ignored, F check);
   // The same for a static assertion: of its condition, only the concepts are looked at.
@@ -1787,7 +1787,7 @@ public:
   // How many notes of a kind an error has at most, as with clang.
   static constexpr size_t max_notes = 10;
   // Returns a note for each instance that `analyzed` is in, the innermost first.
-  std::string instantiationNotes();
+  Notes instantiationNotes();
   // Why a function cannot be called. Only recorded while Overloading::explain() looks at it again after an error.
   struct Rejection {
     bool is_wanted = false;
@@ -1800,7 +1800,7 @@ public:
     unsigned depth = 0;
     std::string reason = {};
     // The notes behind the reason.
-    std::string details = {};
+    Notes details = {};
     // The last error that was reported to a quiet Errors, if `keeps_error`.
     bool keeps_error = false;
     std::string error = {};
@@ -1815,10 +1815,10 @@ public:
   };
   Rejection rejection;
   // Null, or where Templates::holds() writes why a constraint is not satisfied, see Templates::whyUnsatisfied().
-  std::string *because = nullptr;
+  Notes *because = nullptr;
   void addBecause(SourceLoc loc, const std::string &reason) {
     if (because)
-      *because += diags.place(loc) + "note: because " + reason + "\n";
+      because->push_back({loc, "because " + reason});
   }
   // The same for code that makes no sense, which the last error is about.
   void addInvalid(SourceLoc loc, const Token *base, const Extent &e) {
@@ -1827,10 +1827,7 @@ public:
                           (rejection.error.empty() ? "" : ": " + rejection.error));
   }
   // Adds notes to the error that was just reported, unless that was left out as the consequence of another one.
-  void addNotes(const std::string &notes) {
-    if (diags.has_failed)
-      diags.text += notes;
-  }
+  void addNotes(const Notes &notes) { diags.addNotes(notes); }
   // Records the first reason. `reason` is only called if it is wanted.
   template <class F> void reject(bool is_ignored, F reason) {
     if (rejection.is_wanted && rejection.depth == 1 && rejection.reason.empty())
@@ -1958,9 +1955,9 @@ template <class Tree, class F> bool Expressions::expand(const Cx &cx, const Tree
   return true;
 }
 
-template <class F> std::string Templates::whyUnsatisfied(F check) {
-  std::string notes;
-  std::string *const outer = std::exchange(u.because, &notes);
+template <class F> Notes Templates::whyUnsatisfied(F check) {
+  Notes notes;
+  Notes *const outer = std::exchange(u.because, &notes);
   const bool kept_error = std::exchange(u.rejection.keeps_error, true);
   check();
   u.because = outer, u.rejection.keeps_error = kept_error;

@@ -1073,10 +1073,12 @@ public:
 };
 } // namespace
 
-static FrontendResult resultOf(const Diagnostics &diags) {
-  if (diags.num_earlier)
-    return {true, "", diags.earlier + (diags.unsupported_reason.empty() ? diags.text : ""), 0};
-  return {diags.has_failed && diags.unsupported_reason.empty(), diags.unsupported_reason, diags.text, 0};
+static FrontendResult resultOf(Diagnostics &diags) {
+  // The program is wrong anyway.
+  if (diags.num_earlier && !diags.unsupported_reason.empty())
+    diags.errors.pop_back(), diags.unsupported_reason.clear();
+  return {diags.num_earlier || (diags.has_failed && diags.unsupported_reason.empty()), diags.unsupported_reason,
+          diags.print(), 0};
 }
 
 // `warnings`: those of functions, to which those of `pp` come.

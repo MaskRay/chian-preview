@@ -223,7 +223,7 @@ bool Classes::useDestructor(const Cx &cx, const Record &r, SourceLoc loc, std::s
     return cx.failTo(loc, std::string(what) + " '" + u.print(r.type) + "' has " +
                               (access == Access::Private ? "private" : "protected") + " destructor");
   if (r.destructor->is_deleted) {
-    const std::string notes = u.classes.explainDeleted(cx, *r.destructor);
+    const Notes notes = u.classes.explainDeleted(cx, *r.destructor);
     cx.fail(loc, "attempt to use a deleted function");
     return u.addNotes(notes), false;
   }

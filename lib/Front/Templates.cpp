@@ -1929,7 +1929,7 @@ QualType Templates::typeOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> g
     return is_dependent ? u.types.templateId(&t, all) : typeOfBuiltinTemplate(cx, t, all, loc);
   if (!is_dependent && (t.has_requires_clause || t.has_constraint) && !satisfiesParams(cx, t, all)) {
     if (!cx.failed()) {
-      const std::string notes = cx.errors->isQuiet() ? "" : whyUnsatisfied([&] { satisfiesParams(cx, t, all); });
+      const Notes notes = cx.errors->isQuiet() ? Notes() : whyUnsatisfied([&] { satisfiesParams(cx, t, all); });
       cx.fail(loc, unsatisfied(t, all));
       u.addNotes(notes);
     }
@@ -2264,7 +2264,7 @@ Var *Templates::variableOf(const Cx &cx, Tmpl &t, std::span<const TemplateArg> a
     return as<Var>(it->second);
   if ((t.has_requires_clause || t.has_constraint) && !satisfiesParams(cx, t, all)) {
     if (!cx.failed()) {
-      const std::string notes = cx.errors->isQuiet() ? "" : whyUnsatisfied([&] { satisfiesParams(cx, t, all); });
+      const Notes notes = cx.errors->isQuiet() ? Notes() : whyUnsatisfied([&] { satisfiesParams(cx, t, all); });
       cx.fail(loc, unsatisfied(t, all));
       u.addNotes(notes);
     }

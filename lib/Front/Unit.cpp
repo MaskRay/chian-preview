@@ -115,11 +115,11 @@ void Unit::error(SourceLoc loc, std::string message) {
   if (diags.has_failed)
     return;
   diags.error(loc, std::move(message));
-  diags.text += instantiationNotes();
+  diags.addNotes(instantiationNotes());
 }
 
-std::string Unit::instantiationNotes() {
-  std::vector<std::string> notes;
+Notes Unit::instantiationNotes() {
+  Notes notes;
   const Request *r;
   for (const Decl *d = analyzed; d; d = r->by) {
     const Instance *instance;
@@ -145,17 +145,14 @@ std::string Unit::instantiationNotes() {
     const std::string name =
         hir::qualifiedName(*d) +
         (d->kind != DeclKind::Record && instance && instance->from ? hir::print(instance->args) : "");
-    notes.push_back(diags.place(r->loc) + "note: in instantiation of " + kind + " '" + name + "' requested here\n");
+    notes.push_back({r->loc, std::string("in instantiation of ") + kind + " '" + name + "' requested here"});
   }
-  std::string text;
-  for (size_t i = 0; i != notes.size(); ++i) {
-    if (notes.size() > max_notes && i == max_notes / 2) {
-      text += "note: (skipping " + std::to_string(notes.size() - max_notes) + " contexts in backtrace)\n";
-      i = notes.size() - max_notes / 2;
-    }
-    text += notes[i];
+  if (notes.size() > max_notes) {
+    const auto first = notes.begin() + max_notes / 2, last = notes.end() - max_notes / 2;
+    *first = {0, "(skipping " + std::to_string(last - first) + " contexts in backtrace)"};
+    notes.erase(first + 1, last);
   }
-  return text;
+  return notes;
 }
 
 void Unit::unsupported(SourceLoc loc, std::string feature) {

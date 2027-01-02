@@ -4,6 +4,13 @@
 #include "Lex/SourceManager.h"
 
 namespace lamvil {
+// `loc`: 0 if the note has no place.
+struct Note {
+  SourceLoc loc;
+  std::string text;
+};
+using Notes = std::vector<Note>;
+
 // An error ends the work. The parser can go on for others, but nothing is generated then.
 class Diagnostics {
 public:
@@ -14,18 +21,25 @@ public:
   // preprocessor reads on behind errors.
   bool keeps_going = false;
   bool has_failed = false;
-  // The error with its place.
-  std::string text;
-  // Those before it, and how many there may be; 0: any number.
-  std::string earlier;
+  struct Error {
+    SourceLoc loc;
+    std::string text;
+    Notes notes;
+  };
+  // With `has_failed`, the last one is that which ended the work.
+  std::vector<Error> errors;
+  // Those before it, and how many errors there may be; 0: any number.
   unsigned num_earlier = 0, limit = 1;
 
   explicit Diagnostics(const SourceManager &sources) : sources(sources) {}
   // "FILE:LINE:COLUMN: ", or empty if `loc` is in no file.
   std::string place(SourceLoc loc) const;
   void error(SourceLoc loc, std::string message);
+  // Adds them to the error that ended the work. Does nothing without one.
+  void addNotes(const Notes &notes);
   void unsupported(SourceLoc loc, std::string feature);
   // Puts the error to the earlier ones. Returns whether to look for others.
   bool goOn();
+  std::string print() const;
 };
 } // namespace lamvil

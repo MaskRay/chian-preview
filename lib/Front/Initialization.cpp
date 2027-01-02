@@ -1800,8 +1800,8 @@ NodeId Initialization::initializeList(const Cx &cx, QualType type, NodeId list, 
     if (!f) {
       SmallVector<Decl *> constructors;
       constructorsOf(r, constructors);
-      const std::string notes = u.overloading.explain(cx, constructors, NodeId::None, items, {}, /*with_explicit=*/true,
-                                                      /*is_address=*/false, is_ambiguous);
+      const Notes notes = u.overloading.explain(cx, constructors, NodeId::None, items, {}, /*with_explicit=*/true,
+                                                /*is_address=*/false, is_ambiguous);
       cx.follow(loc,
                 (is_ambiguous ? "call to constructor of '" + u.print(type) + "' is ambiguous"
                               : "no matching constructor for initialization of '" + u.print(type) + "'") +
