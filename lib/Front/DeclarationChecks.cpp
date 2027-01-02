@@ -650,10 +650,9 @@ bool Declarations::checkTypedef(const Cx &cx, Alias &a) {
       a.type = u.types.attributed(a.type, old->align, old->may_alias);
     return true;
   }
-  const DeclTree &old = *targetOf(*o).tree;
-  const bool was_alias = old.kind == DeclTreeKind::Typedef && u.tokens[old.base + old.extent.first].is(Tok::Using);
-  return cx.failTo(a.loc, std::string(was_alias ? "type alias" : "typedef") + " redefinition with different types ('" +
-                              u.print(a.type) + "' vs '" + u.print(d->type) + "')");
+  return cx.failTo(a.loc, std::string(u.type_trees.kindOf(targetOf(*o).tree)) +
+                              " redefinition with different types ('" + u.print(a.type) + "' vs '" + u.print(d->type) +
+                              "')");
 }
 
 static QualType declaredResult(const Decl &d) {

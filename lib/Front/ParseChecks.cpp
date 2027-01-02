@@ -208,7 +208,7 @@ bool Parser::checkNamesake(const Symbol *o, Tok key, const Token *first, const T
       at = first, message = "use of " + quoted(s.name) + wrong_tag;
       break;
     } else if (is_type && !is_use) {
-      message = "definition of type " + quoted(s.name) + " conflicts with " + u.type_trees.kindOf(*s.tree) +
+      message = "definition of type " + quoted(s.name) + " conflicts with " + u.type_trees.kindOf(s.tree) +
                 " of the same name";
     } else if (s.kind == SymbolKind::Namespace) {
       message = is_use ? std::string("implicit declaration introduced by elaborated type conflicts with a non-") +

@@ -296,3 +296,8 @@ static int internal(int);
 static int internal(long);
 struct WithFriend { friend int c_overload(WithFriend); }; // expected-error {{conflicting types for 'c_overload'}}
 }
+
+// Types that the compiler declares have no declaration in the file.
+struct __int128_t {}; // expected-error {{definition of type '__int128_t' conflicts with typedef of the same name}}
+typedef int __uint128_t; // expected-error {{typedef redefinition with different types ('int' vs 'unsigned __int128')}}
+typedef __int128 __int128_t;

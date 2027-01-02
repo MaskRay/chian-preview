@@ -731,7 +731,7 @@ struct Types : Part {
   // Returns the type of a tree, or null after an error. "auto" is not deduced.
   QualType of(const Cx &cx, const TypeTree &t);
   QualType ofName(const Cx &cx, const NameTree &n, bool only_types = true);
-  const char *kindOf(const DeclTree &d) const;
+  const char *kindOf(const DeclTree *d) const;
   std::string tagError(const DeclTree *d, Tok key, bool has_args) const;
   // Returns the type that a declaration names, or null if it names none.
   QualType ofDecl(const Cx &cx, Decl *d);

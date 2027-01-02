@@ -54,12 +54,12 @@ QualType Types::ofDecl(const Cx &cx, Decl *d) {
 // Names
 //===----------------------------------------------------------------------===//
 
-// What messages call a typedef or template.
-const char *Types::kindOf(const DeclTree &d) const {
-  const DeclTree *const pattern = d.kind == DeclTreeKind::Template ? as<TemplateTree>(&d)->pattern : nullptr;
-  if (d.kind == DeclTreeKind::Template)
+// What messages call a typedef or template. `d`: null for a type that the compiler declares, such as __int128_t.
+const char *Types::kindOf(const DeclTree *d) const {
+  const DeclTree *const pattern = d && d->kind == DeclTreeKind::Template ? as<TemplateTree>(d)->pattern : nullptr;
+  if (d && d->kind == DeclTreeKind::Template)
     return pattern && pattern->kind == DeclTreeKind::Typedef ? "alias template" : "template";
-  return u.tokens[d.base + d.extent.first].is(Tok::Using) ? "type alias" : "typedef";
+  return d && u.tokens[d->base + d->extent.first].is(Tok::Using) ? "type alias" : "typedef";
 }
 
 // Why `key` in struct A a; does not fit to the declaration `d` of A, or "". `has_args`: a template is named with them.
@@ -69,7 +69,7 @@ std::string Types::tagError(const DeclTree *d, Tok key, bool has_args) const {
     return {};
   const std::string name = "'" + std::string(of->name->name) + "'";
   if (of->kind == DeclTreeKind::Typedef || (of->kind == DeclTreeKind::Class && of != d && !has_args))
-    return kindOf(*d) + (" " + name) + " cannot be referenced with the '" + spelling(key) + "' specifier";
+    return kindOf(d) + (" " + name) + " cannot be referenced with the '" + spelling(key) + "' specifier";
   auto kind = [](Tok k) { return k == Tok::Union || k == Tok::Enum ? k : Tok::Class; };
   const bool fits = of->kind == DeclTreeKind::Class  ? kind(as<ClassTree>(of)->key) == kind(key)
                     : of->kind == DeclTreeKind::Enum ? key == Tok::Enum
