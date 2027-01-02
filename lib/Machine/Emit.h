@@ -49,6 +49,8 @@ protected:
     uint32_t num_replaced = 0;
     // Of a condition that the flags do not hold, the instruction.
     uint32_t word = 0;
+    // It is from inline assembly: the code behind is reached if the jump is patched at run time.
+    bool may_be_patched = false;
   };
 
   // Chooses which of the registers in `used` to save. Returns the bytes between

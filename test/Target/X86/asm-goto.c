@@ -76,7 +76,7 @@ NOINLINE int by_table(int x) {
 // OBJ-LABEL: <jumps>:
 // OBJ:       {{^}} eb {{.*}} jmp
 // OBJ:       {{^}} e9 {{.*}} jmp
-// OBJ-LABEL: <same_target>:
+// OBJ-LABEL: <patched>:
 NOINLINE int jumps(int x) {
   asm goto("testl %0, %0; jns 1f; movl $1, %%eax; 1: jmp %l[near]" : : "r"(x) : "eax", "cc" : near);
   asm("nop");
@@ -85,6 +85,23 @@ near:
   PAD;
 far:
   return x + 1;
+}
+// A static branch of Linux can become a nop at run time, so that the code behind the second jump is reached, too.
+// OBJ:       {{^}} eb {{.*}} jmp
+// OBJ:       {{^}} eb {{.*}} jmp
+// OBJ-NEXT:  jmp
+// OBJ-LABEL: <same_target>:
+NOINLINE int patched(int x, int *p) {
+  asm goto("jmp %l[first]" : : : : first);
+  goto out;
+first:
+  asm goto("jmp %l[second]" : : : : second);
+  goto out;
+second:
+  x = 5;
+out:
+  p[0] = 0;
+  return x;
 }
 NOINLINE int same_target(int x) {
   asm goto("cmpl $3, %0; je %l[next]" : : "r"(x) : "cc" : next);

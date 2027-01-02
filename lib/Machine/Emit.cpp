@@ -336,8 +336,8 @@ void Emitter::emitBlock(Block &b, Block *next, uint8_t alignment) {
 // `first_branch`, `first_unit`: those of the block, whose code was just written.
 void Emitter::addTail(const Block &b, const Block *next, size_t first_branch, size_t first_unit) {
   const bool was_reached = falls_through;
-  const bool is_jump =
-      !branches.empty() && branches.back().condition == always && branches.back().offset + 1 == buffer.offset();
+  const bool is_jump = !branches.empty() && branches.back().condition == always && !branches.back().may_be_patched &&
+                       branches.back().offset + 1 == buffer.offset();
   falls_through = !is_jump && std::any_of(b.outs.begin(), b.outs.end(),
                                           [&](const BlockEdge *out) { return forwards[out->dest->number] == next; });
   const ControlFlow shape = b.operations.back()->name->shape;

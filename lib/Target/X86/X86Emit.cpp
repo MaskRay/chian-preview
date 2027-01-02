@@ -522,7 +522,7 @@ void X86Emitter::shortenLastJump(uint32_t num_labels) {
     return;
   buffer.fixups.shrink(buffer.fixups.size() - 1);
   buffer.code.shrink(end - 5);
-  branches.push({.offset = buffer.offset(), .condition = always, .to = to->to});
+  branches.push({.offset = buffer.offset(), .condition = always, .to = to->to, .may_be_patched = true});
   buffer.code.push(0);
 }
 
