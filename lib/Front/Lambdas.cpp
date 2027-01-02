@@ -305,6 +305,8 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
   std::vector<Named> named;
   NameWalker walker;
   walker.with_operands = false;
+  // Those around, and those of this lambda and of generic ones in it.
+  const DepthMask parameters = inside.function()->env->open | (~listsBelow(l.call_template->depth) & ~UsesFrame);
   // A<c>::f(x) takes the value of c, whatever x is.
   std::vector<Extent> constant_args;
   walker.name = [&](const NameTree &n) {
@@ -313,7 +315,7 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
                                         : nullptr;
     if (pattern && pattern->kind != DeclTreeKind::Function)
       for (const ArgTree &a : n.args())
-        if (a.value && !(inside.function()->env->open & a.value->mask))
+        if (a.value && !(parameters & a.value->mask))
           constant_args.push_back(a.value->extent);
     if (std::ranges::any_of(constant_args,
                             [&](const Extent &e) { return e.first <= n.extent.at && n.extent.at <= e.last; }))
@@ -321,9 +323,6 @@ bool Lambdas::captureNamed(const Cx &cx, const Cx &inside, const LambdaTree &l, 
     if (!n.symbol || (!isInside(*n.symbol, *l.record->inner) && !(l.own && n.symbol->function() == l.own)))
       named.push_back({&n, n.extent.at, 0, is_from_last, call && call->a()->name == &n ? call : nullptr});
   };
-  const Env *const env = inside.function()->env;
-  // Those around, and those of this lambda and of generic ones in it.
-  const DepthMask parameters = env->open | (~listsBelow(l.call_template->depth) & ~UsesFrame);
   // Whether the check of an expression of a nested lambda needs nothing that this lambda declares.
   auto stands_alone = [&](const ExprTree &e) {
     bool is_known = true;

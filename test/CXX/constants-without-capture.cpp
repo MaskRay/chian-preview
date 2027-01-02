@@ -2,6 +2,9 @@
 // used, so this is no odr-use ([basic.def.odr]/5).
 // RUN: env CXXFLAGS=-std=c++20 %S/Inputs/compare.sh %s %t output
 #include <cstdio>
+template <int N> struct Integer {
+  static constexpr int value = N;
+};
 struct S {
   int i = 3;
   int f() { return i; }
@@ -82,4 +85,9 @@ int main() {
     return inner(1) + number;
   };
   printf("%zu %d\n", sizeof(outer), outer(2));
+
+  // A template argument that depends on a parameter of the nested lambda counts as a use, one without does not.
+  auto of_dependent = [&](auto) { return [&](auto y) { return Integer<bound + sizeof(y)>::value; }; };
+  auto of_constant = [&](auto) { return [&](auto y) { return Integer<bound>::value + y; }; };
+  printf("%zu %zu %d\n", sizeof(of_dependent), sizeof(of_constant), int(of_dependent(1)('a') + of_constant(1)(2)));
 }
