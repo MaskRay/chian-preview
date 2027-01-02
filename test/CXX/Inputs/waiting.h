@@ -423,3 +423,13 @@ struct NodeItem {
 struct NodeBlock {
   friend NodeList<NodeItem, NodeBlock>::iterator NodeItem::erase();
 };
+// The same where the type of Entry::erase() is the first to complete the list, as with -g: a base of it has iterator.
+template <class T, class U> struct ListBase { using iterator = long; };
+template <class T, class U> struct EntryList : ListBase<T, U> {};
+struct EntryBlock;
+struct Entry {
+  EntryList<Entry, EntryBlock>::iterator erase();
+};
+struct EntryBlock {
+  friend EntryList<Entry, EntryBlock>::iterator Entry::erase();
+};

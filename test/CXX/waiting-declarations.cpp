@@ -2,6 +2,7 @@
 // RUN: lamvil++ -fno-clang -I %S/Inputs -DUSER_HEADER %s -o %t && %t | FileCheck %s --check-prefixes=CHECK,USER
 // Only declarations of system headers wait.
 // RUN: lamvil++ -fno-clang -isystem %S/Inputs %s -o %t && %t | FileCheck %s
+// RUN: lamvil++ -fno-clang -g -isystem %S/Inputs -c %s -o /dev/null
 // RUN: env CPATH=/none:%S/Inputs lamvil++ -fno-clang -DTEMPLATE -c %s -o /dev/null
 extern "C" int printf(const char *, ...);
 #include <waiting.h>
@@ -18,6 +19,8 @@ static_assert(sizeof(Base<Owner<HoldsOwners>>) == 1);
 static_assert(sizeof(NamesLater) == 16);
 static_assert(sizeof(DerivesBeforeItsUser) == 8);
 static_assert(sizeof(((NodeItem *)nullptr)->erase()) == 8);
+long eraseEntry(Entry *e) { return e->erase(); }
+long Entry::erase() { return 0; }
 // TODO: in a system header the member alias of Iter waits, and is not seen.
 #ifdef USER_HEADER
 static_assert(sizeof(Iter<Json<int>>) == 4);

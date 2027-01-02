@@ -1170,6 +1170,7 @@ bool Declarations::typed(Fn &f) {
   f.frame = createFrame(u, t, &f);
   std::vector<Variable *> params;
   std::vector<PackDecl *> packs;
+  const Restore typing(num_typing_members, num_typing_members + (f.parent != nullptr));
   QualType type = u.options.lang.isCXX()
                       ? u.type_trees.ofFunction(cx, *t.type, *f.frame, /*is_declaration=*/true, params, packs)
                       : typeInC(cx, t, *f.frame, params);
@@ -2103,7 +2104,7 @@ bool Declarations::complete(Class &c) {
   // As where every class is completed at its definition, before anything can ask for the specialization. Not within the
   // completion of a class, as one of the arguments can have a member of it:
   //   struct A { Ptr<B> b; };   struct B { A a; };
-  // Nor while the type of a member alias is computed, as an argument can name that alias.
+  // Nor while the type of a member alias or function is computed, as an argument can have a friend with that type.
   if (c.instance && c.completed == State::Unknown && !num_completing && !num_typing_members) {
     completeArguments(c.instance->args);
     if (c.is_complete)
