@@ -17,6 +17,8 @@
 #include <optional>
 
 namespace lamvil::mir {
+struct RegisterMoves;
+
 // The SSA values that are live into and out of each block. Physical registers
 // and frame slots are not tracked. An edge operand is read after the terminator
 // of the source block. An arbitrary value is never live.
@@ -219,11 +221,13 @@ void hoistCallReaders(MIFunction &f, const Liveness &live, ArrayRef<PressureBank
 // registers.
 void hoistFlagProducers(MIFunction &f, ArrayRef<PhysReg> registers, ShouldScheduleAdjacent policy);
 
-// After register allocation, let spill slots that are not live at the same time
-// share memory. `get_stored_bytes` returns the number of bytes written by an
-// operation that only stores to the start of a slot, and 0 for any other
-// operation.
-void shareSpillSlots(MIFunction &f, function_ref<unsigned(const Operation &)> get_stored_bytes);
+// After register allocation, move the contents of spill slots to registers of
+// `callee_saved` that the function saves anyway:
+//   mov [rsp], rdi; call; mov rdi, [rsp]  =>  mov rbx, rdi; call; mov rdi, rbx
+// Then let spill slots that are not live at the same time share memory.
+// `live_registers`: those live into each block, by block number.
+void assignSpillSlots(MIFunction &f, const RegisterMoves &moves, ArrayRef<RegUnits> live_registers,
+                      RegUnits callee_saved);
 
 // Target hooks to recognize and create register copies, and to recognize
 // reloads.
@@ -254,8 +258,10 @@ struct RegisterCopies {
 // the values in the source registers of the copies, and copy them at the top of
 // the loop. This is done if the other edges into the loop run less often than
 // the back edge.
-void hoistEdgeMoves(MIFunction &f, const CFGInfo &cfg, ShouldScheduleAdjacent policy, const RegUnits &callee_saved,
-                    const RegisterCopies &copying);
+//
+// Return the registers that are live into each block, by block number.
+OwnedVec<RegUnits> hoistEdgeMoves(MIFunction &f, const CFGInfo &cfg, ShouldScheduleAdjacent policy,
+                                  const RegUnits &callee_saved, const RegisterCopies &copying);
 
 // Check the invariants of MIR that hold at every stage. Return a message for
 // the first violation, or an empty string.

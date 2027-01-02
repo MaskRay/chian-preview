@@ -79,8 +79,8 @@ std::string MachineGenerator::allocate(const MFunction &in, MIFunction &f, const
     return any_of(moves.accesses, [&](const RegisterMoves::Access &x) { return x.load == op.name->opcode; }) &&
            isFrameReady(op.operands[0]->get()) && !op.results[0]->hasUses() && getSpillSlot(op);
   };
-  hoistEdgeMoves(f, cfg, is_fused, callee_saved, {is_copy, copy, is_reload});
-  shareSpillSlots(f, [&](const Operation &op) { return getStoredBytes(moves, op); });
+  const OwnedVec<RegUnits> live = hoistEdgeMoves(f, cfg, is_fused, callee_saved, {is_copy, copy, is_reload});
+  assignSpillSlots(f, moves, live, callee_saved);
   if (!flow)
     return std::string();
   if (std::string problem = verifyFunction(f); !problem.empty())

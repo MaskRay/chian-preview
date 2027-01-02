@@ -377,3 +377,15 @@ int returned(int x, int y) {
     g(x);
   return y;
 }
+
+// The rare block comes before those that save registers, but its values can be there as well.
+// CHECK-LABEL: <late>:
+// CHECK-NOT:   (%rsp)
+// CHECK:       jmp {{.*}} <late
+int late(int x, int y) {
+  if (__builtin_expect(x & 1, 0))
+    g(y);
+  x = next(x);
+  g(1);
+  return other(x, y);
+}

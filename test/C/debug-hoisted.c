@@ -85,7 +85,6 @@ int shared(int k, int d) {
 // CHECK-NEXT:  jmp
 // CHECK:       debug-hoisted.c:51
 // CHECK-NEXT:  movl $0x1, %esi
-// CHECK-NEXT:  movq %rax, %rdi
 // CHECK-NEXT:  jmp
 
 // The copy on the edge of the first branch.
@@ -103,5 +102,5 @@ int edge(const int *p, int n, int m) {
 }
 // CHECK-LABEL: <edge>:
 // CHECK:       retq
-// CHECK-NEXT:  debug-hoisted.c:99
+// CHECK-NEXT:  debug-hoisted.c:98
 // CHECK-NEXT:  movl %edx, %edi

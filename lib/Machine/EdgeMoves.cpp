@@ -193,7 +193,7 @@ public:
                  const RegisterCopies &copying)
       : f(f), policy(policy), callee_saved(callee_saved), copying(copying), loops(cfg.loops),
         frequencies(cfg.frequencies), dt(cfg.dominators) {}
-  void run();
+  OwnedVec<RegUnits> run();
 };
 } // namespace
 
@@ -898,7 +898,7 @@ bool EdgeMoveMotion::sink(Block &header, const Block &latch, SmallVectorImpl<Blo
   return true;
 }
 
-void EdgeMoveMotion::run() {
+OwnedVec<RegUnits> EdgeMoveMotion::run() {
   for (Block *b : f.blocks)
     largest = std::max(largest, frequencies.get(*b));
   transfers.assign(f.getNumBlockNumbers(), {});
@@ -971,10 +971,11 @@ void EdgeMoveMotion::run() {
       }
     }
   }
+  return std::move(live_in);
 }
 
-void hoistEdgeMoves(MIFunction &f, const CFGInfo &cfg, ShouldScheduleAdjacent policy, const RegUnits &callee_saved,
-                    const RegisterCopies &copying) {
-  EdgeMoveMotion(f, cfg, policy, callee_saved, copying).run();
+OwnedVec<RegUnits> hoistEdgeMoves(MIFunction &f, const CFGInfo &cfg, ShouldScheduleAdjacent policy,
+                                  const RegUnits &callee_saved, const RegisterCopies &copying) {
+  return EdgeMoveMotion(f, cfg, policy, callee_saved, copying).run();
 }
 } // namespace lamvil::mir
