@@ -18,6 +18,7 @@
 // RUN: not lamvil -fno-clang -c -DTEXT='".macro m a:req\n\\a\n.endm\nm"' c.c 2>&1 | FileCheck c.c --check-prefix=MACRO
 // RUN: not lamvil -fno-clang -c -DTEXT='".if 1\nnop"' c.c 2>&1 | FileCheck c.c --check-prefix=IF
 // RUN: not lamvil -fno-clang -c -DTEXT='".if 1 == 1\n.error \"text\"\n.endif"' c.c 2>&1 | FileCheck c.c --check-prefix=ERROR
+// RUN: not lamvil -fno-clang -c -DTEXT='".incbin \"missing\""' c.c 2>&1 | FileCheck c.c --check-prefix=FILE
 // RUN: not lamvil -fno-clang -S -DTEXT='".pushsection a,\"a\"; .long 1; .popsection"' c.c -o - 2>&1 | FileCheck c.c --check-prefix=PRINT
 
 //--- a.c
@@ -116,8 +117,11 @@ asm(".pushsection table, \"aw\"\n"
     "0: .org first + 40; .2byte 1f - first, (3 > 2) & 6, 1 + 2 * 3 | 8, 7 == 7 && 2 < 1\n"
     "1: .balign 32; second: .zero 3, 7; .byte (1 << 3) - 1\n"
     ".previous; .popsection");
+asm(".pushsection .mixed,\"ax\"; .incbin \"text.txt\"; .incbin \"text.txt\", 4; .incbin \"text.txt\", 2, 3; .balign 8, 0x90; .popsection");
 asm(".section .strings,\"aMS\",@progbits,1; .asciz \"GPL\" ; .ascii \"\" \"\\0\" ; .string \"a;b\\n\", \"c\"; .previous");
 asm(".section .mixed,\"ax\"; .global mixed; .type mixed, @function; mixed: nop; .balign 16, 0x90; call g; jne mixed; ret; .size mixed, . - mixed; .text");
+//--- text.txt
+some text
 //--- c.c
 int main(void) { asm(TEXT); }
 // END: text that ends in another section
@@ -127,4 +131,5 @@ int main(void) { asm(TEXT); }
 // MACRO: arguments of a macro in 'm'
 // IF: directive '.if' without '.endif'
 // ERROR: error 'text'
+// FILE: file 'missing' of .incbin
 // PRINT: sections and labels of inline assembly with -S

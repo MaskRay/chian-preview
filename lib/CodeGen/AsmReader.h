@@ -89,6 +89,7 @@ class AsmReader {
   void fill(int64_t size);
   void data(unsigned size);
   void setVariable();
+  void includeFile();
   bool changeSymbol(std::string_view directive);
   void directive(std::string_view name);
   std::string string();

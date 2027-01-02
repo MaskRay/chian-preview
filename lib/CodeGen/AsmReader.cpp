@@ -1,6 +1,8 @@
 //===- AsmReader.cpp - What inline assembly of all targets shares ---------===//
 #include "CodeGen/AsmReader.h"
 #include "Support/Containers.h"
+#include <fstream>
+#include <iterator>
 
 namespace lamvil {
 bool AsmReader::accept(char c) {
@@ -12,7 +14,7 @@ bool AsmReader::accept(char c) {
 
 void AsmReader::skipSpace() {
   for (;;) {
-    while (peek() == ' ' || peek() == '\t')
+    while (peek() == ' ' || peek() == '\t' || peek() == '\r')
       ++at;
     if (!text.substr(at).starts_with("/*"))
       return;
@@ -300,6 +302,20 @@ void AsmReader::setVariable() {
   out.extras.changes.push_back({AsmSymbolChange::Set, symbol(name), target, offset});
 }
 
+// .incbin "FILE"[, SKIP[, COUNT]]
+void AsmReader::includeFile() {
+  const std::string path = string();
+  const int64_t first = accept(',') ? expression() : 0;
+  skipSpace();
+  const int64_t count = accept(',') ? expression() : INT64_MAX;
+  std::ifstream file(path, std::ios::binary);
+  const std::string content(std::istreambuf_iterator<char>(file), {});
+  if (!file.is_open() || file.bad() || first < 0 || count < 0)
+    return fail("file '" + path + "' of .incbin");
+  const std::string_view part = std::string_view(content).substr(std::min<uint64_t>(first, content.size()), count);
+  out.code.append({reinterpret_cast<const uint8_t *>(part.data()), part.size()});
+}
+
 // Returns false if `directive` is none for symbols.
 bool AsmReader::changeSymbol(std::string_view directive) {
   using Change = AsmSymbolChange;
@@ -562,6 +578,8 @@ void AsmReader::directive(std::string_view name) {
       if (name != ".ascii" && peek() != '"')
         out.code.push(0);
     } while (error.empty() && (accept(',') || peek() == '"'));
+  } else if (name == ".incbin") {
+    includeFile();
   } else if (name == ".skip" || name == ".space" || name == ".zero") {
     fill(expression());
   } else if (name == ".org") {

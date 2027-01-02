@@ -14,7 +14,9 @@ struct AsmArgument {
     // `reg` is the number of a control, debug or segment register.
     Control,
     Debug,
-    Segment
+    Segment,
+    // mm0 to mm7
+    MMX
   } kind = None;
   // In bytes; 0: not known.
   uint8_t size = 0;

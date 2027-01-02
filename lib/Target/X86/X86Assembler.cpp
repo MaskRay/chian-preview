@@ -185,6 +185,8 @@ AsmArgument Assembler::reference() {
   for (uint8_t i = 0; i != std::size(segments); ++i)
     if (name == segments[i])
       return a.kind = AsmArgument::Segment, a.reg = i, a;
+  if (name.size() == 3 && name.starts_with("mm") && name[2] >= '0' && name[2] < '8')
+    return a.kind = AsmArgument::MMX, a.reg = name[2] - '0', a;
   const bool is_control = name.starts_with("cr");
   if ((is_control || name.starts_with("db") || name.starts_with("dr")) && name.size() == 3 && isDigit(name[2]))
     return a.kind = is_control ? AsmArgument::Control : AsmArgument::Debug, a.reg = name[2] - '0', a;
@@ -463,6 +465,13 @@ bool Assembler::encodeSystem(std::string_view name, unsigned size, std::span<con
   using F = X86Form;
   if (args.empty())
     return false;
+  // The register that in and out read or write can be left out: inl %dx
+  if (args.size() == 1 && (name == "in" || name == "out") && size) {
+    AsmArgument value;
+    value.kind = Register, value.reg = RAX, value.size = size;
+    const AsmArgument both[] = {name == "in" ? args[0] : value, name == "in" ? value : args[0]};
+    return encodeSystem(name, size, both);
+  }
   const AsmArgument &a = args[0], &b = args.back();
   auto is_general = [](const AsmArgument &x) { return x.kind == Register && !isXMM(x.reg); };
   auto emit = [&](const X86Inst &i, unsigned size, Reg reg, const AsmArgument &rm) {
@@ -474,6 +483,8 @@ bool Assembler::encodeSystem(std::string_view name, unsigned size, std::span<con
       return e.raw({F::NONE, 0, 1, uint8_t(a.kind == Control ? 0x20 : 0x21), 0}, 0, a.reg, b.reg), true;
     if (name == "mov" && is_general(a) && a.size == 8 && (b.kind == Control || b.kind == Debug))
       return e.raw({F::NONE, 0, 1, uint8_t(b.kind == Control ? 0x22 : 0x23), 0}, 0, b.reg, a.reg), true;
+    if (name == "movq" && ((a.kind == MMX && b.kind == Memory) || (a.kind == Memory && b.kind == MMX)))
+      return a.kind == MMX ? emit({F::MEM, 0, 1, 0x7f, 0}, 8, a.reg, b) : emit({F::MEM, 0, 1, 0x6f, 0}, 8, b.reg, a);
     // Only the size of a register that is written matters.
     if (name == "mov" && a.kind == Segment && (b.kind == Memory || (is_general(b) && b.size > 1)))
       return emit({F::WRM, 0, 0, 0x8c, a.reg}, b.kind == Memory ? 4 : b.size, NoReg, b);
