@@ -29,9 +29,9 @@ INLINE void either(int *p, int n) {
     asm volatile("# register %1, %0" : "+m"(*p) : "ri"(n));
 }
 void constants(int *p, int n) {
-  // CHECK: # branch %c0 %c1", "i,i,~{memory}"(ptr @key, i1 1)
+  // CHECK: # branch %c0 %c1", "i,i"(ptr @key, i1 1)
   branch(&key, 1);
-  // CHECK-NEXT: # branch %c0 %c1", "i,i,~{memory}"(ptr getelementptr (i8, ptr @key, i64 4), i1 0)
+  // CHECK-NEXT: # branch %c0 %c1", "i,i"(ptr getelementptr (i8, ptr @key, i64 4), i1 0)
   branch((struct Key *)&key.b, 0);
   // CHECK-NEXT: # constant %1, %0", "i,r,~{memory}"(i32 9, ptr %{{[^,]*}})
   either(p, 9);

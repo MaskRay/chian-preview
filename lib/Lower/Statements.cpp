@@ -495,7 +495,7 @@ TypeId FunctionLowering::typeInRegister(const InlineAsm::Operand &o, uint32_t si
 
 // Runs `a`, whose operands are in `args[0]`, a block. Values in registers become arguments and results, so that the
 // passes can remove the block.
-void FunctionLowering::callAssembly(InlineAsm a, std::vector<OpId> args) {
+void FunctionLowering::callAssembly(InlineAsm a, std::vector<OpId> args, const AsmEffects &effects) {
   using Operand = InlineAsm::Operand;
   // The code generators have two registers for the parts of a value.
   constexpr uint32_t max_results = 2;
@@ -503,7 +503,7 @@ void FunctionLowering::callAssembly(InlineAsm a, std::vector<OpId> args) {
   TypeId types[max_results];
   size_t written[max_results];
   uint32_t num_results = 0;
-  bool is_block_used = false;
+  bool is_block_used = false, has_address_in_block = false;
   auto slot = [&](size_t i) { return materialize({block, int64_t(16 * i)}); };
   for (size_t i = 0; i != a.operands.size(); ++i) {
     Operand &o = a.operands[i];
@@ -515,7 +515,7 @@ void FunctionLowering::callAssembly(InlineAsm a, std::vector<OpId> args) {
     const TypeId type = typeInRegister(o, a.registerSize(i)), written_type = typeInRegister(o, is_flag ? 1 : o.size);
     if (m.target.isAArch64() || type == l.void_type || written_type == l.void_type ||
         (is_written && num_results == max_results)) {
-      is_block_used = true;
+      is_block_used = true, has_address_in_block |= is_memory;
       continue;
     }
     if (is_memory || (o.is_read && !is_flag)) {
@@ -531,7 +531,18 @@ void FunctionLowering::callAssembly(InlineAsm a, std::vector<OpId> args) {
   if (!is_block_used)
     args[0] = f.getConst(Opcode::ConstNull, l.ptr, 0);
   const TypeId type = !num_results ? l.void_type : num_results == 1 ? types[0] : l.pairType(types[0], types[1]);
-  const OpId call = intrinsic(Intrinsic::InlineAsm, type, std::move(args), true, {}, m.assembly.size());
+  CallInfo info;
+  info.kind = Intrinsic::InlineAsm, info.assembly = m.assembly.size();
+  info.is_intrinsic = true;
+  info.reads = effects.clobbers_memory || effects.reads || is_block_used;
+  info.writes = effects.clobbers_memory || effects.writes || is_block_used;
+  info.arg_mem_only = !effects.clobbers_memory && !has_address_in_block && (info.reads || info.writes);
+  // Equal calls that are not volatile can be merged, and deleted if nothing uses the results.
+  info.writes_hidden = effects.is_volatile;
+  info.may_free = effects.clobbers_memory;
+  info.may_not_return = info.may_unwind = false;
+  args.push_back(f.getConst(Opcode::ConstPoison, l.ptr, 0));
+  const OpId call = append(Opcode::Call, type, 0, args, l.callId(info));
   for (uint32_t i = 0; i != num_results; ++i) {
     OpId v = num_results == 1 ? call : extract(call, i, types[i]);
     // The instruction writes only the lowest byte.
@@ -550,7 +561,7 @@ void FunctionLowering::assembly(std::string_view text, OpId address, uint32_t si
   a.clobbers = std::move(clobbers);
   const OpId block = newAsmBlock(1);
   storeValue(address, block, 8);
-  callAssembly(std::move(a), {block});
+  callAssembly(std::move(a), {block}, {});
   endAsmBlock(block);
 }
 
@@ -567,7 +578,7 @@ SmallVector<OpId> FunctionLowering::assembly(std::string_view text, std::vector<
     if (operands[i].is_read)
       storeValue(inputs[num_inputs++], slot(i), asmAlign());
   a.operands = std::move(operands);
-  callAssembly(std::move(a), {block});
+  callAssembly(std::move(a), {block}, {});
   SmallVector<OpId> results;
   for (size_t i = 0; i != outputs.size(); ++i)
     results.push_back(loadValue(outputs[i], slot(i), asmAlign()));
@@ -589,6 +600,8 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   // One without a text can still ask for registers to be saved: a garbage collector then finds those of the callers.
   const bool has_text = s.text.find_first_not_of(" \t\n") != s.text.npos, is_empty = !has_text && a.clobbers.empty();
   auto refuse = [&](std::string_view what) { l.fail("inline asm: " + std::string(what)); };
+  // GCC documents that basic asm may access any memory.
+  AsmEffects effects{.is_volatile = s.is_volatile, .clobbers_memory = s.is_basic || is_contained(s.clobbers, "memory")};
   const bool is_aarch64 = m.target.isAArch64();
   const auto asmOperand = is_aarch64 ? asmOperandOfAArch64 : asmOperandOfX86;
   // Of `register long x asm("r10")`.
@@ -624,6 +637,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
       if (o.constraint != "+r" && o.constraint != "=r")
         return refuse("constraint '" + std::string(o.constraint) + "'");
       add({.kind = Operand::StackPointer}, body[o.value].type.unqualified());
+      effects.is_volatile = true;
       continue;
     }
     const Place to = lvalue(o.value);
@@ -635,6 +649,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
       return refuse("constraint '" + std::string(o.constraint) + "'");
     if (kind->kind == Operand::Memory) {
       add_memory(to);
+      effects.writes = true, effects.reads |= o.constraint.starts_with('+');
       continue;
     }
     kind->is_written = true;
@@ -693,6 +708,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
       continue;
     }
     kind->is_read = true;
+    effects.reads |= kind->kind == Operand::Memory;
     if (kind->kind == Operand::Memory && (n.isLValue() || n.is(NodeKind::Load))) {
       add_memory(lvalue(n.isLValue() ? i.value : n.a));
     } else if (kind->kind == Operand::Memory) {
@@ -730,7 +746,7 @@ void FunctionLowering::assembly(const AsmStatement &s) {
     }
     a.text += "\n" + end + ":\n";
   }
-  callAssembly(std::move(a), std::move(args));
+  callAssembly(std::move(a), std::move(args), effects);
   for (const Output &o : outputs)
     store(o.to, load(o.from));
   if (!may_jump)

@@ -356,6 +356,8 @@ struct AsmStatement {
   std::span<const Label *> labels;
   // Only the text, in which % has no meaning.
   bool is_basic;
+  // Has an effect besides the outputs: declared volatile, without outputs, or asm goto.
+  bool is_volatile;
 
   // The number of the operand [name], or -1.
   int operandNamed(std::string_view name) const {

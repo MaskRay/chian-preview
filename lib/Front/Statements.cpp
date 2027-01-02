@@ -1911,7 +1911,7 @@ NodeId Statements::asmStatement(const Cx &cx, const AsmStmtTree &a, SourceLoc lo
   AsmStatement s{};
   s.text = a.text;
   s.labels = u.arena.copy(std::span<const Label *const>(labels));
-  s.is_basic = a.is_basic;
+  s.is_basic = a.is_basic, s.is_volatile = a.is_volatile;
   s.outputs = u.arena.copy(std::span<const AsmOperand>(outputs));
   s.inputs = u.arena.copy(std::span<const AsmOperand>(inputs));
   s.clobbers = u.arena.copy(a.clobbers);

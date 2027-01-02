@@ -429,8 +429,12 @@ void Printer::printCall(const Func &f, OpId op) {
     for (size_t i = 0; i != operands.size(); ++i)
       if (i || f[operands[i]].opc != Opcode::ConstNull)
         constraints += inputs[i] + ",", args += (args.empty() ? "" : ", ") + typed(f, operands[i]);
-    s += "call " + str(f[op].type) + " asm sideeffect \"" + a.text + "\", \"" + constraints + "~{memory}\"(" + args +
-         ")";
+    if (info.reads || info.writes)
+      constraints += "~{memory}";
+    else if (!constraints.empty())
+      constraints.pop_back();
+    s += "call " + str(f[op].type) + " asm " + (info.writes_hidden ? "sideeffect " : "") + "\"" + a.text + "\", \"" +
+         constraints + "\"(" + args + ")";
     return;
   }
   const ABIInfo &abi = m.abis[info.abi];

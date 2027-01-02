@@ -673,6 +673,7 @@ StmtTree *Parser::parseAsmStatement() {
       !expectSemicolon(Ending::Stays))
     return nullptr;
   a->is_basic = !section;
+  a->is_volatile = has_volatile || has_goto || operands[0].empty();
   a->outputs = save(operands[0]), a->inputs = save(operands[1]);
   a->clobbers = save(clobbers), a->labels = save(labels);
   if (const std::string_view error = a->is_basic ? "" : checkAsmText(*a);

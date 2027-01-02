@@ -604,7 +604,13 @@ class FunctionLowering {
   OpId newAsmBlock(size_t num_operands);
   void endAsmBlock(OpId block);
   TypeId typeInRegister(const InlineAsm::Operand &o, uint32_t size);
-  void callAssembly(InlineAsm a, std::vector<OpId> args);
+  // What the text does besides reading and writing registers.
+  struct AsmEffects {
+    bool is_volatile = true, clobbers_memory = true;
+    // Of its memory operands.
+    bool reads = false, writes = false;
+  };
+  void callAssembly(InlineAsm a, std::vector<OpId> args, const AsmEffects &effects);
   void assembly(std::string_view text, OpId address, uint32_t size, std::vector<std::string> clobbers = {});
   SmallVector<OpId> assembly(std::string_view text, std::vector<InlineAsm::Operand> operands,
                              std::span<const OpId> inputs, std::span<const TypeId> outputs);
