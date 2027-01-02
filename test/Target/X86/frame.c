@@ -303,7 +303,8 @@ void pointer_across_call(void **p, int x) {
   *p = 0;
 }
 
-// Without loops, saves are cheaper than slots also where not each run needs the values. Recursion counts as a loop.
+// Saves are cheaper than slots also where not each run needs the values, unless the function calls itself or has a loop
+// that runs more often than the function.
 // CHECK-LABEL: <once>:
 // CHECK-NOT:   (%rsp)
 // CHECK-LABEL: <recursive>:
@@ -316,4 +317,13 @@ int once(int x, int y) {
 int recursive(int x, int y) {
   g(1);
   return y > 0 ? recursive(x, y - 1) * recursive(x, y - 2) : 0;
+}
+// CHECK-LABEL: <rare_loop>:
+// CHECK:       cmpl $0x7, %ebx
+int rare_loop(int x, int y) {
+  g(1);
+  if (__builtin_expect(y == 7, 0))
+    for (int i = 0; i < x; ++i)
+      g(i);
+  return y > 0 ? other(x, 1) * other(x, 2) : 0;
 }

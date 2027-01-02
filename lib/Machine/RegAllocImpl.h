@@ -389,6 +389,8 @@ struct Allocator {
   SmallVector<PhysReg, 18> callee_saved;
   // What the function has spent on turning out values since it last took an unsaved register.
   double spent_beside_saves = 0.0;
+  // The factor of saveCost(), set by findUnsaved().
+  double save_price = 1.0;
   // The instructions that save registers, a bit for each, and the block that dominates each place where one was taken
   // or the frame is used. Null without callee-saved registers.
   uint64_t saves = 0;

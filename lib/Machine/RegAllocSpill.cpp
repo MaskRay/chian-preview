@@ -367,6 +367,12 @@ static bool usesFrame(const Operation &op) {
   return any_of(props, [](const Property &p) { return p.address.has_address && p.address.address.object; });
 }
 
+// What a push and a pop cost in comparison with two accesses to a slot. They are shorter, and a register has no
+// latency, so that a function runs as fast with more of them if no loop runs more often than the function and it does
+// not call itself. For size they are always better, however rarely the accesses run, so that their cost only decides
+// between registers.
+constexpr double default_save_price = 1.4, save_price_without_loops = 0.1, save_price_for_size = 1e-5;
+
 // Find the callee-saved registers that cost a save. The function saves those that an operation writes anyway.
 void Allocator::findUnsaved(ArrayRef<PhysReg> registers) {
   // Nothing to keep in a function that does not return.
@@ -392,6 +398,12 @@ void Allocator::findUnsaved(ArrayRef<PhysReg> registers) {
   if (callee_saved.empty())
     return;
   unallocatable_units |= unsaved;
+  bool repeats = f.hasProperty(FunctionProperty::CallsItself);
+  for (unsigned number = 1; number != loops.getNumLoops(); ++number)
+    repeats |= weight(*loops.getLoop(number).getHeader()) > weight(f.getEntry());
+  save_price = f.hasProperty(FunctionProperty::OptimizesSize) ? save_price_for_size
+               : repeats                                      ? default_save_price
+                                                              : save_price_without_loops;
   for (Block *b : f.blocks)
     if (any_of(b->operations, [](const Operation *op) { return usesFrame(*op); }))
       noteFrameUse(*b);
@@ -542,21 +554,16 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
   return true;
 }
 
-// What a push and a pop cost in comparison with two accesses to a slot. They are shorter, and a register has no
-// latency, so that a function without loops, which does not call itself, runs as fast with more of them. For size they
-// are always better, however rarely the accesses run, so that their cost only decides between registers.
-constexpr double save_factor = 1.4, save_factor_without_loops = 0.1, save_factor_for_size = 1e-5;
-
 // An unsaved register of Class, if its store and its restore on the way out
 // cost no more than what a value saves that lives there: its own store and a
 // reload after each call that it is read after. The cheapest register goes.
-// The factor of saveCost() is only for evictions: without it, the code here is
+// The factor is only for evictions: without it, the code here is
 // shorter and as fast.
 // Most calls find none, and get_benefit is slow.
 unsigned Allocator::takeUnsaved(RegAllocState &s, unsigned reg_class, const RegUnits &forbidden,
                                 function_ref<double()> get_benefit) {
   const Unsaved u = cheapestUnsaved(s.b, reg_class, forbidden);
-  if (!u.reg || u.cost > save_factor * get_benefit())
+  if (!u.reg || u.cost > default_save_price * get_benefit())
     return 0;
   return saveHere(s, u.reg);
 }
@@ -603,9 +610,7 @@ double Allocator::saveCost(Block &b, unsigned reg) {
     cost = std::popcount(saves) * (weight(region) - weight(*save_region));
   if (!(saves & saveOf(reg)))
     cost += weight(region);
-  const bool is_for_size = f.hasProperty(FunctionProperty::OptimizesSize);
-  const bool repeats = loops.getNumLoops() > 1 || f.hasProperty(FunctionProperty::CallsItself);
-  return (is_for_size ? save_factor_for_size : repeats ? save_factor : save_factor_without_loops) * std::max(0.0, cost);
+  return save_price * std::max(0.0, cost);
 }
 
 // The unsaved register of Class outside avoid_units that costs least to take in b. Its number is 0 if there is none.
