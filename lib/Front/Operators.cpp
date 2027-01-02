@@ -1224,6 +1224,10 @@ NodeId Operators::memberCXX(const Cx &outer, NodeId e, bool is_arrow, const Name
       destroyed = n.type() && !is_own ? u.type_trees.of(cx, *n.type()) : type;
     if (!destroyed)
       return Bad;
+    if (!destroyed->isRecord() && !destroyed->is_dependent)
+      return cx.fail(loc, "destructor type '" + u.print(destroyed) +
+                              "' in object destruction expression does not match the type '" + u.print(type) +
+                              "' of the object being destroyed");
     if (destroyed->isRecord() && destroyed->record != &r)
       e = u.overloading.toBase(cx, e, *destroyed->record, loc);
     return e == Bad ? Bad : destroyNode(cx, e, r, n.isQualified(), loc);

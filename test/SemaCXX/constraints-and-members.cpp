@@ -229,3 +229,17 @@ static_assert(NamesFirst<int, int>);
 template <class T> concept OtherIsInvalid = NamesFirst<int, typename T::type>;
 static_assert(OtherIsInvalid<Plain>);
 } // namespace invalid_arguments
+
+namespace destructor_names {
+struct A {};
+using Reference = A &;
+using Const = const A;
+using Number = int;
+void destroy(A a) {
+  a.~Const();
+  a.~Reference(); // expected-error {{in object destruction expression does not match the type}}
+  a.~Number();    // expected-error {{in object destruction expression does not match the type}}
+}
+template <class T> concept Destructible = requires(T &x) { x.~T(); };
+static_assert(Destructible<A> && Destructible<int> && !Destructible<A &> && !Destructible<int &>);
+} // namespace destructor_names
