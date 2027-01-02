@@ -19,6 +19,7 @@ struct Unions { struct { Union u; int k; } a[2]; int n; };
 struct Derived : Pair { int z; };
 struct Deriveds { Derived a[2]; int n; };
 struct Two { int a[2][3]; Pair p; };
+struct Reversed { int x, a[2][3]; };
 union Arrays { int a[2]; long l; };
 void show(const Pairs &v) { for (const Pair &p : v.a) printf("%d %d, ", p.x, p.y); printf("%d\n", v.n); }
 void show(const Classes &v) { for (auto &r : v.a) for (const Class &c : r) printf("%d ", c.i); printf("%d\n", v.n); }
@@ -47,6 +48,15 @@ int main() {
   // What is behind the value of a range is for its last element.
   show(Two{.a[0 ... 1][0 ... 1] = 1, 2, 3});
   show(Pairs{.a[0 ... 1].x = 1, 2, 3});
+  // Elements of the range have different values already, or none.
+  show(Two{.a[0][1] = 1, 2, 3, .a[0 ... 1][0] = 7});
+  show(Pairs{.a[1] = {1, 2}, .a[0 ... 2].x = 3, 4, 5});
+  // An argument must not replace a value, but can have one beside it.
+  auto take = [](const Two &v) { show(v); };
+  take({.a[1][1] = 1, .a[0][1] = 2, 3, 4});
+  [](const Reversed &v) { printf("%d %d %d\n", v.x, v.a[0][0], v.a[1][2]); }({.a[1][2] = 1, .x = 2, 3, 4});
+  static_assert(![](auto f) { return requires { f({.a[1][1] = 1, .a[0][1] = 2, 3, 4, 5}); }; }(take));
+  static_assert(![](auto f) { return requires { f({.a = {{1, 2}}, .a[0][1] = 3}); }; }(take));
   // A range that is split.
   Pair r[4] = {[0 ... 3] = {1, 2}, [1 ... 2].y = 5, [2] = {6}};
   for (Pair &e : r) printf("%d %d, ", e.x, e.y);

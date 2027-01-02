@@ -1390,41 +1390,11 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       return false;
     const auto before = runs.floor(last);
     const bool is_again = before != runs.end() && before->second.last >= first;
-    if (is_strict && !is_nested && (is_again || (is_union && !runs.empty())))
+    // Also within the list for a part: void f(S), f({.a = {1, 2}, .a.b = 3}).
+    if ((is_strict || cx.is_ranking_list) && is_whole && (is_again || (is_union && !runs.empty())))
       return cx.failTo(cx.locOf(item), "initializer overrides prior initialization of this subobject");
-    if (!split(first) || !split(last + 1))
-      return false;
-    SmallVector<NodeId> list;
-    if (is_again && !is_whole) {
-      // Only what gets a value is replaced: {.a = {1, 2}, .a.b = 3}, and .a = 3 if its braces are left out.
-      const auto old = runs.floor(last);
-      if (old->first != first || old->second.last != last)
-        return unsupported(item);
-      list = old->second.items;
-      if (list.size() == 1 && isWhole(cx, part, list[0])) {
-        if (!cx.node(list[0]).is(NodeKind::BracedList))
-          return unsupported(item);
-        list = listOf(cx, list[0]);
-      }
-      if (!is_nested) {
-        uint64_t i = 0;
-        while (i < num_parts(part) && is_unnamed(part, i))
-          ++i;
-        if (i < num_bases(part) || i >= num_parts(part) || part->isVector())
-          return unsupported(item);
-        value = designate(part, i, i, value);
-      }
-    }
-    const bool has_list = is_nested || !list.empty();
-    list.push_back(value);
-    auto run_to = [&](size_t stop) {
-      SmallVector<NodeId> own = list;
-      for (NodeId n : items.subspan(behind, stop - behind))
-        own.push_back(n);
-      return has_list ? SmallVector<NodeId>{bracedList(cx, own, cx.locOf(item))} : own;
-    };
-    if (is_union) {
-      if (u.options.lang.isCXX() && !runs.empty() && runs.begin()->first != first) {
+    if (is_union && !runs.empty() && runs.begin()->first != first) {
+      if (u.options.lang.isCXX()) {
         // Nothing would destroy the member that was initialized first.
         const QualType old = type_of(type, runs.begin()->first);
         if (u.init.needsDestructor(old))
@@ -1437,14 +1407,54 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       }
       runs.clear();
     }
-    for (auto r = runs.lower_bound(first); r != runs.end() && r->first <= last;)
-      r = runs.erase(r);
-    runs.try_emplace(first, Run{last, run_to(end)});
     // [0 ... 2].a = 1, 2: what is behind the value is for the last element.
-    if (end != next) {
-      if (!split(last))
-        return false;
-      runs.floor(last)->second.items = run_to(next);
+    const bool is_last_longer = end != next;
+    if (!split(first) || !split(last + 1) || (is_last_longer && !split(last)))
+      return false;
+    if (is_whole) {
+      for (auto r = runs.lower_bound(first); r != runs.end() && r->first <= last;)
+        r = runs.erase(r);
+      runs.try_emplace(first, Run{last, {value}});
+    }
+    // Only what gets a value is replaced: {.a = {1, 2}, .a.b = 3}, and .a = 3 if its braces are left out.
+    for (uint64_t from = first, to; !is_whole && from <= last; from = to + 1) {
+      const auto old = runs.lower_bound(from);
+      const bool has_old = old != runs.end() && old->first == from;
+      to = has_old ? old->second.last : old != runs.end() && old->first <= last ? old->first - 1 : last;
+      if (is_last_longer && from != last && to == last)
+        --to;
+      if (to != last && !is_pure(is_pure, value))
+        return cx.unsupported(cx.locOf(item), "range of designators with side effects"), false;
+      SmallVector<NodeId> list;
+      NodeId own = value;
+      if (has_old) {
+        list = old->second.items;
+        if (list.size() == 1 && isWhole(cx, part, list[0])) {
+          if (!cx.node(list[0]).is(NodeKind::BracedList))
+            return unsupported(item);
+          list = listOf(cx, list[0]);
+        }
+        if (!is_nested) {
+          uint64_t i = 0;
+          while (i < num_parts(part) && is_unnamed(part, i))
+            ++i;
+          if (i < num_bases(part) || i >= num_parts(part) || part->isVector())
+            return unsupported(item);
+          own = designate(part, i, i, value);
+        }
+      }
+      list.push_back(own);
+      for (NodeId n : items.subspan(behind, (to == last ? next : end) - behind)) {
+        if (to != last && !is_pure(is_pure, n))
+          return cx.unsupported(cx.locOf(n), "range of designators with side effects"), false;
+        list.push_back(n);
+      }
+      if (is_nested || has_old)
+        list = {bracedList(cx, list, cx.locOf(item))};
+      if (has_old)
+        old->second.items = list;
+      else
+        runs.try_emplace(from, Run{to, list});
     }
     at = is_union ? num_parts(type) : last + 1;
   }
