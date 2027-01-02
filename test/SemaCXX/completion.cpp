@@ -281,6 +281,38 @@ template <class T> Link<T> *append(T t) {
   return new Link<T>{t, nullptr};
 }
 
+// A loop without braces that ends with an else.
+void loop_with_else(lib::List<Item> &items) {
+  for (auto &item : items)
+    if (items.begin())
+      return;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):19 %s | xargs | FileCheck %s --check-prefix=LOOP_ELSE --match-full-lines
+// LOOP_ELSE: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
+    else if (item.size)
+      return;
+}
+// The definition is read when something needs it, also in a local class.
+class Declared;
+class Declared {
+public:
+  int member;
+};
+void declared_class() {
+  struct Local {
+    Declared *d;
+// RUN: lamvil++ -std=c++20 -fno-clang -code-completion-at=%s:%(line+2):25 %s | xargs | FileCheck %s --check-prefix=DECLARED --match-full-lines
+// DECLARED: COMPLETION: Declared : class COMPLETION: member : int member
+    int f() { return d->member; }
+  };
+}
+// Before C++20, decltype cannot have a lambda.
+void result_of_lambda() {
+  auto make = [](int size) -> Item * { return nullptr; };
+// RUN: lamvil++ -std=c++17 -fno-clang -code-completion-at=%s:%(line+2):12 %s | xargs | FileCheck %s --check-prefix=LAMBDA_RESULT --match-full-lines
+// LAMBDA_RESULT: COMPLETION: Item : struct COMPLETION: size : int size COMPLETION: weight : int weight
+  make(1)->size = 0;
+}
+
 // The end of an initializer is missing.
 #ifdef INITIALIZER
 struct Owner {

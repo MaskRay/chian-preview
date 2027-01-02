@@ -581,10 +581,13 @@ void Parser::completeName(const ScopeRef *r) {
 // array.
 void Parser::initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init, InitStyle &style) {
   const Token *const body = t + 1, *end = body;
-  if (!body->is(Tok::LBrace))
-    while (!end->is(Tok::Semi) && !end->is(Tok::Eof))
-      ++end;
-  if (!at(Tok::RParen) || !u.hasCursor(body, body->is(Tok::LBrace) ? &tokens[body->match] : end))
+  // if (x) a; else { b; }
+  for (bool is_end = false; !is_end && !end->is(Tok::Eof);) {
+    is_end = end->is(Tok::Semi) || end->is(Tok::LBrace);
+    end = end->is(Tok::LParen) || end->is(Tok::LBrace) ? after(end) : end + 1;
+    is_end &= !end->is(Tok::Else);
+  }
+  if (!at(Tok::RParen) || !u.hasCursor(body, end))
     return;
   TypeTree type;
   type.kind = TypeTreeKind::Decltype, type.value = range, type.mask = range->mask, type.extent = range->extent;

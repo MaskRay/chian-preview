@@ -118,7 +118,13 @@ const ClassTree *References::classOf(const Symbol *s) {
     return classOf(as<TemplateParamTree>(t)->default_arg.type);
   if (!t || (t->kind != DeclTreeKind::Class && t->kind != DeclTreeKind::Typedef))
     return nullptr;
-  return t->kind == DeclTreeKind::Class ? as<ClassTree>(t)->definition : classOf(as<TypedefTree>(t)->type);
+  if (t->kind == DeclTreeKind::Typedef)
+    return classOf(as<TypedefTree>(t)->type);
+  const ClassTree &c = *as<ClassTree>(t);
+  // class A; class A {}: the definition waits until something needs it.
+  if (!c.definition && u.cursor)
+    u.readDefinitions(t);
+  return c.definition;
 }
 
 const ClassTree *References::classOf(const TypeTree *t) {
@@ -206,6 +212,9 @@ const TypeTree *References::typeOf(const ExprTree &e) {
   case ExprKind::NamedCast:
   case ExprKind::Construct:
     return e.type;
+  // That of a call, as for the name of a function.
+  case ExprKind::Lambda:
+    return (e.lambda->call ? e.lambda->call : as<FunctionTree>(e.lambda->call_template->pattern))->type->element;
   default:
     return nullptr;
   }
