@@ -559,6 +559,8 @@ enum : unsigned {
   RegistersAssigned = 1 << 1,
   // The frame pointer keeps the caller's value or a frame record.
   FramePointer = 1 << 2,
+  // FunctionInfo::optimizes_size
+  OptimizesSize = 1 << 3,
 };
 } // namespace FunctionProperty
 

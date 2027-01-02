@@ -101,6 +101,8 @@ std::string MachineGenerator::generate(const MFunction &in, const FunctionInfo &
       info.frame_pointer == FramePointer::All || (info.frame_pointer == FramePointer::NonLeaf && in.has_calls);
   if (in.has_dynamic_stack || is_aligned || (keeps_frame_pointer && traits.frame_pointer))
     f.properties |= FunctionProperty::FramePointer;
+  if (info.optimizes_size)
+    f.properties |= FunctionProperty::OptimizesSize;
   if (std::string reason = build(in, f); !reason.empty())
     return reason;
   std::string problem;

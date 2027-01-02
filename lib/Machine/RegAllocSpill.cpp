@@ -542,8 +542,9 @@ bool Allocator::tryPreserve(RegAllocState &s, Value *original, Operation &before
   return true;
 }
 
-// A push and a pop count less than two accesses to a slot: they are shorter.
-constexpr double save_factor = 1.4;
+// A push and a pop count less than two accesses to a slot: they are shorter. For size they are always better, however
+// rarely the accesses run, so that their cost only decides between registers.
+constexpr double save_factor = 1.4, save_factor_for_size = 1e-5;
 
 // An unsaved register of Class, if its store and its restore on the way out
 // cost no more than what a value saves that lives there: its own store and a
@@ -601,7 +602,7 @@ double Allocator::saveCost(Block &b, unsigned reg) {
     cost = std::popcount(saves) * (weight(region) - weight(*save_region));
   if (!(saves & saveOf(reg)))
     cost += weight(region);
-  return save_factor * std::max(0.0, cost);
+  return (f.hasProperty(FunctionProperty::OptimizesSize) ? save_factor_for_size : save_factor) * std::max(0.0, cost);
 }
 
 // The unsaved register of Class outside avoid_units that costs least to take in b. Its number is 0 if there is none.

@@ -21,3 +21,16 @@ int sum(int *p, int n) {
     s += p[i];
   return s;
 }
+// A register is saved for a value that only a rare path needs behind a call: a push and a pop are shorter than a store
+// and a reload.
+// SIZE-LABEL: rare:
+// SIZE:       push r
+// SIZE-NOT:   ptr [rsp
+// SIZE:       ret
+int use(int, int);
+int rare(int a, int b) {
+  int c = use(a, b);
+  if (__builtin_expect(c == 7, 0))
+    c += use(b, c) * a;
+  return c;
+}
