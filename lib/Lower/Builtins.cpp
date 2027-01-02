@@ -72,28 +72,70 @@ static unsigned floatPredicateOf(Builtin id) {
   switch (id) {
   case Builtin::__builtin_ia32_cmpeqps:
   case Builtin::__builtin_ia32_cmpeqpd:
+  case Builtin::__builtin_ia32_cmpeqss:
+  case Builtin::__builtin_ia32_cmpeqsd:
+  case Builtin::__builtin_ia32_comieq:
+  case Builtin::__builtin_ia32_comisdeq:
+  case Builtin::__builtin_ia32_ucomieq:
+  case Builtin::__builtin_ia32_ucomisdeq:
     return OEQ;
   case Builtin::__builtin_ia32_cmpltps:
   case Builtin::__builtin_ia32_cmpltpd:
+  case Builtin::__builtin_ia32_cmpltss:
+  case Builtin::__builtin_ia32_cmpltsd:
+  case Builtin::__builtin_ia32_comilt:
+  case Builtin::__builtin_ia32_comisdlt:
+  case Builtin::__builtin_ia32_ucomilt:
+  case Builtin::__builtin_ia32_ucomisdlt:
     return OLT;
   case Builtin::__builtin_ia32_cmpleps:
   case Builtin::__builtin_ia32_cmplepd:
+  case Builtin::__builtin_ia32_cmpless:
+  case Builtin::__builtin_ia32_cmplesd:
+  case Builtin::__builtin_ia32_comile:
+  case Builtin::__builtin_ia32_comisdle:
+  case Builtin::__builtin_ia32_ucomile:
+  case Builtin::__builtin_ia32_ucomisdle:
     return OLE;
   case Builtin::__builtin_ia32_cmpunordps:
   case Builtin::__builtin_ia32_cmpunordpd:
+  case Builtin::__builtin_ia32_cmpunordss:
+  case Builtin::__builtin_ia32_cmpunordsd:
     return UNO;
   case Builtin::__builtin_ia32_cmpneqps:
   case Builtin::__builtin_ia32_cmpneqpd:
+  case Builtin::__builtin_ia32_cmpneqss:
+  case Builtin::__builtin_ia32_cmpneqsd:
+  case Builtin::__builtin_ia32_comineq:
+  case Builtin::__builtin_ia32_comisdneq:
+  case Builtin::__builtin_ia32_ucomineq:
+  case Builtin::__builtin_ia32_ucomisdneq:
     return UNE;
   case Builtin::__builtin_ia32_cmpnltps:
   case Builtin::__builtin_ia32_cmpnltpd:
+  case Builtin::__builtin_ia32_cmpnltss:
+  case Builtin::__builtin_ia32_cmpnltsd:
     return UGE;
   case Builtin::__builtin_ia32_cmpnleps:
   case Builtin::__builtin_ia32_cmpnlepd:
+  case Builtin::__builtin_ia32_cmpnless:
+  case Builtin::__builtin_ia32_cmpnlesd:
     return UGT;
   case Builtin::__builtin_ia32_cmpordps:
   case Builtin::__builtin_ia32_cmpordpd:
+  case Builtin::__builtin_ia32_cmpordss:
+  case Builtin::__builtin_ia32_cmpordsd:
     return ORD;
+  case Builtin::__builtin_ia32_comigt:
+  case Builtin::__builtin_ia32_comisdgt:
+  case Builtin::__builtin_ia32_ucomigt:
+  case Builtin::__builtin_ia32_ucomisdgt:
+    return OGT;
+  case Builtin::__builtin_ia32_comige:
+  case Builtin::__builtin_ia32_comisdge:
+  case Builtin::__builtin_ia32_ucomige:
+  case Builtin::__builtin_ia32_ucomisdge:
+    return OGE;
   default:
     return 0;
   }
@@ -1132,6 +1174,116 @@ OpId FunctionLowering::builtin(const Node &n) {
   case Builtin::__builtin_ia32_cmpordps:
   case Builtin::__builtin_ia32_cmpordpd:
     return compareFloatVectors(floatPredicateOf(id), arg(0), arg(1), type_of(0));
+  case Builtin::__builtin_ia32_cmpeqss:
+  case Builtin::__builtin_ia32_cmpeqsd:
+  case Builtin::__builtin_ia32_cmpltss:
+  case Builtin::__builtin_ia32_cmpltsd:
+  case Builtin::__builtin_ia32_cmpless:
+  case Builtin::__builtin_ia32_cmplesd:
+  case Builtin::__builtin_ia32_cmpunordss:
+  case Builtin::__builtin_ia32_cmpunordsd:
+  case Builtin::__builtin_ia32_cmpneqss:
+  case Builtin::__builtin_ia32_cmpneqsd:
+  case Builtin::__builtin_ia32_cmpnltss:
+  case Builtin::__builtin_ia32_cmpnltsd:
+  case Builtin::__builtin_ia32_cmpnless:
+  case Builtin::__builtin_ia32_cmpnlesd:
+  case Builtin::__builtin_ia32_cmpordss:
+  case Builtin::__builtin_ia32_cmpordsd: {
+    // All bits of the first element of the result say whether the comparison of the first elements holds.
+    const OpId a = arg(0), b = arg(1);
+    const OpId holds = compareFloat(floatPredicateOf(id), vectorElement(a, n.type, 0), vectorElement(b, n.type, 0));
+    const OpId bits = append(Opcode::SExt, l.integerType(8 * sizeOf(n.type.element())), 0, {holds});
+    return replace_first(a, bitCast(bits, l.valueType(n.type.element())));
+  }
+  case Builtin::__builtin_ia32_comieq:
+  case Builtin::__builtin_ia32_comilt:
+  case Builtin::__builtin_ia32_comile:
+  case Builtin::__builtin_ia32_comigt:
+  case Builtin::__builtin_ia32_comige:
+  case Builtin::__builtin_ia32_comineq:
+  case Builtin::__builtin_ia32_comisdeq:
+  case Builtin::__builtin_ia32_comisdlt:
+  case Builtin::__builtin_ia32_comisdle:
+  case Builtin::__builtin_ia32_comisdgt:
+  case Builtin::__builtin_ia32_comisdge:
+  case Builtin::__builtin_ia32_comisdneq:
+  case Builtin::__builtin_ia32_ucomieq:
+  case Builtin::__builtin_ia32_ucomilt:
+  case Builtin::__builtin_ia32_ucomile:
+  case Builtin::__builtin_ia32_ucomigt:
+  case Builtin::__builtin_ia32_ucomige:
+  case Builtin::__builtin_ia32_ucomineq:
+  case Builtin::__builtin_ia32_ucomisdeq:
+  case Builtin::__builtin_ia32_ucomisdlt:
+  case Builtin::__builtin_ia32_ucomisdle:
+  case Builtin::__builtin_ia32_ucomisdgt:
+  case Builtin::__builtin_ia32_ucomisdge:
+  case Builtin::__builtin_ia32_ucomisdneq: {
+    const QualType type = type_of(0);
+    // COMISS signals for a quiet NaN, UCOMISS does not.
+    const bool is_signaling = !std::string_view(builtinInfo(n.extra).name).starts_with("__builtin_ia32_u");
+    const OpId holds = compareFloat(floatPredicateOf(id), vectorElement(arg(0), type, 0),
+                                    vectorElement(arg(1), type, 0), is_signaling);
+    return append(Opcode::ZExt, l.i32, 0, {holds});
+  }
+  case Builtin::__builtin_ia32_pavgb128:
+  case Builtin::__builtin_ia32_pavgw128: {
+    // (a + b + 1) >> 1 without the sum: (a | b) - ((a ^ b) >> 1)
+    const OpId a = arg(0), b = arg(1);
+    const TypeId element = l.valueType(n.type.element());
+    auto average = [&](OpId x, OpId y, OpId one) {
+      const OpId half = arithmetic(Opcode::LShr, arithmetic(Opcode::Xor, x, y), one);
+      return arithmetic(Opcode::Sub, arithmetic(Opcode::Or, x, y), half);
+    };
+    if (const auto part = vectorPartType(n.type))
+      return makeVectorOfParts(n.type, [&](uint64_t) {
+        return average(vectorPart(a, n.type, 0), vectorPart(b, n.type, 0), splat(integer(element, 1), *part));
+      });
+    return makeVector(n.type, [&](uint64_t i) {
+      return average(vectorElement(a, n.type, i), vectorElement(b, n.type, i), integer(element, 1));
+    });
+  }
+  case Builtin::__builtin_ia32_psllw128:
+  case Builtin::__builtin_ia32_pslld128:
+  case Builtin::__builtin_ia32_psllq128:
+  case Builtin::__builtin_ia32_psrlw128:
+  case Builtin::__builtin_ia32_psrld128:
+  case Builtin::__builtin_ia32_psrlq128:
+  case Builtin::__builtin_ia32_psraw128:
+  case Builtin::__builtin_ia32_psrad128: {
+    // The count is the low 64 bits of the second operand.
+    const std::string_view name = builtinInfo(n.extra).name;
+    const OpId v = arg(0), b = arg(1);
+    OpId count;
+    if (vectorPartType(n.type)) {
+      const OpId pair = append(Opcode::BitCast, m.getVectorType(l.i64, 2), 0, {vectorPart(b, n.type, 0)});
+      count = append(Opcode::ExtractElement, l.i64, 0, {pair, longInteger(0)});
+    } else {
+      count = loadValue(l.i64, b, 8);
+    }
+    // shiftElements() takes an i32, and each count from the width on shifts all bits out.
+    const OpId width = longInteger(8 * sizeOf(n.type.element()));
+    count = select(compare(Pred::ULT, count, width), count, width);
+    return shiftElements(name.find("psll") != name.npos   ? Opcode::Shl
+                         : name.find("psrl") != name.npos ? Opcode::LShr
+                                                          : Opcode::AShr,
+                         v, n.type, append(Opcode::Trunc, l.i32, 0, {count}));
+  }
+  case Builtin::__builtin_ia32_maskmovdqu: {
+    // Stores the bytes whose byte of the mask is negative, and does not touch the others.
+    const QualType type = type_of(0);
+    const OpId bytes = arg(0), mask = arg(1), to = arg(2);
+    for (uint64_t i = 0; i != type->count; ++i) {
+      const LabelId stores = newLabel(), next = newLabel();
+      branch(compare(Pred::SLT, vectorElement(mask, type, i), integer(l.i8, 0)), stores, next);
+      place(stores);
+      storeValue(vectorElement(bytes, type, i), pointerOffset(to, i), 1);
+      branch(next);
+      place(next);
+    }
+    return OpId::None;
+  }
   case Builtin::__builtin_ia32_minps:
   case Builtin::__builtin_ia32_minpd:
   case Builtin::__builtin_ia32_maxps:
