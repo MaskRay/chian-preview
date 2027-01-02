@@ -1227,9 +1227,8 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
     return true;
   struct Run {
     uint64_t last;
-    // The value, and items behind it if it is not that of the whole part.
+    // The value of the part, or the items that its parts take if its braces are left out.
     SmallVector<NodeId> items;
-    bool is_whole;
   };
   // By the number of the first part: bases, then fields.
   TreeMap<uint64_t, Run> runs;
@@ -1242,11 +1241,21 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
            : part < num_bases(t) ? t->record->bases[part].record->type
                                  : t->record->fields[part - num_bases(t)]->type;
   };
+  auto is_unnamed = [&](QualType t, uint64_t part) {
+    if (!t->isRecord() || part < num_bases(t))
+      return false;
+    const Field &f = *t->record->fields[part - num_bases(t)];
+    return !f.name && !f.is_anonymous;
+  };
   auto unsupported = [&](NodeId item) { return cx.unsupported(cx.locOf(item), "designator of C"), false; };
   // The parts that it names; the value is what the type of the part gets. False after an error.
   auto resolve = [&](QualType t, NodeId item, uint64_t &first, uint64_t &last, NodeId &value) {
     const Node n = cx.node(item);
     value = n.a;
+    if (t->isRecord() && n.extra == OfField) {
+      first = last = num_bases(t) + as<Field>(n.decl)->index;
+      return true;
+    }
     if (t->isRecord() ? n.extra != OfName : n.extra != OfElements)
       return cx.failTo(n.loc, t->isRecord() ? "array designator in the initializer of a structure"
                                             : "field designator in the initializer of an array");
@@ -1268,136 +1277,180 @@ bool Initialization::sortDesignators(const Cx &cx, QualType type, std::span<cons
       value = item;
     return true;
   };
-  // How many items behind the designator are for parts of the same part; -1 if that depends on them.
-  auto room_in = [&](auto &self, QualType t, NodeId item) -> int64_t {
+  // Moves `next` behind the items that the parts of `t` from `part` on take. `item`: the first one if it is not at
+  // `next`, or None.
+  auto skip_parts = [&](auto &self, QualType t, uint64_t part, NodeId item, size_t &next) -> void {
+    for (; part < num_parts(t) && !cx.failed(); ++part) {
+      if (is_unnamed(t, part))
+        continue;
+      if (item == NodeId::None) {
+        if (next == items.size() || cx.node(items[next]).is(NodeKind::Designator))
+          return;
+        item = items[next++];
+      }
+      if (const QualType inner = type_of(t, part); !isWhole(cx, inner, item))
+        self(self, inner, 0, item, next);
+      item = NodeId::None;
+      if (t->isRecord() && t->record->is_union)
+        return;
+    }
+  };
+  // The same for what `item` designates in `t`, up to `end`, and the parts behind it. False after an error.
+  auto skip_behind = [&](auto &self, QualType t, NodeId item, size_t &end, size_t &next) -> bool {
     uint64_t first, last;
     NodeId value;
-    if (!u.nodes.requireComplete(cx, t, cx.locOf(item)) || !t->isAggregate() || !resolve(t, item, first, last, value))
-      return -1;
-    int64_t room = cx.node(value).is(NodeKind::Designator) ? self(self, type_of(t, first), value) : 0;
-    if (t->isRecord() && t->record->is_union)
-      return room;
-    if (room < 0 || num_parts(t) > INT32_MAX)
-      return -1;
-    const uint64_t rest = num_parts(t) - (last + 1);
-    if (!t->isRecord())
-      return rest && t.element()->isAggregate() ? -1 : room + int64_t(rest);
-    for (uint64_t i = last + 1; i < num_parts(t); ++i, ++room)
-      if (type_of(t, i)->isAggregate())
-        return -1;
-    return room;
+    // The list for the part reports a designator in a part that has none.
+    if (!t->isAggregate())
+      return true;
+    if (!resolve(t, item, first, last, value))
+      return false;
+    const QualType part = type_of(t, first);
+    if (cx.node(value).is(NodeKind::Designator)) {
+      if (!self(self, part, value, end, next))
+        return false;
+    } else {
+      if (!isWhole(cx, part, value))
+        skip_parts(skip_parts, part, 0, value, next);
+      end = next;
+    }
+    if (!t->isRecord() || !t->record->is_union)
+      skip_parts(skip_parts, t, last + 1, NodeId::None, next);
+    return !cx.failed();
   };
-  uint64_t at = 0;
-  int64_t room = 0;
-  Run *current = nullptr;
+  auto designate = [&](QualType t, uint64_t first, uint64_t last, NodeId value) {
+    const NodeId d = designator(cx, first, last, value, cx.locOf(value));
+    if (t->isRecord())
+      cx.node(d).extra = OfField, cx.node(d).decl = t->record->fields[first - num_bases(t)];
+    return d;
+  };
+  auto is_pure = [&](auto &self, NodeId item) -> bool {
+    const Node n = cx.node(item);
+    if (n.is(NodeKind::Designator))
+      return self(self, n.a);
+    return n.is(NodeKind::BracedList) ? std::ranges::all_of(listOf(cx, item), [&](NodeId i) { return self(self, i); })
+                                      : isPure(cx.body(), item);
+  };
+  // Lets no run reach over the front of `part`. False after an error.
+  auto split = [&](uint64_t part) {
+    const auto r = part ? runs.floor(part - 1) : runs.end();
+    if (r == runs.end() || r->second.last < part)
+      return true;
+    // GCC evaluates the value of a range once.
+    for (NodeId i : r->second.items)
+      if (!is_pure(is_pure, i))
+        return cx.unsupported(cx.locOf(i), "range of designators with side effects"), false;
+    runs.try_emplace(part, r->second);
+    r->second.last = part - 1;
+    return true;
+  };
+  const bool is_union = type->isRecord() && type->record->is_union;
   const bool is_strict = is_ranking || cx.rejectsExtensions();
-  for (NodeId item : items) {
+  uint64_t at = 0;
+  for (size_t next = 0; next != items.size();) {
+    const NodeId item = items[next++];
+    const bool is_designated = cx.node(item).is(NodeKind::Designator);
+    while (!is_designated && at < num_parts(type) && is_unnamed(type, at))
+      ++at;
     uint64_t first = at, last = at;
     NodeId value = item;
-    if (!cx.node(item).is(NodeKind::Designator)) {
-      if (current && room) {
-        if (room < 0)
-          return unsupported(item);
-        SmallVector<NodeId> list = listOf(cx, current->items[0]);
-        list.push_back(item), --room;
-        current->items[0] = bracedList(cx, list, cx.locOf(list[0]));
-        continue;
-      }
-      if (current && !current->is_whole) {
-        current->items.push_back(item);
-        continue;
-      }
-      if (type->isRecord())
-        for (; at >= num_bases(type) && at < num_parts(type); ++at)
-          if (const Field *f = type->record->fields[at - num_bases(type)]; f->name || f->is_anonymous)
-            break;
-      first = last = at;
-    } else if (!resolve(type, item, first, last, value)) {
+    if (is_designated && !resolve(type, item, first, last, value))
       return false;
-    }
-    if (cx.rejectsExtensions() && type->isRecord() && first + 1 < at)
+    if (cx.rejectsExtensions() && is_designated && type->isRecord() && first + 1 < at)
       return cx.failTo(cx.locOf(item), "ISO C++ requires field designators to be specified in declaration order");
-    room = 0;
-    if (is_strict && cx.node(item).is(NodeKind::Designator) && first < num_parts(type)) {
+    if (first >= num_parts(type)) {
+      // One item too many, which has an error later.
+      runs.try_emplace(first, Run{first, {value}});
+      break;
+    }
+    const QualType part = type_of(type, first);
+    if (is_strict && is_designated) {
       // For void f(S), f({.a = 1}) does not fit if S::a is an aggregate, although S{.a = 1} is an extension.
-      QualType part = type_of(type, first);
+      QualType named = part;
       NodeId inner = value;
       while (cx.node(inner).is(NodeKind::Designator)) {
         uint64_t i, j;
-        if (!u.nodes.requireComplete(cx, part, cx.locOf(item)) || !part->isAggregate() ||
-            !resolve(part, inner, i, j, inner))
+        if (!u.nodes.requireComplete(cx, named, cx.locOf(item)) || !named->isAggregate() ||
+            !resolve(named, inner, i, j, inner))
           return false;
-        part = type_of(part, i);
+        named = type_of(named, i);
       }
-      if (!isWhole(cx, part, inner))
+      if (!isWhole(cx, named, inner))
         return cx.failTo(cx.locOf(item), "brace elision for designated initializer is a C99 extension");
     }
-    bool is_added = false;
-    if (cx.node(value).is(NodeKind::Designator)) {
-      // .a.b = 1: a list for a, or one more item of it.
-      const QualType part = type_of(type, first);
-      room = room_in(room_in, part, value);
-      if (cx.failed())
-        return false;
-      SmallVector<NodeId> list;
-      if (const auto old = runs.floor(first); old != runs.end() && old->second.last >= first) {
-        Run &r = old->second;
-        if (old->first != first || r.last != first || (r.is_whole && !cx.node(r.items[0]).is(NodeKind::BracedList)))
+    const size_t behind = next;
+    const bool is_nested = cx.node(value).is(NodeKind::Designator);
+    const bool is_whole = !is_nested && isWhole(cx, part, value);
+    // Behind the items of the value.
+    size_t end = next;
+    if (is_nested && !skip_behind(skip_behind, part, value, end, next))
+      return false;
+    if (!is_nested && !is_whole)
+      skip_parts(skip_parts, part, 0, value, next), end = next;
+    if (cx.failed())
+      return false;
+    const auto before = runs.floor(last);
+    const bool is_again = before != runs.end() && before->second.last >= first;
+    if (is_strict && !is_nested && (is_again || (is_union && !runs.empty())))
+      return cx.failTo(cx.locOf(item), "initializer overrides prior initialization of this subobject");
+    if (!split(first) || !split(last + 1))
+      return false;
+    SmallVector<NodeId> list;
+    if (is_again && !is_whole) {
+      // Only what gets a value is replaced: {.a = {1, 2}, .a.b = 3}, and .a = 3 if its braces are left out.
+      const auto old = runs.floor(last);
+      if (old->first != first || old->second.last != last)
+        return unsupported(item);
+      list = old->second.items;
+      if (list.size() == 1 && isWhole(cx, part, list[0])) {
+        if (!cx.node(list[0]).is(NodeKind::BracedList))
           return unsupported(item);
-        list = r.is_whole ? listOf(cx, r.items[0]) : r.items;
-        is_added = true;
+        list = listOf(cx, list[0]);
       }
-      list.push_back(value);
-      value = bracedList(cx, list, cx.locOf(item));
+      if (!is_nested) {
+        uint64_t i = 0;
+        while (i < num_parts(part) && is_unnamed(part, i))
+          ++i;
+        if (i < num_bases(part) || i >= num_parts(part) || part->isVector())
+          return unsupported(item);
+        value = designate(part, i, i, value);
+      }
     }
-    if (is_strict && !is_added && !runs.empty()) {
-      // A list that initializes a part twice, or two members of a union, does not fit either.
-      const auto before = runs.floor(last);
-      if ((type->isRecord() && type->record->is_union) || (before != runs.end() && before->second.last >= first))
-        return cx.failTo(cx.locOf(item), "initializer overrides prior initialization of this subobject");
-    }
-    if (type->isRecord() && type->record->is_union) {
-      if (u.options.lang.isCXX() && !runs.empty() && runs.begin()->first != first && first < num_parts(type)) {
+    const bool has_list = is_nested || !list.empty();
+    list.push_back(value);
+    auto run_to = [&](size_t stop) {
+      SmallVector<NodeId> own = list;
+      for (NodeId n : items.subspan(behind, stop - behind))
+        own.push_back(n);
+      return has_list ? SmallVector<NodeId>{bracedList(cx, own, cx.locOf(item))} : own;
+    };
+    if (is_union) {
+      if (u.options.lang.isCXX() && !runs.empty() && runs.begin()->first != first) {
         // Nothing would destroy the member that was initialized first.
         const QualType old = type_of(type, runs.begin()->first);
-        return cx.failTo(cx.locOf(item),
-                         u.init.needsDestructor(old)
-                             ? "initializer would partially override prior initialization of object of "
-                               "type '" +
-                                   u.print(old) + "' with non-trivial destruction"
-                             : "initializer partially overrides prior initialization of this subobject");
+        if (u.init.needsDestructor(old))
+          return cx.failTo(cx.locOf(item), "initializer would partially override prior initialization of object of "
+                                           "type '" +
+                                               u.print(old) + "' with non-trivial destruction");
+        // A value without braces has no designator of its own.
+        if (cx.node(item).extra != OfField)
+          return cx.failTo(cx.locOf(item), "initializer partially overrides prior initialization of this subobject");
       }
       runs.clear();
     }
-    // What it replaces.
-    if (const auto before = first ? runs.floor(first - 1) : runs.end();
-        before != runs.end() && before->second.last >= first) {
-      Run &r = before->second;
-      if (r.last > last)
-        runs.try_emplace(last + 1, r);
-      r.last = first - 1;
+    for (auto r = runs.lower_bound(first); r != runs.end() && r->first <= last;)
+      r = runs.erase(r);
+    runs.try_emplace(first, Run{last, run_to(end)});
+    // [0 ... 2].a = 1, 2: what is behind the value is for the last element.
+    if (end != next) {
+      if (!split(last))
+        return false;
+      runs.floor(last)->second.items = run_to(next);
     }
-    for (auto next = runs.lower_bound(first); next != runs.end() && next->first <= last;) {
-      if (next->second.items.size() > 1)
-        return unsupported(item);
-      if (next->second.last > last)
-        runs.try_emplace(last + 1, next->second);
-      next = runs.erase(next);
-    }
-    const bool is_whole = first >= num_parts(type) || isWhole(cx, type_of(type, first), value);
-    if (cx.failed())
-      return false;
-    current = &runs.try_emplace(first, Run{last, {value}, is_whole}).first->second;
-    at = last + 1;
+    at = is_union ? num_parts(type) : last + 1;
   }
   for (const auto &[first, r] : runs) {
-    NodeId value = r.items[0];
-    if (first >= num_bases(type) && first < num_parts(type)) {
-      value = designator(cx, first, r.last, value, cx.locOf(value));
-      if (type->isRecord())
-        cx.node(value).extra = OfField, cx.node(value).decl = type->record->fields[first - num_bases(type)];
-    }
-    sorted.push_back(value);
+    const bool is_part = first >= num_bases(type) && first < num_parts(type);
+    sorted.push_back(is_part ? designate(type, first, r.last, r.items[0]) : r.items[0]);
     sorted.insert(sorted.end(), r.items.begin() + 1, r.items.end());
   }
   items = sorted;
