@@ -483,8 +483,28 @@ bool Assembler::encodeSystem(std::string_view name, unsigned size, std::span<con
       return emit({F::WRM, 0, 1, uint8_t(name == "lar" ? 2 : 3), 0}, b.size, b.reg, a);
     if (name == "movnti" && is_general(a) && a.size >= 4 && b.kind == Memory && (!size || size == a.size))
       return emit({F::WRM, 0, 1, 0xc3, 0}, a.size, a.reg, b);
-    if (name == "invpcid" && a.kind == Memory && is_general(b) && b.size == 8)
-      return emit({F::MEM, 0x66, 2, 0x82, 0}, 8, b.reg, a);
+    if ((name == "invept" || name == "invvpid" || name == "invpcid") && a.kind == Memory && is_general(b) &&
+        b.size == 8)
+      return emit({F::MEM, 0x66, 2,
+                   uint8_t(name == "invept"    ? 0x80
+                           : name == "invvpid" ? 0x81
+                                               : 0x82),
+                   0},
+                  8, b.reg, a);
+    // The field of the control structure is in `field`.
+    if (const bool reads = name == "vmread"; reads || name == "vmwrite") {
+      const AsmArgument &field = reads ? a : b, &value = reads ? b : a;
+      if (!is_general(field) || field.size != 8 || !(value.kind == Memory || (is_general(value) && value.size == 8)))
+        return false;
+      return emit({F::WRM, 0, 1, uint8_t(reads ? 0x78 : 0x79), 0}, 4, field.reg, value);
+    }
+    if ((name == "wrssq" || name == "wrussq") && is_general(a) && a.size == 8 && b.kind == Memory)
+      return emit(name == "wrssq" ? X86Inst{F::WRM, 0, 2, 0xf6, 0} : X86Inst{F::WRM, 0x66, 2, 0xf5, 0}, 8, a.reg, b);
+    if ((name == "adcx" || name == "adox") && is_general(b) && b.size >= 4 && (!size || size == b.size) &&
+        (a.kind == Memory || (is_general(a) && a.size == b.size)))
+      return emit({F::WRM, uint8_t(name == "adcx" ? 0x66 : 0xf3), 2, 0xf6, 0}, b.size, b.reg, a);
+    if (name == "movntdq" && a.kind == Register && isXMM(a.reg) && b.kind == Memory)
+      return emit({F::MEM, 0x66, 1, 0xe7, 0}, 4, a.reg, b);
     if (name == "movntdqa" && a.kind == Memory && b.kind == Register && isXMM(b.reg))
       return emit({F::MEM, 0x66, 2, 0x2a, 0}, 8, b.reg, a);
     if (name == "crc32" && size && is_general(b) && b.size == std::max(size, 4u) &&
