@@ -2169,8 +2169,9 @@ void Overloading::addBuiltinCandidates(const Cx &cx, Tok op, std::span<const Nod
               add_candidate(both);
             }
           }
-        } else if (op == Tok::Plus || op == Tok::LBracket ||
-                   (px && (op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual)) ||
+        } else if (((px ? x : y)->isPointer() &&
+                    (op == Tok::Plus || op == Tok::LBracket ||
+                     (px && (op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual)))) ||
                    (is_comparison &&
                     (px ? u.nodes.isNullConstant(cx, args[1]) : u.nodes.isNullConstant(cx, args[0])))) {
           const QualType index = u.types.get(TypeKind::Long);

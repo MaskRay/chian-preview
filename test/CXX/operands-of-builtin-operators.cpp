@@ -17,7 +17,15 @@ template <class A, class B> concept Subscript = requires(A a, B b) { a[b]; };
 template <class A, class B> concept Adds = requires(A a, B b) { a + b; };
 template <class A, class B> concept Changes = requires(A &a, B b) { a += b; };
 int (&at(bool b, int (&a)[4]))[4] { return b ? a : throw 1; }
+// The pointer of a built-in operator is none of std::nullptr_t.
+namespace null_pointers {
+struct Number { operator long() const { return 0; } };
+struct Made { Made(const Number &) {} };
+template <class T> int operator+(Made, T) { printf("null "); return 0; }
+void run() { printf("%d\n", Number() + nullptr); }
+} // namespace null_pointers
 int main() {
+  null_pointers::run();
   int a[4] = {1, 2, 3, 4}, *p = a;
   Two two;
   decltype(nullptr) null = nullptr;
