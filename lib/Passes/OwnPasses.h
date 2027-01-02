@@ -5,8 +5,9 @@
 
 namespace lamvil {
 // Replaces the sizes of objects that are not known by -1, or by 0 if the least one is asked for. Returns whether there
-// were any. With `keeps_arguments`, not those behind an argument, which can be known once the function is inlined.
-bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments);
+// were any. With `is_early`, not those behind a loaded pointer, which later passes may find the store of, and with
+// `keeps_arguments`, not those behind an argument, which can be known once the function is inlined.
+bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool is_early, bool keeps_arguments);
 
 // Inserts code that computes the size that `query`, a call of Intrinsic::ObjectSize, asks for, and returns it; None
 // and no code if the size cannot be known at run time either.

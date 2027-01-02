@@ -176,7 +176,7 @@ static void replaceByConstant(Func &f, const ModuleInfo &m, OpId op, OpId v) {
   }
 }
 
-bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments) {
+bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool is_early, bool keeps_arguments) {
   Vec<OpId> sizes;
   for (uint32_t b = 0; b != f.numBlocks(); ++b)
     for (OpId op = f.first(BlockId(b)); op != OpId::None; op = f.next(op))
@@ -187,7 +187,8 @@ bool resolveObjectSizes(Func &f, const ModuleInfo &m, bool keeps_arguments) {
     OpId v = simplify(f, m, op), object = f.operand(op, 0);
     while (f[object].opc == Opcode::GEP)
       object = f.operand(object, 0);
-    if (v == OpId::None && keeps_arguments && f[object].opc == Opcode::Arg)
+    if (v == OpId::None &&
+        ((is_early && f[object].opc == Opcode::Load) || (keeps_arguments && f[object].opc == Opcode::Arg)))
       continue;
     // __builtin_dynamic_object_size
     if (v == OpId::None && f.constBits(f.operand(op, 3)))

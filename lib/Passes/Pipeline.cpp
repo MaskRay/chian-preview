@@ -188,7 +188,7 @@ std::string Pipeline::runOn(uint32_t function, std::span<const std::string> pass
     if (!startRun(pass, function))
       break;
     if (resolves_sizes)
-      resolveObjectSizes(f, context.m, info.num_calls && !info.no_inline);
+      resolveObjectSizes(f, context.m, /*is_early=*/true, info.num_calls && !info.no_inline);
     else if (!runPass(pass, f))
       return "unknown pass " + pass;
     if (std::string error = check(function, pass); !error.empty())
@@ -272,7 +272,8 @@ PipelineResult Pipeline::run() {
   for (uint32_t i = 0; i != funcs.size() && result.error.empty(); ++i) {
     if (result.is_dead[i])
       continue;
-    if (lowers_calls && m.has_object_sizes && resolveObjectSizes(funcs[i], m, /*keeps_arguments=*/false))
+    if (lowers_calls && m.has_object_sizes &&
+        resolveObjectSizes(funcs[i], m, /*is_early=*/false, /*keeps_arguments=*/false))
       runPass("simplifycfg", funcs[i]);
     result.error = runOn(i, passes.subspan(num_early));
     if (m.functions[i].stack_protector != StackProtector::None && result.error.empty()) {

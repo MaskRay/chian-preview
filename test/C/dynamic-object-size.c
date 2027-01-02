@@ -73,6 +73,15 @@ static __attribute__((noinline)) void overflowing(unsigned long n) {
   use(p);
 }
 
+// A pointer that is stored and loaded again is known once the store is found.
+struct Holder { char *data; };
+static __attribute__((noinline)) void stored(struct Holder *h, unsigned long n, const char *from) {
+  h->data = malloc(n + 8);
+  __builtin_memcpy(h->data, from, 4);
+  SHOW(h->data), SHOW(h->data + 4);
+  use(h->data);
+}
+
 static __attribute__((noinline)) void passed(char *const __attribute__((pass_dynamic_object_size(0))) p) { SHOW(p); }
 
 int main(int argc, char **argv) {
@@ -80,6 +89,8 @@ int main(int argc, char **argv) {
     heap(argc * 32, i), declared(argc * 12, i), objects(argc * 16, i), objects(argc * 30, i);
     joined(argc * 10, i), joined(argc * 25, i);
     repeated(argc * 32 + i), overflowing(argc * 8);
+    struct Holder h;
+    stored(&h, argc * 24, global);
     char *p = malloc(argc * 50);
     passed(p + i), passed(global + i);
     use(p);
