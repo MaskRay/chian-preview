@@ -445,6 +445,12 @@ OpId FunctionLowering::call(Callee callee, std::span<const NodeId> source, QualT
     info.no_tail = a.rare->not_tail_called;
     info.returns_twice = a.returns_twice || (function->name && returnsTwice(function->name->name));
     info.no_inline = info.returns_twice;
+    // Inlined, the instructions of the callee would be where the processor may lack them.
+    if (function->attrs.x86_features & ~this->info.x86_features) {
+      if (a.always_inline)
+        fail("a call of an always_inline function that needs a target feature the caller lacks");
+      info.no_inline = true;
+    }
     info.is_pinned = info.returns_twice;
     if (!body.is_strict_fp)
       setLibraryEffects(builtin, l.options.math_errno, info);

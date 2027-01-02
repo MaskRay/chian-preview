@@ -558,6 +558,7 @@ void Lowering::defineBody(const Function &f, const Body &body, Variant variant, 
   info.no_tail_calls = !options.tail_calls || f.attrs.rare->disable_tail_calls;
   info.stack_protector = f.attrs.no_stack_protector ? StackProtector::None : options.stack_protector;
   info.calls_fentry = options.calls_fentry && !f.attrs.no_instrument_function;
+  info.x86_features = options.x86_features | f.attrs.x86_features;
   info.is_discardable =
       f.is_available_externally ||
       ((info.is_local || linkage == DataLinkage::LinkOnce) && !f.attrs.used && !f.attrs.is_constructor &&

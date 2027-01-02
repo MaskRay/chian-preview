@@ -1,6 +1,7 @@
 //===- PrintLLVM.cpp - A module as text of LLVM IR ------------------------===//
 #include "IR/PrintLLVM.h"
 #include "Support/TreeMap.h"
+#include "Support/X86Features.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -598,6 +599,9 @@ void Printer::printFunction(const Definition &d, const Func &f) {
   s += ")";
   s += info.no_inline ? " noinline" : info.always_inline ? " alwaysinline" : "";
   s += info.has_unwind_table ? " uwtable" : "";
+  if (info.x86_features)
+    s += (info.x86_features & x86_ssse3) == x86_ssse3 ? " \"target-features\"=\"+sse3,+ssse3\""
+                                                      : " \"target-features\"=\"+sse3\"";
   s += info.no_cf_check ? " nocf_check" : "";
   s += d.section.empty() ? "" : " section " + quote(d.section);
   s += info.personality ? " personality ptr " + symbolName(info.personality - 1) : "";

@@ -769,6 +769,10 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__code_model_kernel__ 1");
   if (o.cx16)
     define("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1");
+  if (o.x86_features & x86_sse3)
+    define("__SSE3__ 1");
+  if ((o.x86_features & x86_ssse3) == x86_ssse3)
+    define("__SSSE3__ 1");
   if (o.shstk)
     define("__SHSTK__ 1");
   if (o.cf_protection)

@@ -67,6 +67,8 @@ struct LowerOptions {
   bool probes_stack = false;
   // The fields of ModuleInfo with these names.
   bool no_sse = false, no_x87 = false;
+  // Those of all functions: FunctionInfo::x86_features.
+  uint8_t x86_features = 0;
   uint8_t stack_align = 16;
   bool no_red_zone = false;
   bool no_jump_tables = false;

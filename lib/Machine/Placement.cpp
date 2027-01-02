@@ -93,7 +93,7 @@ struct Placement {
 // unspillable register stays because that value cannot follow it across a
 // block boundary; its definition is brought to it instead.
 bool Placement::isPinned(const Operation &op) const {
-  if (op.hasTrait(Trait::Terminator | Trait::Unscheduled) || parked.contains(&op))
+  if (op.hasTrait(Trait::Terminator | Trait::Unscheduled | Trait::Extension) || parked.contains(&op))
     return true;
   for (Operand *o : op.operands) {
     Value *v = o->get();

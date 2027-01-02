@@ -44,6 +44,7 @@ void EntityAttributes::merge(const Attributes &a, Arena &arena) {
   is_uninitialized |= a.is_uninitialized;
   is_target |= a.is_target;
   needs_extension |= a.needs_extension;
+  x86_features |= a.x86_features;
   no_strict_aliasing |= a.no_strict_aliasing;
   is_not_instantiated |= a.is_not_instantiated;
   is_internal |= a.is_internal;

@@ -175,10 +175,12 @@ def describe(name):
         shape = 'Indirect'
     elif targets:
         shape = 'Conditional' if base == 'JCC_1' else 'Jump'
+    is_extension = any(re.match(r'(Use|Has)(SSE3|SSSE3|SSE41|SSE42|AES|PCLMUL|SHA|CRC32)$', p['def'])
+                       for p in r.get('Predicates', []))
     traits = [t for t, has in (
         ('Terminator', shape != 'None'), ('Clobbers', is_call), ('Call', is_call),
         ('Rematerializable', r['isReMaterializable']), ('AsCheapAsMove', r['isAsCheapAsAMove']),
-        ('SideEffects', effects), ('MayLoad', load), ('MayStore', store)) if has]
+        ('SideEffects', effects), ('MayLoad', load), ('MayStore', store), ('Extension', is_extension)) if has]
     return b, traits, shape
 
 
@@ -198,7 +200,7 @@ def encoding(name):
     prefix = {'NoPrfx': 0, 'PS': 0, 'PD': 0x66, 'XS': 0xf3, 'XD': 0xf2}[field(r, 'OpPrefix')]
     if field(r, 'OpSize') == 'OpSize16':
         prefix = 0x66
-    op_map = {'OB': 0, 'TB': 1}[field(r, 'OpMap')]
+    op_map = {'OB': 0, 'TB': 1, 'T8': 2}[field(r, 'OpMap')]
     return (f'{{Encoding::{form}, 0x{prefix:02x}, {op_map}, 0x{bits(r, "Opcode"):02x}, {ext}, '
             f'{r["hasREX_W"] and 1 or 0}, {r["hasLockPrefix"] and 1 or 0}, {imm}}}')
 

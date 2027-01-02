@@ -6,6 +6,7 @@
 #include "Lex/PreprocessingRecord.h"
 #include "Support/DenseMap.h"
 #include "Support/Triple.h"
+#include "Support/X86Features.h"
 #include <memory>
 #include <optional>
 
@@ -293,6 +294,8 @@ struct PredefineOptions {
   bool target_os = true;
   // Clang compiles the files that lamvil refuses.
   bool has_fallback = true;
+  // Bits of X86Features.h, from -msse3 and the like.
+  uint8_t x86_features = 0;
 };
 std::string predefinedMacros(const PredefineOptions &options);
 

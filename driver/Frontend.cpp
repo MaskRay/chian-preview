@@ -2,6 +2,7 @@
 #include "Frontend.h"
 #include "Front/Unit.h"
 #include "Lex/HeaderKeys.h"
+#include "Support/X86Features.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -266,6 +267,10 @@ static bool isIgnored(std::string_view arg) {
       "-mno-sse",
       "-msse2",
       "-mno-sse2",
+      "-msse3",
+      "-mno-sse3",
+      "-mssse3",
+      "-mno-ssse3",
       "-mshstk",
       "-mno-shstk",
       "-fdirect-access-external-data",
@@ -309,7 +314,7 @@ static bool isIgnored(std::string_view arg) {
   // -mno-NAME for extensions that the code of lamvil never needs.
   static constexpr std::string_view extensions = " adx aes avx avx2 avx512f bmi bmi2 f16c fma fma4 fsgsbase lzcnt "
                                                  "movbe pclmul popcnt prfchw rdrnd rdseed sahf sha "
-                                                 "shstk sse3 sse4 sse4.1 sse4.2 sse4a ssse3 tbm xop xsave ";
+                                                 "shstk sse4 sse4.1 sse4.2 sse4a tbm xop xsave ";
   auto is_in = [](std::string_view name, std::string_view list) {
     return name.find(' ') == name.npos && list.find(" " + std::string(name) + " ") != list.npos;
   };
@@ -623,6 +628,13 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                                                       : 3;
       if (arg.ends_with("shstk"))
         predefine.shstk = arg == "-mshstk";
+      if (arg == "-msse3" || arg == "-mssse3")
+        predefine.x86_features |= x86FeaturesOf(arg.substr(2));
+      // Without an extension, those that include it are gone, too.
+      if (arg == "-mno-sse3")
+        predefine.x86_features = 0;
+      if (arg == "-mno-ssse3")
+        predefine.x86_features &= x86_sse3;
       if (arg.ends_with("direct-access-external-data") && !target.isMacOS())
         lowering.accesses_directly = arg == "-fdirect-access-external-data";
       if (arg.starts_with("-ffp-contract="))
@@ -781,6 +793,9 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
     skip("-fcf-protection");
   if (target.isAArch64() && predefine.cx16)
     skip("-mcx16");
+  if (target.isAArch64() && predefine.x86_features)
+    skip("-msse3");
+  lowering.x86_features = predefine.x86_features;
   if (predefine.cx16)
     parser.max_atomic_size = lowering.max_atomic_size = 16;
   if (predefine.is_kernel_model && (target.isAArch64() || predefine.pic_level))

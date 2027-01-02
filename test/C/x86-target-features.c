@@ -1,0 +1,63 @@
+// What -msse3, -mssse3 and the attribute target allow.
+// RUN: lamvil -fno-clang -O2 -S %s -o - | FileCheck %s
+// RUN: lamvil -fno-clang -O2 -emit-llvm -S %s -o - | FileCheck %s --check-prefix=LLVM
+// RUN: not lamvil -fno-clang -c -DCALL %s -o %t.o 2>&1 | FileCheck %s --check-prefix=CALL
+// RUN: not lamvil -fno-clang -c -DBUILTIN %s -o %t.o 2>&1 | FileCheck %s --check-prefix=BUILTIN
+// RUN: lamvil -fno-clang -mssse3 -fsyntax-only -DCALL -DBUILTIN %s
+// RUN: lamvil -mssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSSE3
+// RUN: lamvil -mssse3 -mno-ssse3 -dM -E -xc %s | FileCheck %s --check-prefix=SSE3
+// RUN: lamvil -msse3 -mno-sse3 -dM -E -xc %s | FileCheck %s --check-prefix=NONE
+#include <tmmintrin.h>
+
+// SSSE3-DAG: #define __SSE3__ 1
+// SSSE3-DAG: #define __SSSE3__ 1
+// SSE3-NOT: __SSSE3__
+// SSE3: #define __SSE3__ 1
+// SSE3-NOT: __SSSE3__
+// NONE-NOT: __SSE3__
+
+#define SSSE3 __attribute__((target("ssse3")))
+static SSSE3 __m128i shuffle(__m128i a, __m128i b) { return _mm_shuffle_epi8(a, b); }
+static int one(int x) { return x + 1; }
+
+// A function that lacks the feature does not get the instructions of its callee.
+// CHECK-LABEL: plain:
+// CHECK: jmp{{.*}}shuffle
+// LLVM: define {{.*}}@plain({{.*}}) uwtable {
+__m128i plain(__m128i a, __m128i b) { return shuffle(a, b); }
+
+// CHECK-LABEL: with_it:
+// CHECK: pshufb
+// LLVM: define {{.*}}@with_it({{.*}}) uwtable "target-features"="+sse3,+ssse3"
+SSSE3 __m128i with_it(__m128i a, __m128i b) { return shuffle(a, b); }
+
+// A callee without the feature is inlined as always.
+// CHECK-LABEL: takes_plain:
+// CHECK-NOT: one
+// CHECK: ret
+__attribute__((target("sse4.1"))) int takes_plain(int x) { return one(x); }
+
+// An instruction of the extension stays behind the condition, also where its callee is only found by inlining.
+static SSSE3 void shuffle_into(__m128i *out, __m128i a, __m128i b) { *out = _mm_shuffle_epi8(a, b); }
+static void apply(void (*f)(__m128i *, __m128i, __m128i), __m128i *out, __m128i a, __m128i b) { f(out, a, b); }
+// Not before the loop, whose blocks have labels.
+// CHECK-LABEL: guarded:
+// CHECK-NOT: pshufb
+// CHECK: {{^}}.LBB
+// CHECK: pshufb
+void guarded(int has, int n, __m128i *out, __m128i a, __m128i b) {
+  for (int i = 0; i != n; ++i)
+    if (has)
+      apply(shuffle_into, &out[i], a, b);
+}
+
+#ifdef CALL
+// CALL: a call of an always_inline function that needs a target feature the caller lacks is not supported
+__m128i call(__m128i a) { return _mm_shuffle_epi8(a, a); }
+#endif
+
+#ifdef BUILTIN
+typedef char V __attribute__((vector_size(16)));
+// BUILTIN: a builtin in a function without its target feature is not supported
+V builtin(V a) { return __builtin_ia32_pshufb128(a, a); }
+#endif

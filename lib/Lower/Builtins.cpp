@@ -1,5 +1,6 @@
 //===- Builtins.cpp - Operations that look like calls ---------------------===//
 #include "Lower/FunctionLowering.h"
+#include "Support/X86Features.h"
 
 using namespace lamvil;
 using namespace lamvil::hir;
@@ -706,6 +707,36 @@ OpId FunctionLowering::atomicBuiltin(const Node &n, std::span<const NodeId> args
 // The others
 //===----------------------------------------------------------------------===//
 
+// The extensions of x86-64 that the instruction of the builtin `id` is from.
+static uint8_t requiredFeatures(Builtin id) {
+  switch (id) {
+  case Builtin::__builtin_ia32_addsubpd:
+  case Builtin::__builtin_ia32_addsubps:
+  case Builtin::__builtin_ia32_haddpd:
+  case Builtin::__builtin_ia32_haddps:
+  case Builtin::__builtin_ia32_hsubpd:
+  case Builtin::__builtin_ia32_hsubps:
+  case Builtin::__builtin_ia32_lddqu:
+    return x86_sse3;
+  case Builtin::__builtin_ia32_palignr128:
+  case Builtin::__builtin_ia32_phaddd128:
+  case Builtin::__builtin_ia32_phaddsw128:
+  case Builtin::__builtin_ia32_phaddw128:
+  case Builtin::__builtin_ia32_phsubd128:
+  case Builtin::__builtin_ia32_phsubsw128:
+  case Builtin::__builtin_ia32_phsubw128:
+  case Builtin::__builtin_ia32_pmaddubsw128:
+  case Builtin::__builtin_ia32_pmulhrsw128:
+  case Builtin::__builtin_ia32_pshufb128:
+  case Builtin::__builtin_ia32_psignb128:
+  case Builtin::__builtin_ia32_psignd128:
+  case Builtin::__builtin_ia32_psignw128:
+    return x86_ssse3;
+  default:
+    return 0;
+  }
+}
+
 OpId FunctionLowering::builtin(const Node &n) {
   const std::span<const NodeId> args = body.list(n);
   const Builtin id = Builtin(n.extra);
@@ -761,6 +792,12 @@ OpId FunctionLowering::builtin(const Node &n) {
   // An instruction whose result is a whole vector, as that of the builtin.
   auto vectorInstruction = [&](Intrinsic kind, std::vector<OpId> operands) {
     const OpId r = intrinsic(kind, l.vectorType(l.valueType(n.type.element()), n.type->count), std::move(operands));
+    // No pass may move an instruction of an extension out of the code that runs if the processor has it.
+    if (requiredFeatures(id)) {
+      CallInfo call = m.calls[f[r].extra];
+      call.speculatable = false;
+      f[r].extra = l.callId(call);
+    }
     return makeVectorOfParts(n.type, [&](uint64_t) { return r; });
   };
   // An instruction of x86-64 with the vector `v` as its operand. No other operations give its result for each operand.
@@ -788,6 +825,8 @@ OpId FunctionLowering::builtin(const Node &n) {
   auto library_name = [&](const char *f32, const char *f64, const char *x87) {
     return n.type->kind == HK::Float ? f32 : n.type->kind == HK::LongDouble ? x87 : f64;
   };
+  if (requiredFeatures(id) & ~info.x86_features)
+    return fail("a builtin in a function without its target feature", l.valueType(n.type));
   switch (id) {
   case Builtin::expect:
     if (!l.options.opt_level)
@@ -1146,6 +1185,58 @@ OpId FunctionLowering::builtin(const Node &n) {
     return shuffle(a, b, n.type, n.type, [&](uint64_t i) {
       return (control >> i * (count / 2) & (count - 1)) + (i < count / 2 ? 0 : count);
     });
+  }
+  case Builtin::__builtin_ia32_addsubpd:
+    return vectorInstruction(Intrinsic::ADDSUBPD, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_addsubps:
+    return vectorInstruction(Intrinsic::ADDSUBPS, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_haddpd:
+    return vectorInstruction(Intrinsic::HADDPD, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_haddps:
+    return vectorInstruction(Intrinsic::HADDPS, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_hsubpd:
+    return vectorInstruction(Intrinsic::HSUBPD, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_hsubps:
+    return vectorInstruction(Intrinsic::HSUBPS, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_phaddw128:
+    return vectorInstruction(Intrinsic::PHADDW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_phaddd128:
+    return vectorInstruction(Intrinsic::PHADDD, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_phaddsw128:
+    return vectorInstruction(Intrinsic::PHADDSW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_phsubw128:
+    return vectorInstruction(Intrinsic::PHSUBW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_phsubd128:
+    return vectorInstruction(Intrinsic::PHSUBD, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_phsubsw128:
+    return vectorInstruction(Intrinsic::PHSUBSW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_pmaddubsw128:
+    return vectorInstruction(Intrinsic::PMADDUBSW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_pmulhrsw128:
+    return vectorInstruction(Intrinsic::PMULHRSW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_pshufb128:
+    return vectorInstruction(Intrinsic::PSHUFB, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_psignb128:
+    return vectorInstruction(Intrinsic::PSIGNB, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_psignw128:
+    return vectorInstruction(Intrinsic::PSIGNW, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_psignd128:
+    return vectorInstruction(Intrinsic::PSIGND, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_lddqu: {
+    const TypeId type = l.vectorType(l.valueType(n.type.element()), n.type->count);
+    const OpId r = loadValue(type, arg(0), 1);
+    return makeVectorOfParts(n.type, [&](uint64_t) { return r; });
+  }
+  case Builtin::__builtin_ia32_palignr128: {
+    // The 16 bytes of `b`, then `a`, from byte `by` on, and zeros after them.
+    const uint64_t by = body[args[2]].int_value;
+    const OpId a = arg(0), b = arg(1);
+    const OpId zero = makeVector(n.type, [&](uint64_t) { return constant(0, n.type.element()); });
+    if (by >= 32)
+      return zero;
+    if (by > 16)
+      return shuffle(a, zero, n.type, n.type, [&](uint64_t i) { return by - 16 + i; });
+    return shuffle(b, a, n.type, n.type, [&](uint64_t i) { return by + i; });
   }
   case Builtin::__builtin_ia32_pslldqi128_byteshift:
   case Builtin::__builtin_ia32_psrldqi128_byteshift: {

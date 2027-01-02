@@ -352,6 +352,9 @@ enum : unsigned {
   SlowerThanReload = 1 << 12,
   // Reads the operands of a register class also after it has overwritten the registers of its `clobbers`.
   ReadsAfterClobbers = 1 << 13,
+  // Of an extension beyond the baseline, so that the processor may lack it where the operation's block does not run:
+  // it is not moved out of that block.
+  Extension = 1 << 14,
 };
 } // namespace Trait
 

@@ -1,5 +1,6 @@
 //===- Types.cpp - From trees to types ------------------------------------===//
 #include "Front/Unit.h"
+#include "Support/X86Features.h"
 #include <charconv>
 
 namespace lamvil::front {
@@ -1111,8 +1112,14 @@ void Types::attributeOf(const Cx &cx, const AttributeTree &t, Attributes &a) {
     a.is_target = true;
     if (const std::string_view target = text(); target == "default")
       cx.unsupported(loc, "several versions of a function");
-    else
+    else {
       a.needs_extension |= !isPlainTarget(target);
+      for (std::string_view rest = target; !rest.empty();) {
+        const size_t end = std::min(rest.find(','), rest.size());
+        a.x86_features |= x86FeaturesOf(rest.substr(0, end));
+        rest.remove_prefix(std::min(end + 1, rest.size()));
+      }
+    }
   } else if (name == "enable_if") {
     enableIf(cx, t, a);
   } else if (name == "cleanup") {
