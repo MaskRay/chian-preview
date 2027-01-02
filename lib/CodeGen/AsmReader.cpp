@@ -850,6 +850,10 @@ bool findAsmConstants(const ModuleInfo &m, const Func &f, const InlineAsm &a, st
     OpId v = args[o.argument];
     if (o.kind == InlineAsm::Operand::Memory && o.argument)
       c = constantAddress(m, f, v);
+    if (o.argument && !o.is_written && f[v].opc == Opcode::ConstInt && o.size <= 8)
+      if (const int64_t value = signExtend(f.constBits(v), 8 * o.size);
+          o.first_immediate <= value && value <= o.last_immediate)
+        c = {.value = value, .is_immediate = true};
     if (o.kind != InlineAsm::Operand::Constant)
       continue;
     while (f[v].opc == Opcode::PtrToInt || f[v].opc == Opcode::IntToPtr)

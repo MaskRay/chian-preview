@@ -1203,8 +1203,8 @@ void X86DirectCodeGen::compileInlineAsm(OpId op, const CallInfo &call, std::span
   std::vector<RegLock> held;
   uint64_t others = registers.clobbered;
   for (size_t i = 0; i != a.operands.size(); ++i)
-    if (const InlineAsm::Operand &o = a.operands[i];
-        o.argument && o.kind != InlineAsm::Operand::Constant && constants[i].symbol == ~0u) {
+    if (const InlineAsm::Operand &o = a.operands[i]; o.argument && o.kind != InlineAsm::Operand::Constant &&
+                                                     constants[i].symbol == ~0u && !constants[i].is_immediate) {
       const OpId v = args[o.argument];
       const Reg r = registers.regs[i];
       // Vectors are in memory.

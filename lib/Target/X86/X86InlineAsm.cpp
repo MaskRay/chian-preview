@@ -38,7 +38,7 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
     const unsigned size = a.registerSize(i);
     if (o.kind == Operand::Immediate) {
       argument.kind = AsmArgument::Immediate, argument.value = o.value;
-    } else if (o.kind == Operand::Constant) {
+    } else if (o.kind == Operand::Constant || constants[i].is_immediate) {
       argument.kind = AsmArgument::Immediate;
       argument.symbol = constants[i].symbol, argument.value = constants[i].value;
     } else if (o.kind == Operand::Tied) {

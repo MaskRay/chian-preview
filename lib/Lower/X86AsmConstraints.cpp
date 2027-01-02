@@ -33,8 +33,50 @@ static bool allowsImmediate(char letter, int64_t value) {
   }
 }
 
-std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, QualType type,
-                                                  std::optional<int64_t> value, std::string_view register_name) {
+// Returns the operand for a register with the immediates that the constraint also allows. They are ranges around 0. No
+// instruction but a movabs takes one of more than 32 bits.
+static InlineAsm::Operand withImmediates(InlineAsm::Operand o, std::string_view constraint) {
+  auto add = [&](int32_t first, int32_t last) {
+    o.first_immediate = std::min(o.first_immediate, first), o.last_immediate = std::max(o.last_immediate, last);
+  };
+  for (const char c : constraint)
+    switch (c) {
+    case 'I':
+      add(0, 31);
+      break;
+    case 'J':
+      add(0, 63);
+      break;
+    case 'K':
+      add(INT8_MIN, INT8_MAX);
+      break;
+    case 'M':
+      add(0, 3);
+      break;
+    case 'N':
+      add(0, UINT8_MAX);
+      break;
+    case 'O':
+      add(0, INT8_MAX);
+      break;
+    case 'Z':
+      add(0, INT32_MAX);
+      break;
+    case 'e':
+    case 'i':
+    case 'n':
+    case 'g':
+    case 'X':
+      add(INT32_MIN, INT32_MAX);
+      break;
+    default:
+      break;
+    }
+  return o;
+}
+
+static std::optional<InlineAsm::Operand> operandOf(std::string_view constraint, QualType type,
+                                                   std::optional<int64_t> value, std::string_view register_name) {
   using Operand = InlineAsm::Operand;
   static constexpr std::string_view registers = "abcdSD", names[] = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi"};
   const uint64_t size = sizeOf(type);
@@ -71,5 +113,13 @@ std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, Q
       return memory ? memory : constant;
     constraint.remove_prefix(end + 1);
   }
+}
+
+std::optional<InlineAsm::Operand> asmOperandOfX86(std::string_view constraint, QualType type,
+                                                  std::optional<int64_t> value, std::string_view register_name) {
+  std::optional<InlineAsm::Operand> o = operandOf(constraint, type, value, register_name);
+  if (o && o->kind <= InlineAsm::Operand::Fixed && register_name.empty())
+    o = withImmediates(*std::move(o), constraint);
+  return o;
 }
 } // namespace lamvil

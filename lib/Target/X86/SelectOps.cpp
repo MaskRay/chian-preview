@@ -2065,8 +2065,9 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     OwnedVec<MReg> values;
     for (size_t i = 0; i != a.operands.size(); ++i) {
       const InlineAsm::Operand &o = a.operands[i];
-      const bool is_constant =
-          o.kind == InlineAsm::Operand::Constant || out->asm_constants[first_constant + i].symbol != ~0u;
+      const bool is_constant = o.kind == InlineAsm::Operand::Constant ||
+                               out->asm_constants[first_constant + i].symbol != ~0u ||
+                               out->asm_constants[first_constant + i].is_immediate;
       values.push(o.argument && !is_constant ? reg(args[o.argument]) : no_mreg);
     }
     for (size_t i = 0; i != a.operands.size(); ++i)

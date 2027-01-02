@@ -152,6 +152,9 @@ std::string expandOperands(std::string_view text, std::span<const AsmArgument> o
       is_valid |= is_bare && !(modifier == 'n' && has_symbol);
       if (modifier == 'n')
         a.value = -uint64_t(a.value);
+      // The instruction takes the lower bits: andb %b1, %0 with ~128
+      if (size && !has_symbol)
+        a.value = signExtend(a.value, 8 * size);
       if (!is_bare)
         s += '$';
       if (has_symbol)

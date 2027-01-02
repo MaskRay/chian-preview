@@ -1,0 +1,33 @@
+// A constant is an immediate also if only inlining shows it, as long as the constraint allows its value.
+// RUN: lamvil -fno-clang -O0 -c %s -o %t.O0.o
+// RUN: lamvil -fno-clang -O2 -c %s -o %t.o && llvm-objdump -d --no-show-raw-insn --no-addresses %t.o | FileCheck %s
+#define INLINE static inline __attribute__((always_inline))
+INLINE void add(long v, long *p) { asm volatile("addq %1, %0" : "+m"(*p) : "er"(v)); }
+INLINE void and(int v, unsigned char *p) { asm volatile("andb %b1, %0" : "+m"(*p) : "iq"(v)); }
+INLINE void or(unsigned char v, unsigned char *p) { asm volatile("orb %1, %0" : "+m"(*p) : "iq"(v)); }
+INLINE void shift(unsigned v, int *p) { asm volatile("shll %b1, %0" : "+m"(*p) : "Ic"(v)); }
+INLINE void plain(int v, int *p) { asm volatile("addl %1, %0" : "+m"(*p) : "r"(v)); }
+INLINE int in_out(int v, int *p) { asm volatile("addl %0, %1" : "+r"(v), "+m"(*p)); return v; }
+
+// CHECK-LABEL: <constants>:
+// CHECK:       addq $0x5, (
+// CHECK:       addq $-0x1, (
+// CHECK:       movabsq $0x10000000000, [[R:%r..]]
+// CHECK-NEXT:  addq [[R]], (
+// CHECK:       andb $0x7f, (
+// CHECK:       orb $-0x38, (
+// CHECK:       shll $0x1f, (
+// CHECK:       movl $0x20, %ecx
+// CHECK-NEXT:  shll %cl, (
+// CHECK:       movl $0x9, [[E:%e..]]
+// CHECK:       addl [[E]], (
+// CHECK:       movl $0x8, [[O:%e..]]
+// CHECK:       addl [[O]], (
+// CHECK:       retq
+int constants(long *p, unsigned char *q, int *r) {
+  add(5, p), add(-1, p), add(1l << 40, p);
+  and(~128, q), or(200, q);
+  shift(31, r), shift(32, r);
+  plain(9, r);
+  return in_out(8, r);
+}

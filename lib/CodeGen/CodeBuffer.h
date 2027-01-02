@@ -91,6 +91,8 @@ struct AsmConstant {
   // ~0: a number.
   uint32_t symbol = ~0u;
   int64_t value = 0;
+  // An operand for a register is `value` instead.
+  bool is_immediate = false;
 };
 
 // What assembly yields besides code. Fixups refer to it by numbers from first_asm_label on.
