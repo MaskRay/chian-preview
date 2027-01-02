@@ -739,6 +739,13 @@ static uint8_t requiredFeatures(Builtin id) {
     return x86_crc32;
   case Builtin::__builtin_ia32_pclmulqdq128:
     return x86_pclmul;
+  case Builtin::__builtin_ia32_aesdec128:
+  case Builtin::__builtin_ia32_aesdeclast128:
+  case Builtin::__builtin_ia32_aesenc128:
+  case Builtin::__builtin_ia32_aesenclast128:
+  case Builtin::__builtin_ia32_aesimc128:
+  case Builtin::__builtin_ia32_aeskeygenassist128:
+    return x86_aes;
   case Builtin::__builtin_ia32_blendpd:
   case Builtin::__builtin_ia32_blendps:
   case Builtin::__builtin_ia32_blendvpd:
@@ -1268,6 +1275,18 @@ OpId FunctionLowering::builtin(const Node &n) {
     return vectorInstruction(Intrinsic::BLENDVPS, {wholeVector(0), wholeVector(1), wholeVector(2)});
   case Builtin::__builtin_ia32_blendvpd:
     return vectorInstruction(Intrinsic::BLENDVPD, {wholeVector(0), wholeVector(1), wholeVector(2)});
+  case Builtin::__builtin_ia32_aesenc128:
+    return vectorInstruction(Intrinsic::AESENC, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_aesenclast128:
+    return vectorInstruction(Intrinsic::AESENCLAST, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_aesdec128:
+    return vectorInstruction(Intrinsic::AESDEC, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_aesdeclast128:
+    return vectorInstruction(Intrinsic::AESDECLAST, {wholeVector(0), wholeVector(1)});
+  case Builtin::__builtin_ia32_aesimc128:
+    return vectorInstruction(Intrinsic::AESIMC, {wholeVector(0)});
+  case Builtin::__builtin_ia32_aeskeygenassist128:
+    return vectorInstruction(Intrinsic::AESKEYGENASSIST, {wholeVector(0), immediate(l.i8)});
   case Builtin::__builtin_ia32_pclmulqdq128:
     return vectorInstruction(Intrinsic::PCLMULQDQ, {wholeVector(0), wholeVector(1), immediate(l.i8)});
   case Builtin::__builtin_ia32_dpps:

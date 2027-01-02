@@ -99,8 +99,8 @@ private:
   void compileAtomic(OpId op, const CallInfo &info, std::span<const OpId> args);
   uint64_t asmClobbers(const InlineAsm &a) const override;
   void compileInlineAsm(OpId op, const CallInfo &call, std::span<const OpId> args);
-  // An instruction of SSE on vectors, whose first operand is also its result. `args`: vectors, a third one of which goes
-  // to xmm0, and then a constant, which is the immediate.
+  // An instruction of SSE on vectors, whose first operand is also its result. `args`: vectors, a third one of which
+  // goes to xmm0, and then a constant, which is the immediate.
   void compileVectorInstruction(OpId op, X86Inst inst, std::span<const OpId> args);
   // CRC32 of args[1], of 1 to 8 bytes, into args[0].
   void compileCRC32(OpId op, std::span<const OpId> args);

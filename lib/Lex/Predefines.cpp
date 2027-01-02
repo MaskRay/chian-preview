@@ -779,6 +779,8 @@ std::string predefinedMacros(const PredefineOptions &o) {
     define("__CRC32__ 1");
   if (o.x86_features & x86_pclmul)
     define("__PCLMUL__ 1");
+  if (o.x86_features & x86_aes)
+    define("__AES__ 1");
   if (o.shstk)
     define("__SHSTK__ 1");
   if (o.cf_protection)

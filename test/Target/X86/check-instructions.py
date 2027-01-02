@@ -33,7 +33,7 @@ def mnemonic(name):
 
 
 def width(name, operands):
-    if re.match(r'SH|SA|RO|BT|PS|SHUF|PSHUF|CMPS|CMPP|PCLMUL|DPP|MPSADBW|INSERTPS|PINSR|PEXTR|\w+8[rm]', name):
+    if re.match(r'SH|SA|RO|BT|PS|SHUF|PSHUF|CMPS|CMPP|PCLMUL|DPP|MPSADBW|INSERTPS|AESKEY|PINSR|PEXTR|\w+8[rm]', name):
         return 8
     return 16 if '16' in name else 32 if '32' in name and '64' not in name else 64
 

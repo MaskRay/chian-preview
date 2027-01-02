@@ -134,6 +134,13 @@ X86_VECTOR(ROUNDPD, x86_sse41_round_pd, ROUNDPD, ROUNDPDri)
 X86_VECTOR(PBLENDVB, x86_sse41_pblendvb, PBLENDVB, PBLENDVBrr0)
 X86_VECTOR(BLENDVPS, x86_sse41_blendvps, BLENDVPS, BLENDVPSrr0)
 X86_VECTOR(BLENDVPD, x86_sse41_blendvpd, BLENDVPD, BLENDVPDrr0)
+// AES.
+X86_PACKED(AESENC, x86_aesni_aesenc, false)
+X86_PACKED(AESENCLAST, x86_aesni_aesenclast, false)
+X86_PACKED(AESDEC, x86_aesni_aesdec, false)
+X86_PACKED(AESDECLAST, x86_aesni_aesdeclast, false)
+X86_VECTOR(AESIMC, x86_aesni_aesimc, AESIMC, AESIMCrr)
+X86_VECTOR(AESKEYGENASSIST, x86_aesni_aeskeygenassist, AESKEYGENASSIST, AESKEYGENASSISTrri)
 // On general registers: the first operand is also the result, and `Opcode` is the MOpcode. CRC32 of the second
 // operand, of 1, 2, 4 or 8 bytes, into the first.
 X86_SCALAR(CRC32B, x86_sse42_crc32_32_8, CRC32r32r8)

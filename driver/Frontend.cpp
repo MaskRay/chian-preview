@@ -279,6 +279,8 @@ static bool isIgnored(std::string_view arg) {
       "-mno-crc32",
       "-mpclmul",
       "-mno-pclmul",
+      "-maes",
+      "-mno-aes",
       "-mshstk",
       "-mno-shstk",
       "-fdirect-access-external-data",
@@ -320,7 +322,7 @@ static bool isIgnored(std::string_view arg) {
       "tree-vrp unit-at-a-time unroll-all-loops unswitch-loops var-tracking vect-cost-model verbose-asm web "
       "whole-program ";
   // -mno-NAME for extensions that the code of lamvil never needs.
-  static constexpr std::string_view extensions = " adx aes avx avx2 avx512f bmi bmi2 f16c fma fma4 fsgsbase lzcnt "
+  static constexpr std::string_view extensions = " adx avx avx2 avx512f bmi bmi2 f16c fma fma4 fsgsbase lzcnt "
                                                  "movbe popcnt prfchw rdrnd rdseed sahf sha "
                                                  "shstk sse4.2 sse4a tbm xop xsave ";
   auto is_in = [](std::string_view name, std::string_view list) {
@@ -636,7 +638,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
                                                                                       : 3;
       if (arg.ends_with("shstk"))
         predefine.shstk = arg == "-mshstk";
-      if (arg == "-msse3" || arg == "-mssse3" || arg == "-msse4.1" || arg == "-mcrc32" || arg == "-mpclmul")
+      if (arg == "-msse3" || arg == "-mssse3" || arg == "-msse4.1" || arg == "-mcrc32" || arg == "-mpclmul" ||
+          arg == "-maes")
         predefine.x86_features |= x86FeaturesOf(arg.substr(2));
       // Without an extension, those that include it are gone, too.
       if (arg == "-mno-sse3")
@@ -649,6 +652,8 @@ FrontendOptions::FrontendOptions(std::span<const std::string> args, std::string_
         predefine.x86_features &= ~x86_crc32;
       if (arg == "-mno-pclmul")
         predefine.x86_features &= ~x86_pclmul;
+      if (arg == "-mno-aes")
+        predefine.x86_features &= ~x86_aes;
       if (arg.ends_with("direct-access-external-data") && !target.isMacOS())
         lowering.accesses_directly = arg == "-fdirect-access-external-data";
       if (arg.starts_with("-ffp-contract="))

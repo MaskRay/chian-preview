@@ -3,7 +3,7 @@
 // RUN: clang -w %s -o %t.ref && %t.ref > %t.expected
 // RUN: lamvil -w -fno-clang -verify %s -o %t.O0 && %t.O0 | diff %t.expected -
 // RUN: lamvil -w -fno-clang -verify -O2 %s -o %t.O2 && %t.O2 | diff %t.expected -
-// RUN: lamvil -w -fno-clang -verify -O2 -msse4.1 -mcrc32 -mpclmul %s -o %t.m && %t.m | diff %t.expected -
+// RUN: lamvil -w -fno-clang -verify -O2 -msse4.1 -mcrc32 -mpclmul -maes %s -o %t.m && %t.m | diff %t.expected -
 #include <nmmintrin.h>
 #include <pmmintrin.h>
 #include <smmintrin.h>
@@ -106,6 +106,13 @@ static SSE41 void rounding(__m128 a, __m128 b, __m128d c, __m128d d) {
   SHOW(_mm_insert_ps(a, b, 0x00)); SHOW(_mm_insert_ps(a, b, 0x9a)); SHOW(_mm_extract_ps(a, 2));
 }
 
+static __attribute__((target("aes"), noinline)) void rounds(__m128i a, const __m128i *key) {
+  SHOW(_mm_aesenc_si128(a, *key)); SHOW(_mm_aesenclast_si128(a, *key)); SHOW(_mm_aesdec_si128(a, *key));
+  SHOW(_mm_aesdeclast_si128(a, *key)); SHOW(_mm_aesenc_si128(*key, a)); SHOW(_mm_aesimc_si128(a));
+  SHOW(_mm_aeskeygenassist_si128(a, 0)); SHOW(_mm_aeskeygenassist_si128(*key, 0x1b));
+  SHOW(_mm_aeskeygenassist_si128(a, 0xff));
+}
+
 // Values at the limits of saturation, then random ones.
 static unsigned long long next(void) {
   static const unsigned long long limits[] = {0x8000800080008000ull, 0x7fff7fff7fff7fffull, 0xffffffffffffffffull,
@@ -127,6 +134,7 @@ int main(void) {
     integers(a, b);
     folded(&a, &b, f, d);
     products(a, &b);
+    rounds(a, &b);
     selections(a, b, _mm_set_epi64x(next(), next()));
     selections(a, a, b);
     folded41(&a, &b);

@@ -9,7 +9,7 @@
 // RUN: lamvil -msse3 -mno-sse3 -dM -E -xc %s | FileCheck %s --check-prefix=NONE
 // RUN: lamvil -msse4.1 -dM -E -xc %s | FileCheck %s --check-prefix=SSE41
 // RUN: lamvil -msse4.1 -mno-sse4 -dM -E -xc %s | FileCheck %s --check-prefix=SSSE3
-// RUN: lamvil -mcrc32 -mpclmul -mno-ssse3 -dM -E -xc %s | FileCheck %s --check-prefix=CRC
+// RUN: lamvil -mcrc32 -mpclmul -maes -mno-ssse3 -dM -E -xc %s | FileCheck %s --check-prefix=CRC
 #include <tmmintrin.h>
 
 // SSSE3-DAG: #define __SSE3__ 1
@@ -23,6 +23,7 @@
 // CRC-NOT: __SSE3__
 // CRC-DAG: #define __CRC32__ 1
 // CRC-DAG: #define __PCLMUL__ 1
+// CRC-DAG: #define __AES__ 1
 
 #define SSSE3 __attribute__((target("ssse3")))
 static SSSE3 __m128i shuffle(__m128i a, __m128i b) { return _mm_shuffle_epi8(a, b); }

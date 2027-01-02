@@ -610,6 +610,7 @@ void Printer::printFunction(const Definition &d, const Func &f) {
   name_features(x86_sse41, "+sse4.1");
   name_features(x86_crc32, "+crc32");
   name_features(x86_pclmul, "+pclmul");
+  name_features(x86_aes, "+aes");
   if (!features.empty())
     s += " \"target-features\"=\"" + features + "\"";
   s += info.no_cf_check ? " nocf_check" : "";
