@@ -289,7 +289,17 @@ int block() { int b = 6; using N::b; struct b s(1); return b + s; }
 int run() { struct D::b s(1); return D::b(1) * 10000 + E().b(1) * 1000 + V().b * 100 + U<D>().run() * 10 + M::b(1) + block() + s; }
 } // namespace hide_using
 
+// Two namespaces have the same function, and one of them another.
+namespace beside_using {
+namespace A { int f(long) { return 1; } }
+namespace B { using A::f; int f(int) { return 2; } using A::f; }
+namespace C { using namespace A; using namespace B; int run() { return f(1) * 10 + f(1L); } }
+namespace D { using namespace B; using namespace A; int run() { return f(1) * 10 + f(1L); } }
+int run() { return C::run() * 100 + D::run(); }
+} // namespace beside_using
+
 int main() {
+  printf("beside_using %d\n", beside_using::run());
   printf("hidden_by_using %d\n", hidden_by_using::run());
   printf("hide_using %d\n", hide_using::run());
   printf("blocks %d\n", blocks::run());

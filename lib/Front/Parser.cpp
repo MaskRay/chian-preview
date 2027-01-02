@@ -682,7 +682,8 @@ Parser::Found Parser::join(std::span<Symbol *const> found) {
   SmallVector<Symbol *> own;
   for (Symbol *s : found) {
     const Symbol *target = targetOf(s);
-    if (std::none_of(own.begin(), own.end(), [&](Symbol *o) { return targetOf(o) == target; }))
+    // namespace N { using A::f; void f(int); } has more functions than A, although the newest is the same.
+    if (std::none_of(own.begin(), own.end(), [&](Symbol *o) { return o == s || (targetOf(o) == target && !s->prev); }))
       own.push_back(s);
   }
   auto is_function = [](Symbol *s) {
