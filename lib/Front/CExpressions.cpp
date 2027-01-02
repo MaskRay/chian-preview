@@ -628,9 +628,9 @@ bool InitializerReader::object(QualType type, uint64_t offset, const Field *bit_
                add(type, offset, nullptr,
                    u.nodes.add(cx, NodeKind::MakeComplex, type.unqualified(), cx.loc(e.extent), parts[0], parts[1]));
       }
-      // A scalar in braces.
+      // A scalar in braces. {} is 0, also if the scalar had a value.
       Items own(e.list());
-      return !own.here || (object(type, offset, bit_field, own) && excess(own));
+      return own.here ? object(type, offset, bit_field, own) && excess(own) : replace(type, offset, bit_field);
     }
     items.next();
     first = u.exprs.check(cx, e);

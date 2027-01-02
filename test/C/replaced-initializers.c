@@ -21,6 +21,12 @@ static void showT(const struct T *t) { printf("%d %d %d %d %d %d\n", t->q.p.x, t
 static void showN(const struct N *n) {
   printf("%s %d %d %d  %d %d %d %d  %d\n", n->name, n->w[0], n->w[1], n->w[2], n->p[0].x, n->p[0].y, n->p[1].x, n->p[1].y, n->in);
 }
+// {} resets a scalar.
+struct R { int a[2]; int b : 3, c : 4; int *p; union { int i; float f; } u; };
+#define RESET {[0 ... 2] = {{1, 2}, 3, 4, &num_resets, {5}}, [1].a[0] = 6, {}, {}, 7, {}, [0 ... 1].u.i = {}}
+static int num_resets;
+struct R s6[3] = RESET;
+static void showR(const struct R *r) { printf("%d %d %d %d %d %d\n", r->a[0], r->a[1], r->b, r->c, !r->p, r->u.i); }
 static int num_calls;
 static struct P call(void) { ++num_calls; return (struct P){7, 8}; }
 int main(void) {
@@ -32,6 +38,8 @@ int main(void) {
   for (int i = 0; i < 3; i++) printf("%d %d ", s3[i].x, s3[i].y), showN(&m[i].n);
   for (int i = 0; i < 5; i++) showT(&t[i]);
   printf("%s %s\n", s5[0], s5[1]);
+  struct R resets[3] = RESET;
+  for (int i = 0; i < 3; i++) showR(&s6[i]), showR(&resets[i]);
   // The value of a call is that of one call. A range replaces a part of each element.
   struct Q called = {.p = call(), .p.x = 1, .q = call(), .q.y = 2}; union U { char c; struct Q q; }; struct { union U u; } in_union = {.u = {.q = q}, .u.q.p.y = 0};
   struct Q ranges[] = {[0 ... 2] = {called.p, called.q, 5}, [1 ... 2].p = {.y = 1}, [0 ... 1].z = 0};
