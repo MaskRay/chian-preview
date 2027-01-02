@@ -31,7 +31,7 @@ private:
   void branchToCallee(const Operation &op, bool is_call);
   void branchToRegister(const Operation &op, bool is_call);
   void emitNext(const Operation &op, const Operation &next) override {
-    if (!foldCopy(op, next))
+    if (!foldCopy(op, next) && !foldAsmGoto(op, next))
       emit(op);
   }
   void emitReturn() override { lamvil::emitReturn(e, *in.module); }
@@ -46,8 +46,10 @@ private:
   void encode(const Operation &op, const Encoding &enc);
   bool areFlagsLive();
   bool foldCopy(const Operation &copy, const Operation &op);
+  bool foldAsmGoto(const Operation &op, const Operation &compare);
   bool shrinkLea(const Operation &op);
   void emitCall(const Operation &op);
+  void emitAssembly(const Operation &op, bool leaves_labels);
   void saveVarargs(const Operation &op);
   // An undefined value has no register, and any will do.
   static lamvil::Reg regOf(const Value &v) {
@@ -62,6 +64,8 @@ private:
   const Block *flags_block = nullptr;
   size_t next_flags = 0;
   bool are_next_flags_read = false;
+  // The block behind an asm goto that the conditional jump at the end of the current block became part of, or null.
+  Block *behind_asm = nullptr;
 };
 } // namespace
 
@@ -464,6 +468,74 @@ bool X86Emitter::foldCopy(const Operation &copy, const Operation &op) {
   return true;
 }
 
+// Whether the flags of comparing `x` with `y`, neither of which is negative, have the condition; none if that is no
+// order.
+static std::optional<bool> holds(unsigned condition, int64_t x, int64_t y) {
+  bool result;
+  switch (condition & 14) {
+  case X86Cond::Below:
+  case X86Cond::Less:
+  case X86Cond::Sign:
+    result = x < y;
+    break;
+  case X86Cond::Equal:
+    result = x == y;
+    break;
+  case X86Cond::BelowEqual:
+  case X86Cond::LessEqual:
+    result = x <= y;
+    break;
+  default:
+    return std::nullopt;
+  }
+  return result != (condition & 1);
+}
+
+// Lets the labels of an asm goto be the blocks that the comparison behind it leads to:
+//   text; mov $0, %eax; jmp 2f; 1: mov $1, %eax; 2: cmp $1, %eax; je L => text, with 1 at L
+bool X86Emitter::foldAsmGoto(const Operation &op, const Operation &compare) {
+  if (op.name->opcode != MOpcode::INLINE_ASM)
+    return false;
+  const InlineAsm &a =
+      in.module->assembly[uint32_t(op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer)];
+  const bool is_test = compare.name->opcode == MOpcode::TEST32rr;
+  if (!a.num_labels || (!is_test && compare.name->opcode != MOpcode::CMP32ri))
+    return false;
+  // An operand that is stored behind the text would be left out at the labels.
+  for (const InlineAsm::Operand &o : a.operands)
+    if ((o.is_written || o.kind == InlineAsm::Operand::Flag) && !o.result)
+      return false;
+  const Value &number = *compare.operands[0]->get();
+  if (number.getDefiningOperation() != &op || number.getNumUses() != 1u + is_test ||
+      (is_test && compare.operands[1]->get() != &number) || regOf(number) != assignAsmRegisters(a).regs.back())
+    return false;
+  const Property *const other =
+      is_test ? nullptr : &compare.props[compare.name->findSpec(OperandSpec::Immediate)->field];
+  const int64_t limit = other ? int32_t(other->integer) : 0;
+  const Operand *const use = compare.results.back()->getSingleUse();
+  Operation &branch = *current->operations.back();
+  if ((other && other->is_address) || limit < 0 || !use || use->getOperation() != &branch ||
+      branch.name->shape != ControlFlow::Conditional)
+    return false;
+  for (size_t i = next_op + 1; i + 1 < current->operations.size(); ++i)
+    if (!current->operations[i]->hasTrait(Trait::NoCode))
+      return false;
+  const unsigned condition = *getTestedCondition(branch);
+  if (condition > 15 || !holds(condition, 0, limit))
+    return false;
+  auto target = [&](uint32_t i) { return forwards[current->outs[!*holds(condition, i, limit)]->dest->number]; };
+  // Then the terminator is no conditional jump.
+  if (forwards[current->outs[0]->dest->number] == forwards[current->outs[1]->dest->number])
+    return false;
+  for (uint32_t i = 0; i != a.num_labels; ++i)
+    asm_labels.push({buffer.extras.labels.size() + i, target(i + 1)->number});
+  setLoc(op);
+  emitAssembly(op, /*leaves_labels=*/true);
+  behind_asm = target(0);
+  ++next_op;
+  return true;
+}
+
 // Writes a lea into one of its registers as an addition.
 bool X86Emitter::shrinkLea(const Operation &op) {
   Mem m = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
@@ -554,6 +626,16 @@ void X86Emitter::emit(const Operation &op) {
   encode(op, op.name->enc);
 }
 
+void X86Emitter::emitAssembly(const Operation &op, bool leaves_labels) {
+  const Mem block = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
+  const uint64_t n = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
+  const InlineAsm &a = in.module->assembly[uint32_t(n)];
+  const std::span<const AsmConstant> constants(in.asm_constants.begin(), in.asm_constants.size());
+  if (std::string error = encodeInlineAsm(*in.module, e, a, block, constants.subspan(n >> 32), leaves_labels);
+      !error.empty())
+    failure = "inline asm: " + error;
+}
+
 void X86Emitter::emitCall(const Operation &op) {
   // TODO: calls that do not throw need no entry.
   bool is_invoke = op.name->shape == ControlFlow::Invoke;
@@ -570,15 +652,8 @@ void X86Emitter::emitCall(const Operation &op) {
     e.bytes(prefix);
     return e.branch(true, in.tls_get_addr);
   }
-  case MOpcode::INLINE_ASM: {
-    const Mem block = memOf(op, op.props[op.name->findSpec(OperandSpec::Address)->field].address);
-    const uint64_t n = op.props[op.name->findSpec(OperandSpec::Immediate)->field].integer;
-    const InlineAsm &a = in.module->assembly[uint32_t(n)];
-    const std::span<const AsmConstant> constants(in.asm_constants.begin(), in.asm_constants.size());
-    if (std::string error = encodeInlineAsm(*in.module, e, a, block, constants.subspan(n >> 32)); !error.empty())
-      failure = "inline asm: " + error;
-    return;
-  }
+  case MOpcode::INLINE_ASM:
+    return emitAssembly(op, /*leaves_labels=*/false);
   case MOpcode::CALL64pcrel32:
   case MOpcode::CALL64pcrel32_INVOKE:
     if (!is_invoke)
@@ -627,6 +702,8 @@ void X86Emitter::saveVarargs(const Operation &op) {
 //===----------------------------------------------------------------------===//
 
 void X86Emitter::emitConditional(Operation &op, Block &taken, Block &other, Block *next) {
+  if (behind_asm)
+    return jump(*std::exchange(behind_asm, nullptr), next);
   unsigned condition = *getTestedCondition(op);
   if (condition & X86Cond::FloatParity) {
     // Not equal or unordered.

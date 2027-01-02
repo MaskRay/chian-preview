@@ -420,9 +420,6 @@ void FunctionLowering::returnValue(const Node &n) {
   leaveFunction(result, n.extra);
 }
 
-// The labels of asm goto in the text are this number and above. The number itself is the label at the end of the text.
-constexpr unsigned first_asm_label = 900000;
-
 // Names of operands become their numbers, and %l1 and %l[name] of asm goto the number of a local label. On x86, only
 // the first of {AT&T|Intel} is left. False: there is no such name.
 static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string &text) {
@@ -451,7 +448,7 @@ static bool expandAsmText(const AsmStatement &s, bool has_variants, std::string 
       if (label < 0 || name.empty() || (has_name && end == s.text.size()))
         return false;
       text.pop_back();
-      text += std::to_string(first_asm_label + 1 + label) + "f";
+      text += std::to_string(InlineAsm::first_label + 1 + label) + "f";
       i = end - !has_name;
       continue;
     }
@@ -722,11 +719,12 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   if (may_jump) {
     // The number of the label that the text jumped to, or 0:
     //   text; mov $0, %k2; jmp 900000f; 900001: mov $1, %k2; jmp 900000f; 900002: mov $2, %k2; 900000:
-    const std::string number = std::to_string(target), end = std::to_string(first_asm_label);
+    const std::string number = std::to_string(target), end = std::to_string(InlineAsm::first_label);
+    a.num_labels = s.labels.size(), a.labels_at = a.text.size();
     a.operands.push_back({.kind = Operand::General, .is_written = true, .size = 4});
     for (size_t i = 0; i <= s.labels.size(); ++i) {
       if (i)
-        a.text += (is_aarch64 ? "\n\tb " : "\n\tjmp ") + end + "f\n" + std::to_string(first_asm_label + i) + ":";
+        a.text += (is_aarch64 ? "\n\tb " : "\n\tjmp ") + end + "f\n" + std::to_string(InlineAsm::first_label + i) + ":";
       a.text += is_aarch64 ? "\n\tmov %w" + number + ", #" + std::to_string(i)
                            : "\n\tmovl $" + std::to_string(i) + ", %k" + number;
     }
@@ -743,8 +741,14 @@ void FunctionLowering::assembly(const AsmStatement &s) {
   std::vector<LabelId> targets{next};
   for (size_t i = 0; i != s.labels.size(); ++i)
     operands.push_back(integer(l.i32, i + 1)), targets.push_back(newLabel());
-  append(Opcode::Switch, l.void_type, 0, operands);
-  setSuccessors(targets);
+  // The text usually runs to its end, above all the nop of a static branch in Linux.
+  if (s.labels.size() == 1) {
+    branch(append(Opcode::ICmp, l.i1, predFlags(Pred::EQ), {operands[0], operands[1]}), targets[1], next,
+           Likelihood::Unlikely);
+  } else {
+    append(Opcode::Switch, l.void_type, 0, operands);
+    setSuccessors(targets);
+  }
   for (size_t i = 0; i != s.labels.size(); ++i) {
     place(targets[i + 1]);
     gotoLabel(*s.labels[i]);

@@ -450,6 +450,18 @@ void EdgeMoveMotion::mergeDuplicates(ArrayRef<Operation *> moves, const Block &p
   }
 }
 
+// Whether the branch tests the number of the label that an asm goto jumped to. The emitter folds the comparison into
+// the assembly if nothing is between them.
+static bool testsAssembly(const Operation &branch) {
+  return any_of(branch.operands, [](const Operand *flags) {
+    const Operation *compare = flags->get()->getDefiningOperation();
+    return compare && any_of(compare->operands, [](const Operand *o) {
+             const Operation *def = o->get()->getDefiningOperation();
+             return def && def->name->opcode == MOpcode::INLINE_ASM;
+           });
+  });
+}
+
 // Hoist the moves of b if it qualifies; changed gets the blocks this changed.
 bool EdgeMoveMotion::hoist(Block &b, SmallVectorImpl<Block *> &changed) {
   Block *p = getConditionalSource(b);
@@ -468,7 +480,7 @@ bool EdgeMoveMotion::hoist(Block &b, SmallVectorImpl<Block *> &changed) {
     other_weight += getWeight(*other->dest);
   }
   const bool is_for_size = f.hasProperty(FunctionProperty::OptimizesSize);
-  if (others.empty() || (!is_for_size && getWeight(b) < min_share * other_weight))
+  if (others.empty() || testsAssembly(branch) || (!is_for_size && getWeight(b) < min_share * other_weight))
     return false;
   if (unsigned reloads = count_if(b.operations, [&](const Operation *op) { return copying.is_reload(*op); })) {
     // A reload costs the other path as much as the jump costs this one. One on

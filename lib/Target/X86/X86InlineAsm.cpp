@@ -21,7 +21,7 @@ AsmRegisters assignAsmRegisters(const InlineAsm &a) {
 }
 
 std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm &a, const Mem &block,
-                            std::span<const AsmConstant> constants) {
+                            std::span<const AsmConstant> constants, bool leaves_labels) {
   const AsmRegisters registers = assignAsmRegisters(a);
   if (!registers.error.empty())
     return registers.error;
@@ -65,9 +65,13 @@ std::string encodeInlineAsm(const ModuleInfo &m, X86Encoder &e, const InlineAsm 
     arguments.push(argument);
   }
   std::string error;
-  const std::string text = a.has_operands ? expandOperands(a.text, arguments, error) : a.text;
-  if (error.empty())
-    error = Assembler(m, e, text, /*is_file=*/false).run();
+  const std::string source = leaves_labels ? a.text.substr(0, a.labels_at) : a.text;
+  const std::string text = a.has_operands ? expandOperands(source, arguments, error) : source;
+  if (error.empty()) {
+    Assembler assembler(m, e, text, /*is_file=*/false);
+    assembler.num_outside = leaves_labels ? a.num_labels : 0;
+    error = assembler.run();
+  }
   if (!error.empty())
     return error;
   for (size_t i = 0; i != a.operands.size(); ++i) {

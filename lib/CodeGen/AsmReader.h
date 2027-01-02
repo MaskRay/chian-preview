@@ -19,6 +19,8 @@ struct AsmValue {
     uint32_t section, offset;
     // Index in AsmExtras::labels if `section` is 0.
     uint32_t label = 0;
+    // A label of asm goto whose place is not known yet.
+    bool is_outside = false;
   };
   int64_t number = 0;
   // As in Fixup::symbol, or ~0. Then `plus` is its place if the text defines it.
@@ -45,6 +47,8 @@ class AsmReader {
     unsigned pass = 0;
   };
   std::unordered_map<std::string, Definition> definitions;
+  // The index in AsmExtras::labels of the first label outside of the text.
+  uint32_t first_outside = 0;
   // Names that are in AsmExtras::names.
   std::unordered_map<std::string, uint32_t> names;
   unsigned pass = 0;
@@ -125,6 +129,9 @@ public:
   CodeBuffer &out;
   std::string_view text;
   size_t at = 0;
+  // The number of labels of asm goto that the text does not define. They are the first in AsmExtras::labels, for the
+  // caller to set.
+  uint32_t num_outside = 0;
   std::string error;
 
   void fail(std::string what) {

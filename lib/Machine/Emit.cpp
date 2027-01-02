@@ -649,6 +649,22 @@ void Emitter::skipJumps() {
   }
 }
 
+// `addresses`: by label.
+void Emitter::placeAsmLabels(std::span<const uint32_t> addresses) {
+  OwnedVec<uint32_t> &places = buffer.extras.labels;
+  for (const AsmLabel &x : asm_labels)
+    places[x.label] = addresses[x.to];
+  // The jumps of the text to them.
+  const auto is_jump = [&](const Fixup &x) {
+    if (x.type != Reloc::PC32 || x.symbol < first_asm_label || x.symbol >= first_asm_section)
+      return false;
+    const int32_t distance = places[x.symbol - first_asm_label] + x.addend - x.offset;
+    memcpy(&out.bytes[x.offset], &distance, 4);
+    return true;
+  };
+  out.fixups.shrink(std::remove_if(out.fixups.begin(), out.fixups.end(), is_jump) - out.fixups.begin());
+}
+
 // Replaces the bytes that stand for branches, by short ones where they reach.
 void Emitter::finishCode() {
   std::stable_sort(labels.begin(), labels.end(), [&](uint32_t a, uint32_t b) { return begins[a] < begins[b]; });
@@ -709,6 +725,8 @@ void Emitter::finishCode() {
     assert(out.bytes.size() == ends[i]);
   }
   copy_until(buffer.code.size());
+  if (!asm_labels.empty())
+    placeAsmLabels(addresses);
   out.extras = std::move(buffer.extras);
 
   for (const Block *b : tables) {

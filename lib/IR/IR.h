@@ -454,6 +454,10 @@ struct InlineAsm {
   std::vector<Operand> operands;
   // Names of registers and flags.
   std::vector<std::string> clobbers;
+  // asm goto: the number of labels, which are the local labels first_label + 1 and so on in the text. From `labels_at`
+  // on, the text defines them, and sets the last operand to the number of the label that it jumped to, or 0.
+  uint32_t num_labels = 0, labels_at = 0;
+  static constexpr unsigned first_label = 900000;
   uint32_t blockSize() const { return 16 * operands.size(); }
   // The size of the value in the register of operand `i`: an operand that is tied to it can be wider.
   uint32_t registerSize(size_t i) const {

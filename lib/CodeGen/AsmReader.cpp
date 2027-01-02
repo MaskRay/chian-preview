@@ -65,6 +65,8 @@ AsmValue::Place AsmReader::findLabel(std::string_view name) {
     for (size_t i = labels.size(); i--;)
       if (labels[i].number == number)
         return labels[i].place;
+  } else if (const unsigned n = number - InlineAsm::first_label - 1; n < num_outside) {
+    return {.section = 0, .offset = out.offset(), .label = first_outside + n, .is_outside = true};
   } else {
     reads_ahead = true;
     for (size_t i = labels.size(); i < known_labels.size(); ++i)
@@ -153,7 +155,7 @@ AsmValue AsmReader::sum(AsmValue l, const AsmValue &r, bool is_difference) {
       badValue("expression in '" + std::string(line()) + "'");
     l.minus = minus;
   }
-  if (l.plus && l.minus && l.plus->section == l.minus->section)
+  if (l.plus && l.minus && l.plus->section == l.minus->section && !l.plus->is_outside && !l.minus->is_outside)
     return {.number = l.number + l.plus->offset - l.minus->offset};
   return l;
 }
@@ -232,7 +234,7 @@ std::pair<uint32_t, int64_t> AsmReader::target(const AsmValue &v) {
 }
 
 std::optional<int64_t> AsmReader::distance(const AsmValue &v, uint32_t offset) const {
-  if (v.symbol != ~0u || !v.plus || v.plus->section != section.current)
+  if (v.symbol != ~0u || !v.plus || v.plus->section != section.current || v.plus->is_outside)
     return std::nullopt;
   return v.number + v.plus->offset - offset;
 }
@@ -769,6 +771,9 @@ void AsmReader::readAll() {
 }
 
 std::string AsmReader::run() {
+  first_outside = out.extras.labels.size();
+  for (uint32_t i = 0; i != num_outside; ++i)
+    out.extras.labels.push(out.offset());
   struct Size {
     uint32_t content, fixups, align;
   };

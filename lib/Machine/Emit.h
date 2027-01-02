@@ -115,6 +115,7 @@ protected:
   }
   // The epilogue in front of a jump to `b`, which has no frame.
   uint32_t epilogueLabel(const Block &b) const { return f.getNumBlockNumbers() + b.number; }
+  void placeAsmLabels(std::span<const uint32_t> addresses);
   void finishCode();
 
   // Blocks that end alike.
@@ -204,6 +205,15 @@ protected:
   OwnedVec<uint32_t> labels;
   // By label.
   OwnedVec<uint32_t> begins;
+
+  // Labels of asm goto that are blocks.
+  struct AsmLabel {
+    // In AsmExtras::labels.
+    uint32_t label;
+    // A label.
+    uint32_t to;
+  };
+  OwnedVec<AsmLabel> asm_labels;
 
   // Where the code of each operation begins.
   OwnedVec<uint32_t> units;
