@@ -47,6 +47,8 @@ class Parser : ParserState {
 public:
   explicit Parser(Unit &u);
   void run();
+  // For a cursor in a directive.
+  void completeMacros();
   // An error was the last one to look for.
   bool hasStopped() const { return is_failed; }
   void read(const Waiting &w, uint32_t number);

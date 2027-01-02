@@ -28,3 +28,20 @@ struct Item item;
 
 // RUN: not lamvil -fno-clang -code-completion-at=%s:900:1 %s 2>&1 | FileCheck %s --check-prefix=NOWHERE
 // NOWHERE: no place '{{.*}}:900:1' in
+
+// In directives: the macros that are defined up to there.
+// RUN: lamvil -fno-clang -code-completion-at=%s:%(line+3):15 %s | grep _LIMIT | xargs | FileCheck %s --check-prefix=IF --match-full-lines
+// IF: COMPLETION: LOW_LIMIT : macro
+#define LOW_LIMIT 1
+#if defined(LOW)
+// RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):10 %s | grep _LIMIT | xargs | FileCheck %s --check-prefix=ELIF --match-full-lines
+// ELIF: COMPLETION: LOW_LIMIT : macro
+#elif LOW
+#endif
+#if 0
+// RUN: lamvil -fno-clang -code-completion-at=%s:%(line+2):11 %s | grep _LIMIT | xargs | FileCheck %s --check-prefix=IN_GROUP --match-full-lines
+// IN_GROUP: COMPLETION: LOW_LIMIT : macro
+#ifdef LOW
+#endif
+#endif
+#define HIGH_LIMIT 2

@@ -182,6 +182,9 @@ void Unit::run() {
   stack_begin = static_cast<const char *>(__builtin_frame_address(0));
   stack_size = getrlimit(RLIMIT_STACK, &limit) || limit.rlim_cur > (64 << 20) ? 7 << 20 : limit.rlim_cur / 8 * 7;
   Parser parser(*this);
+  // See Preprocessor::endsAtCursor().
+  if (cursor && cursor != tokens.begin() && cursor[-1].is(Tok::Hash))
+    return parser.completeMacros();
   parser.run();
   if (!parser.hasStopped() && !cursor)
     finish();

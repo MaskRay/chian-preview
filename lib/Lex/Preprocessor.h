@@ -200,6 +200,7 @@ private:
   void endConditional(SourceLoc loc);
   // Skips to the branch that is used or the end. `from`: the directive that starts it.
   void skipGroups(SourceLoc from);
+  bool endsAtCursor(const char *p);
   void lineDirective(const Token &first);
   void pragma(SourceLoc loc);
   void emitPragma(SourceLoc loc, std::initializer_list<Token> words, bool expands);

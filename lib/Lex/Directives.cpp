@@ -29,6 +29,21 @@ void Preprocessor::finishDirective() {
   lexer->in_directive = false;
 }
 
+// Completion: whether the directive whose name ends at `p` has the cursor. The parser gets "#" and the cursor then,
+// which stand for the names of the macros, and nothing after them.
+bool Preprocessor::endsAtCursor(const char *p) {
+  if (!cursor_at || cursor_at < p || cursor_at >= lexer->endOfLine(p))
+    return false;
+  Token t = {};
+  t.kind = Tok::Hash, t.loc = lexer->loc(p);
+  tokens.push(t);
+  t.kind = Tok::Identifier, t.ident = const_cast<Identifier *>(cursor);
+  tokens.push(t);
+  conditionals.resize(frames.back().num_conditionals);
+  lexer->pos = frames.back().file->end, lexer->in_directive = false;
+  return true;
+}
+
 void Preprocessor::directive(const Token &hash) {
   ++num_directives;
   lexer->in_directive = true;
@@ -36,6 +51,9 @@ void Preprocessor::directive(const Token &hash) {
   lexer->lex(t);
   std::string_view name = t.is(Tok::Identifier) ? t.ident->name : "";
   Frame &f = frames.back();
+  if (cursor_at) [[unlikely]]
+    if ((name.starts_with("if") || name.starts_with("elif") || name == "undef") && endsAtCursor(lexer->pos))
+      return;
   // Inline also with the call of noteUse, which costs nothing without a record.
   auto macro_name = [&]() __attribute__((always_inline)) {
     Token n;
@@ -358,7 +376,7 @@ void Preprocessor::skipGroups(SourceLoc from) {
       }
       --depth;
     } else if (!depth && name.starts_with("el")) {
-      if (has_cursor(start))
+      if (has_cursor(start) || (cursor_at && name != "else" && endsAtCursor(p)))
         return;
       Conditional &c = conditionals.back();
       Frame &f = frames.back();

@@ -803,6 +803,12 @@ void Parser::completeName(Wanted wanted, const EnumTree *expected) {
   complete(found, /*is_member=*/false);
 }
 
+void Parser::completeMacros() {
+  Candidates found;
+  found.addMacros(u.identifiers);
+  complete(found, /*is_member=*/false);
+}
+
 // for (auto &v : range) has no initializer: if the cursor is in the loop, v gets *range.begin(), or *range for an
 // array.
 void Parser::initializeElement(ExprTree *range, ShortSpan<ExprTree *const> &init, InitStyle &style) {
