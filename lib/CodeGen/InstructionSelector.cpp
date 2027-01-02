@@ -7,6 +7,31 @@ namespace lamvil {
 // Values
 //===----------------------------------------------------------------------===//
 
+std::optional<MMem> InstructionSelector::frameRecord(OpId depth, MOpcode load) {
+  if ((*f)[depth].opc != Opcode::ConstInt || f->constBits(depth) > 0xffff) {
+    fail("frame depth");
+    return {};
+  }
+  out->has_frame_record = true;
+  const uint32_t object =
+      out->frame.push({.size = 16, .align = 3, .is_fixed = true, .is_immutable = true, .offset = -16});
+  MMem record{.base_kind = MMem::Frame, .base = object, .align = 3, .size = 8};
+  for (uint64_t i = f->constBits(depth); i--;)
+    record = {.base_kind = MMem::Reg, .base = make(RegClass::GR64, load, {mem(record)}), .align = 3, .size = 8};
+  return record;
+}
+
+void InstructionSelector::failIntrinsic(Intrinsic kind) {
+  static constexpr const char *names[] = {
+#define INTRINSIC(Name, LLVMName) #LLVMName,
+#include "IR/Intrinsics.def"
+  };
+  // The kinds behind those of the list have no name.
+  const size_t i = size_t(kind) - 1;
+  if (failure.empty())
+    failure = std::string("intrinsic ") + (i < std::size(names) ? names[i] : "unknown");
+}
+
 void InstructionSelector::failType(const char *reason, TypeId t) {
   static const char *const names[] = {"void",  "integer", "float",        "pointer",     "vector", "struct",
                                       "bytes", "other",   "wide integer", "long double", "array"};
@@ -859,8 +884,12 @@ std::string InstructionSelector::select(const Func &fn, uint32_t i, MFunction &r
           return "call that returns twice";
         out->accesses_float_environment |= accessesFloatEnvironment(*f, m, op);
       }
+      // A StackSave without a StackRestore is a read of a variable in the stack pointer.
+      auto accesses_stack_pointer = [&](Intrinsic kind) {
+        return kind == Intrinsic::StackRestore || (kind == Intrinsic::StackSave && f->hasUses(op));
+      };
       out->has_dynamic_stack |= def.opc == Opcode::Call
-                                    ? m.calls[def.extra].kind == Intrinsic::StackRestore
+                                    ? accesses_stack_pointer(m.calls[def.extra].kind)
                                     : def.opc == Opcode::Alloca && (b != BlockId(0) || isDynamicAlloca(op));
       // The later one of two divisions of the same numbers takes the other
       // result of the first.

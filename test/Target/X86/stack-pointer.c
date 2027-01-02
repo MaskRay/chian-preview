@@ -1,7 +1,7 @@
 // A variable of the file in rsp, which is also an operand of inline assembly that calls a function.
 // RUN: lamvil -fno-clang -verify -O0 %s -o %t && %t
 // RUN: lamvil -fno-clang -verify -O2 %s -o %t && %t
-// RUN: lamvil -fno-clang -O2 -S %s -o - | FileCheck %s
+// RUN: lamvil -fno-clang -O2 -stats -S %s -o - 2>&1 | FileCheck %s --implicit-check-not=select: --implicit-check-not=encode:
 register unsigned long sp asm("rsp");
 register char *pointer asm("rsp");
 void abort(void);

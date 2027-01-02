@@ -136,6 +136,8 @@ struct MFunction : EHTables {
   CallConv convention = CallConv::Default;
   OwnedVec<uint32_t> preserve_none_calls;
   bool has_calls = false, has_dynamic_stack = false, has_tail_calls = false, is_vararg = false;
+  // The code reads the saved frame pointer and what is next to it: __builtin_frame_address.
+  bool has_frame_record = false;
   // Calls a function of <fenv.h>, or has inline assembly that names the register of the rounding mode.
   bool accesses_float_environment = false;
 

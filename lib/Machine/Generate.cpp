@@ -102,7 +102,7 @@ std::string MachineGenerator::generate(const MFunction &in, const FunctionInfo &
     return "aligned object besides allocas";
   const bool keeps_frame_pointer =
       info.frame_pointer == FramePointer::All || (info.frame_pointer == FramePointer::NonLeaf && in.has_calls);
-  if (in.has_dynamic_stack || is_aligned || (keeps_frame_pointer && traits.frame_pointer))
+  if (in.has_dynamic_stack || in.has_frame_record || is_aligned || (keeps_frame_pointer && traits.frame_pointer))
     f.properties |= FunctionProperty::FramePointer;
   if (info.optimizes_size)
     f.properties |= FunctionProperty::OptimizesSize;

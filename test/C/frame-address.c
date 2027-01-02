@@ -1,9 +1,11 @@
 // __builtin_frame_address and __builtin_return_address of callers, which have frame pointers here.
 // RUN: lamvil -fno-clang -fno-omit-frame-pointer %s -o %t && %t
 // RUN: lamvil -fno-clang -fno-omit-frame-pointer -O2 %s -o %t && %t
-// RUN: lamvil -fno-clang -O2 -c %s -o %t.o && llvm-objdump -d --no-show-raw-insn %t.o | FileCheck %s
-// RUN: lamvil -fno-clang -O2 --target=arm64-apple-macosx15 -c %s -o %t.arm64.o
+// RUN: lamvil -fno-clang -O2 -verify -stats -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=STATS --implicit-check-not=select:
+// RUN: llvm-objdump -d --no-show-raw-insn %t.o | FileCheck %s
+// RUN: lamvil -fno-clang -O2 -verify -stats --target=arm64-apple-macosx15 -c %s -o %t.arm64.o 2>&1 | FileCheck %s --check-prefix=STATS --implicit-check-not=select:
 // RUN: %if aarch64-objdump %{ %aarch64-objdump --macho -d --no-show-raw-insn %t.arm64.o | FileCheck %s --check-prefix=ARM64 %}
+// STATS: functions
 #define NOINLINE __attribute__((noinline))
 void *frames[3], *returns[3];
 // CHECK-LABEL: <second_return>:

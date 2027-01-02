@@ -7,7 +7,7 @@ void MFunction::clear() {
   insts.clear(), operands.clear(), mems.clear(), vregs.clear(), blocks.clear(), order.clear(), layout.clear(),
       succs.clear();
   frame.clear(), constants.clear(), asm_constants.clear(), jump_tables.clear(), table_blocks.clear(), live_ins.clear();
-  has_calls = has_dynamic_stack = has_tail_calls = is_vararg = accesses_float_environment = false;
+  has_calls = has_dynamic_stack = has_tail_calls = is_vararg = has_frame_record = accesses_float_environment = false;
   recursive_symbol = ~0u;
   preserve_none_calls.clear();
   source = nullptr;

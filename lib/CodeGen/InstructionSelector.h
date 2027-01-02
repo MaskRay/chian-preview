@@ -342,6 +342,11 @@ protected:
     if (failure.empty())
       failure = reason;
   }
+  // The address of the frame record of the function for 0, else that of its caller and so on. A record is the address
+  // of the next one, then the return address. `load` loads 8 bytes.
+  std::optional<MMem> frameRecord(OpId depth, MOpcode load);
+  // For an intrinsic that the target does not select.
+  void failIntrinsic(Intrinsic kind);
   void failType(const char *reason, TypeId t);
   bool failed() const { return !failure.empty(); }
 

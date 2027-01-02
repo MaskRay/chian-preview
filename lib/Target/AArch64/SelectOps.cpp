@@ -1433,6 +1433,14 @@ void AArch64InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, 
     return f->hasUses(op) ? copy(result(op), use(SP)) : void();
   case Intrinsic::StackRestore:
     return copy(SP, use(reg(args[0])));
+  case Intrinsic::ReturnAddress:
+    if (std::optional<MMem> record = frameRecord(args[0], MOpcode::LDRXui))
+      loadChunk(result(op), offsetMem(*record, 8, 8));
+    return;
+  case Intrinsic::FrameAddress:
+    if (std::optional<MMem> record = frameRecord(args[0], MOpcode::LDRXui))
+      copy(result(op), use(lea(*record)));
+    return;
   case Intrinsic::VaStart: {
     // The variable arguments follow those with names.
     const uint32_t rest =
@@ -1478,7 +1486,7 @@ void AArch64InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, 
   for (auto [kind, function] : functions)
     if (kind == call.kind)
       return callMath(function, args, op);
-  fail("intrinsic");
+  failIntrinsic(call.kind);
 }
 
 //===----------------------------------------------------------------------===//

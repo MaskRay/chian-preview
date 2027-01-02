@@ -1985,12 +1985,18 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
     return copy(result(op), use(RSP));
   case Intrinsic::StackRestore:
     return copy(RSP, use(reg(args[0])));
-  case Intrinsic::ReturnAddress: {
-    if (constInt(args[0]) != 0)
-      return fail("frame depth");
-    uint32_t object = out->frame.push({.size = 8, .align = 3, .is_fixed = true, .is_immutable = true, .offset = -8});
-    return load(result(op), i64, frameMem(object, 0, 8));
-  }
+  case Intrinsic::ReturnAddress:
+    if (constInt(args[0]) == 0) {
+      uint32_t object = out->frame.push({.size = 8, .align = 3, .is_fixed = true, .is_immutable = true, .offset = -8});
+      return load(result(op), i64, frameMem(object, 0, 8));
+    }
+    if (std::optional<MMem> record = frameRecord(args[0], MOpcode::MOV64rm))
+      load(result(op), i64, offsetMem(*record, 8, 8));
+    return;
+  case Intrinsic::FrameAddress:
+    if (std::optional<MMem> record = frameRecord(args[0], MOpcode::MOV64rm))
+      copy(result(op), use(lea(*record)));
+    return;
   case Intrinsic::VaStart:
     return selectVaStart(args[0]);
   case Intrinsic::VaCopy:
@@ -2134,7 +2140,7 @@ void X86InstructionSelector::selectIntrinsic(OpId op, const CallInfo &call, std:
   for (auto [kind, function] : functions)
     if (kind == call.kind)
       return callMath(function, args, op);
-  fail("intrinsic");
+  failIntrinsic(call.kind);
 }
 
 void X86InstructionSelector::selectOp(OpId op) {
