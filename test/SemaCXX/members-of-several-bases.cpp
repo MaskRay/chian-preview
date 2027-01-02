@@ -62,3 +62,11 @@ int f() {
   return C().f();
 }
 } // namespace local_classes
+
+// After the error, the allocation functions of the header are still found.
+#include <new>
+struct Left { static void *operator new(decltype(sizeof 0)); };
+struct Right { static void *operator new(decltype(sizeof 0)); };
+struct LeftAndRight : Left, Right {};
+void *ambiguousAllocation() { return new LeftAndRight; } // expected-error {{member 'operator new' found in multiple base classes of different types}} expected-note@-3 {{member found by ambiguous name lookup}} expected-note@-2 {{member found by ambiguous name lookup}}
+int *laterPlacement(void *p) { return new (p) int; }

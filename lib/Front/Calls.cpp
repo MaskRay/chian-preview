@@ -479,6 +479,9 @@ bool Operators::findAllocation(const Cx &cx, QualType type, const Identifier *na
   SmallVector<Decl *> all;
   if (type && type->isRecord() && u.decls.complete(classOf(*type->record)))
     u.lookup.findMembers(cx, classOf(*type->record), name, all, loc);
+  // The members are ambiguous. A declaration in a header that is read after an error counts as invalid.
+  if (cx.failed())
+    return false;
   const bool is_member = !all.empty();
   if (!is_member)
     u.lookup.add(cx, u.global.find(name), nullptr, all);
