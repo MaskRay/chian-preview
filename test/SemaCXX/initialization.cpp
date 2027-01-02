@@ -599,3 +599,15 @@ Fixed g = Fixed(Scoped::s);
 template <class... T> void void_list(T... t) { void{t...}; } // expected-error {{initializer type 'void'}}
 template void void_list<>();
 template void void_list(int); // expected-note {{requested here}}
+
+// T({}) makes no copy, but the constructor that it chooses must not be deleted.
+struct NoCopy {
+  NoCopy() = default;
+  NoCopy(const NoCopy &) = delete; // expected-note 0+ {{}}
+};
+struct HasNoCopy {
+  NoCopy member;
+  HasNoCopy() : member({}) {} // expected-error {{call to deleted constructor of 'NoCopy'}}
+};
+NoCopy no_copy({}); // expected-error {{call to deleted constructor of 'NoCopy'}}
+struct FromInt { FromInt(int = 0); FromInt(const FromInt &) = delete; } from_int({});
