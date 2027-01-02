@@ -630,11 +630,10 @@ bool Overloading::isHiddenConversion(Decl &d, std::span<Decl *const> members) {
   if (d.kind != DeclKind::Using)
     return false;
   Decl *const target = targetOf(&d);
-  return target->kind == DeclKind::Function && u.decls.typed(as<Fn>(*target)) &&
-         std::ranges::any_of(members, [&](Decl *o) {
-           return o->kind == DeclKind::Function && u.decls.typed(as<Fn>(*o)) &&
-                  isSame(o->type.element(), target->type.element()) &&
-                  haveCorrespondingObjects(*as<Function>(o), *as<Function>(target));
+  const Function *const f = signatureOf(*target);
+  return f && std::ranges::any_of(members, [&](Decl *o) {
+           const Function *const g = o->kind == target->kind ? signatureOf(*o) : nullptr;
+           return g && isSame(g->type.element(), f->type.element()) && haveCorrespondingObjects(*g, *f);
          });
 }
 
@@ -655,6 +654,8 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
         decls.push_back(d);
     };
     for (Decl *d : own) {
+      if (isHiddenConversion(*d, own))
+        continue;
       Decl *const target = targetOf(d);
       if (target->kind == DeclKind::Template) {
         if (with_templates && !deduces) {
@@ -665,8 +666,9 @@ void Overloading::findConversion(const Cx &cx, const Record &r, QualType to, Sma
           // operator int(this const auto &): the call deduces the type of the object.
           add(f || !t.function || !t.function->hasExplicitObject() ? f : target);
         }
-      } else if (target->kind == DeclKind::Function && !isHiddenConversion(*d, own))
+      } else if (target->kind == DeclKind::Function) {
         add(target);
+      }
     }
     return decls;
   };
