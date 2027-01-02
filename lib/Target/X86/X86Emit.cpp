@@ -48,6 +48,7 @@ private:
   bool areFlagsLive();
   bool foldCopy(const Operation &copy, const Operation &op);
   bool foldAsmGoto(const Operation &op, const Operation &compare);
+  void shortenLastJump(uint32_t num_labels);
   bool shrinkLea(const Operation &op);
   void emitCall(const Operation &op);
   void emitAssembly(const Operation &op, bool leaves_labels);
@@ -505,6 +506,26 @@ bool X86Emitter::isCall(const Operation &op) const {
          });
 }
 
+// Lets a jump that ends the text of an asm goto be short if it can. It is not removed, as what is patched at run time
+// needs the place. `num_labels`: of the asm goto.
+void X86Emitter::shortenLastJump(uint32_t num_labels) {
+  constexpr uint8_t jmp_rel32 = 0xe9;
+  const uint32_t end = buffer.offset();
+  if (end < 5 || buffer.code[end - 5] != jmp_rel32 || buffer.fixups.empty())
+    return;
+  const Fixup jump = buffer.fixups.back();
+  const std::span<const AsmLabel> targets = std::span(asm_labels.begin(), asm_labels.end()).last(num_labels);
+  const auto to = std::ranges::find(targets, jump.symbol - first_asm_label, &AsmLabel::label);
+  // A label behind the jump would have to move with the end.
+  if (jump.offset != end - 4 || jump.type != Reloc::PC32 || jump.addend != -4 || to == targets.end() ||
+      is_contained(buffer.extras.labels, end))
+    return;
+  buffer.fixups.shrink(buffer.fixups.size() - 1);
+  buffer.code.shrink(end - 5);
+  branches.push({.offset = buffer.offset(), .condition = always, .to = to->to});
+  buffer.code.push(0);
+}
+
 // Lets the labels of an asm goto be the blocks that the comparison behind it leads to:
 //   text; mov $0, %eax; jmp 2f; 1: mov $1, %eax; 2: cmp $1, %eax; je L => text, with 1 at L
 bool X86Emitter::foldAsmGoto(const Operation &op, const Operation &compare) {
@@ -546,6 +567,7 @@ bool X86Emitter::foldAsmGoto(const Operation &op, const Operation &compare) {
     asm_labels.push({buffer.extras.labels.size() + i, target(i + 1)->number});
   setLoc(op);
   emitAssembly(op, /*leaves_labels=*/true);
+  shortenLastJump(a.num_labels);
   behind_asm = target(0);
   ++next_op;
   return true;

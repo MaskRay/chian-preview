@@ -3,6 +3,7 @@
 // RUN: lamvil -fno-clang -O0 %s -o %t && %t | diff %t.expected -
 // RUN: lamvil -fno-clang -O2 %s -o %t && %t | diff %t.expected -
 // RUN: lamvil -fno-clang -O2 -fno-asynchronous-unwind-tables -DNO_SECTIONS -S %s -o - | FileCheck %s
+// RUN: llvm-objdump -d --no-addresses %t | FileCheck %s --check-prefix=OBJ
 int printf(const char *, ...);
 #define NOINLINE __attribute__((noinline))
 // Makes the jumps around it long.
@@ -71,6 +72,20 @@ NOINLINE int by_table(int x) {
   }
   return r;
 }
+// A jump at the end of the text is as short as its distance allows.
+// OBJ-LABEL: <jumps>:
+// OBJ:       {{^}} eb {{.*}} jmp
+// OBJ:       {{^}} e9 {{.*}} jmp
+// OBJ-LABEL: <same_target>:
+NOINLINE int jumps(int x) {
+  asm goto("testl %0, %0; jns 1f; movl $1, %%eax; 1: jmp %l[near]" : : "r"(x) : "eax", "cc" : near);
+  asm("nop");
+near:
+  asm goto("jmp %l[far]" : : : : far);
+  PAD;
+far:
+  return x + 1;
+}
 NOINLINE int same_target(int x) {
   asm goto("cmpl $3, %0; je %l[next]" : : "r"(x) : "cc" : next);
 next:
@@ -79,5 +94,5 @@ next:
 
 int main(void) {
   for (int i = -4; i != 12; ++i)
-    printf("%d: %d %d %d %d %d %d\n", i, branch(i), two_labels(i), output(i), in_memory(i), by_table(i), same_target(i));
+    printf("%d: %d %d %d %d %d %d %d\n", i, jumps(i), branch(i), two_labels(i), output(i), in_memory(i), by_table(i), same_target(i));
 }
